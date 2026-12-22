@@ -3,6 +3,7 @@ import type { Level, Solid } from '../../core/contract';
 import { Rng, type Box3 } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 import { partitionGates } from './villageGates';
+import { courseHeight, damp, riverLintel, stone as stones } from './kingWall';
 
 type Point = [number, number, number];
 type Pair = [number, number];
@@ -11,6 +12,7 @@ interface Opening {
   bar: Box3;
   walls: Solid[];
   foot: number;
+  abutment?: { lintel: Box3; terrain: Heightfield };
 }
 
 /** Only the fixed ironwork is a solid. Find the moving grille under its
@@ -53,7 +55,8 @@ export function sakuraOpenings(level: Pick<Level, 'solids' | 'barredGates'>, ter
     // matters to the braces, lock and spikes. Never edit the authored box.
     const grade = terrain.height((bar.min.x + bar.max.x) / 2, (bar.min.z + bar.max.z) / 2);
     const foot = water ? bar.min.y : Math.max(bar.min.y, Math.min(grade - 0.08, bar.max.y - 1));
-    openings.push({ water, bar, foot, walls });
+    const lintel = water && riverLintel(level.solids, bar);
+    openings.push({ water, bar, foot, walls, abutment: lintel ? { lintel, terrain } : undefined });
   }
   if (!openings.length) return;
   return { openings, handled, toll: openings.find((o) => !o.water) };
@@ -85,7 +88,7 @@ const sides = [-1, 1],
 const cube = new T.BoxGeometry(),
   ring = new T.TorusGeometry(1, 0.19, 4, 8),
   petal = new T.SphereGeometry(1, 4, 2);
-const stones = ['#a6a49c', '#9e9b99', '#898685', '#ada598', '#99978d', '#b9b0a4', '#857e7a', '#969998'];
+const cobble = new T.IcosahedronGeometry(1);
 // One static batch for the two mouths of the same ridge. +Z in this
 // frame faces the approach, local X spans the opening. The back gets
 // dressed too: both faces are visible from the far side of the bridge.
@@ -140,7 +143,8 @@ export function gateGeometry(openings: readonly Opening[]) {
       a.fromBufferAttribute(n, i).transformDirection(m);
       pt(q.x, q.y, q.z, col, 0.8 + a.y * 0.33 - a.x * 0.16 + a.z * 0.12, im, uv.getX(i), 1 - uv.getY(i));
     }
-    for (const i of g.index!.array) I.push(i + off);
+    if (g.index) for (const i of g.index.array) I.push(i + off);
+    else for (let i = 0; i < p.count; i++) I.push(i + off);
   }
   const box = shape.bind(null, cube);
   function quad(a: Point, b: Point, c: Point, d: Point, col: string, light: number, im = -1) {
@@ -300,7 +304,82 @@ export function gateGeometry(openings: readonly Opening[]) {
         R(-1, 1),
       );
   }
-  function aperture(w: number, top: number, bottom: number) {
+  // The gate is twice as thick as the curtain. Bond the wider courses back
+  // into the wall at staggered joints and slope the last row into the lintel.
+  // The inside ends sit behind the ring of arch stones, not across the bars.
+  function abutments({ lintel, terrain }: NonNullable<Opening['abutment']>, r: number, top: number, bottom: number) {
+    const cap = lintel.min.y, step = courseHeight(cap, lintel.max.y);
+    const wing = (lintel.max.x - lintel.min.x) / 2, back = (lintel.max.z - lintel.min.z) / 2;
+    const rise = 2.05, spring = top - rise;
+    // Tangents to the inner ellipse keep the corner of each stone buried
+    // in the ring even near the keystone, where the curve turns sharply.
+    const cutoff = (y: number, mid: number) => {
+      if (mid >= top) return 0;
+      const k = Math.max(0, (mid - spring) / rise);
+      return Math.max(0, r * (1 - k * (y - spring) / rise) / Math.sqrt(1 - k * k));
+    };
+    for (side of sides) for (const s of sides) {
+      for (let row = 0; cap - row * step > bottom; row++) {
+        const hi = cap - row * step, lo = Math.max(bottom, hi - step);
+        const edge = wing + (row % 2 ? 0.33 : 0.87) + R(-0.14, 0.14);
+        const mid = (hi + lo) / 2;
+        const from = cutoff(lo, mid), to = cutoff(hi, mid);
+        const inner = (y: number) => from + (to - from) * (y - lo) / (hi - lo);
+        const face = (x: number, y: number, relief: number): Point => {
+          const taper = Math.max(0, (x - wing + 0.22) / (edge - wing + 0.22), 1 - (cap - y) / step);
+          return [s * x, y, depth - (depth - back + 0.025) * taper + relief];
+        };
+        for (let x = from; x < edge; ) {
+          let end = x + R(1.06, 1.83);
+          if (x >= wing - 0.2) end = edge;
+          else if (end > wing - 0.75) end = wing - 0.2;
+          const point = (left: boolean, y: number, margin: number, relief: number) =>
+            face(left ? (x === from ? inner(y) : x) + margin : end - margin, y, relief);
+          const grade = terrain.height(X - s * (x + end) / 2, Z - side * depth);
+          const wet = lo < grade + R(0.65, 1.55), col = pick(wet ? damp : stones);
+          const tile = wet ? rng.int(6, 8) : rng.int(0, 5), shade = side > 0 ? 0.77 : 0.86;
+          const h = R(0.017, 0.042);
+          const a = point(true, lo + 0.053, 0.03, h), b = point(false, lo + 0.05, 0.052, h);
+          const c = point(false, hi - 0.061, 0.029, h), d = point(true, hi - 0.067, R(0.026, 0.07), h);
+          const low = point(true, lo, 0, -0.04), high = point(true, hi, 0, -0.04);
+          const farLow = point(false, lo, 0, -0.04), farHigh = point(false, hi, 0, -0.04);
+          quad(a, b, c, d, col, shade, tile);
+          quad(low, farLow, b, a, col, shade * 0.48, tile);
+          quad(d, c, farHigh, high, col, shade * 1.32, tile);
+          quad(low, a, d, high, col, 0.46, tile);
+          quad(b, farLow, farHigh, c, col, 0.38, tile);
+          // Close the seam where two successive rows return at different lengths.
+          if (end === edge) {
+            const inset = (p: Point): Point => [p[0], p[1], back - 0.06];
+            quad(high, farHigh, inset(farHigh), inset(high), col, 0.72, tile);
+            quad(low, farLow, inset(farLow), inset(low), col, 0.4, tile);
+          }
+          x = end;
+        }
+      }
+    }
+    side = 1;
+  }
+  function banks(terrain: Heightfield, r: number) {
+    // Keep the open water readable. Break up the two straight bank seams
+    // with embedded pebbles and short rushes at the actual terrain grade.
+    for (side of sides) for (const s of sides) {
+      for (let j = 0; j < 14; j++) {
+        const x = s * (r + R(-0.16, 1.65)), z = depth + R(0.06, 0.37) + (j % 5) * 0.16;
+        const y = terrain.height(X - x, Z - side * z), size = R(0.085, 0.3);
+        shape(cobble, x, y - 0.025, z, size * 1.3, size * 0.84, size, pick(damp), R(-0.5, 0.5), R(0, pi), rng.int(6, 8));
+        if (j % 4 !== 0) continue;
+        for (let i = 0; i < 11; i++) {
+          const u = x + R(-0.15, 0.15), v = z + R(-0.12, 0.12), lean = R(-0.22, 0.22), h = R(0.31, 0.71);
+          const root = terrain.height(X - u, Z - side * v) - 0.09;
+          quad([u - 0.024, root, v], [u + 0.024, root, v], [u + lean * 0.33, root + h * 0.62, v + 0.035],
+            [u + lean, root + h, v + 0.08], pick(['#454b32', '#6e7145', '#92905b']), 0.83);
+        }
+      }
+    }
+    side = 1;
+  }
+  function aperture(w: number, top: number, bottom: number, bonded: boolean) {
     const r = w / 2,
       spring = water ? top - 2.05 : top,
       rise = top - spring;
@@ -415,16 +494,24 @@ export function gateGeometry(openings: readonly Opening[]) {
         '#403f38',
         0.88,
       );
-      quad(p(a + 0.004, -1.59), p(b - 0.004, -1.59), q(b - 0.004, -1.59), q(a + 0.004, -1.59), col, 0.83, im);
+      quad(p(a + 0.004, -1.59), p(b - 0.004, -1.59), q(b - 0.004, -1.59), q(a + 0.004, -1.59), col, 0.93, im);
+      if (bonded) {
+        quad(q(a, -1.59), q(b, -1.59), q(b, -1.42), q(a, -1.42), col, 0.66, im);
+        if (i % 3 !== 1) {
+          const [x, y] = q((a + b) / 2, 0);
+          petals(x, y, -1.61, 0.2, 7);
+        }
+      }
       if (i % 3 !== 0) {
         const [x, y] = q((a + b) * 0.5, 0);
         petals(x, y, d, 0.22, 10);
       }
     }
-    for (const s of sides) {
+    for (side of bonded ? sides : [1]) for (const s of sides) {
       for (let j = 0; j < 3; j++)
-        ashlar(s * r + (s < 0 ? -0.62 : 0), spring - 0.61 * (j + 1), 0.62, 0.605, 1.61, j ? '#6f7160' : '#958b75');
+        ashlar(s * r + (s < 0 ? -0.62 : 0), spring - 0.61 * (j + 1), 0.62, 0.605, side > 0 ? 1.61 : 1.56, j ? '#6f7160' : '#958b75');
     }
+    side = 1;
     // Seat the outer posts in the jambs. The horizontal ties also extend
     // through the last bars, not just up to their centres.
     const pitch = (r - 0.04) / 9;
@@ -499,7 +586,7 @@ export function gateGeometry(openings: readonly Opening[]) {
   }
   for (const opening of openings) {
     water = opening.water;
-    const { bar, walls, foot } = opening;
+    const { bar, walls, foot, abutment } = opening;
     X = (bar.min.x + bar.max.x) * 0.5;
     Z = (bar.min.z + bar.max.z) * 0.5;
     const span = water ? 'x' : 'z',
@@ -512,6 +599,10 @@ export function gateGeometry(openings: readonly Opening[]) {
         l = center - b[span],
         r = center - a[span];
       const rock = s.tag === 'sakura-gate-rock';
+      if (abutment && !rock) {
+        box((l + r) / 2, (a.y + b.y) / 2, 0, r - l, b.y - a.y, abutment.lintel.max.z - abutment.lintel.min.z - 0.08, '#423f3e');
+        continue;
+      }
       box((l + r) * 0.5, (a.y + b.y) * 0.5, 0, r - l, b.y - a.y, 2 * depth - 0.09, rock ? '#626d71' : '#423f3e');
       for (side of [1, -1]) {
         if (rock) cliff(l, r, a.y, b.y);
@@ -519,7 +610,9 @@ export function gateGeometry(openings: readonly Opening[]) {
       }
       side = 1;
     }
-    aperture(width, bar.max.y, foot);
+    if (abutment) abutments(abutment, width / 2, bar.max.y, foot);
+    aperture(width, bar.max.y, foot, !!abutment);
+    if (abutment) banks(abutment.terrain, width / 2);
   }
   const geo = new T.BufferGeometry();
   geo.setAttribute('position', new T.Float32BufferAttribute(P, 3));

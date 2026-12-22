@@ -4,8 +4,20 @@ import { Rng, type Box3 } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 
 type Point = [number, number, number];
-const stone = ['#a6a49c', '#9e9b99', '#898685', '#ada598', '#99978d', '#b9b0a4', '#857e7a', '#969998'];
-const damp = ['#757665', '#7b796b', '#686b61', '#8a8a78'];
+export const stone = ['#a6a49c', '#9e9b99', '#898685', '#ada598', '#99978d', '#b9b0a4', '#857e7a', '#969998'];
+export const damp = ['#757665', '#7b796b', '#686b61', '#8a8a78'];
+
+// Carry the lintel's courses across the adjoining walls on both banks.
+// Only the lowest (buried) row needs to end at a different height.
+export function courseHeight(base:number, top:number) {
+  const rise=top-.65-base;
+  return rise/Math.max(1,Math.round(rise/.8));
+}
+
+export function riverLintel(solids: readonly Solid[], grate: Box3) {
+  return solids.find(({tag,box:b})=>tag==='king-wall' && b.min.x<=grate.min.x && b.max.x>=grate.max.x &&
+    b.min.z<=grate.min.z && b.max.z>=grate.max.z && b.min.y>=grate.max.y)?.box;
+}
 
 // A turret has three adjacent slide-off slabs, not three narrow towers. Bond
 // them up to their common height and retain the irregular crest above it.
@@ -30,6 +42,8 @@ export function kingWall(solids: readonly Solid[], terrain: Heightfield) {
   const parts = solids.filter(s=>s.tag==='king-wall');
   if (!parts.length) return;
   const {runs,towers} = spans(parts);
+  const grate = solids.find(s=>s.tag==='sakura-water-grate')?.box;
+  const lintel = grate && riverLintel(parts,grate);
   const positions: number[] = [], colors: number[] = [], uv: number[] = [], indices: number[] = [];
   const rng = new Rng(901), tint = new T.Color();
   function vertex([x,y,z]:Point, light:number, tile:number, u:number, v:number) {
@@ -59,8 +73,11 @@ export function kingWall(solids: readonly Solid[], terrain: Heightfield) {
   // Straight courses but irregular stones. A folded lip at the upper edge
   // catches the light; the lower edge sinks into the dark joint. No shelf.
   function masonry({min:a,max:b}: Box3, crest:number) {
-    const w=b.x-a.x, d=b.z-a.z, layers=Math.max(1,Math.round((crest-a.y)/.8));
-    const step=(crest-a.y)/layers;
+    const w=b.x-a.x, d=b.z-a.z;
+    const bank=lintel && a.z===lintel.min.z && b.z===lintel.max.z && b.y===lintel.max.y &&
+      (a.x===lintel.max.x || b.x===lintel.min.x);
+    const step=bank ? courseHeight(lintel.min.y,lintel.max.y) : (crest-a.y)/Math.max(1,Math.round((crest-a.y)/.8));
+    const layers=Math.max(1,Math.round((crest-a.y)/step));
     for(const axis of ['x','z'] as const) for(const sign of [-1,1]) {
       const across=axis==='x', edge=across?'z':'x';
       const face=sign>0?b[edge]:a[edge];
@@ -69,7 +86,8 @@ export function kingWall(solids: readonly Solid[], terrain: Heightfield) {
       const light=across?(sign>0?.86:.77):(sign>0?1:.84);
       quad(p(start,a.y,-.034),p(end,a.y,-.034),p(end,crest,-.034),p(start,crest,-.034),'#48453e',light);
       for(let row=0;row<layers;row++) {
-        const base=a.y+row*step;
+        const high=crest-(layers-row-1)*step-.015;
+        const base=row===0?a.y:crest-(layers-row)*step;
         for(let u=start;u<end-.001;) {
           let next=u+rng.range(.94,2.26);
           if(end-next<.51) next=end;
@@ -77,7 +95,7 @@ export function kingWall(solids: readonly Solid[], terrain: Heightfield) {
           const moss=base<grade+rng.range(.45,1.55);
           const color=rng.pick(moss?damp:stone), tile=moss?rng.int(6,8):rng.int(0,5);
           const shade=light*(row===layers-1?.78:1);
-          const l=u+.012, r=next-.013, y=base+.016, high=base+step-.015;
+          const l=u+.012, r=next-.013, y=base+.016;
           const h=rng.range(.008,.039)+(base-grade<1.2?.021:0);
           const tl=p(l+rng.range(.009,.075),high-.055,h), tr=p(r-.032,high-.045,h);
           const bl=p(l+.02,y+.038,h*.7), br=p(r-rng.range(.01,.085),y+.035,h*.7);

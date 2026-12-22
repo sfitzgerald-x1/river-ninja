@@ -83,6 +83,40 @@ function fixture() {
   return level;
 }
 
+it('bonds both feet and the crown to the King wall on both banks without altering the grate or adding a step', () => {
+  const level = fixture();
+  level.solids = level.solids.filter(s => s.tag?.startsWith('sakura-water-'));
+  for (const s of level.solids) {
+    s.box.min.x -= 0.25;
+    s.box.max.x -= 0.25;
+    s.climbable = false;
+    s.slideTop = s.tag === 'sakura-water-wall';
+  }
+  level.solids.push({id: 25, tag: 'king-wall', material: 'stone', climbable: false, slideTop: true,
+    box: box3(25.5, 8.25, -170.25, 33.5, 15.2, -168.75)});
+  const before = structuredClone(level.solids);
+  const ground = new Heightfield(terrainFromFn(0, -192, 2, 32, 32, () => 3.3));
+  const layout = gateLayout(level, ground).sakura!;
+  expect(layout.handled.size).toBe(4);
+  const geo = gateGeometry(layout.openings);
+  const mesh = new T.Mesh(geo, new T.MeshBasicMaterial({side: T.DoubleSide}));
+  for (const a of Object.values(geo.attributes)) expect(a.array.every(Number.isFinite)).toBe(true);
+  for (const side of [-1, 1]) {
+    const reach = (x: number, y: number) => {
+      const origin = new T.Vector3(x, y, -169.5 + side * 3);
+      const ray = new T.Raycaster(origin, new T.Vector3(0, 0, -side));
+      return 3 - ray.intersectObject(mesh)[0].distance;
+    };
+    for (const x of [26.45, 32.55]) expect(reach(x, 4.16)).toBeGreaterThan(1.55);
+    for (const x of [25.45, 33.55]) expect(reach(x, 5.47)).toBeGreaterThan(0.78);
+    expect(reach(29.5, 7.57)).toBeGreaterThan(reach(29.5, 8.14) + 0.4);
+    expect(reach(29.5, 5.6)).toBeLessThan(0.25); // central iron bar, not a filled arch
+  }
+  expect(level.solids).toEqual(before);
+  geo.dispose();
+  mesh.material.dispose();
+});
+
 it('routes village, toll and palace once each in one level; only the toll seal stands above the keeper', async () => {
   const level = fixture(),
     before = structuredClone([level.solids, level.barredGates]);
