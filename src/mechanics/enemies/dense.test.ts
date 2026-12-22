@@ -139,6 +139,32 @@ describe('a waiting red ambush in dense growth', () => {
     expect(distXZ(stim, w.player.pos), 'it goes where it heard him').toBeLessThan(0.3);
     expect(distXZ(stim, road)).toBeGreaterThan(4);
   });
+  it('posted high above its road: a runner it only HEARS, through a wall, it goes to look for; the road trigger still finds him', () => {
+    const perch: Solid = { id: 8, box: box3(-2, 0, -2, 2, 5, 2), material: 'stone' } as Solid, wallAt: Solid = { id: 9, box: box3(-4, 0, -30, -3, 12, 30), material: 'stone' } as Solid;
+    const build2 = (radius: number, road: Vec3) => {
+      const l = strip(true);
+      return setupReal([spawn(3119, at(0, 5, 0), 0, { groupId: 31, ambush: { at: road, radius } })], at(-9, 0, -16), { ...l, solids: [...l.solids, perch, wallAt] }, 0) as unknown as World;
+    };
+    const until = (w: World) => {
+      for (let i = 0; i < 300 && !sprung(w); i++) w.step(scriptedInput(['forward']));
+      expect(sprung(w)).toBe(1);
+      const spot = { ...w.player.pos };
+      const levels: string[] = [];
+      for (let i = 0; i < 90; i++) {
+        w.step(scriptedInput(['sneak']));
+        levels.push(ninja(w, 3119).awareness());
+      }
+      return { spot, levels, stim: (ninja(w, 3119) as unknown as { stim: Vec3 | null }).stim };
+    };
+    const heard = until(build2(1, at(20, 0, 20)));
+    expect(heard.levels, 'never alert on sound alone').not.toContain('alert');
+    expect(heard.levels.at(-1)).toBe('suspicious');
+    expect(distXZ(heard.stim!, heard.spot), 'it looks where it heard him').toBeLessThan(0.3);
+    // the road trigger, out of its hearing (he walks, wrapped in no growth at all): the exception as on main
+    const l = flatLevel([perch, wallAt]);
+    const w = setupReal([spawn(3119, at(0, 5, 0), 0, { groupId: 31, ambush: { at: at(-9, 0, -4), radius: 6 } })], at(-9, 0, -16), l, 0) as unknown as World;
+    expect(until(w).levels).toContain('alert');
+  });
   it('unseen when it has risen, it is SUSPICIOUS at the spot (the player taken out of sight during the rise)', () => {
     const road = at(0, 0, -8);
     const w = build([waiting(3112, 0, 0, 0, { ambush: { at: road, radius: 3 } })], at(0.4, 0, 6), true, PI);

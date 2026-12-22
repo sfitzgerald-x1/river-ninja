@@ -3054,9 +3054,11 @@ export class NinjaActor implements EnemyActor {
     if (sq.ambushAt !== null) return;
     sq.ambushAt = ctx.time;
     // the ROAD TRIGGER firing is the detection: the player's position now is every sprung member's target
-    sq.ambushTarget = struck === null && ctx.player && ctx.player.alive() ? { ...ctx.player.pos } : null;
-    // noticed or heard in dense growth: they look for him where he was, not at their road point
-    sq.ambushSpot = atHim && sq.ambushTarget ? { ...sq.ambushTarget } : null;
+    const him = struck === null && ctx.player && ctx.player.alive() ? { ...ctx.player.pos } : null;
+    sq.ambushTarget = atHim ? null : him;
+    // noticed or heard in dense growth is not that: they look for him where he was (not at their road point), and one posted
+    // above its road goes to look like any other
+    sq.ambushSpot = atHim ? him : null;
     // the ROSTER from the sim's actors (v5.1): every ambush-marked BLADE of the group, registered with the squad yet or
     // not; the cover patch is the centroid of all their SPAWN points (the struck / killed one included)
     const roster = ctx.actors.filter((a): a is NinjaActor => a instanceof NinjaActor && a.groupId === this.groupId && !!a.ambush && a.admission !== 'inert' && !a.retired && (a.dead || idOwner(ctx, a.id) === a));
