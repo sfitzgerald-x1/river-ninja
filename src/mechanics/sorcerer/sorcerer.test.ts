@@ -116,7 +116,7 @@ describe('flight', () => {
       });
       const over = near / n;
       console.log(`[sorcerer] chased (${gait}) 30 s: ${((100 * near) / n).toFixed(0)} % of the time within 4 m over the ground, longest hang ${worst.toFixed(2)} s, ${s.stats.casts.fan + s.stats.casts.ring} casts, ${s.stats.darts} darts`);
-      expect(over).toBeLessThan(gait === 'running' ? 0.1 : 0.4);
+      expect(over).toBeLessThan(0.1);
       expect(s.stats.casts.fan + s.stats.casts.ring).toBeGreaterThan(4);
       expect(worst).toBeLessThan(1);
     });
@@ -339,19 +339,35 @@ describe('the fan', () => {
     expect(((Math.max(...yaw) - Math.min(...yaw)) * 180) / Math.PI).toBeCloseTo(SORCERER.fan.spreadDeg, 0);
     expect(w.events('playerDamaged').reduce((a, e) => a + (e.p.amount as number), 0)).toBe(1);
   });
-  // (a player who holds one course is hit; one who turns as the bolts leave, or stands and steps aside, is not)
-  it('leads a steady runner by half his seen speed: circling is no shelter, turning back as it leaves him is', () => {
-    const lost = (play: (t: number, w: Arena) => string[]) => {
+  // (a player who holds one course is hit, at any gait; one who turns, stops or rolls once the bolts have left is not)
+  it('leads the player by his seen speed: holding one course is no shelter, answering the bolts is', () => {
+    const lost = (name: string, play: (since: number, fans: number, w: Arena) => InputState) => {
       const w = watcher({}, 16);
-      w.run(30, (t) => facing(w, play(t, w)));
-      return { hearts: w.events('playerDamaged').reduce((a, e) => a + (e.p.amount as number), 0), fans: w.sorcerers[0].stats.casts.fan };
+      w.run(30, (t) => {
+        const left = w.events('throw', (p) => p.ownerId === 301).filter((_, k) => k % 3 === 0);
+        return play(left.length ? t - left[left.length - 1].time : Infinity, left.length, w);
+      });
+      const st = w.sorcerers[0].stats.casts;
+      const hearts = w.events('playerDamaged').reduce((n, e) => n + (e.p.amount as number), 0);
+      console.log(`[sorcerer] 30 s, ${name}: ${hearts} hearts lost to ${st.fan} fans and ${st.ring} rings`);
+      return hearts;
     };
-    const steady = lost(() => ['left']);
-    // turns round 0.25 s after each fan leaves him
-    const turner = lost((t, w) => (w.events('throw', (p) => p.ownerId === 301).filter((_, k) => k % 3 === 0).filter((e) => t - e.time >= 0.25).length % 2 ? ['right'] : ['left']));
-    console.log(`[sorcerer] 30 s of circling him: ${steady.hearts} hearts lost to ${steady.fans} fans; turning back 0.25 s after each fan: ${turner.hearts} to ${turner.fans}`);
-    expect(steady.hearts).toBeGreaterThanOrEqual(2);
-    expect(turner.hearts).toBeLessThan(steady.hearts);
+    const slow = (i: InputState, k: number): InputState => ({ ...i, move: { x: i.move.x * k, y: i.move.y * k } });
+    const REACTS = 0.25;
+    expect(lost('circling at a run', (_t, _n, w) => facing(w, ['left']))).toBeGreaterThanOrEqual(3);
+    expect(lost('circling at 4.25 m/s (half a stick)', (_t, _n, w) => slow(facing(w, ['left']), 0.5))).toBeGreaterThanOrEqual(3);
+    expect(lost('circling at a sneak (2.2 m/s)', (_t, _n, w) => facing(w, ['left', 'sneak']))).toBeGreaterThanOrEqual(3);
+    // (0.25 s after each fan has left him)
+    expect(lost('turning back in answer to each fan', (t, n, w) => facing(w, [(t >= REACTS ? n : n - 1) % 2 === 1 ? 'right' : 'left']))).toBeLessThanOrEqual(1);
+    expect(lost('stopping in answer to each fan', (t, _n, w) => facing(w, t >= REACTS && t < 1.6 ? [] : ['left']))).toBeLessThanOrEqual(1);
+    const rolls = (t: number, from: number) => (t >= from && t < from + FIXED_DT ? ['dodge'] : []);
+    expect(lost('rolling back the other way in answer to each fan', (t, _n, w) => facing(w, [t >= REACTS && t < REACTS + 0.45 ? 'left' : 'right'], rolls(t, REACTS)))).toBeLessThanOrEqual(1);
+    expect(lost('rolling through the bolts as they arrive', (t, _n, w) => facing(w, ['right'], rolls(t, 1.05)))).toBeLessThanOrEqual(1);
+    // (information: a roll is no faster than a run and guards 0.03-0.3 s of it: too early and along the same course, it does not help)
+    lost('rolling too early, along the same course', (t, _n, w) => facing(w, ['right'], rolls(t, 0.75)));
+    // (information: running at him he is off the screen and uses the ring; running away the player is soon off his ground)
+    lost('running straight at him', (_t, _n, w) => facing(w, ['forward']));
+    lost('running straight away from him, camera on him', (_t, _n, w) => facing(w, ['back']));
   });
   // the Lead's row: through the game's camera, no fan begins while any of him is off the player's screen
   for (const [name, play] of [

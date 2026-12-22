@@ -82,6 +82,9 @@ export interface SorcererDebug {
 
 const LIVE = new WeakMap<object, Map<number, SorcererActor>>();
 
+/** rad/s: the most of a player's turning he follows with a fan (a sharp turn is not taken for a circle). */
+const TURN_MAX = 1.2;
+
 export class SorcererActor implements EnemyActor, PressureArcher {
   readonly id: number;
   readonly kind = 'ninja' as const;
@@ -127,6 +130,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private sinceSeen = Infinity;
   private lastKnown: Vec3 | null = null;
   private lastKnownVel: Vec3 = { x: 0, y: 0, z: 0 };
+  /** How fast the player's course is seen to turn, rad/s, smoothed over about a quarter of a second. */
+  private seenTurn = 0;
   private lastKnownAt = -Infinity;
   private prevPlayerPos: Vec3 | null = null;
   private prevReturns: number | null = null;
@@ -369,6 +374,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.dartUntil = -Infinity;
     ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level, reason });
   }
+  private watchCourse(vel: Vec3, dt: number): void {
+    const was = this.lastKnownVel;
+    const moving = Math.hypot(vel.x, vel.z) > 1 && Math.hypot(was.x, was.z) > 1 && dt > 0;
+    const turn = moving ? clamp(wrapAngle(yawOf(vel) - yawOf(was)) / dt, -TURN_MAX, TURN_MAX) : 0;
+    this.seenTurn += (turn - this.seenTurn) * Math.min(1, dt / 0.25);
+  }
   private know(at: Vec3, vel: Vec3 | null, time: number): void {
     if (time < this.lastKnownAt) return;
     this.lastKnown = { ...at };
@@ -454,6 +465,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.seen = true;
       this.sinceSeen = 0;
       this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * ctx.dt);
+      this.watchCourse(p.vel, ctx.dt);
       this.know(p.pos, p.vel, ctx.time);
       if (this.aware === 'alert') this.squad!.share(p.pos, ctx.time, 3);
     } else drain();
@@ -692,7 +704,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.stats.casts.ring++;
     } else if (spell === 'fan' && p && p.alive() && this.sinceSeen <= NINJA.trackGrace && this.castAt) {
       const chest = this.seen ? chestOf(p) : { x: this.castAt.x, y: this.castAt.y + 1, z: this.castAt.z };
-      for (const b of this.fire.castFan(ctx, { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chest, this.lastKnownVel, this.deps)) noteArrow(ctx.physics, b, this, p.id);
+      for (const b of this.fire.castFan(ctx, { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chest, this.lastKnownVel, this.seenTurn, this.deps)) noteArrow(ctx.physics, b, this, p.id);
       this.stats.casts.fan++;
     } else {
       this.stats.calledOff++; // the player is out of his sight: nothing leaves his hand

@@ -27,8 +27,8 @@ export const SORCERER = {
   keepMax: 18, // … and well inside the throw's auto-target (24 m) and lock-on (30 m)
   castRange: 22, // the farthest he casts from
   drift: 2.4, // m/s between casts, while the distance suits him
-  fly: 9, // m/s backing away or closing up: a little faster than the player's run (8.5), slower than his sprint (12.5), and what a throw leads in full (COMBAT.throwLeadSpeedCap)
-  dart: { within: 8, speed: 18, reach: 13, every: 0.8 }, // a player this near (m) is left behind in one committed dart, past him if there is no room behind; s between darts
+  fly: 11, // m/s backing away or closing up: faster than the player's run (8.5), slower than his sprint (12.5). (At 9 a player who kept running at him held him inside 12.5 m, half out of the frame, for 80 % of the time, on open ground)
+  dart: { within: 8, speed: 18, reach: 13, every: 0.4 }, // (every 0.8: a sprinter was under him 37 % of the time, nearly all of it at the edge of his ground; at 0.4 never) a player this near (m) is left behind in one committed dart, past him if there is no room behind; s between darts
   sidestep: false as boolean, // VARIANT (the Lead's, off until measured): outside his charge he darts aside from a shuriken thrown at him from more than sideFrom m; charging he cannot
   sideFrom: 8,
   side: 4.5, // m of that dart
@@ -44,7 +44,7 @@ export const SORCERER = {
   shaken: 2.0, // s at least from a hit to his next charge
   shove: 6, // m/s
   // --- spells ---
-  fan: { bolts: 3, spreadDeg: 40, speed: 14, gravity: 9, radius: 0.25, life: 2.6, damage: 1, lead: 0.5 }, // lead: the share of the player's SEEN speed the middle bolt is aimed ahead by, as the archers' arrows are (ARCHER.lead): holding one course is hit, turning or stopping is not
+  fan: { bolts: 3, spreadDeg: 40, speed: 14, gravity: 9, radius: 0.25, life: 2.6, damage: 1, low: 0.4 }, // low: m under the chest it is aimed (the bolts come down steeply, so one a little long still meets the body). The middle bolt goes where the player's SEEN speed and turning take him: holding one course is hit, turning, stopping or rolling is not. (The archers' half share of the speed fell behind a runner: 1 heart lost to 7 fans)
   ring: { outer: 2.0, closeTime: 0.5, thickness: 0.8, damage: 1, knockback: 2 }, // 2.0 m (the Lead's ruling): from its centre, 0.35 s after the mark, moving or rolling straight out gets clear; sneaking out is not promised (he has been seen)
   patch: { radius: 0.75, burn: 2.5, grace: 0.5, hurtHeight: 0.6 },
   // --- fairness ---
@@ -185,10 +185,22 @@ export class Fire {
   }
 
   // ---- the fan
-  castFan(ctx: SimContext, from: Vec3, chest: Vec3, going: Vec3, deps: EnemyDeps): Bolt[] {
+  /** Where a player seen going `going`, his course turning by `turn` rad/s, will be in `t` s: running straight on is a
+   *  line, circling the caster with the camera on him an arc. Fixed as the bolts leave: nothing homes. */
+  private ahead(at: Vec3, going: Vec3, turn: number, t: number): Vec3 {
+    const v = Math.hypot(going.x, going.z);
+    const h = Math.atan2(going.x, going.z);
+    // (the middle of the arc's heading, and the chord it makes)
+    const half = (turn * t) / 2;
+    const chord = v * t * (Math.abs(half) > 1e-4 ? Math.sin(half) / half : 1);
+    return { x: at.x + Math.sin(h + half) * chord, y: at.y, z: at.z + Math.cos(h + half) * chord };
+  }
+  castFan(ctx: SimContext, from: Vec3, chest: Vec3, going: Vec3, turn: number, deps: EnemyDeps): Bolt[] {
     const F = SORCERER.fan;
-    const t = solveShot(from, chest, BOLT).flight * F.lead;
-    const shot = solveShot(from, { x: chest.x + going.x * t, y: chest.y, z: chest.z + going.z * t }, BOLT);
+    const aim = { x: chest.x, y: chest.y - F.low, z: chest.z };
+    let shot = solveShot(from, aim, BOLT);
+    // (a place farther off takes longer to reach: asked again with the longer flight)
+    for (let i = 0; i < 3; i++) shot = solveShot(from, this.ahead(aim, going, turn, shot.flight), BOLT);
     const flat = Math.hypot(shot.dir.x, shot.dir.z);
     const mid = yawOf({ x: shot.dir.x, y: 0, z: shot.dir.z });
     const out: Bolt[] = [];
