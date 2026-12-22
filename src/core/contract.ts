@@ -915,11 +915,15 @@ export interface Battle {
   gap: number;
   /** At most `max` members on foot within `within` m of the player by their own steps; one he walks up to backs away. Absent = no limit. */
   pressing?: { max: number; within: number };
-  /** ONE FIGHT ON ONE GROUND: inside any of these boxes seen from above (height ignored), edges inside. With the player's feet outside
-   *  it nothing of his hurts or wakes a member and none sees, hears or answers him (what was in the air as he left still lands). Every
-   *  member's post lies on it. 10 s outside, added up over one attempt, and the battle is as it was: every member whole, back and at its
-   *  post. A member killed in a battle not yet won is never saved as dead. Absent = none of this (the turn alone). */
+  /** ONE FIGHT ON ONE GROUND: inside any of these boxes seen from above (height ignored), edges inside.
+   *  Nothing crosses its edge until the battle is won, in either direction, for members and everyone else alike: no sight, no hearing, no
+   *  pursuit, no hit, the player's or an enemy's; no ambush or arena is sprung by a player on it (what was in the air or already warned of
+   *  still lands). Won, it is ordinary ground. Every member's post lies on it. 10 s outside, added up over one attempt, and the battle is
+   *  as it was: every member whole, back and at its post. A member killed in a battle not yet won is never saved as dead. Absent = none of this (the turn alone). */
   ground?: Box3[];
+  /** At most `max` members UP at once; the others wait unseen and come as those fall. A waiting member counts as living. Only a class
+   *  that can wait unseen (the white assassins) is held back. Absent = all at once. */
+  up?: { max: number };
   /** Wisps of a battle: one rises as it begins, one from `from` (a point on the ground) after each member's fall, two at a time at
    *  most. Never a kill. The battle is won when the last member AND the last wisp are gone. Needs `ground`. Absent = none. */
   wisps?: { from: Vec3 };
