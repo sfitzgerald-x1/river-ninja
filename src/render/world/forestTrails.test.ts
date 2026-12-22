@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../../world';
+import { FOREST_DESIGN } from '../../world/journey/forestHunt.design';
 import { huntFloor, plantFloor } from './forestFloor';
 import { WalkingPaths, trail } from './paths';
 
@@ -50,11 +51,27 @@ for(const seed of [1,2,3]) it(`seed ${seed}: no cane on a trail or leaning over 
       if(at(x,z)<240) cut.push(`${id} at ${x.toFixed(1)}, ${z.toFixed(1)}: ${at(x,z)}`);
     }
   }
-  expect(junctions).toBe(20);
+  // (every place of the design that two trails or more end at)
+  const ends=FOREST_DESIGN.trails.flatMap(p=>[p.a,p.b]);
+  expect(junctions).toBe(FOREST_DESIGN.nodes.filter(n=>n.kind!=='glade' && ends.filter(id=>id===n.id).length>1).length);
   expect(cut).toEqual([]);
-  // The way to the bridge is worn right up to its planks.
-  const bridge=lines.find(p=>trails.some(q=>q.id===p.id && q.surface==='boards'))!;
-  const bare=bridge.points.filter(({x,z})=>at(x,z)<240 && !decks.some(({min,max})=>x>min.x && x<max.x && z>min.z-.6 && z<max.z+.6));
-  expect(bare.map(p=>p.z)).toEqual([]);
+  // The way to each bridge is worn right up to its planks.
+  const bridges=lines.filter(p=>trails.some(q=>q.id===p.id && q.surface==='boards'));
+  expect(bridges).toHaveLength(FOREST_DESIGN.trails.filter(p=>p.bridge).length);
+  const bare=bridges.flatMap(p=>p.points).filter(({x,z})=>at(x,z)<240 && !decks.some(({min,max})=>x>min.x-.6 && x<max.x+.6 && z>min.z-.6 && z<max.z+.6));
+  expect(bare.map(p=>`${p.x.toFixed(1)}, ${p.z.toFixed(1)}`)).toEqual([]);
+  // The climb is in plain view from the first bridge: no cane stands between its far end and the opening's mouth (its whole
+  // width), or on the slope between the rock walls.
+  const node=(id:string)=>FOREST_DESIGN.nodes.find(n=>n.id===id)!, eye=node('B1E'), foot=node('E1'), top=node('E2');
+  const near=(x:number,z:number,p:{x:number;z:number},q:{x:number;z:number})=>{
+    const dx=q.x-p.x,dz=q.z-p.z,u=Math.min(1,Math.max(0,((x-p.x)*dx+(z-p.z)*dz)/(dx*dx+dz*dz)));
+    return Math.hypot(x-p.x-u*dx,z-p.z-u*dz);
+  };
+  const blocked:string[]=[];
+  for(let i=0;i<roots.length;i+=4) {
+    const x=roots[i],z=roots[i+2];
+    if(near(x,z,foot,top)<4.5 || [-3,0,3].some(o=>near(x,z,eye,{x:foot.x+o,z:foot.z})<1.2)) blocked.push(`${x.toFixed(1)}, ${z.toFixed(1)}`);
+  }
+  expect(blocked).toEqual([]);
   map.dispose();
 },120_000);

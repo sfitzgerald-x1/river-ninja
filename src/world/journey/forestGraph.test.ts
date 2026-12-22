@@ -8,6 +8,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../ascent/journey';
 import { forestGraph } from './forestGraph';
+import { FOREST_DESIGN } from './forestHunt.design';
 import { longForm } from './mode';
 
 describe("the forest's route graph", () => {
@@ -67,7 +68,8 @@ describe("the forest's route graph", () => {
       expect(G.edges.filter((e) => e.kind === 'sneak').length).toBe(2 * hides.length);
       // (GS → GN: a plain walk; the run gap is out of the forest — `forestRunGap.ts`)
       const gap = G.edges.find((e) => e.from === 'GS' && e.to === 'GN');
-      expect(gap?.kind).toBe('walk');
+      // (only while the design has it: the bigger valley's step 1 is the lit way alone)
+      expect(gap?.kind).toBe(FOREST_DESIGN.gap ? 'walk' : undefined);
       expect(gap?.recipe).toBeUndefined();
     });
 });
