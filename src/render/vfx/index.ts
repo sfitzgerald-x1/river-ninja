@@ -1160,8 +1160,10 @@ export class InkVfx implements VfxSystem {
       bus.on('gateNudge', e => this.gateNudge.push(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('abilityUnlocked', e => {
         const dye = e.id === 'phase' ? spectral : e.id === 'berserk' ? gold : ember;
-        const bell = this.stroke('unlock', e.pos, 1.2);
-        this.ground(bell, 0.07); bell.color = dye;
+        // (at the boss as he falls: the player has his power from this step on)
+        const bloom = this.stroke('unlock', e.pos, 1.2), floor = this.sample?.(e.pos.x, e.pos.z, e.pos.y);
+        if (floor) bloom.pos.y = floor.y; // (a boss may fall in the air)
+        this.ground(bloom, 0.07); bloom.color = dye;
         this.scatter(e.pos, up, 54, 3.4, 0.14, dye, Stamp.Brush, true);
         this.scatter(e.pos, up, 34, 2.7, 0.057, ink, Stamp.Bead, true);
       }),

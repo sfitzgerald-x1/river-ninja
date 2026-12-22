@@ -4,7 +4,7 @@
 // One save per level and seed (`river-ninja.run.<level>.<seed>`), written by ONE tab at a time (RunStore: the Web Locks
 // API picks the writer; other tabs play but never save). It holds everything a resume needs: the last village
 // shrine reached (and its validated resume pose), the run clock, kills (+ the spawn ids already counted), deaths, the
-// bosses beaten, the bells rung and abilities granted, the spawn ids that stay dead and the spent pickups.
+// bosses beaten, the abilities granted, the spawn ids that stay dead and the spent pickups.
 //   - practice starts (?at=…) never read or write it (RunStore with practice = true is inert);
 //   - a victory clears it, and so does "New run" (?newrun or the pause-screen button);
 //   - escorts of a boss that is NOT beaten are never persisted as dead (Mechanics Lead amendment): the whole group comes
@@ -44,7 +44,8 @@ export interface RunSave {
   /** Bosses beaten in BOSS_ORDER (RunTracker's count). */
   bosses: number;
   beaten: BeatenFort[];
-  /** Fort ids whose shrine bell has been rung. */
+  /** UNUSED, written empty: fort ids whose shrine bell had been rung, from when a boss's ability waited at his bell. Kept so
+   *  old saves and older builds still read each other's; the abilities come from `abilities` and `beaten`. */
   rung: number[];
   abilities: AbilityId[];
   /** Spawn ids that stay dead (ordinary enemies; never the escort of an unbeaten boss). */
