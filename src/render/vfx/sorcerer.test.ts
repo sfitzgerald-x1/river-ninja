@@ -41,12 +41,12 @@ describe('the sorcerer\'s fire', () => {
     const s = new T.Scene(); expect(flameOf(s)).toBe(FLAMES.ochre); expect(flameOf(undefined)).toBe(FLAMES.ochre);
     s.userData.sorcererPalette = 'mulberry'; expect(flameOf(s)).toBe(FLAMES.mulberry); s.userData.sorcererPalette = 'pink'; expect(flameOf(s)).toBe(FLAMES.ochre);
   });
-  it('the flame in his hand grows through the charge, goes with the release, and is out while he is struck or dead', () => {
+  it('the flame in his hand grows through the charge, goes with the release, and is out while he is struck, open to a blow or dead', () => {
     const at = (castPhase: string, castT: number) => handFlame(him({ castPhase, castT }));
     const grow = [handFlame(him()), at('charge', 0), at('charge', 0.3), at('charge', 0.7), at('charge', 1)];
     for (let i = 1; i < grow.length; i++) expect(grow[i]).toBeGreaterThan(grow[i - 1]);
     expect(at('charge', 1)).toBe(1); expect(at('release', 1)).toBeCloseTo(handFlame(him()), 9);
-    for (const o of [{ hp: 0 }, { presence: 0 }, { anim: 'hurt' }, { anim: 'stagger' }]) expect(handFlame(him(o)), JSON.stringify(o)).toBe(0);
+    for (const o of [{ hp: 0 }, { presence: 0 }, { anim: 'hurt' }, { anim: 'stagger' }, { exposed: true }]) expect(handFlame(him(o)), JSON.stringify(o)).toBe(0);
   });
   it('sits just over his own published palm; beside him before one is published', () => {
     const s = new T.Scene(), out = new T.Vector3(); s.userData.sorcererPalms = new Map([[5, v3(1, 2, 3)]]);
