@@ -10,17 +10,20 @@
 // His men start no swing while he guards, winds the reaping swing up or recovers from it, and the three never show two
 // warnings at once (bandit.ts LEADER_OF_SQUAD). After an attack he steps back and leaves them their turn.
 import type { Actor, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
-import { angleDiff, clamp, distXZ, forwardFromYaw, type Vec3 } from '../../core/math';
+import { angleDiff, clamp, distXZ, forwardFromYaw, type Box3, type Vec3 } from '../../core/math';
 
-import { Health, type HitResultEx } from '../shared/damage';
+import { Health, isThrownHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import type { EnemyDeps } from '../shared/enemy';
 import { facingWedge, type Wedge } from '../shared/hitbox';
 import { yawToward } from '../shared/targeting';
-import { BANDIT, COMBAT } from '../shared/tuning';
-import { BANDIT_AI, BanditActor, LEADER_OF_SQUAD, type SquadLeader } from './bandit';
+import { BANDIT } from '../shared/tuning';
+import { BoundsMemo } from './common';
+import { BANDIT_AI, BanditActor, H, LEADER_OF_SQUAD, R, type SquadLeader } from './bandit';
 
 export const LIEUTENANT = {
   hp: 90, // the lead's start; measured at 90 / 110 / 130
+  height: 1.9, // m, his drawn height (his men: 1.7)
+  swingRadius: 2.4, // his ordinary swing reaches as far as his own long cleaver, not the bandit's 1.6 (Characters measures the tip)
   reap: {
     telegraph: 0.8,
     lock: 0.2, // s before the cut from which he no longer turns
@@ -52,24 +55,23 @@ export const LIEUTENANT = {
   stepBack: 4.2, // m he falls back to while it is their turn
   crowd: 2.2, // m: a player who stays this close on him gets the guard instead
   finishHpFrac: 0.5,
+  // the order of his attacks (measured variants; the approved design is false / 0.5 / false)
+  opensWithReap: false,
+  reapChance: 0.5, // that the reaping swing follows ONE ordinary swing (after two it always does)
+  answers: false, // a broken guard is answered: out of the stagger he attacks at once, without raising it again first
+  answerWithin: 0.6, // s he tries to
+  menFirst: 0, // s at the start of the fight that belong to his men: he hangs back (a player close on him meets the guard)
+  drawnAny: false, // two bounces draw whichever attack is next, not always the ordinary swing
 } as const;
 
-/** What breaks a raised guard: the Ronin's list. (A light counter after a perfect dodge cannot be told from any other light
- *  swing by the hit alone: its heavy form breaks it, its light form bounces.) */
+/** What breaks a raised guard: what breaks the Ronin's PLAIN guard (wanderer.ts breaks()), so that the one teaches the other.
+ *  Any `heavy` blow: the heavy stroke, the launcher, a counter after a perfect dodge (light or heavy) — and, not to be told
+ *  from that counter, a well-timed third swing — and the charged spin, the sprint attack, the drop attack, a direct Fire. And
+ *  the slide's leg cut, which takes him down. */
 export function breaksGuard(hit: HitInfo): boolean {
-  switch (hit.kind) {
-    case 'heavy':
-    case 'launcher':
-    case 'sprintSlash':
-    case 'legSweep':
-      return true;
-    case 'drop':
-      return !!hit.heavy;
-    case 'spin':
-      return ((hit as { poiseDamage?: number }).poiseDamage ?? 0) >= COMBAT.spin.poiseMax - 1e-6;
-    default:
-      return false;
-  }
+  const m = hit as MechanicsHitInfo;
+  if (hit.kind === 'fire') return isThrownHit(hit) && m.splash !== true;
+  return !!hit.heavy || !!m.pierce || hit.kind === 'spin' || hit.kind === 'sprintSlash' || hit.kind === 'drop' || hit.kind === 'legSweep';
 }
 
 export class LieutenantActor extends BanditActor implements SquadLeader {
@@ -77,7 +79,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   /** Shared isMajorEnemy: a stealth strike is never a kill. */
   readonly major = true;
   private reaping = false;
-  private swings = 0; // ordinary swings since the last reaping swing
+  private swings = LIEUTENANT.opensWithReap ? 2 : 0; // ordinary swings since the last reaping swing
   private guardUp = false;
   private guardT = 0;
   private guardLen = 0;
@@ -85,8 +87,18 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   private bounced: number[] = [];
   private broken = false;
   private yieldUntil = -Infinity;
+  private opened = false;
+  /** Seconds left in which he answers his broken guard. */
+  private answer = 0;
   /** Bench counters. */
   readonly stats = { guards: 0, breaks: 0, bounces: 0, reaps: 0, swings: 0 };
+
+  /** 1.9 m while he stands (seated or down: a bandit's low body). His walking still fits through what a bandit's does. */
+  override bounds(): Box3 {
+    const b = super.bounds();
+    return b.max.y - b.min.y < H - 1e-6 ? b : this.tall.get(this.pos, R, LIEUTENANT.height);
+  }
+  private readonly tall = new BoundsMemo();
 
   // ---------------------------------------------------------------- the guard
   guardLevel(): 'deflect' | 'open' {
@@ -113,7 +125,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   override receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     const p = ctx.player;
     const his = !!p && hit.attackerId === p.id;
-    if (his && this.guardLevel() === 'deflect' && this.inFront(p.pos) && hit.kind !== 'assassination' && hit.kind !== 'fire') {
+    if (his && this.guardLevel() === 'deflect' && this.inFront(p.pos) && hit.kind !== 'assassination' && (hit.kind !== 'fire' || breaksGuard(hit))) {
       if (!breaksGuard(hit)) {
         this.squad?.wake();
         this.becomeAlert(ctx, 'hit', { ...p.pos });
@@ -131,6 +143,10 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
         // (whatever broke it, he reels: a leg cut's fall is the one that takes him down instead)
         if (this.action !== 'down') this.setAction('stagger', LIEUTENANT.guard.stagger);
         this.broken = true;
+        if (LIEUTENANT.answers) {
+          this.answer = LIEUTENANT.answerWithin;
+          if (this.stats.reaps === 0 || this.swings > 0) this.swings = 2; // the reaping swing, unless it was his last attack
+        }
         return { ...r, staggered: true };
       }
       return r;
@@ -168,6 +184,20 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     const t = this.target(ctx);
     const level = !!t && this.grounded && Math.abs(t.at.y - this.pos.y) <= 1;
     const d = t ? distXZ(this.pos, t.at) : Infinity;
+    if (!this.opened) {
+      this.opened = true;
+      if (LIEUTENANT.menFirst > 0) this.yieldUntil = Math.max(this.yieldUntil, ctx.time + LIEUTENANT.menFirst);
+    }
+    // HIS ANSWER to a broken guard: the next attack, before any new guard
+    if (this.answer > 0 && t && level && !this.guardUp) {
+      this.answer -= ctx.dt;
+      this.wantYaw = yawToward(this.pos, t.at);
+      if (this.attack(ctx, t.actor, t.at, d, false)) {
+        this.answer = 0;
+        return;
+      }
+      if (this.answer > 0 && d <= G.range) return;
+    }
     const theirs = !this.guardUp && ctx.time < this.yieldUntil && this.menAlive();
     if (!t || !level || d > (theirs ? LIEUTENANT.stepBack + 1 : G.range + (this.guardUp ? 0.8 : 0))) {
       this.lower(ctx);
@@ -213,7 +243,10 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   /** One attack out of the guard: `riposte` = the ordinary swing two bounces drew. */
   private attack(ctx: SimContext, foe: Actor, at: Vec3, d: number, riposte: boolean): boolean {
     this.rearmAt = -Infinity;
-    const reap = !riposte && this.swings > 0 && (this.swings >= 2 || d > BANDIT_AI.swingStart || this.rng.chance(0.5));
+    // (no attack started that he knows cannot arrive: nothing solid between them, for either swing)
+    if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 1, z: this.pos.z }, { x: at.x, y: at.y + 1, z: at.z })) return false;
+    const due = this.swings > 0 && (this.swings >= 2 || d > BANDIT_AI.swingStart || this.rng.chance(LIEUTENANT.reapChance));
+    const reap = due && (!riposte || LIEUTENANT.drawnAny);
     if (reap) {
       if (!this.canReach(ctx, foe, at, d) || !this.openStrike(ctx, at, LIEUTENANT.reap.telegraph, 'sweep')) return false;
       this.reaping = true;
@@ -228,12 +261,11 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     this.stats.swings++;
     return true;
   }
-  /** (the lead: no attack started that he knows cannot arrive) step and blade reach him, nothing solid between, footing for the step. */
+  /** Step and blade reach him, and there is footing for the step. */
   private canReach(ctx: SimContext, foe: Actor, at: Vec3, d: number): boolean {
     const L = LIEUTENANT.reap;
     const b = foe.bounds();
     if (d > L.step + L.radius + (b.max.x - b.min.x) / 2 - 0.3) return false;
-    if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 1, z: this.pos.z }, { x: at.x, y: at.y + 1, z: at.z })) return false;
     const s = Math.min(L.step, Math.max(0, d - BANDIT_AI.shuffleStop));
     const l = Math.max(d, 1e-3);
     return s < 1e-3 || this.supported(ctx, this.pos, this.pos.x + ((at.x - this.pos.x) / l) * s, this.pos.z + ((at.z - this.pos.z) / l) * s);
@@ -293,7 +325,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     return this.reaping ? 0 : super.cutTilt();
   }
   override wedge(): Wedge {
-    if (!this.reaping) return super.wedge();
+    if (!this.reaping) return { ...super.wedge(), radius: LIEUTENANT.swingRadius };
     const L = LIEUTENANT.reap;
     const c = { x: this.pos.x, y: this.pos.y + 1, z: this.pos.z };
     return { ...facingWedge(c, this.action === 'active' ? this.attackYaw : this.yaw, L.radius, L.arcDeg, 0), yMin: this.pos.y + L.low, yMax: this.pos.y + L.high };
@@ -304,6 +336,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     return {
       ...v,
       ninjaClass: 'lieutenant',
+      height: v.height < H - 1e-6 ? v.height : LIEUTENANT.height,
       // which swing is running, through its warning, cut and recovery: 0 the ordinary one, 1 the reaping swing
       comboIndex: this.reaping ? 1 : 0,
       ...(this.reaping && this.action === 'windup' ? { telegraph: 'sweep' as const } : {}),
