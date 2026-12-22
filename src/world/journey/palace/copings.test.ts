@@ -14,6 +14,7 @@ import { longForm } from '../mode';
 import { COPING, COPINGS_OF, copable, GATE1_CAPS_OF } from './copings';
 import { withoutSplinters } from './forecourt';
 import { LADDER } from './kit';
+import { asBuilt } from './lift.testkit';
 import { PALACE_STAGES } from './palace';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
@@ -25,7 +26,7 @@ function built(seed: number, on: boolean): Level {
   PALACE_STAGES.outerWall = false; // (and the outer wall's: `fortressCap.test.ts`)
   PALACE_STAGES.gate1Tops = false; // (and gate 1's top five pieces: `gate1Top.test.ts`)
   try {
-    return buildJourney(seed);
+    return asBuilt(() => buildJourney(seed));
   } finally {
     PALACE_STAGES.copings = true;
     PALACE_STAGES.hallRoof = true;
@@ -226,7 +227,7 @@ describe('the thick gatehouse tops', () => {
   it('five of them stand over the walls beside them (81 and 86.8); of the other high barriers only the sanmon’s lintel is as wide, and that ends in a slide-off piece (gate1Top.test.ts)', () => {
     // (#2313 on seed 1, 2.8 m deep, stays at 80: 8.5 m over the highest top he can stand on within 40 m, yard wall #2167 at 71.5; the palace
     //  owner, by the lead's 8.2 m)
-    const L = buildJourney(1), dy = NORTH_LIFT_OF.get(L)?.dy ?? 0; // (the new valley raises the whole palace)
+    const L = asBuilt(() => buildJourney(1)), dy = NORTH_LIFT_OF.get(L)?.dy ?? 0; // (the new valley raises the whole palace)
     const at = (y: number, s: Solid) => Math.abs(s.box.max.y - y - dy) < 1e-6;
     const sanmon = (s: Solid) => s.tag === 'lintel' && s.box.min.x <= 24.98 && s.box.max.x >= 31.02 && s.box.min.z === 787.8 && s.box.max.z === 790.6 && at(79.7, s); // (24.98 … 31.02, or on over the round posts beside it to the yard wall's ends)
     const thick = L.solids.filter((s) => ['court-wall', 'yard-wall', 'gatehouse', 'lintel'].includes(s.tag ?? '') && s.box.min.z >= 780 && s.box.max.y > 79.5 + dy && !s.slideTop && Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) > 1.5 && !sanmon(s));

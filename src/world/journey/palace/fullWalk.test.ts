@@ -27,7 +27,7 @@ import { buildJourney } from '../../ascent/journey';
 import { FORECOURT } from './forecourt';
 import { GARDEN } from './garden';
 import { searchWell, SKIP_ROUTES, skipRun, WELL_STARTS, wellWall, type WellResult } from './fullWalk.testkit';
-import { fortGraph } from './graph';
+import { fortGraph, palaceLift } from './graph';
 import { LADDER } from './kit';
 import { MAIN_WAY, WEST_WAY } from './palace';
 
@@ -69,6 +69,8 @@ const SHRINES: { name: string; x: number; z: number; next: number }[] = [
 
 // ——— the level, built once, and which pieces stand on it ———
 const BUILT = buildJourney(1);
+/** the new valley's lift: the heights below are the ones the palace is built at */
+const UP = palaceLift(BUILT);
 const copy = (): Level => structuredClone(BUILT);
 const palaceSpawns = (L: Level): EnemySpawn[] => L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522);
 const gateOf = (L: Level, id: number): BarredGate => {
@@ -248,7 +250,7 @@ function push(run: Run, g: BarredGate): number {
  *  player goes, and back to the way. Its own ways out are `garden.test`'s; here they only let the walk go on. */
 function outOfTheMoat(run: Run): void {
   const M = GARDEN.moat, p = run.player.pos;
-  if (p.y > LADDER.floor - 1 || p.x < M.x0 - 1 || p.x > M.bankX[1] + 0.5 || p.z < M.z0 || p.z > M.z1) return;
+  if (p.y > LADDER.floor + UP - 1 || p.x < M.x0 - 1 || p.x > M.bankX[1] + 0.5 || p.z < M.z0 || p.z > M.z1) return;
   const bank = M.bank.reduce((a, c) => (Math.abs(c - p.z) < Math.abs(a - p.z) ? c : a)), x = (M.x0 + M.bankX[0]) / 2;
   const r = driveRoute(run.sim, run.player, [{ x: p.x, z: p.z }, { x, z: p.z }, { x, z: bank }, { x: M.bankX[1] + 4, z: bank }], { legTimeout: 15, arrive: 0.6 });
   expect(r.failure ?? null, `out of the moat: he is at ${at(run.player.pos)}`).toBeNull();
@@ -331,7 +333,7 @@ function comeTo(run: Run, pos: Vec3): void {
   (run.player as unknown as { body: { reset(p: Vec3, ph: PhysicsWorld): void } }).body.reset({ x: pos.x, y: pos.y + 0.02, z: pos.z }, run.sim.physics);
 }
 /** a start in the gate box */
-const atTheGateBox = (L: Level): Vec3 => ground(L, WAY[0][0], WAY[0][1], 66);
+const atTheGateBox = (L: Level): Vec3 => ground(L, WAY[0][0], WAY[0][1], 66 + UP);
 
 /** He dies in front of a shut gate, and the game puts him back (`resumeAfterDeath` in `game/main.ts`; its boss-fort squads aside). */
 function dieAndResume(run: Run): void {
@@ -462,6 +464,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     { gate: 8, where: 'just inside the east doorway', kind: 'on', x: 20.6, y: 78, z: 920, wide: true },
     { gate: 8, where: 'the farthest place, the south-east plinth', kind: 'on', x: 20.9, y: 79, z: 907, wide: true },
   ];
+  for (const q of PLACES) q.y += UP;
   // THE SIDE WAYS OUT (the lead's ruling): the only places touching these courts where the whites may stay down with him standing there.
   // At each he is not held — he walks back in with every gate from this court on still barred — and doing so raises them at once, with
   // their cue, and no cut lands before their full tell has run. A fourth such place fails its own `the next squad rises` step.
@@ -748,8 +751,8 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   // that is no second rising. They fall, and only then the gate lifts.
   step('the drill yard’s whites withdraw while he stands where they can’t reach him, come back as he comes down, and hold their gate all the while', [GARRISON, GATES, RISE, UNSEEN], () => {
     const L = copy(), c = COURTS.find((q) => q.id === 2)!, run = start(L, atTheGateBox(L), 0, { spawns: L.spawns.enemies.filter((e) => [...c.first, ...c.second].includes(e.groupId)) });
-    const spot = ground(L, -35.5, 794.5, 70.6), cues = cuesOf(run, c.second[0]), told: { t: number; pos: Vec3; used: boolean }[] = [], since = new Map<number, number>(), log: string[] = [], bad: string[] = [];
-    expect(Math.abs(spot.y - 69.3), `the ramp at ${at(spot)}`).toBeLessThan(0.2);
+    const spot = ground(L, -35.5, 794.5, 70.6 + UP), cues = cuesOf(run, c.second[0]), told: { t: number; pos: Vec3; used: boolean }[] = [], since = new Map<number, number>(), log: string[] = [], bad: string[] = [];
+    expect(Math.abs(spot.y - 69.3 - UP), `the ramp at ${at(spot)}`).toBeLessThan(0.2);
     run.sim.events.on('ambush', (e) => void (c.second.includes(e.groupId) && told.push({ t: run.sim.time, pos: { ...e.pos }, used: false })));
     comeTo(run, spot);
     slay(run, c.first, `${c.name}: its first squad`);
@@ -810,7 +813,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
 
   // A WHITE THAT HAS FOLLOWED HIM OFF THE FLOOR STILL HOLDS ITS GATE (the fault that held the push: gate 2 lifted with both whites alive beside
   // him on W1, gate 4 with them down in the moat): he stands there 25 s among them; the gate stays shut, and lifts once both have fallen
-  for (const { gate, where, x, y, z } of [{ gate: 2, where: 'on W1', x: -32.75, y: 70.5, z: 789.25 }, ...PLACES.filter((q) => q.where === "the moat's floor").map((q) => ({ ...q, where: 'down in the moat' }))])
+  for (const { gate, where, x, y, z } of [{ gate: 2, where: 'on W1', x: -32.75, y: 70.5 + UP, z: 789.25 }, ...PLACES.filter((q) => q.where === "the moat's floor").map((q) => ({ ...q, where: 'down in the moat' }))])
     step(`the whites ${where} with him hold their gate`, [GARRISON, GATES, RISE], () => {
       const L = copy(), c = COURTS.find((q) => q.id === gate)!, g = gateOf(L, gate), run = start(L, atTheGateBox(L), 0, { spawns: L.spawns.enemies.filter((e) => [...c.first, ...c.second].includes(e.groupId)) }), spot = ground(L, x, z, y + 0.4);
       comeTo(run, spot);
@@ -888,7 +891,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     const forgot: number[] = [], still: string[] = [], edge = BUILT.spawns.enemies.find((e) => e.id === 3031)!.guardBox!.max.x;
     for (let k = 0; k < 20; k++) {
       const L = copy(), ids = new Set(STAIR_SQUAD), rng = new Rng(0x3a7 + k * 911);
-      const run = start(L, ground(L, rng.range(-26.8, -25.2), rng.range(926.4, 927.8), 76), Math.PI, { spawns: L.spawns.enemies.filter((e) => ids.has(e.id)), opened: (L.barredGates ?? []).map((g) => g.id) });
+      const run = start(L, ground(L, rng.range(-26.8, -25.2), rng.range(926.4, 927.8), 76 + UP), Math.PI, { spawns: L.spawns.enemies.filter((e) => ids.has(e.id)), opened: (L.barredGates ?? []).map((g) => g.id) });
       const squad = (run.sim.actors as Body[]).filter((a) => ids.has(a.id));
       expect(squad.length).toBe(3);
       const tell = () => { for (const a of squad) (a as unknown as { notice?(c: unknown, p: Vec3, why: string): void }).notice?.(run.sim.context(emptyInput(), FIXED_DT), { ...run.player.pos }, 'sight'); };
@@ -917,7 +920,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   for (const { x, gap } of [{ x: -11.5, gap: false }, { x: 17, gap: !PIECES[WIDE] }])
     step(`${gap ? 'KNOWN GAP, only once he walks toward the doors: ' : ''}the forecourt, pressed against the hall's wall at x ${x}, as the second red dies: the whites rise and stay out`, [GARRISON, GATES, RISE, WALL], () => {
       const L = copy(), run = start(L, atTheGateBox(L), 0, { spawns: L.spawns.enemies.filter((e) => e.groupId === 513 || e.groupId === 514) });
-      comeTo(run, ground(L, x, 933.6, 78.5));
+      comeTo(run, ground(L, x, 933.6, 78.5 + UP));
       const cues = cuesOf(run, 514);
       const press = (s: number, until?: () => boolean): boolean => {
         for (let n = Math.round(s / FIXED_DT); n > 0; n--) {
@@ -929,7 +932,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
           i.move = { x: 0, y: 1 };
           run.sim.step(i, FIXED_DT);
           // (a blow knocks him off the wall: he is back at it at once)
-          if (Math.abs(run.player.pos.x - x) > 0.8 || run.player.pos.z < 933.4) (run.player as unknown as { body: { reset(p: Vec3, ph: PhysicsWorld): void } }).body.reset({ ...ground(L, x, 934.2, 78.5) }, run.sim.physics);
+          if (Math.abs(run.player.pos.x - x) > 0.8 || run.player.pos.z < 933.4) (run.player as unknown as { body: { reset(p: Vec3, ph: PhysicsWorld): void } }).body.reset({ ...ground(L, x, 934.2, 78.5 + UP) }, run.sim.physics);
         }
         return until ? until() : true;
       };

@@ -8,6 +8,7 @@ import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { DRILL_YARD } from './drillYard';
 import { LADDER, PALACE_BY } from './kit';
+import { asBuilt } from './lift.testkit';
 import { arrivalList, barrierTop } from './stage.testkit';
 
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
@@ -17,7 +18,7 @@ const E = 1e-6;
 describe('the drill yard (I-1 (i))', () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, T, () => {
-      const L: Level = buildJourney(seed);
+      const L: Level = asBuilt(() => buildJourney(seed));
       const ph = new PhysicsWorld(L);
       const ours = new Set((STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.by === PALACE_BY && r.kind === 'solid' && !r.removed).map((r) => r.id as number));
       const mine = L.solids.filter((s) => ours.has(s.id));

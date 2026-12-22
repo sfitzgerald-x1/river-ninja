@@ -23,9 +23,12 @@ import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
 import { AMBUSH, REWARD } from '../../../mechanics/shared/tuning';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
+import { palaceLift } from './graph';
 
 const T = { timeout: 1_800_000 };
 const BUILT = buildJourney(1);
+/** the valley's lift: the heights below are the ones the palace is built at */
+const UP = palaceLift(BUILT);
 type Foe = Actor & { groupId?: number; notice(ctx: unknown, at: Vec3, why: string): void; maxHp?(): number };
 const RUNS = 20;
 const WALL_Z = 906;
@@ -92,7 +95,7 @@ describe('(1) over the forecourt’s south wall in the middle of its fight', () 
       const bad: string[] = [], let_: number[] = [], took: number[] = [];
       for (let n = 0; n < RUNS; n++) {
         const x = -16 + (n % 5) * 1.5 + (n >= 10 ? 27 : 0); // (west and east of the dry garden)
-        const w = world({ x, y: 78, z: 912.5 }, 0, [REDS, WHITES], BEFORE), five = w.of(REDS, WHITES);
+        const w = world({ x, y: 78 + UP, z: 912.5 }, 0, [REDS, WHITES], BEFORE), five = w.of(REDS, WHITES);
         expect(five.length).toBe(5);
         w.wait(0.3 + n * 0.1);
         for (const r of w.of(REDS)) r.notice(w.ctx(), { ...w.player.pos }, 'group');
@@ -109,7 +112,7 @@ describe('(1) over the forecourt’s south wall in the middle of its fight', () 
         w.player.health.hp = 97;
         let gone = -1, hp = 97;
         w.wait(45, () => {
-          for (const a of five) if (a.pos.z < WALL_Z - 0.4 || a.pos.y < 77) bad.push(`run ${n}: ${a.id} follows, at ${show(a.pos)}`);
+          for (const a of five) if (a.pos.z < WALL_Z - 0.4 || a.pos.y < 77 + UP) bad.push(`run ${n}: ${a.id} follows, at ${show(a.pos)}`);
           const on = five.some((a) => a.awareness() !== 'unaware' || (a as { withdrawn?(): boolean }).withdrawn?.() === true);
           if (on) { if (gone >= 0) bad.push(`run ${n}: on him again`); gone = -1; } else if (gone < 0) gone = w.sim.time - t0;
           const h = w.player.health.hp;
@@ -119,7 +122,7 @@ describe('(1) over the forecourt’s south wall in the middle of its fight', () 
           return (gone >= 0 && w.sim.time - t0 - gone > REWARD.regen.delay + REWARD.regen.interval + 1) || bad.length > 8;
         });
         if (five.some((a) => a.hp() <= 0)) bad.push(`run ${n}: one of the five died`);
-        if (gone >= 0 && w.player.pos.y > 70) bad.push(`run ${n}: he is not in the garden but at ${show(w.player.pos)}`);
+        if (gone >= 0 && w.player.pos.y > 70 + UP) bad.push(`run ${n}: he is not in the garden but at ${show(w.player.pos)}`);
         if (gone < 0) bad.push(`run ${n}: they never let go`); else let_.push(gone);
         if (w.moved.length !== moved0 || w.gates.isOpen(8) || w.warnings.length) bad.push(`run ${n}: gates ${w.moved.slice(moved0).join(', ')}; warnings ${w.warnings.join(', ')}`);
       }
@@ -131,13 +134,13 @@ describe('(1) over the forecourt’s south wall in the middle of its fight', () 
   it('come by the slot gorge, every gate still shut and every court alive: he goes over, and in 30 s no gate opens or shuts and none of the five follows', T, () => {
     const bad: string[] = [];
     for (let n = 0; n < 6; n++) {
-      const x = n < 3 ? -15 + n * 2 : 11 + (n - 3) * 2, w = world({ x, y: 78, z: 912.5 }, 0, 'all', []), five = w.of(REDS, WHITES);
+      const x = n < 3 ? -15 + n * 2 : 11 + (n - 3) * 2, w = world({ x, y: 78 + UP, z: 912.5 }, 0, 'all', []), five = w.of(REDS, WHITES);
       const open = () => BUILT.barredGates!.filter((g) => w.gates.isOpen(g.id)).map((g) => g.id);
       w.wait(0.5);
       for (const r of w.of(REDS)) r.notice(w.ctx(), { ...w.player.pos }, 'group');
       w.wait(2);
       if (over(w, x) === null) { bad.push(`run ${n}: he never got over`); continue; }
-      w.wait(30, () => { for (const a of five) if (a.pos.z < WALL_Z - 0.4 || a.pos.y < 77) bad.push(`run ${n}: ${a.id} follows, at ${show(a.pos)}`); w.player.health.hp = 97; return false; });
+      w.wait(30, () => { for (const a of five) if (a.pos.z < WALL_Z - 0.4 || a.pos.y < 77 + UP) bad.push(`run ${n}: ${a.id} follows, at ${show(a.pos)}`); w.player.health.hp = 97; return false; });
       if (w.moved.length || open().length) bad.push(`run ${n}: ${w.moved.join(', ')}; open ${open().join(', ')}`);
     }
     expect([...new Set(bad)].slice(0, 10)).toEqual([]);
@@ -150,14 +153,14 @@ describe('(3) he dies down there', () => {
     const rows: string[] = [];
     for (const x of [-13.5, -11.5, 11, 14, 17]) {
       // (he came into the court by its east side: at the Forecourt shrine itself, or through the west gap, he would have taken it)
-      const w = world({ x, y: 78, z: 912.5 }, 0, [REDS, WHITES], BEFORE), t = new ShrineTracker(shrinesOf(w.L), w.sim.physics), p = w.player;
+      const w = world({ x, y: 78 + UP, z: 912.5 }, 0, [REDS, WHITES], BEFORE), t = new ShrineTracker(shrinesOf(w.L), w.sim.physics), p = w.player;
       t.restore(garden, [id('Sanmon shrine'), garden]);
       const step = w.sim.step, took: string[] = [];
       w.sim.step = (input, dt) => { const c = step(input, dt), q = t.step({ pos: p.pos, alive: p.alive(), grounded: p.view().grounded }, false); if (q) took.push(`${q.name} at ${show(p.pos)}`); return c; };
       expect(over(w, x), `from x ${x}`).not.toBeNull();
       w.wait(3);
       const down = { ...p.pos };
-      expect(down.y).toBeLessThan(70);
+      expect(down.y).toBeLessThan(70 + UP);
       // along the foot of the wall under the shrine and back, then he dies there
       const r = driveRoute(w.sim, p, [{ x: down.x, z: down.z }, { x: -18.4, z: 901 }, { x: -11, z: 899 }], { legTimeout: 15 });
       expect(r.failure).toBeNull();
@@ -178,8 +181,8 @@ describe('(3) he dies down there', () => {
 describe('(2) from W5’s deck into the hall, its gate shut and its fight not begun', () => {
   const RED = 508, HEAVY = 521, GATE = 5, NEAR = 6;
   const DECKS: [string, Vec3, [number, number][]][] = [
-    ['the north gallery', { x: -30.5, y: 70.5, z: 865 }, [[-30.5, 865], [-30.6, 857], [-35, 855]]],
-    ['the landing at W4’s door', { x: -30.3, y: 70.5, z: 834.8 }, [[-30.3, 834.8], [-30.3, 838], [-31.5, 846]]],
+    ['the north gallery', { x: -30.5, y: 70.5 + UP, z: 865 }, [[-30.5, 865], [-30.6, 857], [-35, 855]]],
+    ['the landing at W4’s door', { x: -30.3, y: 70.5 + UP, z: 834.8 }, [[-30.3, 834.8], [-30.3, 838], [-31.5, 846]]],
   ];
   const enter = (deck: number, opened: number[]) => {
     const [, at, way] = DECKS[deck], w = world(at, Math.PI, [RED, HEAVY], opened), red = w.of(RED)[0], heavy = w.of(HEAVY)[0];
@@ -203,7 +206,7 @@ describe('(2) from W5’s deck into the hall, its gate shut and its fight not be
           w.wait(3, () => { if (heavy.awareness() !== 'unaware') bad.push(`${last}: the heavy is up while he stands on the deck`); return false; });
           const r = driveRoute(w.sim, w.player, way.map(([x, z]) => ({ x, z })), { legTimeout: 8, onStep: () => { if (heavy.awareness() !== 'unaware' && flat(w.player.pos, heavy.pos) > NEAR + 0.1 && red.hp() > 0) return 'the heavy is up'; } });
           if (r.failure) bad.push(`${last}: down from the deck: ${r.failure}, at ${show(w.player.pos)}`);
-          if (w.player.pos.y > 68.5) bad.push(`${last}: not on the hall's floor: ${show(w.player.pos)}`);
+          if (w.player.pos.y > 68.5 + UP) bad.push(`${last}: not on the hall's floor: ${show(w.player.pos)}`);
           never(w, red, heavy, bad, last);
           if (last === 'heavy') {
             if (!w.kill(red)) bad.push('the red does not die');
@@ -224,7 +227,7 @@ describe('(2) from W5’s deck into the hall, its gate shut and its fight not be
           if (!lifted) bad.push(`${last} last: SHUT IN, nobody left`);
           w.wait(2);
           const out = driveRoute(w.sim, w.player, [{ x: w.player.pos.x, z: w.player.pos.z }, { x: -36.2, z: 856 }, { x: -36.2, z: 864 }, { x: -34.5, z: 867 }, { x: -34.5, z: 878 }], { legTimeout: 12 });
-          if (out.failure || w.player.pos.y < 72) bad.push(`${last} last: the way out: ${out.failure}, at ${show(w.player.pos)}`);
+          if (out.failure || w.player.pos.y < 72 + UP) bad.push(`${last} last: the way out: ${out.failure}, at ${show(w.player.pos)}`);
           if (w.warnings.length) bad.push(`${last}: ${w.warnings.join(', ')}`);
           console.log(`HOP HALL ${name}, ${opened.length ? 'before it open' : 'all shut'}, ${last} last: the heavy rises at ${rose < 0 ? 'his circle (the red dead)' : `${rose.toFixed(2)} m`}; gate 5 opens ${lifted ? `${s.toFixed(1)} s after the last death` : 'NEVER'}; out at ${show(w.player.pos)}`);
         }

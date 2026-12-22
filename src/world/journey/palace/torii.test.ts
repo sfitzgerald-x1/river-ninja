@@ -21,6 +21,7 @@ import { capDrops, capStops, realPlayer } from '../../realTries.testkit';
 import { capExitProblems, slideTopProblems } from '../../slideTop';
 import { FORECOURT, TORII_TAG } from './forecourt';
 import { GATE1_CAPS_OF } from './copings';
+import { asBuilt } from './lift.testkit';
 import { PALACE_STAGES } from './palace';
 
 const T = { timeout: 1_800_000 };
@@ -30,7 +31,7 @@ function built(seed: number, on: boolean): Level {
   const k = `${seed}${on}`;
   if (!cache.has(k)) {
     PALACE_STAGES.torii = on;
-    try { cache.set(k, buildJourney(seed)); } finally { PALACE_STAGES.torii = true; }
+    try { cache.set(k, asBuilt(() => buildJourney(seed))); } finally { PALACE_STAGES.torii = true; }
   }
   return cache.get(k)!;
 }

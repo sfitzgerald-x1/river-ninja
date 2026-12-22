@@ -23,7 +23,7 @@ import { FORECOURT } from './forecourt';
 import { COURT_GROUPS, PALACE_GATES, placeGates } from './gates';
 import { GARDEN } from './garden';
 import { bodyAt, C, cell, crosses, E, Flood, H, holds, near, R, show, STEP, Z0 } from './flood.testkit';
-import { fortGraph } from './graph';
+import { fortGraph, palaceLift } from './graph';
 import { MAIN_WAY, WEST_WAY } from './palace';
 
 const T = { timeout: 1_800_000 };
@@ -58,6 +58,8 @@ function getsOut(a: Vec3, ok: Set<number>, shutBars: Box3[]): boolean {
 }
 
 let L: Level, gates: BarredGate[], F: Flood;
+/** the valley's lift: the heights typed in this file, and the palace's constants, are the ones it is built at */
+let UP = 0;
 const gate = (id: number) => gates.find((g) => g.id === id)!;
 const shut = (open: number[]) => { const o = withSides(open, gates); return gates.filter((g) => !o.includes(g.id)); };
 const bars = (gs: BarredGate[]) => gs.flatMap((g) => g.bar);
@@ -86,6 +88,7 @@ beforeAll(() => {
   L = buildJourney(1);
   placeGates(L);
   gates = L.barredGates!;
+  UP = palaceLift(L);
   POSTS = L.spawns.enemies.filter((s) => s.groupId >= 500 && s.groupId <= 522).map((s) => ({ id: s.id, group: s.groupId, kind: s.class ?? 'blade', x: s.pos.x, y: s.pos.y, z: s.pos.z }));
   F = new Flood(L);
 }, 600_000);
@@ -170,7 +173,7 @@ describe('the barred gates (I-2)', () => {
     expect(found.slice(0, 20)).toEqual([]);
     expect(gates.length).toBe(12);
     // THE CONTROL: gate 8's bar as it was until 65a3d877, exactly as large as the doorway behind it
-    const was = loose(box3(-5, 78, 934, 5, 84, 935), 'z');
+    const was = loose(box3(-5, 78 + UP, 934, 5, 84 + UP, 935), 'z');
     expect([was.some((q) => q.startsWith('its low side')), was.some((q) => q.startsWith('its high side')), was.some((q) => q.startsWith('its head'))]).toEqual([true, true, true]);
     // ... and gate 1's between its ROUND posts (drawn round, so solid round), without the 0.15 m it runs into them
     const posts = L.solids.filter((s) => s.tag === 'temple-gate-post' && s.box.min.z > 787 && s.box.max.z < 791), g1 = gates.find((g) => g.id === 1)!.bar[0];
@@ -178,7 +181,7 @@ describe('the barred gates (I-2)', () => {
     const between = loose(box3(g1.min.x + 0.15, g1.min.y, g1.min.z, g1.max.x - 0.15, g1.max.y, g1.max.z), 'z');
     expect([between.some((q) => q.startsWith('its low side')), between.some((q) => q.startsWith('its high side'))]).toEqual([true, true]);
     // ... and the yard wall's two ends stand 0.1 m in the front pair
-    const ends = L.solids.filter((s) => Math.abs(s.box.min.z - 787.8) < 0.05 && Math.abs(s.box.max.z - 788.6) < 0.05 && s.box.max.y > 79 && s.box.max.y - s.box.min.y > 3);
+    const ends = L.solids.filter((s) => Math.abs(s.box.min.z - 787.8) < 0.05 && Math.abs(s.box.max.z - 788.6) < 0.05 && s.box.max.y > 79 + UP && s.box.max.y - s.box.min.y > 3);
     expect([ends.some((s) => Math.abs(s.box.max.x - 24.23) < 0.02), ends.some((s) => Math.abs(s.box.min.x - 31.78) < 0.02)]).toEqual([true, true]);
   });
 
@@ -189,10 +192,10 @@ describe('the barred gates (I-2)', () => {
     const high = (solids: readonly Solid[]): string[] => {
       const w = new PhysicsWorld({ ...L, solids: [...solids] }), out: string[] = [];
       const off = (x0: number, z0: number, x1: number, z1: number) => Math.hypot(Math.max(x0 - bar.max.x, bar.min.x - x1, 0), Math.max(bar.min.z - z1, 0));
-      const over = (d: number) => (d <= 8 ? 70.5 : d <= 40 ? 71.8 : Infinity);
+      const over = (d: number) => (d <= 8 ? 70.5 + UP : d <= 40 ? 71.8 + UP : Infinity);
       for (const s of solids) {
         const B = s.box;
-        if (B.max.y >= 79.5 || B.min.z >= bar.min.z || isUnstandableTop(s) || B.max.y <= over(off(B.min.x, B.min.z, B.max.x, B.max.z)) + 1e-6) continue;
+        if (B.max.y >= 79.5 + UP || B.min.z >= bar.min.z || isUnstandableTop(s) || B.max.y <= over(off(B.min.x, B.min.z, B.max.x, B.max.z)) + 1e-6) continue;
         // (a top with room for him somewhere on it, before the gate)
         let room = false;
         for (let x = B.min.x; x <= B.max.x && !room; x += Math.max(0.25, (B.max.x - B.min.x) / 40)) for (let z = B.min.z; z <= Math.min(B.max.z, bar.min.z) && !room; z += Math.max(0.25, (B.max.z - B.min.z) / 40)) room = B.max.y > over(off(x, z, x, z)) + 1e-6 && w.terrainHeight(x, z) < B.max.y + 0.05 && w.isFree(bodyAt({ x, y: B.max.y + 0.02, z }));
@@ -204,11 +207,11 @@ describe('the barred gates (I-2)', () => {
     const ground: string[] = [];
     for (let x = bar.min.x - 40; x <= bar.max.x + 40; x += 0.5) for (let z = bar.min.z - 40; z < bar.min.z; z += 0.5) {
       const d = Math.hypot(Math.max(x - bar.max.x, bar.min.x - x, 0), bar.min.z - z), y = ph.terrainHeight(x, z);
-      if (d <= 40 && y < 79.5 && y > (d <= 8 ? 70.5 : 71.8) && ph.terrain.normal(x, z).y > 0.65 && ph.isFree(bodyAt({ x, y: y + 0.12, z }))) ground.push(show({ x, y, z }));
+      if (d <= 40 && y < 79.5 + UP && y > (d <= 8 ? 70.5 : 71.8) + UP && ph.terrain.normal(x, z).y > 0.65 && ph.isFree(bodyAt({ x, y: y + 0.12, z }))) ground.push(show({ x, y, z }));
     }
     expect(ground.slice(0, 12)).toEqual([]);
     // THE CONTROL: a crate 3 m high on the gate's own steps, and a hut's roof 20 m off
-    const crate = { id: 999_001, box: box3(27, 68, 784, 28.5, 71, 785.5), material: 'wood', tag: 'test' } as Solid, roof = { id: 999_002, box: box3(24, 65, 764, 28, 72.5, 768), material: 'wood', tag: 'test' } as Solid;
+    const crate = { id: 999_001, box: box3(27, 68 + UP, 784, 28.5, 71 + UP, 785.5), material: 'wood', tag: 'test' } as Solid, roof = { id: 999_002, box: box3(24, 65 + UP, 764, 28, 72.5 + UP, 768), material: 'wood', tag: 'test' } as Solid;
     expect(high([...L.solids, crate, roof]).length).toBe(2);
   });
 
@@ -236,7 +239,7 @@ describe('the barred gates (I-2)', () => {
     const ridge: string[] = [];
     for (let z = GARDEN.strip.z0; z <= 930; z += 2) {
       let crest = -Infinity;
-      for (let x = 56; x <= 70; x += 0.25) crest = Math.max(crest, F.ph.groundHeight(x, z, 95).y);
+      for (let x = 56; x <= 70; x += 0.25) crest = Math.max(crest, F.ph.groundHeight(x, z, 95 + UP).y);
       const here = east.filter((n) => Math.abs(F.at[n].z - z) < 1.5 && F.at[n].x < 76).map((n) => F.at[n].y);
       if (here.length) ridge.push(`${z}:${(crest - Math.max(...here)).toFixed(1)}`);
     }
@@ -268,8 +271,8 @@ describe('the barred gates (I-2)', () => {
     }
     // THE DRAWBRIDGE's DECK stays down while its gate is shut: from the deck at the shut leaf and from the dry moat under it (every
     // 0.5 m of its floor) he walks back to the garden's floor
-    const M = GARDEN.moat, moat = new Set([F.start(-27.25, 856, 68, bars([gate(4)]))]);
-    for (let x = M.x0 + 0.75; x < M.x1 - 0.5; x += C) for (let z = M.z0 + 0.75; z < M.z1 - 4; z += C) { try { moat.add(F.start(x, z, M.floor)); } catch { /* (inside a flight) */ } }
+    const M = GARDEN.moat, moat = new Set([F.start(-27.25, 856, 68 + UP, bars([gate(4)]))]);
+    for (let x = M.x0 + 0.75; x < M.x1 - 0.5; x += C) for (let z = M.z0 + 0.75; z < M.z1 - 4; z += C) { try { moat.add(F.start(x, z, M.floor + UP)); } catch { /* (inside a flight) */ } }
     const wet = F.reach([...moat], all), out2 = F.canReach(floorOf(wet, gate(4)), wet, all), held = [...moat].filter((n) => !out2.has(n));
     console.log(`MOAT AND BRIDGE: ${moat.size} places, ${held.length} without a way to the garden's floor; lowest ${Math.min(...[...moat].map((n) => F.at[n].y)).toFixed(2)}`);
     for (const n of held.slice(0, 8)) out.push(`the moat: no way out from ${show(F.at[n])} (${held.length} such)`);
@@ -327,7 +330,7 @@ describe('the barred gates (I-2)', () => {
   it('(3c) no two courts share ground, and each stops 0.1 m under the decks', T, () => {
     const out: string[] = [];
     for (const a of gates) for (const b of gates) if (a.id < b.id && a.groups.join() !== b.groups.join() && crosses(a.court, b.court)) out.push(`${nameOf(a.id)}'s court and ${nameOf(b.id)}'s overlap`);
-    for (const g of gates) if (g.court.max.y < 72 && Math.abs(g.court.max.y - 70.4) > E) out.push(`${nameOf(g.id)}'s court tops out at ${g.court.max.y}`);
+    for (const g of gates) if (g.court.max.y < 72 + UP && Math.abs(g.court.max.y - 70.4 - UP) > E) out.push(`${nameOf(g.id)}'s court tops out at ${g.court.max.y}`);
     // (the hall's and his court's neighbours: no court but its own holds a space's floor posts)
     for (const g of gates) for (const p of POSTS) if (holds(g.court, p) && !g.groups.includes(p.group)) out.push(`post ${p.id} (group ${p.group}) ${show(p)} stands in ${nameOf(g.id)}'s court`);
     expect(out).toEqual([]);
@@ -350,7 +353,7 @@ describe('the barred gates (I-2)', () => {
   it("(4) no court or bar touches a boss's ground, but the one gate with a heal, on the Shogun's own doors", T, () => {
     const g8 = gate(FORECOURT.gate.id) as BarredGate & { heal?: Box3 };
     const h = FORECOURT.heal;
-    g8.heal ??= box3(h.x0, h.y0, h.z0, h.x1, h.y1, h.z1); // (until `forecourt.ts` carries it)
+    g8.heal ??= box3(h.x0, h.y0 + UP, h.z0, h.x1, h.y1 + UP, h.z1); // (until `forecourt.ts` carries it)
     const healers = gates.filter((g) => (g as { heal?: Box3 }).heal);
     expect(healers.map((g) => g.id)).toEqual([8]);
     const out: string[] = [];
@@ -418,7 +421,7 @@ describe('the barred gates (I-2)', () => {
     const all = bars(gates), out: string[] = [];
     const shrine = (name: string) => { const c = L.checkpoints.find((q) => q.shrine && q.name === name)!; return F.start(c.pos.x, c.pos.z); };
     const inside = (id: number) => beside(gate(id), 1), before = (id: number) => beside(gate(id), -1);
-    const upper: [string, number][] = [['the Forecourt shrine', shrine('Forecourt shrine')], ['the Temple walk shrine', shrine('Temple walk shrine')], ['the west gap', F.start(-21, 910.5, 78.1)], ['the east doorway', F.start(21, 920)], ["S4's foot", inside(6)], ["the gorge's end", F.start(55, 918)]];
+    const upper: [string, number][] = [['the Forecourt shrine', shrine('Forecourt shrine')], ['the Temple walk shrine', shrine('Temple walk shrine')], ['the west gap', F.start(-21, 910.5, 78.1 + UP)], ['the east doorway', F.start(21, 920)], ["S4's foot", inside(6)], ["the gorge's end", F.start(55, 918)]];
     const starts: Record<number, [string, number][]> = {
       502: [['the Sanmon shrine', shrine('Sanmon shrine')], ['the sanmon', inside(1)], ["W1's door", inside(11)], ['the postern', before(12)], ["W2's door", before(13)]],
       507: [['the Garden gate shrine', shrine('Garden gate shrine')], ['the Terrace shrine', shrine('Terrace shrine')], ['G3', inside(3)], ["W4's door", before(14)], ['the bridge', before(4)], ["the gorge stair's foot", F.start(50, 842)]],
@@ -503,7 +506,7 @@ describe('the barred gates (I-2)', () => {
     const runX = GJ.faces.west.x1, sim = new Sim(L);
     sim.physics.setDynamicSolids(all.map((box, i): Solid => ({ id: 910_000 + i, box, material: 'wood', tag: 'gate', slideTop: true })));
     const at = { x: runX + 3.5, z: GJ.entry.z0 - 5.5 };
-    const p = createPlayer({ spawn: { x: at.x, y: sim.physics.groundHeight(at.x, at.z, 90).y, z: at.z }, yaw: 0 });
+    const p = createPlayer({ spawn: { x: at.x, y: sim.physics.groundHeight(at.x, at.z, 90 + UP).y, z: at.z }, yaw: 0 });
     sim.add(p);
     for (let i = 0; i < 30; i++) sim.step(emptyInput(), FIXED_DT);
     const c = slotChain(sim, p, { wall: { from: { x: runX, z: GJ.entry.z0 + 0.5 }, to: { x: runX, z: GJ.faces.west.z1 } }, exchanges: 3 });
@@ -524,10 +527,10 @@ describe('the barred gates (I-2)', () => {
     let tried = 0;
     for (let x = x1 - 2; x <= GARDEN.east.x1 + 3; x += 0.25) for (let z = 838; z <= z1 + 7; z += 0.5) {
       // dropped in from over the rock (79): the real player, hands off, until he comes to rest
-      if (!F.ph.isFree(bodyAt({ x, y: 79, z }))) continue;
+      if (!F.ph.isFree(bodyAt({ x, y: 79 + UP, z }))) continue;
       const sim = new Sim(L);
       sim.physics.setDynamicSolids(b.map((box, i): Solid => ({ id: 910_000 + i, box, material: 'wood', tag: 'gate', slideTop: true })));
-      const p = createPlayer({ spawn: { x, y: 79, z }, yaw: 0 });
+      const p = createPlayer({ spawn: { x, y: 79 + UP, z }, yaw: 0 });
       sim.add(p);
       for (let i = 0; i < 150; i++) sim.step(emptyInput(), FIXED_DT);
       tried++;

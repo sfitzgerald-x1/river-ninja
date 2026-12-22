@@ -15,6 +15,7 @@ import { capExitProblems, slideTopProblems } from '../../slideTop';
 import { longForm } from '../mode';
 import { NORTH_LIFT_OF } from '../../northLift';
 import { COPING, GATE1, GATE1_CAPS_OF, gate1Tops } from './copings';
+import { asBuilt } from './lift.testkit';
 import { PALACE_STAGES } from './palace';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
@@ -22,7 +23,7 @@ const T = 10_800_000;
 function built(seed: number, on: boolean): Level {
   // (the gorge's fill and the outer wall's pieces are built after these: left out on both sides, so only gate 1's tops differ)
   Object.assign(PALACE_STAGES, { gate1Tops: on, gorgeFill: false, outerWall: false });
-  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { gate1Tops: true, gorgeFill: true, outerWall: true }); }
+  try { return asBuilt(() => buildJourney(seed)); } finally { Object.assign(PALACE_STAGES, { gate1Tops: true, gorgeFill: true, outerWall: true }); }
 }
 /** every bar down as the slide-off solid it is, nobody in the level */
 function shut(L: Level): Level {

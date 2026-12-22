@@ -16,6 +16,7 @@ import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { cornerFill, HALL_CAP, HALL_CAPS_OF, hallPosts, hallRoof, POCKET } from './copings';
 import { FORECOURT, withoutSplinters } from './forecourt';
+import { asBuilt } from './lift.testkit';
 import { PALACE_STAGES } from './palace';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
@@ -26,7 +27,7 @@ const FEET = 85.6;
 function built(seed: number, on: boolean): Level {
   // (gate 1's caps, the gorge's fill and the outer wall's pieces are built after the hall's pieces: left out on both sides, so only the hall differs)
   Object.assign(PALACE_STAGES, { hallRoof: on, gate1Tops: false, gorgeFill: false, outerWall: false });
-  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { hallRoof: true, gate1Tops: true, gorgeFill: true, outerWall: true }); }
+  try { return asBuilt(() => buildJourney(seed)); } finally { Object.assign(PALACE_STAGES, { hallRoof: true, gate1Tops: true, gorgeFill: true, outerWall: true }); }
 }
 /** the level with every bar down as the slide-off solid it is, nobody in it */
 const shut = (L: Level) => (l: Level): void => {

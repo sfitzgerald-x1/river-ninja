@@ -4,6 +4,7 @@
 // gate wherever it is over the court's footprint (the mechanics lead's ruling and the captain's count, `src/core/barredGates.ts`).
 // Here: for every gate that names whites, their reds dead, he stands 60 s on each kind of place they can follow him to — walk decks, stairs,
 // ramps, the banks, the moat's floor — and it lifts 0 times while one of them lives. HOLD_LONG=1: every such place each 3 m, four facings.
+import { palaceLift } from './graph';
 import { describe, expect, it } from 'vitest';
 import type { Actor, BarredGate, Level, Solid } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
@@ -20,6 +21,8 @@ const env = (globalThis as { process?: { env: Record<string, string | undefined>
 const LONG = env.HOLD_LONG === '1';
 const T = { timeout: 3_600_000 };
 const L: Level = buildJourney(1);
+/** a place at the height the palace is built at, on this level (the new valley lifts the whole of it) */
+const UP = palaceLift(L), up = (p: Vec3): Vec3 => ({ ...p, y: p.y + UP });
 const ph = new PhysicsWorld(L);
 const white = (e: { class?: string }) => e.class === 'phantom';
 const GATES = (L.barredGates ?? []).filter((g) => { const ids = memberIds(L, g); return L.spawns.enemies.some((e) => ids.has(e.id) && white(e)); });
@@ -133,14 +136,14 @@ describe('no gate opens with its whites alive, wherever he stands and they follo
   });
   it("the reviewer's stand: on W1's top, both whites up there with him", T, () => {
     for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
-      const r = stand(COURTS.find((g) => g.id === 2)!, { x: -32.75, y: 70.501, z: 789.25 }, yaw);
+      const r = stand(COURTS.find((g) => g.id === 2)!, up({ x: -32.75, y: 70.501, z: 789.25 }), yaw);
       expect(r.up, 'the whites rose').toBe(true);
       expect(r.lifted, `lifted after ${r.lifted?.toFixed(2)} s with ${r.alive.join('; ')}`).toBeNull();
     }
   });
   it('resting never opens one either: 270 s on the garden\'s bridge, beside the moat and down in it, and under the walks', T, () => {
     const g4 = COURTS.find((g) => g.id === 4)!, g2 = COURTS.find((g) => g.id === 2)!, bad: string[] = [];
-    const spots: [BarredGate, Vec3][] = [[g4, { x: -24.65, y: 68, z: 854.35 }], [g4, { x: -22.65, y: 68, z: 857.35 }], [g4, { x: -19.65, y: 68, z: 872.35 }], [g4, { x: -26.65, y: 65, z: 858.35 }], [g4, { x: -25.25, y: 72.77, z: 846.75 }], [g2, { x: -32.75, y: 70.501, z: 789.25 }], [g2, { x: -29.25, y: 70.22, z: 817.25 }]];
+    const spots: [BarredGate, Vec3][] = [[g4, up({ x: -24.65, y: 68, z: 854.35 })], [g4, up({ x: -22.65, y: 68, z: 857.35 })], [g4, up({ x: -19.65, y: 68, z: 872.35 })], [g4, up({ x: -26.65, y: 65, z: 858.35 })], [g4, up({ x: -25.25, y: 72.77, z: 846.75 })], [g2, up({ x: -32.75, y: 70.501, z: 789.25 })], [g2, up({ x: -29.25, y: 70.22, z: 817.25 })]];
     for (const [g, p] of spots) for (const yaw of [0, Math.PI]) {
       const r = stand(g, p, yaw, 270);
       console.log(`HOLD rest gate ${g.id} ${show(p)} facing ${yaw.toFixed(1)}: ${r.lifted === null ? 'shut' : `LIFTED after ${r.lifted.toFixed(1)} s with ${r.alive.join('; ')}`}, longest all out of the box ${r.off.toFixed(1)} s`);
@@ -169,9 +172,9 @@ describe('no gate opens with its whites alive, wherever he stands and they follo
   });
   it('a member on a deck or in a doorway up to 3 m over the edge still holds its gate (120 s, nobody hits anybody)', T, () => {
     const gate = (id: number) => (L.barredGates ?? []).find((g) => g.id === id)!, first = (g: BarredGate) => [...memberIds(L, g)][0];
-    const at: [number, string, Vec3, number?][] = [[2, "W2's deck, a white", { x: 13.25, y: 70.5, z: 821 }, 3007], [2, "W2's deck, a red", { x: -6.75, y: 70.5, z: 821 }],
-      [1, 'south', { x: 26.25, y: 63.33, z: 751.75 }], [1, 'west', { x: 13.75, y: 70, z: 781.75 }], [3, 'south opening', { x: -32.75, y: 68, z: 823.25 }], [4, 'north', { x: -5.25, y: 68, z: 900.75 }], [4, 'east', eastOfGarden()],
-      [6, 'south', { x: -52.75, y: 72.5, z: 875.25 }], [6, 'east', { x: -32.25, y: 72.5, z: 889.75 }], [8, 'west gap', { x: -22.75, y: 78.1, z: 911.25 }], [8, 'east doorway', { x: 22.75, y: 78, z: 918 }]];
+    const at: [number, string, Vec3, number?][] = [[2, "W2's deck, a white", up({ x: 13.25, y: 70.5, z: 821 }), 3007], [2, "W2's deck, a red", up({ x: -6.75, y: 70.5, z: 821 })],
+      [1, 'south', up({ x: 26.25, y: 63.33, z: 751.75 })], [1, 'west', up({ x: 13.75, y: 70, z: 781.75 })], [3, 'south opening', up({ x: -32.75, y: 68, z: 823.25 })], [4, 'north', up({ x: -5.25, y: 68, z: 900.75 })], [4, 'east', eastOfGarden()],
+      [6, 'south', up({ x: -52.75, y: 72.5, z: 875.25 })], [6, 'east', up({ x: -32.25, y: 72.5, z: 889.75 })], [8, 'west gap', up({ x: -22.75, y: 78.1, z: 911.25 })], [8, 'east doorway', up({ x: 22.75, y: 78, z: 918 })]];
     const bad: string[] = [];
     for (const [id, name, p, who] of at) {
       const g = gate(id), r = held(g, who ?? first(g), p, 120);
