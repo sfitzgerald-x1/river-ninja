@@ -944,7 +944,7 @@ function groundSpots(): [number, number][] {
 
 function placeEnemies(b: LevelBuilder): void {
   for (const g of OWN.groups) {
-    if (g.fort !== undefined && !POST_ARCHERS) continue; // (the fort's post archers, switched off)
+    if (g.fort !== undefined && !POST_ARCHERS && g.members.every((m) => m === 'archer')) continue; // (the fort's post archers, switched off)
     const posts = postsOf(g);
     if (!posts || posts.length !== g.members.length) throw new Error(`ascent group ${g.id}: ${posts?.length ?? 0} posts for ${g.members.length} members`);
     const spawns = b.squad(
