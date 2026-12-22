@@ -31,8 +31,7 @@ import { intervalAllows } from '../phantom';
 import { deliverHit, makeHit } from '../shared/damage';
 import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { isUnstandableTop, onCapAt } from '../shared/kinematics';
-import { VIEW_HALF_DEG } from '../shared/battle';
-import { inPlayerView, stealthOf } from '../shared/perception';
+import { inPicture, stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
 import { emitGroundTellEnd, LIT_FLARE, padField, WEDGE_PAD } from '../boss/groundTells';
 
@@ -1092,7 +1091,7 @@ export class WispCoven {
   /** The valid point nearest the named one that is ≥ firstAway m from him and in his view: that point itself, else on a 1 m grid round
    *  him, out to 20 m. Null: there is none. */
   private shownSpot(ctx: SimContext, at: Vec3, p: Actor): Vec3 | null {
-    const good = (g: Vec3): boolean => distXZ(g, p.pos) >= WISP.coven.firstAway && this.riseOk(ctx, g, p.pos) && inPlayerView(ctx, p, { x: g.x, y: g.y + WISP.chest, z: g.z }, VIEW_HALF_DEG);
+    const good = (g: Vec3): boolean => distXZ(g, p.pos) >= WISP.coven.firstAway && this.riseOk(ctx, g, p.pos) && inPicture(ctx, { x: g.x, y: g.y + WISP.chest, z: g.z });
     const g0 = this.ground(ctx, at.x, at.z, at.y);
     if (g0 && good(g0)) return g0;
     let best: Vec3 | null = null;

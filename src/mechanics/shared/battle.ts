@@ -57,8 +57,6 @@ export function turnsStandingBy(ctx: SimContext, target: Actor, attackerId: numb
   if (at === null) all.set(target.id, ctx.time);
   return at === null || at === ctx.time;
 }
-/** Half the angle (degrees, level) of what counts as in his view as a battle opens: just inside the picture (60° high, 16 : 9). */
-export const VIEW_HALF_DEG = 42;
 
 const groupOf = (enemy: object): number | undefined => (enemy as { groupId?: number }).groupId;
 
@@ -86,8 +84,15 @@ export function closedGround(world: PhysicsWorld, enemy: object): ((from: Vec3, 
 export function heldGround(world: PhysicsWorld, actor: Actor): readonly Box3[] | null {
   const b = battleOf(world.level, groupOf(actor));
   if (!b?.ground || WON.get(world)?.has(b.groupId) || ASLEEP.get(world)?.has(b.groupId)) return null;
-  return world.level.spawns.enemies.find((e) => e.id === actor.id)?.guardBox ? null : b.ground;
+  let own = OWN_BOX.get(actor); // (asked every step: his spawn is looked up once)
+  if (own === undefined) OWN_BOX.set(actor, (own = !!world.level.spawns.enemies.find((e) => e.id === actor.id)?.guardBox));
+  return own ? null : b.ground;
 }
+/** Has his spawn a narrower box of its own? */
+const OWN_BOX = new WeakMap<Actor, boolean>();
+/** The classes that obey a battle in full: the edge (steps, hearing, springing by place) and the turn. A class joins the list with its own
+ *  part, not before: the others obey it only for sight and for the player's hits. */
+const BATTLE_READY: ReadonlySet<string> = new Set(['blade']);
 
 /** What is wrong with a level's battles, a plain sentence each; empty: nothing, or it has none. */
 export function battleProblems(level: Level): string[] {
@@ -96,6 +101,10 @@ export function battleProblems(level: Level): string[] {
     const name = `Battle ${b.groupId}`, members = level.spawns.enemies.filter((e) => e.groupId === b.groupId), others = members.length - 1;
     const member = (id: number) => members.some((e) => e.id === id);
     if (seen.has(b.groupId)) out.push(`${name} is listed more than once.`);
+    for (const e of members) {
+      const cls = e.boss ?? (e.kind === 'ninja' ? e.class ?? 'blade' : e.kind);
+      if (!BATTLE_READY.has(cls)) out.push(`${name}: ${e.id} (${cls}) is of a class that has no part of its own in battles yet.`);
+    }
     seen.add(b.groupId);
     if (b.opening?.first !== undefined && !member(b.opening.first)) out.push(`${name}: opening.first ${b.opening.first} is not one of its members.`);
     for (const s of b.standBy ?? []) {

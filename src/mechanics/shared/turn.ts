@@ -91,7 +91,8 @@ export class SharedTurn {
     this.places.clear();
     this.next = null;
   }
-  /** Whoever was to have the first turn is down or hurt: while nobody has had it, it is the longest warning's in the player's view. */
+  /** Whoever was to have the first turn is down, or was hurt as it began: while nobody has had it, it is the longest warning's in the
+   *  player's view. (Hurt, he may still be the one with the longest warning, and go first after all.) */
   passFirst(): void {
     if (this.opening && this.opening.first !== null) Object.assign(this.opening, { first: null, longest: true });
   }

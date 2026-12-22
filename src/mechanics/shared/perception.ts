@@ -78,6 +78,24 @@ export function inPlayerView(ctx: SimContext, player: Actor & { yaw?: number }, 
   return ctx.physics.lineOfSight(from, point);
 }
 
+/** Half the angle (degrees, level) of what counts as in the picture where no projection is published: just inside 60° at 16 : 9. */
+export const VIEW_HALF_DEG = 42;
+/**
+ * IN HIS VIEW, the one meaning of it: is `point` inside the picture the player has on his screen now, with a clear line from the camera? By
+ * the projection the game publishes (InputState.fovY / aspect: a phone held upright shows 15° to each side, a wide screen 46°); in scripted
+ * inputs without one, inPlayerView with VIEW_HALF_DEG. A whole figure: ask for his head and his feet.
+ */
+export function inPicture(ctx: SimContext, point: Vec3): boolean {
+  const { fovY, aspect, cameraPos: c, aimDir: a } = ctx.input;
+  if (!(aspect! > 0)) return !!ctx.player && inPlayerView(ctx, ctx.player, point, VIEW_HALF_DEG);
+  const al = Math.hypot(a.x, a.y, a.z) || 1, fx = a.x / al, fy = a.y / al, fz = a.z / al, flat = Math.hypot(fx, fz);
+  if (flat < 1e-6) return false; // (straight up or down: he watches nobody)
+  const rx = fz / flat, rz = -fx / flat, ex = point.x - c.x, ey = point.y - c.y, ez = point.z - c.z;
+  const depth = ex * fx + ey * fy + ez * fz, side = ex * rx + ez * rz, up = ex * -rz * fy + ey * (rz * fx - rx * fz) + ez * rx * fy;
+  const tan = Math.tan((fovY! > 0 ? fovY! : Math.PI / 3) / 2);
+  return depth > 0.1 && Math.abs(side) <= depth * tan * aspect! && Math.abs(up) <= depth * tan && ctx.physics.lineOfSight(c, point);
+}
+
 export const LOUD: Readonly<StealthProfile> = Object.freeze({ sneaking: false, hidden: false, noiseRadius: STEALTH.noiseRun });
 
 /** Stealth profile of any actor: the player's own, or "plainly visible" for everything else. */

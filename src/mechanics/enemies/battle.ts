@@ -3,9 +3,9 @@
 import type { Actor, Battle, BattleView, Level, SimContext } from '../../core/contract';
 import { boxCenter, type Vec3 } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
-import { battleOf, edgeBetween, onGround, setBattleAsleep, setBattleWon, setStandsBy, struckStandingBy, VIEW_HALF_DEG } from '../shared/battle';
+import { battleOf, edgeBetween, onGround, setBattleAsleep, setBattleWon, setStandsBy, struckStandingBy } from '../shared/battle';
 import { isBossActor } from '../shared/enemy';
-import { inPlayerView } from '../shared/perception';
+import { inPicture } from '../shared/perception';
 import { WispCoven, type Escort } from '../wisp';
 import { squadFor } from './squad';
 // (imported by its own path, not through ./index: the wisps import that)
@@ -165,7 +165,7 @@ export class Battles {
     if (opening.first !== undefined && !lives(opening.first)) turn.passFirst();
     if (ctx.time > run.began + opening.alone) return;
     const seen = new Set<number>();
-    for (const a of [...left, ...(run.coven?.active() ?? [])]) if (inPlayerView(ctx, p, boxCenter(a.bounds()), VIEW_HALF_DEG)) seen.add(a.id);
+    for (const a of [...left, ...(run.coven?.active() ?? [])]) if (inPicture(ctx, boxCenter(a.bounds()))) seen.add(a.id);
     turn.look(seen);
   }
   /** Nobody of this battle stands by. */

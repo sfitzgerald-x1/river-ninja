@@ -4,14 +4,14 @@ import { describe, expect, it } from 'vitest';
 import type { Battle, EnemySpawn, HitKind, InputState, Level, SimContext } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, boxCenter, distXZ, Rng, type Vec3 } from '../../core/math';
-import { battleProblems, heldGround, setBattleAsleep, standsBy, VIEW_HALF_DEG } from '../shared/battle';
+import { battleProblems, heldGround, setBattleAsleep, standsBy } from '../shared/battle';
 import { deliverHit, makeHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { fireField } from '../shared/fire';
-import { findAssassinationTarget, inPlayerView } from '../shared/perception';
+import { findAssassinationTarget, inPicture, inPlayerView, VIEW_HALF_DEG } from '../shared/perception';
 import { isWisp } from '../wisp';
 import { Battles } from './battle';
 import type { NinjaActor } from './index';
-import { at, flatLevel, setupReal, spawn, type World } from './testkit';
+import { at, flatLevel, setupReal, solid, spawn, type World } from './testkit';
 
 const PI = Math.PI;
 const G = 78;
@@ -211,6 +211,41 @@ describe('the opening', () => {
       expect(o.two, why).toBe(0);
     }
   });
+  it('in his view is in the picture he has: a phone held upright shows less, and nothing behind a stone or over the edge of it', () => {
+    const f = build([red(7801, 0, 8)]), ctx = (aspect?: number) => ({ ...f.w.ctx(), input: { ...look(f.w), aimDir: at(0, 0, 1), ...(aspect ? { fovY: PI / 3, aspect } : {}) } }) as unknown as SimContext;
+    const side = at(6, 1, 9); // (25 degrees off, from a camera 4 m behind him)
+    expect([16 / 9, 9 / 19.5, undefined].map((a) => inPicture(ctx(a), side))).toEqual([true, false, true]);
+    expect(inPicture(ctx(9 / 19.5), at(1, 1, 9))).toBe(true);
+    expect(inPicture(ctx(16 / 9), at(0, 12, 9)), 'above it').toBe(false);
+    expect(inPicture(ctx(16 / 9), at(0, 1, -9)), 'behind the camera').toBe(false);
+    const l = flatLevel([solid(box3(-1, 0, 4, 1, 4, 5))]), w = setupReal([], at(0, 0, 0), l, 0) as unknown as World;
+    w.step(look(w));
+    const stone = { ...w.ctx(), input: { ...look(w), aimDir: at(0, 0, 1), fovY: PI / 3, aspect: 16 / 9 } } as unknown as SimContext;
+    expect([inPicture(stone, at(0, 1, 9)), inPicture(stone, at(5, 1, 9))]).toEqual([false, true]);
+  });
+  it('on such a phone those beside the picture begin nothing before `alone`', () => {
+    const f = build([red(7801, 0, 8), red(7802, -7, 9), red(7803, 7, 9)], { opening: { quiet: 1, first: 7801, alone: 6 } }), { w, b } = f;
+    const phone = (): InputState => ({ ...look(w), aimDir: at(0, 0, 1), fovY: PI / 3, aspect: 9 / 19.5 });
+    wake(f);
+    w.step(phone());
+    b.step(w.ctx());
+    const t0 = w.sim.time, off: string[] = [];
+    // (told from the positions of the step before: how far beside the camera's axis, per metre ahead of it)
+    let was = new Map(w.ninjas.map((n) => [n.id, { ...n.pos }]));
+    w.sim.events.on('enemyTelegraph', (e) => {
+      const q = was.get(e.enemyId)!, t = w.sim.time - t0;
+      if (t < 6 - 1e-6 && Math.abs(q.x) / (q.z + 4) > Math.tan(PI / 6) * (9 / 19.5) + 0.02) off.push(`${e.enemyId} at ${t.toFixed(2)}`);
+    });
+    for (let i = 0; i < 6 * 60; i++) {
+      w.player.health.hp = w.player.health.max;
+      Object.assign(w.player.pos, { x: 0, y: 0, z: 0 });
+      was = new Map(w.ninjas.map((n) => [n.id, { ...n.pos }]));
+      w.step(phone());
+      b.step(w.ctx());
+    }
+    expect(tells(f).length).toBeGreaterThan(0);
+    expect(off).toEqual([]);
+  });
   it('the first one dead as it begins: another begins after the quiet', () => {
     const f = build([red(7801, 0, 8), red(7802, -3, 9), red(7803, 3, 9)], { opening: { quiet: 1, first: 7801, alone: 6 } });
     hit(f, f.w.ninjas[0], 'swipe', { damage: 999 });
@@ -319,12 +354,13 @@ describe('the level check', () => {
     { name: 'one who stands by and is no member', rules: { standBy: [{ id: 7999, fallen: 1 }] }, says: /standBy 7999/ },
     { name: 'nobody need fall', rules: { standBy: [{ id: 7802, fallen: 0 }] }, says: /0 fallen/ },
     { name: 'more must fall than there are others', rules: { standBy: [{ id: 7802, fallen: 2 }] }, says: /2 fallen/ },
+    { name: 'a member of a class without its part', rules: {}, says: /7802 \(archer\)/ },
     { name: 'wisps without a ground', rules: { wisps: { from: at(0, 0, 0) } }, says: /wisps/ },
     { name: 'a well without a ground', rules: { well: at(0, 0, 0) }, says: /well/ },
     { name: 'a post off the ground', rules: { ground: [box3(-2, 0, 0, 2, 0, 20)] }, says: /7802/ },
   ];
-  it.each(wrong)('$name: one sentence', ({ rules, says }) => {
-    const p = problems(rules);
+  it.each(wrong)('$name: one sentence', ({ name, rules, says }) => {
+    const p = name.includes('class') ? battleProblems(levelOf([two[0], { ...two[1], class: 'archer' }], rules)) : problems(rules);
     expect(p.length).toBe(1);
     expect(p[0]).toMatch(says);
   });
