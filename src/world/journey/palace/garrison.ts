@@ -129,15 +129,15 @@ export const WAITERS: Readonly<Record<number, { at: [number, number, number]; ra
   3030: { at: [-27.3, 75.25, 931.5], radius: 0, leash: box3(-31.5, 74.5, 924, -22.6, 78, 933.8) },
 };
 
-/** THE GUARD BOXES: squads that keep to their own ground, whatever is done to them (`EnemySpawn.guardBox`: the body's centre).
- *  512 never leaves the last stairwell (x -22.6 keeps every body out of the forecourt, so none is shut in with the Shogun);
- *  519 never leaves its yard (its heavy never stands in the last stair's doorway); its box runs north into the rock face that
- *  closes the yard behind its lower strip (z 935). So an edge only ever stops a guard in a doorway (`guardBox.test.ts`).
- *  (y is ignored by the rule.) */
+/** THE GUARD BOXES: the REDS of two squads keep to their own ground, whatever is done to them (`EnemySpawn.guardBox`: the body's
+ *  centre). 512's never leave the last stairwell (x -22.6 keeps every body out of the forecourt, so none is shut in with the
+ *  Shogun); 519's never leaves its yard; its box runs north into the rock face that closes the yard behind its lower strip (z 935).
+ *  So an edge only ever stops a guard in a doorway (`guardBox.test.ts`). (y is ignored by the rule.) Their HEAVIES (3030, 3046)
+ *  have none: a heavy can't throw, and boxed in he could be burned to death from the doorway for nothing (the lead's ruling); his
+ *  own 14 m holds him. */
 export const GUARD_BOXES: Readonly<Record<number, Box3>> = {
   512: box3(-32, 60, 904.2, -22.6, 90, 933.8),
   519: box3(-56.4, 60, 920.4, -34, 90, 940),
-  522: box3(-32, 60, 904.2, -22.6, 90, 933.8), // (512's heavy)
 };
 
 /** half-width of the footprint a post's feet are set by (the heavy's is the widest of the classes posted here) */
@@ -152,7 +152,7 @@ function feet(ph: PhysicsWorld, p: GarrisonPost): { x: number; y: number; z: num
 }
 
 function spawnOf(ph: PhysicsWorld, p: GarrisonPost): EnemySpawn {
-  const a: { at: [number, number, number]; radius: number; armAfter?: number[]; leash: Box3; unseen?: true } | undefined = WAITERS[p.id] ?? RISERS[p.group], g = GUARD_BOXES[p.group];
+  const a: { at: [number, number, number]; radius: number; armAfter?: number[]; leash: Box3; unseen?: true } | undefined = WAITERS[p.id] ?? RISERS[p.group], g = p.class === 'blade' ? GUARD_BOXES[p.group] : undefined;
   return {
     id: p.id, leg: 4, kind: 'ninja', class: p.class, groupId: p.group, pos: feet(ph, p), yaw: p.yaw,
     ...(p.rest ? { rest: p.rest } : {}),

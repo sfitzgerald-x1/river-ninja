@@ -53,7 +53,8 @@ describe('guard boxes', () => {
   it('hold their posts with room for the body, and stop a guard only in openings of at most 4 m', T, () => {
     const L = buildJourney(1), ph = new PhysicsWorld(L);
     const boxed = L.spawns.enemies.filter((e) => e.guardBox);
-    expect(boxed.map((e) => e.id).sort()).toEqual([3030, 3031, 3032, 3046, 3047]);
+    expect(boxed.map((e) => e.id).sort()).toEqual([3031, 3032, 3047]); // (reds only: a boxed heavy could be burned from the doorway for nothing)
+    expect(boxed.every((e) => (e.class ?? 'blade') === 'blade')).toBe(true);
     for (const e of boxed) {
       const b = e.guardBox!, r = e.class === 'heavy' ? 0.5 : 0.35;
       expect(b, `${e.id}`).toEqual(GUARD_BOXES[e.groupId!]);
