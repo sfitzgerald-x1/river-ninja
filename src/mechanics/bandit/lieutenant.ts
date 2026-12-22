@@ -21,7 +21,7 @@ import { BoundsMemo } from './common';
 import { BANDIT_AI, BanditActor, H, LEADER_OF_SQUAD, R, type SquadLeader } from './bandit';
 
 export const LIEUTENANT = {
-  hp: 90, // the lead's start; measured at 90 / 110 / 130
+  hp: 130, // the lead's choice from 90 / 110 / 130, at the maze's 4 hearts: the only one at which a reader sees the guard twice
   height: 1.9, // m, his drawn height (his men: 1.7)
   swingRadius: 2.4, // his ordinary swing reaches as far as his own long cleaver, not the bandit's 1.6 (Characters measures the tip)
   reap: {
@@ -55,12 +55,12 @@ export const LIEUTENANT = {
   stepBack: 4.2, // m he falls back to while it is their turn
   crowd: 2.2, // m: a player who stays this close on him gets the guard instead
   finishHpFrac: 0.5,
-  // the order of his attacks (measured variants; the approved design is false / 0.5 / false)
+  // the order of his attacks (the lead's choice from lieutenant.measure.test.ts's rows)
   opensWithReap: false,
   reapChance: 0.5, // that the reaping swing follows ONE ordinary swing (after two it always does)
-  answers: false, // a broken guard is answered: out of the stagger he attacks at once, without raising it again first
+  answers: true, // a broken guard is answered: out of the stagger he attacks at once, without raising it again first
   answerWithin: 0.6, // s he tries to
-  menFirst: 0, // s at the start of the fight that belong to his men: he hangs back (a player close on him meets the guard)
+  menFirst: 4, // s at the start of the fight that belong to his men: he hangs back (a player close on him meets the guard)
   drawnAny: false, // two bounces draw whichever attack is next, not always the ordinary swing
 } as const;
 

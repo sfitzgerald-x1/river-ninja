@@ -132,10 +132,8 @@ describe('his reaping swing', () => {
     }
     expect(t).toBeCloseTo(1.3, 1);
   });
-  it('with `answers`: out of a broken guard he attacks at once, with the reaping swing first', () => {
-    const T = LIEUTENANT as unknown as { answers: boolean };
-    T.answers = true;
-    try {
+  it('a broken guard is answered at once, with the reaping swing first', () => {
+    {
       const { w, until } = stage(1.8);
       until(() => him(w).view().guard === 'deflect', 3);
       him(w).receiveHit(hit(w, 'heavy', 22, { heavy: true, pierce: true }), w.ctx());
@@ -143,8 +141,6 @@ describe('his reaping swing', () => {
       expect(until(() => peek(w).action === 'windup', LIEUTENANT.guard.stagger + 0.7)).toBe(true);
       expect(him(w).view().telegraph).toBe('sweep');
       expect(him(w).stats.guards).toBe(guards);
-    } finally {
-      T.answers = false;
     }
   });
   it('neither swing is begun with a wall between them, however near he stands', () => {
@@ -157,6 +153,17 @@ describe('his reaping swing', () => {
 });
 
 describe('his men', () => {
+  it('open the fight: he hangs back for its first 4 s, and a player who comes close meets the guard at once', () => {
+    const far = stage(4.5, 2);
+    let n = 0;
+    while (n++ < 3.5 * 60) {
+      far.step();
+      expect(him(far.w).stats.guards).toBe(0);
+    }
+    expect(far.w.events('enemyTelegraph', (p) => p.enemyId === 900)).toHaveLength(0);
+    const near = stage(1.8, 2);
+    expect(near.until(() => him(near.w).view().guard === 'deflect', 1.5)).toBe(true);
+  });
   it('no warning beside another among the three, none from them while he guards or reaps, and both get their turn', () => {
     const { w, step } = stage(1.6, 2);
     let two = 0;
