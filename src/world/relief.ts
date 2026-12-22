@@ -16,8 +16,8 @@ import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
-import { applyFallsHill, FALLS_HILL_ON } from './fallsHill';
-import { applyRingGround, RING_GROUND_ON } from './ringGround';
+import { applyFallsHill, fallsHillRock, FALLS_HILL_ON } from './fallsHill';
+import { applyRingGround, RING_GROUND_LAST, RING_GROUND_ON } from './ringGround';
 import { type TreeKind } from './forest';
 import { buriedShare, createLandforms, deferLateTerrain, deferRockDrop, runLateTerrain, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
 import { fbm, valueNoise } from './noise';
@@ -63,6 +63,9 @@ export interface Band {
 }
 
 export interface ReliefInfo {
+  /** Rock features declared AFTER the build, by a step on the finished level (the generator reads `reliefFeatures` while it shapes
+   *  the ground, so a feature of its own list moves ground): the validators see them. */
+  declared?: ReliefFeature[];
   layout: AscentLayout;
   /** On a STRETCHED journey (`stretch.ts`): a stretched z → the old z the record's own shapes are in (a strip's z → its cut
    *  row). The declared features are then queried in the stretched level's coordinates. */
@@ -4445,6 +4448,13 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       applySpawnValley(b, info);
       // (and the ground at the Empress's back gate and her west rim, reshaped last: see `applyEmpressGround`)
       deferLateTerrain(b, (bb) => applyEmpressGround(bb, info));
+      // (and the hillside by the falls camp, off by default: see `fallsHill.ts` — before the valley's edges, whose crest its west end meets:
+      // it must come out the same with them on or off)
+      deferLateTerrain(b, (bb) => {
+        const n = applyFallsHill(bb, !!journeyOf(info.layout), clearEditedCells);
+        if (n) (info.declared ??= []).push(...fallsHillRock().map((rect): ReliefFeature => ({ kind: 'cliff', name: 'the cliff by the falls camp', rect })));
+        return n;
+      });
       // (and the valley's head at the top of the map, variant B: after the rocks' rounding — its cluster and gap passes read
       // the ground — see `applyValleyHead`)
       // (and the valley's edges over legs 1–3, the user's study: a raise-only crest at the playable rim — BEFORE the valley
@@ -4455,10 +4465,12 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       deferLateTerrain(b, (bb) => applyForestLoop(bb, info));
       // (and the Shogun's fortress ground, variant B r3.1 step 1 — late, after every scatter: see `applyFortressGround`)
       deferLateTerrain(b, (bb) => applyFortressGround(bb, info));
-      // (and the hillside by the falls camp, off by default: see `fallsHill.ts`)
-      deferLateTerrain(b, (bb) => applyFallsHill(bb, !!journeyOf(info.layout), clearEditedCells));
-      // (and the ground round the summer village's ring, off by default: see `ringGround.ts`)
-      deferLateTerrain(b, (bb) => applyRingGround(bb, !!journeyOf(info.layout), clearEditedCells));
+      // (and the ground round the summer village's ring, off by default: see `ringGround.ts`; its faces declared, as the falls' are)
+      deferLateTerrain(b, (bb) => {
+        const n = applyRingGround(bb, !!journeyOf(info.layout), clearEditedCells);
+        if (n) (info.declared ??= []).push(...RING_GROUND_LAST.rock.map((rect): ReliefFeature => ({ kind: 'cliff', name: 'the rock round the summer ring', rect })));
+        return n;
+      });
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
@@ -7632,6 +7644,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
     list.push({ kind: 'cliff', name: "the temple hill (the annex's and the far deck's edges)", rect: { x0: J.a4.pad.x1 - 2, z0: J.a4.pad.z0 - 3, x1: G.far.x1 + 3, z1: G.far.z1 + 3 } });
     list.push({ kind: 'cliff', name: "the temple hill (the far deck's walk)", rect: { x0: G.farExt.x0 - 3, z0: G.farExt.z0 - 3, x1: G.farExt.x1 + 3, z1: G.farExt.z1 + 4 } });
   }
+  list.push(...(info.declared ?? []));
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x0 + 20, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x1 - 20, z0: B.z0, x1: B.x1, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z1 - 20, x1: B.x1, z1: B.z1 } });
@@ -7719,7 +7732,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   }
   // (the Ronin's exit rim on the journey: the cheek west of seal 3's west post, raised to A3's floor + 15 — `roninExitRim`)
   if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
-  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim|^the valley's head|^the east ward's west rock|^the valley's edges/.test(f.name));
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim|^the valley's head|^the east ward's west rock|^the valley's edges|^the cliff by the falls camp/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   // (on a stretched journey the query is in the stretched coordinates: the shapes are read at the old z; a post-stretch edit's
   // own faces are declared by it)

@@ -5,6 +5,9 @@
 //   winds there), dug back to x −64 … −68 where the hill
 //   stands further east, with a level landing at the stone bridge's foot;
 //   SOUTH OF THE SOUTH WALL, z 44 – 84 (the wall's own row: it stands on the finished ground), x 22 – 78: the same foot comes down to 24 m and under.
+//   INSIDE, by the back wall's end (36, 157), x 40 – 78, z 122 – 150: the village's floor ran up the same kind of foot to 30.5 m, too close
+//   under the end of the wall (34.8). What stands over 23.6 comes down to 25.2 and under; the hill behind it, from 31.5 m on, stays, 6 m
+//   and more over it in one step. The bank the wall leans on (north of z 152) and the lane are not touched.
 // The hill is its own wall: row by row the floor runs back until the natural ground behind it stands 4 m over it and goes on rising
 // too steeply to stand on. The foot keeps a fifth of its own bumps. No step, no ledge, no crest.
 //
@@ -16,6 +19,8 @@ export const RING_GROUND_ON = { on: false };
 export const RING_GROUND = {
   /** the highest he may stand on within 40 m of the ring */
   foothold: 24.5,
+  /** the floor stays this much under it: where a corner of the face meets the floor his feet stand up to 0.4 over it */
+  under: 0.5,
   /** heights over `from` keep `keep` of what they rise over it */
   from: 22.6,
   keep: 0.2,
@@ -29,10 +34,22 @@ export const RING_GROUND = {
   landing: { x: -61, z: 137.5, half: 3.5, ease: 3, y: 22.5 },
   /** south of the south wall */
   south: { z0: 44, z1: 84, ease: 4, x0: 14, limit: 92 },
+  /** beside the village road (it comes in at (13, 78)) what is low enough already stays as it is: the road lies on it */
+  road: { x1: 24, z0: 70, low: 24 },
+  /** inside the back wall's end: the foot between `from` and `top` keeps `keep` of what it rises; what is higher is hill, and stays */
+  inside: { x0: 40, x1: 78, z0: 122, z1: 150, ease: 4, from: 23.6, top: 31.5, foothold: 26 },
 };
-export type RingGroundInfo = { cells: number; open: string[]; cleared?: unknown };
+export type RockBox = { x0: number; z0: number; x1: number; z1: number };
+export type RingGroundInfo = { cells: number; open: string[]; rock: RockBox[]; cleared?: unknown };
 /** the last build's record (`open`: rows with no hill steep enough behind the floor inside its limit) */
-export const RING_GROUND_LAST: RingGroundInfo = { cells: 0, open: [] };
+export const RING_GROUND_LAST: RingGroundInfo = { cells: 0, open: [], rock: [] };
+const NEAR = [-1, 0, 1];
+/** the blade rule of `relief.ts` (`deblade`): over 60° down on two opposite sides */
+export function isBlade(h: ArrayLike<number>, t: { cols: number; cellSize: number }, i: number): boolean {
+  const lim = Math.tan(Math.PI / 3) * t.cellSize;
+  const C = t.cols;
+  return [[1, 1], [C, 1], [C + 1, Math.SQRT2], [C - 1, Math.SQRT2]].some(([d, k]) => h[i] - h[i - d] > lim * k && h[i] - h[i + d] > lim * k);
+}
 type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before?: ArrayLike<number>) => unknown;
 
 export function shapeRingGround(H: LevelBuilder['terrain']['heights'], t: { originX: number; originZ: number; cellSize: number; cols: number; rows: number }): { changed: Uint8Array; open: string[] } {
@@ -60,8 +77,9 @@ export function shapeRingGround(H: LevelBuilder['terrain']['heights'], t: { orig
         continue;
       }
       for (let x = x0; (f - x) * dir >= 0; x += dir * cs) {
+        if (name === 'south' && z >= G.road.z0 && x <= G.road.x1 && h(x) <= G.road.low) continue;
         // (what was hill, dug: the floor goes on as it came)
-        const y = Math.min(low(h(x)), G.from + (G.foothold - 0.3 - G.from));
+        const y = Math.min(low(h(x)), G.from + (G.foothold - G.under - G.from));
         const to = h(x) + (y - h(x)) * w;
         const i = at(x, z);
         if (Math.abs(to - H[i]) > 0.02) (H[i] = to), (changed[i] = 1);
@@ -72,6 +90,22 @@ export function shapeRingGround(H: LevelBuilder['terrain']['heights'], t: { orig
   strip(B.z0, B.z1, B.ease, (z) => (z < B.southOf ? B.southX0 : B.x0), -1, B.dig, B.limit, 'right bank');
   const S = G.south;
   strip(S.z0, S.z1, S.ease, () => S.x0, 1, () => S.x0, S.limit, 'south');
+  // NO BLADE: a corner of the hill that the floor passes on two opposite sides stands as a thin tooth of rock: it goes down to the floor as well
+  for (let round = 0; round < 4; round++) {
+    const teeth: number[] = [];
+    for (let i = 0; i < changed.length; i++) if (!changed[i] && NEAR.some((a) => NEAR.some((b) => changed[i + a + b * t.cols])) && isBlade(H, t, i) && !isBlade(was, t, i)) teeth.push(i);
+    if (!teeth.length) break;
+    for (const i of teeth) (H[i] = Math.min(low(was[i]), G.foothold - G.under)), (changed[i] = 1);
+  }
+  const N = G.inside;
+  for (let z = N.z0 - N.ease + cs; z <= N.z1; z += cs)
+    for (let x = N.x0; x <= N.x1; x += cs) {
+      const i = at(x, z);
+      const y = was[i];
+      if (y <= N.from || y > N.top) continue;
+      const to = y - (y - N.from) * (1 - G.keep) * Math.min(1, (z - (N.z0 - N.ease)) / N.ease);
+      if (y - to > 0.02) (H[i] = to), (changed[i] = 1);
+    }
   const L = G.landing;
   const r = L.half + L.ease;
   for (let z = Math.ceil((L.z - r) / cs) * cs; z <= L.z + r; z += cs)
@@ -84,12 +118,40 @@ export function shapeRingGround(H: LevelBuilder['terrain']['heights'], t: { orig
   return { changed, open };
 }
 
+/** ITS FACES, for the validators (declared rock: `ReliefInfo.declared`): narrow boxes along where this ground meets the hill it was cut into, and
+ *  nowhere else, so that a fault on the floor or the hill still shows. Eight metres of rows a box; a gap of more than 8 m starts another */
+function faces(t: LevelBuilder['terrain'], changed: Uint8Array): RockBox[] {
+  const bands = new Map<number, [number, number][]>();
+  for (let i = 0; i < changed.length; i++) {
+    if (!changed[i]) continue;
+    const c = i % t.cols;
+    const [x, z] = [t.originX + c * t.cellSize, t.originZ + Math.floor(i / t.cols) * t.cellSize];
+    // (54° and more to a neighbour, the diagonals too)
+    const steep = [-1, 0, 1].some((a) => [-t.cols, 0, t.cols].some((b) => Math.abs(t.heights[i + a + b] - t.heights[i]) > 1.4 * t.cellSize * Math.hypot(a, Math.sign(b))));
+    if (steep) (bands.get(Math.floor(z / 8)) ?? bands.set(Math.floor(z / 8), []).get(Math.floor(z / 8))!).push([x, z]);
+  }
+  const out: RockBox[] = [];
+  const m = 6;
+  for (const V of bands.values()) {
+    V.sort((a, b) => a[0] - b[0]);
+    let from = 0;
+    for (let k = 1; k <= V.length; k++) {
+      if (k < V.length && V[k][0] - V[k - 1][0] <= 8) continue;
+      const g = V.slice(from, k);
+      out.push({ x0: g[0][0] - m, z0: Math.min(...g.map((q) => q[1])) - m, x1: g[g.length - 1][0] + m, z1: Math.max(...g.map((q) => q[1])) + m });
+      from = k;
+    }
+  }
+  return out;
+}
+
 export function applyRingGround(b: LevelBuilder, journey: boolean, clear: ClearEdited): number {
   if (!RING_GROUND_ON.on || !journey) return 0;
   const before = Float64Array.from(b.terrain.heights);
   const { changed, open } = shapeRingGround(b.terrain.heights, b.terrain);
   RING_GROUND_LAST.cells = changed.reduce((n, v) => n + v, 0);
   RING_GROUND_LAST.open = open;
+  RING_GROUND_LAST.rock = faces(b.terrain, changed);
   RING_GROUND_LAST.cleared = clear(b, changed, before);
   return RING_GROUND_LAST.cells;
 }
