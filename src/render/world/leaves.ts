@@ -1,8 +1,9 @@
 import * as T from 'three';
 import type { Decor, Level } from '../../core/contract';
-import { Rng, type Vec3 } from '../../core/math';
+import { Rng } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { WalkingPaths } from './paths';
+import { gateLeaves } from './gateLeaves';
 import { sakuraCamp } from './campfire';
 import { snowAt } from '../../core/snow';
 
@@ -35,7 +36,7 @@ function canopy(decor:readonly Decor[]) {
 const spray = 84, capacity = 32;
 export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths), camp = sakuraCamp(level.decor)) {
   const ground = new Heightfield(level.terrain);
-  const clusters: { pos: Vec3; buf: Float32Array }[] = [];
+  const clusters = gateLeaves(level, ground);
   for (const { kind, pos, scale, seed, tag } of canopy(level.decor)) {
     // VFX owns snowfall. Summer hardwoods keep their leaves.
     if ((kind==='maple' && tag?.split(' ').includes('summer')) || snowAt(level,pos.y)>0) continue;
@@ -121,7 +122,11 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
           a+=wave;
         }
         q.xz=mat2(cos(a),sin(a),-sin(a),cos(a))*q.xz;
-        if(height==0.) q.y-=dot(q.xz,vec2(instanceMatrix[1].y,instanceMatrix[0].z))/max(.4,instanceMatrix[2].y);
+        if(height==0.) {
+          // Gate windrows lie flat; the standard folded midrib is too tall on paving.
+          if(instanceMatrix[2].w>.5) q.y=0.;
+          q.y-=dot(q.xz,vec2(instanceMatrix[1].y,instanceMatrix[0].z))/max(.4,instanceMatrix[2].y);
+        }
         float tint=instanceMatrix[2].x;
         if(kind<.5) hue=mix(vec3(.42,.013,.004),vec3(1.,.54,.026),tint*tint);
         else if(kind<1.5) hue=mix(vec3(.78,.15,.18),vec3(1.,.84,.79),tint);
