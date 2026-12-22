@@ -11,6 +11,7 @@
 // Its events end it. If they never come it goes with its owner: gone, dead, knocked out of it, or no longer charging.
 import * as T from 'three';
 import type { CharacterView, GameEvents, GroundSampler } from '../../core/contract';
+import type { Box3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 
 /** The warning's crimson (a fire ring's warning's own) and the lit red. */
@@ -20,11 +21,17 @@ const COLS = 16, MAX_ROWS = 110, ROW = 0.15;
 /** Height over the ground (m), and how far toward the eye its depth is taken, so a ridge between two samples cannot cut it. */
 const LIFT = 0.035, BIAS = 0.07;
 const IN = 0.05, OUT = 0.12, FLASH = 0.12;
-/** If neither its events nor its owner's state ends it: how long past `duration` it may stand. */
+/** A warning that neither its events nor its owner's state ends: how long past `duration` it may stand. (A lit lane never
+ *  ages out: while he charges, it may hurt.) */
 const FAILSAFE = 1.5;
+/** A solid standing no more than a step over the ground beside it (the movement's 0.4 m, and a little) is ground to run over:
+ *  the lane goes over it, however thin it is. */
+const STEP = 0.45;
+/** The solids that touch a box: the live physics' own. */
+export type SolidsIn = (b: Box3) => readonly { box: Box3 }[];
 /** How long its owner may be seen not charging before it is taken for over (s): his pose may change a step before its event. */
 export const OWNER_GRACE = 0.1;
-const CHARGING = new Set<string>(['windup', 'rush', 'thrust', 'attack', 'sweep', 'slam']);
+const CHARGING = new Set<string>(['rush', 'thrust', 'attack', 'sweep', 'slam']);
 const KNOCKED = new Set<string>(['hurt', 'stagger', 'knockdown', 'getUp', 'launched', 'dead']);
 
 const VERTEX = `attribute vec2 way; varying vec2 w; void main(){ w = way; vec4 v = modelViewMatrix*vec4(position,1.); gl_Position = projectionMatrix*v;
@@ -49,6 +56,9 @@ const FRAGMENT = `uniform float len,half_,fill,fade,ripe,lit; uniform vec3 tint,
     #include <colorspace_fragment>
   }`;
 
+/** Over every other mark on the ground (the decal batches, 5), under the ribbons (6): it always reads on top. */
+export const LANE_ORDER = 5.5;
+
 class Lane {
   live = false; owner = -1; tellId = -1;
   born = 0; danger = 0; duration = 1; litAt = NaN; dropAt = NaN; endSeen = false; endDone = false;
@@ -61,7 +71,7 @@ class Lane {
     g.setAttribute('position', new T.BufferAttribute(this.pos, 3)); g.setAttribute('way', new T.BufferAttribute(this.way, 2));
     const u = { len: { value: 1 }, half_: { value: 1 }, fill: { value: 1 }, fade: { value: 1 }, ripe: { value: 0 }, lit: { value: 0 }, tint: { value: new T.Color() }, ink: { value: new T.Color(P.ink) }, pale: { value: new T.Color('#fff4dc') } };
     this.mesh = new T.Mesh(g, new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false, vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: u }));
-    this.mesh.name = 'Rush lane'; this.mesh.visible = false; this.mesh.frustumCulled = false; this.mesh.renderOrder = 5; scene?.add(this.mesh);
+    this.mesh.name = 'Rush lane'; this.mesh.visible = false; this.mesh.frustumCulled = false; this.mesh.renderOrder = LANE_ORDER; scene?.add(this.mesh);
   }
 }
 
@@ -81,37 +91,67 @@ export class RushLanes {
   dispose() { for (const k of this.lanes) { k.mesh.removeFromParent(); k.mesh.geometry.dispose(); k.mesh.material.dispose(); } this.lanes = []; }
 
   /** Take a 'rushLane' tell; false for any other kind. A live lane is never overwritten: the pool grows. */
-  start(e: GameEvents['groundTell'], now: number, sample?: GroundSampler): boolean {
+  start(e: GameEvents['groundTell'], now: number, sample?: GroundSampler, solids?: SolidsIn): boolean {
     if (e.kind !== 'rushLane') return false;
     const { a, b, halfWidth = 0 } = e;
     if (!b || !(halfWidth > 0) || !(e.duration > 0)) return true;
     const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
     if (len < 1e-3) return true;
+    // He charges once at a time: a lit lane of his whose end never came is over now.
+    for (const l of this.lanes) if (l.live && l.owner === e.ownerId && l.tellId !== (e.tellId ?? -1) && l.litAt === l.litAt) l.endSeen = true;
     let k = this.lanes.find(l => l.live && l.owner === e.ownerId && l.tellId === (e.tellId ?? -1)) ?? this.lanes.find(l => !l.live);
     if (!k) this.lanes.push(k = new Lane(this.index, this.scene));
     k.live = true; k.owner = e.ownerId; k.tellId = e.tellId ?? -1;
     k.born = e.startTime ?? now; k.danger = Math.max(0, e.dangerStart ?? 0); k.duration = e.duration;
     k.litAt = k.dropAt = k.idleAt = NaN; k.endSeen = k.endDone = k.last = false;
-    this.lay(k, a, dx / len, dz / len, b.y - a.y, len, halfWidth, sample);
+    this.lay(k, a, dx / len, dz / len, b.y - a.y, len, halfWidth, sample, solids);
     return true;
   }
   /** Lay its surface: each point takes the highest ground of its own and its neighbours' samples, so between two of them it
    *  stands on the higher one and no step, plank or edge between them comes through it. */
-  private lay(k: Lane, a: { x: number; y: number; z: number }, ux: number, uz: number, climb: number, len: number, half: number, sample?: GroundSampler) {
+  private lay(k: Lane, a: { x: number; y: number; z: number }, ux: number, uz: number, climb: number, len: number, half: number, sample?: GroundSampler, solids?: SolidsIn) {
     const rows = Math.min(MAX_ROWS, Math.max(2, Math.ceil(len / ROW))), s = COLS + 1, raw = this.raw;
     for (let i = 0; i <= rows; i++) for (let j = 0; j < s; j++) {
       const u = len * i / rows, v = half * (2 * j / COLS - 1), y = a.y + climb * i / rows, o = i * s + j;
       k.way[2 * o] = u; k.way[2 * o + 1] = v; k.pos[3 * o] = ux * u + uz * v; k.pos[3 * o + 2] = uz * u - ux * v;
-      raw[o] = sample?.(a.x + k.pos[3 * o], a.z + k.pos[3 * o + 2], y + 1.2)?.y ?? y;
+      raw[o] = k.pos[3 * o + 1] = sample?.(a.x + k.pos[3 * o], a.z + k.pos[3 * o + 2], y + 1.2)?.y ?? y;
+    }
+    // A lone sample more than a step over all those round it hit a post: nobody stands there, and the lane would rise into a spike.
+    // (Read from the untouched copy in `pos`. A crate's corner has the crate beside it, and stays.)
+    for (let i = 0; i <= rows; i++) for (let j = 0; j < s; j++) {
+      const o = i * s + j; let next = -Infinity; const beside = (q: number) => { next = Math.max(next, k.pos[3 * q + 1]); };
+      if (i > 0) beside(o - s); if (i < rows) beside(o + s); if (j > 0) beside(o - 1); if (j < COLS) beside(o + 1);
+      if (raw[o] > next + STEP) raw[o] = next;
     }
     for (let i = 0; i <= rows; i++) for (let j = 0; j < s; j++) {
       let top = -Infinity;
       for (let di = Math.max(0, i - 1); di <= Math.min(rows, i + 1); di++) for (let dj = Math.max(0, j - 1); dj <= Math.min(COLS, j + 1); dj++) top = Math.max(top, raw[di * s + dj]);
       k.pos[3 * (i * s + j) + 1] = top - a.y + LIFT;
     }
+    // (Compared with the surface as raised so far, not the bare samples: a crate's corner can poke out between two of them.)
+    if (solids) { for (let o = (rows + 1) * s - 1; o >= 0; o--) raw[o] = k.pos[3 * o + 1] + a.y - LIFT; this.solidsInto(k, a, ux, uz, len, half, rows, solids); }
     const g = k.mesh.geometry, u = k.mesh.material.uniforms; k.mesh.position.set(a.x, a.y, a.z); g.setDrawRange(0, rows * COLS * 6);
     for (const name of ['position', 'way']) { const t = g.getAttribute(name) as T.BufferAttribute; t.clearUpdateRanges(); t.addUpdateRange(0, (rows + 1) * s * t.itemSize); t.needsUpdate = true; }
     u.len.value = len; u.half_.value = half;
+  }
+  /** Take the tops of the solids that cross it into its surface: a sill, a plank or a kerb can be thinner than the grid. Every
+   *  cell one touches is raised to its top at all four corners, so the surface stands over the whole of it. */
+  private solidsInto(k: Lane, a: { x: number; y: number; z: number }, ux: number, uz: number, len: number, half: number, rows: number, solids: SolidsIn) {
+    const s = COLS + 1, raw = this.raw, du = len / rows, dv = 2 * half / COLS; let lo = Infinity, hi = -Infinity;
+    for (let o = (rows + 1) * s - 1; o >= 0; o--) { lo = Math.min(lo, raw[o]); hi = Math.max(hi, raw[o]); }
+    const wx = Math.abs(uz) * half, wz = Math.abs(ux) * half, bx = a.x + ux * len, bz = a.z + uz * len;
+    for (const { box } of solids({ min: { x: Math.min(a.x, bx) - wx, y: lo - 0.1, z: Math.min(a.z, bz) - wz }, max: { x: Math.max(a.x, bx) + wx, y: hi + STEP, z: Math.max(a.z, bz) + wz } })) {
+      const cx = (box.min.x + box.max.x) / 2 - a.x, cz = (box.min.z + box.max.z) / 2 - a.z, hx = (box.max.x - box.min.x) / 2, hz = (box.max.z - box.min.z) / 2;
+      // Its footprint in the lane's own frame, then cell by cell: two rectangles touch unless one of their four axes parts them.
+      const u = cx * ux + cz * uz, v = cx * uz - cz * ux, ru = Math.abs(ux) * hx + Math.abs(uz) * hz, rv = Math.abs(uz) * hx + Math.abs(ux) * hz;
+      const i0 = Math.max(0, Math.floor((u - ru) / du)), i1 = Math.min(rows - 1, Math.floor((u + ru) / du)), j0 = Math.max(0, Math.floor((v - rv + half) / dv)), j1 = Math.min(COLS - 1, Math.floor((v + rv + half) / dv));
+      const ex = Math.abs(ux) * du / 2 + Math.abs(uz) * dv / 2, ez = Math.abs(uz) * du / 2 + Math.abs(ux) * dv / 2;
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+        const mu = (i + 0.5) * du, mv = (j + 0.5) * dv - half; if (Math.abs(ux * mu + uz * mv - cx) > hx + ex || Math.abs(uz * mu - ux * mv - cz) > hz + ez) continue;
+        const o = i * s + j, top = box.max.y; if (top > Math.max(raw[o], raw[o + 1], raw[o + s], raw[o + s + 1]) + STEP) continue; // (a wall or a post: not ground)
+        for (const c of [o, o + 1, o + s, o + s + 1]) k.pos[3 * c + 1] = Math.max(k.pos[3 * c + 1], top - a.y + LIFT);
+      }
+    }
   }
   private each(owner: number, tellId: number | undefined, f: (k: Lane) => void) {
     for (const k of this.lanes) if (k.live && k.owner === owner && k.tellId === (tellId ?? -1)) f(k);
@@ -128,7 +168,7 @@ export class RushLanes {
    *  seen charging for OWNER_GRACE. Only a fallback: his events come first. */
   private over(k: Lane, time: number, him?: CharacterView) {
     if (!him || him.hp <= 0 || KNOCKED.has(him.anim)) return true;
-    if (CHARGING.has(him.anim) || (k.litAt !== k.litAt && him.telegraph === 'rush')) { k.idleAt = NaN; return false; }
+    if (CHARGING.has(him.anim) || (k.litAt !== k.litAt && (him.anim === 'windup' || him.telegraph === 'rush'))) { k.idleAt = NaN; return false; }
     if (k.idleAt !== k.idleAt) k.idleAt = time;
     return time - k.idleAt >= OWNER_GRACE - 1e-9;
   }
@@ -141,7 +181,7 @@ export class RushLanes {
       const lit = k.litAt === k.litAt, age = Math.max(0, time - k.born);
       if (!k.endSeen) { // (its end, whenever it comes, is drawn: no clock takes it first)
         if (k.dropAt !== k.dropAt && this.over(k, time, owner(k.owner))) { if (lit) k.last = true; else k.dropAt = time; } // (lit: it may have hurt on a step of this very frame)
-        if (time - k.dropAt >= OUT || age > k.duration + FAILSAFE) { k.live = false; continue; }
+        if (time - k.dropAt >= OUT || (!lit && age > k.duration + FAILSAFE)) { k.live = false; continue; }
       }
       const gone = k.dropAt === k.dropAt ? Math.max(0, (time - k.dropAt) / OUT) : 0, u = k.mesh.material.uniforms, ripe = k.danger > 0 ? Math.min(1, age / k.danger) : 1;
       u.lit.value = lit ? 1 : 0; u.ripe.value = ripe; u.fill.value = lit ? 0.92 : 0.64 + 0.16 * ripe; u.fade.value = (lit ? 1 : Math.min(1, 0.4 + 0.6 * age / IN)) * Math.max(0, 1 - gone);

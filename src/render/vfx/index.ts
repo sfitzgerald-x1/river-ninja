@@ -12,7 +12,7 @@ import { PortalWarnings } from './portals';
 import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
-import { RushLanes } from './rushLane';
+import { RushLanes, type SolidsIn } from './rushLane';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
@@ -227,6 +227,7 @@ export class InkVfx implements VfxSystem {
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
   readonly gateNudge = new GateNudge();
   /** Bound once: a mark whose caster has fallen lifts off. */
+  private readonly solidsIn: SolidsIn = b => (this.physics ?? this.levelPhysics())?.querySolids(b) ?? [];
   private readonly viewOf = (id: number) => this.actor(id);
   private readonly casterDown = (id: number) => { const a = this.actor(id); return !!a && a.hp <= 0; };
   private drops?: Batch;
@@ -1113,7 +1114,7 @@ export class InkVfx implements VfxSystem {
         // Only fire takes a fire-tell slot: any other kind (the wisps' 'wispRise' / 'wispStrike', drawn later) is ignored
         // here, so it never takes or resets a live fire warning's slot.
         if (this.wispTells.start(e, this.eventTime?.() ?? this.previousTime ?? 0, this.sample)) return;
-        if (this.rushLanes.start(e, this.eventTime?.() ?? this.previousTime ?? 0, this.sample)) return;
+        if (this.rushLanes.start(e, this.eventTime?.() ?? this.previousTime ?? 0, this.sample, this.solidsIn)) return;
         if (e.kind !== 'fireLine' && e.kind !== 'fireRing') return;
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
