@@ -16,8 +16,8 @@ export interface SorcererBotOptions {
   first: 'him' | 'reds' | 'never';
   /** he sneaks up while nobody has noticed him, and throws from 16 m */
   sneak?: boolean;
-  /** he never throws: he runs under him, jumps twice and swipes */
-  sword?: boolean;
+  /** he runs under him, jumps twice and swipes: always, never throwing; or only while his hand is empty */
+  sword?: 'only' | 'empty';
   /** he stops this far from the sorcerer's post (where he was first seen to stand) and only throws */
   standOff?: number;
   /** the share of his throws that go wide of everybody */
@@ -101,7 +101,7 @@ export const sorcererBot =
       }
       if (o.sneak && him && s.enemies.every((v) => v.awareness === 'unaware') && s.dist(him) > 16) return s.aim(look, ['forward', 'sneak']);
       if (him) post ??= { ...him.pos };
-      if (o.sword && him) {
+      if (him && (o.sword === 'only' || (o.sword === 'empty' && (s.ammo === 0 || up >= 0) && !(near && s.dist(near) < 4.5) && !ring && !fan))) {
         if (up < 0 && s.me.grounded && s.dist(him) < 5) up = 0;
         else if (up >= 0) up++;
         if (up > 25 && s.me.grounded) up = -1;

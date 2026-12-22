@@ -18,7 +18,7 @@ import { FIRE, MOVE } from '../shared/tuning';
 
 /** His numbers (the Mechanics Lead's second frame, 2026-12-22: "he should be able to fly at all times"). */
 export const SORCERER = {
-  hp: 36, // the user: "enough health that you must hit with all 5 shurikens" (8 each: four leave him 4). Under a red ninja's 40. One thrown from hiding counts double: then three more. Two fire bolts (18); four air swipes (10)
+  hp: 44, // the user, the player now starting with three shurikens: "Actually make it 6, two full sets of 3" (8 each: five leave him 4, the sixth kills; it was five of five, 36). One thrown from hiding counts double: then four more. Three fire bolts (18); five air swipes (10). More than a red ninja's 40, by his word
   // --- in the air for the whole fight ---
   calmAloft: false as boolean, // THE FLAG: false = calm, he stands at his post and can be assassinated there; true = he hovers there too (then only a throw from hiding, at double damage, rewards stealth)
   height: 4.7, // m from the ground under him to his feet. The user, having fought him at 6.6: "keep him at about 2/3rds the height". Not 4.4: an ordinary jump with a swipe at its top reaches 4.55, and only a skilled one is to reach him (a double jump, a wall jump, a bounce: reach.test)

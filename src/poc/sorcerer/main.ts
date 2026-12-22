@@ -22,7 +22,7 @@ import { createPlayer } from '../../mechanics/player';
 import { buildHudView, byClass, spawnEnemies, type EnemyActor } from '../../mechanics/shared/enemy';
 import { makeHit } from '../../mechanics/shared/damage';
 import { fireField } from '../../mechanics/shared/fire';
-import { PLAYER } from '../../mechanics/shared/tuning';
+import { COMBAT, PLAYER } from '../../mechanics/shared/tuning';
 import { createSorcerer, Ground, isSorcerer } from '../../mechanics/sorcerer';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkPost } from '../../render/ink';
@@ -70,6 +70,8 @@ const SCENES: { name: string; spawns: EnemySpawn[] }[] = [
 let scene = params.get('scene') === '2' ? 1 : 0;
 
 for (const q of [START, ...SCENES.flatMap((c) => c.spawns.map((e) => e.pos))]) q.y = sim.physics.groundHeight(q.x, q.z, sim.physics.terrainHeight(q.x, q.z) + 1).y;
+// (the user: the player starts with three shurikens. This page only, until the game itself does; ?hand=5 for the old five)
+(COMBAT as { shurikenMax: number }).shurikenMax = Number(params.get('hand')) || 3;
 const kit = createCombatKit();
 const player = createPlayer({ spawn: START, yaw: YAW, combat: kit.combat, maxHp: Number(params.get('hp')) || PLAYER.hearts.start });
 sim.add(player);
@@ -218,8 +220,8 @@ function drawOverlay(ctx: CanvasRenderingContext2D): void {
 pocOverlay('The Sorcerer', [
   'Click the view to capture the mouse; Esc releases it. W A S D move, Space jump, Shift tap: dodge roll, hold: sprint, C / Ctrl: sneak',
   'Left click: sword, E: shuriken, Q: lock on. You start with four hearts, as in the game.',
-  'He takes off when he sees you, stays above an ordinary jump, and keeps his distance: bring him down with shurikens. You hold five, and one comes back every 2.5 seconds, even in a fight.',
-  'A shuriken breaks the spell he is charging and throws him about. It takes all five. A throw from hiding, while he stands calm at his post, counts double.',
+  'He takes off when he sees you, stays above an ordinary jump, and keeps his distance: bring him down with shurikens. You start with three, as in the game to come, and one comes back every 2.5 seconds, even in a fight.',
+  'A shuriken breaks the spell he is charging and throws him about. It takes six, two full hands of three. A throw from hiding, while he stands calm at his post, counts double.',
   'Fan: three bolts from above, sidestep or roll. Ring: a marked circle where you stood closes in, so run or roll out of it.',
   'He never throws a fan from outside your view; from there he only uses the ring, which is marked at your feet.',
   'T: other scene, N: start again, V: alert them, F1: what he is thinking, Z: freeze, B: simple figure.',

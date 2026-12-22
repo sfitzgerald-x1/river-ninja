@@ -9,7 +9,7 @@ import { box3, distXZ } from '../../core/math';
 import { makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { chestOf } from '../shared/targeting';
-import { COMBAT, MOVE, NINJA } from '../shared/tuning';
+import { COMBAT, MOVE } from '../shared/tuning';
 import { FLIGHT } from './flight';
 import { RING_HALF, SORCERER, leavesWay, patchAllowed } from './spells';
 import { arena, at, flat, solid, spawn, type Arena } from './testkit';
@@ -405,7 +405,7 @@ describe('coming up on him unseen', () => {
 });
 
 describe('struck', () => {
-  it("the player's own shurikens reach him up there: all five are needed, and he falls out of the sky", () => {
+  it("the player's own shurikens reach him up there: six are needed, and he falls out of the sky", () => {
     const w = watcher();
     const s = w.sorcerers[0];
     w.run(1.2);
@@ -419,7 +419,7 @@ describe('struck', () => {
     const hits = w.events('hit', (p) => p.targetId === 301);
     console.log(`[sorcerer] thrown at from ${distXZ(s.pos, w.player.pos).toFixed(1)} m: ${w.events('throw', (p) => p.ownerId === w.player.id).length} shurikens thrown, ${hits.length} hit, dead ${(w.sim.time - t0).toFixed(1)} s after the first`);
     expect(s.alive()).toBe(false);
-    expect(hits).toHaveLength(5);
+    expect(hits).toHaveLength(6);
     expect(s.pos.y).toBeGreaterThan(SORCERER.height - 1);
     w.run(2);
     expect(s.pos.y).toBeLessThan(0.1);
@@ -841,12 +841,11 @@ describe('the basics', () => {
     expect(quiet).toHaveBeenCalledTimes(1);
     quiet.mockRestore();
   });
-  it('from the open four shurikens leave him alive and the fifth kills him; after one from hiding three more do; a red ninja has more', () => {
+  it('from the open five shurikens leave him alive and the sixth kills him; after one from hiding four more do', () => {
     const S = COMBAT.shurikenDamage;
-    expect(SORCERER.hp).toBeGreaterThan(4 * S);
-    expect(SORCERER.hp).toBeLessThanOrEqual(5 * S);
-    expect(SORCERER.hp - 2 * S).toBeGreaterThan(2 * S);
-    expect(SORCERER.hp - 2 * S).toBeLessThanOrEqual(3 * S);
-    expect(SORCERER.hp).toBeLessThan(NINJA.hp);
+    expect(SORCERER.hp).toBeGreaterThan(5 * S);
+    expect(SORCERER.hp).toBeLessThanOrEqual(6 * S);
+    expect(SORCERER.hp - 2 * S).toBeGreaterThan(3 * S);
+    expect(SORCERER.hp - 2 * S).toBeLessThanOrEqual(4 * S);
   });
 });

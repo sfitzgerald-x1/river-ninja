@@ -32,7 +32,7 @@ interface Row {
   him: SorcererActor[];
   hand: NonNullable<SorcererBotOptions['hand']>;
 }
-function cohort(tier: Tier | 'stand' | 'walk', mates: Mates, n: number, o: { first?: SorcererBotOptions['first']; every?: number; wide?: number; circle?: SorcererBotOptions['circle']; react?: number; hearts?: number; maxTime?: number; start?: Start; standOff?: number; sword?: boolean; cast?: 'mute' | 'unbooked'; tally?: Tally } = {}): Row {
+function cohort(tier: Tier | 'stand' | 'walk', mates: Mates, n: number, o: { first?: SorcererBotOptions['first']; every?: number; wide?: number; circle?: SorcererBotOptions['circle']; react?: number; hearts?: number; maxTime?: number; start?: Start; standOff?: number; sword?: SorcererBotOptions['sword']; hold?: number; cast?: 'mute' | 'unbooked'; tally?: Tally } = {}): Row {
   const him: SorcererActor[] = [];
   const hand = { total: 0, empty: 0, longest: 0 };
   const mate: EnemyMaker = mates === 'bandits' ? createBandit : createNinja;
@@ -55,6 +55,10 @@ function cohort(tier: Tier | 'stand' | 'walk', mates: Mates, n: number, o: { fir
       return q.t < idle ? q.aim(q.enemies[0] ? q.chest(q.enemies[0]) : { x: 0, y: 0, z: 1 }) : b(q);
     };
   };
+  // (hold: how many shurikens he can carry, and starts with; the refill stays as it is)
+  const C = COMBAT as { shurikenMax: number };
+  const carries = C.shurikenMax;
+  if (o.hold) C.shurikenMax = o.hold;
   const rs = Array.from({ length: n }, (_, k) =>
     fight({
       // (fewer hearts are fewer to begin with: `startHp` would hold him still for 1.2 s, a head start for the sorcerer)
@@ -89,6 +93,7 @@ function cohort(tier: Tier | 'stand' | 'walk', mates: Mates, n: number, o: { fir
       maxTime: o.maxTime ?? 60,
     }),
   );
+  C.shurikenMax = carries;
   return { rs, him, hand };
 }
 const casts = (s: SorcererActor) => s.stats.casts.fan + s.stats.casts.ring;
@@ -117,10 +122,10 @@ describe('the sorcerer, measured', () => {
 
   // (A: the fan leads. Measured and dropped: B, he sidesteps every throw outside his charge: fights dragged on and up to 15
   // players in 80 died; C, one throw between two casts: he still died before any cast in 47 % of fights alone, and a player
-  // who throws each shuriken as it comes back killed him inside 30 s in only 14 of 60. D: 36 health, still under a red's 40, so
-  // that he takes the whole hand of five. E: his first charge begins as he rises. F: both)
+  // who throws each shuriken as it comes back killed him inside 30 s in only 14 of 60. E: his first
+  // charge begins as he rises. D and F, 36 health without and with it, were the user's next step: he has 44 now)
   const S = SORCERER as { hp: number; early: boolean };
-  const VARIANTS: Record<string, Partial<typeof S>> = { A: {}, D: { hp: 36 }, E: { early: true }, F: { hp: 36, early: true } };
+  const VARIANTS: Record<string, Partial<typeof S>> = { A: {}, E: { early: true } };
   for (const V of (env.VARIANTS ?? 'A').split(','))
     it.runIf(MEASURE)(`VARIANT ${V}: ${JSON.stringify(VARIANTS[V])}`, () => {
       const was = { hp: S.hp, early: S.early };
@@ -194,7 +199,7 @@ describe('the sorcerer, measured', () => {
       for (const [hearts, n] of [[7, 60], [5, 60], [3, 100]] as const) row(`alone, walks up, ${hearts} hearts`, cohort('decent', 'none', n, { start: 'walks', hearts }));
       row('alone, sneaks up in the open, 5 hearts', cohort('decent', 'none', 60, { start: 'sneaks' }));
       {
-        const c = cohort('decent', 'none', 60, { start: 'walks', sword: true });
+        const c = cohort('decent', 'none', 60, { start: 'walks', sword: 'only' });
         const dead = c.him.filter((h) => h.isDead());
         console.log(`[set] ${V} alone, sword only (double jumps under him), 60 s: killed ${dead.length} of 60, median ${med(dead.map((h) => h.stats.diedAt - h.stats.alertAt)).toFixed(1)} s after he was roused, spells ${(c.him.reduce((a, h) => a + casts(h), 0) / 60).toFixed(1)} a fight, hearts ${(c.rs.reduce((a, q) => a + q.pipsLost, 0) / 60).toFixed(2)}, deaths ${c.rs.filter((q) => q.died).length}`);
       }
@@ -203,7 +208,9 @@ describe('the sorcerer, measured', () => {
         const free = c.him.filter((h) => h.isDead() && casts(h) === 0).length;
         console.log(`[set] ${V} alone, a player who stops ${standOff} m from his post and throws: killed ${c.him.filter((h) => h.isDead()).length} of 60, ${free} without a spell, spells ${(c.him.reduce((a, h) => a + casts(h), 0) / 60).toFixed(1)} a fight, hearts ${(c.rs.reduce((a, q) => a + q.pipsLost, 0) / 60).toFixed(2)}, deaths ${c.rs.filter((q) => q.died).length}, median ${med(c.rs.map((q) => q.clear)).toFixed(1)} s`);
       }
-      row('alone, one throw per 2.5 s, 30 s', cohort('decent', 'none', 60, { start: 'walks', every: COMBAT.shurikenRegen, maxTime: 34 }));
+      const slow = cohort('decent', 'none', 60, { start: 'walks', every: COMBAT.shurikenRegen, maxTime: 60 });
+      row('alone, one throw per 2.5 s', slow);
+      console.log(`[set] ${V} alone, one throw per 2.5 s: dead inside 30 s of being roused in ${slow.him.filter((h) => h.stats.diedAt - h.stats.alertAt <= 30).length} of 60`);
       for (const mates of ['reds', 'bandits'] as const)
         for (const first of ['him', 'reds'] as const) {
           const who = first === 'him' ? 'him first' : 'the pair first';
@@ -216,6 +223,24 @@ describe('the sorcerer, measured', () => {
       for (const [hearts, n] of [[7, 60], [5, 60], [3, 100]] as const) {
         const rs = Array.from({ length: n }, (_, k) => fight({ player: (q) => createPlayer({ ...q, maxHp: hearts }), enemy: make, bot: sorcererBot('decent', { first: 'reds' }), size: 2, ground: 'flat', approach: 30, radius: 3, unaware: true, campYaw: Math.PI, vary: true, seed: 1001 + k }));
         console.log(`[set] two ${name} WITHOUT him, walks up, ${hearts} hearts: hearts ${(rs.reduce((a, q) => a + q.pipsLost, 0) / n).toFixed(2)}, median ${med(rs.map((q) => q.pipsLost))}, deaths ${rs.filter((q) => q.died).length} of ${n}`);
+    }
+  });
+  // THREE SHURIKENS (the user, 2026-12-22: he starts with three and finds up to three more). HANDS=short: one row, 20 fights
+  it.runIf(!!env.HANDS)('with a hand of 3, 4 and 6: alone and beside two others, from 4 and 5 hearts', () => {
+    const line = (name: string, c: Row) => {
+      const n = c.rs.length;
+      const dead = c.him.filter((h) => h.isDead());
+      const lived = dead.map((h) => h.stats.diedAt - h.stats.alertAt);
+      console.log(`[hand] ${name}: deaths ${c.rs.filter((q) => q.died).length} of ${n}, hearts median ${med(c.rs.map((q) => q.pipsLost))} mean ${(c.rs.reduce((a, q) => a + q.pipsLost, 0) / n).toFixed(2)}, a spell off in ${c.him.filter((h) => casts(h) > 0).length} of ${n} (median ${med(c.him.map(casts))}), he fell in ${dead.length}, lived ${med(lived).toFixed(1)} s, inside 30 s ${lived.filter((t) => t <= 30).length}; hand empty ${((100 * c.hand.empty) / Math.max(1e-9, c.hand.total)).toFixed(0)} %, longest ${c.hand.longest.toFixed(1)} s`);
+    };
+    if (env.HANDS === 'short') return line('hand 3, alone, 4 hearts', cohort('decent', 'none', 20, { start: 'walks', hearts: 4, hold: 3 }));
+    for (const hold of [3, 4, 6]) {
+      for (const hearts of [4, 5]) {
+        line(`hand ${hold}, alone, ${hearts} hearts`, cohort('decent', 'none', 60, { start: 'walks', hearts, hold }));
+        line(`hand ${hold}, alone, ${hearts} hearts, jumps for him when empty`, cohort('decent', 'none', 60, { start: 'walks', hearts, hold, sword: 'empty' }));
+        for (const mates of ['reds', 'bandits'] as const) for (const first of ['him', 'reds'] as const) line(`hand ${hold}, two ${mates}, ${first === 'him' ? 'him first' : 'the pair first'}, ${hearts} hearts`, cohort('decent', mates, 60, { start: 'walks', first, hearts, hold }));
+      }
+      for (const standOff of [23, 23.9]) line(`hand ${hold}, stops ${standOff} m from his post, 4 hearts`, cohort('decent', 'none', 60, { start: 'walks', standOff, hearts: 4, hold }));
     }
   });
   // (the same two men without him: what he adds)
