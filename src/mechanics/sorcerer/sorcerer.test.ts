@@ -153,8 +153,9 @@ describe('flight', () => {
     ["a cliff's edge", () => flat({ height: (_, z) => (z > 16 ? -12 : 0) }), (p) => p.z < 17],
     ['dense growth', () => flat({ zones: [{ id: 1, kind: 'thicket', box: box3(-40, -1, 16, 40, 5, 40) } as never] }), (p) => p.z < 16],
   ];
-  for (const [name, level, ok] of LINES)
-    it(`never crosses ${name}`, () => {
+  for (const [name, level, ok] of LINES) for (const close of [true, false])
+    it(`never crosses ${name}${close ? '' : ' (the way he moved before)'}`, () => {
+      if (!close) asBefore();
       const w = watcher({ level: level() });
       const s = w.sorcerers[0];
       let far = -Infinity;
@@ -164,7 +165,7 @@ describe('flight', () => {
         expect(ok(s.pos)).toBe(true);
         return false;
       });
-      expect(far).toBeGreaterThan(12); // (he was driven up to it)
+      expect(far).toBeGreaterThan(close ? 11 : 12); // (he was driven up to it)
       expect(s.stats.casts.fan + s.stats.casts.ring).toBeGreaterThan(2);
     });
 
@@ -325,6 +326,9 @@ describe('flight', () => {
 
   it('over a slope, and against a player on a rock, he keeps his height above whichever stands higher (up to FLIGHT.follow)', () => {
     asBefore();
+    const N = SORCERER.near as { over: number };
+    const over = N.over;
+    N.over = 99; // (this is about following the player up; how far he then comes down to him: cap.test.ts)
     const w = watcher({ level: flat({ height: (x) => x * 0.25 }) });
     const s = w.sorcerers[0];
     w.run(1.6);
@@ -360,6 +364,7 @@ describe('flight', () => {
     d.run(4, () => facing(d));
     expect(d.sorcerers[0].isDead()).toBe(true);
     expect(d.sorcerers[0].pos.y).toBeCloseTo(0, 1);
+    N.over = over;
   });
 });
 

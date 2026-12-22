@@ -4,5 +4,5 @@ import { createSorcerer as create } from './sorcerer';
 
 export const createSorcerer: EnemyFactory = create;
 export { isSorcerer, SorcererActor, SORCERER_AI, type SorcererDebug } from './sorcerer';
-export { SORCERER, type Spell } from './spells';
+export { CLOSE, SORCERER, type Spell } from './spells';
 export { FLIGHT, Ground } from './flight';

@@ -24,7 +24,7 @@ import { buildHudView, byClass, spawnEnemies, type EnemyActor } from '../../mech
 import { makeHit } from '../../mechanics/shared/damage';
 import { fireField } from '../../mechanics/shared/fire';
 import { COMBAT, PLAYER } from '../../mechanics/shared/tuning';
-import { createSorcerer, Ground, isSorcerer, SORCERER } from '../../mechanics/sorcerer';
+import { CLOSE, createSorcerer, Ground, isSorcerer, SORCERER } from '../../mechanics/sorcerer';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkPost } from '../../render/ink';
 import { InkVfx } from '../../render/vfx';
@@ -34,6 +34,8 @@ import { buildJourney } from '../../world';
 
 const params = new URLSearchParams(location.search);
 if (params.get('far') === '1') (SORCERER as { close: boolean }).close = false; // (before anything is spawned)
+// ?opening=2: he rises at the second sword blow of an opening. Without it he stays low to its end, however often he is struck
+(CLOSE as { strokes: number }).strokes = Number(params.get('opening')) || 0;
 const stage = createStage();
 // ?ground=journey: the REAL ground of the journey, drawn as in the game, with his spawns alone on it (this page only: he is
 // placed in no level). SPOT: open road after the first boss with room for his flight (`Ground`).
@@ -228,6 +230,7 @@ pocOverlay('The Sorcerer', [
   'A shuriken breaks the spell he is charging and throws him about. It takes six, two full hands of three. A throw from hiding, while he stands calm at his post, counts double.',
   'Fan: three bolts from above, sidestep or roll. Ring: a marked circle where you stood closes in, so run or roll out of it.',
   'He never throws a fan from outside your view; from there he only uses the ring, which is marked at your feet.',
+  CLOSE.strokes ? `Version B: he leaves each opening after ${CLOSE.strokes} sword blows (?opening=${CLOSE.strokes} in the address).` : 'Version A: he stays low for the whole opening. ?opening=2 in the address: version B, he leaves it after your second blow.',
   '?far=1 in the address: the way he moved before (15 to 18 m away, always out of reach).',
   'T: other scene, N: start again, V: alert them, F1: what he is thinking, Z: freeze, B: simple figure.',
 ]);

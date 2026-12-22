@@ -136,6 +136,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private side: 1 | -1;
   private dartUntil = -Infinity;
   private dartAt = -Infinity;
+  private dashEnd = -Infinity;
   // (the next five only while SORCERER.close is true)
   /** s the player has now been nearer than CLOSE.leave.within, without a break */
   private nearFor = 0;
@@ -144,7 +145,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private gaveAt = { x: 0, z: 0 };
   private stayUntil = -Infinity;
   /** THE OPENING, from the moment a spell leaves him until he is up again. t: s since it left; low: s since he got down (null: not yet) */
-  private opening: { t: number; low: number | null } | null = null;
+  private opening: { t: number; low: number | null; blows: number; still: number } | null = null;
   private trail: Vec3[] = [];
   /** m his feet are above the ground under him: 0 standing at his post, SORCERER.height in a fight */
   private lift = 0;
@@ -245,6 +246,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.variance = classVariance(spawn.id);
     this.fire = new Fire(spawn.id);
     // no burn tick of his lands on top of a squad-mate's blow
+    this.fire.mayBurn = (at) => !SORCERER.close || !this.alive() || distXZ(at, this.pos) >= CLOSE.clean;
     this.fire.admit = (ctx, victim) => victim !== ctx.player || !this.squad || this.squad.canSlash(this.id, ctx.time, ctx.time);
   }
 
@@ -598,6 +600,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     this.flourish = 0;
     this.endGive(ctx);
+    // (struck often enough in his opening he does not wait for its end)
+    if (this.opening && CLOSE.strokes > 0 && his && hit.kind !== 'shuriken' && hit.kind !== 'fire' && ++this.opening.blows >= CLOSE.strokes) this.opening.low = this.opening.still;
     this.learnFromHit(ctx, hit, his);
     return { applied: true, damage: r.damage, killed: false, ...(this.struck !== 'hurt' ? { staggered: true } : {}) };
   }
@@ -723,6 +727,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.endGive(ctx);
     this.dartUntil = ctx.time + len / D.speed;
     this.dartAt = this.dartUntil + D.every;
+    this.dashEnd = this.dartUntil;
     this.vel.x = dir.x * D.speed;
     this.vel.z = dir.z * D.speed;
     this.go(dir, D.speed);
@@ -749,6 +754,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.castAt) this.wantYaw = yawToward(this.pos, this.castAt);
     if (this.actT >= SORCERER.charge - 1e-9) this.release(ctx);
   }
+  /** m he will still be carried away from `p` before he hangs still in his opening. */
+  private glideFrom(p: Vec3): number {
+    const d = distXZ(this.pos, p) || 1;
+    const away = (this.vel.x * (this.pos.x - p.x) + this.vel.z * (this.pos.z - p.z)) / d;
+    return Math.max(0, away * Math.hypot(this.vel.x, this.vel.z)) / (2 * SORCERER_AI.accel);
+  }
   private release(ctx: SimContext): void {
     const p = ctx.player;
     const spell = this.spell;
@@ -757,7 +768,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.stats.casts.ring++;
     } else if (spell === 'fan' && p && p.alive() && this.sinceSeen <= NINJA.trackGrace && this.castAt) {
       const chest = this.seen ? chestOf(p) : { x: this.castAt.x, y: this.castAt.y + 1, z: this.castAt.z };
-      for (const b of this.fire.castFan(ctx, { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chest, this.lastKnownVel, this.seenTurn, this.deps)) noteArrow(ctx.physics, b, this, p.id);
+      for (const b of this.fire.castFan(ctx, { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chest, this.lastKnownVel, this.seenTurn, this.deps, this.glideFrom(chest))) noteArrow(ctx.physics, b, this, p.id);
       this.stats.casts.fan++;
       const land = ctx.time + this.fire.flight;
       this.squad!.reserveInterval(`sorcerer:${this.id}`, this.id, land - LANDS, land + LANDS, ctx.time);
@@ -771,7 +782,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.slotLeft = SORCERER.turnTail;
     this.restLeft = this.restTime();
     if (SORCERER.close) {
-      this.opening = { t: 0, low: null };
+      this.opening = { t: 0, low: null, blows: 0, still: CLOSE.open.still };
       this.endGive(ctx);
     }
   }
@@ -799,6 +810,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.opening) return no('his opening');
     if (this.lift < (SORCERER.early && Number.isNaN(this.stats.chargeAt) ? 0.3 : SORCERER.height - (SORCERER.close ? SORCERER_AI.risen : 1))) return no('taking off');
     if (SORCERER.close && distXZ(this.pos, P) < CLOSE.castFrom) return no('too near');
+    if (SORCERER.close && ctx.time < this.dashEnd + CLOSE.afterDash) return no('just come out of his dash');
     // (come across, he settles at his fighting height first)
     if ((this.way || this.perched) && Math.abs(this.pos.y - this.floor(ctx, this.pos.x, this.pos.z) - this.raised + this.dip - SORCERER.height) > 1) return no('height');
     if (distXZ(this.pos, P) > SORCERER.castRange) return no('range');
@@ -974,11 +986,14 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     o.t += ctx.dt;
     if (o.low !== null) o.low += ctx.dt;
     else if (this.sinks() && Math.abs(this.pos.y - this.openY(ctx)) < 0.02) o.low = 0;
-    if (!this.hangsOpen() && this.lift >= SORCERER.height - SORCERER_AI.risen) this.opening = null;
+    if (!this.hangsOpen() && this.lift >= SORCERER.height - SORCERER_AI.risen) {
+      this.opening = null;
+      this.dartAt = Math.min(this.dartAt, ctx.time); // (his way out is free again after every opening)
+    }
   }
   /** In his opening he does not move over the ground, until he rises again. */
   private hangsOpen(): boolean {
-    return this.opening !== null && (this.opening.low ?? 0) < CLOSE.open.still - 1e-9;
+    return this.opening !== null && (this.opening.low ?? 0) < this.opening.still - 1e-9;
   }
   /** On his way down to where the sword reaches him, or there. */
   private sinks(): boolean {
@@ -997,11 +1012,19 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   /** Is it time for his one dash out from under a player who stays near him? */
   private wantsOut(ctx: SimContext): boolean {
-    return this.nearFor >= CLOSE.leave.after - 1e-9 && this.act !== 'charge' && !this.opening && ctx.time >= this.dartAt;
+    return this.crowded() && ctx.time >= this.dartAt;
+  }
+  /** The player has stayed under him for a while, and nothing else is going on. */
+  private crowded(): boolean {
+    return this.nearFor >= CLOSE.leave.after - 1e-9 && this.act !== 'charge' && !this.opening;
   }
   /** GIVING GROUND to a player who is too near: a few metres, slower than he runs, then he stays for a while. */
   private giveGround(ctx: SimContext, P: Vec3, d: number): void {
     const G = CLOSE.give;
+    if (this.act === 'charge') {
+      this.gave = null;
+      return this.takeWay(ctx, P, d, G.charging);
+    }
     const v = Math.hypot(this.vel.x, this.vel.z);
     // (still carried by his dash, or by coming nearer: he brakes first)
     if (this.gave === null && (ctx.time < this.stayUntil || v > G.speed + 1e-6)) return this.go(null, 0);
@@ -1042,6 +1065,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.dartUntil > -Infinity && ctx.time >= this.dartUntil) this.dartUntil = -Infinity;
     if ((S.close ? this.wantsOut(ctx) : d < S.dart.within && this.act !== 'charge' && ctx.time >= this.dartAt) && this.dart(ctx, P, d)) return;
     if (S.close) {
+      if (this.crowded() && !ctx.actors.some((a) => a !== this && a instanceof SorcererActor && a.alive() && (a.inOpening() || a.act === 'charge'))) {
+        // (no way out, or not yet: he does not hang over the player's head, he comes within the sword's reach. One of two at a time)
+        this.opening = { t: CLOSE.open.from, low: null, blows: 0, still: CLOSE.open.under };
+        this.endGive(ctx);
+        return this.go(null, 0);
+      }
       this.dartUntil = -Infinity; // (a dash that met an edge is over: what follows is not flown at its speed)
       if (d < CLOSE.keepMin) return this.giveGround(ctx, P, d);
       this.endGive(ctx);
@@ -1252,9 +1281,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     else if (p?.alive() && p.view().grounded) this.footing = p.pos.y;
     const g = this.floor(ctx, this.pos.x, this.pos.z);
     // (in the last of a charge neither changes: he only follows the ground)
-    if (this.act !== 'charge' || SORCERER.charge - this.actT > SORCERER_AI.settled) {
-      // (the player's footing, never his feet in a jump; eased over about half a second)
-      this.raised = damp(this.raised, this.lift > 1 ? clamp(this.footing - g, 0, FLIGHT.follow) : 0, 8, dt);
+    const settled = this.act === 'charge' && SORCERER.charge - this.actT <= SORCERER_AI.settled;
+    // (the player's footing, never his feet in a jump; eased over about half a second. The way he moved before is left as it was)
+    if (!settled || !SORCERER.close) this.raised = damp(this.raised, this.lift > 1 ? clamp(this.footing - g, 0, FLIGHT.follow) : 0, 8, dt);
+    if (!settled) {
       const N = SORCERER.near;
       const near = this.aware === 'alert' && p?.alive() && Number.isFinite(this.footing) && distXZ(p.pos, this.pos) < N.within;
       const aim = near ? clamp(g + this.lift - this.footing - N.over, 0, this.lift - Math.min(this.lift, N.clear)) : 0;
@@ -1323,7 +1353,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private openLeft(): number {
     const low = this.opening?.low ?? null;
     if (this.dead || low === null || !this.hangsOpen() || Math.hypot(this.vel.x, this.vel.z) > 0.05) return 0;
-    return CLOSE.open.still - low;
+    return this.opening!.still - low;
   }
   view(): CharacterView {
     const open = this.openLeft();

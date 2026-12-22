@@ -16,6 +16,7 @@ vi.setConfig({ testTimeout: 600_000 });
 const flag = SORCERER as { close: boolean };
 afterEach(() => {
   flag.close = true;
+  (CLOSE as { strokes: number }).strokes = 0;
 });
 
 const SWORD = new Set(['swipe', 'spin', 'heavy', 'launcher', 'sprintSlash', 'legSweep', 'drop']);
@@ -74,7 +75,7 @@ it('a player who runs at him from 12 m is within 3 m of him inside 3 s, 20 of 20
 
 it('giving ground he is slower than a runner, goes a few metres at a time and stays between two goes', () => {
   const G = CLOSE.give;
-  let [goes, fastest, outward, farthest, shortest] = [0, 0, 0, 0, Infinity];
+  let [goes, fastest, outward, farthest, shortest, charging] = [0, 0, 0, 0, Infinity, 0];
   for (let i = 0; i < 6; i++) {
     const w = meet(12, i, 301 + i);
     const s = w.sorcerers[0];
@@ -83,6 +84,7 @@ it('giving ground he is slower than a runner, goes a few metres at a time and st
     let gone = 0;
     let ended = -Infinity;
     let dashed = -Infinity;
+    let charged = -Infinity;
     // (he runs at him all the time, or comes for 3 s in every 5)
     w.run(40, (t) => facing(w, i % 2 || t % 5 < 3 ? ['forward'] : []), () => {
       const now = w.sim.time;
@@ -90,6 +92,10 @@ it('giving ground he is slower than a runner, goes a few metres at a time and st
       const v = speedOf(s.vel);
       const c = s.debug();
       if (c.darting) dashed = now;
+      if (c.act === 'charge') charged = now;
+      // (a second after a charge or a dash he may still be carried by it: their own limits are checked below)
+      const carried = now - charged < 1 || now - dashed < 1.2;
+      if (c.act === 'charge' || c.darting) ended = -Infinity; // (a charge or a dash between them: not two goes in a row)
       if (c.giving && !giving) {
         goes++;
         shortest = Math.min(shortest, now - ended);
@@ -97,21 +103,24 @@ it('giving ground he is slower than a runner, goes a few metres at a time and st
       }
       if (giving && !c.giving) ended = now;
       giving = c.giving;
-      if (giving) fastest = Math.max(fastest, v);
+      if (giving && !carried) fastest = Math.max(fastest, v);
       // (the metre in which he stops belongs to the go)
       const stopping = !giving && now - ended < 0.5 && now - dashed > 0.5 && d < CLOSE.keepMin && v > 0.01;
-      if (giving || stopping) gone += distXZ(was, s.pos);
+      if ((giving || stopping) && !carried) gone += distXZ(was, s.pos);
       farthest = Math.max(farthest, gone);
       // (whatever he says of himself: no way out from a near player is faster, his dash and the end of it apart)
-      if (d < CLOSE.keepMin && d > 0.5 && now - dashed > 1)
+      if (c.act === 'charge' && now - dashed > 1.2) charging = Math.max(charging, v);
+      if (d < CLOSE.keepMin && d > 0.5 && !carried)
         outward = Math.max(outward, (s.vel.x * (s.pos.x - w.player.pos.x) + s.vel.z * (s.pos.z - w.player.pos.z)) / d);
       was = { ...s.pos };
       return false;
     });
   }
   console.log(`[stance] giving ground: ${goes} goes, at most ${fastest.toFixed(2)} m/s (${outward.toFixed(2)}`
-    + ` m/s away from the player), at most ${farthest.toFixed(2)} m in one, at least ${shortest.toFixed(2)} s between two`);
+    + ` m/s away from the player), at most ${farthest.toFixed(2)} m in one, at least ${shortest.toFixed(2)} s between two; charging at most ${charging.toFixed(2)} m/s`);
+  expect(charging).toBeLessThanOrEqual(G.charging + 0.1);
   expect(goes).toBeGreaterThan(12);
+  expect(shortest).toBeLessThan(20); // (else no two goes in a row were seen)
   expect(Math.max(fastest, outward)).toBeLessThanOrEqual(G.speed + 0.1);
   expect(farthest).toBeLessThanOrEqual(G.far + 0.3);
   expect(shortest).toBeGreaterThanOrEqual(G.hold - 0.05);
@@ -286,15 +295,18 @@ class Striker {
     return facing(w, ['forward', 'jump'], reach ? ['attack'] : []);
   }
 }
-function strikeAll(from: number, close: boolean): { openings: number; hits: number; hearts: number } {
+function strikeAll(from: number, close: boolean): { openings: number; hits: number; hearts: number; early: number } {
   flag.close = close;
-  const sum = { openings: 0, hits: 0, hearts: 0 };
+  const sum = { openings: 0, hits: 0, hearts: 0, early: 0 };
   for (let k = 0; k < 10; k++) {
     const rng = new Rng(7001 + k);
     const w = meet(from, rng.next() * Math.PI * 2, 301 + k);
     const s = w.sorcerers[0];
     const b = new Striker(w, from, rng);
     const alive = () => ((s.health.hp = s.health.max), false); // (he outlives every blow: all openings are counted)
+    w.sim.events.on('hit', (e) => {
+      if (e.targetId === w.player.id && b.since() <= 1.2) sum.early++;
+    });
     w.run(40, () => b.input(), alive);
     w.run(4, () => b.input(), () => (alive(), b.since() >= 3)); // (the last one to its end)
     sum.openings += b.openings;
@@ -308,7 +320,7 @@ it('THE MEASURE: who dodges the spell, runs in and strikes from an ordinary jump
   const rows = [10, 12].map((from) => ({ from, now: strikeAll(from, true), before: strikeAll(from, false) }));
   for (const { from, now, before } of rows)
     console.log(`[stance] from ${from} m: a sword hit in ${now.hits} of ${now.openings}`
-    + ` openings (${now.hearts} hearts lost); with SORCERER.close = false after ${before.hits} of ${before.openings} spells (${before.hearts} hearts lost)`);
+    + ` openings (${now.hearts} hearts lost, ${now.early} of them to a spell in flight); with SORCERER.close = false after ${before.hits} of ${before.openings} spells (${before.hearts} hearts lost)`);
   for (const { from, now, before } of rows) {
     expect(now.openings).toBeGreaterThanOrEqual(30);
     expect(now.hits / now.openings).toBeGreaterThanOrEqual(from === 10 ? 2 / 3 : 1 / 2);
@@ -318,12 +330,12 @@ it('THE MEASURE: who dodges the spell, runs in and strikes from an ordinary jump
 });
 
 // ---------------------------------------------------------------- a player who never stops running at him
-interface Chase { steps: number; high: number; sum: number; spells: number; charges: number; nearCharge: number; begunNear: number; dashes: number; closest: number }
+interface Chase { opened: number; steps: number; high: number; sum: number; spells: number; charges: number; nearCharge: number; begunNear: number; dashes: number; closest: number }
 let chased: Chase | null = null;
 /** 60 s from each of 6 starts, run once for both tests below. */
 function chase(): Chase {
   if (chased) return chased;
-  const c: Chase = { steps: 0, high: 0, sum: 0, spells: 0, charges: 0, nearCharge: 0, begunNear: 0, dashes: 0, closest: Infinity };
+  const c: Chase = { opened: 0, steps: 0, high: 0, sum: 0, spells: 0, charges: 0, nearCharge: 0, begunNear: 0, dashes: 0, closest: Infinity };
   for (let i = 0; i < 6; i++) {
     const w = meet(10 + i * 2, i * 1.1, 301 + i);
     const s = w.sorcerers[0];
@@ -332,6 +344,7 @@ function chase(): Chase {
     let known = 0;
     let dashed = -Infinity;
     let dashing = false;
+    let open = false;
     w.run(60, () => facing(w, ['forward']), () => {
       const d = gap(w);
       const b = s.debug();
@@ -349,6 +362,8 @@ function chase(): Chase {
         c.closest = Math.min(c.closest, w.sim.time - dashed);
       }
       if (b.darting) dashed = w.sim.time;
+      if (s.inOpening() && !open) (c.opened++, (dashed = -Infinity)); // (after an opening the way out is free)
+      open = s.inOpening();
       [was, act, known, dashing] = [d, b.act, casts(w), b.darting];
       return false;
     });
@@ -368,7 +383,8 @@ it('against that player he hangs out of reach over his head at most 15 % of the 
   const c = chase();
   console.log(`[stance] run at for 6 x 60 s: within 4 m and higher than 4.55 m ${pct(c.high, c.steps)}`
     + ` of the time, ${(c.sum / c.steps).toFixed(1)} m away on average, ${c.spells}`
-    + ` spells, ${c.dashes} dashes (at least ${c.closest.toFixed(2)} s apart)`);
+    + ` spells, ${c.opened} openings, ${c.dashes} dashes (at least ${c.closest.toFixed(2)} s apart but for one after an opening)`);
+  expect(c.spells / 6).toBeGreaterThanOrEqual(6); // (a minute: a player who only runs at him does not switch him off)
   expect(c.closest).toBeGreaterThanOrEqual(CLOSE.leave.every - 0.05);
   expect(c.high / c.steps).toBeLessThanOrEqual(0.15);
 });
@@ -442,4 +458,133 @@ it('beside a cliff nothing in the way he moves takes him over it: giving ground,
   expect(dashes).toBeGreaterThan(0);
   expect(spells).toBeGreaterThan(0);
   expect(over).toBe(0);
+});
+
+it('(measured) a player who only runs at him and strikes from an ordinary jump: how long he lasts and what he costs, versions A and B', () => {
+  const C = CLOSE as { strokes: number };
+  for (const strokes of [0, 2]) {
+  C.strokes = strokes;
+  const rows: { time: number; hearts: number; spells: number }[] = [];
+  let [opened, struck] = [0, 0];
+  for (let i = 0; i < 20; i++) {
+    const w = meet(10 + (i % 4) * 3, i * 1.3, 301 + i);
+    const s = w.sorcerers[0];
+    let swung = -1;
+    let [open, hit] = [false, false];
+    w.sim.events.on('hit', (e) => {
+      if (e.attackerId === w.player.id && e.targetId === s.id && SWORD.has(e.kind) && open && !hit) (hit = true), struck++;
+    });
+    const start = w.sim.time;
+    w.run(90, (t) => {
+      const d = gap(w);
+      const up = s.pos.y - w.player.pos.y;
+      if (w.player.view().grounded) return d < 4 && up < 3.6 ? facing(w, ['forward', 'jump'], ['jump']) : facing(w, ['forward']);
+      const reach = d < 2.6 && up < 2.1 && t - swung > 0.2;
+      if (reach) swung = t;
+      return facing(w, ['forward', 'jump'], reach ? ['attack'] : []);
+    }, () => {
+      if (s.inOpening() && !open) opened++, (hit = false);
+      open = s.inOpening();
+      return s.isDead();
+    });
+    rows.push({ time: s.isDead() ? w.sim.time - start : Infinity, hearts: w.events('playerDamaged').reduce((n, e) => n + (e.p.amount as number), 0), spells: casts(w) });
+  }
+  const med = (v: number[]) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)];
+  console.log(`[stance] ${strokes ? 'B (rises at the second blow)' : 'A'}: a player who only runs and strikes, 20 fights: he fell in ${rows.filter((r) => Number.isFinite(r.time)).length}, after ${med(rows.map((r) => r.time)).toFixed(1)} s at the median,`
+    + ` ${med(rows.map((r) => r.spells))} spells and ${med(rows.map((r) => r.hearts))} hearts lost at the median (most ${Math.max(...rows.map((r) => r.hearts))}); a sword blow in ${struck} of ${opened} openings`);
+  expect(struck / opened).toBeGreaterThanOrEqual(0.5);
+  }
+  C.strokes = 0;
+});
+
+it('his fan can be dodged while he backs off: who changes his course 0.33 s or 0.4 s after the bolts leave loses next to nothing', () => {
+  const row = (react: number | null) => {
+    let [fans, hearts, burnt, near] = [0, 0, 0, Infinity];
+    for (let i = 0; i < 6; i++) {
+      const w = meet(12, i * 1.1, 301 + i);
+      const s = w.sorcerers[0];
+      let known = 0;
+      let left = -Infinity;
+      // (his bolts are down 1.2 s after they leave him: what hurts later is burning ground)
+      w.sim.events.on('hit', (e) => {
+        if (e.targetId === w.player.id) w.sim.time - left <= 1.2 ? hearts++ : burnt++;
+      });
+      w.run(60, (t) => {
+        // (he runs at him; when the bolts have left him he breaks off to the side, or does not)
+        const since = t - left;
+        return react !== null && since >= react && since < react + 0.6 ? facing(w, [i % 2 ? 'left' : 'right'], since < react + 0.02 ? ['dodge'] : []) : facing(w, ['forward']);
+      }, () => {
+        if (s.stats.casts.fan > known) (known = s.stats.casts.fan), (left = w.sim.time), (near = Math.min(near, gap(w)));
+        s.health.hp = s.health.max;
+        return false;
+      });
+      fans += s.stats.casts.fan;
+    }
+    return { fans, hearts, burnt, near };
+  };
+  const [none, ordinary, slow] = [row(null), row(0.33), row(0.4)];
+  console.log(`[stance] run at for 6 x 60 s, hearts lost to his bolts / fans: never dodging ${none.hearts} / ${none.fans}, 0.33 s after they leave ${ordinary.hearts} / ${ordinary.fans},`
+    + ` 0.4 s ${slow.hearts} / ${slow.fans}; to burning ground and rings ${none.burnt}, ${ordinary.burnt}, ${slow.burnt}; the nearest he was as one left ${Math.min(none.near, ordinary.near, slow.near).toFixed(1)} m`);
+  expect(none.fans).toBeGreaterThan(5);
+  expect(none.hearts / none.fans).toBeGreaterThan(0.6); // (who does not dodge pays)
+  for (const r of [ordinary, slow]) expect((r.hearts + r.burnt) / r.fans).toBeLessThanOrEqual(0.15);
+});
+
+it('from every distance between 4 and 9 m his fan can be dodged by who sees the bolts leave him', () => {
+  const rows: string[] = [];
+  let worst = 0;
+  for (const from of [4, 5, 6, 7, 8, 9])
+    for (const react of [0.33, 0.4]) {
+      let [fans, hits] = [0, 0];
+      for (let i = 0; i < 12; i++) {
+        const w = meet(10, i * 0.5, 301 + i);
+        const s = w.sorcerers[0];
+        // (held at that distance until the bolts have left him)
+        if (!w.run(14, () => facing(w), () => s.debug().act === 'charge' && s.debug().spell === 'fan' && s.debug().actT > SORCERER.charge - 0.1)) continue;
+        const y = s.pos.y;
+        w.run(0.2, () => facing(w), () => {
+          if (!s.stats.casts.fan) Object.assign(s.pos, around(w.player.pos, i * 0.5, from + 0.02), { y });
+          return s.stats.casts.fan > 0;
+        });
+        if (!s.stats.casts.fan) continue;
+        fans++;
+        const left = w.sim.time;
+        const before = w.events('hit', (p) => p.targetId === w.player.id).length;
+        w.run(1.6, (t) => {
+          const since = t - left;
+          return since >= react && since < react + 0.6 ? facing(w, [i % 2 ? 'left' : 'right'], since < react + 0.02 ? ['dodge'] : []) : facing(w);
+        });
+        if (w.events('hit', (p) => p.targetId === w.player.id).length > before) hits++;
+      }
+      worst = Math.max(worst, hits / Math.max(1, fans));
+      rows.push(`${from} m, ${react} s: ${hits} of ${fans}`);
+      expect(fans).toBeGreaterThan(6);
+    }
+  console.log(`[stance] dodged from a stand after the bolts have left him, hit by: ${rows.join('; ')}`);
+  expect(worst).toBeLessThanOrEqual(0.1);
+});
+
+it('(CLOSE.strokes, off) set to 2 he rises at the second blow of an opening; at 0 he stays to its end', () => {
+  const C = CLOSE as { strokes: number };
+  const lasts: number[] = [];
+  for (const n of [0, 2]) {
+    C.strokes = n;
+    try {
+      const w = meet(10);
+      const s = w.sorcerers[0];
+      expect(w.run(14, () => facing(w), () => s.view().exposed === true)).toBe(true);
+      const from = w.sim.time;
+      for (let k = 0; k < 2; k++) {
+        s.receiveHit(makeHit(w.player, s, { kind: 'swipe', damage: 1, knockback: 1 }), w.ctx());
+        w.run(0.2, () => facing(w));
+      }
+      w.run(3, () => facing(w), () => !s.view().exposed);
+      lasts.push(w.sim.time - from);
+    } finally {
+      C.strokes = 0;
+    }
+  }
+  console.log(`[stance] two blows in an opening: open for ${lasts[0].toFixed(2)} s with CLOSE.strokes 0, ${lasts[1].toFixed(2)} s with 2`);
+  expect(lasts[0]).toBeGreaterThan(1.5);
+  expect(lasts[1]).toBeLessThan(0.6);
 });

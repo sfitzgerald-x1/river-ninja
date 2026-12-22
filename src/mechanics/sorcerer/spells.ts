@@ -64,9 +64,15 @@ export const SORCERER = {
 export const CLOSE = {
   keepMin: 8, // m (over the ground) he likes to keep from the player: nearer, he gives ground …
   keepMax: 12, // … farther, he comes closer
-  give: { speed: 5.1, far: 4, hold: 1.0 }, // giving ground. m/s: 60 % of the player's run (8.5), so a runner gains on him; m at a time; s he then stays where he is
-  open: { from: 0.15, low: 2.8, still: 1.4 }, // THE OPENING after every spell. s after it leaves him he begins to sink; m, his feet over the ground, where an ordinary jump brings the sword to him; s he hangs there
-  leave: { within: 4, after: 0.6, reach: 9, speed: 14, every: 5 }, // his one dash out, from a player who has been this near (m) for this long (s) without a break: m, m/s, and s from the end of one to the next
+  give: { speed: 5.1, far: 4, hold: 1.0, charging: 8.0 }, // giving ground. m/s: 60 % of the player's run (8.5), so a runner gains on him; m at a time; s he then stays where he is. While he charges: m/s, still slower than a runner, and without a stop, or a player who only runs would never see a spell
+  open: { from: 0.15, low: 2.8, still: 1.9, under: 1.2 }, // THE OPENING after every spell. s after it leaves him he begins to sink; m, his feet over the ground, where an ordinary jump brings the sword to him; s he hangs there (1.4: a player from 12 m struck him in 27 of 61; 1.7: in 38 of 80)
+  // (under: s he hangs there when he has sunk to a player who stays under him, without a spell before it)
+  strokes: 0 as number, // OFF (0): so many sword blows in one opening and he rises at once. For the user to choose: as it is, two openings are enough to fell him
+  // a player who has been this near (m) for this long (s) without a break: he leaves him in one dash (m, m/s), free after each opening and else once in `every` s; when it is not free he sinks to him, as after a spell, instead of hanging over his head out of reach
+  leave: { within: 4, after: 0.5, reach: 9, speed: 18, every: 5 },
+  flight: 0.9, // s his bolts take at least to a player: from near by they fly slower, or who sees them leave him (0.33 to 0.4 s) could not get out of their way (at 14 m/s from 4 to 5 m: 37 hits of 39 fans, dodged at 0.33 s)
+  clean: 3, // m round the place he hangs over in which his fire leaves no burning ground: who runs in to strike him in his opening is not to stand in fire
+  afterDash: 0.3, // s from the end of his dash to his next charge at the soonest: its warning is seen whole from where he stops
   castFrom: 5, // m: he begins no charge at a player nearer than this
   breakAt: 4, // m: a player who comes nearer than this while he charges makes him break it off
 } as const;
@@ -215,22 +221,38 @@ export class Fire {
   flight = 0;
   /** s a bolt from `from` would take to a player standing at `chest`. */
   flightTo(from: Vec3, chest: Vec3): number {
-    return solveShot(from, chest, BOLT).flight;
+    const t = solveShot(from, chest, BOLT).flight;
+    return SORCERER.close ? Math.max(t, CLOSE.flight) : t;
   }
-  castFan(ctx: SimContext, from: Vec3, chest: Vec3, going: Vec3, turn: number, deps: EnemyDeps): Bolt[] {
+  /** `glide`: m he himself will still be carried away from the player after they leave him. */
+  castFan(ctx: SimContext, from: Vec3, chest: Vec3, going: Vec3, turn: number, deps: EnemyDeps, glide = 0): Bolt[] {
     const F = SORCERER.fan;
     const aim = { x: chest.x, y: chest.y - F.low, z: chest.z };
     let shot = solveShot(from, aim, BOLT);
     // (a place farther off takes longer to reach: asked again with the longer flight)
     for (let i = 0; i < 3; i++) shot = solveShot(from, this.ahead(aim, going, turn, shot.flight), BOLT);
     this.flight = shot.flight;
-    const flat = Math.hypot(shot.dir.x, shot.dir.z);
+    let flat = Math.hypot(shot.dir.x, shot.dir.z);
+    let [speed, up, to] = [F.speed as number, shot.dir.y, { x: shot.dir.x, y: 0, z: shot.dir.z }];
+    if (SORCERER.close && shot.flight < CLOSE.flight) {
+      // (too near: thrown so that it takes CLOSE.flight to where the player will then be)
+      const t = CLOSE.flight;
+      const at = this.ahead(aim, going, turn, t);
+      this.flight = t;
+      to = { x: at.x - from.x, y: 0, z: at.z - from.z };
+      // (who runs at him is under him by then, where he has come to rest, and not past him)
+      const l = Math.hypot(aim.x - from.x, aim.z - from.z) || 1;
+      const u = { x: (aim.x - from.x) / l, z: (aim.z - from.z) / l };
+      const short = Math.max(0, -glide - (to.x * u.x + to.z * u.z));
+      to = { x: to.x + u.x * short, y: 0, z: to.z + u.z * short };
+      [flat, speed, up] = [Math.hypot(to.x, to.z) / t, 1, (at.y - from.y) / t + (F.gravity * t) / 2];
+    }
     // (F.ahead: against a player who crosses in front of him the other two bolts go ahead of the middle one, none behind it: he
     // who stops or turns is missed, he who speeds up is not. Against one who stands, or comes straight on, one goes to each side)
     const out0 = { x: chest.x - from.x, z: chest.z - from.z };
     const across = (going.x * out0.z - going.z * out0.x) / (Math.hypot(out0.x, out0.z) || 1);
     const lean = F.ahead ? Math.max(-1, Math.min(1, across / 2)) : 0;
-    const mid = yawOf({ x: shot.dir.x, y: 0, z: shot.dir.z }) + (lean * deg(F.spreadDeg)) / 2;
+    const mid = yawOf(to) + (lean * deg(F.spreadDeg)) / 2;
     const out: Bolt[] = [];
     for (let i = 0; i < F.bolts; i++) {
       const f = forwardFromYaw(mid + deg(F.spreadDeg) * (i / (F.bolts - 1) - 0.5));
@@ -239,7 +261,7 @@ export class Fire {
         ownerId: this.ownerId,
         faction: 'enemy',
         pos: { ...from },
-        vel: { x: f.x * flat * F.speed, y: shot.dir.y * F.speed, z: f.z * flat * F.speed },
+        vel: { x: f.x * flat * speed, y: up * speed, z: f.z * flat * speed },
         damage: F.damage,
         hitKind: 'enemyFire',
         radius: F.radius,
@@ -330,8 +352,11 @@ export class Fire {
   // ---- burning ground
   /** (set by his owner) holds a burn tick back while a squad-mate's blow is about to land */
   admit: (ctx: SimContext, victim: Actor) => boolean = () => true;
+  /** (set by his owner) may the ground at `at` burn, as he hangs now? */
+  mayBurn: (at: Vec3) => boolean = () => true;
   private ignite(ctx: SimContext, at: Vec3): void {
     const P = SORCERER.patch;
+    if (!this.mayBurn(at)) return;
     const g = patchAllowed(ctx, at);
     if (!g) return;
     const id = fireField(ctx.physics).ignite(ctx, { ownerId: this.ownerId, faction: 'enemy', pos: g, radius: P.radius, duration: P.burn, hitKind: 'enemyFire', grace: P.grace, hurtHeight: P.hurtHeight, wallBlocks: true, admit: (c, v) => this.admit(c, v) });
