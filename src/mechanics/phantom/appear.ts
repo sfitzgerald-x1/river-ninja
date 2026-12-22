@@ -393,6 +393,23 @@ export function landingOk(ctx: SimContext, to: Vec3): boolean {
   return standable(ctx, to) === null && safeFooting(ctx.physics, to, to.x, to.z);
 }
 
+/** (THE HUNT; the Mechanics Lead's ruling on the slope facts, variant b1) a HUNT MEMBER's appear point / landing footprint
+ *  tolerance follows the body's own slope limit: every footprint corner within R·√2·tan(MAX_WALK_SLOPE_DEG) of the
+ *  centre (0.59 m) — a hunter arrives on any ground a body can stand on. Every other phantom keeps APPEAR.edgeTolerance. */
+export const HUNT_EDGE_TOLERANCE = R * Math.SQRT2 * Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+/** the footprint tolerance in force (APPEAR.edgeTolerance unless a hunt member's step set its own: edgeToleranceFor) */
+let edgeTolNow: number = APPEAR.edgeTolerance;
+/** Run `fn` with `tol` as the footprint tolerance of every appear / landing / standable check inside it (a hunt member's
+ *  update, canSleep and arrival probe: one constant path for the live hunt and `huntArrivalExists`); restored after. */
+export function edgeToleranceFor<T>(tol: number, fn: () => T): T {
+  const prev = edgeTolNow;
+  edgeTolNow = tol;
+  try {
+    return fn();
+  } finally {
+    edgeTolNow = prev;
+  }
+}
 /** null if a body can stand with its feet at `p` (solid top, or walkable terrain, whole footprint supported), else why not. */
 export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' | null {
   // the ground UNDER THE CENTRE (never the highest footprint sample: a corner on a ledge must not hold a body whose
@@ -400,7 +417,7 @@ export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' 
   const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
   if (!Number.isFinite(g.y) || p.y - g.y > 0.15 || p.y < g.y - 0.05) return 'floor';
   if (isUnstandableTop(g.solid)) return 'floor'; // (a tree trunk's or a boss ward's top: never an appear spot)
-  const tol = APPEAR.edgeTolerance;
+  const tol = edgeTolNow;
   for (const [sx, sz] of [
     [-R, -R],
     [R, -R],
@@ -417,12 +434,19 @@ export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' 
  * Check one appear point for a phantom (`self`, may be null) against a player perceived at `perceived`. Returns the
  * first failed check or null; `count` is bumped per check run.
  */
-export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, p: Vec3, count?: { n: number }, accept?: AppearFilter): AppearReject | null {
+/** (the hunt) `allowView`: a point in his view is not rejected — the hunt's in-view fallback and its lead (contract). */
+export interface AppearOptions {
+  allowView?: boolean;
+  /** (the hunt's LED MARK) the point is placed AT the predicted cut point (`perceived`): the ordinary distance band is
+   *  not applied; every other check is */
+  atMark?: boolean;
+}
+export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, p: Vec3, count?: { n: number }, accept?: AppearFilter, opts?: AppearOptions): AppearReject | null {
   const bump = () => count && count.n++;
   const exclude: Actor[] = self ? [self, player] : [player];
   bump();
   const d = Math.hypot(p.x - perceived.x, p.z - perceived.z);
-  if (d < PHANTOM.appearDistMin - 1e-6 || d > PHANTOM.appearDistMax + 1e-6 || p.y - perceived.y > APPEAR.topReach + 1e-6 || perceived.y - p.y > APPEAR.dropMax + 1e-6) return 'dist';
+  if ((!opts?.atMark && (d < PHANTOM.appearDistMin - 1e-6 || d > PHANTOM.appearDistMax + 1e-6)) || p.y - perceived.y > APPEAR.topReach + 1e-6 || perceived.y - p.y > APPEAR.dropMax + 1e-6) return 'dist';
   if (accept && !accept(p)) return 'leash';
   if (!inBounds(ctx, p)) return 'bounds';
   bump();
@@ -439,7 +463,7 @@ export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor &
   const target = { x: perceived.x, y: perceived.y + CHEST, z: perceived.z };
   if (!ctx.physics.lineOfSight(chest, target)) return 'los';
   bump();
-  if (p.y - perceived.y < PHANTOM.appearAboveMin - 1e-6 && inPlayerView(ctx, player, chest, PHANTOM.appearViewHalfDeg)) return 'view';
+  if (!opts?.allowView && p.y - perceived.y < PHANTOM.appearAboveMin - 1e-6 && inPlayerView(ctx, player, chest, PHANTOM.appearViewHalfDeg)) return 'view';
   bump();
   const land = landingFor(ctx, p, perceived);
   // the strike must be able to connect: the landing within the strike's reach of the perceived feet (and, above the old
@@ -502,7 +526,7 @@ export function categoryOf(p: Vec3, perceived: Vec3, view: { yaw: number }): num
  * Search the appear point for `self` against `player` perceived at `perceived` (never the live position). `seed`
  * (actor id + a counter) orders equally good candidates. Deterministic.
  */
-export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, seed: number, accept?: AppearFilter): AppearSearch {
+export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, seed: number, accept?: AppearFilter, opts?: AppearOptions): AppearSearch {
   const view = playerView(player);
   const rng = new Rng((Math.imul(seed, 2654435761) ^ 0x9e3779b9) >>> 0);
   const count = { n: 0 };
@@ -520,7 +544,7 @@ export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: A
         if (seen.has(key)) continue;
         seen.add(key);
         const pos = { x, y: g.y + 0.001, z };
-        const reason = checkAppear(ctx, self, player, perceived, pos, count, accept);
+        const reason = checkAppear(ctx, self, player, perceived, pos, count, accept, opts);
         candidates.push({ pos, ok: reason === null, reason, category: categoryOf(pos, perceived, view) });
       }
     }
