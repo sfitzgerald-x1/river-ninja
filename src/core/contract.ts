@@ -445,7 +445,8 @@ export interface EnemySpawn {
      *  prerequisite except a direct hit by the player on an ambusher in that group. Discovery can still mark a
      *  member FOUND but cannot wake it; squad alerts and the gate watchdog cannot wake it early. Once no
      *  prerequisite holds, the gate watchdog's alert wakes the group whatever the road trigger and the re-arm
-     *  latch say. Other groups retain the existing road-trigger-only restriction. Recompute from the restored
+     *  latch say. For any other group, a held prerequisite holds back its road trigger and a squad notice, and
+     *  nothing else: a hit on one of its members or its boss's alert still wakes it. Recompute from the restored
      *  roster on respawn or reload; do not save the timers.
      *
      *  Absent means no prerequisite. */
