@@ -14,7 +14,8 @@ import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge,
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { isPlayerActor } from '../shared/player';
-import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
+import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, springsWaiting, stealthOf, walkerSpeed, type Sighting } from '../shared/perception';
+import { denseDepth } from '../shared/growth';
 import { chestOf, yawToward } from '../shared/targeting';
 import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
@@ -1809,6 +1810,7 @@ export class NinjaActor implements EnemyActor {
 
   // ---------------------------------------------------------------- behaviours
   private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number, capDirect = false): SteerResult {
+    speed = walkerSpeed(ctx, this.pos, speed); // (thick bamboo slows it as it slows him)
     this.lastGoal = { ...goal };
     // a walker never steps toward a squad-mate in a kinematic manoeuvre (it cannot yield): wait a step
     if (this.grounded && this.yieldsTo(ctx, goal)) return 'moving';
@@ -2959,7 +2961,12 @@ export class NinjaActor implements EnemyActor {
     if (!p || !this.ambush) return true;
     this.updateFound(p.pos, ctx.time);
     // the ROAD TRIGGER first: a found blade never vetoes its group's trigger — discovery only exempts IT from rising
-    if (this.squad!.ambushAt === null && distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= NINJA_AI.ambushDy) this.springGroup(ctx, null);
+    if (this.squad!.ambushAt === null) {
+      const inside = distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= NINJA_AI.ambushDy;
+      // in DENSE growth his gait decides (perception.ts springsWaiting, every class's rule); anywhere else, the circle alone
+      const cause = denseDepth(ctx, p.pos) > 0 ? springsWaiting(ctx, p, inside, this.stillWaiting(ctx, p.pos)) : inside ? 'circle' : null;
+      if (cause) this.springGroup(ctx, null, cause !== 'circle');
+    }
     const sprung = this.squad!.ambushAt !== null;
     if (this.found) {
       // found: passive (the opening) while he stays close — unless the ambush is on and he has hit something else
@@ -2977,6 +2984,17 @@ export class NinjaActor implements EnemyActor {
       return true;
     }
     return this.inAmbush();
+  }
+  /** The group's blades still lying in wait and not found, every one's discovery refreshed for his position first (so the
+   *  answer does not depend on update order). */
+  private stillWaiting(ctx: SimContext, pp: Vec3): NinjaActor[] {
+    const out: NinjaActor[] = [];
+    for (const a of ctx.actors) {
+      if (!(a instanceof NinjaActor) || a.groupId !== this.groupId || !a.lurking || a.dead || a.retired || a.admission === 'inert') continue;
+      a.updateFound(pp, ctx.time);
+      if (!a.found) out.push(a);
+    }
+    return out;
   }
   /** Discovery with its hysteresis (found within ambushFound; kept while the player stays within ambushKeep). */
   private updateFound(pp: Vec3, _now: number): void {
@@ -3003,20 +3021,23 @@ export class NinjaActor implements EnemyActor {
       this.becomeAlert(ctx, 'group', know, null, KNOW.relayed);
       return;
     }
-    this.becomeSuspicious(ctx, this.ambush ? this.ambush.at : this.pos, 'group');
+    this.becomeSuspicious(ctx, this.squad?.ambushSpot ?? (this.ambush ? this.ambush.at : this.pos), 'group');
   }
   /**
    * The group springs (once): every lurking ambush-marked member — except one the player has FOUND (it joins later) —
    * rises; ONE `ambush` event for the cover patch (the centroid of the ambushers' spawns); no strike starts before
    * ambushNoStrike after it. Discovery is evaluated for the WHOLE group against the player's pose now, before anyone
-   * springs (the outcome never depends on update order; a tie goes to discovery).
+   * springs (the outcome never depends on update order; a tie goes to discovery). `atHim`: a member noticed or heard him in
+   * dense growth, perhaps far from the road point: an unseen player is then looked for at that spot.
    */
-  private springGroup(ctx: SimContext, struck: NinjaActor | null): void {
+  private springGroup(ctx: SimContext, struck: NinjaActor | null, atHim = false): void {
     const sq = this.squad ?? (this.squad = squadFor(ctx.physics, this.groupId));
     if (sq.ambushAt !== null) return;
     sq.ambushAt = ctx.time;
     // the ROAD TRIGGER firing is the detection: the player's position now is every sprung member's target
     sq.ambushTarget = struck === null && ctx.player && ctx.player.alive() ? { ...ctx.player.pos } : null;
+    // noticed or heard in dense growth: they look for him where he was, not at their road point
+    sq.ambushSpot = atHim && sq.ambushTarget ? { ...sq.ambushTarget } : null;
     // the ROSTER from the sim's actors (v5.1): every ambush-marked BLADE of the group, registered with the squad yet or
     // not; the cover patch is the centroid of all their SPAWN points (the struck / killed one included)
     const roster = ctx.actors.filter((a): a is NinjaActor => a instanceof NinjaActor && a.groupId === this.groupId && !!a.ambush && a.admission !== 'inert' && !a.retired && (a.dead || idOwner(ctx, a.id) === a));
@@ -3044,7 +3065,7 @@ export class NinjaActor implements EnemyActor {
     this.riseFrames = Math.max(1, Math.round(NINJA_AI.ambushTell / FIXED_DT));
     this.springTime = ctx.time;
     this.ambushStrikeAt = Math.max(eventAt, ctx.time) + NINJA_AI.ambushNoStrike;
-    if (this.aware === 'unaware') this.becomeSuspicious(ctx, this.ambush ? this.ambush.at : this.pos, 'group');
+    if (this.aware === 'unaware') this.becomeSuspicious(ctx, this.squad?.ambushSpot ?? (this.ambush ? this.ambush.at : this.pos), 'group');
   }
 
   // ---------------------------------------------------------------- actions
