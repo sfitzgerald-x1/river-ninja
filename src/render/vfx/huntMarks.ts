@@ -32,17 +32,17 @@ const CUT_PAD = Math.SQRT2 * BODY_SIZE.player.radius;
 /** Points round a ring (the spot's, the cut's). */
 const RING = 72;
 
-/** A hunter's cut, from its CURRENT view (redrawn every step: during the tell the pose the leap would use if launched
- *  then; fixed at launch; exact on the cut's step): `strikeAim` (#478: its feet `pos` and facing `yaw`), else `leapTo`
- *  facing the hunter's own yaw in the leap. Never `aim` (the player's throw direction). Null when neither is published. */
+/** A hunter's cut, from its CURRENT view (#478 `strikeAim`: published from its 'appear' — or its 'leap' telegraph for a
+ *  strike opened on foot — through the step its cut executes; during the tell the pose the leap would use if launched
+ *  then, fixed at launch, exact on the cut's step; cleared the step after, or on a cancel): its feet `pos` and facing
+ *  `yaw`. Else `leapTo` facing the hunter's own yaw in the leap (a hunt without the field). Never `aim` (the player's
+ *  throw direction). Null when neither is published. */
 export function cutOf(v: CharacterView | undefined): { x: number; y: number; z: number; yaw: number } | null {
-  type Aim = { pos?: { x: number; y: number; z: number }; yaw?: number };
-  const view = v as (CharacterView & { strikeAim?: Aim | null; leapTo?: { x: number; y: number; z: number } }) | undefined;
-  const aim = view?.strikeAim;
-  const p = aim?.pos ?? view?.leapTo;
-  if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) return null;
-  const yaw = aim?.pos && Number.isFinite(aim.yaw) ? aim.yaw! : view?.yaw ?? 0;
-  return { x: p.x, y: p.y, z: p.z, yaw };
+  const aim = v?.strikeAim;
+  if (aim && Number.isFinite(aim.pos.x) && Number.isFinite(aim.pos.z)) return { x: aim.pos.x, y: aim.pos.y, z: aim.pos.z, yaw: aim.yaw };
+  const leap = (v as (CharacterView & { leapTo?: { x: number; y: number; z: number } }) | undefined)?.leapTo;
+  if (!leap || !Number.isFinite(leap.x) || !Number.isFinite(leap.z)) return null;
+  return { x: leap.x, y: leap.y, z: leap.z, yaw: v?.yaw ?? 0 };
 }
 
 class Arrival {
@@ -179,18 +179,31 @@ export class HuntMarks {
   /** Draw every live mark over the scene. `player` (his feet and height) and `eye` (the camera): a mark farther from the
    *  camera than he is has his silhouette (a capsule, feet to head) cut out of it, so he reads in front of it. */
   draw(c: CanvasRenderingContext2D, project: ScreenProjector, actor?: (id: number) => CharacterView | undefined,
-    player?: { pos: Vec3; height: number }, eye?: Vec3) {
+    player?: { pos: Vec3; height: number }, eye?: Vec3, views?: readonly CharacterView[]) {
+    // Every hunter's cut with a published `strikeAim` (its arrival tracked or not: a strike opened on foot has no
+    // 'appear'), drawn even at presence 0; its lifetime is the field's.
+    if (views && this.active) for (const v of views) {
+      if (v.ninjaClass !== 'phantom' || v.hp <= 0 || !v.strikeAim) continue;
+      const cut = cutOf(v)!;
+      c.save(); c.lineJoin = 'round';
+      if (player && eye) this.behind(c, project, player, eye, cut.x, cut.y, cut.z);
+      this.sectorOn(this.cutRing, cut.x, cut.y, cut.z, cut.yaw);
+      this.ringPath(c, this.cutRing, project, 0.2, P.enemyRed, false);
+      c.restore();
+    }
     for (const a of this.arrivals) {
       if (!a.live) continue;
       c.save(); c.lineJoin = 'round';
       if (player && eye) this.behind(c, project, player, eye, a.x, a.y, a.z);
       // its spot: a small ink ring with a red heart
       this.ringPath(c, a.ring, project, 0.3, P.enemyRed, true);
-      // the cut: its outline round where it will land, from the hunter's current view, and a thin line to it
-      const cut = cutOf(actor?.(a.owner));
+      // a thin line from its spot to its cut; the cut itself from `leapTo` only when no `strikeAim` is published (drawn above)
+      const v = actor?.(a.owner), cut = cutOf(v);
       if (cut) {
-        this.sectorOn(this.cutRing, cut.x, cut.y, cut.z, cut.yaw);
-        this.ringPath(c, this.cutRing, project, 0.2, P.enemyRed, false);
+        if (!v?.strikeAim || !views) {
+          this.sectorOn(this.cutRing, cut.x, cut.y, cut.z, cut.yaw);
+          this.ringPath(c, this.cutRing, project, 0.2, P.enemyRed, false);
+        }
         this.groundLine(c, a, cut, project);
       }
       c.restore();

@@ -4491,6 +4491,24 @@ describe('the hunt\'s warnings over the canes, through the bus', () => {
     sim = 49 / 60; vfx.update(1 / 60, [phantom(5)], sim);
     cue.mockClear(); vfx.drawScreen(c, 960, 540, sim, project); expect(cue.mock.calls.length).toBe(0);
   });
+  it('#478: a hunter\'s cut from its view\'s `strikeAim` reaches the overlay through drawScreen — a strike opened on foot, at presence 0', () => {
+    const { bus, vfx } = harness();
+    start(bus);
+    const aimed = { ...phantom(5, 'leap'), presence: 0, strikeAim: { pos: v3(8, 0, 3), yaw: Math.PI / 2 } } as CharacterView;
+    vfx.update(1 / 60, [aimed], 1 / 60);
+    const pts: number[] = [];
+    const c = new Proxy({ globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) } as Record<string, unknown>, {
+      get(t, k) { if (k === 'moveTo' || k === 'lineTo') return (x: number, y: number) => pts.push(x, y); return Reflect.get(t, k) ?? (() => {}); },
+      set(t, k, val) { return Reflect.set(t, k, val); },
+    }) as unknown as CanvasRenderingContext2D;
+    vfx.drawScreen(c, 960, 540, 1 / 60, p => ({ x: p.x, y: p.z, visible: true }));
+    let ahead = 0; for (let i = 0; i < pts.length; i += 2) if (pts[i] > 10.4) ahead++; // its outer arc, 2 m + its pad ahead of x 8
+    expect(ahead).toBeGreaterThan(5);
+    vfx.update(1 / 60, [phantom(5)], 2 / 60); pts.length = 0; // the field cleared (the step after its cut)
+    vfx.drawScreen(c, 960, 540, 2 / 60, p => ({ x: p.x, y: p.z, visible: true }));
+    let still = 0; for (let i = 0; i < pts.length; i += 2) if (pts[i] > 10.4) still++;
+    expect(still).toBe(0);
+  });
   it('its chain line: kept from its tell, drawn through its end\'s frame, gone on a cancel; only a hunter\'s, only in a hunt', () => {
     const { bus, vfx } = harness();
     const line = (tellId: number, ownerId = 5) => ({ ownerId, kind: 'fireLine', a: v3(0, 0, 0), b: v3(6, 0, 0), halfWidth: 0.3, hurtHeight: 0.7,

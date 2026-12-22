@@ -135,6 +135,23 @@ describe('a hunter\'s arrival drawn over the canes: its spot and its cut', () =>
     const throwDir = outline(view({ aim: { x: 4, y: 0, z: 4 }, strikeAim: null }));
     expect(throwDir.filter(p => Math.hypot(p.x - 4, p.y - 4) < 2.6 && Math.hypot(p.x - 2, p.y - 3) > 0.7).length, 'never `aim`').toBe(0);
   });
+  it('#478: every hunter\'s cut is drawn from its view\'s `strikeAim` — a strike opened ON FOOT (no appear) too, even at presence 0 — for exactly the field\'s life; never twice', () => {
+    const m = new HuntMarks();
+    const v = (extra: Record<string, unknown>) => ({ id: 6, kind: 'ninja', ninjaClass: 'phantom', hp: 1, presence: 0, ...extra }) as unknown as CharacterView;
+    const cutPts = (views: CharacterView[], actor?: (id: number) => CharacterView | undefined) => {
+      const r = recorder(); m.draw(r.c, topDown, actor, undefined, undefined, views);
+      return r.pts.filter(p => Math.abs(toSector(p.x, p.y, 8, 3, Math.PI / 2) - PAD) < 1e-6).length;
+    };
+    const aimed = v({ strikeAim: { pos: { x: 8, y: 0, z: 3 }, yaw: Math.PI / 2 } });
+    expect(cutPts([aimed]), 'no hunt running').toBe(0);
+    m.hunt(started);
+    expect(cutPts([aimed]), 'on foot, presence 0: drawn').toBeGreaterThan(60);
+    expect(cutPts([v({})]), 'the field cleared: gone').toBe(0);
+    expect(cutPts([{ ...aimed, ninjaClass: 'archer' } as CharacterView]), 'not a hunter').toBe(0);
+    const once = cutPts([aimed]);
+    m.appear({ actorId: 6, phase: 'appear', from: { x: 0, y: 0, z: 9 }, to: { x: 2, y: 0, z: 3 }, duration: 0.5 } as GameEvents['teleport'], true);
+    expect(cutPts([aimed], () => aimed), 'a tracked arrival: its cut drawn once, not twice').toBe(once);
+  });
   it('until its strike resolves: drawn on the frame of its strike, gone from the next', () => {
     const m = new HuntMarks(); m.hunt(started); m.appear(appear(), true);
     const v = view();
