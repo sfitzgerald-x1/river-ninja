@@ -69,7 +69,7 @@ export const WANDERER = {
     circleMax: 1.05,
     turnBack: 0.45, // chance that the next circle goes the other way
     half: { chance: 0.35, speed: 4, time: 0.2 }, // a half step in or out
-    hop: { within: 3, chance: 0.6, speed: 5.2, up: 3.4, cooldown: 2.2 }, // light, back or slantwise; the 5.5 m leap is `leap`
+    hop: { within: 4.4, chance: 0.6, speed: 5.2, up: 3.4, cooldown: 2.2 }, // light, back or slantwise; the 5.5 m leap is `leap`
     look: 0.7, // m ahead: ground, room and growth
   },
   /** s he searches after losing the player before he stands down (reds: 5). ITS PURPOSE (the lead's ruling): he does not stand

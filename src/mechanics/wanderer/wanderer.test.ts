@@ -23,10 +23,10 @@ const mk = (spawns: EnemySpawn[], player: Vec3, level?: Level, watch = true) => 
     const step = w.sim.step.bind(w.sim);
     w.sim.step = (i, dt) => {
       const to = r.reduce<WandererActor | null>((b, q) => (q.alive() && (!b || Math.hypot(q.pos.x - w.player.pos.x, q.pos.z - w.player.pos.z) < Math.hypot(b.pos.x - w.player.pos.x, b.pos.z - w.player.pos.z)) ? q : b), null);
-      if (i && to) {
-        const d = { x: to.pos.x - w.player.pos.x, y: to.pos.y + 1 - (w.player.pos.y + 1.6), z: to.pos.z - w.player.pos.z };
-        const l = Math.hypot(d.x, d.y, d.z) || 1;
-        i.aimDir = { x: d.x / l, y: d.y / l, z: d.z / l };
+      // (level, as scriptedInput looks: a tilted look would aim his throws at the ground; a test's own aim is left alone)
+      if (i && to && Math.abs(i.aimDir.y) < 1e-9) {
+        const a = yawToward(w.player.pos, to.pos);
+        i.aimDir = { x: Math.sin(a), y: 0, z: Math.cos(a) };
       }
       return step(i, dt);
     };
@@ -997,6 +997,7 @@ describe('the basics', () => {
     console.log(`between attacks: ${(path / time).toFixed(1)} m/s on average, never still for more than ${longest.toFixed(2)} s, ${turns} changes of direction and ${hops} light hops in ${time.toFixed(0)} s; his face off the player in ${((100 * away) / steps).toFixed(0)} % of it`);
     expect(longest).toBeLessThan(0.5);
     expect(turns).toBeGreaterThan(10);
+    expect(hops).toBeGreaterThan(4);
     expect(away / steps).toBeLessThan(0.15);
     expect(path / time).toBeGreaterThan(1.8);
   });
