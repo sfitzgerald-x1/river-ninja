@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { Sim } from '../../core/sim';
+import { createCombatKit } from '../../mechanics/combat';
 import { createPlayer } from '../../mechanics/player';
-import { BANK, BANKS, PICTURE, scriptInput, scriptStart, spinKit, spinLevel, type SpinRule, type SpinScript } from './spinDemo';
+import { AirPeak, BANK, BANKS, BEST, PICTURE, RULES, scriptInput, scriptStart, spinKit, spinLevel, type SpinRule, type SpinScript } from './spinDemo';
 const env = (globalThis as unknown as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const world = (rule: SpinRule) => { const sim = new Sim(spinLevel()); const p = createPlayer({ spawn: { x: 0, y: 0, z: 0 }, yaw: 0, combat: spinKit(() => rule).combat }); sim.add(p); return { sim, p }; };
 /** one scripted try from a standstill (or running at a bank); the peak of his feet and whether he stood on a top of `h` */
@@ -55,4 +56,64 @@ describe('the air spin demo', () => {
     expect(best('both', true)).toBeLessThan(3.9);
     expect(landings('both', true)).toEqual([0, 0, 0]);
   }, 120_000);
+  it('each switch reaches the best height written on it, and the same two-spin keys give less under B and C', () => {
+    const peaks = RULES.map((r) => run(world(r.id), BEST[r.id]).peak);
+    if (env.LONG === '1') console.log('best', peaks, 'two-spin keys', RULES.map((r) => run(world(r.id), BEST.today).peak));
+    [6.36, 4.66, 3.83].forEach((h, i) => {
+      expect(RULES[i].best).toBe(h);
+      expect(Math.abs(peaks[i] - h), RULES[i].name).toBeLessThan(0.1);
+    });
+    const [a, b, c] = RULES.map((r) => run(world(r.id), BEST.today).peak);
+    expect(a).toBeGreaterThan(b + 1);
+    expect(b).toBeGreaterThanOrEqual(c);
+  });
+  it("each rule's best keys, from 1.5 m in front of a bank: A lands on all three, B on the lowest only, C on none", () => {
+    const on = RULES.map((r) => BANKS.map((b) => run(world(r.id), BEST[r.id], { x: b.x, h: b.h, from: 1.5 }).stood));
+    expect(on).toEqual([[true, true, true], [true, false, false], [false, false, false]]);
+  });
+  it("rule A is the game's own combat: every step, the wrapped and the bare player are the same", () => {
+    const next = sequences(5, true);
+    let floated = 0;
+    for (let n = 0; n < 40; n++) {
+      const script = n === 0 ? BEST.today : next();
+      const pair = [spinKit(() => 'today'), createCombatKit()].map((kit) => {
+        const sim = new Sim(spinLevel());
+        const directives: unknown[] = [];
+        const update = kit.combat.update;
+        kit.combat.update = (...args) => {
+          const d = update.apply(kit.combat, args);
+          if (d.gravityScale !== 1 && args[2].vel.y > 0) floated++;
+          directives.push(structuredClone(d));
+          return d;
+        };
+        const p = createPlayer({ spawn: { x: 0, y: 0, z: 0 }, yaw: 0, combat: kit.combat });
+        sim.add(p);
+        return { sim, p, directives };
+      });
+      for (let t = scriptStart(script); t < 150; t++) {
+        for (const w of pair) w.sim.step(scriptInput(script, t, w.p, 0, n % 2 === 1 && t >= 0), FIXED_DT);
+        const [x, y] = pair;
+        expect({ pos: x.p.pos, vel: x.p.vel, view: x.p.view() }).toEqual({ pos: y.p.pos, vel: y.p.vel, view: y.p.view() });
+      }
+      expect(pair[0].directives).toEqual(pair[1].directives);
+      expect(pair[0].directives.length).toBeGreaterThan(100);
+    }
+    expect(floated).toBeGreaterThan(100); // the rising spins the other two rules take away were in there
+  }, 60_000);
+  it('the readout: height over the take-off spot, a best that lasts, and a clean start after a switch in mid-air', () => {
+    const a = new AirPeak();
+    a.step(5, true);
+    a.step(7, false);
+    a.step(6, false);
+    expect([a.peak, a.best]).toEqual([2, 2]);
+    a.step(0, true);
+    a.step(1, false);
+    expect([a.peak, a.best]).toEqual([1, 2]);
+    a.clear();
+    a.step(3, false);
+    expect([a.peak, a.best]).toEqual([0, 0]);
+    a.step(0, true);
+    a.step(1.5, false);
+    expect([a.peak, a.best]).toEqual([1.5, 1.5]);
+  });
 });

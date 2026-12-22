@@ -1,8 +1,10 @@
 // THE AIR SPIN DEMO (pages/movement.html?demo=spin): flat ground, a height pole marked every metre, three earth banks, a live
 // readout of his feet, and a switch between today's rule and two proposals. The switch exists on this page only (spinDemo.ts).
+// &rule=today|spin|both picks the first rule; &auto=1 plays its best sequence once; &freeze=1 stops at the top of that jump.
 // ?demo=spin&picture=1: three real players side by side, each frozen at the top of its own scripted jump.
 import * as T from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
+import { pocOverlay } from '../../core/canvas';
 import type { CharacterView, InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { GreyboxWorld } from '../../core/greybox';
@@ -14,7 +16,7 @@ import { createStage } from '../../core/three';
 import { createPlayer } from '../../mechanics/player';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
-import { BANK, BANKS, PICTURE, RULES, scriptInput, scriptStart, spinKit, spinLevel, type SpinRule } from './spinDemo';
+import { AirPeak, BANK, BANKS, BEST, PICTURE, RULES, scriptInput, scriptStart, spinKit, spinLevel, type SpinRule } from './spinDemo';
 
 const params = new URLSearchParams(location.search);
 const picture = params.get('picture') === '1';
@@ -51,6 +53,18 @@ function poleMarks(ctx: CanvasRenderingContext2D, x: number, z: number, size: nu
     if (p.visible) label(ctx, `${y} m`, p.x + size * 0.75, p.y + size * 0.35, `600 ${size}px system-ui, sans-serif`);
   }
 }
+/** A marked height: a bar across the pole, its label on the side away from the metre numbers. */
+function poleLine(ctx: CanvasRenderingContext2D, x: number, z: number, y: number, text: string, color: string): void {
+  const p = stage.project({ x, y, z });
+  if (!p.visible) return;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(p.x - 26, p.y);
+  ctx.lineTo(p.x + 10, p.y);
+  ctx.stroke();
+  label(ctx, text, p.x - 32, p.y + 5, '700 16px system-ui, sans-serif', color, 'right');
+}
 const modelsReady = (): boolean => {
   let found = false;
   stage.scene.traverse((o) => { if ((o as T.SkinnedMesh).isSkinnedMesh) found = true; });
@@ -70,49 +84,57 @@ function playable(): void {
   const vfx = new InkVfx();
   vfx.attach(sim.events);
   vfx.init(stage.scene, stage.camera);
-  const at = { x: 2.2, z: 3 };
+  const at = { x: 1.9, z: 6 }; // far enough ahead that its 6.4 m mark is on screen from the start
   pole(at.x, at.z);
 
+  const help = pocOverlay('Air spin: how high should it lift him?', [
+    'First <b>click the view</b> once: that click only captures the mouse.',
+    '<b>Rule A, two spins.</b> Stand still. Hold the <b>left mouse button</b> about half a second, press and hold <b>Space</b>, let go of the mouse just as you leave the ground; about 0.6 s later press <b>Space</b> again and hold it.',
+    'For the full height, press the mouse again with that second <b>Space</b>, hold about 0.35 s and let go.',
+    'To land on a bank: start 1 to 2 m from it and hold <b>W</b> once you are in the air.',
+    '<b>1 / 2 / 3</b>: switch to rule A / B / C',
+    '<b>R</b>: back to the start',
+    '<b>V</b>: watch the best sequence found for the active rule',
+    '<b>W A S D</b> move, mouse looks, as in the game',
+  ]);
+  // both panels sit in the lower corners: the pole's marks and the banks' heights are in the upper half of the view
+  help.style.top = 'auto';
+  help.style.bottom = '12px';
   const panel = document.createElement('div');
-  panel.style.cssText = `position:fixed;left:18px;top:18px;width:370px;padding:16px 18px;background:rgba(244,239,226,.94);color:${INK};font:15px/1.45 system-ui,sans-serif;border:1px solid rgba(23,21,15,.25);border-radius:6px;z-index:5`;
+  panel.style.cssText = `position:fixed;left:12px;bottom:12px;width:330px;padding:12px 16px;background:rgba(244,239,226,.94);color:${INK};font:14px/1.4 system-ui,sans-serif;border:1px solid rgba(23,21,15,.25);border-radius:6px;z-index:10;user-select:none`;
   panel.innerHTML = `
-    <div style="font-size:20px;font-weight:700;margin-bottom:8px">Air spin</div>
-    <div>Feet now <b id="now" style="font-size:20px">0.0 m</b> &nbsp; Highest this jump <b id="peak" style="font-size:20px;color:${RED}">0.00 m</b></div>
-    <div style="margin:2px 0 10px">Best since you switched rule: <b id="best">0.00 m</b></div>
-    <ol style="margin:0 0 10px;padding-left:20px">
-      <li>Stand still and hold the <b>left mouse button</b> for about half a second.</li>
-      <li>Press and hold <b>Space</b>.</li>
-      <li>Let go of the mouse button just as he leaves the ground.</li>
-      <li>About 0.6 s later, press <b>Space</b> again and hold it.</li>
-      <li>For a second spin, hold the <b>left mouse button</b> again with that second Space, then let go after about 0.4 s.</li>
-    </ol>
+    <div id="active" style="font-size:18px;font-weight:700"></div>
+    <div style="margin-top:6px">Highest this jump</div>
+    <div id="peak" style="font-size:36px;line-height:1.1;font-weight:700;color:${RED}">0.00 m</div>
+    <div style="margin:4px 0 10px">Your best under this rule: <b id="best">0.00 m</b><br>Feet now: <b id="now">0.0 m</b></div>
     <div id="rules"></div>
-    <div style="margin-top:10px"><b>V</b> plays it for you &nbsp; <b>G</b> back to the start &nbsp; <b>Esc</b> frees the mouse</div>`;
+    <div style="margin-top:8px"><b>Keys for this rule's best height:</b> <span id="keys"></span></div>`;
   document.body.appendChild(panel);
   const el = (id: string) => panel.querySelector<HTMLElement>(`#${id}`)!;
-  let peak = 0;
-  let best = 0;
+  const air = new AirPeak();
   let auto = NaN;
+  let autoWaiting = params.get('auto') === '1';
+  const freeze = params.get('freeze') === '1';
   let reset = false;
   const setRule = (r: SpinRule) => {
     rule = r;
-    best = peak = 0;
-    el('rules').innerHTML = RULES.map((q, i) => `<button data-r="${q.id}" style="display:block;width:100%;text-align:left;margin:4px 0;padding:7px 10px;font:inherit;cursor:pointer;border-radius:4px;border:1px solid rgba(23,21,15,.35);background:${q.id === r ? INK : 'transparent'};color:${q.id === r ? '#f4efe2' : INK}"><b>${i + 1}</b> &nbsp;${q.label}</button>`).join('');
+    air.clear();
+    el('active').textContent = `Rule ${RULES.find((q) => q.id === r)!.name} is on`;
+    el('keys').textContent = RULES.find((q) => q.id === r)!.keys;
+    el('rules').innerHTML = RULES.map((q, i) => `<button data-r="${q.id}" tabindex="-1" style="display:block;width:100%;text-align:left;margin:4px 0;padding:6px 10px;font:inherit;cursor:pointer;border-radius:4px;border:1px solid rgba(23,21,15,.35);background:${q.id === r ? INK : 'transparent'};color:${q.id === r ? '#f4efe2' : INK}"><b>${q.name}</b> (key ${i + 1}) &nbsp;${q.label}. <b>Best possible: ${q.best.toFixed(2)} m</b></button>`).join('');
   };
   el('rules').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-r]'); if (b) setRule(b.dataset.r as SpinRule); });
-  const first = RULES.find((r) => r.id === params.get('rule'));
-  setRule(first?.id ?? 'today');
+  setRule(RULES.find((r) => r.id === params.get('rule'))?.id ?? 'today');
   window.addEventListener('keydown', (e) => {
     if (e.repeat) return;
     const n = ['Digit1', 'Digit2', 'Digit3'].indexOf(e.code);
     if (n >= 0) setRule(RULES[n].id);
-    if (e.code === 'KeyG') reset = true;
-    if (e.code === 'KeyV' && Number.isNaN(auto)) auto = scriptStart(PICTURE[2].script);
+    if (e.code === 'KeyR') reset = true;
+    if (e.code === 'KeyV' && Number.isNaN(auto) && player.motor.grounded) auto = scriptStart(BEST[rule]);
   });
-  if (params.get('auto') === '1') auto = scriptStart(PICTURE[2].script) - 30;
 
   let prev: Vec3 = { ...player.pos };
-  let airborne = false;
+  let script = BEST[rule];
   const loop = new Loop({
     step() {
       let i: InputState = input.sample();
@@ -122,18 +144,21 @@ function playable(): void {
         player.respawn({ ...level.spawns.player }, sim.context(emptyInput(), FIXED_DT));
         cam.snap(player.pos, 0);
       }
+      if (autoWaiting && modelsReady()) {
+        autoWaiting = false;
+        auto = scriptStart(BEST[rule]) - 30;
+      }
       if (!Number.isNaN(auto)) {
-        i = scriptInput(PICTURE[2].script, auto, player, cam.yaw);
+        if (auto <= 0) script = BEST[rule];
+        i = scriptInput(script, auto, player, cam.yaw);
         if (++auto > 20 && player.motor.grounded) auto = NaN;
       }
       prev = { ...player.pos };
       sim.step(i, FIXED_DT);
-      const base = player.motor.grounded;
-      if (!base && !airborne) peak = 0;
-      airborne = !base;
-      if (airborne) {
-        peak = Math.max(peak, player.pos.y);
-        best = Math.max(best, peak);
+      air.step(player.pos.y, player.motor.grounded);
+      if (freeze && auto > script.double + 5 && player.vel.y <= 0 && !loop.paused) {
+        loop.paused = true;
+        console.log(`frozen at the top: ${air.peak.toFixed(2)}`);
       }
     },
     render(alpha, dt) {
@@ -153,13 +178,15 @@ function playable(): void {
       const ctx = stage.beginOverlay();
       vfx.drawScreen(ctx, stage.width, stage.height, sim.time, stage.project);
       poleMarks(ctx, at.x, at.z, 15);
+      poleLine(ctx, at.x, at.z, 3.8, '3.8 m  plain double jump', INK);
+      poleLine(ctx, at.x, at.z, 6.4, '6.4 m  two spins today', RED);
       for (const b of BANKS) {
         const p = stage.project({ x: b.x, y: b.h + 0.7, z: BANK.z0 });
         if (p.visible) label(ctx, `${b.h} m`, p.x, p.y, '700 24px system-ui, sans-serif', INK, 'center');
       }
       el('now').textContent = `${Math.max(0, v.pos.y).toFixed(1)} m`;
-      el('peak').textContent = `${peak.toFixed(2)} m`;
-      el('best').textContent = `${best.toFixed(2)} m`;
+      el('peak').textContent = `${air.peak.toFixed(2)} m`;
+      el('best').textContent = `${air.best.toFixed(2)} m`;
     },
   });
   loop.start();

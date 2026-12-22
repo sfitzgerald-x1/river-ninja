@@ -12,10 +12,20 @@ import { COMBAT } from '../../mechanics/shared/tuning';
 
 /** today: as in the game; spin: the spin's low gravity only while falling; both: the same for the air swipe too. */
 export type SpinRule = 'today' | 'spin' | 'both';
-export const RULES: { id: SpinRule; label: string }[] = [
-  { id: 'today', label: "Today's spin" },
-  { id: 'spin', label: 'Spin floats only while falling' },
-  { id: 'both', label: 'Spin and air swipe float only while falling' },
+/**
+ * The page's three switches. `best` = the greatest height of his feet found under the rule (m), `keys` = the presses that give
+ * it (BEST below). The keys that are best under A give LESS than a plain double jump under B and C: 3.38 and 3.01 m.
+ */
+export const RULES: { id: SpinRule; name: string; label: string; best: number; keys: string }[] = [
+  { id: 'today', name: 'A', label: 'Today: the spin floats him even while he rises', best: 6.36, keys: 'the two-spin sequence on the right.' },
+  {
+    id: 'spin',
+    name: 'B',
+    label: 'The spin floats him only while he falls',
+    best: 4.66,
+    keys: 'hold Space and tap the mouse as you leave the ground. At 0.4 s press the mouse and Space together, hold both, let go of the mouse after 0.35 s.',
+  },
+  { id: 'both', name: 'C', label: 'The spin and the air swipe float him only while he falls', best: 3.83, keys: 'no mouse. Hold Space, then press Space again at 0.4 s and hold it.' },
 ];
 
 /** Earth banks (near-sheer terrain: no wall run, no ledge to grab), their tops a landing at `h`; the near edge at z 12. */
@@ -102,3 +112,34 @@ export const PICTURE: { title: string; keys: string[]; script: SpinScript; feet:
     feet: 6.36,
   },
 ];
+
+/** The best sequence found under each rule (V plays it; the heights in RULES). Under C no attack beats the plain double jump. */
+export const BEST: Record<SpinRule, SpinScript> = {
+  today: PICTURE[2].script,
+  spin: { attack: [[1, 9], [24, 45]], double: 26 },
+  both: PICTURE[0].script,
+};
+
+/** The readout: the greatest height of his feet over the spot he left the ground from, this airtime and the best so far. */
+export class AirPeak {
+  peak = 0;
+  best = 0;
+  private from = 0;
+  private airborne = false;
+  step(y: number, grounded: boolean): void {
+    if (grounded) {
+      this.from = y;
+      this.airborne = false;
+      return;
+    }
+    if (!this.airborne) this.peak = 0;
+    this.airborne = true;
+    this.peak = Math.max(this.peak, y - this.from);
+    this.best = Math.max(this.best, this.peak);
+  }
+  /** A new rule: both numbers start again, and a jump already under way does not count for it. */
+  clear(): void {
+    this.peak = this.best = 0;
+    this.from = Infinity;
+  }
+}
