@@ -6,7 +6,7 @@ import { emptyInput } from '../../core/input';
 import { Rng } from '../../core/math';
 import { alertOn, at, flatLevel, setupReal, spawn } from '../phantom/testkit';
 import { decentBot, hintFor } from './bench';
-import { EYE_GUARD, everyStrike, fighterBot, GameEye, onLaunch, senseFor, viewOf, type Notice, type StrikeLog, type StrikeNow } from './fighter';
+import { EYE_GUARD, everyStrike, fighterBot, GameEye, onLaunch, onSeenLeap, senseFor, viewOf, type Notice, type StrikeLog, type StrikeNow } from './fighter';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -94,6 +94,20 @@ describe('the shared fighter', () => {
     expect(early.hit / early.n).toBeGreaterThan(0.6);
     expect(new Set(early.all.filter((k) => k.why).map((k) => k.why))).toEqual(new Set(['too early']));
     expect(late.hit / late.n).toBeLessThan(0.5);
+  });
+
+  it('onSeenLeap: seen at once he answers as onLaunch does, never before the leap; unseen, never', () => {
+    for (const seed of SEEDS.slice(0, 3)) {
+      const all = fight(seed, { notice: onSeenLeap(() => true) }).strikes.filter((k) => k.kind === 'portal' && k.askedAt !== null);
+      expect(all.length).toBeGreaterThan(0);
+      for (const k of all) { expect(k.askedAt! - k.shownAt).toBeGreaterThanOrEqual(0.5 + 0.21 - 1e-6); expect(k.askedAt! - k.shownAt).toBeLessThanOrEqual(0.5 + 0.29 + 2 * FIXED_DT); }
+      expect(fight(seed, { notice: onSeenLeap(() => false) }).strikes.every((k) => k.askedAt === null)).toBe(true);
+    }
+    // (comes into view 0.1 s after the leap: the clock runs from there)
+    const late = onSeenLeap((q) => q.t >= q.launchesAt! + 0.1), q = { id: 1, kind: 'portal', shownAt: 0, launchesAt: 0.5, landsAt: 0.8, u: 0.5 } as StrikeNow;
+    expect(late({ ...q, t: 0.55 })).toBeNull();
+    expect(late({ ...q, t: 0.6 })!.at).toBeCloseTo(0.85, 6);
+    expect(late({ ...q, t: 0.7 })!.at).toBeCloseTo(0.85, 6);
   });
 
   it('a camera left behind fails the run', () => {

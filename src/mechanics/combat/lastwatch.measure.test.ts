@@ -23,6 +23,7 @@ import * as A from '../../world/ascent';
 import { alongYaw } from '../bandit/botkit';
 import { chestOf } from '../shared/targeting';
 import { decentBot, hintFor, type BenchEvent, type BotSense } from './bench';
+import { everyStrike, fighterBot, GameEye, onLaunch, senseFor, viewOf, type StrikeLog } from './fighter';
 import { PHANTOM_AI } from '../phantom/phantom';
 // THE BUILT FORECOURT, exported from the level itself (rn/world-palace 2b328959, buildJourney(1)): every solid within
 // x −23.5…23.5, z 904.5…936.5 (its tag, shape, slide-off flag, box) and the ground heights round it (1 m grid)
@@ -952,6 +953,10 @@ export interface PatioOut {
   lostAtClear: number;
   nearWard: number;
   endZ: number;
+  strikes: StrikeLog[];
+  eyeFar: number;
+  /** where the whites' portals opened */
+  arrivals: Vec3[];
   roseAt: number;
   redsDownAt: number;
   /** where he stood when a red first became alert */
@@ -983,7 +988,7 @@ export function riseRun(at: Vec3, radius: number): { after: number; before: bool
       ...posts.whites.map((pos, k) => ({ id: 900 + k, kind: 'ninja' as const, class: 'phantom' as const, pos: { ...pos }, yaw: Math.PI, groupId: 77, ambush: { ...amb, at: { ...amb.at } } })),
     ];
     const probe = new PhysicsWorld(L);
-    const free = (x: number, z: number) => { const y = probe.groundHeight(x, z, 1.2).y; return Math.abs(y - at.y) < 0.3 && inCourt(FC_COURT, { x, y, z }, 0) && probe.isFree({ min: { x: x - 0.4, y: y + 0.05, z: z - 0.4 }, max: { x: x + 0.4, y: y + 1.7, z: z + 0.4 } }); };
+    const free = (x: number, z: number) => { const y = probe.groundHeight(x, z, 1.2).y; return Math.abs(y - at.y) < 0.3 && inCourt(FC_COURT, { x, z }, 0) && probe.isFree({ min: { x: x - 0.4, y: y + 0.05, z: z - 0.4 }, max: { x: x + 0.4, y: y + 1.7, z: z + 0.4 } }); };
     let start: Vec3 | null = null;
     for (const r of [5, 5.5, 6, 7]) for (let k = 0; k < 32 && !start; k++) {
       const a = (k * Math.PI) / 16, x = at.x + Math.sin(a) * r, z = at.z + Math.cos(a) * r;
@@ -1012,6 +1017,46 @@ export function riseRun(at: Vec3, radius: number): { after: number; before: bool
     }
     if (felled < 0) throw new Error(`he never stood at (${at.x}, ${at.z}): ended (${player.pos.x.toFixed(2)}, ${player.pos.z.toFixed(2)})`);
     return { after: rose >= 0 ? rose - felled : Infinity, before: rose >= 0 && rose < felled, off: Math.hypot(at.x - player.pos.x, at.z - player.pos.z), end: { ...stood }, from: start };
+  } finally {
+    FC_SLIDE.on = keep;
+  }
+}
+/** Group 514's whites alone or with the upper ward as posted, their reds dead: he stands still at `at` for `secs`. Which groups'
+ *  whites rose, who noticed him, and where the 514 whites' portals opened (`sprung`: they have risen already). */
+export function standWith(at: Vec3, yaw: number, radius: number, secs: number, o: { ward?: boolean; sprung?: boolean } = {}): { rose: number[]; noticed: number[]; arrivals: Vec3[]; end: Vec3 } {
+  const keep = FC_SLIDE.on;
+  FC_SLIDE.on = true;
+  try {
+    const L = forecourtLevel(true), a = builtAmbush(), amb = o.sprung ? { at: a.at, radius: 60, leash: a.leash } : { ...a, radius };
+    const dn = (v: Vec3): Vec3 => ({ x: v.x, y: v.y - 78, z: v.z - 906 });
+    L.spawns.enemies = builtPosts().whites.map((pos, k) => ({ id: 900 + k, kind: 'ninja' as const, class: 'phantom' as const, pos: { ...pos }, yaw: Math.PI, groupId: 77, ambush: { ...amb, at: { ...amb.at } } }));
+    if (o.ward) for (const e of WARD.spawns.filter((q) => q.groupId === 516 || q.groupId === 517)) {
+      const am = e.ambush;
+      L.spawns.enemies.push({ ...e, pos: dn(e.pos), groupId: e.groupId === 516 ? 62 : 78, ...(am ? { ambush: { ...am, at: dn(am.at), armAfter: [62], leash: { min: dn(am.leash!.min), max: dn(am.leash!.max) } } } : {}) });
+    }
+    // (sprung: he walks 5 m to his place, so that no first-step rule holds them)
+    const from = o.sprung ? { x: at.x + (at.x < -11 ? 5 : -5), y: at.y + 0.1, z: at.z } : { ...at, y: at.y + 0.1 };
+    L.spawns.player = from;
+    L.spawns.playerYaw = yaw;
+    const sim = new Sim(L);
+    const player = components.createPlayer(sim, L) as unknown as Actor & B;
+    components.spawnEnemies(sim, L);
+    player.health.max = player.health.hp = 999;
+    const eye = new GameEye(sim.physics, player, yaw);
+    const rose = new Set<number>(), noticed = new Set<number>(), arrivals: Vec3[] = [];
+    const mine = new Set(sim.actors.filter((q) => (q as B).groupId === 77).map((q) => q.id));
+    sim.events.on('ambush', (e) => void rose.add(e.groupId));
+    sim.events.on('awareness', (e) => void (e.level !== 'unaware' && noticed.add(e.enemyId)));
+    sim.events.on('teleport', (e) => void (e.phase === 'appear' && mine.has(e.actorId) && arrivals.push({ ...e.to })));
+    let there = !o.sprung;
+    for (let n = 0; n < secs / FIXED_DT; n++) {
+      const dx = at.x - player.pos.x, dz = at.z - player.pos.z;
+      if (Math.hypot(dx, dz) < 0.25) there = true;
+      else if (Math.hypot(dx, dz) > 0.8) there = false; // (cut off his place: he walks back)
+      sim.step(eye.see(o.sprung && !there ? scriptedInput(['forward'], [], [], Math.atan2(dx, dz)) : null), FIXED_DT);
+      if (there) eye.cam.yaw = yaw;
+    }
+    return { rose: [...rose], noticed: [...noticed], arrivals, end: { ...player.pos } };
   } finally {
     FC_SLIDE.on = keep;
   }
@@ -1045,7 +1090,7 @@ export function shrineRest(radius: number): { roseInRest: boolean; roseAfterM: n
     FC_SLIDE.on = keep;
   }
 }
-export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: number; policy?: PatioPolicy; at?: Vec3; reds?: Vec3[]; whites?: Vec3[]; whitesAwakeAtStart?: boolean; hold?: number; trace?: 'timeout' | 'search' | 'members' | 'hits' | 'outside'; idle?: number; alertReds?: boolean; noThrowNorth?: boolean; walkOnly?: boolean; back?: Vec3 }): PatioOut {
+export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: number; policy?: PatioPolicy; at?: Vec3; reds?: Vec3[]; whites?: Vec3[]; whitesAwakeAtStart?: boolean; hold?: number; trace?: 'timeout' | 'search' | 'members' | 'hits' | 'outside'; idle?: number; alertReds?: boolean; noThrowNorth?: boolean; walkOnly?: boolean; back?: Vec3; fighter?: 'warning' | 'leap' }): PatioOut {
   const policy = o.policy ?? 'fighter';
   const reds = o.reds ?? (BUILT.on ? builtPosts().reds : PATIO_REDS);
   const whites = o.whites ?? (BUILT.on ? builtPosts().whites : PATIO_WHITES);
@@ -1101,7 +1146,13 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
       i.cameraPos = { ...cam.position };
       return i;
     };
-    const bot = decentBot(hintFor())(new Rng(o.seed));
+    const oldBot = decentBot(hintFor())(new Rng(o.seed));
+    // THE SHARED FIGHTER (fighter.ts), when asked for: the game's camera on every step, and an answer to portal strikes
+    const eye = o.fighter ? new GameEye(sim.physics, player, Math.atan2(0 - player.pos.x, 22 - player.pos.z)) : null;
+    const shared = eye ? fighterBot({ eye, seed: o.seed, physics: sim.physics, view: viewOf(sim.actors.filter((a) => a.faction === 'enemy')), notice: o.fighter === 'leap' ? onLaunch : everyStrike }) : null;
+    const IDLE = emptyInput();
+    const bot = (s: BotSense): InputState => (shared ? shared.decide(s) ?? IDLE : oldBot(s));
+    const sense = shared ? senseFor : senseOf;
     const queued: InputState[] = [];
     const route = [...R.route, { x: 0, y: 0, z: 20 }];
     let wp = 0;
@@ -1234,14 +1285,14 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
         if (backing === 0 && player.pos.x > 16.8) backing = 1;
         const g = BACK[backing];
         if (Math.hypot(g.x - player.pos.x, g.z - player.pos.z) < 0.8) backing = backing === 1 ? -1 : 1;
-        inp = backing >= 0 ? walkTo(BACK[backing], true) : bot(senseOf(sim, player, foes, events));
+        inp = backing >= 0 ? walkTo(BACK[backing], true) : bot(sense(sim, player, foes, events));
       } else if (policy === 'pull' && !pulled && R5.some((r) => !isDead(r))) {
         // back off the patio to the garden (0, 3) once the reds are alerted; fight them there
         const g = { x: 0, y: 0, z: 3 };
         if (!R5.some(awake)) inp = walkTo({ x: 0, y: 0, z: 13 });
         else if (Math.hypot(g.x - player.pos.x, g.z - player.pos.z) > 1.0) inp = walkTo(g, true);
-        else { pulled = true; inp = bot(senseOf(sim, player, R5.filter((r) => !isDead(r)), events)); }
-      } else if (foes.some((a) => awake(a) || Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z) < 8)) inp = bot(senseOf(sim, player, foes, events));
+        else { pulled = true; inp = bot(sense(sim, player, R5.filter((r) => !isDead(r)), events)); }
+      } else if (foes.some((a) => awake(a) || Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z) < 8)) inp = bot(sense(sim, player, foes, events));
       else {
         while (wp < route.length - 1 && Math.hypot(route[wp].x - player.pos.x, route[wp].z - player.pos.z) < 1.2) wp++;
         inp = walkTo(route[wp]);
@@ -1259,7 +1310,8 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
       if (policy === 'stand') sim.step(inp, FIXED_DT);
       else {
         queued.push(inp);
-        applied = queued.length > reactFrames ? queued.shift()! : emptyInput();
+        applied = queued.length > reactFrames ? queued.shift()! : IDLE;
+        if (eye) applied = eye.see(applied === IDLE ? null : applied);
         sim.step(applied, FIXED_DT);
       }
       if (o.trace === 'outside' && n % 10 === 0 && !inCourt(FC_COURT, player.pos, 0.6)) {
@@ -1381,6 +1433,9 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
       throwsDropped,
       alertPos,
       maxAwake,
+      strikes: shared?.strikes ?? [],
+      eyeFar: eye?.farthest ?? 0,
+      arrivals: log.filter((e) => (e.type as string) === 'teleport' && e.p.phase === 'appear' && W.some((w) => w.id === e.p.actorId)).map((e) => ({ ...(e.p.to as Vec3) })),
       roseAt: (log.find((e) => (e.type as string) === 'ambush' && e.p.groupId === 77)?.time ?? -1),
       redsDownAt,
       standErr: o.at ? Math.hypot(player.pos.x - o.at.x, player.pos.z - o.at.z) : 0,
@@ -1897,6 +1952,60 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
           const got = [-11.8, -8, -5.4, 5.4, 8, 11.8].map((x) => { let hp = 3; const pl = { pos: { x, y: 0, z: 28.64 }, alive: () => true, hp: () => hp, maxHp: () => 7, heal: (k: number) => { hp += k; return k; } }; heal.step(pl as B, { spawning: false, grounded: true, inFight: false, beaten: new Set<number>() } as B); return hp; });
           console.log(`FC r THE HEAL, box to z ${(z1 + 906).toFixed(1)}, he stands against the wall at z 934.64 with 3 of 7 (x ±11.8, ±8, ±5.4): hearts after one step ${got.join(' ')}`);
         }
+      } finally {
+        BUILT.on = false;
+      }
+    }
+    if (rows.has('r4')) {
+      // THE LEAD's FOUR CHECKS for group 514's trigger at 31 m (via the palace owner)
+      BUILT.on = true;
+      try {
+        const R = Number(ENV.LW_R ?? 31), sh = shrineAt();
+        for (const [ward, spots] of [[false, [[22.6, 14], [23, 11.8], [23, 16.2], [24.5, 14], [27, 11], [30, 15], [35, 24], [41, 29], [45, 40]]], [true, [[22.6, 14], [23, 11.8], [23, 16.2]]]] as [boolean, [number, number][]][]) {
+          BUILT.ward = true; EXPORTED = WARD;
+          for (const [x, z] of spots) {
+            const rs = [0, 1, 2, 3].map((k) => standWith({ x, y: 0, z }, (k * Math.PI) / 2, R, 20, { ward }));
+            console.log(`FC r4 (a) reds dead, trigger ${R} m, ${ward ? 'the ward posted' : 'the patio’s whites alone'}: 20 s at (${x}, ${z + 906}), four facings: groups that rose ${JSON.stringify(rs.map((r) => r.rose))} (77 = the patio's, 78 = the ward's), noticed by ${JSON.stringify(rs.map((r) => r.noticed))}, ended (${rs[0].end.x.toFixed(1)}, ${(rs[0].end.z + 906).toFixed(1)})`);
+          }
+        }
+        BUILT.ward = false; EXPORTED = COURT_ONLY;
+        for (const fighter of ['leap', 'warning'] as const) for (const [hp, k] of [[7, 60], [5, 80]] as [number, number][]) {
+          const rs = Array.from({ length: k }, (_, i) => patioRun({ mode: 'P1', entry: 'shrine', seed: i + 1, hp, fighter, reds: [] }));
+          const ds = rs.flatMap((r) => r.arrivals).map((v) => Math.hypot(v.x - sh.x, v.z - sh.z));
+          console.log(`FC r4 (b) REDS DEAD, he comes back at the shrine, rolls on the ${fighter}, ${hp} / 7: deaths ${rs.filter((r) => r.died).length}/${k}, timeouts ${rs.filter((r) => r.timedOut).length}, never rose ${rs.filter((r) => r.roseAt < 0).length}; hearts lost median ${f1(med(rs.map((r) => r.lost)))} worst ${Math.max(...rs.map((r) => r.lost))}; ${f1(med(rs.map((r) => r.secs)))} s | (c) ${ds.length} arrivals, the nearest ${Math.min(...ds).toFixed(1)} m from the shrine, within 3 m ${ds.filter((d) => d < 3).length}`);
+        }
+        {
+          // (c) at its worst: they have risen, and he stands 1 … 9 m from the shrine on the side of the court, 20 places
+          const all: number[] = [];
+          for (let i = 0; i < 20; i++) {
+            const d = 1 + (8 * i) / 19, a = 0.35 + 0.9 * ((i * 0.618) % 1);
+            const at = { x: sh.x + Math.sin(a + 0.6) * d, y: 0, z: Math.max(1, sh.z + Math.cos(a + 0.6) * d * 0.5) };
+            const r = standWith(at, (i / 20) * 2 * Math.PI, R, 25, { sprung: true });
+            const ds = r.arrivals.map((v) => Math.hypot(v.x - sh.x, v.z - sh.z));
+            all.push(...ds);
+            console.log(`FC r4 (c) he stands ${d.toFixed(1)} m from the shrine, at (${at.x.toFixed(1)}, ${(at.z + 906).toFixed(1)}), ended (${r.end.x.toFixed(1)}, ${(r.end.z + 906).toFixed(1)}): ${ds.length} arrivals, nearest to the shrine ${ds.length ? Math.min(...ds).toFixed(1) : '-'} m`);
+          }
+          console.log(`FC r4 (c) he stands near the shrine with them risen: ${all.length} arrivals, within 3 m of it ${all.filter((d) => d < 3).length}`);
+        }
+        const rest = Array.from({ length: 20 }, (_, i) => standWith({ x: sh.x, y: 0, z: sh.z }, (i / 20) * 2 * Math.PI, R, 10));
+        console.log(`FC r4 (d) rests 10 s at the shrine, reds dead, 20 facings: woke them in ${rest.filter((r) => r.rose.length || r.noticed.length).length}/20`);
+      } finally {
+        BUILT.on = false; BUILT.ward = false; EXPORTED = COURT_ONLY;
+      }
+    }
+    if (rows.has('nf')) {
+      // THE PATIO WITH THE SHARED FIGHTER (the palace owner, 82dcb4d5). The bar: 7 hearts no death in 60, 5 hearts at most 1 in
+      // 50 on 80, a median of 3 lost at most
+      BUILT.on = true;
+      try {
+        console.log(`FC nf source: ${EXPORTED.source} | the whites' ambush ${JSON.stringify(builtAmbush())}`);
+        for (const fighter of (ENV.LW_NF ?? 'leap,warning').split(',') as ('leap' | 'warning')[])
+          for (const [e, hp, k] of [['west', 7, 60], ['east', 7, 60], ['shrine', 7, 60], ['west', 5, 80], ['east', 5, 80], ['shrine', 5, 80]] as [Entry, number, number][]) {
+            const rs = Array.from({ length: ENV.LW_SEEDS ? SEEDS : k }, (_, i) => patioRun({ mode: 'P1', entry: e, seed: i + 1, hp, fighter }));
+            const st = rs.flatMap((r) => r.strikes), split = (kind: string) => { const q = st.filter((x) => x.kind === kind), h = q.filter((x) => x.hitAt !== null), why: Record<string, number> = {}; for (const x of h) why[x.why ?? '?'] = (why[x.why ?? '?'] ?? 0) + 1; return `${h.length} of ${q.length} ${kind} strikes landed ${JSON.stringify(why)}`; };
+            const died = rs.flatMap((r, i) => (r.died ? [i + 1] : []));
+            console.log(pLine(`nf rolls on the ${fighter}, ${e}, ${hp} / 7`, rs) + ` | EARLY SPRINGS ${rs.filter((r) => r.spring).length}/${rs.length} | ${split('portal')}; ${split('windup')} | camera at most ${f1(Math.max(...rs.map((r) => r.eyeFar)))} m${died.length ? ` | DIED: seeds ${died.join(' ')}` : ''}`);
+          }
       } finally {
         BUILT.on = false;
       }

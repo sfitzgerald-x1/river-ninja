@@ -123,6 +123,19 @@ export const everyStrike: Notice = (s) => ({ at: s.shownAt + REACT(s.u), way: 'i
 /** The same reaction, to what threatens him: a wind-up as it starts, a portal's strike as the white LEAPS out of it. */
 export const onLaunch: Notice = (s) => ({ at: (s.launchesAt ?? s.shownAt) + REACT(s.u), way: 'in' });
 
+/** onLaunch, for what he can SEE: from the leap on (a wind-up: from its start) `sees` is asked on every step, and he rolls
+ *  0.25 s ± 0.04 after the first step that says yes; a strike he never sees he never answers. One per fight (it remembers). */
+export function onSeenLeap(sees: (s: StrikeNow) => boolean): Notice {
+  const seen = new Map<string, number>();
+  return (s) => {
+    if (s.t < (s.launchesAt ?? s.shownAt) - 1e-9) return null;
+    const k = `${s.id}:${s.shownAt}`;
+    if (!seen.has(k) && sees(s)) seen.set(k, s.t);
+    const at = seen.get(k);
+    return at === undefined ? null : { at: at + REACT(s.u), way: 'in' };
+  };
+}
+
 export interface FighterOptions {
   eye: GameEye;
   seed: number;
