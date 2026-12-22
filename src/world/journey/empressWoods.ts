@@ -155,6 +155,8 @@ export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] 
     if (inCrownLane(h, x, y, z, scale) || (toCastle(x, z) < W.castle.far && y + 1.8 > W.castle.top - W.castle.under)) continue;
     const r = trunkBaseRadius('maple', scale, seed) as number;
     if (!clearOf(x, z, r + W.tree.gap)) continue; // (a body passes beside every trunk, however thick)
+    // (beside the gates' wood by ITS test's measure, along the axes: on a diagonal shorter than the round distance above)
+    if (late.some(({ box: b }) => Math.max(b.min.x - x, x - b.max.x, b.min.z - z, z - b.max.z) < r + W.tree.gap)) continue;
     const k = `${Math.floor(x / 6)},${Math.floor(z / 6)}`;
     cell.set(k, [...(cell.get(k) ?? []), [x, z]]);
     P.decor('maple', x, z, { y, scale, seed, yaw: u[2] * Math.PI * 2, tag: EMPRESS_WOODS_TAG });
