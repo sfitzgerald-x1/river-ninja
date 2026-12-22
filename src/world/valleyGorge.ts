@@ -215,7 +215,8 @@ export function valleyGorge(level: Level, rec?: StretchRecord): void {
   level.solids = level.solids.filter((s) => {
     const b = s.box;
     if (!on((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2, 0)) return true;
-    if (natural(s)) return removed.push(s.id), replaced.push({ kind: 'solid', id: s.id, by: step, removed: true }), false;
+    // (and the old river's stepping-stone ford, z 704 on seeds 9, 11 and 12: it would hang over the water, a way across)
+    if (natural(s) || s.tag === 'stepping-stone') return removed.push(s.id), replaced.push({ kind: 'solid', id: s.id, by: step, removed: true }), false;
     standing.push(`${s.tag ?? s.material} #${s.id}`);
     return true;
   });
