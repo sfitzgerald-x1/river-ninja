@@ -7,7 +7,7 @@ import { createHeavy } from '../mechanics/heavy';
 import { createPhantom } from '../mechanics/phantom';
 import { createPlayer } from '../mechanics/player';
 import type { EnemyFactory } from '../mechanics/shared/enemy';
-import { BarredGates, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_OPEN_S, barredGateProblems, courtFloor, memberIds } from './barredGates';
+import { BarredGates, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_OPEN_S, barredGateProblems, courtFloor, holdsCourt, memberIds } from './barredGates';
 import type { Actor, BarredGate, EnemySpawn, GameEvents, Level } from './contract';
 import { FIXED_DT } from './contract';
 import { GateController } from './gates';
@@ -141,6 +141,40 @@ describe('barred gates: the rule', () => {
     r.b.life = 0;
     r.run(LIFT_CLEAR_S + 0.1);
     expect(r.shut()).toBe(false);
+  });
+
+  it('a member with no body (unseen, unhittable, hp full) holds the gate the whole time, and the 90 s alert reaches it', () => {
+    const r = rig();
+    r.a.life = 0;
+    r.b.up = false; // alive() false until it rises
+    let noticed = 0;
+    (r.b as unknown as { notice: () => void }).notice = () => void noticed++;
+    r.run(STALL_ALERT_S + STALL_OPEN_S * 2);
+    expect(noticed).toBeGreaterThan(5);
+    expect(r.shut()).toBe(true);
+  });
+
+  it('holdsCourt: enemy code asks the same test with only a court box, no gate needed; asking twice a step changes nothing', () => {
+    const lv = level();
+    delete lv.barredGates; // a court without a gate
+    const r = rig(lv);
+    const ask = () => holdsCourt(r.sim, COURT, r.b);
+    r.b.up = false; // no body: it holds
+    r.run(OUT_S + 1, () => void ask());
+    expect(ask()).toBe(true);
+    r.b.pos = { x: 7, y: 3, z: 7 }; // on the block
+    r.run(OUT_S - 0.1, () => (ask(), ask()));
+    expect(ask()).toBe(true);
+    r.run(0.2, () => void ask());
+    expect(ask()).toBe(false);
+    r.b.pos = { x: 4, y: 0, z: 0 }; // back down: it holds again
+    expect(ask()).toBe(true);
+    r.b.pos = { x: 7, y: 3, z: 7 };
+    ask();
+    r.run(OUT_S * 2); // nobody asked for a while: the clock starts afresh
+    expect(ask()).toBe(true);
+    r.b.pos = { x: 14, y: 0, z: 0 };
+    expect(ask()).toBe(false);
   });
 
   it('two gates of one court lift on the same step', () => {
@@ -357,7 +391,7 @@ describe('never free for waiting', () => {
 });
 
 describe("the court's reachable floor", () => {
-  it('follows stairs and low steps; not a crate top, a ledge, or a slide-off cap', () => {
+  it('follows stairs, low steps and one hop (a crate, a dais); not a ledge or a slide-off cap', () => {
     const lv = level();
     for (let i = 0; i < 6; i++) lv.solids.push({ id: 10 + i, box: box3(-9, 0, -9 + i * 0.4, -7, 0.3 * (i + 1), -8.6 + i * 0.4), material: 'stone' });
     lv.solids.push({ id: 20, box: box3(-9, 0, -6.6, -7, 1.8, -4), material: 'stone' }); // the landing at the stair's top
@@ -366,7 +400,7 @@ describe("the court's reachable floor", () => {
     const on = courtFloor(new PhysicsWorld(lv), COURT);
     expect(on({ x: 0, y: 0, z: 0 }).size).toBe(1);
     expect(on({ x: -8, y: 1.8, z: -5 })).toEqual(on({ x: 0, y: 0, z: 0 })); // up the stairs, the same area
-    expect(on({ x: 1, y: 1.2, z: -8 }).size).toBe(0); // on the crate
+    expect(on({ x: 1, y: 1.2, z: -8 })).toEqual(on({ x: 0, y: 0, z: 0 })); // on the crate: he can hop up to it
     expect(on({ x: 7, y: 3, z: 7 }).size).toBe(0);
     expect(on({ x: -0.3, y: 1.4, z: 5.7 }).size).toBe(0);
     const cell = courtFloor(new PhysicsWorld(cellLevel()), COURT);
