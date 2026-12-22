@@ -72,14 +72,10 @@ function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = ne
   const woodOn = woodAt(on);
   const woodOff = woodAt(off);
   const isWood = (lv: Level, so: Level['solids'][number]) => so.tag === 'trunk' && (lv === on ? woodOn : woodOff).has(`${((so.box.min.x + so.box.max.x) / 2).toFixed(3)},${((so.box.min.z + so.box.max.z) / 2).toFixed(3)}`);
-  // (the wood keeps its clearance — 1.5 m — from the rocks and trunk columns an edit removes on its own cells: a wood tree
-  // within 2 m of an edited cell may stand with the edit and not without it; one farther off is compared by geometry)
-  const WOOD_NEAR = 2;
-  const nearEdit = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => touches({ min: { x: b.min.x - WOOD_NEAR, z: b.min.z - WOOD_NEAR }, max: { x: b.max.x + WOOD_NEAR, z: b.max.z + WOOD_NEAR } });
-  // (… compared by everything BUT the id: geometry, material, tag, shape and climbability — a wood trunk deleted, moved or
+  // (… compared by everything BUT the id: geometry, material, tag, shape, climbability, leg and group — a wood trunk deleted, moved or
   // raised is still caught; Sol's review of #482. The fortress's recorded removals are ids of the edited build: with the edits
   // off the wood's shifted ids can coincide with them — and with the forest loop's ids — so neither exemption applies to a wood trunk)
-  const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !(lv === off && removedIds.has(so.id) && !isWood(lv, so)) && !(loopOn.solid(so) && !isWood(lv, so)) && !(isWood(lv, so) && nearEdit(so.box))).map((so) => `${isWood(lv, so) ? `wood|${so.shape ?? ''}|${so.climbable ?? ''}` : `#${so.id}`}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
+  const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !(lv === off && removedIds.has(so.id) && !isWood(lv, so)) && !(loopOn.solid(so) && !isWood(lv, so))).map((so) => `${isWood(lv, so) ? `wood|${so.shape ?? ''}|${so.climbable ?? ''}|${so.leg ?? ''}|${so.group ?? ''}` : `#${so.id}`}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
   const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z));
   // (the world coder's condition: every solid on an edited cell stays as grounded as it was — its bottom no further over the
   // lowest ground under its footprint than before the edit, and no edit raises ground further through its top; sampled every
@@ -187,7 +183,7 @@ describe('the fortress ground changes no vertex outside its DECLARED footprint (
 
 describe("the removal exemption is exactly the recorded set: a solid deleted in G0's opening FAILS unless its id is recorded", () => {
   it('buildJourney, seed 1', () => {
-    const off = withEdits(false, () => PATHS[0][1](1).level);
+    const off = withEdits(false, () => buildJourney(1));
     const on = withEdits(true, () => PATHS[0][1](1));
     // (a solid standing in G0's mouth, x 22 … 30, z 674 … 688 — off every edited cell: the ground there is main's)
     const pick = on.level.solids.find((so) => so.box.max.x >= 22 && so.box.min.x <= 30 && so.box.max.z >= 674 && so.box.min.z <= 688 && off.solids.some((q) => q.id === so.id));
@@ -207,7 +203,7 @@ describe("the removal exemption is exactly the recorded set: a solid deleted in 
 
 describe("the gates' wood's trunk columns are compared by geometry, only their ids exempt (Sol's review of #482)", () => {
   it('buildJourney, seed 1: a wood trunk deleted, or its top raised 4 m, is caught', () => {
-    const off = withEdits(false, () => PATHS[0][1](1).level);
+    const off = withEdits(false, () => buildJourney(1));
     const on = withEdits(true, () => PATHS[0][1](1));
     const woodKeys = new Set(on.level.decor.filter((d) => d.tag === 'gates-wood').map((d) => `${d.pos.x.toFixed(3)},${d.pos.z.toFixed(3)}`));
     const trunk = on.level.solids.find((so) => so.tag === 'trunk' && woodKeys.has(`${((so.box.min.x + so.box.max.x) / 2).toFixed(3)},${((so.box.min.z + so.box.max.z) / 2).toFixed(3)}`));

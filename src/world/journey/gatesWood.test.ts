@@ -1,17 +1,22 @@
-// THE GATES' WOOD (leg 3's late structure, `journeyGatesWood`): the play-side rules the Mechanics Lead signs for #482 and
-// Sol's review findings, each a row that failed on 097d81ea. Seeds 1–3 (12 in the long form). Each seed is built with the
-// wood on and off: the wood may add trees, trunk columns and decor, and change nothing else's sight.
-import { describe, expect, it } from 'vitest';
+// THE GATES' WOOD (leg 3's late structure, `journeyGatesWood`): Sol's findings on #482 and the Mechanics Lead's play-side rules,
+// a row each. The limits are written out here, not read from `LEG3.wood`, so the file runs on 097d81ea and fails there for the
+// reason each row names. Seeds 1–3 and 7 (Sol's repros are on 1, 3 and 7); 1–12 in the long form. Each seed is built with the
+// wood off and on: the wood is what the second build adds.
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
-import { GATES_WOOD_ON, LEG3 } from './leg3';
+import { GATES_WOOD_ON } from './leg3';
 import { longForm } from './mode';
 
-const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
-const T = { timeout: 1_800_000 };
+const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3, 7];
+const T = 1_800_000;
+const LINE = { trunk: 5, under: 3.4 };
+const SLOPE = 35;
 type P2 = { x: number; z: number };
-const segD = (x: number, z: number, pts: P2[]) => {
+type Solid = Level['solids'][number];
+type Box = Solid['box'];
+const segD = (x: number, z: number, pts: readonly P2[]) => {
   let d = Infinity;
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1];
@@ -23,100 +28,117 @@ const segD = (x: number, z: number, pts: P2[]) => {
   }
   return d;
 };
-const gap = (a: Level['solids'][number]['box'], b: Level['solids'][number]['box']) => Math.max(a.min.x - b.max.x, b.min.x - a.max.x, a.min.z - b.max.z, b.min.z - a.max.z);
-const cxz = (s: Level['solids'][number]) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2 });
+const gap = (a: Box, b: Box) => Math.max(a.min.x - b.max.x, b.min.x - a.max.x, a.min.z - b.max.z, b.min.z - a.max.z);
+const mid = (s: Solid): P2 => ({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2 });
+const at = (p: P2) => `(${p.x.toFixed(3)}, ${p.z.toFixed(3)})`;
 
-describe("the gates' wood: no perch, no slot, clear of the gates' line, the rim, the routes and every enemy's sight", () => {
-  for (const seed of SEEDS)
-    it(`seed ${seed}`, T, () => {
-      GATES_WOOD_ON.on = false;
-      const A = buildJourney(seed);
-      GATES_WOOD_ON.on = true;
-      const B = buildJourney(seed);
-      const W = LEG3.wood;
-      const trees = B.decor.filter((d) => d.tag === 'gates-wood');
-      const key = (x: number, z: number) => `${x.toFixed(3)},${z.toFixed(3)}`;
-      const tk = new Set(trees.map((d) => key(d.pos.x, d.pos.z)));
-      const trunks = B.solids.filter((s) => s.tag === 'trunk' && tk.has(key(cxz(s).x, cxz(s).z)));
-      expect(trunks.length, 'every wood tree has its trunk column').toBe(trees.length);
-      // (1a) every trunk the motor refuses: tag 'trunk' (never a standing place), never climbable
-      expect(trunks.filter((s) => s.climbable !== false).map((s) => s.id), 'trunks not marked unclimbable').toEqual([]);
-      // the line the gates follow (the route: thousand-gates, on along stream-bridge) — Sol's finding 1
-      const route = (id: string) => (B.paths ?? []).find((p) => p.id === id && p.surface !== 'boards')?.points ?? [];
-      const paving = (B.paths ?? []).find((p) => p.id === 'thousand-gates-paving')!.points;
-      const P = JOURNEY_PARTS.get(B)!;
-      const lay = (id: string) => (P.ctx.layout.paths.find((p) => p.id === id)?.points ?? []).map(([x, , z]) => ({ x, z }));
-      const torii = [...lay('thousand-gates'), ...lay('stream-bridge').slice(1)];
-      const lines = [torii, paving];
-      void route;
-      const nearTrunk = trunks.map((s) => ({ id: s.id, d: Math.min(...lines.map((l) => segD(cxz(s).x, cxz(s).z, l))) })).filter((q) => q.d < W.maple.d[0]);
-      expect(nearTrunk, `a trunk < ${W.maple.d[0]} m from the gates' line`).toEqual([]);
-      const under = B.decor.filter((d) => d.leg === 3 && ['bush', 'fern', 'moss'].includes(d.tag ?? '') || (d.kind === 'maple' && d.tag === 'shrub')).filter((d) => !A.decor.some((q) => q.kind === d.kind && Math.abs(q.pos.x - d.pos.x) < 1e-6 && Math.abs(q.pos.z - d.pos.z) < 1e-6));
-      const nearUnder = under.filter((d) => Math.min(...lines.map((l) => segD(d.pos.x, d.pos.z, l))) < W.under.d[0]).map((d) => `${d.kind}:${d.tag} (${d.pos.x}, ${d.pos.z})`);
-      expect(nearUnder, `understory < ${W.under.d[0]} m from the gates' line`).toEqual([]);
-      // (2) the true slope under each trunk (two-axis bound over its cell) ≤ the rule — Sol's finding 2
-      const t = B.terrain;
-      const steep = trunks
-        .map((s) => {
-          const { x, z } = cxz(s);
-          const c = Math.floor((x - t.originX) / t.cellSize);
-          const r = Math.floor((z - t.originZ) / t.cellSize);
-          const h = (i: number, j: number) => t.heights[(r + j) * t.cols + c + i];
-          const gx = Math.max(Math.abs(h(1, 0) - h(0, 0)), Math.abs(h(1, 1) - h(0, 1))) / t.cellSize;
-          const gz = Math.max(Math.abs(h(0, 1) - h(0, 0)), Math.abs(h(1, 1) - h(1, 0))) / t.cellSize;
-          return { id: s.id, deg: (Math.atan(Math.hypot(gx, gz)) * 180) / Math.PI };
-        })
-        .filter((q) => q.deg > W.slope);
-      expect(steep, `a trunk on ground over ${W.slope}°`).toEqual([]);
-      // (1b) no slot of 0.5–1.4 m with any piece over 1.2 m tall; ≥ 2 m from a gate's post; ≥ 2 m (+ r) from a containment line
-      const phys = new PhysicsWorld(B);
+function build(seed: number) {
+  let off: Level;
+  GATES_WOOD_ON.on = false;
+  try {
+    off = buildJourney(seed);
+  } finally {
+    GATES_WOOD_ON.on = true;
+  }
+  const on = buildJourney(seed);
+  const parts = JOURNEY_PARTS.get(on)!;
+  const layout = (id: string): P2[] => (parts.ctx.layout.paths.find((p) => p.id === id)?.points ?? []).map(([x, , z]) => ({ x, z }));
+  // every line the gates follow: the torii's route, on along stream-bridge, and the drawn paving
+  const lines = [[...layout('thousand-gates'), ...layout('stream-bridge').slice(1)], (on.paths ?? []).find((p) => p.id === 'thousand-gates-paving')!.points];
+  return { off, on, parts, lines, trunks: on.solids.slice(off.solids.length), plants: on.decor.slice(off.decor.length) };
+}
+
+for (const seed of SEEDS)
+  describe(`the gates' wood, seed ${seed}`, () => {
+    let b: ReturnType<typeof build>;
+    beforeAll(() => void (b = build(seed)), T);
+    const lineD = (p: P2) => Math.min(...b.lines.map((l) => segD(p.x, p.z, l)));
+
+    it('only adds: every solid and decor item of the journey without it stays, in its place, and each tree has its column', () => {
+      expect(b.on.solids.slice(0, b.off.solids.length)).toEqual(b.off.solids);
+      expect(b.on.decor.slice(0, b.off.decor.length)).toEqual(b.off.decor);
+      const trees = b.plants.filter((d) => d.tag === 'gates-wood');
+      expect(trees.length).toBeGreaterThan(100);
+      expect(b.trunks.map((s) => at(mid(s)))).toEqual(trees.map((d) => at(d.pos)));
+    });
+
+    it("no trunk within 5 m, no understorey within 3.4 m, of the gates' whole line, stream-bridge included (Sol 1)", () => {
+      const trunks = b.trunks.filter((s) => lineD(mid(s)) < LINE.trunk).map((s) => `#${s.id} ${at(mid(s))} ${lineD(mid(s)).toFixed(3)} m`);
+      const under = b.plants.filter((d) => d.tag !== 'gates-wood' && lineD(d.pos) < LINE.under).map((d) => `${d.kind}/${d.tag} ${at(d.pos)} ${lineD(d.pos).toFixed(3)} m`);
+      expect({ trunks, under }).toEqual({ trunks: [], under: [] });
+    });
+
+    it('no trunk on ground over 35°, both axes of its cell combined (Sol 2)', () => {
+      const t = b.on.terrain;
+      const deg = ({ x, z }: P2) => {
+        const c = Math.floor((x - t.originX) / t.cellSize);
+        const r = Math.floor((z - t.originZ) / t.cellSize);
+        const h = (i: number, j: number) => t.heights[(r + j) * t.cols + c + i];
+        const gx = Math.max(Math.abs(h(1, 0) - h(0, 0)), Math.abs(h(1, 1) - h(0, 1))) / t.cellSize;
+        const gz = Math.max(Math.abs(h(0, 1) - h(0, 0)), Math.abs(h(1, 1) - h(1, 0))) / t.cellSize;
+        return (Math.atan(Math.hypot(gx, gz)) * 180) / Math.PI;
+      };
+      expect(b.trunks.filter((s) => deg(mid(s)) > SLOPE).map((s) => `#${s.id} ${at(mid(s))} ${deg(mid(s)).toFixed(2)}°`)).toEqual([]);
+    });
+
+    it('no climb, no slot of 0.5–1.4 m, ≥ 2 m from a gate post and from a containment line (the lead 1)', () => {
+      expect(b.trunks.filter((s) => s.tag !== 'trunk' || s.climbable !== false).map((s) => s.id), 'a trunk the motor may take').toEqual([]);
+      const phys = new PhysicsWorld(b.on);
       const slots: string[] = [];
-      let post = Infinity;
-      for (const s of trunks)
-        for (const o of B.solids) {
+      const posts: string[] = [];
+      for (const s of b.trunks)
+        for (const o of b.on.solids) {
           if (o === s) continue;
           const g = gap(s.box, o.box);
-          if (o.tag === 'torii-post') post = Math.min(post, g);
-          const h = o.box.max.y - phys.terrain.height(cxz(o).x, cxz(o).z);
-          if (g >= 0.5 && g <= 1.4 && h > 1.2 && Math.min(s.box.max.y, o.box.max.y) > Math.max(s.box.min.y, o.box.min.y)) slots.push(`#${s.id}↔#${o.id} ${o.tag} ${g.toFixed(2)}`);
+          if (o.tag === 'torii-post' && g < 2 - 1e-6) posts.push(`#${s.id}↔#${o.id} ${g.toFixed(2)}`);
+          if (g < 0.5 || g > 1.4) continue;
+          const tall = o.box.max.y - phys.terrain.height(mid(o).x, mid(o).z) > 1.2;
+          if (tall && Math.min(s.box.max.y, o.box.max.y) > Math.max(s.box.min.y, o.box.min.y)) slots.push(`#${s.id}↔#${o.id} ${o.tag} ${g.toFixed(2)}`);
         }
       expect(slots, 'a slot of 0.5–1.4 m').toEqual([]);
-      expect(post, "the nearest gate post").toBeGreaterThanOrEqual(W.post - 1e-6);
-      const info = P.ctx.info;
-      const gi = info.grid;
-      const containAt = (x: number, z: number) => info.containD[Math.max(0, Math.min(gi.rows - 1, Math.round((z - gi.originZ) / gi.cellSize))) * gi.cols + Math.max(0, Math.min(gi.cols - 1, Math.round((x - gi.originX) / gi.cellSize)))];
-      expect(trunks.filter((s) => containAt(cxz(s).x, cxz(s).z) < W.rim + (s.box.max.x - s.box.min.x) / 2 - 1e-6).map((s) => s.id), 'a trunk at a containment line').toEqual([]);
-      // (4) off every route's wash, out of every fight ground's 12 × 12 m
-      const wash = trunks.filter((s) => P.ctx.layout.paths.some((p) => segD(cxz(s).x, cxz(s).z, p.points.map(([x, , z]) => ({ x, z }))) < (p.width ?? 0) / 2 + W.wash)).map((s) => s.id);
-      expect(wash, "a trunk on a route's wash").toEqual([]);
-      const fights = P.legs.flatMap((l) => l.checks.fights ?? []);
-      expect(trunks.filter((s) => fights.some((f) => Math.abs(cxz(s).x - f.x) <= 6 && Math.abs(cxz(s).z - f.z) <= 6)).map((s) => s.id), "a trunk on a fight ground").toEqual([]);
-      // (2, 3) every enemy within 40 m of the wood sees the gates' road exactly as without it, and is seen from it as before
-      const physA = new PhysicsWorld(A);
+      expect(posts, 'a trunk under 2 m from a gate post').toEqual([]);
+      const { containD, grid: g } = b.parts.ctx.info;
+      const clampI = (v: number, n: number) => Math.max(0, Math.min(n - 1, Math.round(v)));
+      const rim = ({ x, z }: P2) => containD[clampI((z - g.originZ) / g.cellSize, g.rows) * g.cols + clampI((x - g.originX) / g.cellSize, g.cols)];
+      expect(b.trunks.filter((s) => rim(mid(s)) < 2 + (s.box.max.x - s.box.min.x) / 2 - 1e-6).map((s) => `#${s.id} ${at(mid(s))}`), 'a trunk at a containment line').toEqual([]);
+    });
+
+    it("off every route's wash and every fight ground's 12 × 12 m (the lead 4)", () => {
+      const wash = b.trunks.filter((s) => b.parts.ctx.layout.paths.some((p) => segD(mid(s).x, mid(s).z, p.points.map(([x, , z]) => ({ x, z }))) < (p.width ?? 0) / 2 + 1.5));
+      expect(wash.map((s) => `#${s.id} ${at(mid(s))}`), "a trunk on a route's wash").toEqual([]);
+      const fights = b.parts.legs.flatMap((l) => l.checks.fights ?? []);
+      expect(b.trunks.filter((s) => fights.some((f) => Math.abs(mid(s).x - f.x) <= 6 && Math.abs(mid(s).z - f.z) <= 6)).map((s) => s.id), 'a trunk on a fight ground').toEqual([]);
+    });
+
+    it("every enemy within 40 m sees the gates' road, and is seen from it, as without the wood (the lead 2, 3)", () => {
+      const was = new PhysicsWorld(b.off);
+      const now = new PhysicsWorld(b.on);
+      const road = b.lines[1];
       const samples: P2[] = [];
-      for (let i = 1; i < paving.length; i++) {
-        const a = paving[i - 1];
-        const b = paving[i];
-        const L = Math.hypot(b.x - a.x, b.z - a.z);
-        for (let s = 0; s < L; s += 2) samples.push({ x: a.x + ((b.x - a.x) * s) / L, z: a.z + ((b.z - a.z) * s) / L });
+      for (let i = 1; i < road.length; i++) {
+        const p = road[i - 1];
+        const q = road[i];
+        const L = Math.hypot(q.x - p.x, q.z - p.z);
+        for (let s = 0; s < L; s += 2) samples.push({ x: p.x + ((q.x - p.x) * s) / L, z: p.z + ((q.z - p.z) * s) / L });
       }
       const changed: string[] = [];
       let n = 0;
-      for (const e of B.spawns.enemies.filter((e) => trees.some((q) => Math.hypot(q.pos.x - e.pos.x, q.pos.z - e.pos.z) <= 40))) {
+      for (const e of b.on.spawns.enemies.filter((q) => b.trunks.some((s) => Math.hypot(mid(s).x - q.pos.x, mid(s).z - q.pos.z) <= 40))) {
         const eye = { x: e.pos.x, y: e.pos.y + 1.6, z: e.pos.z };
         const chest = { x: e.pos.x, y: e.pos.y + 1.2, z: e.pos.z };
         for (const q of samples) {
           if (Math.hypot(q.x - e.pos.x, q.z - e.pos.z) > 40) continue;
-          const gy = physA.groundHeight(q.x, q.z).y;
-          for (const hgt of [0.3, 1.2, 1.7]) {
-            const tgt = { x: q.x, y: gy + hgt, z: q.z };
+          const y = was.groundHeight(q.x, q.z).y;
+          for (const h of [0.3, 1.2, 1.7]) {
+            const to = { x: q.x, y: y + h, z: q.z };
             n++;
-            if (physA.lineOfSight(eye, tgt) !== phys.lineOfSight(eye, tgt)) changed.push(`#${e.id} → (${q.x.toFixed(1)}, ${q.z.toFixed(1)}) +${hgt}`);
-            if (hgt === 1.7 && physA.lineOfSight(tgt, chest) !== phys.lineOfSight(tgt, chest)) changed.push(`(${q.x.toFixed(1)}, ${q.z.toFixed(1)}) eye → #${e.id}`);
+            if (was.lineOfSight(eye, to) !== now.lineOfSight(eye, to)) changed.push(`#${e.id} → ${at(q)} + ${h}`);
+            if (h === 1.7 && was.lineOfSight(to, chest) !== now.lineOfSight(to, chest)) changed.push(`${at(q)} eye → #${e.id}`);
           }
         }
       }
-      console.log(`GATES WOOD seed ${seed}: ${trunks.length} trunks; nearest gate post ${post.toFixed(2)} m; sight samples ${n}, changed ${changed.length}`);
-      expect(changed, "a sight line over the gates' road the wood changes").toEqual([]);
+      console.log(`GATES WOOD seed ${seed}: ${b.trunks.length} trees (${JSON.stringify(b.parts.legs.flatMap((l) => l.late ?? []).map((a) => a.structures.checks.gatesWood).find(Boolean) ?? {})}); ${n} sight samples, ${changed.length} changed`);
+      expect(n).toBeGreaterThan(0);
+      expect(changed).toEqual([]);
     });
-});
+  });
