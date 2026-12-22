@@ -105,6 +105,12 @@ describe('the sorcerer\'s fire', () => {
     const down = him({ grounded: true, hp: 0 }); frame([down]); const puff = all(); expect(puff).toBeGreaterThan(falling + 10);
     for (let i = 0; i < 5; i++) frame([down]); expect(all()).toBeLessThanOrEqual(puff);
   });
+  it.each([['deep water: a splash', 0.8, 0, true], ['water too shallow to float him: dust', 0.25, 0, false], ['a deck over deep water: dust', 0.8, 3, false], ['dry ground: dust', NaN, 0, false]])('killed over %s', (_, depth, over, wet) => {
+    const { vfx, scene, frame } = rig(), all = () => ['Ink stamps', 'Ink drops', 'Ink ribbons'].reduce((n, m) => n + (scene.getObjectByName(m) as T.InstancedMesh).count, 0);
+    vfx.setPhysics({ waterAt: () => (depth === depth ? { surfaceY: 0, depth } : null), querySolids: () => [], groundHeight: () => ({ y: over, solid: null }) } as never);
+    frame([him({ grounded: false })]); frame([him({ grounded: false, hp: 0 })]); const falling = all();
+    frame([him({ grounded: true, hp: 0, pos: v3(0, over, -6) })]); const marks = all() - falling; if (wet) expect(marks).toBeGreaterThan(130); else { expect(marks).toBeGreaterThan(10); expect(marks).toBeLessThan(60); }
+  });
   it('anyone else\'s bolt and patch are drawn exactly as before', () => {
     const { bus, count, frame } = rig('plum'), red = { ...him({ id: 6 }), ninjaClass: 'blade' } as CharacterView;
     frame([red]); bus.emit('throw', { ownerId: 6, projectileId: 91, pos: v3(0, 1, -5), vel: v3(0, 0, 14), kind: 'fireBolt' });
