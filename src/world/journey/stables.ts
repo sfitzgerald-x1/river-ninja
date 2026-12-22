@@ -26,6 +26,10 @@ export const STABLES_ON = { on: true };
 export const STABLES_ARCHER = { on: false };
 const BY = 'the stables';
 
+/** The yard's ink cache: its id is FIXED (saves name the spent ones). Counted up from the highest, it changed with every cache built before it.
+ *  From 100 up, by World Construction: the older lines count from 1 */
+export const YARD_CACHE_ID = 100;
+
 export const STABLES = {
   /** the village's houses by their bodies' centres (the stretched map) */
   gone: { lodging: [45, 699], watchtower: [53.25, 697.25], 'village storehouse': [16, 690] } as Record<string, [number, number]>,
@@ -249,7 +253,7 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
   // 6. THE GATEKEEPERS' INK CACHE (gatekeepers.ts), while they hold the yard
   if (!STABLES_ARCHER.on) {
     const [x, z] = GATEKEEPERS.cache.at;
-    (level.pickups ??= []).push({ id: level.pickups!.reduce((m, p) => Math.max(m, p.id), 0) + 1, leg: 4, kind: 'pip', pos: { x, y: P.hf.height(x, z), z } });
+    (level.pickups ??= []).push({ id: YARD_CACHE_ID, leg: 4, kind: 'pip', pos: { x, y: P.hf.height(x, z), z } });
   }
 
   const record: StablesRecord = { removed, added, archer: pos, shedGround };
