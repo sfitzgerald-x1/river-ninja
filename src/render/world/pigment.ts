@@ -338,10 +338,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           #endif
           float cliff=max(surfaceMix.a,cutBank)*(1.-smoothstep(.31,.46,plane.y));
           #ifdef SAKURA_MAZE
-            // One grid step from road to crest. Read the real triangle,
-            // not the smoothed normals of the two shelves. Inside the cut,
-            // faces steeper than 75 degrees take the falls' full rock wash.
-            bool cherryCliff=plane.y<.258819 && p.x>=-4. && p.x<=116. && p.z>=-190. && p.z<=-74.;
+            // Keep the sheer toe even where it meets grass. Follow the
+            // rock paint up the folded shoulders (>45°), without turning
+            // the equally steep, unpainted hills beside them to stone.
+            bool cherryCliff=(plane.y<.258819 || (plane.y<.707107 && surfaceMix.b>.01))
+              && p.x>=-4. && p.x<=116. && p.z>=-190. && p.z<=-74.;
             if(cherryCliff) cliff=1.;
           #endif
           float mineralSlope=slope*max(surfaceMix.b,cliff);
