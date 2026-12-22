@@ -4,7 +4,7 @@ import { Rng, type Vec3 } from '../../core/math';
 import { riverSample } from '../../core/physics';
 import type { Heightfield } from '../../core/terrain';
 import type { WalkingPaths } from './paths';
-import { forestCliff } from './forestCliff';
+import { forestCliff, forestStep } from './forestCliff';
 
 export interface Scarp extends Vec3 {
   // Origin is the foot. Local +Z points out into the valley.
@@ -15,9 +15,10 @@ export interface Scarp extends Vec3 {
  * most one cluster per lip, on the steeper of its tagged faces. */
 export function escarpments(level:Level, paths:WalkingPaths) {
   const {cols,originX,originZ,cellSize:c,heights:h,arenaEdges}=level.terrain;
-  const faces:Scarp[]=[],falls=level.falls;
-  const forest=forestCliff(level);
-  if((!arenaEdges?.length && !forest.length) || !falls?.length) return {faces};
+  const faces:Scarp[]=[],falls=level.falls??[];
+  const step=forestStep(level), gorge=step?.gorge??[];
+  const forest=step?forestCliff(level,step):[];
+  if((!arenaEdges?.length || !falls.length) && !forest.length && !gorge.length) return {faces};
   const mask=new Uint8Array(h.length);
   const openings=level.solids.filter(s=>s.climbable || s.tag?.startsWith('gate') ||
     s.tag==='stairs' || s.tag==='seal' || s.tag==='runnable').map(s=>s.box);
@@ -56,6 +57,9 @@ export function escarpments(level:Level, paths:WalkingPaths) {
     // catch more splinters; don't erect a second continuous parapet.
     if(!new Rng(seed).chance(Math.min(.77,.21+.031*rise))) continue;
     const u=x-nx*c*.5,v=z-nz*c*.5,pad=c*.5+3;
+    // Allow for the whole projecting fan. Keep the narrow east ridge
+    // and the two bridge run-ups bare even where a cheek meets the rim.
+    if(gorge.some(({min,max})=>u>=min.x-7 && u<=max.x+10 && v>=min.z-7 && v<=max.z+7)) continue;
     if(paths.overlaps(u,v,pad) || openings.some(({min,max})=>u>=min.x-pad && u<=max.x+pad && v>=min.z-pad && v<=max.z+pad)) continue;
     if(falls.some(({lip,foot,halfWidth})=>Math.hypot(u-lip.x,v-lip.z)<halfWidth+pad+Math.hypot(foot.x-lip.x,foot.z-lip.z))) continue;
     if(level.rivers.some(r=>{
