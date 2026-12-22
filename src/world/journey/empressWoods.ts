@@ -147,8 +147,10 @@ export function empressGround(ctx: JourneyCtx, late: readonly SolidSpec[] = []) 
   const inside = (x: number, z: number, m = 0) => W.areas.some((a) => x >= a.x0 && x <= a.x1 && z >= a.z0 && z <= a.z1) && !empressOpen(x, z, m) && settled(x, z) && h(x, z) < W.top && slope(x, z) < W.slope && toWater(x, z) > W.water;
   const edgeOfSight = [...W.sight, W.sight[0]];
   const treeAt = (x: number, z: number) => inside(x, z, 0.9) && !(toEdge(x, z) < W.contain + 0.6) && clearOf(x, z, W.tree.clear) && !(along(edgeOfSight, x, z) < W.crown);
+  // (beside the gates' wood by ITS test's measure, along the axes: on a diagonal shorter than the round distance)
+  const offLate = (x: number, z: number) => Math.min(Infinity, ...late.map(({ box: q }) => Math.max(q.min.x - x, x - q.max.x, q.min.z - z, z - q.max.z)));
   // (first of all: a body passes beside every trunk, however thick)
-  const treeFits = (x: number, z: number, { scale, seed }: { scale: number; seed: number }) => clearOf(x, z, (trunkBaseRadius('maple', scale, seed) as number) + W.tree.gap) && !inCrownLane(h, x, h(x, z), z, scale) && !(toCastle(x, z) < W.castle.far && h(x, z) + 1.8 > W.castle.top - W.castle.under);
+  const treeFits = (x: number, z: number, { scale, seed }: { scale: number; seed: number }) => clearOf(x, z, (trunkBaseRadius('maple', scale, seed) as number) + W.tree.gap) && offLate(x, z) >= (trunkBaseRadius('maple', scale, seed) as number) + W.tree.gap && !inCrownLane(h, x, h(x, z), z, scale) && !(toCastle(x, z) < W.castle.far && h(x, z) + 1.8 > W.castle.top - W.castle.under);
   return { h, slope, whole, off, walls, toCastle, settled, clearOf, toWater, inside, treeAt, treeFits };
 }
 

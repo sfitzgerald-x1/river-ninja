@@ -62,6 +62,9 @@ export interface Band {
 
 export interface ReliefInfo {
   layout: AscentLayout;
+  /** Rock features declared AFTER the build, by a step on the finished level (the generator reads `reliefFeatures` while it shapes
+   *  the ground, so a feature of its own list moves ground): the validators see them. */
+  declared?: ReliefFeature[];
   /** On a STRETCHED journey (`stretch.ts`): a stretched z → the old z the record's own shapes are in (a strip's z → its cut
    *  row). The declared features are then queried in the stretched level's coordinates. */
   zOld?: (z: number) => number;
@@ -7626,6 +7629,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
     list.push({ kind: 'cliff', name: "the temple hill (the annex's and the far deck's edges)", rect: { x0: J.a4.pad.x1 - 2, z0: J.a4.pad.z0 - 3, x1: G.far.x1 + 3, z1: G.far.z1 + 3 } });
     list.push({ kind: 'cliff', name: "the temple hill (the far deck's walk)", rect: { x0: G.farExt.x0 - 3, z0: G.farExt.z0 - 3, x1: G.farExt.x1 + 3, z1: G.farExt.z1 + 4 } });
   }
+  list.push(...(info.declared ?? []));
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x0 + 20, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x1 - 20, z0: B.z0, x1: B.x1, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z1 - 20, x1: B.x1, z1: B.z1 } });
@@ -11014,10 +11018,15 @@ export function undergrowthFalloff(info: ReliefInfo): (x: number, z: number) => 
  * THE PER-LEG BUDGET (the perf worker's measurement on the journey layout, brief c25a3fcf, via the lead): per-frame cost
  * follows bamboo canes and, less, tree trunks; grass, ferns, shrubs, rocks and reeds are close to free. Per leg and for
  * the whole map.
+ * RAISED 2026-12-22 (the captain, on the performance worker's check): the map's decor from 22,000 and its zones from 500, which protect
+ * loading time and memory, NOT frame time, and leg 3's solids from 1300. No free pass: how much may stand close to a path is a check of its
+ * own, the performance worker's, still to come.
  */
 export const LEG_BUDGET = {
   leg: { decor: 7500, canes: 3000, trees: 1500, solids: 1300, zones: 160 },
-  map: { decor: 22000, canes: 6000, solids: 3500, zones: 500 },
+  /** a leg's own limit where it differs */
+  legs: { 3: { solids: 1600 } } as Record<number, { solids?: number }>,
+  map: { decor: 30000, canes: 6000, solids: 3500, zones: 600 },
 } as const;
 
 /** The budget's breaches (empty when every leg and the map fit). Trees: maple, pine, blossom (not shrub-tagged scrub). */
@@ -11039,8 +11048,10 @@ export function legBudgetProblems(level: Level): string[] {
   for (const s of level.solids) { const e = g(s.leg); if (e) e.solids++; }
   for (const z of level.zones) { const e = g(z.leg); if (e) e.zones++; }
   for (const [leg, e] of [...per].sort((a, c) => a[0] - c[0]))
-    for (const k of ['decor', 'canes', 'trees', 'solids', 'zones'] as const)
-      if (e[k] > LEG_BUDGET.leg[k]) out.push(`leg ${leg}: ${e[k]} ${k} (≤ ${LEG_BUDGET.leg[k]})`);
+    for (const k of ['decor', 'canes', 'trees', 'solids', 'zones'] as const) {
+      const most = (k === 'solids' ? LEG_BUDGET.legs[leg]?.solids : undefined) ?? LEG_BUDGET.leg[k];
+      if (e[k] > most) out.push(`leg ${leg}: ${e[k]} ${k} (≤ ${most})`);
+    }
   const mapN = { decor: level.decor.length, canes: level.decor.filter((d) => d.kind === 'bamboo').length, solids: level.solids.length, zones: level.zones.length };
   for (const k of ['decor', 'canes', 'solids', 'zones'] as const) if (mapN[k] > LEG_BUDGET.map[k]) out.push(`the map: ${mapN[k]} ${k} (≤ ${LEG_BUDGET.map[k]})`);
   return out;
