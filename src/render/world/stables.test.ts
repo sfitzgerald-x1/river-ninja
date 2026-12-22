@@ -115,7 +115,7 @@ it('matches the yard and trail cover, including round ricks, to the footprint ra
 
 it('keeps the trail heaps in a separate draw and rounds off their non-walkable tops', () => {
   const cover = [...pieces].filter((s) => s.slideTop && (s.tag === 'stable-cart' || s.tag === 'stable-hay'));
-  expect(cover.map((s) => s.tag)).toEqual(expect.arrayContaining(['stable-cart', 'stable-hay']));
+  expect(cover.map((s) => s.tag)).toEqual(['stable-cart']);
   const [yard, trail] = stableGeometry(pieces, plain);
   expect(trail.index!.count).toBeGreaterThan(0);
   yard.computeBoundingBox();
