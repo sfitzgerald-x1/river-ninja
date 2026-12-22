@@ -30,7 +30,7 @@ import { hazardAt, NinjaActor, safeFooting, Squad, squadFor, Steering, type Stee
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { classVariance, fortOf, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { clearPath, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop } from '../shared/kinematics';
+import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop, onCapAt } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
@@ -3397,10 +3397,8 @@ export class PhantomActor implements EnemyActor, Hunter {
       this.huntDrawn = null;
       if (this.huntShadow) {
         this.huntShadow = false;
-        this.phaseOut = false;
         this.perchWait = false;
-        this.seq = 'none';
-        this.presence = 1;
+        this.materialize(this.shadowStand(ctx) ?? this.post);
       }
       const sq = this.squad;
       if (sq.ambushAt === null) {
@@ -3408,6 +3406,18 @@ export class PhantomActor implements EnemyActor, Hunter {
         AMBUSH_BY_HIT.add(sq);
       }
     }
+  }
+  /** (#470; the movement coder's scan) WHERE A SHADOW TURNS SOLID: it was only DRAWN where it is (`drawShadows`: the ground under a
+   *  point of the band, which may be a slide-off cap's top or the floor inside a tall rock). There if a body fits, on the ground
+   *  and on no cap; else the nearest such place round it; null: none (its post, which is one: huntRestSpot). */
+  private shadowStand(ctx: SimContext): Vec3 | null {
+    for (const r of [0, ...PHANTOM_AI.restoreRadii])
+      for (let i = 0; i < (r === 0 ? 1 : 8); i++) {
+        const a = (i * Math.PI) / 4;
+        const q = placeOnGround(ctx.physics, { x: this.pos.x + Math.sin(a) * r, y: this.pos.y, z: this.pos.z + Math.cos(a) * r }, R);
+        if (inBounds(ctx, q) && !hazardAt(ctx.physics, q) && !bodyInHazard(ctx, q) && !onCapAt(ctx.physics, q.x, q.y, q.z, R, H) && bodyFree(ctx, q, [this])) return q;
+      }
+    return null;
   }
   /** (FROM OUTSIDE) he came back inside while it answered: it rejoins the hunt as an awake member (its controller makes
    *  it a striker if a slot is free, else a shadow by the ordinary demotion) */
