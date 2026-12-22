@@ -33,8 +33,9 @@ describe('the side trails through the bamboo valley', () => {
     const ends = FOREST_DESIGN.nodes.filter((n) => n.kind === 'deadEnd');
     for (const n of ends) expect(links(n.id).length, n.id).toBe(1);
     expect(ends.length).toBeGreaterThanOrEqual(10);
-    // (independent loops, trails − places + 1: the approved map's three below the cliff — by camp 1's east, round the glade, over the brook)
-    expect(FOREST_DESIGN.trails.length - FOREST_DESIGN.nodes.length + 1).toBeGreaterThanOrEqual(3);
+    // (independent loops, trails − places + 1: the short way against the long one, and round the glade. No side trail joins the two
+    // ways between start and bridge: each leads back to the way it left)
+    expect(FOREST_DESIGN.trails.length - FOREST_DESIGN.nodes.length + 1).toBeGreaterThanOrEqual(2);
   });
 
   for (const seed of [1, 2, 3])

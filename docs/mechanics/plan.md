@@ -1347,7 +1347,9 @@ starts from a steep bank. A sprint that meets water too deep to sprint in become
 (open: five of ten crossings below arena 2's falls wade on seeds 2, 3, 7 and 42).
 
 **Death resumes; it does not end the run.** The player resumes at the last RESUME SHRINE with deaths counted. A shrine
-is not a checkpoint: no heal, no `checkpoint` event, never a return anchor. `respawn(pos, ctx)` and
+heals him to full the first time he reaches it in a run, once per shrine, and that is kept through death and reload. It is
+still not a checkpoint: no `checkpoint` event, never a return anchor. Shrines are sparse: one at the start of the run, one
+before each boss, and one where a major section begins without a boss before it. `respawn(pos, ctx)` and
 `resetHazardReturnAnchors()` move every hazard-return anchor to the resume pose (called once, after placement, alive).
 On a resume every unbeaten boss's whole group is re-spawned: the shell calls `retire(ctx)` on each member, removes
 them and adds fresh actors with the same spawn ids. Kills are credited once per spawn id.

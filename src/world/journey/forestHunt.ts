@@ -338,12 +338,14 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     const second = W === (FOREST_DESIGN.secondWay as readonly string[]);
     const decks = FOREST_DESIGN.trails.filter((t) => t.bridge && !t.gap).map((t) => t.pts);
     // (the planks and a step beyond them; past that the approach is free to bend)
-    const onDeck = (x: number, z: number) => decks.some((d) => Math.abs(z - d[0][1]) < 0.01 && x > Math.min(d[0][0], d[1][0]) + 2 && x < Math.max(d[0][0], d[1][0]) - 1);
+    const onDeck = (x: number, z: number) =>
+      decks.some(([[ax, az], [bx, bz]]) =>
+        az === bz ? Math.abs(z - az) < 0.01 && x > Math.min(ax, bx) + 2 && x < Math.max(ax, bx) - 1 : Math.abs(x - ax) < 0.01 && z > Math.min(az, bz) + 1 && z < Math.max(az, bz) - 1);
     // (one part each side of the gorge: a curve's own ends never move, so each rim's stays on its rim)
     const parts: [number, number][][] = [[]];
     const legs = W.slice(1).map((b, i) => ({ a: W[i], b, t: FOREST_DESIGN.trails.find((q) => (q.a === W[i] && q.b === b) || (q.a === b && q.b === W[i]))! }));
     for (const { a, t } of legs) {
-      const p = second ? walkable(t.pts, 27, 1.5) : drawn(t);
+      const p = second && !t.bridge ? walkable(t.pts, 27, 1.5) : drawn(t);
       const q = t.a === a ? p : [...p].reverse();
       if (t.gap) parts.push([q[q.length - 1]]);
       else parts[parts.length - 1].push(...q.slice(parts[parts.length - 1].length ? 1 : 0));
@@ -362,17 +364,14 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       }
       const piece = t.gap ? [curve[from], curve[k]] : curve.slice(from, k + 1);
       line.set(`${t.a}-${t.b}`, t.a === a ? piece : piece.reverse());
-      if (n.kind !== 'glade') at.set(b, curve[k]);
+      at.set(b, curve[k]);
       from = k;
     }
   }
-  // (in the glade the lit way passes to one side of its middle: a side trail leaves from the way's nearest point)
-  const lit0 = FOREST_DESIGN.trails.filter((t) => t.lit).flatMap((t) => line.get(`${t.a}-${t.b}`)!);
-  const joins = (id: string, next: readonly [number, number]): [number, number] =>
-    FOREST_DESIGN.nodes.find((n) => n.id === id)!.kind !== 'glade' ? at.get(id)! : lit0.reduce((b, q) => (Math.hypot(q[0] - next[0], q[1] - next[1]) < Math.hypot(b[0] - next[0], b[1] - next[1]) ? q : b));
+  // (a side trail leaves from where its node lies on the way, the glade's too: ends that share a point are painted as one fork)
   for (const t of FOREST_DESIGN.trails) {
     if (line.has(`${t.a}-${t.b}`)) continue;
-    const ends = [joins(t.a, t.pts[1]), joins(t.b, t.pts[t.pts.length - 2])] as const;
+    const ends = [at.get(t.a)!, at.get(t.b)!] as const;
     line.set(`${t.a}-${t.b}`, smoothWay(walkable([ends[0], ...t.pts.slice(1, -1), ends[1]], 27, 1.5), { radius: 4.5 }).map(r3p));
   }
 

@@ -1229,6 +1229,17 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
   const piles=site ? site.piers.map(({box:{min,max}})=>new T.Vector3((min.x+max.x)/2,(min.z+max.z)/2,(max.x-min.x)/2)) : [];
   // Pigment only on the flowing reach over the crossing. The stream
   // stays opaque and continuous, with its original sampled swim plane.
+  // Put the deep wash on the actual moving water, not a false floor in
+  // the gap. Only the reach flowing below the broken pair gets this shade.
+  const lips=crossings.filter(s=>s.tag==='broken-bridge' && s.leg===4 && s.group===9640);
+  let gorge:T.Vector3|undefined;
+  if(lips.length===2) {
+    const [west,east]=lips.map(s=>s.box).sort((a,b)=>a.min.x-b.min.x);
+    const x=(west.max.x+east.min.x)/2,z=(west.min.z+west.max.z)/2;
+    const water=riverSample(r,x,z);
+    if(water && water.dist<water.halfWidth && water.surfaceY<west.min.y)
+      gorge=new T.Vector3(x,z,(east.min.x-west.max.x)/2);
+  }
   let ford:T.Vector4|undefined;
   const stones:T.Vector3[]=[],bounds=new T.Box2();
   for(const {tag,box:{min,max}} of crossings) {
@@ -1253,9 +1264,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
     // Still ponds own their reflection over a same-height outlet. Bias
     // only raster depth, never move the sampled swim plane.
     polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
-    defines:{TRIBUTARY:!!join,MOUTH:!!mouth,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
+    defines:{GORGE:!!gorge,TRIBUTARY:!!join,MOUTH:!!mouth,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
     uniforms: { ...mouth?.uniforms, ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
-      jet:{value:join?.jet}, ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
+      gorge:{value:gorge}, jet:{value:join?.jet}, ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
       stoneBounds:{value:new T.Vector4(bounds.min.x,bounds.min.y,bounds.max.x,bounds.max.y)},
       contact:{value:hit ? new T.Vector4(hit.tangentX,hit.tangentZ,hit.radius,hit.along) : null},
       pool:{value:pool}, span:{value:hit?.width??0}, lip:{value:lip}, width:{value:upper?.halfWidth??0},
@@ -1306,6 +1317,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
       #ifdef PLUNGE
       uniform vec4 pool, contact;
       uniform float span;
+      #endif
+      #ifdef GORGE
+      uniform vec3 gorge;
       #endif
       // A broad translucent wash, a loaded edge and one stray bristle. Travel
       // downstream, but let the brush lift independently on each strand.
@@ -1392,6 +1406,11 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
             }
           #endif
         }
+        #endif
+        #ifdef GORGE
+          vec2 under=abs(p.xz-gorge.xy);
+          float shade=(1.-smoothstep(gorge.z,gorge.z+6.,under.x))*(1.-smoothstep(2.,7.,under.y+.7*tooth));
+          col=mix(col,col*vec3(.066,.137,.19),shade);
         #endif
         col=mix(col,vec3(.03,.09,.15),clamp(ink,0.,.9));
         #ifdef PLUNGE
