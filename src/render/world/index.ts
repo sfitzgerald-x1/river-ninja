@@ -22,6 +22,9 @@ import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
 import { SwingGate } from './gate';
+import { CourtBars } from './palaceGates';
+import { VillageGates } from './villageGates';
+import { drawSakuraGates, gateLayout } from './sakuraGates';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
@@ -53,6 +56,8 @@ export class InkWorldRenderer implements WorldRenderer {
   private updateFog?: ReturnType<typeof surveyFog>;
   private grove?: Grove;
   private village?: Village;
+  private villageGates?: VillageGates;
+  private bars?: CourtBars;
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
   private mistBed?: ReturnType<typeof shrineFog>;
@@ -236,7 +241,8 @@ export class InkWorldRenderer implements WorldRenderer {
       this.mistBed=shrineFog(level,terrain,field,events,eventTime);
       if(this.mistBed) this.root.add(this.mistBed.mesh);
     }
-    for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)) {
+    const gates = gateLayout(level, terrain);
+    for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!gates.sakura?.handled.has(s)) {
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
@@ -358,6 +364,19 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, () => plainInstances ??= instanceWash());
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
+    if (gates.village) {
+      this.villageGates = new VillageGates(gates.village.entry, gates.village.exit, field, eventTime, events);
+      this.root.add(this.villageGates.mesh);
+    }
+    if (gates.court.length) {
+      this.bars = new CourtBars(gates.court, field, events, eventTime, gates.sakura?.toll);
+      this.root.add(this.bars.mesh);
+    }
+    if (gates.sakura) {
+      const art = drawSakuraGates(gates.sakura.openings);
+      this.root.add(art.mesh);
+      this.ready = Promise.all([this.ready, art.ready]).then(() => {});
+    }
     forms.dressForest(walls,level.paths);
     forms.palaceCourt=walls.some(s=>s.tag==='palace-tower');
     forms.palaceCrowned=walls.some(s=>s.tag==='palace-crown');
@@ -473,6 +492,8 @@ export class InkWorldRenderer implements WorldRenderer {
     this.leaves?.update(camera.position, time);
     this.hearth?.update(camera.position,time);
     this.village?.update(camera,time);
+    this.villageGates?.update(time);
+    this.bars?.update(time);
     const simDt=this.rustle?.update(time);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
@@ -504,6 +525,8 @@ export class InkWorldRenderer implements WorldRenderer {
     this.ready = Promise.resolve();
     this.root.removeFromParent();
     this.rites = undefined;
+    this.villageGates?.dispose(); this.villageGates = undefined;
+    this.bars?.dispose(); this.bars = undefined;
     this.rustle?.off(); this.rustle = undefined;
     this.mistBed?.off(); this.mistBed = undefined;
     this.unbindCaches?.(); this.unbindCaches = undefined;
