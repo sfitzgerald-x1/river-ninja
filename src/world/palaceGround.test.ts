@@ -12,7 +12,7 @@ import { Heightfield } from '../core/terrain';
 import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
-import { PALACE_GROUND, PALACE_GROUND_OF, PALACE_GROUND_ON, palaceRectVertex } from './palaceGround';
+import { PALACE_GROUND, PALACE_GROUND_OF, PALACE_GROUND_ON, palaceRectVertex, palaceRaisedVertex } from './palaceGround';
 import { PALACE_SLOPE_ON } from './palaceSlope';
 import { LEG4_LAKE } from './relief';
 import { jzRect, STRETCH_OF } from './stretch';
@@ -72,7 +72,8 @@ describe('the palace fortress ground (post-stretch)', () => {
           changed++;
           lowest = Math.min(lowest, d);
           highest = Math.max(highest, d);
-          if (!R && !onIsle(x, z)) note(`changed outside the rects at (${x}, ${z})`);
+          // (the ward's crease, the gorge's rim and the rock behind the upper ward: only ever raised; `palaceCreases.test.ts` and `palaceRim.test.ts` hold the rest)
+          if (!R && !onIsle(x, z) && !(palaceRaisedVertex(x, z) && d > 0)) note(`changed outside the rects at (${x}, ${z})`);
         }
         if (R && off.terrain.heights[k] <= PALACE_GROUND.rim && Math.abs(t.heights[k] - R.y) > 1e-6) note(`${R.name} at (${x}, ${z}) reads ${t.heights[k].toFixed(2)}, not ${R.y}`);
         if (R && off.terrain.heights[k] > PALACE_GROUND.rim && Math.abs(d) > 1e-9) note(`the rim at (${x}, ${z}) changed`);
