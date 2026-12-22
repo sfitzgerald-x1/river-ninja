@@ -15,6 +15,7 @@ import { longForm } from './journey/mode';
 import { NORTH_LIFT, NORTH_LIFT_OF } from './northLift';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
 import { gorgeEast, inGorge, VALLEY_GORGE, VALLEY_GORGE_OF } from './valleyGorge';
+import { VALLEY_HILLSIDE } from './valleyHillside';
 import { rockRow, VALLEY_ROCK } from './valleyRock';
 import { dropsHeld } from './valleyDrops';
 import { boundaryZoneProblems } from './water';
@@ -250,7 +251,7 @@ describe('the gorge above the cliff', () => {
   for (const seed of longForm() ? [1, 2, 3] : [1])
     it(`seed ${seed}: nothing else moves`, () => {
       // (the rock face stands on the gorge and goes with it: off on both sides, its own test compares it)
-      G.on = VALLEY_ROCK.on = false;
+      G.on = VALLEY_ROCK.on = VALLEY_HILLSIDE.on = false;
       let a: Level;
       let b: Level;
       try {
@@ -258,7 +259,7 @@ describe('the gorge above the cliff', () => {
         G.on = true;
         b = buildJourney(seed);
       } finally {
-        G.on = VALLEY_ROCK.on = true;
+        G.on = VALLEY_ROCK.on = VALLEY_HILLSIDE.on = true;
       }
       const R = VALLEY_GORGE_OF.get(b)!;
       const near = (x: number, z: number) => z > (G.near.drop > 0 ? NORTH_LIFT.climb.z0 - 1 : G.z0 - 4) && z < G.z1 + 3 && x > G.west - G.bank.flat - G.bank.ease - 1 && x < (G.near.drop > 0 ? G.near.x2 + 1 : gorgeEast(z) + 14);
