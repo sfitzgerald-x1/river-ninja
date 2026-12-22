@@ -1,0 +1,346 @@
+// THE SORCERER's numbers and spells: a small FAN of fire bolts and a small closing RING, both lesser forms of the Dragon
+// Empress's. Written from the contract's text (groundTell / fireZone) and the shared fire field; nothing of hers is used.
+// Where his fire may lie is decided here (`patchAllowed`), so a level author cannot make it unfair by placement alone.
+import type { Actor, Level, ProjectileLike, SimContext } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+import { distXZ, forwardFromYaw, yawOf } from '../../core/math';
+import type { PhysicsWorld } from '../../core/physics';
+import { nextTellId } from '../boss/groundTells';
+import { solveShot } from '../archer';
+import { hazardAt } from '../enemies';
+import { deliverHit, makeHit } from '../shared/damage';
+import { throwShuriken, type EnemyDeps } from '../shared/enemy';
+import { fireField } from '../shared/fire';
+import { fireReachFrom } from '../shared/firepath';
+import { hostileTo } from '../shared/hitbox';
+import { FIRE, MOVE } from '../shared/tuning';
+
+/** His numbers (the Mechanics Lead's second frame, 2026-12-22: "he should be able to fly at all times"). */
+export const SORCERER = {
+  hp: 44, // the user, the player now starting with three shurikens: "Actually make it 6, two full sets of 3" (8 each: five leave him 4, the sixth kills; it was five of five, 36). One thrown from hiding counts double: then four more. Three fire bolts (18); five air swipes (10). More than a red ninja's 40, by his word
+  // --- in the air for the whole fight ---
+  calmAloft: false as boolean, // THE FLAG: false = calm, he stands at his post and can be assassinated there; true = he hovers there too (then only a throw from hiding, at double damage, rewards stealth)
+  height: 4.7, // m from the ground under him to his feet. The user, having fought him at 6.6: "keep him at about 2/3rds the height". Not 4.4: an ordinary jump with a swipe at its top reaches 4.55, and only a skilled one is to reach him (a double jump, a wall jump, a bounce: reach.test)
+  takeOff: 7, // m/s up: about 1 s to his height
+  keepMin: 15, // m (over the ground) he keeps from the player: from here the game's camera, as it stands, holds him whole in the frame at his height …
+  keepMax: 18, // … and well inside the throw's auto-target (24 m) and lock-on (30 m)
+  castRange: 22, // the farthest he casts from
+  edge: 5, // m/s outward, inside his band, while his hat or hand is cut off by the edge of the player's screen
+  drift: 2.4, // m/s between casts, while the distance suits him
+  fly: 11, // m/s backing away or closing up: faster than the player's run (8.5), slower than his sprint (12.5). (At 9 a player who kept running at him held him inside 12.5 m, half out of the frame, for 80 % of the time, on open ground)
+  dart: { within: 8, speed: 18, reach: 13, every: 0.4 }, // (every 0.8: a sprinter was under him 37 % of the time, nearly all of it at the edge of his ground; at 0.4 never) a player this near (m) is left behind in one committed dart, past him if there is no room behind; s between darts
+  overWater: true as boolean, // water counts as open ground (never the far bank), and he keeps his height above its surface
+  leash: 22, // m from his post: his own ground (see `Ground` in flight.ts for the lines he never crosses)
+  // --- his rhythm ---
+  charge: 1.2, // the tell, as long as the Empress's
+  release: 0.35, // the casting pose
+  rest: 3.0, // s at least from a cast to the next charge: the player's time to throw with no spell coming
+  early: false as boolean, // OFF, kept for his next version (the Captain): his first charge begins while he is still rising, as soon as he has seen somebody
+  ready: 1.0, // s from noticing the player to his first charge at the soonest
+  // --- struck ---
+  reel: 0.55, // s thrown about in the air by any hit (it breaks a charge) …
+  reelHard: 0.9, // … by a heavy one
+  shaken: 2.0, // s at least from a hit to his next charge
+  shove: 6, // m/s
+  // --- spells ---
+  fan: { bolts: 3, spreadDeg: 40, ahead: false as boolean, speed: 14, gravity: 9, radius: 0.25, life: 2.6, damage: 1, low: 0.4 }, // low: m under the chest it is aimed (the bolts come down steeply, so one a little long still meets the body). The middle bolt goes where the player's SEEN speed and turning take him: holding one course is hit, turning, stopping or rolling is not. (The archers' half share of the speed fell behind a runner: 1 heart lost to 7 fans)
+  ring: { outer: 2.0, closeTime: 0.5, thickness: 0.8, damage: 1, knockback: 2 }, // 2.0 m (the Lead's ruling): from its centre, 0.35 s after the mark, moving or rolling straight out gets clear; sneaking out is not promised (he has been seen)
+  patch: { radius: 0.75, burn: 2.5, grace: 0.5, hurtHeight: 0.6 },
+  // --- fairness ---
+  shotSpacing: 0.8, // s between his fire's arrival and a squad-mate's shot (the squad's shot book)
+  turnTail: 2.0, // s after a cast that he still holds his archer's turn
+  screenEdge: 0.96, // the fan starts only while his whole figure is inside this part of the player's screen …
+  figure: { top: 2.1, half: 0.8 }, // … m: to the tip of his hat, and to each side as far as his charging hand and its flame
+  shrineClear: 3, // m from a shrine to the edge of his burning ground
+  passWidth: 1.5, // m of open ground that must stay beside a patch
+} as const;
+
+export type Spell = 'fan' | 'ring';
+const deg = (d: number) => (d * Math.PI) / 180;
+/** A feet centre this far past the flame still counts as touched: published in the ring's half-width. */
+const FEET_REACH = 0.3;
+export const RING_HALF = SORCERER.ring.thickness / 2 + FEET_REACH;
+const BOLT = { speed: SORCERER.fan.speed, gravity: SORCERER.fan.gravity, flatTime: 0, life: SORCERER.fan.life };
+/** Where the bolts leave him: his raised palm, above the feet. */
+export const PALM = 1.3;
+
+/**
+ * Is a body standing (or hovering) with its feet at `feet` WHOLE on the player's screen, and in his sight? From the step's
+ * own camera (position, look, field of view: 60° and 16:9 when the input does not say, as InputState documents).
+ */
+export function wholeOnScreen(ctx: SimContext, feet: Vec3): boolean {
+  const { top: height, half } = SORCERER.figure;
+  const i = ctx.input;
+  const tanY = Math.tan((i.fovY ?? Math.PI / 3) / 2) * SORCERER.screenEdge;
+  const tanX = tanY * (i.aspect ?? 16 / 9);
+  const cp = Math.cos(i.cameraPitch);
+  const sp = Math.sin(i.cameraPitch);
+  const cy = Math.cos(i.cameraYaw);
+  const sy = Math.sin(i.cameraYaw);
+  for (const y of [0, height]) {
+    const d = { x: feet.x - i.cameraPos.x, y: feet.y + y - i.cameraPos.y, z: feet.z - i.cameraPos.z };
+    const flat = d.x * sy + d.z * cy; // along the look, over the ground
+    const depth = flat * cp + d.y * sp;
+    if (depth < 0.1 || Math.abs(-d.x * cy + d.z * sy) + half > depth * tanX || Math.abs(d.y * cp - flat * sp) > depth * tanY) return false;
+  }
+  return ctx.physics.lineOfSight(i.cameraPos, { x: feet.x, y: feet.y + height * 0.6, z: feet.z });
+}
+
+// ---------------------------------------------------------------- where fire may lie
+const wet = (ctx: SimContext, p: Vec3): boolean => {
+  const w = ctx.physics.waterAt(p.x, p.z);
+  if (w && w.depth > FIRE.waterDepth) return true;
+  return ctx.physics.inZone({ min: { x: p.x - 0.1, y: p.y - 0.1, z: p.z - 0.1 }, max: { x: p.x + 0.1, y: p.y + 0.1, z: p.z + 0.1 } }, 'deepWater');
+};
+/** Is `p` inside a hunt's lantern glade (grown by `margin`)? */
+export function inGlade(level: Level, p: Vec3, margin = 0): boolean {
+  for (const h of level.hunts ?? []) for (const g of h.glades ?? []) if (distXZ(p, g.pos) <= g.radius + margin) return true;
+  return false;
+}
+/** Is `p` within `r` m of a resume shrine (the archers' height band `dy`)? */
+export function nearShrine(level: Level, p: Vec3, r: number, dy = Infinity): boolean {
+  for (const c of level.checkpoints ?? []) if (c.shrine && distXZ(p, c.pos) <= r && Math.abs(p.y - c.pos.y) <= dy) return true;
+  return false;
+}
+/** The bare terrain under `feet`, or null when he stands on a solid (a deck, a roof, a crate): low fire lies on terrain. */
+export function terrainUnder(physics: PhysicsWorld, feet: Vec3): Vec3 | null {
+  const g = physics.groundHeight(feet.x, feet.z, feet.y + 0.3);
+  const t = physics.terrainHeight(feet.x, feet.z);
+  return g.solid === null && Math.abs(g.y - t) < 0.05 ? { x: feet.x, y: t, z: feet.z } : null;
+}
+
+const RAYS = 24;
+/**
+ * Does a patch at `c` leave a way past? The ground just round it is sampled as a circle of bearings a body can stand on.
+ * If the open bearings form ONE arc (or the whole circle), every two points beside the patch stay joined round it. Two or
+ * more arcs mean it may stand across a way: then the shared fire-path flood must join them with a lane of
+ * SORCERER.passWidth, or the patch is not lit.
+ */
+export function leavesWay(ctx: SimContext, c: Vec3, radius: number): boolean {
+  const fire = fireField(ctx.physics);
+  const body = BODY_SIZE.player.radius;
+  const lane = SORCERER.passWidth / 2;
+  const at = (i: number, d: number): Vec3 | null => {
+    const f = forwardFromYaw((i / RAYS) * Math.PI * 2);
+    const x = c.x + f.x * d;
+    const z = c.z + f.z * d;
+    const y = ctx.physics.groundHeight(x, z, c.y + MOVE.stepHeight + 0.6).y;
+    const p = { x, y, z };
+    if (Math.abs(y - c.y) > 1.2 || hazardAt(ctx.physics, p) || fire.burns(ctx, p, 'player')) return null;
+    return ctx.physics.isFree({ min: { x: x - body, y: y + MOVE.stepHeight, z: z - body }, max: { x: x + body, y: y + 1.6, z: z + body } }) ? p : null;
+  };
+  // (a bearing is open when the whole lane beside the patch is: its inner edge, its middle and its outer edge)
+  const open = Array.from({ length: RAYS }, (_, i) => [body, lane, 2 * lane - body].every((d) => at(i, radius + d) !== null));
+  const starts: number[] = [];
+  for (let i = 0; i < RAYS; i++) if (open[i] && !open[(i + RAYS - 1) % RAYS]) starts.push(i);
+  if (starts.length <= 1) return open.some(Boolean);
+  // the middle of each arc, clear of the candidate by the lane's half-width
+  const sides = starts.map((s) => {
+    let n = 0;
+    while (open[(s + n) % RAYS]) n++;
+    return at((s + Math.floor((n - 1) / 2)) % RAYS, radius + lane + 0.05);
+  });
+  if (sides.some((p) => p === null)) return false;
+  const span = radius + 5;
+  const flood = fireReachFrom(ctx, sides[0]!, { rect: { x0: c.x - span, z0: c.z - span, x1: c.x + span, z1: c.z + span }, candidate: { pos: c, radius }, halfWidth: lane });
+  return sides.slice(1).every((p) => flood.reaches(p!));
+}
+
+/** May his burning ground be lit at `at`? Terrain only (never a deck), dry, no hazard, clear of shrines and glades, a way left. */
+export function patchAllowed(ctx: SimContext, at: Vec3): Vec3 | null {
+  const r = SORCERER.patch.radius;
+  const g = terrainUnder(ctx.physics, at);
+  if (!g || wet(ctx, g) || hazardAt(ctx.physics, g)) return null;
+  if (nearShrine(ctx.level, g, SORCERER.shrineClear + r) || inGlade(ctx.level, g, r)) return null;
+  return leavesWay(ctx, g, r) ? g : null;
+}
+
+export interface Ring {
+  centre: Vec3;
+  tellId: number;
+  /** clear distance from the centre along RING_RAYS rays (groundTell.reach) */
+  reach: number[];
+  litAt: number | null;
+  hit: Set<number>;
+}
+type Bolt = ProjectileLike & { cut?(): void; isStuck?(): boolean };
+const RING_RAYS = 48;
+
+/** One sorcerer's fire: what is warned, in the air, closing or burning. He owns it; it outlives a cast, never him. */
+export class Fire {
+  ring: Ring | null = null;
+  private readonly bolts = new Map<number, Bolt>();
+  private readonly patches = new Set<number>();
+
+  constructor(private readonly ownerId: number) {}
+
+  /** Bolts still flying, or a ring warned or closing. */
+  inAir(): boolean {
+    for (const b of this.bolts.values()) if (b.alive() && !b.isStuck?.()) return true;
+    return this.ring !== null;
+  }
+  /** Anything of his that can still act on the world (he does not sleep while it can). */
+  live(): boolean {
+    return this.inAir() || this.patches.size > 0;
+  }
+
+  // ---- the fan
+  /** Where a player seen going `going`, his course turning by `turn` rad/s, will be in `t` s: running straight on is a
+   *  line, circling the caster with the camera on him an arc. Fixed as the bolts leave: nothing homes. */
+  private ahead(at: Vec3, going: Vec3, turn: number, t: number): Vec3 {
+    const v = Math.hypot(going.x, going.z);
+    const h = Math.atan2(going.x, going.z);
+    // (the middle of the arc's heading, and the chord it makes)
+    const half = (turn * t) / 2;
+    const chord = v * t * (Math.abs(half) > 1e-4 ? Math.sin(half) / half : 1);
+    return { x: at.x + Math.sin(h + half) * chord, y: at.y, z: at.z + Math.cos(h + half) * chord };
+  }
+  /** s the last fan's middle bolt takes to where it was aimed. */
+  flight = 0;
+  /** s a bolt from `from` would take to a player standing at `chest`. */
+  flightTo(from: Vec3, chest: Vec3): number {
+    return solveShot(from, chest, BOLT).flight;
+  }
+  castFan(ctx: SimContext, from: Vec3, chest: Vec3, going: Vec3, turn: number, deps: EnemyDeps): Bolt[] {
+    const F = SORCERER.fan;
+    const aim = { x: chest.x, y: chest.y - F.low, z: chest.z };
+    let shot = solveShot(from, aim, BOLT);
+    // (a place farther off takes longer to reach: asked again with the longer flight)
+    for (let i = 0; i < 3; i++) shot = solveShot(from, this.ahead(aim, going, turn, shot.flight), BOLT);
+    this.flight = shot.flight;
+    const flat = Math.hypot(shot.dir.x, shot.dir.z);
+    // (F.ahead: against a player who crosses in front of him the other two bolts go ahead of the middle one, none behind it: he
+    // who stops or turns is missed, he who speeds up is not. Against one who stands, or comes straight on, one goes to each side)
+    const out0 = { x: chest.x - from.x, z: chest.z - from.z };
+    const across = (going.x * out0.z - going.z * out0.x) / (Math.hypot(out0.x, out0.z) || 1);
+    const lean = F.ahead ? Math.max(-1, Math.min(1, across / 2)) : 0;
+    const mid = yawOf({ x: shot.dir.x, y: 0, z: shot.dir.z }) + (lean * deg(F.spreadDeg)) / 2;
+    const out: Bolt[] = [];
+    for (let i = 0; i < F.bolts; i++) {
+      const f = forwardFromYaw(mid + deg(F.spreadDeg) * (i / (F.bolts - 1) - 0.5));
+      const b = throwShuriken(ctx, deps.shuriken, {
+        kind: 'fireBolt',
+        ownerId: this.ownerId,
+        faction: 'enemy',
+        pos: { ...from },
+        vel: { x: f.x * flat * F.speed, y: shot.dir.y * F.speed, z: f.z * flat * F.speed },
+        damage: F.damage,
+        hitKind: 'enemyFire',
+        radius: F.radius,
+        gravity: F.gravity,
+        flatTime: 0,
+        life: F.life,
+      }) as Bolt;
+      this.bolts.set(b.id, b);
+      out.push(b);
+    }
+    return out;
+  }
+  /** A projectile came to rest: one of his bolts that met the floor leaves burning ground there (never one that met a body). */
+  onImpact(ctx: SimContext, id: number, at: Vec3, onEntity: boolean): void {
+    const b = this.bolts.get(id);
+    if (!b) return;
+    this.bolts.delete(id);
+    b.cut?.(); // (a flame does not stay stuck in the ground like an arrow)
+    if (onEntity) return;
+    const y = ctx.physics.groundHeight(at.x, at.z, at.y + 0.5).y;
+    if (Math.abs(at.y - y) <= 1) this.ignite(ctx, { x: at.x, y, z: at.z });
+  }
+
+  // ---- the ring
+  /** Warn the ring on the ground at `centre`: its place is fixed from here, it lights `warn` s later (light()). */
+  warnRing(ctx: SimContext, centre: Vec3, warn: number): void {
+    const R = SORCERER.ring;
+    const from = { x: centre.x, y: centre.y + 1, z: centre.z };
+    const reach: number[] = [];
+    for (let i = 0; i < RING_RAYS; i++) {
+      const a = (2 * Math.PI * i) / RING_RAYS;
+      const x = centre.x + Math.cos(a) * R.outer;
+      const z = centre.z + Math.sin(a) * R.outer;
+      const h = ctx.physics.raycast(from, { x, y: ctx.physics.terrainHeight(x, z) + 1, z });
+      reach.push(h ? h.t * R.outer : R.outer);
+    }
+    const tellId = nextTellId(ctx, this.ownerId);
+    this.ring = { centre: { ...centre }, tellId, reach, litAt: null, hit: new Set() };
+    ctx.events.emit('groundTell', { ownerId: this.ownerId, kind: 'fireRing', a: { ...centre }, radius: R.outer, halfWidth: RING_HALF, reach, duration: warn + R.closeTime, dangerStart: warn, hurtHeight: SORCERER.patch.hurtHeight, startTime: ctx.time, tellId, litEvent: true });
+  }
+  light(ctx: SimContext): void {
+    if (!this.ring || this.ring.litAt !== null) return;
+    this.ring.litAt = ctx.time;
+    ctx.events.emit('groundTellLit', { ownerId: this.ownerId, tellId: this.ring.tellId });
+  }
+  /** Drop the ring: a warning is cancelled, a lit one ended (each tell is settled exactly once). */
+  dropRing(ctx: SimContext): void {
+    const r = this.ring;
+    if (!r) return;
+    this.ring = null;
+    ctx.events.emit(r.litAt === null ? 'groundTellCancel' : 'groundTellEnd', { ownerId: this.ownerId, tellId: r.tellId });
+  }
+  /** The flame's radius now (its full size while it is only a warning). */
+  ringRadius(now: number): number {
+    if (!this.ring) return 0;
+    const t = this.ring.litAt === null ? 0 : now - this.ring.litAt;
+    return Math.max(0, SORCERER.ring.outer * (1 - t / SORCERER.ring.closeTime));
+  }
+  private reachAt(r: Ring, p: Vec3): number {
+    const n = r.reach.length;
+    const f = (((Math.atan2(p.z - r.centre.z, p.x - r.centre.x) / (2 * Math.PI)) * n) + n) % n;
+    const i = Math.floor(f) % n;
+    return Math.min(r.reach[i], r.reach[(i + 1) % n]);
+  }
+  private stepRing(ctx: SimContext): void {
+    const r = this.ring;
+    if (!r || r.litAt === null) return;
+    const now = this.ringRadius(ctx.time);
+    for (const a of ctx.actors.filter(hostileTo('enemy'))) {
+      if (r.hit.has(a.id) || !this.feetTouch(ctx, r, a, now)) continue;
+      r.hit.add(a.id);
+      deliverHit(ctx, a, makeHit({ id: this.ownerId, pos: r.centre }, a, { kind: 'enemyFire', damage: SORCERER.ring.damage, knockback: SORCERER.ring.knockback, from: r.centre }));
+      if (this.ring !== r) return; // (his death stands everything down)
+    }
+    if (ctx.time + 1e-9 >= r.litAt + SORCERER.ring.closeTime) {
+      this.dropRing(ctx);
+      this.ignite(ctx, r.centre);
+    }
+  }
+  /** The centre of his feet inside the published band, inside its reach, and low: a jump clears it. */
+  private feetTouch(ctx: SimContext, r: Ring, a: Actor, now: number): boolean {
+    const d = distXZ(a.pos, r.centre);
+    if (Math.abs(d - now) > RING_HALF || d > this.reachAt(r, a.pos) + 1e-6 || wet(ctx, a.pos)) return false;
+    const t = ctx.physics.terrainHeight(a.pos.x, a.pos.z);
+    return a.pos.y - t <= SORCERER.patch.hurtHeight + 1e-6 && t >= r.centre.y - FIRE.below && t <= r.centre.y + FIRE.height;
+  }
+
+  // ---- burning ground
+  /** (set by his owner) holds a burn tick back while a squad-mate's blow is about to land */
+  admit: (ctx: SimContext, victim: Actor) => boolean = () => true;
+  private ignite(ctx: SimContext, at: Vec3): void {
+    const P = SORCERER.patch;
+    const g = patchAllowed(ctx, at);
+    if (!g) return;
+    const id = fireField(ctx.physics).ignite(ctx, { ownerId: this.ownerId, faction: 'enemy', pos: g, radius: P.radius, duration: P.burn, hitKind: 'enemyFire', grace: P.grace, hurtHeight: P.hurtHeight, wallBlocks: true, admit: (c, v) => this.admit(c, v) });
+    if (id !== null) this.patches.add(id);
+  }
+  onZoneEnd(id: number): void {
+    this.patches.delete(id);
+  }
+
+  /** Every step, alive or dead: the ring closes, the ground burns. */
+  update(ctx: SimContext): void {
+    for (const [id, b] of this.bolts) if (!b.alive()) this.bolts.delete(id);
+    this.stepRing(ctx);
+    if (this.patches.size) fireField(ctx.physics).update(ctx);
+  }
+  cutBolts(): void {
+    for (const b of this.bolts.values()) if (b.alive()) b.cut?.();
+    this.bolts.clear();
+  }
+  /** Everything of his out at once (he is removed, or the player fell). */
+  clear(ctx: SimContext): void {
+    this.dropRing(ctx);
+    this.cutBolts();
+    for (const id of [...this.patches]) fireField(ctx.physics).quench(ctx, id);
+    this.patches.clear();
+  }
+}

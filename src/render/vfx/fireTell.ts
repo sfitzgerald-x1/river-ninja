@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { GameEvents, GroundSampler } from '../../core/contract';
 import { Batch, Stamp, STROKE_BODY } from './ink';
+import type { Flame } from './sorcerer';
 
 // Fire as brushwork, not sprites (a playtester: "the fire ring sprites look fake / not matching the theme"): one loaded
 // brush dragged round the ring in a few long strokes — irregular lengths, tapered heads and tails, dry splits between
@@ -84,6 +85,8 @@ export class FireTell {
   /** Per edge: its wash's tone (scarlet toward orange) and whether its wash breaks (a dry gap; the burning line stays). */
   private washTone = new Float32Array(maxEdges); private dry = new Uint8Array(maxEdges);
   private washTint = new T.Color();
+  /** A sorcerer's fire: once lit its flames are his colours; its warning, and both lines where it hurts, stay the known red. */
+  private flameTint?: Flame;
   private capPhase = 0;
   /** Per edge, this frame: the nearest wall limit over its live pieces (a ring's band never paints past it). */
   private edgeLim = new Float64Array(maxEdges);
@@ -146,9 +149,10 @@ export class FireTell {
   /** `flat`: a line whose damage is the strip between its ends and no further (the Shogun master's, clipped at the
    *  first wall or pillar): drawn with flat ends, so nothing paints past the clipped point. Without it a line keeps its
    *  rounded caps (the Empress's lane burns everything within its half-width of the segment, ends included). */
-  start(e: GroundTell, sample?: GroundSampler, flat = false, water?: (x: number, z: number) => number) {
+  start(e: GroundTell, sample?: GroundSampler, flat = false, water?: (x: number, z: number) => number, tint?: Flame) {
     const { a, b, radius = 0, halfWidth = 0 } = e;
     if (!(e.duration > 0)) return;
+    this.flameTint = tint;
     this.flatEnds = false;
     if (e.kind === 'fireRing') {
       if (!(radius > 0)) return;
@@ -499,7 +503,7 @@ export class FireTell {
         // The scarlet wash: one loaded stroke, its load following the pressure, its width each side its own (a ring's
         // runs unevenly inside the band). A lane in its warning: a lighter wash than when lit (its ignition reads).
         const load = (0.7 + 0.3 * press) * (tail ? 0.8 : 1) * (band ? 1 : 0.7 + 0.3 * lit) * (0.72 + 0.28 * this.washTone[last]);
-        this.washTint.copy(red).lerp(orange, 0.32 * this.washTone[i]);
+        this.washTint.copy(this.flameTint?.edge ?? red).lerp(this.flameTint?.body ?? orange, 0.32 * this.washTone[i]);
         // A dry break: this segment's wash is laid short, toward its head or tail, leaving a gap of bare ink (the gold
         // burning line runs on through it).
         const dryLen = this.dry[i] ? 0.55 : 1, dryShift = this.dry[i] ? (hash(i + 29) < 0.5 ? -1 : 1) * span * 0.33 : 0;
@@ -518,14 +522,20 @@ export class FireTell {
             const w2 = so + sw / 2;
             this.p.copy(this.base).addScaledVector(this.out, (so - sw / 2) / 2); this.p.y = this.base.y + 0.009;
             this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(len * 0.9, w2, 1)).setPosition(this.p);
-            this.add(stamps, red, 0.42, Stamp.Spill, Math.hypot(len * 0.9, w2) / 2);
+            this.add(stamps, this.flameTint?.edge ?? red, 0.42, Stamp.Spill, Math.hypot(len * 0.9, w2) / 2);
           }
         }
         if (lit) {
           // A thin gold accent exactly on the damage band, continuous round the whole boundary.
           // (A ring's reads at a distance: wider and brighter than a lane's.)
           const aw = band ? 0.24 + 0.2 * flash : (0.11 + 0.16 * flash) * lit;
-          this.bandStamp(stamps, span, Math.min(aw / 2, room - roomSag), aw / 2, heat, 1, 0.018);
+          this.bandStamp(stamps, span, Math.min(aw / 2, room - roomSag), aw / 2, this.flameTint?.heart ?? heat, 1, 0.018);
+          if (this.flameTint && band) {
+            // His: the band's two true edges in the red that always means "it hurts here".
+            const lw = 0.17, outer = Math.min(hb, room - roomSag) - lw / 2;
+            if (outer > 0) this.lineAt(stamps, span, outer, lw, red, 1);
+            this.lineAt(stamps, span, -(hb - lw / 2), lw, red, 1);
+          }
         }
         const edgeOff = band ? hb : 0; // a ring's outer edge from its line; a lane's boundary IS its true edge
         // Torn bits (blots, teeth) once per two edges: a pair carries them once, a wall-cut lone edge on every other edge.
@@ -587,13 +597,13 @@ export class FireTell {
       this.p.y += hh * 0.42;
       this.m.compose(this.p, this.q, this.scale.set(w * 1.4, hh * 1.08, 1));
       this.add(stamps, soot, 0.88, Stamp.Rise, Math.hypot(w * 1.4, hh * 1.08) / 2);
-      this.washTint.copy(red).lerp(orange, 0.25 + 0.5 * hash(i + 13));
+      this.washTint.copy(this.flameTint?.edge ?? red).lerp(this.flameTint?.body ?? orange, 0.25 + 0.5 * hash(i + 13));
       this.m.compose(this.p, this.q, this.scale.set(w, hh, 1));
       this.add(stamps, this.washTint, 0.9, Stamp.Rise, Math.hypot(w, hh) / 2);
       if (tier === 3) {
         this.p.y -= hh * 0.2;
         this.m.compose(this.p, this.q, this.scale.set(w * 0.45, hh * 0.55, 1));
-        this.add(stamps, heat, 0.85, Stamp.Rise, Math.hypot(w * 0.45, hh * 0.55) / 2);
+        this.add(stamps, this.flameTint?.heart ?? heat, 0.85, Stamp.Rise, Math.hypot(w * 0.45, hh * 0.55) / 2);
       }
     }
   }
@@ -789,7 +799,7 @@ export class FireTell {
       this.p.y = y + 0.06 + 0.22 * a;
       const size = 0.08 + 0.06 * a + 0.1 * flash;
       this.m.compose(this.p, this.q, this.scale.set(size, size, 1));
-      this.add(stamps, heat, 0.45 + 0.45 * a, Stamp.Bead, size / 2);
+      this.add(stamps, this.flameTint?.spark ?? heat, 0.45 + 0.45 * a, Stamp.Bead, size / 2);
     }
   }
   private edge(stamps: Batch, len: number, width: number, color: T.Color, alpha = 1, tile: Stamp = Stamp.Brush) {

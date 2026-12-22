@@ -41,7 +41,10 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker' | 'sorcerer';
+// 'sorcerer' — a robed fire caster (user, 2026-12-22): takes off when he notices the player, flies for the whole fight, keeps
+//              his distance and casts a small fan or ring of fire. Light, no melee, out of the sword's reach: beaten with
+//              thrown weapons, which break his casts. Placed only after the Bandit King.
 // 'wisp' — a ghost ninja of the Hollow Ronin's fight (user, 2026-12-20: "wisp enemies, that are ghost ninjas - give them a
 //          bit of a unique design … They will spawn in the ronin fight and assist"). A runtime actor (never a level spawn,
 //          never counted as a kill): it RISES (marked on the ground first, AnimState 'rise') and drifts rather than walks;
@@ -1264,7 +1267,7 @@ export interface CharacterView {
   enragedT?: number;
   /** The Shogun master's levitated fire cast in progress (the Dragon Empress's power): which pattern ('bolts', her
    *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting. */
-  castPattern?: 'bolts' | 'line' | 'fan';
+  castPattern?: 'bolts' | 'line' | 'fan' | 'ring';
   castPhase?: 'rise' | 'charge' | 'release' | 'land';
   /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */
   castT?: number;

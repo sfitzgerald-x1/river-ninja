@@ -4,6 +4,7 @@ import { inkUniforms, inkWash } from '../ink';
 import { joints as sockets } from './model';
 import { templeWash, plume, steel } from './shogun';
 import { shatter } from './fracture';
+import { bendRobe, robePoints } from './robe';
 
 // A seeded dry brush: broken parallel bristles over a mottled wash. Generated once for
 // the entire cast, including the scarves. Coordinates follow each piece's sweep.
@@ -234,6 +235,11 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         varying float warmth;
       #endif
       uniform vec2 updraft;
+      #ifdef SORCERER
+        uniform vec3 pleat[${robePoints}];
+        uniform vec4 staffPlane;
+        attribute vec4 weave;
+      #endif
       attribute vec3 swatch;
       varying vec3 dye,n;
       varying float grazing;
@@ -310,9 +316,18 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
               point.y+=t*(.51*wind+.095*wave);
             }
           }
+          vec3 clothNormal = normal;
+          #ifdef SORCERER
+            if(swatch.x==${sockets.indexOf('topString')}.) {
+              float t=smoothstep(.08,.69,-position.y);
+              mat4 belt=sockets[${sockets.indexOf('hips')}];
+              joint=belt*(1.-t)+joint*t;
+            }
+            ${bendRobe}
+          #endif
           // Lift only the trailing ends of the Empress's robe. Pin the sash
           // and let each gore catch the ascending current at a different time.
-          if(updraft.x>0. && swatch.x==${sockets.indexOf('hips')}. && position.y<-.12){
+          if(updraft.x>0. && swatch.x==${sockets.indexOf('hips')}. && position.y<-.12 && swatch.y<60.){
             float lift=smoothstep(.12,.74,-position.y)*updraft.x;
             float wave=sin(7.*position.x+updraft.y*6.+3.*position.z);
             point.x+=lift*(position.x*.39+.062*wave);
@@ -331,6 +346,19 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           }
           if(swatch.y==9. && swatch.z>0.) point.xy*=1.+tension*(1.-smoothstep(.19,.31,position.z))*3.4;
           vec3 p=(joint*vec4(point,1.)).xyz;
+          #ifdef SORCERER
+            if(swatch.x==${sockets.indexOf('topString')}.) {
+              p-=staffPlane.xyz*min(0.,dot(staffPlane,vec4(p,1.)));
+            } else if(weave.w>0.) {
+              // The falling arms fold against the ribs. Slide the loose
+              // cuff over the torso without moving the wrist or the palm.
+              vec3 hip=sockets[${sockets.indexOf('hips')}][3].xyz;
+              vec3 spine=sockets[${sockets.indexOf('neck')}][3].xyz-hip;
+              float h=clamp(dot(p-hip,spine)/max(.001,dot(spine,spine)),0.,1.);
+              vec3 radial=p-(hip+h*spine);
+              p+=radial*max(0.,.155/max(.001,length(radial))-1.);
+            }
+          #endif
           #ifdef TEMPLE
             // The ink socket starts at the physical tip and has zero
             // scale when idle. Share just its root ring, never its span.
@@ -339,7 +367,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
               p=joint[3].xyz+joint[2].xyz*position.z+mat3(edge)*vec3(position.xy,0.);
             }
           #endif
-          vec3 norm=normalize(mat3(joint)*normal);
+          vec3 norm=normalize(mat3(joint)*clothNormal);
           #ifdef TEMPLE
             ${shatter}
           #endif
@@ -480,6 +508,16 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==17.) col=mix(vec3(.181,.324,.467),vec3(.615,.803,.878),v);
           if(k==19.) col=mix(vec3(.068,.094,.16),vec3(.297,.431,.528),v);
           if(k==21.) col=mix(vec3(.47,.26,.111),vec3(.99,.803,.56),v);
+          #ifdef SORCERER
+            vec3 deep=vec3(.278,.164,.035), silk=vec3(.89,.657,.107), trim=vec3(1.,.875,.54);
+            float fold=clamp(.21+.74*v+.22*stain+.24*fibre,0.,1.);
+            if(k==60.) col=mix(deep,silk,fold);
+            if(k==61.) col=mix(silk,trim,fold);
+            if(k==62.) col=mix(deep*.48,silk,.63*fold);
+            if(k==63.) col=mix(vec3(.14,.075,.066),vec3(.54,.34,.20),fold);
+            if(k==64.) col=mix(vec3(.91,.72,.42),paper,.31+.53*fold);
+            if(k==65.) { finishInk(vec3(1.,.995,.87)); return; }
+          #endif
           if(k==66.) col=mix(vec3(.175,.062,.045),vec3(.612,.232,.119),v);
           if(k==67.) col=mix(vec3(.314,.091,.038),vec3(.791,.333,.15),v);
           if(k==68.) col=mix(vec3(.641,.152,.032),vec3(1.,.468,.106),v);

@@ -1,0 +1,110 @@
+// WHERE THE SORCERER MAY FLY. He is a camp's enemy who floats, not a scout: `Ground` answers, for any point, whether he may
+// hover there, from data he checks on every step. He never
+//  - leaves the leash round his post, or the level;
+//  - passes over anything taller than LOW (walls, roofs, tree trunks, eaves, lintels), with a body's room to spare;
+//  - crosses a gate (open or shut), an arena seal or a barred gate, or a court's edge from either side;
+//  - crosses water (SORCERER.overWater: he may), a hazard or a cliff's edge;
+//  - hangs in dense growth, where the player could not see him.
+import type { Level, SimContext } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
+import type { Box3, Vec3 } from '../../core/math';
+import { distXZ } from '../../core/math';
+import { hazardAt } from '../enemies';
+import { FIRE } from '../shared/tuning';
+import { SORCERER } from './spells';
+
+export const FLIGHT = {
+  low: 1.2, // m: a crate or a kerb he passes over; anything taller is a wall to him
+  side: 1.0, // m kept from the side of anything tall …
+  tree: 2.0, // … and from a trunk or a cane: among trees he could not be seen
+  gate: 1.0, // m kept from a gate's, seal's or bar's box
+  cliff: 1.0, // m the ground may rise or fall over one probe
+  follow: 2.0, // m: a player who stands this much higher than the ground under him (a rock, a crate, up a slope) raises him by as much, so that he is as far out of a sword's reach and as well in view as from level ground; from higher up (a roof) he can be got at
+  probe: 0.5, // m between probes along a way
+} as const;
+
+const inXZ = (b: Box3, x: number, z: number, g = 0): boolean => x >= b.min.x - g && x <= b.max.x + g && z >= b.min.z - g && z <= b.max.z + g;
+
+export class Ground {
+  private readonly shut: Box3[] = [];
+  /** Per square metre: is it dry ground on the far side of water from his post? (asked once each) */
+  private readonly far = new Map<number, boolean>();
+  private readonly courts: { box: Box3; inside: boolean }[] = [];
+
+  constructor(
+    level: Level,
+    readonly post: Vec3,
+  ) {
+    const court = (box: Box3 | undefined) => box && this.courts.push({ box, inside: inXZ(box, post.x, post.z) });
+    for (const f of level.forts) {
+      if (f.gate) this.shut.push(f.gate);
+      this.shut.push(...(f.seal ?? []));
+      court(f.courtyard);
+      court(f.sealInside);
+    }
+    for (const g of level.barredGates ?? []) {
+      this.shut.push(...g.bar);
+      court(g.court);
+    }
+  }
+
+  /** Dry ground with water between it and his post belongs to someone else: he may hang over the water, not over that bank. */
+  private farBank(ctx: SimContext, x: number, z: number): boolean {
+    const key = Math.round(x) * 100003 + Math.round(z);
+    const known = this.far.get(key);
+    if (known !== undefined) return known;
+    const deep = (px: number, pz: number) => (ctx.physics.waterAt(px, pz)?.depth ?? 0) > FIRE.waterDepth;
+    let far = false;
+    if (!deep(x, z)) {
+      const n = Math.ceil(Math.hypot(x - this.post.x, z - this.post.z));
+      for (let i = 1; i < n && !far; i++) far = deep(this.post.x + ((x - this.post.x) * i) / n, this.post.z + ((z - this.post.z) * i) / n);
+    }
+    this.far.set(key, far);
+    return far;
+  }
+  /** The terrain, or the water's surface over it when he may fly there. */
+  top(ctx: SimContext, x: number, z: number): number {
+    const t = ctx.physics.terrainHeight(x, z);
+    return SORCERER.overWater ? Math.max(t, ctx.physics.waterAt(x, z)?.surfaceY ?? t) : t;
+  }
+  /** The height of the ground he would hover over at x / z, or null when he may not be there. */
+  at(ctx: SimContext, x: number, z: number): number | null {
+    if (Math.hypot(x - this.post.x, z - this.post.z) > SORCERER.leash) return null;
+    const lb = ctx.level.bounds;
+    if (!inXZ(lb, x, z, -1)) return null;
+    for (const b of this.shut) if (inXZ(b, x, z, FLIGHT.gate)) return null;
+    for (const c of this.courts) if (inXZ(c.box, x, z) !== c.inside) return null;
+    const ph = ctx.physics;
+    const s = FLIGHT.side;
+    const t = this.top(ctx, x, z);
+    if (SORCERER.overWater) {
+      if (ph.inZone({ min: { x: x - s, y: t - 0.5, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'killVolume') || this.farBank(ctx, x, z)) return null;
+    } else {
+      const w = ph.waterAt(x, z);
+      if ((w && w.depth > FIRE.waterDepth) || hazardAt(ph, { x, y: t, z })) return null;
+    }
+    if (ph.inZone({ min: { x: x - s, y: t, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'thicket')) return null;
+    const n = FLIGHT.tree;
+    for (const q of ph.querySolids({ min: { x: x - n, y: t + FLIGHT.low, z: z - n }, max: { x: x + n, y: t + SORCERER.height + FLIGHT.follow + BODY_SIZE.ninja.height + 0.3, z: z + n } }))
+      if (q.tag === 'trunk' || q.tag === 'cane' || inXZ(q.box, x, z, s)) return null;
+    return t;
+  }
+
+  /** How far (≤ want) he may fly from `from` along the unit `dir`. */
+  reach(ctx: SimContext, from: Vec3, dir: { x: number; z: number }, want: number): number {
+    let y = this.top(ctx, from.x, from.z);
+    let ok = 0;
+    for (let d = Math.min(FLIGHT.probe, want); ; d = Math.min(d + FLIGHT.probe, want)) {
+      const g = this.at(ctx, from.x + dir.x * d, from.z + dir.z * d);
+      if (g === null || Math.abs(g - y) > FLIGHT.cliff) return ok;
+      y = g;
+      ok = d;
+      if (d >= want - 1e-9) return ok;
+    }
+  }
+  /** Is the straight way from `a` to `b` open to him all along? */
+  open(ctx: SimContext, a: Vec3, b: Vec3): boolean {
+    const l = distXZ(a, b);
+    return l < 1e-6 || this.reach(ctx, a, { x: (b.x - a.x) / l, z: (b.z - a.z) / l }, l) >= l - 1e-6;
+  }
+}
