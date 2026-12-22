@@ -10,6 +10,7 @@ import type { Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
 import { Input, emptyInput } from '../core/input';
+import { BarredGates } from '../core/barredGates';
 import { GateController } from '../core/gates';
 import { Loop } from '../core/loop';
 import { Sim } from '../core/sim';
@@ -33,6 +34,7 @@ declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
 const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
+import { ThresholdHeal } from './threshold';
 import { BossPowers } from './bossPowers';
 import { CrossingHints, footing, pursued } from './crossingHints';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, healAtShrine, replaceGroups, resolveResumePose, resumePlayer, resumePoint, searchReturnPose, shrinesOf } from './resume';
@@ -101,6 +103,9 @@ if (params.has('newrun')) {
 }
 const loaded: RunSave | null = NEW_RUN ? null : store.load();
 const savedRun = loaded && provenWins(loaded, level);
+// barred gates (Level.barredGates): bars solid from here, so neither the shrine of a run carried onto today's map nor a resume
+// pose is ever validated inside one; the saved run's lifted gates start open. Null on a level without any: nothing below runs.
+const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedRun ? (savedRun.opened ?? []) : undefined }) : null;
 // the map has had a big update since this run was saved (mapEdition.ts): the level is built for "Continue" (the run carried
 // onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive)
 const editions = editionsOf(store.key.level);
@@ -145,12 +150,14 @@ if (saved) {
 const camSeg = { from: cam.target, to: { x: 0, y: 0, z: 0 } };
 const gates = new GateController(sim, {
   swing: true,
+  ...(barred ? { extraSolids: () => barred.solids() } : {}),
   camera: () => {
     camSeg.from = cam.target;
     cam.idealEye(camSeg.to);
     return camSeg;
   },
 });
+barred?.composeWith(() => gates.refresh()); // one owner of the dynamic-solid list
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
@@ -160,6 +167,8 @@ const pickups = Pickups.of(level);
 const powers = new BossPowers(sim.events, () => sim.actors);
 if (debugStart) powers.skip(level, debugStart.fortsBefore, player);
 if (saved) powers.resume(saved, player);
+// the full heal at the Shogun's doors (BarredGate.heal): it hears every lift, so it is built before barred.restore()
+const thresholdHeal = new ThresholdHeal(level, sim.events, sim.physics);
 // the hint at a crossing that needs a power (Level.crossings): when it shows, and which are crossed
 const crossings = new CrossingHints(level.crossings ?? [], sim.events, saved?.crossed);
 components.spawnEnemies(sim, level);
@@ -201,9 +210,11 @@ document.body.appendChild(againBtn);
 // (RunTracker's counted spawn ids: a respawned enemy re-killed or a runtime actor never counts). The RunTracker's own
 // `hit` listener runs first (it subscribed first), so `uniqueKills` already includes this kill.
 const hearts = new HeartTracker(PLAYER.hearts);
+// ?kills=N, a practice start only: he arrives with the heart pips N earlier kills would have earned, all of them full
+const priorKills = debugStart ? Math.max(0, Math.floor(Number(params.get('kills'))) || 0) : 0;
 sim.events.on('hit', (e) => {
   if (!e.killed || e.attackerId !== player.id) return;
-  const up = hearts.onKills(run.uniqueKills);
+  const up = hearts.onKills(run.uniqueKills + priorKills);
   if (up) sim.events.emit('maxHealthUp', up);
 });
 const shareLink = document.createElement('a');
@@ -403,6 +414,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
       const pt = resumePoint(level, shrineTracker.last, runSpawn);
       if (pt.name) toast(pt.name);
     }
+    if (saved) barred?.restore(); // behind the boot veil: gates opened at this load are drawn already open
     runLive = true;
     if (unseen.length) saveDue = true; // "Continue" was chosen: the save is on today's edition from here, so the card is not shown again
     if (store.role === 'reader') readerNotice(store.readerReason);
@@ -411,8 +423,9 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
   sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: spawnYaw, reason, duration: SPAWN_DURATION });
-  // the hearts he has earned (a restored run's counted kills came back with run.restore above): full at a page's start
-  enterWithHearts(hearts, run.uniqueKills, reason, player, sim.events);
+  // the hearts he has earned (a restored run's counted kills came back with run.restore above; a practice start brings its own count,
+  // `?kills=`): full at a page's start
+  enterWithHearts(hearts, run.uniqueKills + priorKills, reason, player, sim.events);
 }
 sim.events.on('playerRespawn', () => playerSpawn('respawn'));
 
@@ -431,6 +444,7 @@ sim.events.on('hit', (e) => {
   if (e.killed && e.targetId !== player.id && e.targetId < 10_000) killedIds.add(e.targetId);
 });
 sim.events.on('pickup', (e) => spentIds.add(e.id));
+sim.events.on('barredGate', () => (saveDue = true)); // a lifted gate stays open after a death or a reload
 sim.events.on('playerDied', () => (saveDue = true)); // after the RunTracker counted it (it subscribed first)
 
 function buildSave(): RunSave {
@@ -453,6 +467,7 @@ function buildSave(): RunSave {
     killed: persistableKilled(killedIds, groups, fights.beaten),
     counted: r.counted,
     spent: [...spentIds].sort((a, b) => a - b),
+    ...(barred ? { opened: barred.openedIds() } : {}),
     savedAt: 0,
     shape: levelShape(level),
     edition: currentEdition(editions),
@@ -487,12 +502,14 @@ store.onConflict = () => {
 };
 store.acquire().catch(() => undefined); // (never rejects: every lock failure turns read-only with the notice)
 
+const hasBoss = (fortId: number) => groups.some((g) => g.fortId === fortId && loadSpawns.some((s) => s.id === g.bossSpawnId));
+const inBossFight = () => fights.inFight(player.pos, level.forts, hasBoss);
+
 /** Reach check, once per step: a living, grounded player outside any boss fight, with a shrine in reach (`shrineInReach`:
  *  within 4 m, about level with it, no barrier between them) or inside one of its zones. */
 function stepShrines(): void {
   const v = player.view();
-  const hasBoss = (fortId: number) => groups.some((g) => g.fortId === fortId && loadSpawns.some((s) => s.id === g.bossSpawnId));
-  const inFight = fights.inFight(player.pos, level.forts, hasBoss);
+  const inFight = inBossFight();
   const cp = shrineTracker.step({ pos: player.pos, alive: player.alive(), grounded: v.grounded }, inFight);
   if (!cp) return;
   const pt = resumePoint(level, cp.id, runSpawn);
@@ -720,6 +737,9 @@ const loop = new Loop({
     if (run.takeResume()) resumeAfterDeath(si);
     if (level.crossings?.length && crossings.step({ pos: player.pos, alive: player.alive(), ...footing(player.motor), pursued: () => pursued(sim.actors), has: (p) => powers.abilities().includes(p) })) saveDue = true;
     gates.step();
+    barred?.step(); // after the resume, so it judges the roster as it now stands
+    // after the gates' lifts (`barredGate` is emitted before `gateHeal`); never in a spawn-in or the death beat
+    if (barred) thresholdHeal.step(player, { grounded: player.view().grounded, spawning: spawnT > 0 || run.falling, inFight: inBossFight(), beaten: fights.beaten });
     if (saveDue) {
       saveDue = false;
       writeSave();
@@ -845,9 +865,9 @@ function withCappedCompile<R>(fn: () => R): R {
 }
 const bounded = (p: Promise<void> | undefined): Promise<void> =>
   p ? Promise.race([p.catch(() => undefined), new Promise<void>((r) => setTimeout(r, LOAD_CAP_MS))]) : Promise.resolve();
-bootStage('waking the ninja…', BOOT.models);
+bootStage('grinding the ink…', BOOT.models);
 void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
-  .then(() => bootStage('grinding ink…', BOOT.warm))
+  .then(() => bootStage('summoning the ninja…', BOOT.warm))
   .then(() => frames(2)) // one chars.sync builds the actors
   // off-scene render paths (the ponds' mirror scenes into their own targets) are warmed too
   // material variants a fight switches into later (the cleaver's thrown material, Phase's translucent body): perf found

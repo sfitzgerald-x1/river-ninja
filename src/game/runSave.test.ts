@@ -695,6 +695,16 @@ describe('run save', () => {
     for (const [k, v] of others) expect(mem.map.get(k)).toBe(v);
   });
 
+  it('opened barred gates round-trip; an older save without the field (or with a broken one) still loads', () => {
+    expect(parseSave(serializeSave(sample({ opened: [7, 12] })), KEY)?.opened).toEqual([7, 12]);
+    const old = parseSave(serializeSave(sample()), KEY);
+    expect(old?.time).toBe(734.5);
+    expect(old && 'opened' in old).toBe(false);
+    const broken = parseSave(JSON.stringify({ ...sample(), opened: 'x' }), KEY);
+    expect(broken?.time).toBe(734.5);
+    expect(broken?.opened).toBeUndefined();
+  });
+
   it('a save whose boss count disagrees with its beaten forts is normalised (bosses = what the beaten forts prove)', () => {
     const over = parseSave(serializeSave(sample({ bosses: 3 })), KEY)!; // claims 3, beat 2
     expect(over.bosses).toBe(2);
