@@ -1140,7 +1140,7 @@ describe('the basics', () => {
     w.sim.add(new WandererActor(ronin(50, P(5, 20)), { shuriken: w.kit.shuriken }));
     expect(() => w.step()).toThrow(/second live actor/);
   });
-  it('reports the whole fight as finite numbers, and leaves the ground only to leap', () => {
+  it('reports the whole fight as finite numbers, and leaves the ground only to leap or for a light hop', () => {
     const w = mk([ronin(50, P(0, 8))], P(0, 0));
     manyHearts(w);
     w.alertAll();
@@ -1148,7 +1148,8 @@ describe('the basics', () => {
       const r = w.r[0];
       expect(Number.isFinite(r.pos.x + r.pos.y + r.pos.z + r.yaw)).toBe(true);
       expect(r.pos.y).toBeGreaterThan(-0.05);
-      expect(r.pos.y).toBeLessThan(act(r) === 'leap' ? W.leap.height + 0.1 : 0.1);
+      // (a light hop: 3.4 m/s up is 0.18 m, and he says so)
+      expect(r.pos.y).toBeLessThan(act(r) === 'leap' ? W.leap.height + 0.1 : r.view().footwork === 'hop' ? 0.2 : 0.1);
     });
     expect(w.r[0].stats.draws).toBeGreaterThan(1);
     expect(w.r[0].stats.cuts).toBeGreaterThan(0);
