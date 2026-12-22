@@ -249,6 +249,68 @@ describe('SLIDE-TOP: a top no body stands on', () => {
     }
     console.log(`WALL ${n} drops: longest on the top ${(worst * FIXED_DT).toFixed(2)} s from ${at}; farthest way off chosen ${far.toFixed(2)} m; ${wide} drops needed one past 2 m`);
   }, 120_000);
+  it('A FAR WAY OFF is never worse than being sent back: footing before a fall, never a kill volume, never the void', () => {
+    const TOPY = 20, slab = { id: 7135, box: box3(-2.5, -90, -2.5, 2.5, TOPY, 2.5), material: 'stone', slideTop: true } as Solid;
+    const seen = { footing: 0, back: 0 };
+    // (5 m across: footing 2 m down to the east, a kill volume everywhere else; and with the void there instead)
+    for (const kill of [true, false]) for (let q = 0; q < 16; q++) {
+      const r = rig({ x: 40, y: 18, z: 0 }, { level: (l) => {
+        pitLevel([slab], (x) => (x > 2.5 ? 18 : kill ? -30 : -79))(l);
+        if (kill) l.zones = [{ id: 1, kind: 'killVolume', box: box3(-60, -31, -60, 2.4, 10, 60) } as never];
+      } });
+      r.run(20);
+      const before = r.p.unstuckReturns, hp = r.p.health.hp;
+      putOn(r, 0, TOPY, 0, (q * Math.PI) / 8);
+      let worst = 99;
+      for (let k = 0; k < 240; k++) {
+        r.step({ yaw: (q * Math.PI) / 8 });
+        worst = Math.min(worst, r.p.pos.y);
+        expect(r.sim.physics.inZone(r.p.body.bounds(), 'killVolume'), `facing ${q}, tick ${k}`).toBe(false);
+      }
+      expect(worst, `facing ${q}: never past the footing`).toBeGreaterThan(17.5);
+      expect(r.p.health.hp).toBe(hp);
+      expect(r.p.body.grounded).toBe(true);
+      if (r.p.unstuckReturns > before) seen.back++;
+      else seen.footing++;
+    }
+    console.log(`FAR ${seen.footing} ended on the footing, ${seen.back} sent back, none in the volume or the void`);
+    expect(seen.footing).toBeGreaterThan(0);
+    expect(seen.back).toBeGreaterThan(0);
+  });
+  it('A FAR WAY OFF is no place to stay: whatever he presses he is off it, or sent back, within 2 s; never grounded, no air move given back', () => {
+    const TOPY = 20, strip = (id: number, x0: number, z0: number, x1: number, z1: number): Solid => ({ id, box: box3(x0, -30, z0, x1, TOPY, z1), material: 'stone', slideTop: true }) as Solid;
+    const r = rig({ x: 40, y: 0, z: 40 }, { level: pitLevel([strip(7131, -20, 0, 20, 1.5), strip(7132, -20, 1.5, 20, 3), strip(7133, -1.75, -2.5, 1.75, 0)], (_x, z) => (z > 30 ? 0 : -30)) });
+    r.run(20);
+    const m = r.p.body as unknown as { topExitL: number; slideTopFar: boolean; airJumpAvailable: boolean; airDashAvailable: boolean };
+    const go = (x: number, z: number, v: number, q: number | null) => {
+      putOn(r, x, TOPY, z, q === null ? (v ? Math.PI / 2 : 0) : (q * Math.PI) / 4);
+      (r.p.body.vel as { x: number }).x = v;
+      const back = r.p.unstuckReturns;
+      let k = 0, far = false;
+      for (; k < 240 && r.p.pos.y > TOPY - 0.1 && r.p.unstuckReturns === back; k++) {
+        if (q === null) r.step({ yaw: Math.PI / 2, down: v ? ['forward', 'sprint'] : [] });
+        else r.step({ yaw: (q * Math.PI) / 4, down: ['forward', 'sprint', ...(k % 7 < 3 ? ['jump'] as Action[] : [])], pressed: [...(k % 7 === 0 ? ['jump'] as Action[] : []), ...(k % 11 === 5 ? ['dodge'] as Action[] : [])] });
+        far ||= m.slideTopFar;
+        if (r.p.pos.y > TOPY - 0.1 && r.p.unstuckReturns === back) {
+          expect(r.p.body.grounded, `(${x}, ${z}) toward ${q}, tick ${k}: grounded`).toBe(false);
+          expect(m.airJumpAvailable || m.airDashAvailable, `(${x}, ${z}) toward ${q}, tick ${k}: an air move back`).toBe(false);
+        }
+      }
+      return { k, far, sent: r.p.unstuckReturns > back };
+    };
+    const spots: [number, number, number][] = [];
+    for (let x = -3; x <= 0; x += 0.25) for (let z = -2.4; z <= 2.95; z += 0.25) if (z > 0 || x > -1.75) for (const v of [0, 12.5]) if (go(x, z, v, null).far) spots.push([x, z, v]);
+    expect(spots.length, 'spots that need a way off past 2 m').toBeGreaterThan(10);
+    let worst = 0, sent = 0, n = 0;
+    for (const [x, z, v] of spots) for (let q = 0; q < 8; q++) {
+      const o = go(x, z, v, q);
+      n++;
+      worst = Math.max(worst, o.k);
+      if (o.sent) sent++;
+      expect(o.k * FIXED_DT, `(${x}, ${z}) at ${v} m/s, stick toward ${q}`).toBeLessThanOrEqual(2 + 2 * FIXED_DT);
+    }
+    console.log(`HELD ${spots.length} spots x 8 directions, jump and dodge pressed throughout: ${n} tries, longest on the top ${(worst * FIXED_DT).toFixed(2)} s, ${sent} sent back`);
+  }, 120_000);
   it('… and a slideTop with no way off within 3 m still sends him back to safe ground (an authoring mistake stays one)', () => {
     const r = rig({ x: 40, y: 0, z: 40 }, { level: pitLevel([{ id: 7134, box: box3(-6, -30, -6, 6, 20, 6), material: 'stone', slideTop: true } as Solid], (_x, z) => (z > 30 ? 0 : -30)) });
     r.run(20);

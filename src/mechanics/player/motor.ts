@@ -218,6 +218,8 @@ export const LOCAL = {
   /** … unless there is one within this many m (a wide tower's top; where a tower joins a wall), kept for as long as its way is clear. */
   topExitFar: 3,
   topExitFarCommit: 1,
+  /** s: once such a far way off was taken, he is sent back this long after he first touched the top, whatever he presses. */
+  topExitMax: 2,
   stemDeadCentre: 0.08,
   stemKeep: 0.97,
   /** …a dead-centre hit slips past at this share of speed (a bump, not a stop). */
@@ -519,6 +521,9 @@ export class Motor implements MotorView {
   /** SLIDE-TOP (contract #470): seconds his footprint has been on a flagged cap with EVERY exit blocked (no collision-free
    *  sideways path off it). The player turns this into its validated safe return (an unstuck return: no damage). */
   private slideTopBlockedT = 0;
+  /** When he first touched a slideTop in this airtime (motor time), and whether a far way off (past 2 m) was taken since. */
+  private slideTopT: number | null = null;
+  private slideTopFar = false;
   /** Seconds on a slide-off cap with every exit blocked (0 when not; the player's safe return reads it). */
   get slideTopBlocked(): number {
     return this.slideTopBlockedT;
@@ -832,6 +837,8 @@ export class Motor implements MotorView {
     this.topExitActive = false;
     this.topExitDir = null;
     this.slideTopBlockedT = 0;
+    this.slideTopT = null;
+    this.slideTopFar = false;
     this.clearQueued();
     this.skimming = false;
     this.skimSpent = false;
@@ -3491,6 +3498,13 @@ export class Motor implements MotorView {
       const f = forwardFromYaw(this.yaw);
       let od = Math.hypot(ox, oz);
       if (od < 1e-3) [ox, oz, od] = [f.x, f.z, 1];
+      // (a far way off never becomes a place to stay: topExitMax after he first touched the top he is sent back, whatever
+      //  he presses; the clock runs until he stands on ground again)
+      this.slideTopT ??= this.time;
+      if (this.slideTopFar && this.time - this.slideTopT >= LOCAL.topExitMax - 1e-9) {
+        this.slideTopBlockedT = Math.max(this.slideTopBlockedT + this.ctx.dt, LOCAL.slideTopBlockHold);
+        return { x: ox / od, z: oz / od };
+      }
       const base = Math.atan2(ox / od, oz / od);
       const sp = Math.hypot(this.vel.x, this.vel.z);
       const cands: { x: number; z: number; L: number }[] = [];
@@ -3512,12 +3526,25 @@ export class Motor implements MotorView {
       if (!fallback && this.slideTopBlockedT + this.ctx.dt >= LOCAL.slideTopBlockHold - 1e-9) {
         // NO WAY OFF WITHIN 2 m, and he is about to be sent back (so nothing changes wherever he found one before): further
         // out, the nearest first, footing or a fall; never onto another top he cannot stand on
-        for (let ring = 2.25; ring <= LOCAL.topExitFar + 1e-9 && !fallback; ring += 0.25)
-          for (let k = 0; k < 16 && !fallback; k++) {
+        // (never worse than the return it stands in for: one with footing first, else a fall onto real ground that passes
+        //  through no kill volume and no deep water)
+        let foot = false;
+        for (let ring = 2.25; ring <= LOCAL.topExitFar + 1e-9 && !foot; ring += 0.25)
+          for (let k = 0; k < 16 && !foot; k++) {
             const c = { x: Math.sin(base + (k * Math.PI) / 8), z: Math.cos(base + (k * Math.PI) / 8), L: ring };
             const x = this.pos.x + c.x * ring, z = this.pos.z + c.z * ring;
-            if (fits(x, z) && !noParkour(ph.groundHeight(x, z, y + 0.05).solid)) fallback = c;
+            if (!fits(x, z)) continue;
+            const g = ph.groundHeight(x, z, y + 0.05);
+            if (noParkour(g.solid) || !(g.y > ph.level.bounds.min.y + 2)) continue;
+            if (footing(x, z)) {
+              fallback = c;
+              foot = true;
+            } else if (!fallback) {
+              const way = { min: { x: x - BODY_R, y: g.y + 0.02, z: z - BODY_R }, max: { x: x + BODY_R, y: y + STAND_HEIGHT, z: z + BODY_R } };
+              if (!ph.inZone(way, 'killVolume') && !ph.inZone(way, 'deepWater')) fallback = c;
+            }
           }
+        if (fallback) this.slideTopFar = true;
       }
       if (fallback) { this.slideTopBlockedT = 0; return pick0({ x: fallback.x, z: fallback.z }, fallback.L); }
       this.slideTopBlockedT += this.ctx.dt;
@@ -5404,6 +5431,10 @@ export class Motor implements MotorView {
       this.topExitDir = null;
     }
     if (!this.topExitActive) this.slideTopBlockedT = 0;
+    if (c.grounded) {
+      this.slideTopT = null;
+      this.slideTopFar = false;
+    }
     this.grounded = c.grounded;
     this.groundSolid = c.grounded ? c.groundSolid : null;
     this.walls = c.walls;
