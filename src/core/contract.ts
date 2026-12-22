@@ -778,13 +778,20 @@ export interface Checkpoint {
   /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
    *  gameplay validators. */
   leg?: LegId;
-  /** A RESUME POINT (a village shrine, or the shrine at an arena's approach): once the player has reached it (within
-   *  4 m, alive, on the ground, not in a boss fight), a death or a page reload resumes the run here, with the timer still
-   *  running and deaths counted. Plain checkpoints (absent / false) are hazard-return and debug anchors only. */
+  /** A RESUME POINT (a village shrine, or the shrine at an arena's approach): once the player has reached it (alive, on
+   *  the ground, not in a boss fight, and either inside one of its `activateZones`, or within 4 m horizontally, less than
+   *  2 m above or below it, with no barrier between them: never through a wall, a shut gate, a floor or a cliff. It looks
+   *  along several lanes at two heights, so a single tree, a low prop or a rise in the ground does not hide it; levels keep
+   *  anything wider clear of the shrine's reach. `shrineInReach` in src/game/resume.ts is the test, and the level check in
+   *  shrineBarriers.ts holds every shipped level to it), a death or a page reload resumes the run here, with the timer still
+   *  running and deaths counted.
+   *  Plain checkpoints (absent / false) are hazard-return and debug anchors only.
+   *  Level rule: no shrine stands within 5 m of the far side of a barrier. */
   shrine?: boolean;
   /** Extra boxes that also count as reaching it, besides its radius. A SHRINE: the player's feet inside any box, alive,
-   *  grounded, not in a boss fight, besides the 4 m radius; e.g. the Fort shrine at the bridge's near end, whose only
-   *  activation zone covers the bridge deck, so crossing toward the fort arms it (its 4 m radius still applies too).
+   *  grounded, not in a boss fight, besides its reach by distance (see `shrine`); a zone needs no line of sight, so it must lie
+   *  wholly on the shrine's side of every barrier; e.g. the Fort shrine at the bridge's near end, whose only
+   *  activation zone covers the bridge deck, so crossing toward the fort arms it (its reach by distance still applies too).
    *  A PLAIN checkpoint: the player's feet inside any box (alive) arm it as his hazard-return anchor, exactly as his
    *  checkpoint radius does, a zone hit winning over proximity; it is never saved and never a resume point. */
   activateZones?: Box3[];
