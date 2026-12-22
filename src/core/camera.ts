@@ -1,7 +1,7 @@
 // Third-person orbit camera (pure math — no three.js). Owned by the captain.
 // The game copies `position` / `target` / `fov` into a THREE.PerspectiveCamera each frame (core/three.ts `applyCamera`).
-import type { Solid } from './contract';
-import { clamp, damp, dampAngle, dirFromYawPitch, type Vec3 } from './math';
+import type { Decor, Solid } from './contract';
+import { clamp, damp, dampAngle, dirFromYawPitch, smoothstep, type Vec3 } from './math';
 import type { PhysicsWorld } from './physics';
 
 export interface CameraRig {
@@ -30,20 +30,79 @@ export interface FollowOptions {
   /** Solids the camera looks past instead of pulling in on them. Only for a renderer that melts them (see `cameraPasses`);
    *  left out, everything stops it. Pass one function that lives as long as the camera: it runs in every frame. */
   passes?: (s: Solid) => boolean;
+  /** Beams the lens slips under while the player is under them (see `tunnelHeadroom`). It moves straight down and keeps
+   *  looking at the target. */
+  headroom?: Headroom;
 }
 
-/** Widest tree trunk (m, across) the camera looks past. */
+/** Drawn beams with no solid behind them. */
+export interface Headroom {
+  /** Metres to lower a lens that would hang at (x, y, z); 0 for none. */
+  drop(x: number, y: number, z: number): number;
+  /** Height of (x, y, z) over the foot of the gates nearest to it. */
+  above(x: number, y: number, z: number): number;
+}
+
+/** Widest tree trunk (m, across) the camera looks past; a duel's tree (`Solid.cameraTag`) at any width. */
 export const SLIM_TRUNK_M = 2;
 
 /**
  * May the camera pass this solid where the renderer melts trees (`FollowOptions.passes`)? Slim tree trunks only: in a
  * dense wood one always stands between the lens and the player, and stopping at it jams the lens at his back. The renderer melts the trunks in that line
- * (src/render/world/foliageFade.ts). Everything else, a bole over 2 m across included, still stops the camera.
+ * (src/render/world/foliageFade.ts). Everything else, a bole over 2 m across included, still stops the camera,
+ * except the one great tree men fight around (`cameraTag: 'duel-tree'`): the renderer melts that one too.
  */
 export function cameraPasses(s: Solid): boolean {
   if (s.tag !== 'trunk' || s.material !== 'wood') return false;
+  if (s.cameraTag === 'duel-tree') return true;
   const { min, max } = s.box;
   return max.x - min.x <= SLIM_TRUNK_M && max.z - min.z <= SLIM_TRUNK_M;
+}
+
+/** The thousand gates (render/world/architecture.ts draws them; at scale 1): the lowest beam's underside over the ground,
+ *  and half the width of the widest beam. */
+const GATE = { beam: 3.62, half: 3.62 } as const;
+/** How far under that beam the lens stays (m; clear of the rope and its paper strips too), and the distance from a gate (m,
+ *  on the ground) within which it is wholly under, and beyond which nothing changes. */
+const UNDER = { clear: 0.9, near: 1.2, far: 5 } as const;
+/** His feet this high over a gate's foot (m): he is on top of the gates (they are 4.76 m high; a double jump from the road
+ *  reaches 3.83), and this low: under them again. `glide`: s the lens takes from one side of the beams to the other. */
+const OVER = { on: 4.4, off: 3.9, glide: 0.4 } as const;
+
+/**
+ * The camera under the rows of gates ('torii' decor tagged 'tunnel'), for `FollowOptions.headroom`. Only a gate's posts are
+ * solid: its beams are drawn, so nothing stops the lens at them, and on a climb it hangs at just their height. Here it slips
+ * under them, by a smooth function of where it would hang; `ThirdPersonCamera.follow` keeps it over them while he is on
+ * top. Null when the level has no such gates.
+ */
+export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
+  const gates = decor.filter((d) => d.kind === 'torii' && d.tag === 'tunnel').map((d) => ({ x: d.pos.x, z: d.pos.z, c: Math.cos(d.yaw), s: Math.sin(d.yaw), foot: d.pos.y, half: GATE.half * d.scale, top: d.pos.y + GATE.beam * d.scale - UNDER.clear }));
+  if (!gates.length) return null;
+  const above = (x: number, y: number, z: number): number => {
+    let d2 = Infinity, sum = 0, all = 0;
+    for (const g of gates) d2 = Math.min(d2, (x - g.x) ** 2 + (z - g.z) ** 2);
+    for (const g of gates) {
+      const w = Math.exp((d2 - (x - g.x) ** 2 - (z - g.z) ** 2) / 4);
+      sum += w * g.foot;
+      all += w;
+    }
+    return y - sum / all;
+  };
+  const drop = (x: number, y: number, z: number): number => {
+    let near = 0, sum = 0, all = 0;
+    for (const g of gates) {
+      const dx = x - g.x, dz = z - g.z;
+      const across = Math.max(0, Math.abs(dx * g.c - dz * g.s) - g.half), along = dx * g.s + dz * g.c;
+      const d = Math.hypot(across, along);
+      if (d >= UNDER.far) continue;
+      const w = 1 - smoothstep(UNDER.near, UNDER.far, d);
+      near = Math.max(near, w);
+      sum += w * g.top;
+      all += w;
+    }
+    return all > 0 ? Math.max(0, y - sum / all) * near : 0;
+  };
+  return { drop, above };
 }
 
 export class ThirdPersonCamera implements CameraRig {
@@ -63,6 +122,10 @@ export class ThirdPersonCamera implements CameraRig {
   sensitivity = 0.0026;
   private smoothedTarget: Vec3 | null = null;
   private currentDist = 6.5;
+  /** Is he on top of the gates (`FollowOptions.headroom`), and how far the lens has come over to that side (0 … 1; null: not
+   *  known yet, taken at once). */
+  private onGates = false;
+  private over: number | null = null;
 
   /** Apply look deltas (mouse pixels or stick * dt * speed). */
   look(dx: number, dy: number): void {
@@ -92,8 +155,17 @@ export class ThirdPersonCamera implements CameraRig {
     const rz = Math.sin(this.yaw) * off;
     const target = { x: st.x + rx, y: st.y, z: st.z + rz };
     let dist = this.distance;
+    const ideal = { x: target.x - fwd.x * dist, y: target.y - fwd.y * dist, z: target.z - fwd.z * dist };
+    let drop = 0;
+    if (opts.headroom) {
+      const up = opts.headroom.above(feet.x, feet.y, feet.z);
+      this.onGates = up > (this.onGates ? OVER.off : OVER.on);
+      const goal = this.onGates ? 1 : 0, step = dt / OVER.glide;
+      this.over = this.over === null ? goal : clamp(goal, this.over - step, this.over + step);
+      drop = opts.headroom.drop(ideal.x, ideal.y, ideal.z) * (1 - smoothstep(0, 1, this.over));
+    }
+    ideal.y -= drop;
     if (physics) {
-      const ideal = { x: target.x - fwd.x * dist, y: target.y - fwd.y * dist, z: target.z - fwd.z * dist };
       const hit = physics.raycast(target, ideal, opts.passes);
       if (hit) dist = Math.max(this.minDistance * 0.5, hit.t * dist - 0.3);
     }
@@ -102,7 +174,7 @@ export class ThirdPersonCamera implements CameraRig {
     this.target = { x: target.x, y: target.y, z: target.z };
     this.position = {
       x: target.x - fwd.x * this.currentDist,
-      y: target.y - fwd.y * this.currentDist,
+      y: target.y - fwd.y * this.currentDist - (drop > 0 ? (drop * this.currentDist) / this.distance : 0),
       z: target.z - fwd.z * this.currentDist,
     };
   }
@@ -112,6 +184,8 @@ export class ThirdPersonCamera implements CameraRig {
     this.yaw = yaw;
     this.smoothedTarget = null;
     this.currentDist = this.distance;
+    this.onGates = false;
+    this.over = null;
     this.follow(feet, 1, null);
   }
 

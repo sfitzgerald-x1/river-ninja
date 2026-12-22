@@ -110,7 +110,7 @@ describe('the gorge above the cliff', () => {
 
       // NOTHING HANGS OVER IT OR STANDS IN IT but the crossing's own decks (the lead: an old ford's stepping stones were a way across on
       // seeds 9, 11 and 12): any solid reaching in over the cut, rim to rim, from the cliff's line to the fortress wall's face
-      const OWN = /^(bridge-span|broken-bridge|curtain|curtain-tower|water-gate|gorge-rib|gorge-cap)$/;
+      const OWN = /^(bridge-span|bridge-pillar|bridge-crumble|curtain|curtain-tower|water-gate|gorge-rib|gorge-cap)$/;
       for (const q of level.solids) {
         const { min, max } = q.box;
         if (max.z <= G.z0 + 0.5 || min.z >= G.z1 + 0.9 || OWN.test(q.tag ?? '')) continue;
@@ -142,7 +142,7 @@ describe('the gorge above the cliff', () => {
               if (!level.solids.some((q) => q !== s && x > q.box.min.x && x < q.box.max.x && y > q.box.min.y && y < q.box.max.y && z > q.box.min.z && z < q.box.max.z)) note(`a crevice ${gap.toFixed(2)} m wide beside tower #${s.id} at (${x.toFixed(2)}, ${y}, ${z})`);
             }
       }
-      if (ribs !== 1) note(`${ribs} ribs beside the towers (1 at x 60)`);
+      if (ribs !== G.rib.tops.length) note(`${ribs} rib stones beside the towers (${G.rib.tops.length} at x 60)`);
 
       // THE FLOOD
       type Node = { x: number; z: number; y: number; k: string };
@@ -157,8 +157,8 @@ describe('the gorge above the cliff', () => {
         }
       for (const s of level.solids) {
         const { min, max } = s.box;
-        // (the broken bridge is the way over that is meant: `brokenBridge.test`; here, every other)
-        if (/^(bridge-span|broken-bridge)/.test(s.tag ?? '') || s.slideTop) continue;
+        // (the stone bridge is the way over that is meant: `stoneBridge.test`; here, every other)
+        if (/^bridge-span/.test(s.tag ?? '') || s.slideTop) continue;
         if (s.tag === 'trunk' || max.x < 0 || min.x > 136 || max.z < 640 || min.z > 752 || max.y > 200 || max.x - min.x < 0.5 || max.z - min.z < 0.5) continue;
         for (let x = min.x + 0.25; x <= max.x; x += Math.max(2, (max.x - min.x) / 20)) {
           const z = (min.z + max.z) / 2;
