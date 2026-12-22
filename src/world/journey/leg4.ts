@@ -23,6 +23,7 @@ import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
 import { forestHuntAfterStretch } from './forestHunt';
 import { addPostStretch } from './postStretch';
+import { newValleyAfterStretch } from '../newValley';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -602,6 +603,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
   // THE HUNTERS' FOREST (the user's "build it as drawn"; the lead's fd85add8): replaces the old loop on the forest's floor, after
   // the stretch, in new coordinates — LAST of leg 4's post-stretch jobs (F5's and the brook's run first)
+  // (THE NEW VALLEY first — bridges, the higher ground, the climb: its order is `newValley.ts`, the terrain coder's)
+  addPostStretch(P.out, newValleyAfterStretch);
   addPostStretch(P.out, forestHuntAfterStretch);
   return P.out;
 }

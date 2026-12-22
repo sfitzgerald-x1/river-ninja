@@ -26,6 +26,11 @@ import { RELIEF_OF } from './ascent/build';
 import { LEG4_LOOP_CLEARINGS, LEG4_LOOP_SHELF, LEG4_ROAD_LOOP } from './relief';
 
 export const FOREST_GROUND_ON = { on: true };
+/** THE NEW VALLEY (the user's map, the captain's 6c80654d): the valley back at its full width — no spur, no ridge beside the
+ *  stair, no lowered east wall, no tarn (the brook runs into the river again). What stays of this file: the rock shoulder and
+ *  the deep pool at the old fall (z 530 … 540: nobody comes up the river round the Ronin) and the west foot. The cliff and the
+ *  higher ground: `northLift.ts` */
+export const NEW_VALLEY = { on: true };
 export const FOREST_GROUND = {
   /** the knife's rise, m per m (71.6°: ≥ 70°) */
   k: 3,
@@ -145,7 +150,7 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
   const crest: ForestGroundRecord['crest'] = [];
   // (1) THE SPUR, (3) THE RIDGE and (5) THE NOTCH — one knife: per row, the river face from the water's west edge, the forest
   // face from the floor `width` m west of it, the north tip's face, the notch's two faces
-  for (let r = row(F.spur.z0); r <= row(F.spur.z1 + 8); r++) {
+  for (let r = row(F.spur.z0); r <= row(F.spur.z1 + 8) && !NEW_VALLEY.on; r++) {
     const z = Z(r);
     const rv = R.at(Math.min(Math.max(z, 543.1), 768));
     if (!rv) continue;
@@ -172,7 +177,7 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
   }
   // (3) the ridge at the stair top's east side: x from the stair's side to the spur, rising from the forest floor's south edge
   // (north) and from leg 3's ground (south) to a knife; its west end a sheer step at x 44, beside the stair
-  for (let r = row(F.ridge.z0); r <= row(F.ridge.z1); r++) {
+  for (let r = row(F.ridge.z0); r <= row(F.ridge.z1) && !NEW_VALLEY.on; r++) {
     const z = Z(r);
     const rv = R.at(Math.max(z, 543.1));
     if (!rv) continue;
@@ -186,7 +191,7 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
     }
   }
   // (2) THE EAST WALL: from the water's east edge up to the rim, capped at the rim's height on its row
-  for (let r = row(F.wall.z0); r <= row(F.wall.z1); r++) {
+  for (let r = row(F.wall.z0); r <= row(NEW_VALLEY.on ? F.wall.z0 + 2 : F.wall.z1); r++) {
     const z = Z(r);
     const rv = R.at(Math.max(z, 543.1));
     if (!rv) continue;
@@ -240,7 +245,7 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
       const S = F.spurSouth;
       // (on through the spur's first rows to the fall's lip row: where the ridge's knife meets the spur's the crest stood at
       // 80, 6.1 m over seed 7's 73.9 m shelf on the ridge's south side — the knife's planes lift it to 82 and up)
-      for (let r = row(S.z0); r <= row(F.channel.z0); r++) {
+      for (let r = row(S.z0); r <= row(F.channel.z0) && !NEW_VALLEY.on; r++) {
         const z = Z(r);
         const L = lowAt(z);
         const eW = L.x - L.w / 2;
@@ -258,7 +263,7 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
   // physics sees it (the reach's round end at the fall's lip included)
   {
     const water = new PhysicsWorld({ terrain: t, solids: [], zones: [], rivers: [...level.rivers] } as unknown as Level);
-    for (let r = row(F.channel.z0); r <= row(F.spur.z1); r++) {
+    for (let r = row(F.channel.z0); r <= row(F.spur.z1) && !NEW_VALLEY.on; r++) {
       const z = Z(r);
       const rv = R.at(Math.max(z, 543.1));
       if (!rv) continue;
@@ -280,7 +285,7 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
     // reads too steep to stand on, the fall's face a metre south of it)
     const rL = row(F.channel.z0);
     const rv = R.at(543.1);
-    if (rv)
+    if (rv && !NEW_VALLEY.on)
       for (let c = col(rv.x - rv.w / 2); c <= col(rv.x + rv.w / 2); c++) {
         const i = rL * C + c;
         const lipBed = 61.5 - F.channel.lip;
@@ -307,7 +312,7 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
   }
   // (4) THE TARN: a bowl 0.55 m under its surface to r 4.5, its banks up to the surface at r 6, blended to the ground by r 8;
   // the brook's dry bed east of it filled to the floor beside it
-  {
+  if (!NEW_VALLEY.on) {
     const T = F.tarn;
     for (let r = row(T.z - T.r - T.blend); r <= row(T.z + T.r + T.blend); r++)
       for (let c = col(T.x - T.r - T.blend); c <= col(T.x + T.r + T.blend); c++) {
