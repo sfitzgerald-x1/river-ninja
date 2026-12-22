@@ -96,6 +96,9 @@ export const BANDIT_AI = {
   windupTurnRate: 5, // rad/s tracking during the wind-up; locked while active
   turnRate: 9,
   rearm: 0.6, // s after its strike before it may take a melee token again
+  shieldGap: 0.75, // m between bodies, a lieutenant's men in line behind him
+  coverRadius: 4.5, // m they look for something solid to stand behind, a few straight steps away (a walk round it in the open costs more than it saves)
+  coverOff: 4, // m from the player in plan: the foot of his perch is no cover, one step to its edge and he sees them
   overhead: 1.6, // m the player's feet above its own beyond which it cannot reach (it waits below)
   maxDrop: 1.5, // m: it is never pushed (nor shuffles, nor patrols) off a deeper drop; a move it CHOOSES: comeDownLimit
   comeDownNear: 3.5, // m (XZ): a player this near but too far below to swing at — it steps off beside him
@@ -165,6 +168,10 @@ export interface SquadLeader {
   readonly id: number;
   alive(): boolean;
   holds(): boolean;
+  readonly pos: Vec3;
+  /** Where the player stands out of their reach, up on a perch — until he is down and has LANDED; else null. While it is
+   *  set his men keep out of the throwing line and none of them begins a strike. */
+  besieged(): Readonly<Vec3> | null;
 }
 export const LEADER_OF_SQUAD = new WeakMap<Squad, SquadLeader>();
 
@@ -189,6 +196,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
 
+  /** Its standing height, m: what is hit, and what every clearance on its way asks for (a taller kind sets its own). */
+  protected readonly stand: number = H;
   protected readonly rng: Rng;
   private readonly steer: Steering;
   private readonly variance: { speed: number; cooldown: number };
@@ -354,7 +363,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   bounds(): Box3 {
     // a body that has left takes no room anywhere (nothing can collide with or target it)
     if (this.left) return GONE_BOX;
-    return this.boundsMemo.get(this.pos, R, this.lowPose() ? BANDIT_AI.seatedHeight : H);
+    return this.boundsMemo.get(this.pos, R, this.lowPose() ? BANDIT_AI.seatedHeight : this.stand);
   }
   private readonly boundsMemo = new BoundsMemo();
   private lowPose(): boolean {
@@ -653,10 +662,10 @@ export class BanditActor implements EnemyActor, HoldMember {
     for (const r of [0.6, 0.9, 1.2, VAULT_ALT_RADIUS])
       for (let k = 0; k < 8; k++) {
         const a = (k / 8) * Math.PI * 2;
-        const spot = standable(ctx.physics, o.x + Math.sin(a) * r, o.z + Math.cos(a) * r, o.y, R, H);
+        const spot = standable(ctx.physics, o.x + Math.sin(a) * r, o.z + Math.cos(a) * r, o.y, R, this.stand);
         if (!spot || distXZ(spot, o) > VAULT_ALT_RADIUS + 1e-6 || Math.abs(spot.y - o.y) > VAULT_ALT_DY) continue;
-        if (this.landingTaken(ctx, spot) || hazardFor(ctx.physics, spot, R, H)) continue;
-        if (!vaultArcClear(ctx.physics, this.pos, spot, len, ctx.dt, R, H, 0) || this.arcMeetsBody(ctx, this.pos, spot, len, 0)) continue;
+        if (this.landingTaken(ctx, spot) || hazardFor(ctx.physics, spot, R, this.stand)) continue;
+        if (!vaultArcClear(ctx.physics, this.pos, spot, len, ctx.dt, R, this.stand, 0) || this.arcMeetsBody(ctx, this.pos, spot, len, 0)) continue;
         cands.push(spot);
       }
     if (!cands.length) return false;
@@ -684,7 +693,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
   /** Does a body of ours at `q` overlap a living actor (the player included) where it stands now? */
   private bodyOverlapAt(ctx: SimContext, q: Vec3): boolean {
-    const box = bodyBox({ pos: q, radius: R, height: H });
+    const box = bodyBox({ pos: q, radius: R, height: this.stand });
     for (const o of ctx.actors) if (o !== this && o.alive() && boxesOverlap(box, o.bounds())) return true;
     return false;
   }
@@ -694,7 +703,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     for (let k = 1; k <= n; k++) {
       const f = k / n;
       const x = { x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f, z: p.z + (q.z - p.z) * f };
-      if (!ctx.physics.isFree(bodyBox({ pos: { x: x.x, y: x.y + 0.02, z: x.z }, radius: R - 0.01, height: H - 0.04 }))) return false;
+      if (!ctx.physics.isFree(bodyBox({ pos: { x: x.x, y: x.y + 0.02, z: x.z }, radius: R - 0.01, height: this.stand - 0.04 }))) return false;
       if (this.bodyOverlapAt(ctx, x)) return false;
     }
     return true;
@@ -1098,7 +1107,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   private holdSupport(ctx: SimContext): boolean {
     const p = this.pos;
     // (#470 gate C, in front of the cache — checked on every call; the cache and its key exactly as on main)
-    if (supportOnCap(ctx.physics, p.x, p.y, p.z, R, H)) return false;
+    if (supportOnCap(ctx.physics, p.x, p.y, p.z, R, this.stand)) return false;
     const v = ctx.physics.dynamicVersion();
     const n = ctx.level.solids.length;
     const c = this.holdAt;
@@ -1106,7 +1115,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.05, this.groundOut);
     let ok = Number.isFinite(g.y) && Math.abs(p.y - g.y) <= 0.02 && (g.solid === null || ctx.level.solids.includes(g.solid));
     if (ok) {
-      const body = bodyBox({ pos: p, radius: R + 0.02, height: H + 0.02 });
+      const body = bodyBox({ pos: p, radius: R + 0.02, height: this.stand + 0.02 });
       for (const d of ctx.physics.dynamicSolids()) if (boxesOverlap(body, d.box)) ok = false;
     }
     this.holdAt = { x: p.x, y: p.y, z: p.z, v, n, ok };
@@ -1209,7 +1218,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     const p = this.pos;
     // (#470 gate C, IN FRONT of the cache — checked on every call, the cache and its key exactly as on main: a slideTop cap
     //  under the footprint is no support; with nothing flagged near, a broad-phase compare and on to the cached answer)
-    if (supportOnCap(ctx.physics, p.x, p.y, p.z, R, H)) return false;
+    if (supportOnCap(ctx.physics, p.x, p.y, p.z, R, this.stand)) return false;
     const c = this.supportAt;
     if (c && c.x === p.x && c.y === p.y && c.z === p.z) return this.supportStatic;
     const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.05, this.groundOut);
@@ -1461,7 +1470,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   // ---------------------------------------------------------------- on foot
   protected moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
     this.dropLimit = this.comeDownLimit(ctx);
-    if (hazardFor(ctx.physics, this.pos, R, H)) {
+    if (hazardFor(ctx.physics, this.pos, R, this.stand)) {
       // standing in a hazard (knocked there, spawned there): the steerer refuses every probe — walk straight out
       const dx = goal.x - this.pos.x;
       const dz = goal.z - this.pos.z;
@@ -1570,10 +1579,10 @@ export class BanditActor implements EnemyActor, HoldMember {
     let bestD = Infinity;
     for (const r of [1.4, 2.2])
       for (let a = 0; a < 360; a += 30) {
-        const q = standable(ctx.physics, tp.x + Math.sin(base + deg(a)) * r, tp.z + Math.cos(base + deg(a)) * r, tp.y, R, H);
+        const q = standable(ctx.physics, tp.x + Math.sin(base + deg(a)) * r, tp.z + Math.cos(base + deg(a)) * r, tp.y, R, this.stand);
         if (!q || this.pos.y - q.y <= BANDIT_AI.swingDy) continue; // (not the ledge itself)
         const d = distXZ(this.pos, q);
-        if (d >= bestD || ctx.actors.some((o) => o !== this && o.alive() && distXZ(o.pos, q) < 2 * R + 0.1 && Math.abs(o.pos.y - q.y) < H)) continue;
+        if (d >= bestD || ctx.actors.some((o) => o !== this && o.alive() && distXZ(o.pos, q) < 2 * R + 0.1 && Math.abs(o.pos.y - q.y) < this.stand)) continue;
         if (!this.clearWayDown(ctx, q, tp)) continue;
         best = q;
         bestD = d;
@@ -1593,7 +1602,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       const x = this.pos.x + ((q.x - this.pos.x) * i) / n;
       const z = this.pos.z + ((q.z - this.pos.z) * i) / n;
       if (!this.supported(ctx, this.pos, x, z)) return false;
-      if (!ctx.physics.isFree(bodyBox({ pos: { x, y: this.pos.y + 0.05, z }, radius: R * 0.9, height: H - 0.1 }))) return false;
+      if (!ctx.physics.isFree(bodyBox({ pos: { x, y: this.pos.y + 0.05, z }, radius: R * 0.9, height: this.stand - 0.1 }))) return false;
       if (Math.hypot(x - tp.x, z - tp.z) < Math.min(start, 2 * R) - 0.05) return false;
     }
     return true;
@@ -1627,7 +1636,7 @@ export class BanditActor implements EnemyActor, HoldMember {
         if (!this.supported(ctx, this.pos, x, z)) break;
         const g = ctx.physics.groundHeight(x, z, this.pos.y + MOVE.stepHeight + 0.05).y;
         if (this.pos.y - g <= BANDIT_AI.swingDy) continue; // (still up)
-        const q = standable(ctx.physics, x, z, g, R, H);
+        const q = standable(ctx.physics, x, z, g, R, this.stand);
         if (q && this.clearWayDown(ctx, q, tp)) {
           best = q;
           bestD = d;
@@ -1673,7 +1682,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   private bodyFreeAhead(ctx: SimContext, d: Vec3): boolean {
     const x = this.pos.x + d.x * 0.5;
     const z = this.pos.z + d.z * 0.5;
-    return ctx.physics.isFree(bodyBox({ pos: { x, y: this.pos.y + MOVE.stepHeight + 0.02, z }, radius: R * 0.9, height: H - MOVE.stepHeight - 0.05 }));
+    return ctx.physics.isFree(bodyBox({ pos: { x, y: this.pos.y + MOVE.stepHeight + 0.02, z }, radius: R * 0.9, height: this.stand - MOVE.stepHeight - 0.05 }));
   }
 
   /** The motor's footing rule along `dir` over the next 0.75 m (sampled from 3 cm: a cut corner is refused too). */
@@ -1792,6 +1801,12 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
 
   protected combat(ctx: SimContext): void {
+    const lead = this.squad ? LEADER_OF_SQUAD.get(this.squad) : undefined;
+    const perch = lead && lead.id !== this.id && lead.alive() ? lead.besieged() : null;
+    if (perch) {
+      this.keepOutOfLine(ctx, lead!, perch);
+      return;
+    }
     const t = this.target(ctx);
     if (!t) {
       this.releaseMelee();
@@ -1800,7 +1815,7 @@ export class BanditActor implements EnemyActor, HoldMember {
         // its King's fight goes on: a slow spread round the player's last known position
         const lk = this.lastKnown;
         if (!this.searchGoal || ctx.time >= this.searchUntil || distXZ(this.pos, this.searchGoal) <= 0.8 || distXZ(this.searchGoal, lk) > 6.5) {
-          this.searchGoal = searchSpot(ctx, this.rng, lk, this.pos.y, R, H) ?? { ...lk };
+          this.searchGoal = searchSpot(ctx, this.rng, lk, this.pos.y, R, this.stand) ?? { ...lk };
           this.searchUntil = ctx.time + 4;
         }
         this.moveTo(ctx, king.campWaypoint(ctx, this.pos, this.searchGoal), NINJA.investigateSpeed, 0.6);
@@ -1887,6 +1902,66 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.wantYaw = flank && distXZ(this.pos, flank) > 0.6 ? this.wantYaw : want;
   }
 
+  /** A LIEUTENANT's man while the player throws from a perch: behind something solid a few steps away if there is, else behind
+   *  the lieutenant's raised guard, on the line from the perch. */
+  private keepOutOfLine(ctx: SimContext, lead: SquadLeader, perch: Readonly<Vec3>): void {
+    this.releaseMelee();
+    this.resetStuck();
+    this.detour = null;
+    if (ctx.time >= this.coverAt) {
+      this.coverAt = ctx.time + 0.5;
+      this.cover = this.findCover(ctx, perch);
+    }
+    let goal = this.cover;
+    if (!goal) {
+      let k = 1;
+      for (const m of this.squad!.members.values()) if (m.id !== lead.id && m.id < this.id && m.alive()) k++;
+      const dx = lead.pos.x - perch.x;
+      const dz = lead.pos.z - perch.z;
+      const l = Math.max(Math.hypot(dx, dz), 1e-3);
+      const ux = dx / l;
+      const uz = dz / l;
+      goal = { x: lead.pos.x + ux * BANDIT_AI.shieldGap * k, y: lead.pos.y, z: lead.pos.z + uz * BANDIT_AI.shieldGap * k };
+      // still in FRONT of him, he in the way: round his side first (he is falling back meanwhile)
+      const mx = this.pos.x - lead.pos.x;
+      const mz = this.pos.z - lead.pos.z;
+      const side = mx * uz - mz * ux;
+      if (mx * ux + mz * uz < 0.35 && Math.abs(side) < 0.95) {
+        const s = side < 0 ? -1.15 : 1.15;
+        goal = { x: lead.pos.x + ux * 0.8 + uz * s, y: lead.pos.y, z: lead.pos.z + uz * 0.8 - ux * s };
+      }
+    }
+    if (distXZ(this.pos, goal) > 0.12) {
+      this.moveTo(ctx, goal, BANDIT.chaseSpeed, 0.1);
+    }
+    this.wantYaw = yawToward(this.pos, perch);
+  }
+  private cover: Vec3 | null = null;
+  private coverAt = -Infinity;
+  /** The nearest place within coverRadius that no throw from the perch reaches: where it stands, if that is one. */
+  private findCover(ctx: SimContext, perch: Readonly<Vec3>): Vec3 | null {
+    if (this.hiddenFrom(ctx, perch, this.pos)) return { ...this.pos };
+    if (this.cover && this.hiddenFrom(ctx, perch, this.cover)) return this.cover;
+    for (let r = 1.5; r <= BANDIT_AI.coverRadius + 1e-9; r += 1.5)
+      for (let k = 0; k < 16; k++) {
+        const a = (k * Math.PI) / 8;
+        const q = standable(ctx.physics, this.pos.x + Math.sin(a) * r, this.pos.z + Math.cos(a) * r, this.pos.y, R, this.stand);
+        if (q && this.reachable(ctx, q) && this.hiddenFrom(ctx, perch, q) && !hazardFor(ctx.physics, q, R, this.stand)) return q;
+      }
+    return null;
+  }
+  /** Is a body at `q` hidden from throws off the perch: knees, chest and head, on both sides? */
+  private hiddenFrom(ctx: SimContext, perch: Readonly<Vec3>, q: Vec3): boolean {
+    const dx = q.x - perch.x;
+    const dz = q.z - perch.z;
+    const l = Math.hypot(dx, dz);
+    if (l < BANDIT_AI.coverOff) return false;
+    for (const y of [0.3, 1, this.stand - 0.05])
+      for (const s of [-R, 0, R])
+        if (ctx.physics.lineOfSight(setV(LOS_A, perch.x, perch.y + 1.2, perch.z), setV(LOS_B, q.x + (dz / l) * s, q.y + y, q.z - (dx / l) * s))) return false;
+    return true;
+  }
+
   /** Its group's King, while he is engaged in the open camp (null otherwise, and for a bandit of no King). */
   private pursuingKing(): SquadKing | null {
     const k = this.squad ? KING_OF_SQUAD.get(this.squad) : undefined;
@@ -1919,7 +1994,7 @@ export class BanditActor implements EnemyActor, HoldMember {
    *  retried after 2 s), about 4 m ahead; null without a route. */
   private planGen = 0;
   private routeWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
-    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, R, H, BANDIT_AI.maxDrop);
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, R, this.stand, BANDIT_AI.maxDrop);
     // a gate or seal opened or closed since this route was made: it is void
     const g = this.planner.sync();
     if (g !== this.planGen) {
@@ -1985,7 +2060,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       for (const extra of [0, 20, 40]) {
         const b = base + side * (need + deg(extra));
         if (!clear(b)) continue;
-        const q = standable(ctx.physics, tp.x + Math.sin(b) * r, tp.z + Math.cos(b) * r, this.pos.y, R, H);
+        const q = standable(ctx.physics, tp.x + Math.sin(b) * r, tp.z + Math.cos(b) * r, this.pos.y, R, this.stand);
         if (!q || !this.reachable(ctx, q)) continue;
         const d = Math.abs(angleDiff(mine, b));
         if (d < bestD) {
@@ -2056,7 +2131,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     const side = this.stuckTries % 2 ? 1 : -1;
     for (const a of [70, 110, 40, 150]) {
       const b = away + side * deg(a);
-      const q = standable(ctx.physics, tp.x + Math.sin(b) * Math.max(3.5, d), tp.z + Math.cos(b) * Math.max(3.5, d), this.pos.y, R, H);
+      const q = standable(ctx.physics, tp.x + Math.sin(b) * Math.max(3.5, d), tp.z + Math.cos(b) * Math.max(3.5, d), this.pos.y, R, this.stand);
       if (!q || !this.reachable(ctx, q)) continue;
       this.detour = q;
       this.detourArrive = 0.5;
@@ -2094,6 +2169,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (BANDIT_KING.henchmen.holdInOpenings && KING_OF_SQUAD.get(sq)?.inOpening()) return false; // K9: his openings are his own
     if (w.size >= BANDIT.maxWindups) return false;
     const lead = LEADER_OF_SQUAD.get(sq);
+    if (lead && lead.alive() && lead.besieged()) return false;
     if (lead && (w.size > 0 || (lead.id !== this.id && lead.alive() && lead.holds()))) return false;
     if (!sq.canSlash(this.id, landAt)) return false;
     if (!sq.requestMelee(this.id)) return false;
@@ -2200,7 +2276,7 @@ export class BanditActor implements EnemyActor, HoldMember {
           this.vaultFrom = this.vaultTo = this.vaultOrig = null;
           // (#470 gate B) landing on a slideTop cap (moved under the landing after take-off): handed off — not grounded,
           // no `land`; the vault ends and his NOTREE shed (the shared exit, home if boxed in) takes him from the air
-          const capped = arriveOnCap(ctx.physics, this.pos.x, this.pos.y, this.pos.z, R, H);
+          const capped = arriveOnCap(ctx.physics, this.pos.x, this.pos.y, this.pos.z, R, this.stand);
           this.grounded = !capped;
           this.endAction();
           if (!capped) ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: 6 });
@@ -2314,7 +2390,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (!this.dead && !this.topExit) {
       // crowding: the separation push moves the body through physics — its RESOLVED pose must be safe too (B1)
       const before = { ...this.pos };
-      applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
+      applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: this.stand }, this.grounded);
       if ((this.pos.x !== before.x || this.pos.z !== before.z) && !this.safeMove(ctx, before, BANDIT_AI.maxDrop)) this.setPos(before); // (a mate's push, not its own step)
     }
     // never a step (voluntary or pushed) into a hazard or off a drop deeper than BANDIT_AI.maxDrop
@@ -2335,7 +2411,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.yaw = wrapAngle(this.yaw + clamp(d, -rate * dt, rate * dt));
     }
     this.vel.y = applyGravity(this.vel.y, dt);
-    const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
+    const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: this.stand };
     const opts = { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown };
     const before = { ...this.pos };
     const velBefore = { ...this.vel };
@@ -2383,7 +2459,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
 
   protected supported(ctx: SimContext, from: Vec3, x: number, z: number): boolean {
-    return supportedAt(ctx.physics, from, x, z, R, H, this.pushing ? BANDIT_AI.maxDrop : this.dropLimit);
+    return supportedAt(ctx.physics, from, x, z, R, this.stand, this.pushing ? BANDIT_AI.maxDrop : this.dropLimit);
   }
 
   /** Move the body in place (the motor's Body shares this.pos). */
@@ -2398,10 +2474,10 @@ export class BanditActor implements EnemyActor, HoldMember {
    * step leaves it to come down) not in a hazard either, and that support at most maxDrop below the support it left?
    */
   private safePose(ctx: SimContext, from: Vec3, p: Vec3, maxDrop: number): boolean {
-    if (hazardFor(ctx.physics, p, R, H)) return false;
+    if (hazardFor(ctx.physics, p, R, this.stand)) return false;
     const gFrom = ctx.physics.groundHeight(from.x, from.z, from.y + MOVE.stepHeight + 0.05).y;
     const gNew = ctx.physics.groundHeight(p.x, p.z, Math.max(p.y, from.y) + MOVE.stepHeight + 0.05).y;
-    if (p.y - gNew > 0.05 && hazardFor(ctx.physics, { x: p.x, y: gNew, z: p.z }, R, H)) return false;
+    if (p.y - gNew > 0.05 && hazardFor(ctx.physics, { x: p.x, y: gNew, z: p.z }, R, this.stand)) return false;
     return gFrom - gNew <= maxDrop + 0.02;
   }
   /** The move from `before` to the current pose is acceptable (or `before` itself was already unsafe: never trapped). */
@@ -2496,7 +2572,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       grounded: this.grounded,
       wallNormal: null,
       climbDir: null,
-      height: this.lowPose() ? BANDIT_AI.seatedHeight : H,
+      height: this.lowPose() ? BANDIT_AI.seatedHeight : this.stand,
       hp: this.health.hp,
       maxHp: this.health.max,
       invulnerable: this.action === 'vault',
