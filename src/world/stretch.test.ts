@@ -340,3 +340,209 @@ describe("the stretched level's own edges", () => {
       expect(near, 'reached ground near the bounds').toEqual([]);
     }, T);
 });
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// THE STRETCH's ONE RULE (the lead's ruling on Sol's review of #481): the stretched level is main's level with every record
+// either IDENTICAL (its block's dz is zero: everything south of the first cut) or RIGIDLY TRANSLATED by its block's dz — an
+// enemy by ITS POST's block, every point it carries with it — except the NAMED exceptions: what a post-stretch job re-placed
+// or added (its record, `replaced`), a natural piece across a cut (moved whole by its centre's block), a zone or a line that
+// spans a cut (stretched with it), the three re-planned areas' own lists. Nothing is deleted; nothing else changes value.
+import { arenasOf } from './ascent/arenaKit';
+import { crestPines } from '../render/world/crest';
+import { parsePrebuilt, prebuiltJson } from '../game/prebuiltLevel';
+
+const SEEDS12 = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
+const SEEDS3 = longForm() ? [1, 2, 3] : [1];
+/** every field of `Level`, classified: a key not listed here FAILS the invariant (a field added later is never forgotten) */
+const LEVEL_FIELDS: Record<string, 'same' | 'records' | 'spawns' | 'lines' | 'rivers' | 'bounds' | 'ground' | 'far'> = {
+  name: 'same', preview: 'same', backdrop: 'same',
+  solids: 'records', zones: 'records', decor: 'records', checkpoints: 'records', forts: 'records', falls: 'records', sections: 'records', routes: 'records', pickups: 'records', hunts: 'records',
+  spawns: 'spawns', paths: 'lines', rivers: 'rivers', bounds: 'bounds',
+  // (the grid's rows and the far fields: the rows above, and the terrain coder's far-field rows)
+  terrain: 'ground', farTerrain: 'far',
+};
+const isDirKey = (k: string) => /dir|normal|facing|forward|heading/i.test(k);
+/** a deep copy with every point's z and every box's z moved by `d` (directions never move) */
+function shift<T>(o: T, d: number, key = ''): T {
+  if (!o || typeof o !== 'object' || isDirKey(key)) return o;
+  if (Array.isArray(o)) return o.map((e) => shift(e, d, key)) as T;
+  const r: Record<string, unknown> = {};
+  const p = o as Record<string, unknown>;
+  const point = typeof p.x === 'number' && typeof p.z === 'number';
+  for (const [k, v] of Object.entries(p)) r[k] = k === 'z' && point ? (v as number) + d : shift(v, k === 'min' || k === 'max' ? d : d, k);
+  return r as T;
+}
+/** the blocks (old z) a record's own points and boxes lie in */
+function blocksOfRec(o: unknown, cuts: { z: number }[]): Set<number> {
+  const out = new Set<number>();
+  const blk = (z: number) => cuts.filter((c) => z > c.z + 1e-9).length;
+  const go = (v: unknown, key = ''): void => {
+    if (!v || typeof v !== 'object' || isDirKey(key)) return;
+    if (Array.isArray(v)) return v.forEach((e) => go(e, key));
+    const q = v as Record<string, unknown>;
+    if (q.min && q.max && typeof (q.min as { z?: unknown }).z === 'number') {
+      out.add(blk((q.min as { z: number }).z + 1e-6));
+      out.add(blk((q.max as { z: number }).z - 1e-6));
+    } else if (typeof q.x === 'number' && typeof q.z === 'number') out.add(blk(q.z as number));
+    for (const [k, e] of Object.entries(q)) if (k !== 'min' && k !== 'max') go(e, k);
+  };
+  go(o);
+  return out;
+}
+const canon = (o: unknown): string => JSON.stringify(o, (_k, v) => (typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v));
+
+describe("the stretch's one rule: every field of the level classified; every record identical or rigidly translated by its block, exceptions named", () => {
+  for (const seed of SEEDS12)
+    it(`seed ${seed}`, () => {
+      const { a, b } = both(seed);
+      const rec = STRETCH_OF.get(b)!;
+      const cuts = rec.cuts;
+      const D = (z: number) => dzOf(cuts, z);
+      const re = new Set((rec.replaced ?? []).map((q) => `${q.kind}:${q.id}`));
+      const natural = new Set(rec.natural.map((n) => n.id));
+      const bad: string[] = [];
+      const note = (s: string) => bad.length < 40 && bad.push(s);
+      const named: string[] = [];
+      // (every field classified)
+      for (const k of Object.keys(b)) if (!(k in LEVEL_FIELDS)) note(`Level.${k}: not classified by the stretch's rule`);
+      for (const k of Object.keys(a)) if (!(k in b)) note(`Level.${k}: lost by the stretch`);
+      for (const [k, cls] of Object.entries(LEVEL_FIELDS)) {
+        const A = (a as unknown as Record<string, unknown>)[k];
+        const B = (b as unknown as Record<string, unknown>)[k];
+        if (A === undefined && B === undefined) continue;
+        if (cls === 'same') {
+          if (canon(A) !== canon(B)) note(`Level.${k} changed`);
+        } else if (cls === 'bounds') {
+          const t = cuts.reduce((s, c) => s + c.dz, 0);
+          if (canon(B) !== canon({ min: (A as Level['bounds']).min, max: { ...(A as Level['bounds']).max, z: (A as Level['bounds']).max.z + t } })) note('Level.bounds: not its old box grown by the stretch');
+        } else if (cls === 'records') {
+          const kind = k === 'solids' ? 'solid' : k === 'zones' ? 'zone' : k === 'decor' ? 'decor' : k === 'checkpoints' ? 'checkpoint' : k;
+          const As = (A ?? []) as { id?: number }[];
+          const Bs = (B ?? []) as { id?: number }[];
+          const byId = new Map(Bs.map((r, i) => [r.id ?? `#${i}`, r]));
+          // (records a post-stretch job ADDS: on this branch none — `replaced` lists only moves and removals)
+          const addedIds = new Set((rec.replaced ?? []).filter((q) => q.kind === kind && (q as { added?: boolean }).added).map((q) => q.id));
+          for (let i = 0; i < As.length; i++) {
+            const r = As[i];
+            const id = r.id ?? `#${i}`;
+            if (re.has(`${kind}:${id}`)) continue; // (a post-stretch job's own: named in `replaced`)
+            const q = byId.get(id);
+            if (!q) {
+              note(`${k} ${id}: DELETED`);
+              continue;
+            }
+            const blocks = blocksOfRec(r, cuts);
+            let want: unknown;
+            if (blocks.size <= 1) want = shift(r, blocks.size ? D(Math.min(...[...blocks].map((n) => (n ? cuts[n - 1].z + 1 : cuts[0].z - 1)))) : 0);
+            else if (kind === 'solid' && natural.has(id as number)) {
+              const s = r as unknown as Level['solids'][number];
+              want = shift(r, D((s.box.min.z + s.box.max.z) / 2));
+              named.push(`solid ${id} (natural, across a cut: by its centre's block)`);
+            } else {
+              named.push(`${k} ${id} (spans a cut: stretched with it)`);
+              continue;
+            }
+            if (canon(want) !== canon(q)) note(`${k} ${id}: not its old self moved by its block`);
+          }
+          const oldKeys = new Set(As.map((x, i) => x.id ?? `#${i}`));
+          Bs.forEach((r, i) => {
+            const id = r.id ?? `#${i}`;
+            if (!oldKeys.has(id) && !addedIds.has(r.id as number) && !re.has(`${kind}:${id}`)) note(`${k} ${id}: new, and no job names it`);
+          });
+        } else if (cls === 'spawns') {
+          const SA = A as Level['spawns'];
+          const SB = B as Level['spawns'];
+          if (canon(shift(SA.player, D(SA.player.z))) !== canon(SB.player) || SA.playerYaw !== SB.playerYaw) note('the player spawn moved');
+          const byId = new Map(SB.enemies.map((e) => [e.id, e]));
+          for (const e of SA.enemies) {
+            if (re.has(`enemy:${e.id}`)) continue;
+            const q = byId.get(e.id);
+            if (!q) {
+              note(`enemy ${e.id}: DELETED`);
+              continue;
+            }
+            // (AN ENEMY MOVES AS ONE BODY: every point it carries by its post's dz)
+            if (canon(shift(e, D(e.pos.z))) !== canon(q)) note(`enemy ${e.id}: not moved as one body by its post's block`);
+          }
+        } else if (cls === 'lines' || cls === 'rivers') {
+          // (a line split at each cut: its old vertices each moved by its own block, new ones only on a cut or its strip's end)
+          const onCut = (z: number) => cuts.some((c) => Math.abs(z - (c.z + D(c.z - 1e-6))) < 1e-6 || Math.abs(z - (c.z + D(c.z - 1e-6) + c.dz)) < 1e-6);
+          const As = A as { id?: string; points: { x: number; y: number; z?: number }[] }[];
+          const Bs = B as typeof As;
+          for (let i = 0; i < As.length; i++) {
+            const zOf = (p: { y: number; z?: number }) => (cls === 'rivers' ? p.y : (p.z as number));
+            const old = As[i].points.map((p) => (cls === 'rivers' ? { ...p, y: p.y + D(p.y) } : { ...p, z: (p.z as number) + D(p.z as number) }));
+            const kept = Bs[i].points.filter((p) => !onCut(zOf(p)) || old.some((o) => Math.abs(zOf(o) - zOf(p)) < 1e-6 && Math.abs(o.x - p.x) < 1e-6));
+            if (canon(kept) !== canon(old)) note(`${k} ${As[i].id ?? i}: an old vertex not moved by its block`);
+          }
+        }
+      }
+      console.log(`STRETCH RULE seed ${seed}: ${bad.length ? bad.length + ' faults' : 'every record identical or moved by its block'}; named exceptions ${named.length}${named.length ? ': ' + named.slice(0, 12).join('; ') : ''}`);
+      expect(bad).toEqual([]);
+    }, T);
+});
+
+describe('an enemy moves as one body: every point it carries minus its post equals main’s (12 seeds in the long form)', () => {
+  for (const seed of SEEDS12)
+    it(`seed ${seed}`, () => {
+      const { a, b } = both(seed);
+      const rec = STRETCH_OF.get(b)!;
+      const re = new Set((rec.replaced ?? []).filter((q) => q.kind === 'enemy').map((q) => q.id));
+      const rel = (e: Level['spawns']['enemies'][number]) => canon(shift({ ...e, pos: undefined }, -e.pos.z));
+      const bad: string[] = [];
+      const byId = new Map(b.spawns.enemies.map((e) => [e.id, e]));
+      for (const e of a.spawns.enemies) {
+        if (re.has(e.id)) continue;
+        const q = byId.get(e.id);
+        if (q && rel(e) !== rel(q)) bad.push(`#${e.id} ${e.class ?? e.kind}`);
+      }
+      expect(bad, 'enemies whose points moved apart from their post').toEqual([]);
+    }, T);
+});
+
+describe("Sol's review of #481: the seven assertions (rows by owner: the far field — World Terrain; A4's entry — the world coder; the crest — the captain and World Art; the rest — the journey coder)", () => {
+  it('review 1/7 (World Terrain): seed 1, the west far field south of the cut identical', () => {
+    const { a, b } = both(1);
+    expect(new Heightfield(b.farTerrain![1]).height(-194, 631)).toBe(new Heightfield(a.farTerrain![1]).height(-194, 631));
+  }, T);
+  it('review 2/7 (World Terrain): seed 1, the west far field north of the cut rigid', () => {
+    const { a, b } = both(1);
+    expect(new Heightfield(b.farTerrain![1]).height(-194, 690)).toBe(new Heightfield(a.farTerrain![1]).height(-194, 646));
+  }, T);
+  it('review 3/7: seed 1, the watchtower archer #2209 watches [719, 738]', () => {
+    const { b } = both(1);
+    expect(b.spawns.enemies.find((e) => e.id === 2209)!.watch?.map((p) => p.z)).toEqual([719, 738]);
+  }, T);
+  it("review 4/7 (the world coder): seed 1, A4's entry at [0, 935]", () => {
+    const { b } = both(1);
+    expect(arenasOf(b).find((p) => p.stop === 'A4')!.entry).toEqual([0, 935]);
+  }, T);
+  it('review 5/7 (the captain, World Art): seed 1, the prebuilt level draws every crest pine', () => {
+    const { b } = both(1);
+    expect(crestPines(parsePrebuilt(prebuiltJson(b)))).toHaveLength(crestPines(b).length);
+  }, T);
+  for (const id of [1478, 1479])
+    it(`review ${id === 1478 ? 6 : 7}/7: seed 10, the south-side rock #${id} kept`, () => {
+      const { a, b } = both(10);
+      expect(b.solids.find((s) => s.id === id)).toEqual(a.solids.find((s) => s.id === id));
+    }, T);
+});
+
+describe('prebuilt parity: parsePrebuilt(prebuiltJson(level)) is the fresh level in every classified field', () => {
+  for (const seed of SEEDS3)
+    it(`seed ${seed}`, () => {
+      const { b } = both(seed);
+      const p = parsePrebuilt(prebuiltJson(b)) as unknown as Record<string, unknown>;
+      const f = b as unknown as Record<string, unknown>;
+      const lost = Object.keys(LEVEL_FIELDS).filter((k) => f[k] !== undefined && canon(p[k]) !== canon(f[k]));
+      console.log(`PREBUILT seed ${seed}: fields that do not survive: ${lost.length ? lost.join(', ') : 'none'}`);
+      expect(lost).toEqual([]);
+    }, T);
+  // (the stretch's own record travels with the prebuilt file — the captain's `rn/core-stretch-prebuilt`: the parser restores
+  // `STRETCH_OF` for the parsed level, the crest's only side-channel read)
+  for (const seed of SEEDS3)
+    it(`seed ${seed}: STRETCH_OF's record survives (the captain's prebuilt file)`, () => {
+      const { b } = both(seed);
+      expect(canon(STRETCH_OF.get(parsePrebuilt(prebuiltJson(b))))).toBe(canon(STRETCH_OF.get(b)));
+    }, T);
+});

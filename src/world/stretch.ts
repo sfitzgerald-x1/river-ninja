@@ -175,7 +175,9 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
     const groups = new Map<number, unknown[]>();
     for (const e of level.spawns.enemies) {
       const g = groups.get(e.groupId) ?? [];
-      g.push({ pos: e.pos, at: e.ambush?.at, patrol: e.patrol, watch: e.watch });
+      // (AN ENEMY MOVES AS ONE BODY — every point it carries by its post's dz, the lead's ruling on Sol's #481 finding 3 —
+      // so a group is pulled apart only when its members' POSTS lie in different blocks)
+      g.push({ pos: e.pos });
       groups.set(e.groupId, g);
     }
     for (const [id, g] of groups) {
@@ -323,24 +325,40 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
       movedWhole.push(q);
       naturals.push({ id: q.id, tag: q.tag ?? '', block: cuts.filter((c) => zc > c.z + 1e-9).length, removed: false });
     }
+  // (AN ENEMY MOVES AS ONE BODY: its post, every watch, patrol and rest point, its ambush's trigger, pursuit path and leash —
+  // every point and box it carries — by ITS POST's block dz; a watch point is part of the archer, not of the ground under it)
+  const isEnemy = (o: unknown): o is { pos: V3 } =>
+    !!o && typeof o === 'object' && isV3((o as { pos?: unknown }).pos) && ['groupId', 'class', 'ambush', 'watch', 'patrol'].some((k) => k in (o as object));
+  const moveBody = (o: unknown, d: number, key = ''): void => {
+    if (!o || typeof o !== 'object' || seen.has(o) || isDir(key)) return;
+    seen.add(o);
+    if (Array.isArray(o)) return o.forEach((e) => moveBody(e, d, key));
+    if (isBox(o)) {
+      if (!seen.has(o.min)) (seen.add(o.min), (o.min.z += d));
+      if (!seen.has(o.max)) (seen.add(o.max), (o.max.z += d));
+      for (const [k, v] of Object.entries(o)) if (k !== 'min' && k !== 'max') moveBody(v, d, k);
+      return;
+    }
+    const p = o as { x?: unknown; z?: unknown };
+    if (typeof p.x === 'number' && typeof p.z === 'number') (o as { z: number }).z += d;
+    for (const [k, v] of Object.entries(o)) if (k !== 'x' && k !== 'y' && k !== 'z') moveBody(v, d, k);
+  };
+  const moveEnemies = (o: unknown, key = ''): void => {
+    if (!o || typeof o !== 'object' || isDir(key)) return;
+    if (Array.isArray(o)) return o.forEach((e) => moveEnemies(e, key));
+    if (seen.has(o)) return;
+    if (isEnemy(o)) return moveBody(o, dz(o.pos.z));
+    for (const [k, v] of Object.entries(o)) if (v && typeof v === 'object') moveEnemies(v, k);
+  };
+  moveEnemies(level.spawns.enemies);
   const SKIP = new Set(['terrain', 'farTerrain', 'backdrop', 'rivers', 'paths', 'bounds']);
   for (const [k, v] of Object.entries(level)) if (!SKIP.has(k)) walk(v, k);
   level.bounds.max.z += total;
-  // (THE WEDGE-GAP RULE for the pieces moved whole: one that now overlaps another solid, or stands within 0.5 … 1.4 m of one,
-  // is removed by the stretch's own clear — its id left unused)
-  for (const q of movedWhole) {
-    const bad = level.solids.some((o) => {
-      if (o === q || o.box.max.y <= q.box.min.y || o.box.min.y >= q.box.max.y) return false;
-      const gx = Math.max(0, o.box.min.x - q.box.max.x, q.box.min.x - o.box.max.x);
-      const gz = Math.max(0, o.box.min.z - q.box.max.z, q.box.min.z - o.box.max.z);
-      const g = Math.hypot(gx, gz);
-      return g === 0 || (g >= 0.5 && g <= 1.4);
-    });
-    if (bad) {
-      naturals.find((n) => n.id === q.id)!.removed = true;
-      level.solids.splice(level.solids.indexOf(q), 1);
-    }
-  }
+  // (NO EXISTING RECORD IS DELETED OR ALTERED — the lead's ruling on Sol's #481 finding 1: a natural piece across a cut belongs
+  // to exactly one block, its centre's, and moves rigidly with it; pieces of one block keep their spacing and pieces of two
+  // only draw apart, so no wedge or overlap can appear. Where a southern piece overhangs a cut, the inserted strip — the
+  // stretch's own fill, its cut row carried north — is what lies under its overhang.)
+  void movedWhole;
   // (the journey's structure records — `JOURNEY_PARTS`, many of whose records ARE the level's — moved with it, each object
   // once; their context's terrain is the stretched ground. Their layout, like `RELIEF_OF`, stays in OLD coordinates: `jz`)
   if (parts) {
