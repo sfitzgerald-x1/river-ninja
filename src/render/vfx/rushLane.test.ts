@@ -112,6 +112,15 @@ describe('rushLane: the drawn ground is the ground that hurts', () => {
   it.each([['a ridge', -1], ['a gully', 1]])('%s in the terrain, 40° to each side: still over it, still close', (_, up) => {
     for (const land of [(x: number, z: number) => up * 0.84 * Math.abs(z - 6), (x: number) => up * 0.84 * Math.abs(x - 4)] as Land[]) { const r = onTerrain(land); expect(r).toMatchObject({ sunk: 0, bare: 0 }); expect(r.gap).toBeLessThanOrEqual(0.25); }
   }, 60000);
+  it.each([['without a kerb', 0], ['with a low kerb 22.5 cm beside it', 1], ['with one on the other side', -1], ['with one on both', 2]])('a 49° crest between two samples, all along the lane, %s: the lane stays over it', (_, kerb) => {
+    const t = Math.tan(49 * Math.PI / 180), land: Land = x => -t * Math.abs(x), sides = kerb === 2 ? [1, -1] : kerb ? [kerb] : []; // (6 cm wide, its top 2.4 cm over the slope at its higher edge)
+    for (const x0 of [-0.075, 0.075]) { // (the lane's middle: the crest runs halfway between two of its columns)
+      const physics = world(sides.map(s => [s * 0.225, 9, 0.06, 20, -t * 0.195 + 0.024, -2]), land), { bus, frame, tris } = rig(undefined, physics); bus.emit('groundTell', tell({ a: v3(x0, land(x0, 2), 2), b: v3(x0, land(x0, 15), 15) })); frame(); const all = tris(); let crest = Infinity, sunk = 0, gap = 0;
+      for (let i = 0; i <= 130; i++) { const z = 2.01 + 12.98 * i / 130; crest = Math.min(crest, height(all, 0, z)); for (let j = 0; j <= 48; j++) { const x = x0 + 1.195 * (j / 24 - 1); if (height(all, x, z) < physics.groundHeight(x, z, 1).y - 0.002) sunk++; } }
+      for (const p of all.flat()) if (!sides.some(s => Math.abs(p.x - s * 0.225) < 0.3)) gap = Math.max(gap, p.y - physics.terrainHeight(p.x, p.z)); // (beside a kerb it stands over the kerb)
+      expect(sunk).toBe(0); expect(crest).toBeGreaterThan(0.03); expect(gap).toBeLessThanOrEqual(0.25);
+    }
+  }, 60000);
   it('a crate at the top of the stairs is not climbed', () => {
     const stairs = flight(5, 0.4, 0.5, 4, true), r = over([...stairs, [5, 10, 24, 7, 2], [6, 8.6, 0.7, 0.7, 3]], (p, x, z) => Math.min(2, p.groundHeight(x, z, 4).y)); expect(r.top).toBeLessThan(2.1); expect(r).toMatchObject({ bare: 0, sunk: 0, high: 0 });
   }, 60000);
