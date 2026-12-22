@@ -34,7 +34,7 @@ const url = /^https?:/.test(target) ? target : new URL(target.replace(/^\//, '')
 // (launching the real Chrome app can steal focus / interfere with the user's mouse and windows).
 let browser;
 try {
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({ headless: true, args: process.env.SHOT_GPU ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : [] });
 } catch (e) {
   console.error('Playwright headless shell missing — run: npx playwright install chromium-headless-shell');
   throw e;
