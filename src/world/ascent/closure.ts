@@ -137,6 +137,22 @@ export function gapEdge(S: { x: number; z: number }, T: { x: number; z: number; 
 export const CLOSURE_OPTS: { trunkTopsStandable: boolean; phase: 'auto' | 'never' | 'always'; crouch: boolean } = { trunkTopsStandable: false, phase: 'auto', crouch: true };
 /** the body's height ON THE GROUND (m over the feet): crouched, or the parent's standing allowance with `crouch` off */
 const groundBody = (standing: number) => (CLOSURE_OPTS.crouch ? CROUCH_HEIGHT : standing);
+/** WHAT A FLIGHT MEETS OF A SOLID: its box, and of a round piece the square that fits inside its circle (the lead, 02aa458b). The
+ *  physics collides with the circle INSCRIBED in the stated box (`core/physics.ts`); tested against the box itself, a round post stated as a
+ *  long block shut an opening he fits through (the palace's gate 1). The square is never larger than what he meets: it can only find too much. */
+const SQUARE = new WeakMap<Solid, Box3>();
+export function flightBox(s: Solid): Box3 {
+  if (s.shape !== 'cylinder') return s.box;
+  let q = SQUARE.get(s);
+  if (!q) {
+    const { min, max } = s.box, h = Math.min(max.x - min.x, max.z - min.z) / 2 / Math.SQRT2, cx = (min.x + max.x) / 2, cz = (min.z + max.z) / 2;
+    SQUARE.set(s, (q = box3(cx - h, min.y, cz - h, cx + h, max.y, cz + h)));
+  }
+  return q;
+}
+/** does it stand in a flight's way at (x, z)? */
+const inFlight = (s: Solid, x: number, z: number): boolean => { const { min, max } = flightBox(s); return x >= min.x && x <= max.x && z >= min.z && z <= max.z; };
+
 /** `within` (the order check's second look): the near side of a line — the search stays on it and lists every hop over it
  *  (`Closure.crossings`). Absent: the search as it always was. */
 export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: number; y: number }[], extra: Box3[] = [], within?: (n: { x: number; y: number; z: number }) => boolean): Closure {
@@ -265,7 +281,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       if (tH < groundLo || tH + CROUCH_HEIGHT > cap + 1e-9) return false;
       for (const s of cellSolids[k]) {
         if (s === u.solid || s === v.solid) continue;
-        if (x < s.box.min.x || x > s.box.max.x || z < s.box.min.z || z > s.box.max.z) continue;
+        if (!inFlight(s, x, z)) continue;
         if (s.box.max.y > tH + 1e-3 && s.box.min.y < tH + CROUCH_HEIGHT - 1e-3) return false;
       }
       return true;
@@ -277,7 +293,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       if (k < 0) continue;
       for (const s of cellSolids[k]) {
         if (s === u.solid || s === v.solid) continue;
-        if (x < s.box.min.x || x > s.box.max.x || z < s.box.min.z || z > s.box.max.z) continue;
+        if (!inFlight(s, x, z)) continue;
         if (s.box.min.y > lo + 1.7 && s.box.min.y < ceil + 1.7) ceil = Math.min(ceil, s.box.min.y - 1.7);
       }
     }
@@ -286,14 +302,14 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     // by a flight over its wall (the reach table's Phase rows, ruling (a), found the gap: a 41.9 m drop from the upper
     // gorge's run-rock (86.5) "into" the Shogun's hall under its roof, over its 86.6 east wall)
     const kv = idx(v.x, v.z);
-    const roofsV = kv < 0 ? [] : cellSolids[kv].filter((s) => s !== u.solid && s !== v.solid && v.x >= s.box.min.x && v.x <= s.box.max.x && v.z >= s.box.min.z && v.z <= s.box.max.z && s.box.min.y > v.y + groundBody(1.5) - 1e-6 && s.box.min.y < v.y + 15);
+    const roofsV = kv < 0 ? [] : cellSolids[kv].filter((s) => s !== u.solid && s !== v.solid && inFlight(s, v.x, v.z) && s.box.min.y > v.y + groundBody(1.5) - 1e-6 && s.box.min.y < v.y + 15);
     for (let i = 1; i < n; i++) {
       const x = u.x + ((v.x - u.x) * i) / n;
       const z = u.z + ((v.z - u.z) * i) / n;
       let cl = ceil;
       let roofed = false;
       let roofUnder = Infinity; // (the lowest roof underside over this sample: a crouched body fits up to it − CROUCH_HEIGHT)
-      for (const r of roofsV) if (x >= r.box.min.x && x <= r.box.max.x && z >= r.box.min.z && z <= r.box.max.z) { cl = Math.min(cl, r.box.min.y - 1.7); roofUnder = Math.min(roofUnder, r.box.min.y); roofed = true; }
+      for (const r of roofsV) if (inFlight(r, x, z)) { cl = Math.min(cl, r.box.min.y - 1.7); roofUnder = Math.min(roofUnder, r.box.min.y); roofed = true; }
       const tH = phys.terrain.height(x, z);
       if (!roofed && tH > cl) return false;
       const k = idx(x, z);
@@ -306,7 +322,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
         let standingOk = true;
         for (const s of cellSolids[k]) {
           if (s === u.solid || s === v.solid) continue;
-          if (x < s.box.min.x || x > s.box.max.x || z < s.box.min.z || z > s.box.max.z) continue;
+          if (!inFlight(s, x, z)) continue;
           // (a solid whose underside clears the body capped at `ceil` — the same 1.7 m as the ceiling rule above — is passed
           // UNDER, not over: a doorway's lintel; it was 2 m here, so a body that fit under a lintel by the ceiling rule was
           // still stopped by it — the Shogun's open doors were never walked through, only climbed over the roof)
@@ -327,7 +343,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       const bans: [number, number, number][] = [];
       for (const s of cellSolids[k]) {
         if (s === u.solid || s === v.solid) continue;
-        if (x < s.box.min.x || x > s.box.max.x || z < s.box.min.z || z > s.box.max.z) continue;
+        if (!inFlight(s, x, z)) continue;
         if (roofsV.includes(s)) continue; // (the roof itself is passed under)
         bans.push([s.box.min.y - 1.7, s.box.max.y, s.box.min.y - CROUCH_HEIGHT]);
       }
