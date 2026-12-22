@@ -1,5 +1,6 @@
 import { inPlayerView as IPV } from '../shared/perception';
 import { APPEAR as APPEAR_T } from './appear';
+import * as APPEARMOD from './appear';
 // THE HUNT ON THE REAL FOREST (the journey's built level, seed 1: 48 hunters) — the Mechanics Lead's rows (f5ba31e2 (4)),
 // the real player, 6 pips, 20 runs a row (the long rows fewer, stated). Walkers:
 //   SPRINT     — S0 → X2 straight (117 m), sprinting; NEVER dodges.
@@ -22,13 +23,29 @@ import { APPEAR as APPEAR_T } from './appear';
 //                tells in 5, cuts at any hunter in reach, and rests 20 s in the glade once (from 60 s).
 //   STILL      — starts at the forest's middle (0, 620), walks toward the nearest hunter until it notices him, then stands
 //                still until he dies (the time to the first telegraph and to death stated).
+// WHAT HE PERCEIVES (P_SEE=a|b|h|c|r; the user wants white ninjas with no drawn marks): LITWALK, LITRUN and PUNISHER then roll at
+// EVERY strike they perceive (LITWALK and LITRUN never roll without it; PUNISHER's 4 in 5 becomes all):
+//   a — every strike, as its wind-up starts; the roll 0.3 s before the cut (± 0.05), diagonally ahead (today's bots).
+//   b — only a strike he SEES: on some step from its arrival to its cut a point of the hunter's body (feet, hip, chest, head)
+//       or its arrival puff (1 m over the arrival point, while it winds up) is inside the chase camera's frame (60° high,
+//       16:9) with a clear line from the camera: no terrain, no solid, no planted cane AS DRAWN (the kit's stems, thinned
+//       along the camera's line to him as forestCanes' shader thins them; leaf sprays are not modelled). a's roll; first
+//       seen after it is due → rolled on the next step.
+//   h — b with a human's reaction: no roll sooner than 0.25 s (P_REACT) after he first sees it (b answers on the very next step).
+//   r — he HEARS every strike and rolls at once, untrained: 0.25 s (± 0.05) after its wind-up starts, the way he is moving.
+//   c — he HEARS every strike and has learned to wait: a's roll 0.25 s later, the way he is moving (standing: no direction, straight back).
+// Whatever the model, each row prints the share of strikes he saw by b's rule (and when: before or after the leap's launch,
+// 0.5 s in), and for every strike that HIT him whether he rolled too EARLY (his roll's cover, 0.03–0.30 s after it starts,
+// was over), too LATE (its cover had not begun), had
+// NO TIME (he meant to, the cut came first), was REFUSED one (pressed, no roll came), or NEVER
+// rolled at it.
 // Every row prints what the hunt opened beside what the bot heard (chains; cuts), and FAILS if they differ in any run (a
 // runner that listened for the chain's old tell kind, 'fireLine', once heard none of its new 'chain' and reported zeros).
 // Each: pips, deaths, hunters woken, where the first cut lands; every hit warned ≥ 0.8 s; at most one cut an attempt;
 // hunters + keeper updating per step (asleep / in a hunt). A walk that neither arrives nor dies FAILS.
 // Run: HUNT_FOREST=1 [P_N=20] [P_BOT=…] npx vitest run src/mechanics/phantom/huntforest.bench.test.ts
 import { Heightfield as HeightfieldR } from '../../core/terrain';
-import { caneBlocks as caneBlocksK, caneGrid } from './caneSight.testkit';
+import { caneBlocks as caneBlocksK, caneGrid, stemRadius, type CaneGrid } from './caneSight.testkit';
 import { describe, expect, it } from 'vitest';
 import type { Action, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -40,13 +57,15 @@ import { forestGraph } from '../../world/journey/forestGraph';
 import { FOREST_HUNT_ON } from '../../world/journey/forestHunt';
 import { LEG4_ROAD_LOOPED } from '../../world/relief.draft';
 import { huntWorldReal, traceOf } from './huntkit';
+import { inFrame, sees, seesPuff, type SightEye } from './seen.testkit';
+import { MOVE as MOVE_T, PHANTOM as PHANTOM_T } from '../shared/tuning';
 import * as HUNTMOD from './hunt';
 import { insidePolygon } from './hunt';
 import type { PhantomActor } from './phantom';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 // (P_MARKS) World Art's cane stand, if merged into this tree: loaded at run time only, never a static import from mechanics
-if ((globalThis as B).process?.env?.P_MARKS) {
+if ((globalThis as B).process?.env?.P_MARKS || (globalThis as B).process?.env?.P_SEE) {
   const base = '../../render/world/';
   (globalThis as B).FOREST_FLOOR = await import(/* @vite-ignore */ base + 'forestFloor').catch(() => null);
   (globalThis as B).WALKING_PATHS = await import(/* @vite-ignore */ base + 'paths').catch(() => null);
@@ -177,6 +196,9 @@ interface Out {
   far: { what: 'notice' | 'wake' | 'open'; d: number; near: boolean }[];
   /** what each hunter he killed was doing on the step BEFORE the hit that killed it */
   killedAs: string[];
+  /** (P_SEE) strikes he was dealt: seen by b's rule; first seen after his roll was due; chest in clear view ≥ 0.1 s; never in
+   *  the frame; in the frame but never clear; and his pips by strikes seen / unseen */
+  see: { strikes: number; seen: number; late: number; chest: number; outOfFrame: number; hidden: number; pipsSeen: number; pipsUnseen: number; looks: number; himOff: number; beforeLaunch: number; hitBy: Record<'early' | 'late' | 'noTime' | 'refused' | 'never' | 'covered', number>; chestIn: number; chestSolid: number; chestCane: number; chestStem: number; hitLeads: number[]; openShown: number; openCaned: number; openCanedUnseen: number };
   start: { x: number; z: number };
   /** (THE CAMERA GUARD) steps whose camera stood more than CAM_GUARD m from his shoulder point; the farthest (m) */
   camFar: number;
@@ -254,6 +276,67 @@ function startPoints(L: Level, ph: B, spacing: number): { x: number; z: number }
   out.sort((a, b) => a.d - b.d || a.x - b.x || a.z - b.z);
   return (STARTS = out.map(({ x, z }) => ({ x, z })));
 }
+
+// ---- WHAT HE PERCEIVES (P_SEE)
+const SEE = (env.P_SEE ?? '') as '' | 'a' | 'b' | 'h' | 'c' | 'r';
+// ARRIVING IN VIEW under test (P_INVIEW=1 on, 0 off, said outright; absent = as shipped): the boss coder's WHITE_ARRIVAL
+const ARRIVAL = (APPEARMOD as B).WHITE_ARRIVAL as { inView: boolean; marks: number; onScreen: number; fallbacks: number } | undefined;
+if (env.P_INVIEW) {
+  if (!ARRIVAL) throw new Error('P_INVIEW: this head has no WHITE_ARRIVAL');
+  ARRIVAL.inView = env.P_INVIEW === '1';
+}
+const HEARS = SEE === 'c' || SEE === 'r';
+/** (h, r) his reaction, s (P_REACT) */
+const REACT = Number(env.P_REACT ?? 0.25);
+const TAN_Y = Math.tan(Math.PI / 6); // (the canes' brush-stroke cull)
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+let DRAWN: CaneGrid | null = null;
+function drawnCanes(L: Level): CaneGrid {
+  if (DRAWN) return DRAWN;
+  const FF = (globalThis as B).FOREST_FLOOR, WP = (globalThis as B).WALKING_PATHS;
+  if (!FF?.plantFloor || !WP?.WalkingPaths) throw new Error("P_SEE: World Art's planted canes could not be loaded: what he sees cannot be judged");
+  const h = FF.huntFloor(L);
+  DRAWN = caneGrid(FF.plantFloor(L, h, new HeightfieldR(L.terrain), new WP.WalkingPaths(L.paths, L.solids, h)).roots);
+  if (!DRAWN.count) throw new Error('P_SEE: no cane planted');
+  return DRAWN;
+}
+/** Is the line eye → q cut by a cane AS THE GAME DRAWS IT: the kit's stem, narrowed (to nothing) within 17 m of the camera
+ *  where it stands on the camera's line to his chest (forestCanes' vertex shader: `opening`, `sight`, the brush-stroke cull;
+ *  the scarf's own two openings are left out: a stem more, never one less). */
+function drawnCaneBlocks(g: CaneGrid, eye: Vec3, q: Vec3, chest: Vec3): boolean {
+  const dx = q.x - eye.x, dz = q.z - eye.z, L2 = dx * dx + dz * dz || 1e-9, len = Math.sqrt(L2);
+  const cx = chest.x - eye.x, cz = chest.z - eye.z, C2 = Math.max(0.001, cx * cx + cz * cz);
+  const tried = new Set<number>();
+  for (let s = 0; s <= len + 2; s++) {
+    const f = Math.min(1, s / len), gx0 = Math.floor((eye.x + dx * f) / 2), gz0 = Math.floor((eye.z + dz * f) / 2);
+    for (let gx = gx0 - 1; gx <= gx0 + 1; gx++)
+      for (let gz = gz0 - 1; gz <= gz0 + 1; gz++)
+        for (const i of g.cells.get(`${gx},${gz}`) ?? []) {
+          if (tried.has(i)) continue;
+          tried.add(i);
+          const ox = g.roots[i] - eye.x, oz = g.roots[i + 2] - eye.z;
+          const t = Math.max(0, Math.min(1, (ox * dx + oz * dz) / L2));
+          if (t <= 1e-6 || t >= 1 - 1e-6) continue;
+          const miss = Math.hypot(ox - dx * t, oz - dz * t);
+          if (miss > 0.12) continue; // (no stem is wider)
+          let rad = stemRadius(g.roots[i + 3], eye.y + (q.y - eye.y) * t - g.roots[i + 1]);
+          if (rad === null) continue;
+          const d = Math.hypot(ox, oz);
+          if (d < 17) {
+            const u = Math.max(0, Math.min(1, (ox * cx + oz * cz) / C2));
+            const sight = smooth(0.39, 0.94, Math.hypot(ox - u * cx, oz - u * cz) + smooth(0.9, 1, u));
+            if (sight < 1 && ((0.054 + (0.115 - 0.054) * g.roots[i + 3]) * sight) / TAN_Y < 0.009 * Math.max(0.1, d)) continue;
+            rad *= sight;
+          }
+          if (miss < rad) return true;
+        }
+  }
+  return false;
+}
+interface Strike { id: number; t0: number; rollAt: number; at: Vec3; framed: boolean; clear: boolean; seen: boolean; seenLate: boolean; chestRun: number; chestLong: boolean; pips: number; seenAt: number; plan: number; rolledAt: number; open?: 'shown' | 'caned' | 'off' }
 
 function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
   const L = level();
@@ -355,9 +438,83 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
   const tellAt = new Map<number, number>();
   const cuts = new Map<number, number>();
   const rolls: number[] = [];
-  const o: Out = { chainPips: 0, cutPips: 0, chainLit: 0, chainCrossed: 0, chainRefused: 0, chainsHeard: 0, cutTellsOpened: 0, cutTellsHeard: 0, far: [], killedAs: [], start: { x: 0, z: 0 }, shelteredTells: 0, camFar: 0, camMax: 0, snareCount: null, hitsWhileDown: 0, snares: 0, trips: 0, cutsAfterTrip: 0, tripViolations: 0, pips: 0, died: false, arrived: false, t: 0, woken: 0, firstCut: '-', unwarned: 0, multiCut: 0, maxUpdating: 0, asleepUpdating: 0, tells: 0, assassinated: false, trace: 2166136261, killed: 0, waves: 0, longestLull: 0, stillTell: -1, stillDeath: -1, glade: false, walked: 0, overCap: '', maxCorpses: 0, startPips: 0, hearts: 0, windows: [], windowKills: 0, pipFrom: { target: 0, sameWave: 0, nextWave: 0, off: 0 } };
+  const o: Out = { chainPips: 0, cutPips: 0, chainLit: 0, chainCrossed: 0, chainRefused: 0, chainsHeard: 0, cutTellsOpened: 0, cutTellsHeard: 0, far: [], killedAs: [], see: { strikes: 0, seen: 0, late: 0, chest: 0, outOfFrame: 0, hidden: 0, pipsSeen: 0, pipsUnseen: 0, looks: 0, himOff: 0, beforeLaunch: 0, hitBy: { early: 0, late: 0, noTime: 0, refused: 0, never: 0, covered: 0 }, chestIn: 0, chestSolid: 0, chestCane: 0, chestStem: 0, hitLeads: [], openShown: 0, openCaned: 0, openCanedUnseen: 0 }, start: { x: 0, z: 0 }, shelteredTells: 0, camFar: 0, camMax: 0, snareCount: null, hitsWhileDown: 0, snares: 0, trips: 0, cutsAfterTrip: 0, tripViolations: 0, pips: 0, died: false, arrived: false, t: 0, woken: 0, firstCut: '-', unwarned: 0, multiCut: 0, maxUpdating: 0, asleepUpdating: 0, tells: 0, assassinated: false, trace: 2166136261, killed: 0, waves: 0, longestLull: 0, stillTell: -1, stillDeath: -1, glade: false, walked: 0, overCap: '', maxCorpses: 0, startPips: 0, hearts: 0, windows: [], windowKills: 0, pipFrom: { target: 0, sameWave: 0, nextWave: 0, off: 0 } };
   const glade = hunt?.glades?.[0] ?? null;
   let restFrom = -1, rested = false;
+  // (P_SEE) the strikes open on him, and what of each he has seen
+  const seeing = !!SEE && !LOOP && (bot === 'litwalk' || bot === 'litrun' || bot === 'punisher');
+  if (SEE && !seeing) throw new Error(`P_SEE is for litwalk, litrun and punisher, not ${bot}`);
+  const canes = seeing ? drawnCanes(L) : null;
+  const strikes = new Map<number, Strike>();
+  const closeStrike = (s: Strike) => {
+    strikes.delete(s.id);
+    if (s.seen) o.see.seen++;
+    else if (!s.framed) o.see.outOfFrame++;
+    else o.see.hidden++;
+    if (s.open === 'caned' && !(s.seen && s.seenAt - s.t0 < PHANTOM_T.appearTell)) o.see.openCanedUnseen++;
+    if (s.seenLate) o.see.late++;
+    if (s.chestLong) o.see.chest++;
+    if (s.seen) o.see.pipsSeen += s.pips;
+    else o.see.pipsUnseen += s.pips;
+  };
+  w.sim.events.on('dodge', (e: B) => {
+    if (e.id === p.id) for (const s of strikes.values()) s.rolledAt = w.sim.time;
+  });
+  /** why a strike hit him, at its cut (time `t`) */
+  const why = (s: Strike, t: number): keyof Out['see']['hitBy'] => {
+    if (s.rolledAt >= 0) return t - s.rolledAt < MOVE_T.dodgeIFrameStart - 1e-6 ? 'late' : t - s.rolledAt > MOVE_T.dodgeIFrameEnd + 1e-6 ? 'early' : 'covered';
+    if (s.plan < 0) return 'never';
+    return s.plan > t - FIXED_DT ? 'noTime' : 'refused';
+  };
+  /** after each step: each open strike, looked at from the game's camera; closed once its cut is made or it is called off */
+  const look = () => {
+    for (const s of [...strikes.values()]) {
+      const h = (w.hunters as B[]).find((q) => q.id === s.id);
+      if (!h || h.isDead() || (h.seq !== 'tell' && h.seq !== 'leap')) {
+        closeStrike(s);
+        continue;
+      }
+      const v = h.view();
+      const eye: SightEye = { pos: { ...cam.position }, forward: cam.forward(), yaw: cam.yaw, fov: cam.fov, aspect: 16 / 9 };
+      const chest = { x: p.pos.x, y: p.pos.y + 1.2, z: p.pos.z };
+      // (a clear line: no terrain, no solid, no cane as drawn; asked only of a point inside the frame)
+      const clear = (q: Vec3): boolean => {
+        s.framed = true;
+        return !w.sim.physics.raycast(eye.pos, q) && !drawnCaneBlocks(canes!, eye.pos, q, chest);
+      };
+      // (the frame's own check: the chase camera always holds HIM in it)
+      o.see.looks++;
+      if (!inFrame(eye, chest)) o.see.himOff++;
+      const presence = v.presence ?? 1, q = { x: v.pos.x, y: v.pos.y + 1.3, z: v.pos.z };
+      // (as it OPENS: is its chest on screen by the game's own rule, which knows no canes; and is a drawn cane before it?)
+      if (!s.open) {
+        s.open = !inFrame(eye, q) || w.sim.physics.raycast(eye.pos, q) ? 'off' : drawnCaneBlocks(canes!, eye.pos, q, chest) ? 'caned' : 'shown';
+        if (s.open === 'shown') o.see.openShown++;
+        if (s.open === 'caned') o.see.openCaned++;
+      }
+      let chestSeen = false;
+      if (presence > 0 && inFrame(eye, q)) {
+        // (what hides a chest that is in the frame: a solid or terrain; else a cane as drawn; and by the kit's whole stems)
+        chestSeen = clear(q);
+        o.see.chestIn++;
+        if (w.sim.physics.raycast(eye.pos, q)) o.see.chestSolid++;
+        else if (!chestSeen) o.see.chestCane++;
+        if (caneBlocksK(canes!, eye.pos, q)) o.see.chestStem++;
+      }
+      s.chestRun = chestSeen ? s.chestRun + 1 : 0;
+      if (s.chestRun >= 6) s.chestLong = true;
+      if (s.seen) continue;
+      if (sees({ enemy: { pos: v.pos, presence }, eye, clear }) || (h.seq === 'tell' && seesPuff({ eye, clear }, s.at))) {
+        s.seen = true;
+        const now = w.sim.time;
+        if (now > s.rollAt) s.seenLate = true;
+        s.seenAt = now;
+        if (now - s.t0 < PHANTOM_T.appearTell) o.see.beforeLaunch++;
+        if (SEE === 'b') rolls.push((s.plan = Math.max(s.rollAt, now)));
+        if (SEE === 'h') rolls.push((s.plan = Math.max(s.rollAt, now + REACT)));
+      }
+    }
+  };
   const rollsOn = bot === 'sprintroll' ? 1 : bot === 'fighter' || bot === 'punisher' || bot === 'passer' || (bot === 'lost' || bot === 'lostp') ? 0.8 : 0;
   w.sim.events.on('enemyTelegraph', (e: B) => {
     o.tells++;
@@ -367,6 +524,19 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
     if (stillFrom >= 0 && o.stillTell < 0) o.stillTell = w.sim.time - stillFrom;
     tellAt.set(e.enemyId, w.sim.time);
     cuts.set(e.enemyId, 0);
+    if (seeing) {
+      if (e.kind !== 'leap') return;
+      // (the same draw in every model) when a's roll is due
+      const due = w.sim.time + Math.max(0.25, e.duration - 0.3 + rng.range(-0.05, 0.05));
+      strikes.set(e.enemyId, { id: e.enemyId, t0: w.sim.time, rollAt: due, at: { ...e.pos }, framed: false, clear: false, seen: false, seenLate: false, chestRun: 0, chestLong: false, pips: 0, seenAt: -1, plan: -1, rolledAt: -1 });
+      const st = strikes.get(e.enemyId)!;
+      o.see.strikes++;
+      if (SEE === 'a') st.plan = due;
+      if (SEE === 'c') st.plan = due + 0.25;
+      if (SEE === 'r') st.plan = due - 0.5 + REACT; // (the same draw)
+      if (st.plan >= 0) rolls.push(st.plan);
+      return;
+    }
     if (rollsOn && rng.next() < rollsOn) rolls.push(w.sim.time + Math.max(0.25 + rng.range(-0.04, 0.04), e.duration - 0.3 + rng.range(-0.05, 0.05)));
   });
   // (THE SNARE) each chain's answer (jump just before it is taut; drop to a run until it is slack), trips and the cuts after
@@ -416,6 +586,8 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
     const h = (w.hunters as B[]).find((q) => q.id === hit.attackerId), snare = h?.snare;
     const r = takes(hit, c);
     if (r?.applied) snare ? (o.chainPips += r.damage) : (o.cutPips += r.damage);
+    const st = r?.applied && !snare ? strikes.get(hit.attackerId) : undefined;
+    if (st) (st.pips += r.damage), o.see.hitBy[why(st, w.sim.time)]++, st.seen && o.see.hitLeads.push(+(w.sim.time - st.seenAt).toFixed(4));
     else if (snare) {
       const k = taut.get(`${h.id}/${snare.tellId}`);
       if (k && !k.refused) (k.refused = true), o.chainRefused++;
@@ -611,7 +783,7 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
       }
     } else stand = true;
     // ROLLTHROUGH: his feet reach a strung chain's line within 0.12 s at his velocity → a roll straight ahead, once a chain
-    let through = false;
+    let through = false, blind = false;
     if (bot === 'rollthrough')
       for (const [k, c] of taut)
         if (!rolledAt.has(k) && crosses(p.pos.x, p.pos.z, p.pos.x + p.vel.x * 0.12, p.pos.z + p.vel.z * 0.12, c)) (through = true), rolledAt.add(k);
@@ -622,7 +794,8 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
     } else if (ri >= 0) {
       rolls.splice(ri, 1);
       side = -side;
-      down.push(side > 0 ? 'right' : 'left', 'forward');
+      if (HEARS) blind = true;
+      else down.push(side > 0 ? 'right' : 'left', 'forward');
       pressed.push('dodge');
     } else if (!stand) {
       down.push('forward');
@@ -723,6 +896,11 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
       if (d > o.camMax) o.camMax = d;
       if (d > CAM_GUARD) o.camFar++;
     }
+    if (blind) {
+      // (c) the way he is moving now, in the camera's frame; standing: no direction
+      const sp = Math.hypot(p.vel.x, p.vel.z);
+      inp.move = sp > 0.5 ? { x: (-Math.cos(yaw) * p.vel.x + Math.sin(yaw) * p.vel.z) / sp, y: (Math.sin(yaw) * p.vel.x + Math.cos(yaw) * p.vel.z) / sp } : { x: 0, y: 0 };
+    }
     if (bot === 'still' && stillFrom >= 0) inp.move = { x: 0, y: 0 };
     if (mag !== 1 && !pressed.includes('dodge')) inp.move = { x: inp.move.x * mag, y: inp.move.y * mag };
     const before = new Map(w.updates);
@@ -760,6 +938,7 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
     const wasTelling = new Set((w.hunters as B[]).filter((h) => h.seq === 'tell').map((h) => h.id));
     w.step(inp);
     if (!LOOP) for (const h of w.hunters as B[]) if (h.seq === 'tell' && !wasTelling.has(h.id) && !h.returnPlain && !h.snare) o.cutTellsOpened++, o.far.push({ what: 'open', d: Math.hypot(h.pos.x - p.pos.x, h.pos.z - p.pos.z), near: nearJunction() });
+    if (seeing) look();
     for (const [k, c] of taut) {
       if (c.lit && !c.crossed && crosses(cpx, cpz, p.pos.x, p.pos.z, c)) (c.crossed = true), o.chainCrossed++;
       if (c.over) taut.delete(k);
@@ -876,6 +1055,7 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
     }
   }
   if ((bot === 'lost' || bot === 'lostp') && p.alive()) o.arrived = true; // (3 minutes survived)
+  for (const st of [...strikes.values()]) closeStrike(st); // (one still open as he arrives or falls)
   o.t = w.sim.time;
   o.died = !p.alive();
   if (bot === 'still' && o.died && stillFrom >= 0) o.stillDeath = o.t - stillFrom;
@@ -916,11 +1096,12 @@ describe.runIf(RUN)('THE HUNT on the real forest (journey seed 1, 48 hunters, th
       const runs = bot === 'sneak' ? Math.min(N, 5) : N;
       const outs: Out[] = [];
       const RUN0 = Number(env.P_RUN0 ?? 0); // (a second seed set: runs RUN0+1 … RUN0+runs)
+      if (ARRIVAL) ARRIVAL.marks = ARRIVAL.onScreen = ARRIVAL.fallbacks = 0;
       for (let s = RUN0 + 1; s <= RUN0 + runs; s++) {
         const o = walk(bot, s);
         outs.push(o);
         // (P_PROGRESS=<file>) each run as it ends: a row stopped half way keeps the runs it finished
-        if (env.P_PROGRESS) (globalThis as B).process.getBuiltinModule('fs').appendFileSync(env.P_PROGRESS, JSON.stringify({ bot, seed: SEED, run: s, start: o.start, died: o.died, pips: o.pips, chainPips: o.chainPips, cutPips: o.cutPips, killed: o.killed, killedAs: o.killedAs, t: o.t, strung: o.snares, crossedTaut: o.chainCrossed, trips: o.trips, refused: o.chainRefused, tells: o.tells }) + '\n');
+        if (env.P_PROGRESS) (globalThis as B).process.getBuiltinModule('fs').appendFileSync(env.P_PROGRESS, JSON.stringify({ bot, seed: SEED, run: s, start: o.start, died: o.died, pips: o.pips, chainPips: o.chainPips, cutPips: o.cutPips, killed: o.killed, killedAs: o.killedAs, t: o.t, strung: o.snares, crossedTaut: o.chainCrossed, trips: o.trips, refused: o.chainRefused, tells: o.tells, ...(SEE ? { model: SEE, see: o.see } : {}) }) + '\n');
       }
       const pips = outs.map((o) => o.pips);
       console.log(`[forest side] ${bot} · chain ${SNARE?.on ? 'on' : 'off'} · tumble ${TUMBLE?.on ? 'on' : 'off'} | chains strung ${outs.reduce((a, o) => a + o.snares, 0)} (trips ${outs.reduce((a, o) => a + o.trips, 0)}, per run ${(outs.reduce((a, o) => a + o.trips, 0) / outs.length).toFixed(2)}) · tumbles ${TUMBLES.n} (per run ${(TUMBLES.n / outs.length).toFixed(2)}) · chain crossing point seen from his head ${CHAINSIGHT.head}/${CHAINSIGHT.n}, from the camera ${CHAINSIGHT.cam}/${CHAINSIGHT.n} · hits inside a tumble's 1.4 s ${TUMBLES.hitsInHold} · cuts landing < 1.4 s after a trip ${outs.reduce((a, o) => a + o.hitsWhileDown, 0)} · unwarned ${outs.reduce((a, o) => a + o.unwarned, 0)}`);
@@ -939,6 +1120,16 @@ describe.runIf(RUN)('THE HUNT on the real forest (journey seed 1, 48 hunters, th
           for (let i = 0; i < outs.length; i++) for (let j = 0; j < i; j++) gap = Math.min(gap, Math.hypot(outs[i].start.x - outs[j].start.x, outs[i].start.z - outs[j].start.z));
           console.log(`[forest starts] ${bot} · seed ${SEED}: ${runs} starts, the nearest two ${gap.toFixed(2)} m apart · x ${Math.min(...outs.map((q) => q.start.x)).toFixed(1)}…${Math.max(...outs.map((q) => q.start.x)).toFixed(1)}, z ${Math.min(...outs.map((q) => q.start.z)).toFixed(1)}…${Math.max(...outs.map((q) => q.start.z)).toFixed(1)} · different fights ${new Set(outs.map((q) => q.trace)).size} of ${runs}`);
           expect(gap).toBeGreaterThanOrEqual(Number(env.P_SPREAD) - 1e-6);
+        }
+        if (SEE) {
+          const leadOf = (d: number[]) => d.length ? `median ${median(d).toFixed(2)} s; under 0.25 s ${d.filter((x) => x < 0.25 - 1e-6).length}, 0.25–0.5 s ${d.filter((x) => x >= 0.25 - 1e-6 && x <= 0.5 + 1e-6).length}, over 0.5 s ${d.filter((x) => x > 0.5 + 1e-6).length}` : 'none';
+          const n = sum((q) => q.see.strikes), pc = (k: number) => `${k} (${((100 * k) / Math.max(1, n)).toFixed(0)}%)`;
+          console.log(`[forest see] ${bot} · seed ${SEED} · model ${SEE.toUpperCase()}${SEE === 'h' || SEE === 'r' ? ` (${REACT} s)` : ''} · ${runs} runs | alive ${outs.filter((q) => !q.died).length} | pips median ${median(pips)}, worst ${Math.max(...pips)} | strikes ${n}: seen ${pc(sum((q) => q.see.seen))}, first seen before the launch ${sum((q) => q.see.beforeLaunch)}, after it ${sum((q) => q.see.seen - q.see.beforeLaunch)}; never in the frame ${pc(sum((q) => q.see.outOfFrame))}; in the frame but hidden ${pc(sum((q) => q.see.hidden))}; chest in clear view ≥ 0.1 s ${pc(sum((q) => q.see.chest))} | strikes that HIT him ${sum((q) => Object.values(q.see.hitBy).reduce((a, k) => a + k, 0))}: ${SEE === 'b' || SEE === 'h' ? 'never seen' : 'never rolled'} ${sum((q) => q.see.hitBy.never)}, no time to roll (the cut came first) ${sum((q) => q.see.hitBy.noTime)}, rolled and still hit ${sum((q) => q.see.hitBy.early + q.see.hitBy.late)} (too early ${sum((q) => q.see.hitBy.early)}, too late ${sum((q) => q.see.hitBy.late)}), roll refused ${sum((q) => q.see.hitBy.refused)}${sum((q) => q.see.hitBy.covered) ? `, COVERED ${sum((q) => q.see.hitBy.covered)}` : ''} · first sight of those that hit, before the cut: ${leadOf(outs.flatMap((q) => q.see.hitLeads))} · pips by seen strikes ${sum((q) => q.see.pipsSeen)}, by unseen ${sum((q) => q.see.pipsUnseen)} | chest in the frame on ${sum((q) => q.see.chestIn)} steps: behind a solid ${sum((q) => q.see.chestSolid)}, a cane as drawn ${sum((q) => q.see.chestCane)} (whole stems ${sum((q) => q.see.chestStem)}) | ${DRAWN?.count} canes; he himself out of the frame on ${sum((q) => q.see.himOff)} of ${sum((q) => q.see.looks)} looks`);
+          console.log(`[forest view] ${bot} · seed ${SEED} · model ${SEE.toUpperCase()} · arriving in view ${ARRIVAL ? (ARRIVAL.inView ? 'ON' : 'off') : '(no such switch)'} | as each of ${n} strikes opened, its chest on screen by the game's rule ${pc(sum((q) => q.see.openShown + q.see.openCaned))}; of those behind a drawn cane ${sum((q) => q.see.openCaned)}, still unseen at the launch ${sum((q) => q.see.openCanedUnseen)}${ARRIVAL ? ` | the game's own count: ${ARRIVAL.marks} opened by portal, ${ARRIVAL.onScreen} on screen, ${ARRIVAL.fallbacks} fell back` : ''}`);
+          expect(sum((q) => q.see.hitBy.covered), 'no hit lands inside his roll\'s cover').toBe(0);
+          expect(sum((q) => q.see.himOff), 'the camera frame holds him').toBe(0);
+          expect(sum((q) => q.see.seen + q.see.outOfFrame + q.see.hidden), 'every strike is judged').toBe(n);
+          for (const q of outs) expect(q.see.pipsSeen + q.see.pipsUnseen, 'every pip is of a strike he was dealt').toBe(q.cutPips);
         }
         const as: Record<string, number> = {};
         for (const q of outs) for (const k of q.killedAs) as[k] = (as[k] ?? 0) + 1;
