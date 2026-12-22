@@ -1,4 +1,5 @@
 import * as T from 'three';
+import type { LowFire } from './lowFire';
 import type { GameEvents, GroundSampler } from '../../core/contract';
 import { Batch, Stamp, STROKE_BODY } from './ink';
 
@@ -80,7 +81,7 @@ export class FireTell {
    *  event, never on a clock. */
   private announced = false; private litSeen = false;
   /** Its owner's `groundTellEnd` (the step it can no longer hurt): drawn on the frame that carries it, gone on the next. */
-  private endSeen = false; private endDone = false;
+  private endSeen = false; private endDone = false; private struck = NaN;
   /** The next stamp's clip is exact (no pixel margin: the warning fill's tiling wedges). */
   private clipExact = false;
   // The outline's irregularity, fixed per cast (hashed from its place): per edge, how far its ink reaches past the true
@@ -344,7 +345,11 @@ export class FireTell {
   }
 
   draw(time: number, simDt: number, camera: T.PerspectiveCamera, stamps: Batch) {
-    if (this.endDone) { this.remaining = 0; return; }
+    if (this.endDone) {
+      // A line strikes on one step: its flames sink from there into the embers of the patches it leaves (they burn next, in the same place).
+      const since = time - this.struck; if (FIRE_AIR.on && FIRE_AIR.glow && !this.diameter && since >= 0 && since < 0.22) { this.right.set(1, 0, 0).applyQuaternion(camera.quaternion); this.ablaze(stamps, camera, time, since, 0, 1 - since / 0.22); return; }
+      this.remaining = 0; return;
+    }
     if (this.dropAt === this.dropAt) {
       // Dropped: the warning, fading, never lit.
       const fade = 1 - (time - this.dropAt) / WARN_FADE;
@@ -376,7 +381,7 @@ export class FireTell {
       if (!closing) { this.remaining = 0; return; }
       this.remaining = 1e-9;
     }
-    if (this.endSeen) this.endDone = true; // (its end's own frame is drawn; the next is not)
+    if (this.endSeen) { this.endDone = true; this.struck = time; } // (its end's own frame is drawn; the next is not)
     // Before it can hurt: the warning ("about to burn here"), brightening toward the moment it can.
     const warning = warnLeft > 0, warnK = warning && this.warnFor > 0 ? T.MathUtils.clamp(1 - warnLeft / this.warnFor, 0, 1) : 1;
     // One fraction for both the geometry and the wall cutoff: a ring whose every ray reaches
@@ -390,7 +395,8 @@ export class FireTell {
     if (this.diameter) this.runs(ringRadius); else { this.runSpan.fill(0, 0, this.pieces); this.runStart.fill(0, 0, this.pieces); }
     // Closed in under its own half-width, a lit ring hurts a whole disc round its centre (its band's segments shrink to
     // nothing there): paint that disc burning, out to its radius + half-width, never past any wall's reach.
-    if (!warning && this.diameter && ringRadius < this.diameter / 2) this.closingDisc(ringRadius, stamps);
+    const blaze = !warning && this.armed && FIRE_AIR.on && FIRE_AIR.glow;
+    if (!warning && !blaze && this.diameter && ringRadius < this.diameter / 2) this.closingDisc(ringRadius, stamps);
     // Each edge's live part this frame: how much of it is live, its live span, and the run (the arc between walls) it
     // lies in (rarely two). An edge is drawn WHOLE, clipped to its run's wedge (the clip is exact at the wall), so a
     // ring a wall clips costs no more than an open one; whole neighbours in one run pair into two-edge segments.
@@ -408,6 +414,7 @@ export class FireTell {
     }
     // A ring's warning also covers the ground it will SWEEP as it closes: its whole interior, inside each way's wall.
     if (warning && this.diameter && !FIRE_AIR.on) this.interior(stamps, ringRadius, this.diameter / 2, warnK);
+    if (blaze) this.ablaze(stamps, camera, time, t * this.duration, ringRadius);
     if (warning && FIRE_AIR.on) { if (FIRE_AIR.glow) this.aglow(stamps, time, warnK); if (this.diameter) this.coming(stamps, camera, time, warnK * this.warnFor); else if (FIRE_AIR.glow) this.rushing(stamps, camera, time, warnK * this.warnFor); }
     for (let i = 0; i < this.edges; i++) {
       const runs = this.edgeRuns[i];
@@ -447,6 +454,7 @@ export class FireTell {
           }
           continue;
         }
+        if (blaze) continue; // (its flames stand there: `ablaze`)
         const last = pair ? next : i;
         const order = Math.min(i, this.edges - i - 1) * 2 / this.edges;
         const lit = this.diameter ? 1 : this.armed ? (warning ? 0 : 1) : T.MathUtils.smoothstep(t + 0.05, order, order + 0.08);
@@ -573,7 +581,7 @@ export class FireTell {
       const tier = this.flick[i];
       if (!tier || !this.edgeRuns[i] || this.submerged[i] || this.quench[i]) continue;
       const order = Math.min(i, this.edges - i - 1) * 2 / this.edges;
-      if (warning) break; // nothing burns yet
+      if (warning || blaze) break; // nothing burns yet, or its flames stand already
       const lit = this.diameter ? 1 : this.armed ? 1 : T.MathUtils.smoothstep(t + 0.05, order, order + 0.08);
       if (lit < 0.95) continue; // once its stretch is lit (the bands show it lighting)
       this.clipStart = this.runA0[i]; this.clipSpan = this.runA1[i];
@@ -780,7 +788,7 @@ export class FireTell {
   /** The light the embers throw on the stone: patches of every size, laid unevenly along the edges of the danger and thinning out inward. No
    *  outline and no fill; it gathers as the fire comes nearer. */
   private aglow(stamps: Batch, time: number, warnK: number) {
-    const ring = this.diameter > 0, hb = this.diameter / 2, inner = ring ? 2 * hb : this.laneHalf, power = 0.42 + 0.5 * warnK; this.clipStart = 0; this.clipSpan = 0;
+    const ring = this.diameter > 0, hb = this.diameter / 2, inner = ring ? 2 * hb : this.laneHalf, power = 0.42 + 0.26 * warnK; this.clipStart = 0; this.clipSpan = 0;
     for (let i = 0; i < this.edges; i++) {
       if (!this.edgeRuns[i] || this.quench[i]) continue;
       const next = (i + 1) % this.edges, a = this.points[i], b = this.points[next], len = a.distanceTo(b); if (len < 1e-6) continue;
@@ -794,6 +802,40 @@ export class FireTell {
       }
     }
   }
+  /** The low flames of this fire go here (set by the effects; without it only the ground is lit). */
+  low?: LowFire;
+  /** It burns over the whole width that hurts, for as long as it does: a crowd of flames of every height and width (lowFire.ts), closest
+   *  along its edges, so near each other that they merge, on scorched stone lit by them. None stands past its edge, and none taller than
+   *  the fire hurts (a player must believe he can jump it). `age`: s since it caught; `left`: 1 while it hurts, sinking to 0 after. */
+  private ablaze(stamps: Batch, camera: T.PerspectiveCamera, time: number, age: number, ringRadius: number, left = 1) {
+    const ring = this.diameter > 0, hb = this.diameter / 2, flare = Math.max(0, 1 - age / 0.22), tall = Math.min(1.25, this.hurtHeight * 0.95), sink = 0.25 + 0.75 * left;
+    for (let i = 0; i < this.edges; i++) {
+      if (!this.edgeRuns[i] || this.submerged[i] || this.quench[i]) continue;
+      const next = (i + 1) % this.edges, a = this.points[i], b = this.points[next], len = a.distanceTo(b); if (len < 0.02) continue;
+      this.clipStart = this.runA0[i]; this.clipSpan = this.runA1[i];
+      const outer = ring ? Math.min(hb, this.edgeLim[i] - ringRadius - 0.05) : 0, inner = ring ? -hb : -this.laneHalf, wide = outer - inner, lo = this.edgeLo[i], hi = this.edgeHi[i]; if (wide <= 0) continue;
+      { // the ground: scorched, and lit by what burns on it
+        this.normal.addVectors(this.normals[i], this.normals[next]).normalize(); const nx = this.normal.x, ny = this.normal.y, nz = this.normal.z;
+        for (let k = 0; k < Math.max(1, Math.round(len * 2.4)); k++) {
+          const s = i * 19 + k * 7 + 4100, w = Math.min(1.1 + 0.8 * hash(s + 2), wide * 0.95), d = inner + 0.47 * w + (wide - 0.94 * w) * hash(s);
+          this.p.lerpVectors(a, b, lo + (hi - lo) * hash(s + 1)); this.outward(this.p); this.p.x += this.out.x * d; this.p.z += this.out.z * d; this.normal.set(nx, ny, nz);
+          if (k % 2) this.patch(stamps, time, s, w, 0.4 + 0.6 * left);
+          else { this.across.crossVectors(this.normal, this.right).normalize(); this.along.crossVectors(this.across, this.normal); this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(w, w * 0.8, 1)).setPosition(this.p); this.add(stamps, soot, 0.8 * left, Stamp.Mist, w * 0.35); }
+        }
+      }
+      // The flames: a ragged row just inside each edge (a few cm in and out, never past it), and more between them.
+      const live = len * (hi - lo), rows = ring ? 2 : 1, rim = Math.max(1, Math.round(live * 3.6)), mid = Math.round(live * wide * 2.6);
+      for (let k = 0; k < rows * rim + mid; k++) {
+        const s = i * 37 + k * 11 + 5200, row = k < rim ? 0 : k < rows * rim ? 1 : 2, at = row === 2 ? hash(s) : ((k % rim) + 0.15 + 0.7 * hash(s)) / rim, w = 0.3 + 0.34 * hash(s + 4);
+        const high = hash(s + 3) ** 1.25, h = 1.08 * tall * (0.4 + 0.6 * high + 0.5 * flare * (0.6 - 0.6 * high)) * sink * (row === 2 ? 0.85 : 1);
+        this.p.lerpVectors(a, b, lo + (hi - lo) * at); this.outward(this.p); const across = this.out.x * this.right.x + this.out.z * this.right.z, drift = ring ? -across : 0;
+        // (in by as much of its own half width as reaches over the edge from here: what is seen is what hurts)
+        const stray = 0.04 + 0.47 * w * Math.abs(across) + 0.14 * hash(s + 1), d = row === 0 ? outer - stray : row === 1 ? inner + stray : inner + wide * (0.2 + 0.6 * hash(s + 1));
+        this.low?.add(this.p.x + this.out.x * d, this.p.y, this.p.z + this.out.z * d, s, w, h, h * (0.35 * drift + 0.5 * (hash(s + 5) - 0.5)));
+      }
+    }
+    this.clipStart = 0; this.clipSpan = 0;
+  }
   /** What a ring's fire is going to do, shown before it does: every quarter of a second a thin row of sparks sets out from its edge and runs
    *  in, low over the ground, at the very speed the fire will have. `elapsed`: s into the warning. */
   private coming(stamps: Batch, camera: T.PerspectiveCamera, time: number, elapsed: number) {
@@ -806,7 +848,7 @@ export class FireTell {
       if (FIRE_AIR.glow) for (let i = 0; i < this.edges; i++) for (let k = 0; k < 3; k++) {
         const s = i * 11 + k * 5 + row * 173 + 1900, back = k ? 1.5 * hash(s) : 0.25 * hash(s), reach = Math.min(this.radius, front + back); if (!this.edgeRuns[i] || hash(s + 1) < 0.12 || !this.ground(i, reach)) continue;
         const y = this.p.y, f = reach / this.radius, u = hash(s + 2); this.p.copy(this.centre).addScaledVector(this.spoke[i], f * (1 - u)).addScaledVector(this.spoke[(i + 1) % this.edges], f * u); this.p.y = y - 0.02;
-        this.patch(stamps, time, s, (1.2 + 1.1 * hash(s + 3)) * Math.min(1, 0.5 + front / this.radius), (0.95 - 0.12 * row) * (1 - 0.5 * back) * Math.min(1, gone * 8));
+        this.patch(stamps, time, s, (1.2 + 1.1 * hash(s + 3)) * Math.min(1, 0.5 + front / this.radius), (0.72 - 0.1 * row) * (1 - 0.5 * back) * Math.min(1, gone * 8));
       }
       for (let i = 0; i < this.edges; i++) {
         if (!this.edgeRuns[i]) continue; // (behind a wall it does not burn)
@@ -827,7 +869,7 @@ export class FireTell {
       const at = speed * (elapsed - row * 0.1) - 0.45 * trail; if (at <= 0 || at >= this.lineLength) continue;
       for (let k = 0; k < 4; k++) {
         const s = row * 41 + trail * 17 + k * 3 + 2600, off = this.laneHalf * 0.8 * (2 * hash(s) - 1), u = Math.min(this.lineLength, Math.max(0, at - 0.5 * hash(s + 1))), step = Math.min(this.laneSteps, Math.round(u / this.lineLength * this.laneSteps)), idx = off > 0 ? quarterCap + step : (this.edges - quarterCap - step) % this.edges; if (this.deep[idx]) continue;
-        this.normal.copy(this.normals[idx]); this.p.set(this.endA.x + this.lineDir.x * u - this.lineDir.z * off, this.points[idx].y + 0.005, this.endA.z + this.lineDir.z * u + this.lineDir.x * off); this.patch(stamps, time, s, 1.3 + 0.9 * hash(s + 2), 0.9 - 0.15 * row);
+        this.normal.copy(this.normals[idx]); this.p.set(this.endA.x + this.lineDir.x * u - this.lineDir.z * off, this.points[idx].y + 0.005, this.endA.z + this.lineDir.z * u + this.lineDir.x * off); this.patch(stamps, time, s, 1.3 + 0.9 * hash(s + 2), 0.7 - 0.12 * row);
       }
       for (let k = 0; k < across; k++) {
         const s = row * 97 + trail * 31 + k * 7, off = this.laneHalf * 0.94 * (2 * (k + 0.5) / across - 1), u = Math.min(this.lineLength, Math.max(0, at + 0.25 * (hash(s) - 0.5) - 0.35 * (off / this.laneHalf) ** 2));
