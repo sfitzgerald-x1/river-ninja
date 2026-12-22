@@ -61,10 +61,10 @@ function prebuiltLevels(): Plugin {
       const { runnerImport } = await import('vite');
       const run = async <T,>(file: string): Promise<T> =>
         (await runnerImport<T>(resolve(root, file), { configFile: false, logLevel: 'error' } as never)).module;
-      const world = await run<{ buildJourney(seed: number): unknown; buildAscent(seed: number): unknown }>('src/world/index.ts');
-      const pre = await run<{ prebuiltJson(level: unknown): string }>('src/game/prebuiltLevel.ts');
+      // (one import for both: a second runnerImport would have its own copy of world/stretch and lose the stretch record)
+      const pre = await run<{ buildJourney(seed: number): unknown; buildAscent(seed: number): unknown; prebuiltJson(level: unknown): string }>('src/game/prebuiltBuild.ts');
       const map: Record<string, string> = {};
-      for (const [id, build] of [['journey', world.buildJourney], ['ascent', world.buildAscent]] as const) {
+      for (const [id, build] of [['journey', pre.buildJourney], ['ascent', pre.buildAscent]] as const) {
         const t0 = Date.now();
         const json = pre.prebuiltJson(build(1));
         const hash = createHash('sha1').update(json).digest('hex').slice(0, 12);

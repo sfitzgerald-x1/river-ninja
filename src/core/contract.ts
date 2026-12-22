@@ -269,6 +269,10 @@ export interface Zone {
    *  launch for their whole length, without changing timing or protection. A Phase step begun at
    *  positive depth uses the depth-blended distance and the dense cooldown. Vertical motion, knockback,
    *  and mantles, vaults, ledge moves and climbs are unchanged.
+   *  A stealth assassination's snap to its victim is also exempt: it may move the player up to its
+   *  normal reach (1.3 m) in one step at any depth, because it requires a living, unaware enemy within
+   *  that reach; on the same terms so are a drop assassination's plunge onto an unaware enemy and a
+   *  finisher's lunge to an enemy opened for it; his speed after the kill is limited as before.
    *  Every other rule that keys on dense growth (walking enemies' speed, perception) uses this same depth. */
   dense?: boolean;
 }
@@ -696,6 +700,49 @@ export interface Fort {
   wards?: Box3[];
 }
 
+/** A CROSSING THAT NEEDS A POWER (the user: "we should find a way to hint at using phaze though so players dont get
+ *  stuck"): a gap on the main path that nothing but the power crosses, and the one true way over it, for teaching it. Data
+ *  only: no solid, no zone, nothing here moves or stops anybody. The numbers are Movement's measured ordinary jump, not
+ *  drawn by eye, and a test plays them.
+ *  GEOMETRY: world-space metres; points are feet poses; ids are unique and stable within a level. `near` and `landing` are
+ *  closed boxes whose XZ footprints are disjoint, edges included; their Y bands are [floor − 0.5, floor + 3], the floor
+ *  being `rise[0].y` for `near` and `lipY` for `landing`.
+ *  THE TRAIL (render): along `rise`, then straight from `step.from` to `step.to`, the brightest part. The segment
+ *  illustrates the tested jump; it does not set the power's range. Drawn while the player's `pos` is on the approach side of
+ *  the DIVIDING PLANE, in the air and before the jump alike, wherever he is; hidden on or beyond it, because from there it
+ *  shows a jump that would put him in the spray. The plane is vertical, square to the horizontal direction from `rise[0]` to
+ *  `step.to`, through the XZ centre of `curtain`, or of the step's segment without one. `CharacterView.crossingReady` only
+ *  makes a drawn trail flare; renderers never infer that from velocity, timers or interpolation.
+ *  THE HINT: `GameEvents.hint`.
+ *  CROSSED: latched when he arrives on the ground inside `landing`, saved with the run by id; going back to `near` does not
+ *  unset it. At a spawn or a resume it is also latched when his grounded pose lies in one of the `beyond` boxes. */
+export interface Crossing {
+  id: number;
+  /** The power the crossing needs. */
+  power: 'phase';
+  /** The hint's ground on the near side: his feet inside, on the ground. */
+  near: Box3;
+  /** The far lip's ground: his feet inside, on the ground = crossed. */
+  landing: Box3;
+  /** The jump's arc in travel order, ≥ 2 points: from a grounded take-off inside `near` to its top, exactly `step.from`. */
+  rise: Vec3[];
+  /** Where the power's step starts and ends, level. `to` is beyond `curtain`, his body box there at least 0.3 m
+   *  clear of it in XZ, and his own fall carries him on from there onto `landing`; without a curtain it is inside `landing`'s
+   *  footprint. */
+  step: { from: Vec3; to: Vec3 };
+  /** The height of `landing`'s floor. */
+  lipY: number;
+  /** Ground past the crossing: a run that starts or resumes there counts as crossed. Absent = `landing` alone. */
+  beyond?: Box3[];
+  /** A sheet of ordinary boundary water across the gap that only the power's step gets past. It exactly matches a separately
+   *  authored `deepWater` zone and adds no collision rule: the existing overlap and safe-return rules apply (no swept touch
+   *  test, no damage, no promise of the exact ground he left). A directional Phase may pass through it but never ends
+   *  overlapping it. Its XZ footprint lies wholly over boundary water, at least 3 m in XZ from `near` and from `landing`; its
+   *  bottom is at the water's surface and its top at least 8 m above the upper face of both. VALIDATION: ordinary movement
+   *  cannot get past it, and a safe return exists on either approach. Absent: the gap alone is the crossing. */
+  curtain?: Box3;
+}
+
 export interface Checkpoint {
   /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
    *  gameplay validators. */
@@ -805,6 +852,8 @@ export interface Level {
   paths?: LevelPath[];
   /** Hunts (see Hunt): ground where dispersed hidden phantoms hunt the player by ear. Absent = none. */
   hunts?: Hunt[];
+  /** Crossings that need a power (see Crossing). Absent = none. */
+  crossings?: Crossing[];
   /** Barred gates (see BarredGate): each solid until its court's floor groups are cleared. Absent = none. */
   barredGates?: BarredGate[];
 }
@@ -983,6 +1032,16 @@ export interface CharacterView {
   snowAssassin?: boolean;
   /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
   presence?: number;
+  /** PLAYER only: the id of the crossing (`Level.crossings`) whose trail flares now, telling him to press the power. It leads
+   *  the window by 0.1 s (Movement's measured lead), because he reacts to it. THE TEST, on every step while he is airborne
+   *  from that crossing's `near`: seven independent trials from the same current state, his movement input and camera yaw
+   *  held, no new action presses except one fresh directional press of the power, on this step or 1 to 6 fixed steps on. A
+   *  trial fails if he lands, returns or dies before the press, or if his feet are below `lipY` at the press. The press must
+   *  commit at once under the ordinary combat and movement rules. With a `curtain`, that step itself must cross it from the
+   *  approach side to the far side and end with his body box at least 0.3 m clear of it in XZ. Then, the same input held,
+   *  his first ground contact must be inside `landing`, before any return or death. True if any trial succeeds. Published by
+   *  the simulation; absent = no flare. */
+  crossingReady?: number;
   /** True while the actor cannot be targeted (a phantom phased out with no possible strike: alive and counted; it
    *  re-enters the fight only by an ordinary marked arrival, though it may rematerialize unmarked when its fight ends
    *  — the player dies or leaves its leash). Lock-on drops / retargets it and pick never chooses it. Absent or false =
@@ -1662,6 +1721,24 @@ export interface GameEvents {
    *  someone doesnt try them and get confused"). No effect in play; the HUD says how to earn it. Emitted by the player's
    *  mechanics wherever an ability press is refused because the ability is not unlocked (not for cooldown/charges). */
   abilityLocked: { id: AbilityId };
+  /** The hint at a crossing (`Crossing.id`). Published at the end of a sim step, per crossing, when `stage` or `lacksPower`
+   *  changes, or for `firstFall`. The HUD, touch and VFX read this alone and decide nothing.
+   *  ELIGIBLE = alive, on the ground inside `near`, and nobody after him: no living boss with `bossInfo().engaged`, and no
+   *  other living hostile whose awareness is 'alert' (a boss waiting at his post does not count). The stages, first match
+   *  wins:
+   *    0  hide: not eligible.
+   *    2  the line and the ghost: the power is unlocked and at least two falls are counted, crossed before or not.
+   *    1  the line, with his own key for the power: not crossed yet.
+   *    0  otherwise.
+   *  0 is emitted on every change from visible to hidden, death included; a respawn clears a visible hint; a load starts
+   *  hidden.
+   *  A FALL is one `playerReturned` ('water' or 'hazard') during a jump launched from `near`, before he lands or dies; it
+   *  uses that jump up, and the curtain's return is one. A successful crossing resets the count, a death keeps it, a load
+   *  resets it: falls are not saved.
+   *  `firstFall`: a one-shot notice on the first such return since the run was loaded (so it can repeat after a reload),
+   *  emitted even when `stage` did not change; never kept as display state. Its words suit both kinds of return.
+   *  `lacksPower`: only on a visible hint, when he has not won the power (a practice start): the line says whose it is. */
+  hint: { id: number; stage: 0 | 1 | 2; lacksPower?: true; firstFall?: true };
   checkpoint: { id: number; pos: Vec3 };
   /** The player (re)enters the world: game start, checkpoint respawn. VFX draws the ink-swipe entrance at `pos`;
    *  the player's CharacterView.presence ramps 0 → 1 over `duration` s (input locked meanwhile). */
@@ -1699,8 +1776,9 @@ export interface GameEvents {
    *  is passed (`gained: true`: the player mechanics raise their max to `maxHp` and fill the new pip; the HUD shows the
    *  new pip and its message), and once after every (re)spawn, resume or restore with the current values
    *  (`gained: false`: the max is set, nothing is healed, no message). `nextAt`: the kill count of the next pip, null at
-   *  the maximum. */
-  maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; gained: boolean };
+   *  the maximum. `prevAt`: the kill count of the last pip earned, 0 before the first (the HUD's stroke fills from it to
+   *  `nextAt`). */
+  maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; prevAt: number; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
     /** As in FireZoneView: scheduled activation in seconds after this event (the warning is included in `duration`),
@@ -1753,11 +1831,14 @@ export interface Actor {
   readonly id: number;
   readonly kind: CharacterKind;
   readonly faction: Faction;
+  /** Feet. Readable at any time, also once the actor is dead or gone. Reading it, like `alive()`, changes nothing: callers
+   *  ask these in any order, any number of times a step, and may skip a question another answer already settles. */
   readonly pos: Vec3;
   readonly vel: Vec3;
   readonly yaw: number;
   /** Current body box (world). */
   bounds(): Box3;
+  /** A pure question (see `pos`): it moves nobody and changes no state. */
   alive(): boolean;
   hp(): number;
   maxHp(): number;
