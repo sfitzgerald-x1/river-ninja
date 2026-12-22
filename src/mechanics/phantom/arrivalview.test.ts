@@ -1,5 +1,5 @@
 // ARRIVING IN VIEW (WHITE_ARRIVAL.inView, off by default; the Mechanics Lead's option A): with it on, a white assassin's strike
-// opens where the game camera sees it, nearest the centre of the frame, or — nowhere valid in the frame — by today's rule.
+// opens where the game camera sees it, nearest the centre of the frame; nowhere valid in the frame: a hunter does not strike, any other goes by today's rule.
 // Real player, the game's own camera behind him; a hunter of the fixture field, and the same assassin as an ordinary ambusher.
 import { NOTICED_AT } from './phantom';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -10,14 +10,15 @@ import { Rng } from '../../core/math';
 import { PHANTOM } from '../shared/tuning';
 import { arrivalRank, arrivalStays, cameraFrame, CHEST, groundTier, inCameraFrame, searchAppearPoint, searchInFrame, WHITE_ARRIVAL } from './appear';
 import { segDist } from '../shared/huntGround';
+import { HUNT_WAVES } from './hunt';
 import { at, huntField, huntWorldReal, traceOf } from './huntkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 afterEach(() => void Object.assign(WHITE_ARRIVAL, { inView: false, marks: 0, onScreen: 0, fallbacks: 0, strikes: new Map(), kept: { lost: 0, waited: 0, noSpot: 0, leaves: 0 } }));
 
-function fight(o: { inView: boolean; hunt: boolean; keys?: Action[]; yaw?: (k: number) => number; seconds?: number; activation?: boolean; aspect?: number }) {
+function fight(o: { inView: boolean; hunt: boolean; keys?: Action[]; yaw?: (k: number) => number; seconds?: number; activation?: boolean; aspect?: number; run?: boolean; unseenUntil?: number }) {
   WHITE_ARRIVAL.inView = o.inView;
-  const f = huntField({ spacing: 0, nest: false, pair: false, glade: false, lone: [at(0, 0, 0), at(3, 0, 2)] } as B) as B;
+  const f = huntField({ spacing: o.run ? 9 : 0, nest: false, pair: false, glade: false, lone: [at(0, 0, 0), at(3, 0, 2)] } as B) as B;
   if (!o.hunt) {
     delete f.level.hunts;
     for (const e of f.level.spawns.enemies) {
@@ -27,6 +28,11 @@ function fight(o: { inView: boolean; hunt: boolean; keys?: Action[]; yaw?: (k: n
   }
   const w = huntWorldReal(f.level, at(5, 0, -11), 0, { activation: o.activation ?? true }) as B, p = w.player, cam = new ThirdPersonCamera();
   p.health.hp = p.health.max = 1e6;
+  if (o.unseenUntil) // (until then only places he cannot see may be arrived on)
+    for (const h of w.hunters as B[]) {
+      const f0 = h.appearFilter.bind(h);
+      h.appearFilter = (...a: B[]) => ((g) => (q: B) => g(q) && (k >= o.unseenUntil! || arrivalRank({ ...w.sim.context(inp, FIXED_DT) }, p, q) === null))(f0(...a));
+    }
   const open = new Map<number, number>(), marks: { off: number | null; d: number; tick: number; rank: 0 | 1 | null; side: number; lens: number }[] = [], leads: number[] = [], frames: string[] = [];
   let k = 0;
   w.sim.events.on('enemyTelegraph', (e: B) => {
@@ -47,7 +53,7 @@ function fight(o: { inView: boolean; hunt: boolean; keys?: Action[]; yaw?: (k: n
     inp.aimDir = cam.forward();
     if (o.aspect) Object.assign(inp, { aspect: o.aspect, fovY: Math.PI / 3 });
     if (k === 30) p.pos.z = -9; // (within reach of their ear / their trigger)
-    if (k > 30 && k < 60) inp.move = { x: 0, y: 1 };
+    if (k > 30 && (o.run || k < 60)) inp.move = { x: 0, y: 1 };
     w.step(inp);
     frames.push(`${p.pos.x},${p.pos.z}|${traceOf(w.hunters)}`);
   }
@@ -224,6 +230,42 @@ describe('a white assassin arriving in view', () => {
     expect(WHITE_ARRIVAL.strikes.size).toBeGreaterThan(0);
     for (const q of WHITE_ARRIVAL.strikes.values()) expect(q).toMatchObject({ inView: true, led: false });
     expect(on.stats.marks).toBe(on.marks.length);
+  }, 120_000);
+
+  // (Hunt Bench on the lit way, 74beac69: 226 of a running fighter's 249 strikes were led, and all 32 that opened out of his view)
+  it('A LED STRIKE is held to the same rule: he runs and turns sharply every 2 s: every strike opens in view, or none does', () => {
+    const W = { ...HUNT_WAVES }, seen: { led: boolean; inView: boolean }[] = [];
+    HUNT_WAVES.wave = 1000; // (one endless wave: many strikes)
+    try {
+      // (he turns by 100° to 170° every 2 s, more one way than the other: he stays in the field)
+      const yaw = (k: number) => {
+        let y = 0;
+        for (let q = 1; q <= Math.floor(k / 120); q++) y += (q % 2 ? 1 : 0.6) * (1.75 + (q % 5) * 0.3);
+        return y;
+      };
+      const set = Map.prototype.set.bind(WHITE_ARRIVAL.strikes);
+      WHITE_ARRIVAL.strikes.set = (id: number, r: B) => (seen.push({ led: r.led, inView: r.inView }), set(id, r));
+      const on = fight({ inView: true, hunt: true, run: true, keys: ['sprint'], yaw, seconds: 90 });
+      const n = (f: (q: { led: boolean; inView: boolean }) => boolean) => seen.filter(f).length;
+      console.log(`[led] ${seen.length} strikes, ${n((q) => q.led)} led; out of view ${n((q) => !q.inView)} (led ${n((q) => q.led && !q.inView)}); ${JSON.stringify(on.stats.kept)}; warnings ≥ ${Math.min(...on.leads)} ticks`);
+      expect(seen.length).toBeGreaterThan(10);
+      expect(n((q) => q.led)).toBeGreaterThan(3);
+      expect(n((q) => !q.inView)).toBe(0);
+      expect(Math.min(...on.leads)).toBeGreaterThanOrEqual(48);
+    } finally {
+      Object.assign(HUNT_WAVES, W);
+    }
+  }, 180_000);
+
+  it('NOTHING VALID IN VIEW: no strike opens, the hunter holds; it strikes, in view, within 3 s of the ground before him becoming free', () => {
+    const free = 25 * 60, on = fight({ inView: true, hunt: true, seconds: 40, unseenUntil: free });
+    const before = on.marks.filter((m) => m.tick < free), after = on.marks.filter((m) => m.tick >= free);
+    console.log(`[none] ${before.length} strikes while nothing in view was free; then the first after ${after.length ? ((after[0].tick - free) / 60).toFixed(2) : '-'} s, ${after.length} in all; ${JSON.stringify(on.stats.kept)}`);
+    expect(on.stats.kept.noSpot).toBeGreaterThan(0);
+    expect(before).toEqual([]);
+    expect(after.length).toBeGreaterThan(0);
+    expect(after[0].tick - free).toBeLessThanOrEqual(180);
+    expect(after.filter((m) => m.rank === null)).toEqual([]);
   }, 120_000);
 
   it('the frame is the one the game supplies; without one, 60° high and 16:9 wide', () => {
