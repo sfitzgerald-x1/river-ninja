@@ -1,4 +1,4 @@
-// Finds drawn surfaces that lie (almost) in the same plane: the geometry half of the shimmer guard (shimmer.test.ts).
+// Finds drawn surfaces that lie (almost) in the same plane: the geometry half of the shimmer guard (shimmerScene.test.ts).
 // Two such surfaces get nearly the same depth, so which one wins changes from pixel to pixel and from frame to frame:
 // they flicker as the camera moves (z-fighting). Pure arithmetic on a list of triangles, no three.js.
 //

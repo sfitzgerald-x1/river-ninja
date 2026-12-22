@@ -1,4 +1,4 @@
-// The scene half of the shimmer guard (shimmer.test.ts): takes a built world apart into triangles that know who drew
+// The scene half of the shimmer guard (shimmerScene.test.ts): takes a built world apart into triangles that know who drew
 // them, finds those that lie in the same plane (coplanar.ts) and in view, and sums them up by place and by kind.
 //
 // The names matter as much as the search: a merged mesh of 100 000 triangles says nothing about which plank lies on which
