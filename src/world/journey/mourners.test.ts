@@ -30,13 +30,48 @@ const STONES: readonly (readonly [x: number, z: number, h: number, faces: number
   [113.8, 568.9, 0.62, 192], [115.7, 567.6, 0.7, 207], [115.8, 560.0, 0.72, 276], [116.1, 557.9, 0.64, 301], [116.2, 565.0, 0.78, 222], [118.0, 559.0, 1.2, 283],
   [118.0, 561.3, 1.05, 261], [118.3, 563.6, 1.16, 243], [118.3, 565.9, 0.98, 229], [120.2, 562.6, 1.12, 255], [120.4, 560.3, 1.02, 271],
 ];
+/** the ring along the clearing's edge: every one low */
+const EDGE: typeof STONES = [
+  [98.9, 547.4, 0.62, 353, 6],
+  [95.9, 547.4, 0.58, 14],
+  [93.7, 548.5, 0.8, 19],
+  [91.6, 550.1, 0.78, 33, 10],
+  [90, 551.6, 0.75, 47],
+  [89.1, 553.8, 0.72, 51],
+  [88, 556.6, 0.7, 71],
+  [87, 559.2, 0.66, 78],
+  [87.2, 561.9, 0.62, 109],
+  [86.9, 564.3, 0.58, 108],
+  [87, 566.5, 0.8, 114, -9],
+  [97.6, 579, 0.78, 182],
+  [100.5, 578.4, 0.75, 197],
+  [99.6, 550.2, 0.72, 358],
+  [97.1, 550.2, 0.7, 8],
+  [94.2, 551.3, 0.66, 23],
+  [92, 553.2, 0.62, 33, 8],
+  [90.1, 556.1, 0.58, 55, 10],
+  [89.4, 558.9, 0.8, 88],
+];
+/** those of the ring that stand in the bamboo's own edge, outside the fight's ground */
+const FRINGE: typeof STONES = [
+  [86.6, 569, 0.78, 128, 8],
+  [86.8, 571.4, 0.75, 133, -9],
+  [86.5, 573.8, 0.72, 132, 6],
+  [86.9, 576.3, 0.7, 150],
+  [89.4, 579.2, 0.66, 159],
+  [92.6, 579.6, 0.62, 172, 6],
+];
+const ALL = [...STONES, ...EDGE, ...FRINGE];
 /** the fresh grave: the mound's middle, and what stands at its southern end */
 const MOUND = { x: 112.0, z: 560.4, length: 3, width: 1.6, height: 0.3, faces: 338 };
 const HEADSTONE = [112.7, 558.5, 0.8] as const;
 const MARKER = [112.8, 558.09, 2.2] as const;
 /** the graves with a candle, the headstone first; and the candles that belong to none of them */
 const CANDLES = [[112.7, 558.5], [115.8, 560.0], [113.5, 556.5], [109.3, 556.9], [116.1, 557.9], [111.4, 555.1]];
-const VOTIVES: readonly (readonly [x: number, z: number])[] = [];
+const VOTIVES: readonly (readonly [x: number, z: number])[] = [
+  [111.63, 559.1], [113.13, 559.62], [111.26, 560.12], [112.68, 560.98], [110.96, 560.94], [112.25, 561.78], [113.12, 565.95], [105.26, 555.01], [117.7, 564.31], [102.58, 553.46],
+  [96.1, 548.1], [90.5, 552.1], [87.7, 559.3], [87.6, 566.2], [99.6, 550.9], [92.4, 553.8], [87.2, 568.6], [87.2, 575.7],
+];
 const WISPS = [114.9, 558.9] as const;
 /** the five: x, z, and the way each looks in degrees */
 const FIVE: readonly (readonly [name: string, x: number, z: number, faces: number])[] = [['sorcerer', 108.3, 559.8, 81], ['heavy', 112.7, 563.8, 192], ['phantom', 111.2, 562.4, 158], ['wanderer', 109.3, 562.5, 128], ['sorcerer', 115.2, 562.3, 239]];
@@ -217,8 +252,8 @@ for (const seed of SEEDS)
         expect([d.scale, d.seed], `${what}: its lean`).toEqual([1, 100 + Math.round(lean)]);
       };
       const STONE = { w: 0.44, d: 0.62, material: 'stone' };
-      expect([R.stones.length, R.decor.stones.length], 'the stones').toEqual([STONES.length, STONES.length]);
-      STONES.forEach((q, i) => {
+      expect([R.stones.length, R.decor.stones.length], 'the stones').toEqual([ALL.length, ALL.length]);
+      ALL.forEach((q, i) => {
         const what = `stone ${i + 1} at (${q[0]}, ${q[1]})`;
         upright(what, solid(R.stones[i]), q, { ...STONE, tag: 'mourners-grave' });
         faces(what, R.decor.stones[i], 'mourners-grave', q[0], q[1], q[3], q[4]);
@@ -259,6 +294,29 @@ for (const seed of SEEDS)
         .filter((s) => over(s) > (s.box.min.x < 116.9 ? 0.8 : 1.2) + CM)
         .map((s) => `#${s.id} ${s.tag ?? s.material} at (${mid(s).map((v) => v.toFixed(1)).join(', ')}): ${over(s).toFixed(2)} m`);
       expect(high).toEqual([]);
+    });
+
+    it('3b. room at the graves: every gap between stones, trunk, well, marker and rock is closed or at least 1.2 m; none of the ring within 3 m of the way in or 2 m of the well', () => {
+      const ids = [...R.stones, R.headstone, R.marker, R.trunk, R.ring];
+      const gap = (a: Solid, b: Solid) => {
+        const [r, o] = a.shape === 'cylinder' ? [a, b] : [b, a];
+        if (r.shape === 'cylinder') { const c = mid(r); return planDist(o, c[0], c[1]) - (r.box.max.x - r.box.min.x) / 2; }
+        const d = (k: 'x' | 'z') => Math.max(0, a.box.min[k] - b.box.max[k], b.box.min[k] - a.box.max[k]);
+        return Math.hypot(d('x'), d('z'));
+      };
+      const narrow: string[] = [];
+      let least = Infinity;
+      ids.forEach((i, n) => ids.slice(0, n).forEach((k) => {
+        const g = gap(solid(i), solid(k));
+        if (g > 0.01) least = Math.min(least, g);
+        if (g > 0.01 && g < 1.2) narrow.push(`#${i} (${mid(solid(i)).map((v) => v.toFixed(1)).join(', ')}) to #${k} (${mid(solid(k)).map((v) => v.toFixed(1)).join(', ')}): ${g.toFixed(2)} m`);
+      }));
+      console.log(`MOURNERS seed ${seed} gaps: the narrowest open one ${least.toFixed(2)} m`);
+      expect(narrow).toEqual([]);
+      for (const [x, z] of [...EDGE, ...FRINGE]) {
+        expect(Math.hypot(x - 105.5, z - 578), `the stone at (${x}, ${z}) to the way in`).toBeGreaterThan(3.4);
+        expect(planDist(solid(R.ring), x, z), `the stone at (${x}, ${z}) to the well`).toBeGreaterThan(2.4);
+      }
     });
 
     it('4. at least 1.4 m free between the trunk and the ring', () => {
@@ -336,12 +394,14 @@ for (const seed of SEEDS)
     it('8b. nobody gets wedged among the stones or between them and the rock: from every metre of the graveyard the real player walks away', () => {
       // (one level for all of them: he is set down anew at each place)
       const { sim, p, ev } = playerOn(L);
-      const near = L.solids.filter((s) => planDist(s, 112, 562) < 24);
+      const near = L.solids.filter((s) => planDist(s, 104, 563) < 40);
       const held: string[] = [];
       let n = 0;
-      for (let x = 101; x <= 122; x += 1)
-        for (let z = 548; z <= 575; z += 1) {
-          if (!inMourners(x, z) || hf.slopeDeg(x, z) > 45 || near.some((s) => planDist(s, x, z) < 0.42)) continue;
+      // (among the graves round the fresh one every metre; along the edge, and in the bamboo behind it, all places near a stone)
+      const beside = (x: number, z: number) => [...EDGE, ...FRINGE].some((q) => Math.hypot(q[0] - x, q[1] - z) < 1.7);
+      for (let x = 84; x <= 122; x += 1)
+        for (let z = 545; z <= 582; z += 1) {
+          if (!((x >= 101 && inMourners(x, z)) || beside(x, z)) || hf.slopeDeg(x, z) > 45 || near.some((s) => planDist(s, x, z) < 0.42)) continue;
           n++;
           p.respawn({ x, y: hf.height(x, z) + 0.05, z }, sim.context(emptyInput(), FIXED_DT));
           ev.returned = '';
@@ -398,7 +458,7 @@ for (const seed of SEEDS)
       const bad: string[] = [];
       let [stones, tries, jumps, returned, highest] = [0, 0, 0, 0, -Infinity];
       sim.events.on('jump', () => void jumps++);
-      for (const id of [...R.stones, R.headstone]) {
+      for (const id of [...R.stones.slice(0, STONES.length), R.headstone]) {
         const [x, z] = mid(solid(id));
         const to = rock(x, z);
         if (!to) continue;
@@ -611,7 +671,7 @@ for (const seed of SEEDS)
       const P = mournersOutline();
       for (const p of P) if (p.x < 107) expect(((p.x - 98) / 12) ** 2 + ((p.z - 563) / 17) ** 2).toBeCloseTo(1, 2);
       for (const [z, reach] of HOLLOW) expect(P.some((p) => p.x === reach && p.z === z), `the hollow's row ${z}`).toBe(true);
-      for (const [x, z] of [[98, 563], [86.2, 563], [98, 546.2], [98, 579.8], [121.8, 563], ...STONES.map(([x, z]) => [x, z]), ...VOTIVES, [HEADSTONE[0], HEADSTONE[1]], [MARKER[0], MARKER[1]], [...WISPS]]) expect(inMourners(x, z), `(${x}, ${z})`).toBe(true);
-      for (const [x, z] of [[85.8, 563], [98, 545.8], [98, 580.2], [122.2, 563], [112, 551], [112, 575]]) expect(inMourners(x, z), `(${x}, ${z})`).toBe(false);
+      for (const [x, z] of [[98, 563], [86.2, 563], [98, 546.2], [98, 579.8], [121.8, 563], ...[...STONES, ...EDGE].map(([x, z]) => [x, z]), [HEADSTONE[0], HEADSTONE[1]], [MARKER[0], MARKER[1]], [...WISPS]]) expect(inMourners(x, z), `(${x}, ${z})`).toBe(true);
+      for (const [x, z] of [[85.8, 563], [98, 545.8], [98, 580.2], [122.2, 563], [112, 551], [112, 575], ...FRINGE.map(([x, z]) => [x, z])]) expect(inMourners(x, z), `(${x}, ${z})`).toBe(false);
     });
   });

@@ -91,6 +91,33 @@ export const MOURNERS = {
       stone(118.3, 565.9, 0.98, 229),
       stone(120.2, 562.6, 1.12, 255),
       stone(120.4, 560.3, 1.02, 271),
+      // THE RING along the clearing's edge, from the hollow behind the tree to the way in; the last six stand in the bamboo's own edge beside
+      // the ronin's floor, outside the fight's ground
+      stone(98.9, 547.4, 0.62, 353, 6),
+      stone(95.9, 547.4, 0.58, 14),
+      stone(93.7, 548.5, 0.8, 19),
+      stone(91.6, 550.1, 0.78, 33, 10),
+      stone(90, 551.6, 0.75, 47),
+      stone(89.1, 553.8, 0.72, 51),
+      stone(88, 556.6, 0.7, 71),
+      stone(87, 559.2, 0.66, 78),
+      stone(87.2, 561.9, 0.62, 109),
+      stone(86.9, 564.3, 0.58, 108),
+      stone(87, 566.5, 0.8, 114, -9),
+      stone(97.6, 579, 0.78, 182),
+      stone(100.5, 578.4, 0.75, 197),
+      stone(99.6, 550.2, 0.72, 358),
+      stone(97.1, 550.2, 0.7, 8),
+      stone(94.2, 551.3, 0.66, 23),
+      stone(92, 553.2, 0.62, 33, 8),
+      stone(90.1, 556.1, 0.58, 55, 10),
+      stone(89.4, 558.9, 0.8, 88),
+      stone(86.6, 569, 0.78, 128, 8),
+      stone(86.8, 571.4, 0.75, 133, -9),
+      stone(86.5, 573.8, 0.72, 132, 6),
+      stone(86.9, 576.3, 0.7, 150),
+      stone(89.4, 579.2, 0.66, 159),
+      stone(92.6, 579.6, 0.62, 172, 6),
     ] as readonly Gravestone[],
     size: [0.44, 0.62] as XZ,
     bury: 0.4,
@@ -113,8 +140,8 @@ export const MOURNERS = {
   /** the graves with a candle, where the wisps rise: the headstone first, its candle `off` m beside it (on the mound's axis it would come to
    *  the mound); the others' `off` m toward the fresh grave */
   candle: { graves: [[112.7, 558.5], [115.8, 560.0], [113.5, 556.5], [109.3, 556.9], [116.1, 557.9], [111.4, 555.1]] as readonly XZ[], off: 0.75, tag: 'mourners-candle' },
-  /** candles of their own, at no grave of the list above */
-  votives: { at: [] as readonly XZ[], tag: 'mourners-votive' },
+  /** candles that mean nothing for the fight: ten at the fresh grave and in the rows (the picture the user approved), then eight along the edge */
+  votives: { at: [[111.63, 559.1], [113.13, 559.62], [111.26, 560.12], [112.68, 560.98], [110.96, 560.94], [112.25, 561.78], [113.12, 565.95], [105.26, 555.01], [117.7, 564.31], [102.58, 553.46], [96.1, 548.1], [90.5, 552.1], [87.7, 559.3], [87.6, 566.2], [99.6, 550.9], [92.4, 553.8], [87.2, 568.6], [87.2, 575.7]] as readonly XZ[], tag: 'mourners-votive' },
   /** open ground, no growth: discs [x, z, radius] over the oval and the hollow's mouth (the hunt has those north of its edge) */
   open: [[98, 563, 12], [98, 559, 11.3], [98, 567, 11.3], [98, 556, 9.75], [98, 570, 9.75], [98, 554.47, 8.47], [98, 571.53, 8.47], [107.5, 563, 9], [108.5, 556.5, 4.5], [108.5, 569.5, 4.5], [110.2, 553.4, 2.3], [110.2, 572.6, 2.3]] as readonly (readonly [x: number, z: number, r: number])[],
   /** the bamboo south of the hunt's edge (z 562), from the river's bank to the rock's foot: a hunt nobody belongs to, as the gorge's
