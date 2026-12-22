@@ -607,8 +607,9 @@ export class PhysicsWorld {
         solid = s;
       }
     }
-    // a slideTop cap level with the highest solid under the footprint: the body is on the cap, whatever the level's order
-    if (cap && solid && capTop >= best - EPS) solid = cap;
+    // a slideTop cap level with the highest solid or ground under the footprint: the body is on the cap, whatever the level's
+    // order (the ground too: a slope's corner sample can tie a cap whose drop is right under the body's centre)
+    if (cap && capTop >= best - EPS) solid = cap;
     if (best === -Infinity) return null;
     const out = this.under;
     out.y = best;
