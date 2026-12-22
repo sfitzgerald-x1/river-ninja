@@ -124,7 +124,7 @@ const touchCombat: Label[] = [
   ['Tap', 'Strike on a gold glint to chain attacks'], ['Hold', 'Release to spin'],
   ['Heavy', 'Pierce armour and guard'], ['Tap, tap, heavy', 'Launch a light foe'],
   ['Shuriken', 'Throw · auto-aims'], ['Lock on', 'Track a foe · tap again to release'],
-  ['Tap', 'Assassinate from behind or plunge from above'], ['Beat a boss', 'Win a power and full hearts'],
+  ['Tap', 'Assassinate from behind or plunge from above'], ['Beat a mini-boss', 'Win a power and full hearts'],
 ];
 const lockedRows = ABILITY_ORDER.map(id => `${powers[id][1]} · ${earnedFrom[id]}`);
 const combat: Label[] = [
@@ -134,7 +134,7 @@ const combat: Label[] = [
   labels.throw, [labels.assassinate[0], 'Assassinate from behind'], [labels.plunge[0], 'Plunge from above an unaware foe'],
   ['Q / Middle', 'Lock on or release'], ['Aim + Q', 'Switch to a centered enemy'],
   ['Click', 'Capture mouse · move to look'], ['Wheel', 'Adjust camera distance'],
-  ['Beat a boss', 'Win a power and full hearts'],
+  ['Beat a mini-boss', 'Win a power and full hearts'],
   ['Esc', 'Menu · frees the mouse'], ['Tab / P', 'Pause or resume'],
 ];
 

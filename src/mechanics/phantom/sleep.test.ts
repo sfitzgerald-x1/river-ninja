@@ -11,7 +11,7 @@ import { buildJourney } from '../../world/ascent/journey';
 import { deliverHit, makeHit } from '../shared/damage';
 import { roninSpawns, setupReal as roninWorld } from '../ronin/testkit';
 import { createPhantom } from './index';
-import { at, flatLevel, setupReal, spawn, TESTKIT } from './testkit';
+import { at, flatLevel, setup, setupReal, spawn, TESTKIT } from './testkit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type B = any;
@@ -135,13 +135,41 @@ describe('E-SLEEP: the white assassin', () => {
     expect(on.log).toEqual(off.log);
   });
   it('THE BOUND: a player inside any ambush trigger (padded 1 m) has every member of that group at full rate', () => {
+    // (was: every member within ACTIVATION.full of its triggers' far edges — a palace court's trigger is wider than that.
+    //  The guarantee itself, on the built level: sleepNow refuses, at the point of each trigger's edge farthest from each
+    //  member. CONTROL: the same settled members do sleep with him well outside every trigger of their group.)
     for (const seed of ((globalThis as B).process?.env?.SLEEP_ALL_SEEDS === '1') ? [1, 2, 3] : [1]) {
       const L = buildJourney(seed);
-      const amb = L.spawns.enemies.filter((e) => e.class === 'phantom' && e.ambush);
+      const groups = new Map<number, B[]>();
+      for (const e of L.spawns.enemies) if (e.class === 'phantom' && e.ambush && e.ambush.hunt === undefined) groups.set(e.groupId, [...(groups.get(e.groupId) ?? []), e]);
+      const bad: string[] = [];
+      let checks = 0;
       let worst = 0;
-      for (const m of amb) for (const t of amb) if (t.groupId === m.groupId) worst = Math.max(worst, Math.hypot(m.pos.x - t.ambush!.at.x, m.pos.z - t.ambush!.at.z) + t.ambush!.radius + 1);
-      console.log(`[sleep] bound seed ${seed}: ${amb.length} ambush phantoms · worst member → trigger edge (+1 m) ${worst.toFixed(1)} m < ${ACTIVATION.full} m`);
-      expect(worst).toBeLessThan(ACTIVATION.full);
+      for (const [g, ms] of groups) {
+        const c = ms[0].ambush.at;
+        const far = { x: c.x + 400, y: c.y, z: c.z };
+        const w = setup(ms, far, L) as B;
+        const stand = (q: { x: number; y: number; z: number }) => (Object.assign(w.player.pos, q), Object.assign(w.player.vel, { x: 0, y: 0, z: 0 }));
+        w.run(1.5, undefined, () => stand(far));
+        const ctx = w.ctx(); // (one step's context for every question below: the group's live triggers are gathered per step)
+        for (const q of w.phantoms as B[]) if (!q.canSleep(ctx)) bad.push(`control: group ${g} member ${q.id} never sleeps, even with him 400 m away`);
+        for (const q of w.phantoms as B[])
+          for (const t of ms) {
+            const { at, radius } = t.ambush;
+            const dx = at.x - q.pos.x;
+            const dz = at.z - q.pos.z;
+            const l = Math.hypot(dx, dz) || 1;
+            stand({ x: at.x + (dx / l) * (radius + 1), y: at.y, z: at.z + (dz / l) * (radius + 1) });
+            const d = Math.hypot(w.player.pos.x - q.pos.x, w.player.pos.z - q.pos.z);
+            worst = Math.max(worst, d);
+            checks++;
+            if (q.canSleep(ctx)) bad.push(`group ${g} member ${q.id} may sleep with him ${d.toFixed(1)} m away, inside ${t.id}'s trigger`);
+          }
+      }
+      console.log(`[sleep] bound seed ${seed}: ${groups.size} ambush groups, ${checks} member × trigger edges, the farthest ${worst.toFixed(1)} m from the member (ACTIVATION.full ${ACTIVATION.full} m)`);
+      expect(checks).toBe([...groups.values()].reduce((n, ms) => n + ms.length ** 2, 0));
+      expect(checks).toBeGreaterThan(0);
+      expect(bad).toEqual([]);
     }
   });
   it('EDGE WANDER: he wanders across the thinned band’s edge (55–70 m off) for 60 s, three seeds: every view on = off', () => {
