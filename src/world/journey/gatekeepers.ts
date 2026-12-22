@@ -15,8 +15,8 @@ export const GATEKEEPERS = {
     sorcerer: { id: 2251, at: [22, 724] as [number, number], hangs: 4.7 },
     // (off the ronin's floor, on the road behind it: a red in his lane makes him hold his draw — the lead)
     red1: { id: 2252, at: [24, 710] as [number, number] },
-    // (north of the trough: at (35.5, 709.5) a cart hid him from the road, and he stood in the reeds)
-    red2: { id: 2253, at: [33.8, 716] as [number, number] },
+    // (level ground before the long stable, seen from the road beside the others: a cart hid (35.5, 709.5), (33.8, 716) is too steep)
+    red2: { id: 2253, at: [39.5, 706.5] as [number, number] },
   },
   /** the sunlit floor he fights the ronin on: clear, level, at least 5 m wide everywhere (17 × 7.6: west of x 13 the ground breaks away
    *  to the road, up to 23°) */
@@ -32,8 +32,9 @@ export const GATEKEEPERS = {
   /** nobody within `quiet` m of the shrine; the ronin `ronin` m off in a clear line, or hidden from it (a shuriken from its edge still hit
    *  him at 30 m, charged Fire at 33) */
   shrine: { quiet: 16, ronin: 36 },
-  /** the gate: two leaves in the main gate's opening, from the floor to the lintel; the court the lock counts over: the yard and every post */
-  gate: { id: 20, z0: 750, z1: 750.7, lock: 1.2 },
+  /** the gate: two leaves in the main gate's opening, from the floor to the lintel; the court the lock counts over: the yard and every post.
+   *  `lock`: the drawn lock's middle, as a share of the leaves' height, and how far it stands off their south face (the gates' artist) */
+  gate: { id: 20, z0: 750, z1: 750.7, lock: { up: 0.46, off: 0.145 } },
   court: { x0: -14, x1: 52, z0: 694, z1: 748.5 },
 } as const;
 
