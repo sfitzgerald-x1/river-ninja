@@ -109,12 +109,12 @@ export const GARRISON: readonly GarrisonPost[] = [
 /** The white assassins' four groups: each rises the step its court's first squad is dead (`armAfter`), wherever he stands on the
  *  court's floor (`radius` covers it; 514's covers his doors' half), and is held to that floor (`leash`; 507's runs on west over the
  *  drawbridge's approach. 502's takes in wall-walk W1 over its south side and 507's W4 over its own: a last red killed from any of
- *  them still raises the whites). */
-export const RISERS: Readonly<Record<number, { at: [number, number, number]; radius: number; armAfter: number[]; leash: Box3 }>> = {
-  502: { at: [11, 68, 805.25], radius: 53, armAfter: [501], leash: box3(-39.5, 67.5, 788.6, 61.5, 71, 818.5) },
-  507: { at: [8, 68, 868.25], radius: 44, armAfter: [506], leash: box3(-28, 67.5, 833, 38, 71, 900) },
+ *  them still raises the whites). All but his doors' three (514, who stand in view) are not there until they rise (`unseen`). */
+export const RISERS: Readonly<Record<number, { at: [number, number, number]; radius: number; armAfter: number[]; leash: Box3; unseen?: true }>> = {
+  502: { at: [11, 68, 805.25], radius: 53, armAfter: [501], leash: box3(-39.5, 67.5, 788.6, 61.5, 71, 818.5), unseen: true },
+  507: { at: [8, 68, 868.25], radius: 44, armAfter: [506], leash: box3(-28, 67.5, 833, 38, 71, 900), unseen: true },
   514: { at: [0, 78, 928], radius: 14, armAfter: [513], leash: box3(-22, 77.5, 906, 22, 81, 934.5) },
-  517: { at: [41, 78, 935], radius: 27, armAfter: [516], leash: box3(22, 77.5, 916, 60, 81, 954) },
+  517: { at: [41, 78, 935], radius: 27, armAfter: [516], leash: box3(22, 77.5, 916, 60, 81, 954), unseen: true },
 };
 
 /** half-width of the footprint a post's feet are set by (the heavy's is the widest of the classes posted here) */
@@ -134,7 +134,7 @@ function spawnOf(ph: PhysicsWorld, p: GarrisonPost): EnemySpawn {
     id: p.id, leg: 4, kind: 'ninja', class: p.class, groupId: p.group, pos: feet(ph, p), yaw: p.yaw,
     ...(p.rest ? { rest: p.rest } : {}),
     // (a fresh copy for every member: no two spawns share a record)
-    ...(a ? { ambush: { at: { x: a.at[0], y: a.at[1], z: a.at[2] }, radius: a.radius, armAfter: [...a.armAfter], leash: { min: { ...a.leash.min }, max: { ...a.leash.max } } } } : {}),
+    ...(a ? { ambush: { at: { x: a.at[0], y: a.at[1], z: a.at[2] }, radius: a.radius, armAfter: [...a.armAfter], leash: { min: { ...a.leash.min }, max: { ...a.leash.max } }, ...(a.unseen ? { unseen: true } : {}) } } : {}),
   };
 }
 
