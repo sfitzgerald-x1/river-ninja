@@ -51,13 +51,13 @@ describe('the run on the gate tops', () => {
     for (let k = 0; k < n; k++) {
       const { sim, p } = start(f.x + rng.range(-0.4, 0.4), f.y + 0.03, f.z + rng.range(-0.1, 0.1), yaw0);
       for (let t = 0; t < 20; t++) sim.step(inp({}), FIXED_DT);
-      const hp = p.health; let wait = rng.int(0, 20); let was = true; let late = rng.int(0, 5);
+      const hp = p.health.hp; let wait = rng.int(0, 20); let was = true; let late = rng.int(0, 5);
       for (let t = 0; t < 900; t++) {
         const g = p.motor.grounded;
         if (g && !was) wait = rng.int(1, 12);
         was = g;
         if (g && Math.hypot(last.x - p.pos.x, last.z - p.pos.z) < 1 && onTop(p)) { done++; break; }
-        if (!onTop(p) && p.pos.y < beams.at(-1)!.y - 3.2) { for (let i = 0; i < 90; i++) sim.step(inp({}), FIXED_DT); fell++; if (p.health < hp) hurt++; const w = p.pos.z < last.z - 0.4 ? 'past the end' : `gate ${beams.findIndex((q) => q.z < p.pos.z) + 1}`; where[w] = (where[w] ?? 0) + 1; break; }
+        if (!onTop(p) && p.pos.y < beams.at(-1)!.y - 3.2) { for (let i = 0; i < 90; i++) sim.step(inp({}), FIXED_DT); fell++; if (p.health.hp < hp) hurt++; const w = p.pos.z < last.z - 0.4 ? 'past the end' : `gate ${beams.findIndex((q) => q.z < p.pos.z) + 1}`; where[w] = (where[w] ?? 0) + 1; break; }
         const ahead = beams.filter((q) => q.z < p.pos.z - 0.1);
         const aim = ahead[Math.min(2, ahead.length - 1)] ?? last;
         const gap = ahead.length ? Math.hypot(ahead[0].x - p.pos.x, ahead[0].z - p.pos.z) : 9;
