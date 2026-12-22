@@ -215,6 +215,28 @@ it('recesses only the distant peaks behind the marked drop and keeps the mist ou
   clouds.dispose();field.dispose();
 });
 
+it('adds one distant lantern haze per hunt glade without moving other mist',()=>{
+  const level=makeTestLevel(), field=new T.Texture(), m=new T.Matrix4();
+  const pos={x:-13,y:17,z:52}, radius=6;
+  const before=mist(level,field);
+  level.hunts=[{id:1,bounds:[pos,{...pos,x:3},{...pos,z:20}],trails:[],glades:[{pos,radius}]}];
+  const after=mist(level,field);
+  expect(after.count).toBe(before.count+1);
+  const matrices=[];
+  for(let i=0;i<after.count;i++) {
+    after.getMatrixAt(i,m);
+    if(after.instanceColor!.getZ(i)===0) { matrices.push(...m.elements); continue; }
+    expect(m.elements[12]).toBe(pos.x);
+    expect(m.elements[14]).toBe(pos.z);
+    expect(m.elements[13]-m.elements[5]).toBeGreaterThan(pos.y+radius);
+  }
+  expect(matrices).toEqual(Array.from(before.instanceMatrix.array));
+  expect(after.material.depthTest).toBe(true);
+  expect(after.material.depthWrite).toBe(false);
+  for(const cloud of [before,after]) { cloud.geometry.dispose();cloud.material.dispose();cloud.dispose(); }
+  field.dispose();
+});
+
 it('backs both Journey summit shoulders with the existing belt beyond the playable field',()=>{
   const level=makeTestLevel();
   level.terrain=terrainFromFn(-150,-460,2,151,676,()=>0);
