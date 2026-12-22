@@ -270,8 +270,8 @@ export interface Zone {
    *  launch for their whole length, without changing timing or protection. A Phase step begun at
    *  positive depth uses the depth-blended distance and the dense cooldown. Vertical motion, knockback,
    *  and mantles, vaults, ledge moves and climbs are unchanged.
-   *  A stealth assassination's snap to its victim is also exempt: it may move the player up to its
-   *  normal reach (1.3 m) in one step at any depth, because it requires a living, unaware enemy within
+   *  A stealth assassination's snap to its victim is also exempt: it may move the player its
+   *  normal assassination reach in one step at any depth, because it requires a living, unaware enemy within
    *  that reach; on the same terms so are a drop assassination's plunge onto an unaware enemy and a
    *  finisher's lunge to an enemy opened for it; his speed after the kill is limited as before.
    *  Every other rule that keys on dense growth (walking enemies' speed, perception) uses this same depth. */
@@ -745,8 +745,8 @@ export interface Fort {
  *  `step.to`, through the XZ centre of `curtain`, or of the step's segment without one. `CharacterView.crossingReady` only
  *  makes a drawn trail flare; renderers never infer that from velocity, timers or interpolation.
  *  THE HINT: `GameEvents.hint`.
- *  CROSSED: latched when he arrives on the ground inside `landing`, saved with the run by id; going back to `near` does not
- *  unset it. At a spawn or a resume it is also latched when his grounded pose lies in one of the `beyond` boxes. */
+ *  CROSSED: latched when his grounded pose lies inside `landing` or one of the `beyond` boxes, at any time, a spawn or a
+ *  resume included, however he got there; saved with the run by id; going back to `near` does not unset it. */
 export interface Crossing {
   id: number;
   /** The power the crossing needs. */
@@ -763,7 +763,10 @@ export interface Crossing {
   step: { from: Vec3; to: Vec3 };
   /** The height of `landing`'s floor. */
   lipY: number;
-  /** Ground past the crossing: a run that starts or resumes there counts as crossed. Absent = `landing` alone. */
+  /** Ground past the crossing: standing there counts as crossed, however he got there. Absent = `landing` alone. Each box
+   *  lies strictly on the far side of the dividing plane and is disjoint from `near`, edges included. Its Y range admits
+   *  only grounded poses on dry, walkable far-side support, never a pose whose hazard box overlaps `deepWater`.
+   *  (`CharacterView.crossingReady` goes by `landing` alone: it forecasts the jump the trail teaches.) */
   beyond?: Box3[];
   /** A sheet of ordinary boundary water across the gap that only the power's step gets past. It exactly matches a separately
    *  authored `deepWater` zone and adds no collision rule: the existing overlap and safe-return rules apply (no swept touch
@@ -1773,8 +1776,8 @@ export interface GameEvents {
    *  0 is emitted on every change from visible to hidden, death included; a respawn clears a visible hint; a load starts
    *  hidden.
    *  A FALL is one `playerReturned` ('water' or 'hazard') during a jump launched from `near`, before he lands or dies; it
-   *  uses that jump up, and the curtain's return is one. A successful crossing resets the count, a death keeps it, a load
-   *  resets it: falls are not saved.
+   *  uses that jump up, and the curtain's return is one. Standing grounded inside `landing` or a `beyond` box resets the
+   *  count, crossed before or not; a death keeps it; a load resets it: falls are not saved.
    *  `firstFall`: a one-shot notice on the first such return since the run was loaded (so it can repeat after a reload),
    *  emitted even when `stage` did not change; never kept as display state. Its words suit both kinds of return.
    *  `lacksPower`: only on a visible hint, when he has not won the power (a practice start): the line says whose it is. */

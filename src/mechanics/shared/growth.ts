@@ -1,11 +1,13 @@
 // DENSE GROWTH: how deep a body stands in growth thick enough to slow and hide it (the Lead's ruling, 2026-12-22). ONE function
-// answers for everyone: the player's motor, the walkers and perception. Two sources only:
+// answers for everyone: the player's motor, the walkers and perception. Three sources only, each on its own; where they overlap the
+// greatest depth counts, never the sum:
 //   1. a hunt flagged `denseOffTrail`: everything inside its bounds that is off its trails, clearings and glades. "Off a trail" is
 //      the hunt's own exact test (HuntGround.onTrail: farther than `trailHalf` from every segment of every named path);
-//   2. elsewhere, a 'thicket' zone flagged `dense`.
+//   2. a `Level.growths` entry: the same ground with nobody hunting in it, read by the same code (it has no glades);
+//   3. elsewhere, a 'thicket' zone flagged `dense`.
 // Prepared once per level; a call allocates nothing.
-import type { Hunt, Level, SimContext, Zone } from '../../core/contract';
-import type { Vec3 } from '../../core/math';
+import type { Growth, Hunt, Level, SimContext, Zone } from '../../core/contract';
+import type { Box3, Vec3 } from '../../core/math';
 
 /** m: the depth at which the growth's limits are whole (they blend in linearly from its edge). */
 export const DENSE_FULL_DEPTH = 2.5;
@@ -23,7 +25,7 @@ const EPS = 1e-9;
 const isDenseHunt = (h: Hunt): boolean => (h as { denseOffTrail?: boolean }).denseOffTrail === true;
 const isDenseZone = (z: Zone): boolean => z.kind === 'thicket' && (z as { dense?: boolean }).dense === true;
 
-/** A hunt's clear ground: ax, az, bx, bz per trail segment, bucketed by every cell from which its edge is within reach. */
+/** A hunt's or a growth's clear ground: ax, az, bx, bz per trail segment, bucketed by every cell from which its edge is within reach. */
 interface Ground {
   bounds: readonly { x: number; z: number }[];
   half: number;
@@ -34,6 +36,8 @@ interface Ground {
 interface Prepared {
   hunts: readonly Hunt[] | undefined;
   nh: number;
+  growths: readonly Growth[] | undefined;
+  ng: number;
   zones: readonly Zone[];
   nz: number;
   grounds: Ground[];
@@ -49,7 +53,7 @@ function segDist(x: number, z: number, ax: number, az: number, bx: number, bz: n
   return Math.hypot(ax + t * ex - x, az + t * ez - z);
 }
 
-function groundOf(level: Level, h: Hunt): Ground {
+function groundOf(level: Level, h: Growth, glades: Hunt['glades'] = []): Ground {
   const half = h.trailHalf ?? TRAIL_HALF;
   const segs: number[] = [];
   for (const id of h.trails) {
@@ -72,18 +76,20 @@ function groundOf(level: Level, h: Hunt): Ground {
   }
   const cells = new Map<number, Int32Array>();
   for (const [k, l] of lists) cells.set(k, Int32Array.from(l));
-  return { bounds: h.bounds, half, segs: Float64Array.from(segs), cells, disks: [...(h.clearings ?? []), ...(h.glades ?? [])] };
+  return { bounds: h.bounds, half, segs: Float64Array.from(segs), cells, disks: [...(h.clearings ?? []), ...glades] };
 }
 
 function prepare(level: Level): Prepared {
   const p = prepared.get(level);
-  if (p && p.hunts === level.hunts && p.nh === (level.hunts?.length ?? 0) && p.zones === level.zones && p.nz === level.zones.length) return p;
+  if (p && p.hunts === level.hunts && p.nh === (level.hunts?.length ?? 0) && p.growths === level.growths && p.ng === (level.growths?.length ?? 0) && p.zones === level.zones && p.nz === level.zones.length) return p;
   const q: Prepared = {
     hunts: level.hunts,
     nh: level.hunts?.length ?? 0,
+    growths: level.growths,
+    ng: level.growths?.length ?? 0,
     zones: level.zones,
     nz: level.zones.length,
-    grounds: (level.hunts ?? []).filter(isDenseHunt).map((h) => groundOf(level, h)),
+    grounds: [...(level.hunts ?? []).filter(isDenseHunt).map((h) => groundOf(level, h, h.glades)), ...(level.growths ?? []).map((g) => groundOf(level, g))],
     boxes: level.zones.filter(isDenseZone),
   };
   prepared.set(level, q);
@@ -124,6 +130,48 @@ export function denseDepth(ctx: Pick<SimContext, 'level' | 'physics'>, pos: Vec3
     d = Math.max(d, Math.min(DENSE_MAX_DEPTH, pos.x - b.min.x, b.max.x - pos.x, pos.z - b.min.z, b.max.z - pos.z));
   }
   return d;
+}
+
+/** m: how far a point lies inside a source's growth (at most DENSE_MAX_DEPTH) or, negative, outside it: never farther from its
+ *  nearest growth than this says. (huntDepth, kept signed.) */
+function clearance(g: Ground, x: number, z: number): number {
+  let d = DENSE_MAX_DEPTH;
+  let inside = false;
+  const b = g.bounds;
+  for (let i = 0, j = b.length - 1; i < b.length; j = i++) {
+    const p = b[i];
+    const q = b[j];
+    if (p.z > z !== q.z > z && x < ((q.x - p.x) * (z - p.z)) / (q.z - p.z) + p.x) inside = !inside;
+    d = Math.min(d, segDist(x, z, p.x, p.z, q.x, q.z));
+  }
+  if (!inside) d = -d;
+  for (const c of g.disks) d = Math.min(d, Math.hypot(x - c.pos.x, z - c.pos.z) - c.radius);
+  const l = g.cells.get(Math.floor(x / CELL) * KEY + Math.floor(z / CELL));
+  if (l) for (let k = 0; k < l.length; k++) d = Math.min(d, segDist(x, z, g.segs[l[k]], g.segs[l[k] + 1], g.segs[l[k] + 2], g.segs[l[k] + 3]) - g.half);
+  return d;
+}
+
+/** Does the square of half-width `h` round (x, z) reach into this source's growth, feet at `y`? Not by test points: a square is
+ *  given up only when its centre is farther from the growth than its own corners, else it is quartered (to 1 cm). */
+function touches(physics: SimContext['physics'], g: Ground, x: number, z: number, h: number, y: number): boolean {
+  const d = clearance(g, x, z);
+  if (d > EPS && y < physics.terrainHeight(x, z) + HUNT_GROWTH_TOP) return true;
+  if (d <= -h * Math.SQRT2 || h < 0.005) return false;
+  const q = h / 2;
+  return touches(physics, g, x - q, z - q, q, y) || touches(physics, g, x + q, z - q, q, y) || touches(physics, g, x - q, z + q, q, y) || touches(physics, g, x + q, z + q, q, y);
+}
+
+/** Does any part of a body at `b` reach into dense growth? (denseDepth goes by his feet: a body standing just outside it still
+ *  overlaps it, and is no better hidden there than one inside.) False on a level with none, after one map lookup. */
+export function denseTouched(physics: SimContext['physics'], b: Box3): boolean {
+  const p = prepare(physics.level);
+  for (let i = 0; i < p.boxes.length; i++) {
+    const z = p.boxes[i].box;
+    if (b.min.x < z.max.x && b.max.x > z.min.x && b.min.y < z.max.y && b.max.y > z.min.y && b.min.z < z.max.z && b.max.z > z.min.z) return true;
+  }
+  const h = (b.max.x - b.min.x) / 2; // (a body's footprint is square)
+  for (let i = 0; i < p.grounds.length; i++) if (touches(physics, p.grounds[i], (b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2, h, b.min.y)) return true;
+  return false;
 }
 
 /** 0 … 1: how much of the growth's limits a body at this depth has taken on. */

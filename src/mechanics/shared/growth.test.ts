@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Hunt, Level, SimContext, Zone } from '../../core/contract';
+import type { Growth, Hunt, Level, SimContext, Zone } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
@@ -11,6 +11,7 @@ const flat = (edit: (L: Level) => void): Pick<SimContext, 'level' | 'physics'> =
   level.solids.length = 0;
   level.zones = [];
   level.hunts = undefined;
+  level.growths = undefined;
   level.terrain = terrainFromFn(-60, -60, 2, 61, 61, () => 0);
   edit(level);
   return { level, physics: new PhysicsWorld(level) };
@@ -92,6 +93,51 @@ describe('denseDepth: one answer to "is he in it, and how deep"', () => {
     expect(at(10, 0.999, 15)).toBe(0);
     expect(at(10, 5.999, 15)).toBe(DENSE_MAX_DEPTH);
     expect(at(10, 6, 15)).toBe(0);
+  });
+  it('LEVEL.GROWTHS: the same ground as a flagged hunt gives the same depth at every point, over and around it, at every height', () => {
+    const paths = (L: Level) => { L.paths = ['a', 'b'].map((id, i) => ({ id, points: i ? spur : trail, width: 3, surface: 'earth' as const })); };
+    for (const half of [undefined, 1.5, 4]) {
+      const shape = { bounds, trails: ['a', 'b'], clearings: [{ pos: { x: -4, y: 0, z: 2 }, radius: 6 }, { pos: { x: 50, y: 0, z: 6 }, radius: 9 }], ...(half ? { trailHalf: half } : {}) };
+      const h = flat((L) => { paths(L); L.hunts = [{ ...hunt(true), ...shape, glades: [] } as Hunt]; });
+      const g = flat((L) => { paths(L); L.growths = [{ id: 1, ...shape } as Growth]; });
+      let deep = 0, clear = 0;
+      for (const y of [0, HUNT_GROWTH_TOP - 1e-6, HUNT_GROWTH_TOP]) for (let x = -55; x <= 55; x += 0.5) for (let z = -55; z <= 55; z += 0.5) {
+        const a = denseDepth(h, { x, y, z }), b = denseDepth(g, { x, y, z });
+        if (a !== b) throw new Error(`(${x}, ${y}, ${z}): hunt ${a}, growth ${b}`);
+        if (b > 0) deep++; else clear++;
+      }
+      expect(deep).toBeGreaterThan(10_000);
+      expect(clear).toBeGreaterThan(10_000);
+      expect(denseDepth(g, { x: 46, y: 0, z: 5 }), 'a clearing that straddles the bounds, its centre outside, clears the part inside').toBe(0);
+    }
+  });
+  it('LEVEL.GROWTHS: no trail at all, and the greatest depth where sources overlap, never the sum; its clearings clear only itself', () => {
+    const sq = (r: number) => [{ x: -r, z: -r }, { x: r, z: -r }, { x: r, z: r }, { x: -r, z: r }];
+    const c = flat((L) => {
+      L.growths = [{ id: 1, bounds: sq(20), trails: [], clearings: [{ pos: { x: 0, y: 0, z: 0 }, radius: 5 }] }];
+    });
+    const at = (x: number, z: number) => denseDepth(c, { x, y: 0, z });
+    expect(at(10, 10)).toBe(DENSE_MAX_DEPTH);
+    expect(at(19, 0)).toBeCloseTo(1);
+    expect(at(0, 0)).toBe(0);
+    expect(at(6, 0)).toBeCloseTo(1);
+    c.level.zones = [{ id: 1, kind: 'thicket', box: box3(3, -1, -10, 30, 6, 10), dense: true } as Zone];
+    expect(at(6, 0), 'a dense thicket over it: 3 beats 1').toBeCloseTo(3);
+    expect(at(4, 0), 'and is not cleared by its clearing').toBeCloseTo(1);
+    expect(at(19, 0)).toBe(DENSE_MAX_DEPTH);
+    c.level.zones = [];
+    c.level.hunts = [{ ...hunt(true), id: 2, bounds: sq(18), trails: [], clearings: [], glades: [] } as Hunt];
+    expect(at(0, 0), 'a flagged hunt over its clearing').toBe(DENSE_MAX_DEPTH);
+    expect(at(17, 0), '3 m into the growth, 1 m into the hunt').toBeCloseTo(3);
+    c.level.growths = undefined; // (the lists are read again when they change)
+    expect(at(17, 0)).toBeCloseTo(1);
+    c.level.hunts = undefined;
+    expect(at(10, 10)).toBe(0);
+  });
+  it('LEVEL.GROWTHS: a level with none, or an empty list, is as it was', () => {
+    const none = forest(true), empty = forest(true);
+    empty.level.growths = [];
+    for (let x = -50; x <= 50; x += 1) for (let z = -50; z <= 50; z += 1) expect(denseDepth(empty, { x, y: 0, z })).toBe(denseDepth(none, { x, y: 0, z }));
   });
   it('its cost', () => {
     const c = forest(true), none = flat(() => {}), pos = { x: 0, y: 0, z: 0 };
