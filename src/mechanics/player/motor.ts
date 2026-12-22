@@ -31,6 +31,7 @@ import { angleDiff, box3, boxContainsXZ, boxesOverlap, clamp, dampAngle, forward
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
 import { fireField } from '../shared/fire';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { denseDepth, denseShare } from '../shared/growth';
 import { FREE, type MotorDirective, type MotorMode, type MotorView } from '../shared/player';
 import { ABILITY, COMBAT, FIRE, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
 
@@ -96,6 +97,11 @@ export const LOCAL = {
   pathSample: 0.1,
   /** Physics resting epsilon: a body rests this far above its support (core/physics EPS). */
   restEps: 0.001,
+  /** DENSE GROWTH (speeds: MOVE.dense): the time constants (s) of the easing in and out, and the most (m/s²) the easing
+   *  may take off him: a sprint wades in, it never hits a wall. */
+  denseIn: 0.4,
+  denseOut: 0.2,
+  denseMaxDecel: 9.8,
   /** m: the assassination snapTo is refused beyond this ground-plane distance (v4.1); upward, above
    *  COMBAT.assassinLevelTolerance (a behind assassination legitimately snaps a victim's step higher). */
   snapMaxDist: 4.5,
@@ -256,6 +262,9 @@ const FACE_GAP = 1.5;
 export function sameFace(a: FaceKey, b: FaceKey): boolean {
   return a.nx * b.nx + a.nz * b.nz > FACE_SAME_COS && Math.abs(a.c - b.c) < 0.15 && a.lo - FACE_GAP < b.hi && b.lo - FACE_GAP < a.hi;
 }
+
+/** The modes whose travel is his own: the growth slows these, never a scripted distance. */
+const DENSE_MODES: readonly MotorMode[] = ['ground', 'air', 'slide', 'wallRun', 'swim'];
 
 /** The motor's global horizontal speed cap (m/s): max(sprint + 1.5, the slide / long-jump maximum). */
 export const SPEED_CAP = Math.max(MOVE.sprintSpeed + 1.5, MOVE.slideMaxSpeed);
@@ -691,6 +700,11 @@ export class Motor implements MotorView {
     this.pos.x = pos.x;
     this.pos.y = pos.y;
     this.pos.z = pos.z;
+    this.denseV = Infinity;
+    this.denseK = 0;
+    this.denseAt = 0;
+    this.denseBurst = 0;
+    this.sinceDensePhase = Infinity;
     this.vel.x = this.vel.y = this.vel.z = 0;
     this.yaw = yaw;
     this.height = STAND_HEIGHT;
@@ -859,6 +873,7 @@ export class Motor implements MotorView {
     this.takeoffTick = false;
     const prevMode = this.mode;
     this.phaseLockT = this.phaseLockT - dt > 1e-9 ? this.phaseLockT - dt : 0;
+    this.sinceDensePhase += dt;
     this.res = { dodgeStarted: false, landImpact: 0, modeChanged: false };
     this.prepare(ctx.physics);
     this.time += dt;
@@ -916,7 +931,7 @@ export class Motor implements MotorView {
     // never while a move lifts him or holds him on geometry (mantle / vault, ledge hang, climb, wall run / cling,
     // hurt): a step out of a mantle kept its partial lift and enabled a double jump from it (an 8.2 m gate topped)
     const freeState = this.mode === 'ground' || this.mode === 'slide' || this.mode === 'dodge' || this.mode === 'air' || this.mode === 'airDash' || this.mode === 'swim';
-    const gate = d.phaseStep ? (!freeState ? 'state' : this.phaseLockT > 1e-9 ? 'lockout' : airStep && this.airPhaseLeft <= 0 ? 'airSteps' : null) : null;
+    const gate = d.phaseStep ? (!freeState ? 'state' : this.phaseLockT > 1e-9 || (this.denseAt > 0 && this.sinceDensePhase < MOVE.dense.phaseEvery - EPS) ? 'lockout' : airStep && this.airPhaseLeft <= 0 ? 'airSteps' : null) : null;
     let phase = d.phaseStep && !gate ? this.phaseEnd(d.phaseStep, ctx.physics, ctx) : null;
     // (v4.3: 'applied' only with REAL displacement — at least minDistance on the ground plane; else nothing moves)
     if (phase && Math.hypot(phase.x - this.pos.x, phase.z - this.pos.z) < ABILITY.phase.minDistance - 1e-9) phase = null;
@@ -935,6 +950,7 @@ export class Motor implements MotorView {
         this.snapResult = 'applied';
         if (phase) {
           this.phaseLockT = PHASE_V51.stepLockout; // (v5.1)
+          if (this.denseAt > 0) this.sinceDensePhase = 0;
           if (airStep) this.airPhaseLeft = Math.max(0, this.airPhaseLeft - 1);
         }
         if (scripted) this.detachScripted(); // (a mantle / air dash: aborted into the air from the valid pose)
@@ -1037,6 +1053,7 @@ export class Motor implements MotorView {
     this.wishDir = k.wishMag > 0.1 ? { x: wish.x / k.wishMag, y: 0, z: wish.z / k.wishMag } : null;
     this.updateSprint(k);
     // a STEP directive (a maxSpeed at or below walk speed — the charge pose): the sprint keys do nothing
+    this.updateDense();
     const stepMode = d.maxSpeed !== undefined && d.maxSpeed <= MOVE.walkSpeed + 1e-9;
     if (stepMode || this.driven) {
       this.sprintHeld = false; // (a sprint attack ends the sprint: the lunge is combat's)
@@ -2024,7 +2041,7 @@ export class Motor implements MotorView {
       // canStartAttack bargain: combat started an action in the roll's tail → the roll ends this step
       if (k.d.anim) return this.endRoll(k);
     }
-    const sp = lerp(MOVE.dodgeSpeedStart, MOVE.dodgeSpeedEnd, clamp(t / MOVE.dodgeTime, 0, 1));
+    const sp = this.burstSpeed(lerp(MOVE.dodgeSpeedStart, MOVE.dodgeSpeedEnd, clamp(t / MOVE.dodgeTime, 0, 1)), this.denseBurst);
     this.vel.x = this.dashDir.x * sp;
     this.vel.z = this.dashDir.z * sp;
     this.vel.y = applyGravity(this.vel.y, this.ctx.dt, false, k.d.gravityScale);
@@ -2056,8 +2073,9 @@ export class Motor implements MotorView {
       return this.airMove(k);
     }
     this.dodgeInvulnerable = t >= MOVE.airDashIFrameStart - EPS && t <= MOVE.airDashIFrameEnd + EPS;
-    this.vel.x = this.dashDir.x * MOVE.airDashSpeed;
-    this.vel.z = this.dashDir.z * MOVE.airDashSpeed;
+    const sp = this.burstSpeed(MOVE.airDashSpeed, this.denseBurst);
+    this.vel.x = this.dashDir.x * sp;
+    this.vel.z = this.dashDir.z * sp;
     this.vel.y = 0;
     this.move(false);
     if (this.grounded) {
@@ -2122,6 +2140,54 @@ export class Motor implements MotorView {
       return this.leaveWall(n);
     }
     this.wallCoyoteT = 0;
+  }
+
+  /** DENSE GROWTH (shared/growth.ts): the horizontal speed it allows him now (Infinity: none about him), and how far (0..1) its
+   *  limits have come in: by his depth in it, eased in time as well, so nothing snaps at its edge. */
+  private denseV = Infinity;
+  private denseK = 0;
+  /** 0..1 by depth alone, this step. */
+  private denseAt = 0;
+  /** `denseAt` where the running roll / air dash began: it is slowed by that to its end, or not at all. */
+  private denseBurst = 0;
+  /** Seconds since the last Phase step begun in the growth. */
+  private sinceDensePhase = Infinity;
+  private updateDense(): void {
+    const dt = this.ctx.dt;
+    const at = (this.denseAt = denseShare(denseDepth(this.ctx, this.pos)));
+    if (at === 0 && this.denseV === Infinity) return;
+    this.denseK += (at - this.denseK) * (1 - Math.exp(-dt / (at > this.denseK ? LOCAL.denseIn : LOCAL.denseOut)));
+    // (his run here, or a sprint shortened by the depth; back to the global cap in the clear)
+    const target = at > 0 ? lerp(MOVE.sprintSpeed, MOVE.dense.run, at) : SPEED_CAP;
+    const from = this.denseV === Infinity ? Math.max(target, this.speedXZ()) : this.denseV > target ? Math.max(target, Math.min(this.denseV, this.speedXZ())) : this.denseV;
+    const eased = target + (from - target) * Math.exp(-dt / (from > target ? LOCAL.denseIn : LOCAL.denseOut));
+    this.denseV = Math.max(eased, from - LOCAL.denseMaxDecel * dt);
+    if (at === 0 && this.denseV > SPEED_CAP - 0.1) {
+      this.denseV = Infinity;
+      this.denseK = 0;
+    }
+    // no sprint in it: once it holds him below a run, the sprint keys give a run (no release brake)
+    if (at > 0 && this.sprintHeld && this.denseV < MOVE.runSpeed) this.sprintHeld = false;
+  }
+  /** A scripted speed in the growth: never above his run there (whole at full depth). */
+  private burstSpeed(v: number, at: number): number {
+    return lerp(v, Math.min(v, MOVE.dense.run), at);
+  }
+  /** Holds his own travel to `denseV` and a combat drive to his run there. A roll and an air dash are held by where they
+   *  began; a knockback and a mantle are not touched. */
+  private slowInDense(): void {
+    if (this.denseV === Infinity || !DENSE_MODES.includes(this.mode)) return;
+    if (this.d.setVelXZ) {
+      const v = Math.hypot(this.vel.x, this.vel.z);
+      const f = v > 0 ? this.burstSpeed(v, this.denseAt) / v : 1;
+      this.vel.x *= f;
+      this.vel.z *= f;
+      return;
+    }
+    const h = Math.hypot(this.vel.x, this.vel.z);
+    if (h <= this.denseV) return;
+    this.vel.x *= this.denseV / h;
+    this.vel.z *= this.denseV / h;
   }
 
   /** End of a run straight up a wall (climbable or not — a wall run never becomes a climb): wall slide when pressing in, else fall away. */
@@ -4103,7 +4169,7 @@ export class Motor implements MotorView {
    * fire stops short; when he STARTS in fire any end out of it will do (no standoff); his own side's fire never counts.
    */
   private phaseEnd(dir: { x: number; z: number }, ph: SimContext['physics'], ctx?: SimContext): Vec3 | null {
-    const A = ABILITY.phase;
+    const A = this.denseAt > 0 ? { ...ABILITY.phase, distance: lerp(ABILITY.phase.distance, MOVE.dense.phaseStep, this.denseAt) } : ABILITY.phase;
     const l = Math.hypot(dir.x, dir.z);
     if (!(l > 1e-6)) return null;
     const ux = dir.x / l, uz = dir.z / l;
@@ -4768,6 +4834,7 @@ export class Motor implements MotorView {
     this.d = FREE; // the cancelled action's drive / impulses must not move this tick (review R-a)
     k.d = FREE;
     this.crouch();
+    this.denseBurst = this.denseAt;
     this.setMode('dodge');
     this.res.dodgeStarted = true;
     this.ctx.events.emit('dodge', { id: this.id, pos: { ...this.pos }, dir: { ...this.dashDir }, air: false });
@@ -4792,6 +4859,7 @@ export class Motor implements MotorView {
     this.leapT = 0;
     this.climbZone = false;
     this.grounded = false;
+    this.denseBurst = this.denseAt;
     this.setMode('airDash');
     this.res.dodgeStarted = true;
     this.ctx.events.emit('dodge', { id: this.id, pos: { ...this.pos }, dir: { ...this.dashDir }, air: true });
@@ -4816,6 +4884,8 @@ export class Motor implements MotorView {
       return;
     }
     let top: number = this.crouched ? MOVE.sneakSpeed : this.sprintHeld ? MOVE.sprintSpeed : d.faceYaw !== undefined ? MOVE.strafeSpeed : k.wishMag < 0.5 ? MOVE.walkSpeed : MOVE.runSpeed;
+    // (dense growth: the crouch and the walk have their own slower speeds; a run is held by denseV)
+    if (this.denseK > 0 && (this.crouched || top === MOVE.walkSpeed)) top = lerp(top, this.crouched ? MOVE.dense.sneak : MOVE.dense.walk, this.denseK);
     if (this.wading) top *= MOVE.waterSpeedMul;
     if (d.maxSpeed !== undefined) top = Math.min(top, d.maxSpeed);
     const turnLock = d.snapYaw !== undefined || d.setVelXZ !== undefined;
@@ -5085,6 +5155,7 @@ export class Motor implements MotorView {
         } else this.terrainBlockN = this.terrainBlockAt = null;
       }
     } else this.terrainBlockN = this.terrainBlockAt = null;
+    this.slowInDense();
     const body = { pos: this.pos, vel: this.vel, radius: BODY_R, height: this.height };
     if (this.beforeMove && (free || this.mode === 'airDash' || this.mode === 'hurt' || this.mode === 'dead')) this.beforeMove(this.ctx, body, wasGrounded);
     // NOTREE: the height a trunk top held him up (topDebt) is paid back in the air, at least treeDebtRate m/s faster than

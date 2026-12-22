@@ -55,7 +55,7 @@ describe('denseDepth: one answer to "is he in it, and how deep"', () => {
     expect(denseDepth(c, { x: 10, y: 6, z: 15 })).toBe(0);
     expect(denseDepth(c, { x: -0.1, y: 0, z: 15 })).toBe(0);
   });
-  it('a hunt\'s growth ends 5 m above the ground', () => {
+  it('a hunt\'s growth ends 8 m above the ground', () => {
     const c = forest(true), at = (y: number) => denseDepth(c, { x: -20, y, z: 30 });
     expect(at(0)).toBeGreaterThan(0);
     expect(at(HUNT_GROWTH_TOP - 0.1)).toBeGreaterThan(0);

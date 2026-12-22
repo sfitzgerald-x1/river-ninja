@@ -11,8 +11,8 @@ import type { Vec3 } from '../../core/math';
 export const DENSE_FULL_DEPTH = 2.5;
 /** m: depths are exact up to here and never reported deeper. */
 export const DENSE_MAX_DEPTH = 4;
-/** m above the terrain: a hunt's growth has no top of its own in the level, so a body whose feet are higher is clear of it. */
-export const HUNT_GROWTH_TOP = 5;
+/** m above the terrain: a hunt's growth has no top of its own in the level. Above anything the player can do (6.4 m). */
+export const HUNT_GROWTH_TOP = 8;
 /** m: "on a trail" where the hunt gives no `trailHalf` (contract: Hunt.trailHalf). */
 const TRAIL_HALF = 2.5;
 const CELL = 4;
