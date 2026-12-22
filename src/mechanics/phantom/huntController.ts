@@ -13,6 +13,7 @@ import { BODY_SIZE } from '../../core/contract';
 import { ABILITY, COMBAT } from '../shared/tuning';
 /** (BLOCKER 2) his projectiles released while ANY hunt's truce sheltered him: one registry per sim (keyed by its bus) */
 const SHELTERED_RELEASES = new WeakMap<object, Map<number, number>>();
+/** a hunter's telegraph-to-landing time (its appear tell + its leap) and the led cut's lead speed */
 /** the phantom's body half-width (a swing reaches its box) */
 const HUNT_BODY_R = BODY_SIZE.ninja.radius;
 
@@ -119,11 +120,34 @@ export class HuntController {
   readonly stats: HuntStats = { waves: 0, lulls: 0, longestLull: 0, notices: 0, calls: 0, wakes: 0, promotions: 0, ends: 0, steps: 0, snares: 0, trips: 0 };
   /** (THE SNARE) the wave a snare was strung in (one a wave), and the last landed trip */
   private snareWave = -1;
+  private snareAt = -Infinity;
   private tripAt = -Infinity;
+  /** (THE SNARE, ruling (b)) since when he has sprinted off every trail, clearing and glade, inside the bounds (−1: not now) */
+  private sprintFrom = -1;
+  private lastFollow = -Infinity;
+  /** (THE SNARE) for the bench: eligible attempts (he sprinting off the trails ≥ offTrailFor s, a led arrival due), chains
+   *  strung, and each refusal by its reason */
+  readonly snareCount: { eligible: number; strung: number; refused: Record<string, number> } = { eligible: 0, strung: 0, refused: {} };
+  /** (the second ruling (b)) has he sprinted continuously for HUNT_SNARE.offTrailFor s up to `t`, and followed no trail in
+   *  that time? */
+  sprintedFor(t: number): boolean {
+    return this.sprintFrom >= 0 && t - this.sprintFrom >= HUNT_SNARE.offTrailFor - 1e-9;
+  }
+  followedWithin(t: number): boolean {
+    return t - this.lastFollow < HUNT_SNARE.offTrailFor - 1e-9;
+  }
+  /** is he FOLLOWING a trail now? */
+  following(p: Actor): boolean {
+    const sp = Math.hypot(p.vel.x, p.vel.z);
+    return sp > 1e-6 && this.ground.follows(p.pos.x, p.pos.z, p.vel.x / sp, p.vel.z / sp, HUNT_SNARE.crossDeg);
+  }
   snareOk(): boolean {
-    return HUNT_SNARE.on && this.active && this.phase === 'wave' && this.snareWave !== this.stats.waves;
+    if (!HUNT_SNARE.on || !this.active || this.phase !== 'wave') return false;
+    if (HUNT_SNARE.rearm > 0) return this.clock - this.snareAt >= HUNT_SNARE.rearm - 1e-9;
+    return this.snareWave !== this.stats.waves;
   }
   noteSnare(): void {
+    this.snareAt = this.clock;
     this.snareWave = this.stats.waves;
     this.stats.snares++;
   }
@@ -527,6 +551,13 @@ export class HuntController {
     const asleep = living.filter((h) => h.huntRole() === 'asleep');
     // (the glade shelters him only while the truce holds: BREAKING THE TRUCE COSTS ITS SHELTER)
     const gladeNow = !!c && this.ground.glade(c.x, c.z) !== null && !this.truceBroken(ctx.time);
+    // (THE SNARE) his continuous off-trail sprint, judged every step
+    if (HUNT_SNARE.on) {
+      const sprinting = !!p && paceOfPlayer(p) === 'sprint';
+      if (!sprinting) this.sprintFrom = -1;
+      else if (this.sprintFrom < 0) this.sprintFrom = ctx.time;
+      if (p && this.following(p)) this.lastFollow = ctx.time;
+    }
     // (THE GLADE's TRUCE, the reviewer's read of c654a272 (1a)) a man in sanctuary finds no hunter and wakes none by touch:
     // FOUND is not refreshed while his centre is inside a glade, and his body touching a hunter there wakes nothing
     if (p && !gladeNow) for (const h of asleep) h.huntRefreshFound(p);
