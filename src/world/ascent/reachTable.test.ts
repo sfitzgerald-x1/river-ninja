@@ -159,7 +159,10 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
  *  set): its trunks stand on 43 / 45 / 47 of the parent's 1 m surfaces on seeds 1 / 2 / 3. Nothing new is reached, and no surface
  *  is cut off: every lost one is a cell whose footing a trunk blocks, with at least 4 of its 8 neighbours still reached. (By exact
  *  sample point 30 / 25 / 19 are new: where a trunk covers a cell's centre the closure samples that cell 0.35 m to one side.) */
-const WOOD_PINS: Record<number, string> = { 1: '04d9444e9d2c1fc4:15108', 2: '6bbed35e06002c4c:15157', 3: 'a94a7b9fdd41b815:15155' };
+// (leg 3's FAR BANK, farBank.ts, on top of it — the Mechanics Lead's yes, 2026-12-22: 15108 / 15157 / 15155 → 15062 / 15113 / 15104 on
+// seeds 1 / 2 / 3. Nothing newly reached, every lost cell within 0.6 m of a new trunk: farBank.test.ts asserts both. A statement about
+// THIS reach model, which is known to jump shorter than the real player: re-pinned with every fort when the model is corrected)
+const WOOD_PINS: Record<number, string> = { 1: '4061cbb1e167182f:15062', 2: '1378b0f21eb74034:15113', 3: '701fa9889bba7a62:15104' };
 /** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
  *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six
  *  the parent reached there are the same cells' nodes moved to the cell's centre (the crouched body now fits there) — net + 4;

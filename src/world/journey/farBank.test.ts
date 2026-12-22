@@ -60,19 +60,25 @@ function sprint(L: Level, pts: readonly XZ[]): { t: number; stuck: string | null
   return { t: n * FIXED_DT, stuck: null };
 }
 
+/** the journey without the far bank, and with it */
+function both(seed: number): [Level, Level] {
+  FAR_BANK_ON.on = false;
+  let off: Level;
+  try {
+    off = buildJourney(seed);
+  } finally {
+    FAR_BANK_ON.on = true;
+  }
+  return [off, buildJourney(seed)];
+}
+
 for (const seed of longForm() ? [1, 2, 3] : [1])
   describe(`the far bank, seed ${seed}`, () => {
     let off: Level;
     let on: Level;
     let sim: Sim;
     beforeAll(() => {
-      FAR_BANK_ON.on = false;
-      try {
-        off = buildJourney(seed);
-      } finally {
-        FAR_BANK_ON.on = true;
-      }
-      on = buildJourney(seed);
+      [off, on] = both(seed);
       sim = new Sim(on);
     }, T);
     const added = <K extends 'solids' | 'zones' | 'decor'>(k: K) => on[k].slice(off[k].length) as Level[K];
@@ -120,33 +126,28 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       expect([...new Set(bad)]).toEqual([]);
     });
 
-    it('the reach round forts 1–3 only shrinks, each lost cell at a new trunk (the reach model, Phase off)', () => {
-      const cells = (L: Level, id: number) => {
-        const f = L.forts.find((q) => q.id === id)!;
-        const dom = { x0: f.bounds.min.x - 60, z0: f.bounds.min.z - 60, x1: f.bounds.max.x + 60, z1: f.bounds.max.z + 60 };
-        const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((p) => p.x >= dom.x0 && p.x <= dom.x1 && p.z >= dom.z0 && p.z <= dom.z1).map((p) => ({ x: p.x, y: p.y, z: p.z }));
-        const cl = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
-        return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${n.solid?.id ?? -1}`));
-      };
-      const trunks = added('solids');
-      const was = { ...CLOSURE_OPTS };
-      CLOSURE_OPTS.phase = 'never';
-      try {
-        for (const crouch of [false, true])
-          for (const id of [1, 2, 3]) {
-            CLOSURE_OPTS.crouch = crouch;
-            const a = cells(off, id);
-            const b = cells(on, id);
-            const lost = [...a].filter((k) => !b.has(k));
-            const gained = [...b].filter((k) => !a.has(k));
-            const far = lost.filter((k) => { const [x, z] = k.split(',').map((v) => Number(v) + 0.5); return !trunks.some((s) => Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < 0.6); });
-            console.log(`FAR BANK reach, fort ${id} ${crouch ? 'crouched' : 'standing'}: ${a.size} → ${b.size}; newly reached ${gained.length}${gained.length ? ' ' + gained.slice(0, 6).join(' ') : ''}; lost ${lost.length}, not at a trunk ${far.length}`);
-            expect(gained, `fort ${id}: newly reached`).toEqual([]);
-            expect(far, `fort ${id}: lost, no trunk within 0.6 m`).toEqual([]);
-          }
-      } finally {
-        Object.assign(CLOSURE_OPTS, was);
+    it('the growth (the Mechanics Lead): every top at least 8 m over the ground under it, and no seam to run along', () => {
+      const low: string[] = [];
+      for (const z of added('zones')) for (let x = z.box.min.x; x <= z.box.max.x; x++) for (let q = z.box.min.z; q <= z.box.max.z; q++) if (z.box.max.y - sim.physics.terrainHeight(x, q) < 8 - 0.01) low.push(`box ${z.id} at (${x}, ${q})`);
+      expect(low).toEqual([]);
+      // (a seam: under 2 m deep though every clear place is more than 4 m off; the limits are whole from 2.5 m)
+      const at = new Map<string, number>();
+      for (let x = -50; x <= 132; x++) for (let z = 255; z <= 435; z++) at.set(`${x},${z}`, depth(x + 0.5, z + 0.5));
+      let slow = 0;
+      let full = 0;
+      const seams: string[] = [];
+      for (const [k, d] of at) {
+        if (d <= 0) continue;
+        slow++;
+        if (d >= 2.5) { full++; continue; }
+        if (d >= 2) continue;
+        const [x, z] = k.split(',').map(Number);
+        let edge = false;
+        for (let i = -4; i <= 4 && !edge; i++) for (let j = -4; j <= 4 && !edge; j++) edge = Math.hypot(i, j) <= 4 && !((at.get(`${x + i},${z + j}`) ?? 0) > 0);
+        if (!edge) seams.push(`(${x}, ${z}) ${d.toFixed(2)}`);
       }
+      console.log(`FAR BANK slow ground, seed ${seed}: ${slow} m2, ${((100 * full) / slow).toFixed(0)} % at full effect; seams ${seams.length}`);
+      expect(seams).toEqual([]);
     }, T);
 
     it('THE REAL PLAYER: sprinting, the growth slows every way round (≥ 2 s) and each is slower than the road to the same place; the trail is not slowed', () => {
@@ -168,3 +169,36 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       expect(trail.t).toBeLessThan(30);
     }, T);
   });
+
+describe('the reach round forts 1–3 only shrinks, each lost cell at a new trunk (the reach model, Phase off)', () => {
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}`, () => {
+      const [off, on] = both(seed);
+      const cells = (L: Level, id: number) => {
+        const f = L.forts.find((q) => q.id === id)!;
+        const dom = { x0: f.bounds.min.x - 60, z0: f.bounds.min.z - 60, x1: f.bounds.max.x + 60, z1: f.bounds.max.z + 60 };
+        const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((p) => p.x >= dom.x0 && p.x <= dom.x1 && p.z >= dom.z0 && p.z <= dom.z1).map((p) => ({ x: p.x, y: p.y, z: p.z }));
+        const cl = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
+        return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${n.solid?.id ?? -1}`));
+      };
+      const trunks = on.solids.slice(off.solids.length);
+      const was = { ...CLOSURE_OPTS };
+      CLOSURE_OPTS.phase = 'never';
+      try {
+        for (const crouch of [false, true])
+          for (const id of [1, 2, 3]) {
+            CLOSURE_OPTS.crouch = crouch;
+            const a = cells(off, id);
+            const b = cells(on, id);
+            const lost = [...a].filter((k) => !b.has(k));
+            const gained = [...b].filter((k) => !a.has(k));
+            const far = lost.filter((k) => { const [x, z] = k.split(',').map((v) => Number(v) + 0.5); return !trunks.some((s) => Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < 0.6); });
+            console.log(`FAR BANK reach, seed ${seed}, fort ${id} ${crouch ? 'crouched' : 'standing'}: ${a.size} → ${b.size}; newly reached ${gained.length}${gained.length ? ' ' + gained.slice(0, 6).join(' ') : ''}; lost ${lost.length}, not at a trunk ${far.length}`);
+            expect(gained, `fort ${id}: newly reached`).toEqual([]);
+            expect(far, `fort ${id}: lost, no trunk within 0.6 m`).toEqual([]);
+          }
+      } finally {
+        Object.assign(CLOSURE_OPTS, was);
+      }
+    }, T);
+});

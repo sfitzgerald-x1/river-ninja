@@ -81,7 +81,9 @@ function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = ne
   // raised is still caught; Sol's review of #482. The fortress's recorded removals are ids of the edited build: with the edits
   // off the wood's shifted ids can coincide with them — and with the forest loop's ids — so neither exemption applies to a wood trunk)
   const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !(lv === off && removedIds.has(so.id) && !isWood(lv, so)) && !(loopOn.solid(so) && !isWood(lv, so))).map((so) => `${isWood(lv, so) ? `wood|${so.shape ?? ''}|${so.climbable ?? ''}|${so.leg ?? ''}|${so.group ?? ''}` : `#${so.id}`}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
-  const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z));
+  // (the far bank's slow ground — leg 3's late structure, after the gates' wood: only its zones' ids shift when the fortress's late
+  // block is not built; everything else about them is compared)
+  const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z.tag === 'far-bank' ? { ...z, id: 0 } : z));
   // (the world coder's condition: every solid on an edited cell stays as grounded as it was — its bottom no further over the
   // lowest ground under its footprint than before the edit, and no edit raises ground further through its top; sampled every
   // 0.25 m. A lintel spanning its posts, a wall buried in the rim behind it: as they were, not worse)
@@ -220,6 +222,27 @@ describe("the gates' wood's trunk columns are compared by geometry, only their i
     expect(outsideDiff(off, deleted, on.removed).solids.length, `wood trunk #${trunk!.id} deleted: caught`).toBeGreaterThan(0);
     const raised = keep({ ...on.level, solids: on.level.solids.map((so) => (so === trunk ? { ...so, box: { min: { ...so.box.min }, max: { ...so.box.max, y: so.box.max.y + 4 } } } : so)) });
     expect(outsideDiff(off, raised, on.removed).solids.length, `wood trunk #${trunk!.id} raised 4 m: caught`).toBeGreaterThan(0);
+  }, 2_400_000);
+});
+
+describe("the far bank's slow-ground zones are compared by everything but their ids", () => {
+  it('buildJourney, seed 1: a zone deleted, its top raised 4 m, or no longer dense, is caught', () => {
+    const off = withEdits(false, () => buildJourney(1));
+    const on = withEdits(true, () => PATHS[0][1](1));
+    // (it must touch no edited ground: the comparison leaves out thickets that do, and the rows below would then catch nothing)
+    const zone = on.level.zones.find((z) => z.tag === 'far-bank' && z.box.min.x > 76 && z.box.max.z < 330);
+    expect(zone, 'a far-bank zone').toBeDefined();
+    const parts = JOURNEY_PARTS.get(on.level);
+    const having = (zones: Level['zones']) => {
+      const lv = { ...on.level, zones };
+      if (parts) JOURNEY_PARTS.set(lv, parts);
+      return outsideDiff(off, lv, on.removed).zones.length;
+    };
+    const change = (f: (z: Level['zones'][number]) => Level['zones'][number]) => having(on.level.zones.map((z) => (z === zone ? f(z) : z)));
+    expect(having([...on.level.zones]), 'unchanged: no difference').toBe(0);
+    expect(having(on.level.zones.filter((z) => z !== zone)), `#${zone!.id} deleted: caught`).toBeGreaterThan(0);
+    expect(change((z) => ({ ...z, box: { min: { ...z.box.min }, max: { ...z.box.max, y: z.box.max.y + 4 } } })), `#${zone!.id} raised: caught`).toBeGreaterThan(0);
+    expect(change((z) => ({ ...z, dense: false })), `#${zone!.id} no longer dense: caught`).toBeGreaterThan(0);
   }, 2_400_000);
 });
 

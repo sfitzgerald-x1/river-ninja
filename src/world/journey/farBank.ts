@@ -29,6 +29,8 @@ export const FAR_BANK = {
   /** the ronin's ground (his straight runs along z on the trail), the pair's clearing (centre, radius) */
   duel: { x0: 84, z0: 333, x1: 96, z1: 351 },
   pair: { x: 97, z: 385, r: 4.2 },
+  /** no trunk and no tall plant here: the camera stands 6.5 m behind him as he comes into the ronin's ground */
+  lens: { x0: 82, z0: 320.5, x1: 98, z1: 333 },
   /** the growth on the road's own side of the river, and on the hillside behind the gates */
   near: [
     [[52, 290], [57, 290], [62, 304], [64, 320], [63, 345], [61, 345], [60, 336], [57, 318]],
@@ -44,16 +46,18 @@ export const FAR_BANK = {
     ends: [[[109, 292], [113, 296], [117, 303]], [[109, 364], [113, 366], [118, 373]], [[97, 384], [93, 389], [93, 396]]] as XZ[][],
     straight: { x: 90, z0: 336, z1: 348 },
   },
-  /** trees: closest two trunks (centre to centre, and never under `gap` + 5 cm bark to bark), bark to any other solid, off the trail's line, off the water; the steepest ground */
-  tree: { space: 2.4, gap: 1.6, trail: 2.2, water: 1.6, slope: 45, rim: 2, maple: [1.25, 1.65] as XZ, pine: [1.1, 1.5] as XZ },
+  /** trees: closest two trunks (centre to centre, and never under `gap` + 5 cm bark to bark), bark to any other solid, off the trail's line, off the water; the steepest ground; bark to a
+   *  containment line (at 2 m one trunk's slide-off top shed 4 of 24 dropped players over the south cliff) */
+  tree: { space: 2.4, gap: 1.6, trail: 2.2, water: 1.6, slope: 45, rim: 3, maple: [1.25, 1.65] as XZ, pine: [1.1, 1.5] as XZ },
   /** tall scrub where a tree is refused: off the trail and the water (the river stays in sight), its size */
   scrub: { trail: 5, water: 6, scale: [0.9, 1.3] as XZ },
   /** undergrowth: a piece per cell this wide (the hillside, seen from afar only, is thinner); within `low` m of
    *  the trail's line only ferns, so the way ahead reads, and the same round each `open` spot (x, z, m: where the user looked
    *  up the river; the camera stands 6.5 m behind him) */
   under: { cell: 1.5, hillCell: 2.6, trail: 1.6, low: 4.6, open: [[70, 271, 6]] as [number, number, number][] },
-  /** a dense box's top over the highest ground under it, and over any rock a player could jump from inside it (his feet reach 3.83 m) */
-  top: { ground: 5.5, rock: 4.4 },
+  /** a dense box's top over the highest ground under it (the Mechanics Lead's rule: at least 8 m), and over any rock a player could
+   *  jump from inside it (his feet reach 3.83 m) */
+  top: { ground: 8, rock: 4.4 },
 } as const;
 
 /** THE DENSE BOXES [x0, z0, x1, z1]: overlapping on purpose. The growth's depth is measured inside EACH box and the deepest counts
@@ -154,7 +158,8 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
   const at = (v: number, n: number) => Math.max(0, Math.min(n - 1, Math.round(v)));
   const contain = (x: number, z: number) => ctx.info.containD[at((z - g.originZ) / g.cellSize, g.rows) * g.cols + at((x - g.originX) / g.cellSize, g.cols)];
   const routes = ctx.layout.paths.map((p) => ({ pts: p.points.map(([x, , z]): XZ => [x, z]), half: (p.width ?? 0) / 2 }));
-  const low = (x: number, z: number) => offTrail(x, z) < F.under.low || F.under.open.some(([a, b, r]) => Math.hypot(x - a, z - b) < r);
+  const lens = (x: number, z: number) => x > F.lens.x0 && x < F.lens.x1 && z > F.lens.z0 && z < F.lens.z1;
+  const low = (x: number, z: number) => lens(x, z) || offTrail(x, z) < F.under.low || F.under.open.some(([a, b, r]) => Math.hypot(x - a, z - b) < r);
   // ------------------------------------------------------------------------------------------------ the trees
   // Spots thrown over the plan alone, in an order drawn from the seed, none within `space` of an earlier one; THEN each is kept or
   // dropped on its own ground. So a ground edit that drops one tree moves no other.
@@ -187,7 +192,7 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
   };
   for (const t of throws) {
     const { x, z } = t;
-    if (offTrail(x, z) < W.trail) continue;
+    if (offTrail(x, z) < W.trail || lens(x, z)) continue;
     // maples by the water, pines up the slope
     const up = far(x, z) ? Math.max(0, Math.min(1, (x - mid(z) - 8) / 28)) : 0.35;
     const kind = t.a < 0.22 + 0.4 * up ? ('pine' as const) : ('maple' as const);

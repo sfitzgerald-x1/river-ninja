@@ -44,7 +44,7 @@ describe('the ascent relief', () => {
       const lv = p.level;
       const hf = new Heightfield(lv.terrain);
       // THE PER-LEG BUDGET (the perf worker's caps, LEG_BUDGET): decor ≤ 7,500 per leg with canes ≤ 3,000 and trees ≤ 1,500,
-      // solids ≤ 1,300, zones ≤ 160; the map ≤ 22,000 decor, 6,000 canes, 3,500 solids, 500 zones
+      // solids ≤ 1,300, zones ≤ 160; the map ≤ 25,000 decor, 6,000 canes, 3,500 solids, 500 zones
       expect(legBudgetProblems(lv)).toEqual([]);
       // THE BANDIT KING'S CAMP (lead 88a18baa): his pad dead flat, and the east bank he teeters on a 2.5–3 m drop to the
       // wading reach all along it (z −156 … −126)
