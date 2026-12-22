@@ -84,7 +84,7 @@ describe('the climb’s quick line', () => {
 
       it('stands where it should: recorded, flush to the wall, low enough to be reached, far under the edge', () => {
         const added = new Set((STRETCH_OF.get(L)!.replaced ?? []).filter((q) => q.kind === 'solid' && q.added && q.by === CLIMB_ROCKS.by).map((q) => q.id));
-        expect([...added].sort()).toEqual([rec.face, rec.step, ...rec.boulder].sort());
+        expect([...added].sort()).toEqual([rec.face, rec.cap, rec.step, ...rec.boulder].sort());
         const [f, s] = [box(rec.face), box(rec.step)];
         expect(s.min.x).toBe(f.max.x);
         // (the rock round it: each piece lower than the flat top, touching it or the wall, and never in his line)
@@ -96,13 +96,23 @@ describe('the climb’s quick line', () => {
         // (≤ 2 m over the ground on every side: a white assassin's blade reaches him on it)
         for (let x = s.min.x + 0.5; x <= s.max.x; x += 0.5) expect(s.max.y - hf.height(x, s.min.z - 0.3)).toBeLessThanOrEqual(2);
         for (let z = s.min.z; z <= s.max.z; z += 0.5) expect(s.max.y - hf.height(s.max.x + 0.3, z)).toBeLessThanOrEqual(2);
-        // (the edge over every standing place beside it: the rock's top and the slope, > 6.7 m — the lead's rule)
+        // (the cliff's edge over every standing place beside it: the rock's top and the slope, > 6.7 m — the lead's rule)
         let stand = s.max.y;
         for (let z = f.min.z; z <= f.max.z; z += 0.5) for (let x = 98.5; x <= 111.5; x += 1) stand = Math.max(stand, hf.height(x, z));
-        console.log(`CLIMB seed ${seed}: face top ${f.max.y}, rock top ${s.max.y}, highest standing place beside the face ${stand.toFixed(2)} (edge ${(f.max.y - stand).toFixed(2)} m over it)`);
-        expect(f.max.y - stand).toBeGreaterThan(6.7);
+        let edge = Infinity;
+        for (let z = f.min.z; z <= f.max.z; z += 0.5) edge = Math.min(edge, hf.height(96, z));
+        const c = box(rec.cap);
+        console.log(`CLIMB seed ${seed}: skin top ${c.max.y}, rock top ${s.max.y}, highest standing place beside the skin ${stand.toFixed(2)} (the cliff's edge ${(edge - stand).toFixed(2)} m over it)`);
+        expect(edge - stand).toBeGreaterThan(6.7);
+        // (THE SKIN ends low, in a slide-off piece over the whole of it: no edge to pull himself up by, no top to stand on; the bare
+        //  cliff behind it stands higher all along)
+        expect([c.min.x, c.max.x, c.min.z, c.max.z, c.min.y]).toEqual([f.min.x, f.max.x, f.min.z, f.max.z, f.max.y]);
+        expect(L.solids.filter((q) => q.box.max.x > 96 && q.box.min.x < 98 && q.box.max.z > 654 && q.box.min.z < 684 && q.box.max.y > s.max.y && !q.slideTop && q.id !== rec.face)).toEqual([]);
+        expect(L.solids.find((q) => q.id === rec.cap)!.slideTop).toBe(true);
+        expect(c.max.y - stand).toBeLessThan(3.6);
+        for (let z = c.min.z; z <= c.max.z; z += 0.5) expect(hf.height(c.min.x, z), `behind the skin at z ${z}`).toBeGreaterThan(c.max.y);
         // (nothing else crowds it, and the lit slope is clear)
-        const near = L.solids.filter((q) => q.id !== rec.face && q.id !== rec.step && !rec.boulder.includes(q.id) && q.box.max.x > 96 && q.box.min.x < 112 && q.box.max.z > 654 && q.box.min.z < 684);
+        const near = L.solids.filter((q) => q.id !== rec.face && q.id !== rec.cap && q.id !== rec.step && !rec.boulder.includes(q.id) && q.box.max.x > 96 && q.box.min.x < 112 && q.box.max.z > 654 && q.box.min.z < 684);
         expect(near.map((q) => `#${q.id} ${q.tag}`)).toEqual([]);
       });
 
