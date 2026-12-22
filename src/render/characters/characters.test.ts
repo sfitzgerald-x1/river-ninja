@@ -750,7 +750,7 @@ describe('3D character renderer', () => {
       renderer.dispose();
     }
   });
-  it('fades troops and sibling scarves through held frames, culling at 300 horizontal metres without pausing poses', async () => {
+  it('fades troops and sibling scarves through held frames, culling at 300 horizontal metres but resting only past 315 m', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
     renderer.init(scene);
@@ -777,8 +777,12 @@ describe('3D character renderer', () => {
       expect(fade.value).toBe(0);
       expect(root.visible || scarf.visible || scene.userData.weaponTips.has(v.id)).toBe(false);
       expect(spy.mock.calls.filter(([actor]) => actor === v)).toHaveLength(1);
-      frame(360);
+      for (let i = 0; i < 8; i++) frame(316);
+      expect(spy.mock.calls.filter(([actor]) => actor === v)).toHaveLength(1);
+      expect(root.visible || scarf.visible).toBe(false);
+      frame(315); // full pose before the first visible metre
       expect(spy.mock.calls.filter(([actor]) => actor === v)).toHaveLength(2);
+      expect(root.visible || scarf.visible).toBe(false);
       expect(scene.getObjectByName('player')!.visible).toBe(true);
       frame(299);
       expect(fade.value).toBeGreaterThan(0);
