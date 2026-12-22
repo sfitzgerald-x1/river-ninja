@@ -22,6 +22,8 @@ export const BEST: Script = { jumpAt: 2.4, leave: 0.9, kick: 669, yaw: 0.35 };
 /** `stopAt`: he lets go of everything at that z (a fall), then walks on north after a second, round the rock if he is before it */
 export function climb(L: Level, s: Script | null, phase = false): Run {
   const C = CLIMB_ROCKS.step;
+  // (the whole rock's outline: he walks round this after a fall)
+  const out = { x1: Math.max(...CLIMB_ROCKS.boulder.map((b) => b.x1)), z0: Math.min(...CLIMB_ROCKS.boulder.map((b) => b.z0)), z1: Math.max(...CLIMB_ROCKS.boulder.map((b) => b.z1)) };
   const hf = new Heightfield(L.terrain);
   const x0 = s ? 100.5 : 107;
   const r = rig({ x: x0, y: hf.height(x0, 636), z: 636 }, {
@@ -45,7 +47,7 @@ export function climb(L: Level, s: Script | null, phase = false): Run {
     if (s) {
       if (s.stopAt !== undefined && let0 < 0 && p.pos.z >= s.stopAt) let0 = i;
       still = let0 >= 0 && i < let0 + 60;
-      if (let0 >= 0 && p.pos.z < C.z1 && p.pos.y < top - 0.3 && p.pos.x < C.x1 + 0.6) yaw = p.pos.z < C.z0 ? Math.PI / 2 : 0.4;
+      if (let0 >= 0 && p.pos.z < out.z1 && p.pos.y < top - 0.3 && p.pos.x < out.x1 + 0.6) yaw = p.pos.z >= C.z0 ? 0.4 : p.pos.z > out.z0 - 0.45 ? Math.PI : Math.PI / 2; // (before it: a step back out of the notch in its front, then round it)
       if (let0 < 0) {
         if (!jumped && m.grounded && p.pos.z >= C.z0 - s.jumpAt) pressed.push('jump'), (jumped = true);
         const onStep = jumped && m.grounded && p.pos.y > top - 0.2 && p.pos.z >= C.z0 - 0.4 && p.pos.z <= C.z1 + 0.4;
@@ -82,9 +84,15 @@ describe('the climb’s quick line', () => {
 
       it('stands where it should: recorded, flush to the wall, low enough to be reached, far under the edge', () => {
         const added = new Set((STRETCH_OF.get(L)!.replaced ?? []).filter((q) => q.kind === 'solid' && q.added && q.by === CLIMB_ROCKS.by).map((q) => q.id));
-        expect([...added].sort()).toEqual([rec.face, rec.step].sort());
+        expect([...added].sort()).toEqual([rec.face, rec.step, ...rec.boulder].sort());
         const [f, s] = [box(rec.face), box(rec.step)];
         expect(s.min.x).toBe(f.max.x);
+        // (the rock round it: each piece lower than the flat top, touching it or the wall, and never in his line)
+        for (const b of rec.boulder.map(box)) {
+          expect(b.max.y).toBeLessThan(s.max.y - 0.3);
+          expect(Math.max(b.min.x - s.max.x, s.min.x - b.max.x, b.min.z - s.max.z, s.min.z - b.max.z)).toBeLessThanOrEqual(1e-6);
+          expect(b.min.z < s.min.z - 1e-6 && b.min.x < 100.95 && b.max.x > 100.05).toBe(false);
+        }
         // (≤ 2 m over the ground on every side: a white assassin's blade reaches him on it)
         for (let x = s.min.x + 0.5; x <= s.max.x; x += 0.5) expect(s.max.y - hf.height(x, s.min.z - 0.3)).toBeLessThanOrEqual(2);
         for (let z = s.min.z; z <= s.max.z; z += 0.5) expect(s.max.y - hf.height(s.max.x + 0.3, z)).toBeLessThanOrEqual(2);
@@ -94,7 +102,7 @@ describe('the climb’s quick line', () => {
         console.log(`CLIMB seed ${seed}: face top ${f.max.y}, rock top ${s.max.y}, highest standing place beside the face ${stand.toFixed(2)} (edge ${(f.max.y - stand).toFixed(2)} m over it)`);
         expect(f.max.y - stand).toBeGreaterThan(6.7);
         // (nothing else crowds it, and the lit slope is clear)
-        const near = L.solids.filter((q) => q.id !== rec.face && q.id !== rec.step && q.box.max.x > 96 && q.box.min.x < 112 && q.box.max.z > 654 && q.box.min.z < 684);
+        const near = L.solids.filter((q) => q.id !== rec.face && q.id !== rec.step && !rec.boulder.includes(q.id) && q.box.max.x > 96 && q.box.min.x < 112 && q.box.max.z > 654 && q.box.min.z < 684);
         expect(near.map((q) => `#${q.id} ${q.tag}`)).toEqual([]);
       });
 

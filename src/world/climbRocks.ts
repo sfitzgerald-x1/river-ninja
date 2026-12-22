@@ -19,10 +19,18 @@ export const CLIMB_ROCKS = {
   by: 'the climb rocks',
   /** the wall's stone skin: over the terrain's one-cell face, x 96 … 98, for as long as the edge holds its height */
   face: { x0: 96, x1: 98, z0: 658, z1: 674 },
-  /** the vaulted rock, flush to the face; `over`: its top over the ground under its south side */
-  step: { x0: 98, x1: 102, z0: 658.5, z1: 661.5, over: 1.85 },
+  /** the vaulted rock, flush to the face: the one flat top he vaults onto; `over`: its top over the ground under its south side */
+  step: { x0: 98, x1: 101.7, z0: 658.5, z1: 661.5, over: 1.85 },
+  /** … and what makes it a boulder (the forest owner: "like a crate"): lower stone round that top, uneven, flush to it and to each
+   *  other, none of it in his line (x 100.5); its back sinks into the slope, which rises to meet it. `down`: under the flat top */
+  boulder: [
+    { x0: 101.7, x1: 102.6, z0: 659.1, z1: 662.1, down: 0.7 },
+    { x0: 98, x1: 101.1, z0: 661.5, z1: 662.9, down: 0.4 },
+    { x0: 98, x1: 99.3, z0: 657.7, z1: 658.5, down: 0.85 },
+    { x0: 101.1, x1: 102.9, z0: 658, z1: 659.6, down: 1.05 },
+  ],
 };
-export interface ClimbRocksRecord { face: number; step: number }
+export interface ClimbRocksRecord { face: number; step: number; boulder: number[] }
 export const CLIMB_ROCKS_OF = new WeakMap<Level, ClimbRocksRecord>();
 
 export function climbRocks(level: Level, stretch?: StretchRecord): void {
@@ -31,9 +39,11 @@ export function climbRocks(level: Level, stretch?: StretchRecord): void {
   const hf = new Heightfield(level.terrain);
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   let next = Math.max(0, ...level.solids.map((q) => q.id), ...(stretch.replaced ?? []).filter((q) => q.kind === 'solid').map((q) => Number(q.id))) + 1;
-  const add = (box: Solid['box'], tag: string): number => {
+  // (the rock is one group: World Art draws a group of these tags as one stone, its walked top kept flat)
+  const group = Math.max(0, ...level.solids.map((q) => q.group ?? 0)) + 1;
+  const add = (box: Solid['box'], tag: string, rock = false): number => {
     const id = next++;
-    level.solids.push({ leg: 4, id, box, material: 'rock', tag });
+    level.solids.push({ leg: 4, id, box, material: 'rock', tag, ...(rock ? { group } : {}) });
     (stretch.replaced ??= []).push({ kind: 'solid', id, by: C.by, added: true });
     return id;
   };
@@ -50,6 +60,11 @@ export function climbRocks(level: Level, stretch?: StretchRecord): void {
     low = Math.min(low, hf.height(x, C.step.z0));
   }
   const face = add(box3(C.face.x0, r3(foot - 1), C.face.z0, C.face.x1, r3(edge), C.face.z1), 'climb-face');
-  const step = add(box3(C.step.x0, r3(low - 1), C.step.z0, C.step.x1, r3(under + C.step.over), C.step.z1), 'climb-step');
-  CLIMB_ROCKS_OF.set(level, { face, step });
+  const step = add(box3(C.step.x0, r3(low - 1), C.step.z0, C.step.x1, r3(under + C.step.over), C.step.z1), 'snow-crag-top', true);
+  const boulder = C.boulder.map((b) => {
+    let g = Infinity;
+    for (let x = b.x0; x <= b.x1 + 1e-9; x += 0.25) for (let z = b.z0; z <= b.z1 + 1e-9; z += 0.25) g = Math.min(g, hf.height(x, z));
+    return add(box3(b.x0, r3(g - 1), b.z0, b.x1, r3(under + C.step.over - b.down), b.z1), 'snow-crag', true);
+  });
+  CLIMB_ROCKS_OF.set(level, { face, step, boulder });
 }
