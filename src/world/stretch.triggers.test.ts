@@ -27,7 +27,8 @@ type Enemy = Level['spawns']['enemies'][number];
 
 const groups = (L: Level) => {
   const out = new Map<number, Enemy[]>();
-  for (const e of L.spawns.enemies) if (e.ambush?.at) out.set(e.groupId, [...(out.get(e.groupId) ?? []), e]);
+  // (not a waiting heavy: he stands at his post in plain sight and springs with no cue — contract `ambush`; palace/garrison.test.ts)
+  for (const e of L.spawns.enemies) if (e.ambush?.at && e.class !== 'heavy') out.set(e.groupId, [...(out.get(e.groupId) ?? []), e]);
   return out;
 };
 const toPath = (L: Level, p: { x: number; z: number }) => {
