@@ -60,6 +60,7 @@ export function washes(map: T.Texture) {
     brush: { value: map },
     lineWeight: new StrokeWeight(),
     fade: { value: 1 },
+    stealth: { value: 0 },
     ghost: { value: 0 },
     impact: new Impact(),
     charge: { value: 0 },
@@ -67,6 +68,7 @@ export function washes(map: T.Texture) {
     fury: { value: 0 },
     phantom: { value: 0 },
     snowAssassin: { value: 0 },
+    snowArrival: { value: 0 },
     echo: { value: 0 },
     spectral: { value: 0 },
     secondHalf: { value: 0 },
@@ -92,13 +94,24 @@ class Impact {
 // Collapse narrow, offset strips around the vertical cut. Use the same
 // actor-relative coordinates on the skin, costume, outline and world-space silk.
 export const peel = `
-  uniform float presence;
+  uniform float presence,snowArrival;
   uniform vec3 portal;
   varying vec3 strip;
+  varying float lead;
   vec4 dissolve(vec4 mv){
     strip=mv.xyz-(viewMatrix*vec4(portal,1.)).xyz;
+    lead=0.;
     if(presence<1.){
-      float phase=1.-presence;
+      // Reveal the crouched shoulders first, not a compressed black column.
+      // Measure along world up from the portal (1.05 m above the feet).
+      if(snowArrival>0.) {
+        lead=snowArrival*smoothstep(-.90,-.26,dot(strip,viewMatrix[1].xyz));
+        #ifdef SILK
+          // Keep the knot with the neck, not the full length of the tail.
+          lead*=1.-smoothstep(.04,.36,uv.x);
+        #endif
+      }
+      float phase=1.-(presence+lead);
       float turn=phase*(1.8+strip.y*2.7);
       float curl=sin(strip.y*13.+turn+strip.z*3.);
       vec2 radial=mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*strip.xz;
@@ -114,15 +127,16 @@ export const peel = `
 export const orderedFade = `if (fade<1.0 && fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))>fade) discard;`;
 
 // Paint in display values; convert to linear for the shared compositor. Ordered
-// coverage keeps hidden characters translucent without exposing the inside hull.
+// coverage keeps fading characters translucent without exposing the inside hull.
 export const common = `
   #include <fog_pars_fragment>
   uniform sampler2D brush;
-  uniform float impact,fade,charge,presence,phantom,spectral,ghost,echo,snowAssassin;
+  uniform float impact,fade,stealth,charge,presence,phantom,spectral,ghost,echo,snowAssassin;
   #ifndef SILK
     varying float grazing;
   #endif
   varying vec3 strip;
+  varying float lead;
   varying vec2 st;
   #ifdef HEARTH
     varying float warmth;
@@ -135,10 +149,27 @@ export const common = `
       vec2 uv=vec2(strip.x*.16+strip.z*.07,strip.y*.49-strip.x*.17);
       vec4 ink=texture2D(brush,uv,-1.4);
       float cut=.28*min(length(strip.xz),1.)+.16*abs(strip.y)+.39*ink.b+.21*ink.r+.18*ink.a;
-      if(cut>presence) discard;
-      pigment=mix(pigment,mix(vec3(.033,.012,.017),vec3(.455,.867,.965),spectral),smoothstep(0.,.36,1.-presence));
+      float formed=presence+lead;
+      if(cut>formed) discard;
+      pigment=mix(pigment,mix(vec3(.033,.012,.017),vec3(.455,.867,.965),spectral),smoothstep(0.,.36,1.-formed));
     }
     ${orderedFade}
+    if (stealth>0.) {
+      // Holes in the depth buffer get their own black outlines in the ink
+      // pass. Thin the pigment instead, keeping one unbroken silhouette.
+      #ifdef SILK
+        vec3 silk=max(pigment*.90,vec3(.80,.044,.024)*(1.-smoothstep(.52,.88,abs(st.y))));
+        pigment=mix(pigment,silk,stealth);
+      #elif !defined(HULL)
+        float rim=1.-smoothstep(.16,.62,grazing);
+        float tooth=texture2D(brush,strip.xy*vec2(.92,2.7),-.4).b;
+        // Neutral soot, with a sliver of paper inside the dark outline so
+        // both edges read against bamboo without borrowing Phase's blue.
+        float wash=.11+.08*tooth+.60*dot(pigment,vec3(.30,.59,.11));
+        vec3 soot=mix(vec3(wash),vec3(.82,.81,.77),rim*(.76+.24*tooth));
+        pigment=mix(pigment,soot,stealth);
+      #endif
+    }
     // Phase washes the layered body into cool ink, not the vermilion brush
     // stroke behind it. Keep the red tail distinct from the blue VFX wisp.
     #ifndef SILK

@@ -21,7 +21,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { isUnstandableTop, onCapAt } from '../shared/kinematics';
 import { MOVE } from '../shared/tuning';
-import { hazardFor, waterAtNear } from './common';
+import { hazardFor, narrowSegments, RIVER_NEAR, riverSegmentsBuffer, riverSegmentsNear, waterAtNear, type RiverSegments } from './common';
 
 export const GRID = {
   cell: 1.5, // m
@@ -287,6 +287,8 @@ export class GroundPlanner {
     const cx = i * GRID.cell;
     const cz = j * GRID.cell;
     const r = this.radius * GRID.bodyMul;
+    // (warming: the segments of the warm disc's list that can reach THIS cell's offsets, for every point sampled below)
+    const near = this.near && this.cellBuf ? narrowSegments(this.phys, this.near, cx - 0.71, cz - 0.71, cx + 0.71, cz + 0.71, this.cellBuf) : undefined;
     // the floor near the terrain first (the ground, a low step), then a solid top up to deckAbove over it (a bridge deck,
     // a platform) — never a wall's top while the ground beside it holds the body
     pass: for (const high of [false, true])
@@ -299,7 +301,7 @@ export class GroundPlanner {
         const y = Number.isFinite(g.y) ? Math.max(g.y, t) : t;
         if (high && y <= t + MOVE.stepHeight + 0.05) break; // no deck over this cell
         const box: Box3 = bodyBox({ pos: { x, y: y + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 });
-        const w = waterAtNear(this.phys, x, z);
+        const w = waterAtNear(this.phys, x, z, near);
         const wet = w ? Math.max(0, w.surfaceY - y) : 0;
         // a tree trunk's (or a ward's) TOP is no floor (shared isUnstandableTop): no cell stands on one
         const top = Number.isFinite(g.y) && g.y >= t && (isUnstandableTop(g.solid) || onCapAt(this.phys, x, g.y, z, r, this.height)); // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
@@ -346,6 +348,26 @@ export class GroundPlanner {
     const ci = Math.round(center.x / c);
     const cj = Math.round(center.z / c);
     const side = 2 * n + 1;
+    // the river segments that can reach this disc's cells (every offset inside them), rebuilt each call: each sampled
+    // point then tests only those (waterAtNear's answer unchanged), not every segment of the level
+    const m = (n + 1) * c + 1;
+    // (both buffers sized once, on the first warm, to the level's segment count; never grown — riverSegmentsNear answers
+    // null, the full query, if the rivers ever outgrow them)
+    if (RIVER_NEAR.on && !this.nearBuf) {
+      this.nearBuf = riverSegmentsBuffer(this.phys);
+      this.cellBuf = riverSegmentsBuffer(this.phys);
+    }
+    this.near = RIVER_NEAR.on && this.nearBuf ? riverSegmentsNear(this.phys, ci * c - m, cj * c - m, ci * c + m, cj * c + m, this.nearBuf) : null;
+    try {
+      return this.warmLoop(n, ci, cj, side, budget);
+    } finally {
+      this.near = null;
+    }
+  }
+  private near: RiverSegments | null = null;
+  private nearBuf: RiverSegments | null = null;
+  private cellBuf: RiverSegments | null = null;
+  private warmLoop(n: number, ci: number, cj: number, side: number, budget: number): boolean {
     let done = 0;
     while (this.warmAt < side * side && done < budget) {
       const di = (this.warmAt % side) - n;

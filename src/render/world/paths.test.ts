@@ -259,3 +259,31 @@ it('raises only the great sakura smoke above the canopy at 90 m',()=>{
   expect(mesh.visible).toBe(false);
   field.dispose();mesh.dispose();mesh.material.dispose();mesh.geometry.dispose();
 });
+
+// Every small plant asks `overlaps` once while the level loads. It looks only in the plant's own 8 m square of strokes:
+// the answer must be the whole list's, and the work must not be plants x strokes again.
+it('asks only the strokes near a plant, and answers as if it had asked them all',()=>{
+  const level=buildAscent(1),paths=new WalkingPaths(level.paths,level.solids);
+  type S={minX:number;maxX:number;minZ:number;maxZ:number;inset(x:number,z:number):number};
+  const own=paths as unknown as {strokes:S[];near(x:number,z:number,pad:number):readonly S[]};
+  const all=(x:number,z:number,pad:number)=>paths.overlaps(x,z,pad,own.strokes as never);
+  let yes=0,asked=0,n=0;
+  const same=(x:number,z:number,pad:number)=>{
+    const want=all(x,z,pad); if(paths.overlaps(x,z,pad)!==want) throw new Error(`${x}, ${z}, pad ${pad}: ${!want}, the whole list says ${want}`);
+    if(want) yes++; if(pad<=4) {asked+=own.near(x,z,pad).length;n++;}
+  };
+  for(const s of own.strokes) for(const pad of [0,.32,1.5,2.7,4,4.01,12]) {
+    const x=(s.minX+s.maxX)/2,z=(s.minZ+s.maxZ)/2;
+    // on the grown box's own edges and corners, and either side of them
+    for(const e of [-1e-6,0,1e-6,.4]) {
+      same(s.minX-pad-e,z,pad); same(s.maxX+pad+e,z,pad); same(x,s.minZ-pad-e,pad); same(x,s.maxZ+pad+e,pad);
+      same(s.minX-pad-e,s.minZ-pad-e,pad); same(s.maxX+pad+e,s.maxZ+pad+e,pad);
+    }
+    // on the squares' own seams beside the stroke
+    for(let i=-1;i<=1;i++) for(let j=-1;j<=1;j++) same((Math.round(x/8)+i)*8,(Math.round(z/8)+j)*8,pad);
+  }
+  for(const x of [NaN,Infinity,-1e6,1e6]) for(const pad of [0,1,9]) same(x,0,pad);
+  expect(yes).toBeGreaterThan(1000);
+  // beside the paths themselves, the busiest squares there are
+  expect(asked/n).toBeLessThan(own.strokes.length/6);
+});
