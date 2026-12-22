@@ -6,6 +6,7 @@
 // SLOT GORGE (x 50: two faces 4.0 m apart over a 46 m dry pit; Phase in the kit), the far deck and the resume shrine on its
 // walk. Frame: +Y up, −X is EAST. Everything from the terrain coder's `LEG4_JOURNEY` (relief.ts) and `LEG4_ROAD`.
 import type { Level } from '../../core/contract';
+import { journeySakuraMaze, SAKURA_MAZE, SAKURA_MAZE_ON } from './sakuraMaze';
 import { box3, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TEMPLE_GATE, toriiScale } from '../ascent/kit';
@@ -594,6 +595,9 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   if (FORTRESS_GROUND_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFortress(ctx), ninja: FORTRESS.ninja, group: FORTRESS.group }];
   // THE GATES' WOOD (leg 3's: the user's "more trees and foliage" round the thousand gates), LAST of all: no id moves (leg3.ts)
   if (GATES_WOOD_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGatesWood(ctx), ninja: 0, group: 0 }];
+  // THE SAKURA MAZE (leg 1's: the user's "sakura tree maze that then switches back to the bandit arena"), after everything: no id
+  // moves; its last step is `finishSakuraMaze` (sakuraMaze.ts)
+  if (SAKURA_MAZE_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeySakuraMaze(ctx), ninja: SAKURA_MAZE.camps.camp1.ids[0], group: SAKURA_MAZE.camps.camp1.group }];
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
