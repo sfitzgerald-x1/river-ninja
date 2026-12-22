@@ -38,7 +38,7 @@ import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuni
 import { APPEAR, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
-import { HUNT, HUNT_AIM, HUNT_SNARE, huntOfSpawn, isHuntMember, paceOfPlayer, tripPlayer } from './hunt';
+import { HUNT, HUNT_AIM, HUNT_CORPSE, HUNT_SNARE, huntOfSpawn, isHuntMember, paceOfPlayer, tripPlayer } from './hunt';
 import { huntControllerFor, type Hunter, type HuntController, type HuntRole } from './huntController';
 import type { HuntGround } from './hunt';
 
@@ -1202,6 +1202,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.claimId(ctx)) return NO_HIT;
+    if (this.dead) this.corpseRest = 0; // (HUNT_CORPSE: a hit on a held body — refused, as ever — has it updated this step)
     if (this.dead || !this.bodyPresent()) return NO_HIT;
     // (no free kills) its phase-out is UNTARGETABLE: the vanish into the hold, and the hold, take no hit (an ordinary
     // vanish stays hittable as on main)
@@ -1477,6 +1478,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       this.deadTime += dt;
       this.integrate(ctx);
       this.updateAnim(dt);
+      if (this.huntAuthored) this.noteCorpseRest(ctx);
       return;
     }
     // (the door line) its boss's fort while that fort's close is pending — null otherwise (and for a phantom with no boss)
@@ -3333,13 +3335,52 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
   private canSleepBody(ctx?: SimContext): boolean | 'hold' {
     if (this.hunter && ctx) this.huntTick(ctx); // (THE HUNT) its controller's step, before any hunter acts
-    const sleeps = this.hunter ? this.huntHold(ctx) : this.sleepNow(ctx);
-    // (view only) a step it sleeps through still runs its clip's clock, with that step's own dt — once (see animTime)
+    const sleeps = this.dead && !this.retired && this.huntAuthored ? this.corpseHeld(ctx) : this.hunter ? this.huntHold(ctx) : this.sleepNow(ctx);
+    // (view only) a step it sleeps through still runs its clip's clock, with that step's own dt — once (see animTime);
+    // a held corpse's body clock too (its view's animProgress runs over NINJA.corpseTime)
     if (sleeps && ctx && this.animStep !== ctx.time) {
       this.animStep = ctx.time;
       this.animTime += ctx.dt;
+      if (this.dead) this.deadTime += ctx.dt;
     }
     return sleeps;
+  }
+  // (HUNT_CORPSE) a dead hunt member's rest: consecutive updated steps at rest on the terrain, and the pose it rests in
+  private corpseRest = 0;
+  private corpsePose = { x: NaN, y: NaN, z: NaN, yaw: NaN };
+  private corpseUnmoved(): boolean {
+    const q = this.corpsePose;
+    return this.grounded && this.vel.x === 0 && this.vel.y === 0 && this.vel.z === 0 && this.pos.x === q.x && this.pos.y === q.y && this.pos.z === q.z && this.yaw === q.yaw;
+  }
+  /** no solid (static or moving) anywhere in its footprint's column — core's own ground-probe box, up to its height */
+  private corpseOnTerrain(ph: PhysicsWorld): boolean {
+    const p = this.pos;
+    return ph.querySolids({ min: { x: p.x - R, y: p.y - 50, z: p.z - R }, max: { x: p.x + R, y: p.y + H, z: p.z + R } }).length === 0;
+  }
+  /** after each update of the dead body: one more step at rest, or the count starts again */
+  private noteCorpseRest(ctx: SimContext): void {
+    const still = this.corpseUnmoved() && this.health.flash === 0 && this.health.invuln === 0 && this.corpseOnTerrain(ctx.physics) && !this.corpseInWater(ctx.physics);
+    this.corpseRest = still ? this.corpseRest + 1 : 0;
+    const q = this.corpsePose;
+    q.x = this.pos.x;
+    q.y = this.pos.y;
+    q.z = this.pos.z;
+    q.yaw = this.yaw;
+  }
+  private corpseInWater(ph: PhysicsWorld): boolean {
+    for (const [dx, dz] of [[0, 0], [-R, -R], [R, -R], [-R, R], [R, R]]) {
+      const w = ph.waterAt(this.pos.x + dx, this.pos.z + dz);
+      if (w && w.surfaceY > this.pos.y) return true;
+    }
+    return false;
+  }
+  /** held this step? judged afresh every step: anything that moved or pushed it, or a solid now in its column, ends it */
+  private corpseHeld(ctx?: SimContext): boolean | 'hold' {
+    const ph = ctx?.physics ?? (this.world as PhysicsWorld | null);
+    if (this.corpseRest < HUNT_CORPSE.restTicks || !ph) return false;
+    if (this.corpseUnmoved() && this.corpseOnTerrain(ph)) return 'hold';
+    this.corpseRest = 0;
+    return false;
   }
   private sleepNow(ctx?: SimContext): boolean {
     if (this.retired) return true;

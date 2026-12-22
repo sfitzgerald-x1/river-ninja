@@ -113,6 +113,11 @@ export const HUNT_TRUCE = { breakFor: 4.0 };
 /** `strikeAim` (CharacterView, view only): published by every hunt member's open strike. `publish` false only in the
  *  identity test that proves publishing it changes no gameplay state. */
 export const HUNT_AIM = { publish: true };
+/** THE HUNT's DEAD (the Mechanics Lead's ruling): a dead member at rest ON THE TERRAIN ITSELF for `restTicks` consecutive
+ *  steps — grounded, no velocity, unmoved, no solid anywhere in its footprint's column, out of water — takes no further
+ *  update at any distance (Actor.canSleep's 'hold'); it is fully updated again on the step anything moves or pushes it, hits
+ *  it, or a solid comes over or under it. Infinity = off (the identity test). Members of a hunt only. */
+export const HUNT_CORPSE = { restTicks: 30 };
 export const HUNT_STAND = { after: 3 }; // (the Lead's provisional ruling f2702cad: S = 3 s — fighting back pays in kills; nobody else's row moves)
 /** HOLD WHILE PUNISHED (the Lead's e68b6657): while he is PUNISHING a striker that stands its recovery or its stand, no
  *  OTHER hunter's telegraph may START (one already open plays out). Punishing = a sword swing of his whose wedge reaches
