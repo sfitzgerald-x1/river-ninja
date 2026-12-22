@@ -572,7 +572,10 @@ export const FC_SCREEN_B2: [number, number, number, number, number] = [15.8, 9, 
 /** THE BUILT FORECOURT (the lead, 04039661): when on, forecourtLevel is the EXPORTED court — no typed numbers. The
  *  fixture's frame: x as built, z = z − 906, y = y − 78 (the court's floor). A slide-off solid (`slideTop`) takes the tag
  *  'trunk' (this branch's motor slides off a trunk's top and never climbs it); the eighth barred gate's bar stands shut. */
-export const BUILT: { on: boolean; barSlide?: boolean; world?: boolean } = { on: false, world: true };
+export const BUILT: { on: boolean; barSlide?: boolean; world?: boolean; stoneSouth?: boolean; screenTop?: number; closeCorners?: boolean } = { on: false, world: true, barSlide: true, stoneSouth: true };
+// (A) RULED (the lead, 582369e0): a barred gate's bar is never footing — slide-off. (D) RULED: the garden stone at (−7, 909)
+// moves 1 m south (the pinch round the west screen's east end: 4.39 → 5.31 m). (C) screenTop: both screens' top over the
+// floor (built 3.5; the lead's draft 2.4).
 /** The world coder's `forecourtData(level)` dump (BUILT.world, seed 1): the court's solids, the bar and the five's posts.
  *  The approach outside the court (the west stairwell's landing) and the ground come from this branch's own export. */
 interface WorldDump { floor: number; bar: { min: Vec3; max: Vec3 }[]; posts: { group: number; class: string; x: number; z: number }[]; solids: { id: number; tag: string | null; box: { min: Vec3; max: Vec3 }; slideTop?: boolean; shape?: string }[] }
@@ -610,8 +613,14 @@ export function builtLevel(): Level {
   if (W) l.name += ` + the world coder's dump (${WORLD_NOTE})`;
   for (const q of src) {
     const tag = q.slideTop && q.tag !== 'trunk' ? 'trunk' : (q.tag ?? 'built');
-    l.solids.push({ id: sid++, box: box3(q.min.x, q.min.y - E.floor, q.min.z - 906, q.max.x, q.max.y - E.floor, q.max.z - 906), material: q.material as never, tag, ...(q.shape ? { shape: q.shape } : {}) } as never);
+    const cx = (q.min.x + q.max.x) / 2, cz = (q.min.z + q.max.z) / 2;
+    const dz = BUILT.stoneSouth && q.tag === 'garden-stone' && Math.abs(cx + 7) < 0.01 && Math.abs(cz - 909) < 0.01 ? -1 : 0;
+    const top = BUILT.screenTop !== undefined && q.tag === 'forecourt-screen' ? BUILT.screenTop : q.max.y - E.floor;
+    l.solids.push({ id: sid++, box: box3(q.min.x, q.min.y - E.floor, q.min.z - 906 + dz, q.max.x, top, q.max.z - 906 + dz), material: q.material as never, tag, ...(q.shape ? { shape: q.shape } : {}) } as never);
   }
+  // FIXTURE ONLY (a finding, not the level): the court is open at its two north corners — x ±(19.06…21.34) at z 935, between
+  // the hall's corner post and the court's — onto floor-level ground beside the hall; closeCorners shuts them for a clean row
+  if (BUILT.closeCorners) for (const sx of [-1, 1]) l.solids.push({ id: sid++, box: box3(sx > 0 ? 19.06 : -21.34, -0.6, 28.3, sx > 0 ? 21.34 : -19.06, 3.0, 29.06), material: 'stone', tag: 'trunk' } as never);
   for (const g of W ? [{ bar: W.bar }] : E.gates) for (const bar of g.bar) l.solids.push({ id: sid++, box: box3(bar.min.x, bar.min.y - E.floor, bar.min.z - 906, bar.max.x, bar.max.y - E.floor, bar.max.z - 906), material: 'wood', tag: BUILT.barSlide ? 'trunk' : 'barred-gate' } as never);
   return l;
 }
@@ -892,6 +901,10 @@ export interface PatioOut {
   redsAlerted: boolean;
   /** when a red first became alert (s; −1 never) */
   alertAt: number;
+  /** (B) an early spring (before the reds were all down): the blow that woke them and where everyone stood */
+  spring: SpringInfo | null;
+  throwsDropped: number;
+  redsDownAt: number;
   whitesSprung: boolean;
   /** stand: how far from the spot he ended (m) */
   standErr: number;
@@ -901,7 +914,8 @@ export interface PatioOut {
   entered: boolean;
   beforeS: number;
 }
-export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: number; policy?: PatioPolicy; at?: Vec3; reds?: Vec3[]; whites?: Vec3[]; whitesAwakeAtStart?: boolean; hold?: number; trace?: 'timeout' | 'search' | 'members' | 'hits'; idle?: number; alertReds?: boolean }): PatioOut {
+export interface SpringInfo { t: number; kind: string; thrown: boolean; he: { x: number; z: number }; white: { x: number; z: number } | null; whiteOffPost: number; apart: number; sinceContact: number; redsAlive: number; reds: { x: number; z: number; maxZ: number; postZ: number }[] }
+export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: number; policy?: PatioPolicy; at?: Vec3; reds?: Vec3[]; whites?: Vec3[]; whitesAwakeAtStart?: boolean; hold?: number; trace?: 'timeout' | 'search' | 'members' | 'hits' | 'outside'; idle?: number; alertReds?: boolean; noThrowNorth?: boolean }): PatioOut {
   const policy = o.policy ?? 'fighter';
   const reds = o.reds ?? (BUILT.on ? builtPosts().reds : PATIO_REDS);
   const whites = o.whites ?? (BUILT.on ? builtPosts().whites : PATIO_WHITES);
@@ -945,6 +959,11 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
     let endAt = -1;
     let died = false;
     let redsDownAt = -1;
+    let lockedId: number | null = null;
+    let firstContact = -1;
+    const redMaxZ = new Map<number, number>();
+    let spring: SpringInfo | null = null;
+    let throwsDropped = 0;
     let threw = false;
     let pulled = false;
     let p2alerted = false;
@@ -977,9 +996,28 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
         p2alerted = true;
         for (const w of W) if (!isDead(w)) (w as B).notice(sim.context(emptyInput(), FIXED_DT), { ...player.pos }, 'group');
       }
+      for (const e of events) if (e.type === 'lockOn') lockedId = (e.p.targetId as number | null) ?? null;
+      if (firstContact < 0 && events.some((e) => e.type === 'hit' && ((e.p.attackerId === player.id && R5.some((r) => r.id === e.p.targetId)) || (e.p.targetId === player.id && R5.some((r) => r.id === e.p.attackerId))))) firstContact = sim.time;
+      for (const r of R5) if (!isDead(r)) redMaxZ.set(r.id, Math.max(redMaxZ.get(r.id) ?? -99, r.pos.z));
       if (springAt < 0) {
         const amb = events.find((e) => e.type === 'ambush' && e.p.groupId === 77);
         if (amb) { springAt = sim.time; springBy = armed ? 'reds' : 'hit'; }
+        if (amb && !armed) {
+          // (B) the blow that woke them: his hit on a waiting white in this step
+          const hit = events.find((e) => e.type === 'hit' && e.p.attackerId === player.id && W.some((w) => w.id === e.p.targetId));
+          const w = W.find((x) => x.id === hit?.p.targetId);
+          const k = w ? W.indexOf(w) : -1;
+          const post = k >= 0 ? whites[k] : null;
+          const reds = R5.filter((r) => !isDead(r));
+          spring = {
+            t: sim.time, kind: String(hit?.p.kind ?? 'NO HIT FOUND'), thrown: !!hit?.p.thrown || hit?.p.kind === 'shuriken',
+            he: { x: player.pos.x, z: player.pos.z }, white: w ? { x: w.pos.x, z: w.pos.z } : null,
+            whiteOffPost: w && post ? Math.hypot(w.pos.x - post.x, w.pos.z - post.z) : NaN,
+            apart: w ? Math.hypot(w.pos.x - player.pos.x, w.pos.z - player.pos.z) : NaN,
+            sinceContact: firstContact >= 0 ? sim.time - firstContact : NaN, redsAlive: reds.length,
+            reds: reds.map((r) => ({ x: r.pos.x, z: r.pos.z, maxZ: redMaxZ.get(r.id) ?? r.pos.z, postZ: (o.reds ?? (BUILT.on ? builtPosts().reds : PATIO_REDS))[R5.indexOf(r)]?.z ?? NaN })),
+          };
+        }
         if (o.mode === 'P2' && events.some((e) => e.type === 'enemyTelegraph' && W.some((w) => w.id === e.p.enemyId))) { springAt = sim.time; springBy = 'reds'; }
       }
       const foes = all.filter((a) => !isDead(a) && (R5.includes(a) || awake(a)));
@@ -1021,12 +1059,26 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
         while (wp < route.length - 1 && Math.hypot(route[wp].x - player.pos.x, route[wp].z - player.pos.z) < 1.2) wp++;
         inp = walkTo(route[wp]);
       }
+      // V4 (a diagnostic): while a red lives he never throws toward the doors — camera within ±75° of north (+z) or a
+      // white locked — the press is dropped
+      if (o.noThrowNorth && R5.some((r) => !isDead(r)) && (inp.pressed as Record<string, boolean> | undefined)?.throw) {
+        const yaw = Math.atan2(Math.sin(inp.cameraYaw), Math.cos(inp.cameraYaw));
+        if (Math.abs(yaw) < (75 * Math.PI) / 180 || W.some((w) => w.id === lockedId)) {
+          inp = { ...inp, pressed: { ...(inp.pressed as Record<string, boolean>), throw: false } } as InputState;
+          throwsDropped++;
+        }
+      }
       let applied = inp;
       if (policy === 'stand') sim.step(inp, FIXED_DT);
       else {
         queued.push(inp);
         applied = queued.length > reactFrames ? queued.shift()! : emptyInput();
         sim.step(applied, FIXED_DT);
+      }
+      if (o.trace === 'outside' && n % 10 === 0 && !inCourt(FC_COURT, player.pos, 0.6)) {
+        const near = all.filter((a) => !isDead(a)).map((a) => `${a.id}@(${a.pos.x.toFixed(1)},${(a.pos.z + 906).toFixed(1)})`).join(' ');
+        const hurt = log.filter((e) => e.type === 'hit' && e.p.targetId === player.id && e.time > sim.time - 0.5).map((e) => `hit by ${e.p.attackerId} ${e.p.kind}`).join(', ');
+        console.log(`PO ${sim.time.toFixed(2)} he OUTSIDE at (${player.pos.x.toFixed(2)}, ${player.pos.y.toFixed(2)}, ${(player.pos.z + 906).toFixed(2)}) ${player.motor?.mode} | ${hurt} | alive ${near}`);
       }
       if (o.trace === 'timeout' && n % 30 === 0) {
         // every 0.5 s: him (pos, mode, anim, what the bot pressed / held), each red and each white
@@ -1132,6 +1184,9 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
       firstLander,
       redsAlerted: firstAlert >= 0,
       alertAt: firstAlert,
+      spring,
+      throwsDropped,
+      redsDownAt,
       standErr: o.at ? Math.hypot(player.pos.x - o.at.x, player.pos.z - o.at.z) : 0,
       outsideS: pWhere.outsideS,
       entered: pWhere.entered,
@@ -1582,6 +1637,88 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
       }
       FC_PIECE_OVR.pieces = {};
       FC_PIECE_OVR.extra = [];
+    }
+    if (rows.has('bb')) {
+      // THE LEAD's 582369e0: (B) the early spring traced, the variants V0–V4; (C) both screens at 2.4 m
+      BUILT.on = true;
+      const part = (ENV.LW_BB ?? 'T,V,C').split(',');
+      const fmt = (v: number) => (Number.isFinite(v) ? v.toFixed(1) : '-');
+      try {
+        if (part.includes('T'))
+          for (const e of ['west', 'east'] as Entry[]) {
+            const rs = Array.from({ length: SEEDS }, (_, i) => patioRun({ mode: 'P1', entry: e, seed: i + 1, hp: 7 }));
+            for (const [i, r] of rs.entries()) {
+              const q = r.spring;
+              if (!q) { console.log(`FC bb T ${e} seed ${i + 1}: no early spring (the whites rose when the second red fell${r.redsDownAt >= 0 ? ` at ${fmt(r.redsDownAt)} s` : ''})`); continue; }
+              console.log(`FC bb T ${e} seed ${i + 1}: EARLY at ${fmt(q.t)} s by ${q.kind}${q.thrown ? ' (THROWN)' : ''} | he (${fmt(q.he.x)}, ${fmt(q.he.z + 906)}) | the white (${q.white ? `${fmt(q.white.x)}, ${fmt(q.white.z + 906)}` : '-'}) ${fmt(q.whiteOffPost)} m off its post | apart ${fmt(q.apart)} m | ${fmt(q.sinceContact)} s after his first contact with a red | reds alive ${q.redsAlive}: ${q.reds.map((r) => `at (${fmt(r.x)}, ${fmt(r.z + 906)}) furthest north ${fmt(r.maxZ + 906)} (post ${fmt(r.postZ + 906)})`).join('; ')} | lost ${r.lost} died ${r.died}`);
+            }
+            const sp = rs.filter((r) => r.spring).map((r) => r.spring!);
+            const kinds: Record<string, number> = {};
+            for (const q of sp) kinds[q.kind + (q.thrown ? ' (thrown)' : '')] = (kinds[q.kind + (q.thrown ? ' (thrown)' : '')] ?? 0) + 1;
+            console.log(`FC bb T ${e} SUMMARY: early springs ${sp.length}/${rs.length} | by ${Object.entries(kinds).map(([k, v]) => `${k} ${v}`).join(', ')} | the struck white off its post median ${fmt(med(sp.map((q) => q.whiteOffPost)))} m | apart median ${fmt(med(sp.map((q) => q.apart)))} m | his z at the blow median ${fmt(med(sp.map((q) => q.he.z + 906)))} | after first red contact median ${fmt(med(sp.map((q) => q.sinceContact)))} s | reds alive ${sp.filter((q) => q.redsAlive === 2).length}× two, ${sp.filter((q) => q.redsAlive === 1).length}× one | a red came ≥ 3 m north of its post in ${sp.filter((q) => q.reds.some((r) => r.maxZ - r.postZ >= 3)).length}`);
+          }
+        if (part.includes('V')) {
+          const P = builtPosts();
+          const V1R: Vec3[] = [{ x: -6, y: 0, z: 12 }, { x: 6, y: 0, z: 12 }];
+          const V2W: Vec3[] = P.whites.map((w) => ({ ...w, z: 27.4 }));
+          const vs: [string, Partial<Parameters<typeof patioRun>[0]>][] = [
+            ['V0 as built (bar slide-off, the stone 1 m south)', {}],
+            ['V1 the reds forward at the gate (±6, 918)', { reds: V1R }],
+            ['V2 the whites against the doors (z 933.4)', { whites: V2W }],
+            ['V3 V1 + V2', { reds: V1R, whites: V2W }],
+            ['V4 (diagnostic) no throw toward the doors while a red lives', { noThrowNorth: true }],
+            ['V1c V1 with the court’s two north corners shut (fixture only)', { reds: V1R, closeCorners: true } as never],
+          ];
+          for (const [nm, ov] of (ENV.LW_V ? vs.filter(([n]) => ENV.LW_V!.split(',').includes(n.split(' ')[0])) : vs))
+            for (const e of ['west', 'east'] as Entry[])
+              for (const hp of [7, 5, 3]) {
+                const cc = (ov as { closeCorners?: boolean }).closeCorners;
+                if (cc) BUILT.closeCorners = true;
+                let rs: PatioOut[];
+                try { rs = Array.from({ length: SEEDS }, (_, i) => patioRun({ mode: 'P1', entry: e, seed: i + 1, hp, ...ov })); } finally { BUILT.closeCorners = false; }
+                console.log(pLine(`bb ${nm}, ${e}, ${hp} / 7`, rs) + ` | EARLY SPRINGS ${rs.filter((r) => r.spring).length}/${rs.length}${ov.noThrowNorth ? ` | throws dropped ${rs.reduce((a2, r) => a2 + r.throwsDropped, 0)}` : ''}`);
+              }
+        }
+        if (part.includes('C')) {
+          BUILT.screenTop = 2.4;
+          try {
+            const L0 = builtLevel();
+            const sc = westScreen(L0);
+            const ec = L0.solids.find((q) => q.box.min.x > 15 && q.box.max.x < 17 && q.box.max.z - q.box.min.z > 4 && q.box.max.y > 2 && q.box.max.y < 4)!;
+            console.log(`FC bb C: the screens at 2.4 m: west x ${f2(sc.box.min.x)}…${f2(sc.box.max.x)} z ${f2(sc.box.min.z + 906)}…${f2(sc.box.max.z + 906)} top ${f2(sc.box.max.y)}; east x ${f2(ec.box.min.x)}…${f2(ec.box.max.x)} z ${f2(ec.box.min.z + 906)}…${f2(ec.box.max.z + 906)} top ${f2(ec.box.max.y)}`);
+            const sx0 = sc.box.min.x, sx1 = sc.box.max.x, sz = sc.box.min.z;
+            const spots: [string, Vec3][] = [['the west screen: its west end, in the gap to the wall', { x: (sx0 - 21.4) / 2, y: 0, z: sz + 0.3 }]];
+            for (let x = sx0 + 0.6; x < sx1 - 0.3; x += (sx1 - sx0 - 1.2) / 5) spots.push([`behind the west screen at x ${f1(x)}`, { x, y: 0, z: sz - 0.7 }]);
+            spots.push(['behind the west screen\'s east end', { x: sx1 - 0.4, y: 0, z: sz - 0.7 }], ['past the west screen\'s east end', { x: sx1 + 0.8, y: 0, z: sz + 0.3 }]);
+            const ex = ec.box.max.x + 0.7;
+            spots.push(['the east screen: past its south end', { x: (ec.box.min.x + ec.box.max.x) / 2, y: 0, z: ec.box.min.z - 0.8 }]);
+            for (const z of [ec.box.min.z + 0.5, (ec.box.min.z + ec.box.max.z) / 2, ec.box.max.z - 0.5]) spots.push([`behind the east screen at z ${f1(z + 906)}`, { x: ex, y: 0, z }]);
+            spots.push(['the east screen: past its north end', { x: (ec.box.min.x + ec.box.max.x) / 2, y: 0, z: ec.box.max.z + 0.8 }]);
+            for (const c of ['whites only', 'the reds alerted to him'] as const)
+              for (const [nm, at] of spots) {
+                let line: string;
+                try {
+                  const rs = Array.from({ length: Number(ENV.LW_SEEDS ?? 5) }, (_, i) => patioRun({ mode: 'P1', entry: at.x < 0 ? 'west' : 'east', seed: i + 1, hp: 7, policy: 'stand', at, hold: 60, ...(c === 'whites only' ? { whitesAwakeAtStart: true, reds: [] } : { alertReds: true }) }));
+                  const lands: Record<string, number> = {};
+                  for (const r of rs) lands[r.firstLander] = (lands[r.firstLander] ?? 0) + 1;
+                  const fc = med(rs.map((r) => r.unhurtMax));
+                  line = `first cut median ${f1(fc)} max ${f1(Math.max(...rs.map((r) => r.unhurtMax)))} s${fc > 6.5 ? ' — OVER 6.5 s' : ''} | died ${rs.filter((r) => r.died).length}/${rs.length} | first to land ${Object.entries(lands).map(([k, v]) => `${k} ${v}`).join(', ')} | off the spot ≤ ${f2(Math.max(...rs.map((r) => r.standErr)))} m`;
+                } catch (err) {
+                  line = `${(err as Error).message}`;
+                }
+                console.log(`FC bb C 2.4 m, ${c.toUpperCase()}: stands ${nm} (${f1(at.x)}, ${f1(at.z + 906)}) | ${line}`);
+              }
+            const rs = Array.from({ length: SEEDS }, (_, i) => patioRun({ mode: 'P1', entry: 'shrine', seed: i + 1, hp: 7, idle: 10 }));
+            const early = rs.filter((r) => r.alertAt >= 0 && r.alertAt < 10);
+            console.log(`FC bb C 2.4 m: RESUMES AT THE FORECOURT SHRINE, stands 10 s | a red alerted within the 10 s in ${early.length}/${rs.length}${early.length ? ` (at ${early.map((r) => f1(r.alertAt)).join(', ')} s)` : ''}`);
+            console.log(pLine(`bb C 2.4 m: P1 FROM THE SHRINE (after the 10 s), 7 / 7`, rs));
+          } finally {
+            BUILT.screenTop = undefined;
+          }
+        }
+      } finally {
+        BUILT.on = false;
+      }
     }
     if (rows.has('bf')) {
       // THE BUILT FORECOURT (exported from rn/world-palace 2b328959): the re-take, with the where guard on every row
