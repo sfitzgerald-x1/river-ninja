@@ -54,8 +54,9 @@ describe('NO-DRAW ZONES: the rule at each zone', () => {
     expect(draws(s.w)).toBe(0);
     expect(s.a.zoneStats.refused).toBeGreaterThan(0);
   });
-  it("a COURT's group (its ambush carries a `leash`) keeps no such ground: drawn on inside its trigger, with the full tell; a road ambush in the same place still holds the archer's fire", () => {
-    const court = { ...ambusher, ambush: { ...ambusher.ambush!, radius: 40, leash: { min: at(-5, -1, -20), max: at(45, 4, 20) } } };
+  it("a COURT's group (its ambush carries a `leash`) keeps its ground only from an archer posted inside that box: one outside draws, with the full tell; a road ambush in the same place still holds its fire", () => {
+    const court = { ...ambusher, ambush: { ...ambusher.ambush!, radius: 40, leash: { min: at(5, -1, -20), max: at(45, 4, 20) } } }; // (the archer at (0, 0, 0) is outside it, the player at (14, 0, 2) inside)
+    const own = { ...court, ambush: { ...court.ambush, leash: { min: at(-5, -1, -20), max: at(45, 4, 20) } } }; // (the archer inside it too)
     const road = { ...ambusher, ambush: { ...ambusher.ambush!, radius: 40 } };
     const count = (spawns: Level['spawns']['enemies']) => {
       const L = zoned();
@@ -68,6 +69,9 @@ describe('NO-DRAW ZONES: the rule at each zone', () => {
       return { drew: draws(w), refused: (w.archers[0] as unknown as A).zoneStats.refused };
     };
     expect(count([court]).drew).toBeGreaterThan(0);
+    const inCourt = count([own]);
+    expect(inCourt.drew).toBe(0);
+    expect(inCourt.refused).toBeGreaterThan(0);
     const held = count([road]);
     expect(held.drew).toBe(0);
     expect(held.refused).toBeGreaterThan(0);
@@ -93,9 +97,11 @@ describe('NO-DRAW ZONES: the rule at each zone', () => {
 });
 
 /** THE ORACLE, written by hand (not the production function): is `p` in a shrine disc or another group's ambush ground? */
-function oracle(L: Level, groupId: number, fortPost: boolean, p: { x: number; y: number; z: number }): boolean {
+/** (`post`: the archer's own; a court's leashed group counts only for an archer posted inside its leash box) */
+function oracle(L: Level, groupId: number, fortPost: boolean, p: { x: number; y: number; z: number }, post = { x: 0, z: 0 }): boolean {
+  const outside = (l: { min: { x: number; z: number }; max: { x: number; z: number } } | undefined) => !!l && !(post.x >= l.min.x && post.x <= l.max.x && post.z >= l.min.z && post.z <= l.max.z);
   for (const c of L.checkpoints) if (c.shrine && Math.hypot(p.x - c.pos.x, p.z - c.pos.z) <= 15 && Math.abs(p.y - c.pos.y) <= 6) return true;
-  if (!fortPost) for (const e of L.spawns.enemies) if (e.ambush && !e.ambush.leash && e.groupId !== groupId && Math.hypot(p.x - e.ambush.at.x, p.z - e.ambush.at.z) <= e.ambush.radius + 13 && Math.abs(p.y - e.ambush.at.y) <= 16) return true;
+  if (!fortPost) for (const e of L.spawns.enemies) if (e.ambush && !outside(e.ambush.leash) && e.groupId !== groupId && Math.hypot(p.x - e.ambush.at.x, p.z - e.ambush.at.z) <= e.ambush.radius + 13 && Math.abs(p.y - e.ambush.at.y) <= 16) return true;
   return false;
 }
 
@@ -263,7 +269,7 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
           const y = w.sim.physics.groundHeight(x, z, sp.pos.y + 20).y;
           total++;
           const mine = a.inNoDrawZone(c, { x, y, z });
-          if (mine !== oracle(L, sp.groupId, sp.fortId !== undefined, { x, y, z })) mismatch++;
+          if (mine !== oracle(L, sp.groupId, sp.fortId !== undefined, { x, y, z }, sp.pos)) mismatch++;
           if (mine) inZone++;
         }
       rows.push(`${sp.id} g${sp.groupId}${sp.fortId !== undefined ? ' fort' : ''}: ${inZone} of ${total} ground points within its range are in a zone`);
