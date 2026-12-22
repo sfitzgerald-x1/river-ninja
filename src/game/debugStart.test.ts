@@ -178,4 +178,21 @@ describe('a closed (seal-only) fort', () => {
     expect(resolveDebugStart(new URLSearchParams('at=0,1,0'), walled, wphys)).toBeNull();
     expect(debugSections(walled, wphys).some((s) => s.id === 'cp1')).toBe(false);
   });
+
+  it("#470, the reviewer's repro: ?at=0,0,0 beside an off-centre flagged chip (between the centre and corner samples) is moved off it — the full footprint's idle step reports no capStop there", async () => {
+    const { terrainFromFn } = await import('../core/terrain');
+    const { box3 } = await import('../core/math');
+    const level = buildRiverValley();
+    level.terrain = terrainFromFn(-60, -60, 1, 121, 121, () => 0);
+    level.solids = [{ id: 9301, box: box3(0.11, 0, 0.06, 0.27, 0.0495, 0.22), material: 'stone', slideTop: true } as (typeof level.solids)[number]];
+    level.forts = [];
+    level.sections = [];
+    const phys = new PhysicsWorld(level);
+    const sec = resolveDebugStart(new URLSearchParams('at=0,0,0'), level, phys);
+    expect(sec).not.toBeNull();
+    const body = { pos: { ...sec!.pos }, vel: { x: 0, y: 0, z: 0 }, radius: 0.35, height: 1.7 };
+    const c = phys.moveAndCollide(body, 1 / 60, { wasGrounded: true, stepHeight: 0.4, snapDown: 0.3 });
+    expect(c.capStop ?? null).toBeNull();
+    expect(Math.hypot(sec!.pos.x, sec!.pos.z)).toBeGreaterThan(0.1); // (not the rejected pose)
+  });
 });

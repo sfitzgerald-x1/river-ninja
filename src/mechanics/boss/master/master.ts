@@ -3800,7 +3800,7 @@ export class ShogunMaster implements BossActor {
       this.pos.z = this.portal.z;
     }
     // a tree trunk's or a boss ward's top is never a standing place: off it at once (shared rule)
-    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) {
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.post })) {
       this.offTop = { x: this.vel.x, z: this.vel.z };
       this.offTopT = 0.5;
     } else if (c.grounded) this.offTopT = 0;

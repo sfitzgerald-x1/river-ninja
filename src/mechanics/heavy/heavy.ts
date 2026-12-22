@@ -3062,7 +3062,7 @@ export class HeavyActor implements EnemyActor {
     // NOTREE: a tree trunk's (or a ward's) TOP is not support for any body (the shared rule; the blade and the player
     // have it): a heavy that comes to rest on one — a knock, a launch, a fall — is not grounded there and slides off by a
     // clear exit with safe footing (no wall, hazard or deep drop). (Options built only on such a top.)
-    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) {
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.post })) {
       this.grounded = false;
       this.topExit = true;
     } else if (this.grounded) this.topExit = false; // (on real ground: its own guards apply again)

@@ -3818,7 +3818,7 @@ export class EmpressActor implements BossActor {
     // NOTREE: a tree trunk's (or a ward's) TOP is not support for any body (the shared rule): if she comes to rest on
     // one — a knock, a fall from her hover — she is not grounded there and slides off by a clear exit with safe footing
     // (no wall, hazard or deep drop); her own pillars are ordinary ground. (Options built only on such a top.)
-    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, memo: this.topMemo })) {
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, memo: this.topMemo, home: this.post })) {
       this.grounded = false;
       this.topExit = true;
     } else if (this.grounded) this.topExit = false;

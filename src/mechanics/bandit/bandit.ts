@@ -180,6 +180,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   private readonly steer: Steering;
   private readonly variance: { speed: number; cooldown: number };
   private post: Vec3;
+  /** #470: where it goes if every exit off an un-standable top is blocked (its validated spawn). */
+  private readonly topHome: Vec3;
   private postYaw: number;
   private rests: boolean;
   private readonly route: Vec3[] | null;
@@ -307,6 +309,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.groupId = spawn.groupId;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
+    this.topHome = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.rests = spawn.rest === 'sit';
     this.seated = this.rests;
@@ -2133,7 +2136,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     // NOTREE (shared rule, the blade's and the player's too): a tree trunk's (or a ward's) TOP is no support — a grunt
     // that comes to rest on one (knocked, shoved, fallen) is not grounded there and slides off by the shared helper's
     // clear, safe exit; its own footing guards stand aside until it is on real ground again (topExit)
-    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) this.topExit = true;
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.topHome })) this.topExit = true;
     else if (c.grounded) this.topExit = false;
     this.grounded = c.grounded;
     this.walls = c.walls;

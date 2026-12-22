@@ -362,6 +362,8 @@ export class PhantomActor implements EnemyActor {
   private readonly steer: Steering;
   private readonly variance: { speed: number; cooldown: number };
   private post: Vec3;
+  /** #470: where it goes if every exit off an un-standable top is blocked (its validated spawn). */
+  private readonly topHome: Vec3;
   private readonly postYaw: number;
   private route: Vec3[] | null;
   private routeIdx = 0;
@@ -487,6 +489,7 @@ export class PhantomActor implements EnemyActor {
     this.health = new Health(this.ambush ? PHANTOM.snow.hp : PHANTOM.hp);
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
+    this.topHome = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     const route = spawn.patrol?.map((p) => ({ ...p })) ?? [];
     if (route.length === 1) {
@@ -2994,7 +2997,7 @@ export class PhantomActor implements EnemyActor {
       }
     }
     // a tree trunk's or a boss ward's top is never a standing place: off it at once (shared rule)
-    if (c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) offTrunkTop(c, body, ctx, { yaw: this.yaw }); // (a trunk / ward top, or core's capStop: #470)
+    if (c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.topHome }); // (a trunk / ward top, or core's capStop: #470)
     this.grounded = c.grounded;
     // a rejected step is a WALL to steering (a blocking contact facing the move): it deflects, follows the edge, gives up
     // on an unreachable waypoint — instead of pushing at the drop forever

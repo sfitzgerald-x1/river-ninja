@@ -14,6 +14,7 @@
 import type { Level } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { yawOf } from '../core/math';
+import { RETURN_POSE } from '../mechanics/shared/tuning';
 
 export interface DebugSection {
   id: string;
@@ -27,6 +28,18 @@ export interface DebugSection {
 export interface GroundProbe {
   terrainHeight(x: number, z: number): number;
   groundHeight(x: number, z: number, fromY?: number): { y: number; solid?: { slideTop?: boolean } | null };
+  /** (optional: PhysicsWorld has it) the FULL-FOOTPRINT check — one idle physics step of a standing body there must not
+   *  stop on a slideTop cap (#470: a cap smaller than any sample spacing is still found) */
+  moveAndCollide?(body: { pos: Vec3; vel: Vec3; radius: number; height: number }, dt: number, opts?: { wasGrounded?: boolean; stepHeight?: number; snapDown?: number }): unknown;
+}
+
+/** #470: does one idle physics step of a standing body with its feet at `p` stop on a slideTop cap anywhere under its
+ *  full footprint (core's `capStop`)? False when the probe cannot step bodies. */
+function capUnder(probe: GroundProbe, p: Vec3): boolean {
+  if (!probe.moveAndCollide) return false;
+  const body = { pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, radius: RETURN_POSE.radius, height: RETURN_POSE.height };
+  const c = probe.moveAndCollide(body, 1 / 60, { wasGrounded: true, stepHeight: RETURN_POSE.maxLift, snapDown: 0.3 }) as { capStop?: unknown } | undefined;
+  return !!c?.capStop;
 }
 
 const center = (b: { min: Vec3; max: Vec3 }): Vec3 => ({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 });
@@ -41,7 +54,10 @@ export function groundAt(probe: GroundProbe, x: number, z: number, hintY?: numbe
     const g = probe.groundHeight(px, pz, from);
     if (g.solid?.slideTop) return null;
     const y = Number.isFinite(g.y) ? g.y : probe.terrainHeight(px, pz);
-    return { x: px, y: y + 0.05, z: pz };
+    const p = { x: px, y: y + 0.05, z: pz };
+    // (the full footprint, not the centre sample: a cap between samples is no footing either)
+    if (capUnder(probe, { x: px, y: y + 0.001, z: pz }) || capUnder(probe, p)) return null;
+    return p;
   };
   const here = at(x, z);
   if (here) return here;

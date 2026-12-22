@@ -1877,7 +1877,7 @@ export class HollowRonin implements BossActor, WispHost {
     this.grounded = c.grounded;
     // A TRUNK / WARD TOP IS NO SUPPORT (shared rule): never grounded there, he slides off by the helper's judged exit (clear,
     // safe footing; re-probed each step) and nothing of his starts until he stands on real ground again
-    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) {
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.post })) {
       this.grounded = false;
       this.topExit = true;
     } else if (this.grounded) this.topExit = false;

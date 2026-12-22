@@ -194,6 +194,8 @@ export class Shogun implements BossActor {
   private shuffleWin = { x: 0, z: 0, t: 0 };
   private readonly rng: Rng;
   private readonly spawn: EnemySpawn;
+  /** #470: the shed velocity off a slideTop cap, kept through the next moves until the footprint is clear. */
+  private topExit: { x: number; z: number } | null = null;
 
   constructor(spawn: EnemySpawn, fort: Fort | null) {
     this.spawn = spawn;
@@ -1008,11 +1010,17 @@ export class Shogun implements BossActor {
     const f = forwardFromYaw(this.yaw);
     this.vel.x = f.x * speed + (slide?.x ?? 0) + this.push.x;
     this.vel.z = f.z * speed + (slide?.z ?? 0) + this.push.z;
+    // (#470: shedding off a slideTop cap, the shed velocity carries through the next move until the footprint is clear)
+    if (this.topExit) {
+      this.vel.x = this.topExit.x;
+      this.vel.z = this.topExit.z;
+    }
     this.blockAgainstBodies(ctx);
     this.vel.y = applyGravity(this.vel.y, dt); // semi-implicit Euler: gravity first, then move
     const body = { pos: this.pos, vel: this.vel, radius: BOSS_RADIUS, height: BOSS_HEIGHT };
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded });
-    if (c.capStop) offTrunkTop(c, body, ctx, { yaw: this.yaw }); // (#470: shed off a slideTop cap; trunk tops as before)
+    if (c.capStop && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.spawn.pos })) this.topExit = { x: this.vel.x, z: this.vel.z }; // (#470: a slideTop cap only; trunk tops as before)
+    else if (!c.capStop) this.topExit = null;
     this.grounded = c.grounded;
     this.airTime = c.grounded ? 0 : this.airTime + dt;
     return { contacts: c, clamped: this.keepInside(before) };

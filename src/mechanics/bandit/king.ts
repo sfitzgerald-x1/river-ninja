@@ -2964,7 +2964,7 @@ export class BanditKing implements BossActor {
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     // NOTREE (the shared rule): a trunk's / ward's TOP is no support — on one he slides off by the shared helper's clear,
     // safe exit, his own footing guard standing aside until he is on real ground (topExit)
-    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) this.topExit = true;
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.post })) this.topExit = true;
     else if (c.grounded) this.topExit = false;
     this.grounded = c.grounded;
     this.steer.observeWalls(c.walls);
