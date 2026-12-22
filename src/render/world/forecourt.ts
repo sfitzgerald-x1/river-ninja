@@ -274,7 +274,7 @@ export function forecourt(level:Level, events?:EventBus<GameEvents>, eventTime?:
     } else if(s.tag==='lantern-post') {
       art.lamp(x,max.y-2,z);
       points.push(x,max.y-.6,z,1.85);
-    } else continue;
+    } else if(s.tag!=='forecourt-gate-beam') continue; // (its solids: torii() draws them)
     handled.add(s);
   }
   const glow=lights(points);
