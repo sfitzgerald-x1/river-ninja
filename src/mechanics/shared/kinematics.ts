@@ -54,45 +54,88 @@ export interface CapProbe {
  *  are level with or a little below is still landed on, never started inside) and drops through the step height + the
  *  snap distance + a margin below them. */
 export const CAP_PROBE_DROP = 1.2;
-const CAP_SCAN = new WeakMap<object, { n: number; has: boolean }>();
 const CAP_BODY = { pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, radius: 0, height: 0 };
-/** Does the level behind `ph` hold ANY slideTop solid? (cached per solids array and length: an unflagged level pays one
- *  look-up per call and nothing else) */
+type CapSolid = { box: { min: Vec3; max: Vec3 }; slideTop?: boolean };
+/** The flagged solids of one physics world: the static ones (cached per `level.solids` array and length: `addSolid`
+ *  pushes, so a new static piece rebuilds it) and the dynamic ones (gate leaves, seals, wards, lifting bars: cached per
+ *  `dynamicVersion()`, which every `setDynamicSolids` bumps). The BOXES are read live on every call, so a flagged piece
+ *  that moves in place (a lift, a lowering drawbridge) is followed on the same step; one removed from the dynamic list
+ *  drops out on the next version. */
+interface CapCache { solids: readonly CapSolid[]; n: number; caps: CapSolid[]; dynVer: number; dyn: CapSolid[] }
+const CAP_CACHE = new WeakMap<object, CapCache>();
+/** Counts the physics probes `onCapAt` runs (the broad phase's tests read it; incrementing a number allocates nothing). */
+export const CAP_PROBES = { n: 0 };
+/** The flagged solids behind `ph`, or null when `ph` cannot list its solids (then every call probes). */
+function capsOf(ph: CapProbe): CapCache | null {
+  const w = ph as { level?: { solids?: readonly CapSolid[] }; dynamicSolids?: () => readonly CapSolid[]; dynamicVersion?: () => number };
+  const solids = w.level?.solids;
+  if (!solids) return null;
+  let c = CAP_CACHE.get(ph);
+  if (!c || c.solids !== solids || c.n !== solids.length) {
+    const caps: CapSolid[] = [];
+    for (const s of solids) if (s.slideTop === true) caps.push(s);
+    CAP_CACHE.set(ph, (c = { solids, n: solids.length, caps, dynVer: -1, dyn: [] }));
+  }
+  const ver = w.dynamicVersion ? w.dynamicVersion() : 0;
+  if (c.dynVer !== ver) {
+    c.dynVer = ver;
+    c.dyn = [];
+    if (w.dynamicSolids) for (const s of w.dynamicSolids()) if (s.slideTop === true) c.dyn.push(s);
+  }
+  return c;
+}
+/** Does the world behind `ph` hold any flagged solid at all (or can it not say)? */
 function levelHasCaps(ph: CapProbe): boolean {
-  const solids = (ph as { level?: { solids?: readonly { slideTop?: boolean }[] } }).level?.solids;
-  if (!solids) return true; // (unknown: probe)
-  const c = CAP_SCAN.get(solids);
-  if (c && c.n === solids.length) return c.has;
-  let has = false;
-  for (const s of solids) if (s.slideTop === true) { has = true; break; }
-  CAP_SCAN.set(solids, { n: solids.length, has });
-  return has;
+  const c = capsOf(ph);
+  return !c || c.caps.length > 0 || c.dyn.length > 0;
+}
+/** Broad phase: does a flagged box in `list` overlap the footprint's square (grown by 2 cm) in XZ with its top within the
+ *  probe's vertical reach (from the probe body's top down to the bottom of its drop)? No allocation. */
+function capNear(list: readonly CapSolid[], x: number, z: number, m: number, lo: number, hi: number): boolean {
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i].box;
+    if (x + m < b.min.x || x - m > b.max.x || z + m < b.min.z || z - m > b.max.z) continue;
+    if (b.max.y < lo || b.max.y > hi) continue;
+    return true;
+  }
+  return false;
 }
 /**
  * THE "this footprint pose is on a cap" predicate (#470; the Mechanics Lead's ruling): core's own DOWNWARD physics probe —
  * a body of this footprint dropped from a step above `feet` (a real downward velocity, CAP_PROBE_DROP in one step, no
  * step-up, no snap) — reports `capStop`: a slideTop cap is the highest thing under ANY part of the full footprint, from a
  * step above the feet to the snap distance below them.
- * Never sample points, never a zero-velocity idle step. On a level with no flagged solid it returns false at once and
- * allocates nothing. Every site that decides "an actor may be placed / may arrive / is supported here" calls it.
+ * Never sample points, never a zero-velocity idle step. FAST PATH, no physics and no allocation: false when the world has
+ * no flagged solid, or none whose box overlaps the footprint's square (radius + 2 cm) in XZ with its top inside the
+ * probe's vertical reach. Every site that decides "an actor may be placed / may arrive / is supported here" calls it.
  */
 export function onCap(ph: CapProbe, feet: Vec3, radius: number, height: number): boolean {
   return onCapAt(ph, feet.x, feet.y, feet.z, radius, height);
 }
-/** `onCap` with the feet as numbers (a call site builds no object: nothing is allocated on an unflagged level). */
+/** `onCap` with the feet as numbers (a call site builds no object: nothing is allocated unless a cap is near). */
 export function onCapAt(ph: CapProbe, x: number, y: number, z: number, radius: number, height: number): boolean {
-  if (!levelHasCaps(ph)) return false;
+  const start = y + MOVE.stepHeight + 0.01;
+  const bodyH = Math.max(0.5, height - MOVE.stepHeight - 0.01); // (its head where the standing body's is)
+  const c = capsOf(ph);
+  if (c) {
+    if (c.caps.length === 0 && c.dyn.length === 0) return false;
+    const m = radius + 0.02;
+    const lo = start - CAP_PROBE_DROP - 0.02;
+    const hi = start + bodyH;
+    if (!capNear(c.caps, x, z, m, lo, hi) && !capNear(c.dyn, x, z, m, lo, hi)) return false;
+  }
+  CAP_PROBES.n++;
   const b = CAP_BODY;
   b.pos.x = x;
-  b.pos.y = y + MOVE.stepHeight + 0.01;
+  b.pos.y = start;
   b.pos.z = z;
   b.vel.x = 0;
   b.vel.z = 0;
   b.vel.y = -CAP_PROBE_DROP / FIXED_DT;
   b.radius = radius;
-  b.height = Math.max(0.5, height - MOVE.stepHeight - 0.01); // (its head where the standing body's is)
-  const c = ph.moveAndCollide(b, FIXED_DT, { wasGrounded: false, stepHeight: 0, snapDown: 0 }) as { capStop?: unknown } | undefined;
-  return !!c?.capStop;
+  b.height = bodyH;
+  const r = ph.moveAndCollide(b, FIXED_DT, { wasGrounded: false, stepHeight: 0, snapDown: 0 }) as { capStop?: unknown } | undefined;
+  return !!r?.capStop;
 }
 
 export function placeOnGround(physics: PhysicsWorld, pos: Vec3, radius = 0.9, reach = 1.5): Vec3 {
