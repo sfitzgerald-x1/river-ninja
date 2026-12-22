@@ -18,8 +18,9 @@ const T = 3_600_000;
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const STEP = longForm() ? 1 : 2;
 function built(seed: number, on: boolean): Level {
-  PALACE_STAGES.gorgeFill = on;
-  try { return buildJourney(seed); } finally { PALACE_STAGES.gorgeFill = true; }
+  // (the outer wall's pieces are built after the fill and lower the old walls under them: left out on both sides)
+  Object.assign(PALACE_STAGES, { gorgeFill: on, outerWall: false });
+  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { gorgeFill: true, outerWall: true }); }
 }
 const alone = (L: Level): Level => ({ ...L, spawns: { ...L.spawns, enemies: [] }, checkpoints: [], barredGates: [] });
 type P3 = { x: number; y: number; z: number };

@@ -21,6 +21,7 @@ function built(seed: number, on: boolean): Level {
   PALACE_STAGES.copings = on;
   PALACE_STAGES.gorgeFill = false; // (built after the copings: `gorgeFill.test.ts`)
   PALACE_STAGES.hallRoof = false; // (the hall's roof changes six posts of its own: `hallRoof.test.ts`)
+  PALACE_STAGES.outerWall = false; // (and the outer wall's: `fortressCap.test.ts`)
   PALACE_STAGES.gate1Tops = false; // (and gate 1's top five pieces: `gate1Top.test.ts`)
   try {
     return buildJourney(seed);
@@ -29,6 +30,7 @@ function built(seed: number, on: boolean): Level {
     PALACE_STAGES.hallRoof = true;
     PALACE_STAGES.gate1Tops = true;
     PALACE_STAGES.gorgeFill = true;
+    PALACE_STAGES.outerWall = true;
   }
 }
 const pairs = (L: Level): { wall: Solid; cap: Solid }[] => {
