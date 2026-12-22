@@ -374,5 +374,48 @@ describe('THE RULING f66d3c38: no free kill at the rim or in a lull', () => {
     expect(d.ev.length).toBe(0);
     expect(alive.hp).toBeLessThan(36);
   }, BACKSTOP);
+
+  it("(the reviewer's d5f4f1b2 blocker) a non-silent KILL of a sleeper wakes its group, as on main, and a groupmate owes the answer; on every 'broken', `held` is true IF AND ONLY IF a debt is outstanding on the next step", () => {
+    type Case = { name: string; lone: [number, number, number][]; group?: number[]; act: (c: SimContext, p: B, H: B[]) => void };
+    const cases: Case[] = [
+      // (two posts of ONE group: lone posts are their own groups, so the pair shares a group id below)
+      { name: 'lethal swipe, a sleeping groupmate', lone: [[0, 0, 75], [7, 0, 75]], group: [0, 1], act: (c, p, H) => deliverHit(c, H[0], makeHit(p, H[0], { kind: 'swipe' as never, damage: 999, knockback: 0 })) },
+      { name: 'lethal swipe, no groupmate', lone: [[0, 0, 75], [-40, 0, -40]], act: (c, p, H) => deliverHit(c, H[0], makeHit(p, H[0], { kind: 'swipe' as never, damage: 999, knockback: 0 })) },
+      { name: 'a wounding swipe on a sleeper', lone: [[0, 0, 75], [-40, 0, -40]], act: (c, p, H) => deliverHit(c, H[0], makeHit(p, H[0], { kind: 'swipe' as never, damage: 4, knockback: 0 })) },
+      { name: 'a silent kill, a sleeping groupmate', lone: [[0, 0, 75], [7, 0, 75]], group: [0, 1], act: (c, p, H) => deliverHit(c, H[0], makeHit(p, H[0], { kind: 'assassination' as never, damage: 999, knockback: 0 })) },
+    ];
+    for (const cs of cases) {
+      const f = huntField({ spacing: 0, nest: false, pair: false, lone: cs.lone.map(([x, y, z]) => at(x, y, z)) });
+      if (cs.group) {
+        const g = f.spawns[cs.group[0]].groupId;
+        for (const i of cs.group) (f.spawns[i] as B).groupId = g;
+      }
+      const w = huntWorldReal(f.level, at(0, 0, 55), 0, { activation: true }) as B;
+      const p = w.player as B, H = w.hunters as B[];
+      p.health.hp = p.health.max = 999;
+      let n = 0;
+      const keep = p.update.bind(p);
+      p.update = (c: SimContext) => {
+        keep(c);
+        if (n === 5) cs.act(c, p, H);
+      };
+      const broken: { n: number; held: boolean }[] = [];
+      w.sim.events.on('huntTruce' as never, (e: B) => e.state === 'broken' && broken.push({ n, held: !!e.held }));
+      const owedAt = new Map<number, boolean>();
+      for (; n < 200; n++) {
+        w.step(scriptedInput());
+        owedAt.set(n, !!(w.ctl() as B)?.owed);
+      }
+      const mate = H[1];
+      const checks = broken.map((b) => ({ held: b.held, debt: owedAt.get(b.n + 1) ?? false }));
+      console.log(`[answer held] ${cs.name}: groupmate #${mate.id} role ${mate.huntRole()} · broken ${checks.map((x) => `held ${x.held}/debt ${x.debt}`).join(', ') || 'none'}`);
+      for (const x of checks) expect(x.held).toBe(x.debt);
+      if (cs.name.startsWith('lethal swipe, a sleeping')) {
+        expect(mate.huntRole()).not.toBe('asleep');
+        expect(checks[0]?.held).toBe(true);
+      }
+      if (cs.name.startsWith('a silent')) expect(mate.huntRole()).toBe('asleep');
+    }
+  }, BACKSTOP);
 });
 

@@ -195,7 +195,7 @@ export class HuntController {
       // (R4) `held`: this hit will owe an answer (it wakes a sleeper: not a silent kill), or one is outstanding
       const v = this.byId.get(e.targetId);
       // (a non-silent kill of a sleeper wakes its group: then a groupmate owes the answer)
-      const mates = !!v && [...this.byId.values()].some((m) => m !== v && m.groupId === v.groupId && m.huntLiving() && m.huntRole() === 'asleep');
+      const mates = !!v && [...this.byId.values()].some((m) => m !== v && m.groupId === v.groupId && m.huntLiving() && m.huntRole() === 'asleep' && !m.huntFound());
       const willOwe = !!v && v.huntRole() === 'asleep' && !v.huntAnswering() && !!this.pRef && this.isInside(this.pRef) && e.kind !== 'assassination' && (!e.killed || mates);
       if (e.damage > 0 || e.killed) this.breakTruce(ctx, this.hitTime ?? this.eventNow, false, willOwe);
       else this.wakeBreaks.add(e.targetId);
@@ -499,11 +499,17 @@ export class HuntController {
     const direct = (h: Hunter) => (h.huntFound() ? wakeOnly.add(h) : wakeGroups.add(h.groupId));
     const hitWoken = new Set<number>(); // (BREAKING THE TRUCE) members a no-damage hit of his wakes now
     const hitWokenAll: Hunter[] = []; // (R3) every member a hit of his wakes now (each wake owes him an answer)
+    // (the reviewer's read of d5f4f1b2, blocker 1) a sleeper his non-silent hit KILLED still wakes its group, as a hit on a
+    // white assassin does on main (its group springs before the damage): its woken groupmates owe the answer
+    const deadVictimGroups = new Set<number>();
     for (const h of this.queued)
       if (h.huntLiving() && h.huntRole() === 'asleep') {
         direct(h);
         if (this.queuedByHim.has(h)) hitWokenAll.push(h);
         if (this.wakeBreaks.has(h.id)) hitWoken.add(h.id);
+      } else if (!h.huntLiving() && h.huntRole() === 'asleep') {
+        wakeGroups.add(h.groupId);
+        if (this.queuedByHim.has(h)) deadVictimGroups.add(h.groupId);
       }
     this.queued.clear();
     this.queuedByHim.clear();
@@ -515,7 +521,8 @@ export class HuntController {
     this.wake(ctx, living, asleep, wakeGroups, wakeOnly);
     // (R3) A WAKE IS ANSWERED: at most one outstanding; the one he woke answers (the nearest to him if several)
     if (!this.owed && c) {
-      const woke = hitWokenAll.filter((h) => h.huntRole() !== 'asleep').sort((a, b) => dXZ(a.pos, c) - dXZ(b.pos, c) || a.id - b.id);
+      const fromDead = asleep.filter((m) => deadVictimGroups.has(m.groupId) && m.huntRole() !== 'asleep');
+      const woke = [...hitWokenAll, ...fromDead].filter((h) => h.huntRole() !== 'asleep').sort((a, b) => dXZ(a.pos, c) - dXZ(b.pos, c) || a.id - b.id);
       if (woke.length) this.owed = { by: woke[0], told: false };
     }
     for (const id of hitWoken) if (living.some((h) => h.id === id && h.huntRole() !== 'asleep')) this.breakTruce(ctx, ctx.time); // (after its `ambush` / 'started')

@@ -107,7 +107,7 @@ describe('(2) A WALLED HOLLOW: reported by the level, waited out by the hunt', (
     const { f, c } = hollow();
     const inside = huntArrivalExists(f.level, at(c.x, 0, c.z));
     const open = huntArrivalExists(f.level, at(10, 0, -40));
-    const m = huntMembership(f.level, { grid: 0.5, arrival: huntArrivalExists }) as B;
+    const m = huntMembership(f.level, { grid: 1, arrival: huntArrivalExists }) as B; // (1 m, as the level's own test: the hollow's floor at (0, −65) is a grid point; 0.5 m took 178 s of a 600 s timeout)
     const near = m.unanswerable.filter((s: string) => /\((-?0\.\d|0\.0|-?0)\b/.test(s) || s.includes('-65') || s.includes('-64.5') || s.includes('-65.5'));
     console.log(`[reread 2 report] arrival on the hollow's floor ${inside}, on open ground ${open}; unanswerable ${m.unanswerable.length}: ${m.unanswerable.slice(0, 4).join(' | ')}`);
     expect(inside).toBe(false);
