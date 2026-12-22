@@ -102,26 +102,30 @@ describe('ambush.unseen: not there until they rise', () => {
     expect(cues(w)).toBe(0);
   });
 
-  it('THE GATE: they hold it shut the whole time they are unseen, and its stall alert makes them rise', () => {
-    const s = [...pair(), red()];
+  it('THE GATE: they hold it shut the whole time they are unseen, and its own 90 s stall alert makes them rise', () => {
+    const s = pair();
     const l = court(s, { barredGates: [{ id: 3, bar: [box3(-21, 0, -21, -20, 4, -20)], court: box3(-20, -0.5, -20, 20, 3, 20), groups: [REDS, WHITES] }] });
-    const w = setup(s, at(0, 0, -25), l) as B; // (he stands outside the court: nothing rises)
+    const w = rawSetup(s, at(0, 0, -15), l) as B; // (the level begins with him inside: a reload, so nothing rises by itself)
     const gates = new BarredGates(w.sim, { warn: () => undefined });
-    w.run(0.2, undefined, () => gates.step());
-    by(w, 131).retire(w.ctx());
-    w.sim.actors.splice(w.sim.actors.indexOf(by(w, 131)), 1);
+    let steps = 0;
     let bad = 0;
-    w.run(Math.min(20, STALL_ALERT_S), undefined, () => {
-      gates.step();
+    const each = () => {
       heal(w);
-      if (gates.isOpen(3) || !absent(by(w, 141)) || !absent(by(w, 142))) bad++;
-    });
-    expect(bad).toBe(0);
-    expect(cues(w)).toBe(0);
-    by(w, 141).notice(w.ctx(), { ...w.player.pos }, 'group'); // (as the gate alerts a stalled court)
-    w.run(0.6, undefined, () => heal(w));
-    expect(cues(w)).toBe(1);
-    for (const q of w.phantoms as B[]) expect([q.alive(), q.view().presence ?? 1]).toEqual([true, 1]);
+      put(w, 0, -15);
+      gates.step();
+      steps++;
+      if (gates.isOpen(3) || (cues(w) === 0 && !(absent(by(w, 141)) && absent(by(w, 142))))) bad++;
+    };
+    w.run(STALL_ALERT_S - 1, undefined, each);
+    expect([steps, bad, cues(w)]).toEqual([Math.round((STALL_ALERT_S - 1) / FIXED_DT), 0, 0]);
+    w.run(2, undefined, each); // (the gate's alert falls in here)
+    console.log(`[unseen] the gate shut through ${steps} steps, ${bad} wrong; cues after its alert ${cues(w)}`);
+    expect([bad, cues(w)]).toEqual([0, 1]);
+    // (each came up at its post; by now one may be away again on its first attack)
+    const rose = (w.events('teleport', (p: B) => p.phase === 'appear') as B[]).slice(0, 2);
+    expect(rose.map((e) => e.p.actorId).sort()).toEqual([141, 142]);
+    for (const e of rose) expect(Math.hypot(e.p.to.x - by(w, e.p.actorId).post.x, e.p.to.z - by(w, e.p.actorId).post.z)).toBeLessThan(0.05);
+    expect(gates.isOpen(3)).toBe(false);
   });
 
   it('THE RISE: one cue; each through its portal AT ITS POST with the full mark, no warning lit by the arrival; the first cut later, with ≥ 0.8 s of its own; the marker agrees on every frame', () => {
