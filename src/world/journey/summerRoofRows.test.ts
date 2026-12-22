@@ -2,24 +2,26 @@
 // after touching it, barely overhanging (World Construction: a body may be carried on along such an edge); (2) an air attack held through the
 // touch and let go after it, and the lift of a hit on an enemy in the air at that moment; (3) hands: no hang anywhere up there. Read by: feet over
 // a wall, or a hang on one, or feet within 1 m of a top beside it = the houses move or get lower (the captain: never the wall higher).
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { Sim } from '../../core/sim';
 import { COMBAT } from '../../mechanics/shared/tuning';
 import { buildJourney } from '../ascent/journey';
-import { FALLS_HILL_ON } from '../fallsHill';
 import { capStops, realPlayer } from '../realTries.testkit';
-import { RING_GROUND_ON } from '../ringGround';
 import { HOUSE_GROUPS, TOWN_FIGHTS } from './summerFights';
-import { SUMMER_TOWN, SUMMER_TOWN_ON } from './summerTown';
+import { SUMMER_TOWN } from './summerTown';
+import { summerSwitches } from './summerWood';
+
+const undo: (() => void)[] = [];
+afterEach(() => { while (undo.length) undo.pop()!(); SUMMER_TOWN.shut.clear(); });
 
 const R = 0.35;
 type Kind = 'jump' | 'dash' | 'jump, dash' | 'spin, jump, dash' | 'hit, jump, dash';
 
 describe('the roofs by the second gate, rows for main', () => {
   for (const seed of [1, 8]) for (const k of [0, 1, 2]) it(`seed ${seed}: ${TOWN_FIGHTS.houses[k].name}`, () => {
-    SUMMER_TOWN_ON.on = RING_GROUND_ON.on = FALLS_HILL_ON.on = true;
+    undo.push(summerSwitches(true, false));
     SUMMER_TOWN.shut.add('main').add('exit');
     const l = buildJourney(seed);
     SUMMER_TOWN.shut.clear();

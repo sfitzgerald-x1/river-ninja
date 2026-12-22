@@ -36,7 +36,7 @@ export const TOWN_FIGHTS = {
   ],
   floorTop: 24.45,
   /** the resume shrine, moved in place (its id and its place in the order stay): the Hamlet shrine to the trail before the bridge, beside its
-   *  middle, more than 20 m from each of the bridge guard's three and 175 m or less on foot from 2010 (the Mechanics Lead). None inside */
+   *  middle, more than 20 m from each of the bridge guard's three (the Mechanics Lead). None inside */
   shrines: { outside: { was: 'Hamlet shrine', name: 'River shrine', at: [-61.3, 110.7], toward: [-61.6, 117.6] } },
   /** the cliff road's plain checkpoint, for a fall at the leap, just past the second gate. No shrine (the captain, 2026-12-22) */
   leap: { was: 'cliff road', at: [-28.5, 153], toward: [-31, 159.5] },
@@ -90,7 +90,7 @@ export function townFights(P: Parts): void {
   for (const q of [...Object.values(F.shrines), F.leap]) P.clear(q.at[0] - 4, q.at[1] - 4, q.at[0] + 4, q.at[1] + 4, { trees: true, undergrowth: true, zones: true });
 }
 
-/** On the finished level, with the road's last step: who leaves, who moves, the shrine and the leap's checkpoint. */
+/** On the finished level, in the village's last step (`townRoad`): who leaves, who moves, the shrine with its lantern, and the leap's checkpoint. */
 export function townRoster(level: Level, height: (x: number, z: number) => number): void {
   const F = TOWN_FIGHTS;
   level.spawns.enemies = level.spawns.enemies.filter((e) => !(F.out as readonly number[]).includes(e.id));
@@ -107,14 +107,10 @@ export function townRoster(level: Level, height: (x: number, z: number) => numbe
     const [x, z] = s.at;
     const yaw = r3(yawOf({ x: s.toward[0] - x, y: 0, z: s.toward[1] - z }));
     const old = c.pos;
-    const stood = c.shrine ? level.decor.find((d) => d.kind === 'stoneLantern' && d.tag === 'resume-shrine' && Math.hypot(d.pos.x - old.x, d.pos.z - old.z) < 4) : undefined;
-    Object.assign(c, { pos: on(x, z), yaw, name: s.name, shrine: true });
+    const stood = level.decor.find((d) => d.kind === 'stoneLantern' && d.tag === 'resume-shrine' && Math.hypot(d.pos.x - old.x, d.pos.z - old.z) < 4);
+    if (!stood) throw new Error(`no lantern by '${s.was}' to move`);
+    Object.assign(c, { pos: on(x, z), yaw, name: s.name });
     delete (c as { activateZones?: unknown }).activateZones;
-    const lamp = on(x + 1.2, z);
-    if (stood) Object.assign(stood, { pos: lamp, yaw });
-    else {
-      const id = level.decor.reduce((m, d) => Math.max(m, d.id), 0) + 1;
-      level.decor.push({ id, kind: 'stoneLantern', pos: lamp, yaw, scale: 1, seed: id * 7919, tag: 'resume-shrine', leg: 2 });
-    }
+    Object.assign(stood, { pos: on(x + 1.2, z), yaw });
   }
 }

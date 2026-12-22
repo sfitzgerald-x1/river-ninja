@@ -182,7 +182,7 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
   if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
   // THE WALLED VILLAGE's road, and what it takes away (summerRoad.ts; off by default: nothing runs)
-  if (SUMMER_TOWN_ON.on) townRoad(level, P?.legs.find((s) => s.leg === 2)?.checks);
+  if (SUMMER_TOWN_ON.on) townRoad(level, P?.legs.find((s) => s.leg === 2));
   // THE STRETCH (the user's + 100 m; the terrain coder's `stretch.ts`): the finished level, moved north of three cuts
   stretchJourney(level, P ?? undefined);
   // (the arenas' side records and the walked chain moved with it, by their own block: Sol on #481)

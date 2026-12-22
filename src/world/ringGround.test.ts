@@ -5,17 +5,18 @@
 //    player, dropped along the strip and the hill above it from 1.2 m, rests nowhere over 27.5 m there (the lead);
 //  - THE HILL IS THE WALL on every row; the floor's width; the bridge's landing level at 22.5;
 //  - NOTHING ELSE MOVES: heights change inside the three strips and the landing only; off, the level is what it was.
+//  - EVERY ROW OF THE RING HAS ITS HILL (`open` is empty): seeds 1 and 8 always.
 // Seed 1; JOURNEY_LONG=1: 1 – 12.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { FIXED_DT, MAX_WALK_SLOPE_DEG, type Level } from '../core/contract';
 import { emptyInput } from '../core/input';
 import { Sim } from '../core/sim';
 import { Heightfield } from '../core/terrain';
 import { createPlayer } from '../mechanics/player';
 import { buildJourney } from './ascent/journey';
-import { FALLS_HILL_ON } from './fallsHill';
 import { longForm } from './journey/mode';
 import { SUMMER_TOWN_ON, townRuns } from './journey/summerTown';
+import { summerSwitches } from './journey/summerWood';
 import { RING_GROUND, RING_GROUND_LAST, RING_GROUND_ON, isBlade } from './ringGround';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
@@ -34,21 +35,31 @@ function stands(hf: Heightfield, x: number, z: number): boolean {
   for (const [a, b] of [[0.315, 0.315], [0.315, -0.315], [-0.315, 0.315], [-0.315, -0.315]]) sup = Math.max(sup, hf.height(x + a, z + b));
   return Math.abs(hf.height(qx, qz) - sup) <= 0.1;
 }
-const built = (seed: number, ground: boolean): Level => {
-  SUMMER_TOWN_ON.on = FALLS_HILL_ON.on = true;
+const undo: (() => void)[] = [];
+afterEach(() => { while (undo.length) undo.pop()!(); });
+/** the cliff by the falls camp always; the ring's ground and the village as asked (never the village without the ground: it throws) */
+const built = (seed: number, ground: boolean, town: boolean): Level => {
+  undo.push(summerSwitches(true, false));
   RING_GROUND_ON.on = ground;
-  try {
-    return buildJourney(seed);
-  } finally {
-    SUMMER_TOWN_ON.on = FALLS_HILL_ON.on = RING_GROUND_ON.on = false;
-  }
+  SUMMER_TOWN_ON.on = town;
+  return buildJourney(seed);
 };
 
 describe("the ground round the summer village's ring", () => {
+  for (const seed of longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 8])
+    it(`seed ${seed}: every row of the floor has its hill behind it`, () => {
+      RING_GROUND_LAST.open = ['no ring ground was built'];
+      built(seed, true, true);
+      console.log(`RING OPEN seed ${seed}: ${RING_GROUND_LAST.open.join(', ') || 'none'}`);
+      expect(RING_GROUND_LAST.open).toEqual([]);
+    }, 240_000);
+
   for (const seed of SEEDS)
     it(`seed ${seed}`, () => {
-      const off = built(seed, false);
-      const on = built(seed, true);
+      // (the ground's own work is read from the two levels without the village, which cannot stand without it: the village changes no height)
+      const off = built(seed, false, false);
+      const bare = built(seed, true, false);
+      const on = built(seed, true, true);
       const open = [...RING_GROUND_LAST.open];
       const bad: string[] = [];
       const note = (s: string) => bad.length < 40 && bad.push(s);
@@ -138,10 +149,11 @@ describe("the ground round the summer village's ring", () => {
       const rows: string[] = [];
       for (let z = 60; z <= 144; z += 12) rows.push(`z ${z}: ${width(was, z)} → ${width(hf, z)}`);
       // (no solid renumbered: clearing the highest-numbered rock or tree would shift every id the journey's own pieces take after it)
-      const now = new Map(on.solids.map((q) => [q.id, q.tag ?? q.material]));
+      const now = new Map(bare.solids.map((q) => [q.id, q.tag ?? q.material]));
       const natural = (q: Level['solids'][number]) => q.tag === 'trunk' || (q.material === 'rock' && (q.tag === undefined || q.tag === 'rock'));
       for (const q of off.solids) if (!natural(q) && now.get(q.id) !== (q.tag ?? q.material)) note(`#${q.id} ${q.tag ?? q.material} is ${now.get(q.id) ?? 'gone'} with the ground on`);
-      // (4) nothing else
+      // (4) nothing else, and the village none of it
+      expect(on.terrain.heights.every((h, i) => h === bare.terrain.heights[i]), 'the village changes no height').toBe(true);
       const t = on.terrain;
       let cells = 0;
       let deepest = 0;

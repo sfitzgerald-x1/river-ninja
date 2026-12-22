@@ -1,11 +1,13 @@
 // THE ROAD THROUGH THE WALLED VILLAGE (summerTown.ts; the user: "it should extend out to close the village"; the captain: from the
 // main gate no path was in view): from the red gate up the right bank to the arched bridge, through the main gate, past the rice
 // camp and the houses, over the brook, to the second gate and the cliff road. One flowing line, drawn by hand on gentle ground
-// (checked on 12 seeds) and rounded as a whole with the forest valley's `smoothWay`; the bridge, the planks over the brook, the
-// brook bridge and the second gate are held in place. It replaces leg 2's drawn road only while the village is on (`townRoad`):
+// (checked on 12 seeds) and rounded as a whole with the forest valley's `smoothWay`; the bridge, the stone bridge over the brook, the
+// brook bridge by the mill and the second gate are held in place. It replaces leg 2's drawn road only while the village is on (`townRoad`):
 // the layout keeps LEG2_ROAD, so no grading or planting moves.
 import type { Level } from '../../core/contract';
-import { townRoster } from './summerFights';
+import { yawOf } from '../../core/math';
+import { TOWN_FIGHTS, townRoster } from './summerFights';
+import type { LegStructures } from './types';
 
 /** [x, z], south → north, every 2 m. */
 export const TOWN_ROAD: readonly (readonly [number, number])[] = [
@@ -37,8 +39,7 @@ export const TOWN_ROAD: readonly (readonly [number, number])[] = [
   [-22, 122.1], [-22, 120.1], [-22, 118.1], [-22, 116.1], [-22, 114.1], [-21.9, 112.1], [-21.8, 110.1], [-21.6, 108.1], [-21.5, 106.1],
   [-21.3, 104.1], [-21, 102.1], [-20.7, 100.1], [-20.3, 98.2], [-19.7, 96.3], [-18.8, 94.4], [-17.9, 92.7], [-16.6, 91.2], [-14.9, 90.1],
   [-13.1, 89.2], [-11.3, 88.3], [-9.3, 87.9], [-7.3, 87.6], [-5.3, 87.5], [-3.4, 87.3], [-1.3, 87.3], [0.7, 87.2], [2.7, 87.2], [4.7, 87.2],
-  [6.7, 87.2], [8.7, 87.2], [10.7, 87.2], [12.7, 87.2], [14.7, 87.5], [16.6, 87.9], [18.6, 88.5], [20.3, 89.5], [21.6, 91], [22.8, 92.6], [24, 94.2],
-  [25, 96], [25.9, 97.7], [26.8, 99.5], [27.7, 101.3], [28.6, 103.1], [29.5, 104.9], [30.4, 106.7], [31.4, 108.5], [32.4, 110.2], [33.3, 112],
+  [6.7, 87.2], [8.7, 87.2], [10.7, 87.2], [12.7, 87.2], [14.7, 87.2], [16.7, 87.4], [18.7, 87.9], [20.3, 89], [21.4, 90.6], [22.5, 92.4], [23.4, 94.2], [24.6, 96.1], [25.9, 97.7], [26.8, 99.5], [27.7, 101.3], [28.6, 103.1], [29.5, 104.9], [30.4, 106.7], [31.4, 108.5], [32.4, 110.2], [33.3, 112],
   [34.2, 113.8], [34.9, 115.6], [35.5, 117.5], [35.6, 119.5], [35.6, 121.5], [35.6, 123.5], [35.2, 125.4], [34.2, 127.2], [33, 128.8], [31.6, 130.2],
   [30.2, 131.6], [28.5, 132.7], [26.7, 133.6], [24.9, 134.5], [23.1, 135.4], [21.4, 136.3], [19.6, 137.2], [17.7, 138], [15.8, 138.6], [13.9, 139.2],
   [11.9, 139.7], [10, 140.3], [8.1, 140.8], [6.2, 141.4], [4.2, 141.9], [2.3, 142.4], [0.3, 142.8], [-1.6, 143.2], [-3.6, 143.6], [-5.6, 144.1],
@@ -62,32 +63,46 @@ export const brookTop = (h0: number, h1: number, u: number): number => h0 + (h1 
  *  a slide-off top finds its way off within 2 m. The houses that stand there now are lower on the wall's side of that rule: their roofs shed him in steps (summerFights.ts). */
 export const TOWN_TAKES = { terrace: { x0: -23.6, z0: 89.8, x1: -16.4, z1: 116.2 }, farmhouses: [[-7.5, 134.5], [8, 131]] } as const;
 
+/** the ground's height */
+function heightAt(level: Level, x: number, z: number): number {
+  const t = level.terrain;
+  const u = (x - t.originX) / t.cellSize;
+  const v = (z - t.originZ) / t.cellSize;
+  const [i, j] = [Math.floor(u), Math.floor(v)];
+  const at = (a: number, b: number) => t.heights[b * t.cols + a];
+  return (at(i, j) * (1 - (u - i)) + at(i + 1, j) * (u - i)) * (1 - (v - j)) + (at(i, j + 1) * (1 - (u - i)) + at(i + 1, j + 1) * (u - i)) * (v - j);
+}
+
+/** LEG 2's TWO DEBUG STARTS on its old road (`?at=<id>`), moved onto this one, ids kept: the old ford lies in the wood's growth, the old
+ *  hamlet gate before the wall. The first on the bridge's level end, past the bridge guard's sight; the second on the ground inside. */
+export const TOWN_STARTS = [
+  { id: 'leg2-ford', name: 'Leg 2: outside the main gate', at: [-39.5, 137.5], toward: [-37, 137.5] },
+  { id: 'leg2-hamlet', name: 'Leg 2: inside the main gate', at: [-27.1, 136.1], toward: [-25.4, 135.1] },
+] as const;
+
 /**
  * The village's LAST STEP on the finished journey (`buildJourney`, after every late structure; only with SUMMER_TOWN_ON): takes out
- * what the road replaces, and puts the road in its place, both the drawn one (`Level.paths`) and the walked one (`road`: leg 2's
- * `checks.road`, which the walk tests follow). Nothing is renumbered: a removed id stays unused.
+ * what the road replaces, puts the road in its place, moves who and what moves, and brings leg 2's own record (`leg2`, the build's
+ * entry in JOURNEY_PARTS) up to the level as it is now. Nothing is renumbered: a removed id stays unused.
  */
-export function townRoad(level: Level, checks?: { road: { x: number; y: number; z: number }[] }): void {
+export function townRoad(level: Level, leg2?: LegStructures): void {
   const T = TOWN_TAKES.terrace;
   const inT = (x: number, z: number) => x > T.x0 && x < T.x1 && z > T.z0 && z < T.z1;
   level.rivers = level.rivers.filter((r) => !r.points.every((p) => inT(p.x, p.y)));
   level.zones = level.zones.filter((z) => !(z.tag === 'paddy' && inT((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)));
   level.decor = level.decor.filter((d) => !(d.tag === 'paddy' && inT(d.pos.x, d.pos.z)));
 
+  const gone = new Set<number>();
   for (const [fx, fz] of TOWN_TAKES.farmhouses) {
     const body = level.solids.find((s) => /^farm-/.test(s.tag ?? '') && fx > s.box.min.x && fx < s.box.max.x && fz > s.box.min.z && fz < s.box.max.z);
     if (body?.group === undefined) throw new Error(`no farmhouse at (${fx}, ${fz}) to take out`);
+    gone.add(body.group);
     level.solids = level.solids.filter((s) => s.group !== body.group);
   }
 
   const decks = level.solids.filter((q) => ['town-bridge-deck', 'brook-arch-deck', 'bridge-step', 'bridge'].includes(q.tag ?? '')).map((q) => q.box).sort((p, q) => q.max.y - p.max.y);
   const h = (x: number, z: number) => {
-    const t = level.terrain;
-    const u = (x - t.originX) / t.cellSize;
-    const v = (z - t.originZ) / t.cellSize;
-    const [i, j] = [Math.floor(u), Math.floor(v)];
-    const at = (a: number, b: number) => t.heights[b * t.cols + a];
-    const g = (at(i, j) * (1 - (u - i)) + at(i + 1, j) * (u - i)) * (1 - (v - j)) + (at(i, j + 1) * (1 - (u - i)) + at(i + 1, j + 1) * (u - i)) * (v - j);
+    const g = heightAt(level, x, z);
     // (on a deck, a plank or a step: its top)
     for (const b of decks) if (x >= b.min.x - 1e-6 && x <= b.max.x + 1e-6 && z >= b.min.z - 1e-6 && z <= b.max.z + 1e-6 && b.max.y > g && b.max.y < g + 7) return b.max.y;
     return g;
@@ -95,10 +110,61 @@ export function townRoad(level: Level, checks?: { road: { x: number; y: number; 
   townRoster(level, h);
   const points = TOWN_ROAD.map(([x, z]) => ({ x, y: Math.round(h(x, z) * 1000) / 1000, z }));
   level.paths = [...(level.paths ?? []).filter((p) => !(p.leg === 2 && OLD_ROAD.includes(p.id))), { id: TOWN_ROAD_ID, leg: 2, width: 3.6, surface: 'earth', main: true, points }];
-  if (checks) {
-    const [ex, ez] = TOWN_ROAD[TOWN_ROAD.length - 1];
-    const on = checks.road.findIndex((p) => Math.hypot(p.x - ex, p.z - ez) < 0.6);
-    if (on < 0) throw new Error('the village road does not meet the cliff road');
-    checks.road.splice(0, on, ...points.slice(0, -1).map((p) => ({ ...p })));
+  const start = (s: NonNullable<Level['sections']>[number]) => {
+    const q = TOWN_STARTS.find((p) => p.id === s.id);
+    if (!q) return s;
+    const [[x, z], [tx, tz]] = [q.at, q.toward];
+    return { ...s, name: q.name, pos: { x, y: Math.round(h(x, z) * 1000) / 1000, z }, yaw: Math.round(yawOf({ x: tx - x, y: 0, z: tz - z }) * 1000) / 1000 };
+  };
+  level.sections = level.sections?.map(start);
+  if (leg2) {
+    leg2.sections = leg2.sections.map(start);
+    townRecords(level, leg2, gone, points);
   }
+}
+
+/** Leg 2's record of itself, as the validators and the walk tests read it (`journeyProblems`), after the village: the walked road; no
+ *  farmhouse (`gone`: their groups), no squad and no fight that left; everybody who stayed as he stands on the level; the shrine and the
+ *  leap's checkpoint where they are. Every list is a new one: nothing is written into what the leg was built from. (What the village
+ *  itself adds stands in its own late structures' records.) */
+function townRecords(level: Level, leg2: LegStructures, gone: ReadonlySet<number>, points: { x: number; y: number; z: number }[]): void {
+  const C = leg2.checks;
+  const [ex, ez] = TOWN_ROAD[TOWN_ROAD.length - 1];
+  const on = C.road.findIndex((p) => Math.hypot(p.x - ex, p.z - ez) < 0.6);
+  if (on < 0) throw new Error('the village road does not meet the cliff road');
+  const theirs = leg2.applied?.groups ?? {};
+  const squads = leg2.squads
+    .map((q) => ({ ...q, members: level.spawns.enemies.filter((e) => e.leg === 2 && e.groupId === theirs[q.key]).map(({ groupId: _g, leg: _l, ...m }) => structuredClone(m)) }))
+    .filter((q) => q.members.length);
+  const left = new Set(leg2.squads.map((q) => q.key).filter((key) => !squads.some((q) => q.key === key)));
+  leg2.squads = squads;
+  if (leg2.applied) leg2.applied = { ...leg2.applied, groups: Object.fromEntries(Object.entries(theirs).filter(([key]) => !left.has(key))) };
+  leg2.solids = leg2.solids.filter((s) => s.group === undefined || !gone.has(s.group));
+
+  const S = TOWN_FIGHTS.shrines.outside;
+  const nameNow = (name?: string) => (name === S.was ? S.name : name);
+  leg2.checkpoints = leg2.checkpoints.map((c) => {
+    const now = level.checkpoints.find((q) => q.leg === 2 && q.name === nameNow(c.name));
+    if (!now) return c;
+    const { id: _i, leg: _l, ...rest } = structuredClone(now);
+    return rest;
+  });
+
+  // THE LOOKOUTS: an archer on one is reached by climbing it, a line of one move (for the rule that every archer can be reached; no
+  // route of the level's: it wants no mark)
+  const climbs = level.spawns.enemies.filter((e) => e.leg === 2 && e.class === 'archer').flatMap((e) => {
+    const deck = level.solids.find((s) => s.tag === 'lookout-deck' && e.pos.x > s.box.min.x && e.pos.x < s.box.max.x && e.pos.z > s.box.min.z && e.pos.z < s.box.max.z && Math.abs(s.box.max.y - e.pos.y) < 0.05);
+    if (!deck) return [];
+    const z = deck.box.max.z + 0.6;
+    return [{ kind: 'flank' as const, start: { x: e.pos.x, y: heightAt(level, e.pos.x, z), z }, end: { ...e.pos }, moves: [{ move: 'mantle' as const, at: { ...e.pos } }], par: 2 }];
+  });
+  leg2.routes = [...leg2.routes, ...climbs];
+
+  leg2.checks = {
+    ...C,
+    road: [...points.slice(0, -1).map((p) => ({ ...p })), ...C.road.slice(on)],
+    buildings: C.buildings.filter((b) => !gone.has(b.group)),
+    fights: C.fights.filter((f) => !left.has(f.key)),
+    shrines: C.shrines.map((s) => (s.name === S.was ? { name: S.name, x: S.at[0], z: S.at[1] } : s)),
+  };
 }

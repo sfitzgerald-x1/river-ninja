@@ -10,14 +10,14 @@ import { Sim } from '../../core/sim';
 import { Pickups } from '../../game/pickups';
 import { components } from '../../game/registry';
 import { buildJourney } from '../ascent/journey';
-import { RING_GROUND_ON } from '../ringGround';
 import { applyLeg } from './apply';
 import { TOWN_FIGHTS } from './summerFights';
 import { TOWN_ROAD } from './summerRoad';
-import { SUMMER_TOWN_ON } from './summerTown';
+import { summerSwitches } from './summerWood';
 
-const set = (on: boolean) => { SUMMER_TOWN_ON.on = RING_GROUND_ON.on = on; };
-afterEach(() => set(false));
+const undo: (() => void)[] = [];
+afterEach(() => { while (undo.length) undo.pop()!(); });
+const set = (on: boolean) => void undo.push(summerSwitches(on, false)); // (the wood has no cache: off, as before)
 const ids = (l: Level) => (l.pickups ?? []).map((p) => p.id);
 const VILLAGE = TOWN_FIGHTS.cache;
 

@@ -11,19 +11,16 @@ import { findProblems } from '../../game/finds';
 import { createPlayer } from '../../mechanics/player';
 import { denseDepth } from '../../mechanics/shared/growth';
 import { buildJourney } from '../ascent/journey';
-import { FALLS_HILL_ON } from '../fallsHill';
 import { DECOR_SIZE } from '../metrics';
-import { RING_GROUND_ON } from '../ringGround';
 import { applyLeg, idsAbove } from './apply';
 import { TOWN_ROAD } from './summerRoad';
-import { SUMMER_TOWN_ON } from './summerTown';
-import { LEFT_PATH, SUMMER_WOOD, SUMMER_WOOD_DENSE, SUMMER_WOOD_ON } from './summerWood';
+import { LEFT_PATH, SUMMER_WOOD, SUMMER_WOOD_DENSE, summerSwitches } from './summerWood';
 
 type XZ = readonly [number, number];
 const quiet = SUMMER_WOOD.quiet as { on: boolean };
-const switches: { on: boolean }[] = [SUMMER_TOWN_ON, RING_GROUND_ON, SUMMER_WOOD_ON, FALLS_HILL_ON, quiet];
-const were = switches.map((s) => s.on);
-afterEach(() => switches.forEach((s, k) => { s.on = were[k]; }));
+const quietWas = quiet.on;
+const undo: (() => void)[] = [];
+afterEach(() => { while (undo.length) undo.pop()!(); quiet.on = quietWas; });
 
 const ID = SUMMER_WOOD.findId;
 const TRAIL: readonly XZ[] = SUMMER_WOOD.find;
@@ -34,7 +31,7 @@ const INNER = 2.5;
 const SEEDS = [1, 2, 3];
 
 function build(seed: number, four: boolean): Level {
-  SUMMER_TOWN_ON.on = RING_GROUND_ON.on = SUMMER_WOOD_ON.on = FALLS_HILL_ON.on = true;
+  undo.push(summerSwitches(true));
   quiet.on = four;
   return buildJourney(seed);
 }
@@ -300,8 +297,8 @@ describe("summer's find, the build", () => {
   }, 600_000);
 
   it('off: no such find; an id used twice is an error; the position is a copy', () => {
-    SUMMER_TOWN_ON.on = RING_GROUND_ON.on = FALLS_HILL_ON.on = true;
-    SUMMER_WOOD_ON.on = quiet.on = false;
+    undo.push(summerSwitches(true, false));
+    quiet.on = false;
     const l = buildJourney(1);
     expect(ours(l)).toEqual([]);
     expect((l.finds ?? []).filter((f) => toFind(f.pos.x, f.pos.z) < 10)).toEqual([]);

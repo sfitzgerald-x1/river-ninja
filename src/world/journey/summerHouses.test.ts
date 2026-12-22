@@ -2,21 +2,23 @@
 // World Construction's shared test (from 1.2 m over it, a real touch, then the double jump and the dash he still has, still and at speed): he never
 // has a foothold there, and whatever he does after a touch, his feet stay under the tops of the walls by the gates (they are slide-off too: over
 // one he needs his feet higher than its top).
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { Sim } from '../../core/sim';
 import type { Level } from '../../core/contract';
 import { buildJourney } from '../ascent/journey';
-import { FALLS_HILL_ON } from '../fallsHill';
 import { capDrops, realPlayer } from '../realTries.testkit';
-import { RING_GROUND_ON } from '../ringGround';
 import { HOUSE_GROUPS, TOWN_FIGHTS } from './summerFights';
-import { SUMMER_TOWN, SUMMER_TOWN_ON } from './summerTown';
+import { SUMMER_TOWN } from './summerTown';
+import { summerSwitches } from './summerWood';
+
+const undo: (() => void)[] = [];
+afterEach(() => { while (undo.length) undo.pop()!(); SUMMER_TOWN.shut.clear(); });
 
 const roofs = (l: Level) => TOWN_FIGHTS.houses.map((h, k) => ({ name: h.name, courses: l.solids.filter((s) => s.group === HOUSE_GROUPS[k] && s.tag === 'village-roof') }));
 
 describe('the houses by the stone bridge', () => {
   it('the wide slide-off roofs are exactly these fifteen pieces', () => {
-    SUMMER_TOWN_ON.on = RING_GROUND_ON.on = FALLS_HILL_ON.on = true;
+    undo.push(summerSwitches(true, false));
     const l = buildJourney(1);
     const r = roofs(l);
     expect(r.map((q) => q.courses.length)).toEqual([5, 5, 5]);
@@ -24,7 +26,7 @@ describe('the houses by the stone bridge', () => {
     for (const [k, q] of r.entries()) for (const s of q.courses) expect(Math.hypot((s.box.min.x + s.box.max.x) / 2 - TOWN_FIGHTS.houses[k].x, (s.box.min.z + s.box.max.z) / 2 - TOWN_FIGHTS.houses[k].z)).toBeLessThan(0.01);
   }, 120_000);
   for (const seed of [1, 8]) for (const k of [0, 1, 2]) it(`seed ${seed}: the ${TOWN_FIGHTS.houses[k].name}'s roof`, () => {
-    SUMMER_TOWN_ON.on = RING_GROUND_ON.on = FALLS_HILL_ON.on = true;
+    undo.push(summerSwitches(true, false));
     SUMMER_TOWN.shut.add('main').add('exit');
     const l = buildJourney(seed);
     SUMMER_TOWN.shut.clear();

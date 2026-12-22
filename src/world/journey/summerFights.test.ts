@@ -6,16 +6,18 @@ import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { ARCHER } from '../../mechanics/shared/tuning';
 import { buildJourney } from '../ascent/journey';
-import { RING_GROUND_ON } from '../ringGround';
 import { TOWN_FIGHTS } from './summerFights';
 import { TOWN_ROAD } from './summerRoad';
-import { SUMMER_TOWN_ON } from './summerTown';
+import { SUMMER_WOOD, summerSwitches } from './summerWood';
 
 const F = TOWN_FIGHTS;
-const build = (on: boolean, seed = 1): Level => { SUMMER_TOWN_ON.on = RING_GROUND_ON.on = on; return buildJourney(seed); };
-afterEach(() => void (SUMMER_TOWN_ON.on = RING_GROUND_ON.on = false));
+const undo: (() => void)[] = [];
+afterEach(() => { while (undo.length) undo.pop()!(); });
+/** off, or the finished level: the village, its grounds and the wood with its camps (the bridge guard is one of them) */
+const build = (on: boolean, seed = 1): Level => { undo.push(summerSwitches(on)); return buildJourney(seed); };
 const CAMP = [2020, 2021, 2022, 2023];
 const SQUAD = [2005, 2007, 2008, 2010];
+const WOOD: number[] = SUMMER_WOOD.camps.flatMap((c) => c.who.map(([id]) => id));
 
 /** metres along the road from the point nearest `a` (outside the gate) to the one nearest `b` (inside), and off it at both ends */
 function walk(a: readonly number[], b: readonly number[]): number {
@@ -35,13 +37,13 @@ describe("the walled village's fights, as placed", () => {
     const by = new Map(l.spawns.enemies.map((e) => [e.id, e]));
     expect(by.size).toBe(l.spawns.enemies.length);
     for (const id of F.out) expect(by.has(id), `${id} left`).toBe(false);
-    for (const id of [2020, 2021, 2022, 2023, 2024]) expect(was.spawns.enemies.some((e) => e.id === id), `${id} is new`).toBe(false);
+    for (const id of [2020, 2021, 2022, 2023, 2024, ...WOOD]) expect(was.spawns.enemies.some((e) => e.id === id), `${id} is new`).toBe(false);
     expect(CAMP.map((id) => [by.get(id)!.class, by.get(id)!.groupId])).toEqual([['bandit', 205], ['bandit', 205], ['bandit', 205], ['archer', 205]]);
     expect([by.get(F.duel.id)!.class, by.get(F.duel.id)!.groupId]).toEqual(['berserker', 206]);
     expect(l.spawns.enemies.filter((e) => e.groupId === 206)).toHaveLength(1); // (alone: his own group, and nobody shouts to him)
     expect(SQUAD.map((id) => by.get(id)!.groupId)).toEqual([202, 202, 202, 202]);
     // nobody else moved
-    const mine = new Set<number>([...CAMP, ...F.out, F.bridgeGuard.id, F.duel.id]);
+    const mine = new Set<number>([...CAMP, ...F.out, F.bridgeGuard.id, F.duel.id, ...WOOD]);
     expect(l.spawns.enemies.filter((e) => !mine.has(e.id))).toEqual(was.spawns.enemies.filter((e) => !mine.has(e.id)));
 
     const bad: string[] = [];
@@ -74,23 +76,29 @@ describe("the walled village's fights, as placed", () => {
     const archer = by.get(2023)!.pos;
     for (const [n, x, z] of [['the main gateway', -36, 137.5], ['the shrine', ...F.shrines.outside.at]] as const) if (far(archer, { x, z }) <= ARCHER.watchRange && sees(archer, { x, y: ph.groundHeight(x, z, 25).y, z })) bad.push(`the camp's archer can shoot at ${n}`);
 
-    // the shrine: moved in place, dry, level, nobody within 16 m; the leap's checkpoint, no shrine; the walks back
+    // the shrine: moved in place, dry, level, nobody of leg 2 within 16 m (as they all stand on the finished level, the bridge guard with them); the leap's checkpoint, no shrine; the walks back
     const leap = l.checkpoints.find((q) => q.name === F.leap.was)!;
     expect([leap.pos.x, leap.pos.z, !!leap.shrine]).toEqual([...F.leap.at, false]);
     const names = l.checkpoints.map((c) => c.name);
     expect(names).not.toContain('Hamlet shrine');
     expect(l.checkpoints.map((c) => c.id)).toEqual(was.checkpoints.map((c) => c.id));
+    const leg2 = l.spawns.enemies.filter((e) => e.leg === 2);
+    expect(leg2.map((e) => e.id)).toEqual(expect.arrayContaining([...CAMP, ...SQUAD, F.duel.id, ...WOOD]));
     for (const s of Object.values(F.shrines)) {
       const c = l.checkpoints.find((q) => q.name === s.name)!;
       expect(c.shrine).toBe(true);
       if (ph.waterAt(c.pos.x, c.pos.z)) bad.push(`${s.name} stands in water`);
       if (!ph.isFree(box3(c.pos.x - 1, c.pos.y + 0.5, c.pos.z - 1, c.pos.x + 1, c.pos.y + 1.9, c.pos.z + 1))) bad.push(`${s.name} is not clear`);
-      for (const e of l.spawns.enemies) if (far(e.pos, c.pos) < 16) bad.push(`${e.id} within 16 m of ${s.name}`);
+      for (const e of leg2) for (const p of [e.pos, ...(e.patrol ?? [])]) if (far(p, c.pos) < 16) bad.push(`${e.id} within 16 m of ${s.name} at (${p.x}, ${p.z})`);
       if (!l.decor.some((d) => d.tag === 'resume-shrine' && far(d.pos, c.pos) < 4)) bad.push(`${s.name} has no lantern`);
     }
-    const back = Object.fromEntries([['camp', F.camp.fire], ['fire', [37.8, 101.8]], ['2010', F.bridgeGuard.at]].map(([n, at]) => [n as string, Math.round(walk(F.shrines.outside.at, at as readonly number[]))]));
+    // the walks back, for every fight past the main gate
+    const post = (id: number): number[] => [by.get(id)!.pos.x, by.get(id)!.pos.z];
+    const fights: [string, readonly number[]][] = [['camp', F.camp.fire], ...SQUAD.map((id): [string, readonly number[]] => [String(id), post(id)]), ["the squad's fire", [36.5, 102.5]], ['berserker', post(F.duel.id)]];
+    const back = Object.fromEntries(fights.map(([n, at]) => [n, Math.round(walk(F.shrines.outside.at, at))]));
     console.log(`seed ${seed}: walks back ${JSON.stringify(back)}; the berserker's lines to the road: ${open.join('; ') || 'none'}`);
-    for (const [n, d] of Object.entries(back)) if (d > 175) bad.push(`${n}: ${d} m from the shrine`);
+    // (printed, not judged: a death takes the world back to the shrine, so the stretch from shrine to shrine is what is measured; the
+    //  Mechanics Lead withdrew the 175 m of the old rule, 2026-12-22)
     expect(bad).toEqual([]);
   }, 120_000);
 });

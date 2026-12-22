@@ -15,12 +15,10 @@ import type { BenchEvent } from '../../mechanics/combat/bench';
 import { beforeBlow, fighterBot, GameEye, senseFor, viewOf, type Notice } from '../../mechanics/combat/fighter';
 import { COMBAT } from '../../mechanics/shared/tuning';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
-import { FALLS_HILL_ON } from '../fallsHill';
-import { RING_GROUND_ON } from '../ringGround';
 import { TOWN_FIGHTS } from './summerFights';
 import { TOWN_ROAD } from './summerRoad';
-import { SUMMER_TOWN, SUMMER_TOWN_ON } from './summerTown';
-import { SUMMER_WOOD_ON } from './summerWood';
+import { SUMMER_TOWN } from './summerTown';
+import { summerSwitches } from './summerWood';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 interface XZ { x: number; z: number }
@@ -47,14 +45,13 @@ export const DECENT: Player = { name: 'decent', lag: (seed) => seed % 4, later: 
 export const ORDINARY: Player = { name: 'ordinary (PROVISIONAL)', lag: (seed) => 4 + (seed % 4), later: 0.12, miss: 0.35 };
 
 // ---------------------------------------------------------------------------------------------------------------- the level
-const SWITCHES = [SUMMER_TOWN_ON, SUMMER_WOOD_ON, FALLS_HILL_ON, RING_GROUND_ON];
-const WERE = SWITCHES.map((s) => s.on);
+let switchesBack = (): void => undefined;
 const SHUT_WAS = [...SUMMER_TOWN.shut];
 const AMMO = COMBAT as unknown as { shurikenMax: number };
 const AMMO_WAS = AMMO.shurikenMax;
 /** `afterAll`: the switches, the gates and the shurikens as they were */
 export function restore(): void {
-  SWITCHES.forEach((s, k) => { s.on = WERE[k]; });
+  switchesBack();
   SUMMER_TOWN.shut.clear();
   for (const g of SHUT_WAS) SUMMER_TOWN.shut.add(g);
   AMMO.shurikenMax = AMMO_WAS;
@@ -66,7 +63,7 @@ let built: Village | null = null;
 /** Seed 1, the seed the game ships: built once, every attempt plays on a copy. */
 export function village(): Village {
   if (built) return built;
-  for (const s of SWITCHES) s.on = true;
+  switchesBack = summerSwitches(true);
   SUMMER_TOWN.shut.clear();
   SUMMER_TOWN.shut.add('exit'); // (the way out is barred while they live; the way in stands open)
   const level = buildJourney(1);

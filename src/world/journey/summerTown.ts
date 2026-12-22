@@ -1,20 +1,21 @@
 // THE WALLED VILLAGE (leg 2; the user, 2026-12-22: "a town wall that you cannot climb … it could even have a grate over the
 // river", "a proper cobble stone wall, with sentry towers … When you enter, the gate can close behind you and you have to
 // clear the village before the second gate lifts on the path out … the wall can turn up, rather than down, and rest against
-// the cliff, making the village a proper, walled village"). THE ROUGH VERSION: the ring wall, its towers, the river's grate,
-// the new bridge and both gateways as plain shapes, for the Movement Audit's real player and the user's first walk. No enemy,
-// shrine or trail moves here. Frame: +Y up, −X is EAST (the player's right as he walks north).
+// the cliff, making the village a proper, walled village"). The ring wall, its towers, the river's grate, both bridges and both
+// gateways, as the plain boxes World Art draws from. Its fights and houses are placed in summerFights.ts; the road, the shrine and
+// who leaves follow in the build's last step (`townRoad`). Frame: +Y up, −X is EAST (the player's right as he walks north).
 //
 //  - one line, in order: from the valley rock on the right bank west to the river (z 147); over the river as THE GRATE; up
 //    from the grate to the EXIT GATE on the road out (x −22); along the foot of the bank behind the village (z 157) to the
 //    tall rock; and from the grate down the village's side of the river, its foot in the water, to the south wall (z 84) and
 //    the valley rock there;
 //  - THE MAIN GATE stands in the river side at the new bridge's end; both gateways are open here unless `SUMMER_TOWN.shut`
-//    names them (then a plain bar stands in them). The barred gates' controller comes with the next step;
-//  - every top is `SLIDE`: nobody stands on, grabs or runs along it (each box ≤ 1.5 m across its short side, the contract's
+//    names them (then a plain bar stands in them, a stand-in until the barred gates' controller takes them over);
+//  - every top is slide-off (`slideTop`): nobody stands on, grabs or runs along it (each box ≤ 1.5 m across its short side, the contract's
 //    rule for `slideTop`). It is no second lock: only the height keeps him out;
-//  - HEIGHT (the Mechanics Lead: 8.2 m over the highest place he can stand within 35 m): `top`, which waits for the footholds
-//    on the hillsides beside the ring to be cut back;
+//  - HEIGHT (the Mechanics Lead: 8.2 m over the highest place he can stand within `reach`, 40 m): `top`. It holds only on the ground
+//    made for it: the hillsides beside the ring cut back (ringGround.ts) and the cliff by the falls camp, which closes the way to
+//    the high ground (fallsHill.ts). So the village is never built without both;
 //  - applied as a LATE structure of leg 4 (the journey coder's say-so), behind `SUMMER_TOWN_ON`, off by default: with the
 //    switch off nothing is built and no id moves.
 import { box3, type Box3 } from '../../core/math';
@@ -23,28 +24,22 @@ import { Parts } from './kit';
 import { HOUSE_GROUPS, townFights } from './summerFights';
 import { BROOK_ARCH, brookTop, TOWN_ROAD } from './summerRoad';
 import { FALLS_HILL_ON } from '../fallsHill';
+import { RING_GROUND_ON } from '../ringGround';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import type { JourneyCtx, LegStructures, SolidSpec } from './types';
 
-/** Off: the village as on main. */
+/** Off: the village as on main. On, it needs both its grounds (`summerSwitches` in summerWood.ts sets them together). */
 export const SUMMER_TOWN_ON = { on: false };
-
-/** THE HILLSIDE by the falls camp as a plain slab, a stand-in for the terrain coder's rock: up there he reaches the high ground
- *  (60 m and up) and comes down over the wall. Off by default: it stands across the falls. The audit switches it on. */
-export const TOWN_HILLSIDE_ON = { on: false };
 
 export type TownGate = 'main' | 'exit';
 export const SUMMER_TOWN = {
   /** the gateways that stand SHUT (a plain bar in each): the closed ring the audit tries */
   shut: new Set<TownGate>(),
-  /** the plain slab on the hillside by the falls camp (`TOWN_HILLSIDE_ON`) */
-  hillside: { x: -89, z0: -108, z1: 14, top: 62 },
   thick: 1,
   /** the wall's top (world y): ONE level top, 8.2 m over a highest foothold of 24.5 m (the Mechanics Lead's rule for a built wall;
-   *  about 9 m over the village's ground). NOT TRUE YET: the hillsides beside it have footholds up to 29.3 m, which the terrain
-   *  coder is to cut back; with them the rule asks for 33 … 38 m by stretch */
+   *  about 9 m over the village's ground). The hillsides beside it had footholds up to 29.3 m: ringGround.ts cuts them back to that */
   top: 32.7,
-  /** the back wall: 4 m off the bank's foot, whose ground climbs to 26.9 right at z 161; from the hillside ledge at (46, 146), 26.5, it is out of reach */
+  /** the back wall: 4 m off the bank's foot, whose ground climbs to 26.9 right at z 161; the hillside by its west end is cut to under 26 (ringGround.ts, `inside`) */
   back: { z: 157, top: 34.8 },
   /** how far a tower stands over its wall */
   towerOver: 2.5,
@@ -132,6 +127,11 @@ export const TOWN_TOWERS: { key: string; x: number; z: number; top: number }[] =
 ];
 
 export function journeySummerTown(ctx: JourneyCtx): LegStructures {
+  // (half a village is no village: without its grounds he leaps the wall from the hillsides, or comes down over it from the high ground)
+  if (SUMMER_TOWN_ON.on && !(RING_GROUND_ON.on && FALLS_HILL_ON.on)) {
+    const off = [RING_GROUND_ON.on ? '' : 'RING_GROUND_ON', FALLS_HILL_ON.on ? '' : 'FALLS_HILL_ON'].filter(Boolean).join(' and ');
+    throw new Error(`half a village: SUMMER_TOWN_ON is on, ${off} off; set them together (summerSwitches, summerWood.ts)`);
+  }
   const S = SUMMER_TOWN;
   const P = new Parts(ctx.terrain, 2, HOUSE_GROUPS[0]); // (its groups are the three houses': the drawing sorts roofs by them)
   const g = 590; // one group for the whole ring, so the renderers can treat it as one structure
@@ -180,11 +180,6 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
     const y0 = low(t.x - r, t.z - r, t.x + r, t.z + r) - S.foot;
     for (let k = 0; k < 3; k++) slide(box3(t.x - r + w * k, y0, t.z - r, t.x - r + w * (k + 1), t.top + S.towerOver, t.z + r), 'stone', 'town-tower', `town-tower-${t.key}-${k}`);
     clearRound(t.x - r, t.z - r, t.x + r, t.z + r);
-  }
-
-  if (TOWN_HILLSIDE_ON.on) {
-    const q = S.hillside;
-    slide(box3(q.x - h, low(q.x - h, q.z0, q.x + h, q.z1) - S.foot, q.z0, q.x + h, q.top, q.z1), 'rock', 'town-hillside', 'town-hillside');
   }
 
   // ------------------------------------------------------------------------------------------------ the bridge
@@ -246,7 +241,7 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
     if (S.shut.has('exit')) slide(box3(E.x - 0.25, low(E.x - 0.25, E.z0, E.x + 0.25, E.z1) - 0.2, E.z0, E.x + 0.25, E.head, E.z1), 'wood', 'town-gate-bar', 'town-exit-bar');
   }
   // ------------------------------------------------------------------------------------------------ the road (summerRoad.ts)
-  // its bed clear of trees, bushes and boulders, and the planks that take it over the brook inside the main gate
+  // its bed clear of trees, bushes and boulders, and the stone bridge that takes it over the brook inside the main gate
   for (const [x, z] of TOWN_ROAD) {
     P.clear(x - 2.6, z - 2.6, x + 2.6, z + 2.6, { trees: true, undergrowth: true, zones: false });
     P.clear(x - 3.4, z - 3.4, x + 3.4, z + 3.4, { trees: false, undergrowth: false, zones: false, rocks: true });
@@ -292,8 +287,8 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
 
   // ------------------------------------------------------------------------------------------------ cherries at the falls cliff
   // The hillside's new cliff looked bare where the blossom slope was (the captain): a few ordinary cherry trees along its foot,
-  // on spots its coder checked as footholds on all 12 seeds. Only with that cliff (`FALLS_HILL_ON`); none beside a standing trunk
-  if (FALLS_HILL_ON.on) {
+  // on spots its coder checked as footholds on all 12 seeds. (The village is never built without that cliff.) None beside a standing trunk
+  {
     const trunks = ctx.ground.solids.filter((q) => q.tag === 'trunk').map((q) => ({ x: (q.box.min.x + q.box.max.x) / 2, z: (q.box.min.z + q.box.max.z) / 2 }));
     for (const [k, [x, z]] of FALLS_CHERRIES.entries()) {
       if (trunks.some((t) => Math.hypot(t.x - x, t.z - z) < 2.5)) continue;

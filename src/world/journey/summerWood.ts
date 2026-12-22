@@ -12,15 +12,28 @@ import { NINJA } from '../../mechanics/shared/tuning';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { Parts } from './kit';
 import { feet } from './leg2';
+import { FALLS_HILL_ON } from '../fallsHill';
+import { RING_GROUND_ON } from '../ringGround';
 import { TOWN_ROAD } from './summerRoad';
+import { SUMMER_TOWN_ON } from './summerTown';
 import type { JourneyCtx, LegStructures } from './types';
 
 /** Off: the right bank as it is (the village's own switch is SUMMER_TOWN_ON; the wood needs the village) */
 export const SUMMER_WOOD_ON = { on: false };
 
+/** THE FOUR SWITCHES TOGETHER: the village, its two grounds (it throws without them) and the wood, which alone may stay off beside the
+ *  village (`wood`). Returns what puts all four back as they were before this call. */
+export function summerSwitches(on: boolean, wood = on): () => void {
+  const four = [SUMMER_TOWN_ON, RING_GROUND_ON, FALLS_HILL_ON, SUMMER_WOOD_ON];
+  const were = four.map((s) => s.on);
+  SUMMER_TOWN_ON.on = RING_GROUND_ON.on = FALLS_HILL_ON.on = on;
+  SUMMER_WOOD_ON.on = on && wood;
+  return () => four.forEach((s, k) => { s.on = were[k]; });
+}
+
 /** THE LEFT PATH (the user, 2026-12-22: "summer maze needs to have a split path that goes across the river, so you can choose either
  *  route, but it will converge back with the main route"): off the road at the red gate, over a footbridge, through a wood of its own on
- *  the far bank, and back by stepping stones up the river under the town's wall, to the road at (-48.6, 97.5). */
+ *  the far bank, and back by stepping stones up the river under the town's wall, to the road at (-48.6, 98). */
 export const LEFT_PATH: readonly (readonly [number, number])[] = [
   [-29.3, -9], [-28.4, -9], [-27.4, -9], [-26.5, -9], [-25.5, -9], [-24.6, -9], [-24, -8.9], [-23.5, -8.8], [-22.9, -8.6], [-22.5, -8.2],
   [-22.1, -7.8], [-21.7, -7.3], [-21.5, -6.8], [-21.4, -6.3], [-21.3, -5.7], [-21.3, -4.7], [-21.3, -3.7], [-21.3, -2.7], [-21.3, -1.7],
@@ -71,7 +84,7 @@ export const SUMMER_WOOD = {
   stones: { r: 0.75, every: 1.95, over: 0.25, z0: 70 }, // (45 cm of water between two: less than his footing, he sprints across)
   /** a lantern at the mouth of each path */
   lamps: [[-32.6, -5.6], [-25.2, -12]],
-  /** clearings [x, z, radius]: the three camps, the two shrines */
+  /** clearings [x, z, radius]: the three camps, the River shrine, the way from the split to the footbridge, the path beside the archer's log pile, the find */
   clear: [[-41.5, 11.5, 5.5], [-44, 54, 5.5], [-60, 131.5, 5], [-61.3, 110.7, 4], [-24.5, -4, 4], [6.8, 40, 4.2], [38, 71, 3]],
   /** THE CAMPS on the road's long lanes, one fight each, out of each other's sight: bandits, bandits, and three reds before the bridge.
    *  Groups 210, 211, 212 (`late` in leg4.ts); an id is never used again */

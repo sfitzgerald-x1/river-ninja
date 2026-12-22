@@ -8,23 +8,20 @@ import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { components } from '../../game/registry';
 import { buildJourney } from '../ascent/journey';
-import { FALLS_HILL_ON } from '../fallsHill';
-import { RING_GROUND_ON } from '../ringGround';
 import { TOWN_FIGHTS } from './summerFights';
 import { TOWN_ROAD } from './summerRoad';
-import { SUMMER_TOWN, SUMMER_TOWN_ON } from './summerTown';
-import { SUMMER_WOOD_ON } from './summerWood';
+import { SUMMER_TOWN } from './summerTown';
+import { summerSwitches } from './summerWood';
 
-const SWITCHES = [SUMMER_TOWN_ON, SUMMER_WOOD_ON, RING_GROUND_ON, FALLS_HILL_ON];
-const WERE = SWITCHES.map((s) => s.on);
-afterEach(() => SWITCHES.forEach((s, k) => { s.on = WERE[k]; }));
+const undo: (() => void)[] = [];
+afterEach(() => { while (undo.length) undo.pop()!(); });
 const GUARD = [2046, 2047, 2048];
 const S = TOWN_FIGHTS.shrines.outside;
 const far = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 
 describe('the River shrine', () => {
   for (const seed of [1, 8]) it(`seed ${seed}: beside the trail, dry, clear, and quiet for a man who comes back there`, () => {
-    for (const s of SWITCHES) s.on = true;
+    undo.push(summerSwitches(true));
     const l = buildJourney(seed);
     const ph = new PhysicsWorld(l);
     const c = l.checkpoints.find((q) => q.name === S.name)!;

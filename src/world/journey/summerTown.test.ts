@@ -1,4 +1,4 @@
-// The walled village, rough version (summerTown.ts): the switch changes nothing while off; on, the ring has no gap, its boxes
+// The walled village (summerTown.ts): the switch changes nothing while off; on, the ring has no gap, its boxes
 // keep the slide-off rule's width, the grate stands in the river, both gateways are open to a body, and nobody walks, wades
 // or swims round it. The real player's tries (jumps, wall runs, abilities) are the Movement Audit's.
 import { afterEach, describe, expect, it } from 'vitest';
@@ -8,19 +8,26 @@ import { PhysicsWorld } from '../../core/physics';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { lateBlockProblems } from './lateOrder';
 import { bridgeTop, FALLS_CHERRIES, SUMMER_TOWN, SUMMER_TOWN_ON, tallBoulder, TOWN_TOWERS, type TownGate } from './summerTown';
-import { FALLS_HILL_ON } from '../fallsHill';
 import { HOUSE_GROUPS } from './summerFights';
-import { RING_GROUND_ON } from '../ringGround';
+import { summerSwitches } from './summerWood';
 import { STRETCH_OF } from '../stretch';
 import { OLD_ROAD, TOWN_ROAD, TOWN_ROAD_ID, TOWN_TAKES } from './summerRoad';
 
+const undo: (() => void)[] = [];
+/** off: all of summer off; on: the village on its two grounds, the wood off (summerWood.test.ts has that) */
 const build = (on: boolean, seed = 1, shut: TownGate[] = []): Level => {
-  SUMMER_TOWN_ON.on = on;
+  undo.push(summerSwitches(on, false));
   SUMMER_TOWN.shut.clear();
   for (const g of shut) SUMMER_TOWN.shut.add(g);
   return buildJourney(seed);
 };
-afterEach(() => { SUMMER_TOWN_ON.on = RING_GROUND_ON.on = false; SUMMER_TOWN.shut.clear(); });
+/** the village's two grounds with nothing built on them: what the village itself changes is measured against this */
+const ground = (seed = 1): Level => {
+  undo.push(summerSwitches(true, false));
+  SUMMER_TOWN_ON.on = false;
+  return buildJourney(seed);
+};
+afterEach(() => { while (undo.length) undo.pop()!(); SUMMER_TOWN.shut.clear(); });
 const town = (l: Level): Solid[] => l.solids.filter((s) => s.tag?.startsWith('town-') || s.tag?.startsWith('brook-arch-') || (s.group === undefined && s.tag === 'bridge-step'));
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -60,7 +67,7 @@ const START: [number, number] = [-29, 0];
 const VILLAGE: [number, number] = [24, 96];
 const OUT: [number, number] = [-28, 152.5];
 
-describe('the walled village (rough version)', () => {
+describe('the walled village', () => {
   it('off: the level is what it was — nothing of the town, and the same with the switch flipped back', () => {
     const a = build(false);
     expect(a.solids.some((s) => s.tag?.startsWith('town-'))).toBe(false);
@@ -68,8 +75,8 @@ describe('the walled village (rough version)', () => {
     expect(same(build(false), a)).toBe(true);
   }, 120_000);
 
-  it('on: appended as one late block; every solid that stays keeps its id and box', () => {
-    const a = build(false);
+  it('on: appended as one late block on its ground; every solid that stays keeps its id and box', () => {
+    const a = ground();
     const b = build(true);
     // (the palace is built after every late structure and counts on from the highest id there is: its own solids are compared apart)
     const palace = (l: Level) => new Set((STRETCH_OF.get(l)?.replaced ?? []).filter((q) => q.kind === 'solid' && q.added).map((q) => Number(q.id)));
@@ -199,7 +206,6 @@ describe('the walled village (rough version)', () => {
 
   for (const seed of [1, 8])
     it(`seed ${seed}: one road from the red gate through both gates to the cliff road: dry, gentle, nothing in the way; the walked road is the drawn one`, () => {
-      RING_GROUND_ON.on = true; // (the winding road stands on the terrain coder's floor)
       const l = build(true, seed);
       const paths = l.paths!.filter((p) => p.leg === 2);
       expect(paths.filter((p) => OLD_ROAD.includes(p.id))).toEqual([]);
@@ -232,12 +238,10 @@ describe('the walled village (rough version)', () => {
       for (const [fx, fz] of TOWN_TAKES.farmhouses) expect(l.solids.filter((s) => !HOUSE_GROUPS.some((g) => g === s.group) && /^(farm-|village-roof|porch)/.test(s.tag ?? '') && Math.hypot((s.box.min.x + s.box.max.x) / 2 - fx, (s.box.min.z + s.box.max.z) / 2 - fz) < 5)).toEqual([]);
     }, 120_000);
 
-  it('cherry trees at the falls cliff: only with the cliff, on the checked spots, none beside a standing trunk (six on seed 1)', () => {
+  it('cherry trees at the falls cliff: with the village, on the checked spots, none beside a standing trunk (six on seed 1)', () => {
     const near = (l: Level) => l.decor.filter((d) => d.kind === 'blossom' && FALLS_CHERRIES.some(([x, z]) => Math.hypot(d.pos.x - x, d.pos.z - z) < 0.01)).map((d) => [d.pos.x, d.pos.z]);
-    const off = build(true);
-    FALLS_HILL_ON.on = true;
+    const off = ground();
     const on = build(true);
-    FALLS_HILL_ON.on = false;
     expect(near(off)).toEqual([]);
     expect(near(on)).toEqual([[-84, -46], [-86, -52], [-82, -58], [-84, -64], [-86, -70], [-78, -16]]);
     const trunks = on.solids.filter((s) => s.tag === 'trunk').map((s) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2, top: s.box.max.y }));

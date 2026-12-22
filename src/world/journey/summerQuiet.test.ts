@@ -3,7 +3,7 @@
 import type { BenchEvent } from '../../mechanics/combat/bench';
 import { beforeBlow, fighterBot, GameEye, senseFor, viewOf } from '../../mechanics/combat/fighter';
 import { ARCHER, NINJA } from '../../mechanics/shared/tuning';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { Actor, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -13,11 +13,8 @@ import { Sim } from '../../core/sim';
 import { components } from '../../game/registry';
 import { denseDepth } from '../../mechanics/shared/growth';
 import { buildJourney } from '../ascent/journey';
-import { FALLS_HILL_ON } from '../fallsHill';
-import { RING_GROUND_ON } from '../ringGround';
 import { TOWN_ROAD } from './summerRoad';
-import { SUMMER_TOWN_ON } from './summerTown';
-import { LEFT_PATH, SUMMER_WOOD, SUMMER_WOOD_ON } from './summerWood';
+import { LEFT_PATH, SUMMER_WOOD, summerSwitches } from './summerWood';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const Q = SUMMER_WOOD.quiet;
@@ -27,9 +24,13 @@ const OUT = TOWN_ROAD.slice(0, TOWN_ROAD.findIndex(([x, z]) => x > -58 && z > 13
 const onStones = (p: Vec3) => p.x < -21.5 && p.x > -43.5 && p.z > 71 && p.z < 100;
 const along = (a: readonly (readonly number[])[], n = 12) => a.slice(1).flatMap((b, k) => Array.from({ length: n + 1 }, (_, i) => [a[k][0] + ((b[0] - a[k][0]) * i) / n, a[k][1] + ((b[1] - a[k][1]) * i) / n]));
 
+const undo: (() => void)[] = [];
+const four = Q as { on: boolean };
+const fourWas = four.on;
+afterEach(() => { while (undo.length) undo.pop()!(); four.on = fourWas; });
 function build(seed: number): Level {
-  SUMMER_TOWN_ON.on = SUMMER_WOOD_ON.on = FALLS_HILL_ON.on = RING_GROUND_ON.on = true;
-  (Q as { on: boolean }).on = true;
+  undo.push(summerSwitches(true));
+  four.on = true;
   return buildJourney(seed);
 }
 

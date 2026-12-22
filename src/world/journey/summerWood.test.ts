@@ -1,18 +1,18 @@
 // THE SUMMER WOOD (summerWood.ts): a body passes between any two trunks and stands on none; the growth keeps off the road, the
 // clearings and the shrines; and the quickest way on the map from the red gate's landing to the bridge is the road.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
 import { denseDepth } from '../../mechanics/shared/growth';
 import { buildJourney } from '../ascent/journey';
-import { FALLS_HILL_ON } from '../fallsHill';
-import { RING_GROUND_ON } from '../ringGround';
 import { quickMap, quickWay, wayText } from './quickWay.testkit';
 import { TOWN_ROAD } from './summerRoad';
-import { SUMMER_TOWN_ON } from './summerTown';
-import { LEFT_PATH, SUMMER_WOOD, SUMMER_WOOD_DENSE, SUMMER_WOOD_ON } from './summerWood';
+import { LEFT_PATH, SUMMER_WOOD, SUMMER_WOOD_DENSE, summerSwitches } from './summerWood';
+
+const undo: (() => void)[] = [];
+afterEach(() => { while (undo.length) undo.pop()!(); });
 
 const OUT = TOWN_ROAD.slice(0, TOWN_ROAD.findIndex(([x, z]) => x > -58 && z > 130));
 const far = (x: number, z: number) => Math.min(...OUT.map(([a, b]) => Math.hypot(a - x, b - z)));
@@ -46,7 +46,7 @@ function sprint(L: Level, pts: readonly (readonly [number, number])[]): { t: num
 for (const seed of [1, 8])
   describe(`the summer wood, seed ${seed}`, () => {
     it('trees, growth and the way through', () => {
-      SUMMER_TOWN_ON.on = SUMMER_WOOD_ON.on = FALLS_HILL_ON.on = RING_GROUND_ON.on = true;
+      undo.push(summerSwitches(true));
       const l = buildJourney(seed);
       const sim = new Sim(l);
       const trunks = l.solids.filter((s) => s.tag === 'trunk' && s.slideTop && s.box.max.z > SUMMER_WOOD.z0 && s.box.min.z < SUMMER_WOOD.z1 && s.box.min.x < 60 && s.box.max.x > -75)
