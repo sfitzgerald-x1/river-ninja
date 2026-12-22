@@ -8,7 +8,7 @@ import { Sim } from '../core/sim';
 import { createPlayer } from '../mechanics/player';
 import { inp } from '../mechanics/player/testkit';
 import { buildJourney } from '../world/ascent/journey';
-import { SAKURA_MAZE_ON, sakuraTrail } from '../world/journey/sakuraMaze';
+import { SAKURA_MAZE, SAKURA_MAZE_ON, sakuraTrail } from '../world/journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { components } from './registry';
 
@@ -65,7 +65,7 @@ describe("the sakura maze's keepers and the game's own gate", () => {
     for (const id of KEEPERS) {
       const post = spawnOf(id).pos;
       for (const [x, z] of sakuraTrail()) {
-        if (Math.hypot(x - post.x, z - post.z) > 30) continue;
+        if (Math.hypot(x - post.x, z - post.z) > 30 || x < SAKURA_MAZE.toll.x1 + 0.5) continue; // (nobody stands in the shut gate)
         n++;
         if (!canWalkToPost(physics, { x, y: physics.groundHeight(x, z).y, z }, post)) stuck.push(`${id} from (${x.toFixed(1)}, ${z.toFixed(1)})`);
       }

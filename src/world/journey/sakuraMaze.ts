@@ -42,7 +42,7 @@ export const SAKURA_MAZE = {
     ronin: { keeper: true, group: 344, ids: [2507], class: 'wanderer', fire: [46.6, -70.4], men: [{ at: [50.6, -71.8], face: [54, -79.5] }] },
   } as Record<string, { keeper: boolean; group: number; ids: number[]; class: 'bandit' | 'berserker' | 'lieutenant' | 'wanderer'; fire?: P2; tent?: P2; men: { at: P2; face: P2; rest?: 'sit' }[] }>,
   /** the trunks that bait the berserker's rush (with his coder) */
-  bait: [[48.4, -139.6], [48.8, -150.2], [40.6, -151], [39.4, -138.6]] as P2[],
+  bait: [[44, -138], [49, -152], [40.6, -151], [39.4, -138.6]] as P2[],
   /** the gate's own ground: all of the maze he may have to search for its keepers */
   court: { x0: 33.5, z0: -204, x1: 112, z1: -64 },
   /** the Fort shrine stands BEHIND the gate, before the bridge (the Mechanics Lead: the Sakura shrine at the start, this one before the King, none
@@ -67,7 +67,7 @@ export const SAKURA_MAZE = {
     clear: [[45.8, -175, 6.5], [72, -160, 6.4], [52.8, -106.6, 5], [50, -72.6, 7], [43, -145, 7.4], [80, -128.2, 3.4], [35.8, -110.8, 2.8], [59.5, -149.5, 2.8]] as (readonly [number, number, number])[],
   },
   /** ground kept open whatever the wood does: the heavy's yard, both gates, the round rocks, the ford, its shrine and its three men. x, z, radius */
-  open: [[45.1, -173.7, 5.5], [29.5, -169.5, 7], [31, -145, 6], [62.4, -210, 5], [60.8, -156.2, 3.2], [62, -230, 2.6], [56.6, -225, 5.5]] as (readonly [number, number, number])[],
+  open: [[48.8, -149.8, 2.6], [45.1, -173.7, 5.5], [29.5, -169.5, 7], [31, -145, 6], [62.4, -210, 5], [60.8, -156.2, 3.2], [62, -230, 2.6], [56.6, -225, 5.5]] as (readonly [number, number, number])[],
   /** the Captain, from Sol's review of the lieutenant: nothing to stand on more than `up` over his camp within `reach` with a clear throw */
   perch: { up: 1.6, reach: 26 },
   under: { near: 0.55, far: 14, step: 1.5 },
@@ -333,12 +333,19 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   // --- and one in every line of sight that must not be: camp 2 to the ronin and to the cache before the gate (which gaps the wood leaves
   // differs from seed to seed; a body still fits between any two trunks)
   const men = (k: 'camp2' | 'ronin') => S.camps[k].men.map((m) => m.at as P2);
+  // (on a slope the line may pass over a trunk or under its foot: only one that it meets counts)
   for (const from of men('camp2')) for (const to of [...men('ronin'), S.caches.gate]) {
-    if (cherries.some(([x, z]) => segD(x, z, from, to) < 0.3)) continue;
+    const run = Math.hypot(to[0] - from[0], to[1] - from[1]), [ux, uz] = [(to[0] - from[0]) / run, (to[1] - from[1]) / run];
+    const [ya, yb] = [h(...from) + 1.55, h(...to) + (to === S.caches.gate ? 1.2 : 1.55)];
+    const meets = (x: number, z: number) => {
+      const s = (x - from[0]) * ux + (z - from[1]) * uz, over = ya + ((yb - ya) * s) / run - h(x, z);
+      return s > 0.5 && s < run - 0.5 && segD(x, z, from, to) < 0.3 && over > -0.4 && over < 1.65;
+    };
+    if (cherries.some(([x, z]) => meets(x, z))) continue;
     let best: [number, P2] | null = null;
-    for (let t = 0.15; t < 0.86; t += 0.01) {
-      const [x, z] = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t], room = Math.min(...cherries.map(([a, b]) => Math.hypot(a - x, b - z)));
-      if (room < 2.3 || edge(x, z) < S.cherry.near || !plantable(x, z) || wet(x, z, 1.1) || inView(x, z) || behindFight(x, z) || !clearOf(x, z, 0.8) || byFace(x, z)) continue;
+    for (let t = 0.1; t < 0.91; t += 0.01) for (const off of [0, -0.12, 0.12, -0.24, 0.24]) {
+      const [x, z] = [from[0] + ux * run * t - uz * off, from[1] + uz * run * t + ux * off], room = Math.min(...cherries.map(([a, b]) => Math.hypot(a - x, b - z)));
+      if (!meets(x, z) || room < 2.3 || edge(x, z) < S.cherry.near || !plantable(x, z) || wet(x, z, 1.1) || inView(x, z) || behindFight(x, z) || !clearOf(x, z, 0.8) || byFace(x, z)) continue;
       if (!best || room > best[0]) best = [room, [x, z]];
     }
     if (best) cherry(best[1][0], best[1][1], 1.1, edge(...best[1]) < S.cherry.first);

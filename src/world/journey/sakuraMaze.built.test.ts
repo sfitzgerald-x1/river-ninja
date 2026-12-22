@@ -44,8 +44,8 @@ for (const seed of SEEDS)
     });
 
     it('no trunk of its own stands between the chase camera and a player who looks where the path goes next', () => {
-      const trail = sakuraTrail(), baits = S.bait.map(([x, z]) => `${x},${z}`);
-      const hides = level.decor.filter((d) => ours(d.tag) && !baits.includes(`${d.pos.x},${d.pos.z}`)).filter((d) =>
+      const trail = sakuraTrail();
+      const hides = level.decor.filter((d) => ours(d.tag)).filter((d) =>
         trail.some(([x, z], i) => {
           const q = trail[i + 12];
           if (!q) return false;

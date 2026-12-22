@@ -362,7 +362,7 @@ const LEVEL_FIELDS: Record<string, 'same' | 'records' | 'spawns' | 'lines' | 'ri
   // (the grid's rows and the far fields: the rows above, and the terrain coder's far-field rows)
   terrain: 'ground', farTerrain: 'far',
   // (the palace's own, authored in stretched coordinates by its post-stretch job: main's level has none to compare)
-  drawn: 'post', barredGates: 'post',
+  drawn: 'post',
 };
 const isDirKey = (k: string) => /dir|normal|facing|forward|heading/i.test(k);
 /** a deep copy with every point's z and every box's z moved by `d` (directions never move) */
