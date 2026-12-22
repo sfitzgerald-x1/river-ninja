@@ -13,7 +13,7 @@
 //    from which the game moved him at once is not counted;
 //  - THE HILLTOPS beside it that he could stand on: the reach model gets to none;
 //  - HIS FIGHT is the same.
-// Seeds 1, 2, 3 and 100; JOURNEY_LONG=1: 1 – 12 and 100.
+// Seeds 1, 2, 3 and 100; JOURNEY_LONG=1: 1 – 12 and 100. JOURNEY_SEEDS=4,5,6: those only.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level, MAX_WALK_SLOPE_DEG } from '../core/contract';
 import { emptyInput } from '../core/input';
@@ -28,7 +28,11 @@ import { capDrops, CHAINS, chainStep, realPlayer, type RealPlayer } from './real
 import { crestRock } from '../render/world/crestRock';
 import { RONIN_LEDGE, RONIN_LEDGE_OF } from './roninLedge';
 
-const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 100] : [1, 2, 3, 100];
+const PICK = ((globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}).JOURNEY_SEEDS;
+const ASKED = (PICK ?? '').split(',').map(Number).filter((q) => q > 0);
+const SEEDS = ASKED.length ? ASKED : longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 100] : [1, 2, 3, 100];
+/** the seeds of the rows that compare with a record: his fights, the pins (with JOURNEY_SEEDS only those asked for) */
+const PINNED = [1, 2, 3].filter((q) => !ASKED.length || ASKED.includes(q));
 const R = RONIN_LEDGE;
 /** the motor's walk limit (`forestGround.ts` on the stretch: `realStandable`) */
 const WALK = 50.74;
@@ -168,12 +172,25 @@ describe("the ledge outside the Ronin's fort is closed", () => {
       for (let x = K.x0; x <= K.x1; x += 0.5) for (let z = K.z0 - 0.5; z <= K.z1 - 1; z += 0.5) lay(x, z);
       for (const zc of [481, 495, 505, 515]) for (let z = zc - 2.5; z <= zc + 2.5; z += 0.25) for (let x = 66.5; x <= 73.5; x += 0.25) lay(x, z);
       // (4) and ON EVERY STONE: a real touch, then his double jump and dash (`capDrops`: the lead's rule for such drops)
-      // (he comes from the last checkpoint before the Ronin's court: a return from these stones ends there again, on his own side of the seal. One
-      // stuck elsewhere is no matter of theirs: on seed 1 a body jumped off the rock to the west with its moves left, stood on the hillside
-      // at (34.6, 64, 540.6), 20 m away, slipped into a crevice there, and the game put it back on that hillside)
+      // (he comes from the last checkpoint before the Ronin's court: a return from these stones ends there again, on his own side of the seal. A
+      // body stuck 3 m and more from every stone of the ridge is not theirs: each is printed with its place. Seed 1 has one, beside the west
+      // post of the Ronin's seal, (33, 61.5, 541), 20 m from the ridge, put back onto its lintel: with a solid beside him it is not bare ground to the kit)
       const from = on.checkpoints.map((c) => c.pos).filter((q) => q.z < 480).sort((a, b) => b.z - a.z)[0];
-      const on4 = capDrops(sim, p, caps, seed === 1 ? 5 : 2, inside, { grid: 1.2, back: { from, ok: (q, stuck) => (q.z < 500 && q.y < 60) || !beside(stuck.x, stuck.z) } });
+      const others = new Set<string>();
+      const byTheRidge = (q: { x: number; y: number; z: number }) => {
+        const near = caps.some((c) => Math.hypot(Math.max(c.min.x - q.x, q.x - c.max.x, 0), Math.max(c.min.z - q.z, q.z - c.max.z, 0)) < 3);
+        if (!near) others.add(`(${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`);
+        return near;
+      };
+      const on4 = capDrops(sim, p, caps, seed === 1 ? 5 : 2, inside, { grid: 1.2, back: { from, ok: (q, stuck) => (q.z < 500 && q.y < 60) || !byTheRidge(stuck) } });
       for (const f of on4.faults) note(f);
+      for (const e of [...on4.elsewhere, ...[...others].map((q) => `${q}, 3 m and more from the ridge, put back`)]) console.log(`RONIN ELSEWHERE seed ${seed}: ${e}`);
+      // (Sol on #503: every single stone hit itself, not a neighbour for it: `capDrops` fails the row and names a stone that is not)
+      const least = on4.pieces.reduce((m, q) => (q.hits < m.hits ? q : m));
+      expect(on4.pieces.length, 'stones in the row').toBe(caps.length);
+      expect(least.hits, 'the stone hit least').toBeGreaterThan(0);
+      expect(on4.covered, 'no stone of the ridge is out of reach from above').toEqual([]);
+      console.log(`RONIN HITS seed ${seed}: ${on4.pieces.length} stones, each hit itself; the least ${least.hits} times, the one at (${((least.box.min.x + least.box.max.x) / 2).toFixed(1)}, ${least.box.max.y.toFixed(1)}, ${((least.box.min.z + least.box.max.z) / 2).toFixed(1)})`);
       console.log(`RONIN STONES seed ${seed}: ${on4.drops} drops, ${on4.touched} touched, ${on4.moves} moves after it, ${on4.doubles} double jumps, put back ${on4.rescued} times (after ${on4.longest} ticks at most), ${on4.footholds.length} footholds, ${on4.unplaced} with no clear start, never less than ${on4.clearance.toFixed(2)} m over a stone; highest ${on4.highest.toFixed(1)}; the highest place he came to rest (${on4.rest.x.toFixed(1)}, ${on4.rest.y.toFixed(1)}, ${on4.rest.z.toFixed(1)}); ${on4.faults.length} faults`);
       // (5) THE HILLTOPS he could stand on beside the rock, east of the river and south of the ridge, up to 0.9 m under the crest's end (seed 7:
       // (52, 72.9, 536)): named by the lead, NOT REACHED
@@ -185,10 +202,79 @@ describe("the ledge outside the Ronin's fort is closed", () => {
     }, 1_200_000);
 });
 
+// THE TWO CORNERS between stones that can be stood in, each by its own falls (Sol on #503): no key pressed, both air moves spent, every 15 cm round it,
+// still and at 10 m/s each way. Nobody who falls there is on his feet for one tick, hangs, or gets a move back. It cannot pass by skipping: every
+// still fall must start clear and count, and enough of them must come down AT the corner. And the check sees a body that does stand there: one
+// put into the corner on purpose does (seed 1), and is seen.
+const CORNERS = [{ x: 69.1, z: 496.4 }, { x: 69.1, z: 539.1 }];
+describe('the two corners only a placed body can stand in', () => {
+  for (const seed of SEEDS)
+    it(`seed ${seed}`, () => {
+      const on = buildJourney(seed);
+      const hf = new Heightfield(on.terrain);
+      const mine = new Set(RONIN_LEDGE_OF.get(on)!.caps);
+      const caps = on.solids.filter((q) => mine.has(q.id)).map((q) => q.box);
+      const sim = new Sim({ ...on, spawns: { ...on.spawns, enemies: [] } });
+      const { p } = realPlayer(sim);
+      /** the highest thing under his whole footprint */
+      const over = (x: number, z: number) => Math.max(...[-BODY, 0, BODY].flatMap((a) => [-BODY, 0, BODY].map((b) => hf.height(x + a, z + b))), ...caps.filter((c) => x > c.min.x - BODY && x < c.max.x + BODY && z > c.min.z - BODY && z < c.max.z + BODY).map((c) => c.max.y));
+      const bad: string[] = [];
+      for (const C of CORNERS) {
+        const y = hf.height(C.x, C.z);
+        /** ticks on his feet or hanging, and whether a move came back, while he is at the corner; how near he came to its middle */
+        const watch = (ticks: number) => {
+          let [feet, refund, near] = [0, false, Infinity];
+          for (let k = 0; k < ticks; k++) {
+            sim.step(emptyInput(), FIXED_DT);
+            const d = Math.hypot(p.pos.x - C.x, p.pos.z - C.z);
+            if (p.pos.y < y - 4) break;
+            if (d > 1.8) continue;
+            if (p.pos.y < y + 1.5) near = Math.min(near, d);
+            if (p.body.grounded || p.body.mode === 'ledgeHang') feet++;
+            if (p.body.airJumpAvailable || p.body.airDashAvailable) refund = true;
+          }
+          return { feet, refund, near };
+        };
+        const n = { still: 0, moving: 0, unclear: 0, there: 0 };
+        for (let i = -8; i <= 8; i++)
+          for (let j = -8; j <= 8; j++)
+            for (const [vx, vz] of [[0, 0], [10, 0], [-10, 0], [0, 10], [0, -10]]) {
+              const [x, z] = [C.x + i * 0.15, C.z + j * 0.15];
+              // (moving: from as far back as he covers on the way down)
+              const from = { x: x - vx * 0.086, y: 0, z: z - vz * 0.086 };
+              from.y = Math.max(over(x, z), over(from.x, from.z)) + 1.2;
+              p.respawn({ ...from }, sim.context(emptyInput(), FIXED_DT));
+              const still = !vx && !vz;
+              if (Math.hypot(p.pos.x - from.x, p.pos.y - from.y, p.pos.z - from.z) > 0.01) {
+                n.unclear++;
+                if (still) bad.push(`(${C.x}, ${C.z}): the still fall at (${x.toFixed(2)}, ${z.toFixed(2)}) has no clear start`);
+                continue;
+              }
+              Object.assign(p.vel, { x: vx, y: still ? 0 : -14, z: vz });
+              p.body.airJumpAvailable = p.body.airDashAvailable = false;
+              n[still ? 'still' : 'moving']++;
+              const w = watch(480);
+              if (w.near < 0.5) n.there++;
+              if (w.feet || w.refund) bad.push(`(${C.x}, ${C.z}): let fall at (${x.toFixed(2)}, ${z.toFixed(2)}), ${vx || vz ? `(${vx}, ${vz}) m/s` : 'still'}: ${w.feet} ticks on his feet${w.refund ? ', a spent move back' : ''}`);
+            }
+        // (the control: put right into it)
+        p.respawn({ x: C.x, y: y + 0.05, z: C.z }, sim.context(emptyInput(), FIXED_DT));
+        const placed = watch(90).feet;
+        console.log(`RONIN CORNER seed ${seed} (${C.x}, ${y.toFixed(1)}, ${C.z}): ${n.still} still falls and ${n.moving} moving ones, ${n.unclear} with no clear start, ${n.there} of them came down within 0.5 m of it; a body put into it is on its feet for ${placed} of 90 ticks`);
+        if (n.still !== 289) bad.push(`(${C.x}, ${C.z}): only ${n.still} of 289 still falls counted`);
+        if (n.moving < 1000) bad.push(`(${C.x}, ${C.z}): only ${n.moving} moving falls counted`);
+        // (seed 1: 86 at the first corner, 187 at the second)
+        if (n.there < 50) bad.push(`(${C.x}, ${C.z}): only ${n.there} falls came down at the corner`);
+        if (seed === 1 && placed < 30) bad.push(`(${C.x}, ${C.z}): the check does not see a body standing there`);
+      }
+      expect(bad.slice(0, 20)).toEqual([]);
+    }, 600_000);
+});
+
 // HIS FIGHT DOES NOT CHANGE (the lead's condition): on the journey's own court, the same bot on the same draw, with the step on and
 // off — the whole record of the fight, hit by hit and frame-exact in time, is the same.
-describe("the Hollow Ronin's reference fights are identical with the ledge closed", () => {
-  for (const seed of [1, 2, 3])
+describe.runIf(PINNED.length)("the Hollow Ronin's reference fights are identical with the ledge closed", () => {
+  for (const seed of PINNED)
     it(`seed ${seed}`, () => {
       const build = (closed: boolean) => {
         R.on = closed;
@@ -213,8 +299,8 @@ describe("the Hollow Ronin's reference fights are identical with the ledge close
 // shut seals as `reachPins.testkit.ts`. On each place that is new, the real player (every move he has there; Phase comes with this
 // boss) is put down and left, then sent off in 24 directions with ten chains of run-up, jump, double jump, dash, spin and kick
 // (`realTries.testkit.ts`: his real combat kit; the spins are counted).
-describe('the places the reach pins gained: he rests there as before, and gets nowhere new from them', () => {
-  for (const seed of [1, 2, 3])
+describe.runIf(PINNED.length)('the places the reach pins gained: he rests there as before, and gets nowhere new from them', () => {
+  for (const seed of PINNED)
     it(`seed ${seed}`, () => {
       R.on = false;
       let off: Level;
@@ -285,7 +371,7 @@ describe('the stones as drawn', () => {
     let worst = 0;
     let where = '';
     let raw = 0;
-    for (const seed of [1, 2, 3]) {
+    for (const seed of ASKED.length ? ASKED : PINNED) {
       const lv = buildJourney(seed);
       const hf = new Heightfield(lv.terrain);
       const mine = new Set(RONIN_LEDGE_OF.get(lv)!.caps);
