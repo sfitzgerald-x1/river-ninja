@@ -12,6 +12,7 @@ import { PortalWarnings } from './portals';
 import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
+import { LANE_STAMPS, RushLanes } from './rushLane';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
@@ -221,6 +222,8 @@ export class InkVfx implements VfxSystem {
   readonly cutMarks = new CutMarks();
   /** The wisps' tells: where one will rise, and a charge's path and planted cut (drawn in the cut-mark batch). */
   readonly wispTells = new WispTells();
+  /** The true ground of a committed straight charge ('rushLane'). */
+  readonly rushLanes = new RushLanes();
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
   readonly gateNudge = new GateNudge();
   /** Bound once: a mark whose caster has fallen lifts off. */
@@ -348,7 +351,7 @@ export class InkVfx implements VfxSystem {
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
     this.decals = new Batch(scene, 3 * this.strokes.length, 'decals', this.stamps);
-    this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
+    this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS + LANE_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
     // The top support surface for ground marks: the game's ground sampler, or a river's surface
@@ -394,7 +397,7 @@ export class InkVfx implements VfxSystem {
     this.launched.clear();
     this.enemySwipes?.clear();
     for (const warning of this.warnings) warning.remaining = 0;
-    this.cutMarks.clear(); this.wispTells.clear(); this.gateNudge.clear();
+    this.cutMarks.clear(); this.wispTells.clear(); this.rushLanes.clear(); this.gateNudge.clear();
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
     this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
@@ -1109,6 +1112,7 @@ export class InkVfx implements VfxSystem {
         // Only fire takes a fire-tell slot: any other kind (the wisps' 'wispRise' / 'wispStrike', drawn later) is ignored
         // here, so it never takes or resets a live fire warning's slot.
         if (this.wispTells.start(e, this.eventTime?.() ?? this.previousTime ?? 0, this.sample)) return;
+        if (this.rushLanes.start(e, this.eventTime?.() ?? this.previousTime ?? 0, this.sample)) return;
         if (e.kind !== 'fireLine' && e.kind !== 'fireRing') return;
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
@@ -1124,7 +1128,7 @@ export class InkVfx implements VfxSystem {
         this.cutMarks.cancel(e.ownerId, e.tellId); // (the Ronin's decoys at his cut, an aborted portal: gone, never lit)
         const ring = this.landing(e.ownerId, e.tellId);
         if (ring) { ring.life = 0; if (ring.litAt === ring.litAt) this.cancel('slam', e.ownerId); }
-        this.wispTells.cancel(e.ownerId, e.tellId, t);
+        this.wispTells.cancel(e.ownerId, e.tellId, t); this.rushLanes.cancel(e.ownerId, e.tellId, t);
         // Its strike will never resolve (no lit, no swipe, no hit): its owner's held telegraph cue goes with it, on this
         // frame (Sol on #464: a blocked wisp's rush cue stayed up 483 ms after its cancel) — unless the owner still has a
         // tell that can strike (the Ronin's feint: his decoys cancelled, his real mark cuts).
@@ -1134,7 +1138,7 @@ export class InkVfx implements VfxSystem {
       bus.on('groundTellEnd', e => {
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.ended();
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.ended();
-        this.cutMarks.ended(e.ownerId, e.tellId); this.wispTells.ended(e.ownerId, e.tellId);
+        this.cutMarks.ended(e.ownerId, e.tellId); this.wispTells.ended(e.ownerId, e.tellId); this.rushLanes.ended(e.ownerId, e.tellId);
         const ring = this.landing(e.ownerId, e.tellId);
         if (ring) this.strokesAfter.add(ring); // (drawn on the frame carrying its last step; gone from the next)
       }),
@@ -1143,7 +1147,7 @@ export class InkVfx implements VfxSystem {
         const t = this.eventTime?.() ?? this.previousTime ?? 0;
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.lit(t);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.lit(t);
-        this.cutMarks.light(e.ownerId, e.tellId, t); this.wispTells.light(e.ownerId, e.tellId, t);
+        this.cutMarks.light(e.ownerId, e.tellId, t); this.wispTells.light(e.ownerId, e.tellId, t); this.rushLanes.light(e.ownerId, e.tellId, t);
         const ring = this.landing(e.ownerId, e.tellId);
         if (ring && ring.litAt !== ring.litAt) {
           // His landing: its ring lit at his true reach on this frame, and his ink shock starting (harmless aftermath).
@@ -2037,7 +2041,7 @@ export class InkVfx implements VfxSystem {
         if (tell && (tk === 'rush' || tk === 'fire')) {
           const span = 0.9 + t * t * 1.2;
           this.glint(p.copy(s.pos), span, tk === 'fire' ? ember : pink);
-          if (tk === 'rush') {
+          if (tk === 'rush' && !this.rushLanes.pending(tell.id)) { // (once his true lane is down, only it shows where)
             this.v.set(Math.sin(tell.yaw), 0, Math.cos(tell.yaw));
             this.p.copy(tell.pos).addScaledVector(this.v, 4.3);
             this.encounters!.rush(tell.pos, this.p, 0.28 + 0.39 * t, true);
@@ -2239,7 +2243,7 @@ export class InkVfx implements VfxSystem {
     for (const w of this.warnings) if (w.remaining && w.owner === owner && !w.dropped) return true;
     for (const m of this.meteors) if (m.active && m.owner === owner) return true;
     if (this.landing(owner)) return true; // (the King's held landing ring)
-    return this.cutMarks.pending(owner) || this.wispTells.pending(owner);
+    return this.cutMarks.pending(owner) || this.wispTells.pending(owner) || this.rushLanes.pending(owner);
   }
   /** The tells of `owner` whose strike has resolved (a contact, its swipe, its release). */
   private resolveTells(owner: number) {
@@ -2255,7 +2259,7 @@ export class InkVfx implements VfxSystem {
   private clearWarningsFn = (id: number) => this.clearWarnings(id);
   private clearWarnings(id: number) {
     for (const w of this.warnings) if (w.owner === id) w.remaining = 0;
-    this.cutMarks.clear(id);
+    this.cutMarks.clear(id); this.rushLanes.clear(id);
   }
   private clearMasterSwipe(id: number) {
     if (!this.master(id)) return;
@@ -2638,6 +2642,7 @@ export class InkVfx implements VfxSystem {
       if (m.endSeen) m.active = false; // (its end's own frame was drawn; the next is not)
     }
     if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
+    if (this.cutDecals) this.rushLanes.draw(time, this.cutDecals, this.casterDown);
     if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);
     if (this.decals) this.gateNudge.draw(time, this.views, this.decals);
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
