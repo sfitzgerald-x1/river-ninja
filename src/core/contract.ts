@@ -526,7 +526,8 @@ export interface EnemySpawn {
  *  released outside shelter does not acquire this protection when the player enters a glade or the truce returns.
  *  ANSWER. A player hit that wakes a member (other than a silent assassination) makes the hunt owe him one strike: a
  *  member's ordinary marked strike, with its full tell, that may start despite the lull and the wave's count. At most
- *  one owed strike is outstanding. It is cleared only when that strike's cut resolves, hit or miss, or when his own
+ *  one owed strike is outstanding. A third party's hit, and a hit from outside the bounds that its group answers as an
+ *  ordinary leashed ambush, create none. It is cleared only when that strike's cut resolves, hit or miss, or when his own
  *  applied hit cancels the strike or kills its holder during it. A told strike that ends any other way without its cut
  *  playing out passes the debt to the nearest awake living member, as an untold one does when its holder dies.
  *  Another member's cut does not clear it. ENDS, `playerDied` and `playerRespawn` clear it.
@@ -1536,6 +1537,8 @@ export interface GameEvents {
    *  on that ending step. `playerDied` clears all truces without 'restored', including any with no active encounter;
    *  hits cannot break a truce while the player is dead. Otherwise an unstarted hunt's truce expires normally, even if
    *  no members remain. Shrine saves do not store the timer. Resume starts with steady lanterns and no truce event.
+   *  Every 'broken' is closed by exactly one of: 'restored', the hunt's 'ended', or `playerDied`. A hunt that never
+   *  started (his hits can break the truce before it starts) closes it with 'restored'.
    *  For HUD/VFX only; gameplay does not read this event. */
   huntTruce: { huntId: number; state: 'broken' | 'restored'; until?: number };
   /** A barred gate lifted (see BarredGate). A live lift is emitted once per gate per run, when its court has no
