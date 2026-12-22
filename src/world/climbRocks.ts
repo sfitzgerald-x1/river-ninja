@@ -4,8 +4,10 @@
 //  - The slope climbs faster (4.7 m/s under a sprint) than a wall-run rises, so the run starts off the rock and he kicks off
 //    before the slope meets his feet.
 //  - THE ROCK stands on the slope against the wall, ≤ 2 m over the ground round it: a white assassin's blade reaches him there.
-//  - THE FACE is a stone skin on the terrain's own wall (a wall-run needs a solid), its top the cliff's edge: far over every
-//    standing place (the lead's rule: > 6.7 m), and it stops where the edge begins to come down.
+//  - THE FACE is a stone skin on the terrain's own wall (a wall-run needs a solid), only as high as the run needs. Up to the cliff's
+//    edge it was a built edge he can pull himself up by from 6.7 m under it (bare earth gives him 3.8 m), 2 m wide and beside the
+//    crest: with Phase the way onto the ridge (World Terrain's `valleyGorge.test.ts`). Its last 0.3 m is a slide-off piece, so it
+//    has neither an edge to hold nor a top to stand on, and the bare cliff over it stays World Terrain's own.
 //  - A fall from any of it lands on the slope.
 // Runs after THE LIFT (`newValley.ts`), on the finished ground; heights are read from it. Not tagged 'rock': the hunters'
 // forest clears those from its ground.
@@ -17,8 +19,9 @@ import type { StretchRecord } from './stretch';
 
 export const CLIMB_ROCKS = {
   by: 'the climb rocks',
-  /** the wall's stone skin: over the terrain's one-cell face, x 96 … 98, for as long as the edge holds its height */
-  face: { x0: 96, x1: 98, z0: 658, z1: 674 },
+  /** the wall's stone skin, let into the terrain's one-cell face (x 96 … 98); `over`: its top over the highest slope beside it, `cap`:
+   *  the slide-off piece that ends it */
+  face: { x0: 97, x1: 98, z0: 658, z1: 674, over: 3.2, cap: 0.3 },
   /** the vaulted rock, flush to the face: the one flat top he vaults onto; `over`: its top over the ground under its south side */
   step: { x0: 98, x1: 101.7, z0: 658.5, z1: 661.5, over: 1.85 },
   /** … and what makes it a boulder (the forest owner: "like a crate"): lower stone round that top, uneven, flush to it and to each
@@ -30,7 +33,7 @@ export const CLIMB_ROCKS = {
     { x0: 101.1, x1: 102.9, z0: 658, z1: 659.6, down: 1.05 },
   ],
 };
-export interface ClimbRocksRecord { face: number; step: number; boulder: number[] }
+export interface ClimbRocksRecord { face: number; cap: number; step: number; boulder: number[] }
 export const CLIMB_ROCKS_OF = new WeakMap<Level, ClimbRocksRecord>();
 
 export function climbRocks(level: Level, stretch?: StretchRecord): void {
@@ -41,16 +44,16 @@ export function climbRocks(level: Level, stretch?: StretchRecord): void {
   let next = Math.max(0, ...level.solids.map((q) => q.id), ...(stretch.replaced ?? []).filter((q) => q.kind === 'solid').map((q) => Number(q.id))) + 1;
   // (the rock is one group: World Art draws a group of these tags as one stone, its walked top kept flat)
   const group = Math.max(0, ...level.solids.map((q) => q.group ?? 0)) + 1;
-  const add = (box: Solid['box'], tag: string, rock = false): number => {
+  const add = (box: Solid['box'], tag: string, rock = false, slideTop = false): number => {
     const id = next++;
-    level.solids.push({ leg: 4, id, box, material: 'rock', tag, ...(rock ? { group } : {}) });
+    level.solids.push({ leg: 4, id, box, material: 'rock', tag, ...(rock ? { group } : {}), ...(slideTop ? { slideTop: true } : {}) });
     (stretch.replaced ??= []).push({ kind: 'solid', id, by: C.by, added: true });
     return id;
   };
-  let edge = Infinity;
+  let beside = -Infinity;
   let foot = Infinity;
   for (let z = C.face.z0; z <= C.face.z1 + 1e-9; z += 0.5) {
-    edge = Math.min(edge, hf.height(C.face.x0, z));
+    beside = Math.max(beside, hf.height(C.face.x1 + 0.35, z));
     foot = Math.min(foot, hf.height(C.face.x1, z));
   }
   let under = -Infinity;
@@ -59,12 +62,13 @@ export function climbRocks(level: Level, stretch?: StretchRecord): void {
     under = Math.max(under, hf.height(x, C.step.z0));
     low = Math.min(low, hf.height(x, C.step.z0));
   }
-  const face = add(box3(C.face.x0, r3(foot - 1), C.face.z0, C.face.x1, r3(edge), C.face.z1), 'climb-face');
+  const face = add(box3(C.face.x0, r3(foot - 1), C.face.z0, C.face.x1, r3(beside + C.face.over - C.face.cap), C.face.z1), 'climb-face');
+  const cap = add(box3(C.face.x0, r3(beside + C.face.over - C.face.cap), C.face.z0, C.face.x1, r3(beside + C.face.over), C.face.z1), 'climb-face', false, true);
   const step = add(box3(C.step.x0, r3(low - 1), C.step.z0, C.step.x1, r3(under + C.step.over), C.step.z1), 'snow-crag-top', true);
   const boulder = C.boulder.map((b) => {
     let g = Infinity;
     for (let x = b.x0; x <= b.x1 + 1e-9; x += 0.25) for (let z = b.z0; z <= b.z1 + 1e-9; z += 0.25) g = Math.min(g, hf.height(x, z));
     return add(box3(b.x0, r3(g - 1), b.z0, b.x1, r3(under + C.step.over - b.down), b.z1), 'snow-crag', true);
   });
-  CLIMB_ROCKS_OF.set(level, { face, step, boulder });
+  CLIMB_ROCKS_OF.set(level, { face, cap, step, boulder });
 }

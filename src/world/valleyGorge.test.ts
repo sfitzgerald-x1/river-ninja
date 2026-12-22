@@ -160,7 +160,12 @@ describe('the gorge above the cliff', () => {
         // (the broken bridge is the way over that is meant: `brokenBridge.test`; here, every other)
         if (/^(bridge-span|broken-bridge)/.test(s.tag ?? '') || s.slideTop) continue;
         if (s.tag === 'trunk' || max.x < 0 || min.x > 136 || max.z < 640 || min.z > 752 || max.y > 200 || max.x - min.x < 0.5 || max.z - min.z < 0.5) continue;
-        for (let x = min.x + 0.25; x <= max.x; x += Math.max(2, (max.x - min.x) / 20)) N.push({ x, z: (min.z + max.z) / 2, y: max.y, k: ` #${s.id} ${s.tag ?? s.material}` });
+        for (let x = min.x + 0.25; x <= max.x; x += Math.max(2, (max.x - min.x) / 20)) {
+          const z = (min.z + max.z) / 2;
+          // (a top with another stone lying on it — a slide-off cap — is inside the stone, no place to stand)
+          if (level.solids.some((q) => q !== s && x > q.box.min.x && x < q.box.max.x && z > q.box.min.z && z < q.box.max.z && q.box.min.y < max.y + 0.05 && q.box.max.y > max.y + 0.05)) continue;
+          N.push({ x, z, y: max.y, k: ` #${s.id} ${s.tag ?? s.material}` });
+        }
       }
       const cells = new Map<string, number[]>();
       N.forEach((n, i) => {
