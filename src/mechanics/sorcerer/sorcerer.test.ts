@@ -1,7 +1,7 @@
 // The sorcerer against his brief: he flies for the whole fight, keeps his distance over his own ground, is hit only from
 // range, both spells and their warnings, the turn-taking beside others, and the basics every enemy has. REAL player and REAL
 // combat kit throughout.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Actor, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
@@ -15,6 +15,14 @@ import { RING_HALF, SORCERER, leavesWay, patchAllowed } from './spells';
 import { arena, at, flat, solid, spawn, type Arena } from './testkit';
 
 vi.setConfig({ testTimeout: 60_000 });
+/** THE WAY HE MOVED BEFORE (SORCERER.close = false: 15-18 m away, backing off at 11 m/s, darting, never lower), for the tests that are about
+ *  it or whose figures were taken at that distance. The new way: stance.test.ts. All others run on the default. */
+const asBefore = () => {
+  (SORCERER as { close: boolean }).close = false;
+};
+afterEach(() => {
+  (SORCERER as { close: boolean }).close = true;
+});
 const LAP = 14; // s: long enough for a whole cycle
 const until = (w: Arena, f: () => boolean, max = LAP) => expect(w.run(max, undefined, f)).toBe(true);
 const act = (w: Arena, i = 0) => w.sorcerers[i].debug().act;
@@ -66,6 +74,7 @@ const charges = (w: Arena) => {
 
 describe('flight', () => {
   it('calm he stands at his post; roused he is at his height in about a second and never lower again', () => {
+    asBefore();
     const w = arena([spawn(301, at(0, 0, 11), 0)], at(0, 0, 0), { maxHp: 500 });
     w.run(1);
     expect(w.sorcerers[0].pos.y).toBeLessThan(0.05);
@@ -99,6 +108,7 @@ describe('flight', () => {
 
   for (const [gait, keys] of [['running', ['forward']], ['sprinting', ['forward', 'sprint']]] as const)
     it(`a player ${gait} at him for 30 s: he keeps his distance, never hangs over him, keeps to his ground and in range`, () => {
+      asBefore();
       const w = watcher();
       const s = w.sorcerers[0];
       let near = 0;
@@ -123,6 +133,7 @@ describe('flight', () => {
     });
 
   it('cornered between three walls he goes past the player instead of hanging there', () => {
+    asBefore();
     const w = watcher({ level: flat({ solids: [solid(box3(-9, 0, 20, 9, 9, 21)), solid(box3(-9, 0, 4, -8, 9, 20)), solid(box3(8, 0, 4, 9, 9, 20))] }) }, 17);
     const s = w.sorcerers[0];
     w.run(1.5);
@@ -217,6 +228,7 @@ describe('flight', () => {
   });
 
   it('two of him keep apart; one alone flies exactly as he would without that rule', () => {
+    asBefore();
     const S = SORCERER as { apart: number };
     const was = S.apart;
     const fly = (apart: number, many: number) => {
@@ -246,6 +258,7 @@ describe('flight', () => {
 
   // THE LEAD'S QUESTION: how much open ground does he need? A round clearing walled by dense growth, a player who runs at him
   it('(measured) the clearing he needs to keep his distance from a player who runs at him', () => {
+    asBefore();
     for (const across of [12, 20, 30, 40, 50, 160]) {
       const zones: unknown[] = [];
       for (let x = -40; x < 40; x += 2) for (let z = -40; z < 40; z += 2) if (Math.hypot(x + 1, z + 1) > across / 2) zones.push({ id: zones.length + 1, kind: 'thicket', box: box3(x, -1, z, x + 2, 5, z + 2) });
@@ -273,6 +286,7 @@ describe('flight', () => {
 
   // a clearing with a river 12 m wide and 2 m deep along the side he is driven toward; he may or may not fly over it
   it('(measured) a clearing beside a river, with and without leave to fly over water', () => {
+    asBefore();
     const flag = SORCERER as { overWater: boolean };
     for (const across of [20, 30])
       for (const over of [false, true]) {
@@ -310,6 +324,7 @@ describe('flight', () => {
   });
 
   it('over a slope, and against a player on a rock, he keeps his height above whichever stands higher (up to FLIGHT.follow)', () => {
+    asBefore();
     const w = watcher({ level: flat({ height: (x) => x * 0.25 }) });
     const s = w.sorcerers[0];
     w.run(1.6);
@@ -579,6 +594,7 @@ describe('the fan', () => {
   });
   // (a player who holds one course is hit, at any gait; one who turns, stops or rolls once the bolts have left is not)
   it('leads the player by his seen speed: holding one course is no shelter, answering the bolts is', () => {
+    asBefore();
     const lost = (name: string, play: (since: number, fans: number, w: Arena) => InputState) => {
       const w = watcher({}, 16);
       w.run(30, (t) => {
@@ -661,6 +677,7 @@ describe('the fan', () => {
     }
   };
   it.runIf((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.FANS === '1')('(measured) which fan meets every steady course, and is answered by every change of it', { timeout: 1_800_000 }, () => {
+    asBefore();
     const F = SORCERER.fan as { spreadDeg: number; ahead: boolean };
     const was = { ...F };
     const late = [0.2, 0.3, 0.4, 0.5];
@@ -682,6 +699,7 @@ describe('the fan', () => {
 
   // (the Lead's: can a player in the water answer the fan? If not he may not cast it at him)
   it('(measured) the fan against a player who wades or swims', () => {
+    asBefore();
     const flag = SORCERER as { overWater: boolean };
     flag.overWater = true;
     try {
@@ -722,6 +740,7 @@ describe('the fan', () => {
     ['a player who looks away', () => scriptedInput([], [], [], Math.PI)],
   ] as const)
     it(`begins only with his whole figure on the screen; else he uses the ring: ${name}, 30 s`, () => {
+      if (name === 'a player who runs at him') asBefore(); // (now a runner reaches him, and he breaks his charges off)
       const w = watcher({}, 14);
       const c = charges(w);
       w.run(30, () => play(w), c.note);

@@ -24,6 +24,7 @@ export const SORCERER = {
   height: 4.7, // m from the ground under him to his feet. The user, having fought him at 6.6: "keep him at about 2/3rds the height". Not 4.4: an ordinary jump with a swipe at its top reaches 4.55, and only a skilled one is to reach him (a double jump, a wall jump, a bounce: reach.test)
   near: { within: 8 as number, over: 5.0 as number, clear: 3.0 }, // while the player is nearer than `within` (m, over the ground) his feet are at most `over` m above where the player last stood, however high the ground under him, but never less than `clear` m above that ground. (Over ground 1.7 m higher he hung 6.4 m above the player, and from about 5 m away no throw reached him)
   takeOff: 7, // m/s up: about 1 s to his height
+  close: true as boolean, // THE FLAG (the user: "sorcerors now stay at too far of a distance to attack, that needs to change"): true = he keeps the distance, gives the ground and has the opening of CLOSE, below; false = he keeps keepMin to keepMax, backs off at `fly` and darts away (`dart`), as before
   keepMin: 15, // m (over the ground) he keeps from the player: from here the game's camera, as it stands, holds him whole in the frame at his height …
   keepMax: 18, // … and well inside the throw's auto-target (24 m) and lock-on (30 m)
   castRange: 22, // the farthest he casts from
@@ -57,6 +58,17 @@ export const SORCERER = {
   figure: { top: 2.1, half: 0.8 }, // … m: to the tip of his hat, and to each side as far as his charging hand and its flame
   shrineClear: 3, // m from a shrine to the edge of his burning ground
   passWidth: 1.5, // m of open ground that must stay beside a patch
+} as const;
+
+/** HOW HE MOVES WHILE SORCERER.close IS TRUE: a player who goes for him gets to him, and after every spell he hangs within a sword's reach. */
+export const CLOSE = {
+  keepMin: 8, // m (over the ground) he likes to keep from the player: nearer, he gives ground …
+  keepMax: 12, // … farther, he comes closer
+  give: { speed: 5.1, far: 4, hold: 1.0 }, // giving ground. m/s: 60 % of the player's run (8.5), so a runner gains on him; m at a time; s he then stays where he is
+  open: { from: 0.15, low: 2.8, still: 1.4 }, // THE OPENING after every spell. s after it leaves him he begins to sink; m, his feet over the ground, where an ordinary jump brings the sword to him; s he hangs there
+  leave: { within: 4, after: 0.6, reach: 9, speed: 14, every: 5 }, // his one dash out, from a player who has been this near (m) for this long (s) without a break: m, m/s, and s from the end of one to the next
+  castFrom: 5, // m: he begins no charge at a player nearer than this
+  breakAt: 4, // m: a player who comes nearer than this while he charges makes him break it off
 } as const;
 
 export type Spell = 'fan' | 'ring';
