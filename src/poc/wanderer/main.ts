@@ -201,6 +201,9 @@ function showing(): boolean {
 const loop = new Loop({
   step(dt) {
     const i: InputState = input.sample(dt);
+    // the picture he is judged by (is his warning on the screen?), as in the game
+    i.fovY = (stage.camera.fov * Math.PI) / 180;
+    i.aspect = stage.camera.aspect;
     if (i.pressed.debug) debug = !debug;
     let scale = slowMo ? 0.25 : 1;
     if (slowT > 0) {

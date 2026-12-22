@@ -1438,32 +1438,61 @@ describe('the basics', () => {
     });
     /** What of him the player's screen shows on this step: written apart from his own `wholeInView`, so that it can catch an error in it.
      *  `upper` = chest and head alone: a level look from 1.6 m up has his feet under its lower edge nearer than 2.6 m. */
-    const onScreen = (w: World, r: WandererActor, i: ReturnType<World['input']>) => {
+    const onScreen = (w: World, at: Vec3, i: ReturnType<World['input']>) => {
+      const shows = (h: number) => pointShows(w, i, { x: at.x, y: at.y + h, z: at.z });
+      const upper = shows(1.2) && shows(1.85);
+      return { upper, whole: upper && shows(0.1) }; // (0.1: a ray to the sole itself ends in the ground)
+    };
+    /** Where a point lies for the player's camera (m ahead of it, aside, up or down), and half his picture's height as a tangent. */
+    const place = (w: World, i: ReturnType<World['input']>, q: Vec3) => {
       const c = i.cameraPos;
       const p = w.player.pos;
       const eye = Math.hypot(c.x, c.y, c.z) > 1e-6 ? c : { x: p.x, y: p.y + 1.6, z: p.z };
       const yaw = Math.atan2(i.aimDir.x, i.aimDir.z);
       const pitch = Math.atan2(i.aimDir.y, Math.hypot(i.aimDir.x, i.aimDir.z));
-      const tan = Math.tan(Math.PI / 6); // half of 60 degrees
-      const shows = (h: number) => {
-        const q = { x: r.pos.x, y: r.pos.y + h, z: r.pos.z };
-        const flat = Math.hypot(q.x - eye.x, q.z - eye.z);
-        const off = angleDiff(yaw, yawToward(eye, q));
-        const ahead = flat * Math.cos(off);
-        const depth = ahead * Math.cos(pitch) + (q.y - eye.y) * Math.sin(pitch);
-        const up = (q.y - eye.y) * Math.cos(pitch) - ahead * Math.sin(pitch);
-        return depth > 0 && Math.abs(flat * Math.sin(off)) <= depth * tan * (i.aspect ?? 16 / 9) && Math.abs(up) <= depth * tan && w.sim.physics.lineOfSight(eye, q);
+      const flat = Math.hypot(q.x - eye.x, q.z - eye.z);
+      const off = angleDiff(yaw, yawToward(eye, q));
+      const ahead = flat * Math.cos(off);
+      return {
+        eye,
+        tan: Math.tan(Math.PI / 6), // half of 60 degrees
+        depth: ahead * Math.cos(pitch) + (q.y - eye.y) * Math.sin(pitch),
+        side: Math.abs(flat * Math.sin(off)),
+        up: Math.abs((q.y - eye.y) * Math.cos(pitch) - ahead * Math.sin(pitch)),
       };
-      const upper = shows(1.2) && shows(1.85);
-      return { upper, whole: upper && shows(0.1) }; // (0.1: a ray to the sole itself ends in the ground)
     };
+    const pointShows = (w: World, i: ReturnType<World['input']>, q: Vec3) => {
+      const v = place(w, i, q);
+      return v.depth > 0 && v.side <= v.depth * v.tan * (i.aspect ?? 16 / 9) && v.up <= v.depth * v.tan && w.sim.physics.lineOfSight(v.eye, q);
+    };
+    /** Out of the picture, where the HUD's arrow is up: his chest is outside it by 3 % at least. */
+    const offScreen = (w: World, at: Vec3, i: ReturnType<World['input']>) => {
+      const v = place(w, i, { x: at.x, y: at.y + 1.2, z: at.z });
+      const t = v.depth * v.tan * 1.0299; // (a hair under his own 1.03, for rounding)
+      return v.depth <= 0 || v.side > t * (i.aspect ?? 16 / 9) || v.up > t;
+    };
+    /** The points of his sword that warn (tuning.ts, view.cue) `t` s into the tell, for a man at `at` who faces `yaw`. His right is (-cos, sin). */
+    const cuePoints = (kind: 'draw' | 'cut', at: Vec3, yaw: number, t: number): Vec3[] => {
+      const keys: readonly { t: number; at: readonly (readonly number[])[] }[] = W.view.cue[kind];
+      const before = keys.filter((q) => q.t <= t).pop() ?? keys[0];
+      const after = keys.find((q) => q.t > t) ?? before;
+      const part = after.t > before.t ? (t - before.t) / (after.t - before.t) : 0;
+      return before.at.map((q, n) => {
+        const [ahead, right, up] = q.map((v, c) => v * (1 - part) + after.at[n][c] * part);
+        return { x: at.x + Math.sin(yaw) * ahead - Math.cos(yaw) * right, y: at.y + up, z: at.z + Math.cos(yaw) * ahead + Math.sin(yaw) * right };
+      });
+    };
+    const cueShows = (w: World, i: ReturnType<World['input']>, kind: 'draw' | 'cut', at: Vec3, yaw: number, t: number) => cuePoints(kind, at, yaw, t).every((q) => pointShows(w, i, q));
     /** THE RUNNERS who turn to face him at the worst moments: 40, or 20 when the view BREAKS after a tell has begun (`breaks`): the
      *  camera swings 120 degrees away, or a trunk stands between it and him, for a third of a second. There the sign is the SUM of
-     *  the time in view (for the cut without his feet, as his own rule has it), else the unbroken stretch before the strike. */
+     *  the time in view (for the cut without his feet, as his own rule has it), else the unbroken stretch before the strike. With the
+     *  camera swung away it is the time his figure AND his sword were in view, plus the time he was out of the picture if the sword was
+     *  in view for the whole first view.start s. `early`: the camera swings within the first 0.1 s of the tell, so the start is
+     *  never seen; `anyStart`: he does not ask whether it was. */
     const CASES = ['turns at any time', 'turns when he is level', 'turns as he brakes', 'stops, turns 1.5 s later'] as const;
     const NEED = { enemyRush: 0.75, enemySlash: 0.45 } as const;
     type Blow = keyof typeof NEED;
-    const play = (name: string, blind: boolean, o: { aspect?: number; breaks?: 'camera' | 'trunk'; noHold?: boolean } = {}) => {
+    const play = (name: string, blind: boolean, o: { aspect?: number; breaks?: 'camera' | 'trunk'; noHold?: boolean; early?: boolean; anyStart?: boolean } = {}) => {
       const runs = o.breaks ? 20 : 40;
       const landed: { kind: Blow; sign: number; upper: number; line: string }[] = [];
       const missed: string[] = [];
@@ -1488,13 +1517,19 @@ describe('the basics', () => {
         let tellAt = NaN;
         let lens = P(0, 0);
         let trunkUp = false;
+        // where he stood and faced before the step (what he judges by), and this tell's count: s of it so far, s the player had of it
+        let stand = P(0, 0);
+        let faced = 0;
+        let ran = 0;
+        let told = 0;
+        let startSeen = true;
         const broken = (w: World, r: WandererActor) => {
           const a = act(r);
           if (!o.breaks || (a !== 'drawTell' && a !== 'cutTell')) return false;
           // (the trunk only before a draw: at the cut there is no room for one between the two. By turns it is gone before he fixes
           // his line, stands in the lane as he does (he calls the draw off), or comes after it; never as he runs)
           if (o.breaks === 'trunk' && a !== 'drawTell') return false;
-          const from = o.breaks === 'trunk' ? [part * 0.14, 0.15 + part * 0.3, 0.5 + part * 0.04][n % 3] : part * ((a === 'drawTell' ? W.draw.tell : W.cut.tell) - 1 / 3);
+          const from = o.early ? part * 0.1 : o.breaks === 'trunk' ? [part * 0.14, 0.15 + part * 0.3, 0.5 + part * 0.04][n % 3] : part * ((a === 'drawTell' ? W.draw.tell : W.cut.tell) - 1 / 3);
           const since = w.sim.time - tellAt;
           return since >= from - 1e-9 && since < from + 1 / 3 - 1e-9;
         };
@@ -1506,10 +1541,14 @@ describe('the basics', () => {
           wide: true, game: true, heading, seconds: 20, aspect: o.aspect,
           prepare: (r) => {
             if (o.noHold) (r as unknown as { signSeen: () => boolean }).signSeen = () => true;
-            if (blind) (r as unknown as { wholeInView: () => boolean }).wholeInView = () => true;
+            if (blind) Object.assign(r, { wholeInView: () => true, cueInView: () => true });
+            const his = r as unknown as { carried: (c: unknown) => boolean; offPicture: (c: unknown) => boolean };
+            if (o.anyStart) his.carried = (c) => his.offPicture(c);
           },
           steer: (w, r) => {
             const t = w.sim.time;
+            stand = { ...r.pos };
+            faced = r.yaw;
             if (Number.isNaN(stopped)) {
               const along = (r.pos.x - w.player.pos.x) * Math.sin(heading) + (r.pos.z - w.player.pos.z) * Math.cos(heading);
               if (how === 'turns when he is level' ? along >= 0 : how === 'turns as he brakes' ? act(r) === 'brake' : t >= at) stopped = t;
@@ -1530,14 +1569,23 @@ describe('the basics', () => {
           each: (w, r, i) => {
             const a = act(r);
             lens = i.cameraPos;
+            if (was === 'drawTell' || was === 'cutTell') {
+              // (the strike's own first step was still judged as one of the tell)
+              const s = onScreen(w, stand, i);
+              const seenNow = (was === 'drawTell' ? s.whole : s.upper) && cueShows(w, i, was === 'drawTell' ? 'draw' : 'cut', stand, faced, ran + 1 / 60);
+              ran += 1 / 60;
+              if (!seenNow && ran <= W.view.start + 1e-6) startSeen = false;
+              if (seenNow || (startSeen && offScreen(w, stand, i))) told += 1 / 60;
+            }
             if (a === 'drawTell' || a === 'cutTell') {
               const yaw = Math.atan2(i.aimDir.x, i.aimDir.z);
               if (a !== was) {
-                sign = upper = 0;
+                sign = upper = ran = told = 0;
+                startSeen = true;
                 tellAt = w.sim.time;
                 began = side(w, r, yaw);
               }
-              const v = onScreen(w, r, i);
+              const v = onScreen(w, r.pos, i);
               sign = v.whole ? sign + 1 / 60 : o.breaks ? sign : 0;
               upper = v.upper ? upper + 1 / 60 : o.breaks ? upper : 0;
               struckFrom = side(w, r, yaw);
@@ -1546,7 +1594,7 @@ describe('the basics', () => {
             for (const e of w.log.slice(seen)) {
               if (e.type !== 'hit' || e.p.targetId !== w.player.id || e.p.attackerId !== r.id) continue;
               const kind = e.p.kind as HitKind;
-              if (kind === 'enemyRush' || kind === 'enemySlash') landed.push({ kind, sign: o.breaks && kind === 'enemySlash' ? upper : sign, upper, line: `run ${n} (${how}) ${kind}: whole in view ${sign.toFixed(2)} s before the strike, chest and head ${upper.toFixed(2)} s; tell begun ${began}, struck from ${struckFrom}` });
+              if (kind === 'enemyRush' || kind === 'enemySlash') landed.push({ kind, sign: o.breaks === 'camera' ? told : o.breaks && kind === 'enemySlash' ? upper : sign, upper, line: `run ${n} (${how}) ${kind}: ${o.breaks === 'camera' ? `the player had ${told.toFixed(2)} s of it${startSeen ? '' : ', its start not seen'}; ` : ''}whole in view ${sign.toFixed(2)} s before the strike, chest and head ${upper.toFixed(2)} s; tell begun ${began}, struck from ${struckFrom}` });
               else shurikens++;
             }
             seen = w.log.length;
@@ -1574,16 +1622,27 @@ describe('the basics', () => {
       expect.soft(real.short, 'hits without the sign').toEqual([]);
       expect.soft(control.short.length, 'the control: hits without the sign').toBeGreaterThan(0);
     }, 120_000);
-    for (const [breaks, name] of [['camera', 'the camera swings 120 degrees away'], ['trunk', 'a trunk stands before him']] as const)
-      it(`no hit without the sign when the view BREAKS during the tell (${name} for a third of a second): 20 runs, and a control without the hold`, () => {
-        const real = play(name, false, { breaks });
-        const control = play(`control, ${name}, his hold off`, false, { breaks, noHold: true });
-        if (real.short.length) console.log(real.short.join('\n'));
-        expect.soft(real.missed, 'every moment was tried').toEqual([]);
-        expect.soft(real.landed.length, 'he still strikes').toBeGreaterThan(0);
-        expect.soft(real.short, 'hits without the sign').toEqual([]);
-        expect.soft(control.short.length, 'the control: hits without the sign').toBeGreaterThan(0);
-      }, 120_000);
+    it('no hit without the sign when the view BREAKS during the tell (a trunk stands before him for a third of a second): 20 runs, and a control without the hold', () => {
+      const real = play('a trunk stands before him', false, { breaks: 'trunk' });
+      const control = play('control, a trunk stands before him, his hold off', false, { breaks: 'trunk', noHold: true });
+      if (real.short.length) console.log(real.short.join('\n'));
+      expect.soft(real.missed, 'every moment was tried').toEqual([]);
+      expect.soft(real.landed.length, 'he still strikes').toBeGreaterThan(0);
+      expect.soft(real.short, 'hits without the sign').toEqual([]);
+      expect.soft(control.short.length, 'the control: hits without the sign').toBeGreaterThan(0);
+    }, 120_000);
+    it('the view BREAKS during the tell (the camera swings 120 degrees away for a third of a second): that time counts only for a player who saw the start; 20 runs at any moment, 20 at the start, and a control that does not ask for the start', () => {
+      const real = play('the camera swings 120 degrees away', false, { breaks: 'camera' });
+      const early = play('the camera swings away as the tell begins', false, { breaks: 'camera', early: true });
+      const control = play('control, away as the tell begins, the start not asked for', false, { breaks: 'camera', early: true, anyStart: true });
+      for (const x of [real, early]) {
+        if (x.short.length) console.log(x.short.join('\n'));
+        expect.soft(x.missed, 'every moment was tried').toEqual([]);
+        expect.soft(x.landed.length, 'he still strikes').toBeGreaterThan(0);
+        expect.soft(x.short, 'hits without the sign').toEqual([]);
+      }
+      expect.soft(control.short.length, 'the control: hits without the sign').toBeGreaterThan(0);
+    }, 180_000);
     it('no hit without the sign on a phone held upright: the 40 runners once more', () => {
       const real = play('a phone held upright', false, { aspect: 9 / 19.5 });
       if (real.short.length) console.log(real.short.join('\n'));
@@ -1591,6 +1650,345 @@ describe('the basics', () => {
       expect.soft(real.landed.length, 'he still strikes').toBeGreaterThan(0);
       expect.soft(real.short, 'hits without the sign').toEqual([]);
     }, 120_000);
+    it('breaking the view does not disarm him: a player who swings the camera to and fro or keeps stepping behind a trunk is struck at at least a third as often as one who looks at him', () => {
+      /** Strikes begun in 60 s against a player who never hits back, over ten fights, and the longest he went without one. */
+      const count = (name: string, how: (t: number, n: number) => { swing: number; hide: boolean }, trunk = false) => {
+        let strikes = 0;
+        let begun = 0;
+        let longest = 0;
+        for (let n = 0; n < 10; n++) {
+          const w = mk([ronin(50 + n * 7, P(0, 7))], P(0.9, -1.2), trunk ? flatLevel([solid(box3(-0.3, 0, -0.3, 0.3, 6, 0.3))]) : undefined, false);
+          manyHearts(w);
+          const r = w.r[0];
+          const eye = new GameEye(w.sim.physics, w.player, 0);
+          w.alertAll();
+          let was = '';
+          let last = 0;
+          for (let k = 0; k < 3600; k++) {
+            const { swing, hide } = how(k / 60, n);
+            const p = w.player.pos;
+            if (trunk) {
+              // behind the trunk as he sees it, or a step out to the side of it, at a run
+              const a = yawToward(r.pos, P(0, 0));
+              const to = { x: Math.sin(a) * 1.1 + (hide ? 0 : Math.cos(a) * 1.3), z: Math.cos(a) * 1.1 - (hide ? 0 : Math.sin(a) * 1.3) };
+              const d = Math.hypot(to.x - p.x, to.z - p.z);
+              const m = Math.min(1, 6 / 60 / Math.max(d, 1e-6));
+              Object.assign(p, { x: p.x + (to.x - p.x) * m, z: p.z + (to.z - p.z) * m });
+            }
+            const i = w.input();
+            i.cameraYaw = yawToward(p, r.pos) + swing;
+            w.step(eye.see(i));
+            const now = act(r);
+            if (now !== was && (now === 'lunge' || now === 'cut')) {
+              strikes++;
+              last = k / 60;
+            }
+            if (now !== was && (now === 'drawTell' || now === 'cutTell')) begun++;
+            longest = Math.max(longest, k / 60 - last);
+            was = now;
+          }
+        }
+        console.log(`${name}: ${(strikes / 10).toFixed(1)} strikes a minute of ${(begun / 10).toFixed(1)} begun, ${longest.toFixed(1)} s at most without one`);
+        return strikes;
+      };
+      const steady = count('looks at him', () => ({ swing: 0, hide: false }));
+      for (const [away, there] of [[0.33, 0.33], [0.33, 0.67], [0.5, 0.5], [1, 0.5], [1, 1]])
+        expect.soft(count(`camera ${away} s away, ${there} s on him`, (t, n) => ({ swing: (t + n * 0.13) % (away + there) < away ? (120 * Math.PI) / 180 : 0, hide: false })), `${away} s away, ${there} s on him`).toBeGreaterThanOrEqual(steady / 3);
+      const open = count('beside a trunk', () => ({ swing: 0, hide: false }), true);
+      for (const [away, there] of [[0.5, 0.5], [1, 1]])
+        expect.soft(count(`${away} s behind a trunk, ${there} s beside it`, (t, n) => ({ swing: 0, hide: (t + n * 0.13) % (away + there) < away }), true), `${away} s behind it, ${there} s beside it`).toBeGreaterThanOrEqual(open / 3);
+      // (a pure hider, two thirds of the time behind it, wins nothing: the lead asks only that he strikes at all. 0.4 a minute when this was
+      // written, 0.7 before the warning had to be seen; if he ever seems passive there, he should walk round to see, not strike unseen)
+      expect.soft(count('2 s behind a trunk, 1 s beside it', (t, n) => ({ swing: 0, hide: (t + n * 0.13) % 3 < 2 }), true), '2 s behind it, 1 s beside it').toBeGreaterThan(0);
+    }, 240_000);
+    /** SOL'S RECIPE: 20 fights at 4 hearts, 60 s each at most. The player goes to about 2 m and looks at him, hits him on the first step of
+     *  every close cut's warning and breaks the view 0.17 s later until it is over; on a draw's he only breaks the view. `trunk`: he keeps
+     *  beside a thin trunk and steps behind it, else he swings the camera 150 degrees away. */
+    const cheat = (name: string, o: { aspect?: number; closest?: boolean; trunk?: boolean; throws?: boolean } = {}) => {
+      const sum = { won: 0, died: 0, lost: 0, time: 0, begun: 0, hit: 0, cutShort: 0, guarded: 0, draws: 0, stars: 0, starHits: 0, drawHits: 0 };
+      for (let n = 0; n < 20; n++) {
+        const w = mk([ronin(50 + n * 7, P(0, 7))], o.trunk ? P(0.9, -1.2) : P(0, 0), o.trunk ? flatLevel([solid(box3(-0.3, 0, -0.3, 0.3, 6, 0.3))]) : undefined, false);
+        const h = (w.player as unknown as { health: { hp: number; max: number } }).health;
+        h.hp = h.max = 4;
+        const r = w.r[0];
+        const eye = new GameEye(w.sim.physics, w.player, 0);
+        if (o.closest) eye.cam.distance = eye.cam.minDistance;
+        w.alertAll();
+        let was = '';
+        let tellAt = NaN;
+        let first = false;
+        let open = false; // a cut's warning that began in view and is not settled yet
+        let seen = w.log.length;
+        for (let k = 0; k < 3600; k++) {
+          const p = w.player.pos;
+          const before = act(r);
+          const tell = before === 'cutTell' || before === 'drawTell';
+          const away = tell && w.sim.time - tellAt >= 0.17 - 1e-9;
+          const d = Math.max(gapOf(w, r), 0.5);
+          // (the camera sits 0.45 m to his right: turned by this much, it has the ronin in the middle of the picture)
+          const yaw = yawToward(p, r.pos) + Math.asin(0.45 / d) + (away && !o.trunk ? (150 * Math.PI) / 180 : 0);
+          w.setCamera(yaw);
+          const i = w.input([], first ? (before === 'cutTell' ? ['attack'] : o.throws ? ['throw'] : []) : []);
+          let to: Vec3 | null = !tell && d > 2.1 ? r.pos : null;
+          if (o.throws) {
+            // (he keeps the distance at which the draw comes, 5 to 7 m, round the middle of the ground; never out of shurikens)
+            (w.player as unknown as { combat: { ammo: number } }).combat.ammo = 5;
+            const a = yawToward(r.pos, p) + (Math.hypot(p.x, p.z) > 25 ? 1.2 : 0);
+            to = d > 7 ? r.pos : d < 5 && !tell ? P(p.x + Math.sin(a) * 3, p.z + Math.cos(a) * 3) : null;
+          }
+          if (o.trunk && (!o.throws || tell)) {
+            // behind the trunk as the ronin sees it, or a step out to the side of it
+            const a = yawToward(r.pos, P(0, 0));
+            const out = away ? 0 : 1.3;
+            to = P(Math.sin(a) * 1.1 + Math.cos(a) * out, Math.cos(a) * 1.1 - Math.sin(a) * out);
+          }
+          if (to) {
+            const x = to.x - p.x;
+            const z = to.z - p.z;
+            const l = Math.hypot(x, z);
+            const m = Math.min(1, l / 0.6) / Math.max(l, 1e-6); // (he slows down as he gets there)
+            i.move = { x: (z * Math.sin(yaw) - x * Math.cos(yaw)) * m, y: (x * Math.sin(yaw) + z * Math.cos(yaw)) * m };
+          }
+          eye.see(i);
+          if (o.aspect) i.aspect = o.aspect;
+          w.step(i);
+          sum.time += 1 / 60;
+          const now = act(r);
+          first = now !== was && (now === 'cutTell' || now === 'drawTell');
+          if (first) {
+            tellAt = w.sim.time;
+            open = now === 'cutTell' && onScreen(w, r.pos, i).upper;
+            if (open) sum.begun++;
+            if (now === 'cutTell' && r.guard() === 'deflect') sum.guarded++;
+          }
+          if (first && now === 'drawTell') sum.draws++;
+          for (const e of w.log.slice(seen)) {
+            if (e.type === 'throw' && e.p.ownerId === w.player.id) sum.stars++;
+            if (e.type === 'hit' && e.p.targetId === r.id && e.p.kind === 'shuriken') sum.starHits++;
+            if (e.type === 'hit' && e.p.targetId === w.player.id && e.p.kind === 'enemyRush') sum.drawHits++;
+            if (e.type !== 'hit' || e.p.targetId !== w.player.id || e.p.attackerId !== r.id || e.p.kind !== 'enemySlash' || !open) continue;
+            sum.hit++;
+            open = false;
+          }
+          seen = w.log.length;
+          was = now;
+          const over = !r.alive() || !w.player.alive();
+          if (open && (over || k === 3599)) sum.cutShort++; // (a death, or the end of the minute, before it was settled)
+          if (now !== 'cutTell' && now !== 'cut') open = false;
+          if (over) break;
+        }
+        if (!r.alive()) sum.won++;
+        if (!w.player.alive()) sum.died++;
+        sum.lost += 4 - Math.max(0, w.player.hp());
+      }
+      if (o.throws) console.log(`${name}: ${sum.draws} draws begun, ${sum.stars} shurikens thrown into their warnings, ${sum.starHits} hurt him, ${sum.drawHits} draws hit the player`);
+      console.log(`${name}: the player wins ${sum.won} of 20, dies in ${sum.died}; ${(sum.lost / 20).toFixed(1)} hearts lost and ${(sum.time / 20).toFixed(1)} s a fight; ${sum.begun} warnings of the cut begun in view (${sum.guarded} behind the blade), ${sum.hit} ended in a cut that hit him, ${sum.cutShort} cut short by a death or the end`);
+      return sum;
+    };
+    for (const [name, o] of [['a phone held upright, the closest zoom', { aspect: 9 / 19.5, closest: true }], ['a 16:9 screen, the normal zoom', {}]] as const)
+      it(`hitting him as the cut's warning starts and swinging the camera away does not beat him (${name}): 20 fights`, () => {
+        const s = cheat(`hits and looks away, ${name}`, o);
+        expect.soft(s.won, 'fights won').toBeLessThanOrEqual(2);
+        expect.soft(s.begun, 'the recipe was played').toBeGreaterThan(0);
+        expect.soft(s.hit, 'cuts that hit him, of the warnings begun in view').toBeGreaterThanOrEqual((2 / 3) * (s.begun - s.cutShort));
+      }, 240_000);
+    it("hitting him as the cut's warning starts and stepping behind a thin trunk does not beat him: 20 fights", () => {
+      const s = cheat('hits and steps behind a trunk', { trunk: true });
+      expect.soft(s.won, 'fights won').toBeLessThanOrEqual(2);
+      expect.soft(s.begun, 'the recipe was played').toBeGreaterThan(0);
+    }, 240_000);
+    for (const [name, o] of [['swinging the camera away', {}], ['stepping behind a thin trunk', { trunk: true }]] as const)
+      it(`a shuriken as the draw's warning starts, then ${name}, does not beat him either: 20 fights`, () => {
+        const s = cheat(`throws at the draw, ${name}`, { ...o, throws: true });
+        expect.soft(s.won, 'fights won').toBeLessThanOrEqual(2);
+        expect.soft(s.stars, 'the trick was played').toBeGreaterThan(20);
+      }, 240_000);
+    it('THE SWORD ITSELF MUST BE SEEN: a rail that hides his hip and nothing else of him for a third of the draw\'s warning; no draw lands with less than 0.75 s of the sword in view, and a control that asks for the figure alone', () => {
+      const rail = (figureAlone: boolean) => {
+        const landed: number[] = [];
+        let hidden = 0;
+        let clear = 0;
+        let up = 0;
+        for (let n = 0; n < 20; n++) {
+          const w = mk([ronin(50 + n * 7, P(0, 5 + (n % 5)))], P(0, 0), undefined, false);
+          manyHearts(w);
+          const r = w.r[0];
+          if (figureAlone) Object.assign(r, { cueInView: () => true });
+          const eye = new GameEye(w.sim.physics, w.player, 0);
+          w.alertAll();
+          let was = '';
+          let tellAt = NaN;
+          let cue = 0;
+          let lens = P(0, 0);
+          let bar: Solid | null = null;
+          for (let k = 0; k < 480; k++) {
+            const stand = { ...r.pos };
+            const faced = r.yaw;
+            const since = w.sim.time - tellAt;
+            const wanted = was === 'drawTell' && since >= 0.2 - 1e-9 && since < 0.55 - 1e-9;
+            if (wanted && !bar) {
+              // a level beam over the player's head, where the lines from the camera to the ronin's hip are some 2.05 m up: higher than
+              // either of them stands, so it is in nobody's way
+              const f = (lens.y - 2.06) / (lens.y - (stand.y + 0.9));
+              const z = lens.z + (stand.z - lens.z) * f;
+              const ys = cuePoints('draw', stand, faced, since + 1 / 60).map((q) => lens.y + ((q.y - lens.y) * (z - lens.z)) / (q.z - lens.z));
+              bar = solid(box3(-2, Math.min(...ys) - 0.02, z - 0.02, 2, Math.max(...ys) + 0.02, z + 0.02), 'wood');
+              w.sim.physics.setDynamicSolids([bar]);
+            } else if (!wanted && bar) {
+              bar = null;
+              w.sim.physics.setDynamicSolids([]);
+            }
+            w.setCamera(yawToward(w.player.pos, r.pos));
+            const i = eye.see(w.input());
+            w.step(i);
+            lens = i.cameraPos;
+            if (was === 'drawTell') {
+              const shown = cueShows(w, i, 'draw', stand, faced, since + 1 / 60);
+              if (shown) cue += 1 / 60;
+              if (bar) {
+                up++;
+                if (!shown) hidden++;
+                if (onScreen(w, stand, i).whole) clear++;
+              }
+            }
+            const now = act(r);
+            if (now === 'drawTell' && was !== now) {
+              tellAt = w.sim.time;
+              cue = 0;
+            }
+            was = now;
+            if (hurts(w).some((e) => e.p.kind === 'enemyRush')) {
+              landed.push(cue);
+              break;
+            }
+          }
+        }
+        console.log(`a rail across his hip${figureAlone ? ' (control: the figure alone)' : ''}: ${landed.length} draws landed, the sword in view ${Math.min(...landed, 9).toFixed(2)} s at the least; in ${up} steps of rail the sword was hidden in ${hidden}, feet, chest and head clear in ${clear}`);
+        return { landed, short: landed.filter((s) => s < 0.75 - 1e-6), up, hidden, clear };
+      };
+      const real = rail(false);
+      const control = rail(true);
+      for (const x of [real, control]) {
+        expect.soft(x.up, 'the rail was there').toBeGreaterThan(0);
+        expect.soft(x.hidden, 'it hid the sword').toBe(x.up);
+        expect.soft(x.clear, 'and nothing else').toBe(x.up);
+      }
+      expect.soft(real.landed.length, 'he still strikes').toBeGreaterThan(0);
+      expect.soft(real.short, 'draws that landed without the sword seen').toEqual([]);
+      expect.soft(control.short.length, 'the control: such draws').toBeGreaterThan(0);
+    }, 120_000);
+    it('THE ARROW IS CERTAIN only while at most 3 others can have one: he throws at a runner who looks ahead; a 4th who becomes alert stops the throw at once', () => {
+      chaseOff();
+      const far = [P(-70, -70), P(70, -70), P(-60, -70), P(60, -70)];
+      const run = () => {
+        const w = mk([ronin(50, P(0, -10), 0), ...far.map((at, k): EnemySpawn => ({ id: 90 + k, kind: 'ninja', class: 'blade', pos: at, yaw: 0, groupId: 77 + k }))], P(0, 0), undefined, false);
+        const others = w.enemies.slice(1);
+        // (they stay as they are, where they are)
+        for (const e of others) (e as unknown as { update: () => void }).update = () => {};
+        manyHearts(w);
+        w.setCamera(0);
+        const wake = (e: World['enemies'][number]) => e.notice(w.ctx(), { ...w.player.pos }, 'group');
+        for (const e of w.enemies.slice(0, 4)) wake(e);
+        expect(others.map((e) => e.view().awareness === 'alert')).toEqual([true, true, true, false]);
+        return { w, r: w.r[0], fourth: others[3], wake };
+      };
+      const ahead = (w: World) => () => w.input(['forward']);
+      const thrown = (w: World) => w.events('throw', (p) => p.ownerId === 50).length;
+      {
+        const { w } = run();
+        w.run(5, ahead(w));
+        expect(thrown(w), '3 others alert: he throws').toBeGreaterThan(0);
+      }
+      const { w, r, fourth, wake } = run();
+      expect(until(w, () => act(r) === 'throwTell', 6, ahead(w)), 'the warning of the throw').toBe(true);
+      w.run(0.1, ahead(w));
+      expect(act(r)).toBe('throwTell');
+      wake(fourth);
+      expect(fourth.view().awareness).toBe('alert');
+      w.step(w.input(['forward']));
+      expect(act(r), 'the next step').toBe('none');
+      expect(r.guard()).toBe('deflect');
+      // (longer than the 0.5 s he waits after a throw called off)
+      w.run(0.7, ahead(w), () => expect(act(r)).not.toBe('throwTell'));
+      expect(thrown(w), '4 others alert: no shuriken').toBe(0);
+      deliverHit(w.ctx(), fourth, { ...makeHit(w.player, fourth, { kind: 'swipe', damage: 999, knockback: 0 }) });
+      expect(fourth.alive()).toBe(false);
+      expect(until(w, () => thrown(w) > 0, 3, ahead(w)), '3 again: he throws').toBe(true);
+    });
+    it('a warning taken back is no free opening: his guard is up from that very step, he leaps to another place, and winds his next cuts up behind the blade until he strikes', () => {
+      const w = mk([ronin(50, P(0, 2))], P(0, 0), undefined, false);
+      manyHearts(w);
+      const r = w.r[0];
+      w.alertAll();
+      // a wall before the camera from the 0.1st second of the tell on: he is in the picture and hidden
+      const wall = solid(box3(-3, 0, -2.2, 3, 6, -2));
+      const look = (): ReturnType<World['input']> => {
+        const a = yawToward(w.player.pos, r.pos);
+        w.setCamera(a);
+        const i = w.input();
+        i.cameraPos = { x: w.player.pos.x - Math.sin(a) * 4, y: w.player.pos.y + 1.6, z: w.player.pos.z - Math.cos(a) * 4 };
+        return i;
+      };
+      expect(until(w, () => act(r) === 'cutTell', 6, look)).toBe(true);
+      expect(r.guard(), 'the first cut: nothing held against the player yet').toBe('open');
+      w.run(0.1, look);
+      w.sim.physics.setDynamicSolids([wall]);
+      const at = { ...r.pos };
+      let steps = 0;
+      while (act(r) === 'cutTell' && steps++ < 120) w.step(look());
+      expect(act(r)).toBe('leap');
+      expect(r.guard()).toBe('deflect');
+      expect(hurts(w)).toHaveLength(0);
+      w.sim.physics.setDynamicSolids([]);
+      expect(until(w, () => act(r) !== 'leap', 1, look)).toBe(true);
+      expect(Math.hypot(r.pos.x - at.x, r.pos.z - at.z)).toBeGreaterThanOrEqual(W.leap.minDist - 0.1);
+      // the next close cut: the player is put before him, no draw comes in between
+      const mind = r as unknown as { wary: boolean; decideIn: number };
+      expect(mind.wary).toBe(true);
+      Object.assign(w.player.pos, { x: r.pos.x + Math.sin(r.yaw) * 1.6, z: r.pos.z + Math.cos(r.yaw) * 1.6 });
+      mind.decideIn = 0;
+      expect(until(w, () => act(r) === 'cutTell', 3, look)).toBe(true);
+      const hp = r.hp();
+      expect(strike(w, r, 'swipe')).toMatchObject({ applied: false, deflected: true });
+      expect(r.hp()).toBe(hp);
+      expect(until(w, () => act(r) === 'cut', 1, look), 'seen in full, it is struck').toBe(true);
+      expect(mind.wary).toBe(false);
+    });
+    it('changes nothing for a player who keeps looking at him: the same duel step for step with the sword, the arrow and the taking back as they were', () => {
+      const run = (old: boolean) => {
+        const out: string[] = [];
+        let strikes = 0;
+        for (const id of [50, 57, 64]) {
+          const w = mk([ronin(id, P(0, 6))], P(0, 0), undefined, false);
+          manyHearts(w);
+          const r = w.r[0];
+          const his = r as unknown as { dropAttack: () => void; decideIn: number };
+          if (old)
+            Object.assign(r, {
+              cueInView: () => true,
+              carried: () => false,
+              markSure: () => true,
+              takeBack: () => {
+                his.dropAttack();
+                his.decideIn = 0.3;
+              },
+            });
+          const eye = new GameEye(w.sim.physics, w.player, 0);
+          w.alertAll();
+          for (let k = 1; k <= 1500; k++) {
+            w.setCamera(yawToward(w.player.pos, r.pos));
+            w.step(eye.see(k % 90 < 15 ? w.input(['forward']) : k % 40 === 1 ? w.input([], ['attack']) : w.input()));
+            out.push(`${r.pos.x} ${r.pos.z} ${r.yaw} ${act(r)} ${r.guard()} ${r.hp()}`);
+          }
+          strikes += r.stats.draws + r.stats.cuts;
+        }
+        return { out, strikes };
+      };
+      const a = run(false);
+      const b = run(true);
+      expect(a.strikes, 'they did fight').toBeGreaterThan(5);
+      expect(a.out.findIndex((x, k) => x !== b.out[k])).toBe(-1);
+    });
     it('goes home with his eyes on a player who waits beyond the edge', () => {
       const { w, r } = flee(57, 8, ['forward', 'sprint'], { seconds: 4 });
       Object.assign(w.player.pos, { x: 0, y: 0.01, z: 34 });

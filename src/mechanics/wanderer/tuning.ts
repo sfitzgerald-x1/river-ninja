@@ -32,7 +32,32 @@ export const WANDERER = {
   cut: { tell: 0.5, active: 0.1, recover: 0.7, recoverHit: 0.3, start: 2.4, stand: 1.4, stepIn: 0.8, stepSpeed: 4, range: 1.52, arcDeg: 120, damage: 1, knockback: 7 },
   /** THE WHOLE WARNING MUST HAVE BEEN SEEN (the mechanics lead's ruling, 2026-12-22): s of the draw's and of the cut's tell he must
    *  have been in the player's view, added up; short of it he holds the tell up to `hold` s longer, then takes the attack back. */
-  view: { draw: 0.75, cut: 0.45, hold: 0.4 },
+  view: {
+    draw: 0.75,
+    cut: 0.45,
+    hold: 0.4,
+    // once the warning has been in view for its whole first `start` s, time he is out of the picture counts too: the HUD's arrow is up
+    start: 0.15,
+    // that arrow is certain only while at most this many OTHER enemies can have one: the HUD paints four at most (MAX_MARKS,
+    // render/vfx/offscreen.ts; its eight slots are then never full either)
+    marks: 3,
+    // THE WARNING IS HIS SWORD: the points of it that must be seen, m [ahead, to his right, up] from his feet by his yaw, `t` s into the
+    // tell; between two times straight from one to the other. Measured on Characters' rig (wandererBlade, after IK, 2026-12-22):
+    // a changed pose needs new numbers. The draw: hilt, middle and end of the scabbard, along which the light runs and where it
+    // flashes. The cut has no light, its sign is the wind-up itself: his figure and the hilt in his fists. (Not the tip: it
+    // swings 1.1 m out to his left, beyond the edge of an upright phone at close quarters, where he could then never cut.)
+    cue: {
+      draw: [
+        { t: 0.1, at: [[0.17, -0.12, 0.95], [-0.19, -0.39, 0.9], [-0.55, -0.66, 0.85]] },
+        { t: 0.5, at: [[0.36, -0.31, 0.52], [-0.02, -0.64, 0.75], [-0.4, -0.97, 0.99]] },
+      ],
+      cut: [
+        { t: 0.05, at: [[0.36, 0.44, 0.9]] },
+        { t: 0.15, at: [[0.46, 0.08, 0.97]] },
+        { t: 0.3, at: [[0.37, -0.32, 1.1]] },
+      ],
+    },
+  },
   /** AN EXCHANGE ENDS WITH A LEAP BACK, guard up, to his draw's distance: when an opening has run its time or he has taken
    *  `blows` in it, a heavy or a spin counting for `heavyBlows` (a guard break's own blow not counted). Once, then he must
    *  attack before the next. Boxed in, he guards. */
