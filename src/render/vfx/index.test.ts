@@ -4446,3 +4446,44 @@ describe('an ordinary telegraph cue is drawn through the frame its strike lands'
     expect(run('leap', 1, 'idle', 30)[30]).toBe(0);
   });
 });
+
+// The hunt's warnings through the dense canes (the Mechanics Lead's fairness rule): through the bus, a hunter's arrival
+// and its chain line are tracked from their events and drawn on the 2D overlay, above every scene pass.
+describe('the hunt\'s warnings over the canes, through the bus', () => {
+  const phantom = (id: number, telegraph?: string) => ({ ...windup(), id, ninjaClass: 'phantom', telegraph, pos: v3(2, 0, 3) } as CharacterView);
+  const start = (bus: EventBus<GameEvents>) => bus.emit('hunt', { huntId: 1, state: 'started', awake: 3 } as GameEvents['hunt']);
+  it('an arrival: drawn on the overlay from its appear, withdrawn on teleportCancelled', () => {
+    const { bus, vfx } = harness();
+    start(bus); vfx.update(0, [phantom(5)], 0);
+    bus.emit('teleport', { actorId: 5, phase: 'appear', from: v3(9, 0, 9), to: v3(2, 0, 3), duration: 0.5 });
+    vfx.update(1 / 60, [phantom(5, 'leap')], 1 / 60);
+    expect(vfx.huntMarks.arriving).toBe(1);
+    const pts: number[] = [];
+    const c = new Proxy({ globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) } as Record<string, unknown>, {
+      get(t, k) { if (k === 'moveTo' || k === 'lineTo') return (x: number, y: number) => pts.push(x, y); return Reflect.get(t, k) ?? (() => {}); },
+      set(t, k, val) { return Reflect.set(t, k, val); },
+    }) as unknown as CanvasRenderingContext2D;
+    vfx.drawScreen(c, 960, 540, 1 / 60, p => ({ x: p.x, y: p.z, visible: true }));
+    let ring = 0; for (let i = 0; i < pts.length; i += 2) if (Math.abs(Math.hypot(pts[i] - 2, pts[i + 1] - 3) - 0.6) < 1e-6) ring++;
+    expect(ring, 'its spot drawn on the overlay').toBeGreaterThan(20);
+    bus.emit('teleportCancelled', { actorId: 5, pos: v3(2, 0, 3), reason: 'hit' } as GameEvents['teleportCancelled']);
+    expect(vfx.huntMarks.arriving).toBe(0);
+  });
+  it('its chain line: kept from its tell, drawn through its end\'s frame, gone on a cancel; only a hunter\'s, only in a hunt', () => {
+    const { bus, vfx } = harness();
+    const line = (tellId: number, ownerId = 5) => ({ ownerId, kind: 'fireLine', a: v3(0, 0, 0), b: v3(6, 0, 0), halfWidth: 0.3, hurtHeight: 0.7,
+      duration: 1.05, dangerStart: 0.8, tellId, litEvent: true, startTime: 0 }) as GameEvents['groundTell'];
+    vfx.update(0, [phantom(5), { ...windup(), id: 6 } as CharacterView], 0);
+    bus.emit('groundTell', line(1)); expect(vfx.huntMarks.count, 'no hunt running').toBe(0);
+    start(bus);
+    bus.emit('groundTell', line(2, 6)); expect(vfx.huntMarks.count, 'not a phantom').toBe(0);
+    bus.emit('groundTell', line(3)); bus.emit('groundTell', line(4)); expect(vfx.huntMarks.count).toBe(2);
+    bus.emit('groundTellCancel', { ownerId: 5, tellId: 4 }); expect(vfx.huntMarks.count, 'cancelled: gone at once').toBe(1);
+    bus.emit('groundTellLit', { ownerId: 5, tellId: 3 }); bus.emit('groundTellEnd', { ownerId: 5, tellId: 3 });
+    vfx.update(1 / 60, [phantom(5)], 1); expect(vfx.huntMarks.count, 'its end\'s frame').toBe(1);
+    vfx.update(1 / 60, [phantom(5)], 1.0167); expect(vfx.huntMarks.count).toBe(0);
+    bus.emit('groundTell', line(7));
+    bus.emit('hunt', { huntId: 1, state: 'ended', reason: 'left', awake: 0 } as GameEvents['hunt']);
+    expect(vfx.huntMarks.count, 'the hunt ended').toBe(0);
+  });
+});

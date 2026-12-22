@@ -12,6 +12,7 @@ import { PortalWarnings } from './portals';
 import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
+import { HuntMarks } from './huntMarks';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
@@ -221,6 +222,9 @@ export class InkVfx implements VfxSystem {
   readonly cutMarks = new CutMarks();
   /** The wisps' tells: where one will rise, and a charge's path and planted cut (drawn in the cut-mark batch). */
   readonly wispTells = new WispTells();
+  /** The hunt's ground warnings drawn over the canes (the 2D overlay): see huntMarks.ts. */
+  readonly huntMarks = new HuntMarks();
+  private actorFn = (id: number) => this.actor(id);
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
   readonly gateNudge = new GateNudge();
   /** Bound once: a mark whose caster has fallen lifts off. */
@@ -296,7 +300,7 @@ export class InkVfx implements VfxSystem {
   private w = new T.Vector3(); private side = new T.Vector3();
   private roll = new T.Quaternion();
 
-  setGroundSampler(sample: GroundSampler) { this.sample = sample; }
+  setGroundSampler(sample: GroundSampler) { this.sample = sample; this.huntMarks.setGroundSampler(sample); }
   /** The level's snow line (Backdrop.snow): falling snow follows snowAt(level, player height). */
   /** The live physics (the game passes `sim.physics`): area effects are drawn only where their damage reaches. */
   setPhysics(physics: PhysicsWorld) { this.physics = physics; }
@@ -394,7 +398,7 @@ export class InkVfx implements VfxSystem {
     this.launched.clear();
     this.enemySwipes?.clear();
     for (const warning of this.warnings) warning.remaining = 0;
-    this.cutMarks.clear(); this.wispTells.clear(); this.gateNudge.clear();
+    this.cutMarks.clear(); this.wispTells.clear(); this.gateNudge.clear(); this.huntMarks.clear();
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
     this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
@@ -1038,7 +1042,7 @@ export class InkVfx implements VfxSystem {
     this.clear();
     this.off = [
       ...this.offscreen.attach(bus),
-      bus.on('runStart', () => { this.clear(); this.ended = false; }),
+      bus.on('runStart', () => { this.clear(); this.huntMarks.reset(); this.ended = false; }),
       bus.on('runEnd', () => { this.clear(); this.ended = true; }),
       // The boss ward rises over the gate's swing and is released when the gate opens again.
       bus.on('gate', e => this.wards?.gate(e.fortId, e.closed, e.closeIn, e.seal, this.eventTime?.() ?? this.previousTime ?? 0)),
@@ -1095,7 +1099,10 @@ export class InkVfx implements VfxSystem {
         if (pending >= 0) this.endsAfter.add(pending);
         if (this.bossActor >= 0) this.endsAfter.add(this.bossActor);
       }),
+      bus.on('hunt', e => this.huntMarks.hunt(e)),
       bus.on('groundTell', e => {
+        // A hunter's line during a hunt is also drawn over the canes (its ground outline on the 2D overlay).
+        this.huntMarks.tell(e, this.actor(e.ownerId)?.ninjaClass === 'phantom', this.sample);
         // A leaper's announced landing (the Bandit King's chop leap).
         if (e.kind === 'landing') { this.landingTell(e); return; }
         if (e.kind === 'meteor') {
@@ -1122,6 +1129,7 @@ export class InkVfx implements VfxSystem {
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.drop(t, true);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.active = false;
         this.cutMarks.cancel(e.ownerId, e.tellId); // (the Ronin's decoys at his cut, an aborted portal: gone, never lit)
+        this.huntMarks.cancel(e.ownerId, e.tellId); // (withdrawn on the step the hunt withdraws it)
         const ring = this.landing(e.ownerId, e.tellId);
         if (ring) { ring.life = 0; if (ring.litAt === ring.litAt) this.cancel('slam', e.ownerId); }
         this.wispTells.cancel(e.ownerId, e.tellId, t);
@@ -1134,7 +1142,7 @@ export class InkVfx implements VfxSystem {
       bus.on('groundTellEnd', e => {
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.ended();
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.ended();
-        this.cutMarks.ended(e.ownerId, e.tellId); this.wispTells.ended(e.ownerId, e.tellId);
+        this.cutMarks.ended(e.ownerId, e.tellId); this.wispTells.ended(e.ownerId, e.tellId); this.huntMarks.ended(e.ownerId, e.tellId);
         const ring = this.landing(e.ownerId, e.tellId);
         if (ring) this.strokesAfter.add(ring); // (drawn on the frame carrying its last step; gone from the next)
       }),
@@ -1143,7 +1151,7 @@ export class InkVfx implements VfxSystem {
         const t = this.eventTime?.() ?? this.previousTime ?? 0;
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.lit(t);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.lit(t);
-        this.cutMarks.light(e.ownerId, e.tellId, t); this.wispTells.light(e.ownerId, e.tellId, t);
+        this.cutMarks.light(e.ownerId, e.tellId, t); this.wispTells.light(e.ownerId, e.tellId, t); this.huntMarks.lit(e.ownerId, e.tellId);
         const ring = this.landing(e.ownerId, e.tellId);
         if (ring && ring.litAt !== ring.litAt) {
           // His landing: its ring lit at his true reach on this frame, and his ink shock starting (harmless aftermath).
@@ -1209,6 +1217,9 @@ export class InkVfx implements VfxSystem {
         this.ground(s, 0.035);
       }),
       bus.on('teleport', e => {
+        // A hunter's marked arrival during a hunt: its spot and its cut drawn over the canes; its vanish withdraws it.
+        if (e.phase === 'appear') this.huntMarks.appear(e, (this.actor(e.actorId)?.ninjaClass ?? 'phantom') === 'phantom');
+        else this.huntMarks.withdraw(e.actorId);
         // An echo he summoned (`summonedBy`) that is struck and vanishes in the same tick dissolves in a burst of ink.
         if (e.phase === 'vanish') {
           const echo = this.actor(e.actorId), struck = this.struckAt.get(e.actorId);
@@ -1237,6 +1248,7 @@ export class InkVfx implements VfxSystem {
         s.pos.y += 1.05;
       }),
       bus.on('teleportCancelled', e => {
+        this.huntMarks.withdraw(e.actorId); // (withdrawn on the step the hunt withdraws it)
         this.portals.cancel(e);
         this.closePortal(e.actorId, e.portalId);
         // A cancelled portal takes its own mark with it, whatever the reason (a feint's fake, or 'blocked' / 'moved' /
@@ -1261,7 +1273,7 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('swipe', e => {
         // An enemy's swipe is published on its hurting tick: its telegraph's cue is drawn through this frame, then gone.
-        this.resolveTells(e.ownerId);
+        this.resolveTells(e.ownerId); this.huntMarks.struck(e.ownerId);
         this.swipe(e);
       }),
       bus.on('chargeStart', e => {
@@ -1274,9 +1286,10 @@ export class InkVfx implements VfxSystem {
         this.ground(s, 0.09); s.radius = e.radius; s.power = unit(e.charge);
         this.dust(s.pos, 1.52, false, false); this.shake(0.39 + s.power * 0.27);
       }),
-      bus.on('hit', e => { this.resolveTells(e.attackerId); this.struckAt.set(e.targetId, this.eventTime?.() ?? this.previousTime ?? 0); this.hit(e); }),
+      bus.on('hit', e => { this.resolveTells(e.attackerId); this.huntMarks.struck(e.attackerId); this.struckAt.set(e.targetId, this.eventTime?.() ?? this.previousTime ?? 0); this.hit(e); }),
       bus.on('deflect', e => {
         this.resolveTells(e.attackerId); // (its contact: a guarded or dodged strike has resolved too)
+        this.huntMarks.struck(e.attackerId);
         if (e.guard) {
           // What met the guard is `kind` alone (#246; read optionally until the contract has it): a thrown shuriken or
           // Fire ricochets, anything else (a sword, or no kind) only clangs. No trail is touched here: the projectile's
@@ -2250,7 +2263,7 @@ export class InkVfx implements VfxSystem {
     if (s.struckAt === s.struckAt) return;
     s.struckAt = Infinity; this.tellsAfter.add(s);
   }
-  private framesDrawn() { this.endsAfter.drawn(); this.warningsAfter.drawn(); this.meteorsAfter.drawn(); this.litAfter.drawn(); this.strokesAfter.drawn(); this.tellsAfter.drawn(); }
+  private framesDrawn() { this.huntMarks.drawn(); this.endsAfter.drawn(); this.warningsAfter.drawn(); this.meteorsAfter.drawn(); this.litAfter.drawn(); this.strokesAfter.drawn(); this.tellsAfter.drawn(); }
   private endEncounterFn = (id: number) => this.endEncounter(id);
   private clearWarningsFn = (id: number) => this.clearWarnings(id);
   private clearWarnings(id: number) {
@@ -2560,9 +2573,11 @@ export class InkVfx implements VfxSystem {
     // The cleanups queued before the last drawn frame: that frame showed their step; from this one, gone.
     this.endsAfter.run(this.endEncounterFn); this.warningsAfter.run(this.clearWarningsFn);
     this.meteorsAfter.run(dropMeteor); this.litAfter.run(dropTell); this.strokesAfter.run(dropStroke); this.tellsAfter.run(dropStroke);
+    this.huntMarks.update();
     // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again.
     if (this.ended) projectiles = undefined;
     this.views = views; this.projectiles = projectiles;
+    this.huntMarks.follow(this.actorFn);
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
     // Stamped with the end of its step (the event clock); measured against the committed sim time of this render (the
@@ -2813,6 +2828,8 @@ export class InkVfx implements VfxSystem {
       for (let i = 0; i < this.views.length; i++) if (this.views[i].kind === 'player') { player = this.views[i]; break; }
       this.offscreen.draw(c, w, h, _time, this.camera, player, this.frameDt);
     }
+    // The hunt's ground warnings, over the canes (and over every scene pass and post: this overlay is drawn last).
+    if (this.huntMarks.active) this.huntMarks.draw(c, project, this.actorFn);
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i]; if (!s.life) continue;
       if (s.type === 'appear' && this.camera && (s.id !== this.bossActor || this.exposedAt === undefined)) {
