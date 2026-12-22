@@ -52,10 +52,11 @@ export const EMPRESS_WOODS = {
   walls: 4,
   contain: 3,
   water: 1.2,
-  tree: { space: 3.7, clear: 2.1, scale: [0.95, 1.5] as const },
+  tree: { space: 3.7, clear: 2.1, gap: 1.45, scale: [0.95, 1.5] as const },
   /** `near`: within so many m of the road, the trail or the glade the shrubs are small (the camera stands among them) */
-  under: { step: 3.4, clear: 0.4, near: 7 },
-  growth: { above: 8.8, rise: 5, max: 34, floorMax: 60, edge: 0.6 },
+  under: { step: 3.4, clear: 0.4, near: 3 },
+  /** `edge`: it begins so many m from the open ground, where the large shrubs do: what slows and hides him is what he sees */
+  growth: { above: 8.8, rise: 5, max: 34, floorMax: 60, edge: 2 },
 } as const;
 
 const along = (line: readonly P2[], x: number, z: number): number => {
@@ -153,6 +154,7 @@ export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] 
     const scale = lerp(W.tree.scale, u[0]), seed = seedOf(u[1]), y = h(x, z);
     if (inCrownLane(h, x, y, z, scale) || (toCastle(x, z) < W.castle.far && y + 1.8 > W.castle.top - W.castle.under)) continue;
     const r = trunkBaseRadius('maple', scale, seed) as number;
+    if (!clearOf(x, z, r + W.tree.gap)) continue; // (a body passes beside every trunk, however thick)
     const k = `${Math.floor(x / 6)},${Math.floor(z / 6)}`;
     cell.set(k, [...(cell.get(k) ?? []), [x, z]]);
     P.decor('maple', x, z, { y, scale, seed, yaw: u[2] * Math.PI * 2, tag: EMPRESS_WOODS_TAG });
