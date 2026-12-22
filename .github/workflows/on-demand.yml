@@ -4,7 +4,7 @@ name: Tests on demand
 # that don't have this file yet, and so that its results never mix with a pull request's own checks.
 # It RUNS the code of that commit: only start it for commits of our own branches. It has a read-only token, keeps no
 # credentials in the checkout and uses no shared cache, so a branch can't leave anything behind for main.
-# Green means: the types are clean, every filter named files that vitest really collects, and at least one test ran.
+# Green means: the types are clean, and for every filter at least one test really ran. Files in which nothing ran are named.
 run-name: "on demand [${{ inputs.tag }}] ${{ inputs.sha }}"
 on:
   workflow_dispatch:
@@ -83,7 +83,7 @@ jobs:
       - run: npm ci
       - name: Every filter must name test files that vitest collects
         run: |
-          read -ra filters <<< "$PATHS"
+          read -ra filters <<< "$(tr -s '[:space:]' ' ' <<< "$PATHS")" # line breaks count as spaces
           for f in "${filters[@]}"; do
             [[ "$f" =~ ^[A-Za-z0-9_./][A-Za-z0-9_./-]*$ ]] || { echo "not a path filter: $f"; exit 1; }
             n=$(npx vitest list --filesOnly "$f" | grep -c '\.test\.ts' || true)
@@ -92,7 +92,7 @@ jobs:
           done
       - name: vitest
         run: |
-          read -ra filters <<< "$PATHS"
+          read -ra filters <<< "$(tr -s '[:space:]' ' ' <<< "$PATHS")" # line breaks count as spaces
           [ "$LONG" = true ] && export JOURNEY_LONG=1
           # with few files a machine may get none: the verdict below counts what really ran on all of them
           extra=(); [ ${#filters[@]} -gt 0 ] && extra=(--passWithNoTests)
@@ -119,20 +119,23 @@ jobs:
         env:
           TYPES: ${{ needs.types.result }}
           TESTS: ${{ needs.tests.result }}
+          PATHS: ${{ inputs.paths }}
         run: |
           node -e '
             const fs = require("fs"), path = require("path");
             const files = fs.existsSync("ran") ? fs.readdirSync("ran").map((d) => path.join("ran", d, "ran.json")).filter((f) => fs.existsSync(f)) : [];
-            let ran = 0, skipped = 0; const idle = [];
+            let ran = 0, skipped = 0; const idle = [], busy = [];
             for (const f of files) for (const t of JSON.parse(fs.readFileSync(f, "utf8")).testResults) {
               const n = t.assertionResults.filter((a) => a.status === "passed" || a.status === "failed").length;
               ran += n; skipped += t.assertionResults.length - n;
-              if (!n) idle.push(t.name.replace(/^.*?\/src\//, "src/"));
+              (n ? busy : idle).push(t.name.replace(/^.*?\/src\//, "src/"));
             }
             console.log(`tests that ran: ${ran}, skipped: ${skipped}, reports: ${files.length}`);
             for (const f of idle) console.log(`NOTHING RAN in ${f} (long form only?)`);
-            const { TYPES, TESTS } = process.env;
+            const { TYPES, TESTS, PATHS } = process.env;
+            const empty = PATHS.split(/\s+/).filter((f) => f && !busy.some((b) => b.includes(f)));
+            for (const f of empty) console.log(`no test ran for the filter ${f}: this is not a pass`);
             console.log(`types: ${TYPES}, tests: ${TESTS}`);
             if (!ran) console.log("no test ran: this is not a pass");
-            process.exit(ran > 0 && TYPES === "success" && TESTS === "success" ? 0 : 1);
+            process.exit(ran > 0 && !empty.length && TYPES === "success" && TESTS === "success" ? 0 : 1);
           '
