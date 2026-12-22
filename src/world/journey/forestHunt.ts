@@ -4,7 +4,8 @@
 // the east wall, the tarn): it REPLACES what the old forest loop built inside the forest's floor — never renumbering anything
 // else of the journey (every record it removes keeps its id, unused; every record it adds takes a fresh id after the last).
 //  - RETIRED (inside the floor's outline): the snow road's forest pieces, the palisade, the road torii, the stepping stones,
-//    the rocks standing more than 2 m over their ground, every bamboo decor (World Art's renderer scatters the canes itself
+//    every solid rock (tag 'rock') centred in the hunt's bounds (`huntRock`: a player on one could rest where no hunter can
+//    arrive; the small decor stones stay), every bamboo decor (World Art's renderer scatters the canes itself
 //    from the hunt's record, 1.0 per m²), the road's lanterns, every thicket zone; F1–F5's 15 phantoms (their ids re-posted
 //    as 15 of the hunters); the main river's leg-3 ford stones the spur now stands on (the terrain coder's list).
 //  - BUILT: the trails (`Level.paths`, `forest-trail-*`, the lit way `main`), lanterns (lit at the way's true exits, dark at
@@ -485,7 +486,15 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   level.spawns.enemies.splice(insertAt, 0, ...hunterRecords);
   for (const o of old) if (!placed.some((p) => idOfD.get(p.di) === o.id)) replaced('enemy', o.id, 'removed');
 
-  // (5) THE HUNT
+  // (5) THE HUNT — and NO SOLID ROCK IN IT (the lead's ruling: on many a player stood where no hunter can arrive). The scatter
+  // runs before the stretch, on ground these bounds do not exist on yet, so the forest leaves its rocks out here, by the very
+  // polygon it writes as `bounds`: true on every seed. AFTER the posts, which keep clear of solids: no hunter moves for it.
+  const scattered = level.solids.filter((s) => huntRock(huntBounds, s));
+  for (const s of scattered) {
+    rec.removed.solids.push(s.id);
+    replaced('solid', s.id, 'removed');
+  }
+  level.solids = level.solids.filter((s) => !scattered.includes(s));
   level.hunts = [
     ...(level.hunts ?? []).filter((h) => h.id !== F.id),
     {
@@ -642,6 +651,10 @@ export function floodFrom(hf: Heightfield, water: PhysicsWorld, x0: number, z0: 
     return c >= 0 && r >= 0 && c < C && r < R && !!seen[c + r * C];
   };
 }
+
+/** a solid rock on the hunters' ground: tag 'rock', its box's centre (x, z) inside the hunt's bounds */
+export const huntRock = (bounds: { x: number; z: number }[], s: Solid): boolean =>
+  s.tag === 'rock' && inPolygon(bounds, (s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2);
 
 export function inPolygon(P: { x: number; z: number }[], x: number, z: number): boolean {
   let c = false;
