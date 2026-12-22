@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Heightfield } from '../../core/terrain';
+import { parsePrebuilt, prebuiltJson } from '../../game/prebuiltLevel';
 import { buildJourney } from '../../world/ascent/journey';
 import { NORTH_LIFT, NORTH_LIFT_OF } from '../../world/northLift';
 import { RoofMask } from '../vfx/snow';
@@ -125,6 +126,27 @@ it.each([false, true])('dresses the hall in one draw without changing the level 
   expect(mask.covered(-35, 70 + dy, 852)).toBe(0);
   expect(mask.covered(-35, roof.max.y + 1, 842)).toBe(0);
   mask.dispose();
+  // The public build parses a fresh object without the builder's WeakMap.
+  // Compare all vertices too: a roof or a stair may still set an extreme
+  // even if a painting between them has slipped under the floor.
+  const shipped = parsePrebuilt(prebuiltJson(level));
+  expect(NORTH_LIFT_OF.has(shipped)).toBe(false);
+  const base = ground(shipped.terrain, new T.MeshBasicMaterial(), shipped.solids);
+  load.mockImplementationOnce((_url, onLoad) => {
+    const copy = new T.Texture<HTMLImageElement>();
+    onLoad?.(copy);
+    return copy;
+  });
+  const parsed = audienceHall(shipped, new Heightfield(shipped.terrain), base.geometry)!;
+  await parsed.ready;
+  const back = parsed.mesh.geometry;
+  g.computeBoundingBox(); back.computeBoundingBox();
+  expect(back.boundingBox!.min.y).toBe(g.boundingBox!.min.y);
+  expect(back.boundingBox!.max.y).toBe(g.boundingBox!.max.y);
+  expect(back.attributes.position.count).toBe(position.count);
+  expect(position.array.every((v, i) => v === back.attributes.position.array[i])).toBe(true);
+  back.dispose(); parsed.mesh.material.dispose();
+  base.geometry.dispose(); base.material.dispose();
   g.dispose(); mesh.material.dispose();
   expect(dispose).toHaveBeenCalledTimes(1);
 }, 60_000);
