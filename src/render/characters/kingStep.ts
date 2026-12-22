@@ -28,6 +28,9 @@ class Boot {
 // speed still skates: advance by distance travelled and hold each contact
 // in world space, even on the curved part of the charge.
 export class KingStep {
+  // The Berserker uses the King's bounding footfall but has shorter shins,
+  // a narrower base and his own double-cleaver torso performance.
+  constructor(private readonly light = false) {}
   private boots = [new Boot(), new Boot()];
   private origin = new T.Vector3();
   private target = new T.Vector3();
@@ -49,6 +52,11 @@ export class KingStep {
   swing = 0;
   drive = 0;
   private clock = 0;
+  private released = false;
+
+  releaseFootLocks() {
+    this.released = true;
+  }
 
   // Store the hip centre in offset. Both stance and swing use the same
   // reach, but the former preserves horizontal contact, the latter lift.
@@ -71,7 +79,9 @@ export class KingStep {
     const load = a === 'recover' ? 1 - smoothstep(0, 0.52, p) : v.telegraph === 'slam' ? smoothstep(0.14, 0.91, p) : 0;
     const hack = a === 'attack' ? Math.sin(p * Math.PI) * (v.comboIndex === 1 ? 1 : -1) : 0;
     const travel = Math.hypot(pos.x - this.origin.x, pos.z - this.origin.z);
-    const reset = !this.ready || travel > 1.5;
+    const wake = this.released;
+    this.released = false;
+    const reset = wake || !this.ready || travel > 1.5;
     // Both the original walk-only pursuit and the faster run publish
     // ground velocity. A flurry step or pivot creep isn't a running stride.
     const rush = a === 'rush';
@@ -112,14 +122,15 @@ export class KingStep {
     this.origin.copy(pos);
     // One beat per footfall. Longer bounds, not faster playback, once
     // the foot can no longer stay down for the entire opposing swing.
-    const stepLength = rush ? 3.4 : Math.max(0.49 + 0.225 * speed, speed / 4.1);
-    const stance = Math.min(1, 1.52 / stepLength);
+    const stepLength = rush ? (this.light ? 2.9 : 3.4) : Math.max(0.49 + 0.225 * speed, speed / 4.1);
+    const stance = Math.min(1, (this.light ? 1.02 : 1.52) / stepLength);
     const starting = stride && (!this.running || reset);
     if (starting) {
       // For a lateral start, push off the boot already in front. The
       // trailing leg would reach full extension before its first release.
       const rightLeads = !reset && Math.sin(target) < -0.35;
-      this.beat = rush ? 0.18 : rightLeads ? 1.36 : 0.36;
+      // A far-away rest invalidates world anchors, not the stride phase.
+      if (!wake || !this.running) this.beat = rush ? 0.18 : rightLeads ? 1.36 : 0.36;
       this.entry = reset ? 1 : 0;
     }
     if (stride) this.entry = Math.min(1, this.entry + dt / (rush ? 0.095 : 0.145));
@@ -132,17 +143,17 @@ export class KingStep {
     const spine = r.parts.chest.parent!;
     const lean = 0.27 * this.drive * (1 - charge);
     const torque = 0.31 * this.swing + 0.43 * twist + 0.21 * this.pivot;
-    spine.rotateX(0.061 + 0.35 * charge + 0.18 * load + lean);
-    spine.rotateY(0.46 * hack + 0.24 * stagger + torque);
+    if (!this.light) spine.rotateX(0.061 + 0.35 * charge + 0.18 * load + lean);
+    spine.rotateY(this.light ? torque : 0.46 * hack + 0.24 * stagger + torque);
     spine.rotateZ(-0.065 * this.swing);
     r.parts.hood.parent!.rotateY(1.1 * stagger + 0.77 * twist + 0.36 * this.pivot - torque);
-    r.parts.hood.parent!.rotateX(-0.54 * lean);
+    if (!this.light) r.parts.hood.parent!.rotateX(-0.54 * lean);
     const hips = r.parts.hips.matrixWorld.elements;
     if (v.grounded) {
       const bounce =
         this.drive * (0.087 * Math.sin(wave - 0.63) ** 2 - 0.025) +
         (1 - this.weight) * 0.014 * Math.sin(this.clock * 2.73);
-      r.scene.position.y += 0.839 + bounce - 0.072 * charge - 0.078 * load - 0.048 * Math.abs(hack) - hips[13];
+      r.scene.position.y += (this.light ? 0.845 : 0.839) + bounce - 0.072 * charge - 0.078 * load - 0.048 * Math.abs(hack) - hips[13];
     } else r.scene.position.y += 0.873 - hips[13];
     r.scene.updateMatrixWorld(true);
     if (!v.grounded) {
@@ -153,7 +164,7 @@ export class KingStep {
         contacts.solve(
           ankle,
           this.target.set(
-            sign * (0.62 - 0.275 * fold),
+            sign * (this.light ? 0.33 - 0.14 * fold : 0.62 - 0.275 * fold),
             0.148 + fold * (0.284 + 0.121 * sign),
             -0.41 * fold + 0.16 * sign,
           ),
@@ -170,9 +181,9 @@ export class KingStep {
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i],
         s = i ? -1 : 1;
-      const width = 0.68 - 0.373 * charge - 0.17 * Math.abs(this.pivot);
+      const width = this.light ? 0.391 - 0.161 * charge : 0.68 - 0.373 * charge - 0.17 * Math.abs(this.pivot);
       b.goal
-        .set(s * width, 0, 0.125 - 0.078 * s + 0.35 * charge * (i ? -1 : 1))
+        .set(s * width, 0, 0.125 - (this.light ? 0.226 : 0.078) * s + 0.35 * charge * (i ? -1 : 1))
         .applyAxisAngle(up, yaw)
         .add(pos);
       if (reset) {
@@ -188,7 +199,7 @@ export class KingStep {
         error = gap;
       }
     }
-    if (!stride && this.running) {
+    if (!stride && this.running && !wake) {
       // Finish the airborne step first, then widen the support for the tell.
       // Both steps start at the displayed contact, not the overhanging goal.
       this.index = this.boots[0].lift > this.boots[1].lift ? 0 : 1;
@@ -212,7 +223,7 @@ export class KingStep {
       if (stride) {
         const phase = (this.beat + i) % 2;
         const span = stepLength * stance;
-        const width = 0.34 - 0.075 * run - 0.095 * cross;
+        const width = (this.light ? 0.232 : 0.34) - 0.075 * run - 0.095 * cross;
         if (phase < stance) {
           if (reset || (!starting && b.swinging)) {
             // Land at the same world point even when contact was between frames.
@@ -354,7 +365,7 @@ export class KingStep {
         b.ankle.x = this.offset.x + this.target.x;
         b.ankle.z = this.offset.z + this.target.z;
       }
-      const spread = 3.1 - 2.84 * Math.max(charge, this.weight);
+      const spread = this.light ? 0.62 - 0.38 * this.weight : 3.1 - 2.84 * Math.max(charge, this.weight);
       contacts.solve(foot, b.ankle, true, this.pole.set((i ? -1 : 1) * spread, 0.27, 1), b.rotation);
     }
     this.running = stride;
