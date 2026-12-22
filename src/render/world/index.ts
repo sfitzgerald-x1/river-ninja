@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { GHOST_LAYER, Sight } from '../ink/sight';
-import { gorgeBanks } from '../ink/nib';
+import { gorgeBanks, withNib } from '../ink/nib';
 import { reedBeds } from './confluence';
 import { tributaries } from './tributary';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
@@ -12,8 +12,9 @@ import { cemetery, cemeterySolids } from './cemetery';
 import { shrineFog } from './cemetery/fog';
 import { WalkingPaths } from './paths';
 import { caneBarrier } from './forestLoop';
-import { huntFloor, plantFloor } from './forestFloor';
+import { huntFloor, plantFloor, snowFloor } from './forestFloor';
 import { forestCanes } from './forestCanes';
+import { forestReeds } from './forestReeds';
 import { naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
@@ -28,6 +29,7 @@ import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
 import { Village, runFaces, villageDecor, villageSolid } from './village';
+import { stablePieces, drawStables } from './stables';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
 import { trunkBaseRadius } from '../../world/trunks';
@@ -56,6 +58,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private updateFog?: ReturnType<typeof surveyFog>;
   private grove?: Grove;
   private village?: Village;
+  private stables: T.Mesh[] = [];
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
   private mistBed?: ReturnType<typeof shrineFog>;
@@ -147,10 +150,18 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     Object.assign(wash.uniforms, contact(level, field));
     const hunt=huntFloor(level);
-    const paths = new WalkingPaths(level.paths,level.solids,hunt);
+    const snow=hunt && snowFloor(level,hunt);
+    const paths = new WalkingPaths(level.paths,level.solids,snow);
     const stand=hunt && plantFloor(level,hunt,terrain,paths);
     const pathMap = paths.texture(level.terrain, level.solids, level.rivers,stand?.roots);
-    if(stand) wash.defines.CANE_FLOOR=1;
+    if(stand) {
+      wash.defines.CANE_FLOOR=1;
+      const apron=new T.Box2();
+      for(const h of snow && 'plots' in snow ? snow.plots : level.hunts!)
+        for(const {x,z} of h.bounds) apron.expandByPoint(new T.Vector2(x,z));
+      wash.uniforms.caneBounds={value:new T.Vector4(apron.min.x,apron.min.y,apron.max.x,apron.max.y)};
+      if(!spill) withNib(wash);
+    }
     if (pathMap) {
       wash.defines.WALKING_PATHS = 1;
       wash.uniforms.pathMap = { value: pathMap };
@@ -206,6 +217,7 @@ export class InkWorldRenderer implements WorldRenderer {
       for(const bush of rim.clumps) batch(bush,f=>f.markProp(()=>f.litter(bush.leaves,true)),true);
     }
     for(const face of scarps.faces) batch(face,f=>f.escarpment(face,terrain));
+    if(stand) for(const bed of forestReeds(level,terrain,paths)) batch(bed,f=>f.litter(bed.blades,true),true);
     for(const patch of undergrowth(level,terrain,paths,scarps.faces,underpaint))
       batch(patch,f=>{
         if(patch.tall) f.markProp(()=>f.litter(patch.leaves,true));
@@ -217,6 +229,7 @@ export class InkWorldRenderer implements WorldRenderer {
       batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'chips'),true);
     }
     for(const s of runFaces(walls)) batch(s.box.min,f=>f.runCrest(s));
+    const stable = stablePieces(walls);
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
     const fitted=rockJoints(walls);
     const memorials=cemeterySolids(walls);
@@ -232,7 +245,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.mistBed=shrineFog(level,terrain,field,events,eventTime);
       if(this.mistBed) this.root.add(this.mistBed.mesh);
     }
-    for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)) {
+    for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)) {
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
@@ -334,7 +347,7 @@ export class InkWorldRenderer implements WorldRenderer {
       return variant;
     };
     if(hasVillage) {
-      this.village=new Village(level,plainInstances ??= instanceWash(),crop.stamps,this.sight);
+      this.village=new Village(level,plainInstances ??= instanceWash(),crop.stamps,this.sight,stable);
       for(const mesh of this.village.meshes) if(mesh.instanceColor) mesh.material=tintedInstances ??= instanceWash();
       this.root.add(...this.village.meshes,...this.village.lights);
     }
@@ -351,6 +364,12 @@ export class InkWorldRenderer implements WorldRenderer {
         this.rubble.push(hall.sparks);
         this.animated.push(hall.sparks.material);
       }
+    }
+    if (stable) {
+      const yard = drawStables(stable, floor.geometry);
+      this.stables = yard.meshes;
+      this.root.add(...this.stables);
+      this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
     }
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events, () => plainInstances ??= instanceWash());
     if (this.rites) for (const bell of this.rites.bells.values()) this.cover.push(...bell.roofs);
@@ -400,7 +419,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(...this.stems.meshes);
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
-    if(hunt && stand) this.canes=forestCanes(level,hunt,stand.roots,scene,this.root,this.cover);
+    if(snow && stand) this.canes=forestCanes(level,snow,stand.roots,scene,this.root,this.cover);
     const falls=level.falls??[];
     const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003));
     const joins=tributaries(level);
@@ -472,6 +491,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.leaves?.update(camera.position, time);
     this.hearth?.update(camera.position,time);
     this.village?.update(camera,time);
+    for (const mesh of this.stables) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 250;
     const simDt=this.rustle?.update(time);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
@@ -532,7 +552,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
     this.cover = [];
     this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.vineMeshes = [];
-    this.hearth = undefined; this.village=undefined;
+    this.hearth = undefined; this.village=undefined; this.stables=[];
     this.clouds = undefined;
     this.sky = undefined; this.leaves = undefined; this.updateFog = undefined;
     this.restore?.(); this.restore = undefined;

@@ -284,7 +284,7 @@ export class Grove {
     this.fade = new FoliageFade(journey ? HORIZON.journey : HORIZON.ascent);
     const terrain = this.terrain = new Heightfield(level.terrain);
     const winter=!!snowBand(level.backdrop);
-    const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, zone?: Zone, hillside = false, snow = false) => {
+    const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, zone?: Zone, hillside = false, snow = false, tag?: string) => {
       // Include the outer blades, not just the root. Cull after drawing
       // placement randomness so nearby cover keeps its original seed.
       // A dry path through a paddy still grants concealment. Its fallback
@@ -382,7 +382,7 @@ export class Grove {
           anchor=matrix.clone();
           matrix.setPosition(p.x+stem.elbow.x,stem.top-.08-scaffoldHeight*scale,p.z+stem.elbow.z);
         }
-        this.trees.push({ kind, seed, stem, matrix:anchor, scenery: !rigid, glade: p===gladeTree });
+        this.trees.push({ kind, seed, stem, matrix:anchor, scenery: !rigid, glade: p===gladeTree, tag });
       }
     };
     const loop=!huntFloor(level) && level.solids.some(s=>s.tag==='forest-palisade');
@@ -415,7 +415,7 @@ export class Grove {
           else if(d.tag==='fern'||d.tag==='sasa') plantKind=d.tag;
         }
         plant(plantKind, pos, scale, yaw, seed, undefined, kind==='bamboo' && !!d.tag?.split(' ').includes('slope'),
-          winter && kind==='bamboo' && d.leg===4);
+          winter && kind==='bamboo' && d.leg===4, d.tag);
       }
     }
     // Thickets describe stealth, not extra stems. Leave walkways exactly

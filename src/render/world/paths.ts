@@ -89,7 +89,7 @@ export class WalkingPaths {
   private readonly strokes: Stroke[]=[];
   /** Where three trails or more meet: the crooks are rounded there. */
   private readonly forks:{x:number;z:number}[]=[];
-  constructor(paths?: readonly LevelPath[],solids:readonly Solid[]=[],private readonly hunt?:Hunt) {
+  constructor(paths?: readonly LevelPath[],solids:readonly Solid[]=[],private readonly hunt?:Pick<Hunt,'trails'|'clearings'>) {
     if (!paths) return;
     // A forest crossing is 'boards' from node to node, far past its deck.
     // Tread the ground up to the planks; texture() clips the built deck.
@@ -109,7 +109,7 @@ export class WalkingPaths {
       }
     for(const [k,m] of met) if(m.trail && m.ends>2) { const [x,z]=k.split(',').map(Number); this.forks.push({x,z}); }
     const joins=(p:{x:number;z:number})=>{const m=met.get(key(p));return !!m && m.trail && m.ends>1;};
-    const crossings=solids.filter(s=>s.tag==='bridge'||s.tag==='ford-paving'||s.tag==='stepping-stone'||s.tag==='temple-step');
+    const crossings=solids.filter(s=>s.tag==='bridge'||s.tag==='bridge-span'||s.tag==='ford-paving'||s.tag==='stepping-stone'||s.tag==='temple-step');
     for(const path of paths) {
       if (!(path.width>0)) continue;
       const points=trail(path);
@@ -341,7 +341,7 @@ export class WalkingPaths {
     // World’s steps can be wider than the walked band, and authored deck
     // points can be on the first/last plank rather than at their edges.
     for(const {tag,box:{min,max}} of solids) {
-      if (tag!=='bridge' && tag!=='temple-step') continue;
+      if (tag!=='bridge' && tag!=='bridge-span' && tag!=='temple-step') continue;
       const left=Math.max(0,Math.ceil((min.x-data.originX)*sx-.5));
       const right=Math.min(width,Math.ceil((max.x-data.originX)*sx-.5));
       const first=Math.max(0,Math.ceil((min.z-data.originZ)*sz-.5));

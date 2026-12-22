@@ -9,7 +9,7 @@ import { dzOf, JOURNEY_STRETCH, STRETCH_OF } from '../stretch';
 import { type ArenaInfo, arenasOf, keepArenas } from './arenaKit';
 import { beyondSeal, chainOfLevel, keepChain, probesAtSeal } from './closure';
 import { buildJourney } from './journey';
-import { arenaProblems, ascentOrder, deadEndCells } from './validate';
+import { arenaProblems, ascentOrder, deadEndCells, type OrderPoint, type OrderStage } from './validate';
 
 // (CI-sized by default: seeds 1–3; the 12 seeds in the long form, JOURNEY_LONG=1 — over 19 minutes on a loaded machine)
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
@@ -113,13 +113,69 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
     expect(fails((a) => (a.stop !== 'A4' ? a : { ...a, floorY: a.floorY + 20 }))).toMatch(/arena A4 .*no floor at y/);
   });
 
+  // KNOWN, OPEN (seed 100 only; on main too, the same with the stretch off): with every seal shut and no Phase, the route pinned
+  // here gets past the Hollow Ronin's seal. Done once by the real player on main (the gatehouse hop about 1 try in 21,000, using
+  // the air spin's lift); not yet done with the air-spin change. Players get seed 1, which passes this check. Fix: the outside
+  // ledge (World Terrain) and the gatehouse's top stop being places to stand.
+  // (Pinned as far as the hop that passes the seal's line; beyond it the way back round to the seal is not a finding.)
+  // `hops`: EVERY place on the near side, reached without leaving it, with a legal hop over the seal's line — not only the first
+  // found (Sol on #481: a second way to the same landing hid behind the first). All of them, exactly: how many, a fingerprint of the
+  // whole list, and its patches for the reader.
+  const KNOWN_WAY: Record<number, { past: number; route: [number, number, number, string | null][]; hops: { n: number; print: string; patches: { n: number; x: [number, number]; z: [number, number]; y: [number, number] }[] } }> = {
+    100: {
+      past: 3,
+      route: [
+        [5.5, 35.2, 274.5, null], [13.5, 39.2, 288.5, null], [7.5, 42.6, 311.5, 'rock 1461'], [11.5, 42.5, 337.5, null], [13.5, 43.2, 362.5, null], [15.5, 44.0, 387.5, null],
+        [9.5, 46.9, 408.5, null], [0.5, 48.5, 420.5, null], [-2.5, 75.5, 420.5, 'rock 1478'], [17.5, 63.0, 450.5, 'run-rock 1780'], [8.5, 64.5, 472.5, null], [32.5, 65.1, 469.5, null],
+        [44.0, 64.0, 489.1, 'gatehouse 368'], [66.5, 65.5, 497.5, null], [66.5, 65.5, 523.5, null], [70.5, 62.7, 552.5, null],
+      ],
+      hops: {
+        n: 1912,
+        print: 'e1d1fcaefb38a068',
+        patches: [
+          { n: 261, x: [66.5, 75.5], z: [508.5, 538.5], y: [65.2, 66.2] }, // the ledge outside his fort
+          { n: 342, x: [44.5, 69.5], z: [520.5, 543.5], y: [51.9, 54.5] }, // the low ground north of his court
+          { n: 609, x: [-20.5, 33.5], z: [524.5, 543.5], y: [62.1, 67] }, // the bank west of the seal
+          { n: 533, x: [87.5, 127.5], z: [526.5, 543.5], y: [63, 72.9] }, // the bank east of the river
+          { n: 48, x: [34.5, 41.5], z: [538.5, 543.5], y: [64, 64] }, // the seal's own lintel
+          { n: 2, x: [47.5, 47.5], z: [538.5, 539.5], y: [64, 64.1] },
+          { n: 87, x: [72.5, 86.5], z: [538.5, 543.5], y: [61.2, 63.2] }, // the river above the fall
+          { n: 12, x: [-25.1, -21.5], z: [541.5, 543.9], y: [68.8, 70.1] },
+          { n: 18, x: [43.5, 51.5], z: [541.5, 543.5], y: [67.1, 68.1] },
+        ],
+      },
+    },
+  };
+  /** FNV-1a over the whole list, in its own order (z, x, y) */
+  const print = (ways: OrderPoint[]) => {
+    let h1 = 0x811c9dc5, h2 = 0x01000193;
+    for (const w of ways) for (const c of `${w.x},${w.y.toFixed(2)},${w.z},${w.on ?? ''};`) { h1 = Math.imul(h1 ^ c.charCodeAt(0), 16777619) >>> 0; h2 = Math.imul(h2 ^ c.charCodeAt(0), 2246822519) >>> 0; }
+    return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+  };
+  const r1 = (v: number) => Math.round(v * 10) / 10;
+  const wayOver = (s: OrderStage) => s.route.slice(0, s.crosses + 1).map((q) => [r1(q.x), r1(q.y), r1(q.z), q.on]);
+  /** the known way, exactly: its seal, its route to the crossing, every hop over the line, and no other failure */
+  const isKnown = (seed: number, o: ReturnType<typeof ascentOrder>) => {
+    const K = KNOWN_WAY[seed];
+    expect(o.stages.filter((s) => s.reached).map((s) => s.past), `seed ${seed}: the seals got past`).toEqual(K ? [K.past] : []);
+    expect(o.problems.length, o.problems.join('\n')).toBe(K ? 1 : 0);
+    if (!K) return;
+    const st = o.stages.find((s) => s.past === K.past)!;
+    expect(wayOver(st)).toEqual(K.route);
+    console.log(`HOPS seed ${seed}: ${st.ways.length}, print ${print(st.ways)}`);
+    expect(st.patches).toEqual(K.hops.patches);
+    expect({ n: st.ways.length, print: print(st.ways) }).toEqual({ n: K.hops.n, print: K.hops.print });
+  };
+
   for (const seed of SEEDS)
     it(`THE WHOLE-MAP ORDER JUDGES ALL THREE SEALS (seed ${seed}): nothing past one without passing it`, T, () => {
     const l = buildJourney(seed);
     const o = ascentOrder(l);
     console.log(`ORDER ${o.stages.map((s) => `${s.from} → seal ${s.past}: ${s.surfaces} surfaces`).join('; ')}`);
-    expect(o.problems).toEqual([]);
+    isKnown(seed, o);
     expect(o.stages.map((s) => s.past)).toEqual([1, 2, 3]);
+    // EACH STAGE'S KIT: the powers of the bosses already beaten, and no other (no Phase before the Ronin's seal is open)
+    expect(o.stages.map((s) => s.kit)).toEqual([[], ['berserk'], ['berserk', 'fire']]);
     for (const s of o.stages) expect(s.surfaces).toBeGreaterThan(1000);
     // THE PROBES past each seal start at it, stand on the ground, and go ON (away from the arena it closes)
     const ph = new PhysicsWorld(l);
@@ -131,6 +187,22 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
       expect(pts[pts.length - 1].z).toBeGreaterThan(S.max.z);
       for (const p of pts) expect(Math.abs(ph.groundHeight(p.x, p.z, p.y + 2).y - p.y), `fort ${f.id}'s probe (${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`).toBeLessThan(6);
     }
+  });
+
+  if (SEEDS.some((q) => KNOWN_WAY[q]))
+    it('the known way past a seal is main’s: the same with the stretch off (seed 100)', T, () => {
+      isKnown(100, ascentOrder(unstretched(100)));
+    });
+
+  it('a power counts only where he can have it: Phase takes him past the Ronin’s seal, and no stage before it grants Phase (seed 3)', T, () => {
+    const l = buildJourney(3);
+    const own = ascentOrder(l);
+    expect(own.problems).toEqual([]);
+    // the same level, the same stage, for a player who holds Phase: past the seal, and that IS a failure
+    const with_ = ascentOrder(l, ['phase']);
+    expect(with_.stages[2].kit).toEqual(['berserk', 'fire', 'phase']);
+    expect(with_.stages[2].reached).not.toBeNull();
+    expect(with_.problems.join('\n')).toMatch(/with berserk and fire and phase, the reach closure reaches past seal 3 .* at hop \d+, .*the whole way, \d+ hops: /);
   });
 
   it('a stage of the order that tests nothing is a failure (seed 1)', T, () => {

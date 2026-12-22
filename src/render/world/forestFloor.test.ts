@@ -5,8 +5,24 @@ import {box3} from '../../core/math';
 import {Heightfield,terrainFromFn} from '../../core/terrain';
 import type {Hunt} from '../../core/contract';
 import {forestWeather,forestWeight} from '../ink/forest';
-import {DENSE_FULL_DEPTH, TRAIL_HALF, huntFloor, huntWeather, plantFloor} from './forestFloor';
+import {DENSE_FULL_DEPTH, TRAIL_HALF, huntFloor, huntWeather, plantFloor, snowFloor} from './forestFloor';
 import {WalkingPaths} from './paths';
+import {shelfView} from './forestCanes';
+
+it('keeps the stable yard snowy outside the hunt and only opens the haze on the lookout',()=>{
+  const level=makeTestLevel(), camera=new T.PerspectiveCamera();
+  const hunt={id:1,bounds:[p(-40,560),p(118,560),p(118,658),p(-40,658)],trails:['maze']};
+  level.hunts=[hunt];level.solids=[];
+  level.zones=[{id:1,kind:'deepWater',tag:'valley gorge',box:box3(58,50,658,102,61,748)}];
+  const snow=snowFloor(level,hunt);
+  camera.position.set(22,78,708);
+  expect(huntWeather(snow,[],level).sample(undefined,camera)).toBe(1);
+  expect(huntWeather(hunt,[],level).sample(undefined,camera)).toBe(0);
+  expect(shelfView(camera.position)).toBe(0);
+  expect(shelfView(camera.position.set(50,77,660))).toBe(1);
+  expect(shelfView(camera.position.set(50,67,655))).toBe(0);
+  expect(shelfView(camera.position.set(50,78,900))).toBe(0);
+});
 
 const p=(x:number,z:number)=>({x,y:65,z});
 function fixture() {
@@ -25,12 +41,11 @@ function fixture() {
   return {level,paths,hunt};
 }
 
-// The growth branch can land on either side of the landscape. Once present,
-// compare the actual source without importing mechanics into the renderer.
-const growth=Object.values(import.meta.glob('../../mechanics/shared/growth.ts',{query:'?raw',import:'default',eager:true}))[0] as string|undefined;
-it.skipIf(!growth)('matches the player’s clear radius and linear easing depth',()=>{
-  expect(Number(growth!.match(/const TRAIL_HALF\s*=\s*([\d.]+)/)?.[1])).toBe(TRAIL_HALF);
-  expect(Number(growth!.match(/const DENSE_FULL_DEPTH\s*=\s*([\d.]+)/)?.[1])).toBe(DENSE_FULL_DEPTH);
+// Compare the actual source without importing mechanics into the renderer.
+it('matches the player’s clear radius and linear easing depth',()=>{
+  const growth=Object.values(import.meta.glob('../../mechanics/shared/growth.ts',{query:'?raw',import:'default',eager:true}))[0] as string;
+  expect(Number(growth.match(/const TRAIL_HALF\s*=\s*([\d.]+)/)?.[1])).toBe(TRAIL_HALF);
+  expect(Number(growth.match(/const DENSE_FULL_DEPTH\s*=\s*([\d.]+)/)?.[1])).toBe(DENSE_FULL_DEPTH);
 });
 
 it('plants the actual tread at zero, the next 2.5 m at linear density and the deep stand in full',()=>{
@@ -90,6 +105,38 @@ it('allocates one cane per weighted square metre without occupying trail, lamp, 
   expect(occupied.size).toBe(roots.length/4);
   expect(island).toBeGreaterThanOrEqual(4);
   expect(hide).toBe(25);
+});
+
+it('plants both hunts independently in one stand, leaving the climb between them clear',()=>{
+  const {level}=fixture();
+  const plot=(id:number,z:number):Hunt=>({id,bounds:[p(-22,z-10),p(16,z-10),p(16,z+10),p(-22,z+10)],
+    trails:[String(id)],trailHalf:1.5+id,clearings:[{pos:p(-15,z),radius:3}],glades:[{pos:p(10,z),radius:4}]});
+  const plots=level.hunts=[plot(1,-13),plot(2,13)];
+  level.solids=[]; level.decor=[]; level.rivers=[]; level.pickups=[];
+  level.paths=plots.map(({id,clearings})=>({id:String(id),width:3.5,surface:'earth',
+    points:[p(0,clearings![0].pos.z-10),p(0,clearings![0].pos.z+10)]}));
+  const floor=huntFloor(level)!, paths=new WalkingPaths(level.paths,[],floor), terrain=new Heightfield(level.terrain);
+  const {roots}=plantFloor(level,floor,terrain,paths);
+  const map=paths.texture(level.terrain)!, {width,height,data}=map.image;
+  const weather=huntWeather(floor,[],level), camera=new T.PerspectiveCamera();
+  let offset=0;
+  for(const h of plots) {
+    const z=h.clearings![0].pos.z;
+    const separate=plantFloor(level,h,terrain,new WalkingPaths(level.paths,[],h)).roots;
+    expect(separate.length).toBeGreaterThan(1000);
+    expect(roots.subarray(offset,offset+separate.length)).toEqual(separate);
+    for(let i=offset;i<offset+separate.length;i+=4) {
+      const x=roots[i],dz=roots[i+2]-z;
+      if(Math.abs(dz)>=10 || Math.abs(x)<=h.trailHalf! || Math.hypot(x+15,dz)<=3 || Math.hypot(x-10,dz)<=4)
+        throw Error(`occupied trail, climb or clearing: ${x},${z+dz}`);
+    }
+    expect(data![4*(Math.floor(width/2)+width*Math.floor((z+25)*height/50))+2]).toBeGreaterThan(240);
+    expect(weather.sample(p(0,z),camera)).toBe(1);
+    offset+=separate.length;
+  }
+  expect(offset).toBe(roots.length);
+  expect(weather.sample(p(0,0),camera)).toBe(0);
+  map.dispose();
 });
 
 it('uses snow pressure only on the named trail, stopping before the island',()=>{

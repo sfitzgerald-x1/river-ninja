@@ -35,6 +35,7 @@ import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
+import { setTrueAmbush, trueAmbushFor } from './whiteAmbush';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
@@ -71,6 +72,7 @@ if (debugStart) applyDebugStart(level, debugStart);
 // read or write it; ?newrun (or the pause screen's New run) clears it. Applied to the level like a debug start: BEFORE the
 // player, enemies, gates and renderers exist (dead spawns removed, beaten forts' seals open, spent pickups gone).
 const PRACTICE = !!debugStart || isPractice(params);
+setTrueAmbush(trueAmbushFor(PRACTICE, params)); // white ninjas: no drawn marks, and they arrive in view (?marks=1 in a practice start: the old way)
 const storage = ((): SaveStorage | null => {
   try {
     return window.localStorage;
