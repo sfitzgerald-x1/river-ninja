@@ -4,7 +4,14 @@
 //    name: the natural rocks, trees and small plants that stood on the changed ground are gone (`REMOVED`: how many, per seed);
 //  - THE PLACES THE REACH PINS GAINED (`reachTable`, fort 3: the river's edge at (78.5, 50, 523.5) and the low ground at the foot of the
 //    rock west of the fall), taken from the same model: the real player rests there as he did before, and gets nowhere new from them;
-//  - THE REAL PLAYER, dropped and running along both crests, base kit, never gets his feet down on them;
+//  - THE REAL PLAYER, dropped (from 1 m and more over the stones) and running along both crests, no Phase, never gets his feet down on
+//    them; nor when he really lands on a stone and has his double jump and dash left;
+//  - TWO CORNERS between two stones, (69.1, 71.3, 496.4) and (69.1, 80.4, 539.1), CAN BE STOOD IN, BUT ONLY BY A BODY THE GAME PLACES THERE:
+//    set down less than 0.8 m over a stone, it moves him to the nearest free pose, and that was his whole "foothold" (two tests reported one,
+//    2026-12-22). No fall ends there: 6,936 let fall round the two (seed 1), 26,928 over both ridges by the movement audit (seeds 1, 100): never on
+//    his feet for one tick, no spent move back. So every start here is measured from the highest stone under his WHOLE footprint, and a drop
+//    from which the game moved him at once is not counted;
+//  - THE HILLTOPS beside it that he could stand on: the reach model gets to none;
 //  - HIS FIGHT is the same.
 // Seeds 1, 2, 3 and 100; JOURNEY_LONG=1: 1 – 12 and 100.
 import { describe, expect, it } from 'vitest';
@@ -17,7 +24,7 @@ import { roninFight, shrineArena } from '../mechanics/ronin/bots';
 import { CLOSURE_OPTS, reachClosure } from './ascent/closure';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
-import { CHAINS, chainStep, realPlayer, type RealPlayer } from './realTries.testkit';
+import { capDrops, CHAINS, chainStep, realPlayer, type RealPlayer } from './realTries.testkit';
 import { crestRock } from '../render/world/crestRock';
 import { RONIN_LEDGE, RONIN_LEDGE_OF } from './roninLedge';
 
@@ -40,6 +47,21 @@ function stands(hf: Heightfield, x: number, z: number): boolean {
   for (const [a, b] of [[0.315, 0.315], [0.315, -0.315], [-0.315, 0.315], [-0.315, -0.315]]) sup = Math.max(sup, hf.height(x + a, z + b));
   return Math.abs(hf.height(qx, qz) - sup) <= 0.1;
 }
+
+/** the reach model's places round fort 3, everything shut, no Phase (`reachPins.testkit.ts`'s domain and starts) */
+const reached = (L: Level) => {
+  const f = L.forts.find((q) => q.id === 3)!;
+  const b = f.bounds;
+  const dom = { x0: b.min.x - 60, z0: b.min.z - 60, x1: b.max.x + 60, z1: b.max.z + 60 };
+  const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((q) => q.x >= dom.x0 && q.x <= dom.x1 && q.z >= dom.z0 && q.z <= dom.z1).map((q) => ({ x: q.x, y: q.y, z: q.z }));
+  CLOSURE_OPTS.phase = 'never';
+  try {
+    const c = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
+    return new Map(c.nodes.flatMap((n, i) => (c.reached[i] ? [[`${n.x},${n.z},${n.y.toFixed(2)},${n.solid?.id ?? -1}`, { x: n.x, y: n.y, z: n.z }] as const] : [])));
+  } finally {
+    CLOSURE_OPTS.phase = 'auto';
+  }
+};
 
 /** a body of the real player's put somewhere, with a speed, a stick and presses; the first tick it is on its feet inside `inside` */
 function touches(sim: Sim, p: RealPlayer, at: Vec3, vel: Vec3, move: { x: number; y: number }, inside: (q: Vec3) => boolean): Vec3 | null {
@@ -131,7 +153,34 @@ describe("the ledge outside the Ronin's fort is closed", () => {
       for (let x = K.x0; x <= K.x1; x += dz) for (const o of [-1.6, -0.9, 0, 0.9, 1.6]) go(x, K.z + o, 0, 0, 0, 0);
       for (let z = R.z0; z < K.z0; z += 2 * dz) for (const o of [-0.7, 0, 0.7]) for (const v of [12.5, -12.5]) go(R.crestX(Math.round(z / 2) * 2) + o, z, 0, v, 0, Math.sign(v));
       for (let x = K.x0; x <= K.x1; x += 2 * dz) for (const o of [-0.7, 0, 0.7]) for (const v of [12.5, -12.5]) go(x, K.z + o, v, 0, Math.sign(v), 0);
-      console.log(`RONIN LEDGE seed ${seed}: ${rec.edited.length} vertices, ${gone.solids.size} trunks and rocks and ${gone.decor.size} decor gone; ${caps.length} stones, tops ${Math.min(...caps.map((c) => c.max.y)).toFixed(1)} … ${top.toFixed(1)}, ids ${Math.min(...rec.caps)} … ${Math.max(...rec.caps)}; ${n} places to stand; ${tries} drops and runs; ${bad.length} faults`);
+      // (3b) EVERY HALF METRE over both, from 1 m up, idle (the movement audit's sweep); every quarter where the crest changes column
+      let moved = 0;
+      let swept = 0;
+      const lay = (x: number, z: number) => {
+        const over = Math.max(hf.height(x, z), ...caps.filter((c) => x > c.min.x - BODY && x < c.max.x + BODY && z > c.min.z - BODY && z < c.max.z + BODY).map((c) => c.max.y));
+        swept++;
+        p.respawn({ x, y: over + 1, z }, sim.context(emptyInput(), FIXED_DT));
+        if (Math.hypot(p.pos.x - x, p.pos.y - over - 1, p.pos.z - z) > 0.01) return void moved++;
+        const hit = touches(sim, p, { x, y: over + 1, z }, { x: 0, y: 0, z: 0 }, { x: 0, y: 0 }, inside);
+        if (hit) note(`let fall at (${x}, ${z}) he is on his feet at (${hit.x.toFixed(1)}, ${hit.y.toFixed(1)}, ${hit.z.toFixed(1)})`);
+      };
+      for (let z = R.z0 + 1; z < K.z0; z += 0.5) for (let x = 66.5; x <= 75.5; x += 0.5) lay(x, z);
+      for (let x = K.x0; x <= K.x1; x += 0.5) for (let z = K.z0 - 0.5; z <= K.z1 - 1; z += 0.5) lay(x, z);
+      for (const zc of [481, 495, 505, 515]) for (let z = zc - 2.5; z <= zc + 2.5; z += 0.25) for (let x = 66.5; x <= 73.5; x += 0.25) lay(x, z);
+      // (4) and ON EVERY STONE: a real touch, then his double jump and dash (`capDrops`: the lead's rule for such drops)
+      // (he comes from the last checkpoint before the Ronin's court: a return from these stones ends there again, on his own side of the seal. One
+      // stuck elsewhere is no matter of theirs: on seed 1 a body jumped off the rock to the west with its moves left, stood on the hillside
+      // at (34.6, 64, 540.6), 20 m away, slipped into a crevice there, and the game put it back on that hillside)
+      const from = on.checkpoints.map((c) => c.pos).filter((q) => q.z < 480).sort((a, b) => b.z - a.z)[0];
+      const on4 = capDrops(sim, p, caps, seed === 1 ? 5 : 2, inside, { grid: 1.2, back: { from, ok: (q, stuck) => (q.z < 500 && q.y < 60) || !beside(stuck.x, stuck.z) } });
+      for (const f of on4.faults) note(f);
+      console.log(`RONIN STONES seed ${seed}: ${on4.drops} drops, ${on4.touched} touched, ${on4.moves} moves after it, ${on4.doubles} double jumps, put back ${on4.rescued} times (after ${on4.longest} ticks at most), ${on4.footholds.length} footholds, ${on4.unplaced} with no clear start, never less than ${on4.clearance.toFixed(2)} m over a stone; highest ${on4.highest.toFixed(1)}; the highest place he came to rest (${on4.rest.x.toFixed(1)}, ${on4.rest.y.toFixed(1)}, ${on4.rest.z.toFixed(1)}); ${on4.faults.length} faults`);
+      // (5) THE HILLTOPS he could stand on beside the rock, east of the river and south of the ridge, up to 0.9 m under the crest's end (seed 7:
+      // (52, 72.9, 536)): named by the lead, NOT REACHED
+      const hill = [...reached(on).values()].filter((q) => (q.x >= 40 && q.x <= 53 && q.z >= 532 && q.z <= 547 && q.y > 66) || (q.x >= 98 && q.x <= 112 && q.z >= 520 && q.z <= 547 && q.y > 66) || (q.x >= 40 && q.x <= 64 && q.z >= 436 && q.z <= 468 && q.y > 66));
+      if (hill.length) note(`the model reaches ${hill.length} places on the named hilltops, the first (${hill[0].x}, ${hill[0].y.toFixed(1)}, ${hill[0].z})`);
+      console.log(`RONIN HILLTOPS seed ${seed}: ${hill.length} places reached on the named hilltops`);
+      console.log(`RONIN LEDGE seed ${seed}: ${rec.edited.length} vertices, ${gone.solids.size} trunks and rocks and ${gone.decor.size} decor gone; ${caps.length} stones, tops ${Math.min(...caps.map((c) => c.max.y)).toFixed(1)} … ${top.toFixed(1)}, ids ${Math.min(...rec.caps)} … ${Math.max(...rec.caps)}; ${n} places to stand; ${tries} drops and runs, ${swept} let fall over all of it (${moved} moved by the game, not counted); ${bad.length} faults`);
       expect(bad.slice(0, 40)).toEqual([]);
     }, 1_200_000);
 });
@@ -167,19 +216,6 @@ describe("the Hollow Ronin's reference fights are identical with the ledge close
 describe('the places the reach pins gained: he rests there as before, and gets nowhere new from them', () => {
   for (const seed of [1, 2, 3])
     it(`seed ${seed}`, () => {
-      const reached = (L: Level) => {
-        const f = L.forts.find((q) => q.id === 3)!;
-        const b = f.bounds;
-        const dom = { x0: b.min.x - 60, z0: b.min.z - 60, x1: b.max.x + 60, z1: b.max.z + 60 };
-        const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((q) => q.x >= dom.x0 && q.x <= dom.x1 && q.z >= dom.z0 && q.z <= dom.z1).map((q) => ({ x: q.x, y: q.y, z: q.z }));
-        CLOSURE_OPTS.phase = 'never';
-        try {
-          const c = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
-          return new Map(c.nodes.flatMap((n, i) => (c.reached[i] ? [[`${n.x},${n.z},${n.y.toFixed(2)},${n.solid?.id ?? -1}`, { x: n.x, y: n.y, z: n.z }] as const] : [])));
-        } finally {
-          CLOSURE_OPTS.phase = 'auto';
-        }
-      };
       R.on = false;
       let off: Level;
       try {
