@@ -88,10 +88,11 @@ const PIECES = {
   'the shrines (rn/palace-shrines)': SHRINES.every((s) => !!shrineAt(BUILT, s)),
   'the full heal (rn/palace-shrines)': !!THRESHOLD?.ThresholdHeal && (BUILT.barredGates ?? []).some((g) => g.id === 8 && !!g.heal),
   'the unseen whites (rn/palace-phantom, rn/palace-boxes)': /\bunseenNow\b/.test(PHANTOM_SRC) && palaceSpawns(BUILT).some((e) => (e.ambush as { unseen?: boolean } | undefined)?.unseen),
+  'the forecourt out to the hall’s wall (gate 8’s court and 514’s leash to z 934.7)': (BUILT.barredGates ?? []).some((g) => g.id === 8 && g.court.max.z >= 934.69) && palaceSpawns(BUILT).filter((e) => e.groupId === 514).every((e) => (e.ambush?.leash?.max.z ?? 0) >= 934.69),
   'the rising groups (rn/palace-phantom)': /\barmAfter\b/.test(PHANTOM_SRC),
 } as const;
 type Piece = keyof typeof PIECES;
-const GARRISON: Piece = 'the garrison (rn/palace-garrison)', GATES: Piece = 'the gates (rn/palace-gates)', SHRINE: Piece = 'the shrines (rn/palace-shrines)', HEAL: Piece = 'the full heal (rn/palace-shrines)', RISE: Piece = 'the rising groups (rn/palace-phantom)', UNSEEN: Piece = 'the unseen whites (rn/palace-phantom, rn/palace-boxes)';
+const GARRISON: Piece = 'the garrison (rn/palace-garrison)', GATES: Piece = 'the gates (rn/palace-gates)', SHRINE: Piece = 'the shrines (rn/palace-shrines)', HEAL: Piece = 'the full heal (rn/palace-shrines)', RISE: Piece = 'the rising groups (rn/palace-phantom)', WALL: Piece = 'the forecourt out to the hall’s wall (gate 8’s court and 514’s leash to z 934.7)', UNSEEN: Piece = 'the unseen whites (rn/palace-phantom, rn/palace-boxes)';
 function step(name: string, needs: Piece[], fn: () => void): void {
   const missing = needs.filter((p) => !PIECES[p]);
   if (missing.length) it.todo(`${name} — WAITS FOR ${missing.join(', ')}`);
@@ -673,6 +674,48 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     L.solids = L.solids.filter((q) => !wall.includes(q));
     expect(skipRun(L, SKIP_ROUTES.east, 0).past).toBe('K5');
   });
+
+  // PRESSED AGAINST THE HALL's WALL: his feet reach z ≈ 934.65 there. The second red dies while he pushes at it: the whites rise, and they
+  // stay out — ten seconds on, still pressed there, none has gone home (a strip outside the leash would send them off after one second)
+  for (const x of [-11.5, 17])
+    step(`the forecourt, pressed against the hall's wall at x ${x}, as the second red dies: the whites rise and stay out`, [GARRISON, GATES, RISE, WALL], () => {
+      const L = copy(), run = start(L, atTheGateBox(L), 0, { spawns: L.spawns.enemies.filter((e) => e.groupId === 513 || e.groupId === 514) });
+      comeTo(run, ground(L, x, 933.6, 78.5));
+      const press = (s: number, until?: () => boolean): boolean => {
+        for (let n = Math.round(s / FIXED_DT); n > 0; n--) {
+          if (until?.()) return true;
+          const i = still(run);
+          i.cameraYaw = 0; // (+z: at the wall)
+          i.aimDir = { x: 0, y: 0, z: 1 };
+          i.down.forward = true;
+          i.move = { x: 0, y: 1 };
+          run.sim.step(i, FIXED_DT);
+          // (a blow knocks him off the wall: he is back at it at once)
+          if (Math.abs(run.player.pos.x - x) > 0.8 || run.player.pos.z < 933.4) (run.player as unknown as { body: { reset(p: Vec3, ph: PhysicsWorld): void } }).body.reset({ ...ground(L, x, 934.2, 78.5) }, run.sim.physics);
+        }
+        return until ? until() : true;
+      };
+      press(1);
+      const z = run.player.pos.z, up = () => members(run, [514]).some((a) => a.awareness() !== 'unaware');
+      expect(z, `he is pressed against the wall: ${at(run.player.pos)}`).toBeGreaterThan(934.5);
+      expect(up(), 'the whites are down while the reds live').toBe(false);
+      const reds = members(run, [513]);
+      expect(reds.length).toBe(2);
+      slay(run, [513], 'the first red', [reds[1].id]);
+      press(0.5);
+      const pressed = run.player.pos.z;
+      const ctx = run.sim.context(emptyInput(), FIXED_DT);
+      deliverHit(ctx, reds[1], makeHit(run.player as unknown as Actor, reds[1], { kind: 'swipe', damage: 999, knockback: 0, heavy: true }));
+      expect(reds[1].hp(), 'the second red').toBeLessThanOrEqual(0);
+      const t0 = run.sim.time;
+      expect(press(3, up), `at ${at(run.player.pos)}, 3 s after the second red: ${list(members(run, [514]))}`).toBe(true);
+      const rose = run.sim.time - t0;
+      press(1);
+      let home = '';
+      press(10, () => { const down = members(run, [514]).filter((a) => a.awareness() === 'unaware'); if (down.length) home = `${list(down)}, ${(run.sim.time - t0).toFixed(1)} s after the second red`; return !!home; });
+      console.log(`WALK WALL x ${x}: pressed at z ${pressed.toFixed(2)}; the whites rise after ${rose.toFixed(2)} s; ${home ? `GONE HOME: ${home}` : 'all still out 10 s on'}`);
+      expect(home, 'a white went home with him against the wall').toBe('');
+    });
 
   // A SHRINE IS A REST (the lead's rule): he resumes there as after a death, with every squad ahead alive and the stair's heavy (509)
   // still up, stands 10 s, then wanders anywhere within 3 m for 10 s: nobody notices him, 20 runs of 20 (each run starts the
