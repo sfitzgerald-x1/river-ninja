@@ -1,12 +1,12 @@
 import * as T from 'three';
 import { describe, expect, it } from 'vitest';
 import { Pollen, Snow } from './snow';
-import { windAt, windBeforeLanding } from './wind';
+import { windAt, windBeforeLanding, windStartsAt } from './wind';
 
 const DT = 1 / 60, turned = (a: number, b: number) => { const d = b - a; return Math.atan2(Math.sin(d), Math.cos(d)); };
 describe('one wind that wanders (the user: "oscillate back and forth feels unnatural, the wind direction should just wander")', () => {
   it('the same time gives the same wind, whatever was asked before; before the game starts it stands at its first moment', () => {
-    const a = windAt(700.25), b = windAt(3.5); windAt(5000); expect(windAt(700.25)).toEqual(a); expect(windAt(3.5)).toEqual(b); expect(windAt(-4)).toEqual(windAt(0)); expect(windAt(0).driftX).toBe(0);
+const air = (t: number) => { const { x, z, speed, gust } = windAt(t); return { x, z, speed, gust }; }, a = air(700.25), b = air(3.5); air(5000); expect(air(700.25)).toEqual(a); expect(air(3.5)).toEqual(b); expect(air(-4)).toEqual(air(0));
   });
   it('over an hour it turns slowly, never jumps, and is always a breeze, never a storm', () => {
     let was = windAt(0); for (let t = DT; t < 3600; t += DT) { const w = windAt(t); expect(Math.abs(turned(Math.atan2(was.x, was.z), Math.atan2(w.x, w.z))) / DT).toBeLessThan(0.035); expect(Math.hypot(w.x - was.x, w.z - was.z) / DT).toBeLessThan(0.5); if (w.speed < 0.2 || w.speed > 1.5) throw new Error(`${w.speed} m/s at ${t}`); was = w; }
@@ -21,6 +21,14 @@ describe('one wind that wanders (the user: "oscillate back and forth feels unnat
   it('a thing with a fixed landing spot comes down exactly there, riding the wind, without a jump on the way', () => {
     const land = 612.4, at = (t: number) => { const b = windBeforeLanding(t, new Float32Array(30)), s = land - t, k = Math.min(13, Math.floor(s)), u = s - k; return [b[2 * k] * (1 - u) + b[2 * k + 2] * u, b[2 * k + 1] * (1 - u) + b[2 * k + 3] * u]; };
     let was = at(land - 13); for (let t = land - 13 + DT; t < land; t += DT) { const p = at(t); expect(Math.hypot(p[0] - was[0], p[1] - was[1]) / DT).toBeLessThan(1.8); was = p; } expect(Math.hypot(...at(land) as [number, number])).toBe(0);
+  });
+  it('a run taken up again after a reload blows on from where it was, its drift without a jump', () => {
+    const was = windAt(903.5), want = [was.x, was.z, was.gust]; windStartsAt(900);
+    try { const a = windAt(3.5), at = [a.driftX, a.driftZ]; expect([a.x, a.z, a.gust]).toEqual(want); const b = windAt(3.5 + DT); expect(Math.hypot(b.driftX - at[0], b.driftZ - at[1]) / DT).toBeLessThan(1.5); } finally { windStartsAt(0); }
+  });
+  it('a long time that nobody watched is skipped, not caught up in one frame, and it drifts on at once from there', () => {
+    for (let t = 0; t < 5; t += DT) windAt(t); const a = windAt(5), at = [a.driftX, a.driftZ], b = windAt(40000), on = [b.driftX, b.driftZ]; expect(Math.hypot(on[0] - at[0], on[1] - at[1])).toBeLessThan(5);
+    const c = windAt(40000 + DT); expect(Math.hypot((c.driftX - on[0]) / DT - c.x, (c.driftZ - on[1]) / DT - c.z)).toBeLessThan(0.05);
   });
   it('snow and pollen are carried by it: the field drifts no faster than the wind, fifteen minutes in as in the first', () => {
     const scene = new T.Scene(), cam = new T.PerspectiveCamera(); for (const f of [new Snow(scene), new Pollen(scene)]) { const u = (f as unknown as { uniforms: { drift: { value: T.Vector2 } } }).uniforms.drift.value;
