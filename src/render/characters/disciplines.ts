@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { CharacterView, GameEvents } from '../../core/contract';
 import { smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
+import { alignCleaver } from './cleaver';
 import type { Rig } from './pose';
 import { masterPointZ, masterScale } from './dimensions';
 import { stroke, sweepBearing, swing } from './strikes';
@@ -555,6 +556,7 @@ export class Disciplines {
         const take = smoothstep(0.39, 0.93, p);
         this.hold(handR, sword, 0.645 + 0.075 * take, -0.717, -0.418 * take, 0.74 - 0.1 * take, 0.56 * take, grip);
       }
+      alignCleaver(v, sword.matrixWorld);
     } else if (a === 'levitate' || a === 'cast') {
       // New casts publish a phase clock, independent of velocity, bolt
       // count and even whether a slow display saw the start of the move.
