@@ -2,7 +2,7 @@
 // reach, without Phase and with it, from the forest's start over every place a body stands, wades or swims south of the line and
 // every solid's top. A hop is stopped only by ground higher than its jump could rise. No hop starts from the climb: that is the way.
 //  - nothing north of the line is reached, nor either side wall's top (seed 1 had a way up the west one, seed 6 up the east one);
-//  - THE FLOOR: at every point of the line but the climb, the edge stands 9.5 m over the highest place reached within 35 m (the
+//  - THE FLOOR: at every point of the line but the climb, the edge stands 9.5 m over the highest place reached within 55 m (the
 //    lead: 7.95 m is the highest a real player got up a steep earth face, + 1.5);
 //  - PHASE: the rock behind the edge, and the wall between the raised ground and the climb, are thicker than its step on open ground, 6 m
 //    (3.3 only inside thick bamboo).
@@ -100,7 +100,7 @@ describe('the new valley: no way past the cliff but the climb', () => {
         for (let x = -84; x <= 134; x += 2) {
           if ((x >= K.x0 && x <= K.x1) || inGorge(x, line)) continue;
           let top = -Infinity;
-          for (const n of S) if (Math.hypot(n.x - x, n.z - (line - 2)) <= 35) top = Math.max(top, n.y);
+          for (const n of S) if (Math.hypot(n.x - x, n.z - (line - 2)) <= NORTH_LIFT.edge.reach) top = Math.max(top, n.y);
           if (top === -Infinity) continue;
           const m = hf.height(x, line) - top;
           if (m < least.m) least = { m, x };
