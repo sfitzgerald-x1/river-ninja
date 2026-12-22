@@ -7,7 +7,7 @@ import { box3, boxCenter, distXZ, Rng, type Vec3 } from '../../core/math';
 import { battleProblems, heldGround, setBattleAsleep, standsBy } from '../shared/battle';
 import { deliverHit, makeHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { fireField } from '../shared/fire';
-import { findAssassinationTarget, inPicture, inPlayerView, VIEW_HALF_DEG } from '../shared/perception';
+import { findAssassinationTarget, inFrame, inPicture, inPlayerView, VIEW_HALF_DEG } from '../shared/perception';
 import { isWisp } from '../wisp';
 import { Battles } from './battle';
 import type { NinjaActor } from './index';
@@ -222,6 +222,10 @@ describe('the opening', () => {
     w.step(look(w));
     const stone = { ...w.ctx(), input: { ...look(w), aimDir: at(0, 0, 1), fovY: PI / 3, aspect: 16 / 9 } } as unknown as SimContext;
     expect([inPicture(stone, at(0, 1, 9)), inPicture(stone, at(5, 1, 9))]).toEqual([false, true]);
+    expect(inFrame(stone.input, at(0, 1, 9)), 'hidden, but not outside the picture').toBe(true);
+    // (its edge at 13 m ahead of the camera: 13 x tan 30 degrees x 16 / 9 = 13.34 m to the side)
+    expect([0.97, 1, 1.03].map((k) => inFrame(stone.input, at(13.2, 2.2, 9), k))).toEqual([false, true, true]);
+    expect([0.97, 1, 1.03].map((k) => inFrame(stone.input, at(13.5, 2.2, 9), k))).toEqual([false, false, true]);
   });
   it('on such a phone those beside the picture begin nothing before `alone`', () => {
     const f = build([red(7801, 0, 8), red(7802, -7, 9), red(7803, 7, 9)], { opening: { quiet: 1, first: 7801, alone: 6 } }), { w, b } = f;

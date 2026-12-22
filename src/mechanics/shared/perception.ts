@@ -2,7 +2,7 @@
 // Owned by the mechanics lead. Ninjas and the shogun sense the player ONLY through these helpers, and player
 // combat finds assassination targets ONLY through findAssassinationTarget(), so stealth rules live in one place.
 import { edgeBetween, standsBy } from './battle';
-import type { Actor, Awareness, SimContext } from '../../core/contract';
+import type { Actor, Awareness, InputState, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { boxCenter, clamp, forwardFromYaw, lerp } from '../../core/math';
 import { denseDepth, denseSpeed, denseTouched } from './growth';
@@ -81,19 +81,26 @@ export function inPlayerView(ctx: SimContext, player: Actor & { yaw?: number }, 
 /** Half the angle (degrees, level) of what counts as in the picture where no projection is published: just inside 60° at 16 : 9. */
 export const VIEW_HALF_DEG = 42;
 /**
- * IN HIS VIEW, the one meaning of it: is `point` inside the picture the player has on his screen now, with a clear line from the camera? By
- * the projection the game publishes (InputState.fovY / aspect: a phone held upright shows 15° to each side, a wide screen 46°); in scripted
- * inputs without one, inPlayerView with VIEW_HALF_DEG. A whole figure: ask for his head and his feet.
+ * Is `point` inside the picture the player has on his screen, whatever stands between? By the projection the game publishes (InputState.fovY /
+ * aspect: a phone held upright shows 15° to each side, a wide screen 46°), else the contract's 60° high at 16 : 9. `scale` 0.97: 3 % inside
+ * its edge; 1.03: 3 % beyond it.
  */
-export function inPicture(ctx: SimContext, point: Vec3): boolean {
-  const { fovY, aspect, cameraPos: c, aimDir: a } = ctx.input;
-  if (!(aspect! > 0)) return !!ctx.player && inPlayerView(ctx, ctx.player, point, VIEW_HALF_DEG);
+export function inFrame(input: InputState, point: Vec3, scale = 1): boolean {
+  const { fovY, aspect, cameraPos: c, aimDir: a } = input;
   const al = Math.hypot(a.x, a.y, a.z) || 1, fx = a.x / al, fy = a.y / al, fz = a.z / al, flat = Math.hypot(fx, fz);
   if (flat < 1e-6) return false; // (straight up or down: he watches nobody)
   const rx = fz / flat, rz = -fx / flat, ex = point.x - c.x, ey = point.y - c.y, ez = point.z - c.z;
   const depth = ex * fx + ey * fy + ez * fz, side = ex * rx + ez * rz, up = ex * -rz * fy + ey * (rz * fx - rx * fz) + ez * rx * fy;
-  const tan = Math.tan((fovY! > 0 ? fovY! : Math.PI / 3) / 2);
-  return depth > 0.1 && Math.abs(side) <= depth * tan * aspect! && Math.abs(up) <= depth * tan && ctx.physics.lineOfSight(c, point);
+  const tan = Math.tan((fovY! > 0 ? fovY! : Math.PI / 3) / 2) * scale;
+  return depth > 0.1 && Math.abs(side) <= depth * tan * (aspect! > 0 ? aspect! : 16 / 9) && Math.abs(up) <= depth * tan;
+}
+/**
+ * IN HIS VIEW, the one meaning of it: in the picture (inFrame) and with a clear line from the camera. Where no projection is published
+ * (scripted inputs, whose camera may stand anywhere): inPlayerView with VIEW_HALF_DEG. A whole figure: ask for his head and his feet.
+ */
+export function inPicture(ctx: SimContext, point: Vec3, scale = 1): boolean {
+  if (!(ctx.input.aspect! > 0)) return !!ctx.player && inPlayerView(ctx, ctx.player, point, VIEW_HALF_DEG);
+  return inFrame(ctx.input, point, scale) && ctx.physics.lineOfSight(ctx.input.cameraPos, point);
 }
 
 export const LOUD: Readonly<StealthProfile> = Object.freeze({ sneaking: false, hidden: false, noiseRadius: STEALTH.noiseRun });
