@@ -55,9 +55,8 @@ export class BossPowers {
     });
   }
 
-  /** A saved run: the abilities it had, and those of every boss it has beaten (each named: `nameBosses`, runSave.ts). */
-  resume(saved: { abilities: readonly AbilityId[]; beaten: readonly { boss?: BossId }[] }, player: PowerPlayer): void {
-    for (const id of saved.abilities) this.quietly(id, player);
+  /** A saved run: the abilities of the bosses it has beaten, and nothing else (`beaten` as `provenWins` left it, runSave.ts). */
+  resume(saved: { beaten: readonly { boss?: BossId }[] }, player: PowerPlayer): void {
     for (const { boss } of saved.beaten) {
       const id = boss && BOSS_ABILITY[boss];
       if (id) this.quietly(id, player);

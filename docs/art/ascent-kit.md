@@ -27,7 +27,7 @@ Eaves, finials, lanterns and the porch are visual dressing **above head height**
 
 `Fort.gate` is the reversible entrance. Supply each **exit** barrier separately in `Fort.seal` (4–6 m across, 0.6 m thick; 4.5 m tall under a lintel, 8 m across an open stair). Do not add a second static solid. Both visible faces have a plum crest, straw binding and white paper streamers. Each seal disappears on `setSealOpen(fortId)` in the same step that removes its collider. The paper fragments disperse over 0.85 s. Disengaging only opens the entrance.
 
-A mini-boss grants his power as soon as he falls. Emit `abilityUnlocked` at the defeated boss’s position, not at the player or a separate shrine. VFX draws the ceremony. Pass `sim.events` to `world.init` for the seal effects.
+A mini-boss grants his power as soon as he falls. Emit `abilityUnlocked` at the defeated boss’s position, not at the player or a separate shrine. VFX draws the ceremony.
 
 In `pages/world-art.html?kit=binding`, use **Tab** to engage or disengage and **F** to defeat the boss and gain his power. Reload to reseal. `?kit=seal` gives a closer view; **G/V** change views without resetting the fight. **T** shows the dynamic colliders.
 

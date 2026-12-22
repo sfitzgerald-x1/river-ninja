@@ -45,8 +45,10 @@ export interface RunSave {
   bosses: number;
   beaten: BeatenFort[];
   /** UNUSED, written empty: fort ids whose shrine bell had been rung, from when a boss's ability waited at his bell. Kept so
-   *  old saves and older builds still read each other's; the abilities come from `abilities` and `beaten`. */
+   *  old saves and older builds still read each other's; the abilities come from `beaten`. */
   rung: number[];
+  /** Written for older builds, which read it. This one grants nothing from it: abilities follow from `beaten`
+   *  (`provenWins`, BossPowers.resume). */
   abilities: AbilityId[];
   /** Spawn ids that stay dead (ordinary enemies; never the escort of an unbeaten boss). */
   killed: number[];
@@ -116,21 +118,19 @@ function provenBosses(beaten: readonly BeatenFort[]): number {
 }
 
 /**
- * A beaten fort saved without its boss's name (an old save, or a name nobody knows) gets it from the level: its boss's spawn,
- * or, where that spawn is gone, the fort's place in the level's order. Without it a run whose way is open would lack that
- * boss's ability for good, and his place in the count. Call before `applySaveToLevel`, which removes the spawns. A boss with
- * no name in the level (the greybox's shogun) stays without one.
+ * What a loaded save has really won, by the level it is loaded into: each beaten fort counts for the boss the level puts
+ * there, whatever name the save has for him (old saves may have none), and one with no boss in the level (a closed arena, an
+ * unknown fort) does not count. Everything a win gives follows from this list alone: the boss count, the way open, his
+ * ability. Call before `applySaveToLevel`, which removes the spawns. (The greybox's shogun has no name: beaten, but he gives
+ * nothing.)
  */
-export function nameBosses(save: RunSave, level: Pick<Level, 'forts' | 'spawns'>): RunSave {
-  if (save.beaten.every((b) => b.boss)) return save;
-  const beaten = save.beaten.map((b) => {
-    if (b.boss) return b;
-    const i = level.forts.findIndex((f) => f.id === b.fortId);
-    if (i < 0) return b;
-    const spawn = level.spawns.enemies.find((e) => e.id === level.forts[i].bossSpawnId);
-    const boss = spawn ? spawn.boss : BOSS_ORDER[i];
-    return boss ? { fortId: b.fortId, boss } : b;
-  });
+export function provenWins(save: RunSave, level: Pick<Level, 'forts' | 'spawns'>): RunSave {
+  const beaten: BeatenFort[] = [];
+  for (const { fortId } of save.beaten) {
+    const fort = level.forts.find((f) => f.id === fortId);
+    const boss = fort && level.spawns.enemies.find((e) => e.id === fort.bossSpawnId);
+    if (boss && !beaten.some((b) => b.fortId === fortId)) beaten.push(boss.boss ? { fortId, boss: boss.boss } : { fortId });
+  }
   return { ...save, beaten, bosses: provenBosses(beaten) };
 }
 
@@ -152,11 +152,10 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
   if (!shrines || !killed || !counted || !spent) return null;
   if (o.shrine !== null && !fin(o.shrine)) return null;
   if (!Array.isArray(o.beaten) || !o.beaten.every((b) => b && typeof b === 'object' && fin((b as BeatenFort).fortId))) return null;
-  if (!Array.isArray(o.abilities)) return null;
-  const abilities = (o.abilities as unknown[]).filter((a): a is AbilityId => (ABILITY_ORDER as readonly unknown[]).includes(a));
+  const abilities = (Array.isArray(o.abilities) ? (o.abilities as unknown[]) : []).filter((a): a is AbilityId => (ABILITY_ORDER as readonly unknown[]).includes(a));
   // consistency: the boss count is what the beaten forts prove (RunTracker's rule: the leading bosses of BOSS_ORDER, in
   // order), whatever the stored number says; only beaten forts can have a rung bell
-  // (a boss name nobody knows is dropped: `nameBosses` finds the right one)
+  // (a boss name nobody knows is dropped; `provenWins` then puts every name right by the level)
   const beaten = (o.beaten as BeatenFort[]).map((b) => (b.boss && BOSS_ORDER.includes(b.boss) ? { fortId: b.fortId, boss: b.boss } : { fortId: b.fortId }));
   const bosses = provenBosses(beaten);
   const beatenForts = new Set(beaten.map((b) => b.fortId));

@@ -89,7 +89,7 @@ describe('BossPowers (a mini-boss falls: his power is the player’s at once)', 
 
   it('an old save with a boss beaten and his bell not rung has the power on resume, quietly and once', () => {
     const w = setup();
-    w.powers.resume({ abilities: ['berserk'], beaten: [{ boss: 'banditKing' }, { boss: 'dragonEmpress' }, { boss: 'shogun' }, {}] }, w.player);
+    w.powers.resume({ beaten: [{ boss: 'banditKing' }, { boss: 'dragonEmpress' }, { boss: 'shogun' }, {}] }, w.player);
     expect(w.granted).toEqual(['berserk', 'fire']);
     w.bus.emit('bossDefeated', { enemyId: 9, fortId: 2, boss: 'dragonEmpress' });
     w.powers.step(w.player, ctx);

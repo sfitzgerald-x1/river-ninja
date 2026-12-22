@@ -1380,7 +1380,7 @@ ended by any attack or by damage. A step adds distance, never height (35.0 m lev
 launch + 6.7 m, holding farther out: `MOTOR_REACH.airPhase` / `lipPhase`), is REFUSED while the player is attached to
 or lifted by geometry (mantle, ledge, climb, wall run, cling, vault — an interrupted mantle crossed an 8.2 m gate in
 review), never changes which jumps he has, and never ends in boundary water or over fire. Phase exists only on leg 4
-(the Ronin's bell): only leg 4's containment uses the Phase tables. Fire: a tap is one bolt; holding 1 s charges up to
+(the Ronin's fall): only leg 4's containment uses the Phase tables. Fire: a tap is one bolt; holding 1 s charges up to
 three levels for a larger burst. Berserk: 5 s invincible, attack rate doubled (throws and Fire's charge included).
 
 **Kills pay; waiting does not.** User: "partial pips sound confusing … make this healing more worth the risk" · "I
@@ -1403,7 +1403,7 @@ health". Whole pips only.
  - *Regeneration.* One pip per 60 s after 15 s both unhurt and unengaged (255 s from one pip to full). Engaged = a boss
    whose own fight is active (`bossInfo().engaged`; bosses report 'alert' while merely waiting at their post), or any
    other hostile within 60 m that reports an awareness other than 'unaware'. Plain checkpoints never heal. Full
-   restores: a shrine bell after a boss, and a resume.
+   restores: the moment a mini-boss falls, and a resume.
 
 **Enemies sleep only invisibly.** Core stops updating a distant actor whose `canSleep(ctx)` is true. A class may sleep
 only when (1) it is itself at rest — unaware, motionless at its post, nothing in flight, no timer whose expiry acts on
