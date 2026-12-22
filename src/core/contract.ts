@@ -1753,11 +1753,14 @@ export interface Actor {
   readonly id: number;
   readonly kind: CharacterKind;
   readonly faction: Faction;
+  /** Feet. Readable at any time, also once the actor is dead or gone. Reading it, like `alive()`, changes nothing: callers
+   *  ask these in any order, any number of times a step, and may skip a question another answer already settles. */
   readonly pos: Vec3;
   readonly vel: Vec3;
   readonly yaw: number;
   /** Current body box (world). */
   bounds(): Box3;
+  /** A pure question (see `pos`): it moves nobody and changes no state. */
   alive(): boolean;
   hp(): number;
   maxHp(): number;
