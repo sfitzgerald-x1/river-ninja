@@ -78,8 +78,17 @@ class Stroke {
   }
 }
 
+/** Two worn edges meet in a round crook, not a V. Insets in metres, positive
+ * inside; `r` is the crook's radius. Never less than the plain union. */
+export function crook(a:number,b:number,r:number) {
+  if(a<=-r || b<=-r) return Math.max(a,b);
+  return Math.max(a,b,Math.hypot(r+a,r+b)-r);
+}
+
 export class WalkingPaths {
   private readonly strokes: Stroke[]=[];
+  /** Where three trails or more meet: the crooks are rounded there. */
+  private readonly forks:{x:number;z:number}[]=[];
   constructor(paths?: readonly LevelPath[],solids:readonly Solid[]=[],private readonly hunt?:Hunt) {
     if (!paths) return;
     // A forest crossing is 'boards' from node to node, far past its deck.
@@ -98,6 +107,7 @@ export class WalkingPaths {
         const m=met.get(key(p));
         met.set(key(p),{ends:(m?.ends??0)+1,trail:!!m?.trail || hunt.trails.includes(id)});
       }
+    for(const [k,m] of met) if(m.trail && m.ends>2) { const [x,z]=k.split(',').map(Number); this.forks.push({x,z}); }
     const joins=(p:{x:number;z:number})=>{const m=met.get(key(p));return !!m && m.trail && m.ends>1;};
     const crossings=solids.filter(s=>s.tag==='bridge'||s.tag==='ford-paving'||s.tag==='stepping-stone'||s.tag==='temple-step');
     for(const path of paths) {
@@ -296,6 +306,36 @@ export class WalkingPaths {
         const wear=T.MathUtils.smoothstep(inset/s.radius,.35,.93);
         const k=channels*(i+j*width)+channel;
         bytes[k]=Math.max(bytes[k],Math.round(edge*((worn?186:133)+wear*69)));
+      }
+    }
+    // At a fork the max-union leaves a hard V between two branches. Wear it
+    // round, as feet do: only near the fork, only between different paths.
+    for(const f of this.forks) {
+      const reach=9, r=2.4, near=new Map<string,Stroke[]>();
+      for(const s of this.strokes) if(s.path.surface==='earth' && trails.has(s.path.id) &&
+        s.maxX>f.x-reach && s.minX<f.x+reach && s.maxZ>f.z-reach && s.minZ<f.z+reach) {
+        const list=near.get(s.path.id);
+        if(list) list.push(s); else near.set(s.path.id,[s]);
+      }
+      const z0=Math.max(0,Math.floor((f.z-reach-data.originZ)*sz)), z1=Math.min(height,Math.ceil((f.z+reach-data.originZ)*sz));
+      const x0=Math.max(0,Math.floor((f.x-reach-data.originX)*sx)), x1=Math.min(width,Math.ceil((f.x+reach-data.originX)*sx));
+      for(let j=z0;j<z1;j++) for(let i=x0;i<x1;i++) {
+        const x=data.originX+(i+.5)/sx, z=data.originZ+(j+.5)/sz, d=Math.hypot(x-f.x,z-f.z);
+        if(d>reach) continue;
+        let first=-Infinity, second=-Infinity, radius=1;
+        for(const list of near.values()) {
+          let best=-Infinity, at=1;
+          for(const s of list) { const q=s.inset(x,z); if(q>best) { best=q; at=s.radius; } }
+          if(best>first) { second=first; first=best; radius=at; } else if(best>second) second=best;
+        }
+        // Ease the rounding out before the edge of the patch.
+        const w=r*(1-T.MathUtils.smoothstep(d,reach-3,reach));
+        if(w<=0 || second<=-w) continue;
+        const inset=crook(first,second,w), feather=Math.min(.34,radius*.24);
+        if(inset<=first+1e-6 || inset<=-feather) continue;
+        const edge=T.MathUtils.smoothstep(inset,-feather,feather), wear=T.MathUtils.smoothstep(inset/radius,.35,.93);
+        const k=channels*(i+j*width)+2;
+        bytes[k]=Math.max(bytes[k],Math.round(edge*(186+wear*69)));
       }
     }
     // World’s steps can be wider than the walked band, and authored deck
