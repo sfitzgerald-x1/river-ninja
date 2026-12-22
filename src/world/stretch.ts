@@ -52,6 +52,9 @@ export type StretchRecord = {
   /** records a POST-STRETCH job re-placed, removed (`removed`) or added (`added`: a fresh id past the last of its kind) on
    *  purpose (the journey coder's F5 and its hunters' forest; the forest's ground clearing its cells): `stretch.test.ts`
    *  compares every other record with the unstretched build moved by its cut, and counts these by their job (`by`) */
+  /** THE HIGHER GROUND (`northLift.ts`): everything north of `z` (stretched) stands `dy` m higher. Set only when that step ran;
+   *  the journey's validator and tests read heights kept in the plan's own numbers through it */
+  lift?: { z: number; dy: number };
   replaced?: { kind: 'enemy' | 'zone' | 'decor' | 'solid' | 'checkpoint' | 'path'; id: number | string; by: string; removed?: boolean; added?: boolean }[];
 };
 export const STRETCH_OF = new WeakMap<Level, StretchRecord>();

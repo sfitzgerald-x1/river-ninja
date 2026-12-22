@@ -20,15 +20,17 @@ import { Parts } from './kit';
 import type { LegStructures } from './types';
 
 export const STABLES_ON = { on: true };
-/** the archer on the barn. OFF: he is not in the level at all (the forest owner: rather no archer than one who sees the landing);
- *  the board stays, and nothing else changes. OFF UNTIL his crossing tests pass with the rock face in place */
-export const STABLES_ARCHER = { on: false };
+/** the archer on the barn. OFF: he is not in the level at all; the board stays, and nothing else changes. ON since his crossings
+ *  passed with the rock face in place (`stablesArcher.test.ts`, `stablesYard.test.ts`: the forest owner's and the lead's conditions) */
+export const STABLES_ARCHER = { on: true };
 const BY = 'the stables';
 
 export const STABLES = {
   /** the village's houses by their bodies' centres (the stretched map) */
   gone: { lodging: [45, 699], watchtower: [53.25, 697.25], 'village storehouse': [16, 690] } as Record<string, [number, number]>,
-  kept: { teahouse: { at: [42, 713], tag: 'stable-long' }, farmhouse: { at: [16, 716], tag: 'stable-barn' } } as Record<string, { at: [number, number]; tag: string }>,
+  kept: { teahouse: { at: [42, 713], tag: 'stable-long' }, farmhouse: { at: [16, 716], tag: 'stable-barn', lower: 0.7 } } as Record<string, { at: [number, number]; tag: string; lower?: number }>,
+  // (`lower`: the barn's walls 2.7 m, not 3.4: the rock face's crest, 89.3, must stand 9.5 m over every place he can stand within 50 m
+  // (the lead's reach rules, 2026-12-22 09:50); the archer's board on this roof is the highest)
   shed: { name: "the smith's shed", tag: 'stable-shed', at: [42, 726] as [number, number], w: 6, d: 6, h: 3.4 },
   /** the lookout board on the barn's ridge (it runs along z): level, 1.8 × 2.4 m */
   lookout: { hx: 0.9, hz: 1.2, thick: 0.12 },
@@ -49,12 +51,14 @@ export const STABLES = {
    *  hidden from the enemy it is named for. [tag, x0, z0, x1, z1, height, round]. `slideTop` (contract #470, ≤ 1.5 m across): no
    *  place to stand and no hold, so none shortens the climb up the rock face */
   cover: [
-    ['stable-hay', 35.25, 670.75, 36.75, 672.25, 1.6, true], // the ronin, (34.5, 678)
     ['stable-cart', -5.55, 671.1, -4.05, 674.1, 1.3, false], // blue 3, (8, 669.9)
     ['stable-hay', -42.25, 675, -40.75, 678, 1.6, false], // camp 4's two reds, (-35, 677) and (-35, 671)
   ] as [string, number, number, number, number, number, boolean][],
-  /** the snow reeds that stood before the teahouse: the stalls open there */
-  reeds: { x0: 35, x1: 37.5, z0: 703.5, z1: 720.5 },
+  /** the village's snow reeds, both strips, drawn and hiding alike: before the teahouse, where the stalls open, and along the bank
+   *  between the barn and the well, a sneaking line past a square nobody watched (the captain: out of place on trampled ground) */
+  reeds: [{ x0: 35, x1: 37.5, z0: 703.5, z1: 720.5 }, { x0: 9, x1: 11.5, z0: 695.5, z1: 712.5 }],
+  /** where the road's torii stands (its two posts) */
+  torii: { x0: -5, x1: 5, z0: 680, z1: 692 },
   /** the stone lantern that stood 0.7 m from the middle of the road: to the road's east edge */
   lantern: { from: [24, 712] as [number, number], to: [27.2, 710] as [number, number] },
   names: { shrine: ['Village shrine', 'Stables shrine'], section: ['leg4-village', 'Leg 4: the stables'] },
@@ -103,6 +107,12 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
     const body = houseAt(name, k.at).find((s) => s.tag !== 'porch' && s.tag !== 'village-roof')!;
     body.tag = k.tag;
     replaced.push({ kind: 'solid', id: body.id, by: BY });
+    if (k.lower) {
+      const down = (b: Box3, floor: boolean): Box3 => ({ min: { ...b.min, y: b.min.y - (floor ? k.lower! : 0) }, max: { ...b.max, y: b.max.y - k.lower! } });
+      for (const s of houseAt(name, k.at)) if (s.tag === 'village-roof') (s.box = down(s.box, true)), replaced.push({ kind: 'solid', id: s.id, by: BY });
+      body.box = down(body.box, false);
+      if (checks) checks.buildings = checks.buildings.map((b) => (b.name === name ? { ...b, body: down(b.body, false) } : b));
+    }
   }
 
   // 2. THE GROUND THEY STAND ON: loose rocks, trunks and undergrowth out of the yard, the shed and along the paddock's rails
@@ -113,8 +123,8 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
   const cleared = (p: { x: number; z: number }, m: number) => within(p, S.yard, m) || within(p, shedRect, m) || onRails(p, m) || S.cover.some(([, x0, z0, x1, z1]) => within(p, { x0, x1, z0, z1 }, m));
   const natural = (s: Solid) => s.tag === 'trunk' || (s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'));
   removed.push(...drop(level.solids.filter((s) => natural(s) && cleared(mid(s.box), 1.5))));
-  dropDecor((d) => ['pine', 'bamboo', 'grass', 'reeds', 'rock', 'maple', 'blossom'].includes(d.kind) && (cleared(d.pos, 0.6) || within(d.pos, S.reeds)));
-  level.zones = level.zones.filter((z) => !(z.kind === 'grass' && within(mid(z.box), S.reeds)) || !replaced.push({ kind: 'zone', id: z.id, by: BY, removed: true }));
+  dropDecor((d) => ['pine', 'bamboo', 'grass', 'reeds', 'rock', 'maple', 'blossom'].includes(d.kind) && (cleared(d.pos, 0.6) || S.reeds.some((r) => within(d.pos, r))));
+  level.zones = level.zones.filter((z) => !(z.kind === 'grass' && S.reeds.some((r) => within(mid(z.box), r))) || !replaced.push({ kind: 'zone', id: z.id, by: BY, removed: true }));
 
   for (const d of level.decor)
     if (d.kind === 'stoneLantern' && Math.hypot(d.pos.x - S.lantern.from[0], d.pos.z - S.lantern.from[1]) < 0.3) {
@@ -122,6 +132,11 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
       d.pos = { x, y: P.hf.height(x, z), z };
       replaced.push({ kind: 'decor', id: d.id, by: BY });
     }
+
+  // THE TORII ON THE ROAD: its posts' tops (≈ 5 m) are no place to stand or hold: from one, Phase took him to y 87, 2 m under the
+  // rock face's crest (the movement audit). It lifts him as high 15 m away as 3 m away, so the tops change and the torii stays
+  for (const s of level.solids)
+    if (s.tag === 'torii-post' && within(mid(s.box), S.torii)) (s.slideTop = true), replaced.push({ kind: 'solid', id: s.id, by: BY });
 
   // 3. WHAT IS NEW
   const shedGround = P.range(S.shed.at[0] - 3, S.shed.at[1] - 3, S.shed.at[0] + 3, S.shed.at[1] + 3);
@@ -192,9 +207,13 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
   for (const q of level.checkpoints) if (q.name === S.names.shrine[0]) (q.name = S.names.shrine[1]), replaced.push({ kind: 'checkpoint', id: q.id, by: BY });
   for (const list of [level.sections, leg4?.sections]) for (const q of list ?? []) if (q.id === S.names.section[0]) q.name = S.names.section[1];
   for (const q of leg4?.checkpoints ?? []) if (q.name === S.names.shrine[0]) q.name = S.names.shrine[1];
+  for (const q of checks?.shrines ?? []) if (q.name === S.names.shrine[0]) q.name = S.names.shrine[1];
   if (checks) {
     checks.buildings = [...checks.buildings.filter((b) => !(b.name in S.gone)), shed];
     checks.roofLines = checks.roofLines.filter((r) => !r.houses.some((h) => h in S.gone));
+    // THE WAY UP TO THE ARCHER: the barn's own roof — its eave is a jump-grab from the yard, its courses steps up to his board
+    // (with Phase, straight from the ground: the lead's yes). The validator proves it as it does every roof line
+    if (STABLES_ARCHER.on) checks.roofLines.push({ name: "the barn's roof", houses: ['farmhouse'], archerOn: 'farmhouse' });
   }
 
   const record: StablesRecord = { removed, added, archer: pos, shedGround };

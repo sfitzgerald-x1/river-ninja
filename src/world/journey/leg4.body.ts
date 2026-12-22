@@ -1,5 +1,6 @@
 // THE JOURNEY, LEG 4 (PLAN-leg4.md, approved with rulings): journeyProblems on seeds 1–3, the lead's per-seed reach asserts,
 // the watchtower out of every ground's Phase reach, and the real player on the road.
+import { barnArcherProblem, isRoadShrine, towerStands } from './stablesView';
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -87,11 +88,16 @@ describe('the journey, leg 4: the frozen lake (the user\'s garden set-piece)', (
 describe('the journey, leg 4: reach (Phase)', () => {
   it('the watchtower archer: his top beyond every ground within 38 m (lip + 0.8); the roofs that reach him are the roof line', T, () => {
     const C = base;
+    if (!towerStands(C.level)) {
+      // (the new valley: the tower went for the rock face, on record; its archer's post is the barn's board)
+      expect(barnArcherProblem(C.level)).toBeNull();
+      return;
+    }
     const archer = C.structures.squads.find((s) => s.key === 'tower')!.members[0];
     const top = archer.pos.y;
     const phys = new Sim(structuredClone(C.level)).physics;
     let worst = { margin: Infinity, x: 0, z: 0, g: 0 };
-    const vshrine = C.level.checkpoints.find((c) => c.shrine && /village/i.test(c.name ?? ''));
+    const vshrine = C.level.checkpoints.find(isRoadShrine);
     const walked = vshrine ? floodFrom(phys.terrain, new PhysicsWorld({ terrain: C.level.terrain, solids: [], zones: [], rivers: [...C.level.rivers] } as unknown as Level), vshrine.pos.x, vshrine.pos.z) : null;
     for (let dx = -42; dx <= 42; dx += 1)
       for (let dz = -42; dz <= 42; dz += 1) {
@@ -145,10 +151,13 @@ describe('the journey, leg 4: the real player', () => {
     it(`seed ${seed}, the road: the great stair's top → the clearing → the brook → the village (its shrine) → the climb → the forecourt → the gorge's entry deck`, T, () => {
       const C = seed === baseSeed() ? base : composeLeg4(seed);
       const route: RoutePoint[] = [];
-      for (const q of C.structures.checks.road) if (q.z <= G.entry.z0 + 2) route.push({ x: q.x, z: q.z });
+      // (the new valley: the old road ends at the cliff; the way up it is the trails' own, walked by `forestWay.test.ts`, so this row
+      // starts on the raised ground, at the torii before the stables)
+      const cliff = STRETCH_OF.get(C.level)?.lift;
+      for (const q of C.structures.checks.road) if (q.z <= G.entry.z0 + 2 && (!cliff || q.z > cliff.z + 12)) route.push({ x: q.x, z: q.z });
       const { sim, p } = rig(C.level, route[0], 0);
       // the village shrine stands off the road: its `activateZones` arm it (the driver counts only 4 m; we watch the zones)
-      const village = C.level.checkpoints.find((c) => c.name === 'Village shrine')!;
+      const village = C.level.checkpoints.find(isRoadShrine)!;
       let armed = false;
       const inZone = (q: { x: number; y: number; z: number }) => (village.activateZones ?? []).some((b) => q.x >= b.min.x && q.x <= b.max.x && q.y >= b.min.y && q.y <= b.max.y && q.z >= b.min.z && q.z <= b.max.z);
       const r = driveRoute(sim, p, route, { legTimeout: 40, onStep: (_s, pl) => void (armed ||= inZone(pl.pos)) });
@@ -330,6 +339,7 @@ describe('the journey, leg 4: held spawns (the skeleton head: nothing spawned be
       let nid = Math.max(0, ...lv2.spawns.enemies.map((e) => e.id)) + 1;
       for (const sq of base.structures.squads) for (const m of sq.members) lv2.spawns.enemies.push({ ...m, id: nid++, groupId: base.structures.applied!.groups[sq.key], leg: 4 });
     }
+    if (!towerStands(base.level)) return; // (the new valley: no roof line, so no archer to miss)
     const tower = base.structures.checks.roofLines.find((r) => r.archerOn)!;
     lv2.spawns.enemies = lv2.spawns.enemies.filter((e) => !(e.leg === 4 && e.class === 'archer' && e.pos.y > 70));
     expect(journeyProblems(lv2, base.structures, base.ctx, { held: true }).some((q) => q.includes(`no archer on ${tower.archerOn}`))).toBe(true);

@@ -269,7 +269,7 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
   it('the journey (seed 1): only 113, 115, 2008 and 2101 have a zone within their range (+ 2209 once the forest hunt exists)', () => {
     const L = buildJourney(1);
     // the hunters' forest (rn/journey-forest): its hunt bounds come within the village watchtower archer 2209's range
-    expect(table('journey', L)).toEqual(L.hunts?.length ? [113, 115, 2008, 2101, 2209] : [113, 115, 2008, 2101]);
+    expect(table('journey', L)).toEqual(L.hunts?.length && L.spawns.enemies.some((e) => e.id === 2209) ? [113, 115, 2008, 2101, 2209] : [113, 115, 2008, 2101]);
   }, 300_000);
   it("today's layout (seed 1): only 113, 115, 125 and 143 (125 and 143: a shrine's disc edge just inside their range)", () => {
     expect(table('today', buildAscent(1))).toEqual([113, 115, 125, 143]);

@@ -171,14 +171,14 @@ for (const seed of SEEDS)
       expect(Math.hypot(shrine.pos.x - e.pos.x, shrine.pos.z - e.pos.z)).toBeGreaterThan(ARCHER.maxRange);
     });
 
-    it('the archer has no line to the landing, the lookout or the ronin\'s ground (the rock face hides them); blue 3 and camp 4 are out of range', () => {
+    it('the archer has no line to the landing, the lookout or the ground south of the rock face (it hides them); blue 3 and camp 4 are out of range', () => {
       // (the rock is there when the ground on its line stands well over the yard)
       const rock = Math.min(...[0.2, 0.4, 0.6, 0.8].map((t) => h(58 - 46 * t, 703 - 19 * t))) > h(28, 711) + 6;
       const ph = new PhysicsWorld(now);
       const spots: [string, { x: number; z: number }[]][] = [
         ['the landing', [[60, 691], [56, 691], [52, 691], [60, 695], [60, 687], [64, 691]].map(([x, z]) => ({ x, z }))],
         ['the lookout', [44, 48, 52, 56].flatMap((x) => [660, 665, 670, 675, 680].map((z) => ({ x, z })))],
-        ["the ronin's ground", [-3, 0, 3].flatMap((dx) => [-3, 0, 3].map((dz) => ({ x: 34.5 + dx, z: 678 + dz })))],
+        ['south of the rock face', [-3, 0, 3].flatMap((dx) => [-3, 0, 3].map((dz) => ({ x: 34.5 + dx, z: 678 + dz })))],
       ];
       const seen: string[] = [];
       for (const eye of eyes(ph)) for (const [name, pts] of spots) for (const p of pts) for (const up of [0.3, 1.2, 1.7, 3.5]) {
@@ -188,14 +188,14 @@ for (const seed of SEEDS)
       console.log(`STABLES seed ${seed}: ${rock ? 'with the rock face' : "PENDING World Terrain's rock face"}: the archer sees ${uniq.length} of those points${uniq.length ? `: ${uniq.slice(0, 6).join('; ')}` : ''}`);
       if (rock) expect(uniq).toEqual([]);
       // (blue 3 and camp 4 stand west of the rock's end, in the open: out of his range, from anywhere he can stand)
-      for (const [name, x, z] of [['blue 3', 8, 669.9], ['the ronin', 34.5, 678], ['camp 4', -35, 677]] as const) expect(Math.hypot(x - R.archer.x, z - R.archer.z) - 2.5, name).toBeGreaterThan(ARCHER.maxRange);
+      for (const [name, x, z] of [['blue 3', 8, 669.9], ['camp 4', -35, 677]] as const) expect(Math.hypot(x - R.archer.x, z - R.archer.z) - 2.5, name).toBeGreaterThan(ARCHER.maxRange);
     });
 
     it('the cover beside the trail: no place to stand, and a crouching player behind it is hidden from the enemy it is for', () => {
       const L = now;
       const ph = new PhysicsWorld(L);
       const g = h;
-      const foes: [number, number][][] = [[[34.5, 678]], [[8, 669.9]], [[-35, 677], [-35, 671]]];
+      const foes: [number, number][][] = [[[8, 669.9]], [[-35, 677], [-35, 671]]];
       STABLES.cover.forEach(([tag, x0, z0, x1, z1], i) => {
         const c = { x: (x0 + x1) / 2, z: (z0 + z1) / 2 };
         const s = L.solids.find((q) => q.tag === tag && q.slideTop && Math.abs((q.box.min.x + q.box.max.x) / 2 - c.x) < 0.01)!;
@@ -212,6 +212,13 @@ for (const seed of SEEDS)
         }
       });
     }, T);
+
+    it('no reeds stand in the yard, and no growth hides a player where none is drawn', () => {
+      const yard = (p: { x: number; z: number }) => p.x > 5 && p.x < 40 && p.z > 694 && p.z < 730;
+      expect(now.decor.filter((d) => d.kind === 'reeds' && yard(d.pos)).map((d) => d.id)).toEqual([]);
+      expect(now.zones.filter((z) => z.tag === 'snow-reeds').map((z) => z.id)).toEqual([]);
+      expect(now.decor.filter((d) => d.kind === 'reeds' && d.tag === 'snow' && d.leg === 4).map((d) => d.id)).toEqual([]);
+    });
 
     it('the archer switched off: he is gone and nothing else has changed', () => {
       const L = make(seed, true, false);
