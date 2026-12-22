@@ -46,6 +46,8 @@ it('finds the step by its gorge without a crossing or a waterfall at the cliff',
   const {mask,faces}=escarpments(level,new WalkingPaths());
   const at=(x:number,z:number)=>mask![(z-628)/2*64+(x+2)/2];
   expect(at(76,658)).toBe(0);
+  for(const x of [58,60,88,90]) expect(at(x,700)).toBe(255);
+  expect(at(76,700)).toBe(0);
   expect(forestCliff({...level,zones:[]})).toEqual([]);
   expect(at(12,658)).toBe(255);
   expect(faces.length).toBeGreaterThan(10);

@@ -48,6 +48,19 @@ export function escarpments(level:Level, paths:WalkingPaths) {
     mask[i]=mask[low]=255;
     if(h[low]<h[steps.get(i)??i]) steps.set(i,low);
   }
+  // Draw the gorge on the cut itself, including the transverse faces at
+  // each offset in the rim. Never stamp projecting rock on the run-ups.
+  for(const {min,max} of gorge) {
+    const x0=Math.max(0,Math.floor((min.x-originX)/c)-1);
+    const x1=Math.min(cols-2,Math.ceil((max.x-originX)/c)+1);
+    const z0=Math.max(0,Math.floor((min.z-originZ)/c)-1);
+    const z1=Math.min(h.length/cols-2,Math.ceil((max.z-originZ)/c)+1);
+    for(let j=z0;j<=z1;j++) for(let k=x0;k<=x1;k++) {
+      const i=j*cols+k;
+      for(const other of [i+1,i+cols]) if(Math.abs(h[i]-h[other])>=threshold)
+        mask[i]=mask[other]=255;
+    }
+  }
   for(const [i,low] of steps) {
     const rise=h[i]-h[low];
     const nx=low%cols-i%cols,nz=Math.floor(low/cols)-Math.floor(i/cols);
