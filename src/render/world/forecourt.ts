@@ -6,7 +6,9 @@ import type { Box3 } from '../../core/math';
 
 // The Last Watch. Bake the study's fittings into one welded wash mesh;
 // props replace their generic solid art, never the underlying collision.
-const ink='#191921', iron='#3d4248', slate='#535963', stone='#7e8284', brass='#cb9450', gold='#fac066';
+// Use Forms' lantern finish for the gilding and paper windows: the
+// unclassified finish would receive the wall's vertical mineral wash.
+const ink='#191921', iron='#3d4248', slate='#535963', stone='#7e8284', brass='#cb9450', gold='#e29f42';
 const sides=[-1,1];
 const drum=new T.CylinderGeometry(1,1,1,10), cap=new T.CylinderGeometry(.2,1,1,8);
 const petal=new T.IcosahedronGeometry(1);
@@ -140,7 +142,7 @@ class Fittings extends Forms {
     this.add(drum,brass,0,.89,0,.13,.075,.13);
     this.add(drum,ink,0,1,0,.31,.14,.31);
     this.add(drum,'#ffac52',0,1.39,0,.26,.69,.26);
-    this.add(drum,'#ffdb83',0,1.43,0,.274,.38,.274);
+    this.add(drum,gold,0,1.43,0,.274,.38,.274);
     for(let k=0;k<6;k++) {
       const a=k*Math.PI/3;
       this.box('#40282b',.269*Math.cos(a),1.4,.269*Math.sin(a),.032,.74,.032);
@@ -225,7 +227,12 @@ function lights(points:number[]) {
         brush=vec3(position.xy*2.,source.w);
         vec4 p=modelViewMatrix*vec4(source.xyz,1.);
         if(source.w<0.) p+=modelViewMatrix*vec4(position.x*1.36,0.,-position.y*.78,0.);
-        else p.xy+=position.xy*source.w;
+        else {
+          p.xy+=position.xy*source.w;
+          // Keep the centre of the halo in front of the lamp, not
+          // occluded by its own paper shade. Still depth-test on walls.
+          if(source.w<2.) p.z+=.32;
+        }
         gl_Position=projectionMatrix*p;
       }`,
     fragmentShader:`
