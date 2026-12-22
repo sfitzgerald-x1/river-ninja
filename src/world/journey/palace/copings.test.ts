@@ -49,11 +49,9 @@ for (const seed of SEEDS)
         expect(cap.box.max.y - cap.box.min.y).toBeCloseTo(COPING.high, 6);
       }
       // (every other solid as it was, in its place, with its id)
-      // (but the landing at the moat's stair, built after the copings: the same box, numbered after them)
-      const mine = new Set(P.map((q) => q.wall.id)), late = (q: Level) => q.solids.filter((s) => s.tag === 'moat-landing'), before = bare.solids.filter((s) => s.tag !== 'moat-landing');
-      expect(late(L).map((s) => s.box)).toEqual(late(bare).map((s) => s.box));
-      expect(L.solids.slice(0, before.length).map((s) => s.id)).toEqual(before.map((s) => s.id));
-      expect(L.solids.slice(0, before.length).filter((s) => !mine.has(s.id))).toEqual(before.filter((s) => !mine.has(s.id)));
+      const mine = new Set(P.map((q) => q.wall.id));
+      expect(L.solids.slice(0, bare.solids.length).map((s) => s.id)).toEqual(bare.solids.map((s) => s.id));
+      expect(L.solids.slice(0, bare.solids.length).filter((s) => !mine.has(s.id))).toEqual(bare.solids.filter((s) => !mine.has(s.id)));
       expect(L.solids.length).toBe(bare.solids.length + P.length);
       expect(slideTopProblems(L)).toEqual([]);
       expect(capExitProblems(L, ph)).toEqual([]);

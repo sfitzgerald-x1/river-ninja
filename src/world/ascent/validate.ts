@@ -1607,6 +1607,9 @@ export const SHRINE_OPEN = 3;
 /** Shrines allowed less open ground BY NAME: the palace's last, in his forecourt's south-west corner (its sheet's row: 1.5 m clear of
  *  every solid; 3 m would bring it nearer the five's posts). */
 export const SHRINE_OPEN_BY_NAME: Readonly<Record<string, number>> = { 'Forecourt shrine': 1.5 };
+/** Activation zones whose way down is looked for to 70 m, BY SHRINE NAME AND ZONE: wall-walk W1 behind its tower door, over the palace's
+ *  drill yard (its stairs down stand over 20 m from the zone). Any other zone must be walkable from within 20 m. */
+export const SHRINE_ZONE_FAR: Readonly<Record<string, readonly number[]>> = { 'Sanmon shrine': [1] };
 /**
  * NO VERTICAL FACE IN A STEEP BAND BESIDE A STAIR (the user's stuck spot at the pond stair's foot; the lead's rule): a
  * solid standing beside a stair's tread run — in its outer metre or up to 0.6 m outside its edge — whose face stands
@@ -1715,7 +1718,7 @@ export function shrineResumeProblems(level: Level): string[] {
     };
     const near = ground(20);
     let wide: ReturnType<typeof ground> | null = null;
-    for (const zb of zones) {
+    for (const [k, zb] of zones.entries()) {
       const zc = { x: (zb.min.x + zb.max.x) / 2, z: (zb.min.z + zb.max.z) / 2 };
       // (the zone's WHOLE footprint, not its centre: the reviewer widened the deck zone's west edge 18.5 → 17 and armed the
       // shrine from inside the fort at (17.5, −145) with no error)
@@ -1723,8 +1726,7 @@ export function shrineResumeProblems(level: Level): string[] {
       if (into) { out.push(`${at}: an activation zone (x ${zb.min.x}…${zb.max.x}, z ${zb.min.z}…${zb.max.z}) reaches into fort ${into.id}'s box (x ${into.bounds.min.x}…${into.bounds.max.x}, z ${into.bounds.min.z}…${into.bounds.max.z})`); continue; }
       const g = level.terrain ? zb.min.y + 1 : zb.min.y;
       const walks = ({ cl, home }: ReturnType<typeof ground>) => { const w = new Set(cl.walkFrom([{ x: zc.x, z: zc.z, y: g }])); return home.some((i) => w.has(i)); };
-      // (a zone up on a wall-walk: its way down may lie more than 20 m off, so the ground is searched again to 70 m before it fails)
-      if (!walks(near) && !walks((wide ??= ground(70)))) out.push(`${at}: not walkable from its activation zone at (${zc.x.toFixed(1)}, ${zc.z.toFixed(1)}) without entering a fort`);
+      if (!walks(near) && !(SHRINE_ZONE_FAR[c.name ?? '']?.includes(k) && walks((wide ??= ground(70))))) out.push(`${at}: not walkable from its activation zone at (${zc.x.toFixed(1)}, ${zc.z.toFixed(1)}) without entering a fort`);
     }
   }
   return out;
