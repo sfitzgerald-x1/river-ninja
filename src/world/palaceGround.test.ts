@@ -11,7 +11,8 @@ import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { PALACE_GROUND, PALACE_GROUND_OF, PALACE_GROUND_ON, palaceRectVertex } from './palaceGround';
-import { STRETCH_OF } from './stretch';
+import { LEG4_LAKE } from './relief';
+import { jzRect, STRETCH_OF } from './stretch';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
 const T = 2_400_000;
@@ -41,6 +42,13 @@ describe('the palace fortress ground (post-stretch)', () => {
       const note = (s: string) => {
         if (faults.length < 12) faults.push(s);
       };
+      // (THE SWITCH TAKES TWO MORE PIECES OF GROUND: the frozen lake's island — square on, main's round one off, its tree with it —
+      // and K9's cleared rocks. Both are pinned record by record in `palaceOff.test.ts`; here they are left out of the edit's own)
+      const I = LEG4_LAKE.island;
+      const isle = jzRect({ x0: I.x0 - I.bank, x1: I.x1 + I.bank, z0: I.z0 - I.bank, z1: I.z1 + I.bank }, on);
+      const onIsle = (x: number, z: number) => x >= isle.x0 - 1e-6 && x <= isle.x1 + 1e-6 && z >= isle.z0 - 1e-6 && z <= isle.z1 + 1e-6;
+      const k9 = new Set((STRETCH_OF.get(on)?.replaced ?? []).filter((q) => q.by === 'the palace' && q.kind === 'solid' && q.removed).map((q) => q.id));
+      const isleTree = (q: Level['solids'][number]) => q.tag === 'trunk' && onIsle((q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2);
       // (1) the heights
       const owner = (x: number, z: number) => {
         let o: (typeof PALACE_GROUND.rects)[number] | undefined;
@@ -59,7 +67,7 @@ describe('the palace fortress ground (post-stretch)', () => {
           changed++;
           lowest = Math.min(lowest, d);
           highest = Math.max(highest, d);
-          if (!R) note(`changed outside the rects at (${x}, ${z})`);
+          if (!R && !onIsle(x, z)) note(`changed outside the rects at (${x}, ${z})`);
         }
         if (R && off.terrain.heights[k] <= PALACE_GROUND.rim && Math.abs(t.heights[k] - R.y) > 1e-6) note(`${R.name} at (${x}, ${z}) reads ${t.heights[k].toFixed(2)}, not ${R.y}`);
         if (R && off.terrain.heights[k] > PALACE_GROUND.rim && Math.abs(d) > 1e-9) note(`the rim at (${x}, ${z}) changed`);
@@ -74,8 +82,8 @@ describe('the palace fortress ground (post-stretch)', () => {
         const own = (kind: string) => palaceOwn(L, kind);
         const [so, de, zo, ck, pa] = [own('solid'), own('decor'), own('zone'), own('checkpoint'), own('path')];
         return {
-          solids: L.solids.filter((s) => !so.has(s.id)),
-          decor: L.decor.filter((d) => !de.has(d.id)),
+          solids: L.solids.filter((s) => !so.has(s.id) && !k9.has(s.id) && !isleTree(s)),
+          decor: L.decor.filter((d) => !de.has(d.id) && d.tag !== 'snow-sakura'),
           zones: L.zones.filter((q) => !zo.has(q.id)),
           checkpoints: L.checkpoints.filter((q) => !ck.has(q.id)),
           paths: (L.paths ?? []).filter((q) => !pa.has(q.id)),
