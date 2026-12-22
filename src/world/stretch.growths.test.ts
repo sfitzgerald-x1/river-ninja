@@ -2,10 +2,13 @@
 // the ground it stands on; and "rigidly moved" is not enough — after the stretch it must still FOLLOW ITS TRAIL. No growth is
 // authored beyond the first cut yet, so these are laid on the real journey's own paths before the stretch runs: one on each side of the
 // cuts, one across the first, one across them all, each with an outline that crosses a cut at a slant and clearings lying on one.
-// Depth is worked out here from the contract's words, not by the game's code. Seeds 1-3; 1-12 in the long form.
+// Depth is worked out here from the contract's words, not by the game's code; and the game's own reader (shared/growth.ts) must say the
+// same of the stretched level. Seeds 1-3; 1-12 in the long form.
 import { describe, expect, it } from 'vitest';
 import type { Growth, Level } from '../core/contract';
+import { PhysicsWorld } from '../core/physics';
 import { parsePrebuilt, prebuiltJson } from '../game/prebuiltLevel';
+import { denseDepth } from '../mechanics/shared/growth';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { dzOf, JOURNEY_STRETCH, STRETCH_OF, stretchJourney } from './stretch';
@@ -139,7 +142,23 @@ describe('the stretch carries dense growth with its ground', () => {
           if (across !== !!c.growthsAcross?.includes(g0.id)) say(`growth ${g0.id}: ${across ? 'lies over' : 'does not lie over'} the cut at ${c.z}, and the record says otherwise`);
         }
       }
-      console.log(`STRETCH GROWTHS seed ${seed}: ${before.length} growths on ${all.join(', ')}; over the cuts: ${rec.cuts.map((c) => `${c.z}: ${c.growthsAcross?.join(' ') ?? 'none'}`).join('; ')}; checked ${trail} trail points, ${same} others (${full} at full depth), ${strip} columns of the ground put in, ${clear} in clearings; faults ${bad.length}`);
+      // (6) THE GAME's READER agrees, on the stretched level: the deepest of them all, feet on the ground (no other dense ground in it)
+      const alone = { ...lv, hunts: undefined, zones: [] } as Level;
+      const physics = new PhysicsWorld(alone);
+      let read = 0;
+      let deep = 0;
+      const big = lv.growths!.find((q) => q.id === 99)!.bounds;
+      const [gx0, gx1, gz0, gz1] = [Math.min(...big.map((q) => q.x)), Math.max(...big.map((q) => q.x)), Math.min(...big.map((q) => q.z)), Math.max(...big.map((q) => q.z))];
+      for (let x = gx0 + 0.3; x <= gx1; x += 4.7)
+        for (let z = gz0 + 0.3; z <= gz1; z += 4.3) {
+          const mine = Math.max(...lv.growths!.map((g) => depth(lv, g, { x, z })));
+          const game = denseDepth({ level: alone, physics }, { x, y: physics.terrainHeight(x, z), z });
+          read++;
+          if (game > 2.5) deep++;
+          if (Math.abs(mine - game) > 0.02) say(`the game reads ${game.toFixed(2)} m at (${x.toFixed(1)}, ${z.toFixed(1)}), the contract's words ${mine.toFixed(2)}`);
+        }
+      expect(Math.min(read, deep)).toBeGreaterThan(50);
+      console.log(`STRETCH GROWTHS seed ${seed}: the game's reader asked at ${read} points, ${deep} of them deep; ${before.length} growths on ${all.join(', ')}; over the cuts: ${rec.cuts.map((c) => `${c.z}: ${c.growthsAcross?.join(' ') ?? 'none'}`).join('; ')}; checked ${trail} trail points, ${same} others (${full} at full depth), ${strip} columns of the ground put in, ${clear} in clearings; faults ${bad.length}`);
       expect(bad).toEqual([]);
       expect(Math.min(trail, strip, clear, full)).toBeGreaterThan(50);
       // the south one is untouched to the bit, and all of them survive the prebuilt copy
