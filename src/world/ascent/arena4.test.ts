@@ -258,7 +258,13 @@ describe('nothing on main is renumbered', () => {
   };
   const LATE = new Set(['brazier', 'gatehouse', 'gatehouse-lintel']);
   const late = (q: Solid) => LATE.has(q.tag ?? '') && (q.tag === 'brazier' || q.group === 102);
-  const PIN: Record<number, string> = { 1: '206126dbc8e14566:942', 2: 'fbcc09822e49602f:943', 3: '0fbe0da3cef7d272:938' };
+  // (re-pinned on purpose: the shrine alley's two mouth posts became steps — their boxes and tag changed, ids kept; and again
+  //  when each step's south end came in to z −93.8 (`ALLEY_STEP.south` 1.8), off the gate stairs' cut shoulder's steep band)
+  // (re-pinned on purpose, Sol's #455 review: the shrine alley's two mouth steps stop 5 cm inside their walls' outer faces — their
+  // boxes only, ids kept)
+  // (and again, #455's final read: the steps stand 1.0 m over the alley floor — their boxes only, ids kept)
+  // (and the steps 0.9 m wider inward over the treads' edge: their boxes only, ids kept)
+  const PIN: Record<number, string> = { 1: 'cf120a05a1dfaad4:942', 2: '9ead8ec2ad308f83:943', 3: '2cd7bd5128d32234:938' };
   // THE SKELETON (the full terrain merge): the landform rocks it drops, by MAIN's ids — dropped after placement, their ids
   // stay unused (the terrain coder's 83e1c171), so every other id still names main's solid
   const DROPPED: Record<number, number[]> = { 1: [17, 18, 27, 28, 29, 30, 956, 958, 959, 962, 963], 2: [23, 24, 27, 28, 29, 946, 947, 948], 3: [27, 28, 29, 30, 31, 32, 943, 944, 951, 952, 953, 954] };

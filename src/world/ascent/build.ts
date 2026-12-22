@@ -6,6 +6,7 @@
 import { MAX_WALK_SLOPE_DEG, type Backdrop, type EnemySpawn, type Fort, type Level, type LevelPath, type PathSurface, type Solid } from '../../core/contract';
 import { addShrines, arenaStartOf, chainArc, quietStartProblem, type ArenaStart, chainOf, entryArc, shrineOrder, type ChainPt, type ShrineApproach } from '../shrines';
 import { pathChain } from './closure';
+import { alleySignposts } from './alleySigns';
 import { box3, clamp, Rng } from '../../core/math';
 import type { Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -313,6 +314,7 @@ function shrineAlley(b: LevelBuilder, info: ReliefInfo): void {
     wall(b, rectXZ(L.x0 - 1.6, L.z0, L.x0, L.z1), cq.wallHeight, 'plaster', { tag: 'shrine-wall', group: 1101 });
     wall(b, rectXZ(L.x1, L.z0, L.x1 + 1.6, L.z1), cq.wallHeight, 'plaster', { tag: 'shrine-wall', group: 1101 });
   }
+  // (the mouth's two lanterns: `alleyMouthSteps` stands them on the mouth steps' tops, after every scatter)
   b.decorAt('stoneLantern', L.x0 + 0.4, L.z0 - 1.2, {});
   b.decorAt('stoneLantern', L.x1 - 0.4, L.z0 - 1.2, {});
 }
@@ -380,6 +382,53 @@ function greatTree(b: LevelBuilder, x: number, z: number, scale: number): void {
   const t = plainTrunk(scale, true);
   b.grounded(rectXZ(x - t.half, z - t.half, x + t.half, z + t.half), r3(y + t.rise), 'wood', { tag: 'trunk', climbable: false, shape: 'cylinder' });
   b.decorAt('blossom', x, z, { scale, yaw: 0.6, y, tag: 'great-tree' });
+}
+
+/** THE SHRINE ALLEY's MOUTH STEPS (the user: "move the archers to be reachable"; the lead's ruling): the two wall-end posts
+ *  at the alley's south mouth — over the gate stairs' head — become STEPS, their boxes changed in place (ids kept): each a
+ *  block beside the stair's last 2 m, from 6 cm inside the treads' edge (POST_PROUD: no face coplanar with a tread's) out
+ *  past its wall's outer face, `ALLEY_STEP.top` over the alley's floor — 1.1 m over the stair cut's shoulder, 2.6–3.3 m
+ *  over the treads beside it, 2.8 m under the wall's top: tread → shoulder → step → wall top, outside the lane, landing
+ *  beside that wall's archer. Their inner faces close the cut's steep band beside the top treads (no V). Returns the
+ *  number changed (2). Retagged `alley-step` (a floor: FLOOR_TAGS). Run AFTER every scatter (no draw moves): the mouth's
+ *  lanterns move onto the steps' tops, and decor / rocks / trunks the scatter put inside a step's footprint go. */
+/** The shrine alley's mouth steps: top over the alley floor, how far past the wall's outer face, and how far south / north of
+ *  the lane's mouth. SOUTH 1.8 (was 2.0): at 2.0 (z −94) the step's south face stood in the gate stairs' cut shoulder's steep
+ *  band (49°, falling toward it) — a stair-wedge V on seeds 7, 13 and 100 (`validateAscent`'s stair rule); 1.0…1.8 validate
+ *  clean on the 12 CI seeds of both layouts. 1.8 keeps the step's face beside the treads 1.8 m long (z −93.8…−92, the wall's
+ *  end), so the jump from the treads lands across ± 0.5 m of where he stands (at 1.0 it was 1 m: lined up only). */
+// `out` −0.05 (Sol's #455 review): the step stops at its wall's outer face (5 cm inside it: no coplanar faces) — 1.8 m past it, the east step's outer part
+// was a standing place beside the wall's outside, 16.6 m up, that neither archer could see (both lines blocked by the walls);
+// trimmed, every standing point on the east step draws a shot, and on the west step only the strip against the wall's south
+// end, under archer 124, does not (its own wall's foot: the rest the player earns at the foot of its way up)
+export const ALLEY_STEP = { top: 1.0, out: -0.05, south: 1.8, north: 1.7, inward: 0.9 } as const; // (out −0.05: 5 cm INSIDE the wall's outer face, the coplanar rule's 5 cm)
+function alleyMouthSteps(b: LevelBuilder): number {
+  const cq = LY.closeQuarters.find((c) => c.name === 'the shrine alley');
+  const gate = LY.paths.find((q) => q.id === 'gate-stairs');
+  if (!cq || !gate) return 0;
+  const L = cq.lane, floor = b.groundAt((L.x0 + L.x1) / 2, L.z0 + 1);
+  const hw = gate.width / 2 + 1; // (the treads' half-width: `stairs`)
+  const cx = (L.x0 + L.x1) / 2;
+  let n = 0;
+  for (const side of [-1, 1] as const) {
+    const wallOuter = side < 0 ? L.x0 - 1.6 : L.x1 + 1.6;
+    const post = b.solids.find((q) => q.tag === 'wall-post' && q.group === 1101 && q.box.min.z < L.z0 && q.box.max.z > L.z0 && (side < 0 ? q.box.max.x <= L.x0 + 0.1 : q.box.min.x >= L.x1 - 0.1));
+    if (!post) continue;
+    const inner = cx + side * (hw - POST_PROUD - ALLEY_STEP.inward), outer = wallOuter + side * ALLEY_STEP.out;
+    post.box = box3(Math.min(inner, outer), floor - 1.5, L.z0 - ALLEY_STEP.south, Math.max(inner, outer), floor + ALLEY_STEP.top, L.z0 + ALLEY_STEP.north);
+    post.tag = 'alley-step'; // (a step, not a post: a standing place — World Art draws it as a stone stair block; a floor for its lantern)
+    post.material = 'stone';
+    const B = post.box;
+    const inside = (x: number, z: number) => x > B.min.x - 0.05 && x < B.max.x + 0.05 && z > B.min.z - 0.05 && z < B.max.z + 0.05;
+    // the mouth's lantern on that side stands on the step's top (the steps read as places, the way up)
+    const lantern = b.decor.find((d) => d.kind === 'stoneLantern' && Math.abs(d.pos.z - (L.z0 - 1.2)) < 0.01 && Math.abs(d.pos.x - (side < 0 ? L.x0 + 0.4 : L.x1 - 0.4)) < 0.01);
+    if (lantern) lantern.pos = { x: r3((B.min.x + B.max.x) / 2), y: r3(B.max.y), z: r3(B.min.z + 0.6) }; // (centred on the step, 0.6 m in from its south edge: seen from the stair head)
+    // (what the scatter planted where the step now stands goes: its ids left unused — nothing renumbered)
+    for (let i = b.decor.length - 1; i >= 0; i--) if (b.decor[i] !== lantern && inside(b.decor[i].pos.x, b.decor[i].pos.z)) b.decor.splice(i, 1);
+    for (let i = b.solids.length - 1; i >= 0; i--) { const q = b.solids[i]; if ((q.tag === 'rock' || q.tag === 'trunk') && inside((q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2)) b.solids.splice(i, 1); }
+    n++;
+  }
+  return n;
 }
 
 // ------------------------------------------------------------------------------------------------ wall ends
@@ -1980,6 +2029,8 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   mark('zones');
   // the terrain coder's late ground edits, AFTER every scatter (the lead: they change nothing outside their own cells)
   runLateTerrain(b);
+  // the shrine alley's mouth steps, AFTER every scatter so no draw of it moves (`alleyMouthSteps`)
+  alleyMouthSteps(b);
   // every fall's sheet clear of what was planted or placed in its plumb footprint (the terrain coder's `clearCurtains`, the
   // user's waterfall: the reed in the whitewater) — on the journey (its ruling: today's layout pinned unchanged)
   if (LY !== ASCENT) clearCurtains(b, [...water.reaches, water.pond], water.falls);
@@ -2018,6 +2069,8 @@ function buildOn(seed: number, opts: AscentOptions): Level {
       level.solids.push({ id: id++, box: box3(r3(q.box.min.x), r3(q.box.min.y), r3(q.box.min.z), r3(q.box.max.x), r3(q.box.max.y), r3(q.box.max.z)), material: q.material, tag: q.tag, group: q.group });
     }
   }
+  // the shrine alley's signposts (decor only), the level's LAST decor on today's layout (the journey adds them at its own end)
+  if (LY === ASCENT) alleySignposts(level);
   mark('finish');
   void forts;
   void BOSS_IDS;
