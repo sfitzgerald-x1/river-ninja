@@ -68,7 +68,7 @@ export const TRAIL_HALF=2.5, DENSE_FULL_DEPTH=2.5;
  * overlapping feathers at bends, junctions or the edge of a glade). */
 function trailDensity(level:Level,hunt:Hunt) {
   const half=hunt.trailHalf??TRAIL_HALF, pad=half+DENSE_FULL_DEPTH;
-  const segments=[];
+  const segments:{a:Vec3;b:Vec3;dx:number;dz:number;len2:number}[]=[];
   for(const path of level.paths??[]) if(hunt.trails.includes(path.id)) {
     for(let i=1;i<path.points.length;i++) {
       const a=path.points[i-1], b=path.points[i], dx=b.x-a.x,dz=b.z-a.z;
