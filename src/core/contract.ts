@@ -922,17 +922,25 @@ export interface CharacterView {
    *  An UNDRAWN shadow has `presence` 0 and no `shadow`. `untargetable` governs targeting only, never drawing.
    *  Cleared when its marked arrival opens. Absent or false = not a drawn shadow. */
   shadow?: boolean;
-  /** A HUNT MEMBER's open strike (see Hunt): where its cut will land and its reach there, so the warning can be drawn at its
-   *  true place. Set from its marked arrival's first step (`teleport` 'appear') to the step its cut is made, inclusive;
-   *  absent otherwise and never set on a phantom outside a hunt. `pos` = the cutter's feet where it will cut; `yaw` = its
-   *  facing there (yaw 0 = +Z). THE CUT is a wedge from `pos` raised to its chest (0.6 × its body height): radius 2 m,
-   *  ± 60° about `yaw`, ± 1.2 m in height about the chest; a body is hit when its box overlaps the wedge, so a feet
-   *  centre may lie up to the body's half-diagonal outside it (the player's: BODY_SIZE.player.radius × √2): draw the
-   *  wedge padded by that. IT MAY MOVE UNTIL THE LEAP: during the tell it is where the cut would land were it launched
-   *  now — committed at the mark when the player then moved at ≥ 8.5 m/s (the led cut), otherwise following his
-   *  position; at launch it is fixed to the leap's landing; a leap stopped short moves it to where it stopped; on the
-   *  cut's step it is exactly where the cut is made. A cut that is not made (cancelled, blocked) withdraws it with
-   *  the strike. View only: it changes nothing. */
+  /** A hunt member's marked arrival cut. Publish from the sim step that emits `teleport` 'appear' for that cut (or,
+   *  for a strike opened on foot without a portal, the step that emits its 'leap' `enemyTelegraph`) through the step
+   *  the cut executes, hit or miss. Clear on the next step, or on the cancellation step if no cut executes. Absent
+   *  before the mark, on shadows, on arrivals without a cut, and outside a hunt. Follow Hunt's
+   *  GLADES rules: entering a glade does not by itself clear an open tell that is still allowed to finish.
+   *  `pos` is the cutter's world-space feet at the cut, not the portal or target; `yaw` is the cut's facing in
+   *  radians (yaw 0 = +Z). During the tell, publish the cut pose the leap would use if launched that step. For
+   *  the led cut, commit the target's XZ point at the mark if the player's XZ speed is at least 8.5 m/s: project
+   *  his then-current velocity through the tell plus leap. This commits the target, not the resolved landing.
+   *  Otherwise use the current perceived target. At launch, fix the resolved landing and cut yaw. If the leap
+   *  stops short and still swings, update to the shortened cut pose; on the execution step publish the exact
+   *  feet and yaw used by the cut, even if the actor moves again later that step.
+   *  The hit volume is a 2 m XZ sector, ±60° about `yaw`, spanning ±1.2 m vertically about the cutter's chest
+   *  (`pos.y` + 0.6 × body height). For the ground warning, draw all XZ points within
+   *  `Math.SQRT2 * BODY_SIZE.player.radius` of the sector, including around the apex, sides and outer arc
+   *  (same padding as `groundTell`'s `cutWedge`). Padding is visual only: a hit requires body-box overlap
+   *  with the unpadded volume and remains subject to the existing hit rules.
+   *  Draw the warning even at `presence` 0; `untargetable` does not gate it. Unrelated to `aim` (throw/bow
+   *  direction). View only: gameplay must not read this field. */
   strikeAim?: { pos: Vec3; yaw: number };
   /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls
    *  away from it even if a wall stopped the knockback. Absent = renderers use the view's velocity. */
