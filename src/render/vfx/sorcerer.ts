@@ -1,0 +1,45 @@
+// The sorcerer's fire (user, 2026-12-22): he flies for the whole fight and casts smaller versions of two of the Dragon
+// Empress's spells; a shuriken that strikes him breaks the cast and throws him about in the air. The user chose the ochre
+// robe with BLACK fire rimmed in violet; the other three robes stay for the asking (Characters publishes the one worn).
+// Black fire has to be seen in the forest's shade: the violet goes round every part of it. It is never the player's Dragon's
+// Breath or the Empress's (orange, red, gold), nor the Hollow Ronin's pale blue; and what marks WHERE FIRE HURTS on the
+// ground stays the red every player knows: only the flames themselves are his.
+import * as T from 'three';
+import type { CharacterView } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+
+/** `spark`: its loose flecks, a colour that shows on dark ground (black ones would not). */
+export interface Flame { edge: T.Color; body: T.Color; heart: T.Color; spark: T.Color }
+export type SorcererPalette = 'plum' | 'teal' | 'mulberry' | 'ochre';
+const flame = (edge: string, body: string, heart: string, spark = body): Flame => ({ edge: new T.Color(edge), body: new T.Color(body), heart: new T.Color(heart), spark: new T.Color(spark) });
+/** By robe: azure (as the user drew it), violet, jade, and black ink with a violet rim. */
+export const FLAMES: Record<SorcererPalette, Flame> = {
+  plum: flame('#1b4fc4', '#3b93ff', '#fff9e3'), teal: flame('#4b178c', '#a94bff', '#fff0ff'),
+  mulberry: flame('#0b5747', '#22b583', '#efffe4'), ochre: flame('#7a35ee', '#15121c', '#fff9e3', '#9a5cff'),
+};
+/** What Characters publishes on the scene: the robe worn, and each living, drawn sorcerer's open palm by actor id. */
+type Shared = { sorcererPalette?: SorcererPalette; sorcererPalms?: ReadonlyMap<number, Readonly<Vec3>> };
+export const flameOf = (scene?: T.Scene) => FLAMES[(scene?.userData as Shared | undefined)?.sorcererPalette ?? 'ochre'] ?? FLAMES.ochre;
+
+export const isSorcerer = (v?: CharacterView) => (v?.ninjaClass as string | undefined) === 'sorcerer';
+/** The flame's centre over his palm (m). */
+export const PALM_LIFT = 0.12;
+/** His palm: Characters' own point, or (before a pose is published) held out at his right side. Into `out`. */
+export function palmOf(scene: T.Scene | undefined, v: CharacterView, out: T.Vector3) {
+  const p = (scene?.userData as Shared | undefined)?.sorcererPalms?.get(v.id);
+  if (p) out.set(p.x, p.y, p.z);
+  else { const s = Math.sin(v.yaw), c = Math.cos(v.yaw); out.set(v.pos.x - 0.42 * c + 0.3 * s, v.pos.y + v.height * 0.72, v.pos.z + 0.42 * s + 0.3 * c); }
+  out.y += PALM_LIFT;
+  return out;
+}
+/** Struck out of his cast and thrown about in the air. */
+export const isTumbling = (v: CharacterView) => v.hp > 0 && !v.grounded && (v.anim === 'hurt' || v.anim === 'stagger');
+/** How long a shuriken throws him about (s): the pace of the ink that whirls off him. */
+export const TUMBLE = 0.55;
+/** How big his hand's flame is, 0..1: a low pilot light as he flies, growing through the charge, flung with the release;
+ *  out while he is struck, and gone with him. */
+export function handFlame(v: CharacterView) {
+  if (v.hp <= 0 || v.presence === 0 || v.anim === 'hurt' || v.anim === 'stagger' || v.anim === 'dead') return 0;
+  const t = Math.min(1, Math.max(0, v.castT ?? 0));
+  return v.castPhase === 'charge' ? 0.35 + 0.65 * t : v.castPhase === 'release' ? 1 - 0.75 * t : 0.25;
+}

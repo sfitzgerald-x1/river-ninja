@@ -13,6 +13,7 @@ import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { WISP_STAMPS, WispTells } from './wispTells';
+import { flameOf, handFlame, isSorcerer, isTumbling, palmOf, TUMBLE } from './sorcerer';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow } from './snow';
@@ -91,6 +92,8 @@ const rageEps = 1e-6;
 /** Body checks per frame for all Ink Fire burst masks together: 10 radial steps of a 96-sector mask, shared
  * round-robin (three bursts at once each keep up with their expanding fronts within ~100 ms). */
 const burstChecksPerFrame = 10 * 2 * 96;
+/** Room in the stamps for several casters' fire at once: a full buffer drops strokes, and a ring that hurts must be drawn. */
+const WARNING_STAMPS = 2560;
 type Type = 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 /** Cleanups that must wait until the frame carrying their step is drawn (a hit's own frame is always drawn, death or not):
  *  queued while a frame's sim steps run (events), made due when that frame is drawn, run at the next frame's start. The
@@ -208,7 +211,12 @@ export class InkVfx implements VfxSystem {
   /** Between `runEnd` and the next `runStart`: the results screen. Frozen projectile snapshots are ignored. */
   private ended = false;
   /** Fire bolts by projectile id and thrower: the player's Ink Fire, the Empress's dragon, or any other enemy's comet. */
-  private fireBolts = new Map<number, 'player' | 'empress' | 'master' | 'enemy'>();
+  private fireBolts = new Map<number, 'player' | 'empress' | 'master' | 'sorcerer' | 'enemy'>();
+  /** Patches lit by a sorcerer, by id: noted from their event (it names its owner), so they stay his after he falls. */
+  private sorcererZones = new Set<number>();
+  /** When each sorcerer was last struck out of the air's calm (render time), while he tumbles. */
+  private tumbling = new Map<number, number>();
+  private tintOf = (id: number) => (this.sorcererZones.has(id) ? flameOf(this.scene) : undefined);
   /** The Empress's live cast: its envelope so far (never shrinks within a cast) and the latched arch side. */
   private cast = { peak: 0, side: 0 };
   private ribbons?: Batch;
@@ -345,7 +353,7 @@ export class InkVfx implements VfxSystem {
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? [], (this.level.solids ?? []).map(o => o.box), this.wardGround);
     this.lines.init();
-    this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
+    this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length + WARNING_STAMPS, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
     this.decals = new Batch(scene, 3 * this.strokes.length, 'decals', this.stamps);
     this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
@@ -399,7 +407,7 @@ export class InkVfx implements VfxSystem {
     this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
     this.leaps.clear(); this.scuff = 0; this.rage = 0;
-    this.fireBolts.clear(); this.resetCast(); this.portals.clear(); this.rushing = this.feintOpen = false;
+    this.fireBolts.clear(); this.sorcererZones.clear(); this.tumbling.clear(); this.aloft.clear(); this.resetCast(); this.portals.clear(); this.rushing = this.feintOpen = false;
     this.views = []; this.previousTime = this.projectiles = undefined;
     this.clearMotion();
     for (const f of this.flecks) f.life = 0;
@@ -1024,7 +1032,30 @@ export class InkVfx implements VfxSystem {
   }
   // Throws and impacts may share a render tick, and producers reuse snapshot
   // arrays. Store only the thrower class by projectile id, not a borrowed view.
-  private rememberFire(id: number, kind: 'player' | 'empress' | 'master' | 'enemy') {
+  /** Sorcerers off the ground as last drawn: when he dies he falls, and lands in a puff of dust (he sends no `land`). */
+  private aloft = new Set<number>();
+  /** One sorcerer: the fire over his palm, what holds him up, his cast broken by a shuriken, and his fall. */
+  private drawSorcerer(v: CharacterView, time: number) {
+    if (!v.grounded) this.aloft.add(v.id); else if (this.aloft.delete(v.id) && v.presence !== 0) this.dust(v.pos, 1.05);
+    const tumbles = isTumbling(v) && v.presence !== 0;
+    if (!tumbles) this.tumbling.delete(v.id);
+    if (v.hp <= 0 || v.presence === 0) return;
+    const fx = this.encounters!, f = flameOf(this.scene), palm = palmOf(this.scene, v, this.w);
+    if (tumbles) {
+      let at = this.tumbling.get(v.id);
+      if (at === undefined) {
+        // The flame in his hand bursts.
+        this.tumbling.set(v.id, at = time);
+        this.scatter(palm, up, 26, 4.6, 0.15, f.spark, Stamp.Brush, true);
+        this.scatter(palm, up, 14, 3.4, 0.09, ink, Stamp.Bead, true);
+      }
+      fx.tumble(v.pos, v.height, unit((time - at) / TUMBLE), f);
+      return;
+    }
+    fx.palmFlame(palm, handFlame(v), f);
+    if (!v.grounded) fx.hoverWisps(v.pos, f);
+  }
+  private rememberFire(id: number, kind: 'player' | 'empress' | 'master' | 'sorcerer' | 'enemy') {
     if (!this.fireBolts.has(id) && this.fireBolts.size >= 64) this.fireBolts.delete(this.fireBolts.keys().next().value!);
     this.fireBolts.set(id, kind);
   }
@@ -1112,7 +1143,10 @@ export class InkVfx implements VfxSystem {
         if (e.kind !== 'fireLine' && e.kind !== 'fireRing') return;
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
-        slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface);
+        // A live warning is never overwritten (a camp may hold several casters): the pool grows, so it allocates rarely.
+        if (slot.remaining > 0) this.warnings.push(slot = new FireTell());
+        slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface,
+          isSorcerer(this.actor(e.ownerId)) ? flameOf(this.scene) : undefined);
       }),
       // A cancelled tell (her cast broken or refused, a called-off meteor): a fire tell fades out harmless (no flash, no
       // further lit rendering, even if it had started to light) and a meteor is called off.
@@ -1152,11 +1186,13 @@ export class InkVfx implements VfxSystem {
         }
       }),
       bus.on('fireZone', e => {
-        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight);
+        const his = isSorcerer(this.actor(e.ownerId)); // (ids are not reused within a run)
+        if (his) this.sorcererZones.add(e.id);
+        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight, this.tintOf(e.id));
         // Its burst of embers only when it burns at once (a patch with a grace is drawn catching, not yet burning).
-        if (!(e.dangerStart! > 0)) this.scatter(e.pos, up, 18, 3.5, 0.15, ember, Stamp.Brush, true);
+        if (!(e.dangerStart! > 0)) this.scatter(e.pos, up, his ? 9 : 18, his ? 2.6 : 3.5, his ? 0.11 : 0.15, his ? flameOf(this.scene).spark : ember, Stamp.Brush, true);
       }),
-      bus.on('fireZoneEnd', e => this.encounters?.extinguish(e.id)),
+      bus.on('fireZoneEnd', e => { this.encounters?.extinguish(e.id); this.sorcererZones.delete(e.id); }),
       bus.on('gateNudge', e => this.gateNudge.push(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('abilityUnlocked', e => {
         const dye = e.id === 'phase' ? spectral : e.id === 'berserk' ? gold : ember;
@@ -1337,7 +1373,7 @@ export class InkVfx implements VfxSystem {
           const player = this.player ? this.player.id === e.ownerId : e.ownerId !== this.bossActor && this.actor(e.ownerId)?.kind !== 'shogun';
           // Classify by the actual thrower: the Shogun throws enemy fire bolts too.
           const thrower = this.actor(e.ownerId), empress = !player && thrower?.boss === 'dragonEmpress';
-          this.rememberFire(e.projectileId, player ? 'player' : empress ? 'empress' : !player && this.master(e.ownerId) ? 'master' : 'enemy');
+          this.rememberFire(e.projectileId, player ? 'player' : empress ? 'empress' : isSorcerer(thrower) ? 'sorcerer' : !player && this.master(e.ownerId) ? 'master' : 'enemy');
           if (empress) {
             // Her fan bolts start ~60 cm off her offering palm: tie the release to the hand with one flick
             // (a fan's bolts share one origin and one flick).
@@ -1377,7 +1413,7 @@ export class InkVfx implements VfxSystem {
             // A published burst draws nothing outside its footprint: no free spray (its ink is the masked flame).
             if (charged) return;
           }
-          this.scatter(e.pos, e.normal, 23, 3.7, 0.12, fire === 'player' ? red : ember, Stamp.Brush, true, true);
+          this.scatter(e.pos, e.normal, 23, 3.7, 0.12, fire === 'player' ? red : fire === 'sorcerer' ? flameOf(this.scene).spark : ember, Stamp.Brush, true, true);
           this.scatter(e.pos, e.normal, 6, 1.1, 0.8, ink, Stamp.Mist, true, true);
           return;
         }
@@ -1432,6 +1468,7 @@ export class InkVfx implements VfxSystem {
           }
         }
         this.cancel('tell', e.enemyId);
+        if (!(e.duration > 0)) return; // (a broken cast says so with a tell of no length: nothing to show)
         const s = this.stroke('tell', e.pos, e.duration, e.enemyId);
         s.tellKind = e.kind;
         if (e.kind === 'slash') s.slash = 'pending';
@@ -2036,7 +2073,7 @@ export class InkVfx implements VfxSystem {
         const tk = tell?.telegraph ?? s.tellKind; // (while it strikes, the view no longer telegraphs: its own kind)
         if (tell && (tk === 'rush' || tk === 'fire')) {
           const span = 0.9 + t * t * 1.2;
-          this.glint(p.copy(s.pos), span, tk === 'fire' ? ember : pink);
+          this.glint(p.copy(s.pos), span, tk === 'fire' ? (isSorcerer(tell) ? flameOf(this.scene).spark : ember) : pink);
           if (tk === 'rush') {
             this.v.set(Math.sin(tell.yaw), 0, Math.cos(tell.yaw));
             this.p.copy(tell.pos).addScaledVector(this.v, 4.3);
@@ -2640,6 +2677,7 @@ export class InkVfx implements VfxSystem {
     if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
     if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);
     if (this.decals) this.gateNudge.draw(time, this.views, this.decals);
+    for (const v of this.views) if (isSorcerer(v)) this.drawSorcerer(v, time);
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
     for (const id of this.launched) if (this.actor(id)?.anim !== 'launched') this.launched.delete(id);
     for (const a of views) if (a.anim === 'launched' && !this.launched.has(a.id)) {
@@ -2663,7 +2701,7 @@ export class InkVfx implements VfxSystem {
     }
     this.veiled = player?.phased ? player.id : -1;
     this.bossPaint(time, simDt, boss);
-    this.encounters!.hazards(simDt, fireZones, this.sample);
+    this.encounters!.hazards(simDt, fireZones, this.sample, this.tintOf);
     for (const b of this.boltMarks) b.seen = false;
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;
@@ -2673,6 +2711,7 @@ export class InkVfx implements VfxSystem {
         if (!fire) this.rememberFire(shot.id, fire = shot.owner === 'player' ? 'player' : 'enemy');
         if (fire === 'empress') this.encounters!.dragonBolt(shot.pos, shot.vel);
         else if (fire === 'master') { this.encounters!.masterBolt(shot.pos, shot.vel); this.boltLanding(shot); }
+        else if (fire === 'sorcerer') this.encounters!.sorcererBolt(shot.pos, shot.vel, flameOf(this.scene));
         else if (fire === 'player') this.encounters!.playerBolt(shot.pos, shot.vel);
         else this.encounters!.fireball(shot.pos, shot.vel);
       } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
