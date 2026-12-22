@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { Checkpoint, EnemySpawn, Level, Solid } from '../core/contract';
 import { box3 } from '../core/math';
 import { buildAscent } from './ascent/build';
+import { HEART_WELL, heartWellPieces } from './journey/heartWell';
 import { capUnder, SLIDE_TOP_ALLOWLIST, slideTopProblems } from './slideTop';
 import { validateLevel } from './validate';
 
@@ -54,9 +55,24 @@ describe('slide-off caps: no authored anchor on one; the fence', () => {
     const wide: Solid = { id: 902, box: box3(0, 0, 0, 1.6, 1, 4), material: 'stone', tag: 'pagoda', slideTop: true };
     const ok: Solid = { id: 903, box: box3(10, 0, 0, 11.5, 1, 4), material: 'stone', tag: 'pier', slideTop: true };
     expect(slideTopProblems(level([wide, ok], {}))).toEqual([expect.stringContaining('solid 902')]);
-    expect(SLIDE_TOP_ALLOWLIST).toEqual([]);
+    const names = ["a heart's well: its body", "a heart's well: its roof"];
+    expect(SLIDE_TOP_ALLOWLIST.map((a) => a.name)).toEqual(names);
     SLIDE_TOP_ALLOWLIST.push({ name: 'test roof', why: 'a pitched roof detail', is: (s) => s.id === 902 });
-    try { expect(slideTopProblems(level([wide, ok], {}))).toEqual([]); } finally { SLIDE_TOP_ALLOWLIST.length = 0; }
+    try { expect(slideTopProblems(level([wide, ok], {}))).toEqual([]); } finally { SLIDE_TOP_ALLOWLIST.pop(); }
+    expect(SLIDE_TOP_ALLOWLIST.map((a) => a.name)).toEqual(names);
+  });
+  it('a heart\'s well: its body and its roof pass wherever it stands; the same piece wider, taller, square, or under another tag is reported', () => {
+    for (const [k, [x, z, y]] of [[66.5, 248, 29.9], [-49.4, -135.6, 6]].entries())
+      for (const piece of heartWellPieces([x, z], 0.4, y).solids) {
+        const good: Solid = { ...piece, id: 904 + k };
+        const all = level([good], {});
+        expect(slideTopProblems(all)).toEqual([]);
+        expect(SLIDE_TOP_ALLOWLIST.filter((a) => a.is(good, all)), `one entry for ${good.tag}`).toHaveLength(1);
+        const { min, max } = good.box;
+        const wider = box3(min.x - 0.05, min.y, min.z - 0.05, max.x + 0.05, max.y, max.z + 0.05), taller = box3(min.x, min.y, min.z, max.x, max.y + 0.05, max.z);
+        for (const bad of [{ ...good, box: wider }, { ...good, box: taller }, { ...good, shape: undefined }, { ...good, tag: 'well' }, { ...good, tag: good.tag === HEART_WELL.tag ? HEART_WELL.roofTag : HEART_WELL.tag }])
+          expect(slideTopProblems(level([{ ...bad, id: 905 }], {}))).toEqual([expect.stringContaining('solid 905')]);
+      }
   });
   it('validateLevel reports it: today\'s level unchanged has none; a checkpoint moved onto a flagged pier is rejected', { timeout: 600_000 }, () => {
     const L = buildAscent(1);

@@ -11,6 +11,7 @@
 //      ring and its finial; the bell's dome) — never by tag or material, and never a flat deck, walk or perch.
 import type { Level, Solid } from '../core/contract';
 import type { Vec3 } from '../core/math';
+import { HEART_WELL } from './journey/heartWell';
 import { BODY } from './metrics';
 
 /** The fence's widest flagged cap (shorter plan dimension, m). */
@@ -18,10 +19,17 @@ export const SLIDE_TOP_MAX_WIDTH = 1.5;
 /** Feet up to this far over a flagged top count as standing on it (m). */
 export const SLIDE_TOP_REST = 0.05;
 
-/** Wider flagged caps allowed by AUTHORED PIECE IDENTITY. Empty until the palace's pieces exist (the pagoda's roofs 2–5 and its
- *  finial; the forecourt bell's dome): each entry names the piece, why it is not a place to stand, and how the level's own
+/** one of a heart's well's two pieces: its tag, round, and exactly its radius and height (within 2 mm) */
+const wellPiece = (tag: string, r: number, h: number) => ({ tag: t, shape, box: { min: a, max: b } }: Solid): boolean =>
+  t === tag && shape === 'cylinder' && [b.x - a.x - 2 * r, b.z - a.z - 2 * r, b.y - a.y - h].every((d) => Math.abs(d) <= 0.002);
+
+/** Wider flagged caps allowed by AUTHORED PIECE IDENTITY. The heart battles' wells (journey/heartWell.ts); the palace's pieces when they exist (the
+ *  pagoda's roofs 2–5 and its finial; the forecourt bell's dome): each entry names the piece, why it is not a place to stand, and how the level's own
  *  records identify that exact piece. */
-export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, level: Level) => boolean }[] = [];
+export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, level: Level) => boolean }[] = [
+  { name: "a heart's well: its body", why: 'closed from the ground to its roof: there is no floor in it or on it', is: wellPiece(HEART_WELL.tag, HEART_WELL.body.r, HEART_WELL.body.top + HEART_WELL.body.under) },
+  { name: "a heart's well: its roof", why: 'a pitched roof, drawn inside a round solid', is: wellPiece(HEART_WELL.roofTag, HEART_WELL.roof.r, HEART_WELL.roof.y1 - HEART_WELL.roof.y0) },
+];
 
 const planWidth = (s: Solid): number => Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
 

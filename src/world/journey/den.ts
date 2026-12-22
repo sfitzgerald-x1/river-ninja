@@ -9,6 +9,7 @@ import type { Decor, Solid } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { along, EMPRESS_WOODS, EMPRESS_WOODS_TAG, empressGround, inCrownLane, summerLook, summerTree } from './empressWoods';
+import { heartWell } from './heartWell';
 import { Parts } from './kit';
 import type { JourneyCtx, LegStructures, SolidSpec } from './types';
 
@@ -22,15 +23,9 @@ export const DEN = {
    *  line at the tree. `seed`: the old, thickest trunk of the three drawn. `r`: the bole with its root flare, a round he circles in a
    *  fight; `up`: over any jump, so its top is never reached; `under`: down into sloping ground, as every trunk here */
   tree: { at: EMPRESS_WOODS.glade.at as P2, scale: 27 / EMPRESS_WOODS.lane.maple, seed: 48, yaw: 0, r: 1.5, under: 0.6, up: 12, tag: 'den-maple' },
-  /** the well at its foot, 4.5 m east of the trunk's middle: 1.85 m free between trunk and ring (`gap`: the least, two bodies' width).
-   *  `yaw`: its open side to the trail's end. Heights over the ground at its middle: the ring to a man's hip; the posts from inside the
-   *  ring's top into the roof, `at` m to each side of the middle; the roof over his head, wider than the ring */
-  well: {
-    at: [66.5, 248] as P2, yaw: -2.37, gap: 1.4, tag: 'den-well', roofTag: 'den-well-roof', postTag: 'den-well-post',
-    ring: { r: 1.15, top: 1.05, under: 0.6 },
-    post: { r: 0.14, at: 0.975, y0: 0.83, y1: 2.57 },
-    roof: { r: 1.35, y0: 2.37, y1: 3.6 },
-  },
+  /** the well at its foot (heartWell.ts), 4.5 m east of the trunk's middle: 1.85 m free between trunk and body (`HEART_WELL.gap`: the
+   *  least). `yaw`: its open side to the trail's end */
+  well: { at: [66.5, 248] as P2, yaw: -2.37 },
   /** a tree, not scrub: over this scale (the planted maples begin at 0.75, the legs' scrub ends at 0.45) */
   grown: 0.7,
   /** the lane: a maple within `near` m of the glade's middle stands under the great crown and hides nothing of it */
@@ -60,28 +55,14 @@ export function journeyDen(ctx: JourneyCtx, late: readonly SolidSpec[] = []): Le
   const P = new Parts(ctx.terrain, 2, 0);
   const h = (x: number, z: number) => P.hf.height(x, z);
   const round = ([x, z]: P2, r: number, y0: number, y1: number) => box3(x - r, y0, z - r, x + r, y1, z + r);
-  const still = { climbable: false, slideTop: true };
 
-  // 1. the great tree
+  // 1. the great tree (no `slideTop`: a solid tagged 'trunk' is never a place to stand nor a hold, whatever its width — the motor's `isTree`)
   const ty = h(...T);
   P.decor('maple', T[0], T[1], { y: ty, scale: D.tree.scale, seed: D.tree.seed, yaw: D.tree.yaw, tag: D.tree.tag });
-  Object.assign(P.solid(round(T, D.tree.r, ty - D.tree.under, ty + D.tree.up), 'wood', { tag: 'trunk', shape: 'cylinder' }), still, { cameraTag: 'duel-tree' });
+  Object.assign(P.solid(round(T, D.tree.r, ty - D.tree.under, ty + D.tree.up), 'wood', { tag: 'trunk', shape: 'cylinder' }), { climbable: false, cameraTag: 'duel-tree' });
 
   // 2. the well
-  {
-    const { at, yaw, ring, post, roof, tag, roofTag, postTag } = D.well;
-    const y = h(...at);
-    // (no decor kind is a well: the hamlets' are drawn from their solid's tag. A 'routeMarker' of an unknown tag draws nothing, where any
-    //  building kind would put a whole house here: World Art draws the well by this piece's tag, place and yaw)
-    P.decor('routeMarker', at[0], at[1], { y, yaw, tag });
-    Object.assign(P.solid(round(at, ring.r, y - ring.under, y + ring.top), 'stone', { tag, shape: 'cylinder' }), still);
-    // (local +x turned by the yaw, as the renderer turns it: (cos, −sin))
-    for (const side of [-1, 1]) {
-      const c: P2 = [at[0] + Math.cos(yaw) * post.at * side, at[1] - Math.sin(yaw) * post.at * side];
-      Object.assign(P.solid(round(c, post.r, y + post.y0, y + post.y1), 'wood', { tag: postTag, shape: 'cylinder' }), still);
-    }
-    Object.assign(P.solid(round(at, roof.r, y + roof.y0, y + roof.y1), 'roof', { tag: roofTag, shape: 'cylinder' }), still);
-  }
+  heartWell(P, D.well.at, D.well.yaw);
 
   // what goes: the grown maples in the lane, the autumn ones round the great tree, the boulders
   const ground = ctx.ground;

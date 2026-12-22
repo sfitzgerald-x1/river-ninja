@@ -1,17 +1,19 @@
 // THE DEN's PLACE (den.ts) on the finished journey, built with it off and on: off, the level has no trace of it; on, only what its record
 // names is gone and only its own pieces are new; the great red crown is alone and in sight; the ring round it is free; and the real
-// player, put down on the trunk, the well, its roof or between them, always ends on the ground and walks away.
+// player finds no foothold on the well's roof (the shared drop test) or on the trunk, and from between them always walks away.
 // Seeds 1–3; 1–12 in the long form (`JOURNEY_LONG=1`).
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { FIXED_DT, type Level } from '../../core/contract';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
-import { createPlayer } from '../../mechanics/player';
 import { inp } from '../../mechanics/player/testkit';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
+import { capDrops, DROP_FROM, realPlayer, RETURN_SHARE, type RealPlayer } from '../realTries.testkit';
 import { legBudgetProblems } from '../relief';
+import { slideTopProblems } from '../slideTop';
 import * as den from './den';
 import { along, EMPRESS_WOODS, EMPRESS_WOODS_TAG, empressOpen, inCrownLane } from './empressWoods';
+import { HEART_WELL } from './heartWell';
 import { lateFaults, lateOwn, within, without } from './latePieces.testkit';
 import { longForm } from './mode';
 
@@ -96,29 +98,26 @@ for (const seed of SEEDS)
       expect(red.length).toBe(1);
       expect([red[0].kind, ...place(red[0])]).toEqual(['maple', ...TREE]);
       expect(red[0].scale * EMPRESS_WOODS.lane.maple).toBeCloseTo(27, 6);
-      const mark = plants.filter((d) => d.tag === DEN.well.tag);
+      const mark = plants.filter((d) => d.tag === HEART_WELL.tag);
       expect(mark.length).toBe(1);
       expect([...place(mark[0]), mark[0].yaw]).toEqual([...WELL, DEN.well.yaw]);
-      const tree = mine.filter((s) => s.cameraTag === 'duel-tree'), well = mine.filter((s) => s.tag?.startsWith('den-well'));
-      expect([tree.length, well.length]).toEqual([1, 4]);
-      for (const s of [...tree, ...well]) expect(s).toMatchObject({ shape: 'cylinder', climbable: false, slideTop: true });
+      const tree = mine.filter((s) => s.cameraTag === 'duel-tree'), well = mine.filter((s) => s.tag?.startsWith('heart-well'));
+      expect([tree.length, well.length]).toEqual([1, 2]);
+      for (const s of [...tree, ...well]) expect(s).toMatchObject({ shape: 'cylinder', climbable: false });
       const sizes = (s: Solid, y: number) => [rad(s), s.box.min.y - y, s.box.max.y - y].map((v) => Math.round(v * 100) / 100);
-      expect(tree[0].tag).toBe('trunk');
+      // (a trunk is no place to stand by its tag; the slide-off flag is for the well's two)
+      expect([tree[0].tag, tree[0].slideTop]).toEqual(['trunk', undefined]);
       expect(sizes(tree[0], ty)).toEqual([1.5, -0.6, 12]);
-      const ring = well.find((s) => s.tag === DEN.well.tag)!, roof = well.find((s) => s.tag === DEN.well.roofTag)!;
-      expect([sizes(ring, wy)[0], sizes(ring, wy)[2]]).toEqual([1.15, 1.05]);
+      const body = well.find((s) => s.tag === HEART_WELL.tag)!, roof = well.find((s) => s.tag === HEART_WELL.roofTag)!;
+      expect([body.material, body.slideTop, roof.material, roof.slideTop]).toEqual(['stone', true, 'roof', true]);
+      expect(sizes(body, wy)).toEqual([1.15, -0.6, 2.37]);
       expect(sizes(roof, wy)).toEqual([1.35, 2.37, 3.6]);
-      const posts = well.filter((s) => s.tag === DEN.well.postTag);
-      for (const s of posts) {
-        expect(sizes(s, wy)).toEqual([0.14, 0.83, 2.57]);
-        // (in the well's own frame: 0.975 m along its x, 0 along its z)
-        const [dx, dz] = [mid(s)[0] - WELL[0], mid(s)[1] - WELL[1]], [c, q] = [Math.cos(DEN.well.yaw), Math.sin(DEN.well.yaw)];
-        expect(Math.abs(dx * c - dz * q)).toBeCloseTo(0.975, 2);
-        expect(dx * q + dz * c).toBeCloseTo(0, 2);
-      }
-      expect(apart(mid(posts[0]), mid(posts[1]))).toBeCloseTo(1.95, 2);
-      for (const s of well) expect(apart(mid(s), mid(tree[0])) - rad(s) - rad(tree[0]), `${s.tag} to the trunk`).toBeGreaterThanOrEqual(DEN.well.gap);
-      const between = { x0: TREE[0] + DEN.tree.r, x1: WELL[0] - DEN.well.ring.r, z0: WELL[1] - DEN.well.ring.r, z1: WELL[1] + DEN.well.ring.r };
+      // (closed: the roof begins where the body ends; both middles where the allowlist looks for them)
+      expect(roof.box.min.y).toBe(body.box.max.y);
+      for (const s of well) expect(apart(mid(s), WELL), `${s.tag}: its middle`).toBeLessThanOrEqual(0.01);
+      expect(slideTopProblems(on).filter((q) => q.includes('den-'))).toEqual([]);
+      for (const s of well) expect(apart(mid(s), mid(tree[0])) - rad(s) - rad(tree[0]), `${s.tag} to the trunk`).toBeGreaterThanOrEqual(HEART_WELL.gap);
+      const between = { x0: TREE[0] + DEN.tree.r, x1: WELL[0] - HEART_WELL.body.r, z0: WELL[1] - HEART_WELL.body.r, z1: WELL[1] + HEART_WELL.body.r };
       const inIt = on.solids.filter((s) => !tree.includes(s) && !well.includes(s) && s.box.max.x > between.x0 && s.box.min.x < between.x1 && s.box.max.z > between.z0 && s.box.min.z < between.z1);
       expect(inIt.map((s) => `${s.tag} ${s.id} ${at(mid(s))}`)).toEqual([]);
     }, T);
@@ -175,57 +174,125 @@ for (const seed of SEEDS)
     it('the ring (the lead): 12 m from the trunk’s foot, 13.5 from its middle, free of solids but for the well, and 9 m clear beyond the well', () => {
       const bad: string[] = [];
       for (const s of on.solids) {
-        if (s.cameraTag === 'duel-tree' || s.tag?.startsWith('den-well')) continue;
+        if (s.cameraTag === 'duel-tree' || s.tag?.startsWith('heart-well')) continue;
         const [dx, dz] = nearest(s, TREE), d = Math.hypot(dx, dz);
         // (what lies wholly under the ground is no obstacle)
         if (s.box.max.y <= h(TREE[0] + dx, TREE[1] + dz) + 0.05) continue;
-        const beyond = Math.hypot(...nearest(s, WELL)) - DEN.well.ring.r;
+        const beyond = Math.hypot(...nearest(s, WELL)) - HEART_WELL.body.r;
         if (d < 12 + DEN.tree.r) bad.push(`${s.tag ?? s.material} ${s.id} ${at(mid(s))}: ${d.toFixed(1)} m from the trunk's middle`);
         else if (beyond < 9) bad.push(`${s.tag ?? s.material} ${s.id} ${at(mid(s))}: ${beyond.toFixed(1)} m from the well's side`);
       }
       expect(bad).toEqual([]);
     }, T);
 
-    it('THE DROP TEST: put down on the trunk, the ring, the roof or between trunk and well, he is on the ground after 4 s and can walk away', () => {
-      const [ty, wy] = [h(...TREE), h(...WELL)];
-      const turn = (k: number) => (k * Math.PI) / 12;
-      const round = (c: P2, r: readonly number[], y: number) => Array.from({ length: 24 }, (_, k) => ({ x: c[0] + r[k % r.length] * Math.sin(turn(k)), y, z: c[1] + r[k % r.length] * Math.cos(turn(k)) }));
-      const spots = {
-        trunk: round(TREE, [0.3, 0.9, 1.4], ty + DEN.tree.up + 0.05),
-        // (the roof is wider than the ring and 1.32 m over it: standing, he is in the roof wherever he is on the ring)
-        ring: round(WELL, [0.2, 0.7, 1.1], wy + DEN.well.ring.top + 0.02),
-        roof: round(WELL, [0.2, 0.7, 1.25], wy + DEN.well.roof.y1 + 0.05),
-        // (let go over the roof's height, his body clear of both)
-        corner: [0, 1, 2].flatMap((i) => Array.from({ length: 8 }, (_, k) => ({ x: TREE[0] + DEN.tree.r + 0.4 + 0.35 * i, y: Math.max(ty, wy) + 4.2, z: WELL[1] - 1.05 + 0.3 * k }))),
-      };
+    // THE DROP TEST, each part with a player of his own on the finished level
+    const up = (q: { x: number; y: number; z: number }) => q.y - h(q.x, q.z);
+    const hanging = (p: RealPlayer) => p.body.mode === 'ledgeHang';
+    /** on the clearing's own ground, 6 m west of the trunk's middle */
+    const home = () => ({ x: TREE[0] - 6, y: h(TREE[0] - 6, TREE[1]) + 0.03, z: TREE[1] });
+    function start() {
       const sim = new Sim(on);
-      const home = { x: TREE[0] - 6, y: h(TREE[0] - 6, TREE[1]) + 0.03, z: TREE[1] };
-      const p = createPlayer({ spawn: home, yaw: 0 });
-      sim.add(p);
+      const { p } = realPlayer(sim, home());
       const run = (n: number, i = inp()) => { for (let k = 0; k < n; k++) sim.step(i, FIXED_DT); };
-      const bad: string[] = [];
-      for (const [name, list] of Object.entries(spots)) {
-        expect(list.length).toBe(24);
-        const returns = p.unstuckReturns;
-        for (const s of list) {
-          p.body.reset(home, sim.physics, 0, true);
-          run(20);
-          Object.assign(p.pos, s);
-          Object.assign(p.vel, { x: 0, y: 0, z: 0 });
-          run(Math.round(4 / FIXED_DT));
-          const end = { ...p.pos }, from = `${name} ${at([s.x, s.z])}`;
-          if (!p.body.grounded || p.body.groundSolid) { bad.push(`${from}: ${p.body.grounded ? `on ${p.body.groundSolid?.tag}` : 'not grounded'} at ${at([end.x, end.z])}, ${(end.y - h(end.x, end.z)).toFixed(2)} m up`); continue; }
-          let best = 0;
-          for (let k = 0; k < 8 && best < 3; k++) {
-            p.body.reset(end, sim.physics, 0, true);
-            const go = inp({ yaw: (k * Math.PI) / 4, down: ['forward'] });
-            for (let i = 0; i < 90 && best < 3; i++) { run(1, go); best = Math.max(best, Math.hypot(p.pos.x - end.x, p.pos.z - end.z)); }
-          }
-          if (best < 3) bad.push(`${from}: held at ${at([end.x, end.z])}, ${best.toFixed(1)} m at most`);
+      /** he is put there, still; false: the game moved him to another place */
+      const put = (q: { x: number; y: number; z: number }) => {
+        p.respawn(q, sim.context(inp(), FIXED_DT));
+        return Math.hypot(p.pos.x - q.x, p.pos.y - q.y, p.pos.z - q.z) <= 0.02;
+      };
+      /** what is wrong with where he is now: he must stand on the ground and get 3 m away on one of eight bearings */
+      const stranded = (): string | null => {
+        const end = { ...p.pos };
+        if (!p.body.grounded || p.body.groundSolid) return `${p.body.grounded ? `on ${p.body.groundSolid?.tag}` : 'not grounded'} at ${at([end.x, end.z])}, ${up(end).toFixed(2)} m up`;
+        let best = 0;
+        for (let k = 0; k < 8 && best < 3; k++) {
+          p.body.reset(end, sim.physics, 0, true);
+          const go = inp({ yaw: (k * Math.PI) / 4, down: ['forward'] });
+          for (let i = 0; i < 90 && best < 3; i++) { run(1, go); best = Math.max(best, Math.hypot(p.pos.x - end.x, p.pos.z - end.z)); }
         }
-        console.log(`DEN seed ${seed}, dropped on the ${name}: ${p.unstuckReturns - returns} of his returns were the game's own rescue`);
-        // (shed by the slide-off tops themselves, not carried off by the game's rescue; on the ring only the roof's own body puts him there)
-        if (name !== 'ring') expect(p.unstuckReturns - returns, `rescues from the ${name}`).toBe(0);
+        return best < 3 ? `held at ${at([end.x, end.z])}, ${best.toFixed(1)} m at most` : null;
+      };
+      return { sim, p, run, put, stranded };
+    }
+    const FOUR_S = Math.round(4 / FIXED_DT);
+
+    it('THE DROP TEST, the well: on its roof he finds no foothold, still, at speed or with a move left, and the game seldom has to put him back', () => {
+      const { sim, p } = start();
+      const roof = mine.find((s) => s.tag === HEART_WELL.roofTag)!;
+      const got = capDrops(sim, p, [roof.box], 13, (q) => up(q) > 0.6, {
+        grid: 0.4,
+        // (the grid is the box's: its corners lie outside the round roof)
+        skip: (q) => apart([q.x, q.z], WELL) > HEART_WELL.roof.r,
+        // (he comes from the clearing, and only its ground is a place to come back to)
+        back: { from: home(), ok: (q) => apart([q.x, q.z], TREE) < EMPRESS_WOODS.glade.r && Math.abs(up(q)) <= 0.6 },
+      });
+      const piece = got.pieces[0];
+      console.log(`DEN seed ${seed}, the well's roof: ${got.touched} of ${got.drops} drops touched it (${piece.hits} hits, ${got.unplaced} without a clear start), ${got.moves} moves, ${piece.returns} returns, the longest stuck ${(got.longest * FIXED_DT).toFixed(2)} s; stuck elsewhere: ${got.elsewhere.join('; ') || 'never'}`);
+      expect(got.footholds).toEqual([]);
+      expect(got.faults).toEqual([]);
+      expect(got.touched).toBeGreaterThan(0);
+      expect(piece.hits, 'drops that landed on the roof itself').toBeGreaterThan(0);
+      expect(piece.returns).toBeLessThanOrEqual(piece.drops * RETURN_SHARE);
+    }, T);
+
+    it('THE DROP TEST, the trunk: let go 1.2 m over its top edge and beside it, he never stands or hangs up there and ends on the ground', () => {
+      const { p, run, put } = start();
+      const y = h(...TREE) + DEN.tree.up + DROP_FROM;
+      const bad: string[] = [];
+      for (let k = 0; k < 24; k++) {
+        // (inside the edge, over it with his middle outside, and clear of it)
+        const r = DEN.tree.r + [-0.2, 0.2, 0.6][k % 3], a = (k * Math.PI) / 12;
+        const s = { x: TREE[0] + r * Math.sin(a), y, z: TREE[1] + r * Math.cos(a) }, from = `trunk ${at([s.x, s.z])}`;
+        if (!put(s)) { bad.push(`${from}: no clear start`); continue; }
+        const returns = p.unstuckReturns;
+        let held = 0, first = '';
+        for (let i = 0; i < FOUR_S; i++) {
+          run(1);
+          if ((p.body.grounded || hanging(p)) && up(p.pos) > 0.6) { held++; first ||= `${hanging(p) ? 'hanging' : 'on his feet'} ${up(p.pos).toFixed(2)} m up at ${at([p.pos.x, p.pos.z])}`; }
+        }
+        if (held) bad.push(`${from}: ${held} ticks, the first ${first}`);
+        if (!p.body.grounded || p.body.groundSolid || up(p.pos) > 0.6) bad.push(`${from}: not on the ground after 4 s, ${up(p.pos).toFixed(2)} m up`);
+        // (shed by the trunk itself, not carried off by the game's rescue)
+        if (p.unstuckReturns !== returns) bad.push(`${from}: the game had to put him back`);
+      }
+      expect(bad).toEqual([]);
+    }, T);
+
+    it('THE DROP TEST, between trunk and well: from above, or rolling or sprinting into it, he is on the ground after 4 s and can walk away', () => {
+      const { p, run, put, stranded } = start();
+      const bad: string[] = [];
+      const judge = (from: string, returns: number) => {
+        if (p.unstuckReturns !== returns) bad.push(`${from}: the game had to put him back`);
+        const why = stranded();
+        if (why) bad.push(`${from}: ${why}`);
+      };
+      // (let go over the roof's height, his body clear of trunk and roof)
+      const y = Math.max(h(...TREE) + 4.2, h(...WELL) + HEART_WELL.roof.y1 + 0.6);
+      for (let i = 0; i < 3; i++) for (let k = 0; k < 8; k++) {
+        const s = { x: TREE[0] + DEN.tree.r + 0.4 + 0.35 * i, y, z: WELL[1] - 1.05 + 0.3 * k }, from = `from above ${at([s.x, s.z])}`;
+        if (!put(s)) { bad.push(`${from}: no clear start`); continue; }
+        const returns = p.unstuckReturns;
+        run(FOUR_S);
+        judge(from, returns);
+      }
+      // (the four diagonals through the gap's middle: each leads him against the trunk or the well, not straight through)
+      const gap: P2 = [(TREE[0] + DEN.tree.r + WELL[0] - HEART_WELL.body.r) / 2, WELL[1]];
+      for (const [how, off] of [['roll', 3], ['sprint', 5]] as const) for (let k = 0; k < 4; k++) {
+        const yaw = Math.PI / 4 + (k * Math.PI) / 2;
+        const [x, z] = [gap[0] - Math.sin(yaw) * off, gap[1] - Math.cos(yaw) * off];
+        const from = `a ${how} from ${at([x, z])}`;
+        put({ x, y: h(x, z) + 0.03, z });
+        run(20);
+        const returns = p.unstuckReturns;
+        let near = Infinity, did = false;
+        for (let i = 0; i < FOUR_S; i++) {
+          // (one second of it, then he lets go)
+          run(1, i >= 60 ? inp() : how === 'roll' ? inp({ yaw, down: ['forward'], pressed: i === 0 ? ['dodge'] : [] }) : inp({ yaw, down: ['forward', 'sprint'], held: { sprint: (i + 1) * FIXED_DT } }));
+          near = Math.min(near, apart([p.pos.x, p.pos.z], gap));
+          did ||= how === 'roll' ? p.body.mode === 'dodge' : p.body.sprinting;
+        }
+        if (!did) bad.push(`${from}: he never did`);
+        if (near > 1.2) bad.push(`${from}: he came no nearer to the gap's middle than ${near.toFixed(1)} m`);
+        judge(from, returns);
       }
       expect(bad).toEqual([]);
     }, T);
