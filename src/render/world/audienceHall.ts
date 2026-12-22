@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { Level } from '../../core/contract';
+import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 
 // The six paintings from the approved Ash and Gold sheet. Pixel rectangles
@@ -99,7 +100,16 @@ class Hall {
     for (const z of [838.7, 844.58, 850.46, 859]) this.lamp(x + inward * .203, z);
   }
 
-  ruin() {
+  ruin(field: Heightfield) {
+    // Fallen splinters are only a few centimetres deep, scattered along
+    // the west edge of the open court, away from the stair and the door.
+    const rng = new Rng(508);
+    for (let i = 0; i < 78; ++i) {
+      const x = rng.range(-40.91, -40.04), z = rng.range(852, 865);
+      const m = new T.Matrix4().makeRotationY(rng.next() * Math.PI);
+      m.scale(new T.Vector3(rng.range(.05, .153), .057, rng.range(.06, .65)));
+      this.stamp(cube, white, i % 4 ? soot : wood, m.setPosition(x, field.height(x, z) + .0285, z));
+    }
     // Split beams lie along the wall. The flames and moving gate are separate.
     for (const [z, y, tilt, length] of [[860.6, 70.86, .56, 8.1], [861.1, 69.73, -.39, 6.9],
       [854, 73.64, .36, 5.72], [845, 74.7, .41, 4.63]]) {
@@ -125,8 +135,10 @@ class Hall {
     g.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2));
     g.setIndex(this.triangles);
     g.computeBoundingSphere();
+    // The terrain and atlas triangulate the same plane differently. Allow
+    // for depth rounding at grazing angles without a slope-dependent lift.
     const m = new T.MeshBasicMaterial({ vertexColors: true, alphaTest: .42, side: T.DoubleSide,
-      polygonOffset: true, polygonOffsetUnits: -2, visible: false });
+      polygonOffset: true, polygonOffsetUnits: -12, visible: false });
     const mesh = new T.Mesh(g, m);
     mesh.name = 'Audience hall';
     const ready = new Promise<void>(resolve => {
@@ -164,14 +176,15 @@ export function audienceHall(level: Level, field: Heightfield) {
     if (!dry && !burned) continue;
     // Match the existing stone coping, including its narrow overhang.
     const width = b.x - a.x, depth = b.z - a.z;
-    art.box(dry ? wood : soot, cx, b.y - .022, cz, width + (dry ? .12 : .08), .044, depth + (dry ? .08 : .12));
+    const colour = dry ? wood : cz > 865 ? '#16181e' : soot;
+    art.box(colour, cx, b.y - .022, cz, width + (dry ? .12 : .08), .044, depth + (dry ? .08 : .12));
     art.box(soot, cx, b.y - .15, dry ? b.z : a.z, width, .30, .056);
     if (dry) art.box(ochre, cx, b.y - .025, b.z + .033, width, .036, .011);
   }
   art.endScreen();
   art.screens(min.x, 1);
   art.screens(max.x, -1);
-  art.ruin();
+  art.ruin(field);
   // RoofMask blends four neighbouring half-metre samples. Start the fade
   // outside the eave, so even the last centimetre of cedar stays sheltered.
   const cover = new T.Box3(new T.Vector3().copy(min), new T.Vector3().copy(max));
