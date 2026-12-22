@@ -158,7 +158,7 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
 
   it('a wall that pulls the lens in never pulls it into a beam, from on top or from the road, whatever the zoom', () => {
     const one = gateAt(0);
-    let among = 0;
+    let pulled = 0;
     for (const up of [true, false]) for (const wall of [0.2, 0.3, 0.5, 0.7, 1, 2]) for (const pitch of up ? [0, 0.2, 0.41, 0.6, 0.75] : [-0.1, -0.25, -0.6, -1.2]) for (const zoom of [4, 6.5, 9, 12]) {
       const physics = world({ box: box3(-6, 0, -wall - 1, 6, 14, -wall), material: 'stone' });
       const cam = new ThirdPersonCamera(), f = { x: 0, y: up ? 4.76 : 0, z: 3 }, say = `${up ? 'top' : 'road'}, wall ${wall}, pitch ${pitch}, zoom ${zoom}`;
@@ -169,13 +169,13 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
         cam.follow(f, 1 / 60, physics, { headroom: one });
         const q = cam.position;
         expect(q.z, say).toBeGreaterThan(-wall);
+        if (cam.target.z - q.z < zoom * Math.cos(pitch) - 0.5) pulled++;
         if (Math.abs(q.z) >= 0.4) continue;
-        among++;
         if (up) expect(q.y, say).toBeGreaterThan(5.08 + 0.45);
         else expect(q.y, say).toBeLessThan(3.02);
       }
     }
-    expect(among).toBeGreaterThan(1000);
+    expect(pulled).toBeGreaterThan(5000);
   });
 
   it('a post that comes between them pulls the lens in without tilting the view', () => {
@@ -190,6 +190,59 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
     expect(Math.abs(tilt() - was)).toBeLessThan(0.02);
   });
 
+  it('nor does the edge of a wall: he turns past it in small steps, and only the distance jumps', () => {
+    let jumps = 0, worst = 0, where = '';
+    for (const headroom of [gateAt(0), room]) for (const up of [true, false]) for (const pitch of up ? [0, 0.2, 0.41, 0.6] : [-0.25, -0.6, -1]) for (const zoom of [6.5, 12]) {
+      const z0 = headroom === room ? 20 : 0, foot = headroom === room ? rise(z0) : 0;
+      const physics = world({ box: box3(-9, 0, z0 - 1.5, 0.2, 20, z0 - 0.3), material: 'stone' });
+      const cam = new ThirdPersonCamera(), f = { x: 0, y: (headroom === room ? rise(z0 + 3) : 0) + (up ? 4.76 : 0), z: z0 + 3 };
+      cam.pitch = pitch;
+      cam.distance = zoom;
+      cam.snap(f, -0.7);
+      let was: number | null = null, dist = 0;
+      for (let i = 0; i < 280; i++) {
+        cam.yaw = i < 140 ? -0.7 + i * 0.01 : 0.7 - (i - 140) * 0.01;
+        cam.follow(f, 1 / 60, physics, { headroom });
+        const q = cam.position, t = cam.target, flat = Math.hypot(q.x - t.x, q.z - t.z), tilt = Math.atan2(q.y - t.y, flat), at = Math.hypot(flat, q.y - t.y);
+        if (was !== null) {
+          if (Math.abs(tilt - was) > worst) [worst, where] = [Math.abs(tilt - was), `${up ? 'top' : 'road'}, foot ${foot.toFixed(1)}, pitch ${pitch}, zoom ${zoom}, yaw ${cam.yaw.toFixed(2)}`];
+          if (Math.abs(at - dist) > 2) jumps++;
+        }
+        was = tilt;
+        dist = at;
+      }
+    }
+    expect(jumps).toBeGreaterThan(20);
+    // (a step here is 0.57 degrees of yaw; the view's tilt follows the beams by 1.7 at most)
+    expect((worst * 180) / Math.PI, where).toBeLessThan(1.72);
+  });
+
+  it('never hangs inside anything solid, whatever ledges stand behind him', () => {
+    const one = gateAt(0);
+    let s = 7, pulled = 0;
+    const rnd = (): number => ((s = (s * 48271) % 2147483647) / 2147483647);
+    for (let n = 0; n < 4000; n++) {
+      const thin = n % 4 > 0, top = n % 2 === 1 || thin;
+      const lips = Array.from({ length: thin ? 7 : 5 }, (_, i) => {
+        const z = thin ? (i ? 0.2 + i * 0.32 + rnd() * 0.25 : -0.1) : 1.2 - i * (0.25 + rnd() * 0.5), y = thin ? (i ? 5.4 + rnd() * 0.7 : 2) : 3.5 + rnd() * 3;
+        return { box: box3(-6, y, z - (thin ? 0.3 : 0.12), 6, y + (thin ? (i ? 0.06 + rnd() * 0.14 : 3) : 0.2 + rnd() * 0.8), z), material: 'stone' } as Partial<Solid>;
+      });
+      const physics = world(...lips), cam = new ThirdPersonCamera(), f = { x: 0, y: top ? 4.76 : 0, z: 3 };
+      cam.pitch = thin ? 0.35 + rnd() * 0.4 : top ? rnd() * 0.75 : -0.2 - rnd();
+      cam.distance = 4 + rnd() * 8;
+      cam.snap(f, 0);
+      for (let i = 0; i < 4; i++) {
+        cam.follow(f, 1 / 60, physics, { headroom: one });
+        const q = cam.position, d = Math.hypot(q.x - cam.target.x, q.y - cam.target.y, q.z - cam.target.z);
+        // (main's own floor: never nearer than 0.6 m, also with something right behind him)
+        if (d < 0.61) continue;
+        if (Math.hypot(q.x - cam.target.x, q.y - cam.target.y, q.z - cam.target.z) < cam.distance - 0.5) pulled++;
+        for (const l of lips) expect(q.x > l.box!.min.x && q.x < l.box!.max.x && q.y > l.box!.min.y && q.y < l.box!.max.y && q.z > l.box!.min.z && q.z < l.box!.max.z, `ledges ${n}, frame ${i}`).toBe(false);
+      }
+    }
+    expect(pulled).toBeGreaterThan(1000);
+  });
+
   it('looks past a solid beam only where it keeps clear of it: never without the gates, at another gate, or past more than a beam', () => {
     const beam = { tag: 'torii-top', box: box3(-3, 4.4, -3.35, 3, 5.1, -2.65) };
     const back = (headroom: typeof room | undefined, s: Partial<Solid>, passes?: (o: Solid) => boolean): number => {
@@ -201,6 +254,9 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
     };
     expect(back(gateAt(-3), beam)).toBeCloseTo(6.5, 6);
     expect(back(undefined, beam, cameraPasses)).toBeLessThan(3);
+    // (as high as the beam's tips, but in its middle, where the lens would hang inside it)
+    expect(back(gateAt(-3), { ...beam, box: box3(-0.7, 4.4, -3.35, 0.7, 5.75, -2.65) }, cameraPasses)).toBeLessThan(3);
+    expect(back(gateAt(-3), { ...beam, box: box3(-0.7, 4.4, -3.35, 0.7, 5.1, -2.65) })).toBeCloseTo(6.5, 6);
     expect(back(gateAt(-20), beam, cameraPasses)).toBeLessThan(3);
     expect(back(gateAt(-3), { ...beam, tag: 'torii-post' }, cameraPasses)).toBeLessThan(3);
     expect(back(gateAt(-3), { ...beam, box: box3(-3, 0, -3.35, 3, 8, -2.65) }, cameraPasses)).toBeLessThan(3);

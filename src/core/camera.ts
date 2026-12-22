@@ -42,6 +42,8 @@ export interface Headroom {
   /** Metres to lower a lens that would hang at (x, y, z): under the beams at `over` 0, over them (negative: lifted) at 1,
    *  between the two as it glides; 0 for none. */
   drop(x: number, y: number, z: number, over: number): number;
+  /** Does (x, y, z) lie among the beams: at one of the gates, neither clear under them nor clear over them? */
+  among(x: number, y: number, z: number): boolean;
   /** Height of (x, y, z) over the foot of the gates nearest to it. */
   above(x: number, y: number, z: number): number;
   /** Is this solid one of the beams it keeps the lens clear of (tag 'torii-top', at one of its gates)? Then the camera looks
@@ -86,6 +88,8 @@ export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
   // (12: the camera's farthest zoom, its shoulder with it)
   const reach = Math.max(...gates.map((g) => Math.hypot(g.x - cx, g.z - cz) + g.half)) + UNDER.far + 12.5;
   const near = (x: number, z: number): boolean => Math.hypot(x - cx, z - cz) < reach;
+  /** Height of the upper beam's top, `u` m from its middle. */
+  const crest = (g: (typeof gates)[number], u: number): number => g.foot + (GATE.top + GATE.tips * Math.min(1, u / g.half) ** 4) * (g.half / GATE.half);
   const above = (x: number, y: number, z: number): number => {
     let d2 = Infinity, sum = 0, all = 0;
     for (const g of gates) d2 = Math.min(d2, (x - g.x) ** 2 + (z - g.z) ** 2);
@@ -96,8 +100,11 @@ export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
     }
     return y - sum / all;
   };
-  const drop = (x: number, y: number, z: number, over: number): number => {
-    let most = 0, low = 0, high = 0, all = 0;
+  // what the gates round (x, z) ask of a lens there: how much (0 … 1), the height to stay under, the height to stay over
+  let most = 0, low = 0, high = 0;
+  const ask = (x: number, z: number): boolean => {
+    most = low = high = 0;
+    let all = 0;
     for (const g of gates) {
       const dx = x - g.x, dz = z - g.z;
       const u = Math.abs(dx * g.c - dz * g.s), along = dx * g.s + dz * g.c;
@@ -106,27 +113,33 @@ export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
       const w = 1 - smoothstep(UNDER.near, UNDER.far, d);
       most = Math.max(most, w);
       low += w * g.top;
-      high += w * (g.foot + (GATE.top + GATE.tips * Math.min(1, u / g.half) ** 4) * (g.half / GATE.half) + UNDER.above);
+      high += w * (crest(g, u) + UNDER.above);
       all += w;
     }
-    if (all === 0) return 0;
-    const s = smoothstep(0, 1, over);
-    return (Math.max(0, y - low / all) * (1 - s) - Math.max(0, high / all - y) * s) * most;
+    if (all === 0) return false;
+    low /= all;
+    high /= all;
+    return true;
   };
+  const drop = (x: number, y: number, z: number, over: number): number => {
+    if (!ask(x, z)) return 0;
+    const s = smoothstep(0, 1, over);
+    return (Math.max(0, y - low) * (1 - s) - Math.max(0, high - y) * s) * most;
+  };
+  const among = (x: number, y: number, z: number): boolean => ask(x, z) && most === 1 && y > low + 0.29 && y < high - 0.1;
   const covers = (s: Solid): boolean => {
     if (s.tag !== 'torii-top') return false;
     const { min, max } = s.box;
     return gates.some((g) => {
-      const k = g.half / GATE.half;
-      if (min.y < g.foot + GATE.beam * k - 0.05 || max.y > g.foot + (GATE.top + GATE.tips) * k + 0.05) return false;
+      const corners = [min.x, max.x].flatMap((x) => [min.z, max.z].map((z) => ({ u: (x - g.x) * g.c - (z - g.z) * g.s, along: (x - g.x) * g.s + (z - g.z) * g.c })));
+      // (no higher than the drawn beam is there: at the piece's end nearest the beam's middle, where that is lowest)
+      const us = corners.map((q) => q.u), u = Math.max(0, Math.min(...us), -Math.max(...us));
+      if (min.y < g.foot + GATE.beam * (g.half / GATE.half) - 0.05 || max.y > crest(g, u) + 0.15) return false;
       // (all of it where the lens is kept wholly clear)
-      return [min.x, max.x].every((x) => [min.z, max.z].every((z) => {
-        const dx = x - g.x, dz = z - g.z;
-        return Math.hypot(Math.max(0, Math.abs(dx * g.c - dz * g.s) - g.half), dx * g.s + dz * g.c) <= UNDER.near;
-      }));
+      return corners.every((q) => Math.hypot(Math.max(0, Math.abs(q.u) - g.half), q.along) <= UNDER.near);
     });
   };
-  return { near, drop, above, covers };
+  return { near, drop, among, above, covers };
 }
 
 export class ThirdPersonCamera implements CameraRig {
@@ -199,20 +212,19 @@ export class ThirdPersonCamera implements CameraRig {
     // pull in fast, ease out slow
     this.currentDist = dist < this.currentDist ? dist : damp(this.currentDist, dist, 4, dt);
     this.target = { x: target.x, y: target.y, z: target.z };
-    const eye = (d: number): Vec3 => ({ x: target.x - fwd.x * d, y: target.y - fwd.y * d, z: target.z - fwd.z * d });
+    // always on the line looked along above, so whatever pulls it in never tilts the view
+    const eye = (d: number): Vec3 => ({ x: target.x - fwd.x * d, y: target.y - fwd.y * d - (drop !== 0 ? (drop * d) / this.distance : 0), z: target.z - fwd.z * d });
     this.position = eye(this.currentDist);
-    if (!room) return;
-    // a wall may have pulled the lens in: it stays on the line looked along above (so the view does not tilt), unless that leaves
-    // it among the beams where it really hangs; then it clears them there, and nothing solid may stand before it there either
-    for (let n = 0; ; n++) {
-      const line = (drop * this.currentDist) / this.distance, own = room.drop(this.position.x, this.position.y, this.position.z, this.over!);
-      this.position.y -= Math.max(line, own) * (1 - this.over!) + Math.min(line, own) * this.over!;
-      const hit = n < 3 ? physics?.raycast(target, this.position, passes) : null;
-      const d = hit ? Math.max(this.minDistance * 0.5, hit.t * this.currentDist - 0.3) : Infinity;
-      if (d >= this.currentDist) return;
-      this.currentDist = d;
-      this.position = eye(d);
-    }
+    // pulled in by a wall it may hang among the beams, which it clears at its full distance: then nearer still on that line, just
+    // clear of them (unless they are at his own shoulders' height, or the lens is on its way from one side to the other)
+    if (!room || (this.over !== 0 && this.over !== 1)) return;
+    const among = (d: number): boolean => { const q = eye(d); return room.among(q.x, q.y, q.z); };
+    if (!among(this.currentDist)) return;
+    let bad = this.currentDist, d = bad;
+    while (d > this.minDistance * 0.5 && among(d)) d = Math.max(this.minDistance * 0.5, (bad = d) - 0.25);
+    if (among(d)) return;
+    for (let n = 0; n < 6; n++) if (among((d + bad) / 2)) bad = (d + bad) / 2; else d = (d + bad) / 2;
+    this.position = eye(d);
   }
 
   /** Snap (no smoothing) — use on spawn / respawn. */
