@@ -167,7 +167,8 @@ export function capDrops(sim: Sim, p: RealPlayer, caps: readonly Box[], per: num
     for (let i = 0; i < 4 && under(start.x, start.z) + DROP_FROM > high + 1e-6; i++) (high = under(start.x, start.z) + DROP_FROM), (start = from());
     const clear = start.y - under(start.x, start.z);
     // (another solid in the way there, or no clear start within reach: no drop at all)
-    if (clear < 1 || !sim.physics.isFree({ min: { x: start.x - R, y: start.y + 0.02, z: start.z - R }, max: { x: start.x + R, y: start.y + 1.8, z: start.z + R } })) { out.unplaced++; return null; }
+    // (nor one from far over the stone: beside a cliff the clear start is up on the cliff, and he lands there and never comes near the stone)
+    if (clear < 1 || high - top > 4 || !sim.physics.isFree({ min: { x: start.x - R, y: start.y + 0.02, z: start.z - R }, max: { x: start.x + R, y: start.y + 1.8, z: start.z + R } })) { out.unplaced++; return null; }
     if (o.back) {
       // (he has stood on `from`; then he is in the air, long enough that no jump off the ground is left to him)
       p.respawn(o.back.from, sim.context(emptyInput(), FIXED_DT));

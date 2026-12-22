@@ -11,16 +11,19 @@ import { buildJourney } from '../../ascent/journey';
 import { capExitProblems, slideTopProblems } from '../../slideTop';
 import { longForm } from '../mode';
 import { COPING, COPINGS_OF, copable } from './copings';
+import { LADDER } from './kit';
 import { PALACE_STAGES } from './palace';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 1_800_000;
 function built(seed: number, on: boolean): Level {
   PALACE_STAGES.copings = on;
+  PALACE_STAGES.hallRoof = false; // (the hall's roof changes six posts of its own: `hallRoof.test.ts`)
   try {
     return buildJourney(seed);
   } finally {
     PALACE_STAGES.copings = true;
+    PALACE_STAGES.hallRoof = true;
   }
 }
 const pairs = (L: Level): { wall: Solid; cap: Solid }[] => {
@@ -205,3 +208,17 @@ for (const seed of SEEDS)
       expect(P.length).toBe(copable(bare).length);
     });
   });
+
+describe('the thick gatehouse tops', () => {
+  it('five of them stand over the walls beside them (81 and 86.8); of the other high barriers only the sanmon’s lintel is wide enough to stand on, and that is out of reach', () => {
+    // (#2313 on seed 1, 2.8 m deep, stays at 80: 8.5 m over the highest top he can stand on within 40 m, yard wall #2167 at 71.5; the palace
+    //  owner, by the lead's 8.2 m)
+    const sanmon = (s: Solid) => s.tag === 'lintel' && s.box.min.x <= 24.98 && s.box.max.x >= 31.02 && s.box.min.z === 787.8 && s.box.max.z === 790.6 && s.box.max.y === 80; // (24.98 … 31.02, or on over the round posts beside it to the yard wall's ends)
+    const L = buildJourney(1);
+    const thick = L.solids.filter((s) => ['court-wall', 'yard-wall', 'gatehouse', 'lintel'].includes(s.tag ?? '') && s.box.min.z >= 780 && s.box.max.y > 79.5 && !s.slideTop && Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) > 1.5 && !sanmon(s));
+    expect(L.solids.filter(sanmon).length).toBe(1);
+    console.log(`COPINGS thick: ${thick.map((s) => `#${s.id} ${s.tag} x ${s.box.min.x}…${s.box.max.x} z ${s.box.min.z}…${s.box.max.z} top ${s.box.max.y}`).join(' | ')}`);
+    expect(thick.filter((s) => s.box.max.y !== LADDER.thickGd && s.box.max.y !== LADDER.thickG3).map((s) => `#${s.id} ${s.tag} top ${s.box.max.y}`)).toEqual([]);
+    expect(thick.map((s) => s.box.max.y).sort()).toEqual([81, 81, 86.8, 86.8, 86.8]);
+  }, T);
+});

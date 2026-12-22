@@ -19,7 +19,7 @@ import { breakTorii, buildForecourt } from './forecourt';
 import { placeGates } from './gates';
 import { placeGarrison } from './garrison';
 import { placeShrines } from './shrines';
-import { copeWalls } from './copings';
+import { closeHallRoof, copeWalls, returnFromPocket } from './copings';
 
 export { PALACE_BY };
 
@@ -150,8 +150,12 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden) landMoatStair(level);
     // (last of all: no built id moves, and every wall stands as it will)
     if (PALACE_STAGES.copings) copeWalls(level);
+    if (PALACE_STAGES.copings && PALACE_STAGES.hallRoof && PALACE_STAGES.westWing && PALACE_STAGES.forecourt) {
+      closeHallRoof(level);
+      returnFromPocket(level);
+    }
   }
 };
 
 /** The I-1 stages built (tests switch a stage off to compare). */
-export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true, pagoda: true, gates: true, garrison: true, shrines: true, copings: true, torii: true };
+export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true, pagoda: true, gates: true, garrison: true, shrines: true, copings: true, torii: true, hallRoof: true };
