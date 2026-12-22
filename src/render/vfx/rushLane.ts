@@ -1,6 +1,8 @@
 // The ground a committed straight charge can hurt (`groundTell` 'rushLane', #489: the ronin's draw slash, the berserker's
 // rush): exactly the published rectangle a → b, 2 × `halfWidth` wide, square ends, nothing added (it already includes the
 // body). One look for every enemy: nothing here reads who sent it.
+//  - aiming (`CharacterView.rushAim`, while his aim still turns): the same lane, FAINT, turning with him: "he is looking for you".
+//    The moment his line is fixed ('rushLane') it snaps to full strength and stays put: "get out now";
 //  - warning: a crimson fill in a dark ink border with a pale line in it (so it stands out on snow, on fallen leaves and on
 //    grass), and pale arrowheads pointing where he will go, lighting one after another as the moment nears;
 //  - lit (only on `groundTellLit`): the red that means "it hurts now", with a white flash; drawn through the frame that
@@ -21,6 +23,9 @@ const COLS = 16, MAX_ROWS = 110, ROW = 0.15;
 /** Height over the ground (m), and how far toward the eye its depth is taken, so a ridge between two samples cannot cut it. */
 const LIFT = 0.035, BIAS = 0.07;
 const IN = 0.05, OUT = 0.12, FLASH = 0.12;
+/** How much of the way to full strength an aimed lane grows as his wind-up runs out. The growing IS the warning for one who fixes
+ *  his line only as he runs (the berserker, the Bandit King's way): by its last third nobody may miss it. The snap is the last step. */
+const GROWS = 0.8;
 /** A warning that neither its events nor its owner's state ends: how long past `duration` it may stand. (A lit lane never
  *  ages out: while he charges, it may hurt.) */
 const FAILSAFE = 1.5;
@@ -42,7 +47,7 @@ const KNOCKED = new Set<string>(['hurt', 'stagger', 'knockdown', 'getUp', 'launc
 const VERTEX = `attribute vec2 way; varying vec2 w; void main(){ w = way; vec4 v = modelViewMatrix*vec4(position,1.); gl_Position = projectionMatrix*v;
   vec4 n = projectionMatrix*vec4(v.xyz*(1.-${BIAS.toFixed(2)}/max(.2,length(v.xyz))),1.); gl_Position.z = n.z/n.w*gl_Position.w; }`;
 /** `w`: metres along the lane and across it from its middle. `fill`: its least opacity, everywhere in it. */
-const FRAGMENT = `uniform float len,half_,fill,fade,ripe,lit; uniform vec3 tint,ink,pale; varying vec2 w;
+const FRAGMENT = `uniform float len,half_,fill,fade,ripe,lit,faint; uniform vec3 tint,ink,pale; varying vec2 w;
   float h2(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
   float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y);}
   void main(){
@@ -57,6 +62,8 @@ const FRAGMENT = `uniform float len,half_,fill,fade,ripe,lit; uniform vec3 tint,
     // The border, on the inside of its true edges: dark ink with a pale line down it.
     float e = min(half_-abs(w.y), min(w.x, len-w.x)), wide = min(.17, min(half_,len*.5)*.4), b = smoothstep(wide+.012, wide-.012, e + .025*(dry-.5)), hair = smoothstep(.2,.15,abs(e/wide-.52)*mix(1.,.7,lit));
     c = mix(c, mix(ink, pale, hair), b); a = max(a, b*.96);
+    // Only aimed: a thin wash inside a plain thin edge, the arrowheads barely there. Nothing of it is as strong as any part of the warning.
+    float edge = smoothstep(.085,.065, e + .02*(dry-.5)); a = mix(a, max(.38 + .16*head, .88*edge), faint); c = mix(c, mix(mix(tint, pale, .22*head), ink, .80*edge), faint);
     gl_FragColor = vec4(c, a*fade);
     #include <colorspace_fragment>
   }`;
@@ -69,12 +76,14 @@ class Lane {
   born = 0; danger = 0; duration = 1; litAt = NaN; dropAt = NaN; endSeen = false; endDone = false;
   /** Since when its owner has not been seen charging (NaN: he is); a lit lane's last frame, once he is known to be out of it. */
   idleAt = NaN; last = false;
+  /** Only aimed so far (`rushAim`): faint, laid again whenever it turns. `at`: where it was last laid. `seen`: this frame. */
+  aim = false; seen = false; snap = false; near = 0; readonly at = new Float64Array(7);
   readonly mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
   readonly pos = new Float32Array((MAX_ROWS + 1) * (COLS + 1) * 3); readonly way = new Float32Array((MAX_ROWS + 1) * (COLS + 1) * 2);
   constructor(index: T.BufferAttribute, scene?: T.Scene) {
     const g = new T.BufferGeometry(); g.setIndex(index);
     g.setAttribute('position', new T.BufferAttribute(this.pos, 3)); g.setAttribute('way', new T.BufferAttribute(this.way, 2));
-    const u = { len: { value: 1 }, half_: { value: 1 }, fill: { value: 1 }, fade: { value: 1 }, ripe: { value: 0 }, lit: { value: 0 }, tint: { value: new T.Color() }, ink: { value: new T.Color(P.ink) }, pale: { value: new T.Color('#fff4dc') } };
+    const u = { len: { value: 1 }, half_: { value: 1 }, fill: { value: 1 }, fade: { value: 1 }, ripe: { value: 0 }, lit: { value: 0 }, faint: { value: 0 }, tint: { value: new T.Color() }, ink: { value: new T.Color(P.ink) }, pale: { value: new T.Color('#fff4dc') } };
     this.mesh = new T.Mesh(g, new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false, vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: u }));
     this.mesh.name = 'Rush lane'; this.mesh.visible = false; this.mesh.frustumCulled = false; this.mesh.renderOrder = LANE_ORDER; scene?.add(this.mesh);
   }
@@ -106,15 +115,37 @@ export class RushLanes {
     if (!b || !(halfWidth > 0) || !(e.duration > 0)) return true;
     const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
     if (len < 1e-3) return true;
+    // His aim is fixed: the faint lane goes, and the true one stands at full strength on this very frame.
+    let aimed = false; for (const l of this.lanes) if (l.live && l.aim && l.owner === e.ownerId) { l.live = l.aim = false; l.mesh.visible = false; aimed = true; }
     // He charges once at a time: a lit lane of his whose end never came is over now.
     for (const l of this.lanes) if (l.live && l.owner === e.ownerId && l.tellId !== (e.tellId ?? -1) && l.litAt === l.litAt) l.endSeen = true;
     let k = this.lanes.find(l => l.live && l.owner === e.ownerId && l.tellId === (e.tellId ?? -1)) ?? this.lanes.find(l => !l.live);
     if (!k) this.lanes.push(k = new Lane(this.index, this.scene));
     k.live = true; k.owner = e.ownerId; k.tellId = e.tellId ?? -1;
     k.born = e.startTime ?? now; k.danger = Math.max(0, e.dangerStart ?? 0); k.duration = e.duration;
+    k.aim = false; k.snap = aimed;
     k.litAt = k.dropAt = k.idleAt = NaN; k.endSeen = k.endDone = k.last = false;
     this.lay(k, a, dx / len, dz / len, b.y - a.y, len, halfWidth, footing, solids);
     return true;
+  }
+  /** The lanes of those whose aim still turns, before anything is drawn: laid where each would run now, again only when it moved. */
+  aims(views: readonly CharacterView[], time: number, footing?: Footing, solids?: SolidsIn) {
+    for (const k of this.lanes) k.seen = false;
+    for (const v of views) {
+      const aim = v.rushAim; if (!aim || v.hp <= 0 || v.presence === 0) continue;
+      const { a, b, halfWidth } = aim, dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz); if (len < 1e-3 || !(halfWidth > 0)) continue;
+      // (his last charge's lane, still in its last frame, is another lane: it ends by itself)
+      let k = this.lanes.find(l => l.live && l.aim && l.owner === v.id && l.dropAt !== l.dropAt), fresh = false;
+      if (!k) {
+        k = this.lanes.find(l => !l.live); if (!k) this.lanes.push(k = new Lane(this.index, this.scene));
+        k.live = k.aim = fresh = true; k.owner = v.id; k.tellId = -2; k.born = time; k.danger = 0; k.duration = Infinity; k.snap = false; k.litAt = k.dropAt = k.idleAt = NaN; k.endSeen = k.endDone = k.last = false;
+      }
+      k.seen = true; k.near = v.anim === 'windup' ? Math.min(1, Math.max(0, v.animProgress || 0)) : 0; const at = k.at;
+      if (!fresh && at[0] === a.x && at[1] === a.y && at[2] === a.z && at[3] === b.x && at[4] === b.y && at[5] === b.z && at[6] === halfWidth) continue;
+      at[0] = a.x; at[1] = a.y; at[2] = a.z; at[3] = b.x; at[4] = b.y; at[5] = b.z; at[6] = halfWidth;
+      this.lay(k, a, dx / len, dz / len, b.y - a.y, len, halfWidth, footing, solids);
+    }
+    for (const k of this.lanes) if (k.live && k.aim && !k.seen && k.dropAt !== k.dropAt) k.dropAt = time; // (broken off: he never ran)
   }
   /** Lay its surface along the footing the charge can reach: row by row from his feet, each sample is the ground no higher than a
    *  step over the footing before it. So it climbs stairs and never a crate, a wall or a raised bar, and goes on behind them at the
@@ -201,11 +232,11 @@ export class RushLanes {
       if (k.endDone || k.last) { k.live = false; continue; } // (its last frame was drawn)
       const lit = k.litAt === k.litAt, age = Math.max(0, time - k.born);
       if (!k.endSeen) { // (its end, whenever it comes, is drawn: no clock takes it first)
-        if (k.dropAt !== k.dropAt && this.over(k, time, owner(k.owner))) { if (lit) k.last = true; else k.dropAt = time; } // (lit: it may have hurt on a step of this very frame)
+        if (!k.aim && k.dropAt !== k.dropAt && this.over(k, time, owner(k.owner))) { if (lit) k.last = true; else k.dropAt = time; } // (lit: it may have hurt on a step of this very frame)
         if (time - k.dropAt >= OUT || (!lit && age > k.duration + FAILSAFE)) { k.live = false; continue; }
       }
-      const gone = k.dropAt === k.dropAt ? Math.max(0, (time - k.dropAt) / OUT) : 0, u = k.mesh.material.uniforms, ripe = k.danger > 0 ? Math.min(1, age / k.danger) : 1;
-      u.lit.value = lit ? 1 : 0; u.ripe.value = ripe; u.fill.value = lit ? 0.92 : 0.64 + 0.16 * ripe; u.fade.value = (lit ? 1 : Math.min(1, 0.4 + 0.6 * age / IN)) * Math.max(0, 1 - gone);
+      const gone = k.dropAt === k.dropAt ? Math.max(0, (time - k.dropAt) / OUT) : 0, u = k.mesh.material.uniforms, ripe = k.danger > 0 && !k.snap ? Math.min(1, age / k.danger) : 1;
+      u.lit.value = lit ? 1 : 0; u.ripe.value = ripe; u.fill.value = lit ? 0.92 : 0.64 + 0.16 * ripe; u.faint.value = k.aim ? 1 - GROWS * Math.min(1, k.near / 0.8) : 0; u.fade.value = (lit || k.snap ? 1 : Math.min(1, 0.4 + 0.6 * age / IN)) * Math.max(0, 1 - gone);
       u.tint.value.copy(lit ? LANE_LIT : LANE_WARN); if (lit) u.tint.value.lerp(RushLanes.white, 0.45 * Math.max(0, 1 - (time - k.litAt) / FLASH));
       k.mesh.visible = true; if (k.endSeen) k.endDone = true;
     }

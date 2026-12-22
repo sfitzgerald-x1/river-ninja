@@ -150,7 +150,9 @@ describe('rushLane: the drawn ground is the ground that hurts', () => {
     const { bus, frame, lanes } = rig(); bus.emit('groundTell', tell()); frame(20); const m = lanes()[0]?.material; expect(m).toBeDefined();
     expect(m.uniforms.fill.value).toBeGreaterThan(0.6); expect(m.uniforms.fade.value).toBe(1);
     const f = m.fragmentShader; expect(f).not.toMatch(/discard|texture2D/); expect(f).toContain('float a = fill;');
-    for (const set of f.match(/\ba = [^;]+;/g)!.filter(s => s !== 'a = fill;')) expect(set).toMatch(/^a = max\(a, /); // (what is painted in it only ever adds)
+    const sets = f.match(/\ba = [^;]+;/g)!.filter(s => s !== 'a = fill;'), aimed = sets.filter(s => s.endsWith(', faint);')); expect(m.uniforms.faint.value).toBe(0);
+    for (const set of sets.filter(s => !aimed.includes(s))) expect(set).toMatch(/^a = max\(a, /); // (what is painted in it only ever adds)
+    expect(aimed).toHaveLength(1); expect(+/^a = mix\(a, max\((\.\d+) \+ [^-]+\), faint\);$/.exec(aimed[0])![1]).toBeGreaterThanOrEqual(0.35); // (only aimed: fainter, and still of one least opacity all over)
     expect(f).toContain('gl_FragColor = vec4(c, a*fade);');
   });
   it('the same for every enemy that sends it', () => {
@@ -205,5 +207,45 @@ describe('rushLane: no lane outlives its charge', () => {
     const { bus, frame, tris, him } = rig(), all = Array.from({ length: 6 }, (_, i) => ({ ...him, id: 7 + i }) as CharacterView);
     bus.emit('groundTell', tell({ b: v3(10.6, 0, 14.8) })); frame(1, all); const one = tris().length;
     for (let i = 1; i < 6; i++) bus.emit('groundTell', tell({ ownerId: 7 + i, a: v3(1 + 9 * i, 0, 2), b: v3(10.6 + 9 * i, 0, 14.8) })); frame(1, all); expect(tris()).toHaveLength(6 * one);
+  });
+});
+
+describe('rushAim: the lane while his aim still turns', () => {
+  const at = (deg: number, len = 11.74, halfWidth = 0.87) => { const r = deg * Math.PI / 180; return { a: v3(1, 0, 2), b: v3(1 + Math.sin(r) * len, 0, 2 + Math.cos(r) * len), halfWidth }; };
+  const aiming = (him: CharacterView, aim?: ReturnType<typeof at>, o: Partial<CharacterView> = {}) => ({ ...him, anim: 'windup', telegraph: 'rush', ...(aim ? { rushAim: aim } : {}), ...o }) as CharacterView;
+  const u = (r: ReturnType<typeof rig>, i = 0) => r.lanes()[i].material.uniforms;
+  /** How far the drawn corners lie from the aimed rectangle's own. */
+  const off = (r: ReturnType<typeof rig>, aim: ReturnType<typeof at>) => { const { a, b, halfWidth: h } = aim, L = Math.hypot(b.x - a.x, b.z - a.z), x = (b.x - a.x) / L, z = (b.z - a.z) / L, pts = r.tris().flat(); let worst = 0;
+    for (const e of [a, b]) for (const s of [h, -h]) worst = Math.max(worst, Math.min(...pts.map(p => Math.hypot(p.x - e.x - z * s, p.z - e.z + x * s)))); for (const p of pts) { const d = (p.x - a.x) * x + (p.z - a.z) * z, w = Math.abs((p.x - a.x) * z - (p.z - a.z) * x); worst = Math.max(worst, -d, d - L, w - h); } return worst; };
+  it.each([1, 2])('faint from the first frame of the wind-up, exactly where he would run, and turning with him (%i step(s) a frame)', steps => {
+    const r = rig(); for (let i = 0; i < 30; i++) { const aim = at(i * 0.6, i === 12 ? 6 : 11.74); expect(r.frame(steps, [aiming(r.him, aim)])).toBe(1); expect(u(r).faint.value).toBe(1); expect(u(r).lit.value).toBe(0); expect(off(r, aim)).toBeLessThan(1e-3); } // (its far end may jump: a trunk in the way)
+  });
+  it.each([1, 2])('when his aim is fixed it stands at full strength on that very frame, one lane, and does not turn any more; lit as he runs', steps => {
+    const r = rig(), last = at(20); for (let i = 0; i < 10; i++) r.frame(steps, [aiming(r.him, at(i * 2))]);
+    r.bus.emit('groundTell', tell({ ...last, tellId: 9, startTime: 10 * steps / 60, dangerStart: 2 / 60 })); expect(r.frame(steps, [aiming(r.him)])).toBe(1);
+    expect(u(r).faint.value).toBe(0); expect(u(r).fade.value).toBe(1); expect(u(r).ripe.value).toBe(1); expect(off(r, last)).toBeLessThan(1e-3);
+    r.bus.emit('groundTellLit', { ownerId: 7, tellId: 9 }); for (let i = 0; i < 20; i++) { expect(r.frame(steps, [{ ...r.him, yaw: i } as CharacterView])).toBe(1); expect(u(r).lit.value).toBe(1); expect(off(r, last)).toBeLessThan(1e-3); }
+    r.bus.emit('groundTellEnd', { ownerId: 7, tellId: 9 }); expect(r.frame(steps)).toBe(1); expect(r.frame(steps)).toBe(0);
+  });
+  it('broken off, it fades at once and never comes to full strength; dead or gone, the same', () => {
+    for (const end of [(h: CharacterView) => [aiming(h, undefined, { anim: 'stagger' })], (h: CharacterView) => [aiming(h, at(0), { hp: 0 })], () => []] as ((h: CharacterView) => CharacterView[])[]) {
+      const r = rig(); for (let i = 0; i < 6; i++) r.frame(1, [aiming(r.him, at(i))]); let left = 0; while (r.frame(1, end(r.him)) && left < 60) { expect(u(r).faint.value).toBe(1); left++; } expect(left).toBeLessThanOrEqual(8);
+      const again = [aiming(r.him, at(40))]; expect(r.frame(1, again)).toBe(1); expect(u(r).faint.value).toBe(1); expect(u(r).fade.value).toBeGreaterThan(0.3); // (his next wind-up has its own)
+    }
+  });
+  it('it grows through the wind-up: strong by its last third, and still short of the fixed lane', () => {
+    const r = rig(); let last = 1.01; for (let i = 0; i <= 10; i++) { r.frame(1, [aiming(r.him, at(i), { animProgress: i / 10 })]); const f = u(r).faint.value; if (i <= 8) expect(f).toBeLessThan(last); if (i >= 7) expect(f).toBeLessThan(0.35); last = f; } expect(last).toBeGreaterThan(0.15);
+  });
+  it('it is laid again only when it moved', () => {
+    const r = rig(), aim = at(5), v = () => (r.lanes()[0].geometry.getAttribute('position') as T.BufferAttribute).version; r.frame(1, [aiming(r.him, aim)]); const laid = v();
+    for (let i = 0; i < 5; i++) r.frame(1, [aiming(r.him, { ...aim })]); expect(v()).toBe(laid); r.frame(1, [aiming(r.him, at(6))]); expect(v()).toBeGreaterThan(laid);
+  });
+  it('two at once have a lane each, and one fixing his aim leaves the other\'s faint', () => {
+    const r = rig(), other = (deg: number) => aiming({ ...r.him, id: 8 } as CharacterView, at(deg)); expect(r.frame(1, [aiming(r.him, at(0)), other(90)])).toBe(2);
+    r.bus.emit('groundTell', tell({ ...at(0), tellId: 9 })); expect(r.frame(1, [aiming(r.him), other(91)])).toBe(2); expect(r.lanes().map(l => l.material.uniforms.faint.value).sort()).toEqual([0, 1]);
+  });
+  it('while his lane shows, the short mark in front of him does not', () => {
+    const marks = (aim: boolean) => { const r = rig(), v = aiming(r.him, aim ? at(0) : undefined); r.bus.emit('enemyTelegraph', { enemyId: 7, pos: v3(1, 0, 2), kind: 'rush', duration: 0.65 }); r.frame(1, [v]); r.frame(6, [v]); return (r.scene.getObjectByName('Ink ribbons') as T.InstancedMesh).count + (r.scene.getObjectByName('Ink stamps') as T.InstancedMesh).count; };
+    expect(marks(true)).toBeLessThan(marks(false));
   });
 });
