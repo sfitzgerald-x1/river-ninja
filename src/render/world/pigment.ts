@@ -9,6 +9,7 @@ import { caneCurve } from './bamboo';
 import { TRUNK_COLUMN_HEIGHT } from '../../world/trunks';
 import { snowBand, snowGLSL } from './snow';
 import { iceWash } from './ice';
+import { hallWash } from './courtFloor';
 import { inkUniforms, inkWash } from '../ink/material';
 import { withNib } from '../ink/nib';
 import type { Backdrop, Fall, River, Solid } from '../../core/contract';
@@ -219,6 +220,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       uniform vec3 sun;
       ${shadowFragment}
       ${inkWash}
+      ${hallWash}
       #ifdef FROST
         ${snowGLSL}
         #ifdef WELDED
@@ -991,6 +993,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           // Reserve paper in broken islands first. Keep normal, grain and
           // altitude independent: neither wind nor ink can snow below the line.
           float snow=snowAt(p.y);
+          #ifdef SHOGUN_HALL
+            if (sheltered(p)) snow=0.;
+          #endif
           float fleck=grain+.56*pool+.35*(f.g-.5);
           float settle=smoothstep(.51,.93,N.y+.37*fleck);
           float drift=smoothstep(-.13,.21,fleck+.42*snow-.17);
@@ -1154,6 +1159,12 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             vec3 crag=mix(vec3(.017,.032,.039),vec3(.163,.213,.201),tone*tone);
             float vapor=smoothstep(4.,29.,behind+5.*grain+3.*pool+.19*(44.-p.y));
             col=mix(col,mix(crag,vec3(.66,.755,.782),.32*vapor),veil*.82);
+          }
+        #endif
+        #if defined(SHOGUN_HALL) && defined(TERRAIN)
+          if (sheltered(p)) {
+            if (all(lessThanEqual(abs(p.xz-hallCeiling.xz),hallHalf))) col=lacquer(p,ground.r,grain,pool);
+            else col=vec3(.15,.143,.132)*(.86+.56*grain+.51*pool)*(.48+.52*ground.r);
           }
         #endif
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);
