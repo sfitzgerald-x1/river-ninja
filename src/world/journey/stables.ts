@@ -49,7 +49,6 @@ export const STABLES = {
    *  hidden from the enemy it is named for. [tag, x0, z0, x1, z1, height, round]. `slideTop` (contract #470, ≤ 1.5 m across): no
    *  place to stand and no hold, so none shortens the climb up the rock face */
   cover: [
-    ['stable-hay', 35.25, 670.75, 36.75, 672.25, 1.6, true], // the ronin, (34.5, 678)
     ['stable-cart', -5.55, 671.1, -4.05, 674.1, 1.3, false], // blue 3, (8, 669.9)
     ['stable-hay', -42.25, 675, -40.75, 678, 1.6, false], // camp 4's two reds, (-35, 677) and (-35, 671)
   ] as [string, number, number, number, number, number, boolean][],
