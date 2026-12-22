@@ -13,6 +13,7 @@ import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { HuntMarks } from './huntMarks';
+import { clearWhites, noteBodies, noteWhite, silent, WHITE_AMBUSH } from './whiteAmbush';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
@@ -331,6 +332,8 @@ export class InkVfx implements VfxSystem {
       this.squads.set(e.id, e.groupId);
       if (e.boss === 'hollowRonin') this.roninSquads.add(e.groupId);
     }
+    clearWhites();
+    for (const e of level.spawns?.enemies ?? []) if (e.class === 'phantom' && !this.roninSquads.has(e.groupId)) noteWhite(e.id, true);
     this.wards?.setLevel(level.forts ?? [], level.spawns?.enemies ?? [], (level.solids ?? []).map(o => o.box), this.wardGround);
   }
   /** Boss wards along the arena edges (fire for the Empress, an ink veil for the Ronin), raised with the gate. */
@@ -403,7 +406,7 @@ export class InkVfx implements VfxSystem {
   /** Edge marks for enemy wind-ups whose source is off screen (see offscreen.ts). */
   readonly offscreen = (() => {
     const o = new OffscreenTells();
-    o.hidden = id => this.portals.multiple(id);
+    o.hidden = id => this.portals.multiple(id) || silent(id);
     return o;
   })();
   private frameDt = 0;
@@ -1126,6 +1129,7 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('hunt', e => this.huntMarks.hunt(e)),
       bus.on('groundTell', e => {
+        if (silent(e.ownerId)) return; // (a white ninja's chain: never drawn, and its stand-in never as fire)
         // A hunter's line during a hunt is also drawn over the canes (its ground outline on the 2D overlay).
         this.huntMarks.tell(e, this.actor(e.ownerId)?.ninjaClass === 'phantom', this.sample);
         // A leaper's announced landing (the Bandit King's chop leap).
@@ -1585,6 +1589,7 @@ export class InkVfx implements VfxSystem {
   }
   private portal(s: Stroke, t: number) {
     const opening = s.type === 'appear';
+    if (opening && silent(s.id)) return; // (no rift: only its puff of ink as it arrives, portalBurst)
     if (s.color === spectral || s.color === roninInk || s.color === masterGold) {
       this.p.copy(s.pos); this.p.y -= 1.05;
       const strength = opening ? 0.45 + 0.55 * t : 1 - t * t;
@@ -1648,7 +1653,7 @@ export class InkVfx implements VfxSystem {
       if (this.player) dir.subVectors(this.player.pos, s.pos).setY(0).normalize();
       const cold = s.color === frost;
       this.scatter(s.pos, dir, 39, 5.16, 0.19, cold ? coldInk : ink, Stamp.Brush, true);
-      this.scatter(s.pos, dir, 16, 4.8, 0.085, cold ? spectral : red, Stamp.Bead, true);
+      if (!silent(s.id)) this.scatter(s.pos, dir, 16, 4.8, 0.085, cold ? spectral : red, Stamp.Bead, true);
       this.scatter(s.pos, dir, 11, 1.45, 0.96, cold ? coldInk : ink, Stamp.Mist, true);
     }
   }
@@ -2605,6 +2610,8 @@ export class InkVfx implements VfxSystem {
     // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again.
     if (this.ended) projectiles = undefined;
     this.views = views; this.projectiles = projectiles;
+    noteBodies(views);
+    if (WHITE_AMBUSH.on) for (const v of views) noteWhite(v.id, v.ninjaClass === 'phantom' && v.summonedBy === undefined && !this.spirit(v.id));
     this.huntMarks.follow(this.actorFn);
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
@@ -2643,7 +2650,7 @@ export class InkVfx implements VfxSystem {
     const enc = this.encounters!; enc.tellCount = 0;
     for (const v of this.views) {
       if (enc.tellCount >= enc.tells.length) break;
-      if (v.kind === 'player' || v.hp <= 0 || !v.telegraph) continue;
+      if (v.kind === 'player' || v.hp <= 0 || !v.telegraph || silent(v.id)) continue;
       enc.tells[enc.tellCount].set(v.pos.x, v.pos.y + v.height * 0.6, v.pos.z); enc.tellSize[enc.tellCount++] = v.height * 0.6;
     }
     for (const w of this.warnings) {
@@ -2795,6 +2802,7 @@ export class InkVfx implements VfxSystem {
           }
         }
       }
+      if ((s.type === 'tell' || s.type === 'mark') && silent(s.id)) continue;
       this.drawStroke(s, time, dt, actor);
     }
     this.enemySwipes!.end();
@@ -2868,6 +2876,7 @@ export class InkVfx implements VfxSystem {
     }
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i]; if (!s.life) continue;
+      if ((s.type === 'appear' || s.type === 'mark') && silent(s.id)) continue;
       if (s.type === 'appear' && this.camera && (s.id !== this.bossActor || this.exposedAt === undefined)) {
         this.portalCue(c, w, h, s.pos, s.age / s.life, s.color === masterGold ? 'master' : s.color === spectral || s.color === frost || s.color === roninInk ? 'spectral' : 'portal');
       }

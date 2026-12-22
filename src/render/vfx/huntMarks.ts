@@ -1,6 +1,7 @@
 import { BODY_SIZE, type CharacterView, type GameEvents, type GroundSampler, type ScreenProjector } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
+import { silent } from './whiteAmbush';
 
 type GroundTell = GameEvents['groundTell'];
 
@@ -138,7 +139,7 @@ export class HuntMarks {
     fn: (middle: Vec3, committed: boolean) => void) {
     if (!this.active) return;
     for (const v of views) {
-      if (v.ninjaClass !== 'phantom' || v.hp <= 0 || !v.strikeAim) continue;
+      if (v.ninjaClass !== 'phantom' || v.hp <= 0 || !v.strikeAim || silent(v.id)) continue;
       const cut = cutOf(v)!, at = this.cutsAt.get(v.id);
       const left = at === undefined ? FULL_TELL : Math.min(at - now, FULL_TELL);
       if (cutDistance(cut, feet.x, feet.z) > reachIn(left)) continue;
@@ -166,7 +167,7 @@ export class HuntMarks {
   }
   /** Each live arrival's hunter and spot (the screen cue that stands for it off-screen, after its portal's stroke). */
   eachArrival(fn: (owner: number, spot: Vec3) => void) {
-    for (const a of this.arrivals) if (a.live) { this.p.x = a.x; this.p.y = a.y; this.p.z = a.z; fn(a.owner, this.p); }
+    for (const a of this.arrivals) if (a.live && !silent(a.owner)) { this.p.x = a.x; this.p.y = a.y; this.p.z = a.z; fn(a.owner, this.p); }
   }
   /** Its strike resolved (its swipe; a hit or deflect it dealt): drawn on that frame, gone from the next. */
   struck(owner: number) { for (const a of this.arrivals) if (a.live && a.owner === owner && !a.ended) a.ended = 1; }
@@ -250,7 +251,7 @@ export class HuntMarks {
     // Every hunter's cut with a published `strikeAim` (its arrival tracked or not: a strike opened on foot has no
     // 'appear'), drawn even at presence 0; its lifetime is the field's.
     if (views && this.active) for (const v of views) {
-      if (v.ninjaClass !== 'phantom' || v.hp <= 0 || !v.strikeAim) continue;
+      if (v.ninjaClass !== 'phantom' || v.hp <= 0 || !v.strikeAim || silent(v.id)) continue;
       const cut = cutOf(v)!;
       c.save(); c.lineJoin = 'round';
       if (player && eye) this.behind(c, project, player, eye, cut.x, cut.y, cut.z);
@@ -259,7 +260,7 @@ export class HuntMarks {
       c.restore();
     }
     for (const a of this.arrivals) {
-      if (!a.live) continue;
+      if (!a.live || silent(a.owner)) continue;
       c.save(); c.lineJoin = 'round';
       if (player && eye) this.behind(c, project, player, eye, a.x, a.y, a.z);
       // its spot: a small ink ring with a red heart
@@ -276,7 +277,7 @@ export class HuntMarks {
       c.restore();
     }
     for (const l of this.lines) {
-      if (!l.live) continue;
+      if (!l.live || silent(l.owner)) continue;
       c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
       if (player && eye) { const m = STEPS / 2; this.behind(c, project, player, eye, this.mid(l, m, 0), this.mid(l, m, 1), this.mid(l, m, 2)); }
       this.chain(c, l, project);
