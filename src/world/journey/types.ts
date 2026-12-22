@@ -134,7 +134,7 @@ export interface JourneyChecks {
    *  rise over the ice (min, max), and boxes it keeps `d` m from */
   /** leg 3's gates' wood (LEG3.wood): what it planted round the thousand gates (trees with trunk columns; understory decor) */
   gatesWood?: { trees: number; maples: number; pines: number; under: number; scrub: number; stepped: number; reject?: Record<string, number> };
-  lake?: { outline: [number, number][]; island: { x: number; z: number; r: number; top?: number; gentle?: number }; groundY: number; iceY: number; rise: [number, number]; keepOut: { name: string; box: Box3; d: number }[] };
+  lake?: { outline: [number, number][]; island: { x: number; z: number; r: number; top?: number; gentle?: number }; /** the island's flat square top and its footprint (sides included) */ islandTop?: Box3; islandFoot?: Box3; /** the crossings: the only corridors where a path may near or cross the ice, and the only `lake-bridge`s */ crossings?: { name: string; boxes: Box3[] }[]; groundY: number; iceY: number; rise: [number, number]; keepOut: { name: string; box: Box3; d: number }[] };
   /** the leg's tree species: every tree decor of ours is `kind` but the named exceptions (by tag, one tree each) */
   species?: { kind: string; exceptions: string[] };
   spans?: { slab: Box3; pieces: Box3[]; abutment: Box3 }[];
