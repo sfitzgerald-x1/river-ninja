@@ -2050,12 +2050,13 @@ export class InkVfx implements VfxSystem {
         if (s.id === this.bossActor && this.feintOpen) break;
         const kind = tell?.ninjaClass;
         const tk = tell?.telegraph ?? s.tellKind; // (while it strikes, the view no longer telegraphs: its own kind)
+        // The straw-hat ronin's slash: his blade alone tells, no glint and nothing on the ground (the user: "make his telegraph on
+        // the sword unique"). His thrown shuriken is told as anyone's.
+        if (tk === 'rush' && (kind as string | undefined) === 'wanderer') break;
         if (tell && (tk === 'rush' || tk === 'fire')) {
           const span = 0.9 + t * t * 1.2;
           this.glint(p.copy(s.pos), span, tk === 'fire' ? ember : pink);
-          // Once his true lane is down, only it shows where. The straw-hat ronin ('wanderer') marks nothing on the ground: his
-          // blade alone tells (the user: "make his telegraph on the sword unique").
-          if (tk === 'rush' && (kind as string | undefined) !== 'wanderer' && !this.rushLanes.pending(tell.id)) {
+          if (tk === 'rush' && !this.rushLanes.pending(tell.id)) { // (once his true lane is down, only it shows where)
             this.v.set(Math.sin(tell.yaw), 0, Math.cos(tell.yaw));
             this.p.copy(tell.pos).addScaledVector(this.v, 4.3);
             this.encounters!.rush(tell.pos, this.p, 0.28 + 0.39 * t, true);
