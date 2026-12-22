@@ -1,5 +1,5 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
-import { FIXED_DT, type AnimState, type CharacterView } from '../../core/contract';
+import type { AnimState, CharacterView } from '../../core/contract';
 import { clamp, smoothstep } from '../../core/math';
 
 // Roll the inverted guard around the handle to preserve the hanging angle.
@@ -32,8 +32,10 @@ function alignCleaver(v: CharacterView, blade: Matrix4) {
 const shaft = new Vector3(0, 0, 1);
 const delta = new Quaternion();
 const turn = new Quaternion();
+const neutral = new Quaternion();
+const direction = new Vector3();
 const resting = (a?: AnimState) => a === 'idle' || a === 'walk';
-const leaving = (a?: AnimState) => a === 'windup' || a === 'hurt' || a === 'run';
+const flinching = (a: AnimState) => a === 'hurt' || a === 'stagger';
 
 // q and -q describe the same orientation. Take the shorter arc and
 // treat an exact reversal of the handle (z = w = 0) as pure swing.
@@ -44,32 +46,56 @@ function twistAngle(z: number, w: number) {
 export class Cleaver {
   private last = new Quaternion();
   private anim?: AnimState;
-  private time = 0;
+  private clipTime = 0;
+  private simTime?: number;
   private blending = false;
+  private rising = false;
 
-  pose(v: CharacterView, blade: Matrix4) {
+  reset() {
+    this.anim = undefined;
+    this.simTime = undefined;
+    this.blending = this.rising = false;
+  }
+
+  pose(v: CharacterView, blade: Matrix4, elapsed = 0, time?: number) {
     alignCleaver(v, blade);
     const { anim, animTime } = v;
-    if ((!resting(anim) && !leaving(anim) && anim !== 'recover') || blade.getMaxScaleOnAxis() === 0) {
-      this.anim = undefined;
+    // Contact owns the socket outright. Keep recovery as a starting pose
+    // for the next transition, never as a destination to smooth.
+    if (
+      blade.getMaxScaleOnAxis() === 0 ||
+      !(resting(anim) || flinching(anim) || anim === 'windup' || anim === 'run' || anim === 'recover')
+    ) {
+      this.reset();
       return;
     }
-    // Bandit publishes zero on a clip change. Spend the first tick once,
-    // then follow the simulation clock, including repeated hit-stop samples.
-    const changed = anim !== this.anim;
-    const dt = changed ? animTime + FIXED_DT : Math.max(0, animTime - this.time);
-    if (changed) {
-      // Only cross the guard boundary. In particular an attack cancels
-      // any unfinished blend on its very first active sample.
-      this.blending = this.anim !== undefined && (resting(anim) || (resting(this.anim) && leaving(anim)));
+    // Game time includes hit stop and slow motion even on a clip change.
+    // Standalone rigs supply elapsed directly. A reused rig may start the
+    // same clip again under the same spawn id.
+    const dt = time !== undefined && this.simTime !== undefined ? time - this.simTime : elapsed;
+    if (dt < 0 || (anim === this.anim && animTime < this.clipTime)) this.reset();
+    if (anim === 'recover') this.blending = false;
+    else if (this.anim && anim !== this.anim) {
+      // An interrupted tell hands its displayed roll to the flinch.
+      this.blending ||= resting(anim) || resting(this.anim);
     }
-    if (this.blending) {
+    const limit = 10 * dt; // radians/s, 9.55 degrees per tick at 60 Hz
+    // The knockback clip ends supine with the shaft pointing up. Lower it
+    // around the moving grip as he rises, not through the floor on frame one.
+    this.rising = resting(anim) && (this.anim === 'stagger' || this.rising);
+    if (this.rising) {
+      delta.setFromRotationMatrix(roll.extractRotation(blade)).invert().multiply(this.last);
+      turn.setFromUnitVectors(shaft, direction.copy(shaft).applyQuaternion(delta));
+      this.rising = turn.angleTo(neutral) > limit;
+      if (this.rising) blade.multiply(roll.makeRotationFromQuaternion(turn.rotateTowards(neutral, limit)));
+    }
+    // A flinch can keep moving the wrist after the opening blend ends.
+    if (this.blending || (this.anim && flinching(anim))) {
       // In the new socket frame, the (z,w) pair measures just the twist
       // around the handle. Never slow the swing of the arm to damp the roll.
       delta.setFromRotationMatrix(roll.extractRotation(blade)).invert().multiply(this.last);
       const twist = twistAngle(delta.z, delta.w);
       const duration = resting(anim) || anim === 'run' ? 0.115 : 0.058;
-      const limit = 10 * dt; // radians/s, 9.55 degrees per tick at 60 Hz
       const remaining = duration - animTime;
       // Start clearing the thigh as soon as the hand returns across the
       // body, then ease to a stop as the resting pose takes over.
@@ -89,6 +115,7 @@ export class Cleaver {
     }
     this.last.setFromRotationMatrix(roll.extractRotation(blade)).normalize();
     this.anim = anim;
-    this.time = animTime;
+    this.clipTime = animTime;
+    this.simTime = time;
   }
 }

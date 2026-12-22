@@ -87,6 +87,89 @@ it.each(['idle', 'walk'] as const)('eases cleaver roll in and out of %s without 
   kit.dispose();
 });
 
+// Use the same grip frame as the gameplay renderer. Measure rotation about
+// the handle, not the much larger swing of the whole weapon with the arm.
+function replay() {
+  const { kit, rig, v } = bandit();
+  const m = rig.parts.sword.matrixWorld;
+  let time = 0, shaftTurn = 0;
+  function frame(anim: CharacterView['anim'], tick: number, duration: number, elapsed = 1 / 60) {
+    const axis = new Vector3().setFromMatrixColumn(m, 2).normalize();
+    const edge = new Vector3().setFromMatrixColumn(m, 1).normalize();
+    v.anim = anim;
+    v.animTime = tick / 60;
+    v.animProgress = tick / duration;
+    v.telegraph = anim === 'windup' ? 'slash' : undefined;
+    // A full display frame can elapse even during hit stop.
+    rig.pose(v, 1 / 60, 1 / 60, time += elapsed);
+    const next = new Vector3().setFromMatrixColumn(m, 2).normalize();
+    shaftTurn = axis.angleTo(next) * 180 / Math.PI;
+    edge.applyQuaternion(new Quaternion().setFromUnitVectors(axis, next));
+    return edge.angleTo(new Vector3().setFromMatrixColumn(m, 1)) * 180 / Math.PI;
+  }
+  function play(anim: CharacterView['anim'], ticks: number, duration = ticks) {
+    let peak = 0;
+    for (let i = 0; i < ticks; i++) peak = Math.max(peak, frame(anim, i, duration));
+    return peak;
+  }
+  play('idle', 40);
+  const guard = new Matrix4().extractRotation(m);
+  const guardError = () => new Quaternion().setFromRotationMatrix(guard)
+    .angleTo(new Quaternion().setFromRotationMatrix(new Matrix4().extractRotation(m)));
+  return { frame, play, guardError, shaftTurn: () => shaftTurn, dispose() { rig.dispose(); kit.dispose(); } };
+}
+
+it('keeps the visible edge continuous through stagger and back into guard', () => {
+  const r = replay();
+  expect(r.play('stagger', 36)).toBeLessThan(10);
+  for (let i = 0; i < 15; i++) {
+    expect(r.frame('idle', i, 15)).toBeLessThan(10);
+    expect(r.shaftTurn()).toBeLessThan(10);
+  }
+  expect(r.guardError()).toBeLessThan(1e-6);
+  r.dispose();
+});
+
+it('keeps easing when a light hit interrupts the opening wind-up', () => {
+  const r = replay();
+  r.play('windup', 1, 33);
+  expect(r.play('hurt', 12)).toBeLessThan(10);
+  r.dispose();
+});
+
+it('forgets the last visible wrist when knockdown and get-up hide the cleaver', () => {
+  const r = replay();
+  r.play('windup', 12, 33);
+  r.play('knockdown', 20);
+  r.play('getUp', 12);
+  r.play('idle', 1);
+  expect(r.guardError()).toBeLessThan(1e-6);
+  // Finished bypasses the ordinary weapon pass entirely.
+  r.play('stagger', 8, 36);
+  r.play('finished', 40);
+  r.play('idle', 1);
+  expect(r.guardError()).toBeLessThan(1e-6);
+  r.dispose();
+});
+
+it('starts fresh when a reused spawn resets the clock in the same animation', () => {
+  const r = replay();
+  r.play('recover', 42);
+  r.play('idle', 2);
+  expect(r.guardError()).toBeGreaterThan(0.01);
+  r.play('idle', 1);
+  expect(r.guardError()).toBeLessThan(1e-6);
+  r.dispose();
+});
+
+it('spends only scaled simulation time on the first frame of a transition', () => {
+  const r = replay();
+  r.play('recover', 42);
+  expect(r.frame('idle', 0, 60, 1 / 600)).toBeLessThan(1);
+  expect(r.frame('idle', 0, 60, 0)).toBeLessThan(1e-5);
+  r.dispose();
+});
+
 it('carries the bandit cleaver edge down and cuts edge first on the original trail', () => {
   const { kit, rig, v } = bandit();
   const { sword, handR, thighL, thighR, shinL, shinR } = rig.parts;
