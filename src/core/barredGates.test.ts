@@ -391,6 +391,30 @@ describe('never free for waiting', () => {
 });
 
 describe("the court's reachable floor", () => {
+  it('a hop connects wherever the block lies on the grid, from any one side; a wall of any thickness never does', () => {
+    const at = (solids: Box3[], p: Vec3) => {
+      const lv = level();
+      lv.solids = solids.map((b, i) => ({ id: 60 + i, box: b, material: 'stone' as const }));
+      const f = courtFloor(new PhysicsWorld(lv), COURT);
+      return { top: [...f(p)], ground: [...f({ x: -9, y: 0, z: -9 })] };
+    };
+    for (let k = 0; k < 12; k++) {
+      const s = k * 0.05;
+      const block = box3(-2 + s, 0, -2 + s, 2 + s, 1, 2 + s);
+      expect(at([block], { x: s, y: 1, z: s }), `shift ${s}`).toEqual({ top: [1], ground: [1] });
+      // walled off on every side but one: still up through that one
+      for (let open = 0; open < 4; open++) {
+        const tall = [box3(-2.1 + s, 0, -2 + s, -2 + s, 6, 2 + s), box3(2 + s, 0, -2 + s, 2.1 + s, 6, 2 + s), box3(-2 + s, 0, -2.1 + s, 2 + s, 6, -2 + s), box3(-2 + s, 0, 2 + s, 2 + s, 6, 2.1 + s)];
+        expect(at([block, ...tall.filter((_, i) => i !== open)], { x: s, y: 1, z: s }).top, `shift ${s}, side ${open} open`).toEqual([1]);
+        // … and with all four up, never
+        if (open === 0) expect(at([block, ...tall], { x: s, y: 1, z: s }).top, `shift ${s}, closed`).toEqual([]);
+      }
+      // a 5 cm wall across the whole court keeps its two sides apart
+      const split = at([box3(-10, 0, s, 10, 6, 0.05 + s)], { x: 0, y: 0, z: 5 });
+      expect(split.top, `wall at ${s}`).not.toEqual(split.ground);
+    }
+  });
+
   it('follows stairs, low steps and one hop (a crate, a dais); not a ledge or a slide-off cap', () => {
     const lv = level();
     for (let i = 0; i < 6; i++) lv.solids.push({ id: 10 + i, box: box3(-9, 0, -9 + i * 0.4, -7, 0.3 * (i + 1), -8.6 + i * 0.4), material: 'stone' });

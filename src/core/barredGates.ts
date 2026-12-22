@@ -139,6 +139,8 @@ export function courtFloor(ph: PhysicsWorld, court: Box3): CourtFloor {
   const X = (i: number) => court.min.x + (i + 0.5) * CELL;
   const Z = (j: number) => court.min.z + (j + 0.5) * CELL;
   const minNormalY = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+  /** Room for a body at height `y`, from a step above the feet (the next stair tread is no wall). */
+  const room = (x: number, y: number, z: number) => ph.isFree({ min: { x: x - 0.25, y: y + STEP + 0.01, z: z - 0.25 }, max: { x: x + 0.25, y: y + 1.7, z: z + 0.25 } });
   /** Per cell: the heights a walker can stand at, inside the band. */
   const tops: number[][] = [];
   for (let j = 0; j < nz; j++)
@@ -150,8 +152,7 @@ export function courtFloor(ph: PhysicsWorld, court: Box3): CourtFloor {
       if (t >= court.min.y && t <= court.max.y && ph.terrain.normal(x, z).y >= minNormalY) ys.add(t);
       for (const s of ph.querySolids({ min: { x: x - 0.01, y: court.min.y, z: z - 0.01 }, max: { x: x + 0.01, y: court.max.y, z: z + 0.01 } }))
         if (!s.slideTop && s.box.max.y <= court.max.y && s.box.max.y > t) ys.add(s.box.max.y);
-      // room to stand, from a step above the feet (the next stair tread is no wall)
-      tops.push([...ys].filter((y) => ph.isFree({ min: { x: x - 0.25, y: y + STEP + 0.01, z: z - 0.25 }, max: { x: x + 0.25, y: y + 1.7, z: z + 0.25 } })));
+      tops.push([...ys].filter((y) => room(x, y, z)));
     }
   const reach: Map<number, number>[] = tops.map(() => new Map()); // height → area
   const queue: [number, number, number][] = [];
@@ -171,6 +172,13 @@ export function courtFloor(ph: PhysicsWorld, court: Box3): CourtFloor {
         const b = j + dj;
         if (a < 0 || b < 0 || a >= nx || b >= nz) continue;
         for (const y2 of tops[b * nx + a]) if (Math.abs(y2 - y) <= HOP) visit(a, b, y2);
+        // right beside a block nobody has room to stand, so that cell is empty: the hop goes over it, to the next one, where a
+        // body at the higher of the two heights fits through (a wall between them stops it)
+        if (tops[b * nx + a].length) continue;
+        const c = a + di;
+        const d = b + dj;
+        if (c < 0 || d < 0 || c >= nx || d >= nz) continue;
+        for (const y2 of tops[d * nx + c]) if (Math.abs(y2 - y) <= HOP && room(X(a), Math.max(y, y2), Z(b))) visit(c, d, y2);
       }
     }
   };
