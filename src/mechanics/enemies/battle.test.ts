@@ -5,6 +5,7 @@ import { box3, type Vec3 } from '../../core/math';
 import type { EnemySpawn, Level } from '../../core/contract';
 import { setBattleAsleep } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
+import { fireField } from '../shared/fire';
 import { isWisp } from '../wisp';
 import { Battles, BATTLE } from './battle';
 import { forgetSquad, squadFor } from './squad';
@@ -37,7 +38,9 @@ describe('one fight on one ground', () => {
       const w = build(-1);
       w.run(0.1);
       const hp = w.ninjas[0].hp();
-      expect(blow(w, kind)).toMatchObject({ applied: false, deflected: true });
+      const r = blow(w, kind);
+      expect(r.applied).toBe(false);
+      expect((r as { deflected?: boolean }).deflected, 'a spark, but no recoil for him').toBeUndefined();
       stand(w, -1, 3);
       expect(w.ninjas[0].hp(), kind).toBe(hp);
       expect(w.ninjas.map((n) => n.awareness()), kind).toEqual(['unaware', 'unaware']);
@@ -46,6 +49,17 @@ describe('one fight on one ground', () => {
       Object.assign(w.player.pos, { z: 0.5 });
       expect(blow(w, kind).applied, `${kind} from inside`).toBe(true);
     }
+  });
+  it('ground he left burning under a member: from outside it neither hurts nor sparks; he steps in, it burns', () => {
+    const w = build(-1), fire = fireField(w.sim.physics);
+    w.run(0.1);
+    const n = w.ninjas[0], hp = n.hp();
+    fire.ignite(w.ctx(), { ownerId: w.player.id, faction: 'player', pos: { ...n.pos }, radius: 12, duration: 20, hitKind: 'fire' });
+    stand(w, -1, 3, () => fire.update(w.ctx()));
+    expect(n.hp()).toBe(hp);
+    expect(w.events('deflect').length).toBe(0);
+    stand(w, 1, 3, () => fire.update(w.ctx()));
+    expect(n.hp()).toBeLessThan(hp);
   });
   it('outside he is neither seen nor heard, 6 m before their eyes; without a ground they see him at once', () => {
     const w = build(-1), v = build(-1, level(false));

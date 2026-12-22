@@ -66,6 +66,18 @@ describe('the shared turn', () => {
     }
     expect(got).toBe(2);
   });
+  it('an answer he no longer claims goes back to its place: who has waited longer is first', () => {
+    const t = new SharedTurn({ gap: 0.4 });
+    t.begin(9, 0, 1);
+    let got = 0;
+    for (let i = 1; i < 120 && !got; i++) {
+      const now = i * FIXED_DT;
+      if (i === 60) t.end(9, now);
+      if (t.ask(1, now)) got = 1;
+      else if (i > 30 && t.ask(2, now, i < 50)) got = 2;
+    }
+    expect(got).toBe(1);
+  });
   it('a turn nobody ends frees itself, and is counted; one who leaves gives it up', () => {
     const t = new SharedTurn({ gap: 0.4 });
     t.begin(1, 0, 0.5);

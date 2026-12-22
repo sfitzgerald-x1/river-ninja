@@ -72,8 +72,9 @@ export class SharedTurn {
   ask(id: number, now: number, owed = false): boolean {
     this.step(now);
     const w = this.wait(id, now);
+    // (owed only while he still says so: an answer his class has let expire gives up the front of the queue)
+    w.owed = owed || (w.owed && w.asked === now);
     w.asked = now;
-    w.owed ||= owed;
     return this.holder === null && now >= this.freeAt - EPS && this.next === id;
   }
 

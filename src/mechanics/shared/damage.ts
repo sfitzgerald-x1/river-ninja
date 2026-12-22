@@ -232,9 +232,10 @@ export function makeHit(attacker: Actor | { id: number; pos: Vec3 }, target: Act
  */
 export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo): HitResultEx {
   if (hitCrossesEdge(ctx, target, hit.attackerId)) {
-    const d = norm3(hit.knockback); // (turned, as a guard turns it; he never learns of it)
+    // (it sparks as on a guard; he never learns of it. NOT `deflected` for the player: no recoil, a swing at empty air)
+    const d = norm3(hit.knockback);
     ctx.events.emit('deflect', { attackerId: hit.attackerId, targetId: target.id, pos: hit.pos, dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d, guard: true, kind: hit.kind });
-    return { ...NO_HIT, deflected: true };
+    return { ...NO_HIT };
   }
   const res = target.receiveHit(hit, ctx) as HitResultEx;
   if (res.withheld) return res; // a conditional hit that would have landed: nothing applied, nothing emitted
