@@ -564,6 +564,9 @@ export interface FortGroup {
   ids: Set<number>;
 }
 
+/** By the level's data alone: a man who changes squads in the fight (the King sends bandits standing outside his arena to a squad
+ *  of their own) stays the boss's, comes back with him, and is gone with him once he is beaten. On purpose: a reload can only know
+ *  the data, and a death must do the same. */
 export function fortGroups(level: Pick<Level, 'forts' | 'spawns'>, spawns = level.spawns.enemies): FortGroup[] {
   return level.forts.map((f) => {
     const boss = spawns.find((s) => s.id === f.bossSpawnId);

@@ -13,7 +13,7 @@
 //   roster   record this edition's enemies: `MAP_ROSTER=1 npx vitest run src/game/mapRoster.test.ts` writes
 //            mapRosters/edition<N>.json. That test then fails if a later map gives an old id to another enemy.
 import type { BossId, Level } from '../core/contract';
-import { resumePointsOf, standsFor } from './resume';
+import { reachedToday, resumeAt, resumePointsOf } from './resume';
 import type { RunSave } from './runSave';
 
 export interface MapEdition {
@@ -61,20 +61,17 @@ export interface RouteFacts {
  * A run saved on an older edition, carried onto today's map ("Continue"): clock, score, deaths, powers and beaten bosses
  * as they were. In the parts that changed no enemy stays dead; a dead id that no enemy has today is forgotten too, so an
  * id used again later can never remove the wrong one. `counted` is kept whole: no kill counts twice.
- * The resume point stays his shrine, where it stands today; if it is gone, has no safe place to stand or is past a boss
- * he has not beaten (a retired one: the one that stands for it, Level.retiredShrines), it is the latest of the shrines he reached that has none of these faults, or the run's start.
+ * The resume point is chosen as at every load (`resumeAt`): his shrine where it stands today, or what stands for a retired one;
+ * where that has no safe place to stand or is past a boss he has not beaten, the latest he reached that has neither fault.
  */
 export function carryOver(save: RunSave, unseen: readonly MapEdition[], level: Pick<Level, 'spawns' | 'checkpoints' | 'retiredShrines'>, route: RouteFacts): RunSave {
   if (!unseen.length) return save;
   const group = new Map(level.spawns.enemies.map((e) => [e.id, e.groupId]));
   const changed = (id: number): boolean =>
     unseen.some(({ changed: c }) => c.groups?.includes(group.get(id)!) || c.ids?.some(([a, b]) => id >= a && id <= b));
-  const own = standsFor(level, save.shrine); // (his shrine may have been retired: the table says which one stands for it)
+  const shrine = resumeAt(level, save, (id) => route.standable(id) && !route.pastBoss(id, save.beaten));
   const points = resumePointsOf(level);
-  const shrines = [...new Set([...save.shrines, ...(own === null ? [] : [own])])].filter((id) => points.some((c) => c.id === id));
-  const good = (id: number) => shrines.includes(id) && route.standable(id) && !route.pastBoss(id, save.beaten);
-  const latestFirst = [...new Set([...(own === null ? [] : [own]), ...[...shrines].reverse()])];
-  const shrine = save.shrine === null ? null : (latestFirst.find(good) ?? null);
+  const shrines = [...new Set([...reachedToday(level, save.shrines), ...(shrine === null ? [] : [shrine])])].filter((id) => points.some((c) => c.id === id));
   return {
     ...save,
     edition: unseen[unseen.length - 1].edition,

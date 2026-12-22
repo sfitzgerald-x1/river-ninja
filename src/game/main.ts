@@ -39,7 +39,7 @@ import { ThresholdHeal } from './threshold';
 import { GateKeepers } from './gateKeepers';
 import { BossPowers } from './bossPowers';
 import { CrossingHints, footing, pursued } from './crossingHints';
-import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, healAtShrine, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, standsFor } from './resume';
+import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, healAtShrine, reachedToday, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, resumeAt } from './resume';
 import { pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
@@ -128,6 +128,7 @@ const fights = new BossFights();
 const beaten: BeatenFort[] = [];
 const killedIds = new Set<number>();
 const spentIds = new Set<number>();
+let resumedAt: number | null = null; // the resume point `resumePose` belongs to
 let point = pointOf(saved); // the world at the last save point: what the save says of it, and where a death takes it back to
 let pointDue = false; // a save point was reached in this step: the world as the step leaves it
 let resumePose: SavedPose | null = null; // the validated pose of the current resume shrine
@@ -140,11 +141,12 @@ if (saved) {
   }
   for (const id of saved.killed) killedIds.add(id);
   for (const id of saved.spent) spentIds.add(id);
-  shrineTracker.restore(standsFor(level, saved.shrine), saved.shrines, saved.beaten);
+  shrineTracker.restore(resumeAt(level, saved), reachedToday(level, saved.shrines), saved.beaten);
   const pt = resumePoint(level, shrineTracker.last, runSpawn);
   // a pose saved on a level of another shape (a reshaped / stretched journey) is not trusted: the shrine's own position
   const pose = resolveResumePose(sim.physics, pt, shrineTracker.last !== null && shrineTracker.last === saved.shrine ? resumePoseOf(saved, level) : null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
   resumePose = shrineTracker.last !== null ? { ...pose.pos, yaw: pt.yaw } : null;
+  resumedAt = shrineTracker.last;
   level.spawns.player = pose.pos;
   level.spawns.playerYaw = spawnYaw = pt.yaw;
 }
@@ -447,9 +449,7 @@ sim.events.on('bossDefeated', (e) => {
   fights.defeat(e.fortId);
   beaten.push(e.boss ? { fortId: e.fortId, boss: e.boss } : { fortId: e.fortId });
   // his arena's exit is the resume point from this step on, whether or not the player outlives him (Checkpoint.bossExit)
-  const exit = shrineTracker.fell(e.fortId);
-  if (exit) {
-    resumeFrom(exit.id);
+  if (shrineTracker.fell(e.fortId)) {
     pointDue = true;
     savedNoteT = SAVED_NOTE_S;
   }
@@ -526,6 +526,7 @@ store.acquire().catch(() => undefined); // (never rejects: every lock failure tu
 
 /** A resume point was reached: its validated pose goes into the save. */
 function resumeFrom(id: number): void {
+  resumedAt = id;
   const pt = resumePoint(level, id, runSpawn);
   const pose = resolveResumePose(sim.physics, pt, null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
   resumePose = { ...pose.pos, yaw: pt.yaw };
@@ -547,9 +548,11 @@ const inBossFight = () => fights.inFight(player.pos, level.forts, hasBoss);
 function stepShrines(): void {
   const v = player.view();
   const inFight = inBossFight();
+  const before = resumedAt;
   const cp = shrineTracker.step({ pos: player.pos, alive: player.alive(), grounded: v.grounded }, inFight);
+  // the step's one choice: a shrine reached and any boss's exit alike, the last of them on the route
+  if (shrineTracker.last !== null && shrineTracker.last !== before) resumeFrom(shrineTracker.last);
   if (!cp) return;
-  resumeFrom(cp.id);
   pointDue = true;
   const healed = healAtShrine(player, sim.events) > 0; // the first reach of each shrine in a run
   toast(`${cp.name ?? 'Shrine reached'}${healed ? ' · hearts restored' : ''}`);
