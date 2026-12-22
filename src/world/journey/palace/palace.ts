@@ -14,7 +14,7 @@ import { pagodaRoofs } from '../../slideTop';
 import { buildArrowWalk } from './arrowWalk';
 import { buildDrillYard } from './drillYard';
 import { buildGarden } from './garden';
-import { buildWestWing } from './westWing';
+import { buildWestWing, partitionStair } from './westWing';
 import { buildForecourt } from './forecourt';
 import { placeGates } from './gates';
 import { placeGarrison } from './garrison';
@@ -139,6 +139,7 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing) buildWestWing(level);
     if (PALACE_STAGES.westWing && PALACE_STAGES.forecourt) buildForecourt(level);
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.pagoda) underpinPagoda(level); // (last, so no built id moves)
+    if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing) partitionStair(level);
     rerouteMainWay(level, parts.legs);
     // I-2 and I-3: the barred gates, the garrison and the shrines, on the finished walls
     if (PALACE_STAGES.gates) placeGates(level);

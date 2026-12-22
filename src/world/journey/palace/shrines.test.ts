@@ -264,7 +264,7 @@ describe("the palace's shrines", () => {
       console.log(`PALACE SHRINES seed ${seed} the Forecourt shrine's far sides: ${fc.map((p) => `${p.dist.toFixed(2)} m, ${p.dy.toFixed(1)} m, ${p.area.toFixed(0)} m2 at (${p.at.x.toFixed(1)}, ${p.at.y.toFixed(1)}, ${p.at.z.toFixed(1)}) by ${p.by}`).join('; ')}`);
       expect(fc.filter((p) => p.counts)).toEqual([]);
       const nearest = (ok: (p: { x: number; y: number; z: number }) => boolean) => Math.min(...fc.filter((p) => ok(p.at)).map((p) => p.dist));
-      expect(nearest((p) => p.x < -22 && Math.abs(p.y - WEST.terrace) < 0.5), "the stairwell's floor").toBeCloseTo(5.25, 2);
+      expect(nearest((p) => p.x < -22 && Math.abs(p.y - WEST.terrace) < 0.5), "the stairwell's floor").toBeCloseTo(5.256, 2);
       expect(nearest((p) => p.z < 906 && p.y < 70), "the garden's floor").toBeCloseTo(5.25, 2);
       // every standing place in S4's stairwell, its floor, flights and landings (more than he can reach)
       const c = at(L, 'Forecourt shrine'), S = WEST.s4, old = { pos: { x: -20, y: c.pos.y, z: 909.75 } };
