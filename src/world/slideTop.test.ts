@@ -58,7 +58,7 @@ describe('slide-off caps: no authored anchor on one; the fence', () => {
     expect(slideTopProblems(level([wide, ok], {}))).toEqual([expect.stringContaining('solid 902')]);
     // (only the hall's roof and the fill may leave the way off to the game's own return: the lead, a08bcac0)
     expect(SLIDE_TOP_ALLOWLIST.filter((a) => a.returns).map((a) => a.name)).toEqual(["the Shogun's hall's roof", "the corner fill beside the Shogun's hall", "the outer wall's towers", "the outer wall's front strips, where a tower stands before them"]);
-    expect(SLIDE_TOP_ALLOWLIST.map((a) => a.name)).toEqual(["the pagoda's roof 2", "the pagoda's roof 3", "the pagoda's roof 4", "the pagoda's roof 5", "the pagoda's finial", "the Shogun's hall's roof", "the corner fill beside the Shogun's hall", "gate 1's lintel", "the outer wall's towers", "the outer wall's front strips, where a tower stands before them", "the outer wall's main gatehouse", "the forecourt bell's dome"]);
+    expect(SLIDE_TOP_ALLOWLIST.map((a) => a.name)).toEqual(["the pagoda's roof 2", "the pagoda's roof 3", "the pagoda's roof 4", "the pagoda's roof 5", "the pagoda's finial", "the Shogun's hall's roof", "the corner fill beside the Shogun's hall", "gate 1's lintel", "the outer wall's towers", "the outer wall's front strips, where a tower stands before them", "the outer wall's main gatehouse", "the forecourt bell's dome", "the sakura maze's toll gate", "the sakura maze's water gate"]);
     SLIDE_TOP_ALLOWLIST.push({ name: 'test roof', why: 'a pitched roof detail', is: (s) => s.id === 902 });
     try { expect(slideTopProblems(level([wide, ok], {}))).toEqual([]); } finally { SLIDE_TOP_ALLOWLIST.pop(); }
   });

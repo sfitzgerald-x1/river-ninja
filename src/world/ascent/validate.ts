@@ -1661,6 +1661,16 @@ export const SHRINE_OPEN = 3;
 /** Shrines allowed less open ground BY NAME: the palace's last, in his forecourt's south-west corner (its sheet's row: 1.5 m clear of
  *  every solid; 3 m would bring it nearer the five's posts). */
 export const SHRINE_OPEN_BY_NAME: Readonly<Record<string, number>> = { 'Forecourt shrine': 1.5 };
+/** … and AT ONE PLACE only (`at`: x, z, within 0.1 m in plan): the same shrine anywhere else keeps SHRINE_OPEN. `open` is the wall's own
+ *  distance there, so up to 1 mm less still passes. */
+export const SHRINE_OPEN_AT: readonly { name: string; at: readonly [number, number]; open: number; why: string }[] = [
+  {
+    name: 'Fort shrine',
+    at: [29, -148.6],
+    open: 1.5,
+    why: "where the sakura maze puts it: the way crosses a strip only 4 m wide between the King's wall and the river; off it he would run past the shrine without saving (the Mechanics Lead, 18f7cc59; World Construction, 2ba1468a). Without the maze it stands at the bridge head, and there the rule stays 3 m",
+  },
+];
 /** Activation zones whose way down is looked for to 70 m, BY SHRINE NAME AND ZONE: wall-walk W1 behind its tower door, over the palace's
  *  drill yard (its stairs down stand over 20 m from the zone). Any other zone must be walkable from within 20 m. */
 export const SHRINE_ZONE_FAR: Readonly<Record<string, readonly number[]>> = { 'Sanmon shrine': [1] };
@@ -1758,8 +1768,9 @@ export function shrineResumeProblems(level: Level): string[] {
       const d = Math.hypot(dx, dz);
       if (d < clear) { clear = d; by = s; }
     }
-    const open = SHRINE_OPEN_BY_NAME[c.name ?? ''] ?? SHRINE_OPEN;
-    if (clear < open) out.push(`${at}: not on open ground — solid ${by!.id} ('${by!.tag ?? ''}') ${clear.toFixed(2)} m away (≥ ${open})`);
+    const placed = SHRINE_OPEN_AT.find((q) => q.name === c.name && Math.hypot(q.at[0] - c.pos.x, q.at[1] - c.pos.z) <= 0.1);
+    const open = placed?.open ?? SHRINE_OPEN_BY_NAME[c.name ?? ''] ?? SHRINE_OPEN;
+    if (clear < open - (placed ? 1e-3 : 0)) out.push(`${at}: not on open ground — solid ${by!.id} ('${by!.tag ?? ''}') ${clear.toFixed(2)} m away (≥ ${open})`);
     for (const f of forts) if (ringOf(f).some((b) => c.pos.x >= b.min.x && c.pos.x <= b.max.x && c.pos.z >= b.min.z && c.pos.z <= b.max.z)) out.push(`${at}: inside fort ${f.id}'s box or ward ring`);
     const zones = c.activateZones ?? [];
     if (!zones.length) continue;
