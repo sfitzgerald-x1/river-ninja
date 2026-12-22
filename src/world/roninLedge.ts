@@ -8,6 +8,8 @@
 //  (2) THE ROCK WEST OF THE FALL (x 54 – 72, z 538 – 546) stood 68 – 75 m high on most seeds, a place to stand, and was missing or
 //      broken on 2, 3, 8, 9, 10 and 100, where the low ground beside the seal ran on under it: a second ridge, across the end of the
 //      first and joined to it, crest 80 – 83 m at z 540. Raised only.
+//  (3) THE HILL IN FRONT OF THAT ROCK's WEST END, on seeds 6, 7 and 12: a natural one, 73 – 76 m, leaned against it, and where the two met the
+//      ground came down to 50° and less: a place to stand. It is cut back from the rock to the river's foot, as every other seed has it there.
 // STEEP: 54° and more on every side, 60° on the last step to a crest: he stands on 50.7 at the most, and beside a crest the motor's
 // lip rule looks half a pace uphill too. A crest is level ground on its very line, so slide-off STONES (`Solid.slideTop`) lie along it.
 //
@@ -38,9 +40,10 @@ export const RONIN_LEDGE = {
   steps: [3.5, 2.75] as const,
   /** the rock west of the fall: crest row, its lowest height, and how much higher along it by x */
   rock: { x0: 54, x1: 72, z0: 538, z: 540, z1: 546, y: 79.6, crest: [[54, 0], [58, 2.4], [62, 0.6], [66, 3], [70, 1.4], [72, 0.4]] as Knots },
-  /** single stones in the hollows the search found: always, and where the natural hill behind stands high (seed 7) */
+  /** single stones in the hollows the search found */
   hollows: [[69, 495.5]] as Knots,
-  hillHollow: { at: [55.25, 537] as const, over: 70 },
+  /** (3): no ground in here stands higher than `y` (seed 1's own is 52 – 53.4: not touched) */
+  foot: { x0: 54, x1: 60, z0: 530, z1: 536, y: 54 },
   stone: { half: 0.725, over: 0.4, tag: 'ledge-cap' },
 };
 export type RoninLedgeRecord = { edited: number[]; removed: { solids: number[]; decor: number[] }; standing: string[]; caps: number[] };
@@ -86,7 +89,7 @@ export function closeRoninLedge(level: Level): void {
     const i = at(x, z);
     if (Math.abs(H[i] - y) > 1e-6) (H[i] = y), edited.add(i);
   };
-  const hill = H[at(54, 536)] > R.hillHollow.over;
+  for (let x = R.foot.x0; x <= R.foot.x1; x += cs) for (let z = R.foot.z0; z <= R.foot.z1; z += cs) if (H[at(x, z)] > R.foot.y) set(x, z, R.foot.y);
   for (let z = R.z0; z <= R.z1; z += cs) for (const [x, y] of ledgeRow(z)) set(x, z, y);
   for (let x = R.rock.x0; x <= R.rock.x1; x += cs) for (const [z, y] of rockColumn(x)) if (H[at(x, z)] < y) set(x, z, y);
   const hf = new Heightfield(t);
@@ -148,7 +151,7 @@ export function closeRoninLedge(level: Level): void {
   const c = R.crestX(R.z1);
   stone(c - w, K.z0, c + w, K.z);
   for (let x = K.x0; x < K.x1; x += cs) stone(x === K.x0 ? x - w : x, K.z - w, x + cs === K.x1 ? K.x1 + w : x + cs, K.z + w);
-  for (const [x, z] of [...R.hollows, ...(hill ? [R.hillHollow.at] : [])]) stone(x - w, z - w, x + w, z + w);
+  for (const [x, z] of R.hollows) stone(x - w, z - w, x + w, z + w);
 
   // (its faces are declared after the build, on this level's own record: the generator reads the same list while it shapes the ground)
   const info = RELIEF_OF.get(level);
