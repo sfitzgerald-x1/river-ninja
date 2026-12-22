@@ -326,18 +326,21 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const drawn = (t: (typeof FOREST_DESIGN.trails)[number]) => (t.bridge ? t.pts : walkable(t.pts));
   for (const W of [FOREST_DESIGN.litWay, FOREST_DESIGN.secondWay] as readonly (readonly string[])[]) {
     const second = W === (FOREST_DESIGN.secondWay as readonly string[]);
-    const decks = FOREST_DESIGN.trails.filter((t) => t.bridge).map((t) => t.pts);
+    const decks = FOREST_DESIGN.trails.filter((t) => t.bridge && !t.gap).map((t) => t.pts);
     // (the planks and a step beyond them; past that the approach is free to bend)
     const onDeck = (x: number, z: number) => decks.some((d) => Math.abs(z - d[0][1]) < 0.01 && x > Math.min(d[0][0], d[1][0]) + 2 && x < Math.max(d[0][0], d[1][0]) - 1);
-    const raw: [number, number][] = [];
+    // (one part each side of the gorge: a curve's own ends never move, so each rim's stays on its rim)
+    const parts: [number, number][][] = [[]];
     const legs = W.slice(1).map((b, i) => ({ a: W[i], b, t: FOREST_DESIGN.trails.find((q) => (q.a === W[i] && q.b === b) || (q.a === b && q.b === W[i]))! }));
     for (const { a, t } of legs) {
       const p = second ? walkable(t.pts, 27, 1.5) : drawn(t);
-      raw.push(...(t.a === a ? p : [...p].reverse()).slice(raw.length ? 1 : 0));
+      const q = t.a === a ? p : [...p].reverse();
+      if (t.gap) parts.push([q[q.length - 1]]);
+      else parts[parts.length - 1].push(...q.slice(parts[parts.length - 1].length ? 1 : 0));
     }
     // (the second way leaves the first at the start and ends on it, where its last node lies on the curve)
-    if (second) (raw[0] = at.get(W[0])!), (raw[raw.length - 1] = at.get(W[W.length - 1])!);
-    const curve = smoothWay(raw, { pin: onDeck }).map(r3p);
+    if (second) (parts[0][0] = at.get(W[0])!), (parts[0][parts[0].length - 1] = at.get(W[W.length - 1])!);
+    const curve = parts.flatMap((q) => smoothWay(q, { pin: onDeck })).map(r3p);
     let from = 0;
     for (const { b, t, a } of legs) {
       const n = FOREST_DESIGN.nodes.find((q) => q.id === b)!;
@@ -347,7 +350,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
         const len = t.pts.reduce((s, q, i) => (i ? s + Math.hypot(q[0] - t.pts[i - 1][0], q[1] - t.pts[i - 1][1]) : 0), 0);
         for (let i = from + 1; i < Math.min(curve.length - 1, from + len + 8); i++) if (Math.hypot(curve[i][0] - n.x, curve[i][1] - n.z) < Math.hypot(curve[k][0] - n.x, curve[k][1] - n.z)) k = i;
       }
-      const piece = curve.slice(from, k + 1);
+      const piece = t.gap ? [curve[from], curve[k]] : curve.slice(from, k + 1);
       line.set(`${t.a}-${t.b}`, t.a === a ? piece : piece.reverse());
       if (n.kind !== 'glade') at.set(b, curve[k]);
       from = k;
