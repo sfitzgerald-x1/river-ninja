@@ -88,7 +88,9 @@ function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = ne
   // off the wood's shifted ids can coincide with them — and with the forest loop's ids — so neither exemption applies to a wood trunk)
   // (THE SAME FOR THE COPING on the Ronin's gatehouse, `ascent/roninRoof.ts`: its stones take the lowest unused ids, and which are free depends
   // on the edits. Only the id is exempt: a stone moved, resized or missing is caught, in a row below)
-  const idFree = (lv: Level, so: Level['solids'][number]) => so.tag === RONIN_ROOF.tag || isWood(lv, so);
+  // (AND THE STREAM BRIDGE's late pieces — leg 3's slices, sills and rail posts, after the wood)
+  const isBridge = (so: Level['solids'][number]) => so.leg === 3 && /^bridge-(slice|sill|rail)$/.test(so.tag ?? '');
+  const idFree = (lv: Level, so: Level['solids'][number]) => so.tag === RONIN_ROOF.tag || isBridge(so) || isWood(lv, so);
   const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !(lv === off && removedIds.has(so.id) && !idFree(lv, so)) && !(loopOn.solid(so) && !idFree(lv, so))).map((so) => `${idFree(lv, so) ? `wood|${so.shape ?? ''}|${so.climbable ?? ''}|${so.leg ?? ''}|${so.group ?? ''}${so.slideTop ? '|slide-off' : ''}` : `#${so.id}`}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
   const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z.tag === 'camp woods' ? { ...z, id: 0 } : z)); // (the camp's dense growth is late too: all but its ids)
   // (the world coder's condition: every solid on an edited cell stays as grounded as it was — its bottom no further over the
@@ -227,6 +229,11 @@ describe("the late woods' trunk columns are compared by geometry, only their ids
     expect(outsideDiff(off, keep({ ...on.level }), on.removed).solids, 'unchanged: no difference').toEqual([]);
     const deleted = keep({ ...on.level, solids: on.level.solids.filter((so) => so !== trunk) });
     expect(outsideDiff(off, deleted, on.removed).solids.length, `wood trunk #${trunk!.id} deleted: caught`).toBeGreaterThan(0);
+    for (const tag of ['bridge-slice', 'bridge-sill', 'bridge-rail']) {
+      const piece = on.level.solids.find((so) => so.tag === tag && so.leg === 3)!;
+      expect(piece, `a ${tag}`).toBeDefined();
+      expect(outsideDiff(off, keep({ ...on.level, solids: on.level.solids.filter((so) => so !== piece) }), on.removed).solids.length, `${tag} #${piece.id} deleted: caught`).toBeGreaterThan(0);
+    }
     const raised = keep({ ...on.level, solids: on.level.solids.map((so) => (so === trunk ? { ...so, box: { min: { ...so.box.min }, max: { ...so.box.max, y: so.box.max.y + 4 } } } : so)) });
     expect(outsideDiff(off, raised, on.removed).solids.length, `wood trunk #${trunk!.id} raised 4 m: caught`).toBeGreaterThan(0);
   }, 2_400_000);

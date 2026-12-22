@@ -66,8 +66,8 @@ export const SAKURA_MAZE = {
     bounds: [[58, -203.5], [80, -207], [80, -190], [72, -180], [78, -168], [108, -166], [112, -150], [104, -132], [84, -118], [76, -104], [74, -84], [72, -64], [25.5, -64], [25.5, -82], [29.5, -86], [29.5, -102], [33.5, -106], [33.5, -157], [39, -157], [39, -171], [34.8, -176.5], [37.5, -181], [46, -189.5], [50.5, -194.5], [55, -199]] as P2[],
     clear: [[45.8, -175, 6.5], [72, -160, 6.4], [52.8, -106.6, 5], [50, -72.6, 7], [43, -145, 7.4], [80, -128.2, 3.4], [35.8, -110.8, 2.8], [59.5, -149.5, 2.8]] as (readonly [number, number, number])[],
   },
-  /** ground kept open whatever the wood does: the heavy's yard, both gates, the round rocks, the ford, its shrine and its three men. x, z, radius */
-  open: [[48.8, -149.8, 2.6], [45.1, -173.7, 5.5], [29.5, -169.5, 7], [31, -145, 6], [62.4, -210, 5], [60.8, -156.2, 3.2], [62, -230, 2.6], [56.6, -225, 5.5]] as (readonly [number, number, number])[],
+  /** ground kept open whatever the wood does: room for the chase camera east of the berserker's court, the heavy's yard, both gates, the round rocks, the ford, its shrine and its three men. x, z, radius */
+  open: [[47, -145.5, 7], [45.1, -173.7, 5.5], [29.5, -169.5, 7], [31, -145, 6], [62.4, -210, 5], [60.8, -156.2, 3.2], [62, -230, 2.6], [56.6, -225, 5.5]] as (readonly [number, number, number])[],
   /** the Captain, from Sol's review of the lieutenant: nothing to stand on more than `up` over his camp within `reach` with a clear throw */
   perch: { up: 1.6, reach: 26 },
   under: { near: 0.55, far: 14, step: 1.5 },
@@ -324,14 +324,8 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     return [{ p, to: [m[0] / l, m[1] / l] as P2 }];
   });
   const crowdsBend = (x: number, z: number) => bends.some(({ p, to }) => (x - p[0]) * to[0] + (z - p[1]) * to[1] > 0 && Math.hypot(x - p[0], z - p[1]) < S.width / 2 + S.cherry.inside);
-  for (const [x, z] of points(0.8)) {
-    const e = edge(x, z);
-    if (e < S.cherry.near || e > S.cherry.far || !plantable(x, z) || wet(x, z, 1.1) || inView(x, z) || crowdsBend(x, z) || behindFight(x, z) || !clearOf(x, z, S.cherry.clear) || byFace(x, z)) continue;
-    if (cherries.some(([a, b]) => Math.hypot(a - x, b - z) < S.cherry.space) || !turned(z, S.turns.blossom)) continue;
-    cherry(x, z, rng.range(S.cherry.scale[0], S.cherry.scale[1]), e < S.cherry.first);
-  }
-  // --- and one in every line of sight that must not be: camp 2 to the ronin and to the cache before the gate (which gaps the wood leaves
-  // differs from seed to seed; a body still fits between any two trunks)
+  // --- one in every line of sight that must not be: camp 2 to the ronin and to the cache before the gate (planted
+  // before the wood, which then grows round them: afterwards no gap was left that would hold one)
   const men = (k: 'camp2' | 'ronin') => S.camps[k].men.map((m) => m.at as P2);
   // (on a slope the line may pass over a trunk or under its foot: only one that it meets counts)
   for (const from of men('camp2')) for (const to of [...men('ronin'), S.caches.gate]) {
@@ -349,6 +343,12 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
       if (!best || room > best[0]) best = [room, [x, z]];
     }
     if (best) cherry(best[1][0], best[1][1], 1.1, edge(...best[1]) < S.cherry.first);
+  }
+  for (const [x, z] of points(0.8)) {
+    const e = edge(x, z);
+    if (e < S.cherry.near || e > S.cherry.far || !plantable(x, z) || wet(x, z, 1.1) || inView(x, z) || crowdsBend(x, z) || behindFight(x, z) || !clearOf(x, z, S.cherry.clear) || byFace(x, z)) continue;
+    if (cherries.some(([a, b]) => Math.hypot(a - x, b - z) < S.cherry.space) || !turned(z, S.turns.blossom)) continue;
+    cherry(x, z, rng.range(S.cherry.scale[0], S.cherry.scale[1]), e < S.cherry.first);
   }
   // --- the undergrowth: dark and thick beside the path
   for (const [x, z] of points(S.under.step)) {
