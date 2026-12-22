@@ -47,10 +47,10 @@ const label = (ctx: CanvasRenderingContext2D, text: string, x: number, y: number
   ctx.fillStyle = color;
   ctx.fillText(text, x, y);
 };
-function poleMarks(ctx: CanvasRenderingContext2D, x: number, z: number, size: number): void {
+function poleMarks(ctx: CanvasRenderingContext2D, x: number, z: number, size: number, gap = 0.75): void {
   for (let y = 0; y <= 8; y++) {
     const p = stage.project({ x, y, z });
-    if (p.visible) label(ctx, `${y} m`, p.x + size * 0.75, p.y + size * 0.35, `600 ${size}px system-ui, sans-serif`);
+    if (p.visible) label(ctx, `${y} m`, p.x + size * gap, p.y + size * 0.35, `600 ${size}px system-ui, sans-serif`);
   }
 }
 /** A marked height: a bar across the pole, its label on the side away from the metre numbers. */
@@ -84,7 +84,7 @@ function playable(): void {
   const vfx = new InkVfx();
   vfx.attach(sim.events);
   vfx.init(stage.scene, stage.camera);
-  const at = { x: 1.9, z: 6 }; // far enough ahead that its 6.4 m mark is on screen from the start
+  const at = { x: 1.3, z: 0 }; // level with the start: further off, perspective would set his feet against the wrong mark
   pole(at.x, at.z);
 
   const help = pocOverlay('Air spin: how high should it lift him?', [
@@ -92,6 +92,7 @@ function playable(): void {
     '<b>Rule A, two spins.</b> Stand still. Hold the <b>left mouse button</b> about half a second, press and hold <b>Space</b>, let go of the mouse just as you leave the ground; about 0.6 s later press <b>Space</b> again and hold it.',
     'For the full height, press the mouse again with that second <b>Space</b>, hold about 0.35 s and let go.',
     'To land on a bank: start 1 to 2 m from it and hold <b>W</b> once you are in the air.',
+    'The red arrow on the pole is the height of your feet; the marks are 3.8 m (plain double jump) and 6.4 m (two spins, rule A).',
     '<b>1 / 2 / 3</b>: switch to rule A / B / C',
     '<b>R</b>: back to the start',
     '<b>V</b>: watch the best sequence found for the active rule',
@@ -177,9 +178,19 @@ function playable(): void {
       stage.renderer.render(stage.scene, stage.camera);
       const ctx = stage.beginOverlay();
       vfx.drawScreen(ctx, stage.width, stage.height, sim.time, stage.project);
-      poleMarks(ctx, at.x, at.z, 15);
-      poleLine(ctx, at.x, at.z, 3.8, '3.8 m  plain double jump', INK);
-      poleLine(ctx, at.x, at.z, 6.4, '6.4 m  two spins today', RED);
+      poleMarks(ctx, at.x, at.z, 15, 1.9);
+      poleLine(ctx, at.x, at.z, 3.8, '3.8 m', INK);
+      poleLine(ctx, at.x, at.z, 6.4, '6.4 m', RED);
+      // his feet's height on the pole, right from wherever he is
+      const feet = stage.project({ x: at.x, y: Math.max(0, v.pos.y), z: at.z });
+      if (feet.visible) {
+        ctx.fillStyle = RED;
+        ctx.beginPath();
+        ctx.moveTo(feet.x + 5, feet.y);
+        ctx.lineTo(feet.x + 24, feet.y - 9);
+        ctx.lineTo(feet.x + 24, feet.y + 9);
+        ctx.fill();
+      }
       for (const b of BANKS) {
         const p = stage.project({ x: b.x, y: b.h + 0.7, z: BANK.z0 });
         if (p.visible) label(ctx, `${b.h} m`, p.x, p.y, '700 24px system-ui, sans-serif', INK, 'center');
