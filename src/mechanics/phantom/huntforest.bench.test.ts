@@ -5,7 +5,8 @@ import { APPEAR as APPEAR_T } from './appear';
 //   SPRINT     — S0 → X2 straight (117 m), sprinting; NEVER dodges.
 //   SPRINTROLL — the same, rolls on every tell (the forest bench's timing).
 //   SPRINTJUMP / CHAINROLL — the straight sprint; jumps (0.2 s before it is taut) / rolls (0.25 s before) every CHAIN and
-//                answers no cut.
+//                answers no cut. (CHAINROLL's roll is diagonal and early: it clears the chain before it is taut.)
+//   ROLLTHROUGH — the straight sprint; rolls STRAIGHT AHEAD 0.12 s before his feet reach a chain; answers no cut.
 //   FIGHTER    — WALKS the lit way to X1 (378 m, via the glade), rolls on 4 tells in 5, cuts at any hunter in reach.
 //   PUNISHER   — the fighter's walk, rolls on 4 tells in 5, and PUNISHES: steps to a phantom whose cut has just resolved
 //                and stands hittable, and cuts through its recovery; a throw (auto-aimed) when it is 2.6–12 m off.
@@ -62,7 +63,7 @@ if (WAVES) {
   if (env.P_LTRAVEL) WAVES.lullTravel = Number(env.P_LTRAVEL);
 }
 const BARS = env.P_BARS === '1';
-type Bot = 'chainroll' | 'sprintjump' | 'sprintrun' | 'lostp' | 'thrower' | 'sprint' | 'sprintroll' | 'fighter' | 'punisher' | 'passer' | 'litwalk' | 'litrun' | 'sneak' | 'lost' | 'still';
+type Bot = 'rollthrough' | 'chainroll' | 'sprintjump' | 'sprintrun' | 'lostp' | 'thrower' | 'sprint' | 'sprintroll' | 'fighter' | 'punisher' | 'passer' | 'litwalk' | 'litrun' | 'sneak' | 'lost' | 'still';
 // HIS PIPS: the real player's default max is PLAYER.maxHp (5); the rows are at P_PIPS (default 6), set through the game's
 // own `maxHealthUp`. P_KILLS0 applies THE GAME's HEART RULE (PLAYER.hearts: start 4, +1 at 10 / 25 / 60 unique kills,
 // max 7; a pip earned mid-fight heals it): he arrives with P_KILLS0 kills (his pips from the rule), every hunter he kills
@@ -104,7 +105,8 @@ const STAND = (HUNTMOD as B).HUNT_STAND as { after: number } | undefined;
 if (STAND && env.P_STAND) STAND.after = Number(env.P_STAND);
 // THE SNARE under test (P_TRIP=1)
 const SNARE = (HUNTMOD as B).HUNT_SNARE as { on: boolean; stun: number; litFor: number; damage: number; perWave: number } | undefined;
-if (SNARE && env.P_TRIP === '1') SNARE.on = true;
+// (P_TRIP=1 on, 0 OFF — said outright: the forest ships with it on, so "no chain" must switch it off; absent = as shipped)
+if (SNARE && env.P_TRIP) SNARE.on = env.P_TRIP === '1';
 // THE TUMBLE under test (P_TUMBLE=1)
 const TUMBLE = (HUNTMOD as B).HUNT_TUMBLE as { on: boolean; down: number; hold: number; extra: number; perWave: number } | undefined;
 if (TUMBLE && env.P_TUMBLE === '1') TUMBLE.on = true;
@@ -223,7 +225,7 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
   const S0 = nodeXZ(L, 'S0');
   const X2 = nodeXZ(L, 'X2');
   const way: Vec3[] =
-    bot === 'sprint' || bot === 'sprintroll' || bot === 'sprintjump' || bot === 'chainroll' || bot === 'sprintrun' ? [{ x: X2.x, y: 0, z: X2.z }]
+    bot === 'sprint' || bot === 'sprintroll' || bot === 'sprintjump' || bot === 'chainroll' || bot === 'rollthrough' || bot === 'sprintrun' ? [{ x: X2.x, y: 0, z: X2.z }]
     : LOOP ? loopRoad()
     : bot === 'fighter' || bot === 'punisher' || bot === 'passer' ? litWay(L, 'X1')
     : bot === 'litwalk' || bot === 'litrun' ? litWay(L, 'X2')
@@ -346,6 +348,7 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
     const c = taut.get(`${e.ownerId}/${e.tellId}`);
     if (c) c.over = true;
   });
+  const rolledAt = new Set<string>();
   const takes = p.receiveHit.bind(p);
   p.receiveHit = (hit: B, c: B) => {
     const h = (w.hunters as B[]).find((q) => q.id === hit.attackerId), snare = h?.snare;
@@ -545,15 +548,23 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
         lastAttack = t;
       }
     } else stand = true;
+    // ROLLTHROUGH: his feet reach a strung chain's line within 0.12 s at his velocity → a roll straight ahead, once a chain
+    let through = false;
+    if (bot === 'rollthrough')
+      for (const [k, c] of taut)
+        if (!rolledAt.has(k) && crosses(p.pos.x, p.pos.z, p.pos.x + p.vel.x * 0.12, p.pos.z + p.vel.z * 0.12, c)) (through = true), rolledAt.add(k);
     const ri = rolls.findIndex((r) => r <= t && r > t - 0.05);
-    if (ri >= 0) {
+    if (through) {
+      down.push('forward');
+      pressed.push('dodge');
+    } else if (ri >= 0) {
       rolls.splice(ri, 1);
       side = -side;
       down.push(side > 0 ? 'right' : 'left', 'forward');
       pressed.push('dodge');
     } else if (!stand) {
       down.push('forward');
-      if (bot === 'sprint' || bot === 'sprintroll' || bot === 'sprintjump' || bot === 'chainroll') down.push('sprint');
+      if (bot === 'sprint' || bot === 'sprintroll' || bot === 'sprintjump' || bot === 'chainroll' || bot === 'rollthrough') down.push('sprint');
       if (bot === 'sprintrun' && !chainAns.some((a) => a.what === 'slow' && t >= a.at && t <= a.until)) down.push('sprint');
       const ja = chainAns.findIndex((a) => a.what === 'jump' && a.at <= t && a.at > t - 0.05);
       if (ja >= 0) {
@@ -791,7 +802,7 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
       o.assassinated = true;
       break;
     }
-    if ((bot === 'sprint' || bot === 'sprintroll' || bot === 'sprintjump' || bot === 'chainroll' || bot === 'sprintrun' || bot === 'fighter' || bot === 'punisher' || bot === 'passer' || bot === 'litwalk' || bot === 'litrun' || bot === 'sneak') && wp >= way.length) {
+    if ((bot === 'sprint' || bot === 'sprintroll' || bot === 'sprintjump' || bot === 'chainroll' || bot === 'rollthrough' || bot === 'sprintrun' || bot === 'fighter' || bot === 'punisher' || bot === 'passer' || bot === 'litwalk' || bot === 'litrun' || bot === 'sneak') && wp >= way.length) {
       o.arrived = true;
       break;
     }
@@ -900,6 +911,7 @@ describe.runIf(RUN)('THE HUNT on the real forest (journey seed 1, 48 hunters, th
           sprint: [`alive ${alive}/${runs} = all, ≥1 telegraph ${outs.filter((o) => o.tells > 0).length}/${runs} = all, median ${med} ≤ 3`, alive === runs && outs.every((o) => o.tells > 0) && med <= 3],
           sprintroll: [`median ${med} ≤ 1`, med <= 1],
           sprintjump: [`(no bar) alive ${alive}, median ${med}`, true],
+          rollthrough: [`(no bar) alive ${alive}, median ${med}`, true],
           chainroll: [`(no bar) alive ${alive}, median ${med}`, true],
           sprintrun: [`(no bar) alive ${alive}, median ${med}`, true],
           fighter: [`alive ${alive} ≥ 18 of 20, median ${med} ≤ 2`, alive >= Math.ceil((runs * 18) / 20) && med <= 2],
