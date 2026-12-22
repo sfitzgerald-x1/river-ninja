@@ -32,7 +32,7 @@ const specOf = (id: number) => PALACE_GATES.find((g) => g.id === id);
 /** a gate and what lifts with it */
 const withSides = (ids: number[], gates: BarredGate[]) => gates.filter((g) => ids.some((i) => gates.find((m) => m.id === i)!.groups.join() === g.groups.join())).map((g) => g.id);
 
-// THE POSTS: the garrison as placed in the level (groups 500 … 520; `garrison.ts`)
+// THE POSTS: the garrison as placed in the level (groups 500 … 522; `garrison.ts`)
 type Post = { id: number; group: number; kind: string; x: number; y: number; z: number };
 const SIZE: Record<string, { radius: number; height: number }> = { blade: BODY.ninja, archer: BODY.ninja, phantom: BODY.ninja, heavy: { radius: HEAVY.radius, height: HEAVY.height } };
 let POSTS: Post[] = [];
@@ -85,7 +85,7 @@ beforeAll(() => {
   L = buildJourney(1);
   placeGates(L);
   gates = L.barredGates!;
-  POSTS = L.spawns.enemies.filter((s) => s.groupId >= 500 && s.groupId <= 520).map((s) => ({ id: s.id, group: s.groupId, kind: s.class ?? 'blade', x: s.pos.x, y: s.pos.y, z: s.pos.z }));
+  POSTS = L.spawns.enemies.filter((s) => s.groupId >= 500 && s.groupId <= 522).map((s) => ({ id: s.id, group: s.groupId, kind: s.class ?? 'blade', x: s.pos.x, y: s.pos.y, z: s.pos.z }));
   F = new Flood(L);
 }, 600_000);
 
@@ -356,7 +356,7 @@ describe('the barred gates (I-2)', () => {
       514: upper,
       517: upper,
     };
-    const groups = [...new Set(L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 520 && e.ambush).map((e) => e.groupId))].sort();
+    const groups = [...new Set(L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522 && e.class === 'phantom' && e.ambush).map((e) => e.groupId))].sort();
     expect(groups).toEqual([502, 507, 514, 517]);
     for (const q of groups) {
       const a = L.spawns.enemies.find((e) => e.groupId === q)!.ambush!, leash = a.leash!;
@@ -468,6 +468,6 @@ describe('the barred gates (I-2)', () => {
   });
 
   it('the groups are the pin’s', () => {
-    expect(COURT_GROUPS).toEqual({ K0: [500], KD: [501, 502], K3: [503], K5: [506, 507], HALL: [508], K6: [510, 511] });
+    expect(COURT_GROUPS).toEqual({ K0: [500], KD: [501, 502], K3: [503], K5: [506, 507], HALL: [508, 521], K6: [510, 511] });
   });
 });

@@ -32,7 +32,7 @@ export interface PalaceGateSpec {
 }
 
 /** The floor groups of each court (the garrison pin); never a gallery's, never his. */
-export const COURT_GROUPS: Record<string, number[]> = { K0: [500], KD: [501, 502], K3: [503], K5: [506, 507], HALL: [508], K6: [510, 511] };
+export const COURT_GROUPS: Record<string, number[]> = { K0: [500], KD: [501, 502], K3: [503], K5: [506, 507], HALL: [508, 521], K6: [510, 511] };
 
 export const PALACE_GATES: PalaceGateSpec[] = [
   // (its jambs are the sanmon's ROUND posts, two a side: the bar stands across the front pair's middle, where they are widest; between

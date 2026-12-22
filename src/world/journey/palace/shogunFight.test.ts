@@ -31,7 +31,7 @@ const ROWS = ENV.SHOGUN_ROWS === '1';
 const ALL = { berserk: true, fire: true, phase: true }, NONE = { berserk: false, fire: false, phase: false };
 const BUILT = buildJourney(1);
 /** the squads he had to beat to stand at the doors; everyone else on the palace's ground is alive */
-const BEATEN = new Set([500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 513, 514]);
+const BEATEN = new Set([500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 513, 514, 521]);
 const at = (p: B) => `(${p.x.toFixed(1)}, ${p.y.toFixed(2)}, ${p.z.toFixed(1)})`;
 
 /** the built journey, wired as the game wires it, every gate lifted, with the player at `from` */
@@ -56,7 +56,7 @@ function wired(from: (ph: PhysicsWorld) => { x: number; y: number; z: number }, 
   sim.events.on('bossDisengaged', (e: B) => fights.disengage(e.fortId));
   sim.events.on('bossDefeated', (e: B) => fights.defeat(e.fortId));
   barred.restore();
-  components.spawnSome(sim, L, L.spawns.enemies.filter((e: B) => e.id === spawn.id || e.groupId === spawn.groupId || (e.groupId >= 500 && e.groupId <= 520 && !BEATEN.has(e.groupId))));
+  components.spawnSome(sim, L, L.spawns.enemies.filter((e: B) => e.id === spawn.id || e.groupId === spawn.groupId || (e.groupId >= 500 && e.groupId <= 522 && !BEATEN.has(e.groupId))));
   const master = sim.actors.find((a: B) => a.id === spawn.id) as B;
   const others = sim.actors.filter((a: B) => a !== player && a !== master) as B[];
   const joined = new Set<string>();
@@ -173,7 +173,7 @@ describe('the Shogun on the palace level', () => {
   // (Measured on 99cd8b2c, before the boxes: led like this they stick at the stair's top, 17 m from the doors, so the hall and the sweep
   //  stay clear with or without them; what shows the boxes at work is `off its ground`. CHASE_FREE=1 takes them away and still measures
   //  against them: it must fail.)
-  const FREE = ENV.CHASE_FREE === '1', stair = (L: B) => L.spawns.enemies.filter((e: B) => e.groupId === 512), GUARDED = [512, 519].every((g) => { const m = BUILT.spawns.enemies.filter((e) => e.groupId === g); return m.length > 0 && m.every((e: B) => !!e.guardBox); });
+  const FREE = ENV.CHASE_FREE === '1', stair = (L: B) => L.spawns.enemies.filter((e: B) => e.groupId === 512 || e.groupId === 522), GUARDED = [512, 519, 522].every((g) => { const m = BUILT.spawns.enemies.filter((e) => e.groupId === g); return m.length > 0 && m.every((e: B) => !!e.guardBox); });
   const CHASES = 'from the stair with its squad after him, straight to the doors, 20 times: none of them in with him, none in the doors’ sweep';
   if (!GUARDED && !FREE) it.todo(`${CHASES} — WAITS FOR guardBox on 512 and 519`);
   else it(CHASES, { timeout: 900_000 }, () => {
@@ -181,7 +181,7 @@ describe('the Shogun on the palace level', () => {
     for (let seed = 1; seed <= N; seed++) {
       const rng = new Rng(0x51a1 + seed * 7717), x0 = rng.range(-26.4, -23.6), z0 = rng.range(920.5, 923.5), sprint = seed % 2 === 0;
       const r = wired((ph) => ({ x: x0, y: ph.groundHeight(x0, z0, 78).y, z: z0 }), 7, 7, (L) => { if (FREE) for (const e of stair(L)) delete e.guardBox; });
-      const squad = r.others.filter((a) => a.groupId === 512), box = new Map<number, B>(stair(BUILT).map((e: B) => [e.id, e.guardBox])), g = r.fort.gate, leaf = Math.max(g.max.x - g.min.x, g.max.z - g.min.z) / 2, hall = r.fort.courtyard;
+      const squad = r.others.filter((a) => a.groupId === 512 || a.groupId === 522), box = new Map<number, B>(stair(BUILT).map((e: B) => [e.id, e.guardBox])), g = r.fort.gate, leaf = Math.max(g.max.x - g.min.x, g.max.z - g.min.z) / 2, hall = r.fort.courtyard;
       expect(squad.length, 'the stair’s squad').toBe(3);
       let n = 0, shut = -1, awake = 0, nearest = Infinity, led = -Infinity;
       const inside = (a: B) => a.pos.x > hall.min.x && a.pos.x < hall.max.x && a.pos.z > hall.min.z && a.pos.z < hall.max.z, name = (a: B) => `run ${seed}: ${a.id} (${a.class ?? a.constructor.name})`;

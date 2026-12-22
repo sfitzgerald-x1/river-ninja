@@ -61,7 +61,7 @@ const EXEMPT: Record<number, { key: string; trigger: { at: [number, number]; y: 
   } },
 };
 /** The palace's court groups (`ambush.leash`), by id: not road ambushes, so outside the no-drop rule. */
-const COURT: readonly number[] = [502, 507, 514, 517];
+const COURT: readonly number[] = [502, 507, 514, 517, 521, 522]; // (521, 522: the two waiting heavies)
 
 /** THE NO-DROP RULE over every ambush on a level (by its marker, grouped by group): the problems, and a log line per group.
  *  THE RULE MEANS GROUND (the lead's ruling (b)): standable ground lower than the fight ground that a body reaches by a walk, a

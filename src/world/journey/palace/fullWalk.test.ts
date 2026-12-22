@@ -55,9 +55,9 @@ const COURTS: Court[] = [
   { id: 2, name: 'G-D (the drill yard)', first: [501], second: [502], over: [], onWay: [] },
   { id: 3, name: 'G3 (the Arrow Walk)', first: [503], second: [], over: [504], onWay: [] },
   { id: 4, name: 'G5, the drawbridge (the garden)', first: [506], second: [507], over: [505], onWay: [] },
-  { id: 5, name: 'G-H, the barricade (the hall)', first: [508], second: [], over: [], onWay: [] },
+  { id: 5, name: 'G-H, the barricade (the hall)', first: [508, 521], second: [], over: [], onWay: [] },
   { id: 6, name: 'G6 (the alleys)', first: [510, 511], second: [], over: [], onWay: [509] },
-  { id: 8, name: "the Shogun's doors (the forecourt)", first: [513], second: [514], over: [], onWay: [512] },
+  { id: 8, name: "the Shogun's doors (the forecourt)", first: [513], second: [514], over: [], onWay: [512, 522] },
 ];
 /** the four new shrines, and the first gate still shut when he reaches each */
 const SHRINES: { name: string; x: number; z: number; next: number }[] = [
@@ -70,7 +70,7 @@ const SHRINES: { name: string; x: number; z: number; next: number }[] = [
 // ——— the level, built once, and which pieces stand on it ———
 const BUILT = buildJourney(1);
 const copy = (): Level => structuredClone(BUILT);
-const palaceSpawns = (L: Level): EnemySpawn[] => L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 520);
+const palaceSpawns = (L: Level): EnemySpawn[] => L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522);
 const gateOf = (L: Level, id: number): BarredGate => {
   const g = (L.barredGates ?? []).find((q) => q.id === id);
   if (!g) throw new Error(`no barred gate ${id} on the level`);
