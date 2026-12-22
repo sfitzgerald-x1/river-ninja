@@ -572,7 +572,9 @@ export const FC_SCREEN_B2: [number, number, number, number, number] = [15.8, 9, 
 /** THE BUILT FORECOURT (the lead, 04039661): when on, forecourtLevel is the EXPORTED court — no typed numbers. The
  *  fixture's frame: x as built, z = z − 906, y = y − 78 (the court's floor). A slide-off solid (`slideTop`) takes the tag
  *  'trunk' (this branch's motor slides off a trunk's top and never climbs it); the eighth barred gate's bar stands shut. */
-export const BUILT: { on: boolean; barSlide?: boolean; world?: boolean; stoneSouth?: boolean; screenTop?: number; closeCorners?: boolean } = { on: false, world: true, barSlide: true, stoneSouth: true };
+export const BUILT: { on: boolean; barSlide?: boolean; world?: boolean; stoneSouth?: boolean; screenTop?: number; closeCorners?: boolean; redsAtGate?: boolean } = { on: false, world: true, barSlide: true, stoneSouth: true, closeCorners: true, redsAtGate: true };
+// V1c RULED (the lead, 55556a0d): the reds stand at the gate (±6, 918) facing south, and the court's two north corners are
+// walled (the world coder builds it; here the fixture's stand-in).
 // (A) RULED (the lead, 582369e0): a barred gate's bar is never footing — slide-off. (D) RULED: the garden stone at (−7, 909)
 // moves 1 m south (the pinch round the west screen's east end: 4.39 → 5.31 m). (C) screenTop: both screens' top over the
 // floor (built 3.5; the lead's draft 2.4).
@@ -584,9 +586,10 @@ export const WORLD_NOTE: string = (JSON.parse(WORLD_RAW) as { note: string }).no
 /** the five's posts as built (fixture frame): from the world dump when given, else the typed pin (identical on 2b328959) */
 export function builtPosts(): { reds: Vec3[]; whites: Vec3[] } {
   const w = worldDump();
-  if (!w) return { reds: PATIO_REDS, whites: PATIO_WHITES };
+  const gate: Vec3[] = [{ x: -6, y: 0, z: 12 }, { x: 6, y: 0, z: 12 }];
+  if (!w) return { reds: BUILT.redsAtGate ? gate : PATIO_REDS, whites: PATIO_WHITES };
   const at = (p: { x: number; z: number }) => ({ x: p.x, y: 0, z: p.z - 906 });
-  return { reds: w.posts.filter((p) => p.group === 513).map(at), whites: w.posts.filter((p) => p.group === 514).map(at) };
+  return { reds: BUILT.redsAtGate ? gate : w.posts.filter((p) => p.group === 513).map(at), whites: w.posts.filter((p) => p.group === 514).map(at) };
 }
 interface Exported { source: string; floor: number; solids: { id: number; tag: string | null; material: string; shape: string | null; slideTop: boolean; min: Vec3; max: Vec3 }[]; gates: { bar: { min: Vec3; max: Vec3 }[] }[]; terrain: { x0: number; z0: number; step: number; nx: number; nz: number; h: number[][] } }
 const EXPORTED = JSON.parse(FORECOURT_RAW) as Exported;
@@ -905,6 +908,10 @@ export interface PatioOut {
   spring: SpringInfo | null;
   throwsDropped: number;
   redsDownAt: number;
+  /** where he stood when a red first became alert */
+  alertPos: { x: number; z: number } | null;
+  /** the most enemies alert at once while a red lived */
+  maxAwake: number;
   whitesSprung: boolean;
   /** stand: how far from the spot he ended (m) */
   standErr: number;
@@ -915,7 +922,7 @@ export interface PatioOut {
   beforeS: number;
 }
 export interface SpringInfo { t: number; kind: string; thrown: boolean; he: { x: number; z: number }; white: { x: number; z: number } | null; whiteOffPost: number; apart: number; sinceContact: number; redsAlive: number; reds: { x: number; z: number; maxZ: number; postZ: number }[] }
-export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: number; policy?: PatioPolicy; at?: Vec3; reds?: Vec3[]; whites?: Vec3[]; whitesAwakeAtStart?: boolean; hold?: number; trace?: 'timeout' | 'search' | 'members' | 'hits' | 'outside'; idle?: number; alertReds?: boolean; noThrowNorth?: boolean }): PatioOut {
+export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: number; policy?: PatioPolicy; at?: Vec3; reds?: Vec3[]; whites?: Vec3[]; whitesAwakeAtStart?: boolean; hold?: number; trace?: 'timeout' | 'search' | 'members' | 'hits' | 'outside'; idle?: number; alertReds?: boolean; noThrowNorth?: boolean; walkOnly?: boolean }): PatioOut {
   const policy = o.policy ?? 'fighter';
   const reds = o.reds ?? (BUILT.on ? builtPosts().reds : PATIO_REDS);
   const whites = o.whites ?? (BUILT.on ? builtPosts().whites : PATIO_WHITES);
@@ -964,6 +971,8 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
     const redMaxZ = new Map<number, number>();
     let spring: SpringInfo | null = null;
     let throwsDropped = 0;
+    let alertPos: { x: number; z: number } | null = null;
+    let maxAwake = 0;
     let threw = false;
     let pulled = false;
     let p2alerted = false;
@@ -981,7 +990,8 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
       seen = log.length;
       if (!player.alive()) { died = true; endAt = sim.time; break; }
       if (all.every(isDead)) { endAt = sim.time; break; }
-      if (firstAlert < 0 && R5.some(awake)) firstAlert = sim.time;
+      if (firstAlert < 0 && R5.some(awake)) { firstAlert = sim.time; alertPos = { x: player.pos.x, z: player.pos.z }; }
+      for (const r of R5) if (!isDead(r)) { const nw = W.filter((w) => !isDead(w) && awake(w)).length + R5.filter((q) => !isDead(q) && awake(q)).length; if (nw > maxAwake) maxAwake = nw; }
       if (policy === 'stand' && firstAlert >= 0 && sim.time - firstAlert >= (o.hold ?? 60)) { endAt = sim.time; break; }
       if (policy === 'stand' && o.whitesAwakeAtStart && sim.time >= 60 + 2) { endAt = sim.time; break; }
       // ARM (the `armAfter` stand-in): P1 when the second red dies, P3 when the first does — the trigger moves onto the patio
@@ -1123,7 +1133,8 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
     }
     if (endAt < 0) endAt = sim.time;
     // THE WHERE GUARD: a stander must end on his spot (alive) or have stood within 0.6 m of it (dead); a stander stays in the court
-    if (policy === 'stand') pWhere.assertAt(`patio stander (seed ${o.seed})`, player.pos, 0.6, player.alive() ? 'end' : 'reached');
+    // (a walk whose measure is WHERE he is first seen — a place he stood — needs no end check; every stander keeps it)
+    if (policy === 'stand' && !o.walkOnly) pWhere.assertAt(`patio stander (seed ${o.seed})`, player.pos, 0.6, player.alive() ? 'end' : 'reached');
     if (policy === 'stand') pWhere.assertInside(`patio stander (seed ${o.seed})`);
     if (o.trace === 'hits') {
       // every hit on him: when, by whom (red / white, its position), its kind and damage; and the fight's other events
@@ -1186,6 +1197,8 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
       alertAt: firstAlert,
       spring,
       throwsDropped,
+      alertPos,
+      maxAwake,
       redsDownAt,
       standErr: o.at ? Math.hypot(player.pos.x - o.at.x, player.pos.z - o.at.z) : 0,
       outsideS: pWhere.outsideS,
@@ -1637,6 +1650,92 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
       }
       FC_PIECE_OVR.pieces = {};
       FC_PIECE_OVR.extra = [];
+    }
+    if (rows.has('bv')) {
+      // THE LEAD's 55556a0d: the final rows on V1c (reds at the gate, corners shut, bar flagged, stone moved, screens 3.5 m)
+      BUILT.on = true;
+      const part = (ENV.LW_BV ?? 'a,b,c,d,e').split(',');
+      const st = (v: number) => (Number.isFinite(v) ? v.toFixed(1) : '-');
+      try {
+        const P = builtPosts();
+        console.log(`FC bv layout: reds ${P.reds.map((r) => `(${st(r.x)}, ${st(r.z + 906)})`).join(' ')}; whites ${P.whites.map((r) => `(${st(r.x)}, ${st(r.z + 906)})`).join(' ')}; corners shut ${!!BUILT.closeCorners}; bar slide-off ${!!BUILT.barSlide}; stone south ${!!BUILT.stoneSouth}`);
+        if (part.includes('a')) {
+          // (a) the shrine: standing 10 s at the resume point and 1 m either side; the walk to the screen's east end
+          const SH = { x: -19.5, z: 3.5 };
+          for (const r of P.reds) console.log(`FC bv (a) the red at (${st(r.x)}, ${st(r.z + 906)}) to the shrine: ${Math.hypot(r.x - SH.x, r.z - SH.z).toFixed(2)} m, ${((Math.abs(Math.atan2(SH.x - r.x, -(SH.z - r.z))) * 180) / Math.PI).toFixed(0)}° off its facing (south)`);
+          const pts: [string, Vec3][] = [['the resume point (−19.5, 909.5)', { x: -19.5, y: 0, z: 3.5 }], ['1 m east (−18.5, 909.5)', { x: -18.5, y: 0, z: 3.5 }], ['1 m west (−20.5, 909.5)', { x: -20.5, y: 0, z: 3.5 }], ['1 m north (−19.5, 910.5)', { x: -19.5, y: 0, z: 4.5 }], ['1 m south (−19.5, 908.5)', { x: -19.5, y: 0, z: 2.5 }]];
+          for (const [nm, at] of pts) {
+            const rs = Array.from({ length: SEEDS }, (_, i) => patioRun({ mode: 'P1', entry: 'shrine', seed: i + 1, hp: 7, policy: 'stand', at, hold: 10, idle: 0 }));
+            const seen = rs.filter((r) => r.alertAt >= 0 && r.alertAt < 12);
+            console.log(`FC bv (a) stands 10 s at ${nm} | a red alerted in ${seen.length}/${rs.length}${seen.length ? ` (at ${seen.map((r) => st(r.alertAt)).join(', ')} s)` : ''} | off the spot ≤ ${f2(Math.max(...rs.map((r) => r.standErr)))} m`);
+          }
+          // the walk from the shrine along the screen's south side to past its east end: where is he first seen?
+          for (const [nm, at] of [['to past the screen\'s east end (−8.7, 912.5)', { x: -8.7, y: 0, z: 6.5 }], ['to the gap between the screen and the pier (−7, 914.5)', { x: -7, y: 0, z: 8.5 }]] as [string, Vec3][]) {
+            const rs = Array.from({ length: SEEDS }, (_, i) => patioRun({ mode: 'P1', entry: 'shrine', seed: i + 1, hp: 7, policy: 'stand', at, hold: 5, walkOnly: true }));
+            const seen = rs.filter((r) => r.alertPos);
+            console.log(`FC bv (a) walks from the shrine ${nm} | first seen in ${seen.length}/${rs.length} runs, where: ${seen.length ? `x ${st(Math.min(...seen.map((r) => r.alertPos!.x)))}…${st(Math.max(...seen.map((r) => r.alertPos!.x)))}, z ${st(Math.min(...seen.map((r) => r.alertPos!.z + 906)))}…${st(Math.max(...seen.map((r) => r.alertPos!.z + 906)))} (median x ${st(med(seen.map((r) => r.alertPos!.x)))}) at ${st(med(seen.map((r) => r.alertAt)))} s` : 'never'}`);
+          }
+          console.log(pLine(`bv (a) P1 FROM THE FORECOURT SHRINE, 7 / 7`, Array.from({ length: SEEDS }, (_, i) => patioRun({ mode: 'P1', entry: 'shrine', seed: i + 1, hp: 7 }))));
+        }
+        if (part.includes('b')) {
+          // (b) the standing table on V1c: whites only, and a red alerted to him
+          const L0 = builtLevel();
+          const sc = westScreen(L0);
+          const S: [string, Vec3][] = [
+            ['behind the west screen x −17.8', { x: -17.8, y: 0, z: sc.box.min.z - 0.7 }], ['behind the west screen x −14.7', { x: -14.7, y: 0, z: sc.box.min.z - 0.7 }], ['behind the west screen x −10.1', { x: -10.1, y: 0, z: sc.box.min.z - 0.7 }],
+            ['the west screen\'s west end', { x: -19.9, y: 0, z: sc.box.min.z + 0.3 }], ['past the west screen\'s east end', { x: sc.box.max.x + 0.8, y: 0, z: sc.box.min.z + 0.3 }],
+            ['behind the east screen (17.0, 918)', { x: 17.0, y: 0, z: 12 }],
+            ['behind the west pier (−3.6, 915.3)', { x: -3.6, y: 0, z: 9.3 }], ['behind the east pier (3.6, 915.3)', { x: 3.6, y: 0, z: 9.3 }],
+            ['behind the bell (−16.6, 918)', { x: -16.6, y: 0, z: 12.0 }],
+            ['behind the west pine (−14.42, 922.12)', { x: -14.42, y: 0, z: 16.12 }], ['behind the east pine (14.42, 922.12)', { x: 14.42, y: 0, z: 16.12 }],
+            ['beside the basin (−11.5, 931)', { x: -11.5, y: 0, z: 25 }],
+            ['behind the lantern post (−12.3, 926)', { x: -13.0, y: 0, z: 19.9 }], ['behind the lantern post (12.3, 926)', { x: 13.0, y: 0, z: 19.9 }],
+            ['behind the lantern post (−12.3, 930)', { x: -13.0, y: 0, z: 24.1 }], ['behind the lantern post (12.3, 930)', { x: 13.0, y: 0, z: 24.1 }],
+            ['behind the lantern post (−3.5, 920)', { x: -3.78, y: 0, z: 13.36 }], ['behind the lantern post (3.5, 920)', { x: 3.78, y: 0, z: 13.36 }],
+            ['beside the SW plinth', { x: -19.6, y: 0, z: 1.2 }], ['beside the SE plinth', { x: 19.6, y: 0, z: 1.2 }],
+            ['court SW corner', { x: -20.6, y: 0, z: 2.6 }], ['court SE corner', { x: 20.6, y: 0, z: 2.6 }], ['court NW corner', { x: -20.6, y: 0, z: 27.9 }], ['court NE corner', { x: 20.6, y: 0, z: 27.9 }],
+            ['west margin (−20, 917)', { x: -20, y: 0, z: 11 }], ['east margin (20, 917)', { x: 20, y: 0, z: 11 }],
+            ['patio SW corner', { x: -11.5, y: 0, z: 15.5 }], ['patio SE corner', { x: 11.5, y: 0, z: 15.5 }], ['patio NW corner', { x: -11.5, y: 0, z: 28.4 }], ['patio NE corner', { x: 11.5, y: 0, z: 28.4 }],
+            ['the forecourt shrine (−19.5, 909.5)', { x: -19.5, y: 0, z: 3.5 }],
+          ];
+          for (const c of ['whites only', 'a red alerted to him'] as const)
+            for (const [nm, at] of S) {
+              let line: string;
+              try {
+                const rs = Array.from({ length: Number(ENV.LW_SEEDS ?? 5) }, (_, i) => patioRun({ mode: 'P1', entry: at.x < 0 ? 'west' : 'east', seed: i + 1, hp: 7, policy: 'stand', at, hold: 60, ...(c === 'whites only' ? { whitesAwakeAtStart: true, reds: [] } : { alertReds: true }) }));
+                const lands: Record<string, number> = {};
+                for (const r of rs) lands[r.firstLander] = (lands[r.firstLander] ?? 0) + 1;
+                const fc = med(rs.map((r) => r.unhurtMax));
+                line = `first cut median ${f1(fc)} max ${f1(Math.max(...rs.map((r) => r.unhurtMax)))} s${fc > 6.5 ? ' — OVER 6.5 s' : ''} | died ${rs.filter((r) => r.died).length}/${rs.length} | first to land ${Object.entries(lands).map(([k, v]) => `${k} ${v}`).join(', ')} | off the spot ≤ ${f2(Math.max(...rs.map((r) => r.standErr)))} m`;
+              } catch (err) {
+                line = `${(err as Error).message}`;
+              }
+              console.log(`FC bv (b) ${c.toUpperCase()}: stands ${nm} | ${line}`);
+            }
+        }
+        if (part.includes('c'))
+          for (const [nm, at] of [['the west pier', [-3.6, 10.75]], ['the east pier', [3.6, 10.75]]] as [string, [number, number]][]) {
+            const rs = Array.from({ length: SEEDS }, (_, i) => trunkChase(i + 1, at, 1.6));
+            console.log(`FC bv (c) A RED CHASES HIM ROUND ${nm}, 20 s | its attack tells median ${f1(med(rs.map((q) => q.tells)))} min ${Math.min(...rs.map((q) => q.tells))} | longest gap median ${f1(med(rs.map((q) => q.maxGap)))} max ${f1(Math.max(...rs.map((q) => q.maxGap)))} s | hits landed median ${f1(med(rs.map((q) => q.hits)))} | stalled ≥ 1 s (> 2 m from him) total ${f1(rs.reduce((a2, q) => a2 + q.stallS, 0))} s over ${rs.length} | not alert ${f1(rs.reduce((a2, q) => a2 + q.lostSight, 0))} s`);
+          }
+        if (part.includes('d'))
+          for (const e of ['west', 'east'] as Entry[]) {
+            for (const pol of ['assassinate', 'shuriken'] as const) {
+              const rs = Array.from({ length: SEEDS }, (_, i) => patioRun({ mode: 'P1', entry: e, seed: i + 1, hp: 7, policy: pol }));
+              const two = rs.filter((r) => r.spring && r.spring.redsAlive === 2).length, one = rs.filter((r) => r.spring && r.spring.redsAlive === 1).length;
+              console.log(pLine(`bv (d) ${pol === 'assassinate' ? 'STRAIGHT FOR THE WAITING WHITES' : 'A SHURIKEN FROM THE GATE AT A WAITING WHITE'}, 7 / 7, ${e}`, rs) + ` | sprung before the reds were down ${rs.filter((r) => r.spring).length}/${rs.length} (with both reds alive ${two}, one ${one}) | most enemies alert at once median ${f1(med(rs.map((r) => r.maxAwake)))} max ${Math.max(...rs.map((r) => r.maxAwake))}`);
+            }
+          }
+        if (part.includes('e'))
+          for (const e of ['west', 'east'] as Entry[]) {
+            for (const [hp, n] of [[7, SEEDS], [5, SEEDS], [3, 40]] as [number, number][]) {
+              const rs = Array.from({ length: n }, (_, i) => patioRun({ mode: 'P1', entry: e, seed: i + 1, hp }));
+              console.log(pLine(`bv (e) P1 on V1c, ${e}, ${hp} / 7 (${n} runs)`, rs) + ` | EARLY SPRINGS ${rs.filter((r) => r.spring).length}/${rs.length}`);
+            }
+          }
+      } finally {
+        BUILT.on = false;
+      }
     }
     if (rows.has('bb')) {
       // THE LEAD's 582369e0: (B) the early spring traced, the variants V0–V4; (C) both screens at 2.4 m
