@@ -117,4 +117,51 @@ describe('a court’s white back at its post on foot', () => {
     expect(none).toEqual([]);
     expect(last).toEqual([]);
   });
+
+  // HE GOES LOOKING FOR IT (the Captain): the gate's call changes nothing for one that holds its place, so walking up to it must.
+  it('he rests on W2’s west stair top, both whites back and holding out of his sight; he walks up to one: it strikes him before he is at it, with its full warning', T, () => {
+    const es = L.spawns.enemies.filter((q) => q.groupId === 502), top = { x: -29.25, y: 70.24, z: 817.25 }, out: string[] = [];
+    for (const which of [0, 1]) {
+      NO_ARRIVAL.on = false;
+      const w = setupReal(es, { x: -29.25, y: 68.02, z: 806 }, L, 0) as B, p = w.player, W = w.phantoms as B[], cam = new ThirdPersonCamera(), h = W[which];
+      Object.assign(p.health, { max: 999, hp: 999 });
+      let yaw = 0;
+      const step = (at?: B) => {
+        const i = scriptedInput([], [], [], yaw);
+        if (at) (Object.assign(p.pos, at), Object.assign(p.vel, { x: 0, y: 0, z: 0 }));
+        cam.yaw = yaw;
+        cam.follow(p.pos, FIXED_DT, w.sim.physics);
+        Object.assign(i, { cameraPos: { ...cam.position }, cameraPitch: cam.pitch, aimDir: cam.forward() });
+        w.step(i);
+      };
+      cam.snap(p.pos, yaw);
+      step();
+      W[0].notice(w.ctx(), { ...p.pos }, 'group');
+      for (let k = 0; k < 900 && !W.every((q) => q.alive() && q.seq === 'none' && q.awareness() === 'alert'); k++) step();
+      NO_ARRIVAL.on = true; // (as from up there: but down on the floor too, so that only its strikes on foot are left)
+      step(top);
+      for (const q of W) q.perchOut(w.ctx());
+      for (let k = 0; k < 45 * 60 && !W.every((q) => q.holding); k++) step(top);
+      expect(W.map((q) => q.holding), 'both hold their places').toEqual([true, true]);
+      for (let k = 0; k < 10 * 60; k++) step(top);
+      expect(W.map((q) => q.holding && !q.withdrawn()), 'and still do 10 s later').toEqual([true, true]);
+      // (from its post, on the yard's floor, straight to where it holds, at a walk)
+      const from = { ...h.post }, to = { ...h.pos }, d = Math.hypot(to.x - from.x, to.z - from.z);
+      const t0 = w.sim.time;
+      let tell = -1, cut = -1, gone = -1;
+      w.sim.events.on('enemyTelegraph', () => tell < 0 && (tell = w.sim.time - t0));
+      w.sim.events.on('hit', (q: B) => q.targetId === p.id && cut < 0 && (cut = w.sim.time - t0));
+      yaw = Math.atan2(to.x - from.x, to.z - from.z);
+      for (let k = 0; k < 12 * 60 && cut < 0; k++) {
+        const s = Math.min(1, (k * FIXED_DT * 3) / d), x = from.x + (to.x - from.x) * s, z = from.z + (to.z - from.z) * s;
+        step({ x, y: ph.groundHeight(x, z, from.y + 1).y + 0.01, z });
+        if (gone < 0 && h.withdrawn()) gone = w.sim.time - t0;
+      }
+      out.push(`#${h.id} held at (${to.x.toFixed(1)}, ${to.y.toFixed(1)}, ${to.z.toFixed(1)}), ${d.toFixed(1)} m to walk: warning after ${tell.toFixed(2)} s, cut after ${cut.toFixed(2)} s, it withdrew ${gone < 0 ? 'never' : `after ${gone.toFixed(2)} s`}`);
+      console.log(`[walk up] ${out[out.length - 1]}`);
+      expect(tell, out[out.length - 1]).toBeGreaterThanOrEqual(0);
+      expect(cut - tell, out[out.length - 1]).toBeGreaterThanOrEqual(0.8 - 1e-6);
+      expect(cut, out[out.length - 1]).toBeLessThanOrEqual(9);
+    }
+  });
 });

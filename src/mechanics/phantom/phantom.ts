@@ -2125,7 +2125,7 @@ export class PhantomActor implements EnemyActor {
     }
     const inLine = this.alive() && clearPath(ctx, { x: p.pos.x, y: p.pos.y + CHEST, z: p.pos.z }, this.bounds());
     // (back at its post after withdrawnMax: it closes on foot — `fallback`: its strikes from the ground — and is given the time)
-    if (inLine && this.closeLeft > 0 && this.inTime(p.pos) && (this.groundStrikeExists(ctx, p.pos) || this.approachLeapExists(ctx, p.pos))) {
+    if (inLine && this.closeLeft > 0 && this.inTime(p.pos) && (this.groundStrikeExists(ctx, p.pos) || this.approachLeapExists(ctx, p.pos) || this.footStrike(ctx, p.pos))) {
       this.closeLeft -= ctx.dt;
       this.fallback = true;
       return false;
@@ -2210,6 +2210,16 @@ export class PhantomActor implements EnemyActor {
   }
   /** Its approach need not be the straight line from where it holds: from some ground of its own level round him, where its leap
    *  begins, the cut would land. */
+  private footStrike(ctx: SimContext, him: Vec3): boolean {
+    if (ctx.time >= this.footAskAt - 1e-9) {
+      this.footAskAt = ctx.time + 0.25;
+      this.footThere = this.footStrikeExists(ctx, him);
+    }
+    return this.footThere;
+  }
+  /** (asked four times a second while it closes: what lets it leave its place must also give it the time) */
+  private footAskAt = -Infinity;
+  private footThere = false;
   private footStrikeExists(ctx: SimContext, him: Vec3): boolean {
     for (let i = 0; i < 16; i++) {
       const a = (i * Math.PI) / 8, r = PHANTOM_AI.groundLeapMax - 1;
