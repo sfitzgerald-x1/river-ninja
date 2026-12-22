@@ -1,6 +1,6 @@
 // NO WAY THROUGH A JOINT (`gateJoints.ts`; the lead's rule, 2026-12-22): on the journey every seal, door and barred gate's bar meets its
 // frame face to face over at least 25 cm of its depth, or reaches 5 cm into it, and no two pieces of a shut line meet only at an edge.
-// Seeds 1–3; JOURNEY_LONG=1: 12 seeds.
+// Seed 1; JOURNEY_LONG=1: 12 seeds (each builds the journey: 6 s).
 import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../core/contract';
 import { box3, type Box3 } from '../core/math';
@@ -9,7 +9,7 @@ import { buildJourney } from './ascent/journey';
 import { bestFit, closers, edgeJoints, gateJointProblems, roundFrameProblems, shapeProblems } from './gateJoints';
 import { longForm } from './journey/mode';
 
-const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
+const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 const T = 600_000;
 const flat = () => 0;
 const S = (id: number, box: Box3): Solid => ({ id, box, material: 'stone', tag: 'test' });
@@ -102,6 +102,12 @@ describe('gate, seal and door joints', () => {
     expect(roundFrameProblems(at(0.01), () => -9).length).toBe(2); // (1 cm in: inside over 0.18 m of its thickness)
     expect(roundFrameProblems(at(0.05), () => -9)).toEqual([]); // (5 cm: 0.30 m)
     expect(roundFrameProblems(at(0.1, 4), () => -9).length).toBe(1); // (one wall ends 1 m under the bar's top)
+    // (a flat piece beside the bar's end counts only where it closes the joint itself (Sol on #527): a 4 cm sliver inside the post does not, nor one as
+    //  deep as the bar that lies wholly in there; a real jamb there does)
+    const plus = (b: Box3) => { const l = at(0); return { ...l, solids: [...l.solids, S(5, b)] } as Level; };
+    expect(roundFrameProblems(plus(box3(-0.45, -1, -0.02, -0.41, 8, 0.02)), () => -9).length).toBe(2);
+    expect(roundFrameProblems(plus(box3(-0.55, -1, -0.24, -0.1, 8, 0.26)), () => -9).length).toBe(2);
+    expect(roundFrameProblems(plus(box3(-2, -1, -0.7, -0.1, 8, 0.7)), () => -9).length).toBe(1);
   });
 
   it('a round post resized into a block is told; a square one, and a real block, are not', () => {
@@ -109,9 +115,11 @@ describe('gate, seal and door joints', () => {
     expect(at(box3(24.13, 60, 787.8, 24.98, 80, 789.2), 'cylinder')[0]).toMatch(/0\.85 × 1\.40 m, but it is round and collides as a post 0\.85 m thick/);
     expect(at(box3(24.13, 60, 787.8, 24.98, 80, 789.2))).toEqual([]);
     expect(at(box3(24.13, 60, 787.8, 24.98, 80, 788.65), 'cylinder')).toEqual([]);
-    // (the declared ones: by tag and size, not any wall post)
+    // (the declared ones: by name and place, not any wall post)
     const tagged = (b: Box3, tag: string, material: Solid['material']) => shapeProblems({ solids: [{ ...S(1, b), tag, material, shape: 'cylinder' }] } as unknown as Level).length;
-    expect([tagged(box3(0, 0, 0, 1, 5, 0.76), 'wall-post', 'wood'), tagged(box3(0, 0, 0, 1.16, 2, 1.81), 'outcrop', 'rock')]).toEqual([0, 0]);
+    const known = box3(-40.4, 0, -78.7, -39.4, 5, -77.94);
+    expect([tagged(known, 'wall-post', 'wood'), tagged(box3(0, 0, 0, 1.16, 2, 1.81), 'outcrop', 'rock')]).toEqual([0, 0]);
+    expect(tagged(box3(0, 0, 0, 1, 5, 0.76), 'wall-post', 'wood')).toBe(1); // (the same post anywhere else)
     expect([tagged(box3(0, 0, 0, 1, 5, 1.4), 'wall-post', 'wood'), tagged(box3(0, 0, 0, 1.16, 2, 1.81), 'temple-gate-post', 'wood')]).toEqual([1, 1]);
   });
 

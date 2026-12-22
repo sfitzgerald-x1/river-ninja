@@ -112,8 +112,12 @@ export function roundFrameProblems(level: Level, ground: (x: number, z: number) 
         if ((cw - edge) * sign < 0 || Math.abs(cw - edge) > rad + 0.3) continue; // (it stands beside the bar's end)
         let run = 0, worst = 0;
         for (let y = B.min.y + JOINT.step / 2; y < Math.min(B.max.y, post.box.max.y); y += JOINT.step) {
-          // (a flat frame at the bar's own end at this height: the post is not what closes it)
-          let shut = flat.some((s) => s.box.min.y <= y && s.box.max.y >= y) || ground(cw + sign * rad, ct) > y;
+          // (a flat frame at the bar's own end at this height: the post is not what closes it. It must close the joint itself: touch the bar's
+          //  end over 25 cm of its depth, and not lie wholly inside the post: a 4 cm sliver in there closed nothing (Sol on #527))
+          const own = flat.filter((s) => s.box.min.y <= y && s.box.max.y >= y && ![[s.box.min.x, s.box.min.z], [s.box.max.x, s.box.min.z], [s.box.min.x, s.box.max.z], [s.box.max.x, s.box.max.z]].every(([x, z]) => Math.hypot((w === 'x' ? x : z) - cw, (w === 'x' ? z : x) - ct) < rad));
+          let met = 0;
+          for (let u = B.min[t] + 0.005; u < B.max[t]; u += 0.01) if (own.some((s) => u > s.box.min[t] && u < s.box.max[t] && edge + sign * JOINT.touch / 2 > s.box.min[w] && edge + sign * JOINT.touch / 2 < s.box.max[w])) met += 0.01;
+          let shut = met >= JOINT.contact - 1e-6 || ground(cw + sign * rad, ct) > y;
           for (const q of shut ? [] : level.solids) {
             if (q === post || q.shape === 'cylinder' || q.box.min.y > y || q.box.max.y < y || q.box.max[t] < ct - rad || q.box.min[t] > ct + rad) continue;
             if (sign > 0 ? q.box.min[w] > cw + rad || q.box.max[w] < cw + rad : q.box.max[w] < cw - rad || q.box.min[w] > cw - rad) continue;
@@ -185,7 +189,7 @@ export function gateJointProblems(level: Level, phys: PhysicsWorld): string[] {
  *  footprint (`Solid.shape`, `core/physics.ts`), so a footprint that is not square states ground the piece does not stand on: the palace's
  *  gate 1 was four round posts resized into blocks that stayed round. `ROUND_IN_A_LONG_BOX`: the declared exceptions, by name. */
 export const ROUND_IN_A_LONG_BOX: { name: string; why: string; is: (s: Solid) => boolean }[] = [
-  { name: "a wall's end post at a stair's foot", why: 'cut back and made round on purpose, so that nobody lodges between it and the bank (`stairFootPostsBack`, ascent/build.ts)', is: (s) => s.tag === 'wall-post' && s.box.max.x - s.box.min.x <= 1.2 && s.box.max.z - s.box.min.z <= 1.2 },
+  { name: "the two wall ends' posts at the pond stair's foot, in the Bandit King's fort", why: 'cut back and made round on purpose, so that nobody lodges between it and the bank (`stairFootPostsBack`, ascent/build.ts)', is: (s) => s.tag === 'wall-post' && [-40.4, -36.6].some((x) => Math.abs(s.box.min.x - x) < 0.1) && Math.abs(s.box.min.z + 78.7) < 0.1 },
   { name: 'a loose natural stone', why: 'its outline is drawn, irregular, round its box; it frames nothing, and where one stood in a joint the joint check counts its circle', is: (s) => s.material === 'rock' && (s.tag === 'outcrop' || s.tag === 'rock') },
 ];
 export function shapeProblems(level: Level): string[] {

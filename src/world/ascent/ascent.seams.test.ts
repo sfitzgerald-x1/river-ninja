@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { arenasOf } from './arenas';
 import { ascentSites, buildAscent } from './build';
+import { exceptRoninsDoor } from './knownGaps.testkit';
 import { ascentOf } from './memo';
 import { ascentClosure, sectionProblems, validateAscent } from './validate';
 
@@ -45,13 +46,11 @@ describe('the ascent (buildAscent)', () => {
   it('relief + landform seam: the terrain coder\'s relief is the base and its landform pass runs by default; without it (landforms: null) the bare relief still validates', T, () => {
     const bare = buildAscent(1, { landforms: null });
     expect(bare.terrain.heights).not.toEqual(level.terrain.heights);
-    // (without `joints`: the ground the Ronin's door stands on is finished by the landform pass; on the bare relief a gap is left under it)
-    expect(validateAscent(bare, { joints: false })).toEqual([]);
-    const told = validateAscent(bare, { order: false });
-    // (one gap, told twice: the door's foot hangs open, and it meets the step behind it along a level edge only)
-    expect(told.length).toBe(2);
-    expect(told[0]).toMatch(/^fort 3's door: its floor is open over 4\.00 m/);
-    expect(told[1]).toMatch(/^fort 3's door and solid \d+ \(temple-step\) meet only at a level edge/);
+    // (the one gap this layout is known for; anything else, a third message too, is told)
+    const told = validateAscent(bare);
+    expect(exceptRoninsDoor(told)).toEqual([]);
+    expect(exceptRoninsDoor([...told, told.find((q) => q.startsWith("fort 3's door: its floor"))!]).length).toBe(1);
+    expect(exceptRoninsDoor([]).length).toBe(2); // (gone: the exception says so)
     expect(ascentSites().length).toBeGreaterThan(20);
   });
 });
