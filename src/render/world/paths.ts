@@ -99,7 +99,7 @@ export class WalkingPaths {
         met.set(key(p),{ends:(m?.ends??0)+1,trail:!!m?.trail || hunt.trails.includes(id)});
       }
     const joins=(p:{x:number;z:number})=>{const m=met.get(key(p));return !!m && m.trail && m.ends>1;};
-    const crossings=solids.filter(s=>s.tag==='bridge'||s.tag==='ford-paving'||s.tag==='stepping-stone'||s.tag==='temple-step');
+    const crossings=solids.filter(s=>s.tag==='bridge'||s.tag==='bridge-span'||s.tag==='ford-paving'||s.tag==='stepping-stone'||s.tag==='temple-step');
     for(const path of paths) {
       if (!(path.width>0)) continue;
       const points=trail(path);
@@ -301,7 +301,7 @@ export class WalkingPaths {
     // World’s steps can be wider than the walked band, and authored deck
     // points can be on the first/last plank rather than at their edges.
     for(const {tag,box:{min,max}} of solids) {
-      if (tag!=='bridge' && tag!=='temple-step') continue;
+      if (tag!=='bridge' && tag!=='bridge-span' && tag!=='temple-step') continue;
       const left=Math.max(0,Math.ceil((min.x-data.originX)*sx-.5));
       const right=Math.min(width,Math.ceil((max.x-data.originX)*sx-.5));
       const first=Math.max(0,Math.ceil((min.z-data.originZ)*sz-.5));

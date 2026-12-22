@@ -126,12 +126,23 @@ export class Village {
     }
     for(const s of solids) {
       const {min:a,max:b}=s.box,home=s.group===undefined?undefined:houses.get(houseKey(s));
-      const key=s.tag==='village-roof'?(home?.straw?'straw':'tiles'):s.tag==='farm-tile'?'farm-thatch':s.tag!;
+      let key=s.tag==='village-roof'?(home?.straw?'straw':'tiles'):s.tag==='farm-tile'?'farm-thatch':s.tag!;
       let yaw=(home&&(homes.includes(s.tag!)||s.tag==='village-roof'||s.tag==='porch'))?home.yaw:
         (horizontal(s)!==(s.tag==='broken-bridge')?0:Math.PI/2);
       // These short stumps extend along Z, regardless of whether the
       // remaining planks are longer or shorter than the gap is wide.
-      if(key==='broken-bridge'&&s.leg===3) yaw=0;
+      if(key==='broken-bridge') {
+        if(s.leg===3) yaw=0;
+        // A stub narrower along travel than across it is ambiguous. An
+        // adjoining span on X gives us both the axis and the bearing end.
+        const span=level.solids.find(({tag,box:{min,max}})=>tag==='bridge-span' &&
+          Math.abs(max.y-b.y)<.01 && Math.abs(min.z-a.z)<.01 && Math.abs(max.z-b.z)<.01 &&
+          (Math.abs(max.x-a.x)<.01 || Math.abs(min.x-b.x)<.01));
+        if(span) {
+          key='snapped-end';
+          yaw=span.box.min.x<a.x?Math.PI/2:-Math.PI/2;
+        }
+      }
       if(key==='broken-bridge-post') {
         const stub=solids.find(p=>p.tag==='broken-bridge'&&p.leg===s.leg&&
           p.box.min.x<=a.x&&p.box.max.x>=b.x&&Math.max(p.box.min.z-b.z,a.z-p.box.max.z)<1);
