@@ -530,6 +530,37 @@ describe('armAfter with a leash: a red counts only while its feet are in the cou
     expect(gates.isOpen(3)).toBe(true);
   });
 
+  it.each([
+    ['wedged in a wall', at(30, 0, 0), true],
+    ['on a 2.4 m block he cannot hop onto', at(30, 2.41, 0), true],
+    ['on a 1 m dais', at(30, 1.01, 0), false],
+  ] as const)('ARMING FOLLOWS THE GATE: a living red %s — the whites and the gate stop waiting for him on the same step, or neither does', (what, where, frees) => {
+    const s = [...trio(both), red(131, 30, 0)];
+    const top = what === 'wedged in a wall' ? 2.9 : where.y - 0.01;
+    const w = setup(s, at(0, 0, -5), gated(s, { solids: [solid(box3(28.22, 0, -2, 32, top, 2))] }));
+    const gates = new BarredGates(w.sim, { warn: () => undefined }) as B;
+    const r = by(w, 131);
+    Object.assign(r, { update: () => undefined }); // (he is held there: only where he stands is in question)
+    const waits = () => gates.counted(gates.gates[0]).some((a: B) => a.id === 131);
+    let rose = -1;
+    let freed = -1;
+    for (let i = 0; i < 60 * 8; i++) {
+      Object.assign(r.pos, where);
+      fill(w);
+      put(w, 0, -5);
+      w.step();
+      gates.step();
+      if (rose < 0 && cues(w)) rose = w.sim.time;
+      if (freed < 0 && !waits()) freed = w.sim.time;
+    }
+    console.log(`[court] a red ${what}: the gate stopped waiting at ${freed.toFixed(2)} s, the whites rose at ${rose.toFixed(2)} s`);
+    expect(r.hp()).toBeGreaterThan(0);
+    if (!frees) return void expect([freed, rose]).toEqual([-1, -1]);
+    expect(freed).toBeGreaterThanOrEqual(OUT_S - 0.05);
+    expect(freed).toBeLessThanOrEqual(OUT_S + 0.1);
+    expect(Math.abs(rose - freed)).toBeLessThanOrEqual(2 * FIXED_DT + 1e-9);
+  });
+
   it('the same gallery without a gate that waits for them: the flat box still counts him', () => {
     const s = [...trio(both), red(131, 15, 6)];
     s[3].pos.y = 4.01;
