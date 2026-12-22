@@ -173,7 +173,6 @@ export class Encounters {
       else this.fire(zone.pos, zone.radius, zone.normal, zone.remaining, zone.friendly, active > 4, zone.hurt);
     }
   }
-  private readonly from = new T.Vector3(); private readonly to = new T.Vector3();
   private depth(p: T.Vector3) { return this.eye.dot(this.camera.position) - this.eye.dot(p); }
   private brush(p: T.Vector3, tile: Stamp, width: number, h: number, angle: number, color: T.Color, opacity = 1) {
     const d = this.depth(p);
