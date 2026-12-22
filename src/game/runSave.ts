@@ -562,6 +562,9 @@ export interface FortGroup {
   ids: Set<number>;
 }
 
+/** By the level's data alone: a man who changes squads in the fight (the King sends bandits standing outside his arena to a squad
+ *  of their own) stays the boss's, comes back with him, and is gone with him once he is beaten. On purpose: a reload can only know
+ *  the data, and a death must do the same. */
 export function fortGroups(level: Pick<Level, 'forts' | 'spawns'>, spawns = level.spawns.enemies): FortGroup[] {
   return level.forts.map((f) => {
     const boss = spawns.find((s) => s.id === f.bossSpawnId);
@@ -587,8 +590,10 @@ export function persistableKilled(killed: Iterable<number>, groups: readonly For
  */
 export function applySaveToLevel(level: Level, save: Pick<RunSave, 'beaten' | 'killed' | 'spent'>): number[] {
   const beaten = new Set(save.beaten.map((b) => b.fortId));
-  const dead = new Set(save.killed);
-  for (const g of fortGroups(level)) if (beaten.has(g.fortId)) for (const id of g.ids) dead.add(id);
+  // (an unbeaten fort's people always stand again, also those an older save lists as killed: they may have joined the fort since)
+  const groups = fortGroups(level);
+  const dead = new Set(persistableKilled(save.killed, groups, beaten));
+  for (const g of groups) if (beaten.has(g.fortId)) for (const id of g.ids) dead.add(id);
   for (const f of level.forts) if (beaten.has(f.id)) f.seal = undefined;
   const removed = level.spawns.enemies.filter((e) => dead.has(e.id)).map((e) => e.id);
   level.spawns.enemies = level.spawns.enemies.filter((e) => !dead.has(e.id));

@@ -39,7 +39,7 @@ import { ThresholdHeal } from './threshold';
 import { GateKeepers } from './gateKeepers';
 import { BossPowers } from './bossPowers';
 import { CrossingHints, footing, pursued } from './crossingHints';
-import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, healAtShrine, replaceGroups, resolveResumePose, resumePlayer, resumePoint, searchReturnPose, shrinesOf } from './resume';
+import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, healAtShrine, reachedToday, removeBeatenGroups, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, resumeAt, routeFacts } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
@@ -112,23 +112,20 @@ const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedR
 // onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive)
 const editions = editionsOf(store.key.level);
 const unseen = unseenEditions(savedRun, editions);
-const saved: RunSave | null =
-  savedRun &&
-  carryOver(savedRun, unseen, level, {
-    standable: (id) => searchReturnPose(sim.physics, resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos) !== null,
-    pastBoss: (id, b) => pastUnbeatenBoss(level, resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos, b),
-  });
+const route = routeFacts(level, sim.physics);
+const saved: RunSave | null = savedRun && carryOver(savedRun, unseen, level, route);
 // (no card where neither answer could be kept: the run just goes on, and this page writes nothing)
 const answered: Promise<void> = unseen.length && store.canKeep() ? askUpdate(unseen[unseen.length - 1].news, () => playAgain(store.freshRequest())) : Promise.resolve();
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
 const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
 const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
 const groups = fortGroups(level, loadSpawns);
-const shrineTracker = new ShrineTracker(shrinesOf(level), sim.physics); // (the physics' dynamic solids: a shut gate blocks the reach)
+const shrineTracker = new ShrineTracker(resumePointsOf(level), sim.physics); // (the physics' dynamic solids: a shut gate blocks the reach)
 const fights = new BossFights();
 const beaten: BeatenFort[] = [];
 const killedIds = new Set<number>();
 const spentIds = new Set<number>();
+let resumedAt: number | null = null; // the resume point `resumePose` belongs to
 let resumePose: SavedPose | null = null; // the validated pose of the current resume shrine
 let spawnYaw = level.spawns.playerYaw; // facing of the next playerSpawn (start / resume)
 if (saved) {
@@ -137,13 +134,14 @@ if (saved) {
     beaten.push(b);
     fights.defeat(b.fortId);
   }
-  for (const id of saved.killed) killedIds.add(id);
+  for (const id of persistableKilled(saved.killed, groups, fights.beaten)) killedIds.add(id); // (as applySaveToLevel reads it)
   for (const id of saved.spent) spentIds.add(id);
-  shrineTracker.restore(saved.shrine, saved.shrines);
+  shrineTracker.restore(resumeAt(level, saved, route), reachedToday(level, saved.shrines), saved.beaten); // (the same choice with and without a card)
   const pt = resumePoint(level, shrineTracker.last, runSpawn);
   // a pose saved on a level of another shape (a reshaped / stretched journey) is not trusted: the shrine's own position
-  const pose = resolveResumePose(sim.physics, pt, shrineTracker.last !== null ? resumePoseOf(saved, level) : null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
+  const pose = resolveResumePose(sim.physics, pt, shrineTracker.last !== null && shrineTracker.last === saved.shrine ? resumePoseOf(saved, level) : null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
   resumePose = shrineTracker.last !== null ? { ...pose.pos, yaw: pt.yaw } : null;
+  resumedAt = shrineTracker.last;
   level.spawns.player = pose.pos;
   level.spawns.playerYaw = spawnYaw = pt.yaw;
 }
@@ -442,6 +440,8 @@ sim.events.on('bossDefeated', (e) => {
   if (fights.beaten.has(e.fortId)) return;
   fights.defeat(e.fortId);
   beaten.push(e.boss ? { fortId: e.fortId, boss: e.boss } : { fortId: e.fortId });
+  // his arena's exit is the resume point from this step on, whether or not the player outlives him (Checkpoint.bossExit)
+  if (shrineTracker.fell(e.fortId)) savedNoteT = SAVED_NOTE_S;
   saveDue = true;
 });
 sim.events.on('hit', (e) => {
@@ -507,6 +507,22 @@ store.onConflict = () => {
 };
 store.acquire().catch(() => undefined); // (never rejects: every lock failure turns read-only with the notice)
 
+/** A resume point was reached: its validated pose goes into the save. */
+function resumeFrom(id: number): void {
+  resumedAt = id;
+  const pt = resumePoint(level, id, runSpawn);
+  const pose = resolveResumePose(sim.physics, pt, null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
+  resumePose = { ...pose.pos, yaw: pt.yaw };
+}
+/** s after a mini-boss's fall: the message of his power has gone by then. */
+const SAVED_NOTE_S = 4;
+let savedNoteT = 0;
+/** "Run saved", once the power's message is gone; not where nothing is saved (a practice start, another tab's run) or while he
+ *  is down (the resume says where he is). */
+function stepSavedNote(dt: number): void {
+  if (savedNoteT <= 0 || (savedNoteT -= dt) > 0) return;
+  if (store.role === 'writer' && player.alive()) toast('Run saved');
+}
 const hasBoss = (fortId: number) => groups.some((g) => g.fortId === fortId && loadSpawns.some((s) => s.id === g.bossSpawnId));
 const inBossFight = () => fights.inFight(player.pos, level.forts, hasBoss);
 
@@ -515,11 +531,11 @@ const inBossFight = () => fights.inFight(player.pos, level.forts, hasBoss);
 function stepShrines(): void {
   const v = player.view();
   const inFight = inBossFight();
+  const before = resumedAt;
   const cp = shrineTracker.step({ pos: player.pos, alive: player.alive(), grounded: v.grounded }, inFight);
+  // the step's one choice: a shrine reached and any boss's exit alike, the last of them on the route
+  if (shrineTracker.last !== null && shrineTracker.last !== before) resumeFrom(shrineTracker.last);
   if (!cp) return;
-  const pt = resumePoint(level, cp.id, runSpawn);
-  const pose = resolveResumePose(sim.physics, pt, null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
-  resumePose = { ...pose.pos, yaw: pt.yaw };
   const healed = healAtShrine(player, sim.events) > 0; // the first reach of each shrine in a run
   toast(`${cp.name ?? 'Shrine reached'}${healed ? ' · hearts restored' : ''}`);
   saveDue = true;
@@ -587,6 +603,13 @@ function resumeAfterDeath(si: SimContext['input']): void {
   const pose = resolveResumePose(sim.physics, pt, stored, runSpawn.pos, previousShrinePos(level, pt.shrineId));
   if (shrineTracker.last !== null) resumePose = { ...pose.pos, yaw: pt.yaw };
   respawnUnbeatenGroups(si);
+  const squads = squadsOf(sim.physics);
+  removeBeatenGroups<SimContext, Actor>(sim, groups, fights.beaten, sim.context(si, FIXED_DT), (id) => {
+    for (const sq of squads) {
+      sq.release(id);
+      sq.members.delete(id);
+    }
+  });
   dropInFlightProjectiles(sim); // nothing released in the previous life lands in this one
   spawnYaw = pt.yaw;
   const ctx = sim.context(si, FIXED_DT);
@@ -763,6 +786,7 @@ const loop = new Loop({
     // the chapter's end: every boss before the first closed arena beaten, and the player at its shut door
     if (chapter && run.running && !run.falling && run.view().bosses >= chapter.fortIndex && atDoor(player.pos, chapter.door)) run.completeChapter();
     stepShrines(); // village shrines: the resume point
+    stepSavedNote(FIXED_DT);
     if (run.takeResume()) resumeAfterDeath(si);
     if (level.crossings?.length && crossings.step({ pos: player.pos, alive: player.alive(), ...footing(player.motor), pursued: () => pursued(sim.actors), has: (p) => powers.abilities().includes(p) })) saveDue = true;
     gates.step();
