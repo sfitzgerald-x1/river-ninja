@@ -1,0 +1,144 @@
+// THE PALACE FORTRESS's GARRISON: its 50 enemies, court by court (the enemies coder's pin, garrison v2; stretched coordinates).
+// 49 new spawns (ids 3000 … 3049; 3003 is unused) in groups 500 … 520, and main's landing blade 2212, re-posted at the sanmon as
+// the gate box's fourth. The landing's other two (2210, 2211) are retired: their ids are never reused, and an old save that lists
+// them as killed removes nothing. No other spawn is touched.
+import type { EnemySpawn, Level, NinjaClass } from '../../../core/contract';
+import type { Box3 } from '../../../core/math';
+import { box3 } from '../../../core/math';
+import { PhysicsWorld } from '../../../core/physics';
+import { fortGraph } from './graph';
+
+const N = 0, E = Math.PI / 2, S = Math.PI, W = -Math.PI / 2;
+
+export interface GarrisonPost {
+  id: number;
+  /** the space of `fortGraph` it belongs to */
+  space: string;
+  group: number;
+  class: NinjaClass;
+  /** x, the floor's nominal height, z: `placeGarrison` sets the feet on the built floor there */
+  at: [number, number, number];
+  yaw: number;
+  rest?: 'sit';
+  /** a gallery's or a roof's post: never one of a gate's floor groups */
+  walk?: true;
+}
+
+/** Main's leg-4 landing squad (group 264): its blade moves to the gate box, its heavy and its white assassin are retired. */
+export const REPOSTED: GarrisonPost = { id: 2212, space: 'K0', group: 500, class: 'blade', at: [24.8, 66.6, 781.8], yaw: S };
+export const RETIRED: readonly number[] = [2210, 2211];
+
+export const GARRISON: readonly GarrisonPost[] = [
+  // 500 — the gate box's squad, before the sanmon (its fourth is main's blade 2212, re-posted: `REPOSTED`)
+  { id: 3000, space: 'K0', group: 500, class: 'blade', at: [22, 64.6, 760], yaw: 2.678 },
+  { id: 3001, space: 'K0', group: 500, class: 'blade', at: [30, 65, 766], yaw: -2.863 },
+  { id: 3002, space: 'K0', group: 500, class: 'blade', at: [26, 65, 772], yaw: S },
+  // 501 — two drill on the dais (69), one stands by it
+  { id: 3004, space: 'KD', group: 501, class: 'blade', at: [6, 69, 803], yaw: -1.111 },
+  { id: 3005, space: 'KD', group: 501, class: 'blade', at: [11, 69, 807], yaw: -1.233 },
+  { id: 3006, space: 'KD', group: 501, class: 'blade', at: [9, 68, 812], yaw: -1.325 },
+  // 502 — whites: rise by the well once 501 is dead
+  { id: 3007, space: 'KD', group: 502, class: 'phantom', at: [-26, 68, 803], yaw: 1.456 },
+  { id: 3008, space: 'KD', group: 502, class: 'phantom', at: [-20, 68, 810], yaw: 1.768 },
+  // 503 — the lane: its west third, its centre, its east third
+  { id: 3009, space: 'K3', group: 503, class: 'blade', at: [-20, 68, 825.5], yaw: E },
+  { id: 3010, space: 'K3', group: 503, class: 'blade', at: [-4, 68, 825], yaw: E },
+  { id: 3011, space: 'K3', group: 503, class: 'blade', at: [12, 68, 826], yaw: E },
+  // 504 — W3's gallery over the lane (not counted by the gate)
+  { id: 3012, space: 'W3', group: 504, class: 'archer', at: [-12, 70.5, 830.5], yaw: S, walk: true },
+  { id: 3013, space: 'W3', group: 504, class: 'archer', at: [23.1, 70.5, 830.5], yaw: S, walk: true },
+  // 505 — the pagoda's ring, over the garden (not counted by the gate)
+  { id: 3014, space: 'K5', group: 505, class: 'archer', at: [-17, 72.8, 848.5], yaw: N, walk: true },
+  // 506 — the island's flat top, facing the east bridge
+  { id: 3015, space: 'K5', group: 506, class: 'blade', at: [-10, 69, 871], yaw: E },
+  { id: 3016, space: 'K5', group: 506, class: 'blade', at: [-4, 69, 871], yaw: E },
+  { id: 3017, space: 'K5', group: 506, class: 'blade', at: [-7, 69, 874], yaw: E },
+  // 507 — whites: rise by the sakura once 506 is dead
+  { id: 3018, space: 'K5', group: 507, class: 'phantom', at: [-9.5, 69, 876.5], yaw: S },
+  { id: 3019, space: 'K5', group: 507, class: 'phantom', at: [-4.5, 69, 876.5], yaw: S },
+  // 508 — the audience hall: the heavy at the floor's centre, a blade west and south of him
+  { id: 3020, space: 'HALL', group: 508, class: 'heavy', at: [-34, 68, 843], yaw: 0.644 },
+  { id: 3021, space: 'HALL', group: 508, class: 'blade', at: [-38, 68, 845], yaw: 1.03 },
+  { id: 3022, space: 'HALL', group: 508, class: 'blade', at: [-34, 68, 839], yaw: 0.464 },
+  // 509 — alone, at the head of the hall stair, facing down it (the pin's z 873 stood 3 m back from the flight as built)
+  { id: 3023, space: 'S3', group: 509, class: 'heavy', at: [-35.5, 72.5, 871], yaw: S },
+  // 510 — the west alley
+  { id: 3024, space: 'K6', group: 510, class: 'blade', at: [-52, 72.5, 882], yaw: S },
+  { id: 3025, space: 'K6', group: 510, class: 'blade', at: [-52, 72.5, 890], yaw: S },
+  { id: 3026, space: 'K6', group: 510, class: 'blade', at: [-53, 72.5, 897], yaw: S },
+  // 511 — the north alley, before G6
+  { id: 3027, space: 'K6', group: 511, class: 'blade', at: [-48, 72.5, 916.8], yaw: W },
+  { id: 3028, space: 'K6', group: 511, class: 'blade', at: [-42, 72.5, 916.8], yaw: W },
+  { id: 3029, space: 'K6', group: 511, class: 'blade', at: [-37.5, 72.5, 916.8], yaw: W },
+  // 512 — S4's switchback: the heavy on its landing, a blade on each flight
+  { id: 3030, space: 'K7', group: 512, class: 'heavy', at: [-27.3, 75.25, 926], yaw: S },
+  { id: 3031, space: 'K7', group: 512, class: 'blade', at: [-30.1, 74.15, 921.5], yaw: S },
+  { id: 3032, space: 'K7', group: 512, class: 'blade', at: [-24.8, 76.9, 921.5], yaw: N },
+  // 513 — the reds, at the ruined gate
+  { id: 3033, space: 'K8', group: 513, class: 'blade', at: [-6, 78, 918], yaw: S },
+  { id: 3034, space: 'K8', group: 513, class: 'blade', at: [6, 78, 918], yaw: S },
+  // 514 — whites: stand in view, passive until the reds fall
+  { id: 3035, space: 'K8', group: 514, class: 'phantom', at: [-4, 78, 932], yaw: S },
+  { id: 3036, space: 'K8', group: 514, class: 'phantom', at: [0, 78, 931], yaw: S },
+  { id: 3037, space: 'K8', group: 514, class: 'phantom', at: [4, 78, 932], yaw: S },
+  // 516 — the doorway, the south-west corner, the plateau, the centre
+  { id: 3038, space: 'K9', group: 516, class: 'blade', at: [30, 78, 921], yaw: S },
+  { id: 3039, space: 'K9', group: 516, class: 'blade', at: [27, 78, 917], yaw: S },
+  { id: 3040, space: 'K9', group: 516, class: 'blade', at: [40, 78, 940], yaw: S },
+  { id: 3041, space: 'K9', group: 516, class: 'blade', at: [35, 78, 930], yaw: S },
+  // 517 — whites: rise once 516 is dead
+  { id: 3042, space: 'K9', group: 517, class: 'phantom', at: [44, 78, 925], yaw: W },
+  { id: 3043, space: 'K9', group: 517, class: 'phantom', at: [38, 78, 946], yaw: -2.863 },
+  // 518 — optional: facing the side gate from the gate box
+  { id: 3044, space: 'K1', group: 518, class: 'heavy', at: [-14, 65.5, 770], yaw: E },
+  { id: 3045, space: 'K1', group: 518, class: 'blade', at: [-6, 65.6, 778], yaw: E },
+  // 519 — optional: the yard off the alleys
+  { id: 3046, space: 'NW', group: 519, class: 'heavy', at: [-51, 72.5, 925], yaw: S },
+  { id: 3047, space: 'NW', group: 519, class: 'blade', at: [-47, 72.5, 928], yaw: S },
+  // 520 — optional: seated by the mill
+  { id: 3048, space: 'EW', group: 520, class: 'blade', at: [86, 69.7, 826], yaw: S, rest: 'sit' },
+  { id: 3049, space: 'EW', group: 520, class: 'blade', at: [90, 69.4, 829], yaw: S, rest: 'sit' },
+];
+
+/** The white assassins' four groups: each rises the step its court's first squad is dead (`armAfter`), wherever he stands on the
+ *  court's floor (`radius` covers it), and is held to that floor (`leash`). */
+export const RISERS: Readonly<Record<number, { at: [number, number, number]; radius: number; armAfter: number[]; leash: Box3 }>> = {
+  502: { at: [11, 68, 805.25], radius: 53, armAfter: [501], leash: box3(-40, 67.5, 792, 62, 71, 818.5) },
+  507: { at: [8, 68, 868.25], radius: 44, armAfter: [506], leash: box3(-22, 67.5, 836.5, 38, 71, 900) },
+  514: { at: [0, 78, 928], radius: 14, armAfter: [513], leash: box3(-22, 77.5, 906, 22, 81, 935) },
+  517: { at: [41, 78, 935], radius: 27, armAfter: [516], leash: box3(22, 77.5, 916, 60, 81, 954) },
+};
+
+/** half-width of the footprint a post's feet are set by (the heavy's is the widest of the classes posted here) */
+const FOOT: Partial<Record<NinjaClass, number>> = { heavy: 0.5 };
+
+/** The post's feet on the built floor: the highest support under its body, from a step over the nominal height down. */
+function feet(ph: PhysicsWorld, p: GarrisonPost): { x: number; y: number; z: number } {
+  const [x, y, z] = p.at, r = 0.9 * (FOOT[p.class] ?? 0.35);
+  let top = -Infinity;
+  for (const [dx, dz] of [[0, 0], [-r, -r], [r, -r], [-r, r], [r, r]]) top = Math.max(top, ph.groundHeight(x + dx, z + dz, y + 0.6).y);
+  return { x, y: top, z };
+}
+
+function spawnOf(ph: PhysicsWorld, p: GarrisonPost): EnemySpawn {
+  const a = RISERS[p.group];
+  return {
+    id: p.id, leg: 4, kind: 'ninja', class: p.class, groupId: p.group, pos: feet(ph, p), yaw: p.yaw,
+    ...(p.rest ? { rest: p.rest } : {}),
+    // (a fresh copy for every member: no two spawns share a record)
+    ...(a ? { ambush: { at: { x: a.at[0], y: a.at[1], z: a.at[2] }, radius: a.radius, armAfter: [...a.armAfter], leash: { min: { ...a.leash.min }, max: { ...a.leash.max } } } } : {}),
+  };
+}
+
+/** Posts the garrison on a level whose palace is built; does nothing on any other, or on one that already has it. */
+export function placeGarrison(level: Level): void {
+  if (!fortGraph(level).spaces.length) return;
+  const es = level.spawns.enemies;
+  if (es.some((e) => e.groupId === GARRISON[0].group)) return;
+  const ph = new PhysicsWorld(level);
+  for (const id of RETIRED) { const i = es.findIndex((e) => e.id === id); if (i >= 0) es.splice(i, 1); }
+  // (in place in the list; its old patrol on the landing goes with its old post)
+  const blade = spawnOf(ph, REPOSTED), i = es.findIndex((e) => e.id === REPOSTED.id);
+  if (i >= 0) es[i] = blade; else es.push(blade);
+  for (const p of GARRISON) es.push(spawnOf(ph, p));
+}
