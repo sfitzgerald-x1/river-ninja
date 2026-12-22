@@ -2,15 +2,14 @@
 // Mechanics Lead's rule): how far off he is noticed in it depends on his gait, a waiting ambush does not notice a careful
 // sneaker, and enemies on foot are slowed as he is. THE REAL PLAYER on real input in a flat strip of flagged thicket.
 //
-// The one thing emulated is player.ts's half, which lands after this one (the movement coder): `hiddenRange` by his gait,
-// and the noise of a run or a roll. Everything else — hidden, the reveal timer, the gait — is the real player's own.
+// Nothing is emulated: `hiddenRange` by his gait and the noise of a run or a roll are the real player's own (player.ts).
 import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, InputState, Level, Zone } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { box3, distXZ, type Vec3 } from '../../core/math';
 import { createHeavy } from '../heavy';
 import { denseDepth } from '../shared/growth';
-import { canSee, concealment, movementNoise, springsWaiting, stealthOf, walkerSpeed, type StealthProfile } from '../shared/perception';
+import { canSee, concealment, movementNoise, springsWaiting, stealthOf, walkerSpeed } from '../shared/perception';
 import { stubShuriken } from '../shared/testing/stubs';
 import { HEAVY, MOVE, NINJA, STEALTH } from '../shared/tuning';
 import type { NinjaActor } from './index';
@@ -18,19 +17,9 @@ import { at, flatLevel, setupReal, spawn, zone, type World } from './testkit';
 
 const PI = Math.PI;
 const strip = (dense: boolean): Level => flatLevel([], [{ ...zone('thicket', box3(-30, -1, -30, 30, 8, 30)), ...(dense ? { dense: true } : {}) } as Zone]);
-type P = World['player'] & { stealth(): StealthProfile };
 
-/** player.ts's half: the seen range by gait, and a run's noise. */
+/** (the player publishes his own half: player.ts) */
 function wire(w: World): World {
-  const p = w.player as P;
-  const real = p.stealth.bind(p);
-  p.stealth = () => {
-    const s = real();
-    if (denseDepth(w.ctx(), p.pos) <= 0) return s;
-    const sp = Math.hypot(p.vel.x, p.vel.z), D = STEALTH.dense;
-    const running = !s.sneaking && sp > MOVE.walkSpeed + 0.25;
-    return { ...s, hiddenRange: s.sneaking ? D.seenSneak : running ? D.seenRun : D.seenWalk, noiseRadius: running ? D.noiseRun : s.noiseRadius };
-  };
   return w;
 }
 const build = (spawns: EnemySpawn[], player: Vec3, dense = true, yaw = 0) => wire(setupReal(spawns, player, strip(dense), yaw) as unknown as World);

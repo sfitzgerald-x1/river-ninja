@@ -1,0 +1,106 @@
+// DENSE GROWTH, the player's half of its stealth (user: "you can use stealth effectively in it"): what he publishes in it.
+// How far off he is seen goes by his gait, a run and a roll begun inside are heard further, an attack reveals him as in a
+// thicket, and the HUD calls him hidden only while he sneaks. Outside it nothing changes.
+import { describe, expect, it } from 'vitest';
+import type { Action, Level, Zone } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
+import { FIXED_DT } from '../../core/contract';
+import { box3 } from '../../core/math';
+import { Sim } from '../../core/sim';
+import { terrainFromFn } from '../../core/terrain';
+import { makeTestLevel } from '../../core/testLevel';
+import { createCombatKit } from '../combat';
+import { at, flatLevel, setupReal, spawn, zone } from '../enemies/testkit';
+import { STEALTH } from '../shared/tuning';
+import { createPlayer } from './index';
+
+type Kind = 'dense' | 'thicket' | 'open';
+function world(kind: Kind) {
+  const L: Level = makeTestLevel();
+  L.solids.length = 0;
+  L.spawns.enemies = [];
+  const Q = L as unknown as Record<string, unknown>;
+  for (const k of ['zones', 'rivers', 'forts', 'decor', 'checkpoints']) Q[k] = [];
+  Q.terrain = terrainFromFn(-60, -60, 5, 25, 25, () => 0);
+  if (kind !== 'open') Q.zones = [{ id: 1, kind: 'thicket', box: box3(-20, -1, -20, 20, 8, 40), ...(kind === 'dense' ? { dense: true } : {}) } as Zone];
+  const sim = new Sim(L), p = createPlayer({ spawn: { x: 0, y: 0, z: 0 }, yaw: 0, combat: createCombatKit().combat });
+  sim.add(p);
+  const step = (down: Action[], n: number, pressed: Action[] = [], walk = false): void => {
+    for (let i = 0; i < n; i++) {
+      const inp = scriptedInput(down, i === 0 ? pressed : [], [], 0);
+      if (walk) inp.move = { x: 0, y: 0.4 };
+      sim.step(inp, FIXED_DT);
+    }
+  };
+  step([], 90); // (the spawn-in)
+  return { p, step };
+}
+const D = STEALTH.dense;
+
+describe('dense growth: what the player publishes', () => {
+  it('hidden at every gait, seen from as far as that gait gives away; a run is heard at 12 m', () => {
+    const w = world('dense');
+    expect(w.p.stealth()).toMatchObject({ hidden: true, hiddenRange: D.seenWalk, noiseRadius: 0 }); // (standing)
+    w.step(['forward', 'sneak'], 90);
+    expect(w.p.stealth()).toMatchObject({ sneaking: true, hidden: true, hiddenRange: D.seenSneak, noiseRadius: 0 });
+    w.step(['forward'], 90, [], true);
+    expect(w.p.stealth()).toMatchObject({ sneaking: false, hidden: true, hiddenRange: D.seenWalk, noiseRadius: STEALTH.noiseWalk });
+    w.step(['forward'], 90);
+    expect(w.p.stealth()).toMatchObject({ hidden: true, hiddenRange: D.seenRun, noiseRadius: D.noiseRun });
+    w.step(['forward', 'sprint'], 90);
+    expect(w.p.stealth()).toMatchObject({ hidden: true, hiddenRange: D.seenRun, noiseRadius: D.noiseRun });
+  });
+  it('a roll begun inside is seen and heard as a run, sneak key held or not; the same roll outside is not', () => {
+    for (const keys of [['forward'], ['forward', 'sneak']] as Action[][]) {
+      const roll = (kind: Kind) => {
+        const w = world(kind);
+        w.step(keys, 60);
+        w.step(keys, 6, ['dodge']);
+        return w.p.stealth();
+      };
+      expect(roll('dense')).toMatchObject({ sneaking: false, hiddenRange: D.seenRun, noiseRadius: D.noiseRun });
+      const open = roll('open');
+      expect(open.noiseRadius).toBe(STEALTH.noiseRun);
+      expect(open.hiddenRange).toBeUndefined();
+    }
+  });
+  it('a waiting ambush 9 m off misses him sneaking, and springs when he rolls with the sneak key held', () => {
+    const run = (roll: boolean): number => {
+      const L = flatLevel([], [{ ...zone('thicket', box3(-30, -1, -30, 30, 8, 30)), dense: true } as Zone]);
+      const w = setupReal([spawn(3101, at(0, 0, 0), 0, { groupId: 31, ambush: { at: at(0, 0, 4), radius: 9 } })], at(8.2, 0, 3.6), L, 0);
+      for (let i = 0; i < 60; i++) w.step(scriptedInput(['sneak']));
+      expect(w.events('ambush').length, 'sneaking').toBe(0);
+      for (let i = 0; i < 30; i++) w.step(scriptedInput(['forward', 'sneak'], roll && i === 0 ? ['dodge'] : []));
+      return w.events('ambush').length;
+    };
+    expect(run(false)).toBe(0);
+    expect(run(true)).toBe(1);
+  });
+  it('an attack gives him away for thicketRevealTime, then he is hidden again', () => {
+    const w = world('dense');
+    w.step(['sneak'], 30);
+    w.step(['sneak'], 1, ['attack']);
+    w.step(['sneak'], 3);
+    expect(w.p.stealth().hidden).toBe(false);
+    expect(w.p.stealth().hiddenRange).toBeUndefined();
+    w.step(['sneak'], Math.ceil((STEALTH.thicketRevealTime + 1) / FIXED_DT));
+    expect(w.p.stealth()).toMatchObject({ hidden: true, hiddenRange: D.seenSneak });
+  });
+  it('the HUD says hidden only while he sneaks', () => {
+    const w = world('dense');
+    w.step(['forward'], 60);
+    expect(w.p.hud().hidden).toBe(false);
+    w.step(['forward', 'sneak'], 90);
+    expect(w.p.hud().hidden).toBe(true);
+  });
+  it('an ordinary thicket and open ground publish no range of their own, and the HUD reads as before', () => {
+    const t = world('thicket');
+    t.step(['forward'], 60);
+    expect(t.p.stealth()).toMatchObject({ hidden: true, noiseRadius: STEALTH.noiseThicketRun });
+    expect('hiddenRange' in t.p.stealth()).toBe(false);
+    expect(t.p.hud().hidden).toBe(true);
+    const o = world('open');
+    o.step(['forward'], 60);
+    expect(o.p.stealth()).toEqual({ sneaking: false, hidden: false, noiseRadius: STEALTH.noiseRun });
+  });
+});

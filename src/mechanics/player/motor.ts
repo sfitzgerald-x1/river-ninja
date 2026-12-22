@@ -2206,7 +2206,7 @@ export class Motor implements MotorView {
       if (was === 0) this.denseSprint = this.clearSprint >= LOCAL.denseSprintEarn ? clamp(speed, run, MOVE.sprintSpeed) : 0;
       this.clearSprint = 0;
     } else if (!this.sprintHeld || speed <= run) this.clearSprint = 0;
-    else if (this.mode !== 'dodge' && this.mode !== 'airDash') this.clearSprint += dt;
+    else if (this.mode !== 'dodge' && this.mode !== 'airDash' && !this.crouched) this.clearSprint += dt; // (nor is a slide's overspeed with the sprint key held)
     if (this.denseSprint > 0) {
       this.denseSprint = run + (this.denseSprint - run) * Math.exp(-dt / LOCAL.denseSprintOut);
       if (!this.sprintHeld || speed <= run || this.denseSprint < run + 0.1) this.denseSprint = 0;

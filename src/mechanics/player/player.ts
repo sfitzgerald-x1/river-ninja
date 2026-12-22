@@ -7,6 +7,7 @@ import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
 import { EVADED, Health, NO_HIT, WITHHELD, type EvadeReason, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import { denseDepth } from '../shared/growth';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
 import { arriveOnCap } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
@@ -111,6 +112,12 @@ export class Player implements PlayerActor {
   private revealT = 0;
   /** Inside a 'thicket' zone after the last step (sprint / run rustle louder there). */
   private inThicket = false;
+  /** In DENSE growth after the last step (shared/growth.ts): concealed at every gait, to `hiddenRange` (his gait's). */
+  private inDense = false;
+  private hiddenRange: number | undefined = undefined;
+  /** The running roll began inside dense growth: it is heard as far as a run there. */
+  private rollDense = false;
+  private wasRolling = false;
   /** The third-person camera of the last step's input (perception.inPlayerView); null before the first step. */
   private cam: PlayerCamera | null = null;
   /** The motor's control cues of the last step (HudView.affordances). */
@@ -342,8 +349,10 @@ export class Player implements PlayerActor {
     // PHASE (still): invisible and undetectable — hidden, untargetable (so it also passes through bodies), silent
     if (this.phased) return { sneaking: this.body.sneaking, hidden: true, untargetable: true, phased: true, noiseRadius: 0 };
     // VANISH (the Phase step's blink): untargetable — no body contact — without the still Phase's other rules
-    if (this.vanish) return { sneaking: this.body.sneaking, hidden: this.hidden, untargetable: true, noiseRadius: this.noise };
-    return { sneaking: this.body.sneaking, hidden: this.hidden, noiseRadius: this.noise };
+    const p: StealthProfile = { sneaking: this.body.sneaking, hidden: this.hidden, noiseRadius: this.noise };
+    if (this.vanish) p.untargetable = true;
+    if (this.hidden && this.hiddenRange !== undefined) p.hiddenRange = this.hiddenRange;
+    return p;
   }
   hud(): PlayerHud {
     const c = this.combat.hud();
@@ -351,7 +360,7 @@ export class Player implements PlayerActor {
     const live = this.alive() && !this.spawning;
     const affordances: ControlCue[] = [];
     if (live) for (const a of [...this.cues, ...(c.affordances ?? [])]) if (!affordances.includes(a)) affordances.push(a);
-    return { ...c, hp: this.health.hp, maxHp: this.health.max, hidden: this.hidden, dead: !this.alive(), affordances };
+    return { ...c, hp: this.health.hp, maxHp: this.health.max, hidden: this.hidden && (!this.inDense || this.body.sneaking || this.phased), dead: !this.alive(), affordances }; // (in dense growth only a sneak reads as hidden: a walk is seen from 6 m, a run from 12)
   }
   /** The directive in force this step (debug HUD). */
   currentDirective(): Readonly<MotorDirective> {
@@ -744,9 +753,17 @@ export class Player implements PlayerActor {
     // directive in force became FREE); quiet poses (assassinations) never reveal
     const revealing = !!d.anim && !d.quiet;
     if (revealing) this.revealT = STEALTH.thicketRevealTime;
-    const cover = concealment(ctx.physics, b, m.sneaking);
+    const wasDense = this.inDense;
+    const cover = concealment(ctx.physics, b, m.sneaking, denseDepth(ctx, m.pos));
     this.inThicket = cover === 'thicket';
-    const revealed = revealing || (cover === 'thicket' && this.revealT > 0);
+    this.inDense = cover === 'dense';
+    const rolling = m.mode === 'dodge';
+    if (rolling && !this.wasRolling) this.rollDense = wasDense;
+    this.wasRolling = rolling;
+    // dense growth: how far off he is seen, by his gait (anything faster than a walk, or off the ground at speed, is a run)
+    const D = STEALTH.dense;
+    this.hiddenRange = !this.inDense ? undefined : m.sneaking ? D.seenSneak : rolling || m.speedXZ() > MOVE.walkSpeed + 0.25 ? D.seenRun : D.seenWalk;
+    const revealed = revealing || ((this.inThicket || this.inDense) && this.revealT > 0);
     this.hidden = cover !== null && !revealed;
     // MotorDirective.quiet (assassinations): the motor's own noise is 0; only the directive's noise counts
     const quiet = dd.quiet || d.quiet; // (d: the directive the motor stepped with, before any interrupt strip)
@@ -1234,10 +1251,10 @@ export class Player implements PlayerActor {
       else {
         // shared bands (plan §9.1): a held sprint counts as sprinting from just under run speed; thickets rustle louder
         const band = m.sprinting && sp > MOVE.runSpeed * 0.95 ? Math.max(sp, MOVE.runSpeed + 0.3) : sp;
-        n = movementNoise(band, false, this.inThicket, MOVE.runSpeed, MOVE.walkSpeed);
+        n = movementNoise(band, false, this.inThicket, MOVE.runSpeed, MOVE.walkSpeed, this.inDense);
       }
       if (m.wading) n *= MOVE.waterNoiseMul; // shallow water is loud, sneaking or not
-    } else if (m.mode === 'slide' || m.mode === 'wallRun' || m.mode === 'dodge') n = STEALTH.noiseRun;
+    } else if (m.mode === 'slide' || m.mode === 'wallRun' || m.mode === 'dodge') n = m.mode === 'dodge' && this.rollDense ? STEALTH.dense.noiseRun : STEALTH.noiseRun;
     else if (m.mode === 'swim' && sp >= 0.5) n = STEALTH.noiseWalk;
     else if (m.steepSliding && m.mode === 'air' && sp > STEEP.noiseSpeed) n = STEALTH.noiseRun; // sliding scree is audible
     if (landImpact > STEALTH.noiseLandSpeed) n = Math.max(n, STEALTH.noiseLand);
