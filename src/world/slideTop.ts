@@ -55,6 +55,11 @@ export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, le
     returns: true,
   },
   {
+    name: "gate 1's lintel",
+    why: "the last 0.3 m of the lintel over the palace's first gate, 2.8 m deep from wall end to wall end: 8.5 m over anything he can stand on before it, no place to stand (the lead, f45be53b)",
+    is: (s) => s.tag === 'court-coping' && s.box.min.z === 787.8 && s.box.max.z === 790.6 && s.box.min.x > 24 && s.box.max.x < 32 && s.box.max.y === 80,
+  },
+  {
     name: "the forecourt bell's dome",
     why: 'a toppled bronze bell: a round dome 2.4 m across, never flat footing (the lead\'s sheet, last-watch draft 2)',
     // the palace's bell record, by its own tag, shape and spot (FORECOURT.bell, (−15, 919)) — not a generic tag
