@@ -76,12 +76,12 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       expect(got.map((s) => [s.tag, r3(s.box.min.x), r3(s.box.min.y), r3(s.box.min.z), r3(s.box.max.x), r3(s.box.max.y), r3(s.box.max.z)])).toEqual(PIECES);
       // his eleven solids are CONTIGUOUS, in order, with exactly these first ids (as they were measured, = main's own
       // build); everything after them is a piece appended at a LATER rank, by its tag (the Empress's palace galleries,
-      // rank 3; the back gate's east wing, rank 4), or a solid of a leg's LATE structure (`LegStructures.late`, applied
+      // rank 3; the back gate's east wing, rank 4; the slide-off coping on his gatehouse's roof), or a solid of a leg's LATE structure (`LegStructures.late`, applied
       // after everything: the cemetery) by the id range `applyLeg` recorded on it — excused by name, not by count
       const ids = got.map((s) => s.id);
       expect(ids).toEqual(ids.map((_, i) => ids[0] + i));
       expect(ids[0]).toBe(RONIN_FIRST[seed]);
-      const LATER = new Set(['palace-gallery', 'palace-wall']);
+      const LATER = new Set(['palace-gallery', 'palace-wall', 'gatehouse-coping']);
       type LateOf = { late?: { structures: { applied?: { solids: [number, number] } } }[] };
       const lateRanges = (JOURNEY_PARTS.get(level)?.legs ?? []).flatMap((s) => (s as unknown as LateOf).late ?? []).map((a) => a.structures.applied?.solids).filter((r): r is [number, number] => !!r);
       const isLate = (id: number) => lateRanges.some(([a, b]) => id >= a && id < b);
