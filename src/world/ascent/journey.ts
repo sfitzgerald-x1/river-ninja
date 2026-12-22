@@ -5,6 +5,7 @@
 // (`applyLeg`). Arenas 2–4 are not built yet (their conversion is in flight): the Empress's court stands CLOSED — walled,
 // its gate shut under a gatehouse — so the road ends visibly at a closed door; nothing spawns beyond it. The level is
 // marked a PREVIEW (name and `preview: true`) so the shell can label the run and keep it out of best times.
+import { copeRoninRoof } from './roninRoof';
 import type { Level } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
 import { applyLeg, idsAbove } from '../journey/apply';
@@ -171,6 +172,9 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
     const g = (P?.legs.find((s) => s.leg === 3)?.checks as { gorge?: { west: Box3; east: Box3 } } | undefined)?.gorge;
     if (g) { g.west.min.x -= GORGE_OUTER; g.east.max.x += GORGE_OUTER; }
   }
+  // THE HOLLOW RONIN's GATEHOUSE ROOF: a slide-off coping, so nobody stands on it (`roninRoof.ts`). Before the legs' late pieces,
+  // which stay the last solids of all; its stones take ids nobody uses, so no id moves
+  copeRoninRoof(level);
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
   // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
   if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }

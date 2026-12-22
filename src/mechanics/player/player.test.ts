@@ -1,6 +1,6 @@
 // The Player seam (plan §1.1): the shared.test.ts "player seam (StubPlayer reference)" tests re-run against createPlayer,
 // plus the receiveHit flow, hazards, checkpoints, regen, events and the animProgress rule (plan §1.6).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import type { GameEvents } from '../../core/contract';
 import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
@@ -233,6 +233,8 @@ describe('receiveHit flow + health', () => {
   });
 
   it('regenerates one pip per regenInterval after regenDelay without damage (HEALTH: the REWARD numbers)', () => {
+    HEALTH_RULES.regenByWaiting = true; // (off in the game: REWARD.regenByWaiting)
+    onTestFinished(() => { HEALTH_RULES.regenByWaiting = false; });
     const r = setup();
     r.slash();
     (r.d as unknown as { aware: string }).aware = 'unaware'; // (HEALTH: an alert dummy is an engaged hostile — no regen)
