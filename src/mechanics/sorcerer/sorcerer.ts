@@ -914,6 +914,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private sees(ctx: SimContext, x: number, z: number, P: Vec3): boolean {
     return ctx.physics.lineOfSight({ x, y: this.floor(ctx, x, z) + SORCERER.height + PALM, z }, { x: P.x, y: P.y + 1, z: P.z });
   }
+  /** TWO OF HIM KEEP APART: how much too near x / z is to another living sorcerer (m; 0 = far enough, or he is alone). */
+  private crowd(ctx: SimContext, x: number, z: number): number {
+    let most = 0;
+    if (SORCERER.apart > 0) for (const a of ctx.actors) if (a !== this && a instanceof SorcererActor && a.alive() && !a.retired) most = Math.max(most, SORCERER.apart - Math.hypot(x - a.pos.x, z - a.pos.z));
+    return most;
+  }
   /**
    * KEEPING HIS DISTANCE. While the distance suits him he drifts sideways at walking pace. Too near, too far or without a
    * clear line, he takes the bearing that mends it best. A player who gets under him is left behind in one committed DART:
@@ -928,6 +934,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (d < S.dart.within && this.act !== 'charge' && ctx.time >= this.dartAt && this.dart(ctx, P, d)) return;
     const clear = this.sees(ctx, this.pos.x, this.pos.z, P);
     if (d >= S.keepMin && d <= S.keepMax && clear) {
+      // (crowded by the other one, he drifts to the side that leads away from him)
+      if (this.crowd(ctx, this.pos.x, this.pos.z) > 0) {
+        const t = { x: (this.pos.z - P.z) / d, z: -(this.pos.x - P.x) / d };
+        this.side = this.crowd(ctx, this.pos.x + t.x, this.pos.z + t.z) <= this.crowd(ctx, this.pos.x - t.x, this.pos.z - t.z) ? 1 : -1;
+      }
       // (cut off by the screen's edge, and farther off he would not be: there, so that his cast can be seen)
       const out = { x: (this.pos.x - P.x) / d, z: (this.pos.z - P.z) / d };
       const more = S.keepMax - 0.3 - d;
@@ -944,7 +955,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.planAt = ctx.time + SORCERER_AI.replan;
     const cost = (x: number, z: number): number => {
       const q = Math.hypot(x - P.x, z - P.z);
-      return (q < S.keepMin ? (S.keepMin - q) * 3 : q > S.keepMax ? (q - S.keepMax) * 2 : 0) + (this.sees(ctx, x, z, P) ? 0 : 8);
+      return (q < S.keepMin ? (S.keepMin - q) * 3 : q > S.keepMax ? (q - S.keepMax) * 2 : 0) + (this.sees(ctx, x, z, P) ? 0 : 8) + this.crowd(ctx, x, z) * 1.5;
     };
     let best: { x: number; z: number } | null = null;
     let least = Infinity;
@@ -979,7 +990,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       // (round him rather than over his head, when there is a choice)
       const t = clamp((P.x - this.pos.x) * f.x + (P.z - this.pos.z) * f.z, 0, len);
       const pass = Math.hypot(this.pos.x + f.x * t - P.x, this.pos.z + f.z * t - P.z);
-      const v = Math.hypot(x - P.x, z - P.z) - (d > 2.5 && pass < 2.5 ? 12 : 0) - (this.sees(ctx, x, z, P) ? 0 : 6);
+      const v = Math.hypot(x - P.x, z - P.z) - (d > 2.5 && pass < 2.5 ? 12 : 0) - (this.sees(ctx, x, z, P) ? 0 : 6) - this.crowd(ctx, x, z);
       if (v <= most) continue;
       most = v;
       best = { x: f.x, z: f.z };

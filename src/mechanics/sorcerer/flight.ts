@@ -76,6 +76,14 @@ export class Ground {
     const t = ctx.physics.terrainHeight(x, z);
     return SORCERER.overWater ? Math.max(t, ctx.physics.waterAt(x, z)?.surfaceY ?? t) : t;
   }
+  /** Is the ground at x / z a face, a brink or its foot (it changes by more than 2 m within 1 m)? Judged by the place, never by his step:
+   *  by short steps, or going along it, he crept over a cliff's edge and found no way back. Water hides what lies under it. */
+  private sheer(ctx: SimContext, x: number, z: number): boolean {
+    const ph = ctx.physics;
+    const r = FLIGHT.probe;
+    const steep = (h: (x: number, z: number) => number) => Math.hypot(h(x + r, z) - h(x - r, z), h(x, z + r) - h(x, z - r)) > 2 * FLIGHT.cliff;
+    return steep((a, b) => ph.terrainHeight(a, b)) && steep((a, b) => this.top(ctx, a, b));
+  }
   /** The height of the ground he would hover over at x / z, or null when he may not be there. */
   at(ctx: SimContext, x: number, z: number): number | null {
     if (Math.hypot(x - this.post.x, z - this.post.z) > SORCERER.leash) return null;
@@ -86,6 +94,7 @@ export class Ground {
     const ph = ctx.physics;
     const s = FLIGHT.side;
     const t = this.top(ctx, x, z);
+    if (this.sheer(ctx, x, z)) return null;
     if (SORCERER.overWater) {
       if (ph.inZone({ min: { x: x - s, y: t - 0.5, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'killVolume') || this.farBank(ctx, x, z)) return null;
     } else {

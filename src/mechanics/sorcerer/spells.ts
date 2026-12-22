@@ -32,6 +32,7 @@ export const SORCERER = {
   cross: 6, // m/s along the way between the place where he waits and his fighting ground, when they are two (EnemySpawn.fightAt)
   dart: { within: 8, speed: 18, reach: 13, every: 0.4 }, // (every 0.8: a sprinter was under him 37 % of the time, nearly all of it at the edge of his ground; at 0.4 never) a player this near (m) is left behind in one committed dart, past him if there is no room behind; s between darts
   overWater: true as boolean, // water counts as open ground (never the far bank), and he keeps his height above its surface
+  apart: 8 as number, // m two of him keep between them, where they can (0 = no such rule; one alone never asks)
   leash: 22, // m from his post: his own ground (see `Ground` in flight.ts for the lines he never crosses)
   // --- his rhythm ---
   charge: 1.2, // the tell, as long as the Empress's
