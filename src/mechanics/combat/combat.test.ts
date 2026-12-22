@@ -1,4 +1,5 @@
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { AUTO } from './autoTarget';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import type { Action } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -26,6 +27,8 @@ const lightStick = <T extends { move: { x: number; y: number } }>(i: T): T => {
   i.move = { x: i.move.x * 0.4, y: i.move.y * 0.4 };
   return i;
 };
+
+afterEach(() => { AUTO.on = true; });
 
 describe('shadow swipe', () => {
   it('a tap is one swipe; the hit lands only in active frames, once per target, through deliverHit', () => {
@@ -924,6 +927,7 @@ describe('review S5: lock-on loses removed actors and never swallows an unlock e
 
 describe('review S6: the prompt shows only when the assassination can start', () => {
   it('hidden during a swipe (attack does not assassinate then), shown and working after; cleared by an interrupt', () => {
+    AUTO.on = false; // (the row needs a swing that goes the other way: the pick as it was)
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
     // a wall right behind the player stops the untargeted lunge whatever COMBAT.swipes[0].step is, so the player stays
     // within assassinBehindRange of the dummy's back
@@ -1561,6 +1565,7 @@ describe('jump-cancel step: no assassination prompt (the jump keeps priority)', 
   // the swipe swings away from the dummy (a whiff); the cancel point of a plain swipe is what this pins
   useDepth({ whiffCost: false });
   it('attack + jump on the cancel step with a behind opening: one jump, no assassination, no prompt on that step, the press not replayed', () => {
+    AUTO.on = false; // (the row needs a swing that goes the other way: the pick as it was)
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
     w.sim.physics.setDynamicSolids([wall(9001, -21, 0, -0.9, -19, 3, -0.5)]); // keeps the lunge within reach of its back
     w.settle();
