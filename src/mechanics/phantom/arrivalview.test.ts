@@ -5,12 +5,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ThirdPersonCamera } from '../../core/camera';
 import { FIXED_DT, type Action } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
+import { Rng } from '../../core/math';
 import { PHANTOM } from '../shared/tuning';
-import { CAMERA_FRAME, CHEST, inCameraFrame, searchAppearPoint, searchInFrame, WHITE_ARRIVAL } from './appear';
+import { CAMERA_FRAME, CHEST, groundTier, inCameraFrame, searchAppearPoint, searchInFrame, WHITE_ARRIVAL } from './appear';
+import { segDist } from '../shared/huntGround';
 import { at, huntField, huntWorldReal, traceOf } from './huntkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-afterEach(() => void Object.assign(WHITE_ARRIVAL, { inView: false, marks: 0, onScreen: 0, fallbacks: 0 }));
+afterEach(() => void Object.assign(WHITE_ARRIVAL, { inView: false, marks: 0, onScreen: 0, fallbacks: 0, strikes: new Map() }));
 
 function fight(o: { inView: boolean; hunt: boolean; keys?: Action[]; yaw?: (k: number) => number; seconds?: number; activation?: boolean }) {
   WHITE_ARRIVAL.inView = o.inView;
@@ -95,6 +97,52 @@ describe('a white assassin arriving in view', () => {
     expect(off.chosen).toBeTruthy();
     expect(on).toEqual(off);
   });
+
+  it('OPEN GROUND FIRST: the best ground tier with a valid point in the frame, whatever lies nearer its centre; the tiers are exact', () => {
+    const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(0, 0, 40)] } as B) as B, H = f.level.hunts[0];
+    const w = huntWorldReal(f.level, at(5, 0, -20), 0, { activation: true }) as B, p = w.player, r = new Rng(5);
+    w.step(scriptedInput());
+    const segs: B[] = [];
+    for (const id of H.trails) for (let q = f.level.paths.find((c: B) => c.id === id).points, k = 1; k < q.length; k++) segs.push([q[k - 1], q[k]]);
+    const xs = H.bounds.map((q: B) => q.x), zs = H.bounds.map((q: B) => q.z);
+    const tierOf = (x: number, z: number) => {
+      if ((H.glades ?? []).some((g: B) => Math.hypot(x - g.pos.x, z - g.pos.z) <= g.radius)) return 2;
+      let d = Infinity;
+      for (const [a, b] of segs) d = Math.min(d, segDist(x, z, a, b) - (H.trailHalf ?? 2.5));
+      for (const c of H.clearings ?? []) d = Math.min(d, Math.hypot(x - c.pos.x, z - c.pos.z) - c.radius);
+      return d <= 1e-9 ? 0 : d <= 2.5 + 1e-9 ? 1 : 2;
+    };
+    const seen = [0, 0, 0], nearer = { n: 0 };
+    for (let n = 0; n < 300; n++) {
+      const x = r.range(Math.min(...xs) + 9, Math.max(...xs) - 9), z = r.range(Math.min(...zs) + 9, Math.max(...zs) - 9), yaw = r.range(-Math.PI, Math.PI);
+      Object.assign(p.pos, { x, y: w.sim.physics.groundHeight(x, z, 50).y + 0.01, z });
+      const inp = scriptedInput([], [], [], yaw);
+      inp.cameraPos = { x: x - Math.sin(yaw) * 6.3, y: p.pos.y + 2.6, z: z - Math.cos(yaw) * 6.3 };
+      inp.aimDir = { x: Math.sin(yaw) * 0.99, y: -0.15, z: Math.cos(yaw) * 0.99 };
+      p.cam = { pos: { ...inp.cameraPos }, yaw };
+      const ctx = w.sim.context(inp, FIXED_DT), find = (ok?: (t: number) => boolean) => searchInFrame(ctx, null, p, { ...p.pos }, ok && ((q) => ok(tierOf(q.x, q.z))))?.chosen?.pos ?? null;
+      const got = find();
+      if (!got) continue;
+      const tier = tierOf(got.x, got.z);
+      expect(groundTier(ctx, got.x, got.z)).toBe(tier);
+      seen[tier]++;
+      for (let t = 0; t < tier; t++) expect(find((q) => q === t), `a tier ${t} point was in the frame, tier ${tier} chosen`).toBeNull();
+      expect(find((q) => q === tier)).toEqual(got);
+      const worse = find((q) => q > tier), o = (q: B) => inCameraFrame(ctx, p, { x: q.x, y: q.y + CHEST, z: q.z })!;
+      if (worse && o(worse) < o(got)) nearer.n++;
+    }
+    console.log(`[tiers] chosen: open ground ${seen[0]}, the band ${seen[1]}, elsewhere ${seen[2]}; ${nearer.n} times past a nearer point on worse ground`);
+    expect(Math.min(...seen)).toBeGreaterThan(0);
+    expect(nearer.n).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('every strike is on record: in view or fallen back, its tier, whether it was led', () => {
+    WHITE_ARRIVAL.strikes.clear();
+    const on = fight({ inView: true, hunt: true });
+    expect(WHITE_ARRIVAL.strikes.size).toBeGreaterThan(0);
+    for (const q of WHITE_ARRIVAL.strikes.values()) expect(q).toMatchObject({ inView: true, led: false });
+    expect(on.stats.marks).toBe(on.marks.length);
+  }, 120_000);
 
   it('the frame is the game camera’s: 60° high, 16:9 wide', () => {
     expect((Math.atan(CAMERA_FRAME.v) * 360) / Math.PI).toBeCloseTo(60, 6);
