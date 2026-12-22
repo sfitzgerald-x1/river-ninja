@@ -8,6 +8,7 @@ import { GateController } from '../core/gates';
 import { emptyInput } from '../core/input';
 import { Sim } from '../core/sim';
 import { forgetSquads, prepareNav } from '../mechanics/enemies';
+import { forgetWhites } from '../mechanics/phantom';
 import { buildJourney } from '../world';
 import { components } from './registry';
 import { BossFights, dropInFlightProjectiles, resumePlayer, searchReturnPose } from './resume';
@@ -72,7 +73,7 @@ describe('back in a beaten boss’s arena', () => {
       run(2.2, undefined, false);
       const left = sim.actors.filter((a) => group.ids.has(a.id) && a.hp() > 0).map((a) => a.id);
       resetWorld<SimContext, Actor>(sim, point, level.spawns.enemies, fortGroups(level), fights.beaten, [], ctx, {
-        forget: () => { forgetSquads(sim.physics); dropInFlightProjectiles(sim); },
+        forget: () => { forgetSquads(sim.physics); forgetWhites(sim.physics); dropInFlightProjectiles(sim); },
         shut: () => [], refill: () => [], settle: () => undefined,
         spawn: (s) => components.spawnSome(sim, level, s),
       });

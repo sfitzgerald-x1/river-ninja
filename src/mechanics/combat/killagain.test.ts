@@ -11,7 +11,8 @@ import { createPlayer } from '../player';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { PlayerOptions } from '../shared/player';
 import { TrainingDummy } from '../shared/testing/stubs';
-import { REWARD } from '../shared/tuning';
+import { COMBAT, REWARD } from '../shared/tuning';
+import { DEPTH } from './depth';
 import { AT, dummy, makeArena, stepAt, useDepth } from './testing';
 
 const real = (o: PlayerOptions) => createPlayer({ ...o, autoRespawn: false }); // (as in the game: it owns the death beat)
@@ -94,6 +95,53 @@ describe('an enemy that comes back at a death pays again; the run counts it once
     expect(ev(w, 'assassinate')).toHaveLength(1);
     expect(ev(w, 'heal')).toHaveLength(0);
     expect(ev(w, 'playerKill')).toHaveLength(0);
+  });
+  it('a BATTLE RESET (he left its ground, its fallen stand again) is not a rewind: however often it resets, each member pays once', () => {
+    const { w, run } = arena();
+    for (const reset of [0, 1, 2]) {
+      if (reset) rewind(w, [50], null); // (he is alive all along: the body stands again and nobody calls forgetKills)
+      hurt(w, 2);
+      w.clear();
+      assassinate(w);
+      expect(ev(w, 'assassinate'), `reset ${reset}`).toHaveLength(1); // (the kill itself works every time…)
+      expect(ev(w, 'heal'), `reset ${reset}`).toHaveLength(reset ? 0 : 1); // (…and only the first one pays)
+      expect(ev(w, 'inkSpill'), `reset ${reset}`).toHaveLength(reset ? 0 : 1);
+      expect(ev(w, 'playerKill'), `reset ${reset}`).toHaveLength(reset ? 0 : 1);
+      expect(run.uniqueKills).toBe(1);
+    }
+    // the control: the same body after a real rewind pays
+    die(w);
+    rewind(w, [50]);
+    hurt(w, 2);
+    w.clear();
+    assassinate(w);
+    expect(ev(w, 'heal')).toHaveLength(1);
+    expect(run.uniqueKills).toBe(1);
+  });
+  it('the downed bonus is once per knockdown, and once more in the life after a rewind (forgetKills), for the ids that came back only', () => {
+    const { w } = arena();
+    w.sim.actors = w.sim.actors.filter((a) => a.id !== 50);
+    const d = new TrainingDummy(dummy(60, AT(-20, 1.8), { awareness: 'alert', yaw: Math.PI, hp: 900 }));
+    const own = d.view.bind(d);
+    d.view = () => ({ ...own(), anim: 'knockdown' }); // (down all along: only forgetKills can give the bonus back)
+    w.sim.add(d);
+    const light = () => {
+      Object.assign(d.pos, { x: w.p.pos.x, y: w.p.pos.y, z: w.p.pos.z + 1.6 });
+      w.step(emptyInput(), 2);
+      w.clear();
+      w.step(w.input([], ['attack']));
+      w.step(emptyInput(), stepAt(1.5)); // (a rest: every one is the first light swing)
+      const hits = ev(w, 'hit').filter((h) => h.targetId === 60);
+      expect(hits).toHaveLength(1);
+      return hits[0].damage as number;
+    };
+    const base = COMBAT.swipes[0].damage;
+    expect(light()).toBeCloseTo(base * DEPTH.downedBonus, 5);
+    expect(light()).toBeCloseTo(base, 5);
+    w.kit.combat.forgetKills([61]);
+    expect(light()).toBeCloseTo(base, 5);
+    w.kit.combat.forgetKills([60]);
+    expect(light()).toBeCloseTo(base * DEPTH.downedBonus, 5);
   });
   it('a living boss\'s escort: every death brings it back, every life of it heals once, the run counts one', () => {
     const { w, run } = arena();

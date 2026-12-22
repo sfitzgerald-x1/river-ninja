@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
 import { forgetSquads, prepareNav, squadsOf } from '../mechanics/enemies';
+import { forgetWhites } from '../mechanics/phantom';
 import { isEnemyActor } from '../mechanics/shared/enemy';
 import { rememberAuthoredZones } from '../mechanics/archer';
 import { fireField } from '../mechanics/shared/fire';
@@ -568,6 +569,7 @@ function rewind(si: SimContext['input']): void {
   const back = resetWorld<SimContext, Actor>(sim, point, worldSpawns, groups, fights.beaten, [...fights.engaged].map(([fortId, enemyId]) => ({ fortId, enemyId })), sim.context(si, FIXED_DT), {
     forget: () => {
       forgetSquads(sim.physics); // (a sprung ambush, held tokens, known bodies)
+      forgetWhites(sim.physics); // (who pursues him, strikes kept for one another)
       dropInFlightProjectiles(sim); // nothing released in the previous life lands in this one
       fire.clear(sim.context(si, FIXED_DT)); // nor does its burning ground
       prevPos.clear(); // (drawn at their posts at once, not sliding there)

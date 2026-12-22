@@ -731,6 +731,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // transient state never outlives an interruption: the rhythm window (no later swipeWindow), an unused riposte, the
     // wall-kick drop window, a queued dodge, the cues of the interrupted moment
     this.cues = [];
+    this.finishTarget = null; // (the HUD reads it before the next update recomputes it: no `Finish` on a body that is gone)
     this.throwTargetNow = null;
     this.window = null;
     this.perfectAt = -Infinity;
@@ -3133,7 +3134,11 @@ export class PlayerCombat implements PlayerCombatModule {
    * again, so each one's next kill pays again — heal, ink spill, streak step, `playerKill`. Called by the game at the
    * rewind, with exactly the ids that came back. Everything kept about the life that ended goes with it: a hit on one of
    * them still waiting to be counted (it could otherwise use up the new life's kill), whether it was aware when
-   * assassinated, and the opening made on it.
+   * assassinated, the opening made on it, its knockdown's spent bonus and the `Finish` prompt on it.
+   * WHEN: after the old actors are retired and before any replacement can take a hit.
+   * ONLY at a death or a reload. Never on a reinforcement spawn, and never on a battle reset (the player left its ground,
+   * its fallen stand again): that is not a rewind, and its edge would be a heal farm. Within one life of the world each
+   * member pays once, however often its battle resets.
    */
   forgetKills(ids: Iterable<number>): void {
     const back = new Set(ids);
@@ -3141,7 +3146,9 @@ export class PlayerCombat implements PlayerCombatModule {
       this.killed.delete(id);
       this.assassinAware.delete(id);
       this.openedBy.delete(id);
+      this.downedBonused.delete(id);
     }
+    if (this.finishTarget && back.has(this.finishTarget.id)) this.finishTarget = null;
     for (let i = this.hitQueue.length - 1; i >= 0; i--) if (back.has(this.hitQueue[i].targetId)) this.hitQueue.splice(i, 1);
   }
 
