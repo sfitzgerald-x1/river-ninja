@@ -1098,6 +1098,9 @@ export class Rig {
     }
     return held;
   }
+  releaseFootLocks() {
+    this.contacts.releaseFootLocks();
+  }
   pose(view: CharacterView, dt: number, clothDt = dt, time?: number) {
     if (this.wisp) {
       this.yaw = view.yaw;
