@@ -169,7 +169,7 @@ describe('Journey palace and sealed shrine',()=>{
   it('retains the bound entrance and every live seal; both shrine wall axes are solid',()=>{
     const seal=[box3(39,52,489,43,56,489.6),box3(29.6,49,488.6,30,66,521.8),box3(30,49,488.6,37,66,489)];
     const fort:Fort={...makeTestLevel().forts[0],id:3,seal};
-    const make=(bossSpawnId:number)=>new FortRites(new T.Group(),{decor:[],forts:[{...fort,bossSpawnId}]},material);
+    const make=(bossSpawnId:number)=>new FortRites(new T.Group(),{forts:[{...fort,bossSpawnId}]},material);
     const closed=make(-1), live=make(903), panels=closed.seals.get(3)!;
     for(const [i,{barrier}] of panels.entries()) {
       const same=live.seals.get(3)![i].barrier.geometry.index!.count===barrier.geometry.index!.count;
@@ -178,6 +178,5 @@ describe('Journey palace and sealed shrine',()=>{
     }
     closed.open(3);
     expect(panels.every(p=>!p.barrier.visible)).toBe(true);
-    closed.dispose();live.dispose();
   });
 });

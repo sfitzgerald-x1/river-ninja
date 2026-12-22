@@ -4,6 +4,7 @@
 import type { Checkpoint, Decor, EnemySpawn, Fall, Level, LegId, LevelPath, ParkourRoute, ParkourStep, River, Solid, TerrainData, Zone } from '../../core/contract';
 import type { Box3 } from '../../core/math';
 import type { AscentLayout } from '../ascent/layout';
+import type { PostStretchJob } from '../ascent/journey';
 
 /** What a leg builder reads: the layout in the level's frame, the final terrain, the relief's lines, the ground built. */
 export interface JourneyCtx {
@@ -58,6 +59,10 @@ export interface LegStructures {
    *  every surviving enemy keeps the id and group it has when nothing is omitted (Sol's review of #428: a save's kill ids and
    *  its heart-pip credit stay on the right enemies) */
   omittedSquads?: { at: number; size: number; key: string }[];
+  /** THE STRETCH's POST PHASE (the terrain coder's hook, the lead's ruling f455a486): jobs `buildJourney` runs after
+   *  `stretchJourney`, in leg order, on the stretched level, its parts (whose `ctx.terrain` is the stretched ground) and the
+   *  stretch's record (undefined with the stretch off) — whatever lives in a strip or straddles a cut is placed there */
+  postStretch?: PostStretchJob[];
   checkpoints: Omit<Checkpoint, 'id' | 'leg'>[];
   paths: Omit<LevelPath, 'leg'>[];
   sections: NonNullable<Level['sections']>;
@@ -74,7 +79,7 @@ export interface LegStructures {
    *  (A late structure's checkpoints are not sorted into route order: they come after the route-order renumbering.) */
   late?: { structures: LegStructures; ninja: number; group: number }[];
   /** Set by `applyLeg`: the solid ids it gave (from ≤ id < to) and each squad's group id. */
-  applied?: { solids: [number, number]; groups: Record<string, number> };
+  applied?: { solids: [number, number]; decor: [number, number]; groups: Record<string, number> };
   /** Structures of ANOTHER leg applied right after this one, each with an EXPLICIT ninja id and group base (so no id or group
    *  number of anything already built moves): leg 1's two ambushers before the Bandit King (ninjas 2300 / 2301, group 300),
    *  carried by leg 4 because only `buildJourney` applies it (today's layout cannot change). */
@@ -117,6 +122,9 @@ export interface JourneyChecks {
   /** a forest ambush OMITTED on this seed (its placement found no place under the rules, either pass): which, and why — the
    *  builder never throws for a placement; the journey's enemy count is per seed (the lead's rule) */
   forestOmitted?: { key: string; why: string }[];
+  /** F5's hides the stretch's first cut carried north of their trigger, re-placed beside it on the stretched ground (a
+   *  named move, ids kept): the carried posts → the new ones */
+  f5Stretched?: { from: { x: number; z: number }[]; to: { x: number; z: number; yaw: number }[] };
   /** which pass of the two-pass search placed each forest-loop ambush (1: the rules as built; 2: the widened fight-square test) */
   forestPlaced?: { key: string; pass: number }[];
   f3Moved?: { from: { x: number; z: number }[]; to: { x: number; z: number; yaw: number }[] };
