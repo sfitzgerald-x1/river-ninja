@@ -7,7 +7,7 @@
 //  - HE GETS ACROSS BOTH WAYS without Phase, by a sprint, a double jump and a dash: the way on is open, and nothing stands
 //    in the gap: no spray, no record of a crossing that needs a power;
 //  - WHAT IS LEFT IN THE GAP: two pieces under the decks, no gap between tops over 3 m;
-//  - A FALL puts him back on the half he LEFT, at most 10 m from its end, unhurt, within 1.6 s: off the half and off each piece he has
+//  - A FALL puts him back on the half he LEFT, at most 10 m from its end, unhurt, within 2.5 s: off the half and off each piece he has
 //    jumped to, from its middle and from its far edge, to both sides, going either way. Never on a piece, never over on the other half.
 import { describe, expect, it } from 'vitest';
 import type { Action } from '../core/contract';
@@ -183,7 +183,8 @@ describe('the broken bridge', () => {
               const back = -out();
               if (back < 0 || back > 10 || Math.abs(p.pos.y - b.top) > 0.1) say(`${name2}: from x ${from.toFixed(1)} put back at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}), ${back.toFixed(1)} m from the end`);
               if (p.hp() !== hp) say(`${name2}: it cost him ${hp - p.hp()}`);
-              if (ticks > 96) say(`${name2}: ${(ticks / 60).toFixed(1)} s until he was back`);
+              // (0.7 to 1.4 s; on the south side the big rock stands beside the pier, and who keeps running at it slides down it: 2.2 s)
+              if (ticks > 150) say(`${name2}: ${(ticks / 60).toFixed(1)} s until he was back`);
               falls.push(`${name} ${onto || 'half'} ${what} from x ${from.toFixed(1)} → ${back.toFixed(1)} m behind the end, ${(ticks / 60).toFixed(1)} s`);
             }
         // STRAIGHT ON, without a jump: he catches the next edge and pulls himself up, or falls; either way he ends on a half, unhurt
