@@ -58,12 +58,12 @@ export class FoliageFade {
             #endif
           #endif`);
       if(brush) {
-        // Overlap in object space. A screen-door pattern on short, broken
-        // shapes crawls across the riverbank when the camera turns.
+        // Only detail (+1) retires. Common strokes (0) stay full size;
+        // fern rims (-1) widen as their fine pinnae fold away.
         shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`$&
           float blend=smoothstep(${BRUSH.start}.,${BRUSH.end}.,length(groveDelta));
-          float span=brushDetail.w>.5 ? 1.-blend : blend;
-          transformed=mix(brushDetail.xyz,transformed,smoothstep(0.,.72,span)*vGroveBand.x);`);
+          float span=brushDetail.w>.5 ? 1.-blend : brushDetail.w<-.5 ? mix(.07,1.,blend) : 1.;
+          transformed=mix(brushDetail.xyz,transformed,span*vGroveBand.x);`);
         return;
       }
       shader.fragmentShader = screenDoor + '\n' + shader.fragmentShader.replace(shaderMain, `$&
