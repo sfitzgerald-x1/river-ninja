@@ -23,7 +23,7 @@ export interface Sapling {
   tag?: string;
 }
 
-export function cultivar(kind: Sapling['kind'], seed: number, height: number, tag?: string) {
+export function cultivar(kind: Sapling['kind'], seed: number, height: number, tag?: string, summerWood=false) {
   const h = Math.imul(seed ^ (seed >>> 16), 0x45d9f3b) >>> 0;
   if (kind === 'blossom') {
     // The multiplier is divisible by three. Skip low bits so a row of
@@ -31,7 +31,8 @@ export function cultivar(kind: Sapling['kind'], seed: number, height: number, ta
     if (tag==='sakura-trail' || tag==='sakura-wall') return `${tag}_${1+((h >>> 6)%3)}`;
     return `CherryBlossom_${1 + ((h >>> 6) % 5)}`;
   }
-  if (kind === 'maple' || kind === 'summer') return `${kind==='summer'?'Summer':'Maple'}_${1 + ((h >>> 7) % 6)}`;
+  if (kind === 'summer') return `Summer_${1 + ((h >>> 7) % (summerWood ? 2 : 6))}`;
+  if (kind === 'maple') return `Maple_${1 + ((h >>> 7) % 6)}`;
   // The gate banks are a stand of two pines, not the valley's entire kit.
   // Reuse those near/mid draws, retaining the recorded height, turn and bark.
   if (tag === 'gates-wood') return `Pine_${2 + (h & 1)}`;
@@ -44,6 +45,7 @@ export function cultivar(kind: Sapling['kind'], seed: number, height: number, ta
 type Part = { geometry: T.BufferGeometry; material: T.Material; reduced?: T.BufferGeometry; shadow?: T.BufferGeometry };
 interface ForestKit {
   variants:Map<string,Part[]>;
+  summerWood?:boolean;
   fullCherry?(key:string):void;
   dispose():void;
 }
@@ -125,7 +127,7 @@ class Tier {
 /** One file shares the bark and cutout textures across all variants.
  * Quantization inserts an offset and a scale at the parent node. Bake that once,
  * in float space, so all daughter meshes can use one decor transform. */
-export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, winterBloom=false, fade=new FoliageFade()):Promise<ForestKit> {
+export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, winterBloom=false, fade=new FoliageFade(), summerWood=false):Promise<ForestKit> {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   // Relative production builds share this chunk under dist/assets/ between
   // game.html and pages/*.html. Their document-relative roots differ.
@@ -173,7 +175,7 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
   // Keep the kit's actual bark and cutout textures; replant the stamps on
   // tapered limbs instead of superimposing three full trunks per fork.
   const seasonal = new Set<T.Material>();
-  for (const summer of [false,true]) for (let i = 0; i < 6; i++) {
+  for (const summer of [false,true]) for (let i = 0; i < (summer && summerWood ? 2 : 6); i++) {
     const source = `${i < 3 ? 'CommonTree' : 'TwistedTree'}_${i % 3 + 1}`;
     variants.set(`${summer?'Summer':'Maple'}_${i + 1}`, variants.get(source)!.map(part => {
       if (!(part.material instanceof T.MeshLambertMaterial) || !part.material.alphaTest) return part;
@@ -186,16 +188,23 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
       return { geometry: part.geometry, material };
     }));
   }
-  // Share the two hardwood seasons' reductions too. Keep the original
-  // bark material on conifers and leaders, which have no morph attribute.
-  const grafts=new Map<string,ReturnType<typeof sprig>>();
-  const reductions=new Map<T.BufferGeometry,T.BufferGeometry>();
-  const shadows=new Map<T.BufferGeometry,T.BufferGeometry>();
+  // The old green wood borrows autumn's branches and reduced geometry.
+  // Dense maze grafts use the same bark wash but own their lighter meshes.
   const bark=new Map<T.Material,T.MeshLambertMaterial>();
   for(const [key,parts] of variants) if(/^(CherryBlossom|Maple|Summer)_/.test(key)) {
-    const family=key.replace('Summer','Maple'), cherry=key.startsWith('Cherry');
-    const graft=grafts.get(family)??sprig((cherry?731:267)+Number(key.at(-1)),cherry);
-    grafts.set(family,graft);
+    const cherry=key.startsWith('Cherry'), summer=key.startsWith('Summer');
+    if(summer && !summerWood) {
+      const autumn=variants.get(key.replace('Summer','Maple'))!;
+      for(let i=0;i<parts.length;i++) {
+        const {material}=parts[i];
+        if(material.alphaTest) {
+          material.defines={...material.defines,INK_CROWN_END:crownEnd,INK_CROWN_WIDTH:crownWidth};
+          parts[i]={...autumn[i],material};
+        } else parts[i]=autumn[i];
+      }
+      continue;
+    }
+    const graft=sprig((cherry?731:267)+Number(key.at(-1)),cherry,summer);
     for(let i=0;i<parts.length;i++) {
       const {material}=parts[i];
       if(!(material instanceof T.MeshLambertMaterial)) continue;
@@ -211,10 +220,8 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
         ink=bark.get(material)!;
       }
       ink.defines={...ink.defines,INK_CROWN_END:crownEnd,INK_CROWN_WIDTH:crownWidth};
-      const reduced=reductions.get(geometry)??reduceCrown(geometry,!!material.alphaTest);
-      reductions.set(geometry,reduced);
-      const shadow=shadows.get(geometry)??crownShadow(reduced);
-      shadows.set(geometry,shadow);
+      const reduced=reduceCrown(geometry,!!material.alphaTest,{summer});
+      const shadow=crownShadow(reduced);
       parts[i]={geometry,material:ink,reduced,shadow};
     }
   }
@@ -239,7 +246,7 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
   // Allocate only the tagged shapes in this level. All six share one
   // pair of washes and the original kit's bark and blossom textures.
   let inks:T.Material[]|undefined;
-  return { variants, fullCherry(key:string) {
+  return { variants, summerWood, fullCherry(key:string) {
     inks??=variants.get('CherryBlossom_1')!.map(({material})=>{
       const ink=cherryInk(material as T.MeshLambertMaterial,fade);
       seasonal.add(ink);
@@ -248,17 +255,19 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
     const {leaf,branch}=sakura(791+Number(key.at(-1)),key.startsWith('sakura-wall'));
     variants.set(key,inks.map(material=>{
       const geometry=material.alphaTest ? leaf : branch;
-      const reduced=reduceCrown(geometry,!!material.alphaTest,true);
+      const reduced=reduceCrown(geometry,!!material.alphaTest,{fullCherry:true});
       const shadow=crownShadow(reduced);
-      geometry.addEventListener('dispose',()=>{ reduced.dispose();shadow.dispose(); });
       return {material,geometry,reduced,shadow};
     }));
   }, dispose() {
-    for (const [name, parts] of variants) if (!name.startsWith('Summer_')) {
-      for (const part of parts) part.geometry.dispose();
+    for (const [name, parts] of variants) {
+      if (!summerWood && name.startsWith('Summer_')) continue;
+      for (const part of parts) {
+        part.geometry.dispose();
+        part.reduced?.dispose();
+        part.shadow?.dispose();
+      }
     }
-    for (const g of reductions.values()) g.dispose();
-    for (const g of shadows.values()) g.dispose();
     for (const m of seasonal) m.dispose();
     for (const m of surfaces.values()) m.dispose();
     for (const map of images) {
@@ -321,7 +330,7 @@ export class Forest {
     const leaders:Row[]=[];
     for (const { kind, matrix, seed, stem, glade, tag } of trees) {
       const height = 8.6 * matrix.getMaxScaleOnAxis();
-      const key = cultivar(kind, seed, height, tag);
+      const key = cultivar(kind, seed, height, tag, kit.summerWood);
       if (!groups.has(key)) groups.set(key, []);
       if(key.startsWith('sakura-')) {
         if(!kit.variants.has(key)) kit.fullCherry?.(key);

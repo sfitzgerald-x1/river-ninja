@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { stubForestAssets } from './forestTestKit';
 import * as T from 'three';
 import { box3 } from '../../core/math';
 import { makeTestLevel } from '../../core/testLevel';
@@ -7,7 +8,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
 import { Grove } from './grove';
 import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown } from './crown';
-import { cultivar, Forest } from './nature';
+import { cultivar, Forest, readForest } from './nature';
 import { sprig } from './sprig';
 import { SHADOW_LAYER, Stem } from './stems';
 
@@ -113,12 +114,43 @@ it('keeps leaf clusters broad from every trail direction, not a stack of edge-on
   }
 });
 
+it.each([false,true])('only the summer maze owns distinct summer meshes (maze: %s)',async summerWood=>{
+  await stubForestAssets();
+  const kit=await readForest(undefined,undefined,false,undefined,summerWood).finally(()=>vi.unstubAllGlobals());
+  const keys=(kind:'summer'|'maple')=>new Set(Array.from({length:256},(_,i)=>cultivar(kind,i,9,'summer',kit.summerWood)));
+  expect(keys('summer').size).toBe(summerWood ? 2 : 6);
+  expect(keys('maple').size).toBe(6);
+  const disposed=vi.fn();
+  for (const key of keys('summer')) {
+    const autumn=kit.variants.get(key.replace('Summer','Maple'))!;
+    kit.variants.get(key)!.forEach((part,i)=>{
+      expect(part.geometry===autumn[i].geometry).toBe(!summerWood);
+      expect(part.reduced===autumn[i].reduced).toBe(!summerWood);
+      for(const mesh of [part.geometry,part.reduced!,part.shadow!]) mesh.addEventListener('dispose',disposed);
+    });
+  }
+  kit.dispose();
+  expect(disposed).toHaveBeenCalledTimes(keys('summer').size*6);
+});
+
+it('keeps both light summer crowns cheap without dropping the distant canopy',()=>{
+  for(const seed of [268,269]) {
+    const {leaf,branch}=sprig(seed,false,true);
+    const farLeaf=reduceCrown(leaf,true,{summer:true}), farBranch=reduceCrown(branch,false);
+    expect((leaf.index!.count+branch.index!.count)/3).toBeLessThan(600);
+    expect((farLeaf.index!.count+farBranch.index!.count)/3).toBeLessThan(130);
+    expect(farLeaf.index!.count/3).toBeGreaterThan(50);
+    expect(farBranch.index!.count/3).toBeGreaterThan(30);
+    for(const g of [leaf,branch,farLeaf,farBranch]) g.dispose();
+  }
+});
+
 it.each(['blossom','maple','summer'] as const)('separates %s crown shadows without losing close detail, far forks or sightline culling',kind=>{
   const seed=771, key=cultivar(kind,seed,8.6);
-  const {branch,leaf}=sprig((kind==='blossom'?731:267)+Number(key.at(-1)),kind==='blossom');
+  const {branch,leaf}=sprig((kind==='blossom'?731:267)+Number(key.at(-1)),kind==='blossom',kind==='summer');
   const parts=[branch,leaf].map(geometry=>{
     const material=new T.MeshLambertMaterial({alphaTest:geometry===leaf ? .33 : 0});
-    const reduced=reduceCrown(geometry,geometry===leaf);
+    const reduced=reduceCrown(geometry,geometry===leaf,{summer:kind==='summer'});
     const shadow=crownShadow(reduced);
     expect(shadow.index).toBe(reduced.index);
     expect(shadow.attributes.position).toBe(geometry.attributes.crownTarget);

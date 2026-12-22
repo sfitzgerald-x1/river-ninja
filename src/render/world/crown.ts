@@ -48,9 +48,9 @@ function cell(v:T.Vector3,res:number) {
   return Math.round(v.x*res)+256*Math.round(v.y*res)+65536*Math.round(v.z*res);
 }
 
-// Six vertices per ring; each authored span has three interpolated steps.
-// Collapse intermediate rings onto the nearer knot and pair adjacent facets.
-// UV.y starts at zero on each stroke: never cross a fork or lose its tip.
+// Six vertices per ring. Collapse groups of three spans to their endpoints
+// and pair adjacent facets. The single-span summer bud folds into its wrist.
+// UV.y starts at zero on each stroke, so never cross a fork.
 function twigs(g:T.BufferGeometry,target:T.BufferAttribute, collar:number) {
   const {position:p,uv}=g.attributes;
   let step=0;
@@ -66,12 +66,14 @@ function twigs(g:T.BufferGeometry,target:T.BufferAttribute, collar:number) {
 
 /** Same vertex buffers on both sides of the handoff. The distant index
  * omits only triangles whose endpoints have already met in the vertex shader. */
-export function reduceCrown(g:T.BufferGeometry,leaf:boolean, fullCherry=false) {
+export function reduceCrown(g:T.BufferGeometry,leaf:boolean,
+  {fullCherry, summer}: {fullCherry?:boolean; summer?:boolean} = {}) {
   const p=g.attributes.position, index=g.index!;
   const target=new T.BufferAttribute(new Float32Array(p.count*3),3);
   // The low cherry is a whole tree per instance, not a single scion.
   // Collapse even the low limbs, retaining their ends at the original fork.
-  if(leaf) petals(g,target,fullCherry ? 10 : 17);else twigs(g,target,fullCherry ? 0 : .44);
+  if(leaf) petals(g,target,fullCherry ? 10 : summer ? 9 : 17);
+  else twigs(g,target,fullCherry ? 0 : .44);
   g.setAttribute('crownTarget',target);
   // The shared frustum bound must contain the expanded outer cards too.
   if(leaf) {

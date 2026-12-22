@@ -3,7 +3,7 @@ import { Rng } from '../../core/math';
 
 // Both the valley scions and the full maze cherries use the same bark
 // strokes and the kit's two-triangle leaf / blossom cutouts.
-export function branchBrush(seed:number, cherry:boolean) {
+export function branchBrush(seed:number, cherry:boolean, summer=false) {
   const rng=new Rng(seed), turn=rng.range(0,Math.PI*2);
   const wood:number[]=[], grain:number[]=[], bark:number[]=[];
   const leaves:number[]=[], stamp:number[]=[], lift:number[]=[], petals:number[]=[];
@@ -13,7 +13,9 @@ export function branchBrush(seed:number, cherry:boolean) {
   // Sweep a taper along the brush stroke. The first ring is buried inside
   // the parent, and the last in the spray, including at the far pose.
   function stroke(points:T.Vector3[],radius:number,root=false) {
-    points=new T.CatmullRomCurve3(points).getPoints((points.length-1)*3);
+    // Dense summer stands use the authored knots directly. Keep three
+    // spans per limb so the distant morph still lands on its tip.
+    if(!summer) points=new T.CatmullRomCurve3(points).getPoints((points.length-1)*3);
     const axis=points.at(-1)!.clone().sub(points[0]).normalize();
     const cross=axis.cross(Math.abs(axis.y)>.94 ? radial(turn) : up).normalize();
     for(let j=0;j<points.length;j++) {
@@ -44,9 +46,12 @@ export function branchBrush(seed:number, cherry:boolean) {
       center.y+=size*(.79*y+.18*x)*flat;
       // Short, uneven impressions round the player. Keep the real cutout
       // but narrow and skew its sides rather than magnifying round petals.
-      const width=broken ? Math.min(.048,size*.74)*rng.range(.6,1) : size*rng.range(.36,.71)*(cherry?1:1.19);
+      const width=broken ? Math.min(.048,size*.74)*rng.range(.6,1) : size*rng.range(.36,.71)*(cherry ? 1 : summer ? 2.16 : 1.19);
       const u=radial(rng.range(0,6.283)).multiplyScalar(width);
       const v=u.clone().cross(up).applyAxisAngle(u.clone().normalize(),rng.range(-1.57,1.57));
+      // One broader print in five, after drawing the same random numbers
+      // so later branches still grow in their original directions.
+      if(summer && i%5) continue;
       // Roll the square too; parallel edges read as long comb marks on
       // a sheared side graft. Keep this independent of the branch RNG.
       const roll=i*2.4, normal=u.clone().cross(v).normalize();
@@ -81,8 +86,8 @@ export function branchBrush(seed:number, cherry:boolean) {
 
 // One graft in the kit's normalized coordinate system. Leave space
 // between its limbs for the sky and the neighbouring scions.
-export function sprig(seed:number, cherry:boolean) {
-  const {rng,turn,up,radial,stroke,tuft,wood,finish}=branchBrush(seed,cherry);
+export function sprig(seed:number, cherry:boolean, summer=false) {
+  const {rng,turn,up,radial,stroke,tuft,wood,finish}=branchBrush(seed,cherry,summer);
   const spine=[new T.Vector3(0,.405,0)];
   for(let i=1;i<=6;i++) {
     const knot=radial(turn+.37*i).multiplyScalar(.034*Math.sin(1.38*i)+.009*i);
@@ -99,7 +104,7 @@ export function sprig(seed:number, cherry:boolean) {
     const wrist=start.clone().lerp(tip,.71).addScaledVector(side,-.016).addScaledVector(up,-.021);
     stroke([start,elbow,wrist,tip],.009-.0009*i);
     const bud=wrist.clone().addScaledVector(side,rng.range(.065,.098)).addScaledVector(up,.053);
-    stroke([wrist,wrist.clone().lerp(bud,.47).addScaledVector(dir,.018),bud],.004);
+    stroke(summer ? [wrist,bud] : [wrist,wrist.clone().lerp(bud,.47).addScaledVector(dir,.018),bud],.004);
     tuft(tip,a,rng.range(.073,.094),78);
     tuft(bud,a+1.1,rng.range(.045,.063),39);
   }

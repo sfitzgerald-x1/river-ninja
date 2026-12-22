@@ -413,7 +413,10 @@ export class InkWorldRenderer implements WorldRenderer {
     });
     // GLTFLoader may still deliver a decoded kit after the deadline. Never
     // attach it to the fallback scene or to a subsequent level.
-    const installed = readForest(signal,b,!!cherry,grove.fade).then(kit => {
+    // The old valley has green maples too. Only the two-bank maze needs
+    // the lighter summer kit; the thickets are present on every maze seed.
+    const summerWood=level.zones.some(z=>z.kind==='thicket' && z.tag==='summer-wood');
+    const installed = readForest(signal,b,!!cherry,grove.fade,summerWood).then(kit => {
       if (signal.aborted) { kit.dispose(); throw signal.reason; }
       const meshes = grove.install(kit);
       if (grove.crestMesh) this.root.add(grove.crestMesh);
