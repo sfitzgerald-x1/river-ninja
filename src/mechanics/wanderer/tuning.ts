@@ -44,13 +44,21 @@ export const WANDERER = {
     // DODGED, or this long (one that lands starts it again). A breaker from the front then does the heavy samurai's quarter,
     // and he skids back and holds. Shorter than afterHit + the shortest wait: his front is always breakable for a while
     // before he attacks again, so a player who is hit by everything still has one honest way in
-    bracedMax: 4,
+    bracedMax: 4, // (the clock runs out on the tick after 4 s: 4.017 s at 60 Hz, reviewed and left)
     bracedMul: 0.25,
     skid: { dist: 1.6, time: 0.25 },
     turnRate: 4, // rad/s within `near` m of the player: slow enough to get round
     near: 5,
   },
   turnRate: 10,
+  /** s he searches after losing the player before he stands down (reds: 5). ITS PURPOSE (the lead's ruling): he does not stand
+   *  down while a Phase that began in his sight could still be running, so waiting it out behind him never makes him
+   *  assassinable: NINJA.trackGrace + loseSightTime + this > ABILITY.phase.invisible (3.1 + 8 > 10). A test reads both. */
+  searchTime: 8,
+  /** NO ANSWER: a player he can neither reach nor throw at (a shrine's ground, a perch beside it) for `after` s, and he takes
+   *  cover: out of sight of that place, else `range` m from it (past Fire's 26). He keeps away for `memory` s unless he finds
+   *  the player somewhere he can fight him. */
+  cover: { after: 1, range: 28, memory: 90 },
   /** SHURIKEN: at a player who is leaving (at most `perEscape`), or one who stands where he cannot get to. */
   flee: {
     speedFrac: 0.8, // of the run speed allowed where the player is, away from him …
@@ -117,6 +125,7 @@ export const WANDERER_AI = {
   perchMove: 1, // m the player may shift and still count as standing there
   standOff: { near: 7, far: 13 }, // m he keeps from under a perch he cannot get up to (as far as he needs to see over its edge)
   footstep: 0.28,
+  ghostFor: 0.8, // s: Phase ends as a swing begins; the blade it began lands within this
 } as const;
 
 /** His health and the slash's price (the lead, on 60 fights a row): one value for every ronin in the game. Mutable only so that

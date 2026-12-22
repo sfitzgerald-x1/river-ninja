@@ -4,7 +4,10 @@ import type { EnemySpawn, HitKind, Level, Zone } from '../../core/contract';
 import { angleDiff, box3, type Vec3 } from '../../core/math';
 import { arena, flatLevel, solid } from '../archer/testkit';
 import { deliverHit, makeHit, type MechanicsHitInfo } from '../shared/damage';
+import { DENSE_FULL_DEPTH, denseDepth } from '../shared/growth';
+import { findAssassinationTarget, stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
+import { ABILITY } from '../shared/tuning';
 import { WANDERER as W, WANDERER_ROW, WandererActor } from './index';
 
 const P = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
@@ -51,7 +54,8 @@ describe('the draw slash', () => {
     expect(hurts(w)).toHaveLength(1);
     expect(hurts(w)[0].p.damage).toBe(WANDERER_ROW.drawDamage);
     expect(r.pos.z).toBeLessThan(-1.5); // past him
-    expect(r.guard()).toBe('open');
+    expect(r.guard()).toBe('deflect'); // it landed: being hit by him opens nothing
+    expect(r.isOpen()).toBe(false);
     expect(Math.abs(angleDiff(r.yaw, yawToward(r.pos, w.player.pos)))).toBeGreaterThan(Math.PI / 2); // his back
     const t1 = w.sim.time;
     until(w, () => act(r) !== 'spent', 3);
@@ -142,6 +146,42 @@ describe('the draw slash', () => {
     expect(draws(P(8, 4), P(0, 0), 2.5).begun, 'out of the growth').toBe(0);
     expect(draws(P(0, 4), P(7, 0), 2.5).begun, 'into the growth').toBe(0);
     expect(draws(P(12, 14), P(12, 0), 2.5).fastest, 'deep in it').toBeLessThanOrEqual(4.7 + 0.05);
+  });
+
+  it('his lane may cross the edge band of growth, never growth at full depth; nobody who stands that deep is hurt by it', () => {
+    let lawful = 0;
+    // growth to the right of x = edge, the player at x = 0. THE REVIEWER'S LAYOUT is -0.02 … -0.08: the player stands 2 to 8 cm
+    // in, in the EDGE BAND, where growth neither slows nor hides him: a lawful draw. From -1.3 on the lane (1.2 m to each side)
+    // would reach full depth, 2.5 m in
+    for (const edge of [-0.02, -0.04, -0.08, 0.5, -0.9, -1.6, -2, -2.6, -5]) {
+      const growths = [{ id: 1, bounds: [{ x: edge, z: -20 }, { x: 20, z: -20 }, { x: 20, z: 20 }, { x: edge, z: 20 }], trails: [] }];
+      const w = mk([ronin(50, P(-0.45, 5))], P(0, 0), { ...flatLevel(), growths });
+      w.alertAll();
+      w.run(2.5);
+      const lanes = w.events('groundTell') as unknown as { p: { a: Vec3; b: Vec3; halfWidth: number } }[];
+      if (edge < -1.3) {
+        expect(w.r[0].stats.draws, `growth from ${edge}`).toBe(0);
+        expect(hurts(w).filter((h) => h.p.kind === 'enemyRush')).toHaveLength(0);
+      } else {
+        expect(lanes.length, `growth from ${edge}: lawful`).toBeGreaterThan(0);
+        lawful += lanes.length;
+      }
+      for (const { p } of lanes) {
+        const len = Math.hypot(p.b.x - p.a.x, p.b.z - p.a.z);
+        const f = { x: (p.b.x - p.a.x) / len, z: (p.b.z - p.a.z) / len };
+        for (let s = 0; s <= len; s += 0.1)
+          for (let o = -p.halfWidth; o <= p.halfWidth; o += 0.1) expect(denseDepth(w.ctx(), { x: p.a.x + f.x * s + f.z * o, y: 0, z: p.a.z + f.z * s - f.x * o })).toBeLessThan(DENSE_FULL_DEPTH);
+      }
+    }
+    expect(lawful).toBeGreaterThan(3);
+  });
+  it('draws on a trail 3 m wide through growth, with the player anywhere on it', () => {
+    for (const x of [-1.4, -0.7, 0, 0.7, 1.4]) {
+      const w = mk([ronin(50, P(0, 8))], P(x, 0), maze(1.5));
+      w.alertAll();
+      w.run(2);
+      expect(w.r[0].stats.draws, `player ${x} m off the middle`).toBe(1);
+    }
   });
 
   it('a drop behind the player shortens his slide: he never goes over the edge', () => {
@@ -248,6 +288,25 @@ describe('the guard', () => {
     expect(heavy()).toMatchObject({ armoured: 'heavy' });
   });
 
+  it('a cut that LANDS opens nothing: his guard is up on the first tick of its recovery', () => {
+    for (const braced of [false, true]) {
+      const w = mk([ronin(50, P(0, 1.5))], P(0, 0));
+      manyHearts(w);
+      const r = w.r[0];
+      w.alertAll();
+      expect(until(w, () => r.guard() === 'deflect', 3)).toBe(true);
+      if (braced) strike(w, r, 'heavy', { heavy: true, pierce: true });
+      expect(until(w, () => act(r) === 'cutRecover', 60)).toBe(true);
+      expect(hurts(w).some((h) => h.p.kind === 'enemySlash')).toBe(true);
+      expect(r.guard()).toBe('deflect');
+      expect(r.isOpen()).toBe(false);
+      expect(r.view().attackPhase).toBeUndefined(); // and it is drawn as his guard, not as a recovery
+      const hp = r.hp();
+      expect(strike(w, r, 'swipe')).toMatchObject({ applied: false, deflected: true });
+      expect(r.hp()).toBe(hp);
+    }
+  });
+
   it('stands by, guard up and out of the way, while red ninjas fight the player; steps in when they are down', () => {
     const w = mk([ronin(50, P(0, 9)), { id: 61, kind: 'ninja', class: 'blade', pos: P(-2, 4), yaw: Math.PI, groupId: 5 }], P(0, 0));
     manyHearts(w);
@@ -298,6 +357,23 @@ describe('the guard', () => {
       expect(thrown, kind).toBeGreaterThan(3);
       if (kind === 'shuriken') expect(hurt).toBe(0);
       else expect(hurt).toBeLessThan(thrown / 2);
+    }
+  });
+
+  it('is not hurt by Fire or shurikens while he stands by with no room to step aside', () => {
+    for (const [verb, kind] of [['throw', 'shuriken'], ['ability2', 'fireBolt']] as const) {
+      const w = watching(flatLevel([solid(box3(-2, 0, 7, -0.5, 4, 11)), solid(box3(0.5, 0, 7, 2, 4, 11))]));
+      w.player.grantAbility?.('fire');
+      const r = w.r[0];
+      let k = 0;
+      let lost = 0;
+      let hp = r.hp();
+      w.run(16, () => (++k % 24 === 0 ? w.input([verb], [verb]) : w.input()), () => {
+        if (standing(r)) lost += hp - r.hp();
+        hp = r.hp();
+      });
+      expect(w.events('throw', (p) => p.ownerId === w.player.id && p.kind === kind).length).toBeGreaterThan(3);
+      expect(lost, kind).toBe(0);
     }
   });
 
@@ -373,7 +449,8 @@ describe('the guard', () => {
     v.alertAll();
     v.run(12, undefined, () => {
       const a = act(v.r[0]);
-      if (a !== 'none' && a !== 'block' && a !== 'leap' && a !== 'skid') expect(v.r[0].guard(), a).toBe('open');
+      const landed = (a === 'spent' || a === 'cutRecover') && !v.r[0].isOpen(); // (guarded: it opens nothing)
+      if (!landed && a !== 'none' && a !== 'block' && a !== 'leap' && a !== 'skid') expect(v.r[0].guard(), a).toBe('open');
       expect(v.r[0].view().guard).toBe(v.r[0].guard());
     });
   });
@@ -610,6 +687,71 @@ describe('the shuriken for a runner', () => {
   });
 });
 
+describe('a player he cannot answer', () => {
+  const shrineAt = (pos: Vec3, solids: Parameters<typeof flatLevel>[0] = []): Level => ({ ...flatLevel(solids), checkpoints: [{ id: 42, name: 'shrine', pos, shrine: true }] }) as Level;
+  const perch = () => solid(box3(-1.5, 0, -1.5, 1.5, 5, 1.5));
+  for (const [name, y, solids] of [
+    ['on a perch beside a shrine', 5, [perch()]],
+    ['on the shrine itself', 0, []],
+    ['on a perch beside a shrine, with a wall to hide behind', 5, [perch(), solid(box3(-3, 0, 14, 3, 6, 15))]],
+  ] as const)
+    it(`does not stand exposed to one ${name}: he strikes down what is thrown, takes cover, and comes back to the duel`, () => {
+      let most = 0;
+      let thrown = 0;
+      let slowest = 0;
+      let far = Infinity;
+      for (let k = 0; k < 20; k++) {
+        const turn = k * 0.7;
+        const at = 7 + (k % 4) * 1.5;
+        // (the wall scene: he starts on the wall's side)
+        const from = solids.length > 1 ? P((k % 5) - 2, at) : P(Math.sin(turn) * at, Math.cos(turn) * at);
+        const w = mk([ronin(50 + k * 7, from, yawToward(from, P(0, 0)))], P(0, 0, y), shrineAt(P(0, 0, y), [...solids]));
+        manyHearts(w);
+        w.player.grantAbility?.('fire');
+        w.alertAll();
+        const r = w.r[0];
+        let hits = 0;
+        let hp = r.hp();
+        let n = 0;
+        w.run(60, () => {
+          w.setCamera(yawToward(w.player.pos, r.pos));
+          const verb = n++ % 84 < 42 ? 'ability2' : 'throw';
+          return n % 42 === 1 ? w.input([verb], [verb]) : w.input();
+        }, () => {
+          if (r.hp() < hp) hits++;
+          hp = r.hp();
+        });
+        thrown += w.events('throw', (p) => p.ownerId === w.player.id).length;
+        most = Math.max(most, hits);
+        const d = Math.hypot(r.pos.x, r.pos.z);
+        const open = w.sim.physics.lineOfSight({ x: 0, y: y + 1.2, z: 0 }, { x: r.pos.x, y: r.pos.y + 1.2, z: r.pos.z });
+        expect(!open || d > 26, `stand ${k}: ${d.toFixed(0)} m off, in the open`).toBe(true);
+        far = Math.min(far, d);
+        // he steps off the shrine's ground and walks up to him
+        const begun = r.stats.draws + r.stats.cuts;
+        let sawHim = -1;
+        const back = until(w, () => {
+          const q = r as unknown as { seen: boolean };
+          const off = Math.hypot(w.player.pos.x, w.player.pos.z) > 3.2 && w.player.pos.y < 0.5;
+          if (sawHim < 0 && q.seen && off) sawHim = w.sim.time;
+          return r.stats.draws + r.stats.cuts > begun;
+        }, 60, () => {
+          // (round the wall he hides behind, not into it)
+          const p = w.player.pos;
+          const seesHim = w.sim.physics.lineOfSight({ ...p, y: p.y + 1.2 }, { ...r.pos, y: r.pos.y + 1.2 });
+          w.setCamera(yawToward(p, seesHim || solids.length < 2 ? r.pos : p.z < 13 ? P(6, 14) : P(6, 19)));
+          return !seesHim || Math.hypot(r.pos.x - p.x, r.pos.z - p.z) > 5 ? w.input(['forward']) : w.input();
+        });
+        expect(back, `stand ${k}: never came back`).toBe(true);
+        slowest = Math.max(slowest, w.sim.time - sawHim);
+      }
+      console.log(`${name}: 20 stands of 60 s, ${thrown} thrown, at most ${most} hit in one; ${far.toFixed(0)} m off or more; back in the duel ${slowest.toFixed(1)} s after he sees the player, at the slowest`);
+      expect(thrown).toBeGreaterThan(200);
+      expect(most).toBeLessThanOrEqual(1);
+      expect(slowest).toBeLessThan(10);
+    }, 120_000);
+});
+
 describe('two ronin', () => {
   it('never attack at once: a tell opens at least the pair gap after the other strike ended', () => {
     const w = mk([ronin(50, P(-3, 8)), ronin(51, P(3, 8))], P(0, 0));
@@ -623,6 +765,53 @@ describe('two ronin', () => {
 });
 
 describe('the basics', () => {
+  it('PHASE is no way round the duel: once he has noticed the player a phased strike from behind is a blow, not a kill, and waiting unseen behind him does not make it one', () => {
+    for (const wait of [false, true]) {
+      const w = mk([ronin(50, P(0, 3))], P(0, 0));
+      const r = w.r[0];
+      w.player.grantAbility?.('phase');
+      w.alertAll();
+      expect(until(w, () => r.guard() === 'deflect', 3)).toBe(true);
+      w.step(w.input(['ability3'], ['ability3']));
+      let phased = 0;
+      let behind = 0;
+      let struck = false;
+      const hp = r.hp();
+      w.run(ABILITY.phase.invisible + 1.5, () => {
+        const f = { x: Math.sin(r.yaw), z: Math.cos(r.yaw) };
+        const dx = w.player.pos.x - r.pos.x;
+        const dz = w.player.pos.z - r.pos.z;
+        const back = -(dx * f.x + dz * f.z);
+        const side = dx * f.z - dz * f.x >= 0 ? 1 : -1;
+        const goal = back > 0.6 ? P(r.pos.x - f.x * 1.3, r.pos.z - f.z * 1.3) : P(r.pos.x + f.z * side * 2.6 - f.x * 1.5, r.pos.z - f.x * side * 2.6 - f.z * 1.5);
+        const near = back > 0.9 && Math.hypot(dx, dz) < 1.7;
+        w.setCamera(yawToward(w.player.pos, near ? r.pos : goal));
+        if (near) behind++;
+        if (near && !wait && !struck) {
+          struck = true;
+          return w.input(['attack'], ['attack']);
+        }
+        return near || struck ? w.input() : w.input(['forward']);
+      }, () => {
+        if (!stealthOf(w.player).phased) return struck && r.hp() < hp;
+        phased += 1 / 60;
+        expect(findAssassinationTarget(w.ctx(), w.player)?.target, `assassinable, ${r.awareness()} at ${w.sim.time.toFixed(1)} s`).not.toBe(r);
+      });
+      expect(behind).toBeGreaterThan(0);
+      expect(w.events('assassinate')).toHaveLength(0);
+      expect(r.alive()).toBe(true);
+      if (wait) expect(phased).toBeGreaterThan(ABILITY.phase.invisible - 0.5); // (the whole of it: a longer Phase fails here)
+      else {
+        expect(r.hp()).toBeLessThan(hp); // it did land, on an unguarded back
+        const t = w.sim.time; // … and is no guard break: he leaps clear, turned to where it came from, and holds
+        expect(until(w, () => r.guard() === 'deflect' && Math.abs(angleDiff(r.yaw, yawToward(r.pos, w.player.pos))) <= (W.guard.arcDeg * Math.PI) / 180, 3)).toBe(true);
+        console.log(`struck out of Phase: ${hp - r.hp()} health, his guard faces the player again after ${(w.sim.time - t).toFixed(2)} s`);
+        expect(w.sim.time - t).toBeLessThan(1);
+        expect(r.view().stance).toBe('planted');
+        expect(r.stats.breaks).toBe(0);
+      }
+    }
+  });
   it('unaware: he can be assassinated, and his guard is down', () => {
     const w = mk([ronin(50, P(0, 20), 0)], P(0, 0));
     w.run(0.5);

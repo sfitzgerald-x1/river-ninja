@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AbilityId } from '../../core/contract';
 import { fight, summary, type FightOptions } from './bench';
-import { WANDERER_ROW } from './index';
+import { WANDERER, WANDERER_ROW } from './index';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const N = Number(env.RONIN_N ?? 60);
@@ -33,8 +33,15 @@ describe('measured fights', () => {
       const q = of(who, { hearts: 99 });
       const it = { time: mid(q.map((r) => r.time)), lost: mid(q.map((r) => r.lost)) };
       said.push(`${who} ${it.time.toFixed(1)} s, ${it.lost}, slowest ${Math.max(...q.map((r) => r.time)).toFixed(0)} s`);
-      expect(it.time < best.time && it.lost <= best.lost, `${who}: quicker and no dearer`).toBe(false);
-      expect(q.every((r) => r.won && r.time < 60), who).toBe(true);
+      expect.soft(it.time < best.time && it.lost <= best.lost, `${who}: quicker and no dearer`).toBe(false);
+      expect.soft(q.every((r) => r.won && r.time < 60), who).toBe(true);
+    }
+    for (const who of ['phase', 'phaseWait'] as const) {
+      const q = of(who, { powers: ['phase'] });
+      const it = { time: mid(q.map((r) => r.time)), lost: mid(q.map((r) => r.lost)) };
+      const mean = (x: number[]) => x.reduce((a, b) => a + b, 0) / x.length;
+      said.push(`${who} ${it.time.toFixed(1)} s, ${it.lost} (means ${mean(q.map((r) => r.time)).toFixed(1)} s, ${mean(q.map((r) => r.lost)).toFixed(1)}; reader ${mean(reader.map((r) => r.time)).toFixed(1)} s, ${mean(reader.map((r) => r.lost)).toFixed(1)})`);
+      expect.soft(it.time < best.time && it.lost <= best.lost, `${who}: quicker and no dearer`).toBe(false);
     }
     const masher = of('masher', { seconds: 30 });
     said.push(`masher loses ${mid(masher.map((r) => r.lost))}`);
@@ -74,6 +81,13 @@ describe('measured fights', () => {
     add('heavies, never dodging, any hearts', { who: 'heavies', hearts: 99 });
     add('lights, dodging', { who: 'lights' });
     add('masher', { who: 'masher', seconds: 30 });
+    add('phase, behind him, cut', { who: 'phase', powers: ['phase'] });
+    add('phase, wait behind him', { who: 'phaseWait', powers: ['phase'] });
+    const S = WANDERER as unknown as { searchTime: number };
+    const search = S.searchTime;
+    S.searchTime = 5;
+    add('(info) searches 5 s: phase, wait behind him', { who: 'phaseWait', powers: ['phase'] });
+    S.searchTime = search;
     add('runs away for 7 s', { who: 'runner', seconds: 7 });
     add('runs from him and two reds for 7 s', { who: 'runner', seconds: 7 }, n, 'reds');
     add('runs from two reds alone for 7 s', { who: 'runner', seconds: 7 }, n, 'reds only');

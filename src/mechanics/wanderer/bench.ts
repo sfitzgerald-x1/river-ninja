@@ -1,12 +1,14 @@
 // Test-only: the ronin's measured fights with the combat coder's shared fighter (combat/fighter.ts: the game's camera, one
 // reaction in five missed). Nothing in the game imports this file.
-import type { AbilityId, CharacterView, EnemySpawn, Level } from '../../core/contract';
+import type { AbilityId, CharacterView, EnemySpawn, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { arena, flatLevel, solid } from '../archer/testkit';
 import { box3, type Vec3 } from '../../core/math';
 import { decentBot, hintFor, spamBot, type BotMaker } from '../combat/bench';
 import { beforeBlow, fighterBot, GameEye, senseFor, viewOf, type Notice } from '../combat/fighter';
+import { findAssassinationTarget, stealthOf } from '../shared/perception';
+import { yawToward } from '../shared/targeting';
 import { WANDERER, WANDERER_ROW, WandererActor } from './index';
 
 /** His own clearing (12 × 16 m) with trunks at its edge. */
@@ -35,7 +37,9 @@ export const guardBreaker =
     };
   };
 
-export type Fighter = 'reader' | 'lights' | 'masher' | 'heavies' | 'runner';
+/** 'phase': reads him, and whenever Phase is ready vanishes, gets behind him and cuts. 'phaseWait': vanishes and waits behind him
+ *  to assassinate him once he has given up. */
+export type Fighter = 'reader' | 'lights' | 'masher' | 'heavies' | 'runner' | 'phase' | 'phaseWait';
 /** Nothing but heavy strokes, never a dodge: the other button to mash. */
 const heavyMash: BotMaker = (rng) => {
   const bot = spamBot(rng);
@@ -123,6 +127,33 @@ export function fight(o: FightOptions): FightRow {
     blowAt: (k) => (k.view.telegraph === 'rush' ? k.shownAt + k.duration + (k.distance - 1) / 26 : k.shownAt + k.duration),
   });
   const row: FightRow = { won: false, died: false, time: 0, lost: 0, blocks: 0, blockRate: 0, breaks: 0, heavies: 0, draws: 0, punished: 0, drawHits: 0, cuts: 0, thrown: 0, thrownHits: 0, openings: [], first: 'none', firstAt: NaN, firstBreak: NaN, alive20: true, byHim: 0, byOthers: 0 };
+  // the Phase routes: at once, then as soon as it is ready again (10 s after it ends)
+  let phaseAt = 0;
+  let wasPhased = false;
+  let tick = 0;
+  const unseen = (): InputState | null => {
+    if (o.who !== 'phase' && o.who !== 'phaseWait') return null;
+    tick++;
+    const p = w.player;
+    const on = stealthOf(p).phased === true;
+    const now = w.sim.time - t0;
+    if (wasPhased && !on) phaseAt = now + 10.05;
+    wasPhased = on;
+    const f = { x: Math.sin(r.yaw), z: Math.cos(r.yaw) };
+    const dx = p.pos.x - r.pos.x;
+    const dz = p.pos.z - r.pos.z;
+    const face = yawToward(p.pos, r.pos);
+    if (!on) return now >= phaseAt && !r.attacking() && Math.hypot(dx, dz) > 2 ? scriptedInput([], tick % 10 === 0 ? ['ability3'] : [], [], face) : null;
+    const back = -(dx * f.x + dz * f.z);
+    const side = dx * f.z - dz * f.x >= 0 ? 1 : -1;
+    if (back > 0.8 && Math.hypot(dx, dz) < 1.8) {
+      const strike = o.who === 'phase' || findAssassinationTarget(w.ctx(), p)?.target === r;
+      const verb = o.who === 'phase' ? 'heavy' : 'attack';
+      return strike && tick % 6 === 0 ? scriptedInput([verb], [verb], [], face) : scriptedInput([], [], [], face);
+    }
+    const g = back > 0.5 ? { x: r.pos.x - f.x * 1.3, z: r.pos.z - f.z * 1.3 } : { x: r.pos.x + f.z * side * 2.6 - f.x * 1.5, z: r.pos.z - f.x * side * 2.6 - f.z * 1.5 };
+    return scriptedInput(['forward'], [], [], Math.atan2(g.x - p.pos.x, g.z - p.pos.z));
+  };
   let breakFrom = -1;
   let seen = w.log.length;
   let landed = 0;
@@ -172,9 +203,9 @@ export function fight(o: FightOptions): FightRow {
     // the recovery of his cut keeps the 'attack' pose; to the player's eye it is a recovery
     const sense = senseFor(w.sim, w.player, w.enemies, events);
     sense.enemies = sense.enemies.map((v) => (v.ninjaClass === 'wanderer' && v.attackPhase === 'recovery' ? { ...v, anim: 'recover' as const } : v));
-    const act = o.who === 'runner' ? scriptedInput(['forward'], [], [], away) : bot.decide(sense);
+    const act = o.who === 'runner' ? scriptedInput(['forward'], [], [], away) : (unseen() ?? bot.decide(sense));
     // (a player who reads him does not run on into a draw he sees being settled: he stands, and rolls out of the lane)
-    if (act && (o.who === 'reader' || o.who === 'lights') && r.debug().action === 'drawTell' && !act.pressed.dodge) {
+    if (act && (o.who === 'reader' || o.who === 'lights' || (o.who.startsWith('phase') && !stealthOf(w.player).phased)) && r.debug().action === 'drawTell' && !act.pressed.dodge) {
       act.move = { x: 0, y: 0 };
       act.down.forward = act.down.attack = act.down.heavy = act.pressed.attack = act.pressed.heavy = false;
     }
