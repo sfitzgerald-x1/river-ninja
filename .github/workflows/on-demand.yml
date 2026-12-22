@@ -86,6 +86,8 @@ jobs:
           read -ra filters <<< "$(tr -s '[:space:]' ' ' <<< "$PATHS")" # line breaks count as spaces
           for f in "${filters[@]}"; do
             [[ "$f" =~ ^[A-Za-z0-9_./][A-Za-z0-9_./-]*$ ]] || { echo "not a path filter: $f"; exit 1; }
+            # spelled exactly as in the repository (no ./, same case): the verdict compares the same text
+            git ls-files '*.test.ts' | grep -qF -- "$f" || { echo "no test file is spelled like $f"; exit 1; }
             n=$(npx vitest list --filesOnly "$f" | grep -c '\.test\.ts' || true)
             echo "$f: $n test files"
             [ "$n" -gt 0 ] || { echo "no test file matches $f"; exit 1; }
