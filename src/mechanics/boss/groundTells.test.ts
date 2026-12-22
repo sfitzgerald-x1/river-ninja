@@ -79,9 +79,10 @@ describe('THE SHOGUN\'s FIRE LINE, announced', () => {
       priv(w).breakCast(w.ctx());
     }
     for (let i = 0; i < steps(2); i++) (hitStop ? w.step(undefined, FIXED_DT * 0.4) : w.step());
+    // (the line's tells only: the discs his bolts announce have rows of their own, master/firedisc.test.ts)
     // the LINE's damage: his fire hits on the tick it lit (his bolts and burning patches are other fire)
     const litAt = w.log.find((e) => e.type === 'groundTellLit' && e.p.ownerId === MASTER_ID && e.p.tellId === g.tellId)?.time;
-    return { w, chk: checkAnnounced(w.log as Logged[], MASTER_ID, hitBy(MASTER_ID)), fireHits: litAt === undefined ? 0 : w.log.filter((e) => e.time === litAt && hitBy(MASTER_ID)(e as Logged) && e.p.kind === 'enemyFire').length };
+    return { w, chk: checkAnnounced(w.log.filter((e) => e.p.kind !== 'fireDisc') as Logged[], MASTER_ID, hitBy(MASTER_ID)), fireHits: litAt === undefined ? 0 : w.log.filter((e) => e.time === litAt && hitBy(MASTER_ID)(e as Logged) && e.p.kind === 'enemyFire').length };
   }
   for (const hitStop of [false, true])
     for (const where of ['on', 'beside', 'broken'] as const)

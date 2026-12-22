@@ -86,6 +86,28 @@ export const CHAIN_RANGE = M.chain.range;
 export type DashStop = 'none' | 'solid' | 'body' | 'hazard' | 'drop';
 /** P2: the pattern of his levitated cast (contract `CharacterView.castPattern`) */
 export type CastPattern = 'bolts' | 'line' | 'fan';
+/** A thrown fire's announced disc (`groundTell` 'fireDisc'): `a` its published centre, `end` where its bolt comes down
+ *  (what `ignite` is given, so it finds the same ground), `open` until it is lit or cancelled — once, whoever asks. */
+interface FireDisc {
+  tellId: number;
+  a: Vec3;
+  end: Vec3;
+  open: boolean;
+}
+/** A bolt of his in the air. `spent`: its own flight ended it (a body, or its life) — a bolt gone without it was cut. */
+interface FlyingBolt {
+  p: ProjectileLike;
+  last: Vec3;
+  radius: number;
+  disc: FireDisc | null;
+  spent: boolean;
+}
+/** s a bolt flies on past its aim point before its life ends */
+const BOLT_SPARE = 0.6;
+/** m (XZ): a fire lit this near its announced centre is the announced one (`onlyAnnounced: false` only) */
+const DISC_TOL = 0.35;
+/** `s` seconds in whole steps, as the sim counts them (a hair under a step boundary is that boundary) */
+const wholeSteps = (s: number): number => Math.ceil(s / FIXED_DT - 1e-6) * FIXED_DT;
 /** his footprint's fire samples (as `footOk`): the centre and four points at his radius, as (dx, dz) pairs */
 const FOOT_RING = [0, 0, MR, 0, -MR, 0, 0, MR, 0, -MR];
 /** m: the longest step a chain cut takes into the player (the shortest is MASTER_AI.cutStep) */
@@ -264,6 +286,13 @@ export const MASTER_AI = {
   riseTime: 0.3,
   descendTime: 0.3,
   fireCoverageCap: 0.3,
+  /** THE FIRE HE THROWS IS ANNOUNCED (the user: "a small warning flame means it will burn right there, no flame means
+   *  safe"): every bolt of the three, the fan and the blind ring publishes the disc it will light (`groundTell`
+   *  'fireDisc'). `announce` false: nothing is published (with `onlyAnnounced` his bolts then light nothing at all).
+   *  `onlyAnnounced` (the Lead's ruling: "it burns only where it was announced; a cut bolt burns nothing"): a bolt that
+   *  ends on a body still lights its announced disc, a cut one none. False: the fight before the ruling — a bolt lights
+   *  the ground where it ended, announced or not; kept only to compare the two. */
+  fireDiscs: { announce: true as boolean, onlyAnnounced: true as boolean },
   // P2 THE EMPRESS'S FIRE (the user's final boss: "all three"): his levitated cast takes her patterns in turn — `bolts`
   // (his own), her ground-drawn LINE and her five-bolt FAN (her numbers: shared EMPRESS.line / EMPRESS.fan) — and HER
   // break rule for all three (EMPRESS.levitate.breakStun stunned, then EMPRESS.levitate.landRecover exposed). In stage 2
@@ -530,7 +559,10 @@ export class ShogunMaster implements BossActor {
   private lift = 0;
   private boltsLeft = 0;
   private boltT = 0;
-  private bolts: { p: ProjectileLike; last: Vec3; radius: number }[] = [];
+  private bolts: FlyingBolt[] = [];
+  /** (announced fire) the blind ring's discs, by place in the volley, published as its cast starts: null = its bolt lights
+   *  nothing (never announced), or its bolt is thrown and carries the disc itself */
+  private ringDiscs: (FireDisc | null)[] = [];
   /** P2: the current cast's pattern, and how many casts this fight (the cycle's index) */
   private castPattern: CastPattern = 'bolts';
   private casts = 0;
@@ -866,6 +898,7 @@ export class ShogunMaster implements BossActor {
   /** Full reset: HP, phase, poise, his fire, any portal / attack. */
   private disengage(ctx: SimContext): void {
     this.settleLineTell(ctx, 'cancel'); // (announced tells) settled on the tick the fight ends for it
+    this.settleDiscs(ctx);
     const midTeleport = this.bodyless();
     this.cancelAttack(ctx);
     this.engaged = false;
@@ -882,7 +915,7 @@ export class ShogunMaster implements BossActor {
     this.stepDue = false;
     this.lost = false;
     this.lostRushDone = false;
-    this.cancelBolts();
+    this.cancelBolts(ctx);
     this.quenchFire(ctx);
     this.resetEncounterState();
     // a body only at a validated free point; none → he waits bodyless (disengaged limbo) until one is free
@@ -900,8 +933,9 @@ export class ShogunMaster implements BossActor {
     }
     ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId() });
   }
-  /** Every live bolt of his is CUT (it can neither damage nor ignite) and forgotten. */
-  private cancelBolts(): void {
+  /** Every live bolt of his is CUT (it can neither damage nor ignite) and forgotten, its announced disc called off. */
+  private cancelBolts(ctx: SimContext): void {
+    this.settleDiscs(ctx);
     for (const b of this.bolts) (b.p as unknown as { cut?(): void }).cut?.();
     this.bolts = [];
     this.boltsLeft = 0;
@@ -1076,7 +1110,7 @@ export class ShogunMaster implements BossActor {
 
   private die(ctx: SimContext): void {
     this.cancelAttack(ctx);
-    this.cancelBolts(); // nothing of his outlives the fight (no bolt can end a no-death run after bossDefeated)
+    this.cancelBolts(ctx); // nothing of his outlives the fight (no bolt can end a no-death run after bossDefeated)
     this.stepping = 0;
     this.rushChains = false;
     this.presence = 1;
@@ -1169,7 +1203,7 @@ export class ShogunMaster implements BossActor {
       this.roarsDue++;
       // a SAFE transition: live bolts and queued releases are cancelled and his patches quenched (nothing of the old
       // phase hits the player during the roar)
-      this.cancelBolts();
+      this.cancelBolts(ctx);
       this.quenchFire(ctx);
       if (this.state === 'levitate' || this.state === 'cast') this.setState('descend'); // the cast ends: no new release
       emitBossPhase(ctx, { enemyId: this.id, fortId: this.fortId(), phase: this.phase, boss: 'shogun' });
@@ -1204,7 +1238,7 @@ export class ShogunMaster implements BossActor {
     if (this.alive()) {
       const wasEngaged = this.engaged;
       this.cancelAttack(ctx);
-      this.cancelBolts();
+      this.cancelBolts(ctx);
       for (const b of this.launched) (b as unknown as { cut?(): void }).cut?.();
       this.launched = [];
       this.quenchFire(ctx);
@@ -1253,8 +1287,13 @@ export class ShogunMaster implements BossActor {
       // (style / kind) and the riposte flag — what the reactive step reads (handled on his own update)
       this.unlisten.push(ctx.events.on('swipe', (e) => e.ownerId === ctx.player?.id && (this.swingSeen = e as SwingSeen)));
       this.unlisten.push(ctx.events.on('throw', (e) => e.kind === 'fireBolt' && e.ownerId !== this.id && this.boltNotices.push({ pos: { ...e.pos }, vel: { ...e.vel } })));
-      // (announced tells) the player's death settles his pending line ON ITS TICK, not on his next update
-      this.unlisten.push(ctx.events.on('playerDied', () => this.settleLineTell(ctx, 'cancel')));
+      // (announced tells) the player's death settles his pending line and discs ON ITS TICK, not on his next update
+      this.unlisten.push(
+        ctx.events.on('playerDied', () => {
+          this.settleLineTell(ctx, 'cancel');
+          this.settleDiscs(ctx);
+        }),
+      );
       if (this.fort) {
         const fortId = this.fort.id;
         this.unlisten.push(ctx.events.on('gate', (e) => e.fortId === fortId && (this.gateClosed = e.closed)));
@@ -1852,7 +1891,7 @@ export class ShogunMaster implements BossActor {
     this.wish = { x: 0, z: 0 };
     this.vel.x = 0;
     this.vel.z = 0;
-    this.cancelBolts();
+    this.cancelBolts(ctx);
     this.quenchFire(ctx);
     this.stage = 2;
     this.phase = 3;
@@ -2676,6 +2715,7 @@ export class ShogunMaster implements BossActor {
       const reach = MASTER_AI.boltSpeed * ctx.dt * 2 + MASTER_AI.boltRadius + 0.6;
       if (b.p.alive() && Math.hypot(v.pos.x - p.pos.x, v.pos.y - (p.pos.y + 1), v.pos.z - p.pos.z) <= reach) {
         (b.p as unknown as { cut?(): void }).cut?.();
+        this.cancelDisc(ctx, b.disc); // (fizzled: no fire)
         continue;
       }
       keep.push(b);
@@ -3057,12 +3097,16 @@ export class ShogunMaster implements BossActor {
     this.castLine = null;
     this.castAimYaw = null;
     this.castAimFixed = false;
+    this.settleRing(ctx); // (a disc left unsettled never outlives the next cast)
+    this.ringDiscs = [];
     this.vel = { x: 0, y: 0, z: 0 };
     this.setState('levitate');
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: M.fire.charge });
+    if (this.huntAims) this.announceRing(ctx, this.huntAims); // (its points are fixed from this tick)
   }
   private breakCast(ctx: SimContext): void {
     this.settleLineTell(ctx, 'cancel'); // (P2) a line still being drawn never lights
+    this.settleRing(ctx); // (bolts already thrown fly on, with their discs)
     this.attack = null;
     this.huntAims = null;
     this.boltsLeft = 0;
@@ -3077,9 +3121,10 @@ export class ShogunMaster implements BossActor {
     const from = { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z };
     // (the blind master) a fire ring: the bolt goes to its floor point — no target, no lead, no spread
     if (this.huntAims && this.huntAims[k]) {
-      const g = ctx.physics.groundHeight(this.huntAims[k].x, this.huntAims[k].z, this.floorY + 1);
-      const fy = Number.isFinite(g.y) ? g.y : this.floorY;
-      this.launchBolt(ctx, from, { x: this.huntAims[k].x, y: fy + 0.05, z: this.huntAims[k].z });
+      // it takes over the disc published as the cast started (undefined: a ring that never announced — now, as any bolt)
+      const told: FireDisc | null | undefined = this.ringDiscs[k];
+      if (told) this.ringDiscs[k] = null;
+      this.launchBolt(ctx, from, this.ringAim(ctx, this.huntAims[k]), MASTER_AI.boltSpeed, M.fire.patchRadius, 1, told);
       return;
     }
     const aim0 = this.target(ctx)?.pos ?? this.lastKnown;
@@ -3094,7 +3139,14 @@ export class ShogunMaster implements BossActor {
     }
     this.launchBolt(ctx, from, aim);
   }
-  private launchBolt(ctx: SimContext, from: Vec3, aim: Vec3, speed: number = MASTER_AI.boltSpeed, patch: number = M.fire.patchRadius, damage = 1): void {
+  /** Where a ring bolt is aimed: just over the floor at its point. */
+  private ringAim(ctx: SimContext, p: Vec3): Vec3 {
+    const g = ctx.physics.groundHeight(p.x, p.z, this.floorY + 1);
+    const fy = Number.isFinite(g.y) ? g.y : this.floorY;
+    return { x: p.x, y: fy + 0.05, z: p.z };
+  }
+  /** `told`: the disc already published for this bolt (null: none, and none will be); absent, it is announced here. */
+  private launchBolt(ctx: SimContext, from: Vec3, aim: Vec3, speed: number = MASTER_AI.boltSpeed, patch: number = M.fire.patchRadius, damage = 1, told?: FireDisc | null): void {
     const dx = aim.x - from.x;
     const dy = aim.y - from.y;
     const dz = aim.z - from.z;
@@ -3111,10 +3163,11 @@ export class ShogunMaster implements BossActor {
       hitKind: 'enemyFire',
       gravity: 0,
       flatTime: 10,
-      life: l / v + 0.6,
+      life: l / v + BOLT_SPARE,
     };
     const proj = throwShuriken(ctx, (c2, s2) => this.gateBolt(this.deps.shuriken(c2, s2)), spec);
-    this.bolts.push({ p: proj, last: { ...from }, radius: patch });
+    const disc = told !== undefined ? told : this.announceDisc(ctx, from, aim, speed, patch, 0);
+    this.bolts.push({ p: proj, last: { ...from }, radius: patch, disc, spent: false });
     this.launched = this.launched.filter((b) => b.alive());
     this.launched.push(proj);
   }
@@ -3127,15 +3180,24 @@ export class ShogunMaster implements BossActor {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
     let wrapped: ProjectileLike;
+    // a bolt that dies in its OWN update hit a body or ran out of life; the player's blade cuts it between updates
+    const fly = (ctx: SimContext): void => {
+      const live = p.alive();
+      p.update(ctx);
+      if (!live || p.alive()) return;
+      const b = self.bolts.find((x) => x.p === wrapped);
+      if (b) b.spent = true;
+    };
     const update = (ctx: SimContext): void => {
       const player = self.bodyOf(ctx); // (physical: the gate on a bolt's hit)
-      if (!player) return p.update(ctx);
+      if (!player) return fly(ctx);
       const gated = new Proxy(player, {
         get(t, k) {
           if (k === 'receiveHit')
             return (hit: HitInfo, c: SimContext) => {
               if (!self.gateOpen(c)) {
                 (p as unknown as { cut?(): void }).cut?.();
+                for (const b of self.bolts) if (b.p === wrapped) self.cancelDisc(c, b.disc);
                 self.bolts = self.bolts.filter((b) => b.p !== wrapped); // fizzled: no patch
                 return { applied: false, evaded: true, killed: false, damage: 0 };
               }
@@ -3146,7 +3208,7 @@ export class ShogunMaster implements BossActor {
           return typeof v === 'function' ? v.bind(t) : v;
         },
       });
-      p.update({ ...ctx, player: gated, actors: ctx.actors.map((a) => (a === player ? gated : a)) });
+      fly({ ...ctx, player: gated, actors: ctx.actors.map((a) => (a === player ? gated : a)) });
     };
     wrapped = new Proxy(p, {
       get(t, k) {
@@ -3169,16 +3231,92 @@ export class ShogunMaster implements BossActor {
         keep.push(b);
         continue;
       }
-      this.ignite(ctx, v.stuck ? v.pos : b.last, b.radius);
+      this.landBolt(ctx, b, v.stuck ? v.pos : b.last, v.stuck || b.spent);
     }
     this.bolts = keep;
   }
-  /** Burning ground at `at` — unless it would burn more than the cap, lands on water, or cuts the last unburnt path. */
-  private ignite(ctx: SimContext, at: Vec3, radius: number = M.fire.patchRadius): void {
-    if (!this.alive() || !this.engaged) return;
+  /** A bolt has ended at `at`: its fire lights, and its announced disc is settled on this tick. `flown`: it was not cut. */
+  private landBolt(ctx: SimContext, b: FlyingBolt, at: Vec3, flown: boolean): void {
+    const disc = b.disc && b.disc.open ? b.disc : null;
+    if (MASTER_AI.fireDiscs.onlyAnnounced) {
+      // (the Lead's ruling) at the announced point or nowhere, wherever a body stopped the bolt; a cut one burns nothing
+      if (disc && flown) this.ignite(ctx, disc.end, b.radius, disc);
+      this.cancelDisc(ctx, disc); // (cut, or refused as it landed; nothing if it lit)
+      return;
+    }
+    const there = disc && distXZ(at, disc.a) <= DISC_TOL ? disc : null;
+    if (!there) this.cancelDisc(ctx, disc); // (it ended elsewhere: its fire there is unannounced)
+    this.ignite(ctx, at, b.radius, there);
+    this.cancelDisc(ctx, there);
+  }
+  /** The floor a fire at `at` would burn on: null with no ground, or none within 2.5 m under it. */
+  private fireFloor(ctx: SimContext, at: Vec3): Vec3 | null {
     const g = ctx.physics.groundHeight(at.x, at.z, at.y + 0.5);
-    if (!Number.isFinite(g.y) || at.y - g.y > 2.5) return;
-    const c = { x: at.x, y: g.y, z: at.z };
+    if (!Number.isFinite(g.y) || at.y - g.y > 2.5) return null;
+    return { x: at.x, y: g.y, z: at.z };
+  }
+  /** Water puts fire out (the test of shared/fire.ts, which lights nothing there). */
+  private onWater(ctx: SimContext, c: Vec3): boolean {
+    const w = ctx.physics.waterAt(c.x, c.z);
+    return !!w && w.depth > FIRE.waterDepth;
+  }
+  /** Where a bolt from `from` through `aim` ends if no body stops it — its first solid or the floor on the straight
+   *  flight, else where its life runs out — and the seconds until `trackBolts` finds it there. */
+  private boltEnd(ctx: SimContext, from: Vec3, aim: Vec3, speed: number): { end: Vec3; time: number } {
+    const dx = aim.x - from.x;
+    const dy = aim.y - from.y;
+    const dz = aim.z - from.z;
+    const l = Math.hypot(dx, dy, dz) || 1;
+    const on = (m: number): Vec3 => ({ x: from.x + (dx / l) * m, y: from.y + (dy / l) * m, z: from.z + (dz / l) * m });
+    const life = l / speed + BOLT_SPARE;
+    const range = life * speed;
+    const hit = ctx.physics.raycast(from, on(range));
+    if (hit) return { end: { ...hit.point }, time: wholeSteps((range * hit.t) / speed) };
+    // (spent in the air: its fire falls from where it was last seen alive, a step before its end)
+    const time = wholeSteps(life);
+    return { end: on(Math.max(0, time - FIXED_DT) * speed), time };
+  }
+  /** Announces the disc a bolt thrown `wait` s from now will light. Null, and nothing published, where `ignite` would
+   *  refuse it for good: no floor, water, a kick column. (The cap and the way out are judged only as it lands.) */
+  private announceDisc(ctx: SimContext, from: Vec3, aim: Vec3, speed: number, radius: number, wait: number): FireDisc | null {
+    if (!MASTER_AI.fireDiscs.announce) return null;
+    const { end, time } = this.boltEnd(ctx, from, aim, speed);
+    const a = this.fireFloor(ctx, end);
+    if (!a || this.onWater(ctx, a) || this.nearKickColumn(ctx, a, radius)) return null;
+    const due = wait + time;
+    const tellId = nextTellId(ctx, this.id);
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'fireDisc', a: { ...a }, radius, duration: due, dangerStart: due, startTime: ctx.time, tellId, litEvent: true });
+    return { tellId, a, end, open: true };
+  }
+  /** The blind ring: every disc as its cast starts, each due after the rest of the charge, the step that opens the
+   *  volley, its bolt's place in it and its flight from the hover height. */
+  private announceRing(ctx: SimContext, aims: readonly Vec3[]): void {
+    const from = { x: this.pos.x, y: this.floorY + this.lift + CHEST, z: this.pos.z };
+    const first = wholeSteps(M.fire.charge - this.stateT) + FIXED_DT;
+    const gap = wholeSteps(MASTER_AI.hunt.boltSpacing);
+    this.ringDiscs = aims.map((p, k) => this.announceDisc(ctx, from, this.ringAim(ctx, p), MASTER_AI.boltSpeed, M.fire.patchRadius, first + k * gap));
+  }
+  /** An announced disc that will not burn: `groundTellCancel`, once, never after it lit. */
+  private cancelDisc(ctx: SimContext, disc: FireDisc | null): void {
+    if (!disc || !disc.open) return;
+    disc.open = false;
+    ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: disc.tellId });
+  }
+  /** The ring's discs whose bolts are not thrown yet: called off with the cast. */
+  private settleRing(ctx: SimContext): void {
+    for (const d of this.ringDiscs) this.cancelDisc(ctx, d);
+  }
+  /** Every disc still pending, thrown or not: the fight, the phase or the player is over. */
+  private settleDiscs(ctx: SimContext): void {
+    for (const b of this.bolts) this.cancelDisc(ctx, b.disc);
+    this.settleRing(ctx);
+  }
+  /** Burning ground at `at` — unless it would burn more than the cap, lands on water, or cuts the last unburnt path.
+   *  `disc`: its announcement — lit just before its `fireZone`, ended just after; left open when the fire is refused. */
+  private ignite(ctx: SimContext, at: Vec3, radius: number = M.fire.patchRadius, disc: FireDisc | null = null): void {
+    if (!this.alive() || !this.engaged) return;
+    const c = this.fireFloor(ctx, at);
+    if (!c) return;
     const fire = fireField(ctx.physics);
     const r = this.arenaRect();
     const area = (r.x1 - r.x0) * (r.z1 - r.z0);
@@ -3201,7 +3339,14 @@ export class ShogunMaster implements BossActor {
         return true;
       },
     };
+    // (no lit without a fire: water, the one refusal left to the fire field, is asked first)
+    const lit = disc && disc.open && !this.onWater(ctx, c) ? disc : null;
+    if (lit) {
+      lit.open = false;
+      ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: lit.tellId });
+    }
     const id = fire.ignite(ctx, spec);
+    if (lit) emitGroundTellEnd(ctx, this.id, lit.tellId);
     if (id !== null) this.firePatches.push(id);
     // forget expired patches
     const live = new Set(fire.views().map((v) => (v as { id: number }).id));
@@ -3565,6 +3710,7 @@ export class ShogunMaster implements BossActor {
   // ---------------------------------------------------------------- cancel
   private cancelAttack(ctx: SimContext): void {
     this.settleLineTell(ctx, 'cancel'); // (a line still in its warning never lights)
+    this.settleRing(ctx); // (nor a ring not thrown yet; bolts in the air fly on)
     this.clearEchoes(); // (P3) nothing of a cancelled vanish stays
     this.vanishHold = 0;
     if (this.state === 'stepVanish' || (this.state === 'stepTell' && this.presence < 1)) {
