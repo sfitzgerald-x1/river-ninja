@@ -22,7 +22,8 @@ import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrown
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
-import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
+import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
+import { denseDepth, denseSpeed } from '../shared/growth';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
@@ -243,6 +244,9 @@ export class BanditActor implements EnemyActor, HoldMember {
   // S4 stuck detection
   private bestDist = Infinity;
   private noProgressT = 0;
+  /** Dense growth (trackProgress): its place at the last call, and the ground made toward him since it last counted. */
+  private strideFrom: Vec3 | null = null;
+  private stride = 0;
   private stuckTries = 0;
   private detour: Vec3 | null = null;
   private detourUntil = -Infinity;
@@ -722,7 +726,10 @@ export class BanditActor implements EnemyActor, HoldMember {
     const inside = distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= BANDIT_AI.ambushBand;
     if (!inside && this.squad) needExitGroups.delete(this.squad);
     this.updateFound(p.pos);
-    if (this.found) return;
+    // in DENSE growth his gait decides (perception.ts springsWaiting, every class's rule): one he has found still notices
+    // him from the front, or hears him run
+    const dense = denseDepth(ctx, p.pos) > 0;
+    if (this.found && !(dense && sensesWaiting(ctx, p, this, BANDIT.hearingMul))) return;
     // its group already sprang (it was found meanwhile, or it lay elsewhere): it joins now
     if (this.squad && sprungGroups.has(this.squad)) {
       this.spring(ctx, ctx.time);
@@ -730,7 +737,15 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     // re-armed after the player's death: an entry counts only once he has been outside the trigger
     if (this.squad && needExitGroups.has(this.squad)) return;
-    if (inside) this.springGroup(ctx);
+    const cause = dense ? springsWaiting(ctx, p, inside, this.waitingMates(ctx, p.pos), BANDIT.hearingMul) : inside ? 'circle' : null;
+    if (cause) this.springGroup(ctx, null, cause);
+  }
+  /** The group's bandits still lying in wait, found or not, every one's discovery refreshed for his position first (so the
+   *  answer does not depend on update order). */
+  private waitingMates(ctx: SimContext, pp: Vec3): BanditActor[] {
+    const out = ctx.actors.filter((a): a is BanditActor => a instanceof BanditActor && a.groupId === this.groupId && a.lurking && !a.dead && a.admit(ctx));
+    for (const m of out) m.updateFound(pp);
+    return out;
   }
   /** Discovery with its hysteresis (found within ambushFound; kept while the player stays within ambushFoundKeep). */
   updateFound(pp: Vec3): void {
@@ -748,14 +763,14 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.becomeAlert(ctx, 'sight', p.pos);
       return;
     }
-    this.becomeSuspicious(ctx, this.ambush ? this.ambush.at : this.pos, 'boss');
+    this.becomeSuspicious(ctx, this.squad?.ambushSpot ?? (this.ambush ? this.ambush.at : this.pos), 'boss');
   }
   /**
    * The group springs (once): every ambush-marked member lying in wait — except one the player has FOUND (it joins
    * later) — rises; ONE `ambush` event for the cover patch (the centroid of the ambushers' spawns); no strike starts
    * before ambushNoStrike after it.
    */
-  springGroup(ctx: SimContext, struck: BanditActor | null = null): void {
+  springGroup(ctx: SimContext, struck: BanditActor | null = null, cause: SpringCause = 'circle'): void {
     if (!this.admit(ctx) || !this.squad) return;
     if (sprungGroups.has(this.squad)) return;
     // only ADMITTED members spring (a same-id duplicate added this step is inert: it never rises, never emits)
@@ -770,7 +785,13 @@ export class BanditActor implements EnemyActor, HoldMember {
     // ONE group-level discovery pass against the player's pose NOW, before anyone springs: the outcome never depends on
     // which member updates first (a tie goes to discovery: the found one stays passive)
     const p = ctx.player;
-    if (p && p.alive()) for (const m of members) if (m.lurking && m !== struck) m.updateFound(p.pos);
+    // noticed or heard in dense growth: they look for him where he was, and a member that sensed him rises though found
+    const sensed = cause !== 'circle' && !!p && p.alive();
+    this.squad.ambushSpot = sensed ? { ...p!.pos } : null;
+    if (p && p.alive()) for (const m of members) if (m.lurking && m !== struck) {
+      m.updateFound(p.pos);
+      if (sensed && sensesWaiting(ctx, p, m, BANDIT.hearingMul)) m.found = false;
+    }
     ctx.events.emit('ambush', { groupId: this.groupId, pos: c, duration: BANDIT_AI.ambushRise });
     for (const m of members) if (m.lurking && !m.found) m.spring(ctx, ctx.time);
   }
@@ -1420,7 +1441,8 @@ export class BanditActor implements EnemyActor, HoldMember {
       const dz = goal.z - this.pos.z;
       const l = Math.hypot(dx, dz);
       if (l <= arrive) return 'arrived';
-      this.wish = { x: (dx / l) * speed, z: (dz / l) * speed };
+      const v = walkerSpeed(ctx, this.pos, speed);
+      this.wish = { x: (dx / l) * v, z: (dz / l) * v };
       this.wantYaw = Math.atan2(dx, dz);
       return 'moving';
     }
@@ -1474,17 +1496,28 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.jumpWish = false;
       return 'moving';
     }
-    const v = speed * this.variance.speed;
+    const v = this.pace(ctx, speed);
     this.wish = { x: dir.x * v, z: dir.z * v };
     this.jumpWish = false;
     this.wantYaw = Math.atan2(dir.x, dir.z);
     return 'moving';
   }
 
+  /**
+   * The speed it really makes when it asks for `speed`: its own variance, then — LAST, so nothing is multiplied on after
+   * it — dense growth's limit for the gait it asked for (walkerSpeed's gait rule). A quick bandit never outruns the limit;
+   * a slow one is as much slower than it as it is in the open. Clear of dense growth: speed × variance, as ever.
+   */
+  private pace(ctx: SimContext, speed: number): number {
+    const k = this.variance.speed;
+    if (k <= 1) return walkerSpeed(ctx, this.pos, speed) * k;
+    const depth = denseDepth(ctx, this.pos);
+    return depth > 0 ? denseSpeed(speed * k, speed <= MOVE.walkSpeed + 0.25 ? MOVE.dense.walk : MOVE.dense.run, depth) : speed * k;
+  }
   /** The plain steerer (walls, jumps, hazards), with the motor's refusals as extra blocking contacts. */
   private steerTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
     this.steer.observeWalls(this.contacts());
-    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed * this.variance.speed, arrive, ctx.dt);
+    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, this.pace(ctx, speed), arrive, ctx.dt);
     this.wish = { x: this.steer.wish.x, z: this.steer.wish.z };
     this.jumpWish = this.steer.jump;
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
@@ -1830,6 +1863,8 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.noProgressT = 0;
     this.stuckTries = 0;
     this.stallT = 0;
+    this.strideFrom = null;
+    this.stride = 0;
   }
   /** No progress toward the player for stuckTime → a detour to another side; after detourTries → hold at range. */
   private trackProgress(ctx: SimContext, tp: Vec3, d: number): void {
@@ -1839,6 +1874,17 @@ export class BanditActor implements EnemyActor, HoldMember {
       return;
     }
     this.noProgressT += ctx.dt;
+    // in DENSE growth it is held to his own pace: ground made TOWARD him is progress though the gap does not shrink
+    if (denseDepth(ctx, this.pos) > 0) {
+      const l = distXZ(this.pos, tp);
+      if (this.strideFrom && l > 1e-3) this.stride += ((this.pos.x - this.strideFrom.x) * (tp.x - this.pos.x) + (this.pos.z - this.strideFrom.z) * (tp.z - this.pos.z)) / l;
+      this.strideFrom = { ...this.pos };
+      if (this.stride >= BANDIT_AI.stuckProgress) {
+        this.stride = 0;
+        this.noProgressT = 0;
+        return;
+      }
+    } else this.strideFrom = null;
     if (this.noProgressT < BANDIT_AI.stuckTime) return;
     this.noProgressT = 0;
     this.bestDist = d;
