@@ -23,7 +23,7 @@ import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyAct
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
 import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
-import { denseDepth } from '../shared/growth';
+import { denseDepth, denseSpeed } from '../shared/growth';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
@@ -1435,14 +1435,14 @@ export class BanditActor implements EnemyActor, HoldMember {
 
   // ---------------------------------------------------------------- on foot
   private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
-    speed = walkerSpeed(ctx, this.pos, speed); // (dense growth slows every walk it chooses, as it slows him)
     if (hazardFor(ctx.physics, this.pos, R, H)) {
       // standing in a hazard (knocked there, spawned there): the steerer refuses every probe — walk straight out
       const dx = goal.x - this.pos.x;
       const dz = goal.z - this.pos.z;
       const l = Math.hypot(dx, dz);
       if (l <= arrive) return 'arrived';
-      this.wish = { x: (dx / l) * speed, z: (dz / l) * speed };
+      const v = walkerSpeed(ctx, this.pos, speed);
+      this.wish = { x: (dx / l) * v, z: (dz / l) * v };
       this.wantYaw = Math.atan2(dx, dz);
       return 'moving';
     }
@@ -1496,17 +1496,28 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.jumpWish = false;
       return 'moving';
     }
-    const v = speed * this.variance.speed;
+    const v = this.pace(ctx, speed);
     this.wish = { x: dir.x * v, z: dir.z * v };
     this.jumpWish = false;
     this.wantYaw = Math.atan2(dir.x, dir.z);
     return 'moving';
   }
 
+  /**
+   * The speed it really makes when it asks for `speed`: its own variance, then — LAST, so nothing is multiplied on after
+   * it — dense growth's limit for the gait it asked for (walkerSpeed's gait rule). A quick bandit never outruns the limit;
+   * a slow one is as much slower than it as it is in the open. Clear of dense growth: speed × variance, as ever.
+   */
+  private pace(ctx: SimContext, speed: number): number {
+    const k = this.variance.speed;
+    if (k <= 1) return walkerSpeed(ctx, this.pos, speed) * k;
+    const depth = denseDepth(ctx, this.pos);
+    return depth > 0 ? denseSpeed(speed * k, speed <= MOVE.walkSpeed + 0.25 ? MOVE.dense.walk : MOVE.dense.run, depth) : speed * k;
+  }
   /** The plain steerer (walls, jumps, hazards), with the motor's refusals as extra blocking contacts. */
   private steerTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
     this.steer.observeWalls(this.contacts());
-    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed * this.variance.speed, arrive, ctx.dt);
+    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, this.pace(ctx, speed), arrive, ctx.dt);
     this.wish = { x: this.steer.wish.x, z: this.steer.wish.z };
     this.jumpWish = this.steer.jump;
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;

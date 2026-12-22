@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import type { InputState, Zone } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { box3, distXZ, type Vec3 } from '../../core/math';
+import { classVariance } from '../shared/enemy';
+import { DENSE_FULL_DEPTH, denseDepth } from '../shared/growth';
 import { BANDIT, MOVE } from '../shared/tuning';
 import type { BanditActor } from './bandit';
 import { at, flatLevel, setupReal, spawn, zone } from './testkit';
@@ -76,4 +78,48 @@ describe('bandits in dense growth', () => {
     };
     expect(run(true)).toEqual(run(false));
   });
+});
+
+describe('its speed variance never takes a bandit past the growth’s limits', () => {
+  // the quickest bandit the spawn ids give (variance is a hash of the id), and the reviewer's own: #2503, who ran at
+  // 5.06 m/s and walked at 2.80 in the authored sakura camp
+  const quickest = Array.from({ length: 4000 }, (_, i) => i + 1).reduce((a, b) => (classVariance(b).speed > classVariance(a).speed ? b : a));
+  type Peek = { edge: unknown; relay(c: unknown, at: Vec3, t: number): void };
+  /** Its fastest step with BOTH ends at full depth (or, on clear ground, any step), chasing him or on its round. */
+  const fastest = (id: number, how: 'chase' | 'patrol' | 'edge', dense: boolean) => {
+    const pts = [at(0, 0, -20), at(0, 0, 20)];
+    // 'edge': a 2.5 m trench across its way, open at one end — it follows the edge round
+    const lvl = how === 'edge' ? flatLevel([], strip(dense, 90).zones as Zone[], (x, z) => (Math.abs(z) < 2 && x < 14 ? -2.5 : 0)) : strip(dense, 90);
+    const w = setupReal([spawn(id, at(0, 0, how === 'edge' ? -8 : -20), 0, { groupId: 43, ...(how === 'patrol' ? { patrol: pts } : {}) })], how === 'patrol' ? at(80, 0, 80) : at(0, 0, how === 'edge' ? 9 : 0), lvl);
+    const b = one(w, id);
+    const ctx = () => ({ level: w.sim.level, physics: w.sim.physics }) as never;
+    let top = 0, steps = 0, edges = 0;
+    for (let i = 0; i < 8 * 60; i++) {
+      w.player.health.hp = w.player.health.max;
+      if (how !== 'patrol') (b as unknown as Peek).relay(w.ctx(), { ...w.player.pos }, w.sim.time);
+      const d0 = denseDepth(ctx(), b.pos);
+      w.step(how === 'chase' ? scriptedInput(['forward']) : scriptedInput([]));
+      if (dense && (d0 < DENSE_FULL_DEPTH || denseDepth(ctx(), b.pos) < DENSE_FULL_DEPTH)) continue;
+      steps++;
+      if ((b as unknown as Peek).edge) edges++;
+      top = Math.max(top, Math.hypot(b.vel.x, b.vel.z));
+    }
+    return { top, steps, edges };
+  };
+  for (const [name, id] of [['#2503', 2503], [`#${quickest}, the quickest of 4,000 ids`, quickest]] as const)
+    it(`${name}: at most ${MOVE.dense.run} m/s after him and ${MOVE.dense.walk} on its round, along an edge too; in the open its own full speed`, () => {
+      const k = classVariance(id).speed;
+      expect(k).toBeGreaterThan(1.07);
+      const r = { chase: fastest(id, 'chase', true), edge: fastest(id, 'edge', true), patrol: fastest(id, 'patrol', true), open: fastest(id, 'chase', false), openWalk: fastest(id, 'patrol', false) };
+      console.log(`[dense] ${name}, variance ${k.toFixed(3)}: chase ${r.chase.top.toFixed(3)}, along an edge ${r.edge.top.toFixed(3)} (${r.edge.edges} edge steps), patrol ${r.patrol.top.toFixed(3)} m/s; in the open ${r.open.top.toFixed(3)} / ${r.openWalk.top.toFixed(3)}`);
+      for (const q of [r.chase, r.edge]) {
+        expect(q.steps).toBeGreaterThan(200);
+        expect(q.top).toBeLessThanOrEqual(MOVE.dense.run + 1e-6);
+      }
+      expect(r.edge.edges, 'it did follow the edge').toBeGreaterThan(20);
+      expect(r.patrol.top).toBeLessThanOrEqual(MOVE.dense.walk + 1e-6);
+      expect(r.patrol.top).toBeGreaterThan(MOVE.dense.walk - 0.1);
+      expect(r.open.top).toBeCloseTo(BANDIT.chaseSpeed * k, 3);
+      expect(r.openWalk.top).toBeCloseTo(BANDIT.walkSpeed * k, 3);
+    });
 });
