@@ -5,6 +5,7 @@ import { CLOSURE_OPTS } from '../ascent/closure';
 import { buildJourney } from '../ascent/journey';
 import { reachedPins } from '../ascent/reachPins.testkit';
 import { CAMP_WOODS_ON } from './campWoods';
+import { lateOwn, within } from './latePieces.testkit';
 import { TRUNK_TAKES, woodReach } from './woodReach.testkit';
 
 describe('the woods behind the bandit camp only take places away, each at a trunk', () => {
@@ -15,7 +16,8 @@ describe('the woods behind the bandit camp only take places away, each at a trun
       const off = buildJourney(seed);
       CAMP_WOODS_ON.on = true;
       const on = buildJourney(seed);
-      const trunks = on.solids.slice(off.solids.length);
+      const ids = lateOwn(on, (q) => q.decor.some((d) => d.tag === 'camp-woods'), 'camp woods').solids;
+      const trunks = on.solids.filter((q) => within(q, ids));
       expect(trunks.length).toBeGreaterThan(30);
       expect(trunks.every((t) => t.tag === 'trunk')).toBe(true);
       CLOSURE_OPTS.phase = 'never';
