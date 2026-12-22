@@ -2,9 +2,10 @@
  * COMING DOWN (the user: "when on a ledge, it looks like barbarians cant come back down"). A bandit's steerer jumps it
  * onto anything up to JUMP_CLEARANCE (≈ 1.82 m); its footing rule refused every drop over 1.5 m, and a player right below
  * the block counted as in reach (a horizontal distance only) — so a block between the two heights took it up and kept it
- * there, the player in plain view at its foot. The rule now (bandit.ts comeDownLimit): a move it CHOOSES steps off a solid by
- * any drop it could jump back up, and takes a deeper one (≤ 6 m, the blades' limit) only while it is after him and he is
- * below it now. Hazards, pits he stands across, pushes and patrols are as before.
+ * there, the player in plain view at its foot. The rule now (bandit.ts trackLedge): once it has STOOD more than a swing's
+ * height above the player it is after for half a second, it may step off a solid by any drop it could jump back up, and
+ * take a deeper one (≤ 6 m, the blades' limit) with him within 12 m. Until then, and for hazards, pits he stands across,
+ * pushes, patrols, searching and going home, everything is as before.
  */
 import { describe, expect, it } from 'vitest';
 import type { Actor, Level } from '../../core/contract';
@@ -167,6 +168,32 @@ describe('COMING DOWN: the review of 1a23aaaa', () => {
       if (b.pos.y < 0.3) t = (i + 1) * FIXED_DT;
     }
     expect(t).toBeLessThan(10);
+  });
+});
+
+describe('COMING DOWN: an ordinary fight is not a ledge', () => {
+  it('a bandit in the air (jumping a crate toward him) is never taken for one on a ledge: its way and its drop limit are the ordinary ones', () => {
+    const w = setupReal([spawn(900, at(0, 0, 5), Math.PI)], at(0, 0.01, 0), flatLevel([solid(box3(-6, 0, 2, 6, 1.1, 2.8))]), 0, { check: false, autoRespawn: false });
+    const b = w.bandits()[0];
+    w.step();
+    b.notice(w.ctx(), { ...w.player.pos }, 'group');
+    const peek = b as unknown as { grounded: boolean; ledged: boolean; dropLimit: number; landingBeside(...a: unknown[]): unknown };
+    const own = peek.landingBeside.bind(b);
+    let inAir = 0;
+    let high = 0;
+    peek.landingBeside = (...a) => {
+      if (!peek.grounded) inAir++;
+      return own(...a);
+    };
+    for (let i = 0; i < 4 * 60; i++) {
+      holdAt(w.player as unknown as Held, at(0, 0.01, 0));
+      w.step();
+      if (!peek.grounded && b.pos.y > 1) high = Math.max(high, b.pos.y);
+      expect(peek.dropLimit).toBe(1.5);
+      expect(peek.ledged).toBe(false);
+    }
+    expect(high, 'it did jump').toBeGreaterThan(1.2);
+    expect(inAir).toBe(0);
   });
 });
 
