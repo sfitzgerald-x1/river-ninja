@@ -1,0 +1,138 @@
+// THE WOODS ROUND THE DRAGON EMPRESS's CASTLE (the user, at the torii before her gate: "the woods around the empress castle should be
+// thick"; plan approved by him 2026-12-22). Meadow with a few single trees ran round her walls on three sides. It is now a summer
+// wood with undergrowth and dense growth to push through: west of her walls and south to the cliff road, east along the river, and beyond
+// the river to the cliff under the thousand gates. What stays open: the road with her first sight through the torii (`sight`); a narrow
+// trail from the torii along the east bank; and at its end a round glade (`glade`), where his den comes (den.ts, later).
+//
+// Planting only, as behind the bandit camp (campWoods.ts): no enemy, no ground change, nothing already there moved or cleared. A tree's
+// trunk is a round solid nobody can stand on or climb. Applied last (`late`), so no id moves.
+import { box3, Rng } from '../../core/math';
+import { trunkBaseRadius } from '../trunks';
+import { denseCover } from './denseCover';
+import { Parts } from './kit';
+import type { JourneyCtx, LegStructures } from './types';
+
+type P2 = readonly [number, number];
+type Rect = { x0: number; z0: number; x1: number; z1: number };
+const mm = (v: number) => Math.round(v * 1000) / 1000;
+
+export const EMPRESS_WOODS_ON = { on: true };
+
+export const EMPRESS_WOODS = {
+  /** the three pieces of ground (the river and her walls part them) */
+  areas: [
+    { x0: -78, z0: 163, x1: -36, z1: 263 }, // west of the river's west bend and of her walls, to the dead end behind them
+    { x0: -18, z0: 163, x1: 48, z1: 270 }, // south-east of the torii, and between her east wall and the river
+    { x0: 30, z0: 196, x1: 96, z1: 271 }, // the east bank up to the waterfall, the cliff and the hill
+  ] as Rect[],
+  /** the meadow's own level and the lower slopes: nothing on the rocks over her walls (the thousand gates' ground begins there) */
+  top: 37,
+  slope: 46,
+  /** her first sight, kept open: from the road before the torii to her whole front */
+  sight: [[-32, 183], [-47, 214], [7, 214], [-11, 183]] as P2[],
+  road: { clear: 4.2, lines: [[[-28, 150], [-31, 160], [-33, 166], [-33, 172], [-30, 175], [-30, 186], [-26, 188], [-21, 189], [-20, 192], [-20, 216]]] as P2[][] },
+  /** the trail to the glade, one body wide with room beside it */
+  trail: { clear: 2.4, line: [[-20, 192], [-4, 191.5], [5, 193], [16, 201], [27, 211], [36, 220], [45, 229], [52, 237]] as P2[] },
+  glade: { at: [62, 248] as P2, r: 15 },
+  shrine: { at: [-26, 190] as P2, clear: 9 },
+  walls: 4,
+  contain: 3,
+  water: 1.2,
+  tree: { space: 3.7, clear: 2.1, scale: [0.95, 1.5] as const },
+  under: { step: 2.3, clear: 0.4 },
+  growth: { above: 8.8, rise: 5, max: 34, floorMax: 60, edge: 0.6 },
+} as const;
+
+const along = (line: readonly P2[], x: number, z: number): number => {
+  let d = Infinity;
+  for (let i = 1; i < line.length; i++) {
+    const [a, b] = [line[i - 1], line[i]];
+    const dx = b[0] - a[0], dz = b[1] - a[1];
+    const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1)));
+    d = Math.min(d, Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t));
+  }
+  return d;
+};
+const inPoly = (P: readonly P2[], x: number, z: number): boolean => {
+  let c = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i][1] > z !== P[j][1] > z && x < ((P[j][0] - P[i][0]) * (z - P[i][1])) / (P[j][1] - P[i][1]) + P[i][0]) c = !c;
+  return c;
+};
+
+/** Is this point kept open, whatever the ground (road, first sight, trail, glade, shrine)? `m`: a margin */
+export function empressOpen(x: number, z: number, m = 0): boolean {
+  const W = EMPRESS_WOODS;
+  return inPoly(W.sight, x, z) || W.road.lines.some((l) => along(l, x, z) < W.road.clear + m) || along(W.trail.line, x, z) < W.trail.clear + m
+    || Math.hypot(x - W.glade.at[0], z - W.glade.at[1]) < W.glade.r + m || Math.hypot(x - W.shrine.at[0], z - W.shrine.at[1]) < W.shrine.clear + m;
+}
+
+export function journeyEmpressWoods(ctx: JourneyCtx): LegStructures {
+  const W = EMPRESS_WOODS;
+  const P = new Parts(ctx.terrain, 2, 0);
+  const h = (x: number, z: number) => P.hf.height(x, z);
+  const slope = (x: number, z: number) => (Math.atan(Math.hypot(h(x + 1, z) - h(x - 1, z), h(x, z + 1) - h(x, z - 1)) / 2) * 180) / Math.PI;
+  const rng = new Rng(ctx.seed * 7727 + 41);
+  const whole = { x0: Math.min(...W.areas.map((a) => a.x0)), z0: Math.min(...W.areas.map((a) => a.z0)), x1: Math.max(...W.areas.map((a) => a.x1)), z1: Math.max(...W.areas.map((a) => a.z1)) };
+  const near = (b: { min: { x: number; z: number }; max: { x: number; z: number } }, m: number) => b.max.x > whole.x0 - m && b.min.x < whole.x1 + m && b.max.z > whole.z0 - m && b.min.z < whole.z1 + m;
+  const solids = ctx.ground.solids.filter((s) => near(s.box, 6));
+  const off = (s: (typeof solids)[number], x: number, z: number) => Math.hypot(Math.max(s.box.min.x - x, 0, x - s.box.max.x), Math.max(s.box.min.z - z, 0, z - s.box.max.z));
+  const walls = solids.filter((s) => s.tag !== 'trunk' && s.material !== 'rock' && s.box.max.y - s.box.min.y > 5);
+  const clearOf = (x: number, z: number, m: number) => solids.every((s) => off(s, x, z) > m) && walls.every((s) => off(s, x, z) > W.walls);
+  // m to the nearest water's edge (each reach: its centre line less half its width there)
+  const reaches = ctx.ground.rivers.flatMap((r) => r.points.slice(1).map((b, i) => ({ a: r.points[i], b, wa: r.widths[i], wb: r.widths[i + 1] }))).filter((q) => Math.max(q.a.x, q.b.x) > whole.x0 - 20 && Math.min(q.a.x, q.b.x) < whole.x1 + 20 && Math.max(q.a.y, q.b.y) > whole.z0 - 20 && Math.min(q.a.y, q.b.y) < whole.z1 + 20);
+  const toWater = (x: number, z: number): number => {
+    let d = Infinity;
+    for (const { a, b, wa, wb } of reaches) {
+      const dx = b.x - a.x, dz = b.y - a.y;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.y) * dz) / (dx * dx + dz * dz || 1)));
+      d = Math.min(d, Math.hypot(x - a.x - dx * t, z - a.y - dz * t) - (wa + (wb - wa) * t) / 2);
+    }
+    return d;
+  };
+  const { containD, grid: g } = ctx.info;
+  const toEdge = (x: number, z: number): number => {
+    const c = Math.floor((x - g.originX) / g.cellSize), r = Math.floor((z - g.originZ) / g.cellSize);
+    return Math.min(containD[r * g.cols + c], containD[r * g.cols + c + 1], containD[(r + 1) * g.cols + c], containD[(r + 1) * g.cols + c + 1]);
+  };
+  const inside = (x: number, z: number, m = 0) => W.areas.some((a) => x >= a.x0 && x <= a.x1 && z >= a.z0 && z <= a.z1) && !empressOpen(x, z, m) && h(x, z) < W.top && slope(x, z) < W.slope && toWater(x, z) > W.water;
+  const points = (step: number): P2[] => {
+    const out: [number, number, number][] = [];
+    for (let z = whole.z0; z < whole.z1; z += step) for (let x = whole.x0; x < whole.x1; x += step) out.push([x + rng.range(0, step), z + rng.range(0, step), rng.next()]);
+    return out.sort((a, b) => a[2] - b[2]).map(([x, z]) => [x, z] as const);
+  };
+  const cell = new Map<string, P2[]>();
+  const tooNear = (x: number, z: number, m: number): boolean => {
+    const [c, r] = [Math.floor(x / 6), Math.floor(z / 6)];
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const [a, b] of cell.get(`${c + i},${r + j}`) ?? []) if (Math.hypot(a - x, b - z) < m) return true;
+    return false;
+  };
+
+  // the summer trees
+  for (const [px, pz] of points(1.3)) {
+    const [x, z] = [mm(px), mm(pz)];
+    if (!inside(x, z, 0.9) || tooNear(x, z, W.tree.space) || toEdge(x, z) < W.contain + 0.6 || !clearOf(x, z, W.tree.clear)) continue;
+    const scale = mm(rng.range(...W.tree.scale)), seed = rng.int(1, 1 << 30), y = h(x, z);
+    const r = trunkBaseRadius('maple', scale, seed) as number;
+    const k = `${Math.floor(x / 6)},${Math.floor(z / 6)}`;
+    cell.set(k, [...(cell.get(k) ?? []), [x, z]]);
+    P.decor('maple', x, z, { y, scale, seed, yaw: rng.range(0, Math.PI * 2), tag: 'summer summer-wood' });
+    Object.assign(P.solid(box3(x - r, y - 0.6, z - r, x + r, y + 1.8, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' }), { climbable: false, slideTop: true });
+  }
+  // the undergrowth
+  for (const [x, z] of points(W.under.step)) {
+    if (!inside(x, z) || !clearOf(x, z, W.under.clear)) continue;
+    const shrub = rng.chance(0.5);
+    P.decor('grass', x, z, { scale: shrub ? rng.range(1.5, 2.6) : rng.range(0.9, 1.5), seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag: shrub ? 'shrub' : 'fern' });
+  }
+  // the dense growth (denseCover.ts), piece by piece
+  for (const a of W.areas) {
+    const cover = denseCover({
+      ...a,
+      thick: (x, z) => !empressOpen(x, z, W.growth.edge) && h(x, z) < W.top + 3 && toWater(x, z) > W.water && walls.every((s) => off(s, x, z) > 1),
+      height: (x, z) => (slope(x, z) < W.slope && h(x, z) < W.top ? h(x, z) : Infinity),
+      above: W.growth.above, rise: W.growth.rise, max: W.growth.max, floorMax: W.growth.floorMax,
+    });
+    for (const b of cover.boxes) P.out.zones.push({ kind: 'thicket', dense: true, box: box3(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1), tag: 'empress woods' });
+  }
+  return P.out;
+}

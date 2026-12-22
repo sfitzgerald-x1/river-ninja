@@ -1,0 +1,106 @@
+// THE WOODS ROUND THE DRAGON EMPRESS's CASTLE (empressWoods.ts) on the finished journey, built with the woods off and on: they only add;
+// the road, her first sight, the trail and the glade stay open; no trunk is a way over her walls, up the cliff or out of the level; the
+// growth is dense and cutting through it is slower than the road. Seeds 1–3; 1–12 in the long form (`JOURNEY_LONG=1`).
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { Level } from '../../core/contract';
+import { PhysicsWorld } from '../../core/physics';
+import { denseDepth, denseShare } from '../../mechanics/shared/growth';
+import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
+import { legBudgetProblems } from '../relief';
+import { EMPRESS_WOODS, EMPRESS_WOODS_ON, empressOpen } from './empressWoods';
+import { longForm } from './mode';
+
+const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
+const T = 1_800_000;
+type Solid = Level['solids'][number];
+const mid = (s: Solid) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2 });
+const gap = (a: Solid, b: Solid) => Math.hypot(Math.max(a.box.min.x - b.box.max.x, 0, b.box.min.x - a.box.max.x), Math.max(a.box.min.z - b.box.max.z, 0, b.box.min.z - a.box.max.z));
+
+function build(seed: number) {
+  EMPRESS_WOODS_ON.on = false;
+  let off: Level;
+  try { off = buildJourney(seed); } finally { EMPRESS_WOODS_ON.on = true; }
+  const t0 = performance.now();
+  const on = buildJourney(seed);
+  return { off, on, ms: performance.now() - t0, trunks: on.solids.slice(off.solids.length), plants: on.decor.slice(off.decor.length), growth: on.zones.slice(off.zones.length) };
+}
+
+for (const seed of SEEDS)
+  describe(`the woods round the Empress's castle, seed ${seed}`, () => {
+    let b: ReturnType<typeof build>;
+    beforeAll(() => { b = build(seed); }, T);
+
+    it('only adds: everything already built is as it was, ids and all; inside the budgets; and it is a thick wood', () => {
+      const trees = b.plants.filter((d) => d.kind === 'maple');
+      const leg2 = (l: Level) => `${l.decor.filter((d) => d.leg === 2).length} decor, ${l.solids.filter((s) => s.leg === 2).length} solids, ${l.zones.filter((z) => z.leg === 2).length} zones`;
+      console.log(`EMPRESS WOODS seed ${seed}: ${trees.length} summer trees, ${b.plants.length - trees.length} undergrowth, ${b.growth.length} zones; leg 2: ${leg2(b.off)} → ${leg2(b.on)}; the whole journey builds in ${b.ms.toFixed(0)} ms`);
+      expect(b.on.solids.slice(0, b.off.solids.length)).toEqual(b.off.solids);
+      expect(b.on.decor.slice(0, b.off.decor.length)).toEqual(b.off.decor);
+      expect(b.on.zones.slice(0, b.off.zones.length)).toEqual(b.off.zones);
+      for (const k of ['spawns', 'checkpoints', 'forts', 'paths'] as const) expect(b.on[k]).toEqual(b.off[k]);
+      expect([...b.on.terrain.heights]).toEqual([...b.off.terrain.heights]);
+      expect(legBudgetProblems(b.on)).toEqual(legBudgetProblems(b.off));
+      expect(trees.length).toBeGreaterThan(200);
+      expect(trees.length).toBe(b.trunks.length);
+    }, T);
+
+    it('every solid is a round trunk nobody can stand on, hold or climb, with room for a body beside every other solid', () => {
+      const tight: string[] = [];
+      for (const t of b.trunks) {
+        expect(t).toMatchObject({ tag: 'trunk', shape: 'cylinder', material: 'wood', climbable: false, slideTop: true });
+        const m = mid(t);
+        for (const s of b.on.solids) if (s !== t && s.box.max.y > t.box.min.y + 1.8 && s.box.min.y < t.box.max.y && gap(s, t) < 1.4) tight.push(`${s.tag} ${s.id} ${gap(s, t).toFixed(2)} m from the trunk at (${m.x.toFixed(1)}, ${m.z.toFixed(1)})`);
+      }
+      expect(tight).toEqual([]);
+    }, T);
+
+    it('no trunk helps him over: 4 m off her walls, its top 8.2 m under theirs, 3 m off every line that contains him, below the cliff', () => {
+      const F = b.on.forts.find((f) => f.id === 2)!;
+      const walls = b.on.solids.filter((s) => s.box.max.y > F.bounds.min.y + 9 && s.tag !== 'trunk' && s.box.max.x > F.bounds.min.x - 8 && s.box.min.x < F.bounds.max.x + 12 && s.box.max.z > F.bounds.min.z - 6 && s.box.min.z < F.bounds.max.z + 14);
+      expect(walls.length).toBeGreaterThan(6);
+      const low = Math.min(...walls.map((s) => s.box.max.y));
+      const { containD, grid: g } = JOURNEY_PARTS.get(b.on)!.ctx.info;
+      const edge = (x: number, z: number) => { const c = Math.floor((x - g.originX) / g.cellSize), r = Math.floor((z - g.originZ) / g.cellSize); return Math.min(...[0, 1].flatMap((i) => [0, 1].map((j) => containD[(r + j) * g.cols + c + i]))); };
+      const bad: string[] = [];
+      for (const t of b.trunks) {
+        const m = mid(t), r = (t.box.max.x - t.box.min.x) / 2;
+        const w = Math.min(...walls.map((s) => gap(s, t)));
+        if (w < EMPRESS_WOODS.walls - r) bad.push(`(${m.x.toFixed(1)}, ${m.z.toFixed(1)}): ${w.toFixed(1)} m off her walls`);
+        if (w < 14 && t.box.max.y > low - 8.2) bad.push(`(${m.x.toFixed(1)}, ${m.z.toFixed(1)}): its top ${t.box.max.y.toFixed(1)}, her lowest wall ${low.toFixed(1)}`);
+        if (edge(m.x, m.z) < EMPRESS_WOODS.contain + r) bad.push(`(${m.x.toFixed(1)}, ${m.z.toFixed(1)}): ${edge(m.x, m.z).toFixed(1)} m off a containing line`);
+      }
+      expect(bad).toEqual([]);
+    }, T);
+
+    it('the road, her first sight, the trail, the glade and the shrine stay open: no tree, no growth', () => {
+      const bad: string[] = [];
+      for (const d of b.plants) if (empressOpen(d.pos.x, d.pos.z)) bad.push(`${d.kind} (${d.pos.x}, ${d.pos.z})`);
+      for (const z of b.growth) for (let x = z.box.min.x + 0.25; x < z.box.max.x; x += 0.5) for (let q = z.box.min.z + 0.25; q < z.box.max.z; q += 0.5) if (empressOpen(x, q)) { bad.push(`growth ${z.id} at (${x}, ${q})`); break; }
+      expect(bad.slice(0, 12)).toEqual([]);
+      const shrine = b.on.checkpoints.find((c) => c.name === 'Spur shrine')!.pos;
+      for (const z of b.growth) expect(Math.hypot(Math.max(z.box.min.x - shrine.x, 0, shrine.x - z.box.max.x), Math.max(z.box.min.z - shrine.z, 0, shrine.z - z.box.max.z))).toBeGreaterThan(8);
+    }, T);
+
+    it('from the road and the torii nothing new stands before her gate', () => {
+      const ph = new PhysicsWorld(b.on), G = b.on.forts.find((f) => f.id === 2)!.gate!;
+      const at = { x: (G.min.x + G.max.x) / 2, y: G.min.y + 2, z: G.min.z - 0.2 };
+      for (const [x, z] of [[-21, 182], [-20, 186], [-24, 193], [-20, 200]]) {
+        const y = ph.groundHeight(x, z).y + 2.6;
+        const near = b.plants.filter((d) => d.kind === 'maple' && d.pos.z > z && d.pos.z < at.z).map((d) => { const t = (d.pos.z - z) / (at.z - z); return { d, off: Math.abs(x + (at.x - x) * t - d.pos.x) }; }).filter((q) => q.off < 6);
+        expect(near.map((q) => `(${q.d.pos.x}, ${q.d.pos.z}) ${q.off.toFixed(1)} m off the line from (${x}, ${z}), eye ${y.toFixed(1)}`)).toEqual([]);
+      }
+    }, T);
+
+    it('the growth slows him where he stands in it, and at the top of a jump', () => {
+      const physics = new PhysicsWorld(b.on), ctx = { level: b.on, physics };
+      const share = (up: number) => {
+        const all: number[] = [];
+        for (const z of b.growth) for (let x = z.box.min.x + 0.5; x < z.box.max.x; x += 1.5) for (let q = z.box.min.z + 0.5; q < z.box.max.z; q += 1.5) if (physics.terrain.slopeDeg(x, q) < EMPRESS_WOODS.slope) all.push(denseShare(denseDepth(ctx, { x, y: physics.terrainHeight(x, q) + up, z: q })));
+        return all.reduce((p, q) => p + q, 0) / all.length;
+      };
+      const [stood, jumped] = [share(0.02), share(3.85)];
+      console.log(`EMPRESS WOODS seed ${seed}: ${(stood * 100).toFixed(0)} % of the slow-down standing, ${(jumped * 100).toFixed(0)} % at the top of a jump`);
+      expect(stood).toBeGreaterThan(0.8);
+      expect(jumped).toBeGreaterThan(0.75);
+    }, T);
+  });
