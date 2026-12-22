@@ -3,7 +3,7 @@ import type { CharacterView, Level } from '../../core/contract';
 import { Rng, type Box3 } from '../../core/math';
 import { forestScarf, forestWeather } from '../ink/forest';
 import { type ForestFloor, huntWeather } from './forestFloor';
-import { CaneMotion } from './caneMotion';
+import { CaneMotion, hunterSight } from './caneMotion';
 import { forestStep } from './forestCliff';
 
 /** Feather across the shelf, never on the roofs or the lower trail. */
@@ -44,6 +44,8 @@ function spray() {
 const vertex=`
 attribute vec4 root, bend;
 uniform vec3 chest;
+uniform vec4 hunters[3];
+uniform int visibleHunters;
 uniform vec2 shelf;
 attribute float glow;
 #ifdef LEAF
@@ -107,6 +109,38 @@ void main(){
     #ifdef LEAF
       sight=smoothstep(.85,2.12,gap);
     #endif
+    // Push the foreground brush to the projected edge of the arriving
+    // body. Use one chest-height sample per stem so rings agree on a side.
+    if(visibleHunters>0) {
+      vec2 stem=delta+lean*.21;
+      float reach=0.;
+      vec2 away=vec2(0.);
+      for(int i=0;i<3;i++) {
+        if(i>=visibleHunters) break;
+        vec4 hunter=hunters[i];
+        float u=dot(stem,hunter.xy)/hunter.z;
+        if(u<=0. || u>=1. || dot(-rel,hunter.xy)>=hunter.z) continue;
+        vec2 axis=vec2(hunter.y,-hunter.x);
+        float side=dot(stem,axis), gap=abs(side), halfChest=.26*u+.07;
+        float push=hunter.w*max(0.,halfChest+.13-gap)*(1.-smoothstep(halfChest,halfChest+.13,gap));
+        if(push>reach) { reach=push; away=side<0.?-axis:axis; }
+        #ifdef LEAF
+          // Fold a long spray back onto its own shaft; keep its snow visible.
+          spread=mix(spread,clamp(spread,-.11,.11),hunter.w*(1.-smoothstep(halfChest+.35,halfChest+1.45,gap)));
+        #endif
+      }
+      if(reach>0.) {
+        // CaneMotion reserves bend.z for the shaft and spray together.
+        // Keep that clearance around the runner and scarf even when the
+        // cone pushes inward. Interpolate to the same knee as the leaves.
+        float shift=min(reach,max(0.,bend.z-.116));
+        p.xz+=away*shift*min(1.,slope);
+        spread=clamp(spread,shift-bend.z,bend.z-shift)*(1.-.42*smoothstep(0.,.22,reach));
+        // Where the scarf stops a shaft short, turn its remaining width
+        // edge-on instead of driving it into the runner or widening the bend.
+        spread*=1.-.84*smoothstep(.01,.13,reach-shift);
+      }
+    }
     // A subpixel ribbon still writes isolated depth samples. The ink pass
     // outlines each of those as a black thread. Cull the entire instance
     // (all rings share the same sight value), including its attached sprays,
@@ -171,6 +205,7 @@ void main(){
 export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
   scene:T.Scene, group:T.Group, cover:readonly Box3[]) {
   const motion=new CaneMotion(roots);
+  const hunters={value:Array.from({length:3},()=>new T.Vector4())},visibleHunters={value:0};
   const part=new URLSearchParams(globalThis.location?.search).get('partCanes')!=='0';
   const enabled=!!forestStep(level)?.gorge.length && new URLSearchParams(globalThis.location?.search).get('outlook')!=='0';
   const shelf=new T.Vector2(0,enabled?1:0);
@@ -208,7 +243,7 @@ export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
     geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
     geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2)); geo.setIndex(idx); geo.instanceCount=rows.count;
     geo.boundingSphere=bounds.getBoundingSphere(new T.Sphere());
-    const mat=new T.ShaderMaterial({defines:leaf?{LEAF:1}:{}, uniforms:{shelf:{value:shelf},chest:{value:chest},silk:{value:silk},spray:{value:leaf?spray():null}},
+    const mat=new T.ShaderMaterial({defines:leaf?{LEAF:1}:{}, uniforms:{hunters,visibleHunters,shelf:{value:shelf},chest:{value:chest},silk:{value:silk},spray:{value:leaf?spray():null}},
       vertexShader:vertex, fragmentShader:fragment, side:T.DoubleSide, depthWrite:true, blending:T.NoBlending});
     const mesh=new T.Mesh(geo,mat); mesh.name=leaf?'Cane sprays':'Cane shafts';
     mesh.renderOrder=leaf?1:-1; group.add(mesh);
@@ -227,6 +262,7 @@ export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
       } else chest.y=0;
       weather.weight=weather.sample(hero?.pos,camera);
       motion.update(hero,scarf,dt,part?actors:undefined,camera.position);
+      visibleHunters.value=chest.y && part && actors ? hunterSight(hunters.value,camera.position,actors) : 0;
     },
     dispose(){ if(forestWeather.get(scene)===weather) forestWeather.delete(scene); },
   };

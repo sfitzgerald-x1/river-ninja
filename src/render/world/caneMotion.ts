@@ -7,6 +7,27 @@ type Player = Pick<CharacterView, 'pos'|'vel'|'anim'>;
 type Scarf = ReturnType<typeof forestScarf.get>;
 type Arrival = Pick<CharacterView,'ninjaClass'|'snowAssassin'|'summonedBy'|'shadow'|'strikeAim'|'pos'>;
 const wakeRadius=1.5, hold=Math.fround(.8);
+
+function arriving(a:Arrival) {
+  return a.ninjaClass==='phantom' && a.snowAssassin && a.strikeAim && !a.shadow && a.summonedBy===undefined;
+}
+
+/** Same three simultaneous hunters as the hunt. Camera to current body only:
+ * a vanished, interrupted or already landed hunter cannot leave a window. */
+export function hunterSight(rays:T.Vector4[],eye:Vec3,actors:readonly CharacterView[]) {
+  let count=0;
+  for(const a of actors) {
+    if(!arriving(a) || a.presence===0) continue;
+    const x=a.pos.x-eye.x,z=a.pos.z-eye.z,d=Math.hypot(x,z);
+    if(d<.01 || d>17) continue;
+    // First fifth of the half-second tell. The leap restarts animProgress,
+    // but the body is already clear then. No second clock during a pause.
+    const weight=a.anim==='portal'||a.anim==='windup' ? T.MathUtils.smoothstep(a.animProgress,0,.2) : 1;
+    rays[count++].set(x/d,z/d,d,weight);
+    if(count===rays.length) break;
+  }
+  return count;
+}
 const cell=(x:number,z:number)=>Math.floor(x/4)+Math.floor(z/4)*65536;
 const maxWidth=1.9, shaft=.116, bow=.12;
 const omega=24;
@@ -106,7 +127,7 @@ export class CaneMotion {
     // Follow actual feet through the leap, never the predicted landing.
     this.arrivals.length=0;
     if(actors) for(const a of actors) {
-      if(a.ninjaClass!=='phantom' || !a.snowAssassin || !a.strikeAim || a.shadow || a.summonedBy!==undefined) continue;
+      if(!arriving(a)) continue;
       this.arrivals.push(a.pos); this.include(a.pos);
     }
     const bodyCount=this.count;
@@ -119,7 +140,8 @@ export class CaneMotion {
       let nearest:Vec3|undefined, best=wakeRadius*wakeRadius;
       for(const p of this.arrivals) {
         const dd=(x-p.x)**2+(z-p.z)**2;
-        if(dd>=wakeRadius*wakeRadius) continue;
+        // Preserve the dark stand behind the body: it silhouettes white cloth.
+        if(dd>=wakeRadius*wakeRadius || (eye && (x-p.x)*(p.x-eye.x)+(z-p.z)*(p.z-eye.z)>0)) continue;
         // Include all overlapping arrivals in the same clearance solve.
         this.add(p,p,1.1);
         if(dd<best) { best=dd; nearest=p; }

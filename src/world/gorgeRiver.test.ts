@@ -2,7 +2,7 @@
 //  - one record from the waterfall's foot to the old fall's brink, level through the gorge and never rising downstream;
 //  - NO DRY FLOOR: every point of the gorge's floor under the water's height has water over it, rim to rim;
 //  - NO NEW WATER: anywhere else, water stands over the ground only where it did with the two records;
-//  - the lower river is the same from z 655 on.
+//  - it is down to the lower river's own width by `GORGE_RIVER.narrow`.
 import { describe, expect, it } from 'vitest';
 import type { River } from '../core/contract';
 import { PhysicsWorld } from '../core/physics';
@@ -27,7 +27,7 @@ describe("the gorge's water and the lower river", () => {
       const phys = new PhysicsWorld(L);
       const s0 = one.surfaceY[0];
       let floor = 0;
-      for (let z = 656; z <= VALLEY_GORGE.z1 - 1; z += 0.5)
+      for (let z = 645; z <= VALLEY_GORGE.z1 - 1; z += 0.5)
         for (let x = 50; x <= 106; x += 0.5) {
           const h = phys.terrain.height(x, z);
           const wet = phys.waterAt(x, z);

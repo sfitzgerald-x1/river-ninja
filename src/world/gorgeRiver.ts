@@ -8,12 +8,15 @@
 // Nothing else changes: the ground, the zones, the waterfall, and the lower river from `narrow` on.
 // Call after the gorge is cut.
 import type { Level, River } from '../core/contract';
+import { smoothstep } from '../core/math';
 import { VALLEY_GORGE, VALLEY_GORGE_OF } from './valleyGorge';
 
 export const GORGE_RIVER = {
   /** the last row at the gorge's width, and the first at the lower river's (the floor's first row is z 658; the bank's, 656) */
   wide: 656.7,
-  narrow: 655.4,
+  narrow: 651.5,
+  /** rows between them, so that the water's pattern follows without a fold */
+  steps: 10,
   /** of water under each rim's face */
   under: 0.5,
 };
@@ -36,11 +39,18 @@ export function joinGorgeRiver(level: Level): void {
   const mix = (p: number, q: number) => p + (q - p) * f;
   const mouth = { x: mix(a.x, b.x), y: G.narrow };
   const across = (x: number) => 2 * (Math.max(x - west, east - x) + G.under);
+  const [w0, w1] = [across(mouth.x), mix(lower.widths[k - 1], lower.widths[k])];
+  const s1 = mix(lower.surfaceY[k - 1], lower.surfaceY[k]);
+  // (eased by the width's ratio, not its metres: each row narrows by about the same share, so the pattern is squeezed evenly)
+  const rows = Array.from({ length: G.steps + 1 }, (_, i) => {
+    const t = i / G.steps;
+    return { z: G.wide + (G.narrow - G.wide) * t, w: w0 * (w1 / w0) ** smoothstep(0, 1, t), s: water + (s1 - water) * t };
+  });
   const joined: River = {
     ...lower,
-    points: [{ ...top }, { x: mouth.x, y: G.wide }, mouth, ...lower.points.slice(k)],
-    widths: [across(top.x), across(mouth.x), mix(lower.widths[k - 1], lower.widths[k]), ...lower.widths.slice(k)],
-    surfaceY: [water, water, mix(lower.surfaceY[k - 1], lower.surfaceY[k]), ...lower.surfaceY.slice(k)],
+    points: [{ ...top }, ...rows.map((q) => ({ x: mouth.x, y: q.z })), ...lower.points.slice(k)],
+    widths: [across(top.x), ...rows.map((q) => q.w), ...lower.widths.slice(k)],
+    surfaceY: [water, ...rows.map((q) => q.s), ...lower.surfaceY.slice(k)],
   };
   level.rivers = level.rivers.flatMap((r) => (r === gorge ? [joined] : r === lower ? [] : [r]));
 }

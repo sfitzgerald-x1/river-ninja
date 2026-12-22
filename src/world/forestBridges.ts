@@ -9,6 +9,7 @@ import type { Level, Solid } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
+import type { StretchRecord } from './stretch';
 
 export interface ForestBridge {
   id: string;
@@ -40,7 +41,19 @@ export interface BuiltBridge {
 }
 export const FOREST_BRIDGES_OF = new WeakMap<Level, BuiltBridge[]>();
 
-export function addForestBridges(level: Level, bridges: readonly ForestBridge[] = FOREST_BRIDGES): BuiltBridge[] {
+/** the stretch's own list of what later jobs put in or took away (`StretchRecord.replaced`) */
+const BY = 'the bridges';
+const listAdded = (rec: StretchRecord | undefined, id: number): void => void (rec && (rec.replaced ??= []).push({ kind: 'solid', id, by: BY, added: true }));
+/** what grew where a deck stands goes, and is listed */
+function clearUnder(level: Level, on: (p: { x: number; z: number }) => boolean, rec?: StretchRecord): void {
+  level.decor = level.decor.filter((d) => {
+    if (!on(d.pos) || !['bamboo', 'grass', 'reeds', 'rock', 'pine', 'maple', 'blossom'].includes(d.kind)) return true;
+    if (rec) (rec.replaced ??= []).push({ kind: 'decor', id: d.id, by: BY, removed: true });
+    return false;
+  });
+}
+
+export function addForestBridges(level: Level, bridges: readonly ForestBridge[] = FOREST_BRIDGES, rec?: StretchRecord): BuiltBridge[] {
   const phys = new PhysicsWorld({ ...level, solids: [], zones: [] });
   const t = phys.terrain;
   const built: BuiltBridge[] = [];
@@ -65,9 +78,10 @@ export function addForestBridges(level: Level, bridges: readonly ForestBridge[] 
     const box = { min: { x: west, y: Math.round((top - THICK) * 1000) / 1000, z: z0 }, max: { x: east, y: top, z: z1 } };
     const solid: Solid = { leg: 4, id: solidId++, box, material: 'wood', tag: 'bridge', group: GROUP + k };
     level.solids.push(solid);
+    listAdded(rec, solid.id);
     // (what grew where the deck stands goes: plants and loose rocks on it and a metre round it)
     const on = (p: { x: number; z: number }) => p.x > west - 1 && p.x < east + 1 && p.z > z0 - 1 && p.z < z1 + 1;
-    level.decor = level.decor.filter((d) => !(on(d.pos) && ['bamboo', 'grass', 'reeds', 'rock', 'pine', 'maple', 'blossom'].includes(d.kind)));
+    clearUnder(level, on, rec);
     built.push({ id: b.id, solid: solid.id, box, banks: [t.height(west - 0.3, b.z), t.height(east + 0.3, b.z)] });
   });
   FOREST_BRIDGES_OF.set(level, built);
@@ -152,7 +166,7 @@ export interface BuiltBrokenBridge {
 export const BROKEN_BRIDGE_OF = new WeakMap<Level, BuiltBrokenBridge>();
 
 /** `rims.east`: the gorge's east rim at the bridge's rows; the west one is found from it. */
-export function addBrokenBridge(level: Level, rims: { east: number }, b: BrokenBridge = BROKEN_BRIDGE): BuiltBrokenBridge {
+export function addBrokenBridge(level: Level, rims: { east: number }, b: BrokenBridge = BROKEN_BRIDGE, rec?: StretchRecord): BuiltBrokenBridge {
   const t = new Heightfield(level.terrain);
   const cs = level.terrain.cellSize;
   const z0 = b.z - b.width / 2;
@@ -175,6 +189,7 @@ export function addBrokenBridge(level: Level, rims: { east: number }, b: BrokenB
   const solids: number[] = [];
   const add = (x0: number, x1: number, tag: string) => {
     level.solids.push({ leg: 4, id, box: { min: { x: x0, y: top - BROKEN_THICK, z: z0 }, max: { x: x1, y: top, z: z1 } }, material: 'wood', tag, group: BROKEN_GROUP });
+    listAdded(rec, id);
     solids.push(id++);
   };
   add(west.bank, west.end - SNAPPED, 'bridge-span');
@@ -183,7 +198,7 @@ export function addBrokenBridge(level: Level, rims: { east: number }, b: BrokenB
   add(east.end + SNAPPED, east.bank, 'bridge-span');
   // (what grew where the halves stand goes)
   const on = (p: { x: number; z: number }) => p.z > z0 - 1 && p.z < z1 + 1 && ((p.x > west.bank - 1 && p.x < west.end + 1) || (p.x > east.end - 1 && p.x < east.bank + 1));
-  level.decor = level.decor.filter((d) => !(on(d.pos) && ['bamboo', 'grass', 'reeds', 'rock', 'pine', 'maple', 'blossom'].includes(d.kind)));
+  clearUnder(level, on, rec);
 
   const from = east.end + b.jump.takeOff;
   const path = b.jump.path.map(([d, up]) => ({ x: from - d, y: top + up, z: b.z }));

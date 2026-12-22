@@ -17,7 +17,7 @@ let VL: AscentLayout = ASCENT;
 import { inCorridor } from './relief';
 import { legBudgetProblems, reliefFeatures, sheerFaces } from '../relief';
 import { AIR_REACH_PHASE_MAX, LINE_TOP_MARGIN, lipContain } from '../airReach';
-import { AIR_REACH_MAX, beyondSeal, probesAtSeal, edgeSlack, pathChain, reachClosure, type Closure, type CNode } from './closure';
+import { AIR_REACH_MAX, beyondSeal, CLOSURE_OPTS, probesAtSeal, edgeSlack, pathChain, reachClosure, type Closure, type CNode } from './closure';
 import { arenaStartOf, chainOf, quietStartProblem, shrineProblems } from '../shrines';
 import { lineProblems } from './lines';
 import { curtainProblems, validateWater, waterRunProblems, withFalls } from '../water';
@@ -1237,16 +1237,50 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
 }
 
 /** Every ascent rule (empty = valid). */
-/** One stage of the whole-map order check: from `from`, with every seal closed, is anything past seal `past` reached? */
-export interface OrderStage { from: string; past: number; reached: string | null; seconds: number; surfaces: number }
+/** THE POWERS, each granted when its boss falls (the fort's id): the player holds one only once that boss's seal is open. */
+export type Power = 'berserk' | 'fire' | 'phase';
+export const POWER_OF_FORT: Record<number, Power> = { 1: 'berserk', 2: 'fire', 3: 'phase' };
+export type OrderPoint = { x: number; y: number; z: number; on: string | null };
+export interface WayPatch { n: number; x: [number, number]; z: [number, number]; y: [number, number] }
+/** touching places (≤ 1 m apart in x and z, ≤ 1.5 m in height) gathered into patches, south to north */
+export function wayPatches(ways: OrderPoint[]): WayPatch[] {
+  const at = new Map<string, number[]>();
+  const key = (x: number, z: number) => `${Math.floor(x)},${Math.floor(z)}`;
+  ways.forEach((w, i) => at.set(key(w.x, w.z), [...(at.get(key(w.x, w.z)) ?? []), i]));
+  const seen = new Set<number>();
+  const out: WayPatch[] = [];
+  const r1 = (v: number) => Math.round(v * 10) / 10;
+  ways.forEach((_, i) => {
+    if (seen.has(i)) return;
+    seen.add(i);
+    const q = [i];
+    for (let k = 0; k < q.length; k++) {
+      const w = ways[q[k]];
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (const j of at.get(key(w.x + dx, w.z + dz)) ?? []) if (!seen.has(j) && Math.abs(ways[j].y - w.y) <= 1.5) seen.add(j), q.push(j);
+    }
+    const p = q.map((k) => ways[k]);
+    const span = (f: (w: OrderPoint) => number): [number, number] => [r1(p.reduce((m, w) => Math.min(m, f(w)), Infinity)), r1(p.reduce((m, w) => Math.max(m, f(w)), -Infinity))];
+    out.push({ n: p.length, x: span((w) => w.x), z: span((w) => w.z), y: span((w) => w.y) });
+  });
+  return out.sort((a, b) => a.z[0] - b.z[0] || a.x[0] - b.x[0] || a.y[0] - b.y[0]);
+}
+/** One stage of the whole-map order check: from `from`, with every seal closed and the powers of the bosses already beaten
+ *  (`kit`), is anything past seal `past` reached? `route`: the whole way there; `crosses`: the index in it of the hop's end
+ *  that first passes the seal's line (or its last hop, where it ends on the seal itself); `ways`: EVERY place on the
+ *  near side, reached without ever leaving it, with a legal hop over the seal's line, whatever the search found first; `patches`: the
+ *  same, as patches of touching places. */
+export interface OrderStage { from: string; past: number; kit: Power[]; reached: string | null; route: OrderPoint[]; crosses: number; ways: OrderPoint[]; patches: WayPatch[]; seconds: number; surfaces: number }
 const ORDER_CACHE = new WeakMap<Level, { problems: string[]; stages: OrderStage[] }>();
 /**
  * THE WHOLE-MAP ORDER CHECK (containment re-review, CONTAIN 2): the reach closure over the WHOLE level, every seal
  * closed, from the spawn and from just past each seal in turn (`beyondSeal`'s points 2…11 on the path); nothing past the
- * NEXT seal may be reached. Cached per level (it takes seconds; never on the page-load path).
+ * NEXT seal may be reached. EACH STAGE HAS ITS OWN KIT (the lead): the powers of the bosses whose seals lie behind it — of
+ * them only Phase changes how far he gets, so no stage up to the Ronin's seal uses the Phase rows, wherever he stands.
+ * `grant`: powers added to every stage's kit (a test's: what the same level does for a player who holds them).
+ * Cached per level (it takes seconds; never on the page-load path).
  */
-export function ascentOrder(level: Level): { problems: string[]; stages: OrderStage[] } {
-  const hit = ORDER_CACHE.get(level);
+export function ascentOrder(level: Level, grant?: Power[]): { problems: string[]; stages: OrderStage[] } {
+  const hit = grant ? undefined : ORDER_CACHE.get(level);
   if (hit) return hit;
   const sealed = level.forts.filter((f) => f.seal?.length);
   const seals = sealed.flatMap((f) => f.seal!);
@@ -1256,30 +1290,58 @@ export function ascentOrder(level: Level): { problems: string[]; stages: OrderSt
   const dom = { x0: B.min.x, z0: B.min.z, x1: B.max.x, z1: B.max.z };
   const problems: string[] = [];
   const stages: OrderStage[] = [];
+  const point = (n: { x: number; y: number; z: number; solid: Solid | null }): OrderPoint => ({ x: n.x, y: Math.round(n.y * 100) / 100, z: n.z, on: n.solid ? `${n.solid.tag ?? 'solid'} ${n.solid.id}` : null });
+  const say = (p: OrderPoint) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})${p.on ? ` ${p.on}` : ''}`;
   for (let k = 0; k < sealed.length; k++) {
     const t0 = performance.now();
     const from = k === 0 ? 'the spawn' : `past seal ${k}`;
+    const kit = [...sealed.slice(0, k).map((f) => POWER_OF_FORT[f.id]).filter((q): q is Power => !!q), ...(grant ?? [])];
     const starts = k === 0 ? [level.spawns.player] : beyondSeal(sealed[k - 1].seal![sealed[k - 1].seal!.length - 1], level).slice(2, 12);
-    const cl = reachClosure(level, dom, starts.map((p) => ({ x: p.x, z: p.z, y: p.y })), seals);
+    const search = (within?: (n: { x: number; z: number }) => boolean) => {
+      const was = CLOSURE_OPTS.phase;
+      CLOSURE_OPTS.phase = kit.includes('phase') ? 'always' : 'never';
+      try {
+        return reachClosure(level, dom, starts.map((p) => ({ x: p.x, z: p.z, y: p.y })), seals, within);
+      } finally {
+        CLOSURE_OPTS.phase = was;
+      }
+    };
+    const cl = search();
+    const S = sealed[k].seal![sealed[k].seal!.length - 1];
+    const past = beyondSeal(S, level);
+    if (!probesAtSeal(S, past)) problems.push(`the whole-map order: the probes past seal ${k + 1} do not start at it (${past.length} probes): the stage tests nothing`);
+    // THE SEAL's LINE: its far face, right across the level, on the side its probes lie
+    const c = { x: (S.min.x + S.max.x) / 2, z: (S.min.z + S.max.z) / 2 };
+    const d = past.length ? { x: past[Math.min(3, past.length - 1)].x - c.x, z: past[Math.min(3, past.length - 1)].z - c.z } : { x: 0, z: 1 };
+    const short = (n: { x: number; z: number }) => (Math.abs(d.x) > Math.abs(d.z) ? (d.x > 0 ? n.x <= S.max.x : n.x >= S.min.x) : d.z > 0 ? n.z <= S.max.z : n.z >= S.min.z);
     let reached: string | null = null;
-    const past = beyondSeal(sealed[k].seal![sealed[k].seal!.length - 1], level);
-    if (!probesAtSeal(sealed[k].seal![sealed[k].seal!.length - 1], past)) problems.push(`the whole-map order: the probes past seal ${k + 1} do not start at it (${past.length} probes): the stage tests nothing`);
+    let route: OrderPoint[] = [];
+    let crosses = -1;
+    let ways: OrderPoint[] = [];
+    let patches: WayPatch[] = [];
     for (const p of past) {
       const n = cl.reachedIn({ x0: p.x - 1.5, z0: p.z - 1.5, x1: p.x + 1.5, z1: p.z + 1.5 }).find((q) => q.y >= p.y - 2);
       if (n) {
-        reached = `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}) via ${cl.chain(cl.nodes.indexOf(n)).slice(-10).join(' → ')}`;
+        route = cl.route(cl.nodes.indexOf(n)).map(point);
+        const over = route.findIndex((q, i) => i > 0 && !short(q) && short(route[i - 1]));
+        crosses = over > 0 ? over : route.length - 1;
+        // (the second look: only once a seal is got past)
+        const side = search(short);
+        ways = side.crossings.map((q) => point(side.nodes[q])).sort((a, b) => a.z - b.z || a.x - b.x || a.y - b.y);
+        patches = wayPatches(ways);
+        const hop = crosses > 0 ? `; ${over > 0 ? "it first passes the seal's line" : 'it ends on the seal itself'} at hop ${crosses}, ${say(route[crosses - 1])} → ${say(route[crosses])}` : '';
+        reached = `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})${hop}; ${ways.length} near places have a hop over that line, in ${patches.length} patch(es): ${patches.map((w) => `${w.n} at x ${w.x.join('…')}, z ${w.z.join('…')}, y ${w.y.join('…')}`).join('; ')}; the whole way, ${route.length - 1} hops: ${route.map(say).join(' → ')}`;
         break;
       }
     }
-    stages.push({ from, past: k + 1, reached, seconds: (performance.now() - t0) / 1000, surfaces: cl.reached.reduce((a, v) => a + v, 0) });
+    stages.push({ from, past: k + 1, kit, reached, route, crosses, ways, patches, seconds: (performance.now() - t0) / 1000, surfaces: cl.reached.reduce((a, v) => a + v, 0) });
     // A STAGE THAT NEVER COMES TO ITS OWN SEAL PROVES NOTHING: some surface reached within 8 m of the seal it is held by
-    const S = sealed[k].seal![sealed[k].seal!.length - 1];
     if (!cl.nodes.some((n, i) => cl.reached[i] && Math.hypot(Math.max(S.min.x - n.x, 0, n.x - S.max.x), Math.max(S.min.z - n.z, 0, n.z - S.max.z)) <= 8))
       problems.push(`the whole-map order: from ${from} the reach closure never comes within 8 m of seal ${k + 1} (${stages[stages.length - 1].surfaces} surfaces reached): the stage tests nothing`);
-    if (reached) problems.push(`the whole-map order: from ${from}, every seal closed, the reach closure reaches past seal ${k + 1} at ${reached}`);
+    if (reached) problems.push(`the whole-map order: from ${from}, every seal closed, with ${kit.length ? kit.join(' and ') : 'no power'}, the reach closure reaches past seal ${k + 1} at ${reached}`);
   }
   const out = { problems, stages };
-  ORDER_CACHE.set(level, out);
+  if (!grant) ORDER_CACHE.set(level, out);
   return out;
 }
 

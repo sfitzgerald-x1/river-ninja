@@ -107,6 +107,21 @@ describe('the gorge above the cliff', () => {
       for (let z = G.z0 + 1; z <= G.knife.z1; z += 1.5) for (const x of [kc.min.x - 1, kc.min.x - 0.45, (kc.min.x + kc.max.x) / 2, kc.max.x + 0.45, kc.max.x + 1]) spots.push([x, z]);
       for (const h of dropsHeld(level, spots, G.cap.y1 + 1.5, 80, [104, 690])) note(h);
 
+      // NOTHING HANGS OVER IT OR STANDS IN IT but the crossing's own decks (the lead: an old ford's stepping stones were a way across on
+      // seeds 9, 11 and 12): any solid reaching in over the cut, rim to rim, from the cliff's line to the fortress wall's face
+      const OWN = /^(bridge-span|broken-bridge|curtain|curtain-tower|water-gate|gorge-rib|gorge-cap)$/;
+      for (const q of level.solids) {
+        const { min, max } = q.box;
+        if (max.z <= G.z0 + 0.5 || min.z >= G.z1 + 0.9 || OWN.test(q.tag ?? '')) continue;
+        // (the rock face's end stone lies on the rim, 0.7 m out over the edge: it slides him off)
+        if (q.slideTop && q.tag === VALLEY_ROCK.cap.tag && max.x < G.west + 1) continue;
+        for (let z = Math.max(G.z0 + 0.5, min.z); z <= Math.min(G.z1 + 0.9, max.z) + 1e-9; z += Math.max(0.5, Math.min(2, (max.z - min.z) / 2)))
+          if (max.x > G.west + 0.3 && min.x < gorgeEast(z) - 0.3) {
+            note(`${q.tag ?? q.material} #${q.id} over the gorge at (${((min.x + max.x) / 2).toFixed(1)}, ${max.y.toFixed(1)}, ${z.toFixed(1)})`);
+            break;
+          }
+      }
+
       // THE BOUNDARY WATER, by the water's own rule: over the surface by half a metre and more, and bank to bank
       for (const p of boundaryZoneProblems({ ...level, zones }, (x, z) => world.waterAt(x, z))) note(p);
 
