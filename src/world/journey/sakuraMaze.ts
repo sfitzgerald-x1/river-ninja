@@ -30,7 +30,7 @@ export const SAKURA_MAZE = {
   sideWidth: 2.2,
   /** open rounds in the wood: centre x, z, radius */
   clearings: {
-    quiet: [44.2, -246.3, 3.2], rocks: [60, -150.5, 2.6], yard: [45.8, -175, 4.6], camp1: [90.5, -143.2, 5.8], camp2: [57.5, -102.5, 4.8], court: [44, -144.5, 8.5], half: [77, -173, 2.8], fort: [56, -130.5, 2.8],
+    quiet: [44.2, -246.3, 3.2], rocks: [60, -150.5, 2.6], yard: [45.8, -175, 4.6], camp1: [90.5, -143.2, 5.8], camp2: [57.5, -102.5, 4.8], court: [44, -144.5, 8.5], half: [77, -173, 3.6], fort: [56, -130.5, 3.6],
   } as Record<string, readonly [number, number, number]>,
   /** fixed enemy ids and groups: one group a camp, so nothing already built renumbers */
   camps: {
@@ -50,20 +50,29 @@ export const SAKURA_MAZE = {
   screenTop: 10.3,
   shrines: { half: [77, -173] as P2, fort: [56, -130.5] as P2 },
   /** the stream's gate (a fixed grate) and the toll bridge's (barred until the keeper falls). `wall`: the masonry's ends along its
-   *  length and its top (the gates' artist); rock stands over it to `cliff`, and the ground's own rock closes in beside it */
-  water: { z0: -171, z1: -168, y0: 1.5, wall: [25.75, 33.75] as P2, top: 8.25, open: [27, 32.5] as P2, arch: 6.4, cliff: 20.4 },
-  toll: { x0: 30.5, x1: 33.5, y0: 3, wall: [-149.5, -140.5] as P2, top: 12.4, open: [-146.8, -143.2] as P2, arch: 10.5, cliff: 20.4 },
+   *  length and its top (the gates' artist); rock stands over it to `cliff`, and
+   *  beside it out to `into`, inside the ground's own rock (its faces end up to 2 m short of the masonry: no slit may be left) */
+  water: { z0: -171, z1: -168, y0: 1.5, wall: [25.75, 33.75] as P2, top: 8.25, open: [27, 32.5] as P2, arch: 6.4, cliff: 20.4, into: [21.8, 36] as P2 },
+  toll: { x0: 30.5, x1: 33.5, y0: 3, wall: [-149.5, -140.5] as P2, top: 12.4, open: [-146.8, -143.2] as P2, arch: 10.5, cliff: 20.4, into: [-152.2, -137.8] as P2 },
   group: 901,
   /** the lanterns, on the outside of the bends */
   lanterns: [[58.2, -244.1], [52.1, -230.9], [66.1, -222.2], [66.6, -198.8], [51.3, -190.0], [51.7, -173.3], [76.9, -173.3], [93.6, -164.7], [85.2, -152.0], [87.5, -136.1], [70.4, -116.9], [64.3, -92.2], [47.3, -93.3], [44.2, -117.8], [56.5, -132.4], [52.4, -149.5]] as P2[],
   /** blossom on every side of the trail; bamboo only at the outer edge (the Captain, from the pictures the user liked) */
   cherry: { near: 0.35, far: 10.5, space: [2.8, 3.2] as P2, slope: 46, clear: 1.9, scale: [0.78, 1.35] as P2, inside: 2.5, bend: 26 },
+  /** the way into the pocket, past the blue heavy: the maze at its most inviting. Larger cherries on both sides whose crowns meet over
+   *  the path; `sight` stays free of trunks, so the blossom at the far end shows through the cleft. x, z, scale */
+  entrance: [[55.5, -171.2, 1.55], [61.5, -170.6, 1.65], [57.5, -179.8, 1.6], [63.5, -179.6, 1.65], [69.5, -178.8, 1.5]] as (readonly [number, number, number])[],
+  sight: { from: [48.6, -180.4] as P2, to: [80, -165] as P2, half: 1.6 },
   /** ground kept open whatever the wood does: the heavy's yard, both stone gates, the round rocks, the glade's shrine. x, z, radius */
   open: [[45.1, -173.7, 5], [29.5, -169.5, 11], [31, -145, 6], [62.4, -210, 5], [60, -156, 4], [62, -230, 2.6]] as (readonly [number, number, number])[],
   cane: { near: 10.5, far: 20, space: 2.1 },
   under: { near: 0.55, far: 11.5, step: 1.45 },
   /** the chase camera hangs this far behind a player on the trail: no trunk within `clear` of its way */
   camera: { back: 5.6, clear: 2 },
+  /** where he is sure to stop and fight, a trunk close behind him would hide him from the camera (its column is only 1.8 m high, so
+   *  the camera's pull-in does not see the tree over it): none stands within `back` metres behind the place he comes in by (`entries`), in a strip
+   *  `half` wide each way that opens by `open` a metre. The keeper's four bait trunks stand all the same. */
+  behind: { fights: ['yard', 'camp1', 'camp2', 'court'], back: 8, half: 3.2, open: 0.3 },
 } as const;
 
 const segD = (x: number, z: number, a: P2, b: P2): number => {
@@ -105,17 +114,25 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
 
   // --- cleared: whatever stood on the trail and in the clearings, and the bamboo that gives way beside them
   const seen = new Set<string>();
-  const clear = (x: number, z: number, half: number) => {
-    const key = `${Math.round(x / 2)},${Math.round(z / 2)},${half}`;
-    if (!seen.has(key)) seen.add(key), P.clear(x - half, z - half, x + half, z + half, { trees: true, undergrowth: true, zones: true });
+  const clear = (x: number, z: number, half: number, rocks = false) => {
+    const key = `${Math.round(x / 2)},${Math.round(z / 2)},${half},${rocks}`;
+    if (!seen.has(key)) seen.add(key), P.clear(x - half, z - half, x + half, z + half, { trees: true, undergrowth: true, zones: true, ...(rocks ? { rocks: true, outcrops: true } : {}) });
   };
   for (const [x, z] of [...trail, ...sides.flat()]) clear(x, z, 3.2);
   for (const [x, z, r] of rounds) clear(x, z, r);
+  // (the valley's scattered boulders too, where they stand on the trail, a shrine or a fight: they differ from seed to seed. The two
+  // round rocks by the bridge, which the user knows, are off all of these and stay)
+  for (const [x, z] of trail) clear(x, z, 2.6, true);
+  for (const name of ['camp1', 'camp2', 'court', 'half', 'fort'] as const) { const [x, z, r] = S.clearings[name]; clear(x, z, r, true); }
 
   for (const d of ctx.ground.decor) {
     if (d.kind !== 'bamboo' || d.pos.x < 0 || d.pos.x > 130 || d.pos.z < S.from || d.pos.z > -60) continue;
     if (edge(d.pos.x, d.pos.z) < S.cane.near && givesWay(d.pos.z)) P.clear(d.pos.x - 0.01, d.pos.z - 0.01, d.pos.x + 0.01, d.pos.z + 0.01, { trees: true, undergrowth: true, zones: false });
   }
+
+  // (the stream's own reeds keep to its shoulders for the last 12 m, so the grate is plain to see from the water)
+  for (const d of ctx.ground.decor)
+    if (d.kind === 'reeds' && d.pos.z < S.water.z1 + 1 && d.pos.z > S.water.z0 - 12.5 && d.pos.x > S.water.wall[0] && d.pos.x < S.water.wall[1]) P.clear(d.pos.x - 0.01, d.pos.z - 0.01, d.pos.x + 0.01, d.pos.z + 0.01, { trees: false, undergrowth: true, zones: false });
 
   // --- solids that were there and stay, and the ones this file stands
   const goes = (b: Box3) => P.out.clear.some((c) => { const x = (b.min.x + b.max.x) / 2, z = (b.min.z + b.max.z) / 2; return x >= c.box.min.x && x <= c.box.max.x && z >= c.box.min.z && z <= c.box.max.z; });
@@ -133,11 +150,15 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     wall(w.open[0], w.open[1], w.z0, w.z1, w.arch, w.top, 'sakura-water-wall');
     wall(w.open[0], w.open[1], m - 0.2, m + 0.2, w.y0, w.arch, 'sakura-water-grate');
     wall(w.wall[0], w.wall[1], w.z0, w.z1, w.top, w.cliff, 'sakura-gate-rock');
+    wall(w.into[0], w.wall[0], w.z0, w.z1, w.y0, w.cliff, 'sakura-gate-rock');
+    wall(w.wall[1], w.into[1], w.z0, w.z1, w.y0, w.cliff, 'sakura-gate-rock');
     const t = S.toll;
     wall(t.x0, t.x1, t.wall[0], t.open[0], t.y0, t.top, 'sakura-toll-wall');
     wall(t.x0, t.x1, t.open[1], t.wall[1], t.y0, t.top, 'sakura-toll-wall');
     wall(t.x0, t.x1, t.open[0], t.open[1], t.arch, t.top, 'sakura-toll-wall');
     wall(t.x0, t.x1, t.wall[0], t.wall[1], t.top, t.cliff, 'sakura-gate-rock');
+    wall(t.x0, t.x1, t.into[0], t.wall[0], t.y0, t.cliff, 'sakura-gate-rock');
+    wall(t.x0, t.x1, t.wall[1], t.into[1], t.y0, t.cliff, 'sakura-gate-rock');
   }
   for (const [x, z, r, up] of S.screen) {
     const s = P.solid(box3(x - r, h(x, z) - 0.6, z - r, x + r, Math.min(h(x, z) + up, S.screenTop), z + r), 'rock', { tag: 'rock', shape: 'cylinder' });
@@ -165,11 +186,26 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     standing.push(s.box);
   };
   for (const [x, z] of S.bait) cherry(x, z, 1.05);
+  for (const [x, z, scale] of S.entrance) cherry(x, z, scale);
   const views = trail.flatMap((p, i) => {
     const a = trail[Math.max(0, i - 3)], b = trail[Math.min(trail.length - 1, i + 3)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return [-1, 1].map((s) => [p, [p[0] + (s * (b[0] - a[0]) * S.camera.back) / l, p[1] + (s * (b[1] - a[1]) * S.camera.back) / l]] as const);
   });
   const inView = (x: number, z: number) => views.some(([a, b]) => segD(x, z, a, b) < S.camera.clear);
+  const entries = S.behind.fights.map((name) => {
+    const [a, b, radius] = S.clearings[name];
+    // (the trail runs into the yard and the court: he comes in along it. It passes beside the two camps: he turns off it at its
+    // nearest point, toward the fire)
+    const into = trail.findIndex(([x, z], i) => i >= 4 && Math.hypot(x - a, z - b) < radius + 1);
+    const at = into > 0 ? trail[into] : trail.reduce((p, q) => (Math.hypot(q[0] - a, q[1] - b) < Math.hypot(p[0] - a, p[1] - b) ? q : p));
+    const [dx, dz] = into > 0 ? [trail[into - 4][0] - at[0], trail[into - 4][1] - at[1]] : [at[0] - a, at[1] - b];
+    const l = Math.hypot(dx, dz);
+    return { at, to: [dx / l, dz / l] as P2 };
+  });
+  const behindFight = (x: number, z: number) => entries.some(({ at: p, to }) => {
+    const along = (x - p[0]) * to[0] + (z - p[1]) * to[1];
+    return along > -2 && along < S.behind.back && Math.abs((x - p[0]) * to[1] - (z - p[1]) * to[0]) < S.behind.half + S.behind.open * Math.max(0, along);
+  });
   /** (the ridges and the bank carry no tree: nothing there to climb by; their ground is over y 7 and steep) */
   const plantable = (x: number, z: number) => z > S.from + 1 && z < -68 && x > (z > -150 ? 27 : z > -170 ? 19.5 : 12) && x < 116 && S.open.every(([a, b, r]) => Math.hypot(a - x, b - z) > r) && !(h(x, z) > 7.6 && z > -200) && slope(x, z) < S.cherry.slope;
   const points = (step: number): P2[] => {
@@ -190,7 +226,7 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   const crowdsBend = (x: number, z: number) => bends.some(({ p, to }) => (x - p[0]) * to[0] + (z - p[1]) * to[1] > 0 && Math.hypot(x - p[0], z - p[1]) < S.width / 2 + S.cherry.inside);
   for (const [x, z] of points(0.9)) {
     const e = edge(x, z);
-    if (e < S.cherry.near || e > S.cherry.far || !givesWay(z) || !plantable(x, z) || wet(x, z, 1.1) || inView(x, z) || crowdsBend(x, z) || !clearOf(x, z, S.cherry.clear)) continue;
+    if (e < S.cherry.near || e > S.cherry.far || !givesWay(z) || !plantable(x, z) || wet(x, z, 1.1) || inView(x, z) || crowdsBend(x, z) || behindFight(x, z) || segD(x, z, S.sight.from, S.sight.to) < S.sight.half || !clearOf(x, z, S.cherry.clear)) continue;
     const space = S.cherry.space[e < 4 ? 0 : 1];
     if (cherries.some(([a, b]) => Math.hypot(a - x, b - z) < space)) continue;
     cherry(x, z, e < 1.6 ? rng.range(S.cherry.scale[0], 1) : rng.range(0.9, S.cherry.scale[1]));
