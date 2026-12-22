@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import type { CharacterView, GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { v3, type Vec3 } from '../../core/math';
-import { END_FADE, EXPIRE_FADE, MAX_MARKS, OffscreenTells, markReach, markSize } from './offscreen';
+import { END_FADE, EXPIRE_FADE, MAX_MARKS, MERGE_ANGLE, OffscreenTells, markReach, markSize } from './offscreen';
 
 const W = 960, H = 540;
 /** A chase camera 6 m behind the player at the origin (facing -Z), pitched by `pitch` degrees (+ = looking up). */
@@ -110,7 +110,7 @@ it('merges marks from the same direction and caps how many show', () => {
   const many = setup(); const views: CharacterView[] = [player];
   for (let i = 0; i < 7; i++) { const t = (i / 7) * 2 * Math.PI; const e = enemy(10 + i, v3(Math.sin(t) * 20, 0, 8 + Math.cos(t) * 14), 'slash'); views.push(e); many.tell(e.id, e.pos); }
   many.tells.update(0.1, views); many.tells.layout(W, H, chase(), player);
-  expect(many.tells.shown).toBeGreaterThan(1); expect(many.tells.shown).toBeLessThanOrEqual(MAX_MARKS);
+  expect(many.tells.shown).toBeGreaterThan(1); expect(many.tells.marks.slice(0, many.tells.shown).filter(k => !k.quiet).length).toBeLessThanOrEqual(MAX_MARKS);
 });
 
 /** A canvas that records what the painter paints: every stroked segment as discs of half its line width (round caps
@@ -172,4 +172,52 @@ it('keeps every painted pixel of an urgent, doubled mark clear of the screen edg
     }
     expect(drawn).toBeGreaterThan(20);
   }
+});
+
+// The captain: no enemy paints his attack on the ground any more, so this mark is the only warning of one from outside the picture.
+/** An attacker 25 m from the player at screen bearing `a` (0 right, π/2 behind); outside the picture from -0.2 round by the back to 3.4. */
+const round = (id: number, a: number, kind: CharacterView['telegraph']) => enemy(id, v3(Math.cos(a) * 25, 0, Math.sin(a) * 25), kind);
+const off = (a: number, b: number) => { const d = Math.abs(a - b) % (2 * Math.PI); return Math.min(d, 2 * Math.PI - d); };
+const shownBy = (t: OffscreenTells) => t.marks.slice(0, t.shown);
+
+it('nine warnings at once, the shuriken last: it has a full mark, and none of the nine is missing', () => {
+  for (const kind of ['throw', 'shoot', 'fire'] as const) {
+    const { tells, tell } = setup(), views: CharacterView[] = [player], at = (i: number) => -0.2 + i * 0.45;
+    for (let i = 0; i < 8; i++) { const e = round(10 + i, at(i), 'slash'); views.push(e); tell(e.id, e.pos, 'slash', 0.8); tells.update(1 / 60, views); }
+    const steel = round(30, at(8), kind); views.push(steel); tell(30, steel.pos, kind, 0.9);
+    for (let f = 0; f < 30; f++) {
+      tells.update(1 / 60, views); tells.layout(W, H, chase(), player); if (f < 5) continue;
+      const marks = shownBy(tells), mine = marks.find(k => off(k.angle, at(8)) < 1e-6)!;
+      expect(mine, `${kind}, frame ${f}`).toBeDefined(); expect(mine.quiet).toBe(false); expect(mine.alpha).toBe(1);
+      for (let i = 0; i < 9; i++) expect(marks.some(k => off(k.angle, at(i)) < MERGE_ANGLE), `warning ${i}`).toBe(true);
+      expect(marks.reduce((n, k) => n + k.count, 0)).toBe(9); expect(marks.filter(k => !k.quiet)).toHaveLength(MAX_MARKS);
+      // and none covers another
+      for (let i = 0; i < marks.length; i++) for (let j = 0; j < i; j++) expect(Math.hypot(marks[i].x - marks[j].x, marks[i].y - marks[j].y)).toBeGreaterThan(0.8 * (marks[i].reach + marks[j].reach));
+    }
+  }
+});
+
+it('five at once from different sides: all five show, and the one that lands last is the quiet one', () => {
+  const { tells, tell } = setup(), views: CharacterView[] = [player], at = [0, 0.8, 1.6, 2.4, 3.2], lands = [0.7, 0.5, 1.4, 0.9, 0.6];
+  at.forEach((a, i) => { const e = round(10 + i, a, 'slash'); views.push(e); tell(e.id, e.pos, 'slash', lands[i]); });
+  tells.update(0.1, views); tells.layout(W, H, chase(), player);
+  const marks = shownBy(tells); expect(marks.map(k => at.findIndex(a => off(a, k.angle) < 1e-6))).toEqual([1, 4, 0, 3, 2]); expect(marks.map(k => k.quiet)).toEqual([false, false, false, false, true]);
+  // An arrow among them, though it lands last of all: painted in full, before every blade.
+  const e = round(12, at[2], 'shoot'); views[3] = e; tell(12, e.pos, 'shoot', 2); tells.update(0.1, views); tells.layout(W, H, chase(), player);
+  expect(off(tells.marks[0].angle, at[2])).toBeLessThan(1e-6); expect(tells.shown).toBe(5); expect(tells.marks[4].quiet).toBe(true);
+});
+
+it('two from the same side share one stronger mark, in the colour of what flies', () => {
+  const { tells, tell } = setup(), a = round(5, 1.5, 'slam'), b = round(6, 1.6, 'throw');
+  tell(5, a.pos, 'slam', 0.3); tell(6, b.pos, 'throw', 0.9); tells.update(0.1, [player, a, b]); tells.layout(W, H, chase(), player);
+  expect(tells.shown).toBe(1); expect(tells.marks[0].count).toBe(2); expect(tells.marks[0].quiet).toBe(false);
+  const alone = setup(); alone.tell(6, b.pos, 'throw', 0.9); alone.tells.update(0.1, [player, b]); alone.tells.layout(W, H, chase(), player); expect(tells.marks[0].color).toBe(alone.tells.marks[0].color);
+});
+
+it('one that ends early makes room at once: the quiet one is painted in full', () => {
+  const { tells, tell } = setup(), views: CharacterView[] = [player], at = [0, 0.8, 1.6, 2.4, 3.2];
+  at.forEach((a, i) => { const e = round(10 + i, a, 'slash'); views.push(e); tell(e.id, e.pos, 'slash', 0.6 + 0.1 * i); });
+  tells.update(0.1, views); tells.layout(W, H, chase(), player); const last = () => shownBy(tells).find(k => off(k.angle, at[4]) < 1e-6)!; expect(last().quiet).toBe(true);
+  views[2].telegraph = undefined; tells.update(1 / 60, views); tells.layout(W, H, chase(), player); expect(last().quiet).toBe(false); // (he was hit out of it)
+  tells.update(END_FADE + 0.01, views); tells.layout(W, H, chase(), player); expect(tells.shown).toBe(4); expect(shownBy(tells).some(k => k.quiet)).toBe(false);
 });

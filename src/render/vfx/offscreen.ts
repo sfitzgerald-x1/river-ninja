@@ -10,7 +10,11 @@
 // - Bearing: on the ground, relative to the camera's heading, so pitching the camera never turns "behind" into
 //   "above". Behind is the bottom edge, ahead the top, left and right the sides.
 // - Feints: no mark for an attacker with several exits open (it would single out the real one), like its tell.
-// - Clutter: marks within MERGE_ANGLE merge (a doubled chevron); at most MAX_MARKS show (the most urgent).
+// - None is ever missing: every live warning has a slot of its own (the pool grows; no new one pushes another out) and is
+//   painted. No other sign tells of an attack from outside the picture.
+// - Clutter: warnings within MERGE_ANGLE share one mark (a doubled chevron). MAX_MARKS are painted in full: what is thrown
+//   or shot at him first (steel, arrows, fire), then whatever lands soonest; the rest quietly (one small, still chevron).
+//   Marks keep clear of each other, so none hides another.
 // - Clearance: each mark's PAINTED extent (its halo) keeps clear of the HUD's corners and the boss bar (the ellipse),
 //   of the touch buttons (their live DOM rectangles, re-read twice a second) and of the player's own silhouette;
 //   a mark that would touch one slides along the ellipse to the nearest free spot.
@@ -25,7 +29,9 @@ type Ctx = CanvasRenderingContext2D;
 type Kind = GameEvents['enemyTelegraph']['kind'];
 
 const TELLS = 8;
+/** Marks painted in full; any more are painted quietly, at QUIET of the size. */
 export const MAX_MARKS = 4;
+const QUIET = 0.68, QUIET_ALPHA = 0.7;
 export const MERGE_ANGLE = 0.42;
 const FADE_IN = 0.08;
 /** Fade after the attacker's view drops the tell (the blow, or a cancel), and after a timed tell runs out. */
@@ -34,7 +40,7 @@ export const EXPIRE_FADE = 0.3;
 const CHEST = 1.2;
 const RECTS = 24;
 
-interface Tell { live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean }
+interface Tell { live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; angle: number; alpha: number }
 
 /** The mark's chevron size (px) for a screen. */
 export const markSize = (w: number, h: number) => clamp(Math.min(w, h) * 0.036, 13, 22);
@@ -64,12 +70,26 @@ export function markEllipse(w: number, h: number) {
   return { cx: w / 2, cy: (top + (h - bottom)) / 2, rx: Math.max(30, w / 2 - side), ry: Math.max(30, (h - bottom - top) / 2) };
 }
 
+/** Thrown or shot at him: it flies on alone, so its warning always comes before a blade's. */
+const flies = (k: Kind) => k === 'throw' || k === 'shoot' || k === 'fire';
+/** Whether `a` matters more than `b`: a warning still live before one that fades, what flies before a blade, then the one that lands
+ *  sooner (they all run down together, so the order holds while they live), then the older. */
+const before = (a: Tell, b: Tell) => {
+  if (a.ended < 0 !== b.ended < 0) return a.ended < 0;
+  if (flies(a.kind) !== flies(b.kind)) return flies(a.kind);
+  const d = Math.max(0, a.duration - a.age) - Math.max(0, b.duration - b.age);
+  return Math.abs(d) > 1e-6 ? d < 0 : a.age > b.age;
+};
+const newTell = (): Tell => ({ live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash', age: 0, duration: 0, seen: false, ended: -1, checked: false, angle: 0, alpha: 0 });
+const newMark = () => ({ x: 0, y: 0, angle: 0, alpha: 0, urgency: 0, count: 0, color: P.enemyRed as string, quiet: false, reach: 0 });
+
 const colour = (k: Kind) => (k === 'sweep' || k === 'slam' || k === 'thrust' ? P.gold : k === 'fire' ? '#e8481c' : P.enemyRed);
 
 export class OffscreenTells {
-  private tells: Tell[] = Array.from({ length: TELLS }, () => ({ live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash' as Kind, age: 0, duration: 0, seen: false, ended: -1, checked: false }));
-  /** This frame's marks; read by tests. */
-  readonly marks = Array.from({ length: MAX_MARKS }, () => ({ x: 0, y: 0, angle: 0, alpha: 0, urgency: 0, count: 0, color: P.enemyRed as string }));
+  private tells: Tell[] = Array.from({ length: TELLS }, newTell);
+  private order: Tell[] = [];
+  /** This frame's marks, the most important first (`shown` of them); the first MAX_MARKS are painted in full. Read by tests. */
+  readonly marks = Array.from({ length: MAX_MARKS }, newMark);
   shown = 0;
   /** Rectangles the marks keep clear of (x0, y0, x1, y1): the touch buttons (DOM), then the player's silhouette. */
   private rects = new Float32Array(RECTS * 4);
@@ -88,7 +108,7 @@ export class OffscreenTells {
       bus.on('enemyTelegraph', e => {
         let slot = this.tells.find(t => t.live && t.id === e.enemyId);
         if (!slot) slot = this.tells.find(t => !t.live);
-        if (!slot) { slot = this.tells[0]; for (const t of this.tells) if (t.age > slot.age) slot = t; }
+        if (!slot) this.tells.push(slot = newTell()); // (one per attacker at most: never pushes a live warning out)
         slot.live = true; slot.id = e.enemyId; slot.kind = e.kind; slot.age = 0; slot.duration = Math.max(0.05, e.duration);
         slot.seen = false; slot.ended = -1; slot.checked = false;
         slot.x = e.pos.x; slot.y = e.pos.y; slot.z = e.pos.z;
@@ -144,6 +164,7 @@ export class OffscreenTells {
     this.fwd.normalize();
     const fx = this.fwd.x, fz = this.fwd.z, rx = -fz, rz = fx;
     const { cx, cy, rx: ex, ry: ey } = markEllipse(w, h);
+    const order = this.order; order.length = 0;
     for (const t of this.tells) {
       if (!t.live || !t.checked || this.hidden(t.id)) continue;
       v.set(t.x, t.y + CHEST, t.z).project(camera);
@@ -153,27 +174,24 @@ export class OffscreenTells {
       const angle = side * side + ahead * ahead < 1e-6 ? Math.PI / 2 : Math.atan2(-ahead, side);
       const fadeIn = clamp(t.age / FADE_IN, 0, 1);
       const fadeOut = t.ended < 0 ? 1 : 1 - clamp(t.ended / (t.seen ? END_FADE : EXPIRE_FADE), 0, 1);
-      const alpha = fadeIn * fadeOut, urgency = clamp(t.age / t.duration, 0, 1);
-      if (alpha <= 0) continue;
-      let m = -1;
-      for (let i = 0; i < this.shown; i++) {
-        let d = Math.abs(this.marks[i].angle - angle); if (d > Math.PI) d = 2 * Math.PI - d;
-        if (d < MERGE_ANGLE) { m = i; break; }
+      t.alpha = fadeIn * fadeOut; t.angle = angle;
+      if (t.alpha <= 0) continue;
+      let i = order.length; order.push(t);
+      for (; i > 0 && before(t, order[i - 1]); i--) order[i] = order[i - 1];
+      order[i] = t;
+    }
+    // The most important first: each takes a mark, or shares the one of a more important warning from nearly the same side.
+    for (const t of order) {
+      const urgency = clamp(t.age / t.duration, 0, 1);
+      let k = this.marks[0], shared = false;
+      for (let i = 0; i < this.shown && !shared; i++) {
+        let d = Math.abs(this.marks[i].angle - t.angle); if (d > Math.PI) d = 2 * Math.PI - d;
+        if (d < MERGE_ANGLE) { k = this.marks[i]; shared = true; }
       }
-      if (m >= 0) {
-        const k = this.marks[m];
-        k.count++; k.alpha = Math.max(k.alpha, alpha);
-        if (urgency > k.urgency) { k.urgency = urgency; k.color = colour(t.kind); }
-        continue;
-      }
-      if (this.shown < MAX_MARKS) m = this.shown++;
-      else {
-        m = 0;
-        for (let i = 1; i < MAX_MARKS; i++) if (this.marks[i].urgency < this.marks[m].urgency) m = i;
-        if (this.marks[m].urgency >= urgency) continue;
-      }
-      const k = this.marks[m];
-      k.angle = angle; k.alpha = alpha; k.urgency = urgency; k.count = 1; k.color = colour(t.kind);
+      if (shared) { k.count++; k.alpha = Math.max(k.alpha, t.alpha); k.urgency = Math.max(k.urgency, urgency); continue; }
+      if (this.shown === this.marks.length) this.marks.push(newMark());
+      k = this.marks[this.shown]; k.quiet = this.shown >= MAX_MARKS; this.shown++;
+      k.angle = t.angle; k.alpha = t.alpha; k.urgency = urgency; k.count = 1; k.color = colour(t.kind);
     }
     if (!this.shown) return;
     // What to keep clear of: the touch buttons (re-read twice a second) and the player's silhouette on screen.
@@ -189,12 +207,17 @@ export class OffscreenTells {
     }
     for (let i = 0; i < this.shown; i++) {
       const k = this.marks[i];
-      const reach = markReach(markSize(w, h), k.count);
-      // The nearest free spot along the ellipse (the mark's own bearing first, then either side of it).
-      let best = k.angle;
+      const reach = k.reach = k.quiet ? markReach(markSize(w, h) * QUIET, 1) : markReach(markSize(w, h), k.count);
+      // The nearest free spot along the ellipse (the mark's own bearing first, then either side of it): clear of the buttons and of him,
+      // and of the more important marks — where there is no room for both, only of the former.
+      let best = k.angle, found = false;
       for (let step = 0; step <= 126; step++) {
-        const a = k.angle + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 0.05;
-        if (!blocked(cx + Math.cos(a) * ex, cy + Math.sin(a) * ey, reach, rects, n)) { best = a; break; }
+        const a = k.angle + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 0.05, x = cx + Math.cos(a) * ex, y = cy + Math.sin(a) * ey;
+        if (blocked(x, y, reach, rects, n)) continue;
+        if (!found) { best = a; found = true; }
+        let taken = false;
+        for (let j = 0; j < i && !taken; j++) { const o = this.marks[j]; taken = Math.hypot(o.x - x, o.y - y) < 0.85 * (reach + o.reach); }
+        if (!taken) { best = a; break; }
       }
       k.x = cx + Math.cos(best) * ex; k.y = cy + Math.sin(best) * ey;
     }
@@ -204,13 +227,13 @@ export class OffscreenTells {
     if ((this.domAge += dt) >= 0.5) { this.domAge = 0; this.domRects = this.readButtons(this.rects, RECTS - 1); }
     this.layout(w, h, camera, player);
     if (!this.shown) return;
-    const s = markSize(w, h);
+    const full = markSize(w, h);
     c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
     for (let i = 0; i < this.shown; i++) {
       const k = this.marks[i];
-      const pulse = 0.78 + 0.22 * Math.sin(time * (7 + 11 * k.urgency));
+      const s = k.quiet ? full * QUIET : full, pulse = k.quiet ? QUIET_ALPHA : 0.78 + 0.22 * Math.sin(time * (7 + 11 * k.urgency));
       c.save(); c.translate(k.x, k.y); c.rotate(k.angle);
-      const n = Math.min(k.count, 2), g = 1 + k.urgency * GROW;
+      const n = k.quiet ? 1 : Math.min(k.count, 2), g = k.quiet ? 1 : 1 + k.urgency * GROW;
       for (let j = 0; j < n; j++) {
         // A merged mark's second chevron sits inward of the first.
         const o = -j * s * STEP;
@@ -219,6 +242,7 @@ export class OffscreenTells {
         c.globalAlpha = k.alpha * pulse; c.strokeStyle = P.ink; c.lineWidth = s * 0.5; c.stroke();
         c.strokeStyle = k.color; c.lineWidth = s * 0.24; c.stroke();
       }
+      if (k.quiet) { c.restore(); continue; } // (no drop of ink behind it)
       c.beginPath(); c.arc(-s * (DROP + STEP * (n - 1)), 0, s * (DROP_R + DROP_GROW * k.urgency), 0, Math.PI * 2);
       c.fillStyle = P.ink; c.fill();
       c.restore();
