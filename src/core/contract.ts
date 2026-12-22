@@ -257,8 +257,9 @@ export interface Zone {
   tag?: string;
   /** True on a 'thicket' opts it into DENSE GROWTH. Measure from the actor's feet (`Actor.pos`):
    *  positive depth requires feet strictly inside the XZ footprint and `box.min.y <= y < box.max.y`.
-   *  Depth is the shortest horizontal distance to one of the four side faces, capped at 4 m. Where
-   *  sources overlap, use the greatest depth, never add them. False or absent adds no dense-growth
+   *  Depth is the shortest horizontal distance to one of the four side faces, capped at 4 m. The
+   *  effects below apply to the greatest depth from any `Zone.dense`, `Hunt.denseOffTrail`, or
+   *  `Level.growths` source; never add them. False or absent adds no dense-growth
    *  effect and leaves existing thicket concealment, rustle and reveal rules unchanged.
    *
    *  Dense growth limits the player's sneak, walk and run, and all his horizontal travel below its top:
@@ -505,6 +506,34 @@ export interface EnemySpawn {
   };
 }
 
+/** Dense growth with winding trails through it and nobody hunting in it: ground where the maze is the growth itself (see
+ *  `Level.growths`). It places the growth and nothing else; what dense growth does is defined at `Zone.dense`.
+ *  A dense-growth source with exactly the geometry of `Hunt.denseOffTrail`, read by the same code: use the actor's feet
+ *  in XZ; growth is everything inside `bounds`, outside the closed trail corridors (nearest named path segment at
+ *  distance <= `trailHalf`) and outside the closed clearing disks. Feet at or above terrain height + 8 m are clear of
+ *  it, measured from the terrain and not from a solid. Depth is the least of the horizontal distances to the polygon
+ *  boundary, the corridor edges and the clearing edges, capped at 4 m; zero means no effect.
+ *  Use only consecutive XZ segments of each named path; do not join separate paths or use `LevelPath.width`. Empty
+ *  `trails` means no corridor exclusion. A clearing may straddle `bounds`, even if its centre is outside; it clears only
+ *  the part of this source inside the disk. Compute each source independently: a trail or clearing in `Growth` does not
+ *  clear an overlapping dense thicket or any other source. Where sources overlap, the greatest depth counts, never the sum.
+ *  It starts no encounter, emits no event, shelters nobody and draws nothing: the level plants what the player sees.
+ *  Ground that is hunted uses `Hunt.denseOffTrail` instead; never author the same ground as both. */
+export interface Growth {
+  /** Unique among `Level.growths`. */
+  id: number;
+  /** A closed polygon in world XZ, metres, under the same rules as `Hunt.bounds`. */
+  bounds: { x: number; z: number }[];
+  /** `LevelPath.id`s of the trails through it (each must resolve to exactly one `Level.paths` entry with >= 2 points).
+   *  Empty = growth with no trail. */
+  trails: string[];
+  /** Half-width of "on a trail", metres. Absent = 2.5, as for a hunt. */
+  trailHalf?: number;
+  /** Clear ground off the trails (camps, courts, shrines, junctions): closed XZ disks (distance <= radius, metres).
+   *  Absent = none. */
+  clearings?: { pos: Vec3; radius: number }[];
+}
+
 /** A HUNT (the hunters' forest; user 2026-12-21): ground where dispersed hidden phantoms hunt the player BY EAR.
  *  GEOMETRY. Hunt area and notice-distance tests use world XZ metres, with the player's bounds centre and the hunter's
  *  post projected to XZ. `bounds` edges and vertices count as inside; clearings and glades are closed disks.
@@ -716,8 +745,8 @@ export interface Fort {
  *  `step.to`, through the XZ centre of `curtain`, or of the step's segment without one. `CharacterView.crossingReady` only
  *  makes a drawn trail flare; renderers never infer that from velocity, timers or interpolation.
  *  THE HINT: `GameEvents.hint`.
- *  CROSSED: latched when he arrives on the ground inside `landing`, saved with the run by id; going back to `near` does not
- *  unset it. At a spawn or a resume it is also latched when his grounded pose lies in one of the `beyond` boxes. */
+ *  CROSSED: latched when his grounded pose lies inside `landing` or one of the `beyond` boxes, at any time, a spawn or a
+ *  resume included, however he got there; saved with the run by id; going back to `near` does not unset it. */
 export interface Crossing {
   id: number;
   /** The power the crossing needs. */
@@ -734,7 +763,10 @@ export interface Crossing {
   step: { from: Vec3; to: Vec3 };
   /** The height of `landing`'s floor. */
   lipY: number;
-  /** Ground past the crossing: a run that starts or resumes there counts as crossed. Absent = `landing` alone. */
+  /** Ground past the crossing: standing there counts as crossed, however he got there. Absent = `landing` alone. Each box
+   *  lies strictly on the far side of the dividing plane and is disjoint from `near`, edges included. Its Y range admits
+   *  only grounded poses on dry, walkable far-side support, never a pose whose hazard box overlaps `deepWater`.
+   *  (`CharacterView.crossingReady` goes by `landing` alone: it forecasts the jump the trail teaches.) */
   beyond?: Box3[];
   /** A sheet of ordinary boundary water across the gap that only the power's step gets past. It exactly matches a separately
    *  authored `deepWater` zone and adds no collision rule: the existing overlap and safe-return rules apply (no swept touch
@@ -861,6 +893,8 @@ export interface Level {
   paths?: LevelPath[];
   /** Hunts (see Hunt): ground where dispersed hidden phantoms hunt the player by ear. Absent = none. */
   hunts?: Hunt[];
+  /** Dense growth with trails through it and no hunters (see Growth). Absent = none. */
+  growths?: Growth[];
   /** Crossings that need a power (see Crossing). Absent = none. */
   crossings?: Crossing[];
   /** Barred gates (see BarredGate): each solid until its court's floor groups are cleared. Absent = none. */
@@ -1742,8 +1776,8 @@ export interface GameEvents {
    *  0 is emitted on every change from visible to hidden, death included; a respawn clears a visible hint; a load starts
    *  hidden.
    *  A FALL is one `playerReturned` ('water' or 'hazard') during a jump launched from `near`, before he lands or dies; it
-   *  uses that jump up, and the curtain's return is one. A successful crossing resets the count, a death keeps it, a load
-   *  resets it: falls are not saved.
+   *  uses that jump up, and the curtain's return is one. Standing grounded inside `landing` or a `beyond` box resets the
+   *  count, crossed before or not; a death keeps it; a load resets it: falls are not saved.
    *  `firstFall`: a one-shot notice on the first such return since the run was loaded (so it can repeat after a reload),
    *  emitted even when `stage` did not change; never kept as display state. Its words suit both kinds of return.
    *  `lacksPower`: only on a visible hint, when he has not won the power (a practice start): the line says whose it is. */
