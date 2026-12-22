@@ -84,8 +84,9 @@ export const SAKURA_MAZE = {
    *  floor, where the archer stood, a candle over some boulders. It stands only with its floor dug (`CAVE_GROUND_ON`, caveGround.ts). Heights are
    *  absolute: the ground there differs by at most 0.4 m from seed to seed */
   cave: {
-    /** strips side by side, each narrow enough for the slide-off rule (1.5 m), rising with the slope behind */
-    roof: [[70.0, -74, 71.4, -66, 9.0, 9.5], [71.4, -74, 72.8, -66, 9.0, 10.8], [72.8, -74, 74.2, -66, 9.0, 12.4], [74.2, -74, 75.6, -66, 9.0, 12.4]] as B6[],
+    /** strips side by side, each narrow enough for the slide-off rule (1.5 m), rising with the slope behind; the third a little under the fourth:
+     *  level with it, a body on the last one had no clear way off (World Terrain) */
+    roof: [[70.0, -74, 71.4, -66, 9.0, 9.5], [71.4, -74, 72.8, -66, 9.0, 10.8], [72.8, -74, 74.2, -66, 9.0, 12.37], [74.2, -74, 75.6, -66, 9.0, 12.4]] as B6[],
     /** … the north one's inner strip stands only at the mouth: behind it is a niche, and there lies the find, out of the archer's sight */
     sides: [[70.0, -74.0, 75.6, -72.6, 5.6, 9.0], [70.0, -72.6, 75.6, -71.2, 5.6, 9.0], [70.0, -68.8, 71.5, -67.4, 5.6, 9.0], [70.0, -67.4, 75.6, -66.0, 5.6, 9.0]] as B6[],
     /** they hide the mouth from the clearing; the way in is round their north end */
