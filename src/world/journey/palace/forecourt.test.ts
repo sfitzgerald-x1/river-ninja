@@ -102,6 +102,16 @@ describe('the forecourt (I-1 (v))', () => {
         widths[w] = widestWay(blockers, Object.entries(cuts).filter(([k]) => k !== w).map(([, c]) => c), (x, z) => x > -18 && x < -16 && z > 907 && z < 912, (x, z) => x > -11 && x < 11 && z > 922 && z < 933);
       console.log(`FORECOURT seed ${seed} WAYS (free ground): ${Object.entries(widths).map(([k, v]) => `${k} ${v.toFixed(2)} m`).join('; ')}`);
       for (const [k, v] of Object.entries(widths)) expect(v, k).toBeGreaterThanOrEqual(5 - 1e-9);
+      // ... AND FROM THE EAST DOORWAY (inside its 5 m mouth) to the patio, every opening open
+      widths['east doorway → patio'] = widestWay(blockers, [], (x, z) => x > 19.5 && x < 21.3 && z > 919 && z < 921, (x, z) => x > -11 && x < 11 && z > 922 && z < 933);
+      console.log(`FORECOURT seed ${seed} east doorway → patio ${widths['east doorway → patio'].toFixed(2)} m (the doorway itself is 5.0 m)`);
+      expect(widths['east doorway → patio']).toBeGreaterThanOrEqual(5 - 0.06);
+      // NOTHING TALLER THAN THE MOTOR's STEP WITHIN 2.5 m OF A POSTED RED but the gate's piers (the lead's row, after the lintel at the
+      // east red's feet doubled the pressure from the east entry and stalled a red chased round the east pier)
+      for (const [rx, rz] of F.posts.filter((p) => p[2] === 513)) {
+        const crowd = L.solids.filter((s) => s.tag !== 'forecourt-gate-pier' && s.box.max.y > F.floor + 0.4 && s.box.min.y < F.floor + 1.7 && plan(s, rx, rz) < 2.5);
+        expect(crowd.map((s) => `#${s.id} ${s.tag} ${plan(s, rx, rz).toFixed(2)} m from the red at (${rx}, ${rz})`)).toEqual([]);
+      }
       // THE COURT IS ENCLOSED BUT FOR ITS TWO ENTRIES (the lead's ruling on the north corners): a body's footprint (0.35 m) flooded
       // from the patio over the court, the bar shut, never leaves it except through the west gap and the east doorway
       expect(escapes(blockers, (x, z) => x < -21.4 && z > 909 && z < 912, (x, z) => x > 21.4 && z > 917.5 && z < 922.5)).toEqual([]);
@@ -158,10 +168,10 @@ const crosses = (ax: number, az: number, bx: number, bz: number, [cx, cz, dx, dz
 };
 const planDist = (s: Solid, x: number, z: number) => Math.hypot(Math.max(s.box.min.x - x, x - s.box.max.x, 0), Math.max(s.box.min.z - z, z - s.box.max.z, 0));
 
-/** The widest way from S to P over his court's floor (x −21.4 … 21.4, z 906 … 935, 0.1 m cells) between the blockers in plan, the
+/** The widest way from S to P over his court's floor (x −21.4 … 21.4, z 906 … 935, 0.05 m cells) between the blockers in plan, the
  *  cut lines closed: twice the largest clearance a path keeps (cells joined in falling order of clearance until S meets P). */
 function widestWay(blockers: Solid[], cut: [number, number, number, number][], S: (x: number, z: number) => boolean, P: (x: number, z: number) => boolean): number {
-  const d = 0.1, x0 = -21.4, z0 = 906, nx = Math.round(42.8 / d), nz = Math.round(29 / d);
+  const d = 0.05, x0 = -21.4, z0 = 906, nx = Math.round(42.8 / d), nz = Math.round(29 / d);
   const cx = (i: number) => x0 + (i + 0.5) * d, cz = (j: number) => z0 + (j + 0.5) * d;
   const near = blockers.filter((s) => s.box.max.x > x0 - 8 && s.box.min.x < -x0 + 8 && s.box.max.z > z0 - 8 && s.box.min.z < 943);
   const clr = new Float64Array(nx * nz);

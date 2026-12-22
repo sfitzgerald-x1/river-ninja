@@ -26,11 +26,11 @@ export const FORECOURT = {
     { x0: -4.2, x1: -3, z0: 916, z1: 917.5, top: 84, tag: 'forecourt-gate-pier' },
     { x0: 3, x1: 4.2, z0: 916, z1: 917.5, top: 84, tag: 'forecourt-gate-pier' },
   ],
-  // (the fallen lintel lies against the east pier's south half: at z 913.5 … 914.5 it pinched the way from the west gap to the east
-  // pier's opening to 3.7 m of free ground against the garden's stones)
-  lintel: { x0: 4.5, x1: 9.5, z0: 915, z1: 916, top: 78.9 },
+  // (the fallen lintel where the sheet drew it — the lead's ruling: at z 915 … 916 it lay at the east red's feet and changed the
+  // fight; the pinch it made against the garden's stones, 3.7 m, is fixed on the garden's side: three stones moved south)
+  lintel: { x0: 4.5, x1: 9.5, z0: 913.5, z1: 914.5, top: 78.9 },
   bell: { x: -15, z: 919, r: 1.2, top: 80.2 },
-  garden: { x0: -10, x1: 10, z0: 907, z1: 911, kerb: 0.3, stones: [[-7, 908, 0.9], [-3.5, 908.4, 0.6], [0.5, 909.6, 0.8], [4, 908.5, 0.7], [7.5, 909.3, 0.9]] as [number, number, number][] },
+  garden: { x0: -10, x1: 10, z0: 907, z1: 911, kerb: 0.3, stones: [[-7, 908, 0.9], [-3.5, 908.4, 0.6], [0.5, 908.6, 0.8], [4, 907.6, 0.7], [7.5, 907.6, 0.9]] as [number, number, number][] },
   basin: { x0: -10.8, x1: -9.2, z0: 930.5, z1: 931.5, top: 78.9 },
   // (the border posts just off the paving, x ±12.3; one gate-side post a side at z 920: two would leave slots of 0.5 … 1.4 m)
   lanterns: [[-12.3, 926], [-12.3, 930], [12.3, 926], [12.3, 930], [-3.5, 920], [3.5, 920]] as [number, number][],
