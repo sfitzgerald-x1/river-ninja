@@ -19,7 +19,7 @@
 /* Below the clock, death count and streak. On short screens sit beside them, clear of throw hints. */
 .rn-touch-pause, .rn-touch-fullscreen {
   position: fixed;
-  z-index: 4; /* One below .rn-touch: if a squeezed screen or safe inset makes them overlap, the combat button takes the tap. */
+  z-index: 5;
   top: clamp(90px, min(21vw, 15.5vh), 138px);
   right: calc(9px + env(safe-area-inset-right, 0px));
   width: 48px;
@@ -57,6 +57,21 @@
 @media (max-height: 440px) and (min-width: 450px) {
   .rn-touch-pause:not(.resume) { top: 4px; right: calc(166px + env(safe-area-inset-right, 0px)); }
   .rn-touch-fullscreen { top: 4px; right: calc(221px + env(safe-area-inset-right, 0px)); }
+}
+/* On the shortest screens a bottom safe inset lifts the Phase seal to the top edge: move left of it. */
+@media (max-height: 340px) and (min-width: 450px) {
+  .rn-touch-pause:not(.resume) { right: calc(192px + env(safe-area-inset-right, 0px)); }
+  .rn-touch-fullscreen { right: calc(247px + env(safe-area-inset-right, 0px)); }
+}
+/* Small and short: no room above the combat buttons, so sit below the HUD power dials on the left. */
+@media (max-height: 400px) and (width < 450px) {
+  .rn-touch-pause:not(.resume), .rn-touch-fullscreen { top: 130px; right: auto; left: calc(6px + env(safe-area-inset-left, 0px)); }
+  .rn-touch-pause:not(.resume) { left: calc(61px + env(safe-area-inset-left, 0px)); }
+}
+/* Narrower still, a pair would reach the power seals: stack them, fullscreen clear of the Menu caption. */
+@media (max-height: 400px) and (width < 420px) {
+  .rn-touch-pause:not(.resume) { left: calc(6px + env(safe-area-inset-left, 0px)); }
+  .rn-touch-fullscreen { top: 196px; }
 }
 /* Below the dials on tall phones, between the two HUD corners on short ones. Only × owns a tap. */
 .rn-touch-install {
