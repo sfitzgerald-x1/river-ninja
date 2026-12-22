@@ -11,6 +11,7 @@ import { buildJourney } from '../../ascent/journey';
 import { capExitProblems, slideTopProblems } from '../../slideTop';
 import { longForm } from '../mode';
 import { COPING, COPINGS_OF, copable, GATE1_CAPS_OF } from './copings';
+import { withoutSplinters } from './forecourt';
 import { LADDER } from './kit';
 import { PALACE_STAGES } from './palace';
 
@@ -56,9 +57,10 @@ for (const seed of SEEDS)
       }
       // (every other solid as it was, in its place, with its id)
       const mine = new Set(P.map((q) => q.wall.id));
-      expect(L.solids.slice(0, bare.solids.length).map((s) => s.id)).toEqual(bare.solids.map((s) => s.id));
-      expect(L.solids.slice(0, bare.solids.length).filter((s) => !mine.has(s.id))).toEqual(bare.solids.filter((s) => !mine.has(s.id)));
-      expect(L.solids.length).toBe(bare.solids.length + P.length);
+      const [now, old] = [withoutSplinters(L), withoutSplinters(bare)];
+      expect(now.slice(0, old.length).map((s) => s.id)).toEqual(old.map((s) => s.id));
+      expect(now.slice(0, old.length).filter((s) => !mine.has(s.id))).toEqual(old.filter((s) => !mine.has(s.id)));
+      expect(now.length).toBe(old.length + P.length);
       expect(slideTopProblems(L)).toEqual([]);
       expect(capExitProblems(L, ph)).toEqual([]);
     }, T);

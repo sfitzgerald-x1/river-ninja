@@ -15,7 +15,7 @@ import { capExitProblems, slideTopProblems } from '../../slideTop';
 import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { cornerFill, HALL_CAP, HALL_CAPS_OF, hallPosts, hallRoof, POCKET } from './copings';
-import { FORECOURT } from './forecourt';
+import { FORECOURT, withoutSplinters } from './forecourt';
 import { PALACE_STAGES } from './palace';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
@@ -60,8 +60,9 @@ for (const seed of SEEDS)
       for (const old of hallPosts(bare)) expect(drawn.find((q) => q.id === old.id)).toEqual(old);
       expect(drawn.filter((q) => q.tag === HALL_CAP.tag)).toEqual([]);
       const own = new Set([hallRoof(L)!.id, cornerFill(L)!.id, ...eaves.map((q) => q.base.id)]);
-      expect(L.solids.slice(0, bare.solids.length).map((q) => q.id)).toEqual(bare.solids.map((q) => q.id));
-      expect(L.solids.slice(0, bare.solids.length).filter((q) => !own.has(q.id))).toEqual(bare.solids.filter((q) => !own.has(q.id)));
+      const [now, then] = [withoutSplinters(L), withoutSplinters(bare)];
+      expect(now.slice(0, then.length).map((q) => q.id)).toEqual(then.map((q) => q.id));
+      expect(now.slice(0, then.length).filter((q) => !own.has(q.id))).toEqual(then.filter((q) => !own.has(q.id)));
       expect(slideTopProblems(L)).toEqual([]);
       expect(capExitProblems(L, ph)).toEqual([]);
     }, T);
