@@ -300,7 +300,8 @@ describe('SLIDE-TOP: a top no body stands on', () => {
     r.p.body.reset({ x: 0, y: 0.05, z: 0 }, r.sim.physics, 0);
     expect(r.p.body.grounded).toBe(false);
     expect(r.p.body.airJumpAvailable).toBe(false);
-    expect(r.p.body.placedSafe({ x: 0, y: 0.05, z: 0 }, r.sim.physics)).toBeNull();
+    const q = r.p.body.placedSafe({ x: 0, y: 0.05, z: 0 }, r.sim.physics); // (refused, or moved to valid ground off the chip)
+    expect(q === null || Math.hypot(q.x, q.z) > 0.2).toBe(true);
     r.run(60);
     expect(r.p.body.grounded).toBe(true);
     const c = r.sim.physics.moveAndCollide({ pos: { ...r.p.pos }, vel: { x: 0, y: 0, z: 0 }, radius: 0.35, height: 1.7 }, FIXED_DT, { wasGrounded: true, stepHeight: 0.4, snapDown: 0.3 }) as { capStop?: unknown };

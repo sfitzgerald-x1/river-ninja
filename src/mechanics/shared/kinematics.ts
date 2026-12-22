@@ -45,15 +45,69 @@ export function jumpArc(speed: number, jumpHeld = true, dt = FIXED_DT): { apex: 
 /** A slideTop cap (`Solid.slideTop`, contract #470) — read structurally so this merges before and after the field. */
 const isCap = (s: { tag?: string; slideTop?: boolean } | null | undefined): boolean => s?.slideTop === true;
 
+// ---------------------------------------------------------------- THE shared "on a cap" predicate (#470 round 6)
+/** What `onCap` needs from physics (PhysicsWorld satisfies it; so does the game's PoseProbe at runtime). */
+export interface CapProbe {
+  moveAndCollide(body: { pos: Vec3; vel: Vec3; radius: number; height: number }, dt: number, opts?: { wasGrounded?: boolean; stepHeight?: number; snapDown?: number }): unknown;
+}
+/** m the probe drops the footprint from `feet` + MOVE.stepHeight: it starts a step above the feet (so a cap the feet
+ *  are level with or a little below is still landed on, never started inside) and drops through the step height + the
+ *  snap distance + a margin below them. */
+export const CAP_PROBE_DROP = 1.2;
+const CAP_SCAN = new WeakMap<object, { n: number; has: boolean }>();
+const CAP_BODY = { pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, radius: 0, height: 0 };
+/** Does the level behind `ph` hold ANY slideTop solid? (cached per solids array and length: an unflagged level pays one
+ *  look-up per call and nothing else) */
+function levelHasCaps(ph: CapProbe): boolean {
+  const solids = (ph as { level?: { solids?: readonly { slideTop?: boolean }[] } }).level?.solids;
+  if (!solids) return true; // (unknown: probe)
+  const c = CAP_SCAN.get(solids);
+  if (c && c.n === solids.length) return c.has;
+  let has = false;
+  for (const s of solids) if (s.slideTop === true) { has = true; break; }
+  CAP_SCAN.set(solids, { n: solids.length, has });
+  return has;
+}
+/**
+ * THE "this footprint pose is on a cap" predicate (#470; the Mechanics Lead's ruling): core's own DOWNWARD physics probe —
+ * a body of this footprint dropped from a step above `feet` (a real downward velocity, CAP_PROBE_DROP in one step, no
+ * step-up, no snap) — reports `capStop`: a slideTop cap is the highest thing under ANY part of the full footprint, from a
+ * step above the feet to the snap distance below them.
+ * Never sample points, never a zero-velocity idle step. On a level with no flagged solid it returns false at once and
+ * allocates nothing. Every site that decides "an actor may be placed / may arrive / is supported here" calls it.
+ */
+export function onCap(ph: CapProbe, feet: Vec3, radius: number, height: number): boolean {
+  return onCapAt(ph, feet.x, feet.y, feet.z, radius, height);
+}
+/** `onCap` with the feet as numbers (a call site builds no object: nothing is allocated on an unflagged level). */
+export function onCapAt(ph: CapProbe, x: number, y: number, z: number, radius: number, height: number): boolean {
+  if (!levelHasCaps(ph)) return false;
+  const b = CAP_BODY;
+  b.pos.x = x;
+  b.pos.y = y + MOVE.stepHeight + 0.01;
+  b.pos.z = z;
+  b.vel.x = 0;
+  b.vel.z = 0;
+  b.vel.y = -CAP_PROBE_DROP / FIXED_DT;
+  b.radius = radius;
+  b.height = Math.max(0.5, height - MOVE.stepHeight - 0.01); // (its head where the standing body's is)
+  const c = ph.moveAndCollide(b, FIXED_DT, { wasGrounded: false, stepHeight: 0, snapDown: 0 }) as { capStop?: unknown } | undefined;
+  return !!c?.capStop;
+}
+
 export function placeOnGround(physics: PhysicsWorld, pos: Vec3, radius = 0.9, reach = 1.5): Vec3 {
-  // (#470: never placed on a slideTop cap — the nearest point on rings 0.5–3 m round it whose surface is not one)
-  if (isCap(physics.groundHeight(pos.x, pos.z, pos.y + reach).solid)) {
+  // (#470: never placed on a slideTop cap — the full-footprint predicate at the ground it would settle on, not the centre
+  //  sample: the nearest point on rings 0.5–3 m round it that is not on one. An unflagged level skips all of this.)
+  if (levelHasCaps(physics) && capAtSettle(physics, pos.x, pos.y, pos.z, radius, reach)) {
     search: for (let r = 0.5; r <= 3 + 1e-9; r += 0.5) {
       const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2;
-        const x = pos.x + Math.cos(a) * r, z = pos.z + Math.sin(a) * r;
-        if (!isCap(physics.groundHeight(x, z, pos.y + reach).solid)) { pos.x = x; pos.z = z; break search; }
+        const qx = pos.x + Math.cos(a) * r, qz = pos.z + Math.sin(a) * r;
+        if (capAtSettle(physics, qx, pos.y, qz, radius, reach)) continue;
+        pos.x = qx;
+        pos.z = qz;
+        break search;
       }
     }
   }
@@ -61,6 +115,14 @@ export function placeOnGround(physics: PhysicsWorld, pos: Vec3, radius = 0.9, re
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) top = Math.max(top, physics.terrainHeight(pos.x + sx * radius, pos.z + sz * radius));
   if (top > pos.y - 0.01) pos.y = top + 0.01;
   return pos;
+}
+/** placeOnGround's cap test at (x, z): the centre's top is a cap, or the full footprint at the ground it would settle on is. */
+function capAtSettle(physics: PhysicsWorld, x: number, y: number, z: number, radius: number, reach: number): boolean {
+  const g = physics.groundHeight(x, z, y + reach);
+  if (isCap(g.solid)) return true;
+  let top = g.y;
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) top = Math.max(top, physics.terrainHeight(x + sx * radius, z + sz * radius));
+  return onCapAt(physics, x, top, z, radius, 1.7);
 }
 
 /** m/s with which a body slides off an UN-STANDABLE top (a tree trunk, a boss ward): the player motor's treeTopShove. */
