@@ -3,8 +3,11 @@
 // side. The distance without the two platforms is perfect"). A slab out from each rim, two gaps, and between them one platform on a
 // pillar that stands on the river's bed, all of one height, along x.
 //  - THE GAPS ARE 14 m (the user's distance). Measured on this shape, the real player, every press up to 0.15 s off: with a Phase step
-//    98 of 100 get over the whole bridge at the first try; without it 73 to 76, by a full sprint and two jumps; whoever only runs, none
-//    without Phase. So Phase makes it safe and is no lock: the lock on the way to the fortress is the stables' gate.
+//    98 of 100 get over the whole bridge at the first try; without it 17 to 21, by a full sprint and two jumps; whoever only runs, none
+//    without Phase. So Phase is the way over and still no lock: an expert needs none, and the lock on the way to the fortress is the
+//    stables' gate.
+//  - THE EDGES HE CANNOT GRAB (`crumble`; with holds it was 73 to 76 of 100 without Phase): under each edge that faces a gap a strip
+//    of broken stone stands out, too low to trip him as he takes off and nothing to stand on or hold (`Solid.slideTop`).
 //  - THE PLATFORM is 5 m long: it holds a jump with Phase 98 times of 100 (4 m: 84) and leaves the run-up for the second.
 //  - A FALL PUTS HIM BACK ON THE HALF HE CAME FROM, unhurt, never on the platform. A box's top is safe ground to return to, so a thin
 //    sheet of boundary water lies INSIDE the platform's stone (`NO_RETURN`): no body ever touches it, and the ground over it just never
@@ -29,6 +32,8 @@ export interface StoneBridge {
   gap: number;
   /** in the middle: its length along x, and how much its top stands over the slabs' */
   platform: { length: number; up: number };
+  /** the strip under each edge that faces a gap: its top this far `under` the slab's, `out` into the gap, `deep` */
+  crumble: { under: number; out: number; deep: number };
   /** the jump its hint teaches (Movement's measured ordinary jump): his feet, as [m past the slab's end, m over it] */
   jump: { rise: readonly (readonly [number, number])[]; to: readonly [number, number] };
   /** falls before the hint shows */
@@ -41,10 +46,11 @@ export const STONE_BRIDGE: StoneBridge = {
   reach: 5.5,
   gap: 14,
   platform: { length: 5, up: 0 },
+  crumble: { under: 0.3, out: 0.4, deep: 0.6 },
   jump: { rise: [[-1.2, 0], [-1, 0.2], [0.7, 1.4], [2.4, 2.1], [4, 2.4], [5.7, 3.4], [7.4, 3.8], [8, 3.8]], to: [14.1, 3.8] },
   lineAfter: 3,
 };
-/** one group for all of it, as World Art finds it: slabs and platform are 'bridge-span', the pillar is 'bridge-pillar', all stone */
+/** one group for all of it, as World Art finds it: slabs and platform are 'bridge-span', the pillar is 'bridge-pillar', the broken edges are 'bridge-crumble', all stone */
 export const STONE_GROUP = 9640;
 /** the crossings' ids: west by way of the platform, then east */
 export const STONE_CROSSINGS = { west: [11, 12], east: [13, 14] } as const;
@@ -115,6 +121,14 @@ export function addStoneBridge(level: Level, rims: { east: number }, b: StoneBri
   let bed = Infinity;
   for (const x of [mid - half, mid, mid + half]) for (const z of [b.z - half, b.z, b.z + half]) bed = Math.min(bed, t.height(x, z));
   const pillar = add({ min: { x: mid - half, y: mm(bed - PILLAR.sunk), z: b.z - half }, max: { x: mid + half, y: platform.box.min.y, z: b.z + half } }, { tag: 'bridge-pillar', slideTop: true });
+
+  const K = b.crumble;
+  const crumble = (edge: number, dir: 1 | -1, y: number) =>
+    add({ min: { x: mm(Math.min(edge, edge + dir * K.out)), y: mm(y - K.under - K.deep), z: z0 }, max: { x: mm(Math.max(edge, edge + dir * K.out)), y: mm(y - K.under), z: z1 } }, { tag: 'bridge-crumble', slideTop: true });
+  crumble(west.end, 1, top);
+  crumble(p0, -1, deck);
+  crumble(p1, 1, deck);
+  crumble(east.end, -1, top);
 
   const N = NO_RETURN;
   const zone = level.zones.reduce((m, q) => Math.max(m, q.id), 0) + 1;
