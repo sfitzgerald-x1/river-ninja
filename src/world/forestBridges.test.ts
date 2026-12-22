@@ -16,6 +16,7 @@ import { bridgeProblems } from './ascent/validate';
 import { addForestBridges, BANK_STEP, FOREST_BRIDGES, FOREST_BRIDGES_OF } from './forestBridges';
 import { FOREST_GROUND_ON } from './forestGround';
 import { longForm } from './journey/mode';
+import { VALLEY_GORGE } from './valleyGorge';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 
@@ -42,7 +43,8 @@ describe("the valley's bridges", () => {
       L.spawns.enemies = [];
       const phys = new PhysicsWorld(L);
       const built = FOREST_BRIDGES_OF.get(L)!;
-      expect(built.map((b) => b.id)).toEqual(FOREST_BRIDGES.map((b) => b.id));
+      // (with the gorge, the upper crossing is the broken bridge: `brokenBridge.test.ts`)
+      expect(built.map((b) => b.id)).toEqual(FOREST_BRIDGES.filter((b) => !VALLEY_GORGE.on || b.z < VALLEY_GORGE.z0).map((b) => b.id));
       const bad: string[] = [];
       const rule = bridgeProblems(L, phys).filter((m) => built.some((b) => m.startsWith(`bridge deck ${b.solid} `)));
       bad.push(...rule);
