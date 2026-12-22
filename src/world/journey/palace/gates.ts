@@ -33,7 +33,9 @@ export interface PalaceGateSpec {
 export const COURT_GROUPS: Record<string, number[]> = { K0: [500], KD: [501, 502], K3: [503], K5: [506, 507], HALL: [508], K6: [510, 511] };
 
 export const PALACE_GATES: PalaceGateSpec[] = [
-  { id: 1, gate: 'G-SANMON', look: 'portcullis', way: '+z', thick: 0.5, set: 0.5 },
+  // (its jambs are the sanmon's ROUND posts, two a side: the bar stands across the front pair's middle, where they are widest; between
+  // the pairs, 0.5 m of daylight would show beside it)
+  { id: 1, gate: 'G-SANMON', look: 'portcullis', way: '+z', thick: 0.5, set: 0.2 },
   { id: 2, gate: 'G-D', look: 'portcullis', way: '+z', thick: 0.5, set: 0 },
   { id: 3, gate: 'G3', look: 'doors', way: '+z', thick: 0.5, set: 0.5 },
   // (the raised leaf: flush with the wall's OUTER face, so there is no ledge at the sill over the moat)
