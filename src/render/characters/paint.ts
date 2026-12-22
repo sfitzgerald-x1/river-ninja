@@ -279,9 +279,22 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
               point.y+=t*(.51*wind+.095*wave);
             }
           }
+          #ifdef SORCERER
+            // The top of each strip follows the hips, but the heavy hem
+            // hangs on its own frame. Lift the back edge in the updraft.
+            if(swatch.x==${sockets.indexOf('topString')}.) {
+              float t=smoothstep(.08,.69,-position.y);
+              mat4 belt=sockets[${sockets.indexOf('hips')}];
+              joint=belt*(1.-t)+joint*t;
+              float wave=sin(updraft.y*4.4+position.x*7.+position.z*5.);
+              point.xz*=1.+t*updraft.x*(.23+.081*wave);
+              point.y+=t*updraft.x*(.018+.044*wave-.144*point.z);
+              point.z-=t*updraft.x*.09;
+            }
+          #endif
           // Lift only the trailing ends of the Empress's robe. Pin the sash
           // and let each gore catch the ascending current at a different time.
-          if(updraft.x>0. && swatch.x==${sockets.indexOf('hips')}. && position.y<-.12){
+          if(updraft.x>0. && swatch.x==${sockets.indexOf('hips')}. && position.y<-.12 && swatch.y<60.){
             float lift=smoothstep(.12,.74,-position.y)*updraft.x;
             float wave=sin(7.*position.x+updraft.y*6.+3.*position.z);
             point.x+=lift*(position.x*.39+.062*wave);
@@ -449,6 +462,16 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==17.) col=mix(vec3(.181,.324,.467),vec3(.615,.803,.878),v);
           if(k==19.) col=mix(vec3(.068,.094,.16),vec3(.297,.431,.528),v);
           if(k==21.) col=mix(vec3(.47,.26,.111),vec3(.99,.803,.56),v);
+          #ifdef SORCERER
+            vec3 deep=vec3(.278,.164,.035), silk=vec3(.89,.657,.107), trim=vec3(1.,.875,.54);
+            float fold=clamp(.21+.74*v+.22*stain+.24*fibre,0.,1.);
+            if(k==60.) col=mix(deep,silk,fold);
+            if(k==61.) col=mix(silk,trim,fold);
+            if(k==62.) col=mix(deep*.48,silk,.63*fold);
+            if(k==63.) col=mix(vec3(.14,.075,.066),vec3(.54,.34,.20),fold);
+            if(k==64.) col=mix(vec3(.91,.72,.42),paper,.31+.53*fold);
+            if(k==65.) { finishInk(vec3(1.,.995,.87)); return; }
+          #endif
           // Second, broken pass of a nearly dry brush. Reserve paper on the
           // leading edge and leave tiny islands in the dark half-tones.
           float dragline=smoothstep(.445,.61,mark.b+.36*fibre+.127*grain);

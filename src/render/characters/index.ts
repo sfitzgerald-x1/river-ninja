@@ -114,6 +114,15 @@ class ActorInk {
       this.wash.updraft.value.set(wisp.slip, time);
       return;
     }
+    if (this.rig.sorcerer) {
+      this.root.visible = this.coverage > 0 && (v.anim !== 'dead' || v.animTime <= 3);
+      this.wash.fade.value = this.coverage;
+      this.root.position.copy(v.pos);
+      if (this.root.visible) this.rig.pose(v, dt, dt, time);
+      this.wash.updraft.value.set(this.rig.sorcerer.lift, time + (v.id % 17));
+      this.root.rotation.y = this.rig.yaw;
+      return;
+    }
     if (!this.scarf) return;
     // Spawn identity, not awareness: keep the same dye through spring,
     // dissolve and recovery. Refresh even on a held pose if an ID is reused.
@@ -182,9 +191,14 @@ class ActorInk {
       ? (['body', 'line', 'veil'] as const).map((pass) => spectralPaint(this.wash, this.rig.matrices, pass))
       : [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
-    if (kind !== 'player') this.weapon = new WeaponTip();
+    if (kind !== 'player' && !this.rig.sorcerer) this.weapon = new WeaponTip();
     this.costumeLine = new T.Mesh(g, this.coats[1]);
     this.root.add(new T.Mesh(g, this.coats[0]), this.costumeLine);
+    if (this.rig.sorcerer) {
+      for (const m of this.coats) m.defines.SORCERER = 1;
+      scene.add(this.root);
+      return;
+    }
     if (veil) {
       // No base skin, boots or red ninja scarf under the spectral shroud.
       this.root.add(new T.Mesh(veil, this.coats[2]));
@@ -618,9 +632,11 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private clearBlade() {
     if (this.scene?.userData.masterBlade === this.masterBlade) this.scene.userData.masterBlade = undefined;
   }
+  private readonly palms = new Map<number, T.Vector3>();
   private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
     this.lastSync = time;
+    this.palms.clear();
     this.clearBlade();
     if (!this.library) return;
     this.stamp++;
@@ -672,6 +688,14 @@ export class InkCharacterRenderer implements CharacterRenderer {
       actor.rig.heavy?.watch(v, player);
       const every = actor.cadence(v, player);
       actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);
+      if (actor.rig.sorcerer) {
+        const data = this.scene.userData;
+        data.sorcererPalette = 'ochre';
+        data.sorcererPalms = this.palms;
+        if (actor.root.visible && v.hp > 0 && v.anim !== 'dead' && !v.hidden)
+          this.palms.set(v.id, actor.rig.sorcerer.palm.applyQuaternion(actor.root.quaternion).add(actor.root.position));
+        continue;
+      }
       if (v.boss === 'shogun' && actor.root.visible) {
         const { quaternion, position } = actor.root;
         const { sword, offhand } = actor.rig.parts;
@@ -770,6 +794,11 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offStep?.();
     this.offHit?.();
     this.offSwipe?.();
+    this.palms.clear();
+    if (this.scene?.userData.sorcererPalms === this.palms) {
+      delete this.scene.userData.sorcererPalms;
+      delete this.scene.userData.sorcererPalette;
+    }
     this.weaponTips.clear();
     if (this.scene?.userData.weaponTips === this.weaponTips) delete this.scene.userData.weaponTips;
     this.actors.forEach((a) => a.dispose());
