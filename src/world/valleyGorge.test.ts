@@ -142,7 +142,7 @@ describe('the gorge above the cliff', () => {
               if (!level.solids.some((q) => q !== s && x > q.box.min.x && x < q.box.max.x && y > q.box.min.y && y < q.box.max.y && z > q.box.min.z && z < q.box.max.z)) note(`a crevice ${gap.toFixed(2)} m wide beside tower #${s.id} at (${x.toFixed(2)}, ${y}, ${z})`);
             }
       }
-      if (ribs !== 1) note(`${ribs} ribs beside the towers (1 at x 60)`);
+      if (ribs !== G.rib.tops.length) note(`${ribs} rib stones beside the towers (${G.rib.tops.length} at x 60)`);
 
       // THE FLOOD
       type Node = { x: number; z: number; y: number; k: string };
