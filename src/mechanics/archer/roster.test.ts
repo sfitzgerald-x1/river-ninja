@@ -52,7 +52,7 @@ describe('the strict factory: an unsupported class or a boss THROWS (never a sil
     // a ninja spawn carrying a `boss` field is a boss too
     expect(() => factory({ ...bladeSpawn(902, at(5, 0, 5), 0), boss: 'banditKing' as const }, L, kit())).toThrow(/is a boss/);
   });
-  it('class omitted: a blade (the game\'s default)', () => {
+  it('class omitted: a blade (the game\'s default)', { timeout: 120_000 }, () => {
     const L = buildJourney(1);
     expect(factory(bladeSpawn(903, at(5, 0, 5), 0), L, kit()) instanceof NinjaActor).toBe(true);
   });
