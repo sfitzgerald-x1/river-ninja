@@ -2525,7 +2525,10 @@ export class NinjaActor implements EnemyActor {
       // when a way on foot is CONFIRMED (onFootTo: a bounded look, no search); otherwise the climb stands. The route found is
       // not forgotten either: it is asked for again at the next replan.
       const roundabout = !!r && r.length > 0 && !home && !this.unreachable && r[0].kind !== 'walk' && r[0].kind !== 'drop' && aim.y <= this.pos.y + MOVE.stepHeight && r[0].start.y < aim.y - MOVE.stepHeight && this.onFootTo(ctx, aim, theirs);
-      this.route = r && r.length && !roundabout ? r : null;
+      const FFG = ((globalThis as { FF?: { off: boolean; fires: number } }).FF ??= { off: false, fires: 0 });
+      if (roundabout) FFG.fires++;
+      const skip = roundabout && !FFG.off;
+      this.route = r && r.length && !skip ? r : null;
       if (!r) {
         this.noRouteTo = theirs;
         this.noRouteUntil = ctx.time + PURSUIT.noRouteRetry;
