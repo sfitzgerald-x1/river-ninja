@@ -2,7 +2,7 @@ import * as T from 'three';
 import { OffscreenTells } from './offscreen';
 import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
-import { clamp, forwardFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
+import { clamp, forwardFromYaw, rightFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 import { crescent, finisher, glint, mark, cutFlick, portalFlick } from './brush';
 import { Batch, EVEN_RIBBON, Stamp } from './ink';
@@ -80,7 +80,7 @@ const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
 /** Bare armour: the dull grey of a blow that lands through plate. */
 const steel = new T.Color('#8a96a3'); const paleSteel = new T.Color('#c8d0d8');
 /** Spirit ink: the Hollow Ronin's cold blue-grey cuts and his phantoms' blinks. */
-const frost = new T.Color('#b8e6f2'), coldInk = new T.Color('#2b3a50');
+const jade = new T.Color('#1c8f86'), frost = new T.Color('#b8e6f2'), coldInk = new T.Color('#2b3a50');
 /** Marks a Hollow Ronin portal stroke (slate spirit ink), as `spectral` marks the Shogun's. */
 const roninInk = new T.Color('#4a5a70');
 /** The Shogun's gold leaf: marks his cuts, portals and bolts, and edges them. */
@@ -162,7 +162,7 @@ const ghostPose = [
 class Fleck {
   pos = new T.Vector3(); vel = new T.Vector3();
   life = 0; age = 0; size = 0; stretch = 0; gravity = 0; rotation = 0; tilt = 0;
-  color = ink; tile = Stamp.Bead; depthGuard = false;
+  color = ink; tile = Stamp.Bead; depthGuard = false; glow = false;
   /** The actor whose effect spawned it, when it must go when that actor's fight ends; else -1. */
   owner = -1;
 }
@@ -508,6 +508,7 @@ export class InkVfx implements VfxSystem {
     this.clearMotion();
     for (const f of this.flecks) f.life = 0;
     for (const s of this.strokes) s.life = 0;
+    this.held.length = 0; this.parried.clear();
     this.trauma = this.damage = this.finish = this.perfect = 0; this.offset.setScalar(0);
     if (this.ribbons && this.stamps && this.decals && this.drops) {
       this.ribbons.mesh.count = this.stamps.mesh.count = this.decals.mesh.count = this.drops.mesh.count = 0;
@@ -546,7 +547,7 @@ export class InkVfx implements VfxSystem {
   private particle(pos: Vec3, tile: Stamp, color: T.Color, size: number, life: number) {
     const f = this.flecks[this.head]; this.head = (this.head + 1) % this.flecks.length;
     f.pos.copy(pos); f.vel.setScalar(0); f.age = 0; f.life = life; f.tile = tile; f.color = color; f.size = size;
-    f.rotation = this.rand.next() * tau; f.stretch = 1; f.gravity = 0; f.depthGuard = false; f.owner = this.tagOwner;
+    f.rotation = this.rand.next() * tau; f.stretch = 1; f.gravity = 0; f.depthGuard = false; f.glow = false; f.owner = this.tagOwner;
     return f;
   }
   /** `open`: the spray stays on the open side of the surface `dir` is the normal of (it never flies into, or
@@ -737,6 +738,35 @@ export class InkVfx implements VfxSystem {
       }
     }
     return false;
+  }
+  /** Blows on the ronin's guard this frame, until his view says whether he parried them; his last parry (by actor), and how far its sparks are. */
+  private held: { e: GameEvents['deflect']; thrown?: 'shuriken' | 'fire' }[] = [];
+  private parried = new Map<number, { seq: number; at: number; n: number }>();
+  /** A parry (`CharacterView.parry`): sparks off the outer third of his blade, thrown to the side he turns the blow to, for as long
+   *  as the steel slides (0.08 s). Nothing else: the flash along the edge and the ink stroke are the characters'. A blow he only
+   *  held on his guard knocks as on anyone's. */
+  private parries(views: readonly CharacterView[], time: number) {
+    for (const v of views) {
+      if (v.ninjaClass !== 'wanderer') continue;
+      let was = this.parried.get(v.id);
+      if (!v.parry || v.hp <= 0) { if (was) this.parried.delete(v.id); continue; }
+      if (was?.seq !== v.parry.seq) {
+        this.parried.set(v.id, was = { seq: v.parry.seq, at: time, n: 0 });
+        for (let i = this.held.length; i--;) if (this.held[i].e.targetId === v.id) this.held.splice(i, 1);
+      }
+      for (; was.n < 3 && time - was.at >= was.n * 0.04 - 1e-6; was.n++) this.parrySparks(v, was.n > 0);
+    }
+    for (const h of this.held) this.guard(h.e, h.thrown);
+    this.held.length = 0;
+  }
+  private parrySparks(v: CharacterView, more: boolean) {
+    const blade = (this.scene?.userData.weaponTips as Map<number, { grip: T.Vector3; tip: T.Vector3 }> | undefined)?.get(v.id), side = v.parry!.side;
+    const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), k = side === 'high' ? 0 : side === 'right' ? 1.7 : -1.7, out = rightFromYaw(v.yaw);
+    const at = blade ? new T.Vector3().lerpVectors(blade.grip, blade.tip, 0.72) : new T.Vector3(v.pos.x + fx * 0.6, v.pos.y + v.height * 0.72, v.pos.z + fz * 0.6);
+    const dir = new T.Vector3(out.x * k + fx * 0.45, side === 'high' ? 1.9 : 0.5, out.z * k + fz * 0.45);
+    const n = more ? 9 : 26, from = this.head; this.scatter(at, dir, n, 5.2, 0.075, paper, Stamp.Spark);
+    // (drawn flat: the ink pass outlines solid flecks, and black swallows so thin a white one)
+    for (let i = 0; i < n; i++) this.flecks[(from + i) % this.flecks.length].glow = true;
   }
   private sparks(pos: Vec3, dir: Vec3) {
     const s = this.stroke('flash', pos, 0.23); s.color = gold; s.radius = 1.4;
@@ -1429,7 +1459,10 @@ export class InkVfx implements VfxSystem {
           // Fire ricochets, anything else (a sword, or no kind) only clangs. No trail is touched here: the projectile's
           // own projectileImpact retires its trail.
           const kind = (e as { kind?: HitKind }).kind;
-          this.guard(e, kind === 'shuriken' || kind === 'fire' ? kind : undefined);
+          const thrown = kind === 'shuriken' || kind === 'fire' ? kind : undefined;
+          // The straw-hat ronin turns blows aside with his blade: whether this was a parry stands in this frame's view (`parries`).
+          if (this.actor(e.targetId)?.ninjaClass === 'wanderer') this.held.push({ e: { ...e, pos: { ...e.pos }, ...(e.dir ? { dir: { ...e.dir } } : {}) }, thrown });
+          else this.guard(e, thrown);
           return;
         }
         const arrow = this.endTrail(e.targetId);
@@ -2186,6 +2219,9 @@ export class InkVfx implements VfxSystem {
         if (s.id === this.bossActor && this.feintOpen) break;
         const kind = tell?.ninjaClass;
         const tk = tell?.telegraph ?? s.tellKind; // (while it strikes, the view no longer telegraphs: its own kind)
+        // The straw-hat ronin's slash: his blade alone tells, no glint and nothing on the ground (the user: "make his telegraph on
+        // the sword unique"). His thrown shuriken is told as anyone's.
+        if (tk === 'rush' && (kind as string | undefined) === 'wanderer') break;
         if (tell && (tk === 'rush' || tk === 'fire')) {
           const span = 0.9 + t * t * 1.2;
           this.glint(p.copy(s.pos), span, tk === 'fire' ? (isSorcerer(tell) ? flameOf(this.scene).spark : ember) : pink);
@@ -2742,6 +2778,7 @@ export class InkVfx implements VfxSystem {
     this.towardEye.copy(front).applyQuaternion(this.camera.quaternion);
     const projection = this.camera.projectionMatrix.elements;
     this.portalZoom = Math.max(projection[0], projection[5]);
+    if (this.ended) this.held.length = 0; else this.parries(views, time);
     this.motion(simDt);
     // Falling snow by altitude; at zero intensity it is hidden and costs nothing.
     // Under a roof (the live physics' solids, else the level's) it never falls.
@@ -2947,6 +2984,16 @@ export class InkVfx implements VfxSystem {
       }
       const size = Math.min(f.size * (0.52 + fade * 0.48), limit);
       this.v.copy(f.vel).normalize();
+      if (f.glow) {
+        // A spark: a white streak along its flight, jade round it, so it stands on snow and before dark canes alike.
+        const len = (0.16 + 2.4 * f.size) * (0.45 + 0.55 * fade), wide = (0.02 + 0.32 * f.size) * (0.4 + 0.6 * fade);
+        this.tangent.subVectors(this.camera.position, f.pos).cross(this.v).normalize();
+        for (let k = 0; k < 2; k++) {
+          this.m.makeBasis(this.v, this.tangent, this.towardEye).scale(this.scale.set(len * (k ? 1 : 1.25), wide * (k ? 1 : 2.4), 1)).setPosition(f.pos);
+          this.stamps.add(this.m, k ? paper : jade, unit(2.6 * fade) * (k ? 1 : 0.9), Stamp.Brush);
+        }
+        continue;
+      }
       this.q.setFromUnitVectors(right, this.v).multiply(this.roll.setFromAxisAngle(right, f.rotation + f.age * 11));
       this.m.compose(f.pos, this.q, this.scale.set(size * f.stretch, size, size * (f.tile === Stamp.Shard ? 0.46 : 1)));
       const alpha = unit(1.79 * fade) * visibility;
