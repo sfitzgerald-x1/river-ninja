@@ -145,6 +145,18 @@ describe('the journey, leg 4: the frozen lake (the user\'s garden set-piece)', (
     expect(astray.some((q) => /fight ground isle/.test(q))).toBe(true);
     expect(astray.some((q) => /enemy #990002 posted on the ice/.test(q))).toBe(true);
   });
+  it("the palace's own loop and bridges (the world coder's `palace-island-loop`, two `lake-bridge`s), where the head carries them: admitted", T, () => {
+    const loop = (base.level.paths ?? []).find((p) => p.id === 'palace-island-loop');
+    if (!loop) {
+      console.log("JOURNEY leg 4 lake: no 'palace-island-loop' on this head (the palace's): nothing to pin");
+      return;
+    }
+    const bridges = base.level.solids.filter((so) => so.tag === 'lake-bridge');
+    const lake = journeyProblems(base.level, base.structures, base.ctx).filter((q) => /the lake/.test(q) && (/palace-island-loop|bridge/.test(q)));
+    console.log(`JOURNEY leg 4 lake: the palace's loop (${loop.points.length} points) and ${bridges.length} bridges → ${lake.length ? lake.join('; ') : 'admitted'}`);
+    expect(bridges.length).toBe(2);
+    expect(lake).toEqual([]);
+  });
 });
 
 describe('the journey, leg 4: reach (Phase)', () => {
