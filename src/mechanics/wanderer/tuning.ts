@@ -12,7 +12,8 @@ export const WANDERER = {
   /** DRAW SLASH. He turns with the player until `lockAt`, then his line is fixed. He passes on the player's side: the blade
    *  is on his right, so his body runs `bodyOffset` m left of the line through the player. */
   draw: {
-    tell: 0.75,
+    // NO MARK ON THE GROUND (the user): the sword is the warning. Fixed at the flash; longer from there than the lane gave (0.25)
+    tell: 0.9,
     lockAt: 0.5,
     speed: 26,
     minRange: 3.5, // never from the close cut's range: two moves at two distances
@@ -39,6 +40,9 @@ export const WANDERER = {
     stopsFire: false, // a direct Fire hit BREAKS his guard (the exchange's one break). True: a raised guard stops it from the front, burst
     // included, like a shuriken. The lead decides on the measured Fire routes (measure.test.ts, the keeper's rows)
     jolt: 0.2, // s of the block pose
+    parry: 0.24, // s the turning-aside is shown (CharacterView.parry); no gameplay
+    sideDeg: 18, // struck from farther round than this: that side; head-on: left, right, high in turn
+    parryRow: 3, // s without a parry: the turn starts again
     answerCount: 2, // blocks …
     answerWithin: 1.2, // … inside this many s make him answer with the cut (which drops the guard)
     breakTime: 1.2, // s staggered by a guard breaker
@@ -53,6 +57,21 @@ export const WANDERER = {
     near: 5,
   },
   turnRate: 10,
+  /** LIGHT FEET (the user: "move around a bit more nimbly rather than staying put"): between attacks, on guard and facing the
+   *  player, he circles, changes direction, slips half a step in or out, hops back. Slower than any player's run: he can be
+   *  cornered, and none of it lengthens or shortens an opening. */
+  foot: {
+    speed: 3.6, // m/s round the player
+    braced: 0.75, // of it while braced
+    ringMin: 3.8, // m he likes to keep …
+    ringMax: 5.8,
+    circleMin: 0.45, // s before he changes what he does
+    circleMax: 1.05,
+    turnBack: 0.45, // chance that the next circle goes the other way
+    half: { chance: 0.35, speed: 4, time: 0.2 }, // a half step in or out
+    hop: { within: 3, chance: 0.6, speed: 5.2, up: 3.4, cooldown: 2.2 }, // light, back or slantwise; the 5.5 m leap is `leap`
+    look: 0.7, // m ahead: ground, room and growth
+  },
   /** s he searches after losing the player before he stands down (reds: 5). ITS PURPOSE (the lead's ruling): he does not stand
    *  down while a Phase that began in his sight could still be running, so waiting it out behind him never makes him
    *  assassinable: NINJA.trackGrace + loseSightTime + this > ABILITY.phase.invisible (3.1 + 8 > 10). A test reads both. */

@@ -7,7 +7,8 @@
 // draw can hurt (2.4 m wide, through the player) may reach it. The band before that is no hindrance to him.
 // NO POST within 36 m in clear line of a resume shrine, and no place within reach of his ground that he can neither reach nor
 // throw at (he throws at nobody within 15 m of a shrine, nor in a hunt's lantern glade): there he can only take cover.
-//   DRAW SLASH  'rush' tell (the settle) → the line is fixed → a straight lunge that cuts as he passes → 'recover', his back
+//   DRAW SLASH  'rush' tell (the settle; his SWORD is the only warning, nothing on the ground; begun only while the player has
+//               his whole figure on screen) → the line is fixed (`commitAt`, `telegraphCommitted`) → a straight lunge that cuts as he passes → 'recover', his back
 //               to the player and the guard down: the opening
 //   CUT         'slash' tell → one swing → recovery (anim 'attack', attackPhase 'recovery') → perhaps a step back
 //   SHURIKEN    'throw' tell, only at a player who is leaving (`leaving`)
@@ -44,16 +45,6 @@ const R = W.radius;
 const H = W.height;
 const CHEST = 1.2;
 const deg = (d: number) => (d * Math.PI) / 180;
-/** groundTell ids: unique per owner id for the run (a re-spawn under the same id continues the count), per world. */
-const TELL_IDS = new WeakMap<object, Map<number, number>>();
-function nextTellId(world: object, ownerId: number): number {
-  let m = TELL_IDS.get(world);
-  if (!m) TELL_IDS.set(world, (m = new Map()));
-  const n = (m.get(ownerId) ?? 0) + 1;
-  m.set(ownerId, n);
-  return n;
-}
-
 export type WandererAction =
   | 'none'
   | 'drawTell'
@@ -207,7 +198,18 @@ export class WandererActor implements EnemyActor {
   /** Shurikens thrown in this escape (at most flee.perEscape). */
   private escapeThrows = 0;
   private throwAtPerch = false;
-  private laneTell: { id: number; events: SimContext['events']; lit: boolean } | null = null;
+  /** LIGHT FEET: what they are doing between attacks. */
+  private foot: { kind: 'circle' | 'in' | 'out' | 'rest'; left: number; side: 1 | -1 } = { kind: 'rest', left: 0, side: 1 };
+  private hop: { t: number; x: number; z: number } | null = null;
+  private hopReady = 0;
+  /** The player's stroke under way comes from above (or straight at the head). */
+  private strokeHigh = false;
+  /** Head-on blows he has turned aside in a row: left, right, high in turn (a bounce restarts the player's combo, so his combo
+   *  step is always the first and tells nothing). */
+  private headOn = 0;
+  private lastParry = -Infinity;
+  private parried: { side: 'left' | 'right' | 'high'; seq: number } = { side: 'high', seq: 0 };
+  private parryT = 0;
 
   private dead = false;
   private assassinated = false;
@@ -290,7 +292,7 @@ export class WandererActor implements EnemyActor {
   }
   /** What a light blow from the front meets now. */
   guard(): 'deflect' | 'open' {
-    if (!this.alive() || this.aware !== 'alert' || this.flourish > 0 || (!this.grounded && this.action !== 'leap')) return 'open';
+    if (!this.alive() || this.aware !== 'alert' || this.flourish > 0 || (!this.grounded && this.action !== 'leap' && !this.hop)) return 'open';
     // between attacks, stepping back out of one — and behind the blade as he winds up his ANSWER to a masher
     return this.action === 'none' || this.action === 'block' || this.action === 'leap' || this.action === 'skid' || this.shielded() || (this.action === 'cutTell' && this.answering) ? 'deflect' : 'open';
   }
@@ -318,13 +320,20 @@ export class WandererActor implements EnemyActor {
     this.neverSleeps = (ctx.level.forts ?? []).some((f) => boxContains(f.courtyard, this.post));
     this.squad = sq;
     sq.join(this);
-    this.unlisten = ctx.events.on('throw', (e) => {
+    const offSwipe = ctx.events.on('swipe', (e) => {
+      if (e.ownerId === this.playerId) this.strokeHigh = e.air || e.style === 'launcher' || e.style === 'thrust';
+    });
+    const offThrow = ctx.events.on('throw', (e) => {
       if (this.ghost > 0 && e.ownerId === this.playerId) {
         this.ghostShots.add(e.projectileId);
         this.ghost = 0;
       }
       if (this.standing && e.kind === 'fireBolt' && e.ownerId === this.playerId) this.bolt = { pos: { ...e.pos }, vel: { ...e.vel }, at: this.now };
     });
+    this.unlisten = () => {
+      offSwipe();
+      offThrow();
+    };
     return (this.admitted = true);
   }
   /** The squad while the roster entry under this id is this object. */
@@ -679,6 +688,7 @@ export class WandererActor implements EnemyActor {
   /** THE BLOCK: no damage; reported as the heavy samurai's (`deflected`), so the sword bounces and a shuriken glances off. */
   private block(ctx: SimContext, p: Actor, blade: boolean): HitResultEx {
     this.stats.blocks++;
+    this.parry(p, blade);
     this.know(p.pos, ctx.time);
     this.sinceSeen = 0;
     if (this.shielded()) this.ready();
@@ -696,6 +706,19 @@ export class WandererActor implements EnemyActor {
       this.animTime = 0; // each block plays its jolt from the start
     }
     return { applied: false, damage: 0, killed: false, deflected: true };
+  }
+  /** THE PARRY, to be drawn: the side the blow comes from (HIS left / right, or high). */
+  private parry(p: Actor, blade: boolean): void {
+    const off = angleDiff(this.yaw, yawToward(this.pos, p.pos)); // > 0: towards his left
+    let side: 'left' | 'right' | 'high' = off > 0 ? 'left' : 'right';
+    if (p.pos.y - this.pos.y > 0.9) side = 'high';
+    else if (blade && Math.abs(off) <= deg(W.guard.sideDeg)) {
+      if (this.now - this.lastParry > W.guard.parryRow) this.headOn = 0;
+      side = this.strokeHigh ? 'high' : (['left', 'right', 'high'] as const)[this.headOn++ % 3];
+    }
+    this.lastParry = this.now;
+    this.parried = { side, seq: this.parried.seq + 1 };
+    this.parryT = W.guard.parry;
   }
   private die(silent: boolean, hit: HitInfo | null): void {
     this.dropAttack();
@@ -745,6 +768,9 @@ export class WandererActor implements EnemyActor {
     this.flinchImmune = Math.max(0, this.flinchImmune - dt);
     if (this.action !== 'stagger') this.braced = Math.max(0, this.braced - dt);
     this.noAnswer = Math.max(0, this.noAnswer - dt);
+    this.parryT = Math.max(0, this.parryT - dt);
+    this.hopReady = Math.max(0, this.hopReady - dt);
+    if (this.hop && ((this.hop.t += dt) > 0.6 || (this.hop.t > 0.08 && this.grounded) || this.action !== 'none')) this.hop = null;
     this.throwReady = Math.max(0, this.throwReady - dt);
     this.boltReady = Math.max(0, this.boltReady - dt);
     this.perceive(ctx);
@@ -905,9 +931,9 @@ export class WandererActor implements EnemyActor {
       this.standOff(ctx, at, d);
       return;
     }
-    // his next attack is not due: he stands on guard and lets the player come
-    if (level && this.decideIn > 0 && !this.answer && d < W.draw.maxRange) {
-      this.wantYaw = want;
+    // his next attack is not due, or he waits for the player to have him in sight: on guard, on light feet
+    if (level && !this.answer && d < W.draw.maxRange && (this.decideIn > 0 || holdForDraw)) {
+      this.lightFeet(ctx, at, d);
       return;
     }
     const walking = !holdForDraw && (d > W.cut.stand + 0.3 || !level);
@@ -1129,12 +1155,99 @@ export class WandererActor implements EnemyActor {
   private mateFighting(ctx: SimContext, at: Vec3): boolean {
     return ctx.actors.some((o) => this.isMateAt(o, at));
   }
+  /** THE WARNING MUST BE SEEN (the lead's rule: a blade cannot be read from behind the camera, as a lane could): his whole figure is
+   *  on the player's screen, nothing solid before it. The game's own camera, as published with this step's input. */
+  private wholeInView(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (!p) return false;
+    const i = ctx.input as typeof ctx.input & { fovY?: number };
+    const published = Math.hypot(i.cameraPos.x, i.cameraPos.y, i.cameraPos.z) > 1e-6;
+    const eye = published ? i.cameraPos : { x: p.pos.x, y: p.pos.y + 1.6, z: p.pos.z };
+    const l = Math.hypot(i.aimDir.x, i.aimDir.y, i.aimDir.z);
+    const f = l > 1e-6 ? { x: i.aimDir.x / l, y: i.aimDir.y / l, z: i.aimDir.z / l } : forwardFromYaw(i.cameraYaw);
+    const flat = Math.hypot(f.x, f.z);
+    if (flat < 1e-3) return false;
+    const r = { x: -f.z / flat, z: f.x / flat };
+    const u = { x: -f.x * (f.y / flat), y: flat, z: -f.z * (f.y / flat) };
+    const tanY = Math.tan((i.fovY ?? Math.PI / 3) / 2) * 0.97;
+    const tanX = Math.tan((i.fovY ?? Math.PI / 3) / 2) * (16 / 9) * 0.97;
+    for (const [side, h] of [[0, 0.15], [0, CHEST], [0, H], [R, CHEST], [-R, CHEST]]) {
+      const q = { x: this.pos.x + r.x * side, y: this.pos.y + h, z: this.pos.z + r.z * side };
+      const dx = q.x - eye.x;
+      const dy = q.y - eye.y;
+      const dz = q.z - eye.z;
+      const depth = dx * f.x + dy * f.y + dz * f.z;
+      if (depth < 0.2 || Math.abs(dx * r.x + dz * r.z) > depth * tanX || Math.abs(dx * u.x + dy * u.y + dz * u.z) > depth * tanY) return false;
+      if (!ctx.physics.lineOfSight(eye, q)) return false;
+    }
+    return true;
+  }
+  /** Between attacks, on guard: he never stands for long. His face stays on the player. */
+  private lightFeet(ctx: SimContext, at: Vec3, d: number): void {
+    const F = W.foot;
+    this.wantYaw = yawToward(this.pos, at);
+    if (this.hop) {
+      this.wish = { x: this.hop.x, z: this.hop.z };
+      return;
+    }
+    if (!this.grounded || d < 1e-3) return;
+    const out = { x: (this.pos.x - at.x) / d, z: (this.pos.z - at.z) / d };
+    const dir = (k: 'circle' | 'in' | 'out' | 'rest', side: number) => {
+      if (k === 'in') return { x: -out.x, z: -out.z };
+      if (k === 'out') return { x: out.x, z: out.z };
+      const pull = clamp((clamp(d, F.ringMin, F.ringMax) - d) * 0.6, -0.6, 0.6);
+      const x = out.z * side + out.x * pull;
+      const z = -out.x * side + out.z * pull;
+      const l = Math.hypot(x, z);
+      return { x: x / l, z: z / l };
+    };
+    const room = (v: { x: number; z: number }, far: number = F.look) => {
+      const x = this.pos.x + v.x * far;
+      const z = this.pos.z + v.z * far;
+      if (!this.supported(ctx, this.pos, x, z, AI.laneDrop)) return false;
+      const y = ctx.physics.groundHeight(x, z, this.pos.y + MOVE.stepHeight + 0.05).y;
+      return ctx.physics.isFree(bodyBox({ pos: { x, y: y + MOVE.stepHeight, z }, radius: R, height: H - MOVE.stepHeight })) && !this.overgrown(ctx, { x, y, z });
+    };
+    this.foot.left -= ctx.dt;
+    if (this.foot.left <= 0 || (this.foot.kind !== 'rest' && !room(dir(this.foot.kind, this.foot.side)))) {
+      // a player close by: a light hop back, slantwise when he can
+      if (d < F.hop.within && this.hopReady <= 0 && this.rng.chance(F.hop.chance)) {
+        for (const o of this.rng.chance(0.5) ? [35, -35, 0] : [-35, 35, 0]) {
+          const c = Math.cos(deg(o));
+          const s = Math.sin(deg(o));
+          const v = { x: out.x * c + out.z * s, z: out.z * c - out.x * s };
+          if (!room(v, 0.7) || !room(v, 1.4)) continue;
+          this.hop = { t: 0, x: v.x * F.hop.speed, z: v.z * F.hop.speed };
+          this.hopReady = F.hop.cooldown;
+          this.vel = { x: this.hop.x, y: F.hop.up, z: this.hop.z };
+          this.wish = { x: this.hop.x, z: this.hop.z };
+          this.foot = { kind: 'rest', left: 0.12, side: this.foot.side };
+          return;
+        }
+      }
+      let side: 1 | -1 = this.rng.chance(F.turnBack) ? (this.foot.side === 1 ? -1 : 1) : this.foot.side;
+      // out of the player's sight he works round into it: from there he may draw
+      if (!this.wholeInView(ctx)) {
+        const a = ctx.input.aimDir;
+        side = out.z * a.x - out.x * a.z >= 0 ? 1 : -1;
+      }
+      const slip = this.foot.kind === 'circle' && this.rng.chance(F.half.chance);
+      const first = d > F.ringMax ? 'in' : d < F.ringMin ? 'out' : slip ? (this.rng.chance(0.5) ? 'in' : 'out') : 'circle';
+      const next = ([[first, side], ['circle', side], ['circle', -side], ['out', side], ['in', side]] as ['circle' | 'in' | 'out', 1 | -1][]).find(([k, s]) => room(dir(k, s)));
+      if (!next) this.foot = { kind: 'rest', left: 0.15, side };
+      else this.foot = { kind: next[0], side: next[1], left: next[0] === 'circle' ? F.circleMin + this.rng.next() * (F.circleMax - F.circleMin) : F.half.time };
+    }
+    if (this.foot.kind === 'rest') return;
+    const v = dir(this.foot.kind, this.foot.side);
+    const sp = walkerSpeed(ctx, this.pos, (this.foot.kind === 'circle' ? F.speed : F.half.speed) * (this.braced > 0 ? F.braced : 1));
+    this.wish = { x: v.x * sp, z: v.z * sp };
+  }
   private choose(ctx: SimContext, at: Vec3, d: number, partners: WandererActor[]): 'draw' | 'cut' | null {
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: at.x, y: at.y + 1, z: at.z })) return null;
     if (d <= W.cut.start) return 'cut';
     if (this.answer || !this.seen || d < W.draw.minRange || d > W.draw.maxRange || this.drawsInARow >= 3) return null;
     const lane = this.laneTo(ctx, at);
-    if (!lane) return null;
+    if (!lane || !this.wholeInView(ctx)) return null;
     // no mate (his partner included) in the lane
     const f = forwardFromYaw(lane.yaw);
     for (const o of [...partners, ...ctx.actors]) {
@@ -1313,6 +1426,7 @@ export class WandererActor implements EnemyActor {
     this.struck = false;
     this.answering = a === 'cut' && this.answer;
     this.answer = this.challenged = this.standing = false;
+    this.parryT = 0;
     this.stepLeft = a === 'cut' ? W.cut.stepIn : 0;
     this.drawsInARow = a === 'draw' ? this.drawsInARow + 1 : 0;
     this.stats[a === 'draw' ? 'draws' : 'cuts']++;
@@ -1342,10 +1456,6 @@ export class WandererActor implements EnemyActor {
         this.swiped = false;
         this.yaw = this.wantYaw = this.attackYaw;
         this.setAction('lunge', this.laneLen / W.draw.speed);
-        if (this.laneTell) {
-          this.laneTell.lit = true;
-          ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: this.laneTell.id });
-        }
         this.runLunge(ctx);
         break;
       case 'lunge':
@@ -1423,7 +1533,6 @@ export class WandererActor implements EnemyActor {
     this.strikeEnd = ctx.time;
     // DODGED: his guard can be broken again. It landed: he stays braced a while longer
     this.braced = this.struck && this.braced > 0 ? W.guard.bracedMax : 0;
-    this.closeLane();
     this.echoes.release(this.mine());
     this.mine()?.releaseMelee(this.id);
     this.vel = { x: 0, y: 0, z: 0 };
@@ -1432,7 +1541,6 @@ export class WandererActor implements EnemyActor {
   /** An attack cut short (a heavy blow, death, a lost target): everything it holds goes back. */
   private dropAttack(): void {
     if (this.striking()) this.strikeEnd = this.now;
-    this.closeLane();
     this.echoes.release(this.mine());
     this.mine()?.releaseMelee(this.id);
     this.mine()?.releaseThrow(this.id);
@@ -1464,12 +1572,6 @@ export class WandererActor implements EnemyActor {
     const lane = at && Math.abs(at.y - this.pos.y) <= AI.sameLevel ? this.laneTo(ctx, at) : null;
     return lane && lane.length <= W.draw.maxRange + 2 + W.draw.past ? lane : null;
   }
-  /** The lane as it is shown (`rushLane`). */
-  private laneOnGround(ctx: SimContext, o: Vec3, yaw: number, length: number): { a: Vec3; b: Vec3; halfWidth: number } {
-    const { from, to, halfWidth } = this.laneRect(o, yaw, length);
-    const ground = (q: Vec3) => ({ x: q.x, y: ctx.physics.groundHeight(q.x, q.z, this.pos.y + 1).y, z: q.z });
-    return { a: ground(from), b: ground(to), halfWidth };
-  }
   private lockLane(ctx: SimContext, at: Vec3 | null): boolean {
     const lane = this.laneNow(ctx, at);
     if (!lane) {
@@ -1483,11 +1585,6 @@ export class WandererActor implements EnemyActor {
     this.lanePass = distXZ(this.pos, at!);
     this.laneFrom = { ...this.pos };
     this.yaw = this.wantYaw = lane.yaw;
-    const { a, b, halfWidth } = this.laneOnGround(ctx, this.pos, lane.yaw, lane.length);
-    const id = nextTellId(ctx.physics, this.id);
-    const dangerStart = this.actionLen - this.actionT;
-    this.laneTell = { id, events: ctx.events, lit: false };
-    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'rushLane', a, b, halfWidth, dangerStart, duration: dangerStart + this.laneLen / W.draw.speed, startTime: ctx.time, tellId: id, litEvent: true });
     return true;
   }
   /** The locked lane as the ground a target's FEET must be on to be hit (its body included): what is published. */
@@ -1500,13 +1597,6 @@ export class WandererActor implements EnemyActor {
     const body = BODY_SIZE.player.radius;
     const p = (s: number) => ({ x: o.x + r.x * W.draw.bodyOffset + f.x * s, y: o.y, z: o.z + r.z * W.draw.bodyOffset + f.z * s });
     return { from: p(-body), to: p(length + W.draw.lead + body), halfWidth: W.draw.halfWidth + body };
-  }
-  /** The published lane is over: cancelled before it was lit, ended after. */
-  private closeLane(): void {
-    const t = this.laneTell;
-    if (!t) return;
-    this.laneTell = null;
-    t.events.emit(t.lit ? 'groundTellEnd' : 'groundTellCancel', { ownerId: this.id, tellId: t.id });
   }
   private runLunge(ctx: SimContext): void {
     const D = W.draw;
@@ -1795,7 +1885,7 @@ export class WandererActor implements EnemyActor {
         break;
     }
     if (this.flourish > 0) return 'alerted';
-    if (!this.grounded) return this.vel.y > 0 ? 'jump' : 'fall';
+    if (!this.grounded && !this.hop) return this.vel.y > 0 ? 'jump' : 'fall';
     const sp = Math.hypot(this.vel.x, this.vel.z);
     if (sp > 4.6 && this.action !== 'skid') return 'run';
     if (sp > 0.3) return 'walk';
@@ -1851,8 +1941,9 @@ export class WandererActor implements EnemyActor {
       wounded: this.alive() && this.health.hp <= this.health.max * W.finishHpFrac,
       ...(this.broken && this.action === 'stagger' ? { guardBroken: true } : {}),
       ...(this.left ? { presence: 0 } : {}),
-      ...(this.action === 'leap' ? { footwork: 'hop' as const, footworkT: t01 } : this.action === 'skid' ? { footwork: 'backstep' as const, footworkT: t01 } : {}),
-      ...(tell ? { telegraph: this.action === 'drawTell' ? ('rush' as const) : this.action === 'cutTell' ? ('slash' as const) : ('throw' as const), ...(this.committed() ? { telegraphCommitted: true } : {}) } : {}),
+      ...(this.action === 'leap' ? { footwork: 'hop' as const, footworkT: t01 } : this.action === 'skid' ? { footwork: 'backstep' as const, footworkT: t01 } : this.hop ? { footwork: 'hop' as const, footworkT: clamp(this.hop.t / ((2 * W.foot.hop.up) / MOVE.gravity), 0, 1) } : {}),
+      ...(tell ? { telegraph: this.action === 'drawTell' ? ('rush' as const) : this.action === 'cutTell' ? ('slash' as const) : ('throw' as const), ...(this.committed() ? { telegraphCommitted: true } : {}), ...(this.action === 'drawTell' ? { commitAt: W.draw.lockAt / W.draw.tell } : this.action === 'cutTell' ? { commitAt: W.commitFrac } : {}) } : {}),
+      ...(this.parryT > 0 && this.guard() === 'deflect' ? { parry: { ...this.parried } } : {}),
       ...(phase ? { attackPhase: phase } : {}),
     };
   }

@@ -64,6 +64,8 @@ export interface FightOptions {
   berserk?: 'ready' | 'opening';
   /** Fire taps: whenever ready; into his openings; at his braced front; or from range while backing away (nothing else) */
   fire?: 'ready' | 'opening' | 'braced' | 'range';
+  /** s after the flash on his blade (his line fixed) at which the player acts; ± 0.04. Default 0.25, as with the lane */
+  react?: number;
   /** who 'phase': the stroke that ends each Phase, from where, and Fire thrown right after it */
   phase?: { verb: 'heavy' | 'attack' | 'ability2'; from: 'front' | 'behind'; thenFire?: boolean };
   who: Fighter;
@@ -127,7 +129,7 @@ export function fight(o: FightOptions): FightRow {
   // the cut: he waits for the blow. The draw: he answers the LANE, which shows once his line is fixed, 0.25 s ± 0.04 later —
   // not a guess from where the settle began (he keeps walking meanwhile, so the blade arrives sooner than that)
   const cut = beforeBlow(0.15, 'in');
-  const notice: Notice = o.who === 'masher' || o.who === 'heavies' || o.who === 'never' ? () => null : (k) => (rushing(k.id) ? { at: k.shownAt + WANDERER.draw.lockAt + 0.25 + (k.u * 2 - 1) * 0.04, way: o.way ?? 'left' } : cut(k));
+  const notice: Notice = o.who === 'masher' || o.who === 'heavies' || o.who === 'never' ? () => null : (k) => (rushing(k.id) ? { at: k.shownAt + WANDERER.draw.lockAt + (o.react ?? 0.25) + (k.u * 2 - 1) * 0.04, way: o.way ?? 'left' } : cut(k));
   const rushing = (id: number) => id === r.id && (r.debug().action === 'drawTell' || r.debug().action === 'lunge');
   const swords = o.who === 'masher' ? spamBot : o.who === 'heavies' ? heavyMash : o.who === 'never' ? guardBreaker(spamBot) : o.who === 'lights' ? decentBot(hintFor()) : guardBreaker(decentBot(hintFor()));
   const bot = fighterBot({

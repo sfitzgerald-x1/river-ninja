@@ -15,9 +15,22 @@ const W_SHRINE = WANDERER_AI.shrineClear;
 
 const P = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
 const ronin = (id: number, pos: Vec3, yaw = Math.PI, extra: Partial<EnemySpawn> = {}): EnemySpawn => ({ id, kind: 'ninja', class: 'wanderer', pos, yaw, groupId: 5, ...extra });
-const mk = (spawns: EnemySpawn[], player: Vec3, level?: Level) => {
+/** The player LOOKS at the ronin (he draws only when he is seen); `watch: false` leaves the look to the test. */
+const mk = (spawns: EnemySpawn[], player: Vec3, level?: Level, watch = true) => {
   const w = arena(spawns, player, level ? { level } : {});
   const r = w.enemies.filter((e): e is WandererActor => e instanceof WandererActor);
+  if (watch) {
+    const step = w.sim.step.bind(w.sim);
+    w.sim.step = (i, dt) => {
+      const to = r.reduce<WandererActor | null>((b, q) => (q.alive() && (!b || Math.hypot(q.pos.x - w.player.pos.x, q.pos.z - w.player.pos.z) < Math.hypot(b.pos.x - w.player.pos.x, b.pos.z - w.player.pos.z)) ? q : b), null);
+      if (i && to) {
+        const d = { x: to.pos.x - w.player.pos.x, y: to.pos.y + 1 - (w.player.pos.y + 1.6), z: to.pos.z - w.player.pos.z };
+        const l = Math.hypot(d.x, d.y, d.z) || 1;
+        i.aimDir = { x: d.x / l, y: d.y / l, z: d.z / l };
+      }
+      return step(i, dt);
+    };
+  }
   return { ...w, r };
 };
 type World = ReturnType<typeof mk>;
@@ -78,7 +91,7 @@ describe('the draw slash', () => {
     expect(w.sim.time - t).toBeCloseTo(W.draw.recover, 1); // dodged: the whole opening
   });
 
-  it('every hit lies inside the published lane, and the lane is lit and closed exactly once', () => {
+  it('every hit lies inside the lane he fixed, and nothing is ever marked on the ground', () => {
     let hits = 0;
     for (let k = 0; k < 24; k++) {
       const a = (k / 24) * Math.PI * 2;
@@ -103,11 +116,8 @@ describe('the draw slash', () => {
         expect(along).toBeLessThanOrEqual(l + 1e-6);
       }
       until(w, () => act(r) === 'spent', 2);
-      const tells = w.events('groundTell', (p) => p.ownerId === r.id);
-      expect(tells).toHaveLength(1);
-      expect(w.events('groundTellLit')).toHaveLength(1);
-      expect(w.events('groundTellEnd')).toHaveLength(1);
-      expect(w.events('groundTellCancel')).toHaveLength(0);
+      expect(w.log.filter((e) => String(e.type).startsWith('groundTell'))).toHaveLength(0);
+      expect(r.view().rushAim).toBeUndefined();
     }
     expect(hits).toBeGreaterThan(8);
   });
@@ -160,8 +170,16 @@ describe('the draw slash', () => {
       const growths = [{ id: 1, bounds: [{ x: edge, z: -20 }, { x: 20, z: -20 }, { x: 20, z: 20 }, { x: edge, z: 20 }], trails: [] }];
       const w = mk([ronin(50, P(-0.45, 5))], P(0, 0), { ...flatLevel(), growths });
       w.alertAll();
-      w.run(2.5);
-      const lanes = w.events('groundTell') as unknown as { p: { a: Vec3; b: Vec3; halfWidth: number } }[];
+      const lanes: { p: { a: Vec3; b: Vec3; halfWidth: number } }[] = [];
+      let was = false;
+      w.run(2.5, undefined, () => {
+        const now = !!w.r[0].debug().lane?.locked;
+        if (now && !was) {
+          const l = w.r[0].hurtLane();
+          lanes.push({ p: { a: l.from, b: l.to, halfWidth: l.halfWidth } });
+        }
+        was = now;
+      });
       if (edge < -1.3) {
         expect(w.r[0].stats.draws, `growth from ${edge}`).toBe(0);
         expect(hurts(w).filter((h) => h.p.kind === 'enemyRush')).toHaveLength(0);
@@ -936,6 +954,164 @@ describe('the basics', () => {
         expect(r.view().stance, what).toBe('planted');
         expect(Math.abs(angleDiff(r.yaw, yawToward(r.pos, w.player.pos))), what).toBeLessThan((W.guard.arcDeg * Math.PI) / 180);
       }
+  });
+  it('LIGHT FEET: between attacks he never stands for long, changes direction, keeps his face to the player', () => {
+    let longest = 0;
+    let turns = 0;
+    let away = 0;
+    let steps = 0;
+    let hops = 0;
+    let path = 0;
+    let time = 0;
+    for (const id of [50, 57, 64, 71]) {
+      const w = mk([ronin(id, P(0, 6))], P(0, 0));
+      manyHearts(w);
+      const r = w.r[0];
+      w.alertAll();
+      w.run(1);
+      let still = 0;
+      let side = 0;
+      let was = false;
+      w.run(30, undefined, () => {
+        const v = r.view();
+        if (act(r) !== 'none' || r.awareness() !== 'alert') return void (still = 0);
+        const sp = Math.hypot(r.vel.x, r.vel.z);
+        path += sp / 60;
+        time += 1 / 60;
+        still = sp < 0.4 ? still + 1 / 60 : 0;
+        longest = Math.max(longest, still);
+        const dx = r.pos.x - w.player.pos.x;
+        const dz = r.pos.z - w.player.pos.z;
+        const round = Math.sign(dx * r.vel.z - dz * r.vel.x);
+        if (sp > 2 && round && round !== side) {
+          if (side) turns++;
+          side = round;
+        }
+        steps++;
+        if (Math.abs(angleDiff(r.yaw, yawToward(r.pos, w.player.pos))) > 0.6) away++;
+        if (v.footwork === 'hop' && !was) hops++;
+        was = v.footwork === 'hop';
+        if (v.footwork === 'hop') expect(v.guard).toBe('deflect');
+      });
+    }
+    console.log(`between attacks: ${(path / time).toFixed(1)} m/s on average, never still for more than ${longest.toFixed(2)} s, ${turns} changes of direction and ${hops} light hops in ${time.toFixed(0)} s; his face off the player in ${((100 * away) / steps).toFixed(0)} % of it`);
+    expect(longest).toBeLessThan(0.5);
+    expect(turns).toBeGreaterThan(10);
+    expect(away / steps).toBeLessThan(0.15);
+    expect(path / time).toBeGreaterThan(1.8);
+  });
+  it('he can still be cornered: a player who runs at him reaches him', () => {
+    let slowest = 0;
+    for (const id of [50, 57, 64, 71, 78]) {
+      const w = mk([ronin(id, P(0, 6))], P(0, 0));
+      manyHearts(w);
+      const r = w.r[0];
+      w.alertAll();
+      expect(until(w, () => act(r) === 'spent' || act(r) === 'cutRecover', 20)).toBe(true);
+      until(w, () => act(r) === 'none', 5);
+      const t = w.sim.time;
+      expect(until(w, () => Math.hypot(r.pos.x - w.player.pos.x, r.pos.z - w.player.pos.z) < 1.9, 6, () => {
+        w.setCamera(yawToward(w.player.pos, r.pos));
+        return w.input(['forward']);
+      })).toBe(true);
+      slowest = Math.max(slowest, w.sim.time - t);
+    }
+    console.log(`run at him: reached within ${slowest.toFixed(1)} s`);
+    expect(slowest).toBeLessThan(4);
+  });
+  it('THE SWORD IS SEEN: he begins a draw only with his whole figure on the player\'s screen; out of it he works round into it', () => {
+    // the player looks away from him and never turns
+    for (const yaw of [Math.PI / 2, Math.PI, -Math.PI / 2]) {
+      const w = mk([ronin(50, P(0, 7))], P(0, 0), undefined, false);
+      manyHearts(w);
+      const r = w.r[0];
+      w.setCamera(yaw);
+      w.alertAll();
+      let was = false;
+      let begun = 0;
+      w.run(25, () => Object.assign(w.input(), { aimDir: { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) } }), () => {
+        const now = act(r) === 'drawTell';
+        if (now && !was) {
+          begun++;
+          const off = Math.abs(angleDiff(yaw, yawToward(w.player.pos, r.pos)));
+          expect((off * 180) / Math.PI, 'off the middle of the screen').toBeLessThan(46);
+        }
+        was = now;
+      });
+      expect(begun, `looking ${((yaw * 180) / Math.PI).toFixed(0)} degrees away: he comes round`).toBeGreaterThan(0);
+    }
+    // a wall between the camera and him
+    const w = mk([ronin(50, P(0, 7))], P(0, 0), flatLevel([solid(box3(-1.2, 0, 3, 1.2, 1.4, 3.3))]));
+    w.alertAll();
+    let hidden = 0;
+    w.run(1.2, undefined, () => {
+      if (act(w.r[0]) === 'drawTell' && Math.abs(w.r[0].pos.x) < 0.4) hidden++;
+    });
+    expect(hidden).toBe(0);
+  });
+  it('publishes the moment his line is fixed (commitAt), and the parry: which side, a new count each time, gone when it is over', () => {
+    const w = mk([ronin(50, P(0, 8))], P(0, 0));
+    const r = w.r[0];
+    w.alertAll();
+    expect(until(w, () => act(r) === 'drawTell')).toBe(true);
+    const at = r.view().commitAt!;
+    expect(at).toBeCloseTo(W.draw.lockAt / W.draw.tell, 5);
+    expect(W.draw.tell - W.draw.lockAt).toBeGreaterThan(0.25); // longer than the lane gave
+    while (!r.view().telegraphCommitted) {
+      expect(r.view().animProgress).toBeLessThan(at + 0.03);
+      w.step();
+    }
+    expect(r.view().animProgress).toBeGreaterThan(at - 0.03);
+
+    const g = guarding(2);
+    manyHearts(g);
+    const q = g.r[0];
+    const seen: string[] = [];
+    let seq = -1;
+    // (his left is +x while he faces the player at -z … the player walks round him in the arc)
+    for (const off of [-0.7, 0.7, 0]) {
+      expect(until(g, () => q.guard() === 'deflect' && act(q) === 'none' && !q.view().parry, 8)).toBe(true);
+      const a = q.yaw + off;
+      Object.assign(g.player.pos, { x: q.pos.x + Math.sin(a) * 2, z: q.pos.z + Math.cos(a) * 2 });
+      strike(g, q, 'swipe');
+      const p = q.view().parry!;
+      expect(p, `${off}`).toBeDefined();
+      expect(p.seq).toBeGreaterThan(seq);
+      seq = p.seq;
+      seen.push(p.side);
+      g.run(W.guard.parry + 0.05);
+      expect(q.view().parry).toBeUndefined();
+    }
+    expect(seen.slice(0, 2)).toEqual(['right', 'left']);
+    // a broken guard ends it at once
+    expect(until(g, () => q.guard() === 'deflect' && act(q) === 'none', 8)).toBe(true);
+    Object.assign(g.player.pos, { x: q.pos.x + Math.sin(q.yaw) * 1.6, z: q.pos.z + Math.cos(q.yaw) * 1.6 });
+    strike(g, q, 'swipe');
+    expect(q.view().parry).toBeDefined();
+    strike(g, q, 'heavy', { heavy: true, pierce: true });
+    if (act(q) === 'stagger') expect(q.view().parry).toBeUndefined();
+  });
+  it('a player who swings at his front with the attack button sees all three parries', () => {
+    const w = mk([ronin(50, P(0, 6))], P(0, 0));
+    manyHearts(w);
+    const r = w.r[0];
+    w.alertAll();
+    const sides: string[] = [];
+    let seq = 0;
+    let k = 0;
+    w.run(20, () => {
+      w.setCamera(yawToward(w.player.pos, r.pos));
+      const near = Math.hypot(r.pos.x - w.player.pos.x, r.pos.z - w.player.pos.z) < 2.2;
+      return near && ++k % 14 === 1 ? w.input([], ['attack']) : w.input(near ? [] : ['forward']);
+    }, () => {
+      const p = r.view().parry;
+      if (p && p.seq !== seq) {
+        seq = p.seq;
+        sides.push(p.side);
+      }
+    });
+    console.log(`parries of a player who only swings: ${sides.join(' ')}`);
+    expect(new Set(sides).size).toBe(3);
   });
   it('unaware: he can be assassinated, and his guard is down', () => {
     const w = mk([ronin(50, P(0, 20), 0)], P(0, 0));

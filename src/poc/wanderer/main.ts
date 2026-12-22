@@ -126,7 +126,7 @@ pocOverlay('The Ronin', [
   'Click the view to capture the mouse; Esc releases it.',
   'GUARD: while his blade is raised, light swings and shurikens from the front are blocked. Blade down = hit him. (B shows the guard as a blue plate, for checking.)',
   'Break his guard: heavy attack (right click), charged spin, sprint attack, drop attack, or strike right after a perfect dodge. The slide attack sweeps his legs. From the side or behind, everything lands.',
-  `DRAW SLASH: he settles for ${WANDERER.draw.tell} s, a red lane shows where he will run, then he cuts past you. Step or roll out of the lane, then hit his back.`,
+  `DRAW SLASH: he settles, hand on the hilt; the light on his blade is the only warning. It flashes when his line is fixed, ${(WANDERER.draw.tell - WANDERER.draw.lockAt).toFixed(1)} s before he goes. Step or roll aside, then hit his back.`,
   'If you run away he throws a shuriken, twice at most.',
   'W A S D move · Space jump · Shift tap: roll, hold: sprint · Ctrl / C: sneak · Left click: sword (hold: charged spin) · Right click: heavy · E: shuriken · Q: lock on',
   'T: next scene (one ronin, two, one with two red ninjas) · V: next version (health 110, 90 or 130) · Z: again · G: slow motion · F1: debug text',
