@@ -95,7 +95,8 @@ export interface JourneyChecks {
   /** Houses whose roofs chain (by name, in order) and the archer post on the last one. */
   roofLines: { name: string; houses: string[]; archerOn?: string }[];
   /** Plank decks: the box and the travel axis. */
-  bridges: { name: string; box: Box3; axis: 'x' | 'z' }[];
+  /** bridges (an ORIENTED deck — the stream deck along its road — carries `oriented`: its centre, yaw (from +z), length and width; `box` is then its bounding box) */
+  bridges: { name: string; box: Box3; axis: 'x' | 'z'; oriented?: { cx: number; cz: number; yaw: number; length: number; width: number } }[];
   /** Stepping-stone lines in order. */
   stones: { name: string; boxes: Box3[] }[];
   /** The washed-out gap: its stubs, its runnable face (if built), the road height. */

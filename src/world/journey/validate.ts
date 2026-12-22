@@ -174,9 +174,11 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
   for (const br of C.bridges) {
     const b = br.box;
     const top = b.max.y;
-    const along = br.axis === 'z' ? ([b.min.z, b.max.z] as const) : ([b.min.x, b.max.x] as const);
-    const at = (u: number, v: number) => (br.axis === 'z' ? [v, u] : [u, v]) as [number, number];
-    const across = br.axis === 'z' ? [b.min.x + 0.2, cx(b), b.max.x - 0.2] : [b.min.z + 0.2, cz(b), b.max.z - 0.2];
+    // (an ORIENTED deck — the stream deck along its road: u along its yaw from its centre, v across it)
+    const O = br.oriented;
+    const along = O ? ([-O.length / 2, O.length / 2] as const) : br.axis === 'z' ? ([b.min.z, b.max.z] as const) : ([b.min.x, b.max.x] as const);
+    const at = (u: number, v: number) => (O ? [O.cx + Math.sin(O.yaw) * u + Math.cos(O.yaw) * v, O.cz + Math.cos(O.yaw) * u - Math.sin(O.yaw) * v] : br.axis === 'z' ? [v, u] : [u, v]) as [number, number];
+    const across = O ? [-O.width / 2 + 0.2, 0, O.width / 2 - 0.2] : br.axis === 'z' ? [b.min.x + 0.2, cx(b), b.max.x - 0.2] : [b.min.z + 0.2, cz(b), b.max.z - 0.2];
     let anyWet = false;
     for (let u = along[0]; u <= along[1] + 1e-9; u += 0.25) for (const v of across) if (wet(...at(u, v))) anyWet = true;
     if (!anyWet) out.push(`bridge ${br.name}: no water under it`);
@@ -188,7 +190,7 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
           break;
         }
       }
-      const g = hf.height(...at(end + dir * 0.1, br.axis === 'z' ? cx(b) : cz(b)));
+      const g = hf.height(...at(end + dir * 0.1, O ? 0 : br.axis === 'z' ? cx(b) : cz(b)));
       if (Math.abs(top - g) > R.bankStep) out.push(`bridge ${br.name}: its ${dir > 0 ? 'near' : 'far'} end ${f2(top - g)} m over the bank (a step ≤ ${R.bankStep})`);
     }
   }

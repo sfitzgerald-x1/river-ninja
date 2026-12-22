@@ -173,7 +173,19 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   P.out.squads.push({ key: 'K1', members: [{ kind: 'ninja', class: 'phantom', pos: feet(th, LEG3.K1[0], LEG3.K1[1]), yaw: Math.PI }] });
 
   // ------------------------------------------------------------------------------------------- the crossing
-  crossingDeck(P, phys, 'stream-bridge', pts('stream-bridge'), 3);
+  // THE STREAM DECK KEEPS WITH THE ROAD (the user: "I would rather the bridge keep with the path, rather than straightening
+  // the path to meet the bridge"): one plank deck along the road's own heading across the stream (`streamDeck`); here, its
+  // middle slice — where the axis-aligned deck was, so no solid id moves — and the deck's record (the validator's oriented
+  // bridge, the boards path World Art draws it from); its other slices are applied at the end of the build (`journeyStreamDeck`)
+  const SD = STREAM_DECK_ON.on ? streamDeck(pts('stream-bridge'), phys, P.hf) : null;
+  if (SD) {
+    const m = SD.bands[SD.mid];
+    const ab = SD.aabb;
+    P.clear(ab.min.x - 1, ab.min.z - 1, ab.max.x + 1, ab.max.z + 1, { undergrowth: true, trees: true, zones: true });
+    P.solid(m, 'wood', { tag: 'bridge-slice', key: 'stream-bridge' });
+    P.out.checks.bridges.push({ name: 'stream-bridge', box: ab, axis: 'z', oriented: { cx: SD.cx, cz: SD.cz, yaw: SD.yaw, length: SD.length, width: SD.width } });
+    P.out.paths.push({ id: 'stream-bridge', points: SD.ends.map((q) => ({ x: q.x, y: SD.top, z: q.z })), width: SD.width, surface: 'boards', main: true });
+  } else crossingDeck(P, phys, 'stream-bridge', pts('stream-bridge'), 3);
   {
     // stepping stones 4 m downstream (the stream runs west, +x): a line along z at the bridge's x + 4
     const deck = P.out.checks.bridges.find((b) => b.name === 'stream-bridge');
@@ -480,6 +492,107 @@ export function gatePathCentred(route: Vec3[], seals: readonly { min: Vec3; max:
 /** THE GATES' WOOD as its own structure, applied at the very END of the build (leg 4's late list, as the Ronin's cemetery):
  *  no solid, decor or zone id anywhere moves — main's rule (journeyA3 pins them). Built from the leg-4 context: its ground
  *  carries every solid of legs 1–3 (the trunks keep TREE.minGap from all of it; the assembly's trees and scrub stay). */
+/** THE STREAM DECK, ORIENTED: one plank deck along the road's heading where it crosses the stream (`route`: the layout's
+ *  stream-bridge), from 1.75 m before its wet stretch to 1.75 m past it, `width` wide, its ends square to the heading, one
+ *  flat top (the higher bank + 0.05, as every crossing deck). Collision is a run of axis-aligned SLICES — z bands `slice` m
+ *  deep, each the largest box INSIDE the rotated deck over its band: their union never leaves the drawn deck (no edge pokes
+ *  out over the stream or a bank), and leaves at most `slice` × tan(heading) of jag inside its edges; every slice shares the
+ *  top (no lip). `mid` is the slice under the deck's centre (leg 3 keeps it where the axis-aligned deck was: no id moves). */
+export const STREAM_DECK = { width: 2.8, overhang: 1.75, bearing: 1.5, slice: 0.25, depth: 0.32 };
+export const STREAM_DECK_ON = { on: true };
+export function streamDeck(route: Vec3[], phys: PhysicsWorld, hf: { height(x: number, z: number): number }) {
+  const D = STREAM_DECK;
+  const smp: { x: number; z: number; s: number; k: number; wet: boolean }[] = [];
+  let acc = 0;
+  for (let k = 0; k + 1 < route.length; k++) {
+    const a = route[k];
+    const b = route[k + 1];
+    const L = Math.hypot(b.x - a.x, b.z - a.z);
+    for (let t = 0; t < L; t += 0.25) {
+      const x = a.x + ((b.x - a.x) * t) / L;
+      const z = a.z + ((b.z - a.z) * t) / L;
+      smp.push({ x, z, s: acc + t, k, wet: !!phys.waterAt(x, z) });
+    }
+    acc += L;
+  }
+  const i0 = smp.findIndex((q) => q.wet);
+  if (i0 < 0) return null;
+  let i1 = i0;
+  while (i1 + 1 < smp.length && smp.slice(i1 + 1, i1 + 9).some((q) => q.wet)) i1++;
+  // (the heading: the route's segment under the wet stretch's middle; the deck's axis is that segment's line)
+  const mid = smp[Math.round((i0 + i1) / 2)];
+  const a = route[mid.k];
+  const b = route[mid.k + 1];
+  const Lk = Math.hypot(b.x - a.x, b.z - a.z);
+  const f = { x: (b.x - a.x) / Lk, z: (b.z - a.z) / Lk };
+  const r = { x: f.z, z: -f.x };
+  const segStart = smp.find((q) => q.k === mid.k)!.s;
+  const at = (s: number) => ({ x: a.x + f.x * (s - segStart), z: a.z + f.z * (s - segStart) });
+  // (each end overhangs the wet stretch until its first `bearing` m is dry ACROSS THE WHOLE WIDTH — the banks run skew to
+  // the deck, so its corners meet the water before its centreline does; the validator's dry bearing)
+  const rr = { x: f.z, z: -f.x };
+  const dryFrom = (s: number, dir: number) => {
+    for (let k = 0; k * 0.25 <= D.bearing + 1e-9; k++)
+      for (const v of [-D.width / 2 + 0.2, 0, D.width / 2 - 0.2]) {
+        const p = at(s + dir * k * 0.25);
+        if (phys.waterAt(p.x + rr.x * v, p.z + rr.z * v)) return false;
+      }
+    return true;
+  };
+  let s0 = smp[i0].s - D.overhang;
+  let s1 = smp[i1].s + D.overhang;
+  while (!dryFrom(s0, 1) && smp[i0].s - s0 < 6) s0 -= 0.25;
+  while (!dryFrom(s1, -1) && s1 - smp[i1].s < 6) s1 += 0.25;
+  const c = at((s0 + s1) / 2);
+  const length = s1 - s0;
+  const ends = [at(s0), at(s1)];
+  // (the deck's one flat top: the mean of its two banks — each sampled 0.1 m in from its end, on the axis, as the validator
+  // does — plus 0.05, so both ends are a small step (≤ STREAM_DECK.bankStep) from the bank; the higher bank meets it within
+  // a few centimetres, the lower one a step up onto the boards)
+  const bank = [at(s0 + 0.1), at(s1 - 0.1)].map((q) => hf.height(q.x, q.z));
+  const top = Math.round(((bank[0] + bank[1]) / 2 + 0.05) * 1000) / 1000;
+  const hl = length / 2;
+  const hw = D.width / 2;
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => ({ x: c.x + f.x * u * hl + r.x * v * hw, z: c.z + f.z * u * hl + r.z * v * hw }));
+  // the deck's x-range at a given z (its cross-section: the polygon's edges crossing the line)
+  const xsAt = (z: number): [number, number] | null => {
+    const xs: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const p = corners[i];
+      const q = corners[(i + 1) % 4];
+      if ((p.z - z) * (q.z - z) <= 0 && Math.abs(q.z - p.z) > 1e-9) xs.push(p.x + ((z - p.z) * (q.x - p.x)) / (q.z - p.z));
+    }
+    return xs.length >= 2 ? [Math.min(...xs), Math.max(...xs)] : null;
+  };
+  const zMin = Math.min(...corners.map((q) => q.z));
+  const zMax = Math.max(...corners.map((q) => q.z));
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const bands: Box3[] = [];
+  for (let z = zMin; z < zMax - 1e-6; z += D.slice) {
+    const za = z;
+    const zb = Math.min(zMax, z + D.slice);
+    const A = xsAt(za + 1e-6);
+    const B = xsAt(zb - 1e-6);
+    if (!A || !B) continue;
+    const lo = Math.max(A[0], B[0]);
+    const hi = Math.min(A[1], B[1]);
+    if (hi - lo < 0.3) continue;
+    bands.push(box3(r3(lo), r3(top - D.depth), r3(za), r3(hi), top, r3(zb)));
+  }
+  const bz = (q: Box3) => (q.min.z + q.max.z) / 2;
+  const midIdx = bands.reduce((m, q, i) => (Math.abs(bz(q) - c.z) < Math.abs(bz(bands[m]) - c.z) ? i : m), 0);
+  const aabb = box3(r3(Math.min(...corners.map((q) => q.x))), r3(top - D.depth), r3(zMin), r3(Math.max(...corners.map((q) => q.x))), top, r3(zMax));
+  return { cx: r3(c.x), cz: r3(c.z), yaw: Math.atan2(f.x, f.z), length: r3(length), width: D.width, top, ends, corners, bands, mid: midIdx, aabb };
+}
+/** the stream deck's other slices, applied at the very end of the build (after the gates' wood): no id anywhere moves */
+export function journeyStreamDeck(ctx: JourneyCtx): LegStructures {
+  const P = new Parts(ctx.terrain, 3, 0);
+  const phys = new PhysicsWorld({ terrain: ctx.terrain, solids: [], zones: [], rivers: [...ctx.ground.rivers] } as unknown as Level);
+  const route = (ctx.layout.paths.find((q) => q.id === 'stream-bridge')?.points ?? []).map(([x, y, z]) => ({ x, y, z }));
+  const SD = streamDeck(route, phys, P.hf);
+  if (SD) SD.bands.forEach((b, i) => { if (i !== SD.mid) P.solid(b, 'wood', { tag: 'bridge-slice', key: `stream-bridge-${i}` }); });
+  return P.out;
+}
 export function journeyGatesWood(ctx: JourneyCtx): LegStructures {
   const P = new Parts(ctx.terrain, 3, 0);
   const phys = new PhysicsWorld({ terrain: ctx.terrain, solids: [], zones: [], rivers: [...ctx.ground.rivers] } as unknown as Level);
