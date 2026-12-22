@@ -21,18 +21,22 @@ import { KIT_PHASE } from '../relief';
 import { STRETCH_OF } from '../stretch';
 import { longForm } from './mode';
 import { STABLES, STABLES_ARCHER, STABLES_OF, STABLES_ON, groundAt } from './stables';
+import { YARD_GROVE_ON } from './yardGrove';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
 const T = 1_800_000;
 const SHIPPED = STABLES_ARCHER.on;
-const make = (seed: number, on: boolean, archer = true): Level => {
+const make = (seed: number, on: boolean, archer = true, grove = true): Level => {
+  const planted = YARD_GROVE_ON.on;
   STABLES_ON.on = on;
   STABLES_ARCHER.on = archer;
+  YARD_GROVE_ON.on = planted && grove;
   try {
     return buildJourney(seed);
   } finally {
     STABLES_ON.on = true;
     STABLES_ARCHER.on = SHIPPED;
+    YARD_GROVE_ON.on = planted;
   }
 };
 /** the rock face's strip, foot to foot 10 m (World Terrain's): its centre lines */
@@ -50,13 +54,11 @@ const toLine = (b: Box3, [[ax, az], [cx, cz]]: [number, number][]) => {
 
 for (const seed of SEEDS)
   describe(`the stables, seed ${seed}`, () => {
-    let was: Level;
     let now: Level;
     let R: NonNullable<ReturnType<typeof STABLES_OF.get>>;
     let mine: Solid[];
     let h: (x: number, z: number) => number;
     beforeAll(() => {
-      was = make(seed, false);
       now = make(seed, true);
       R = STABLES_OF.get(now)!;
       const ids = new Set(R.added.map((q) => q.id));
@@ -67,6 +69,8 @@ for (const seed of SEEDS)
     }, T);
 
     it('only what the step records has changed; removed ids stay unused', () => {
+      // (both without the grove west of the yard: it keeps clear of the yard's buildings, so it stands elsewhere where there are none)
+      const was = make(seed, false, true, false), now = make(seed, true, true, false), R = STABLES_OF.get(now)!;
       const rec = STRETCH_OF.get(now)!.replaced!.filter((q) => q.by === 'the stables');
       const named = (kind: string) => new Set(rec.filter((q) => q.kind === kind).map((q) => q.id));
       for (const [kind, key] of [['solid', 'solids'], ['decor', 'decor'], ['zone', 'zones'], ['checkpoint', 'checkpoints']] as const) {
