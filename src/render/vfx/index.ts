@@ -301,10 +301,7 @@ export class InkVfx implements VfxSystem {
   private gateHeal = new GateHeal();
   private readonly healPuff = (x: number, y: number, z: number, kind: HealPuff, strength: number) => {
     const r = this.rand, v = this.v.set(x, y, z);
-    if (kind === HealPuff.Flare) {
-      // A lamp's star: gold, white at its heart (no wide wash: a Mist tile is a flat blot, not a glow).
-      for (const [color, size, life] of [[gold, 2.1, 0.75], [paper, 1.1, 0.55]] as const) this.particle(v, Stamp.Star, color, size, life).rotation = 0;
-    } else if (kind === HealPuff.Ember) {
+    if (kind === HealPuff.Ember) {
       const f = this.particle(v, Stamp.Bead, ember, r.range(0.03, 0.06), r.range(0.6, 1.1));
       f.vel.set(r.range(-0.7, 0.7), r.range(0.5, 1.8), r.range(-0.7, 0.7)); f.gravity = 0.6; f.stretch = r.range(1.2, 2.2);
     } else if (kind === HealPuff.Strand) {
@@ -316,6 +313,12 @@ export class InkVfx implements VfxSystem {
       const f = this.particle(v, Stamp.Bead, ink, r.range(0.03, 0.08), kind === HealPuff.Splash ? r.range(0.3, 0.55) : r.range(0.7, 1.2)), out = kind === HealPuff.Splash ? 0.9 : 0.35;
       f.vel.set(r.range(-out, out), kind === HealPuff.Splash ? r.range(1.2, 2.4) : r.range(1.6, 3.2), r.range(-out, out)); f.gravity = kind === HealPuff.Splash ? 9 : 1.2; f.stretch = r.range(1.3, 2.6);
     }
+  };
+  /** A lamp's flare: a star just in front of it (a loose particle would be a solid ball, not a light). */
+  private readonly healFlare = (x: number, y: number, z: number, strength: number) => {
+    const p = this.p.set(x, y, z);
+    this.v.subVectors(this.camera!.position, p).normalize(); p.addScaledVector(this.v, 0.45);
+    this.glint(p, 2.6 * strength, gold);
   };
   /** One puff of a lifting bar's dust (made once: no closure per frame). */
   private readonly gatePuff = (x: number, y: number, z: number, kind: GatePuff, strength: number) => {
@@ -2808,6 +2811,7 @@ export class InkVfx implements VfxSystem {
       this.drawStroke(s, time, dt, actor);
     }
     this.enemySwipes!.end();
+    if (this.gateHeal.active) this.gateHeal.eachFlare(time, this.healFlare);
     if (this.rageKick > this.trauma) {
       // Berserk's kick, from its activation's own age: it holds through hit-stop with the rest of the eruption.
       this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.rageKick ** 2);

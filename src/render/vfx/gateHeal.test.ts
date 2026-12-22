@@ -30,18 +30,27 @@ describe('the full heal at the Shogun\'s doors', () => {
     expect(fx.active).toBe(false);
     const n = puffs.length; step(12.5); expect(puffs.length).toBe(n);
   });
-  it('flares each of the forecourt\'s six lamps once, at the lamp, and no lantern of another place', () => {
-    const { fx, step, of } = rig();
+  it('flares the forecourt\'s six lamps once, at the lamp: up fast, down slow, then dark; no lantern of another place', () => {
+    const { fx, step, of } = rig(), k: number[] = [];
     fx.begin(heal, 0);
-    for (let i = 0; i < 120; i++) step(i / 60);
-    const at = of(HealPuff.Flare).map(p => [p.x, p.z]);
-    expect(at).toHaveLength(6); expect(new Set(at.map(String))).toEqual(new Set(lamps.map(String)));
-    for (const p of of(HealPuff.Flare)) expect(p.y).toBeCloseTo(79.4, 9);
+    for (let i = 0; i < 120; i++) {
+      step(i / 60);
+      const at: string[] = [];
+      let s = 0;
+      fx.eachFlare(i / 60, (x, y, z, strength) => { at.push(String([x, z])); expect(y).toBeCloseTo(79.4, 9); s = strength; });
+      if (at.length) { expect(at).toHaveLength(6); expect(new Set(at)).toEqual(new Set(lamps.map(String))); }
+      k.push(s);
+    }
+    const lit = k.map((s, i) => (s > 0 ? i : -1)).filter(i => i >= 0), peak = k.indexOf(Math.max(...k));
+    expect(lit[lit.length - 1] - lit[0]).toBe(lit.length - 1); // (one flare)
+    expect(Math.max(...k)).toBeGreaterThan(0.95); expect(Math.max(...k)).toBeLessThanOrEqual(1);
+    expect(peak - lit[0]).toBeLessThan(lit[lit.length - 1] - peak); expect(lit[0]).toBeGreaterThanOrEqual(15); expect(lit[lit.length - 1]).toBeLessThan(61);
+    expect(of(HealPuff.Ember)).toHaveLength(42);
   });
   it('with no basin in the level it rises where the heal is; a second heal starts it again; clear ends it', () => {
     const { fx, step, of } = rig([]);
     fx.begin(heal, 0); step(0);
-    expect(of(HealPuff.Strand)[0].x).toBeCloseTo(0, 0); expect(of(HealPuff.Flare)).toHaveLength(0);
+    expect(of(HealPuff.Strand)[0].x).toBeCloseTo(0, 0); expect(of(HealPuff.Ember)).toHaveLength(0);
     step(1); fx.begin(heal, 1); step(1); expect(of(HealPuff.Splash)).toHaveLength(32);
     fx.clear(); const n = of(HealPuff.Strand).length; step(1.5); expect(of(HealPuff.Strand)).toHaveLength(n);
   });

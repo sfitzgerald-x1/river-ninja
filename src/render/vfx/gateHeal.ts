@@ -6,13 +6,15 @@
 import type { GameEvents, Level } from '../../core/contract';
 import type { Rng, Vec3 } from '../../core/math';
 
-/** Off the water: the first splash at its rim, a strand rising, a bead off it; at a lamp: its flare, an ember off it. */
-export const enum HealPuff { Splash, Strand, Bead, Flare, Ember }
+/** Off the water: the first splash at its rim, a strand rising, a bead off it; at a lamp: an ember off its flare. */
+export const enum HealPuff { Splash, Strand, Bead, Ember }
 export type HealPuffSink = (x: number, y: number, z: number, kind: HealPuff, strength: number) => void;
 
 /** Seconds the ink rises; between two strands of it; from the splash to the lamps' flare (the ink is up by then). */
 export const RISE = 1.8;
 const STRAND_EVERY = 0.03, FLARE_AT = 0.25;
+/** A lamp's flare: seconds up to its full light, and in all. */
+const FLARE_UP = 0.1, FLARE = 0.75;
 /** Solids farther than this (m, XZ) from the heal are another place's. */
 const NEAR = 20;
 /** The water under the basin's rim (m), its edge inside the box, and a lamp's centre under its post's top (as drawn). */
@@ -47,6 +49,13 @@ export class GateHeal {
     for (const b of this.basins) { const d = Math.hypot(b.x - e.pos.x, b.z - e.pos.z); if (d < best) { best = d; Object.assign(w, b); } }
   }
 
+  /** Each lamp's flare this frame: `strength` 0..1, up fast and down slow. Nothing before or after it. */
+  eachFlare(time: number, fn: (x: number, y: number, z: number, strength: number) => void) {
+    const t = time - this.start - FLARE_AT;
+    if (!this.on || t < 0 || t >= FLARE) return;
+    const k = t < FLARE_UP ? (t + 0.02) / (FLARE_UP + 0.02) : 1 - (t - FLARE_UP) / (FLARE - FLARE_UP);
+    for (const l of this.lamps) if (Math.hypot(l.x - this.at.x, l.z - this.at.z) <= NEAR) fn(l.x, l.y, l.z, k);
+  }
   step(time: number, rand: Rng, puff: HealPuffSink) {
     if (!this.on) return;
     const t = time - this.start, w = this.water;
@@ -59,7 +68,6 @@ export class GateHeal {
       this.flared = true;
       for (const l of this.lamps) {
         if (Math.hypot(l.x - this.at.x, l.z - this.at.z) > NEAR) continue;
-        puff(l.x, l.y, l.z, HealPuff.Flare, 1);
         for (let i = 0; i < 7; i++) puff(l.x, l.y, l.z, HealPuff.Ember, 1);
       }
     }
