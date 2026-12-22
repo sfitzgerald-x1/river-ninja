@@ -462,6 +462,8 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       bounds: huntBounds,
       trails: rec.trails,
       trailHalf: F.trailHalf,
+      // (the user: thick bamboo off the trails slows him — `shared/growth.ts` reads it: everything off the trails, clearings and glade)
+      denseOffTrail: true,
       clearings: [...FOREST_DESIGN.nodes.filter((n) => n.kind !== 'glade'), ...FOREST_DESIGN.opens].map((n) => ({ pos: { x: n.x, y: feetY(n.x, n.z), z: n.z }, radius: n.r })),
       glades: [{ pos: { x: GLADE.x, y: feetY(GLADE.x, GLADE.z), z: GLADE.z }, radius: GLADE.r }],
     },
