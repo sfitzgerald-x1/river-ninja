@@ -236,6 +236,9 @@ export const LOCAL = {
   cueClimbRange: 1.5,
   /** m ahead the 'waterRun' cue looks for deep water while sprinting. */
   cueWaterRange: 4,
+  /** m: … and no farther below his feet than this. A run starts out of a fall when a step ends within MOVE.skimSurfaceTol under the
+   *  surface: sure up to a fall of about 3.7 m (18 m/s), luck beyond it. */
+  cueWaterDrop: 3.5,
   /** m above the normal hand reach a ledge may be for the 'doubleJump' (ledge just out of reach) cue. */
   cueLedgeAbove: 1.5,
   /** A mantle onto a top narrower than this (m) arrives standing (no exit speed): trunk perches, posts. */
@@ -5565,7 +5568,7 @@ export class Motor implements MotorView {
     if (this.skimming) out.push('waterRun');
     else if (grounded && this.sprinting && !this.skimSpent) {
       const w = ph.waterAt(this.pos.x + fwd.x * LOCAL.cueWaterRange, this.pos.z + fwd.z * LOCAL.cueWaterRange);
-      if (w && w.depth >= MOVE.shallowDepth) out.push('waterRun');
+      if (w && w.depth >= MOVE.shallowDepth && this.pos.y - w.surfaceY <= LOCAL.cueWaterDrop) out.push('waterRun');
     }
     if (m === 'swim') out.push('swim');
     return out;

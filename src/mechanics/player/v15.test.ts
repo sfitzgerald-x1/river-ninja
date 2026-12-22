@@ -129,6 +129,25 @@ describe('control cues', () => {
     expect(s.p.motor.mode).toBe('swim');
     expect(has(s, 'swim')).toBe(true);
   });
+  it('waterRun: only where he could run on it: from every bank up to 3.5 m a sprint off it does start the run; from a bridge 13 m up it is not offered', () => {
+    const over = (h: number) => (l: Level) => {
+      l.terrain = terrainFromFn(-60, -60, 0.5, 241, 241, (_x, z) => (z > 5 ? -h - 3 : 0));
+      l.rivers = [{ points: [{ x: -60, y: 20 }, { x: 60, y: 20 }], widths: [30, 30], surfaceY: [-h, -h], flow: 0 }];
+      l.bounds = { min: { x: -60, y: -60, z: -60 }, max: { x: 60, y: 60, z: 60 } };
+    };
+    for (const h of [0.1, 0.5, 1, 1.5, 2, 2.5, 3, 3.3, 3.5]) for (const z0 of [-20, -20.07, -20.15]) {
+      const r = rig({ x: 0, y: 0, z: z0 }, { level: lv([], over(h)) });
+      r.until(() => r.p.pos.z > 1.5, { down: ['forward', 'sprint'] }, 200);
+      expect(has(r, 'waterRun'), `offered ${h} m up`).toBe(true);
+      r.until(() => r.p.view().anim === 'waterSkim' || r.p.motor.mode === 'swim', { down: ['forward', 'sprint'] }, 200);
+      expect(r.p.view().anim, `and it starts from ${h} m up (from ${z0})`).toBe('waterSkim');
+    }
+    for (const h of [3.7, 6, 13]) {
+      const r = rig({ x: 0, y: 0, z: -20 }, { level: lv([], over(h)) });
+      for (let k = 0; k < 200 && r.p.pos.z < 4.6; k++) { r.step({ down: ['forward', 'sprint'] }); expect(has(r, 'waterRun'), `${h} m up, z ${r.p.pos.z.toFixed(1)}`).toBe(false); }
+      expect(r.p.pos.z).toBeGreaterThan(4);
+    }
+  });
   it('none while dead or spawning in', () => {
     const r = rig({ x: 0, y: 0, z: 0 }, { level: lv([]) });
     r.step({});
