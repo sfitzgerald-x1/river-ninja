@@ -1190,6 +1190,10 @@ export interface CharacterView {
   /** Snow-forest phantom from an ambush spawn (the white, stronger assassin variant; user 2026-12-19); retained after
    *  springing, including phase and death. Absent = an ordinary actor. */
   snowAssassin?: boolean;
+  /** A phantom whose every strike opens where the player can see it (its arrival chosen inside his camera's picture). ONLY such a
+   *  one may be shown with no drawn warning: it is silent because he sees it come. Absent = its warnings are drawn. Published for
+   *  its whole life, so the two halves of the true ambush cannot part. */
+  arrivesInView?: true;
   /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
   presence?: number;
   /** PLAYER only: the id of the crossing (`Level.crossings`) whose trail flares now, telling him to press the power. It leads
