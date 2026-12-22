@@ -3,8 +3,13 @@
 // the archers are not; the white assassins' groups agree on their arming and leash; the shrines' 16 m and the Shogun's hall are kept.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../../../core/contract';
+import { FIXED_DT } from '../../../core/contract';
+import { emptyInput, scriptedInput } from '../../../core/input';
 import type { Box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
+import { Sim } from '../../../core/sim';
+import { createPlayer } from '../../../mechanics/player';
+import { longJump } from '../../../mechanics/player/jumpkit';
 import { HEAVY } from '../../../mechanics/shared/tuning';
 import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
 import { buildAscent } from '../../ascent/build';
@@ -143,6 +148,22 @@ describe("the palace fortress's garrison (seed 1)", () => {
     const five = ours.filter((e) => e.groupId === 513 || e.groupId === 514).map((e) => [e.pos.x, e.pos.z, e.groupId, e.class]);
     expect(five).toEqual(FORECOURT.posts);
     for (const p of POSTS) if (p.class === 'phantom') expect(space.get(p.space)!.kind, `${p.id}`).toBe('court');
+  });
+
+  it("the pagoda's archer can be reached: the real player jumps from W4's deck onto the ring and walks round it to him", T, () => {
+    const archer = ours.find((e) => e.id === 3014)!, ring = archer.pos.y;
+    const sim = new Sim({ ...structuredClone(L), spawns: { ...L.spawns, enemies: [] } });
+    const p = createPlayer({ spawn: { x: -14, y: 71, z: 833.4 }, yaw: 0 });
+    sim.add(p);
+    for (let i = 0; i < 30; i++) sim.step(emptyInput(), FIXED_DT);
+    expect(p.pos.y).toBeCloseTo(70.5, 1); // (on W4's deck)
+    longJump(sim, p, { target: { x: -14, z: 843 }, rise: ring - 70.5, onto: 'solid' });
+    expect(p.pos.y, 'on the ring').toBeCloseTo(ring, 1);
+    for (const [x, z] of [[-10.2, 843], [-10.2, 854], [archer.pos.x + 1.5, 854]]) {
+      for (let i = 0; i < 600 && Math.hypot(p.pos.x - x, p.pos.z - z) > 0.5; i++) sim.step(scriptedInput(['forward'], [], [], Math.atan2(x - p.pos.x, z - p.pos.z)), FIXED_DT);
+      expect(Math.hypot(p.pos.x - x, p.pos.z - z), `at (${x}, ${z})`).toBeLessThan(0.6);
+      expect(p.pos.y, 'still on the ring').toBeCloseTo(ring, 1);
+    }
   });
 
   it('a level with no palace is left alone', T, () => {
