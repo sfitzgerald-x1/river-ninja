@@ -381,10 +381,15 @@ export interface EnemySpawn {
   patrol?: Vec3[];
   /** For shoguns: the fort they guard. */
   fortId?: number;
-  /** TEST BUILDS ONLY, never authored in level data: a boss starts with this many hit points (and uses it as its max),
-   *  so a tester can finish the fight in one blow and check what follows (the power card, the shrine, the next leg).
-   *  The game sets it from `?bosshp=N` (see src/game/registry.ts); boss modules honour it when present. */
+  /** TEST BUILDS ONLY, never authored. The game sets it from `?bosshp=N`. For the two-stage Shogun it is the total
+   *  of both pools, split in proportion to the effective normal-play pools after applying `stage1HpMul`; do not
+   *  round the debug split. Other bosses use it as starting and maximum HP. */
   debugHp?: number;
+  /** The Shogun only (`kind: 'shogun'` with `boss: 'shogun'` or absent). Finite and greater than zero; default 1.
+   *  Multiply the normal stage-one pool, round to the nearest integer with ties up, and clamp to at least 1 HP. The
+   *  palace's 1.1 changes 340 to 374. The normal stage-two pool and all fractional thresholds are unchanged;
+   *  evaluate those thresholds against the applicable stage's actual pool. */
+  stage1HpMul?: number;
   /** For ninjas: their class (default 'blade'). Never 'wisp' in level data: wisps are runtime actors of the Hollow
    *  Ronin's fight (the game rejects an authored wisp spawn). */
   class?: NinjaClass;
@@ -394,6 +399,23 @@ export interface EnemySpawn {
   /** Archer posts: points on the routes this post covers (a guarded vine's foot / centre, stepping stones). An unaware
    *  archer scans them in turn and sees a player within ARCHER.watchRadius of one out to ARCHER.watchRange. Absent = none. */
   watch?: Vec3[];
+  /** A guard who stays on his own ground: the CENTRE of his body (`pos`) never leaves this box (XZ; Y ignored; edges
+   *  inside), by ANY motion: walking, a lunge, a push or a knockback stops at its edge as at a wall, and never inside a
+   *  solid. To keep his whole body out of a place, draw the box smaller by his radius. He fights a player inside it, or
+   *  within his reach from inside it (his blade may pass the edge), and does not follow him out. `pos` must lie inside
+   *  with room for his body; validation rejects it otherwise. Read by 'blade' and 'heavy'; other classes ignore it.
+   *  Absent = today's rules exactly. */
+  guardBox?: Box3;
+  /** A RESERVE ('blade' only; other classes ignore it; every blade of the group carries the same value). When the first of the
+   *  group goes alert, the `hold` living members farthest from the player at that step hold back: each stands at his post,
+   *  facing the player, and starts no attack, cut or throw. At least two always attack: of N living members at most N − 2 hold
+   *  back, so when one that attacks falls, the nearest to the player of those holding back takes his place, and a group of two
+   *  fights as today. All of them join at once on the first of: the player is within 4 m of one that holds back (3 m of
+   *  height); the player hits one, or his shuriken lands within 2 m of one; `joinAfter` seconds have passed since that alarm.
+   *  Never chosen: a member the player has just struck, is within 4 m of, or who is in the middle of an action; then fewer
+   *  hold back. When the others have let the player go, those holding back go home with them, and the next alarm chooses
+   *  afresh. Unaware, every member is an ordinary guard. Absent = today's rules exactly. */
+  reserve?: { hold: number; joinAfter: number };
   /** Lies in wait hidden in cover, passive (blind to sight, ordinary noise and its group's shouts) until its group springs.
    *  - Trigger: the player's feet within `radius` m of the road point `at`, measured horizontally (XZ) and only when the
    *    player stands within 3 m vertically of `at` (so a route above or below does not spring it); or any ambusher of the
@@ -403,6 +425,12 @@ export interface EnemySpawn {
    *  - Discovery: a player whose feet come within 2 m (XZ, same rule vertically) of a still-hidden ambusher has FOUND it:
    *    it stays passive and assassinable while the player remains within 3 m, and a road trigger does not spring it; it
    *    joins the ambush only if the player attacks something else or moves away.
+   *  - A HEAVY ('heavy') with this field is not hidden: he waits at his post in plain sight, deaf to noise and to other groups'
+   *    alarms. He alone rises (there is no cue and no spring) when the player comes within 6 m of him (3 m of height), when he
+   *    is hit, when his barred gate's watchdog calls him, or when the player is inside the circle and no group in `armAfter`
+   *    has a living member left. Without `armAfter` the circle alone raises him: use radius 0 for none. After a respawn he
+   *    walks home and waits again with the health he had. He ignores the other fields; `leash` is his own ground: an
+   *    archer posted outside it does not hold its fire for his circle.
    *  - Hunts: groups with no `ambush.hunt` marker are unchanged by hunts. If a marked group fails hunt validation, its
    *    ambush-marked spawns use ordinary leashed ambushes without pursuit. VALID hunt groups are excluded from the
    *    ordinary ambush and pursuit logic above (trigger, discovery's springing, pursuit and pursuit validation);
@@ -416,17 +444,27 @@ export interface EnemySpawn {
      *  enemy `groupId`s; order does not matter. On the unpruned level, validation rejects unknown IDs,
      *  self-dependencies, dependency cycles, and any use in a group marked `hunt`.
      *
-     *  At each road-trigger check, the prerequisites are clear if no actor corresponding to an authored spawn in any
-     *  listed group is still in the sim with HP above zero and neither retired nor gone. Hidden, sleeping, and
-     *  phased-out actors with HP count; runtime reinforcements do not. A listed group with no such actor is clear,
-     *  including when all its spawns were removed by save restoration. This is not the barred gate's counted-floor
-     *  test: a living member outside its court still blocks arming.
+     *  A prerequisite is held by a living, non-retired, non-gone actor from an authored spawn in a listed group.
+     *  Hidden, sleeping and phased-out actors with HP count; runtime reinforcements do not. Death, retirement or
+     *  removal stops an actor counting immediately. With `leash`, use the closed XZ rectangle, or the full closed
+     *  `court` box if the group is named by a barred gate whose court footprint contains that rectangle. Identical
+     *  court boxes are one match; validation rejects multiple distinct matches. Track each actor's continuous time
+     *  outside on every simulation step, even while the road trigger is suppressed: it still counts until it has
+     *  spent 1 simulation second outside, and re-entry resets the timer immediately. In a matched barred court, a
+     *  member the gate has excluded as embedded or off reachable floor also stops blocking the ambush. Without
+     *  `leash`, there is no spatial exclusion. Without a matched gate, a member with a body embedded in a solid for 5
+     *  simulation seconds stops blocking too.
      *
-     *  On the first check that sees the prerequisites clear, test the player's current feet against the normal road
-     *  triggers; a player already inside needs no new crossing. A death, retirement, or removal after that check is
-     *  seen on the next step. This gates only the road trigger: discovery, hit wakes, re-arm restrictions, and
-     *  pursuit-slot rules still apply. On shrine respawn or reload, recompute from the restored roster; no arming
-     *  state is saved and the normal resume rules still apply. Absent means no prerequisite. */
+     *  On the first check with no prerequisite holding, test the player's current feet against the normal road
+     *  trigger; no fresh crossing is required. For a group counted by a barred gate, no wake may bypass a held
+     *  prerequisite except a direct hit by the player on an ambusher in that group. Discovery can still mark a
+     *  member FOUND but cannot wake it; squad alerts and the gate watchdog cannot wake it early. Once no
+     *  prerequisite holds, the gate watchdog's alert wakes the group whatever the road trigger and the re-arm
+     *  latch say. For any other group, a held prerequisite holds back its road trigger and a squad notice, and
+     *  nothing else: a hit on one of its members or its boss's alert still wakes it. Recompute from the restored
+     *  roster on respawn or reload; do not save the timers.
+     *
+     *  Absent means no prerequisite. */
     armAfter?: number[];
     /** COURT DISTANCE LEASH. If present, every ambush-marked spawn of this `groupId` must specify the same closed XZ
      *  rectangle. Y is ignored; edges count as inside. Validation rejects the field if any member sets `pursue: true`
@@ -434,15 +472,34 @@ export interface EnemySpawn {
      *  individual post-distance limits for the sprung encounter. A group subject to the distance timeout lets go after
      *  the living player's feet have been continuously outside the rectangle for at least 1 simulation second;
      *  re-entry resets the timer. Its members' arrival points are confined to the rectangle too (a point outside it is
-     *  never chosen), so a court's group never appears beyond its walls or inside a fort. Existing hit-wake
-     *  exemptions, other release and reset rules, and movement, appear-point, collision, and gate restrictions still
-     *  apply. Absent means the existing class rules apply.
+     *  never chosen), so a court's group never appears beyond its walls or inside a fort. The box also holds for a
+     *  group woken by a hit: the hit-wake exemption from the distance leash does not apply when `leash` is set. Other
+     *  release and reset rules, and movement, appear-point, collision, and gate restrictions, still apply. Absent
+     *  means the existing class rules apply.
+     *
+     *  RE-ARMING IN A COURT. If a respawn inside a trigger would require leaving it first, also clear the re-arm
+     *  latch when the player's feet leave the closed leash rectangle or reach at least 4 m horizontal displacement
+     *  from the respawn feet. If the group lets go because the player left the rectangle, it is already re-armed.
+     *  Clearing the latch does not spring the group: the player must satisfy a normal road trigger while inside
+     *  the rectangle. For a group counted by a barred gate, validation must show that, with the bars shut, each
+     *  legal resume point and each reachable court approach has a traversable route that clears any applicable
+     *  re-arm latch and then satisfies a living member's road trigger. Check the trigger's vertical window as well
+     *  as its XZ circle.
      *
      *  Validate that the rectangle lies within one authored court's XZ footprint (use `BarredGate.court` for a barred
      *  court) and does not touch or overlap the XZ footprint of any fort's `sealInside ?? courtyard`. This does not
      *  change any gate, seal, or ward rule. A standing point inside the rectangle is not excluded by the leash; the
      *  field does not guarantee a legal approach, appear point, or strike. */
     leash?: Box3;
+    /** NOT THERE UNTIL IT RISES. If set, every ambush-marked spawn of this `groupId` must set it; phantoms only, and never
+     *  with `pursue` or `hunt`. While the group lies in wait its members are absent: `CharacterView.presence` 0 with
+     *  `untargetable`, no body, no hit of any kind lands on or wakes them, and they cannot be FOUND or assassinated. They
+     *  keep their HP and their place, so a barred gate counts them all the while. The road trigger and the gate's alert
+     *  raise the group with its one `ambush` event; each member then arrives through its portal (`teleport` 'appear') at its
+     *  post, without an attack, or, if he stands within an ordinary arrival's distance of it or it is not free, at the
+     *  nearest valid point (inside `leash` when set). Its strikes follow with their ordinary tells. Let go or re-armed after a
+     *  respawn, it is absent again. Absent field = visible while it waits, as for any ambush. */
+    unseen?: boolean;
     /** PURSUIT (the white assassins). A group whose ROAD trigger springs it while no other group is pursuing takes the
      *  one pursuit slot: its living members then have no distance leash from `at` or their posts and follow the player
      *  by their own portal sequences, each arrival and strike with its normal tell. A pursuit's arrivals at a fast-moving
@@ -655,12 +712,29 @@ export interface Hunt {
 /** A barred gate inside a fortress: solid until its court is cleared. ONE controller (src/core/barredGates.ts, game
  *  only) owns the `bar` boxes of the level's barred gates and nothing else; physics receives one composed
  *  dynamic-solid list. A lift never emits `gate` and never changes a boss's door, ward or seal.
- *  THE RULE. Solid from load, for the player and enemies alike. After the step's actor and projectile updates, a
- *  gate lifts ONCE, and stays lifted, on the first step where it has no COUNTED member: an authored `Level.spawns.enemies`
- *  spawn of one of `groups` that has hp remaining, is not gone from the sim, and has its feet inside the closed
- *  `court` box (its faces inclusive). Runtime actors (ids ≥ 10000) never count, nor does a boss's group or his
- *  escorts. So a member that is dead, fell, fled, was knocked out of the court or stands on a wall top, roof or
- *  gallery above the floor band does not hold it, and the player is never locked out by a member he cannot reach.
+ *  THE RULE. Solid from load, for the player and enemies alike. In normal play, after actor and projectile updates,
+ *  lift once and for good after 1 continuous simulation second with no counted member; any counted member resets that
+ *  clock. Resume and watchdog lifts are exceptions. MEMBERS COUNT BY IDENTITY: an authored `Level.spawns.enemies` spawn
+ *  of one of `groups` that has hp remaining and is not gone from the sim counts wherever it is over the court's XZ
+ *  footprint: on the floor, on a wall-walk or roof above the floor band, in the air, or between two portals. For members
+ *  only, a place up to 3 m outside it belongs to it when nothing solid stands between (an overhanging deck, a doorway);
+ *  behind a wall or a bar is outside. Runtime
+ *  actors (ids ≥ 10000) never count, nor does a boss's group or his escorts.
+ *  A LIVING MEMBER STOPS COUNTING only after one of these has held without a break, and counts again when it ends:
+ *  fallen through the world (more than 3 m beneath the terrain at its own spot, or a broken position) for 5 simulation
+ *  seconds; outside the footprint, all with the player alive inside it (any height), for 30 with none within 10 of a hit
+ *  it took or dealt, or for 90 whatever it hit; with a
+ *  body embedded in a solid, or inside the floor band off the reachable court floor, for 5, none of them within 10 of an
+ *  attack it began or a hit it took or dealt. A withdrawn member has no body: it counts until it returns or its group lets
+ *  the player go, and one of the two always happens in bounded time.
+ *  After 90 simulation seconds without a new low in the court groups' total remaining HP while the player is alive in
+ *  the court, the watchdog alerts counted members, repeating every 10 simulation seconds and respecting
+ *  `ambush.armAfter`. It may lift with members still counted only when the player stands on reachable court floor with no
+ *  counted member he can walk to (moats, walks and doorways included), and only after a further 60 simulation seconds in which no court member took
+ *  or dealt a hit and none he can walk to began an attack, or after 150 whatever they hit. New HP progress
+ *  resets these clocks; death or leaving the court pauses them, and respawn resets them. The 60 and the 150 seconds do not
+ *  run while a counted member is withdrawn only because it has no valid place to reach the player; such a member still
+ *  counts for its gate.
  *  ON A LIFT its collision is removed BEFORE `barredGate` is emitted, with `pos` = the centre of the union of its
  *  `bar` boxes and `liftIn` = `liftTime` ?? 1.2. Lifted ids are saved with shrine saves.
  *  ON A RESUME the saved lifts are applied first; then, after the actor roster is restored and before player
@@ -671,23 +745,52 @@ export interface Hunt {
  *  retreat route back, that crosses no bar; galleries or roofs that fall inside a floor band, and spawn bodies
  *  overlapping a bar, are checked too. Layouts that fail these checks are REJECTED: the level's
  *  validator reports them and the level's tests fail. A builder never throws, and at run time a gate never fails shut. No `court` or `bar` box
- *  intersects a boss fort's `courtyard`, `sealInside`, any seal or `wards` box, or its gate box grown by 10 m on every face; `groups` never include a boss's group or his
+ *  intersects a boss fort's `courtyard`, `sealInside`, any seal or `wards` box, or its gate box grown by 10 m on every face.
+ *  Only the gate with `heal` is exempt from the 10 m gate-box exclusion, and only at its matched Shogun doorway: the barred
+ *  gate and the boss fight door remain independent. `groups` never include a boss's group or his
  *  escorts. */
 export interface BarredGate {
   id: number;
   /** The bar's solid(s) while barred: one box, or the shut leaves. Removed when it lifts. */
   bar: Box3[];
-  /** The court it locks: a closed box whose y range is the court's FLOOR band (floor − 0.5 … floor + 3 m). A member
-   *  is counted only with its feet inside it. */
+  /** The court it locks: a closed box whose y range is the court's FLOOR band (floor − 0.5 … floor + 3 m). Its XZ is the
+   *  FOOTPRINT over which members count at any height: every walk, deck and stair a member can arrive on lies inside it.
+   *  Its band is where the player counts as being in the court, and what `ambush.armAfter` asks about. */
   court: Box3;
   /** The court's FLOOR groups (never a gallery's or wall top's group, never a boss's group). Several BarredGate
    *  records may name the same `court` and `groups` (a ground gate and its wall-walk door lift together). */
   groups: number[];
+  /** Its counted members are its GATEKEEPERS: once he has reached the shut gate, the HUD says how many have fallen and marks
+   *  each living one (HudView.keepers). Everyone in `groups` is marked, so give them a group of their own. Keepers may stand
+   *  in different places: one group each, all listed in `groups`, with a `court` that covers them all. Never on a gate
+   *  with a hidden member (`EnemySpawn.ambush`) or a phantom: the level's validator rejects it. Absent = no line, no marks.
+   *  HOW THEY HOLD IT: they stand far apart, so no rule of the floor band, the footprint or the watchdog applies, and nobody
+   *  is alerted. Each holds the gate wherever he is, asleep or awake, until he has no HP left or is gone. One who is LOST is
+   *  put back on his post with full HP, alert to the player if he had been woken or the player is within 20 m of it, else
+   *  asleep. Lost = fallen through the world or embedded in a solid (as for any member), or more than 5 m off his post, on one spot and out of any fight for 90 s, with no way on foot from there to it (one who hovers can fly home). Only when that
+   *  has failed twice running (no room there, or lost again at once) is he RELEASED: from then on he counts as fallen, in
+   *  the save too, and the lift's event names him. At a load the gate is open exactly when no keeper lives:
+   *  `RunSave.opened` is not read for it. */
+  keepers?: true;
   /** Seconds the bar takes to lift (drawing only). Absent = 1.2 s. */
   liftTime?: number;
   /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
    *  'portcullis'. */
   look?: 'portcullis' | 'doors' | 'drawbridge' | 'barricade';
+  /** A FULL HEAL at this gate (the user: "before the shogun, and only the shogun, you should get a full heal"). Absent = none.
+   *  At most one gate per level may have it. The level validator must verify that it guards the exterior approach to the
+   *  Shogun's fight door: its bar matches or abuts that opening, and the fort's `bossSpawnId` resolves to a spawn with
+   *  `kind: 'shogun'` and `boss` equal to `'shogun'` or absent. `heal` is a closed box across the grounded approach, outside
+   *  `sealInside ?? courtyard`, with walkable floor at its XZ centre.
+   *  On each normal fixed step, after actors, projectiles, pickups, bells and barred-gate lifts, check the player's feet: if
+   *  the bar is already open, the Shogun is alive, no boss fight is in progress (`BossFights.inFight`), and the player is
+   *  alive, grounded, inside the box and below his current max HP, heal him to that max and emit `gateHeal`. A live lift on
+   *  that step emits `barredGate` first; the heal does not wait for the lift animation or need a fresh entry. At full HP, do
+   *  nothing. It repeats if he takes damage and qualifies again.
+   *  A load restores the open gate, not a heal: do not check during load or spawn-in; the same rule applies once normal play
+   *  resumes, after the max-HP sync. Death never heals or re-bars the gate; a shrine respawn still does its normal full
+   *  restore, with no `gateHeal`. It changes HP only: no max increase, no ammo or ability refill, nothing in the save. */
+  heal?: Box3;
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -1342,6 +1445,25 @@ export interface HudView {
   /** Ink Fire held to charge (only while R is held): the level the release would cast, progress 0..1 toward the next
    *  level (1 at the top level the charges allow), and whether R is still held. */
   fireCharge?: { level: 1 | 2 | 3; progress: number; holding: boolean };
+  /** The gatekeepers of a barred gate that has them (`BarredGate.keepers`). The HUD and touch draw from this alone.
+   *  REACHED = he was alive within 20 m of the shut bar with a clear line from his eyes to it, or touched it. Latched per
+   *  gate for the run and saved with it: a death or a reload keeps it, a new run starts without. Present while he is alive,
+   *  has reached the gate, the gate is shut and he is in its area: over its `court`'s XZ, or within 30 m of the bar. Of
+   *  several, the nearest.
+   *  THE LINE: "Defeat the gatekeeper" when `total` is 1, else "Defeat the gatekeepers: `fallen` of `total`".
+   *  THE MARKS: one over each of `living`, also through walls and trees; an arrow at the screen's edge for one out of view.
+   *  `open`: for 3 s after a live lift that happens while this is present, `living` is empty and the line says that the gate
+   *  is open. A lift restored at a load shows nothing. Absent or null = draw nothing. */
+  keepers?: {
+    gateId: number;
+    /** All its keepers, those who fell before a reload included. */
+    total: number;
+    /** Those with no HP left, gone from the sim or released: up by one in the step one falls. */
+    fallen: number;
+    /** The others, by ascending id. `pos` = the top of the head, interpolated for this frame like the characters. */
+    living: { id: number; pos: Vec3 }[];
+    open: boolean;
+  } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1712,7 +1834,11 @@ export interface GameEvents {
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
   /** An ambush springs: the tell, once per spring of a group (a group that is re-armed emits again when it next
-   *  springs; a hunt group emits on each wake, see Hunt). For an ordinary ambush, `pos` is the group's cover anchor
+   *  springs; a hunt group emits on each wake, see Hunt) AND once per return of a court's withdrawn member: a white
+   *  assassin of a group with `leash` that withdrew for want of a place emits it again before each return, with `pos`
+   *  where it will arrive; the return's portal opens at least 0.8 s later. That place is chosen with the cue and never
+   *  re-chosen: if it stops being valid the return is called off and the member stays withdrawn. A return is not a new
+   *  spring: no reader may arm, count or reset anything on it. For an ordinary ambush, `pos` is the group's cover anchor
    *  (the centroid of its ambush-marked members' spawn positions, in the bamboo, not the road trigger point); for a
    *  hunt wake, `pos` is the centroid of the posts of the members actually woken. Renderers shake the cover there.
    *  `duration` is the cover tell in simulation seconds (≥ 0.6): no ambusher begins its opening vanish before it ends,
@@ -1752,13 +1878,19 @@ export interface GameEvents {
    *  interval.
    *  For HUD/VFX only; gameplay does not read this event. */
   huntTruce: { huntId: number; state: 'broken' | 'restored'; until?: number };
-  /** A barred gate lifted (see BarredGate). A live lift is emitted once per gate per run, when its court has no
-   *  counted member. Each resume emits one `restored: true` snapshot per gate opened at that load, whether from a saved
-   *  lift or an empty restored court. Both are emitted after collision is removed, with `pos` at the centre of the union
-   *  of the bar boxes. On a live lift, the world renderer lifts the bar over `liftIn` s and VFX plays its ink-dust
-   *  burst along it; the HUD may show a quiet cue. On a snapshot, the bar is drawn already open with no effect.
-   *  (The game has no audio.) */
-  barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean };
+  /** A live lift emits once per gate per run, after a normal or watchdog lift as defined by `BarredGate`. Each
+   *  resume emits one `restored: true` snapshot per gate opened at that load, whether from a saved lift or an empty
+   *  restored court. Both are emitted after collision is removed, with `pos` at the centre of the union of the bar
+   *  boxes. On a live lift, the world renderer lifts the bar over `liftIn` s and VFX plays its ink-dust burst along
+   *  it; the HUD may show a quiet cue. On a snapshot, the bar is drawn already open with no effect. (The game has no
+   *  audio.) `released`: the living keepers (spawn ids) a keepers' gate had to let go (`BarredGate.keepers`); it never
+   *  happens on a sound level, and is there for tests. Absent = none. */
+  barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean; released?: number[] };
+  /** The full heal at a barred gate's threshold (`BarredGate.heal`), emitted once after HP increases: `amount` = the whole
+   *  pips actually restored (≥ 1); `pos` = the heal box's XZ centre at its walkable floor, not its lower face. VFX, audio and
+   *  the HUD play the threshold's heal from this event alone, never from `barredGate` or a restored snapshot. No companion
+   *  `heal`, `maxHealthUp` or `abilityUnlocked` event. */
+  gateHeal: { gateId: number; pos: Vec3; amount: number };
   playerRespawn: { pos: Vec3 };
   /** The player was put back on his last safe ground without dying: out of deep water ('water'), from a kill volume or the
    *  kill plane ('hazard'; the pip is reported by playerDamaged), or because he was stuck ('unstuck': a level fault; no

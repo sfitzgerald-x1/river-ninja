@@ -56,6 +56,10 @@ export interface RunSave {
   counted: number[];
   /** Spent pickup ids. */
   spent: number[];
+  /** Lifted barred gates (BarredGate.id): they stay open. Absent on levels without barred gates and in older saves. */
+  opened?: number[];
+  /** Barred gates with keepers he has reached (gateKeepers.ts): their line and marks are shown from then on. Absent = none. */
+  reached?: number[];
   savedAt: number;
   /** Monotonic revision of the stored record (stamped by RunStore: each write is the stored rev + 1). */
   rev?: number;
@@ -162,6 +166,8 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
   const killed = nums(o.killed);
   const counted = nums(o.counted);
   const spent = nums(o.spent);
+  const reached = nums(o.reached); // (optional, as `opened`)
+  const opened = nums(o.opened); // optional: a missing or malformed list means none (never a reason to lose the run)
   const crossed = nums(o.crossed); // optional: missing or damaged = none, never a reason to lose the run
   if (!shrines || !killed || !counted || !spent) return null;
   if (o.shrine !== null && !fin(o.shrine)) return null;
@@ -192,6 +198,8 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
     killed,
     counted,
     spent,
+    ...(opened ? { opened } : {}),
+    ...(reached ? { reached } : {}),
     savedAt: fin(o.savedAt) ? o.savedAt : 0,
     rev: fin(o.rev) ? o.rev : 0,
     ...(typeof o.shape === 'string' ? { shape: o.shape } : {}),
