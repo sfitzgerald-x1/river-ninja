@@ -373,6 +373,41 @@ for (const seed of [1, 2, 3])
       expect(alert).toEqual([]);
     }, T);
 
+    it('coming up from the gorge he sees all four and the lock before any of them notices him, running and sprinting', () => {
+      // the trail from the bridge's landing, then the road into the yard, as they lie on the level
+      const line = (id: string) => on.paths!.find((p) => p.id === id)!.points;
+      const way = [...line('forest-trail-L0-X1').filter((_, i) => i % 4 === 0), ...line('village-road').filter((p) => p.z > 680 && p.z < 706)];
+      const [a] = on.barredGates!.find((g) => g.id === G.gate.id)!.bar;
+      const lock = { x: a.max.x, y: a.min.y + G.gate.lock.up * (a.max.y - a.min.y), z: a.min.z - G.gate.lock.off };
+      const bad: string[] = [];
+      for (const sprint of [false, true]) {
+        const r = start(on, way[0].x, way[0].z);
+        type Mark = { t: number; at: string; who?: string };
+        const now = (who?: string): Mark => ({ t: r1(r.sim.time), at: `(${r1(r.player.pos.x)}, ${r1(r.player.pos.z)})`, who });
+        let saw: Mark | undefined, first: Mark | undefined;
+        r.sim.events.on('awareness', (e) => { if (!first && e.level !== 'unaware' && IDS.includes(e.enemyId)) first = now(`${NAME.get(e.enemyId)} ${e.level}`); });
+        const eye = () => ({ ...r.player.pos, y: r.player.pos.y + 1.6 });
+        const inView = () => [lock, ...r.four().map((q) => ({ ...q.pos, y: q.pos.y + 1.2 }))].every((m) => r.sim.physics.lineOfSight(eye(), m));
+        expect(r.four().length).toBe(4);
+        let reached = 0;
+        for (const to of way.slice(1)) {
+          for (let n = 0; n < 900 && flat(r.player.pos, to) > 1.2 && !first; n++) {
+            r.runTo(to, sprint);
+            if (!saw && inView()) saw = now();
+          }
+          if (first || flat(r.player.pos, to) > 1.2) break;
+          reached++;
+        }
+        const how = sprint ? 'sprinting' : 'running';
+        console.log(`GATEKEEPERS seed ${seed} coming up, ${how}: sees all four and the lock at ${saw ? `${saw.at}, ${saw.t} s` : 'no place'}; first noticed at ${first ? `${first.at}, ${first.t} s, by the ${first.who}` : 'no place'}; ${reached} of ${way.length - 1} points of the way`);
+        if (!saw) bad.push(`${how}: he never has all four and the lock in view`);
+        else if (first && first.t <= saw.t) bad.push(`${how}: the ${first.who} at ${first.at}, ${first.t} s; he sees them at ${saw.at}, ${saw.t} s`);
+        // (a walk that got stuck proves nothing)
+        if (!first && reached < way.length - 1) bad.push(`${how}: stuck at (${r1(r.player.pos.x)}, ${r1(r.player.pos.z)})`);
+      }
+      expect(bad).toEqual([]);
+    }, T);
+
     it('the way back, 20 of 20: all four awake, he sprints to the shrine from anywhere on the floor; nobody is drawn there, and nothing of theirs hurts him there', () => {
       const F = G.floor, bad: string[] = [], runs: number[] = [];
       const near = new Map<number, number>(IDS.map((id) => [id, Infinity])), onTheWay = new Map<number, number>();

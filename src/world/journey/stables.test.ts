@@ -196,7 +196,8 @@ for (const seed of SEEDS)
       const L = now;
       const ph = new PhysicsWorld(L);
       const g = h;
-      const foes: [number, number][][] = [[[8, 669.9]], [[-35, 677], [-35, 671]]];
+      const foes: [number, number][][] = [[[8, 669.9]]];
+      expect(STABLES.cover.length).toBe(foes.length);
       STABLES.cover.forEach(([tag, x0, z0, x1, z1], i) => {
         const c = { x: (x0 + x1) / 2, z: (z0 + z1) / 2 };
         const s = L.solids.find((q) => q.tag === tag && q.slideTop && Math.abs((q.box.min.x + q.box.max.x) / 2 - c.x) < 0.01)!;

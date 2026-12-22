@@ -64,7 +64,6 @@ export const STABLES = {
    *  place to stand and no hold, so none shortens the climb up the rock face */
   cover: [
     ['stable-cart', -5.55, 671.1, -4.05, 674.1, 1.3, false], // blue 3, (8, 669.9)
-    ['stable-hay', -42.25, 675, -40.75, 678, 1.6, false], // camp 4's two reds, (-35, 677) and (-35, 671)
   ] as [string, number, number, number, number, number, boolean][],
   /** the village's snow reeds, both strips, drawn and hiding alike: before the teahouse, where the stalls open, and along the bank
    *  between the barn and the well, a sneaking line past a square nobody watched (the captain: out of place on trampled ground) */
