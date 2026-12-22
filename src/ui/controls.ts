@@ -153,11 +153,11 @@ function lockedPower(abilities: readonly AbilityView[] | undefined, index: numbe
   return false;
 }
 /** With `abilities`, rows of powers not yet won are greyed, padlocked, and say how to earn them. */
-function column(c: Ctx, title: string, rows: Label[], x: number, y: number, abilities?: readonly AbilityView[]) {
+function column(c: Ctx, title: string, rows: Label[], x: number, y: number, span: number, abilities?: readonly AbilityView[]) {
   c.save(); c.translate(x, y); c.textAlign = 'left';
   c.font = `italic bold 27px ${serif}`; c.fillStyle = P.enemyRedDark; c.fillText(title, 0, 0);
   c.translate(-10, 10); streak(c, 392, 3.4, P.ink, 188); c.translate(10, 24);
-  const spacing = 462 / rows.length;
+  const spacing = span / rows.length;
   for (let i = 0; i < rows.length; i++) {
     const power = i - (rows.length - ABILITY_ORDER.length);
     const shut = lockedPower(abilities, power), [key, verb] = rows[i];
@@ -170,23 +170,35 @@ function column(c: Ctx, title: string, rows: Label[], x: number, y: number, abil
   }
   c.restore();
 }
-export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean, abilities?: readonly AbilityView[], touch = false) {
-  c.save(); c.globalAlpha = 0.94; c.fillStyle = P.paper; c.fillRect(0, 0, w, h);
+/** The pause sheet's geometry, shared with the New run pill (game/main.ts). Sheet units from the screen centre, except
+ *  `newRunY`: the pill's centre in CSS px, midway between the last key and the footer (wide) or second title (tall). */
+export function pauseLayout(w: number, h: number, touch: boolean) {
   const tall = w / h < 0.97;
   const scale = Math.min(w / (tall ? 480 : 960), h / (tall ? 1270 : 750), 1.55);
+  const top = tall ? -575 : -317, title = top + 65, second = tall ? top + 649 : title, footer = 20 - top;
+  const span = touch ? 405 : tall ? 430 : 440; // the height of a column's rows
+  const first = (touch ? touchMovement : movement).length, other = (touch ? touchCombat : combat).length;
+  const rows = tall ? first : Math.max(first, other);
+  const above = title + 34 + span * (1 - 1 / rows) + 14, below = tall ? second - 21 : footer - 15;
+  return { tall, scale, top, title, second, footer, span, newRunY: h / 2 + scale * (above + below) / 2 };
+}
+export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean, abilities?: readonly AbilityView[], touch = false) {
+  c.save(); c.globalAlpha = 0.94; c.fillStyle = P.paper; c.fillRect(0, 0, w, h);
+  const { tall, scale, top, title, second, footer, span } = pauseLayout(w, h, touch);
   c.translate(w / 2, h / 2); c.scale(scale, scale);
-  const top = tall ? -575 : -317;
   c.save(); c.translate(0, top); c.globalAlpha = 0.18; crescent(c, 59, -1, 6.2, 20, P.scarfRed, 18); c.restore();
   c.globalAlpha = 1; c.fillStyle = P.ink; c.textAlign = 'center'; c.font = `italic bold 56px ${serif}`;
   c.fillText('Paused', 0, top + 16);
-  column(c, 'Movement & powers', touch ? touchMovement : movement, tall ? -211 : -445, top + 65, abilities);
-  column(c, 'Sword & camera', touch ? touchCombat : combat, tall ? -211 : 18, top + (tall ? 649 : 65));
-  c.translate(0, -top + 20); c.font = `italic bold 19px ${serif}`;
+  column(c, 'Movement & powers', touch ? touchMovement : movement, tall ? -211 : -445, title, span, abilities);
+  column(c, 'Sword & camera', touch ? touchCombat : combat, tall ? -211 : 18, second, span);
+  c.translate(0, footer); c.font = `italic bold 19px ${serif}`;
   if (touch) {
     c.fillStyle = P.ink; c.fillText('Tap the play button at top right to resume', 0, 0, 424);
   } else {
-    c.fillStyle = P.enemyRedDark; c.fillText(reset ? 'Lessons reset' : 'Z  ·  Reset lessons', -109, 0);
-    c.fillStyle = P.ink; c.fillText('Esc  ·  Resume', 104, 0);
+    // Each pair is centred and fits the 480-unit portrait sheet.
+    c.fillStyle = P.enemyRedDark;
+    c.fillText(reset ? 'The hints will show again' : 'Z  ·  Show the control hints again', -78, 0, reset ? 215 : 300);
+    c.fillStyle = P.ink; c.fillText('Esc  ·  Resume', reset ? 120 : 163, 0, 130);
   }
   c.restore();
 }
