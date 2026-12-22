@@ -52,6 +52,11 @@ export class KingStep {
   swing = 0;
   drive = 0;
   private clock = 0;
+  private released = false;
+
+  releaseFootLocks() {
+    this.released = true;
+  }
 
   // Store the hip centre in offset. Both stance and swing use the same
   // reach, but the former preserves horizontal contact, the latter lift.
@@ -74,7 +79,9 @@ export class KingStep {
     const load = a === 'recover' ? 1 - smoothstep(0, 0.52, p) : v.telegraph === 'slam' ? smoothstep(0.14, 0.91, p) : 0;
     const hack = a === 'attack' ? Math.sin(p * Math.PI) * (v.comboIndex === 1 ? 1 : -1) : 0;
     const travel = Math.hypot(pos.x - this.origin.x, pos.z - this.origin.z);
-    const reset = !this.ready || travel > 1.5;
+    const wake = this.released;
+    this.released = false;
+    const reset = wake || !this.ready || travel > 1.5;
     // Both the original walk-only pursuit and the faster run publish
     // ground velocity. A flurry step or pivot creep isn't a running stride.
     const rush = a === 'rush';
@@ -122,7 +129,8 @@ export class KingStep {
       // For a lateral start, push off the boot already in front. The
       // trailing leg would reach full extension before its first release.
       const rightLeads = !reset && Math.sin(target) < -0.35;
-      this.beat = rush ? 0.18 : rightLeads ? 1.36 : 0.36;
+      // A far-away rest invalidates world anchors, not the stride phase.
+      if (!wake || !this.running) this.beat = rush ? 0.18 : rightLeads ? 1.36 : 0.36;
       this.entry = reset ? 1 : 0;
     }
     if (stride) this.entry = Math.min(1, this.entry + dt / (rush ? 0.095 : 0.145));
@@ -191,7 +199,7 @@ export class KingStep {
         error = gap;
       }
     }
-    if (!stride && this.running) {
+    if (!stride && this.running && !wake) {
       // Finish the airborne step first, then widen the support for the tell.
       // Both steps start at the displayed contact, not the overhanging goal.
       this.index = this.boots[0].lift > this.boots[1].lift ? 0 : 1;
