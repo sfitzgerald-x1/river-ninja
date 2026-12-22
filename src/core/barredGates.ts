@@ -66,6 +66,16 @@ export const STALL_OPEN_S = 60;
 export const STALL_MAX_S = 150;
 /** How often the members are alerted again during those. */
 export const REALERT_S = 10;
+/** A keepers' gate (`BarredGate.keepers`): a keeper more than POST_M (m) off his post, on one spot without a fight for
+ *  STRANDED_S, with no way on foot to it, is stranded. */
+export const POST_M = 5;
+/** m of free air under a body that stays on its spot: it flies, and whoever flies is never cut off from his post. */
+const HOVER_M = 1;
+export const STRANDED_S = 90;
+/** A lost keeper is put back on his post this often running; still lost within SETTLED_S of coming back, or no room there,
+ *  is a failed try. */
+export const PUT_BACK_TRIES = 2;
+export const SETTLED_S = 10;
 /** Default `BarredGate.liftTime`. */
 export const LIFT_TIME_S = 1.2;
 /** Actor ids from here up are runtime actors (Sim.nextId): never counted. */
@@ -94,6 +104,9 @@ export interface BarredGatesOptions {
   opened?: Iterable<number>;
   /** Where watchdog openings are reported. Default: console.warn. */
   warn?: (message: string) => void;
+  /** A lost keeper (BarredGate.keepers): put a fresh one on his post and remove the lost one. `woken`: he had noticed the
+   *  player or fought, so he comes back alert. False: there is no room for him. Absent = always false. */
+  putBack?: (enemyId: number, woken: boolean) => boolean;
   /** Where level faults (`barredGateProblems`) are reported at load. Default: console.error. */
   error?: (message: string) => void;
 }
@@ -121,10 +134,18 @@ interface Gate {
   lost: Map<number, { why: string; since: number; at: Vec3 }>;
   /** Per living member: since when it has been outside the footprint with the player inside, hits or not. */
   away: Map<number, number>;
+  /** A keepers' gate: each keeper's post, and how long he has been on one spot off it (see `stranded`). */
+  posts: Map<number, Vec3>;
+  still: Map<number, { at: Vec3; fought: number; since: number; lost: boolean }>;
+  /** How often running he was put back, and when last; the keepers let go after that. */
+  back: Map<number, { tries: number; at: number }>;
+  released: Set<number>;
 }
+/** What the game's HUD side reads of a keepers' gate. `ids`: all its keepers, those who fell before a reload included. */
+export type KeepersGate = Readonly<Pick<Gate, 'def' | 'ids' | 'open'>> & { readonly released: ReadonlySet<number> };
 
 /** The authored spawns a gate waits for: its `groups`, minus every boss, boss group and escort. */
-export function memberIds(level: Pick<Level, 'forts' | 'spawns'>, gate: Pick<BarredGate, 'groups'>): Set<number> {
+export function memberIds(level: Pick<Level, 'forts' | 'spawns'>, gate: Pick<BarredGate, 'groups' | 'only'>): Set<number> {
   const spawns = level.spawns.enemies;
   const bossIds = new Set(level.forts.map((f) => f.bossSpawnId));
   const fortIds = new Set(level.forts.map((f) => f.id));
@@ -133,6 +154,7 @@ export function memberIds(level: Pick<Level, 'forts' | 'spawns'>, gate: Pick<Bar
   const out = new Set<number>();
   for (const s of spawns) {
     if (!gate.groups.includes(s.groupId) || s.id >= RUNTIME_ID) continue;
+    if (gate.only && !gate.only.includes(s.id)) continue;
     if (isBoss(s) || bossGroups.has(s.groupId) || (s.fortId !== undefined && fortIds.has(s.fortId))) continue;
     out.add(s.id);
   }
@@ -142,14 +164,23 @@ export function memberIds(level: Pick<Level, 'forts' | 'spawns'>, gate: Pick<Bar
 /**
  * Level faults in who the gates wait for (level tests should expect none; the game logs them as errors and still loads):
  *   - nobody to wait for: the gate would open by itself;
- *   - a hidden blade or bandit: no alert raises it, so it would hold the gate until the player happens to find it.
+ *   - a hidden blade or bandit: no alert raises it, so it would hold the gate until the player happens to find it;
+ *   - a gate with `keepers`: one who hides (the marks would give him away), or whose post lies outside the court.
  */
 export function barredGateProblems(level: Pick<Level, 'forts' | 'spawns' | 'barredGates'>): string[] {
   const out: string[] = [];
   for (const g of level.barredGates ?? []) {
     const ids = memberIds(level, g);
+    // (an id with no spawn is left to the level's own test: a practice start takes earlier enemies out before this runs)
+    for (const id of g.only ?? []) if (!ids.has(id) && level.spawns.enemies.some((e) => e.id === id)) out.push(`[barred gate ${g.id}] names #${id}, who is not counted in groups ${g.groups.join(', ')}`);
     if (!ids.size) out.push(`[barred gate ${g.id}] waits for nobody: no counted spawn in groups ${g.groups.join(', ')}`);
     const deaf = level.spawns.enemies.filter((e) => ids.has(e.id) && e.ambush && (e.class === undefined || e.class === 'blade' || e.class === 'bandit'));
+    if (g.keepers)
+      for (const e of level.spawns.enemies) {
+        if (!ids.has(e.id)) continue;
+        if (e.ambush || e.class === 'phantom') out.push(`[barred gate ${g.id}] marks a hidden enemy as its keeper: enemy ${e.id}`);
+        if (e.pos.x < g.court.min.x || e.pos.x > g.court.max.x || e.pos.z < g.court.min.z || e.pos.z > g.court.max.z) out.push(`[barred gate ${g.id}] has a keeper posted outside its court: enemy ${e.id}`);
+      }
     if (deaf.length) out.push(`[barred gate ${g.id}] waits for hidden blades or bandits that no alert can raise: ${deaf.map((e) => `enemy ${e.id}`).join(', ')}`);
   }
   return out;
@@ -310,6 +341,7 @@ export class BarredGates {
   private recompose: () => void;
   private last: number;
   private readonly warn: (message: string) => void;
+  private readonly putBack: (enemyId: number, woken: boolean) => boolean;
 
   constructor(
     private readonly sim: Sim,
@@ -318,14 +350,15 @@ export class BarredGates {
     const saved = new Set(opts.opened ?? []);
     let solidId = FIRST_SOLID_ID;
     this.warn = opts.warn ?? ((m) => console.warn(m));
+    this.putBack = opts.putBack ?? (() => false);
     this.last = sim.time;
     this.gates = (sim.level.barredGates ?? []).map((def) => ({
       def,
-      floor: courtFloorOf(sim.physics, def.court),
+      floor: def.keepers ? () => new Set<number>() : courtFloorOf(sim.physics, def.court), // (keepers: no floor rule, no flood)
       ids: memberIds(sim.level, def),
       solids: def.bar.map((box): Solid => ({ id: solidId++, box, material: 'wood', tag: 'gate', slideTop: true })),
       pos: unionCentre(def.bar.length ? def.bar : [def.court]),
-      open: saved.has(def.id),
+      open: saved.has(def.id) && !def.keepers, // (a keepers' gate opens in restore(), if none of them lives)
       clearSince: null,
       stall: 0,
       idle: 0,
@@ -334,6 +367,10 @@ export class BarredGates {
       lowHp: Infinity,
       lost: new Map(),
       away: new Map(),
+      posts: new Map(def.keepers ? sim.level.spawns.enemies.map((e) => [e.id, { ...e.pos }] as const) : []),
+      still: new Map(),
+      back: new Map(),
+      released: new Set(),
     }));
     // until composeWith(): the bars are the whole dynamic list (a resume pose is validated against them at boot)
     this.recompose = () => sim.physics.setDynamicSolids(this.bars.slice());
@@ -375,6 +412,11 @@ export class BarredGates {
     return this.gates.some((g) => g.def.id === gateId && g.open);
   }
 
+  /** The gates with keepers, open or shut. */
+  keeperGates(): readonly KeepersGate[] {
+    return this.gates.filter((g) => g.def.keepers);
+  }
+
   /** Lifted gate ids, ascending (RunSave.opened). */
   openedIds(): number[] {
     return this.gates.filter((g) => g.open).map((g) => g.def.id).sort((a, b) => a - b);
@@ -386,7 +428,7 @@ export class BarredGates {
    * mid-leap), then every open gate emits its one `restored` snapshot.
    */
   restore(): void {
-    for (const g of this.gates) if (!g.open && !this.counted(g).length) g.open = true;
+    for (const g of this.gates) if (!g.open && g.def.only?.length !== 0 && !(g.def.keepers ? this.keepers(g) : this.counted(g)).length) g.open = true;
     this.rebuild();
     for (const g of this.gates) if (g.open) this.emit(g, true);
   }
@@ -398,9 +440,9 @@ export class BarredGates {
     this.last = now;
     if (!this.bars.length && this.gates.every((g) => g.open)) return;
     for (const g of this.gates) {
-      if (g.open) continue;
-      const holders = this.counted(g);
-      const stalled = this.stalled(g, dt, holders); // (also while nobody counts: a member hopping over the edge can't slow it)
+      if (g.open || g.def.only?.length === 0) continue; // (an empty list is a fault, reported at load: it stays shut)
+      const holders = g.def.keepers ? this.keepers(g) : this.counted(g);
+      const stalled = !g.def.keepers && this.stalled(g, dt, holders); // (also while nobody counts: a member hopping over the edge can't slow it)
       if (!holders.length) {
         g.clearSince ??= now;
         if (now - g.clearSince >= LIFT_CLEAR_S - EPS) this.lift(g);
@@ -456,6 +498,13 @@ export class BarredGates {
       g.lost.delete(a.id);
       return null;
     }
+    return this.lostFor(g, a, why, need);
+  }
+
+  /** `why`, once it has held for `need` seconds without a break; null until then. */
+  private lostFor(g: Gate, a: Actor, why: string, need: number): string | null {
+    const now = this.sim.time;
+    const { x, y, z } = a.pos;
     const o = g.lost.get(a.id);
     // (a new clock for a new reason, and while a body inside a wall is still moving through it)
     if (!o || o.why !== why || (why === 'stuck inside a wall' && Math.hypot(x - o.at.x, y - o.at.y, z - o.at.z) > STUCK_MOVE)) {
@@ -463,6 +512,65 @@ export class BarredGates {
       return null;
     }
     return now - o.since >= need - EPS ? `${why} for ${need} s` : null;
+  }
+
+  /** The keepers who hold their gate: every one who lives, wherever he is. One who is lost is put back on his post, and let go
+   *  only when that has failed PUT_BACK_TRIES times running. */
+  private keepers(g: Gate): Actor[] {
+    const now = this.sim.time;
+    const held = this.sim.actors.filter((a) => g.ids.has(a.id) && a.hp() > 0 && !g.released.has(a.id));
+    return held.filter((a) => {
+      const why = this.keeperLost(g, a);
+      const b = g.back.get(a.id) ?? { tries: 0, at: -Infinity };
+      if (!why) {
+        if (b.tries && now - b.at >= SETTLED_S && !g.lost.has(a.id)) g.back.delete(a.id);
+        return true;
+      }
+      if (b.tries < PUT_BACK_TRIES) {
+        g.lost.delete(a.id);
+        g.still.delete(a.id);
+        g.back.set(a.id, { tries: b.tries + 1, at: now });
+        const ok = this.putBack(a.id, this.struck.has(a.id) || this.attacked.has(a.id) || a.awareness() !== 'unaware');
+        this.warn(`[barred gate ${g.def.id}] its keeper is lost (${why}): ${describe(a)}; ${ok ? 'put back on his post' : 'no room at his post'}`);
+        if (ok || b.tries + 1 < PUT_BACK_TRIES) return true;
+      }
+      g.released.add(a.id);
+      this.warn(`[barred gate ${g.def.id}] FAULT, it lets its keeper go: ${describe(a)}, ${why}`);
+      return false;
+    });
+  }
+
+  /** Why a living keeper is lost, or null while he is not. Runs his clocks: call it every step. */
+  private keeperLost(g: Gate, a: Actor): string | null {
+    const { x, y, z } = a.pos;
+    const fought = Math.max(this.struck.get(a.id) ?? -Infinity, this.attacked.get(a.id) ?? -Infinity);
+    if (!Number.isFinite(x + y + z) || y < this.sim.physics.terrainHeight(x, z) - FALLEN_M) return this.lostFor(g, a, 'fallen out of the world', OUT_S);
+    if (this.sim.time - fought >= FIGHT_S - EPS && !this.sim.physics.isFree(midBody(a))) return this.lostFor(g, a, 'stuck inside a wall', OUT_S);
+    g.lost.delete(a.id);
+    return this.stranded(g, a, fought) ? `off his post for ${STRANDED_S} s with no way back on foot` : null;
+  }
+
+  /** Off his post, on one spot and out of any fight for STRANDED_S, with no way on foot to it. Where the player is does not
+   *  matter: from a perch he could otherwise wait the gate open. */
+  private stranded(g: Gate, a: Actor, fought: number): boolean {
+    const now = this.sim.time;
+    const post = g.posts.get(a.id);
+    const o = g.still.get(a.id);
+    const atPost = !post || (Math.hypot(a.pos.x - post.x, a.pos.z - post.z) <= POST_M && Math.abs(a.pos.y - post.y) <= POST_M);
+    if (!o || atPost || this.hovers(a) || o.fought !== fought || Math.hypot(a.pos.x - o.at.x, a.pos.y - o.at.y, a.pos.z - o.at.z) > STUCK_MOVE) {
+      g.still.set(a.id, { at: { ...a.pos }, fought, since: now, lost: false });
+      return false;
+    }
+    if (o.lost || now - o.since < STRANDED_S - EPS) return o.lost;
+    o.lost = !canWalkToPost(this.sim.physics, a.pos, post);
+    if (!o.lost) o.since = now; // (he can walk home: asked again only after another STRANDED_S)
+    return o.lost;
+  }
+
+  private hovers(a: Actor): boolean {
+    const b = a.bounds();
+    if (this.sim.physics.terrainHeight(a.pos.x, a.pos.z) > a.pos.y - HOVER_M) return false;
+    return this.sim.physics.isFree({ min: { x: b.min.x, y: a.pos.y - HOVER_M, z: b.min.z }, max: { x: b.max.x, y: a.pos.y - 0.02, z: b.max.z } });
   }
 
   /** Is there nothing solid (a wall, the gate's own bars) between this body and the nearest edge of its court? One free line, at
@@ -535,13 +643,26 @@ export class BarredGates {
   }
 
   private emit(g: Gate, restored: boolean): void {
-    this.sim.events.emit('barredGate', { gateId: g.def.id, pos: { ...g.pos }, liftIn: g.def.liftTime ?? LIFT_TIME_S, ...(restored ? { restored } : {}) });
+    this.sim.events.emit('barredGate', { gateId: g.def.id, pos: { ...g.pos }, liftIn: g.def.liftTime ?? LIFT_TIME_S, ...(restored ? { restored } : {}), ...(!restored && g.released.size ? { released: [...g.released].sort((a, b) => a - b) } : {}) });
   }
 
   private rebuild(): void {
     this.bars = this.gates.filter((g) => !g.open).flatMap((g) => g.solids);
     this.recompose();
   }
+}
+
+/**
+ * Can a keeper walk from `from` to his post: over floor, slopes, steps and one plain jump, within 30 m beside the two and 12 m
+ * above and below them? One flood per call (≈ 0.1 to 0.4 s): the gates ask it only of a keeper who already looks stranded. A
+ * level's test can ask it of every place his fights may take him.
+ */
+export function canWalkToPost(ph: PhysicsWorld, from: Vec3, post: Vec3): boolean {
+  const lo = (k: 'x' | 'y' | 'z', m: number) => Math.min(from[k], post[k]) - m;
+  const hi = (k: 'x' | 'y' | 'z', m: number) => Math.max(from[k], post[k]) + m;
+  const ways = courtFloor(ph, { min: { x: lo('x', 30), y: lo('y', WAYS_M), z: lo('z', 30) }, max: { x: hi('x', 30), y: hi('y', WAYS_M), z: hi('z', 30) } }, post.y, WAYS_HOP);
+  const home = ways(post);
+  return [...ways(from)].some((k) => home.has(k));
 }
 
 /** The mechanics' EnemyActor.notice (every enemy class has it): 'group' = a squadmate's shout, alert at once. */

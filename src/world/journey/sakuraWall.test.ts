@@ -1,0 +1,31 @@
+// THE KING'S WALL HAS NO SLIT (the first version had one: at the corner by the water gate its two arms did not meet above the gate's masonry,
+// 0.75 m wide, 4 m over the ground outside). Along its whole line, corners included, stone stands from the ground to its lowest top.
+import { describe, expect, it } from 'vitest';
+import { PhysicsWorld } from '../../core/physics';
+import { buildJourney } from '../ascent/journey';
+import { SAKURA_GROUND_ON } from '../sakuraGround';
+import { KING_WALL as W, SAKURA_MAZE_ON } from './sakuraMaze';
+
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+describe("the King's wall", () => {
+  it.each(env.SEEDS ? env.SEEDS.split(',').map(Number) : [1])('seed %i: closed from the hillside to the cliff, to its full height', (seed) => {
+    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
+    SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = true;
+    const level = buildJourney(seed), physics = new PhysicsWorld(level);
+    [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was;
+    const stone = [...level.solids.filter((s) => s.tag === 'king-wall' || s.tag?.startsWith('sakura-toll') || s.tag?.startsWith('sakura-water')).map((s) => s.box), ...level.barredGates!.flatMap((g) => g.bar)];
+    const line = [[W.runs[0].run[0], -169.5], [37.5, -169.5], [37.5, -158], [32, -158], [32, -104], [28, -104], [28, -84], [24, -84], [24, -58]], open: string[] = [], top = Math.min(...W.runs.map((r) => r.top));
+    let points = 0;
+    for (let i = 1; i < line.length; i++) {
+      const [a, b] = [line[i - 1], line[i]], n = Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) * 20);
+      for (let k = 0; k <= n; k++) {
+        const x = a[0] + ((b[0] - a[0]) * k) / n, z = a[1] + ((b[1] - a[1]) * k) / n, g = physics.terrainHeight(x, z);
+        const here = stone.filter((q) => x >= q.min.x - 0.01 && x <= q.max.x + 0.01 && z >= q.min.z - 0.01 && z <= q.max.z + 0.01);
+        points++;
+        for (let y = g + 0.3; y < top - 0.05; y += 0.25) if (!here.some((q) => y >= q.min.y && y <= q.max.y)) { open.push(`(${x.toFixed(2)}, ${z.toFixed(2)}) at y ${y.toFixed(1)}`); break; }
+      }
+    }
+    console.log(`WALL seed ${seed}: ${points} places, open ${open.length}: ${open.slice(0, 4).join('; ')} … ${open.slice(-2).join('; ')}`);
+    expect(open).toEqual([]);
+  }, 300_000);
+});

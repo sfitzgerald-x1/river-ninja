@@ -25,9 +25,12 @@ import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
 import { SwingGate } from './gate';
 import { CourtBars } from './palaceGates';
+import { VillageGates } from './villageGates';
+import { drawSakuraGates, gateLayout } from './sakuraGates';
 import { forecourt, paving } from './forecourt';
 import { drillYard } from './drillYard';
 import { audienceHall } from './audienceHall';
+import { kingWall } from './kingWall';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
@@ -60,6 +63,8 @@ export class InkWorldRenderer implements WorldRenderer {
   private updateFog?: ReturnType<typeof surveyFog>;
   private grove?: Grove;
   private village?: Village;
+  private villageGates?: VillageGates;
+  private bars?: CourtBars;
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
   private mistBed?: ReturnType<typeof shrineFog>;
@@ -68,7 +73,6 @@ export class InkWorldRenderer implements WorldRenderer {
   private formMaterial: T.ShaderMaterial | null = null;
   private cover: T.Box3[] = [];
   private gates = new Map<number, SwingGate>();
-  private bars?: CourtBars;
   private patio?: ReturnType<typeof forecourt>;
   private rites?: FortRites;
   private unbindCaches?: () => void;
@@ -134,6 +138,17 @@ export class InkWorldRenderer implements WorldRenderer {
     const mountainLeg = level.solids.some(s => s.leg === 4);
     if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
     if (level.farTerrain?.length) wash.defines.VALLEY_RIM = 1;
+    if (level.paths?.some(p=>p.id==='sakura-maze')) {
+      wash.defines.SAKURA_MAZE=1;
+      const wood=new T.Box2();
+      for(const d of level.decor) if(d.kind==='blossom' && (d.tag==='sakura-trail'||d.tag==='sakura-wall')) {
+        const {x,z}=d.pos,r=6*d.scale;
+        wood.expandByPoint(new T.Vector2(x-r,z-r));
+        wood.expandByPoint(new T.Vector2(x+1+r,z+r));
+      }
+      wash.uniforms.cherryWood={value:wood.isEmpty()?new T.Vector4(1,1,0,0):
+        new T.Vector4(wood.min.x,wood.min.y,wood.max.x,wood.max.y)};
+    }
     const court=level.solids.some(s=>s.tag==='palace-tower') && level.forts.find(f=>f.id===2)?.bounds;
     if(court) {
       wash.defines.DRAGON_COURT=1;
@@ -242,9 +257,13 @@ export class InkWorldRenderer implements WorldRenderer {
       this.mistBed=shrineFog(level,terrain,field,events,eventTime);
       if(this.mistBed) this.root.add(this.mistBed.mesh);
     }
+    const gates = gateLayout(level, terrain);
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
-    for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!patio?.handled.has(s)) {
+    const rampart = kingWall(walls, terrain);
+    if (rampart) this.root.add(rampart.mesh);
+    for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
+      if (rampart?.parts.has(s)) continue;
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
@@ -368,6 +387,19 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, () => plainInstances ??= instanceWash());
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
+    if (gates.village) {
+      this.villageGates = new VillageGates(gates.village.entry, gates.village.exit, field, eventTime, events);
+      this.root.add(this.villageGates.mesh);
+    }
+    if (gates.court.length) {
+      this.bars = new CourtBars(gates.court, field, events, eventTime, gates.sakura?.toll);
+      this.root.add(this.bars.mesh);
+    }
+    if (gates.sakura) {
+      const art = drawSakuraGates(gates.sakura.openings, rampart?.mesh.material);
+      this.root.add(art.mesh);
+      this.ready = Promise.all([this.ready, art.ready]).then(() => {});
+    }
     const yard = drillYard(level.solids, terrain);
     if (yard) {
       this.root.add(yard.mesh);
@@ -384,10 +416,6 @@ export class InkWorldRenderer implements WorldRenderer {
       const fittings=patio.art.mesh(formMaterial!);
       fittings.receiveShadow=fittings.castShadow=true;
       this.root.add(fittings,patio.glow);
-    }
-    if (level.barredGates?.length) {
-      this.bars = new CourtBars(level.barredGates, field, events, eventTime);
-      this.root.add(this.bars.mesh);
     }
     forms.dressForest(walls,level.paths);
     forms.palaceCourt=walls.some(s=>s.tag==='palace-tower');
@@ -455,6 +483,8 @@ export class InkWorldRenderer implements WorldRenderer {
     });
     // GLTFLoader may still deliver a decoded kit after the deadline. Never
     // attach it to the fallback scene or to a subsequent level.
+    // The old valley has green maples too. Only the two-bank maze needs
+    // the lighter summer kit; the thickets are present on every maze seed.
     const installed = readForest(signal,b,!!cherry,grove.fade).then(kit => {
       if (signal.aborted) { kit.dispose(); throw signal.reason; }
       const meshes = grove.install(kit);
@@ -506,6 +536,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.leaves?.update(camera.position, time);
     this.hearth?.update(camera.position,time);
     this.village?.update(camera,time);
+    this.villageGates?.update(time);
     const simDt=this.rustle?.update(time);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
@@ -539,6 +570,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.bars?.dispose(); this.bars = undefined;
     this.patio?.off?.(); this.patio = undefined;
     this.rites = undefined;
+    this.villageGates?.dispose(); this.villageGates = undefined;
     this.rustle?.off(); this.rustle = undefined;
     this.mistBed?.off(); this.mistBed = undefined;
     this.unbindCaches?.(); this.unbindCaches = undefined;

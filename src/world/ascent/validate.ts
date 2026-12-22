@@ -1547,7 +1547,8 @@ export function teachingHeavyProblems(level: Level, phys: PhysicsWorld): string[
   };
   let width = 3;
   let nearW = Infinity;
-  for (const id of leg1.paths.filter((q) => !q.endsWith('-floor'))) {
+  // (with the sakura maze its trail runs between the two: the old road ends at the glade and picks up at the bridge)
+  for (const id of leg1.paths.filter((q) => !q.endsWith('-floor')).flatMap((q) => (q === 'grove' ? [q, 'sakura-maze'] : [q]))) {
     const P = (level.paths ?? []).find((q) => q.id === id);
     if (!P) continue;
     for (const pt of P.points) {

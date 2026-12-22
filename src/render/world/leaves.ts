@@ -3,7 +3,7 @@ import type { Decor, Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { WalkingPaths } from './paths';
-import { bridgeWindGap, gateLeaves } from './gateLeaves';
+import { bridgeWindGap, cherryDrifts, gateLeaves } from './gateLeaves';
 import { sakuraCamp } from './campfire';
 import { snowAt } from '../../core/snow';
 
@@ -85,6 +85,10 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
     if(sakura) clusters.unshift(cluster);
     else clusters.push(cluster);
   }
+  // Small near-ground clusters first: mature crowns can otherwise fill
+  // both halves of the buffer before any trail petals get a slot.
+  const drifts=cherryDrifts(level,ground);
+  if(drifts.length) clusters.unshift(...drifts);
   const blade = new T.BufferGeometry();
   const points = [0,.14,0], triangles = [];
   const radii = [1,.45,.94,.46,.84,.37,.52,.15,.62,.14,.59,.35,.86,.49,.86,.41];

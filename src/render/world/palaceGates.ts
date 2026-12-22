@@ -140,23 +140,25 @@ class Bars {
     }
   }
 
-  add(gate:BarredGate) {
+  add(gate:BarredGate, toll?:{bar:Box3;foot:number}) {
     for(const box of gate.bar) {
-      this.f=barFrame(box,gate.court);
+      const keeper=toll?.bar===box;
+      // The buried part must not lower the seal behind the keeper's cleavers.
+      this.f=barFrame(keeper?{min:{...box.min,y:toll.foot},max:box.max}:box,gate.court);
       const {x,y,z,w,h,d}=this.f;
       const r=Math.max(w,h)+d+1;
       this.bounds.expandByPoint(new T.Vector3(x-r,y-1,z-r));
       this.bounds.expandByPoint(new T.Vector3(x+r,y+h+1,z+r));
       switch(gate.look) {
-        case 'doors': this.doors(!!gate.heal); break;
+        case 'doors': this.doors('heal' in gate && !!gate.heal); break;
         case 'drawbridge': this.bridge(); break;
         case 'barricade': this.stakes(); break;
         default: this.grille();
       }
-      const size=Math.min(w*.61,h*.53,2.17);
+      const size=Math.min(w*.61,h*.53,2.17)*(keeper?.88:1);
       for(const s of sides) {
         this.mode=7;
-        this.part(badge,ink,0,h*.46,s*(d*.55+.11),size,size,gate.look==='drawbridge'?2:1);
+        this.part(badge,ink,0,h*(keeper?.696:.46),s*(d*.55+.11),size,size,gate.look==='drawbridge'?2:1);
       }
     }
   }
@@ -185,11 +187,12 @@ class Bars {
 export class CourtBars {
   readonly mesh;
   private readonly unbind?:()=>void;
-  constructor(gates:readonly BarredGate[],field:T.Texture,events?:EventBus<GameEvents>,eventTime?:()=>number) {
+  constructor(gates:readonly BarredGate[],field:T.Texture,events?:EventBus<GameEvents>,eventTime?:()=>number,
+              toll?:{bar:Box3;foot:number}) {
     const kit=new Bars(), spans=new Map<number,{start:number; end:number; opened:boolean}>();
     for(const gate of gates) {
       const start=kit.count;
-      kit.add(gate);
+      kit.add(gate,toll);
       spans.set(gate.id,{start,end:kit.count,opened:false});
     }
     // (0,0) locked; (start,duration) lifting; (0,-1) restored.
@@ -276,7 +279,7 @@ function barMaterial(field:T.Texture) {
           margin=min(margin,p.y);
         } else {
           // Leave the cleared seal by the header, not on the moving leaf.
-          mark=vec4(p.x,p.y-.46*h,sign(p.z),fit.x);
+          mark=vec4(p.x,p.y-part.y,sign(p.z),fit.x);
           mark.xy*=2./mark.w;
           if(clock.y!=0.) mark.w=-mark.w;
           float rise=min(1.,t*1.7);

@@ -4,8 +4,32 @@ import { box3 } from '../../core/math';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
 import { mapleLeaves } from './leaves';
-import { gateLeaves } from './gateLeaves';
+import { cherryDrifts, gateLeaves } from './gateLeaves';
 import { ground as groundMesh } from './ground';
+
+it('gathers pink petals on the two sloping maze shoulders, not the running line',()=>{
+  const level=makeTestLevel();
+  level.terrain=terrainFromFn(-6,-16,1,13,33,(x,z)=>x*.1-z*.07);
+  level.paths=[{id:'sakura-maze',surface:'earth',width:3.6,points:[-14,14].map(z=>({x:0,y:0,z}))}];
+  level.decor=[{kind:'blossom',id:1,tag:'sakura-maze',seed:2,yaw:0,scale:1,pos:{x:3,y:.3,z:0}}];
+  const ground=new Heightfield(level.terrain),wind=mapleLeaves(level);
+  wind.update(new T.Vector3(0,2,0),0);
+  let left=0,right=0;
+  const m=new T.Matrix4();
+  for(let i=0;i<wind.mesh.count;i++) {
+    wind.mesh.getMatrixAt(i,m);
+    const e=m.elements,x=e[12],z=e[14];
+    expect(e[3]).toBe(1);expect(e[1]).toBe(0);expect(e[10]).toBe(0);
+    expect(e[8]).toBeGreaterThan(.32);
+    expect(e[13]).toBeCloseTo(ground.height(x,z)+.01,5);
+    expect(Math.abs(x)).toBeGreaterThan(.92);expect(Math.abs(x)).toBeLessThan(2.67);
+    if(x<0) left++;else right++;
+  }
+  expect(Math.min(left,right)).toBeGreaterThan(220);
+  level.decor[0].tag='glade';expect(cherryDrifts(level,ground)).toHaveLength(0);
+  level.decor[0].tag='sakura-maze';level.paths[0].id='grove';expect(cherryDrifts(level,ground)).toHaveLength(0);
+  wind.mesh.dispose();wind.mesh.geometry.dispose();wind.mesh.material.dispose();
+});
 
 it('banks leaves at the Thousand Gates, against their posts and on steps in the same wind draw', () => {
   const level = makeTestLevel();

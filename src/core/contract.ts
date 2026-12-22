@@ -41,7 +41,13 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker' | 'lieutenant' | 'wanderer';
+// 'lieutenant' — the bandits' leader, first gatekeeper of the sakura maze, met with two bandits. One warned wide swing to
+//                read, and between attacks a RAISED GUARD (view().guard) that light swings bounce off and one heavy
+//                stroke breaks: he teaches the key the ronin after him requires.
+// 'wanderer' — the ronin (user, 2026-12-22): a lone duelist in a straw hat, an ordinary enemy (the BOSS is 'hollowRonin').
+//              A draw slash from a distance that cuts as he slides past, a frontal guard (CharacterView.guard) that stops
+//              light blows unless he is staggered, and a shuriken for a player who runs away.
 // 'wisp' — a ghost ninja of the Hollow Ronin's fight (user, 2026-12-20: "wisp enemies, that are ghost ninjas - give them a
 //          bit of a unique design … They will spawn in the ronin fight and assist"). A runtime actor (never a level spawn,
 //          never counted as a kill): it RISES (marked on the ground first, AnimState 'rise') and drifts rather than walks;
@@ -762,6 +768,22 @@ export interface BarredGate {
   /** The court's FLOOR groups (never a gallery's or wall top's group, never a boss's group). Several BarredGate
    *  records may name the same `court` and `groups` (a ground gate and its wall-walk door lift together). */
   groups: number[];
+  /** Its counted members are its GATEKEEPERS: once he has reached the shut gate, the HUD says how many have fallen and marks
+   *  each living one (HudView.keepers). Everyone in `groups` is marked, so give them a group of their own. Keepers may stand
+   *  in different places: one group each, all listed in `groups`, with a `court` that covers them all. Never on a gate
+   *  with a hidden member (`EnemySpawn.ambush`) or a phantom: the level's validator rejects it. Absent = no line, no marks.
+   *  HOW THEY HOLD IT: they stand far apart, so no rule of the floor band, the footprint or the watchdog applies, and nobody
+   *  is alerted. Each holds the gate wherever he is, asleep or awake, until he has no HP left or is gone. One who is LOST is
+   *  put back on his post with full HP, alert to the player if he had been woken or the player is within 20 m of it, else
+   *  asleep. Lost = fallen through the world or embedded in a solid (as for any member), or more than 5 m off his post, on one spot and out of any fight for 90 s, with no way on foot from there to it (one who hovers can fly home). Only when that
+   *  has failed twice running (no room there, or lost again at once) is he RELEASED: from then on he counts as fallen, in
+   *  the save too, and the lift's event names him. At a load the gate is open exactly when no keeper lives:
+   *  `RunSave.opened` is not read for it. */
+  keepers?: true;
+  /** Of `groups`, ONLY these authored spawn ids count (and are marked): a keeper may then stand with men of his own group, who
+   *  follow him and need not fall. Every id must be a counted spawn of one of `groups`. Absent = everyone in `groups`. An
+   *  empty list is a level fault: the gate waits for nobody, is reported, and stays shut. */
+  only?: number[];
   /** Seconds the bar takes to lift (drawing only). Absent = 1.2 s. */
   liftTime?: number;
   /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
@@ -1305,6 +1327,10 @@ export interface CharacterView {
    *  cut during its wind-up (the hit volume follows the steel). Neither is an attack. */
   footwork?: 'engage' | 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop' | 'pivot' | 'stepIn';
   footworkT?: number;
+  /** While `telegraph` is set: the `animProgress` (0..1) at which the attack can no longer turn (`telegraphCommitted` becomes true). Absent = unknown. */
+  commitAt?: number;
+  /** A blow this actor has just turned aside with his blade: which side it came from (HIS own left / right, or high), and a count that goes up with every one. Present only while the parry plays; absent once it is over or cut short. */
+  parry?: { side: 'left' | 'right' | 'high'; seq: number };
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
   berserk?: boolean;
@@ -1452,6 +1478,25 @@ export interface HudView {
   /** Ink Fire held to charge (only while R is held): the level the release would cast, progress 0..1 toward the next
    *  level (1 at the top level the charges allow), and whether R is still held. */
   fireCharge?: { level: 1 | 2 | 3; progress: number; holding: boolean };
+  /** The gatekeepers of a barred gate that has them (`BarredGate.keepers`). The HUD and touch draw from this alone.
+   *  REACHED = he was alive within 20 m of the shut bar with a clear line from his eyes to it, or touched it. Latched per
+   *  gate for the run and saved with it: a death or a reload keeps it, a new run starts without. Present while he is alive,
+   *  has reached the gate, the gate is shut and he is in its area: over its `court`'s XZ, or within 30 m of the bar. Of
+   *  several, the nearest.
+   *  THE LINE: "Defeat the gatekeeper" when `total` is 1, else "Defeat the gatekeepers: `fallen` of `total`".
+   *  THE MARKS: one over each of `living`, also through walls and trees; an arrow at the screen's edge for one out of view.
+   *  `open`: for 3 s after a live lift that happens while this is present, `living` is empty and the line says that the gate
+   *  is open. A lift restored at a load shows nothing. Absent or null = draw nothing. */
+  keepers?: {
+    gateId: number;
+    /** All its keepers, those who fell before a reload included. */
+    total: number;
+    /** Those with no HP left, gone from the sim or released: up by one in the step one falls. */
+    fallen: number;
+    /** The others, by ascending id. `pos` = the top of the head, interpolated for this frame like the characters. */
+    living: { id: number; pos: Vec3 }[];
+    open: boolean;
+  } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1871,8 +1916,9 @@ export interface GameEvents {
    *  restored court. Both are emitted after collision is removed, with `pos` at the centre of the union of the bar
    *  boxes. On a live lift, the world renderer lifts the bar over `liftIn` s and VFX plays its ink-dust burst along
    *  it; the HUD may show a quiet cue. On a snapshot, the bar is drawn already open with no effect. (The game has no
-   *  audio.) */
-  barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean };
+   *  audio.) `released`: the living keepers (spawn ids) a keepers' gate had to let go (`BarredGate.keepers`); it never
+   *  happens on a sound level, and is there for tests. Absent = none. */
+  barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean; released?: number[] };
   /** The full heal at a barred gate's threshold (`BarredGate.heal`), emitted once after HP increases: `amount` = the whole
    *  pips actually restored (≥ 1); `pos` = the heal box's XZ centre at its walkable floor, not its lower face. VFX, audio and
    *  the HUD play the threshold's heal from this event alone, never from `barredGate` or a restored snapshot. No companion

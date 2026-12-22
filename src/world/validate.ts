@@ -1,5 +1,6 @@
 // validateLevel: human-readable problems with a Level; [] = valid. Rules: docs/mechanics/plan.md §6 + the world brief.
 import { pursuitAuthoringErrors } from '../mechanics/phantom/phantom';
+import { growthProblems } from './growthRules';
 import type { Fort, Level, River, Solid } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
@@ -130,6 +131,8 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   out.push(...treeProblems(level, phys, opts));
   out.push(...roofProblems(level, phys, undefined, opts.roofRows ?? (level.name === VALLEY_NAME ? ROOF_ROWS : [])));
   out.push(...thicketProblems(level, phys), ...bambooDensityProblems(level));
+  // ground that slows (growthRules.ts): growths and dense thickets, no seam to run through, no top to jump
+  out.push(...growthProblems(level));
   // the white assassins' pursuit (the boss coder's authoring rule for `ambush.pursue` / `pursuePath`, contract #406): every
   // ambush member of a pursuing group pursues, names the SAME pursuePath, and it resolves to exactly one path — else a report
   // (at run time such a group falls back to the leashed ambush)
