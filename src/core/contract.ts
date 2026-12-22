@@ -41,12 +41,14 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker';
 // 'wisp' — a ghost ninja of the Hollow Ronin's fight (user, 2026-12-20: "wisp enemies, that are ghost ninjas - give them a
 //          bit of a unique design … They will spawn in the ronin fight and assist"). A runtime actor (never a level spawn,
 //          never counted as a kill): it RISES (marked on the ground first, AnimState 'rise') and drifts rather than walks;
 //          light and fragile; its one attack is a marked strike ('wispStrike'); it fades out ('dissolve') when killed or
 //          when the fight ends. Characters draws a look distinct from the phantom and the Ronin.
+// 'berserker' — a lean brute with two cleavers (user, 2026-12-22: "to prep you for bandit king"): the King's rush, leaping
+//               chop and cleaver combo in a smaller form, each ending in an opening. Alone or in a turn-taking pair.
 // 'heavy' — blue-armoured samurai foot soldier (user, 2026-12-18): heavy samurai armour, large two-handed katana (nōdachi),
 //           slow, heavy telegraphed attacks that cost 2 hearts (pips); guards fort fronts / gates. Not stealthy, not a climber.
 

@@ -1,0 +1,317 @@
+// THE BERSERKER: his attacks, his openings, the pair's turns, and the basics every enemy has.
+import { describe, expect, it } from 'vitest';
+import type { HitInfo } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { distXZ, type Vec3 } from '../../core/math';
+import { findAssassinationTarget, isMajorEnemy } from '../shared/perception';
+import { AMBUSH, KNOCKDOWN } from '../shared/tuning';
+import { arenaLevel, arenaSpawns } from './arena';
+import { BERSERKER as B, type BerserkerAttack } from './index';
+import { alert, at, flat, setup, solid, spawn, zone, type World } from './testkit';
+
+const hitOf = (w: World, extra: Partial<HitInfo> = {}): HitInfo => ({ attackerId: w.player.id, kind: 'swipe', damage: 10, knockback: at(0, 0, 0), pos: { ...w.player.pos }, heavy: false, ...extra });
+/** A player who cannot die, standing where he is put. */
+const immortal = (w: World, pos?: Vec3) => () => {
+  w.player.health.hp = w.player.health.max;
+  if (pos) {
+    Object.assign(w.player.pos, pos);
+    Object.assign(w.player.vel, at(0, 0, 0));
+  }
+};
+function startAt(attack: BerserkerAttack, d: number, level = flat()) {
+  const w = setup([spawn(701, at(0, 0, d))], at(0, 0, 0), level);
+  const b = w.berserkers()[0];
+  w.step();
+  expect(b.debugStart(w.ctx(), attack)).toBe(true);
+  return { w, b };
+}
+/** Steps until `ok`, or throws. Returns the seconds it took. */
+function until(w: World, ok: () => boolean, max = 5, each?: () => void): number {
+  for (let t = 0; t < max; t += FIXED_DT) {
+    if (ok()) return t;
+    each?.();
+    w.step();
+  }
+  throw new Error('never happened');
+}
+
+describe('his three attacks', () => {
+  const rows: [BerserkerAttack, number, string, number, number][] = [
+    ['rush', 7, 'rush', B.rush.telegraph, B.rush.recover],
+    ['chop', 6, 'slam', B.chop.telegraph, B.chop.recover],
+    ['combo', 2, 'slash', B.combo.telegraph, B.combo.recover],
+  ];
+  it.each(rows)('%s: its tell at full length, one strike, then its whole opening', (attack, d, kind, tell, recover) => {
+    const { w, b } = startAt(attack, d);
+    const keep = immortal(w);
+    expect(w.events('enemyTelegraph')[0].p).toMatchObject({ enemyId: 701, kind, duration: tell });
+    expect(b.view()).toMatchObject({ ninjaClass: 'berserker', anim: 'windup', telegraph: kind, height: 1.9, radius: 0.42 });
+    expect(until(w, () => b.debug().action !== 'tell', 2, keep)).toBeCloseTo(tell, 1);
+    until(w, () => b.debug().action === 'recover', 3, keep);
+    // hits in the opening hurt him and never shorten it
+    const hp = b.hp();
+    const open = until(w, () => b.debug().action !== 'recover', 3, () => {
+      keep();
+      if (b.hp() === hp) b.receiveHit(hitOf(w, { heavy: true }), w.ctx());
+    });
+    expect(open).toBeCloseTo(recover, 1);
+    expect(b.hp()).toBe(hp - 10);
+  });
+
+  it('they cost what the table says, once each', () => {
+    for (const [attack, d, , , ] of rows) {
+      const { w, b } = startAt(attack, d);
+      w.player.health.max = w.player.health.hp = 50;
+      until(w, () => b.debug().action === 'recover' || b.debug().action === 'stun', 4);
+      const hits = w.events('hit', (p) => p.targetId === w.player.id).map((e) => e.p.damage);
+      if (attack === 'rush') expect(hits).toEqual([B.rush.damage]);
+      if (attack === 'chop') expect(hits).toEqual([B.chop.damage]);
+      if (attack === 'combo') {
+        expect(hits.length).toBeGreaterThanOrEqual(1);
+        expect(new Set(hits)).toEqual(new Set([B.combo.damage]));
+        expect(w.events('swipe', (p) => p.ownerId === 701).map((e) => e.p.comboIndex)).toEqual([0, 1]);
+      }
+    }
+  });
+
+  it('the rush holds the heading it started with: a player who steps aside during the run is missed', () => {
+    const { w, b } = startAt('rush', 8);
+    until(w, () => b.debug().action === 'rush');
+    Object.assign(w.player.pos, at(2, 0, 0));
+    until(w, () => b.debug().action === 'recover');
+    expect(w.events('hit', (p) => p.targetId === w.player.id)).toEqual([]);
+    expect(Math.abs(b.pos.x)).toBeLessThan(0.3);
+  });
+
+  it('a wall stuns him, and he takes half as much again while stunned', () => {
+    const { w, b } = startAt('rush', 6, flat([solid(-4, 0, -3, 4, 4, -2)]));
+    until(w, () => b.debug().action === 'rush');
+    Object.assign(w.player.pos, at(3, 0, 3));
+    until(w, () => b.debug().action === 'stun');
+    expect(w.events('wallContact').length).toBe(1);
+    const hp = b.hp();
+    b.receiveHit(hitOf(w), w.ctx());
+    expect(hp - b.hp()).toBeCloseTo(10 * B.stunDamageMul, 5);
+    expect(until(w, () => b.debug().action !== 'stun')).toBeCloseTo(B.rush.wallStun, 1);
+  });
+
+  it('the rush stops short of a drop, deep water and a kill zone', () => {
+    const cliff = flat([], [], (_x, z) => (z < -1 ? -8 : 0));
+    const water = flat([], [zone('deepWater', -20, -2, -20, 20, 0.5, -1)]);
+    const kill = flat([], [zone('killVolume', -20, -2, -20, 20, 2, -1)]);
+    for (const level of [cliff, water, kill]) {
+      const { w, b } = startAt('rush', 6, level);
+      until(w, () => b.debug().action === 'recover', 3, immortal(w));
+      expect(b.pos.z).toBeGreaterThan(-1.2);
+      w.run(1.5, immortal(w));
+      expect(b.alive()).toBe(true);
+      expect(b.pos.y).toBeGreaterThan(-0.5);
+    }
+  });
+
+  it('the chop marks its landing, lights it before the damage and clears it after; a kill in the air calls it off', () => {
+    const { w, b } = startAt('chop', 6);
+    until(w, () => b.debug().action === 'recover', 3, immortal(w));
+    const order = w.log.filter((e) => ['groundTell', 'groundTellLit', 'hit', 'groundTellEnd', 'groundTellCancel'].includes(e.type)).map((e) => e.type);
+    expect(order).toEqual(['groundTell', 'groundTellLit', 'hit', 'groundTellEnd']);
+    const tell = w.events('groundTell')[0];
+    expect(w.events('groundTellLit')[0].time - tell.time).toBeGreaterThanOrEqual((tell.p.dangerStart as number) - 1.5 * FIXED_DT);
+
+    const { w: w2, b: b2 } = startAt('chop', 6);
+    until(w2, () => b2.debug().action === 'leap');
+    w2.run(0.1);
+    b2.receiveHit(hitOf(w2, { damage: 500 }), w2.ctx());
+    w2.run(1);
+    expect(w2.events('groundTellCancel').length).toBe(1);
+    expect(w2.events('groundTellLit').length).toBe(0);
+    expect(w2.events('hit', (p) => p.targetId === w2.player.id)).toEqual([]);
+  });
+
+  it('a light hit never stops a tell; a heavy one does early, not late', () => {
+    const { w, b } = startAt('rush', 7);
+    w.run(0.1);
+    b.receiveHit(hitOf(w), w.ctx());
+    expect(b.debug().action).toBe('tell');
+    b.receiveHit(hitOf(w, { heavy: true }), w.ctx());
+    expect(b.debug().action).toBe('stagger');
+    const { w: w2, b: b2 } = startAt('rush', 7);
+    w2.run(B.rush.telegraph * 0.8);
+    b2.receiveHit(hitOf(w2, { heavy: true }), w2.ctx());
+    expect(b2.debug().action).toBe('tell');
+  });
+
+  it('left to himself he uses all three, never one three times running', () => {
+    const w = setup([spawn(701, at(0, 0, 9))], at(0, 0, 0));
+    const b = w.berserkers()[0];
+    w.step();
+    alert(w, b);
+    let n = 0;
+    // a player who jumps between near and far
+    w.run(60, () => immortal(w, at(0, 0, Math.floor(n++ / 150) % 2 ? 6 : -6))());
+    expect(Math.min(b.stats.rush, b.stats.chop, b.stats.combo)).toBeGreaterThan(1);
+    const first = w.events('enemyTelegraph').filter((e) => (e.p.duration as number) > 0.4).map((e) => e.p.kind);
+    for (let i = 2; i < first.length; i++) expect(first[i] === first[i - 1] && first[i] === first[i - 2]).toBe(false);
+  });
+});
+
+describe('the pair', () => {
+  it('one attacks at a time, their strikes are at least 0.9 s apart, and the other stays out from behind the player', () => {
+    const w = setup(arenaSpawns('hall'), at(0, 0, -4), arenaLevel('hall'));
+    const [a, b] = w.berserkers();
+    w.step();
+    alert(w, a);
+    alert(w, b);
+    let both = 0;
+    let behind = 0;
+    let ticks = 0;
+    w.run(60, () => {
+      immortal(w)();
+      if (a.attacking() && b.attacking()) both++;
+      const [att, other] = a.attacking() ? [a, b] : b.attacking() ? [b, a] : [null, null];
+      if (att && other && other.debug().waiting && distXZ(other.pos, w.player.pos) < B.pair.ringMax) {
+        ticks++;
+        const p = w.player.pos;
+        const u = { x: p.x - att.pos.x, z: p.z - att.pos.z };
+        const v = { x: other.pos.x - p.x, z: other.pos.z - p.z };
+        const cos = (u.x * v.x + u.z * v.z) / (Math.hypot(u.x, u.z) * Math.hypot(v.x, v.z) || 1);
+        if (cos > Math.cos((40 * Math.PI) / 180)) behind++;
+      }
+    });
+    expect(both).toBe(0);
+    expect(ticks).toBeGreaterThan(100);
+    expect(behind / ticks).toBeLessThan(0.1);
+    const strikes = w.log.filter((e) => (e.type === 'swipe' && [701, 702].includes(e.p.ownerId as number)) || (e.type === 'groundTellLit') || (e.type === 'hit' && e.p.kind === 'enemyRush')).map((e) => ({ t: e.time, by: (e.p.ownerId ?? e.p.attackerId) as number }));
+    expect(new Set(strikes.map((s) => s.by)).size).toBe(2); // both of them fight
+    for (let i = 1; i < strikes.length; i++) if (strikes[i].by !== strikes[i - 1].by) expect(strikes[i].t - strikes[i - 1].t).toBeGreaterThanOrEqual(0.9 - 2 * FIXED_DT);
+  });
+
+  it('with two bandits nobody strikes within 0.25 s of another', () => {
+    const w = setup(arenaSpawns('yard'), at(0, 0, 0), arenaLevel('yard'));
+    w.step();
+    for (const a of w.sim.actors) if (a !== w.player) alert(w, a as never);
+    w.run(40, immortal(w));
+    const hits = w.events('hit', (p) => p.targetId === w.player.id).map((e) => ({ t: e.time, by: e.p.attackerId }));
+    expect(hits.length).toBeGreaterThan(5);
+    for (let i = 1; i < hits.length; i++) if (hits[i].by !== hits[i - 1].by) expect(hits[i].t - hits[i - 1].t).toBeGreaterThanOrEqual(0.25 - 1e-6);
+  });
+});
+
+describe('ground', () => {
+  it.each([1.2, 1.7, 3, 5])('he comes down from a %s m block to a player at its foot, and walks home afterwards', (h) => {
+    const w = setup([spawn(701, at(0, h, 0))], at(0, 0, -2.6), flat([solid(-1.5, 0, -1.5, 1.5, h, 1.5)]));
+    const b = w.berserkers()[0];
+    w.step();
+    alert(w, b);
+    until(w, () => b.pos.y < 0.3 && b.debug().action === 'none', 12, immortal(w));
+    expect(b.alive()).toBe(true);
+  });
+
+  it('knocked off his post he finds the way back to it round a wall', () => {
+    const w = setup([spawn(701, at(0, 0, 8), 0)], at(0, 0, -8), flat([solid(-6, 0, 0, 6, 4, 0.6)]));
+    const b = w.berserkers()[0];
+    w.step();
+    Object.assign(b.pos, at(0, 0, -3));
+    alert(w, b);
+    w.run(1, immortal(w));
+    w.player.health.hp = 0; // he falls: the fight is over
+    until(w, () => distXZ(b.pos, at(0, 0, 8)) < 0.5, 25);
+    expect(b.awareness()).toBe('unaware');
+  });
+
+  it('a player on a pillar he cannot reach is not stood under: he goes out of sight', () => {
+    const w = setup([spawn(701, at(0, 0, 7))], at(0, 6, 0), flat([solid(-0.8, 0, -0.8, 0.8, 6, 0.8), solid(8, 0, 4, 9, 5, 10)]));
+    const b = w.berserkers()[0];
+    w.step();
+    alert(w, b);
+    let hidden = 0;
+    w.run(12, () => {
+      immortal(w, at(0, 6, 0))();
+      const p = w.player.pos;
+      if (w.sim.time > 6 && !w.sim.physics.lineOfSight(at(p.x, p.y + 1.5, p.z), at(b.pos.x, b.pos.y + 1.2, b.pos.z))) hidden++;
+    });
+    expect(hidden * FIXED_DT).toBeGreaterThan(2);
+  });
+
+  it('he starts no attack at a player on a shrine', () => {
+    const level = flat();
+    level.checkpoints = [{ id: 1, pos: at(0, 0, 0), radius: 4, shrine: true } as never];
+    const w = setup([spawn(701, at(0, 0, 6))], at(0, 0, 0), level);
+    w.step();
+    alert(w, w.berserkers()[0]);
+    w.run(8, immortal(w));
+    expect(w.events('enemyTelegraph')).toEqual([]);
+  });
+});
+
+describe('the basics', () => {
+  it('he is a major enemy: no assassination, but the first blow from behind while unaware does double', () => {
+    const w = setup([spawn(701, at(0, 0, 3), 0)], at(0, 0, 1.6));
+    const b = w.berserkers()[0];
+    w.step();
+    expect(isMajorEnemy(b)).toBe(true);
+    expect(findAssassinationTarget(w.ctx(), w.player)).toBeNull();
+    b.receiveHit(hitOf(w), w.ctx());
+    expect(B.hp - b.hp()).toBe(10 * AMBUSH.damageMul);
+    expect(b.awareness()).toBe('alert');
+  });
+
+  it('he notices, loses the player, searches and goes home', () => {
+    const w = setup([spawn(701, at(0, 0, 8))], at(0, 0, 0));
+    const b = w.berserkers()[0];
+    until(w, () => b.awareness() === 'alert', 4, immortal(w));
+    w.run(1, immortal(w));
+    until(w, () => b.awareness() === 'unaware' && distXZ(b.pos, at(0, 0, 8)) < 0.5, 40, immortal(w, at(50, 0, -50)));
+    expect(w.events('awareness').map((e) => e.p.level)).toContain('searching');
+  });
+
+  it('a finisher executes him only when he is down or staggered at half health or less', () => {
+    const w = setup([spawn(701, at(0, 0, 5))], at(0, 0, 0));
+    const b = w.berserkers()[0];
+    w.step();
+    alert(w, b);
+    w.run(0.5, immortal(w));
+    b.receiveHit(hitOf(w, { kind: 'legSweep' }), w.ctx());
+    expect(b.debug().action).toBe('down');
+    expect(b.finishable()).toBe(false);
+    b.receiveHit(hitOf(w, { damage: B.hp * 0.5 }), w.ctx());
+    expect(b.finishable()).toBe(true);
+    expect(b.receiveHit(hitOf(w, { kind: 'finisher' }), w.ctx())).toMatchObject({ killed: true, executed: true });
+    expect(b.view().anim).toBe('finished');
+  });
+
+  it('a leg sweep puts him down once, then he is immune for a while', () => {
+    const w = setup([spawn(701, at(0, 0, 8))], at(0, 0, 0));
+    const b = w.berserkers()[0];
+    w.step();
+    alert(w, b);
+    b.receiveHit(hitOf(w, { kind: 'legSweep', damage: 1 }), w.ctx());
+    expect(b.debug().action).toBe('down');
+    const down = until(w, () => b.debug().action !== 'down' && b.debug().action !== 'getUp', 3, immortal(w));
+    expect(down).toBeCloseTo(KNOCKDOWN.down + KNOCKDOWN.getUp, 1);
+    b.receiveHit(hitOf(w, { kind: 'legSweep', damage: 1 }), w.ctx());
+    expect(b.debug().action).not.toBe('down');
+  });
+
+  it('at rest he may sleep; noticing anything ends it', () => {
+    const w = setup([spawn(701, at(0, 0, 40), 0)], at(0, 0, -40));
+    const b = w.berserkers()[0];
+    w.run(0.5);
+    expect(b.canSleep(w.ctx())).toBe(true);
+    b.notice(w.ctx(), at(0, 0, 30), 'noise');
+    expect(b.canSleep(w.ctx())).toBe(false);
+  });
+
+  it('ids are unique while he lives, and free again once he is retired', () => {
+    const w = setup([spawn(701, at(0, 0, 8)), spawn(701, at(3, 0, 8))], at(0, 0, -30));
+    expect(() => w.step()).toThrow(/second live actor/);
+    const w2 = setup([spawn(701, at(0, 0, 8))], at(0, 0, -30));
+    const b = w2.berserkers()[0];
+    w2.step();
+    b.retire(w2.ctx());
+    expect(b.gone()).toBe(true);
+    const again = setup([spawn(701, at(0, 0, 8))], at(0, 0, -30)).berserkers()[0];
+    w2.sim.actors = [w2.player, again];
+    w2.run(0.2);
+    expect(again.alive()).toBe(true);
+  });
+});
