@@ -11,6 +11,7 @@ import { bridgeTop, FALLS_CHERRIES, SUMMER_TOWN, SUMMER_TOWN_ON, tallBoulder, TO
 import { FALLS_HILL_ON } from '../fallsHill';
 import { HOUSE_GROUPS } from './summerFights';
 import { RING_GROUND_ON } from '../ringGround';
+import { STRETCH_OF } from '../stretch';
 import { OLD_ROAD, TOWN_ROAD, TOWN_ROAD_ID, TOWN_TAKES } from './summerRoad';
 
 const build = (on: boolean, seed = 1, shut: TownGate[] = []): Level => {
@@ -70,11 +71,19 @@ describe('the walled village (rough version)', () => {
   it('on: appended as one late block; every solid that stays keeps its id and box', () => {
     const a = build(false);
     const b = build(true);
-    const mine = b.solids.filter((s) => s.id > Math.max(...a.solids.map((q) => q.id)));
+    // (the palace is built after every late structure and counts on from the highest id there is: its own solids are compared apart)
+    const palace = (l: Level) => new Set((STRETCH_OF.get(l)?.replaced ?? []).filter((q) => q.kind === 'solid' && q.added).map((q) => Number(q.id)));
+    const [pa, pb] = [palace(a), palace(b)];
+    const [sa, sb] = [a.solids.filter((s) => !pa.has(s.id)), b.solids.filter((s) => !pb.has(s.id))];
+    const top = Math.max(...sa.map((q) => q.id));
+    const mine = sb.filter((s) => s.id > top);
     expect(lateBlockProblems(b, mine)).toEqual([]);
-    const was = new Map(a.solids.map((s) => [s.id, s]));
-    for (const s of b.solids) if (was.has(s.id)) expect(same(s, was.get(s.id)), `solid ${s.id}`).toBe(true);
-    const gone = a.solids.filter((s) => !b.solids.some((q) => q.id === s.id));
+    const [xa, xb] = [a.solids.filter((s) => pa.has(s.id)), b.solids.filter((s) => pb.has(s.id))];
+    expect(xb.length, "the palace's own solids").toBe(xa.length);
+    for (const [k, s] of xb.entries()) expect(same({ ...s, id: 0 }, { ...xa[k], id: 0 }) && s.id === xa[k].id + mine.length, `the palace's solid ${xa[k].id}, moved on by our ${mine.length}`).toBe(true);
+    const was = new Map(sa.map((s) => [s.id, s]));
+    for (const s of sb) if (was.has(s.id)) expect(same(s, was.get(s.id)), `solid ${s.id}`).toBe(true);
+    const gone = sa.filter((s) => !sb.some((q) => q.id === s.id));
     // what goes: plants and boulders, and the two farmhouses whose roofs were steps over the wall
     const scatter = ['trunk', 'rock', 'outcrop'];
     const houses = gone.filter((s) => !scatter.includes(s.tag ?? ''));
