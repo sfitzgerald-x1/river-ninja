@@ -1530,7 +1530,10 @@ export class BanditActor implements EnemyActor, HoldMember {
    * maxDrop past his own level and never over the blades' limit (STEER.maxDrop). Hazards are refused as ever.
    */
   private trackLedge(ctx: SimContext): void {
-    if (!this.grounded) return; // (in the air: whatever it was when it left the ground)
+    if (!this.grounded) {
+      if (!this.ledged) this.ledgeT = 0; // (a hop starts the count again; a descent under way is not broken off)
+      return;
+    }
     const up = this.preyBelow(ctx) > BANDIT_AI.swingDy;
     this.ledgeT = up ? this.ledgeT + ctx.dt : 0;
     this.ledged = up && this.ledgeT >= BANDIT_AI.ledgeAfter - 1e-9;
@@ -1585,6 +1588,20 @@ export class BanditActor implements EnemyActor, HoldMember {
       if (Math.hypot(x - tp.x, z - tp.z) < Math.min(start, 2 * R) - 0.05) return false;
     }
     return true;
+  }
+  /** Walk off to the landing `q` below: done only once it has really LEFT the edge. Its body is held up by the lip until it
+   *  is a whole radius past it, so near `q` it walks on, straight at it, where a walk would count as arrived. */
+  private stepOff(ctx: SimContext, q: Vec3, speed: number): SteerResult {
+    const r = this.moveTo(ctx, q, speed, 0.2);
+    if (r !== 'arrived' || !this.grounded || this.pos.y - q.y <= BANDIT_AI.swingDy) return r;
+    const dx = q.x - this.pos.x;
+    const dz = q.z - this.pos.z;
+    const l = Math.hypot(dx, dz);
+    if (l < 1e-3) return r;
+    const v = Math.min(BANDIT_AI.windupShuffle, l / ctx.dt);
+    this.wish = { x: (dx / l) * v, z: (dz / l) * v };
+    this.jumpWish = false;
+    return 'moving';
   }
   /** COMING DOWN, no landing beside him (he stands under the deck it is on, say): the nearest edge it can walk straight to
    *  and step off, out to comeDownReach — the point just past it. Asked once per detour, not every step. */
@@ -1843,7 +1860,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (this.ledged && this.grounded && dy < -BANDIT_AI.swingDy && dxz <= BANDIT_AI.comeDownNear) {
       const spot = this.landingBeside(ctx, tp);
       this.releaseMelee();
-      if (spot && this.moveTo(ctx, spot, Math.min(BANDIT.chaseSpeed, 4.5), 0.2) === 'blocked') this.noProgressT += ctx.dt;
+      if (spot && this.stepOff(ctx, spot, Math.min(BANDIT.chaseSpeed, 4.5)) === 'blocked') this.noProgressT += ctx.dt;
       this.trackProgress(ctx, tp, spot ? distXZ(this.pos, spot) : dxz);
       this.trackStall(ctx);
       return;

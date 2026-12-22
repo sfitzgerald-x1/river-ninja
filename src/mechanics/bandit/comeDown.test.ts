@@ -171,6 +171,99 @@ describe('COMING DOWN: the review of 1a23aaaa', () => {
   });
 });
 
+describe('COMING DOWN: the review of 5dd59506', () => {
+  type Peek = { grounded: boolean; ledged: boolean; ledgeT: number; detour: Vec3 | null; vel: Vec3; landingBeside(...a: unknown[]): Vec3 | null };
+  const stage = (box: ReturnType<typeof box3>, from: Vec3, him: Vec3) => {
+    const w = setupReal([spawn(900, from, 0)], him, flatLevel([solid(box)]), 0, { check: false, autoRespawn: false });
+    const b = w.bandits()[0];
+    const peek = b as unknown as Peek;
+    const step = () => {
+      b.relay(w.ctx(), { ...w.player.pos }, w.sim.time);
+      holdAt(w.player as unknown as Held, him);
+      w.step();
+    };
+    return { w, b, peek, step };
+  };
+  /** The longest it stood still with its middle past the edge (z > edge), still held up by the lip; when it was down. */
+  const lip = (s: ReturnType<typeof stage>, edge: number) => {
+    let run = 0, longest = 0, down = Infinity;
+    for (let i = 0; i < 6 * 60 && down === Infinity; i++) {
+      s.step();
+      if (s.b.pos.y < 0.3) down = (i + 1) * FIXED_DT;
+      const held = s.peek.grounded && s.b.pos.y > 1 && s.b.pos.z > edge && Math.hypot(s.peek.vel.x, s.peek.vel.z) < 0.1;
+      run = held ? run + FIXED_DT : 0;
+      longest = Math.max(longest, run);
+    }
+    return { longest, down };
+  };
+  for (const past of [0.37, 0.38, 0.39, 0.4]) {
+    it(`a landing ${past} m past a square edge, walked straight to: it never stops on the lip`, () => {
+      // the nearest spot beside him lies 1.4 m from him, straight toward it
+      const s = stage(box3(-2, -1, -2, 2, 1.6, 2), at(0, 1.61, 1), at(0, 0.01, 2 + past + 1.4));
+      const own = s.peek.landingBeside.bind(s.b);
+      let first: Vec3 | null = null;
+      s.peek.landingBeside = (...a) => {
+        const q = own(...a);
+        first ??= q;
+        return q;
+      };
+      const r = lip(s, 2);
+      console.log(`[come down] landing ${past} m past, direct: spot ${((first as Vec3 | null)?.z ?? NaN) - 2} past; longest on the lip ${r.longest.toFixed(2)} s, down at ${r.down.toFixed(2)} s`);
+      expect((first as Vec3 | null)!.z - 2).toBeCloseTo(past, 2);
+      expect(r.longest).toBeLessThan(0.1);
+      expect(r.down).toBeLessThan(3);
+    });
+    it(`a landing ${past} m past a square edge, by the detour (he stands under the deck): it never stops on the lip`, () => {
+      const z = 5 - (2.5 - past); // (it looks for the edge in 0.5 m steps from where it stands)
+      const s = stage(box3(-5, 2.4, -5, 5, 2.6, 5), at(0, 2.61, z), at(0.2, 0.01, z));
+      let first: Vec3 | null = null;
+      const step = s.step;
+      s.step = () => {
+        step();
+        if (!first && s.peek.detour) first = { ...s.peek.detour };
+      };
+      const r = lip(s, 5);
+      console.log(`[come down] landing ${past} m past, detour: spot ${((first as Vec3 | null)?.z ?? NaN) - 5} past; longest on the lip ${r.longest.toFixed(2)} s, down at ${r.down.toFixed(2)} s`);
+      expect((first as Vec3 | null)!.z - 5).toBeCloseTo(past, 2);
+      expect(r.longest).toBeLessThan(0.1);
+      expect(r.down).toBeLessThan(4);
+    });
+  }
+
+  it('0.3 s on one perch, a hop, then the next: the half second starts again; a full one on the second perch counts', () => {
+    const w = setupReal([spawn(900, at(-0.4, 1.61, 0), 0)], at(0, 0.01, 1.4), flatLevel([solid(box3(-2, -1, -0.6, 0, 1.6, 0.6)), solid(box3(0, -1, -0.6, 2, 1.6, 0.6))]), 0, { check: false, autoRespawn: false });
+    const b = w.bandits()[0];
+    const peek = b as unknown as Peek;
+    const step = () => {
+      b.relay(w.ctx(), { ...w.player.pos }, w.sim.time);
+      holdAt(w.player as unknown as Held, at(0, 0.01, 1.4));
+      w.step();
+    };
+    for (let i = 0; i < 120 && peek.ledgeT < 0.3 - 1e-6; i++) step();
+    expect(peek.ledgeT).toBeCloseTo(0.3, 2);
+    expect(peek.ledged).toBe(false);
+    peek.vel.y = 6;
+    let air = 0;
+    do {
+      peek.vel.x = 2.5;
+      step();
+      if (!peek.grounded) air++;
+    } while (!peek.grounded && air < 60);
+    peek.vel.x = 0;
+    expect(air, 'it hopped').toBeGreaterThan(8);
+    expect(b.pos.x, 'onto the next perch').toBeGreaterThan(0);
+    expect(b.pos.y).toBeGreaterThan(1.5);
+    let t = 0;
+    while (!peek.ledged && t < 2) {
+      step();
+      t += FIXED_DT;
+    }
+    console.log(`[come down] hop: on a ledge ${t.toFixed(2)} s after landing on the second perch`);
+    expect(t).toBeGreaterThan(0.4);
+    expect(t).toBeLessThan(0.6);
+  });
+});
+
 describe('COMING DOWN: an ordinary fight is not a ledge', () => {
   it('a bandit in the air (jumping a crate toward him) is never taken for one on a ledge: its way and its drop limit are the ordinary ones', () => {
     const w = setupReal([spawn(900, at(0, 0, 5), Math.PI)], at(0, 0.01, 0), flatLevel([solid(box3(-6, 0, 2, 6, 1.1, 2.8))]), 0, { check: false, autoRespawn: false });
