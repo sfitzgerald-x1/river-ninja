@@ -77,6 +77,7 @@ const TABLE: Record<string, Row> = {
   'phantom/phantom.ts::leapStep': { n: 2, cats: ["gate-B", "arc-step"], why: "capArrive.test.ts › the phantom's leap (landingPoseFree at the landing)" },
   'phantom/phantom.ts::materialize': { n: 2, cats: ["gate-B", "clears-grounded"], why: "capSites.test.ts › appear standable (findRestSpot → spotOk, same tick); capArrive2.test.ts › GROUP › phantom" },
   'phantom/phantom.ts::receiveHit': { n: 4, cats: ["clears-grounded"] },
+  'phantom/phantom.ts::updateBody': { n: 2, cats: ["gate-A"], why: "the sleeper held at its rest spot (huntRestSpot, picked through placeOnGround: never on a cap): capSites.test.ts › placeOnGround" },
   'phantom/phantom.ts::rehide': { n: 1, cats: ["not-a-body"], why: "hidden (no body) at its post until it materializes" },
   'phantom/phantom.ts::startLeap': { n: 1, cats: ["clears-grounded"] },
   'phantom/phantom.ts::startTell': { n: 2, cats: ["gate-B"], why: "capSites.test.ts › appear standable (spotOk re-checks the mark on the arrival tick, every branch)" },
@@ -172,7 +173,7 @@ export const SUPPORT_HEIGHTS: Record<string, string> = {
 type FS = { readdirSync(p: string, o: { recursive: boolean }): string[]; readFileSync(p: string, e: string): string };
 const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as FS;
 const ROOT = decodeURIComponent(new URL('../', import.meta.url).pathname);
-const EXCL = /(\.test\.ts$|testkit|\/testing\/|probekit|botkit\.ts$|kingkit\.ts$|review-sleep-kit\.ts$|reviewer-fair-kit\.ts$)/;
+const EXCL = /(\.test\.ts$|testkit|\/testing\/|probekit|botkit\.ts$|kingkit\.ts$|huntkit\.ts$|review-sleep-kit\.ts$|reviewer-fair-kit\.ts$)/;
 const MEMBER = /^  (?:(?:private|public|protected|static|async|readonly|override|get|set)\s+)*(\w+)\s*(?:<[^>]*>)?\(/;
 const TOPFN = /^(?:export\s+)?(?:async\s+)?function\s+(\w+)/;
 const CLS = /^(?:export\s+)?(?:abstract\s+)?class\s+(\w+)/;
