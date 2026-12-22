@@ -22,7 +22,7 @@ import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
-import { HeartTracker } from './hearts';
+import { HeartTracker, enterWithHearts } from './hearts';
 import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
@@ -411,9 +411,8 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
   sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: spawnYaw, reason, duration: SPAWN_DURATION });
-  // the heart max for this (re)spawn / resume / restore: set, nothing healed, no message (a restored run's counted kills
-  // came back with run.restore above)
-  sim.events.emit('maxHealthUp', hearts.sync(run.uniqueKills));
+  // the hearts he has earned (a restored run's counted kills came back with run.restore above): full at a page's start
+  enterWithHearts(hearts, run.uniqueKills, reason, player, sim.events);
 }
 sim.events.on('playerRespawn', () => playerSpawn('respawn'));
 
@@ -846,9 +845,9 @@ function withCappedCompile<R>(fn: () => R): R {
 }
 const bounded = (p: Promise<void> | undefined): Promise<void> =>
   p ? Promise.race([p.catch(() => undefined), new Promise<void>((r) => setTimeout(r, LOAD_CAP_MS))]) : Promise.resolve();
-bootStage('waking the ninja…', BOOT.models);
+bootStage('grinding the ink…', BOOT.models);
 void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
-  .then(() => bootStage('grinding ink…', BOOT.warm))
+  .then(() => bootStage('summoning the ninja…', BOOT.warm))
   .then(() => frames(2)) // one chars.sync builds the actors
   // off-scene render paths (the ponds' mirror scenes into their own targets) are warmed too
   // material variants a fight switches into later (the cleaver's thrown material, Phase's translucent body): perf found
