@@ -216,8 +216,11 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
 
   // the trails — densified to 1 m where the ground under them is steeper than 40° (on a seed whose scattered ground does
   // so: seed 3's J6 → J7, the movement coder's row), each such point moved sideways (≤ 3 m) to the nearest gentler ground
-  const walkable = (pts: readonly (readonly [number, number])[]): [number, number][] => {
-    const gentle = (x: number, z: number) => hf.slopeDeg(x, z) <= 40;
+  // (`limit`: the steepest ground it may cross, deg; `room`: m to each side as gentle — the side trails go round a bank the
+  // lit way's rule would let them climb, and fall back to that rule where no such way is left)
+  const walkable = (pts: readonly (readonly [number, number])[], limit = 40, room = 0): [number, number][] => {
+    const soft = (x: number, z: number) => hf.slopeDeg(x, z) <= limit;
+    const gentle = (x: number, z: number) => soft(x, z) && (!room || (soft(x + room, z) && soft(x - room, z) && soft(x, z + room) && soft(x, z - room)));
     const steepOn = (ax: number, az: number, bx: number, bz: number) => {
       const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.25));
       for (let k = 0; k <= n; k++) if (!gentle(ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n)) return true;
@@ -239,6 +242,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       // names it)
       const way = gentleWay(ax, az, bx, bz);
       if (way) for (const q of way) out.push([r3(q[0]), r3(q[1])]);
+      else if (limit < 40) out.push(...walkable([[ax, az], [bx, bz]]).slice(1));
       else out.push([bx, bz]);
     }
     return out;
@@ -347,7 +351,15 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       from = k;
     }
   }
-  for (const t of FOREST_DESIGN.trails) if (!line.has(`${t.a}-${t.b}`)) line.set(`${t.a}-${t.b}`, smoothWay([at.get(t.a)!, ...drawn(t).slice(1, -1), at.get(t.b)!]).map(r3p));
+  // (in the glade the lit way passes to one side of its middle: a side trail leaves from the way's nearest point)
+  const lit0 = FOREST_DESIGN.trails.filter((t) => t.lit).flatMap((t) => line.get(`${t.a}-${t.b}`)!);
+  const joins = (id: string, next: readonly [number, number]): [number, number] =>
+    FOREST_DESIGN.nodes.find((n) => n.id === id)!.kind !== 'glade' ? at.get(id)! : lit0.reduce((b, q) => (Math.hypot(q[0] - next[0], q[1] - next[1]) < Math.hypot(b[0] - next[0], b[1] - next[1]) ? q : b));
+  for (const t of FOREST_DESIGN.trails) {
+    if (line.has(`${t.a}-${t.b}`)) continue;
+    const ends = [joins(t.a, t.pts[1]), joins(t.b, t.pts[t.pts.length - 2])] as const;
+    line.set(`${t.a}-${t.b}`, smoothWay(walkable([ends[0], ...t.pts.slice(1, -1), ends[1]], 27, 1.5), { radius: 4.5 }).map(r3p));
+  }
 
   const lit = new Set<string>();
   for (const t of FOREST_DESIGN.trails) if (t.lit) lit.add(`${t.a}-${t.b}`);
