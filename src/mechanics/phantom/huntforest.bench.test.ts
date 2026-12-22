@@ -206,7 +206,7 @@ interface Out {
   offTrail: { steps: number; off: number };
   /** (P_SEE) strikes he was dealt: seen by b's rule; first seen after his roll was due; chest in clear view ≥ 0.1 s; never in
    *  the frame; in the frame but never clear; and his pips by strikes seen / unseen */
-  see: { strikes: number; seen: number; late: number; chest: number; outOfFrame: number; hidden: number; pipsSeen: number; pipsUnseen: number; looks: number; himOff: number; beforeLaunch: number; hitBy: Record<'early' | 'late' | 'noTime' | 'dice' | 'refused' | 'never' | 'covered', number>; chestIn: number; chestSolid: number; chestCane: number; chestStem: number; hitLeads: number[]; shows: number[][]; spots: { k: number; deg: number; m: number; f: number }[]; openShown: number; openCaned: number; openCanedUnseen: number; diced: number; tiers: Record<string, { n: number; caned: number; unseenAtLaunch: number; hits: number; never: number; noTime: number }>; offHits: { n: number; never: number; noTime: number }; fell: string[] };
+  see: { strikes: number; seen: number; late: number; chest: number; outOfFrame: number; hidden: number; pipsSeen: number; pipsUnseen: number; looks: number; himOff: number; beforeLaunch: number; hitBy: Record<'early' | 'late' | 'noTime' | 'dice' | 'refused' | 'never' | 'covered', number>; chestIn: number; chestSolid: number; chestCane: number; chestStem: number; hitLeads: number[]; shows: number[][]; spots: { k: number; deg: number; m: number; f: number; on: number }[]; openShown: number; openCaned: number; openCanedUnseen: number; diced: number; tiers: Record<string, { n: number; caned: number; unseenAtLaunch: number; hits: number; never: number; noTime: number }>; offHits: { n: number; never: number; noTime: number }; fell: string[]; kept: { why: 'no perceived position' | 'no search left' | 'nothing in view round it'; off: number; real: boolean }[] };
   start: { x: number; z: number };
   /** (THE CAMERA GUARD) steps whose camera stood more than CAM_GUARD m from his shoulder point; the farthest (m) */
   camFar: number;
@@ -349,6 +349,11 @@ function drawnCanes(L: Level): CaneGrid {
 const CONE = env.P_WINDOW ? env.P_WINDOW.split(',').map(Number) : null;
 if (CONE && (CONE.length !== 3 || CONE.some((n) => !(n > 0)))) throw new Error('P_WINDOW: slope,base,feather');
 const WINDOW = !!CONE, LEAN = env.P_LEAN === '1';
+/** (P_INK=1, its 09:36 UTC version) where that room stops the lean, the stem thins by up to 84 % instead */
+const INK = env.P_INK === '1';
+/** (P_READ=0.2) a STRICTER eye: he is seen only once he reads as a person, this long after his wind-up starts (Characters'
+ *  threshold on rn/characters-snow-arrival 7f666af3: frame 12, presence 0.4), and by his body: the puff does not count */
+const READ = Number(env.P_READ ?? 0);
 if (LEAN && !CONE) throw new Error('P_LEAN needs P_WINDOW');
 interface Ray { x: number; z: number; d: number; w: number }
 function hunterRay(eye: Vec3, v: { pos: Vec3; presence?: number; anim: string; animProgress: number }): Ray | null {
@@ -403,6 +408,7 @@ function drawnCaneBlocks(g: CaneGrid, eye: Vec3, q: Vec3, chest: Vec3, body: Vec
             }
             const width = Math.min(1.9, room - 0.12 - 1.1 * smooth(2.02, 3.12, room)); // (the drawing's cap: `bend.z`)
             const thinBy = 0.42 * smooth(0, 0.22, push);
+            const reach = push;
             push = Math.min(push, Math.max(0, width - 0.116));
             if (thinBy > 0) {
               // (how far up the stem the line passes it: the push grows to the knee)
@@ -410,7 +416,7 @@ function drawnCaneBlocks(g: CaneGrid, eye: Vec3, q: Vec3, chest: Vec3, body: Vec
               const tall = 6.6 + 5.8 * ((g.roots[i + 3] * 17.3) % 1), part = Math.min(1, (up + 1.3) / (0.32 * tall + 1.3));
               ox += ax * push * part;
               oz += az * push * part;
-              slim = 1 - thinBy;
+              slim = (1 - thinBy) * (INK ? 1 - 0.84 * smooth(0.01, 0.13, reach - push) : 1);
             }
           }
           const t = Math.max(0, Math.min(1, (ox * dx + oz * dz) / L2));
@@ -549,7 +555,7 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
   const tellAt = new Map<number, number>();
   const cuts = new Map<number, number>();
   const rolls: number[] = [];
-  const o: Out = { chainPips: 0, cutPips: 0, chainLit: 0, chainCrossed: 0, chainRefused: 0, chainsHeard: 0, cutTellsOpened: 0, cutTellsHeard: 0, far: [], killedAs: [], offTrail: { steps: 0, off: 0 }, see: { strikes: 0, seen: 0, late: 0, chest: 0, outOfFrame: 0, hidden: 0, pipsSeen: 0, pipsUnseen: 0, looks: 0, himOff: 0, beforeLaunch: 0, hitBy: { early: 0, late: 0, noTime: 0, dice: 0, refused: 0, never: 0, covered: 0 }, chestIn: 0, chestSolid: 0, chestCane: 0, chestStem: 0, hitLeads: [], shows: [[], [], []], spots: [], openShown: 0, openCaned: 0, openCanedUnseen: 0, diced: 0, tiers: {}, offHits: { n: 0, never: 0, noTime: 0 }, fell: [] }, start: { x: 0, z: 0 }, shelteredTells: 0, camFar: 0, camMax: 0, snareCount: null, hitsWhileDown: 0, snares: 0, trips: 0, cutsAfterTrip: 0, tripViolations: 0, pips: 0, died: false, arrived: false, t: 0, woken: 0, firstCut: '-', unwarned: 0, multiCut: 0, maxUpdating: 0, asleepUpdating: 0, tells: 0, assassinated: false, trace: 2166136261, killed: 0, waves: 0, longestLull: 0, stillTell: -1, stillDeath: -1, glade: false, walked: 0, overCap: '', maxCorpses: 0, startPips: 0, hearts: 0, windows: [], windowKills: 0, pipFrom: { target: 0, sameWave: 0, nextWave: 0, off: 0 } };
+  const o: Out = { chainPips: 0, cutPips: 0, chainLit: 0, chainCrossed: 0, chainRefused: 0, chainsHeard: 0, cutTellsOpened: 0, cutTellsHeard: 0, far: [], killedAs: [], offTrail: { steps: 0, off: 0 }, see: { strikes: 0, seen: 0, late: 0, chest: 0, outOfFrame: 0, hidden: 0, pipsSeen: 0, pipsUnseen: 0, looks: 0, himOff: 0, beforeLaunch: 0, hitBy: { early: 0, late: 0, noTime: 0, dice: 0, refused: 0, never: 0, covered: 0 }, chestIn: 0, chestSolid: 0, chestCane: 0, chestStem: 0, hitLeads: [], shows: [[], [], []], spots: [], openShown: 0, openCaned: 0, openCanedUnseen: 0, diced: 0, tiers: {}, offHits: { n: 0, never: 0, noTime: 0 }, fell: [], kept: [] }, start: { x: 0, z: 0 }, shelteredTells: 0, camFar: 0, camMax: 0, snareCount: null, hitsWhileDown: 0, snares: 0, trips: 0, cutsAfterTrip: 0, tripViolations: 0, pips: 0, died: false, arrived: false, t: 0, woken: 0, firstCut: '-', unwarned: 0, multiCut: 0, maxUpdating: 0, asleepUpdating: 0, tells: 0, assassinated: false, trace: 2166136261, killed: 0, waves: 0, longestLull: 0, stillTell: -1, stillDeath: -1, glade: false, walked: 0, overCap: '', maxCorpses: 0, startPips: 0, hearts: 0, windows: [], windowKills: 0, pipFrom: { target: 0, sameWave: 0, nextWave: 0, off: 0 } };
   const glade = hunt?.glades?.[0] ?? null;
   let restFrom = -1, rested = false;
   // (P_SEE) the strikes open on him, and what of each he has seen
@@ -620,6 +626,22 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
     if (ok) return 'a spot was free as it opened (taken too late, or by its filter)';
     return `refused: ${Object.entries(no).sort((a, b) => b[1] - a[1])[0][0]}`;
   };
+  // (the switch on) WHY A STRIKE KEPT ITS FIRST CHOICE OUT OF VIEW (the boss coder's three ways): asked inside the hunter's own
+  // `startTell`, with its own context and perceived position, just before it runs; `real`: a ring round where he REALLY is had one
+  if (seeing && ARRIVAL?.inView)
+    for (const h of w.hunters as B[]) {
+      const own = h.startTell.bind(h), A = APPEARMOD as B;
+      h.startTell = (ctx: B, target: Vec3 | null) => {
+        const ask = !h.returnFort && !h.returnPlain && !h.huntLed;
+        const found = ask && target ? !!A.searchInFrame(ctx, h, p, target, h.appearFilter())?.chosen : false;
+        const real = ask && !found ? !!A.searchInFrame(ctx, h, p, { ...p.pos }, h.appearFilter())?.chosen : false;
+        const off = target ? Math.hypot(target.x - p.pos.x, target.z - p.pos.z) : -1;
+        own(ctx, target);
+        const rec = ARRIVAL.strikes?.get(h.id);
+        if (!ask || !rec || rec.time !== ctx.time || rec.inView) return;
+        o.see.kept.push({ why: !target ? 'no perceived position' : found ? 'no search left' : 'nothing in view round it', off: +off.toFixed(2), real });
+      };
+    }
   /** after each step: each open strike, looked at from the game's camera; closed once its cut is made or it is called off */
   const look = () => {
     if (LEAN) {
@@ -661,7 +683,7 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
           o.see.shows[k].push(+(n / 35).toFixed(3));
           // (where he stands from the runner: the angle off the camera's heading, the distance)
           const hx = v.pos.x - p.pos.x, hz = v.pos.z - p.pos.z, turn = Math.atan2(hx, hz) - cam.yaw;
-          o.see.spots.push({ k, deg: Math.round((Math.atan2(Math.sin(turn), Math.cos(turn)) * 180) / Math.PI), m: +Math.hypot(hx, hz).toFixed(1), f: +(n / 35).toFixed(3) });
+          o.see.spots.push({ k, deg: Math.round((Math.atan2(Math.sin(turn), Math.cos(turn)) * 180) / Math.PI), m: +Math.hypot(hx, hz).toFixed(1), f: +(n / 35).toFixed(3), on: +(inF / 35).toFixed(3) });
         }
       }
       const presence = v.presence ?? 1, q = { x: v.pos.x, y: v.pos.y + 1.3, z: v.pos.z };
@@ -694,7 +716,8 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
       s.chestRun = chestSeen ? s.chestRun + 1 : 0;
       if (s.chestRun >= 6) s.chestLong = true;
       if (s.seen) continue;
-      if (sees({ enemy: { pos: v.pos, presence }, eye, clear }) || (h.seq === 'tell' && seesPuff({ eye, clear }, s.at))) {
+      if (READ > 0 && w.sim.time - s.t0 < READ - 1e-6) continue;
+      if (sees({ enemy: { pos: v.pos, presence }, eye, clear }) || (!READ && h.seq === 'tell' && seesPuff({ eye, clear }, s.at))) {
         s.seen = true;
         const now = w.sim.time;
         if (now > s.rollAt) s.seenLate = true;
@@ -1357,16 +1380,20 @@ describe.runIf(RUN)('THE HUNT on the real forest (journey seed 1, 48 hunters, th
             }
             console.log(`[forest ground] ${bot} · seed ${SEED} · off every trail on ${pc2(sum((q) => q.offTrail.off), sum((q) => q.offTrail.steps))} of his steps · by the ground each strike opened on (0 trail or clearing, 1 within 2.5 m of one, 2 elsewhere): ${Object.entries(all).sort().map(([k, t]) => `${k}: ${t.n} strikes, a cane before the chest ${pc2(t.caned, t.n)}, unseen at the launch ${pc2(t.unseenAtLaunch, t.n)}, hit him ${t.hits} (never seen ${t.never}, no time ${t.noTime})`).join(' · ')}`);
             const oh = { n: sum((q) => q.see.offHits.n), never: sum((q) => q.see.offHits.never), noTime: sum((q) => q.see.offHits.noTime) };
-            console.log(`[forest OFF TRAIL] ${bot} · seed ${SEED} · pace ${bot === 'caner' ? env.P_PACE ?? 4.7 : env.P_PACE ?? 'its own'} m/s · canes ${CONE ? `${LEAN ? 'leaning out of' : 'narrowed in'} World Art's window (${CONE.join(', ')})` : PART > 0 ? `parting ${PART} m round it` : 'standing'}, ${DRAWN?.count} of the ${PLANTED} planted | strikes opened on him off the trail that HIT him ${oh.n}: never seen ${oh.never}, seen too late to roll ${oh.noTime} = ${pc2(oh.never + oh.noTime, oh.n)} (the valley's bar: at most 10%) | his speed, median of the runs ${median(outs.map((q) => q.walked / q.t)).toFixed(2)} m/s`);
+            console.log(`[forest OFF TRAIL] ${bot} · seed ${SEED} · pace ${bot === 'caner' ? env.P_PACE ?? 4.7 : env.P_PACE ?? 'its own'} m/s · canes ${CONE ? `${LEAN ? `leaning${INK ? ' (thinner where they cannot)' : ''} out of` : 'narrowed in'} World Art's window (${CONE.join(', ')})` : PART > 0 ? `parting ${PART} m round it` : 'standing'}, ${DRAWN?.count} of the ${PLANTED} planted | strikes opened on him off the trail that HIT him ${oh.n}: never seen ${oh.never}, seen too late to roll ${oh.noTime} = ${pc2(oh.never + oh.noTime, oh.n)} (the valley's bar: at most 10%) | his speed, median of the runs ${median(outs.map((q) => q.walked / q.t)).toFixed(2)} m/s`);
             const n2 = sum((q) => q.see.strikes), un = sum((q) => q.see.hitBy.never + q.see.hitBy.noTime);
-            console.log(`[forest BARS] ${bot} · seed ${SEED} | (1) of the strikes that hit him off the trail, unfair (never seen, or no time to roll) ${pc2(oh.never + oh.noTime, oh.n)}: at most 10%, ${MISS ? (oh.n ? (oh.never + oh.noTime <= oh.n * 0.1 ? 'MET' : 'NOT met') : 'no hit to judge') : 'judged on the player who misses 1 in 5'} | (2) unfair hits of all strikes dealt ${un} of ${n2} (${((100 * un) / Math.max(1, n2)).toFixed(1)}%): at most 1%, ${un <= n2 * 0.01 ? 'MET' : 'NOT met'}`);
+            console.log(`[forest BARS] ${bot} · seed ${SEED}${READ ? ` · seen only from ${READ} s after he arrives, by his body` : ''} | (1) of the strikes that hit him off the trail, unfair (never seen, or no time to roll) ${pc2(oh.never + oh.noTime, oh.n)}: at most 10%, ${MISS ? (oh.n ? (oh.never + oh.noTime <= oh.n * 0.1 ? 'MET' : 'NOT met') : 'no hit to judge') : 'judged on the player who misses 1 in 5'} | (2) unfair hits of all strikes dealt ${un} of ${n2} (${((100 * un) / Math.max(1, n2)).toFixed(1)}%): at most 1%, ${un <= n2 * 0.01 ? 'MET' : 'NOT met'}`);
             const fell: Record<string, number> = {};
             for (const q of outs) for (const k of q.see.fell) fell[k] = (fell[k] ?? 0) + 1;
+            if (ARRIVAL?.inView) {
+              const K = outs.flatMap((q) => q.see.kept), of = (why3: string) => K.filter((k) => k.why === why3), em = of('nothing in view round it');
+              console.log(`[forest kept] ${bot} · seed ${SEED}: ${K.length} strikes kept a first choice out of view: no perceived position ${of('no perceived position').length}, no search left ${of('no search left').length}, nothing in view round the perceived position ${em.length}${em.length ? ` (that position off by median ${median(em.map((k) => k.off)).toFixed(2)} m, most ${Math.max(...em.map((k) => k.off)).toFixed(2)}; round his real one a spot was free ${em.filter((k) => k.real).length})` : ''}`);
+            }
             if (ARRIVAL?.inView) console.log(`[forest fell back] ${bot} · seed ${SEED}: ${sum((q) => q.see.fell.length)} of ${n2} arrivals not in view | ${Object.entries(fell).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(' · ') || '-'}`);
             console.log(`[forest outline] ${bot} · seed ${SEED} · how much of an arriving hunter in the frame shows: ${[0.2, 0.4, 0.6].map((at, k) => { const d = outs.flatMap((q) => q.see.shows[k]); return `${at} s: ${d.length} hunters, median ${(100 * median(d)).toFixed(0)}%, under half ${pc2(d.filter((x) => x < 0.5).length, d.length)}, nothing ${pc2(d.filter((x) => x === 0).length, d.length)}`; }).join(' · ')}`);
             {
-              const bands: [number, number][] = [[0, 10], [10, 20], [20, 30], [30, 45], [45, 180]], at4 = outs.flatMap((q) => q.see.spots).filter((x) => x.k === 1);
-              console.log(`[forest outline by angle] ${bot} · seed ${SEED} · 0.4 s after he arrives, off the camera's heading: ${bands.map(([a, b]) => { const d = at4.filter((x) => Math.abs(x.deg) >= a && Math.abs(x.deg) < b); return `${a}–${b}°: ${d.length}, median ${d.length ? (100 * median(d.map((x) => x.f))).toFixed(0) : '-'}%, under half ${pc2(d.filter((x) => x.f < 0.5).length, d.length)}`; }).join(' · ')}`);
+              const bands: [number, number][] = [[0, 40], [40, 140], [140, 181]], at4 = outs.flatMap((q) => q.see.spots).filter((x) => x.k === 1);
+              console.log(`[forest outline by angle] ${bot} · seed ${SEED} · 0.4 s after he arrives, off the camera's heading: ${bands.map(([a, b]) => { const d = at4.filter((x) => Math.abs(x.deg) >= a && Math.abs(x.deg) < b); return `${a}–${b}°: ${d.length}, median ${d.length ? (100 * median(d.map((x) => x.f))).toFixed(0) : '-'}%, under half ${pc2(d.filter((x) => x.f < 0.5).length, d.length)}, of them cut by the screen's edge (half or more of him in the frame would show, were it not for canes or solids: ${d.filter((x) => x.f < 0.5 && x.on >= 0.5).length}) ${d.filter((x) => x.f < 0.5 && x.on < 0.5).length}`; }).join(' · ')}`);
             }
             if (bot === 'caner') expect(sum((q) => q.offTrail.off) / Math.max(1, sum((q) => q.offTrail.steps)), 'off the trails for half his steps').toBeGreaterThan(0.5);
           }
