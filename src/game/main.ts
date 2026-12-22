@@ -660,7 +660,7 @@ if (!hud) pocOverlay('River Ninja — integrated build', [
 // Camera follow: over-the-shoulder chase that swings in behind the player while he runs forward-ish and the mouse
 // has been idle (always when the mouse is not captured), so you see where you are going without fighting the mouse.
 // It never chases sideways / backward runs (that would spiral camera-relative movement).
-// An attack on an enemy outside the picture turns the camera toward him first (attackSwing.ts); `?swing=0` leaves it out.
+// An attack on an enemy he is not looking at turns the camera toward him first (attackSwing.ts); `?swing=0` leaves it out.
 const swing = params.get('swing') === '0' ? null : new AttackSwing();
 sim.events.on('attackTurn', (e) => swing?.start(e.targetId, performance.now(), sim.time));
 sim.events.on('swipe', (e) => { if (e.ownerId === player.id) swing?.stroke(sim.time); });
@@ -688,6 +688,7 @@ function followYaw(pv: CharacterView, dt: number): { yaw: number; weight: number
 const loop = new Loop({
   step(dt) {
     const i = input.sample(dt);
+    if (swing) i.move = swing.steer(i.move, i.cameraYaw, dt); // (the keys he holds through a swing keep his direction)
     // the projection the HUD marks with, so mechanics' auto-target only picks enemies the player can see marked
     i.fovY = (stage.camera.fov * Math.PI) / 180;
     i.aspect = stage.camera.aspect;

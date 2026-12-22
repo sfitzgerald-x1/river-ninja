@@ -1500,7 +1500,8 @@ export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySl
 export type SurfaceKind = SolidMaterial | 'terrain' | 'grass' | 'water';
 
 export interface GameEvents {
-  /** A sword attack begins on an enemy outside the picture (auto-target): the camera may swing toward him. */
+  /** A sword attack begins on an enemy outside the picture, or more than 90° off his look, measured from the player
+   *  (auto-target): the camera may swing toward him. */
   attackTurn: { targetId: number; pos: Vec3 };
   /** Sword swipe started. The arc lies in the plane through `pos` with normal `planeNormal` (flat swipe: up).
    *  `dir` is the arc's BISECTOR (unit, the centre of the swept wedge); `arc` is the total swept angle (radians);

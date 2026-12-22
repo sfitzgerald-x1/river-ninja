@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { angleDiff, yawOf, type Vec3 } from '../core/math';
+import { emptyInput } from '../core/input';
+import { moveDirWorld } from '../core/contract';
+import { angleDiff, yawOf, type Vec2, type Vec3 } from '../core/math';
 import { ATTACK_SWING, AttackSwing } from './attackSwing';
 
 const ME: Vec3 = { x: 0, y: 0, z: 0 };
@@ -97,5 +99,52 @@ describe('the camera swings toward the enemy he attacks', () => {
     expect(s.frame(1 / 60, 0, ME, () => at(120), 0, true)).not.toBeNull();
     expect(s.frame(1 / 60, 0.1, ME, () => at(120), 0, false)).toBeNull();
     expect(s.active).toBe(false);
+  });
+
+  /** Where the keys send him (rad, world) in the view `yaw`. */
+  const heading = (move: Vec2, yaw: number): number => {
+    const d = moveDirWorld({ ...emptyInput(), move, cameraYaw: yaw });
+    return yawOf({ x: d.x, y: 0, z: d.z });
+  };
+  /** He holds `keys(frame)` through a swing at an enemy 150 degrees round: his heading and the view, frame by frame. */
+  const run = (keys: (i: number) => Vec2, look: (i: number) => number = () => 0, frames = 180): { h: number; yaw: number }[] => {
+    const s = new AttackSwing(), out: { h: number; yaw: number }[] = [];
+    let yaw = 0;
+    s.start(7, 0, 0);
+    for (let i = 0; i < frames; i++) {
+      yaw = s.frame(1 / 60, yaw, ME, () => at(150), look(i)) ?? yaw;
+      out.push({ h: heading(s.steer(keys(i), yaw, 1 / 60), yaw), yaw });
+    }
+    return out;
+  };
+  it('W, A, S or D held through a 120 degree swing: he runs on the way he was running, until its rest is over, then eases round', () => {
+    for (const k of [{ x: 0, y: 1 }, { x: -1, y: 0 }, { x: 1, y: 0 }, { x: 0, y: -1 }, { x: 0.7071, y: 0.7071 }]) {
+      const was = heading(k, 0), q = run(() => k), held = Math.floor((ATTACK_SWING.rest + 0.4) * 60); // (this swing takes 0.44 s)
+      expect(Math.abs(q[60].yaw)).toBeGreaterThan(2);
+      for (let i = 0; i < held; i++) expect(Math.abs(angleDiff(q[i].h, was)), `frame ${i}`).toBeLessThan(1e-6);
+      for (let i = 1; i < q.length; i++) expect(Math.abs(angleDiff(q[i].h, q[i - 1].h))).toBeLessThan(0.2);
+      expect(Math.abs(angleDiff(q[179].h, heading(k, q[179].yaw)))).toBeLessThan(1e-6);
+    }
+  });
+  it('another key, or his own look, is read in the new view at once', () => {
+    const W = { x: 0, y: 1 }, D = { x: 1, y: 0 };
+    const key = run((i) => (i < 50 ? W : D));
+    expect(Math.abs(angleDiff(key[49].h, 0))).toBeLessThan(1e-6);
+    expect(Math.abs(angleDiff(key[50].h, heading(D, key[50].yaw)))).toBeLessThan(1e-6);
+    const back = run((i) => (i === 50 ? D : W));
+    expect(Math.abs(angleDiff(back[51].h, heading(W, back[51].yaw)))).toBeLessThan(1e-6);
+    const look = run(() => W, (i) => (i >= 50 ? 1 : 0));
+    expect(Math.abs(angleDiff(look[50].h, look[50].yaw))).toBeLessThan(1e-6);
+  });
+  it('on to a second enemy with W still down: one direction all the way', () => {
+    const s = new AttackSwing(), W = { x: 0, y: 1 };
+    let yaw = 0;
+    s.start(7, 0, 0);
+    for (let i = 0; i < 80; i++) {
+      if (i === 40) s.start(8, 0, 40 / 60);
+      yaw = s.frame(1 / 60, yaw, ME, (id) => at(id === 7 ? 150 : -60), 0) ?? yaw;
+      expect(Math.abs(angleDiff(heading(s.steer(W, yaw, 1 / 60), yaw), 0)), `frame ${i}`).toBeLessThan(1e-6);
+    }
+    expect(off(yaw, at(-60))).toBeCloseTo(ATTACK_SWING.view, 2);
   });
 });
