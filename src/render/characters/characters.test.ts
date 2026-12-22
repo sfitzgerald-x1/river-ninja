@@ -5362,30 +5362,65 @@ describe('3D character renderer', () => {
     const v = { ...hero(), hidden: true };
     const enemy: CharacterView = { ...v, kind: 'ninja', id: 9, ninjaClass: 'phantom', snowAssassin: true };
     let t = 0;
-    const sample = (change: Partial<CharacterView>, dt = FIXED_DT) => {
-      renderer.sync([{ ...v, ...change }, enemy], dt, (t += dt));
+    const sample = (change: Partial<CharacterView>, dt = FIXED_DT, advance = dt) => {
+      renderer.sync([{ ...v, ...change }, enemy], dt, (t += advance));
       const player = renderer['actors'].get(v.id)!;
       const snow = renderer['actors'].get(enemy.id)!;
       expect(snow.scarf!.mesh.material.uniforms.stealth.value).toBe(0);
-      return player.scarf!.mesh.material.uniforms.stealth;
+      return player.scarf!.mesh.material.uniforms;
     };
     try {
-      const ink = sample({});
+      const { stealth: ink, fade, ghost } = sample({}, 0.15);
       expect(ink.value).toBe(1);
       const layers: T.Mesh[] = [];
       scene.traverseVisible((o) => {
         if (o instanceof T.Mesh && o.material.uniforms?.stealth === ink) layers.push(o);
       });
       expect(layers).toHaveLength(5);
-      expect(sample({ phased: true, presence: 0.25 }).value).toBe(0);
-      expect(sample({}, 0.1).value).toBe(0); // Phase is still fading
-      expect(sample({}, 0.1).value).toBe(1);
-      expect(sample({ presence: 0 }).value).toBe(0);
-      expect(scene.getObjectByName('player')!.visible).toBe(false);
-      expect(sample({ presence: 0.9 }).value).toBe(0);
-      expect(sample({ hidden: false }).value).toBe(0);
-      expect(sample({})).toBe(ink);
-      expect(ink.value).toBe(1);
+      // The scarf's effective pixel coverage is ordered coverage times
+      // source alpha. It must not dip towards 48% as Phase wears off.
+      sample({ phased: true, presence: 0.25 });
+      expect(ink.value).toBe(0);
+      let covered = 0.34;
+      for (let i = 1; i <= 12; i++) {
+        sample({});
+        expect(ink.value).toBeCloseTo(Math.min(1, i / 9));
+        const next = fade.value * (1 - 0.66 * ghost.value);
+        expect(next).toBeGreaterThanOrEqual(covered - 1e-6);
+        expect(next - covered).toBeLessThan(0.09);
+        covered = next;
+      }
+      expect(covered).toBeCloseTo(1);
+      sample({ hidden: false }, 0.075);
+      expect(ink.value).toBeCloseTo(0.5);
+      sample({});
+      expect(ink.value).toBeCloseTo(0.5 + 1 / 9);
+
+      // The terminal spawn step omits presence. Even a second render of
+      // that step must stay unpainted, whether or not cover follows.
+      for (const hidden of [false, true]) {
+        for (const presence of [0, 0.45, 0.95, undefined]) {
+          sample({ presence });
+          expect(ink.value).toBe(0);
+          expect(scene.getObjectByName('player')!.visible).toBe(presence !== 0);
+        }
+        sample({}, FIXED_DT / 2, 0);
+        expect(ink.value).toBe(0);
+        for (let i = 1; i <= 9; i++) {
+          sample({ hidden });
+          expect(ink.value).toBeCloseTo(hidden ? i / 9 : 0);
+          expect(fade.value).toBeCloseTo(hidden ? 0.48 + 0.52 * i / 9 : 1);
+        }
+      }
+
+      // Berserk wins immediately, including main's normal Hidden mask.
+      for (const hidden of [true, false, true]) {
+        sample({ hidden, berserk: true, invulnerable: true });
+        expect(ink.value).toBe(0);
+        expect(fade.value).toBe(hidden ? 0.48 : 1);
+      }
+      expect(sample({}).stealth).toBe(ink);
+      expect(ink.value).toBeCloseTo(1 / 9);
       for (const mesh of layers) expect(mesh.visible && mesh.parent !== null).toBe(true);
     } finally {
       renderer.dispose();
@@ -5433,7 +5468,7 @@ describe('3D character renderer', () => {
       expect(fade.value).toBeCloseTo(0.83);
       v.hidden = true;
       renderer.sync([v], 0.1, 0.3);
-      expect(fade.value).toBe(0.48);
+      expect(fade.value).toBe(1); // recover the dodge stipple while entering cover
       expect(ghost.value).toBe(0);
       expect(ribbons.visible).toBe(false);
       for (const m of layers) expect(!m.transparent && m.depthWrite).toBe(true);
