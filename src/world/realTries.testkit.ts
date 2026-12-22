@@ -20,7 +20,8 @@ export function realPlayer(sim: Sim, spawn = { x: 0, y: 100, z: 0 }): { p: RealP
   sim.add(p);
   let n = 0;
   sim.events.on('chargeRelease', (e) => {
-    if (e.ownerId === p.id && !p.body.grounded) n++;
+    // (really in the air: a swimmer is not on his feet either, and a spin in the water moves him nowhere)
+    if (e.ownerId === p.id && !p.body.grounded && p.body.mode === 'air') n++;
   });
   return { p, airSpins: () => n };
 }
