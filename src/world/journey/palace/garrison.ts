@@ -125,7 +125,7 @@ export const RISERS: Readonly<Record<number, { at: [number, number, number]; rad
  *  only his own ground, a blow or his gate raises him.
  *  `leash`: his own space, so that archers outside it do not take his circle for an ambush of theirs to keep out of. */
 export const WAITERS: Readonly<Record<number, { at: [number, number, number]; radius: number; armAfter?: number[]; leash: Box3 }>> = {
-  3020: { at: [-35, 68, 851], radius: 22, armAfter: [508], leash: box3(-41, 67.5, 833, -29, 71, 869) },
+  3020: { at: [-35, 68, 851], radius: 19, armAfter: [508], leash: box3(-41, 67.5, 833, -29, 71, 869) },
   3030: { at: [-27.3, 75.25, 931.5], radius: 0, leash: box3(-31.5, 74.5, 924, -22.6, 78, 933.8) },
 };
 
