@@ -46,15 +46,29 @@ describe('resume shrines', () => {
           const n = shrineResumeProblems(l).join('\n');
           fc.name = 'Forecourt shrine';
           expect(n).toMatch(/Garden gate shrine[^\n]*not on open ground[^\n]*1\.90 m away/);
-          // and the wider search (70 m) still finds a zone with no way back: the Garden gate's, moved up onto the outer curtain (a
-          // sheer wall 18 m over the ground, 40 m of its top with nothing beside it)
-          const gg = l.checkpoints.find((c) => c.name === 'Garden gate shrine')!;
+          // THE LONG SEARCH (70 m) IS THE SANMON SHRINE'S WALL-WALK ZONE'S ALONE: the same zone, its way down over 20 m off, fails under
+          // any other shrine's name, and so it does as that shrine's other zone
+          const sm = l.checkpoints.find((c) => c.name === 'Sanmon shrine')!, z = sm.activateZones!;
+          expect(z.length).toBe(2);
+          sm.name = 'Mill shrine';
+          const far = shrineResumeProblems(l);
+          sm.name = 'Sanmon shrine';
+          expect(far.length).toBe(1);
+          expect(far[0]).toMatch(/Mill shrine[^\n]*not walkable from its activation zone/);
+          sm.activateZones = [z[1], z[0]];
+          const other = shrineResumeProblems(l);
+          sm.activateZones = z;
+          expect(other.length).toBe(1);
+          expect(other[0]).toBe(far[0].replace('Mill shrine', 'Sanmon shrine'));
+          // and the long search still finds a zone with no way back: that zone, moved up onto the outer curtain (a sheer wall 18 m
+          // over the ground, 40 m of its top with nothing beside it)
+          const gg = sm;
           const top = l.solids.find((s) => s.tag === 'curtain' && s.box.min.x < 40 && s.box.max.x > 50)!.box;
           const was = gg.activateZones;
-          gg.activateZones = [{ min: { x: 45, y: top.max.y - 0.5, z: top.min.z + 0.5 }, max: { x: 49, y: top.max.y + 3, z: top.max.z - 0.5 } }];
+          gg.activateZones = [z[0], { min: { x: 45, y: top.max.y - 0.5, z: top.min.z + 0.5 }, max: { x: 49, y: top.max.y + 3, z: top.max.z - 0.5 } }];
           const w = shrineResumeProblems(l).join('\n');
           gg.activateZones = was;
-          expect(w).toMatch(/Garden gate shrine[^\n]*not walkable from its activation zone/);
+          expect(w).toMatch(/Sanmon shrine[^\n]*not walkable from its activation zone/);
           expect(shrineResumeProblems(l)).toEqual([]);
         }
         // (the archer exception is the Fort shrine's ALONE: the same stand under any other shrine's name fails on fort 1's post archer)

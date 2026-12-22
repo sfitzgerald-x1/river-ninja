@@ -359,11 +359,11 @@ describe('bandit grunt: footing, chase, determinism, cost', () => {
     expect(distXZ(b.pos, w.player.pos)).toBeGreaterThan(4);
   });
 
-  it('never walks into deep water, a kill volume or off a drop > 1.5 m while chasing a player across it', () => {
+  it('never walks into deep water, a kill volume or down a 9 m gorge while chasing a player across it (a drop it survives, he below it: comeDown.test.ts)', () => {
     for (const [name, lvl] of [
       ['deep water', flatLevel([], [zone('deepWater', box3(-30, -3, 4, 30, 0.3, 8))])],
       ['kill volume', flatLevel([], [zone('killVolume', box3(-30, -3, 4, 30, 0.3, 8))])],
-      ['2.5 m drop', flatLevel([], [], (_x, z) => (z > 4 ? -2.5 : 0))],
+      ['9 m gorge', flatLevel([], [], (_x, z) => (z > 4 ? -9 : 0))],
     ] as const) {
       const w = setup([spawn(301, at(0, 0, 0), 0)], at(0, 0.0, 10), lvl, 0);
       w.run(0.05);

@@ -104,7 +104,13 @@ describe('the drill yard (I-1 (i))', () => {
           }
         }
       }
-      expect(slots).toEqual([]);
+      // BY NAME, EXACTLY THESE (the Mechanics Lead, 2026-12-22): between the front and the rear post on each side of the first gate, 0.55 m at the
+      // narrowest, behind its bar, both sides of it beyond gate 1; the user's approved gate with its four free round posts. (Until then the posts'
+      // boxes were written 1.4 m deep and hid it.) Each pair is listed twice, from either post
+      const posts = new Set(L.solids.filter((s) => s.tag === 'temple-gate-post' && s.shape === 'cylinder' && s.box.min.z > DRILL_YARD.sanmon.z0 && s.box.max.z < DRILL_YARD.sanmon.z1).map((s) => `#${s.id}`));
+      const named = (q: string) => { const m = /^(#\d+) temple-gate-post — (#\d+) temple-gate-post: a 0\.55 m slot/.exec(q); return !!m && posts.has(m[1]) && posts.has(m[2]); };
+      expect([posts.size, slots.filter(named).length], 'the gate’s own four posts').toEqual([4, 4]);
+      expect(slots.filter((q) => !named(q))).toEqual([]);
       // (D) the standable tops 0.6 … 2.4 m over the yard's floor (listed: who reaches each is the garrison's rows)
       const mid = mine.filter((s) => standable(s) && inYard(s) && s.box.max.y - support({ ...s, box: { ...s.box, min: { ...s.box.min, y: -1e9 } } }) >= 0.6 && s.box.max.y - ph.terrainHeight((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2) <= 2.4);
       const kinds: Record<string, number> = {};

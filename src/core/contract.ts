@@ -1173,8 +1173,8 @@ export interface CharacterView {
    *  trial fails if he lands, returns or dies before the press, or if his feet are below `lipY` at the press. The press must
    *  commit at once under the ordinary combat and movement rules. With a `curtain`, that step itself must cross it from the
    *  approach side to the far side and end with his body box at least 0.3 m clear of it in XZ. Then, the same input held,
-   *  his first ground contact must be inside `landing`, before any return or death. True if any trial succeeds. Published by
-   *  the simulation; absent = no flare. */
+   *  his first ground contact must be inside `landing`, before any return or death. True if any trial succeeds. Absent
+   *  while an attack, throw or cast is active. Published by the simulation; absent = no flare. */
   crossingReady?: number;
   /** True while the actor cannot be targeted (a phantom phased out with no possible strike: alive and counted; it
    *  re-enters the fight only by an ordinary marked arrival, though it may rematerialize unmarked when its fight ends
@@ -1875,9 +1875,10 @@ export interface GameEvents {
    *    0  otherwise.
    *  0 is emitted on every change from visible to hidden, death included; a respawn clears a visible hint; a load starts
    *  hidden.
-   *  A FALL is one `playerReturned` ('water' or 'hazard') during a jump launched from `near`, before he lands or dies; it
-   *  uses that jump up, and the curtain's return is one. Standing grounded inside `landing` or a `beyond` box resets the
-   *  count, crossed before or not; a death keeps it; a load resets it: falls are not saved.
+   *  A FALL is one `playerReturned` ('water' or 'hazard') during a flight that began from `near`, by a jump or by stepping
+   *  off, before he lands or dies; it uses that flight up, and the curtain's return is one. Standing grounded inside
+   *  `landing` or a `beyond` box resets the count, crossed before or not; a death keeps it; a load resets it: falls are
+   *  not saved.
    *  `firstFall`: a one-shot notice on the first such return since the run was loaded (so it can repeat after a reload),
    *  emitted even when `stage` did not change; never kept as display state. Its words suit both kinds of return.
    *  `lacksPower`: only on a visible hint, when he has not won the power (a practice start): the line says whose it is. */

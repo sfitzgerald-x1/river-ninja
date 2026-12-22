@@ -34,12 +34,26 @@ const pagodaRoof = (k: number, name: string) => ({
   is: (s: Solid, level: Level) => pagodaRoofs(level).length === 6 && pagodaRoofs(level)[k] === s,
 });
 
-export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, level: Level) => boolean }[] = [
+/** `returns`: a top so wide, or with only a return zone beside it, that the game itself takes him off part of it: put back unhurt on his last
+ *  safe ground (the lead, a08bcac0). It needs no clear way off from every point (`capExitProblems`). */
+export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, level: Level) => boolean; returns?: true }[] = [
   pagodaRoof(1, "the pagoda's roof 2"),
   pagodaRoof(2, "the pagoda's roof 3"),
   pagodaRoof(3, "the pagoda's roof 4"),
   pagodaRoof(4, "the pagoda's roof 5"),
   pagodaRoof(5, "the pagoda's finial"),
+  {
+    name: "the Shogun's hall's roof",
+    why: 'the pitched roof of the last hall, drawn as a sloping roof: a perch over the forecourt nobody may rest on (the lead, a08bcac0)',
+    is: (s) => s.tag === 'temple-hall' && s.material === 'roof' && s.box.min.x === -19 && s.box.max.x === 19 && s.box.min.z === 935 && s.box.max.z === 961,
+    returns: true,
+  },
+  {
+    name: "the corner fill beside the Shogun's hall",
+    why: 'the solid block that closes the strip west of the hall: 3 m wide, level with the hall wall, the same perch (the lead, a08bcac0)',
+    is: (s) => s.tag === 'temple-wall' && s.box.min.x === -22 && s.box.max.x === -19 && s.box.min.z === 934.4 && s.box.max.z === 966,
+    returns: true,
+  },
   {
     name: "the forecourt bell's dome",
     why: 'a toppled bronze bell: a round dome 2.4 m across, never flat footing (the lead\'s sheet, last-watch draft 2)',
@@ -166,7 +180,7 @@ export function capExitProblems(level: Level, phys: PhysicsWorld): string[] {
         if (!off) bad = `(${x.toFixed(2)}, ${z.toFixed(2)})`;
       }
     ok.set(c, !bad);
-    if (bad) out.push(`solid ${c.id}${c.tag ? ` (${c.tag})` : ''}: a body on its slide-off top at ${bad} has no clear way off (${points} points tried)`);
+    if (bad && !SLIDE_TOP_ALLOWLIST.some((a) => a.returns && a.is(c, level))) out.push(`solid ${c.id}${c.tag ? ` (${c.tag})` : ''}: a body on its slide-off top at ${bad} has no clear way off (${points} points tried)`);
   }
   return out;
 }
