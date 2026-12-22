@@ -23,12 +23,13 @@ it('alternates the King’s rush with a telegraphed, spinning cleaver and one gr
   expect(impact).toHaveBeenCalledOnce(); expect(impact).toHaveBeenCalledWith(expect.objectContaining({ projectileId: id }));
 });
 
-it('requires attack, not the shuriken key, to claim a shrine power', () => {
+it('gives the power the moment the boss falls', () => {
   const bus = new EventBus<GameEvents>(), hud = {} as HudView;
   const study = new RunStudy({ id: 1, pos: v3() } as CharacterView, { id: 2, pos: v3() } as CharacterView, hud, bus);
-  study.enter(1); study.key('KeyB'); study.key('KeyE'); study.key('KeyF');
-  expect(hud.prompt).toBe('Strike the bell'); expect(hud.abilities![1].unlocked).toBe(false);
-  study.key('Mouse0'); expect(hud.prompt).toBeNull(); expect(hud.abilities![1].unlocked).toBe(true);
+  const won = vi.fn(); bus.on('abilityUnlocked', won);
+  study.enter(1); expect(hud.abilities![1].unlocked).toBe(false);
+  study.key('KeyB'); expect(hud.prompt).toBeNull(); expect(hud.abilities![1].unlocked).toBe(true);
+  expect(won).toHaveBeenCalledOnce();
 });
 
 function powers() {
