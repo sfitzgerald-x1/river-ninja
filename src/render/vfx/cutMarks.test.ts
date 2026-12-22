@@ -8,7 +8,7 @@ import { CutMarks } from './cutMarks';
 const PAD = Math.SQRT2 * 0.35; // ≈ 0.495 m, the settled value
 const R = 2.6, HALF = Math.PI / 3;
 const mark = (pad?: number) => ({ ownerId: 2, kind: 'cutWedge', a: { x: 0, y: 0, z: 0 }, radius: R, yaw: 0, halfAngleDeg: 60,
-  duration: 0.8, dangerStart: 0.6, startTime: 0, tellId: 1, litEvent: true, ...(pad === undefined ? {} : { pad }) }) as unknown as GameEvents['groundTell'];
+  duration: 0.8, dangerStart: 0.6, startTime: 0, tellId: 1, litEvent: true, ...(pad === undefined ? {} : { pad }) }) as GameEvents['groundTell'];
 const record = () => {
   const stamps: { inv: T.Matrix4; x: number; z: number; alpha: number }[] = [];
   const batch = { add(m: T.Matrix4, _c: T.Color, alpha: number) { stamps.push({ inv: m.clone().invert(), x: m.elements[12], z: m.elements[14], alpha }); } };
@@ -67,7 +67,7 @@ describe('the Ronin\'s mark drawn grown by its pad (#462)', () => {
 describe('the wisp\'s charge wedge drawn grown by its pad (#462)', () => {
   const WR = 1.5, WH = 20 * Math.PI / 180;
   const strike = (pad?: number) => ({ ownerId: 41, kind: 'wispStrike', a: { x: 0, y: 0, z: -6 }, b: { x: 0, y: 0, z: 0 }, halfWidth: 0.35, radius: WR,
-    halfAngleDeg: 20, duration: 1.2, dangerStart: 1.0, startTime: 0, tellId: 3, litEvent: true, ...(pad === undefined ? {} : { pad }) }) as unknown as GameEvents['groundTell'];
+    halfAngleDeg: 20, duration: 1.2, dangerStart: 1.0, startTime: 0, tellId: 3, litEvent: true, ...(pad === undefined ? {} : { pad }) }) as GameEvents['groundTell'];
   const toW = (x: number, z: number) => {
     const d = Math.hypot(x, z), ang = Math.atan2(x, z);
     if (d <= WR && Math.abs(ang) <= WH) return 0;
