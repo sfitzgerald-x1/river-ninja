@@ -7,6 +7,7 @@
 // earlier ruling); a cherry's trunk is a round solid nobody can stand on. Applied last (`late`), so no id moves.
 import { box3, Rng } from '../../core/math';
 import { trunkBaseRadius } from '../trunks';
+import { denseCover } from './denseCover';
 import { Parts } from './kit';
 import type { JourneyCtx, LegStructures } from './types';
 
@@ -29,10 +30,16 @@ export const CAMP_WOODS = {
   slope: 46,
   /** `footMax`: no cherry stands higher than this (y): its trunk's top, 1.8 m up, stays under the shelf beyond the King's seal */
   cherry: { space: 5.2, clear: 2.1, scale: [0.85, 1.25] as const, footMax: 14.4 },
+  /** the shelf beyond the King's seal and its rock crest (World Terrain): ground over `y` in this rectangle. No trunk within `off` m plus its
+   *  radius of it: a trunk beside a barrier is something to kick off */
+  shelf: { x0: -92, x1: -46, z0: -130, z1: -104, y: 15, off: 3 },
+  /** no trunk within this (m) plus its radius of a line that contains him: its slide-off top could shed him over the edge */
+  contain: 3,
   /** canes: closer on the flat he sees, thinner toward the dead end */
   cane: { space: 1.45, far: 2.2, farX: -72, clear: 0.5, scale: [0.85, 1.3] as const },
   under: { step: 1.5, clear: 0.4 },
-  zone: { row: 4, cell: 4, maxRise: 2.4, above: 3 },
+  /** the dense growth's boxes: m over their highest floor, the most their floor rises, how many at most */
+  growth: { above: 8.8, rise: 5, max: 30, floorMax: 60 },
 } as const;
 
 const along = (line: readonly P2[], x: number, z: number): number => {
@@ -72,19 +79,37 @@ export function journeyCampWoods(ctx: JourneyCtx): LegStructures {
     return out.sort((a, b) => a[2] - b[2]).map(([x, z]) => [x, z] as const);
   };
 
+  const { containD, grid: g } = ctx.info;
+  /** m to the nearest line that contains him (the smallest value at the cell's four corners) */
+  const toEdge = (x: number, z: number): number => {
+    const c = Math.floor((x - g.originX) / g.cellSize), r = Math.floor((z - g.originZ) / g.cellSize);
+    return Math.min(containD[r * g.cols + c], containD[r * g.cols + c + 1], containD[(r + 1) * g.cols + c], containD[(r + 1) * g.cols + c + 1]);
+  };
+  /** does the shelf's rock (or its crest) come within `m` metres? */
+  const byShelf = (x: number, z: number, m: number): boolean => {
+    const S = W.shelf;
+    if (x < S.x0 - m || x > S.x1 + m || z < S.z0 - m || z > S.z1 + m) return false;
+    for (let u = -m; u <= m; u += 0.5) for (let v = -m; v <= m; v += 0.5) {
+      const [a, b] = [x + u, z + v];
+      if (Math.hypot(u, v) <= m && a >= S.x0 && a <= S.x1 && b >= S.z0 && b <= S.z1 && h(a, b) > S.y) return true;
+    }
+    return false;
+  };
+
   // the cherries, clear of one another and of every solid by more than a body
   const trunks: P2[] = [];
   for (const [px, pz] of points(1.2)) {
     // (to the millimetre, as the level stores them: a trunk's centre is its tree's exactly)
     const [x, z] = [mm(px), mm(pz)];
-    if (!inside(x, z) || h(x, z) > W.cherry.footMax || !clearOf(x, z, W.cherry.clear) || !farFrom(trunks, x, z, W.cherry.space)) continue;
+    if (!inside(x, z) || h(x, z) > W.cherry.footMax || byShelf(x, z, W.shelf.off + 1) || toEdge(x, z) < W.contain + 0.6 || !clearOf(x, z, W.cherry.clear) || !farFrom(trunks, x, z, W.cherry.space)) continue;
     const scale = rng.range(...W.cherry.scale);
     const seed = rng.int(1, 1 << 30);
     const r = mm(trunkBaseRadius('blossom', scale, seed) as number);
     const y = h(x, z);
     trunks.push([x, z]);
     P.decor('blossom', x, z, { y, scale, seed, yaw: rng.range(0, Math.PI * 2), tag: 'camp-woods' });
-    P.solid(box3(x - r, y - 0.6, z - r, x + r, y + 1.8, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' }).climbable = false;
+    // (its top is inside the drawn tree: never a place to stand or a hold — contract, `Solid.slideTop`)
+    Object.assign(P.solid(box3(x - r, y - 0.6, z - r, x + r, y + 1.8, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' }), { climbable: false, slideTop: true });
   }
   // the bamboo between them: drawn only
   const canes: P2[] = [];
@@ -99,24 +124,14 @@ export function journeyCampWoods(ctx: JourneyCtx): LegStructures {
     const shrub = rng.chance(0.55);
     P.decor('grass', x, z, { scale: shrub ? rng.range(1.5, 2.5) : rng.range(0.9, 1.4), seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag: shrub ? 'shrub' : 'fern' });
   }
-  // the dense growth itself: rows of boxes that follow the ground, each cell wholly inside the woods
-  const Z = W.zone;
-  const whole = (x: number, z: number) => [0, 0.5, 1].every((a) => [0, 0.5, 1].every((b) => inside(x + a * Z.cell, z + b * Z.row)));
-  for (let z = W.box.z0; z + Z.row <= W.box.z1; z += Z.row) {
-    let from: number | null = null;
-    let min = 0, max = 0;
-    const close = (x: number) => {
-      if (from !== null) P.out.zones.push({ kind: 'thicket', dense: true, box: box3(from, min - 0.1, z, x, max + Z.above, z + Z.row), tag: 'camp woods' });
-      from = null;
-    };
-    for (let x = W.box.x0; x < W.box.x1; x += Z.cell) {
-      if (!whole(x, z)) { close(x); continue; }
-      const g = P.range(x, z, x + Z.cell, z + Z.row);
-      if (from !== null && Math.max(max, g.max) - Math.min(min, g.min) > Z.maxRise) close(x);
-      if (from === null) (from = x), (min = g.min), (max = g.max);
-      else (min = Math.min(min, g.min)), (max = Math.max(max, g.max));
-    }
-    close(W.box.x1);
-  }
+  // the dense growth itself: a few large, overlapping boxes, 8 m high, so that it slows him wherever he stands in it and no jump
+  // clears it (denseCover.ts). Steeper ground counts as growth, not as floor: no clear strip is left along the hillside's foot
+  const cover = denseCover({
+    x0: W.box.x0, z0: W.box.z0, x1: W.box.x1, z1: W.box.z1,
+    thick: (x, z) => inCampWoods(x, z, 0),
+    height: (x, z) => (slope(x, z) < W.slope ? h(x, z) : Infinity),
+    ...W.growth,
+  });
+  for (const b of cover.boxes) P.out.zones.push({ kind: 'thicket', dense: true, box: box3(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1), tag: 'camp woods' });
   return P.out;
 }
