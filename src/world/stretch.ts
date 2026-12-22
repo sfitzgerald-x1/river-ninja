@@ -21,6 +21,7 @@ import { smoothstep } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import { RELIEF_OF } from './ascent/build';
 import { applyForestGround } from './forestGround';
+import { runGapLast } from './forestRunGap';
 import { farSideRow, VALLEY_EDGES, VALLEY_EDGES_ON, VALLEY_HEAD_EDITED, valleyEdgeFraction } from './relief';
 
 export type StretchCut = { z: number; dz: number };
@@ -408,6 +409,8 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
   STRETCH_OF.set(level, record);
   // THE FOREST's GROUND (the user's "build it as drawn"): the post-stretch terrain edit, before the legs' post-stretch jobs
   applyForestGround(level, record);
+  // THE FOREST's RUN GAP taken out (the user's own play): registered here, run after every other post-stretch job
+  runGapLast(level, parts?.legs, record);
   return level;
 }
 

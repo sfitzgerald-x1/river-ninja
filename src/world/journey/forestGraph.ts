@@ -3,9 +3,8 @@
 // trails, its hunt, its hides): positions are the level's own.
 //  - nodes: every clearing of the design (the entry `way`, junctions, dead ends as `deadEnd` leaves, the glade as a `way`,
 //    the two exits `exit`), each hide (`thicket`, with its box) and each hunter's post (`way`, `hunter-<id>`);
-//  - edges: each trail a `walk` (the lit way's `main`: start → goal), the run gap GS → GN a `walk` (no skill edge with no
-//    stands on its rims) with the movement coder's fast-line `recipe` where its faces stand, and for each hide a `sneak`
-//    from the nearest clearing into it and on to its hunter's back.
+//  - edges: each trail a `walk` (the lit way's `main`: start → goal), GS → GN a `walk` over plain floor (the run gap is out:
+//    `forestRunGap.ts`), and for each hide a `sneak` from the nearest clearing into it and on to its hunter's back.
 import type { Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { FOREST_DESIGN } from './forestHunt.design';
@@ -45,16 +44,8 @@ export function forestGraph(level: Level): MazeGraph {
     const fwd = !m || way.indexOf(t.a) < way.indexOf(t.b);
     edges.push({ from: fwd ? t.a : t.b, to: fwd ? t.b : t.a, kind: 'walk', ...(m ? { main: true } : {}), path: id });
   }
-  // the run gap, GS → GN: with no stands on its rims it is no skill edge — a walker gets down the ramp and through its channel
-  // (the movement coder's row: 22 / 30 walking, 25 / 30 holding W on seed 1; plain floor on a seed without the gap) — a `walk`,
-  // carrying the real player's fast line where the gap's faces stand (the movement coder's recipe, 30 / 30, 3.5 s)
-  const faces = level.solids.some((q) => q.tag === 'runnable' && q.box.min.z > 570 && q.box.max.z < 610 && q.box.min.x > -44 && q.box.max.x < -30);
-  edges.push({
-    from: FOREST_DESIGN.gap.a,
-    to: FOREST_DESIGN.gap.b,
-    kind: 'walk',
-    ...(faces ? { recipe: { start: { x: -41, y: 66.86, z: 571 }, yaw: 0.4, down: ['forward', 'sprint'], presses: [{ frame: 130, action: 'jump' }, { frame: 152, action: 'jump' }] } } : {}),
-  });
+  // GS → GN: a plain `walk` (the walled run gap that stood there, and its fast line, are out of the forest: `forestRunGap.ts`)
+  edges.push({ from: FOREST_DESIGN.gap.a, to: FOREST_DESIGN.gap.b, kind: 'walk' });
   // the hides: a thicket node each, a sneak in from the nearest clearing and on to its hunter's back
   const hides = level.zones.filter((z) => z.kind === 'thicket' && z.tag === 'hunter-hide');
   const hunters = level.spawns.enemies.filter((e) => e.ambush?.hunt === FOREST_HUNT.id);

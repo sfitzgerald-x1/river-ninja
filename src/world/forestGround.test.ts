@@ -25,6 +25,7 @@ import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { lipReachMirror, lipReachPhaseMirror } from './relief';
 import { FOREST_GROUND, FOREST_GROUND_OF, FOREST_GROUND_ON, FOREST_NOTCH, FOREST_WEST_FOOT, forestFloorOutline, forestWalkerFloor, realStandable } from './forestGround';
+import { FOREST_RUN_GAP_OF } from './forestRunGap';
 import { STRETCH_OF } from './stretch';
 
 // (the long form: the 12 seeds)
@@ -275,7 +276,10 @@ describe("the forest's ground (post-stretch)", () => {
       for (let k = 0; k < f.N; k++) if (reach[k] && ok[k] && Zk(k) >= 520 && Zk(k) <= 700 && Xk(k) >= 0) reached.push(k);
       let worst = Infinity;
       let wAt = '';
+      // (the old run gap's channel, filled to the floor beside it, is floor: raised to be walked on — `forestRunGap.test.ts`)
+      const filledFloor = new Set(FOREST_RUN_GAP_OF.get(on)?.filled ?? []);
       for (const k of rec.edited) {
+        if (filledFloor.has(k)) continue;
         if (!rock(k) || hf.slopeDeg(Xk(k), Zk(k)) > 50) continue;
         // (a vertex inside a solid — D6's slit boxes stand in the notch's edge rock — is no top)
         if (on.solids.some((q) => q.box.max.y > t.heights[k] + 1 && q.box.min.y < t.heights[k] + 1.8 && Xk(k) > q.box.min.x - 0.35 && Xk(k) < q.box.max.x + 0.35 && Zk(k) > q.box.min.z - 0.35 && Zk(k) < q.box.max.z + 0.35)) continue;
