@@ -2,11 +2,13 @@ import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import type { Box3 } from '../../core/math';
 import { townBridge } from './townBridge';
+import { brookBridge } from './brookBridge';
 
 // The defensive ring uses the tall collision slabs themselves. Moving leaves,
 // ordinary bridges and the optional hillside are separate renderer inputs.
 const pieces = new Set(['town-wall','town-gate-head','town-tower','town-grate',
-  'town-bridge-deck','town-bridge-rail','town-bridge-lamp','town-bridge-pier']);
+  'town-bridge-deck','town-bridge-rail','town-bridge-lamp','town-bridge-pier',
+  'brook-arch-deck','brook-arch-rail','brook-arch-post']);
 export function townPiece(s:Solid) { return s.leg===2 && pieces.has(s.tag??''); }
 
 /** The three ordinary step boxes immediately inside the town do not
@@ -81,7 +83,7 @@ function paintStone() {
 
 // Keep all the tiled ridges, lanterns, woodwork and masonry in a single
 // indexed mesh. Untextured timbers sample a reserved white atlas corner.
-export function townGeometry(solids:readonly Solid[]) {
+export function townGeometry(solids:readonly Solid[], verandas:readonly Box3[] = []) {
   let seed=706;
   const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
   const pick=(a:string[])=>a[Math.floor(rand()*a.length)];
@@ -283,6 +285,18 @@ export function townGeometry(solids:readonly Solid[]) {
     tower((a.x+end)/2,(a.z+b.z)/2,a.y,b.y,end-a.x);
   }
   townBridge(solids,{box,q,masonry,pick});
+  brookBridge(solids,{box,q,pick});
+  // The front of the long veranda over the brook sits high on the slope.
+  // Hamlet supplies end joists at ±.39 of the span; carry the middle on
+  // three stone piers, up to the underside of its boards (58% of height).
+  for(const {min:a,max:b} of verandas) {
+    const w=b.x-a.x, h=(b.y-a.y)*.58, z=a.z+.23;
+    for(const u of [.3,.5,.7]) {
+      const x=a.x+w*u;
+      box(x,a.y+h*.39,z,.46,h*.78,.4,'#706c60');
+      box(x,a.y+h*.89,z,.54,h*.22,.44,'#a8a091');
+    }
+  }
   const g=new T.BufferGeometry();
   g.setAttribute('position',new T.Float32BufferAttribute(pts,3));
   g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
@@ -297,7 +311,17 @@ export function townWall(solids:readonly Solid[]) {
   const map=paintStone();
   const material=new T.MeshLambertMaterial({map,side:T.DoubleSide,vertexColors:true});
   material.addEventListener('dispose',()=>map.dispose());
-  const mesh=new T.Mesh(townGeometry(ring),material);
+  // Borrow only the brook-facing porch bounds. The village still owns
+  // the entire house, including its playable porch and roof.
+  const verandas:Box3[]=[];
+  const brook=ring.filter(s=>s.tag==='brook-arch-deck');
+  if(brook.length) {
+    const bank=Math.max(...brook.map(s=>s.box.max.z));
+    const houses=new Set(solids.filter(s=>s.leg===2 && s.tag==='farm-tile' && s.group!==undefined).map(s=>s.group));
+    for(const {leg,tag,box,group} of solids) if(leg===2 && tag==='porch' && houses.has(group) &&
+      box.min.z>=bank && box.min.z<bank+4 && box.max.x-box.min.x>box.max.z-box.min.z) verandas.push(box);
+  }
+  const mesh=new T.Mesh(townGeometry(ring,verandas),material);
   mesh.name='village-river-wall';mesh.castShadow=true;mesh.receiveShadow=true;
   return {mesh,parts:new Set(ring)};
 }

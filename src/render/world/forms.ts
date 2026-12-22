@@ -654,7 +654,9 @@ export class Forms extends TollKit {
     // The shrine's end piers stand 6 cm proud plus 3 cm of stone relief.
     // Recess the black rails behind that face instead of drawing 9 cm of trim.
     else if (s.tag === 'shrine-wall') this.dwelling(0, w, h, d, .12);
-    else if (s.material === 'plaster' || s.tag === 'house') this.dwelling(0, w, h, d);
+    else if (s.tag === 'house' || (s.material === 'plaster' && (s.tag === 'woodshed' || s.tag === 'tower'))) this.dwelling(0, w, h, d);
+    // Plaster alone doesn't imply a building: screens have no doors or windows.
+    else if (s.material === 'plaster') this.box(ivory, 0, h / 2, 0, w, h, d);
     else if (s.material==='rock' && s.shape!=='cylinder' && (s.tag==='runnable' || s.tag==='grab')) {
       if(cutWall(s)) {
         const g=cutRock(w,h,d,s.id);

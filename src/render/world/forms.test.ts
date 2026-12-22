@@ -17,6 +17,19 @@ function meshFor(s: Solid, sunkenCourt=false) {
 }
 
 describe('collidable ink architecture', () => {
+  it('keeps plain plaster inside its bounds and reserves framed openings for buildings',()=>{
+    const wall:Solid={id:1,tag:'village-screen',material:'plaster',box:box3(-4,1,3,4,5,4)};
+    for(const tag of ['village-screen',undefined,'house','woodshed','tower','shrine-wall']) {
+      const g=meshFor({...wall,tag}).geometry;
+      if(!tag || tag==='village-screen') {
+        expect(g.index!.count).toBe(36);
+        g.computeBoundingBox();
+        expect(g.boundingBox!.min.toArray()).toEqual([-4,1,3]);
+        expect(g.boundingBox!.max.toArray()).toEqual([4,5,4]);
+      } else expect(g.index!.count).toBeGreaterThan(36);
+      g.dispose();
+    }
+  });
   it('covers every shrine landing and collision corner; only skirts, beams and stone cheeks flare below it',()=>{
     const boxes:[string,number,number,number][]=[['ronin-terrace',4,1.8,7],['ronin-terrace',7,1.4,1.6],
       ['ronin-stair',2.8,1.8,.6],['ronin-stair',.6,1,1.6],['ronin-rock',1.4,3,1.4],['ronin-rock',1.6,3,1.4],
