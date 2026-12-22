@@ -14,23 +14,24 @@ import { masterFight } from './bots';
 type B = any;
 const env = ((globalThis as B).process?.env ?? {}) as Record<string, string | undefined>;
 
-/** decent seeds 1–3, then skilled seeds 1–3: outcome, time, and the translation-aware hash (main c5394bf3). */
+/** decent seeds 1–3, then skilled seeds 1–3: outcome, time, and the translation-aware hash (main c5394bf3;
+ *  decent 2 and skilled 1 taken again after #493, the air spin without its lift: with #493 alone taken out all twelve match the old pins). */
 const PINNED = [
   'decent 1: died 39.650 #b38810dc',
-  'decent 2: won 113.217 #82f0c064',
+  'decent 2: won 109.783 #a2ab2f62',
   'decent 3: won 122.733 #adac73ad',
-  'skilled 1: won 122.333 #e25a169a',
+  'skilled 1: won 107.350 #36d8f327',
   'skilled 2: won 110.517 #b341636b',
   'skilled 3: won 116.583 #5168cb9c',
 ];
 
 /** THE FIGHT THE PLAYER GETS: the same six with the finished journey's `stage1HpMul` (the user: + 10 % health in his first half, set
- *  on his spawn by the palace). Taken on rn/palace-main; nothing but that value separates them from `PINNED` (the first row). */
+ *  on his spawn by the palace). Taken on rn/palace-main (decent 3 and skilled 1 again after #493, as above); nothing but that value separates them from `PINNED` (the first row). */
 const WITH_HP = [
   'decent 1: died 41.017 #62662c6c',
   'decent 2: died 125.433 #3f154a41',
-  'decent 3: won 111.667 #bb46ea73',
-  'skilled 1: won 124.883 #cfca300f',
+  'decent 3: died 113.350 #ea4f40a9',
+  'skilled 1: won 117.417 #ec1c5827',
   'skilled 2: won 112.050 #ab4fda54',
   'skilled 3: won 114.500 #9224da31',
 ];
