@@ -3,10 +3,17 @@
 // reason each row names. Seeds 1–3 and 7 (Sol's repros are on 1, 3 and 7); 1–12 in the long form. Each seed is built with the
 // wood off and on: the wood is what the second build adds.
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Level } from '../../core/contract';
+import { FIXED_DT, type Action, type Level } from '../../core/contract';
+import { emptyInput } from '../../core/input';
 import { PhysicsWorld } from '../../core/physics';
+import { Sim } from '../../core/sim';
+import { createPlayer } from '../../mechanics/player';
+import { phaseKit } from '../../mechanics/player/jumpkit';
+import { inp } from '../../mechanics/player/testkit';
+import { driveRoute } from '../../poc/world/routeDriver';
+import { CLOSURE_OPTS, reachClosure } from '../ascent/closure';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
-import { GATES_WOOD_ON } from './leg3';
+import { GATES_WOOD_ON, LEG3_GORGE } from './leg3';
 import { longForm } from './mode';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3, 7];
@@ -29,8 +36,55 @@ const segD = (x: number, z: number, pts: readonly P2[]) => {
   return d;
 };
 const gap = (a: Box, b: Box) => Math.max(a.min.x - b.max.x, b.min.x - a.max.x, a.min.z - b.max.z, b.min.z - a.max.z);
+const ax = (b: Box, x: number, z: number) => Math.max(b.min.x - x, x - b.max.x, b.min.z - z, z - b.max.z);
 const mid = (s: Solid): P2 => ({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2 });
 const at = (p: P2) => `(${p.x.toFixed(3)}, ${p.z.toFixed(3)})`;
+
+/** the closure's reached surfaces round fort `id` (Phase off, the reach table's domain, starts and shut doors), each by its 1 m
+ *  cell, its height and the solid stood on: a trunk over a cell's centre moves the closure's sample 0.35 m aside in that cell */
+function reachedCells(L: Level, id: number): Set<string> {
+  const f = L.forts.find((q) => q.id === id)!;
+  const dom = { x0: f.bounds.min.x - 60, z0: f.bounds.min.z - 60, x1: f.bounds.max.x + 60, z1: f.bounds.max.z + 60 };
+  const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((p) => p.x >= dom.x0 && p.x <= dom.x1 && p.z >= dom.z0 && p.z <= dom.z1).map((p) => ({ x: p.x, y: p.y, z: p.z }));
+  const cl = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
+  return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${n.solid?.id ?? -1}`));
+}
+
+/** THE REAL PLAYER at a trunk: from 5 m back he sprints along `yaw` through it, jumps 2.2 m before it and spends the rest of the
+ *  kit at the ticks given (after take-off). What he stood on (solids), and whether anything held him at the trunk. */
+const ATTACHED = new Set(['wallRun', 'wallSlide', 'ledgeHang', 'mantle', 'climb']);
+type Kit = { name: string; dj?: number; dash?: number; phase?: number[] };
+const KITS: Kit[] = [{ name: 'jump' }, { name: 'double jump', dj: 14 }, { name: 'double jump + dash', dj: 24, dash: 34 }, { name: 'double jump + dash + two Phase steps', dj: 24, dash: 34, phase: [12, 44] }];
+function tryTrunk(L: Level, trunk: Solid, yaw: number, kit: Kit) {
+  const t = mid(trunk);
+  const sim = new Sim(L);
+  const from = { x: t.x - Math.sin(yaw) * 5, z: t.z - Math.cos(yaw) * 5 };
+  const p = createPlayer({ spawn: { ...from, y: sim.physics.groundHeight(from.x, from.z).y }, yaw, combat: phaseKit() });
+  sim.add(p);
+  for (let i = 0; i < 20; i++) sim.step(emptyInput(), FIXED_DT);
+  const stood = new Set<Solid>();
+  let held = '';
+  let near = Infinity;
+  let jt = -1;
+  for (let i = 0; i < 180; i++) {
+    const d = Math.hypot(p.pos.x - t.x, p.pos.z - t.z);
+    near = Math.min(near, d);
+    const pressed: Action[] = [];
+    if (jt < 0 && p.motor.grounded && d <= 2.2) { pressed.push('jump'); jt = i; }
+    else if (jt >= 0) {
+      if (i - jt === kit.dj) pressed.push('jump');
+      if (i - jt === kit.dash) pressed.push('dodge');
+      if (kit.phase?.includes(i - jt)) pressed.push('ability3');
+    }
+    const down: Action[] = ['forward', 'sprint', ...pressed.filter((a) => a !== 'ability3')];
+    if (!p.motor.grounded && p.vel.y > 0 && !down.includes('jump')) down.push('jump');
+    sim.step(inp({ yaw, down, pressed }), FIXED_DT);
+    if (p.body.groundSolid && p.motor.grounded) stood.add(p.body.groundSolid);
+    const off = Math.hypot(Math.max(trunk.box.min.x - p.pos.x, 0, p.pos.x - trunk.box.max.x), Math.max(trunk.box.min.z - p.pos.z, 0, p.pos.z - trunk.box.max.z));
+    if (ATTACHED.has(p.motor.mode) && off < 0.45 && p.pos.y < trunk.box.max.y + 0.2) held = p.motor.mode;
+  }
+  return { stood, held, jumped: jt >= 0, near };
+}
 
 function build(seed: number) {
   let off: Level;
@@ -141,4 +195,88 @@ for (const seed of SEEDS)
       expect(n).toBeGreaterThan(0);
       expect(changed).toEqual([]);
     });
+
+    it("the real player walks the road through the wood, from the Empress's seal to the gorge's deck (the lead 4)", () => {
+      const road = b.parts.legs.find((l) => l.leg === 3)!.checks.road!;
+      const end = LEG3_GORGE.entryDeck.z0 + 2;
+      const route = [...road.filter((q) => q.z > 258 && q.z < end).map((q) => ({ x: q.x, z: q.z })), { x: 14, z: end }];
+      const sim = new Sim(structuredClone(b.on));
+      const p = createPlayer({ spawn: { ...route[0], y: sim.physics.groundHeight(route[0].x, route[0].z).y }, yaw: 0.3 });
+      sim.add(p);
+      for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
+      const r = driveRoute(sim, p, route as never, { legTimeout: 40 });
+      console.log(`GATES WOOD walk seed ${seed}: ${r.legs}/${route.length - 1} legs, ${(r.steps * FIXED_DT).toFixed(0)} s, failure ${r.failure}`);
+      expect(r.failure).toBeNull();
+    }, T);
+
+    if (seed > 3) return;
+    it("the real player's tries at the trunks nearest a gate, the rim and her court: no trunk holds him, and he stands on no solid out of his reach without the wood (the lead 1d)", () => {
+      const f = b.on.forts.find((q) => q.id === 2)!;
+      const { containD, grid: g } = b.parts.ctx.info;
+      const rim = (s: Solid) => containD[Math.round((mid(s).z - g.originZ) / g.cellSize) * g.cols + Math.round((mid(s).x - g.originX) / g.cellSize)];
+      const posts = b.on.solids.filter((o) => o.tag === 'torii-post');
+      const three = (d: (s: Solid) => number) => [...b.trunks].sort((p, q) => d(p) - d(q)).slice(0, 3);
+      const picked = new Set([...three((s) => Math.min(...posts.map((o) => gap(s.box, o.box)))), ...three(rim), ...three((s) => gap(s.box, f.bounds))]);
+      const bad: string[] = [];
+      let tries = 0;
+      let met = 0;
+      // (the tops he reaches WITHOUT the wood, by the closure from the road, Phase off: a trunk may turn a jump onto an old rock or
+      // a stepping stone he could always stand on; a top that is not among these would be a new place)
+      const xs = [...picked].map((s) => mid(s).x);
+      const zs = [...picked].map((s) => mid(s).z);
+      const dom = { x0: Math.floor(Math.min(...xs)) - 30, z0: Math.floor(Math.min(...zs)) - 30, x1: Math.ceil(Math.max(...xs)) + 30, z1: Math.ceil(Math.max(...zs)) + 30 };
+      const road = b.parts.legs.find((l) => l.leg === 3)!.checks.road!;
+      const starts = road.filter((q) => q.z > 258 && q.x > dom.x0 && q.x < dom.x1 && q.z < dom.z1).map((q) => ({ x: q.x, y: q.y, z: q.z }));
+      const phase = CLOSURE_OPTS.phase;
+      CLOSURE_OPTS.phase = 'never';
+      const cl = reachClosure(b.off, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
+      CLOSURE_OPTS.phase = phase;
+      const stand = cl.nodes.filter((_, i) => cl.reached[i]);
+      // (its own reached node, or — the closure keeps one node per cell within 0.1 m of height — a reached place beside it that
+      // is level with it to a step: the stepping stones, a hand over the water)
+      const inReach = (o: Solid) => stand.some((n) => n.solid?.id === o.id || (Math.abs(n.y - o.box.max.y) <= 0.3 && ax(o.box, n.x, n.z) < 1));
+      const stoodOn = new Set<string>();
+      for (const s of picked)
+        for (let k = 0; k < 8; k++)
+          for (const kit of KITS) {
+            const yaw = (k * Math.PI) / 4;
+            const r = tryTrunk(b.on, s, yaw, kit);
+            tries++;
+            if (r.jumped && r.near < 1.2) met++;
+            const label = `#${s.id} ${at(mid(s))} yaw ${k * 45}° ${kit.name}`;
+            if (r.held) bad.push(`${label}: ${r.held} at the trunk`);
+            for (const o of r.stood) {
+              stoodOn.add(`#${o.id} ${o.tag}`);
+              if (!inReach(o)) bad.push(`${label}: stood on #${o.id} ${o.tag}, out of reach without the wood`);
+            }
+          }
+      console.log(`GATES WOOD tries seed ${seed}: ${picked.size} trunks, ${tries} tries, ${met} jumped and met the trunk; stood on ${[...stoodOn].join(', ') || 'no solid'}; ${bad.length} bad`);
+      expect(met).toBeGreaterThan(tries / 3);
+      expect(bad).toEqual([]);
+    }, T);
+
+    it('the reach round fort 2 only shrinks, each lost cell at a trunk; forts 1 and 3 as without the wood (the reach table)', () => {
+      const was = { ...CLOSURE_OPTS };
+      CLOSURE_OPTS.phase = 'never';
+      try {
+        for (const crouch of [false, true]) {
+          CLOSURE_OPTS.crouch = crouch;
+          for (const id of [1, 2, 3]) {
+            const off = reachedCells(b.off, id);
+            const on = reachedCells(b.on, id);
+            const what = `fort ${id}, ${crouch ? 'crouched' : 'standing'}`;
+            expect([...on].filter((k) => !off.has(k)), `${what}: newly reached`).toEqual([]);
+            const lost = [...off].filter((k) => !on.has(k));
+            if (id !== 2) expect(lost, `${what}: lost`).toEqual([]);
+            const atTrunk = (k: string) => {
+              const [x, z] = k.split(',').map((v) => Number(v) + 0.5);
+              return b.trunks.some((s) => ax(s.box, x, z) < 0.6);
+            };
+            expect(lost.filter((k) => !atTrunk(k)), `${what}: lost, no trunk within 0.6 m`).toEqual([]);
+          }
+        }
+      } finally {
+        Object.assign(CLOSURE_OPTS, was);
+      }
+    }, T);
   });

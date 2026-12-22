@@ -33,7 +33,7 @@ describe('the reach table', () => {
         const j = reachedPins(buildJourney(seed));
         console.log(`REACHED seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         expect(a).toEqual(PARENT.today[seed]);
-        expect(j).toEqual(PARENT.journey[seed]);
+        expect(j).toEqual({ ...PARENT.journey[seed], 2: WOOD_PINS[seed] });
       }
       // WITH THE CROUCHED BODY (the default): the same domains; every difference from the parent is a crouch-only place
       CLOSURE_OPTS.crouch = true;
@@ -43,7 +43,7 @@ describe('the reach table', () => {
         console.log(`REACHED (crouch) seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         if (CROUCH_PINS) {
           expect(a).toEqual(CROUCH_PINS.today[seed]);
-          expect(j).toEqual(CROUCH_PINS.journey[seed]);
+          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 2: WOOD_PINS[seed] });
         }
       }
     } finally {
@@ -155,6 +155,11 @@ describe('the reach table', () => {
 
 /** The parent's reached sets (main ce2f6b65's closure.ts on its FRESH builds, the same domains / starts / gates and seals: `reachedPins`). */
 const PARENT: { today: Record<number, Record<number, string>>; journey: Record<number, Record<number, string>> } = {"today":{"1":{"1":"e0bcb8f3618c9765:18279","2":"93f34c7c63ef41a6:19155","3":"34b48d26d3da1f98:20127"},"2":{"1":"d40762b0a3b457fa:18277","2":"ca186d0cb8c9d3f2:19040","3":"b0338b963a7577c8:19779"},"3":{"1":"5e4aa4a3e4ed7e81:18252","2":"6302e9db1d0549fd:19099","3":"67953813153db6cd:20134"}},"journey":{"1":{"1":"21d37df13083302f:18685","2":"2c42f7a41918e5e6:15151","3":"59878a6ed225b65c:9440"},"2":{"1":"e1a00d6809593126:18748","2":"3fd2718ccbcf12a6:15202","3":"dda15739d7f9a33b:9516"},"3":{"1":"92f0d772e8d005c8:18704","2":"17c1a0403ad09f46:15202","3":"0bb5cebb333e3b69:9581"}}};
+/** THE GATES' WOOD (#482) round the journey's fort 2, in place of both tables' value there (standing and crouched are the same
+ *  set): its trunks stand on 43 / 45 / 47 of the parent's 1 m surfaces on seeds 1 / 2 / 3. Nothing new is reached, and no surface
+ *  is cut off: every lost one is a cell whose footing a trunk blocks, with at least 4 of its 8 neighbours still reached. (By exact
+ *  sample point 30 / 25 / 19 are new: where a trunk covers a cell's centre the closure samples that cell 0.35 m to one side.) */
+const WOOD_PINS: Record<number, string> = { 1: '04d9444e9d2c1fc4:15108', 2: '6bbed35e06002c4c:15157', 3: 'a94a7b9fdd41b815:15155' };
 /** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
  *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six
  *  the parent reached there are the same cells' nodes moved to the cell's centre (the crouched body now fits there) — net + 4;
