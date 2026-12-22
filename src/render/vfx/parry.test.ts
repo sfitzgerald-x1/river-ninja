@@ -19,13 +19,13 @@ function rig(yaw = 0.6) {
   let t = 1; const flecks = () => (vfx as unknown as { flecks: Fleck[] }).flecks.filter(f => f.life > f.age), knock = () => (vfx as unknown as { strokes: { type: string; life: number; id: number }[] }).strokes.filter(s => s.life && s.type === 'guard').length;
   const frame = (parry?: CharacterView['parry'], steps = 1, o: Partial<CharacterView> = {}) => { t += steps / 60; vfx.update(steps / 60, [{ ...him, ...(parry ? { parry } : {}), ...o } as CharacterView], t); };
   const blow = (targetId = 7) => bus.emit('deflect', { attackerId: 1, targetId, pos: v3(2, 1.1, 4), dir: v3(-Math.sin(yaw), 0, -Math.cos(yaw)), guard: true });
-  return { frame, blow, flecks, knock, grip, tip, him, yaw, blades };
+  return { frame, blow, flecks, knock, grip, tip, him, yaw, blades, scene };
 }
 
 describe('the straw-hat ronin turns a blow aside', () => {
   for (const steps of [1, 2]) for (const side of ['left', 'right', 'high'] as const) it(`${side}, ${steps} step(s) a frame: sparks off the outer blade, thrown to his ${side}; no knock`, () => {
     const r = rig(); r.frame(); r.blow(); r.frame({ side, seq: 1 }, steps); expect(r.knock()).toBe(0);
-    const f = r.flecks(); expect(f.length).toBe(36); const line = new T.Line3(r.grip, r.tip), q = new T.Vector3();
+    const f = r.flecks(); expect(f.length).toBe(26); const line = new T.Line3(r.grip, r.tip), q = new T.Vector3();
     // (one frame old at most: still on the outer half of the steel)
     for (const s of f) { const k = line.closestPointToPointParameter(s.pos, true); expect(k).toBeGreaterThan(0.4); expect(line.closestPointToPoint(s.pos, true, q).distanceTo(s.pos)).toBeLessThan(0.45); }
     const out = rightFromYaw(r.yaw), mean = f.reduce((a, s) => a.add(s.vel), new T.Vector3()).divideScalar(f.length), across = mean.x * out.x + mean.z * out.z;
@@ -33,16 +33,22 @@ describe('the straw-hat ronin turns a blow aside', () => {
   });
   it('they come for 0.08 s and stop; the same parry never sparks twice, the next one does', () => {
     const r = rig(); r.frame(); r.blow(); r.frame({ side: 'left', seq: 4 }); const seen = [r.flecks().length]; for (let i = 0; i < 5; i++) { r.frame({ side: 'left', seq: 4 }); seen.push(r.flecks().length); }
-    expect(seen[0]).toBe(36); expect(Math.max(...seen)).toBe(58); for (let i = 0; i < 60; i++) r.frame({ side: 'left', seq: 4 }); expect(r.flecks()).toHaveLength(0);
-    r.frame({ side: 'right', seq: 5 }); expect(r.flecks()).toHaveLength(36);
+    expect(seen[0]).toBe(26); expect(Math.max(...seen)).toBe(44); for (let i = 0; i < 60; i++) r.frame({ side: 'left', seq: 4 }); expect(r.flecks()).toHaveLength(0);
+    r.frame({ side: 'right', seq: 5 }); expect(r.flecks()).toHaveLength(26);
   });
-  it('one count again after his view has dropped it (another ronin with his id) sparks anew', () => { const r = rig(); r.frame({ side: 'left', seq: 1 }); for (let i = 0; i < 60; i++) r.frame(); expect(r.flecks()).toHaveLength(0); r.frame({ side: 'left', seq: 1 }); expect(r.flecks()).toHaveLength(36); });
+  it('every spark is a flat streak, white in jade: never a solid piece, which the ink pass would outline black', () => {
+    const r = rig(), count = (n: string) => (r.scene.getObjectByName(n) as T.InstancedMesh).count; r.frame(); const solid = count('Ink drops'), flat = count('Ink stamps');
+    r.frame({ side: 'right', seq: 1 }); expect(count('Ink drops')).toBe(solid); expect(count('Ink stamps')).toBe(flat + 2 * 26);
+    // (a particle's slot is used again: an ordinary fleck in a spark's old slot is solid as ever)
+    for (let i = 0; i < 60; i++) r.frame(); for (let i = 0; i < 9; i++) r.blow(); r.frame(); expect(count('Ink drops')).toBeGreaterThan(solid + 500);
+  });
+  it('one count again after his view has dropped it (another ronin with his id) sparks anew', () => { const r = rig(); r.frame({ side: 'left', seq: 1 }); for (let i = 0; i < 60; i++) r.frame(); expect(r.flecks()).toHaveLength(0); r.frame({ side: 'left', seq: 1 }); expect(r.flecks()).toHaveLength(26); });
   it('a blow he only holds on his guard knocks on that same frame, as on anyone else', () => {
     const r = rig(); r.frame(); r.blow(); expect(r.knock()).toBe(0); r.frame(); expect(r.knock()).toBe(1); const n = r.flecks().length; expect(n).toBeGreaterThan(60);
     const other = rig(); other.him.ninjaClass = 'heavy'; other.frame(); other.blow(); expect(other.knock()).toBe(1); other.frame(); expect(other.flecks().length).toBe(n);
   });
   it('without his drawn blade they start in front of his chest; a dead one parries nothing', () => {
-    const r = rig(); r.blades.clear(); r.frame({ side: 'left', seq: 1 }); const f = r.flecks(); expect(f).toHaveLength(36); for (const s of f) { expect(s.pos.y).toBeGreaterThan(0.8); expect(Math.hypot(s.pos.x - 2, s.pos.z - 4)).toBeLessThan(1.1); }
+    const r = rig(); r.blades.clear(); r.frame({ side: 'left', seq: 1 }); const f = r.flecks(); expect(f).toHaveLength(26); for (const s of f) { expect(s.pos.y).toBeGreaterThan(0.8); expect(Math.hypot(s.pos.x - 2, s.pos.z - 4)).toBeLessThan(1.1); }
     const dead = rig(); dead.frame({ side: 'left', seq: 1 }, 1, { hp: 0 }); expect(dead.flecks()).toHaveLength(0);
   });
 });
