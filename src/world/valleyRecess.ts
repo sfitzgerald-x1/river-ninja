@@ -1,5 +1,5 @@
 // THE HOLLOW BEHIND THE GRAVES: the graveyard's clearing (its middle at (98, 563)) ends in the east at a sheer rock face. A hollow is cut
-// into that face, 2 to 8 m deep, deepest in the middle: 34 vertices of the 2 m grid come down to the clearing's own floor, so he walks
+// into that face, 2 to 12 m deep, deepest in the middle: 48 vertices of the 2 m grid come down to the clearing's own floor, so he walks
 // in on the level. THE FLOOR of a row is its vertex at x 110, the last one before the rock. Lower only, and all the way or not at all:
 // a vertex left halfway would be a step up the face. The rock round the hollow stays as it is: the last cell rises from the floor to
 // the old face in one, far too steep to stand on.
@@ -19,14 +19,14 @@ export const VALLEY_RECESS = {
   rows: [
     [552, [112]],
     [554, [112, 114, 116]],
-    [556, [112, 114, 116]],
-    [558, [112, 114, 116]],
-    [560, [112, 114, 116, 118]],
-    [562, [112, 114, 116, 118]],
-    [564, [112, 114, 116, 118]],
-    [566, [112, 114, 116, 118]],
-    [568, [112, 114, 116]],
-    [570, [112, 114]],
+    [556, [112, 114, 116, 118]],
+    [558, [112, 114, 116, 118, 120, 122]],
+    [560, [112, 114, 116, 118, 120, 122]],
+    [562, [112, 114, 116, 118, 120, 122]],
+    [564, [112, 114, 116, 118, 120, 122]],
+    [566, [112, 114, 116, 118, 120, 122]],
+    [568, [112, 114, 116, 118]],
+    [570, [112, 114, 116]],
     [572, [112, 114]],
     [574, [112]],
   ] as [number, number[]][],
