@@ -32,6 +32,9 @@ export const NORTH_LIFT = {
    *  (It ended in a flat one, 10 m wide, up to z 656: seed 6's natural hill at (106, 71, 544) led onto it and over the cliff, and
    *  a player who fell in there took 38 s to leave) */
   eastFoot: { x0: 112, z0: 542, k: 3, over: 12, on: 1.4, x1: 144 },
+  /** THE HILL AT ITS SOUTH END: seed 6 has a natural one, 71 m at (106, 544), right against that face: he scrambled 13 m up beside
+   *  it (the movement audit; it led nowhere). Cut down to the forest's floor on any seed that has one */
+  hill: { x0: 86, x1: 112, z0: 542, z1: 556, y: 64.5 },
   /** THE WEST END, closed twice (the hop flood on 60fac2dd: from the ledges south of the forest up the natural hillside at the
    *  stair's south-west corner, onto the west wall's flat top at 80 m, north along it and over the line with Phase).
    *  corner: the hillside is a face from x0 west, over rows z0 … z1 (the west foot's own face begins at 562);
@@ -51,6 +54,7 @@ export const NORTH_LIFT = {
   on: boolean; z: number; dy: number; sill: number;
   edge: { over: number; reach: number; back: number }; rim: { z0: number; lo: number; hi: number };
   eastFoot: { x0: number; z0: number; k: number; over: number; on: number; x1: number };
+  hill: { x0: number; x1: number; z0: number; z1: number; y: number };
   westEnd: { corner: { x0: number; x1: number; z0: number; z1: number; k: number; top: number }; rib: { x0: number; x1: number; z0: number; k: number; over: number } }; climb: { x0: number; x1: number; z0: number; z1: number; flank: { within: number; over: number; x0: number }; wall: { x0: number; z1: number; z2: number } }; river: { x0: number; x1: number };
   banks: { y: number; x: number[]; z: number[][] };
 };
@@ -129,6 +133,7 @@ export function northLift(level: Level, parts?: { legs: unknown[] } | null, rec?
     for (let c = 0; c < C; c++) H[r * C + c] += z >= L - 1e-6 ? D : rimLift(z, H[r * C + c]);
   }
   // (2) THE EAST BANK's FOOT, south of the line
+  for (let r = row(N.hill.z0); r <= row(N.hill.z1); r++) for (let c = col(N.hill.x0); c <= col(N.hill.x1); c++) H[r * C + c] = Math.min(H[r * C + c], N.hill.y);
   {
     const E = N.eastFoot;
     for (let r = row(E.z0); r < rL; r++) {

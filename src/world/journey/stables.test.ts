@@ -24,12 +24,15 @@ import { STABLES, STABLES_ARCHER, STABLES_OF, STABLES_ON, groundAt } from './sta
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
 const T = 1_800_000;
-const make = (seed: number, on: boolean): Level => {
+const SHIPPED = STABLES_ARCHER.on;
+const make = (seed: number, on: boolean, archer = true): Level => {
   STABLES_ON.on = on;
+  STABLES_ARCHER.on = archer;
   try {
     return buildJourney(seed);
   } finally {
     STABLES_ON.on = true;
+    STABLES_ARCHER.on = SHIPPED;
   }
 };
 /** the rock face's strip, foot to foot 10 m (World Terrain's): its centre lines */
@@ -67,9 +70,15 @@ for (const seed of SEEDS)
       const rec = STRETCH_OF.get(now)!.replaced!.filter((q) => q.by === 'the stables');
       const named = (kind: string) => new Set(rec.filter((q) => q.kind === kind).map((q) => q.id));
       for (const [kind, key] of [['solid', 'solids'], ['decor', 'decor'], ['zone', 'zones'], ['checkpoint', 'checkpoints']] as const) {
-        const n = named(kind);
-        const keep = (l: Level) => (l[key] as { id: number }[]).filter((q) => !n.has(q.id));
-        expect(keep(now), key).toEqual(keep(was));
+        // (what the hunt's step adds after this one is numbered past our own additions: the same pieces, their ids moved up by as many)
+        const added = rec.filter((q) => q.kind === kind && q.added).map((q) => Number(q.id));
+        const first = added.length ? Math.min(...added) : Infinity;
+        const touched = new Set(rec.filter((q) => q.kind === kind && !q.added).map((q) => q.id));
+        const list = (l: Level) => l[key] as { id: number }[];
+        const mineToo = new Set(added);
+        const kept = list(now).filter((q) => !touched.has(q.id) && !mineToo.has(q.id)).map((q) => ({ ...q, id: q.id < first ? q.id : q.id - added.length }));
+        expect(kept, key).toEqual(list(was).filter((q) => !touched.has(q.id)));
+        expect(new Set(list(now).map((q) => q.id)).size, `${key}: every id once`).toBe(list(now).length);
       }
       const n = named('enemy');
       expect([...n]).toEqual([STABLES.archer]);
@@ -104,6 +113,22 @@ for (const seed of SEEDS)
           if (g < 1.4 && Math.min(s.box.max.y, o.box.max.y) - Math.max(s.box.min.y, o.box.min.y) > 0.4) slots.push(`#${s.id} ${s.tag} ↔ #${o.id} ${o.tag ?? o.material} ${g.toFixed(2)}`);
         }
       expect(slots).toEqual([]);
+    });
+
+    it("the finished rock face keeps clear of the houses: level ground 1.4 m round each roof", () => {
+      const near: string[] = [];
+      let least = Infinity;
+      for (const r of now.solids.filter((q) => q.leg === 4 && q.tag === 'village-roof' && q.box.min.z > 690 && q.box.max.z < 745)) {
+        const base = h((r.box.min.x + r.box.max.x) / 2, (r.box.min.z + r.box.max.z) / 2);
+        for (let x = r.box.min.x - 6; x <= r.box.max.x + 6; x += 0.5) for (let z = r.box.min.z - 6; z <= r.box.max.z + 6; z += 0.5) {
+          if (h(x, z) < base + 1.6) continue;
+          const d = Math.hypot(Math.max(r.box.min.x - x, 0, x - r.box.max.x), Math.max(r.box.min.z - z, 0, z - r.box.max.z));
+          least = Math.min(least, d);
+          if (d < 1.4) near.push(`#${r.id} ${d.toFixed(2)} m from ground at ${h(x, z).toFixed(1)} (${x.toFixed(1)}, ${z.toFixed(1)})`);
+        }
+      }
+      console.log(`STABLES seed ${seed}: the nearest rising ground to a roof is ${Number.isFinite(least) ? least.toFixed(1) : 'over 6'} m away`);
+      expect(near.slice(0, 6)).toEqual([]);
     });
 
     it("no roof, fence or cart brings the fortress wall's top within his reach", () => {
@@ -189,13 +214,7 @@ for (const seed of SEEDS)
     }, T);
 
     it('the archer switched off: he is gone and nothing else has changed', () => {
-      STABLES_ARCHER.on = false;
-      let L: Level;
-      try {
-        L = make(seed, true);
-      } finally {
-        STABLES_ARCHER.on = true;
-      }
+      const L = make(seed, true, false);
       expect(L.spawns.enemies).toEqual(now.spawns.enemies.filter((e) => e.id !== STABLES.archer));
       for (const k of Object.keys(now) as (keyof Level)[]) if (k !== 'spawns') expect(L[k], `Level.${k}`).toEqual(now[k]);
     }, T);

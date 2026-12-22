@@ -21,8 +21,8 @@ import type { LegStructures } from './types';
 
 export const STABLES_ON = { on: true };
 /** the archer on the barn. OFF: he is not in the level at all (the forest owner: rather no archer than one who sees the landing);
- *  the board stays, and nothing else changes */
-export const STABLES_ARCHER = { on: true };
+ *  the board stays, and nothing else changes. OFF UNTIL his crossing tests pass with the rock face in place */
+export const STABLES_ARCHER = { on: false };
 const BY = 'the stables';
 
 export const STABLES = {
