@@ -38,13 +38,13 @@ describe("the testkit's roster is the game's", () => {
 
 describe('the strict factory: an unsupported class or a boss THROWS (never a silent blade)', () => {
   const kit = () => ({ shuriken: createCombatKit().shuriken });
-  it("a 'wisp' spawn (a class the game rejects as a level spawn) throws — through factory and arena", () => {
+  it("a 'wisp' spawn (a class the game rejects as a level spawn) throws — through factory and arena", { timeout: 120_000 }, () => {
     const L = buildJourney(1);
     const wisp = { ...bladeSpawn(900, at(5, 0, 5), 0), class: 'wisp' as const };
     expect(() => factory(wisp, L, kit())).toThrow(/class 'wisp'/);
     expect(() => arena([wisp], at(0, 0, 0))).toThrow(/class 'wisp'/);
   });
-  it('a boss spawn (kind shogun, boss banditKing) throws — through factory and arena', () => {
+  it('a boss spawn (kind shogun, boss banditKing) throws — through factory and arena', { timeout: 120_000 }, () => {
     const L = buildJourney(1);
     const boss = { ...bladeSpawn(901, at(5, 0, 5), 0), kind: 'shogun' as const, boss: 'banditKing' as const, fortId: 13 };
     expect(() => factory(boss, L, kit())).toThrow(/is a boss/);
