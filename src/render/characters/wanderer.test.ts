@@ -327,6 +327,58 @@ it('forgets the previous deflection after a teleport or a missed interval', () =
   rig.dispose();
 });
 
+it('turns the legs into a long circling stride without turning the sword off target', () => {
+  const rig = new Rig(library, 'ninja', 'wanderer');
+  const pos = new Vector3(), vel = new Vector3(3.6, 0, 0);
+  const ankle = new Vector3(), axis = new Vector3();
+  let last = 0, length = 0, steps = 0, wasUp = false;
+  for (let i = 0; i < 100; i++) {
+    if (i === 60) vel.x *= -1;
+    pos.addScaledVector(vel, FIXED_DT);
+    const { grip, tip } = sample(rig, 'walk', i / 100, { guard: 'deflect', vel, pos });
+    const { thighL, thighR, upperL, upperR, footL } = rig.parts;
+    const hip = axis.setFromMatrixPosition(thighL.matrixWorld).sub(ankle.setFromMatrixPosition(thighR.matrixWorld));
+    const turn = Math.atan2(-hip.z, hip.x);
+    if (i) expect(Math.abs(turn - last)).toBeLessThan(.23);
+    last = turn;
+    if (i === 54 || i === 99) expect(turn * Math.sign(vel.x)).toBeGreaterThan(.85);
+    expect(Math.abs(upperL.matrixWorld.elements[14] - upperR.matrixWorld.elements[14])).toBeLessThan(.2);
+    expect(tip.y - grip.y).toBeGreaterThan(.65);
+    if (i >= 60) continue;
+    ankle.setFromMatrixPosition(footL.parent!.matrixWorld);
+    if (ankle.y > .15 && !wasUp) steps++;
+    wasUp = ankle.y > .15;
+    length = Math.max(length, Math.abs(ankle.x));
+  }
+  expect(length).toBeGreaterThan(.31);
+  expect(steps).toBeGreaterThanOrEqual(2);
+  expect(steps).toBeLessThanOrEqual(3);
+  rig.dispose();
+});
+
+it('chases low with the katana sheathed, brakes and settles without redrawing', () => {
+  const rig = new Rig(library, 'ninja', 'wanderer');
+  const pos = new Vector3(), vel = new Vector3();
+  const stand = sample(rig, 'idle', 0);
+  let hat = 0, grip = stand.grip;
+  for (let i = 0; i <= 58; i++) {
+    const braking = i >= 40;
+    const p = braking ? (i - 40) / 18 : i / 40;
+    vel.z = 12.5 * (braking ? 1 - p : 1);
+    pos.addScaledVector(vel, FIXED_DT);
+    const frame = sample(rig, braking ? 'skid' : 'sprint', p, { pos, vel, guard: 'open' });
+    if (!braking) hat = Math.max(hat, frame.height);
+    expect(rig.drawn).toBe(false);
+    expect(frame.fist.distanceTo(frame.grip)).toBeLessThan(.12);
+    grip = frame.grip;
+  }
+  expect(hat).toBeLessThan(stand.height - .1);
+  const start = sample(rig, 'windup', 0, { pos, telegraph: 'rush' });
+  expect(start.grip.distanceTo(grip)).toBeLessThan(.09);
+  expect(rig.drawn).toBe(false);
+  rig.dispose();
+});
+
 it.each([30, 60, 120])('locks one supporting sandal through a circle, reversal and half-steps at %i Hz', (hz) => {
   const rig = new Rig(library, 'ninja', 'wanderer');
   const axis = new Vector3(0, 1, 0);

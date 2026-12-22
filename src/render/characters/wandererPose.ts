@@ -30,6 +30,10 @@ export class Wanderer {
   private seq = -1;
   private age = 0;
   private yieldWeight = 1;
+  private chase = false;
+  private readonly pelvisRest = new T.Quaternion();
+  private readonly spineRest = new T.Quaternion();
+  private readonly hipsTurn = new T.Quaternion();
 
   // A second blow can interrupt the return or even the first catch. Start
   // from that deflection rather than restarting the guard clip at zero.
@@ -56,19 +60,20 @@ export class Wanderer {
   private lastTime?: number;
   discontinuous = false;
 
-  private shuffle(v: CharacterView) {
+  private striding(v: CharacterView) {
+    if (v.anim === 'sprint' || v.anim === 'skid') return true;
     return (v.awareness === 'alert' || v.guard === 'deflect') &&
       (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'run' || v.anim === 'recoil');
   }
 
   planted(v: CharacterView) {
-    return this.shuffle(v) || v.footwork === 'backstep' || v.footwork === 'hop' || braced(v);
+    return this.striding(v) || v.footwork === 'backstep' || v.footwork === 'hop' || braced(v);
   }
 
   clip(v: CharacterView) {
     const a = v.anim;
     if (a === 'windup' && v.telegraph === 'throw') return 'OverhandThrow';
-    if (this.shuffle(v)) return 'Idle_Loop';
+    if (this.striding(v)) return 'Idle_Loop';
     if (a === 'windup' || a === 'rush' || a === 'recover' || a === 'attack' || a === 'recoil' || a === 'alerted')
       return 'Idle_Loop';
     if (a === 'stagger') return 'Hit_Chest';
@@ -85,10 +90,15 @@ export class Wanderer {
       this.steps.reset();
     }
     this.deflect(v, dt);
-    const walk = this.shuffle(v) && v.grounded && v.footwork !== 'hop' && !(braced(v) && v.footwork === 'backstep');
-    if (walk) this.steps.update(v, dt, braced(v));
+    const settle = v.anim === 'windup' && v.telegraph === 'rush';
+    const chasing = v.anim === 'sprint' || v.anim === 'skid';
+    this.chase = chasing || (settle && !this.discontinuous && this.chase);
+    const brake = v.anim === 'skid' ? smoothstep(0, 1, v.animProgress) : 0;
+    const sprint = chasing ? 1 - brake : 0;
+    const walk = this.striding(v) && v.grounded && v.footwork !== 'hop' && !(braced(v) && v.footwork === 'backstep');
+    if (walk) this.steps.update(v, dt, braced(v), sprint);
     else this.steps.reset();
-    // A stationary catch gives ground on one foot. In retreat the shuffle
+    // A stationary catch gives ground on one foot. In retreat the stride
     // already does that: adding a second step drags the support sandal.
     const yieldTarget = walk && (this.steps.lift > 0.001 || v.vel.x*v.vel.x + v.vel.z*v.vel.z > 0.01) ? 0 : 1;
     if (!this.parry.z) this.yieldWeight = yieldTarget;
@@ -114,7 +124,6 @@ export class Wanderer {
       steel.makeScale(0, 0, 0);
       return;
     }
-    const settle = a === 'windup' && v.telegraph === 'rush';
     const close = a === 'windup' && v.telegraph === 'slash';
     const throwing = a === 'throw' || (a === 'windup' && v.telegraph === 'throw');
     const brace = braced(v);
@@ -144,13 +153,15 @@ export class Wanderer {
     const drive = Math.sin(Math.PI * cut) * slash;
     const loadGuard = guard && close ? slash : 0;
     const press = brace ? 1 - 0.52 * loadGuard : 0;
-    const lean = 0.22 * low + 0.26 * wind + 0.16 * open + 0.085 * slash - 0.14 * stagger + press * (0.29 - 0.17 * back);
+    const lean = 0.51 * sprint - 0.12 * Math.sin(Math.PI * brake) + 0.22 * low + 0.26 * wind +
+      0.16 * open + 0.085 * slash - 0.14 * stagger + press * (0.29 - 0.17 * back);
     const ready = this.planted(v) || a === 'recoil' || settle || close || a === 'attack' || a === 'recover';
     if (hop || (v.grounded && (ready || low || slash || stagger))) {
       const spread = ready ? (1 - low) * (1 - slash) : 0;
       const tuck = hop ? Math.sin(Math.PI * step) * (a === 'jump' ? 1 : 0.43) : 0;
       r.scene.position.x += 0.16 * this.steps.sway;
-      r.scene.position.y += 0.11 * this.steps.lift - 0.128 * wind + 0.067 * high;
+      r.scene.position.y += 0.23 * Math.abs(this.steps.sway) - 0.042 * this.steps.moving - 0.048 * sprint;
+      r.scene.position.y += 0.067 * high - 0.128 * wind;
       r.scene.position.x += 0.102 * side;
       r.scene.position.y -= 0.205 * low + 0.101 * slash + 0.08 * stagger + 0.089 * back + 0.074 * spread + 0.166 * press;
       r.scene.position.z += 0.11 * drive + 0.084 * pass * draw - 0.07 * back - 0.94 * lean + 0.18 * wind;
@@ -165,6 +176,19 @@ export class Wanderer {
         r.scene.rotateOnWorldAxis(up, wind * Math.atan2(this.axis.z, this.axis.x));
         r.scene.updateMatrixWorld(true);
       }
+      // Turn the UAL pelvis under a counter-rotated spine. Restore both
+      // local rotations after posing: the next animation sample is absolute.
+      const bearing = this.steps.heading * (1 - brake);
+      const pelvis = hips.parent!, spine = r.parts.chest.parent!;
+      if (bearing) {
+        this.pelvisRest.copy(pelvis.quaternion);
+        this.spineRest.copy(spine.quaternion);
+        pelvis.getWorldQuaternion(this.rot).invert();
+        this.hipsTurn.setFromAxisAngle(this.axis.copy(up).applyQuaternion(this.rot), bearing);
+        pelvis.quaternion.multiply(this.hipsTurn);
+        spine.quaternion.premultiply(this.hipsTurn.invert());
+        pelvis.updateMatrixWorld(true);
+      }
       for (let i = 0; i < 2; i++) {
         const s = i ? 1 : -1,
           ankle = (i ? r.parts.footL : r.parts.footR).parent!;
@@ -173,27 +197,50 @@ export class Wanderer {
           0.105 + (i ? 0.19 : 0.38) * tuck,
           -s * (0.1 + 0.214 * low + 0.1 * slash + 0.088 * back + 0.135 * press) - 0.25 * tuck + (i ? -0.115 : 0.298) * wind,
         );
-        const yaw = walk ? this.steps.ankle(i, v, this.goal) : 0.4 * s * (i ? 1 : 1 - wind);
+        let yaw = 0.4 * s * (i ? 1 : 1 - wind);
+        if (walk) {
+          this.axis.copy(this.goal);
+          const stepYaw = this.steps.ankle(i, v, this.goal);
+          // Catch the weight on the forward foot, then bring the back foot
+          // into exactly the starting stance of the sheathed draw.
+          const plant = smoothstep(i ? 0.42 : 0.18, i ? 1 : 0.79, brake);
+          this.goal.lerp(this.axis, plant);
+          yaw = stepYaw + plant * (yaw - stepYaw);
+        }
         const yieldFoot = this.yieldWeight * (Math.max(0, s * side) + (i ? high : 0));
         this.goal.z -= 0.187 * yieldFoot;
         this.goal.y += 0.063 * Math.sin(yieldFoot * Math.PI);
         this.rot.setFromAxisAngle(up, yaw + 0.28 * s * yieldFoot).multiply(this.pitch.setFromAxisAngle(xAxis, 2.106));
-        contacts.solve(ankle, this.goal, true, this.pole.set(s * 1.11, 0.1, 1), this.rot);
+        this.pole.set(s * (1.11 - 0.91 * this.steps.moving), 0.1, 1).applyAxisAngle(up, bearing);
+        contacts.solve(ankle, this.goal, true, this.pole, this.rot);
       }
+      if (bearing) {
+        pelvis.quaternion.copy(this.pelvisRest);
+        spine.quaternion.copy(this.spineRest);
+      }
+      // The belt stays put while the loose lower panel streams aft.
+      if (sprint) hips.matrixWorld.multiply(this.turn.makeShear(0, 0, 0, 0.79 * sprint, 0, 0));
     }
     const hat = hood.matrixWorld;
     if (!throwing && a !== 'hurt') {
       this.goal.setFromMatrixPosition(hat);
       hat
         .makeRotationZ(0.139 + 0.072 * wind - 0.211 * stagger - 0.17 * this.steps.sway)
-        .multiply(this.turn.makeRotationX(0.111 + 0.34 * wind + 0.153 * open - 0.25 * stagger))
+        .multiply(this.turn.makeRotationX(0.111 + 0.37 * sprint + 0.34 * wind + 0.153 * open - 0.25 * stagger))
         .scale(this.axis.setScalar(0.442))
         .setPosition(this.goal);
     }
     const waist = hips.matrixWorld.elements[13];
     // Left fist on the mouth of the saya. Measure the final fist after IK,
     // including any reach clamp on the underlying throw or walk clip.
-    this.goal.set(0.304 + 0.083 * pass * draw + 0.223 * wind, waist + 0.088 + 0.049 * low, 0.119 - 0.012 * wind - 0.124 * pass * draw);
+    // Bring the mouth of the sheath across the belt as he runs. Otherwise
+    // the right wrist hits its reach limit when he rocks back to brake.
+    const carry = this.chase ? 1 - wind : 0;
+    this.goal.set(
+      0.304 + 0.083 * pass * draw + 0.223 * wind - 0.102 * carry,
+      waist + 0.088 + 0.049 * low + 0.054 * carry,
+      0.119 - 0.012 * wind - 0.124 * pass * draw - 0.025 * carry,
+    );
     if (brace) this.left.copy(this.goal); // The belt holds the saya while both hands are on the sword.
     else {
       contacts.solve(handL, this.goal, false, this.pole.set(0.91, -0.38, -1));
@@ -206,7 +253,7 @@ export class Wanderer {
     this.left.addScaledVector(this.axis, -0.234 * reach);
     saya.scale(this.goal.setScalar(reach)).setPosition(this.left);
     const quiet = v.awareness === 'unaware' && !guard && (a === 'idle' || a === 'walk' || a === 'suspicious');
-    const sheath = throwing || quiet ? 1 : settle ? smoothstep(0, 0.18, p) : pass * (1 - draw);
+    const sheath = throwing || quiet || this.chase ? 1 : settle ? smoothstep(0, 0.18, p) : pass * (1 - draw);
     // Draw a hand's breadth of steel. Only the exposed part is rendered;
     // keep its width and the guard's position as the edge leaves the throat.
     const reveal = 0.28 * wind * sheath;
