@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AWAY_S, BarredGates, LIFT_CLEAR_S, memberIds } from '../core/barredGates';
+import { AWAY_S, BarredGates, LIFT_CLEAR_S, memberIds, SHUT_TIME_S } from '../core/barredGates';
 import type { Actor, BarredGate, CharacterView, EnemySpawn, Level } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput } from '../core/input';
@@ -251,7 +251,7 @@ describe('a court without keepers', () => {
     for (let i = 0; i < 90; i++) { r.run(); const v = r.keepers.view([]); if (v?.says?.kind === 'all' && !v.open) seen.push(v.says.left); }
     expect([seen, says(r)]).toEqual([[], [{ kind: 'all', left: 0 }, [], true]]);
     for (const holders of [null, []]) {
-      const g = { ...r.barred.facts()[0], open: false, holders };
+      const g = { ...r.barred.facts()[0], open: false, shut: true, holders };
       const k = new GateKeepers([g], () => r.sim.actors, { lineOfSight: () => true });
       k.step({ pos: { x: 0, y: 0, z: 40 }, alive: true }, FIXED_DT);
       expect(k.view([])).toBeNull();
@@ -278,6 +278,47 @@ describe('a court without keepers', () => {
     const b = rig({ ...a.save(), killed: [101] }, court());
     b.at(40, -45);
     expect([says(b), b.news()]).toEqual([[{ kind: 'all', left: 2 }, [], false], 0]);
+  });
+});
+
+describe('a court whose way in shuts behind him (BarredGate.shutsBehind)', () => {
+  const IN: BarredGate = { ...GATE, id: 6, keepers: undefined, bar: [box3(-2, 0, -50.5, 2, 4, -50)], shutsBehind: box3(-50, -0.5, -42, 50, 3, 50) };
+  const village = (): Level => ({ ...makeLevel(), barredGates: [IN, { ...GATE, keepers: undefined }] });
+  const line = (r: ReturnType<typeof rig>) => { const v = r.keepers.view([]); return v && [v.gateId, v.says, v.living.map((l) => l.id)]; };
+
+  it('while it stands open it says nothing, before it or in it; it speaks once its bars are solid, and not when it opens to him again', () => {
+    const r = rig(null, village());
+    for (const z of [-60, -50.2, -45]) {
+      r.at(0, z);
+      r.run(1);
+      expect([line(r), r.keepers.reachedIds()]).toEqual([null, []]);
+    }
+    r.at(0, -41);
+    r.run(SHUT_TIME_S - 0.1); // (swinging)
+    expect([line(r), r.keepers.reachedIds()]).toEqual([null, []]);
+    r.run(0.2);
+    expect([line(r), r.keepers.reachedIds()]).toEqual([[6, { kind: 'all', left: 3 }, []], [6]]);
+    r.at(0, -60);
+    r.run(0.5);
+    expect(line(r)?.[0]).toBe(6); // put back outside, before the shut gate
+    r.run(1);
+    expect(line(r)).toBeNull(); // (reached, but it stands open)
+  });
+
+  it('the wait for the last one in hiding starts when it shuts, not while it stands open', () => {
+    const r = rig(null, village());
+    (r.sim.actors.find((a) => a.id === 102) as Man & { inAmbush?: () => boolean }).inAmbush = () => true;
+    r.kill(101);
+    r.kill(103);
+    r.at(0, -60);
+    r.run(HIDDEN_S + 5);
+    r.at(0, -41);
+    r.run(SHUT_TIME_S + 0.2);
+    expect(line(r)).toEqual([6, { kind: 'all', left: 1 }, []]);
+    r.run(HIDDEN_S - 0.5);
+    expect(line(r)?.[2]).toEqual([]);
+    r.run(0.6);
+    expect(line(r)?.[2]).toEqual([102]);
   });
 });
 

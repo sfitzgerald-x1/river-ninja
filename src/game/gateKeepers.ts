@@ -136,14 +136,14 @@ export class GateKeepers {
     if (this.shown && 'def' in this.shown && this.shown.open && p.alive) this.opened = { gate: this.shown, left: OPEN_S };
     this.shown = null;
     for (const g of this.gates) {
-      const last = !g.def.keepers && !g.open && g.holders?.length === 1 ? g.holders[0].id : null;
+      const last = !g.def.keepers && g.shut && g.holders?.length === 1 ? g.holders[0].id : null;
       const was = this.alone.get(g.def.id);
       if (last === null) this.alone.delete(g.def.id);
       else this.alone.set(g.def.id, { id: last, for: was?.id === last ? was.for + dt : 0 });
     }
     let best = Infinity;
     for (const g of p.alive ? this.gates : []) {
-      if (g.open) continue;
+      if (g.open || !g.shut) continue; // (a way in that stands open, BarredGate.shutsBehind: nothing bars his way yet)
       const d = toBar(p.pos, g.def.bar);
       if (!this.reached.has(g.def.id) && (d <= TOUCH_M || (d <= REACH_M && sees(this.sight, p.pos, g.def.bar)))) {
         this.reached.add(g.def.id);
