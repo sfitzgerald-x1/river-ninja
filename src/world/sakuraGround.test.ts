@@ -1,6 +1,6 @@
 // The sakura maze's ground (sakuraGround.ts): off, the level is what it was; on, only its own cells change, no id moves, and what
 // must not move does not (the stream's bed, the berserker's court, the blue heavy's yard, the King's fort); and by the Mechanics
-// Lead's rule (a 35 m leap, an 8.5 m climb, footholds counted generously: any ground under 50°, water at its surface, the top
+// Lead's rule (a 40 m leap, an 8.5 m climb, footholds counted generously: any ground under 50°, water at its surface, the top
 // of every solid) nobody gets onto a crest, past either stone gate, or onto the next shelf, with the gates shut.
 //   HILL_SEEDS=1,2,… picks the seeds (default 1; the long form: all 12). HILL_BASE=<dir> also compares each level, switch off,
 //   with <dir>/full<seed>.json, a level saved on main.
@@ -25,7 +25,7 @@ const saved = async (seed: number): Promise<string | null> => {
 };
 
 /** Every place he gets to from `start` (the trail south of the ford), both stone gates shut. */
-function reached(level: Level, up: number, reach = 35, start: [number, number] = [58, -250]): { x: number; z: number; y: number }[] {
+function reached(level: Level, up: number, reach = 40, start: [number, number] = [58, -250]): { x: number; z: number; y: number }[] {
   const t = level.terrain;
   const cs = t.cellSize;
   const X0 = t.originX;
@@ -129,6 +129,9 @@ describe("the sakura maze's ground", () => {
       const on = build(true, seed);
       const cleared = SAKURA_GROUND_LAST.cleared!;
       const cells = SAKURA_GROUND_LAST.cells;
+      const kept = SAKURA_GROUND_LAST.kept;
+      // (a trunk beside a face would be a way up: World Terrain)
+      expect(kept, 'the solid kept at the cliff for its id').not.toBe('trunk');
       expect(JSON.stringify(build(false, seed)) === offJson, 'off again after on').toBe(true);
 
       const t = off.terrain;
@@ -154,6 +157,7 @@ describe("the sakura maze's ground", () => {
       for (const s of on.solids) expect({ id: s.id, tag: s.tag }).toEqual({ id: was.get(s.id)?.id, tag: was.get(s.id)?.tag });
       expect(off.solids.filter((s) => !now.has(s.id)).map((s) => s.id).sort()).toEqual(cleared.solids.map((s) => s.id).sort());
       expect(cleared.structures).toEqual([]);
+      for (const m of (on.routes ?? []).flatMap((q) => q.moves) as { solidId?: number }[]) if (m.solidId !== undefined) expect(now.has(m.solidId), `a route's solid #${m.solidId}`).toBe(true);
 
       // the pocket's floor is level; every raised vertex of rock stands at its crest or over it
       let low = Infinity;
@@ -171,8 +175,8 @@ describe("the sakura maze's ground", () => {
       expect(q.filter(rock)).toEqual([]);
       expect(q.filter((p) => p.x > 22 && p.x < 31 && p.z > -166 && p.z < -128), 'past the gates').toEqual([]);
       expect(q.filter((p) => p.z > -64 && p.x > 20 && p.x < 74 && p.y > 19), 'the next shelf').toEqual([]);
-      const margins = S.ridges.map((r) => r.crest - Math.max(...q.filter((p) => lineD(p.x, p.z, r.line) <= 38).map((p) => p.y)));
-      console.log(`seed ${seed}: cells ${cells}, trees and rocks removed ${cleared.solids.length}, crest margins ${margins.map((m) => m.toFixed(1)).join(' ')}; compared with main: ${main !== null}`);
+      const margins = S.ridges.map((r) => r.crest - Math.max(...q.filter((p) => lineD(p.x, p.z, r.line) <= 43).map((p) => p.y)));
+      console.log(`seed ${seed}: cells ${cells}, trees and rocks removed ${cleared.solids.length}, kept for its id: ${kept ?? 'none'}, crest margins ${margins.map((m) => m.toFixed(1)).join(' ')}; compared with main: ${main !== null}`);
       for (const m of margins) expect(m).toBeGreaterThanOrEqual(9.5);
     }, 600_000);
 });
