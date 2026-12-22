@@ -2766,7 +2766,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     // no member saw or heard him or had within NOTICED_WITHIN (one out of notice never gets an arrival that knows where he is): the
     // ordinary abort. WHERE it appears is the truth: its place is chosen again, once, round where he really is and by what his camera
     // shows (since it vanished he has turned, or walked past the first choice), never moved after. No search left this step: it waits
-    // for one. Nothing valid in view: the first choice stands.
+    // for one. Nothing valid in view: a hunter does not strike; any other's first choice stands.
     if (WHITE_ARRIVAL.inView && p && p.alive() && !rf && !this.returnPlain) {
       if (!this.strikeNoticed) {
         WHITE_ARRIVAL.kept.lost++;
@@ -2775,15 +2775,27 @@ export class PhantomActor implements EnemyActor, Hunter {
         return;
       }
       target = { ...p.pos };
-      if (!(this.hunter && this.huntLed)) {
+      // (a LED place, ahead of a runner: kept if it is in view now — he is on his way to it; he has turned: chosen again as any)
+      const led = this.hunter && this.huntLed;
+      if (!led || arrivalRank(ctx, p, at) === null) {
         if (!takeSearch(ctx, this.id)) {
           WHITE_ARRIVAL.kept.waited++;
           this.squad?.cancelSlash(this.id); // (S4, as below: stay gone, the reservation released and tried again; maxHold bounds it)
           return;
         }
         const v = searchInFrame(ctx, this, p, { ...p.pos }, this.appearFilter());
-        if (v?.chosen) at = v.chosen.pos;
-        else WHITE_ARRIVAL.kept.noSpot++;
+        if (v?.chosen) {
+          at = v.chosen.pos;
+          this.huntLed = false;
+        } else {
+          WHITE_ARRIVAL.kept.noSpot++;
+          if (this.hunter) {
+            // (nothing in view: no strike; it paces as a shadow and asks again after fallbackRetry)
+            this.phaseOut = true;
+            this.backToHold(ctx);
+            return;
+          }
+        }
       }
     }
     // THE TELL GATE (the Mechanics Lead's rule, replacing #429 r1's re-plan): at the mark, against his position then, a tell

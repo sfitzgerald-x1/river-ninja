@@ -574,8 +574,10 @@ export function strikeLineAndHeight(ctx: SimContext, feet: Vec3, target: Vec3): 
  * lens than the player does (never looming between the two), then at least `LENS_MIN` m from it; that before the ground's tier.
  * BEFORE ALL OF IT, that it STAYS (`arrivalStays`): the first of these holds at the mark and STAY_S later, the player and his camera
  * carried on at the velocity he has now. None stays: the best as above, counted in `kept.leaves`.
+ * A LED strike (ahead of a runner, who is on his way to it) keeps its place if that is in view as the mark opens; else it is chosen again
+ * like any other. NOTHING VALID IN VIEW: a hunter does not strike, it holds as a shadow and tries again (`kept.noSpot`).
  * `kept` counts, as a strike would open: nobody had noticed him (no strike), it waited a step for a search, nothing valid was in view
- * (its first choice stood), its place would leave the frame.
+ * (a hunter holds; any other's first choice stood), its place would leave the frame.
  * `marks` / `onScreen` / `fallbacks` count its strikes' openings by portal, whatever the switch says (reset them freely), and
  * `strikes` holds each assassin's LATEST one, by its id: a hit of his is looked up there. For the bench; nothing reads them.
  */
