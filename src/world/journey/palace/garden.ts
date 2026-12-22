@@ -108,6 +108,7 @@ export function buildGarden(level: Level): Solid[] {
     // (the head tread 1 cm under the lowest ground beside it: the garden falls 2–11 cm away from the bank's edge, so a tread at the
     // floor's own height stood proud of that ground, and a body set down there — a white assassin's arrival — was pushed half a
     // metre aside. `lips.test.ts` holds every piece of the palace to it)
+    if (!flight.length) continue; // (the ground edit switched off, as stretch.test does: no moat, no flight)
     const head = flight.reduce((q, t) => (t.box.max.y > q.box.max.y ? t : q));
     const top = Math.min(LADDER.floor, b.low(M.bankX[1], bz - 1.65, M.bankX[1] + 0.4, bz + 1.65)) - 0.01;
     head.box = box3(head.box.min.x, head.box.min.y, head.box.min.z, head.box.max.x, top, head.box.max.z);
