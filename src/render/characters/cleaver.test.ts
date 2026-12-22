@@ -2,6 +2,7 @@ import { Matrix4, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { CharacterView } from '../../core/contract';
+import { alignCleaver } from './cleaver';
 import { loadLibrary, type Library } from './library';
 import { joints, model } from './model';
 import { Rig } from './pose';
@@ -88,6 +89,16 @@ it('carries the bandit cleaver edge down and cuts edge first on the original tra
     expect(minY, anim).toBeGreaterThan(0);
     expect(minLeg, anim).toBeGreaterThan(1);
   };
+  // The wrist can come through level as alert gives way to pursuit,
+  // even though the steady run keeps the cutting edge down.
+  v.anim = 'run';
+  for (const angle of [1.37, -1.37]) {
+    const wrist = new Matrix4().makeRotationZ(angle).scale(q.setScalar(0.72));
+    const corner = tip.clone().applyMatrix4(wrist);
+    alignCleaver(v, wrist);
+    expect(wrist.elements[5]).toBeLessThan(0);
+    expect(point.copy(tip).applyMatrix4(wrist).distanceTo(corner)).toBeLessThan(1e-7);
+  }
   sample('idle', 40);
   sample('walk', 65, 2);
   sample('run', 60, 5.4);
