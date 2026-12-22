@@ -37,9 +37,9 @@ export const MOURNERS = {
   /** the clearing: its middle, and half its size each way */
   oval: { x: 98, z: 563, rx: 12, rz: 17 },
   /** the hollow in the rock: how far east its floor reaches, row by row [z, x] */
-  hollow: [[552, 112], [554, 116], [556, 116], [558, 116], [560, 118], [562, 118], [564, 118], [566, 118], [568, 116], [570, 114], [572, 114], [574, 112]] as readonly (readonly [z: number, x: number])[],
+  hollow: [[552, 112], [554, 116], [556, 118], [558, 122], [560, 122], [562, 122], [564, 122], [566, 122], [568, 118], [570, 116], [572, 114], [574, 112]] as readonly (readonly [z: number, x: number])[],
   /** the hollow is there when its floor lies at most `rise` m over the clearing's middle */
-  hollowTest: { at: [116, 560] as XZ, from: [98, 563] as XZ, rise: 1.5 },
+  hollowTest: { at: [120, 562] as XZ, from: [98, 563] as XZ, rise: 1.5 },
   /** where the wisps rise */
   wisps: { x: 114.7, z: 562.2 },
   /** (plain names: 'sorcerer' and 'wanderer' are in no `NinjaClass` on this base) */
@@ -53,7 +53,7 @@ export const MOURNERS = {
   well: {
     x: 95.5,
     z: 562.9,
-    toward: [99.5, 580] as XZ,
+    toward: [105.5, 576.6] as XZ,
     tag: 'heart-well',
     ring: { r: 1.15, y0: -0.6, y1: 2.37 },
     roof: { r: 1.35, y0: 2.37, y1: 3.6, tag: 'heart-well-roof' },

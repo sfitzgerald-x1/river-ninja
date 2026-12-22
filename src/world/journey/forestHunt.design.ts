@@ -55,8 +55,9 @@ export const FOREST_DESIGN = {
     // THE LOOKOUT on the cliff's edge, over the whole maze (the user: "It will be cool to look out over the bamboo maze"): the
     // trail ends at the foot of the ledge's way up (snowRocks.ts), and he walks on south to its top
     { id: 'LK', kind: 'deadEnd' as ForestNodeKind, x: 55.2, z: 668.5, r: 4.0 },
-    // (the way into the Mourners' clearing: it ends at the oval's edge)
-    { id: 'D10', kind: 'deadEnd' as ForestNodeKind, x: 99.5, z: 578.0, r: 3.0 },
+    // (the way into the Mourners' clearing: it ends at the oval's north-east edge, so that he walks up to their backs and the ronin's floor
+    // lies beside his way, not across it)
+    { id: 'D10', kind: 'deadEnd' as ForestNodeKind, x: 105.5, z: 578.0, r: 3.0 },
   ] as readonly ForestNode[],
   /** the camps' places below the cliff, open ground until the camps are built (the fourth's is above it) */
   camps: ['J3', 'K2', 'C3'],
@@ -85,7 +86,7 @@ export const FOREST_DESIGN = {
     { x: 108.5, z: 569.5, r: 4.5 },
     { x: 110.2, z: 572.6, r: 2.3 },
     // (the hollow's back: the hunt's ground reaches into it)
-    { x: 114.0, z: 564.5, r: 5.0 },
+    { x: 117.0, z: 564.5, r: 6.5 },
     { x: 113.4, z: 569.5, r: 3.6 },
     { x: 111.8, z: 573.2, r: 1.8 },
     // (the two northern corners of the ronin's floor, 18 × 12 m, which reach past the oval)
@@ -95,6 +96,9 @@ export const FOREST_DESIGN = {
     { x: 102.8, z: 579.0, r: 3.0 },
     { x: 105.6, z: 576.6, r: 3.0 },
     { x: 108.0, z: 573.9, r: 2.6 },
+    // (… and the corner between the trail's end and the rock, and the strip toward the tree)
+    { x: 108.7, z: 576.9, r: 2.9 },
+    { x: 103.0, z: 581.6, r: 2.2 },
   ] as readonly { x: number; z: number; r: number }[],
   /** the trails: centre lines (x, z), meandered as drawn — `smoothWay` makes one flowing curve of the lit way; `lit` = the lit way (the way of rest and rewards); `bridge`: straight
    *  over a river deck, bank to bank */
@@ -146,7 +150,7 @@ export const FOREST_DESIGN = {
     { a: 'J18', b: 'D6', lit: false, pts: [[51.50, 638.50], [55.00, 645.00], [58.00, 651.00]] as [number, number][] },
     { a: 'B1E', b: 'C3', lit: false, pts: [[88.00, 630.00], [92.00, 623.00], [95.00, 612.50]] as [number, number][] },
     { a: 'C3', b: 'J19', lit: false, pts: [[95.00, 612.50], [102.00, 603.00], [97.00, 595.00]] as [number, number][] },
-    { a: 'J19', b: 'D10', lit: false, pts: [[97.00, 595.00], [100.20, 589.50], [101.20, 584.50], [99.50, 578.00]] as [number, number][] },
+    { a: 'J19', b: 'D10', lit: false, pts: [[97.00, 595.00], [101.60, 591.40], [105.20, 587.00], [106.40, 582.00], [105.50, 578.00]] as [number, number][] },
     { a: 'L0', b: 'LK', lit: false, pts: [[53.0, 690.0], [54.4, 684.0], [54.2, 673.0], [55.2, 668.5]] as [number, number][] },
   ] as readonly ForestTrail[],
   /** the lit way, node by node, to the village */
