@@ -21,7 +21,7 @@ export const GARDEN = {
   strip: { x0: 62.5, x1: 68, z0: 841, z1: 842 },
   // (the lead's ruling: a 12 × 12 clear square, x −41 … −29 by z 836.5 … 849, for the heavy's set-piece; the drawbridge's doorway
   // north of it at z 854 … 858, where the garden's floor north of the pagoda (z > 852.75) meets the bridge's east end)
-  hall: { x0: -41, x1: -29, z0: 833, z1: 869, west: [-42, -41] as [number, number], east: [-29, -28] as [number, number], door: { z0: 854, z1: 858, head: 73 } },
+  hall: { x0: -41, x1: -29, z0: 833, z1: 869, west: [-42, -41] as [number, number], east: [-29, -28] as [number, number], over: 1, door: { z0: 854, z1: 858, head: 73 } },
   pocketNorth: { z0: 869, z1: 870 },
   /** W5: the hall's NORTH gallery only (the lead's ruling), with its flight; W4's door opens onto a 3 × 3.5 m LANDING at the
    *  hall's south-east corner (filled to the floor) with ONE 3.5 m flight west along the south wall */
@@ -60,14 +60,17 @@ export function buildGarden(level: Level): Solid[] {
   b.block(G.strip.x0, G.strip.z0, G.strip.x1, G.strip.z1, S, 'stone', 'court-wall');
   // THE HALL's EAST WALL (over the moat's hall-side face, down to the moat's floor) with the drawbridge's doorway (sill 68) and
   // W4's door at its south-east corner (at the deck's height)
-  const [e0, e1] = H.east, D = H.door, w = G.w4Door;
-  b.block(e0, H.z0, e1, w.z0, P, 'stone', 'court-wall');
+  // (1 m higher than its neighbours: archer 3014 patrols the pagoda's ring, 11 m from it, and the garden's whites can be drawn there; thrown
+  // up, one of them lifted the real player's feet to 79.6 m at this wall, the only thing between the garden and the hall while gate 4 is shut; the
+  // Mechanics Lead, 2026-12-22. Whole, so that no step in it is a hold)
+  const [e0, e1] = H.east, D = H.door, w = G.w4Door, E = P + G.hall.over;
+  b.block(e0, H.z0, e1, w.z0, E, 'stone', 'court-wall');
   b.block(e0, w.z0, e1, w.z1, deck, 'stone', 'door-sill');
-  b.slab(e0, w.head, w.z0, e1, P, w.z1, 'stone', 'lintel');
-  b.block(e0, w.z1, e1, D.z0, P, 'stone', 'court-wall');
+  b.slab(e0, w.head, w.z0, e1, E, w.z1, 'stone', 'lintel');
+  b.block(e0, w.z1, e1, D.z0, E, 'stone', 'court-wall');
   b.block(e0, D.z0, e1, D.z1, LADDER.floor, 'stone', 'door-sill');
-  b.slab(e0, D.head, D.z0, e1, P, D.z1, 'stone', 'lintel');
-  b.block(e0, D.z1, e1, H.z1, P, 'stone', 'court-wall');
+  b.slab(e0, D.head, D.z0, e1, E, D.z1, 'stone', 'lintel');
+  b.block(e0, D.z1, e1, H.z1, E, 'stone', 'court-wall');
   // THE BRIDGE (G5 lowered: the drawbridge's leaf is I-2's): a deck at 68 over the moat and its garden bank
   b.slab(e1, LADDER.floor - 0.6, D.z0, G.moat.x1 + 2, LADDER.floor, D.z1, 'wood', 'bridge');
   // W5 (70.5): the NORTH gallery along the east wall (doorway → S3's tower), up from the hall's floor by a 3.5 m flight off its west side

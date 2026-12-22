@@ -427,7 +427,8 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
   sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: spawnYaw, reason, duration: SPAWN_DURATION });
-  // the hearts he has earned (a restored run's counted kills came back with run.restore above): full at a page's start
+  // the hearts he has earned (a restored run's counted kills came back with run.restore above; a practice start brings its own count,
+  // `?kills=`): full at a page's start
   enterWithHearts(hearts, run.uniqueKills + priorKills, reason, player, sim.events);
 }
 sim.events.on('playerRespawn', () => playerSpawn('respawn'));

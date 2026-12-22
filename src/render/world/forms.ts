@@ -6,6 +6,7 @@ import { boxesOverlap, distXZ, Rng, sub3, yawOf, type Box3 } from '../../core/ma
 import { boulder, cutRock, forestRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
 import { rockfall, shrineScreen } from './rockfall';
+import { crestRock } from './crestRock';
 import { shrineStage, stele } from './sunken';
 import { boards, TollKit } from './toll';
 import { stoneCrossing } from './gateBridge';
@@ -708,6 +709,10 @@ export class Forms extends TollKit {
         this.add(g,cut,0,0,0,1,1,1);g.dispose();
       } else this.box(strata,0,h*.5,0,w,h,d);
     } else if (s.material === 'rock') {
+      if(s.tag==='ledge-cap' && s.slideTop) {
+        const g=crestRock(w,h,d,s.id);
+        this.add(g,scarp,0,0,0,1,1,1);g.dispose();return;
+      }
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
         this.origin.y=this.footing(radius,a.y,ground);
