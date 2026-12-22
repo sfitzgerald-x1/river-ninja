@@ -46,11 +46,12 @@ class Hall {
   }
 
   floor(tile: Tile, field: Heightfield, x: number, z: number, w: number, d: number) {
-    // No raised slab: bias only the depth test, not the ground or its warnings.
+    // Keep the paint clear of the ground even along the unrecessed threshold
+    // and in the outside ash patch. The ground sampler still owns foot height.
     const plane = new T.PlaneGeometry(w, d, Math.ceil(w), Math.ceil(d)).rotateX(-Math.PI / 2);
     const p = plane.attributes.position;
     for (let i = 0; i < p.count; ++i) p.setY(i, field.height(x + p.getX(i), z + p.getZ(i)));
-    this.stamp(plane, tile, '#fff', new T.Matrix4().makeTranslation(x, 0, z));
+    this.stamp(plane, tile, '#fff', new T.Matrix4().makeTranslation(x, .012, z));
     plane.dispose();
   }
 
@@ -135,10 +136,7 @@ class Hall {
     g.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2));
     g.setIndex(this.triangles);
     g.computeBoundingSphere();
-    // The terrain and atlas triangulate the same plane differently. Allow
-    // for depth rounding at grazing angles without a slope-dependent lift.
-    const m = new T.MeshBasicMaterial({ vertexColors: true, alphaTest: .42, side: T.DoubleSide,
-      polygonOffset: true, polygonOffsetUnits: -12, visible: false });
+    const m = new T.MeshBasicMaterial({ vertexColors: true, alphaTest: .42, side: T.DoubleSide, visible: false });
     const mesh = new T.Mesh(g, m);
     mesh.name = 'Audience hall';
     const ready = new Promise<void>(resolve => {
@@ -189,10 +187,14 @@ export function audienceHall(level: Level, field: Heightfield, ground: T.BufferG
     const dry = cz < max.z && (s.tag === 'walk-stair' || s.tag === 'walk-deck');
     const burned = s.tag === 'walk-stair' && cz >= 864 && cz < 870;
     if (!dry && !burned) continue;
-    // Match the existing stone coping, including its narrow overhang.
+    // Wrap the stone coping instead of duplicating its top and four edges:
+    // 12 mm above the tread, 10 mm beyond its 4/6 cm overhangs.
     const width = b.x - a.x, depth = b.z - a.z;
     const colour = dry ? wood : cz > 865 ? '#16181e' : soot;
-    art.box(colour, cx, b.y - .022, cz, width + (dry ? .12 : .08), .044, depth + (dry ? .08 : .12));
+    // Forms turns its coping with the longer side of each solid. The first
+    // few burnt steps are deeper than wide, unlike the rest of that flight.
+    const wide = width >= depth;
+    art.box(colour, cx, b.y - .016, cz, width + (wide ? .10 : .14), .056, depth + (wide ? .14 : .10));
     art.box(soot, cx, b.y - .15, dry ? b.z : a.z, width, .30, .056);
     if (dry) art.box(ochre, cx, b.y - .025, b.z + .033, width, .036, .011);
   }
