@@ -8,6 +8,7 @@ import type { EventBus } from '../../core/events';
 import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
+import { courtCourses } from './courtCoping';
 import { cemetery, cemeterySolids } from './cemetery';
 import { shrineFog } from './cemetery/fog';
 import { WalkingPaths } from './paths';
@@ -198,7 +199,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     // The solid owns the complete contact surface. Paired decor contributes
     // branches only; changing its scale, yaw or LOD must never move the bark.
-    const { walls, hanging } = vineRoutes(level.solids, level.zones);
+    const { walls, hanging } = vineRoutes(courtCourses(level.solids), level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     if(court) {
