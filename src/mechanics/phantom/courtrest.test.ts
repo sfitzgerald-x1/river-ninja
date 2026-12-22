@@ -159,7 +159,7 @@ describe('a rest in the garden is no way out of its court', () => {
   };
   const held = (w: B) => regenSuppressed(w.ctx(), w.player);
 
-  it('he walks out: they let him go, and a heart comes back 15 + 60 s later; both dead: nothing holds it at once', { timeout: 120_000 }, () => {
+  it('he walks out: they let him go, and a heart comes back 15 + 60 s later (with hearts by waiting on), none by today’s rule; both dead: nothing holds it at once', { timeout: 120_000 }, () => {
     const w = lost();
     expect([held(w), w.phantoms.map((h: B) => h.awareness())]).toEqual([true, ['unaware', 'unaware']]);
     const t0 = w.sim.time;
@@ -175,6 +175,12 @@ describe('a rest in the garden is no way out of its court', () => {
     expect(free).toBeLessThanOrEqual(1.1);
     expect(heart - free).toBeGreaterThan(74.9);
     expect(heart - free).toBeLessThan(75.2);
+    // (today's rule: none comes back by itself, however long he waits out there)
+    const hp = w.player.health.hp;
+    Object.assign(HEALTH_RULES, { regenByWaiting: false });
+    for (let k = 0; k < 90 * 60; k++) (Object.assign(w.player.pos, at(0, 70.501, 829)), w.step());
+    Object.assign(HEALTH_RULES, { regenByWaiting: true });
+    expect(w.player.health.hp).toBe(hp);
     const d = lost();
     for (const h of d.phantoms) deliverHit(d.ctx(), h, makeHit(d.player, h, { kind: 'shuriken', damage: 999, knockback: 0 }));
     expect(d.phantoms.map((h: B) => h.hp())).toEqual([0, 0]);
