@@ -118,6 +118,11 @@ export const BANDIT_AI = {
   fleeMax: 10, // s a fleeing henchman runs before it leaves anyway
   rejectMemory: 0.5, // s a refused move direction stays a blocking contact for the steerer
   edgeFlipAfter: 1.0, // s following an edge on one side without moving → the other side (once), then give up
+  // RETURN (the lead 74d8e601): the walk home to its real post
+  homeStall: 3, // s without 0.5 m of progress home → the ground planner's route
+  homePlanFor: 6, // s it follows the planner's route before trying straight again
+  homeBackoff: 2, // s it waits when neither straight steering nor a route gets it home (doubling …)
+  homeBackoffMax: 16, // … to this, then every this many s
 } as const;
 
 /** Its swing as the shared table defines it (attackPhase durations). */
@@ -1536,8 +1541,11 @@ export class BanditActor implements EnemyActor, HoldMember {
       return;
     }
     if (distXZ(this.pos, this.post) > 0.4) {
-      if (this.moveTo(ctx, this.post, BANDIT.walkSpeed, 0.3) === 'moving') return;
+      // RETURN (the lead 74d8e601): it walks home — and never rests, hides or re-arms anywhere but at its post
+      this.walkHome(ctx);
+      return;
     }
+    this.home = null;
     this.wantYaw = this.postYaw;
     // back in its hide after an abandoned ambush: it lies in wait again
     if (this.rearm) {
@@ -1549,6 +1557,70 @@ export class BanditActor implements EnemyActor, HoldMember {
     // back at a camp post: sit down again
     if (this.rests && Math.abs(angleDiff(this.yaw, this.postYaw)) < 0.2 && Math.hypot(this.vel.x, this.vel.z) < 0.3) this.seated = true;
   }
+  /**
+   * RETURN: the way home to its REAL post. Straight steering first (as before); when that makes no 0.5 m of progress
+   * for BANDIT_AI.homeStall s, or the steerer gives up ('blocked' / 'stuck'), the ground planner's route home
+   * (routeWaypoint, as its chase uses) for homePlanFor s at a time; with no route either, it waits a back-off (homeBackoff
+   * s, doubling to homeBackoffMax) and tries again. Its post never changes.
+   */
+  private walkHome(ctx: SimContext): void {
+    const now = ctx.time;
+    const d = distXZ(this.pos, this.post);
+    let h = this.home;
+    if (!h) h = this.home = { best: d, t: now, planUntil: -Infinity, pauseUntil: -Infinity, backoff: BANDIT_AI.homeBackoff };
+    if (now < h.pauseUntil) {
+      this.wantYaw = yawToward(this.pos, this.post);
+      return;
+    }
+    if (d < h.best - 0.5) {
+      h.best = d;
+      h.t = now;
+    }
+    const stalled = now - h.t >= BANDIT_AI.homeStall;
+    let goal: Vec3 = this.post;
+    if (stalled || now < h.planUntil) {
+      if (stalled && now >= h.planUntil) {
+        h.planUntil = now + BANDIT_AI.homePlanFor;
+        h.t = now;
+        h.best = d;
+      }
+      // (its post does not move: the route home is kept until it is walked, a gate changes, or it is lost — no replan
+      // every second over a 200 m walk)
+      const wp = this.routeWaypoint(ctx, this.post, Infinity);
+      if (wp) goal = wp;
+      else if (this.plan && this.plan.at === -Infinity) {
+        // the route home is still being searched (the planners' shared per-step budget): it waits for it, facing home
+        h.planUntil = Math.max(h.planUntil, now + BANDIT_AI.homePlanFor);
+        this.wantYaw = yawToward(this.pos, this.post);
+        return;
+      } else {
+        // no route home from where it stands (the planner proved none, or has no floor under it): a back-off
+        this.homeBackOff(now, h);
+        return;
+      }
+    }
+    const r = this.moveTo(ctx, goal, BANDIT.walkSpeed, goal === this.post ? 0.3 : 0.4);
+    if (r === 'moving' || (r === 'arrived' && goal !== this.post)) return;
+    // the steerer gave up: the planner's route next; if the planner's route gave up too, a back-off
+    if (now < h.planUntil) this.homeBackOff(now, h);
+    else {
+      h.planUntil = now + BANDIT_AI.homePlanFor;
+      h.t = now;
+      h.best = d;
+    }
+  }
+  private homeBackOff(now: number, h: { pauseUntil: number; backoff: number; planUntil: number; t: number; best: number }): void {
+    h.pauseUntil = now + h.backoff;
+    h.backoff = Math.min(BANDIT_AI.homeBackoffMax, h.backoff * 2);
+    h.planUntil = -Infinity;
+    h.t = now + h.backoff;
+    this.plan = null;
+    this.edge = null;
+    this.steer.resetEpisode();
+    this.wish = { x: 0, z: 0 };
+  }
+  /** RETURN state (null at its post). */
+  private home: { best: number; t: number; planUntil: number; pauseUntil: number; backoff: number } | null = null;
   private lookAround(dt: number): void {
     this.lookT += dt;
     if (this.lookT >= BANDIT_AI.lookSweep) {
@@ -1732,7 +1804,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** The ground planner's next waypoint toward `goal` (replanned every second or when the goal moved 3 m; no route:
    *  retried after 2 s), about 4 m ahead; null without a route. */
   private planGen = 0;
-  private routeWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
+  private routeWaypoint(ctx: SimContext, goal: Vec3, replanEvery = 1): Vec3 | null {
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, R, H, BANDIT_AI.maxDrop);
     // a gate or seal opened or closed since this route was made: it is void
     const g = this.planner.sync();
@@ -1741,7 +1813,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.plan = null;
     }
     const p0 = this.plan;
-    const wait = p0 && !p0.path ? 2 : 1;
+    const wait = p0 && !p0.path ? 2 : replanEvery;
     if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
       const r = this.planner.path(this.pos, goal, Infinity, ctx.time);
       // PENDING (the step's sampling budget ran out): keep the old route, ask again next step
