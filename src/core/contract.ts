@@ -1164,7 +1164,7 @@ export interface CharacterView {
   castReach?: number[];
   /** A charger winding up, his aim still turning: the ground he would cover if he ran on this step, as `rushLane` publishes
    *  it (XZ rectangle a → b, square ends, the body included); while he has lost sight of the player it points at where he
-   *  last saw him. Absent once the line is fixed: `rushLane` takes over. */
+   *  last saw him. Absent once the line is fixed (`rushLane` takes over) or the wind-up is broken off. */
   rushAim?: { a: Vec3; b: Vec3; halfWidth: number };
   /** An actor another one summoned (the Shogun master's phantom echoes, the Hollow Ronin's power): the summoner's id.
    *  Renderers draw the echo look. Never fodder: never a kill, never counted by streaks, spill or finishers. */

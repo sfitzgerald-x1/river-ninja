@@ -217,8 +217,8 @@ describe('rushAim: the lane while his aim still turns', () => {
   /** How far the drawn corners lie from the aimed rectangle's own. */
   const off = (r: ReturnType<typeof rig>, aim: ReturnType<typeof at>) => { const { a, b, halfWidth: h } = aim, L = Math.hypot(b.x - a.x, b.z - a.z), x = (b.x - a.x) / L, z = (b.z - a.z) / L, pts = r.tris().flat(); let worst = 0;
     for (const e of [a, b]) for (const s of [h, -h]) worst = Math.max(worst, Math.min(...pts.map(p => Math.hypot(p.x - e.x - z * s, p.z - e.z + x * s)))); for (const p of pts) { const d = (p.x - a.x) * x + (p.z - a.z) * z, w = Math.abs((p.x - a.x) * z - (p.z - a.z) * x); worst = Math.max(worst, -d, d - L, w - h); } return worst; };
-  it.each([1, 2])('faint from the first frame of the wind-up, exactly where he would run, and turning with him (%i step(s) a frame)', steps => {
-    const r = rig(); for (let i = 0; i < 30; i++) { const aim = at(i * 0.6, i === 12 ? 6 : 11.74); expect(r.frame(steps, [aiming(r.him, aim)])).toBe(1); expect(u(r).faint.value).toBe(1); expect(u(r).lit.value).toBe(0); expect(off(r, aim)).toBeLessThan(1e-3); } // (its far end may jump: a trunk in the way)
+  it.each([1, 2])('faint from the first frame of the wind-up, where he would run, and turning with him (%i step(s) a frame)', steps => {
+    const r = rig(); for (let i = 0; i < 30; i++) { const aim = at(i * 0.6, i === 12 ? 6 : 11.74); expect(r.frame(steps, [aiming(r.him, aim)])).toBe(1); expect(u(r).faint.value).toBe(1); expect(u(r).lit.value).toBe(0); expect(off(r, aim)).toBeLessThan(i ? 0.22 : 1e-3); } // (its far end may jump: a trunk in the way; between two layings it lags by 1° at most, 0.2 m at 11.74 m)
   });
   it.each([1, 2])('when his aim is fixed it stands at full strength on that very frame, one lane, and does not turn any more; lit as he runs', steps => {
     const r = rig(), last = at(20); for (let i = 0; i < 10; i++) r.frame(steps, [aiming(r.him, at(i * 2))]);
@@ -236,9 +236,16 @@ describe('rushAim: the lane while his aim still turns', () => {
   it('it grows through the wind-up: strong by its last third, and still short of the fixed lane', () => {
     const r = rig(); let last = 1.01; for (let i = 0; i <= 10; i++) { r.frame(1, [aiming(r.him, at(i), { animProgress: i / 10 })]); const f = u(r).faint.value; if (i <= 8) expect(f).toBeLessThan(last); if (i >= 7) expect(f).toBeLessThan(0.35); last = f; } expect(last).toBeGreaterThan(0.15);
   });
-  it('it is laid again only when it moved', () => {
-    const r = rig(), aim = at(5), v = () => (r.lanes()[0].geometry.getAttribute('position') as T.BufferAttribute).version; r.frame(1, [aiming(r.him, aim)]); const laid = v();
-    for (let i = 0; i < 5; i++) r.frame(1, [aiming(r.him, { ...aim })]); expect(v()).toBe(laid); r.frame(1, [aiming(r.him, at(6))]); expect(v()).toBeGreaterThan(laid);
+  const versions = (r: ReturnType<typeof rig>, i = 0) => ['position', 'way'].map(n => (r.lanes()[i].geometry.getAttribute(n) as T.BufferAttribute).version);
+  it('it is laid again only past 1° of turn or 5 cm of travel, and its `way` is sent again only when its size changed', () => {
+    const r = rig(), show = (aim: ReturnType<typeof at>) => { r.frame(1, [aiming(r.him, aim)]); return versions(r); }, by = (d: number) => { const m = at(5); m.a.x += d; m.b.x += d; return m; }, [p, w] = show(at(5));
+    for (const still of [at(5), at(5.9), at(4.1), by(0.04), at(5, 11.78)]) expect(show(still)).toEqual([p, w]);
+    expect(show(at(6.1))).toEqual([p + 1, w]); expect(off(r, at(6.1))).toBeLessThan(1e-3); expect(show(at(7))).toEqual([p + 1, w]); expect(show(at(7.2))).toEqual([p + 2, w]); // (from where it was last laid, not from the last frame)
+    const m = at(7.2); m.a.z += 0.06; m.b.z += 0.06; expect(show(m)).toEqual([p + 3, w]); expect(show(at(7.2, 6))).toEqual([p + 4, w + 1]); expect(off(r, at(7.2, 6))).toBeLessThan(1e-3);
+  });
+  it('fixed just as last previewed, it is not laid again; fixed anywhere else, however near, it is laid exactly there', () => {
+    for (const [deg, again] of [[5, 0], [5.4, 1]]) { const r = rig(); r.frame(1, [aiming(r.him, at(5))]); const [p, w] = versions(r);
+      r.bus.emit('groundTell', tell({ ...at(deg), tellId: 9 })); expect(r.frame(1, [aiming(r.him)])).toBe(1); expect(versions(r)).toEqual([p + again, w]); expect(off(r, at(deg))).toBeLessThan(1e-3); expect(u(r).faint.value).toBe(0); expect(u(r).fade.value).toBe(1); }
   });
   it('two at once have a lane each, and one fixing his aim leaves the other\'s faint', () => {
     const r = rig(), other = (deg: number) => aiming({ ...r.him, id: 8 } as CharacterView, at(deg)); expect(r.frame(1, [aiming(r.him, at(0)), other(90)])).toBe(2);

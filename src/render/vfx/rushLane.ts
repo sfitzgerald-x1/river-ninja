@@ -13,7 +13,7 @@
 // Its events end it. If they never come it goes with its owner: gone, dead, knocked out of it, or no longer charging.
 import * as T from 'three';
 import type { CharacterView, GameEvents } from '../../core/contract';
-import type { Box3 } from '../../core/math';
+import type { Box3, Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 
 /** The warning's crimson (a fire ring's warning's own) and the lit red. */
@@ -78,6 +78,8 @@ class Lane {
   idleAt = NaN; last = false;
   /** Only aimed so far (`rushAim`): faint, laid again whenever it turns. `at`: where it was last laid. `seen`: this frame. */
   aim = false; seen = false; snap = false; near = 0; readonly at = new Float64Array(7);
+  /** The length and half width its `way` was last sent to the card for: turning changes neither. */
+  wayLen = NaN; wayHalf = NaN; wayRows = 0;
   readonly mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
   readonly pos = new Float32Array((MAX_ROWS + 1) * (COLS + 1) * 3); readonly way = new Float32Array((MAX_ROWS + 1) * (COLS + 1) * 2);
   constructor(index: T.BufferAttribute, scene?: T.Scene) {
@@ -87,6 +89,14 @@ class Lane {
     this.mesh = new T.Mesh(g, new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false, vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: u }));
     this.mesh.name = 'Rush lane'; this.mesh.visible = false; this.mesh.frustumCulled = false; this.mesh.renderOrder = LANE_ORDER; scene?.add(this.mesh);
   }
+}
+
+/** An aimed lane is laid again once he turned by more than 1°, or an end, its length or its height moved by more than 5 cm. (When
+ *  his line is fixed it is laid exactly.) */
+const TURN = Math.cos(Math.PI / 180), SHIFT = 0.05;
+function moved(at: Float64Array, a: Vec3, b: Vec3, half: number) {
+  const x = b.x - a.x, z = b.z - a.z, x0 = at[3] - at[0], z0 = at[5] - at[2], n = Math.hypot(x, z), n0 = Math.hypot(x0, z0);
+  return half !== at[6] || x * x0 + z * z0 < TURN * n * n0 || Math.abs(n - n0) > SHIFT || Math.hypot(a.x - at[0], a.z - at[2]) > SHIFT || Math.abs(a.y - at[1]) > SHIFT || Math.abs(b.y - at[4]) > SHIFT;
 }
 
 export class RushLanes {
@@ -115,20 +125,22 @@ export class RushLanes {
     if (!b || !(halfWidth > 0) || !(e.duration > 0)) return true;
     const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
     if (len < 1e-3) return true;
-    // His aim is fixed: the faint lane goes, and the true one stands at full strength on this very frame.
-    let aimed = false; for (const l of this.lanes) if (l.live && l.aim && l.owner === e.ownerId) { l.live = l.aim = false; l.mesh.visible = false; aimed = true; }
+    // His aim is fixed: his faint lane itself becomes the true one, at full strength on this very frame.
+    const aimed = this.lanes.find(l => l.live && l.aim && l.owner === e.ownerId && l.dropAt !== l.dropAt);
     // He charges once at a time: a lit lane of his whose end never came is over now.
     for (const l of this.lanes) if (l.live && l.owner === e.ownerId && l.tellId !== (e.tellId ?? -1) && l.litAt === l.litAt) l.endSeen = true;
-    let k = this.lanes.find(l => l.live && l.owner === e.ownerId && l.tellId === (e.tellId ?? -1)) ?? this.lanes.find(l => !l.live);
+    let k = aimed ?? this.lanes.find(l => l.live && l.owner === e.ownerId && l.tellId === (e.tellId ?? -1)) ?? this.lanes.find(l => !l.live);
     if (!k) this.lanes.push(k = new Lane(this.index, this.scene));
     k.live = true; k.owner = e.ownerId; k.tellId = e.tellId ?? -1;
     k.born = e.startTime ?? now; k.danger = Math.max(0, e.dangerStart ?? 0); k.duration = e.duration;
-    k.aim = false; k.snap = aimed;
+    k.aim = false; k.snap = !!aimed;
     k.litAt = k.dropAt = k.idleAt = NaN; k.endSeen = k.endDone = k.last = false;
-    this.lay(k, a, dx / len, dz / len, b.y - a.y, len, halfWidth, footing, solids);
+    if (!aimed || !this.laidAt(k, a, b, halfWidth)) this.lay(k, a, dx / len, dz / len, b.y - a.y, len, halfWidth, footing, solids); // (just as previewed: it lies there already)
     return true;
   }
-  /** The lanes of those whose aim still turns, before anything is drawn: laid where each would run now, again only when it moved. */
+  /** Whether an aimed lane was laid exactly on this rectangle. */
+  private laidAt(k: Lane, a: Vec3, b: Vec3, half: number) { const t = k.at; return t[0] === a.x && t[1] === a.y && t[2] === a.z && t[3] === b.x && t[4] === b.y && t[5] === b.z && t[6] === half; }
+  /** The lanes of those whose aim still turns, before anything is drawn: laid where each would run now, again only once it moved enough to see. */
   aims(views: readonly CharacterView[], time: number, footing?: Footing, solids?: SolidsIn) {
     for (const k of this.lanes) k.seen = false;
     for (const v of views) {
@@ -141,7 +153,7 @@ export class RushLanes {
         k.live = k.aim = fresh = true; k.owner = v.id; k.tellId = -2; k.born = time; k.danger = 0; k.duration = Infinity; k.snap = false; k.litAt = k.dropAt = k.idleAt = NaN; k.endSeen = k.endDone = k.last = false;
       }
       k.seen = true; k.near = v.anim === 'windup' ? Math.min(1, Math.max(0, v.animProgress || 0)) : 0; const at = k.at;
-      if (!fresh && at[0] === a.x && at[1] === a.y && at[2] === a.z && at[3] === b.x && at[4] === b.y && at[5] === b.z && at[6] === halfWidth) continue;
+      if (!fresh && !moved(at, a, b, halfWidth)) continue;
       at[0] = a.x; at[1] = a.y; at[2] = a.z; at[3] = b.x; at[4] = b.y; at[5] = b.z; at[6] = halfWidth;
       this.lay(k, a, dx / len, dz / len, b.y - a.y, len, halfWidth, footing, solids);
     }
@@ -173,7 +185,10 @@ export class RushLanes {
     }
     if (solids) this.solidsInto(k, a, ux, uz, len, half, rows, solids);
     const g = k.mesh.geometry, u = k.mesh.material.uniforms; k.mesh.position.set(a.x, a.y, a.z); g.setDrawRange(0, rows * COLS * 6);
-    for (const name of ['position', 'way']) { const t = g.getAttribute(name) as T.BufferAttribute; t.clearUpdateRanges(); t.addUpdateRange(0, (rows + 1) * s * t.itemSize); t.needsUpdate = true; }
+    // (where a point lies in the lane depends on its length and width alone)
+    const same = k.wayRows === rows && Math.abs(k.wayLen - len) < 1e-4 && Math.abs(k.wayHalf - half) < 1e-4; // (a turn alone stirs the length's last digits)
+    if (!same) { k.wayRows = rows; k.wayLen = len; k.wayHalf = half; }
+    for (const name of same ? ['position'] : ['position', 'way']) { const t = g.getAttribute(name) as T.BufferAttribute; t.clearUpdateRanges(); t.addUpdateRange(0, (rows + 1) * s * t.itemSize); t.needsUpdate = true; }
     u.len.value = len; u.half_.value = half;
   }
   /** How far a ridge in the terrain can stand over the line between this sample (the `n`th of 0..`last`, `by` apart) and the next one
