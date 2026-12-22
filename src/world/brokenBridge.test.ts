@@ -2,27 +2,32 @@
 // `JOURNEY_LONG=1`:
 //  - its lengths are the numbers given, and other numbers move only the two ends; the halves are level and one step from their banks;
 //  - nothing solid stands in the gorge beside it;
-//  - THE RECORD fits what is built: the hint ground on the east half, the path from the take-off to the step, the step ending past
-//    the west half's end and over it;
+//  - THE RECORD (`Level.crossings`) keeps the contract: the take-off on the east half, the rise up to the step, the step level and
+//    ending past the spray and clear of it (his own fall takes him on to the west half); the spray's box is a deepWater zone's, 3 m or more from both halves, from the
+//    water to 8 m or more over their marked ground, and over the gorge's own boundary water;
 //  - the REAL player sprints out along each half, down the middle and along both edges: onto it without a stop, at full speed at
 //    its end, never through it;
-//  - HE GETS ACROSS BOTH WAYS without Phase, by a sprint, a double jump and a dash: the way on is open. The gap alone is NO LOCK:
-//    when the wall of spray is in, this row turns round;
-//  - A FALL puts him back on the half he left, at most 10 m from its end, facing the gap, unhurt: by a walk off the end, a short jump, and a
-//    full sprint.
+//  - NOBODY CROSSES WITHOUT PHASE, either way, by a sprint, a double jump and a dash: the spray sets him back on the half he left;
+//  - ONE PHASE STEP CROSSES, either way: going west from the top of the jump, where the record has it; going east from the deck's
+//    edge, and the jumps after it (the spray stands close to the west half);
+//  - A FALL puts him back on the half he left, at most 10 m from its end, facing the gap, unhurt: by a walk off the end, a short jump, a
+//    full sprint, and a drop attack in the gap or into the spray.
 import { describe, expect, it } from 'vitest';
 import type { Action } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput } from '../core/input';
 import { forwardFromYaw } from '../core/math';
+import { PhysicsWorld } from '../core/physics';
 import { Sim } from '../core/sim';
 import { createPlayer } from '../mechanics/player';
 import { inp } from '../mechanics/player/testkit';
 import { buildJourney } from './ascent/journey';
-import { addBrokenBridge, BROKEN_BRIDGE, BROKEN_BRIDGE_OF, FOREST_BRIDGES_OF } from './forestBridges';
+import { addBrokenBridge, BROKEN_BRIDGE, BROKEN_BRIDGE_OF, FOREST_BRIDGES_OF, SPRAY_CLEAR } from './forestBridges';
 import { longForm } from './journey/mode';
 import { STRETCH_OF } from './stretch';
 import { gorgeEast } from './valleyGorge';
+import { kit } from './valleyMoves.testkit';
+import { boundaryZoneProblems } from './water';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 const EAST = gorgeEast(691);
@@ -46,21 +51,71 @@ describe('the broken bridge', () => {
       if (b.solids.some((id) => !listed.includes(id)) || !FOREST_BRIDGES_OF.get(L)!.every((q) => listed.includes(q.solid))) say(`not all pieces are in the stretch's list: ${listed.join(', ')}`);
       if (others.length) say(`beside it stands ${others.map((s) => `${s.tag} #${s.id}`).join(', ')}`);
       {
-        const M = { ...L, zones: [...L.zones], decor: [...L.decor], solids: L.solids.filter((s) => !b.solids.includes(s.id)) };
-        const other = addBrokenBridge(M, { east: EAST }, { ...B, reach: 6, gap: 20.5 });
-        if (other.east.end !== EAST - 6 || other.west.end !== EAST - 26.5 || other.top !== b.top || other.west.bank !== b.west.bank || other.east.bank !== b.east.bank) say('other lengths move more than the two ends');
+        const M = { ...L, zones: [...L.zones], decor: [...L.decor], crossings: [], solids: L.solids.filter((s) => !b.solids.includes(s.id)) };
+        const other = addBrokenBridge(M, { east: EAST }, { ...B, reach: 5, gap: 21.5 });
+        if (other.east.end !== EAST - 5 || other.west.end !== EAST - 26.5 || other.top !== b.top || other.west.bank !== b.west.bank || other.east.bank !== b.east.bank) say('other lengths move more than the two ends');
         expect(() => addBrokenBridge(M, { east: EAST }, { ...B, gap: 40 })).toThrow(/past the west one/);
       }
       // THE RECORD
       const c = b.crossing;
-      const inHint = (q: { x: number; y: number; z: number }) => q.x >= c.hint.min.x && q.x <= c.hint.max.x && q.y >= c.hint.min.y && q.y <= c.hint.max.y && q.z >= c.hint.min.z && q.z <= c.hint.max.z;
-      if (!inHint(c.takeOff) || c.hint.min.x < b.east.end || c.hint.max.x > b.east.bank) say('the record: the hint ground is not on the east half, or the take-off not in it');
-      if (c.path.some((q, k) => k > 0 && q.x >= c.path[k - 1].x)) say('the record: the path turns back');
-      if (c.lip.x !== b.west.end || c.step.to.x > c.lip.x - 0.4 || c.step.to.y < c.lip.y) say(`the record: the step ends at (${c.step.to.x}, ${c.step.to.y}), the edge is (${c.lip.x}, ${c.lip.y})`);
+      expect(L.crossings).toEqual([c]);
+      type P = { x: number; y: number; z: number };
+      const inside = (q: P, box: { min: P; max: P }) => (['x', 'y', 'z'] as const).every((k) => q[k] >= box.min[k] && q[k] <= box.max[k]);
+      const C = c.curtain!;
+      const spray = L.zones.find((z) => z.tag === 'spray')!;
+      expect(spray).toMatchObject({ kind: 'deepWater', box: C });
+      if (!STRETCH_OF.get(L)!.replaced!.some((q) => q.kind === 'zone' && q.added && q.id === spray.id)) say("the spray is not in the stretch's list");
+      if (!inside(c.rise[0], c.near)) say('the record: the take-off is not on the near side');
+      if (c.rise.some((q, k) => k > 0 && q.x >= c.rise[k - 1].x)) say('the record: the rise turns back');
+      expect(c.rise[c.rise.length - 1]).toEqual(c.step.from);
+      if (c.step.from.y !== c.step.to.y || c.step.to.y < c.lipY ) say(`the record: the step runs from ${c.step.from.y} to ${c.step.to.y} m, the far side at ${c.lipY}`);
+      if (c.step.from.x < C.max.x + 0.35 || c.step.to.x > C.min.x - 0.65) say(`the record: the step x ${c.step.from.x} … ${c.step.to.x} is not clear of the spray x ${C.min.x} … ${C.max.x}`);
+      if (c.near.min.x - C.max.x < SPRAY_CLEAR - 1e-9 || C.min.x - c.landing.max.x < SPRAY_CLEAR - 1e-9) say('the spray stands too near a half');
+      const phys = new PhysicsWorld(L);
+      for (let z = C.min.z; z <= C.max.z + 1e-6; z += 0.5) {
+        const w = phys.waterAt((C.min.x + C.max.x) / 2, z);
+        if (!w || Math.abs(C.min.y - w.surfaceY) > 0.02 || !L.zones.some((q) => q !== spray && q.kind === 'deepWater' && C.min.x >= q.box.min.x && C.max.x <= q.box.max.x && z >= q.box.min.z && z <= q.box.max.z)) say(`the spray stands on no boundary water at z ${z}`);
+      }
+      if (C.max.y < Math.max(c.near.max.y, c.landing.max.y) + 8) say('the spray is too low');
+      for (const [box, floor, what] of [[c.near, c.rise[0].y, 'near side'], [c.landing, c.lipY, 'landing']] as const) if (box.min.y !== floor - 0.5 || box.max.y !== floor + 3) say(`the record: the ${what}'s height band`);
+      // (a run that resumes on this side has not crossed; one in the village or behind the wall has)
+      const past = (q: P) => c.beyond!.some((g) => inside(q, g));
+      if (past(c.rise[0]) || past({ x: 110, y: b.top, z: 690 }) || past({ x: 60, y: 62.5, z: 628 }) || !past({ x: 40, y: b.top, z: 700 })) say('the record: the ground beyond is wrong');
+      const crossed = L.checkpoints.filter((q) => past(q.pos)).map((q) => q.id);
+      bad.push(...boundaryZoneProblems(L, (x, z) => phys.waterAt(x, z)).filter((m) => /spray|crossing/.test(m)));
 
       const sim = new Sim(L);
-      const p = createPlayer({ spawn: { x: 0, y: 200, z: 0 }, yaw: 0, maxHp: 999 });
+      const p = createPlayer({ spawn: { x: 0, y: 200, z: 0 }, yaw: 0, maxHp: 999, combat: kit(false, true) });
+      let dives = 0;
+      sim.events.on('dropStart', () => dives++);
       sim.add(p);
+      // (and one who has Phase, in a world of his own)
+      const simP = new Sim(L);
+      const q = createPlayer({ spawn: { x: 0, y: 200, z: 0 }, yaw: 0, maxHp: 999, combat: kit(true, false) });
+      simP.add(q);
+      let sent = 0;
+      simP.events.on('playerReturned', () => sent++);
+      /** one step pressed `at` m past the edge: going west after the jumps, going east before them */
+      const crosses = (dir: number, start: number, edge: number, goal: number, z: number, at: number): boolean => {
+        q.respawn({ x: start, y: simP.physics.groundHeight(start, z).y + 0.02, z }, simP.context(emptyInput(), FIXED_DT));
+        for (let k = 0; k < 40; k++) simP.step(emptyInput(), FIXED_DT);
+        sent = 0;
+        let jumps = 0;
+        let stepped = false;
+        for (let k = 0; k < 600 && !sent; k++) {
+          const o = (q.pos.x - edge) * dir;
+          const step = !stepped && o >= at;
+          const a = !step && jumps === 0 && (dir > 0 ? stepped : o > B.jump.rise[0][0]);
+          const c2 = !step && jumps === 1 && q.vel.y < 1;
+          if (step) stepped = true;
+          if (a || c2) jumps++;
+          const hang = q.motor.mode === 'ledgeHang' && k % 10 === 0;
+          simP.step(inp({ yaw: (dir * Math.PI) / 2, down: ['forward', 'sprint', ...(jumps ? ['jump'] : [])] as Action[], pressed: [...(a || c2 || hang ? ['jump'] : []), ...(step ? ['ability3'] : [])] as Action[] }), FIXED_DT);
+          if (q.motor.grounded && (q.pos.x - goal) * dir > -0.4 && q.pos.y > b.top - 0.1) return true;
+        }
+        return false;
+      };
+      const phased: string[] = [];
       const returned: { x: number }[] = [];
       sim.events.on('playerReturned', (e) => returned.push({ x: e.pos.x }));
       const put = (x: number, z: number, settle = 10) => {
@@ -117,27 +172,40 @@ describe('the broken bridge', () => {
                 sim.step(inp({ yaw, down: ['forward', 'sprint', ...(jumps ? ['jump'] : [])] as Action[], pressed: [...(a || c2 || (hang && q % 10 === 0) ? ['jump'] : []), ...(d ? ['dodge'] : [])] as Action[] }), FIXED_DT);
                 there = p.motor.grounded && (p.pos.x - goal) * dir > -0.4 && p.pos.y > b.top - 0.1;
               }
+              if (!there && (!returned.length || (returned[0].x - half.end) * dir > 0.5)) say(`going ${name} along z ${691 + dz}: ${returned.length ? `set back on the wrong side, x ${returned[0].x.toFixed(1)}` : 'not set back'}`);
               const key = dash ? 'double jump + dash' : 'double jump';
               tally[key] = (tally[key] ?? 0) + (there ? 1 : 0);
             }
-          if (tally['double jump + dash'] < 3) say(`going ${name} along z ${691 + dz}: ${tally['double jump + dash']} of 3 across by a double jump and a dash`);
+          for (const [m, n] of Object.entries(tally)) if (n) say(`going ${name} along z ${691 + dz}: ${n} of 3 across WITHOUT PHASE by a ${m}`);
           over.push(`${name} z ${691 + dz}: ${Object.entries(tally).map(([m, n]) => `${m} ${n}/3`).join(', ')}`);
         }
+        // WITH ONE STEP: where the record has it (going east: at the deck's edge), and every 0.25 m about it
+        const at0 = dir < 0 ? b.east.end - c.step.from.x : 0.5;
+        for (const dz of [0, -1.5, 1.5]) if (!crosses(dir, start, half.end, goal, 691 + dz, at0)) say(`going ${name} along z ${691 + dz}: one Phase step does not cross`);
+        let marks = '';
+        for (let at = dir < 0 ? 4 : -3; at <= (dir < 0 ? 15 : 5); at += 0.25) marks += crosses(dir, start, half.end, goal, 691, at) ? '+' : '.';
+        phased.push(`${name}, pressed from ${dir < 0 ? 4 : -3} m past the edge: ${marks} (${((marks.split('+').length - 1) * 0.25).toFixed(2)} m, ${(((marks.split('+').length - 1) * 0.25) / 12.5).toFixed(2)} s at a sprint)`);
         // THE FALLS
-        for (const what of ['a walk off the end', 'one short jump', 'a full sprint off the end'] as const) {
+        for (const what of ['a walk off the end', 'one short jump', 'a full sprint off the end', 'a drop attack in the gap', 'a drop attack into the spray'] as const) {
           // (the sprint is held to the last: on the water he would run on, over any zone that stops under the surface)
           const jump = what === 'one short jump';
-          const sprint = what.startsWith('a full sprint');
+          const sprint = what.startsWith('a full sprint') || what.endsWith('into the spray');
+          // (the blade in the air, pressed again and again from m past the edge: it takes him straight down)
+          const drop = what.startsWith('a drop attack') ? (what.endsWith('into the spray') ? 2.5 : 0.8) : Infinity;
           put(sprint ? start : half.end - dir * 7, 691, 30);
           const hp = p.hp();
+          dives = 0;
           let ticks = 0;
           let off = 0;
           for (let k = 0; k < 900 && !returned.length; k++) {
-            const leap = jump && out() > -1;
-            sim.step(inp({ yaw, down: leap ? [] : sprint ? ['forward', 'sprint'] : ['forward'], pressed: leap && !off ? ['jump'] : [] }), FIXED_DT);
+            const leap = (jump || drop < Infinity) && out() > -1;
+            const blade = out() > drop && k % 6 === 0;
+            sim.step(inp({ yaw, down: leap && !sprint ? [] : sprint ? ['forward', 'sprint'] : ['forward'], pressed: [...(leap && !off ? ['jump'] : []), ...(blade ? ['attack'] : [])] as Action[] }), FIXED_DT);
             if (leap) off = 1;
             if (out() > 0) ticks++;
           }
+          // (going east the spray stands 3 m from the edge: he is in it before he can dive)
+          if (drop < Infinity && !dives && !(dir > 0 && sprint)) say(`going ${name}, ${what}: he never dived`);
           if (!returned.length) {
             say(`going ${name}, ${what}: no return, at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)})`);
             continue;
@@ -152,9 +220,40 @@ describe('the broken bridge', () => {
         }
       }
       console.log(
-        `BROKEN BRIDGE seed ${seed}: west half x ${b.west.bank} … ${b.west.end}, gap ${B.gap} m, east half x ${b.east.end} … ${b.east.bank}, top ${b.top}, ${b.steps.west.toFixed(2)} / ${b.steps.east.toFixed(2)} m over the banks; ` +
-          `at the ends he runs ${speeds.join(', ')} m/s\n  across without Phase: ${over.join('; ')}\n  falls: ${falls.join('; ')}; faults ${bad.length}`,
+        `BROKEN BRIDGE seed ${seed}: checkpoints past the crossing ${crossed.join(', ')}; west half x ${b.west.bank} … ${b.west.end}, gap ${B.gap} m, east half x ${b.east.end} … ${b.east.bank}, top ${b.top}, ${b.steps.west.toFixed(2)} / ${b.steps.east.toFixed(2)} m over the banks; ` +
+          `at the ends he runs ${speeds.join(', ')} m/s\n  across without Phase: ${over.join('; ')}\n  with one step: ${phased.join('; ')}\n  falls: ${falls.join('; ')}; faults ${bad.length}`,
       );
       expect(bad).toEqual([]);
     });
+});
+
+// THE SPRAY'S ENDS (the forest owner): nobody finds a hold or a footing beside them, and they stand over the gorge's own water
+describe("the spray's ends", () => {
+  for (const seed of SEEDS) {
+    it(`seed ${seed}: nothing solid within 2 m of either end, and the gorge's water under and round both`, () => {
+      const L = buildJourney(seed);
+      const phys = new PhysicsWorld(L);
+      const C = BROKEN_BRIDGE_OF.get(L)!.crossing.curtain!;
+      const bad: string[] = [];
+      let nearest = Infinity;
+      let dry = Infinity;
+      for (const end of [C.min.z, C.max.z]) {
+        for (const q of L.solids) {
+          const d = Math.hypot(Math.max(q.box.min.x - C.max.x, 0, C.min.x - q.box.max.x), Math.max(q.box.min.z - end, 0, end - q.box.max.z));
+          nearest = Math.min(nearest, d);
+          if (d < 2) bad.push(`#${q.id} ${q.tag ?? q.material} is ${d.toFixed(2)} m from the end at z ${end}`);
+        }
+        for (let x = C.min.x - 8; x <= C.max.x + 8; x += 0.25)
+          for (let z = end - 8; z <= end + 8; z += 0.25) {
+            const w = phys.waterAt(x, z);
+            if (w && Math.abs(w.surfaceY - C.min.y) < 0.02) continue;
+            const d = Math.hypot(Math.max(x - C.max.x, 0, C.min.x - x), z - end);
+            dry = Math.min(dry, d);
+            if (d < 2) bad.push(`no gorge water at (${x.toFixed(2)}, ${z.toFixed(2)}), ${d.toFixed(2)} m from an end`);
+          }
+      }
+      console.log(`SPRAY ENDS seed ${seed}: z ${C.min.z} and ${C.max.z}; nearest solid ${nearest.toFixed(1)} m, nearest ground out of the water ${dry === Infinity ? 'over 8' : dry.toFixed(1)} m; faults ${bad.length}`);
+      expect(bad.slice(0, 20)).toEqual([]);
+    }, 240_000);
+  }
 });

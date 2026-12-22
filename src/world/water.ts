@@ -484,20 +484,28 @@ export const WATER_RUN = {
  * BOUNDARY WATER (the lead, 18:51): a submerged zone does not stop a water-runner (a skim tests the standing body), so
  * PLAYABLE water carries no zone, and a 'deepWater' zone that exists is a BOUNDARY: tagged with its reason, its top
  * ≥ 0.5 m above the surface over its whole footprint, spanning the water bank to bank (no runnable strip beside it).
+ * It stays within `BOUNDARY_OVER` m of the surface unless it is a crossing's curtain (`Crossing.curtain`; the lead, 2026-12-22).
  */
+export const BOUNDARY_OVER = 3;
 export function boundaryZoneProblems(level: Level, waterAt: (x: number, z: number) => { surfaceY: number } | null): string[] {
   const out: string[] = [];
   const zones = level.zones.filter((z) => z.kind === 'deepWater');
+  const sameBox = (a: Box3, b: Box3) => (['x', 'y', 'z'] as const).every((k) => a.min[k] === b.min[k] && a.max[k] === b.max[k]);
+  const curtains = (level.crossings ?? []).flatMap((c) => (c.curtain ? [c.curtain] : []));
+  for (const c of level.crossings ?? []) if (c.curtain && !zones.some((z) => sameBox(z.box, c.curtain!))) out.push(`crossing ${c.id}: no deepWater zone with its curtain's box`);
   const inZone = (x: number, z: number) => zones.some((q) => x >= q.box.min.x && x <= q.box.max.x && z >= q.box.min.z && z <= q.box.max.z);
   for (const zn of zones) {
     const B = zn.box;
     if (!zn.tag) out.push(`zone ${zn.id}: a deepWater zone without its reason (tag)`);
     let low = Infinity;
+    let high = -Infinity;
     for (let x = B.min.x; x <= B.max.x + 1e-6; x += Math.max(0.5, (B.max.x - B.min.x) / 8))
       for (let z = B.min.z; z <= B.max.z + 1e-6; z += Math.max(0.5, (B.max.z - B.min.z) / 8)) {
         const w = waterAt(x, z);
-        if (w) low = Math.min(low, B.max.y - w.surfaceY);
+        if (w) (low = Math.min(low, B.max.y - w.surfaceY)), (high = Math.max(high, B.max.y - w.surfaceY));
       }
+    // (a sheet of it standing in the air is a crossing's curtain, and the crossing's record says so)
+    if (high > BOUNDARY_OVER && !curtains.some((c) => sameBox(c, B))) out.push(`zone ${zn.id} (${zn.tag ?? '?'}): its top ${high.toFixed(1)} m above the water, and it is no crossing's curtain (at most ${BOUNDARY_OVER} m else)`);
     if (low < 0.5) out.push(`zone ${zn.id} (${zn.tag ?? '?'}): its top only ${low.toFixed(2)} m above the surface (a boundary reaches ≥ 0.5 m above it)`);
     // bank to bank: 0.75 m outside the box on each SIDE (across the flow) is dry or another boundary zone — its upstream
     // and downstream ends meet the water it bounds (the flow there: the nearest record's segment)
