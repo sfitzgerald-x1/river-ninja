@@ -4,6 +4,7 @@
 //   river's bed → THE HOLLOW behind the graves → the stone bridge → THE ROCK FACE by the landing → OUR ROCKS (the lookout, beside the climb, the cover) → THE STABLES before the gate → the hunt.
 // What is placed at the old heights comes before the lift and rises with it (the palace too, when it joins); what is placed on
 // the finished ground comes after.
+import { liftArenas } from './ascent/arenaKit';
 import type { PostStretchJob } from './ascent/journey';
 import { addForestBridges, FOREST_BRIDGES, FOREST_BRIDGES_OF } from './forestBridges';
 import { climbRocks } from './climbRocks';
@@ -27,6 +28,8 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   // (with the gorge, the upper crossing is the stone bridge: its ends are built on the finished rims)
   addForestBridges(level, VALLEY_GORGE.on ? FOREST_BRIDGES.filter((b) => b.z < NORTH_LIFT.z) : FOREST_BRIDGES, stretch);
   northLift(level, parts, stretch);
+  // (the arenas' records keep their floors as plain numbers: the Shogun's goes up with his hall)
+  liftArenas(level, NORTH_LIFT.z, NORTH_LIFT.dy);
   // (the bridges' record keeps its banks as plain numbers: the lifted one's go up with it)
   for (const b of FOREST_BRIDGES_OF.get(level) ?? []) if (b.box.min.z >= NORTH_LIFT.z) b.banks = [b.banks[0] + NORTH_LIFT.dy, b.banks[1] + NORTH_LIFT.dy];
   valleyGorge(level, stretch);
