@@ -3578,34 +3578,85 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (s.lit) ctx.events.emit('groundTellEnd', { ownerId: this.id, tellId: s.tellId });
     else ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: s.tellId });
   }
-  /** (THE SNARE) string a chain across his committed line, if every condition holds: an awake hunt with no snare yet this
-   *  wave; he at SPRINT pace, off the trails, inside the bounds, outside every glade; the committed point (where he will be
-   *  when it is taut if he keeps his velocity) likewise; the snarer's end `side` m beside his line standable, in his view,
-   *  with a clear line to him. Its warning is the cut's own: the arrival's tell + leap time to taut. */
+  /** (THE SNARE) string a chain across his committed line, if every condition holds (the Mechanics Lead's second ruling):
+   *  HIM — an awake hunt with no snare yet this wave; he at SPRINT pace continuously for HUNT_SNARE.offTrailFor s, having
+   *  FOLLOWED no trail in that time (on a trail's width within `crossDeg` of its direction — crossing one is not
+   *  following), not in a clearing or a glade now. THE WARNING — at the tell's opening, the part of the drawn line he will
+   *  hit seen: a sample within `seenNear` m of his crossing in his ±60° cone with a clear line from his eyes to it (the
+   *  snarer need not be seen; the wave's led cut is held to no more). THE CHAIN — across his committed line, 4–8 m, its
+   *  snarer at EITHER end where standable (centred, or offset); every sample inside the bounds, outside every glade, and on
+   *  a trail only where his line crosses it at ≥ `crossDeg`. None fits: no snare (the wave's led cut goes ahead). */
   private huntSnare(ctx: SimContext, p: Actor): boolean {
     const hc = this.hc;
-    if (!hc || !hc.snareOk() || paceOfPlayer(p) !== 'sprint') return false;
+    if (!hc) return false;
+    const n = hc.snareCount;
+    const refuse = (k: string) => {
+      n.refused[k] = (n.refused[k] ?? 0) + 1;
+      return false;
+    };
+    // (for the bench: every led arrival due, and why it was not a snare's)
+    if (!hc.snareOk()) return refuse('not eligible: a snare already this wave');
+    if (paceOfPlayer(p) !== 'sprint' || !hc.sprintedFor(ctx.time)) return refuse('not eligible: not sprinting for 1 s');
+    if (hc.followedWithin(ctx.time)) return refuse('not eligible: followed a trail in the last 1 s');
+    if (hc.ground.inClearing(p.pos.x, p.pos.z) || hc.ground.glade(p.pos.x, p.pos.z) !== null) return refuse('not eligible: in a clearing / glade');
+    n.eligible++;
     const g0 = hc.ground;
-    if (!g0.inside(p.pos.x, p.pos.z) || g0.glade(p.pos.x, p.pos.z) !== null || g0.onTrail(p.pos.x, p.pos.z)) return false;
     const sp = Math.hypot(p.vel.x, p.vel.z);
     const T = PHANTOM.appearTell + PHANTOM.leapTime;
     const ux = p.vel.x / sp, uz = p.vel.z / sp;
     const C = { x: p.pos.x + p.vel.x * T, z: p.pos.z + p.vel.z * T };
-    if (!g0.inside(C.x, C.z) || g0.glade(C.x, C.z) !== null || g0.onTrail(C.x, C.z)) return false;
+    if (!g0.inside(C.x, C.z)) return refuse('crossing outside the bounds');
     const nx = uz, nz = -ux; // (across his line)
-    for (const side of [1, -1]) {
-      const sx = C.x + nx * side * HUNT_SNARE.side, sz = C.z + nz * side * HUNT_SNARE.side;
-      const gy = ctx.physics.groundHeight(sx, sz, p.pos.y + 2).y;
-      if (!Number.isFinite(gy)) continue;
-      const spot = { x: sx, y: gy + 0.001, z: sz };
-      if (!this.spotOk(ctx, spot, this.appearFilter())) continue;
-      const chest = { x: sx, y: gy + CHEST, z: sz };
-      if (!inPlayerView(ctx, p, chest, PHANTOM.appearViewHalfDeg) || !ctx.physics.lineOfSight(chest, { x: p.pos.x, y: p.pos.y + CHEST, z: p.pos.z })) continue;
-      const far = HUNT_SNARE.length - HUNT_SNARE.side;
-      const bx = C.x - nx * side * far, bz = C.z - nz * side * far;
-      const by = ctx.physics.groundHeight(bx, bz, p.pos.y + 2).y;
-      const a = { x: sx, y: gy, z: sz }, b = { x: bx, y: Number.isFinite(by) ? by : gy, z: bz };
-      // it materialises crouched at its end, facing across his line, with the cut's own warning
+    const groundAt = (x: number, z: number) => {
+      const y = ctx.physics.groundHeight(x, z, p.pos.y + 2).y;
+      return Number.isFinite(y) ? y : p.pos.y;
+    };
+    // (2) the part he will hit, seen at the tell's opening (the chain itself is only ever across his line here)
+    const near: Vec3[] = [];
+    for (let k = -2; k <= 2; k++) {
+      const x = C.x + nx * k * HUNT_SNARE.sample, z = C.z + nz * k * HUNT_SNARE.sample;
+      near.push({ x, y: groundAt(x, z), z });
+    }
+    if (!near.some((q) => Math.hypot(q.x - C.x, q.z - C.z) <= HUNT_SNARE.seenNear + 1e-9 && inPlayerView(ctx, p, { x: q.x, y: q.y + 0.05, z: q.z }, PHANTOM.appearViewHalfDeg))) return refuse('(2) the part he will hit not seen');
+    // the chain: 4–8 m, its snarer at EITHER end (`d` m one side of his line, `L − d` the other), first that works
+    let why = 'no standable snarer end at any length';
+    let pick: { a: Vec3; b: Vec3; spot: Vec3 } | null = null;
+    for (const L of HUNT_SNARE.lengths) {
+      for (const d of [L / 2, HUNT_SNARE.side, L - HUNT_SNARE.side]) {
+        for (const side of [1, -1]) {
+          const sx = C.x + nx * side * d, sz = C.z + nz * side * d;
+          const spot = { x: sx, y: groundAt(sx, sz) + 0.001, z: sz };
+          if (!this.spotOk(ctx, spot, this.appearFilter())) continue;
+          const bx = C.x - nx * side * (L - d), bz = C.z - nz * side * (L - d);
+          const steps = Math.max(1, Math.round(L / HUNT_SNARE.sample));
+          const pts: Vec3[] = [];
+          for (let k = 0; k <= steps; k++) {
+            const f = k / steps, x = sx + (bx - sx) * f, z = sz + (bz - sz) * f;
+            pts.push({ x, y: groundAt(x, z), z });
+          }
+          if (pts.some((q) => !g0.inside(q.x, q.z))) {
+            why = 'chain outside the bounds';
+            continue;
+          }
+          if (pts.some((q) => g0.glade(q.x, q.z) !== null)) {
+            why = 'chain in a glade';
+            continue;
+          }
+          if (pts.some((q) => !g0.crossingOk(q.x, q.z, ux, uz, HUNT_SNARE.crossDeg))) {
+            why = 'chain along a trail (< 30°) or in a clearing';
+            continue;
+          }
+          pick = { a: pts[0], b: pts[pts.length - 1], spot };
+          break;
+        }
+        if (pick) break;
+      }
+      if (pick) break;
+    }
+    if (!pick) return refuse(why);
+    {
+      const { a, b, spot } = pick;
+      // it materialises crouched at its end, facing along the chain, with the cut's own warning
       this.appearAt = { ...spot };
       this.lastPortal = { ...spot };
       this.pos = { ...spot };
@@ -3620,17 +3671,18 @@ export class PhantomActor implements EnemyActor, Hunter {
       this.huntDrawn = null;
       this.huntShadow = false;
       const tellId = ++this.snareSeq;
-      this.snare = { tellId, a, b, lit: false, tripped: false, prev: null };
+      this.snare = { tellId, a: { ...a }, b: { ...b }, lit: false, tripped: false, prev: null };
       ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.seqFrom! }, to: { ...spot }, duration: PHANTOM.appearTell });
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...spot }, kind: 'sweep', duration: T });
-      // (the trial's stand-in drawing: a low line of 'fire' that never burns — the Lead's ruling; a real 'chain' kind later)
-      ctx.events.emit('groundTell', { ownerId: this.id, kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: HUNT_SNARE.depth / 2, hurtHeight: HUNT_SNARE.clearHeight, duration: T + HUNT_SNARE.litFor, dangerStart: T, tellId, litEvent: true, startTime: ctx.time });
+      // (#479: the contract's 'chain' kind — a low chain, drawn as one, that never burns)
+      ctx.events.emit('groundTell', { ownerId: this.id, kind: 'chain', a: { ...a }, b: { ...b }, halfWidth: HUNT_SNARE.depth / 2, hurtHeight: HUNT_SNARE.clearHeight, duration: T + HUNT_SNARE.litFor, dangerStart: T, tellId, litEvent: true, startTime: ctx.time });
       hc.stampTell(this, ctx.time);
       hc.noteSnare();
+      n.strung++;
       this.noteStrike(ctx);
       return true;
     }
-    return false;
+    return refuse(why);
   }
   /** (THE SNARE) each step of its tell: called off (he died, left the bounds or entered a glade; the hunt ended or it went
    *  back to sleep) → cancelled, its sequence ends; taut at the cut's time → `groundTellLit`, then for `litFor` s every
@@ -3653,12 +3705,28 @@ export class PhantomActor implements EnemyActor, Hunter {
         return;
       }
       if (this.seqT < T - 1e-9) return;
+      // (the second ruling (b)) FOLLOWING a trail when it would light: a player who has come back to the trail is not
+      // punished for the canes he left — cancelled, never lit (crossing one is not following)
+      if (hc!.following(p!)) {
+        hc!.snareCount.refused['cancelled: following a trail at the light'] = (hc!.snareCount.refused['cancelled: following a trail at the light'] ?? 0) + 1;
+        this.settleSnare(ctx);
+        this.presence = 1;
+        this.seq = 'recover';
+        this.seqT = 0;
+        this.huntCutAt = ctx.time;
+        return;
+      }
       s.lit = true;
       s.prev = { ...p!.pos };
       ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: s.tellId });
     }
     if (p && !s.tripped && s.prev && snareCrossed(s.prev, p.pos, s.a, s.b, HUNT_SNARE.depth / 2) && this.snareTrips(ctx, p)) {
-      if (tripPlayer(p, HUNT_SNARE.stun)) {
+      // (ruling C1) the chain is a warned, answerable HIT: HUNT_SNARE.damage pips through the ordinary hit path (its
+      // `playerDamaged` and its mercy i-frames, PLAYER.hurtInvuln 0.8 s) — and he is down HUNT_SNARE.stun s
+      // (#479) the owner's hit (its size the Hunt's tuning); ONLY IF THAT HIT IS APPLIED is he knocked down (a player in his
+      // mercy frames is not floored by a chain); a chain trips him at most once
+      const hr = HUNT_SNARE.damage > 0 ? deliverHit(ctx, p, makeHit(this, p, { kind: 'enemySlash', damage: HUNT_SNARE.damage, knockback: 0 })) : null;
+      if (hr?.applied && p.alive() && tripPlayer(p, HUNT_SNARE.stun)) {
         s.tripped = true;
         hc?.noteTrip(ctx.time);
       }
