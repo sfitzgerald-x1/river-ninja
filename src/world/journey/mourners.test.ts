@@ -4,14 +4,17 @@
 // x 110) and the job runs again on that ground; the call in `leg4.ts` is proved all the same, by the record it leaves.
 // Seeds 1 – 3; JOURNEY_LONG=1: 1 – 12.
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { DecorKind, Level, Solid } from '../../core/contract';
-import { yawOf } from '../../core/math';
+import { FIXED_DT, MAX_WALK_SLOPE_DEG, type DecorKind, type Level, type Solid } from '../../core/contract';
+import { emptyInput, scriptedInput } from '../../core/input';
+import { forwardFromYaw, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
+import { Sim } from '../../core/sim';
 import { Heightfield } from '../../core/terrain';
 import { rig } from '../../mechanics/player/testkit';
 import { denseDepth } from '../../mechanics/shared/growth';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { TREE_KINDS } from '../metrics';
+import { capDrops, CHAINS, chainStep, realPlayer } from '../realTries.testkit';
 import { STRETCH_OF } from '../stretch';
 import { trunkVariantIndex } from '../trunks';
 import { FOREST_HUNT, inPolygon } from './forestHunt';
@@ -20,8 +23,29 @@ import { longForm } from './mode';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
 const T = 1_800_000;
-const FRONT = [[110.4, 555.0], [112.2, 558.2], [113.2, 561.4], [113.3, 564.6], [112.4, 567.8], [110.6, 570.9]];
-const BACK = [[114.2, 556.6], [116.0, 560.3], [116.2, 564.0], [114.0, 568.0]];
+/** the stones: x, z, height, the way each faces in degrees (0 north, 90 east), its lean. No row below counts them */
+const STONES: readonly (readonly [x: number, z: number, h: number, faces: number, lean?: number])[] = [
+  [102.5, 550.6, 0.72, 44], [102.8, 552.8, 0.64, 50], [102.9, 555.3, 0.78, 61], [104.9, 551.7, 0.68, 39], [105.3, 554.3, 0.75, 48], [107.3, 555.6, 0.62, 44],
+  [107.4, 553.0, 0.7, 32], [109.3, 554.4, 0.72, 24], [109.3, 556.9, 0.64, 38], [111.4, 555.1, 0.78, 6], [113.5, 556.5, 0.68, 339], [113.8, 566.5, 0.75, 196],
+  [113.8, 568.9, 0.62, 192], [115.7, 567.6, 0.7, 207], [115.8, 560.0, 0.72, 276], [116.1, 557.9, 0.64, 301], [116.2, 565.0, 0.78, 222], [118.0, 559.0, 1.2, 283],
+  [118.0, 561.3, 1.05, 261], [118.3, 563.6, 1.16, 243], [118.3, 565.9, 0.98, 229], [120.2, 562.6, 1.12, 255], [120.4, 560.3, 1.02, 271],
+];
+/** the fresh grave: the mound's middle, and what stands at its southern end */
+const MOUND = { x: 112.0, z: 560.4, length: 3, width: 1.6, height: 0.3, faces: 338 };
+const HEADSTONE = [112.7, 558.5, 0.8] as const;
+const MARKER = [112.8, 558.09, 2.2] as const;
+/** the graves with a candle, the headstone first; and the candles that belong to none of them */
+const CANDLES = [[112.7, 558.5], [115.8, 560.0], [113.5, 556.5], [109.3, 556.9], [116.1, 557.9], [111.4, 555.1]];
+const VOTIVES: readonly (readonly [x: number, z: number])[] = [];
+const WISPS = [114.9, 558.9] as const;
+/** the five: x, z, and the way each looks in degrees */
+const FIVE: readonly (readonly [name: string, x: number, z: number, faces: number])[] = [['sorcerer', 108.3, 559.8, 81], ['heavy', 112.7, 563.8, 192], ['phantom', 111.2, 562.4, 158], ['wanderer', 109.3, 562.5, 128], ['sorcerer', 115.2, 562.3, 239]];
+/** where he is when it begins */
+const START = [107.4, 568.4] as const;
+/** the angle between a yaw and a direction in degrees, 0 … 180 */
+const offBy = (yaw: number, degrees: number): number => { const d = (((yaw * 180) / Math.PI - degrees) % 360 + 360) % 360; return Math.min(d, 360 - d); };
+/** a height is met to 1 cm (the level is rounded to 1 mm) */
+const CM = 0.01;
 /** the hollow's floor, row by row: [z, the farthest x] */
 const HOLLOW = [[552, 112], [554, 116], [556, 118], [558, 122], [560, 122], [562, 122], [564, 122], [566, 122], [568, 118], [570, 116], [572, 114], [574, 112]];
 /** the ronin's floor */
@@ -73,6 +97,14 @@ const ground = (step = 1): [number, number][] => {
   for (let x = 86; x <= 122; x += step) for (let z = 546; z <= 580; z += step) if (inMourners(x, z)) out.push([x, z]);
   return out;
 };
+/** the level without its enemies, and the real player in it, with his combat kit */
+const playerOn = (l: Level) => {
+  const sim = new Sim({ ...l, solids: [...l.solids], zones: [...l.zones], spawns: { ...l.spawns, enemies: [] }, checkpoints: [] });
+  const { p } = realPlayer(sim);
+  const ev = { returned: '' };
+  sim.events.on('playerReturned', (e) => void (ev.returned = e.reason));
+  return { sim, p, ev };
+};
 
 for (const seed of SEEDS)
   describe(`the mourners' graveyard, seed ${seed}`, () => {
@@ -84,14 +116,16 @@ for (const seed of SEEDS)
     let cut = false;
     const solid = (id: number) => L.solids.find((s) => s.id === id)!;
     const decor = (id: number) => L.decor.find((d) => d.id === id)!;
-    /** the ground's lowest and highest under a plan rectangle grown by `pad` */
-    const under = (s: Solid, pad = 0) => {
+    /** the ground's lowest and highest under a solid */
+    const under = (s: Solid) => {
       let [lo, hi] = [Infinity, -Infinity];
       const { min, max } = s.box;
-      const [w, d] = [max.x - min.x + 2 * pad, max.z - min.z + 2 * pad];
-      for (let i = 0; i <= 12; i++) for (let k = 0; k <= 12; k++) { const h = hf.height(min.x - pad + (w * i) / 12, min.z - pad + (d * k) / 12); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+      const [w, d] = [max.x - min.x, max.z - min.z];
+      for (let i = 0; i <= 12; i++) for (let k = 0; k <= 12; k++) { const h = hf.height(min.x + (w * i) / 12, min.z + (d * k) / 12); lo = Math.min(lo, h); hi = Math.max(hi, h); }
       return { lo, hi };
     };
+    /** how high a solid stands over the highest ground under it */
+    const over = (s: Solid) => s.box.max.y - under(s).hi;
     beforeAll(() => {
       off = switched(false, false, () => buildJourney(seed));
       ({ L, cut } = built(seed, false));
@@ -118,7 +152,7 @@ for (const seed of SEEDS)
 
     it('1b. on: only what its record names is new or gone', () => {
       const bad: string[] = [];
-      const news = { solids: [R.trunk, R.ring, R.roof, ...R.stones], decor: [R.decor.tree, R.decor.well, ...R.decor.candles] };
+      const news = { solids: [R.trunk, R.ring, R.roof, ...R.stones, R.headstone, R.marker], decor: [R.decor.tree, R.decor.well, ...R.decor.stones, R.decor.headstone, R.decor.mound, ...R.decor.candles, ...R.decor.votives] };
       for (const k of ['solids', 'decor'] as const) {
         const [a, b] = [new Map(off[k].map((q) => [q.id, JSON.stringify(q)])), new Map(L[k].map((q) => [q.id, JSON.stringify(q)]))];
         expect(b.size, `${k}: each id once`).toBe(L[k].length);
@@ -159,36 +193,72 @@ for (const seed of SEEDS)
       };
       // the tree
       const tree = lies(R.decor.tree, 'blossom', 'mourners-tree', 97.8, 560);
-      expect(tree.scale * 8.6).toBeCloseTo(14, 2);
+      expect(tree.scale * 8.6).toBeCloseTo(21, 2);
       expect(trunkVariantIndex(tree.seed)).toBe(2);
       for (let s = 1; s < tree.seed; s++) expect(trunkVariantIndex(s)).not.toBe(2);
-      round('the trunk', solid(R.trunk), { x: 97.8, z: 560, r: 0.9, y0: -0.6, y1: 12, material: 'wood', tag: 'trunk' }, hf.height(97.8, 560));
-      // the well: its open side toward the way in, (105.5, 576.6), one closed body to its roof
-      const base = hf.height(95.5, 562.9);
-      const yaw = yawOf({ x: 105.5 - 95.5, y: 0, z: 576.6 - 562.9 });
-      expect(lies(R.decor.well, 'routeMarker', 'heart-well', 95.5, 562.9).yaw).toBeCloseTo(yaw, 2);
-      round('the ring', solid(R.ring), { x: 95.5, z: 562.9, r: 1.15, y0: -0.6, y1: 2.37, material: 'stone', tag: 'heart-well', slide: true }, base);
-      round('the roof', solid(R.roof), { x: 95.5, z: 562.9, r: 1.35, y0: 2.37, y1: 3.6, material: 'roof', tag: 'heart-well-roof', slide: true }, base);
-      // the stones and the candles
-      expect([R.stones.length, R.decor.candles.length]).toEqual([10, 6]);
-      [...FRONT, ...BACK].forEach(([x, z], i) => {
-        const s = solid(R.stones[i]);
-        at(`stone ${i + 1}`, mid(s), x, z);
-        expect([s.material, s.tag, s.slideTop, s.shape ?? 'box']).toEqual(['stone', 'mourners-grave', undefined, 'box']);
-        expect(s.box.max.x - s.box.min.x).toBeCloseTo(0.44, 2);
-        expect(s.box.max.z - s.box.min.z).toBeCloseTo(0.62, 2);
-        const g = under(s);
-        expect(s.box.max.y - g.hi, `stone ${i + 1}: its height`).toBeGreaterThanOrEqual(0.6);
-        expect(s.box.max.y - g.hi, `stone ${i + 1}: its height`).toBeLessThanOrEqual(0.8);
-        expect(Math.abs(g.lo - 0.4 - s.box.min.y), `stone ${i + 1}: how deep it is set`).toBeLessThanOrEqual(0.01);
+      round('the trunk', solid(R.trunk), { x: 97.8, z: 560, r: 1.32, y0: -0.6, y1: 12, material: 'wood', tag: 'trunk' }, hf.height(97.8, 560));
+      // the well: its open side toward the way in, one closed body to its roof
+      const base = hf.height(95.2, 563.1);
+      expect(offBy(lies(R.decor.well, 'routeMarker', 'heart-well', 95.2, 563.1).yaw, 37), 'the well: its open side').toBeLessThan(0.1);
+      round('the ring', solid(R.ring), { x: 95.2, z: 563.1, r: 1.15, y0: -0.6, y1: 2.37, material: 'stone', tag: 'heart-well', slide: true }, base);
+      round('the roof', solid(R.roof), { x: 95.2, z: 563.1, r: 1.35, y0: 2.37, y1: 3.6, material: 'roof', tag: 'heart-well-roof', slide: true }, base);
+      // the stones, each with its face and its lean for the renderer
+      const upright = (what: string, s: Solid, [x, z, h]: readonly [x: number, z: number, h: number, ...rest: unknown[]], o: { w: number; d: number; material: string; tag: string }) => {
+        at(what, mid(s), x, z);
+        expect([s.material, s.tag, s.slideTop, s.climbable, s.shape ?? 'box'], what).toEqual([o.material, o.tag, true, false, 'box']);
+        expect(s.box.max.x - s.box.min.x, `${what}: its width`).toBeCloseTo(o.w, 2);
+        expect(s.box.max.z - s.box.min.z, `${what}: its depth`).toBeCloseTo(o.d, 2);
+        expect(Math.abs(over(s) - h), `${what}: its height`).toBeLessThanOrEqual(CM);
+        expect(Math.abs(under(s).lo - 0.4 - s.box.min.y), `${what}: how deep it is set`).toBeLessThanOrEqual(CM);
+      };
+      const faces = (what: string, id: number, tag: string, x: number, z: number, way: number, lean = 0) => {
+        const d = lies(id, 'routeMarker', tag, x, z);
+        expect(offBy(d.yaw, way), `${what}: the way it faces`).toBeLessThan(0.1);
+        expect([d.scale, d.seed], `${what}: its lean`).toEqual([1, 100 + Math.round(lean)]);
+      };
+      const STONE = { w: 0.44, d: 0.62, material: 'stone' };
+      expect([R.stones.length, R.decor.stones.length], 'the stones').toEqual([STONES.length, STONES.length]);
+      STONES.forEach((q, i) => {
+        const what = `stone ${i + 1} at (${q[0]}, ${q[1]})`;
+        upright(what, solid(R.stones[i]), q, { ...STONE, tag: 'mourners-grave' });
+        faces(what, R.decor.stones[i], 'mourners-grave', q[0], q[1], q[3], q[4]);
       });
-      FRONT.forEach(([x, z], i) => lies(R.decor.candles[i], 'routeMarker', 'mourners-candle', x - 0.75, z));
+      // the fresh grave: no solid on the mound itself
+      upright('the headstone', solid(R.headstone), HEADSTONE, { ...STONE, tag: 'mourners-headstone' });
+      faces('the headstone', R.decor.headstone, 'mourners-headstone', HEADSTONE[0], HEADSTONE[1], MOUND.faces);
+      upright('the marker', solid(R.marker), MARKER, { w: 0.2, d: 0.2, material: 'wood', tag: 'mourners-marker' });
+      expect(offBy(lies(R.decor.mound, 'routeMarker', 'mourners-mound', MOUND.x, MOUND.z).yaw, MOUND.faces), 'the mound: its long axis').toBeLessThan(0.1);
+      const F = MOURNERS.fresh;
+      expect([F.length, F.width, F.height], 'the mound: its size').toEqual([MOUND.length, MOUND.width, MOUND.height]);
+      const axis = forwardFromYaw((MOUND.faces * Math.PI) / 180);
+      /** how far (x, z) lies outside the mound's rectangle */
+      const offMound = (x: number, z: number) => {
+        const [dx, dz] = [x - MOUND.x, z - MOUND.z];
+        return Math.hypot(Math.max(0, Math.abs(dx * axis.x + dz * axis.z) - MOUND.length / 2), Math.max(0, Math.abs(dx * axis.z - dz * axis.x) - MOUND.width / 2));
+      };
+      expect(L.solids.filter((s) => offMound(...mid(s)) < 0.3 && over(s) > 0).map((s) => `#${s.id} ${s.tag}`), 'solids on the mound').toEqual([]);
+      // the candles: 0.75 m from the stone toward the fresh grave; the headstone's beside it
+      expect(R.decor.candles.length).toBe(CANDLES.length);
+      CANDLES.forEach(([x, z], i) => {
+        const d = Math.hypot(MOUND.x - x, MOUND.z - z);
+        const [cx, cz] = i === 0 ? [112.005, 558.219] : [x + ((MOUND.x - x) / d) * 0.75, z + ((MOUND.z - z) / d) * 0.75];
+        lies(R.decor.candles[i], 'routeMarker', 'mourners-candle', cx, cz);
+        expect(offMound(cx, cz), `candle ${i + 1}: beside the mound, not on it`).toBeGreaterThan(0.2);
+        expect([...STONES, HEADSTONE].some(([a, b]) => a === x && b === z), `candle ${i + 1}: a stone stands at (${x}, ${z})`).toBe(true);
+      });
+      expect(R.decor.votives.length).toBe(VOTIVES.length);
+      VOTIVES.forEach(([x, z], i) => lies(R.decor.votives[i], 'routeMarker', 'mourners-votive', x, z));
       // (no gap under what stands on the ground)
-      for (const id of [R.trunk, R.ring, ...R.stones]) expect(solid(id).box.min.y, `#${id} ${solid(id).tag}`).toBeLessThan(under(solid(id)).lo);
+      for (const id of [R.trunk, R.ring, ...R.stones, R.headstone, R.marker]) expect(solid(id).box.min.y, `#${id} ${solid(id).tag}`).toBeLessThan(under(solid(id)).lo);
     });
 
-    it('3. no stone is higher than 0.8 m over the ground within 0.5 m of it', () => {
-      for (const id of R.stones) expect(solid(id).box.max.y - under(solid(id), 0.5).hi, `#${id}`).toBeLessThanOrEqual(0.8);
+    it('3. low in the clearing: only the trunk, the well and the marker rise over 0.8 m, and nothing at the back of the hollow over 1.2 m', () => {
+      const tall = new Set([R.trunk, R.ring, R.roof, R.marker]);
+      const high = L.solids
+        .filter((s) => !tall.has(s.id) && inMourners(...mid(s)))
+        .filter((s) => over(s) > (s.box.min.x < 116.9 ? 0.8 : 1.2) + CM)
+        .map((s) => `#${s.id} ${s.tag ?? s.material} at (${mid(s).map((v) => v.toFixed(1)).join(', ')}): ${over(s).toFixed(2)} m`);
+      expect(high).toEqual([]);
     });
 
     it('4. at least 1.4 m free between the trunk and the ring', () => {
@@ -211,21 +281,28 @@ for (const seed of SEEDS)
       expect(L.decor.filter((d) => d.kind === 'bamboo' && inMourners(d.pos.x, d.pos.z)).map((d) => d.id)).toEqual([]);
     });
 
-    it('7. the five posts: on open ground, clear of every solid, 2 to 4 m from a front stone and facing it', () => {
-      expect(MOURNERS.five.map((p) => [p.name, p.x, p.z])).toEqual([['sorcerer', 107.7, 554.7], ['heavy', 109.3, 558.8], ['phantom', 110.9, 563.0], ['wanderer', 109.4, 567.1], ['sorcerer', 107.9, 571.3]]);
-      for (const p of MOURNERS.five) {
+    it('7. the five posts: on open ground, clear of every solid, 2 to 4 m from the middle of the fresh grave and facing it', () => {
+      expect(MOURNERS.five.map((p) => [p.name, p.x, p.z])).toEqual(FIVE.map(([name, x, z]) => [name, x, z]));
+      MOURNERS.five.forEach((p, i) => {
         const who = `${p.name} at (${p.x}, ${p.z})`;
         expect(inMourners(p.x, p.z), who).toBe(true);
         expect(denseDepth({ level: L, physics: ph }, { x: p.x, y: hf.height(p.x, p.z), z: p.z }), `${who}: in no growth`).toBe(0);
         expect(ph.waterAt(p.x, p.z), `${who}: dry`).toBeNull();
         expect(hf.slopeDeg(p.x, p.z), `${who}: level enough to stand`).toBeLessThan(35);
         expect(Math.min(...L.solids.map((s) => planDist(s, p.x, p.z))), `${who}: the nearest solid`).toBeGreaterThanOrEqual(0.6);
-        const [sx, sz] = [...FRONT].sort((a, b) => Math.hypot(a[0] - p.x, a[1] - p.z) - Math.hypot(b[0] - p.x, b[1] - p.z))[0];
-        const d = Math.hypot(sx - p.x, sz - p.z);
-        expect(d, who).toBeGreaterThanOrEqual(2);
-        expect(d, who).toBeLessThanOrEqual(4);
-        expect(p.yaw, `${who}: his face`).toBeCloseTo(yawOf({ x: sx - p.x, y: 0, z: sz - p.z }), 2);
-      }
+        const d = Math.hypot(MOUND.x - p.x, MOUND.z - p.z);
+        expect(d, `${who}: how far from the grave`).toBeGreaterThanOrEqual(2);
+        expect(d, `${who}: how far from the grave`).toBeLessThanOrEqual(4);
+        expect(offBy(p.yaw, FIVE[i][3]), `${who}: his yaw`).toBeLessThan(0.1);
+        expect(offBy(p.yaw, (yawOf({ x: MOUND.x - p.x, y: 0, z: MOUND.z - p.z }) * 180) / Math.PI), `${who}: his face to the grave`).toBeLessThan(1);
+      });
+    });
+
+    it('7b. the start: the nearest of the five is at least 5 m from him, the place where the wisps rise at least 8 m', () => {
+      const from = (x: number, z: number) => Math.hypot(x - START[0], z - START[1]);
+      expect([MOURNERS.wisps.x, MOURNERS.wisps.z]).toEqual([...WISPS]);
+      for (const [name, x, z] of FIVE) expect(from(x, z), `${name} at (${x}, ${z})`).toBeGreaterThanOrEqual(5);
+      expect(from(...WISPS), 'the wisps').toBeGreaterThanOrEqual(8);
     });
 
     it('8. nobody stays on top: from the trunk and the roof of the well the real player is on the ground within 4 s, and walks away', () => {
@@ -257,28 +334,174 @@ for (const seed of SEEDS)
     }, T);
 
     it('8b. nobody gets wedged among the stones or between them and the rock: from every metre of the graveyard the real player walks away', () => {
-      const alone = (l: Level) => void Object.assign(l, { ...L, spawns: { ...L.spawns, enemies: [] }, checkpoints: [] });
-      const near = L.solids.filter((s) => planDist(s, 114, 563) < 16);
+      // (one level for all of them: he is set down anew at each place)
+      const { sim, p, ev } = playerOn(L);
+      const near = L.solids.filter((s) => planDist(s, 112, 562) < 24);
       const held: string[] = [];
       let n = 0;
-      for (let x = 109; x <= 122; x += 1)
-        for (let z = 552; z <= 574; z += 1) {
+      for (let x = 101; x <= 122; x += 1)
+        for (let z = 548; z <= 575; z += 1) {
           if (!inMourners(x, z) || hf.slopeDeg(x, z) > 45 || near.some((s) => planDist(s, x, z) < 0.42)) continue;
           n++;
-          const r = rig({ x, y: hf.height(x, z) + 0.05, z }, { yaw: 0, settle: 0, level: alone });
-          r.run(30);
-          const from = { ...r.p.pos };
+          p.respawn({ x, y: hf.height(x, z) + 0.05, z }, sim.context(emptyInput(), FIXED_DT));
+          ev.returned = '';
+          for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
+          const from = { ...p.pos };
           let went = 0;
           for (let k = 0; k < 8 && went < 1.5; k++) {
-            r.run(45, { yaw: -Math.PI / 2 + (k * Math.PI) / 4, down: ['forward'] });
-            went = Math.hypot(r.p.pos.x - from.x, r.p.pos.z - from.z);
+            for (let i = 0; i < 45; i++) sim.step(scriptedInput(['forward'], [], [], -Math.PI / 2 + (k * Math.PI) / 4), FIXED_DT);
+            went = Math.hypot(p.pos.x - from.x, p.pos.z - from.z);
           }
-          if (went < 1.5) held.push(`(${x}, ${z}): ${went.toFixed(2)} m`);
+          if (went < 1.5 || ev.returned) held.push(`(${x}, ${z}): ${went.toFixed(2)} m${ev.returned ? `, put back by the game (${ev.returned})` : ''}`);
         }
       console.log(`MOURNERS seed ${seed}: walked away from ${n} places among the stones`);
       expect(n).toBeGreaterThan(100);
       expect(held).toEqual([]);
     }, T);
+
+    it('8c. tops: no foothold and no rest on a stone, the headstone, the marker or the roof of the well', () => {
+      const { sim, p } = playerOn(L);
+      const roof = solid(R.roof);
+      const caps = [...R.stones, R.headstone, R.marker, R.roof].map((id) => solid(id).box);
+      // (the highest ground under his feet: the samples the physics takes)
+      const floor = (q: { x: number; z: number }) => Math.max(...[[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => hf.height(q.x + a * 0.315, q.z + b * 0.315)));
+      // (beside one of them, off the ground or hanging: the lowest top is 0.6 m up)
+      const held = (q: { x: number; y: number; z: number }) =>
+        (p.body.mode === 'ledgeHang' || q.y - floor(q) > 0.3) && caps.some((c) => Math.hypot(Math.max(0, c.min.x - q.x, q.x - c.max.x), Math.max(0, c.min.z - q.z, q.z - c.max.z)) < 2.5);
+      // (the roof is round: the corners of its box are air)
+      const skip = (q: { x: number; z: number }) => { const d = planDist(roof, q.x, q.z); return d > -0.1 && d < 1; };
+      const r = capDrops(sim, p, caps, 2, held, { grid: 0.6, skip });
+      console.log(
+        `MOURNERS seed ${seed} tops: ${caps.length} tops, ${r.touched} of ${r.drops} drops touched, ${r.unplaced} without a clear start, from at least ${r.clearance.toFixed(2)} m; ${r.moves} moves, ${r.doubles} double jumps; ` +
+          `${r.footholds.length} footholds, ${r.footholds.filter((q) => q.rest).length} of them rests; ${r.rescued} put back; covered: ${r.covered.join(', ') || 'none'}; stuck elsewhere: ${r.elsewhere.join(', ') || 'none'}; ${r.faults.length} faults`,
+      );
+      expect(r.faults.slice(0, 20)).toEqual([]);
+      expect(r.footholds).toEqual([]);
+      expect(r.touched).toBeGreaterThan(r.drops / 2);
+    }, T);
+
+    it('8d. no way up: from the ground beside every stone near the rock, no chain of moves brings him to stand or hang on the rock', () => {
+      const { sim, p, ev } = playerOn(L);
+      // (north and south of the hollow x 110 is no longer the clearing: there its last row counts)
+      const floor = (z: number) => hf.height(110, Math.max(552, Math.min(574, z)));
+      /** the nearest place, within 4 m, where the rock has risen 1 m */
+      const rock = (x: number, z: number) => {
+        let best: { d: number; yaw: number } | null = null;
+        for (let a = -4; a <= 4; a += 0.25)
+          for (let b = -4; b <= 4; b += 0.25) {
+            const d = Math.hypot(a, b);
+            if (d > 0 && d <= 4 && (!best || d < best.d) && hf.height(x + a, z + b) > floor(z + b) + 1) best = { d, yaw: yawOf({ x: a, y: 0, z: b }) };
+          }
+        return best;
+      };
+      const near = L.solids.filter((s) => planDist(s, 112, 562) < 24);
+      const bad: string[] = [];
+      let [stones, tries, jumps, returned, highest] = [0, 0, 0, 0, -Infinity];
+      sim.events.on('jump', () => void jumps++);
+      for (const id of [...R.stones, R.headstone]) {
+        const [x, z] = mid(solid(id));
+        const to = rock(x, z);
+        if (!to) continue;
+        stones++;
+        // (two starts: the first free ones of: the stone between him and the rock, beside it, before it)
+        const starts = [4, 2, -2, 3, -3, 1, -1, 0]
+          .map((k) => forwardFromYaw(to.yaw + (k * Math.PI) / 4))
+          .map((f) => ({ x: x + f.x, y: hf.height(x + f.x, z + f.z), z: z + f.z }))
+          .filter((q) => hf.slopeDeg(q.x, q.z) <= 35 && near.every((s) => planDist(s, q.x, q.z) >= 0.5))
+          .slice(0, 2);
+        if (!starts.length) bad.push(`the stone at (${x.toFixed(1)}, ${z.toFixed(1)}): no ground beside it to start from`);
+        for (const from of starts)
+          for (const turn of [-60, -30, 0, 30, 60])
+            CHAINS.forEach((chain, c) => {
+              const yaw = to.yaw + (turn * Math.PI) / 180;
+              const what = `the stone at (${x.toFixed(1)}, ${z.toFixed(1)}), from (${from.x.toFixed(1)}, ${from.z.toFixed(1)}), ${turn} degrees off the rock, chain ${c + 1}`;
+              p.respawn(from, sim.context(emptyInput(), FIXED_DT));
+              for (let k = 0; k < 10; k++) sim.step(emptyInput(), FIXED_DT);
+              tries++;
+              if (!p.body.grounded || p.body.groundSolid) return void bad.push(`${what}: he does not stand on the ground first`);
+              ev.returned = '';
+              let rest = 0;
+              for (let k = 0; k < chain[0] + 180 && rest < 10; k++) {
+                chainStep(sim, p, yaw, k, chain);
+                if (ev.returned) return void returned++;
+                // (out of the clearing on its open sides: no longer this row's ground)
+                if (p.pos.x < 100 || (p.pos.x < 110 && (p.pos.z < 546 || p.pos.z > 580))) return;
+                const stays = p.body.grounded || p.body.mode === 'ledgeHang';
+                const up = p.pos.y - floor(p.pos.z);
+                if (stays) highest = Math.max(highest, up);
+                if (stays && up > 1.6) return void bad.push(`${what}: ${p.body.grounded ? 'on his feet' : 'hanging'} at (${p.pos.x.toFixed(1)}, ${p.pos.z.toFixed(1)}), ${up.toFixed(2)} m over the floor`);
+                rest = stays && k > chain[0] + 70 ? rest + 1 : 0;
+              }
+            });
+      }
+      console.log(`MOURNERS seed ${seed} no way up: ${stones} stones within 4 m of the rock, ${tries} tries, ${jumps} jumps, ${returned} put back by the game; the highest he stood or hung ${highest.toFixed(2)} m over the floor; ${bad.length} faults`);
+      expect(stones).toBeGreaterThan(0);
+      expect(jumps).toBeGreaterThan(tries / 2);
+      expect(bad.slice(0, 20)).toEqual([]);
+    }, T);
+
+    it('8e. room: a body of 0.6 m radius gets everywhere it fits, and from each of the five posts to the middle of the floor of the ronin', () => {
+      const near = L.solids.filter((s) => planDist(s, 104, 563) < 40);
+      const fits = (x: number, z: number) => {
+        if (!inMourners(x, z) || hf.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG) return false;
+        const y = hf.height(x, z);
+        return near.every((s) => s.box.max.y <= y + 0.05 || s.box.min.y >= y + 1.7 || planDist(s, x, z) >= 0.6);
+      };
+      // (the places are 0.5 m apart, the ways between them are looked for every 0.25 m: a narrow gap may lie between two places)
+      const [X0, Z0, STEP] = [85, 545, 0.25];
+      const key = (i: number, k: number) => i * 1000 + k;
+      const free = new Set<number>();
+      for (let i = 0; i <= (123 - X0) / STEP; i++) for (let k = 0; k <= (581 - Z0) / STEP; k++) if (fits(X0 + i * STEP, Z0 + k * STEP)) free.add(key(i, k));
+      const cell = (x: number, z: number) => key(Math.round((x - X0) / STEP), Math.round((z - Z0) / STEP));
+      const start = cell(98, 568);
+      expect(free.has(start), 'he fits at (98, 568)').toBe(true);
+      const seen = new Set([start]);
+      // (a set grows while it is walked through)
+      for (const c of seen) for (const di of [-1, 0, 1]) for (const dk of [-1, 0, 1]) { const n = c + key(di, dk); if (free.has(n)) seen.add(n); }
+      const cutOff = [...free].map((c) => [Math.floor(c / 1000), c % 1000]).filter(([i, k]) => i % 2 === 0 && k % 2 === 0 && !seen.has(key(i, k))).map(([i, k]) => `(${X0 + i * STEP}, ${Z0 + k * STEP})`);
+      console.log(`MOURNERS seed ${seed} room: he fits at ${free.size} points, ${seen.size} of them connected`);
+      expect(cutOff, 'cut off from (98, 568)').toEqual([]);
+      expect(seen.has(cell(97, 571.5)), 'the middle of the floor of the ronin').toBe(true);
+      for (const [name, x, z] of FIVE) {
+        expect(fits(x, z), `${name}: he fits at his post`).toBe(true);
+        expect(seen.has(cell(x, z)), `${name} at (${x}, ${z}): a way to the floor of the ronin`).toBe(true);
+      }
+    });
+
+    it('8f. the lanes of the wisps: a corridor 1 m wide from where they rise meets nothing over 0.8 m', () => {
+      const tall = L.solids.filter((s) => planDist(s, 104, 563) < 40 && over(s) > 0.8 + CM);
+      const met = new Set<string>();
+      for (const [x1, z1] of [START, [97.4, 564.6], [90, 571], [97, 571.5], [105, 575]] as const) {
+        const n = Math.ceil(Math.hypot(x1 - WISPS[0], z1 - WISPS[1]) / 0.05);
+        for (let k = 0; k <= n; k++) {
+          const [x, z] = [WISPS[0] + ((x1 - WISPS[0]) * k) / n, WISPS[1] + ((z1 - WISPS[1]) * k) / n];
+          // (the marker may stand in the corridor's outermost 0.2 m)
+          for (const s of tall) if (planDist(s, x, z) < (s.id === R.marker ? 0.3 : 0.5)) met.add(`to (${x1}, ${z1}): #${s.id} ${s.tag ?? s.material} at (${mid(s).map((v) => v.toFixed(1)).join(', ')})`);
+        }
+      }
+      expect([...met]).toEqual([]);
+    });
+
+    it('8g. the view in: from the way in each of the five shows at 1.0 m and 1.5 m, the marker shows its top, and they stand 1.1 m apart', () => {
+      const [ex, ez] = [105.6, 577.5];
+      const eye = { x: ex, y: hf.height(ex, ez) + 2.6, z: ez };
+      // (only solids block here: the same solids over ground far below)
+      const bare = new PhysicsWorld({ ...L, terrain: { ...L.terrain, heights: L.terrain.heights.map(() => -1000) } });
+      const blocked: string[] = [];
+      const look = (what: string, to: { x: number; y: number; z: number }, own?: number) => {
+        const hit = bare.raycast(eye, to, (s) => s.id === own);
+        if (hit) blocked.push(`${what}: behind #${hit.solid?.id} ${hit.solid?.tag ?? hit.solid?.material} at (${hit.point.x.toFixed(1)}, ${hit.point.z.toFixed(1)})`);
+      };
+      for (const [name, x, z] of FIVE) for (const up of [1.0, 1.5]) look(`${name} at (${x}, ${z}), ${up} m up`, { x, y: hf.height(x, z) + up, z });
+      look('the top of the marker', { x: MARKER[0], y: solid(R.marker).box.max.y - 0.02, z: MARKER[1] }, R.marker);
+      expect(blocked).toEqual([]);
+      // (side by side: the angle between two neighbours, at the distance of the nearer one)
+      const seen = FIVE.map(([name, x, z]) => ({ name, yaw: Math.atan2(x - ex, ez - z), d: Math.hypot(x - ex, z - ez) })).sort((a, b) => a.yaw - b.yaw);
+      for (let i = 1; i < seen.length; i++) {
+        const [a, b] = [seen[i - 1], seen[i]];
+        expect(Math.min(a.d, b.d) * Math.sin(b.yaw - a.yaw), `${a.name} beside ${b.name}`).toBeGreaterThanOrEqual(1.1);
+      }
+    });
 
     it('the ground is open: no bamboo deeper than 0.3 m anywhere on it', () => {
       const deep: string[] = [];
@@ -325,6 +548,7 @@ for (const seed of SEEDS)
         expect([e.kind, e.patrol, e.ambush]).toEqual(['ninja', undefined, undefined]);
         const p = MOURNERS.five[i];
         expect([e.pos.x, e.pos.z, e.yaw]).toEqual([p.x, p.z, p.yaw]);
+        expect([e.pos.x, e.pos.z], `the ${i + 1}. of the five`).toEqual([FIVE[i][1], FIVE[i][2]]);
         expect(Math.abs(e.pos.y - hf.height(p.x, p.z))).toBeLessThanOrEqual(0.01);
       });
       // (the place itself is the same with them)
@@ -361,13 +585,24 @@ for (const seed of SEEDS)
     it('coming in he sees them: from the last metres of the trail no bamboo stands before the graves or the five; the ring is closed beside it', () => {
       const depth = (x: number, z: number) => denseDepth({ level: L, physics: ph }, { x, y: hf.height(x, z), z });
       const hidden: string[] = [];
+      const rocky: string[] = [];
+      const seen = [...STONES.map(([x, z, h]) => ({ x, z, up: h, man: false })), { x: HEADSTONE[0], z: HEADSTONE[1], up: HEADSTONE[2], man: false }, ...FIVE.map(([, x, z]) => ({ x, z, up: 1.5, man: true }))];
       for (const [x0, z0] of [[105.5, 578], [106.1, 580], [106.4, 582], [106, 584]])
-        for (const [x1, z1] of [...FRONT, ...BACK, ...MOURNERS.five.map((p) => [p.x, p.z])])
-          for (let k = 0; k <= 80; k++) {
-            const [x, z] = [x0 + ((x1 - x0) * k) / 80, z0 + ((z1 - z0) * k) / 80];
-            if (!inMourners(x, z) && depth(x, z) > 0) { hidden.push(`from z ${z0} to (${x1}, ${z1}): bamboo at (${x.toFixed(1)}, ${z.toFixed(1)})`); break; }
+        for (const { x: x1, z: z1, up, man } of seen) {
+          const way = Array.from({ length: 81 }, (_, k): [number, number] => [x0 + ((x1 - x0) * k) / 80, z0 + ((z1 - z0) * k) / 80]);
+          // (a stone deep in the hollow lies behind the rock's own corner from further up the trail: no bamboo hides it there. One of the five never may)
+          const [y0, y1] = [hf.height(x0, z0) + 1.6, hf.height(x1, z1) + up];
+          if (way.slice(0, -1).some(([x, z], k) => hf.height(x, z) > y0 + ((y1 - y0) * k) / 80)) {
+            (man ? hidden : rocky).push(`from z ${z0} to (${x1}, ${z1}): the rock`);
+            continue;
           }
+          const cane = way.find(([x, z]) => !inMourners(x, z) && depth(x, z) > 0);
+          if (cane) hidden.push(`from z ${z0} to (${x1}, ${z1}): bamboo at (${cane[0].toFixed(1)}, ${cane[1].toFixed(1)})`);
+        }
+      console.log(`MOURNERS seed ${seed}: stones behind the rock's corner: ${rocky.join('; ') || 'none'}`);
       expect(hidden).toEqual([]);
+      // (from the trail's end itself every stone shows)
+      expect(rocky.filter((q) => q.startsWith('from z 578 '))).toEqual([]);
       // (the ring beside the way in: thick, from 1 m behind the strip kept open toward the tree)
       for (const x of [94, 96, 98, 100]) expect(depth(x, 584), `the ring at (${x}, 584)`).toBeGreaterThan(1);
     });
@@ -376,7 +611,7 @@ for (const seed of SEEDS)
       const P = mournersOutline();
       for (const p of P) if (p.x < 107) expect(((p.x - 98) / 12) ** 2 + ((p.z - 563) / 17) ** 2).toBeCloseTo(1, 2);
       for (const [z, reach] of HOLLOW) expect(P.some((p) => p.x === reach && p.z === z), `the hollow's row ${z}`).toBe(true);
-      for (const [x, z] of [[98, 563], [86.2, 563], [98, 546.2], [98, 579.8], [121.8, 563], ...FRONT, ...BACK, [MOURNERS.wisps.x, MOURNERS.wisps.z]]) expect(inMourners(x, z), `(${x}, ${z})`).toBe(true);
+      for (const [x, z] of [[98, 563], [86.2, 563], [98, 546.2], [98, 579.8], [121.8, 563], ...STONES.map(([x, z]) => [x, z]), ...VOTIVES, [HEADSTONE[0], HEADSTONE[1]], [MARKER[0], MARKER[1]], [...WISPS]]) expect(inMourners(x, z), `(${x}, ${z})`).toBe(true);
       for (const [x, z] of [[85.8, 563], [98, 545.8], [98, 580.2], [122.2, 563], [112, 551], [112, 575]]) expect(inMourners(x, z), `(${x}, ${z})`).toBe(false);
     });
   });
