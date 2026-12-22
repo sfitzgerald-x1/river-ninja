@@ -34,7 +34,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, nearShrine, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, nearShrine, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, settledAt, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 
@@ -3330,7 +3330,7 @@ export class PhantomActor implements EnemyActor {
 
   /** A body can stand at `p` (and, optionally, `filter` allows it). */
   private spotOk(ctx: SimContext, p: Vec3, filter?: AppearFilter): boolean {
-    return inBounds(ctx, p) && !hazardAt(ctx.physics, p) && !bodyInHazard(ctx, p) && standable(ctx, p) === null && bodyFree(ctx, p, [this]) && (!filter || filter(p));
+    return inBounds(ctx, p) && !hazardAt(ctx.physics, p) && !bodyInHazard(ctx, p) && standable(ctx, p) === null && bodyFree(ctx, p, [this]) && (!filter || filter(p)) && settledAt(ctx, p) !== null;
   }
 
   private findRestSpot(ctx: SimContext): Vec3 | null {

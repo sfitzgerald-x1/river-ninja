@@ -19,7 +19,7 @@
 //            within the strike's height band of the perceived feet (so the strike can connect)
 // Preference: category 0 above-and-behind, 1 behind, 2 flank, 3 other out-of-view (occluded in front / above in front);
 // within a category a deterministic seeded jitter (actor id + search counter) — no Math.random.
-import { arriveOnCap, isUnstandableTop, onCapAt } from '../shared/kinematics';
+import { applyGravity, arriveOnCap, isUnstandableTop, onCapAt } from '../shared/kinematics';
 import type { Actor, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
@@ -107,29 +107,43 @@ export function groundAtLanding(ctx: SimContext, x: number, z: number, fromY: nu
 }
 
 /**
- * THE RESTED POSE (the Mechanics Lead's ruling): the height physics stands a body's feet at over (x, z), where the ground
- * under its centre is `gy`: the terrain at the centre and the corners at 0.9 of the half-width (as PhysicsWorld.groundUnder),
- * and a raised solid top a WALKER CAN STEP UP to (at most MOVE.stepHeight over the ground under the centre) that carries a WHOLE
- * SIDE of the body — two neighbouring corners — as a stair's next step or a kerb does. Physics would also hold a body up on a
- * sliver somewhere inside its footprint (the reviewer's 3 × 9 cm block, centre and corners over a 39 cm drop): that is no
- * support, so there the body is judged on the ground under it, and the sliver is a solid inside it. An arrival and a strike's
- * landing are both judged at this pose: judged at the height of the ground under its centre, on a slope or a flight of steps the
- * body's uphill part was "inside" the hill or the next step (measured on main: no arrival on slopes of 20–30°, nor on steep
- * flights such as the palace's, risers 0.278 m on treads up to 0.7 m). Anything taller stays a solid the body may not overlap; how
- * far the footprint may slope or hang over an edge is standable's rule, unchanged.
+ * THE RESTED POSE (the Mechanics Lead's rulings): a FIRST GUESS at the height physics stands a body's feet at over (x, z), where the
+ * ground under its centre is `gy`: the terrain at the centre and the corners at 0.9 of the half-width, and the highest solid top
+ * under any part of its footprint that a WALKER CAN STEP UP to (at most MOVE.stepHeight over the ground under the centre): what
+ * PhysicsWorld.groundUnder answers. Judged at the height of the ground under its centre, on a slope or a flight of steps the body's
+ * uphill part was "inside" the hill or the next step (main: no arrival on slopes of 20–30°, nor on steep flights such as the
+ * palace's). It is only a guess: whether a body STAYS there is physics' to say (`settledAt`), never a rule about which shapes
+ * support one: two such rules were each broken by the next shape. How far a footprint may slope or hang is standable's rule.
  */
 export function restedY(ctx: SimContext, x: number, z: number, gy: number): number {
   const ph = ctx.physics, q = R * 0.9, cap = gy + MOVE.stepHeight + 1e-6;
   let y = gy;
   for (let i = 0; i < 4; i++) y = Math.max(y, ph.terrain.height(x + (i & 1 ? q : -q), z + (i & 2 ? q : -q)));
-  // (no raised top within the step under the footprint: nothing more to ask — the common case, one query)
-  if (!ph.querySolids({ min: { x: x - R, y: gy, z: z - R }, max: { x: x + R, y: cap, z: z + R } }).some((s) => s.box.max.y > y && s.box.max.y <= cap)) return y;
-  const top = (sx: number, sz: number) => {
-    const g = ph.groundHeight(x + sx * q, z + sz * q, cap);
-    return isUnstandableTop(g.solid) ? -Infinity : g.y;
-  };
-  const a = top(-1, -1), b = top(1, -1), c = top(1, 1), d = top(-1, 1);
-  return Math.max(y, Math.min(a, b), Math.min(b, c), Math.min(c, d), Math.min(d, a));
+  for (const s of ph.querySolids({ min: { x: x - R, y: gy, z: z - R }, max: { x: x + R, y: cap, z: z + R } })) if (s.box.max.y <= cap) y = Math.max(y, s.box.max.y);
+  return y;
+}
+
+/** The sideways shift (m) a settling body may take and still be where it was put. */
+const SETTLE_XZ = 0.02;
+/**
+ * PHYSICS DECIDES (the Mechanics Lead's ruling on the reviewer's third shape): where the game's own collision step leaves a body put
+ * down at `p`, its full box, at rest, on its first tick: a dry run, nothing committed. Null: nothing holds it there, it is pushed
+ * aside (more than SETTLE_XZ) or drops (more than the motor's snap), or it does not come to rest at once: a second tick must leave
+ * it alone. Null too on a top no body rests on (a trunk's, a ward's, a slide-off cap). Every arrival opens at this pose, and every
+ * strike lands where this holds.
+ */
+export function settledAt(ctx: SimContext, p: Vec3): Vec3 | null {
+  const at = { ...p };
+  for (let k = 0; k < 2; k++) {
+    const x = at.x, y = at.y, z = at.z;
+    const c = ctx.physics.moveAndCollide({ pos: at, vel: { x: 0, y: applyGravity(0, ctx.dt), z: 0 }, radius: R, height: H }, ctx.dt, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    if (!c.grounded || c.capStop || isUnstandableTop(c.groundSolid)) return null;
+    if (Math.hypot(at.x - p.x, at.z - p.z) > SETTLE_XZ || p.y - at.y > MOVE.snapDown || at.y - p.y > SETTLE_XZ) return null;
+    if (k === 1 && Math.hypot(at.x - x, at.y - y, at.z - z) > 0.001) return null;
+    // (at rest where it was put, to physics' own millimetre: exactly there)
+    if (k === 0 && Math.hypot(at.x - p.x, at.y - p.y, at.z - p.z) <= 0.001) return p;
+  }
+  return at;
 }
 
 /** `p` moved to the rested pose over the ground under its centre — unless it stands higher than that (nothing under it). */
@@ -360,6 +374,7 @@ export function landingPoseFree(ctx: SimContext, to: Vec3, self: readonly Actor[
   if (arriveOnCap(ctx.physics, to.x, y, to.z, R, H)) return false; // (#470 gate B: the landing pose on a slideTop cap — checked at the planner AND at the landing)
   const b = bodyBox({ pos: { x: to.x, y: y + 0.001, z: to.z }, radius: R, height: H });
   if (ctx.physics.querySolids(b).length) return false;
+  if (!settledAt(ctx, { x: to.x, y, z: to.z })) return false; // (physics leaves the landed body there)
   for (const a of ctx.actors) if (a.alive() && !(a as BodyContact).noBodyContact && !self.includes(a) && boxesOverlap(a.bounds(), b)) return false;
   return true;
 }
@@ -480,6 +495,8 @@ export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor &
   bump();
   if (p.y - perceived.y < PHANTOM.appearAboveMin - 1e-6 && inPlayerView(ctx, player, chest, PHANTOM.appearViewHalfDeg)) return 'view';
   bump();
+  if (!settledAt(ctx, p)) return 'solid'; // (physics would not leave it there; asked last of the cheap checks: it costs the most)
+  bump();
   const land = landingFor(ctx, p, perceived);
   // the strike must be able to connect: the landing within the strike's reach of the perceived feet (and, above the old
   // band, a clear line from the landing to him: no strike up through a floor or across a top's edge)
@@ -570,8 +587,13 @@ export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: A
         const key = `${i}:${r}:${g.y.toFixed(2)}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        const pos = restedAt(ctx, { x, y: g.y + 0.001, z });
-        const reason = checkAppear(ctx, self, player, perceived, pos, count, accept);
+        let pos = restedAt(ctx, { x, y: g.y + 0.001, z });
+        let reason = checkAppear(ctx, self, player, perceived, pos, count, accept);
+        const rest = reason === null ? settledAt(ctx, pos)! : pos;
+        if (rest !== pos) {
+          pos = rest; // (it opens where it comes to rest, and every check holds there too)
+          reason = checkAppear(ctx, self, player, perceived, pos, count, accept);
+        }
         candidates.push({ pos, ok: reason === null, reason, category: categoryOf(pos, perceived, view) });
       }
     }

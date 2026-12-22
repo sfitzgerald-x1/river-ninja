@@ -3,7 +3,7 @@
 // of the ground under its centre, where on any slope over ~5° and on any flight of steps the uphill part of the body was
 // "inside" the hill or the next step. Real fights: one leashed white assassin, a player standing still.
 import { describe, expect, it } from 'vitest';
-import { box3 } from '../../core/math';
+import { box3, Rng, type Vec3 } from '../../core/math';
 import type { Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { MOVE, PHANTOM } from '../shared/tuning';
@@ -145,7 +145,7 @@ describe('arrivals and landings at the rested pose', () => {
     }
   });
 
-  // WHAT HOLDS A BODY UP (the boss reviewer's read of 24242eeb): the centre, or a whole side of it on a raised top. He stands 5 m off.
+  // WHAT HOLDS A BODY UP: whatever physics leaves it on (settledAt), within standable's limits on overhang. He stands 5 m off.
   const place = (solids: Solid[], x = 0, z = 0) => {
     const w = setup([spawn(901, at(30, 0, 30), 0, 'phantom', { groupId: 9 })], at(0, 0.01, -5), flatLevel(solids), Math.PI) as B; // (he looks away: nothing is refused as in his view)
     w.run(0.2);
@@ -159,10 +159,103 @@ describe('arrivals and landings at the rested pose', () => {
     }
     return { y: p.y - 0.001, why, stays: Math.hypot(pos.x - p.x, pos.y - p.y, pos.z - p.z) <= 0.02 };
   };
-  it('THE REVIEWER’s SLIVER: a 3 × 9 cm block under an inner strip, centre and corners over a 39 cm drop: no support, refused', () => {
-    const r = place([solid(box3(0.18, -1, -0.045, 0.21, 0.39, 0.045))]);
-    expect(r.y).toBe(0);
-    expect(r.why).toBe('solid');
+  // PHYSICS DECIDES (settledAt): no rule about which shapes carry a body, so these rows ask one thing of each: an accepted stance is one
+  // physics leaves alone. (Two shape rules went before it; the reviewer's next shape broke each.)
+  it('the reviewers’ shapes: a sliver, pads under two corners at 28 and 30 cm, a 28 cm side with a 30 cm stud, lone studs: refused, or at rest where it is put', () => {
+    const pad = (x: number, z: number, h: number, a = 0.008) => solid(box3(x - a, -1, z - a, x + a, h, z + a));
+    const shapes: [string, B[]][] = [
+      ['a 3 × 9 cm rail, 39 cm', [solid(box3(0.18, -1, -0.045, 0.21, 0.39, 0.045))]],
+      ['pads 28 / 30 cm under two neighbouring corners', [pad(0.315, -0.315, 0.28), pad(0.315, 0.315, 0.3)]],
+      ['a 28 cm kerb under a side, a 30 cm stud opposite', [solid(box3(0.1, -1, -1, 2, 0.28, 1)), pad(-0.16, 0, 0.3)]],
+      ['a 9 mm stud', [pad(0.2, 0.1, 0.009)]],
+      ['a 22 mm stud', [pad(0.2, 0.1, 0.022)]],
+      ['one 39 cm corner', [pad(0.315, -0.315, 0.39)]],
+      ['a kerb’s end under one corner', [solid(box3(0.1, -1, 0.1, 3, 0.15, 3))]],
+    ];
+    for (const [name, q] of shapes) {
+      const r = place(q);
+      console.log(`[settle] ${name}: ${r.why ?? `stands at ${r.y.toFixed(3)} m`}`);
+      if (r.why === null) expect(r.stays, name).toBe(true);
+    }
+  });
+  it('4,000 random floors of pads, studs, rails and kerbs: every stance accepted is one physics leaves where it is', () => {
+    const r = new Rng(77);
+    let ok = 0, moved = 0;
+    for (let n = 0; n < 4000; n++) {
+      const q: B[] = [];
+      for (let k = 0; k < 1 + Math.floor(r.next() * 4); k++) {
+        const x = r.range(-0.6, 0.6), z = r.range(-0.6, 0.6), a = r.next() < 0.5 ? r.range(0.004, 0.03) : r.range(0.03, 0.8), b = r.next() < 0.5 ? a : r.range(0.004, 1);
+        q.push(solid(box3(x - a, -1, z - b, x + a, r.range(0.005, 0.42), z + b)));
+      }
+      const e = place(q);
+      if (e.why !== null) continue;
+      ok++;
+      if (!e.stays) moved++;
+    }
+    console.log(`[settle] random floors: ${ok} of 4000 accepted, ${moved} moved by physics`);
+    expect(moved).toBe(0);
+    expect(ok).toBeGreaterThan(400);
+  }, 120_000);
+  it('LIVE, on ground strewn with such junk: no assassin moves on the ticks after its portal opens, nor drops or slides as its cut lands', () => {
+    const r = new Rng(5);
+    let marks = 0, lands = 0, worstMark = 0, worstLand = 0;
+    for (let n = 0; n < 24; n++) {
+      const q: B[] = [];
+      for (let k = 0; k < 260; k++) {
+        const a = r.range(0, 2 * Math.PI), d = r.range(1.2, 9), x = Math.sin(a) * d, z = Math.cos(a) * d, w0 = r.next() < 0.6 ? r.range(0.004, 0.03) : r.range(0.03, 0.4);
+        q.push(solid(box3(x - w0, -1, z - w0, x + w0, r.range(0.01, 0.4), z + w0)));
+      }
+      const w = setup([spawn(901, at(0, 0.5, 11), Math.PI, 'phantom', { groupId: 9 })], at(0, 0.01, 0), flatLevel(q), (n * Math.PI) / 5) as B, h = w.phantoms[0];
+      let opened: B = null, landed: B = null;
+      w.sim.events.on('teleport', (e: B) => e.phase === 'appear' && ((opened = { ...e.to }), marks++));
+      w.sim.events.on('swipe', (e: B) => e.ownerId === 901 && ((landed = { ...h.pos, k: 0 }), lands++));
+      w.run(0.4);
+      alertOn(w, h);
+      for (let k = 0; k < 900; k++) {
+        w.player.hpNow = 6;
+        Object.assign(w.player.pos, { x: 0, z: 0 });
+        w.step();
+        if (opened && h.seq === 'tell') worstMark = Math.max(worstMark, Math.hypot(h.pos.x - opened.x, h.pos.y - opened.y, h.pos.z - opened.z));
+        else opened = null;
+        if (landed && h.seq === 'recover' && landed.k++ < 20) worstLand = Math.max(worstLand, Math.hypot(h.pos.x - landed.x, h.pos.y - landed.y, h.pos.z - landed.z));
+      }
+    }
+    console.log(`[settle] live on junk: ${marks} portals, the most one moved ${(1000 * worstMark).toFixed(1)} mm; ${lands} cuts, the most a landed body moved ${(1000 * worstLand).toFixed(1)} mm`);
+    expect(marks).toBeGreaterThan(20);
+    expect(worstMark).toBeLessThanOrEqual(0.0015);
+    expect(worstLand).toBeLessThanOrEqual(0.02);
+  }, 240_000);
+  // THE PALACE GARDEN's PUSH (the combat coder's sweep on c04a7400): a portal at (−21.84, 67.98, 861.63), on the crest of the moat's bank
+  // beside the top step of its stair. Put at the height of the ground under its centre, the body was 2 cm inside that step, and physics
+  // threw it 47.7 cm aside in two ticks. The bank's profile and the stair's ten steps as they stood, moved to the origin.
+  it('the palace garden’s bank beside its stair, (−21.84, 67.98, 861.63): there and for 30 cm about, every stance accepted stays where it is put', () => {
+    const bank = [[-3, -3], [-2, -3], [-1, -1.5], [0, 0], [1, -0.15], [2, -0.3], [3, -0.3]];
+    const h = (x: number) => {
+      const c = Math.max(-3, Math.min(2.999, x)), i = Math.floor(c) + 3;
+      return bank[i][1] + (bank[i + 1][1] - bank[i][1]) * (c - bank[i][0]);
+    };
+    const stair = Array.from({ length: 10 }, (_, k) => solid(box3(-3.3 + 0.33 * k, -4, -0.5, 0, -2.7 + 0.3 * k, 2)));
+    const w = setup([spawn(901, at(30, h(30), 30), 0, 'phantom', { groupId: 9 })], at(0.16, h(0.16) + 0.01, -5.4), flatLevel(stair, [], h), Math.PI) as B;
+    w.run(0.2);
+    const ph = w.sim.physics, ctx = w.ctx();
+    const pushed = (q: Vec3) => {
+      const body = { pos: { ...q }, vel: { x: 0, y: -20 * FIXED_DT, z: 0 }, radius: R, height: H };
+      for (let n = 0; n < 2; n++) ph.moveAndCollide(body, FIXED_DT, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+      return Math.hypot(body.pos.x - q.x, body.pos.z - q.z);
+    };
+    // (the control: at the old height the push is there)
+    expect(pushed({ x: 0.16, y: h(0.16) + 0.001, z: -0.37 })).toBeGreaterThan(0.3);
+    let kept = 0, worst = 0;
+    for (let dx = -0.3; dx <= 0.301; dx += 0.03)
+      for (let dz = -0.3; dz <= 0.301; dz += 0.03) {
+        const x = 0.16 + dx, z = -0.37 + dz, p = restedAt(ctx, { x, y: ph.groundHeight(x, z, 1).y + 0.001, z });
+        if (checkAppear(ctx, null, w.player, { ...w.player.pos }, p) !== null) continue;
+        kept++;
+        worst = Math.max(worst, pushed(p));
+      }
+    console.log(`[settle] the garden’s bank: ${kept} of 441 stances accepted, the most one is pushed ${(1000 * worst).toFixed(1)} mm`);
+    expect(kept).toBeGreaterThan(100);
+    expect(worst).toBeLessThanOrEqual(0.02);
   });
   it('a kerb under a whole side: it stands on the kerb, and physics leaves it there', () => {
     for (const h of [0.05, 0.15, 0.28]) {
@@ -171,12 +264,12 @@ describe('arrivals and landings at the rested pose', () => {
       expect(r.y).toBeCloseTo(h, 6);
     }
   });
-  it('a kerb’s end under one corner only: no support, refused', () => expect(place([solid(box3(0.1, -1, 0.1, 3, 0.15, 3))])).toMatchObject({ y: 0, why: 'solid' }));
   it('the lip of a 39 cm drop: its centre on the slab and a side over the drop, refused; a whole side on the slab and its centre off, it stands there as on a stair', () => {
     const lip = (edge: number) => place([solid(box3(edge, -1, -3, 3, 0.39, 3))]);
     expect(lip(-0.1).why).toBe('edge');
     expect(lip(0.1)).toMatchObject({ why: null, stays: true });
-    expect(lip(0.34).why, 'a hairline of its side on the slab').toBe('solid');
+    // (a hairline of its side on the slab: physics holds it there, so it may stand)
+    expect(lip(0.34)).toMatchObject({ why: null, stays: true });
   });
   it('a post narrower than the body, 39 cm high, under its centre: refused', () => expect(place([solid(box3(-0.15, -1, -0.15, 0.15, 0.39, 0.15))]).why).toBe('edge'));
   it('a 10 cm gap between two slabs under its centre: it stands across it, all four corners on them, as physics does; one 1 m deep under its centre, refused', () => {

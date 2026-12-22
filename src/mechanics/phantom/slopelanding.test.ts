@@ -167,8 +167,8 @@ describe('the terrain allowance is for terrain only: solids are tested against t
     }
     expect(Math.hypot(q.x - r.land.x, q.y - r.land.y, q.z - r.land.z), 'physics leaves the landed body where it was planned').toBeLessThan(0.02);
   };
-  it('the reviewer’s 12° case: a 9 cm solid kerb under the downhill corner of the planned landing is refused (main refused it; one corner is no support)', () => {
-    expect(plan(12, 0.16, [-0.49, -1, 0.83, -0.2, 0.09, 1.28]).ok).toBe(false);
+  it('the reviewer’s 12° case: a 9 cm solid kerb under the downhill corner of the planned landing: it lands standing on it, unmoved', () => {
+    standsOn(plan(12, 0.16, [-0.49, -1, 0.83, -0.2, 0.09, 1.28]));
   });
   it('the reviewer’s 38° case: a 30 cm kerb (pad 0.25): it stands clear of it, unmoved', () => {
     const k = 0.3 - 0.2 * Math.tan(rad(38)); // (the kerb's top: 0.30 m over the terrain at its high edge, x = −0.2)
