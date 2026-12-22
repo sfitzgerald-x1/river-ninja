@@ -53,10 +53,13 @@ void main(){
   float spread=position.x*mix(.054,.115,r)*(1.-max(t,0.)*.42);
   #ifdef LEAF
     float k=position.z;
-    if(d>40. || (k>0. && (d>29. || r<.29))) {gl_Position=vec4(2.,2.,2.,1.);return;}
+    // Keep a few of the existing upper sprays against the snow across
+    // the notch. Stagger their fade instead of cutting a bright line.
+    float end=k>0.?29.:(fract(r*81.)<.25?62.:40.);
+    if(d>end || (k>0. && r<.29)) {gl_Position=vec4(2.,2.,2.,1.);return;}
     t=k==0.?(.86+.14*fract(7.6*r)):(.13+.54*fract(29.5*r));
     float size=(k==0.?1.26:.91)*(.68+.82*fract(37.*r));
-    size*=1.-smoothstep(k==0.?36.:25.,k==0.?40.:29.,d);
+    size*=1.-smoothstep(end-(end>40.?12.:4.),end,d);
     spread=position.x*min(size,bend.z);
     p.y+=(position.y-.395)*size;
     ink=uv;
@@ -99,6 +102,9 @@ void main(){
   vec2 right=d>.001?vec2(-rel.y,rel.x)/d:vec2(1.,0.);
   p.xz+=right*spread;
   float mist=1.-exp(-.00108*d*d);
+  // Keep the near wash. Seen from the climb, let the snow mist cool
+  // rather than bleaching every distant shaft to the same paper white.
+  mist=min(mist,.65+.12*fract(r*73.)+.17*smoothstep(32.,115.,d));
   tint=vec4(mix(vec3(.017,.042,.041),vec3(.13,.198,.102),fract(r*149.)),mist);
   gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
 }`;
