@@ -741,6 +741,12 @@ describe('run save', () => {
     });
   });
 
+  it('crossed crossings survive a reload; a save without them, or with a damaged list, loads with none', () => {
+    expect(parseSave(serializeSave(sample({ crossed: [7] })), KEY)?.crossed).toEqual([7]);
+    expect(parseSave(serializeSave(sample()), KEY)?.crossed).toBeUndefined();
+    expect(parseSave(JSON.stringify({ ...sample(), crossed: 'x' }), KEY)).toMatchObject({ time: sample().time });
+  });
+
   it('a save without `rung`, or with a damaged one, still loads', () => {
     const { rung: _gone, ...without } = sample();
     expect(parseSave(JSON.stringify(without), KEY)).toMatchObject({ rung: [], time: sample().time });

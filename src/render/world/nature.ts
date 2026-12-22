@@ -197,8 +197,8 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
   variants.set('Leader',[{geometry:leader,material:leaderInk}]);
   // The unmodified kit (including CommonTree/TwistedTree) is used by pine
   // placements. Only the grafted seasons and their leaders outlive that LOD.
-  for (const material of surfaces.values()) fade.bind(material, material.defines?.INK_CROWN_END ? forestReach : fade.horizon);
-  for (const material of seasonal) fade.bind(material);
+  for (const material of surfaces.values()) fade.bindTree(material, material.defines?.INK_CROWN_END ? forestReach : fade.horizon);
+  for (const material of seasonal) fade.bindTree(material);
   for (const m of surfaces.keys()) m.dispose();
   return { variants, dispose() {
     for (const [name, parts] of variants) if (!name.startsWith('Summer_')) {

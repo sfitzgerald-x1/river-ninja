@@ -350,7 +350,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const instanceWash = () => {
       const variant = formMaterial!.clone();
       variant.uniforms = formMaterial!.uniforms;
-      this.grove!.fade.bind(variant);
+      this.grove!.fade.bindTree(variant);
       Object.assign(variant.defaultAttributeValues,{sightFade:[0]});
       return variant;
     };

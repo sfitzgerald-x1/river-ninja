@@ -58,13 +58,27 @@ for (const seed of SEEDS)
       expect(R.lookout.top + REACH.upPhase).toBeLessThan(FACE_CREST - 2);
     });
 
+    it('its way up is no staircase: two boulders of clearly different size, then the slab, each rise low enough to walk', () => {
+      const walked = own.filter((q) => q.tag === SNOW_ROCKS.walk && q.box.max.y < R.lookout.top - 0.05);
+      expect(walked.length).toBe(2);
+      const tops = [...new Set([...walked.map((q) => q.box.max.y), R.lookout.top])].sort((a, b) => a - b);
+      for (let i = 1; i < tops.length; i++) expect(tops[i] - tops[i - 1]).toBeLessThanOrEqual(0.385);
+      // (from the snow onto the first, where the way turns west onto it)
+      const first = walked.sort((a, b) => a.box.max.y - b.box.max.y)[0].box;
+      expect(first.max.y - hf.height(first.max.x + 0.35, 662.4)).toBeLessThanOrEqual(0.385);
+      // (the bigger more than twice the smaller)
+      const size = walked.map((q) => (q.box.max.x - q.box.min.x) * (q.box.max.z - q.box.min.z)).sort((a, b) => a - b);
+      for (let i = 1; i < size.length; i++) expect(size[i] / size[i - 1]).toBeGreaterThan(2);
+    });
+
     it('is walked up from the end of its path without a jump, straight on or from either side, and back down', () => {
       // (the path ends at (55.2, 668.5), coming from the north; the gorge's rim is at x 58)
       for (const x of [55.2, 51.3, 56.8]) {
         const z = 671;
         const r = rig({ x, y: hf.height(x, z), z }, { yaw: 0, level: alone });
         const go = (tx: number, tz: number) => r.until(() => Math.hypot(r.p.pos.x - tx, r.p.pos.z - tz) < 0.35, () => ({ yaw: Math.atan2(tx - r.p.pos.x, tz - r.p.pos.z), down: ['forward'] }), 600);
-        const way: [number, number][] = [[K.x + 1.3, 667.6], [K.x + 0.9, 665], [K.x - 0.6, 662.6], [K.x - 0.8, 660.8], [K.x, 658.6]];
+        // (up the bank, west onto the big boulder, south over the second, east along the slab)
+        const way: [number, number][] = [[K.x + 1.0, 666.5], [K.x + 0.5, 662.4], [K.x - 1.5, 662.4], [K.x - 1.55, 660.0], [K.x, 658.6]];
         for (const [tx, tz] of way) expect(go(tx, tz), `to (${tx.toFixed(1)}, ${tz}) from x ${x.toFixed(1)}: at (${r.p.pos.x.toFixed(1)}, ${r.p.pos.y.toFixed(1)}, ${r.p.pos.z.toFixed(1)})`).toBeGreaterThanOrEqual(0);
         expect(r.p.pos.y).toBeCloseTo(R.lookout.top, 1);
         expect(r.p.motor.grounded).toBe(true);

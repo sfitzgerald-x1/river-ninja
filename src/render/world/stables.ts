@@ -194,7 +194,9 @@ class Timber {
         for (let m = 0; m < 2; m++)
           for (let v = 0; v < 3 + ((j + m) % 2); v++)
             this.bale(front - 0.49, y + v * 0.53, k + (m - 0.5) * l * 0.45, 0.93, 0.53, l * 0.43);
-        for (let m = 0; m < 6; m++) this.box(this.wood(), front, top - 0.35, u + ((m + 0.5) * l) / 6, 0.12, 0.7, l / 7);
+        // The fourth bale reaches within 30 cm of the lowered barn eave.
+        const trim = 0.3;
+        for (let m = 0; m < 6; m++) this.box(this.wood(), front, top - trim / 2, u + ((m + 0.5) * l) / 6, 0.12, trim, l / 7);
       } else if (!smith) {
         this.box('#211a20', front + 1.88, y + h * 0.5, k, 0.14, h, l);
         const closed = j === count - 1,
