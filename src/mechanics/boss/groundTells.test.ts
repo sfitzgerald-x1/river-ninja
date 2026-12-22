@@ -2,6 +2,13 @@
 // Hollow Ronin's marked cut and his wisps' charge are published with `dangerStart`, a lit flare inside `duration`, a
 // per-owner `tellId` and `litEvent: true`; `groundTellLit` on the hurting tick BEFORE its damage, `groundTellEnd` after
 // it; a tell called off before its light is `groundTellCancel`led instead. Publishing only: no fight moves.
+//
+// THE BLOCKED-WISP SWEEP has two sizes (the Mechanics Lead's 7c4dee1c: the full one outran its timeout on a CI runner):
+//   default (CI)       — the same oracle and assertions on a sample: one axis bearing and two diagonals (0, π/4, −3π/4),
+//                        all three stop heights (−0.42, 0, +0.42 m), 0.01 m steps across the boundary band ±0.05 m of the
+//                        touching distance (both sides), and 0.5 m steps over the rest of the lane. It leaves out the three
+//                        off-axis bearings (0.37, 1.1, 2.6 rad), the band's outer ±0.05–0.15 m, and the 0.1 m lane steps.
+//   GROUNDTELLS=full   — the whole sweep as #464 landed it: six bearings, ±0.15 m band, 0.1 m lane steps.
 import { describe, expect, it } from 'vitest';
 import type { HitInfo, SimContext } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -437,16 +444,18 @@ describe('A BLOCKED WISP: cancelled only when nothing can provably be hit', () =
         }
     return false;
   }
+  const FULL = (globalThis as unknown as { process?: { env: Record<string, string | undefined> } }).process?.env.GROUNDTELLS === 'full';
   it('THE SWEEP, the damage test the oracle: bearings incl. diagonals, stop heights ± 0.42 m, 0.01 m steps near the boundary — NEVER cancelled with something hittable; lit with nothing hittable only inside the margin\'s band', () => {
     let cancelled = 0, lit = 0, litEmpty = 0, worstBand = 0, cases = 0;
     let maxMs = 0;
-    for (const yaw of [0, 0.37, Math.PI / 4, 1.1, -3 * Math.PI / 4, 2.6])
+    for (const yaw of FULL ? [0, 0.37, Math.PI / 4, 1.1, -3 * Math.PI / 4, 2.6] : [0, Math.PI / 4, -3 * Math.PI / 4])
       for (const dy of [-0.42, 0, 0.42]) {
         const u = { x: Math.sin(yaw), z: Math.cos(yaw) };
         const edge = WISP.charge.radius + 2 * r * (Math.abs(u.x) + Math.abs(u.z)); // (where a box corner can just touch both)
         const ds: number[] = [];
-        for (let d = 0; d <= WISP.charge.maxLen + 1e-9; d += 0.1) ds.push(d);
-        for (let d = edge - 0.15; d <= edge + 0.15 + 1e-9; d += 0.01) ds.push(d);
+        const band = FULL ? 0.15 : 0.05, lane = FULL ? 0.1 : 0.5;
+        for (let d = 0; d <= WISP.charge.maxLen + 1e-9; d += lane) ds.push(d);
+        for (let d = edge - band; d <= edge + band + 1e-9; d += 0.01) ds.push(d);
         const b = { x: 0, y: 0, z: 0 };
         const dw = wedgeAt(b, yaw);
         for (const d of ds) {
@@ -469,9 +478,9 @@ describe('A BLOCKED WISP: cancelled only when nothing can provably be hit', () =
           }
         }
       }
-    console.log(`[blocked sweep] ${cases} stops: ${cancelled} cancelled (none hittable), ${lit} lit (${litEmpty} with nothing hittable, at most ${(worstBand * 100).toFixed(2)} cm beyond the touching distance; the margin ${BLOCKED_GAP * 100} cm); the decision's worst cost ${maxMs.toFixed(3)} ms`);
+    console.log(`[blocked sweep${FULL ? ' FULL' : ' CI sample'}] ${cases} stops: ${cancelled} cancelled (none hittable), ${lit} lit (${litEmpty} with nothing hittable, at most ${(worstBand * 100).toFixed(2)} cm beyond the touching distance; the margin ${BLOCKED_GAP * 100} cm); the decision's worst cost ${maxMs.toFixed(3)} ms`);
     expect(worstBand).toBeLessThanOrEqual(RECOGNISED + 1e-9); // (lit-but-empty only inside the stated band)
-  }, 600_000);
+  }, FULL ? 800_000 : 300_000); // (measured at one worker, load 30–40: the sample 39–47 s, the full sweep 248 s — 6.4× and 3.2×)
   it('THE BOSS REVIEWER\'s PROBE: a diagonal lane stopped 10.0005 mm beyond touching — LIT (the gap is not proven on a normal 1° off), harmless, inside the stated band', () => {
     const yaw = -3 * Math.PI / 4;
     const u = { x: Math.sin(yaw), z: Math.cos(yaw) };
