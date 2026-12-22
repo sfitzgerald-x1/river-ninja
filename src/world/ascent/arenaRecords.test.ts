@@ -15,12 +15,23 @@ import { arenaProblems, ascentOrder, deadEndCells, type OrderPoint, type OrderSt
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
 const T = { timeout: 3_600_000 };
 const problems = (l: Level) => arenaProblems(l, new PhysicsWorld(l));
+/** THE JOURNEY of a seed, built once per stretch mode (the switch as it stands) and SHARED, READ-ONLY: always the same object, never a
+ *  clone — its arenas, chain and cuts are kept by the level's identity. A row that edits a level, or keeps other records for a copy of
+ *  one, builds its own (`buildJourney`). */
+const BUILT = new Map<string, Level>();
+function journey(seed: number): Level {
+  const key = `${seed} ${JOURNEY_STRETCH.on ? 'stretched' : 'unstretched'}`;
+  let l = BUILT.get(key);
+  if (!l) BUILT.set(key, (l = buildJourney(seed)));
+  return l;
+}
 function unstretched(seed: number): Level {
+  const was = JOURNEY_STRETCH.on;
   JOURNEY_STRETCH.on = false;
   try {
-    return buildJourney(seed);
+    return journey(seed);
   } finally {
-    JOURNEY_STRETCH.on = true;
+    JOURNEY_STRETCH.on = was;
   }
 }
 /** the level under other arena records (a copy: its own records are not touched; the by-key entry put back) */
@@ -49,7 +60,7 @@ const A3_CELLS: [number, number][] = [[33.5, 518.5], [33.5, 519.5], [34.5, 518.5
 describe("the arenas' records on the stretched journey (Sol on #481)", () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, T, () => {
-      const a = unstretched(seed), b = buildJourney(seed);
+      const a = unstretched(seed), b = journey(seed);
       const cuts = STRETCH_OF.get(b)!.cuts;
       // SOL's ASSERTION: A4's entry is at his doors (z 835 → 935)
       expect(arenasOf(b).find((p) => p.stop === 'A4')!.entry).toEqual([0, 935]);
@@ -172,7 +183,7 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
 
   for (const seed of SEEDS)
     it(`THE WHOLE-MAP ORDER JUDGES ALL THREE SEALS (seed ${seed}): nothing past one without passing it`, T, () => {
-    const l = buildJourney(seed);
+    const l = journey(seed);
     const o = ascentOrder(l);
     console.log(`ORDER ${o.stages.map((s) => `${s.from} → seal ${s.past}: ${s.surfaces} surfaces`).join('; ')}`);
     isKnown(seed, o);
@@ -198,7 +209,7 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
     });
 
   it('a power counts only where he can have it: Phase takes him past the Ronin’s seal, and no stage before it grants Phase (seed 3)', T, () => {
-    const l = buildJourney(3);
+    const l = journey(3);
     const own = ascentOrder(l);
     expect(own.problems).toEqual([]);
     // the same level, the same stage, for a player who holds Phase: past the seal, and that IS a failure
