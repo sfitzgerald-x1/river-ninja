@@ -572,17 +572,22 @@ export const FC_SCREEN_B2: [number, number, number, number, number] = [15.8, 9, 
 /** THE BUILT FORECOURT (the lead, 04039661): when on, forecourtLevel is the EXPORTED court — no typed numbers. The
  *  fixture's frame: x as built, z = z − 906, y = y − 78 (the court's floor). A slide-off solid (`slideTop`) takes the tag
  *  'trunk' (this branch's motor slides off a trunk's top and never climbs it); the eighth barred gate's bar stands shut. */
-export const BUILT: { on: boolean; barSlide?: boolean; world?: boolean; stoneSouth?: boolean; screenTop?: number; closeCorners?: boolean; redsAtGate?: boolean } = { on: false, world: true, barSlide: true, stoneSouth: true, closeCorners: true, redsAtGate: true };
-// V1c RULED (the lead, 55556a0d): the reds stand at the gate (±6, 918) facing south, and the court's two north corners are
-// walled (the world coder builds it; here the fixture's stand-in).
+export const BUILT: { on: boolean; barSlide?: boolean; world?: boolean; stoneSouth?: boolean; screenTop?: number; closeCorners?: boolean; redsAtGate?: boolean; lintelOld?: boolean } = { on: false, world: true, barSlide: true };
+// V1c RULED (the lead, 55556a0d) and BUILT at rn/world-palace 55d928c4: the reds at the gate (±6, 918), the court's two north
+// corners walled, the garden stone 1 m south, the lintel against the east pier — all now from the level's own export, so the
+// fixture's stand-ins (stoneSouth, closeCorners, redsAtGate) are off. The bar's slide-off flag stays the fixture's until the
+// captain's controller builds it.
 // (A) RULED (the lead, 582369e0): a barred gate's bar is never footing — slide-off. (D) RULED: the garden stone at (−7, 909)
 // moves 1 m south (the pinch round the west screen's east end: 4.39 → 5.31 m). (C) screenTop: both screens' top over the
 // floor (built 3.5; the lead's draft 2.4).
 /** The world coder's `forecourtData(level)` dump (BUILT.world, seed 1): the court's solids, the bar and the five's posts.
  *  The approach outside the court (the west stairwell's landing) and the ground come from this branch's own export. */
-interface WorldDump { floor: number; bar: { min: Vec3; max: Vec3 }[]; posts: { group: number; class: string; x: number; z: number }[]; solids: { id: number; tag: string | null; box: { min: Vec3; max: Vec3 }; slideTop?: boolean; shape?: string }[] }
-const worldDump = (): WorldDump | null => (BUILT.world ? (JSON.parse(WORLD_RAW).seeds['1'] as WorldDump) : null);
-export const WORLD_NOTE: string = (JSON.parse(WORLD_RAW) as { note: string }).note;
+interface WorldDump { floor: number; bar: { min: Vec3; max: Vec3 }[]; posts: { group: number; class: string; x: number; z: number }[]; shrine?: { x: number; z: number }; solids: { id: number; tag: string | null; box: { min: Vec3; max: Vec3 }; slideTop?: boolean; shape?: string }[] }
+const WORLD_J = JSON.parse(WORLD_RAW) as { sha?: string; note: string; seed1?: WorldDump; seeds?: Record<string, WorldDump> };
+const worldDump = (): WorldDump | null => (BUILT.world ? (WORLD_J.seed1 ?? WORLD_J.seeds!['1']) : null);
+export const WORLD_NOTE: string = `${WORLD_J.sha ? `${WORLD_J.sha}: ` : ''}${WORLD_J.note}`;
+/** the FORECOURT shrine's resume point (fixture frame): from the world coder's dump when it carries it */
+export const shrineAt = (): Vec3 => { const w = BUILT.world ? worldDump() : null; return w?.shrine ? { x: w.shrine.x, y: 0, z: w.shrine.z - 906 } : { x: -19.5, y: 0, z: 3.5 }; };
 /** the five's posts as built (fixture frame): from the world dump when given, else the typed pin (identical on 2b328959) */
 export function builtPosts(): { reds: Vec3[]; whites: Vec3[] } {
   const w = worldDump();
@@ -617,7 +622,7 @@ export function builtLevel(): Level {
   for (const q of src) {
     const tag = q.slideTop && q.tag !== 'trunk' ? 'trunk' : (q.tag ?? 'built');
     const cx = (q.min.x + q.max.x) / 2, cz = (q.min.z + q.max.z) / 2;
-    const dz = BUILT.stoneSouth && q.tag === 'garden-stone' && Math.abs(cx + 7) < 0.01 && Math.abs(cz - 909) < 0.01 ? -1 : 0;
+    const dz = (BUILT.stoneSouth && q.tag === 'garden-stone' && Math.abs(cx + 7) < 0.01 && Math.abs(cz - 909) < 0.01 ? -1 : 0) + (BUILT.lintelOld && q.tag === 'forecourt-lintel' ? -1.5 : 0);
     const top = BUILT.screenTop !== undefined && q.tag === 'forecourt-screen' ? BUILT.screenTop : q.max.y - E.floor;
     l.solids.push({ id: sid++, box: box3(q.min.x, q.min.y - E.floor, q.min.z - 906 + dz, q.max.x, top, q.max.z - 906 + dz), material: q.material as never, tag, ...(q.shape ? { shape: q.shape } : {}) } as never);
   }
@@ -940,7 +945,7 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
     ];
     const R = FC_ROUTE[o.entry];
     L.spawns.player = { ...R.start, y: BUILT.on ? 0.2 : R.start.y }; // (built: the west entry's landing tops at 0.1)
-    if (o.entry === 'shrine') { L.spawns.player.y = 0; L.spawns.playerYaw = Math.atan2(0 - R.start.x, 22 - R.start.z); }
+    if (o.entry === 'shrine') { const sh = shrineAt(); L.spawns.player = { x: sh.x, y: 0, z: sh.z }; L.spawns.playerYaw = Math.atan2(0 - R.start.x, 22 - R.start.z); }
     const sim = new Sim(L);
     const player = components.createPlayer(sim, L) as unknown as Actor & B;
     components.spawnEnemies(sim, L);
@@ -1661,9 +1666,9 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
         console.log(`FC bv layout: reds ${P.reds.map((r) => `(${st(r.x)}, ${st(r.z + 906)})`).join(' ')}; whites ${P.whites.map((r) => `(${st(r.x)}, ${st(r.z + 906)})`).join(' ')}; corners shut ${!!BUILT.closeCorners}; bar slide-off ${!!BUILT.barSlide}; stone south ${!!BUILT.stoneSouth}`);
         if (part.includes('a')) {
           // (a) the shrine: standing 10 s at the resume point and 1 m either side; the walk to the screen's east end
-          const SH = { x: -19.5, z: 3.5 };
+          const SH = shrineAt();
           for (const r of P.reds) console.log(`FC bv (a) the red at (${st(r.x)}, ${st(r.z + 906)}) to the shrine: ${Math.hypot(r.x - SH.x, r.z - SH.z).toFixed(2)} m, ${((Math.abs(Math.atan2(SH.x - r.x, -(SH.z - r.z))) * 180) / Math.PI).toFixed(0)}° off its facing (south)`);
-          const pts: [string, Vec3][] = [['the resume point (−19.5, 909.5)', { x: -19.5, y: 0, z: 3.5 }], ['1 m east (−18.5, 909.5)', { x: -18.5, y: 0, z: 3.5 }], ['1 m west (−20.5, 909.5)', { x: -20.5, y: 0, z: 3.5 }], ['1 m north (−19.5, 910.5)', { x: -19.5, y: 0, z: 4.5 }], ['1 m south (−19.5, 908.5)', { x: -19.5, y: 0, z: 2.5 }]];
+          const pts: [string, Vec3][] = [['the resume point', { ...SH }], ['1 m east', { x: SH.x + 1, y: 0, z: SH.z }], ['1 m west', { x: SH.x - 1, y: 0, z: SH.z }], ['1 m north', { x: SH.x, y: 0, z: SH.z + 1 }], ['1 m south', { x: SH.x, y: 0, z: SH.z - 1 }]].map(([n, p]) => [`${n} (${(p as Vec3).x}, ${(p as Vec3).z + 906})`, p as Vec3]);
           for (const [nm, at] of pts) {
             const rs = Array.from({ length: SEEDS }, (_, i) => patioRun({ mode: 'P1', entry: 'shrine', seed: i + 1, hp: 7, policy: 'stand', at, hold: 10, idle: 0 }));
             const seen = rs.filter((r) => r.alertAt >= 0 && r.alertAt < 12);
@@ -1696,7 +1701,7 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
             ['court SW corner', { x: -20.6, y: 0, z: 2.6 }], ['court SE corner', { x: 20.6, y: 0, z: 2.6 }], ['court NW corner', { x: -20.6, y: 0, z: 27.9 }], ['court NE corner', { x: 20.6, y: 0, z: 27.9 }],
             ['west margin (−20, 917)', { x: -20, y: 0, z: 11 }], ['east margin (20, 917)', { x: 20, y: 0, z: 11 }],
             ['patio SW corner', { x: -11.5, y: 0, z: 15.5 }], ['patio SE corner', { x: 11.5, y: 0, z: 15.5 }], ['patio NW corner', { x: -11.5, y: 0, z: 28.4 }], ['patio NE corner', { x: 11.5, y: 0, z: 28.4 }],
-            ['the forecourt shrine (−19.5, 909.5)', { x: -19.5, y: 0, z: 3.5 }],
+            ['the forecourt shrine', shrineAt()],
           ];
           for (const c of ['whites only', 'a red alerted to him'] as const)
             for (const [nm, at] of S) {
