@@ -50,10 +50,32 @@ function hasAttackCue(v: CharacterView) {
 
 type WarmVariant = { name: string; apply(): void; restore(): void };
 
+// Borrowed by the spark pass only for the current sync. A rush needs both
+// real blade corners at once, unlike an alternating swipe trail.
+class CleaverTips {
+  readonly left = new T.Vector3();
+  readonly right = new T.Vector3();
+  time = 0;
+
+  sample(actor: ActorInk, time: number) {
+    const { sword, offhand } = actor.rig.parts;
+    const { quaternion, position } = actor.root;
+    if (!this.left.setFromMatrixColumn(offhand.matrixWorld, 2).lengthSq() ||
+        !this.right.setFromMatrixColumn(sword.matrixWorld, 2).lengthSq()) return false;
+    const king = actor.variant === 'banditKing';
+    const y = king ? 0.259 : 0.312, z = king ? 1.035 : 1.031;
+    this.left.set(0, y, z).applyMatrix4(offhand.matrixWorld).applyQuaternion(quaternion).add(position);
+    this.right.set(0, y, z).applyMatrix4(sword.matrixWorld).applyQuaternion(quaternion).add(position);
+    this.time = time;
+    return true;
+  }
+}
+
 class ActorInk {
   root = new T.Group();
   rig: Rig;
   readonly weapon?: WeaponTip;
+  readonly cleavers?: CleaverTips;
   empressCut?: number;
   readonly scarf?: Scarf;
   private readonly traces?: Traces;
@@ -220,6 +242,7 @@ class ActorInk {
       : [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
     if (kind !== 'player') this.weapon = new WeaponTip();
+    if (variant === 'berserker' || variant === 'banditKing') this.cleavers = new CleaverTips();
     this.costumeLine = new T.Mesh(g, this.coats[1]);
     this.root.add(new T.Mesh(g, this.coats[0]), this.costumeLine);
     if (veil) {
@@ -512,6 +535,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private brush = brushTexture();
   private actors = new Map<number, ActorInk>();
   private readonly weaponTips = new Map<number, WeaponTip>();
+  private readonly cleaverTips = new Map<number, CleaverTips>();
   private shapes = new Map<string, T.BufferGeometry>();
   private stars = new Map<number, T.Group>();
   // Avoid rebuilding a Set (and destructuring a Map entry per enemy)
@@ -623,6 +647,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   init(scene: T.Scene) {
     this.scene = scene;
     scene.userData.weaponTips = this.weaponTips;
+    scene.userData.cleaverTips = this.cleaverTips;
     this.hearths.length = this.lamps.length = 0;
     scene.traverse((o) => {
       if (o instanceof T.PointLight) (o.name === 'hearth-light' ? this.hearths : this.lamps).push(o);
@@ -653,6 +678,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offRespawn?.();
     // Unbeaten groups can be replaced between syncs with the same spawn IDs.
     this.offRespawn = events.on('playerRespawn', () => {
+      this.cleaverTips.clear();
       for (const [id, actor] of this.actors) {
         if (actor.variant !== 'berserker') continue;
         actor.dispose();
@@ -693,6 +719,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
     this.lastSync = time;
+    this.cleaverTips.clear();
     this.clearBlade();
     if (!this.library) return;
     this.stamp++;
@@ -775,6 +802,9 @@ export class InkCharacterRenderer implements CharacterRenderer {
       if (actor.weapon?.sample(v, actor.rig, actor.root, time, actor.empressCut))
         this.weaponTips.set(v.id, actor.weapon);
       else this.weaponTips.delete(v.id);
+      if (actor.cleavers && actor.root.visible && !v.hidden && v.hp > 0 &&
+          (v.anim === 'rush' || (v.anim === 'windup' && v.telegraph === 'rush')) &&
+          actor.cleavers.sample(actor, time)) this.cleaverTips.set(v.id, actor.cleavers);
     }
     if (this.actors.size > views.length) this.actors.forEach(this.retire);
   }
@@ -843,6 +873,8 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offHit?.();
     this.offSwipe?.();
     this.offRespawn?.();
+    this.cleaverTips.clear();
+    if (this.scene?.userData.cleaverTips === this.cleaverTips) delete this.scene.userData.cleaverTips;
     this.weaponTips.clear();
     if (this.scene?.userData.weaponTips === this.weaponTips) delete this.scene.userData.weaponTips;
     this.actors.forEach((a) => a.dispose());
