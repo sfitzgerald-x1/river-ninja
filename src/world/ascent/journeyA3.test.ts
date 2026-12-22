@@ -25,6 +25,18 @@ import { buildJourney, JOURNEY_PARTS } from './journey';
 import { arenasOf } from './arenas';
 import type { Box3 } from '../../core/math';
 
+type LevelPath = NonNullable<import('../../core/contract').Level['paths']>[number];
+/** with the hunters' forest the old snow-road is retired: the walk out of his exit seal heads for leg 4's forest section start
+ *  (by the forest's entry) when no road point is left past the seal */
+const forestEntry = (level: { sections?: { id: string; pos: { x: number; y: number; z: number } }[] }) => level.sections?.find((s) => s.id === 'leg4-forest')?.pos;
+/** the level's ROAD paths: a hunt's trails (the hunters' forest, which retires the old snow-road) are not roads — a point on one
+ *  is not where the walk out of his exit seal heads (the journey coder's finding with its forest merged) */
+const roadPaths = (level: { paths?: LevelPath[]; hunts?: { trails: string[] }[] }) => {
+  const trails = new Set((level.hunts ?? []).flatMap((h) => h.trails));
+  return (level.paths ?? []).filter((p) => !trails.has(p.id));
+};
+import { STRETCH_OF } from '../stretch';
+
 const T = { timeout: 1_200_000 };
 const byBoss = (bosses: Partial<Record<BossId, EnemyFactory>>, fallback: EnemyFactory): EnemyFactory => (spawn, level, deps) => (spawn.boss ? (bosses[spawn.boss] ?? fallback) : fallback)(spawn, level, deps);
 
@@ -85,8 +97,11 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       type LateOf = { late?: { structures: { applied?: { solids: [number, number] } } }[] };
       const lateRanges = (JOURNEY_PARTS.get(level)?.legs ?? []).flatMap((s) => (s as unknown as LateOf).late ?? []).map((a) => a.structures.applied?.solids).filter((r): r is [number, number] => !!r);
       const isLate = (id: number) => lateRanges.some(([a, b]) => id >= a && id < b);
+      // (on the stretched journey a POST-STRETCH job's solids come after the late ones: excused by the stretch's `replaced`
+      // record, which lists each by its job)
+      const postAdded = new Set((STRETCH_OF.get(level)?.replaced ?? []).filter((r) => r.kind === 'solid' && !r.removed).map((r) => r.id));
       const after = level.solids.filter((s) => s.id > ids[ids.length - 1]);
-      expect(after.filter((s) => !LATER.has(s.tag ?? '') && !isLate(s.id)).map((s) => `${s.id}:${s.tag}`)).toEqual([]);
+      expect(after.filter((s) => !LATER.has(s.tag ?? '') && !isLate(s.id) && !postAdded.has(s.id)).map((s) => `${s.id}:${s.tag}`)).toEqual([]);
       const a3 = arenasOf(level).find((a) => a.stop === 'A3')!;
       expect(got.every((s) => a3.decks.includes(s.id))).toBe(true);
     });
@@ -107,7 +122,7 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       const inward = Math.sign((f.courtyard.min.z + f.courtyard.max.z) / 2 - (g.min.z + g.max.z) / 2) || 1;
       const sx = (exitSeal.min.x + exitSeal.max.x) / 2;
       // the last leg ends on leg 4's road past his exit seal (its nearest road point 3–30 m beyond it)
-      const onRoad = (level.paths ?? []).flatMap((p) => p.points).filter((q) => q.z > exitSeal.max.z + 3 && q.z < exitSeal.max.z + 30).sort((a, b) => Math.hypot(a.x - sx, a.z - exitSeal.max.z) - Math.hypot(b.x - sx, b.z - exitSeal.max.z))[0];
+      const onRoad = roadPaths(level).flatMap((p) => p.points).filter((q) => q.z > exitSeal.max.z + 3 && q.z < exitSeal.max.z + 30).sort((a, b) => Math.hypot(a.x - sx, a.z - exitSeal.max.z) - Math.hypot(b.x - sx, b.z - exitSeal.max.z))[0] ?? forestEntry(level);
       expect(onRoad).toBeTruthy();
       const route = [{ x: player.pos.x, z: player.pos.z }, { x: gx, z: (inward > 0 ? g.min.z : g.max.z) - 2 * inward }, { x: gx, z: (inward > 0 ? g.max.z : g.min.z) + 3 * inward }, { x: a3.exit![0], z: a3.exit![1] }, { x: sx, z: exitSeal.min.z - 1 }, onRoad];
       let shut = false, warded = false;
@@ -226,7 +241,7 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       const reached = (cl: ReturnType<typeof reachClosure>) => cl.nodes.filter((n, i) => cl.reached[i] && !(n.solid && n.solid.tag === 'door'));
       const show = (ns: { x: number; y: number; z: number }[]) => ns.slice(0, 3).map((n) => `(${n.x.toFixed(1)}, ${n.y.toFixed(1)}, ${n.z.toFixed(1)})`).join(' ');
       // (1) from his approach (the road 10–40 m before his gate), door and exit shut, before his fight
-      const road = (level.paths ?? []).flatMap((p) => p.points).filter((q) => !inBox(q, B, 2) && Math.hypot(q.x - gc.x, q.z - gc.z) > 10 && Math.hypot(q.x - gc.x, q.z - gc.z) < 40 && q.z < gc.z);
+      const road = roadPaths(level).flatMap((p) => p.points).filter((q) => !inBox(q, B, 2) && Math.hypot(q.x - gc.x, q.z - gc.z) > 10 && Math.hypot(q.x - gc.x, q.z - gc.z) < 40 && q.z < gc.z);
       expect(road.length).toBeGreaterThan(0);
       const c1 = reachClosure(level, dom, road.map((q) => ({ x: q.x, z: q.z, y: q.y })), [g, ...f.seal!, ...wards]);
       const in1 = reached(c1).filter((n) => inBox(n, C));
@@ -236,7 +251,7 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       const c2 = reachClosure(level, dom, starts, [g, ...f.seal!, ...wards]);
       const out2 = reached(c2).filter((n) => !inBox(n, B, 0.5) && !wards.some((w) => inBox(n, w, 0.5)));
       // (3) from leg 4's side (its road within 40 m beyond his exit), exit and door shut
-      const beyond = (level.paths ?? []).flatMap((p) => p.points).filter((q) => q.z > exitSeal.max.z + 2 && q.z < exitSeal.max.z + 40);
+      const beyond = roadPaths(level).flatMap((p) => p.points).filter((q) => q.z > exitSeal.max.z + 2 && q.z < exitSeal.max.z + 40);
       expect(beyond.length).toBeGreaterThan(0);
       const c3 = reachClosure(level, dom, beyond.map((q) => ({ x: q.x, z: q.z, y: q.y })), [g, ...f.seal!, ...wards]);
       // the ways leg 4's side gets INTO his court: each reached court node whose parent is outside it (the entry hops)
