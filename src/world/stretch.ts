@@ -37,7 +37,7 @@ export const JOURNEY_STRETCH: { on: boolean; cuts: readonly StretchCut[] } = {
 /** (`across`: solids the cut could not avoid — none on seeds 1–3; `zonesAcross`: zones that stretch with it (a level-wide one,
  *  a thicket); `groupsAcross`: enemy groups whose members or ambush marker lie on both sides — their parts move apart) */
 export type StretchRecord = {
-  cuts: (StretchCut & { movedFrom?: number; across?: string[]; zonesAcross?: string[]; groupsAcross?: number[]; naturalMoved?: string[] })[];
+  cuts: (StretchCut & { movedFrom?: number; across?: string[]; zonesAcross?: string[]; groupsAcross?: number[]; naturalMoved?: string[]; growthsAcross?: number[] })[];
   /** each natural piece that lay across a cut (the lead's ruling): its id, the block that took it (0 = south of the first cut),
    *  and whether the stretch's own clear removed it — after the move it overlapped another solid or stood within 0.5 … 1.4 m
    *  of one (the wedge-gap rule); its id is left unused */
@@ -140,6 +140,12 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
     if (gs.length) rec.groupsAcross = gs;
     const nat = level.solids.filter((q) => natural(q) && q.box.min.z < z - 1e-6 && q.box.max.z > z + 1e-6).map((q) => `#${q.id} ${q.tag}`);
     if (nat.length) rec.naturalMoved = nat;
+    // (dense growth lying across the cut: its outline is split there like a road, and a clearing on it is clear on both sides)
+    const gw = (level.growths ?? []).filter((g) => {
+      const zz = [...g.bounds.map((q) => q.z), ...(g.clearings ?? []).flatMap((c) => [c.pos.z - c.radius, c.pos.z + c.radius])];
+      return Math.min(...zz) < z - 1e-6 && Math.max(...zz) > z + 1e-6;
+    });
+    if (gw.length) rec.growthsAcross = gw.map((g) => g.id);
     cuts.push(rec);
     prev = z;
   }
@@ -258,6 +264,27 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
       (q, z) => ({ ...q, z }),
     );
   for (const p of level.paths ?? []) for (const pt of p.points) fresh.add(pt);
+  // DENSE GROWTH (`Level.growths`): ground, so each point goes with the ground it stands on. Its trails are paths, split above. Its
+  // outline is split the same way (an edge over a cut would slant through the inserted ground, across the trail); a clearing over a
+  // cut is laid down on both sides of it, each part where its ground went
+  for (const g of level.growths ?? []) {
+    const ring = splitLine(
+      [...g.bounds, g.bounds[0]],
+      (q) => q.z,
+      (a, b, f) => ({ x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f }),
+      (q, z) => ({ ...q, z }),
+    );
+    ring.pop(); // (closed: its first point again)
+    g.bounds = ring;
+    for (const q of ring) fresh.add(q);
+    if (g.clearings)
+      g.clearings = g.clearings.flatMap((c) => {
+        const ds = new Set([dz(c.pos.z), dz(c.pos.z - c.radius + 1e-6), dz(c.pos.z + c.radius - 1e-6)]);
+        for (const cut of cuts) if (Math.abs(cut.z - c.pos.z) < c.radius) ds.add(dz(cut.z)), ds.add(dz(cut.z + 1e-6));
+        return [...ds].sort((a, b) => a - b).map((d) => ({ ...c, pos: { ...c.pos, z: c.pos.z + d } }));
+      });
+    for (const c of g.clearings ?? []) fresh.add(c.pos);
+  }
   for (const rv of level.rivers) {
     type RP = { x: number; z: number; w: number; s: number };
     const pts: RP[] = rv.points.map((q, i) => ({ x: q.x, z: q.y, w: rv.widths[i], s: rv.surfaceY[i] }));
