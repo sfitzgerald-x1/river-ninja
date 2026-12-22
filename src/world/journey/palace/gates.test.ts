@@ -392,6 +392,15 @@ describe('the barred gates (I-2)', () => {
     expect(out).toEqual([]);
   });
 
+  it('(3c) no two courts share ground, and each stops 0.1 m under the decks', T, () => {
+    const out: string[] = [];
+    for (const a of gates) for (const b of gates) if (a.id < b.id && a.groups.join() !== b.groups.join() && crosses(a.court, b.court)) out.push(`${nameOf(a.id)}'s court and ${nameOf(b.id)}'s overlap`);
+    for (const g of gates) if (g.court.max.y < 72 && Math.abs(g.court.max.y - 70.4) > E) out.push(`${nameOf(g.id)}'s court tops out at ${g.court.max.y}`);
+    // (the hall's and his court's neighbours: no court but its own holds a space's floor posts)
+    for (const g of gates) for (const p of POSTS) if (holds(g.court, p) && !g.groups.includes(p.group)) out.push(`post ${p.id} (group ${p.group}) ${show(p)} stands in ${nameOf(g.id)}'s court`);
+    expect(out).toEqual([]);
+  });
+
   it('(3b) no wall-walk, gallery or pagoda ring stands inside a court', T, () => {
     const out: string[] = [];
     const g = fortGraph(L);
@@ -515,9 +524,9 @@ describe('the barred gates (I-2)', () => {
         const at = way[0] === '+' ? b.min[n] - R - 0.01 : b.max[n] + R + 0.01, p = n === 'x' ? { x: at, z: a } : { x: a, z: at };
         far = Math.max(far, Math.hypot(Math.max(c.min.x - p.x, p.x - c.max.x, 0), Math.max(c.min.z - p.z, p.z - c.max.z, 0)));
       }
-      // (the side doors stand up on the walks, and the postern in the next court: outside the box by the rule that no walk is in it)
+      // (W2's door stands past G-D's bar and the postern in the next court: outside)
       console.log(`AT THE BAR ${nameOf(g.id)}: ${far ? `${far.toFixed(2)} m outside its court` : 'inside its court'}`);
-      if (g.id < 10 && far > 0) out.push(`${nameOf(g.id)}: ${far.toFixed(2)} m outside`);
+      if ((g.id < 10 || g.id === 14) && far > 0) out.push(`${nameOf(g.id)}: ${far.toFixed(2)} m outside`);
     }
     expect(out).toEqual([]);
   });
