@@ -50,11 +50,11 @@ export const LEG3 = {
    *  shrubs, scrub, ferns and mossy stones under them; a jittered grid `cell` m on both sides of the gates' line, from its start
    *  at the Empress's back gate to the clearing. Distances from the gates' centre line (m). */
   wood: {
-    cell: 3.3,
+    cell: 2.8,
     maple: { d: [5, 18] as [number, number], scale: [1.1, 1.6] as [number, number] },
-    pine: { d: [12, 20] as [number, number], scale: [0.9, 1.3] as [number, number] },
+    pine: { d: [12, 28] as [number, number], scale: [0.9, 1.3] as [number, number] },
     /** the understory: shrubs ('grass' tag 'bush'), autumn scrub ('maple' tag 'shrub'), ferns ('grass' tag 'fern'), mossy stones */
-    under: { d: [3.4, 11] as [number, number], cell: 2.2 },
+    under: { d: [3.4, 16] as [number, number], cell: 1.8 },
     /** tall autumn scrub (decor 'maple' tag 'shrub', no collider) where a tree is refused by the perch or slope rule */
     scrub: [1.0, 1.4] as [number, number],
     /** kept clear: the slope a trunk stands on (°), water (m), the seals (the Empress's back gate), every stop's pad and annex
@@ -93,8 +93,6 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   const P = new Parts(ctx.terrain, 3, LEG3.groupBase);
   const phys = new PhysicsWorld({ terrain: ctx.terrain, solids: [], zones: [], rivers: [...ctx.ground.rivers] } as unknown as Level);
   const th = (x: number, z: number) => P.hf.height(x, z);
-  /** the gates' centre line, for the gates' wood (planted LAST, after every solid the leg builds: `gatesWood`) */
-  let woodLine: { x: number; z: number }[] | null = null;
   const path = (id: string) => ctx.layout.paths.find((p) => p.id === id);
   const pts = (id: string): Vec3[] => (path(id)?.points ?? []).map(([x, y, z]) => ({ x, y, z }));
   // the walked line: the layout's road (the entry deck, across the slot to the far deck, the terrace stairs, the shrine stairs)
@@ -169,7 +167,6 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
     P.out.paths.push({ id: 'thousand-gates-paving', points: [...centred, ...pts('stream-bridge').slice(1)], width: 2.6, surface: 'stone', main: true });
     // (the earth bed under it, the same line: the assembly draws the route's own 'thousand-gates' only where no leg supplies it)
     P.out.paths.push({ id: 'thousand-gates', points: centred, width: path('thousand-gates')!.width, surface: 'earth', main: true });
-    woodLine = centred;
   }
   // K1: THE FIRST PHANTOM, alone in the clearing, facing the gates (seen through them from 20–30 m)
   fightGround(P, 'K1', LEG3.K1);
@@ -421,8 +418,6 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
     for (const g of ctx.layout.groups) if (g.stop === 'A3') g.members.forEach(() => posts.push({ x: g.at[0], y: a3.y, z: g.at[1], reach: VISION.phantom + SHRINE.reachPlus }));
     P.out.checks.court = { box: box3(pad.x0, a3.y - 1, pad.z0, pad.x1, a3.y + 12, pad.z0 + 32.4), gate: { x: pad.x0 + 11, z: pad.z0 }, posts };
   }
-  // THE GATES' WOOD, after everything else the leg builds (its trunks keep TREE.minGap from all of it)
-  if (GATES_WOOD_ON.on && woodLine) gatesWood(P, ctx, woodLine, phys, containAt, sealTop);
   // no tree against anything we built
   // (the gates' wood's trunk columns are trees themselves, kept ≥ TREE.minGap from every solid: they clear nothing round them)
   for (const q of P.out.solids) if (q.tag !== 'torii-post' && q.tag !== 'trunk') P.clear(q.box.min.x - 2, q.box.min.z - 2, q.box.max.x + 2, q.box.max.z + 2, { trees: true, undergrowth: false, zones: false });
@@ -482,7 +477,20 @@ export function gatePathCentred(route: Vec3[], seals: readonly { min: Vec3; max:
  *  none where its column's top would be a standing place within reach of a containment line (the gates' own rule for their
  *  post tops); none on ground steeper than `slope`, by water, by the seals, in the clearing or near K1's ambusher. The
  *  understory is decor only. Seeded from the journey's seed: every seed its own wood, each stable. */
-/** the gates' wood on or off (one feature: off, leg 3 is as before it) */
+/** THE GATES' WOOD as its own structure, applied at the very END of the build (leg 4's late list, as the Ronin's cemetery):
+ *  no solid, decor or zone id anywhere moves — main's rule (journeyA3 pins them). Built from the leg-4 context: its ground
+ *  carries every solid of legs 1–3 (the trunks keep TREE.minGap from all of it; the assembly's trees and scrub stay). */
+export function journeyGatesWood(ctx: JourneyCtx): LegStructures {
+  const P = new Parts(ctx.terrain, 3, 0);
+  const phys = new PhysicsWorld({ terrain: ctx.terrain, solids: [], zones: [], rivers: [...ctx.ground.rivers] } as unknown as Level);
+  const route = (ctx.layout.paths.find((q) => q.id === 'thousand-gates')?.points ?? []).map(([x, y, z]) => ({ x, y, z }));
+  const gi = ctx.info.grid;
+  const containAt = (x: number, z: number) => ctx.info.containD[Math.max(0, Math.min(gi.rows - 1, Math.round((z - gi.originZ) / gi.cellSize))) * gi.cols + Math.max(0, Math.min(gi.cols - 1, Math.round((x - gi.originX) / gi.cellSize)))];
+  const sealTop = (x: number, z: number) => ctx.seals.reduce((m, b) => (Math.hypot(Math.max(0, b.min.x - x, x - b.max.x), Math.max(0, b.min.z - z, z - b.max.z)) < 60 ? Math.max(m, b.max.y) : m), -Infinity);
+  gatesWood(P, ctx, gatePathCentred(route, ctx.seals), phys, containAt, sealTop);
+  return P.out;
+}
+/** the gates' wood on or off (one feature: off, the journey is as before it) */
 export const GATES_WOOD_ON: { on: boolean; debug?: [number, number, string][] } = { on: true };
 export function gatesWood(
   P: Parts,
@@ -494,7 +502,21 @@ export function gatesWood(
 ): { trees: number; maples: number; pines: number; under: number; scrub: number } {
   const W = LEG3.wood;
   const th = (x: number, z: number) => P.hf.height(x, z);
-  const rng = new Rng((ctx.seed * 7919 + 30331) >>> 0);
+  // (the slope a plant stands on, from the FOUR vertices of its own terrain cell only — so no plant depends on a neighbouring
+  // cell's ground: a late ground edit there leaves it as it was)
+  const T = ctx.terrain;
+  const slopeAt = (x: number, z: number) => {
+    const c = Math.max(0, Math.min(T.cols - 2, Math.floor((x - T.originX) / T.cellSize)));
+    const r = Math.max(0, Math.min(T.rows - 2, Math.floor((z - T.originZ) / T.cellSize)));
+    const h = (i: number, j: number) => T.heights[(r + j) * T.cols + c + i];
+    const g = Math.max(Math.abs(h(1, 0) - h(0, 0)), Math.abs(h(1, 1) - h(0, 1)), Math.abs(h(0, 1) - h(0, 0)), Math.abs(h(1, 1) - h(1, 0))) / T.cellSize;
+    return (Math.atan(g) * 180) / Math.PI;
+  };
+  // (a seed per grid cell — the journey's seed and the cell — so a spot's draw never depends on another spot's outcome: a
+  // late ground edit that changes one spot changes that spot alone, nothing downstream)
+  let rng = new Rng(1);
+  const cellRng = (pass: number, gx: number, gz: number) =>
+    (rng = new Rng(((Math.imul(ctx.seed, 73856093) ^ Math.imul(Math.round(gx * 10) + pass * 7919, 19349663) ^ Math.imul(Math.round(gz * 10), 83492791)) >>> 0) || 1));
   const dLine = (x: number, z: number) => {
     let d = Infinity;
     for (let i = 1; i < line.length; i++) {
@@ -537,6 +559,7 @@ export function gatesWood(
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   for (let gz = z0; gz <= z1; gz += W.cell)
     for (let gx = x0; gx <= x1; gx += W.cell) {
+      cellRng(1, gx, gz);
       const x = r3(gx + rng.range(0, W.cell));
       const z = r3(gz + rng.range(0, W.cell));
       const d = dLine(x, z);
@@ -549,11 +572,11 @@ export function gatesWood(
       // (a bank refused a tree by the perch or slope rule gets TALL SCRUB instead — decor, no collider, no perch — so the
       // tunnel's near banks read as wood where a trunk may not stand: the captain's (b), World Art 2's open near bank)
       const scrub = () => {
-        if (P.hf.slopeDeg(x, z) > 45) return;
+        if (slopeAt(x, z) > 45) return;
         P.decor('maple', x, z, { y: th(x, z), yaw: r3(rng.range(0, Math.PI * 2)), scale: r3(rng.range(W.scrub[0], W.scrub[1])), tag: 'shrub' });
         out.scrub++;
       };
-      if (P.hf.slopeDeg(x, z) > W.slope) { no('slope'); scrub(); continue; }
+      if (slopeAt(x, z) > W.slope) { no('slope'); scrub(); continue; }
       const kind = maple ? 'maple' : 'pine';
       const R = maple ? W.maple.scale : W.pine.scale;
       const scale = r3(rng.range(R[0], R[1]));
@@ -577,11 +600,12 @@ export function gatesWood(
   // the understory (decor only): shrubs, autumn scrub, ferns, mossy stones
   for (let gz = z0; gz <= z1; gz += W.under.cell)
     for (let gx = x0; gx <= x1; gx += W.under.cell) {
+      cellRng(2, gx, gz);
       const x = r3(gx + rng.range(0, W.under.cell));
       const z = r3(gz + rng.range(0, W.under.cell));
       const d = dLine(x, z);
       const pick = rng.next();
-      if (d < W.under.d[0] || d > W.under.d[1] || !kept(x, z, pick < 0.55) || P.hf.slopeDeg(x, z) > 45) continue;
+      if (d < W.under.d[0] || d > W.under.d[1] || !kept(x, z, pick < 0.55) || slopeAt(x, z) > 45) continue;
       const y = th(x, z);
       const yaw = r3(rng.range(0, Math.PI * 2));
       if (pick < 0.3) P.decor('grass', x, z, { y, yaw, scale: r3(rng.range(0.9, 1.5)), tag: 'bush' });
