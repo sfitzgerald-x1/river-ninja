@@ -35,9 +35,9 @@ describe('the sakura maze', () => {
     const foes = new Map(on.spawns.enemies.map((e) => [e.id, e]));
     // (and the ford's three get ground of their own: `S.grounds`)
     for (const e of off.spawns.enemies) {
-      const { guardBox, ...now } = foes.get(e.id)!;
+      const now = { ...foes.get(e.id)! };
+      if (S.grounds.some((q) => q.ids.includes(e.id))) { expect(now.guardBox, `${e.id}`).toBeDefined(); delete now.guardBox; }
       expect(now).toEqual(e);
-      expect(!!guardBox, `${e.id}`).toBe(S.grounds.some((q) => q.ids.includes(e.id)));
     }
   });
 

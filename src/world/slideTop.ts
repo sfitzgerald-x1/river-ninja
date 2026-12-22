@@ -107,6 +107,11 @@ export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, le
       return level.solids.some(({ tag: t, box: w }) => t === 'king-wall' && Math.abs(w.min.y - max.y) <= mm && w.min[along] <= min[along] + mm && w.max[along] >= max[along] - mm && w.min[across] - min[across] <= 0.75 + mm && max[across] - w.max[across] <= 0.75 + mm);
     },
   })),
+  {
+    name: "the giant cherry's trunk in the campfire's clearing",
+    why: 'the user wants a very large tree at every heart battle; solid to y 12 (the shelf behind: World Terrain); from its middle he is clear of the top after 1.6 to 1.8 m, inside the 2 m the game looks (World Construction, dc8df53e)',
+    is: (s) => s.tag === 'trunk' && s.shape === 'cylinder' && [s.box.min.x + 54.35, s.box.max.x + 51.65, s.box.min.z + 135.35, s.box.max.z + 132.65, s.box.max.y - 12].every((d) => Math.abs(d) < 1e-3),
+  },
 ];
 
 const planWidth = (s: Solid): number => Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
