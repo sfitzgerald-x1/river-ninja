@@ -529,8 +529,7 @@ export function gateGeometry(openings: readonly Opening[]) {
   return geo;
 }
 
-export function drawSakuraGates(openings: readonly Opening[]) {
-  const material = new T.MeshBasicMaterial({ side: T.DoubleSide, vertexColors: true, alphaTest: 0.44 });
+export function drawSakuraGates(openings: readonly Opening[], material = new T.MeshBasicMaterial({ side: T.DoubleSide, vertexColors: true, alphaTest: 0.44 })) {
   const mesh = new T.Mesh(gateGeometry(openings), material);
   mesh.name = 'Sakura masonry';
   let disposed = false;

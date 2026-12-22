@@ -29,6 +29,7 @@ import { drawSakuraGates, gateLayout } from './sakuraGates';
 import { forecourt, paving } from './forecourt';
 import { drillYard } from './drillYard';
 import { audienceHall } from './audienceHall';
+import { kingWall } from './kingWall';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
@@ -251,7 +252,10 @@ export class InkWorldRenderer implements WorldRenderer {
     const gates = gateLayout(level, terrain);
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
+    const rampart = kingWall(walls, terrain);
+    if (rampart) this.root.add(rampart.mesh);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
+      if (rampart?.parts.has(s)) continue;
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
@@ -384,7 +388,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(this.bars.mesh);
     }
     if (gates.sakura) {
-      const art = drawSakuraGates(gates.sakura.openings);
+      const art = drawSakuraGates(gates.sakura.openings, rampart?.mesh.material);
       this.root.add(art.mesh);
       this.ready = Promise.all([this.ready, art.ready]).then(() => {});
     }
