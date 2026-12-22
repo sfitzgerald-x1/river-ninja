@@ -687,8 +687,8 @@ export interface Hunt {
  *  After 90 simulation seconds without a new low in the court groups' total remaining HP while the player is alive in
  *  the court, the watchdog alerts counted members, repeating every 10 simulation seconds and respecting
  *  `ambush.armAfter`. It may lift with members still counted only when the player stands on reachable court floor with no
- *  counted member on the same connected floor, and only after a further 60 simulation seconds in which no court member took
- *  or dealt a hit and none on floor connected to his began an attack, or after 150 whatever they hit. New HP progress
+ *  counted member he can walk to (moats, walks and doorways included), and only after a further 60 simulation seconds in which no court member took
+ *  or dealt a hit and none he can walk to began an attack, or after 150 whatever they hit. New HP progress
  *  resets these clocks; death or leaving the court pauses them, and respawn resets them. The 60 and the 150 seconds do not
  *  run while a counted member is withdrawn only because it has no valid place to reach the player; such a member still
  *  counts for its gate.
