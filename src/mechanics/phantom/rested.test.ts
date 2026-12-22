@@ -7,7 +7,7 @@ import { box3 } from '../../core/math';
 import type { Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { MOVE, PHANTOM } from '../shared/tuning';
-import { checkAppear, H, landingFor, leapClear, R, searchAppearPoint, standable } from './appear';
+import { checkAppear, H, landingFor, leapClear, R, restedAt, searchAppearPoint, standable } from './appear';
 import { alertOn, at, flatLevel, setup, solid, spawn } from './testkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -144,4 +144,97 @@ describe('arrivals and landings at the rested pose', () => {
       expect(leapClear(ctx, from, landingFor(ctx, from, him), [w.player]), `from z ${z}`).toBe(true);
     }
   });
+
+  // WHAT HOLDS A BODY UP (the boss reviewer's read of 24242eeb): the centre, or a whole side of it on a raised top. He stands 5 m off.
+  const place = (solids: Solid[], x = 0, z = 0) => {
+    const w = setup([spawn(901, at(30, 0, 30), 0, 'phantom', { groupId: 9 })], at(0, 0.01, -5), flatLevel(solids), Math.PI) as B; // (he looks away: nothing is refused as in his view)
+    w.run(0.2);
+    const g = w.sim.physics.groundHeight(x, z, 1), p = restedAt(w.ctx(), { x, y: g.y + 0.001, z });
+    const why = checkAppear(w.ctx(), null, w.player, { ...w.player.pos }, p, undefined, undefined);
+    // (physics, asked independently: does it leave a body put there where it is?)
+    const pos = { ...p }, body = { pos, vel: { x: 0, y: 0, z: 0 }, radius: R, height: H };
+    for (let n = 0; n < 60; n++) {
+      body.vel.y -= 20 * FIXED_DT;
+      w.sim.physics.moveAndCollide(body, FIXED_DT, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    }
+    return { y: p.y - 0.001, why, stays: Math.hypot(pos.x - p.x, pos.y - p.y, pos.z - p.z) <= 0.02 };
+  };
+  it('THE REVIEWER’s SLIVER: a 3 × 9 cm block under an inner strip, centre and corners over a 39 cm drop: no support, refused', () => {
+    const r = place([solid(box3(0.18, -1, -0.045, 0.21, 0.39, 0.045))]);
+    expect(r.y).toBe(0);
+    expect(r.why).toBe('solid');
+  });
+  it('a kerb under a whole side: it stands on the kerb, and physics leaves it there', () => {
+    for (const h of [0.05, 0.15, 0.28]) {
+      const r = place([solid(box3(0.1, -1, -3, 3, h, 3))]);
+      expect(r, `${h} m`).toMatchObject({ why: null, stays: true });
+      expect(r.y).toBeCloseTo(h, 6);
+    }
+  });
+  it('a kerb’s end under one corner only: no support, refused', () => expect(place([solid(box3(0.1, -1, 0.1, 3, 0.15, 3))])).toMatchObject({ y: 0, why: 'solid' }));
+  it('the lip of a 39 cm drop: its centre on the slab and a side over the drop, refused; a whole side on the slab and its centre off, it stands there as on a stair', () => {
+    const lip = (edge: number) => place([solid(box3(edge, -1, -3, 3, 0.39, 3))]);
+    expect(lip(-0.1).why).toBe('edge');
+    expect(lip(0.1)).toMatchObject({ why: null, stays: true });
+    expect(lip(0.34).why, 'a hairline of its side on the slab').toBe('solid');
+  });
+  it('a post narrower than the body, 39 cm high, under its centre: refused', () => expect(place([solid(box3(-0.15, -1, -0.15, 0.15, 0.39, 0.15))]).why).toBe('edge'));
+  it('a 10 cm gap between two slabs under its centre: it stands across it, all four corners on them, as physics does; one 1 m deep under its centre, refused', () => {
+    const slabs = (h: number) => [solid(box3(-3, -1, -3, -0.05, h, 3)), solid(box3(0.05, -1, -3, 3, h, 3))];
+    for (const h of [0.25, 0.39]) expect(place(slabs(h)), `${h} m`).toMatchObject({ why: null, stays: true });
+    expect(place(slabs(1)).why).not.toBeNull();
+  });
+
+  // GENTLE SLOPES (the reviewer's 24 changed traces; the Lead: not a fault): the same strike at the same moment as on main, its
+  // pose lifted by the rise of the slope under its footprint. MAIN's figures below were taken on its parent, 41bd1ad7.
+  it('0–15°: the mark tick, cut tick and damage of every fight are main’s; its poses are main’s on the flat, and at main’s spot lifted at most 12 cm on a slope', () => {
+    const at3 = (q: { x: number; y: number; z: number }) => [q.x, q.y, q.z].map((v) => v.toFixed(4)).join(',');
+    const out: string[] = [], poses: string[] = [];
+    for (const deg of [0, 5, 10, 14, 15]) {
+      const row: string[] = [];
+      for (let f = 0; f < 8; f++) {
+        const h = plane(deg), yaw = (f * Math.PI) / 4;
+        const w = setup([spawn(901, at(0, h(0, 6), 6), Math.PI, 'phantom', { groupId: 9 })], at(0, h(0, 0) + 0.3, 0), flatLevel([], [], h), yaw) as B;
+        const ev = { mark: -1, cut: -1, damage: 0, mark3: '', cut3: '' };
+        let k = 0;
+        w.sim.events.on('teleport', (e: B) => e.phase === 'appear' && ev.mark < 0 && ((ev.mark = k), (ev.mark3 = at3(e.to))));
+        w.sim.events.on('swipe', (e: B) => e.ownerId === 901 && ev.cut < 0 && ((ev.cut = k), (ev.cut3 = at3(w.phantoms[0].pos))));
+        w.sim.events.on('hit', (e: B) => e.attackerId === 901 && ev.damage === 0 && (ev.damage = e.damage));
+        w.run(0.5);
+        w.player.yaw = yaw;
+        alertOn(w, w.phantoms[0]);
+        for (; k < 600 && ev.damage === 0; k++) w.step();
+        row.push(`${ev.mark}/${ev.cut}/${ev.damage}`);
+        poses.push(`${ev.mark3};${ev.cut3}`);
+      }
+      out.push(`${deg}° ${row.join(' ')}`);
+    }
+    console.log(`[gentle] ${out.join(' · ')}`);
+    console.log(`[gentle poses] ${poses.join(' ')}`);
+    expect(out).toEqual(MAIN_GENTLE.ticks);
+    // (on 15° the slope opens more points, so a fight may take another arrival spot than main: named, and nothing else differs)
+    const other: string[] = [], lift: number[] = [];
+    const main = MAIN_GENTLE.poses.split(' ');
+    poses.forEach((q, n) => {
+      const [m, c] = [q, main[n]].map((v) => v.split(';').map((u) => u.split(',').map(Number)));
+      for (const k of [0, 1]) {
+        if (Math.hypot(m[k][0] - c[k][0], m[k][2] - c[k][2]) > 0.002) other.push(`${n}${k ? 'cut' : 'mark'}`);
+        else lift.push(Math.abs(m[k][1] - c[k][1]));
+        if (n < 8) expect(q, 'the flat').toBe(main[n]);
+      }
+    });
+    console.log(`[gentle] poses at main's spot ${lift.length} of 80, lifted at most ${(100 * Math.max(...lift)).toFixed(1)} cm; another spot: ${other.join(' ') || 'none'}`);
+    expect(Math.max(...lift)).toBeLessThanOrEqual(0.12);
+    expect(other.filter((q) => parseInt(q, 10) < 32), 'to 14°: every spot is main’s').toEqual([]);
+  });
 });
+const MAIN_GENTLE: { ticks: string[]; poses: string } = {
+  ticks: [
+    '0° 76/124/1 76/124/1 76/124/1 76/124/1 76/124/1 76/124/1 76/124/1 76/124/1',
+    '5° 76/124/1 76/124/1 76/124/1 76/124/1 76/124/1 76/124/1 76/124/1 76/124/1',
+    '10° 76/124/1 76/124/1 76/124/1 76/124/1 76/124/1 76/124/1 76/124/1 76/124/1',
+    '14° 77/125/1 77/125/1 77/125/1 77/125/1 77/125/1 77/125/1 77/125/1 77/125/1',
+    '15° 77/125/1 77/125/1 77/125/1 77/125/1 77/125/1 77/125/1 77/125/1 77/125/1',
+  ],
+  poses: '-3.1820,0.0010,-3.1820;-0.7778,0.0010,-0.7778 -4.5000,0.0010,-0.0000;-1.1000,0.0010,-0.0000 -3.1820,0.0010,3.1820;-0.7778,0.0010,0.7778 -0.0000,0.0010,4.5000;-0.0000,0.0010,1.1000 3.1820,0.0010,3.1820;0.7778,0.0010,0.7778 4.5000,0.0010,0.0000;1.1000,0.0010,0.0000 3.1820,0.0010,-3.1820;0.7778,0.0010,-0.7778 0.0000,0.0010,-4.5000;0.0000,0.0010,-1.1000 -3.1820,-0.3459,-3.1820;-0.7778,-0.0943,-0.7778 -4.5000,-0.1923,-0.0000;-1.1000,-0.0567,-0.0000 -3.1820,0.0995,3.1820;-0.7778,0.0146,0.7778 -0.0000,0.3588,4.5000;-0.0000,0.0780,1.1000 3.1820,0.4336,3.1820;0.7778,0.0963,0.7778 4.5000,0.2801,0.0000;1.1000,0.0587,0.0000 3.1820,-0.0118,-3.1820;0.7778,-0.0126,-0.7778 0.0000,-0.2711,-4.5000;0.0000,-0.0760,-1.1000 -3.1820,-0.6981,-3.1820;-0.7778,-0.1910,-0.7778 -4.5000,-0.3887,-0.0000;-1.1000,-0.1154,-0.0000 -3.1820,0.1996,3.1820;-0.7778,0.0284,0.7778 -0.0000,0.7222,4.5000;-0.0000,0.1562,1.1000 3.1820,0.8729,3.1820;0.7778,0.1930,0.7778 4.5000,0.5635,0.0000;1.1000,0.1174,0.0000 3.1820,-0.0248,-3.1820;0.7778,-0.0264,-0.7778 0.0000,-0.5474,-4.5000;0.0000,-0.1542,-1.1000 -3.1820,-0.9875,-3.1820;-0.7778,-0.2705,-0.7778 -4.5000,-0.5500,-0.0000;-1.1000,-0.1636,-0.0000 -3.1820,0.2818,3.1820;-0.7778,0.0398,0.7778 -0.0000,1.0208,4.5000;-0.0000,0.2204,1.1000 3.1820,1.2339,3.1820;0.7778,0.2725,0.7778 4.5000,0.7964,0.0000;1.1000,0.1656,0.0000 3.1820,-0.0355,-3.1820;0.7778,-0.0378,-0.7778 0.0000,-0.7744,-4.5000;0.0000,-0.2184,-1.1000 -3.1820,-1.0614,-3.1820;-0.7778,-0.2908,-0.7778 -4.5000,-0.5912,-0.0000;-1.1000,-0.1758,-0.0000 -3.1820,0.3028,3.1820;-0.7778,0.0427,0.7778 -0.0000,1.0969,4.5000;-0.0000,0.2368,1.1000 5.3033,2.1217,5.3033;0.7778,0.2928,0.7778 5.3033,2.1217,5.3033;0.7778,0.2928,0.7778 5.3033,2.1217,5.3033;0.7778,0.2928,0.7778 0.0000,-0.8323,-4.5000;0.0000,-0.2348,-1.1000',
+};

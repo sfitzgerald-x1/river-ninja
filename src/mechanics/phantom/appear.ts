@@ -108,22 +108,28 @@ export function groundAtLanding(ctx: SimContext, x: number, z: number, fromY: nu
 
 /**
  * THE RESTED POSE (the Mechanics Lead's ruling): the height physics stands a body's feet at over (x, z), where the ground
- * under its centre is `gy` — the highest support under its whole footprint: the terrain at the centre and the corners at 0.9
- * of the half-width (as PhysicsWorld.groundUnder), and every standable solid top a WALKER CAN STEP UP to (at most
- * MOVE.stepHeight over the ground under the centre). An arrival and a strike's landing are both judged there: judged at the
- * height of the ground under its centre, on a slope over ~5° or on a flight of steps the body's uphill part was "inside" the
- * hill or the next step, and nobody could arrive or land there. Anything taller stays a solid the body may not overlap; how far
- * the footprint may slope or hang over an edge is standable's rule, unchanged.
+ * under its centre is `gy`: the terrain at the centre and the corners at 0.9 of the half-width (as PhysicsWorld.groundUnder),
+ * and a raised solid top a WALKER CAN STEP UP to (at most MOVE.stepHeight over the ground under the centre) that carries a WHOLE
+ * SIDE of the body — two neighbouring corners — as a stair's next step or a kerb does. Physics would also hold a body up on a
+ * sliver somewhere inside its footprint (the reviewer's 3 × 9 cm block, centre and corners over a 39 cm drop): that is no
+ * support, so there the body is judged on the ground under it, and the sliver is a solid inside it. An arrival and a strike's
+ * landing are both judged at this pose: judged at the height of the ground under its centre, on a slope or a flight of steps the
+ * body's uphill part was "inside" the hill or the next step (measured on main: no arrival on slopes of 20–30°, nor on steep
+ * flights such as the palace's, risers 0.278 m on treads up to 0.7 m). Anything taller stays a solid the body may not overlap; how
+ * far the footprint may slope or hang over an edge is standable's rule, unchanged.
  */
 export function restedY(ctx: SimContext, x: number, z: number, gy: number): number {
   const ph = ctx.physics, q = R * 0.9, cap = gy + MOVE.stepHeight + 1e-6;
   let y = gy;
   for (let i = 0; i < 4; i++) y = Math.max(y, ph.terrain.height(x + (i & 1 ? q : -q), z + (i & 2 ? q : -q)));
-  for (const s of ph.querySolids({ min: { x: x - R, y: gy, z: z - R }, max: { x: x + R, y: cap, z: z + R } })) {
-    const top = s.box.max.y;
-    if (top > y && top <= cap && !isUnstandableTop(s)) y = top;
-  }
-  return y;
+  // (no raised top within the step under the footprint: nothing more to ask — the common case, one query)
+  if (!ph.querySolids({ min: { x: x - R, y: gy, z: z - R }, max: { x: x + R, y: cap, z: z + R } }).some((s) => s.box.max.y > y && s.box.max.y <= cap)) return y;
+  const top = (sx: number, sz: number) => {
+    const g = ph.groundHeight(x + sx * q, z + sz * q, cap);
+    return isUnstandableTop(g.solid) ? -Infinity : g.y;
+  };
+  const a = top(-1, -1), b = top(1, -1), c = top(1, 1), d = top(-1, 1);
+  return Math.max(y, Math.min(a, b), Math.min(b, c), Math.min(c, d), Math.min(d, a));
 }
 
 /** `p` moved to the rested pose over the ground under its centre — unless it stands higher than that (nothing under it). */

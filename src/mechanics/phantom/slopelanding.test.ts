@@ -101,7 +101,7 @@ describe('phantoms can hit a player standing on a slope (the slope-landing fix)'
     it('a SOLID overlapping the landing footprint', () => expect(check(flatLevel([solid(box3(-0.3, 0, 0.9, 0.3, 1.2, 1.3))]))).toBe(false));
     // (the Mechanics Lead's ruling: a rise a walker can step up is support, the landing stands ON it — rested.test.ts; a taller
     //  one is a solid in the body, as ever)
-    it('a SOLID kerb taller than a step under one corner', () => expect(check(flatLevel([solid(box3(0.2, 0, 0.7, 1.2, MOVE.stepHeight + 0.05, 1.5))]))).toBe(false));
+    it('a SOLID kerb taller than a step under one side', () => expect(check(flatLevel([solid(box3(0.2, 0, 0.7, 1.2, MOVE.stepHeight + 0.05, 1.5))]))).toBe(false));
     it('…and a 0.3 m one, which a walker can step up, is stood on', () => expect(check(flatLevel([solid(box3(0.2, 0, 0.7, 1.2, 0.3, 1.5))]))).toBe(true));
     // (a heightfield's cells are 1 m: terrain rises more than TERRAIN_RIDE inside a footprint only as a bank — 1.5 m over one
     //  cell from the landing's centre puts ~0.52 m under its corner)
@@ -154,8 +154,8 @@ describe('the terrain allowance is for terrain only: solids are tested against t
     const land = landingFor(ctx, from, { x: 0, y: 0.001, z: 0 });
     return { ok: leapClear(ctx, from, land, [w.phantoms[0], w.player]), land, ctx };
   };
-  // (the Mechanics Lead's ruling on the rested pose: a kerb a walker can step up is SUPPORT — the body is planned standing on
-  //  it. What these cases guard is unchanged: the landed body overlaps no solid, and physics never moves it)
+  // (at the rested pose the body is planned at the uphill terrain's height, above these kerbs. What the cases guard is unchanged:
+  //  the landed body overlaps no solid, and physics never moves it)
   const standsOn = (r: ReturnType<typeof plan>) => {
     expect(r.ok).toBe(true);
     const ph = r.ctx.physics, q = { ...r.land };
@@ -167,11 +167,8 @@ describe('the terrain allowance is for terrain only: solids are tested against t
     }
     expect(Math.hypot(q.x - r.land.x, q.y - r.land.y, q.z - r.land.z), 'physics leaves the landed body where it was planned').toBeLessThan(0.02);
   };
-  it('the reviewer’s 12° case: a 9 cm solid kerb under the downhill corner of the planned landing: it stands on it, unmoved', () => {
-    standsOn(plan(12, 0.16, [-0.49, -1, 0.83, -0.2, 0.09, 1.28]));
-  });
-  it('…and one taller than a step there is refused', () => {
-    expect(plan(12, 0.16, [-0.49, -1, 0.83, -0.2, 0.5, 1.28]).ok).toBe(false);
+  it('the reviewer’s 12° case: a 9 cm solid kerb under the downhill corner of the planned landing is refused (main refused it; one corner is no support)', () => {
+    expect(plan(12, 0.16, [-0.49, -1, 0.83, -0.2, 0.09, 1.28]).ok).toBe(false);
   });
   it('the reviewer’s 38° case: a 30 cm kerb (pad 0.25): it stands clear of it, unmoved', () => {
     const k = 0.3 - 0.2 * Math.tan(rad(38)); // (the kerb's top: 0.30 m over the terrain at its high edge, x = −0.2)
