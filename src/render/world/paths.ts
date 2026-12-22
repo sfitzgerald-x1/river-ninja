@@ -184,7 +184,27 @@ export class WalkingPaths {
     };
   }
 
-  overlaps(x:number,z:number,pad:number,strokes=this.strokes) {
+  // Every small plant asks this once while the level loads. Asking every
+  // stroke cost plants x strokes: look only in the plant's own 8 m square.
+  // A stroke is filed in each square its box, grown by `reach`, touches, so
+  // any pad up to `reach` finds the same strokes as the whole list.
+  private squares?: Map<number,Stroke[]>;
+  private near(x:number,z:number,pad:number): readonly Stroke[] {
+    const cell=8, reach=4;
+    if(!(pad<=reach)) return this.strokes;
+    if(!this.squares) {
+      this.squares=new Map();
+      for(const s of this.strokes)
+        for(let j=Math.floor((s.minZ-reach)/cell);j<=Math.floor((s.maxZ+reach)/cell);j++)
+          for(let i=Math.floor((s.minX-reach)/cell);i<=Math.floor((s.maxX+reach)/cell);i++) {
+            const key=i+j*65536, list=this.squares.get(key);
+            if(list) list.push(s); else this.squares.set(key,[s]);
+          }
+    }
+    return this.squares.get(Math.floor(x/cell)+Math.floor(z/cell)*65536) ?? [];
+  }
+
+  overlaps(x:number,z:number,pad:number,strokes=this.near(x,z,pad)) {
     for(const s of strokes) {
       if (x<s.minX-pad || x>s.maxX+pad || z<s.minZ-pad || z>s.maxZ+pad) continue;
       if (s.inset(x,z)>=-pad) return true;
