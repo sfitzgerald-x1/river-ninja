@@ -30,7 +30,7 @@ import type { Box3, Vec2, Vec3 } from '../../core/math';
 import { angleDiff, box3, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
 import { fireField } from '../shared/fire';
-import { applyGravity, onCap, placeOnGround, UNSTANDABLE_EXIT_MAX_DROP } from '../shared/kinematics';
+import { applyGravity, arriveOnCap, isSlideTop, nearestOffCap, onCap, placeOnGround, UNSTANDABLE_EXIT_MAX_DROP } from '../shared/kinematics';
 import { FREE, type MotorDirective, type MotorMode, type MotorView } from '../shared/player';
 import { ABILITY, COMBAT, FIRE, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
 
@@ -283,7 +283,6 @@ const isWard = (s: Solid | null | undefined): boolean => s?.tag === 'ward';
  *  bell's dome): its top is never a floor, support, step-up or return pose (shed like a trunk's), and its faces are never
  *  grabbed, mantled, climbed, vaulted or wall-run; otherwise an ordinary solid: it stops him like a wall (no stem
  *  deflection, which stays a trunk's). Read through a structural type so this merges cleanly before and after the field. */
-const isSlideTop = (s: Solid | null | undefined): boolean => (s as { slideTop?: boolean } | null | undefined)?.slideTop === true;
 const noParkour = (s: Solid | null | undefined): boolean => isTree(s) || isWard(s) || isSlideTop(s);
 
 export interface Ledge {
@@ -700,6 +699,12 @@ export class Motor implements MotorView {
   /** `settled`: `pos` is an already validated, settled pose (a hazard return) — placed as is, no second ground placement. */
   reset(pos: Vec3, physics: SimContext['physics'] | null, yaw = this.yaw, settled = false): void {
     this.clearKeyboard(); // (a respawn / teleport forgets the keyboard history)
+    // (#470 gate B: a reset / return / respawn pose on a slideTop cap is RELOCATED to the nearest pose off it — he is never
+    //  left at such a pose; none within 3 m: put there ungrounded, and the shed takes him on the first step)
+    if (physics && arriveOnCap(physics, pos.x, pos.y, pos.z, BODY_R, STAND_HEIGHT)) {
+      const q = nearestOffCap(physics, pos, BODY_R, STAND_HEIGHT);
+      if (q) pos = { x: q.x, y: q.y + LOCAL.restEps, z: q.z };
+    }
     this.pos.x = pos.x;
     this.pos.y = pos.y;
     this.pos.z = pos.z;
@@ -967,6 +972,13 @@ export class Motor implements MotorView {
         this.pos.z = to.z;
         // a relocation is not a landing: standing is counted afresh (no wall-budget / double-jump refresh from it)
         this.standTicks = 0;
+        // (#470 gate B) a relocation (a Phase end, an assassination snap) onto a slideTop cap: not grounded there — he falls and
+        // the shed takes him on the next step
+        if (arriveOnCap(ctx.physics, to.x, to.y, to.z, BODY_R, this.height)) {
+          this.grounded = false;
+          this.canCoyote = false;
+          if (this.mode === 'ground' || this.mode === 'slide') this.setMode('air');
+        }
         if (phase) {
           // (grounded only where the end rests on its support; a phase across a drop ends in the air at its height)
           const g = ctx.physics.groundHeight(to.x, to.z, to.y + 0.01);
@@ -2455,6 +2467,7 @@ export class Motor implements MotorView {
           }
         }
       }
+      if (settled && arriveOnCap(this.ctx.physics, this.pos.x, this.pos.y, this.pos.z, BODY_R, this.mantleH)) settled = false; // (#470 gate B: arriving on a slideTop cap — no grounding, no landing; the shared exit takes it)
       if (!settled) {
         // the landing surface is gone (a removed / moved platform): no ground, no refresh, no ground or coyote jump
         this.grounded = false;
@@ -4545,6 +4558,7 @@ export class Motor implements MotorView {
       const g = ph.groundHeight(at.x, at.z, at.y + MOVE.stepHeight);
       if (!Number.isFinite(g.y) || at.y - g.y > MOVE.snapDown + 0.05) return null;
       const p = { x: at.x, y: g.y + LOCAL.restEps, z: at.z };
+      if (arriveOnCap(ph, p.x, p.y, p.z, BODY_R, STAND_HEIGHT)) return null; // (#470 gate B: arriving on a slideTop cap — no grounding, no landing; the shared exit takes it)
       const b = this.bounds(STAND_HEIGHT, p);
       if (!ph.isFree(b) || this.inHazard(b) || this.occupied(p, STAND_HEIGHT)) return null;
       const w = ph.waterAt(p.x, p.z);

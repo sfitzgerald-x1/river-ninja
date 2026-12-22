@@ -21,7 +21,7 @@ import { GroundPlanner, isPartial, PENDING } from './groundPath';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
+import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
 import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
@@ -1054,6 +1054,8 @@ export class BanditActor implements EnemyActor, HoldMember {
    */
   private holdSupport(ctx: SimContext): boolean {
     const p = this.pos;
+    // (#470 gate C, in front of the cache — checked on every call; the cache and its key exactly as on main)
+    if (supportOnCap(ctx.physics, p.x, p.y, p.z, R, H)) return false;
     const v = ctx.physics.dynamicVersion();
     const n = ctx.level.solids.length;
     const c = this.holdAt;
@@ -1161,6 +1163,9 @@ export class BanditActor implements EnemyActor, HoldMember {
   private supportStatic = false;
   private staticSupport(ctx: SimContext): boolean {
     const p = this.pos;
+    // (#470 gate C, IN FRONT of the cache — checked on every call, the cache and its key exactly as on main: a slideTop cap
+    //  under the footprint is no support; with nothing flagged near, a broad-phase compare and on to the cached answer)
+    if (supportOnCap(ctx.physics, p.x, p.y, p.z, R, H)) return false;
     const c = this.supportAt;
     if (c && c.x === p.x && c.y === p.y && c.z === p.z) return this.supportStatic;
     const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.05, this.groundOut);
@@ -1984,9 +1989,12 @@ export class BanditActor implements EnemyActor, HoldMember {
         if (this.vaultT >= this.vaultLen - 1e-9) {
           this.pos = { ...this.vaultTo! };
           this.vaultFrom = this.vaultTo = this.vaultOrig = null;
-          this.grounded = true;
+          // (#470 gate B) landing on a slideTop cap (moved under the landing after take-off): handed off — not grounded,
+          // no `land`; the vault ends and his NOTREE shed (the shared exit, home if boxed in) takes him from the air
+          const capped = arriveOnCap(ctx.physics, this.pos.x, this.pos.y, this.pos.z, R, H);
+          this.grounded = !capped;
           this.endAction();
-          ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: 6 });
+          if (!capped) ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: 6 });
         }
         break;
       }

@@ -133,7 +133,18 @@ describe('SLIDE-TOP: a top no body stands on', () => {
     l.bounds = { min: { x: -60, y: -80, z: -60 }, max: { x: 60, y: 60, z: 60 } };
   };
   const PIER = (y0 = 0): Solid => ({ id: 7101, box: box3(-0.6, y0, -0.75, 0.6, 3, 0.75), material: 'stone', slideTop: true }) as Solid;
-  const putOn = (r: Rig, x: number, y: number, z: number, yaw = 0) => { r.p.respawn({ x, y, z }, r.sim.context(emptyInput(), FIXED_DT)); (r.p.body as unknown as { yaw: number }).yaw = yaw; };
+  // (#470 round 7: a RESPAWN onto a cap is relocated off it (gate B, capArrive › Sol's (1)); to put him ON a cap these rows
+  //  TELEPORT him there — airborne, his double jump and air dash spent — the way a body arrives on one in play)
+  const putOn = (r: Rig, x: number, y: number, z: number, yaw = 0) => {
+    const m = r.p.body as unknown as { pos: { x: number; y: number; z: number }; vel: { x: number; y: number; z: number }; yaw: number; grounded: boolean; airJumpAvailable: boolean; airDashAvailable: boolean; setMode(mode: string): void };
+    Object.assign(m.pos, { x, y, z });
+    Object.assign(m.vel, { x: 0, y: 0, z: 0 });
+    m.yaw = yaw;
+    m.grounded = false;
+    m.airJumpAvailable = false;
+    m.airDashAvailable = false;
+    m.setMode('air');
+  };
   it('(1) NOT FOOTING: asked from above, a cap is no footing (not the floor beneath it); asked from below, the floor under an eave is', () => {
     const eave = { id: 7102, box: box3(-3, 2.2, -3, 3, 2.6, 3), material: 'wood', slideTop: true } as Solid;
     const r = rig({ x: 0, y: 0, z: 0 }, { level: flatLevel([eave]) });
@@ -146,7 +157,7 @@ describe('SLIDE-TOP: a top no body stands on', () => {
     expect(m.grounded).toBe(true); // he stands under it
     expect(Math.abs(r.p.pos.y)).toBeLessThan(0.05);
   });
-  it('(1) NOT FOOTING: placed (respawn) onto a cap he is not grounded there, no jumps are restored from it, and he is shed', () => {
+  it('(1) NOT FOOTING: put onto a cap he is not grounded there, no jumps are restored from it, and he is shed', () => {
     const r = rig({ x: 8, y: 0, z: 8 }, { level: flatLevel([PIER()]) });
     putOn(r, 0, 3, 0);
     const m = r.p.body;
@@ -298,8 +309,9 @@ describe('SLIDE-TOP: a top no body stands on', () => {
     const chip = { id: 7301, box: box3(0.11, 0, 0.06, 0.27, 0.0495, 0.22), material: 'stone', slideTop: true } as Solid;
     const r = rig({ x: 8, y: 0, z: 8 }, { level: flatLevel([chip]) });
     r.p.body.reset({ x: 0, y: 0.05, z: 0 }, r.sim.physics, 0);
-    expect(r.p.body.grounded).toBe(false);
-    expect(r.p.body.airJumpAvailable).toBe(false);
+    // (#470 round 7: reset RELOCATES off the chip — never left grounded at the requested pose)
+    const left = Math.hypot(r.p.body.pos.x, r.p.body.pos.z) < 1e-6;
+    expect(left && r.p.body.grounded).toBe(false);
     const q = r.p.body.placedSafe({ x: 0, y: 0.05, z: 0 }, r.sim.physics); // (refused, or moved to valid ground off the chip)
     expect(q === null || Math.hypot(q.x, q.z) > 0.2).toBe(true);
     r.run(60);

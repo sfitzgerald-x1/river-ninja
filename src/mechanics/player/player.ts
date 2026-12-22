@@ -8,6 +8,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
 import { EVADED, Health, NO_HIT, WITHHELD, type EvadeReason, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
+import { arriveOnCap } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
 import { regenSuppressed } from '../shared/engagement';
@@ -837,6 +838,7 @@ export class Player implements PlayerActor {
     if (!over) return;
     const t = m.revealPose(near);
     if (!t) return; // (no valid pose: the v4.1 unwedge timer and separation take it from here)
+    if (arriveOnCap(ctx.physics, t.x, t.y, t.z, BODY_SIZE.player.radius, BODY_SIZE.player.height)) return; // (#470 gate B: never revealed onto a slideTop cap)
     this.revealLast = Math.hypot(t.x - m.pos.x, t.z - m.pos.z);
     m.pos.x = t.x;
     m.pos.y = t.y;

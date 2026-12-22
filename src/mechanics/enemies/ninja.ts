@@ -11,7 +11,7 @@ import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from 
 import { bodyNearby } from '../shared/rest';
 import { hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type CorpseActor, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
+import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { isPlayerActor } from '../shared/player';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
@@ -1355,6 +1355,8 @@ export class NinjaActor implements EnemyActor {
   /** Re-checked whenever it moved, the dynamic solids changed (PhysicsWorld.dynamicVersion) or a static solid was added. */
   private staticSupport(ctx: SimContext): boolean {
     const p = this.pos;
+    // (#470 gate C, in front of the cache — checked on every call; the cache and its key exactly as on main)
+    if (supportOnCap(ctx.physics, p.x, p.y, p.z, R, H)) return false;
     const c = this.supportAt;
     const v = ctx.physics.dynamicVersion();
     const n = ctx.level.solids.length;
@@ -3300,6 +3302,12 @@ export class NinjaActor implements EnemyActor {
         this.pos.y = next.y;
         this.pos.z = next.z;
         if (k >= 1) {
+          // (#470 gate B) the climb's top is a slideTop cap now (moved there after planning): the climb is ABORTED (its
+          // existing knock-off: back over the foot, falling, link rejected) — not grounded, the link never done
+          if (arriveOnCap(ctx.physics, next.x, next.y, next.z, R, H)) {
+            this.knockOff(ctx, false);
+            return;
+          }
           this.endAction();
           this.grounded = true;
           this.vel = { x: 0, y: 0, z: 0 };
@@ -3359,6 +3367,11 @@ export class NinjaActor implements EnemyActor {
         this.pos.y = next.y;
         this.pos.z = next.z;
         if (k >= 1) {
+          // (#470 gate B) the hop's end is a slideTop cap now: aborted (knock-off: falling, link rejected), never grounded
+          if (arriveOnCap(ctx.physics, next.x, next.y, next.z, R, H)) {
+            this.knockOff(ctx, false);
+            return;
+          }
           this.endAction();
           this.grounded = true;
           this.linkDone(ctx);
