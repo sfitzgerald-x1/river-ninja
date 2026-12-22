@@ -8,8 +8,8 @@ import { crescent, streak } from '../render/vfx/brush';
 
 type Ctx = CanvasRenderingContext2D;
 const type = '"Iowan Old Style", Georgia, serif';
-/** Heal tints by source: a finisher in his scarf's red, a boss's reward in gold, a stealth kill in deep indigo. */
-const healTint: Record<GameEvents['heal']['source'], string> = { finisher: P.scarfRed, boss: P.gold, assassination: '#2b3f7a' };
+/** Heal tints by source: a finisher in his scarf's red, a boss's reward in gold, a stealth kill in deep indigo, a shrine in moss green. */
+const healTint: Record<GameEvents['heal']['source'], string> = { finisher: P.scarfRed, boss: P.gold, assassination: '#2b3f7a', shrine: '#3f6b4f' };
 /** Labels, made once (no string per frame). */
 const counts = Array.from({ length: 100 }, (_, i) => String(i));
 const weights: Record<string, string> = { '1.5': '×1.5', '2': '×2', '3': '×3' };

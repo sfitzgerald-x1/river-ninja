@@ -46,19 +46,36 @@ it('leaves the Journey solids and garrison untouched and adds just one opaque dr
   for (const { box: { min, max }, tag } of props) {
     const solid = new T.Box3(new T.Vector3().copy(min), new T.Vector3().copy(max));
     const region = solid.clone().expandByScalar(1);
-    let reach = 0, top = -Infinity, count = 0;
+    let reach = 0, count = 0;
+    const corners = new Set<string>();
     for (let i = 0; i < p.count; ++i) {
       v.fromBufferAttribute(p, i);
       if (!region.containsPoint(v) || v.y < 68.025) continue; // ignore the snow print
       reach = Math.max(reach, solid.distanceToPoint(v));
-      top = Math.max(top, v.y);
+      if (tag === 'dais' && (v.x === min.x || v.x === max.x) && (v.z === min.z || v.z === max.z)) {
+        expect(v.y - max.y).toBeCloseTo(.012, 4);
+        corners.add(`${v.x},${v.z}`);
+      }
       ++count;
     }
     expect(count, tag).toBeGreaterThan(0);
     expect(reach, tag).toBeLessThanOrEqual(.25);
-    if (tag === 'dais') expect(top).toBe(max.y);
+    if (tag === 'dais') expect(corners.size).toBe(4);
   }
   mesh.geometry.dispose();
   mesh.material.dispose();
   expect(dispose).toHaveBeenCalledTimes(1);
+
+  // A failed load must leave the original stone exposed, not a blank panel.
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  load.mockImplementationOnce((_url, _onLoad, _onProgress, onError) => {
+    onError?.(new Error('missing atlas'));
+    return new T.Texture<HTMLImageElement>();
+  });
+  const fallback = drillYard(level.solids, field)!;
+  await fallback.ready;
+  expect(fallback.mesh.material.visible).toBe(false);
+  expect(JSON.stringify([level.solids, level.spawns]) === before).toBe(true);
+  fallback.mesh.geometry.dispose();
+  fallback.mesh.material.dispose();
 }, 60_000);

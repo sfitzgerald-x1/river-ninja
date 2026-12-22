@@ -7,7 +7,10 @@
 //   (3) THE HALL           level 68    x −40 … −28, z 833 … 869
 //   (4) THE DRY MOAT       floor 65    x −28 … −24, z 836 … 869  (a plain box cut: the world coder builds its steps and its
 //                                                                  stepped bank as solids)
-//   (5) THE NW YARD        level 72.5  x −58 … −45, z 918 … 932
+//   (5) THE NW YARD        level 72.5  x −58 … −45, z 918 … 932, and on to the rock in the north and the stairwell's wall in the east (x −34,
+//                          z 920 … 935): the ground dropped 3.5 m there before the rock rose, a groove he slid into and stuck in (World
+//                          Construction's trace: 23 times); the column under the wall (x −32) goes with it, level with the stairwell's floor: lower, a groove opened
+//                          beside it; 10 cm lower, a lip of 1.5 cm at z 918 – 920 (`lips.test.ts`)
 //   (6) THE STABLE's COVERED PASSAGE   67.5  x −39.5 … −34, z 797 … 815 (inside the drill yard: its roof's underside 71.5)
 // THE GRID: a rect's vertices are the 2 m grid's vertices inside it, set to its height (not those within a metre of it:
 // that took the terrace's own first row, z 870, down from 72.5 under the hall's and the moat's north ends). The blend is the
@@ -18,10 +21,13 @@
 // checkpoints are reported, never moved (the palace's own pieces replace the old fortress's there).
 import type { Level } from '../core/contract';
 import { RELIEF_OF } from './ascent/build';
+import { palaceRimVertex, shapePalaceRim } from './palaceRim';
+import { applyPalaceSlope } from './palaceSlope';
 import { PALACE_GROUND_ON } from './relief';
 import type { StretchRecord } from './stretch';
 
 export { PALACE_GROUND_ON };
+export const PALACE_CREASE_ON = { on: true };
 export const PALACE_GROUND = {
   rects: [
     { name: 'the drill yard', x0: -40, x1: 62, z0: 788.6, z1: 822, y: 68 },
@@ -29,10 +35,15 @@ export const PALACE_GROUND = {
     { name: 'the hall', x0: -40, x1: -28, z0: 833, z1: 869, y: 68 },
     { name: 'the dry moat', x0: -28, x1: -24, z0: 836, z1: 869, y: 65 },
     { name: 'the NW yard', x0: -58, x1: -45, z0: 918, z1: 932, y: 72.5 },
+    { name: "the NW yard's north strip", x0: -58, x1: -33.4, z0: 920, z1: 935, y: 72.5 },
+    { name: "under the stairwell's west wall", x0: -32.6, x1: -31.4, z0: 920, z1: 935, y: 72.5 },
     // (the lead's fd3aa209: the stable's covered passage needs a 4 m ceiling under a roof whose underside is 71.5 — the
     // drill yard's strip there 0.5 m lower; its 2 m blend cells at both ends and along its sides a 14° ramp, never a step)
     { name: "the stable's covered passage", x0: -39.5, x1: -34, z0: 797, z1: 815, y: 67.5 },
   ],
+  /** THE EAST WARD's CREASE (the combat coder's falls, 2026-12-22): its floor dropped 0.35 m in the last 2 m before the cliff at z 900, a V with the face
+   *  that held him: the last row before it (z 898) stands as high as the one in front of it. Only raised */
+  crease: { x0: 94, x1: 104, z: 898, like: 896 },
   /** a rect's vertices: within `snap` m of it (0: inside it) */
   snap: 0,
   /** above this a vertex is the rim's rock, not the yard's ground */
@@ -52,6 +63,12 @@ export const PALACE_GROUND_OF = new WeakMap<Level, PalaceGroundRecord>();
 export function palaceRectVertex(rect: (typeof PALACE_GROUND.rects)[number], x: number, z: number): boolean {
   const s = PALACE_GROUND.snap + 1e-6;
   return x >= rect.x0 - s && x <= rect.x1 + s && z >= rect.z0 - s && z <= rect.z1 + s;
+}
+
+/** a vertex this step only raises, outside its rects: the ward's crease, the gorge's rim, the rock behind the upper ward */
+export function palaceRaisedVertex(x: number, z: number): boolean {
+  const c = PALACE_GROUND.crease;
+  return (PALACE_CREASE_ON.on && z === c.z && x >= c.x0 && x <= c.x1) || palaceRimVertex(x, z);
 }
 
 /** THE DRY MOAT's CUT: its floor's rect and its two faces (the 2 m cells either side, x −30 … −22) — for a validator that
@@ -89,8 +106,18 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
         }
       }
   }
+  const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * C + Math.round((x - t.originX) / cs);
+  if (PALACE_CREASE_ON.on)
+    for (let x = P.crease.x0; x <= P.crease.x1; x += cs) {
+      const y = H[at(x, P.crease.like)];
+      if (y > H[at(x, P.crease.z)] + 1e-6) (H[at(x, P.crease.z)] = y), (changed[at(x, P.crease.z)] = 1);
+    }
+  // (the slot gorge's rim and the rock behind the upper ward: `palaceRim.ts`)
+  const rock = shapePalaceRim(t);
+  for (const i of rock) changed[i] = 1;
   // (paint: the yards' ground plain, the moat's faces rock)
   if (t.paint) for (let i = 0; i < H.length; i++) if (changed[i]) t.paint[i] = 0;
+  if (t.paint) for (const i of rock) t.paint[i] = 2;
   const onCell = (x: number, z: number) => {
     const c = Math.floor((x - t.originX) / cs);
     const r = Math.floor((z - t.originZ) / cs);
@@ -154,4 +181,5 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
     spawnsOnEdited: spawnsOnEdited.map(String),
     checkpointsOnEdited: checkpointsOnEdited.map(String),
   });
+  applyPalaceSlope(level, rec); // (the hillside outside the west walls: `palaceSlope.ts`)
 }
