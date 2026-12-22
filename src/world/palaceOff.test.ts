@@ -37,7 +37,7 @@ const STRETCHED = ['f371385b55e4a240 cfcc189c05e891c7', 'e75281176821b755 7b1f90
 
 /** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
  *  compared, so a pin still says what it said; a feature without such a switch re-pins. The last row holds that each of them changes the level */
-// (the fork in the thousand gates, GATES_FORK_ON, is built only with the far bank: off with it)
+// (the fork in the thousand gates, GATES_FORK_ON, is built only with the far bank, and the watchtower, WATCH_ON, only with both: off with it)
 const LATER: Record<string, { on: boolean }> = { FAR_BANK_ON, GATE_TOPS_ON, KNIGHT_POSTS_ON };
 
 const f = (v: number) => v.toFixed(5);

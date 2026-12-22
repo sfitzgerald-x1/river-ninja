@@ -3,11 +3,12 @@
 //
 // A stair winds up outside to a low floor (the way in is on its landing) and on to the top. Both floors are open on one side only,
 // toward the meadow and the river; everywhere else a closed wall hides the Empress's den, which he must not see from here.
+// The stair goes once round the tower: its last treads hang free above its first ones, and he walks in under them.
 // The left path of the fork (gatesFork.ts) crosses the river further up than before, so the meadow is no way through to it, and the far
 // bank's trail (farBank.ts) starts beyond the meadow. Those two files read the numbers here.
 //
 // HEADING a (degrees) round the tower's middle C: x = C.x + r sin a, z = C.z + r cos a. 0 = upstream (+z), +90 = the hillside (+x),
-// −90 = the river. The stair climbs toward SMALLER headings: +60 down to −268 (= +92). Heights are over Y, the terrain at C.
+// −90 = the river. The stair climbs toward SMALLER headings: +95 down to −268 (= +92). Heights are over Y, the terrain at C.
 import type { Level } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -27,36 +28,51 @@ export const WATCH = {
   /** how far a solid that stands on the ground reaches under the lowest ground beneath it */
   sink: 0.8,
   /** the two floors: one radius; `low` is the body's own top, `top` a slab `slab` thick (a stone lintel over the lower storey's opening) */
-  floor: { r: 4.6, low: 4.7, top: 13.5, slab: 1.05 },
+  floor: { r: 4.6, low: 6.5, top: 15.3, slab: 1.05 },
   /** THE CLOSED WALL: round pieces this far apart at most, for all headings from `from` to `to` (268 = −92), to `top` */
-  wall: { r: 0.35, at: 4.4, every: 0.6, from: -8, to: 268, top: 15.7 },
+  wall: { r: 0.35, at: 4.4, every: 0.6, from: -8, to: 268, top: 17.5 },
   /** where the stair arrives, the wall's pieces end under the top floor. (Three pieces, +99.3 to +114.7: two alone would leave 1.05 m
    *  between the pieces beside them, three leave 1.6 m) */
   arrival: { from: 94, to: 116 },
   /** THE BROKEN STUMP: what the wall's pieces from `from` to `to` rise over the wall's top, one number each, in their order
-   *  (+122.3 to +206.7). The highest stands at 18.0; 17.7 and more behind the lamp at 134 */
+   *  (+122.3 to +206.7). The highest stands at 19.8; 19.5 and more behind the lamp at 134 */
   stump: { from: 120, to: 210, rise: [1.2, 2.0, 2.1, 1.7, 2.3, 2.0, 2.25, 1.7, 2.0, 1.3, 0.7, 0] },
   /** the low floor's open side: parapets [from, to]. Nothing from −50 to −20: the way in from the landing */
-  parapet: { top: 5.8, runs: [[-84.4, -54.8], [-13, -13]] as XZ[] },
+  parapet: { top: 7.6, runs: [[-84.4, -54.8], [-13, -13]] as XZ[] },
   pillar: { r: 0.2, at: [-72, -52] },
   /** the top floor's open side: pieces to `top`, those numbered in `gaps` (from −92 on) only to `gap`. Never lower: 0.4 m over the floor
    *  is a step he always takes. Two low ones leave 1.05 m, every 1.75 m */
-  battlement: { every: 0.6, top: 14.6, gap: 14.2, gaps: [2, 3, 5, 6, 8, 9] },
+  battlement: { every: 0.6, top: 16.4, gap: 16.0, gaps: [2, 3, 5, 6, 8, 9] },
+  /** THE UPPER ARCHER's STAND behind each of these gaps, `h` over the floor. Plain footing, no `slideTop` (that would shed the archer too): what
+   *  keeps the player in is the sill, 0.45 m over the stand: he steps up 0.4 m. (A body's footprint is a square: from about 3.6 m out its corner
+   *  meets the battlement) */
+  stand: { r: 0.4, at: 3.7, h: 0.25 },
   /** THE STAIR, radius 4.6 to 7.0: two flights and the landing between them. Each tread is two round pieces, wide enough to meet
    *  each other and the treads beside them: no hole between the two walls */
   stair: {
     r: 0.75,
     at: [5.25, 6.35],
-    one: { n: 18, from: 60, to: -30 },
+    one: { n: 25, from: 95, to: -30 },
     two: { n: 34, from: -90, to: -268 },
-    /** the landing's pieces. The first stands at −34.4, not −30: nearer, its edge would lie before the last tread's, a step of 0.52 m. The
-     *  last still meets the first tread of flight two. At most 0.76 m apart: further, there are holes along both walls */
-    landing: { r: 1.2, at: 5.88, every: 0.76, from: -34.4, to: -86 },
+    /** THE FREE PART: treads and outer wall beyond this heading reach only `by` m below their own top; the end wall as low as the last tread.
+     *  (The last pieces that stand on the ground end at −226.4 = +133.6) */
+    hang: { from: -222, by: 1.2 },
+    /** the landing's pieces, out to 7.95 m, under the thin wall. The first stands at −39.2, not nearer: its edge would lie before the last
+     *  tread's, a step of 0.52 m. The last still meets the first tread of flight two. At most 1.3 m apart: from 1.45 m on there are holes
+     *  along the thin wall */
+    landing: { r: 1.75, at: 6.2, every: 1.3, from: -39.2, to: -84.5 },
   },
-  /** the stair's outer wall, its inner face at 7.0 m: one piece for every two treads (each flight has an even number), `over` the higher of
-   *  them, and along the landing at most `every` m apart, so that all of them meet; its end on top: `end.n` thinner pieces across the stair
-   *  at `end.a`, from radius `end.r0` to `end.r1`. (They are also what stands behind the stair's foot) */
-  rail: { r: 0.74, at: 7.74, every: 1.4, over: 1, end: { a: 89, r: 0.3, r0: 5.02, r1: 7.3, n: 5, top: 15.7 } },
+  /** the outer wall of both flights, its inner face at 7.0 m: one piece for every two treads, `over` the higher of them (the first flight's
+   *  last tread, the 25th, has one of its own); its end on top: `end.n` thinner pieces across the stair at `end.a`, from radius `end.r0` to
+   *  `end.r1`, free above the stair's foot */
+  rail: { r: 0.74, at: 7.74, over: 1, end: { a: 89, r: 0.3, r0: 5.02, r1: 7.3, n: 5, top: 17.5 } },
+  /** THE LANDING's OUTER WALL, a thin battlement for the lower archer: pieces to `top` over the landing, those numbered in `gaps` only to
+   *  `gap`. Openings of 1.02 m at −50, −62 and −74 */
+  landingWall: { r: 0.35, at: 8.1, every: 0.6, from: -35.6, to: -84.4, top: 1.1, gap: 0.7, gaps: [3, 4, 6, 7, 9, 10] },
+  /** THE PIER BESIDE THE LOWER ARCHER, `over` the landing, on the stair's side of the opening at −62: it hides treads 17 to 22 of the first
+   *  flight from the bow there. (The outer wall and the pier at the flight's head cannot: those lines run down the middle of the stair.) Its
+   *  inner side is at 7.0 m, like the outer wall's: the way past it is as wide as the stair */
+  cheek: { a: -56.2, at: 7.22, r: 0.22, over: 1.65 },
   /** on the outer wall's middle line, `over` the stair beside them */
   pier: { r: 0.3, at: 7.74, over: 2, a: [-30, -90, -148, -205] },
   /** THE CLIFF FENCE's LINE, 1.3 m inside the cliff's edge and on behind the tower (farBank.ts plants nothing near it) */
@@ -71,7 +87,7 @@ export const WATCH = {
    *  than `step` m between its lowest and highest ground is split, those over `long` m first, while there are fewer than `most` */
   stake: { thick: 0.24, h: 0.9, beside: 1, step: 0.4, long: 6, most: 10, offRail: 0.8, bare: 2 },
   /** hanging lamps [heading, height of the bulb's middle]: under the top floor, and on the stump's inner face */
-  lamps: { at: 3.9, hung: [[-78, 12.05], [-50, 12.05], [-22, 12.05], [134, 17.2]] as XZ[] },
+  lamps: { at: 3.9, hung: [[-78, 13.85], [-50, 13.85], [-22, 13.85], [134, 19.0]] as XZ[] },
   /** the side path from the crossing to the meadow, and its lanterns in pairs at these z */
   side: { width: 2.6, line: [[76.5, 314], [78, 308], [78, FIELD_Z1]] as XZ[], lanterns: [311, 305], off: 2, trees: 2.2, under: 1.6 },
   /** the meadow, and the tower's foot: no tree, no undergrowth */
@@ -103,6 +119,12 @@ export function watchRing(from: number, to: number, r: number, every: number): n
   return n ? Array.from({ length: n + 1 }, (_, i) => from + ((to - from) * i) / n) : [from];
 }
 
+/** the middles of a battlement's gaps: its low pieces stand in pairs */
+const middles = (ring: readonly number[], low: readonly number[]) => low.flatMap((k, i) => (i % 2 ? [] : [(ring[k] + ring[low[i + 1]]) / 2]));
+/** the headings of the top floor's gaps, and of the openings in the landing's wall */
+export const watchGaps = (): number[] => middles(watchRing(WATCH.wall.to - 360, WATCH.wall.from, WATCH.wall.at, WATCH.battlement.every), WATCH.battlement.gaps);
+export const watchLandingGaps = (): number[] => middles(watchRing(WATCH.landingWall.from, WATCH.landingWall.to, WATCH.landingWall.at, WATCH.landingWall.every), WATCH.landingWall.gaps);
+
 /** every tread from the ground up, the landing left out: its middle heading and its top over Y */
 export function watchTreads(): { a: number; top: number }[] {
   const { one, two } = WATCH.stair;
@@ -112,7 +134,7 @@ export function watchTreads(): { a: number; top: number }[] {
   return [...flight(one, 0, low), ...flight(two, low, top)];
 }
 
-/** the stair's height over Y at heading `a` (+60 to −268); between two treads, the upper one's */
+/** the stair's height over Y at heading `a` (+95 to −268); between two treads, the upper one's */
 export function watchStairTop(a: number): number {
   const { one, two } = WATCH.stair;
   const { low, top } = WATCH.floor;
@@ -153,20 +175,29 @@ export function journeyWatchTower(ctx: JourneyCtx): LegStructures {
   watchRing(B.to - 360, B.from, B.at, M.every).forEach((a, k, all) => {
     if (k > 0 && k < all.length - 1) piece('watch-parapet', watchAt(a, B.at), B.r, F.top, gaps.includes(k) ? M.gap : M.top, true);
   });
+  for (const a of watchGaps()) piece('watch-stand', watchAt(a, W.stand.at), W.stand.r, F.top, F.top + W.stand.h);
   // ------------------------------------------------------------------------------------------------ the stair
   const S = W.stair;
   const treads = watchTreads();
-  for (const t of treads) for (const r of S.at) piece('watch-step', watchAt(t.a, r), S.r, null, t.top);
+  /** where a piece of the stair at heading `a` begins: under the ground, or in the free part a little below its own top */
+  const foot = (a: number, top: number) => (a < S.hang.from ? top - S.hang.by : null);
+  for (const t of treads) for (const r of S.at) piece('watch-step', watchAt(t.a, r), S.r, foot(t.a, t.top), t.top);
   for (const a of watchRing(S.landing.from, S.landing.to, S.landing.at, S.landing.every)) piece('watch-step', watchAt(a, S.landing.at), S.landing.r, null, F.low);
   const R = W.rail;
-  /** the heading between tread `i` and the next one */
-  const pair = (i: number) => (treads[i].a + treads[i + 1].a) / 2;
-  for (let i = 0; i < treads.length; i += 2) piece('watch-rail', watchAt(pair(i), R.at), R.r, null, treads[i + 1].top + R.over, true);
-  // (along the landing: between the first flight's last piece and the next one's first)
-  for (const a of watchRing(pair(S.one.n - 2), pair(S.one.n), R.at, R.every).slice(1, -1)) piece('watch-rail', watchAt(a, R.at), R.r, null, F.low + R.over, true);
+  for (const flight of [treads.slice(0, S.one.n), treads.slice(S.one.n)])
+    for (let i = 0; i < flight.length; i += 2) {
+      const [t, next] = [flight[i], flight[Math.min(i + 1, flight.length - 1)]];
+      const a = (t.a + next.a) / 2;
+      piece('watch-rail', watchAt(a, R.at), R.r, foot(a, next.top + R.over), next.top + R.over, true);
+    }
   const E = R.end;
-  for (let i = 0; i < E.n; i++) piece('watch-rail', watchAt(E.a, E.r0 + ((E.r1 - E.r0) * i) / (E.n - 1)), E.r, null, E.top, true);
+  // (as low as the last tread beside it, and no lower: under it lies the stair's foot)
+  for (let i = 0; i < E.n; i++) piece('watch-rail', watchAt(E.a, E.r0 + ((E.r1 - E.r0) * i) / (E.n - 1)), E.r, F.top - S.hang.by, E.top, true);
   for (const a of W.pier.a) piece('watch-pier', watchAt(a, W.pier.at), W.pier.r, null, watchStairTop(a) + W.pier.over, true);
+  piece('watch-pier', watchAt(W.cheek.a, W.cheek.at), W.cheek.r, null, F.low + W.cheek.over, true);
+  const L = W.landingWall;
+  const openings: readonly number[] = L.gaps;
+  watchRing(L.from, L.to, L.at, L.every).forEach((a, k) => piece('watch-landing-wall', watchAt(a, L.at), L.r, null, F.low + (openings.includes(k) ? L.gap : L.top), true));
   // ------------------------------------------------------------------------------------------------ the cliff fence
   const K = W.stake;
   type Rect = [x0: number, z0: number, x1: number, z1: number];
