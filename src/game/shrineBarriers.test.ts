@@ -1,11 +1,15 @@
-// The level rule for resume shrines on small worlds: far sides near a shrine, and activation zones that reach to one.
+// The level rule for resume shrines on small worlds: far sides near a shrine, and activation zones that reach to one; and its one
+// exception on the real journey, the Fort shrine by the sakura maze's toll gate.
 import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../core/contract';
 import { box3, type Box3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { terrainFromFn } from '../core/terrain';
+import { buildJourney } from '../world/ascent/journey';
+import { SAKURA_MAZE, SAKURA_MAZE_ON } from '../world/journey/sakuraMaze';
+import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { shrineInReach } from './resume';
-import { farPatches, shrineBarrierProblems, shrineZoneProblems } from './shrineBarriers';
+import { BARRIER_CLEAR, farPatches, farPatchProblem, shrineBarrierProblems, shrineZoneProblems } from './shrineBarriers';
 
 const stone = (id: number, box: Box3, tag = 'wall'): Solid => ({ id, box, material: 'stone', tag });
 /** Flat ground 80 m wide with one shrine at the origin. */
@@ -139,4 +143,70 @@ describe('activation zones lie on the shrine\u2019s side of every barrier', () =
   it('the level rule reports them', () => {
     expect(shrineBarrierProblems(world([across(8, 8.4)], [zone]))).toHaveLength(1);
   });
+});
+
+describe('the one exception: the Fort shrine by the sakura maze\u2019s toll gate', () => {
+  const SEEDS = [1, 2, 3], T = { timeout: 600_000 }, [X, Z] = SAKURA_MAZE.shrines.fort;
+  const built = new Map<string, Level>();
+  const journey = (seed: number, maze: boolean): Level => {
+    const key = `${seed} ${maze}`, had = built.get(key);
+    if (had) return had;
+    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
+    SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = maze;
+    try {
+      const level = buildJourney(seed);
+      built.set(key, level);
+      return level;
+    } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was; }
+  };
+  const fortOf = (level: Level) => level.checkpoints.find((c) => c.shrine && c.name === 'Fort shrine')!;
+  /** the level with this one shrine only, `dx`, `dz` from its place (on the ground there), under this name */
+  const only = (level: Level, dx = 0, dz = 0, name = 'Fort shrine'): Level => {
+    const s = fortOf(level), x = s.pos.x + dx, z = s.pos.z + dz;
+    return { ...level, checkpoints: [{ ...s, name, pos: { x, y: new PhysicsWorld(level).terrainHeight(x, z) + 0.02, z } }] };
+  };
+  const WHOLE = /the far side of a (gate|wall) .*\(≥ 5\)$/;
+
+  it.each(SEEDS)('seed %i, the maze on: the level passes, though the far side of the gate is nearer than 5 m', (seed) => {
+    const level = journey(seed, true), s = fortOf(level), near = farPatches(level).filter((p) => p.shrineId === s.id);
+    console.log(`BARRIERS seed ${seed}, by the toll gate: ${near.map((p) => `${p.kind} (${p.by}) ${p.dist.toFixed(3)} m off, ${p.dy.toFixed(1)} m up, at (${p.at.x.toFixed(2)}, ${p.at.z.toFixed(2)})`).join('; ') || 'nothing within 5 m'}`);
+    expect([s.pos.x, s.pos.z]).toEqual([X, Z]);
+    // (without the exception it would fail; and the exception lets by the gate and its wall, nothing else)
+    expect(near.length).toBeGreaterThan(0);
+    expect(near.filter((p) => p.kind !== 'gate' && p.kind !== 'wall').map((p) => farPatchProblem(p))).toEqual([]);
+    expect(near.filter((p) => p.counts).map((p) => farPatchProblem(p)), 'saves through the bars').toEqual([]);
+    expect(shrineBarrierProblems(level)).toEqual([]);
+  }, T.timeout);
+
+  it.each([[0.2, 0], [-0.2, 0], [0, 0.2], [0, -0.2]])('moved by (%f, %f) m it is held to the 5 m again', (dx, dz) => {
+    const level = journey(1, true);
+    expect(shrineBarrierProblems(only(level))).toEqual([]);
+    expect(shrineBarrierProblems(only(level, dx, dz))).toContainEqual(expect.stringMatching(WHOLE));
+  }, T.timeout);
+
+  it('the gate\u2019s bar and wall 0.3 m nearer to it: under 4.05 m, so it fails', T, () => {
+    const level = only(journey(1, true)), west = (b: Box3): Box3 => ({ min: { ...b.min, x: b.min.x - 0.3 }, max: { ...b.max, x: b.max.x - 0.3 } });
+    const moved: Level = {
+      ...level,
+      solids: level.solids.map((q) => (q.tag === 'sakura-toll-wall' || q.tag === 'king-wall' ? { ...q, box: west(q.box) } : q)),
+      barredGates: level.barredGates!.map((g) => (g.id === SAKURA_MAZE.gateId ? { ...g, bar: g.bar.map(west) } : g)),
+    };
+    expect(shrineBarrierProblems(moved)).toContainEqual(expect.stringMatching(/the far side of a (gate|wall) .*\(≥ 4\.05\)$/));
+  });
+
+  it('another shrine on the very same spot fails', T, () => {
+    expect(shrineBarrierProblems(only(journey(1, true), 0, 0, 'Pond shrine'))).toContainEqual(expect.stringMatching(WHOLE));
+  });
+
+  it.each(SEEDS)('seed %i, the maze off: nothing changes, and today\u2019s Fort shrine keeps the whole rule', (seed) => {
+    const level = journey(seed, false), { x, y, z } = fortOf(level).pos;
+    expect(Math.hypot(x - X, z - Z)).toBeGreaterThan(1);
+    expect(shrineBarrierProblems(level)).toEqual([...farPatches(level).map((p) => farPatchProblem(p)), ...shrineZoneProblems(level)]);
+    // (a wall whose far side is some 4.5 m off: by the toll gate it would be let by, here it is not)
+    const alone = only(level), walled: Level = { ...alone, solids: [...alone.solids, stone(990_001, box3(x + 4, y - 6, z - 25, x + 4.1, y + 6, z + 25), 'planted')] };
+    const p = farPatches(walled).find((q) => q.by === 'planted')!;
+    expect(p.dist).toBeGreaterThan(4.05);
+    expect(p.dist).toBeLessThan(BARRIER_CLEAR);
+    expect(shrineBarrierProblems(walled)).toContainEqual(expect.stringMatching(/\(planted\).*\(≥ 5\)$/));
+  }, T.timeout);
 });

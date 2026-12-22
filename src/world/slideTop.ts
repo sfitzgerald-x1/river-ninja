@@ -84,6 +84,34 @@ export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, le
     // the palace's bell record, by its own tag, shape and spot (FORECOURT.bell, (−15, 919)) — not a generic tag
     is: (s) => s.tag === 'forecourt-bell-dome' && s.shape === 'cylinder' && Math.abs((s.box.min.x + s.box.max.x) / 2 + 15) < 1e-6 && Math.abs((s.box.min.z + s.box.max.z) / 2 - 919) < 1e-6,
   },
+  // THE SAKURA MAZE'S TWO GATES (`SAKURA_MAZE.toll`, `.water`), one entry each. `pieces`: x0, z0, x1, z1, y0, y1, within 1 mm. TESTED: one
+  // `king-wall` solid has its foot on this very top, runs over the piece's whole length (`along`: it is built longer than the piece, not to its
+  // full height) and leaves at most 0.75 m of the top free on either side. Without it the piece is a wide flat top like any other
+  ...[
+    {
+      name: "the sakura maze's toll gate", tag: 'sakura-toll-wall', along: 'z' as const,
+      pieces: [[30.5, -149.5, 33.5, -146.8, 3, 12.4], [30.5, -143.2, 33.5, -140.5, 3, 12.4], [30.5, -146.8, 33.5, -143.2, 10.5, 12.4]],
+      why: "its two jambs and the piece over its arch, 3 m thick: the King's wall, 1.5 m thick, stands along the middle, so nobody has more than 0.75 m to an edge (World Construction, 2ba1468a)",
+    },
+    {
+      name: "the sakura maze's water gate", tag: 'sakura-water-wall', along: 'x' as const,
+      pieces: [[26.75, -171, 32.25, -168, 6.4, 8.25]],
+      why: "the piece over its arch, 3 m thick: the King's wall, 1.5 m thick, stands along the middle, so nobody has more than 0.75 m to an edge (World Construction, 2ba1468a)",
+    },
+  ].map(({ name, why, tag, along, pieces }) => ({
+    name,
+    why,
+    is: (s: Solid, level: Level) => {
+      const { min, max } = s.box, across = along === 'x' ? 'z' : 'x', mm = 1e-3;
+      if (s.tag !== tag || !pieces.some((p) => [min.x, min.z, max.x, max.z, min.y, max.y].every((v, i) => Math.abs(v - p[i]) <= mm))) return false;
+      return level.solids.some(({ tag: t, box: w }) => t === 'king-wall' && Math.abs(w.min.y - max.y) <= mm && w.min[along] <= min[along] + mm && w.max[along] >= max[along] - mm && w.min[across] - min[across] <= 0.75 + mm && max[across] - w.max[across] <= 0.75 + mm);
+    },
+  })),
+  {
+    name: "the giant cherry's trunk in the campfire's clearing",
+    why: 'the user wants a very large tree at every heart battle; solid to y 12 (the shelf behind: World Terrain); from its middle he is clear of the top after 1.6 to 1.8 m, inside the 2 m the game looks (World Construction, dc8df53e)',
+    is: (s) => s.tag === 'trunk' && s.shape === 'cylinder' && [s.box.min.x + 54.35, s.box.max.x + 51.65, s.box.min.z + 135.35, s.box.max.z + 132.65, s.box.max.y - 12].every((d) => Math.abs(d) < 1e-3),
+  },
 ];
 
 const planWidth = (s: Solid): number => Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);

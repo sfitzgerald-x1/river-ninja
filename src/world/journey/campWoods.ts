@@ -5,6 +5,7 @@
 //
 // Planting only: no enemy, no ground change, nothing already there moved or cleared. Bamboo is drawn, never solid (his
 // earlier ruling); a cherry's trunk is a round solid nobody can stand on. Applied last (`late`), so no id moves.
+import type { Solid } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
 import { trunkBaseRadius } from '../trunks';
 import { denseCover } from './denseCover';
@@ -42,7 +43,8 @@ export const CAMP_WOODS = {
   growth: { above: 8.8, rise: 5, max: 30, floorMax: 60 },
 } as const;
 
-const along = (line: readonly P2[], x: number, z: number): number => {
+/** metres from a line of points */
+export const along = (line: readonly P2[], x: number, z: number): number => {
   let d = Infinity;
   for (let i = 1; i < line.length; i++) {
     const [a, b] = [line[i - 1], line[i]];
@@ -62,23 +64,25 @@ export function inCampWoods(x: number, z: number, slopeDeg: number): boolean {
   return Math.hypot(x - W.rocks.at[0], z - W.rocks.at[1]) >= W.rocks.clear;
 }
 
-export function journeyCampWoods(ctx: JourneyCtx): LegStructures {
+/** is this point at least `m` metres from every one of these? */
+export const farFrom = (list: readonly P2[], x: number, z: number, m: number): boolean => list.every(([a, b]) => Math.hypot(a - x, b - z) >= m);
+
+/** jittered points over the woods' box, in a shuffled order, so no row shows */
+export function woodPoints(rng: Rng, step: number): P2[] {
+  const W = CAMP_WOODS, out: [number, number, number][] = [];
+  for (let z = W.box.z0; z < W.box.z1; z += step) for (let x = W.box.x0; x < W.box.x1; x += step) out.push([x + rng.range(0, step), z + rng.range(0, step), rng.next()]);
+  return out.sort((a, b) => a[2] - b[2]).map(([x, z]) => [x, z] as const);
+}
+
+/** The rules of this ground, for whatever is planted on it: these woods, or the campfire's in their place (campfire.ts). `stays`: which of
+ *  the solids already there count */
+export function campGround(ctx: JourneyCtx, P: Parts, stays: (s: Solid) => boolean = () => true) {
   const W = CAMP_WOODS;
-  const P = new Parts(ctx.terrain, 1, 0);
   const h = (x: number, z: number) => P.hf.height(x, z);
   const slope = (x: number, z: number) => (Math.atan(Math.hypot(h(x + 1, z) - h(x - 1, z), h(x, z + 1) - h(x, z - 1)) / 2) * 180) / Math.PI;
   const inside = (x: number, z: number) => inCampWoods(x, z, slope(x, z));
-  const rng = new Rng(ctx.seed * 6151 + 17);
-  const solids = ctx.ground.solids.filter((s) => s.box.max.x > W.box.x0 - 4 && s.box.min.x < W.box.x1 + 4 && s.box.max.z > W.box.z0 - 4 && s.box.min.z < W.box.z1 + 4);
+  const solids = ctx.ground.solids.filter((s) => s.box.max.x > W.box.x0 - 4 && s.box.min.x < W.box.x1 + 4 && s.box.max.z > W.box.z0 - 4 && s.box.min.z < W.box.z1 + 4 && stays(s));
   const clearOf = (x: number, z: number, m: number) => solids.every((s) => Math.hypot(Math.max(s.box.min.x - x, 0, x - s.box.max.x), Math.max(s.box.min.z - z, 0, z - s.box.max.z)) > m);
-  const farFrom = (list: readonly P2[], x: number, z: number, m: number) => list.every(([a, b]) => Math.hypot(a - x, b - z) >= m);
-  /** jittered points over the box, in a shuffled order, so no row shows */
-  const points = (step: number): P2[] => {
-    const out: [number, number, number][] = [];
-    for (let z = W.box.z0; z < W.box.z1; z += step) for (let x = W.box.x0; x < W.box.x1; x += step) out.push([x + rng.range(0, step), z + rng.range(0, step), rng.next()]);
-    return out.sort((a, b) => a[2] - b[2]).map(([x, z]) => [x, z] as const);
-  };
-
   const { containD, grid: g } = ctx.info;
   /** m to the nearest line that contains him (the smallest value at the cell's four corners) */
   const toEdge = (x: number, z: number): number => {
@@ -95,6 +99,15 @@ export function journeyCampWoods(ctx: JourneyCtx): LegStructures {
     }
     return false;
   };
+  return { h, slope, inside, clearOf, toEdge, byShelf };
+}
+
+export function journeyCampWoods(ctx: JourneyCtx): LegStructures {
+  const W = CAMP_WOODS;
+  const P = new Parts(ctx.terrain, 1, 0);
+  const { h, slope, inside, clearOf, toEdge, byShelf } = campGround(ctx, P);
+  const rng = new Rng(ctx.seed * 6151 + 17);
+  const points = (step: number): P2[] => woodPoints(rng, step);
 
   // the cherries, clear of one another and of every solid by more than a body
   const trunks: P2[] = [];

@@ -17,6 +17,9 @@ import { FORTRESS_GROUND_ON, fortressFootprint, LATE_EDITS } from './relief';
 import { RELIEF_OF } from './ascent/build';
 import { RONIN_LEDGE } from './roninLedge';
 import { JOURNEY_STRETCH } from './stretch';
+import { CAMPFIRE_GROUND_ON } from './campfireGround';
+import { CAMPFIRE_ON } from './journey/campfire';
+import { CAMP_WOODS_ON } from './journey/campWoods';
 
 // (the late edits are proven in the OLD coordinates, on the unstretched build: the stretch moves each block rigidly —
 // `stretch.test.ts` proves it record by record — and checks the stretched level's own far fields, sight lines and edges)
@@ -37,7 +40,8 @@ const LATE_WOODS: readonly string[] = ['gates-wood', 'camp-woods'];
 const EDITS = LATE_EDITS.filter((q) => q !== CAVE_GROUND_ON);
 const withEdits = <T>(on: boolean, f: () => T): T => {
   const was = EDITS.map((q) => q.on);
-  EDITS.forEach((q) => (q.on = on));
+  // (the campfire's ring only with its clearing: otherwise the camp woods, whose place that takes, would be planted on it. By itself: the last row)
+  EDITS.forEach((q) => (q.on = on && (q !== CAMPFIRE_GROUND_ON || CAMPFIRE_ON.on)));
   try {
     return f();
   } finally {
@@ -306,5 +310,24 @@ describe("the cave's floor changes nothing outside its own cells (its ground edi
         expect(d.solids, 'solids outside the edited cells').toEqual([]);
         expect(d.zones, 'zones outside the edited cells').toEqual([]);
         expect(d.grounded, 'a solid on the edited cells not grounded on them').toEqual([]);
+      }, 2_400_000);
+});
+
+describe("the campfire's ring by itself (campfireGround.ts): no wood stands there in either build, every other switch as it is", () => {
+  for (const seed of SEEDS)
+    for (const [path, build] of PATHS)
+      it(`${path}, seed ${seed}: nothing outside its own cells changes`, () => {
+        const was = [CAMP_WOODS_ON.on, CAMPFIRE_ON.on, CAMPFIRE_GROUND_ON.on];
+        try {
+          [CAMP_WOODS_ON.on, CAMPFIRE_ON.on, CAMPFIRE_GROUND_ON.on] = [false, false, false];
+          const off = build(seed);
+          CAMPFIRE_GROUND_ON.on = true;
+          const on = build(seed), d = outsideDiff(off.level, on.level);
+          console.log(`CAMPFIRE RING ${path} seed ${seed}: ${d.cells} vertices | decor ${d.decor.length}, solids ${d.solids.length}, zones ${d.zones.length}, grounded ${d.grounded.length} ${[...d.decor, ...d.solids, ...d.zones, ...d.grounded].slice(0, 6).join(' ; ')}`);
+          expect(d.cells, 'the ring was levelled').toBeGreaterThan(0);
+          expect([d.decor, d.solids, d.zones, d.grounded]).toEqual([[], [], [], []]);
+        } finally {
+          [CAMP_WOODS_ON.on, CAMPFIRE_ON.on, CAMPFIRE_GROUND_ON.on] = was;
+        }
       }, 2_400_000);
 });

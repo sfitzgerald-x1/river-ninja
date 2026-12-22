@@ -46,7 +46,7 @@ export const SAKURA_MAZE = {
     // bandit king arena": two at a fire, and an archer over them on the watchtower, `watch`)
     hollow: { keeper: false, group: 343, ids: [2507, 2508, 2509], class: 'bandit', fire: [50.4, -69], men: [{ at: [48.9, -67.6], face: [50.4, -69], rest: 'sit' }, { at: [51.4, -70.9], face: [50.4, -69], rest: 'sit' },
       { class: 'archer', at: [60.3, -67.4], face: [54, -77], on: 'tower' }] },
-  } as Record<string, { keeper: boolean; group: number; ids: number[]; class: 'bandit' | 'berserker' | 'lieutenant' | 'wanderer'; fire?: P2; tent?: P2; men: { class?: 'bandit' | 'archer'; at: P2; face: P2; rest?: 'sit'; /** he stands on the watchtower's floor, not on the ground */ on?: 'tower' }[] }>,
+  } as Record<string, { keeper: boolean; group: number; ids: number[]; class: 'bandit' | 'berserker' | 'lieutenant'; fire?: P2; tent?: P2; men: { class?: 'bandit' | 'archer'; at: P2; face: P2; rest?: 'sit'; /** he stands on the watchtower's floor, not on the ground */ on?: 'tower' }[] }>,
   /** THE WATCHTOWER CAMP in the hollow. He sees the tower and her over a palisade from the path; she cannot see him before he steps through its one
    *  opening. Heights are over the ground under each piece */
   watch: {
@@ -62,7 +62,7 @@ export const SAKURA_MAZE = {
     stair: { x0: 53.4, x1: 59.5, z0: -69.5, z1: -66.5, riser: 0.3 },
     /** along the outside of the bend, `off` from the path's middle, from z `from` on the way down to z `to` on the way on, in short pieces
      *  that overlap (`step`: none leans in nearer than 1.9 m) */
-    palisade: { off: 2.6, high: 3.5, thick: 0.3, from: -98, to: -93, step: 0.5 },
+    palisade: { off: 2.6, high: 3.4, thick: 0.3, from: -98, to: -93, step: 0.5 },
     /** … its one opening: x, z, and no part of it nearer than this */
     opening: [54, -77, 1.7] as readonly [number, number, number],
     /** and a screen just inside it, so the opening shows nothing of the tower */
@@ -91,11 +91,11 @@ export const SAKURA_MAZE = {
     /** … the north one's inner strip stands only at the mouth: behind it is a niche, and there lies the find, out of the archer's sight */
     sides: [[70.0, -74.0, 75.6, -72.6, 5.6, 9.0], [70.0, -72.6, 75.6, -71.2, 5.6, 9.0], [70.0, -68.8, 71.5, -67.4, 5.6, 9.0], [70.0, -67.4, 75.6, -66.0, 5.6, 9.0]] as B6[],
     /** they hide the mouth from the clearing; the way in is round their north end */
-    boulders: [[66.4, -74.6, 67.6, -67.6, 5.8, 8.3], [67.6, -74.6, 70.2, -73.2, 5.8, 8.3]] as B6[],
+    boulders: [[66.4, -74.6, 67.6, -67.6, 5.8, 8.7], [67.6, -74.6, 70.2, -73.2, 5.8, 8.7]] as B6[],
     /** the find, spring's of the four hidden shurikens (701 to 704, fixed for good: runs save them), on a stone of its own: its middle, the stone's side, and its height over the ground under it */
-    find: { id: 701, at: [73.5, -68.3] as P2, side: 0.5, high: 0.5 },
+    find: { id: 701, at: [73.0, -68.2] as P2, side: 0.5, high: 0.5 },
     /** drawn only (an artist's, by its tag), `up` over the floor */
-    candle: { at: [70.7, -70.8] as P2, up: 0.5 },
+    candle: { at: [70.7, -70.8] as P2, up: 1.1 },
     /** (its bends are tight: between boulder and cave there are 2.4 m, and it keeps to their middle) */
     way: [[60.6, -71.2], [63.6, -69.9], [64.8, -67.7], [66.4, -66], [68.2, -66.2], [68.8, -67.6], [68.8, -69.2], [69.6, -70], [71.2, -70]] as P2[],
     bend: 0.8,
@@ -119,8 +119,8 @@ export const SAKURA_MAZE = {
   /** the gate's own ground: all of the maze he may have to search for its keepers */
   court: { x0: 33.5, z0: -204, x1: 112, z1: -64 },
   /** the Fort shrine stands BEHIND the gate, before the bridge (the Mechanics Lead: the Sakura shrine at the start, this one before the King, none
-   *  between). A death takes everything back to the last save, the keepers too, so the stretch is one life long: two ink caches help him through it,
-   *  half-way between the lieutenant and the hollow, and before the last bend to the gate */
+   *  between). A death takes everything back to the last save, the keepers too (once the death rule is in), so the stretch is one life long: two ink
+   *  caches help him through it, half-way between the lieutenant and the hollow, and before the last bend to the gate */
   shrines: { fort: [29, -148.6] as P2 },
   caches: { half: [80, -128.2], gate: [35.4, -111] } as Record<string, P2>,
   /** the stream's gate (a fixed grate) and the toll gate (barred until its keepers fall), as their artist built them */
@@ -378,7 +378,7 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   const standing = ctx.ground.solids.filter((s) => !(s.tag === 'trunk' && goes(s.box)) && s.box.max.x > 0 && s.box.min.x < 130 && s.box.max.z > -262 && s.box.min.z < -60).map((s) => s.box);
   const clearOf = (x: number, z: number, m: number) => standing.every((b) => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z)) > m);
   const wall = (x0: number, x1: number, z0: number, z1: number, y0: number, y1: number, tag: string) => {
-    const s = P.solid(box3(x0, y0, z0, x1, y1, z1), tag === 'sakura-water-grate' ? 'wood' : tag === 'sakura-gate-rock' ? 'rock' : 'stone', { tag, group: S.group });
+    const s = P.solid(box3(x0, y0, z0, x1, y1, z1), tag === 'sakura-water-grate' ? 'wood' : 'stone', { tag, group: S.group });
     s.climbable = false;
     standing.push(s.box);
   };
@@ -590,7 +590,7 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
 }
 
 /** What only the assembly can do, once every piece is on (one call at the end of `buildJourney`): the old road ends at the glade
- *  and picks up again on the bridge; the Fort shrine and its lantern move back up the trail, out of the keeper's clearing, and the
+ *  and picks up again on the bridge; the Fort shrine and its lantern move behind the gate, before the bridge, and the
  *  bare checkpoint before the bridge moves half-way along the trail, bare; the ink caches are set; the toll bridge's gate is barred; the growth is laid. */
 export function finishSakuraMaze(level: Level): void {
   const S = SAKURA_MAZE;
@@ -624,8 +624,7 @@ export function finishSakuraMaze(level: Level): void {
   const t = S.toll, c = S.court, mid = (t.x0 + t.x1) / 2, floor = phys.terrainHeight((c.x0 + c.x1) / 2, (c.z0 + c.z1) / 2);
   for (const { ids, box: [x0, z0, x1, z1] } of S.grounds) for (const e of level.spawns.enemies) if (ids.includes(e.id)) e.guardBox = box3(x0, e.pos.y - 20, z0, x1, e.pos.y + 20, z1);
   const keepers = Object.values(S.camps).filter((q) => q.keeper);
-  const gate: BarredGate = { id: S.gateId, bar: [box3(mid - 0.2, t.y0, t.open[0], mid + 0.2, t.arch, t.open[1])], court: box3(c.x0, floor - 8, c.z0, c.x1, floor + 14, c.z1), groups: [S.heavy.group, ...keepers.map((q) => q.group)], only: [S.heavy.id, ...keepers.map((q) => q.ids[0])] };
-  Object.assign(gate, { keepers: true }); // (the game says how many must still fall, and marks them: `BarredGate.keepers`, core's from the gatekeepers' change on)
+  const gate: BarredGate = { id: S.gateId, bar: [box3(mid - 0.2, t.y0, t.open[0], mid + 0.2, t.arch, t.open[1])], court: box3(c.x0, floor - 8, c.z0, c.x1, floor + 14, c.z1), groups: [S.heavy.group, ...keepers.map((q) => q.group)], keepers: true, only: [S.heavy.id, ...keepers.map((q) => q.ids[0])] };
   level.barredGates = [...(level.barredGates ?? []), gate];
   const growth: Growth = {
     id: 1 + Math.max(0, ...(level.growths ?? []).map((q) => q.id)),
