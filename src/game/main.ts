@@ -4,7 +4,7 @@
 import { PauseControl } from './pauseControl';
 import { ThirdPersonCamera } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
-import type { AbilityId, Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext } from '../core/contract';
+import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
@@ -32,10 +32,12 @@ declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
 const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
-import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
-import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
+import { BossPowers } from './bossPowers';
+import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, searchReturnPose, shrinesOf } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
-import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
+import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
+import { askUpdate } from './updateCard';
+import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, provenWins, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
@@ -68,7 +70,8 @@ if (debugStart) applyDebugStart(level, debugStart);
 
 // The run save (user: "Resume from reached village shrines, timer keeps running" · "Reloading the site should start you
 // back at the last checkpoint with the latest timer"). One save per level + seed in localStorage; practice starts never
-// read or write it; ?newrun (or the pause screen's New run) clears it. Applied to the level like a debug start: BEFORE the
+// read or write it (on the public site ?at= and ?skip= are stripped from the address, so such a link is an ordinary run);
+// ?newrun (or the pause screen's New run) clears it. Applied to the level like a debug start: BEFORE the
 // player, enemies, gates and renderers exist (dead spawns removed, beaten forts' seals open, spent pickups gone).
 const PRACTICE = !!debugStart || isPractice(params);
 const storage = ((): SaveStorage | null => {
@@ -81,24 +84,37 @@ const storage = ((): SaveStorage | null => {
 // one writer at a time (Web Locks): the tab holding `river-ninja.run.<level>.<seed>` saves; others play unsaved
 const locks = (navigator as Navigator & { locks?: LockManagerLike }).locks ?? null;
 const store = new RunStore(storage, levelKey(params), PRACTICE, locks);
-const NEW_RUN = params.has('newrun');
-if (NEW_RUN) {
-  store.clear(false); // a fresh run (done once this tab is the writer) that saves as it goes; a reload then resumes it
+// a fresh run (the save is cleared once this tab is the writer) that saves as it goes; a reload then resumes it. Asked by the
+// map-update card, it is for the save the card showed alone: false when another tab has saved since
+const NEW_RUN = store.openNewRun(params.get('newrun'));
+if (params.has('newrun')) {
   const q = new URLSearchParams(location.search);
   q.delete('newrun');
   history.replaceState(null, '', `${location.pathname}${q.toString() ? `?${q}` : ''}${location.hash}`);
 }
-const saved: RunSave | null = NEW_RUN ? null : store.load();
+const loaded: RunSave | null = NEW_RUN ? null : store.load();
+const savedRun = loaded && provenWins(loaded, level);
+// the map has had a big update since this run was saved (mapEdition.ts): the level is built for "Continue" (the run carried
+// onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive)
+const editions = editionsOf(store.key.level);
+const unseen = unseenEditions(savedRun, editions);
+const saved: RunSave | null =
+  savedRun &&
+  carryOver(savedRun, unseen, level, {
+    standable: (id) => searchReturnPose(sim.physics, resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos) !== null,
+    pastBoss: (id, b) => pastUnbeatenBoss(level, resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos, b),
+  });
+// (no card where neither answer could be kept: the run just goes on, and this page writes nothing)
+const answered: Promise<void> = unseen.length && store.canKeep() ? askUpdate(unseen[unseen.length - 1].news, () => playAgain(store.freshRequest())) : Promise.resolve();
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
 const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
 const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
 const groups = fortGroups(level, loadSpawns);
-const shrineTracker = new ShrineTracker(shrinesOf(level));
+const shrineTracker = new ShrineTracker(shrinesOf(level), sim.physics); // (the physics' dynamic solids: a shut gate blocks the reach)
 const fights = new BossFights();
 const beaten: BeatenFort[] = [];
 const killedIds = new Set<number>();
 const spentIds = new Set<number>();
-const granted = new Set<AbilityId>();
 let resumePose: SavedPose | null = null; // the validated pose of the current resume shrine
 let spawnYaw = level.spawns.playerYaw; // facing of the next playerSpawn (start / resume)
 if (saved) {
@@ -132,17 +148,11 @@ const gates = new GateController(sim, {
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
 const pickups = Pickups.of(level);
-// shrine bells: each mini-boss's bell arms when it falls; ringing it unlocks that boss's ability and fully restores
-// the player. A practice start is granted the abilities of the bosses it skipped.
-const bells = new ShrineBells(level, sim.events);
-if (debugStart) bells.skip(debugStart.fortsBefore, player as BellPlayer);
-if (saved) {
-  bells.restore(saved.beaten, saved.rung);
-  for (const a of saved.abilities) {
-    (player as BellPlayer).grantAbility?.(a); // abilities stay granted across deaths and reloads
-    granted.add(a);
-  }
-}
+// each mini-boss's ability is the player's the moment the boss falls, with full hearts. A practice start has those of the
+// bosses it skipped, a saved run those of every boss it has beaten; they stay granted across deaths and reloads.
+const powers = new BossPowers(sim.events, () => sim.actors);
+if (debugStart) powers.skip(level, debugStart.fortsBefore, player);
+if (saved) powers.resume(saved, player);
 components.spawnEnemies(sim, level);
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 await bootStage('planting the forest…', BOOT.scene);
@@ -172,9 +182,9 @@ againBtn.textContent = 'Play again';
 againBtn.hidden = true;
 againBtn.addEventListener('click', () => playAgain());
 /** A fresh run, never a resume: the ?newrun path (loads no save; a reader tab can't clear another tab's save, and doesn't). */
-function playAgain(): void {
+function playAgain(newrun = '1'): void {
   const q = new URLSearchParams(location.search);
-  q.set('newrun', '1');
+  q.set('newrun', newrun);
   location.assign(`${location.pathname}?${q}${location.hash}`);
 }
 document.body.appendChild(againBtn);
@@ -230,8 +240,6 @@ cam.snap(player.pos, level.spawns.playerYaw);
 let stepDt = FIXED_DT;
 const world = components.createWorldRenderer();
 world.init(level, stage.scene, stage.renderer, sim.events, () => sim.time + stepDt); // same event clock as chars / VFX
-// a restored run: show the bells its beaten bosses earned (revealed, or already rung) without replaying any event
-if (saved) restoreBells(world, level, saved.beaten, saved.rung);
 sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
   seal ? world.setSealOpen?.(fortId) : closeIn !== undefined ? world.setGateClosing?.(fortId, closeIn, sim.time) : world.setGateClosed?.(fortId, closed),
 );
@@ -387,6 +395,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
       if (pt.name) toast(pt.name);
     }
     runLive = true;
+    if (unseen.length) saveDue = true; // "Continue" was chosen: the save is on today's edition from here, so the card is not shown again
     if (store.role === 'reader') readerNotice(store.readerReason);
     hideBootVeil();
   }
@@ -414,10 +423,6 @@ sim.events.on('hit', (e) => {
   if (e.killed && e.targetId !== player.id && e.targetId < 10_000) killedIds.add(e.targetId);
 });
 sim.events.on('pickup', (e) => spentIds.add(e.id));
-sim.events.on('abilityUnlocked', (e) => {
-  granted.add(e.id);
-  saveDue = true;
-});
 sim.events.on('playerDied', () => (saveDue = true)); // after the RunTracker counted it (it subscribed first)
 
 function buildSave(): RunSave {
@@ -435,13 +440,14 @@ function buildSave(): RunSave {
     deaths: r.deaths,
     bosses: r.bosses,
     beaten: [...beaten],
-    rung: bells.rungForts(),
-    abilities: [...granted],
+    rung: [],
+    abilities: powers.abilities(),
     killed: persistableKilled(killedIds, groups, fights.beaten),
     counted: r.counted,
     spent: [...spentIds].sort((a, b) => a - b),
     savedAt: 0,
     shape: levelShape(level),
+    edition: currentEdition(editions),
   };
 }
 function writeSave(): void {
@@ -472,7 +478,8 @@ store.onConflict = () => {
 };
 store.acquire().catch(() => undefined); // (never rejects: every lock failure turns read-only with the notice)
 
-/** Reach check, once per step: a living, grounded player within 4 m of a shrine, outside any boss fight. */
+/** Reach check, once per step: a living, grounded player outside any boss fight, with a shrine in reach (`shrineInReach`:
+ *  within 4 m, about level with it, no barrier between them) or inside one of its zones. */
 function stepShrines(): void {
   const v = player.view();
   const hasBoss = (fortId: number) => groups.some((g) => g.fortId === fortId && loadSpawns.some((s) => s.id === g.bossSpawnId));
@@ -695,7 +702,7 @@ const loop = new Loop({
     stepDt = FIXED_DT * scale;
     sim.step(si, stepDt);
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
-    bells.step(player as BellPlayer, () => sim.context(si, FIXED_DT * scale)); // shrine bells: ability + full restore
+    powers.step(player, () => sim.context(si, FIXED_DT * scale)); // a mini-boss fell this step: his ability + full hearts
     run.step(FIXED_DT * scale);
     // the chapter's end: every boss before the first closed arena beaten, and the player at its shut door
     if (chapter && run.running && !run.falling && run.view().bosses >= chapter.fortIndex && atDoor(player.pos, chapter.door)) run.completeChapter();
@@ -853,6 +860,7 @@ void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
   .finally(() => compileTarget?.dispose()) // its last use was the warm-up's compile
   .catch((e) => console.warn('GPU warm-up skipped:', e))
   .then(() => frames(3)) // let the GPU drain the warm-up draw (everything unculled) before the run clock starts
+  .then(() => answered) // the map-update card, when there is one
   .then(() => playerSpawn('start'));
 
 /** Minimal run-end screen (the ink HUD replaces it once it draws HudView.run); the DOM share link sits below it. */

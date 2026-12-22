@@ -275,7 +275,7 @@ export function horizonCrown(kind: Plant) {
   return g.finish();
 }
 
-export function plantGeometry(kind: Plant, variant: number, near: boolean, snow = false) {
+export function plantGeometry(kind: Plant, variant: number, near: boolean, snow = false, splitBrush = false) {
   const g = new Strokes(near, new Rng(432 + variant)), r = new Rng(782 + variant * 761);
   if (kind === 'pine' || kind === 'blossom' || kind === 'maple' || kind==='summer') pine(g, r, kind !== 'pine', variant === 3, kind);
   else if(kind==='cedar') cedar(g,r);
@@ -306,14 +306,21 @@ export function plantGeometry(kind: Plant, variant: number, near: boolean, snow 
       const fork=radial(a+.27,.48,r.range(.48,.86));
       const tip=radial(a,r.range(.66,1.16),r.range(.92,1.77));
       const leaf=r.pick(['#f36017','#cc3413','#ff9219','#ac2414']);
-      if(near) {
+      // In the streamed pair the main fork and fan live permanently in
+      // the base. Only the little offshoot and side fans need to fold.
+      if(splitBrush && !near) {
+        g.blade(root,fork,a,.054,bark);
+        g.blade(fork,tip,a,.035,bark);
+      } else if(!splitBrush && near) {
         g.stem(root,fork,.054,.035,bark,3);
         g.stem(fork,tip,.036,.012,bark,3);
+      }
+      if(near) {
         const twig=fork.clone().lerp(tip,.56).add(radial(a+1.46,.51,.27));
         g.stem(fork,twig,.028,.012,bark,3);
         g.fan(twig,.53,'#dd4914',a+.7,.84);
-      } else g.blade(root,tip,a,.064,bark);
-      g.fan(tip,near ? .67 : .84,leaf,a,1.14);
+      } else if(!splitBrush) g.blade(root,tip,a,.064,bark);
+      if(!splitBrush || !near) g.fan(tip,near || splitBrush ? .67 : .84,leaf,a,1.14);
       if(near) g.fan(tip,.59,leaf,a+1.53,.37);
     }
   }

@@ -1,4 +1,4 @@
-// The power card: when a boss's power is claimed at the shrine bell, a small ink card says what it is, its key,
+// The power card: when a boss falls and his power is the player's, a small ink card says what it is, its key,
 // when to use it, and plays a tiny looping ink demo of the move. The game keeps running behind it (it never pauses
 // and never takes input): it waits until the fight is over, and goes on the player's next attack, throw or power,
 // or after a few seconds.
@@ -53,7 +53,7 @@ export class PowerCard {
   private touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   private player = -1;
   /** The live portrait of the player playing the power: ONE for the session, built and warmed while the page is idle
-   *  after startup (never in a bell frame), reused by every card, released only when the HUD goes. Browser only. */
+   *  after startup (never in the frame a boss falls), reused by every card, released only when the HUD goes. Browser only. */
   private portrait?: Portrait;
   private drawn = false;
   /** Whether this card plays the demo (the portrait was warm when it showed; else text and seal only, no pop-in). */
