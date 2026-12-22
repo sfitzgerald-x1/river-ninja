@@ -543,6 +543,78 @@ export function strikeLineAndHeight(ctx: SimContext, feet: Vec3, target: Vec3): 
   return clearPath(ctx, c, bodyBox({ pos: target, radius: R, height: H }));
 }
 
+/**
+ * ARRIVING IN VIEW (the Mechanics Lead's option A, for a white assassin whose drawn marks are off: its ink burst and its wind-up
+ * are then all the warning there is). OFF by default: nothing of it runs. ON: every white assassin — a hunter of the forest, a
+ * road or a court ambusher — chooses, among the valid arrival points at today's distances, the one nearest the centre of the
+ * GAME CAMERA's frame with a clear line from the camera to its chest (solids and terrain, and his own body; the planted canes
+ * are drawn only and unknown here), judged again when its strike opens; none there → today's rule, out of his view.
+ * `marks` / `onScreen` / `fallbacks` count its strikes' openings by portal, whatever the switch says (reset them freely).
+ */
+export const WHITE_ARRIVAL = { inView: false, marks: 0, onScreen: 0, fallbacks: 0 };
+/** the game camera's frame (core/three.ts: 60° vertical, 16:9), as tangents of its half-angles */
+export const CAMERA_FRAME = { v: Math.tan(Math.PI / 6), h: (Math.tan(Math.PI / 6) * 16) / 9 };
+
+/** How far `point` lies from the centre of the camera's frame (0 = the centre, 1 = its edge), or null: outside it, or hidden from
+ *  the camera by a solid, the terrain or the player's own body. */
+export function inCameraFrame(ctx: SimContext, player: Actor & { yaw?: number }, point: Vec3): number | null {
+  const o = frameOffset(ctx, player, point);
+  return o !== null && clearOfPlayer(player, playerView(player).from, point) && ctx.physics.lineOfSight(playerView(player).from, point) ? o : null;
+}
+function frameOffset(ctx: SimContext, player: Actor & { yaw?: number }, point: Vec3): number | null {
+  const { from, yaw } = playerView(player);
+  // the frame's axes: ahead along the camera's yaw and pitch (its forward is the input's aim), its right level, its up square to both
+  const a = ctx.input.aimDir, flat = Math.hypot(a.x, a.z), pitch = flat > 1e-6 ? Math.atan2(a.y, flat) : 0;
+  const c = Math.cos(pitch), s = Math.sin(pitch), sy = Math.sin(yaw), cy = Math.cos(yaw);
+  const dx = point.x - from.x, dy = point.y - from.y, dz = point.z - from.z;
+  const ahead = dx * sy + dz * cy, depth = ahead * c + dy * s;
+  if (depth < 0.1) return null;
+  const x = Math.abs(dx * cy - dz * sy) / depth / CAMERA_FRAME.h, y = Math.abs(dy * c - ahead * s) / depth / CAMERA_FRAME.v;
+  return x <= 1 && y <= 1 ? Math.hypot(x, y) : null;
+}
+/** Does the line from the camera to `point` miss the player's own body? */
+function clearOfPlayer(player: Actor, from: Vec3, point: Vec3): boolean {
+  const b = player.bounds(), d = { x: point.x - from.x, y: point.y - from.y, z: point.z - from.z };
+  let t0 = 0, t1 = 1;
+  for (const k of ['x', 'y', 'z'] as const) {
+    if (Math.abs(d[k]) < 1e-9) {
+      if (from[k] <= b.min[k] || from[k] >= b.max[k]) return true;
+      continue;
+    }
+    const u = (b.min[k] - from[k]) / d[k], v = (b.max[k] - from[k]) / d[k];
+    t0 = Math.max(t0, Math.min(u, v));
+    t1 = Math.min(t1, Math.max(u, v));
+  }
+  return t0 >= t1;
+}
+/** The valid arrival point nearest the centre of the camera's frame (WHITE_ARRIVAL), or null when there is none in it. */
+export function searchInFrame(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, accept?: AppearFilter): AppearSearch | null {
+  const view = playerView(player), count = { n: 0 }, candidates: AppearCandidate[] = [];
+  let chosen: AppearCandidate | null = null, best = Infinity;
+  for (let i = 0; i < 2 * APPEAR.bearings; i++) {
+    const f = forwardFromYaw(view.yaw + (i * Math.PI) / APPEAR.bearings); // (twice as fine as the ordinary search: few are in the frame)
+    for (const r of APPEAR.radii) {
+      const x = perceived.x + f.x * r, z = perceived.z + f.z * r;
+      let last = NaN;
+      for (const g of [groundTop(ctx.physics, x, z, perceived.y + APPEAR.topReach), groundTop(ctx.physics, x, z, perceived.y + 1.5)]) {
+        if (!Number.isFinite(g.y) || g.y === last) continue;
+        last = g.y;
+        const pos = restedAt(ctx, { x, y: g.y + 0.001, z }), chest = { x, y: pos.y + CHEST, z };
+        const off = frameOffset(ctx, player, chest);
+        if (off === null || off >= best || inCameraFrame(ctx, player, chest) === null) continue; // (the frame first: it is cheap)
+        const reason = checkAppear(ctx, self, player, perceived, pos, count, accept, { allowView: true });
+        const c: AppearCandidate = { pos, ok: reason === null, reason, category: categoryOf(pos, perceived, view) };
+        candidates.push(c);
+        if (c.ok) {
+          best = off;
+          chosen = c;
+        }
+      }
+    }
+  }
+  return chosen ? { perceived: { ...perceived }, view, candidates, chosen, checks: count.n } : null;
+}
+
 /** 0 above-and-behind, 1 behind, 2 flank, 3 other (occluded in front / above in front). */
 export function categoryOf(p: Vec3, perceived: Vec3, view: { yaw: number }): number {
   const bearing = Math.atan2(p.x - perceived.x, p.z - perceived.z);
@@ -558,6 +630,10 @@ export function categoryOf(p: Vec3, perceived: Vec3, view: { yaw: number }): num
  * (actor id + a counter) orders equally good candidates. Deterministic.
  */
 export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, seed: number, accept?: AppearFilter, opts?: AppearOptions): AppearSearch {
+  if (WHITE_ARRIVAL.inView && !opts?.allowView) {
+    const v = searchInFrame(ctx, self, player, perceived, accept);
+    if (v?.chosen) return v;
+  }
   const view = playerView(player);
   const rng = new Rng((Math.imul(seed, 2654435761) ^ 0x9e3779b9) >>> 0);
   const count = { n: 0 };

@@ -35,7 +35,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, restedAt, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, inCameraFrame, restedAt, searchInFrame, WHITE_ARRIVAL, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 import { HUNT, HUNT_AIM, huntOfSpawn, isHuntMember } from './hunt';
@@ -2733,6 +2733,15 @@ export class PhantomActor implements EnemyActor, Hunter {
       const re = this.huntLeadMark(ctx, p, PHANTOM.appearTell + PHANTOM.leapTime);
       if (re?.chosen) at = re.chosen.pos;
     }
+    // (WHITE_ARRIVAL: on) the point chosen when it vanished is out of the camera's frame by now, or he has walked off its distances:
+    // chosen again in the frame as it opens (none there, or no search left this step: as chosen)
+    if (WHITE_ARRIVAL.inView && p && p.alive() && target && !rf && !this.returnPlain && !(this.hunter && this.huntLed)) {
+      const d = distXZ(at, target);
+      if ((d < PHANTOM.appearDistMin || d > PHANTOM.appearDistMax || inCameraFrame(ctx, p, { x: at.x, y: at.y + CHEST, z: at.z }) === null) && takeSearch(ctx, this.id)) {
+        const v = searchInFrame(ctx, this, p, target, this.appearFilter());
+        if (v?.chosen) at = v.chosen.pos;
+      }
+    }
     // THE TELL GATE (the Mechanics Lead's rule, replacing #429 r1's re-plan): at the mark, against his position then, a tell
     // opens only where the strike's LINE and HEIGHT exist from the leap's own final landing (a solid came between; he
     // climbed: settled ONCE, no tell, no swing). RANGE lost by his own movement is a dodge: the mark, the full tell, the
@@ -2795,6 +2804,11 @@ export class PhantomActor implements EnemyActor, Hunter {
     }
     if (!this.returnPlain) {
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...at }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
+      if (p) {
+        WHITE_ARRIVAL.marks++; // (a count for the bench: no state, no event)
+        if (inCameraFrame(ctx, p, { x: at.x, y: at.y + CHEST, z: at.z }) !== null) WHITE_ARRIVAL.onScreen++;
+        else if (WHITE_ARRIVAL.inView) WHITE_ARRIVAL.fallbacks++;
+      }
       if (this.hunter) {
         this.hc?.stampTell(this, ctx.time);
         this.huntEnd = null;
