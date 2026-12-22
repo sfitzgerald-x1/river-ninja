@@ -7,7 +7,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { denseDepth, denseShare } from '../../mechanics/shared/growth';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { legBudgetProblems } from '../relief';
-import { EMPRESS_WOODS, EMPRESS_WOODS_ON, EMPRESS_WOODS_TAG, empressOpen } from './empressWoods';
+import { EMPRESS_WOODS, EMPRESS_WOODS_ON, EMPRESS_WOODS_TAG, empressOpen, inCrownLane } from './empressWoods';
 import { lateFaults, lateOwn, within, without } from './latePieces.testkit';
 import { longForm } from './mode';
 
@@ -113,6 +113,14 @@ for (const seed of SEEDS)
       expect(bad).toEqual([]);
       const him = { x: -21, y: new PhysicsWorld(b.on).groundHeight(-21, 182).y, z: 182 };
       expect(denseDepth({ level: b.on, physics: new PhysicsWorld(b.on) }, him), "open lawn before the torii").toBe(0);
+    }, T);
+
+    it('from his spot before the torii and from where the trail begins, no new tree hides the great crown over the glade', () => {
+      const ph = new PhysicsWorld(b.on), h = (x: number, z: number) => ph.terrain.height(x, z);
+      const inIt = (l: Level['decor']) => l.filter((d) => d.kind === 'maple' && inCrownLane(h, d.pos.x, d.pos.y, d.pos.z, d.scale ?? 1)).map((d) => `#${d.id} (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) ${d.tag ?? ''}`);
+      expect(inIt(b.plants)).toEqual([]);
+      const [gx, gz] = EMPRESS_WOODS.glade.at;
+      console.log(`EMPRESS WOODS seed ${seed}: older maples in the lane to the glade: ${inIt(b.off.decor.filter((d) => (d.scale ?? 1) > 0.7 && Math.hypot(d.pos.x - gx, d.pos.z - gz) > 11)).join(', ') || 'none'}`);
     }, T);
 
     it('the growth slows him where he stands in it, and at the top of a jump', () => {
