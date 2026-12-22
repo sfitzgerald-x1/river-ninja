@@ -217,6 +217,30 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
     expect((worst * 180) / Math.PI, where).toBeLessThan(1.72);
   });
 
+  it('eases out again once the wall is gone, as it does anywhere else, also past the beams that held it nearer', () => {
+    const one = gateAt(0), wall = world({ box: box3(-6, 0, -1.3, 6, 14, -0.3), material: 'stone' }), open = world();
+    let nearer = 0;
+    for (const pitch of [0, 0.2, 0.41, 0.6]) for (const zoom of [6.5, 9, 12]) {
+      const cam = new ThirdPersonCamera(), f = { x: 0, y: 4.76, z: 3 }, dist = (): number => Math.hypot(cam.position.x - cam.target.x, cam.position.y - cam.target.y, cam.position.z - cam.target.z);
+      cam.pitch = pitch;
+      cam.distance = zoom;
+      cam.snap(f, 0);
+      cam.follow(f, 1 / 60, open, { headroom: one });
+      const full = dist(); // (lifted over the beams, its line is a little shorter than the zoom)
+      for (let i = 0; i < 30; i++) cam.follow(f, 1 / 60, wall, { headroom: one });
+      let was = dist();
+      if (was < 2.9 / Math.cos(pitch)) nearer++;
+      for (let i = 0; i < 240; i++) {
+        cam.follow(f, 1 / 60, open, { headroom: one });
+        // (main's own easing: 6.5 % of what is left in a frame)
+        expect(dist() - was, `pitch ${pitch}, zoom ${zoom}, frame ${i}`).toBeLessThan(0.07 * (full - was) + 0.03);
+        was = dist();
+      }
+      expect(was).toBeCloseTo(full, 1);
+    }
+    expect(nearer).toBeGreaterThan(3);
+  });
+
   it('never hangs inside anything solid, whatever ledges stand behind him', () => {
     const one = gateAt(0);
     let s = 7, pulled = 0;
@@ -272,5 +296,51 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
       const q = cam.position;
       for (const g of gates) if (Math.abs(q.z - g.pos.z) < 0.4) expect(q.y - g.pos.y, `x ${at}, yaw ${yaw}, pitch ${pitch}, zoom ${zoom}`).toBeGreaterThan(5.08 + 0.45);
     }
+  });
+
+  /** One solid piece of a gate's top beam, `v` m along it: round, 0.2 m thick, its top where the beam is drawn; `ahead`: m in front of it. */
+  const piece = (g: Decor, v: number, top = 5.08 + 0.48 * (Math.abs(2 * v) / 7.24) ** 4, ahead = 0): Solid => {
+    const c = Math.cos(g.yaw), s = Math.sin(g.yaw), x = g.pos.x + v * c + ahead * s, z = g.pos.z - v * s + ahead * c, y = g.pos.y + top;
+    return { id: 1, box: box3(x - 0.345, y - 0.2, z - 0.345, x + 0.345, y, z + 0.345), material: 'wood', tag: 'torii-top', shape: 'cylinder' };
+  };
+
+  it('on a steep road the lens is never inside a beam it looks past', () => {
+    const steep = (z: number): number => z * 0.5;
+    let tries = 0, left = 0, passed = 0;
+    for (const turn of [0.47, 0]) {
+      const row = Array.from({ length: 12 }, (_, i): Decor => ({ ...gates[0], id: i + 1, pos: { x: 0, y: steep(i * 1.6), z: i * 1.6 }, yaw: turn }));
+      const pieces = row.flatMap((g) => Array.from({ length: 18 }, (_, i) => piece(g, -3.4 + i * 0.4))).map((s, i) => ({ ...s, id: i + 1 }));
+      const headroom = tunnelHeadroom(row)!;
+      expect(pieces.filter((s) => !headroom.covers(s)), `turned ${turn}: pieces it does not look past`).toEqual([]);
+      const physics = new PhysicsWorld({ terrain: terrainFromFn(-50, -50, 2, 51, 51, (_, z) => steep(z)), solids: pieces, zones: [], rivers: [], bounds: box3(-50, -40, -50, 50, 60, 50) } as unknown as Level);
+      for (const n of [0, 2, 3, 8, 9, 10, 11]) for (const up of [true, false]) for (const yaw of [0, Math.PI, Math.PI / 2]) for (const pitch of [-1.2, -0.5, -0.25, 0, 0.4, 0.5, 0.6, 0.75]) for (const zoom of [4, 6.5, 9, 12]) {
+        const cam = new ThirdPersonCamera(), foot = row[n].pos, f = { x: 0, y: foot.y + (up ? 5.08 : 0), z: foot.z };
+        cam.pitch = pitch;
+        cam.distance = zoom;
+        cam.snap(f, yaw);
+        for (let i = 0; i < 40; i++) cam.follow(f, 1 / 60, physics, { headroom, passes: cameraPasses });
+        tries++;
+        // (his own shoulders among the beams: no place on the line to them need be clear)
+        if (headroom.among(cam.target.x, cam.target.y, cam.target.z)) { left++; continue; }
+        if (physics.raycast(cam.target, cam.position)?.solid?.tag === 'torii-top') passed++;
+        const q = cam.position;
+        const inside = pieces.filter(({ box: { min, max } }) => Math.hypot(q.x - (min.x + max.x) / 2, q.z - (min.z + max.z) / 2) < 0.345 && q.y > min.y && q.y < max.y);
+        expect(inside, `turned ${turn}, gate ${n}, ${up ? 'top' : 'road'}, yaw ${yaw.toFixed(2)}, pitch ${pitch}, zoom ${zoom}`).toEqual([]);
+      }
+    }
+    expect(left).toBeLessThan(tries / 2);
+    // (few by nature: along the row the lens is on his own side of the beams, and so is the line to it. It crosses them only where
+    // the lens hangs out past the row's end, hence the gates near both ends above)
+    expect(passed, `lines through a solid beam, of ${tries} tries`).toBeGreaterThan(20);
+  });
+
+  it('passes a piece only up to the height of the beam as it is drawn there', () => {
+    const one = gateAt(0), g = gates[0];
+    for (const v of [0, 1.8, -1.8, 3.4, -3.4]) expect(one.covers(piece(g, v)), `the beam's own piece at ${v}`).toBe(true);
+    // (the tips are drawn up to 5.56, the middle up to 5.08)
+    expect(one.covers(piece(g, 3.4, 5.8)), 'higher than the tip').toBe(false);
+    expect(one.covers(piece(g, 0, 5.3)), 'higher than the middle').toBe(false);
+    expect(one.covers(piece(g, 0, 5.15)), 'a little over the middle').toBe(true);
+    expect(one.covers(piece(g, 0, 5.08, 0.7)), 'in front of the beam').toBe(false);
   });
 });

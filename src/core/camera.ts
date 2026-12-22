@@ -42,12 +42,14 @@ export interface Headroom {
   /** Metres to lower a lens that would hang at (x, y, z): under the beams at `over` 0, over them (negative: lifted) at 1,
    *  between the two as it glides; 0 for none. */
   drop(x: number, y: number, z: number, over: number): number;
-  /** Does (x, y, z) lie among the beams: at one of the gates, neither clear under them nor clear over them? */
+  /** Does (x, y, z) lie among the beams: at the gates, neither clear under them nor clear over them, or right at the timber of
+   *  any one gate, whatever its neighbours' heights? */
   among(x: number, y: number, z: number): boolean;
   /** Height of (x, y, z) over the foot of the gates nearest to it. */
   above(x: number, y: number, z: number): number;
-  /** Is this solid one of the beams it keeps the lens clear of (tag 'torii-top', at one of its gates)? Then the camera looks
-   *  past it: stopping there too would throw the lens at his back whenever he climbs up or drops off. */
+  /** Is this solid a piece of a beam it keeps the lens clear of (tag 'torii-top', all of it within the timber of one of its
+   *  gates, as `among` knows it)? Then the camera looks past it: stopping there too would throw the lens at his back whenever
+   *  he climbs up or drops off. */
   covers(s: Solid): boolean;
 }
 
@@ -66,8 +68,9 @@ export function cameraPasses(s: Solid): boolean {
 }
 
 /** The thousand gates (render/world/architecture.ts draws them; at scale 1): the lowest beam's underside over the ground,
- *  half the width of the widest beam, and the top of the upper one: its middle, and how much its tips sweep up. */
-const GATE = { beam: 3.62, half: 3.62, top: 5.08, tips: 0.69 } as const;
+ *  half the width of the widest beam, and the upper one: the top of its middle, how much its tips sweep up, and half its
+ *  depth along the road (gatesCamera.test.ts holds them to what is drawn). */
+const GATE = { beam: 3.62, half: 3.62, top: 5.08, tips: 0.48, deep: 0.345 } as const;
 /** How far under that beam the lens stays (m; clear of the rope and its paper strips too), and the distance from a gate (m,
  *  on the ground) within which it is wholly under, and beyond which nothing changes. */
 const UNDER = { clear: 0.9, near: 1.2, far: 5, above: 0.6 } as const;
@@ -88,7 +91,7 @@ export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
   // (12: the camera's farthest zoom, its shoulder with it)
   const reach = Math.max(...gates.map((g) => Math.hypot(g.x - cx, g.z - cz) + g.half)) + UNDER.far + 12.5;
   const near = (x: number, z: number): boolean => Math.hypot(x - cx, z - cz) < reach;
-  /** Height of the upper beam's top, `u` m from its middle. */
+  /** Height of the upper beam's top, `u` m (0 or more) from its middle. */
   const crest = (g: (typeof gates)[number], u: number): number => g.foot + (GATE.top + GATE.tips * Math.min(1, u / g.half) ** 4) * (g.half / GATE.half);
   const above = (x: number, y: number, z: number): number => {
     let d2 = Infinity, sum = 0, all = 0;
@@ -100,23 +103,31 @@ export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
     }
     return y - sum / all;
   };
-  // what the gates round (x, z) ask of a lens there: how much (0 … 1), the height to stay under, the height to stay over
+  // what the gates round (x, z) ask of a lens there: how much (0 … 1), the height to stay under, the height to stay over.
+  // The heights blend over a short stretch only: at a gate its own counts by far the most (a neighbour's 0.135 of it), half way
+  // between two of them both the same. On a steep road a wide blend drifts away from the very beam the lens hangs at.
   let most = 0, low = 0, high = 0;
   const ask = (x: number, z: number): boolean => {
     most = low = high = 0;
-    let all = 0;
+    let all = 0, d2min = Infinity;
+    for (const g of gates) {
+      const dx = x - g.x, dz = z - g.z;
+      const d = Math.hypot(Math.max(0, Math.abs(dx * g.c - dz * g.s) - g.half), dx * g.s + dz * g.c);
+      if (d >= UNDER.far) continue;
+      most = Math.max(most, 1 - smoothstep(UNDER.near, UNDER.far, d));
+      d2min = Math.min(d2min, d * d);
+    }
+    if (d2min === Infinity) return false;
     for (const g of gates) {
       const dx = x - g.x, dz = z - g.z;
       const u = Math.abs(dx * g.c - dz * g.s), along = dx * g.s + dz * g.c;
       const d = Math.hypot(Math.max(0, u - g.half), along);
       if (d >= UNDER.far) continue;
-      const w = 1 - smoothstep(UNDER.near, UNDER.far, d);
-      most = Math.max(most, w);
+      const w = Math.exp((d2min - d * d) / 1.28);
       low += w * g.top;
       high += w * (crest(g, u) + UNDER.above);
       all += w;
     }
-    if (all === 0) return false;
     low /= all;
     high /= all;
     return true;
@@ -126,18 +137,28 @@ export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
     const s = smoothstep(0, 1, over);
     return (Math.max(0, y - low) * (1 - s) - Math.max(0, high - y) * s) * most;
   };
-  const among = (x: number, y: number, z: number): boolean => ask(x, z) && most === 1 && y > low + 0.29 && y < high - 0.1;
+  const among = (x: number, y: number, z: number): boolean => {
+    if (!ask(x, z)) return false;
+    if (most === 1 && y > low + 0.29 && y < high - 0.1) return true;
+    // (at the timber of one gate: by that gate alone, for the heights above are a blend of several)
+    for (const g of gates) {
+      const dx = x - g.x, dz = z - g.z, u = Math.abs(dx * g.c - dz * g.s);
+      if (Math.abs(dx * g.s + dz * g.c) < GATE.deep + 0.25 && u < g.half + 0.3 && y > g.foot + GATE.beam * (g.half / GATE.half) - 0.25 && y < crest(g, u) + 0.25) return true;
+    }
+    return false;
+  };
   const covers = (s: Solid): boolean => {
     if (s.tag !== 'torii-top') return false;
-    const { min, max } = s.box;
-    return gates.some((g) => {
-      const corners = [min.x, max.x].flatMap((x) => [min.z, max.z].map((z) => ({ u: (x - g.x) * g.c - (z - g.z) * g.s, along: (x - g.x) * g.s + (z - g.z) * g.c })));
-      // (no higher than the drawn beam is there: at the piece's end nearest the beam's middle, where that is lowest)
-      const us = corners.map((q) => q.u), u = Math.max(0, Math.min(...us), -Math.max(...us));
-      if (min.y < g.foot + GATE.beam * (g.half / GATE.half) - 0.05 || max.y > crest(g, u) + 0.15) return false;
-      // (all of it where the lens is kept wholly clear)
-      return corners.every((q) => Math.hypot(Math.max(0, Math.abs(q.u) - g.half), q.along) <= UNDER.near);
-    });
+    const { min, max } = s.box, hx = (max.x - min.x) / 2, hz = (max.z - min.z) / 2;
+    for (const g of gates) {
+      const dx = min.x + hx - g.x, dz = min.z + hz - g.z, u = Math.abs(dx * g.c - dz * g.s);
+      // all of it where `among` keeps the lens out: its farthest corner along the road, and the one farthest out along the beam
+      if (Math.abs(dx * g.s + dz * g.c) + hx * Math.abs(g.s) + hz * Math.abs(g.c) > GATE.deep + 0.2) continue;
+      if (u + hx * Math.abs(g.c) + hz * Math.abs(g.s) > g.half + 0.3) continue;
+      // no lower than the lowest beam, and no higher than the upper one is drawn at the piece's own centre
+      if (min.y >= g.foot + GATE.beam * (g.half / GATE.half) - 0.05 && max.y <= crest(g, u) + 0.15) return true;
+    }
+    return false;
   };
   return { near, drop, among, above, covers };
 }
@@ -163,6 +184,8 @@ export class ThirdPersonCamera implements CameraRig {
    *  known yet, taken at once). */
   private onGates = false;
   private over: number | null = null;
+  /** Its distance while the gates' beams hold it nearer than `currentDist`, and while it eases out again (null: they do not). */
+  private held: number | null = null;
 
   /** Apply look deltas (mouse pixels or stick * dt * speed). */
   look(dx: number, dy: number): void {
@@ -214,16 +237,23 @@ export class ThirdPersonCamera implements CameraRig {
     this.target = { x: target.x, y: target.y, z: target.z };
     // always on the line looked along above, so whatever pulls it in never tilts the view
     const eye = (d: number): Vec3 => ({ x: target.x - fwd.x * d, y: target.y - fwd.y * d - (drop !== 0 ? (drop * d) / this.distance : 0), z: target.z - fwd.z * d });
-    this.position = eye(this.currentDist);
     // pulled in by a wall it may hang among the beams, which it clears at its full distance: then nearer still on that line, just
     // clear of them (unless they are at his own shoulders' height, or the lens is on its way from one side to the other)
-    if (!room || (this.over !== 0 && this.over !== 1)) return;
-    const among = (d: number): boolean => { const q = eye(d); return room.among(q.x, q.y, q.z); };
-    if (!among(this.currentDist)) return;
-    let bad = this.currentDist, d = bad;
-    while (d > this.minDistance * 0.5 && among(d)) d = Math.max(this.minDistance * 0.5, (bad = d) - 0.25);
-    if (among(d)) return;
-    for (let n = 0; n < 6; n++) if (among((d + bad) / 2)) bad = (d + bad) / 2; else d = (d + bad) / 2;
+    let d = this.currentDist;
+    if (room && (this.over === 0 || this.over === 1)) {
+      const among = (m: number): boolean => { const q = eye(m); return room.among(q.x, q.y, q.z); };
+      let bad = d;
+      while (d > this.minDistance * 0.5 && among(d)) d = Math.max(this.minDistance * 0.5, (bad = d) - 0.25);
+      if (among(d)) d = this.currentDist;
+      else if (d < this.currentDist) for (let n = 0; n < 6; n++) if (among((d + bad) / 2)) bad = (d + bad) / 2; else d = (d + bad) / 2;
+    }
+    // held nearer by them it eases out again like anything else that held it, past them if need be; in, it goes at once
+    if (d < this.currentDist) this.held = this.held === null ? d : Math.min(this.held, d);
+    if (this.held !== null) {
+      this.held = d < this.held ? d : damp(this.held, d, 4, dt);
+      if (d - this.held < 0.02 && d === this.currentDist) this.held = null;
+      else d = this.held;
+    }
     this.position = eye(d);
   }
 
@@ -234,6 +264,7 @@ export class ThirdPersonCamera implements CameraRig {
     this.currentDist = this.distance;
     this.onGates = false;
     this.over = null;
+    this.held = null;
     this.follow(feet, 1, null);
   }
 
