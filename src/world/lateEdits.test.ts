@@ -80,7 +80,9 @@ function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = ne
   // (… compared by everything BUT the id: geometry, material, tag, shape, climbability, leg and group — a wood trunk deleted, moved or
   // raised is still caught; Sol's review of #482. The fortress's recorded removals are ids of the edited build: with the edits
   // off the wood's shifted ids can coincide with them — and with the forest loop's ids — so neither exemption applies to a wood trunk)
-  const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !(lv === off && removedIds.has(so.id) && !isWood(lv, so)) && !(loopOn.solid(so) && !isWood(lv, so))).map((so) => `${isWood(lv, so) ? `wood|${so.shape ?? ''}|${so.climbable ?? ''}|${so.leg ?? ''}|${so.group ?? ''}` : `#${so.id}`}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
+  // (THE STREAM BRIDGE's late pieces — leg 3's slices, sills and rail posts, after the wood — the same way: by everything but the id)
+  const isLast = (lv: Level, so: Level['solids'][number]) => isWood(lv, so) || (so.leg === 3 && /^bridge-(slice|sill|rail)$/.test(so.tag ?? ''));
+  const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !(lv === off && removedIds.has(so.id) && !isLast(lv, so)) && !(loopOn.solid(so) && !isLast(lv, so))).map((so) => `${isLast(lv, so) ? `wood|${so.shape ?? ''}|${so.climbable ?? ''}|${so.leg ?? ''}|${so.group ?? ''}` : `#${so.id}`}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
   const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z));
   // (the world coder's condition: every solid on an edited cell stays as grounded as it was — its bottom no further over the
   // lowest ground under its footprint than before the edit, and no edit raises ground further through its top; sampled every
@@ -218,6 +220,11 @@ describe("the gates' wood's trunk columns are compared by geometry, only their i
     expect(outsideDiff(off, keep({ ...on.level }), on.removed).solids, 'unchanged: no difference').toEqual([]);
     const deleted = keep({ ...on.level, solids: on.level.solids.filter((so) => so !== trunk) });
     expect(outsideDiff(off, deleted, on.removed).solids.length, `wood trunk #${trunk!.id} deleted: caught`).toBeGreaterThan(0);
+    for (const tag of ['bridge-slice', 'bridge-sill', 'bridge-rail']) {
+      const piece = on.level.solids.find((so) => so.tag === tag && so.leg === 3)!;
+      expect(piece, `a ${tag}`).toBeDefined();
+      expect(outsideDiff(off, keep({ ...on.level, solids: on.level.solids.filter((so) => so !== piece) }), on.removed).solids.length, `${tag} #${piece.id} deleted: caught`).toBeGreaterThan(0);
+    }
     const raised = keep({ ...on.level, solids: on.level.solids.map((so) => (so === trunk ? { ...so, box: { min: { ...so.box.min }, max: { ...so.box.max, y: so.box.max.y + 4 } } } : so)) });
     expect(outsideDiff(off, raised, on.removed).solids.length, `wood trunk #${trunk!.id} raised 4 m: caught`).toBeGreaterThan(0);
   }, 2_400_000);
