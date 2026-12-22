@@ -47,7 +47,11 @@ describe('the ascent (buildAscent)', () => {
     expect(bare.terrain.heights).not.toEqual(level.terrain.heights);
     // (without `joints`: the ground the Ronin's door stands on is finished by the landform pass; on the bare relief a gap is left under it)
     expect(validateAscent(bare, { joints: false })).toEqual([]);
-    expect(validateAscent(bare, { order: false }).every((q) => /^fort 3's door: its floor/.test(q))).toBe(true);
+    const told = validateAscent(bare, { order: false });
+    // (one gap, told twice: the door's foot hangs open, and it meets the step behind it along a level edge only)
+    expect(told.length).toBe(2);
+    expect(told[0]).toMatch(/^fort 3's door: its floor is open over 4\.00 m/);
+    expect(told[1]).toMatch(/^fort 3's door and solid \d+ \(temple-step\) meet only at a level edge/);
     expect(ascentSites().length).toBeGreaterThan(20);
   });
 });
