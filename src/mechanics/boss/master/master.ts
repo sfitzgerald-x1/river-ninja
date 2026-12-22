@@ -646,7 +646,7 @@ export class ShogunMaster implements BossActor {
     // (the stages; test builds' `?bosshp=N`) the spawn's debugHp is the TOTAL of his two pools, split in their proportion
     const dbg = spawn.debugHp;
     const mul = spawn.stage1HpMul;
-    if (mul !== undefined && Number.isFinite(mul) && mul > 0) this.stage1Pool = Math.max(1, Math.round(MASTER_AI.stages.pools[0] * mul));
+    if (mul !== undefined && Number.isFinite(mul) && mul > 0) this.stage1Pool = Math.max(1, Math.min(MASTER_AI.stages.pools[0] * 100, Math.round(MASTER_AI.stages.pools[0] * mul)));
     if (dbg !== undefined && dbg > 0) this.poolScale = dbg / (this.stage1Pool + MASTER_AI.stages.pools[1]);
     this.health.max = this.health.hp = this.stagePool(1);
   }

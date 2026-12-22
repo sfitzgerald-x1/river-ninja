@@ -68,7 +68,7 @@ describe('a court’s whites withdraw', () => {
     const after = w.log.slice(from).filter((e: B) => e.type === 'ambush' || (e.type === 'teleport' && e.p.phase === 'appear'));
     console.log(`[withdrawn] all three away ${t.toFixed(1)} s after he climbed; in 130 s: ticks one showed ${seen}, hits ${hits}, off its gate’s floor ${lost}, cues and arrivals ${after.length}`);
     console.log(`[withdrawn] s in his throwing line before that: ${[...open].map(([id, q]) => `#${id} ${q.toFixed(2)}`).join(' ')}`);
-    for (const q of open.values()) expect(q).toBeLessThan(PHANTOM_AI.perchPhaseOut + 0.5);
+    for (const q of open.values()) expect(q).toBeLessThan(PHANTOM_AI.exposeMax + 0.1);
     expect([seen, hits, lost, after.length]).toEqual([0, 0, 0, 0]);
     expect(gates.isOpen(3)).toBe(false);
   }, 120_000);
@@ -80,10 +80,11 @@ describe('a court’s whites withdraw', () => {
     const leaves: B[] = []; // (every cue with its place: an arrival answers to the one played where it opens)
     let cuts = 0;
     const tell = new Map<number, number>();
-    w.sim.events.on('ambush', (e: B) => leaves.push({ t: w.sim.time, ...e.pos }));
+    w.sim.events.on('ambush', (e: B) => leaves.push({ t: w.sim.time, ...e.pos, by: (w.phantoms as B[]).filter((h) => h.withdrawn() && h.appearAt && h.appearAt.x === e.pos.x && h.appearAt.z === e.pos.z).map((h) => h.id) }));
     w.sim.events.on('teleport', (e: B) => {
       if (e.phase !== 'appear' || !away.has(e.actorId)) return;
-      const mine = leaves.filter((c) => Math.hypot(c.x - e.to.x, c.z - e.to.z) < 1e-6).pop();
+      // (PAIRED: a cue from this same white, at this place, after its withdrawal began)
+      const mine = leaves.filter((c) => c.by.length === 1 && c.by[0] === e.actorId && c.t >= away.get(e.actorId)! && Math.hypot(c.x - e.to.x, c.y - e.to.y, c.z - e.to.z) < 1e-6).pop();
       expect(mine, `#${e.actorId} came back with no cue at its place`).toBeDefined();
       const cue = mine.t;
       const gone = w.sim.time - away.get(e.actorId)!;
@@ -195,8 +196,8 @@ describe('the court rules’ final text (contract: armAfter, leash)', () => {
         const w = court([...trio(tied), red(8, -4)], gate);
         run(w, 0.2, () => stand(w, 0, 0, -58));
         w.phantoms[0].notice(w.ctx(), at(0, 0, 0), reason);
-        // (a group no gate counts: only its road trigger is held back)
-        expect(woke(w), `${reason}, ${gate ? 'gated' : 'no gate'}`).toBe(gate ? 0 : 1);
+        // (a group no gate counts: its road trigger and a squad notice are held back, as before)
+        expect(woke(w), `${reason}, ${gate ? 'gated' : 'no gate'}`).toBe(gate || reason === 'group' ? 0 : 1);
         if (!gate) continue;
         deliverHit(w.ctx(), w.phantoms[0], makeHit(w.player, w.phantoms[0], { kind: 'shuriken', damage: 1, knockback: 0 }));
         expect(woke(w), 'his own hit').toBe(1);

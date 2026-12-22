@@ -165,7 +165,9 @@ export const PHANTOM_AI = {
   restoreRadii: [0.6, 1.2, 1.8, 2.4, 3.0] as readonly number[], // m around where it vanished, 8 bearings each
   holdStallTime: 0.5, // s (pursuit, holding: no portal point exists) inside the ground leap's minimum with no take-off before it strikes from where it stands
   withdrawnMin: 3, // s: a court's white (`ambush.leash`) withdrawn for want of a place stays away at least this long
-  placeAsk: 1, // s between a court white's searches for a place while it stands there with no strike of its own under way
+  placeAsk: 0.5, // s between a court white's searches for a place while it has no strike of its own under way
+  exposeMax: 1.0, // s in his clear line, within the last exposeWindow s and since its last place, before a court's white withdraws
+  exposeWindow: 6,
   perchPhaseOut: 2.0, // s with no valid strike of any kind against a visible, engaged player before it phases out and holds
   fallbackStallTime: 3, // s inside the ground leap's minimum with no valid take-off before it strikes from where it stands
 } as const;
@@ -528,6 +530,7 @@ export class PhantomActor implements EnemyActor {
     return !this.dead && this.bodyPresent();
   }
   private bodyPresent(): boolean {
+    if (this.withdrawn()) return false; // (from the first tick of its withdrawal: nothing hits or bumps into what is fading)
     return this.presence >= PHANTOM.hittablePresence - 1e-9;
   }
   /** shared/separation BodyContact: no body in the world while vanished (pushes nobody, is pushed by nobody). */
@@ -1118,7 +1121,7 @@ export class PhantomActor implements EnemyActor {
   /** (pursuit) a strike that has ACTUALLY STARTED (its tell published) by a living member clears the no-ground clock and
    *  wins its step over a later failure that step, as a found point does (the Lead's (d)). */
   private noteStrike(ctx: SimContext): void {
-    this.placeAt = ctx.time; // (a court's white: courtPlace)
+    if (this.courtBox) this.hasPlace();
     if (!this.pursuingNow || !this.squad) return;
     PURSUE_NOGROUND.delete(this.squad);
     PURSUE_FOUND_AT.set(this.squad, ctx.time);
@@ -1204,8 +1207,8 @@ export class PhantomActor implements EnemyActor {
         if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
         // (the barred gate's stall alert: whatever his place in the trigger and the re-arm say, it raises the group — but while
         //  the squad before it still holds down a group a barred gate counts, nothing said to it wakes it: only his own hit on
-        //  one of them, which comes by receiveHit. Any other group's `armAfter` holds back its road trigger alone)
-        if (ctx.level.barredGates?.some((g) => g.groups.includes(this.groupId)) && this.prerequisiteLives(ctx)) return;
+        //  one of them, which comes by receiveHit. A group no gate counts (the palace's 517): a squad notice alone is held back)
+        if ((reason === 'group' || ctx.level.barredGates?.some((g) => g.groups.includes(this.groupId))) && this.prerequisiteLives(ctx)) return;
         this.wakeGroup(ctx, reason === 'hit');
       }
       return;
@@ -1268,7 +1271,7 @@ export class PhantomActor implements EnemyActor {
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     // (no free kills) struck by him while it has no strike of any kind against him: it phases out as soon as it can act
     const pHit = ctx.player;
-    if (!r.killed && !silent && pHit && pHit.alive() && hit.attackerId === pHit.id && this.seq === 'none' && !this.strikeExistsAgainst(ctx, pHit.pos)) this.struckUnanswered = true;
+    if (!r.killed && !silent && pHit && pHit.alive() && hit.attackerId === pHit.id && this.seq === 'none' && (!!this.courtBox || !this.strikeExistsAgainst(ctx, pHit.pos))) this.struckUnanswered = true;
     // a hit cancels a teleport in progress (vanish / tell; the leap only for a heavy hit): the body is back, fully present,
     // where it safely can be
     // the LEAP is committed (the commit cue): a light hit lands but does not stop it; a heavy one does — and so does a
@@ -1557,6 +1560,7 @@ export class PhantomActor implements EnemyActor {
       if (this.shoutIn <= 0) this.shout(ctx);
     }
 
+    const courtOut = this.courtClock(ctx);
     if (this.react !== 'none') {
       this.reactT += dt;
       const lim = this.react === 'hurt' ? NINJA.hurtTime : this.react === 'stagger' ? NINJA.staggerTime : this.react === 'down' ? KNOCKDOWN.down : this.getUpFor;
@@ -1577,7 +1581,8 @@ export class PhantomActor implements EnemyActor {
           this.react = 'none';
         }
       }
-    } else if (this.seq !== 'none') this.runSequence(ctx);
+    } else if (courtOut) void 0; // (it has just withdrawn: its vanish runs from the next step)
+    else if (this.seq !== 'none') this.runSequence(ctx);
     else if (this.settleWalk) {
       // (the door line's settle check) out of the doorway first, whatever its role — an alert flourish (its stand-and-react
       // pose; not an attack tell: its first strike keeps its own delay and its full portal tell) ends at once there
@@ -1835,12 +1840,12 @@ export class PhantomActor implements EnemyActor {
       // (no free kills) lost him — a top's edge can hide him — yet standing in his throw line: no strike of any kind
       // exists for it either; the same clock and phase-out as below
       const pl = ctx.player && ctx.player.alive() ? ctx.player : null;
-      const inFight = !!pl && this.nearHome(pl.pos) && !(this.courtBox ? this.courtPlace(ctx, pl.pos) : this.strikeExistsAgainst(ctx, pl.pos, false));
+      const inFight = !!pl && !this.courtBox && this.nearHome(pl.pos) && !this.strikeExistsAgainst(ctx, pl.pos, false);
       const exposed = inFight && clearPath(ctx, { x: pl!.pos.x, y: pl!.pos.y + CHEST, z: pl!.pos.z }, this.bounds());
       if (!inFight) this.noStrikeT = 0;
       else if (exposed && this.grounded) this.noStrikeT += ctx.dt;
-      const due = (this.noStrikeT >= this.phaseOutAfter - 1e-9 || (this.struckUnanswered && inFight)) && this.grounded && this.lockFree();
-      if (due && !this.courtBox && this.strikeExistsAgainst(ctx, pl!.pos)) {
+      const due = (this.noStrikeT >= PHANTOM_AI.perchPhaseOut - 1e-9 || (this.struckUnanswered && inFight)) && this.grounded && this.lockFree();
+      if (due && this.strikeExistsAgainst(ctx, pl!.pos)) {
         this.noStrikeT = 0; // (a portal exists after all: no phase-out)
         this.struckUnanswered = false;
       } else if (due) {
@@ -2020,16 +2025,16 @@ export class PhantomActor implements EnemyActor {
    *  him that it cannot answer — it phases out (today's vanish) and holds gone. True when it did. */
   private noFreeKills(ctx: SimContext, target: Vec3, strikeNow: boolean): boolean {
     const ply = ctx.player && ctx.player.alive() ? ctx.player : null;
+    if (this.courtBox) return false; // (a court's white: courtClock, every step)
     const engaged = !!ply && this.nearHome(target);
-    if (this.courtBox && engaged) strikeNow = this.courtPlace(ctx, target);
     if (!engaged || strikeNow) this.noStrikeT = 0;
     // (it runs while it stands in his sight — its eyes on him — or in his throw line; it pauses only while neither)
     else if (this.grounded && (this.seen || clearPath(ctx, { x: ply!.pos.x, y: ply!.pos.y + CHEST, z: ply!.pos.z }, this.bounds()))) this.noStrikeT += ctx.dt;
     // (struck by him with no answer: the hit's own verdict — no portal point found by its probe search, no take-off, no
     //  ground strike — needs no wait for its own searches to run out; a strike that exists NOW still cancels it)
-    const struck = this.struckUnanswered && engaged && !(this.courtBox ? strikeNow : this.strikeExistsAgainst(ctx, target, false));
+    const struck = this.struckUnanswered && engaged && !this.strikeExistsAgainst(ctx, target, false);
     if (this.struckUnanswered && !struck) this.struckUnanswered = false;
-    if (!((this.noStrikeT >= this.phaseOutAfter - 1e-9 || struck) && this.grounded && this.lockFree())) return false;
+    if (!((this.noStrikeT >= PHANTOM_AI.perchPhaseOut - 1e-9 || struck) && this.grounded && this.lockFree())) return false;
     // (an ESCORT whose boss's close is pending: its phase-out is the door line's wait — gone until the close is over, then
     //  the door line's return, a fresh appear inside the sealed court, never during a closing)
     const df = this.doorFortNow(ctx);
@@ -2089,25 +2094,46 @@ export class PhantomActor implements EnemyActor {
   withdrawn(): boolean {
     return !!this.courtBox && this.aware !== 'unaware' && !this.waitingClose && this.untargetableNow();
   }
-  /** The no-strike clock's limit. A court white's starts up to placeAsk after its last place (courtPlace), so that much less: he can
-   *  hit it for perchPhaseOut in all. */
-  private get phaseOutAfter(): number {
-    return this.courtBox ? PHANTOM_AI.perchPhaseOut - PHANTOM_AI.placeAsk : PHANTOM_AI.perchPhaseOut;
-  }
-  private placeAt = -Infinity;
   private placeAskAt = -Infinity;
+  /** THE COURT's CLOCK (the Mechanics Lead's rule, on the combat coder's stand on the drill yard's wall-walk, where two whites leapt
+   *  at its foot for ever, in his sight only in mid-air): what counts is EXPOSURE, whatever the white is doing. Every step a risen one
+   *  is in his clear line with no place to arrive at him from (the real search) and no strike under way counts; separate glimpses add
+   *  up; only a place or a strike begun clears them. exposeMax of it within exposeWindow, or a hit it cannot answer, or a jump at a
+   *  wall it could not strike him from, and it withdraws, in the air too. One he cannot see or throw at is not hurried, and where a
+   *  place exists nothing changes. True when it has just withdrawn. */
+  private courtClock(ctx: SimContext): boolean {
+    if (!this.courtBox) return false;
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    if (!p || this.aware === 'unaware' || this.seq !== 'none' || !this.nearHome(p.pos)) {
+      this.hasPlace();
+      return false;
+    }
+    if (ctx.time >= this.placeAskAt - 1e-9 && takeSearch(ctx, this.id)) {
+      this.placeAskAt = ctx.time + PHANTOM_AI.placeAsk;
+      if (searchAppearPoint(ctx, this, p, { ...p.pos }, this.id * 1000 + 900_000 + this.probes++, this.appearFilter()).chosen) this.hasPlace();
+      else this.noPlace++;
+    }
+    if (this.alive() && clearPath(ctx, { x: p.pos.x, y: p.pos.y + CHEST, z: p.pos.z }, this.bounds())) this.exposed.push(ctx.time);
+    while (this.exposed.length && this.exposed[0] < ctx.time - PHANTOM_AI.exposeWindow - 1e-9) this.exposed.shift();
+    const out = (this.noPlace >= 1 && this.struckUnanswered) || (this.noPlace >= 2 && (this.futileJump || this.exposed.length * ctx.dt >= PHANTOM_AI.exposeMax - 1e-9));
+    if (!out || this.react !== 'none') return false;
+    this.hasPlace();
+    this.perchOut(ctx);
+    return true;
+  }
+  /** (courtClock) the steps it was in his clear line since it last had a place; searches in a row that found none; a jump refused. */
+  private exposed: number[] = [];
+  private noPlace = 0;
+  private futileJump = false;
+  /** (courtClock) it has a place, or a strike under way, or its fight is over: nothing is counted against it. */
+  private hasPlace(): void {
+    this.exposed.length = 0;
+    this.noPlace = 0;
+    this.futileJump = false;
+    this.struckUnanswered = false;
+  }
   private withdrawnAt = -Infinity;
   private cueUntil = -Infinity;
-  /** Has it had a place, or started a strike, since its last search? (asked again every placeAsk s; a deferred search keeps the
-   *  last answer) False: the clock runs from the last time it had one. */
-  private courtPlace(ctx: SimContext, him: Vec3): boolean {
-    const p = ctx.player;
-    if (p && ctx.time >= Math.max(this.placeAskAt, this.placeAt + PHANTOM_AI.placeAsk) - 1e-9 && takeSearch(ctx, this.id)) {
-      this.placeAskAt = ctx.time + PHANTOM_AI.placeAsk;
-      if (searchAppearPoint(ctx, this, p, him, this.id * 1000 + 900_000 + this.probes++, this.appearFilter()).chosen) this.placeAt = ctx.time;
-    }
-    return ctx.time - this.placeAt <= PHANTOM_AI.placeAsk + 1e-9;
-  }
 
   /** (no free kills) a return that cannot be made as chosen (no slot, its strike or its spot gone): back to holding —
    *  never an unmarked restore. */
@@ -3115,7 +3141,8 @@ export class PhantomActor implements EnemyActor {
       this.vel.x += (dx / l) * rate;
       this.vel.z += (dz / l) * rate;
     }
-    if (!this.dead && !reacting && !rooted && this.steer.jump && this.grounded) {
+    if (this.courtBox && this.noPlace >= 2 && this.steer.jump) this.futileJump = true; // (courtClock: it withdraws instead)
+    else if (!this.dead && !reacting && !rooted && this.steer.jump && this.grounded) {
       this.vel.y = NINJA.jumpSpeed;
       this.grounded = false;
     }

@@ -611,6 +611,8 @@ describe('armAfter with a leash: a red counts only while its feet are in the cou
     stand();
     w.sim.events.emit('playerRespawn', { pos: { ...SHRINE } });
     const t0 = w.sim.time;
+    let returns = 0; // (a white withdrawn for want of a place plays the cue again as it comes back: no new rising)
+    w.sim.events.on('ambush', () => (w.phantoms as B[]).some((h) => h.withdrawn()) && returns++);
     w.run(STALL_ALERT_S - 1, undefined, stand);
     expect([cues(w), awake(w)]).toEqual([1, 0]);
     let rose = -1;
@@ -622,7 +624,7 @@ describe('armAfter with a leash: a red counts only while its feet are in the cou
     expect(rose).toBeLessThanOrEqual(STALL_ALERT_S + 1);
     expect(hits.length).toBeGreaterThan(2);
     expect(Math.min(...warn)).toBeGreaterThanOrEqual(0.8 - 1e-6);
-    expect(cues(w)).toBe(2); // (the alert repeats: no second cue)
+    expect(cues(w) - returns).toBe(2); // (the alert repeats: no second rising)
     expect(gates.isOpen(8)).toBe(false);
     for (const id of [141, 142, 143])
       for (let i = 0; i < 1200 && by(w, id).hp() > 0; i++) (by(w, id).alive() && kill(w, id), w.step(), stand());

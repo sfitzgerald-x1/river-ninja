@@ -5,8 +5,11 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { barredGateProblems, courtFloor } from '../../core/barredGates';
 import type { EnemySpawn, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
+import { ThirdPersonCamera } from '../../core/camera';
+import { scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
+import { clearPath } from '../shared/hitbox';
 import { onCapAt } from '../shared/kinematics';
 import { buildJourney } from '../../world/ascent/journey';
 import { bodyFree } from './appear';
@@ -112,6 +115,47 @@ describe('the palace’s white courts: no safe corner', () => {
       if (c.length < 3 || Math.min(...warn) < 0.8 - 1e-6 || hidden || rises !== 1) bad.push(line);
     }
     expect(bad).toEqual([]);
+  });
+
+  // THROWN AT FROM A WALL-WALK (the combat coder's stand on W1's deck): both whites arriving through their portals at him a step or two
+  // away when he is there, the game's own chase camera behind him. On 3b659c1f they lost him, ran along the walk's foot and leapt at it
+  // for ever, in his line only in mid-air: 136 of 584 such stands, up to 6.6 s of it. Now: cut, or nothing left to throw at.
+  it('group 502 up already, he on W1’s deck at (−32.75, 70.50, 789.25): no white in his line, not striking, for over 0.5 s after the first 6.5 s; solid and hittable never while withdrawn', T, () => {
+    const whites = L.spawns.enemies.filter((e) => e.groupId === 502), spot = { x: -32.75, y: 70.52, z: 789.25 };
+    const froms = [[-33.25, 70.5, 790.75], [-35.75, 70.5, 792.25], [-35.75, 70.2, 792.75], [-34.75, 69.9, 793.25], [-30.25, 68, 794.25], [-29.75, 70.5, 789.25]];
+    let worst = 0, wrong = 0;
+    for (const [x, y, z] of froms) {
+      const w = setupReal(whites, { x, y: y + 0.02, z }, L, 4.4) as B, cam = new ThirdPersonCamera();
+      const step = (snap = false) => {
+        const i = scriptedInput([], [], [], 4.4);
+        cam.yaw = 4.4;
+        if (snap) cam.snap(w.player.pos, 4.4);
+        cam.follow(w.player.pos, FIXED_DT, w.sim.physics);
+        Object.assign(i, { cameraPos: { ...cam.position }, cameraPitch: cam.pitch, aimDir: cam.forward() });
+        w.step(i);
+      };
+      const W = w.phantoms as B[], shown = (h: B) => h.alive() && !h.view().untargetable, rose = new Set<number>();
+      Object.assign(w.player.health, { max: 999, hp: 999 });
+      for (let k = 0; k < 6; k++) step(!k);
+      W[0].notice(w.ctx(), { ...w.player.pos }, 'group');
+      for (let k = 0; k < 900 && !(rose.size === W.length && W.some(shown)); k++) (step(), W.filter(shown).forEach((h) => rose.add(h.id)));
+      expect(rose.size, 'both are up').toBe(2);
+      Object.assign(w.player.pos, spot);
+      Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+      step(true);
+      for (const h of W.filter(shown)) h.notice(w.ctx(), { ...w.player.pos }, 'group');
+      const t0 = w.sim.time, before = w.events('hit').length;
+      let late = 0;
+      for (let k = 0; k < 20 * 60 && w.events('hit').length === before; k++) {
+        step();
+        for (const h of W) if (h.withdrawn() && (h.alive() || !h.noBodyContact)) wrong++;
+        if (w.sim.time - t0 <= 6.5 || W.some((h) => ['windup', 'portal', 'leapStrike'].includes(h.view().anim))) continue;
+        if (W.some((h) => shown(h) && clearPath(w.ctx(), { x: w.player.pos.x, y: w.player.pos.y + 0.9, z: w.player.pos.z }, h.bounds()))) late += FIXED_DT;
+      }
+      worst = Math.max(worst, late);
+    }
+    console.log(`[walks] W1's stand from ${froms.length} places: a white in his line after 6.5 s for at most ${worst.toFixed(2)} s; ${wrong} steps solid or hittable while withdrawn`);
+    expect([worst <= 0.5, wrong]).toEqual([true, 0]);
   });
 
   it('he stands on the wall-walks W1 / W4 (the boxes that take them in): every arrival, the rise included, is on a floor or a deck — never a rail, a merlon or a slide-off top — and inside the box; he is struck there', T, () => {
