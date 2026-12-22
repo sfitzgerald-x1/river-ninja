@@ -56,6 +56,8 @@ export interface RunSave {
   counted: number[];
   /** Spent pickup ids. */
   spent: number[];
+  /** Lifted barred gates (BarredGate.id): they stay open. Absent on levels without barred gates and in older saves. */
+  opened?: number[];
   savedAt: number;
   /** Monotonic revision of the stored record (stamped by RunStore: each write is the stored rev + 1). */
   rev?: number;
@@ -64,6 +66,8 @@ export interface RunSave {
    *  field existed) the resume falls back to the shrine's own position (`resumePoseOf`). Ids (shrines, spawns, pickups)
    *  are stable across reshapes, so everything else in the save still applies. */
   shape?: string;
+  /** Crossings (Crossing.id) he has crossed: their hint is not shown again (crossingHints.ts). Absent = none. */
+  crossed?: number[];
   /** The map's edition the run was last played on (mapEdition.ts). Absent = the first. */
   edition?: number;
 }
@@ -160,6 +164,8 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
   const killed = nums(o.killed);
   const counted = nums(o.counted);
   const spent = nums(o.spent);
+  const opened = nums(o.opened); // optional: a missing or malformed list means none (never a reason to lose the run)
+  const crossed = nums(o.crossed); // optional: missing or damaged = none, never a reason to lose the run
   if (!shrines || !killed || !counted || !spent) return null;
   if (o.shrine !== null && !fin(o.shrine)) return null;
   if (!Array.isArray(o.beaten) || !o.beaten.every((b) => b && typeof b === 'object' && fin((b as BeatenFort).fortId))) return null;
@@ -189,9 +195,11 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
     killed,
     counted,
     spent,
+    ...(opened ? { opened } : {}),
     savedAt: fin(o.savedAt) ? o.savedAt : 0,
     rev: fin(o.rev) ? o.rev : 0,
     ...(typeof o.shape === 'string' ? { shape: o.shape } : {}),
+    ...(crossed ? { crossed } : {}),
     ...(fin(o.edition) ? { edition: o.edition } : {}),
   };
 }
@@ -550,6 +558,9 @@ export interface FortGroup {
   ids: Set<number>;
 }
 
+/** By the level's data alone: a man who changes squads in the fight (the King sends bandits standing outside his arena to a squad
+ *  of their own) stays the boss's, comes back with him, and is gone with him once he is beaten. On purpose: a reload can only know
+ *  the data, and a death must do the same. */
 export function fortGroups(level: Pick<Level, 'forts' | 'spawns'>, spawns = level.spawns.enemies): FortGroup[] {
   return level.forts.map((f) => {
     const boss = spawns.find((s) => s.id === f.bossSpawnId);
@@ -575,8 +586,10 @@ export function persistableKilled(killed: Iterable<number>, groups: readonly For
  */
 export function applySaveToLevel(level: Level, save: Pick<RunSave, 'beaten' | 'killed' | 'spent'>): number[] {
   const beaten = new Set(save.beaten.map((b) => b.fortId));
-  const dead = new Set(save.killed);
-  for (const g of fortGroups(level)) if (beaten.has(g.fortId)) for (const id of g.ids) dead.add(id);
+  // (an unbeaten fort's people always stand again, also those an older save lists as killed: they may have joined the fort since)
+  const groups = fortGroups(level);
+  const dead = new Set(persistableKilled(save.killed, groups, beaten));
+  for (const g of groups) if (beaten.has(g.fortId)) for (const id of g.ids) dead.add(id);
   for (const f of level.forts) if (beaten.has(f.id)) f.seal = undefined;
   const removed = level.spawns.enemies.filter((e) => dead.has(e.id)).map((e) => e.id);
   level.spawns.enemies = level.spawns.enemies.filter((e) => !dead.has(e.id));

@@ -38,6 +38,9 @@ export class WeaponTip {
         // A projectile may cancel the charge after the actor published its pose this tick.
         if (v.hp <= 0 || v.anim === 'rise' || v.anim === 'dissolve') return false;
         tip.set(...wispPoint);
+      } else if (v.ninjaClass === 'berserker') {
+        if (v.comboIndex % 2) blade = offhand;
+        tip.set(0, 0.312, 1.031);
       } else if (v.ninjaClass === 'bandit') tip.set(0, 0.292, 1.106);
       else if (v.kind === 'shogun' && v.boss !== 'hollowRonin') tip.set(0, 0, masterPointZ);
       else tip.set(0, 0.122, 1.059);

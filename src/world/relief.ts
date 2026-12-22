@@ -62,6 +62,9 @@ export interface Band {
 
 export interface ReliefInfo {
   layout: AscentLayout;
+  /** Rock features declared AFTER the build, by a step on the finished level (the generator reads `reliefFeatures` while it shapes
+   *  the ground, so a feature of its own list moves ground): the validators see them. */
+  declared?: ReliefFeature[];
   /** On a STRETCHED journey (`stretch.ts`): a stretched z → the old z the record's own shapes are in (a strip's z → its cut
    *  row). The declared features are then queried in the stretched level's coordinates. */
   zOld?: (z: number) => number;
@@ -5710,6 +5713,11 @@ export function roninExitRim(tc: TerrainComposer, layout: AscentLayout): number 
   return n;
 }
 
+/** THE PALACE FORTRESS's GROUND, all of it, behind this one switch (the lead's ruling): the post-stretch edit (`palaceGround.ts`,
+ *  which re-exports it), K9's cleared rocks (`palace/palace.ts`) and the frozen lake's square island (`frozenLake` below; its tree
+ *  and record in leg 4). Off, with the palace's stages off, nothing of the palace is left (`palaceOff.test.ts`). It stands here, not beside
+ *  the edit, because `palaceGround.ts` imports the build and the build imports this file. */
+export const PALACE_GROUND_ON = { on: true };
 /**
  * LEG 4's FROZEN LAKE (the user: "a frozen lake here near the pagoda with a snow covered sakura on an island in the
  * middle"; the lead's ruling: about half the garden's open snow, the island in its middle, 1.2–1.5 m high). Mirrors the
@@ -5723,8 +5731,15 @@ export const LEG4_LAKE = {
   ] as readonly (readonly [number, number])[],
   /** the ice under the garden's floor (68 → 67.7) */
   under: 0.3,
-  /** the island: centre, radius, its top over the ice (69.0), flat over `flat` m; one gentle side facing −z (south) */
-  island: { x: -3, z: 773, r: 3.5, top: 1.3, flat: 1.5 },
+  /** the island (the lead's rulings on the palace garden, the world coder's c72facfb and its correction; the journey
+   *  coder's `LEG4.lake.island` changes to match): a FLAT SQUARE — every vertex x0 … x1, z0 … z1 on the 2 m grid at the ice
+   *  + `top` (69.0 on the 67.7 ice), 10 × 10 m of flat top for a blade squad; its sides two 2 m cells down to the ice all
+   *  round — the ring 2 m out at the ice + `top` / 2, the ring 4 m out at the ice (≈ 18°, as the shore). Footprint, sides
+   *  included: x x0 − 4 … x1 + 4, z z0 − 4 … z1 + 4 */
+  island: { x0: -12, x1: -2, z0: 768, z1: 778, top: 1.3, bank: 4 },
+  /** main's island, built where `PALACE_GROUND_ON` is off: centre, radius, its top over the ice (69.0), flat over `flat` m; one
+   *  gentle side facing −z (south) */
+  round: { x: -3, z: 773, r: 3.5, top: 1.3, flat: 1.5 },
   /** World Art's ice signal: `TerrainData.paint[i] = 5` on the ice's vertices only */
   paint: 5,
 } as const;
@@ -5747,9 +5762,11 @@ export function lakeDistance(x: number, z: number): number {
 /**
  * The lake's basin (journey only, `gorge-far`): every vertex inside the outline or within 1.9 m outside it (so the ice
  * is flat from 1 m inside: no cell there touches the garden's floor) stands at the garden − 0.3 (the shore: 0.3 m over
- * one 2 m cell, 8.5°); the island's vertices within 3.2 m of its centre stand at the ice + 1.3 (flat over 1.5 m on the
- * 2 m grid), its south side's next ring (≤ 5.6 m, ≤ 2.5 m off its axis) at the ice + 0.4 — a walk up from the ice at
- * ≤ 27°, the rest a steep bank. Paint 5 on the ice's vertices ≥ 1 m inside, outside the island + 1 m, not raised.
+ * one 2 m cell, 8.5°); the island's square of vertices at the ice + 1.3, the ring 2 m out at the ice + 0.65, every other
+ * vertex at the ice — its sides ≈ 18°, walked from the ice all round. Paint 5 on the ice's vertices ≥ 1 m inside and
+ * beyond the island's footprint + 1 m (the journey coder's rule: `LEG4.lake.island`, bc14b3e4).
+ * With `PALACE_GROUND_ON` off, main's round island: the vertices within 3.2 m of its centre at the ice + 1.3, its south side's next
+ * ring (≤ 5.6 m, ≤ 2.5 m off its axis) at the ice + 0.4; paint 5 outside the island + 1 m, not raised.
  * Returns the vertices set.
  */
 export function frozenLake(tc: TerrainComposer, layout: AscentLayout): number {
@@ -5763,13 +5780,22 @@ export function frozenLake(tc: TerrainComposer, layout: AscentLayout): number {
   tc.forEachIn(rectXZ(Math.min(...xs) - 3, Math.min(...zs) - 3, Math.max(...xs) + 3, Math.max(...zs) + 3), (i, x, z) => {
     const sd = lakeDistance(x, z);
     if (sd < -1.9) return;
-    const r = Math.hypot(x - I.x, z - I.z);
-    let y = iceY;
-    if (r <= 3.2) y = iceY + I.top;
-    else if (z < I.z && Math.abs(x - I.x) <= 2.5 && r <= 5.6) y = iceY + 0.4;
+    if (!PALACE_GROUND_ON.on) {
+      const O = L.round;
+      const r = Math.hypot(x - O.x, z - O.z);
+      const h = r <= 3.2 ? iceY + O.top : z < O.z && Math.abs(x - O.x) <= 2.5 && r <= 5.6 ? iceY + 0.4 : iceY;
+      tc.heights[i] = h;
+      n++;
+      if (sd >= 1 && r >= O.r + 1 && h === iceY) tc.paint[i] = L.paint;
+      return;
+    }
+    // (the island: by its square's distance — the top, the ring 2 m out half way down, the ice beyond)
+    const out = Math.max(I.x0 - x, x - I.x1, I.z0 - z, z - I.z1, 0);
+    const y = out <= 1e-6 ? iceY + I.top : out <= I.bank / 2 + 1e-6 ? iceY + I.top / 2 : iceY;
     tc.heights[i] = y;
     n++;
-    if (sd >= 1 && r >= I.r + 1 && y === iceY) tc.paint[i] = L.paint;
+    // (no ice paint on the island's footprint + 1 m: the journey coder's ice-paint rule, bc14b3e4)
+    if (sd >= 1 && out > I.bank + 1 + 1e-6) tc.paint[i] = L.paint;
   });
   return n;
 }
@@ -7626,6 +7652,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
     list.push({ kind: 'cliff', name: "the temple hill (the annex's and the far deck's edges)", rect: { x0: J.a4.pad.x1 - 2, z0: J.a4.pad.z0 - 3, x1: G.far.x1 + 3, z1: G.far.z1 + 3 } });
     list.push({ kind: 'cliff', name: "the temple hill (the far deck's walk)", rect: { x0: G.farExt.x0 - 3, z0: G.farExt.z0 - 3, x1: G.farExt.x1 + 3, z1: G.farExt.z1 + 4 } });
   }
+  list.push(...(info.declared ?? []));
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x0 + 20, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x1 - 20, z0: B.z0, x1: B.x1, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z1 - 20, x1: B.x1, z1: B.z1 } });
@@ -11017,9 +11044,11 @@ export function undergrowthFalloff(info: ReliefInfo): (x: number, z: number) => 
  */
 export const LEG_BUDGET = {
   leg: { decor: 7500, canes: 3000, trees: 1500, solids: 1300, zones: 160 },
-  // (decor: 27,000, was 22,000 — Performance, 2026-12-22, for leg 3's far bank, the bandit camp's woods and the sakura maze. It
-  // protects LOAD TIME and memory, not frame time. Interim: Performance owes one figure for the whole map, palace and valley included)
-  map: { decor: 27000, canes: 6000, solids: 3500, zones: 500 },
+  // (decor: 30,000 and zones: 600, were 22,000 and 500 — the captain, 2026-12-22, for the woods and mazes to come. Scenery protects
+  // LOAD TIME and memory, not frame time)
+  // (solids: 4,200, was 3,500 — Performance, 2026-12-22, with the palace and leg 3's far bank in. It protects loading, not frame time:
+  // crowding in one spot is what costs during play. Need more? Bring a load measurement)
+  map: { decor: 30000, canes: 6000, solids: 4200, zones: 600 },
 } as const;
 
 /** The budget's breaches (empty when every leg and the map fit). Trees: maple, pine, blossom (not shrub-tagged scrub). */

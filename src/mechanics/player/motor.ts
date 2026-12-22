@@ -416,6 +416,10 @@ export class Motor implements MotorView {
   private driven = false;
   /** The SLIDE ATTACK holds the slide's low profile (crouched, no jump) until its directive ends. */
   private slideAtk = false;
+  /** Where the last Phase step itself ended: before that tick's ordinary movement. */
+  phasedTo: Vec3 = { x: 0, y: 0, z: 0 };
+  /** Times he has been put somewhere (reset: a respawn, a return, any other placement) instead of moving there. */
+  placements = 0;
   /** The 'waterRun' cue is up for water ahead (its limit is wider while it is). */
   private cueWater = false;
   airJumpAvailable = true;
@@ -718,6 +722,7 @@ export class Motor implements MotorView {
    */
   /** `settled`: `pos` is an already validated, settled pose (a hazard return) — placed as is, no second ground placement. */
   reset(pos: Vec3, physics: SimContext['physics'] | null, yaw = this.yaw, settled = false): void {
+    this.placements++;
     this.clearKeyboard(); // (a respawn / teleport forgets the keyboard history)
     // (#470 gate B: a reset / return / respawn pose on a slideTop cap is RELOCATED to the nearest pose off it — he is never
     //  left at such a pose; none within 3 m: put there ungrounded, and the shed takes him on the first step)
@@ -983,6 +988,7 @@ export class Motor implements MotorView {
       else {
         this.snapResult = 'applied';
         if (phase) {
+          this.phasedTo = { ...to };
           this.phaseLockT = PHASE_V51.stepLockout; // (v5.1)
           if (this.densePhaseAt > 0) this.sinceDensePhase = 0;
           if (airStep) this.airPhaseLeft = Math.max(0, this.airPhaseLeft - 1);
