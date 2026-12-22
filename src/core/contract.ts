@@ -898,6 +898,15 @@ export interface Checkpoint {
    *  Plain checkpoints (absent / false) are hazard-return and debug anchors only.
    *  Level rule: no shrine stands within 5 m of the far side of a barrier. */
   shrine?: boolean;
+  /** A MINI-BOSS'S EXIT (Fort.id): a resume point nobody walks to. It is reached in the step this fort's boss falls, whether or
+   *  not the player outlives him, and never otherwise; from then on a death or a reload resumes the run here, as at a shrine
+   *  (`yaw`, `name`, the resume-pose rules). It never heals: the fall does. `shrine` is absent, so no shrine rule, shelter or
+   *  drawing applies; it is no plain checkpoint either: coming near it does nothing, and it is never a hazard-return anchor.
+   *  Level rules: inside its own boss's arena or past its seal, never in another boss's arena, and listed among the
+   *  checkpoints where it comes on the route; a valid place to stand, clear of every door's swing; nobody who can still be
+   *  alive then within 24 m with a clear line to it (36 m for one who sees farther than 16 m), and in no ambush's trigger.
+   *  At most one per fort, never the Shogun's. */
+  bossExit?: number;
   /** Extra boxes that also count as reaching it, besides its radius. A SHRINE: the player's feet inside any box, alive,
    *  grounded, not in a boss fight, besides its reach by distance (see `shrine`); a zone needs no line of sight, so it must lie
    *  wholly on the shrine's side of every barrier; e.g. the Fort shrine at the bridge's near end, whose only
@@ -986,6 +995,12 @@ export interface Level {
   /** Optional authored platforming lines (plan §11.11): wall-run / kick / ledge routes into arenas, onto perches, round
    *  posts, as shortcuts or to an ink cache. Validators reach-check each against MOTOR_REACH. Absent = none. */
   routes?: ParkourRoute[];
+  /** Resume points a map update has removed: a run saved at `id` resumes at `to`, the nearest that remains in the same
+   *  COMPARTMENT (the same gates and seals between him and the end, so he never stands before a gate that run has not opened, nor
+   *  behind one it has); an earlier one only where there is none (null = the run's start). By this table only, never by
+   *  distance at run time; entries may chain. Both count as reached, so neither heals again. A retired id is never used again.
+   *  Absent = none. */
+  retiredShrines?: { id: number; to: number | null }[];
   /** Optional pickups (ink caches). Rule (same as GameEvents.pickup): on touch the game heals a living player by up to one
    *  pip; only if HP increased is the pickup spent and `pickup` emitted (once). At full HP it stays available, nothing is
    *  emitted. Absent = none. */
