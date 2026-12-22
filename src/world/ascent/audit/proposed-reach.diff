@@ -1,0 +1,195 @@
+PROPOSED, UNRUN AND NOT TYPE-CHECKED (arena audit, for the world coder): the reach model never shorter than the real player.
+Against main 11cf012e. Expect NEW FINDINGS from the order and seal checks: every flight gets 1 to 4 m longer.
+
+diff -ruN a/src/world/ascent/closure.ts b/src/world/ascent/closure.ts
+--- a/src/world/ascent/closure.ts	2026-12-22 02:26:53
++++ b/src/world/ascent/closure.ts	2026-12-22 02:26:53
+@@ -10,6 +10,7 @@
+ import { box3, boxesOverlap, type Box3 } from '../../core/math';
+ import { PhysicsWorld } from '../../core/physics';
+ import { AIR_REACH_MAX, airReach, airReachContain } from '../airReach';
++import { realEarthRise, realReach } from '../realHops';
+ import { WALL_RUN_MEASURED as WR } from '../wallReach';
+ import { ASCENT, type AscentLayout } from './layout';
+ 
+@@ -30,8 +31,10 @@
+   const r = Math.min(rise, REACH.airRise);
+   // the shared table × the slack, or (ruling (a)) the fixture's NEVER distance where it is larger — and WITH PHASE the
+   // shared Phase rows: `airReachContain` (src/world/airReach.ts)
+-  if (!phase) return Math.max(airReach(ru, r, onto, 'max') * REACH.slack, airReachContain(ru, r, onto, false));
+-  return Math.max(airReach(ru, r, onto, 'max'), airReachContain(ru, r, onto, true)) * REACH.slack;
++  // … and NEVER LESS THAN THE REAL PLAYER HAS DONE from a run-up (src/world/realHops.ts; its own rise, uncapped, for bare earth)
++  const real = ru ? realReach(onto === 'terrain' ? rise : r, onto, phase) : 0;
++  if (!phase) return Math.max(airReach(ru, r, onto, 'max') * REACH.slack, airReachContain(ru, r, onto, false), real);
++  return Math.max(Math.max(airReach(ru, r, onto, 'max'), airReachContain(ru, r, onto, true)) * REACH.slack, real);
+ }
+ 
+ /** The search radius (m): the longest air edge the domain's drops allow (to 12 m down); with Phase its own. */
+@@ -99,7 +102,7 @@
+   const rise = T.y - S.y;
+   const onto = T.solid ? 'solid' : 'terrain';
+   const ph = S.z > cl.phaseZ;
+-  const budget = T.solid ? (ph ? REACH.upPhase : REACH.up) : REACH.airRise;
++  const budget = T.solid ? (ph ? REACH.upPhase : REACH.up) : Math.max(REACH.airRise, realEarthRise());
+   const run = cl.runUpAt(si, (T.x - S.x) / (d || 1), (T.z - S.z) / (d || 1));
+   const across = rise > REACH.airRise && T.solid ? Math.max(airAcross(run, REACH.airRise, 'solid', ph), REACH.wallAcross) : airAcross(run, rise, onto, ph);
+   return { h: d - across, rise: rise - budget };
+@@ -566,9 +569,15 @@
+             } else {
+               // higher: only a solid's edge (not terrain, not a thin stem) — a ledge grab within the rise-4 air reach, or a
+               // run-up / kick ladder beside it
+-              if (!v.solid || stem) continue;
+-              const grab = dy <= REACH.grab && he <= airAcross(anyRun(ui), REACH.airRise, 'solid', ph);
+-              if (!grab && !(he <= REACH.wallAcross)) continue;
++              if (stem) continue;
++              if (!v.solid) {
++                // (bare earth a little higher than the tables go: only as far as he has really been seen to land on it)
++                const earth = airAcross(anyRun(ui), dy, 'terrain', ph);
++                if (earth <= 0 || he > earth) continue;
++              } else {
++                const grab = dy <= REACH.grab && he <= airAcross(anyRun(ui), REACH.airRise, 'solid', ph);
++                if (!grab && !(he <= REACH.wallAcross)) continue;
++              }
+             }
+             if (!clear(u, v, Math.max(3.5, dy) + 1)) continue;
+           }
+diff -ruN a/src/world/ascent/realHops.test.ts b/src/world/ascent/realHops.test.ts
+--- a/src/world/ascent/realHops.test.ts	1969-12-31 18:00:00
++++ b/src/world/ascent/realHops.test.ts	2026-12-22 02:26:53
+@@ -0,0 +1,37 @@
++// THE MODEL ACCEPTS EVERY HOP THE REAL PLAYER HAS MADE (src/world/realHops.ts): were it shorter than him, a level he can break out
++// of would pass. Each hop is asked as ONE jump (the closure's own edge test), never through a relay.
++import { afterEach, describe, expect, it } from 'vitest';
++import type { Level } from '../../core/contract';
++import { flatHops, levelHops } from '../realHops';
++import { airAcross, CLOSURE_OPTS, edgeSlack, reachClosure } from './closure';
++import { buildJourney } from './journey';
++
++afterEach(() => { CLOSURE_OPTS.phase = 'auto'; });
++
++describe('the reach model against the real player', () => {
++  it('accepts every flat gap he has crossed, and not just any gap', () => {
++    const short = flatHops().filter((h) => airAcross(14, h.rise, h.onto, h.phase) < h.gap).map((h) => `${h.what}: ${h.gap} m, the model stops at ${airAcross(14, h.rise, h.onto, h.phase).toFixed(1)}`);
++    expect(short).toEqual([]);
++    expect(flatHops().length).toBeGreaterThan(20);
++    expect(airAcross(14, 0, 'solid', false)).toBeLessThan(35);
++    expect(airAcross(14, 6, 'terrain', true)).toBe(0);
++  });
++
++  it('accepts every hop he has made on a level', { timeout: 600_000 }, () => {
++    const built = new Map<number, Level>(), refused: string[] = [];
++    for (const h of levelHops()) {
++      const L = built.get(h.seed) ?? built.set(h.seed, buildJourney(h.seed)).get(h.seed)!;
++      CLOSURE_OPTS.phase = h.phase ? 'always' : 'never';
++      const [x, y, z] = h.from, [u, v, w] = h.to, pad = 14;
++      const cl = reachClosure(L, { x0: Math.floor(Math.min(x, u) - pad), x1: Math.ceil(Math.max(x, u) + pad), z0: Math.floor(Math.min(z, w) - pad), z1: Math.ceil(Math.max(z, w) + pad) }, []);
++      const d = (i: number) => Math.hypot(cl.nodes[i].x - x, cl.nodes[i].z - z);
++      const stood = cl.near(x, z, 2.5).filter((i) => Math.abs(cl.nodes[i].y - y) <= 1).sort((a, b) => d(a) - d(b))[0];
++      const land = cl.near(u, w, h.within).filter((i) => Math.abs(cl.nodes[i].y - v) <= (h.within > 2 ? 2.5 : 1));
++      const from = stood === undefined ? [] : [...new Set([stood, ...cl.walkFrom([cl.nodes[stood]])])];
++      const ok = from.some((s) => land.some((t) => { const e = edgeSlack(cl, s, t); return e.h <= 0 && e.rise <= 0 && cl.arcClear(s, t); }));
++      if (!from.length || !land.length) refused.push(`seed ${h.seed} ${h.what}: NOT ASKED (${from.length} places to start, ${land.length} to land)`);
++      else if (!ok) refused.push(`seed ${h.seed} ${h.what}`);
++    }
++    expect(refused).toEqual([]);
++  });
++});
+diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
+--- a/src/world/realHops.ts	1969-12-31 18:00:00
++++ b/src/world/realHops.ts	2026-12-22 02:26:53
+@@ -0,0 +1,95 @@
++// HOPS THE REAL PLAYER HAS MADE. The reach model (ascent/closure.ts) must accept every one of them: a model shorter than the
++// player passes a level he can break out of. `airAcross` takes its limits from here where the measured tables fall short, and
++// ascent/realHops.test.ts asks the model each hop. A NEW HOP IS A NEW ROW; a row leaves only when the player can no longer make it.
++//
++// Sources: FLAT = movement's reach-logs (edge to edge, best of 3,000 to 10,000 searched tries); LEVEL = the Movement Audit's hoplogs
++// (`from` = where the run-up began, `to` = where he came to rest, or the target when `within` is 3.5).
++// `spin: 'today'` = made with the air spin's lift, which #493 takes away; 'any' = made without it.
++
++/** The air spin still lifts him. False once #493 is on main AND movement has re-measured the raised landings. */
++export const SPIN_LIFTS = true;
++
++export interface FlatHop { gap: number; rise: number; onto: 'solid' | 'terrain'; phase: boolean; spin: 'today' | 'any'; what: string; log: string }
++export interface LevelHop { seed: number; from: readonly number[]; to: readonly number[]; within: number; phase: boolean; spin: 'today' | 'any'; what: string; log: string }
++
++export const FLAT_HOPS: readonly FlatHop[] = [
++  { gap: 26, rise: 0, onto: 'solid', phase: false, spin: 'any', what: 'L4 3 x 3 m pier from rest', log: 'gorge-level-and-lower.txt:13' },
++  { gap: 27, rise: -1, onto: 'solid', phase: false, spin: 'any', what: 'L4 3 x 3 m pier from rest, landing 1 m lower', log: 'gorge-level-and-lower.txt:13' },
++  { gap: 37, rise: 0, onto: 'solid', phase: true, spin: 'any', what: 'L4 3 x 3 m pier from rest', log: 'gorge-level-and-lower.txt:14' },
++  { gap: 27.5, rise: 0, onto: 'solid', phase: false, spin: 'any', what: 'L1 open trail at a sprint', log: 'gorge-level-and-lower.txt:17' },
++  { gap: 29, rise: -1, onto: 'solid', phase: false, spin: 'any', what: 'L1 open trail at a sprint, landing 1 m lower', log: 'gorge-level-and-lower.txt:17' },
++  { gap: 38, rise: 0, onto: 'solid', phase: true, spin: 'any', what: 'L1 open trail at a sprint', log: 'gorge-level-and-lower.txt:18' },
++  { gap: 27, rise: 0, onto: 'solid', phase: false, spin: 'any', what: 'L2 8 m stub after a 90 degree turn', log: 'gorge-level-and-lower.txt:21' },
++  { gap: 28, rise: -1, onto: 'solid', phase: false, spin: 'any', what: 'L2 8 m stub after a 90 degree turn, landing 1 m lower', log: 'gorge-level-and-lower.txt:21' },
++  { gap: 38.5, rise: 0, onto: 'solid', phase: true, spin: 'any', what: 'L2 8 m stub after a 90 degree turn', log: 'gorge-level-and-lower.txt:22' },
++  { gap: 25, rise: 0, onto: 'solid', phase: false, spin: 'any', what: 'L3 4 m stub after a 90 degree turn', log: 'gorge-level-and-lower.txt:25' },
++  { gap: 26, rise: -1, onto: 'solid', phase: false, spin: 'any', what: 'L3 4 m stub after a 90 degree turn, landing 1 m lower', log: 'gorge-level-and-lower.txt:25' },
++  { gap: 37, rise: 0, onto: 'solid', phase: true, spin: 'any', what: 'L3 4 m stub after a 90 degree turn', log: 'gorge-level-and-lower.txt:26' },
++  { gap: 33.5, rise: -7, onto: 'solid', phase: false, spin: 'any', what: 'L5 open trail, landing 7 m LOWER', log: 'gorge-level-and-lower.txt:29' },
++  { gap: 42, rise: -7, onto: 'solid', phase: true, spin: 'any', what: 'L5 open trail, landing 7 m LOWER', log: 'gorge-level-and-lower.txt:30' },
++  { gap: 30.5, rise: -3, onto: 'solid', phase: false, spin: 'any', what: 'L5 open trail, landing 3 m LOWER', log: 'gorge-level-and-lower.txt:31' },
++  { gap: 41, rise: -3, onto: 'solid', phase: true, spin: 'any', what: 'L5 open trail, landing 3 m LOWER', log: 'gorge-level-and-lower.txt:32' },
++  { gap: 37, rise: -12, onto: 'solid', phase: false, spin: 'any', what: 'L5 open trail, landing 12 m LOWER', log: 'gorge-level-and-lower.txt:33' },
++  { gap: 45, rise: -12, onto: 'solid', phase: true, spin: 'any', what: 'L5 open trail, landing 12 m LOWER', log: 'gorge-level-and-lower.txt:34' },
++  { gap: 27, rise: 0, onto: 'solid', phase: false, spin: 'any', what: 'F8 8 m deck out of the bamboo', log: 'gorge-level-and-lower.txt:35' },
++  { gap: 28, rise: -1, onto: 'solid', phase: false, spin: 'any', what: 'F8 8 m deck out of the bamboo, landing 1 m lower', log: 'gorge-level-and-lower.txt:35' },
++  { gap: 38.5, rise: 0, onto: 'solid', phase: true, spin: 'any', what: 'F8 8 m deck out of the bamboo', log: 'gorge-level-and-lower.txt:36' },
++  { gap: 28, rise: 0, onto: 'solid', phase: false, spin: 'any', what: 'F4 4 m deck out of the bamboo', log: 'gorge-level-and-lower.txt:40' },
++  { gap: 29, rise: -1, onto: 'solid', phase: false, spin: 'any', what: 'F4 4 m deck out of the bamboo, landing 1 m lower', log: 'gorge-level-and-lower.txt:40' },
++  { gap: 27.5, rise: 0, onto: 'solid', phase: false, spin: 'any', what: 'F6 6 m deck out of the bamboo', log: 'gorge-level-and-lower.txt:44' },
++  { gap: 28.5, rise: -1, onto: 'solid', phase: false, spin: 'any', what: 'F6 6 m deck out of the bamboo, landing 1 m lower', log: 'gorge-level-and-lower.txt:44' },
++  { gap: 29.5, rise: 0, onto: 'solid', phase: false, spin: 'any', what: 'F12 12 m deck out of the bamboo', log: 'gorge-level-and-lower.txt:48' },
++  { gap: 30, rise: -1, onto: 'solid', phase: false, spin: 'any', what: 'F12 12 m deck out of the bamboo, landing 1 m lower', log: 'gorge-level-and-lower.txt:48' },
++  { gap: 21, rise: 3, onto: 'terrain', phase: false, spin: 'today', what: 'pier, standing, lip +3 m', log: 'raised-lip-todays-spin.txt:1' },
++  { gap: 25, rise: 3, onto: 'solid', phase: false, spin: 'today', what: 'pier, standing, lip +3 m', log: 'raised-lip-todays-spin.txt:2' },
++  { gap: 21, rise: 3.5, onto: 'terrain', phase: false, spin: 'today', what: 'pier, standing, lip +3.5 m', log: 'raised-lip-todays-spin.txt:3' },
++  { gap: 26, rise: 3.5, onto: 'solid', phase: false, spin: 'today', what: 'pier, standing, lip +3.5 m', log: 'raised-lip-todays-spin.txt:4' },
++  { gap: 25, rise: 2.5, onto: 'terrain', phase: false, spin: 'today', what: 'pier, standing, lip +2.5 m', log: 'raised-lip-todays-spin.txt:5' },
++  { gap: 24, rise: 2.5, onto: 'solid', phase: false, spin: 'today', what: 'pier, standing, lip +2.5 m', log: 'raised-lip-todays-spin.txt:6' },
++  { gap: 19, rise: 4, onto: 'terrain', phase: false, spin: 'today', what: 'pier, standing, lip +4 m', log: 'raised-lip-todays-spin.txt:7' },
++  { gap: 25, rise: 4, onto: 'solid', phase: false, spin: 'today', what: 'pier, standing, lip +4 m', log: 'raised-lip-todays-spin.txt:8' },
++  { gap: 17, rise: 4.5, onto: 'terrain', phase: false, spin: 'today', what: 'pier, standing, lip +4.5 m', log: 'raised-lip-todays-spin.txt:9' },
++  { gap: 23, rise: 4.5, onto: 'solid', phase: false, spin: 'today', what: 'pier, standing, lip +4.5 m', log: 'raised-lip-todays-spin.txt:10' },
++  { gap: 21, rise: 3, onto: 'terrain', phase: false, spin: 'today', what: 'stub, sprinting, lip +3 m', log: 'raised-lip-todays-spin.txt:11' },
++  { gap: 27, rise: 3, onto: 'solid', phase: false, spin: 'today', what: 'stub, sprinting, lip +3 m', log: 'raised-lip-todays-spin.txt:12' },
++  { gap: 22, rise: 3.5, onto: 'terrain', phase: false, spin: 'today', what: 'stub, sprinting, lip +3.5 m', log: 'raised-lip-todays-spin.txt:13' },
++  { gap: 25, rise: 3.5, onto: 'solid', phase: false, spin: 'today', what: 'stub, sprinting, lip +3.5 m', log: 'raised-lip-todays-spin.txt:14' },
++  { gap: 25, rise: 2.5, onto: 'terrain', phase: false, spin: 'today', what: 'stub, sprinting, lip +2.5 m', log: 'raised-lip-todays-spin.txt:15' },
++  { gap: 27, rise: 2.5, onto: 'solid', phase: false, spin: 'today', what: 'stub, sprinting, lip +2.5 m', log: 'raised-lip-todays-spin.txt:16' },
++  { gap: 21, rise: 4, onto: 'terrain', phase: false, spin: 'today', what: 'stub, sprinting, lip +4 m', log: 'raised-lip-todays-spin.txt:17' },
++  { gap: 24, rise: 4, onto: 'solid', phase: false, spin: 'today', what: 'stub, sprinting, lip +4 m', log: 'raised-lip-todays-spin.txt:18' },
++  { gap: 17, rise: 4.5, onto: 'terrain', phase: false, spin: 'today', what: 'stub, sprinting, lip +4.5 m', log: 'raised-lip-todays-spin.txt:19' },
++  { gap: 25, rise: 4.5, onto: 'solid', phase: false, spin: 'today', what: 'stub, sprinting, lip +4.5 m', log: 'raised-lip-todays-spin.txt:20' },
++  { gap: 20, rise: 3, onto: 'terrain', phase: false, spin: 'any', what: 'rock lip +3 m', log: 'raised-lip-3m-new-spin.txt:1' },
++  { gap: 17.3, rise: 3, onto: 'terrain', phase: false, spin: 'any', what: 'rock lip +3 m, two jumps and dash, no sword', log: 'raised-lip-ordinary.txt' },
++  { gap: 18.3, rise: 2.5, onto: 'terrain', phase: false, spin: 'any', what: 'rock lip +2.5 m, two jumps and dash, no sword', log: 'raised-lip-ordinary.txt' },
++  { gap: 22.6, rise: 3, onto: 'terrain', phase: true, spin: 'any', what: 'rock lip +3 m, two jumps, dash and one Phase step', log: 'raised-lip-ordinary.txt' },
++];
++
++export const LEVEL_HOPS: readonly LevelHop[] = [
++  { seed: 1, from: [44.0, 64.0, 488.6], to: [68.7, 65.8, 495.8], within: 1.5, phase: false, spin: 'today', what: 'gatehouse roof → ledge', log: 'k_gate_seed1.txt leg 1' },
++  { seed: 1, from: [74.7, 65.6, 509.3], to: [74, 61.5, 549], within: 3.5, phase: false, spin: 'today', what: 'ledge → past his seal (search A)', log: 'k_gate_seed1.txt leg 3' },
++  { seed: 1, from: [69.0, 65.8, 527.0], to: [74, 61.5, 549], within: 3.5, phase: false, spin: 'today', what: 'ledge → past his seal (search B)', log: 'k_gate_seed1.txt hop 3' },
++  { seed: 100, from: [44.5, 64.0, 489.1], to: [67.3, 65.6, 495.3], within: 1.5, phase: false, spin: 'today', what: 'gatehouse roof → ledge', log: 'k_gate_main.txt leg 1' },
++  { seed: 100, from: [70.0, 65.9, 530.5], to: [70.5, 62.7, 552.5], within: 3.5, phase: false, spin: 'today', what: 'ledge → past his seal', log: 'k_gate_main.txt hop 3' },
++  { seed: 100, from: [66.5, 65.5, 531.5], to: [70.5, 62.7, 552.5], within: 3.5, phase: false, spin: 'any', what: 'ledge → past his seal', log: 'k_gate_new.txt hop 3' },
++  { seed: 100, from: [-3.3, 75.5, 421.0], to: [16.1, 63.0, 451.9], within: 1.5, phase: false, spin: 'any', what: 'rock 1478 → run-rock 1780', log: 'k_round100.txt leg 3' },
++  { seed: 100, from: [16.1, 63.0, 451.9], to: [10.4, 63.0, 470.1], within: 1.5, phase: false, spin: 'any', what: 'run-rock 1780 → the bank', log: 'k_round100.txt leg 4' },
++  { seed: 100, from: [10.4, 63.0, 470.1], to: [30.8, 65.2, 469.1], within: 1.5, phase: false, spin: 'any', what: 'the bank → the east bank', log: 'k_round100.txt leg 5' },
++  { seed: 100, from: [30.8, 65.2, 469.1], to: [44.0, 64.0, 489.1], within: 3.5, phase: false, spin: 'any', what: 'the east bank → gatehouse roof', log: 'k_round100.txt leg 6' },
++  { seed: 1, from: [-24.0, 13.8, -127.0], to: [-23.18, 17.92, -102.57], within: 1.5, phase: true, spin: 'today', what: 'the King\'s parapet → the shelf past his seal', log: 'k_king1.txt' },
++];
++
++const made = (h: { spin: 'today' | 'any' }): boolean => SPIN_LIFTS || h.spin === 'any';
++export const flatHops = (): FlatHop[] => FLAT_HOPS.filter(made);
++export const levelHops = (): LevelHop[] => LEVEL_HOPS.filter(made);
++
++/** The longest gap (m, edge to edge) he has crossed onto a landing `rise` m up or HIGHER (what he lands on up there he lands on
++ *  lower down), 0 if none. A hop onto bare earth holds for a solid too, and one without Phase holds with it. */
++export function realReach(rise: number, onto: 'solid' | 'terrain', phase: boolean): number {
++  let best = 0;
++  for (const h of FLAT_HOPS) if (made(h) && h.rise >= rise - 1e-9 && (onto === 'solid' || h.onto === 'terrain') && (phase || !h.phase)) best = Math.max(best, h.gap);
++  return best;
++}
++/** The highest bare earth (m over the take-off) he has landed on from the air. */
++export const realEarthRise = (): number => Math.max(0, ...flatHops().filter((h) => h.onto === 'terrain').map((h) => h.rise));

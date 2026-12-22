@@ -1,0 +1,718 @@
+{
+"flat": [
+{
+"what": "L4 3 x 3 m pier from rest",
+"gap": 26.0,
+"rise": 0,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "36/160",
+"log": "gorge-level-and-lower.txt:13"
+},
+{
+"what": "L4 3 x 3 m pier from rest, landing 1 m lower",
+"gap": 27.0,
+"rise": -1,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "28/160",
+"log": "gorge-level-and-lower.txt:13"
+},
+{
+"what": "L4 3 x 3 m pier from rest",
+"gap": 37.0,
+"rise": 0,
+"onto": "solid",
+"phase": true,
+"spin": "new",
+"crossed": "5/160",
+"log": "gorge-level-and-lower.txt:14"
+},
+{
+"what": "L1 open trail at a sprint",
+"gap": 27.5,
+"rise": 0,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "84/160",
+"log": "gorge-level-and-lower.txt:17"
+},
+{
+"what": "L1 open trail at a sprint, landing 1 m lower",
+"gap": 29.0,
+"rise": -1,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "4/160",
+"log": "gorge-level-and-lower.txt:17"
+},
+{
+"what": "L1 open trail at a sprint",
+"gap": 38.0,
+"rise": 0,
+"onto": "solid",
+"phase": true,
+"spin": "new",
+"crossed": "2/160",
+"log": "gorge-level-and-lower.txt:18"
+},
+{
+"what": "L2 8 m stub after a 90 degree turn",
+"gap": 27.0,
+"rise": 0,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "2/160",
+"log": "gorge-level-and-lower.txt:21"
+},
+{
+"what": "L2 8 m stub after a 90 degree turn, landing 1 m lower",
+"gap": 28.0,
+"rise": -1,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "2/160",
+"log": "gorge-level-and-lower.txt:21"
+},
+{
+"what": "L2 8 m stub after a 90 degree turn",
+"gap": 38.5,
+"rise": 0,
+"onto": "solid",
+"phase": true,
+"spin": "new",
+"crossed": "15/160",
+"log": "gorge-level-and-lower.txt:22"
+},
+{
+"what": "L3 4 m stub after a 90 degree turn",
+"gap": 25.0,
+"rise": 0,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "71/160",
+"log": "gorge-level-and-lower.txt:25"
+},
+{
+"what": "L3 4 m stub after a 90 degree turn, landing 1 m lower",
+"gap": 26.0,
+"rise": -1,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "62/160",
+"log": "gorge-level-and-lower.txt:25"
+},
+{
+"what": "L3 4 m stub after a 90 degree turn",
+"gap": 37.0,
+"rise": 0,
+"onto": "solid",
+"phase": true,
+"spin": "new",
+"crossed": "1/160",
+"log": "gorge-level-and-lower.txt:26"
+},
+{
+"what": "L5 open trail, landing 7 m LOWER",
+"gap": 33.5,
+"rise": -7.0,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "38/160",
+"log": "gorge-level-and-lower.txt:29"
+},
+{
+"what": "L5 open trail, landing 7 m LOWER",
+"gap": 42.0,
+"rise": -7.0,
+"onto": "solid",
+"phase": true,
+"spin": "new",
+"crossed": "65/160",
+"log": "gorge-level-and-lower.txt:30"
+},
+{
+"what": "L5 open trail, landing 3 m LOWER",
+"gap": 30.5,
+"rise": -3.0,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "15/160",
+"log": "gorge-level-and-lower.txt:31"
+},
+{
+"what": "L5 open trail, landing 3 m LOWER",
+"gap": 41.0,
+"rise": -3.0,
+"onto": "solid",
+"phase": true,
+"spin": "new",
+"crossed": "19/160",
+"log": "gorge-level-and-lower.txt:32"
+},
+{
+"what": "L5 open trail, landing 12 m LOWER",
+"gap": 37.0,
+"rise": -12.0,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "28/160",
+"log": "gorge-level-and-lower.txt:33"
+},
+{
+"what": "L5 open trail, landing 12 m LOWER",
+"gap": 45.0,
+"rise": -12.0,
+"onto": "solid",
+"phase": true,
+"spin": "new",
+"crossed": "78/160",
+"log": "gorge-level-and-lower.txt:34"
+},
+{
+"what": "F8 8 m deck out of the bamboo",
+"gap": 27.0,
+"rise": 0,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "9/160",
+"log": "gorge-level-and-lower.txt:35"
+},
+{
+"what": "F8 8 m deck out of the bamboo, landing 1 m lower",
+"gap": 28.0,
+"rise": -1,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "2/160",
+"log": "gorge-level-and-lower.txt:35"
+},
+{
+"what": "F8 8 m deck out of the bamboo",
+"gap": 38.5,
+"rise": 0,
+"onto": "solid",
+"phase": true,
+"spin": "new",
+"crossed": "5/160",
+"log": "gorge-level-and-lower.txt:36"
+},
+{
+"what": "F4 4 m deck out of the bamboo",
+"gap": 28.0,
+"rise": 0,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "1/160",
+"log": "gorge-level-and-lower.txt:40"
+},
+{
+"what": "F4 4 m deck out of the bamboo, landing 1 m lower",
+"gap": 29.0,
+"rise": -1,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "3/160",
+"log": "gorge-level-and-lower.txt:40"
+},
+{
+"what": "F6 6 m deck out of the bamboo",
+"gap": 27.5,
+"rise": 0,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "31/160",
+"log": "gorge-level-and-lower.txt:44"
+},
+{
+"what": "F6 6 m deck out of the bamboo, landing 1 m lower",
+"gap": 28.5,
+"rise": -1,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "32/160",
+"log": "gorge-level-and-lower.txt:44"
+},
+{
+"what": "F12 12 m deck out of the bamboo",
+"gap": 29.5,
+"rise": 0,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "1/160",
+"log": "gorge-level-and-lower.txt:48"
+},
+{
+"what": "F12 12 m deck out of the bamboo, landing 1 m lower",
+"gap": 30.0,
+"rise": -1,
+"onto": "solid",
+"phase": false,
+"spin": "new",
+"crossed": "3/160",
+"log": "gorge-level-and-lower.txt:48"
+},
+{
+"what": "pier, standing, lip +3 m",
+"gap": 21.0,
+"rise": 3.0,
+"onto": "terrain",
+"phase": false,
+"spin": "today",
+"crossed": "34/240",
+"log": "raised-lip-todays-spin.txt:1"
+},
+{
+"what": "pier, standing, lip +3 m",
+"gap": 25.0,
+"rise": 3.0,
+"onto": "solid",
+"phase": false,
+"spin": "today",
+"crossed": "3/240",
+"log": "raised-lip-todays-spin.txt:2"
+},
+{
+"what": "pier, standing, lip +3.5 m",
+"gap": 21.0,
+"rise": 3.5,
+"onto": "terrain",
+"phase": false,
+"spin": "today",
+"crossed": "41/240",
+"log": "raised-lip-todays-spin.txt:3"
+},
+{
+"what": "pier, standing, lip +3.5 m",
+"gap": 26.0,
+"rise": 3.5,
+"onto": "solid",
+"phase": false,
+"spin": "today",
+"crossed": "16/240",
+"log": "raised-lip-todays-spin.txt:4"
+},
+{
+"what": "pier, standing, lip +2.5 m",
+"gap": 25.0,
+"rise": 2.5,
+"onto": "terrain",
+"phase": false,
+"spin": "today",
+"crossed": "6/240",
+"log": "raised-lip-todays-spin.txt:5"
+},
+{
+"what": "pier, standing, lip +2.5 m",
+"gap": 24.0,
+"rise": 2.5,
+"onto": "solid",
+"phase": false,
+"spin": "today",
+"crossed": "36/240",
+"log": "raised-lip-todays-spin.txt:6"
+},
+{
+"what": "pier, standing, lip +4 m",
+"gap": 19.0,
+"rise": 4.0,
+"onto": "terrain",
+"phase": false,
+"spin": "today",
+"crossed": "32/240",
+"log": "raised-lip-todays-spin.txt:7"
+},
+{
+"what": "pier, standing, lip +4 m",
+"gap": 25.0,
+"rise": 4.0,
+"onto": "solid",
+"phase": false,
+"spin": "today",
+"crossed": "4/240",
+"log": "raised-lip-todays-spin.txt:8"
+},
+{
+"what": "pier, standing, lip +4.5 m",
+"gap": 17.0,
+"rise": 4.5,
+"onto": "terrain",
+"phase": false,
+"spin": "today",
+"crossed": "2/240",
+"log": "raised-lip-todays-spin.txt:9"
+},
+{
+"what": "pier, standing, lip +4.5 m",
+"gap": 23.0,
+"rise": 4.5,
+"onto": "solid",
+"phase": false,
+"spin": "today",
+"crossed": "26/240",
+"log": "raised-lip-todays-spin.txt:10"
+},
+{
+"what": "stub, sprinting, lip +3 m",
+"gap": 21.0,
+"rise": 3.0,
+"onto": "terrain",
+"phase": false,
+"spin": "today",
+"crossed": "13/240",
+"log": "raised-lip-todays-spin.txt:11"
+},
+{
+"what": "stub, sprinting, lip +3 m",
+"gap": 27.0,
+"rise": 3.0,
+"onto": "solid",
+"phase": false,
+"spin": "today",
+"crossed": "8/240",
+"log": "raised-lip-todays-spin.txt:12"
+},
+{
+"what": "stub, sprinting, lip +3.5 m",
+"gap": 22.0,
+"rise": 3.5,
+"onto": "terrain",
+"phase": false,
+"spin": "today",
+"crossed": "1/240",
+"log": "raised-lip-todays-spin.txt:13"
+},
+{
+"what": "stub, sprinting, lip +3.5 m",
+"gap": 25.0,
+"rise": 3.5,
+"onto": "solid",
+"phase": false,
+"spin": "today",
+"crossed": "24/240",
+"log": "raised-lip-todays-spin.txt:14"
+},
+{
+"what": "stub, sprinting, lip +2.5 m",
+"gap": 25.0,
+"rise": 2.5,
+"onto": "terrain",
+"phase": false,
+"spin": "today",
+"crossed": "1/240",
+"log": "raised-lip-todays-spin.txt:15"
+},
+{
+"what": "stub, sprinting, lip +2.5 m",
+"gap": 27.0,
+"rise": 2.5,
+"onto": "solid",
+"phase": false,
+"spin": "today",
+"crossed": "19/240",
+"log": "raised-lip-todays-spin.txt:16"
+},
+{
+"what": "stub, sprinting, lip +4 m",
+"gap": 21.0,
+"rise": 4.0,
+"onto": "terrain",
+"phase": false,
+"spin": "today",
+"crossed": "2/240",
+"log": "raised-lip-todays-spin.txt:17"
+},
+{
+"what": "stub, sprinting, lip +4 m",
+"gap": 24.0,
+"rise": 4.0,
+"onto": "solid",
+"phase": false,
+"spin": "today",
+"crossed": "42/240",
+"log": "raised-lip-todays-spin.txt:18"
+},
+{
+"what": "stub, sprinting, lip +4.5 m",
+"gap": 17.0,
+"rise": 4.5,
+"onto": "terrain",
+"phase": false,
+"spin": "today",
+"crossed": "7/240",
+"log": "raised-lip-todays-spin.txt:19"
+},
+{
+"what": "stub, sprinting, lip +4.5 m",
+"gap": 25.0,
+"rise": 4.5,
+"onto": "solid",
+"phase": false,
+"spin": "today",
+"crossed": "1/240",
+"log": "raised-lip-todays-spin.txt:20"
+},
+{
+"what": "rock lip +3 m",
+"gap": 20.0,
+"rise": 3,
+"onto": "terrain",
+"phase": false,
+"spin": "new",
+"crossed": "3/400",
+"log": "raised-lip-3m-new-spin.txt:1"
+},
+{
+"what": "rock lip +3 m, two jumps and dash, no sword",
+"gap": 17.3,
+"rise": 3,
+"onto": "terrain",
+"phase": false,
+"spin": "none",
+"crossed": "best",
+"log": "raised-lip-ordinary.txt"
+},
+{
+"what": "rock lip +2.5 m, two jumps and dash, no sword",
+"gap": 18.3,
+"rise": 2.5,
+"onto": "terrain",
+"phase": false,
+"spin": "none",
+"crossed": "best",
+"log": "raised-lip-ordinary.txt"
+},
+{
+"what": "rock lip +3 m, two jumps, dash and one Phase step",
+"gap": 22.6,
+"rise": 3,
+"onto": "terrain",
+"phase": true,
+"spin": "none",
+"crossed": "best",
+"log": "raised-lip-ordinary.txt"
+},
+{
+"what": "a built edge 6.6 m above the take-off, beside it",
+"gap": 0.5,
+"rise": 6.6,
+"onto": "solid",
+"phase": false,
+"spin": "today",
+"crossed": "stood on",
+"log": "movement 548f4686 (4): 2cb04000"
+}
+],
+"level": [
+{
+"what": "gatehouse roof → ledge",
+"seed": 1,
+"from": [
+44.0,
+64.0,
+488.6
+],
+"to": [
+68.7,
+65.8,
+495.8
+],
+"phase": false,
+"spin": "today",
+"log": "k_gate_seed1.txt leg 1"
+},
+{
+"what": "ledge → past his seal (search A)",
+"seed": 1,
+"from": [
+74.7,
+65.6,
+509.3
+],
+"to": [
+74,
+61.5,
+549
+],
+"phase": false,
+"spin": "today",
+"log": "k_gate_seed1.txt leg 3",
+"near": 3.5
+},
+{
+"what": "ledge → past his seal (search B)",
+"seed": 1,
+"from": [
+69.0,
+65.8,
+527.0
+],
+"to": [
+74,
+61.5,
+549
+],
+"phase": false,
+"spin": "today",
+"log": "k_gate_seed1.txt hop 3",
+"near": 3.5
+},
+{
+"what": "gatehouse roof → ledge",
+"seed": 100,
+"from": [
+44.5,
+64.0,
+489.1
+],
+"to": [
+67.3,
+65.6,
+495.3
+],
+"phase": false,
+"spin": "today",
+"log": "k_gate_main.txt leg 1"
+},
+{
+"what": "ledge → past his seal",
+"seed": 100,
+"from": [
+70.0,
+65.9,
+530.5
+],
+"to": [
+70.5,
+62.7,
+552.5
+],
+"phase": false,
+"spin": "today",
+"log": "k_gate_main.txt hop 3",
+"near": 3.5
+},
+{
+"what": "ledge → past his seal",
+"seed": 100,
+"from": [
+66.5,
+65.5,
+531.5
+],
+"to": [
+70.5,
+62.7,
+552.5
+],
+"phase": false,
+"spin": "new",
+"log": "k_gate_new.txt hop 3",
+"near": 3.5
+},
+{
+"what": "rock 1478 → run-rock 1780",
+"seed": 100,
+"from": [
+-3.3,
+75.5,
+421.0
+],
+"to": [
+16.1,
+63.0,
+451.9
+],
+"phase": false,
+"spin": "new",
+"log": "k_round100.txt leg 3"
+},
+{
+"what": "run-rock 1780 → the bank",
+"seed": 100,
+"from": [
+16.1,
+63.0,
+451.9
+],
+"to": [
+10.4,
+63.0,
+470.1
+],
+"phase": false,
+"spin": "new",
+"log": "k_round100.txt leg 4"
+},
+{
+"what": "the bank → the east bank",
+"seed": 100,
+"from": [
+10.4,
+63.0,
+470.1
+],
+"to": [
+30.8,
+65.2,
+469.1
+],
+"phase": false,
+"spin": "new",
+"log": "k_round100.txt leg 5"
+},
+{
+"what": "the east bank → gatehouse roof",
+"seed": 100,
+"from": [
+30.8,
+65.2,
+469.1
+],
+"to": [
+44.0,
+64.0,
+489.1
+],
+"phase": false,
+"spin": "new",
+"log": "k_round100.txt leg 6",
+"near": 3.5
+},
+{
+"what": "the King's parapet → the shelf past his seal",
+"seed": 1,
+"from": [
+-24.0,
+13.8,
+-127.0
+],
+"to": [
+-23.18,
+17.92,
+-102.57
+],
+"phase": true,
+"spin": "today",
+"log": "k_king1.txt"
+}
+]
+}
