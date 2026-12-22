@@ -14,6 +14,7 @@
 import type { Level } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { yawOf } from '../core/math';
+import { RETURN_POSE } from '../mechanics/shared/tuning';
 
 export interface DebugSection {
   id: string;
@@ -26,18 +27,49 @@ export interface DebugSection {
 
 export interface GroundProbe {
   terrainHeight(x: number, z: number): number;
-  groundHeight(x: number, z: number, fromY?: number): { y: number };
+  groundHeight(x: number, z: number, fromY?: number): { y: number; solid?: { slideTop?: boolean } | null };
+  /** (optional: PhysicsWorld has it) the FULL-FOOTPRINT check — one idle physics step of a standing body there must not
+   *  stop on a slideTop cap (#470: a cap smaller than any sample spacing is still found) */
+  moveAndCollide?(body: { pos: Vec3; vel: Vec3; radius: number; height: number }, dt: number, opts?: { wasGrounded?: boolean; stepHeight?: number; snapDown?: number }): unknown;
+}
+
+/** #470: does one idle physics step of a standing body with its feet at `p` stop on a slideTop cap anywhere under its
+ *  full footprint (core's `capStop`)? False when the probe cannot step bodies. */
+function capUnder(probe: GroundProbe, p: Vec3): boolean {
+  if (!probe.moveAndCollide) return false;
+  const body = { pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, radius: RETURN_POSE.radius, height: RETURN_POSE.height };
+  const c = probe.moveAndCollide(body, 1 / 60, { wasGrounded: true, stepHeight: RETURN_POSE.maxLift, snapDown: 0.3 }) as { capStop?: unknown } | undefined;
+  return !!c?.capStop;
 }
 
 const center = (b: { min: Vec3; max: Vec3 }): Vec3 => ({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 });
 
 /** Stand at (x, z): the highest walkable surface at most a little above `hintY` (so a hint at a lower floor never
- *  picks the roof above it), or the top surface near the terrain when there is no hint. */
-export function groundAt(probe: GroundProbe, x: number, z: number, hintY?: number): Vec3 {
-  const from = hintY !== undefined ? hintY + 0.6 : probe.terrainHeight(x, z) + 2.5;
-  const g = probe.groundHeight(x, z, from);
-  const y = Number.isFinite(g.y) ? g.y : probe.terrainHeight(x, z);
-  return { x, y: y + 0.05, z };
+ *  picks the roof above it), or the top surface near the terrain when there is no hint. A slideTop cap there is no
+ *  footing (#470): the nearest point on rings 0.5–3 m round (x, z) whose surface is not a cap, never the terrain
+ *  beneath the cap; null when there is none. */
+export function groundAt(probe: GroundProbe, x: number, z: number, hintY?: number): Vec3 | null {
+  const at = (px: number, pz: number): Vec3 | null => {
+    const from = hintY !== undefined ? hintY + 0.6 : probe.terrainHeight(px, pz) + 2.5;
+    const g = probe.groundHeight(px, pz, from);
+    if (g.solid?.slideTop) return null;
+    const y = Number.isFinite(g.y) ? g.y : probe.terrainHeight(px, pz);
+    const p = { x: px, y: y + 0.05, z: pz };
+    // (the full footprint, not the centre sample: a cap between samples is no footing either)
+    if (capUnder(probe, { x: px, y: y + 0.001, z: pz }) || capUnder(probe, p)) return null;
+    return p;
+  };
+  const here = at(x, z);
+  if (here) return here;
+  for (let r = 0.5; r <= 3 + 1e-9; r += 0.5) {
+    const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const p = at(x + Math.cos(a) * r, z + Math.sin(a) * r);
+      if (p) return p;
+    }
+  }
+  return null;
 }
 
 /** Every jump target the level offers, in route order: start, authored sections, then per fort (outside the gate and
@@ -46,7 +78,8 @@ export function debugSections(level: Level, probe: GroundProbe): DebugSection[] 
   const out: DebugSection[] = [];
   out.push({ id: 'start', name: 'Run start', pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw, fortsBefore: 0 });
   for (const s of level.sections ?? []) {
-    out.push({ id: s.id, name: s.name, pos: groundAt(probe, s.pos.x, s.pos.z, s.pos.y), yaw: s.yaw, fortsBefore: clampSkip(level, s.skip ?? 0) });
+    const pos = groundAt(probe, s.pos.x, s.pos.z, s.pos.y);
+    if (pos) out.push({ id: s.id, name: s.name, pos, yaw: s.yaw, fortsBefore: clampSkip(level, s.skip ?? 0) });
   }
   level.forts.forEach((f, i) => {
     const court = center(f.courtyard);
@@ -65,12 +98,13 @@ export function debugSections(level: Level, probe: GroundProbe): DebugSection[] 
     const outside = groundAt(probe, door.x + ox * 8, door.z + oz * 8, door.y);
     const inside = groundAt(probe, door.x - ox * 6, door.z - oz * 6, f.courtyard.min.y);
     const facing = (p: Vec3) => yawOf({ x: court.x - p.x, y: 0, z: court.z - p.z });
-    out.push({ id: `boss${i + 1}`, name: `${f.name}: outside the gate`, pos: outside, yaw: facing(outside), fortsBefore: i });
-    if (closed) return;
+    if (outside) out.push({ id: `boss${i + 1}`, name: `${f.name}: outside the gate`, pos: outside, yaw: facing(outside), fortsBefore: i });
+    if (closed || !inside) return;
     out.push({ id: `arena${i + 1}`, name: `${f.name}: inside the arena`, pos: inside, yaw: facing(inside), fortsBefore: i });
   });
   for (const c of level.checkpoints) {
-    out.push({ id: `cp${c.id}`, name: `Checkpoint ${c.id}`, pos: groundAt(probe, c.pos.x, c.pos.z, c.pos.y), yaw: level.spawns.playerYaw, fortsBefore: 0 });
+    const pos = groundAt(probe, c.pos.x, c.pos.z, c.pos.y);
+    if (pos) out.push({ id: `cp${c.id}`, name: `Checkpoint ${c.id}`, pos, yaw: level.spawns.playerYaw, fortsBefore: 0 });
   }
   return out;
 }
@@ -95,7 +129,12 @@ export function resolveDebugStart(params: URLSearchParams, level: Level, probe: 
       console.warn(`[debug start] ?at=${at} is not a point inside the level bounds; starting normally`);
       return null;
     }
-    sec = { id: at, name: `(${at})`, pos: groundAt(probe, x, z, y), yaw: level.spawns.playerYaw, fortsBefore: 0 };
+    const pos = groundAt(probe, x, z, y);
+    if (!pos) {
+      console.warn(`[debug start] ?at=${at} has no footing (a slideTop cap with none within 3 m); starting normally`);
+      return null;
+    }
+    sec = { id: at, name: `(${at})`, pos, yaw: level.spawns.playerYaw, fortsBefore: 0 };
   } else {
     sec = debugSections(level, probe).find((s) => s.id === at) ?? null;
     if (!sec) {

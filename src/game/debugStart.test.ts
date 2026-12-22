@@ -76,8 +76,8 @@ describe('debug start review regressions (#96)', () => {
       terrainHeight: () => 0,
       groundHeight: (_x: number, _z: number, fromY = Infinity) => ({ y: Math.max(...surfaces.filter((s) => s <= fromY)) }),
     };
-    expect(groundAt(probe, 0, 0, 50).y).toBeCloseTo(50.05);
-    expect(groundAt(probe, 0, 0, 52.3).y).toBeCloseTo(52.35);
+    expect(groundAt(probe, 0, 0, 50)!.y).toBeCloseTo(50.05);
+    expect(groundAt(probe, 0, 0, 52.3)!.y).toBeCloseTo(52.35);
   });
 
   it('checkpoints and raw coordinates skip nothing unless &skip= says so; bossN skips the forts before it', () => {
@@ -147,5 +147,52 @@ describe('a closed (seal-only) fort', () => {
     const d = Math.hypot(boss!.pos.x - c.x, boss!.pos.z - c.z);
     expect(d).toBeGreaterThan(6);
     expect(d).toBeLessThan(10);
+  });
+
+  it('#470: ?at=x,y,z or ?at=cpN over a slideTop cap never stands on the cap or the terrain beneath it: footing beside it, else no start', async () => {
+    const { terrainFromFn } = await import('../core/terrain');
+    const { box3 } = await import('../core/math');
+    const mk = (walled: boolean) => {
+      const level = buildRiverValley();
+      level.terrain = terrainFromFn(-60, -60, 1, 121, 121, () => 0);
+      level.solids = [{ id: 9001, box: box3(-0.6, 0, -0.6, 0.6, 1, 0.6), material: 'stone', slideTop: true } as (typeof level.solids)[number]];
+      // (walled: every point within 3 m round it is another cap — no footing anywhere near)
+      if (walled) for (let x = -4; x < 4; x += 1.2) for (let z = -4; z < 4; z += 1.2) level.solids.push({ id: 9100 + level.solids.length, box: box3(x, 0, z, x + 1.2, 1, z + 1.2), material: 'stone', slideTop: true } as (typeof level.solids)[number]);
+      level.checkpoints = [{ id: 1, pos: { x: 0, y: 1, z: 0 }, yaw: 0 }];
+      level.forts = [];
+      level.sections = [];
+      return level;
+    };
+    const level = mk(false);
+    const phys = new PhysicsWorld(level);
+    for (const at of ['0,1,0', 'cp1']) {
+      const sec = resolveDebugStart(new URLSearchParams(`at=${at}`), level, phys);
+      expect(sec, at).not.toBeNull();
+      const p = sec!.pos;
+      expect(Math.abs(p.x) < 0.6 && Math.abs(p.z) < 0.6, `${at}: not over the cap`).toBe(false);
+      expect(phys.groundHeight(p.x, p.z, p.y + 0.5).solid?.slideTop ?? false).toBe(false);
+      expect(p.y).toBeLessThan(0.1);
+    }
+    const walled = mk(true);
+    const wphys = new PhysicsWorld(walled);
+    expect(resolveDebugStart(new URLSearchParams('at=0,1,0'), walled, wphys)).toBeNull();
+    expect(debugSections(walled, wphys).some((s) => s.id === 'cp1')).toBe(false);
+  });
+
+  it("#470, the reviewer's repro: ?at=0,0,0 beside an off-centre flagged chip (between the centre and corner samples) is moved off it — the full footprint's idle step reports no capStop there", async () => {
+    const { terrainFromFn } = await import('../core/terrain');
+    const { box3 } = await import('../core/math');
+    const level = buildRiverValley();
+    level.terrain = terrainFromFn(-60, -60, 1, 121, 121, () => 0);
+    level.solids = [{ id: 9301, box: box3(0.11, 0, 0.06, 0.27, 0.0495, 0.22), material: 'stone', slideTop: true } as (typeof level.solids)[number]];
+    level.forts = [];
+    level.sections = [];
+    const phys = new PhysicsWorld(level);
+    const sec = resolveDebugStart(new URLSearchParams('at=0,0,0'), level, phys);
+    expect(sec).not.toBeNull();
+    const body = { pos: { ...sec!.pos }, vel: { x: 0, y: 0, z: 0 }, radius: 0.35, height: 1.7 };
+    const c = phys.moveAndCollide(body, 1 / 60, { wasGrounded: true, stepHeight: 0.4, snapDown: 0.3 });
+    expect(c.capStop ?? null).toBeNull();
+    expect(Math.hypot(sec!.pos.x, sec!.pos.z)).toBeGreaterThan(0.1); // (not the rejected pose)
   });
 });

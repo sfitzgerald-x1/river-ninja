@@ -40,25 +40,33 @@ describe('resume pose', () => {
     const pt = resumePoint(level, 3, { pos: level.spawns.player, yaw: level.spawns.playerYaw });
     expect(pt).toMatchObject({ shrineId: 3, yaw: 2, name: 'Hamlet shrine' });
     // stored pose valid → used
-    const good = resolveResumePose(ph, pt, { x: 1, y: 0, z: 5 });
+    const good = resolveResumePose(ph, pt, { x: 1, y: 0, z: 5 }, level.spawns.player);
     expect(good.source).toBe('stored');
     expect(good.pos.x).toBeCloseTo(1);
     // stored pose in the pit → the shrine's own position
-    const bad = resolveResumePose(ph, pt, { x: 15, y: 0, z: 0 });
+    const bad = resolveResumePose(ph, pt, { x: 15, y: 0, z: 0 }, level.spawns.player);
     expect(bad.source).toBe('point');
     expect(bad.pos.x).toBeCloseTo(0);
     expect(bad.pos.z).toBeCloseTo(5);
     // a shrine authored at the pit's edge: the nearest valid pose around it
-    const edge = resolveResumePose(ph, { ...pt, pos: { x: 9.8, y: 0, z: 0 } }, null);
+    const edge = resolveResumePose(ph, { ...pt, pos: { x: 9.8, y: 0, z: 0 } }, null, level.spawns.player);
     expect(edge.source).toBe('point');
     expect(validReturnPose(ph, edge.pos)).not.toBeNull();
     expect(Math.hypot(edge.pos.x - 9.8, edge.pos.z)).toBeLessThanOrEqual(3 + 1e-6);
-    // nothing valid within reach (deep inside the pit): as authored
-    const pit = resolveResumePose(ph, { ...pt, pos: { x: 15, y: 0, z: 0 } }, null);
-    expect(pit.source).toBe('authored');
-    expect(pit.pos).toEqual({ x: 15, y: 0, z: 0 });
+    // nothing valid within reach (deep inside the pit): never the rejected pose — the level's spawn, validated (#470)
+    const pit = resolveResumePose(ph, { ...pt, pos: { x: 15, y: 0, z: 0 } }, null, level.spawns.player);
+    expect(pit.source).toBe('spawn');
+    expect(validReturnPose(ph, pit.pos)).not.toBeNull();
+    // … the previous shrine first when it validates
+    const prev = resolveResumePose(ph, { ...pt, pos: { x: 15, y: 0, z: 0 } }, null, level.spawns.player, { x: -5, y: 0, z: 0 });
+    expect(prev.source).toBe('previous');
+    expect(prev.pos.x).toBeCloseTo(-5);
+    // … and if nothing at all validates, the level's player spawn as authored (the level validator guarantees it)
+    const none = resolveResumePose(ph, { ...pt, pos: { x: 15, y: 0, z: 0 } }, null, { x: 16, y: 0, z: 0 }, { x: 14, y: 0, z: 0 });
+    expect(none.source).toBe('spawnAuthored');
+    expect(none.pos).toEqual({ x: 16, y: 0, z: 0 });
     // a valid stored pose far from the shrine's current position (the shrine moved since the save) is stale
-    const moved = resolveResumePose(ph, pt, { x: -25, y: 0, z: 5 });
+    const moved = resolveResumePose(ph, pt, { x: -25, y: 0, z: 5 }, level.spawns.player);
     expect(validReturnPose(ph, { x: -25, y: 0, z: 5 })).not.toBeNull();
     expect(moved.source).toBe('point');
     expect(moved.pos.x).toBeCloseTo(0);
@@ -238,5 +246,27 @@ describe('fort group respawn', () => {
     expect(log).toEqual(['retire 500', 'retire 501', 'release 500', 'release 501', 'spawn (roster 1,101)']);
     expect(log.some((l) => l.startsWith('step'))).toBe(false);
     expect(host.actors.map((a) => a.id)).toEqual([1, 101, 500, 501]);
+  });
+
+  it('#470: a slideTop cap lying between the five footprint samples is caught by the settle step (rejected); its unflagged twin is not', () => {
+    for (const slideTop of [false, true]) {
+      const level = flatLevel();
+      level.solids.push({ id: 9, box: box3(0.11, 0, 0.06, 0.27, 0.0015, 0.22), material: 'stone', ...(slideTop ? { slideTop } : {}) } as Level['solids'][number]);
+      const ph = new PhysicsWorld(level);
+      if (slideTop) expect(validReturnPose(ph, { x: 0, y: 0, z: 0 })).toBeNull();
+      else expect(validReturnPose(ph, { x: 0, y: 0, z: 0 })).not.toBeNull();
+    }
+  });
+  it('#470: a shrine authored ON a cap resumes on validated ground beside it, never on the cap or the terrain beneath it', () => {
+    const shrine: Checkpoint = { id: 4, pos: { x: 0, y: 1, z: 25 }, shrine: true, yaw: 0 };
+    const level = flatLevel([shrine]);
+    level.solids.push({ id: 9, box: box3(-0.6, 0, 24.4, 0.6, 1, 25.6), material: 'stone', slideTop: true } as Level['solids'][number]);
+    const ph = new PhysicsWorld(level);
+    const pt = resumePoint(level, 4, { pos: level.spawns.player, yaw: level.spawns.playerYaw });
+    const pose = resolveResumePose(ph, pt, { x: 0, y: 1, z: 25 }, level.spawns.player);
+    expect(validReturnPose(ph, pose.pos)).not.toBeNull();
+    const onCapColumn = Math.abs(pose.pos.x) < 0.6 + 0.35 && Math.abs(pose.pos.z - 25) < 0.6 + 0.35;
+    expect(onCapColumn).toBe(false);
+    expect(pose.pos.y).toBeLessThan(0.05);
   });
 });
