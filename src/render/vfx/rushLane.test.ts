@@ -67,7 +67,7 @@ describe('rushLane: the drawn ground is the ground that hurts', () => {
     expect({ bare, sunk, worst }).toEqual({ bare: 0, sunk: 0, worst: 0 });
   }, 60000);
   /** The game's own physics over flat ground, with these boxes on it: [centre x, centre z, size x, size z, top, foot]. */
-  const world = (boxes: number[][]) => new PhysicsWorld({ ...makeTestLevel(), terrain: terrainFromFn(-30, -30, 2, 40, 40, () => 0), zones: [], solids: boxes.map(([x, z, w, d, top, foot = 0], i) => ({ id: i + 1, material: 'wood', box: { min: v3(x - w / 2, foot, z - d / 2), max: v3(x + w / 2, top, z + d / 2) } }) as Solid) } as Level);
+  const world = (boxes: number[][], land: Land = () => 0) => new PhysicsWorld({ ...makeTestLevel(), terrain: terrainFromFn(-30, -30, 2, 40, 40, land), zones: [], solids: boxes.map(([x, z, w, d, top, foot = 0], i) => ({ id: i + 1, material: 'wood', box: { min: v3(x - w / 2, foot, z - d / 2), max: v3(x + w / 2, top, z + d / 2) } }) as Solid) } as Level);
   it.each([
     ['a plank 0.3 m high and 6 cm wide', [[4.3, 6.4, 8, 0.06, 0.3]]], ['the same, the other way', [[4.3, 6.4, 0.06, 8, 0.3]]],
     ['a door sill 10 cm wide', [[6.1, 8.8, 5, 0.1, 0.2]]], ['two kerbs and a plank', [[3, 5, 0.12, 9, 0.15], [5.5, 7, 9, 0.15, 0.25], [6.3, 9.1, 3, 0.2, 0.4]]], ['a stub no wider than the plank', [[4.3, 6.4, 0.06, 0.06, 0.3]]],
@@ -97,6 +97,20 @@ describe('rushLane: the drawn ground is the ground that hurts', () => {
     ['down from where he stands, 2 m up', [[5, 1.5, 24, 6, 2], ...flight(5, 0.4, 0.5, 4.5, false)], 2],
   ])('stairs, %s: it never loses them', (_, boxes, y) => {
     expect(over(boxes, (p, x, z) => p.groundHeight(x, z, 4).y, y)).toMatchObject({ bare: 0, sunk: 0, high: 0 });
+  }, 60000);
+  /** Over bare terrain: the largest gap between a vertex and the ground under it, and the points of the lane that lie under the ground. */
+  const onTerrain = (land: Land, half = 1.2, len = 13) => {
+    const physics = world([], land), b = v3(1 + U.x * len, 0, 2 + U.z * len), { bus, frame, tris } = rig(undefined, physics); b.y = land(b.x, b.z); bus.emit('groundTell', tell({ a: v3(1, land(1, 2), 2), b, halfWidth: half })); frame(); const all = tris(); let gap = 0, sunk = 0, bare = 0;
+    for (const p of all.flat()) gap = Math.max(gap, p.y - physics.terrainHeight(p.x, p.z));
+    for (let i = 0; i <= 260; i++) for (let j = 0; j <= 16; j++) { const u = 0.005 + (len - 0.01) * i / 260, v = (half - 0.005) * (j / 8 - 1), x = 1 + U.x * u + U.z * v, z = 2 + U.z * u - U.x * v, h = height(all, x, z); if (h === -Infinity) bare++; else if (h < physics.terrainHeight(x, z) - 0.002) sunk++; }
+    return { gap, sunk, bare };
+  };
+  it.each([0, 45, 90, 135, 180, 225, 270, 315])('a plain 49° slope, rising %i° off the lane: it lies close to it (0.25 m at most), and nowhere under it', deg => {
+    const t = Math.tan(49 * Math.PI / 180), c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180), dx = U.x * c + U.z * s, dz = U.z * c - U.x * s, land: Land = (x, z) => t * (x * dx + z * dz);
+    for (const half of [1.2, 0.87]) { const r = onTerrain(land, half); expect(r).toMatchObject({ sunk: 0, bare: 0 }); expect(r.gap).toBeLessThanOrEqual(0.25); expect(r.gap).toBeLessThan(0.05); }
+  }, 60000);
+  it.each([['a ridge', -1], ['a gully', 1]])('%s in the terrain, 40° to each side: still over it, still close', (_, up) => {
+    for (const land of [(x: number, z: number) => up * 0.84 * Math.abs(z - 6), (x: number) => up * 0.84 * Math.abs(x - 4)] as Land[]) { const r = onTerrain(land); expect(r).toMatchObject({ sunk: 0, bare: 0 }); expect(r.gap).toBeLessThanOrEqual(0.25); }
   }, 60000);
   it('a crate at the top of the stairs is not climbed', () => {
     const stairs = flight(5, 0.4, 0.5, 4, true), r = over([...stairs, [5, 10, 24, 7, 2], [6, 8.6, 0.7, 0.7, 3]], (p, x, z) => Math.min(2, p.groundHeight(x, z, 4).y)); expect(r.top).toBeLessThan(2.1); expect(r).toMatchObject({ bare: 0, sunk: 0, high: 0 });

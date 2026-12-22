@@ -29,8 +29,8 @@ const FAILSAFE = 1.5;
 const STEP = 0.41;
 /** The rows a footing is remembered for (his body spans a crack between two boards). */
 const SPAN = 3;
-/** The highest ground at (x, z) that is not over `fromY` (the live physics' `groundHeight`). */
-export type Footing = (x: number, z: number, fromY: number) => number;
+/** The highest ground at (x, z) that is not over `fromY` (the live physics' `groundHeight`), and whether it is bare terrain. */
+export type Footing = (x: number, z: number, fromY: number) => { y: number; terrain: boolean };
 /** The solids that touch a box: the live physics' own. */
 export type SolidsIn = (b: Box3) => readonly { box: Box3 }[];
 /** How long its owner may be seen not charging before it is taken for over (s): his pose may change a step before its event. */
@@ -88,6 +88,7 @@ export class RushLanes {
     return new T.BufferAttribute(i, 1);
   })();
   private readonly raw = new Float32Array((MAX_ROWS + 1) * (COLS + 1));
+  private readonly bare = new Uint8Array((MAX_ROWS + 1) * (COLS + 1));
   private static readonly white = new T.Color('#ffffff');
 
   /** Two are made with the scene, so their program is compiled at load, never in the frame of a first charge. */
@@ -113,26 +114,41 @@ export class RushLanes {
   }
   /** Lay its surface along the footing the charge can reach: row by row from his feet, each sample is the ground no higher than a
    *  step over the footing before it. So it climbs stairs and never a crate, a wall or a raised bar, and goes on behind them at the
-   *  height he does. Each point then takes the highest of its own and its neighbours' samples: no step, plank or edge between two
-   *  of them comes through it. */
+   *  height he does.
+   *  A solid's edge can hide between two samples, so a point also takes the height of any SOLID sample beside it. Bare terrain has no
+   *  such edges: there a point keeps its own height (a slope must not float the lane), and only a ridge between two samples adds
+   *  what it can stand over them.
+   *  LEFT AS IT IS, on purpose (the captain, #501): the lane hangs over an abrupt drop, and does not follow ramps steeper than anyone
+   *  can walk, nor offset treads that a straight charge cannot climb. */
   private lay(k: Lane, a: { x: number; y: number; z: number }, ux: number, uz: number, climb: number, len: number, half: number, footing?: Footing, solids?: SolidsIn) {
-    const rows = Math.min(MAX_ROWS, Math.max(2, Math.ceil(len / ROW))), s = COLS + 1, raw = this.raw;
+    const rows = Math.min(MAX_ROWS, Math.max(2, Math.ceil(len / ROW))), s = COLS + 1, raw = this.raw, bare = this.bare;
     for (let i = 0; i <= rows; i++) for (let j = 0; j < s; j++) {
       const u = len * i / rows, v = half * (2 * j / COLS - 1), o = i * s + j; let before = i ? -Infinity : a.y;
       for (let di = Math.max(0, i - SPAN); di < i; di++) for (let dj = Math.max(0, j - 1); dj <= Math.min(COLS, j + 1); dj++) before = Math.max(before, raw[di * s + dj]);
       k.way[2 * o] = u; k.way[2 * o + 1] = v; k.pos[3 * o] = ux * u + uz * v; k.pos[3 * o + 2] = uz * u - ux * v;
-      const y = footing ? footing(a.x + k.pos[3 * o], a.z + k.pos[3 * o + 2], before + STEP) : NaN; raw[o] = y === y ? y : a.y + climb * i / rows;
+      const g = footing?.(a.x + k.pos[3 * o], a.z + k.pos[3 * o + 2], before + STEP); raw[o] = g && g.y === g.y ? g.y : a.y + climb * i / rows; bare[o] = g?.terrain ? 1 : 0;
     }
     for (let i = 0; i <= rows; i++) for (let j = 0; j < s; j++) {
-      let top = -Infinity;
-      for (let di = Math.max(0, i - 1); di <= Math.min(rows, i + 1); di++) for (let dj = Math.max(0, j - 1); dj <= Math.min(COLS, j + 1); dj++) top = Math.max(top, raw[di * s + dj]);
-      k.pos[3 * (i * s + j) + 1] = top - a.y + LIFT;
+      const o = i * s + j; let top = raw[o];
+      for (let di = Math.max(0, i - 1); di <= Math.min(rows, i + 1); di++) for (let dj = Math.max(0, j - 1); dj <= Math.min(COLS, j + 1); dj++) if (!bare[di * s + dj]) top = Math.max(top, raw[di * s + dj]);
+      if (bare[o]) top = Math.max(top, raw[o] + this.ridge(o, i, rows, s) + this.ridge(o, j, COLS, 1));
+      k.pos[3 * o + 1] = top - a.y + LIFT;
     }
     // (Compared with the surface as raised so far, not the bare samples: a step's corner can poke out between two of them.)
     if (solids) { for (let o = (rows + 1) * s - 1; o >= 0; o--) raw[o] = k.pos[3 * o + 1] + a.y - LIFT; this.solidsInto(k, a, ux, uz, len, half, rows, solids); }
     const g = k.mesh.geometry, u = k.mesh.material.uniforms; k.mesh.position.set(a.x, a.y, a.z); g.setDrawRange(0, rows * COLS * 6);
     for (const name of ['position', 'way']) { const t = g.getAttribute(name) as T.BufferAttribute; t.clearUpdateRanges(); t.addUpdateRange(0, (rows + 1) * s * t.itemSize); t.needsUpdate = true; }
     u.len.value = len; u.half_.value = half;
+  }
+  /** How far a ridge in the terrain can stand over the line between this sample (the `n`th of 0..`last`, `by` apart) and the next one
+   *  on either side: where the slope before them is steeper up than the slope after, a quarter of the difference at most. */
+  private ridge(o: number, n: number, last: number, by: number) {
+    const raw = this.raw, bare = this.bare; let over = 0;
+    for (const d of [by, -by]) { // the stretch from o to o + d, the sample before it and the one after
+      const m = d > 0 ? n : last - n; if (m < 1 || m > last - 2 || !bare[o - d] || !bare[o + d] || !bare[o + 2 * d]) continue;
+      over = Math.max(over, (raw[o] - raw[o - d] - raw[o + 2 * d] + raw[o + d]) / 4);
+    }
+    return over;
   }
   /** Take the tops of the solids that cross it into its surface: a sill, a plank or a kerb can be thinner than the grid. Every
    *  cell one touches is raised to its top at all four corners, so the surface stands over the whole of it. */

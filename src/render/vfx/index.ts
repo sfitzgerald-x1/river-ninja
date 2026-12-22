@@ -228,7 +228,13 @@ export class InkVfx implements VfxSystem {
   readonly gateNudge = new GateNudge();
   /** Bound once: a mark whose caster has fallen lifts off. */
   private readonly foot = { y: 0, solid: null as Solid | null };
-  private readonly footing: Footing = (x, z, fromY) => { const p = this.physics ?? this.levelPhysics(); return p?.groundHeight ? p.groundHeight(x, z, fromY, this.foot).y : this.sample?.(x, z, fromY - 0.5)?.y ?? NaN; }; // (a study page has the sampler alone, which looks from 0.5 m over its height)
+  private readonly under = { y: 0, terrain: false };
+  private readonly footing: Footing = (x, z, fromY) => {
+    const p = this.physics ?? this.levelPhysics(), u = this.under;
+    if (p?.groundHeight) { const g = p.groundHeight(x, z, fromY, this.foot); u.y = g.y; u.terrain = !g.solid; }
+    else { u.y = this.sample?.(x, z, fromY - 0.5)?.y ?? NaN; u.terrain = false; } // (a study page has the sampler alone, which looks from 0.5 m over its height and cannot tell a step from a slope)
+    return u;
+  };
   private readonly solidsIn: SolidsIn = b => (this.physics ?? this.levelPhysics())?.querySolids(b) ?? [];
   private readonly viewOf = (id: number) => this.actor(id);
   private readonly casterDown = (id: number) => { const a = this.actor(id); return !!a && a.hp <= 0; };
