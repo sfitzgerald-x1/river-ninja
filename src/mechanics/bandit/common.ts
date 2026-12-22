@@ -58,10 +58,26 @@ function segReaches(r: PhysicsWorld['level']['rivers'][number], i: number, x: nu
 /** Tests compare the planner's warm with and without the river-segment narrowing; the game leaves it on. */
 export const RIVER_NEAR = { on: true };
 
-/** The river segments that can reach an area (pairs: river index, segment index, in the first `n` entries of `segs`). */
+/** The river segments that can reach an area (pairs: river index, segment index, in the first `n` entries of `segs`).
+ *  `segs` is sized ONCE (riverSegmentsBuffer: two entries per segment of the level) and never grows. */
 export interface RiverSegments {
-  segs: number[];
+  readonly segs: Int32Array;
   n: number;
+}
+
+/** The narrowing's domain: river points within ± RIVER_DOMAIN m (far outside any level). There a segment's projection is
+ *  exact to well under 1e-9 m against the 1 cm margin, so a segment left out provably cannot reach a sample; a level with
+ *  a river point beyond it takes the full query (riverSegmentsNear answers null). */
+export const RIVER_DOMAIN = 1e5;
+
+/** A buffer for riverSegmentsNear / narrowSegments: two entries per river segment of the level, allocated once. */
+export function riverSegmentsBuffer(phys: PhysicsWorld): RiverSegments {
+  return { segs: new Int32Array(2 * riverSegmentCount(phys)), n: 0 };
+}
+function riverSegmentCount(phys: PhysicsWorld): number {
+  let n = 0;
+  for (const r of phys.level.rivers) n += Math.max(0, r.points.length - 1);
+  return n;
 }
 
 /**
@@ -71,8 +87,12 @@ export interface RiverSegments {
  * reach any point of the box. (perf: the King's planner warm sampled 25–50 points a cell, each over all the journey's
  * 450 segments — 60 % of his update in his fort.)
  */
-export function riverSegmentsNear(phys: PhysicsWorld, x0: number, z0: number, x1: number, z1: number, out: RiverSegments): RiverSegments {
+export function riverSegmentsNear(phys: PhysicsWorld, x0: number, z0: number, x1: number, z1: number, out: RiverSegments): RiverSegments | null {
   const rivers = phys.level.rivers;
+  // the full query instead: a river point outside the narrowing's domain, or more segments than the buffer was sized for
+  // (a river edited longer since): never a grown buffer
+  if (2 * riverSegmentCount(phys) > out.segs.length) return null;
+  for (const r of rivers) for (const p of r.points) if (!(Math.abs(p.x) <= RIVER_DOMAIN && Math.abs(p.y) <= RIVER_DOMAIN)) return null;
   let n = 0;
   for (let ri = 0; ri < rivers.length; ri++)
     for (let i = 0; i < rivers[ri].points.length - 1; i++)
@@ -87,6 +107,7 @@ export function riverSegmentsNear(phys: PhysicsWorld, x0: number, z0: number, x1
 /** riverSegmentsNear for a smaller box, from a list already built for a box containing it (the same test, fewer
  *  candidates). */
 export function narrowSegments(phys: PhysicsWorld, from: RiverSegments, x0: number, z0: number, x1: number, z1: number, out: RiverSegments): RiverSegments {
+  // (out is sized as `from` is: a subset never outgrows it)
   const rivers = phys.level.rivers;
   const s = from.segs;
   let n = 0;
