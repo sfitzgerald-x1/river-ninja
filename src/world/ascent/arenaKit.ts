@@ -32,6 +32,9 @@ export interface ArenaInfo {
   fortId: number;
   boss: BossId;
   floorY: number;
+  /** The stop's pad (x/z), as the layout built from declares it; moved with the level (`moveArenas`), so no validator goes back
+   *  to a layout the level has left. */
+  pad?: { x0: number; z0: number; x1: number; z1: number };
   /** Radius of the largest clear circle the floor must hold (m). */
   clearRadius: number;
   chargeLanes: ChargeLane[];
@@ -89,6 +92,35 @@ export const levelKey = (l: Level): string => `${l.name}#${l.backdrop.seed}`;
 export function keepArenas(l: Level, a: ArenaInfo[]): void {
   ARENAS_OF.set(l, a);
   ARENAS_BY_KEY.set(levelKey(l), a);
+}
+/**
+ * THE ARENAS MOVED WITH THEIR LEVEL (Sol on #481, finding 4): the stretch moves the level's own records, and these side records
+ * stayed where the layout had put them (A4's entry at z 835 with his doors at 935). Every place an arena names moves by ONE dz, its
+ * block's, as its solids did; an arena whose places would move by different amounts is an error, never a silent tear. Fresh objects:
+ * the records of the last build are not touched. The seal is the fort's own box when the fort has one (already moved with the level).
+ */
+export function moveArenas(l: Level, dz: (z: number) => number): void {
+  keepArenas(
+    l,
+    arenasOf(l).map((a) => {
+      const d = dz(a.entry[1]);
+      const own = (l.forts.find((f) => f.id === a.fortId)?.seal ?? []).find((s) => s === a.seal);
+      const zs = [a.entry[1], ...(a.exit ? [a.exit[1]] : []), ...[...a.kickPairs.map((k) => k.lane), ...a.chargeLanes.map((c) => c.rect), ...a.perimeter, ...(a.pad ? [a.pad] : [])].flatMap((r) => [r.z0 + 1e-6, r.z1 - 1e-6])];
+      const torn = zs.find((z) => dz(z) !== d);
+      if (torn !== undefined) throw new Error(`arena ${a.stop}: its records lie across a cut (z ${torn} moves ${dz(torn)}, its entry ${d})`);
+      const r = <R extends { z0: number; z1: number }>(q: R): R => ({ ...q, z0: q.z0 + d, z1: q.z1 + d });
+      return {
+        ...a,
+        entry: [a.entry[0], a.entry[1] + d] as [number, number],
+        exit: a.exit ? ([a.exit[0], a.exit[1] + d] as [number, number]) : null,
+        kickPairs: a.kickPairs.map((k) => ({ ...k, lane: r(k.lane) })),
+        chargeLanes: a.chargeLanes.map((c) => ({ ...c, rect: r(c.rect) })),
+        perimeter: a.perimeter.map(r),
+        ...(a.pad ? { pad: r(a.pad) } : {}),
+        seal: own ?? (a.seal ? { min: { ...a.seal.min, z: a.seal.min.z + d }, max: { ...a.seal.max, z: a.seal.max.z + d } } : null),
+      };
+    }),
+  );
 }
 /** The arenas of a level built by buildAscent (or of a copy of one). */
 export const arenasOf = (l: Level): ArenaInfo[] => ARENAS_OF.get(l) ?? ARENAS_BY_KEY.get(levelKey(l)) ?? [];
