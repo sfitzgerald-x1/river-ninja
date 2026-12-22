@@ -1261,7 +1261,7 @@ export class Player implements PlayerActor {
       if (m.wading) n *= MOVE.waterNoiseMul; // shallow water is loud, sneaking or not
     } else if (m.mode === 'slide' || m.mode === 'wallRun' || m.mode === 'dodge') n = (m.mode === 'dodge' && this.rollDense) || (m.mode === 'slide' && this.inDense) ? STEALTH.dense.noiseRun : STEALTH.noiseRun;
     else if (m.mode === 'swim' && sp >= 0.5) n = STEALTH.noiseWalk;
-    else if (m.steepSliding && m.mode === 'air' && sp > STEEP.noiseSpeed) n = STEALTH.noiseRun; // sliding scree is audible
+    else if (m.steepSliding && m.mode === 'air' && sp > STEEP.noiseSpeed) n = this.inDense ? STEALTH.dense.noiseRun : STEALTH.noiseRun; // sliding scree is audible
     if (landImpact > STEALTH.noiseLandSpeed) n = Math.max(n, STEALTH.noiseLand);
     return n;
   }

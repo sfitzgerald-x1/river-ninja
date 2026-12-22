@@ -11,7 +11,7 @@ import { terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
 import { createCombatKit } from '../combat';
 import { at, flatLevel, setupReal, spawn, zone } from '../enemies/testkit';
-import { STEALTH } from '../shared/tuning';
+import { STEALTH, STEEP } from '../shared/tuning';
 import { createPlayer } from './index';
 
 type Kind = 'dense' | 'thicket' | 'open';
@@ -91,6 +91,40 @@ describe('dense growth: what the player publishes', () => {
     expect(slid, 'he slid in it').toBeGreaterThan(5);
     console.log(`DENSE slide: ${slid} ticks sliding inside, ${braked} braking`);
     expect(w.p.stealth()).toMatchObject({ sneaking: true, noiseRadius: 0 });
+  });
+  it('a slide down ground too steep to stand on is heard as a run there too, and as ever outside it', () => {
+    const heard = (dense: boolean) => {
+      const w = world(dense ? 'dense' : 'thicket');
+      w.sim.level.terrain = terrainFromFn(-60, -60, 0.5, 241, 241, (_x, z) => Math.max(0, 25 - z) * 1.7); // (60 degrees, down along +z)
+      w.sim.level.zones.length = 0;
+      w.sim.level.zones.push({ id: 1, kind: 'thicket', box: box3(-20, -1, -20, 20, 90, 40), ...(dense ? { dense: true } : {}) } as Zone);
+      w.p.body.reset({ x: 0, y: 25 * 1.7 + 0.1, z: 0 }, w.sim.physics, 0);
+      const out = new Set<number>();
+      let n = 0;
+      for (let k = 0; k < 120; k++) { w.step([], 1); if (w.p.body.steepSliding && w.p.body.mode === 'air' && Math.hypot(w.p.vel.x, w.p.vel.z) > STEEP.noiseSpeed + 0.5 && w.p.pos.z < 22) { n++; out.add(w.p.stealth().noiseRadius); } }
+      expect(n, 'he slid down it').toBeGreaterThan(10);
+      return [...out];
+    };
+    expect(heard(true)).toEqual([D.noiseRun]);
+    expect(heard(false)).toEqual([STEALTH.noiseRun]);
+  });
+  it('AT A NARROW EDGE of a hunt, over an ordinary thicket: no better hidden beside a sliver of the growth than in it', () => {
+    // (the growth is a sliver 0.2 m wide: his body spans it, and none of its corners is in it)
+    const at4 = (x: number, keys: Action[]) => {
+      const w = world('thicket'), L = w.sim.level;
+      L.hunts = [{ id: 1, bounds: [{ x: -0.1, z: -20 }, { x: 0.1, z: -20 }, { x: 0.1, z: 40 }, { x: -0.1, z: 40 }], trails: [], denseOffTrail: true } as unknown as NonNullable<Level['hunts']>[number]];
+      w.p.body.reset({ x, y: 0, z: 0 }, w.sim.physics, 0);
+      w.step(keys, 60);
+      expect(w.p.pos.x).toBeCloseTo(x, 2);
+      const s = w.p.stealth();
+      return { hidden: s.hidden, hiddenRange: s.hiddenRange, sneaking: s.sneaking };
+    };
+    for (const keys of [['forward', 'sneak'], ['forward']] as Action[][]) {
+      const inIt = at4(0, keys);
+      expect(inIt.hiddenRange).toBe(keys.length > 1 ? D.seenSneak : D.seenRun);
+      for (const x of [0.2, 0.3, -0.3, 0.42]) expect(at4(x, keys), `${keys.join(' + ')}, feet ${x} m from its middle`).toEqual(inIt);
+      expect(at4(0.5, keys).hiddenRange, 'clear of it: the ordinary thicket again').toBeUndefined();
+    }
   });
   it('an attack gives him away for thicketRevealTime, then he is hidden again', () => {
     const w = world('dense');
