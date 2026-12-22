@@ -46,6 +46,10 @@ attribute vec4 root, bend;
 uniform vec3 chest;
 uniform vec2 shelf;
 attribute float glow;
+#ifdef LEAF
+  attribute float powder;
+  varying float spill;
+#endif
 uniform vec4 silk;
 // Sightline to a bend in the scarf. Do not thin stems behind the cloth.
 float opening(vec2 ray, vec2 offset) {
@@ -65,6 +69,7 @@ void main(){
   float t=position.y;
   float spread=position.x*mix(.054,.115,r)*(1.-max(t,0.)*.42);
   #ifdef LEAF
+    spill=powder;
     float k=position.z;
     // Keep a few of the existing upper sprays against the snow across
     // the notch. Stagger their fade instead of cutting a bright line.
@@ -132,9 +137,23 @@ void main(){
 const fragment=`
 varying vec4 tint; varying vec2 ink;
 uniform sampler2D spray;
+#ifdef LEAF
+  varying float spill;
+#endif
 void main(){
   #ifdef LEAF
     vec4 m=texture2D(spray,ink);
+    // Let the snow stroke fall through its own spray card. No new mesh,
+    // ring, target or projected line. The remaining needles spring back.
+    if(spill>0.) {
+      float shed=smoothstep(0.,.10,spill)*(1.-smoothstep(.85,1.6,spill));
+      m.rgb=mix(m.rgb,vec3(.031,.073,.056),shed*smoothstep(.29,.72,m.b));
+      if(spill<.45) {
+        vec2 source=ink+vec2(.043*spill,4.8*spill*spill);
+        vec4 snow=texture2D(spray,source);
+        if(source.y<1. && snow.b>.72 && snow.a>.55) m=snow;
+      }
+    }
     if(m.a<.42) discard;
     vec3 col=m.rgb+vec3(.55,.34,.047)*tint.r*(.38+.62*m.g);
   #else
@@ -152,6 +171,7 @@ void main(){
 export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
   scene:T.Scene, group:T.Group, cover:readonly Box3[]) {
   const motion=new CaneMotion(roots);
+  const part=new URLSearchParams(globalThis.location?.search).get('partCanes')!=='0';
   const enabled=!!forestStep(level)?.gorge.length && new URLSearchParams(globalThis.location?.search).get('outlook')!=='0';
   const shelf=new T.Vector2(0,enabled?1:0);
   const rows=new T.InstancedBufferAttribute(roots,4), chest=new T.Vector3(), silk=new T.Vector4();
@@ -182,6 +202,7 @@ export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
         vertices.push(-1,y,i,1,y,i); uv.push(0,y,1,y);
       }
     }
+    if(leaf) geo.setAttribute('powder',motion.powder);
     geo.setAttribute('glow',glow);
     geo.setAttribute('root',rows); geo.setAttribute('bend',motion.offset);
     geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
@@ -205,7 +226,7 @@ export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
         silk.set(mid.x,mid.z,end.x,end.z);
       } else chest.y=0;
       weather.weight=weather.sample(hero?.pos,camera);
-      motion.update(hero,scarf,dt);
+      motion.update(hero,scarf,dt,part?actors:undefined,camera.position);
     },
     dispose(){ if(forestWeather.get(scene)===weather) forestWeather.delete(scene); },
   };
