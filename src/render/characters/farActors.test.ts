@@ -83,6 +83,56 @@ describe('past the 315 m wake line', () => {
     }
   });
 
+  it('releases a planted toe after a short unseen walk and a camera cut to 10 m', async () => {
+    const r = await cast(), me = view(1, { kind: 'player' });
+    const walkers = [4, 5].map((id) => view(id, { anim: 'walk', vel: { x: 0, y: 0, z: 1.2 } }));
+    let tick = 0;
+    const frame = (range: number, pauseSecond = false) => {
+      const t = ++tick * FIXED_DT;
+      for (const v of walkers) {
+        v.animTime = t;
+        v.vel.z = pauseSecond && v === walkers[1] ? 0 : 1.2;
+        v.pos.z += v.vel.z * FIXED_DT;
+      }
+      me.pos.z = walkers[0].pos.z - range;
+      r.sync([...walkers, me], FIXED_DT, t);
+    };
+    const actor = (i: number) => r['actors'].get(walkers[i].id)!;
+    const toe = (i: number, bone: string) => {
+      const { rig, root } = actor(i);
+      return new T.Vector3().setFromMatrixPosition(rig.scene.getObjectByName(bone)!.matrixWorld)
+        .applyQuaternion(root.quaternion).add(root.position);
+    };
+    try {
+      // Start from a loaded stance, not a fresh cast with unplanted feet.
+      for (let i = 0; i < 12; i++) frame(10);
+      const rig = actor(0).rig;
+      const planted = () => rig['contacts']['stance'].some((foot) => foot.lock && !foot.step);
+      const before = rig['clock'];
+      frame(10);
+      const stride = rig['clock'] - before;
+      for (let i = 0; i < 60 && !planted(); i++) frame(10);
+      expect(planted()).toBe(true);
+      const clock = rig['clock'];
+      // One walks 72 cm, the other pauses for half the unseen interval.
+      // On a cut their stride phases match; only world translation differs.
+      for (let i = 0; i < 36; i++) frame(330, i < 18);
+      expect(actor(0).root.visible).toBe(false);
+      expect(rig['clock']).toBe(clock);
+      for (let i = 0; i < 10; i++) {
+        frame(10);
+        expect(actor(0).root.visible).toBe(true);
+        expect(rig['clock']).toBeCloseTo(clock + (i + 1) * stride, 8);
+        for (const bone of ['ball_l', 'ball_r']) {
+          const delta = toe(0, bone).sub(toe(1, bone));
+          expect(delta.distanceTo(new T.Vector3(0, 0, 0.36)), `${bone} wake frame ${i}`).toBeLessThan(0.001);
+        }
+      }
+    } finally {
+      r.dispose();
+    }
+  });
+
   it.each([60, 25])('settles the walking scarf before the first visible frame at %i fps', async (fps) => {
     const rested = await cast(), awake = await cast(), dt = 1 / fps;
     const me = view(1, { kind: 'player' });

@@ -73,6 +73,7 @@ class ActorInk {
   private pending = 0;
   private clothDebt = 0;
   private outOfSight = false;
+  private resting = false;
   private distant = false;
   private unengaged = false;
   private lastAnim?: CharacterView['anim'];
@@ -148,9 +149,16 @@ class ActorInk {
     // while resting so even an off-beat teleport gets a fresh pose at once.
     if (this.outOfSight && quiet && fullyPresent) {
       this.root.visible = this.scarf.mesh.visible = false;
+      this.resting = true;
       this.lastAnim = undefined;
       this.pending = this.clothDebt = 0;
       return;
+    }
+    if (this.resting) {
+      // A short unseen walk can still be within the old planted toe's reach.
+      // Drop that world-space constraint, not the clip's stride clock.
+      this.rig.releaseFootLocks();
+      this.resting = false;
     }
     // A held pose can translate, but a turn needs the live neck socket
     // and scarf history. Even straight movement can drag planted feet.
