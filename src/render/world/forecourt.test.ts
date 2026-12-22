@@ -2,7 +2,17 @@ import { expect, it } from 'vitest';
 import type { GameEvents, Level, Solid } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { box3 } from '../../core/math';
-import { forecourt } from './forecourt';
+import { forecourt, paving } from './forecourt';
+import { Box3, Texture } from 'three';
+
+it('lays the flags on the drawn rectangle without adding a step',()=>{
+  const field=new Texture();
+  const plane=paving(box3(35,71.98,-31,59,72.02,-17),field);
+  const bounds=new Box3().setFromObject(plane);
+  expect(bounds.min.toArray()).toEqual([35,72.02,-31]);
+  expect(bounds.max.toArray()).toEqual([59,72.02,-17]);
+  expect(plane.material.uniforms.field.value).toBe(field);
+});
 
 const basin:Solid={id:5,material:'stone',tag:'forecourt-basin',box:box3(3.2,9.4,-5.5,4.8,10.9,-4.5)};
 const lamp:Solid={id:9,material:'stone',tag:'lantern-post',box:box3(1.85,9.4,-2.15,2.15,12,-1.85)};
