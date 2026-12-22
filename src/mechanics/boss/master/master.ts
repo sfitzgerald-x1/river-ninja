@@ -46,11 +46,12 @@ import { bodyInHazardAt, restoreStep, snapStep } from '../shared/stepguard';
 import { armourMul, castBreakOf, isThrownHit } from '../../shared/damage';
 import { ECHO, MasterEcho } from './echo';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInSphere, targetsInWedge, type Wedge } from '../../shared/hitbox';
-import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop } from '../../shared/kinematics';
+import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop, onCapAt } from '../../shared/kinematics';
 import { canSee, stealthOf } from '../../shared/perception';
 import { applySeparation, passesThroughBodies } from '../../shared/separation';
 import { yawToward } from '../../shared/targeting';
 import { ABILITY, AMBUSH, COMBAT, EMPRESS, FIRE, MOVE, NINJA, SHOGUN_MASTER as M } from '../../shared/tuning';
+import { emitGroundTellEnd, LIT_FLARE as LINE_LIT_FLARE, nextTellId } from '../groundTells';
 import { DEPTH, swipeTiming, type SwipeEventExtra } from '../../combat/depth';
 /** The player's swing as combat's `swipe` event publishes it (+ depth's extra: the riposte flag; sprint / slide: `kind`). */
 type SwingSeen = GameEvents['swipe'] & Partial<SwipeEventExtra> & { kind?: string };
@@ -533,6 +534,9 @@ export class ShogunMaster implements BossActor {
   private casts = 0;
   /** P2: the line being drawn (its floor tell) — lit when the release ends */
   private castLine: { a: Vec3; b: Vec3 } | null = null;
+  /** GROUND TELLS (the contract's announced lighting): the line tell published and not yet settled (lit or cancelled) —
+   *  publishing only: no fight state reads it. Its id comes from the per-owner counter (groundTells.ts). */
+  private lineTellPending = 0;
   private lineTellAt = 0;
   /** P2: the fan's / line's aim (yaw) and reach (m) as the release will use them — tracked through the charge, fixed at
    *  the release (the view's castAim / castReach) */
@@ -859,6 +863,7 @@ export class ShogunMaster implements BossActor {
 
   /** Full reset: HP, phase, poise, his fire, any portal / attack. */
   private disengage(ctx: SimContext): void {
+    this.settleLineTell(ctx, 'cancel'); // (announced tells) settled on the tick the fight ends for it
     const midTeleport = this.bodyless();
     this.cancelAttack(ctx);
     this.engaged = false;
@@ -1246,6 +1251,8 @@ export class ShogunMaster implements BossActor {
       // (style / kind) and the riposte flag — what the reactive step reads (handled on his own update)
       this.unlisten.push(ctx.events.on('swipe', (e) => e.ownerId === ctx.player?.id && (this.swingSeen = e as SwingSeen)));
       this.unlisten.push(ctx.events.on('throw', (e) => e.kind === 'fireBolt' && e.ownerId !== this.id && this.boltNotices.push({ pos: { ...e.pos }, vel: { ...e.vel } })));
+      // (announced tells) the player's death settles his pending line ON ITS TICK, not on his next update
+      this.unlisten.push(ctx.events.on('playerDied', () => this.settleLineTell(ctx, 'cancel')));
       if (this.fort) {
         const fortId = this.fort.id;
         this.unlisten.push(ctx.events.on('gate', (e) => e.fortId === fortId && (this.gateClosed = e.closed)));
@@ -1962,6 +1969,7 @@ export class ShogunMaster implements BossActor {
     const g = ctx.physics.groundHeight(x, z, floorY + STEP + 0.05, this.dashG);
     if (isUnstandableTop(g.solid)) return 'solid'; // (a tree trunk's or a boss ward's top: never a footing)
     if (!Number.isFinite(g.y)) return 'drop';
+    if (onCapAt(ctx.physics, x, g.y, z, MR, MH)) return 'solid'; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
     if (Math.abs(g.y - floorY) > STEP + 0.05) return g.y > floorY ? 'solid' : 'drop';
     const b = this.dashBox; // (as `bodyBox` at the ground there)
     b.min.x = x - MR;
@@ -2157,6 +2165,7 @@ export class ShogunMaster implements BossActor {
     const g = ctx.physics.groundHeight(p.x, p.z, this.pos.y + STEP + 0.05);
     if (!Number.isFinite(g.y) || Math.abs(g.y - this.pos.y) > STEP + 0.05) return false;
     if (isUnstandableTop(g.solid)) return false; // (a tree trunk's or a boss ward's top: never a footing)
+    if (onCapAt(ctx.physics, p.x, g.y, p.z, MR, MH)) return false; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
     const box = bodyBox({ pos: { x: p.x, y: g.y, z: p.z }, radius: MR, height: MH });
     if (!ctx.physics.isFree({ min: { ...box.min, y: box.min.y + STEP + 0.02 }, max: box.max })) return false;
     if (ctx.physics.inZone(box, 'killVolume') || ctx.physics.inZone(box, 'deepWater')) return false;
@@ -3051,7 +3060,7 @@ export class ShogunMaster implements BossActor {
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: M.fire.charge });
   }
   private breakCast(ctx: SimContext): void {
-    void ctx;
+    this.settleLineTell(ctx, 'cancel'); // (P2) a line still being drawn never lights
     this.attack = null;
     this.huntAims = null;
     this.boltsLeft = 0;
@@ -3256,12 +3265,20 @@ export class ShogunMaster implements BossActor {
     this.castReachM = [distXZ(a, b)];
     this.castAimFixed = true;
     this.lineTellAt = ctx.time;
-    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: L.halfWidth, duration: L.telegraph, startTime: ctx.time });
+    // (announced lighting) a warning of L.telegraph s that cannot hurt, then a short LIT flare drawn inside `duration`;
+    // it lights only on `groundTellLit` (emitted on the light tick before its damage) and ends on `groundTellEnd`
+    this.settleLineTell(ctx, 'cancel'); // (a tell left unsettled never outlives the next)
+    const tellId = nextTellId(ctx, this.id);
+    this.lineTellPending = tellId;
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: L.halfWidth, duration: L.telegraph + LINE_LIT_FLARE, dangerStart: L.telegraph, startTime: ctx.time, tellId, litEvent: true });
   }
   /** The line LIGHTS: EMPRESS.line.damage to the player within its half-width on the ground (a jump of FIRE.height
    *  clears it), and burning ground along it (each disc through the cap and the way-out check). */
   private lightLine(ctx: SimContext, ln: { a: Vec3; b: Vec3 }): void {
     const L = EMPRESS.line;
+    const tellId = this.lineTellPending;
+    this.lineTellPending = 0;
+    if (tellId) ctx.events.emit('groundTellLit', { ownerId: this.id, tellId }); // (before any damage from it)
     const p = this.bodyOf(ctx); // (physical: the lit line against the player's body)
     const abx = ln.b.x - ln.a.x;
     const abz = ln.b.z - ln.a.z;
@@ -3286,6 +3303,16 @@ export class ShogunMaster implements BossActor {
       const u = (span * i) / n / len;
       this.ignite(ctx, { x: ln.a.x + abx * u, y: ln.a.y + 0.1, z: ln.a.z + abz * u }, r);
     }
+    // (#460) its one hurting tick is over: the lit line is drawn through this frame, then dropped
+    if (tellId) emitGroundTellEnd(ctx, this.id, tellId);
+  }
+  /** A published line tell not yet lit is CANCELLED (its attack called off before its light: a broken cast, a hit, his
+   *  death or retirement, a reset): `groundTellCancel`, once, never after `groundTellLit`. */
+  private settleLineTell(ctx: SimContext, how: 'cancel'): void {
+    void how;
+    if (!this.lineTellPending) return;
+    ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: this.lineTellPending });
+    this.lineTellPending = 0;
   }
   /** (castAim / castReach) while a fan or line is charging: what its release would use NOW (the fan: from his chest at the
    *  player he sees, its reach where the bolts meet the floor; the line: along his facing, clipped to the first wall) */
@@ -3535,6 +3562,7 @@ export class ShogunMaster implements BossActor {
 
   // ---------------------------------------------------------------- cancel
   private cancelAttack(ctx: SimContext): void {
+    this.settleLineTell(ctx, 'cancel'); // (a line still in its warning never lights)
     this.clearEchoes(); // (P3) nothing of a cancelled vanish stays
     this.vanishHold = 0;
     if (this.state === 'stepVanish' || (this.state === 'stepTell' && this.presence < 1)) {
@@ -3800,7 +3828,7 @@ export class ShogunMaster implements BossActor {
       this.pos.z = this.portal.z;
     }
     // a tree trunk's or a boss ward's top is never a standing place: off it at once (shared rule)
-    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) {
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.post })) {
       this.offTop = { x: this.vel.x, z: this.vel.z };
       this.offTopT = 0.5;
     } else if (c.grounded) this.offTopT = 0;

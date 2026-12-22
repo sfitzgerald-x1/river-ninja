@@ -103,7 +103,7 @@ describe('P2 the Empress\'s fire', () => {
       const g = tells()[0].p as { a: { x: number; z: number }; b: { x: number; z: number }; halfWidth: number; duration: number };
       const len = Math.hypot(g.b.x - g.a.x, g.b.z - g.a.z);
       expect(g.halfWidth).toBe(EMPRESS.line.halfWidth);
-      expect(g.duration).toBe(EMPRESS.line.telegraph);
+      expect((g as { dangerStart?: number }).dangerStart).toBe(EMPRESS.line.telegraph); // (announced: its warning; `duration` adds the lit flare)
       expect(len).toBeLessThanOrEqual(EMPRESS.line.length + 1e-6);
       if (where === 'jumping') w.player.pos.y = 2.2;
       if (where === 'beside') {

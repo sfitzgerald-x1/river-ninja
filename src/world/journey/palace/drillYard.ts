@@ -1,0 +1,126 @@
+// I-1 (i): THE DRILL YARD (K-D) on the stretch's new strip, its walls and walks, every gate OPEN (fortress v2; stretched
+// coordinates). Built pieces changed in place (ids kept): the north line (the shell's `yard-wall` runs) to 80 with its two 1 m
+// slots over W0's sides closed and W1's door cut; the sanmon's four posts boxed into a closed gatehouse to 80 under a new
+// lintel. New: the west wall (x −40), the x 62 wall with the postern, the lane's south wall (80; 86.2 east of x 29, within
+// reach of the gorge's spine), G-D's gatehouse (its passage open), W1 (both sides of the sanmon) and W2 with their ramps,
+// stairs and broken parapets, the stair in K0 up to W1's door, the stable front (its covered passage), the dais, the well, the
+// drill posts, the racks and five low walls. Nothing here stands over 71.8 inside the yard: every barrier is 8.2 m over it.
+import type { Level, Solid } from '../../../core/contract';
+import { box3 } from '../../../core/math';
+import { LADDER, PalaceBuilder } from './kit';
+
+export const DRILL_YARD = {
+  /** the yard's floor (the terrain coder levels it to 68: until then the ground as it is, 67.0 … 68.4) */
+  floor: { x0: -39.5, z0: 792, x1: 61.5, z1: 818.5 },
+  northLine: { z0: 787.8, z1: 788.6 },
+  /** the sanmon's gatehouse: its opening x 24.98 … 31.02 (6 m), lintel from the posts' old top */
+  sanmon: { x0: 24.13, x1: 31.88, z0: 787.8, z1: 790.6, lintel: 72.9 },
+  w1Door: { x0: 15, x1: 17, head: 73.5, stairFoot: 22 },
+  westWall: { x0: -40.5, x1: -39.5 },
+  eastWall: { x0: 61.5, x1: 62.5, z1: 833, spineFrom: 812, postern: { z0: 805.5, z1: 808.5, head: 71.5 } },
+  lane: { z0: 822, z1: 823.5, x0: -62, spineFrom: 29 },
+  /** (its tower reaches the west wall: a 2.5 m slot between them would be a chimney to the barrier's top) */
+  gd: { x0: -39.5, x1: -31, z0: 818.5, z1: 823.5, passage: [-36, -32] as [number, number], head: 72.5, w2Door: [819, 821] as [number, number], doorHead: 73.5 },
+  w1: { z0: 788.6, z1: 792, west: [-37, 24.13] as [number, number], east: [31.88, 61.5] as [number, number], ramp: [-37, -34.5] as [number, number], stairs: [6, 50] },
+  w2: { z0: 818.5, z1: 822, x0: -31, x1: 56, ramp: -28, stair: 52 },
+  stable: { x0: -39.5, x1: -34, z0: 797, z1: 815, roof: 71.8, posts: [797, 801.4, 805.8, 810.2, 814.6] },
+  dais: { x0: 3, x1: 14, z0: 802, z1: 808, top: 69 },
+  well: { x: -23, z: 804, half: 0.9, h: 0.9 },
+  posts: { xs: [34, 37, 40, 43, 46, 49, 52], z: 812, half: 0.15, h: 1.8 },
+  racks: { xs: [36, 41, 46], z: 815, len: 2, depth: 0.5, h: 1.5 },
+  lowWalls: [[-14, 811], [-4, 797], [18, 813], [24, 806], [42, 803]] as [number, number][],
+};
+
+/** the rim's ground stands over the wall's top here (a run ends there: nothing buried in the rock) */
+const ends = (b: PalaceBuilder, x: number, z0: number, z1: number, top: number) => b.low(x, z0, x + 1, z1) >= top - 0.5;
+
+export function buildDrillYard(level: Level): Solid[] {
+  const D = DRILL_YARD;
+  const b = new PalaceBuilder(level);
+  const W = LADDER.barrier, S = LADDER.barrierSpine, deck = LADDER.deck;
+
+  // THE NORTH LINE (the shell's `yard-wall` runs at z 787.8 … 788.6) to 80; the two 1 m slots over W0's sides closed
+  const north = level.solids.filter((s) => s.tag === 'yard-wall' && Math.abs(s.box.min.z - D.northLine.z0) < 0.05 && Math.abs(s.box.max.z - D.northLine.z1) < 0.05);
+  for (const s of north) {
+    const x0 = Math.abs(s.box.min.x - 14.5) < 0.05 ? 13.5 : Math.abs(s.box.min.x - 38.5) < 0.05 ? 37.5 : s.box.min.x;
+    b.reshape(s, box3(x0, s.box.min.y, s.box.min.z, s.box.max.x, W, s.box.max.z));
+  }
+  // W1's DOOR (from K0, x 15 … 17): the run over it is cut back to its east jamb; a new pier west of it and a lintel over it
+  const over = north.find((s) => s.box.min.x <= D.w1Door.x0 + 1e-6 && s.box.max.x >= D.w1Door.x1 - 1e-6);
+  if (over) {
+    const ob = over.box;
+    b.reshape(over, box3(D.w1Door.x1, ob.min.y, ob.min.z, ob.max.x, W, ob.max.z));
+    b.block(ob.min.x, ob.min.z, D.w1Door.x0, ob.max.z, W, 'stone', 'court-wall');
+    b.slab(D.w1Door.x0, D.w1Door.head, ob.min.z, D.w1Door.x1, W, ob.max.z, 'stone', 'lintel');
+    // the stair in K0 up to the door (2 m wide, along the wall's south face), its landing and the threshold at deck height
+    b.stair('-x', D.w1Door.x1, D.w1Door.stairFoot, ob.min.z - 2, ob.min.z, deck, 'walk-stair');
+    b.block(14.5, ob.min.z - 2, D.w1Door.x1, ob.max.z, deck, 'stone', 'walk-deck');
+  }
+  // THE SANMON: its four posts boxed into a closed gatehouse (two sides of two halves each) under a new lintel, to 80
+  const posts = level.solids.filter((s) => s.tag === 'temple-gate-post' && s.box.min.z >= D.sanmon.z0 - 0.05 && s.box.max.z <= D.sanmon.z1 + 0.05).sort((a, c) => a.box.min.x - c.box.min.x || a.box.min.z - c.box.min.z);
+  const mid = (D.sanmon.z0 + D.sanmon.z1) / 2;
+  for (const s of posts) {
+    const west = s.box.min.x < 28;
+    const front = s.box.min.z < 789;
+    b.reshape(s, box3(west ? D.sanmon.x0 : 31.02, s.box.min.y, front ? D.sanmon.z0 : mid, west ? 24.98 : D.sanmon.x1, W, front ? mid : D.sanmon.z1));
+  }
+  b.slab(24.98, D.sanmon.lintel, D.sanmon.z0, 31.02, W, D.sanmon.z1, 'stone', 'lintel');
+
+  // THE WEST WALL (x −40) and THE x 62 WALL with the postern (80; 86.2 from z 812, within reach of the gorge's spine)
+  b.block(D.westWall.x0, D.w1.z0, D.westWall.x1, D.lane.z0, W, 'stone', 'court-wall');
+  const E = D.eastWall, P = E.postern;
+  b.block(E.x0, D.w1.z0, E.x1, P.z0, W, 'stone', 'court-wall');
+  b.slab(E.x0, P.head, P.z0, E.x1, W, P.z1, 'stone', 'lintel');
+  b.block(E.x0, P.z1, E.x1, E.spineFrom, W, 'stone', 'court-wall');
+  b.block(E.x0, E.spineFrom, E.x1, E.z1, S, 'stone', 'court-wall');
+
+  // THE LANE's SOUTH WALL (z 822 … 823.5): west of G-D to the rim, G-D to x 29 at 80, x 29 to the x 62 wall at 86.2
+  let wx = D.gd.x0;
+  while (wx > D.lane.x0 && !ends(b, wx - 1, D.lane.z0, D.lane.z1, W)) wx -= 1;
+  b.block(wx, D.lane.z0, D.gd.x0, D.lane.z1, W, 'stone', 'court-wall');
+  b.block(D.gd.x1, D.lane.z0, D.lane.spineFrom, D.lane.z1, W, 'stone', 'court-wall');
+  b.block(D.lane.spineFrom, D.lane.z0, E.x0, D.lane.z1, S, 'stone', 'court-wall');
+  // G-D's GATEHOUSE: a closed tower to 80 over its passage (open; its portcullis is I-2's)
+  const G = D.gd;
+  b.block(G.x0, G.z0, G.passage[0], G.z1, W, 'stone', 'gatehouse');
+  // (its east jamb carries W2's DOOR: a 2 m opening at the deck's height, z 819 … 821, onto the passage — open; barred in I-2)
+  const dz = G.w2Door;
+  b.block(G.passage[1], G.z0, G.x1, dz[0], W, 'stone', 'gatehouse');
+  b.block(G.passage[1], dz[1], G.x1, G.z1, W, 'stone', 'gatehouse');
+  b.block(G.passage[1], dz[0], G.x1, dz[1], deck, 'stone', 'door-sill'); // (the door's sill: W2's deck carried through)
+  b.slab(G.passage[1], G.doorHead, dz[0], G.x1, W, dz[1], 'stone', 'lintel');
+  b.slab(G.passage[0], G.head, G.z0, G.passage[1], W, G.z1, 'stone', 'lintel');
+
+  // W1, THE GATE GALLERY (70.5): west of the sanmon (its rubble ramp at x −37, its stair at x 6) and east of it (stair x 50)
+  const w1 = D.w1;
+  for (const [x0, x1] of [w1.west, w1.east]) b.block(x0, w1.z0, x1, w1.z1, deck, 'stone', 'walk-deck');
+  b.stair('-z', w1.z1, w1.z1 + 4.8, w1.ramp[0], w1.ramp[1], deck, 'rubble');
+  // (the lead's ruling on the enemies coder's arrival check: the floor pocket between the yard's west wall, W1, the ramp's west
+  // side and the stable front — x −40 … −37, z 792 … 797, walled on four sides — is filled to the deck: W1's deck carried south)
+  b.block(-40, w1.z1, w1.ramp[0], D.stable.z0, deck, 'stone', 'rubble');
+  const heads: [number, number][] = [w1.ramp];
+  for (const sx of w1.stairs) {
+    b.stair('-z', w1.z1, w1.z1 + 3.6, sx - 1.25, sx + 1.25, deck, 'walk-stair');
+    heads.push([sx - 1.25, sx + 1.25]);
+  }
+  for (const [x0, x1] of [w1.west, w1.east]) b.merlons(true, x0, x1, w1.z1 - 0.4, w1.z1, deck, heads);
+  // W2, THE YARD's NORTH RAMPART (70.5) from G-D's east face: its rubble ramp at x −28 and its stair at x 52
+  const w2 = D.w2;
+  b.block(w2.x0, w2.z0, w2.x1, w2.z1, deck, 'stone', 'walk-deck');
+  b.stair('+z', w2.z0 - 5.3, w2.z0, w2.ramp - 1.25, w2.ramp + 1.25, deck, 'rubble');
+  b.stair('+z', w2.z0 - 3.6, w2.z0, w2.stair - 1.25, w2.stair + 1.25, deck, 'walk-stair');
+  b.merlons(true, w2.x0, w2.x1, w2.z0, w2.z0 + 0.4, deck, [[w2.ramp - 1.25, w2.ramp + 1.25], [w2.stair - 1.25, w2.stair + 1.25]]);
+
+  // THE STABLE FRONT: its roof over the covered passage (71.8: the most the ladder allows under the 80 walls), its posts
+  const St = D.stable;
+  for (const z of St.posts) b.block(St.x1 - 0.4, z, St.x1, z + 0.4, St.roof - 0.3, 'wood', 'stable-post');
+  b.slab(St.x0, St.roof - 0.3, St.z0, St.x1, St.roof, St.z1, 'roof', 'stable-roof');
+  // THE DRESSING: the parade dais (1 m), the well (0.9), the drill posts, the racks, five low walls (≤ 1.2) as cover
+  b.block(D.dais.x0, D.dais.z0, D.dais.x1, D.dais.z1, D.dais.top, 'stone', 'dais');
+  const Wl = D.well;
+  b.block(Wl.x - Wl.half, Wl.z - Wl.half, Wl.x + Wl.half, Wl.z + Wl.half, b.low(Wl.x - Wl.half, Wl.z - Wl.half, Wl.x + Wl.half, Wl.z + Wl.half) + Wl.h, 'stone', 'well');
+  for (const x of D.posts.xs) { const h = D.posts.half; b.block(x - h, D.posts.z - h, x + h, D.posts.z + h, b.low(x - h, D.posts.z - h, x + h, D.posts.z + h) + D.posts.h, 'wood', 'drill-post'); }
+  for (const x of D.racks.xs) { const R = D.racks; b.block(x, R.z - R.depth / 2, x + R.len, R.z + R.depth / 2, b.low(x, R.z - R.depth / 2, x + R.len, R.z + R.depth / 2) + R.h, 'wood', 'weapon-rack'); }
+  for (const [x, z] of D.lowWalls) b.block(x - 2, z - 0.3, x + 2, z + 0.3, b.low(x - 2, z - 0.3, x + 2, z + 0.3) + 1.1, 'stone', 'low-wall');
+  return b.added;
+}

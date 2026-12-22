@@ -13,7 +13,7 @@ import { BODY_SIZE, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld, WallContact } from '../../core/physics';
-import { jumpArc } from '../shared/kinematics';
+import { jumpArc, supportOnCap } from '../shared/kinematics';
 import { MOVE, NINJA } from '../shared/tuning';
 
 export const STEER = {
@@ -115,9 +115,9 @@ export function groundTop(phys: PhysicsWorld, x: number, z: number, fromY: numbe
     if (g.y > y + 1e-6) {
       y = g.y;
       solid = g.solid !== null;
-      trunk = g.solid !== null && g.solid.tag === 'trunk';
+      trunk = g.solid !== null && (g.solid.tag === 'trunk' || g.solid.slideTop === true); // (#470: a cap is no floor either)
     }
-    if (g.solid !== null && g.solid.tag === 'trunk') phys.groundHeight(sx, sz, g.solid.box.min.y + 0.01, GT_SAMPLE);
+    if (g.solid !== null && (g.solid.tag === 'trunk' || g.solid.slideTop === true)) phys.groundHeight(sx, sz, g.solid.box.min.y + 0.01, GT_SAMPLE);
     if (g.y > yOther + 1e-6) {
       yOther = g.y;
       otherSolid = g.solid !== null;
@@ -168,6 +168,7 @@ export function steepDescentBottom(phys: PhysicsWorld, x: number, z: number, dir
 export function safeFooting(phys: PhysicsWorld, from: Vec3, x: number, z: number): boolean {
   const top = groundTop(phys, x, z, from.y + MOVE.stepHeight + 0.05, GT_FOOTING).y;
   if (from.y - top > STEER.maxDrop) return false;
+  if (supportOnCap(phys, x, top, z, BODY_SIZE.ninja.radius, BODY_SIZE.ninja.height)) return false; // (#470 gate C)
   const l = Math.hypot(x - from.x, z - from.z);
   if (l > 1e-4 && from.y - top > MOVE.stepHeight * 0.25) {
     const bottom = steepDescentBottom(phys, x, z, { x: (x - from.x) / l, y: 0, z: (z - from.z) / l }, from.y + MOVE.stepHeight + 0.05);

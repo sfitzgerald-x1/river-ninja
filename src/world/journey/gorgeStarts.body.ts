@@ -16,6 +16,8 @@ import { Heightfield } from '../../core/terrain';
 import { LEG3_SLOT, LEG4_JOURNEY } from '../relief';
 import { baseSeed } from './mode';
 import { composeLeg3, composeLeg4 } from './compose';
+import { gorgeOn, ozDeep } from './stretch.testkit';
+import { STRETCH_OF } from '../stretch';
 import { LEG3_GORGE } from './leg3';
 
 const T = { timeout: 1_800_000 };
@@ -93,7 +95,7 @@ function matrix(name: string, S: Slot, exchangesList: number[]) {
 describe('the gorges: the chain a player would make crosses from any sensible start', () => {
   it('leg 4 (x 55, 46 m pit): THREE kicks 10 / 10 from every start, sprint and jump entry; two kicks reported', T, () => {
     const C = composeLeg4(baseSeed());
-    const G = LEG4_JOURNEY.gorge;
+    const G = ozDeep(LEG4_JOURNEY.gorge, C.level); // (the layout in OLD coordinates, read on the level)
     // (the landing: the far deck and, at the same level beyond it, its walk to the resume shrine)
     const S: Slot = { level: C.level, runX: G.faces.west.x1, side: 1, faceZ0: G.faces.west.z0, faceZ1: G.faces.west.z1, lip: G.entry.z1, far: { z0: G.far.z0, z1: G.farExt.z1, y: G.far.y } };
     const rows = matrix('leg 4', S, [2, 3]);
@@ -123,7 +125,7 @@ describe('the gorges: the chain a player would make crosses from any sensible st
 describe("the gorges: the entry deck flat to its lip (the fallen bridge's first span)", () => {
   const legs = () => {
     const C4 = composeLeg4(baseSeed());
-    const G = LEG4_JOURNEY.gorge;
+    const G = ozDeep(LEG4_JOURNEY.gorge, C4.level); // (the layout in OLD coordinates, read on the level)
     const C3 = composeLeg3(baseSeed());
     const E = LEG3_GORGE.faces.find((f) => f.side === LEG3_GORGE.entryFace)!.box;
     return [
@@ -194,7 +196,9 @@ describe('the gorges: the landing lip', () => {
   it('a strip put back at the far lip is caught by journeyProblems', T, () => {
     for (const C of [composeLeg4(baseSeed()), composeLeg3(baseSeed())]) {
       const l = structuredClone(C.level);
-      const g = C.structures.checks.gorge!;
+      const sr = STRETCH_OF.get(C.level);
+      if (sr) STRETCH_OF.set(l, sr);
+      const g = gorgeOn(C.structures.checks.gorge!, C.level);
       const a = g.east.min.x < g.west.min.x ? g.east : g.west;
       const proto = l.solids.find((q) => q.tag === 'broken-bridge')!;
       l.solids.push({ ...structuredClone(proto), id: 1e7, tag: 'bridge-span', box: { min: { x: a.max.x + 0.05, y: g.far.y - 0.44, z: g.far.z0 }, max: { x: a.max.x + 0.6, y: g.far.y + 0.03, z: g.far.z0 + 2 } } });
@@ -204,7 +208,7 @@ describe('the gorges: the landing lip', () => {
   });
   it('low arrivals placed at the far stub\'s front face: none thrown back (30 per gorge)', T, () => {
     for (const C of [composeLeg4(baseSeed()), composeLeg3(baseSeed())]) {
-      const g = C.structures.checks.gorge!;
+      const g = gorgeOn(C.structures.checks.gorge!, C.level);
       const stub = C.level.solids.find((q) => q.tag === 'broken-bridge' && q.box.min.z < g.far.z0 && q.box.max.z > g.far.z0)!.box;
       const name = C === undefined ? '' : g.far.z0 > 600 ? 'leg 4' : 'leg 3';
       const run = (xs: [number, number], frontZ: number, topY: number) => {

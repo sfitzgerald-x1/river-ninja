@@ -1,0 +1,163 @@
+// THE VALIDATORS' REACH TABLE (the lead's ruling (a), rn/world-reach-table): containment takes the larger of the shared
+// table (best of 400; `MOTOR_REACH.air` without Phase, `.airPhase` with it, mirrored in src/world/airReach.ts) and the
+// movement coder's fixture (rn/movement-maze-fixtures @ 15c9633e, NEVER distances). Phase applies from the Hollow Ronin's
+// bell (fort 3's `shrine`) on both layouts. Sol's #451 review: the roof cap passes BELOW hanging obstacles; Phase from the
+// bell, not the fort's edge; the hard line's Phase lip by the launch's height over the line's foot; the first three
+// stretches pinned by the closure's REACHED SETS against the parent (main ce2f6b65), not by distances alone.
+import { describe, expect, it } from 'vitest';
+import type { Level, Solid } from '../../core/contract';
+import { box3 } from '../../core/math';
+import { terrainFromFn } from '../../core/terrain';
+import { airReach, airReachPhase, fixtureNever, lipContain, lipReach, lipReachPhase } from '../airReach';
+import { buildAscent } from './build';
+import { airAcross, CLOSURE_OPTS, phaseZ, REACH, reachClosure } from './closure';
+import { reachedPins } from './reachPins.testkit';
+import { buildJourney } from './journey';
+import { rig } from '../../mechanics/player/testkit';
+
+describe('the reach table', () => {
+  // THE PINS ARE FRESH BUILDS' (the lead's 1ec2c632): every level built in its own fresh module state — PARENT by the parent's
+  // closure (main ce2f6b65) on the parent's fresh builds, one level per process; CROUCH_PINS by this closure on main bb9cc3a4's
+  // fresh builds (`reachPins.repin.test.ts`, REACH_REPIN=1, prints both tables: its crouch-off table equals PARENT exactly).
+  // ORDER NO LONGER MATTERS: with the terrain coder's pool fix (`landforms.ts` zeroes a reused buffer; `buildPure.test.ts`) a
+  // level is its fresh build whatever was built before it in the process, so this test builds in any order. (The earlier pins
+  // for the journey's seed 2 were taken after today's seed 2 in one process, from main's order-dependent build: 18,744 /
+  // 15,192 / 9,516 surfaces then, 18,748 / 15,202 / 9,516 fresh.)
+  it('THE FIRST THREE STRETCHES: the closure reaches EXACTLY the parent\'s surfaces round forts 1–3 (Phase off), both layouts, seeds 1–3', { timeout: 1_800_000 }, () => {
+    const was = CLOSURE_OPTS.phase, wasC = CLOSURE_OPTS.crouch;
+    CLOSURE_OPTS.phase = 'never';
+    CLOSURE_OPTS.crouch = false; // (the parent's body heights: the crouched body, Sol's third re-read, is the only change — pinned below)
+    try {
+      for (const seed of [1, 2, 3]) {
+        const a = reachedPins(buildAscent(seed));
+        const j = reachedPins(buildJourney(seed));
+        console.log(`REACHED seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
+        expect(a).toEqual(PARENT.today[seed]);
+        expect(j).toEqual(PARENT.journey[seed]);
+      }
+      // WITH THE CROUCHED BODY (the default): the same domains; every difference from the parent is a crouch-only place
+      CLOSURE_OPTS.crouch = true;
+      for (const seed of [1, 2, 3]) {
+        const a = reachedPins(buildAscent(seed));
+        const j = reachedPins(buildJourney(seed));
+        console.log(`REACHED (crouch) seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
+        if (CROUCH_PINS) {
+          expect(a).toEqual(CROUCH_PINS.today[seed]);
+          expect(j).toEqual(CROUCH_PINS.journey[seed]);
+        }
+      }
+    } finally {
+      CLOSURE_OPTS.phase = was;
+      CLOSURE_OPTS.crouch = wasC;
+    }
+  });
+  it('WITHOUT Phase the closure reach is exactly the old one (legs 1–3 cannot move): the fixture never exceeds the shared table × the slack', () => {
+    for (let r10 = -120; r10 <= 45; r10++) {
+      const rise = r10 / 10;
+      for (const onto of ['solid', 'terrain'] as const)
+        for (const run of [0, 0.5, 2, 14]) {
+          const ru = run >= REACH.runMin ? 14 : 0;
+          expect(airAcross(run, rise, onto, false)).toBe(airReach(ru, Math.min(rise, REACH.airRise), onto, 'max') * REACH.slack);
+        }
+    }
+  });
+  it('WITH Phase the closure reach is at least the shared Phase row and the fixture, × the slack where the shared row governs', () => {
+    for (let r10 = -120; r10 <= 40; r10++) {
+      const rise = r10 / 10;
+      for (const onto of ['solid', 'terrain'] as const) {
+        const a = airAcross(14, rise, onto, true);
+        expect(a).toBeGreaterThanOrEqual(airReachPhase(Math.min(rise, REACH.airRise), onto, 'max') * REACH.slack - 1e-9);
+        expect(a).toBeGreaterThanOrEqual(airAcross(14, rise, onto, false) - 1e-9);
+        if (onto === 'solid') expect(a).toBeGreaterThanOrEqual(fixtureNever(Math.min(rise, REACH.airRise), true) - 1e-9);
+      }
+    }
+    expect(airAcross(14, 0, 'solid', true)).toBeCloseTo(34.99 * 1.05, 2);
+  });
+  it('the containment lip is the shared lip (and with Phase its launch-0 row) or the fixture where larger: + 4.5 m at 20 m, never 7 m', () => {
+    for (const d of [0, 2, 5, 10, 15, 20, 25, 30, 35]) {
+      expect(lipContain(d, false)).toBeGreaterThanOrEqual(lipReach(d));
+      expect(lipContain(d, true)).toBeGreaterThanOrEqual(Math.max(lipReach(d), lipReachPhase(0, d)));
+      expect(lipContain(d, true)).toBeLessThan(7);
+    }
+    expect(lipContain(20, false)).toBeCloseTo(4.5, 6);
+  });
+  it("the hard line's Phase lip is read by the launch's height over the line's foot (Sol: 35 m from 2 m below the foot → 7.24 m)", () => {
+    expect(lipContain(35, true, -2)).toBeCloseTo(7.24, 6);
+    expect(lipContain(35, true, 0)).toBeCloseTo(Math.max(lipReach(35), lipReachPhase(0, 35)), 6);
+    for (const rel of [-4, -2, 0, 2, 4, 6]) for (const d of [0, 5, 10, 20, 30, 35]) expect(lipContain(d, true, rel)).toBeGreaterThanOrEqual(lipReachPhase(rel, d) - rel - 1e-9);
+  });
+  it("Phase starts at the Hollow Ronin's BELL (fort 3's shrine) on both layouts: today z 144.5", () => {
+    const j = buildJourney(1);
+    const a = buildAscent(1);
+    const fa = a.forts.find((f) => f.id === 3)!;
+    const fj = j.forts.find((f) => f.id === 3)!;
+    expect(fa.shrine).toBeDefined();
+    expect(phaseZ(a)).toBe(fa.shrine!.z);
+    expect(phaseZ(a)).toBeCloseTo(144.5, 6);
+    expect(phaseZ(j)).toBe(fj.shrine ? fj.shrine.z : fj.bounds.max.z);
+    console.log(`Phase from z ${phaseZ(j)} (journey; fort 3 ${fj.bounds.min.z}…${fj.bounds.max.z}) / ${phaseZ(a)} (today; fort 3 ${fa.bounds.min.z}…${fa.bounds.max.z})`);
+  });
+  for (const drop of [0.45, 0.25, 0])
+    it(`UNDER A ROOF HE CROUCHES (Sol's re-reads of #451): the real player sneaks under a roof 1.65 m over the ground ${drop ? `and stands where it drops ${drop} m` : 'on a flat floor, crouched'}; the closure has that floor and reaches it, and not past a wall to the roof or under a roof too low to crouch under`, () => {
+      // Sol's repro: one roof (underside 1.65 over the entrance), the ground falling `drop` m from z 1 to z 4 under it (0.25 m:
+      // 1.90 m of headroom, under the parent's 1.95 m node rule; flat: 1.65 m, crouched only)
+      const height = (_x: number, z: number) => -drop * Math.min(1, Math.max(0, (z - 1) / 3));
+      const roof = { id: 1, box: box3(-10, 1.65, 0, 10, 1.95, 25), material: 'wood', tag: 'roof' } as Solid;
+      const mk = (solids: Solid[]): Level => ({
+        terrain: terrainFromFn(-60, -60, 1, 121, 121, height), zones: [], rivers: [], decor: [], forts: [], checkpoints: [],
+        spawns: { player: { x: 0, y: 0, z: -3.5 }, playerYaw: 0, enemies: [] }, solids,
+      }) as unknown as Level;
+      // THE REAL PLAYER: forward + sneak at yaw 0 for 240 steps, then released for 30: grounded past z 4.5 on the floor at −drop
+      const r = rig({ x: 0, y: 0, z: -3.5 }, { level: (l) => Object.assign(l, mk([roof]), { name: l.name, bounds: l.bounds, backdrop: l.backdrop }) });
+      r.run(240, { down: ['forward', 'sneak'], yaw: 0 });
+      r.run(30, {});
+      console.log(`CROUCH drop ${drop}: real player (${r.p.pos.x.toFixed(3)}, ${r.p.pos.y.toFixed(3)}, ${r.p.pos.z.toFixed(3)}) grounded ${r.p.motor.grounded}`);
+      expect(r.p.motor.grounded).toBe(true);
+      expect(r.p.pos.z).toBeGreaterThanOrEqual(4.5);
+      expect(Math.abs(r.p.pos.y + drop)).toBeLessThan(0.01);
+      // THE CLOSURE, in Sol's domain: a node at z ≥ 4.5 on the floor at −drop exists AND is reached
+      const at = (L: Level) => {
+        const cl = reachClosure(L, { x0: -2, z0: -8, x1: 2, z1: 15 }, [{ x: 0, y: 0, z: -3.5 }]);
+        const ns = cl.nodes.map((n, i) => ({ n, i })).filter(({ n }) => n.z >= 4.5 && Math.abs(n.y + drop) < 0.01);
+        return { made: ns.length, reached: ns.some(({ i }) => cl.reached[i]) };
+      };
+      const open = at(mk([roof]));
+      expect(open.made).toBeGreaterThan(0);
+      expect(open.reached).toBe(true);
+      // a wall from the ground to the roof across the entrance: no way in (the sealed-wall rejection unchanged)
+      expect(at(mk([roof, { id: 2, box: box3(-10, -1, 0, 10, 1.65, 0.5), material: 'stone', tag: 'wall' } as Solid])).reached).toBe(false);
+      // a roof too low to crouch under (0.9 m over the entrance's ground: under CROUCH_HEIGHT 1.05): no way in
+      expect(at(mk([{ ...roof, box: box3(-10, 0.9, 0, 10, 1.2, 25) } as Solid])).reached).toBe(false);
+    });
+  it('an OPEN roof over the landing: the flight passes BELOW a hanging beam (Sol\'s fixture); a wall to the roof still stops it', () => {
+    // a 1 m launch ledge, a 6 m pit (20 m deep: no way round or out), the landing ground beyond; an open-sided roof over the
+    // pit and the landing (underside 3.0), a beam hanging from it over the pit (underside 2.2)
+    const terrain = terrainFromFn(-10, -10, 1, 40, 21, (x) => (x > 4 && x < 10 ? -20 : 0));
+    const mk = (extra: Solid[]): Level => ({
+      terrain, zones: [], rivers: [], decor: [], forts: [], checkpoints: [],
+      spawns: { player: { x: 0, y: 1, z: 0 }, playerYaw: 0, enemies: [] },
+      solids: [
+        { id: 1, box: box3(-4, -1, -3, 4, 1, 3), material: 'stone' } as Solid,
+        { id: 2, box: box3(6, 3.0, -8, 26, 3.3, 8), material: 'wood', tag: 'roof' } as Solid,
+        ...extra,
+      ],
+    }) as unknown as Level;
+    const landed = (L: Level) => {
+      const cl = reachClosure(L, { x0: -6, z0: -6, x1: 26, z1: 6 }, [{ x: 0, y: 1, z: 0 }]);
+      return cl.nodes.some((n, i) => cl.reached[i] && n.x >= 12 && Math.abs(n.z) <= 1 && Math.abs(n.y) < 0.2);
+    };
+    expect(landed(mk([]))).toBe(true);
+    expect(landed(mk([{ id: 3, box: box3(7.5, 2.2, -8, 8, 3.0, 8), material: 'wood', tag: 'beam' } as Solid]))).toBe(true);
+    // a wall from the pit's floor to the roof (a hall walled to its roof): no flight
+    expect(landed(mk([{ id: 3, box: box3(7.5, -20, -8, 8, 3.0, 8), material: 'stone', tag: 'wall' } as Solid]))).toBe(false);
+  });
+});
+
+/** The parent's reached sets (main ce2f6b65's closure.ts on its FRESH builds, the same domains / starts / gates and seals: `reachedPins`). */
+const PARENT: { today: Record<number, Record<number, string>>; journey: Record<number, Record<number, string>> } = {"today":{"1":{"1":"e0bcb8f3618c9765:18279","2":"93f34c7c63ef41a6:19155","3":"34b48d26d3da1f98:20127"},"2":{"1":"d40762b0a3b457fa:18277","2":"ca186d0cb8c9d3f2:19040","3":"b0338b963a7577c8:19779"},"3":{"1":"5e4aa4a3e4ed7e81:18252","2":"6302e9db1d0549fd:19099","3":"67953813153db6cd:20134"}},"journey":{"1":{"1":"21d37df13083302f:18685","2":"2c42f7a41918e5e6:15151","3":"59878a6ed225b65c:9440"},"2":{"1":"e1a00d6809593126:18748","2":"3fd2718ccbcf12a6:15202","3":"dda15739d7f9a33b:9516"},"3":{"1":"92f0d772e8d005c8:18704","2":"17c1a0403ad09f46:15202","3":"0bb5cebb333e3b69:9581"}}};
+/** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
+ *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six
+ *  the parent reached there are the same cells' nodes moved to the cell's centre (the crouched body now fits there) — net + 4;
+ *  round fort 2 (today) the ground under the bridges at (− 30, − 57) (#342 … #346; 1.10 … 1.35 m of headroom): + 30; fort 3
+ *  and the journey's forts 2–3: unchanged. Nothing the parent reached is lost. */
+const CROUCH_PINS: { today: Record<number, Record<number, string>>; journey: Record<number, Record<number, string>> } | null = {"today":{"1":{"1":"cee4c0285d282bce:18283","2":"9fb1082e24366104:19185","3":"34b48d26d3da1f98:20127"},"2":{"1":"4498319b8335fb59:18281","2":"9a0e495e05ff8400:19070","3":"b0338b963a7577c8:19779"},"3":{"1":"5233bb08936269fa:18256","2":"faf2a7658ec43313:19129","3":"67953813153db6cd:20134"}},"journey":{"1":{"1":"239d5b82103dd43c:18689","2":"2c42f7a41918e5e6:15151","3":"59878a6ed225b65c:9440"},"2":{"1":"5777bac17140175f:18752","2":"3fd2718ccbcf12a6:15202","3":"dda15739d7f9a33b:9516"},"3":{"1":"5a3c49a76cea0e75:18708","2":"17c1a0403ad09f46:15202","3":"0bb5cebb333e3b69:9581"}}};

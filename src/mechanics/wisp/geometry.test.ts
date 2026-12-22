@@ -257,7 +257,7 @@ describe('WISPS — the review of 9310edb', () => {
     expect(faults.slice(0, 5)).toEqual([]);
     expect(candidates).toBeGreaterThanOrEqual(2000);
     expect(accepted).toBeGreaterThan(200);
-  }, 300_000);
+  }, 900_000); // (the Lead's CI margin: 57 s here at one worker, 102 s for the file at two; a CI runner 2.2–2.6× slower)
 });
 
 export const _unused: Box3 | null = null;

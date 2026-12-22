@@ -21,11 +21,12 @@ import { GroundPlanner, isPartial, PENDING } from './groundPath';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
+import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
 import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
-import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
+import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
+import { HOLD, type HoldMember } from '../enemies/squad';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, searchSpot, type SquadKing, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
 
@@ -165,7 +166,7 @@ const setV = (v: Vec3, x: number, y: number, z: number): Vec3 => {
   return v;
 };
 
-export class BanditActor implements EnemyActor {
+export class BanditActor implements EnemyActor, HoldMember {
   readonly id: number;
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
@@ -179,6 +180,8 @@ export class BanditActor implements EnemyActor {
   private readonly steer: Steering;
   private readonly variance: { speed: number; cooldown: number };
   private post: Vec3;
+  /** #470: where it goes if every exit off an un-standable top is blocked (its validated spawn). */
+  private readonly topHome: Vec3;
   private postYaw: number;
   private rests: boolean;
   private readonly route: Vec3[] | null;
@@ -306,6 +309,7 @@ export class BanditActor implements EnemyActor {
     this.groupId = spawn.groupId;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
+    this.topHome = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.rests = spawn.rest === 'sit';
     this.seated = this.rests;
@@ -483,6 +487,7 @@ export class BanditActor implements EnemyActor {
   // ---------------------------------------------------------------- hits: flinch, with immunity and commitment
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.admit(ctx) || this.dead) return NO_HIT;
+    this.squad?.wake(); // SQUAD HOLD: a hit member wakes its whole cell
     // in the air over the palisade: not there yet — attacks pass through silently (no deflect, no impact)
     if (this.action === 'vault') return EVADED;
     // standing down after its King's latched reset (K8a.6): a thrown hit from that player outside the arena is cut like
@@ -965,11 +970,17 @@ export class BanditActor implements EnemyActor {
    * squad; allocates nothing. Every event that wakes it (a hit, a shout, a notice) changes these fields directly, so the
    * next evaluation sees it without an update.
    */
-  canSleep(ctx?: SimContext): boolean {
+  canSleep(ctx?: SimContext): boolean | 'hold' {
     if (this.left || this.retired) return true; // inert / gone: nothing of it runs
+    // the clip's clock counts this step whatever the Sim then does with it (see stepAnimClock)
+    if (ctx) this.stepAnimClock(ctx);
     // the shared rule (src/mechanics/shared/rest.ts) needs the step's context: without it, never
     if (!ctx || this.neverSleeps || !this.squad || KING_OF_SQUAD.has(this.squad)) return false; // where it stands: never
-    if (!this.atRestOwn(ctx) || bodyNearby(ctx, this)) return false;
+    if (!this.atRestOwn(ctx)) return false;
+    if (bodyNearby(ctx, this)) {
+      this.squad.wake(); // SQUAD HOLD: a body close enough to touch a member wakes its whole cell
+      return false;
+    }
     const sq = this.squad;
     if (sprungGroups.has(sq)) return false;
     // THE GROUP, class-agnostic and from the CURRENT sim (the same membership body discovery uses): every living member
@@ -979,9 +990,149 @@ export class BanditActor implements EnemyActor {
       if (a === this || (a as { groupId?: number }).groupId !== this.groupId) continue;
       if (a.alive()) {
         if (!memberAtRest(a)) return false;
-      } else if (hasCorpse(a) && !a.corpseExpired() && !this.bodiesSeen.has(a.id) && !(a as { isGone?: () => boolean }).isGone?.()) return false;
+      } else if (this.unseenBody(a)) return false;
+    }
+    // SQUAD HOLD: its whole cell is held this step (Squad.holdNow: every member ready, nothing in the wake box) — the Sim
+    // skips it at any distance; otherwise the distance tiers as before
+    if (this.dormant && this.meter === 0 && sq.holdNow(ctx)) {
+      // held: its own at-rest bookkeeping for this step, once (the Sim skips its update)
+      this.heldTick(ctx);
+      return 'hold';
     }
     return true;
+  }
+  /** A corpse of its group, fresh, that it has not seen (it is about to find it). */
+  private unseenBody(a: Actor): boolean {
+    return !a.alive() && hasCorpse(a) && a.groupId === this.groupId && !a.corpseExpired() && !this.bodiesSeen.has(a.id) && !(a as { isGone?: () => boolean }).isGone?.();
+  }
+  /** The sim time of its last update() or heldTick(): each step's clocks advance exactly once, by one or the other. */
+  private tickedAt = NaN;
+  /** SQUAD HOLD is offered only from its second update on (its first update admits and places it). */
+  private get dormant(): boolean {
+    return this.updateCount > 0;
+  }
+  // ---------------------------------------------------------------- SQUAD HOLD (HoldMember)
+  // STATED LIMITS (accepted by the lead from the bandit reviewer's read of a22783ee):
+  //  - a dynamic solid (a gate leaf, a bar) moving NEAR a held grunt — not touching it — changes an internal steering
+  //    output its update would have recomputed (Steering's wall memory); nothing of its view() or its events changes;
+  //  - an already-hidden corpse's own clocks (deadTime, its finish hold) diverge from the full-rate game after the corpse
+  //    expires (it is never drawn again).
+  // Its passive drawn clock (animTime) is the same at full rate, dormant by distance and held: see stepAnimClock.
+  /**
+   * SQUAD HOLD (HoldMember): may this grunt be held this step — its own at-rest conditions (canSleep's, the support
+   * included), its detection meter empty, its turn settled where its next update would leave it (a held guard faces
+   * exactly where an updated one would), its idle a fixed point (a camp rester standing at its post would sit down on
+   * its next update), no fresh body of its group unseen, its group not sprung, its feet ON terrain or on one of the level's
+   * own solids and no dynamic solid touching its body (holdSupport). A King's henchman (KING_OF_SQUAD) never. (A body
+   * close enough to touch it is its own canSleep's test: it wakes the cell.)
+   */
+  holdReady(): boolean {
+    if (this.left || this.retired || this.dead) return true;
+    // the step's context: the squad's (Squad.holdNow records it before asking any member)
+    const ctx = this.squad?.lastContext as SimContext | null | undefined;
+    if (!ctx || !this.squad || this.neverSleeps || KING_OF_SQUAD.has(this.squad) || sprungGroups.has(this.squad)) return false;
+    if (this.meter !== 0 || this.topExit || !this.dormant) return false;
+    if (!this.atRestOwn(null)) return false;
+    if (!this.holdSupport(ctx)) return false;
+    if (!this.lurking) {
+      if (this.wantYaw !== this.postYaw) return false;
+      if (this.rests && !this.seated) return false;
+      if (!this.seated) {
+        const d = angleDiff(this.yaw, this.wantYaw);
+        const rate = BANDIT_AI.turnRate * FIXED_DT;
+        if (wrapAngle(this.yaw + clamp(d, -rate, rate)) !== this.yaw) return false;
+      }
+    }
+    for (const a of ctx.actors) if (a !== this && this.unseenBody(a)) return false;
+    return true;
+  }
+  /**
+   * SQUAD HOLD support: its feet ON terrain or on one of the level's own solids (within 0.02 m of its top), and no
+   * dynamic solid (a gate's leaf, a lift, a bar) touching its body — a support or a wall that can change while it is held
+   * would leave it standing in the air or inside it. Re-checked whenever it moved, the dynamic solids changed
+   * (physics.dynamicVersion) or the level's solid list grew; cached otherwise.
+   */
+  private holdSupport(ctx: SimContext): boolean {
+    const p = this.pos;
+    // (#470 gate C, in front of the cache — checked on every call; the cache and its key exactly as on main)
+    if (supportOnCap(ctx.physics, p.x, p.y, p.z, R, H)) return false;
+    const v = ctx.physics.dynamicVersion();
+    const n = ctx.level.solids.length;
+    const c = this.holdAt;
+    if (c && c.x === p.x && c.y === p.y && c.z === p.z && c.v === v && c.n === n) return c.ok;
+    const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.05, this.groundOut);
+    let ok = Number.isFinite(g.y) && Math.abs(p.y - g.y) <= 0.02 && (g.solid === null || ctx.level.solids.includes(g.solid));
+    if (ok) {
+      const body = bodyBox({ pos: p, radius: R + 0.02, height: H + 0.02 });
+      for (const d of ctx.physics.dynamicSolids()) if (boxesOverlap(body, d.box)) ok = false;
+    }
+    this.holdAt = { x: p.x, y: p.y, z: p.z, v, n, ok };
+    return ok;
+  }
+  private holdAt: { x: number; y: number; z: number; v: number; n: number; ok: boolean } | null = null;
+  /**
+   * SQUAD HOLD (HoldMember): its post grown by everything that reaches it before the next step's test — its sight
+   * (seated or standing, unaware), the loudest sound it hears (× BANDIT.hearingMul), the body-discovery range, and a
+   * lurker's trigger circle (with its band) and found radius; plus HOLD.travel.
+   */
+  growWakeBox(box: { min: Vec3; max: Vec3 } | null): { min: Vec3; max: Vec3 } {
+    const hear = Math.max(STEALTH.noiseThicketSprint, STEALTH.noiseSprint, STEALTH.noiseLand, STEALTH.noiseImpact) * BANDIT.hearingMul + 1;
+    const r = Math.max(this.visionRange(false), hear, BANDIT_AI.bodySightRange, BANDIT_AI.ambushFoundKeep + BANDIT_AI.ambushBand) + HOLD.travel;
+    const b = box ?? { min: { x: Infinity, y: Infinity, z: Infinity }, max: { x: -Infinity, y: -Infinity, z: -Infinity } };
+    const add = (p: Vec3, g: number) => {
+      b.min.x = Math.min(b.min.x, p.x - g);
+      b.min.y = Math.min(b.min.y, p.y - g);
+      b.min.z = Math.min(b.min.z, p.z - g);
+      b.max.x = Math.max(b.max.x, p.x + g);
+      b.max.y = Math.max(b.max.y, p.y + g);
+      b.max.z = Math.max(b.max.z, p.z + g);
+    };
+    add(this.pos, r);
+    if (this.ambush && this.lurking) add(this.ambush.at, this.ambush.radius + BANDIT_AI.ambushBand + HOLD.travel);
+    return b;
+  }
+  /**
+   * SQUAD HOLD (HoldMember): the step's at-rest bookkeeping of a HELD grunt, run by its cell in place of update() —
+   * exactly what update() changes for a grunt at rest with the player outside its wake box, in update()'s order: its
+   * clock, its health and steering clocks, its wish cleared, the player's death (its stand-down), its
+   * flourish / knockdown / flinch / cooldown clocks; a lurker's trigger step (lurk: the player is outside the trigger);
+   * else its perception's bookkeeping (nothing seen or heard: the player's id and position noted, its last-seen clock)
+   * and its idle (facing its post). Its integration at rest is a fixed point (no speed, settled on static ground, its turn
+   * settled: holdReady); its animation clock runs.
+   */
+  heldTick(ctx: SimContext): void {
+    if (this.left || this.retired || this.dead) return;
+    if (this.tickedAt === ctx.time) return; // once per step: its update or this, never both
+    this.tickedAt = ctx.time;
+    const dt = ctx.dt;
+    this.now = ctx.time;
+    // (updateCount counts update() runs — the sleep tests' measure of work: a held step is not one)
+    this.health.tick(dt);
+    this.steer.clearOutputs();
+    this.steer.tick(dt);
+    this.wish = { x: 0, z: 0 };
+    this.jumpWish = false;
+    const playerAlive = !!ctx.player && ctx.player.alive();
+    if (this.playerWasAlive && !playerAlive) this.playerDown(ctx);
+    this.playerWasAlive = playerAlive;
+    this.flourish = Math.max(0, this.flourish - dt);
+    this.kdImmune = Math.max(0, this.kdImmune - dt);
+    this.flinchImmune = Math.max(0, this.flinchImmune - dt);
+    if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
+    if (this.lurking || this.riseFrames > 0) {
+      this.lurk(ctx);
+      return;
+    }
+    // perceive, at rest outside every sense (its wake box): nothing seen or heard
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    this.seen = false;
+    this.heard = false;
+    this.playerId = p ? p.id : null;
+    if (p && !this.ignorePlayer?.(p.pos)) this.prevPlayerPos = { ...p.pos };
+    this.sinceSeen += dt;
+    this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
+    this.idle(ctx);
+    // (the clip's clock: already counted by its canSleep this step — stepAnimClock)
   }
   /**
    * K-SLEEP.1 — RestingActor.atRest (shared rest.ts): this bandit is doing NOTHING — its own canSleep conditions without
@@ -1012,6 +1163,9 @@ export class BanditActor implements EnemyActor {
   private supportStatic = false;
   private staticSupport(ctx: SimContext): boolean {
     const p = this.pos;
+    // (#470 gate C, IN FRONT of the cache — checked on every call, the cache and its key exactly as on main: a slideTop cap
+    //  under the footprint is no support; with nothing flagged near, a broad-phase compare and on to the cached answer)
+    if (supportOnCap(ctx.physics, p.x, p.y, p.z, R, H)) return false;
     const c = this.supportAt;
     if (c && c.x === p.x && c.y === p.y && c.z === p.z) return this.supportStatic;
     const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.05, this.groundOut);
@@ -1068,6 +1222,7 @@ export class BanditActor implements EnemyActor {
       placeOnGround(ctx.physics, this.pos, R);
     }
     this.now = ctx.time;
+    this.tickedAt = ctx.time;
     this.updateCount++;
     // GONE (despawned / fled / vault called off): fully inert — the Sim removes it after this step's actor loop.
     if (!this.admit(ctx)) return;
@@ -1834,9 +1989,12 @@ export class BanditActor implements EnemyActor {
         if (this.vaultT >= this.vaultLen - 1e-9) {
           this.pos = { ...this.vaultTo! };
           this.vaultFrom = this.vaultTo = this.vaultOrig = null;
-          this.grounded = true;
+          // (#470 gate B) landing on a slideTop cap (moved under the landing after take-off): handed off — not grounded,
+          // no `land`; the vault ends and his NOTREE shed (the shared exit, home if boxed in) takes him from the air
+          const capped = arriveOnCap(ctx.physics, this.pos.x, this.pos.y, this.pos.z, R, H);
+          this.grounded = !capped;
           this.endAction();
-          ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: 6 });
+          if (!capped) ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: 6 });
         }
         break;
       }
@@ -1986,7 +2144,7 @@ export class BanditActor implements EnemyActor {
     // NOTREE (shared rule, the blade's and the player's too): a tree trunk's (or a ward's) TOP is no support — a grunt
     // that comes to rest on one (knocked, shoved, fallen) is not grounded there and slides off by the shared helper's
     // clear, safe exit; its own footing guards stand aside until it is on real ground again (topExit)
-    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) this.topExit = true;
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.topHome })) this.topExit = true;
     else if (c.grounded) this.topExit = false;
     this.grounded = c.grounded;
     this.walls = c.walls;
@@ -2077,12 +2235,30 @@ export class BanditActor implements EnemyActor {
     return 'idle';
   }
 
+  /**
+   * The clip's clock — MAIN's full-rate clock in EVERY mode (the lead's rule: a passive drawn clock is the same at full
+   * rate, dormant by distance and held): 0 on the update its clip changes, else + each SIM STEP's own dt (hit-stop scales
+   * it), added ONCE per step by whichever sees the step first — its canSleep (asked every step with activation on,
+   * whatever tier it lands in: full, thin, dormant or held) or, with activation off, its update. A thin update's lumped
+   * dt and a held step add nothing more, so there is nothing to catch up on waking. (The phantom's shape, #448.)
+   */
+  private stepAnimClock(ctx: SimContext): void {
+    if (this.animStep === ctx.time) return;
+    this.animStep = ctx.time;
+    this.animTime += ctx.dt;
+  }
+  /** The sim time whose dt the clip clock already holds (see stepAnimClock). */
+  private animStep = NaN;
   private updateAnim(dt: number): void {
     const a = this.currentAnim();
     if (a !== this.anim) {
       this.anim = a;
       this.animTime = 0;
-    } else this.animTime += dt;
+    } else if (this.animStep !== this.now) {
+      // its update saw the step first (activation off; or a hit's pose call, dt 0): main's `+= dt`
+      this.animStep = this.now;
+      this.animTime += dt;
+    }
   }
 
   view(): CharacterView {

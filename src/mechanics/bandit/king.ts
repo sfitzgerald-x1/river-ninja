@@ -23,7 +23,7 @@
 //   position once, then searches round it until he perceives him again.
 //   He is MAJOR: never assassinated; an unaware King takes the shared AMBUSH on the first hit from behind / above.
 import type { Actor, AnimState, Awareness, BossId, CharacterView, EnemySpawn, Fort, HitInfo, Level, ProjectileLike, SimContext } from '../../core/contract';
-import { BOSS_NAMES } from '../../core/contract';
+import { BODY_SIZE, BOSS_NAMES, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, clamp, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
@@ -31,7 +31,7 @@ import { squadFor, Steering, type Squad, type SteerResult } from '../enemies';
 import { armourMul, deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo, isThrownHit } from '../shared/damage';
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type EnemyFactory, type ShurikenFactory } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
+import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE, REWARD } from '../shared/tuning';
@@ -46,6 +46,26 @@ export const KING_H = K.height;
 const CHEST = 1.6;
 
 /** King behaviour values not in the shared table. */
+/**
+ * THE CHOP LANDING's published reach (its groundTell radius): the least disc round the landing point that contains every
+ * feet-centre position the strike can hit. The strike admits a body whose BOX overlaps the K.chop.radius disc
+ * (targetsInRing: ring K.chop.radius / 2, thickness K.chop.radius), so a player's feet can be up to his box's
+ * half-diagonal beyond it (the box's corner): K.chop.radius + the player's radius x sqrt 2 (3.0 + 0.495 m).
+ */
+export const CHOP_REACH = BANDIT_KING.chop.radius + BODY_SIZE.player.radius * Math.SQRT2;
+/**
+ * groundTell ids, unique per OWNER ID for the run (contract: renderers key tells by (ownerId, tellId)): a King replaced
+ * under the same id (the run resume's re-spawn) continues his predecessor's count. Scoped to the sim — keyed by its
+ * PhysicsWorld, as the squads are — so two sims in one process never share it.
+ */
+const TELL_IDS = new WeakMap<object, Map<number, number>>();
+function nextTellId(world: object, ownerId: number): number {
+  let m = TELL_IDS.get(world);
+  if (!m) TELL_IDS.set(world, (m = new Map()));
+  const n = (m.get(ownerId) ?? 0) + 1;
+  m.set(ownerId, n);
+  return n;
+}
 export const KING_AI = {
   // --- K2 (review of 0282290) ---
   waveGap: 4, // s between two owed waves (a double crossing in one hit)
@@ -149,6 +169,7 @@ export const KING_AI = {
   chargeChainPause: 0.25, // s between the two charges of an enraged pair
   // leap
   leapFlight: 0.6, // s airborne: the landing ring stays this long (≥ 8 frames to leave a 3 m ring at run speed)
+  chopLit: 0.15, // s the landing's announced tell is published lit after the strike (its groundTell duration = leapFlight + this)
   leapApex: 2.4, // m above the higher end
   leapBand: 0.9, // m above the landing ground a body's feet may be and still be hit (a jump clears it)
   leapKnockback: 10,
@@ -470,6 +491,7 @@ export class BanditKing implements BossActor {
     if (this.retired) return;
     // only the King who still OWNS the encounter opens its gate (a late retire of a replaced King changes nothing)
     const owns = !!this.squad && KING_OF_SQUAD.get(this.squad) === this;
+    this.cancelChopTell(); // settled before the fight's end is announced
     if (this.engaged && owns) ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
     this.abortAttack();
     this.cutCleavers();
@@ -720,6 +742,7 @@ export class BanditKing implements BossActor {
 
   /** The fight is over for now (player dead / gone beyond the leash): reset everything and walk home. */
   private disengage(ctx: SimContext): void {
+    this.cancelChopTell(); // a pending announced tell is settled before the fight's end is announced
     ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
     this.abortAttack();
     this.health.reset();
@@ -2599,7 +2622,49 @@ export class BanditKing implements BossActor {
     this.yaw = this.attackYaw;
     this.setState('leap', KING_AI.leapFlight);
     ctx.events.emit('dropStart', { ownerId: this.id, from: { ...this.pos }, to: { ...land }, duration: KING_AI.leapFlight, radius: K.chop.radius });
+    // the landing as an ANNOUNCED ground tell (contract groundTell.litEvent): warned over the true reach from this tick,
+    // lit by groundTellLit on the landing tick before its damage, retired by groundTellEnd after it; called off
+    // (groundTellCancel) if the leap ends any other way
+    const tellId = nextTellId(ctx.physics, this.id);
+    this.chopTell = { id: tellId, events: ctx.events };
+    // the player's death settles it ON THAT TICK (the lead's rule), whoever killed him and whenever in the step — not on
+    // his own next update. A bus handler only while the tell is pending (K-RESUME: no handler outlives it)
+    this.dropTellWatch();
+    this.offPlayerDied = ctx.events.on('playerDied', () => this.cancelChopTell());
+    // dangerStart from the leap's ACTUAL schedule, not the constant: his flight clock starts counting on the NEXT step
+    // (this step's dt is already spent: stateTime advances at the top of update), and he lands on the first step whose
+    // count reaches leapFlight. So the landing's age is this step's dt + the flight - the landing step's dt; no step is
+    // longer than FIXED_DT, so dt + leapFlight - FIXED_DT is a lower bound in every case (hit-stop at takeoff included)
+    // and exact in the ordinary one (dt = FIXED_DT at both ends). The hit itself is unchanged.
+    const dangerStart = ctx.dt + KING_AI.leapFlight - FIXED_DT;
+    ctx.events.emit('groundTell', {
+      ownerId: this.id,
+      kind: 'landing',
+      a: { ...land },
+      radius: CHOP_REACH,
+      duration: dangerStart + KING_AI.chopLit,
+      startTime: ctx.time,
+      tellId,
+      dangerStart,
+      litEvent: true,
+    });
     ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'ground' });
+  }
+  /** The chop landing's announced tell while it is pending (between its warning and its landing). */
+  private chopTell: { id: number; events: SimContext['events'] } | null = null;
+  private offPlayerDied: (() => void) | null = null;
+  /** Settle the pending chop tell as CALLED OFF (the leap ended before its landing: he died, was retired or reset). */
+  /** Drop the playerDied handler a pending tell holds (see beginLeap). */
+  private dropTellWatch(): void {
+    this.offPlayerDied?.();
+    this.offPlayerDied = null;
+  }
+  private cancelChopTell(): void {
+    this.dropTellWatch();
+    const t = this.chopTell;
+    if (!t) return;
+    this.chopTell = null;
+    t.events.emit('groundTellCancel', { ownerId: this.id, tellId: t.id });
   }
   private runLeap(ctx: SimContext): void {
     const a = this.leapFrom!;
@@ -2611,6 +2676,19 @@ export class BanditKing implements BossActor {
     if (f < 1 - 1e-9) return;
     this.pos = { ...b };
     this.vel = { x: 0, y: 0, z: 0 };
+    // (#470 gate B) the landing is on a slideTop cap (one moved under it after take-off): HANDED OFF — not grounded, no
+    // `land`, no chop (its tell settles as called off, no strike), no ring; he falls from here and his NOTREE shed (the
+    // shared exit, home if boxed in) takes him; a hop goes on home, a chop to its recover
+    if (arriveOnCap(ctx.physics, b.x, b.y, b.z, KING_R, KING_H)) {
+      this.grounded = false;
+      this.cancelChopTell();
+      this.leapFrom = this.leapTo = null;
+      if (this.hop) {
+        this.hop = false;
+        this.setState('return', 0);
+      } else this.setState('recover', K.chop.recover);
+      return;
+    }
     this.grounded = true;
     if (this.hop) {
       // the hop down from a perch on his way home: a landing, nothing more
@@ -2620,11 +2698,18 @@ export class BanditKing implements BossActor {
       this.setState('return', 0);
       return;
     }
+    // the announced tell: LIT on this tick, before any damage from it
+    const tell = this.chopTell;
+    this.chopTell = null;
+    this.dropTellWatch();
+    if (tell) ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: tell.id });
     const hit = targetsInRing(ctx, b, K.chop.radius / 2, K.chop.radius, KING_AI.leapBand, hostileTo(this.faction));
     for (const t of hit) {
       if (!this.contact(ctx, t)) continue;
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: K.chop.damage, heavy: true, knockback: KING_AI.leapKnockback, from: b }));
     }
+    // …and retired after it: the strike hurts on this tick only (contract groundTellEnd)
+    if (tell) ctx.events.emit('groundTellEnd', { ownerId: this.id, tellId: tell.id });
     ctx.events.emit('land', { id: this.id, pos: { ...b }, impact: 14 });
     ctx.events.emit('shake', { trauma: 0.55 });
     this.leapFrom = this.leapTo = null;
@@ -2964,7 +3049,7 @@ export class BanditKing implements BossActor {
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     // NOTREE (the shared rule): a trunk's / ward's TOP is no support — on one he slides off by the shared helper's clear,
     // safe exit, his own footing guard standing aside until he is on real ground (topExit)
-    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) this.topExit = true;
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.post })) this.topExit = true;
     else if (c.grounded) this.topExit = false;
     this.grounded = c.grounded;
     this.steer.observeWalls(c.walls);
@@ -2997,6 +3082,8 @@ export class BanditKing implements BossActor {
   }
 
   private setState(s: KingState, len: number): void {
+    // a leap that ends any way but its landing (the landing clears the tell first) calls its announced tell off
+    if (this.state === 'leap' && s !== 'leap') this.cancelChopTell();
     this.state = s;
     this.stateTime = 0;
     this.stateLen = len;
