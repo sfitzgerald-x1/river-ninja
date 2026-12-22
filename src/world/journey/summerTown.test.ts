@@ -7,7 +7,7 @@ import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../ascent/journey';
 import { lateBlockProblems } from './lateOrder';
-import { SUMMER_TOWN, SUMMER_TOWN_ON, TOWN_TOWERS, type TownGate } from './summerTown';
+import { bridgeTop, SUMMER_TOWN, SUMMER_TOWN_ON, TOWN_TOWERS, type TownGate } from './summerTown';
 
 const build = (on: boolean, seed = 1, shut: TownGate[] = []): Level => {
   SUMMER_TOWN_ON.on = on;
@@ -16,7 +16,7 @@ const build = (on: boolean, seed = 1, shut: TownGate[] = []): Level => {
   return buildJourney(seed);
 };
 afterEach(() => { SUMMER_TOWN_ON.on = false; SUMMER_TOWN.shut.clear(); });
-const town = (l: Level): Solid[] => l.solids.filter((s) => s.tag?.startsWith('town-') || (s.group === undefined && (s.tag === 'bridge-step' || (s.tag === 'bridge' && s.box.min.x === SUMMER_TOWN.bridge.x0))));
+const town = (l: Level): Solid[] => l.solids.filter((s) => s.tag?.startsWith('town-') || (s.group === undefined && s.tag === 'bridge-step'));
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Where a walker, wader or swimmer gets from `start`: a 0.5 m flood over the real physics (step ≤ 0.45 m up, any drop),
@@ -78,7 +78,7 @@ describe('the walled village (rough version)', () => {
 
   it('every wall, tower, grate and gate piece sheds a body: slide-off tops, 1.5 m or less across', () => {
     const l = build(true, 1, ['main', 'exit']);
-    const w = l.solids.filter((s) => s.tag?.startsWith('town-'));
+    const w = l.solids.filter((s) => s.tag?.startsWith('town-') && s.tag !== 'town-bridge-deck');
     expect(w.length).toBeGreaterThan(30);
     for (const s of w) {
       expect(s.slideTop, `${s.tag} #${s.id}`).toBe(true);
@@ -115,8 +115,46 @@ describe('the walled village (rough version)', () => {
       expect(at(['main', 'exit'], VILLAGE)).toEqual({ village: true, out: false, start: false });
     }, 240_000);
   }
+  it('the arched bridge: only its deck can be stood on, 8.2 m or more under the wall; treads a walker takes in stride; room to fight; no slot', () => {
+    const l = build(true);
+    const B = SUMMER_TOWN.bridge;
+    const decks = l.solids.filter((s) => s.tag === 'town-bridge-deck').sort((a, b) => a.box.min.x - b.box.min.x);
+    const rest = l.solids.filter((s) => /^town-bridge-(rail|lamp|pier)$/.test(s.tag ?? ''));
+    for (const s of decks) expect(s.box.max.y).toBeLessThanOrEqual(SUMMER_TOWN.top - 8.2);
+    for (const s of rest) expect(s.slideTop, `${s.tag} #${s.id}`).toBe(true);
+    for (let k = 1; k < decks.length; k++) {
+      expect(decks[k].box.min.x).toBeCloseTo(decks[k - 1].box.max.x, 6);
+      expect(Math.abs(decks[k].box.max.y - decks[k - 1].box.max.y)).toBeLessThan(0.2);
+    }
+    const ph = new PhysicsWorld(l);
+    expect(decks[0].box.max.y - ph.terrain.height(B.ramp - 0.3, B.z)).toBeLessThan(0.4);
+    expect(bridgeTop(-46)).toBeCloseTo(B.top + B.crown, 6);
+    // a 3 m way between the railings, all along
+    for (let x = B.x0; x < B.x1 - 0.5; x += 0.25) expect(ph.isFree(box3(x, bridgeTop(x) + 0.45, B.z - 1.5, x + 0.2, bridgeTop(x) + 2, B.z + 1.5)), `x ${x}`).toBe(true);
+    // every tall piece beside the bridge (lamp, rail, tower, wall, gate head) is nearer than 0.5 m to its neighbour, or over 1.4 m off
+    const tall = l.solids.filter((s) => s.tag?.startsWith('town-') && !/deck|pier/.test(s.tag) && s.box.max.y > 25.2 && s.box.min.y < 25 && s.box.max.x > -60 && s.box.min.x < -34 && s.box.max.z > 130 && s.box.min.z < 145);
+    for (const a of tall) for (const b of tall) {
+      if (a.id >= b.id) continue;
+      const dx = Math.max(a.box.min.x - b.box.max.x, b.box.min.x - a.box.max.x);
+      const dz = Math.max(a.box.min.z - b.box.max.z, b.box.min.z - a.box.max.z);
+      if (dx > 0 && dz > 0) continue; // (corner to corner: no slot between two faces)
+      const d = Math.max(dx, dz);
+      if (d <= 0) continue;
+      // (a slot is open space: a third piece filling it, as a tower's middle slab does, leaves none)
+      const mid = (k: 'x' | 'y' | 'z') => {
+        const lo = Math.max(a.box.min[k], b.box.min[k]);
+        const hi = Math.min(a.box.max[k], b.box.max[k]);
+        return (lo + hi) / 2;
+      };
+      const [mx, mz] = [mid('x'), mid('z')];
+      const open = [23, 24.6, 26].some((y) => y > Math.max(a.box.min.y, b.box.min.y) && y < Math.min(a.box.max.y, b.box.max.y) && ph.isFree(box3(mx - 0.02, y, mz - 0.02, mx + 0.02, y + 0.05, mz + 0.02)));
+      if (!open) continue;
+      expect(d < 0.5 || d > 1.4, `${a.tag} and ${b.tag}: ${d.toFixed(2)} m apart`).toBe(true);
+    }
+  }, 60_000);
+
   it('town pieces are found by the helper (tags are what the renderer reads)', () => {
     const t = new Set(town(build(true, 1, ['main', 'exit'])).map((s) => s.tag));
-    for (const k of ['town-wall', 'town-tower', 'town-grate', 'town-gate-head', 'town-gate-bar', 'bridge', 'bridge-step']) expect(t.has(k), k).toBe(true);
+    for (const k of ['town-wall', 'town-tower', 'town-grate', 'town-gate-head', 'town-gate-bar', 'town-bridge-deck', 'town-bridge-rail', 'town-bridge-lamp', 'town-bridge-pier', 'bridge-step']) expect(t.has(k), k).toBe(true);
   }, 60_000);
 });

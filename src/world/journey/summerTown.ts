@@ -46,13 +46,26 @@ export const SUMMER_TOWN = {
   /** the wall's foot under the lowest ground below it */
   foot: 0.8,
   river: { east: -49.4, west: -38.4, z: 147 },
-  /** the bridge: its deck and the main gate's sill */
-  bridge: { x0: -52, x1: -33, z: 137.5, width: 4, top: 23.9 },
+  /** the arched timber bridge (World Art 2's version A; agreed 2026-12-22): a ramp from x −58 (`foot`) to −52, an arch rising
+   *  `crown` to x −40, level (`top`) through the gate to x −33. Nothing he can stand on is higher than y 24.5 */
+  bridge: {
+    ramp: -58, x0: -52, level: -40, x1: -33, z: 137.5, width: 4, top: 23.9, foot: 22.5, crown: 0.55, thick: 0.45, tread: 0.5,
+    rail: { z: [135.72, 139.28], thick: 0.32, h: 1.22 },
+    lamp: { x: [-52, -43.5], side: 0.44, h: 2.545 },
+    pier: { x: [-49, -44], thick: 0.88, z0: 135.62, z1: 139.38 },
+  },
   main: { x: -38.4, z0: 135.5, z1: 139.5, head: 28.5 },
   exit: { x: -22, z0: 147.6, z1: 151.6, head: 29 },
   /** ground cleared of trunks, rocks and outcrops this far each side of the wall (a rock beside it would be a step up it) */
   clear: 6,
 } as const;
+
+/** The bridge's walking height at x (World Art 2 draws the same line). */
+export function bridgeTop(x: number): number {
+  const B = SUMMER_TOWN.bridge;
+  if (x <= B.x0) return B.foot + (B.top - B.foot) * Math.max(0, (x - B.ramp) / (B.x0 - B.ramp));
+  return x < B.level ? B.top + B.crown * Math.sin((Math.PI * (x - B.x0)) / (B.level - B.x0)) : B.top;
+}
 
 /** The ring as wall runs [x0, z0, x1, z1, top] (axis-aligned; the river side steps with the bank). */
 export function townRuns(): { key: string; run: [number, number, number, number]; top: number }[] {
@@ -147,24 +160,47 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
   }
 
   // ------------------------------------------------------------------------------------------------ the bridge
+  // THE ARCHED TIMBER BRIDGE (World Art 2's version A, its profile): a ramp up from the bank, a low arch, level through the main
+  // gate. Walked on low treads under the drawn curve; only the treads can be stood on, all of them at least 8.2 m under the
+  // wall's top. Its railings, lantern posts and piers are slide-off: nothing on it is a step, a grab or a kick
   {
     const B = S.bridge;
     const z0 = B.z - B.width / 2;
     const z1 = B.z + B.width / 2;
-    P.solid(box3(B.x0, B.top - 0.45, z0, B.x1, B.top, z1), 'wood', { tag: 'bridge', key: 'town-bridge' });
-    // steps down to the ground at both ends, each no higher than the walker's step
-    for (const [x, dir] of [[B.x0, -1], [B.x1, 1]] as const) {
-      let top = B.top;
-      let at = x;
-      for (let k = 0; k < 10 && top - P.range(Math.min(at, at + dir), z0, Math.max(at, at + dir), z1).min > 0.35; k++) {
-        top -= 0.32;
-        const xa = Math.min(at, at + dir * 0.9);
-        const xb = Math.max(at, at + dir * 0.9);
-        P.solid(box3(xa, low(xa, z0, xb, z1) - 0.4, z0, xb, top, z1), 'wood', { tag: 'bridge-step', key: `town-bridge-step-${dir > 0 ? 'in' : 'out'}-${k}` });
-        at += dir * 0.9;
-      }
+    const deck = (xa: number, xb: number, top: number, key: string) => {
+      // (the ramp stands on the bank; the arch and the level stretch are a deck over the water)
+      const bottom = xb <= B.x0 ? low(xa, z0, xb, z1) - 0.4 : top - B.thick;
+      P.solid(box3(xa, bottom, z0, xb, top, z1), 'wood', { tag: 'town-bridge-deck', group: g + 1, key });
+    };
+    const n = (x0: number, x1: number) => Math.round((x1 - x0) / B.tread);
+    for (let k = 0; k < n(B.ramp, B.level); k++) {
+      const xa = B.ramp + k * B.tread;
+      deck(xa, xa + B.tread, bridgeTop(xa + B.tread / 2), `town-bridge-tread-${k}`);
     }
-    P.clear(B.x0 - 4, z0 - 2, B.x1 + 5, z1 + 2, { trees: true, undergrowth: true, zones: true, rocks: true });
+    deck(B.level, B.x1, B.top, 'town-bridge-level');
+    // steps down inside the gate, each no higher than the walker's step
+    let top = B.top;
+    for (let k = 0, at: number = B.x1; k < 10 && top - P.range(at, z0, at + 1, z1).min > 0.35; k++, at += 0.9) {
+      top -= 0.32;
+      P.solid(box3(at, low(at, z0, at + 0.9, z1) - 0.4, z0, at + 0.9, top, z1), 'wood', { tag: 'bridge-step', key: `town-bridge-step-in-${k}` });
+    }
+    // the railings, following the arch in short pieces, and a lantern post at each end of both
+    for (const [i, z] of B.rail.z.entries()) {
+      const r = B.rail.thick / 2;
+      for (let k = 0; k < n(B.x0, B.level) / 2; k++) {
+        const xa = B.x0 + k * B.tread * 2;
+        const xb = xa + B.tread * 2;
+        slide(box3(xa, Math.min(bridgeTop(xa), bridgeTop(xb)) - 0.3, z - r, xb, Math.max(bridgeTop(xa), bridgeTop(xb)) + B.rail.h, z + r), 'wood', 'town-bridge-rail', `town-bridge-rail-${i}-${k}`);
+      }
+      const q = B.lamp.side / 2;
+      for (const [j, x] of B.lamp.x.entries()) slide(box3(x - q, bridgeTop(x) - 0.3, z - q, x + q, bridgeTop(x) + B.lamp.h, z + q), 'wood', 'town-bridge-lamp', `town-bridge-lamp-${i}-${j}`);
+    }
+    // the piers, from the river's bed to the deck's underside (the third is the main gate's own sill)
+    for (const [i, x] of B.pier.x.entries()) {
+      const r = B.pier.thick / 2;
+      slide(box3(x - r, low(x - r, B.pier.z0, x + r, B.pier.z1) - S.foot, B.pier.z0, x + r, bridgeTop(x) - B.thick, B.pier.z1), 'wood', 'town-bridge-pier', `town-bridge-pier-${i}`);
+    }
+    P.clear(B.ramp - 3, z0 - 2, B.x1 + 5, z1 + 2, { trees: true, undergrowth: true, zones: true, rocks: true });
   }
 
   // ------------------------------------------------------------------------------------------------ the gateways
@@ -172,7 +208,8 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
     const M = S.main;
     const E = S.exit;
     // the sill under the bridge's deck, down through the river's bed: no way in under the main gate
-    slide(box3(M.x - h, low(M.x - h, M.z0, M.x + h, M.z1) - S.foot, M.z0, M.x + h, S.bridge.top - 0.45, M.z1), 'stone', 'town-wall', 'town-main-sill');
+    // (30 cm out under the bridge: the bridge's third pier is part of it, with no slot between)
+    slide(box3(M.x - h - 0.3, low(M.x - h - 0.3, M.z0, M.x + h, M.z1) - S.foot, M.z0, M.x + h, S.bridge.top - S.bridge.thick, M.z1), 'stone', 'town-wall', 'town-main-sill');
     slide(box3(M.x - h, M.head, M.z0, M.x + h, S.top, M.z1), 'stone', 'town-gate-head', 'town-main-head');
     slide(box3(E.x - h, E.head, E.z0, E.x + h, S.top, E.z1), 'stone', 'town-gate-head', 'town-exit-head');
     if (S.shut.has('main')) slide(box3(M.x - 0.25, S.bridge.top, M.z0, M.x + 0.25, M.head, M.z1), 'wood', 'town-gate-bar', 'town-main-bar');
