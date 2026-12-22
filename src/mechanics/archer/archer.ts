@@ -29,7 +29,7 @@ import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from 
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { bossHoldsAlliesAt, classVariance, isBossActor, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
@@ -2624,6 +2624,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private footingOk(phys: PhysicsWorld, x: number, z: number): boolean {
     const top = innerSupport(phys, x, z, this.supportY + MOVE.stepHeight + 0.05);
     if (this.supportY - top > ARCHER_AI.stepDown) return false;
+    if (onCapAt(phys, x, top, z, R, H)) return false; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
     return !hazardAt(phys, { x, y: top, z });
   }
 

@@ -195,4 +195,22 @@ describe('a closed (seal-only) fort', () => {
     expect(c.capStop ?? null).toBeNull();
     expect(Math.hypot(sec!.pos.x, sec!.pos.z)).toBeGreaterThan(0.1); // (not the rejected pose)
   });
+
+  it("#470 round 6, the reviewer's (a): ?at=0,0,0 over a 25 mm flagged chip off the centre is moved off it (the shared predicate: no capStop under the pose it returns)", async () => {
+    const { terrainFromFn } = await import('../core/terrain');
+    const { box3 } = await import('../core/math');
+    const { onCap } = await import('../mechanics/shared/kinematics');
+    for (const [y0, y1] of [[0, 0.025], [-0.01, 0.0005]] as [number, number][]) {
+      const level = buildRiverValley();
+      level.terrain = terrainFromFn(-60, -60, 1, 121, 121, () => 0);
+      level.solids = [{ id: 9302, box: box3(0.11, y0, 0.06, 0.27, y1, 0.22), material: 'stone', slideTop: true } as (typeof level.solids)[number]];
+      level.forts = [];
+      level.sections = [];
+      const phys = new PhysicsWorld(level);
+      expect(onCap(phys, { x: 0, y: 0.05, z: 0 }, 0.35, 1.7)).toBe(true); // (the reviewer's pose is on the chip)
+      const sec = resolveDebugStart(new URLSearchParams('at=0,0,0'), level, phys);
+      expect(sec).not.toBeNull();
+      expect(onCap(phys, sec!.pos, 0.35, 1.7)).toBe(false);
+    }
+  });
 });

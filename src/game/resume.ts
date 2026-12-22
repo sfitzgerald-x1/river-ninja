@@ -12,6 +12,7 @@ import { isCuttable } from '../mechanics/combat/shuriken';
 import type { PlayerActor } from '../mechanics/shared/player';
 import type { Box3, Vec3 } from '../core/math';
 import { yawOf } from '../core/math';
+import { onCap } from '../mechanics/shared/kinematics';
 import { RETURN_POSE } from '../mechanics/shared/tuning';
 
 export const SHRINE_RADIUS = 4;
@@ -109,9 +110,9 @@ export function validReturnPose(ph: PoseProbe, p: Vec3): Vec3 | null {
   if (w && feet.y <= w.surfaceY + R.dryAbove) return null;
   // settles: one idle physics step leaves it where it is
   const body = { pos: { ...feet }, vel: { x: 0, y: 0, z: 0 }, radius: R.radius, height: R.height };
-  const settled = ph.moveAndCollide(body, 1 / 60, { wasGrounded: true, stepHeight: R.maxLift, snapDown: 0.3 }) as { capStop?: Solid | null } | undefined;
-  // (a slideTop cap anywhere under the full footprint — between the five samples too — that the settle step stops on: #470)
-  if (settled?.capStop) return null;
+  // (#470: a slideTop cap anywhere under the full footprint — the shared downward probe, never sample points)
+  if (onCap(ph, feet, R.radius, R.height)) return null;
+  ph.moveAndCollide(body, 1 / 60, { wasGrounded: true, stepHeight: R.maxLift, snapDown: 0.3 });
   if (Math.abs(body.pos.y - feet.y) > R.settleTolY + 0.002 || Math.hypot(body.pos.x - feet.x, body.pos.z - feet.z) > R.settleTolXZ + 1e-4) return null;
   return feet;
 }

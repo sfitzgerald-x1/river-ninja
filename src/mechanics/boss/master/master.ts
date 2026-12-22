@@ -46,7 +46,7 @@ import { bodyInHazardAt, restoreStep, snapStep } from '../shared/stepguard';
 import { armourMul, castBreakOf, isThrownHit } from '../../shared/damage';
 import { ECHO, MasterEcho } from './echo';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInSphere, targetsInWedge, type Wedge } from '../../shared/hitbox';
-import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop } from '../../shared/kinematics';
+import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop, onCapAt } from '../../shared/kinematics';
 import { canSee, stealthOf } from '../../shared/perception';
 import { applySeparation, passesThroughBodies } from '../../shared/separation';
 import { yawToward } from '../../shared/targeting';
@@ -1969,6 +1969,7 @@ export class ShogunMaster implements BossActor {
     const g = ctx.physics.groundHeight(x, z, floorY + STEP + 0.05, this.dashG);
     if (isUnstandableTop(g.solid)) return 'solid'; // (a tree trunk's or a boss ward's top: never a footing)
     if (!Number.isFinite(g.y)) return 'drop';
+    if (onCapAt(ctx.physics, x, g.y, z, MR, MH)) return 'solid'; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
     if (Math.abs(g.y - floorY) > STEP + 0.05) return g.y > floorY ? 'solid' : 'drop';
     const b = this.dashBox; // (as `bodyBox` at the ground there)
     b.min.x = x - MR;
@@ -2164,6 +2165,7 @@ export class ShogunMaster implements BossActor {
     const g = ctx.physics.groundHeight(p.x, p.z, this.pos.y + STEP + 0.05);
     if (!Number.isFinite(g.y) || Math.abs(g.y - this.pos.y) > STEP + 0.05) return false;
     if (isUnstandableTop(g.solid)) return false; // (a tree trunk's or a boss ward's top: never a footing)
+    if (onCapAt(ctx.physics, p.x, g.y, p.z, MR, MH)) return false; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
     const box = bodyBox({ pos: { x: p.x, y: g.y, z: p.z }, radius: MR, height: MH });
     if (!ctx.physics.isFree({ min: { ...box.min, y: box.min.y + STEP + 0.02 }, max: box.max })) return false;
     if (ctx.physics.inZone(box, 'killVolume') || ctx.physics.inZone(box, 'deepWater')) return false;
