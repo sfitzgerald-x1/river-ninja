@@ -27,7 +27,7 @@ describe('the watchtower camp in the sakura maze', () => {
   [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was;
   const ARCHER = 2509, BANDITS = [2507, 2508], camp = S.camps.hollow, K = S.watch, trail = sakuraTrail();
   const { physics } = new Sim(level), h = (x: number, z: number) => physics.terrainHeight(x, z);
-  const floor = level.solids.find((s) => s.tag === 'watch-floor')!.box, roof = level.solids.filter((s) => s.tag === 'watch-roof').map((s) => s.box);
+  const floor = level.solids.find((s) => s.tag === 'camp-watch-floor')!.box, roof = level.solids.filter((s) => s.tag === 'camp-watch-roof').map((s) => s.box);
   const mid: Vec3 = { x: (floor.min.x + floor.max.x) / 2, y: floor.max.y, z: (floor.min.z + floor.max.z) / 2 };
   const ground = (x: number, z: number): Vec3 => ({ x, y: h(x, z), z }), fire = ground(...(camp.fire as [number, number]));
   const spawn = (sim: Sim, ids: number[]) => components.spawnSome(sim, level, level.spawns.enemies.filter((e) => ids.includes(e.id)));
