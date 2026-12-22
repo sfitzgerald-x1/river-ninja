@@ -26,17 +26,31 @@ export const FORECOURT = {
     { x0: -4.2, x1: -3, z0: 916, z1: 917.5, top: 84, tag: 'forecourt-gate-pier' },
     { x0: 3, x1: 4.2, z0: 916, z1: 917.5, top: 84, tag: 'forecourt-gate-pier' },
   ],
-  lintel: { x0: 4.5, x1: 9.5, z0: 913.5, z1: 914.5, top: 78.9 },
+  // (the fallen lintel lies against the east pier's south half: at z 913.5 … 914.5 it pinched the way from the west gap to the east
+  // pier's opening to 3.7 m of free ground against the garden's stones)
+  lintel: { x0: 4.5, x1: 9.5, z0: 915, z1: 916, top: 78.9 },
   bell: { x: -15, z: 919, r: 1.2, top: 80.2 },
-  garden: { x0: -10, x1: 10, z0: 907, z1: 911, kerb: 0.3, stones: [[-7, 909, 0.9], [-3.5, 908.4, 0.6], [0.5, 909.6, 0.8], [4, 908.5, 0.7], [7.5, 909.3, 0.9]] as [number, number, number][] },
+  garden: { x0: -10, x1: 10, z0: 907, z1: 911, kerb: 0.3, stones: [[-7, 908, 0.9], [-3.5, 908.4, 0.6], [0.5, 909.6, 0.8], [4, 908.5, 0.7], [7.5, 909.3, 0.9]] as [number, number, number][] },
   basin: { x0: -10.8, x1: -9.2, z0: 930.5, z1: 931.5, top: 78.9 },
   // (the border posts just off the paving, x ±12.3; one gate-side post a side at z 920: two would leave slots of 0.5 … 1.4 m)
   lanterns: [[-12.3, 926], [-12.3, 930], [12.3, 926], [12.3, 930], [-3.5, 920], [3.5, 920]] as [number, number][],
   lanternTop: 80,
   plinths: [{ x0: -21.4, x1: -20.2, z0: 906.6, z1: 907.8 }, { x0: 20.2, x1: 21.4, z0: 906.6, z1: 907.8 }],
   trees: [{ x: 13.5, z: 922.5, seed: 502, yaw: 0.6 }, { x: -13.5, z: 922.5, seed: 529, yaw: -0.9 }],
-  /** the FORECOURT shrine's resume point (placed at I-2; the lead's ruling), hidden from both reds by the west screen */
-  shrine: { x: -19.5, z: 909.5 },
+  /** the FORECOURT shrine's resume point (placed at I-2; the lead's ruling) in the west gap's lee: ≥ 16 m from every post of the
+   *  five, and hidden from both reds at the gate — the west red by the west screen; the east red by the chain the east pier, the
+   *  west screen's east end face (lines through the gate's opening) and the west pier, every line blocked with the whole line
+   *  shifted up to 1 m sideways */
+  shrine: { x: -20, z: 909.75 },
+  /** THE NORTH CORNERS (the lead's ruling: a barred court has exactly its two entries). Between the hall's corner posts (x ±19.06)
+   *  and the court's (x ±21.34) the floor ran out at z 935: east onto K9's floor beside the hall, west onto a strip beside the hall
+   *  above a sealed pocket (a 4.5 m step to 73.5, the gutter at 69; the rim, the hall's wall and S4's north wall round it; no way
+   *  back). EAST: a wall to the court walls' height, flagged like them (a body shed north lands on K9's floor and walks back by the
+   *  east doorway). WEST: the strip filled to the hall's wall height (86.6) from the corner to the rim, so nothing standable borders
+   *  the pocket and nothing reaches it (at 81, a body shed north off the corner would land in it). */
+  corners: { east: { x0: 19.06, x1: 21.34, z0: 934.4, z1: 935.06, top: 81 }, west: { x0: -22, x1: -19, z0: 934.4, z1: 966, top: 86.6 } },
+  /** the five's posts (the enemies coder's pin): the reds at the ruined gate (the lead's ruling), the whites at the doors */
+  posts: [[-6, 918, 513, 'blade'], [6, 918, 513, 'blade'], [-4, 932, 514, 'phantom'], [0, 931, 514, 'phantom'], [4, 932, 514, 'phantom']] as [number, number, number, string][],
   /** the eighth barred gate (I-2's records carry ids 1 … 7) */
   gate: { id: 8, bar: { x0: -5, x1: 5, z0: 934, z1: 935, y0: 78, y1: 84 }, court: { x0: -22, x1: 22, z0: 906, z1: 934.5, y0: 77.5, y1: 81 }, groups: [513, 514] },
   /** the full heal at the doors once the five are down (the gate's `heal`, when the contract carries it) */
@@ -77,13 +91,18 @@ export function buildForecourt(level: Level): Solid[] {
     b.solid(box3(t.x - hw, y0, t.z - hw, t.x + hw, F.floor + rise, t.z + hw), 'wood', 'trunk', { shape: 'cylinder', climbable: false });
     b.addDecor({ kind: 'pine', pos: { x: t.x, y: F.floor, z: t.z }, yaw: t.yaw, scale: 1, seed: t.seed, tag: 'forecourt-tree' });
   }
+  // THE NORTH CORNERS: the east wall (flagged by the loop below, with K8's walls), the west fill to the hall's wall height
+  const ce = F.corners.east, cw = F.corners.west;
+  b.solid(box3(ce.x0, 77.4, ce.z0, ce.x1, ce.top, ce.z1), 'stone', 'temple-wall');
+  b.solid(box3(cw.x0, 77.4, cw.z0, cw.x1, cw.top, cw.z1), 'stone', 'temple-wall');
   // K8's walls and posts take the flag in place (#370 … #373, the west wall's south piece, #449 … #454 on seed 1)
   const C = F.court;
   for (const s of level.solids)
     if ((s.tag === 'temple-wall' || s.tag === 'wall-post') && s.box.max.y < 81.5 && s.box.max.x > C.x0 - 0.2 && s.box.min.x < C.x1 + 0.2 && s.box.max.z > C.z0 - 0.2 && s.box.min.z < C.z1 + 0.2) b.flag(s);
-  // the patio's paving replaces what stood on it (drawn stone lanterns, drawn rocks)
+  // the forecourt's own pieces replace what was drawn in his court (stone lanterns, rocks: World Art found the old pair at (±6, 914)
+  // standing in the fallen lintel); the lantern posts are the court's lanterns now
   const P = F.patio;
-  b.removeDecor((d) => (d.kind === 'stoneLantern' || d.kind === 'rock') && d.pos.x > P.x0 && d.pos.x < P.x1 && d.pos.z > P.z0 && d.pos.z < P.z1);
+  b.removeDecor((d) => (d.kind === 'stoneLantern' || d.kind === 'rock') && d.pos.x > C.x0 && d.pos.x < C.x1 && d.pos.z > C.z0 && d.pos.z < C.z1);
   // THE PATIO (paving) — the drawn record
   const drawn = (level.drawn ??= []);
   drawn.push({ id: Math.max(0, ...drawn.map((d) => d.id)) + 1, kind: 'paving', box: box3(P.x0, F.floor - 0.02, P.z0, P.x1, F.floor + 0.02, P.z1), tag: 'forecourt-patio' });
@@ -97,7 +116,7 @@ export function buildForecourt(level: Level): Solid[] {
 /** THE FORECOURT AS BUILT, for the combat coder's last-watch fixture (the lead: measure its rows on what is built, not on typed
  *  coordinates): every solid standing in his court or on its walls (box, tag, the slide-off flag, its shape), the eighth gate's bar,
  *  the patio and the heal box, the two entries, and the five's posts (the enemies coder's garrison pin: the reds of group 513 at the
- *  patio's front corners, the whites of group 514 at the doors; placed at I-3). Stretched coordinates. */
+ *  ruined gate, the whites of group 514 at the doors; placed at I-3). Stretched coordinates. */
 export function forecourtData(level: Level) {
   const F = FORECOURT, C = F.court;
   const solids = level.solids
@@ -111,10 +130,8 @@ export function forecourtData(level: Level) {
     heal: F.heal,
     bar: gate?.bar ?? [],
     entries: { westGap: { x: -21.4, z0: 909, z1: 912 }, eastDoorway: { x: 21.4, z0: 917.5, z1: 922.5 } },
-    posts: [
-      { group: 513, class: 'blade', x: -8, z: 923 }, { group: 513, class: 'blade', x: 8, z: 923 },
-      { group: 514, class: 'phantom', x: -4, z: 932 }, { group: 514, class: 'phantom', x: 0, z: 931 }, { group: 514, class: 'phantom', x: 4, z: 932 },
-    ],
+    posts: F.posts.map(([x, z, group, cls]) => ({ group, class: cls, x, z })),
+    shrine: F.shrine,
     solids,
   };
 }

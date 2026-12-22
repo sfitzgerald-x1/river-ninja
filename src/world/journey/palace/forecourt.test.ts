@@ -65,37 +65,76 @@ describe('the forecourt (I-1 (v))', () => {
       expect(g.look).toBe('doors');
       expect(g.groups).toEqual([513, 514]);
       expect([g.bar[0].min.x, g.bar[0].max.x, g.bar[0].min.z, g.bar[0].max.z]).toEqual([-5, 5, 934, 935]);
-      // THE FORECOURT SHRINE IS HIDDEN FROM BOTH REDS (the game's own sight test: a blade's eye, 1.55 m, to the head, chest and shins
-      // of a body at the shrine's resume point, ± the body's radius), with ≥ 0.5 m of screen beyond every line in plan
-      const sh = F.shrine, scr = F.screens[0];
-      for (const [rx, rz] of [[-8, 923], [8, 923]]) {
-        const eye = { x: rx, y: F.floor + 1.55, z: rz };
-        for (const dx of [-0.35, 0, 0.35]) for (const dz of [-0.35, 0, 0.35]) {
-          const tx = sh.x + dx, tz = sh.z + dz;
-          for (const y of [F.floor + 1.55, F.floor + 0.85, F.floor + 0.35]) expect(ph.lineOfSight(eye, { x: tx, y, z: tz }), `red (${rx}, ${rz}) sees the shrine's (${tx}, ${y}, ${tz})`).toBe(false);
-          for (const zc of [scr.z0, scr.z1]) {
-            const t = (rz - zc) / (rz - tz), xc = rx + (tx - rx) * t;
-            expect(xc, `red (${rx}, ${rz})'s line crosses the screen ${(scr.x1 - xc).toFixed(2)} m inside its east end`).toBeLessThanOrEqual(scr.x1 - 0.5 + 1e-9);
+      // THE FORECOURT SHRINE (the lead's rows): ≥ 16 m from every post of the five; 3 m of open ground (1.5 m clear of every solid at
+      // body height, level floor); HIDDEN FROM BOTH REDS at the gate by the game's own sight test (a blade's eye, 1.55 m, to the
+      // head, chest and shins of a body at the resume point ± its radius) with 0.5 m to spare: every line still blocked with the
+      // whole line (eye and body) shifted sideways by up to 0.5 m in 0.05 m steps — whatever blocks it (the west screen; for the east
+      // red, the east pier, the west screen's east end face through the gate's opening, and the west pier, in turn)
+      const sh = F.shrine, posts = F.posts.map(([x, z]) => [x, z] as [number, number]);
+      expect(Math.min(...posts.map(([x, z]) => Math.hypot(x - sh.x, z - sh.z)))).toBeGreaterThanOrEqual(16);
+      const atBody = L.solids.filter((s) => s.box.max.y > F.floor + 0.4 && s.box.min.y < F.floor + 1.7);
+      const plan = (s: Solid, x: number, z: number) => Math.hypot(Math.max(s.box.min.x - x, x - s.box.max.x, 0), Math.max(s.box.min.z - z, z - s.box.max.z, 0));
+      expect(atBody.filter((s) => plan(s, sh.x, sh.z) < 1.5).map((s) => `#${s.id} ${s.tag}`)).toEqual([]);
+      for (const [rx, rz] of posts.slice(0, 2)) {
+        const n = Math.hypot(sh.x - rx, sh.z - rz), nx = -(sh.z - rz) / n, nz = (sh.x - rx) / n;
+        for (let k = -10; k <= 10; k++) {
+          const o = k * 0.05;
+          for (const dx of [-0.35, 0, 0.35]) for (const dz of [-0.35, 0, 0.35]) for (const y of [F.floor + 1.55, F.floor + 0.85, F.floor + 0.35]) {
+            const eye = { x: rx + nx * o, y: F.floor + 1.55, z: rz + nz * o }, to = { x: sh.x + dx + nx * o, y, z: sh.z + dz + nz * o };
+            expect(ph.lineOfSight(eye, to), `red (${rx}, ${rz}) shifted ${o.toFixed(2)} sees (${to.x.toFixed(2)}, ${y}, ${to.z.toFixed(2)})`).toBe(false);
           }
         }
       }
-      // THE WAYS FROM THE WEST GAP TO THE PATIO, each ≥ 5 m clear: between the west screen's east end and the gate's west pier; the
-      // gate's opening between its piers; east of the east pier to the east screen
-      const piers = pieces.filter((q) => q.tag === 'forecourt-gate-pier').sort((a, b) => a.box.min.x - b.box.min.x);
-      const eastScreen = pieces.find((q) => q.tag === 'forecourt-screen' && q.box.min.x > 0)!;
-      const ways = { 'screen ↔ west pier': piers[0].box.min.x - scr.x1, "the gate's opening": piers[1].box.min.x - piers[0].box.max.x, 'east pier ↔ east screen': eastScreen.box.min.x - piers[1].box.max.x };
-      console.log(`FORECOURT seed ${seed} WAYS: ${Object.entries(ways).map(([k, v]) => `${k} ${v.toFixed(1)} m`).join('; ')}`);
-      for (const v of Object.values(ways)) expect(v).toBeGreaterThanOrEqual(5 - 1e-9);
-      // THE FIVE's POSTS REACHED ON FOOT FROM BOTH ENTRIES WITH THE BEAM DOWN (its bar a solid): the reds (∓8, 923), the whites
-      // (−4, 932), (0, 931), (4, 932) — from the west gap (S4's top) and from the east doorway (the gorge way)
+      // THE WAYS FROM THE WEST GAP TO THE PATIO, measured as FREE GROUND AT BODY HEIGHT BETWEEN ALL SOLIDS (everything over the
+      // motor's 0.4 m step: the garden's stones, the lintel, the basin, the plinths — not the 0.3 m kerb): the widest way from the strip
+      // inside the west gap to the patio through each opening in turn (the screen, the piers and the east screen, and lines between
+      // them, closing the other openings), its narrowest point × 2. The west passage (3 m, the flush-or-3 m rule) is not a way here.
+      const cuts: Record<string, [number, number, number, number]> = {
+        'west passage': [-21.4, 913.5, -18.4, 913.5],
+        'screen ↔ west pier': [-9.5, 913.5, -4.2, 916.75],
+        "the gate's opening": [-3, 916.75, 3, 916.75],
+        'east pier ↔ east screen': [4.2, 916.75, 15.7, 918],
+        'east screen ↔ east wall': [16.3, 918, 21.4, 918],
+      };
+      const blockers = [...atBody, { box: g.bar[0] } as Solid];
+      const widths: Record<string, number> = {};
+      for (const w of ['screen ↔ west pier', "the gate's opening", 'east pier ↔ east screen'])
+        widths[w] = widestWay(blockers, Object.entries(cuts).filter(([k]) => k !== w).map(([, c]) => c), (x, z) => x > -18 && x < -16 && z > 907 && z < 912, (x, z) => x > -11 && x < 11 && z > 922 && z < 933);
+      console.log(`FORECOURT seed ${seed} WAYS (free ground): ${Object.entries(widths).map(([k, v]) => `${k} ${v.toFixed(2)} m`).join('; ')}`);
+      for (const [k, v] of Object.entries(widths)) expect(v, k).toBeGreaterThanOrEqual(5 - 1e-9);
+      // THE COURT IS ENCLOSED BUT FOR ITS TWO ENTRIES (the lead's ruling on the north corners): a body's footprint (0.35 m) flooded
+      // from the patio over the court, the bar shut, never leaves it except through the west gap and the east doorway
+      expect(escapes(blockers, (x, z) => x < -21.4 && z > 909 && z < 912, (x, z) => x > 21.4 && z > 917.5 && z < 922.5)).toEqual([]);
+      // EVERY BAR HAS A WAY OFF (the lead: every barred gate's bar is `slideTop`; the controller makes its solid at I-2): the bar as a
+      // flagged solid, the level's way-off row
+      {
+        const bar = g.bar[0];
+        L.solids.push({ id: 999998, box: box3(bar.min.x, bar.min.y, bar.min.z, bar.max.x, bar.max.y, bar.max.z), material: 'wood', tag: 'test-bar', slideTop: true });
+        try {
+          expect(capExitProblems(L, new PhysicsWorld(L)).filter((q) => q.includes('999998'))).toEqual([]);
+        } finally {
+          L.solids.pop();
+        }
+      }
+      // THE FIVE's POSTS REACHED ON FOOT FROM BOTH ENTRIES WITH THE BEAM DOWN (its bar a solid): the reds at the gate (∓6, 918), the
+      // whites (−4, 932), (0, 931), (4, 932) — from the west gap (S4's top) and from the east doorway (the gorge way); and THE WALK BACK
+      // from the east corner's outward landing (a body shed north off its wall, on K9's floor) by the east doorway
       const bar = g.bar[0];
       L.solids.push({ id: 999999, box: box3(bar.min.x, bar.min.y, bar.min.z, bar.max.x, bar.max.y, bar.max.z), material: 'wood', tag: 'test-bar' });
       try {
-        const posts: [number, number][] = [[-8, 923], [8, 923], [-4, 932], [0, 931], [4, 932]];
+        const posts: [number, number][] = F.posts.map(([x, z]) => [x, z]);
         const entries: { name: string; way: [number, number][] }[] = [
           { name: 'west gap', way: [[-24, 910.5], [-20, 910.5], [-8, 911], [0, 914], [0, 919]] },
           { name: 'east doorway', way: [[25, 920], [19, 920], [19, 924.5], [14.5, 925], [8, 925]] },
         ];
+        {
+          const sim = new Sim(L);
+          const p = createPlayer({ spawn: { x: 20.2, y: sim.physics.groundHeight(20.2, 937, 80).y, z: 937 }, yaw: Math.PI });
+          sim.add(p);
+          for (let t = 0; t < 20; t++) sim.step(emptyInput(), FIXED_DT);
+          const r = driveRoute(sim, p, [[24, 937], [24, 920], [19, 920], [19, 924.5], [8, 925]].map(([x, z]) => ({ x, z })), { legTimeout: 20 });
+          expect(`the east corner's landing → the patio: ${r.failure ?? 'reached'}`).toBe("the east corner's landing → the patio: reached");
+        }
         for (const e of entries)
           for (const [px, pz] of posts) {
             const sim = new Sim(L);
@@ -112,3 +151,70 @@ describe('the forecourt (I-1 (v))', () => {
       console.log(`FORECOURT seed ${seed}: ${pieces.length} pieces; K8 walls flagged ${walls.length}; tall pieces ${pieces.filter((s) => TALL.has(s.tag ?? '')).length}`);
     });
 });
+
+const crosses = (ax: number, az: number, bx: number, bz: number, [cx, cz, dx, dz]: [number, number, number, number]) => {
+  const o = (px: number, pz: number, qx: number, qz: number, rx: number, rz: number) => Math.sign((qx - px) * (rz - pz) - (qz - pz) * (rx - px));
+  return o(ax, az, bx, bz, cx, cz) !== o(ax, az, bx, bz, dx, dz) && o(cx, cz, dx, dz, ax, az) !== o(cx, cz, dx, dz, bx, bz);
+};
+const planDist = (s: Solid, x: number, z: number) => Math.hypot(Math.max(s.box.min.x - x, x - s.box.max.x, 0), Math.max(s.box.min.z - z, z - s.box.max.z, 0));
+
+/** The widest way from S to P over his court's floor (x −21.4 … 21.4, z 906 … 935, 0.1 m cells) between the blockers in plan, the
+ *  cut lines closed: twice the largest clearance a path keeps (cells joined in falling order of clearance until S meets P). */
+function widestWay(blockers: Solid[], cut: [number, number, number, number][], S: (x: number, z: number) => boolean, P: (x: number, z: number) => boolean): number {
+  const d = 0.1, x0 = -21.4, z0 = 906, nx = Math.round(42.8 / d), nz = Math.round(29 / d);
+  const cx = (i: number) => x0 + (i + 0.5) * d, cz = (j: number) => z0 + (j + 0.5) * d;
+  const near = blockers.filter((s) => s.box.max.x > x0 - 8 && s.box.min.x < -x0 + 8 && s.box.max.z > z0 - 8 && s.box.min.z < 943);
+  const clr = new Float64Array(nx * nz);
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    let m = 8;
+    for (const s of near) { const q = planDist(s, cx(i), cz(j)); if (q < m) m = q; }
+    clr[j * nx + i] = m;
+  }
+  const order = [...clr.keys()].sort((a, b) => clr[b] - clr[a]);
+  const par = new Int32Array(nx * nz).map((_, k) => k), on = new Uint8Array(nx * nz), flag = new Uint8Array(nx * nz);
+  const find = (k: number): number => { while (par[k] !== k) { par[k] = par[par[k]]; k = par[k]; } return k; };
+  for (const k of order) {
+    const i = k % nx, j = (k - i) / nx;
+    on[k] = 1;
+    flag[k] = (S(cx(i), cz(j)) ? 1 : 0) | (P(cx(i), cz(j)) ? 2 : 0);
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const i2 = i + di, j2 = j + dj;
+      if (i2 < 0 || j2 < 0 || i2 >= nx || j2 >= nz) continue;
+      const k2 = j2 * nx + i2;
+      if (!on[k2] || cut.some((c) => crosses(cx(i), cz(j), cx(i2), cz(j2), c))) continue;
+      const r1 = find(k), r2 = find(k2);
+      if (r1 !== r2) { par[r2] = r1; flag[r1] |= flag[r2]; }
+    }
+    if (flag[find(k)] === 3) return 2 * clr[k];
+  }
+  return 0;
+}
+
+/** A body's footprint (0.35 m) flooded from the patio's centre (0.25 m cells, x −26 … 26, z 903 … 940): every cell it reaches
+ *  outside his court (x −21.4 … 21.4, z 906 … 935.06) but for the two entries (where it stops). */
+function escapes(blockers: Solid[], westGap: (x: number, z: number) => boolean, eastDoor: (x: number, z: number) => boolean): string[] {
+  const d = 0.25, x0 = -26, z0 = 903, nx = Math.round(52 / d), nz = Math.round(37 / d);
+  const near = blockers.filter((s) => s.box.max.x > x0 - 1 && s.box.min.x < -x0 + 1 && s.box.max.z > z0 - 1 && s.box.min.z < 941);
+  const free = (x: number, z: number) => near.every((s) => planDist(s, x, z) >= 0.35);
+  const seen = new Uint8Array(nx * nz), out: string[] = [];
+  const q: number[] = [Math.round((0 - x0) / d) + Math.round((928 - z0) / d) * nx];
+  seen[q[0]] = 1;
+  while (q.length) {
+    const k = q.pop()!, i = k % nx, j = (k - i) / nx, x = x0 + i * d, z = z0 + j * d;
+    const inCourt = x >= -21.4 && x <= 21.4 && z >= 906 && z <= 935.06;
+    if (!inCourt) {
+      if (westGap(x, z) || eastDoor(x, z)) continue;
+      out.push(`(${x.toFixed(2)}, ${z.toFixed(2)})`);
+      if (out.length > 5) return out;
+      continue;
+    }
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const i2 = i + di, j2 = j + dj, k2 = j2 * nx + i2;
+      if (i2 < 0 || j2 < 0 || i2 >= nx || j2 >= nz || seen[k2]) continue;
+      if (!free(x0 + i2 * d, z0 + j2 * d)) continue;
+      seen[k2] = 1;
+      q.push(k2);
+    }
+  }
+  return out;
+}
