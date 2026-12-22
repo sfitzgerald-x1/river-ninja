@@ -1,5 +1,5 @@
 // THE WAY THROUGH THE SAKURA MAZE for the tests that drive a fixed route (test tool): the ascent's own route follows the old road, which
-// the maze's ridges close. With the maze on, the part from the glade to the bridge is the maze's trail; with it off the route is as it was.
+// the King's wall closes. With the maze on, the part from the glade to the bridge is the maze's trail; with it off the route is as it was.
 import type { RoutePoint } from '../riverValley';
 import { SAKURA_MAZE_ON, sakuraTrail } from './sakuraMaze';
 

@@ -1,18 +1,25 @@
 // THE KING'S WALL HAS NO SLIT (the first version had one: at the corner by the water gate its two arms did not meet above the gate's masonry,
 // 0.75 m wide, 4 m over the ground outside). Along its whole line, corners included, stone stands from the ground to its lowest top.
+// Seeds 1–3; the long form (`JOURNEY_LONG=1`) 1–12; or SEEDS=1,2,…
 import { describe, expect, it } from 'vitest';
+import type { Level } from '../../core/contract';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../ascent/journey';
 import { SAKURA_GROUND_ON } from '../sakuraGround';
+import { longForm } from './mode';
 import { KING_WALL as W, SAKURA_MAZE_ON } from './sakuraMaze';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+const SEEDS = env.SEEDS ? env.SEEDS.split(',').map(Number) : longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
+const build = (seed: number): Level => {
+  const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
+  SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = true;
+  try { return buildJourney(seed); } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was; }
+};
+
 describe("the King's wall", () => {
-  it.each(env.SEEDS ? env.SEEDS.split(',').map(Number) : [1])('seed %i: closed from the hillside to the cliff, to its full height', (seed) => {
-    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
-    SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = true;
-    const level = buildJourney(seed), physics = new PhysicsWorld(level);
-    [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was;
+  it.each(SEEDS)('seed %i: closed from the hillside to the cliff, to its full height', (seed) => {
+    const level = build(seed), physics = new PhysicsWorld(level);
     const stone = [...level.solids.filter((s) => s.tag === 'king-wall' || s.tag?.startsWith('sakura-toll') || s.tag?.startsWith('sakura-water')).map((s) => s.box), ...level.barredGates!.flatMap((g) => g.bar)];
     const line = [[W.runs[0].run[0], -169.5], [37.5, -169.5], [37.5, -158], [32, -158], [32, -104], [28, -104], [28, -84], [24, -84], [24, -58]], open: string[] = [], top = Math.min(...W.runs.map((r) => r.top));
     let points = 0;
