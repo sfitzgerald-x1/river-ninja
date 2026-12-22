@@ -745,8 +745,8 @@ export interface Fort {
  *  `step.to`, through the XZ centre of `curtain`, or of the step's segment without one. `CharacterView.crossingReady` only
  *  makes a drawn trail flare; renderers never infer that from velocity, timers or interpolation.
  *  THE HINT: `GameEvents.hint`.
- *  CROSSED: latched when he arrives on the ground inside `landing`, saved with the run by id; going back to `near` does not
- *  unset it. At a spawn or a resume it is also latched when his grounded pose lies in one of the `beyond` boxes. */
+ *  CROSSED: latched when his grounded pose lies inside `landing` or one of the `beyond` boxes, at any time, a spawn or a
+ *  resume included, however he got there; saved with the run by id; going back to `near` does not unset it. */
 export interface Crossing {
   id: number;
   /** The power the crossing needs. */
@@ -763,7 +763,7 @@ export interface Crossing {
   step: { from: Vec3; to: Vec3 };
   /** The height of `landing`'s floor. */
   lipY: number;
-  /** Ground past the crossing: a run that starts or resumes there counts as crossed. Absent = `landing` alone. */
+  /** Ground past the crossing: standing there counts as crossed, however he got there. Absent = `landing` alone. */
   beyond?: Box3[];
   /** A sheet of ordinary boundary water across the gap that only the power's step gets past. It exactly matches a separately
    *  authored `deepWater` zone and adds no collision rule: the existing overlap and safe-return rules apply (no swept touch
