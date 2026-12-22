@@ -15,6 +15,11 @@ import { buildJourney } from './ascent/journey';
 import { RELIEF_OF } from './ascent/build';
 import { longForm } from './journey/mode';
 import { FORTRESS_GROUND, lipReachPhaseMirror } from './relief';
+import { JOURNEY_STRETCH } from './stretch';
+
+// (the fortress's ground are proven in the OLD coordinates, on the unstretched build: the stretch moves each block rigidly —
+// `stretch.test.ts` proves it record by record — and checks the stretched level's own far fields, sight lines and edges)
+JOURNEY_STRETCH.on = false;
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 

@@ -3,7 +3,7 @@
 // charge lanes, the Empress's water refuge, no dead-end corners in the Ronin's graveyard, level posts for the heavies,
 // archers' watch points in range and in sight, a hidden spawn, budgets. `ascentSealProblems` (tests) floods the walkable
 // ground with the arena gates closed: nothing beyond an arena is reachable but through it.
-import type { EnemySpawn, Level, Solid } from '../../core/contract';
+import type { EnemySpawn, Fort, Level, Solid } from '../../core/contract';
 import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { box3, boxContainsXZ, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -17,7 +17,7 @@ let VL: AscentLayout = ASCENT;
 import { inCorridor } from './relief';
 import { legBudgetProblems, reliefFeatures, sheerFaces } from '../relief';
 import { AIR_REACH_PHASE_MAX, LINE_TOP_MARGIN, lipContain } from '../airReach';
-import { AIR_REACH_MAX, beyondSeal, edgeSlack, pathChain, reachClosure, type Closure, type CNode } from './closure';
+import { AIR_REACH_MAX, beyondSeal, probesAtSeal, edgeSlack, pathChain, reachClosure, type Closure, type CNode } from './closure';
 import { arenaStartOf, chainOf, quietStartProblem, shrineProblems } from '../shrines';
 import { lineProblems } from './lines';
 import { curtainProblems, validateWater, waterRunProblems, withFalls } from '../water';
@@ -210,7 +210,29 @@ export function fortProblems(level: Level, phys: PhysicsWorld): string[] {
   return out;
 }
 
-function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
+/** A court's DEAD ENDS: every standable 1 m cell whose open ways (8 directions, 4 m, inside the court or into an entrance) all lie
+ *  within one 90° sector — a pocket you can only back out of — and how many cells were tested. */
+export function deadEndCells(f: Fort, y: number, phys: PhysicsWorld): { cells: { x: number; z: number }[]; tested: number } {
+  const c = f.courtyard;
+  const cells: { x: number; z: number }[] = [];
+  let tested = 0;
+  for (let x = c.min.x + 0.5; x <= c.max.x - 0.5; x += 1)
+    for (let z = c.min.z + 0.5; z <= c.max.z - 0.5; z += 1) {
+      if (!phys.isFree(box3(x - 0.35, y + 0.4, z - 0.35, x + 0.35, y + 1.7, z + 0.35))) continue;
+      tested++;
+      const dirs: number[] = [];
+      for (let k = 0; k < 8; k++) {
+        const tx = x + Math.sin((k * Math.PI) / 4) * 4;
+        const tz = z + Math.cos((k * Math.PI) / 4) * 4;
+        if (!boxContainsXZ(c, tx, tz) && !f.entrances.some((e) => boxContainsXZ(e, tx, tz))) continue;
+        if (!phys.raycast({ x, y: y + 1, z }, { x: tx, y: y + 1, z: tz })) dirs.push(k);
+      }
+      if (dirs.length <= 1 || (dirs.length === 2 && ((dirs[1] - dirs[0]) % 8 === 1 || (dirs[0] - dirs[1] + 8) % 8 === 1))) cells.push({ x, z });
+    }
+  return { cells, tested };
+}
+
+export function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
   const out: string[] = [];
   for (const A of arenas(level)) {
     const f = level.forts.find((ff) => ff.id === A.fortId);
@@ -233,6 +255,20 @@ function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
         for (const s of blockers) r = Math.min(r, Math.hypot(Math.max(s.box.min.x - x, 0, x - s.box.max.x), Math.max(s.box.min.z - z, 0, z - s.box.max.z)));
         best = Math.max(best, r);
       }
+    // THE RECORD STANDS IN ITS OWN FORT (Sol on #481: A4's stayed 100 m south of his hall): its entry at the fort's gate, its lanes,
+    // walls and exit inside the fort's box — a check aimed by a record that left its fort measures empty ground
+    {
+      const B = f.bounds;
+      const inFort = (r: { x0: number; z0: number; x1: number; z1: number }) => r.x0 >= B.min.x - 1 && r.x1 <= B.max.x + 1 && r.z0 >= B.min.z - 1 && r.z1 <= B.max.z + 1;
+      const pt = ([x, z]: [number, number]) => ({ x0: x, z0: z, x1: x, z1: z });
+      const [ex, ez] = A.entry;
+      if (f.gate && !(ex >= f.gate.min.x - 1 && ex <= f.gate.max.x + 1 && ez >= f.gate.min.z - 1 && ez <= f.gate.max.z + 1)) out.push(`${at}: its record's entry (${ex}, ${ez}) is not at its gate (z ${f.gate.min.z}…${f.gate.max.z})`);
+      const named: [string, { x0: number; z0: number; x1: number; z1: number }][] = [['entry', pt(A.entry)], ...A.kickPairs.map((k, i): [string, typeof k.lane] => [`kick lane ${i}`, k.lane]), ...A.chargeLanes.map((l, i): [string, typeof l.rect] => [`charge lane ${i}`, l.rect]), ...A.perimeter.map((r, i): [string, typeof r] => [`perimeter wall ${i}`, r])];
+      for (const [what, r] of named) if (!inFort(r)) out.push(`${at}: its record's ${what} (x ${r.x0}…${r.x1}, z ${r.z0}…${r.z1}) lies outside its fort (z ${B.min.z}…${B.max.z})`);
+      const g = phys.groundHeight((c.min.x + c.max.x) / 2, (c.min.z + c.max.z) / 2, y + 0.5).y;
+      if (Math.abs(g - y) > 0.5) out.push(`${at}: no floor at y ${y} under its court's centre (the ground reads ${g.toFixed(2)})`);
+      for (const id of A.decks) if (!level.solids.some((s) => s.id === id)) out.push(`${at}: deck ${id} is not in the level`);
+    }
     if (best < A.clearRadius) out.push(`${at}: the largest clear circle is ${best.toFixed(1)} m (needs ${A.clearRadius})`);
     // --- decks: ≥ 1 raised boss-usable deck (top 2.6–4.5 m, ≥ 2 × 2 m, 3 m headroom; the hall's beams to 5 m), none
     // within 18 m of the HARD line (the way-on seal)
@@ -257,7 +293,10 @@ function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
     for (const r of A.perimeter) {
       const cx = (r.x0 + r.x1) / 2;
       const cz = (r.z0 + r.z1) / 2;
-      const top = Math.max(...phys.querySolids(box3(cx - 0.05, y - 5, cz - 0.05, cx + 0.05, y + 40, cz + 0.05)).map((s) => s.box.max.y), y);
+      const met = phys.querySolids(box3(cx - 0.05, y - 5, cz - 0.05, cx + 0.05, y + 40, cz + 0.05));
+      // (nothing met is not "0 m tall": the wall the record names is not there, and the row would pass on empty air)
+      if (!met.length) out.push(`${at}: no wall stands on the perimeter at (${cx.toFixed(1)}, ${cz.toFixed(1)})`);
+      const top = Math.max(...met.map((s) => s.box.max.y), y);
       if (top - y > 4 + 1e-6) out.push(`${at}: the perimeter at (${cx.toFixed(1)}, ${cz.toFixed(1)}) stands ${(top - y).toFixed(1)} m (a soft line ≤ 4 m)`);
     }
     // --- the entrance door (Fort.gate): ≥ 3 m wide, 3.2–4 m tall
@@ -311,7 +350,8 @@ function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
       const a = phys.raycast({ x: cx, y: yy, z: cz }, { x: cx - d.x * half, y: yy, z: cz - d.z * half });
       const b = phys.raycast({ x: cx, y: yy, z: cz }, { x: cx + d.x * half, y: yy, z: cz + d.z * half });
       const why = (() => {
-        if (!a?.solid || !b?.solid) return 'a side has no face';
+        const met = [a, b].filter((h) => h?.solid).length;
+        if (!a?.solid || !b?.solid) return `a side has no face (${met} of its 2 rays meet a solid)`;
         const w = Math.hypot(b.point.x - a.point.x, b.point.z - a.point.z);
         if (w < 2.5 - 1e-6 || w > 4 + 1e-6) return `faces ${w.toFixed(2)} m apart (2.5–4)`;
         for (const s of [a.solid, b.solid]) {
@@ -356,28 +396,9 @@ function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
     }
     // --- the Ronin's graveyard: no dead-end corner — no standable cell whose open ways (8 directions, 4 m) all lie within one 90° sector
     if (A.boss === 'hollowRonin') {
-      let dead = 0;
-      let first = '';
-      for (let x = c.min.x + 0.5; x <= c.max.x - 0.5; x += 1)
-        for (let z = c.min.z + 0.5; z <= c.max.z - 0.5; z += 1) {
-          if (!phys.isFree(box3(x - 0.35, y + 0.4, z - 0.35, x + 0.35, y + 1.7, z + 0.35))) continue;
-          const dirs: number[] = [];
-          for (let k = 0; k < 8; k++) {
-            const ax = Math.sin((k * Math.PI) / 4);
-            const az = Math.cos((k * Math.PI) / 4);
-            const tx = x + ax * 4;
-            const tz = z + az * 4;
-            if (!boxContainsXZ(c, tx, tz) && !f.entrances.some((e) => boxContainsXZ(e, tx, tz))) continue;
-            if (!phys.raycast({ x, y: y + 1, z }, { x: tx, y: y + 1, z: tz })) dirs.push(k);
-          }
-          // a dead end: the open ways all lie within one 90° sector (a pocket you can only back out of)
-          const pocket = dirs.length === 0 || (dirs.length === 1) || (dirs.length === 2 && ((dirs[1] - dirs[0]) % 8 === 1 || (dirs[0] - dirs[1] + 8) % 8 === 1));
-          if (pocket) {
-            dead++;
-            first ||= `(${x.toFixed(1)}, ${z.toFixed(1)})`;
-          }
-        }
-      if (dead) out.push(`${at}: ${dead} dead-end cell(s), first at ${first}`);
+      const { cells, tested } = deadEndCells(f, y, phys);
+      if (cells.length) out.push(`${at}: ${cells.length} dead-end cell(s), first at (${cells[0].x.toFixed(1)}, ${cells[0].z.toFixed(1)})`);
+      if (!tested) out.push(`${at}: the dead-end check found no cell to test`);
     }
   }
   return out;
@@ -1096,8 +1117,9 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
     if (!f || A.roofed || !f.seal?.length) continue;
     const seal = f.seal[f.seal.length - 1];
     const at = `arena ${A.stop}`;
-    const pad = stop(A.stop, VL).pad!;
-    const probes = beyondSeal(seal);
+    const pad = A.pad ?? stop(A.stop, VL).pad!;
+    const probes = beyondSeal(seal, level);
+    if (!probesAtSeal(seal, probes)) problems.push(`${at}: the probes past its seal do not start at it (${probes.length} probes): the hard line is not tested`);
     const xs = [pad.x0, pad.x1, seal.min.x, seal.max.x, ...probes.map((p) => p.x)];
     const zs = [pad.z0, pad.z1, seal.min.z, seal.max.z, ...probes.map((p) => p.z)];
     const dom = { x0: Math.min(...xs) - 22, z0: Math.min(...zs) - 22, x1: Math.max(...xs) + 22, z1: Math.max(...zs) + 22 };
@@ -1228,17 +1250,21 @@ export function ascentOrder(level: Level): { problems: string[]; stages: OrderSt
   if (hit) return hit;
   const sealed = level.forts.filter((f) => f.seal?.length);
   const seals = sealed.flatMap((f) => f.seal!);
-  const B = VL.bounds;
-  const dom = { x0: B.x0, z0: B.z0, x1: B.x1, z1: B.z1 };
+  // (THE LEVEL's OWN BOUNDS, not a layout's: on the journey today's box ended at z 305, 233 m short of the Ronin's seal, and the
+  // stage from past the Empress's to his flooded 0 surfaces and "reached nothing")
+  const B = level.bounds;
+  const dom = { x0: B.min.x, z0: B.min.z, x1: B.max.x, z1: B.max.z };
   const problems: string[] = [];
   const stages: OrderStage[] = [];
   for (let k = 0; k < sealed.length; k++) {
     const t0 = performance.now();
     const from = k === 0 ? 'the spawn' : `past seal ${k}`;
-    const starts = k === 0 ? [level.spawns.player] : beyondSeal(sealed[k - 1].seal![sealed[k - 1].seal!.length - 1]).slice(2, 12);
+    const starts = k === 0 ? [level.spawns.player] : beyondSeal(sealed[k - 1].seal![sealed[k - 1].seal!.length - 1], level).slice(2, 12);
     const cl = reachClosure(level, dom, starts.map((p) => ({ x: p.x, z: p.z, y: p.y })), seals);
     let reached: string | null = null;
-    for (const p of beyondSeal(sealed[k].seal![sealed[k].seal!.length - 1])) {
+    const past = beyondSeal(sealed[k].seal![sealed[k].seal!.length - 1], level);
+    if (!probesAtSeal(sealed[k].seal![sealed[k].seal!.length - 1], past)) problems.push(`the whole-map order: the probes past seal ${k + 1} do not start at it (${past.length} probes): the stage tests nothing`);
+    for (const p of past) {
       const n = cl.reachedIn({ x0: p.x - 1.5, z0: p.z - 1.5, x1: p.x + 1.5, z1: p.z + 1.5 }).find((q) => q.y >= p.y - 2);
       if (n) {
         reached = `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}) via ${cl.chain(cl.nodes.indexOf(n)).slice(-10).join(' → ')}`;
@@ -1246,6 +1272,10 @@ export function ascentOrder(level: Level): { problems: string[]; stages: OrderSt
       }
     }
     stages.push({ from, past: k + 1, reached, seconds: (performance.now() - t0) / 1000, surfaces: cl.reached.reduce((a, v) => a + v, 0) });
+    // A STAGE THAT NEVER COMES TO ITS OWN SEAL PROVES NOTHING: some surface reached within 8 m of the seal it is held by
+    const S = sealed[k].seal![sealed[k].seal!.length - 1];
+    if (!cl.nodes.some((n, i) => cl.reached[i] && Math.hypot(Math.max(S.min.x - n.x, 0, n.x - S.max.x), Math.max(S.min.z - n.z, 0, n.z - S.max.z)) <= 8))
+      problems.push(`the whole-map order: from ${from} the reach closure never comes within 8 m of seal ${k + 1} (${stages[stages.length - 1].surfaces} surfaces reached): the stage tests nothing`);
     if (reached) problems.push(`the whole-map order: from ${from}, every seal closed, the reach closure reaches past seal ${k + 1} at ${reached}`);
   }
   const out = { problems, stages };
@@ -1692,7 +1722,8 @@ export function grovePathProblems(level: Level): string[] {
 export function floodWalk(level: Level, extra: Box3[], start: { x: number; z: number }): (x: number, z: number) => boolean {
   const phys = new PhysicsWorld({ ...level, solids: [...level.solids, ...extra.map((b, i) => ({ id: 90000 + i, box: b, material: 'wood' as const }))] });
   const hazards = level.zones.filter((z) => z.kind === 'deepWater' || z.kind === 'killVolume');
-  const B = VL.bounds;
+  const lb = level.bounds; // (the level's own: a layout's box may not hold it)
+  const B = { x0: lb.min.x, z0: lb.min.z, x1: lb.max.x, z1: lb.max.z };
   const W = B.x1 - B.x0 + 1;
   const key = (x: number, z: number) => (z - B.z0) * W + (x - B.x0);
   const seen = new Map<number, number>(); // key → support y
@@ -1747,7 +1778,7 @@ export function ascentSealProblems(level: Level): string[] {
     // out of reach on foot
     // the way on: a point on the path 14 m past the seal (the next stretch)
     const sealBox = f.seal?.[f.seal.length - 1];
-    const probe = sealBox ? beyondSeal(sealBox)[6] : null;
+    const probe = sealBox ? beyondSeal(sealBox, level)[6] : null;
     const beyond = probe ? { x: probe.x, z: probe.z } : nextAt(next[f.id]);
     for (const open of [false, true]) {
       const reach = floodWalk(level, [...(open ? [] : [f.gate]), ...(f.seal ?? [])], inside);
