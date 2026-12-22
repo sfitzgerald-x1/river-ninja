@@ -2053,7 +2053,9 @@ export class InkVfx implements VfxSystem {
         if (tell && (tk === 'rush' || tk === 'fire')) {
           const span = 0.9 + t * t * 1.2;
           this.glint(p.copy(s.pos), span, tk === 'fire' ? ember : pink);
-          if (tk === 'rush' && !this.rushLanes.pending(tell.id)) { // (once his true lane is down, only it shows where)
+          // Once his true lane is down, only it shows where. The straw-hat ronin ('wanderer') marks nothing on the ground: his
+          // blade alone tells (the user: "make his telegraph on the sword unique").
+          if (tk === 'rush' && (kind as string | undefined) !== 'wanderer' && !this.rushLanes.pending(tell.id)) {
             this.v.set(Math.sin(tell.yaw), 0, Math.cos(tell.yaw));
             this.p.copy(tell.pos).addScaledVector(this.v, 4.3);
             this.encounters!.rush(tell.pos, this.p, 0.28 + 0.39 * t, true);
