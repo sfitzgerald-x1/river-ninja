@@ -1066,7 +1066,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             depth=max(depth,.97*snow*lip*step(0.,N.y));
             if(finish>8.5) depth*=.78+.16*drift;
             depth*=1.-.46*plank; // foot-worn planks
-            if(rimHeight>.5 && abs(finish-5.)<.5) depth=0.; // hot brazier grate
+            // Hot brazier grates and exposed fractures in the basalt deck.
+            if(rimHeight>.5 && (abs(finish-5.)<.5 || abs(finish-12.)<.5)) depth=0.;
           #endif
           #ifdef DRIFT_LEDGE
           // Wind packs snow into the upturned edges of broken shale. Carry
@@ -1269,7 +1270,7 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
   // stays opaque and continuous, with its original sampled swim plane.
   // Put the deep wash on the actual moving water, not a false floor in
   // the gap. Only the reach flowing below the broken pair gets this shade.
-  const lips=crossings.filter(s=>s.tag==='broken-bridge' && s.leg===4 && s.group===9640);
+  const lips=crossings.filter(s=>s.tag==='bridge-span' && s.leg===4 && s.group===9640);
   let gorge:T.Vector3|undefined;
   if(lips.length===2) {
     const [west,east]=lips.map(s=>s.box).sort((a,b)=>a.min.x-b.min.x);
@@ -1449,6 +1450,21 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
           vec2 under=abs(p.xz-gorge.xy);
           float shade=(1.-smoothstep(gorge.z,gorge.z+6.,under.x))*(1.-smoothstep(2.,7.,under.y+.7*tooth));
           col=mix(col,col*vec3(.066,.137,.19),shade);
+          // Three submerged voussoirs. Paint their distorted shapes below
+          // the moving strokes, never a ledge or a snow-white stepping stone.
+          if(shade>.05 && under.x>gorge.z-5.) {
+            vec2 v=p.xz-gorge.xy;
+            v.x=abs(v.x)-gorge.z+2.8;
+            v.y+=p.x>gorge.x?1.42:-1.23;
+            v+=vec2(.21*tooth,.074*sin(4.*s+x));
+            vec2 block=abs(mat2(.86,.51,-.51,.86)*v)-vec2(.62,.39);
+            float stone=max(block.x,block.y);
+            if(p.x>gorge.x) {
+              vec2 chip=abs(mat2(.94,-.34,.34,.94)*(v-vec2(-1.12,1.13)))-vec2(.36,.57);
+              stone=min(stone,max(chip.x,chip.y));
+            }
+            col=mix(col,vec3(.12,.19,.23)*(.75+tooth),.59*(1.-smoothstep(-.08,.12,stone)));
+          }
         #endif
         col=mix(col,vec3(.03,.09,.15),clamp(ink,0.,.9));
         #ifdef PLUNGE
