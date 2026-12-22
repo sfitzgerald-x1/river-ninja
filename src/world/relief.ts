@@ -5710,6 +5710,11 @@ export function roninExitRim(tc: TerrainComposer, layout: AscentLayout): number 
   return n;
 }
 
+/** THE PALACE FORTRESS's GROUND, all of it, behind this one switch (the lead's ruling): the post-stretch edit (`palaceGround.ts`,
+ *  which re-exports it), K9's cleared rocks (`palace/palace.ts`) and the frozen lake's square island (`frozenLake` below; its tree
+ *  and record in leg 4). Off, with the palace's stages off, nothing of the palace is left (`palaceOff.test.ts`). It stands here, not beside
+ *  the edit, because `palaceGround.ts` imports the build and the build imports this file. */
+export const PALACE_GROUND_ON = { on: true };
 /**
  * LEG 4's FROZEN LAKE (the user: "a frozen lake here near the pagoda with a snow covered sakura on an island in the
  * middle"; the lead's ruling: about half the garden's open snow, the island in its middle, 1.2–1.5 m high). Mirrors the
@@ -5729,6 +5734,9 @@ export const LEG4_LAKE = {
    *  round — the ring 2 m out at the ice + `top` / 2, the ring 4 m out at the ice (≈ 18°, as the shore). Footprint, sides
    *  included: x x0 − 4 … x1 + 4, z z0 − 4 … z1 + 4 */
   island: { x0: -12, x1: -2, z0: 768, z1: 778, top: 1.3, bank: 4 },
+  /** main's island, built where `PALACE_GROUND_ON` is off: centre, radius, its top over the ice (69.0), flat over `flat` m; one
+   *  gentle side facing −z (south) */
+  round: { x: -3, z: 773, r: 3.5, top: 1.3, flat: 1.5 },
   /** World Art's ice signal: `TerrainData.paint[i] = 5` on the ice's vertices only */
   paint: 5,
 } as const;
@@ -5754,6 +5762,8 @@ export function lakeDistance(x: number, z: number): number {
  * one 2 m cell, 8.5°); the island's square of vertices at the ice + 1.3, the ring 2 m out at the ice + 0.65, every other
  * vertex at the ice — its sides ≈ 18°, walked from the ice all round. Paint 5 on the ice's vertices ≥ 1 m inside and
  * beyond the island's footprint + 1 m (the journey coder's rule: `LEG4.lake.island`, bc14b3e4).
+ * With `PALACE_GROUND_ON` off, main's round island: the vertices within 3.2 m of its centre at the ice + 1.3, its south side's next
+ * ring (≤ 5.6 m, ≤ 2.5 m off its axis) at the ice + 0.4; paint 5 outside the island + 1 m, not raised.
  * Returns the vertices set.
  */
 export function frozenLake(tc: TerrainComposer, layout: AscentLayout): number {
@@ -5767,6 +5777,15 @@ export function frozenLake(tc: TerrainComposer, layout: AscentLayout): number {
   tc.forEachIn(rectXZ(Math.min(...xs) - 3, Math.min(...zs) - 3, Math.max(...xs) + 3, Math.max(...zs) + 3), (i, x, z) => {
     const sd = lakeDistance(x, z);
     if (sd < -1.9) return;
+    if (!PALACE_GROUND_ON.on) {
+      const O = L.round;
+      const r = Math.hypot(x - O.x, z - O.z);
+      const h = r <= 3.2 ? iceY + O.top : z < O.z && Math.abs(x - O.x) <= 2.5 && r <= 5.6 ? iceY + 0.4 : iceY;
+      tc.heights[i] = h;
+      n++;
+      if (sd >= 1 && r >= O.r + 1 && h === iceY) tc.paint[i] = L.paint;
+      return;
+    }
     // (the island: by its square's distance — the top, the ring 2 m out half way down, the ice beyond)
     const out = Math.max(I.x0 - x, x - I.x1, I.z0 - z, z - I.z1, 0);
     const y = out <= 1e-6 ? iceY + I.top : out <= I.bank / 2 + 1e-6 ? iceY + I.top / 2 : iceY;

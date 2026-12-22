@@ -18,9 +18,10 @@
 // checkpoints are reported, never moved (the palace's own pieces replace the old fortress's there).
 import type { Level } from '../core/contract';
 import { RELIEF_OF } from './ascent/build';
+import { PALACE_GROUND_ON } from './relief';
 import type { StretchRecord } from './stretch';
 
-export const PALACE_GROUND_ON = { on: true };
+export { PALACE_GROUND_ON };
 export const PALACE_GROUND = {
   rects: [
     { name: 'the drill yard', x0: -40, x1: 62, z0: 788.6, z1: 822, y: 68 },

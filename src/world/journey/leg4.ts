@@ -9,7 +9,7 @@ import type { Level } from '../../core/contract';
 import { box3, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TEMPLE_GATE, toriiScale } from '../ascent/kit';
-import { LEG4_JOURNEY, KIT_PHASE, FOREST_LOOP_ON, FORTRESS_GROUND_ON } from '../relief';
+import { LEG4_JOURNEY, KIT_PHASE, FOREST_LOOP_ON, FORTRESS_GROUND_ON, PALACE_GROUND_ON } from '../relief';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { LEG4_ROAD } from '../relief.draft';
 import { Parts, fallenSpan } from './kit';
@@ -71,6 +71,8 @@ export const LEG4 = {
      *  squad holds its top): a flat SQUARE top `top` [dx0, dz0, dx1, dz1] (10 × 10 m) at `rise` over the ice, every side
      *  down to the ice over `side` m (two 2 m cells, ≈ 18°); the terrain coder cuts it */
     island: { top: [10, 24, 20, 34] as [number, number, number, number], rise: 1.3, side: 4 },
+    /** main's island, built where `PALACE_GROUND_ON` is off: its tree at its centre */
+    round: { dx: 19, dz: 29, r: 3.5, top: 1.5, gentle: -Math.PI / 2 },
     /** the island's one tree, at its NORTH edge (its top clear for the squad) */
     sakura: { dx: 15, dz: 33.3, scale: 1.35, seed: 11, tag: 'snow-sakura' },
     /** THE TWO CROSSINGS (the world coder's `lake-bridge` causeways and the palace's `palace-island-loop`): the only places
@@ -489,22 +491,27 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     }
     const iceY = Gd.y - L.iceDrop;
     const [t0x, t0z, t1x, t1z] = L.island.top;
-    const isle = { x: Gd.x0 + (t0x + t1x) / 2, z: Gd.z0 + (t0z + t1z) / 2 };
+    const square = PALACE_GROUND_ON.on;
+    const isle = square ? { x: Gd.x0 + (t0x + t1x) / 2, z: Gd.z0 + (t0z + t1z) / 2 } : { x: Gd.x0 + L.round.dx, z: Gd.z0 + L.round.dz };
     const rect = ([a, b, c, d]: [number, number, number, number], grow = 0) => box3(Gd.x0 + a - grow, iceY - 2, Gd.z0 + b - grow, Gd.x0 + c + grow, iceY + 6, Gd.z0 + d + grow);
     const sk = L.sakura;
-    const sx = Gd.x0 + sk.dx;
-    const sz = Gd.z0 + sk.dz;
+    const sx = square ? Gd.x0 + sk.dx : isle.x;
+    const sz = square ? Gd.z0 + sk.dz : isle.z;
     const rT = trunkBaseRadius('blossom', sk.scale, sk.seed) as number;
     const ty = th(sx, sz);
     P.decor('blossom', sx, sz, { y: ty, scale: sk.scale, seed: sk.seed, yaw: 0.6, tag: sk.tag });
     P.solid(box3(sx - rT, ty - 0.6, sz - rT, sx + rT, ty + TRUNK_COLUMN_HEIGHT, sz + rT), 'wood', { tag: 'trunk', shape: 'cylinder' });
     P.out.checks.lake = {
       outline,
-      // (the island's centre, and its half-size as r / top for the readers of the round island's record)
-      island: { x: isle.x, z: isle.z, r: (t1x - t0x) / 2, top: (t1x - t0x) / 2 },
-      islandTop: rect(L.island.top),
-      islandFoot: rect(L.island.top, L.island.side),
-      crossings: L.crossings.map((c) => ({ name: c.name, boxes: c.rects.map((q) => rect(q)) })),
+      // (the square island's centre, and its half-size as r / top for the readers of the round island's record)
+      ...(square
+        ? {
+            island: { x: isle.x, z: isle.z, r: (t1x - t0x) / 2, top: (t1x - t0x) / 2 },
+            islandTop: rect(L.island.top),
+            islandFoot: rect(L.island.top, L.island.side),
+            crossings: L.crossings.map((c) => ({ name: c.name, boxes: c.rects.map((q) => rect(q)) })),
+          }
+        : { island: { x: isle.x, z: isle.z, r: L.round.r, top: L.round.top, gentle: L.round.gentle } }),
       groundY: Gd.y,
       iceY,
       rise: [1.2, 1.5],

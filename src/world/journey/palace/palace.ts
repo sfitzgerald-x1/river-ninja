@@ -5,6 +5,7 @@
 import type { Level } from '../../../core/contract';
 import type { PostStretchJob } from '../../ascent/journey';
 import { PhysicsWorld } from '../../../core/physics';
+import { PALACE_GROUND_ON } from '../../relief';
 import { STRETCH_OF } from '../../stretch';
 import type { LegStructures } from '../types';
 
@@ -37,6 +38,9 @@ function record(level: Level, rec: NonNullable<Replaced>[number]): void {
 
 /** K9's footprint clear (the lead's ruling (a) on the seed-3 chain): every `rock` whose centre stands in K9 goes; ids unused. */
 export function clearK9Rocks(level: Level): number[] {
+  // (it is ground: the palace ground's own switch, off ONLY to compare the level with main: with these rocks left standing the climb from the
+  // upper ward towards his court's walls is open again)
+  if (!PALACE_GROUND_ON.on) return [];
   const K = PALACE.k9;
   const gone: number[] = [];
   for (let i = level.solids.length - 1; i >= 0; i--) {
