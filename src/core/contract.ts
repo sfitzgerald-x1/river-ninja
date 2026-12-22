@@ -887,6 +887,8 @@ export interface Level {
    *  pip; only if HP increased is the pickup spent and `pickup` emitted (once). At full HP it stays available, nothing is
    *  emitted. Absent = none. */
   pickups?: Pickup[];
+  /** The hidden finds (`Find`). Absent = none. */
+  finds?: Find[];
   /** Optional named debug starts (src/game/debugStart.ts; `?at=<id>` or the backquote menu in dev builds), e.g. the start
    *  of each leg or a platforming line. `pos` is snapped to the ground (its y is a hint for stacked floors); `yaw` faces
    *  the way on. The game also derives starts outside / inside every fort and at every checkpoint. Absent = derived only. */
@@ -971,6 +973,18 @@ export interface Pickup {
   pos: Vec3;
   /** 'pip': restores one health pip (never above max). */
   kind: 'pip';
+}
+
+/** A hidden thing that is his for the rest of the run once he has it: saved at once, kept through deaths, never refilled. */
+export interface Find {
+  /** Fixed for good and unique among all finds of the level (a range of their own, apart from pickups, spawns and shrines): the
+   *  save keeps it. The id of a find that is removed is never used again. */
+  id: number;
+  /** 'shuriken': he carries one more shuriken from then on. */
+  kind: 'shuriken';
+  /** Where it lies: `y` = the surface under it, which may be a beam or a roof high above the ground. A level check wants a
+   *  surface there. */
+  pos: Vec3;
 }
 
 // ---------------------------------------------------------------------------
