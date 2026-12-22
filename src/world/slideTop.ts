@@ -8,7 +8,8 @@
 //  (2) THE FENCE: a flagged cap's shorter plan dimension (a box's shorter full X/Z extent; a cylinder's diameter) is at most
 //      1.5 m — a pier, a thin wall's or screen's top, a post, an eave strip. A wider flagged cap is allowed only by an explicit
 //      entry in SLIDE_TOP_ALLOWLIST, keyed by AUTHORED PIECE IDENTITY (a non-flat roof or dome detail: the pagoda's roofs above its
-//      ring and its finial; the bell's dome) — never by tag or material, and never a flat deck, walk or perch.
+//      ring and its finial; the bell's dome) — never by tag or material, and never a flat deck, walk or perch. The hearts'
+//      wells alone go by tag and exact size: `journey/heartWell.test.ts` holds each to its clearing.
 import type { Level, Solid } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { HEART_WELL } from './journey/heartWell';
