@@ -67,6 +67,7 @@ export class Squad {
   holdNow(ctx: SimContext): boolean {
     if (ctx.time === this.heldAt) return this.heldVal;
     this.prevDecision = this.decision;
+    this.entered = false;
     this.heldAt = ctx.time;
     // the step's context for every member's holdReady / heldTick (whichever class asks first): `lastContext` is THIS step's
     this.observe(ctx);
@@ -80,16 +81,29 @@ export class Squad {
   }
   /** Was the cell held at its previous step's decision and is it not held now (released this step)? Members asked
    *  after a mate's wake() in this step see it too. */
-  releasedNow(ctx: SimContext): boolean {
+  releasedNow(ctx: SimContext): 'entry' | 'other' | false {
     if (ctx.time !== this.heldAt) {
       // not decided yet this step (no member was ready to ask): the last decision is the previous step's
       return false;
     }
-    return this.prevDecision && !this.heldVal;
+    if (!(this.prevDecision && !this.heldVal)) return false;
+    return this.entered ? 'entry' : 'other';
   }
   private decision = false;
   private prevDecision = false;
   /** Wake the cell now (a member was hit or touched, an alarm): no member is held again before the next step's test. */
+  /** Wake because something ENTERED the cell's reach (the player, a noise, a projectile, a body close enough to touch):
+   *  its members may perceive or be pushed this step — each takes its full update. */
+  wakeByEntry(): void {
+    this.entered = true;
+    this.wake();
+  }
+  private entry(): false {
+    this.entered = true;
+    return false;
+  }
+  /** Set while this step's release came from an entry (the box, a touch); cleared at the next step's decision. */
+  private entered = false;
   wake(): void {
     this.wakeBox = null;
     this.wakeNext = true;
@@ -129,13 +143,13 @@ export class Squad {
     this.wakeBox = box;
     this.boxMembers = this.members.size;
     const p = ctx.player;
-    if (p && p.alive() && inBox(p.pos, box, 0)) return false;
+    if (p && p.alive() && inBox(p.pos, box, 0)) return this.entry();
     const ears = earsFor(ctx);
     ears.tick(ctx.time);
-    for (const im of ears.impacts) if (inBox(im.pos, box, 0)) return false;
+    for (const im of ears.impacts) if (inBox(im.pos, box, 0)) return this.entry();
     if (p)
       for (const f of ears.flights)
-        if (f.ownerId === p.id && ctx.time - f.time <= FLIGHT_KEEP && segmentHitsBox(f.pos, f.vel, FLIGHT_KEEP, box, f.kind === 'fireBolt' ? 0 : HOLD.flightFall)) return false;
+        if (f.ownerId === p.id && ctx.time - f.time <= FLIGHT_KEEP && segmentHitsBox(f.pos, f.vel, FLIGHT_KEEP, box, f.kind === 'fireBolt' ? 0 : HOLD.flightFall)) return this.entry();
     return true;
   }
 

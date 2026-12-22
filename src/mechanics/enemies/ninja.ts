@@ -1316,7 +1316,7 @@ export class NinjaActor implements EnemyActor {
     // move it at full rate (shared bodyNearby; without the step's context, the squad's latest one)
     const c = ctx ?? (this.squad.lastContext as SimContext | null);
     if (c && bodyNearby(c, this)) {
-      this.squad.wake(); // SQUAD HOLD: a body close enough to touch a member wakes its whole cell
+      this.squad.wakeByEntry(); // SQUAD HOLD: a body close enough to touch a member wakes its whole cell
       return false;
     }
     if (!this.squad.atRest(ctx?.time)) return false;
@@ -1327,9 +1327,17 @@ export class NinjaActor implements EnemyActor {
       this.heldTick(ctx);
       return 'hold';
     }
-    // a cell RELEASED this step (held at its last decision, not now): every member updates this step — the release is
-    // never a frame its untouched mates skip
-    if (ctx && this.squad.releasedNow(ctx)) return false;
+    // a cell RELEASED this step (held at its last decision, not now): no member skips the release frame's clocks
+    const released = ctx ? this.squad.releasedNow(ctx) : false;
+    if (released) {
+      // released by an ENTRY (the player, a noise, a projectile, a touching body in its reach): it may perceive or be
+      // pushed this step — its full update. Released otherwise (a mate struck, a mate's support gone): unchanged itself
+      if (ctx && released === 'other' && this.meter === 0 && this.holdReady()) {
+        this.heldTick(ctx);
+        return 'hold';
+      }
+      return false;
+    }
     // ONE RULE for every skipped update (the Lead's): no distance sleep either unless it is exactly supported
     if (!c || !this.grounded || !this.staticSupport(c)) return false;
     return true;
