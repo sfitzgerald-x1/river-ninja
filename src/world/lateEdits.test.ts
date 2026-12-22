@@ -45,6 +45,8 @@ function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = ne
     return [[0, 0], [1, 0], [0, 1], [1, 1]].some(([dc, dr]) => c + dc >= 0 && r + dr >= 0 && c + dc < t.cols && r + dr < t.rows && ch[(r + dr) * t.cols + c + dc] === 1);
   };
   const touches = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => {
+    // (the last step lands on the far edge, as `clearEditedCells` does for a piece up to 1 m wide: a trunk reaching 19 cm onto an
+    // edited cell is on it)
     for (let x = b.min.x; x < b.max.x + 0.25; x += 0.25) for (let z = b.min.z; z < b.max.z + 0.25; z += 0.25) if (onCell(Math.min(x, b.max.x), Math.min(z, b.max.z))) return true;
     return false;
   };

@@ -1,31 +1,39 @@
 // The hillside by the falls camp (fallsHill.ts): off, the level is what it was; on, only its own cells change and no id moves;
-// and nobody gets from the camp onto the high ground by the Mechanics Lead's rule (a 35 m leap, an 8.5 m climb), counted
+// and nobody gets from the camp onto the high ground by the Mechanics Lead's rule (a 40 m leap, an 8.5 m climb), counted
 // generously: a grid vertex is a place to stand if ANY ground touching it is under 50°, water counts at its surface, and so
 // does the top of every solid left standing (the hut's roof, rocks, trunks). The real player's tries are the Movement Audit's.
-//   HILL_SEEDS=1,2,… picks the seeds (default 1; the long form: all 12). HILL_BASE=<dir> also compares each level, switch off,
+// SEED 8 BY NAME: there the slope this cliff closes was also the way past the DRAGON EMPRESS's seal (the Arena Audit, 2026-12-22, main
+// without the cliff: from (-90, 28, -15) up by (-100, 47, -11) and (-107, 62, 1), north along the high ground, down behind her fort).
+//   HILL_SEEDS=1,2,… picks the seeds (default 1 and 8; the long form: 1 to 12 and 100). HILL_BASE=<dir> also compares each level, switch off,
 //   with <dir>/full<seed>.json, a level saved on main.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { buildJourney } from './ascent/journey';
-import { FALLS_HILL, FALLS_HILL_LAST, FALLS_HILL_ON } from './fallsHill';
+import { Heightfield } from '../core/terrain';
+import { RELIEF_OF } from './ascent/build';
+import { reliefFeatures, sheerFaces, terrainRibs } from './relief';
+import { scanRock, standsAt, wedged } from './rockWedge.testkit';
+import { FALLS_HILL, fallsHillFoot, fallsHillRock, FALLS_HILL_LAST, FALLS_HILL_ON } from './fallsHill';
 import { longForm } from './journey/mode';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
-const SEEDS = env.HILL_SEEDS ? env.HILL_SEEDS.split(',').map(Number) : longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
+const SEEDS = env.HILL_SEEDS ? env.HILL_SEEDS.split(',').map(Number) : longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 100] : [1, 8];
 const build = (on: boolean, seed: number): Level => {
   FALLS_HILL_ON.on = on;
   return buildJourney(seed);
 };
+/** the blades on each seed when the exemption was agreed: corners of the cliff, mostly at its ends */
+const BLADES = [7, 7, 7, 8, 8, 7, 7, 7, 7, 7, 7, 8];
 afterEach(() => void (FALLS_HILL_ON.on = false));
 /** a level saved on main (its JSON), or null */
 const saved = async (seed: number): Promise<string | null> => {
-  if (!env.HILL_BASE) return null;
+  if (!env.HILL_BASE || seed > 12) return null;
   const fs = (await import(/* @vite-ignore */ 'node:' + 'fs')) as { readFileSync(p: string, e: string): string };
   return fs.readFileSync(`${env.HILL_BASE}/full${seed}.json`, 'utf8');
 };
 
 /** Where he can get to from `start`: the highest reached ground in the gorge and on the high ground east of the cliff. */
-function climb(level: Level, up: number, reach = 35, start: [number, number] = [-30, 0]): { gorge: number; high: number; camp: number } {
+function climb(level: Level, up: number, reach = 40, start: [number, number] = [-30, 0]): { gorge: number; high: number; camp: number } {
   const t = level.terrain;
   const cs = t.cellSize;
   const X0 = t.originX;
@@ -127,8 +135,9 @@ describe('the hillside by the falls camp', () => {
         if (t.heights[i] === on.terrain.heights[i]) continue;
         const x = t.originX + (i % t.cols) * t.cellSize;
         const z = t.originZ + Math.floor(i / t.cols) * t.cellSize;
-        const cliff = x >= FALLS_HILL.stream.x0 && x <= -64 && z >= -120 && z <= 10 && (z < -40 || z > -20 || (z === -40 && x <= -98));
-        const rib = x >= -138 && x <= -86 && z >= 146 && z <= 166;
+        // (the filled notches reach two steps beyond the cliff's ends)
+        const cliff = x >= FALLS_HILL.stream.x0 - 6 && x <= -62 && z >= -124 && z <= 14 && (z < -40 || z > -20 || (z === -40 && x <= -98));
+        const rib = x >= -144 && x <= -82 && z >= 138 && z <= 172; // (with the ground under a tree that stood too close to its foot)
         expect(cliff || rib, `(${x}, ${z})`).toBe(true);
       }
       // the water, the falls, everyone who lives there, the trails, the shrines: as they were
@@ -137,8 +146,36 @@ describe('the hillside by the falls camp', () => {
       const was = new Map(off.solids.map((s) => [s.id, s]));
       const now = new Set(on.solids.map((s) => s.id));
       for (const s of on.solids) expect({ id: s.id, tag: s.tag }).toEqual({ id: was.get(s.id)?.id, tag: was.get(s.id)?.tag });
-      expect(off.solids.filter((s) => !now.has(s.id)).map((s) => s.id).sort()).toEqual(cleared.solids.map((s) => s.id).sort());
+      // (this edit runs before the valley's edges: a tree both would take is on its list, and gone from the other level too)
+      expect(off.solids.filter((s) => !now.has(s.id)).map((s) => s.id).sort()).toEqual(cleared.solids.map((s) => s.id).filter((id) => was.has(id)).sort());
       expect(cleared.structures).toEqual([]);
+
+      // NOWHERE TO STAND ON THE CLIFF's FACE, between the camp's floor and the rim: every 6 cm
+      const hf = new Heightfield(on.terrain);
+      const holds: string[] = [];
+      for (let z: number = FALLS_HILL.z0; z < FALLS_HILL.z1; z += 1 / 16) {
+        if (z > FALLS_HILL.stream.z0 - 2 && z < FALLS_HILL.stream.z1 + 2) continue;
+        const foot = fallsHillFoot(z);
+        // (up to the rim, the cliff's top: 48 m and more in the north, coming down to 39 in the south)
+        const rim = z > FALLS_HILL.rim.southOf + 2 ? FALLS_HILL.rim.lo - 2 : FALLS_HILL.rim.south - 1.5;
+        for (let x = foot - 3; x <= foot + 2; x += 1 / 16) if (hf.height(x, z) > 28 && hf.height(x, z) < rim && standsAt(hf, x, z)) holds.push(`(${x}, ${hf.height(x, z).toFixed(1)}, ${z})`);
+      }
+      expect(holds.slice(0, 12), `places to stand on the face: ${holds.length}`).toEqual([]);
+
+      // THE ROCK IS DECLARED, and exempt from the no-blade rule by name (the Lead's conditions): every face and blade lies inside its boxes,
+      // no more of them than when it was agreed, and none of their corners holds him
+      const info = RELIEF_OF.get(on)!;
+      const F = reliefFeatures(info);
+      expect(info.declared?.length, 'declared').toBeGreaterThan(0);
+      expect(sheerFaces(on, F.inFeature).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`), 'undeclared faces').toEqual([]);
+      expect(terrainRibs(on, F.ribExempt).map((f) => `(${f.x}, ${f.z}) ${f.drop.toFixed(1)} m`), 'blades').toEqual([]);
+      const rock = scanRock(off, on);
+      const boxes = fallsHillRock();
+      expect(rock.blades.filter((q) => !boxes.some((r) => q.x >= r.x0 && q.x <= r.x1 && q.z >= r.z0 && q.z <= r.z1)), 'blades outside the declared rock').toEqual([]);
+      expect(rock.blades.length, 'blades').toBeLessThanOrEqual((BLADES[seed - 1] ?? 8) + 3);
+      const w = wedged(on, rock.places);
+      console.log(`seed ${seed}: blades ${rock.blades.length}, places a corner could hold him ${rock.places.length}, tries ${w.tries}, held ${w.held.length}`);
+      expect(w.held.slice(0, 20), 'places that hold him').toEqual([]);
 
       const before = climb(off, 8.5);
       const after = climb(on, 8.5);

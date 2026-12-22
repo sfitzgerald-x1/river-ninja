@@ -35,9 +35,10 @@ export const RING_GROUND = {
   /** inside the back wall's end: the foot between `from` and `top` keeps `keep` of what it rises; what is higher is hill, and stays */
   inside: { x0: 40, x1: 78, z0: 122, z1: 150, ease: 4, from: 23.6, top: 31.5, foothold: 26 },
 };
-export type RingGroundInfo = { cells: number; open: string[]; cleared?: unknown };
+export type RockBox = { x0: number; z0: number; x1: number; z1: number };
+export type RingGroundInfo = { cells: number; open: string[]; rock: RockBox[]; cleared?: unknown };
 /** the last build's record (`open`: rows with no hill steep enough behind the floor inside its limit) */
-export const RING_GROUND_LAST: RingGroundInfo = { cells: 0, open: [] };
+export const RING_GROUND_LAST: RingGroundInfo = { cells: 0, open: [], rock: [] };
 type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before?: ArrayLike<number>) => unknown;
 
 export function shapeRingGround(H: LevelBuilder['terrain']['heights'], t: { originX: number; originZ: number; cellSize: number; cols: number; rows: number }): { changed: Uint8Array; open: string[] } {
@@ -98,12 +99,40 @@ export function shapeRingGround(H: LevelBuilder['terrain']['heights'], t: { orig
   return { changed, open };
 }
 
+/** ITS FACES, for the validators (declared rock: `ReliefInfo.declared`): narrow boxes along where this ground meets the hill it was cut into, and
+ *  nowhere else, so that a fault on the floor or the hill still shows. Eight metres of rows a box; a gap of more than 8 m starts another */
+function faces(t: LevelBuilder['terrain'], changed: Uint8Array): RockBox[] {
+  const bands = new Map<number, [number, number][]>();
+  for (let i = 0; i < changed.length; i++) {
+    if (!changed[i]) continue;
+    const c = i % t.cols;
+    const [x, z] = [t.originX + c * t.cellSize, t.originZ + Math.floor(i / t.cols) * t.cellSize];
+    // (54° and more to a neighbour, the diagonals too)
+    const steep = [-1, 0, 1].some((a) => [-t.cols, 0, t.cols].some((b) => Math.abs(t.heights[i + a + b] - t.heights[i]) > 1.4 * t.cellSize * Math.hypot(a, Math.sign(b))));
+    if (steep) (bands.get(Math.floor(z / 8)) ?? bands.set(Math.floor(z / 8), []).get(Math.floor(z / 8))!).push([x, z]);
+  }
+  const out: RockBox[] = [];
+  const m = 6;
+  for (const V of bands.values()) {
+    V.sort((a, b) => a[0] - b[0]);
+    let from = 0;
+    for (let k = 1; k <= V.length; k++) {
+      if (k < V.length && V[k][0] - V[k - 1][0] <= 8) continue;
+      const g = V.slice(from, k);
+      out.push({ x0: g[0][0] - m, z0: Math.min(...g.map((q) => q[1])) - m, x1: g[g.length - 1][0] + m, z1: Math.max(...g.map((q) => q[1])) + m });
+      from = k;
+    }
+  }
+  return out;
+}
+
 export function applyRingGround(b: LevelBuilder, journey: boolean, clear: ClearEdited): number {
   if (!RING_GROUND_ON.on || !journey) return 0;
   const before = Float64Array.from(b.terrain.heights);
   const { changed, open } = shapeRingGround(b.terrain.heights, b.terrain);
   RING_GROUND_LAST.cells = changed.reduce((n, v) => n + v, 0);
   RING_GROUND_LAST.open = open;
+  RING_GROUND_LAST.rock = faces(b.terrain, changed);
   RING_GROUND_LAST.cleared = clear(b, changed, before);
   return RING_GROUND_LAST.cells;
 }
