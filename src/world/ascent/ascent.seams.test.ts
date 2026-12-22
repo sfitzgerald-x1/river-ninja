@@ -38,8 +38,9 @@ describe('the ascent (buildAscent)', () => {
     seal.max.y = 54.88;
     const { problems } = ascentClosure(l);
     console.log(`mutation (the old A3 seal): ${problems.filter((p) => p.startsWith('arena A3')).join(' | ')}`);
+    // (from the wall pair's top at 50.2 m; since the closure's limits are the real player's longest hops also from a wall at 49.0 m, further off)
     // the closure crosses from the wall pair's top onto the door, and the line rule flags the door's top
-    expect(problems.some((p) => /arena A3: the reach closure crosses the HARD line .*\(\d+\.\d, 50\.2, [\d.]+\) temple-wall \d+ → \([\d.]+, 54\.9, [\d.]+\) door/.test(p))).toBe(true);
+    expect(problems.some((p) => /arena A3: the reach closure crosses the HARD line .*\(\d+\.\d, (49\.0|50\.2), [\d.]+\) temple-wall \d+ → \([\d.]+, 54\.9, [\d.]+\) door/.test(p))).toBe(true);
     expect(problems.some((p) => /arena A3: the hard line's door .*within the motor's lip reach/.test(p))).toBe(true);
   });
 
