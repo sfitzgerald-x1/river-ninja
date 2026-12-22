@@ -184,7 +184,9 @@ describe('a player on a deck level with the ground beside it', () => {
   /** Two decks side by side, both flush with the terrace: a step over their seam (x 0) changes his surface, not the way to him. */
   const seam = (): Level => flatLevel([{ id: 8, box: box3(-6, -1, -3, 0, 3.05, 2), material: 'wood' } as Solid, { id: 12, box: box3(0, -1, -3, 6, 3.05, 2), material: 'wood' } as Solid], [], (_x, z) => (z >= 2 ? 3 : 0));
   /** The blade held where it stands, in one role, for `secs`; `each` step he does something. When it first climbs; how often it changes. */
-  const held = (level: Level, role: 'ring' | 'throw', secs: number, each: (w: ReturnType<typeof setup>, i: number) => void) => {
+  const held = (level: Level, role: 'ring' | 'throw', secs: number, each: (w: ReturnType<typeof setup>, i: number) => void, place?: (w: ReturnType<typeof setup>, i: number) => { x: number; y: number; z: number }) => {
+    const changes: number[] = [], why: string[] = [];
+    let fresh = 0;
     const modes: string[] = [], roles = new Set<string>();
     let climbAt = Infinity, pin: { x: number; y: number; z: number } | null = null;
     const r = onFoot(level, () => {}, (w, i) => {
@@ -193,16 +195,18 @@ describe('a player on a deck level with the ground beside it', () => {
       x.squad.melee.delete(n.id);
       if (role === 'ring') x.squad.requestThrow = () => false;
       else { x.throwCooldown = 0; x.startThrow = () => {}; }
-      Object.assign(n.pos, (pin ??= { ...n.pos }));
+      Object.assign(n.pos, place ? place(w, i) : (pin ??= { ...n.pos }));
       const m = n.debug().pursuit?.length ? 'climb' : 'foot';
-      if (m !== modes.at(-1)) modes.push(m);
+      const t = (n as unknown as { footTry: { over: unknown } | null; rejectedLinks: Map<number, number>; noRouteTo: number }), at = (i / 60).toFixed(1);
+      if (climbAt < Infinity && t.footTry && !t.footTry.over) fresh++; // (a new attempt on foot after the climb was taken)
+      if (m !== modes.at(-1)) { modes.push(m); changes.push(i / 60); why.push(`${at} ${m} (try ${t.footTry ? (t.footTry.over ? 'over' : 'on') : 'none'}, links given up ${t.rejectedLinks.size})`); }
       if (m === 'climb' && climbAt === Infinity) climbAt = i / 60;
       roles.add(n.debug().role);
       each(w, i);
     }, secs * 60, true);
     expect(r.before).toBe('foot');
     expect(roles.has(role), `${[...roles]}`).toBe(true);
-    return { climbAt, modes };
+    return { climbAt, modes, changes, fresh, why };
   };
   const step = (w: ReturnType<typeof setup>, i: number, every: number, a: number, b: number) => Object.assign(w.player.pos, { x: Math.floor(i / every) % 2 ? b : a, y: 3.06, z: 0 });
   for (const role of ['ring', 'throw'] as const) {
@@ -226,4 +230,31 @@ describe('a player on a deck level with the ground beside it', () => {
       expect(r.modes.length, r.modes.join(' > ')).toBeLessThanOrEqual(3);
     });
   }
+
+  // ---------------------------------------------------------------- Sol's review of 5c306c8e: only a new nearest counts
+  it('a MOVING ring blade that follows a player who shuttles 4 m sideways, never nearer than 4.5 m: its attempt runs out', () => {
+    let x = 0;
+    const he = (i: number) => (Math.floor(i / 60) % 2 ? 2 : -2);
+    const r = held(seam(), 'ring', 20, (w, i) => Object.assign(w.player.pos, { x: he(i), y: 3.06, z: 0 }), (_w, i) => {
+      x += Math.sign(he(i) - x) * Math.min(Math.abs(he(i) - x), 5 / 60);
+      return { x, y: 3, z: 4.5 };
+    });
+    console.log(`SOL3 shuttle: climbs at ${r.climbAt.toFixed(2)} s; ${r.why.join(' > ')}; steps in a new attempt ${r.fresh}`);
+    expect(r.climbAt).toBeLessThan(7);
+    // (held at 4.5 m it cannot walk to the climb, and gives that LINK up after a while: no route then, but no new attempt either)
+    expect(r.fresh, 'no new attempt on foot').toBe(0);
+  });
+  it('one that does get nearer all the time, a little: 12 s at the most', () => {
+    const l = flatLevel([{ id: 8, box: box3(-6, -1, -3, 0, 3.05, 2), material: 'wood' } as Solid, { id: 12, box: box3(0, -1, -3, 6, 3.05, 2), material: 'wood' } as Solid], [], (_x, z) => (z >= 2 ? 3 : 0));
+    const r = held(l, 'ring', 16, (w) => Object.assign(w.player.pos, { x: -1, y: 3.06, z: 0 }), (_w, i) => ({ x: -1, y: 3, z: 13 - (i / 60) * 0.6 }));
+    console.log(`SOL3 creeping: climbs at ${r.climbAt.toFixed(2)} s`);
+    expect(r.climbAt).toBeGreaterThan(10);
+    expect(r.climbAt).toBeLessThan(12.7);
+  });
+  it('he runs 7 m to and fro over the seam: once the climb stands, it stands for 5 s at least', () => {
+    const r = held(seam(), 'ring', 24, (w, i) => step(w, i, 60, -3.5, 3.5));
+    console.log(`SOL3 far shuttle: ${r.modes.map((m, k) => `${m} ${r.changes[k].toFixed(1)}`).join(' > ')}`);
+    expect(r.climbAt).toBeLessThan(7);
+    for (let k = 1; k + 1 < r.changes.length; k++) if (r.modes[k] === 'climb') expect(r.changes[k + 1] - r.changes[k]).toBeGreaterThan(4.9);
+  });
 });
