@@ -11,7 +11,7 @@ const roman = ['I', 'II', 'III', 'IV'];
 export const powers = {
   berserk: ['X', 'Berserk'], fire: ['R', 'Dragon’s Breath'], phase: ['F', 'Phase'],
 } as const satisfies Record<AbilityId, readonly [string, string]>;
-/** How each power is won (the bell after its boss). */
+/** How each power is won (the moment its boss falls). */
 export const earnedFrom = {
   berserk: 'defeat the Bandit King', fire: 'defeat the Dragon Empress', phase: 'defeat the Hollow Ronin',
 } as const satisfies Record<AbilityId, string>;

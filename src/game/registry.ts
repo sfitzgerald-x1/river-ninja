@@ -51,7 +51,7 @@ export function chooseLevel(q: URLSearchParams): Level {
 }
 
 /** Test builds: `?bosshp=N` (N ≥ 1) starts every boss with N hit points, so a tester can finish a fight in one blow and
- *  see what follows (the power card, the shrine bell). Absent or invalid = normal health. The run counts as practice. */
+ *  see what follows (the power card, the run on). Absent or invalid = normal health. The run counts as practice. */
 export function debugBossHp(search: string): number | undefined {
   const raw = new URLSearchParams(search).get('bosshp');
   if (raw === null) return undefined;

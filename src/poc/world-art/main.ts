@@ -200,13 +200,13 @@ if (sim && vfx) {
   sim.events.on('gate', ({fortId, closed, seal}) => seal ? world.setSealOpen(fortId) : world.setGateClosed(fortId, closed));
   vfx.init(stage.scene, stage.camera); vfx.attach(sim.events);
 }
-let claimed = false, collected = false;
+let collected = false;
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const overlay = pocOverlay('River Ninja · Ink valley', [
   'WASD fly · mouse look · Shift fast · Space / C rise / fall',
   ...(journey?['1 lane · 2 aerial · 3 tea · 4 wheel · 5 ravine · 6 tower · 7 paddies · &winter for snow'] : snow ? [`Snow line 47–61 m · pass ${elevation} m · 1 / 2 / 3 low, mid, high`, 'R trail · 4 eaves · 5 crowns'] :
     hall ? ['A4 · inside the great hall · Tab swing shut / abort / reopen · R reset camera'] :
-    walk ? ['R approach · 1 court · 2 / 3 smoke at 60 / 90 m · 4 deck and stairs · 5 gate · 6 rocks · 7 cliffs · 8 cluster · B ambush · &bare for unpainted', 'Add &stand=cedar, pine, bamboo, blossom, summer, maple or winter · T shows trunks'] : sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
+    walk ? ['R approach · 1 court · 2 / 3 smoke at 60 / 90 m · 4 deck and stairs · 5 gate · 6 rocks · 7 cliffs · 8 cluster · B ambush · &bare for unpainted', 'Add &stand=cedar, pine, bamboo, blossom, summer, maple or winter · T shows trunks'] : sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss, power won · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
     'Q vista · G / V walk grove from either end · R reset · F fort',
     'Z close-up · 1/2 chase in grove / on path · hold B to animate',
     'Add ?valley=village for the 600 m valley tour',
@@ -405,21 +405,18 @@ window.addEventListener('keydown', e => {
   if (valley && !sprint && !journey && !hall) {
     const names = Object.keys(kit ? ascentViews : stops);
     if (sim && doors) {
-      const { id: fortId, bossSpawnId: enemyId, name, shrine } = level.forts[0];
+      const { id: fortId, bossSpawnId: enemyId, name, courtyard: { min, max } } = level.forts[0];
       if (e.code === 'KeyK') {
         const pip=level.pickups?.[0];
         if (pip && !collected) { collected=true; sim.events.emit('pickup', pip); }
         return;
       }
       if (e.code === 'KeyF') {
-        if (doors.isSealed(fortId)) sim.events.emit('bossDefeated', { fortId, enemyId, boss:'banditKing' });
-        closed = false;
-        return;
-      }
-      if (e.code === 'KeyB') {
-        if (shrine && !doors.isSealed(fortId) && !claimed) {
-          sim.events.emit('abilityUnlocked', { id:'berserk', pos:shrine }); claimed = true;
+        if (doors.isSealed(fortId)) {
+          sim.events.emit('bossDefeated', { fortId, enemyId, boss:'banditKing' });
+          sim.events.emit('abilityUnlocked', { id:'berserk', pos:{ x:(min.x+max.x)/2, y:min.y, z:(min.z+max.z)/2 } });
         }
+        closed = false;
         return;
       }
       if (e.code === 'Tab') {
