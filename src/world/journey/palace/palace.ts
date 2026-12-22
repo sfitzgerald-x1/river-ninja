@@ -15,7 +15,7 @@ import { buildArrowWalk } from './arrowWalk';
 import { buildDrillYard } from './drillYard';
 import { buildGarden, landMoatStair } from './garden';
 import { buildWestWing, partitionStair } from './westWing';
-import { breakTorii, buildForecourt } from './forecourt';
+import { breakTorii, buildForecourt, splinterTorii } from './forecourt';
 import { placeGates } from './gates';
 import { placeGarrison } from './garrison';
 import { placeShrines } from './shrines';
@@ -154,6 +154,7 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
       closeHallRoof(level);
       returnFromPocket(level);
     }
+    if (PALACE_STAGES.torii) splinterTorii(level); // (after all that was there before it: no id of theirs moves)
   }
 };
 

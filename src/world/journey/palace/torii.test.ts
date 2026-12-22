@@ -41,7 +41,11 @@ for (const seed of SEEDS)
   describe(`the broken torii, seed ${seed}`, () => {
     it('moves no id of what is built before it, and changes nothing else but the west post; all of it slides off, inside the fence, with a way off; the picture is the same', T, () => {
       const L = built(seed, true), was = built(seed, false), mine = L.solids.filter((s) => s.tag === TORII_TAG), others = L.solids.filter((s) => s.tag !== TORII_TAG);
-      expect(mine.length).toBe(1 + F.torii.cap.pieces.length);
+      expect(mine.length).toBe(2 + F.torii.cap.pieces.length); // (the crossbeam, the cap, the splinters)
+      // (the splinters go in after everything the palace had before them: their id is past all of those)
+      const last = L.solids.findIndex((s) => s.tag === TORII_TAG && s.box.max.y === F.torii.splinters.top);
+      expect(last).toBeGreaterThan(L.solids.map((s) => s.tag).lastIndexOf('court-coping'));
+      expect(L.solids[last].id).toBeGreaterThan(Math.max(...L.solids.slice(0, last).map((s) => s.id)));
       // (the copings and what else is built after it take later ids, their pieces are the same)
       const first = L.solids.indexOf(mine[0]), bare = (s: Solid) => JSON.stringify({ ...s, id: 0 });
       expect(first).toBeGreaterThan(2000);
@@ -82,11 +86,71 @@ for (const seed of SEEDS)
       expect([false, true].map((on) => [solidAt(built(seed, on), -3.6, 83.78), solidAt(built(seed, on), 0, 82.49)])).toEqual([[true, false], [false, true]]);
     });
 
-    it('THE SHARED DROP TEST (`capDrops`: from 1.2 m, a real touch, then every air move he has left) on the west post and the cap: no foothold, no rest, no move given back', T, () => {
+    it('IN DEPTH TOO: wherever a body meets it from the south, the north, the west or the east, feet over the shaft, there is timber within 0.15 m of where it is stopped (0.3 m on the shaft: a round post in a square box)', T, () => {
+      const SHAFT = F.torii.post, D = 0.05, Y0 = 82, ny = 78, lo = { x: -5, z: 914.7 }, hi = { x: 6, z: 918.8 };
+      const mesh = new Mesh(forecourt(built(seed, true))!.art.geometry(), new MeshBasicMaterial({ side: DoubleSide }));
+      mesh.updateMatrixWorld();
+      const ray = new Raycaster(), P = pieces(built(seed, true)), rows: string[] = [], bad: string[] = [];
+      for (const [name, along, sign] of [['south', 'z', 1], ['north', 'z', -1], ['west', 'x', 1], ['east', 'x', -1]] as ['south', 'x' | 'z', 1 | -1][]) {
+        const across = along === 'z' ? 'x' : 'z', n = Math.round((hi[across] - lo[across]) / D), len = hi[along] - lo[along], start = sign > 0 ? lo[along] : hi[along];
+        ray.near = 0; ray.far = len;
+        ray.ray.direction.set(along === 'x' ? sign : 0, 0, along === 'z' ? sign : 0);
+        // the first thing met on every line, drawn and solid, as a distance from the start
+        const drawn = new Float64Array(n * ny).fill(Infinity), solid = new Float64Array(n * ny).fill(Infinity);
+        for (let j = 0; j < ny; j++) for (let i = 0; i < n; i++) {
+          const u = lo[across] + (i + 0.5) * D, y = Y0 + (j + 0.5) * D;
+          ray.ray.origin.set(along === 'x' ? start : u, y, along === 'z' ? start : u);
+          drawn[j * n + i] = ray.intersectObject(mesh, false)[0]?.distance ?? Infinity;
+          for (const { box: B } of P) if (u > B.min[across] && u < B.max[across] && y > B.min.y && y < B.max.y) solid[j * n + i] = Math.min(solid[j * n + i], sign > 0 ? B.min[along] - start : start - B.max[along]);
+        }
+        // … and by a body, 0.7 m wide and 1.7 m high
+        // (the outline may be out by 0.2 m, as from the front: the timber is looked for that much round him too)
+        const w = 7, h = 34, g = 4;
+        // [on the shaft, feet over it]. On the shaft a body that grazes a corner of its box is stopped up to 0.29 m short of the round timber,
+        // as it is all the way down the post, and as before the splinters had a box of their own
+        // (measured on seeds 1–3. Over the shaft: 2.96 m on b53f3ce5, where the post's box went on up round the splinters; 0.15 m at most now.
+        //  On the shaft: 0.29 m on both)
+        const most = [0, 0], at = ['', ''], met = [0, 0], limit = [0.3, 0.15];
+        for (let j = 0; j + h <= ny; j++) for (let i = w; i + w <= n; i++) {
+          let a = Infinity, b = Infinity;
+          for (let v = Math.max(0, j - g); v < Math.min(ny, j + h + g); v++) for (let u = Math.max(0, i - w - g); u < Math.min(n, i + w + g); u++) { b = Math.min(b, drawn[v * n + u]); if (v >= j && v < j + h && u >= i - w && u < i + w) a = Math.min(a, solid[v * n + u]); }
+          if (a === Infinity) continue;
+          const k = Y0 + j * D > SHAFT ? 1 : 0, air = Math.min(b, len) - a;
+          met[k]++;
+          if (air > most[k]) { most[k] = air; at[k] = `${across} ${(lo[across] + i * D).toFixed(2)}, feet ${(Y0 + j * D).toFixed(2)}`; }
+        }
+        rows.push(`${name} ${most[1].toFixed(2)} m (${at[1]}), on the shaft ${most[0].toFixed(2)} m (${at[0]})`);
+        for (const k of [0, 1]) if (!(most[k] <= limit[k]) || met[k] < 200) bad.push(`from the ${name}, ${k ? 'feet over the shaft' : 'on the shaft'}: ${most[k].toFixed(2)} m of air before the timber, at ${at[k]}; ${met[k]} places`);
+      }
+      console.log(`TORII seed ${seed} DEPTH: the most air a body is stopped by, from the ${rows.join(', the ')}`);
+      expect(bad).toEqual([]);
+    });
+
+    it('the final review’s air dash: north at the west stump, feet over the shaft, he is stopped by the splinters, not by air before them', T, () => {
+      const L = structuredClone(built(seed, true));
+      L.spawns.enemies = []; L.barredGates = [];
+      const S = F.torii.splinters, stops: number[] = [];
+      for (let x = -4; x <= -3.2; x += 0.1) for (let up = 0; up <= 0.9; up += 0.1) {
+        const sim = new Sim(L), { p } = realPlayer(sim, { x, y: 83.2 + up, z: 913.8 });
+        Object.assign(p.vel, { x: 0, y: 0, z: 6 });
+        let before = -Infinity;
+        for (let t = 0; t < 60; t++) {
+          sim.step(inp({ yaw: 0, down: ['forward'], pressed: t === 1 ? ['dodge'] : [] }), FIXED_DT);
+          // (stopped: he no longer comes on, his feet over the shaft and under the splinters' tops)
+          if (t > 3 && p.pos.z - before < 0.002 && p.pos.z > 915) { if (p.pos.y > 82.8 && p.pos.y < 83.35) stops.push(p.pos.z + 0.35); break; }
+          before = p.pos.z;
+        }
+      }
+      console.log(`TORII seed ${seed} DASH: ${stops.length} dashes stopped over the shaft, his front at z ${Math.min(...stops).toFixed(2)} … ${Math.max(...stops).toFixed(2)} (the splinters are drawn from ${S.z0})`);
+      expect(stops.length).toBeGreaterThan(5);
+      expect(Math.min(...stops)).toBeGreaterThan(916.15);
+    });
+
+    it('THE SHARED DROP TEST (`capDrops`: from 1.2 m, a real touch, then every air move he has left) on the splinters and the cap: no foothold, no rest, no move given back', T, () => {
       const L = structuredClone(built(seed, true));
       L.spawns.enemies = []; L.barredGates = [];
       const sim = new Sim(L), P = pieces(L).filter((s) => !(s.tag === 'forecourt-gate-pier' && s.box.min.x > 0)); // (the east post stands under the cap; the crossbeam does too: the next row)
-      const beam = P.find((s) => s.tag === TORII_TAG && s.box.max.y < 83)!, caps = P.filter((s) => s !== beam);
+      const beam = P.find((s) => s.tag === TORII_TAG && s.box.max.y < 83)!, caps = P.filter((s) => s !== beam && s.tag === TORII_TAG); // (the west post's own top: the stump's row)
       expect(caps.length).toBe(1 + F.torii.cap.pieces.length);
       const r = capDrops(sim, realPlayer(sim).p, caps.map((s) => s.box), 13, (q) => q.y > 80, { grid: 0.6 });
       console.log(`TORII seed ${seed} DROPS: ${r.touched} of ${r.drops} touched, ${r.unplaced} with no clear start, ${r.moves} air moves, ${r.doubles} double jumps; ${r.footholds.length} footholds, ${r.rescued} put back, at rest at y ${r.rest.y.toFixed(2)} at the highest; ${r.faults.length} faults`);
@@ -94,6 +158,27 @@ for (const seed of SEEDS)
       expect(r.touched).toBeGreaterThan(r.drops * 0.7);
       expect(r.rescued).toBe(0);
       expect(r.rest.y).toBeLessThan(79.2);
+    });
+
+    it('THE WEST STUMP, every 0.2 m: on the shoulders the splinters leave on the shaft, and on the splinters, no foothold and no rest', T, () => {
+      const L = structuredClone(built(seed, true));
+      L.spawns.enemies = []; L.barredGates = [];
+      const sim = new Sim(L), two = pieces(L).filter((s) => s.box.max.x < -2.9);
+      expect(two.map((s) => [s.tag, s.box.max.y, s.slideTop])).toEqual([['forecourt-gate-pier', F.torii.post, true], [TORII_TAG, F.torii.splinters.top, true]]);
+      // (a shoulder is narrower than he is: he lands on one alone only with his middle outside the post. So each is given as a strip out to the
+      //  middle of where that is so, and a spot counts only if he is over the shaft and clear of the splinters there, or right on the splinters)
+      const A = two[0].box, B = two[1].box, R = 0.35;
+      const over = (q: { x: number; z: number }, b: typeof A, m: number) => q.x > b.min.x - m && q.x < b.max.x + m && q.z > b.min.z - m && q.z < b.max.z + m;
+      const strip = (x0: number, x1: number, z0: number, z1: number) => ({ min: { x: x0, y: A.min.y, z: z0 }, max: { x: x1, y: A.max.y, z: z1 } });
+      const out = (a: number, b: number, sign: number) => (a + b) / 2 + sign * (R + 0.1);
+      const shoulders = [
+        strip(A.min.x, A.max.x, out(A.min.z, B.min.z, -1), A.min.z + 0.1), strip(A.min.x, A.max.x, A.max.z - 0.1, out(A.max.z, B.max.z, 1)),
+        strip(out(A.min.x, B.min.x, -1), A.min.x + 0.1, A.min.z, A.max.z), strip(A.max.x - 0.1, out(A.max.x, B.max.x, 1), A.min.z, A.max.z),
+      ];
+      const r = capDrops(sim, realPlayer(sim).p, [...shoulders, B], 13, (q) => q.y > 80, { grid: 0.2, skip: (q) => !over(q, A, R) || (over(q, B, R) && !over(q, B, 0)) });
+      console.log(`TORII seed ${seed} STUMP: ${r.touched} of ${r.drops} drops touched, ${r.unplaced} with no clear start; ${r.footholds.length} footholds, ${r.rescued} put back, ${r.faults.length} faults; hits on the shoulder in front ${r.pieces[0].hits}, behind ${r.pieces[1].hits}, west ${r.pieces[2].hits}, east ${r.pieces[3].hits}, on the splinters ${r.pieces[4].hits}`);
+      expect(r.faults.slice(0, 8)).toEqual([]);
+      expect(r.rescued).toBe(0);
     });
 
     it('THE CROSSBEAM under the cap: nobody can fall on it, but the cap rises over its east end and he fits in there from the side: every such arrival that touches it slides off, without a tick on his feet or hanging', T, () => {

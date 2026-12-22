@@ -86,7 +86,14 @@ export interface CapDrops {
   backAt: Map<string, number>;
   /** … the longest he was stuck before it did (ticks), and for each piece its drops and its returns */
   longest: number;
-  pieces: { box: Box; drops: number; returns: number }[];
+  /** `hits`: how often the first thing that stopped him was THIS stone (Sol on #503: at least one each, or the row fails with its name);
+   *  `sides`: where he came off it, or off the top it belongs to, by the side of this stone he fell past (still and moving drops) */
+  pieces: { box: Box; drops: number; returns: number; hits: number; sides: Record<'x-' | 'x+' | 'z-' | 'z+', number> }[];
+  /** stones no drop can hit from above, as named in `DropOptions.covered`: print them */
+  covered: string[];
+  /** a body that got stuck far from every stone, on bare ground: no fault of the stone's (unless it costs him a heart),
+   *  and not in its share: the place, where he was put back, and whether that is another side than he came from. PRINT IT */
+  elsewhere: string[];
   highest: number;
   /** the highest place he came to rest */
   rest: At;
@@ -102,6 +109,8 @@ export interface DropOptions {
   speed?: number;
   /** a spot that is no part of the row, a stone's middle too (another solid stands over it, the hillside covers it) */
   skip?: (q: At) => boolean;
+  /** a stone that cannot be hit from above at all, by a point on its top, with the reason; one that is hit after all is a fault too */
+  covered?: { at: { x: number; z: number }; why: string }[];
   /** Where he comes from. He stands on `from` before every drop, so that is his last safe ground, and `ok` says which places are on that side
    *  of every gate and seal (and may look at where he was stuck). Without it any return is a fault. `wide`: the reason why this top may
    *  give him back more often than one drop in ten (it is named in `SLIDE_TOP_ALLOWLIST`, or he gets from it onto one that is). */
@@ -119,11 +128,16 @@ export function capStops(sim: Sim, p: RealPlayer): () => Box[] {
   };
   return () => { const out = got; got = []; return out; };
 }
+/** was he stuck FAR from every stone (3 m and more) with nothing but the ground about him? */
+export function farOnGround(sim: Sim, q: At, caps: readonly Box[]): boolean {
+  const near = caps.some((c) => Math.hypot(Math.max(c.min.x - q.x, q.x - c.max.x, 0), Math.max(c.min.z - q.z, q.z - c.max.z, 0)) < 3);
+  return !near && !sim.physics.querySolids({ min: { x: q.x - 0.6, y: q.y - 0.3, z: q.z - 0.6 }, max: { x: q.x + 0.6, y: q.y + 1.9, z: q.z + 0.6 } }).length;
+}
 /** every stone of `caps`, dropped on at its middle; `per`: how many delays (of 13, taken in turn) for each move and direction;
  *  `held`: a place he must not come to rest on. With `grid`, the whole top as well. */
 export function capDrops(sim: Sim, p: RealPlayer, caps: readonly Box[], per: number, held: (q: At) => boolean, o: DropOptions = {}): CapDrops {
   const R = 0.35;
-  const out: CapDrops = { drops: 0, unplaced: 0, clearance: Infinity, touched: 0, moves: 0, doubles: 0, rescued: 0, backAt: new Map(), longest: 0, pieces: caps.map((box) => ({ box, drops: 0, returns: 0 })), highest: -Infinity, rest: { x: 0, y: -Infinity, z: 0 }, footholds: [], faults: [] };
+  const out: CapDrops = { drops: 0, unplaced: 0, clearance: Infinity, touched: 0, moves: 0, doubles: 0, rescued: 0, backAt: new Map(), longest: 0, pieces: caps.map((box) => ({ box, drops: 0, returns: 0, hits: 0, sides: { 'x-': 0, 'x+': 0, 'z-': 0, 'z+': 0 } })), covered: [], elsewhere: [], highest: -Infinity, rest: { x: 0, y: -Infinity, z: 0 }, footholds: [], faults: [] };
   let turn = 0;
   let last: At = { x: 0, y: 0, z: 0 };
   let before: At = last;
@@ -201,6 +215,7 @@ export function capDrops(sim: Sim, p: RealPlayer, caps: readonly Box[], per: num
     let feet = 0; // (ticks on his feet or hanging, in one go, where he must not be)
     if (move === 'none') p.body.airJumpAvailable = p.body.airDashAvailable = false;
     let k = 0;
+    let off = false;
     for (; k < 420 && still < 20; k++) {
       const a = at < 0 || move === 'none' ? -1 : k - at - wait;
       const input = { ...emptyInput(), cameraYaw: yaw } as ReturnType<typeof emptyInput>;
@@ -215,7 +230,18 @@ export function capDrops(sim: Sim, p: RealPlayer, caps: readonly Box[], per: num
       const [jump0, dash0] = [p.body.airJumpAvailable, p.body.airDashAvailable];
       sim.step(input, FIXED_DT);
       const q = p.pos;
-      if (stops().some(ours) && at < 0) at = k + 1;
+      const by = stops().filter(ours);
+      if (by.length && at < 0) {
+        at = k + 1;
+        // (THIS stone, and he over it: two of `caps` may be slices of one solid)
+        const c = caps[piece];
+        if (over(q, c) && by.some((b) => Math.abs(c.max.y - b.max.y) < 0.01 && c.min.x < b.max.x && c.max.x > b.min.x && c.min.z < b.max.z && c.max.z > b.min.z)) out.pieces[piece].hits++;
+      }
+      if (at >= 0 && !off && q.y < top - 1 && out.rescued === saved) {
+        off = true;
+        const c = caps[piece], d = { 'x-': c.min.x - q.x, 'x+': q.x - c.max.x, 'z-': c.min.z - q.z, 'z+': q.z - c.max.z };
+        out.pieces[piece].sides[(Object.keys(d) as (keyof typeof d)[]).reduce((a, b) => (d[b] > d[a] ? b : a))]++;
+      }
       if (at >= 0) out.highest = Math.max(out.highest, q.y);
       // (hanging from an edge is rest too: nobody lets go for him)
       still = p.body.grounded || p.body.mode === 'ledgeHang' ? still + 1 : 0;
@@ -239,8 +265,10 @@ export function capDrops(sim: Sim, p: RealPlayer, caps: readonly Box[], per: num
     }
     if (k >= 420) out.faults.push(`${what}: still not at rest after 7 s: ${where(p.pos)}, ${p.body.mode}`);
     if (out.rescued > saved) {
-      out.pieces[piece].returns++;
-      const why = !o.back ? 'no side is given he may come back to' : !o.back.ok(last, stuck) ? 'not where he came from' : p.hp() < hp ? 'hurt' : heldFor > STUCK_MAX ? `after ${(heldFor * FIXED_DT).toFixed(1)} s` : '';
+      const far = farOnGround(sim, stuck, caps);
+      if (far) out.elsewhere.push(`${where(stuck)}, put back to ${where(last)}${o.back && !o.back.ok(last, stuck) ? ' (NOT where he came from)' : ''} after ${(heldFor * FIXED_DT).toFixed(1)} s`);
+      else out.pieces[piece].returns++;
+      const why = far ? (p.hp() < hp ? 'hurt' : '') : !o.back ? 'no side is given he may come back to' : !o.back.ok(last, stuck) ? 'not where he came from' : p.hp() < hp ? 'hurt' : heldFor > STUCK_MAX ? `after ${(heldFor * FIXED_DT).toFixed(1)} s` : '';
       if (why) out.faults.push(`${what}: stuck at ${where(stuck)}, the game put him back to ${where(last)}: ${why}`);
     }
     if ((p.body.grounded || p.body.mode === 'ledgeHang') && p.pos.y > out.rest.y) out.rest = { ...p.pos };
@@ -277,6 +305,16 @@ export function capDrops(sim: Sim, p: RealPlayer, caps: readonly Box[], per: num
     // (a moving arrival may meet a wall beside the stone first; more than one in ten, and the row has not tested the top)
     if (missed > n / 10) out.faults.push(`${missed} of ${n} arrivals over the grid touch no stone, the first at ${first}`);
   }
+  // EVERY STONE ITSELF: one that nothing has hit yet is tried all over its top, 0.2 m apart, let go still, until he lands on it
+  out.pieces.forEach((q, i) => {
+    const c = q.box, named = o.covered?.find((k) => k.at.x > c.min.x && k.at.x < c.max.x && k.at.z > c.min.z && k.at.z < c.max.z);
+    const name = `the stone x ${c.min.x.toFixed(2)}…${c.max.x.toFixed(2)}, z ${c.min.z.toFixed(2)}…${c.max.z.toFixed(2)}, top ${c.max.y.toFixed(2)}`;
+    piece = i;
+    for (let x = c.min.x + 0.05; x < c.max.x && !q.hits; x += 0.2) for (let z = c.min.z + 0.05; z < c.max.z && !q.hits; z += 0.2) if (!o.skip?.({ x, y: c.max.y, z })) drop(x, z, 'none', 0, 0, 0);
+    if (named) out.covered.push(`${name}: ${named.why}`);
+    if (named && q.hits) out.faults.push(`${name} is named as covered (${named.why}), but he landed on it ${q.hits} times`);
+    if (!named && !q.hits) out.faults.push(`${name}: no drop landed on it itself (${q.drops} tried): it is not tested`);
+  });
   if (out.unplaced > (out.drops + out.unplaced) / 4) out.faults.push(`${out.unplaced} of ${out.drops + out.unplaced} arrivals have no clear start: the row tests too little`);
   if (o.back && !o.back.wide)
     for (const q of out.pieces) if (q.returns > Math.max(1, q.drops * RETURN_SHARE)) out.faults.push(`the piece x ${q.box.min.x}…${q.box.max.x}, z ${q.box.min.z}…${q.box.max.z}: ${q.returns} of ${q.drops} drops end with the game putting him back (at most one in ten)`);
