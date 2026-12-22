@@ -103,6 +103,14 @@ export function buildGarden(level: Level): Solid[] {
   // up its garden bank
   const M = G.moat;
   b.stair('+z', M.z1 - 4, M.z1, M.x0, M.x1, LADDER.floor, 'walk-stair');
-  for (const bz of M.bank) b.stair('+x', M.bankX[0], M.bankX[1], bz - 1.25, bz + 1.25, LADDER.floor, 'walk-stair');
+  for (const bz of M.bank) {
+    const flight = b.stair('+x', M.bankX[0], M.bankX[1], bz - 1.25, bz + 1.25, LADDER.floor, 'walk-stair');
+    // (the head tread 1 cm under the lowest ground beside it: the garden falls 2–11 cm away from the bank's edge, so a tread at the
+    // floor's own height stood proud of that ground, and a body set down there — a white assassin's arrival — was pushed half a
+    // metre aside. `lips.test.ts` holds every piece of the palace to it)
+    const head = flight.reduce((q, t) => (t.box.max.y > q.box.max.y ? t : q));
+    const top = Math.min(LADDER.floor, b.low(M.bankX[1], bz - 1.65, M.bankX[1] + 0.4, bz + 1.65)) - 0.01;
+    head.box = box3(head.box.min.x, head.box.min.y, head.box.min.z, head.box.max.x, top, head.box.max.z);
+  }
   return b.added;
 }
