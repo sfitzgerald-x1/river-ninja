@@ -318,23 +318,25 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   };
 
   // THE LINES (the user: "path could be a bit smoother here"): the lit way is ONE curve from the stair to the village, cut at
-  // its nodes only afterwards, so no corner is left where two trails meet; a side trail runs from the way's own points. The
+  // its nodes only afterwards, so no corner is left where two trails meet, and so is the second way from the start; a side trail runs from the way's own points. The
   // bridges stay straight. `at`: where each node's clearing lies on the curve
   const at = new Map<string, [number, number]>(FOREST_DESIGN.nodes.map((n) => [n.id, [n.x, n.z]]));
   const line = new Map<string, [number, number][]>();
   const r3p = (q: readonly [number, number]): [number, number] => [r3(q[0]), r3(q[1])];
   const drawn = (t: (typeof FOREST_DESIGN.trails)[number]) => (t.bridge ? t.pts : walkable(t.pts));
-  {
-    const W = FOREST_DESIGN.litWay as readonly string[];
+  for (const W of [FOREST_DESIGN.litWay, FOREST_DESIGN.secondWay] as readonly (readonly string[])[]) {
+    const second = W === (FOREST_DESIGN.secondWay as readonly string[]);
     const decks = FOREST_DESIGN.trails.filter((t) => t.bridge).map((t) => t.pts);
     // (the planks and a step beyond them; past that the approach is free to bend)
     const onDeck = (x: number, z: number) => decks.some((d) => Math.abs(z - d[0][1]) < 0.01 && x > Math.min(d[0][0], d[1][0]) + 2 && x < Math.max(d[0][0], d[1][0]) - 1);
     const raw: [number, number][] = [];
     const legs = W.slice(1).map((b, i) => ({ a: W[i], b, t: FOREST_DESIGN.trails.find((q) => (q.a === W[i] && q.b === b) || (q.a === b && q.b === W[i]))! }));
     for (const { a, t } of legs) {
-      const p = drawn(t);
+      const p = second ? walkable(t.pts, 27, 1.5) : drawn(t);
       raw.push(...(t.a === a ? p : [...p].reverse()).slice(raw.length ? 1 : 0));
     }
+    // (the second way leaves the first at the start and ends on it, where its last node lies on the curve)
+    if (second) (raw[0] = at.get(W[0])!), (raw[raw.length - 1] = at.get(W[W.length - 1])!);
     const curve = smoothWay(raw, { pin: onDeck }).map(r3p);
     let from = 0;
     for (const { b, t, a } of legs) {
@@ -380,6 +382,16 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       x = r3(x + (x - best.x) * f);
       z = r3(z + (z - best.z) * f);
     }
+    // (and on ground a lantern stands on: from a seed's bank or its water, the nearest gentle, dry spot as clear of the trails)
+    const stands = (px: number, pz: number) => hf.slopeDeg(px, pz) <= 28 && !water0.waterAt(px, pz);
+    if (stands(x, z)) return { x, z };
+    const off = (px: number, pz: number) => Math.min(...[...line.values()].map((p) => Math.min(...p.map((q) => Math.hypot(q[0] - px, q[1] - pz)))));
+    for (let r = 0.5; r <= 6; r += 0.5)
+      for (let a = 0; a < 24; a++) {
+        const px = r3(x + r * Math.cos((a * Math.PI) / 12));
+        const pz = r3(z + r * Math.sin((a * Math.PI) / 12));
+        if (stands(px, pz) && off(px, pz) >= clear) return { x: px, z: pz };
+      }
     return { x, z };
   };
   for (const l of FOREST_DESIGN.lanterns) {

@@ -33,8 +33,8 @@ export const FOREST_DESIGN = {
     { id: 'X1', kind: 'exit' as ForestNodeKind, x: 0.0, z: 679.5, r: 4.5 },
     // the side trails' places (the user: "we should add secondary trails to make it a proper maze")
     { id: 'J0', kind: 'junction' as ForestNodeKind, x: 2.0, z: 594.0, r: 4.5 },
-    { id: 'J4', kind: 'junction' as ForestNodeKind, x: 22.0, z: 586.0, r: 4.5 },
-    { id: 'J5', kind: 'junction' as ForestNodeKind, x: 47.0, z: 574.0, r: 4.5 },
+    { id: 'J4', kind: 'junction' as ForestNodeKind, x: 30.5, z: 576.3, r: 4.5 },
+    { id: 'J5', kind: 'junction' as ForestNodeKind, x: 48.5, z: 575.0, r: 4.5 },
     { id: 'J6', kind: 'junction' as ForestNodeKind, x: 49.0, z: 600.0, r: 4.5 },
     { id: 'J7', kind: 'junction' as ForestNodeKind, x: 29.0, z: 606.0, r: 4.5 },
     { id: 'BS', kind: 'junction' as ForestNodeKind, x: 1.0, z: 613.0, r: 4.5 },
@@ -92,17 +92,20 @@ export const FOREST_DESIGN = {
     { a: 'E2', b: 'B2E', lit: true, pts: [[105.0, 686.0], [101.5, 690.4], [96.0, 692.0], [91.5, 691.2], [88.0, 691.0]] as [number, number][] },
     { a: 'B2E', b: 'B2W', lit: true, bridge: true, pts: [[88.0, 691.0], [64.0, 691.0]] as [number, number][] },
     { a: 'B2W', b: 'X1', lit: true, pts: [[64.0, 691.0], [60.5, 690.4], [56.5, 686.0], [51.0, 683.0], [42.0, 681.0], [36.0, 678.4], [30.0, 678.0], [24.5, 680.2], [18.0, 680.0], [12.0, 677.4], [5.5, 677.2], [0.0, 679.5]] as [number, number][] },
+    // THE SECOND WAY from the start (the user: "offer two paths at the start of the bamboo maze"): longer, with no guard on it, and
+    // back on the lit way north of the first camp
+    { a: 'S0', b: 'J4', lit: true, pts: [[22.00, 563.00], [25.00, 568.50], [28.00, 574.00], [30.50, 576.30]] as [number, number][] },
+    { a: 'J4', b: 'J5', lit: true, pts: [[30.50, 576.30], [33.00, 577.00], [39.00, 576.00], [44.00, 573.50], [48.50, 575.00]] as [number, number][] },
+    { a: 'J5', b: 'J6', lit: true, pts: [[48.50, 575.00], [51.50, 580.00], [52.50, 586.00], [50.50, 592.00], [50.50, 597.50], [49.00, 600.00]] as [number, number][] },
+    { a: 'J6', b: 'J7', lit: true, pts: [[49.00, 600.00], [47.00, 602.00], [41.00, 603.50], [35.00, 606.50], [29.00, 606.00]] as [number, number][] },
+    { a: 'J7', b: 'BS', lit: true, pts: [[29.00, 606.00], [23.50, 603.30], [18.00, 604.50], [13.00, 608.50], [7.00, 610.00], [1.00, 613.00]] as [number, number][] },
+    { a: 'BS', b: 'J8', lit: true, pts: [[1.00, 613.00], [-6.00, 612.00], [-14.00, 609.00]] as [number, number][] },
     // the side trails, unlit: ways round, and dead ends (`D…`, GS, GN)
     { a: 'J3', b: 'J0', lit: false, pts: [[-21.00, 596.00], [-16.05, 595.03], [-13.00, 591.00], [-8.23, 593.23], [-6.00, 598.00], [2.00, 594.00]] as [number, number][] },
-    { a: 'J0', b: 'J4', lit: false, pts: [[2.00, 594.00], [7.67, 593.67], [12.00, 590.00], [18.00, 588.00], [22.00, 586.00]] as [number, number][] },
-    { a: 'J4', b: 'J5', lit: false, pts: [[22.00, 586.00], [26.00, 580.00], [32.12, 579.69], [37.00, 576.00], [41.65, 573.23], [47.00, 574.00]] as [number, number][] },
-    { a: 'J5', b: 'D2', lit: false, pts: [[47.00, 574.00], [52.00, 569.00], [52.00, 564.00]] as [number, number][] },
-    { a: 'J5', b: 'J6', lit: false, pts: [[47.00, 574.00], [48.50, 579.50], [53.00, 583.00], [50.00, 591.00], [51.29, 595.70], [49.00, 600.00]] as [number, number][] },
-    { a: 'J6', b: 'J7', lit: false, pts: [[49.00, 600.00], [44.00, 604.00], [38.76, 602.88], [34.24, 607.12], [29.00, 606.00]] as [number, number][] },
+    { a: 'J0', b: 'J4', lit: false, pts: [[2.00, 594.00], [7.67, 593.67], [12.00, 590.00], [18.00, 588.00], [24.00, 584.50], [30.50, 576.30]] as [number, number][] },
+    { a: 'J5', b: 'D2', lit: false, pts: [[48.50, 575.00], [52.00, 569.50], [52.00, 564.00]] as [number, number][] },
     { a: 'J7', b: 'D3', lit: false, pts: [[29.00, 606.00], [35.00, 612.00], [40.00, 618.00]] as [number, number][] },
-    { a: 'J7', b: 'BS', lit: false, pts: [[29.00, 606.00], [24.35, 603.23], [19.00, 604.00], [15.95, 608.03], [11.00, 609.00], [5.33, 609.33], [1.00, 613.00]] as [number, number][] },
     { a: 'BS', b: 'BN', lit: false, pts: [[1.00, 613.00], [0.50, 621.00], [0.50, 630.00]] as [number, number][] },
-    { a: 'BS', b: 'J8', lit: false, pts: [[1.00, 613.00], [-6.00, 612.00], [-14.00, 609.00]] as [number, number][] },
     { a: 'BN', b: 'J12', lit: false, pts: [[0.50, 630.00], [5.00, 635.00], [9.00, 641.00]] as [number, number][] },
     { a: 'J2', b: 'D1', lit: false, pts: [[-25.00, 572.40], [-24.00, 568.00], [-22.00, 563.50]] as [number, number][] },
     { a: 'J2', b: 'GS', lit: false, pts: [[-25.00, 572.40], [-31.00, 570.00], [-37.00, 571.00]] as [number, number][] },
@@ -119,6 +122,8 @@ export const FOREST_DESIGN = {
   ] as readonly ForestTrail[],
   /** the lit way, node by node, to the village */
   litWay: ['S0', 'J1', 'J2', 'J3', 'J8', 'J9', 'G', 'J11', 'J13', 'J12', 'K2', 'J17', 'J18', 'B1W', 'B1E', 'E1', 'E2', 'B2E', 'B2W', 'X1'],
+  /** the second lit way: from the start round by the east, joining the first at its last node */
+  secondWay: ['S0', 'J4', 'J5', 'J6', 'J7', 'BS', 'J8'],
   /** a walk between two places with no trail drawn (GS → GN, the old run gap): none in step 1 */
   gap: null as { a: string; b: string } | null,
   /** the hunters' posts (group = the design's group: one per lone hunter, one for a nest): none in step 1 */
@@ -126,6 +131,17 @@ export const FOREST_DESIGN = {
   /** lanterns: lit along the way — at its true exits, round the glade, at both bridges' heads, up the climb, at the village */
   lanterns: [
     { x: 6.2, z: 579.07, lit: true },
+    // (the fork: one beside each way, both in sight of the start)
+    { x: 14.2, z: 566.4, lit: true },
+    { x: 29.2, z: 569.6, lit: true },
+    { x: 39.5, z: 579.4, lit: true },
+    { x: 55.6, z: 583.5, lit: true },
+    { x: 47.2, z: 594.0, lit: true },
+    { x: 38.5, z: 601.4, lit: true },
+    { x: 26.4, z: 608.6, lit: true },
+    { x: 15.2, z: 603.2, lit: true },
+    { x: 5.2, z: 607.3, lit: true },
+    { x: -6.5, z: 615.2, lit: true },
     { x: -32, z: 577.5, lit: true },
     { x: -15.51, z: 599.55, lit: true },
     { x: -18.2, z: 614.01, lit: true },
