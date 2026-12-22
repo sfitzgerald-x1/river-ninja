@@ -3,7 +3,7 @@ import { GHOST_LAYER, Sight } from '../ink/sight';
 import { gorgeBanks, withNib } from '../ink/nib';
 import { reedBeds } from './confluence';
 import { tributaries } from './tributary';
-import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
+import type { CharacterView, GameEvents, Level, Solid, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
@@ -15,6 +15,7 @@ import { caneBarrier } from './forestLoop';
 import { huntFloor, plantFloor, snowFloor } from './forestFloor';
 import { forestCanes } from './forestCanes';
 import { forestReeds } from './forestReeds';
+import { isCrag } from './snowCrag';
 import { naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
@@ -245,7 +246,14 @@ export class InkWorldRenderer implements WorldRenderer {
       this.mistBed=shrineFog(level,terrain,field,events,eventTime);
       if(this.mistBed) this.root.add(this.mistBed.mesh);
     }
-    for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)) {
+    const crags=new Map<number,Solid[]>();
+    for(const s of walls) if(isCrag(s)) {
+      if(s.group===undefined) { batch(s.box.min,f=>f.snowOutcrop([s])); continue; }
+      const group=crags.get(s.group);
+      if(group) group.push(s); else crags.set(s.group,[s]);
+    }
+    for(const group of crags.values()) batch(group[0].box.min,f=>f.snowOutcrop(group));
+    for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)) {
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
