@@ -28,6 +28,16 @@ export const GARDEN = {
 /** THE HALL's ROOF (the lead's ruling): NOT A SOLID — drawn resting on the 13 m walls over the hall's south half (World Art, I-4).
  *  Its lowest point stands ≥ the hall's highest standable top (71.9: S3's lowest treads, inside the hall) + the shared table's
  *  Phase lip rise (6.69) + the body's height (1.7) = 80.29; it rests on the 81 walls. */
+/** THE FROZEN LAKE's CROSSINGS (I-1 (iii-b)): one `lake-bridge` per crossing, a flush causeway at the shore's height (68.0, 0.3 m
+ *  over the ice), filled down to it, landing on the island's side where that reaches 68.0 (the island: flat x −12 … −2, z 868 … 878
+ *  at 69.0, its sides two 2 m cells down to the ice — the journey coder's record, the terrain coder's basin) */
+export const LAKE_BRIDGES = [
+  { name: 'east', x0: 1.1, x1: 5, z0: 872, z1: 876, top: 68 },
+  { name: 'west', x0: -20.5, x1: -15.1, z0: 872, z1: 876, top: 68 },
+];
+/** the island's flat top (its fight ground: the three blades and the two whites, posted by the enemies coder) */
+export const ISLAND_TOP = { x0: -12, x1: -2, z0: 868, z1: 878, y: 69.0 };
+
 /** THE GARDEN's COURT (I-2's `court` and the whites' `leash`): its floor from the moat's bank to the foot of the east rise */
 export const GARDEN_COURT = { x0: -22, z0: 836.5, x1: 38, z1: 900 };
 export const HALL_ROOF = { x0: -41, x1: -28, z0: 833, z1: 851, y: 80.4 };
@@ -75,6 +85,8 @@ export function buildGarden(level: Level): Solid[] {
   // THE HALL's ROOF, drawn only (`Level.drawn`, #473): between the walls' inner faces, from its lowest point up to the walls' tops
   const R = HALL_ROOF, drawn = (level.drawn ??= []);
   drawn.push({ id: Math.max(0, ...drawn.map((d) => d.id)) + 1, kind: 'roof', box: box3(R.x0, R.y, R.z0, R.x1 - 1, LADDER.barrierPagoda + 1.5, R.z1), tag: 'palace-hall-roof' });
+  // THE FROZEN LAKE's TWO CROSSINGS
+  for (const B of LAKE_BRIDGES) b.block(B.x0, B.z0, B.x1, B.z1, B.top, 'wood', 'lake-bridge');
   const W4 = G.w4;
   b.block(W4.x0, W4.z0, W4.x1, W4.z1, deck, 'stone', 'walk-deck');
   const heads: [number, number][] = [];

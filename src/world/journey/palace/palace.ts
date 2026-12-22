@@ -55,7 +55,11 @@ export function clearK9Rocks(level: Level): number[] {
 export const MAIN_WAY: [number, number][] = [[28, 793], [26, 799.5], [-16, 799.5], [-31, 799.5], [-31.5, 816], [-34, 818], [-34, 825.8], [32, 825.8], [32, 839]];
 /** ... and on (I-1 (iv)): west across the garden north of the pagoda, over the bridge into the hall, up S3, round K6's alleys
  *  (south, west, north), through the yard to G6, up S4 and through the west gap into his court, to his door's approach */
-export const WEST_WAY: [number, number][] = [[20, 856], [-10, 856], [-22.5, 856], [-36.5, 856], [-36.5, 865], [-34.5, 878.5], [-54, 878.5], [-54, 892], [-37.5, 892], [-37.5, 912], [-55, 912], [-55, 916.8], [-36, 916.8], [-33, 916.8], [-30, 917], [-30, 919.5], [-30, 923.5], [-29, 926], [-25, 926], [-25, 923.5], [-25, 919.5], [-25, 912], [-21.5, 910.5], [-20, 910.5], [-8, 911], [0, 914], [0, 926]];
+/** THE ISLAND LOOP (I-1 (iii-b); the lead's ruling, the journey coder's crossings): from G3's landing round the frozen lake's east
+ *  side to the shore's notch, over the east `lake-bridge` onto the island's top, over the west `lake-bridge` to the west bank, south
+ *  along the bank strip (the west crossing's corridor) to the hall's bridge. Path `palace-island-loop`. */
+export const ISLAND_LOOP: [number, number][] = [[32, 839], [14, 874], [5, 874], [1, 874], [-7, 874], [-15, 874], [-21, 874], [-21, 856], [-29, 856]];
+export const WEST_WAY: [number, number][] = [...ISLAND_LOOP.slice(1), [-36.5, 856], [-36.5, 865], [-34.5, 878.5], [-54, 878.5], [-54, 892], [-37.5, 892], [-37.5, 912], [-55, 912], [-55, 916.8], [-36, 916.8], [-33, 916.8], [-30, 917], [-30, 919.5], [-30, 923.5], [-29, 926], [-25, 926], [-25, 923.5], [-25, 919.5], [-25, 912], [-21.5, 910.5], [-20, 910.5], [-8, 911], [0, 914], [0, 926]];
 
 const near = (p: { x: number; z: number }, x: number, z: number) => Math.hypot(p.x - x, p.z - z) < 0.6;
 /** replace the span strictly between the sanmon (28, 788) and (47, 837) with MAIN_WAY (y: `y(x, z)`) */
@@ -88,9 +92,12 @@ export function rerouteMainWay(level: Level, legs: LegStructures[]): void {
   // THE WEST WING's PATH (a new record: the forecourt path keeps its branch to the gorge stair, the gorge way): from G3's
   // landing in the garden along WEST_WAY to his door's approach, where the `A4-floor` path runs on
   if (PALACE_STAGES.westWing && PALACE_STAGES.garden && level.paths) {
-    const pts = [[32, 839] as [number, number], ...WEST_WAY, [0, 934] as [number, number]].map(([x, z]) => ({ x, y: y(x, z), z }));
+    const pt = ([x, z]: [number, number]) => ({ x, y: y(x, z), z });
     const base = level.paths.find((p) => p.id === 'temple-forecourt');
-    level.paths.push({ ...(base ?? { width: 3.5 }), id: 'palace-west', points: pts } as (typeof level.paths)[number]);
+    const loop = ISLAND_LOOP.map(pt), west = [ISLAND_LOOP[ISLAND_LOOP.length - 1], ...WEST_WAY.slice(ISLAND_LOOP.length - 1), [0, 934] as [number, number]].map(pt);
+    level.paths.push({ ...(base ?? { width: 3.5 }), id: 'palace-island-loop', points: loop } as (typeof level.paths)[number]);
+    level.paths.push({ ...(base ?? { width: 3.5 }), id: 'palace-west', points: west } as (typeof level.paths)[number]);
+    record(level, { kind: 'path', id: 'palace-island-loop', by: PALACE_BY, added: true });
     record(level, { kind: 'path', id: 'palace-west', by: PALACE_BY, added: true });
   }
 }
