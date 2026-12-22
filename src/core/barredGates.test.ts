@@ -634,6 +634,24 @@ describe('never free for waiting', () => {
       }
   });
 
+  it('up where one plain jump leads (a 1.5 m rack, a roof 1.3 m above a walk) it holds the gate; up on 1.8 m it does not', () => {
+    const on = (y: number, from = 0) => {
+      const lv = level();
+      if (from) lv.solids.push({ id: 80, box: box3(-9, 0, 0, -3, from, 8), material: 'stone' });
+      for (let i = 0; from && i < 15; i++) lv.solids.push({ id: 81 + i, box: box3(-9, 0, -6 + i * 0.4, -7, 0.3 * (i + 1), -5.6 + i * 0.4), material: 'stone' });
+      lv.solids.push({ id: 79, box: box3(-6, 0, 3, -4, y, 6), material: 'wood' });
+      const r = rig(lv);
+      r.a.life = 0;
+      r.b.pos = { x: -5, y, z: 4.5 };
+      r.player.pos = { x: 4, y: 0, z: -5 };
+      r.run(STALL_ALERT_S + STALL_MAX_S + 60);
+      return r.shut();
+    };
+    expect(on(1.5)).toBe(true);
+    expect(on(5.8, 4.5)).toBe(true);
+    expect(on(1.8)).toBe(false);
+  });
+
   it('one on his own floor holds it however long: its attacks are a fight, and he can walk up to it', () => {
     const r = rig();
     r.a.life = 0;
