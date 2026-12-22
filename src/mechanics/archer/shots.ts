@@ -23,6 +23,8 @@ export class ShotBook {
 }
 
 const books = new WeakMap<Squad, ShotBook>();
+/** (tests) this module's shared state, for legalshot's full-state comparison against main */
+export const SHOTS_SHARED = { books };
 
 /** The shot book of a squad (created on first use). */
 export function shotBookFor(squad: Squad): ShotBook {

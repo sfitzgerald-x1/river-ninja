@@ -36,7 +36,8 @@ import { chestOf, yawToward } from '../shared/targeting';
 import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
 import { shotBookFor, type ShotBook } from './shots';
-import { maySlot, noteArrow, stampEligible, type PressureArcher, type PressureFacts } from './pressure';
+import { TACTICS } from '../enemies/tactics';
+import { maySlot, noteArrow, READ_ONLY, stampEligible, type PressureArcher, type PressureFacts } from './pressure';
 
 /**
  * NO-DRAW ZONES — THE AUTHORED AMBUSH TRIGGERS. A save reload (src/game/runSave applySaveToLevel) and a debug start prune
@@ -88,6 +89,8 @@ interface FortVolley {
   supportY: number | null;
 }
 const VOLLEYS = new WeakMap<object, Map<number, FortVolley>>();
+/** (tests) this module's module-level state, for legalshot's full-state comparison against main (filled below) */
+export const ARCHER_SHARED: Record<string, unknown> = {};
 /** The player's anims that count as SUPPORTED besides standing (the duel radius's height test: where he last stood). */
 const SUPPORTED = new Set<string>(['climb', 'ledgeHang', 'shimmy', 'mantle']);
 
@@ -171,6 +174,25 @@ function volleyOf(phys: object, fortId: number): FortVolley {
   let v = m.get(fortId);
   if (!v) m.set(fortId, (v = { members: new Set(), lastAt: -Infinity, lastBy: null, engaged: false, engageId: 0, snapshot: null, reconciled: 0, bus: null, turn: new Map(), bids: [], queue: new Map(), drawing: null, stamp: new Map(), now: -Infinity, settledAt: -Infinity, ctx: null, supportY: null }));
   return v;
+}
+
+/** LEGAL SHOT (#467): Squad.canSlash's answer WITHOUT its write (canSlash first prunes the interval ledger of dead owners,
+ *  in enemies/squad.ts, not this module's): the same rule read from the squad's own records, a dead owner's interval
+ *  skipped instead of deleted. Used only while pressure READ_ONLY is on. Kept identical to canSlash (no `now`: the
+ *  archer's calls pass none); a read-only form in squad.ts itself would replace it. */
+function canSlashReadOnly(sq: Squad, id: number, landAt: number): boolean {
+  const q = sq as unknown as { slashAt: Map<number, number>; intervals: Map<string, { owner: number; from: number; to: number }>; members: Map<number, { alive(): boolean }> };
+  for (const [m, t] of q.slashAt) {
+    if (m === id || !q.members.has(m)) continue;
+    if (Math.abs(t - landAt) < TACTICS.slashSpacing) return false;
+  }
+  for (const v of q.intervals.values()) {
+    const m = q.members.get(v.owner);
+    if (m && !m.alive()) continue; // (canSlash would have pruned it)
+    if (v.owner === id) continue;
+    if (landAt > v.from - TACTICS.slashSpacing && landAt < v.to + TACTICS.slashSpacing) return false;
+  }
+  return true;
 }
 
 /** A 'trunk' solid's top under the body's footprint at x / z (the solid-tag rule of the blades' NO-TREE steering). */
@@ -400,6 +422,7 @@ function groupAtRest(self: ArcherActor, sq: Squad | null, ctx?: SimContext): boo
 /** The archer that holds each spawn id in a simulation (its physics world): the adoption / duplicate rule. */
 const LIVE_ARCHERS = new WeakMap<object, Map<number, ArcherActor>>();
 const loggedDuplicates = new WeakMap<object, Set<number>>();
+Object.assign(ARCHER_SHARED, { AUTHORED_TRIGGERS, VOLLEYS, SUPPORTED, WALK_GT, TRUNK_FOOT, GROUP_READ, LIVE_ARCHERS, loggedDuplicates });
 function isProductionBuild(): boolean {
   const env = (import.meta as unknown as { env?: { PROD?: boolean } }).env;
   const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
@@ -1906,6 +1929,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    *  in the lane, then the fort's volley bid or tryDraw's own gates: zones, books, the budget): true when it drew (or bid in
    *  its fort's volley). main's shot check, unchanged — the one path every draw takes, the legal-shot rule's included. */
   private tryShoot(ctx: SimContext, P: Vec3, legal = false): boolean {
+    // (READ-ONLY — a decision point's attempt: its eligibility is stamped on a copy, written back only if a draw starts)
+    const elig = READ_ONLY.on ? { ...this.elig } : this.elig;
     const Pc = this.chestAt(P);
     const facing = yawToward(this.pos, P);
     const bow = this.bowAt(this.pos, facing);
@@ -1914,7 +1939,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const reeling = ctx.player ? ['hurt', 'stagger'].includes(ctx.player.view().anim) : false;
     // PRESSURE: a target reeling from a hit is not drawn on, but it is not a lapse of the waiters' eligibility (it is his
     // state, not theirs): an archer otherwise ready keeps its waiting age through it
-    if (reeling && ctx.player && this.shot === 'none' && this.seen && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc) && !pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear) && this.zoneAllows(ctx, false)) stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id);
+    if (reeling && ctx.player && this.shot === 'none' && this.seen && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc) && !pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear) && this.zoneAllows(ctx, false)) stampEligible(elig, ctx.time, ctx.dt, ctx.player.id);
     // (LEGAL SHOT (i) only: `seen` — the vision cone's facing and half-angle — is replaced by knowsHim: it stops, turns to aim
     // as part of the draw; every other gate here and in tryDraw unchanged. (ii) and (iii) use main's `seen`.)
     if ((legal ? this.knowsHim(ctx) : this.seen) && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
@@ -1926,7 +1951,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         if (ctx.player && this.shot === 'none' && this.zoneAllows(ctx, false)) {
           // ELIGIBLE this step: its waiting age runs from the step it became eligible (a lapse — a blocked lane, a lost
           // sighting — resets it); the squad's shot book refusing it below does not touch it
-          stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id);
+          stampEligible(elig, ctx.time, ctx.dt, ctx.player.id);
         }
         if (this.fortVolleyLive(ctx)) {
           // THE FORT VOLLEY: this post's own draw check admits a draw — it BIDS (settleVolley, once every actor has
@@ -1944,76 +1969,39 @@ export class ArcherActor implements EnemyActor, PressureArcher {
             this.wantYaw = facing;
             return true;
           }
-        } else if (this.tryDraw(ctx, P, bow)) return true;
+        } else if (this.tryDraw(ctx, P, bow, elig)) return true;
       } // a squad-mate in the lane: the next scheduled search (every ARCHER_AI.replan s) avoids lanes with squad-mates
     }
     return false;
   }
 
   /** LEGAL SHOT — every decision point goes through here. THE CLAUSE ACTS ONLY ON A DRAW THAT HAS ACTUALLY STARTED (its own
-   *  state on this step is its draw's tell), AND A REFUSED ATTEMPT LEAVES NO TRACE: a refusal by any gate or by the budget
-   *  restores everything the attempt touched — role, facing, its eligibility / queue stamps (which the budget's maySlot
-   *  reads for every other archer) and its counters — so the step runs main's code exactly as if the clause were absent. A
+   *  state on this step is its draw's tell), AND THE ATTEMPT IS READ-ONLY BY CONSTRUCTION (pressure READ_ONLY): its
+   *  eligibility stamped on a copy, the budget's arrow / actor records not pruned or noted, no other archer's spent turn
+   *  cleared, the squad's ledger read without pruning (canSlashReadOnly), the zones and answers read without caching or
+   *  dropping, no counter bumped — written only when a draw starts. A refusal by any gate or by the budget leaves the step
+   *  exactly main's, with no snapshot and no restore (legalshot's full-state test against main proves it step by step). A
    *  fort post whose fort's volley is live does not attempt at all: its draw could only start at the fort's settle, after
    *  this step is decided, and a standing bid is live queue state (Sol, #467): it keeps the fort's own order, as on main. */
   private clauseShoot(ctx: SimContext, P: Vec3, legal: boolean, kind: 'beforeRetreat' | 'cornered' | 'dwell'): boolean {
     if (this.fortVolleyLive(ctx)) return false;
-    const keep = this.snapshotSelf();
-    if (this.tryShoot(ctx, P, legal) && this.shot === 'draw') {
+    // THE ATTEMPT IS READ-ONLY (pressure READ_ONLY): nothing — its own state, the other archers', the budget's records, the
+    // squad's ledger — is written unless a draw starts
+    READ_ONLY.on = true;
+    let started = false;
+    try {
+      started = this.tryShoot(ctx, P, legal) && this.shot === 'draw';
+    } finally {
+      READ_ONLY.on = false;
+    }
+    if (started) {
       this.legalDraws[kind]++;
       if (kind === 'beforeRetreat') this.fleeDrew = true;
       return true;
     }
-    this.restoreSelf(keep);
     return false;
   }
 
-  /** LEGAL SHOT — THE WHOLE AI STATE of this archer, for a refused attempt to leave no trace: every own field, by value
-   *  (primitives, and references re-pointed), and the CONTENTS of every plain object / array / Map / Set it owns (copied
-   *  one level, restored IN PLACE so every holder of the object sees it back as it was): answerHits, zones, slotTurn, the
-   *  eligibility stamps, the counters, role, facing — whatever an eligibility helper writes. Not copied: the step's shared
-   *  context (lastCtx) and the shared dependencies (deps); class instances are kept by reference (no eligibility check
-   *  writes into one — legalshot's full-state test against main proves it step by step). */
-  private snapshotSelf(): [string, unknown, unknown][] {
-    const out: [string, unknown, unknown][] = [];
-    const self = this as unknown as Record<string, unknown>;
-    for (const k of Object.keys(self)) {
-      const v = self[k];
-      if (k === 'lastCtx' || k === 'deps' || v === null || typeof v !== 'object') out.push([k, v, undefined]);
-      else if (Array.isArray(v)) out.push([k, v, v.slice()]);
-      else if (v instanceof Map) out.push([k, v, new Map(v)]);
-      else if (v instanceof Set) out.push([k, v, new Set(v)]);
-      else if (Object.getPrototypeOf(v) === Object.prototype) out.push([k, v, { ...(v as object) }]);
-      else out.push([k, v, undefined]);
-    }
-    return out;
-  }
-  private restoreSelf(snap: [string, unknown, unknown][]): void {
-    const self = this as unknown as Record<string, unknown>;
-    const had = new Set<string>();
-    for (const [k, v, copy] of snap) {
-      had.add(k);
-      if (self[k] !== v) self[k] = v;
-      if (copy === undefined || Object.isFrozen(v)) continue;
-      if (Array.isArray(v)) {
-        const c = copy as unknown[];
-        if (v.length !== c.length || v.some((x, i) => x !== c[i])) v.splice(0, v.length, ...c);
-      }
-      else if (v instanceof Map) {
-        v.clear();
-        for (const [mk, mv] of copy as Map<unknown, unknown>) v.set(mk, mv);
-      } else if (v instanceof Set) {
-        v.clear();
-        for (const sv of copy as Set<unknown>) v.add(sv);
-      } else {
-        // (only what changed is written back: an object may carry getters or read-only fields it never changes)
-        const o = v as Record<string, unknown>, c = copy as Record<string, unknown>;
-        for (const ok of Object.keys(o)) if (!(ok in c)) delete o[ok];
-        for (const ok of Object.keys(c)) if (o[ok] !== c[ok]) o[ok] = c[ok];
-      }
-    }
-    for (const k of Object.keys(self)) if (!had.has(k)) delete self[k];
-  }
 
   /** LEGAL SHOT — the one relaxed precondition, for decision point (i) ONLY (a retreat to a point with no line of fire):
    *  instead of `seen` (which needs it FACING him — it has turned to run), it is alert to him, last saw him no more than
@@ -2064,7 +2052,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // the AUTHORED triggers (a save reload's pruning does not remove a living group's ground), else the spawns as they are
     if (this.fortId === undefined)
       for (const t of AUTHORED_TRIGGERS.get(ctx.level) ?? triggersOf(ctx.level)) if (t.groupId !== this.groupId) ambush.push({ x: t.x, y: t.y, z: t.z, r: t.r });
-    return (this.zones = { shrines, ambush });
+    // (read-only — a decision point's attempt — the zones are computed, not cached)
+    return READ_ONLY.on ? { shrines, ambush } : (this.zones = { shrines, ambush });
   }
   /** Is a target standing at `feet` inside one of this archer's no-draw zones? */
   inNoDrawZone(ctx: SimContext, feet: Vec3): boolean {
@@ -2079,8 +2068,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private zoneAllows(ctx: SimContext, spend: boolean): boolean {
     const p = ctx.player;
     if (!p || !this.inNoDrawZone(ctx, p.pos)) return true;
-    this.answerHits = this.answerHits.filter((t) => ctx.time - t <= ARCHER_AI.noDraw.answerFor + 1e-9);
-    if (!this.answerHits.length) return false;
+    const live = this.answerHits.filter((t) => ctx.time - t <= ARCHER_AI.noDraw.answerFor + 1e-9);
+    // (read-only and not spending — a decision point's check — the expired answers are not dropped here)
+    if (!READ_ONLY.on || spend) this.answerHits = live;
+    if (!live.length) return false;
     if (spend) {
       this.answerHits.shift();
       this.drawIsAnswer = true;
@@ -2094,7 +2085,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private drawAdmits(ctx: SimContext, bow: Vec3, chest: Vec3): boolean {
     if (this.landing) return false; // an arrow of its own is still in flight (or a jab pending)
     if (!this.zoneAllows(ctx, false)) {
-      this.zoneStats.refused++;
+      if (!READ_ONLY.on) this.zoneStats.refused++;
       return false;
     }
     const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest).flight);
@@ -2105,7 +2096,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    *  archer is neither shooting nor cooling (its arrow in the air is read from the world's arrow records). */
   pressureFacts(): PressureFacts {
     const live = !this.dead && !this.retired;
-    if (this.slotTurn && !(this.cooldown > 0) && this.shot === 'none') this.slotTurn = false;
+    // (a spent turn is cleared lazily; read-only (a decision point's attempt) it is not written — coolingAt is the same)
+    if (!READ_ONLY.on && this.slotTurn && !(this.cooldown > 0) && this.shot === 'none') this.slotTurn = false;
     return {
       shootingAt: live && (this.shot === 'draw' || this.shot === 'release') ? this.slotTo : null,
       coolingAt: live && this.slotTurn && this.cooldown > 0 ? this.slotTo : null,
@@ -2119,21 +2111,24 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     };
   }
 
-  private tryDraw(ctx: SimContext, P: Vec3, bow: Vec3): boolean {
+  private tryDraw(ctx: SimContext, P: Vec3, bow: Vec3, elig = this.elig): boolean {
     const book = this.book!;
     const chest = this.chestAt(P);
     // (the zones, the answer rule, the fort's hold and the squad's books are all evaluated first, in drawAdmits and before
     // it: an archer that may not draw holds no slot and waits in no queue)
     if (!this.drawAdmits(ctx, bow, chest)) return false;
-    this.elig.admitAt = ctx.time;
+    elig.admitAt = ctx.time;
     // PRESSURE (1): the budget — at most PRESSURE.k archers of any group at one target; the longest-waiting takes the next
     const tgt = ctx.player ? ctx.player.id : null;
     // (the turn it would hold: its draw, release and its longest cooldown — an engaged fort whose gap opens inside it competes)
     const turnLen = ARCHER.drawTelegraph + ARCHER.release + ARCHER.cooldownMax * this.variance.cooldown;
-    if (tgt !== null && !maySlot(ctx.physics, ctx.actors, this, tgt, ctx.time, ctx.dt, this.fortVolleyLive(ctx), turnLen)) {
-      this.pressureStats.waited++;
+    // (read-only: the budget reads its eligibility from the copy — `mine` — and nothing is written)
+    const mine = elig === this.elig ? undefined : { ...this.pressureFacts(), eligibleAt: elig.eligibleAt, eligibleSince: elig.eligibleSince, waitsFor: elig.waitFor, admitAt: elig.admitAt };
+    if (tgt !== null && !maySlot(ctx.physics, ctx.actors, this, tgt, ctx.time, ctx.dt, this.fortVolleyLive(ctx), turnLen, mine)) {
+      if (!READ_ONLY.on) this.pressureStats.waited++;
       return false;
     }
+    if (elig !== this.elig) Object.assign(this.elig, elig); // (a draw starts: its eligibility as stamped)
     this.slotTo = tgt;
     this.drawIsAnswer = false;
     this.zoneAllows(ctx, true); // (spends an answer if he stands in a zone)
@@ -2716,8 +2711,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
     // every squad-mate's slash at least slashSpacing from ANY instant of [from, to] (sampled finer than the spacing)
     let ok = true;
-    for (let t = from; ok && t < to; t += 0.1) ok = sq.canSlash(this.id, t);
-    ok = ok && sq.canSlash(this.id, to);
+    // (read-only — a decision point's attempt — the squad's ledger is read without its pruning: canSlashReadOnly)
+    const can = (t: number) => (READ_ONLY.on ? canSlashReadOnly(sq, this.id, t) : sq.canSlash(this.id, t));
+    for (let t = from; ok && t < to; t += 0.1) ok = can(t);
+    ok = ok && can(to);
     if (old) {
       sq.reserveSlash(this.id, old.from);
       sq.reserveSlash(this.end(), old.to);

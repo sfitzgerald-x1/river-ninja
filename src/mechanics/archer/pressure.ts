@@ -80,6 +80,12 @@ interface ArrowRecord {
 const ARROWS = new WeakMap<PhysicsWorld, ArrowRecord[]>();
 /** The simulation's current actor list (the latest the world was asked with: a pointer, not a registry). */
 const ACTORS = new WeakMap<PhysicsWorld, Actor[]>();
+/** LEGAL SHOT (#467): while `on`, the budget's reads WRITE NOTHING — no expired arrow record pruned, no actor list noted,
+ *  no archer's spent turn cleared (pressureFacts): the same answers, computed without side effects. Set only around a
+ *  decision point's attempt (archer.ts clauseShoot); main's own call sites run as before. */
+export const READ_ONLY = { on: false };
+/** (tests) this module's shared state, for legalshot's full-state comparison against main */
+export const PRESSURE_SHARED = { ARROWS, ACTORS };
 
 /** Record an arrow loosed at `target` by `shooter` (called at the release). */
 export function noteArrow(world: PhysicsWorld, proj: ArrowRecord['proj'], shooter: object, target: number): void {
@@ -91,7 +97,7 @@ const dangerous = (r: ArrowRecord) => r.proj.alive() && !(r.proj.isStuck?.() ?? 
 
 /** The shooters (instances) holding a turn at `target` now, `me` excluded. */
 function turns(world: PhysicsWorld, actors: Actor[], target: number, me: object | null): Set<object> {
-  ACTORS.set(world, actors);
+  if (!READ_ONLY.on) ACTORS.set(world, actors);
   const s = new Set<object>();
   for (const a of actors) {
     if (a === me || !isPressureArcher(a) || !a.alive()) continue;
@@ -100,8 +106,9 @@ function turns(world: PhysicsWorld, actors: Actor[], target: number, me: object 
   }
   const recs = ARROWS.get(world);
   if (recs) {
-    for (let i = recs.length - 1; i >= 0; i--) if (!dangerous(recs[i])) recs.splice(i, 1);
-    for (const r of recs) if (r.target === target && r.shooter !== me) s.add(r.shooter);
+    // (an expired record — its arrow no longer dangerous — is pruned; read-only, it is skipped instead: the same set)
+    if (!READ_ONLY.on) for (let i = recs.length - 1; i >= 0; i--) if (!dangerous(recs[i])) recs.splice(i, 1);
+    for (const r of recs) if (r.target === target && r.shooter !== me && (!READ_ONLY.on || dangerous(r))) s.add(r.shooter);
   }
   return s;
 }
@@ -141,7 +148,7 @@ export function slotHolders(world: PhysicsWorld, target: number): number[] {
  * fort's order) is judged by the same rule against everyone but its own fort's posts. While no more than k archers want a
  * target, nobody is ever refused.
  */
-export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher, target: number, now: number, dt: number, fortPost = false, turnLen = 0): boolean {
+export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher, target: number, now: number, dt: number, fortPost = false, turnLen = 0, mineOverride?: PressureFacts): boolean {
   if (!PRESSURE_SWITCH.budget) return true;
   const used = turns(world, actors, target, me).size;
   // ONE AWARD DECISION for field archers and fort nominees alike (Sol #446 re-read (1)): the older eligible bidders who can
@@ -170,7 +177,7 @@ export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher
     }
     if (a !== me) waiters.push({ id, since: f.eligibleSince, fort: null });
   }
-  const mine = me.pressureFacts();
+  const mine = mineOverride ?? me.pressureFacts(); // (read-only: its eligibility as stamped on the caller's copy)
   const myFort = fortPost ? mine.fortBid : null;
   const myId = (me as { id: number }).id;
   let my = { since: mine.eligibleSince, id: myId };
