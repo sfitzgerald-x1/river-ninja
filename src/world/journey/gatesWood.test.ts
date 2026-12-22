@@ -1,7 +1,9 @@
 // THE GATES' WOOD (leg 3's late structure, `journeyGatesWood`): Sol's findings on #482 and the Mechanics Lead's play-side rules,
 // a row each. The limits are written out here, not read from `LEG3.wood`, so the file runs on 097d81ea and fails there for the
 // reason each row names. Seeds 1–3 and 7 (Sol's repros are on 1, 3 and 7); 1–12 in the long form. Each seed is built with the
-// wood off and on: the wood is what the second build adds.
+// wood off and on. WHICH PIECES ARE THE WOOD is the build's own record, never worked out from the two lists being compared (Sol on
+// #499): `applyLeg` keeps the id range it gave each structure's solids and decor. Other jobs (the stream bridge's deck, the
+// palace, the forest) build after it: their pieces must be the same but for their ids, all moved up by exactly the wood's count.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, type Action, type Level } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -42,12 +44,12 @@ const at = (p: P2) => `(${p.x.toFixed(3)}, ${p.z.toFixed(3)})`;
 
 /** the closure's reached surfaces round fort `id` (Phase off, the reach table's domain, starts and shut doors), each by its 1 m
  *  cell, its height and the solid stood on: a trunk over a cell's centre moves the closure's sample 0.35 m aside in that cell */
-function reachedCells(L: Level, id: number): Set<string> {
+function reachedCells(L: Level, id: number, nameOf = (s: Solid) => `${s.id}`): Set<string> {
   const f = L.forts.find((q) => q.id === id)!;
   const dom = { x0: f.bounds.min.x - 60, z0: f.bounds.min.z - 60, x1: f.bounds.max.x + 60, z1: f.bounds.max.z + 60 };
   const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((p) => p.x >= dom.x0 && p.x <= dom.x1 && p.z >= dom.z0 && p.z <= dom.z1).map((p) => ({ x: p.x, y: p.y, z: p.z }));
   const cl = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
-  return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${n.solid?.id ?? -1}`));
+  return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${n.solid ? nameOf(n.solid as Solid) : -1}`));
 }
 
 /** THE REAL PLAYER at a trunk: from 5 m back he sprints along `yaw` through it, jumps 2.2 m before it and spends the rest of the
@@ -86,6 +88,21 @@ function tryTrunk(L: Level, trunk: Solid, yaw: number, kit: Kit) {
   return { stood, held, jumped: jt >= 0, near };
 }
 
+/** `on` is `off` and nothing but the items the build numbered [from, to) added: every id used once, that range full, and every
+ *  other item equal in every field, in its order, its id the same before the range and moved up by its length after it. Throws. */
+function onlyAdds<I extends { id: number }>(what: string, off: readonly I[], on: readonly I[], [from, to]: readonly [number, number]): void {
+  for (const [name, list] of [['with', on], ['without', off]] as const) {
+    const count = new Map<number, number>();
+    for (const q of list) count.set(q.id, (count.get(q.id) ?? 0) + 1);
+    expect([...count].filter(([, n]) => n > 1), `${what} ids used twice, ${name} the wood`).toEqual([]);
+  }
+  expect(on.filter((q) => q.id >= from && q.id < to).length, `${what}s numbered as the wood's`).toBe(to - from);
+  const kept = on.filter((q) => q.id < from || q.id >= to).map((q) => ({ ...q, id: q.id < from ? q.id : q.id - (to - from) }));
+  expect(kept.length, `${what}s besides the wood's`).toBe(off.length);
+  // (one by one: a list this long prints badly; `toStrictEqual` tells NaN from Infinity and a missing field from an undefined one)
+  for (let k = 0; k < off.length; k++) expect(kept[k], `${what} #${off[k].id}`).toStrictEqual({ ...off[k] });
+}
+
 function build(seed: number) {
   let off: Level;
   GATES_WOOD_ON.on = false;
@@ -99,8 +116,36 @@ function build(seed: number) {
   const layout = (id: string): P2[] => (parts.ctx.layout.paths.find((p) => p.id === id)?.points ?? []).map(([x, , z]) => ({ x, z }));
   // every line the gates follow: the torii's route, on along stream-bridge, and the drawn paving
   const lines = [[...layout('thousand-gates'), ...layout('stream-bridge').slice(1)], (on.paths ?? []).find((p) => p.id === 'thousand-gates-paving')!.points];
-  return { off, on, parts, lines, trunks: on.solids.slice(off.solids.length), plants: on.decor.slice(off.decor.length) };
+  const wood = parts.legs.flatMap((l) => l.late ?? []).map((a) => a.structures).filter((q) => q.checks.gatesWood);
+  expect(wood.length, "the build's record of the wood").toBe(1);
+  const ids = wood[0].applied!;
+  const within = (q: { id: number }, [from, to]: readonly [number, number]) => q.id >= from && q.id < to;
+  // a solid's name in both builds: its id without the wood; a trunk of the wood's has a name nothing else can have
+  const nameOf = (q: Solid) => (within(q, ids.solids) ? `wood ${q.id}` : `${q.id < ids.solids[0] ? q.id : q.id - (ids.solids[1] - ids.solids[0])}`);
+  return { off, on, parts, lines, ids, nameOf, trunks: on.solids.filter((q) => within(q, ids.solids)), plants: on.decor.filter((q) => within(q, ids.decor)) };
 }
+
+describe('the comparison itself (Sol on #499): each of these passed the first version', () => {
+  type I = { id: number; x: number; tag?: string };
+  const it0 = (id: number, x: number, tag?: string): I => ({ id, x, ...(tag ? { tag } : {}) });
+  const off = [it0(1, 10), it0(2, 20), it0(20, 30)];
+  const wood = (from: number, n: number) => Array.from({ length: n }, (_, k) => it0(from + k, 1000 + k, 'wood'));
+  const run = (was: I[], now: I[], r: [number, number]) => () => onlyAdds('item', was, now, r);
+  it('passes what only adds: pieces after the wood moved up by its count', () => {
+    expect(run(off, [it0(1, 10), it0(2, 20), ...wood(3, 5), it0(25, 30)], [3, 8])).not.toThrow();
+    expect(run(off, [...off, ...wood(21, 5)], [21, 26])).not.toThrow();
+  });
+  it('catches a neighbour renumbered onto one of the wood’s ids, and two that share an id', () => {
+    expect(run(off, [it0(1, 10), it0(2, 20), it0(121, 30), ...wood(21, 101)], [21, 122])).toThrow(/used twice/);
+    expect(run(off, [it0(1, 10), it0(2, 20), it0(2, 30), ...wood(21, 5)], [21, 26])).toThrow(/used twice/);
+    expect(run(off, [it0(1, 10), it0(2, 20), it0(26, 30), ...wood(21, 5)], [21, 26])).toThrow();
+  });
+  it('catches a changed neighbour behind a piece of the wood equal to what it was; and NaN for Infinity', () => {
+    expect(run([it0(1, 10), it0(2, 20)], [it0(1, 10), it0(2, 20), it0(3, 21)], [2, 3])).toThrow(/item #2/);
+    expect(run([it0(1, NaN)], [it0(1, Infinity), ...wood(2, 1)], [2, 3])).toThrow(/item #1/);
+    expect(run(off, [it0(1, 10), it0(20, 30), it0(2, 20), ...wood(21, 5)], [21, 26])).toThrow();
+  });
+});
 
 for (const seed of SEEDS)
   describe(`the gates' wood, seed ${seed}`, () => {
@@ -108,9 +153,17 @@ for (const seed of SEEDS)
     beforeAll(() => void (b = build(seed)), T);
     const lineD = (p: P2) => Math.min(...b.lines.map((l) => segD(p.x, p.z, l)));
 
-    it('only adds: every solid and decor item of the journey without it stays, in its place, and each tree has its column', () => {
-      expect(b.on.solids.slice(0, b.off.solids.length)).toEqual(b.off.solids);
-      expect(b.on.decor.slice(0, b.off.decor.length)).toEqual(b.off.decor);
+    it('a trunk of the wood never passes for a solid that had its number (Sol 3 on #499)', () => {
+      const names = b.on.solids.map(b.nameOf);
+      expect(new Set(names).size).toBe(names.length);
+      const without = new Set(b.off.solids.map((s) => `${s.id}`));
+      expect(b.trunks.filter((s) => without.has(b.nameOf(s)))).toEqual([]);
+      expect(b.on.solids.filter((s) => !b.trunks.includes(s)).map(b.nameOf)).toEqual(b.off.solids.map((s) => `${s.id}`));
+    });
+
+    it('only adds: every solid and decor item of the journey without it stays, in its order, and each tree has its column', () => {
+      onlyAdds('solid', b.off.solids, b.on.solids, b.ids.solids);
+      onlyAdds('decor item', b.off.decor, b.on.decor, b.ids.decor);
       const trees = b.plants.filter((d) => d.tag === 'gates-wood');
       expect(trees.length).toBeGreaterThan(100);
       expect(b.trunks.map((s) => at(mid(s)))).toEqual(trees.map((d) => at(d.pos)));
@@ -234,7 +287,7 @@ for (const seed of SEEDS)
       const stand = cl.nodes.filter((_, i) => cl.reached[i]);
       // (its own reached node, or — the closure keeps one node per cell within 0.1 m of height — a reached place beside it that
       // is level with it to a step: the stepping stones, a hand over the water)
-      const inReach = (o: Solid) => stand.some((n) => n.solid?.id === o.id || (Math.abs(n.y - o.box.max.y) <= 0.3 && ax(o.box, n.x, n.z) < 1));
+      const inReach = (o: Solid) => stand.some((n) => (n.solid && `${n.solid.id}` === b.nameOf(o)) || (Math.abs(n.y - o.box.max.y) <= 0.3 && ax(o.box, n.x, n.z) < 1));
       const stoodOn = new Set<string>();
       for (const s of picked)
         for (let k = 0; k < 8; k++)
@@ -263,7 +316,7 @@ for (const seed of SEEDS)
           CLOSURE_OPTS.crouch = crouch;
           for (const id of [1, 2, 3]) {
             const off = reachedCells(b.off, id);
-            const on = reachedCells(b.on, id);
+            const on = reachedCells(b.on, id, b.nameOf);
             const what = `fort ${id}, ${crouch ? 'crouched' : 'standing'}`;
             expect([...on].filter((k) => !off.has(k)), `${what}: newly reached`).toEqual([]);
             const lost = [...off].filter((k) => !on.has(k));
