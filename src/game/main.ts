@@ -490,7 +490,8 @@ store.acquire().catch(() => undefined); // (never rejects: every lock failure tu
 const hasBoss = (fortId: number) => groups.some((g) => g.fortId === fortId && loadSpawns.some((s) => s.id === g.bossSpawnId));
 const inBossFight = () => fights.inFight(player.pos, level.forts, hasBoss);
 
-/** Reach check, once per step: a living, grounded player within 4 m of a shrine, outside any boss fight. */
+/** Reach check, once per step: a living, grounded player outside any boss fight, with a shrine in reach (`shrineInReach`:
+ *  within 4 m, about level with it, no barrier between them) or inside one of its zones. */
 function stepShrines(): void {
   const v = player.view();
   const inFight = inBossFight();

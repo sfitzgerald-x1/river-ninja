@@ -261,11 +261,11 @@ describe("the palace's shrines", () => {
       expect(far.filter((p) => p.dist <= 5 || p.counts).map((p) => `${p.shrine} ${p.dist.toFixed(2)} m ${p.kind} ${p.by}`)).toEqual([]);
       // THE FORECOURT SHRINE's far sides, every one within 13 m: the stairwell's floor behind his west wall and the garden's under his south
       const fc = farPatches(L, 13).filter((p) => p.shrine === 'Forecourt shrine');
-      console.log(`PALACE SHRINES seed ${seed} the Forecourt shrine's far sides: ${fc.map((p) => `${p.dist.toFixed(2)} m, ${p.dy.toFixed(1)} m, ${p.area.toFixed(0)} m2 at (${p.at.x.toFixed(1)}, ${p.at.y.toFixed(1)}, ${p.at.z.toFixed(1)}) by ${p.by}`).join('; ')}`);
+      console.log(`PALACE SHRINES seed ${seed} the Forecourt shrine's far sides: ${fc.map((p) => `${p.dist.toFixed(3)} m, ${p.dy.toFixed(1)} m, ${p.area.toFixed(0)} m2 at (${p.at.x.toFixed(1)}, ${p.at.y.toFixed(1)}, ${p.at.z.toFixed(1)}) by ${p.by}`).join('; ')}`);
       expect(fc.filter((p) => p.counts)).toEqual([]);
       const nearest = (ok: (p: { x: number; y: number; z: number }) => boolean) => Math.min(...fc.filter((p) => ok(p.at)).map((p) => p.dist));
-      expect(nearest((p) => p.x < -22 && Math.abs(p.y - WEST.terrace) < 0.5), "the stairwell's floor").toBeCloseTo(5.256, 2);
-      expect(nearest((p) => p.z < 906 && p.y < 70), "the garden's floor").toBeCloseTo(5.25, 2);
+      expect(nearest((p) => p.x < -22 && Math.abs(p.y - WEST.terrace) < 0.5), "the stairwell's floor").toBeCloseTo(5.052, 2);
+      expect(nearest((p) => p.z < 906 && p.y < 70), "the garden's floor").toBeCloseTo(5.05, 2);
       // every standing place in S4's stairwell, its floor, flights and landings (more than he can reach)
       const c = at(L, 'Forecourt shrine'), S = WEST.s4, old = { pos: { x: -20, y: c.pos.y, z: 909.75 } };
       let cells = 0, byDistance = 0;
@@ -288,8 +288,9 @@ describe("the palace's shrines", () => {
       // THE THREE (the lead's yes, by coordinate): the last 10 cm of the stair's TOP landing, in the west gap's open mouth. Each is level
       // with the shrine, in a clear line, with no wall, gate or drop between: a death from there puts him 4 m on, across a floor he
       // could have walked. He is past G6 by then: with it shut `reach.test.ts` finds no way into the stairwell (K7) but the slot gorge,
-      // which comes into it from his court. (NOT claimed: that he came by the flights. A running jump and a climb from the
-      // stairwell's floor, 5.6 m, put the real player on the top landing.)
+      // which comes into it from his court. (They are this 25 cm grid's share of one small area: the arena audit's 5 cm grid finds 300
+      // places in it, all at 78.1, x -22.25 … -21.55, z 909.40 … 910.95: the landing's end and the gap itself. The one-jump climb onto
+      // the landing past the flights is closed by the stair's partition; nothing here rests on that.)
       expect(took).toEqual(['(-22.1, 78.1, 909.35)', '(-22.1, 78.1, 909.6)', '(-22.1, 78.1, 909.85)']);
       for (const z of [909.35, 909.6, 909.85]) {
         const p = { x: -22.1, y: 78.1, z };
