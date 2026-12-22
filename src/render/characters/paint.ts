@@ -514,7 +514,11 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             if(k==60.) col=mix(deep,silk,fold);
             if(k==61.) col=mix(silk,trim,fold);
             if(k==62.) col=mix(deep*.48,silk,.63*fold);
-            if(k==63.) col=mix(vec3(.14,.075,.066),vec3(.54,.34,.20),fold);
+            if(k==63.) {
+              vec3 wood=mix(vec3(.14,.075,.066),vec3(.54,.34,.20),fold);
+              vec3 violet=mix(vec3(.15,.04,.61),vec3(.63,.31,1.),1.-smoothstep(.04,.65,grazing));
+              col=mix(wood,violet,charge*smoothstep(.31,.58,rest.y));
+            }
             if(k==64.) col=mix(vec3(.91,.72,.42),paper,.31+.53*fold);
             if(k==65.) { finishInk(vec3(1.,.995,.87)); return; }
           #endif

@@ -139,6 +139,7 @@ class ActorInk {
       // Settle through the 15 m wake band before the first ink appears.
       if (this.rig.sorcerer.resting || (v.anim === 'dead' && v.animTime > 3)) this.rig.sorcerer.robe.reset();
       else this.rig.pose(v, dt, dt, time);
+      this.wash.charge.value = this.rig.sorcerer.ember;
       this.root.rotation.y = this.rig.yaw;
       return;
     }
