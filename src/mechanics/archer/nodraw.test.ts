@@ -279,8 +279,10 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
     console.log(`[nodraw] ${name}: ${rows.join(' · ')}`);
     return changed.sort((p, q) => p - q);
   };
-  it('the journey (seed 1): only 113, 115, 2008 and 2101 have a zone within their range', () => {
-    expect(table('journey', buildJourney(1))).toEqual([113, 115, 2008, 2101]);
+  it('the journey (seed 1): only 113, 115, 2008, 2101 and the palace\'s 3012, 3013 and 3014 have a zone within their range', () => {
+    // (3012 and 3013, over the Arrow Walk: the GARDEN GATE shrine's rest circle at the edge of their range; 3014, on the pagoda: the
+    // garden's hidden whites, group 507, whose box he is posted in)
+    expect(table('journey', buildJourney(1))).toEqual([113, 115, 2008, 2101, 3012, 3013, 3014]);
   }, 300_000);
   it("today's layout (seed 1): only 113, 115, 125 and 143 (125 and 143: a shrine's disc edge just inside their range)", () => {
     expect(table('today', buildAscent(1))).toEqual([113, 115, 125, 143]);
