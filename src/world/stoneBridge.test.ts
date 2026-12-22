@@ -3,7 +3,8 @@
 //    else solid beside or under it;
 //  - the REAL player runs out along each slab at full speed, down the middle and along both edges;
 //  - HE GETS ACROSS, BOTH WAYS, with one Phase step a gap: right on time, and as the ordinary player (every press up to 0.15 s off)
-//    at least 9 times of 10 at the first try;
+//    at least 9 times of 10 at the first try; WITHOUT PHASE the ordinary sprinter gets over less than half the time (the captain's
+//    measure), because he cannot grab the edges;
 //  - A FALL puts him back on the half he CAME FROM, unhurt: off its end, off the platform to every side, going either way;
 //  - THE PILLAR gives him no hold and no wall to run along;
 //  - THE CUE, played through in one go (the lead's condition): three real falls cost time and no heart, and the hint's line is there
@@ -65,7 +66,9 @@ describe('the stone bridge', () => {
       if (gaps.some((g) => Math.abs(g - B.gap) > 0.01) || EAST - b.east.end !== B.reach) say(`gaps of ${gaps.join(' and ')} m`);
       if (Math.max(b.steps.west, b.steps.east) > 0.3) say(`steps of ${b.steps.west.toFixed(2)} / ${b.steps.east.toFixed(2)} m onto the slabs`);
       const mine = L.solids.filter((s) => b.solids.includes(s.id));
-      if (mine.length !== 4 || mine.some((s) => s.material !== 'stone' || s.group !== 9640)) say(`${mine.length} solids, not all stone of one group`);
+      if (mine.length !== 8 || mine.some((s) => s.material !== 'stone' || s.group !== 9640)) say(`${mine.length} solids, not all stone of one group`);
+      const strips = mine.filter((s) => s.tag === 'bridge-crumble');
+      if (strips.length !== 4 || strips.some((s) => !s.slideTop || s.box.max.y > b.top - 0.1)) say('not a broken strip under each of the four edges');
       const listed = STRETCH_OF.get(L)!.replaced!.filter((q) => q.kind === 'solid' && q.added).map((q) => q.id);
       if (b.solids.some((id) => !listed.includes(id))) say("not all of it is in the stretch's list");
       const others = L.solids.filter((s) => !mine.includes(s) && s.box.max.x > b.rims.west + 0.1 && s.box.min.x < EAST - 0.1 && s.box.max.z > 686 && s.box.min.z < 696);
@@ -115,18 +118,18 @@ describe('the stone bridge', () => {
           speeds.push(at.toFixed(1));
         }
         /** the first gap, then up to the platform's near end for his run-up */
-        const ontoPlatform = (rng: Rng | null) => {
-          const r = leap(sim, p, rng, dir, half.end, on, deck, { phase: true, stop: true, z: B.z });
+        const ontoPlatform = (rng: Rng | null, phase = true) => {
+          const r = leap(sim, p, rng, dir, half.end, on, deck, { phase, stop: true, z: B.z });
           if (!r.ok) return r;
           for (let k = 0; k < 200 && (p.pos.x - on) * dir > 0.7; k++) press(-yaw, ['forward', 'sneak']);
           wait(15);
           return r;
         };
-        const over = (rng: Rng | null): string => {
+        const over = (rng: Rng | null, phase = true): string => {
           put(start, B.z + (rng?.range(-0.5, 0.5) ?? 0));
-          const r = ontoPlatform(rng);
+          const r = ontoPlatform(rng, phase);
           if (!r.ok) return `first gap: ${r.why}`;
-          const w = leap(sim, p, rng, dir, off, goal.end, b.top, { phase: true, stop: false, z: B.z });
+          const w = leap(sim, p, rng, dir, off, goal.end, b.top, { phase, stop: false, z: B.z });
           return w.ok ? '' : `second gap: ${w.why}`;
         };
         // ACROSS
@@ -138,6 +141,9 @@ describe('the stone bridge', () => {
           if (why) not.push(why);
         }
         if (not.length > TRIES / 10) say(`going ${name}: ${TRIES - not.length} of ${TRIES} ordinary tries across`);
+        let bare = 0;
+        for (let n = 0; n < TRIES; n++) if (!over(new Rng(104729 * (n + 1) + (dir > 0 ? 1 : 0)), false)) bare++;
+        if (bare >= TRIES / 2) say(`going ${name} without Phase: ${bare} of ${TRIES} ordinary tries across`);
         // THE FALLS: off the half's end and off the platform, to both sides from its middle and its far edge, and straight on
         const falls: string[] = [];
         for (const from of ['half', 'platform'] as const)
@@ -176,7 +182,7 @@ describe('the stone bridge', () => {
               if (air > 150) say(`${where}: ${(air / 60).toFixed(1)} s until he was back`);
               falls.push(`${from} ${what} ${behind.toFixed(1)} m / ${(air / 60).toFixed(1)} s`);
             }
-        report.push(`${name}: ${speeds.join(', ')} m/s at the end; ${TRIES - not.length} of ${TRIES} across; falls, m behind the end / s: ${falls.join(', ')}`);
+        report.push(`${name}: ${speeds.join(', ')} m/s at the end; ${TRIES - not.length} of ${TRIES} across, without Phase ${bare}; falls, m behind the end / s: ${falls.join(', ')}`);
       }
 
       // THE PILLAR: he comes at each face in the air, running and jumping, from so far down that both his jumps leave him under the

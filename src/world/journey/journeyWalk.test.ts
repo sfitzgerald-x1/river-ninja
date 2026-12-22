@@ -27,6 +27,7 @@ import { STRETCH_OF } from '../stretch';
 import { STONE_BRIDGE, STONE_BRIDGE_OF } from '../stoneBridge';
 import { leap } from '../stoneBridge.testkit';
 import { FOREST_DESIGN } from './forestHunt.design';
+import { phaseKit } from '../../mechanics/player/jumpkit';
 import { inp } from '../../mechanics/player/testkit';
 import { ozDeep } from './stretch.testkit';
 
@@ -82,7 +83,8 @@ function journey(params: string, arenas: readonly string[] = ARENAS): { L: Level
     }
     return c;
   };
-  player = createPlayer({ spawn: L.spawns.player, yaw: L.spawns.playerYaw });
+  // (with Phase, as every player here has it: the Hollow Ronin's power, and his fort stands before the stone bridge)
+  player = createPlayer({ spawn: L.spawns.player, yaw: L.spawns.playerYaw, combat: phaseKit() });
   sim.add(player);
   const gates: GameEvents['gate'][] = [];
   const shrines = reached;
@@ -114,8 +116,8 @@ function valleyWay(L: Level, sim: Sim, player: Player, go: (name: string, pts: R
     half.push(...(t.a === W[i] ? path.points : [...path.points].reverse()).map(xz));
   }
   go('the lit way to the gorge', near);
-  // THE TWO JUMPS, west, as `stoneBridge.test.ts` proves them: a sprint, a jump off the end and a second at its top, onto the
-  // platform; back to its near end; the same again. (No power: he has none on every start of this walk, and Phase only makes it safer.)
+  // THE TWO JUMPS, west, as `stoneBridge.test.ts` proves them: a sprint, a jump off the end, a second at its top and a Phase step, onto
+  // the platform; back to its near end; the same again.
   const { platform: { box }, east, west, top } = bridge;
   const why: string[] = [];
   let over = false;
@@ -123,14 +125,14 @@ function valleyWay(L: Level, sim: Sim, player: Player, go: (name: string, pts: R
     // (a fall puts him back on the east half: up to his run-up again)
     for (let k = 0; k < 240 && player.pos.x < east.end + 7; k++) sim.step(inp({ yaw: Math.PI / 2, down: ['forward'] as Action[], pressed: [] }), FIXED_DT);
     for (let i = 0; i < 20; i++) sim.step(emptyInput(), FIXED_DT);
-    const one = leap(sim, player, null, -1, east.end, box.max.x, box.max.y, { phase: false, stop: true, z: STONE_BRIDGE.z });
+    const one = leap(sim, player, null, -1, east.end, box.max.x, box.max.y, { phase: true, stop: true, z: STONE_BRIDGE.z });
     if (!one.ok) {
       why.push(`first gap: ${one.why}`);
       continue;
     }
     for (let k = 0; k < 200 && player.pos.x < box.max.x - 0.7; k++) sim.step(inp({ yaw: Math.PI / 2, down: ['forward', 'sneak'] as Action[], pressed: [] }), FIXED_DT);
     for (let i = 0; i < 20; i++) sim.step(emptyInput(), FIXED_DT);
-    const two = leap(sim, player, null, -1, box.min.x, west.end, top, { phase: false, stop: false, z: STONE_BRIDGE.z });
+    const two = leap(sim, player, null, -1, box.min.x, west.end, top, { phase: true, stop: false, z: STONE_BRIDGE.z });
     if (!two.ok) why.push(`second gap: ${two.why}`);
     over = two.ok;
   }

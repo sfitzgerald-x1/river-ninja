@@ -110,7 +110,7 @@ describe('the gorge above the cliff', () => {
 
       // NOTHING HANGS OVER IT OR STANDS IN IT but the crossing's own decks (the lead: an old ford's stepping stones were a way across on
       // seeds 9, 11 and 12): any solid reaching in over the cut, rim to rim, from the cliff's line to the fortress wall's face
-      const OWN = /^(bridge-span|bridge-pillar|curtain|curtain-tower|water-gate|gorge-rib|gorge-cap)$/;
+      const OWN = /^(bridge-span|bridge-pillar|bridge-crumble|curtain|curtain-tower|water-gate|gorge-rib|gorge-cap)$/;
       for (const q of level.solids) {
         const { min, max } = q.box;
         if (max.z <= G.z0 + 0.5 || min.z >= G.z1 + 0.9 || OWN.test(q.tag ?? '')) continue;
