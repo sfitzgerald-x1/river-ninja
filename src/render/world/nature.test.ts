@@ -8,6 +8,14 @@ import { Forms } from './forms';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { box3 } from '../../core/math';
 
+it('shares two pine batches on the gate banks without restricting autumn maples or unrelated woods', () => {
+  const variants = (kind: 'pine' | 'maple', tag?: string) => new Set(Array.from({length: 256}, (_, i) =>
+    cultivar(kind, i, 7 + i % 7, tag)));
+  expect(variants('pine', 'gates-wood')).toEqual(new Set(['Pine_2', 'Pine_3']));
+  expect(variants('pine').size).toBeGreaterThan(10);
+  expect(variants('maple', 'gates-wood')).toEqual(variants('maple'));
+});
+
 it('fits a round woody stem to the narrowest and widest solids at ground, middle and perch', () => {
   const geometry = bole(), material = new T.MeshBasicMaterial();
   const mesh = new T.Mesh(geometry, material);

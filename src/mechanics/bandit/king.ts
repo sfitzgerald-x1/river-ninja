@@ -31,7 +31,7 @@ import { squadFor, Steering, type Squad, type SteerResult } from '../enemies';
 import { armourMul, deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo, isThrownHit } from '../shared/damage';
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type EnemyFactory, type ShurikenFactory } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
+import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE, REWARD } from '../shared/tuning';
@@ -2676,6 +2676,19 @@ export class BanditKing implements BossActor {
     if (f < 1 - 1e-9) return;
     this.pos = { ...b };
     this.vel = { x: 0, y: 0, z: 0 };
+    // (#470 gate B) the landing is on a slideTop cap (one moved under it after take-off): HANDED OFF — not grounded, no
+    // `land`, no chop (its tell settles as called off, no strike), no ring; he falls from here and his NOTREE shed (the
+    // shared exit, home if boxed in) takes him; a hop goes on home, a chop to its recover
+    if (arriveOnCap(ctx.physics, b.x, b.y, b.z, KING_R, KING_H)) {
+      this.grounded = false;
+      this.cancelChopTell();
+      this.leapFrom = this.leapTo = null;
+      if (this.hop) {
+        this.hop = false;
+        this.setState('return', 0);
+      } else this.setState('recover', K.chop.recover);
+      return;
+    }
     this.grounded = true;
     if (this.hop) {
       // the hop down from a perch on his way home: a landing, nothing more
@@ -3036,7 +3049,7 @@ export class BanditKing implements BossActor {
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     // NOTREE (the shared rule): a trunk's / ward's TOP is no support — on one he slides off by the shared helper's clear,
     // safe exit, his own footing guard standing aside until he is on real ground (topExit)
-    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) this.topExit = true;
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.post })) this.topExit = true;
     else if (c.grounded) this.topExit = false;
     this.grounded = c.grounded;
     this.steer.observeWalls(c.walls);
