@@ -14,6 +14,7 @@ import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
 import { regenSuppressed } from '../shared/engagement';
 import { MOVE, PLAYER, PLAYER_ID, REWARD, STEALTH, STEEP } from '../shared/tuning';
+import { CrossingForecast } from './crossing';
 import { Motor } from './motor';
 import { openHeadings as openHeadingsAt, UNSTUCK_OPEN_MAX } from './enclosure';
 
@@ -112,6 +113,11 @@ export class Player implements PlayerActor {
   private revealT = 0;
   /** Inside a 'thicket' zone after the last step (sprint / run rustle louder there). */
   private inThicket = false;
+  /** CharacterView.crossingReady: the crossing whose trail flares after this step (player/crossing.ts). */
+  readonly crossing = new CrossingForecast();
+  private crossingReady: number | undefined = undefined;
+  /** Motor.placements when it was set: put anywhere since (a respawn, a teleport), and it is over at once, before his next step. */
+  private crossingReadyAt = 0;
   /** In DENSE growth after the last step (shared/growth.ts): concealed at every gait, to `hiddenRange` (his gait's). */
   private inDense = false;
   private hiddenRange: number | undefined = undefined;
@@ -582,6 +588,7 @@ export class Player implements PlayerActor {
   }
 
   update(ctx: SimContext): void {
+    this.crossingReady = undefined; // (set again at the end of the step while the forecast says so)
     const dt = ctx.dt;
     const m = this.body;
     this.cam = { pos: { ...ctx.input.cameraPos }, yaw: ctx.input.cameraYaw };
@@ -647,6 +654,7 @@ export class Player implements PlayerActor {
     // 3. motor (a dead player is exempt from the door-line nudge: the dead branch above returned)
     m.gateNudge = nudge && this.alive() ? nudge : null;
     const before = { ...m.pos };
+    if (ctx.level.crossings) this.crossing.before(m);
     const res = m.step(ctx, ctx.input, d);
     if (m.gateNudge && this.alive()) m.nudgeDisplace(ctx, before);
     m.gateNudge = null;
@@ -775,6 +783,8 @@ export class Player implements PlayerActor {
     this.noise = this.phased ? 0 : Math.max(quiet ? 0 : this.moveNoise(res.landImpact), dd.noise ?? 0);
     if (this.phased) this.hidden = true;
     this.cues = m.affordances(ctx.input, ctx);
+    this.crossingReadyAt = m.placements;
+    if (ctx.level.crossings) this.crossingReady = this.crossing.update(ctx, m, this.directive, (n) => this.hooks().phasePressIn?.(n) ?? false);
   }
 
   /** One step of the spawn-in: stand at the spawn, no input, nothing combat; at its end no buffered action fires. */
@@ -782,6 +792,8 @@ export class Player implements PlayerActor {
   private hooks(): {
     afterMotor?: (ctx: SimContext, self: Player, motor: Motor) => void;
     tickClocks?: (ctx: SimContext) => void;
+    /** Would a fresh directional Phase press commit at once `steps` fixed steps from now, nothing else pressed? */
+    phasePressIn?: (steps: number) => boolean;
   } {
     return this.combat as never;
   }
@@ -1379,6 +1391,7 @@ export class Player implements PlayerActor {
       // CharacterView.attackRate (contract #250 pending — typed cast): Characters speed the swing poses by it; absent at 1
       ...(rate !== 1 ? ({ attackRate: rate } as object) : {}),
       ...(this.phased ? { phased: true } : {}),
+      ...(this.crossingReady !== undefined && this.crossingReadyAt === this.body.placements && this.alive() && !this.spawning ? { crossingReady: this.crossingReady } : {}),
     };
   }
 }
