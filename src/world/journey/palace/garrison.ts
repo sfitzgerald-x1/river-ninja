@@ -113,7 +113,7 @@ export const GARRISON: readonly GarrisonPost[] = [
 export const RISERS: Readonly<Record<number, { at: [number, number, number]; radius: number; armAfter: number[]; leash: Box3; unseen?: true }>> = {
   502: { at: [11, 68, 805.25], radius: 54, armAfter: [501], leash: box3(-39.5, 67.5, 788.6, 61.5, 71, 818.5), unseen: true },
   507: { at: [8, 68, 868.25], radius: 51, armAfter: [506], leash: box3(-28, 67.5, 833, 38, 71, 900), unseen: true },
-  514: { at: [0, 78, 928], radius: 14, armAfter: [513], leash: box3(-22, 77.5, 906, 22, 81, 934.5) },
+  514: { at: [0, 78, 928], radius: 14, armAfter: [513], leash: box3(-22, 77.5, 906, 22, 81, 934.7) },
   517: { at: [41, 78, 935], radius: 27, armAfter: [516], leash: box3(22, 77.5, 916, 60, 81, 954), unseen: true },
 };
 

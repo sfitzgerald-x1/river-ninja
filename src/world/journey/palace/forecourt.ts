@@ -52,7 +52,7 @@ export const FORECOURT = {
   /** the five's posts (the enemies coder's pin): the reds at the ruined gate (the lead's ruling), the whites at the doors */
   posts: [[-6, 918, 513, 'blade'], [6, 918, 513, 'blade'], [-4, 932, 514, 'phantom'], [0, 931, 514, 'phantom'], [4, 932, 514, 'phantom']] as [number, number, number, string][],
   /** the eighth barred gate (I-2's records carry ids 1 … 7) */
-  gate: { id: 8, bar: { x0: -5, x1: 5, z0: 934, z1: 935, y0: 78, y1: 84 }, court: { x0: -22, x1: 22, z0: 906, z1: 934.5, y0: 77.5, y1: 81 }, groups: [513, 514] },
+  gate: { id: 8, bar: { x0: -5, x1: 5, z0: 934, z1: 935, y0: 78, y1: 84 }, court: { x0: -22, x1: 22, z0: 906, z1: 934.7, y0: 77.5, y1: 81 }, groups: [513, 514] },
   /** the full heal at the doors once the five are down (the gate's `heal`, when the contract carries it) */
   heal: { x0: -12, x1: 12, z0: 929, z1: 934.5, y0: 77.5, y1: 81 }, // (the patio's width: a player at the basin, from any side, is in it)
 };
