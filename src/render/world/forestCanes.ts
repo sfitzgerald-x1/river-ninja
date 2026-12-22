@@ -136,6 +136,9 @@ void main(){
         float shift=min(reach,max(0.,bend.z-.116));
         p.xz+=away*shift*min(1.,slope);
         spread=clamp(spread,shift-bend.z,bend.z-shift)*(1.-.42*smoothstep(0.,.22,reach));
+        // Where the scarf stops a shaft short, turn its remaining width
+        // edge-on instead of driving it into the runner or widening the bend.
+        spread*=1.-.84*smoothstep(.01,.13,reach-shift);
       }
     }
     // A subpixel ribbon still writes isolated depth samples. The ink pass

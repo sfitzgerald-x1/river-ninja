@@ -67,6 +67,7 @@ export function washes(map: T.Texture) {
     fury: { value: 0 },
     phantom: { value: 0 },
     snowAssassin: { value: 0 },
+    snowArrival: { value: 0 },
     echo: { value: 0 },
     spectral: { value: 0 },
     secondHalf: { value: 0 },
@@ -92,13 +93,24 @@ class Impact {
 // Collapse narrow, offset strips around the vertical cut. Use the same
 // actor-relative coordinates on the skin, costume, outline and world-space silk.
 export const peel = `
-  uniform float presence;
+  uniform float presence,snowArrival;
   uniform vec3 portal;
   varying vec3 strip;
+  varying float lead;
   vec4 dissolve(vec4 mv){
     strip=mv.xyz-(viewMatrix*vec4(portal,1.)).xyz;
+    lead=0.;
     if(presence<1.){
-      float phase=1.-presence;
+      // Reveal the crouched shoulders first, not a compressed black column.
+      // Measure along world up from the portal (1.05 m above the feet).
+      if(snowArrival>0.) {
+        lead=snowArrival*smoothstep(-.90,-.26,dot(strip,viewMatrix[1].xyz));
+        #ifdef SILK
+          // Keep the knot with the neck, not the full length of the tail.
+          lead*=1.-smoothstep(.04,.36,uv.x);
+        #endif
+      }
+      float phase=1.-(presence+lead);
       float turn=phase*(1.8+strip.y*2.7);
       float curl=sin(strip.y*13.+turn+strip.z*3.);
       vec2 radial=mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*strip.xz;
@@ -123,6 +135,7 @@ export const common = `
     varying float grazing;
   #endif
   varying vec3 strip;
+  varying float lead;
   varying vec2 st;
   #ifdef HEARTH
     varying float warmth;
@@ -135,8 +148,9 @@ export const common = `
       vec2 uv=vec2(strip.x*.16+strip.z*.07,strip.y*.49-strip.x*.17);
       vec4 ink=texture2D(brush,uv,-1.4);
       float cut=.28*min(length(strip.xz),1.)+.16*abs(strip.y)+.39*ink.b+.21*ink.r+.18*ink.a;
-      if(cut>presence) discard;
-      pigment=mix(pigment,mix(vec3(.033,.012,.017),vec3(.455,.867,.965),spectral),smoothstep(0.,.36,1.-presence));
+      float formed=presence+lead;
+      if(cut>formed) discard;
+      pigment=mix(pigment,mix(vec3(.033,.012,.017),vec3(.455,.867,.965),spectral),smoothstep(0.,.36,1.-formed));
     }
     ${orderedFade}
     // Phase washes the layered body into cool ink, not the vermilion brush

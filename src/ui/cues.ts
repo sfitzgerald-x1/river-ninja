@@ -3,10 +3,10 @@ import type { EventBus } from '../core/events';
 import { onlySilentTells, silent } from '../render/vfx/whiteAmbush';
 
 // Remain exhaustive on both sides of the staged core affordance rollout.
-export type ControlCue = CoreCue | AbilityId | 'shrine' | 'heavy' | 'launcher';
+export type ControlCue = CoreCue | AbilityId | 'heavy' | 'launcher';
 
 const basics: ControlCue[] = ['move', 'jump', 'sprint', 'dodge', 'sneak'];
-const timing: ControlCue[] = ['cutArrow', 'plunge', 'assassinate', 'dropAttack', 'shrine'];
+const timing: ControlCue[] = ['cutArrow', 'plunge', 'assassinate', 'dropAttack'];
 const melee: ControlCue[] = ['sprintAttack', 'slideAttack', 'heavy', 'launcher', 'dodge', 'attack'];
 const parkour: ControlCue[] = ['mantle', 'wallJump', 'climb', 'wallRun', 'waterRun', 'swim', 'doubleJump'];
 const combat: ControlCue[] = ['heavy', 'launcher', 'attack', 'charge', 'berserk', 'fireCharge', 'fire', 'phase', 'lockOn', 'throw', 'switchTarget'];
@@ -90,7 +90,6 @@ export class CueQueue {
       bus.on('playerRespawn', () => this.clear()),
       bus.on('runStart', () => this.clear()),
       bus.on('abilityUsed', e => { if (e.ownerId === this.player) this.used(e.id); }),
-      bus.on('abilityUnlocked', () => this.used('shrine')),
       bus.on('jump', e => {
         if (e.id === this.player) this.used(e.kind === 'ground' ? 'jump' : e.kind === 'double' ? 'doubleJump' : 'wallJump');
       }),
@@ -166,7 +165,6 @@ export class CueQueue {
       if (!ready) now.delete(a.id);
       else if (v.boss || this.encounter || v.lockOn) now.add(a.id);
     }
-    if (v.prompt && /shrine|bell/i.test(v.prompt)) now.add('shrine');
     if (v.prompt && /assassinate|plunge/i.test(v.prompt)) {
       if (/plunge/i.test(v.prompt) || (!v.affordances && a && !a.grounded)) now.add('plunge');
       if (!now.has('plunge')) now.add('assassinate');
@@ -207,7 +205,7 @@ export class CueQueue {
     // A live interaction owns the caption. Don't spend unrelated lessons behind it.
     // Distant lock/throw targets don't interrupt the first movement lessons.
     const fighting = this.encounter || v.lockOn || v.boss || this.available.has('attack') || this.available.has('charge');
-    const urgent = v.prompt ? this.ready('shrine') ?? this.ready('plunge') ?? this.ready('assassinate') : this.first(timing) ?? (v.charge ? this.ready('charge') : undefined)
+    const urgent = v.prompt ? this.ready('plunge') ?? this.ready('assassinate') : this.first(timing) ?? (v.charge ? this.ready('charge') : undefined)
       ?? (v.affordances ? this.first(melee) : undefined) ?? this.first(parkour)
       ?? (fighting ? this.first(combat) : undefined);
     const candidate = v.prompt ? urgent : urgent ?? this.first(basics) ?? this.ready('slide') ?? this.first(combat);

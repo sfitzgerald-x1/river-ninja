@@ -3,7 +3,7 @@ import { GHOST_LAYER, Sight } from '../ink/sight';
 import { gorgeBanks, withNib } from '../ink/nib';
 import { reedBeds } from './confluence';
 import { tributaries } from './tributary';
-import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
+import type { CharacterView, GameEvents, Level, Solid, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
@@ -15,6 +15,7 @@ import { caneBarrier } from './forestLoop';
 import { huntFloor, plantFloor, snowFloor } from './forestFloor';
 import { forestCanes } from './forestCanes';
 import { forestReeds } from './forestReeds';
+import { isCrag } from './snowCrag';
 import { naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
@@ -245,7 +246,14 @@ export class InkWorldRenderer implements WorldRenderer {
       this.mistBed=shrineFog(level,terrain,field,events,eventTime);
       if(this.mistBed) this.root.add(this.mistBed.mesh);
     }
-    for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)) {
+    const crags=new Map<number,Solid[]>();
+    for(const s of walls) if(isCrag(s)) {
+      if(s.group===undefined) { batch(s.box.min,f=>f.snowOutcrop([s])); continue; }
+      const group=crags.get(s.group);
+      if(group) group.push(s); else crags.set(s.group,[s]);
+    }
+    for(const group of crags.values()) batch(group[0].box.min,f=>f.snowOutcrop(group));
+    for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)) {
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
@@ -325,7 +333,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.leaves = mapleLeaves(level, paths, camp);
       this.root.add(this.leaves.mesh);
     }
-    const hasRites = level.forts.some(f => f.seal?.length || f.shrine);
+    const hasRites = level.forts.some(f => f.seal?.length);
     const formMaterial = this.formMaterial = hasVillage || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     if(formMaterial) {
@@ -371,8 +379,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(...this.stables);
       this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
     }
-    if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events, () => plainInstances ??= instanceWash());
-    if (this.rites) for (const bell of this.rites.bells.values()) this.cover.push(...bell.roofs);
+    if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, () => plainInstances ??= instanceWash());
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
     forms.dressForest(walls,level.paths);
     forms.palaceCourt=walls.some(s=>s.tag==='palace-tower');
@@ -479,10 +486,9 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   setSealOpen(fortId: number) { this.rites?.open(fortId); }
-  restoreBell(fortId: number, rung: boolean) { this.rites?.restore(fortId, rung); }
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
-    this.rites?.update(time, dt);
+    this.rites?.update(dt);
     this.mistBed?.update(camera.position,time,actors);
     for (const gate of this.gates.values()) gate.update(time);
     this.sky?.position.copy(camera.position);
@@ -524,7 +530,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.forestLoad = undefined;
     this.ready = Promise.resolve();
     this.root.removeFromParent();
-    this.rites?.dispose(); this.rites = undefined;
+    this.rites = undefined;
     this.rustle?.off(); this.rustle = undefined;
     this.mistBed?.off(); this.mistBed = undefined;
     this.unbindCaches?.(); this.unbindCaches = undefined;
