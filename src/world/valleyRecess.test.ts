@@ -207,11 +207,14 @@ describe('the hollow behind the graves', () => {
         return y;
       };
       const low = (q: At) => q.y <= floor(q.z) + UP;
+      /** THE NATURAL ROCK SHOULDER south of the hollow, z 540, about 88 m up: not touched (a), level enough to stand on, and he gets there only from above: a
+       *  drop that starts 27 m over the floor, with a double jump and a dash to the south. Counted, no fault */
+      const shoulder = (q: At) => q.z < W.z0 && q.z > 534 && q.x > 112;
       const away = (q: At) => q.x < W.x0 || q.x > W.x1 || q.z < W.z0 || q.z > W.z1;
       const yaws = [0, 1, 2, 3].map((d) => (d * Math.PI) / 2);
       const ways = [{ name: 'still', v: 0, yaw: 0, moves: false }, ...yaws.map((yaw) => ({ name: `at 10 m/s ${deg(yaw)}`, v: 10, yaw, moves: false })), ...yaws.map((yaw) => ({ name: `double jump and dash ${deg(yaw)}`, v: 0, yaw, moves: true }))];
       const bad = collector();
-      let [places, drops, touches, doubles, dashes, far, carried, clear] = [0, 0, 0, 0, 0, 0, 0, Infinity];
+      let [places, drops, touches, doubles, dashes, far, carried, onShoulder, clear] = [0, 0, 0, 0, 0, 0, 0, 0, Infinity];
       let highest = -Infinity;
       const home = { x: 104, y: hf.height(104, 562), z: 562 };
       const drop = (x: number, z: number, w: (typeof ways)[number]): void => {
@@ -257,7 +260,7 @@ describe('the hollow behind the graves', () => {
           if (touch < 0 && (grounded || p.body.steepContact || mode !== 'air')) touch = k + 1;
           if (jump0 && !p.body.airJumpAvailable) doubles++;
           if (dash0 && !p.body.airDashAvailable) dashes++;
-          if (!low(q) && q.x < W.x1) {
+          if (!low(q) && q.x < W.x1 && !shoulder(q)) {
             const got = [!jump0 && p.body.airJumpAvailable ? 'the double jump' : '', !dash0 && p.body.airDashAvailable ? 'the dash' : ''].filter(Boolean).join(' and ');
             if (grounded || mode === 'ledgeHang' || got) {
               if (touch >= 0) touches++;
@@ -270,6 +273,7 @@ describe('the hollow behind the graves', () => {
         }
         if (touch >= 0) touches++;
         const q = p.pos;
+        if (!low(q) && shoulder(q) && p.body.grounded) return void onShoulder++;
         if (away(q)) far++;
         // (on low ground far away he may also be swimming: the river)
         if (!low(q) || !(p.body.grounded || (away(q) && p.body.mode === 'swim'))) return bad.note(`${what}: he ends at ${show(q)}, ${(q.y - floor(q.z)).toFixed(2)} m over the floor, ${p.body.grounded ? 'on his feet' : p.body.mode}`);
@@ -282,7 +286,7 @@ describe('the hollow behind the graves', () => {
           places++;
           for (const w of ways) drop(x, z, w);
         }
-      console.log(`RECESS seed ${seed} d: ${places} places, ${drops} drops from at least ${clear.toFixed(2)} m, ${touches} touches, ${doubles} double jumps, ${dashes} dashes; ${far} end far from the hollow, ${carried} are put back from there; the highest he came to his feet ${highest.toFixed(2)} m over the floor; ${bad.n} faults`);
+      console.log(`RECESS seed ${seed} d: ${places} places, ${drops} drops from at least ${clear.toFixed(2)} m, ${touches} touches, ${doubles} double jumps, ${dashes} dashes; ${far} end far from the hollow, ${onShoulder} on the natural shoulder south of it, ${carried} are put back from there; the highest he came to his feet ${highest.toFixed(2)} m over the floor; ${bad.n} faults`);
       expect(bad.texts).toEqual([]);
       expect(places).toBeGreaterThan(0);
       expect(drops).toBe(places * ways.length);
