@@ -602,6 +602,13 @@ export interface BarredGate {
   /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
    *  'portcullis'. */
   look?: 'portcullis' | 'doors' | 'drawbridge' | 'barricade';
+  /** A FULL HEAL at this gate (the user: "before the shogun, and only the shogun, you should get a full heal"): a closed
+   *  box at the threshold, outside the boss's `courtyard`. While this gate is lifted (live or restored) and no boss fight is
+   *  engaged, a living, grounded player whose feet are inside it and whose hp is below his current max is set to that max;
+   *  the step then emits `gateHeal`. At full hp nothing happens and nothing is emitted. It raises no max, restores no
+   *  ability charge, is not saved, and is not used up: it only ever sets full, so a second visit gains nothing extra.
+   *  Absent = none. At most one gate in a level has it. */
+  heal?: Box3;
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -1588,6 +1595,9 @@ export interface GameEvents {
    *  burst along it; the HUD may show a quiet cue. On a snapshot, the bar is drawn already open with no effect.
    *  (The game has no audio.) */
   barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean };
+  /** The full heal at a barred gate's threshold (`BarredGate.heal`): `amount` = whole pips restored (≥ 1; never emitted at
+   *  full hp), `pos` = the centre of the heal box at its floor. For VFX, audio and the HUD; no `heal` event goes with it. */
+  gateHeal: { gateId: number; pos: Vec3; amount: number };
   playerRespawn: { pos: Vec3 };
   /** The player was put back on his last safe ground without dying: out of deep water ('water'), from a kill volume or the
    *  kill plane ('hazard'; the pip is reported by playerDamaged), or because he was stuck ('unstuck': a level fault; no
