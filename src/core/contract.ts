@@ -1356,11 +1356,19 @@ export interface GameEvents {
    *  application on that same tick, even if no target is hit. If called off before execution, emit
    *  `groundTellCancel` instead of either event. Renderers light only on `groundTellLit` and keep the disc lit
    *  through the frame carrying `groundTellEnd`, then drop it (see `groundTellEnd`).
+   *  'chain' is a hunter's SNARE: a chain strung low across the player's line from `a` to `b` (both fixed at the tell's
+   *  first tick; its owner stands at one end). Draw the ground segment a → b, 2 × `halfWidth` wide, as a chain at knee
+   *  height (up to `hurtHeight` m above the ground). Publish with `dangerStart` (when it pulls taut), `tellId` and
+   *  `litEvent: true`: `groundTellLit` when taut, `groundTellEnd` `duration − dangerStart` s later; called off before
+   *  taut → `groundTellCancel`, never lit. While lit, a player whose feet's path crosses the segment or whose feet
+   *  centre is within `halfWidth` of it — at sprint pace, on the ground, not rolling, feet below `hurtHeight` — is
+   *  tripped (the owner's ordinary hit, then knocked down). It never burns: renderers must not draw it as fire, and it
+   *  must stay readable through foliage for its whole tell (a hunt's warning the player cannot see is no warning).
    *  FIRE FOOTPRINTS (fireLine / fireRing / meteor only): test the centre of the feet against the published XZ hurt
    *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
    *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
    *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
