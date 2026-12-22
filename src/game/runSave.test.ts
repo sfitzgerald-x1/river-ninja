@@ -250,6 +250,99 @@ describe('run save', () => {
     expect(resumeOf(mem)).toBeNull();
   });
 
+  describe('Start fresh on the map-update card is for the save it showed, and no other', () => {
+    /** The card's page read 500 s while tab A held the lock; `ask` is what its Start fresh carries. */
+    const cardAt500 = async () => {
+      const mem = new MemStorage();
+      const locks = new FakeLocks();
+      const a = await page(mem, locks);
+      a.store.write(sample({ time: 500 }));
+      const card = await page(mem, locks);
+      expect([card.role, card.saved?.time]).toEqual(['reader', 500]);
+      const ask = card.store.freshRequest();
+      card.store.release();
+      return { mem, locks, a: a.store, ask };
+    };
+
+    it('another tab saved 901 s and closed since: the new page deletes nothing and loads 901 s', async () => {
+      const { mem, locks, a, ask } = await cardAt500();
+      a.write(sample({ time: 901 }));
+      a.release();
+      await flush();
+      const n = new RunStore(mem, KEY, false, locks);
+      expect(n.openNewRun(ask)).toBe(false);
+      expect(n.load()?.time).toBe(901);
+      expect(await n.acquire()).toBe('writer');
+      expect(resumeOf(mem)?.time).toBe(901);
+    });
+
+    it('it saves between the new page opening and getting the lock: nothing deleted, and the page is told to reload', async () => {
+      const { mem, locks, a, ask } = await cardAt500();
+      const n = new RunStore(mem, KEY, false, locks);
+      let conflicts = 0;
+      n.onConflict = () => conflicts++;
+      expect(n.openNewRun(ask)).toBe(true); // still 500 s
+      a.write(sample({ time: 901 }));
+      a.release();
+      await flush();
+      expect(await n.acquire()).toBe('reader');
+      expect([conflicts, n.write(fresh0()), resumeOf(mem)?.time]).toEqual([1, false, 901]);
+    });
+
+    it('nothing saved since: that save goes and the fresh run is kept; a plain ?newrun takes whatever is there', async () => {
+      const { mem, locks, a, ask } = await cardAt500();
+      a.release();
+      await flush();
+      const n = new RunStore(mem, KEY, false, locks);
+      expect(n.openNewRun(ask)).toBe(true);
+      expect(await n.acquire()).toBe('writer');
+      expect(resumeOf(mem)).toBeNull();
+      expect(n.write(fresh0({ time: 3 }))).toBe(true);
+      n.release();
+      await flush();
+      const plain = new RunStore(mem, KEY, false, locks);
+      expect([plain.openNewRun(null), plain.openNewRun('1')]).toEqual([false, true]);
+      await plain.acquire();
+      expect(resumeOf(mem)).toBeNull();
+    });
+  });
+
+  it('a record this build cannot read is copied aside once, before the first write or clear, and never touched again', async () => {
+    const mem = new MemStorage();
+    const [at, aside] = [saveKey(KEY), `${saveKey(KEY)}.unread`];
+    mem.map.set(at, '{"v":1,"time":735,"kil');
+    const a = await page(mem, new FakeLocks());
+    expect([a.saved, mem.map.has(aside)]).toEqual([null, false]); // (reading changes nothing)
+    expect(a.store.write(fresh0())).toBe(true);
+    expect(mem.map.get(aside)).toBe('{"v":1,"time":735,"kil');
+    mem.map.set(at, 'worse');
+    expect(a.store.clear(false)).toBe(true);
+    expect([mem.map.get(aside), mem.map.has(at)]).toEqual(['{"v":1,"time":735,"kil', false]);
+    // cleared before any write: copied too; a readable save never is
+    const other = new MemStorage();
+    other.map.set(at, 'broken');
+    (await page(other, new FakeLocks())).store.clear();
+    expect(other.map.get(aside)).toBe('broken');
+    const fine = new MemStorage();
+    const f = await page(fine, new FakeLocks());
+    f.store.write(sample());
+    f.store.write(sample({ time: 9999 }));
+    expect([...fine.map.keys()]).toEqual([at]);
+  });
+
+  it('storage that cannot be written: the card is not shown, and a removal that failed is not reported as done', async () => {
+    const mem = new MemStorage();
+    mem.map.set(saveKey(KEY), serializeSave(sample()));
+    const ok = new RunStore(mem, KEY, false, new FakeLocks());
+    expect([ok.canKeep(), [...mem.map.keys()]]).toEqual([true, [saveKey(KEY)]]); // the test write leaves nothing behind
+    expect(new RunStore(mem, KEY, false, null).canKeep()).toBe(false); // no Web Locks: never written either
+    mem.setItem = () => { throw new Error('quota'); };
+    mem.removeItem = () => { throw new Error('blocked'); };
+    const { store } = await page(mem, new FakeLocks());
+    expect([store.canKeep(), store.active]).toEqual([false, true]);
+    expect([store.clear(false), store.finish(), resumeOf(mem)?.time]).toEqual([false, false, sample().time]);
+  });
+
   it('no navigator.locks fails closed: the save still loads (resume works) but is never written or cleared', async () => {
     // the reviewer repro: A at 100 s, B loads, A at 140 s, B would save 101 s; then A's victory clear and B resurrecting
     const mem = new MemStorage();

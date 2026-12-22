@@ -70,7 +70,8 @@ if (debugStart) applyDebugStart(level, debugStart);
 
 // The run save (user: "Resume from reached village shrines, timer keeps running" · "Reloading the site should start you
 // back at the last checkpoint with the latest timer"). One save per level + seed in localStorage; practice starts never
-// read or write it; ?newrun (or the pause screen's New run) clears it. Applied to the level like a debug start: BEFORE the
+// read or write it (on the public site ?at= and ?skip= are stripped from the address, so such a link is an ordinary run);
+// ?newrun (or the pause screen's New run) clears it. Applied to the level like a debug start: BEFORE the
 // player, enemies, gates and renderers exist (dead spawns removed, beaten forts' seals open, spent pickups gone).
 const PRACTICE = !!debugStart || isPractice(params);
 const storage = ((): SaveStorage | null => {
@@ -83,9 +84,10 @@ const storage = ((): SaveStorage | null => {
 // one writer at a time (Web Locks): the tab holding `river-ninja.run.<level>.<seed>` saves; others play unsaved
 const locks = (navigator as Navigator & { locks?: LockManagerLike }).locks ?? null;
 const store = new RunStore(storage, levelKey(params), PRACTICE, locks);
-const NEW_RUN = params.has('newrun');
-if (NEW_RUN) {
-  store.clear(false); // a fresh run (done once this tab is the writer) that saves as it goes; a reload then resumes it
+// a fresh run (the save is cleared once this tab is the writer) that saves as it goes; a reload then resumes it. Asked by the
+// map-update card, it is for the save the card showed alone: false when another tab has saved since
+const NEW_RUN = store.openNewRun(params.get('newrun'));
+if (params.has('newrun')) {
   const q = new URLSearchParams(location.search);
   q.delete('newrun');
   history.replaceState(null, '', `${location.pathname}${q.toString() ? `?${q}` : ''}${location.hash}`);
@@ -102,7 +104,8 @@ const saved: RunSave | null =
     standable: (id) => searchReturnPose(sim.physics, resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos) !== null,
     pastBoss: (id, b) => pastUnbeatenBoss(level, resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos, b),
   });
-const answered: Promise<void> = unseen.length ? askUpdate(unseen[unseen.length - 1].news, () => playAgain()) : Promise.resolve();
+// (no card where neither answer could be kept: the run just goes on)
+const answered: Promise<void> = unseen.length && store.canKeep() ? askUpdate(unseen[unseen.length - 1].news, () => playAgain(store.freshRequest())) : Promise.resolve();
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
 const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
 const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
@@ -179,9 +182,9 @@ againBtn.textContent = 'Play again';
 againBtn.hidden = true;
 againBtn.addEventListener('click', () => playAgain());
 /** A fresh run, never a resume: the ?newrun path (loads no save; a reader tab can't clear another tab's save, and doesn't). */
-function playAgain(): void {
+function playAgain(newrun = '1'): void {
   const q = new URLSearchParams(location.search);
-  q.set('newrun', '1');
+  q.set('newrun', newrun);
   location.assign(`${location.pathname}?${q}${location.hash}`);
 }
 document.body.appendChild(againBtn);
