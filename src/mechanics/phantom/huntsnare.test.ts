@@ -115,7 +115,7 @@ describe('THE SNARE: the chain may cross a trail only at ≥ 30° to it (the Lea
   });
 });
 
-describe('THE SNARE (trial): strung only against a sprinter off the trails; tripped only if unanswered; never without its warning', () => {
+describe('THE CHAIN: strung only against a sprinter off the trails; tripped only if unanswered; never without its warning', () => {
   for (const bot of ['nododge', 'jump', 'run', 'roll'] as Bot[])
     it(`a sprint off the trail (x 20), ${bot === 'nododge' ? 'never answering' : `answering each chain by ${bot === 'run' ? 'dropping to a run' : `a ${bot}`}`}: chains strung, ${bot === 'nododge' ? 'tripped' : 'never tripped'}; 0 violations`, () => {
       HUNT_SNARE.on = true;
@@ -211,7 +211,7 @@ describe('THE SNARE (trial): strung only against a sprinter off the trails; trip
     expect(on.log).toBe(off.log);
   }, BACKSTOP);
 
-  it('switched off (`&trip=0`): no chain, no trip (the hunt without it)', () => {
+  it('switched off (HUNT_SNARE.on false): no chain, no trip (the hunt without it)', () => {
     HUNT_SNARE.on = false;
     const o = sprint('nododge', 20, 2);
     console.log(`[snare off] snares ${o.snares}, trips ${o.trips}, pips ${o.pips}`);

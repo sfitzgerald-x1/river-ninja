@@ -44,27 +44,23 @@ export type { Hunt };
  *  BACK — every striker a shadow, no telegraph starts — for a LULL that ends after `lull` s or once he has travelled
  *  `lullTravel` m (XZ) since the wave's last start, whichever first; then the next wave by ordinary marked arrivals.
  *  Mutable for the sizing bench; the chosen cell is the shipped default. */
-export const HUNT_WAVES = { wave: 2, lull: 22, lullTravel: 45 }; // (the Lead's provisional cell, table B)
+export const HUNT_WAVES = { wave: 2, lull: 22, lullTravel: 45 }; // (the user's pick, 2026-12-22: option A)
 
-/** THE STAND (s): after its recovery a striker stays on foot, materialised and targetable, `after` s longer before it may
- *  phase or strike again — the punish window the game's loop needs (the Lead's lever; sized by the bench). Mutable for
- *  the bench; default as before (0) until it is ruled. */
-/** THE SNARE (the user, 2026-12-21: "punish simply running through the bamboo and not fighting"; the Mechanics Lead's
- *  design). ON as shipped, at 1 pip (the Lead's ruling): only a hunt's controller reads it, so a level with no
- *  `Level.hunts` never strings one. `&trip=0` turns it off. In an awake hunt, against a player at SPRINT pace OFF the
- *  trails and outside every glade, a striker due a telegraph may instead string a CHAIN across his committed line (the
- *  led cut's commit: where he will be when it is taut if he keeps his velocity): the snarer materialises crouched at one
- *  end, `side` m beside his line; the chain is a LINE ground tell `length` m long, `depth` m deep, knee height
- *  (`clearHeight`), with the cut's own warning (the arrival's tell + leap time to taut) and announced lighting. Crossing
- *  it TAUT at sprint pace, on the ground, not rolling and with the feet below `clearHeight`: he is TRIPPED — `stun` s
- *  down, no input, by an applied hit of `damage` pips. A jump, a roll, a stop, a turn or a slower pace answers it. At most one snare
- *  a wave; it counts as one of the wave's starts; the wave's other start, a cut, may open its telegraph `cutAfter` s
- *  after a landed trip (the start gap waived for it) so it lands no sooner than 1.4 s after the trip. Off: nothing of it
- *  runs (bit-identical). */
+/** THE CHAIN (the user, 2026-12-21: "punish simply running through the bamboo and not fighting"; the Mechanics Lead's
+ *  design and rulings). ON as shipped, at 1 pip: only a hunt's controller reads it, so a level with no `Level.hunts` never
+ *  strings one. In an awake hunt, against a player who has SPRINTED for `offTrailFor` s without following a trail, outside
+ *  every clearing and glade, a striker due a telegraph may instead string a CHAIN across his committed line (the led cut's
+ *  commit: where he will be when it is taut if he keeps his velocity): the snarer materialises crouched at whichever end is
+ *  standable; the chain is a LINE ground tell of one of `lengths` m, `depth` m deep, knee height (`clearHeight`), with the
+ *  cut's own warning (the arrival's tell + leap time to taut) and announced lighting. Crossing it TAUT at sprint pace, on
+ *  the ground, not rolling and with the feet below `clearHeight`: it HITS for `damage` pips and, if that hit is applied,
+ *  he is TRIPPED — `stun` s down, no input; at most once a chain. A jump, a roll, a stop, a turn or a slower pace answers
+ *  it. At most one a wave; it counts as one of the wave's starts; the wave's other start, a cut, may open its telegraph
+ *  `cutAfter` s after a landed trip (the start gap waived for it) so it lands no sooner than 1.4 s after the trip.
+ *  `on: false`: nothing of it runs (bit-identical). */
 export const HUNT_SNARE = {
   on: true,
   stun: 1.0,
-  length: 5,
   depth: 0.6,
   side: 1.5,
   clearHeight: 0.7,
@@ -88,8 +84,8 @@ export const HUNT_SNARE = {
    *  ONLY with `rearm: 30` (uncapped, two 2-pip trips in one crossing killed 20 of 20 on seed 3) */
   rearm: 0,
 };
-/** TRIAL ONLY (the movement coder adds `PlayerActor.trip(seconds)` if the user keeps the snare): knock the player down for
- *  `seconds` — no damage, no mercy i-frames, no `playerDamaged` — through his body's hitstun (`hurt`, then its length). */
+/** Knock the player down for `seconds` — of itself no damage, no mercy i-frames, no `playerDamaged` (the chain's hit is dealt
+ *  before it) — by his own `trip(seconds)` where the player has one, else through his body's hitstun (`hurt`, then its length). */
 export function tripPlayer(p: Actor, seconds: number): boolean {
   const own = (p as { trip?: (s: number) => void }).trip;
   if (own) {
@@ -114,7 +110,10 @@ export const HUNT_TRUCE = { breakFor: 4.0 };
 /** `strikeAim` (CharacterView, view only): published by every hunt member's open strike. `publish` false only in the
  *  identity test that proves publishing it changes no gameplay state. */
 export const HUNT_AIM = { publish: true };
-export const HUNT_STAND = { after: 3 }; // (the Lead's provisional ruling f2702cad: S = 3 s — fighting back pays in kills; nobody else's row moves)
+/** THE STAND (s): after its recovery a striker stays on foot, materialised and targetable, `after` s longer before it may
+ *  phase or strike again — the punish window: fighting back pays in kills. The user's pick (2026-12-22: option A, 3 s).
+ *  Mutable for the bench. */
+export const HUNT_STAND = { after: 3 };
 /** HOLD WHILE PUNISHED (the Lead's e68b6657): while he is PUNISHING a striker that stands its recovery or its stand, no
  *  OTHER hunter's telegraph may START (one already open plays out). Punishing = a sword swing of his whose wedge reaches
  *  that standing striker (its active frames, `swingActive`, + `grace` after it, so the gaps inside a combo do not release

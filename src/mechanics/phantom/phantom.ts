@@ -2733,7 +2733,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     // (he slowed below the lead speed; beyond the bounds, in a glade) → the chosen point, as any mark. An UNLED arrival
     // keeps its ordinary mark (a sprinter may outrun it, as on main).
     if (this.hunter && this.huntLed && p && p.alive() && !this.returnPlain) {
-      // (THE SNARE, trial) a striker due a telegraph against a sprinter off the trails strings a chain instead (one a wave)
+      // (THE CHAIN, HUNT_SNARE) a striker due a telegraph against a sprinter off the trails strings a chain instead (one a wave)
       if (HUNT_SNARE.on && !rf && this.huntSnare(ctx, p)) return;
       const re = this.huntLeadMark(ctx, p, PHANTOM.appearTell + PHANTOM.leapTime);
       if (re?.chosen) at = re.chosen.pos;
