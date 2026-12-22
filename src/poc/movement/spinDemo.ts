@@ -96,7 +96,7 @@ export function scriptInput(s: SpinScript, t: number, p: Player, yaw: number, fo
 }
 export const scriptStart = (s: SpinScript): number => Math.min(0, ...s.attack.map((a) => a[0])) - 2;
 
-/** The picture's three columns (the last one is what V plays). Times are the best found from a standstill: spinDemo.test.ts. */
+/** The picture's three columns (the last one is what V plays under rule A). Times are the best found from a standstill: spinDemo.test.ts. */
 export const PICTURE: { title: string; keys: string[]; script: SpinScript; feet: number }[] = [
   { title: 'Jump + double jump', keys: ['Space, held', 'Space again 0.4 s later, held'], script: { attack: [], double: 24 }, feet: 3.83 },
   {

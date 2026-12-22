@@ -121,7 +121,7 @@ function playable(): void {
     air.clear();
     el('active').textContent = `Rule ${RULES.find((q) => q.id === r)!.name} is on`;
     el('keys').textContent = RULES.find((q) => q.id === r)!.keys;
-    el('rules').innerHTML = RULES.map((q, i) => `<button data-r="${q.id}" tabindex="-1" style="display:block;width:100%;text-align:left;margin:4px 0;padding:6px 10px;font:inherit;cursor:pointer;border-radius:4px;border:1px solid rgba(23,21,15,.35);background:${q.id === r ? INK : 'transparent'};color:${q.id === r ? '#f4efe2' : INK}"><b>${q.name}</b> (key ${i + 1}) &nbsp;${q.label}. <b>Best possible: ${q.best.toFixed(2)} m</b></button>`).join('');
+    el('rules').innerHTML = RULES.map((q, i) => `<button data-r="${q.id}" tabindex="-1" style="display:block;width:100%;text-align:left;margin:4px 0;padding:6px 10px;font:inherit;cursor:pointer;border-radius:4px;border:1px solid rgba(23,21,15,.35);background:${q.id === r ? INK : 'transparent'};color:${q.id === r ? '#f4efe2' : INK}"><b>${q.name}</b> (key ${i + 1}) &nbsp;${q.label}. <b>Best found: ${q.best.toFixed(2)} m</b></button>`).join('');
   };
   el('rules').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-r]'); if (b) setRule(b.dataset.r as SpinRule); });
   setRule(RULES.find((r) => r.id === params.get('rule'))?.id ?? 'today');
