@@ -101,7 +101,8 @@ export interface TopExitOptions {
 
 /** s with every exit off an un-standable top blocked before the body goes home (TopExitOptions.home): the player's own. */
 export const UNSTANDABLE_HOME_AFTER = 0.25;
-/** Per body (keyed by its pos object): seconds blocked, when last seen on a top, and whether this episode already went home. */
+/** Per body, keyed by its HOME object (each class passes the same persistent home every step: a pos object may be
+ *  replaced while it moves): seconds blocked, when last seen on a top, and whether this episode already went home. */
 const HOME_STATE = new WeakMap<Vec3, { blocked: number; seen: number; returned: boolean }>();
 
 /** A body's committed exit off an un-standable top (TopExitOptions.memo): its bearing and the context time it is kept until. */
@@ -301,12 +302,13 @@ export function offTrunkTop(
     memo.until = now! + UNSTANDABLE_EXIT_COMMIT;
   }
   // EVERY EXIT BLOCKED (#470): no candidate both collision-free and hazard-free; after UNSTANDABLE_HOME_AFTER s of it, the
-  // class's home, once per episode (an episode ends when the body has been off every top for a step)
-  const home = opts?.home;
+  // class's home, once per episode (an episode ends when the body has been off every top for a step). ONLY on a FLAGGED
+  // cap (`slideTop`): on a trunk's or a ward's top this helper behaves exactly as before, home or no home.
+  const home = (s as { slideTop?: boolean }).slideTop === true ? opts?.home : undefined;
   if (home) {
-    let st = HOME_STATE.get(body.pos);
+    let st = HOME_STATE.get(home);
     const t = now ?? 0;
-    if (!st || (now !== undefined && t - st.seen > 2.5 * FIXED_DT)) HOME_STATE.set(body.pos, (st = { blocked: 0, seen: t, returned: false }));
+    if (!st || (now !== undefined && t - st.seen > 2.5 * FIXED_DT)) HOME_STATE.set(home, (st = { blocked: 0, seen: t, returned: false }));
     st.seen = t;
     if (best < EXIT_WALLED) st.blocked = 0;
     else if (!st.returned) {
