@@ -100,7 +100,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       expect(without(on.solids, own.solids)).toEqual(off.solids);
       expect(without(on.zones, own.zones)).toEqual(off.zones);
       expect(without(on.decor, own.decor)).toEqual(off.decor);
-      const reds = new Set(own.planted.squads.flatMap((q) => q.members.map((m) => (m as { id?: number }).id)));
+      const reds = new Set(own.structure.squads.flatMap((q) => q.members.map((m) => (m as { id?: number }).id)));
       expect(on.spawns.enemies.filter((e) => !reds.has(e.id))).toEqual(off.spawns.enemies);
       expect(on.terrain).toEqual(off.terrain);
     });
