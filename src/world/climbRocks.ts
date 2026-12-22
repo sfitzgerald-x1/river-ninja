@@ -1,0 +1,55 @@
+// THE CLIMB's QUICK LINE (the user: "make sure we have a clear way for the player to climb … or we include some parkour
+// concept"): beside the new valley's broad, lit slope, inside its cutting, along the west wall — a low rock he vaults at a
+// sprint, a wall-run along the rock wall, a kick off it onto the slope below the top. Both ways end on the slope's own top.
+//  - The slope climbs faster (4.7 m/s under a sprint) than a wall-run rises, so the run starts off the rock and he kicks off
+//    before the slope meets his feet.
+//  - THE ROCK stands on the slope against the wall, ≤ 2 m over the ground round it: a white assassin's blade reaches him there.
+//  - THE FACE is a stone skin on the terrain's own wall (a wall-run needs a solid), its top the cliff's edge: far over every
+//    standing place (the lead's rule: > 6.7 m), and it stops where the edge begins to come down.
+//  - A fall from any of it lands on the slope.
+// Runs after THE LIFT (`newValley.ts`), on the finished ground; heights are read from it. Not tagged 'rock': the hunters'
+// forest clears those from its ground.
+import type { Level, Solid } from '../core/contract';
+import { box3 } from '../core/math';
+import { Heightfield } from '../core/terrain';
+import { NORTH_LIFT_OF } from './northLift';
+import type { StretchRecord } from './stretch';
+
+export const CLIMB_ROCKS = {
+  by: 'the climb rocks',
+  /** the wall's stone skin: over the terrain's one-cell face, x 96 … 98, for as long as the edge holds its height */
+  face: { x0: 96, x1: 98, z0: 658, z1: 674 },
+  /** the vaulted rock, flush to the face; `over`: its top over the ground under its south side */
+  step: { x0: 98, x1: 102, z0: 658.5, z1: 661.5, over: 1.85 },
+};
+export interface ClimbRocksRecord { face: number; step: number }
+export const CLIMB_ROCKS_OF = new WeakMap<Level, ClimbRocksRecord>();
+
+export function climbRocks(level: Level, stretch?: StretchRecord): void {
+  if (!stretch?.cuts.length || !NORTH_LIFT_OF.get(level)) return;
+  const C = CLIMB_ROCKS;
+  const hf = new Heightfield(level.terrain);
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  let next = Math.max(0, ...level.solids.map((q) => q.id), ...(stretch.replaced ?? []).filter((q) => q.kind === 'solid').map((q) => Number(q.id))) + 1;
+  const add = (box: Solid['box'], tag: string): number => {
+    const id = next++;
+    level.solids.push({ leg: 4, id, box, material: 'rock', tag });
+    (stretch.replaced ??= []).push({ kind: 'solid', id, by: C.by, added: true });
+    return id;
+  };
+  let edge = Infinity;
+  let foot = Infinity;
+  for (let z = C.face.z0; z <= C.face.z1 + 1e-9; z += 0.5) {
+    edge = Math.min(edge, hf.height(C.face.x0, z));
+    foot = Math.min(foot, hf.height(C.face.x1, z));
+  }
+  let under = -Infinity;
+  let low = Infinity;
+  for (let x = C.step.x0; x <= C.step.x1 + 1e-9; x += 0.5) {
+    under = Math.max(under, hf.height(x, C.step.z0));
+    low = Math.min(low, hf.height(x, C.step.z0));
+  }
+  const face = add(box3(C.face.x0, r3(foot - 1), C.face.z0, C.face.x1, r3(edge), C.face.z1), 'climb-face');
+  const step = add(box3(C.step.x0, r3(low - 1), C.step.z0, C.step.x1, r3(under + C.step.over), C.step.z1), 'climb-step');
+  CLIMB_ROCKS_OF.set(level, { face, step });
+}
