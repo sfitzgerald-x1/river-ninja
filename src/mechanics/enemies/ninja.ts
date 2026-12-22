@@ -2205,8 +2205,12 @@ export class NinjaActor implements EnemyActor {
         } else occupied.push(a.pos);
       }
       const r = navFor(phys).route(this.pos, mine, aim, theirs, avoid, new Set(this.rejectedLinks.keys()), occupied);
-      this.route = r && r.length ? r : null;
-      if (!r) {
+      // ON FOOT FIRST: a route that begins by climbing back UP to a player who is not above it — from a start below both of
+      // them (a deck level with the ground beside it, whose only link is the ledge on its low side) — is no route while
+      // walking has not failed: it would send the blade past him, down and round, and leave it covering at a terrace edge.
+      const roundabout = !!r && r.length > 0 && !home && !this.unreachable && r[0].kind !== 'walk' && r[0].kind !== 'drop' && aim.y <= this.pos.y + MOVE.stepHeight && r[0].start.y < aim.y - MOVE.stepHeight;
+      this.route = r && r.length && !roundabout ? r : null;
+      if (!r || roundabout) {
         this.noRouteTo = theirs;
         this.noRouteUntil = ctx.time + PURSUIT.noRouteRetry;
       }
