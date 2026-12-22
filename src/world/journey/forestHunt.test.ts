@@ -10,7 +10,7 @@
 //        old bar of 3);
 //  (iv)  NO HIGH TOP: no solid on the floor stands more than 2.0 m over the highest ground beside it (within 1 m) (a top the hunt cannot answer),
 //        but the named ones out of everybody's reach (D6's slit: the spur's crest);
-//  and the record: 38 hunters (none omitted on seeds 1–3), each a phantom naming the hunt, ≥ the posts' rules; ids kept.
+//  and the record: 38 hunters (none omitted on seeds 1–3), each a phantom naming the hunt, ≥ the posts' rules; ids and groups the design's own.
 // The route search is the design's (`hex3.py`): a Dijkstra over 1 m floor cells (a step ≤ 1.0 m of rise; diagonals only past
 // two open sides), each cell's cost its length + 1000 × the hunters newly in notice there.
 import { describe, expect, it } from 'vitest';
@@ -25,6 +25,15 @@ const T = { timeout: 900_000 };
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 
 describe("the hunters' forest on the built level", () => {
+  it('every hunter has an id and a group of his own for good, none of the old forest phantoms among them', () => {
+    const P = FOREST_DESIGN.posts;
+    expect(new Set(P.map((p) => p.id)).size, 'every id once').toBe(P.length);
+    expect(P.filter((p) => p.id < 2400 || (FOREST_HUNT.oldIds as readonly number[]).includes(p.id)).map((p) => p.id), 'from 2400 up, no old one').toEqual([]);
+    expect(P.filter((p) => p.kind === 'lone' && P.some((q) => q !== p && q.group === p.group)).map((p) => p.id), 'a lone hunter shares his group with nobody').toEqual([]);
+    // (the save knows them by these numbers: the pairs as they were first given. A post may move or go; its number stays his)
+    expect(P.filter((p) => p.id < 2438 && p.group !== p.id - 2000).map((p) => p.id)).toEqual([]);
+  });
+
   // (the bigger valley's step 1 is the lit way alone: no post in the design, nothing for these measures to read)
   for (const seed of SEEDS)
     it.skipIf(!FOREST_DESIGN.posts.length)(`seed ${seed}: ${FOREST_DESIGN.posts.length} hunters as drawn; first notice on every walking and sprinting crossing; ≥ 65 % covered; no high top`, T, () => {
@@ -44,7 +53,13 @@ describe("the hunters' forest on the built level", () => {
         // (nobody within 30 m of either end of the crossing, within 24 m under the lookout, or within 20 m of a shrine)
         for (const [x, z, d] of [[103, 691, 30], [57, 691, 30], [53.9, 658.5, 28], ...L.checkpoints.filter((c) => c.shrine).map((c) => [c.pos.x, c.pos.z, 20])]) expect(Math.hypot(e.pos.x - x, e.pos.z - z), `#${e.id} and (${x}, ${z})`).toBeGreaterThanOrEqual(d);
       }
-      for (const id of FOREST_HUNT.oldIds) expect(hunters.some((e) => e.id === id), `id ${id} re-posted`).toBe(true);
+      // (the save knows them by these: each hunter has the id and the group the design writes for him, none of the old phantoms' comes back)
+      for (const e of hunters) {
+        const p = FOREST_DESIGN.posts.find((q) => q.id === e.id);
+        expect(p?.group, `#${e.id}: his own group`).toBe(e.groupId);
+        expect(Math.hypot(e.pos.x - p!.x, e.pos.z - p!.z), `#${e.id} at his own post`).toBeLessThanOrEqual(FOREST_HUNT.post.search + 0.01);
+      }
+      expect(L.spawns.enemies.filter((e) => (FOREST_HUNT.oldIds as readonly number[]).includes(e.id)).map((e) => e.id)).toEqual([]);
       expect(new Set(L.spawns.enemies.map((e) => e.id)).size).toBe(L.spawns.enemies.length);
       expect(hunt.trails.every((id) => (L.paths ?? []).filter((p) => p.id === id).length === 1)).toBe(true);
       expect(L.decor.filter((d) => d.kind === 'bamboo' && inPolygon(hunt.bounds, d.pos.x, d.pos.z))).toEqual([]);
@@ -66,9 +81,15 @@ describe("the hunters' forest on the built level", () => {
           `the walk ${walk.points.filter((_, i) => i % 8 === 0).map((q) => `(${Math.round(q.x)}, ${Math.round(q.z)})`).join(' ')}`,
       );
       const sprint = leastNoticed(G, masks(G, posts, 'sprint'), S0.x, S0.z + 1);
-      // (ii) coverage at a walker's off-trail notice; (iii) the pack's reach outside the glade's keep-out
+      // (ii) COVERED GROUND, the lead's definition: the share of the floor on which a hunter's strike may open on the player, at a walker's
+      // off-trail notice. Left out of both halves is only what the rules close to a strike: the lantern glade, and the Mourners' bank, x over
+      // 80 and z under 595 (a heart battle's ground; also while the graveyard is off: the dead end of a side trail, off both ways to the
+      // first bridge, so a quiet pocket and no quiet way through). Where merely no hunter stands (the lookout, round the cave) it counts.
+      // (iii) the pack's reach outside the glade's keep-out
+      const closed = (x: number, z: number) => (x > 80 && z < 595) || hunt.glades!.some((q) => Math.hypot(q.pos.x - x, q.pos.z - z) <= q.radius);
       let floorN = 0;
       let covered = 0;
+      const all = { n: 0, covered: 0 };
       let worst = { n: 99, at: '' };
       const glade = hunt.glades![0];
       for (let r = 0; r < G.R; r++)
@@ -77,8 +98,13 @@ describe("the hunters' forest on the built level", () => {
           if (!G.floor[k]) continue;
           const x = G.x0 + c + 0.5;
           const z = G.z0 + r + 0.5;
-          floorN++;
-          if (posts.some((p) => Math.hypot(p.x - x, p.z - z) <= RAD.walk[1])) covered++;
+          const heard = posts.some((p) => Math.hypot(p.x - x, p.z - z) <= RAD.walk[1]) ? 1 : 0;
+          all.n++;
+          all.covered += heard;
+          if (!closed(x, z)) {
+            floorN++;
+            covered += heard;
+          }
           if (r % 2 || c % 2 || Math.hypot(x - glade.pos.x, z - glade.pos.z) < glade.radius + FOREST_HUNT.post.gladeEdge) continue;
           const n = posts.filter((p) => Math.hypot(p.x - x, p.z - z) <= 30).length;
           if (n < worst.n) worst = { n, at: `(${x}, ${z})` };
@@ -108,7 +134,7 @@ describe("the hunters' forest on the built level", () => {
       console.log(
         `FOREST seed ${seed}: ${hunters.length} hunters (moved ${rec.hunters.filter((q) => q.moved > 0).length}, ≤ ${Math.max(...rec.hunters.map((q) => q.moved)).toFixed(1)} m); ` +
           `walk ${walk.len.toFixed(0)} m wakes ${walk.first45} in 45 m / ${walk.woken}; sprint ${sprint.len.toFixed(0)} m wakes ${sprint.first45} / ${sprint.woken}; ` +
-          `covered ${(cov * 100).toFixed(1)} %; worst ${worst.n} within 30 m at ${worst.at}; high tops ${high.length}${high.length ? ': ' + high.join('; ') : ''}; ` +
+          `covered ${(cov * 100).toFixed(1)} % of the floor open to a strike (${((all.covered / all.n) * 100).toFixed(1)} % of all); worst ${worst.n} within 30 m at ${worst.at}; high tops ${high.length}${high.length ? ': ' + high.join('; ') : ''}; ` +
           `hides plantable ≥ ${Math.min(...rec.hunters.map((q) => q.hide)).toFixed(2)}; removed ${rec.removed.solids.length} solids, ${rec.removed.decor} decor (bamboo ${rec.removed.bamboo}, buried outside ${rec.removed.buried}), ${rec.removed.zones.length} thickets`,
       );
       // (no bamboo stem left buried by the forest's ground: within 45 m of the bounds every stem's base is on the final ground)

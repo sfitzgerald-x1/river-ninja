@@ -28,12 +28,8 @@ import type { LegStructures } from './types';
 export const FOREST_HUNT = {
   /** the hunt's id (`Level.hunts`, `ambush.hunt`) */
   id: 1,
-  /** the forest's own new ids start here (the hunters not re-posting a forest phantom's id) */
-  newIds: 2400,
-  /** F1–F5's phantoms: their ids re-posted on the nearest new posts (the lead: nothing retired) */
+  /** F1–F5's phantoms: they go, and nobody has these ids again (a save may know them as dead). The hunters' own are in the design */
   oldIds: [2200, 2201, 2202, 2203, 2204, 2205, 2206, 2207, 2208, 2310, 2311, 2312, 2313, 2314, 2315],
-  /** the hunters' groups: one per lone hunter, one for the nest, from here */
-  groups: 400,
   /** "on a trail": within this of a trail's centre line (the design's measures) */
   trailHalf: 2.5,
   trailWidth: 3.5,
@@ -500,34 +496,19 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     }
     placed.push({ ...at, kind: p.kind, group: p.group, moved: Math.hypot(at.x - p.x, at.z - p.z), di });
   }
-  // ids and groups follow the DESIGN's posts, not the ones placed: the 15 forest phantoms' ids on the nearest design posts
-  // (nearest pairs first), the rest from `newIds` in the design's order (z, then x); groups from `groups` in the design's
-  // order. An omitted post's id and group are retired on that seed only: every other hunter keeps the same id and group
-  // whatever a seed omits (a save's kills stay on the same hunters)
+  // ids and groups are the design's own, written there: a save's kills stay on the same hunters whatever a seed omits, and whoever moves
   const D = FOREST_DESIGN.posts;
-  const pairs: { o: EnemySpawn; di: number; d: number }[] = [];
-  D.forEach((p, di) => old.forEach((o) => pairs.push({ o, di, d: Math.hypot(o.pos.x - p.x, o.pos.z - p.z) })));
-  pairs.sort((a, b) => a.d - b.d || a.o.id - b.o.id || a.di - b.di);
-  const idOfD = new Map<number, number>();
-  const usedOld = new Set<number>();
-  for (const q of pairs) if (!idOfD.has(q.di) && !usedOld.has(q.o.id)) (idOfD.set(q.di, q.o.id), usedOld.add(q.o.id));
-  let nid = F.newIds;
-  D.map((p, di) => ({ p, di })).filter((q) => !idOfD.has(q.di)).sort((a, b) => a.p.z - b.p.z || a.p.x - b.p.x).forEach((q) => idOfD.set(q.di, nid++));
-  const gOf = new Map<number, number>();
-  let g = F.groups;
-  for (const p of D) if (!gOf.has(p.group)) gOf.set(p.group, g++);
-  const idOf = new Map<number, number>(placed.map((p, i) => [i, idOfD.get(p.di)!]));
-  rec.retiredIds = D.map((_, di) => di).filter((di) => !placed.some((p) => p.di === di)).map((di) => idOfD.get(di)!);
+  rec.retiredIds = D.filter((_, di) => !placed.some((p) => p.di === di)).map((p) => p.id);
   const rf = (v: number) => Math.round(v * 1000) / 1000;
-  placed.forEach((p, i) => {
-    const id = idOf.get(i)!;
+  placed.forEach((p) => {
+    const { id, group } = D[p.di];
     const y = feetY(p.x, p.z);
     const w = watch(p.x, p.z);
     const yaw = rf(yawOf({ x: w.x - p.x, y: 0, z: w.z - p.z }));
     const pos = { x: rf(p.x), y, z: rf(p.z) };
-    hunterRecords.push({ leg: 4, id, kind: 'ninja', class: 'phantom', pos, yaw, groupId: gOf.get(p.group)!, ambush: { at: { ...pos }, radius: 4, hunt: F.id } });
-    replaced('enemy', id, old.some((o) => o.id === id) ? undefined : 'added');
-    rec.hunters.push({ id, group: gOf.get(p.group)!, kind: p.kind, x: pos.x, z: pos.z, moved: rf(p.moved), hide: 0 });
+    hunterRecords.push({ leg: 4, id, kind: 'ninja', class: 'phantom', pos, yaw, groupId: group, ambush: { at: { ...pos }, radius: 4, hunt: F.id } });
+    replaced('enemy', id, 'added');
+    rec.hunters.push({ id, group, kind: p.kind, x: pos.x, z: pos.z, moved: rf(p.moved), hide: 0 });
     // its hide: a thicket 3 … 5 m from it, where the most of its 5 × 5 m box is plantable floor (off every trail and every
     // clearing: World Art plants the canes there) — straight behind it (away from the trail it watches) when that ties
     const { x: hx, z: hz, s: hideShare } = hideSpot(p.x, p.z);
@@ -538,7 +519,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     addZone({ leg: 4, id: zoneId(), kind: 'thicket', box: box3(rf(hx - F.hide.size / 2), rf(lo - 0.05), rf(hz - F.hide.size / 2), rf(hx + F.hide.size / 2), rf(hi + 3), rf(hz + F.hide.size / 2)), tag: 'hunter-hide' });
   });
   level.spawns.enemies.splice(insertAt, 0, ...hunterRecords);
-  for (const o of old) if (!placed.some((p) => idOfD.get(p.di) === o.id)) replaced('enemy', o.id, 'removed');
+  for (const o of old) replaced('enemy', o.id, 'removed');
 
   // (5) THE HUNT — and NO SOLID ROCK IN IT (the lead's ruling: on many a player stood where no hunter can arrive). The scatter
   // runs before the stretch, on ground these bounds do not exist on yet, so the forest leaves its rocks out here, by the very
