@@ -15,7 +15,7 @@ export const GARDEN = {
   w4: { x0: -28, x1: 28, z0: 833, z1: 836.5, flights: [-19.5, 25] },
   w4Door: { z0: 833.5, z1: 835.5, head: 73.5 },
   moat: { x0: -28, x1: -24, z0: 836, z1: 868, floor: 65, bank: [841, 862.75], bankX: [-25.3, -22] as [number, number] },
-  east: { x0: 61.5, x1: 62.5, z0: 833, z1: 842 },
+  east: { x0: 61.5, x1: 62.5, z0: 833, z1: 847 },
   // (the lead's ruling: a 12 × 12 clear square, x −41 … −29 by z 836.5 … 849, for the heavy's set-piece; the drawbridge's doorway
   // north of it at z 854 … 858, where the garden's floor north of the pagoda (z > 852.75) meets the bridge's east end)
   hall: { x0: -41, x1: -29, z0: 833, z1: 869, west: [-42, -41] as [number, number], east: [-29, -28] as [number, number], door: { z0: 854, z1: 858, head: 73 } },
