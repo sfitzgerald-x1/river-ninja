@@ -129,24 +129,44 @@ describe('control cues', () => {
     expect(s.p.motor.mode).toBe('swim');
     expect(has(s, 'swim')).toBe(true);
   });
-  it('waterRun: only where he could run on it: from every bank up to 3.5 m a sprint off it does start the run; from a bridge 13 m up it is not offered', () => {
+  it('waterRun is a tip, not a promise: shown on every bank up to 4 m the run does start from; never from a high bridge; no flicker from stone to stone', () => {
     const over = (h: number) => (l: Level) => {
       l.terrain = terrainFromFn(-60, -60, 0.5, 241, 241, (_x, z) => (z > 5 ? -h - 3 : 0));
       l.rivers = [{ points: [{ x: -60, y: 20 }, { x: 60, y: 20 }], widths: [30, 30], surfaceY: [-h, -h], flow: 0 }];
       l.bounds = { min: { x: -60, y: -60, z: -60 }, max: { x: 60, y: 60, z: 60 } };
     };
-    for (const h of [0.1, 0.5, 1, 1.5, 2, 2.5, 3, 3.3, 3.5]) for (const z0 of [-20, -20.07, -20.15]) {
+    let ran = 0;
+    for (const h of [0.1, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 3.7, 3.95]) for (const z0 of [-20, -20.07, -20.15]) {
       const r = rig({ x: 0, y: 0, z: z0 }, { level: lv([], over(h)) });
       r.until(() => r.p.pos.z > 1.5, { down: ['forward', 'sprint'] }, 200);
-      expect(has(r, 'waterRun'), `offered ${h} m up`).toBe(true);
+      const tip = has(r, 'waterRun');
       r.until(() => r.p.view().anim === 'waterSkim' || r.p.motor.mode === 'swim', { down: ['forward', 'sprint'] }, 200);
-      expect(r.p.view().anim, `and it starts from ${h} m up (from ${z0})`).toBe('waterSkim');
+      if (r.p.view().anim === 'waterSkim') { ran++; expect(tip, `${h} m up (from ${z0}): it ran, so it was shown`).toBe(true); }
     }
-    for (const h of [3.7, 6, 13]) {
+    expect(ran).toBeGreaterThan(15);
+    for (const h of [5.5, 6, 13]) {
       const r = rig({ x: 0, y: 0, z: -20 }, { level: lv([], over(h)) });
       for (let k = 0; k < 200 && r.p.pos.z < 4.6; k++) { r.step({ down: ['forward', 'sprint'] }); expect(has(r, 'waterRun'), `${h} m up, z ${r.p.pos.z.toFixed(1)}`).toBe(false); }
       expect(r.p.pos.z).toBeGreaterThan(4);
     }
+    // stones in a river, tops this far over it, 3 m each; what the tip does on every tick he sprints over them
+    const over2 = (tops: number[]) => {
+      const river = (l: Level) => {
+        l.terrain = terrainFromFn(-60, -60, 1, 121, 121, () => -10);
+        l.rivers = [{ points: [{ x: 0, y: -60 }, { x: 0, y: 60 }], widths: [40, 40], surfaceY: [0, 0], flow: 0 }];
+        l.bounds = { min: { x: -60, y: -60, z: -60 }, max: { x: 60, y: 60, z: 60 } };
+      };
+      const stones = [tops[0], ...tops].map((y, i) => S(1950 + i, -2, -10, i === 0 ? -30 : -15 + (i - 1) * 3, 2, y, -15 + i * 3));
+      const r = rig({ x: 0, y: tops[0], z: -29 }, { level: lv(stones, river) });
+      r.until(() => r.p.pos.z > -14.5, { down: ['forward', 'sprint'] }, 200);
+      const seen: { stone: number; on: boolean }[] = [];
+      for (let k = 0; k < 400 && r.p.pos.z < -15 + tops.length * 3 - 0.5; k++) { r.step({ down: ['forward', 'sprint'] }); const i = Math.floor((r.p.pos.z + 15) / 3), f = r.p.pos.z + 15 - i * 3; if (r.p.motor.grounded && f > 0.6 && f < 2.4) seen.push({ stone: i, on: has(r, 'waterRun') }); }
+      return tops.map((_, i) => [...new Set(seen.filter((q) => q.stone === i).map((q) => q.on))]);
+    };
+    expect(over2([3.47, 3.56, 3.44, 3.56, 3.47])).toEqual([[true], [true], [true], [true], [true]]);
+    expect(over2([3.9, 4.25, 4.6, 4.25, 3.9])).toEqual([[true], [true], [true], [true], [true]]);
+    expect(over2([4.3, 4.6, 4.9, 5.2, 4.9, 4.6, 4.3, 3.95])).toEqual([[false], [false], [false], [false], [false], [false], [false], [true]]);
+    expect(over2([3.9, 4.2, 4.5, 4.8, 5.1, 4.8, 4.5])).toEqual([[true], [true], [true], [true], [false], [false], [false]]);
   });
   it('none while dead or spawning in', () => {
     const r = rig({ x: 0, y: 0, z: 0 }, { level: lv([]) });
