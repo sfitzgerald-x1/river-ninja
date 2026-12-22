@@ -3,6 +3,7 @@ import type { Vec3 } from '../core/math';
 import type { EventBus } from '../core/events';
 import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
+import { silentAt } from '../render/vfx/whiteAmbush';
 import { crescent, streak } from '../render/vfx/brush';
 import { PortalWarnings } from '../render/vfx/portals';
 import { CueQueue } from './cues';
@@ -503,7 +504,8 @@ export class InkHud implements Hud {
       }
     }
     // Who a shuriken (E) or Fire (R) would hit right now. A lock-on target wins the throw and keeps its own reticle.
-    const aim = v.throwTarget;
+    // (Never on a white ninja with WHITE_AMBUSH on: the throw still finds him, unmarked.)
+    const aim = v.throwTarget && !silentAt(v.throwTarget) ? v.throwTarget : null;
     if (aim && !v.lockOn) {
       const moved = (aim.x - this.aimX) ** 2 + (aim.y - this.aimY) ** 2 + (aim.z - this.aimZ) ** 2;
       if (this.aimSince < 0 || moved > 1) this.aimSince = time;
@@ -513,7 +515,7 @@ export class InkHud implements Hud {
     } else this.aimSince = -1;
     // Fire's own pick, only when it differs from the throw's (a fat bolt can meet another body first) and a Fire
     // charge is ready now. Projected only when it will be drawn, and only inside the actual viewport.
-    const flame = v.fireTarget;
+    const flame = v.fireTarget && !silentAt(v.fireTarget) ? v.fireTarget : null;
     if (flame && !v.lockOn && fireReady(v) && !(aim && near(flame, aim))) {
       const moved = (flame.x - this.fireX) ** 2 + (flame.y - this.fireY) ** 2 + (flame.z - this.fireZ) ** 2;
       if (this.fireSince < 0 || moved > 1) this.fireSince = time;
