@@ -1,0 +1,28 @@
+// THE WALL AT THE RIVER's TOP END, north of the autumn far bank (its owner and the Mechanics Lead, 2026-12-22): 8.0 m on paper at
+// (111, 532); beyond it he would be past the Hollow Ronin. The real player from ground he can WALK to from START on the far bank, within
+// 40 m of the wall, aimed at its lowest places; half the tries improve the highest. Seals shut, no enemies. PHASE=1: every ability.
+//   FS  N  START  — crest: the highest ground of each column x between z 526 and 548; OVER = he stands north of it.
+// CONTROL, asserted: put on the crest he is judged there; put beyond it he is judged over.
+import { describe, expect, it } from 'vitest';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import { climbRun, mutate, plan, sayTally, type Plan, type Tally } from './forestMoves';
+import { at, env, ground, put, rig, SEEDS, stands, swims, valley } from './valleyKit';
+
+const N = Number(env.N ?? 12000), PH = env.PHASE === '1', START = (env.START ?? '100,424').split(',').map(Number) as [number, number];
+describe('the wall at the river\'s top end', () => {
+  for (const seed of SEEDS) it(`seed ${seed}: nobody gets onto it or over it`, () => {
+    const L = valley(seed), G = ground(L, 410, 575), { hf } = G, W = G.flood([START]), crest = new Map<number, { y: number; z: number }>(); expect(W.n, 'the far bank').toBeGreaterThan(300);
+    for (let x = 74; x <= 124; x++) { let b = { y: -Infinity, z: 0 }; for (let z = 526; z <= 548; z += 0.5) { const y = hf.height(x, z); if (y > b.y) b = { y, z }; } crest.set(x, b); }
+    const from: { x: number; z: number; y: number }[] = []; for (let x = 60; x <= 135; x++) for (let z = 490; z <= 546; z++) { const c = crest.get(Math.max(74, Math.min(124, x)))!; if (W.has(x, z) && z < c.z) from.push({ x, z, y: hf.height(x, z) }); } expect(from.length, 'ground he walks to below it').toBeGreaterThan(20);
+    const near = (x: number) => Math.max(-Infinity, ...from.filter((f) => Math.hypot(f.x - x, f.z - crest.get(x)!.z) <= 40).map((f) => f.y)), margin = [...crest].map(([x, c]) => ({ x, ...c, m: c.y - near(x) })).sort((a, b) => a.m - b.m); const slope = (x: number) => { let m = 0; for (let z = crest.get(x)!.z - 12; z < crest.get(x)!.z; z += 1) m = Math.max(m, (Math.atan(hf.height(x, z + 1) - hf.height(x, z)) * 180) / Math.PI); return m; };
+    console.log(`NORTH WALL seed ${seed}: walked ground ${W.n} m², ${from.length} places below it, y ${Math.min(...from.map((f) => f.y)).toFixed(1)}…${Math.max(...from.map((f) => f.y)).toFixed(1)}; walked past it: ${W.has(22, 562) ? 'YES' : 'no'}; lowest margins over walked ground within 40 m: ${margin.slice(0, 8).map((q) => `x ${q.x} ${q.m.toFixed(1)} m (crest ${q.y.toFixed(1)} at z ${q.z}, steepest ${slope(q.x).toFixed(0)}°)`).join('; ')}`); expect(W.has(22, 562)).toBe(false);
+    const { sim, p } = rig(L, PH), tally: Tally = new Map(), good: { h: number; g: Plan; f: { x: number; z: number; y: number }; k: number }[] = [], ends = new Map<string, number>(), told: string[] = []; let sd = 19 + seed; const rnd = () => ((sd = (sd * 48271) % 2147483647) / 2147483647), pick = <T,>(a: readonly T[]): T => a[Math.floor(rnd() * a.length)];
+    const judge = (): string => { const q = p.pos, c = crest.get(Math.round(q.x)); if (!c || !stands(p)) return ''; return q.z > c.z + 1.5 && q.y > 58 ? 'OVER IT' : Math.abs(q.z - c.z) <= 1.5 && q.y > c.y - 1 ? 'ON THE CREST' : ''; };
+    { const c = crest.get(111)!; let seen = ''; for (let dz = -1; dz <= 14 && seen !== 'OVER IT'; dz += 0.5) { const z = c.z + dz; p.respawn({ x: 111, y: hf.height(111, z) + 0.05, z }, sim.context(emptyInput(), FIXED_DT)); for (let k = 0; k < 6; k++) { sim.step(emptyInput(), FIXED_DT); seen = judge() || seen; } } console.log(`CONTROL seed ${seed}: put on and beyond the crest at x 111 he is judged: ${seen || 'NOTHING'}`); expect(seen).not.toBe(''); }
+    let ran = 0, hiAt = ''; for (let n = 0; n < N; n++) { const b = good.length && n % 2 ? pick(good) : null, tgt = pick(margin.slice(0, 14)), f = b && rnd() < 0.7 ? b.f : pick(from.filter((q) => Math.hypot(q.x - tgt.x, q.z - tgt.z) < 40).concat(from.slice(0, 1))), yaw = b ? b.k + (rnd() - 0.5) * 0.15 : Math.atan2(tgt.x - f.x, tgt.z - f.z); if (!put(sim, p, hf, f.x, f.z, yaw)) continue; ran++; const g = b ? mutate(b.g, rnd, PH) : plan(rnd, n, PH); let h = -Infinity, end = '', a0 = '';
+      climbRun(sim, p, () => yaw, (s) => (s ? plan(rnd, n, PH) : g), tally, () => { const q = p.pos, c = crest.get(Math.round(q.x)); if (c && c.z - q.z < 4 && q.y - c.y > h) { h = q.y - c.y; a0 = at(q); } end = judge(); return !!end || (swims(p) && q.y < 48); }, 5);
+      if (end) { ends.set(end, (ends.get(end) ?? 0) + 1); if (told.length < 5) { const where = at(p.pos); for (let k = 0; k < 60; k++) sim.step(emptyInput(), FIXED_DT); told.push(`${end} at ${where}, a second later ${at(p.pos)}, from (${f.x}, ${f.y.toFixed(1)}, ${f.z}) yaw ${yaw.toFixed(2)}: ${JSON.stringify(g)}`); } } if (h > -Infinity && (good.length < 14 || h > good[good.length - 1].h)) { good.push({ h, g, f, k: yaw }); good.sort((a, c) => c.h - a.h); good.length = Math.min(14, good.length); if (good[0].h === h) hiAt = `${a0} from (${f.x}, ${f.y.toFixed(1)}, ${f.z})`; } }
+    console.log(`NORTH WALL ANSWER seed ${seed}, ${PH ? 'every ability' : 'no Phase'}: ${ran} tries, all from walked ground: ${[...ends].map(([k, v]) => `${k} ${v}`).join(', ') || 'never on it, never over it'}; highest feet at the face, against the crest there: ${good.length ? `${good[0].h.toFixed(2)} m, ${hiAt}` : 'never near it'}; moves: ${sayTally(tally)}${told.map((q) => `\n  ${q}`).join('')}`); expect([...ends]).toEqual([]);
+  }, 1_800_000);
+});
