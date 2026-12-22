@@ -65,6 +65,13 @@ describe('the forecourt (I-1 (v))', () => {
       expect(g.look).toBe('doors');
       expect(g.groups).toEqual([513, 514]);
       expect([g.bar[0].min.x, g.bar[0].max.x, g.bar[0].min.z, g.bar[0].max.z]).toEqual([-5, 5, 934, 935]);
+      // THE FULL HEAL: on this gate, and a player touching the basin (his radius, 0.35 m) from any side stands inside its box
+      const h = g.heal!, bs = F.basin, r = 0.36, mx = (bs.x0 + bs.x1) / 2, mz = (bs.z0 + bs.z1) / 2;
+      expect(h).toBeDefined();
+      for (const [x, z] of [[bs.x0 - r, mz], [bs.x1 + r, mz], [mx, bs.z0 - r], [mx, bs.z1 + r]]) {
+        expect(x > h.min.x && x < h.max.x && z > h.min.z && z < h.max.z, `(${x}, ${z}) at the basin is in the heal box`).toBe(true);
+        expect(F.floor > h.min.y && F.floor < h.max.y).toBe(true);
+      }
       // THE FORECOURT SHRINE (the lead's rows): ≥ 16 m from every post of the five; 3 m of open ground (1.5 m clear of every solid at
       // body height, level floor); HIDDEN FROM BOTH REDS at the gate by the game's own sight test (a blade's eye, 1.55 m, to the
       // head, chest and shins of a body at the resume point ± its radius) with 0.5 m to spare: every line still blocked with the

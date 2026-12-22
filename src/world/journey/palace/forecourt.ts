@@ -54,7 +54,7 @@ export const FORECOURT = {
   /** the eighth barred gate (I-2's records carry ids 1 … 7) */
   gate: { id: 8, bar: { x0: -5, x1: 5, z0: 934, z1: 935, y0: 78, y1: 84 }, court: { x0: -22, x1: 22, z0: 906, z1: 934.5, y0: 77.5, y1: 81 }, groups: [513, 514] },
   /** the full heal at the doors once the five are down (the gate's `heal`, when the contract carries it) */
-  heal: { x0: -8, x1: 8, z0: 929, z1: 934.5, y0: 77.5, y1: 81 },
+  heal: { x0: -12, x1: 12, z0: 929, z1: 934.5, y0: 77.5, y1: 81 }, // (the patio's width: a player at the basin, from any side, is in it)
 };
 
 const BELL_TAG = 'forecourt-bell-dome';
