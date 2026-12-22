@@ -5,10 +5,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
-import { buildJourney } from '../ascent/journey';
+import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { lateBlockProblems } from './lateOrder';
 import { bridgeTop, FALLS_CHERRIES, SUMMER_TOWN, SUMMER_TOWN_ON, tallBoulder, TOWN_TOWERS, type TownGate } from './summerTown';
 import { FALLS_HILL_ON } from '../fallsHill';
+import { OLD_ROAD, TOWN_ROAD_ID, TOWN_TAKES } from './summerRoad';
 
 const build = (on: boolean, seed = 1, shut: TownGate[] = []): Level => {
   SUMMER_TOWN_ON.on = on;
@@ -72,7 +73,11 @@ describe('the walled village (rough version)', () => {
     const was = new Map(a.solids.map((s) => [s.id, s]));
     for (const s of b.solids) if (was.has(s.id)) expect(same(s, was.get(s.id)), `solid ${s.id}`).toBe(true);
     const gone = a.solids.filter((s) => !b.solids.some((q) => q.id === s.id));
-    expect(new Set(gone.map((s) => s.tag))).toEqual(new Set([...new Set(gone.map((s) => s.tag))].filter((t) => ['trunk', 'rock', 'outcrop'].includes(t ?? ''))));
+    // (gone: scenery in the ring's way, and the one farmhouse with everything of its group)
+    const [fx, fz] = TOWN_TAKES.farmhouse;
+    const farm = a.solids.find((s) => s.tag === 'farm-tile' && fx > s.box.min.x && fx < s.box.max.x && fz > s.box.min.z && fz < s.box.max.z)!.group;
+    expect(gone.filter((s) => s.group === farm).length).toBe(a.solids.filter((s) => s.group === farm).length);
+    expect(gone.filter((s) => s.group !== farm && !['trunk', 'rock', 'outcrop'].includes(s.tag ?? '')).map((s) => `${s.id} ${s.tag}`)).toEqual([]);
     expect(b.spawns).toEqual(a.spawns);
     expect(b.checkpoints).toEqual(a.checkpoints);
   }, 120_000);
@@ -170,6 +175,40 @@ describe('the walled village (rough version)', () => {
     }
     expect(was).toBeGreaterThan(0);
   }, 120_000);
+
+  for (const seed of [1, 8])
+    it(`seed ${seed}: one road from the red gate through both gates to the cliff road: dry, gentle, nothing in the way; the walked road is the drawn one`, () => {
+      const l = build(true, seed);
+      const paths = l.paths!.filter((p) => p.leg === 2);
+      expect(paths.filter((p) => OLD_ROAD.includes(p.id))).toEqual([]);
+      const road = paths.filter((p) => p.id === TOWN_ROAD_ID);
+      expect(road.length).toBe(1);
+      const pts = road[0].points;
+      const next = paths.find((p) => p.id === 'cliff-road')!.points[0];
+      expect(Math.hypot(pts[pts.length - 1].x - next.x, pts[pts.length - 1].z - next.z)).toBeLessThan(0.6);
+      const ph = new PhysicsWorld(l);
+      const bad: string[] = [];
+      for (let k = 1; k < pts.length; k++) {
+        const [a, b] = [pts[k - 1], pts[k]];
+        const L = Math.hypot(b.x - a.x, b.z - a.z);
+        for (let s = 0; s < L; s += 0.25) {
+          const [x, z] = [a.x + ((b.x - a.x) * s) / L, a.z + ((b.z - a.z) * s) / L];
+          const y = ph.groundHeight(x, z, a.y + 1).y;
+          const at = `(${x.toFixed(1)}, ${z.toFixed(1)})`;
+          const w = ph.waterAt(x, z);
+          if (w && w.surfaceY > y + 0.02) bad.push(`${at} under water`);
+          if (!ph.isFree(box3(x - 0.9, y + 0.5, z - 0.9, x + 0.9, y + 1.9, z + 0.9))) bad.push(`${at} blocked`);
+          const y2 = ph.groundHeight(x + ((b.x - a.x) / L) * 0.25, z + ((b.z - a.z) / L) * 0.25, a.y + 1).y;
+          if (Math.abs(y2 - y) > 0.41) bad.push(`${at} a step of ${(y2 - y).toFixed(2)} m`);
+        }
+      }
+      expect(bad).toEqual([]);
+      for (const [x, z] of [[-20, 103], [-17, 94], [-23, 112]]) expect(ph.waterAt(x, z), `the lowest terrace is dry at (${x}, ${z})`).toBeNull();
+      expect(ph.waterAt(-12, 103)).not.toBeNull(); // (the one above it is still a paddy)
+      const walked = JOURNEY_PARTS.get(l)!.legs.find((q) => q.leg === 2)!.checks.road;
+      for (const p of pts) expect(walked.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 0.6)).toBe(true);
+      expect(l.solids.filter((s) => s.tag === 'farm-tile' && Math.hypot((s.box.min.x + s.box.max.x) / 2 - TOWN_TAKES.farmhouse[0], (s.box.min.z + s.box.max.z) / 2 - TOWN_TAKES.farmhouse[1]) < 3)).toEqual([]);
+    }, 120_000);
 
   it('cherry trees at the falls cliff: only with the cliff, on the checked spots, none beside a standing trunk (six on seed 1)', () => {
     const near = (l: Level) => l.decor.filter((d) => d.kind === 'blossom' && FALLS_CHERRIES.some(([x, z]) => Math.hypot(d.pos.x - x, d.pos.z - z) < 0.01)).map((d) => [d.pos.x, d.pos.z]);

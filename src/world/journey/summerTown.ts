@@ -20,6 +20,7 @@
 import { box3, type Box3 } from '../../core/math';
 import type { Solid, SolidMaterial } from '../../core/contract';
 import { Parts } from './kit';
+import { BROOK_PLANKS, planksTop, TOWN_ROAD } from './summerRoad';
 import { FALLS_HILL_ON } from '../fallsHill';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import type { JourneyCtx, LegStructures, SolidSpec } from './types';
@@ -238,6 +239,28 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
     if (S.shut.has('main')) slide(box3(M.x - 0.25, S.bridge.top, M.z0, M.x + 0.25, M.head, M.z1), 'wood', 'town-gate-bar', 'town-main-bar');
     if (S.shut.has('exit')) slide(box3(E.x - 0.25, low(E.x - 0.25, E.z0, E.x + 0.25, E.z1) - 0.2, E.z0, E.x + 0.25, E.head, E.z1), 'wood', 'town-gate-bar', 'town-exit-bar');
   }
+  // ------------------------------------------------------------------------------------------------ the road (summerRoad.ts)
+  // its bed clear of trees, bushes and boulders, and the planks that take it over the brook inside the main gate
+  for (const [x, z] of TOWN_ROAD) {
+    P.clear(x - 2.6, z - 2.6, x + 2.6, z + 2.6, { trees: true, undergrowth: true, zones: false });
+    P.clear(x - 3.4, z - 3.4, x + 3.4, z + 3.4, { trees: false, undergrowth: false, zones: false, rocks: true });
+  }
+  {
+    const Q = BROOK_PLANKS;
+    const [x0, x1] = [Q.x - Q.width / 2, Q.x + Q.width / 2];
+    const z1 = Q.line[Q.line.length - 1][0];
+    for (let z: number = Q.line[0][0], k = 0; z < z1 - 1e-6; z += Q.tread, k++) {
+      const top = planksTop(z + Q.tread / 2);
+      P.solid(box3(x0, top - Q.thick, z, x1, top, z + Q.tread), 'wood', { tag: 'bridge-step', key: `town-brook-plank-${k}` });
+    }
+    // (and down to the far bank where it lies lower: each step no higher than the walker's)
+    let top = planksTop(z1);
+    for (let k = 0, z: number = z1; k < 6 && top - P.range(x0, z, x1, z + 0.6).min > 0.3; k++, z += 0.6) {
+      top -= 0.2;
+      P.solid(box3(x0, P.range(x0, z, x1, z + 0.6).min - 0.3, z, x1, top, z + 0.6), 'wood', { tag: 'bridge-step', key: `town-brook-step-${k}` });
+    }
+  }
+
   // ------------------------------------------------------------------------------------------------ boulders beside the ring
   // A boulder is standing ground: one whose top is over `foothold` within `reach` of the ring is a step onto or over its wall
   // (on some seeds the scatter leaves one south of the south wall). Those go; every lower one stays
