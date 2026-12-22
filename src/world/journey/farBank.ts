@@ -24,6 +24,8 @@ export const FAR_BANK = {
   ninja: 2108,
   /** the wood on the far bank: from the river to the foot of the valley's wall */
   far: { z0: 264, z1: 427, xMax: 126, bank: 4.6 },
+  /** nothing below this height: the bank's south end is a cliff (41.5 → 30 m), and its foot is the Empress's side of her line */
+  floor: 38.5,
   /** the ronin's ground (his straight runs along z on the trail), the pair's clearing (centre, radius) */
   duel: { x0: 84, z0: 333, x1: 96, z1: 351 },
   pair: { x: 97, z: 385, r: 4.2 },
@@ -44,11 +46,12 @@ export const FAR_BANK = {
   },
   /** trees: closest two trunks (centre to centre, and never under `gap` + 5 cm bark to bark), bark to any other solid, off the trail's line, off the water; the steepest ground */
   tree: { space: 2.4, gap: 1.6, trail: 2.2, water: 1.6, slope: 45, rim: 2, maple: [1.25, 1.65] as XZ, pine: [1.1, 1.5] as XZ },
-  /** tall scrub where a tree is refused: off the trail by, its size */
-  scrub: { trail: 5, scale: [0.9, 1.3] as XZ },
+  /** tall scrub where a tree is refused: off the trail and the water (the river stays in sight), its size */
+  scrub: { trail: 5, water: 6, scale: [0.9, 1.3] as XZ },
   /** undergrowth: a piece per cell this wide (the hillside, seen from afar only, is thinner); within `low` m of
-   *  the trail's line only ferns, so the way ahead reads */
-  under: { cell: 1.5, hillCell: 2.6, trail: 1.6, low: 4.6 },
+   *  the trail's line only ferns, so the way ahead reads, and the same round each `open` spot (x, z, m: where the user looked
+   *  up the river; the camera stands 6.5 m behind him) */
+  under: { cell: 1.5, hillCell: 2.6, trail: 1.6, low: 4.6, open: [[70, 271, 6]] as [number, number, number][] },
   /** a dense box's top over the highest ground under it, and over any rock a player could jump from inside it (his feet reach 3.83 m) */
   top: { ground: 5.5, rock: 4.4 },
 } as const;
@@ -145,12 +148,13 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
     const gz = Math.max(Math.abs(h(0, 1) - h(0, 0)), Math.abs(h(1, 1) - h(1, 0))) / T.cellSize;
     return (Math.atan(Math.hypot(gx, gz)) * 180) / Math.PI;
   };
-  // (the gates' wood's two rules at a containment line: no trunk on it, no trunk top within a climb of its top)
+  // (no trunk on a containment line. The gates' wood also refuses one whose top is within a climb of the line's: not needed here,
+  // no body stands on these tops — `slideTop` below)
   const g = ctx.info.grid;
   const at = (v: number, n: number) => Math.max(0, Math.min(n - 1, Math.round(v)));
   const contain = (x: number, z: number) => ctx.info.containD[at((z - g.originZ) / g.cellSize, g.rows) * g.cols + at((x - g.originX) / g.cellSize, g.cols)];
-  const sealTop = (x: number, z: number) => ctx.seals.reduce((m, b) => (Math.hypot(Math.max(0, b.min.x - x, x - b.max.x), Math.max(0, b.min.z - z, z - b.max.z)) < 60 ? Math.max(m, b.max.y) : m), -Infinity);
   const routes = ctx.layout.paths.map((p) => ({ pts: p.points.map(([x, , z]): XZ => [x, z]), half: (p.width ?? 0) / 2 }));
+  const low = (x: number, z: number) => offTrail(x, z) < F.under.low || F.under.open.some(([a, b, r]) => Math.hypot(x - a, z - b) < r);
   // ------------------------------------------------------------------------------------------------ the trees
   // Spots thrown over the plan alone, in an order drawn from the seed, none within `space` of an earlier one; THEN each is kept or
   // dropped on its own ground. So a ground edit that drops one tree moves no other.
@@ -174,7 +178,7 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
   // TALL SCRUB in its place (as in the approved gates' wood: decor, no collider, no perch), away from the trail and the water, so a
   // bank where no trunk may stand still reads as wood
   const no = (why: string, x: number, z: number, yaw: number, k: number) => {
-    if (offTrail(x, z) > F.scrub.trail && slope(x, z) <= 45 && !wet(x, z, 1)) {
+    if (offTrail(x, z) > F.scrub.trail && !low(x, z) && slope(x, z) <= 45 && !wet(x, z, F.scrub.water)) {
       P.decor('maple', x, z, { yaw, scale: r3(F.scrub.scale[0] + (F.scrub.scale[1] - F.scrub.scale[0]) * k), tag: 'shrub' });
       count.scrub++;
     }
@@ -199,13 +203,14 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
     if (crowded(x, z, r)) continue;
     cell.set(key(x, z), [...(cell.get(key(x, z)) ?? []), [x, z, r]]);
     const y = th(x, z);
+    if (y < F.floor) continue;
     const why = slope(x, z) > W.slope ? 'slope' : wet(x, z, W.water) ? 'water' : contain(x, z) < W.rim + r ? 'rim' : null;
     if (why) { no(why, x, z, t.b * 6.283, t.a); continue; }
-    if (contain(x, z) <= 33 && sealTop(x, z) - (y + TRUNK_COLUMN_HEIGHT) < 8.5) { no('containment', x, z, t.b * 6.283, t.a); continue; }
     if (routes.some((p) => segD(x, z, p.pts) < p.half + 1.5 + r)) { no('route', x, z, t.b * 6.283, t.a); continue; }
     if (solids.some((s) => Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < W.gap + r)) { no('gap', x, z, t.b * 6.283, t.a); continue; }
     P.decor(kind, x, z, { y, scale, seed, yaw: r3(t.b * 6283) / 1000, tag: 'gates-wood' });
-    P.solid(box3(x - r, y - 0.6, z - r, x + r, y + TRUNK_COLUMN_HEIGHT, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' }).climbable = false;
+    // (its column's top is inside the drawn tree: never a place to stand or a hold — contract, `Solid.slideTop`)
+    Object.assign(P.solid(box3(x - r, y - 0.6, z - r, x + r, y + TRUNK_COLUMN_HEIGHT, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' }), { climbable: false, slideTop: true });
     if (kind === 'pine') count.pines++;
     else count.maples++;
   }
@@ -217,9 +222,9 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
         const q = spot(pass, i, j);
         const x = r3((i + q.next()) * size);
         const z = r3((j + q.next()) * size);
-        if (!where(x, z) || clearing(x, z) || offTrail(x, z) < F.under.trail || slope(x, z) > 45 || wet(x, z, 0.5)) continue;
+        if (!where(x, z) || th(x, z) < F.floor || clearing(x, z) || offTrail(x, z) < F.under.trail || slope(x, z) > 45 || wet(x, z, 0.5)) continue;
         if (solids.some((s) => s.tag !== 'trunk' && x > s.box.min.x - 0.4 && x < s.box.max.x + 0.4 && z > s.box.min.z - 0.4 && z < s.box.max.z + 0.4)) continue;
-        const k = offTrail(x, z) < F.under.low ? 1 : q.next();
+        const k = low(x, z) ? 1 : q.next();
         const yaw = r3(q.range(0, Math.PI * 2));
         if (k < 0.3) P.decor('maple', x, z, { yaw, scale: r3(q.range(0.5, 0.8)), tag: 'shrub' });
         else if (k < 0.55) P.decor('grass', x, z, { yaw, scale: r3(q.range(0.8, 1.25)), tag: 'bush' });
@@ -244,7 +249,7 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
   for (const [x0, z0, x1, z1] of FAR_BANK_DENSE) {
     const gr = P.range(x0, z0, x1, z1);
     const top = rocks.reduce((m, s) => (s.box.max.x > x0 - 1 && s.box.min.x < x1 + 1 && s.box.max.z > z0 - 1 && s.box.min.z < z1 + 1 ? Math.max(m, s.box.max.y + F.top.rock) : m), gr.max + F.top.ground);
-    P.out.zones.push({ kind: 'thicket', box: box3(x0, r3(gr.min - 1), z0, x1, r3(top), z1), tag: 'far-bank', dense: true });
+    P.out.zones.push({ kind: 'thicket', box: box3(x0, r3(Math.max(gr.min - 1, F.floor)), z0, x1, r3(top), z1), tag: 'far-bank', dense: true });
   }
   // ------------------------------------------------------------------------------------------------ the posts (the Mechanics Lead's)
   const red = (id: number, x: number, z: number, look: XZ) => ({ id, kind: 'ninja' as const, class: 'blade' as const, pos: feet(th, x, z), yaw: Math.atan2(look[0] - x, look[1] - z) });

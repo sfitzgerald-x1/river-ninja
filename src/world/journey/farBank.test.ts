@@ -7,6 +7,7 @@ import { emptyInput } from '../../core/input';
 import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
 import { denseDepth } from '../../mechanics/shared/growth';
+import { CLOSURE_OPTS, reachClosure } from '../ascent/closure';
 import { buildJourney } from '../ascent/journey';
 import { FAR_BANK, FAR_BANK_DENSE, FAR_BANK_ON, farBankTrail } from './farBank';
 import { longForm } from './mode';
@@ -85,15 +86,21 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       expect(on.terrain).toEqual(off.terrain);
     });
 
-    it('a body passes between any two trunks (≥ 1.6 m), and none can be climbed', () => {
+    it('a body passes between any two trunks (≥ 1.6 m), and none can be climbed or stood on', () => {
       const trunks = added('solids');
       expect(trunks.length).toBeGreaterThan(300);
       const c = trunks.map((s) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2, r: (s.box.max.x - s.box.min.x) / 2 }));
       const tight = c.filter((a, i) => c.some((b, j) => j > i && Math.hypot(a.x - b.x, a.z - b.z) - a.r - b.r < 1.6));
       expect(tight).toEqual([]);
-      expect(trunks.filter((s) => s.climbable !== false || s.tag !== 'trunk')).toEqual([]);
+      expect(trunks.filter((s) => s.climbable !== false || s.slideTop !== true || s.tag !== 'trunk')).toEqual([]);
       const old = trunks.filter((s) => off.solids.some((o) => Math.max(o.box.min.x - s.box.max.x, s.box.min.x - o.box.max.x, o.box.min.z - s.box.max.z, s.box.min.z - o.box.max.z) < 1.6 - 1e-6));
       expect(old.map((s) => s.id), 'a trunk within 1.6 m of an older solid').toEqual([]);
+    });
+
+    it("nothing of it stands or reaches below the bank: the foot of its south cliff is the Empress's side", () => {
+      expect(added('solids').filter((s) => sim.physics.terrainHeight((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2) < FAR_BANK.floor).map((s) => s.id)).toEqual([]);
+      expect(added('zones').filter((z) => z.box.min.y < FAR_BANK.floor).map((z) => z.id)).toEqual([]);
+      for (let x = 60; x <= 76; x++) for (let z = 262; z <= 270; z++) if (sim.physics.terrainHeight(x, z) < 35) expect(depth(x, z), `(${x}, ${z})`).toBe(0);
     });
 
     it('the growth: at most 150 boxes; none within 11 m of the gates\' road, on the trail, in the clearings or within 3 m of a shrine', () => {
@@ -112,6 +119,35 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       for (const c of on.checkpoints.filter((q) => q.shrine)) for (let a = 0; a < 16; a++) if (depth(c.pos.x + 3 * Math.cos((a * Math.PI) / 8), c.pos.z + 3 * Math.sin((a * Math.PI) / 8)) > 0) bad.push(`shrine ${c.name}`);
       expect([...new Set(bad)]).toEqual([]);
     });
+
+    it('the reach round forts 1–3 only shrinks, each lost cell at a new trunk (the reach model, Phase off)', () => {
+      const cells = (L: Level, id: number) => {
+        const f = L.forts.find((q) => q.id === id)!;
+        const dom = { x0: f.bounds.min.x - 60, z0: f.bounds.min.z - 60, x1: f.bounds.max.x + 60, z1: f.bounds.max.z + 60 };
+        const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((p) => p.x >= dom.x0 && p.x <= dom.x1 && p.z >= dom.z0 && p.z <= dom.z1).map((p) => ({ x: p.x, y: p.y, z: p.z }));
+        const cl = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
+        return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${n.solid?.id ?? -1}`));
+      };
+      const trunks = added('solids');
+      const was = { ...CLOSURE_OPTS };
+      CLOSURE_OPTS.phase = 'never';
+      try {
+        for (const crouch of [false, true])
+          for (const id of [1, 2, 3]) {
+            CLOSURE_OPTS.crouch = crouch;
+            const a = cells(off, id);
+            const b = cells(on, id);
+            const lost = [...a].filter((k) => !b.has(k));
+            const gained = [...b].filter((k) => !a.has(k));
+            const far = lost.filter((k) => { const [x, z] = k.split(',').map((v) => Number(v) + 0.5); return !trunks.some((s) => Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < 0.6); });
+            console.log(`FAR BANK reach, fort ${id} ${crouch ? 'crouched' : 'standing'}: ${a.size} → ${b.size}; newly reached ${gained.length}${gained.length ? ' ' + gained.slice(0, 6).join(' ') : ''}; lost ${lost.length}, not at a trunk ${far.length}`);
+            expect(gained, `fort ${id}: newly reached`).toEqual([]);
+            expect(far, `fort ${id}: lost, no trunk within 0.6 m`).toEqual([]);
+          }
+      } finally {
+        Object.assign(CLOSURE_OPTS, was);
+      }
+    }, T);
 
     it('THE REAL PLAYER: sprinting, the growth slows every way round (≥ 2 s) and each is slower than the road to the same place; the trail is not slowed', () => {
       const rows: string[] = [];

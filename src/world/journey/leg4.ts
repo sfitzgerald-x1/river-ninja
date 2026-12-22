@@ -593,7 +593,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // contiguous block of appended solids (fortress.ts)
   // (one feature with its ground: built only with the fortress ground's late edit — `FORTRESS_GROUND_ON`, as the loop with its)
   if (FORTRESS_GROUND_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFortress(ctx), ninja: FORTRESS.ninja, group: FORTRESS.group }];
-  // THE GATES' WOOD (leg 3's: the user's "more trees and foliage" round the thousand gates), LAST of all: no id moves (leg3.ts)
+  // THE GATES' WOOD (leg 3's: the user's "more trees and foliage" round the thousand gates), after everything built before it: no id moves (leg3.ts)
   const wood = journeyGatesWood(ctx);
   if (GATES_WOOD_ON.on) P.out.late = [...(P.out.late ?? []), { structures: wood, ninja: 0, group: 0 }];
   // THE FAR BANK (leg 3's: every way round the gates' road is thick growth), after the gates' wood: no id moves (farBank.ts)
