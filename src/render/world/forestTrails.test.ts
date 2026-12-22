@@ -17,12 +17,23 @@ for(const seed of [1,2,3]) it(`seed ${seed}: no cane on a trail or leaning over 
   const level=buildJourney(seed), hunt=huntFloor(level)!;
   const paths=new WalkingPaths(level.paths,level.solids,hunt);
   const {roots,area}=plantFloor(level,hunt,new Heightfield(level.terrain),paths);
-  expect(roots.length/4).toBe(Math.round(area));
+  const hunts='plots' in hunt?hunt.plots:[hunt];
+  expect(Math.abs(roots.length/4-area)).toBeLessThanOrEqual(.5*hunts.length);
   const trails=hunt.trails.map(id=>level.paths!.find(p=>p.id===id)!);
   const lines=trails.map(p=>({id:p.id,half:p.width/2,points:trail({...p,surface:'earth'})}));
+  // The motor uses the actual straight segments, not the pigment spline.
+  const segments=trails.flatMap(({id,points})=>{
+    const clear=hunts.find(h=>h.trails.includes(id))!.trailHalf??2.5;
+    return points.slice(1).map((b,i)=>({a:points[i],b,clear}));
+  });
   const over:string[]=[];
   for(let i=0;i<roots.length;i+=4) {
     const x=roots[i],z=roots[i+2],r=roots[i+3];
+    for(const {a,b,clear} of segments) {
+      const dx=b.x-a.x,dz=b.z-a.z;
+      const t=Math.max(0,Math.min(1,((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz||1)));
+      if((x-a.x-t*dx)**2+(z-a.z-t*dz)**2<=clear**2) throw Error(`root inside clear way at ${x},${z}`);
+    }
     const u=(fract(a*r)-.5)*reach, v=(fract(b*r)-.5)*reach, radius=thin+(thick-thin)*r;
     for(const {id,half,points} of lines) for(const q of points) {
       if(Math.hypot(q.x-x,q.z-z)>half+1.6) continue;
