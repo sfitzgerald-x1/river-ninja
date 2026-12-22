@@ -6,6 +6,7 @@
 // the finished ground comes after.
 import type { PostStretchJob } from './ascent/journey';
 import { addBrokenBridge, addForestBridges, BROKEN_BRIDGE, FOREST_BRIDGES, FOREST_BRIDGES_OF } from './forestBridges';
+import { climbRocks } from './climbRocks';
 import { openForestBrook } from './forestBrook';
 import { joinGorgeRiver } from './gorgeRiver';
 import { addStables } from './journey/stables';
@@ -31,5 +32,6 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   valleyRock(level, stretch);
   // (OUR ROCKS, on the finished ground; before the stables, whose test counts what follows them)
   snowRocks(level, stretch); // (the lookout at the cliff's edge)
+  climbRocks(level, stretch); // (the quick line beside the climb)
   addStables(level, parts, stretch);
 };
