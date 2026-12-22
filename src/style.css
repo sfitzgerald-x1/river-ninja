@@ -264,3 +264,54 @@ canvas#overlay {
 }
 @media (prefers-reduced-motion: reduce) { .rn-moregames, .rn-moregames-arrow { transition: none; } .rn-moregames:hover, .rn-moregames:hover .rn-moregames-arrow { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .rn-share { animation: none; opacity: 1; } }
+
+/* The map-update card (updateCard.ts), over the loading screen (z-index 50): a paper sheet, "Start fresh" as the pause
+   screen's ink pill with its red seal, "Continue" as its paper pill. */
+.rn-update {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: rgba(239, 233, 220, 0.86);
+}
+.rn-update-sheet {
+  max-width: 34em;
+  max-height: 100%;
+  overflow: auto;
+  padding: 1.9em 2.2em 1.8em;
+  text-align: center;
+  font: 400 16px/1.45 "Iowan Old Style", Georgia, serif;
+  color: #15120f;
+  background: #f4efe3;
+  border: 1px solid #15120f;
+  border-top: 5px solid #15120f; /* a loaded brush rule */
+  border-radius: 3px;
+  box-shadow: 0 14px 40px rgba(21, 18, 15, 0.22);
+}
+.rn-update h2 { margin: 0; font: 600 1.55em/1.2 "Iowan Old Style", Georgia, serif; letter-spacing: 0.01em; }
+.rn-update p { margin: 0.7em 0 0; font-style: italic; opacity: 0.8; }
+.rn-update p:empty { display: none; }
+.rn-update-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.9em; margin-top: 1.5em; }
+.rn-update button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.62em;
+  min-height: 46px;
+  padding: 0.42em 1.5em;
+  font: 600 1em/1 "Iowan Old Style", Georgia, serif;
+  letter-spacing: 0.05em;
+  color: #15120f;
+  background: transparent;
+  border: 1px solid #15120f;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.rn-update .rn-update-fresh { padding-left: 0.5em; color: #f4efe3; background: #15120f; }
+.rn-update .rn-update-fresh:hover { background: #221c18; }
+.rn-update .rn-update-continue:hover { background: rgba(21, 18, 15, 0.08); }
+.rn-update button:focus { outline: 2px solid #b22a1a; outline-offset: 3px; }
+.rn-update button:disabled { opacity: 0.6; cursor: default; }
+@media (max-height: 380px) { .rn-update-sheet { padding: 0.9em 1.4em; font-size: 14px; } .rn-update-row { margin-top: 0.8em; } }

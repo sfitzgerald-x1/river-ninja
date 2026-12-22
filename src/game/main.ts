@@ -35,8 +35,10 @@ import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart'
 import { Pickups } from './pickups';
 import { ThresholdHeal } from './threshold';
 import { BossPowers } from './bossPowers';
-import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
+import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, searchReturnPose, shrinesOf } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
+import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
+import { askUpdate } from './updateCard';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, provenWins, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
@@ -70,7 +72,8 @@ if (debugStart) applyDebugStart(level, debugStart);
 
 // The run save (user: "Resume from reached village shrines, timer keeps running" · "Reloading the site should start you
 // back at the last checkpoint with the latest timer"). One save per level + seed in localStorage; practice starts never
-// read or write it; ?newrun (or the pause screen's New run) clears it. Applied to the level like a debug start: BEFORE the
+// read or write it (on the public site ?at= and ?skip= are stripped from the address, so such a link is an ordinary run);
+// ?newrun (or the pause screen's New run) clears it. Applied to the level like a debug start: BEFORE the
 // player, enemies, gates and renderers exist (dead spawns removed, beaten forts' seals open, spent pickups gone).
 const PRACTICE = !!debugStart || isPractice(params);
 const storage = ((): SaveStorage | null => {
@@ -83,18 +86,31 @@ const storage = ((): SaveStorage | null => {
 // one writer at a time (Web Locks): the tab holding `river-ninja.run.<level>.<seed>` saves; others play unsaved
 const locks = (navigator as Navigator & { locks?: LockManagerLike }).locks ?? null;
 const store = new RunStore(storage, levelKey(params), PRACTICE, locks);
-const NEW_RUN = params.has('newrun');
-if (NEW_RUN) {
-  store.clear(false); // a fresh run (done once this tab is the writer) that saves as it goes; a reload then resumes it
+// a fresh run (the save is cleared once this tab is the writer) that saves as it goes; a reload then resumes it. Asked by the
+// map-update card, it is for the save the card showed alone: false when another tab has saved since
+const NEW_RUN = store.openNewRun(params.get('newrun'));
+if (params.has('newrun')) {
   const q = new URLSearchParams(location.search);
   q.delete('newrun');
   history.replaceState(null, '', `${location.pathname}${q.toString() ? `?${q}` : ''}${location.hash}`);
 }
 const loaded: RunSave | null = NEW_RUN ? null : store.load();
-const saved = loaded && provenWins(loaded, level);
-// barred gates (Level.barredGates): bars solid from here, so a resume pose is never validated inside one; the saved run's
-// lifted gates start open. Null on a level without any: nothing below runs.
-const barred = level.barredGates?.length ? new BarredGates(sim, { opened: saved ? (saved.opened ?? []) : undefined }) : null;
+const savedRun = loaded && provenWins(loaded, level);
+// barred gates (Level.barredGates): bars solid from here, so neither the shrine of a run carried onto today's map nor a resume
+// pose is ever validated inside one; the saved run's lifted gates start open. Null on a level without any: nothing below runs.
+const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedRun ? (savedRun.opened ?? []) : undefined }) : null;
+// the map has had a big update since this run was saved (mapEdition.ts): the level is built for "Continue" (the run carried
+// onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive)
+const editions = editionsOf(store.key.level);
+const unseen = unseenEditions(savedRun, editions);
+const saved: RunSave | null =
+  savedRun &&
+  carryOver(savedRun, unseen, level, {
+    standable: (id) => searchReturnPose(sim.physics, resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos) !== null,
+    pastBoss: (id, b) => pastUnbeatenBoss(level, resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos, b),
+  });
+// (no card where neither answer could be kept: the run just goes on, and this page writes nothing)
+const answered: Promise<void> = unseen.length && store.canKeep() ? askUpdate(unseen[unseen.length - 1].news, () => playAgain(store.freshRequest())) : Promise.resolve();
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
 const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
 const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
@@ -175,9 +191,9 @@ againBtn.textContent = 'Play again';
 againBtn.hidden = true;
 againBtn.addEventListener('click', () => playAgain());
 /** A fresh run, never a resume: the ?newrun path (loads no save; a reader tab can't clear another tab's save, and doesn't). */
-function playAgain(): void {
+function playAgain(newrun = '1'): void {
   const q = new URLSearchParams(location.search);
-  q.set('newrun', '1');
+  q.set('newrun', newrun);
   location.assign(`${location.pathname}?${q}${location.hash}`);
 }
 document.body.appendChild(againBtn);
@@ -391,6 +407,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
     }
     if (saved) barred?.restore(); // behind the boot veil: gates opened at this load are drawn already open
     runLive = true;
+    if (unseen.length) saveDue = true; // "Continue" was chosen: the save is on today's edition from here, so the card is not shown again
     if (store.role === 'reader') readerNotice(store.readerReason);
     hideBootVeil();
   }
@@ -445,6 +462,7 @@ function buildSave(): RunSave {
     ...(barred ? { opened: barred.openedIds() } : {}),
     savedAt: 0,
     shape: levelShape(level),
+    edition: currentEdition(editions),
   };
 }
 function writeSave(): void {
@@ -862,6 +880,7 @@ void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
   .finally(() => compileTarget?.dispose()) // its last use was the warm-up's compile
   .catch((e) => console.warn('GPU warm-up skipped:', e))
   .then(() => frames(3)) // let the GPU drain the warm-up draw (everything unculled) before the run clock starts
+  .then(() => answered) // the map-update card, when there is one
   .then(() => playerSpawn('start'));
 
 /** Minimal run-end screen (the ink HUD replaces it once it draws HudView.run); the DOM share link sits below it. */
