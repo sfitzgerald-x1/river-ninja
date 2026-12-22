@@ -2,16 +2,18 @@
 // down again; three shurikens from the clearing bring her down; nobody rests on her roof; and the shelf behind her, which leads past the Bandit
 // King, stays out of reach. How the camp stands on every seed: sakuraMaze.built.test.ts.
 import { describe, expect, it } from 'vitest';
-import type { Action, Actor, InputState } from '../core/contract';
+import { cameraPasses, ThirdPersonCamera } from '../core/camera';
+import type { Action, Actor, InputState, Solid } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput, scriptedInput } from '../core/input';
-import { Rng, yawOf, type Vec3 } from '../core/math';
+import { closestPointOnBox, dist3, Rng, yawOf, type Vec3 } from '../core/math';
 import { Sim } from '../core/sim';
 import { BANDIT_AI } from '../mechanics/bandit/bandit';
 import { GroundPlanner } from '../mechanics/bandit/groundPath';
 import { createPlayer } from '../mechanics/player';
 import { inp } from '../mechanics/player/testkit';
 import { chestOf } from '../mechanics/shared/targeting';
+import { COMBAT } from '../mechanics/shared/tuning';
 import { buildJourney } from '../world/ascent/journey';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail } from '../world/journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
@@ -128,10 +130,69 @@ describe('the watchtower camp in the sakura maze', () => {
     expect(up).toBe(true);
   }, 120_000);
 
-  it('three shurikens from the open ground of the clearing kill her, from most places on it', () => {
+  it('three shurikens from the open ground of the clearing kill her, from most places on it; where they do not, he sees why', () => {
     // (thrown through his own input with the game's kit, along the camera's line as the combat tests aim. Not from right under the stair, whose edge
     // is then in the way; and here and there one of the tower's posts is)
-    const [cx, cz, r] = S.clearings.hollow, fail: string[] = [];
+    // THE LEAD: where it does not work, the player must be able to see why. A FAULT is a place where the game's camera, the crosshair on her chest,
+    // sees her chest although the throw's own line (hand to chest, half a shuriken wide) is barred, unless he sees the thing in the way.
+    // HE SEES THE THING IN THE WAY when the point of it nearest to the camera's line to her chest, on the stretch between him and her, is no more than
+    // `PLAIN` from that line and nothing else hides it from the camera.
+    const PLAIN = 0.35, HALF = COMBAT.shurikenRadius;
+    const [cx, cz, r] = S.clearings.hollow, fail: string[] = [], faults: string[] = [], why = new Map<string, number>();
+    const NAMES: Record<string, string> = { 'camp-watch-stair': 'under the stair', 'camp-watch-floor': "the floor's edge", 'camp-watch-post': 'a post', 'camp-watch-roof': 'the roof', 'camp-watch-base': "the tower's base", 'camp-watch-cart': 'a cart', 'camp-watch-palisade': 'the palisade' };
+    const nameOf = (s: Solid | null) => (s ? (NAMES[s.tag ?? ''] ?? s.tag ?? s.material) : 'the ground'), at3 = (q: Vec3) => `(${q.x.toFixed(2)}, ${q.y.toFixed(2)}, ${q.z.toFixed(2)})`;
+    const on = (a: Vec3, b: Vec3, t: number): Vec3 => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
+    /** the point of a solid (null: the ground) nearest to q */
+    const pointOf = (s: Solid | null, q: Vec3): Vec3 => {
+      if (!s) return { x: q.x, y: Math.min(q.y, h(q.x, q.z)), z: q.z };
+      const c = closestPointOnBox(s.box, q);
+      if (s.shape !== 'cylinder') return c;
+      const { min, max } = s.box, mx = (min.x + max.x) / 2, mz = (min.z + max.z) / 2, k = Math.min(1, Math.min(max.x - min.x, max.z - min.z) / 2 / (Math.hypot(q.x - mx, q.z - mz) || 1));
+      return { x: mx + (q.x - mx) * k, y: c.y, z: mz + (q.z - mz) * k };
+    };
+    /** how near the line a…b comes to it (0: through it; looked at every 2 cm), and its own point there */
+    const nearest = (s: Solid | null, a: Vec3, b: Vec3) => {
+      const n = Math.ceil(dist3(a, b) / 0.02);
+      let best = { d: Infinity, p: a };
+      for (let i = 0; i <= n; i++) { const q = on(a, b, i / n), p = pointOf(s, q), d = dist3(p, q); if (d < best.d) best = { d, p }; }
+      return best;
+    };
+    /** what bars the line a…b to a shuriken: the first thing it runs into, else the nearest thing within half its width; `d`: the least clearance */
+    const barring = (a: Vec3, b: Vec3): { s: Solid | null; d: number } | null => {
+      const hit = physics.raycast(a, b);
+      if (hit) return { s: hit.solid, d: 0 };
+      const by = physics.querySolids({ min: { x: Math.min(a.x, b.x) - HALF, y: Math.min(a.y, b.y) - HALF, z: Math.min(a.z, b.z) - HALF }, max: { x: Math.max(a.x, b.x) + HALF, y: Math.max(a.y, b.y) + HALF, z: Math.max(a.z, b.z) + HALF } });
+      const first = [null, ...by].map((s) => ({ s, d: nearest(s, a, b).d })).reduce((p, q) => (q.d < p.d ? q : p));
+      return first.d < HALF ? first : null;
+    };
+    /** the game's camera behind him at `feet`, its own distance, height and shoulder, turned until the crosshair is on `chest` */
+    const lens = (feet: Vec3, chest: Vec3): Vec3 => {
+      const aimed = new ThirdPersonCamera();
+      for (let k = 0; k < 12; k++) { // (turning moves the shoulder, and so the line)
+        aimed.follow(feet, 1, null);
+        const d = { x: chest.x - aimed.target.x, y: chest.y - aimed.target.y, z: chest.z - aimed.target.z };
+        aimed.yaw = yawOf(d);
+        aimed.pitch = Math.max(aimed.minPitch, Math.min(aimed.maxPitch, Math.atan2(d.y, Math.hypot(d.x, d.z))));
+      }
+      const cam = new ThirdPersonCamera();
+      Object.assign(cam, { yaw: aimed.yaw, pitch: aimed.pitch });
+      cam.follow(feet, 1, physics, { passes: cameraPasses }); // (pulled in before a wall or the ground, as main.ts has it)
+      return cam.position;
+    };
+    /** why this throw did not get there: a fault, or what he sees */
+    const judge = (feet: Vec3, from: Vec3, chest: Vec3): { fault: boolean; text: string } => {
+      const bar = barring(from, chest);
+      if (!bar) return { fault: false, text: 'its line was free, she was not where it went' };
+      const eye = lens(feet, chest), off = (q: Vec3) => Math.hypot(q.x - eye.x, q.z - eye.z);
+      /** (a slim trunk between the lens and him is melted; one beyond him is not) */
+      const melted = (s: Solid) => cameraPasses(s) && Math.hypot((s.box.min.x + s.box.max.x) / 2 - eye.x, (s.box.min.z + s.box.max.z) / 2 - eye.z) < off(feet);
+      if (physics.raycast(eye, chest, melted)) return { fault: false, text: `no sight of her either: ${nameOf(bar.s)}` };
+      // (the stretch between him and her: from beside his chest on)
+      const l = dist3(eye, chest), k = ((from.x - eye.x) * (chest.x - eye.x) + (from.y - eye.y) * (chest.y - eye.y) + (from.z - eye.z) * (chest.z - eye.z)) / (l * l);
+      const { d, p } = nearest(bar.s, on(eye, chest, Math.max(0, Math.min(1, k))), chest), seen = physics.raycast(eye, on(eye, p, 0.999), melted);
+      if (d <= PLAIN && (!seen || seen.solid === bar.s)) return { fault: false, text: `in plain view: ${nameOf(bar.s)}` };
+      return { fault: true, text: `${nameOf(bar.s)} (${bar.s ? `${bar.s.tag} ${bar.s.id}` : 'terrain'}), least clearance ${bar.d.toFixed(2)} m of ${HALF}, ${d.toFixed(2)} m from the camera's line${seen && seen.solid !== bar.s ? `, hidden by ${nameOf(seen.solid)}` : ''}, camera ${at3(eye)}` };
+    };
     let n = 0;
     for (let x = cx - r; x <= cx + r; x += 1.5) for (let z = cz - r; z <= K.stair.z0 - 1.5; z += 1.5) {
       if (Math.hypot(x - cx, z - cz) > r - 0.6 || !physics.isFree({ min: { x: x - 0.4, y: h(x, z) + 0.4, z: z - 0.4 }, max: { x: x + 0.4, y: h(x, z) + 1.8, z: z + 0.4 } })) continue;
@@ -145,18 +206,38 @@ describe('the watchtower camp in the sakura maze', () => {
       };
       let [thrown, hits] = [0, 0];
       sim.events.on('hit', (e) => { if (e.targetId === ARCHER) hits++; });
+      /** his shurikens: whence, her chest as each left his hand, where it was last, and what it stuck in (undefined: in nothing) */
+      const flown = new Map<number, { from: Vec3; chest: Vec3; last: Vec3; ate?: Solid | null; reached: boolean }>();
+      sim.events.on('throw', (e) => { if (e.ownerId === p.id) flown.set(e.projectileId, { from: { ...e.pos }, chest: chestOf(she), last: { ...e.pos }, reached: false }); });
+      sim.events.on('projectileImpact', (e) => {
+        const f = flown.get(e.projectileId);
+        if (!f) return;
+        const { pos: q, normal: m } = e, by = (s: number): Vec3 => ({ x: q.x + m.x * s, y: q.y + m.y * s, z: q.z + m.z * s });
+        f.last = { ...q };
+        if (e.onEntity) f.reached = true;
+        else f.ate = physics.raycast(by(0.05), by(-0.05))?.solid ?? null;
+      });
       for (let i = 0; i < 20; i++) { hold(p, at); sim.step(aim([]), FIXED_DT); }
       for (let i = 0; i < secs(4) && she.alive(); i++) {
         const now = i % secs(0.6) === 0 && thrown < 3;
         if (now) thrown++;
         hold(p, at);
         sim.step(aim(now ? ['throw'] : []), FIXED_DT);
+        for (const q of sim.projectiles) { const f = flown.get(q.id); if (f && f.ate === undefined) f.last = { ...q.view().pos }; }
       }
       n++;
-      if (she.alive()) fail.push(`(${x.toFixed(1)}, ${z.toFixed(1)}) ${hits} hits`);
+      if (!she.alive()) continue;
+      const missed = [...flown.values()].filter((f) => !f.reached), said = missed.map((f) => ({ ...judge(at, f.from, f.chest), end: `${f.ate === undefined ? 'in the air' : nameOf(f.ate)} ${at3(f.last)}` }));
+      fail.push(`(${x.toFixed(1)}, ${z.toFixed(1)}) ${hits} hits, the others ended at ${[...new Set(said.map((q) => q.end))].join(' and ') || 'nothing: none missed'}`);
+      const bad = said.filter((q) => q.fault);
+      if (bad.length) faults.push(`${at3(at)}: ${[...new Set(bad.map((q) => q.text))].join('; ')}`);
+      // (a place counts once under each reason)
+      else for (const t of new Set(said.length ? said.map((q) => q.text) : [`${flown.size} thrown, all reached her`])) why.set(t, (why.get(t) ?? 0) + 1);
     }
-    console.log(`WATCH shurikens: three bring her down from ${n - fail.length} of ${n} places; not from ${fail.join(', ') || 'none'}`);
+    console.log(`WATCH shurikens: three bring her down from ${n - fail.length} of ${n} places; not from ${fail.join(', ') || 'none'} | he sees why: ${[...why].map(([t, c]) => `${t} ${c}`).join(', ') || 'none'} | FAULTS, he sees her and not what is in the way: ${faults.length}${faults.length ? `: ${faults.join(' | ')}` : ''}`);
     expect(n).toBeGreaterThan(12);
+    // (soft: neither of the two hides the other)
+    expect.soft(faults, 'he sees her chest, and not what eats the throw').toEqual([]);
     expect((n - fail.length) / n).toBeGreaterThanOrEqual(0.7);
   }, 300_000);
 
