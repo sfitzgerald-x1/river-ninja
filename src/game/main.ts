@@ -86,7 +86,7 @@ if (debugStart) applyDebugStart(level, debugStart);
 // ?newrun (or the pause screen's New run) clears it. Applied to the level like a debug start: BEFORE the
 // player, enemies, gates and renderers exist (dead spawns removed, beaten forts' seals open, spent pickups gone).
 const PRACTICE = !!debugStart || isPractice(params);
-setTrueAmbush(trueAmbushFor(PRACTICE, params)); // white ninjas: no drawn marks, and they arrive in view (?marks=1 in a practice start: the old way)
+setTrueAmbush(trueAmbushFor(PRACTICE, params)); // white ninjas unannounced, and arriving in view: off until the hunters come (whiteAmbush.ts)
 const storage = ((): SaveStorage | null => {
   try {
     return window.localStorage;
