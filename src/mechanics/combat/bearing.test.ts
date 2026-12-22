@@ -10,6 +10,7 @@ import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { TrainingDummy } from '../shared/testing/stubs';
 import { COMBAT } from '../shared/tuning';
+import { AUTO } from './autoTarget';
 import { DEPTH } from './depth';
 import { AT, dummy, makeArena, stepAt, useDepth } from './testing';
 
@@ -89,13 +90,22 @@ describe('§11.10a: soft targeting around the camera bearing only; the lock wins
     w.step(look(w, w.input([], ['attack']), 0));
     return { w, yaw: yawOfDir(w.events('swipe')[0].dir), target: a };
   };
-  it(`a target softHalfAngle − 15° off the crosshair is soft-faced; one softHalfAngle + 15° off is not`, () => {
+  // (user, the newer wish: "make your attacks auto lock on the closest enemy" — one beside the cone is turned to as well,
+  //  autotarget.test.ts; with AUTO off, and with nobody in reach, the look rules as below)
+  it(`a target softHalfAngle − 15° off the crosshair is faced, and one softHalfAngle + 15° off too; with AUTO off that one is not`, () => {
     const inside = (COMBAT.softHalfAngle * 180) / Math.PI - 15;
     const outside = (COMBAT.softHalfAngle * 180) / Math.PI + 15;
     const i = off(inside);
     expect(angDiff(i.yaw, i.target)).toBeLessThan(0.05);
-    const o = off(outside);
-    expect(angDiff(o.yaw, 0)).toBeLessThan(1e-6);
+    const on = off(outside);
+    expect(angDiff(on.yaw, on.target)).toBeLessThan(0.05);
+    AUTO.on = false;
+    try {
+      const o = off(outside);
+      expect(angDiff(o.yaw, 0)).toBeLessThan(1e-6);
+    } finally {
+      AUTO.on = true;
+    }
   });
   it('a locked target behind the camera wins over the camera bearing', () => {
     const w = makeArena(real, AT(-20, 0), 0);
