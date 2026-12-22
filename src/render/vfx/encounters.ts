@@ -10,6 +10,10 @@ const scarlet = new T.Color('#d21e0a'), orange = new T.Color('#ff6721'), ember =
 // Fire keeps the game's palette (scarlet, orange, gold ember; the user kept the ink-stroke shapes but reverted the
 // colour change), drawn as brushed tongues with an ink edge; ash in dry ink.
 const fireInk = new T.Color('#1d1214'), ash = new T.Color('#2a1d1f');
+/** Harmless residue: grey ink and ash, never orange (orange means it burns); a catching patch's deep red. */
+const cinder = new T.Color('#232023'), catchRed = new T.Color('#8a1e14');
+/** Seconds a burnt-out patch leaves its grey scorch (harmless). */
+export const AFTERGLOW = 1.2;
 /** The slam's ink and rim stroke widths, and how far the ribbon shader swells a stroke of width `w`
  * past its scale (its loaded wave: `load·w·wave·0.038`, wave up to 1.44). */
 const shockInk = 0.34, shockRim = 0.07;
@@ -45,6 +49,17 @@ const unit = (v: number) => Math.max(0, Math.min(1, v));
 
 /** Reuse the four VFX streams. A tell never competes with fading cosmetic particles
  * for a stroke slot. Embers and curls are deterministic at a given simulation time. */
+/** The mechanics' own lit test for a patch with a grace (src/mechanics/shared/fire.ts: lit once time + 1e-9 >= born + grace):
+ *  painted lit exactly when it can hurt. */
+export const LIT_EPS = 1e-9;
+/** Seconds of a patch's grace left — 0 exactly when the mechanics count it lit. Their own `lit` (FireZoneView.lit, the
+ *  predicate that admits its damage) when the snapshot carries it, read as-is; else the same test on its age. */
+export const catchingLeft = (patch: Pick<FireZoneView, 'dangerStart' | 'age' | 'lit'>) => {
+  const ds = patch.dangerStart ?? 0;
+  if (patch.lit !== undefined) return patch.lit ? 0 : Math.max(2 * LIT_EPS, ds - patch.age);
+  return patch.age + LIT_EPS >= ds ? 0 : ds - patch.age;
+};
+
 export class Encounters {
   private eye = new T.Vector3(); private right = new T.Vector3(); private up = new T.Vector3();
   private axis = new T.Vector3(); private side = new T.Vector3(); private cross = new T.Vector3();
@@ -79,8 +94,12 @@ export class Encounters {
   support?: (x: number, z: number, nearY: number, out: Support) => void;
   private supportSample: Support = { y: 0, nx: 0, ny: 1, nz: 0 };
   private ground = { x: NaN, y: NaN, z: NaN, nx: 0, ny: 1, nz: 0, heights: new Float32Array(1 + MARK_SPOKES * MARK_RADII.length) };
-  private zones = Array.from({ length: 24 }, () => ({ id: 0, pos: new T.Vector3(), normal: new T.Vector3(),
-    radius: 0, remaining: 0, friendly: false, fresh: false }));
+  /** Live patches; `catching`: seconds left of its grace (`dangerStart`: it cannot hurt yet); `hurt`: how high it hurts
+   *  (low fire is drawn no taller); `cool`: seconds left of a burnt-out patch's harmless grey scorch. */
+  private zones = Array.from({ length: 24 }, () => Encounters.zone());
+  private static zone() {
+    return { id: 0, pos: new T.Vector3(), normal: new T.Vector3(), radius: 0, remaining: 0, friendly: false, fresh: false, catching: 0, hurt: Infinity, cool: 0 };
+  }
   constructor(private camera: T.PerspectiveCamera, private stamps: Batch, private ribbons: Batch, private decals: Batch) {}
 
   begin(time: number) {
@@ -91,17 +110,27 @@ export class Encounters {
   }
   clear() { for (const zone of this.zones) zone.remaining = 0; }
   extinguish(id: number) {
-    for (const zone of this.zones) if (zone.id === id) zone.remaining = 0;
+    for (const zone of this.zones) if (zone.id === id && zone.remaining > 0) this.burnOut(zone);
   }
-  ignite(id: number, pos: Vec3, radius: number, duration: number, friendly: boolean, sample?: GroundSampler) {
-    let slot = this.zones[0];
+  /** A patch stops hurting: an enemy's leaves its grey scorch a moment (harmless, and reading so). */
+  private burnOut(zone: (typeof this.zones)[number]) {
+    zone.remaining = 0; zone.cool = zone.friendly ? 0 : AFTERGLOW;
+  }
+  ignite(id: number, pos: Vec3, radius: number, duration: number, friendly: boolean, sample?: GroundSampler, dangerStart = 0, hurtHeight?: number) {
+    // Its own slot if live; else a free one (a burnt-out scorch only when nothing is free); else the pool GROWS: a live
+    // patch is never overwritten (every patch that can hurt is painted). It only grows, so it allocates rarely.
+    type Zone = (typeof this.zones)[number];
+    let own: Zone | undefined, free: Zone | undefined, scorch: Zone | undefined;
     for (const z of this.zones) {
-      if (z.id === id && z.remaining > 0) { slot = z; break; }
-      if (z.remaining < slot.remaining) slot = z;
+      if (z.remaining > 0) { if (z.id === id) { own = z; break; } continue; }
+      if (z.cool <= 0) free ??= z; else scorch ??= z;
     }
+    let slot = own ?? free ?? scorch;
+    if (!slot) { slot = Encounters.zone(); this.zones.push(slot); }
     const ground = sample?.(pos.x, pos.z, pos.y);
     slot.id = id; slot.remaining = duration; slot.radius = radius; slot.friendly = friendly;
     slot.pos.copy(pos); slot.normal.copy(ground?.normal ?? y); slot.fresh = true;
+    slot.catching = Math.max(0, dangerStart); slot.hurt = hurtHeight !== undefined && hurtHeight > 0 ? hurtHeight : Infinity; slot.cool = 0;
   }
   hazards(dt: number, snapshots?: readonly FireZoneView[], sample?: GroundSampler) {
     // A complete snapshot wins over elapsed-time estimates and missing events.
@@ -113,19 +142,31 @@ export class Encounters {
         for (const zone of this.zones) {
           if (zone.remaining <= 0 || zone.id !== patch.id || zone.pos.distanceToSquared(patch.pos) > 1e-6) continue;
           zone.radius = patch.radius; zone.remaining = patch.duration - patch.age;
-          zone.friendly = patch.faction === 'player'; zone.fresh = true; cached = true; break;
+          zone.friendly = patch.faction === 'player'; zone.fresh = true; cached = true;
+          zone.catching = catchingLeft(patch);
+          zone.hurt = patch.hurtHeight !== undefined && patch.hurtHeight > 0 ? patch.hurtHeight : Infinity;
+          break;
         }
-        if (!cached) this.ignite(patch.id, patch.pos, patch.radius, patch.duration - patch.age, patch.faction === 'player', sample);
+        if (!cached) {
+          this.ignite(patch.id, patch.pos, patch.radius, patch.duration - patch.age, patch.faction === 'player', sample,
+            catchingLeft(patch), patch.hurtHeight);
+        }
       }
-      for (const zone of this.zones) if (!zone.fresh) zone.remaining = 0;
+      for (const zone of this.zones) if (!zone.fresh && zone.remaining > 0) this.burnOut(zone);
     }
     let active = 0;
     for (const zone of this.zones) if (zone.remaining > 0) active++;
     for (const zone of this.zones) {
-      if (zone.remaining <= 0) continue;
-      if (!zone.fresh) zone.remaining -= dt;
+      if (zone.remaining <= 0) {
+        // Burnt out: its harmless grey scorch, fading.
+        if (zone.cool > 0) { zone.cool -= dt; if (zone.cool > 0) this.scorch(zone.pos, zone.radius, zone.normal, zone.cool / AFTERGLOW); }
+        continue;
+      }
+      if (!zone.fresh) { zone.remaining -= dt; zone.catching = Math.max(0, zone.catching - dt); }
       zone.fresh = false;
-      this.fire(zone.pos, zone.radius, zone.normal, zone.remaining, zone.friendly, active > 4);
+      if (zone.remaining <= 0) { this.burnOut(zone); continue; }
+      if (zone.catching > LIT_EPS) this.catching(zone.pos, zone.radius, zone.normal);
+      else this.fire(zone.pos, zone.radius, zone.normal, zone.remaining, zone.friendly, active > 4, zone.hurt);
     }
   }
   private depth(p: T.Vector3) { return this.eye.dot(this.camera.position) - this.eye.dot(p); }
@@ -156,12 +197,13 @@ export class Encounters {
 
   /** A fine continuous hot rim is the exact damage radius. The heavier loaded
    * stroke and windblown vermilion tongues sit inside it, not outside. */
-  fire(pos: Vec3, r: number, normal: Vec3, remaining: number, friendly = false, sparse = false) {
+  fire(pos: Vec3, r: number, normal: Vec3, remaining: number, friendly = false, sparse = false, hurt = Infinity) {
     if (remaining <= 0 || r <= 0) return;
     const n = this.axis.copy(normal).normalize();
     const a = this.side.copy(x).projectOnPlane(n).normalize();
     const center = this.center.copy(pos).addScaledVector(n, 0.067);
-    const t = this.t, heat = 0.45 + 0.55 * unit(remaining * 3);
+    // Full heat for as long as it hurts (it never looks cooler, or safer, than it is); then its grey scorch.
+    const t = this.t, heat = 1;
     this.ring(center, r, n, a, 0, tau, 0.11, ink);
     this.ring(center, r * 0.972, n, a, t, tau, 0.23, friendly ? steel : scarlet, 1, 0.09);
     this.ring(center, r * 0.993, n, a, 1.3 - t * 1.6, tau, 0.072, friendly ? ice : ember, 1, 0.085);
@@ -181,7 +223,8 @@ export class Encounters {
       const phase = (0.88 * t + i * 0.607) % 1;
       const dist = r * (i % 3 ? 0.78 + 0.08 * Math.sin(i * 7) : 0.6 * (i % 7) / 7);
       const tall = 0.55 + 0.45 * ((Math.sin(i * 12.9898) * 43758.5453) % 1 + 1) % 1;
-      const h = (0.34 + (0.5 + 0.22 * Math.sin(i)) * Math.sin(Math.PI * phase)) * heat * (0.6 + 0.7 * tall);
+      // Low fire looks low: no tongue taller than the patch hurts (a player must believe he can jump it).
+      const h = Math.min((0.34 + (0.5 + 0.22 * Math.sin(i)) * Math.sin(Math.PI * phase)) * heat * (0.6 + 0.7 * tall), hurt * 0.95);
       const p = this.p.copy(center).addScaledVector(a, dist * Math.cos(th)).addScaledVector(b, dist * Math.sin(th));
       p.y += h * 0.41;
       const lean = -0.95 * (-Math.sin(th) * ar + Math.cos(th) * br) + 0.12 * Math.sin(th + t * 3);
@@ -191,6 +234,33 @@ export class Encounters {
       // Ash, not smoke puffs: dry flecks of ink drifting up and fading.
       if (i % 2) this.brush(p, Stamp.Brush, 0.22 + 0.2 * phase, 0.06, th * 3, ash, 0.7 * (1 - phase));
       this.brush(p, Stamp.Brush, 0.048 + phase * 0.15, 0.052, 1.2 + 0.28 * Math.sin(i), i % 2 ? ember : ink, 1 - phase);
+    }
+  }
+  /** A patch catching (its grace: it cannot hurt yet): a dark rim and a pulsing deep-red line on its edge, low embers
+   *  winking in it. No tongues, no glow: not burning yet. */
+  private catching(pos: Vec3, r: number, normal: Vec3) {
+    const n = this.axis.copy(normal).normalize(), a = this.side.copy(x).projectOnPlane(n).normalize();
+    const center = this.center.copy(pos).addScaledVector(n, 0.067), t = this.t, pulse = 0.6 + 0.4 * Math.sin(t * 14);
+    this.ring(center, r, n, a, 0, tau, 0.11, ink);
+    this.ring(center, r * 0.985, n, a, t * 0.8, tau, 0.08, catchRed, pulse, 0.08);
+    const b = this.cross.crossVectors(n, a);
+    for (let i = 0; i < 5; i++) {
+      const th = i * 2.39996 + t * 0.7, d = r * (0.3 + 0.12 * i);
+      const p = this.p.copy(center).addScaledVector(a, d * Math.cos(th)).addScaledVector(b, d * Math.sin(th)); p.y += 0.04;
+      this.brush(p, Stamp.Bead, 0.07, 0.07, 0, ember, 0.5 + 0.5 * Math.sin(t * 9 + i * 2.1));
+    }
+  }
+  /** A burnt-out patch's grey scorch and a little ash lifting off it, fading over `k` 1 → 0. Harmless, and reading so:
+   *  grey ink, no rim, no orange. */
+  private scorch(pos: Vec3, r: number, normal: Vec3, k: number) {
+    const n = this.axis.copy(normal).normalize(), a = this.side.copy(x).projectOnPlane(n).normalize();
+    const center = this.center.copy(pos).addScaledVector(n, 0.06), b = this.cross.crossVectors(n, a);
+    this.m.makeBasis(b, a, n).scale(this.scale.set(1.9 * r, 1.9 * r, 1)).setPosition(center);
+    this.decals.add(this.m, cinder, 0.8 * k, Stamp.Spill);
+    for (let i = 0; i < 4; i++) {
+      const th = i * 1.7 + 0.4, d = r * 0.5, rise = (1 - k) * 1.2 + 0.1 * i;
+      const p = this.p.copy(center).addScaledVector(a, d * Math.cos(th)).addScaledVector(b, d * Math.sin(th)); p.y += rise;
+      this.brush(p, Stamp.Brush, 0.16, 0.05, th * 3, ash, 0.6 * k);
     }
   }
   /** One flame-dragon stroke set along `spine[0..n)`, tail first, head last.

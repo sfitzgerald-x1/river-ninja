@@ -23,6 +23,11 @@ const events = new EventBus<GameEvents>(), vfx = new InkVfx(), hud = new InkHud(
 rehearsal(stage); vfx.attach(events); vfx.init(scene, camera); hud.attach(events);
 const characters = new InkCharacterRenderer();
 characters.init(scene);
+// ?warm: the game's load-time GPU warm-up of the VFX's late draw states (the enemy and Shogun tip trails), as the game
+// runs it — apply, one draw, restore — so a capture can check the trails look the same after it.
+if (new URLSearchParams(location.search).has('warm')) {
+  for (const v of vfx.warmVariants()) { v.apply(); stage.renderer.render(scene, camera); v.restore(); }
+}
 pocOverlay(runMode ? 'The ascent · run study' : 'Ink & shadow', runMode ? [
   '<b>1–4</b> Choose boss', '<b>Click</b> Attack · repeat for cleaver throw / Shogun cycle', '<b>B</b> Defeat boss',
   '<b>Q</b> Next boss phase', '<b>Click</b> Strike the bell', '<b>X / R</b> Berserk · Fire', '<b>F</b> Phase · hold WASD to teleport',

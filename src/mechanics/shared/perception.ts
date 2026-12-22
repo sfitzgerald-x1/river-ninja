@@ -245,8 +245,14 @@ export interface AssassinationTarget {
  */
 export function isMajorEnemy(a: Actor): boolean {
   if (a.kind === 'shogun' || (a as { major?: boolean }).major === true) return true;
-  return a.kind === 'ninja' && a.view().ninjaClass === 'heavy';
+  if (a.kind !== 'ninja') return false;
+  // a ninja's class never changes: read it from its view once (perf: building every ninja's view every step for this
+  // was the assassination scan's largest allocation)
+  let heavy = heavyOf.get(a);
+  if (heavy === undefined) heavyOf.set(a, (heavy = a.view().ninjaClass === 'heavy'));
+  return heavy;
 }
+const heavyOf = new WeakMap<Actor, boolean>();
 
 export function findAssassinationTarget(ctx: SimContext, attacker: Actor): AssassinationTarget | null {
   let best: AssassinationTarget | null = null;
