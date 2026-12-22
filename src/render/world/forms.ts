@@ -26,17 +26,30 @@ export function ghostProp(d:Decor,walls:readonly Solid[],bounds:T.Box3) {
     max.y>Math.max(a.y,d.pos.y+.12)&&min.y<b.y);
 }
 
-/** Keep the collision staircase out of both the wood batch and the baked
- * ground washes. A legacy single-box crossing still uses the ordinary kit. */
-export function gateBridge({paths,solids}: Pick<Level,'paths'|'solids'>) {
-  const deck=paths?.find(p=>p.id==='stream-bridge' && p.surface==='boards' && p.leg===3);
+/** Match proxies in each road's own frame. Earlier fork layouts shared
+ * bridge-rail with the stream. The old unsliced stream keeps its plank kit. */
+export function gateBridge({paths,solids}: Pick<Level,'paths'|'solids'>, id:'stream-bridge'|'fork-footbridge'='stream-bridge') {
+  const deck=paths?.find(p=>p.id===id && p.surface==='boards' && p.leg===3);
   if(!deck || deck.points.length!==2) return;
-  const isSlice=(s:Solid)=>s.leg===3 && s.tag==='bridge-slice';
-  const slice=solids.find(isSlice);
+  const [a,b]=deck.points, span=distXZ(a,b);
+  if(!span) return;
+  const dx=(b.x-a.x)/span, dz=(b.z-a.z)/span, fork=id==='fork-footbridge';
+  const parts=new Set<Solid>();
+  let slice:Solid|undefined, sill=false;
+  for(const s of solids) {
+    const rail=s.tag==='bridge-rail' || (fork && s.tag==='fork-rail');
+    if(s.leg!==3 || (!rail && (fork ? s.tag!=='bridge' : s.tag!=='bridge-slice' && s.tag!=='bridge-sill'))) continue;
+    const {min,max}=s.box;
+    const x=(min.x+max.x-a.x-b.x)/2, z=(min.z+max.z-a.z-b.z)/2;
+    const along=Math.abs(x*dx+z*dz), across=Math.abs(x*dz-z*dx);
+    if(along>span/2+(s.tag==='bridge-sill'?1.1:.2) || across>deck.width/2+.4) continue;
+    if(s.tag==='bridge' && (along>.01 || across>.01 || Math.abs(max.y-a.y)>.01)) continue;
+    if(s.tag==='bridge-sill') sill=true;
+    else if(!rail) slice??=s;
+    parts.add(s);
+  }
   if(!slice) return;
-  const sill=solids.some(s=>s.leg===3 && s.tag==='bridge-sill');
-  return {deck,slice,sill,solids:solids.filter(s=>s.leg!==3 ||
-    (s.tag!=='bridge-slice' && s.tag!=='bridge-rail' && s.tag!=='bridge-sill'))};
+  return {deck,slice,sill,solids:solids.filter(s=>!parts.has(s))};
 }
 
 /** Overhangs per side, in metres. The trim straddles the cap's lower seam. */
