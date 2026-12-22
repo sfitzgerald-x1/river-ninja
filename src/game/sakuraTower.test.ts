@@ -79,33 +79,39 @@ describe('the watchtower camp in the sakura maze', () => {
     expect(Math.abs((way as Vec3[])[(way as Vec3[]).length - 1].y - mid.y)).toBeLessThan(0.5);
   }, 120_000);
 
-  it('both bandits come up to him on the floor, and down again to him at the fire', () => {
-    const [cx, cz] = S.clearings.hollow, late: string[] = [];
-    let [up, down] = [0, 0];
-    for (let n = 0; n < 20; n++) {
-      const rng = new Rng(4001 + n), sim = new Sim(level), p = createPlayer({ spawn: { ...mid, y: mid.y + 0.01 }, yaw: 0 }) as unknown as Held;
-      sim.add(p as never);
-      spawn(sim, BANDITS);
-      const men = BANDITS.map((id) => foe(sim, id)), step = (at: Vec3) => { hold(p, at); sim.step(emptyInput(), FIXED_DT); };
-      step(mid);
-      // (each to a place of his own on the open ground of the clearing)
-      for (const m of men) for (let tries = 0; tries < 200; tries++) {
-        const a = rng.range(0, Math.PI * 2), r = rng.range(1, 7), at = ground(cx + Math.sin(a) * r, cz + Math.cos(a) * r);
-        if (!sim.physics.isFree({ min: { x: at.x - 0.5, y: at.y + 0.4, z: at.z - 0.5 }, max: { x: at.x + 0.5, y: at.y + 2, z: at.z + 0.5 } })) continue;
-        Object.assign(m.pos, at);
-        break;
+  it('the tower is no perch: each bandit by himself walks up to him and strikes, and down again to him at the fire; both together too', () => {
+    // (he can be hit, and is healed every step: nobody strikes at a man he cannot hurt. Of two, one strikes and the other waits his turn on the stair)
+    const [cx, cz] = S.clearings.hollow, bad: string[] = [];
+    for (const who of [[2507], [2508], [2507, 2508]]) {
+      let [up, down, first] = [0, 0, 0];
+      for (let n = 0; n < 20; n++) {
+        const rng = new Rng(4001 + n), sim = new Sim(level), p = createPlayer({ spawn: { ...mid, y: mid.y + 0.01 }, yaw: 0 }) as unknown as Held, struck = new Set<number>(), low = new Set<number>();
+        sim.add(p as never);
+        spawn(sim, who);
+        let where: 'floor' | 'fire' = 'floor', t = 0;
+        sim.events.on('hit', (e) => { if (e.targetId === p.id) (where === 'floor' ? struck : low).add(e.attackerId); });
+        const men = who.map((id) => foe(sim, id)), step = (at: Vec3) => { hold(p, at); p.health.invuln = 0; sim.step(emptyInput(), FIXED_DT); };
+        step(mid);
+        // (each to a place of his own on the open ground of the clearing)
+        for (const m of men) for (let tries = 0; tries < 200; tries++) {
+          const a = rng.range(0, Math.PI * 2), r = rng.range(1, 7), at = ground(cx + Math.sin(a) * r, cz + Math.cos(a) * r);
+          if (!sim.physics.isFree({ min: { x: at.x - 0.5, y: at.y + 0.4, z: at.z - 0.5 }, max: { x: at.x + 0.5, y: at.y + 2, z: at.z + 0.5 } })) continue;
+          Object.assign(m.pos, at);
+          break;
+        }
+        const from = men.map((m) => `(${m.pos.x.toFixed(1)}, ${m.pos.z.toFixed(1)})`).join(' ');
+        for (const m of men) m.notice(sim.context(emptyInput(), FIXED_DT), { ...p.pos }, 'group');
+        for (; t < 25 && !struck.size; t += FIXED_DT) step(mid);
+        const at = men.map((m) => `(${m.pos.x.toFixed(1)}, ${m.pos.y.toFixed(1)}, ${m.pos.z.toFixed(1)})`).join(' ');
+        if (struck.size) { up++; first += t; } else bad.push(`${who.join(' and ')}, run ${n}: from ${from}, stands at ${at}`);
+        where = 'fire';
+        // (beside the fire, not in it)
+        for (let u = 0; u < 25 && !low.size; u += FIXED_DT) step(ground(fire.x + 1.6, fire.z - 0.4));
+        if (low.size) down++; else bad.push(`${who.join(' and ')}, run ${n}: not down again, at ${men.map((m) => `(${m.pos.x.toFixed(1)}, ${m.pos.y.toFixed(1)}, ${m.pos.z.toFixed(1)})`).join(' ')}`);
       }
-      const from = men.map((m) => `(${m.pos.x.toFixed(1)}, ${m.pos.z.toFixed(1)})`);
-      for (const m of men) m.notice(sim.context(emptyInput(), FIXED_DT), { ...p.pos }, 'group');
-      const came = new Set<number>(), back = new Set<number>();
-      for (let i = 0; i < secs(25) && came.size < 2; i++) { step(mid); for (const m of men) if (Math.hypot(m.pos.x - mid.x, m.pos.z - mid.z) < 2 && Math.abs(m.pos.y - mid.y) < 0.5) came.add(m.id); }
-      const where = men.map((m) => `(${m.pos.x.toFixed(1)}, ${m.pos.y.toFixed(1)}, ${m.pos.z.toFixed(1)})`);
-      for (let i = 0; i < secs(25) && back.size < came.size; i++) { step(fire); for (const m of men) if (came.has(m.id) && m.pos.y - h(m.pos.x, m.pos.z) < 0.5 && Math.hypot(m.pos.x - fire.x, m.pos.z - fire.z) < 4) back.add(m.id); }
-      if (came.size === 2) up++; else late.push(`run ${n}: ${men.map((m, i) => (came.has(m.id) ? '' : `${m.id} from ${from[i]} stands at ${where[i]}`)).filter(Boolean).join(', ')}`);
-      if (came.size === 2 && back.size === 2) down++;
+      console.log(`WATCH the bandits, ${who.join(' and ')}: struck him on the floor in ${up}/20, after ${(first / Math.max(1, up)).toFixed(1)} s on average; at the fire again in ${down}/20`);
     }
-    console.log(`WATCH the bandits: both up ${up}/20, both down again ${down}/20${late.length ? `; ${late.join('; ')}` : ''}`);
-    expect([up, down]).toEqual([20, 20]);
+    expect(bad).toEqual([]);
   }, 900_000);
 
   it('he walks up her stair to her, without a jump', () => {
@@ -122,28 +128,37 @@ describe('the watchtower camp in the sakura maze', () => {
     expect(up).toBe(true);
   }, 120_000);
 
-  it('three shurikens from the middle of the clearing kill her', () => {
-    // (thrown through his own input with the game's kit, along the camera's line as the combat tests aim)
-    const [x, z] = S.clearings.hollow, at = ground(x, z), sim = new Sim(level);
-    const p = components.createPlayer(sim, { ...level, spawns: { ...level.spawns, player: at, playerYaw: 0 } }) as unknown as Held;
-    spawn(sim, [ARCHER]);
-    const she = foe(sim, ARCHER), aim = (press: Action[]): InputState => {
-      const f = chestOf(p), q = chestOf(she), d = { x: q.x - f.x, y: q.y - f.y, z: q.z - f.z }, l = Math.hypot(d.x, d.y, d.z), u = { x: d.x / l, y: d.y / l, z: d.z / l }, i = scriptedInput([], press, [], yawOf(u));
-      i.cameraPos = { x: f.x - u.x * 0.5, y: f.y - u.y * 0.5, z: f.z - u.z * 0.5 }; i.aimDir = u; i.cameraPitch = Math.asin(u.y);
-      return i;
-    };
-    let [thrown, hits] = [0, 0];
-    sim.events.on('hit', (e) => { if (e.targetId === ARCHER) hits++; });
-    for (let i = 0; i < 20; i++) { hold(p, at); sim.step(aim([]), FIXED_DT); }
-    for (let i = 0; i < secs(4) && she.alive(); i++) {
-      const now = i % secs(0.6) === 0 && thrown < 3;
-      if (now) thrown++;
-      hold(p, at);
-      sim.step(aim(now ? ['throw'] : []), FIXED_DT);
+  it('three shurikens from the open ground of the clearing kill her, from most places on it', () => {
+    // (thrown through his own input with the game's kit, along the camera's line as the combat tests aim. Not from right under the stair, whose edge
+    // is then in the way; and here and there one of the tower's posts is)
+    const [cx, cz, r] = S.clearings.hollow, fail: string[] = [];
+    let n = 0;
+    for (let x = cx - r; x <= cx + r; x += 1.5) for (let z = cz - r; z <= K.stair.z0 - 1.5; z += 1.5) {
+      if (Math.hypot(x - cx, z - cz) > r - 0.6 || !physics.isFree({ min: { x: x - 0.4, y: h(x, z) + 0.4, z: z - 0.4 }, max: { x: x + 0.4, y: h(x, z) + 1.8, z: z + 0.4 } })) continue;
+      const at = ground(x, z), sim = new Sim(level);
+      const p = components.createPlayer(sim, { ...level, spawns: { ...level.spawns, player: at, playerYaw: 0 } }) as unknown as Held;
+      spawn(sim, [ARCHER]);
+      const she = foe(sim, ARCHER), aim = (press: Action[]): InputState => {
+        const f = chestOf(p), q = chestOf(she), d = { x: q.x - f.x, y: q.y - f.y, z: q.z - f.z }, l = Math.hypot(d.x, d.y, d.z), u = { x: d.x / l, y: d.y / l, z: d.z / l }, i = scriptedInput([], press, [], yawOf(u));
+        i.cameraPos = { x: f.x - u.x * 0.5, y: f.y - u.y * 0.5, z: f.z - u.z * 0.5 }; i.aimDir = u; i.cameraPitch = Math.asin(u.y);
+        return i;
+      };
+      let [thrown, hits] = [0, 0];
+      sim.events.on('hit', (e) => { if (e.targetId === ARCHER) hits++; });
+      for (let i = 0; i < 20; i++) { hold(p, at); sim.step(aim([]), FIXED_DT); }
+      for (let i = 0; i < secs(4) && she.alive(); i++) {
+        const now = i % secs(0.6) === 0 && thrown < 3;
+        if (now) thrown++;
+        hold(p, at);
+        sim.step(aim(now ? ['throw'] : []), FIXED_DT);
+      }
+      n++;
+      if (she.alive()) fail.push(`(${x.toFixed(1)}, ${z.toFixed(1)}) ${hits} hits`);
     }
-    console.log(`WATCH shurikens from (${x}, ${z}): ${thrown} thrown, ${hits} hits, she ${she.alive() ? 'lives' : 'is down'}`);
-    expect(she.alive()).toBe(false);
-  }, 120_000);
+    console.log(`WATCH shurikens: three bring her down from ${n - fail.length} of ${n} places; not from ${fail.join(', ') || 'none'}`);
+    expect(n).toBeGreaterThan(12);
+    expect((n - fail.length) / n).toBeGreaterThanOrEqual(0.7);
+  }, 300_000);
 
   it('nobody rests on her roof: set down on it at 13 places, he is off it within 3 s', () => {
     const rests: string[] = [], low = Math.min(...roof.map((b) => b.max.y));

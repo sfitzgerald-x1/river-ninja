@@ -62,7 +62,7 @@ export const SAKURA_MAZE = {
     stair: { x0: 53.4, x1: 59.5, z0: -69.5, z1: -66.5, riser: 0.3 },
     /** along the outside of the bend, `off` from the path's middle, from z `from` on the way down to z `to` on the way on, in short pieces
      *  that overlap (`step`: none leans in nearer than 1.9 m) */
-    palisade: { off: 2.6, high: 3.5, thick: 0.3, from: -98, to: -93, step: 0.5 },
+    palisade: { off: 2.6, high: 3.4, thick: 0.3, from: -98, to: -93, step: 0.5 },
     /** … its one opening: x, z, and no part of it nearer than this */
     opening: [54, -77, 1.7] as readonly [number, number, number],
     /** and a screen just inside it, so the opening shows nothing of the tower */
@@ -91,11 +91,11 @@ export const SAKURA_MAZE = {
     /** … the north one's inner strip stands only at the mouth: behind it is a niche, and there lies the find, out of the archer's sight */
     sides: [[70.0, -74.0, 75.6, -72.6, 5.6, 9.0], [70.0, -72.6, 75.6, -71.2, 5.6, 9.0], [70.0, -68.8, 71.5, -67.4, 5.6, 9.0], [70.0, -67.4, 75.6, -66.0, 5.6, 9.0]] as B6[],
     /** they hide the mouth from the clearing; the way in is round their north end */
-    boulders: [[66.4, -74.6, 67.6, -67.6, 5.8, 8.3], [67.6, -74.6, 70.2, -73.2, 5.8, 8.3]] as B6[],
+    boulders: [[66.4, -74.6, 67.6, -67.6, 5.8, 8.7], [67.6, -74.6, 70.2, -73.2, 5.8, 8.7]] as B6[],
     /** the find, spring's of the four hidden shurikens (701 to 704, fixed for good: runs save them), on a stone of its own: its middle, the stone's side, and its height over the ground under it */
-    find: { id: 701, at: [73.5, -68.3] as P2, side: 0.5, high: 0.5 },
+    find: { id: 701, at: [73.0, -68.2] as P2, side: 0.5, high: 0.5 },
     /** drawn only (an artist's, by its tag), `up` over the floor */
-    candle: { at: [70.7, -70.8] as P2, up: 0.5 },
+    candle: { at: [70.7, -70.8] as P2, up: 1.1 },
     /** (its bends are tight: between boulder and cave there are 2.4 m, and it keeps to their middle) */
     way: [[60.6, -71.2], [63.6, -69.9], [64.8, -67.7], [66.4, -66], [68.2, -66.2], [68.8, -67.6], [68.8, -69.2], [69.6, -70], [71.2, -70]] as P2[],
     bend: 0.8,
