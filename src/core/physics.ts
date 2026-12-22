@@ -939,10 +939,10 @@ export class PhysicsWorld {
     }
   }
 
-  /** Segment raycast against solids and terrain. */
-  raycast(from: Vec3, to: Vec3): RayHit | null {
+  /** Segment raycast against solids and terrain. Solids for which `skip` is true are passed through (the camera). */
+  raycast(from: Vec3, to: Vec3, skip?: (s: Solid) => boolean): RayHit | null {
     const h = this.hitBest;
-    const kind = this.castInto(from, to, h);
+    const kind = this.castInto(from, to, h, false, skip);
     if (kind === RAY_MISS) return null;
     const t = h.t;
     if (kind === RAY_SOLID) {
@@ -1064,7 +1064,7 @@ export class PhysicsWorld {
    * the terrain) / RAY_TERRAIN (t in out.t, the point in out.px, out.ny (y), out.pz).
    */
   /** `terrainOnly`: skip the solids (the caller already knows none is hit; found stays false), terrain march only. */
-  private castInto(from: Vec3, to: Vec3, out: SegHit, terrainOnly = false): number {
+  private castInto(from: Vec3, to: Vec3, out: SegHit, terrainOnly = false, skip?: (s: Solid) => boolean): number {
     const fx = from.x;
     const fy = from.y;
     const fz = from.z;
@@ -1086,6 +1086,7 @@ export class PhysicsWorld {
     const qr = this.qRay;
     if (!terrainOnly) for (let i = 0, n = this.queryInto(q, qr); i < n; i++) {
       const s = qr[i];
+      if (skip?.(s)) continue;
       const ok = s.shape === 'cylinder' ? segCylInto(fx, fy, fz, dx, dy, dz, s, h) : segBoxInto(fx, fy, fz, dx, dy, dz, s.box, h);
       if (ok && (!found || h.t < out.t)) {
         found = true;

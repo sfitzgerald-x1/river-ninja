@@ -2,9 +2,10 @@
 //   world (Level) + mechanics (player, enemies, boss) + renderers (world, characters, VFX, HUD, ink post).
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { PauseControl } from './pauseControl';
-import { ThirdPersonCamera } from '../core/camera';
+import { cemeterySolids } from '../render/world/cemetery';
+import { ThirdPersonCamera, cameraPasses } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
-import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext } from '../core/contract';
+import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext, Solid } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
@@ -35,6 +36,7 @@ import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart'
 import { Pickups } from './pickups';
 import { ThresholdHeal } from './threshold';
 import { BossPowers } from './bossPowers';
+import { CrossingHints, footing, pursued } from './crossingHints';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, searchReturnPose, shrinesOf } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
@@ -57,6 +59,9 @@ const chapter = chapterEnd(level);
 // (src/perf/activationTrace.test.ts compares them step by step with it off and on).
 const sim = new Sim(level, { activation: true });
 const cam = new ThirdPersonCamera();
+/** The cemetery's three old trees are drawn as part of the graves and never fade: they stop the camera like a wall. */
+const graveTrees = cemeterySolids(level.solids);
+const lensPasses = (s: Solid): boolean => cameraPasses(s) && !graveTrees?.has(s);
 const input = new Input(stage.canvas);
 // phone / tablet: floating joystick, tap-to-strike, minimal ink buttons (inactive on desktop)
 const touch = createTouchControls(input, stage.canvas);
@@ -162,6 +167,8 @@ if (debugStart) powers.skip(level, debugStart.fortsBefore, player);
 if (saved) powers.resume(saved, player);
 // the full heal at the Shogun's doors (BarredGate.heal): it hears every lift, so it is built before barred.restore()
 const thresholdHeal = new ThresholdHeal(level, sim.events, sim.physics);
+// the hint at a crossing that needs a power (Level.crossings): when it shows, and which are crossed
+const crossings = new CrossingHints(level.crossings ?? [], sim.events, saved?.crossed);
 components.spawnEnemies(sim, level);
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 await bootStage('planting the forest…', BOOT.scene);
@@ -463,6 +470,7 @@ function buildSave(): RunSave {
     savedAt: 0,
     shape: levelShape(level),
     edition: currentEdition(editions),
+    ...(crossings.crossedIds().length ? { crossed: crossings.crossedIds() } : {}), // (also those of a map without any)
   };
 }
 function writeSave(): void {
@@ -725,6 +733,7 @@ const loop = new Loop({
     if (chapter && run.running && !run.falling && run.view().bosses >= chapter.fortIndex && atDoor(player.pos, chapter.door)) run.completeChapter();
     stepShrines(); // village shrines: the resume point
     if (run.takeResume()) resumeAfterDeath(si);
+    if (level.crossings?.length && crossings.step({ pos: player.pos, alive: player.alive(), ...footing(player.motor), pursued: () => pursued(sim.actors), has: (p) => powers.abilities().includes(p) })) saveDue = true;
     gates.step();
     barred?.step(); // after the resume, so it judges the roster as it now stands
     // after the gates' lifts (`barredGate` is emitted before `gateHeal`); never in a spawn-in or the death beat
@@ -752,7 +761,7 @@ const loop = new Loop({
     if (pv && deathDir && pv.anim === 'dead') pv.deathDir = deathDir;
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     if (vfx) cam.shake = vfx.shakeOffset();
-    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv) });
+    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv), passes: lensPasses });
     stage.applyCamera(cam);
 
     const dt = paused || runEnded ? 0 : frameDt;
