@@ -16,6 +16,10 @@ import type { JourneyCtx, LegStructures } from '../journey/types';
 import { FOREST_LOOP_ON, journeyOf, sealBoxes } from '../relief';
 import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD, LEG4_ROAD_LOOPED } from '../relief.draft';
 import { ascentMainLine, buildAscent } from './build';
+import { STRETCH_OF, stretchJourney, type StretchRecord } from '../stretch';
+/** a leg's post-stretch job: the stretched level, its structure records (moved with it; `ctx.terrain` the stretched ground) and
+ *  the stretch's record (its cuts) — absent with the stretch off */
+export type PostStretchJob = (level: Level, parts: { ctx: JourneyCtx; legs: LegStructures[] }, stretch: StretchRecord | undefined) => void;
 import { chainArc } from '../shrines';
 import { ASCENT } from './layout';
 
@@ -166,6 +170,12 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
   // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
   if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
+  // THE STRETCH (the user's + 100 m; the terrain coder's `stretch.ts`): the finished level, moved north of three cuts
+  stretchJourney(level, P ?? undefined);
+  // THE POST-STRETCH PHASE (the lead's ruling 1a): whatever lives IN a strip or straddles a cut is placed here, in the NEW
+  // coordinates, on the stretched ground — each leg's `postStretch` jobs, in leg order (the journey coder's and the world
+  // coder's to fill; `jz` maps their old numbers). LAST.
+  if (P) for (const s of P.legs) for (const job of (s as LegStructures & { postStretch?: PostStretchJob[] }).postStretch ?? []) job(level, P, STRETCH_OF.get(level));
   return level;
 }
 
