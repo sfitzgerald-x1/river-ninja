@@ -4,7 +4,7 @@ import type { HitInfo } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { angleDiff, distXZ, type Vec3 } from '../../core/math';
 import { findAssassinationTarget, isMajorEnemy } from '../shared/perception';
-import { AMBUSH, BANDIT_KING, KNOCKDOWN } from '../shared/tuning';
+import { AMBUSH, BANDIT_KING, KNOCKDOWN, MOVE } from '../shared/tuning';
 import { arenaLevel, arenaSpawns } from './arena';
 import { BERSERKER as B, type BerserkerAttack } from './index';
 import { alert, at, flat, setup, solid, spawn, zone, type World } from './testkit';
@@ -215,6 +215,29 @@ describe('his three attacks', () => {
     w.run(12, immortal(w, at(0, 0, 0)));
     expect(b.stats).toMatchObject({ rush: 0, chop: 0, springs: 0 });
     expect(b.stats.combo).toBeGreaterThan(1);
+  });
+
+  it('dense growth slows his chase to the limit it puts on the player, and only there', () => {
+    const top = (dense: boolean) => {
+      const level = flat();
+      const c = (x: number, z: number) => ({ x, y: 0, z });
+      level.hunts = [{ id: 1, bounds: [c(-40, -40), c(40, -40), c(40, 40), c(-40, 40)], trails: [], clearings: [], denseOffTrail: dense } as never];
+      const w = setup([spawn(701, at(0, 0, 20))], at(0, 0, 0), level);
+      const b = w.berserkers()[0];
+      w.step();
+      alert(w, b);
+      let v = 0;
+      let z = b.pos.z;
+      until(w, () => distXZ(b.pos, w.player.pos) < 11, 8, () => {
+        immortal(w, at(0, 0, 0))();
+        if (b.debug().action === 'none') v = Math.max(v, Math.abs(z - b.pos.z) / FIXED_DT);
+        z = b.pos.z;
+      });
+      return v;
+    };
+    const open = top(false);
+    expect(open).toBeGreaterThan(B.chaseSpeed * 0.85);
+    expect(top(true) / open).toBeCloseTo(MOVE.dense.run / B.chaseSpeed, 1);
   });
 
   it('a heavy hit early in the warning leaves no lane on the ground; he starts no rush across a shrine', () => {

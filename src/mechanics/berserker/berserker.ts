@@ -28,7 +28,7 @@ import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyAct
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { denseDepth } from '../shared/growth';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
-import { assassinationOpening, canSee, detectionRate, inPlayerView, isPhased, isUnawareForAssassination, stealthOf } from '../shared/perception';
+import { assassinationOpening, canSee, detectionRate, inPlayerView, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed } from '../shared/perception';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
@@ -1292,7 +1292,7 @@ export class BerserkerActor implements EnemyActor {
       this.prog = null;
       return 'arrived';
     }
-    const v = speed * this.variance.speed;
+    const v = walkerSpeed(ctx, this.pos, speed) * this.variance.speed; // (dense growth: the player's own limits)
     if (hazardFor(ctx.physics, this.pos, R, H) && d > 1e-3) {
       // knocked into a hazard: the steerer refuses every way, so straight out
       this.wish = { x: ((goal.x - this.pos.x) / d) * v, z: ((goal.z - this.pos.z) / d) * v };
