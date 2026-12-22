@@ -98,6 +98,19 @@ describe('a red with a guard box', () => {
       expect(n.health.hp, 'the edge itself does no damage').toBe(after);
     }
   });
+  it('stopped at the edge where a post stands: it goes back to where the step began, never into the post', () => {
+    const post: Solid = { id: 9, box: box3(3, 0, 0.1, 5, 5, 1.6), material: 'stone' } as Solid; // (it straddles the edge, z 0.6)
+    const l = yard();
+    const w = setupReal([guard(6155, 2, 3)], at(0, 0, -30), { ...l, solids: [...l.solids, post] }, 0) as unknown as World;
+    w.run(0.1);
+    const n = w.ninjas[0];
+    const from = at(2.4, n.pos.y, 1);
+    n.pos.x = 4; // behind the post, off its ground: the place straight in from here is inside the post
+    n.pos.z = -0.5;
+    (n as unknown as { keepInBox(c: unknown, b: Box3, f: Vec3): void }).keepInBox(w.ctx(), BOX, from);
+    expect(inside(n.pos)).toBe(true);
+    expect([n.pos.x, n.pos.z]).toEqual([2.4, 1]);
+  });
   it('a noise outside brings it to look, only as far as the edge', () => {
     const w = build([guard(6161, 5, 8)], at(6, 0, -30), 0);
     w.ninjas[0].notice(w.ctx(), at(0, 0, -6), 'noise');
