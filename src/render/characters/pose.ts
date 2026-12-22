@@ -1100,6 +1100,7 @@ export class Rig {
   }
   releaseFootLocks() {
     this.contacts.releaseFootLocks();
+    this.berserker?.releaseFootLocks();
   }
   pose(view: CharacterView, dt: number, clothDt = dt, time?: number) {
     if (this.wisp) {
@@ -1415,7 +1416,7 @@ export class Rig {
       if (!fitting || !this.ground) this.bow.pose(v, this.parts);
     }
     if (this.berserker) {
-      this.berserker.rest(v, this, dt);
+      if (!fitting) this.berserker.rest(v, this, dt);
     } else if (a === 'finisher') (this.disciplines ??= new Disciplines()).finishCut(v, this, this.contacts);
     else if (
       (this.boss && (this.variant || this.guard)) ||
@@ -1517,7 +1518,7 @@ export class Rig {
     if (this.variant === 'bandit' && !this.fall?.active) this.fitCord();
     if (fitting) this.ground?.fit(v, this, this.groundSampler, this.bow, this.landing);
     else if (a !== 'launched') this.ground?.reset();
-    if (this.berserker && fitting) this.berserker.rest(v, this, 0);
+    if (this.berserker && fitting) this.berserker.rest(v, this, dt);
     this.guard?.remember(v, this.scene, this.nodes, this.yaw);
   }
 

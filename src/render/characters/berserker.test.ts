@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as T from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { CharacterView } from '../../core/contract';
+import type { CharacterView, GameEvents } from '../../core/contract';
+import { EventBus } from '../../core/events';
+import { InkCharacterRenderer } from './index';
 import { loadLibrary, type Library } from './library';
 import { model } from './model';
 import { Rig } from './pose';
@@ -156,16 +158,62 @@ describe('Berserker', () => {
     rig.dispose();
   });
 
-  it('keeps both weapons off a resting, downed or dead actor and restores them on his feet', () => {
+  it('keeps both cleavers with the fitted hands through falls, recovery and death', () => {
     const { rig, play } = fighter();
-    for (const a of ['sit', 'standUp', 'run', 'hurt', 'stagger', 'knockdown', 'getUp', 'idle', 'finished', 'dead'] as const) {
-      play(a, 30);
+    const { sword, offhand, handL, handR } = rig.parts;
+    play('sit', 30);
+    for (const blade of [sword, offhand]) expect(blade.matrixWorld.determinant()).toBe(0);
+    play('standUp', 48);
+    play('idle', 20);
+    for (const a of ['knockdown', 'getUp', 'idle', 'dead', 'finished', 'dead'] as const) {
+      play(a, a === 'knockdown' ? 42 : a === 'getUp' ? 24 : 60, undefined, tick => {
+        for (const [blade, hand] of [[sword, handR], [offhand, handL]]) {
+          const label = `${a} ${tick} ${blade.name}`;
+          expect(blade.matrixWorld.determinant(), label).toBeCloseTo(0.803 ** 3, 5);
+          expect(pt(blade).distanceTo(pt(hand, 0, 0.078, 0.009)), label).toBeLessThan(0.12);
+          expect(tip(blade).y, label).toBeGreaterThanOrEqual(-0.005);
+        }
+      });
       for (const joint of rig.matrices) expect(joint.elements.every(Number.isFinite)).toBe(true);
-      if (a === 'sit' || a === 'knockdown' || a === 'dead') {
-        for (const blade of [rig.parts.sword, rig.parts.offhand]) expect(blade.matrixWorld.determinant()).toBe(0);
-      }
-      if (a === 'idle') expect(tip(rig.parts.sword).x).toBeLessThan(-0.7);
     }
     rig.dispose();
+  });
+
+  it('replants on wake at the new location without restarting the stride', () => {
+    const { rig, play, v } = fighter();
+    play('run', 17);
+    const stride = rig['berserker']!['steps'];
+    const beat = stride['beat'];
+    const before = [pt(rig.parts.footL), pt(rig.parts.footR)];
+    v.pos.x += 0.9;
+    rig.releaseFootLocks();
+    play('run', 1);
+    expect(stride['beat']).toBe(beat);
+    for (const [i, foot] of [rig.parts.footL, rig.parts.footR].entries()) {
+      expect(Math.abs(pt(foot).x - before[i].x)).toBeLessThan(0.07);
+    }
+    rig.dispose();
+  });
+
+  it('discards the old fort rig before the same spawn id returns', async () => {
+    const { rig, v } = fighter();
+    rig.dispose();
+    const renderer = new InkCharacterRenderer(), events = new EventBus<GameEvents>();
+    renderer.init(new T.Scene());
+    renderer.attach(events);
+    await renderer.ready;
+    const bandit = { ...v, id: 6, ninjaClass: 'bandit' as const };
+    try {
+      renderer.sync([{ ...v, anim: 'dead', hp: 0 }, bandit], 1 / 60, 1);
+      const actors = renderer['actors'];
+      const old = actors.get(v.id)!, other = actors.get(bandit.id)!;
+      events.emit('playerRespawn', { pos: { x: 0, y: 0, z: 0 } });
+      expect(actors.has(v.id)).toBe(false);
+      renderer.sync([v, bandit], 1 / 60, 2);
+      expect(actors.get(v.id)!.rig).not.toBe(old.rig);
+      expect(actors.get(bandit.id)).toBe(other);
+    } finally {
+      renderer.dispose();
+    }
   });
 });

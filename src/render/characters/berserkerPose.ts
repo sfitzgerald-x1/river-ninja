@@ -58,6 +58,10 @@ export class BerserkerPose {
       a !== 'knockdown' && a !== 'getUp' && a !== 'launched';
   }
 
+  releaseFootLocks() {
+    this.steps.releaseFootLocks();
+  }
+
   private cut(g: Grip, s: number, angle: number) {
     // The outer corner sits ahead of the centre line of the steel. Lag
     // the spine so the *edge* passes through centre on the first hit tick.
@@ -86,7 +90,7 @@ export class BerserkerPose {
       this.startLean = this.lean;
       this.startTurn = this.turn;
       for (let i = 0; i < 2; i++) this.from[i].towards(this.hands[i], 1);
-      this.blend = this.previous && this.fighting(this.previous) && a !== 'attack' ? 0 : 1;
+      this.blend = this.previous && this.previous !== 'sit' && this.previous !== 'standUp' && a !== 'attack' ? 0 : 1;
       this.previous = a;
     }
     this.clock += dt;
@@ -145,11 +149,39 @@ export class BerserkerPose {
   }
 
   rest(v: CharacterView, r: Rig, dt: number) {
+    const seated = v.anim === 'sit' || v.anim === 'standUp';
+    const carried = this.previous && this.previous !== 'sit' && this.previous !== 'standUp';
     this.previous = v.anim;
     this.clock += dt;
-    r.parts.sword.matrixWorld.makeScale(0, 0, 0);
-    r.parts.offhand.matrixWorld.makeScale(0, 0, 0);
-    this.ties(r, v.anim !== 'sit' && v.anim !== 'standUp');
+    this.ties(r, !seated);
+    if (seated) {
+      r.parts.sword.matrixWorld.makeScale(0, 0, 0);
+      r.parts.offhand.matrixWorld.makeScale(0, 0, 0);
+      return;
+    }
+
+    // Let the knockback/death clip own both arms. Follow the fitted palms,
+    // rolling each broad face flat beside its hand as it reaches the floor.
+    this.lean = this.turn = 0;
+    for (let i = 0; i < 2; i++) {
+      const hand = i ? r.parts.handL : r.parts.handR;
+      const blade = i ? r.parts.offhand : r.parts.sword;
+      const grip = this.hands[i], side = i ? 1 : -1;
+      grip.wrist.setFromMatrixPosition(hand.matrixWorld);
+      this.point.set(0, 0.078, 0.009).applyMatrix4(hand.matrixWorld);
+      const drop = Math.min(0.48, Math.max(0, this.point.y - 0.055));
+      const target = this.key.key(0, 0, 0, side, -drop, 0.25, -side * 0.25, 0, 1);
+      if (carried) grip.frame.rotateTowards(target.frame, 15 * dt);
+      else grip.frame.copy(target.frame);
+      blade.matrixWorld.makeRotationFromQuaternion(grip.frame).scale(size);
+      // The hand can touch the floor before the wrist has finished rolling.
+      // Support the lower corner of the 1.05 × 0.50 blade, not its centre.
+      const e = blade.matrixWorld.elements;
+      const floor = 0.057 * Math.abs(e[1]) + Math.max(-0.345 * e[5], 0.153 * e[5]) +
+        Math.max(-1.05 * e[9], -0.196 * e[9]);
+      this.point.y = Math.max(this.point.y, floor, 0.05);
+      blade.matrixWorld.setPosition(this.point);
+    }
   }
 
   // Separate pivots avoid another cloth draw. Let the crest flatten into
