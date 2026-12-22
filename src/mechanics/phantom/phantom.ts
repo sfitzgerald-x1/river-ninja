@@ -3731,6 +3731,9 @@ export class PhantomActor implements EnemyActor, Hunter {
       this.huntLed = led;
     }
   }
+  huntNotices(ctx: SimContext, p: Actor): boolean {
+    return this.huntLiving() && this.noticesNow(ctx, p);
+  }
   huntPosNow(): Vec3 {
     return this.pos;
   }

@@ -8,7 +8,8 @@
 import type { Actor, CharacterView, HitInfo, HitResult, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { NO_HIT } from '../shared/damage';
-import { HUNT, HUNT_PUNISH, HUNT_TRUCE, HuntGround, hears, huntsOf, inDisk, membershipFor, paceOfPlayer, type Hunt } from './hunt';
+import { DENSE_FULL_DEPTH, denseDepth } from '../shared/growth';
+import { HUNT, HUNT_LULL, HUNT_PUNISH, HUNT_TRUCE, HuntGround, hears, huntsOf, inDisk, membershipFor, paceOfPlayer, type Hunt } from './hunt';
 import { BODY_SIZE } from '../../core/contract';
 import { ABILITY, COMBAT } from '../shared/tuning';
 /** (BLOCKER 2) his projectiles released while ANY hunt's truce sheltered him: one registry per sim (keyed by its bus) */
@@ -65,6 +66,8 @@ export interface Hunter extends Actor {
   huntStandingAt(t: number): boolean;
   /** (R3) its strike on him has not yet resolved (its tell or its leap) */
   huntTelling(): boolean;
+  /** (HUNT_LULL) would it see or hear him now from where it stands, by the ordinary notice rules? It learns nothing by being asked */
+  huntNotices(ctx: SimContext, p: Actor): boolean;
   /** how its last marked strike ended: 'cut' (its cut resolved), 'his' (his applied hit ended it), 'other'; null while open */
   huntStrikeEnd(): 'cut' | 'his' | 'other' | null;
 }
@@ -145,6 +148,10 @@ export class HuntController {
   waveStarts = 0;
   private lullFrom = 0;
   private lullTravel = 0;
+  /** (HUNT_LULL) what this lull's clock has gained or lost by where he stood (s; exactly 0 with both factors 1) */
+  private lullGain = 0;
+  private noticedAt = -Infinity;
+  private litGround: HuntGround | null = null;
   private lastXZ: { x: number; z: number } | null = null;
   /** direct wakes received between steps (a non-assassination hit), judged at the next step */
   private readonly queued = new Set<Hunter>();
@@ -269,8 +276,27 @@ export class HuntController {
       this.phase = 'lull';
       this.lullFrom = t;
       this.lullTravel = 0;
+      this.lullGain = 0;
       this.stats.lulls++;
     }
+  }
+  /** (HUNT_LULL) how fast the lull runs where he stands now: 1 / the factor of that ground. */
+  private lullRate(ctx: SimContext, living: readonly Hunter[], p: Actor, c: { x: number; z: number }): number {
+    const L = HUNT_LULL;
+    if (L.lit !== 1 && this.lit(ctx).onTrail(c.x, c.z)) return 1 / L.lit;
+    if (L.dense === 1) return 1;
+    if (living.some((h) => h.huntRole() !== 'asleep' && h.huntNotices(ctx, p))) this.noticedAt = ctx.time;
+    return ctx.time - this.noticedAt <= L.noticed + 1e-9 && denseDepth(ctx, p.pos) >= DENSE_FULL_DEPTH - 1e-9 ? 1 / L.dense : 1;
+  }
+  /** The hunt's LIT trails (`main` paths) and the clearings they run through. */
+  private lit(ctx: SimContext): HuntGround {
+    if (!this.litGround) {
+      const main = new Set((ctx.level.paths ?? []).filter((q) => q.main).map((q) => q.id));
+      const trails = this.hunt.trails.filter((id) => main.has(id));
+      const way = new HuntGround(ctx.level, { ...this.hunt, trails, clearings: [] });
+      this.litGround = new HuntGround(ctx.level, { ...this.hunt, trails, clearings: (this.hunt.clearings ?? []).filter((k) => way.onTrail(k.pos.x, k.pos.z)) });
+    }
+    return this.litGround;
   }
   /** Is he (his bounds' centre) inside the hunt's bounds? */
   isInside(p: Actor): boolean {
@@ -495,10 +521,12 @@ export class HuntController {
     if (c) {
       // (a jump of more than 1 m in one step — a respawn, a hazard return — is not travel)
       const d = this.lastXZ ? Math.hypot(c.x - this.lastXZ.x, c.z - this.lastXZ.z) : 0;
-      if (this.phase === 'lull' && d <= 1) this.lullTravel += d;
+      const rate = this.phase === 'lull' && p ? this.lullRate(ctx, living, p, c) : 1;
+      if (this.phase === 'lull' && d <= 1) this.lullTravel += HUNT_LULL.travel ? d * rate : d;
+      if (rate !== 1) this.lullGain += ctx.dt * (rate - 1);
       this.lastXZ = { x: c.x, z: c.z };
     }
-    if (this.phase === 'lull' && (ctx.time - this.lullFrom >= HUNT.waves.lull - 1e-9 || this.lullTravel >= HUNT.waves.lullTravel - 1e-9)) {
+    if (this.phase === 'lull' && (ctx.time - this.lullFrom + this.lullGain >= HUNT.waves.lull - 1e-9 || this.lullTravel >= HUNT.waves.lullTravel - 1e-9)) {
       this.stats.longestLull = Math.max(this.stats.longestLull, ctx.time - this.lullFrom);
       this.phase = 'wave';
       this.waveStarts = 0;
@@ -521,6 +549,7 @@ export class HuntController {
         if (!h.huntFound() && hears(h.huntPost(), h.huntPostYaw(), c, pace, onT)) {
           wakeGroups.add(h.groupId);
           this.stats.notices++;
+          this.noticedAt = ctx.time;
         }
     }
     const direct = (h: Hunter) => (h.huntFound() ? wakeOnly.add(h) : wakeGroups.add(h.groupId));
