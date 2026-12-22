@@ -42,9 +42,14 @@ export function valleyRecess(level: Level, rec?: StretchRecord): void {
   const H = t.heights;
   const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
   const edited = new Set<number>();
-  // (every floor is read before the first vertex moves)
-  const down = R.rows.flatMap(([z, xs]) => xs.map((x): [number, number] => [at(x, z), H[at(R.floor, z)]]));
-  for (const [i, y] of down) if (H[i] > y) (H[i] = y), edited.add(i);
+  // (every floor is read before the first vertex moves; the floor's colour comes with it, the clearing's snow: the steep ones turn to rock again below)
+  const down = R.rows.flatMap(([z, xs]) => xs.map((x): [number, number, number] => [at(x, z), H[at(R.floor, z)], at(R.floor, z)]));
+  for (const [i, y, from] of down)
+    if (H[i] > y) {
+      H[i] = y;
+      edited.add(i);
+      if (t.paint) t.paint[i] = t.paint[from];
+    }
   if (t.paint) {
     const hf = new Heightfield(t);
     for (const i of edited) for (const j of [i, i - 1, i + 1, i - t.cols, i + t.cols]) if (hf.slopeDeg(t.originX + (j % t.cols) * cs, t.originZ + Math.floor(j / t.cols) * cs) > 35) t.paint[j] = 2;
