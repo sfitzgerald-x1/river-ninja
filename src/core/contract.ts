@@ -373,8 +373,10 @@ export interface EnemySpawn {
      *  At each road-trigger check, the prerequisites are clear if no actor corresponding to an authored spawn in any
      *  listed group is still in the sim with HP above zero and neither retired nor gone. Hidden, sleeping, and
      *  phased-out actors with HP count; runtime reinforcements do not. A listed group with no such actor is clear,
-     *  including when all its spawns were removed by save restoration. This is not the barred gate's counted-floor
-     *  test: a living member outside its court still blocks arming.
+     *  including when all its spawns were removed by save restoration. When this group also sets `leash`, a
+     *  listed member counts only while its feet are inside that rectangle, so one knocked out of the court alive does not
+     *  block arming (else the group would never rise, and would hold its court's barred gate shut). Without `leash`, a
+     *  living member blocks arming wherever it is.
      *
      *  On the first check that sees the prerequisites clear, test the player's current feet against the normal road
      *  triggers; a player already inside needs no new crossing. A death, retirement, or removal after that check is
