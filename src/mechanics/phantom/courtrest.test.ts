@@ -1,5 +1,6 @@
 // HE RESTS UP ON A WALL OR A ROOF OF THE GARDEN WHERE ITS WHITES CANNOT REACH HIM (the combat coder's rests, on the built palace): they lose
-// him, give up their search and stand about unaware. He is still in their court: no heart comes back, and their gate stays shut.
+// him and give up their search. He is still in their court: they withdraw and come back, none stands about unaware, no heart comes back, and
+// their gate stays shut.
 import { describe, expect, it } from 'vitest';
 import { BarredGates } from '../../core/barredGates';
 import { ThirdPersonCamera } from '../../core/camera';
@@ -17,11 +18,11 @@ const L = buildJourney(1), WHITES = L.spawns.enemies.filter((e) => e.groupId ===
 function rest(q: B, yaw: number, awake = true) {
   const w = setupReal(WHITES, { ...q, y: q.y + 0.02 }, L, yaw) as B, p = w.player, cam = new ThirdPersonCamera();
   const gates = new BarredGates(w.sim, { warn: () => undefined, error: () => undefined });
-  if (!awake) for (const h of w.phantoms) h.courtAwake = () => false;
+  if (!awake) for (const h of w.phantoms) (h.courtAwake = () => false), (h.giveUp = h.becomeUnaware); // (as it was before both rules)
   Object.assign(p.health, { max: 999, hp: 500 });
   cam.yaw = yaw;
   cam.snap(p.pos, yaw);
-  let hp = 500, back = 0, cuts = 0, unaware = 0;
+  let hp = 500, back = 0, cuts = 0, unaware = 0, any = 0;
   w.sim.events.on('hit', (e: B) => e.targetId === p.id && e.damage > 0 && cuts++);
   const step = () => {
     const i = scriptedInput([], [], [], yaw);
@@ -39,22 +40,56 @@ function rest(q: B, yaw: number, awake = true) {
     back += Math.max(0, p.health.hp - hp);
     hp = p.health.hp;
     if (w.phantoms.every((h: B) => h.awareness() === 'unaware')) unaware += FIXED_DT;
+    if (k > 60 && w.phantoms.some((h: B) => h.awareness() === 'unaware')) any += FIXED_DT;
   }
-  return { back, cuts, unaware, open: gates.isOpen(4) };
+  return { back, cuts, unaware, any, open: gates.isOpen(4) };
 }
 
 describe('a rest in the garden is no way out of its court', () => {
-  it('215 s on W4 and on the pagoda’s roof: no heart back, gate 4 shut; without the rule one does come back on W4', { timeout: 600_000 }, () => {
+  it('215 s on W4 and on the pagoda’s roof: no white ever unaware, no heart back, gate 4 shut; without the rules they are, and one does come back on W4', { timeout: 600_000 }, () => {
     const W4 = at(-1.8, 70.5, 835.3), out: string[] = [];
     const rows = [[W4, 0], [W4, 1], [W4, 2], [W4, 3], [at(-25.3, 72.8, 846.8), 0], [at(-24.8, 72.8, 847.8), 2], [at(-23.3, 72.8, 848.8), 2], [at(-22.8, 72.8, 846.8), 0]] as const;
     for (const [q, f] of rows) {
       const r = rest(q, (f * Math.PI) / 2);
-      out.push(`(${q.x}, ${q.z}) ${f * 90}°: ${r.back} back, ${r.cuts} cuts, both unaware ${r.unaware.toFixed(0)} s`);
-      expect([q.x, f, r.back, r.open]).toEqual([q.x, f, 0, false]);
+      out.push(`(${q.x}, ${q.z}) ${f * 90}°: ${r.back} back, ${r.cuts} cuts, one unaware ${r.any.toFixed(0)} s`);
+      expect([q.x, f, r.back, r.open, r.any]).toEqual([q.x, f, 0, false, 0]);
     }
     const old = rest(W4, Math.PI, false);
     console.log(`[rest] ${out.join(' · ')} | without the rule, W4 180°: ${old.back} back, both unaware ${old.unaware.toFixed(0)} s`);
     expect(old.back).toBeGreaterThan(0);
+  });
+
+  // W4, FIGHT 13 (the palace's bench, and it was so long before): after its leap a white stood with its back to him 0.7 m away, searched
+  // from its own facing, never looked round to him, gave him up and stayed there unaware until the fight was cut off.
+  const behind = (outside: boolean, court = true) => {
+    const him = at(4.1, 70.52, 834.9), es = WHITES.slice(0, 1).map((e) => (court ? e : { ...e, ambush: { ...e.ambush!, leash: undefined } }));
+    const w = setupReal(es, him, L, Math.PI) as B, h = w.phantoms[0] as B, p = w.player;
+    Object.assign(p.health, { max: 999, hp: 500 });
+    w.step();
+    h.notice(w.ctx(), { ...p.pos }, 'group');
+    for (let k = 0; k < 1200 && !(h.alive() && h.seq === 'none' && h.awareness() === 'alert' && !h.withdrawn()); k++) w.step();
+    Object.assign(h.pos, at(4.8, 70.5, 834.9)), Object.assign(h.vel, at(0, 0, 0));
+    h.becomeSearching(w.ctx());
+    h.lastKnown = { ...h.pos };
+    let cuts = 0, unaware = Infinity, gone = Infinity, cut = Infinity;
+    w.sim.events.on('hit', (e: B) => e.targetId === p.id && e.damage > 0 && (cuts++, (cut = Math.min(cut, w.sim.time - t0))));
+    const t0 = w.sim.time;
+    for (let k = 0; k < 60 * 60; k++) {
+      if (gone === Infinity && unaware === Infinity) (h.yaw = h.wantYaw = Math.PI / 2); // (its back stays to him until it gives up)
+      Object.assign(p.pos, outside && k > 30 ? at(4.1, 70.52, 760) : him), Object.assign(p.vel, at(0, 0, 0));
+      w.step();
+      if (h.awareness() === 'unaware') unaware = Math.min(unaware, w.sim.time - t0);
+      if (h.withdrawn()) gone = Math.min(gone, w.sim.time - t0);
+    }
+    return { cuts, unaware, gone, cut };
+  };
+  it('its back to him, 0.7 m away, it finds nobody: it withdraws and cuts him within 12 s; he has left the court, or it has none: it turns unaware as ever', { timeout: 240_000 }, () => {
+    const f = (r: ReturnType<typeof behind>) => `unaware ${r.unaware.toFixed(1)} s, withdrawn ${r.gone.toFixed(1)} s, first cut ${r.cut.toFixed(1)} s, ${r.cuts} cuts`;
+    const a = behind(false), b = behind(true), c = behind(false, false);
+    console.log(`[behind] in its court: ${f(a)} | he has left it: ${f(b)} | no court: ${f(c)}`);
+    expect([a.unaware, a.gone < 10, a.cut < 12]).toEqual([Infinity, true, true]);
+    expect([b.unaware < 10, b.gone]).toEqual([true, Infinity]);
+    expect([c.unaware < 10, c.gone]).toEqual([true, Infinity]);
   });
 
   /** both up in their court and made unaware there, he on W4 (his hearts are held) */

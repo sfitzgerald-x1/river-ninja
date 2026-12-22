@@ -633,6 +633,19 @@ export class PhantomActor implements EnemyActor {
     this.arrived = false;
     this.setAwareness(ctx, 'searching', this.alertReason);
   }
+  /** Its search (or its look at a noise) has found nothing: it turns unaware and goes home. A COURT's risen white does not while he is
+   *  alive inside its court (the Mechanics Lead: one of them lost him 0.7 m behind its back and stood there for good): it WITHDRAWS, and
+   *  comes back by the withdrawn whites' own rules. */
+  private giveUp(ctx: SimContext): void {
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    if (!this.courtBox || !p || !this.nearHome(p.pos) || this.squad?.ambushAt == null || this.seq !== 'none') return this.becomeUnaware(ctx);
+    this.searchT = this.suspTime = 0; // (back again, it has a whole search before it gives up once more)
+    this.arrived = false;
+    this.stim = null;
+    if (this.aware !== 'searching') this.setAwareness(ctx, 'searching', this.alertReason);
+    this.hasPlace();
+    this.perchOut(ctx);
+  }
   private becomeUnaware(ctx: SimContext): void {
     this.releaseSquad();
     this.meter = 0;
@@ -1816,7 +1829,7 @@ export class PhantomActor implements EnemyActor {
     } else {
       this.suspTime += ctx.dt;
       this.lookAround(ctx.dt);
-      if (this.suspTime >= NINJA.suspiciousTime) this.becomeUnaware(ctx);
+      if (this.suspTime >= NINJA.suspiciousTime) this.giveUp(ctx);
     }
   }
 
@@ -1831,7 +1844,7 @@ export class PhantomActor implements EnemyActor {
         this.startLook();
       }
     } else this.lookAround(ctx.dt);
-    if (this.searchT >= NINJA.searchTime) this.becomeUnaware(ctx);
+    if (this.searchT >= NINJA.searchTime) this.giveUp(ctx);
   }
 
   // ---------------------------------------------------------------- alert: ring + the teleport sequence
@@ -2155,6 +2168,8 @@ export class PhantomActor implements EnemyActor {
   private cueUntil = -Infinity;
   /** when, still with no place, it comes back at its post */
   private postAt = Infinity; // (its own clock, from the withdrawal: a cancelled return does not start it again)
+  /** (tests) its cues that no arrival followed: a rise or a return announced and then called off */
+  emptyCues = 0;
   /** returns to strike cancelled since it withdrew */
   private refused = 0;
   /** Its court's group has risen for him and has not let him go (he is still inside the box): his hearts do not come back, though it
@@ -2283,6 +2298,7 @@ export class PhantomActor implements EnemyActor {
   private backToHold(ctx: SimContext): void {
     this.squad?.cancelSlash(this.id);
     if (this.perchReturn && !this.returnPlain) this.refused++;
+    if (this.courtBox && this.perchReturn) this.emptyCues++;
     this.footReturn = false;
     this.perchReturn = false;
     this.returnPlain = false;
