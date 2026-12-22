@@ -64,7 +64,8 @@ export class Battles {
   }
 
   /**
-   * The groups to start over (`reset`) and those whose last member has just fallen (`won`).
+   * The groups to start over (`reset`) and those whose last member has just fallen (`won`). `ctx` is the sim step's own, with its input:
+   * who is in his view as a battle opens is read from the screen it publishes (fovY / aspect).
    * A `reset` is NOT a rewind for heals: the game brings the members back and does not call combat's `forgetKills` for them. Within one
    * life of the world each member heals him at most once, however often its battle starts over; only a death or a reload clears that
    * (else he kills one with a finisher, steps out for ten seconds, and does it again).

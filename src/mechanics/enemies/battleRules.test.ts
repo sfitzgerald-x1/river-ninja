@@ -1,7 +1,7 @@
 // The rules a battle may add: who stands by (Battle.standBy), how it opens (Battle.opening), the ground in place of a leash, and the
 // level check. Real reds and the real player; what they begin is read from the published telegraphs, where they stand from their positions.
 import { describe, expect, it } from 'vitest';
-import type { Battle, EnemySpawn, HitKind, InputState, Level, SimContext } from '../../core/contract';
+import { FIXED_DT, type Battle, type EnemySpawn, type HitKind, type InputState, type Level, type SimContext } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, boxCenter, distXZ, Rng, type Vec3 } from '../../core/math';
 import { battleProblems, heldGround, setBattleAsleep, standsBy } from '../shared/battle';
@@ -124,8 +124,9 @@ describe('one who stands by', () => {
     expect(standsBy(f.w.sim.physics, s), 'won').toBe(false);
   });
   it('he has not noticed the player as it begins: nobody can assassinate him, and the blow that wakes him tells him of the player', () => {
-    // (he stands 1 m before the player with his back to him, the others fight; the control: before it begins he can be assassinated)
-    const f = build([red(A, -2, 6), red(7802, 3, 8), spawn(S, at(0, 0, 1), 0, { groupId: G })], { standBy: [{ id: S, fallen: 1 }] }), s = f.w.ninjas[2];
+    // (he stands 1 m before the sneaking player, who is behind all three; the control: before it begins he can be assassinated)
+    const f = build([[A, -6, 9], [7802, 6, 9], [S, 0, 1]].map(([id, x, z]) => spawn(id, at(x, 0, z), 0, { groupId: G })), { standBy: [{ id: S, fallen: 1 }] }), s = f.w.ninjas[2];
+    for (let i = 0; i < 20; i++) f.w.step({ ...look(f.w), down: { ...look(f.w).down, sneak: true } });
     const target = () => findAssassinationTarget(f.w.ctx(), f.w.player);
     f.b.step(f.w.ctx());
     expect(s.awareness()).toBe('unaware');
@@ -230,9 +231,10 @@ describe('the opening', () => {
   it('on such a phone those beside the picture begin nothing before `alone`', () => {
     const f = build([red(7801, 0, 8), red(7802, -7, 9), red(7803, 7, 9)], { opening: { quiet: 1, first: 7801, alone: 6 } }), { w, b } = f;
     const phone = (): InputState => ({ ...look(w), aimDir: at(0, 0, 1), fovY: PI / 3, aspect: 9 / 19.5 });
+    const seen = () => w.sim.context(phone(), FIXED_DT); // (the runner reads the screen from the step's own input)
     wake(f);
     w.step(phone());
-    b.step(w.ctx());
+    b.step(seen());
     const t0 = w.sim.time, off: string[] = [];
     // (told from the positions of the step before: how far beside the camera's axis, per metre ahead of it)
     let was = new Map(w.ninjas.map((n) => [n.id, { ...n.pos }]));
@@ -245,7 +247,7 @@ describe('the opening', () => {
       Object.assign(w.player.pos, { x: 0, y: 0, z: 0 });
       was = new Map(w.ninjas.map((n) => [n.id, { ...n.pos }]));
       w.step(phone());
-      b.step(w.ctx());
+      b.step(seen());
     }
     expect(tells(f).length).toBeGreaterThan(0);
     expect(off).toEqual([]);
