@@ -17,7 +17,7 @@
 //
 // While its presence is below PHANTOM.hittablePresence (late vanish, gone, early tell) alive() is FALSE: hits, separation,
 // soft / lock targeting and squad pruning all skip it; bounds() stays where its body is (or will be).
-import { LIFT_CLEAR_S, OUT_S } from '../../core/barredGates';
+import { holdsCourt, LIFT_CLEAR_S, OUT_S } from '../../core/barredGates';
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, SimContext } from '../../core/contract';
 import { ACTIVATION, FIXED_DT } from '../../core/contract';
@@ -771,8 +771,9 @@ export class PhantomActor implements EnemyActor {
    *  phased out alike, so hp(), never alive(). With a `leash` it counts only while its feet are inside the court: the full
    *  `court` box, floor band and all, of the barred gate that waits for this group too (a red knocked up onto a gallery no
    *  longer holds that gate, so he may not hold the whites hidden behind it), else the flat rectangle. It stops counting
-   *  after LIFT_CLEAR_S in a row outside, as for the gate: one in the air for a moment still counts. One stuck inside a
-   *  wall for OUT_S stops counting, again as for the gate: a hidden group must never be left unable to rise. */
+   *  after LIFT_CLEAR_S in a row outside, as for the gate: one in the air for a moment still counts. And it stops
+   *  counting the moment the gate stops waiting for it (`holdsCourt`: stuck in a wall, or off the floor he can reach, for
+   *  OUT_S): a hidden group must never be left unable to rise. */
   private prerequisiteLives(ctx: SimContext): boolean {
     const after = this.ambush?.armAfter;
     if (!after) return false;
@@ -781,9 +782,16 @@ export class PhantomActor implements EnemyActor {
     const outside = (a: Actor) => (gate ? !inBoxXZ(gate, a.pos) || a.pos.y < gate.min.y || a.pos.y > gate.max.y : !!box && !inBoxXZ(box, a.pos));
     const listed = new Set<number>();
     for (const e of ctx.level.spawns.enemies) if (e.groupId !== undefined && after.includes(e.groupId)) listed.add(e.id);
-    const holding = ctx.actors.filter(
-      (a) => listed.has(a.id) && a.faction === 'enemy' && a.hp() > 0 && !(a as { retired?: boolean }).retired && !a.gone?.() && !lasting(ARM_OUT, ctx, a, outside(a), LIFT_CLEAR_S) && !lasting(ARM_EMBEDDED, ctx, a, embedded(ctx, a), OUT_S), // (filter: every member's clocks run)
-    );
+    const holds = (a: Actor): boolean => {
+      const out = outside(a);
+      const left = lasting(ARM_OUT, ctx, a, out, LIFT_CLEAR_S);
+      // (the gate's own answer, on its own clock: stuck, or off the floor he can reach, for OUT_S; a court with no gate to
+      //  hold shut has only the wall check)
+      const here = gate ? holdsCourt(ctx, gate, a) : !lasting(ARM_EMBEDDED, ctx, a, embedded(ctx, a), OUT_S);
+      return out ? !left : here;
+    };
+    // (filter, not some: every member's clocks run)
+    const holding = ctx.actors.filter((a) => listed.has(a.id) && a.faction === 'enemy' && a.hp() > 0 && !(a as { retired?: boolean }).retired && !a.gone?.() && holds(a));
     return holding.length > 0;
   }
   /** (`ambush.leash`) Is a court's re-arm spent? Its circle covers the whole court — often its shrine and the ground outside
