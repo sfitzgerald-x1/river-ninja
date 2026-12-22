@@ -86,6 +86,19 @@ function towerBoxes(l: Level, group: number) {
 }
 
 describe('validateLevel', () => {
+  it('a ronin (class wanderer) beside a resume shrine in clear line, or posted outside his own ground, is reported; a lawful one and a level without one are not', () => {
+    // (the shrine at (0, -76), open ground north of it)
+    const ronin = (l: Level, z: number, ground?: Level['spawns']['enemies'][number]['ground']) => {
+      l.checkpoints[0].shrine = true;
+      l.spawns.enemies.push({ ...l.spawns.enemies[0], id: 50, class: 'wanderer', pos: { x: 0, y: 0, z }, patrol: undefined, ground });
+    };
+    const says = (fn: (l: Level) => void) => broken(fn).filter((q) => q.includes('ronin'));
+    expect(says((l) => ronin(l, -66))).toEqual([expect.stringMatching(/ronin 50: post \(0\.0, -66\.0\) is 10\.0 m from shrine/)]);
+    expect(says((l) => ronin(l, -30))).toEqual([]); // (46 m)
+    expect(says((l) => ronin(l, -30, [box3(10, -1, -40, 20, 4, -20)]))).toEqual([expect.stringMatching(/ronin 50: post \(0\.0, -30\.0\) lies outside his own ground/)]);
+    expect(says((l) => { l.checkpoints[0].shrine = true; })).toEqual([]);
+  });
+
   it('thickets: every thicket zone is dense bamboo; every dense grove has one', () => {
     expectProblem((l) => l.zones.push({ id: 9980, kind: 'thicket', box: box3(-90, -1, 60, -80, 4, 70) }), /thicket 9980: 0 bamboo canes/);
     expectProblem((l) => {

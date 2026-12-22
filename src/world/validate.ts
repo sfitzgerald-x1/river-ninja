@@ -1,5 +1,6 @@
 // validateLevel: human-readable problems with a Level; [] = valid. Rules: docs/mechanics/plan.md §6 + the world brief.
 import { pursuitAuthoringErrors } from '../mechanics/phantom/phantom';
+import { roninPostProblems } from '../mechanics/wanderer/placement';
 import type { Fort, Level, River, Solid } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
@@ -134,6 +135,8 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   // ambush member of a pursuing group pursues, names the SAME pursuePath, and it resolves to exactly one path — else a report
   // (at run time such a group falls back to the leashed ambush)
   out.push(...pursuitAuthoringErrors(level).map((e) => `pursuit: ${e}`));
+  // the ronin's posts (his coder's rule): out of clear line of every resume shrine, or 36 m from it, and inside the ground the level drew for him
+  out.push(...roninPostProblems(level, phys));
   out.push(...rockDecorProblems(level, phys));
   // natural climbing only on forts: a fort's climbable faces are its rough stone walls and vine strips — no plaster,
   // wood, ladders or lattices
