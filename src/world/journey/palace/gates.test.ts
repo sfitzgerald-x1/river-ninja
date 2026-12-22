@@ -441,6 +441,9 @@ describe('the barred gates (I-2)', () => {
   });
 
   it('(8) the gorge way: it still walks from the garden to the upper ward, and one who falls walks back with every gate shut', T, () => {
+    // (also one who rolls off the upper ward's south edge, the gorge's rim, in its fight: 9 m down, back to the garden on foot and up again by
+    // the kicks; never past a shut gate. The ward's reds climb down after him, its whites wait for his return: nobody is left standing over a
+    // player who cannot answer. The Mechanics Lead, 2026-12-22: no parapet)
     const all = bars(gates), GJ = ozDeep(LEG4_JOURNEY.gorge, L), out: string[] = [];
     // THE FALLER (the Lead's condition): from every place of the pit's floor, every gate shut, the postern too, back to the garden
     const from = new Set<number>();
