@@ -1212,7 +1212,8 @@ export class WandererActor implements EnemyActor {
     if (this.foot.left <= 0 || (this.foot.kind !== 'rest' && !room(dir(this.foot.kind, this.foot.side)))) {
       // a player close by: a light hop back, slantwise when he can
       if (d < F.hop.within && this.hopReady <= 0 && this.rng.chance(F.hop.chance)) {
-        for (const o of this.rng.chance(0.5) ? [35, -35, 0] : [-35, 35, 0]) {
+        const s0 = this.rng.chance(0.5) ? 1 : -1;
+        for (const o of d < F.hop.back ? [35 * s0, -35 * s0, 0] : [90 * s0, -90 * s0]) {
           const c = Math.cos(deg(o));
           const s = Math.sin(deg(o));
           const v = { x: out.x * c + out.z * s, z: out.z * c - out.x * s };
