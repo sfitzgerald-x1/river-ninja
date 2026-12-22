@@ -4,6 +4,7 @@ import { inkUniforms, inkWash } from '../ink';
 import { joints as sockets } from './model';
 import { templeWash, plume, steel } from './shogun';
 import { shatter } from './fracture';
+import { bendRobe, robePoints } from './robe';
 
 // A seeded dry brush: broken parallel bristles over a mottled wash. Generated once for
 // the entire cast, including the scarves. Coordinates follow each piece's sweep.
@@ -203,6 +204,11 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         varying float warmth;
       #endif
       uniform vec2 updraft;
+      #ifdef SORCERER
+        uniform vec3 pleat[${robePoints}];
+        uniform vec4 staffPlane;
+        attribute vec4 weave;
+      #endif
       attribute vec3 swatch;
       varying vec3 dye,n;
       varying float grazing;
@@ -279,18 +285,14 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
               point.y+=t*(.51*wind+.095*wave);
             }
           }
+          vec3 clothNormal = normal;
           #ifdef SORCERER
-            // The top of each strip follows the hips, but the heavy hem
-            // hangs on its own frame. Lift the back edge in the updraft.
             if(swatch.x==${sockets.indexOf('topString')}.) {
               float t=smoothstep(.08,.69,-position.y);
               mat4 belt=sockets[${sockets.indexOf('hips')}];
               joint=belt*(1.-t)+joint*t;
-              float wave=sin(updraft.y*4.4+position.x*7.+position.z*5.);
-              point.xz*=1.+t*updraft.x*(.23+.081*wave);
-              point.y+=t*updraft.x*(.018+.044*wave-.144*point.z);
-              point.z-=t*updraft.x*.09;
             }
+            ${bendRobe}
           #endif
           // Lift only the trailing ends of the Empress's robe. Pin the sash
           // and let each gore catch the ascending current at a different time.
@@ -313,6 +315,19 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           }
           if(swatch.y==9. && swatch.z>0.) point.xy*=1.+tension*(1.-smoothstep(.19,.31,position.z))*3.4;
           vec3 p=(joint*vec4(point,1.)).xyz;
+          #ifdef SORCERER
+            if(swatch.x==${sockets.indexOf('topString')}.) {
+              p-=staffPlane.xyz*min(0.,dot(staffPlane,vec4(p,1.)));
+            } else if(weave.w>0.) {
+              // The falling arms fold against the ribs. Slide the loose
+              // cuff over the torso without moving the wrist or the palm.
+              vec3 hip=sockets[${sockets.indexOf('hips')}][3].xyz;
+              vec3 spine=sockets[${sockets.indexOf('neck')}][3].xyz-hip;
+              float h=clamp(dot(p-hip,spine)/max(.001,dot(spine,spine)),0.,1.);
+              vec3 radial=p-(hip+h*spine);
+              p+=radial*max(0.,.155/max(.001,length(radial))-1.);
+            }
+          #endif
           #ifdef TEMPLE
             // The ink socket starts at the physical tip and has zero
             // scale when idle. Share just its root ring, never its span.
@@ -321,7 +336,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
               p=joint[3].xyz+joint[2].xyz*position.z+mat3(edge)*vec3(position.xy,0.);
             }
           #endif
-          vec3 norm=normalize(mat3(joint)*normal);
+          vec3 norm=normalize(mat3(joint)*clothNormal);
           #ifdef TEMPLE
             ${shatter}
           #endif

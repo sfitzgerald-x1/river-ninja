@@ -1,11 +1,13 @@
 import * as T from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
-import { FIXED_DT, type CharacterView } from '../../core/contract';
+import { FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
+import { EventBus } from '../../core/events';
 import { InkCharacterRenderer } from './index';
 import { model, joints } from './model';
 import { smoothstep } from '../../core/math';
 import type { Rig } from './pose';
+import { Robe } from './robe';
 
 const scene = new T.Scene();
 const renderer = new InkCharacterRenderer();
@@ -36,6 +38,42 @@ const mage = (): CharacterView => ({
   targetId: null,
 });
 const point = (joint: T.Object3D) => new T.Vector3().setFromMatrixPosition(joint.matrixWorld);
+// Sample exactly the bind weights and offsets sent to both ink passes, not
+// just the simulated guide seams. The outer panel corners overhang the lining.
+function clothPoint(g: T.BufferGeometry, rig: Rig, index: number, out: T.Vector3, scratch: T.Vector3, torso?: T.Line3) {
+  const { position, swatch, weave } = g.attributes;
+  const offsets = rig.sorcerer!.robe.offsets;
+  const depth = weave.getW(index),
+    row = Math.min(3, Math.floor(depth));
+  const a = weave.getX(index) + row,
+    b = weave.getY(index) + row,
+    u = weave.getZ(index),
+    t = depth - row;
+  out.fromBufferAttribute(position, index);
+  const belt = smoothstep(0.08, 0.69, -out.y);
+  if (depth)
+    out
+      .addScaledVector(offsets[a], (1 - u) * (1 - t))
+      .addScaledVector(offsets[a + 1], (1 - u) * t)
+      .addScaledVector(offsets[b], u * (1 - t))
+      .addScaledVector(offsets[b + 1], u * t);
+  const joint = joints[swatch.getX(index)];
+  const socket = rig.parts[joint].matrixWorld;
+  if (joint !== 'topString') {
+    out.applyMatrix4(socket);
+    if (depth && torso) {
+      torso.closestPointToPoint(out, true, scratch);
+      scratch.subVectors(out, scratch);
+      out.addScaledVector(scratch, Math.max(0, 0.155 / Math.max(0.001, scratch.length()) - 1));
+    }
+    return out;
+  }
+  scratch.copy(out).applyMatrix4(socket);
+  out.applyMatrix4(rig.parts.hips.matrixWorld).lerp(scratch, belt);
+  const plane = rig.sorcerer!.robe.staffPlane;
+  scratch.set(plane.x, plane.y, plane.z);
+  return out.addScaledVector(scratch, -Math.min(0, out.dot(scratch) + plane.w));
+}
 let time = 0;
 function settle(v: CharacterView) {
   for (let i = 0; i < 30; i++) {
@@ -119,14 +157,14 @@ describe('Sorcerer', () => {
   it('keeps the shaft clear of the torn skirt through stride, rise, release and shuriken hits', () => {
     const v = mage(),
       rig = settle(v);
-    const { position, swatch } = (actors.get(v.id)!.root.children[0] as T.Mesh).geometry.attributes;
+    const geometry = (actors.get(v.id)!.root.children[0] as T.Mesh).geometry;
+    const { position, swatch } = geometry.attributes;
     const hem = joints.indexOf('topString'),
       corners = [];
     for (let i = 0; i < position.count; i++) if (swatch.getX(i) === hem) corners.push(i);
-    const { hips, topString, bow } = rig.parts;
+    const { bow } = rig.parts;
     const p = new T.Vector3(),
       q = new T.Vector3(),
-      local = new T.Vector3(),
       inv = new T.Matrix4();
     let clearance = Infinity,
       low = Infinity,
@@ -144,17 +182,8 @@ describe('Sorcerer', () => {
         renderer.sync([v], FIXED_DT, (time += FIXED_DT));
         expect(point(bow).distanceTo(point(rig.parts.offhand))).toBeLessThan(0.0001);
         inv.copy(bow.matrixWorld).invert();
-        const lift = rig.sorcerer!.lift;
         for (const index of corners) {
-          // Mirror the vertex shader's two socket blend at the panel edges.
-          local.fromBufferAttribute(position, index);
-          const t = smoothstep(0.08, 0.69, -local.y);
-          const wind = Math.sin((time + (v.id % 17)) * 4.4 + local.x * 7 + local.z * 5);
-          const spread = 1 + t * lift * (0.23 + 0.081 * wind);
-          local.y += t * lift * (0.018 + 0.044 * wind - 0.144 * local.z * spread);
-          local.x *= spread;
-          local.z = local.z * spread - t * lift * 0.09;
-          p.copy(local).applyMatrix4(hips.matrixWorld).lerp(q.copy(local).applyMatrix4(topString.matrixWorld), t);
+          clothPoint(geometry, rig, index, p, q);
           if (anim === 'walk') low = Math.min(low, p.y);
           if (anim === 'levitate') wave = Math.max(wave, Math.abs(p.x));
           p.applyMatrix4(inv);
@@ -166,6 +195,146 @@ describe('Sorcerer', () => {
     expect(low).toBeLessThan(0.14);
     expect(wave).toBeGreaterThan(0.45);
     expect(clearance).toBeGreaterThan(0.065); // shaft radius + crooked centreline + ink
+  });
+  it('keeps all seam links inextensible and clear of the legs and spell hand through flight and death', () => {
+    const v = mage();
+    v.anim = 'levitate';
+    v.grounded = false;
+    v.pos.y = 4.7;
+    const rig = settle(v),
+      { robe } = rig.sorcerer!;
+    const [fill, line] = actors.get(v.id)!.root.children as T.Mesh<T.BufferGeometry, T.ShaderMaterial>[];
+    expect(fill.material.uniforms.pleat.value).toBe(robe.offsets);
+    expect(line.material.uniforms.pleat.value).toBe(robe.offsets);
+    const { weave } = fill.geometry.attributes;
+    const cloth = Array.from({ length: weave.count }, (_, i) => i).filter((i) => weave.getW(i) > 0);
+    const p = new T.Vector3(),
+      other = new T.Vector3(),
+      near = new T.Vector3();
+    const torso = new T.Line3();
+    const legs = [new T.Line3(), new T.Line3(), new T.Line3(), new T.Line3()];
+    let error = 0,
+      ribs = Infinity,
+      clearance = Infinity,
+      closest = Infinity;
+    for (let n = 0; n < 240; n++) {
+      const dt = n % 4 ? FIXED_DT : 1 / 25;
+      v.vel.x = n < 30 ? 2.4 : n < 55 ? 11 : n < 70 ? -18 : 0;
+      v.vel.z = n < 45 ? 3 : n < 70 ? -5 : 0;
+      v.vel.y = n < 15 ? 7 : n < 30 ? -5 : n >= 215 ? -8 : 0;
+      v.pos.x += dt * v.vel.x;
+      v.pos.y += dt * v.vel.y;
+      v.pos.z += dt * v.vel.z;
+      if (n >= 32 && n < 60) v.yaw += dt * 6;
+      if (n >= 90 && n < 210) {
+        v.castPattern = n < 150 ? 'fan' : 'ring';
+        const f = (n - 90) % 60;
+        v.anim = f >= 45 ? 'cast' : 'levitate';
+        v.castPhase = f >= 45 ? 'release' : 'charge';
+        v.castT = v.animProgress = f >= 45 ? (f - 45) / 15 : f / 45;
+      } else v.castPhase = undefined;
+      if (n === 215) {
+        v.anim = 'dead';
+        v.animTime = 0;
+        v.hp = 0;
+      }
+      v.animTime += dt;
+      renderer.sync([v], dt, (time += dt));
+      for (const seam of robe.seams) {
+        for (let i = 1; i < seam.points.length; i++) {
+          const l = seam.points[i].distanceTo(seam.points[i - 1]);
+          error = Math.max(error, Math.abs(l - seam.length / 4));
+        }
+      }
+      legs[0].set(point(rig.parts.shinR), point(rig.parts.bootR));
+      legs[1].set(point(rig.parts.shinL), point(rig.parts.bootL));
+      legs[2].set(point(rig.parts.thighR), legs[0].start);
+      legs[3].set(point(rig.parts.thighL), legs[1].start);
+      torso.set(point(rig.parts.hips), point(rig.parts.neck));
+      const palm = point(rig.parts.sword);
+      const flame = new T.Vector3(0, 0.032, 0.067).applyMatrix4(rig.parts.sword.matrixWorld);
+      for (const index of cloth) {
+        clothPoint(fill.geometry, rig, index, p, other, torso);
+        if (v.castPhase) clearance = Math.min(clearance, p.distanceTo(palm), p.distanceTo(flame));
+        let distance = Infinity;
+        for (const leg of legs) distance = Math.min(distance, leg.closestPointToPoint(p, true, near).distanceTo(p));
+        closest = Math.min(closest, distance);
+        ribs = Math.min(ribs, torso.closestPointToPoint(p, true, near).distanceTo(p));
+      }
+    }
+    expect(closest).toBeGreaterThan(0.045);
+    expect(error).toBeLessThan(1e-6);
+    expect(clearance).toBeGreaterThan(0.08);
+    expect(ribs).toBeGreaterThan(0.1);
+  });
+  it.each([25, 60, 144])('trails travel, swings on braking and catches the air in a descent at %i Hz', (hz) => {
+    const dt = 1 / hz,
+      v = mage(),
+      still = new Robe(),
+      moving = new Robe();
+    v.grounded = false;
+    const tip = (r: Robe, i: number) => r.seams[i].points[4];
+    const back = (r: Robe) => tip(r, 6);
+    const sleeve = (r: Robe) => tip(r, 12);
+    const frame = (i: number, z: number, y: number) => {
+      still.advance(v, dt, i * dt, 1, 0);
+      v.vel.z = z;
+      v.vel.y = y;
+      moving.advance(v, dt, i * dt, 1, 0);
+      v.vel.z = v.vel.y = 0;
+    };
+    for (let i = 0; i < hz; i++) frame(i, i < hz / 4 ? 0 : 6, 0);
+    expect(back(moving).z).toBeLessThan(back(still).z - 0.18);
+    expect(sleeve(moving).z).toBeLessThan(sleeve(still).z - 0.04);
+    frame(hz, 0, 0);
+    expect(back(moving).z).toBeLessThan(back(still).z - 0.1);
+    for (let i = hz + 1; i < 2 * hz; i++) frame(i, 0, 0);
+    expect(back(moving).distanceTo(back(still))).toBeLessThan(0.02);
+    for (let i = 2 * hz; i < 3 * hz; i++) frame(i, 0, -5);
+    expect(back(moving).y).toBeGreaterThan(back(still).y + 0.09);
+  });
+  it('rests out of range, wakes with fresh seams and drops an old run on respawn', () => {
+    const bus = new EventBus<GameEvents>();
+    renderer.attach(bus);
+    const v = mage(),
+      player = { ...mage(), kind: 'player' as const, id: 1, ninjaClass: undefined };
+    v.grounded = false;
+    v.anim = 'levitate';
+    const sync = (range: number, dt = FIXED_DT) => {
+      player.pos.z = range;
+      renderer.sync([player, v], dt, (time += dt));
+    };
+    sync(10);
+    const { rig, root } = actors.get(v.id)!,
+      robe = rig.sorcerer!.robe;
+    const sample = () => robe.offsets.flatMap((o) => o.toArray());
+    const first = sample();
+    v.vel.x = 18;
+    for (let i = 0; i < 20; i++) sync(340);
+    expect(root.visible).toBe(false);
+    expect(sample()).toEqual(first);
+    sync(310);
+    expect(root.visible).toBe(false);
+    expect(sample()).not.toEqual(first);
+    sync(299);
+    expect(root.visible).toBe(true);
+    const a = sample();
+    sync(299, 0);
+    expect(sample()).toEqual(a);
+    v.castPhase = 'charge';
+    sync(340);
+    expect(root.visible).toBe(true);
+    v.castPhase = undefined;
+    player.targetId = v.id;
+    sync(340);
+    expect(root.visible).toBe(true);
+    const hero = actors.get(player.id);
+    bus.emit('playerRespawn', { pos: player.pos });
+    expect(actors.get(player.id)).toBe(hero);
+    expect(root.parent).toBeNull();
+    expect(scene.userData.sorcererPalms.size).toBe(0);
+    sync(10);
+    expect(actors.get(v.id)!.rig).not.toBe(rig);
   });
   it('retires effect sockets on hiding, death and despawn; no orphan staff on execution', () => {
     const v = mage(),

@@ -3,6 +3,7 @@ import type { CharacterView } from '../../core/contract';
 import { clamp, smoothstep } from '../../core/math';
 import type { Rig } from './pose';
 import type { Contacts } from './contacts';
+import { Robe } from './robe';
 
 const up = new T.Vector3(0, 1, 0);
 
@@ -10,6 +11,8 @@ const up = new T.Vector3(0, 1, 0);
  * The spare archery sockets carry the crook and the swinging hem. */
 export class Sorcerer {
   readonly palm = new T.Vector3();
+  readonly robe = new Robe();
+  resting = false;
   lift = 0;
   private swing = 0;
   private bank = 0;
@@ -132,5 +135,7 @@ export class Sorcerer {
       for (const m of r.matrices) m.premultiply(this.turn);
     }
     this.palm.set(0, 0.032, 0.067).applyMatrix4(sword.matrixWorld);
+    this.robe.fitStaff(bow.matrixWorld, hips.matrixWorld);
+    this.robe.advance(v, dt, this.clock, this.lift, power);
   }
 }
