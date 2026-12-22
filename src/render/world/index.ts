@@ -38,6 +38,7 @@ import { fordShingle, litter, verge } from './verge';
 import { campfires, sakuraCamp } from './campfire';
 import { shogunCourt } from './shogunCourt';
 import { courtFloor } from './courtFloor';
+import { watchTower } from './watchTower';
 import { ambushRustle } from './rustle';
 import { createInkMaterial } from '../ink/material';
 import { vineRoutes, vines } from './vines';
@@ -225,7 +226,9 @@ export class InkWorldRenderer implements WorldRenderer {
       this.mistBed=shrineFog(level,terrain,field,events,eventTime);
       if(this.mistBed) this.root.add(this.mistBed.mesh);
     }
-    for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)) {
+    const watch=watchTower(walls);
+    if(watch) batch(watch.anchor,f=>f.litter(watch.geometry));
+    for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!watch?.handled.has(s)) {
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
