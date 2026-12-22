@@ -9,13 +9,14 @@
 // growth or a top nobody may stand on, and it is not started unless it passes the player.
 // TWO RONIN take turns (mayOpen); with any squad he uses its melee / throw tokens, slash spacing and contact gate.
 // Not supported (nothing asks for it): EnemySpawn.rest, EnemySpawn.ambush, Squad 'hold' dormancy, climbing.
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, ProjectileLike, SimContext, Solid } from '../../core/contract';
+import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, GameEvents, HitInfo, ProjectileLike, SimContext, Solid } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, clamp, dist3, distXZ, forwardFromYaw, norm3, rightFromYaw, Rng, sub3, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { PRESSURE, turnsInUse } from '../archer/pressure';
 import { shotBookFor } from '../archer/shots';
-import { admitId, BoundsMemo, clearContact, contactAllowed, GONE_BOX, hazardFor, isBurnTick, isProduction, noteContact, purgeStale, releaseId, SlashEchoes, standable, supportedAt } from '../bandit/common';
+import { admitId, BoundsMemo, clearContact, contactAllowed, GONE_BOX, hazardFor, isBurnTick, isProduction, noteContact, purgeStale, releaseId, SlashEchoes, supportedAt } from '../bandit/common';
 import { GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
 import { squadFor, Steering, type Squad, type SteerResult } from '../enemies';
 import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
@@ -27,12 +28,24 @@ import { bodyNearby, memberAtRest } from '../shared/rest';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ARCHER, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
-import { WANDERER as W, WANDERER_AI as AI } from './tuning';
+import { WANDERER as W, WANDERER_AI as AI, WANDERER_ROW as ROW } from './tuning';
 
 const R = W.radius;
 const H = W.height;
 const CHEST = 1.2;
 const deg = (d: number) => (d * Math.PI) / 180;
+/** The lunge's published ground warning. (A cast until the contract's 'rushLane' line is on main.) */
+export const RUSH_LANE = 'rushLane' as GameEvents['groundTell']['kind'];
+
+/** groundTell ids: unique per owner id for the run (a re-spawn under the same id continues the count), per world. */
+const TELL_IDS = new WeakMap<object, Map<number, number>>();
+function nextTellId(world: object, ownerId: number): number {
+  let m = TELL_IDS.get(world);
+  if (!m) TELL_IDS.set(world, (m = new Map()));
+  const n = (m.get(ownerId) ?? 0) + 1;
+  m.set(ownerId, n);
+  return n;
+}
 
 export type WandererAction =
   | 'none'
@@ -68,7 +81,7 @@ export class WandererActor implements EnemyActor {
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
   readonly groupId: number;
-  readonly health = new Health(W.hp);
+  readonly health = new Health(ROW.hp);
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -158,7 +171,12 @@ export class WandererActor implements EnemyActor {
   private plan: { goal: Vec3; path: Vec3[] | null; at: number } | null = null;
   private planGen = 0;
   private unreachable = 0;
-  private hide: { spot: Vec3 | null; until: number } | null = null;
+  /** Where the player has been standing (see `unreachable`). */
+  private perch: Vec3 | null = null;
+  /** Shurikens thrown in this escape (at most flee.perEscape). */
+  private escapeThrows = 0;
+  private throwAtPerch = false;
+  private laneTell: { id: number; events: SimContext['events']; lit: boolean } | null = null;
 
   private dead = false;
   private assassinated = false;
@@ -316,7 +334,8 @@ export class WandererActor implements EnemyActor {
     this.aware = level;
     this.steer.resetEpisode();
     this.prog = null;
-    this.hide = null;
+    this.perch = null;
+    this.escapeThrows = 0;
     this.unreachable = this.leavingFor = 0;
     ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level, reason });
   }
@@ -739,35 +758,16 @@ export class WandererActor implements EnemyActor {
       this.waitTurn(ctx, at, d, partners.find((o) => o.attacking()) ?? partners[0] ?? null);
       return;
     }
-    // out of reach above (or below) him for a while: he steps out of the line of sight instead of standing as a target
-    this.unreachable = level ? 0 : this.unreachable + ctx.dt;
-    if (this.unreachable > AI.outOfReach && this.takeCover(ctx, at)) return;
     // closing: at a run from afar, then on guard; he keeps the distance of a draw while the next one is due
     const holdForDraw = level && this.drawsInARow < 2 && !this.answer && d >= W.draw.minRange && d <= W.draw.maxRange && this.laneTo(ctx, at) !== null;
-    if (!holdForDraw && (d > W.cut.stand + 0.3 || !level)) this.go(ctx, at, d > W.draw.maxRange ? W.chaseSpeed : W.guardSpeed, level ? W.cut.stand : 0.3);
+    const walking = !holdForDraw && (d > W.cut.stand + 0.3 || !level);
+    if (walking) this.go(ctx, at, d > W.draw.maxRange ? W.chaseSpeed : W.guardSpeed, level ? W.cut.stand : 0.3);
+    // OUT OF REACH: he wants to come closer and gets nowhere, while the player stays where he is
+    const stood = !!this.perch && distXZ(this.perch, at) <= AI.perchMove && Math.abs(this.perch.y - at.y) <= AI.perchMove;
+    if (walking && this.grounded && this.prog && ctx.time - this.prog.t >= AI.stuckAfter && stood) this.unreachable += ctx.dt;
+    else if (!walking || !stood) this.unreachable = 0;
+    if (!stood) this.perch = { ...at };
     if (d <= W.draw.maxRange) this.wantYaw = want;
-  }
-
-  private takeCover(ctx: SimContext, at: Vec3): boolean {
-    if (!this.hide || ctx.time >= this.hide.until) {
-      let best: Vec3 | null = null;
-      let bestD = Infinity;
-      const eye = { x: at.x, y: at.y + 1.5, z: at.z };
-      for (let k = 0; k < 16; k++)
-        for (const r of [3, 6, 10, 14]) {
-          const x = this.pos.x + Math.sin((k / 8) * Math.PI) * r;
-          const z = this.pos.z + Math.cos((k / 8) * Math.PI) * r;
-          if (r >= bestD) continue;
-          const s = standable(ctx.physics, x, z, this.pos.y, R, H);
-          if (!s || this.tooDeep(ctx, s.x, s.z, s.y) || ctx.physics.lineOfSight(eye, { x: s.x, y: s.y + CHEST, z: s.z })) continue;
-          best = s;
-          bestD = r;
-        }
-      this.hide = { spot: best, until: ctx.time + 2 };
-    }
-    if (!this.hide.spot) return false;
-    if (this.go(ctx, this.hide.spot, W.chaseSpeed, 0.4) === 'arrived') this.wantYaw = yawToward(this.pos, at);
-    return true;
   }
 
   /** Waiting: pair.ringMin–ringMax out, never straight behind the player as the attacker sees him (a way out stays). */
@@ -849,9 +849,15 @@ export class WandererActor implements EnemyActor {
   private inThicket(ctx: SimContext, at: Vec3): boolean {
     return ctx.physics.inZone(bodyBox({ pos: at, radius: R, height: H }), 'thicket');
   }
+  /** Inside a thicket marked as dense growth (contract Zone.dense), by the feet. */
+  private dense(ctx: SimContext, at: Vec3): boolean {
+    for (const z of ctx.level.zones) if (z.kind === 'thicket' && z.dense && at.x > z.box.min.x && at.x < z.box.max.x && at.z > z.box.min.z && at.z < z.box.max.z && at.y >= z.box.min.y && at.y < z.box.max.y) return true;
+    return false;
+  }
 
   // ---------------------------------------------------------------- the SHURIKEN for a runner
-  /** How long the player has been moving away from him. */
+  /** How long the player has been running away from him (at most of the speed the ground allows him). An escape ends, and
+   *  its count of throws with it, when the player comes back or turns to fight. */
   private trackLeaving(ctx: SimContext): void {
     const p = ctx.player;
     if (!p || !p.alive() || !this.seen || this.aware !== 'alert') {
@@ -859,14 +865,29 @@ export class WandererActor implements EnemyActor {
       return;
     }
     const d = distXZ(this.pos, p.pos);
-    const away = d > 1e-3 ? (p.vel.x * (p.pos.x - this.pos.x) + p.vel.z * (p.pos.z - this.pos.z)) / d : 0;
-    this.leavingFor = away >= W.flee.speed ? this.leavingFor + ctx.dt : 0;
+    const run = this.dense(ctx, p.pos) ? W.flee.denseRun : MOVE.runSpeed;
+    this.leavingFor = this.awaySpeed(p, d) >= W.flee.speedFrac * run - 1e-6 && !this.facesMe(p) ? this.leavingFor + ctx.dt : 0;
+    if (d < W.flee.endWithin || (this.facesMe(p) && d <= W.draw.maxRange)) this.escapeThrows = 0;
+  }
+  private awaySpeed(p: Actor, d: number): number {
+    return d > 1e-3 ? (p.vel.x * (p.pos.x - this.pos.x) + p.vel.z * (p.pos.z - this.pos.z)) / d : 0;
+  }
+  private facesMe(p: Actor): boolean {
+    const yaw = (p as { yaw?: number }).yaw;
+    return yaw !== undefined && Math.abs(angleDiff(yaw, yawToward(p.pos, this.pos))) <= deg(60);
+  }
+  /** The player is where no shuriken may be thrown at him: near a resume shrine, or in a hunt's lantern glade. */
+  private sheltered(ctx: SimContext, at: Vec3): boolean {
+    if ((ctx.level.checkpoints ?? []).some((c) => c.shrine === true && distXZ(c.pos, at) <= W.flee.shrineClear)) return true;
+    return (ctx.level.hunts ?? []).some((h) => (h.glades ?? []).some((g) => distXZ(g.pos, at) <= g.radius));
   }
   private mayThrow(ctx: SimContext, at: Vec3): boolean {
     const F = W.flee;
     const p = ctx.player!;
     const d = distXZ(this.pos, at);
-    if (this.throwReady > 0 || !this.seen || this.leavingFor < F.after - 1e-9 || d < F.minRange || d > F.maxRange) return false;
+    const perched = this.unreachable >= F.perchAfter - 1e-9;
+    const fleeing = this.leavingFor >= F.after - 1e-9 && d >= F.minRange && this.escapeThrows < F.perEscape;
+    if (this.throwReady > 0 || !this.seen || d > F.maxRange || !(perched || fleeing) || this.sheltered(ctx, at)) return false;
     for (const a of ctx.actors) {
       if (a === this || !a.alive() || a.faction !== this.faction || distXZ(a.pos, p.pos) > F.clearOf) continue;
       if ((a as { awareness?: () => Awareness }).awareness?.() === 'alert') return false; // he is fighting someone else
@@ -874,25 +895,31 @@ export class WandererActor implements EnemyActor {
     if (!ctx.physics.lineOfSight(chestOf(this), chestOf(p))) return false;
     // the archers' limits, read only: never on top of two turns in use, nor within an arrow's spacing
     if (turnsInUse(ctx.physics, ctx.actors, p.id).length >= PRESSURE.k) return false;
-    const land = ctx.time + F.tell + d / F.speedOf;
-    return shotBookFor(this.squad!).canLand(this.id, land - 0.1, land + 0.1, ARCHER.shotSpacing);
+    const land = ctx.time + F.tell + dist3(this.pos, at) / F.speedOf;
+    if (!shotBookFor(this.squad!).canLand(this.id, land - 0.1, land + 0.1, ARCHER.shotSpacing)) return false;
+    this.throwAtPerch = !fleeing;
+    return true;
+  }
+  /** The reason for the throw still holds: he stops the moment the player turns on him, comes back or is out of sight. */
+  private throwHolds(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (!p || !p.alive() || !this.seen || this.sheltered(ctx, p.pos) || !ctx.physics.lineOfSight(chestOf(this), chestOf(p))) return false;
+    if (this.throwAtPerch) return !!this.perch && dist3(this.perch, p.pos) <= AI.perchMove * 2;
+    return !this.facesMe(p) && this.awaySpeed(p, distXZ(this.pos, p.pos)) > 0;
   }
   private startThrow(ctx: SimContext): boolean {
     const p = ctx.player!;
     if (!this.squad!.requestThrow(this.id)) return false;
-    this.stats.throws++;
     this.aim = norm3(sub3(chestOf(p), chestOf(this)));
     this.setAction('throwTell', W.flee.tell);
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'throw', duration: W.flee.tell });
     return true;
   }
   private release(ctx: SimContext): void {
-    const p = ctx.player;
+    const p = ctx.player!;
     this.throwReady = W.flee.cooldown;
-    if (!p || !p.alive() || !this.seen || !ctx.physics.lineOfSight(chestOf(this), chestOf(p))) {
-      this.dropAttack();
-      return;
-    }
+    if (!this.throwAtPerch) this.escapeThrows++;
+    this.stats.throws++;
     const from = chestOf(this);
     const dir = norm3(sub3(chestOf(p), from));
     this.aim = dir;
@@ -947,6 +974,10 @@ export class WandererActor implements EnemyActor {
         this.swiped = false;
         this.yaw = this.wantYaw = this.attackYaw;
         this.setAction('lunge', this.laneLen / W.draw.speed);
+        if (this.laneTell) {
+          this.laneTell.lit = true;
+          ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: this.laneTell.id });
+        }
         this.runLunge(ctx);
         break;
       case 'lunge':
@@ -977,6 +1008,11 @@ export class WandererActor implements EnemyActor {
         }
         break;
       case 'throwTell':
+        if (!this.throwHolds(ctx)) {
+          this.dropAttack();
+          this.throwReady = 0.5;
+          break;
+        }
         if (at) this.wantYaw = yawToward(this.pos, at);
         if (ctx.player) this.aim = norm3(sub3(chestOf(ctx.player), chestOf(this)));
         if (done) this.release(ctx);
@@ -1010,6 +1046,7 @@ export class WandererActor implements EnemyActor {
   /** The strike is over: slot and token go back, the partner's gap starts, his opening begins. */
   private endStrike(ctx: SimContext, to: 'spent' | 'cutRecover', len: number): void {
     this.strikeEnd = ctx.time;
+    this.closeLane();
     this.echoes.release(this.mine());
     this.mine()?.releaseMelee(this.id);
     this.vel = { x: 0, y: 0, z: 0 };
@@ -1018,6 +1055,7 @@ export class WandererActor implements EnemyActor {
   /** An attack cut short (a heavy blow, death, a lost target): everything it holds goes back. */
   private dropAttack(): void {
     if (this.striking()) this.strikeEnd = this.now;
+    this.closeLane();
     this.echoes.release(this.mine());
     this.mine()?.releaseMelee(this.id);
     this.mine()?.releaseThrow(this.id);
@@ -1056,7 +1094,29 @@ export class WandererActor implements EnemyActor {
     this.lanePass = distXZ(this.pos, at!);
     this.laneFrom = { ...this.pos };
     this.yaw = this.wantYaw = lane.yaw;
+    const { from, to, halfWidth } = this.hurtLane();
+    const ground = (q: Vec3) => ({ x: q.x, y: ctx.physics.groundHeight(q.x, q.z, this.pos.y + 1).y, z: q.z });
+    const id = nextTellId(ctx.physics, this.id);
+    const dangerStart = this.actionLen - this.actionT;
+    this.laneTell = { id, events: ctx.events, lit: false };
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: RUSH_LANE, a: ground(from), b: ground(to), halfWidth, dangerStart, duration: dangerStart + this.laneLen / W.draw.speed, startTime: ctx.time, tellId: id, litEvent: true });
     return true;
+  }
+  /** The locked lane as the ground a target's FEET must be on to be hit (its body included): what is published. */
+  hurtLane(): { from: Vec3; to: Vec3; halfWidth: number } {
+    const f = forwardFromYaw(this.attackYaw);
+    const r = rightFromYaw(this.attackYaw);
+    const o = this.laneFrom ?? this.pos;
+    const body = BODY_SIZE.player.radius;
+    const p = (s: number) => ({ x: o.x + r.x * W.draw.bodyOffset + f.x * s, y: o.y, z: o.z + r.z * W.draw.bodyOffset + f.z * s });
+    return { from: p(-body), to: p(this.laneLen + W.draw.lead + body), halfWidth: W.draw.halfWidth + body };
+  }
+  /** The published lane is over: cancelled before it was lit, ended after. */
+  private closeLane(): void {
+    const t = this.laneTell;
+    if (!t) return;
+    this.laneTell = null;
+    t.events.emit(t.lit ? 'groundTellEnd' : 'groundTellCancel', { ownerId: this.id, tellId: t.id });
   }
   private runLunge(ctx: SimContext): void {
     const D = W.draw;
@@ -1089,7 +1149,7 @@ export class WandererActor implements EnemyActor {
       if (tb.max.y < this.pos.y + 0.2 || tb.min.y > this.pos.y + H || !this.contact(ctx, t)) continue;
       hitSomeone = true;
       const k = D.knockback;
-      deliverHit(ctx, t, { ...makeHit(this, t, { kind: 'enemyRush', damage: D.damage, heavy: true, knockback: 0 }), knockback: { x: r.x * k * 0.7 + f.x * k * 0.7, y: k * 0.3, z: r.z * k * 0.7 + f.z * k * 0.7 } });
+      deliverHit(ctx, t, { ...makeHit(this, t, { kind: 'enemyRush', damage: ROW.drawDamage, heavy: true, knockback: 0 }), knockback: { x: r.x * k * 0.7 + f.x * k * 0.7, y: k * 0.3, z: r.z * k * 0.7 + f.z * k * 0.7 } });
     }
     if (!this.swiped && (hitSomeone || this.laneLen - this.laneLeft + D.lead >= this.lanePass)) {
       this.swiped = true;
@@ -1168,7 +1228,7 @@ export class WandererActor implements EnemyActor {
     this.steer.observeWalls(walls);
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, wp, v, wp === goal ? arrive : 0.3, ctx.dt);
     this.wish = { x: this.steer.wish.x, z: this.steer.wish.z };
-    this.jumpWish = this.steer.wantJump;
+    this.jumpWish = this.steer.jump;
     if (Math.hypot(this.wish.x, this.wish.z) > 0.1) this.wantYaw = Math.atan2(this.wish.x, this.wish.z);
     return wp !== goal && r === 'arrived' ? 'moving' : r;
   }

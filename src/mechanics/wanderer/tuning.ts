@@ -1,11 +1,9 @@
-// THE RONIN's numbers (ninja class 'wanderer'; not the Hollow Ronin, src/mechanics/ronin). PROPOSED by his coder until the
-// mechanics lead rules. Units: metres, seconds, m/s, hearts for damage to the player.
+// THE RONIN's numbers (ninja class 'wanderer'; not the Hollow Ronin, src/mechanics/ronin), ruled by the mechanics lead. Units: metres, seconds, m/s, hearts for damage to the player.
 // A lone duelist: a draw slash from a distance, a guard that stops light blows from the front, a shuriken for a runner.
 
 export const WANDERER = {
   radius: 0.4,
   height: 1.85,
-  hp: 90, // blade 40, bandit 50, heavy 180 (takes × 0.6); no armour
   walkSpeed: 2.4,
   chaseSpeed: 7.5, // the blade's; the player runs 8.5
   guardSpeed: 2.8, // closing in or holding with the guard up
@@ -24,7 +22,6 @@ export const WANDERER = {
     bodyOffset: 0.45,
     halfWidth: 0.85, // of the steel, about the line through the player (the player's own body adds to it)
     lead: 0.65, // m the blade reaches ahead of his centre
-    damage: 2,
     knockback: 6,
     recover: 1.2, // his back is turned and the guard is down
   },
@@ -42,13 +39,18 @@ export const WANDERER = {
     turnRate: 4, // rad/s near the player: slow enough to get round
   },
   turnRate: 10,
-  /** SHURIKEN: only at a player who is leaving. */
+  /** SHURIKEN: at a player who is leaving (at most `perEscape`), or one who stands where he cannot get to. */
   flee: {
-    speed: 5, // m/s away from him …
+    speedFrac: 0.8, // of the run speed allowed where the player is, away from him …
+    denseRun: 4.7, // m/s: a run in dense growth
     after: 0.6, // … for this long
     minRange: 9,
     maxRange: 20,
+    perEscape: 2,
+    endWithin: 7, // m: this close again, the escape is over
+    perchAfter: 2, // s the player has stood out of reach
     clearOf: 5, // m: never while another fighting enemy is this close to the player
+    shrineClear: 15, // m: never at a player this close to a resume shrine
     tell: 0.5,
     release: 0.15,
     speedOf: 22,
@@ -94,6 +96,10 @@ export const WANDERER_AI = {
   stuckAfter: 0.8,
   progress: 0.4,
   routeFor: 3,
-  outOfReach: 3, // s of a player he cannot get to before he breaks the line of sight
+  perchMove: 1, // m the player may shift and still count as standing there
   footstep: 0.28,
 } as const;
+
+/** The two numbers the lead's four measured rows decide (health 70 / 90, the slash at 1 / 2 hearts): one value for every
+ *  ronin in the game. Mutable so that the bench and the test page can switch rows; read at spawn and at the cut. */
+export const WANDERER_ROW: { hp: number; drawDamage: number } = { hp: 70, drawDamage: 1 };

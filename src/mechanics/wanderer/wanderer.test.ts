@@ -1,0 +1,323 @@
+// THE RONIN (class 'wanderer'): the draw slash and its lane, the guard, the shuriken at a runner, two at once, the basics.
+import { describe, expect, it } from 'vitest';
+import type { EnemySpawn, HitKind, Level, Zone } from '../../core/contract';
+import { angleDiff, box3, type Vec3 } from '../../core/math';
+import { arena, flatLevel, solid } from '../archer/testkit';
+import { deliverHit, makeHit, type MechanicsHitInfo } from '../shared/damage';
+import { yawToward } from '../shared/targeting';
+import { WANDERER as W, WANDERER_ROW, WandererActor } from './index';
+
+const P = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
+const ronin = (id: number, pos: Vec3, yaw = Math.PI, extra: Partial<EnemySpawn> = {}): EnemySpawn => ({ id, kind: 'ninja', class: 'wanderer', pos, yaw, groupId: 5, ...extra });
+const mk = (spawns: EnemySpawn[], player: Vec3, level?: Level) => {
+  const w = arena(spawns, player, level ? { level } : {});
+  const r = w.enemies.filter((e): e is WandererActor => e instanceof WandererActor);
+  return { ...w, r };
+};
+type World = ReturnType<typeof mk>;
+const until = (w: World, ok: () => boolean, max = 12, input?: () => ReturnType<World['input']>) => {
+  for (let k = 0; k < max * 60; k++) {
+    if (ok()) return true;
+    w.step(input?.());
+  }
+  return ok();
+};
+const manyHearts = (w: World) => {
+  const h = (w.player as unknown as { health: { hp: number; max: number } }).health;
+  h.hp = h.max = 99;
+};
+const act = (r: WandererActor) => r.debug().action;
+const hurts = (w: World) => w.events('hit', (p) => p.targetId === w.player.id);
+const strike = (w: World, r: WandererActor, kind: HitKind, extra: Partial<MechanicsHitInfo> = {}) => deliverHit(w.ctx(), r, { ...makeHit(w.player, r, { kind, damage: 10, knockback: 3 }), ...extra });
+/** Alert, facing the player at `z` m in front, guard up. */
+const guarding = (z = 3) => {
+  const w = mk([ronin(50, P(0, z))], P(0, 0));
+  w.alertAll();
+  expect(until(w, () => w.r[0].guard() === 'deflect' && Math.abs(angleDiff(w.r[0].yaw, yawToward(w.r[0].pos, w.player.pos))) < 0.2, 3)).toBe(true);
+  return w;
+};
+
+describe('the draw slash', () => {
+  it('settles, fixes his line, cuts a player who stands still as he passes, and ends behind him with his back turned', () => {
+    const w = mk([ronin(50, P(0, 8))], P(0, 0));
+    const r = w.r[0];
+    w.alertAll();
+    expect(until(w, () => act(r) === 'drawTell')).toBe(true);
+    const t0 = w.sim.time;
+    expect(until(w, () => act(r) === 'lunge', 2)).toBe(true);
+    expect(w.sim.time - t0).toBeCloseTo(W.draw.tell, 1);
+    expect(until(w, () => act(r) === 'spent', 2)).toBe(true);
+    expect(hurts(w)).toHaveLength(1);
+    expect(hurts(w)[0].p.damage).toBe(WANDERER_ROW.drawDamage);
+    expect(r.pos.z).toBeLessThan(-1.5); // past him
+    expect(r.guard()).toBe('open');
+    expect(Math.abs(angleDiff(r.yaw, yawToward(r.pos, w.player.pos)))).toBeGreaterThan(Math.PI / 2); // his back
+    const t1 = w.sim.time;
+    until(w, () => act(r) !== 'spent', 3);
+    expect(w.sim.time - t1).toBeGreaterThanOrEqual(W.draw.recover - 0.05);
+  });
+
+  it('a step aside once the line is fixed avoids it', () => {
+    const w = mk([ronin(50, P(0, 8))], P(0, 0));
+    const r = w.r[0];
+    w.alertAll();
+    expect(until(w, () => !!r.debug().lane?.locked)).toBe(true);
+    until(w, () => act(r) === 'spent', 2, () => w.input(['right']));
+    expect(act(r)).toBe('spent');
+    expect(hurts(w)).toHaveLength(0);
+  });
+
+  it('every hit lies inside the published lane, and the lane is lit and closed exactly once', () => {
+    let hits = 0;
+    for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * Math.PI * 2;
+      const w = mk([ronin(50 + k, P(Math.sin(a) * 7.5, Math.cos(a) * 7.5), a + Math.PI)], P(0, 0));
+      const r = w.r[0];
+      w.alertAll();
+      expect(until(w, () => !!r.debug().lane?.locked)).toBe(true);
+      const lane = r.hurtLane();
+      // he walks a little, some ways out and some not
+      const keys = [[], ['left'], ['right'], ['forward'], ['back']][k % 5] as never[];
+      const n = hurts(w).length;
+      until(w, () => act(r) === 'spent' || hurts(w).length > n, 2, () => w.input(k % 2 ? keys : []));
+      if (hurts(w).length > n) {
+        hits++;
+        const l = Math.hypot(lane.to.x - lane.from.x, lane.to.z - lane.from.z);
+        const f = { x: (lane.to.x - lane.from.x) / l, z: (lane.to.z - lane.from.z) / l };
+        const d = { x: w.player.pos.x - lane.from.x, z: w.player.pos.z - lane.from.z };
+        const along = d.x * f.x + d.z * f.z;
+        // (the player moved before the enemy's step: his pos now is the one the check used)
+        expect(Math.abs(d.x * f.z - d.z * f.x)).toBeLessThanOrEqual(lane.halfWidth + 1e-6);
+        expect(along).toBeGreaterThanOrEqual(-1e-6);
+        expect(along).toBeLessThanOrEqual(l + 1e-6);
+      }
+      until(w, () => act(r) === 'spent', 2);
+      const tells = w.events('groundTell', (p) => p.ownerId === r.id);
+      expect(tells).toHaveLength(1);
+      expect(w.events('groundTellLit')).toHaveLength(1);
+      expect(w.events('groundTellEnd')).toHaveLength(1);
+      expect(w.events('groundTellCancel')).toHaveLength(0);
+    }
+    expect(hits).toBeGreaterThan(8);
+  });
+
+  const zone = (kind: Zone['kind'], b: Zone['box']): Zone => ({ id: 900, kind, box: b });
+  for (const [name, level] of [
+    ['a wall behind the player', flatLevel([solid(box3(-20, 0, -1.6, 20, 4, -1))])],
+    ['deep water behind the player', flatLevel([], [zone('deepWater', box3(-20, -3, -6, 20, 0.5, -0.9))])],
+    ['a kill zone behind the player', flatLevel([], [zone('killVolume', box3(-20, -3, -6, 20, 0.5, -0.9))])],
+    ['dense growth between them', flatLevel([], [zone('thicket', box3(-20, -1, 3, 20, 3, 5))])],
+  ] as const)
+    it(`never starts with ${name}`, () => {
+      const w = mk([ronin(50, P(0, 8))], P(0, 0), level);
+      w.alertAll();
+      w.run(6);
+      expect(w.r[0].stats.draws).toBe(0);
+      expect(w.r[0].alive()).toBe(true);
+    });
+
+  it('a drop behind the player shortens his slide: he never goes over the edge', () => {
+    // a 3 m platform; the player stands 2 m from its edge
+    const w = mk([ronin(50, P(0, 8, 3))], P(0, 0, 3), flatLevel([solid(box3(-10, 0, -2, 10, 3, 12))]));
+    const r = w.r[0];
+    w.alertAll();
+    let low = Infinity;
+    w.run(10, undefined, () => void (low = Math.min(low, r.pos.y)));
+    expect(r.stats.draws).toBeGreaterThan(0);
+    expect(low).toBeGreaterThan(2.9);
+  });
+
+  it('something that shuts across the lane during the lunge stops him in front of it', () => {
+    const level = flatLevel();
+    const w = mk([ronin(50, P(0, 8))], P(0, 0), level);
+    const r = w.r[0];
+    w.alertAll();
+    expect(until(w, () => act(r) === 'lunge')).toBe(true);
+    const gate = solid(box3(-6, 0, -1.4, 6, 4, -1));
+    w.sim.physics.dynamicSolids = () => [gate];
+    until(w, () => act(r) === 'spent', 2);
+    expect(act(r)).toBe('spent');
+    expect(r.pos.z).toBeGreaterThan(-1);
+  });
+});
+
+describe('the guard', () => {
+  it('stops light blows and shurikens from the front, and reports them as the heavy samurai does', () => {
+    for (const kind of ['swipe', 'shuriken'] as const) {
+      const w = guarding();
+      const r = w.r[0];
+      const hp = r.hp();
+      const res = strike(w, r, kind);
+      expect(res).toMatchObject({ applied: false, damage: 0, deflected: true });
+      expect(r.hp()).toBe(hp);
+      expect(w.events('deflect', (p) => p.guard === true && p.kind === kind)).toHaveLength(1);
+      expect(act(r)).toBe('block');
+    }
+  });
+
+  it('is broken by every breaker: full damage and a stagger; the leg cut sweeps him', () => {
+    const rows: [HitKind, Partial<MechanicsHitInfo>][] = [
+      ['heavy', { heavy: true, pierce: true }],
+      ['launcher', { pierce: true }],
+      ['spin', {}],
+      ['sprintSlash', {}],
+      ['drop', { heavy: true }],
+      ['swipe', { heavy: true }], // the counter after a perfect dodge
+      ['fire', { thrown: true }],
+    ];
+    for (const [kind, extra] of rows) {
+      const w = guarding();
+      const r = w.r[0];
+      const hp = r.hp();
+      expect(strike(w, r, kind, extra), kind).toMatchObject({ applied: true, damage: 10 });
+      expect(r.hp()).toBe(hp - 10);
+      expect(act(r), kind).toBe('stagger');
+      expect(r.view().guardBroken).toBe(true);
+      expect(r.guard()).toBe('open');
+      const t = w.sim.time;
+      until(w, () => act(r) !== 'stagger', 3);
+      expect(w.sim.time - t).toBeCloseTo(W.guard.breakTime, 1);
+    }
+    const w = guarding();
+    expect(strike(w, w.r[0], 'legSweep').applied).toBe(true);
+    expect(act(w.r[0])).toBe('down');
+  });
+
+  it('does not cover his back, and is down in every tell, strike and recovery', () => {
+    const w = guarding();
+    const r = w.r[0];
+    r.yaw += Math.PI;
+    expect(strike(w, r, 'swipe').applied).toBe(true);
+    const v = mk([ronin(50, P(0, 8))], P(0, 0));
+    v.alertAll();
+    v.run(12, undefined, () => {
+      const a = act(v.r[0]);
+      if (a !== 'none' && a !== 'block') expect(v.r[0].guard(), a).toBe('open');
+      if (a !== 'none' && a !== 'block') expect(v.r[0].view().guard).toBe('open');
+    });
+  });
+
+  it('two quick blocks make him answer with his cut', () => {
+    const w = guarding(2);
+    const r = w.r[0];
+    const cuts = r.stats.cuts;
+    if (act(r) === 'none') strike(w, r, 'swipe');
+    w.run(0.3);
+    if (r.guard() === 'deflect') strike(w, r, 'swipe');
+    expect(until(w, () => r.stats.cuts > cuts, 1)).toBe(true);
+  });
+
+  it("shows the player the heavy attack's key while he can block, and not while he is open", () => {
+    const w = guarding(3);
+    const r = w.r[0];
+    const hint = () => ((w.kit.combat.hud() as { affordances?: string[] }).affordances ?? []).includes('heavy');
+    expect(until(w, () => r.guard() === 'deflect' && hint(), 2)).toBe(true);
+    strike(w, r, 'heavy', { heavy: true, pierce: true });
+    w.step();
+    w.step();
+    expect(act(r)).toBe('stagger');
+    expect(hint()).toBe(false);
+  });
+
+  it('a finisher works only while he is staggered or down, at or below half health', () => {
+    const w = guarding();
+    const r = w.r[0];
+    expect(r.finishable()).toBe(false);
+    r.health.hp = r.maxHp() / 2;
+    expect(r.finishable()).toBe(false);
+    strike(w, r, 'heavy', { heavy: true, pierce: true });
+    expect(r.finishable()).toBe(true);
+    expect(strike(w, r, 'finisher')).toMatchObject({ killed: true, executed: true });
+  });
+});
+
+describe('the shuriken for a runner', () => {
+  const chase = (inp: (w: World) => ReturnType<World['input']>, secs = 6, z = 10) => {
+    const w = mk([ronin(50, P(0, z))], P(0, 0));
+    w.alertAll();
+    w.run(secs, () => inp(w));
+    return w;
+  };
+  it('comes when the player runs away, with a tell, twice at most', () => {
+    const w = chase((v) => v.input(['back']));
+    const n = w.events('throw', (p) => p.ownerId === 50);
+    expect(n.length).toBeGreaterThan(0);
+    expect(n.length).toBeLessThanOrEqual(W.flee.perEscape);
+    const tell = w.events('enemyTelegraph', (p) => p.kind === 'throw');
+    expect(n[0].time - tell[0].time).toBeCloseTo(W.flee.tell, 1);
+  });
+  it('never at a player who stands, fights, or circles him', () => {
+    for (const keys of [[], ['forward'], ['left']]) expect(chase((v) => v.input(keys as never[])).r[0].stats.throws).toBe(0);
+  });
+  it('never while another enemy is on the player', () => {
+    const w = mk([ronin(50, P(0, 10)), { id: 60, kind: 'ninja', class: 'blade', pos: P(0, -4), yaw: 0, groupId: 6 }], P(0, 0));
+    w.alertAll();
+    w.run(5, () => w.input(['back']), () => {
+      const near = Math.hypot(w.enemies[1].pos.x - w.player.pos.x, w.enemies[1].pos.z - w.player.pos.z) <= W.flee.clearOf;
+      if (near && act(w.r[0]) === 'throwTell') expect(w.r[0].view().animProgress).toBeGreaterThan(0); // (one already begun may finish)
+    });
+    const begun = w.events('enemyTelegraph', (p) => p.kind === 'throw' && p.enemyId === 50);
+    expect(begun.length).toBeLessThanOrEqual(1);
+  });
+  it('answers a player on a perch he cannot reach, every 3 s at most', () => {
+    const w = mk([ronin(50, P(0, 9))], P(0, 0, 5), flatLevel([solid(box3(-1.5, 0, -1.5, 1.5, 5, 1.5))]));
+    w.alertAll();
+    w.run(14);
+    const n = w.events('throw', (p) => p.ownerId === 50);
+    expect(n.length).toBeGreaterThan(1);
+    for (let k = 1; k < n.length; k++) expect(n[k].time - n[k - 1].time).toBeGreaterThanOrEqual(W.flee.cooldown - 0.05);
+  });
+});
+
+describe('two ronin', () => {
+  it('never attack at once: a tell opens at least the pair gap after the other strike ended', () => {
+    const w = mk([ronin(50, P(-3, 8)), ronin(51, P(3, 8))], P(0, 0));
+    manyHearts(w);
+    w.alertAll();
+    w.run(30, undefined, () => expect(w.r.filter((r) => r.attacking()).length).toBeLessThanOrEqual(1));
+    const h = hurts(w).map((e) => e.time);
+    expect(w.r.every((r) => r.stats.draws + r.stats.cuts > 0)).toBe(true);
+    for (let k = 1; k < h.length; k++) expect(h[k] - h[k - 1]).toBeGreaterThan(0.85);
+  });
+});
+
+describe('the basics', () => {
+  it('unaware: he can be assassinated, and his guard is down', () => {
+    const w = mk([ronin(50, P(0, 20), 0)], P(0, 0));
+    w.run(0.5);
+    const r = w.r[0];
+    expect(r.awareness()).toBe('unaware');
+    expect(r.guard()).toBe('open');
+    expect(strike(w, r, 'assassination')).toMatchObject({ applied: true, killed: true });
+    expect(r.view().anim).toBe('assassinated');
+  });
+  it('loses the player, walks home and sleeps there', () => {
+    const w = mk([ronin(50, P(0, 12))], P(0, 0), flatLevel([solid(box3(-30, 0, -14, 30, 6, -12))]));
+    const r = w.r[0];
+    w.alertAll();
+    w.run(2);
+    expect(r.awareness()).toBe('alert');
+    w.player.pos.z = -60;
+    expect(until(w, () => r.awareness() === 'unaware' && r.atRest(), 40)).toBe(true);
+    expect(Math.hypot(r.pos.x, r.pos.z - 12)).toBeLessThan(0.5);
+    expect(r.canSleep(w.ctx())).toBe(true);
+  });
+  it('refuses a second live actor under his id', () => {
+    const w = mk([ronin(50, P(0, 20))], P(0, 0));
+    w.step();
+    w.sim.add(new WandererActor(ronin(50, P(5, 20)), { shuriken: w.kit.shuriken }));
+    expect(() => w.step()).toThrow(/second live actor/);
+  });
+  it('reports the whole fight as finite numbers, and never leaves the ground', () => {
+    const w = mk([ronin(50, P(0, 8))], P(0, 0));
+    manyHearts(w);
+    w.alertAll();
+    w.run(40, undefined, () => {
+      const r = w.r[0];
+      expect(Number.isFinite(r.pos.x + r.pos.y + r.pos.z + r.yaw)).toBe(true);
+      expect(Math.abs(r.pos.y)).toBeLessThan(0.1);
+    });
+    expect(w.r[0].stats.draws).toBeGreaterThan(1);
+    expect(w.r[0].stats.cuts).toBeGreaterThan(1);
+  });
+});
