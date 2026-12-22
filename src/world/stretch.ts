@@ -10,16 +10,17 @@
 // fall is the old one shifted by its dz — ids unchanged. Each strip is its cut row's own cross-section carried north (floor,
 // river reach, rims): flush with both sides. A box that spans a cut (a fort's whole box, a zone over the level) stretches
 // with it; a SOLID never spans one — a seed with a solid across a cut moves that cut by whole cells (recorded), never throws.
-// After the move: the valley edges' crest is carried over the strips and on to its end moved north by 100 (raise only, on the
-// unraised ground; south of the first cut it is main's own), the far fields are regenerated over the new length (the north
-// field is the old one moved + 100), and the level's bounds grow by 100.
+// After the move (the lead's 887d70dd, Sol on #481): the valley edges' crest varies INSIDE the first two strips only (never
+// under the unraised ground); the FAR FIELDS are main's, cut and moved as the near ground is — identical south of the first cut, main's own moved
+// by its block's dz north of it — with new far ground inside the strips alone; the level's bounds grow by 100.
 //
 // The build records (`RELIEF_OF`, `JOURNEY_PARTS`) stay in OLD coordinates (their far fields excepted: the level's own): `jz(oldZ, level)` maps a z from them (or from a
 // test's pinned number) to the stretched level.
 import type { Level, TerrainData } from '../core/contract';
 import { smoothstep } from '../core/math';
+import { Heightfield } from '../core/terrain';
 import { RELIEF_OF } from './ascent/build';
-import { farFields, VALLEY_EDGES, VALLEY_EDGES_ON, VALLEY_HEAD_EDITED, valleyEdgeFraction } from './relief';
+import { farSideRow, VALLEY_EDGES, VALLEY_EDGES_ON, VALLEY_HEAD_EDITED, valleyEdgeFraction } from './relief';
 
 export type StretchCut = { z: number; dz: number };
 /** The stretch's switch and its cuts (old z, the strip's length): the user's + 100 m (the lead's ruling) */
@@ -346,43 +347,36 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
     parts.ctx.terrain = t;
   }
 
-  // (5) THE VALLEY's EDGES' CREST over the strips and on to its end moved north by `total` (raise only, on the unraised
-  // ground: the moved rows carry the old raise, taken off first; south of the first cut it is main's own, untouched)
+  // (5) THE VALLEY's EDGES' CREST inside the strips its end (moved) reaches: each strip is its cut row carried north — a level
+  // crest — so the pass's own varied raise takes the place of the one that row carries, from each end over 8 m (never under the
+  // unraised ground). Added over the carried raise instead, the crest stayed level wherever the pattern dips below it (28 m of
+  // it on the west, z 632). Outside the strips the band is main's own, moved: the far fields' seam stands on it
+  const strips = cuts.map((c) => ({ z0: c.z + dz(c.z), z1: c.z + dz(c.z) + c.dz, cut: c.z }));
+  const crestEnd = VALLEY_EDGES.z1 + total;
   if (VALLEY_EDGES_ON.on && level.farTerrain?.length) {
     const E = VALLEY_EDGES;
     const H = t.heights;
-    const zNew0 = cuts[0].z;
-    const end = E.z1 + total;
-    const fadeOld = (z: number) => smoothstep(E.z0, E.z0 + E.fade, z) * (1 - smoothstep(E.z1 - E.fade, E.z1, z));
-    const f0 = fadeOld(zNew0);
-    const fadeNew = (z: number) => (f0 + (1 - f0) * smoothstep(zNew0, zNew0 + 10, z)) * (1 - smoothstep(end - E.fade, end, z));
-    const dy = (sgn: 1 | -1, z: number, x: number, fade: number) => {
-      const D = E.lo + (E.hi - E.lo) * valleyEdgeFraction(sgn, z);
-      const w = Math.pow(Math.max(0, (x - 138) / 12), 1.5);
-      const v = D * w * fade;
-      return v > 0.05 ? v : 0;
-    };
-    for (let r = 0; r < t.rows; r++) {
-      const z = t.originZ + r * cs;
-      if (z <= zNew0 + 1e-9 || z > end + 1e-9) continue;
-      const zo = oldRowZ(src[r]);
-      const fo = zo >= E.z0 && zo <= E.z1 ? fadeOld(zo) : 0;
-      const fn = fadeNew(z);
-      for (const sgn of [-1, 1] as const)
-        for (let x = E.x0; x <= E.x1 + 1e-6; x += cs) {
-          const c = Math.round((sgn * x - t.originX) / cs);
-          if (c < 0 || c >= C) continue;
-          const i = r * C + c;
-          const base = H[i] - (fo > 0 ? dy(sgn, zo, x, fo) : 0);
-          H[i] = base + dy(sgn, z, x, fn);
-        }
+    const lift = (sgn: 1 | -1, z: number, x: number) => (E.lo + (E.hi - E.lo) * valleyEdgeFraction(sgn, z)) * Math.pow(Math.max(0, (x - 138) / 12), 1.5);
+    const fadeOld = (z: number) => (z < E.z0 || z > E.z1 ? 0 : smoothstep(E.z0, E.z0 + E.fade, z) * (1 - smoothstep(E.z1 - E.fade, E.z1, z)));
+    for (const S of strips) {
+      if (S.z0 >= crestEnd) continue;
+      for (let r = 0; r < t.rows; r++) {
+        const z = t.originZ + r * cs;
+        if (z <= S.z0 + 1e-9 || z >= S.z1 - 1e-9) continue;
+        const w = smoothstep(S.z0, S.z0 + 8, z) * (1 - smoothstep(S.z1 - 8, S.z1, z));
+        for (const sgn of [-1, 1] as const)
+          for (let x = E.x0; x <= E.x1 + 1e-6; x += cs) {
+            const c = Math.round((sgn * x - t.originX) / cs);
+            // (the carried raise → the pass's 5 … 15 m at this z)
+            if (c >= 0 && c < C) H[r * C + c] += w * (lift(sgn, z, x) - lift(sgn, S.cut, x) * fadeOld(S.cut));
+          }
+      }
     }
   }
 
-  // (6) THE FAR FIELDS, regenerated over the new length: the north field the old one moved + `total`; each moved block's
-  // side ground read at its old z (its own, moved); the pointed peaks to the crest's new end
+  // (6) THE FAR FIELDS: MAIN's, CUT AND MOVED like the near ground
   if (level.farTerrain?.length) {
-    level.farTerrain = farFields(t, { northShift: total, zNoise: (z) => unjz(z, cuts), peakEnd: VALLEY_EDGES.z1 + total });
+    level.farTerrain = stretchFar(level.farTerrain, t, strips, total, crestEnd);
     // (the build record carries the far fields too: kept in step with the level's — the only record field re-made)
     const info = RELIEF_OF.get(level);
     if (info) info.farTerrain = level.farTerrain;
@@ -393,4 +387,85 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
   if (rInfo) rInfo.zOld = (z) => unjz(z, cuts);
   STRETCH_OF.set(level, { cuts, total, split, natural: naturals });
   return level;
+}
+
+/**
+ * THE FAR FIELDS of a stretched level from main's (the lead's 887d70dd). THE NORTH FIELD lies wholly north of the last cut: it
+ * moves whole. A SIDE FIELD runs the level's length on its own rows (4 m):
+ *  - a row outside the strips is main's surface at that row's old z — its own row where the block's dz is a whole number of
+ *    cells (the south, + 44, + 100), read between main's two rows where it is not (+ 70 on 4 m rows);
+ *  - a strip's row beside its edge carries main's surface on, so every point up to the edge reads main's;
+ *  - the rows between them are the only NEW ground: the two edge rows blended, raised toward the generator's own ridge;
+ *  - the seam vertex of every row is the grid's own edge.
+ */
+function stretchFar(old: readonly TerrainData[], t: TerrainData, strips: readonly { z0: number; z1: number; cut: number }[], total: number, crestEnd: number): TerrainData[] {
+  const main = new Heightfield(t);
+  const mx0 = t.originX;
+  const mx1 = t.originX + (t.cols - 1) * t.cellSize;
+  const [north, ...sides] = old;
+  const moved = sides.map((f): TerrainData => {
+    const cell = f.cellSize;
+    const sgn: 1 | -1 = f.originX >= mx1 - 1e-6 ? 1 : -1;
+    const seamCol = sgn > 0 ? 0 : f.cols - 1;
+    const rows = f.rows + Math.round(total / cell);
+    const heights = new Array<number>(rows * f.cols);
+    const paint = f.paint ? new Array<number>(rows * f.cols) : undefined;
+    // (main's row at an old z, exactly where it has one)
+    const oldRow = (zo: number): { y: number[]; row: number | null } => {
+      const q = Math.max(0, Math.min(f.rows - 1, (zo - f.originZ) / cell));
+      const k = Math.round(q);
+      if (Math.abs(q - k) < 1e-9) return { y: Array.from({ length: f.cols }, (_, c) => f.heights[k * f.cols + c]), row: k };
+      const r = Math.floor(q);
+      return { y: Array.from({ length: f.cols }, (_, c) => f.heights[r * f.cols + c] * (1 - (q - r)) + f.heights[(r + 1) * f.cols + c] * (q - r)), row: null };
+    };
+    const source: (number | null)[] = [];
+    for (let r = 0; r < rows; r++) {
+      const z = f.originZ + r * cell;
+      let acc = 0;
+      let y: number[] | null = null;
+      let src: number | null = null;
+      for (const S of strips) {
+        if (z <= S.z0 + 1e-9) break;
+        const dzS = S.z1 - S.z0;
+        if (z < S.z1 - 1e-9) {
+          const a = f.originZ + (Math.floor((S.z0 - f.originZ) / cell + 1e-9) + 1) * cell; // the strip's first row, and its last
+          const b = f.originZ + (Math.ceil((S.z1 - f.originZ) / cell - 1e-9) - 1) * cell;
+          if (z <= a + 1e-9) y = oldRow(z - acc).y;
+          else if (z >= b - 1e-9) y = oldRow(z - acc - dzS).y;
+          else {
+            const south = oldRow(a - acc).y;
+            const northRow = oldRow(b - acc - dzS).y;
+            const u = smoothstep(a, b, z);
+            const w = smoothstep(a, a + 8, z) * (1 - smoothstep(b - 8, b, z));
+            const own = farSideRow(main, sgn, z, cell, crestEnd);
+            y = south.map((s, c) => {
+              const carried = s * (1 - u) + northRow[c] * u;
+              return carried + w * Math.max(0, own[sgn > 0 ? c : f.cols - 1 - c] - carried);
+            });
+          }
+          break;
+        }
+        acc += dzS;
+      }
+      if (!y) ({ y, row: src } = oldRow(z - acc));
+      // (the seam: the grid's own edge — main's rows carry it already, and the row south of the grid its edge's line on)
+      if (src === null) y[seamCol] = main.height(sgn > 0 ? mx1 : mx0, z);
+      for (let c = 0; c < f.cols; c++) heights[r * f.cols + c] = y[c];
+      source.push(src);
+    }
+    if (paint && f.paint)
+      for (let r = 0; r < rows; r++)
+        for (let c = 0; c < f.cols; c++) {
+          const k = source[r];
+          if (k !== null) {
+            paint[r * f.cols + c] = f.paint[k * f.cols + c];
+            continue;
+          }
+          const gx = (heights[r * f.cols + Math.min(f.cols - 1, c + 1)] - heights[r * f.cols + Math.max(0, c - 1)]) / (2 * cell);
+          const gz = (heights[Math.min(rows - 1, r + 1) * f.cols + c] - heights[Math.max(0, r - 1) * f.cols + c]) / (2 * cell);
+          paint[r * f.cols + c] = Math.atan(Math.hypot(gx, gz)) * (180 / Math.PI) > 35 ? 2 : 0;
+        }
+    return { ...f, rows, heights, ...(paint ? { paint } : {}) };
+  });
+  return [{ ...north, originZ: north.originZ + total }, ...moved];
 }
