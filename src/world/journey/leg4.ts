@@ -25,6 +25,7 @@ import { FORTRESS, journeyFortress } from './fortress';
 import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
 import { forestHuntAfterStretch } from './forestHunt';
+import { mournersAfterStretch } from './mourners';
 import { addPostStretch } from './postStretch';
 import { newValleyAfterStretch } from '../newValley';
 import { Heightfield } from '../../core/terrain';
@@ -615,6 +616,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // (THE NEW VALLEY first — bridges, the higher ground, the climb: its order is `newValley.ts`, the terrain coder's)
   addPostStretch(P.out, newValleyAfterStretch);
   addPostStretch(P.out, forestHuntAfterStretch);
+  addPostStretch(P.out, mournersAfterStretch);
   return P.out;
 }
 
