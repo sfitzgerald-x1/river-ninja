@@ -56,6 +56,55 @@ it('draws the four looks and both doorways in one opaque batch; a lift changes o
   expect(clock.array).toEqual(frozen);
 });
 
+it('drops only the named gates and both seals at once, then permits a new live lift',()=>{
+  const bus=new EventBus<GameEvents>();
+  const bars=new CourtBars([grille,bridge,fire,door],new Texture(),bus);
+  const {clock}=bars.mesh.geometry.attributes;
+  bars.update(2);
+  for(const gate of [grille,bridge,fire,door]) bus.emit('barredGate',{gateId:gate.id,pos,liftIn:1});
+  bars.update(5);
+  bus.emit('worldReset',{shut:[14,24,30,99],refilled:[19]});
+  const last=new CourtBars([door],new Texture());
+  const split=clock.count-last.mesh.geometry.instanceCount;
+  for(let i=0;i<clock.count;i++) {
+    expect(clock.getX(i)).toBe(i<split?0:2);
+    expect(clock.getY(i)).toBe(i<split?0:1);
+  }
+  bus.emit('barredGate',{gateId:14,pos,liftIn:1.5});
+  expect([clock.getX(0),clock.getY(0)]).toEqual([5,1.5]);
+  bars.dispose();
+  bus.emit('worldReset',{shut:[14],refilled:[]});
+  expect(clock.getY(0)).toBe(1.5);
+});
+
+it('cancels a lift halfway through on every leaf, even before the next frame',()=>{
+  const bus=new EventBus<GameEvents>();
+  const bars=new CourtBars([{...door,bar:[...door.bar,...grille.bar]}],new Texture(),bus);
+  const {clock}=bars.mesh.geometry.attributes;
+  bars.update(10);
+  bus.emit('barredGate',{gateId:19,pos,liftIn:2});
+  bars.update(11);
+  bus.emit('worldReset',{shut:[19],refilled:[]});
+  expect(clock.array.every(n=>n===0)).toBe(true);
+  bars.update(13);
+  expect(clock.array.every(n=>n===0)).toBe(true);
+  bars.dispose();
+});
+
+it('matches a fresh load when an empty court reopens during the reset step',()=>{
+  const gates=[grille,door,bridge];
+  const bus=new EventBus<GameEvents>(), fresh=new EventBus<GameEvents>();
+  const bars=new CourtBars(gates,new Texture(),bus), reload=new CourtBars(gates,new Texture(),fresh);
+  for(const gate of gates) bus.emit('barredGate',{gateId:gate.id,pos,liftIn:1});
+  bus.emit('worldReset',{shut:[14,19],refilled:[]});
+  for(const events of [bus,fresh]) {
+    for(const gateId of [19,24]) events.emit('barredGate',{gateId,pos,liftIn:1,restored:true});
+    events.emit('playerRespawn',{pos});
+  }
+  expect(bars.mesh.geometry.attributes.clock.array).toEqual(reload.mesh.geometry.attributes.clock.array);
+  bars.dispose(); reload.dispose();
+});
+
 it('reserves the split gold crest for the doors guarding a heal',()=>{
   const bars=new CourtBars([door,{...door,id:21,heal:court}],new Texture());
   const {anchor,part}=bars.mesh.geometry.attributes;
