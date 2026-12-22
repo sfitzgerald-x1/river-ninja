@@ -102,6 +102,10 @@ export class HuntMarks {
     this.ringOn(a.ring, a.x, a.y, a.z, SPOT_R);
     return true;
   }
+  /** Each live arrival's hunter and spot (the screen cue that stands for it off-screen, after its portal's stroke). */
+  eachArrival(fn: (owner: number, spot: Vec3) => void) {
+    for (const a of this.arrivals) if (a.live) { this.p.x = a.x; this.p.y = a.y; this.p.z = a.z; fn(a.owner, this.p); }
+  }
   /** Its strike resolved (its swipe; a hit or deflect it dealt): drawn on that frame, gone from the next. */
   struck(owner: number) { for (const a of this.arrivals) if (a.live && a.owner === owner && !a.ended) a.ended = 1; }
   /** Called off (`teleportCancelled`, a vanish, its death): gone at once. */

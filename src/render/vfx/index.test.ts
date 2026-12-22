@@ -4469,6 +4469,28 @@ describe('the hunt\'s warnings over the canes, through the bus', () => {
     bus.emit('teleportCancelled', { actorId: 5, pos: v3(2, 0, 3), reason: 'hit' } as GameEvents['teleportCancelled']);
     expect(vfx.huntMarks.arriving).toBe(0);
   });
+  it('an arrival\'s screen cue (its eye, or its edge arrow off screen) lasts its WHOLE 0.8 s warning, past its portal\'s 0.5 s', () => {
+    const { bus, vfx } = harness();
+    let sim = 0; vfx.attach(bus, () => sim);
+    start(bus); vfx.update(0, [phantom(5)], 0);
+    bus.emit('teleport', { actorId: 5, phase: 'appear', from: v3(9, 0, 9), to: v3(2, 0, 3), duration: 0.5 });
+    const cue = vi.spyOn(vfx as unknown as { portalCue: (...a: unknown[]) => void }, 'portalCue');
+    const c = new Proxy({ globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) } as Record<string, unknown>, {
+      get(t, k) { return Reflect.get(t, k) ?? (() => {}); }, set(t, k, val) { return Reflect.set(t, k, val); },
+    }) as unknown as CanvasRenderingContext2D;
+    const project = () => ({ x: 0, y: 0, visible: true });
+    const cued: number[] = [];
+    for (let k = 1; k <= 47; k++) { // its 0.8 s: the portal's stroke ends at 0.5 s
+      sim = k / 60; vfx.update(1 / 60, [phantom(5, 'leap')], sim);
+      cue.mockClear(); vfx.drawScreen(c, 960, 540, sim, project); cued.push(cue.mock.calls.length);
+    }
+    expect(cued.every(n => n >= 1), 'cued on every frame of its warning').toBe(true);
+    bus.emit('swipe', { ownerId: 5, pos: v3(4, 1, 5), dir: v3(0, 0, 1), planeNormal: v3(0, 1, 0), radius: 2, arc: 2, comboIndex: 0 } as GameEvents['swipe']);
+    sim = 48 / 60; vfx.update(1 / 60, [phantom(5)], sim);
+    cue.mockClear(); vfx.drawScreen(c, 960, 540, sim, project); expect(cue.mock.calls.length, 'its strike\'s frame').toBe(1);
+    sim = 49 / 60; vfx.update(1 / 60, [phantom(5)], sim);
+    cue.mockClear(); vfx.drawScreen(c, 960, 540, sim, project); expect(cue.mock.calls.length).toBe(0);
+  });
   it('its chain line: kept from its tell, drawn through its end\'s frame, gone on a cancel; only a hunter\'s, only in a hunt', () => {
     const { bus, vfx } = harness();
     const line = (tellId: number, ownerId = 5) => ({ ownerId, kind: 'fireLine', a: v3(0, 0, 0), b: v3(6, 0, 0), halfWidth: 0.3, hurtHeight: 0.7,

@@ -225,6 +225,12 @@ export class InkVfx implements VfxSystem {
   /** The hunt's ground warnings drawn over the canes (the 2D overlay): see huntMarks.ts. */
   readonly huntMarks = new HuntMarks();
   private actorFn = (id: number) => this.actor(id);
+  private cueCtx?: CanvasRenderingContext2D; private cueW = 0; private cueH = 0;
+  private arrivalCueFn = (owner: number, spot: Vec3) => {
+    for (const k of this.strokes) if (k.life && k.type === 'appear' && k.id === owner) return; // (its portal draws it)
+    this.p.set(spot.x, spot.y + 1.05, spot.z);
+    this.portalCue(this.cueCtx!, this.cueW, this.cueH, this.p, 1, 'portal');
+  };
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
   readonly gateNudge = new GateNudge();
   /** Bound once: a mark whose caster has fallen lifts off. */
@@ -2830,6 +2836,9 @@ export class InkVfx implements VfxSystem {
     }
     // The hunt's ground warnings, over the canes (and over every scene pass and post: this overlay is drawn last).
     if (this.huntMarks.active) this.huntMarks.draw(c, project, this.actorFn, this.player, this.camera?.position); // (he draws in front of a mark beyond him)
+    // A hunt arrival's screen cue (its eye in frame, its edge arrow off it) for its WHOLE warning (0.8 s): its portal's
+    // stroke draws it for the portal's 0.5 s; after that, while the arrival is live, it is drawn here.
+    if (this.huntMarks.active && this.camera) { this.cueCtx = c; this.cueW = w; this.cueH = h; this.huntMarks.eachArrival(this.arrivalCueFn); }
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i]; if (!s.life) continue;
       if (s.type === 'appear' && this.camera && (s.id !== this.bossActor || this.exposedAt === undefined)) {
