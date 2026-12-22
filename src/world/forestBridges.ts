@@ -6,6 +6,7 @@
 // `BEARING` m on dry ground at each end is an error, not a short bridge.
 // The trails that cross them are the forest's (`forestHunt.design.ts`): no path here. Call after the valley's ground is shaped.
 import type { Level, Solid } from '../core/contract';
+import type { Box3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
 import type { StretchRecord } from './stretch';
@@ -95,7 +96,15 @@ export function addForestBridges(level: Level, bridges: readonly ForestBridge[] 
  *  - IT IS NO LOCK: he jumps the gap with a run and two jumps, no power needed. (A wall of spray stood in it for a day, passed only by
  *    a Phase step: 56fa153e. The user could not tell how to cross, so it went.)
  *  - `reach` and `gap` are its two lengths; the west half takes what they leave. Both rims are read from the finished ground.
- *  - NOTHING ELSE: no pier, no posts, no rails, no struts. Anything beside or under the gap is a wall to run along or a foothold.
+ *  - WHAT IS LEFT OF IT IN THE GAP (the user: "Make it look more like a collapsed bridge too"; the forest owner's choice, sketch 1): a
+ *    PIER and a LOOSE PIECE of deck, `pieces`, each a little under the decks, seen one behind the other from the east half's end. An
+ *    ordinary player gets over from piece to piece, or in one leap, 94 of 100 times at the first try (Movement's: every press up to
+ *    0.15 s off), both ways. Their numbers are the measured ones: change one, measure again.
+ *  - A FALL PUTS HIM BACK ON THE HALF HE LEFT, never on a piece or over on the other half. A box's top is safe ground to return to, and a
+ *    return looks 3 m round where he last stood: so a thin sheet of boundary water lies INSIDE the wood (`NO_RETURN`) of both
+ *    pieces and of each half's last metre. No body ever touches it; the ground over it just never counts as a place to return to.
+ *  - NOTHING ELSE IS SOLID: no posts, rails or struts. Anything beside or under the gap is a wall to run along or a foothold. What
+ *    carries the pieces is only drawn.
  * Two pieces a half: the sound planks (`bridge-span`) and the snapped end (`broken-bridge`, the last `SNAPPED` m, toward the gap),
  * touching, of one width and top: World Art draws the break from that. Neither is a 'bridge': that tag's rule is a deck that spans
  * its water.
@@ -107,6 +116,8 @@ export interface BrokenBridge {
   /** how far the east half reaches past its rim */
   reach: number;
   gap: number;
+  /** in the gap: from `out[0]` to `out[1]` m west of the east half's end, the top `down` m under the decks', `width` along z */
+  pieces: readonly { out: readonly [number, number]; down: number; width: number }[];
 }
 /** The lengths are the forest owner's (07:55 UTC) */
 export const BROKEN_BRIDGE: BrokenBridge = {
@@ -114,7 +125,14 @@ export const BROKEN_BRIDGE: BrokenBridge = {
   width: 4,
   reach: 8,
   gap: 14,
+  pieces: [
+    { out: [2.8, 6], down: 0.3, width: 3.2 }, // the pier
+    { out: [8.2, 11.4], down: 0.6, width: 3.2 }, // the loose piece of deck
+  ],
 };
+const PIECE_THICK = 0.5;
+/** the sheet inside the wood: this far under the top, its depth, in from the sides; and how much of each half's end it takes */
+const NO_RETURN = { under: 0.04, deep: 0.2, inset: 0.05, end: 1, tag: 'no-return' };
 const SNAPPED = 2.4;
 const BROKEN_THICK = 0.47;
 /** of each half on its bank */
@@ -128,7 +146,9 @@ export interface BuiltBrokenBridge {
   /** the two rims, and the decks' one top */
   rims: { west: number; east: number };
   top: number;
+  /** the two halves' four pieces; then what stands in the gap, from the east */
   solids: number[];
+  pieces: { solid: number; box: Box3 }[];
   /** how far the deck stands over the ground just behind each half */
   steps: { west: number; east: number };
 }
@@ -165,6 +185,25 @@ export function addBrokenBridge(level: Level, rims: { east: number }, b: BrokenB
   add(west.end - SNAPPED, west.end, 'broken-bridge');
   add(east.end, east.end + SNAPPED, 'broken-bridge');
   add(east.end + SNAPPED, east.bank, 'bridge-span');
+  const pieces = b.pieces.map(({ out, down, width }) => {
+    const [x1, x0] = out.map((d) => Math.round((east.end - d) * 1000) / 1000);
+    if (x1 >= east.end || x0 <= west.end) throw new Error(`the broken bridge: a piece at x ${x0} … ${x1} is not in the gap`);
+    const y = Math.round((top - down) * 1000) / 1000;
+    const box: Box3 = { min: { x: x0, y: y - PIECE_THICK, z: b.z - width / 2 }, max: { x: x1, y, z: b.z + width / 2 } };
+    level.solids.push({ leg: 4, id, box, material: 'wood', tag: 'bridge-span', group: BROKEN_GROUP });
+    listAdded(rec, id);
+    return { solid: id++, box };
+  });
+  let zone = level.zones.reduce((m, q) => Math.max(m, q.id), 0) + 1;
+  const N = NO_RETURN;
+  const noReturn = (x0: number, x1: number, q: Box3) => {
+    if (rec) (rec.replaced ??= []).push({ kind: 'zone', id: zone, by: BY, added: true });
+    level.zones.push({ leg: 4, id: zone++, kind: 'deepWater', tag: N.tag, box: { min: { x: x0 + N.inset, y: q.max.y - N.under - N.deep, z: q.min.z + N.inset }, max: { x: x1 - N.inset, y: q.max.y - N.under, z: q.max.z - N.inset } } });
+  };
+  for (const { box } of pieces) noReturn(box.min.x, box.max.x, box);
+  const deck: Box3 = { min: { x: 0, y: 0, z: z0 }, max: { x: 0, y: top, z: z1 } };
+  noReturn(west.end - N.end, west.end, deck);
+  noReturn(east.end, east.end + N.end, deck);
   // (what grew where the halves stand goes)
   const on = (p: { x: number; z: number }) => p.z > z0 - 1 && p.z < z1 + 1 && ((p.x > west.bank - 1 && p.x < west.end + 1) || (p.x > east.end - 1 && p.x < east.bank + 1));
   clearUnder(level, on, rec);
@@ -174,6 +213,7 @@ export function addBrokenBridge(level: Level, rims: { east: number }, b: BrokenB
     rims: { west: rim, east: rims.east },
     top,
     solids,
+    pieces,
     steps: { west: top - t.height(west.bank - 0.3, b.z), east: top - t.height(east.bank + 0.3, b.z) },
   };
   BROKEN_BRIDGE_OF.set(level, built);
