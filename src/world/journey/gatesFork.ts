@@ -13,11 +13,11 @@ import { Parts } from './kit';
 import { LEG3 } from './leg3';
 import { smoothWay } from './smoothWay';
 import type { JourneyCtx, LegStructures } from './types';
-import { WATCH, WATCH_ON } from './watchTower';
+import { watchBuilt } from './watchOn';
+import { WATCH } from './watchTower';
 
 type XZ = [number, number];
-/** on or off (one feature: off, the journey is as before it) */
-export const GATES_FORK_ON = { on: true };
+export { GATES_FORK_ON } from './watchOn';
 
 export const GATES_FORK = {
   /** the left path, from the road's bend to the far bank's trail; straight on from the road's last stretch before the bend */
@@ -98,6 +98,7 @@ function watchStones(ctx: JourneyCtx, P: Parts, phys: PhysicsWorld): Box3[] {
 export function journeyGatesFork(ctx: JourneyCtx): LegStructures {
   const F = GATES_FORK;
   const P = new Parts(ctx.terrain, 3, 0);
+  const watch = watchBuilt();
   const phys = new PhysicsWorld({ terrain: ctx.terrain, solids: [], zones: [], rivers: [...ctx.ground.rivers] } as unknown as Level);
   const th = (x: number, z: number) => P.hf.height(x, z);
   // ------------------------------------------------------------------------------------------------ the three ways
@@ -112,7 +113,7 @@ export function journeyGatesFork(ctx: JourneyCtx): LegStructures {
     }
     return l;
   };
-  const line = way('gates-fork-left', WATCH_ON.on ? WATCH.left : F.left.line, F.left.width);
+  const line = way('gates-fork-left', watch ? WATCH.left : F.left.line, F.left.width);
   const link = way('gates-fork-link', F.link.line, F.link.width);
   way('gates-fork-top', F.top.line, F.top.width);
   P.out.checks.road = line.map(([x, z]) => ({ x, y: th(x, z), z }));
@@ -120,7 +121,7 @@ export function journeyGatesFork(ctx: JourneyCtx): LegStructures {
   P.clear(F.gates.x0, F.gates.z0, F.gates.x1, F.gates.z1, { ...none, gates: true });
   // ------------------------------------------------------------------------------------------------ the lanterns
   // (its first metres are laid out on the line as it is without the Watch: nothing at the mouth moves by even a millimetre)
-  const mouth = WATCH_ON.on ? smoothWay(F.left.line) : line;
+  const mouth = watch ? smoothWay(F.left.line) : line;
   /** the point `m` metres along a way (the left path's mouth), and its direction there */
   const along = (m: number, way: readonly (readonly [number, number])[] = mouth) => {
     let s = 0;
@@ -166,9 +167,9 @@ export function journeyGatesFork(ctx: JourneyCtx): LegStructures {
   // ------------------------------------------------------------------------------------------------ the river's stones
   const S = F.stones;
   const boxes: Box3[] = [];
-  if (WATCH_ON.on) boxes.push(...watchStones(ctx, P, phys));
+  if (watch) boxes.push(...watchStones(ctx, P, phys));
   const spots: number[] = [];
-  if (!WATCH_ON.on) for (let x = 54; x <= 76; x += S.every) spots.push(r3(x));
+  if (!watch) for (let x = 54; x <= 76; x += S.every) spots.push(r3(x));
   const wet = spots.map((x) => phys.waterAt(x, S.z));
   const [first, last] = [wet.findIndex((w) => !!w), wet.map((w) => !!w).lastIndexOf(true)];
   if (first >= 0) {

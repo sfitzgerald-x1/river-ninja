@@ -19,7 +19,7 @@ import { CEMETERY, journeyCemetery } from './cemetery';
 import { FAR_BANK, FAR_BANK_ON, journeyFarBank } from './farBank';
 import { GATES_FORK_ON, journeyGatesFork } from './gatesFork';
 import { GATE_TOPS_ON, journeyGateTops } from './gateTops';
-import { journeyWatchTower, WATCH_ON } from './watchTower';
+import { journeyWatchTower, watchBuilt } from './watchTower';
 import { GATES_WOOD_ON, journeyGatesWood } from './leg3';
 import { CAMP_WOODS_ON, journeyCampWoods } from './campWoods';
 import { journeyStreamDeck, STREAM_DECK_ON } from './streamDeck';
@@ -646,7 +646,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // THE RUN ON THE GATE TOPS between the red bridge and the waystation (gateTops.ts)
   if (GATE_TOPS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGateTops(ctx), ninja: 0, group: 0 }];
   // THE WATCH, the round tower on the meadow by the fork's crossing (watchTower.ts)
-  if (WATCH_ON.on && GATES_FORK_ON.on && FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyWatchTower(ctx), ninja: 0, group: 0 }];
+  if (watchBuilt()) P.out.late = [...(P.out.late ?? []), { structures: journeyWatchTower(ctx), ninja: 0, group: 0 }];
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });

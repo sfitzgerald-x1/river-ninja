@@ -17,8 +17,8 @@ import { evenly, smoothWay } from './smoothWay';
 import type { JourneyCtx, LegStructures } from './types';
 
 type XZ = [number, number];
-/** on or off (one feature with its changes to the left path and the far bank: off, the journey is as before it) */
-export const WATCH_ON = { on: true };
+// (its switch, and whether it is built at all: watchOn.ts)
+export { WATCH_ON, watchBuilt } from './watchOn';
 
 /** the meadow's upstream edge */
 export const FIELD_Z1 = 304;
@@ -43,10 +43,13 @@ export const WATCH = {
   /** the top floor's open side: pieces to `top`, those numbered in `gaps` (from −92 on) only to `gap`. Never lower: 0.4 m over the floor
    *  is a step he always takes. Two low ones leave 1.05 m, every 1.75 m */
   battlement: { every: 0.6, top: 16.4, gap: 16.0, gaps: [2, 3, 5, 6, 8, 9] },
-  /** THE UPPER ARCHER's STAND behind each of these gaps, `h` over the floor. Plain footing, no `slideTop` (that would shed the archer too): what
-   *  keeps the player in is the sill, 0.45 m over the stand: he steps up 0.4 m. (A body's footprint is a square: from about 3.6 m out its corner
-   *  meets the battlement) */
-  stand: { r: 0.4, at: 3.7, h: 0.25 },
+  /** THE WALL-WALK behind the battlements, along the whole open side, `h` over the floor. One level: the archer needs one surface of at least
+   *  2 × 1.5 m, and anything more than 0.2 m higher or lower is another surface to him. Round pieces that overlap, out to under the
+   *  battlements (whose joints lie at 4.2 m) and in to 2.51 m at most, so 1.5 m deep everywhere; 6.5 m of the level floor are left.
+   *  `end`: one smaller piece `by` degrees beyond the last at either end, in the corner at the closed wall. Its front is in line with the last
+   *  piece's: the walk ends square before the wall, with no slot between them.
+   *  Plain footing, no `slideTop` (that would shed the archer too): what keeps the player in is the sill, 0.45 m over the walk: he steps up 0.4 m */
+  walk: { r: 0.88, at: 3.37, every: 0.45, from: -88, to: -12, h: 0.25, end: { r: 0.45, at: 3.95, by: 8.6 } },
   /** THE STAIR, radius 4.6 to 7.0: two flights and the landing between them. Each tread is two round pieces, wide enough to meet
    *  each other and the treads beside them: no hole between the two walls */
   stair: {
@@ -71,8 +74,11 @@ export const WATCH = {
   landingWall: { r: 0.35, at: 8.1, every: 0.6, from: -35.6, to: -84.4, top: 1.1, gap: 0.7, gaps: [3, 4, 6, 7, 9, 10] },
   /** THE PIER BESIDE THE LOWER ARCHER, `over` the landing, on the stair's side of the opening at −62: it hides treads 17 to 22 of the first
    *  flight from the bow there. (The outer wall and the pier at the flight's head cannot: those lines run down the middle of the stair.) Its
-   *  inner side is at 7.0 m, like the outer wall's: the way past it is as wide as the stair */
-  cheek: { a: -56.2, at: 7.22, r: 0.22, over: 1.65 },
+   *  inner side is at 6.88 m: 2.13 m clear past it. 3 cm clear of the archer's square */
+  cheek: { a: -55.6, at: 7.18, r: 0.3, over: 1.65 },
+  /** WHERE THE TWO ARCHERS STAND: heading, his middle's distance from C, the floor (`watchPost` gives the height). The upper one on the walk.
+   *  A body's footprint is a square of 0.7 m along the map's axes: further out its corner meets the round wall */
+  posts: { upper: { a: -50, r: 3.55, floor: 'top' }, lower: { a: -62, r: 7.28, floor: 'low' } },
   /** on the outer wall's middle line, `over` the stair beside them */
   pier: { r: 0.3, at: 7.74, over: 2, a: [-30, -90, -148, -205] },
   /** THE CLIFF FENCE's LINE, 1.3 m inside the cliff's edge and on behind the tower (farBank.ts plants nothing near it) */
@@ -93,8 +99,9 @@ export const WATCH = {
   /** the meadow, and the tower's foot: no tree, no undergrowth */
   field: { x0: 68, z0: 266, x1: 98, z1: FIELD_Z1 },
   foot: { x0: 88, z0: 263, x1: 107, z1: 283 },
-  /** seen from here he finds the tower: no tree within `half` m of the line from here to C */
-  views: [{ from: [76, 314.8] as XZ, half: 3.5 }, { from: [44, 295] as XZ, half: 4 }],
+  /** seen from here he finds the tower: no tree within `half` m of the line from here to C. (The second starts 2 m along its line from the
+   *  left path's point (44, 295): from there it would take one of the red shrubs at the fork's mouth, at (42.35, 298.59)) */
+  views: [{ from: [76, 314.8] as XZ, half: 3.5 }, { from: [45.85, 294.23] as XZ, half: 4 }],
   // ---------------------------------------------------------------- the left path (gatesFork.ts) and the far bank (farBank.ts)
   left: [[20.6, 285], [27, 288.9], [34, 292.2], [44, 295], [52, 302], [58, 310], [63, 314.8], [76, 314.8], [81, 319]] as XZ[],
   /** its crossing: four old stepping stones stand there (the terrain's), between `x0` and `x1`; no two stones' centres over `most` apart */
@@ -124,6 +131,12 @@ const middles = (ring: readonly number[], low: readonly number[]) => low.flatMap
 /** the headings of the top floor's gaps, and of the openings in the landing's wall */
 export const watchGaps = (): number[] => middles(watchRing(WATCH.wall.to - 360, WATCH.wall.from, WATCH.wall.at, WATCH.battlement.every), WATCH.battlement.gaps);
 export const watchLandingGaps = (): number[] => middles(watchRing(WATCH.landingWall.from, WATCH.landingWall.to, WATCH.landingWall.at, WATCH.landingWall.every), WATCH.landingWall.gaps);
+
+/** an archer's post: heading, distance from C, and his feet's height over Y */
+export function watchPost(who: keyof typeof WATCH.posts): { a: number; r: number; y: number } {
+  const { a, r, floor } = WATCH.posts[who];
+  return { a, r, y: floor === 'top' ? WATCH.floor.top + WATCH.walk.h : WATCH.floor.low };
+}
 
 /** every tread from the ground up, the landing left out: its middle heading and its top over Y */
 export function watchTreads(): { a: number; top: number }[] {
@@ -175,7 +188,10 @@ export function journeyWatchTower(ctx: JourneyCtx): LegStructures {
   watchRing(B.to - 360, B.from, B.at, M.every).forEach((a, k, all) => {
     if (k > 0 && k < all.length - 1) piece('watch-parapet', watchAt(a, B.at), B.r, F.top, gaps.includes(k) ? M.gap : M.top, true);
   });
-  for (const a of watchGaps()) piece('watch-stand', watchAt(a, W.stand.at), W.stand.r, F.top, F.top + W.stand.h);
+  const WW = W.walk;
+  const walk = (a: number, at: number, r: number) => piece('watch-walk', watchAt(a, at), r, F.top, F.top + WW.h);
+  for (const a of watchRing(WW.from, WW.to, WW.at, WW.every)) walk(a, WW.at, WW.r);
+  for (const a of [WW.from - WW.end.by, WW.to + WW.end.by]) walk(a, WW.end.at, WW.end.r);
   // ------------------------------------------------------------------------------------------------ the stair
   const S = W.stair;
   const treads = watchTreads();

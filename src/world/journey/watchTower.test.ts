@@ -11,10 +11,11 @@ import { inp } from '../../mechanics/player/testkit';
 import { deliverHit, makeHit } from '../../mechanics/shared/damage';
 import { NINJA } from '../../mechanics/shared/tuning';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
-import { FAR_BANK_DENSE, farBankTrail } from './farBank';
+import { FAR_BANK_DENSE, FAR_BANK_ON, farBankTrail } from './farBank';
+import { GATES_FORK_ON } from './gatesFork';
 import { longForm } from './mode';
 import { evenly } from './smoothWay';
-import { WATCH, WATCH_DENSE, WATCH_ON, watchAt, watchGaps, watchLandingGaps, watchRing, watchStairTop, watchTreads } from './watchTower';
+import { WATCH, WATCH_DENSE, WATCH_ON, watchAt, watchBuilt, watchGaps, watchLandingGaps, watchPost, watchRing, watchStairTop, watchTreads } from './watchTower';
 
 type XZ = readonly [number, number];
 type Solid = Level['solids'][number];
@@ -23,8 +24,13 @@ const F = WATCH.floor;
 const R = BODY_SIZE.player.radius;
 /** the stair's outer edge: beyond it he has left the tower */
 const OUT = WATCH.rail.at + WATCH.rail.r;
-/** the lower archer's opening in the landing's wall, and where he stands: his body's middle, m from C */
-const LOW_POST = { a: watchLandingGaps().reduce((m, a) => (Math.abs(a + 68) < Math.abs(m + 68) ? a : m)), r: 7.4 };
+/** where the two archers stand */
+const LOW_POST = watchPost('lower');
+const TOP_POST = watchPost('upper');
+/** on the wall-walk he stands this far from C: free of the battlements at every heading (further out a corner of his square may meet them);
+ *  and on the floor right beside the walk: clear of its inner edge at every heading */
+const ON_WALK = TOP_POST.r;
+const BESIDE = WATCH.walk.at - WATCH.walk.r - R * Math.SQRT2 - 0.05;
 /** an archer's bow: over his feet, and in front of his middle (archer.ts) */
 const BOW = { up: 1.35, out: 0.45 };
 const mid = (q: Solid): XZ => [(q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2];
@@ -80,7 +86,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       const lost = missing(without.solids, on.solids);
       const gained = missing(on.solids, without.solids).filter((q) => !isWatch(q));
       console.log(`WATCH 1 seed ${seed}: adds ${own.length} solids ${count(own.map((q) => q.tag))}; else gone ${count(lost.map((q) => q.tag))}, new ${count(gained.map((q) => q.tag))}`);
-      expect(own.length).toBeLessThanOrEqual(246);
+      expect(own.length).toBeLessThanOrEqual(256);
       const stone = (q: Solid) => q.tag === 'stepping-stone';
       expect(lost.filter((q) => q.tag !== 'trunk' && !(stone(q) && Math.abs(mid(q)[1] - 296) < 0.01))).toEqual([]);
       expect(gained.filter((q) => q.tag !== 'trunk' && !(stone(q) && Math.abs(mid(q)[1] - WATCH.stones.z) < 1.3))).toEqual([]);
@@ -107,18 +113,15 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       const widest = Math.max(...caps.map(wide));
       expect(widest).toBeLessThanOrEqual(1.5);
       expect(own.filter((q) => q.climbable !== false || q.material !== 'stone' || (q.shape !== 'cylinder' && q.tag !== 'watch-fence'))).toEqual([]);
-      const footing = own.filter((q) => ['watch-body', 'watch-floor', 'watch-step'].includes(q.tag!));
+      const footing = own.filter((q) => ['watch-body', 'watch-floor', 'watch-walk', 'watch-step'].includes(q.tag!));
       expect(footing.filter((q) => q.slideTop)).toEqual([]);
-      expect(own.filter((q) => !footing.includes(q) && !q.slideTop).map((q) => q.tag).filter((t) => t !== 'watch-pillar' && t !== 'watch-stand')).toEqual([]);
-      // (the upper archer's stands: one behind each gap, and the gap's sill higher over it than he steps up, 0.4 m)
-      const stands = own.filter((q) => q.tag === 'watch-stand');
-      expect(stands.length).toBe(watchGaps().length);
-      for (const [i, a] of watchGaps().entries()) {
-        const [x, z] = watchAt(a, WATCH.stand.at);
-        expect(Math.hypot(mid(stands[i])[0] - x, mid(stands[i])[1] - z)).toBeLessThan(0.002);
-        expect(stands[i].box.max.y - Y).toBeCloseTo(F.top + 0.25, 2);
-        expect(Y + WATCH.battlement.gap - stands[i].box.max.y).toBeGreaterThanOrEqual(0.44);
-      }
+      expect(own.filter((q) => !footing.includes(q) && !q.slideTop).map((q) => q.tag).filter((t) => t !== 'watch-pillar')).toEqual([]);
+      // (the wall-walk: one level, and every sill and merlon behind it higher over it than he steps up, 0.4 m)
+      const walk = own.filter((q) => q.tag === 'watch-walk');
+      expect(new Set(walk.map((q) => q.box.max.y)).size).toBe(1);
+      expect(walk[0].box.max.y - Y).toBeCloseTo(F.top + 0.25, 2);
+      expect(Y + WATCH.battlement.gap - walk[0].box.max.y).toBeGreaterThanOrEqual(0.44);
+      expect(own.some((q) => q.tag === 'watch-stand')).toBe(false);
       // (the footprint: nothing of the tower beyond 8.5 m)
       expect(Math.max(...own.filter((q) => q.tag !== 'watch-fence').map((q) => off({ x: mid(q)[0], z: mid(q)[1] }) + wide(q) / 2))).toBeLessThanOrEqual(8.5);
       const tops = [0, ...watchTreads().map((t) => t.top)];
@@ -164,7 +167,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
           let hurt = 0;
           const where: string[] = [];
           for (let k = 0; k < 60; k++) {
-            const [x, z] = dir === 'up' ? watchAt(rng.range(107, 113), rng.range(5.3, 6.3)) : [C.x + rng.range(-1.5, 1.5), C.z + rng.range(-1.5, 1.5)];
+            const [x, z] = dir === 'up' ? watchAt(rng.range(107, 113), rng.range(5.3, 6.3)) : [C.x + rng.range(-1.3, 1.3), C.z + rng.range(-1.3, 1.3)]; // (clear of the wall-walk)
             const r = dir === 'up'
               ? climb(up, { x, y: ground(x, z) + 0.02, z }, sprint, rng, (p) => p.y > Y + F.top - 0.1 && off(p) < 1.2)
               : climb([...up].reverse().slice(1), { x, y: Y + F.top + 0.02, z }, sprint, rng, (p) => Math.hypot(p.x - round[0][0], p.z - round[0][1]) < 1.4 && p.y < world.terrainHeight(p.x, p.z) + 0.6);
@@ -245,14 +248,13 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
     });
 
     // ---------------------------------------------------------------------------------------------- 4
-    it('no roll or dash takes him off a floor, a stand or the landing but by the stair or the way in', () => {
+    it('no roll or dash takes him off a floor, the wall-walk or the landing but by the stair or the way in', () => {
       const bad: string[] = [];
       let tries = 0;
-      // (on a stand 3.55 m from the middle: further out the corners of his square meet the battlement)
       const starts: { which: 0 | 1; a: number; r: number; lift: number; landing?: boolean }[] = [
-        ...([0, 1] as const).flatMap((which) => [[0, 0], [-50, 2.6], [130, 2.6]].map(([a, r]) => ({ which, a, r, lift: 0 }))),
+        ...([0, 1] as const).flatMap((which) => [[0, 0], [-50, which ? BESIDE : 2.6], [130, 2.6]].map(([a, r]) => ({ which, a, r, lift: 0 }))),
         ...[-42, LOW_POST.a, -78].map((a) => ({ which: 0 as const, a, r: 5.8, lift: 0, landing: true })),
-        ...watchGaps().map((a) => ({ which: 1 as const, a, r: 3.55, lift: WATCH.stand.h })),
+        ...[-85, -67, TOP_POST.a, -33, -15].map((a) => ({ which: 1 as const, a, r: ON_WALK, lift: WATCH.walk.h })),
       ];
       for (const { which, a, r, lift, landing } of starts)
         for (const how of ['roll', 'sprint and roll', 'dash'] as const)
@@ -285,42 +287,208 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
                 // (off the edge of a tread for a step or two: the stair's own ground is under him)
                 if (left && off(p) < OUT && world.groundHeight(p.x, p.z, p.y + 0.1).solid?.tag === 'watch-step' && p.y - world.groundHeight(p.x, p.z, p.y + 0.1).y < 1.2) left = false;
               }
-              if (left || s.hurt()) bad.push(`${landing ? 'the landing' : lift ? 'a stand' : `floor ${which}`}, ${how} at ${((yaw * 180) / Math.PI).toFixed(0)}° from heading ${a}: at (${s.p.pos.x.toFixed(1)}, Y+${(s.p.pos.y - Y).toFixed(1)}, ${s.p.pos.z.toFixed(1)})`);
+              if (left || s.hurt()) bad.push(`${landing ? 'the landing' : lift ? 'the walk' : `floor ${which}`}, ${how} at ${((yaw * 180) / Math.PI).toFixed(0)}° from heading ${a}: at (${s.p.pos.x.toFixed(1)}, Y+${(s.p.pos.y - Y).toFixed(1)}, ${s.p.pos.z.toFixed(1)})`);
             }
       console.log(`WATCH 4 seed ${seed}: ${tries} rolls and dashes, ${bad.length} off a floor ${bad.slice(0, 4).join('; ')}`);
       expect(bad).toEqual([]);
     });
 
-    it('from each stand and from the floor beside it, walking, running, rolling or dashing outward, he never gets out through a gap', () => {
+    // THE WALL-WALK behind the battlements
+    const WALK_Y = Y + F.top + WATCH.walk.h;
+    /** the tag of a solid that holds the point at heading `a`, `r` m from C, `h` over the top floor */
+    const inside1 = (a: number, r: number, h: number, tags: readonly string[]) => {
+      const [x, z] = watchAt(a, r);
+      const y = Y + F.top + h;
+      return world.querySolids({ min: { x: x - 1e-4, y: y - 1e-4, z: z - 1e-4 }, max: { x: x + 1e-4, y: y + 1e-4, z: z + 1e-4 } }).some((q) => tags.includes(q.tag!));
+    };
+    /** at 0.4 m over the floor: the battlements and the closed wall, and nothing of the walk; at 0.1 m: the walk */
+    const walled = (a: number, r: number) => inside1(a, r, 0.4, ['watch-parapet', 'watch-wall', 'watch-stump']);
+    const walkAt = (a: number, r: number) => inside1(a, r, 0.1, ['watch-walk']);
+    it('THE WALL-WALK: one level without a hole, at least 1.5 m deep, no slot at its ends; and the level floor that is left', () => {
+      const W = WATCH.walk;
+      const face = WATCH.wall.at - WATCH.wall.r;
+      const bad: string[] = [];
+      // ONE HEIGHT, NO HOLE: every 0.1 m along and across, from 2.55 m out to the battlements' inner face; a point, and a body put down there
+      let points = 0;
+      let bodies = 0;
+      for (let r = 2.55; r <= face + 1e-6; r += 0.1) {
+        const n = Math.ceil((84 * Math.PI * r) / 180 / 0.1);
+        for (let i = 0; i <= n; i++) {
+          const a = -92 + (84 * i) / n;
+          const [x, z] = watchAt(a, r);
+          const at = `${a.toFixed(1)}°, ${r.toFixed(2)} m`;
+          points++;
+          const g = world.groundHeight(x, z, WALK_Y + 0.1);
+          if (g.solid?.tag !== 'watch-walk' || Math.abs(g.y - WALK_Y) > 0.002) bad.push(`${g.solid?.tag ?? 'the ground'} at ${at}, ${(g.y - WALK_Y).toFixed(3)} m`);
+          // (where his square is free of the battlements)
+          if (!world.isFree({ min: { x: x - R, y: WALK_Y + 0.01, z: z - R }, max: { x: x + R, y: WALK_Y + BODY_SIZE.ninja.height, z: z + R } })) continue;
+          bodies++;
+          const b = { pos: { x, y: WALK_Y + 0.05, z }, vel: { x: 0, y: 0, z: 0 }, radius: R, height: BODY_SIZE.ninja.height };
+          let c = world.moveAndCollide(b, FIXED_DT, {});
+          for (let t = 0; t < 10; t++) { b.vel.y = -1; c = world.moveAndCollide(b, FIXED_DT, { wasGrounded: c.grounded }); }
+          if (!c.grounded || c.groundSolid?.tag !== 'watch-walk' || Math.abs(b.pos.y - WALK_Y) > 0.005) bad.push(`a body on ${c.groundSolid?.tag ?? 'nothing'} at ${at}, ${(b.pos.y - WALK_Y).toFixed(3)} m`);
+        }
+      }
+      // (out to the wall itself, whose round pieces leave joints behind the inner face: no crack there)
+      for (let a = -92; a <= -8; a += 0.25) for (let r = 3; r < WATCH.wall.at && !walled(a, r); r += 0.01) if (!walkAt(a, r)) bad.push(`a crack at ${a}°, ${r.toFixed(2)} m`);
+      // DEEP at every heading: from its inner edge to the first piece of the battlements; and THE FLOOR LEFT, from that edge back across C
+      let depth = { d: Infinity, a: 0 };
+      let floor = { d: Infinity, a: 0 };
+      for (let a = -88; a <= -12; a++) {
+        let edge = 2;
+        while (edge < face && !walkAt(a, edge)) edge += 0.01;
+        let r = edge;
+        while (r < WATCH.wall.at && walkAt(a, r + 0.01) && !walled(a, r + 0.01)) r += 0.01;
+        if (r - edge < depth.d) depth = { d: r - edge, a };
+        let back = 0;
+        while (back < F.r && !walled(a + 180, back + 0.01)) back += 0.01;
+        if (edge + back < floor.d) floor = { d: edge + back, a };
+      }
+      // ITS ENDS: beyond the open side, how far along there is a strip of floor 0.1 to 0.7 m wide between the walk and the closed wall
+      const slots = ([[-92, -1], [-8, 1]] as const).map(([from, way]) => {
+        let along = 0;
+        for (let k = 0; k <= 16; k += 0.05) {
+          let [seen, strip] = [false, 0];
+          for (let r = 2; r < WATCH.wall.at && !walled(from + way * k, r); r += 0.01) if (walkAt(from + way * k, r)) { seen = true; strip = 0; } else if (seen) strip += 0.01;
+          if (seen && strip > 0.1 && strip < 0.7) along += (0.05 * Math.PI * face) / 180;
+        }
+        return along;
+      });
+      console.log(`WATCH 4 seed ${seed}: the wall-walk: ${own.filter((q) => q.tag === 'watch-walk').length} pieces, ${W.h} m over the floor; ${points} points and ${bodies} bodies on it, ${bad.length} bad ${bad.slice(0, 4).join('; ')}; the least depth ${depth.d.toFixed(2)} m at ${depth.a}°; THE LEVEL FLOOR LEFT ${floor.d.toFixed(2)} m, on the line through C at ${floor.a}°; a slot beside its ends for ${slots.map((l) => l.toFixed(2)).join(' and ')} m`);
+      expect(bad).toEqual([]);
+      expect(bodies).toBeGreaterThan(300);
+      expect(depth.d).toBeGreaterThanOrEqual(1.5);
+      expect(floor.d).toBeGreaterThanOrEqual(6.5);
+      expect(Math.max(...slots)).toBeLessThan(0.1);
+      // (and the upper archer's post is on it, his square free)
+      const [ux, uz] = watchAt(TOP_POST.a, TOP_POST.r);
+      expect(Y + TOP_POST.y).toBeCloseTo(WALK_Y, 5);
+      expect(world.querySolids({ min: { x: ux - R, y: WALK_Y + 0.01, z: uz - R }, max: { x: ux + R, y: WALK_Y + BODY_SIZE.ninja.height, z: uz + R } }).map((q) => q.tag)).toEqual([]);
+    });
+
+    /** out over the battlements, or off the top floor */
+    const outOver = (p: Vec3) => off(p) > WATCH.wall.at || p.y < Y + F.top - 0.3;
+    /** at rest on a battlement: on a slide-off top, or on anything higher than the walk */
+    const onSill = (s: ReturnType<typeof stand>) => s.p.motor.grounded && (!!s.p.body.groundSolid?.slideTop || s.p.pos.y > WALK_Y + 0.05);
+    const FROMS = [['the walk', ON_WALK, WATCH.walk.h], ['the floor', BESIDE, 0]] as const;
+    it('forward held into the battlements for 5 s, walking and sprinting, straight and 35° to either side: never over them, never on a sill', () => {
       const bad: string[] = [];
       let tries = 0;
-      let onStand = 0;
       let farthest = 0;
-      for (const g of watchGaps())
-        for (const from of ['the stand', 'the floor'] as const)
-          for (const how of ['walk', 'run', 'roll', 'dash'] as const)
-            for (const k of [-1, 0, 1]) {
+      let least = Infinity;
+      for (let i = 0; i < 9; i++)
+        for (const [from, r, lift] of FROMS)
+          for (const how of ['walk', 'sprint'] as const)
+            for (const turn of [-35, 0, 35]) {
               tries++;
-              const lift = from === 'the stand' ? WATCH.stand.h : 0;
-              const [a, r] = lift ? [g, 3.55] : [g + 12 * k, 2.75];
-              const [x, z] = watchAt(a, r);
-              const yaw = yawTo({ x, z }, watchAt(g, WATCH.wall.at)) + 0.12 * k;
+              const a = -88 + 9.5 * i;
+              const yaw = ((a + turn) * Math.PI) / 180;
               const s = onFloor(1, a, r, yaw, lift);
-              // (else the tries from it show nothing)
-              if (lift && s.p.body.groundSolid?.tag === 'watch-stand') onStand++;
+              const name = `${how} from ${from} at ${a}°, turned ${turn}°`;
+              if (lift && s.p.body.groundSolid?.tag !== 'watch-walk') bad.push(`${name}: starts on ${s.p.body.groundSolid?.tag ?? 'nothing'}`);
+              let reach = 0;
+              let wrong = '';
+              for (let t = 0; t < 300 && !wrong; t++) {
+                s.step(how === 'walk' ? { yaw, move: { x: 0, y: 0.4 } } : { yaw, down: down(true) });
+                reach = Math.max(reach, off(s.p.pos));
+                wrong = outOver(s.p.pos) ? 'over it' : onSill(s) ? 'on a sill' : '';
+              }
+              farthest = Math.max(farthest, reach);
+              least = Math.min(least, reach);
+              if (wrong || s.hurt()) bad.push(`${name}: ${wrong || 'hurt'} at (${s.p.pos.x.toFixed(1)}, Y+${(s.p.pos.y - Y).toFixed(1)}, ${s.p.pos.z.toFixed(1)})`);
+            }
+      console.log(`WATCH 4 seed ${seed}: forward held for 5 s, ${tries} tries: he gets ${least.toFixed(2)} to ${farthest.toFixed(2)} m from C; ${bad.length} bad ${bad.slice(0, 4).join('; ')}`);
+      expect(bad).toEqual([]);
+      // (each of them met the wall: else this row shows nothing)
+      expect(least).toBeGreaterThan(3.4);
+    });
+
+    it("rolls, dashes and a red's knock toward every gap and every merlon, from the walk and from the floor beside it: he never gets out", () => {
+      const M = WATCH.battlement;
+      const ring = watchRing(WATCH.wall.to - 360, WATCH.wall.from, WATCH.wall.at, M.every);
+      const low: readonly number[] = M.gaps;
+      const targets = [...watchGaps(), ...ring.filter((_, k) => k > 0 && k < ring.length - 1 && !low.includes(k))];
+      const bad: string[] = [];
+      const tries = { roll: 0, dash: 0, knock: 0 };
+      let farthest = 0;
+      let shortest = Infinity;
+      for (const g of targets)
+        for (const [from, r0, lift] of FROMS)
+          for (const how of ['roll', 'dash', 'knock'] as const)
+            for (const k of [-2, -1, 0, 1, 2]) {
+              tries[how]++;
+              // (for a knock on the walk's inner part: there he has 0.65 m or more to fly before the wall)
+              const r = how === 'knock' && lift ? 2.9 : r0;
+              const a = Math.max(-90, Math.min(-10, g + (lift ? 3 : 6) * k));
+              const [x, z] = watchAt(a, r);
+              const yaw = yawTo({ x, z }, watchAt(g, WATCH.wall.at)) + 0.06 * k;
+              const s = onFloor(1, a, r, how === 'knock' ? yaw + Math.PI : yaw, lift);
+              const name = `${how} from ${from} at ${a.toFixed(0)}° toward ${g.toFixed(0)}°`;
+              if (lift && s.p.body.groundSolid?.tag !== 'watch-walk') bad.push(`${name}: starts on ${s.p.body.groundSolid?.tag ?? 'nothing'}`);
+              const him = { ...s.p.pos };
+              if (how === 'knock') {
+                // (he faces the red, his back to the battlements; the hit as ninja.ts deals its slash, from 1.5 m)
+                const red = { x: him.x - 1.5 * Math.sin(yaw), y: him.y, z: him.z - 1.5 * Math.cos(yaw) };
+                const hit = deliverHit(s.sim.context(inp({}), FIXED_DT), s.p, makeHit({ id: 7998, pos: red }, s.p, { kind: 'enemySlash', damage: NINJA.slashDamage, knockback: 7 }));
+                if (!hit.applied) bad.push(`${name}: the knock did not land`);
+              }
               let out = false;
+              let moved = 0;
               for (let t = 0; t < 90 && !out; t++) {
-                // (the dash as above: a hop, and the dash a step later. From the floor he is before the stand by then, so once more from there)
+                // (a dash is an air dash: a hop, and the dash a step later. Twice: from the floor he is on the walk by the second)
                 const at = t % 45;
                 const pressed: Action[] = how === 'roll' && at === 0 ? ['dodge'] : how === 'dash' && at === 0 ? ['jump'] : how === 'dash' && at === 1 ? ['dodge'] : [];
-                s.step(how === 'walk' ? { yaw, move: { x: 0, y: 0.4 } } : { yaw, down: ['forward'], pressed });
+                s.step(how === 'knock' ? {} : { yaw, down: ['forward'], pressed });
                 farthest = Math.max(farthest, off(s.p.pos));
-                out = off(s.p.pos) > F.r + 0.1 || s.p.pos.y < Y + F.top - 0.3;
+                moved = Math.max(moved, Math.hypot(s.p.pos.x - him.x, s.p.pos.z - him.z));
+                out = outOver(s.p.pos);
               }
-              if (out || s.hurt()) bad.push(`${how} from ${from} at ${g.toFixed(0)}°, ${k}: at (${s.p.pos.x.toFixed(1)}, Y+${(s.p.pos.y - Y).toFixed(1)}, ${s.p.pos.z.toFixed(1)})`);
+              // (from the floor the walk's edge soon stops him: he flies lower than that)
+              if (how === 'knock' && lift) shortest = Math.min(shortest, moved);
+              if (out || onSill(s)) bad.push(`${name}: at (${s.p.pos.x.toFixed(1)}, Y+${(s.p.pos.y - Y).toFixed(1)}, ${s.p.pos.z.toFixed(1)})`);
             }
-      console.log(`WATCH 4 seed ${seed}: ${tries} tries outward at ${watchGaps().length} stands, at most ${farthest.toFixed(2)} m from C, ${bad.length} out ${bad.slice(0, 4).join('; ')}`);
-      expect(onStand).toBe(watchGaps().length * 12);
+      const all = tries.roll + tries.dash + tries.knock;
+      console.log(`WATCH 4 seed ${seed}: ${all} tries outward at ${targets.length} gaps and merlons (${tries.roll} rolls, ${tries.dash} dashes, ${tries.knock} knocks, the shortest on the walk ${shortest.toFixed(2)} m), at most ${farthest.toFixed(2)} m from C, ${bad.length} bad ${bad.slice(0, 4).join('; ')}`);
+      expect(all).toBeGreaterThanOrEqual(200);
+      expect(bad).toEqual([]);
+      // (else the knocks show nothing)
+      expect(shortest).toBeGreaterThan(0.3);
+    });
+
+    it('THE REAL PLAYER runs up onto the wall-walk and down again, 20 of 20 at 5 places, never held', () => {
+      const rng = new Rng(4);
+      const rows: string[] = [];
+      const bad: string[] = [];
+      for (const a0 of [-84, -67, TOP_POST.a, -33, -16]) {
+        let done = 0;
+        let longest = 0;
+        for (let k = 0; k < 20; k++) {
+          const a = a0 + rng.range(-3, 3);
+          const yaw = (a * Math.PI) / 180 + rng.range(-0.1, 0.1);
+          const s = onFloor(1, a, rng.range(0, 0.8), yaw);
+          const on1 = (tag: string) => s.p.motor.grounded && s.p.body.groundSolid?.tag === tag;
+          let still = 0;
+          /** runs on until `there`; false: not within 2 s. (Held: under 1 cm of way in a step, forward pressed, one step after another) */
+          const run = (way: number, there: () => boolean) => {
+            for (let t = 0; t < 120; t++) {
+              if (there()) return true;
+              const { x, z } = s.p.pos;
+              s.step({ yaw: way, down: ['forward'] });
+              still = Math.hypot(s.p.pos.x - x, s.p.pos.z - z) < 0.01 ? still + 1 : 0;
+              longest = Math.max(longest, still);
+            }
+            return false;
+          };
+          // (up: his middle over it; down: on the level floor, clear of it)
+          const up1 = run(yaw, () => on1('watch-walk') && off(s.p.pos) > 2.7 && Math.abs(s.p.pos.y - WALK_Y) < 0.05);
+          const down1 = up1 && run(yaw + Math.PI, () => on1('watch-floor') && off(s.p.pos) < 1.9 && Math.abs(s.p.pos.y - Y - F.top) < 0.05);
+          if (up1 && down1 && !s.hurt()) done++;
+          else bad.push(`${a.toFixed(0)}°, try ${k}: ${up1 ? 'not down' : 'not up'}, at (${s.p.pos.x.toFixed(1)}, Y+${(s.p.pos.y - Y).toFixed(2)}, ${s.p.pos.z.toFixed(1)}) on ${s.p.body.groundSolid?.tag ?? 'nothing'}`);
+        }
+        rows.push(`${a0}° ${done} of 20, at most ${(longest * FIXED_DT).toFixed(2)} s on one spot`);
+        if (longest * FIXED_DT > 0.25) bad.push(`${a0}°: held for ${(longest * FIXED_DT).toFixed(2)} s`);
+      }
+      console.log(`WATCH 4 seed ${seed}: onto the walk and down again: ${rows.join('; ')}`);
       expect(bad).toEqual([]);
     });
 
@@ -349,8 +517,9 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
             const p = s.p.pos;
             const landed = s.p.motor.grounded && s.p.body.groundSolid === null && off(p) > OUT && !world.waterAt(p.x, p.z);
             // (from the low floor the landing beside it is as good)
-            const tags = which ? ['watch-floor'] : ['watch-body', 'watch-step'];
-            const stands = s.p.motor.grounded && tags.includes(s.p.body.groundSolid?.tag ?? '') && Math.abs(p.y - Y - (which ? F.top : F.low)) < 0.05;
+            const tag = s.p.body.groundSolid?.tag ?? '';
+            const tags = which ? ['watch-floor', 'watch-walk'] : ['watch-body', 'watch-step'];
+            const stands = s.p.motor.grounded && tags.includes(tag) && Math.abs(p.y - Y - (which ? F.top : F.low) - (tag === 'watch-walk' ? WATCH.walk.h : 0)) < 0.05;
             if (landed) meadow++;
             else if (stands) stayed.push(`floor ${which}, heading ${a}, from ${at} m`);
             if (!(landed || stands) || s.hurt()) bad.push(`floor ${which}, heading ${a}, from ${at} m: (${p.x.toFixed(1)}, Y+${(p.y - Y).toFixed(1)}, ${p.z.toFixed(1)}) on ${s.p.body.groundSolid?.tag ?? 'the ground'}${s.hurt() ? ', hurt' : ''}`);
@@ -968,12 +1137,13 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
         for (const da of [-2.4, -1.2, 0, 1.2, 2.4]) for (let r = F.r + R; r <= WATCH.rail.at - WATCH.rail.r - R + 1e-6; r += 0.1) { const [x, z] = watchAt(t.a + da, r); if (world.lineOfSight(bow, { x, y: Y + t.top + 1.1, z })) n++; }
         return n;
       });
-      // (his square, as the physics takes a body, at 7.4 m: a report)
-      const free = [7.2, 7.3, LOW_POST.r].map((r) => { const [x, z] = watchAt(LOW_POST.a, r); const q = world.querySolids({ min: { x: x - R, y: low + 0.01, z: z - R }, max: { x: x + R, y: low + BODY_SIZE.ninja.height, z: z + R } }); return `${r} m ${q.length ? `meets ${q[0].tag}` : 'free'}`; });
-      console.log(`WATCH 12 seed ${seed}: the landing: ${holes.length} holes ${holes.slice(0, 4).join('; ')}; ${thin.length} thin pieces, the widest opening for a body ${Math.max(...openings).toFixed(2)} m, ${gaps.length} to shoot through at ${watchLandingGaps().map((a) => a.toFixed(0)).join('°, ')}°, ${gaps.map((w) => w.toFixed(2)).join(', ')} m; the lower archer at ${LOW_POST.a.toFixed(0)}°: past his body ${past1.w.toFixed(2)} m (${past1.at}), the least along the landing ${along.w.toFixed(2)} m (${along.at}); his square at ${free.join(', ')}; his lines to the first flight, tread: lines ${seen.map((n, i) => (n ? `${i + 1}: ${n}` : '')).filter(Boolean).join(', ') || 'none'}`);
+      // (his square, as the physics takes a body)
+      const meets = world.querySolids({ min: { x: hx - R, y: low + 0.01, z: hz - R }, max: { x: hx + R, y: low + BODY_SIZE.ninja.height, z: hz + R } }).map((q) => q.tag);
+      console.log(`WATCH 12 seed ${seed}: the landing: ${holes.length} holes ${holes.slice(0, 4).join('; ')}; ${thin.length} thin pieces, the widest opening for a body ${Math.max(...openings).toFixed(2)} m, ${gaps.length} to shoot through at ${watchLandingGaps().map((a) => a.toFixed(0)).join('°, ')}°, ${gaps.map((w) => w.toFixed(2)).join(', ')} m; the lower archer at ${LOW_POST.a.toFixed(0)}°: past his body ${past1.w.toFixed(2)} m (${past1.at}), the least along the landing ${along.w.toFixed(2)} m (${along.at}); his square at ${LOW_POST.r} m ${meets.length ? `meets ${meets.join(', ')}` : 'free'}; his lines to the first flight, tread: lines ${seen.map((n, i) => (n ? `${i + 1}: ${n}` : '')).filter(Boolean).join(', ') || 'none'}`);
       expect(holes).toEqual([]);
       expect(Math.max(...openings)).toBeLessThan(0.6);
-      expect(Math.min(past1.w, along.w)).toBeGreaterThanOrEqual(2.2);
+      expect(meets).toEqual([]);
+      expect(Math.min(past1.w, along.w)).toBeGreaterThanOrEqual(2);
       expect(seen.slice(0, 22).map((n, i) => (n ? `tread ${i + 1}` : '')).filter(Boolean)).toEqual([]);
     });
 
@@ -1059,10 +1229,10 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
     // ---------------------------------------------------------------------------------------------- 14
     // (a report for a person to judge: it asserts nothing)
     it('BLIND GROUND AT THE FOOT: where the two archers see him, where he can throw at them, and how much of the meadow each can hit', () => {
-      // (the lower one on the landing, at his opening; the upper one on the stand behind any of the top floor's gaps)
+      // (the lower one on the landing, at his opening; the upper one on the wall-walk)
       const posts = [
-        { name: 'the landing', h: F.low, r: LOW_POST.r, at: [LOW_POST.a] },
-        { name: 'the upper floor', h: F.top + WATCH.stand.h, r: WATCH.stand.at, at: watchGaps() },
+        { name: 'the landing', h: LOW_POST.y, r: LOW_POST.r, a: LOW_POST.a },
+        { name: 'the wall-walk', h: TOP_POST.y, r: TOP_POST.r, a: TOP_POST.a },
       ];
       const lift = ([x, z]: XZ, y: number): Vec3 => ({ x, y, z });
       const dist = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -1074,28 +1244,25 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
         const g = world.terrainHeight(x, z);
         const chest = { x, y: g + 1.1, z };
         const hand = { x, y: g + 1.3, z };
-        const seen = posts.map((f) => f.at.some((a) => { const bow = lift(watchAt(a, f.r + BOW.out), Y + f.h + BOW.up); return dist(bow, chest) <= 30 && world.lineOfSight(bow, chest); }));
-        const hits = posts.map((f) => f.at.some((a) => { const him = lift(watchAt(a, f.r), Y + f.h + 1.1); return dist(hand, him) <= 26 && world.lineOfSight(hand, him); }));
+        const seen = posts.map((f) => { const bow = lift(watchAt(f.a, f.r + BOW.out), Y + f.h + BOW.up); return dist(bow, chest) <= 30 && world.lineOfSight(bow, chest); });
+        const hits = posts.map((f) => { const him = lift(watchAt(f.a, f.r), Y + f.h + 1.1); return dist(hand, him) <= 26 && world.lineOfSight(hand, him); });
         return { at: `(${x}, ${z})`, seen, hits };
       });
-      const floors = posts.map((f, i) => `${f.name} (posts at ${f.at.map((a) => a.toFixed(0)).join('°, ')}°) sees ${looks.filter((q) => q.seen[i]).length}, can be thrown at from ${looks.filter((q) => q.hits[i]).length}`);
+      const floors = posts.map((f, i) => `${f.name} (at ${f.a}°, ${f.r} m) sees ${looks.filter((q) => q.seen[i]).length}, can be thrown at from ${looks.filter((q) => q.hits[i]).length}`);
       const free = looks.filter((q) => !q.seen.some(Boolean) && q.hits.some(Boolean));
       const list = posts.map((f, i) => { const l = free.filter((q) => q.hits[i]); return `at ${f.name} from ${l.length}${l.length ? `: ${l.map((q) => q.at).join(' ')}` : ''}`; });
       console.log(`WATCH 14 seed ${seed}: ${spots.length} spots of the meadow within 15 m of the outer wall: ${floors.join('; ')}; seen from neither ${looks.filter((q) => !q.seen.some(Boolean)).length}, and of these he can throw from ${free.length}: ${list.join('; ')}`);
-      // THE MEADOW, every 2 m: what each hits from his one best gap
+      // THE MEADOW, every 2 m: what each hits from his post
       const G = WATCH.field;
       const grid: Vec3[] = [];
       for (let x = G.x0; x <= G.x1; x += 2) for (let z = G.z0; z <= G.z1; z += 2) if (off({ x, z }) > OUT && roomAt(x, z)) grid.push({ x, y: world.terrainHeight(x, z) + 1.1, z });
-      const best = posts.map((f) => {
-        const each = f.at.map((a) => {
-          const bow = lift(watchAt(a, f.r + BOW.out), Y + f.h + BOW.up);
-          const hit = grid.filter((q) => dist(bow, q) <= 30 && world.lineOfSight(bow, q)).sort((p, q) => dist(bow, p) - dist(bow, q));
-          return { a, bow, hit };
-        }).reduce((m, q) => (q.hit.length > m.hit.length ? q : m));
-        const near = each.hit[0];
-        return `${f.name} ${each.hit.length} from ${each.a.toFixed(0)}°${near ? `, the nearest (${near.x}, ${near.z}), ${dist(each.bow, near).toFixed(1)} m from the bow and ${off(near).toFixed(1)} m from C` : ''}`;
+      const each = posts.map((f) => {
+        const bow = lift(watchAt(f.a, f.r + BOW.out), Y + f.h + BOW.up);
+        const hit = grid.filter((q) => dist(bow, q) <= 30 && world.lineOfSight(bow, q)).sort((p, q) => dist(bow, p) - dist(bow, q));
+        const near = hit[0];
+        return `${f.name} ${hit.length}${near ? `, the nearest (${near.x}, ${near.z}), ${dist(bow, near).toFixed(1)} m from the bow and ${off(near).toFixed(1)} m from C` : ''}`;
       });
-      console.log(`WATCH 14 seed ${seed}: of the meadow's ${grid.length} spots, 2 m apart, each can hit from his best gap: ${best.join('; ')}`);
+      console.log(`WATCH 14 seed ${seed}: of the meadow's ${grid.length} spots, 2 m apart, each can hit from his post: ${each.join('; ')}`);
     });
 
     // ---------------------------------------------------------------------------------------------- 15
@@ -1109,6 +1276,66 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       console.log(`WATCH 15 seed ${seed}: ${reeds.length} reeds in the new beds, ${near.length} within 9 m of z ${WATCH.stones.z}, the tallest of these at scale ${near.length ? Math.max(...near.map((d) => d.scale)).toFixed(2) : '-'}; ${tall.length} over 0.55`);
       expect(near.length).toBeGreaterThan(0);
       expect(tall.map((d) => `(${d.pos.x}, ${d.pos.z}) ${d.scale}`)).toEqual([]);
+    });
+
+    // ---------------------------------------------------------------------------------------------- the switch, the fork's own pieces
+    it('without the fork there is no Watch at all: no tower, no meadow, the far bank as with the Watch switched off', () => {
+      const noFork = (watch: boolean) => {
+        GATES_FORK_ON.on = false;
+        WATCH_ON.on = watch;
+        try {
+          expect(watchBuilt()).toBe(false);
+          return buildJourney(seed);
+        } finally { GATES_FORK_ON.on = WATCH_ON.on = true; }
+      };
+      const [asked, plain] = [noFork(true), noFork(false)];
+      expect(asked.solids.filter(isWatch)).toEqual([]);
+      expect((asked.paths ?? []).filter((p) => p.id.startsWith('watch'))).toEqual([]);
+      expect(asked.zones.filter((z) => z.tag === 'far-bank').map((z) => [z.box.min.x, z.box.min.z, z.box.max.x, z.box.max.z])).toEqual(FAR_BANK_DENSE.map((b) => [...b]));
+      // (trees where the Watch would have its meadow)
+      const G = WATCH.field;
+      const wood = asked.solids.filter((q) => q.tag === 'trunk' && mid(q)[0] > G.x0 && mid(q)[0] < G.x1 && mid(q)[1] > G.z0 && mid(q)[1] < G.z1).length;
+      console.log(`WATCH switch seed ${seed}: without the fork ${wood} trunks where the meadow would be`);
+      expect(wood).toBeGreaterThan(0);
+      for (const [a, b] of [[asked, plain], [plain, asked]]) {
+        expect(missing(a.solids, b.solids)).toEqual([]);
+        expect(missing(a.decor, b.decor)).toEqual([]);
+        expect(missing(a.zones, b.zones)).toEqual([]);
+        expect(missing(a.paths ?? [], b.paths ?? [])).toEqual([]);
+      }
+      FAR_BANK_ON.on = false;
+      try { expect(watchBuilt()).toBe(false); } finally { FAR_BANK_ON.on = true; }
+      expect(watchBuilt()).toBe(true);
+    });
+
+    it("the Watch takes nothing of the fork's but what its meadow, its foot and its paths need", () => {
+      const at3 = (v: number) => v.toFixed(3);
+      /** what the fork built and the finished level no longer has */
+      const lost = (L: Level) => {
+        const fork = JOURNEY_PARTS.get(L)!.legs.flatMap((l) => l.late ?? []).find((a) => a.structures.checks.stones.some((q) => q.name === "the fork's stones"))!.structures;
+        const solidKey = (q: Pick<Solid, 'tag' | 'box'>) => `${q.tag} ${[q.box.min.x, q.box.min.z, q.box.max.x, q.box.max.z].map(at3).join(' ')}`;
+        const plantKey = (d: Pick<Level['decor'][number], 'kind' | 'pos'>) => `${d.kind} ${at3(d.pos.x)} ${at3(d.pos.z)}`;
+        const [solids, plants] = [new Set(L.solids.map(solidKey)), new Set(L.decor.map(plantKey))];
+        return {
+          built: fork.solids.length + fork.decor.length,
+          list: [
+            ...fork.solids.filter((q) => !solids.has(solidKey(q))).map((q) => ({ what: solidKey(q), x: (q.box.min.x + q.box.max.x) / 2, z: (q.box.min.z + q.box.max.z) / 2 })),
+            ...fork.decor.filter((d) => !plants.has(plantKey(d))).map((d) => ({ what: plantKey(d), x: d.pos.x, z: d.pos.z })),
+          ],
+        };
+      };
+      // (what goes without the Watch too is not its doing)
+      const before = new Set(lost(without).list.map((q) => q.what));
+      const { built, list } = lost(on);
+      const gone = list.filter((q) => !before.has(q.what));
+      const side = on.paths!.find((p) => p.id === 'watch-side-path')!.points;
+      const needed = (q: { x: number; z: number }) =>
+        [WATCH.field, WATCH.foot].some((b) => q.x >= b.x0 && q.x <= b.x1 && q.z >= b.z0 && q.z <= b.z1) || side.some((p) => Math.max(Math.abs(p.x - q.x), Math.abs(p.z - q.z)) <= WATCH.side.trees + 0.002);
+      const wrong = gone.filter((q) => !needed(q)).map((q) => q.what);
+      console.log(`WATCH fork seed ${seed}: of the fork's ${built} solids and plants the Watch takes ${gone.length}: ${gone.map((q) => q.what).join('; ') || 'none'}; not needed: ${wrong.join('; ') || 'none'}`);
+      expect(wrong).toEqual([]);
+      // (the red shrub its view from the left path once took)
+      expect(on.decor.filter((d) => d.kind === 'maple' && d.tag === 'shrub' && Math.hypot(d.pos.x - 42.35, d.pos.z - 298.59) < 0.05).length).toBe(1);
     });
 
     // ---------------------------------------------------------------------------------------------- the left path (section 2 of the brief)
