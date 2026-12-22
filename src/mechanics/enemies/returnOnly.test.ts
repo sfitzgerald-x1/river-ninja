@@ -7,7 +7,8 @@ import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
 import { HILLSIDE } from '../../world/journey/palace/hillsideReturn';
 import { landingOk } from '../phantom/appear';
-import { hazardAt, safeFooting, safeTravel, Steering, surfaceTravel } from './steer';
+import { MOVE } from '../shared/tuning';
+import { groundTopY, hazardAt, safeFooting, safeTravel, Steering, surfaceTravel } from './steer';
 
 const L = buildJourney(1), bare: Level = { ...L, zones: L.zones.filter((z) => !z.returnOnly) };
 const withZones = new PhysicsWorld(L), without = new PhysicsWorld(bare);
@@ -43,18 +44,23 @@ describe('return zones behind a wall', () => {
   });
   it('a place inside one is refused, to stand on and to arrive at', () => {
     const ctx = (ph: PhysicsWorld, level: Level) => ({ physics: ph, level, actors: [], player: null, time: 0, dt: 1 / 60 }) as unknown as SimContext;
-    let inside = 0, wouldDo = 0;
+    let inside = 0, above = 0, wouldDo = 0;
+    const letIn: string[] = [];
     for (const [outer, z0, z1] of HILLSIDE.strips) for (let z = z0 + 1; z < z1 - 1; z += 1) for (let x = outer - 0.6; x > outer - 8; x -= 0.5) {
       const y = without.groundHeight(x, z, HILLSIDE.y1).y;
       if (!Number.isFinite(y) || y > HILLSIDE.y1 - 1) continue;
       inside++;
       const p = { x, y, z };
       expect(hazardAt(withZones, p)).toBe(true);
-      expect(safeFooting(withZones, p, x, z)).toBe(false);
+      // (on the steep rock a corner of the footprint may lie above the zone's top: a body there stands ON that, over the zone, not in it)
+      const top = groundTopY(without, x, z, y + MOVE.stepHeight + 0.05);
+      if (top - 0.5 >= HILLSIDE.y1) above++;
+      else if (safeFooting(withZones, p, x, z)) letIn.push(`(${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(1)}) with its footprint's top at ${top.toFixed(2)}`);
       expect(landingOk(ctx(withZones, L), p)).toBe(false);
       if (landingOk(ctx(without, bare), p)) wouldDo++;
     }
-    console.log(`RETURN ONLY: ${inside} places inside, ${wouldDo} of them a white could land on without the zone`);
-    expect(inside).toBeGreaterThan(100);
+    console.log(`RETURN ONLY: ${inside} places inside, ${above} with a corner on the rock above the zone, ${wouldDo} of them a white could land on without the zone`);
+    expect(letIn).toEqual([]);
+    expect(inside - above).toBeGreaterThan(100);
   });
 });
