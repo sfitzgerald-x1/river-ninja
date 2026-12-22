@@ -922,6 +922,18 @@ export interface CharacterView {
    *  An UNDRAWN shadow has `presence` 0 and no `shadow`. `untargetable` governs targeting only, never drawing.
    *  Cleared when its marked arrival opens. Absent or false = not a drawn shadow. */
   shadow?: boolean;
+  /** A HUNT MEMBER's open strike (see Hunt): where its cut will land and its reach there, so the warning can be drawn at its
+   *  true place. Set from its marked arrival's first step (`teleport` 'appear') to the step its cut is made, inclusive;
+   *  absent otherwise and never set on a phantom outside a hunt. `pos` = the cutter's feet where it will cut; `yaw` = its
+   *  facing there (yaw 0 = +Z). THE CUT is a wedge from `pos` raised to its chest (0.6 × its body height): radius 2 m,
+   *  ± 60° about `yaw`, ± 1.2 m in height about the chest; a body is hit when its box overlaps the wedge, so a feet
+   *  centre may lie up to the body's half-diagonal outside it (the player's: BODY_SIZE.player.radius × √2): draw the
+   *  wedge padded by that. IT MAY MOVE UNTIL THE LEAP: during the tell it is where the cut would land were it launched
+   *  now — committed at the mark when the player then moved at ≥ 8.5 m/s (the led cut), otherwise following his
+   *  position; at launch it is fixed to the leap's landing; a leap stopped short moves it to where it stopped; on the
+   *  cut's step it is exactly where the cut is made. A cut that is not made (cancelled, blocked) withdraws it with
+   *  the strike. View only: it changes nothing. */
+  strikeAim?: { pos: Vec3; yaw: number };
   /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls
    *  away from it even if a wall stopped the knockback. Absent = renderers use the view's velocity. */
   deathDir?: Vec3;
