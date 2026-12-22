@@ -35,7 +35,8 @@
 //     counted member is WITHDRAWN for want of a place to reach him: resting where they can't come never opens a gate.
 //     Nor does it open while one outside can walk in, or one inside can walk to him.
 //
-// WHO CAN WALK IN: the ground WALK_M around the courts is searched ONCE, at the load, with every bar down (`WalkAreas`). In play
+// WHO CAN WALK IN: the ground WALK_M around the courts (with keepers: around each one's post, for him alone) is searched ONCE, at
+// the load, with every bar down (`WalkAreas`). In play
 // the areas on the two sides of each gate that is not barred just now are joined, whichever court it belongs to, and nothing is
 // searched. One in the air flies back; one stuck in a solid can't; one beyond the searched ground simply counts.
 // (The doors and seals of the boss arenas, `gates.ts`, are left out on purpose: the joining knows nothing of them.)
@@ -89,7 +90,8 @@ export const POST_M = 5;
 const HOVER_M = 1;
 export const STRANDED_S = 90;
 /** A lost keeper is put back on his post this often running; still lost within SETTLED_S of coming back, or no room there,
- *  is a failed try. One without room has moved nobody, so it counts until he is home, or can walk there. */
+ *  is a failed try. One without room has moved nobody, so it counts until he is home, or has left the spot where he was stuck
+ *  and stands where he can walk there. */
 export const PUT_BACK_TRIES = 2;
 export const SETTLED_S = 10;
 /** Default `BarredGate.liftTime`. */
@@ -180,14 +182,17 @@ interface Gate {
   posts: Map<number, Vec3>;
   still: Map<number, { at: Vec3; fought: number; since: number; lost: boolean }>;
   /** How often running he was put back, and when last; the keepers let go after that. */
-  back: Map<number, { tries: number; at: number; ok: boolean }>;
+  back: Map<number, { tries: number; at: number; ok: boolean; from: Vec3 }>;
   released: Set<number>;
   /** Whom it waited for at the last `step`: nobody else holds it. Null before the first. */
   holders: readonly Actor[] | null;
+  /** Those of `holders` who are not in its court (`inCourt`). Always empty for a gate with keepers: they stand anywhere. */
+  outsiders: ReadonlySet<number>;
 }
+const NOBODY: ReadonlySet<number> = new Set();
 /** What the game's HUD side reads of a gate. `ids`: all its members, those who fell before a reload included. `open`: lifted for
  *  good; `shut`: it bars the way now (neither: a way in that stands open, or is still swinging shut). */
-export type GateFacts = Readonly<Pick<Gate, 'def' | 'ids' | 'open' | 'shut' | 'holders'>> & { readonly released: ReadonlySet<number> };
+export type GateFacts = Readonly<Pick<Gate, 'def' | 'ids' | 'open' | 'shut' | 'holders' | 'outsiders'>> & { readonly released: ReadonlySet<number> };
 
 /** The authored spawns a gate waits for: its `groups`, minus every boss, boss group and escort. */
 export function memberIds(level: Pick<Level, 'forts' | 'spawns'>, gate: Pick<BarredGate, 'groups' | 'only'>): Set<number> {
@@ -420,8 +425,10 @@ export class BarredGates {
   private last: number;
   private readonly warn: (message: string) => void;
   private readonly putBack: (enemyId: number, woken: boolean) => boolean;
-  /** The ground around the courts, every bar down (absent: only keepers' gates), and its areas joined through the open gates. */
+  /** The ground around the courts and the keepers' posts, every bar down (absent: no gates), and its areas joined through the
+   *  open gates. `grounds`: the courts' share of it. */
   private walks?: WalkAreas;
+  private grounds: Box3[] = [];
   private joined = new Joined(0);
 
   constructor(
@@ -462,6 +469,7 @@ export class BarredGates {
       back: new Map(),
       released: new Set(),
       holders: null,
+      outsiders: NOBODY,
     }));
     for (const g of this.gates) {
       g.shut = startsShut(g);
@@ -555,6 +563,7 @@ export class BarredGates {
       if (g.mates.some((q) => q.def.shutsBehind)) g.ways = undefined; // (an ordinary court's bars stand as they did)
       g.clearSince = null;
       g.holders = null; // (nobody has been counted yet)
+      g.outsiders = NOBODY;
       g.stall = g.idle = g.called = g.sinceAlert = g.sinceKill = 0;
       g.lowHp = g.living = Infinity;
       for (const m of [g.lost, g.away, g.still, g.back, g.released]) m.clear();
@@ -608,6 +617,8 @@ export class BarredGates {
       if (g.open || g.def.only?.length === 0) continue; // (an empty list is a fault, reported at load: it stays shut)
       const holders = g.def.keepers ? this.keepers(g) : this.counted(g);
       g.holders = holders;
+      const out = g.def.keepers ? [] : holders.filter((a) => !this.inCourt(g, a));
+      g.outsiders = out.length ? new Set(out.map((a) => a.id)) : NOBODY;
       const stalled = !g.def.keepers && this.stalled(g, dt, holders); // (also while nobody counts: a member hopping over the edge can't slow it)
       if (!holders.length) {
         g.clearSince ??= now;
@@ -752,16 +763,16 @@ export class BarredGates {
     const held = this.sim.actors.filter((a) => g.ids.has(a.id) && a.hp() > 0 && !g.released.has(a.id));
     return held.filter((a) => {
       const why = this.keeperLost(g, a);
-      const b = g.back.get(a.id) ?? { tries: 0, at: -Infinity, ok: true };
+      const b = g.back.get(a.id) ?? { tries: 0, at: -Infinity, ok: true, from: a.pos };
       if (!why) {
-        // (a try that found no room has moved nobody: it counts until he is home, or `stranded` has found him a way there)
-        if (b.tries && (b.ok ? now - b.at >= SETTLED_S && !g.lost.has(a.id) : atPost(g, a))) g.back.delete(a.id);
+        // (a try that found no room has moved nobody: it counts until he is home or free, or `stranded` has found him a way there)
+        if (b.tries && (b.ok ? now - b.at >= SETTLED_S && !g.lost.has(a.id) : atPost(g, a) || this.freed(g, a, b.from))) g.back.delete(a.id);
         return true;
       }
       if (b.tries < PUT_BACK_TRIES) {
         g.lost.delete(a.id);
         g.still.delete(a.id);
-        const tried = { tries: b.tries + 1, at: now, ok: true };
+        const tried = { tries: b.tries + 1, at: now, ok: true, from: { ...a.pos } };
         g.back.set(a.id, tried);
         const ok = (tried.ok = this.putBack(a.id, this.struck.has(a.id) || this.attacked.has(a.id) || a.awareness() !== 'unaware'));
         this.warn(`[barred gate ${g.def.id}] its keeper is lost (${why}): ${describe(a)}; ${ok ? 'put back on his post' : 'no room at his post'}`);
@@ -800,6 +811,15 @@ export class BarredGates {
       g.back.delete(a.id);
     }
     return o.lost;
+  }
+
+  /** Has he left the spot where he was stuck, and does he stand on ground from which he can walk to his post? Moving alone is no
+   *  recovery. Nothing is searched here; beyond the searched ground nobody knows, so there he has to come home. */
+  private freed(g: Gate, a: Actor, from: Vec3): boolean {
+    const post = g.posts.get(a.id);
+    // (put this way round, a broken position has been left as soon as he has a sound one)
+    if (!this.walks || !post || Math.hypot(a.pos.x - from.x, a.pos.y - from.y, a.pos.z - from.z) <= STUCK_MOVE) return false;
+    return this.grounded(a) && this.sim.physics.isFree(midBody(a)) && this.connected(this.walks.at(a.pos), this.walks.at(post));
   }
 
   private hovers(a: Actor): boolean {
@@ -888,10 +908,10 @@ export class BarredGates {
   }
 
   /** Can a member outside the court get back to its own floor, through the gates that are not barred now? One in the air flies;
-   *  beyond the searched ground nobody asks how. */
+   *  beyond the ground searched for the courts nobody asks how (a keeper's post far off has its own, which needn't reach here). */
   private canWalkIn(g: Gate, a: Actor): boolean {
     if (!this.walks || !this.sim.physics.isFree(midBody(a))) return false; // (stuck in a wall)
-    return this.hovers(a) || !this.walks.covers(a.pos) || this.connected(this.walks.at(a.pos), g.home);
+    return this.hovers(a) || !this.walks.covers(a.pos) || !this.grounds.some((b) => inXZ(a.pos, b)) || this.connected(this.walks.at(a.pos), g.home);
   }
 
   /** The same for a member inside: to the player. (Asked for the court's floor, a closed-off cell at floor height would do, and so
@@ -904,15 +924,19 @@ export class BarredGates {
     return from.some((k) => to.some((q) => this.joined.of(k) === this.joined.of(q)));
   }
 
-  /** The one search of the ground (`WalkAreas`), with every bar down, a way in's too. `rebuild` then sets the bars as they are. */
+  /** The one search of the ground (`WalkAreas`), with every bar down, a way in's too. `rebuild` then sets the bars as they are.
+   *  A court with keepers may be a whole maze, 200 m wide: with WALK_M round it that is 870,000 cells, against 70,000 for each
+   *  post. So only the posts' surroundings are searched there. */
   private search(): void {
     const courts = this.gates.filter((g) => !g.def.keepers);
-    if (!courts.length) return;
-    this.sim.physics.setDynamicSolids(this.gates.flatMap((g) => g.solids));
-    const walks = new WalkAreas(this.sim.physics, courts.map(({ def: { court: { min, max } } }) => ({
+    const round = ({ min, max }: Box3): Box3 => ({
       min: { x: min.x - WALK_M, y: min.y - WAYS_M, z: min.z - WALK_M },
       max: { x: max.x + WALK_M, y: max.y + WAYS_M, z: max.z + WALK_M },
-    })));
+    });
+    this.grounds = courts.map((g) => round(g.def.court));
+    const posts = this.gates.flatMap((g) => [...g.posts].filter(([id]) => g.ids.has(id)).map(([, p]) => round({ min: p, max: p })));
+    this.sim.physics.setDynamicSolids(this.gates.flatMap((g) => g.solids));
+    const walks = new WalkAreas(this.sim.physics, [...this.grounds, ...posts]);
     this.walks = walks;
     for (const g of courts) {
       const { min, max } = g.def.court;
@@ -955,6 +979,7 @@ export class BarredGates {
     g.shut = false;
     g.swing = g.outside = null;
     g.holders = [];
+    g.outsiders = NOBODY;
     this.rebuild(); // the collision goes first, then the event
     this.emit(g, !barred);
   }

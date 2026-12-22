@@ -353,11 +353,14 @@ describe('a court without keepers', () => {
     }
   });
 
-  it('one the gate gives up (gone from the court) is not in the number either', () => {
-    const r = rig(null, court());
+  it('one the gate gives up (gone from the court, with no way back) is not in the number either', () => {
+    const l = court();
+    // four walls outside the court, on searched ground
+    [box3(65, 0, -46, 66, 6, -34), box3(74, 0, -46, 75, 6, -34), box3(65, 0, -46, 75, 6, -45), box3(65, 0, -35, 75, 6, -34)].forEach((box, i) => l.solids.push({ id: 20 + i, box, material: 'rock' }));
+    const r = rig(null, l);
     r.at(0, 40);
     const a = r.sim.actors.find((q) => q.id === 102)!;
-    a.pos.x = 120;
+    a.pos.x = 70;
     r.run(AWAY_S - 1);
     expect(says(r)?.[0]).toEqual({ kind: 'all', left: 3 });
     r.run(2);
@@ -373,6 +376,152 @@ describe('a court without keepers', () => {
     const b = rig({ ...a.save(), killed: [101] }, court());
     b.at(40, -45);
     expect([says(b), b.news()]).toEqual([[{ kind: 'all', left: 2 }, [], false], 0]);
+  });
+});
+
+describe('the mark over one who holds the gate from outside its court', () => {
+  const COURT: BarredGate = { ...GATE, keepers: undefined };
+  /** East of gate 7's court another one, which waits for one man. */
+  const NEXT: BarredGate = { ...COURT, id: 8, bar: [box3(78, 0, 50, 82, 4, 50.5)], court: box3(60, -0.5, -50, 100, 3, 50), groups: [78] };
+  type Lurker = Man & { inAmbush?: () => boolean; withdrawn?: () => boolean };
+  /** Enemy 102 stands in the open west of the court; `line` = [gate, left, marks], or 'open' for `left`. */
+  const start = (gates = [COURT]) => {
+    const l = makeLevel();
+    l.barredGates = gates;
+    if (gates.includes(NEXT)) l.spawns.enemies.push({ id: 191, kind: 'ninja', pos: { x: 80, y: 0, z: 0 }, yaw: 0, groupId: 78 });
+    const r = rig(null, l);
+    const him = r.sim.actors.find((a) => a.id === 102) as Lurker;
+    Object.assign(him.pos, { x: -70, y: 0, z: 0 });
+    const line = (k = r.keepers) => { const v = k.view([]); return v && [v.gateId, v.open ? 'open' : v.says?.kind === 'all' ? v.says.left : v.says?.kind, v.living.map((q) => q.id)]; };
+    return { ...r, him, line, far: () => r.at(120, -120) };
+  };
+
+  it('none while the player is outside too; in the court at once; it stays with the line wherever he goes, until the man is back in the court', () => {
+    const r = start();
+    r.at(0, 62); // (before the gate, on its far side)
+    r.run(1);
+    expect(r.line()).toEqual([7, 3, []]);
+    r.far();
+    expect(r.line()).toBeNull();
+    r.at(0, 40);
+    expect(r.line()).toEqual([7, 3, [102]]);
+    r.far();
+    r.run(5);
+    expect(r.line()).toEqual([7, 3, [102]]);
+    Object.assign(r.him.pos, { x: -40, y: 0, z: 0 });
+    r.run();
+    expect(r.line()).toBeNull();
+    Object.assign(r.him.pos, { x: -70, y: 0, z: 0 }); // out again, with the player still outside
+    r.run(1);
+    expect(r.line()).toBeNull();
+    r.at(0, 40);
+    expect(r.line()).toEqual([7, 3, [102]]);
+  });
+
+  it('he dies out there: the mark is gone, and the number goes down', () => {
+    const r = start();
+    r.at(0, 40);
+    r.far();
+    r.kill(102);
+    r.run();
+    expect(r.line()).toBeNull();
+    r.at(0, 40);
+    expect(r.line()).toEqual([7, 2, []]);
+  });
+
+  it('before the player has reached the gate there is none, and none begins', () => {
+    const r = start();
+    r.at(0, 0);
+    r.run(1);
+    expect(r.line()).toBeNull();
+    r.at(0, 62);
+    expect(r.line()).toEqual([7, 3, []]);
+  });
+
+  it('one in hiding: after HIDDEN_S with the player in the court, afresh each time he comes in; once marked he stays so', () => {
+    const r = start();
+    r.him.inAmbush = () => true;
+    r.at(0, 40);
+    r.run(HIDDEN_S - 0.2);
+    expect(r.line()).toEqual([7, 3, []]);
+    r.far();
+    r.run(HIDDEN_S + 1);
+    expect(r.line()).toBeNull();
+    r.at(0, 40);
+    r.run(HIDDEN_S - 0.2);
+    expect(r.line()).toEqual([7, 3, []]);
+    r.run(0.3);
+    expect(r.line()).toEqual([7, 3, [102]]);
+    r.far();
+    expect(r.line()).toEqual([7, 3, [102]]);
+  });
+
+  it('without a body no mark, and no line for its sake', () => {
+    const r = start();
+    r.at(0, 40);
+    r.him.withdrawn = () => true;
+    r.run();
+    expect(r.line()).toEqual([7, 3, []]);
+    r.far();
+    expect(r.line()).toBeNull();
+    r.him.withdrawn = () => false;
+    r.run();
+    expect(r.line()).toEqual([7, 3, [102]]);
+  });
+
+  it('another line that is due wins, that its gate is open and a boss\u2019s seal included; then the first returns', () => {
+    const r = start([COURT, NEXT]);
+    r.at(0, 40);
+    expect(r.line()).toEqual([7, 3, [102]]);
+    r.at(80, 40);
+    expect(r.line()).toEqual([8, 1, [191]]);
+    r.far();
+    expect(r.line()).toEqual([7, 3, [102]]);
+    r.at(80, 40);
+    r.kill(191);
+    r.run(LIFT_CLEAR_S + 0.1);
+    expect(r.line()).toEqual([8, 'open', []]);
+    r.run(OPEN_S);
+    expect(r.line()).toEqual([7, 3, [102]]);
+    const k = new GateKeepers(r.barred.facts(), () => r.sim.actors, { lineOfSight: () => true }, [7], [{ fortId: 1, boxes: [box3(118, 0, -120, 122, 5, -119)], name: 'the Bandit King' }]);
+    const at = (x: number, z: number) => { k.step({ pos: { x, y: 0, z }, alive: true }, FIXED_DT); return r.line(k); };
+    expect([at(0, 40), at(120, -123), at(120, -140)]).toEqual([[7, 3, [102]], [-1, 'boss', []], [7, 3, [102]]]);
+  });
+
+  it('`forget`: no mark until it begins again', () => {
+    const r = start();
+    r.at(0, 40);
+    r.far();
+    r.keepers.forget();
+    r.run(1);
+    expect(r.line()).toBeNull();
+    r.at(0, 40);
+    expect(r.line()).toEqual([7, 3, [102]]);
+  });
+
+  it('a gate with keepers: exactly as before, and it calls nobody outside', () => {
+    const r = rig();
+    Object.assign(r.sim.actors.find((a) => a.id === 102)!.pos, { x: 70, y: 0, z: 0 });
+    r.at(0, 40);
+    expect([r.line(), r.barred.facts()[0].outsiders.size]).toEqual(['0/3 [101,102,103]', 0]);
+    r.at(120, -120);
+    expect(r.line()).toBeNull();
+  });
+
+  it('whom the gate calls outside: nobody before the first step, nor once it has lifted', () => {
+    const r = start();
+    const outside = () => [...r.barred.facts()[0].outsiders];
+    expect(outside()).toEqual([]);
+    r.run();
+    expect(outside()).toEqual([102]);
+    Object.assign(r.him.pos, { x: -52, y: 0, z: 0 }); // (just past the edge, nothing between)
+    r.run();
+    expect(outside()).toEqual([]);
+    Object.assign(r.him.pos, { x: -70, y: 0, z: 0 });
+    r.run();
+    r.kill(101); r.kill(102); r.kill(103);
+    r.run(LIFT_CLEAR_S + 0.1);
+    expect([r.shut(), outside()]).toEqual([false, []]);
   });
 });
 

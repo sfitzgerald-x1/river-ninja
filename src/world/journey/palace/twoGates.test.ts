@@ -7,6 +7,8 @@ import { BarredGates, memberIds } from '../../../core/barredGates';
 import { emptyInput } from '../../../core/input';
 import type { Vec3 } from '../../../core/math';
 import { Sim } from '../../../core/sim';
+import { WAYS_HOP } from '../../../core/walkAreas';
+import { GateKeepers } from '../../../game/gateKeepers';
 import { components } from '../../../game/registry';
 import { buildJourney } from '../../ascent/journey';
 
@@ -77,7 +79,7 @@ describe('two gates of one court (palace, seed 1)', () => {
 });
 
 describe('a red of the garden who has lost his way (the lead\u2019s bench: 19 of 60 runs)', () => {
-  it('alive at the west end of the Arrow Walk, behind the garden\u2019s wall, with the way back open: he holds the gate until he is dead', { timeout: 1_800_000 }, () => {
+  it('alive at the west end of the Arrow Walk, behind the garden\u2019s wall, with the way back open: he holds the gate until he is dead, and is marked, also once the player has left the garden', { timeout: 1_800_000 }, () => {
     const L = structuredClone(BUILT) as Level;
     const garden = ALL.find((g) => g.id === 4)!, [m, other] = [...memberIds(L, garden)];
     L.spawns.player = { ...L.spawns.enemies.find((e) => e.id === other)!.pos };
@@ -86,6 +88,7 @@ describe('a red of the garden who has lost his way (the lead\u2019s bench: 19 of
     const said: string[] = [];
     const gates = new BarredGates(sim, { opened: [1, 2, 3, 11, 12, 13], warn: (t) => said.push(t), error: () => undefined }); // (the way he came)
     components.spawnSome(sim, L, L.spawns.enemies.filter((e) => e.id === m));
+    const keepers = new GateKeepers(gates.facts(), () => sim.actors, sim.physics, [4]);
     const at = { x: -27.5, y: sim.physics.groundHeight(-27.5, 827.6, 72).y + 0.01, z: 827.6 };
     const a = sim.actors.find((q) => q.id === m) as Actor;
     const run = (seconds: number, pin: boolean) => {
@@ -94,11 +97,20 @@ describe('a red of the garden who has lost his way (the lead\u2019s bench: 19 of
         Object.assign(player.pos, home);
         if (pin) { Object.assign(a.pos, at); Object.assign(a.vel, { x: 0, y: 0, z: 0 }); }
         gates.step();
+        keepers.step({ pos: player.pos, alive: player.alive() }, FIXED_DT);
       }
     };
+    const marks = () => { const v = keepers.view([]); return v && [v.gateId, v.says, v.living.map((q) => q.id)]; };
+    const over = (p: Vec3) => p.x >= garden.court.min.x && p.x <= garden.court.max.x && p.z >= garden.court.min.z && p.z <= garden.court.max.z;
     run(100, true);
     console.log(`[lost] enemy ${m} at ${show(at)}, outside the box: ${at.x < garden.court.min.x || at.x > garden.court.max.x || at.z < garden.court.min.z || at.z > garden.court.max.z}; gate 4 ${gates.isOpen(4) ? 'OPEN' : 'shut'} after 100 s; said: ${said.join(' / ').slice(0, 300)}`);
     expect([gates.isOpen(4), gates.isOpen(14)]).toEqual([false, false]);
+    expect([over(player.pos), marks()]).toEqual([true, [4, { kind: 'all', left: 1 }, [m]]]);
+    const inside = { ...home };
+    Object.assign(home, BUILT.spawns.player); // (far from the garden and out of sight of its gate)
+    run(1, true);
+    expect([over(player.pos), marks()]).toEqual([false, [4, { kind: 'all', left: 1 }, [m]]]);
+    Object.assign(home, inside);
     a.receiveHit({ attackerId: player.id, kind: 'heavy', damage: 9999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...a.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT));
     expect(a.hp()).toBe(0);
     run(2, false);
@@ -122,7 +134,18 @@ describe('the ways on foot between the palace\u2019s courts, searched once at th
     b.rebuild();
     const open = pairs();
     console.log(`[ways] search ${took.map((t) => t.toFixed(0)).join(', ')} ms; courts ${courts.map((g) => `${g.def.id} (${g.home.length} areas)`).join(', ')}; joined with every bar down: ${shut.join(', ') || 'none'}; areas beside each gate: ${both.join(', ')}; joined with all lifted: ${open.join(', ')}`);
-    expect(b.gates.filter((g) => new Set(g.sides).size < 2).map((g) => g.def.id), 'a gate that joins nothing').toEqual([]);
+    // (gate 13, W2's door: behind it the floor lies more than one jump lower, so nobody walks back up and it joins nothing)
+    const drop = (g: BarredGate) => {
+      const bar = g.bar[0], k = bar.max.x - bar.min.x < bar.max.z - bar.min.z ? 'x' : 'z';
+      const floor = (v: number) => {
+        const p = { x: (bar.min.x + bar.max.x) / 2, z: (bar.min.z + bar.max.z) / 2 };
+        p[k] = v;
+        return sim.physics.groundHeight(p.x, p.z, bar.min.y + WAYS_HOP).y;
+      };
+      return Math.abs(floor(bar.min[k] - 1) - floor(bar.max[k] + 1));
+    };
+    expect(drop(ALL.find((g) => g.id === 13)!), 'm between the floors on either side of gate 13').toBeGreaterThan(WAYS_HOP);
+    expect(b.gates.filter((g) => g.def.id !== 13 && new Set(g.sides).size < 2).map((g) => g.def.id), 'a gate that joins nothing').toEqual([]);
     expect(open.length, 'every pair of courts').toBe((courts.length * (courts.length - 1)) / 2);
   });
 });

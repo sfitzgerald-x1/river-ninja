@@ -38,6 +38,12 @@ function start(at: Vec3, spawns: (L: Level) => EnemySpawn[]) {
   return { L, sim, player, gates, warnings, run };
 }
 const by = (sim: Sim, id: number): Actor => sim.actors.find((a) => a.id === id)!;
+/** Does he still hold the gate, and stand on ground that is joined to its court's through the gates that are open? */
+function walksBack(gates: BarredGates, id: number, a: Actor): boolean {
+  type Inside = { gates: { def: BarredGate; home: readonly number[]; holders: readonly Actor[] | null }[]; walks: { at(p: Vec3): number[] }; joined: { of(k: number): number } };
+  const b = gates as unknown as Inside, g = b.gates.find((q) => q.def.id === id)!;
+  return !!g.holders?.includes(a) && b.walks.at(a.pos).some((k) => g.home.some((q) => b.joined.of(k) === b.joined.of(q)));
+}
 
 describe('the palace gates and their garrison', () => {
   it('seven main gates; no level fault', () => {
@@ -84,7 +90,7 @@ describe.each(GATES.map((g) => ({ id: g.id, g })))('gate $id', ({ id, g }: { id:
   const met = (p: Vec3) => [...ways(p)].some((k) => his.has(k));
   const only = (m: number) => (L: Level) => garrison(L).filter((e) => e.id === m);
 
-  it('every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (when the gate calls it after 90 s at the latest), or it lifts after 30 s out there without a hit, 90 s at most', T, () => {
+  it('every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (when the gate calls it after 90 s at the latest), or he holds it from where he can walk back in (the other courts are empty here, so their gates are open), or it lifts after 30 s out there without a hit, 90 s at most', T, () => {
     const out: string[] = [];
     for (const m of members) {
       const r = start(inside, only(m));
@@ -100,9 +106,13 @@ describe.each(GATES.map((g) => ({ id: g.id, g })))('gate $id', ({ id, g }: { id:
       // (one that waits unaware just past the edge still counts: the gate's call after 90 s brings it back in)
       const open = r.gates.isOpen(id);
       const back = home >= 3;
+      // (he may be in mid-leap just now: up to 3 s to land)
+      const afar = () => walksBack(r.gates, id, a);
+      if (!open && !back) r.run(3, undefined, afar);
+      const way = !open && !back && afar();
       if (open) expect(t, `gate ${id}: open too soon with ${m} alive outside`).toBeGreaterThan(AWAY_S), expect(t).toBeLessThan(AWAY_MAX_S + LIFT_CLEAR_S + 1);
-      out.push(`${m}: ${open ? `open after ${t.toFixed(1)} s` : back ? `back where he can walk to it, at ${show(a.pos)}` : `SHUT, at ${show(a.pos)}`}`);
-      expect(open || back, out[out.length - 1]).toBe(true);
+      out.push(`${m}: ${open ? `open after ${t.toFixed(1)} s` : back ? `back where he can walk to it, at ${show(a.pos)}` : way ? `holds it from outside, with a way back in, at ${show(a.pos)}` : `SHUT, at ${show(a.pos)}`}`);
+      expect(open || back || way, out[out.length - 1]).toBe(true);
     }
     console.log(`[proof] gate ${id}, knocked out: ${out.join('; ')}`);
   });

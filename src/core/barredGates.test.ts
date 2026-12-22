@@ -913,6 +913,40 @@ describe('a gate with keepers who stand far apart', () => {
     }
   });
 
+  it('free again by himself after a failed try, and never still nor home: that try no longer counts; shifting about up there it does', { timeout: 60_000 }, () => {
+    const UP = { x: 9.5, y: 6, z: 21.5 };
+    const ground = [{ x: 14, y: 0, z: -30 }, { x: 14, y: 0, z: -20 }]; // (his post's own)
+    const top = [{ x: 8.6, y: 6, z: 20.6 }, { x: 10.4, y: 6, z: 22.4 }];
+    for (const [free, spots] of [[true, ground], [false, top]] as const) {
+      const r = wide(GATE, undefined, [101], () => false);
+      Object.assign(r.man(101).pos, UP);
+      r.run(STRANDED_S + 0.5);
+      expect([r.backs.length, r.shut()]).toEqual([1, true]);
+      for (let k = 0; k < 12; k++) {
+        Object.assign(r.man(101).pos, spots[k % 2]);
+        r.run(10);
+      }
+      expect([r.backs.length, r.shut()]).toEqual([1, true]);
+      Object.assign(r.man(101).pos, UP);
+      r.run(STRANDED_S + LIFT_CLEAR_S + 1);
+      expect([r.backs.length, r.shut(), r.released], `free ${free}`).toEqual([2, free, free ? [] : [101]]);
+      if (!free) continue;
+      r.run(STRANDED_S + LIFT_CLEAR_S + 1);
+      expect([r.backs.length, r.shut(), r.released]).toEqual([3, false, [101]]);
+    }
+  });
+
+  it('free again beyond the searched ground: nobody knows a way, so the failed try still counts', { timeout: 60_000 }, () => {
+    const r = wide(GATE, undefined, [101], () => false);
+    Object.assign(r.man(101).pos, { x: 9.5, y: 6, z: 21.5 });
+    r.run(STRANDED_S + 0.5);
+    Object.assign(r.man(101).pos, { x: 0, y: 0, z: WALK_M + 20 });
+    r.run(10);
+    Object.assign(r.man(101).pos, { x: 9.5, y: 6, z: 21.5 });
+    r.run(STRANDED_S + LIFT_CLEAR_S + 1);
+    expect([r.backs.length, r.shut(), r.released]).toEqual([PUT_BACK_TRIES, false, [101]]);
+  });
+
   it('the way home: over a step, a slope and one jump; not down from a block, nor up a sheer terrace', () => {
     const ph = wide().sim.physics;
     expect(canWalkToPost(ph, { x: 14, y: 0, z: -30 }, POSTS[0])).toBe(true);
@@ -1201,6 +1235,14 @@ describe('whoever is alive and can walk back into the court holds its gate', () 
 
   it('beyond the searched ground he simply counts, standing still and with walls between', () => {
     const r = alone(walled(), { x: 10 + WALK_M + 20, y: 0, z: 0 });
+    r.run(200);
+    expect([r.shut(), r.warnings]).toEqual([true, []]);
+  });
+
+  it('the same beside a far keeper\u2019s post: the ground searched for the keeper tells nothing of a way into this court', () => {
+    const lv = walled([MAIN, { id: 9, bar: [box3(74, 0, 10, 76, 4, 10.5)], court: box3(65, -0.5, -10, 85, 3, 10), groups: [41], keepers: true }]);
+    lv.spawns.enemies.find((e) => e.id === 103)!.pos = { x: 75, y: 0, z: 0 };
+    const r = alone(lv, { x: 10 + WALK_M + 20, y: 0, z: 0 });
     r.run(200);
     expect([r.shut(), r.warnings]).toEqual([true, []]);
   });

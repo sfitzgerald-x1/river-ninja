@@ -795,11 +795,10 @@ export interface BarredGate {
    *  Walking in shuts it again. The court ends at this gate's inner face: no `bar` of it reaches into `court`'s XZ.
    *  IT LIFTS for good by the same rule and on the same step as every gate of its court. Lifted while it stands open, it
    *  simply never shuts (`barredGate` with `restored: true`: already open, no effect).
-   *  MEMBERS OUTSIDE: they can come out through it to meet him. While this gate stands open, one alive outside who has a way
-   *  on foot back to it holds every gate of the court and keeps this one from shutting, however long he takes: luring them out
-   *  and slipping back in wins nothing. Only one who can't get back (more than 40 m from the gate: who hasn't moved for
-   *  30 s), or is outside once it has shut, is let go by the rule above, after 30 s with the player inside, and then no longer
-   *  keeps it waiting.
+   *  MEMBERS OUTSIDE: they can come out through it to meet him. Whoever is alive and can walk back into the court, through
+   *  this gate or any other that is not barred, holds every gate of the court and keeps this one from shutting, however far
+   *  away he is and however long he takes: luring them out and slipping back in wins nothing. Only one with no way back is let
+   *  go, after 30 s with the player inside (90 s at most if he fights on), and then no longer keeps it waiting.
    *  Only a lift is saved (`RunSave.opened`): a gate that is not in it loads open, so no load finds him behind shut bars.
    *  After a death it is never in `worldReset.shut`.
    *  Give the way out, an ordinary gate, the same `court` and `groups`, and the level a resume shrine outside with no member
@@ -1514,7 +1513,10 @@ export interface HudView {
    *  THE MARKS: one over each of `living`, also through walls and trees; an arrow at the screen's edge for one out of view.
    *  Keepers: all who live. 'boss': none. 'all': only the last one, so that nobody has to search the court for him: at once if
    *  he is in plain sight; one who still lies in hiding keeps his ambush until he has been the only one left for 10 s (counted
-   *  afresh once anybody else counts again); never one without a body. `left` is never 0 while the gate is shut.
+   *  afresh once anybody else counts again); never one without a body. Also each one who holds it from OUTSIDE ITS COURT:
+   *  from the moment he is out there with the player over the court (one in hiding: after 10 s of it) until he falls or is
+   *  back in it, wherever the player goes meanwhile. While there is such a mark the line stays as well, unless another
+   *  gate's is due. `left` is never 0 while the gate is shut.
    *  `open`: for 3 s after a live lift that happens while this is present, `living` is empty and the line says that the gate
    *  is open. A lift restored at a load shows nothing. Absent or null = draw nothing. */
   keepers?: {
