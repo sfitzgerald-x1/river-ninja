@@ -255,6 +255,22 @@ export interface Zone {
   kind: ZoneKind;
   box: Box3;
   tag?: string;
+  /** True on a 'thicket' opts it into DENSE GROWTH. Measure from the actor's feet (`Actor.pos`):
+   *  positive depth requires feet strictly inside the XZ footprint and `box.min.y <= y < box.max.y`.
+   *  Depth is the shortest horizontal distance to one of the four side faces, capped at 4 m. Where
+   *  sources overlap, use the greatest depth, never add them. False or absent adds no dense-growth
+   *  effect and leaves existing thicket concealment, rustle and reveal rules unchanged.
+   *
+   *  Dense growth limits the player's sneak, walk and run, and all his horizontal travel below its top:
+   *  on the ground, in the air, sliding, wall-running, swimming and during combat drives. The limits
+   *  blend in by depth, reaching full effect at 2.5 m (`src/mechanics/shared/growth.ts`, `MOVE.dense`).
+   *  At positive depth a sprint cannot start: sprint input requests a run. Sprint momentum carried in
+   *  from outside eases down rather than stopping at the edge. Rolls and air dashes use the depth at
+   *  launch for their whole length, without changing timing or protection. A Phase step begun at
+   *  positive depth uses the depth-blended distance and the dense cooldown. Vertical motion, knockback,
+   *  and mantles, vaults, ledge moves and climbs are unchanged.
+   *  Every other rule that keys on dense growth (walking enemies' speed, perception) uses this same depth. */
+  dense?: boolean;
 }
 
 /**
@@ -587,6 +603,18 @@ export interface Hunt {
      *  mechanic reads it. Absent = an open clearing. */
     island?: number;
   }[];
+  /** True adds a dense-growth source (see `Zone.dense`). Use the actor's feet in XZ: inside `bounds`,
+   *  outside the closed trail corridors (nearest named path segment at distance <= `trailHalf`, default
+   *  2.5 m), and outside the closed clearing and glade disks. Feet at or above terrain height + 8 m
+   *  are clear of this source; measure from the terrain, not from a solid or platform.
+   *  Inside the growth, depth is the least of the horizontal distances to the polygon boundary,
+   *  trail corridor edges, and clearing or glade edges, capped at 4 m. Zero depth means no effect;
+   *  a clearing's cane `island` is visual only. These exclusions apply only to this hunt's source:
+   *  a separate dense thicket can still slow movement there.
+   *  Glades remain clear of this source even if the truce breaks, and shelter is unchanged (see GLADES).
+   *  The flag only places the growth; what dense growth does is defined at `Zone.dense`.
+   *  False or absent adds no hunt growth. */
+  denseOffTrail?: boolean;
   /** Lit rests that shelter the player while this hunt's truce holds: closed XZ disks (distance ≤ radius, metres). See GLADES. Absent = none. */
   glades?: { pos: Vec3; radius: number }[];
 }
@@ -1438,11 +1466,23 @@ export interface GameEvents {
    *  Renderers must draw a low chain, no higher than `hurtHeight` above the ground, not fire. Keep it readable
    *  through foliage from the first warning through the frame carrying `groundTellEnd` if lit. Light and retire
    *  it on the matching events, not a render clock. Visibility is presentation only; gameplay never reads it.
+   *  'rushLane' marks the ground a committed straight charge can hurt. Publish it on the tick its line is fixed.
+   *  Require distinct fixed world-space ground endpoints `a` and `b` in XZ and a positive `halfWidth` in metres.
+   *  Draw the closed XZ rectangle from `a` to `b`, with square ends and width 2 × `halfWidth`. It already includes
+   *  body padding at the sides and ends; omit `pad` and add no visual padding. Every damaged target's feet centre
+   *  must be inside the rectangle at the damage check. Being inside does not guarantee a hit.
+   *  Publish `startTime`, `dangerStart` (seconds from cast to scheduled first danger), `duration` (scheduled warning
+   *  plus lit time), `tellId`, and `litEvent: true`. On the simulation tick the attack is admitted and can first hurt,
+   *  emit `groundTellLit` before any damage checks, even if no target is hit. If called off before admission,
+   *  including on the scheduled tick, emit only `groundTellCancel`. Once lit, emit `groundTellEnd` exactly once
+   *  on the retirement tick, after any damage checks and application on that tick, including if stopped early.
+   *  Never cancel a lit lane. Light only on `groundTellLit` and draw it lit through the frame carrying
+   *  `groundTellEnd`, then drop it. Gameplay never reads the tell.
    *  FIRE FOOTPRINTS (fireLine / fireRing / meteor only): test the centre of the feet against the published XZ hurt
    *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
    *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
    *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
