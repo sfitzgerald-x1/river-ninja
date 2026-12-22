@@ -8,14 +8,18 @@
 //    but the trail, up to both stone gates (the gates are the maze coder's); the faces step out in buttresses here and there;
 //  - THE OLD GULLY under the trail filled to the floor.
 //
-// HEIGHT IS THE LOCK (the Mechanics Lead): every crest stands ≥ 9.5 m over the highest place a player can stand within 40 m of the
-// ridge's foot, on every seed. A terrain crest always keeps a strip he could stand on; he must not get up to it. The faces are
-// sheer because a slope leaves footholds part of the way up. The stream, the ford, the berserker's court, the King's fort and
+// TWO LOCKS. HEIGHT, from the maze (the Mechanics Lead): every crest stands ≥ 9.5 m over the highest place a player can stand within
+// 40 m of the ridge's foot, on every seed. And NOBODY STANDS ON A RIDGE, from any side: with the toll gate open he is inside the
+// King's fort, its battlements at 16 m, and the Arena Audit's model went over the gate's rock and along these crests past the King's
+// seal (seeds 1-3). So a crest is one vertex wide and falls 60 degrees and more to both sides, down to the sheer foot; and as its very
+// line is level ground, slide-off STONES lie along it (`sakuraCrestStones`: World Terrain's block from the Ronin's ridge; the maze
+// coder places them, with the maze, after every other piece). The stream, the ford, the berserker's court, the King's fort and
 // the ground round the blue heavy are not touched.
 //
 // A LATE edit (`deferLateTerrain`, after every scatter), journey only, behind `SAKURA_GROUND_ON`: off, the level is what it was.
+import type { TerrainData } from '../core/contract';
 import type { LevelBuilder } from './builder';
-import { smoothstep } from '../core/math';
+import { smoothstep, type Box3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import { valueNoise } from './noise';
 
@@ -40,10 +44,14 @@ export const SAKURA_GROUND = {
     // (a thin spur off the hill, so that running past the blue heavy is never out of his sight: its foot within 4 m of the line)
     { name: "the spur by the heavy's yard", crest: 20.9, line: [[78, -187.5], [70, -184], [60.5, -182.5]] as XZ[], half: { mid: 1.7, vary: 0.2 } },
   ],
+  /** THE KING's FORT: its battlements hold him at 16 m, so within `reach` of them a crest stands 9.5 m over that (the Lead) */
+  fort: { x0: -24, x1: 18, z0: -162, z1: -118, reach: 42, crest: 24.9 },
+  /** down from a crest: the first 2 m, then per metre (60 degrees and more) */
+  knife: { first: 3.9, slope: 1.9 },
   /** half a ridge's width: in the middle, and how much it wanders */
   half: { mid: 2.9, vary: 0.9, notch: 1.5, least: 1.75 },
   /** what the maze coder builds in the two gaps, from the ground to the crests: the gates below, rock over them (the checks) */
-  gates: { toll: { x0: 30.5, x1: 33.5, z0: -150, z1: -140 }, water: { x0: 24, x1: 34, z0: -171, z1: -168 } },
+  gates: { toll: { x0: 30.5, x1: 33.5, z0: -152.2, z1: -137.8 }, water: { x0: 21.8, x1: 36, z0: -171, z1: -168 } },
   /** BUTTRESSES: the faces step out by up to `out` m here and there, so that foot and skyline read as broken cliff, not a cut wall:
    *  never within `trail` m of the trail's centre line, by a gate, over the stream's side or in the berserker's court */
   buttress: { out: 3.6, every: 11, trail: 7, gate: 3, westOf: 29, court: { x0: 34, x1: 54, z0: -154, z1: -135 } },
@@ -116,6 +124,118 @@ export function buttressAt(x: number, z: number, n: number, line: readonly XZ[])
 const byGate = (x: number, z: number, m: number): boolean => Object.values(SAKURA_GROUND.gates).some((g) => x > g.x0 - m && x < g.x1 + m && z > g.z0 - m && z < g.z1 + m);
 const notchAt = (x: number, z: number, n: number, line: readonly XZ[]): number => byGate(x, z, 7) ? 0 : smoothstep(0.1, 0.5, Math.sin(2 * Math.PI * (alongLine(x, z, line) / 9 + 0.25 * valueNoise(x / 9, z / 9, 6271 + n))));
 
+const byFort = (x: number, z: number): boolean => {
+  const F = SAKURA_GROUND.fort;
+  return Math.hypot(Math.max(F.x0 - x, 0, x - F.x1), Math.max(F.z0 - z, 0, z - F.z1)) <= F.reach;
+};
+/** A ridge's crest as grid vertices [x, z, height], each a neighbour of the next: one vertex wide, never level for long. */
+const CRESTS = new Map<number, [number, number, number][]>();
+export function crestOf(n: number): [number, number, number][] {
+  const had = CRESTS.get(n);
+  if (had) return had;
+  const { line, crest } = SAKURA_GROUND.ridges[n];
+  const raw: [number, number][] = [];
+  for (let k = 1; k < line.length; k++) {
+    const [a, b] = [line[k - 1], line[k]];
+    const m = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) * 4));
+    for (let i = 0; i <= m; i++) {
+      let x = a[0] + ((b[0] - a[0]) * i) / m;
+      const z = a[1] + ((b[1] - a[1]) * i) / m;
+      if (n === 1 && x > 60 && Math.abs(z + 149) < 6) x -= 2.4 * smoothstep(6, 2, Math.abs(z + 149));
+      const p: [number, number] = [Math.round(x / 2) * 2, Math.round(z / 2) * 2];
+      const q = raw[raw.length - 1];
+      if (!q || q[0] !== p[0] || q[1] !== p[1]) raw.push(p);
+    }
+  }
+  // (a corner cell between two diagonal neighbours goes)
+  const out: [number, number][] = [raw[0]];
+  for (let i = 1; i < raw.length; i++) {
+    const q = out[out.length - 1];
+    const nx = raw[i + 1];
+    if (nx && Math.abs(nx[0] - q[0]) <= 2 && Math.abs(nx[1] - q[1]) <= 2) continue;
+    out.push(raw[i]);
+  }
+  const K = out.map(([x, z], i): [number, number, number] => [x, z, (byFort(x, z) ? SAKURA_GROUND.fort.crest + 0.9 * (1 + Math.sin(i / 1.9 + 2 * valueNoise(i / 5, n, 6291))) : crest + 1.8 * (1 + Math.sin(i / 1.9 + 2 * valueNoise(i / 5, n, 6291)))) + 0.7 * (1 + valueNoise(i / 1.7, n, 6293))]);
+  // (by the water gate's east end the maze coder's stones top out at 24.5 and 25.8: this last one stands clear of both)
+  if (n === 4) K[K.length - 1][2] += 0.7;
+  CRESTS.set(n, K);
+  return K;
+}
+/** [distance to the crest's line, its height there] */
+function crestNear(x: number, z: number, K: readonly [number, number, number][]): [number, number] {
+  let [best, c] = [Infinity, 0];
+  for (let k = 0; k < K.length; k++) {
+    const [ax, az, ah] = K[Math.max(0, k - 1)];
+    const [bx, bz, bh] = K[k];
+    const l2 = (bx - ax) ** 2 + (bz - az) ** 2;
+    const u = l2 ? Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / l2)) : 0;
+    const d = Math.hypot(x - ax - (bx - ax) * u, z - az - (bz - az) * u);
+    if (d < best - 1e-9) [best, c] = [d, ah + (bh - ah) * u];
+  }
+  return [best, c];
+}
+
+/** THE STONES: slide-off rock along every crest (World Terrain's block from the Ronin's ridge), as plain boxes in a fixed order. */
+export function sakuraCrestStones(t: TerrainData): Box3[] {
+  if (!SAKURA_GROUND_ON.on) return [];
+  const hf = new Heightfield(t);
+  const w = 0.725;
+  const out: Box3[] = [];
+  const stone = (x0: number, z0: number, x1: number, z1: number) => {
+    let [lo, hi] = [Infinity, -Infinity];
+    for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) {
+      const y = hf.height(x0 + ((x1 - x0) * i) / 8, z0 + ((z1 - z0) * j) / 8);
+      lo = Math.min(lo, y);
+      hi = Math.max(hi, y);
+    }
+    out.push({ min: { x: x0, y: Math.min(lo, hi - 1.6) - 0.4, z: z0 }, max: { x: x1, y: hi + 0.4 + 0.03 * (out.length % 3), z: z1 } });
+  };
+  SAKURA_GROUND.ridges.forEach((_, n) => {
+    const K = crestOf(n);
+    for (let k = 0; k + 1 < K.length; k++) {
+      const [x, z] = K[k];
+      const [a, b] = [K[k + 1][0] - x, K[k + 1][1] - z];
+      const [first, final] = [k === 0, k + 2 === K.length];
+      // (one a cell along the crest, out over its ends; three small ones where it changes column)
+      if (a && b) for (const f of [0.2, 0.5, 0.8]) stone(x + a * f - w, z + b * f - w, x + a * f + w, z + b * f + w);
+      else if (a) stone(Math.min(x, x + a) - ((a > 0 ? first : final) ? w : 0), z - w, Math.max(x, x + a) + ((a > 0 ? final : first) ? w : 0), z + w);
+      else stone(x - w, Math.min(z, z + b) - ((b > 0 ? first : final) ? w : 0), x + w, Math.max(z, z + b) + ((b > 0 ? final : first) ? w : 0));
+    }
+  });
+  // (single stones in the hollows a fine search finds beside the crests: where two ridges meet, or one meets the hill)
+  const covered = (x: number, z: number) => out.some((c) => x > c.min.x - 0.3 && x < c.max.x + 0.3 && z > c.min.z - 0.3 && z < c.max.z + 0.3);
+  const cells = new Set(SAKURA_GROUND.ridges.flatMap((_, n) => crestOf(n).flatMap(([x, z]) => [-8, -6, -4, -2, 0, 2, 4, 6].flatMap((a) => [-8, -6, -4, -2, 0, 2, 4, 6].map((b) => `${x + a},${z + b}`)))));
+  const floor = SAKURA_GROUND.cut.floor + 4.5;
+  for (const key of [...cells].sort()) {
+    const [cx, cz] = key.split(',').map(Number);
+    for (let tries = 0; tries < 5; tries++) {
+      let [n, sx, sz] = [0, 0, 0];
+      // (every 6 cm; where the ground is far steeper than he can stand on, every 12 cm is enough to know it)
+      for (let i = 0; i < 32; i++) for (let j = 0; j < 32; j++) {
+        const [x, z] = [cx + i / 16, cz + j / 16];
+        if ((i & 1 || j & 1) && hf.slopeDeg(cx + (i & ~1) / 16, cz + (j & ~1) / 16) > 62) continue;
+        if (hf.height(x, z) < floor || !standsOn(hf, x, z) || covered(x, z)) continue;
+        if (Math.min(...SAKURA_GROUND.ridges.map((q) => lineD(x, z, q.line))) > 6.5) continue;
+        n++, (sx += x), (sz += z);
+      }
+      if (!n) break;
+      stone(sx / n - w, sz / n - w, sx / n + w, sz / n + w);
+    }
+  }
+  return out;
+}
+/** where the real player stands (the movement coder's rule, `motor.ts`): within the walk limit, or on a rounded lip */
+export function standsOn(hf: Heightfield, x: number, z: number): boolean {
+  if (hf.slopeDeg(x, z) <= 50.74) return true;
+  const n = hf.normal(x, z);
+  const l = Math.hypot(n.x, n.z) || 1;
+  const [qx, qz] = [x - (0.35 * n.x) / l, z - (0.35 * n.z) / l];
+  if (hf.slopeDeg(qx, qz) > 50) return false;
+  let sup = hf.height(x, z);
+  for (const [a, b] of [[0.315, 0.315], [0.315, -0.315], [-0.315, 0.315], [-0.315, -0.315]]) sup = Math.max(sup, hf.height(x + a, z + b));
+  return Math.abs(hf.height(qx, qz) - sup) <= 0.1;
+}
+
 /** The ground at a vertex, from what it was. */
 export function sakuraHeight(x: number, z: number, was: number): number {
   const S = SAKURA_GROUND;
@@ -132,17 +252,15 @@ export function sakuraHeight(x: number, z: number, was: number): number {
   const F = S.fill.rect;
   if (x >= F.x0 && x <= F.x1 && z >= F.z0 && z <= F.z1) y = Math.max(y, S.fill.y);
   S.ridges.forEach((r, n) => {
-    // (the long straight stretch beside the pocket bows back by up to 2.4 m: a buttress has no room there)
-    const bend = n === 1 && x > 60 && Math.abs(z + 149) < 6 ? 2.4 * smoothstep(6, 2, Math.abs(z + 149)) : 0;
-    const d = lineD(x + bend, z, r.line);
+    const K = crestOf(n);
+    const [d, c] = crestNear(x, z, K);
     const w = 'half' in r ? r.half : S.half;
-    // (between the buttresses the face steps back a little, never thinner than a grid diagonal: it breaks where none may stand)
     const base = w.mid + w.vary * valueNoise(x / 7, z / 7, 6211 + n);
-    const half = ('half' in r ? base : Math.max(S.half.least, base - S.half.notch * notchAt(x, z, n, r.line))) + ('half' in r || n === 0 || d > S.half.mid + S.half.vary + S.buttress.out ? 0 : buttressAt(x, z, n, r.line));
-    if (d > half) return;
-    // (a broken top: always upward from the crest's height, higher along the middle, with taller stands of rock here and there)
-    const stand = 4 * smoothstep(0.1, 0.65, valueNoise(x / 11, z / 11, 6231 + n));
-    y = Math.max(y, r.crest + 0.8 * (half - d) + 1.6 * (1 + valueNoise(x / 3.1, z / 3.1, 6221 + n)) + stand);
+    const dl = lineD(x, z, r.line);
+    const half = ('half' in r ? base : Math.max(S.half.least, base - S.half.notch * notchAt(x, z, n, r.line))) + ('half' in r || n === 0 || dl > S.half.mid + S.half.vary + S.buttress.out ? 0 : buttressAt(x, z, n, r.line));
+    if (d > 0.01 && dl > half && d > 2.01) return;
+    // (one vertex wide on top, and from there down on both sides steeper than he can stand on, to the sheer foot)
+    y = Math.max(y, d < 0.01 ? c : c - S.knife.first - S.knife.slope * Math.max(0, d - 2));
   });
   return y;
 }
@@ -201,6 +319,6 @@ export function applySakuraGround(b: LevelBuilder, journey: boolean, clear: Clea
   SAKURA_GROUND_LAST.cleared = cleared;
   // (the renderer's paint: raised rock is rock (2), the pocket's floor is grass (1) — it was the hillside's)
   const paint = b.terrain.paint;
-  if (paint) for (let i = 0; i < changed.length; i++) if (changed[i]) paint[i] = b.terrain.heights[i] > before[i] + 2 && b.terrain.heights[i] >= SAKURA_GROUND.ridges[0].crest ? 2 : b.terrain.heights[i] < before[i] - 0.3 ? 1 : paint[i];
+  if (paint) for (let i = 0; i < changed.length; i++) if (changed[i]) paint[i] = b.terrain.heights[i] > before[i] + 2 && b.terrain.heights[i] > SAKURA_GROUND.cut.floor + 2 ? 2 : b.terrain.heights[i] < before[i] - 0.3 ? 1 : paint[i];
   return SAKURA_GROUND_LAST.cells;
 }
