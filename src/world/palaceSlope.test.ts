@@ -74,7 +74,7 @@ describe("the strip outside the palace's west walls", () => {
           starts.push({ x, y: hf.height(x, z), z });
           top = Math.max(top, hf.height(x, z));
         }
-      // (1) THE GATES
+      // (1) THE GATES (he comes here with Phase, from the Ronin: with it and without it are both his own kit)
       const G = on.barredGates!;
       // (behind gate 1: the first court's south wall stands at z 787.8 – 788.6; before it is the way in)
       const inCourt = (q: { x: number; y: number; z: number }) => q.y > 60 && q.z > 788.6 && q.z < 936 && q.x > face(q.z);
@@ -92,9 +92,9 @@ describe("the strip outside the palace's west walls", () => {
             const stray = c.nodes.filter((n, i) => c.reached[i] && c.parent[i] < 0 && n.y > 77);
             if (stray.length) note(`${stray.length} starts not on the ground: (${stray[0].x}, ${stray[0].y}, ${stray[0].z})`);
             const inside = c.nodes.filter((n, i) => c.reached[i] && inCourt(n));
-            if (phase === 'never') out = Math.max(out, c.nodes.filter((n, i) => c.reached[i] && beyond(n)).length);
-            got.push(`${open.join('+')}${phase === 'always' ? ' with Phase (stress)' : ''}: ${inside.length}`);
-            if (phase === 'never') for (const n of inside.slice(0, 3)) note(`gates ${open.join(', ')} open: from the hillside the model gets to (${n.x}, ${n.y.toFixed(1)}, ${n.z}) ${n.solid ? `#${n.solid.id} ${n.solid.tag}` : ''}`);
+            out = Math.max(out, c.nodes.filter((n, i) => c.reached[i] && beyond(n)).length);
+            got.push(`${open.join('+')}${phase === 'always' ? ' with Phase' : ''}: ${inside.length}`);
+            for (const n of inside.slice(0, 3)) note(`gates ${open.join(', ')} open${phase === 'always' ? ', with Phase' : ''}: from the hillside the model gets to (${n.x}, ${n.y.toFixed(1)}, ${n.z}) ${n.solid ? `#${n.solid.id} ${n.solid.tag}` : ''}`);
           } finally {
             CLOSURE_OPTS.phase = 'auto';
           }
@@ -104,14 +104,16 @@ describe("the strip outside the palace's west walls", () => {
       // (and the other way: from everywhere before gate 1, all gates shut, nothing on the strip or on the rock round it)
       const before = [...on.checkpoints.map((c) => c.pos)].filter((q) => q.z > 690 && q.z < 786 && q.x > -100 && q.x < 100);
       if (!before.length) note('no start before gate 1');
-      CLOSURE_OPTS.phase = 'never';
+      for (const phase of ['never', 'always'] as const) {
+      CLOSURE_OPTS.phase = phase;
       try {
         const c = reachClosure(on, { x0: -110, z0: 690, x1: 100, z1: 960 }, before.map((q) => ({ x: q.x, y: q.y, z: q.z })), G.flatMap((g) => g.bar));
         const onto = c.nodes.filter((n, i) => c.reached[i] && n.x < -40.5 && n.z > 770 && n.z < 940);
-        got.push(`from before gate 1 (${before.length} starts, ${c.reached.filter(Boolean).length} places) onto the hillside: ${onto.length}`);
-        for (const n of onto.slice(0, 3)) note(`from before gate 1 the model gets onto the hillside: (${n.x}, ${n.y.toFixed(1)}, ${n.z})`);
+        got.push(`from before gate 1${phase === 'always' ? ' with Phase' : ''} (${before.length} starts, ${c.reached.filter(Boolean).length} places) onto the hillside: ${onto.length}`);
+        for (const n of onto.slice(0, 3)) note(`from before gate 1${phase === 'always' ? ' with Phase' : ''} the model gets onto the hillside: (${n.x}, ${n.y.toFixed(1)}, ${n.z})`);
       } finally {
         CLOSURE_OPTS.phase = 'auto';
+      }
       }
       // (2) THE RETURN
       const id = Math.max(...on.zones.map((q) => q.id));
