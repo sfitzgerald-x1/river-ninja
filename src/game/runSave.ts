@@ -235,17 +235,21 @@ export type ReaderReason = 'other-tab' | 'unsupported';
  * - Practice: inert. Writes are deduped (an identical snapshot is not rewritten), never throttled by time; ordering is
  *   the record's monotonic `rev`, never the wall clock; storage / lock failures never throw. Keys other than this
  *   level + seed's are never touched.
- * - A stored record this build cannot read (damaged, or a later version's) is copied to `<key>.unread` before it is first
- *   written over or cleared; that copy is made once and never touched again.
+ * - READ-ONLY UNLESS WRITING IS PROVEN SAFE (`proven`): the storage takes a test write, the save's slot can be read ("could
+ *   not read" is never "nothing there"), and what it holds is nothing, a save this build can read, or a record it cannot
+ *   (damaged, or a later version's) that is, or can be, backed up in `<key>.unread`. Decided once at startup, and again under
+ *   the writer lock before anything is cleared or written. Without the proof the page is a `reader` ('unsupported'): the run
+ *   plays on and nothing in storage changes. The backup is made once, before the record is first written over or cleared,
+ *   and never replaced: a second, different unreadable record stays where it is, and the page stays read-only.
  */
 export class RunStore {
   role: StoreRole;
   private lastBody: string | null = null;
   private closed = false;
   private requested = false;
-  /** What load() read at boot (serialized), to detect a write between the boot read and the lock. */
-  private bootPick: string | null = null;
-  /** The record load() read, as `printOf` names it. */
+  /** The slot's text as this page read it at startup, to detect a write between that read and the lock. */
+  private bootRaw: string | null = null;
+  /** The save load() returned, as `printOf` names it. */
   private shown: string | null = null;
   /** ?newrun / New run asked for before the lock was granted: done when it is; `only`: for that record alone. */
   private newRunPending: { only?: string } | null = null;
@@ -274,12 +278,55 @@ export class RunStore {
     return this.role === 'writer' && !this.closed;
   }
 
-  private get(): string | null {
+  /** A key's text (null: nothing there), or `failed`: it could not be read. */
+  private read(name = this.name): { raw: string | null; failed?: false } | { failed: true } {
     try {
-      return this.storage!.getItem(this.name);
+      return { raw: this.storage!.getItem(name) };
     } catch {
-      return null; // storage blocked
+      return { failed: true };
     }
+  }
+
+  /** Is it proven that writing here is safe (see the class comment)? Changes nothing: its test write is taken back. */
+  private proven(): boolean {
+    try {
+      const probe = `${this.name}.probe`;
+      this.storage!.setItem(probe, '1');
+      this.storage!.removeItem(probe);
+    } catch {
+      return false;
+    }
+    const slot = this.read();
+    if (slot.failed) return false;
+    if (slot.raw === null || parseSave(slot.raw, this.key)) return true;
+    const kept = this.read(this.aside);
+    return !kept.failed && (kept.raw === null || kept.raw === slot.raw);
+  }
+
+  /** The startup decision: without proof this page never asks for the lock, and so never writes. */
+  private decide(): void {
+    if (this.role === 'pending' && !this.requested && !this.proven()) this.toReader('unsupported');
+  }
+
+  private get aside(): string {
+    return `${this.name}.unread`;
+  }
+
+  /** What the slot holds, once it may be written over or removed: an unreadable record is backed up first. Null: it may not. */
+  private mayReplace(): { raw: string | null } | null {
+    const slot = this.read();
+    if (slot.failed) return null;
+    if (slot.raw === null || parseSave(slot.raw, this.key)) return slot;
+    const kept = this.read(this.aside);
+    if (kept.failed) return null;
+    if (kept.raw === slot.raw) return slot;
+    if (kept.raw !== null) return null; // the backup holds another record: neither is given up
+    try {
+      this.storage!.setItem(this.aside, slot.raw);
+    } catch {
+      return null;
+    }
+    return slot;
   }
 
   private set(v: string): boolean {
@@ -291,51 +338,32 @@ export class RunStore {
     }
   }
 
-  /** False: the record is still there (storage blocked, or an unreadable record that could not be copied first). */
+  /** False: the record is still there. */
   private wipe(): boolean {
-    if (!this.keepUnread(this.get())) return false;
+    if (!this.mayReplace()) return false;
     try {
       this.storage!.removeItem(this.name);
     } catch {
       return false;
     }
     this.lastBody = null;
-    this.bootPick = null;
     return true;
   }
 
-  /** Before `raw` is written over or removed: a record this build cannot read is copied aside, once. False: it could not be. */
-  private keepUnread(raw: string | null): boolean {
-    if (raw === null || parseSave(raw, this.key)) return true;
-    try {
-      const aside = `${this.name}.unread`;
-      if (this.storage!.getItem(aside) === null) this.storage!.setItem(aside, raw);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  /** Could an answer about the save be kept here? Only with Web Locks and a storage that takes a small test write. */
+  /** Could this page keep an answer about the save? (Known at startup; whether another tab holds the lock is not.) */
   canKeep(): boolean {
-    if (this.role === 'practice' || !this.locks) return false;
-    try {
-      const probe = `${this.name}.probe`;
-      this.storage!.setItem(probe, '1');
-      this.storage!.removeItem(probe);
-      return true;
-    } catch {
-      return false;
-    }
+    return this.role === 'pending' && !!this.locks;
   }
 
   /** Read the save (any role but practice). Call once at boot, before building the level. */
   load(): RunSave | null {
     if (this.role === 'practice') return null;
-    const raw = this.get();
-    const s = parseSave(raw, this.key);
-    this.bootPick = s ? serializeSave(s) : null;
-    this.shown = s ? printOf(raw!) : null;
+    this.decide();
+    const slot = this.read();
+    if (slot.failed) return null;
+    const s = parseSave(slot.raw, this.key);
+    this.bootRaw = slot.raw;
+    this.shown = s ? printOf(slot.raw!) : null;
     return s;
   }
 
@@ -353,15 +381,19 @@ export class RunStore {
   openNewRun(ask: string | null): boolean {
     if (ask === null) return false;
     const only = ask === '' || ask === '1' ? undefined : ask;
-    if (only && this.role !== 'practice' && !this.isStill(only)) return false;
+    if (this.role !== 'practice') {
+      this.decide();
+      if (only && this.changedFrom(only)) return false;
+    }
     this.clear(false, only);
     return true;
   }
 
-  /** Is the stored record the one `print` names, or is there none? */
-  private isStill(print: string): boolean {
-    const raw = this.get();
-    return raw === null || printOf(raw) === print;
+  /** Does the slot hold another record than the one `print` names? (Not when it is empty, nor when it cannot be read: such a
+   *  page is read-only and clears nothing.) */
+  private changedFrom(print: string): boolean {
+    const slot = this.read();
+    return !slot.failed && slot.raw !== null && printOf(slot.raw) !== print;
   }
 
   /** The one route to read-only (from `pending`, or a `writer` whose lock was revoked): records why, stops writing at
@@ -406,9 +438,15 @@ export class RunStore {
             resolve(this.role);
             return;
           }
-          const now = parseSave(this.get(), this.key);
+          const slot = this.read();
+          if (slot.failed || !this.proven()) {
+            this.newRunPending = null;
+            this.toReader('unsupported'); // (the lock goes straight back)
+            resolve(this.role);
+            return;
+          }
           const only = this.newRunPending?.only;
-          if (this.newRunPending ? only && !this.isStill(only) : (now ? serializeSave(now) : null) !== this.bootPick) {
+          if (this.newRunPending ? only && this.changedFrom(only) : slot.raw !== this.bootRaw) {
             // the previous writer flushed after this page read the save: never overwrite or clear it
             this.newRunPending = null;
             this.role = 'reader';
@@ -444,9 +482,9 @@ export class RunStore {
     if (!this.active) return false;
     const body = serializeSave({ ...s, savedAt: 0, rev: 0 });
     if (body === this.lastBody) return false;
-    const before = this.get();
-    if (!this.keepUnread(before)) return false;
-    const stored = parseSave(before, this.key);
+    const before = this.mayReplace();
+    if (!before) return false;
+    const stored = parseSave(before.raw, this.key);
     const raw = serializeSave({ ...s, savedAt: Date.now(), rev: (stored?.rev ?? 0) + 1 });
     if (!this.set(raw)) return false;
     this.lastBody = body;
@@ -459,7 +497,7 @@ export class RunStore {
    *  whether the save was cleared, or will be once this page has the lock; false when the removal failed. */
   clear(close = true, only?: string): boolean {
     let cleared = false;
-    if (this.active) cleared = (!only || this.isStill(only)) && this.wipe();
+    if (this.active) cleared = !(only && this.changedFrom(only)) && this.wipe();
     else if (this.role === 'pending') {
       this.newRunPending = { only };
       cleared = true;

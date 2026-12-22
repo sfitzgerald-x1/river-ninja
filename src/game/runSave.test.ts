@@ -307,40 +307,108 @@ describe('run save', () => {
     });
   });
 
-  it('a record this build cannot read is copied aside once, before the first write or clear, and never touched again', async () => {
-    const mem = new MemStorage();
-    const [at, aside] = [saveKey(KEY), `${saveKey(KEY)}.unread`];
-    mem.map.set(at, '{"v":1,"time":735,"kil');
-    const a = await page(mem, new FakeLocks());
-    expect([a.saved, mem.map.has(aside)]).toEqual([null, false]); // (reading changes nothing)
-    expect(a.store.write(fresh0())).toBe(true);
-    expect(mem.map.get(aside)).toBe('{"v":1,"time":735,"kil');
-    mem.map.set(at, 'worse');
-    expect(a.store.clear(false)).toBe(true);
-    expect([mem.map.get(aside), mem.map.has(at)]).toEqual(['{"v":1,"time":735,"kil', false]);
-    // cleared before any write: copied too; a readable save never is
-    const other = new MemStorage();
-    other.map.set(at, 'broken');
-    (await page(other, new FakeLocks())).store.clear();
-    expect(other.map.get(aside)).toBe('broken');
-    const fine = new MemStorage();
-    const f = await page(fine, new FakeLocks());
-    f.store.write(sample());
-    f.store.write(sample({ time: 9999 }));
-    expect([...fine.map.keys()]).toEqual([at]);
-  });
+  describe('read-only unless writing is proven safe', () => {
+    const [AT, ASIDE] = [saveKey(KEY), `${saveKey(KEY)}.unread`];
+    const stored = (time = 500) => {
+      const mem = new MemStorage();
+      mem.map.set(AT, serializeSave(sample({ time })));
+      return mem;
+    };
+    /** A whole session that tries everything that writes; what storage holds after it, and why it was read-only. */
+    const session = async (mem: MemStorage, ask: string | null = null) => {
+      const before = new Map(mem.map);
+      const store = new RunStore(mem, KEY, false, new FakeLocks());
+      const why: string[] = [];
+      store.onReader = (r) => void why.push(r);
+      const fresh = store.openNewRun(ask);
+      const saved = fresh ? null : store.load();
+      const card = store.canKeep();
+      const role = await store.acquire();
+      const did = [store.write(sample({ time: 1, edition: 2, killed: [] })), store.clear(false), store.finish()];
+      return { fresh, saved, card, role, did, why, same: JSON.stringify([...mem.map]) === JSON.stringify([...before]) };
+    };
+    const readOnly = { card: false, role: 'reader', did: [false, false, false], why: ['unsupported'], same: true };
 
-  it('storage that cannot be written: the card is not shown, and a removal that failed is not reported as done', async () => {
-    const mem = new MemStorage();
-    mem.map.set(saveKey(KEY), serializeSave(sample()));
-    const ok = new RunStore(mem, KEY, false, new FakeLocks());
-    expect([ok.canKeep(), [...mem.map.keys()]]).toEqual([true, [saveKey(KEY)]]); // the test write leaves nothing behind
-    expect(new RunStore(mem, KEY, false, null).canKeep()).toBe(false); // no Web Locks: never written either
-    mem.setItem = () => { throw new Error('quota'); };
-    mem.removeItem = () => { throw new Error('blocked'); };
-    const { store } = await page(mem, new FakeLocks());
-    expect([store.canKeep(), store.active]).toEqual([false, true]);
-    expect([store.clear(false), store.finish(), resumeOf(mem)?.time]).toEqual([false, false, sample().time]);
+    it('1. the test write failed, though later writes would work: no card, no edition written, nothing cleared', async () => {
+      const mem = stored();
+      const set = mem.setItem.bind(mem);
+      let failed = false;
+      mem.setItem = (k, v) => {
+        if (!failed) {
+          failed = true;
+          throw new Error('quota');
+        }
+        set(k, v);
+      };
+      expect(await session(mem)).toMatchObject({ ...readOnly, saved: { time: 500 } }); // (the run itself goes on)
+    });
+
+    it('2. the slot could not be read, at startup or under the lock: never taken for an empty one', async () => {
+      const mem = stored(901);
+      const get = mem.getItem.bind(mem);
+      mem.getItem = () => { throw new Error('blocked'); };
+      expect(await session(mem)).toMatchObject({ ...readOnly, saved: null });
+      expect(await session(mem, 's1abc-9')).toMatchObject({ ...readOnly, fresh: true }); // the card's Start fresh
+      // it fails only once the page asks for the lock
+      mem.getItem = get;
+      const n = new RunStore(mem, KEY, false, new FakeLocks());
+      expect(n.openNewRun('1')).toBe(true);
+      mem.getItem = () => { throw new Error('blocked'); };
+      expect(await n.acquire()).toBe('reader');
+      mem.getItem = get;
+      expect([n.clear(false), resumeOf(mem)?.time]).toEqual([false, 901]);
+    });
+
+    it('3. a second unreadable record when the backup holds the first: both are kept, and nothing is written', async () => {
+      const mem = new MemStorage();
+      mem.map.set(AT, 'second');
+      mem.map.set(ASIDE, 'first');
+      expect(await session(mem)).toMatchObject({ ...readOnly, saved: null });
+      expect(await session(mem, '1')).toMatchObject({ ...readOnly, fresh: true });
+      // it turns up while this page is the writer
+      mem.map.delete(AT);
+      const { store } = await page(mem, new FakeLocks());
+      expect(store.write(fresh0())).toBe(true);
+      mem.map.set(AT, 'second');
+      expect([store.write(fresh0({ time: 12 })), store.clear(false), store.finish()]).toEqual([false, false, false]);
+      expect([mem.map.get(AT), mem.map.get(ASIDE)]).toEqual(['second', 'first']);
+    });
+
+    it('one unreadable record is backed up, once, before the first write or clear; then the page saves as usual', async () => {
+      for (const act of ['write', 'clear'] as const) {
+        const mem = new MemStorage();
+        mem.map.set(AT, '{"v":1,"time":735,"kil');
+        const { store, saved, role } = await page(mem, new FakeLocks());
+        expect([saved, role, mem.map.has(ASIDE)]).toEqual([null, 'writer', false]); // (looking changes nothing)
+        expect(act === 'write' ? store.write(fresh0()) : store.clear(false)).toBe(true);
+        expect(mem.map.get(ASIDE)).toBe('{"v":1,"time":735,"kil');
+        expect(store.write(fresh0({ time: 12 }))).toBe(true);
+        expect(resumeOf(mem)?.time).toBe(12);
+      }
+    });
+
+    it('healthy storage: the card may be shown, the writer saves, clears and wins, and no other key is left behind', async () => {
+      const mem = stored();
+      const { store, saved, role } = await page(mem, new FakeLocks());
+      expect([saved?.time, role]).toEqual([500, 'writer']);
+      const asked = new RunStore(mem, KEY, false, new FakeLocks());
+      asked.load();
+      expect(asked.canKeep()).toBe(true);
+      expect(new RunStore(mem, KEY, false, null).canKeep()).toBe(false); // no Web Locks: never written, never asked
+      expect(store.write(sample({ time: 501, edition: 2 }))).toBe(true);
+      expect(resumeOf(mem)).toMatchObject({ time: 501, edition: 2 });
+      expect([...mem.map.keys()]).toEqual([AT]);
+      expect(store.clear(false)).toBe(true);
+      expect(mem.map.size).toBe(0);
+      expect([store.write(fresh0()), store.finish(), mem.map.size]).toEqual([true, true, 0]);
+    });
+
+    it('a removal that fails is not reported as done', async () => {
+      const mem = stored();
+      const { store } = await page(mem, new FakeLocks());
+      mem.removeItem = () => { throw new Error('blocked'); };
+      expect([store.clear(false), store.finish(), resumeOf(mem)?.time]).toEqual([false, false, 500]);
+    });
   });
 
   it('no navigator.locks fails closed: the save still loads (resume works) but is never written or cleared', async () => {
@@ -488,7 +556,7 @@ describe('run save', () => {
   it('private mode / quota failures never crash: the run just goes unsaved', async () => {
     const s = new RunStore(brokenStorage, KEY, false, new FakeLocks());
     expect(s.load()).toBeNull();
-    expect(await s.acquire()).toBe('writer');
+    expect(await s.acquire()).toBe('reader'); // nothing proves that writing is safe
     expect(s.write(sample())).toBe(false);
     expect(() => s.clear(false)).not.toThrow();
     expect(() => s.finish()).not.toThrow();
