@@ -437,8 +437,8 @@ export interface EnemySpawn {
      *  outside on every simulation step, even while the road trigger is suppressed: it still counts until it has
      *  spent 1 simulation second outside, and re-entry resets the timer immediately. In a matched barred court, a
      *  member the gate has excluded as embedded or off reachable floor also stops blocking the ambush. Without
-     *  `leash`, there is no spatial exclusion. Without a matched gate, a member embedded in a solid for 5 simulation
-     *  seconds stops blocking too.
+     *  `leash`, there is no spatial exclusion. Without a matched gate, a member with a body embedded in a solid for 5
+     *  simulation seconds stops blocking too.
      *
      *  On the first check with no prerequisite holding, test the player's current feet against the normal road
      *  trigger; no fresh crossing is required. For a group counted by a barred gate, no wake may bypass a held
@@ -674,7 +674,9 @@ export interface Hunt {
  *  clock. Resume and watchdog lifts are exceptions. A counted member is an authored `Level.spawns.enemies` spawn of
  *  one of `groups` that has hp remaining, is not gone from the sim, and has its feet inside the closed `court` box
  *  (its faces inclusive). Runtime actors (ids ≥ 10000) never count, nor does a boss's group or his escorts.
- *  A member continuously embedded in a solid or off reachable court floor for 5 simulation seconds stops counting.
+ *  A member with a body continuously embedded in a solid or off reachable court floor for 5 simulation seconds stops
+ *  counting. A withdrawn member has none: it counts until it returns or its group lets the player go, and one of the two
+ *  always happens in bounded time.
  *  After 90 simulation seconds without a new low in the court groups' total remaining HP while the player is alive in
  *  the court, the watchdog alerts counted members, repeating every 10 simulation seconds and respecting
  *  `ambush.armAfter`. It may lift with members still counted only after a further 60 simulation seconds with no court

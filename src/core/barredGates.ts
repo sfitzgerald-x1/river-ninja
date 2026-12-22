@@ -230,6 +230,11 @@ const outClocks = new WeakMap<Actor, Map<CourtFloor, OutClock>>();
 function outOfReach(w: { physics: PhysicsWorld; time: number }, court: Box3, a: Actor): string | null {
   const floor = courtFloorOf(w.physics, court);
   let m = outClocks.get(a);
+  // (withdrawn for want of a place: no body, only the place it is kept at, so nothing can wall it in; it counts while it lives)
+  if ((a as Alertable).withdrawn?.()) {
+    m?.delete(floor);
+    return null;
+  }
   const stuck = !w.physics.isFree(midBody(a));
   if (!stuck && floor(a.pos).size) {
     m?.delete(floor);

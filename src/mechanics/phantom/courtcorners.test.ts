@@ -1,19 +1,23 @@
 // THE PALACE's FOUR WHITE COURTS on the built level (seed 1, the real posts and leashes): once awake, a court's whites strike
 // a player standing still ANYWHERE in their box — its four corners — with the full warning first, and never go back to hiding.
 // They are woken as the barred gate's stall alert wakes them (`notice`, 'group'), so a corner outside the round trigger counts.
-import { beforeAll, describe, expect, it } from 'vitest';
-import { barredGateProblems, courtFloor } from '../../core/barredGates';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { BarredGates, barredGateProblems, courtFloor } from '../../core/barredGates';
 import type { EnemySpawn, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { ThirdPersonCamera } from '../../core/camera';
 import { scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
+import { deliverHit, makeHit } from '../shared/damage';
 import { clearPath } from '../shared/hitbox';
 import { onCapAt } from '../shared/kinematics';
 import { buildJourney } from '../../world/ascent/journey';
 import { bodyFree } from './appear';
+import { COURT_RETURN } from './phantom';
 import { setupReal } from './testkit';
+
+afterEach(() => void (COURT_RETURN.close = 4));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type B = any;
@@ -156,6 +160,54 @@ describe('the palace’s white courts: no safe corner', () => {
     }
     console.log(`[walks] W1's stand from ${froms.length} places: a white in his line after 6.5 s for at most ${worst.toFixed(2)} s; ${wrong} steps solid or hittable while withdrawn`);
     expect([worst <= 0.5, wrong]).toEqual([true, 0]);
+  });
+
+  // THE FIGHT THAT NEVER ENDED (the palace's bench, seed 54): one white left, he stands still just south of the forecourt's west screen.
+  // Facing four ways of eight no arrival exists: after withdrawnMax it comes back at its post, 23 m off, and must be let close on foot
+  // (COURT_RETURN.close). `close` 0 is the control: sent away again half-way, every 32 s, for ever.
+  it('group 514, he stands still at (−8.3, 78, 909.1), 150 s, eight facings: a strike lands within 40 s of the withdrawal in every facing, the gate shut; with no time to close it does not', T, () => {
+    const all = L.spawns.enemies.filter((e) => e.groupId === 514), gate = L.barredGates!.find((g) => g.groups.includes(514))!, spot = { x: -8.3, y: 78.01, z: 909.1 };
+    const fight = (f: number, close: number, seconds: number, struck = false) => {
+      COURT_RETURN.close = close;
+      const yaw = (f * Math.PI) / 4, w = setupReal([all[f % all.length]], { x: 0, y: 78.01, z: 922 }, L, yaw) as B, h = w.phantoms[0], cam = new ThirdPersonCamera(), gates = new BarredGates(w.sim, { warn: () => undefined });
+      Object.assign(w.player.health, { max: 999, hp: 999 });
+      const step = (snap = false) => {
+        const i = scriptedInput([], [], [], yaw);
+        cam.yaw = yaw;
+        if (snap) cam.snap(w.player.pos, yaw);
+        cam.follow(w.player.pos, FIXED_DT, w.sim.physics);
+        Object.assign(i, { cameraPos: { ...cam.position }, cameraPitch: cam.pitch, aimDir: cam.forward() });
+        w.step(i);
+        gates.step();
+      };
+      step(true);
+      h.notice(w.ctx(), { ...w.player.pos }, 'group');
+      for (let k = 0; k < 600 && !(h.alive() && !h.view().untargetable); k++) step();
+      Object.assign(w.player.pos, spot);
+      step(true);
+      h.notice(w.ctx(), { ...w.player.pos }, 'group');
+      // (`struck`: as in the bench's fight, what sends it away is a hit of his that it cannot answer, not its time in his line)
+      if (struck) deliverHit(w.ctx(), h, makeHit(w.player, h, { kind: 'shuriken', damage: 1, knockback: 0 }));
+      const t0 = w.sim.time;
+      let last = t0, longest = 0, hits = 0, returns = 0, was = false, open = false, left = Infinity;
+      w.sim.events.on('hit', (e: B) => e.targetId === w.player.id && (hits++, (last = w.sim.time)));
+      for (let k = 0; k < seconds * 60; k++) {
+        Object.assign(w.player.pos, { x: spot.x, z: spot.z });
+        step();
+        if (was && !h.withdrawn()) returns++;
+        was = h.withdrawn();
+        if (was) left = Math.min(left, w.sim.time - t0);
+        longest = Math.max(longest, w.sim.time - last);
+        open ||= gates.isOpen(gate.id);
+      }
+      return { hits, returns, longest, open, left };
+    };
+    const now = [0, 1, 2, 3, 4, 5, 6, 7].map((f) => fight(f, 4, 150)), off = fight(0, 0, 150), hit = [0, 1, 3].map((f) => fight(f, 4, 80, true));
+    console.log(`[seed 54] sent away by a hit: ${hit.map((r) => `gone after ${r.left.toFixed(2)} s, ${r.hits} cuts, longest without one ${r.longest.toFixed(1)} s`).join(' · ')}`);
+    for (const r of hit) expect([r.left < 0.9, r.hits > 0, r.longest <= 40, r.open]).toEqual([true, true, true, false]);
+    console.log(`[seed 54] 4 s to close: ${now.map((r, f) => `${f * 45}° ${r.hits} cuts, ${r.returns} returns, longest without one ${r.longest.toFixed(1)} s`).join(' · ')} | 0 s, 0°: ${off.hits} cuts, ${off.returns} returns`);
+    for (const r of now) expect([r.hits > 0, r.longest <= 40, r.open]).toEqual([true, true, false]);
+    expect(off.hits, 'the control').toBe(0);
   });
 
   it('he stands on the wall-walks W1 / W4 (the boxes that take them in): every arrival, the rise included, is on a floor or a deck — never a rail, a merlon or a slide-off top — and inside the box; he is struck there', T, () => {

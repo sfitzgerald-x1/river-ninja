@@ -520,7 +520,7 @@ export function strikeLands(ctx: SimContext, feet: Vec3, target: Vec3): boolean 
  *  a road or a court ambusher. Plain checkpoints do not count. */
 export const SHRINE_CLEAR = { clear: 3, dy: 6 };
 const SHRINES = new WeakMap<object, readonly Vec3[]>();
-function nearShrine(ctx: SimContext, p: Vec3): boolean {
+export function nearShrine(ctx: SimContext, p: Vec3): boolean {
   let l = SHRINES.get(ctx.level);
   if (!l) SHRINES.set(ctx.level, (l = (ctx.level.checkpoints ?? []).filter((c) => c.shrine).map((c) => ({ ...c.pos }))));
   for (const q of l) if (Math.hypot(p.x - q.x, p.z - q.z) < SHRINE_CLEAR.clear && Math.abs(p.y - q.y) <= SHRINE_CLEAR.dy) return true;
