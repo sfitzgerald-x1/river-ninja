@@ -1,9 +1,10 @@
-PROPOSED, UNRUN AND NOT TYPE-CHECKED (arena audit, for the world coder): the reach model never shorter than the real player.
-Against main 11cf012e. Expect NEW FINDINGS from the order and seal checks: every flight gets 1 to 4 m longer.
+FOR THE WORLD CODER (arena audit; the lead's ruling dcfc4ee0): the reach model is an upper bound on the real player.
+Against rn/world-order-check-2 @ 8bbaba18. Final: src/world/realHops.ts (the data) and src/world/ascent/realHops.test.ts.
+closure.ts is his: the hunks below are what the files were run with.
 
 diff -ruN a/src/world/ascent/closure.ts b/src/world/ascent/closure.ts
---- a/src/world/ascent/closure.ts	2026-12-22 02:26:53
-+++ b/src/world/ascent/closure.ts	2026-12-22 02:26:53
+--- a/src/world/ascent/closure.ts	2026-12-22 04:27:53
++++ b/src/world/ascent/closure.ts	2026-12-22 04:27:53
 @@ -10,6 +10,7 @@
  import { box3, boxesOverlap, type Box3 } from '../../core/math';
  import { PhysicsWorld } from '../../core/physics';
@@ -12,20 +13,21 @@ diff -ruN a/src/world/ascent/closure.ts b/src/world/ascent/closure.ts
  import { WALL_RUN_MEASURED as WR } from '../wallReach';
  import { ASCENT, type AscentLayout } from './layout';
  
-@@ -30,8 +31,10 @@
+@@ -30,8 +31,11 @@
    const r = Math.min(rise, REACH.airRise);
    // the shared table × the slack, or (ruling (a)) the fixture's NEVER distance where it is larger — and WITH PHASE the
    // shared Phase rows: `airReachContain` (src/world/airReach.ts)
 -  if (!phase) return Math.max(airReach(ru, r, onto, 'max') * REACH.slack, airReachContain(ru, r, onto, false));
 -  return Math.max(airReach(ru, r, onto, 'max'), airReachContain(ru, r, onto, true)) * REACH.slack;
-+  // … and NEVER LESS THAN THE REAL PLAYER HAS DONE from a run-up (src/world/realHops.ts; its own rise, uncapped, for bare earth)
-+  const real = ru ? realReach(onto === 'terrain' ? rise : r, onto, phase) : 0;
++  // … and NEVER LESS THAN THE REAL PLAYER HAS DONE from a run-up, × the slack (src/world/realHops.ts: every measured hop, a single
++  // success too, for one is a way past; its own rise, uncapped, for bare earth)
++  const real = ru ? realReach(onto === 'terrain' ? rise : r, onto, phase) * REACH.slack : 0;
 +  if (!phase) return Math.max(airReach(ru, r, onto, 'max') * REACH.slack, airReachContain(ru, r, onto, false), real);
 +  return Math.max(Math.max(airReach(ru, r, onto, 'max'), airReachContain(ru, r, onto, true)) * REACH.slack, real);
  }
  
  /** The search radius (m): the longest air edge the domain's drops allow (to 12 m down); with Phase its own. */
-@@ -99,7 +102,7 @@
+@@ -110,7 +114,7 @@
    const rise = T.y - S.y;
    const onto = T.solid ? 'solid' : 'terrain';
    const ph = S.z > cl.phaseZ;
@@ -34,28 +36,28 @@ diff -ruN a/src/world/ascent/closure.ts b/src/world/ascent/closure.ts
    const run = cl.runUpAt(si, (T.x - S.x) / (d || 1), (T.z - S.z) / (d || 1));
    const across = rise > REACH.airRise && T.solid ? Math.max(airAcross(run, REACH.airRise, 'solid', ph), REACH.wallAcross) : airAcross(run, rise, onto, ph);
    return { h: d - across, rise: rise - budget };
-@@ -566,9 +569,15 @@
-             } else {
-               // higher: only a solid's edge (not terrain, not a thin stem) — a ledge grab within the rise-4 air reach, or a
-               // run-up / kick ladder beside it
--              if (!v.solid || stem) continue;
--              const grab = dy <= REACH.grab && he <= airAcross(anyRun(ui), REACH.airRise, 'solid', ph);
--              if (!grab && !(he <= REACH.wallAcross)) continue;
-+              if (stem) continue;
-+              if (!v.solid) {
-+                // (bare earth a little higher than the tables go: only as far as he has really been seen to land on it)
-+                const earth = airAcross(anyRun(ui), dy, 'terrain', ph);
-+                if (earth <= 0 || he > earth) continue;
-+              } else {
-+                const grab = dy <= REACH.grab && he <= airAcross(anyRun(ui), REACH.airRise, 'solid', ph);
-+                if (!grab && !(he <= REACH.wallAcross)) continue;
-+              }
-             }
-             if (!clear(u, v, Math.max(3.5, dy) + 1)) continue;
-           }
+@@ -584,9 +588,15 @@
+       } else {
+         // higher: only a solid's edge (not terrain, not a thin stem) — a ledge grab within the rise-4 air reach, or a
+         // run-up / kick ladder beside it
+-        if (!v.solid || stem) return false;
+-        const grab = dy <= REACH.grab && he <= airAcross(anyRun(ui), REACH.airRise, 'solid', ph);
+-        if (!grab && !(he <= REACH.wallAcross)) return false;
++        if (stem) return false;
++        if (!v.solid) {
++          // (bare earth a little higher than the tables go: only as far as he has really been seen to land on it)
++          const earth = airAcross(anyRun(ui), dy, 'terrain', ph);
++          if (earth <= 0 || he > earth) return false;
++        } else {
++          const grab = dy <= REACH.grab && he <= airAcross(anyRun(ui), REACH.airRise, 'solid', ph);
++          if (!grab && !(he <= REACH.wallAcross)) return false;
++        }
+       }
+       if (!clear(u, v, Math.max(3.5, dy) + 1)) return false;
+     }
 diff -ruN a/src/world/ascent/realHops.test.ts b/src/world/ascent/realHops.test.ts
 --- a/src/world/ascent/realHops.test.ts	1969-12-31 18:00:00
-+++ b/src/world/ascent/realHops.test.ts	2026-12-22 02:26:53
++++ b/src/world/ascent/realHops.test.ts	2026-12-22 04:27:53
 @@ -0,0 +1,37 @@
 +// THE MODEL ACCEPTS EVERY HOP THE REAL PLAYER HAS MADE (src/world/realHops.ts): were it shorter than him, a level he can break out
 +// of would pass. Each hop is asked as ONE jump (the closure's own edge test), never through a relay.
@@ -96,18 +98,21 @@ diff -ruN a/src/world/ascent/realHops.test.ts b/src/world/ascent/realHops.test.t
 +});
 diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
 --- a/src/world/realHops.ts	1969-12-31 18:00:00
-+++ b/src/world/realHops.ts	2026-12-22 02:26:53
-@@ -0,0 +1,95 @@
++++ b/src/world/realHops.ts	2026-12-22 04:27:53
+@@ -0,0 +1,99 @@
 +// HOPS THE REAL PLAYER HAS MADE. The reach model (ascent/closure.ts) must accept every one of them: a model shorter than the
 +// player passes a level he can break out of. `airAcross` takes its limits from here where the measured tables fall short, and
 +// ascent/realHops.test.ts asks the model each hop. A NEW HOP IS A NEW ROW; a row leaves only when the player can no longer make it.
 +//
 +// Sources: FLAT = movement's reach-logs (edge to edge, best of 3,000 to 10,000 searched tries); LEVEL = the Movement Audit's hoplogs
 +// (`from` = where the run-up began, `to` = where he came to rest, or the target when `within` is 3.5).
-+// `spin: 'today'` = made with the air spin's lift, which #493 takes away; 'any' = made without it.
++// `spin: 'today'` = made with the air spin's lift, which #493 took away; 'any' = made without it.
 +
-+/** The air spin still lifts him. False once #493 is on main AND movement has re-measured the raised landings. */
-+export const SPIN_LIFTS = true;
++/** The air spin lifted him until #493 (on main since ef7c06b4): a hop on the level made with that lift is no longer asked. */
++export const SPIN_LIFTS: boolean = false;
++/** The FLAT gaps made with it are all landings 2.5 to 4.5 m UP. They still set the limits until movement has re-measured those heights
++ *  under #493 (the lead: too long a limit is safe, too short is not); then true, with the new rows in the table. */
++export const RAISED_REMEASURED: boolean = false;
 +
 +export interface FlatHop { gap: number; rise: number; onto: 'solid' | 'terrain'; phase: boolean; spin: 'today' | 'any'; what: string; log: string }
 +export interface LevelHop { seed: number; from: readonly number[]; to: readonly number[]; within: number; phase: boolean; spin: 'today' | 'any'; what: string; log: string }
@@ -164,6 +169,7 @@ diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
 +  { gap: 17.3, rise: 3, onto: 'terrain', phase: false, spin: 'any', what: 'rock lip +3 m, two jumps and dash, no sword', log: 'raised-lip-ordinary.txt' },
 +  { gap: 18.3, rise: 2.5, onto: 'terrain', phase: false, spin: 'any', what: 'rock lip +2.5 m, two jumps and dash, no sword', log: 'raised-lip-ordinary.txt' },
 +  { gap: 22.6, rise: 3, onto: 'terrain', phase: true, spin: 'any', what: 'rock lip +3 m, two jumps, dash and one Phase step', log: 'raised-lip-ordinary.txt' },
++  { gap: 0.5, rise: 4.5, onto: 'terrain', phase: false, spin: 'any', what: 'onto the top of a bank of 85° earth 4.5 m high, from its foot (5.5 m: never in 9,000)', log: 'steep-earth-main-e47c7953.txt' },
 +];
 +
 +export const LEVEL_HOPS: readonly LevelHop[] = [
@@ -180,15 +186,15 @@ diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
 +  { seed: 1, from: [-24.0, 13.8, -127.0], to: [-23.18, 17.92, -102.57], within: 1.5, phase: true, spin: 'today', what: 'the King\'s parapet → the shelf past his seal', log: 'k_king1.txt' },
 +];
 +
-+const made = (h: { spin: 'today' | 'any' }): boolean => SPIN_LIFTS || h.spin === 'any';
-+export const flatHops = (): FlatHop[] => FLAT_HOPS.filter(made);
-+export const levelHops = (): LevelHop[] => LEVEL_HOPS.filter(made);
++const binds = (h: FlatHop): boolean => h.spin === 'any' || !RAISED_REMEASURED;
++export const flatHops = (): FlatHop[] => FLAT_HOPS.filter(binds);
++export const levelHops = (): LevelHop[] => LEVEL_HOPS.filter((h) => SPIN_LIFTS || h.spin === 'any');
 +
 +/** The longest gap (m, edge to edge) he has crossed onto a landing `rise` m up or HIGHER (what he lands on up there he lands on
 + *  lower down), 0 if none. A hop onto bare earth holds for a solid too, and one without Phase holds with it. */
 +export function realReach(rise: number, onto: 'solid' | 'terrain', phase: boolean): number {
 +  let best = 0;
-+  for (const h of FLAT_HOPS) if (made(h) && h.rise >= rise - 1e-9 && (onto === 'solid' || h.onto === 'terrain') && (phase || !h.phase)) best = Math.max(best, h.gap);
++  for (const h of FLAT_HOPS) if (binds(h) && h.rise >= rise - 1e-9 && (onto === 'solid' || h.onto === 'terrain') && (phase || !h.phase)) best = Math.max(best, h.gap);
 +  return best;
 +}
 +/** The highest bare earth (m over the take-off) he has landed on from the air. */
