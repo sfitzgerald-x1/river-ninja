@@ -1010,12 +1010,23 @@ export interface Battle {
    *  Nothing crosses its edge until the battle is won, in either direction, for members and everyone else alike: no sight, no hearing, no
    *  pursuit, no hit, the player's or an enemy's; no ambush or arena is sprung by a player on it (what was in the air or already warned of
    *  still lands). Won, it is ordinary ground. Every member's post lies on it. 10 s outside, added up over one attempt, and the battle is
-   *  as it was: every member whole, back and at its post. A member killed in a battle not yet won is never saved as dead. Absent = none of this (the turn alone). */
+   *  as it was: every member whole, back and at its post. A member killed in a battle not yet won is never saved as dead.
+   *  While it is neither won nor asleep the ground also takes the place of each member's own leash, unless his spawn has a narrower box of
+   *  its own. Absent = none of this (the turn alone). */
   ground?: Box3[];
   /** At most `max` members UP at once; the others wait unseen and come as those fall. A waiting member counts as living. Only a class
    *  that can wait unseen (the white assassins) is held back. A white assassin with `ambush.unseen` waits so; in a battle with `up` its
    *  circle does not call it, a free place does. Absent = all at once. */
   up?: { max: number };
+  /** Who stands by at first: awake, in plain sight at his post, his guard up, starting nothing. He joins when `fallen` of the others are
+   *  down, or when the player attacks him: then he joins at once. Any blow of the player's that reaches him counts as an attack, also one
+   *  meant for somebody else: a shuriken, fire, the circle. He turns it, takes nothing from it and joins. While he stands by nothing takes
+   *  health from him. He counts as living. Each `id` is a member's; `fallen` is at least 1 and at most the number of the others. Absent = nobody. */
+  standBy?: { id: number; fallen: number }[];
+  /** How it begins. For `quiet` s nothing of theirs starts, not even an answer to a blow. The first turn is `first`'s (a member's id;
+   *  absent = anyone's). Until `alone` s after the beginning at most one of them is within 6 m of him, and only one in his view begins
+   *  anything. `mourning`: until it begins its members stand as mourners (CharacterView.mourning). Absent = like any fight. */
+  opening?: { quiet: number; first?: number; alone: number; mourning?: true };
   /** Wisps of a battle: one rises as it begins, one from `from` (a point on the ground) after each member's fall, two at a time at
    *  most. Never a kill. The battle is won when the last member AND the last wisp are gone. Needs `ground`. Absent = none. */
   wisps?: { from: Vec3 };
@@ -1212,6 +1223,9 @@ export interface CharacterView {
   snowAssassin?: boolean;
   /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
   presence?: number;
+  /** A mourner at a battle's grave (Battle.opening.mourning): 1 until the battle begins, evenly down to 0 over its quiet beat. Absent in
+   *  every other fight. */
+  mourning?: number;
   /** PLAYER only: the id of the crossing (`Level.crossings`) whose trail flares now, telling him to press the power. It leads
    *  the window by 0.1 s (Movement's measured lead), because he reacts to it. THE TEST, on every step while he is airborne
    *  from that crossing's `near`: seven independent trials from the same current state, his movement input and camera yaw
