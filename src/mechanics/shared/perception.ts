@@ -4,7 +4,8 @@
 import type { Actor, Awareness, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { boxCenter, clamp, forwardFromYaw, lerp } from '../../core/math';
-import { COMBAT, STEALTH } from './tuning';
+import { denseDepth, denseSpeed, denseTouched } from './growth';
+import { COMBAT, MOVE, NINJA, STEALTH } from './tuning';
 
 /** Published by the player every step (PlayerActor.stealth()). */
 export interface StealthProfile {
@@ -12,6 +13,9 @@ export interface StealthProfile {
   sneaking: boolean;
   /** Concealed (see concealment()): inside a 'thicket', or sneaking inside 'grass' — and not revealed by an attack. Invisible beyond STEALTH.hiddenRevealRange. */
   hidden: boolean;
+  /** While `hidden`: how far off (m) he is still seen, when it is not STEALTH.hiddenRevealRange — in dense growth it
+   *  depends on his gait (STEALTH.dense.seenSneak / seenWalk / seenRun). Absent = STEALTH.hiddenRevealRange. */
+  hiddenRange?: number;
   /** Radius (m) inside which enemies hear the player this step; 0 = silent. */
   noiseRadius: number;
   /** Not there to be perceived at all (the spawn-in ink swipe): never seen, at any distance. Set noiseRadius 0 with it. */
@@ -23,11 +27,15 @@ export interface StealthProfile {
 
 /**
  * What conceals a body at `bounds`: a 'thicket' zone hides it whether it sneaks or not; 'grass' only while sneaking.
+ * `depth` = growth.ts denseDepth at its feet: above 0 it stands in DENSE growth, which conceals it at every gait, to a
+ * range that depends on the gait (publish StealthProfile.hiddenRange with it).
  * The player sets `StealthProfile.hidden = concealment(…) !== null && !revealed`, where `revealed` is true while
  * attacking / throwing and, inside a thicket, for STEALTH.thicketRevealTime after an attack, a throw or taking a hit.
  */
-export function concealment(physics: SimContext['physics'], bounds: Box3, sneaking: boolean): 'thicket' | 'grass' | null {
-  if (physics.inZone(bounds, 'thicket')) return 'thicket';
+export function concealment(physics: SimContext['physics'], bounds: Box3, sneaking: boolean, depth = 0): 'dense' | 'thicket' | 'grass' | null {
+  if (depth > 0) return 'dense';
+  // (at its edge, feet outside: judged by the growth's rule for his gait too, never hidden better than inside it)
+  if (physics.inZone(bounds, 'thicket')) return denseTouched(physics, bounds) ? 'dense' : 'thicket';
   return sneaking && physics.inZone(bounds, 'grass') ? 'grass' : null;
 }
 
@@ -35,9 +43,10 @@ export function concealment(physics: SimContext['physics'], bounds: Box3, sneaki
  * Noise radius (m) of moving at horizontal `speed` on the ground: sneak / walk / run / sprint bands, and the rustle of
  * a 'thicket' (running and sprinting through bamboo is heard further than in the open). `sneaking` is always silent.
  */
-export function movementNoise(speed: number, sneaking: boolean, inThicket: boolean, runSpeed: number, walkSpeed: number): number {
+export function movementNoise(speed: number, sneaking: boolean, inThicket: boolean, runSpeed: number, walkSpeed: number, dense = false): number {
   if (sneaking || speed < 0.5) return STEALTH.noiseSneak;
   if (speed <= walkSpeed + 0.25) return STEALTH.noiseWalk;
+  if (dense) return STEALTH.dense.noiseRun; // (nobody sprints in it)
   if (speed <= runSpeed + 0.25) return inThicket ? STEALTH.noiseThicketRun : STEALTH.noiseRun;
   return inThicket ? STEALTH.noiseThicketSprint : STEALTH.noiseSprint;
 }
@@ -111,7 +120,7 @@ function sightPoints(target: Actor): Vec3[] {
 /**
  * Can `observer` (feet at `pos`, looking along `yaw`) see `target` right now?
  * Rules: distance (eye → body centre) ≤ range (× STEALTH.shadowRangeMul when the target stands in a 'shadow' zone;
- * capped at STEALTH.hiddenRevealRange for a `hidden` target); the target's centre inside the horizontal cone
+ * capped at its hiddenRange, else STEALTH.hiddenRevealRange, for a `hidden` target); the target's centre inside the horizontal cone
  * (± halfAngleDeg around yaw) and between −downDeg and +upDeg of elevation; an unobstructed ray to head, chest or shins.
  */
 export function canSee(ctx: SimContext, observer: { pos: Vec3; yaw: number }, target: Actor, p: VisionParams): Sighting {
@@ -125,7 +134,7 @@ export function canSee(ctx: SimContext, observer: { pos: Vec3; yaw: number }, ta
   const st = stealthOf(target);
   let range = p.range;
   if (ctx.physics.inZone(tb, 'shadow')) range *= STEALTH.shadowRangeMul;
-  if (st.hidden) range = Math.min(range, STEALTH.hiddenRevealRange);
+  if (st.hidden) range = Math.min(range, st.hiddenRange ?? STEALTH.hiddenRevealRange);
   const out: Sighting = { seen: false, dist, range };
   if (!target.alive() || st.untargetable || dist > range) return out;
   const flat = Math.hypot(dx, dz);
@@ -158,12 +167,62 @@ export function detectionRate(s: Sighting, target: Actor, p: { detectTimeNear: n
   return (stealthOf(target).sneaking ? STEALTH.sneakDetectMul : 1) / time;
 }
 
-/** Does a listener at `listenerPos` (feet) hear `source` this step? Noise radius only — walls do not block sound. */
-export function canHear(listenerPos: Vec3, source: Actor): boolean {
-  const r = stealthOf(source).noiseRadius;
+/** Does a listener at `listenerPos` (feet) hear `source` this step? Noise radius only — walls do not block sound.
+ *  `hearing`: the listener's share of that radius (a class that hears less well). */
+export function canHear(listenerPos: Vec3, source: Actor, hearing = 1): boolean {
+  const r = stealthOf(source).noiseRadius * hearing;
   if (r <= 0) return false;
   const c = boxCenter(source.bounds());
   return Math.hypot(c.x - listenerPos.x, c.y - listenerPos.y - 1, c.z - listenerPos.z) <= r;
+}
+
+// ---------------------------------------------------------------------------
+// Waiting enemies (EnemySpawn.ambush) and DENSE growth
+// ---------------------------------------------------------------------------
+/** The speed (m/s) an enemy ON FOOT makes at `pos` when it wants `speed`: the player's own limits and blend in dense growth
+ *  (MOVE.dense.walk for a walk, by his bands; else MOVE.dense.run), so running neither shakes a chaser nor lets it run him
+ *  down. Clear of dense growth: `speed`, unchanged. Not for the white assassins (they arrive), nor for lunges and pushes. */
+export function walkerSpeed(ctx: SimContext, pos: Vec3, speed: number): number {
+  const depth = denseDepth(ctx, pos);
+  return depth > 0 ? denseSpeed(speed, speed <= MOVE.walkSpeed + 0.25 ? MOVE.dense.walk : MOVE.dense.run, depth) : speed;
+}
+/** He sneaks, concealed, in dense growth: a waiting ambush's road circle does not notice him. (Revealed — an attack, a
+ *  throw, a hit taken — he is not `hidden`, and the circle counts again.) */
+export function quietInDense(ctx: SimContext, player: Actor): boolean {
+  const st = stealthOf(player);
+  return st.sneaking && st.hidden && denseDepth(ctx, player.pos) > 0;
+}
+/** Does a waiting enemy notice a player who is quietInDense: inside its front cone, within the range a sneaker is seen at
+ *  (his published hiddenRange), with a clear line? The cone is every class's (NINJA.visionHalfAngleDeg). */
+export function noticesSneaker(ctx: SimContext, waiting: { pos: Vec3; yaw: number }, player: Actor): boolean {
+  return canSee(ctx, waiting, player, WAITING_EYES).seen;
+}
+const WAITING_EYES: VisionParams = { range: NINJA.visionRange, halfAngleDeg: NINJA.visionHalfAngleDeg, upDeg: NINJA.visionUpDeg, downDeg: NINJA.visionDownDeg, eyeHeight: NINJA.eyeHeight };
+
+/** Why a waiting group springs on this step: he is in its road circle ('circle': exactly the rule without dense growth);
+ *  a member saw him sneaking in dense growth ('noticed'); or one heard him run or roll in it ('heard'). */
+export type SpringCause = 'circle' | 'noticed' | 'heard';
+/** Does this ONE waiting enemy notice him itself while he is in dense growth: a sneaker in front of it (noticesSneaker), or
+ *  a run or a roll it hears (`hearing`: the class's share of a noise's radius)? That he has "found" it (stood close beside
+ *  it) does not blind or deafen it: from behind he stays unseen, and silent, by the same rule. */
+export function sensesWaiting(ctx: SimContext, player: Actor, w: { pos: Vec3; yaw: number }, hearing = 1): boolean {
+  if (denseDepth(ctx, player.pos) <= 0) return false;
+  if (quietInDense(ctx, player)) return noticesSneaker(ctx, w, player);
+  return stealthOf(player).noiseRadius >= STEALTH.dense.noiseRun && canHear(w.pos, player, hearing);
+}
+/**
+ * THE decision for a waiting group's road trigger, every class. `inside` = his feet are in the circle (the class's own
+ * test). `waiting` = the group's living members still lying in wait, found or not. With no dense growth where he stands it
+ * is exactly `inside`. Re-arm and "he must leave first" rules stay the caller's, on the plain circle.
+ * What a member senses comes before the circle: heard on the very step he enters it, he was HEARD. After 'noticed' or
+ * 'heard' the group begins at the spot he was at, not at its road point (it still has to see or hear him to attack), and
+ * every member that senses him (sensesWaiting) rises, one he had found too.
+ */
+export function springsWaiting(ctx: SimContext, player: Actor, inside: boolean, waiting: Iterable<{ pos: Vec3; yaw: number }>, hearing = 1): SpringCause | null {
+  if (denseDepth(ctx, player.pos) <= 0) return inside ? 'circle' : null;
+  const quiet = quietInDense(ctx, player);
+  for (const w of waiting) if (sensesWaiting(ctx, player, w, hearing)) return quiet ? 'noticed' : 'heard';
+  return inside && !quiet ? 'circle' : null;
 }
 
 // ---------------------------------------------------------------------------

@@ -26,7 +26,9 @@ export class Loop {
     this.last = performance.now();
     const tick = (now: number) => {
       if (!this.running) return;
-      const frameDt = Math.min(0.1, (now - this.last) / 1000);
+      // (never negative: after a long load the browser can stamp the first frame EARLIER than the performance.now() that
+      // start() read. A negative step would drain `acc`, freezing the sim until it caught up, and run every fade backwards)
+      const frameDt = Math.max(0, Math.min(0.1, (now - this.last) / 1000));
       this.last = now;
       if (!this.paused) {
         this.acc += frameDt;
