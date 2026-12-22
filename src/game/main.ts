@@ -35,6 +35,7 @@ declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
 const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
+import { Finds } from './finds';
 import { ThresholdHeal } from './threshold';
 import { GateKeepers, sealsOf } from './gateKeepers';
 import { BossPowers } from './bossPowers';
@@ -165,6 +166,9 @@ barred?.composeWith(() => gates.refresh()); // one owner of the dynamic-solid li
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
 const pickups = Pickups.of(level);
+// the hidden shurikens: his at once and for the whole run, whatever a death takes back. Combat hears every maximum from here
+const finds = Finds.of(level, saved);
+sim.events.on('maxShurikenUp', (e) => components.setShurikenMax(e.shurikenMax, e.gained));
 // each mini-boss's ability is the player's the moment the boss falls, with full hearts. A practice start has those of the
 // bosses it skipped, a saved run those of every boss it has beaten; they stay granted across deaths and reloads.
 const powers = new BossPowers(sim.events, () => sim.actors);
@@ -433,6 +437,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
   // the hearts he has earned (a restored run's counted kills came back with run.restore above; a practice start brings its own count,
   // `?kills=`): full at a page's start
   enterWithHearts(hearts, run.uniqueKills + priorKills, reason, player, sim.events);
+  sim.events.emit('maxShurikenUp', { shurikenMax: finds.max, gained: false }); // and his hand is full, with the finds he has
 }
 sim.events.on('playerRespawn', () => playerSpawn('respawn'));
 
@@ -491,6 +496,8 @@ function buildSave(): RunSave {
     shape: levelShape(level),
     edition: currentEdition(editions),
     ...(crossings.crossedIds().length ? { crossed: crossings.crossedIds() } : {}), // (also those of a map without any)
+    ...(finds.takenIds().length ? { finds: finds.takenIds() } : {}), // (as they are now, not as at the save point)
+    startShurikens: finds.start,
   };
 }
 function writeSave(): void {
@@ -779,6 +786,11 @@ const loop = new Loop({
     stepDt = FIXED_DT * scale;
     sim.step(si, stepDt);
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
+    const couldCarry = finds.max;
+    if (finds.step(player, sim.events)) {
+      saveDue = true; // hidden shurikens: saved in this very step
+      if (finds.max === couldCarry) toast('Shurikens refilled'); // (an old run at the ceiling: the HUD's "one more" would be untrue)
+    }
     powers.step(player, () => sim.context(si, FIXED_DT * scale)); // a mini-boss fell this step: his ability + full hearts
     run.step(FIXED_DT * scale);
     // the chapter's end: every boss before the first closed arena beaten, and the player at its shut door
