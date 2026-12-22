@@ -114,6 +114,7 @@ export class OffscreenTells {
       bus.on('assassinate', e => drop(e.targetId)),
       bus.on('playerDied', () => this.clear()),
       bus.on('playerRespawn', () => this.clear()),
+      bus.on('playerReturned', () => this.clear()), // (water or a hazard set him back elsewhere, alive: nobody's attack follows him there)
       bus.on('runStart', () => this.clear()),
       bus.on('runEnd', () => this.clear()),
     ];
