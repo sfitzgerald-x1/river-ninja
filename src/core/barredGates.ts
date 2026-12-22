@@ -3,7 +3,7 @@
 //
 // COUNTED: an authored spawn of one of the gate's `groups` (never a boss, his group or his escorts; never a runtime actor)
 // that is in the sim, has hp left, and has its feet inside the closed `court` box. It reads hp(), not alive(): a vanished
-// phantom is bodyless and still counts.
+// phantom, or a hidden one with no body yet, can't be seen or hit and still counts.
 //
 // LIFT: after LIFT_CLEAR_S in a row with nobody counted, so an enemy in mid-leap over the floor band can't open it early.
 //
@@ -11,7 +11,7 @@
 // never free for waiting. An enemy that dies, falls, leaves, is knocked out or is removed fails the counted test. For one
 // INSIDE the band that the player can't fight (Mechanics Lead's rulings; every case logs a warning naming gate and members):
 //   - OUT OF REACH: a member that for OUT_S in a row has been off the court's reachable floor (`courtFloor`, a flood fill of
-//     walkable steps and slopes made once at load), or stuck with its mid-body inside a solid, is not counted;
+//     slopes, steps and easy hops, made once at load), or stuck with its mid-body inside a solid, is not counted;
 //   - STALLED: after STALL_ALERT_S of the player being alive in the court without progress (the members' total remaining hp
 //     reaching a new low), THE COURT TURNS ON HIM: every counted member is alerted to his position through its own
 //     `notice`, again every REALERT_S so hiding doesn't help. Only if a further STALL_OPEN_S passes in which no member
@@ -32,6 +32,8 @@ import type { Sim } from './sim';
 export const LIFT_CLEAR_S = 1;
 /** Seconds in a row a member must be off the reachable floor, or stuck inside a solid, before it stops counting. */
 export const OUT_S = 5;
+/** The same clock under its first name (src/mechanics/phantom reads it). */
+export const EMBEDDED_S = OUT_S;
 /** Seconds the player is alive in the court without progress before its members are alerted to him. */
 export const STALL_ALERT_S = 90;
 /** Further seconds without progress, an attack or a hit before the gate opens. */
@@ -47,9 +49,12 @@ const FIRST_SOLID_ID = 910_000;
 const EPS = 1e-9;
 /** A stuck body that moves farther than this (m) isn't stuck. */
 const STUCK_MOVE = 0.5;
-/** Reachable floor: grid (m), step a walker takes, and the slack for a body standing between cells or on a low prop. */
+/** A member's clock starts afresh when nobody has looked at it for this long (s). */
+const LOOK_GAP_S = 0.5;
+/** Reachable floor: grid (m), a walker's step, one easy hop (a dais, a crate), and the slack for a body between cells. */
 const CELL = 0.3;
 const STEP = 0.4;
+const HOP = 1.25;
 const FLOOR_SLACK = 0.6;
 /** `court.min.y` lies this far under the floor (contract). */
 const COURT_BELOW = 0.5;
@@ -124,7 +129,7 @@ function unionCentre(boxes: readonly Box3[]): Vec3 {
 export type CourtFloor = (p: Vec3) => ReadonlySet<number>;
 
 /**
- * The court's reachable floor: a flood fill from every standable cell at floor height, over walkable steps and slopes,
+ * The court's reachable floor: a flood fill from every standable cell at floor height, over slopes, steps and one easy hop,
  * inside the court's footprint and height band. A closed-off pocket at floor height is its own area: a member in it still
  * counts (the gate is held rather than given away), and the stalled rule opens the gate.
  */
@@ -165,7 +170,7 @@ export function courtFloor(ph: PhysicsWorld, court: Box3): CourtFloor {
         const a = i + di;
         const b = j + dj;
         if (a < 0 || b < 0 || a >= nx || b >= nz) continue;
-        for (const y2 of tops[b * nx + a]) if (Math.abs(y2 - y) <= STEP) visit(a, b, y2);
+        for (const y2 of tops[b * nx + a]) if (Math.abs(y2 - y) <= HOP) visit(a, b, y2);
       }
     }
   };
@@ -191,11 +196,62 @@ export function courtFloor(ph: PhysicsWorld, court: Box3): CourtFloor {
   };
 }
 
+const floors = new WeakMap<PhysicsWorld, Map<string, CourtFloor>>();
+/** The court's reachable floor, made once per world and box (≈ 45 ms for 84 × 24 m: ask at load, not mid-fight). */
+export function courtFloorOf(ph: PhysicsWorld, court: Box3): CourtFloor {
+  let m = floors.get(ph);
+  if (!m) floors.set(ph, (m = new Map()));
+  const { min, max } = court;
+  const k = `${min.x},${min.y},${min.z},${max.x},${max.y},${max.z}`;
+  let f = m.get(k);
+  if (!f) m.set(k, (f = courtFloor(ph, court)));
+  return f;
+}
+
+/** Per actor and court: since when it has been out of reach, why, where it was then, and when it was last looked at. */
+interface OutClock {
+  since: number;
+  why: string;
+  at: Vec3;
+  seen: number;
+}
+const outClocks = new WeakMap<Actor, Map<CourtFloor, OutClock>>();
+
+/** Why a member inside the court has stopped counting (out of the player's reach for OUT_S in a row), or null. */
+function outOfReach(w: { physics: PhysicsWorld; time: number }, court: Box3, a: Actor): string | null {
+  const floor = courtFloorOf(w.physics, court);
+  let m = outClocks.get(a);
+  const stuck = !w.physics.isFree(midBody(a));
+  if (!stuck && floor(a.pos).size) {
+    m?.delete(floor);
+    return null;
+  }
+  if (!m) outClocks.set(a, (m = new Map()));
+  const o = m.get(floor);
+  // a new clock: the first time, after nobody looked for a while, or while a body inside a wall is still moving through it
+  if (!o || w.time - o.seen > LOOK_GAP_S || (stuck && Math.hypot(a.pos.x - o.at.x, a.pos.y - o.at.y, a.pos.z - o.at.z) > STUCK_MOVE)) {
+    m.set(floor, { since: w.time, why: stuck ? 'stuck inside a wall' : 'off the reachable floor', at: { ...a.pos }, seen: w.time });
+    return null;
+  }
+  o.seen = w.time;
+  return w.time - o.since >= OUT_S - EPS ? o.why : null;
+}
+
+/**
+ * Does this member still hold its court right now? THE one test, for the barred gates and for enemy code alike (a hidden
+ * group's `armAfter`; a court needs no gate): hp left, feet inside the closed `court` box, and not out of the player's
+ * reach (off the court's reachable floor, or stuck inside a solid) for OUT_S in a row. A body nobody can see or hit counts.
+ * Call it every step for every member (it runs the member's clock); callers of the same step get the same answer. The
+ * caller decides who is a member, passes only actors still in the sim, and waits LIFT_CLEAR_S with nobody holding.
+ * `court` needs the BarredGate shape: y from floor − 0.5 to floor + 3. `w` is a SimContext or a Sim.
+ */
+export function holdsCourt(w: { physics: PhysicsWorld; time: number }, court: Box3, a: Actor): boolean {
+  return a.hp() > 0 && inBox(a.pos, court) && outOfReach(w, court, a) === null;
+}
+
 export class BarredGates {
   private readonly gates: Gate[];
   private bars: Solid[] = [];
-  /** Member actor → since when (sim time) it has been out of reach, why, and where it was then. */
-  private readonly out = new Map<Actor, { since: number; why: string; at: Vec3 }>();
   private readonly reported = new WeakSet<Actor>();
   private recompose: () => void;
   private last: number;
@@ -209,16 +265,9 @@ export class BarredGates {
     let solidId = FIRST_SOLID_ID;
     this.warn = opts.warn ?? ((m) => console.warn(m));
     this.last = sim.time;
-    const floors = new Map<string, CourtFloor>();
-    const floorOf = (court: Box3): CourtFloor => {
-      const k = JSON.stringify(court); // gates of one court share it
-      let f = floors.get(k);
-      if (!f) floors.set(k, (f = courtFloor(sim.physics, court)));
-      return f;
-    };
     this.gates = (sim.level.barredGates ?? []).map((def) => ({
       def,
-      floor: floorOf(def.court),
+      floor: courtFloorOf(sim.physics, def.court),
       ids: memberIds(sim.level, def),
       solids: def.bar.map((box): Solid => ({ id: solidId++, box, material: 'wood', tag: 'gate', slideTop: true })),
       pos: unionCentre(def.bar.length ? def.bar : [def.court]),
@@ -284,7 +333,6 @@ export class BarredGates {
     const dt = Math.max(0, now - this.last);
     this.last = now;
     if (!this.bars.length && this.gates.every((g) => g.open)) return;
-    this.trackOut(now);
     for (const g of this.gates) {
       if (g.open) continue;
       const holders = this.counted(g);
@@ -303,32 +351,16 @@ export class BarredGates {
   }
 
   private counted(g: Gate): Actor[] {
-    return this.sim.actors.filter((a) => g.ids.has(a.id) && a.hp() > 0 && inBox(a.pos, g.def.court) && !this.isOut(a));
-  }
-
-  private isOut(a: Actor): boolean {
-    const o = this.out.get(a);
-    return o !== undefined && this.sim.time - o.since >= OUT_S - EPS;
-  }
-
-  private trackOut(now: number): void {
-    const seen = new Set<Actor>();
-    for (const a of this.sim.actors) {
-      const g = this.gates.find((x) => !x.open && x.ids.has(a.id) && inBox(a.pos, x.def.court));
-      if (!g || !(a.hp() > 0)) continue;
-      const stuck = !this.sim.physics.isFree(midBody(a));
-      if (!stuck && g.floor(a.pos).size) continue;
-      seen.add(a);
-      const why = stuck ? 'stuck inside a wall' : 'off the reachable floor';
-      const o = this.out.get(a);
-      // (a body inside a wall but on its way through it is not stuck)
-      if (!o || (stuck && Math.hypot(a.pos.x - o.at.x, a.pos.y - o.at.y, a.pos.z - o.at.z) > STUCK_MOVE)) this.out.set(a, { since: now, why, at: { ...a.pos } });
-      else if (this.isOut(a) && !this.reported.has(a)) {
+    return this.sim.actors.filter((a) => {
+      if (!g.ids.has(a.id)) return false;
+      if (holdsCourt(this.sim, g.def.court, a)) return true;
+      const why = a.hp() > 0 && inBox(a.pos, g.def.court) && !this.reported.has(a) ? outOfReach(this.sim, g.def.court, a) : null;
+      if (why) {
         this.reported.add(a);
         this.warn(`[barred gate ${g.def.id}] no longer waits for ${describe(a)}: ${why} for ${OUT_S} s`);
       }
-    }
-    for (const a of this.out.keys()) if (!seen.has(a)) this.out.delete(a);
+      return false;
+    });
   }
 
   /** Advance the stalled clocks (alerting the court when the first runs out); true when the gate must open. */
