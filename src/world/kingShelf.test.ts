@@ -31,6 +31,9 @@ const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 4, 5, 1
 /** the sides that are switched on (`KING_SHELF.west.on`: the west crest can be taken out by itself) */
 const SIDES = (['west', 'east'] as const).filter((q) => KING_SHELF[q].on);
 const [OVER, NEAR, BODY] = [9.5, 40, 0.35];
+const LIP = KING_SHELF.north.lip;
+/** the top of the wall across the valley where it runs into the shelf (the sakura coder's line, x 24, z -84 … -58) */
+const WALL_TOP = 16.1;
 /** where the REAL player stands (`motor.ts`; `realStandable` in `forestGround.ts`) */
 function stands(hf: Heightfield, x: number, z: number): boolean {
   if (hf.slopeDeg(x, z) <= 50.74) return true;
@@ -263,14 +266,29 @@ describe("the crests round the shelf by the Bandit King's seal", () => {
       }
       // NOTHING ELSE MOVES
       const t = on.terrain;
-      const near = (x: number, z: number, m = 0) => SIDES.some((q) => x >= KING_SHELF[q].x0 - m && x <= KING_SHELF[q].x1 + m && z >= KING_SHELF[q].z0 - m && z <= KING_SHELF[q].z1 + m);
+      const near = (x: number, z: number, m = 0) => SIDES.some((q) => x >= KING_SHELF[q].x0 - m && x <= KING_SHELF[q].x1 + m && z >= KING_SHELF[q].z0 - m && z <= KING_SHELF[q].z1 + m) || (KING_SHELF.north.on && Math.hypot(x - LIP.x, Math.max(0, z - LIP.z)) <= LIP.r + m && z >= KING_SHELF.north.z0 - m);
+      // THE RAISED RIM where the wall across the valley runs into the shelf: 5 m over the wall's top within 10 m of it (the lead). Plain ground, ≤ 0.9 m up
+      if (KING_SHELF.north.on) {
+        let edge = Infinity;
+        let up = 0;
+        on.terrain.heights.forEach((h, i) => {
+          const [x, z] = [on.terrain.originX + (i % on.terrain.cols) * on.terrain.cellSize, on.terrain.originZ + Math.floor(i / on.terrain.cols) * on.terrain.cellSize];
+          if (h < KING_SHELF.shelf || z < KING_SHELF.north.z0 || Math.hypot(x - LIP.x, Math.max(0, z - LIP.z)) > 10) return;
+          edge = Math.min(edge, h);
+          up = Math.max(up, h - off.terrain.heights[i]);
+        });
+        console.log(`KING RIM seed ${seed}: ${edge.toFixed(2)} m within 10 m of the wall's end (its top ${WALL_TOP}), raised by at most ${up.toFixed(2)}`);
+        expect(edge - WALL_TOP, "the shelf's edge over the wall's top").toBeGreaterThanOrEqual(5);
+        expect(up, 'plain ground, no rock').toBeLessThanOrEqual(1);
+      }
       let changed = 0;
       t.heights.forEach((h, i) => {
         if (h === off.terrain.heights[i]) return;
         changed++;
         const [x, z] = [t.originX + (i % t.cols) * t.cellSize, t.originZ + Math.floor(i / t.cols) * t.cellSize];
         if (!near(x, z)) note(`height at (${x}, ${z}) moved`);
-        if (h < off.terrain.heights[i]) note(`lowered at (${x}, ${z})`);
+        // (only where its edge is broken: the corner by the fort, the steps back)
+        if (h < off.terrain.heights[i] && !SIDES.some((q) => all[q].cut.includes(i))) note(`lowered at (${x}, ${z})`);
       });
       const has = new Set(on.solids.map((s) => s.id));
       const natural = (s: Level['solids'][number]) => s.tag === 'trunk' || (s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'));

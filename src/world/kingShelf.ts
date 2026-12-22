@@ -7,6 +7,7 @@
 // step up from it is 60° and more, so whoever lands there comes off OUTWARDS, never onto the shelf. It finds the rim itself: that
 // wanders by up to 4 m from seed to seed. A crest is level on its very line: slide-off STONES (`Solid.slideTop`) lie along it, and
 // one in each hollow before it where he could still stand.
+// Its outline is broken on purpose (`corner`, `back`, `heads`), and it is nowhere higher than the rule and its heads make it.
 //  THE WEST SIDE is the only lock on seeds 4 and 5 (the arena audit: up from (-76.5, 14.8, -148.5), 26.5 m across and 2 m up, and then on foot
 //  round the seal). ≥ 9.5 m over everything he reaches within 40 m (Phase comes with the third boss: the 40 m rule binds). ITS ENDS: in the west
 //  it runs into the hillside, 26 m and rising to 50; in the east it goes on along the rock beside the temple stairs to z -98 (that stood 8.0 m
@@ -25,10 +26,27 @@ import type { LevelBuilder } from './builder';
 
 export const KING_SHELF_ON = { on: true };
 export const KING_SHELF = {
-  /** each side: its switch, where its crest may stand, its least height and how much its top varies over that; `pad`: the rim is looked for so far past the
-   *  box; `by`: a part of it that must stand higher */
-  west: { on: true, x0: -104, x1: -44, z0: -130, z1: -98, pad: [2, 0], least: 25.6, vary: 2.2, by: { x: -46, z: -Infinity, least: 26 } },
-  east: { on: true, x0: -34, x1: -8, z0: -108, z1: -78, pad: [0, 2], least: 23.95, vary: 2.6, by: { x: -Infinity, z: -90, least: 25.6 } },
+  /** each side: its switch and where its crest may stand; `pad`: the rim is looked for so far past the box; `heads`: rock heads [x, z, up, r], `up` m
+   *  over what the rule needs, gone `r` m from their middle (a z of null: a head on that column of the crest) */
+  // (OFF, on the captain's hold: the wall across the valley, `(8, -180) … (20, -60)`, is to take its place)
+  west: { on: false, x0: -104, x1: -44, z0: -130, z1: -98, pad: [2, 0], heads: [[-100, null, 3, 6], [-82, null, 5, 6], [-66, null, 4, 5], [-51, null, 2, 3]] },
+  east: { on: true, x0: -34, x1: -8, z0: -108, z1: -78, pad: [0, 2], heads: [[-32, -100, 4.2, 5], [-17, -80, 2.5, 5]] },
+  /** where the wall across the valley runs into the shelf (the sakura coder's: x 24, z -84 … -58, top 16.1). A body that touches its slide-off top keeps its
+   *  double jump (3.83 m), so the shelf's edge within 10 m of it stands 5 m over it (the lead): `lip`, a hand higher ground on the shelf itself,
+   *  no rock. `crest`: a crest there instead, `least` high, only if somebody gets up from the wall after all */
+  north: { on: true, crest: false, x0: 2, x1: 38, z0: -70, z1: -50, pad: [2, 2], least: 23.65, heads: [[8, null, 1.8, 5], [27, null, 1.4, 4]], lip: { x: 24, z: -58, r: 12, y: 21.25 } },
+  /** THE OUTLINE (the captain: from inside the fort one long straight lip stood over the red sun, "like a second wall"): the shelf's edge is broken before
+   *  the crest is laid. East: its corner towards the fort goes, everything on the fort's side of the line a – b: the sun stands over that gap from
+   *  the breach (-14, 11, -126), and the crest is out of the tower's reach. West: three steps back, [x0, x1, rows] behind the rim */
+  corner: { a: [-30, -104], b: [-15, -80], foot: 7 },
+  back: [[-94, -88, 2], [-76, -72, 1], [-60, -56, 2]],
+  /** HOW HIGH: `over` m over the highest place within `near` m he can jump from: the fort's own tops [x0, z0, x1, z1, y] (he gets onto the tower), and in the
+   *  west any place on the hillside before it where he can stand (every metre), up to `hill`; a hand more. */
+  over: 9.6,
+  hand: 0.25,
+  near: 40,
+  tops: [[10, -124, 16, -118, 16], [-24.6, -160, -23, -118, 13.8], [7.6, -120, 10, -118.6, 14], [-18, -118.6, 10, -118, 13]],
+  hill: { x0: -112, x1: -40, z0: -166, y0: 9, y1: 16.4 },
   /** its least rise over the rim before it (60° in one 2 m step) */
   step: 3.4,
   /** what is shelf, what is low ground */
@@ -38,9 +56,8 @@ export const KING_SHELF = {
   stairs: { x0: -44, x1: -35 },
   stone: { half: 0.725, over: 0.4, tag: 'king-shelf-cap' },
 };
-// (the west: 9.5 over 16.0, the highest place before it, on the hillside at about (-78, -160))
-export type KingSide = 'west' | 'east';
-export type KingShelfRecord = { crest: [number, number][]; rim: [number, number][]; edited: number[] };
+export type KingSide = 'west' | 'east' | 'north';
+export type KingShelfRecord = { crest: [number, number][]; rim: [number, number][]; edited: number[]; cut: number[] };
 type Sides<T> = Record<KingSide, T>;
 /** by the terrain's heights while the level is built, by the level once its stones are laid */
 const BY_GROUND = new WeakMap<ArrayLike<number>, Sides<KingShelfRecord>>();
@@ -54,7 +71,39 @@ export function shapeKingShelf(t: Grid, side: KingSide): KingShelfRecord {
   const H = t.heights;
   const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
   const was = (x: number, z: number) => base[at(x, z)];
-  const base = Float64Array.from(H as ArrayLike<number>);
+  let base = Float64Array.from(H as ArrayLike<number>);
+  if (!E.on) return { crest: [], rim: [], edited: [], cut: [] };
+  const cut: number[] = [];
+  const lower = (x: number, z: number, y: number) => {
+    const i = at(x, z);
+    if (base[i] > y + 0.01) (H[i] = y), cut.push(i);
+  };
+  const rough = (x: number, z: number) => 0.5 + 0.5 * Math.sin(x * 0.71 + z * 0.37 + 1.3) * Math.sin(z * 0.53 - x * 0.29 + 0.4);
+  if (side === 'east') {
+    const { a, b, foot } = K.corner;
+    for (let z = E.z0; z < b[1]; z += cs)
+      for (let x = E.x0; x <= E.x1; x += cs) if (was(x, z) > K.low && (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) lower(x, z, foot + 0.1 * Math.max(0, z - a[1]) + 0.6 * rough(x, z));
+  } else if (side === 'west')
+    for (const [x0, x1, rows] of K.back)
+      for (let x = x0; x <= x1; x += cs) {
+        // (the column's rim: its first shelf vertex behind the low ground)
+        let z = E.z0;
+        while (z <= E.z1 && !(was(x, z) >= K.shelf && was(x, z - cs) < K.low)) z += cs;
+        if (z <= E.z1) for (let k = 0; k < rows; k++) lower(x, z + k * cs, was(x, z - cs) + 0.3);
+      }
+  base = Float64Array.from(H as ArrayLike<number>);
+  if (side === 'north' && !K.north.crest) {
+    const L = K.north.lip;
+    const edited: number[] = [];
+    for (let z = E.z0; z <= L.z + L.r; z += cs)
+      for (let x = L.x - L.r; x <= L.x + L.r; x += cs) {
+        const y = L.y + 0.2 * rough(x, z);
+        if (Math.hypot(x - L.x, Math.max(0, z - L.z)) > L.r || was(x, z) < K.shelf || was(x, z) >= L.y) continue;
+        const i = at(x, z);
+        (H[i] = y), edited.push(i);
+      }
+    return { crest: [], rim: [], edited, cut };
+  }
   const outside = (x: number, z: number) => was(x, z) < K.low && !(side === 'east' && x >= K.stairs.x0 && x <= K.stairs.x1);
   const N: [number, number][] = [[-cs, -cs], [0, -cs], [cs, -cs], [-cs, 0], [cs, 0], [-cs, cs], [0, cs], [cs, cs]];
   const rim: [number, number][] = [];
@@ -63,20 +112,40 @@ export function shapeKingShelf(t: Grid, side: KingSide): KingShelfRecord {
   for (let z = E.z0; z <= E.z1 + E.pad[1]; z += cs) for (let x = E.x0; x <= E.x1 + E.pad[0]; x += cs) if (was(x, z) >= K.shelf) (isRim(x, z) ? rim : inside).push([x, z]);
   const crest: [number, number][] = [];
   const edited: number[] = [];
-  if (!E.on) return { crest, rim: [], edited };
+  // WHAT HE JUMPS FROM: the fort's tops, and in the west the hillside before the rim
+  const hf = new Heightfield({ originX: t.originX, originZ: t.originZ, cellSize: cs, cols: t.cols, rows: t.rows, heights: Array.from(base) });
+  const from: [number, number, number][] = [];
+  if (side === 'west') {
+    const first = new Map<number, number>();
+    for (const [x, z] of rim) first.set(x, Math.min(first.get(x) ?? Infinity, z));
+    const L = K.hill;
+    for (let x = L.x0; x <= L.x1; x++) {
+      const end = (first.get(cs * Math.round(x / cs)) ?? -118) - 1;
+      for (let z = L.z0; z < end; z++) {
+        const y = hf.height(x, z);
+        if (y > L.y0 && y <= L.y1 && stands(hf, x, z)) from.push([x, y, z]);
+      }
+    }
+  }
+  const need = (x: number, z: number) => {
+    let y = 12;
+    for (const [x0, z0, x1, z1, top] of K.tops) if (top > y && Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1)) <= K.near) y = top;
+    for (const [a, h, b] of from) if (h > y && Math.hypot(a - x, b - z) <= K.near) y = h;
+    return y + K.over + K.hand;
+  };
   for (const [x, z] of inside) {
     if (z > E.z1 || x > E.x1) continue;
     const near = rim.filter(([a, b]) => Math.max(Math.abs(a - x), Math.abs(b - z)) === cs);
     // (a corner of the shelf, low ground only across the diagonal, is crest too: left as rim it was a flat step)
     if (!near.length && !N.some(([a, b]) => outside(x + a, z + b))) continue;
-    const rough = 0.5 + 0.5 * Math.sin(x * 0.71 + z * 0.37 + 1.3) * Math.sin(z * 0.53 - x * 0.29 + 0.4);
-    const least = x >= E.by.x && z <= (side === 'east' ? E.by.z : Infinity) ? E.by.least : 0;
-    const y = Math.max(least, E.least + E.vary * rough, Math.max(-Infinity, ...near.map(([a, b]) => was(a, b))) + K.step);
+    const head = Math.max(0, ...(E.heads as [number, number | null, number, number][]).map(([a, b, up, l]) => up * (1 - (Math.hypot(x - a, b === null ? 0 : z - b) / l) ** 2)));
+    const y = Math.max(need(x, z), side === 'north' ? K.north.least : 0) + 0.5 * rough(x, z) + head;
+    const top = Math.max(y, Math.max(-Infinity, ...near.map(([a, b]) => was(a, b))) + K.step);
     crest.push([x, z]);
     const i = at(x, z);
-    if (H[i] < y - 0.01) (H[i] = y), edited.push(i);
+    if (H[i] < top - 0.01) (H[i] = top), edited.push(i);
   }
-  return { crest, rim, edited };
+  return { crest, rim, edited: [...edited, ...cut], cut };
 }
 
 type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before?: ArrayLike<number>) => unknown;
@@ -85,8 +154,8 @@ export function applyKingShelf(b: LevelBuilder, journey: boolean, clear: ClearEd
   if (!KING_SHELF_ON.on || !journey) return 0;
   const t = b.terrain;
   const before = Float64Array.from(t.heights);
-  const rec: Sides<KingShelfRecord> = { west: shapeKingShelf(t, 'west'), east: shapeKingShelf(t, 'east') };
-  const edited = [...rec.west.edited, ...rec.east.edited];
+  const rec: Sides<KingShelfRecord> = { west: shapeKingShelf(t, 'west'), east: shapeKingShelf(t, 'east'), north: shapeKingShelf(t, 'north') };
+  const edited = [...rec.west.edited, ...rec.east.edited, ...rec.north.edited];
   const changed = new Uint8Array(t.heights.length);
   for (const i of edited) changed[i] = 1;
   clear(b, changed, before);
@@ -116,7 +185,8 @@ export function capKingShelf(level: Level): void {
   const rec = BY_GROUND.get(level.terrain.heights);
   if (!KING_SHELF_ON.on || !rec) return;
   const west = capSide(level, rec.west, "the King's west crest");
-  KING_SHELF_OF.set(level, { west, east: capSide(level, rec.east, "the King's east crest") });
+  const east = capSide(level, rec.east, "the King's east crest");
+  KING_SHELF_OF.set(level, { west, east, north: capSide(level, rec.north, "the King's north crest") });
 }
 function capSide(level: Level, rec: KingShelfRecord, name: string): KingShelfRecord & { caps: number[]; hollows: number } {
   const K = KING_SHELF;

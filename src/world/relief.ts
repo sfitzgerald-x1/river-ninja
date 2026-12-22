@@ -4460,7 +4460,7 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       // (and the edge of the shelf by the Bandit King's seal: see `kingShelf.ts`)
       deferLateTerrain(b, (bb) => {
         const n = applyKingShelf(bb, !!journeyOf(info.layout), clearEditedCells);
-        if (n) for (const [side, E] of [['west of the temple stairs', KING_SHELF.west], ["behind the Bandit King's fort", KING_SHELF.east]] as const) (info.declared ??= []).push({ kind: 'cliff', name: `the crest of the shelf ${side}`, rect: { x0: E.x0 - 2, z0: E.z0 - 2, x1: E.x1 + 2, z1: E.z1 + 2 } });
+        if (n) for (const [side, E] of [['west of the temple stairs', KING_SHELF.west], ["behind the Bandit King's fort", KING_SHELF.east], ['behind the wall before his arena', KING_SHELF.north]] as const) (info.declared ??= []).push({ kind: 'cliff', name: `the crest of the shelf ${side}`, rect: { x0: E.x0 - 2, z0: E.z0 - 2, x1: E.x1 + 2, z1: E.z1 + 2 } });
         return n;
       });
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
