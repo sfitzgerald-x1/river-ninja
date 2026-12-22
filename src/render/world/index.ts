@@ -41,6 +41,7 @@ import { courtFloor } from './courtFloor';
 import { ambushRustle } from './rustle';
 import { createInkMaterial } from '../ink/material';
 import { vineRoutes, vines } from './vines';
+import { townWall } from './townWall';
 import { mountains, rearValley, skydome, mist, surveyFog } from './sky';
 import { clearElevation, wetWash } from './wetWash';
 
@@ -190,7 +191,10 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     // The solid owns the complete contact surface. Paired decor contributes
     // branches only; changing its scale, yaw or LOD must never move the bark.
-    const { walls, hanging } = vineRoutes(level.solids, level.zones);
+    const town=townWall(level.solids);
+    if(town) this.root.add(town.mesh);
+    const structures=town ? level.solids.filter(s=>!town.parts.has(s) && s.tag!=='town-hillside') : level.solids;
+    const { walls, hanging } = vineRoutes(structures, level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     if(court) {
