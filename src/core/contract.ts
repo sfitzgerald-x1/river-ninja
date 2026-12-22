@@ -394,6 +394,13 @@ export interface EnemySpawn {
   /** Archer posts: points on the routes this post covers (a guarded vine's foot / centre, stepping stones). An unaware
    *  archer scans them in turn and sees a player within ARCHER.watchRadius of one out to ARCHER.watchRange. Absent = none. */
   watch?: Vec3[];
+  /** A guard who stays on his own ground: the CENTRE of his body (`pos`) never leaves this box (XZ; Y ignored; edges
+   *  inside), by ANY motion: walking, a lunge, a push or a knockback stops at its edge as at a wall, and never inside a
+   *  solid. To keep his whole body out of a place, draw the box smaller by his radius. He fights a player inside it, or
+   *  within his reach from inside it (his blade may pass the edge), and does not follow him out. `pos` must lie inside
+   *  with room for his body; validation rejects it otherwise. Read by 'blade' and 'heavy'; other classes ignore it.
+   *  Absent = today's rules exactly. */
+  guardBox?: Box3;
   /** Lies in wait hidden in cover, passive (blind to sight, ordinary noise and its group's shouts) until its group springs.
    *  - Trigger: the player's feet within `radius` m of the road point `at`, measured horizontally (XZ) and only when the
    *    player stands within 3 m vertically of `at` (so a route above or below does not spring it); or any ambusher of the
