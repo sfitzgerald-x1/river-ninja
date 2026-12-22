@@ -7,7 +7,8 @@ import {buildJourney} from '../../world';
 import {jz} from '../../world/stretch';
 import {Sight} from '../ink/sight';
 import {Grove} from './grove';
-import {CaneSpring} from './bamboo';
+import {CaneField, CaneSpring} from './bamboo';
+import {Range} from './range';
 import {Stem, StemBatches} from './stems';
 
 function body(x:number,z:number,speed:number):CharacterView {
@@ -15,10 +16,10 @@ function body(x:number,z:number,speed:number):CharacterView {
     animProgress:0,comboIndex:0,charge:0,grounded:true,wallNormal:null,climbDir:null,height:1.7,
     hp:50,maxHp:50,invulnerable:false,hitFlash:0,awareness:'alert',hidden:false,aim:null,targetId:null };
 }
-function cane(x=0) {
-  const stem = new Stem({id:1,tag:'trunk',material:'bamboo',shape:'cylinder',box:box3(x-.09,-.6,-.09,x+.09,5.78,.09)});
-  const crown = new T.Matrix4().setPosition(x,0,0);
-  return {stem,crown, spring:new CaneSpring(stem,crown)};
+function cane(x=0,z=0,field?:CaneField) {
+  const stem = new Stem({id:1,tag:'trunk',material:'bamboo',shape:'cylinder',box:box3(x-.09,-.6,z-.09,x+.09,5.78,z+.09)});
+  const crown = new T.Matrix4().setPosition(x,0,z);
+  return {stem,crown, spring:field ? field.add(stem,crown,x,z) : new CaneSpring(stem,crown)};
 }
 
 it.each([30,60,120])('lags a passing body at %i Hz and settles without crossing rest', hz => {
@@ -107,8 +108,10 @@ it('pins soil and smoothly distributes the shoulder load into the leader and its
   const runner=body(-.1,0,6.5);
   const batch=new StemBatches([stem],new T.MeshBasicMaterial(),new T.Vector3(0,1,0));
   const [near,,shadow]=batch.meshes;
-  expect(near.geometry).toBe(shadow.geometry);
   const {position,uv}=near.geometry.attributes;
+  expect(shadow.geometry.attributes.uv).toBe(uv);
+  expect(shadow.geometry.attributes.position).toBe(position);
+  const used=new Set(Array.from(shadow.geometry.index!.array,i=>Math.round(position.getY(i)*100)));
   const rings: {ring:number; y:number; weight:number}[]=[];
   for(let i=0;i<position.count;i++) {
     if(i>0 && position.getY(i)===position.getY(i-1)) continue;
@@ -117,6 +120,17 @@ it('pins soil and smoothly distributes the shoulder load into the leader and its
   expect(rings[0].weight).toBe(0);
   expect(rings[1].weight).toBe(0);
   const fork=rings.findIndex(q=>q.ring===51);
+  const caster=rings.filter(r=>used.has(r.ring));
+  expect(caster.map(r=>r.ring)).toEqual([0,10,25,45,51,100]);
+  expect(caster[0].weight).toBe(0);
+  expect(caster[1].weight).toBe(0);
+  // Bound the shadow error even under a full metre of sway. The shoulder
+  // interpolates between retained nodes; the last span has the leader slope.
+  for(const r of rings.slice(2,fork+1)) {
+    const j=caster.findIndex(node=>node.y>=r.y),a=caster[j-1],b=caster[j];
+    const w=T.MathUtils.lerp(a.weight,b.weight,(r.y-a.y)/(b.y-a.y));
+    expect(Math.abs(w-r.weight)).toBeLessThan(.009);
+  }
   for(let i=-16;i<=0;i++) {
     runner.pos.z=i*6.5/60;
     spring.update([runner],1/60);
@@ -130,6 +144,8 @@ it('pins soil and smoothly distributes the shoulder load into the leader and its
   for(let i=1;i<segments.length;i++) expect(Math.abs(segments[i]-segments[i-1])).toBeLessThan(.3);
   expect(segments.at(-1)).toBeCloseTo(angle(crown.elements[4]),4);
   expect(segments.at(-2)).toBeCloseTo(angle(crown.elements[4]),4);
+  const a=caster[3],b=caster[4];
+  expect((b.weight-a.weight)/(b.y-a.y)*stem.transform.elements[4]).toBeCloseTo(crown.elements[4],6);
   for(const mesh of batch.meshes) {
     mesh.dispose(); mesh.geometry.dispose(); (mesh.material as T.Material).dispose(); mesh.customDepthMaterial?.dispose();
   }
@@ -205,6 +221,66 @@ it.each(['dead','absent','vanished','distant'])('forgets the side immediately wh
   expect(stem.transform.elements[4]).toBeLessThan(-.15);
 });
 
+it('matches exhaustive shaft and crown transforms through driver changes, rustle, pause and range exit',()=>{
+  const field=new CaneField(), reference=new Range<CaneSpring>(130), eye=new T.Vector3();
+  const rows=[-64.01,-4,-.02,0,.02,1.479,3.99,4,64,320].map(x=>{
+    const ref=cane(x);
+    reference.add(ref.spring,x,0);
+    return {ref,...cane(x,0,field)};
+  });
+  const a=body(-.03,-4,6.5), b={...body(.03,4,-6.5),id:2};
+  for (let i=0; i<300; i++) {
+    // Cross on a cell seam, hold still, vanish and re-enter from the other side.
+    a.pos.z=i<74 ? (i-37)*6.5/60 : 0;
+    b.pos.z=-a.pos.z;
+    if (i===74) a.vel.z=b.vel.z=0;
+    if (i===120) a.hp=0;
+    if (i===123) b.presence=0;
+    if (i===125) { a.hp=5; a.pos.x=4; a.vel.z=7; }
+    if (i===128) a.pos.y=10;
+    if (i===131) { a.pos.y=0; a.pos.x=-64.03; }
+    if (i===145) { eye.x=320; a.pos.x=320.1; }
+    if (i===153) eye.x=0;
+    if (i===165) eye.x=320;
+    if (i===220) eye.x=0;
+    if (i===129 || i===149 || i===157) for (const row of rows) {
+      row.ref.spring.rustle(eye,.45); row.spring.rustle(eye,.45);
+    }
+    const actors=i>=160 ? [] : i%2 ? [{...a},{...b}] : [{...b},{...a}];
+    const dt=i===152 ? 0 : 1/60, simDt=i>=130 && i<138 ? 0 : dt;
+    reference.pick(eye);
+    let changed=false;
+    if (dt>0) for (let j=0; j<reference.count; j++) {
+      if (reference.nearby[j].update(actors,dt,simDt)) changed=true;
+    }
+    expect(field.update(eye,actors,dt,simDt)).toBe(changed);
+    for (const {ref,stem,crown} of rows) {
+      expect(stem.transform.equals(ref.stem.transform) && crown.equals(ref.crown),`frame ${i}, x=${ref.spring.x}`).toBe(true);
+    }
+  }
+  expect(rows.every(({spring})=>!spring.queued)).toBe(true);
+});
+
+it('visits only local candidates for 74 views and sleeps once the last load settles',()=>{
+  const field=new CaneField(), eye=new T.Vector3();
+  let checks=0,steps=0;
+  for (let i=0; i<1560; i++) {
+    const x=(i%40-20)*2, z=(Math.floor(i/40)-19)*2;
+    const {spring}=cane(x,z,field);
+    const offer=spring.offer, step=spring.step;
+    spring.offer=function(a){checks++;offer.call(this,a);};
+    spring.step=function(dt,simDt){steps++;return step.call(this,dt,simDt);};
+  }
+  const actors=Array.from({length:74},(_,i)=>({...body(i*5+.1,0,6.5),id:i}));
+  expect(field.update(eye,actors,1/60)).toBe(true);
+  expect(checks).toBeLessThan(200); // originally 1,560 × 74 = 115,440
+  expect(steps).toBe(12);
+  for (let i=0;i<60;i++) field.update(eye,[],1/60);
+  checks=steps=0;
+  expect(field.update(eye,[],1/60)).toBe(false);
+  expect([checks,steps]).toEqual([0,0]);
+});
+
 it('keeps a snow-loaded tip visible when the dry crown misses the frustum',()=>{
   // Two canes in one stand. Start with both near, then move the first
   // out of near range so the snowy second cane compacts into slot zero.
@@ -278,7 +354,7 @@ it.each([1,42])('keeps every loaded tip inside its compacted Journey batch on se
   for(const m of grove.meshes) {m.dispose();m.geometry.dispose();(m.material as T.Material).dispose();}
 });
 
-it('keeps warm cane geometry and packed instances byte-identical to pre-#356 in a mixed stand', async () => {
+it('pins warm crowns and near shafts to pre-#356 and the reduced far index in a mixed stand', async () => {
   const level=makeTestLevel();
   level.solids=[]; level.zones=[]; level.paths=[];
   level.backdrop.snow={line:47,full:61};
@@ -287,7 +363,9 @@ it('keeps warm cane geometry and packed instances byte-identical to pre-#356 in 
   const batches=new StemBatches(grove.stems,new T.MeshBasicMaterial(),new T.Vector3(1,1,0),sight);
   // Captured on 20661ab4 with the same fixture. Include every dry vertex
   // stream, indices and first two placements; absent far tint meant zero.
-  const shaft='8729606e2f501e8cdaaf4b430a7c7cdaa955c53acb7dcda3e11b4abf322b71c5';
+  // Only the distant shaft's index changed: 8 sides and six profile rings.
+  const shafts=['8729606e2f501e8cdaaf4b430a7c7cdaa955c53acb7dcda3e11b4abf322b71c5',
+    '2705f3cd301b374e5b9de2f891424acae6390353df881ad03492222281eb9a8e'];
   const crowns=['e27dcbaf8aeae1da63c4a74983019b3194ec9e72ee8daebb8bb9c6a4c68b7fe6',
     '505a907c7bac9b8dd6cafe2a5ddd1b6ca4b69837f4b30e1299948c23e925b360'];
   for(const [i,z] of [2,72].entries()) {
@@ -305,7 +383,7 @@ it('keeps warm cane geometry and packed instances byte-identical to pre-#356 in 
       }
       const hash=await crypto.subtle.digest('SHA-256',new Uint8Array(bytes));
       const hex=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
-      expect(hex,mesh.name).toBe(mesh===grove.meshes[i]?crowns[i]:shaft);
+      expect(hex,mesh.name).toBe(mesh===grove.meshes[i]?crowns[i]:shafts[i]);
     }
   }
   sight.dispose();

@@ -259,7 +259,9 @@ describe('the boss reviewer’s corner case (24a19f08) and its mirror images', (
 });
 
 describe('Sol’s kerb (r3) through the same harness', () => {
-  it('the 2.5 cm kerb under the 12° landing is refused; without it the plan is admitted and the real leap recovers on it', () => {
+  // (the Mechanics Lead's ruling on the rested pose: the landing is planned where physics rests the body — here on the uphill
+  //  terrain, above the kerb's top — so it stands clear of the kerb instead of being refused; what is guarded is the same)
+  it('the 2.5 cm kerb under the 12° landing: with it and without, the plan is admitted and the real leap recovers on it, unmoved', () => {
     const xs = (x: number) => x * Math.tan(rad(12));
     const pad = solid(box3(-0.7, -0.9, 4.94, 0.7, 0.16, 6.06));
     for (const kerb of [true, false]) {
@@ -269,8 +271,7 @@ describe('Sol’s kerb (r3) through the same harness', () => {
       const from = { x: 0, y: 0.161, z: 5.5 };
       const to = landingFor(w.ctx(), from, { x: 0, y: 0.001, z: 0 });
       const ok = leapClear(w.ctx(), from, to, [w.phantoms[0], w.player]);
-      if (kerb) { expect(ok, 'with the kerb').toBe(false); continue; }
-      expect(ok, 'without the kerb').toBe(true);
+      expect(ok, kerb ? 'with the kerb' : 'without the kerb').toBe(true);
       w.sim.physics.setDynamicSolids([]);
       const r = realLeap(w, from, to);
       expect(r.stopped).toBe(false);
@@ -349,7 +350,9 @@ describe('a solid or body arriving under the landing AFTER launch (the boss revi
     return { overlapTicks, damage: hp0 - w.player.health.hp, shove: Math.hypot(ph.pos.x - ended.x, ph.pos.z - ended.z), swings, cancels, endXZ: Math.hypot(ended.x - land.x, ended.z - land.z) };
   };
   for (const deg of [0, 12]) {
-    it(`${deg}°: a 2.5 cm kerb inserted under the landing’s corner on leap tick 10: no overlap at any tick, no strike, no damage, no sideways shove in recovery`, () => {
+    // (on the flat the kerb rises into the landed body: cancelled. On 12° the body's rested landing is above the kerb's top: it
+    //  stands clear of it, so the cut its warning announced is made)
+    it(`${deg}°: a 2.5 cm kerb inserted under the landing’s corner on leap tick 10: no overlap at any tick, no sideways shove in recovery; ${deg ? 'clear of it: its cut is made' : 'no strike, no damage'}`, () => {
       const r = run(deg, (w, land) => {
         const g = (x: number) => (deg ? x * Math.tan(rad(deg)) : 0);
         const top = g(land.x - 0.04) + 0.025; // (the downhill corner: its top over the ground there, under the landing’s full box, above the flight box’s 3 cm)
@@ -358,9 +361,9 @@ describe('a solid or body arriving under the landing AFTER launch (the boss revi
         return kb.box as Box;
       });
       expect(r.overlapTicks, 'ticks with the body overlapping the kerb').toBe(0);
-      expect(r.swings, 'strikes made').toBe(0);
-      expect(r.cancels, 'its warning settled as cancelled').toBe(1);
-      expect(r.damage, 'damage').toBe(0);
+      expect(r.swings, 'strikes made').toBe(deg ? 1 : 0);
+      expect(r.cancels, 'its warning settled as cancelled').toBe(deg ? 0 : 1);
+      if (!deg) expect(r.damage, 'damage').toBe(0);
       expect(r.shove, 'sideways shove in recovery').toBeLessThanOrEqual(0.05);
     });
   }

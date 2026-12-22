@@ -100,7 +100,8 @@ export interface JourneyChecks {
   /** Houses whose roofs chain (by name, in order) and the archer post on the last one. */
   roofLines: { name: string; houses: string[]; archerOn?: string }[];
   /** Plank decks: the box and the travel axis. */
-  bridges: { name: string; box: Box3; axis: 'x' | 'z' }[];
+  /** bridges (an ORIENTED deck — the stream deck along its road — carries `oriented`: its centre, yaw (from +z), length and width, and its tops at its near and far ends when it rises from bank to bank; `box` is then its bounding box) */
+  bridges: { name: string; box: Box3; axis: 'x' | 'z'; oriented?: { cx: number; cz: number; yaw: number; length: number; width: number; tops?: [number, number] } }[];
   /** Stepping-stone lines in order. */
   stones: { name: string; boxes: Box3[] }[];
   /** The washed-out gap: its stubs, its runnable face (if built), the road height. */
@@ -133,7 +134,7 @@ export interface JourneyChecks {
    *  rise over the ice (min, max), and boxes it keeps `d` m from */
   /** leg 3's gates' wood (LEG3.wood): what it planted round the thousand gates (trees with trunk columns; understory decor) */
   gatesWood?: { trees: number; maples: number; pines: number; under: number; scrub: number; stepped: number; reject?: Record<string, number> };
-  lake?: { outline: [number, number][]; island: { x: number; z: number; r: number; top?: number; gentle?: number }; groundY: number; iceY: number; rise: [number, number]; keepOut: { name: string; box: Box3; d: number }[] };
+  lake?: { outline: [number, number][]; island: { x: number; z: number; r: number; top?: number; gentle?: number }; /** the island's flat square top and its footprint (sides included) */ islandTop?: Box3; islandFoot?: Box3; /** the crossings: the only corridors where a path may near or cross the ice, and the only `lake-bridge`s */ crossings?: { name: string; boxes: Box3[] }[]; groundY: number; iceY: number; rise: [number, number]; keepOut: { name: string; box: Box3; d: number }[] };
   /** the leg's tree species: every tree decor of ours is `kind` but the named exceptions (by tag, one tree each) */
   species?: { kind: string; exceptions: string[] };
   spans?: { slab: Box3; pieces: Box3[]; abutment: Box3 }[];

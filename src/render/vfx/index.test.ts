@@ -84,6 +84,20 @@ describe('combat variety', () => {
     vfx.setSnowIntensity(0.3); vfx.update(0.016, [at(5)], 0.5); expect(flakes().geometry.instanceCount).toBe(600);
     vfx.dispose(); expect(scene.getObjectByName('Ink snow')).toBeUndefined();
   });
+  it('a barred gate lifting raises ink dust along its bar (a live lift); a restored one raises none', () => {
+    const run = (mode: 'none' | 'live' | 'restored') => {
+      const { bus, vfx, drops, stamps } = harness();
+      const bar = { min: v3(-3, 0, -10.2), max: v3(3, 3, -9.8) };
+      vfx.setLevel({ backdrop: {} as Level['backdrop'], barredGates: [{ id: 3, bar: [bar], court: { min: v3(-6, -0.5, -20), max: v3(6, 3, -10.5) }, groups: [1] }] });
+      vfx.update(0.016, [], 0);
+      if (mode !== 'none') bus.emit('barredGate', { gateId: 3, pos: v3(0, 1.5, -10), liftIn: 1.2, ...(mode === 'restored' ? { restored: true } : {}) });
+      vfx.update(0.016, [], 0.016);
+      return drops.count + stamps.count;
+    };
+    const none = run('none');
+    expect(run('live')).toBeGreaterThan(none + 10);
+    expect(run('restored')).toBe(none);
+  });
   it('warmVariants (the load-time GPU warm-up, perf): the enemy tip trails join the scene for one warm draw and leave; the Shogun\'s trail is made for good and draws nothing without his blade', () => {
     const { vfx, scene } = harness();
     expect(scene.getObjectByName('Enemy tip trails')).toBeUndefined(); // (joins only on the first hostile cut)
@@ -2283,7 +2297,7 @@ describe('InkVfx', () => {
     bus.emit('shake', { trauma: 5 }); vfx.update(0.01, [], 0.24);
     expect(vfx.shakeOffset().x).not.toBe(0); bus.emit('playerRespawn', { pos });
     expect(vfx.shakeOffset()).toMatchObject(v3()); expect(stamps.count).toBe(0);
-    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(7); // four ink batches, the cut-mark batch, snow and pollen
+    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(9); // four ink batches, the cut-mark batch, snow, pollen and the two rush lanes made at load
     vfx.dispose(); expect(scene.children).toHaveLength(0);
   });
 
@@ -2490,7 +2504,7 @@ describe('InkVfx', () => {
   it('caps burst workloads and removes only the impacted trail', () => {
     const { bus, vfx, scene, stamps } = harness();
     for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
-    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(7);
+    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(9);
     expect(stamps.count).toBeLessThanOrEqual(stamps.instanceMatrix.count);
     bus.emit('playerRespawn', { pos });
     for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });

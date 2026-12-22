@@ -196,6 +196,7 @@ const REASON_COLOR: Record<AppearReject | 'ok', number> = {
   hazard: 0x2a6fc4,
   dist: 0xbbbbbb,
   leash: 0x4a4a8a,
+  shrine: 0xd4a017,
   bounds: 0xbbbbbb,
 };
 const lineMat = new THREE.LineBasicMaterial({ color: 0xc8231c });
