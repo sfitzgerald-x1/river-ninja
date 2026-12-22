@@ -4,19 +4,24 @@
 // (5: the real player by the shut gate; 6: dry ground, and the river beside it.)
 import { describe, expect, it } from 'vitest';
 import { BarredGates } from '../core/barredGates';
-import type { EnemySpawn, InputState, Level, Solid } from '../core/contract';
-import { CROUCH_HEIGHT, FIXED_DT } from '../core/contract';
+import type { Actor, EnemySpawn, InputState, Level, Solid } from '../core/contract';
+import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT } from '../core/contract';
 import { GateController } from '../core/gates';
 import { emptyInput } from '../core/input';
-import { angleDiff, norm3, sub3, yawOf, type Box3, type Vec3 } from '../core/math';
+import { angleDiff, norm3, Rng, sub3, yawOf, type Box3, type Vec3 } from '../core/math';
 import type { PhysicsWorld } from '../core/physics';
 import { Sim } from '../core/sim';
 import { ArcherActor } from '../mechanics/archer/archer';
+import { BANDIT_AI, H as BANDIT_H, R as BANDIT_R } from '../mechanics/bandit/bandit';
+import { GRID, GroundPlanner } from '../mechanics/bandit/groundPath';
 import { KING_AI } from '../mechanics/bandit/king';
+import { LIEUTENANT } from '../mechanics/bandit/lieutenant';
+import { BERSERKER, BERSERKER_AI } from '../mechanics/berserker';
+import { STEER } from '../mechanics/enemies/steer';
 import { inp } from '../mechanics/player/testkit';
 import { canSee } from '../mechanics/shared/perception';
 import { chestOf, pickThrowTarget } from '../mechanics/shared/targeting';
-import { ARCHER, COMBAT, MOVE, NINJA, RETURN_POSE } from '../mechanics/shared/tuning';
+import { ARCHER, BANDIT_KING, COMBAT, HEAVY, MOVE, NINJA, RETURN_POSE } from '../mechanics/shared/tuning';
 import { buildJourney } from '../world/ascent/journey';
 import { KING_WALL, SAKURA_MAZE as S, SAKURA_MAZE_ON } from '../world/journey/sakuraMaze';
 import { realPlayer, REST_TICKS } from '../world/realTries.testkit';
@@ -230,64 +235,234 @@ describe('3. no step to the wall, no slot', () => {
 });
 
 describe('4. its quiet', () => {
-  /** nobody with a line, and no keeper's ground, nearer than this; lines are looked at, and throws tried, within that */
-  const QUIET = 16, LOOK = 30;
+  /** m: enemies whose lines are looked at; at whom throws are tried; who might come by himself */
+  const LOOK = 40, THROW = 30, ROUND = 60;
+  /** the fort's archer on the gatehouse: what is hers is reported and fails by her name, apart from all others */
+  const HER = 115;
+  /** m round the shrine within which she may begin no draw at him */
+  const SAFE = 5;
   const cls = (e: EnemySpawn) => e.boss ?? e.class ?? (e.kind === 'shogun' ? 'shogun' : 'blade');
+  const MAZE = new Set([...Object.values(S.camps).flatMap((q) => q.ids), S.heavy.id, ...S.grounds.flatMap((q) => q.ids)]);
+  type Awake = Actor & { notice(c: unknown, at: Vec3, why: string): void };
+  const actorOf = (sim: Sim, id: number) => sim.actors.find((a) => a.id === id) as Awake;
+  const ground = (ph: PhysicsWorld, x: number, z: number, y: number): Vec3 => ({ x, y: ph.groundHeight(x, z, y + 2.5).y, z });
+  /** from the gate to the shrine and on to the bridge's first metre (its deck ends at x 29); round the corner of the gate's masonry */
+  const wayBy = (c: Vec3): [number, number][] => [[33, -145], [29.8, -145], [c.x, c.z], [29.6, -145], [28, -145]];
 
   for (const seed of SEEDS)
     // (the gate opens when its keepers have fallen: with it open they are not there)
     for (const open of [false, true])
-      it(`seed ${seed}, the gate ${open ? 'open, its keepers gone' : 'shut'}: who sees him at the shrine, and whom he can hit from it`, T, () => {
+      it(`seed ${seed}, the gate ${open ? 'open, its keepers gone' : 'shut'}: nobody has a line to him at the shrine or where he is put back`, T, () => {
         const level = journey(seed), sim = world(level, open), ph = sim.physics, { pos: c, yaw } = resumePose(level, ph), { p } = realPlayer(sim, { ...c });
         for (let i = 0; i < 30; i++) sim.step(inp({ yaw }), FIXED_DT);
+        // the shrine itself, and what the first row collects: where a resume puts him, the gate shut and open
+        const poses = [...new Map([shrineOf(level).pos, ...[false, true].map((o) => resumePose(level, world(level, o).physics).pos)].map((q) => [where(q), q])).values()];
         // (put in only now, and never stepped: each stands at his post)
-        const gone = open ? gateOf(level).only! : [], posts = level.spawns.enemies.filter((e) => !gone.includes(e.id) && flat(e.pos, c) <= ARCHER.visionRangeAlert + 1);
+        const gone = open ? gateOf(level).only! : [], standsOf = (e: EnemySpawn) => [e.pos, ...(e.patrol ?? [])].filter((q) => flat(q, c) <= LOOK), posts = level.spawns.enemies.filter((e) => !gone.includes(e.id) && standsOf(e).length);
         components.spawnSome(sim, level, posts);
-        const ctx = sim.context(emptyInput(), FIXED_DT), actorOf = (e: EnemySpawn) => sim.actors.find((a) => a.id === e.id)!;
-        const chest = { ...c, y: c.y + SHRINE_CHEST }, head = { ...c, y: c.y + SHRINE_HEAD };
+        const ctx = sim.context(emptyInput(), FIXED_DT);
+        /** (one who sits gets up: never lower than a standing man's eye) */
+        const eyeAt = (a: Actor, at: Vec3): Vec3 => ({ x: at.x, y: at.y + Math.max(a.bounds().max.y - a.pos.y - 0.15, SHRINE.eye), z: at.z });
+        const parts = (q: Vec3) => [['chest', { ...q, y: q.y + SHRINE_CHEST }], ['head', { ...q, y: q.y + SHRINE_HEAD }]] as const;
 
-        const lines: string[] = [], close: string[] = [], archers: string[] = [], theySee: string[] = [], throws: string[] = [], hits: string[] = [];
+        const lines: string[] = [], sights: string[] = [], hits: string[] = [], hers: string[] = [], archers: string[] = [], throws: string[] = [], her: string[] = [];
         for (const e of posts) {
-          const d = flat(e.pos, c), a = actorOf(e), name = `${e.id} ${cls(e)} ${d.toFixed(1)} m`;
-          if (d <= LOOK) {
-            // (one who sits gets up: never lower than a standing man's eye)
-            const eye = { x: e.pos.x, y: Math.max(a.bounds().max.y - 0.15, e.pos.y + SHRINE.eye), z: e.pos.z };
-            const parts = [ph.lineOfSight(eye, chest) ? 'chest' : '', ph.lineOfSight(eye, head) ? 'head' : ''].filter(Boolean);
-            if (parts.length) lines.push(`${name} (${parts.join(', ')})`);
-            if (parts.length && d < QUIET) close.push(name);
+          const d = flat(e.pos, c), a = actorOf(sim, e.id), name = `${e.id} ${cls(e)} ${d.toFixed(1)} m`, mine = e.id === HER;
+          let [lined, merlon] = [false, -Infinity];
+          for (const at of standsOf(e)) for (const q of poses) for (const [part, to] of parts(q)) {
+            const eye = eyeAt(a, at);
+            if (!ph.lineOfSight(eye, to)) continue;
+            lined = true;
+            // (over her own floor: how high the line passes 1 m before her)
+            merlon = Math.max(merlon, eye.y + (to.y - eye.y) / Math.max(1, flat(eye, to)) - at.y);
+            (mine ? hers : lines).push(`${name}, from ${where(eye)} to his ${part} at ${where(to)}`);
+          }
+          if (mine) {
+            const eye = eyeAt(a, e.pos), pts = wayBy(c), seen: string[] = [];
+            for (let i = 1; i < pts.length; i++) {
+              const [[x0, z0], [x1, z1]] = [pts[i - 1], pts[i]], n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / CELL);
+              for (let k = 0; k < n; k++) {
+                const q = ground(ph, x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n, c.y);
+                if (parts(q).some(([, to]) => ph.lineOfSight(eye, to))) seen.push(`${where(q)} ${flat(q, c).toFixed(1)} m from it`);
+              }
+            }
+            her.push(lined ? `a merlon 1 m before her closes every one of her lines from ${merlon.toFixed(2)} m over her floor up` : 'no line to the shrine', `from the gate to the bridge she sees him at ${some(seen, 40)}`);
+          }
+          if (d <= THROW) {
             // THE OTHER WAY: from his chest to theirs, the crosshair on them; the game's own pick says whether it finds them (up to COMBAT.throwAutoRange)
             const from = p.body.center(), to = chestOf(a), w = norm3(sub3(to, from)), cameraPos = { x: from.x - w.x * 5, y: from.y - w.y * 5 + 0.8, z: from.z - w.z * 5 };
             const picked = pickThrowTarget({ ...ctx, actors: [p, a] }, p, from, { cameraPos, aimDir: norm3(sub3(to, cameraPos)) }) === a, free = ph.lineOfSight(from, to);
             throws.push(`${name} ${free ? 'FREE' : 'no line'}${picked ? ', the game aims at him' : ''}`);
-            if (free || picked) hits.push(name);
+            // (a fault only at one who has a line to him too)
+            if (lined && (free || picked)) (mine ? hers : hits).push(`${name}, a throw from the shrine`);
           }
           if (!(a instanceof ArcherActor)) continue;
-          // HER OWN SIGHT (archer.ts `perceive`), whichever way she looks: unaware 16 m, 32 on a route she watches; alert 34
+          // HER OWN SIGHT (archer.ts `perceive`), whichever way she looks: unaware 16 m, 32 on a route she watches; alert 34. (It counts his shins too)
           const watched = (e.watch ?? []).some((q) => flat(q, c) <= ARCHER.watchRadius), unaware = watched ? ARCHER.watchRange : NINJA.visionRange;
           const sees = (range: number) => canSee(ctx, { pos: e.pos, yaw: yawOf(sub3(c, e.pos)) }, p, { range, halfAngleDeg: NINJA.visionHalfAngleDeg, upDeg: NINJA.visionUpDeg, downDeg: ARCHER.visionDownDeg, eyeHeight: NINJA.eyeHeight }).seen;
           const how = sees(unaware) ? `SEES HIM unaware (${unaware} m)` : sees(ARCHER.visionRangeAlert) ? `SEES HIM once alert (${ARCHER.visionRangeAlert} m)` : 'does not see him';
           archers.push(`${name} ${how}${a.inNoDrawZone(ctx, p.pos) ? ', holds her fire there' : ''}`);
-          if (how.startsWith('SEES')) theySee.push(`${name} ${how}`);
+          if (how.startsWith('SEES')) (mine ? hers : sights).push(`${name} ${how}`);
         }
-        console.log(`SHRINE 4 seed ${seed}, gate ${open ? 'open' : 'shut'}: a line to him within ${LOOK} m: ${lines.join('; ') || 'nobody'} | archers: ${archers.join('; ') || 'none'} | a throw (it finds its target up to ${COMBAT.throwAutoRange} m) at: ${throws.join('; ') || 'nobody'}`);
+        console.log(`SHRINE 4 seed ${seed}, gate ${open ? 'open' : 'shut'}, ${poses.map(where).join(' and ')}: ${posts.length} enemies within ${LOOK} m, lines ${some(lines, 20)} | ${HER}: ${some(hers)}; ${her.join('; ') || 'not there'} | archers: ${archers.join('; ') || 'none'} | a throw (it finds its target up to ${COMBAT.throwAutoRange} m) at: ${throws.join('; ') || 'nobody'}`);
         // (soft: one that fails hides none of the others)
-        expect.soft(close, `a line from within ${QUIET} m`).toEqual([]);
-        expect.soft(theySee, 'an archer’s own sight').toEqual([]);
+        expect.soft(lines, 'a line to him').toEqual([]);
+        expect.soft(sights, 'an archer’s own sight').toEqual([]);
         expect.soft(hits, 'a free throw from the shrine').toEqual([]);
+        expect.soft(hers, `the archer ${HER} on the gatehouse`).toEqual([]);
       });
 
-  it.each(SEEDS)('seed %i: no post, patrol point or ground of the three keepers within 16 m', (seed) => {
-    const level = journey(seed), c = resumePose(level, world(level, false).physics).pos, ids = gateOf(level).only!, near: string[] = [], text: string[] = [];
-    expect([...ids].sort((a, b) => a - b)).toEqual([112, 2500, 2506]);
-    for (const id of ids) {
-      const e = level.spawns.enemies.find((q) => q.id === id)!;
-      const all: [string, number][] = [['post', flat(e.pos, c)], ...(e.patrol ?? []).map((q, i): [string, number] => [`patrol ${i}`, flat(q, c)]), ...(e.guardBox ? [['guardBox', boxD(e.guardBox, c)] as [string, number]] : [])];
-      text.push(`${id} ${cls(e)}: ${all.map(([k, d]) => `${k} ${d.toFixed(1)} m`).join(', ')}`);
-      near.push(...all.filter(([, d]) => d < QUIET).map(([k, d]) => `${id} ${k} ${d.toFixed(1)} m`));
+  it(`the archer ${HER} begins no draw at him within ${SAFE} m of the shrine: 20 walks from the open gate to it and on to the bridge`, T, () => {
+    const level = journey(1), c = shrineOf(level).pos, e = level.spawns.enemies.find((q) => q.id === HER)!, draws: number[] = [], faults: string[] = [], woke: Record<string, number> = {};
+    let [arrived, zone] = [0, false];
+    for (let n = 0; n < 20; n++) {
+      // (in every other walk she has been roused before he comes: unaware she might only be looking elsewhere)
+      const rng = new Rng(6001 + n), roused = n % 2 === 1, sim = world(level, true), way = wayBy(c).map(([x, z], i): [number, number] => (i === 2 ? [x, z] : [x, z + rng.range(-0.4, 0.4)])), { p } = realPlayer(sim, ground(sim.physics, ...way[0], c.y));
+      components.spawnSome(sim, level, [e]);
+      const her = actorOf(sim, HER) as Awake & ArcherActor, levels = new Set<string>();
+      sim.events.on('enemyTelegraph', (q) => {
+        if (q.enemyId !== HER) return;
+        const d = flat(p.pos, c);
+        draws.push(d);
+        if (d <= SAFE) faults.push(`walk ${n}${roused ? ', roused' : ''}: with him at ${where(p.pos)}, ${d.toFixed(1)} m from it`);
+      });
+      sim.step(inp({ yaw: -Math.PI / 2 }), FIXED_DT);
+      if (roused) her.notice(sim.context(emptyInput(), FIXED_DT), { ...p.pos }, 'boss');
+      let k = 1;
+      for (let i = 0; i < 20 / FIXED_DT && k < way.length; i++) {
+        const [x, z] = way[k];
+        if (Math.hypot(x - p.pos.x, z - p.pos.z) < 0.3) { k++; continue; }
+        sim.step(inp({ move: { x: 0, y: 0.45 }, yaw: Math.atan2(x - p.pos.x, z - p.pos.z) }), FIXED_DT); // (the stick half way: he walks)
+        levels.add(her.awareness());
+      }
+      if (k === way.length) arrived++;
+      zone ||= her.inNoDrawZone(sim.context(emptyInput(), FIXED_DT), c);
+      for (const l of levels) woke[l] = (woke[l] ?? 0) + 1;
     }
-    console.log(`SHRINE 4 seed ${seed}, the keepers: ${text.join(' | ')}; within ${QUIET} m ${some(near)}`);
-    expect(near).toEqual([]);
+    console.log(`SHRINE 4 the archer ${HER} and the walker: arrived ${arrived}/20; she was ${Object.entries(woke).map(([l, n]) => `${l} in ${n}`).join(', ')}; draws begun ${draws.length}${draws.length ? `, him ${Math.min(...draws).toFixed(1)} m from the shrine at the nearest` : ''}; the shrine is ${zone ? '' : 'NOT '}in her no-draw zone; within ${SAFE} m ${some(faults)}`);
+    expect(arrived).toBe(20);
+    expect(faults).toEqual([]);
+  });
+
+  /** each one's own body, drop and wading, as his own code plans his ways. (The heavy plans none: his drop is what he climbs over a cell. Nor do blades
+   *  and archers, who steer, hop and climb: for them "none" means none on foot) */
+  const bodyOf = (e: EnemySpawn): [radius: number, height: number, drop: number, wade?: number] => {
+    switch (cls(e)) {
+      case 'heavy': return [HEAVY.radius, HEAVY.height, GRID.maxRise];
+      case 'lieutenant': return [BANDIT_R, LIEUTENANT.height, BANDIT_AI.maxDrop];
+      case 'berserker': return [BERSERKER.radius, BERSERKER.height, BERSERKER_AI.maxDrop, BERSERKER_AI.wade];
+      case 'bandit': return [BANDIT_R, BANDIT_H, BANDIT_AI.maxDrop];
+      case 'banditKing': return [BANDIT_KING.radius, BANDIT_KING.height, BANDIT_KING.walkMaxDrop, BANDIT_KING.pursuit.wadeDepth];
+      default: return [BODY_SIZE.ninja.radius, BODY_SIZE.ninja.height, STEER.maxDrop];
+    }
+  };
+  /** … ending on a floor within half a metre of `to`'s height */
+  const wayFor = (ph: PhysicsWorld, e: EnemySpawn, to: Vec3): 'a way' | 'none' | 'not proven' => {
+    const r = new GroundPlanner(ph, ...bodyOf(e)).path(e.pos, to, 0.5);
+    return Array.isArray(r) ? 'a way' : r === null ? 'none' : 'not proven';
+  };
+
+  it.each(SEEDS)('seed %i, the gate shut: no keeper and nobody else of the maze has a way on foot to it', (seed) => {
+    const level = journey(seed), ph = world(level, false).physics, c = resumePose(level, ph).pos, ids = gateOf(level).only!, before = ground(ph, S.toll.x1 + 1.5, -145, c.y), text: string[] = [], faults: string[] = [], walkers: string[] = [];
+    expect([...ids].sort((a, b) => a - b)).toEqual([112, 2500, 2506]);
+    for (const e of level.spawns.enemies) {
+      if (!MAZE.has(e.id) && flat(e.pos, c) > ROUND) continue;
+      const how = wayFor(ph, e, c), name = `${e.id} ${cls(e)}`;
+      // (the King's men are his own fight: listed, no fault)
+      if (!MAZE.has(e.id)) { walkers.push(`${name} ${how}`); continue; }
+      // (and to the gate's other face: a planner that found no way there either would prove nothing)
+      const there = wayFor(ph, e, before);
+      text.push(`${name} ${how}${ids.includes(e.id) ? ' (KEEPER)' : ''}, to the gate ${there}`);
+      if (how !== 'none') faults.push(`${name}: ${how}`);
+      if (e.id === 2506) expect.soft(there, 'the berserker walks to the gate').toBe('a way');
+    }
+    console.log(`SHRINE 4 seed ${seed}, ways on foot to it: ${text.join('; ')} | beyond the maze, within ${ROUND} m: ${walkers.join('; ') || 'nobody'}; faults ${some(faults)}`);
+    expect(text).toHaveLength(MAZE.size);
+    expect(faults).toEqual([]);
   }, T.timeout);
+
+  it.each(SEEDS)('seed %i: he stands at it for 20 s, everyone within 60 m alive at his post: nobody is alerted, nobody comes', (seed) => {
+    const level = journey(seed), sim = world(level, false), { pos: c, yaw } = resumePose(level, sim.physics), { p } = realPlayer(sim, { ...c });
+    components.spawnSome(sim, level, level.spawns.enemies.filter((e) => flat(e.pos, c) <= ROUND));
+    const men = sim.actors.filter((a) => a !== p), alerted = new Map<number, string>(), near = new Map<number, number>();
+    for (let i = 0; i < 20 / FIXED_DT; i++) {
+      sim.step(inp({ yaw }), FIXED_DT);
+      for (const a of men) {
+        const d = flat(a.pos, p.pos);
+        near.set(a.id, Math.min(near.get(a.id) ?? Infinity, d));
+        if (a.awareness() === 'alert' && !alerted.has(a.id)) alerted.set(a.id, `${a.id} after ${sim.time.toFixed(1)} s, ${d.toFixed(1)} m off`);
+      }
+    }
+    const came = [...near].filter(([, d]) => d < 10).map(([id, d]) => `${id} to ${d.toFixed(1)} m`), [who, least] = [...near].reduce((a, b) => (b[1] < a[1] ? b : a));
+    console.log(`SHRINE 4 seed ${seed}, 20 s at it with ${men.length} enemies round him: alerted ${some([...alerted.values()])}; within 10 m ${some(came)}; the nearest ${who}, ${least.toFixed(1)} m; he has ${p.hp()} of ${p.maxHp()} hearts`);
+    expect(men.length).toBeGreaterThan(5);
+    expect.soft([...alerted.values()], 'alerted').toEqual([]);
+    expect.soft(came, 'within 10 m').toEqual([]);
+  }, T.timeout);
+
+  it('the berserker 2506, roused at the shut gate, does nothing to him through it, nor to gate, wall and shrine: 20 tries of 15 s', T, () => {
+    const level = journey(1), c = resumePose(level, world(level, false).physics).pos, e = level.spawns.enemies.find((q) => q.id === 2506)!, faults: string[] = [], text: string[] = [];
+    const lantern = level.decor.find((d) => d.tag === SHRINE.markerTag && flat(d.pos, c) < 4)!, fixed = () => JSON.stringify([shrineOf(level).pos, lantern.pos, wallsOf(level).map((s) => s.box)]), stood = fixed();
+    /** a sim with the gate stepped as main.ts steps it, and him at `at` once he has come to rest. (The palace's gates lift in it, their keepers not being
+     *  there: only the solids within 20 m of the shrine are compared) */
+    const start = (at: Vec3) => {
+      const sim = new Sim(level), barred = new BarredGates(sim, { opened: [] }), seals = new GateController(sim, { swing: true, extraSolids: () => barred.solids() }), { p } = realPlayer(sim, { ...at });
+      barred.composeWith(() => seals.refresh());
+      components.spawnSome(sim, level, [e]);
+      const step = () => { sim.step(inp({ yaw: Math.PI / 2 }), FIXED_DT); barred.step(); };
+      const bars = () => JSON.stringify(sim.physics.dynamicSolids().filter((s) => boxD(s.box, c) <= 20).map((s) => [s.id, s.box]));
+      return { sim, p, step, bars, speed: () => Math.hypot(p.vel.x, p.vel.y, p.vel.z) };
+    };
+    // the shrine; the King's wall south of the gate; the gate's masonry on either side. His middle 0.5 m from the face
+    const ph = world(level, false).physics, face = (z: number): Vec3 => {
+      const y = c.y + 1, hit = ph.raycast({ x: c.x, y, z }, { x: c.x + 6, y, z });
+      expect(['king-wall', 'sakura-toll-wall'], `the wall at z ${z}`).toContain(hit?.solid?.tag);
+      return ground(ph, hit!.point.x - 0.5, z, c.y);
+    };
+    let [rushes, all] = [0, 0];
+    for (const [name, at] of [['the shrine', c], ['the King’s wall', face(-151.7)], ['the masonry by the shrine', face(-148.2)], ['the masonry beyond the gate', face(-141.8)]] as const) {
+      expect(ph.isFree(bodyAt(at, TALL, STEP)), `room at ${where(at)}`).toBe(true);
+      let [own, fastest, ran, others, walls] = [0, 0, 0, 0, 0];
+      for (let n = 0; n < 5; n++) {
+        const w = start(at), { sim, p } = w, what = `${name}, try ${n}`, him = actorOf(sim, e.id), rng = new Rng(8001 + n);
+        w.step();
+        // (his own post first, then anywhere on the open ground before the gate)
+        for (let k = 0; n > 0 && k < 200; k++) {
+          const q = ground(sim.physics, rng.range(35.3, 41), rng.range(-148, -142), e.pos.y);
+          if (!sim.physics.isFree({ min: { x: q.x - 0.5, y: q.y + STEP, z: q.z - 0.5 }, max: { x: q.x + 0.5, y: q.y + 2, z: q.z + 0.5 } })) continue;
+          Object.assign(him.pos, q);
+          break;
+        }
+        // (what his own standing does to his speed: measured before he is roused)
+        for (let k = 0; k < 60; k++) { w.step(); if (k >= 30) own = Math.max(own, w.speed()); }
+        const feet = { ...p.pos }, hp = p.hp(), bars = w.bars();
+        if (!bars.includes(JSON.stringify(gateOf(level).bar[0]))) faults.push(`${what}: the bar is not there to begin with`);
+        sim.events.on('hit', (h) => { if (h.targetId === p.id) faults.push(`${what}: HIT by ${h.attackerId}, ${h.kind}`); });
+        sim.events.on('enemyTelegraph', (q) => { if (q.enemyId === e.id) { if (q.kind === 'rush') ran++; else others++; } });
+        sim.events.on('wallContact', (q) => { if (q.id === e.id) walls++; });
+        let [moved, changed] = [0, false];
+        for (let k = 0; k < 15 / FIXED_DT; k++) {
+          // (awake all the time: he is told again as soon as he has lost him)
+          if (him.awareness() !== 'alert') him.notice(sim.context(emptyInput(), FIXED_DT), { ...p.pos }, 'boss');
+          w.step();
+          moved = Math.max(moved, Math.hypot(p.pos.x - feet.x, p.pos.y - feet.y, p.pos.z - feet.z));
+          fastest = Math.max(fastest, w.speed());
+          changed ||= w.bars() !== bars;
+        }
+        if (moved > 0.05) faults.push(`${what}: he is moved ${moved.toFixed(2)} m`);
+        if (p.hp() !== hp) faults.push(`${what}: ${hp} hearts, then ${p.hp()}`);
+        if (changed) faults.push(`${what}: the bars change`);
+        if (fixed() !== stood) faults.push(`${what}: wall or shrine is not where it was`);
+        if (!him.alive()) faults.push(`${what}: the berserker does not live to the end`);
+      }
+      if (fastest > own + 0.01) faults.push(`${name}: KNOCKED, ${fastest.toFixed(2)} m/s (by himself ${own.toFixed(2)})`);
+      rushes += ran;
+      all += others;
+      text.push(`${name} ${where(at)}: ${ran} rushes, ${others} other attacks, ${walls} times into something hard, his speed ${fastest.toFixed(3)} m/s (by himself ${own.toFixed(3)})`);
+    }
+    console.log(`SHRINE 4 the berserker at the shut gate, 5 tries each: ${text.join(' | ')}; ${rushes ? `${rushes} rushes in all` : 'HE NEVER RUSHES'}, ${all} other attacks; faults ${some(faults)}`);
+    expect(faults).toEqual([]);
+  });
 });
 
 /** THE HARDEST BLOW IN THE GAME: the Bandit King's charge (king.ts), 14 m/s down his lane and 4 aside, 14.6 in all, and 4.2 up. (The next: the

@@ -117,7 +117,9 @@ for (const seed of SEEDS)
     it('both ink caches can be taken in peace: 16 m from every post, and in nobody’s sight within 30', () => {
       const near: string[] = [];
       for (const [name, at] of Object.entries(S.caches)) {
-        const c = level.pickups!.find((q) => Math.hypot(q.pos.x - at[0], q.pos.z - at[1]) < 0.1)!, chest = { x: c.pos.x, y: c.pos.y + 1.2, z: c.pos.z };
+        const c = level.pickups!.find((q) => Math.hypot(q.pos.x - at[0], q.pos.z - at[1]) < 0.1)!;
+        expect(level.pickups!.filter((q) => q.id === S.cacheIds[name]), `cache ${name}, by the id a saved run knows it by`).toEqual([c]);
+        const chest = { x: c.pos.x, y: c.pos.y + 1.2, z: c.pos.z };
         const lines = [sakuraTrail()];
         expect(Math.min(...lines.flatMap((l) => l.map((q) => Math.hypot(q[0] - at[0], q[1] - at[1])))), `${name} off the trail`).toBeLessThan(5);
         for (const e of level.spawns.enemies) {

@@ -123,6 +123,8 @@ export const SAKURA_MAZE = {
    *  caches help him through it, half-way between the lieutenant and the hollow, and before the last bend to the gate */
   shrines: { fort: [29, -148.6] as P2 },
   caches: { half: [80, -128.2], gate: [35.4, -111] } as Record<string, P2>,
+  /** … and their ids among `Level.pickups`, fixed: a saved run knows an emptied cache by it (the game shell coder; numbered after the others they moved as soon as summer's 2002 was on the map) */
+  cacheIds: { half: 101, gate: 102 } as Record<string, number>,
   /** the stream's gate (a fixed grate) and the toll gate (barred until its keepers fall), as their artist built them */
   water: { z0: -171, z1: -168, y0: 1.5, wall: [25.5, 33.5] as P2, top: 8.25, open: [26.75, 32.25] as P2, arch: 6.4 },
   toll: { x0: 30.5, x1: 33.5, y0: 3, wall: [-149.5, -140.5] as P2, top: 12.4, open: [-146.8, -143.2] as P2, arch: 10.5 },
@@ -611,8 +613,7 @@ export function finishSakuraMaze(level: Level): void {
   const facing = (p: P2) => { let k = 0; for (let i = 1; i < line.length; i++) if (Math.hypot(line[i][0] - p[0], line[i][1] - p[1]) < Math.hypot(line[k][0] - p[0], line[k][1] - p[1])) k = i; const q = line[Math.min(line.length - 1, k + 8)]; return mm(Math.atan2(q[0] - p[0], q[1] - p[1])); };
   fort.pos = at(S.shrines.fort); fort.yaw = mm(-Math.PI / 2); // (over the bridge, to the King: it stands behind the gate, where the trail has ended)
   bare.pos = at(S.caches.half); bare.yaw = facing(S.caches.half);
-  const last = Math.max(0, ...(level.pickups ?? []).map((q) => q.id));
-  level.pickups = [...(level.pickups ?? []), ...Object.values(S.caches).map((q, i) => ({ id: last + 1 + i, leg: 1 as const, pos: at(q), kind: 'pip' as const }))];
+  level.pickups = [...(level.pickups ?? []), ...Object.entries(S.caches).map(([k, q]) => ({ id: S.cacheIds[k], leg: 1 as const, pos: at(q), kind: 'pip' as const }))];
   // (no perch over the lieutenant's camp to throw from: a boulder that stands more than `up` over his men within `reach` keeps its place and its
   // look, but its top sheds a body, as a trunk's does. The tall round rock the user knows is one)
   for (const q of level.solids) {
