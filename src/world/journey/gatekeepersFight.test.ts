@@ -1,0 +1,386 @@
+// THE FOUR GATEKEEPERS AND THEIR GATE on the built journey (`addGatekeepers`, switched on here), seeds 1–3: the record, the gate, a death,
+// the sorcerer who is never caught, the quiet shrine, the way back to it, and the south edge of the sunlit floor. The real player, the real
+// classes as the game makes them, the real `BarredGates`; of the level's enemies only the four are in the sim.
+//
+// TODAY THE RONIN STANDS BY with his guard up until the other three are down (`standBy`, src/mechanics/wanderer); the shared turns are not
+// built yet. So the last part only logs who strikes.
+//
+// AFTER A DEATH THE GAME DOES NOT BRING THE FOUR BACK YET: `respawnUnbeatenGroups` (src/game/main.ts) re-spawns the groups of forts with an
+// unbeaten boss and nobody else, so a fallen keeper stays fallen and a hurt one keeps his wounds. The death part does the swap itself, with
+// the game's own `replaceGroups` as main.ts does it for a fort, and logs beside it what is left of the four without the swap.
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { Action, Actor, EnemySpawn, Level, SimContext } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { BarredGates, barredGateProblems } from '../../core/barredGates';
+import { emptyInput } from '../../core/input';
+import { yawOf, type Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { Sim } from '../../core/sim';
+import { components } from '../../game/registry';
+import { dropInFlightProjectiles, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, searchReturnPose, SHRINE_RADIUS } from '../../game/resume';
+import { squadsOf } from '../../mechanics/enemies';
+import type { Player } from '../../mechanics/player';
+import { inp } from '../../mechanics/player/testkit';
+import { deliverHit, makeHit } from '../../mechanics/shared/damage';
+import { isEnemyActor } from '../../mechanics/shared/enemy';
+import { isSorcerer, SORCERER } from '../../mechanics/sorcerer';
+import { isWanderer, roninPostProblems } from '../../mechanics/wanderer';
+import { buildJourney } from '../ascent/journey';
+import { STRETCH_OF } from '../stretch';
+import { GATEKEEPERS, GATEKEEPERS_ON, gateLeaves } from './gatekeepers';
+import { groundAt, STABLES } from './stables';
+
+const T = 1_800_000;
+const G = GATEKEEPERS;
+const NAME = new Map<number, string>(Object.entries(G.posts).map(([who, p]) => [p.id, who]));
+const IDS = [...NAME.keys()];
+const r1 = (v: number) => Math.round(v * 10) / 10;
+const flat = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
+const named = (m: ReadonlyMap<number, number>) => IDS.map((id) => `${NAME.get(id)} ${m.get(id) ?? 0}`).join(', ');
+
+function build(seed: number, on: boolean): Level {
+  const shipped = GATEKEEPERS_ON.on;
+  GATEKEEPERS_ON.on = on;
+  try {
+    return buildJourney(seed);
+  } finally {
+    GATEKEEPERS_ON.on = shipped;
+  }
+}
+const shrineOf = (L: Level) => L.checkpoints.find((c) => c.shrine && c.name === STABLES.names.shrine[1])!;
+
+/** The game's sim on a copy of the level, with the player at (x, z), the four, and their gate. He is kept whole unless he is to die. */
+function start(built: Level, x: number, z: number) {
+  const L = structuredClone(built);
+  const runSpawn = { pos: { ...L.spawns.player }, yaw: L.spawns.playerYaw };
+  const loadSpawns: EnemySpawn[] = structuredClone(L.spawns.enemies.filter((e) => IDS.includes(e.id)));
+  L.barredGates = L.barredGates!.filter((g) => g.id === G.gate.id);
+  const sim = new Sim(L, { activation: true });
+  const y = sim.physics.groundHeight(x, z, sim.physics.terrainHeight(x, z) + 1.5).y;
+  L.spawns.player = { x, y, z };
+  L.spawns.playerYaw = 0;
+  const player = components.createPlayer(sim, L) as unknown as Player;
+  const warnings: string[] = [];
+  let putBacks = 0;
+  const context = () => sim.context(emptyInput(), FIXED_DT);
+  /** out with these and in with fresh ones, as main.ts does it (`respawnUnbeatenGroups`, `putKeeperBack`) */
+  const swap = (ids: readonly number[], at: (s: EnemySpawn) => Vec3 = (s) => s.pos) => {
+    const squads = squadsOf(sim.physics);
+    replaceGroups<SimContext, Actor>(sim, new Set(ids), new Set(), [], context(), {
+      release: (id) => {
+        for (const q of squads) {
+          q.release(id);
+          q.members.delete(id);
+        }
+      },
+      emitDisengage: () => undefined,
+      spawnFresh: () => components.spawnSome(sim, L, loadSpawns.filter((s) => ids.includes(s.id)).map((s) => ({ ...s, pos: { ...at(s) } }))),
+    });
+  };
+  const gates = new BarredGates(sim, {
+    warn: (m) => warnings.push(m),
+    putBack: (id, woken) => {
+      putBacks++;
+      const s = loadSpawns.find((e) => e.id === id)!, pos = searchReturnPose(sim.physics, s.pos);
+      if (!pos) return false;
+      swap([id], () => pos);
+      const back = sim.actors.find((a) => a.id === id);
+      if (back && isEnemyActor(back) && (woken || flat(player.pos, pos) <= 20)) back.notice(context(), { ...player.pos }, 'group');
+      return !!back;
+    },
+  });
+  components.spawnSome(sim, L, loadSpawns);
+  /** what each of the four began, and what of it met him */
+  const began = new Map<number, number>(), struck = new Map<number, number>();
+  let hisBlows = 0;
+  const count = (m: Map<number, number>, id: number) => void (IDS.includes(id) && m.set(id, (m.get(id) ?? 0) + 1));
+  sim.events.on('enemyTelegraph', (e) => { if (e.duration > 0) count(began, e.enemyId); }); // (0 = a charge taken back)
+  sim.events.on('hit', (e) => { if (e.targetId === player.id) count(struck, e.attackerId); else if (e.attackerId === player.id) hisBlows++; });
+  let mortal = false;
+  /** one step, his camera 5 m behind him along `yaw` */
+  const step = (yaw: number, down: Action[] = [], pressed: Action[] = []) => {
+    if (!mortal && player.alive()) player.health.hp = player.health.max;
+    const i = inp({ yaw, down, pressed }), p = player.pos;
+    i.cameraPos = { x: p.x - 5 * Math.sin(yaw), y: p.y + 2.2, z: p.z - 5 * Math.cos(yaw) };
+    sim.step(i, FIXED_DT);
+    gates.step();
+  };
+  const wait = (secs: number, until?: () => boolean, yaw: () => number = () => 0) => {
+    for (let n = Math.round(secs / FIXED_DT); n > 0 && !until?.(); n--) step(yaw());
+    return until?.() ?? true;
+  };
+  /** he runs toward a point, and jumps at whatever stops him */
+  let still = 0, was = { ...player.pos };
+  const runTo = (to: { x: number; z: number }, sprint: boolean) => {
+    still = flat(player.pos, was) < 0.02 ? still + 1 : 0;
+    was = { ...player.pos };
+    const jump = still > 8 && player.motor.grounded;
+    if (jump) still = 0;
+    const rising = !player.motor.grounded && player.vel.y > 0;
+    step(yawOf({ x: to.x - player.pos.x, y: 0, z: to.z - player.pos.z }), ['forward', ...(sprint ? ['sprint' as const] : []), ...(jump || rising ? ['jump' as const] : [])], jump ? ['jump'] : []);
+  };
+  const four = () => sim.actors.filter((a) => IDS.includes(a.id));
+  const living = () => four().filter((a) => a.hp() > 0);
+  const wake = () => { for (const a of living()) if (isEnemyActor(a) && a.awareness() !== 'alert') a.notice(context(), { ...player.pos }, 'group'); };
+  const slay = (id: number) => wait(10, () => {
+    const a = living().find((q) => q.id === id);
+    if (a) deliverHit(context(), a, makeHit(player, a, { kind: 'swipe', damage: 999, knockback: 0, heavy: true }));
+    return !living().some((q) => q.id === id);
+  });
+  const open = () => gates.isOpen(G.gate.id);
+  /** real rays from 1 m before the leaves to 1 m behind them, all over the opening: how many meet a leaf, how many meet anything */
+  const rays = () => {
+    const [a, b] = L.barredGates![0].bar, z0 = a.min.z - 1, z1 = a.max.z + 1;
+    let all = 0, leaf = 0, any = 0;
+    for (const k of [0.1, 0.3, 0.5, 0.7, 0.9]) for (const up of [0.6, 1.6, 3.5]) {
+      const rx = a.min.x + (b.max.x - a.min.x) * k;
+      const ry = Math.max(...[z0, (z0 + z1) / 2, z1].map((q) => sim.physics.terrainHeight(rx, q))) + up;
+      const hit = sim.physics.raycast({ x: rx, y: ry, z: z0 }, { x: rx, y: ry, z: z1 });
+      all++;
+      if (hit) any++;
+      if (hit?.solid?.tag === 'gate') leaf++;
+    }
+    return { all, leaf, any };
+  };
+  const expectShut = (what: string) => {
+    expect(open(), `${what}: the gate`).toBe(false);
+    const q = rays();
+    expect(q.leaf, `${what}: rays stopped by the leaves`).toBe(q.all);
+  };
+  const die = () => {
+    mortal = true;
+    wait(5, () => {
+      if (player.alive()) player.receiveHit({ attackerId: 0, kind: 'hazard', damage: 999, knockback: { x: 0, y: 2, z: 0 }, pos: { ...player.pos }, heavy: true }, context());
+      return !player.alive();
+    });
+    expect(player.alive(), 'he is dead').toBe(false);
+    wait(2.2); // the death beat
+  };
+  /** main.ts `resumeAfterDeath`, at the Stables shrine; `back`: with the four re-spawned as a fort's group is */
+  const resume = (back: boolean) => {
+    const cp = shrineOf(L), pt = resumePoint(L, cp.id, runSpawn);
+    const pose = resolveResumePose(sim.physics, pt, null, runSpawn.pos, previousShrinePos(L, pt.shrineId));
+    if (back) swap(IDS);
+    dropInFlightProjectiles(sim);
+    resumePlayer(player, pose.pos, context());
+    mortal = false;
+    expect(player.alive(), 'he is back').toBe(true);
+    expect(flat(player.pos, cp.pos), 'at the shrine').toBeLessThan(SHRINE_RADIUS);
+  };
+  return { L, sim, player, gates, warnings, step, wait, runTo, four, living, wake, slay, open, rays, expectShut, die, resume, began, struck, putBacks: () => putBacks, hisBlows: () => hisBlows };
+}
+
+for (const seed of [1, 2, 3])
+  describe(`the four gatekeepers, seed ${seed}`, () => {
+    let on: Level;
+    let shrine: Vec3;
+    const constants = JSON.stringify(GATEKEEPERS);
+    beforeAll(() => {
+      on = build(seed, true);
+      shrine = shrineOf(on).pos;
+    }, T);
+
+    it('the record is sound, everything else is as with the switch off, and a second build gives the same numbers', () => {
+      const off = build(seed, false), again = build(seed, true);
+      const mine = (L: Level) => ({ four: L.spawns.enemies.filter((e) => IDS.includes(e.id)), gate: (L.barredGates ?? []).filter((g) => g.id === G.gate.id) });
+      const A = mine(on), B = mine(again);
+      expect(mine(off), 'switched off: none of it').toEqual({ four: [], gate: [] });
+      expect(barredGateProblems(on)).toEqual([]);
+      expect(roninPostProblems(on).filter((p) => p.startsWith(`ronin ${G.posts.ronin.id}:`))).toEqual([]);
+
+      // the four: once each, alone in their group, on the finished ground at their posts, facing the road
+      expect(A.four.map((e) => [e.id, e.class])).toEqual([[2250, 'wanderer'], [2251, 'sorcerer'], [2252, 'blade'], [2253, 'blade']]);
+      expect(on.spawns.enemies.filter((e) => e.groupId === G.group).map((e) => e.id)).toEqual(IDS);
+      expect(new Set(on.spawns.enemies.map((e) => e.id)).size, 'an id used twice').toBe(on.spawns.enemies.length);
+      const ground = groundAt(on), [fx, fz] = G.comesIn[0];
+      for (const e of A.four) {
+        const [x, z] = Object.values(G.posts).find((p) => p.id === e.id)!.at;
+        expect(e.pos).toEqual({ x, y: ground(x, z), z });
+        expect(Math.sin(e.yaw) * (fx - x) + Math.cos(e.yaw) * (fz - z), `${NAME.get(e.id)} faces the road`).toBeCloseTo(Math.hypot(fx - x, fz - z), 6);
+      }
+      const his = A.four[0].ground!;
+      expect(his.map((b) => ({ x0: b.min.x, x1: b.max.x, z0: b.min.z, z1: b.max.z }))).toEqual(G.roninGround);
+      for (const b of his) for (let x = b.min.x; x <= b.max.x; x += 1) for (let z = b.min.z; z <= b.max.z; z += 1) if (ground(x, z) < b.min.y || ground(x, z) > b.max.y) throw new Error(`the ronin's ground does not hold (${x}, ${z})`);
+
+      // the gate
+      expect(A.gate.length).toBe(1);
+      const g = A.gate[0];
+      expect({ ...g, court: null }).toEqual({ id: 20, bar: gateLeaves(on, ground), court: null, groups: [270], keepers: true, look: 'doors' });
+      expect({ x0: g.court.min.x, x1: g.court.max.x, z0: g.court.min.z, z1: g.court.max.z }).toEqual(G.court);
+      for (const e of A.four) expect(e.pos.y > g.court.min.y && e.pos.y < g.court.max.y, `${NAME.get(e.id)} in the court's band`).toBe(true);
+
+      // the stretch's record
+      const listed = (L: Level) => (STRETCH_OF.get(L)!.replaced ?? []).filter((q) => q.by === 'the gatekeepers');
+      expect(listed(on)).toEqual(IDS.map((id) => ({ kind: 'enemy', id, by: 'the gatekeepers', added: true })));
+      expect(listed(off)).toEqual([]);
+
+      // everything else, record by record
+      const same = (what: string, a: readonly unknown[], b: readonly unknown[]) => {
+        const bad = a.length === b.length ? a.flatMap((q, i) => (JSON.stringify(q) === JSON.stringify(b[i]) ? [] : [i])) : [];
+        expect([a.length, bad.length], `${what}: count, differing (first at ${bad[0]})`).toEqual([b.length, 0]);
+      };
+      same('solids', on.solids, off.solids);
+      same('decor', on.decor, off.decor);
+      same('zones', on.zones, off.zones);
+      same('checkpoints', on.checkpoints, off.checkpoints);
+      same('pickups', on.pickups ?? [], off.pickups ?? []);
+      same('the other enemies', on.spawns.enemies.filter((e) => !IDS.includes(e.id)), off.spawns.enemies);
+      same('the other gates', (on.barredGates ?? []).filter((q) => q.id !== G.gate.id), off.barredGates ?? []);
+
+      // two builds in one process: number by number, nothing shared with each other or with the constants
+      expect(B).toEqual(A);
+      expect(JSON.stringify(GATEKEEPERS), 'the constants').toBe(constants);
+      for (const [a, b] of [[A.gate[0].court, B.gate[0].court], [A.gate[0].bar[0], B.gate[0].bar[0]], [A.four[0].ground![0], B.four[0].ground![0]], [A.four[0].pos, B.four[0].pos]]) expect(a).not.toBe(b);
+      console.log(`GATEKEEPERS seed ${seed} record: posts y ${A.four.map((e) => `${NAME.get(e.id)} ${e.pos.y.toFixed(2)}`).join(', ')}; leaves x ${g.bar[0].min.x.toFixed(2)} … ${g.bar[1].max.x.toFixed(2)}, y ${g.bar[0].min.y.toFixed(2)} … ${g.bar[0].max.y.toFixed(2)}; court y ${g.court.min.y.toFixed(2)} … ${g.court.max.y.toFixed(2)}; the ronin's ground y ${his[0].min.y.toFixed(2)} … ${his[0].max.y.toFixed(2)}`);
+    }, T);
+
+    it('the gate opens with the fourth, in any order', () => {
+      const log: string[] = [];
+      for (const order of [[2250, 2251, 2252, 2253], [2253, 2252, 2251, 2250], [2251, 2250, 2253, 2252], [2252, 2253, 2250, 2251]]) {
+        const r = start(on, shrine.x, shrine.z), what = order.map((id) => NAME.get(id)).join(' → ');
+        r.wait(2);
+        r.expectShut(`${what}: all four alive`);
+        for (const [i, id] of order.slice(0, 3).entries()) {
+          expect(r.slay(id), `${what}: ${NAME.get(id)} falls`).toBe(true);
+          r.wait(4);
+          expect(r.living().length).toBe(3 - i);
+          r.expectShut(`${what}: ${i + 1} fallen`);
+        }
+        expect(r.slay(order[3])).toBe(true);
+        const t0 = r.sim.time;
+        expect(r.wait(3, r.open), `${what}: open within 3 s of the fourth`).toBe(true);
+        expect(r.rays().any, `${what}: rays stopped in the open gate`).toBe(0);
+        expect(r.warnings).toEqual([]);
+        log.push(`${what}: ${(r.sim.time - t0).toFixed(1)} s`);
+      }
+      console.log(`GATEKEEPERS seed ${seed} order: open after the fourth: ${log.join('; ')}`);
+    }, T);
+
+    it('after a death the gate is shut and all four are back, whole, at their posts (with the swap main.ts does not make for them yet)', () => {
+      const log: string[] = [];
+      for (const fallen of [[], [2252], [2250, 2251, 2252]]) for (const back of [true, false]) {
+        const r = start(on, G.posts.red1.at[0] - 4, G.floor.z1), what = `${fallen.length} fallen`;
+        r.wait(0.5);
+        for (const id of fallen) expect(r.slay(id)).toBe(true);
+        // (one of the living is hurt as well)
+        const last = r.living().at(-1)!;
+        deliverHit(r.sim.context(emptyInput(), FIXED_DT), last, makeHit(r.player, last, { kind: 'swipe', damage: 5, knockback: 0, heavy: true }));
+        r.wake();
+        r.wait(4);
+        r.expectShut(`${what}, before he dies`);
+        r.die();
+        r.resume(back);
+        r.wait(back ? 5 : 25); // (without the swap the living walk home)
+        r.expectShut(`${what}, after he is back`);
+        const whole = r.living().filter((a) => a.hp() >= a.maxHp()).length;
+        if (!back) {
+          log.push(`${what}: as the game stands ${r.living().length} of 4 alive, ${whole} whole`);
+          continue;
+        }
+        expect(r.living().map((a) => a.id).sort((a, b) => a - b), what).toEqual(IDS);
+        expect(whole, `${what}: with full health`).toBe(4);
+        for (const a of r.living()) {
+          const p = r.L.spawns.enemies.find((e) => e.id === a.id)!.pos;
+          expect(flat(a.pos, p), `${what}: ${NAME.get(a.id)} at his post`).toBeLessThan(0.6);
+          expect(a.awareness(), `${what}: ${NAME.get(a.id)}`).toBe('unaware');
+        }
+        // (and it can still be won)
+        for (const id of IDS) expect(r.slay(id)).toBe(true);
+        expect(r.wait(3, r.open), `${what}: open once all four have fallen again`).toBe(true);
+        expect(r.warnings).toEqual([]);
+        log.push(`${what}: with the swap 4 of 4 back, whole`);
+      }
+      console.log(`GATEKEEPERS seed ${seed} death: ${log.join('; ')}`);
+    }, T);
+
+    it('the sorcerer, chased for 180 s without a blow, stays aloft and away; the gate stays shut and nobody is let go or put back', () => {
+      const r = start(on, 22, 712);
+      const him = r.four().find(isSorcerer)!;
+      r.wait(0.5);
+      r.wake();
+      const d: number[] = [];
+      let aloft = 0, n = 0, opened = 0;
+      for (let k = 0; k < Math.round(180 / FIXED_DT); k++) {
+        if (him.awareness() !== 'alert') him.notice(r.sim.context(emptyInput(), FIXED_DT), { ...r.player.pos }, 'group'); // (awake all through)
+        r.runTo(him.pos, false);
+        if (r.open()) opened++;
+        if (k < 3 / FIXED_DT) continue; // (he takes off)
+        n++;
+        if (him.aloft()) aloft++;
+        d.push(flat(him.pos, r.player.pos));
+      }
+      d.sort((a, b) => a - b);
+      const median = d[Math.floor(d.length / 2)];
+      console.log(`GATEKEEPERS seed ${seed} chase: aloft ${((100 * aloft) / n).toFixed(1)} % of 177 s; from him ${r1(d[0])} m at the nearest, ${r1(median)} at the median, ${r1(d[d.length - 1])} at the farthest; darts ${him.stats.darts}, spells ${him.stats.casts.fan} + ${him.stats.casts.ring}; put back ${r.putBacks()}; warnings ${JSON.stringify(r.warnings)}`);
+      expect(r.hisBlows(), 'he never struck').toBe(0);
+      expect(opened, 'steps with the gate open').toBe(0);
+      r.expectShut('after 180 s');
+      expect(r.warnings).toEqual([]);
+      expect(r.putBacks()).toBe(0);
+      expect([...r.gates.keeperGates()[0].released]).toEqual([]);
+      expect(r.living().length).toBe(4);
+      expect(r.four().find(isSorcerer), 'the same sorcerer').toBe(him);
+      expect(aloft / n, 'aloft').toBeGreaterThan(0.9);
+      expect(median, 'he keeps away').toBeGreaterThan(SORCERER.dart.within);
+    }, T);
+
+    it('the shrine is quiet: 60 s on 8 places round it, and none of the four turns alert', () => {
+      const ph = new PhysicsWorld(on);
+      const alert: string[] = [], stood: string[] = [], noRoom: number[] = [];
+      for (let k = 0; k < 8; k++) {
+        const a = (k * Math.PI) / 4, x = shrine.x + Math.sin(a) * (SHRINE_RADIUS - 0.2), z = shrine.z + Math.cos(a) * (SHRINE_RADIUS - 0.2);
+        const at = searchReturnPose(ph, { x, y: ph.groundHeight(x, z, shrine.y + 1.5).y, z }, 1);
+        if (!at) { noRoom.push(k * 45); continue; }
+        const r = start(on, at.x, at.z);
+        const woke = new Set<number>();
+        r.sim.events.on('awareness', (e) => { if (e.level === 'alert' && IDS.includes(e.enemyId)) woke.add(e.enemyId); });
+        r.wait(60, undefined, () => yawOf({ x: 24 - r.player.pos.x, y: 0, z: 712 - r.player.pos.z }));
+        stood.push(`${k * 45}°`);
+        if (woke.size) alert.push(`${k * 45}°: ${[...woke].map((id) => NAME.get(id)).join(', ')}`);
+      }
+      console.log(`GATEKEEPERS seed ${seed} shrine: 60 s each at ${stood.join(' ')}; no room to stand at ${noRoom.join(', ') || 'none'}; alert: ${alert.join('; ') || 'nobody'}`);
+      expect(stood.length).toBeGreaterThanOrEqual(6);
+      expect(alert).toEqual([]);
+    }, T);
+
+    it('the way back: all four awake, he sprints to the shrine, and nothing of theirs hurts him there for 20 s', () => {
+      const r = start(on, 20, 704);
+      r.wait(0.5);
+      r.wake();
+      r.wait(1);
+      expect(r.living().every((a) => a.awareness() === 'alert'), 'all four awake').toBe(true);
+      const t0 = r.sim.time, way = [...[...G.comesIn].reverse().map(([x, z]) => ({ x, z })), shrine];
+      let i = 0;
+      while (flat(r.player.pos, shrine) > SHRINE_RADIUS && r.sim.time - t0 < 25) {
+        if (i < way.length - 1 && flat(r.player.pos, { ...way[i], y: 0 }) < 2) i++;
+        r.runTo(way[i], true);
+      }
+      const ran = r.sim.time - t0;
+      expect(flat(r.player.pos, shrine), 'he reached the shrine').toBeLessThanOrEqual(SHRINE_RADIUS);
+      const onTheWay = named(r.struck);
+      r.struck.clear();
+      const near = new Map<number, number>(IDS.map((id) => [id, Infinity]));
+      r.wait(20, () => { for (const a of r.living()) near.set(a.id, Math.min(near.get(a.id)!, flat(a.pos, r.player.pos))); return false; }, () => yawOf({ x: 24 - r.player.pos.x, y: 0, z: 712 - r.player.pos.z }));
+      console.log(`GATEKEEPERS seed ${seed} way back: ${ran.toFixed(1)} s to the shrine, hits on the way: ${onTheWay}; hits in 20 s there: ${named(r.struck)}; nearest to him there: ${IDS.map((id) => `${NAME.get(id)} ${r1(near.get(id)!)} m`).join(', ')}; the gate ${r.open() ? 'OPEN' : 'shut'}`);
+      expect(named(r.struck), 'hits on him at the shrine').toBe(named(new Map()));
+    }, T);
+
+    it('the south edge of the sunlit floor, 60 s on three places with all four awake: who strikes him there', () => {
+      const log: string[] = [], safe: number[] = [];
+      for (const x of [16, 22, 28]) {
+        const r = start(on, x, G.floor.z0);
+        r.wait(0.5);
+        r.wake();
+        const ronin = r.four().find(isWanderer)!;
+        let by = 0, n = 0;
+        r.wait(60, () => { n++; if (ronin.debug().waiting) by++; return false; }, () => {
+          const q = r.living();
+          return yawOf({ x: q.reduce((m, a) => m + a.pos.x, 0) / q.length - r.player.pos.x, y: 0, z: q.reduce((m, a) => m + a.pos.z, 0) / q.length - r.player.pos.z });
+        });
+        log.push(`x ${x}: attacks begun ${named(r.began)}; hits on him ${named(r.struck)}; the ronin stood by ${((100 * by) / n).toFixed(0)} % of the time; he ended ${r1(flat(r.player.pos, { x, y: 0, z: G.floor.z0 }))} m off`);
+        if (![...r.began.values(), ...r.struck.values()].some((v) => v > 0)) safe.push(x);
+      }
+      console.log(`GATEKEEPERS seed ${seed} south edge: ${log.join(' | ')}`);
+      expect(safe, 'places where none of the four attacks him').toEqual([]);
+    }, T);
+  });
