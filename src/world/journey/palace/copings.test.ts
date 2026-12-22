@@ -18,12 +18,14 @@ const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 1_800_000;
 function built(seed: number, on: boolean): Level {
   PALACE_STAGES.copings = on;
+  PALACE_STAGES.gorgeFill = false; // (built after the copings: `gorgeFill.test.ts`)
   PALACE_STAGES.hallRoof = false; // (the hall's roof changes six posts of its own: `hallRoof.test.ts`)
   try {
     return buildJourney(seed);
   } finally {
     PALACE_STAGES.copings = true;
     PALACE_STAGES.hallRoof = true;
+    PALACE_STAGES.gorgeFill = true;
   }
 }
 const pairs = (L: Level): { wall: Solid; cap: Solid }[] => {

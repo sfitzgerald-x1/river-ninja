@@ -20,6 +20,7 @@ import { placeGates } from './gates';
 import { placeGarrison } from './garrison';
 import { placeShrines } from './shrines';
 import { closeHallRoof, copeWalls, returnFromPocket } from './copings';
+import { fillGorge } from './gorgeFill';
 
 export { PALACE_BY };
 
@@ -154,8 +155,9 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
       closeHallRoof(level);
       returnFromPocket(level);
     }
+    if (PALACE_STAGES.gorgeFill) fillGorge(level); // (after every other solid: no built id moves)
   }
 };
 
 /** The I-1 stages built (tests switch a stage off to compare). */
-export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true, pagoda: true, gates: true, garrison: true, shrines: true, copings: true, torii: true, hallRoof: true };
+export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true, pagoda: true, gates: true, garrison: true, shrines: true, copings: true, torii: true, hallRoof: true, gorgeFill: true };
