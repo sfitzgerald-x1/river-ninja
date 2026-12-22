@@ -58,9 +58,10 @@ describe('the stretch', () => {
       for (const c of cuts) if (c.across?.length) note(`cut ${c.z} crossed by ${c.across.join(', ')}`);
       for (const c of cuts) for (const s of b.solids) if (s.box.min.z < c.z + dzOf(cuts, c.z) - E && s.box.max.z > c.z + dzOf(cuts, c.z) + c.dz + E) note(`#${s.id} spans the strip at ${c.z}`);
       // (counts and ids)
-      for (const k of ['checkpoints', 'forts'] as const) if (a[k].length !== b[k].length) note(`${k}: ${a[k].length} → ${b[k].length}`);
+      if (a.forts.length !== b.forts.length) note(`forts: ${a.forts.length} → ${b.forts.length}`);
       const removedBy = (kind: string) => (rec.replaced ?? []).filter((q) => q.kind === kind && q.removed).length;
       const addedBy = (kind: string) => (rec.replaced ?? []).filter((q) => q.kind === kind && q.added).length;
+      if (a.checkpoints.length - removedBy('checkpoint') + addedBy('checkpoint') !== b.checkpoints.length) note(`checkpoints: ${a.checkpoints.length} → ${b.checkpoints.length}`);
       if (a.decor.length - removedBy('decor') + addedBy('decor') !== b.decor.length) note(`decor: ${a.decor.length} → ${b.decor.length}`);
       if (a.zones.length - removedBy('zone') + addedBy('zone') !== b.zones.length) note(`zones: ${a.zones.length} → ${b.zones.length}`);
       if (a.solids.length - rec.natural.filter((n) => n.removed).length - removedBy('solid') + addedBy('solid') !== b.solids.length) note(`solids: ${a.solids.length} → ${b.solids.length}`);
@@ -146,10 +147,10 @@ describe('the stretch', () => {
         if (!q || q.id !== e.id || !v(e.pos, q.pos)) note(`enemy #${e.id}`);
       });
       if (!v(a.spawns.player, b.spawns.player)) note('the player spawn');
-      a.checkpoints.forEach((c, i) => {
+      a.checkpoints.forEach((c) => {
         if (re.has(`checkpoint:${c.id}`)) return;
-        const q = b.checkpoints[i];
-        if (!q || q.id !== c.id || !v(c.pos, q.pos)) note(`checkpoint #${c.id}`);
+        const q = b.checkpoints.find((k) => k.id === c.id);
+        if (!q || !v(c.pos, q.pos)) note(`checkpoint #${c.id}`);
       });
       (a.falls ?? []).forEach((f, i) => {
         const q = (b.falls ?? [])[i];
