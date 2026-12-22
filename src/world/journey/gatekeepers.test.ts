@@ -66,7 +66,7 @@ for (const seed of [1, 2, 3])
       const gy = hf.height((O.x0 + O.x1) / 2, G.gate.z0 - 1); // (the ground in the opening, not the lintel over it)
       const marks: [string, { x: number; y: number; z: number }][] = [
         ...posts.map(([who, p]) => [who, { x: p.at[0], y: y(p.at[0], p.at[1]) + (p.hangs ?? 0) + 1.3, z: p.at[1] }] as [string, { x: number; y: number; z: number }]),
-        ['the lock', { x: (O.x0 + O.x1) / 2, y: gy + G.gate.lock, z: G.gate.z0 - 0.1 }],
+        ['the lock', { x: (O.x0 + O.x1) / 2, y: leaves[0].min.y + G.gate.lock.up * (leaves[0].max.y - leaves[0].min.y), z: G.gate.z0 - G.gate.lock.off }],
         ['the west leaf', { x: O.x0 + 0.5, y: gy + 4, z: G.gate.z0 - 0.1 }],
         ['the east leaf', { x: O.x1 - 0.5, y: gy + 4, z: G.gate.z0 - 0.1 }],
       ];

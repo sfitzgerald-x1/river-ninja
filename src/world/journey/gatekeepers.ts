@@ -32,8 +32,9 @@ export const GATEKEEPERS = {
   /** nobody within `quiet` m of the shrine; the ronin `ronin` m off in a clear line, or hidden from it (a shuriken from its edge still hit
    *  him at 30 m, charged Fire at 33) */
   shrine: { quiet: 16, ronin: 36 },
-  /** the gate: two leaves in the main gate's opening, from the floor to the lintel; the court the lock counts over: the yard and every post */
-  gate: { id: 20, z0: 750, z1: 750.7, lock: 1.2 },
+  /** the gate: two leaves in the main gate's opening, from the floor to the lintel; the court the lock counts over: the yard and every post.
+   *  `lock`: the drawn lock's middle, as a share of the leaves' height, and how far it stands off their south face (the gates' artist) */
+  gate: { id: 20, z0: 750, z1: 750.7, lock: { up: 0.46, off: 0.145 } },
   court: { x0: -14, x1: 52, z0: 694, z1: 748.5 },
 } as const;
 
