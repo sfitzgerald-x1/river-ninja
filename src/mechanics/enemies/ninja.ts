@@ -2440,7 +2440,15 @@ export class NinjaActor implements EnemyActor {
       return false;
     }
     if (link.kind === 'walk') {
-      const r = this.moveTo(ctx, link.end, NINJA.chaseSpeed, 0.2);
+      let r = this.moveTo(ctx, link.end, NINJA.chaseSpeed, 0.2);
+      // GUARD BOX, going home: at the link's end but still borne by the step it came from, the link is not done — counting it
+      // so plans it again for ever, standing still. It goes on the same way until its body is off that step (the approach
+      // watchdog keeps running meanwhile).
+      if (home && this.guardBox !== null && r === 'arrived' && this.mySurface(ctx) !== link.to) {
+        const len = distXZ(link.start, link.end);
+        const k = len > 1e-3 ? (R + 0.1) / len : 0;
+        r = this.moveTo(ctx, { x: link.end.x + (link.end.x - link.start.x) * k, y: link.end.y, z: link.end.z + (link.end.z - link.start.z) * k }, NINJA.patrolSpeed, 0.02);
+      }
       if (r === 'arrived' || this.mySurface(ctx) === link.to) this.linkDone(ctx);
       else if (r === 'blocked') this.rejectLink(ctx, link);
       return true;
