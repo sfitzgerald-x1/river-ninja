@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { describe, expect, it } from 'vitest';
 import { buildJourney } from '../../world/ascent/journey';
-import { WATCH, watchAt, watchTreads } from '../../world/journey/watchTower';
+import { WATCH, watchAt, watchGaps, watchLandingGaps, watchPost, watchTreads } from '../../world/journey/watchTower';
 import { watchTower } from './watchTower';
 
 // Real hillside: the fence buries much more stone than a flat fixture.
@@ -42,6 +42,47 @@ describe('the Watch — painted surfaces',()=>{
     }
   });
 
+  it('leaves a passage under the overlapping flights and closes the underside of every free tread',()=>{
+    const {stair,rail,floor}=WATCH;
+    const up=(a:number,r:number)=>{
+      const [x,z]=watchAt(a,r);
+      return new T.Raycaster(new T.Vector3(x,Y+2.1,z),new T.Vector3(0,1,0)).intersectObject(mesh,false);
+    };
+    for(const step of watchTreads().filter(t=>t.a<stair.hang.from)) {
+      // Just behind the leading bow, clear of the next step's overhang.
+      const r=stair.at[0], a=step.a+2*Math.asin(stair.r/(2*r))*180/Math.PI-1;
+      const roof=up(a,r+.003);
+      expect(roof,`soffit at ${a}°`).toHaveLength(1);
+      expect(roof[0].point.y).toBeCloseTo(Y+step.top-stair.hang.by,3);
+    }
+    const end=up(rail.end.a-1,6.1);
+    expect(end).toHaveLength(1);
+    expect(end[0].point.y).toBeCloseTo(Y+floor.top-stair.hang.by,3);
+    // From the hillside path the drum, not a solid stair or a hole,
+    // should be visible behind the bridge.
+    for(const a of [106,115,124]) {
+      const [x,z]=watchAt(a,9), dir=new T.Vector3(WATCH.c.x-x,0,WATCH.c.z-z).normalize();
+      const ray=new T.Raycaster(new T.Vector3(x,Y+2.1,z),dir,0,5);
+      const side=ray.intersectObject(mesh,false);
+      expect(side).toHaveLength(1);
+      expect(Math.abs(side[0].distance-(9-floor.r))).toBeLessThan(.012);
+    }
+  });
+
+  it('keeps the lower bow slits clear above their sills and draws the slim pier',()=>{
+    const {landingWall:L,cheek,floor}=WATCH;
+    function outward(a:number,h:number) {
+      const [x,z]=watchAt(a,6.7), dir=new T.Vector3(x-WATCH.c.x,0,z-WATCH.c.z).normalize();
+      return new T.Raycaster(new T.Vector3(x,Y+floor.low+h,z),dir,0,2).intersectObject(mesh,false);
+    }
+    for(const a of watchLandingGaps()) {
+      expect(outward(a,L.gap+.1)).toHaveLength(0);
+      expect(outward(a,L.gap-.35)[0].distance).toBeCloseTo(L.at-L.r-6.7,1);
+      expect(hits(a,7.54,floor.low)).toHaveLength(1);
+    }
+    expect(outward(cheek.a,1.1)[0].distance).toBeCloseTo(cheek.at-cheek.r-6.7,1);
+  });
+
   it('keeps the open bay clear below the slab and shows a single soffit from below',()=>{
     const [x,z]=watchAt(-37,3.13);
     const ray=new T.Raycaster(new T.Vector3(x,Y+WATCH.floor.low+.2,z),new T.Vector3(0,1,0));
@@ -61,6 +102,24 @@ describe('the Watch — painted surfaces',()=>{
         expect(hits,`wall at ${a}° from side ${side}`).toHaveLength(1);
         expect(Math.abs(hits[0].distance-(1-WATCH.wall.r))).toBeLessThan(.01);
       }
+    }
+  });
+
+  it('draws the raised wall-walk behind all three upper gaps and leaves the centre clear',()=>{
+    for(const who of ['upper','lower'] as const) {
+      const post=watchPost(who);
+      const feet=hits(post.a,post.r,post.y);
+      expect(feet).toHaveLength(1);
+      expect(feet[0].point.y).toBeCloseTo(Y+post.y,3);
+    }
+    const y=WATCH.floor.top+WATCH.walk.h;
+    for(const a of watchGaps()) {
+      for(const r of [3.13,3.76]) {
+        const hit=hits(a,r,y);
+        expect(hit).toHaveLength(1);
+        expect(hit[0].point.y).toBeCloseTo(Y+y,3);
+      }
+      expect(hits(a,2.05,y)).toHaveLength(0);
     }
   });
 
