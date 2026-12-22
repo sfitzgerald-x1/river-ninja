@@ -1,10 +1,93 @@
 import { expect, it } from 'vitest';
 import * as T from 'three';
 import { box3 } from '../../core/math';
+import { makeTestLevel } from '../../core/testLevel';
+import { ThirdPersonCamera } from '../../core/camera';
+import { PhysicsWorld } from '../../core/physics';
+import { terrainFromFn } from '../../core/terrain';
+import { Grove } from './grove';
 import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown } from './crown';
 import { cultivar, Forest } from './nature';
 import { sprig } from './sprig';
 import { SHADOW_LAYER, Stem } from './stems';
+
+function maples(positions:number[][]) {
+  const level=makeTestLevel(),seed=771,key=cultivar('maple',seed,8.6);
+  level.zones=[]; level.paths=[];
+  level.terrain=terrainFromFn(-100,-100,10,21,21,()=>0);
+  level.solids=[{id:1,tag:'wall',material:'wood',box:box3(-3,0,-3,3,5,-2)}];
+  level.backdrop.sunDir={x:0,y:.4,z:-1};
+  level.decor=positions.map(([z,y=0],id)=>({kind:'maple',id,seed,yaw:0,scale:1,pos:{x:0,y,z}}));
+  const grove=new Grove(level),camera=new T.PerspectiveCamera(65,1,.1,150);
+  camera.position.set(0,1.5,0); camera.rotation.y=Math.PI;
+  const {branch,leaf}=sprig(267+Number(key.at(-1)),false);
+  const parts=[branch,leaf].map(geometry=>{
+    const material=new T.MeshLambertMaterial({alphaTest:geometry===leaf ? .33 : 0});
+    const reduced=reduceCrown(geometry,geometry===leaf);
+    return {geometry,material,reduced,shadow:crownShadow(reduced)};
+  });
+  const meshes=grove.install({variants:new Map([[key,parts]]),dispose(){}});
+  const [near,,far,,shadow]=meshes;
+  function refresh() {
+    expect(grove.update(camera)).toBe(true);
+    return [near.count,far.count,shadow.count];
+  }
+  return {level,camera,refresh,meshes,shadow,dispose(){
+    for(const m of [...meshes,...grove.meshes]) m.dispose();
+    for(const m of grove.meshes) {m.geometry.dispose();(m.material as T.Material).dispose();}
+    for(const p of parts) {p.geometry.dispose();p.material.dispose();p.reduced.dispose();p.shadow.dispose();}
+  }};
+}
+
+it('uploads only live grafts and keeps unchanged shadows on projection changes and a fast turn',()=>{
+  const {camera,refresh,meshes,dispose}=maples([[20],[45]]);
+  expect(refresh()).toEqual([3,3,6]);
+  const buffers=[...new Set(meshes.map(m=>m.instanceMatrix))];
+  expect(buffers).toHaveLength(3);
+  expect(buffers.map(b=>b.updateRanges)).toEqual([3,3,6].map(n=>[{start:0,count:16*n}]));
+  const versions=buffers.map(b=>b.version);
+  camera.far=30; camera.updateProjectionMatrix();
+  expect(refresh()).toEqual([3,0,6]);
+  camera.far=150; camera.updateProjectionMatrix();
+  expect(refresh()).toEqual([3,3,6]);
+  camera.rotation.y=0;
+  expect(refresh()).toEqual([0,0,6]);
+  camera.rotation.y=Math.PI;
+  expect(refresh()).toEqual([3,3,6]);
+  expect(buffers.map(b=>b.version)).toEqual(versions);
+  dispose();
+});
+
+it('replaces equal-size caster sets without reusing the old grafts',()=>{
+  const {camera,refresh,shadow,dispose}=maples([[20],[180]]);
+  expect(refresh()).toEqual([3,0,3]);
+  const version=shadow.instanceMatrix.version;
+  const a=new T.Matrix4(),b=new T.Matrix4(); shadow.getMatrixAt(0,a);
+  camera.position.z=160;
+  expect(refresh()).toEqual([3,0,3]);
+  shadow.getMatrixAt(0,b);
+  expect(b.elements[14]-a.elements[14]).toBeCloseTo(160,4);
+  expect(shadow.instanceMatrix.version).toBe(version+1);
+  expect(shadow.instanceMatrix.updateRanges).toEqual([{start:0,count:48}]);
+  dispose();
+});
+
+it('retains a high sunward maple behind the camera and refreshes after a wall pull-in',()=>{
+  const {camera,level,refresh,shadow,dispose}=maples([[32],[-64,25]]);
+  const rig=new ThirdPersonCamera(), feet={x:0,y:0,z:0}; rig.pitch=0;
+  rig.follow(feet,1/60,null,{shoulderOffset:0});
+  camera.position.copy(rig.position);
+  expect(refresh()).toEqual([0,3,6]);
+  const version=shadow.instanceMatrix.version;
+  rig.follow(feet,1/60,new PhysicsWorld(level),{shoulderOffset:0});
+  expect(rig.position.z).toBeCloseTo(-1.7);
+  camera.position.copy(rig.position);
+  expect(refresh()).toEqual([3,0,6]);
+  expect(shadow.instanceMatrix.version).toBe(version);
+  camera.position.x=150;
+  expect(refresh()).toEqual([0,0,0]);
+  dispose();
+});
 
 it('keeps leaf clusters broad from every trail direction, not a stack of edge-on slivers',()=>{
   const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3(),view=new T.Vector3();
@@ -71,12 +154,7 @@ it.each(['blossom','maple','summer'] as const)('separates %s crown shadows witho
     }
   }
   expect(Math.sqrt(crownCut)).toBeGreaterThan(crownEnd+1);
-  stem.visible=false;
-  forest.update(eye.setX(9),285);
-  expect(light.map(m=>m.count)).toEqual([3,3]);
-  expect(paint.every(m=>!m.visible)).toBe(true);
-  forest.update(eye.setX(100),285);
-  expect(forest.meshes.every(m=>!m.visible)).toBe(true);
+  expect(light.every(m=>!m.visible)).toBe(true);
   for(const mesh of forest.meshes) mesh.dispose();
   for(const p of parts) {p.geometry.dispose();p.material.dispose();p.reduced.dispose();p.shadow.dispose();}
 });

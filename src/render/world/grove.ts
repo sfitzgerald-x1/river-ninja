@@ -54,7 +54,7 @@ const small = (kind: Plant) => kind === 'sasa' || kind === 'scrub' || kind === '
 // Strokes appends one connected fan, blade or stem at a time. Fold each
 // onto its own centre, not the plant root. This keeps distant leaf tips
 // still as the finer brushwork vanishes, even on a slow camera pan.
-function brushCentres(g:T.BufferGeometry, near:boolean) {
+function brushCentres(g:T.BufferGeometry, near:boolean, fern:boolean) {
   const p=g.attributes.position, index=g.index!;
   const centres=new T.BufferAttribute(new Float32Array(4*p.count),4);
   const centre=new T.Vector3(),v=new T.Vector3();
@@ -68,7 +68,14 @@ function brushCentres(g:T.BufferGeometry, near:boolean) {
     centre.set(0,0,0);
     for(let k=first;k<=end;k++) centre.add(v.fromBufferAttribute(p,k));
     centre.multiplyScalar(1/(end-first+1));
-    for(let k=first;k<=end;k++) centres.setXYZW(k,centre.x,centre.y,centre.z,+near);
+    // The distant fern stroke spans the whole frond. At arm's length
+    // narrow it to a quill between the individual pairs of pinnae.
+    const quill=fern&&!near;
+    if(quill) centre.fromBufferAttribute(p,first+1).lerp(v.fromBufferAttribute(p,first+2),.5);
+    for(let k=first;k<=end;k++) {
+      const rim=quill&&(k===first+1||k===first+2);
+      centres.setXYZW(k,centre.x,centre.y,centre.z,near?1:rim?-1:0);
+    }
   }
   g.setAttribute('brushDetail',centres);
 }
@@ -140,7 +147,13 @@ class Stand {
     const make = (near: boolean) => {
       const name = `${this.kind}-${this.variant}-${near ? 'near' : 'far'}`;
       if (!templates.has(name)) {
-        const g=plantGeometry(this.kind,this.variant,near);
+        const g=plantGeometry(this.kind,this.variant,near,false,brush(this.kind));
+        if(this.kind==='bush' && near) {
+          // The first five sprays are an exact prefix of the twelve-spray
+          // clump. The base already draws that prefix.
+          const base=templates.get(`bush-${this.variant}-far`)!;
+          g.setIndex(new T.BufferAttribute(g.index!.array.slice(base.index!.count),1));
+        }
         if (material.defines?.INK_CANE_DRIFT) {
           const bent = plantGeometry(this.kind, this.variant, near, true);
           g.setAttribute('loadedTip', bent.attributes.position);
@@ -160,7 +173,7 @@ class Stand {
         // share the material; the UV gutter still selects the bark brush.
         const wash=this.kind==='blossom'?1:this.kind==='maple'?2:0;
         g.setAttribute('fanWash',new T.BufferAttribute(new Uint8Array(g.attributes.position.count).fill(wash),1));
-        if(brush(this.kind)) brushCentres(g,near);
+        if(brush(this.kind)) brushCentres(g,near,this.kind==='fern');
         if(small(this.kind)) {
           const p=g.attributes.position, height=new Float32Array(p.count);
           for(let j=0;j<p.count;j++) height[j]=p.getY(j);
@@ -177,13 +190,13 @@ class Stand {
       }
       mesh.boundingSphere = new T.Sphere();
       if(!geometry.boundingSphere) geometry.computeBoundingSphere();
-      mesh.castShadow = near;
+      mesh.castShadow = brush(this.kind) ? !near : near;
       mesh.receiveShadow = true;
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       mesh.count = 0;
       return mesh;
     };
-    this.near = make(true); this.far = make(false);
+    this.far = make(false); this.near = make(true);
     if(this.kind==='bamboo'||this.kind==='thicket') sight?.instances(this.near,this.transforms.filter(m=>!this.backed.has(m)));
     return [this.near, this.far];
   }
@@ -203,8 +216,8 @@ class Stand {
     // cold and warm bamboo are visible in the same distance band.
     if (this.snow) mesh.instanceColor!.setZ(mesh.count, this.snow.has(m) ? 1 : 0);
     pack(mesh,m);
-    // A metre of slack on both sides of the shader's brush morph.
-    if(mesh===this.near && brush(this.kind) && d2>(BRUSH.start-1)**2) pack(this.far,m);
+    // The base owns the shared strokes and is the only depth caster.
+    if(mesh===this.near && brush(this.kind)) pack(this.far,m);
   }
   finish() { this.refresh(this.near); this.refresh(this.far); }
 
@@ -288,6 +301,7 @@ export class Grove {
   private projection = new T.Matrix4();
   private previous = new T.Matrix4();
   private frustum = new ViewPlanes();
+  private readonly sun:T.Vector3;
   private readonly rim: ReturnType<typeof crestPines>;
   private crest?: ReturnType<typeof crestStand>;
   private stands = new Map<string, Stand>();
@@ -298,6 +312,7 @@ export class Grove {
   readonly meshes: T.InstancedMesh[] = [];
 
   constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3, fire?: Vec3, rice=plantRice(level).cover, private readonly occlusion?:Sight) {
+    this.sun=new T.Vector3().copy(level.backdrop.sunDir).normalize();
     this.rim=crestPines(level);
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
     const spawn=level.spawns.player;
@@ -471,7 +486,7 @@ export class Grove {
       kind==='blossom'||maple(kind) ? 'blossom' : 'green';
     const materials = new Map<string, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
     const loadedCanes = this.stems.some(stem => stem.frost);
-    let green:T.Texture|undefined;
+    let green:T.Texture|undefined, brushDepth:T.MeshDepthMaterial|undefined;
     for (const stand of this.stands.values()) {
       const key = surface(stand.kind);
       const materialKey = `${key}:${stand.farRadius}`;
@@ -501,7 +516,18 @@ export class Grove {
         this.fade.bind(material, stand.farRadius,false,brush(stand.kind));
         materials.set(materialKey, material);
       }
-      this.meshes.push(...stand.build(materials.get(materialKey)!, templates, terrain,occlusion));
+      const meshes=stand.build(materials.get(materialKey)!, templates, terrain,occlusion);
+      this.meshes.push(...meshes);
+      if(brush(stand.kind)) {
+        // One program and eye uniform for all base casters. The shadow map
+        // supplies the same alpha stamp as the colour pass.
+        if(!brushDepth) {
+          brushDepth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking});
+          this.fade.bind(brushDepth,BRUSH.far,false,true);
+        }
+        meshes[1].customDepthMaterial=brushDepth;
+        meshes[1].onBeforeShadow=this.fade.beforeBrushShadow;
+      }
       (stand.kind==='bamboo'?this.bambooStands:small(stand.kind)?this.undergrowth:this.activeStands).register(stand);
     }
     // One draw per species across all distant stands, not one per spatial bucket.
@@ -529,7 +555,7 @@ export class Grove {
   }
 
   install(kit: Awaited<ReturnType<typeof readForest>>) {
-    this.forest = new Forest(this.trees, kit, this.terrain,this.occlusion);
+    this.forest = new Forest(this.trees, kit, this.terrain,this.occlusion,this.sun);
     this.crest=crestStand(this.rim,kit);
     for (const { stem } of this.trees) stem.active = true;
     for (const [key, stand] of this.stands) {
