@@ -726,6 +726,72 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     expect(skipRun(L, SKIP_ROUTES.east, 0).past).toBe('K5');
   });
 
+  // WHITES WHO CAN'T REACH HIM WITHDRAW, AND COME BACK (contract: `ambush`, `BarredGate`): halfway up W1's rubble ramp, the camera behind him
+  // to the south, the drill yard's two find no place to arrive at him from (on W1's top, one step up, they do). Once both have risen he stands
+  // there 25 s: they go out of sight, nothing of his touches them, and their gate stays shut. He walks down the ramp: each comes back, its own cue, for the place it comes to, at least 0.8 s before it is there again, and
+  // that is no second rising. They fall, and only then the gate lifts.
+  step('the drill yard’s whites withdraw while he stands where they can’t reach him, come back as he comes down, and hold their gate all the while', [GARRISON, GATES, RISE, UNSEEN], () => {
+    const L = copy(), c = COURTS.find((q) => q.id === 2)!, run = start(L, atTheGateBox(L), 0, { spawns: L.spawns.enemies.filter((e) => [...c.first, ...c.second].includes(e.groupId)) });
+    const spot = ground(L, -35.5, 794.5, 70.6), cues = cuesOf(run, c.second[0]), told: { t: number; pos: Vec3; used: boolean }[] = [], since = new Map<number, number>(), log: string[] = [], bad: string[] = [];
+    expect(Math.abs(spot.y - 69.3), `the ramp at ${at(spot)}`).toBeLessThan(0.2);
+    run.sim.events.on('ambush', (e) => void (c.second.includes(e.groupId) && told.push({ t: run.sim.time, pos: { ...e.pos }, used: false })));
+    comeTo(run, spot);
+    slay(run, c.first, `${c.name}: its first squad`);
+    const whites = members(run, c.second), away = new Map<number, boolean>(), gone = new Map<number, number>(), backs = new Map<number, number>();
+    expect(whites.length).toBe(2);
+    expect(wait(run, 4, () => whites.every((a) => a.awareness() !== 'unaware')), `both risen: ${list(whites)}`).toBe(true);
+    const t0 = run.sim.time, t = () => (run.sim.time - t0).toFixed(1);
+    const look = () => {
+      if (run.gates.isOpen(c.id) && members(run, c.second).length && !bad.length) bad.push(`${t()} s: the gate is open with ${list(members(run, c.second))}`);
+      for (const a of whites) {
+        const w = a.hp() > 0 && withdrawn(a), was = away.get(a.id) ?? false;
+        if (w && !was) { since.set(a.id, run.sim.time); gone.set(a.id, (gone.get(a.id) ?? 0) + 1); log.push(`${t()} s ${a.id} withdraws`); }
+        if (w) {
+          const hp = a.hp(), r = deliverHit(run.sim.context(emptyInput(), FIXED_DT), a, makeHit(run.player as unknown as Actor, a, { kind: 'shuriken', damage: 5, knockback: 0, heavy: false }));
+          if ((r.applied || a.hp() < hp) && bad.length < 6) bad.push(`${t()} s: ${a.id} was hit while withdrawn`);
+        }
+        if (!w && was && a.hp() > 0 && a.awareness() !== 'unaware') {
+          backs.set(a.id, (backs.get(a.id) ?? 0) + 1);
+          // (its own cue: one given since it withdrew, for the place it now stands at, and for no other return)
+          const cue = told.find((q) => !q.used && q.t >= since.get(a.id)! && Math.hypot(q.pos.x - a.pos.x, q.pos.z - a.pos.z) < 1), ago = cue ? run.sim.time - cue.t : NaN;
+          if (cue) cue.used = true;
+          log.push(`${t()} s ${a.id} back at ${at(a.pos)}, ${ago.toFixed(2)} s after its cue`);
+          if (!(ago >= 0.8 - 1e-6) && bad.length < 6) bad.push(`${t()} s: ${a.id} is back at ${at(a.pos)} ${cue ? `only ${ago.toFixed(2)} s after its cue` : 'with no cue of its own'}`);
+        }
+        away.set(a.id, w);
+      }
+    };
+    // held on his spot: a blow, or a dash of his, puts him off it for a step at most
+    for (let n = 0; n < 25 / FIXED_DT; n++) {
+      const i = still(run);
+      i.cameraYaw = 0;
+      i.cameraPos = { x: run.player.pos.x, y: run.player.pos.y + 2.2, z: run.player.pos.z - 5 };
+      i.aimDir = { x: 0, y: 0, z: 1 };
+      run.sim.step(i, FIXED_DT);
+      if (Math.hypot(run.player.pos.x - spot.x, run.player.pos.z - spot.z) > 0.3) (run.player as unknown as { body: { reset(p: Vec3, ph: PhysicsWorld): void } }).body.reset({ ...spot, y: spot.y + 0.02 }, run.sim.physics);
+      look();
+    }
+    const left = whites.filter(withdrawn).length, times = [...gone.values()].reduce((a, b) => a + b, 0);
+    const r = driveRoute(run.sim, run.player, [{ x: run.player.pos.x, z: run.player.pos.z }, { x: -35.5, z: 799 }, { x: -29, z: 803 }], { legTimeout: 8, arrive: 0.6, onStep: () => { look(); return null; } });
+    const down = run.sim.time;
+    wait(run, 15, () => { look(); return whites.every((a) => !withdrawn(a) && a.awareness() !== 'unaware'); });
+    const here = whites.every((a) => !withdrawn(a) && a.awareness() !== 'unaware'), took = run.sim.time - down;
+    console.log(`WALK WITHDRAW: at ${at(spot)} ${times} withdrawals in 25 s, ${left} of 2 away at the end of them; he comes down to ${at(run.player.pos)}, and both are there ${here ? `${took.toFixed(1)} s later` : 'NOT within 15 s'}; ${cues.rises} rising, ${cues.returns} cues of a return, ${[...backs.values()].reduce((a, b) => a + b, 0)} returns; ${log.slice(0, 14).join(' | ')}`);
+    expect(times, 'nobody withdrew: this step shows nothing').toBeGreaterThan(0);
+    expect(r.failure ?? null, 'down the ramp').toBeNull();
+    expect(here, `back: ${list(whites)}, with him at ${at(run.player.pos)}`).toBe(true);
+    expect([...backs.values()].reduce((a, b) => a + b, 0), 'returns').toBeGreaterThan(0);
+    expect(bad).toEqual([]);
+    expect(cues.rises, 'one rising').toBe(1);
+    expect(cues.returns, 'cues of a return').toBeGreaterThan(0);
+    expect(run.gates.isOpen(c.id), 'shut with both alive').toBe(false);
+    slay(run, c.second, `${c.name}: its whites`);
+    const fell = lastDeath(run, c.second);
+    expect(wait(run, 5, () => run.gates.isOpen(c.id)), 'the gate lifts once they are dead').toBe(true);
+    expect(run.sim.time - fell, 'seconds from the last death').toBeLessThan(LIFT_CLEAR_S + 0.2);
+    expect(run.warnings).toEqual([]);
+  });
+
   // PAST THE LAST STAIR THERE IS NO WAY BUT THE STAIR (the captain's and the lead's word, 6007cd9f): one jump and a pull-up from the floor used
   // to put him on the top landing, past its whole fight. 500 tries (WELL_TRIES=n) over every place of the well he can start from, half of them
   // with Phase, without an attack and again with attacks in the air, and none of them stands beyond the wall; with the wall taken away the
