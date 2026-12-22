@@ -5,6 +5,7 @@
 // brook bridge and the second gate are held in place. It replaces leg 2's drawn road only while the village is on (`townRoad`):
 // the layout keeps LEG2_ROAD, so no grading or planting moves.
 import type { Level } from '../../core/contract';
+import { townRoster } from './summerFights';
 
 /** [x, z], south → north, every 2 m. */
 export const TOWN_ROAD: readonly (readonly [number, number])[] = [
@@ -43,9 +44,10 @@ export function planksTop(z: number): number {
   return L[L.length - 1][1];
 }
 
-/** What the road takes away: the lowest rice terrace (it runs over it; the rice camp stands there), and the farmhouse whose roof
- *  was a step over the second gate's wall (the Journey coder: take the whole group out). */
-export const TOWN_TAKES = { terrace: { x0: -23.6, z0: 93.3, x1: -16.4, z1: 112.7 }, farmhouse: [-7.5, 134.5] } as const;
+/** What the road takes away: the lowest rice terrace (it runs over it; the rice camp stands there), and the two farmhouses by the
+ *  second gate, whose roofs were steps over its wall (the Journey coder: take the whole group out). A roof that wide cannot shed him:
+ *  a slide-off top finds its way off within 2 m. A walled garden stands in the second one's place (summerFights.ts). */
+export const TOWN_TAKES = { terrace: { x0: -23.6, z0: 89.8, x1: -16.4, z1: 116.2 }, farmhouses: [[-7.5, 134.5], [8, 131]] } as const;
 
 /**
  * The village's LAST STEP on the finished journey (`buildJourney`, after every late structure; only with SUMMER_TOWN_ON): takes out
@@ -59,9 +61,11 @@ export function townRoad(level: Level, checks?: { road: { x: number; y: number; 
   level.zones = level.zones.filter((z) => !(z.tag === 'paddy' && inT((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)));
   level.decor = level.decor.filter((d) => !(d.tag === 'paddy' && inT(d.pos.x, d.pos.z)));
 
-  const [fx, fz] = TOWN_TAKES.farmhouse;
-  const body = level.solids.find((s) => s.tag === 'farm-tile' && fx > s.box.min.x && fx < s.box.max.x && fz > s.box.min.z && fz < s.box.max.z);
-  if (body?.group !== undefined) level.solids = level.solids.filter((s) => s.group !== body.group);
+  for (const [fx, fz] of TOWN_TAKES.farmhouses) {
+    const body = level.solids.find((s) => /^farm-/.test(s.tag ?? '') && fx > s.box.min.x && fx < s.box.max.x && fz > s.box.min.z && fz < s.box.max.z);
+    if (body?.group === undefined) throw new Error(`no farmhouse at (${fx}, ${fz}) to take out`);
+    level.solids = level.solids.filter((s) => s.group !== body.group);
+  }
 
   const decks = level.solids.filter((q) => ['town-bridge-deck', 'bridge-step', 'bridge'].includes(q.tag ?? '')).map((q) => q.box).sort((p, q) => q.max.y - p.max.y);
   const h = (x: number, z: number) => {
@@ -75,6 +79,7 @@ export function townRoad(level: Level, checks?: { road: { x: number; y: number; 
     for (const b of decks) if (x >= b.min.x - 1e-6 && x <= b.max.x + 1e-6 && z >= b.min.z - 1e-6 && z <= b.max.z + 1e-6 && b.max.y > g && b.max.y < g + 4) return b.max.y;
     return g;
   };
+  townRoster(level, h);
   const points = TOWN_ROAD.map(([x, z]) => ({ x, y: Math.round(h(x, z) * 1000) / 1000, z }));
   level.paths = [...(level.paths ?? []).filter((p) => !(p.leg === 2 && OLD_ROAD.includes(p.id))), { id: TOWN_ROAD_ID, leg: 2, width: 3.6, surface: 'earth', main: true, points }];
   if (checks) {

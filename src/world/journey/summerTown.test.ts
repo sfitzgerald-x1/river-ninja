@@ -73,13 +73,23 @@ describe('the walled village (rough version)', () => {
     const was = new Map(a.solids.map((s) => [s.id, s]));
     for (const s of b.solids) if (was.has(s.id)) expect(same(s, was.get(s.id)), `solid ${s.id}`).toBe(true);
     const gone = a.solids.filter((s) => !b.solids.some((q) => q.id === s.id));
-    // (gone: scenery in the ring's way, and the one farmhouse with everything of its group)
-    const [fx, fz] = TOWN_TAKES.farmhouse;
-    const farm = a.solids.find((s) => s.tag === 'farm-tile' && fx > s.box.min.x && fx < s.box.max.x && fz > s.box.min.z && fz < s.box.max.z)!.group;
-    expect(gone.filter((s) => s.group === farm).length).toBe(a.solids.filter((s) => s.group === farm).length);
-    expect(gone.filter((s) => s.group !== farm && !['trunk', 'rock', 'outcrop'].includes(s.tag ?? '')).map((s) => `${s.id} ${s.tag}`)).toEqual([]);
-    expect(b.spawns).toEqual(a.spawns);
-    expect(b.checkpoints).toEqual(a.checkpoints);
+    // what goes: plants and boulders, and the two farmhouses whose roofs were steps over the wall
+    const scatter = ['trunk', 'rock', 'outcrop'];
+    const houses = gone.filter((s) => !scatter.includes(s.tag ?? ''));
+    expect([...new Set(houses.map((s) => s.tag))].sort()).toEqual(['farm-thatch', 'farm-tile', 'porch', 'village-roof']);
+    for (const s of houses) {
+      const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2];
+      expect(Math.min(Math.hypot(x + 7.5, z - 134.5), Math.hypot(x - 8, z - 131)), `solid ${s.id} ${s.tag} at (${x}, ${z}) is one of the two farmhouses`).toBeLessThan(8);
+    }
+    // the enemies: four go, four come, 2010 moves; everyone else, and the player's start, is as it was
+    const ids = (l: Level) => l.spawns.enemies.map((e) => e.id);
+    expect(ids(a).filter((id) => !ids(b).includes(id)).sort()).toEqual([2002, 2003, 2006, 2009]);
+    expect(ids(b).filter((id) => !ids(a).includes(id)).sort()).toEqual([2020, 2021, 2022, 2023]);
+    for (const e of b.spawns.enemies) { const w = a.spawns.enemies.find((q) => q.id === e.id); if (w && e.id !== 2010) expect(e, `enemy ${e.id}`).toEqual(w); }
+    expect({ ...b.spawns, enemies: [] }).toEqual({ ...a.spawns, enemies: [] });
+    // the shrines: the same ones in the same order; two of them move
+    expect(b.checkpoints.length).toBe(a.checkpoints.length);
+    expect(b.checkpoints.filter((c, k) => !same(c, a.checkpoints[k])).length).toBe(2);
   }, 120_000);
 
   it('every wall, tower, grate and gate piece sheds a body: slide-off tops, 1.5 m or less across', () => {
@@ -90,7 +100,7 @@ describe('the walled village (rough version)', () => {
       expect(s.slideTop, `${s.tag} #${s.id}`).toBe(true);
       expect(Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z)).toBeLessThanOrEqual(1.5 + 1e-6);
     }
-    expect(TOWN_TOWERS.length).toBe(7);
+    expect(TOWN_TOWERS.length).toBe(6);
   }, 60_000);
 
   for (const seed of [1, 8]) {
@@ -203,11 +213,11 @@ describe('the walled village (rough version)', () => {
         }
       }
       expect(bad).toEqual([]);
-      for (const [x, z] of [[-20, 103], [-17, 94], [-23, 112]]) expect(ph.waterAt(x, z), `the lowest terrace is dry at (${x}, ${z})`).toBeNull();
-      expect(ph.waterAt(-12, 103)).not.toBeNull(); // (the one above it is still a paddy)
+      const T = TOWN_TAKES.terrace;
+      expect(l.zones.filter((z) => z.tag === 'paddy' && z.box.max.x > T.x0 && z.box.min.x < T.x1 && z.box.max.z > 88 && z.box.min.z < 118).length, 'no rice is left on the lowest terrace').toBe(0);
       const walked = JOURNEY_PARTS.get(l)!.legs.find((q) => q.leg === 2)!.checks.road;
       for (const p of pts) expect(walked.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 0.6)).toBe(true);
-      expect(l.solids.filter((s) => s.tag === 'farm-tile' && Math.hypot((s.box.min.x + s.box.max.x) / 2 - TOWN_TAKES.farmhouse[0], (s.box.min.z + s.box.max.z) / 2 - TOWN_TAKES.farmhouse[1]) < 3)).toEqual([]);
+      for (const [fx, fz] of TOWN_TAKES.farmhouses) expect(l.solids.filter((s) => /^(farm-|village-roof|porch)/.test(s.tag ?? '') && Math.hypot((s.box.min.x + s.box.max.x) / 2 - fx, (s.box.min.z + s.box.max.z) / 2 - fz) < 5)).toEqual([]);
     }, 120_000);
 
   it('cherry trees at the falls cliff: only with the cliff, on the checked spots, none beside a standing trunk (six on seed 1)', () => {

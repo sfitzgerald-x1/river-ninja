@@ -6,7 +6,7 @@
 // shrine or trail moves here. Frame: +Y up, −X is EAST (the player's right as he walks north).
 //
 //  - one line, in order: from the valley rock on the right bank west to the river (z 147); over the river as THE GRATE; up
-//    from the grate to the EXIT GATE on the road out (x −22); along the foot of the bank behind the village (z 161) to the
+//    from the grate to the EXIT GATE on the road out (x −22); along the foot of the bank behind the village (z 157) to the
 //    tall rock; and from the grate down the village's side of the river, its foot in the water, to the south wall (z 84) and
 //    the valley rock there;
 //  - THE MAIN GATE stands in the river side at the new bridge's end; both gateways are open here unless `SUMMER_TOWN.shut`
@@ -20,6 +20,7 @@
 import { box3, type Box3 } from '../../core/math';
 import type { Solid, SolidMaterial } from '../../core/contract';
 import { Parts } from './kit';
+import { townFights } from './summerFights';
 import { BROOK_PLANKS, planksTop, TOWN_ROAD } from './summerRoad';
 import { FALLS_HILL_ON } from '../fallsHill';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
@@ -43,6 +44,8 @@ export const SUMMER_TOWN = {
    *  about 9 m over the village's ground). NOT TRUE YET: the hillsides beside it have footholds up to 29.3 m, which the terrain
    *  coder is to cut back; with them the rule asks for 33 … 38 m by stretch */
   top: 32.7,
+  /** the back wall: 4 m off the bank's foot, whose ground climbs to 26.9 right at z 161; from the hillside ledge at (46, 146), 26.5, it is out of reach */
+  back: { z: 157, top: 34.8 },
   /** how far a tower stands over its wall */
   towerOver: 2.5,
   towerSide: 3.6,
@@ -51,7 +54,9 @@ export const SUMMER_TOWN = {
   river: { east: -49.4, west: -38.4, z: 147 },
   /** the wall's rule: nothing he can stand on within `reach` m of the ring is higher than `foothold` (8.2 m under its top) */
   foothold: 24.5,
-  reach: 36,
+  /** the way out and the back wall stand this much higher: the ground inside them rises to 25.1 */
+  higher: 0.6,
+  reach: 40,
   /** the open bank before the bridge, from the trail's last bend (World Art 2: a tree there hid the bridge and the gate) */
   view: { x0: -62, z0: 122, x1: -47, z1: 136 },
   /** the arched timber bridge (World Art 2's version A; agreed 2026-12-22): a ramp from x −58 (`foot`) to −52, an arch rising
@@ -97,10 +102,11 @@ export function townRuns(): { key: string; run: [number, number, number, number]
     { key: 'river-4', run: [-27.6, 84, -27.6, 94], top },
     { key: 'south-west', run: [-27.6, 84, 0, 84], top },
     { key: 'south-east', run: [0, 84, 84, 84], top },
-    { key: 'exit-south', run: [R.west, R.z, E.x, R.z], top },
-    { key: 'exit-north', run: [E.x, E.z1, E.x, 161], top },
-    { key: 'north', run: [E.x, 161, 14, 161], top },
-    { key: 'north-end', run: [14, 161, 36, 161], top },
+    // (the way out and the back: 0.6 m higher, 8.2 m over the ground inside them, which rises to 25.1 — the Lead's rule)
+    { key: 'exit-south', run: [R.west, R.z, E.x, R.z], top: top + SUMMER_TOWN.higher },
+    { key: 'exit-north', run: [E.x, E.z1, E.x, SUMMER_TOWN.back.z], top: top + SUMMER_TOWN.higher },
+    { key: 'north', run: [E.x, SUMMER_TOWN.back.z, 14, SUMMER_TOWN.back.z], top: SUMMER_TOWN.back.top },
+    { key: 'north-end', run: [14, SUMMER_TOWN.back.z, 36, SUMMER_TOWN.back.z], top: SUMMER_TOWN.back.top },
   ];
 }
 
@@ -121,8 +127,8 @@ export const TOWN_TOWERS: { key: string; x: number; z: number; top: number }[] =
   { key: 'main-south', x: -38.4, z: 133.7, top: SUMMER_TOWN.top },
   { key: 'south-corner', x: -27.6, z: 84, top: SUMMER_TOWN.top },
   { key: 'south-mid', x: 24, z: 84, top: SUMMER_TOWN.top },
-  { key: 'exit-north', x: -22, z: 153.4, top: SUMMER_TOWN.top },
-  { key: 'north-corner', x: -22, z: 161, top: SUMMER_TOWN.top },
+  // (the second gate's tower is the north corner's too)
+  { key: 'exit-north', x: -22, z: 153.4, top: SUMMER_TOWN.back.top },
 ];
 
 export function journeySummerTown(ctx: JourneyCtx): LegStructures {
@@ -156,7 +162,7 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
     clearRound(a, b1, c, d1);
   }
   // the exit gate's south jamb: from the wall along z 147 up to the opening
-  slide(box3(S.exit.x - h, low(S.exit.x - h, S.river.z, S.exit.x + h, S.exit.z0) - S.foot, S.river.z + h, S.exit.x + h, S.top, S.exit.z0), 'stone', 'town-wall', 'town-exit-south-jamb');
+  slide(box3(S.exit.x - h, low(S.exit.x - h, S.river.z, S.exit.x + h, S.exit.z0) - S.foot, S.river.z + h, S.exit.x + h, S.top + S.higher, S.exit.z0), 'stone', 'town-wall', 'town-exit-south-jamb');
 
   // ------------------------------------------------------------------------------------------------ the grate
   // ONE slab from under the river's bed to the wall's top (its bars and arch are drawing): nobody swims, dives, jumps or
@@ -235,7 +241,7 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
     // (30 cm out under the bridge: the bridge's third pier is part of it, with no slot between)
     slide(box3(M.x - h - 0.3, low(M.x - h - 0.3, M.z0, M.x + h, M.z1) - S.foot, M.z0, M.x + h, S.bridge.top - S.bridge.thick, M.z1), 'stone', 'town-wall', 'town-main-sill');
     slide(box3(M.x - h, M.head, M.z0, M.x + h, S.top, M.z1), 'stone', 'town-gate-head', 'town-main-head');
-    slide(box3(E.x - h, E.head, E.z0, E.x + h, S.top, E.z1), 'stone', 'town-gate-head', 'town-exit-head');
+    slide(box3(E.x - h, E.head, E.z0, E.x + h, S.top + S.higher, E.z1), 'stone', 'town-gate-head', 'town-exit-head');
     if (S.shut.has('main')) slide(box3(M.x - 0.25, S.bridge.top, M.z0, M.x + 0.25, M.head, M.z1), 'wood', 'town-gate-bar', 'town-main-bar');
     if (S.shut.has('exit')) slide(box3(E.x - 0.25, low(E.x - 0.25, E.z0, E.x + 0.25, E.z1) - 0.2, E.z0, E.x + 0.25, E.head, E.z1), 'wood', 'town-gate-bar', 'town-exit-bar');
   }
@@ -260,6 +266,8 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
       P.solid(box3(x0, P.range(x0, z, x1, z + 0.6).min - 0.3, z, x1, top, z + 0.6), 'wood', { tag: 'bridge-step', key: `town-brook-step-${k}` });
     }
   }
+
+  townFights(P);
 
   // ------------------------------------------------------------------------------------------------ boulders beside the ring
   // A boulder is standing ground: one whose top is over `foothold` within `reach` of the ring is a step onto or over its wall

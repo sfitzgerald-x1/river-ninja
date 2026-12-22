@@ -596,7 +596,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // THE GATES' WOOD (leg 3's: the user's "more trees and foliage" round the thousand gates), LAST of all: no id moves (leg3.ts)
   if (GATES_WOOD_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGatesWood(ctx), ninja: 0, group: 0 }];
   // THE WALLED VILLAGE (leg 2's: the user's town wall, grate and gates), off by default; last of all: no id moves (summerTown.ts)
-  if (SUMMER_TOWN_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeySummerTown(ctx), ninja: 0, group: 0 }];
+  if (SUMMER_TOWN_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeySummerTown(ctx), ninja: 0, group: 205 }];
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
