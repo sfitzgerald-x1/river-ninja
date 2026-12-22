@@ -5,12 +5,14 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
 import { emptyInput, scriptedInput } from '../../../core/input';
-import type { Box3 } from '../../../core/math';
+import { box3, type Box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { createPlayer } from '../../../mechanics/player';
 import { longJump } from '../../../mechanics/player/jumpkit';
-import { HEAVY, STEALTH } from '../../../mechanics/shared/tuning';
+import { createCombatKit } from '../../../mechanics/combat';
+import type { ProjectileLike } from '../../../core/contract';
+import { ABILITY, COMBAT, HEAVY, STEALTH } from '../../../mechanics/shared/tuning';
 import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
 import { buildAscent } from '../../ascent/build';
 import { buildJourney } from '../../ascent/journey';
@@ -19,6 +21,7 @@ import { GARRISON, placeGarrison, REPOSTED, RETIRED, RISERS } from './garrison';
 import { FORECOURT } from './forecourt';
 import { GARDEN } from './garden';
 import { fortGraph, type FortSpace } from './graph';
+import { PALACE_STAGES } from './palace';
 
 const T = { timeout: 1_800_000 };
 /** the palace's four resume shrines, and the ground kept clear of posts round each (the lead's limit) */
@@ -38,7 +41,9 @@ const at = (e: EnemySpawn) => `${e.id} ${e.class} (${e.pos.x}, ${e.pos.y.toFixed
 describe("the palace fortress's garrison (seed 1)", () => {
   let L: Level, before: EnemySpawn[], ours: EnemySpawn[], ph: PhysicsWorld, space: Map<string, FortSpace>;
   beforeAll(() => {
-    L = buildJourney(1);
+    // (the build's own call off, so `before` is the level without its garrison)
+    PALACE_STAGES.garrison = false;
+    try { L = buildJourney(1); } finally { PALACE_STAGES.garrison = true; }
     before = structuredClone(L.spawns.enemies);
     placeGarrison(L);
     ours = L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 520);
@@ -49,6 +54,9 @@ describe("the palace fortress's garrison (seed 1)", () => {
   it('50 spawns by class; ids unique; 2210 and 2211 gone; every other spawn untouched; a second call changes nothing', T, () => {
     const count: Record<string, number> = {};
     for (const e of ours) count[e.class ?? 'blade'] = (count[e.class ?? 'blade'] ?? 0) + 1;
+    expect(before.some((e) => e.groupId >= 500 && e.groupId <= 520)).toBe(false);
+    for (const id of [2212, ...RETIRED]) expect(before.some((e) => e.id === id)).toBe(true);
+    expect(buildJourney(1).spawns.enemies, 'the build posts the same garrison').toEqual(L.spawns.enemies);
     expect(ours.length).toBe(50);
     expect(count).toEqual({ blade: 33, heavy: 5, archer: 3, phantom: 9 });
     expect(ours.every((e) => e.kind === 'ninja' && e.leg === 4)).toBe(true);
@@ -182,6 +190,71 @@ describe("the palace fortress's garrison (seed 1)", () => {
       expect(Math.hypot(p.pos.x - x, p.pos.z - z), `at (${x}, ${z})`).toBeLessThan(0.6);
       expect(p.pos.y, 'still on the ring').toBeCloseTo(ring, 1);
     }
+  });
+
+  it("the pagoda's ring is no perch over the gallery's archers: the garden's wall stands between, and no line passes either way", T, () => {
+    // (anywhere on the gallery's deck, wherever its archers walk; the ring is the pagoda's one standing place, `pagodaCap.test`)
+    const ring = L.solids.filter((s) => s.tag === 'pagoda' && Math.abs(s.box.max.y - ours.find((e) => e.id === 3014)!.pos.y) < 0.01)[0].box;
+    const deck = space.get('W3')!.box, stands: { x: number; y: number; z: number }[] = [], bad: string[] = [];
+    const free = (x: number, y: number, z: number) => ph.isFree({ min: { x: x - 0.35, y: y + 0.001, z: z - 0.35 }, max: { x: x + 0.35, y: y + 1.7, z: z + 0.35 } });
+    for (let x = ring.min.x; x <= ring.max.x; x += 0.5) for (let z = ring.min.z; z <= ring.max.z; z += 0.5) if (free(x, ring.max.y, z)) stands.push({ x, y: ring.max.y, z });
+    expect(stands.length).toBeGreaterThan(200);
+    let lines = 0, posts = 0;
+    for (let x = deck.min.x + 0.4; x <= deck.max.x; x += 2) for (const z of [deck.min.z + 0.4, (deck.min.z + deck.max.z) / 2, deck.max.z - 0.4]) {
+      const y = ph.groundHeight(x, z, deck.max.y).y;
+      if (Math.abs(y - 70.5) > 0.05 || !free(x, y, z)) continue;
+      posts++;
+      for (const p of stands) for (const h of [0.35, 1.1, 1.6]) for (const eye of [1.35, 1.6]) {
+        lines += 2;
+        if (ph.lineOfSight({ x, y: y + eye, z }, { x: p.x, y: p.y + h, z: p.z })) bad.push(`the gallery at (${x}, ${z}) sees the ring at (${p.x}, ${p.z})`);
+        if (ph.lineOfSight({ x: p.x, y: p.y + eye, z: p.z }, { x, y: y + h, z })) bad.push(`the ring at (${p.x}, ${p.z}) sees the gallery at (${x}, ${z})`);
+      }
+    }
+    expect(posts).toBeGreaterThan(40);
+    // (it is the wall that does it: without it the same lines are open)
+    const wall = L.solids.filter((s) => s.tag === 'court-wall' && s.box.min.z === 831.5 && s.box.max.z === 833);
+    expect(wall.length).toBeGreaterThan(0);
+    const open = new PhysicsWorld({ ...L, solids: L.solids.filter((s) => !wall.includes(s)) }), a = ours.find((e) => e.id === 3012)!.pos;
+    expect(stands.some((p) => open.lineOfSight({ x: a.x, y: a.y + 1.35, z: a.z }, { x: p.x, y: p.y + 1.1, z: p.z }))).toBe(true);
+    expect(lines).toBeGreaterThan(10_000);
+    expect([...new Set(bad)].slice(0, 10)).toEqual([]);
+  });
+
+  it("the garden's south wall screens the gallery from the pagoda's ring: no shuriken and no Ink Fire bolt thrown from either reaches the other, over the wall or at it", T, () => {
+    // (the game's own projectiles, thrown at every pitch from flat to nearly straight up; a bolt also bursts in the air at its range,
+    // up to its level-3 radius)
+    const ring = L.solids.filter((s) => s.tag === 'pagoda' && Math.abs(s.box.max.y - ours.find((e) => e.id === 3014)!.pos.y) < 0.01)[0].box, deck = space.get('W3')!.box, F = ABILITY.fire;
+    const burst = Math.max(...F.levels.map((l) => l.burstRadius)), top = ring.max.y;
+    // where a body on the ring, and one on the gallery, can be: feet to head, and half a body round
+    const ringBody = box3(ring.min.x - 0.35, top, ring.min.z - 0.35, ring.max.x + 0.35, top + 1.7, ring.max.z + 0.35), deckBody = box3(deck.min.x - 0.35, 70.5, deck.min.z - 0.35, deck.max.x + 0.35, 72.2, deck.max.z);
+    const ringAt = [ring.min.x + 0.5, (ring.min.x + ring.max.x) / 2, ring.max.x - 0.5].flatMap((x) => [{ x, y: top, z: ring.min.z + 0.5 }, { x, y: top, z: ring.max.z - 0.5 }]);
+    const deckAt = [-26, -17, -12, -5, 2, 12, 23.1].flatMap((x) => [{ x, y: 70.5, z: deck.min.z + 0.5 }, { x, y: 70.5, z: deck.max.z - 0.5 }]);
+    const gap = (p: { x: number; y: number; z: number }, b: Box3) => Math.hypot(Math.max(0, b.min.x - p.x, p.x - b.max.x), Math.max(0, b.min.y - p.y, p.y - b.max.y), Math.max(0, b.min.z - p.z, p.z - b.max.z));
+    const bad = new Set<string>();
+    let thrown = 0;
+    for (const [from, to, body, name] of [[ringAt, deckAt, deckBody, 'ring → gallery'], [deckAt, ringAt, ringBody, 'gallery → ring']] as const) for (const bolt of [false, true]) {
+      const sim = new Sim({ ...structuredClone(L), spawns: { ...L.spawns, enemies: [] } }), kit = createCombatKit(), ctx = sim.context(emptyInput(), FIXED_DT);
+      const speed = bolt ? F.boltSpeed : COMBAT.shurikenSpeed, r = bolt ? F.boltRadius : COMBAT.shurikenRadius;
+      const flying: ProjectileLike[] = [];
+      for (const a of from) for (const b of to) for (let deg = -10; deg <= 88; deg += 2) {
+        const h = Math.hypot(b.x - a.x, b.z - a.z), c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
+        flying.push(kit.shuriken(ctx, { ownerId: 1, faction: 'player', pos: { x: a.x, y: a.y + 0.85, z: a.z }, vel: { x: ((b.x - a.x) / h) * c * speed, y: s * speed, z: ((b.z - a.z) / h) * c * speed }, damage: 1, hitKind: 'shuriken', radius: r, ...(bolt ? { gravity: 0, life: F.range / F.boltSpeed } : {}) }));
+        thrown++;
+      }
+      for (let i = 0; i < 110; i++) for (const p of flying) {
+        if (!p.alive()) continue;
+        p.update(ctx);
+        // (a bolt may burst anywhere along its way: its blast needs a clear line)
+        const at = p.view().pos, d = gap(at, body);
+        if (d <= r) bad.add(`${name}: a ${bolt ? 'bolt' : 'shuriken'} at (${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)})`);
+        else if (bolt && d <= burst) for (const h of [0.35, 0.85, 1.6]) {
+          const q = { x: Math.min(body.max.x - 0.35, Math.max(body.min.x + 0.35, at.x)), y: body.min.y + h, z: Math.min(body.max.z - 0.4, Math.max(body.min.z + 0.4, at.z)) };
+          if (ph.lineOfSight(at, q)) bad.add(`${name}: a bolt's burst at (${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)}), ${d.toFixed(1)} m off`);
+        }
+      }
+    }
+    expect(thrown).toBeGreaterThan(10_000);
+    expect([...bad].slice(0, 10)).toEqual([]);
   });
 
   it("the forecourt is fought alone: no post of the upper ward's squad (516) has a line to the patio or the reds' ground, sees any forecourt cell within 16.5 m, or can hear one", T, () => {
