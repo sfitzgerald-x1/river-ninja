@@ -19,6 +19,8 @@ export const RING_GROUND_ON = { on: false };
 export const RING_GROUND = {
   /** the highest he may stand on within 40 m of the ring */
   foothold: 24.5,
+  /** the floor stays this much under it: where a corner of the face meets the floor his feet stand up to 0.4 over it */
+  under: 0.5,
   /** heights over `from` keep `keep` of what they rise over it */
   from: 22.6,
   keep: 0.2,
@@ -32,6 +34,8 @@ export const RING_GROUND = {
   landing: { x: -61, z: 137.5, half: 3.5, ease: 3, y: 22.5 },
   /** south of the south wall */
   south: { z0: 44, z1: 84, ease: 4, x0: 14, limit: 92 },
+  /** beside the village road (it comes in at (13, 78)) what is low enough already stays as it is: the road lies on it */
+  road: { x1: 24, z0: 70, low: 24 },
   /** inside the back wall's end: the foot between `from` and `top` keeps `keep` of what it rises; what is higher is hill, and stays */
   inside: { x0: 40, x1: 78, z0: 122, z1: 150, ease: 4, from: 23.6, top: 31.5, foothold: 26 },
 };
@@ -39,6 +43,13 @@ export type RockBox = { x0: number; z0: number; x1: number; z1: number };
 export type RingGroundInfo = { cells: number; open: string[]; rock: RockBox[]; cleared?: unknown };
 /** the last build's record (`open`: rows with no hill steep enough behind the floor inside its limit) */
 export const RING_GROUND_LAST: RingGroundInfo = { cells: 0, open: [], rock: [] };
+const NEAR = [-1, 0, 1];
+/** the blade rule of `relief.ts` (`deblade`): over 60° down on two opposite sides */
+export function isBlade(h: ArrayLike<number>, t: { cols: number; cellSize: number }, i: number): boolean {
+  const lim = Math.tan(Math.PI / 3) * t.cellSize;
+  const C = t.cols;
+  return [[1, 1], [C, 1], [C + 1, Math.SQRT2], [C - 1, Math.SQRT2]].some(([d, k]) => h[i] - h[i - d] > lim * k && h[i] - h[i + d] > lim * k);
+}
 type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before?: ArrayLike<number>) => unknown;
 
 export function shapeRingGround(H: LevelBuilder['terrain']['heights'], t: { originX: number; originZ: number; cellSize: number; cols: number; rows: number }): { changed: Uint8Array; open: string[] } {
@@ -66,8 +77,9 @@ export function shapeRingGround(H: LevelBuilder['terrain']['heights'], t: { orig
         continue;
       }
       for (let x = x0; (f - x) * dir >= 0; x += dir * cs) {
+        if (name === 'south' && z >= G.road.z0 && x <= G.road.x1 && h(x) <= G.road.low) continue;
         // (what was hill, dug: the floor goes on as it came)
-        const y = Math.min(low(h(x)), G.from + (G.foothold - 0.3 - G.from));
+        const y = Math.min(low(h(x)), G.from + (G.foothold - G.under - G.from));
         const to = h(x) + (y - h(x)) * w;
         const i = at(x, z);
         if (Math.abs(to - H[i]) > 0.02) (H[i] = to), (changed[i] = 1);
@@ -78,6 +90,13 @@ export function shapeRingGround(H: LevelBuilder['terrain']['heights'], t: { orig
   strip(B.z0, B.z1, B.ease, (z) => (z < B.southOf ? B.southX0 : B.x0), -1, B.dig, B.limit, 'right bank');
   const S = G.south;
   strip(S.z0, S.z1, S.ease, () => S.x0, 1, () => S.x0, S.limit, 'south');
+  // NO BLADE: a corner of the hill that the floor passes on two opposite sides stands as a thin tooth of rock: it goes down to the floor as well
+  for (let round = 0; round < 4; round++) {
+    const teeth: number[] = [];
+    for (let i = 0; i < changed.length; i++) if (!changed[i] && NEAR.some((a) => NEAR.some((b) => changed[i + a + b * t.cols])) && isBlade(H, t, i) && !isBlade(was, t, i)) teeth.push(i);
+    if (!teeth.length) break;
+    for (const i of teeth) (H[i] = Math.min(low(was[i]), G.foothold - G.under)), (changed[i] = 1);
+  }
   const N = G.inside;
   for (let z = N.z0 - N.ease + cs; z <= N.z1; z += cs)
     for (let x = N.x0; x <= N.x1; x += cs) {

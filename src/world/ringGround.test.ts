@@ -16,7 +16,7 @@ import { buildJourney } from './ascent/journey';
 import { FALLS_HILL_ON } from './fallsHill';
 import { longForm } from './journey/mode';
 import { SUMMER_TOWN_ON, townRuns } from './journey/summerTown';
-import { RING_GROUND, RING_GROUND_LAST, RING_GROUND_ON } from './ringGround';
+import { RING_GROUND, RING_GROUND_LAST, RING_GROUND_ON, isBlade } from './ringGround';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 const G = RING_GROUND;
@@ -53,6 +53,12 @@ describe("the ground round the summer village's ring", () => {
       const bad: string[] = [];
       const note = (s: string) => bad.length < 40 && bad.push(s);
       for (const o of open) note(`no hill behind the floor: ${o}`);
+      // NO BLADE left standing by the cut (`relief.journey` holds it on seeds 1 – 3; seeds 6 and 11 had one of their own)
+      const C = on.terrain.cols;
+      const moved = (i: number) => Math.abs(on.terrain.heights[i] - off.terrain.heights[i]) > 0.02;
+      for (let i = C + 1; i < on.terrain.heights.length - C - 1; i++)
+        if ([-1, 0, 1].some((c) => [-C, 0, C].some((r) => moved(i + c + r))) && isBlade(on.terrain.heights, on.terrain, i) && !isBlade(off.terrain.heights, off.terrain, i))
+          note(`a blade of rock at (${on.terrain.originX + (i % C) * on.terrain.cellSize}, ${on.terrain.originZ + Math.floor(i / C) * on.terrain.cellSize})`);
       const hf = new Heightfield(on.terrain);
       const runs = townRuns().map((r) => r.run);
       const dist = (x: number, z: number) => Math.min(...runs.map(([a, b, c, d]) => Math.hypot(Math.max(Math.min(a, c) - x, 0, x - Math.max(a, c)), Math.max(Math.min(b, d) - z, 0, z - Math.max(b, d)))));
