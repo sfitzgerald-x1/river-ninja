@@ -4510,7 +4510,7 @@ describe('the hunt\'s warnings over the canes, through the bus', () => {
     expect(still).toBe(0);
   });
   // The Lead's rule: on every step of a strike's warning, a cut he could still get into (the distance from his feet to its
-  // padded area ≤ 12.5 m/s × the time left + a 7 m dash) has its outline in the camera's frame, or the cut's own fan at
+  // padded area ≤ 12.5 m/s × the time left + 13 m, his 6 m step into his 7 m Rush) has its outline in the camera's frame, or the cut's own fan at
   // the screen's edge. Judged by brute force here (sampled area, three's own projection), not by huntMarks' geometry.
   it('PROPERTY: no reachable cut goes unwarned, over random cameras, positions, cuts and times; none out of frame and reach gets a fan', () => {
     const { bus, vfx, camera } = harness();
@@ -4525,7 +4525,7 @@ describe('the hunt\'s warnings over the canes, through the bus', () => {
     let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const n = { frame: 0, fan: 0, none: 0 };
     for (let k = 0; k < 1500; k++) {
-      const yaw = rnd() * 2 * Math.PI, away = rnd() * 30, dir = rnd() * 2 * Math.PI, face = rnd() * 2 * Math.PI, age = rnd() * 0.8, committed = rnd() < 0.4;
+      const yaw = rnd() * 2 * Math.PI, away = rnd() * 36, dir = rnd() * 2 * Math.PI, face = rnd() * 2 * Math.PI, age = rnd() * 0.8, committed = rnd() < 0.4;
       const cut = { x: away * Math.sin(dir), z: away * Math.cos(dir) };
       camera.position.set(-6.5 * Math.sin(yaw), 2.8, -6.5 * Math.cos(yaw)); camera.lookAt(0, 1.4, 0); camera.updateMatrixWorld(true);
       const him = { ...runner('idle', 0), pos: v3(0, 0, 0) } as CharacterView;
@@ -4540,7 +4540,7 @@ describe('the hunt\'s warnings over the canes, through the bus', () => {
         const s = project({ x, y: 0.03, z }); if (s.visible && s.x >= 0 && s.x <= W && s.y >= 0 && s.y <= H) inFrame = true;
       }
       cue.mockClear(); vfx.drawScreen(c, W, H, sim, project);
-      const fans = cue.mock.calls.filter(a => a[5] === 'cut' || a[5] === 'cutRed'), limit = 12.5 * (0.8 - age) + 7;
+      const fans = cue.mock.calls.filter(a => a[5] === 'cut' || a[5] === 'cutRed'), limit = 12.5 * (0.8 - age) + 13;
       if (gap <= limit - 0.1) expect(inFrame || fans.length === 1, `case ${k}: ${gap.toFixed(2)} m off, ${(0.8 - age).toFixed(2)} s left`).toBe(true);
       if (gap > limit + 0.1) expect(fans.length, `case ${k}: out of his reach`).toBe(0);
       if (fans.length) { expect(fans[0][5]).toBe(committed ? 'cutRed' : 'cut'); n.fan++; } else if (inFrame) n.frame++; else n.none++;

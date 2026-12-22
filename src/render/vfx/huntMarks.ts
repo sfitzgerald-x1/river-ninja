@@ -48,9 +48,10 @@ export function cutOf(v: CharacterView | undefined): { x: number; y: number; z: 
 }
 
 /** How far he can still get on the ground in `left` s (the Lead's rule): his sprint (12.5 m/s, MOVE.sprintSpeed) for all
- *  of it, plus one dash at its longest (the Rush, 7 m). Render never imports mechanics: huntMarks.test.ts checks both against tuning.ts. */
-export const RUN_SPEED = 12.5, LONGEST_DASH = 7;
-export const reachIn = (left: number) => RUN_SPEED * Math.max(0, left) + LONGEST_DASH;
+ *  of it, plus both his dashes chained (the 6 m step into the 7 m Rush): a fan for a cut he could not quite reach costs
+ *  nothing, an unmarked one he could is what the rule forbids. Render never imports mechanics: huntMarks.test.ts checks both against tuning.ts. */
+export const RUN_SPEED = 12.5, DASHES = 6 + 7;
+export const reachIn = (left: number) => RUN_SPEED * Math.max(0, left) + DASHES;
 /** XZ distance (m) from (x, z) to a cut's drawn (padded) area; 0 inside it. */
 export function cutDistance(cut: { x: number; z: number; yaw: number }, x: number, z: number) {
   const dx = x - cut.x, dz = z - cut.z, r = Math.hypot(dx, dz);

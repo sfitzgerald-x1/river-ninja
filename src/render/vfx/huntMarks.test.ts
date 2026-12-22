@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CharacterView, GameEvents, ScreenProjector } from '../../core/contract';
-import { cutDistance, HuntMarks, LONGEST_DASH, reachIn, RUN_SPEED } from './huntMarks';
+import { cutDistance, DASHES, HuntMarks, reachIn, RUN_SPEED } from './huntMarks';
 
 /** A 2D context that records every path point drawn, and whether anything was filled or stroked. */
 const recorder = () => {
@@ -296,10 +296,11 @@ describe('the chain reads: its weight, its height, strung against taut, and the 
 describe('his reach in the time left to a cut', () => {
   // (render never imports mechanics: the motor's source is read as text, so a tuning change fails here)
   const tuning = Object.values(import.meta.glob('../../mechanics/shared/tuning.ts', { query: '?raw', import: 'default', eager: true }))[0] as string;
-  it('is the motor\'s own sprint speed over it, plus its longest dash', () => {
+  it('is the motor\'s own sprint speed over it, plus both his dashes chained: the step and the Rush', () => {
     expect(Number(/\bsprintSpeed: ([\d.]+)/.exec(tuning)![1])).toBe(RUN_SPEED);
-    expect(Number(/a ([\d.]+) m dash THROUGH enemies/.exec(tuning)![1])).toBe(LONGEST_DASH);
-    expect(reachIn(0.8)).toBeCloseTo(17, 9); expect(reachIn(-1)).toBe(LONGEST_DASH);
+    const step = Number(/\bdistance: ([\d.]+), \/\/ m in the stick direction/.exec(tuning)![1]);
+    expect(step + Number(/a ([\d.]+) m dash THROUGH enemies/.exec(tuning)![1])).toBe(DASHES);
+    expect(reachIn(0.8)).toBeCloseTo(23, 9); expect(reachIn(-1)).toBe(DASHES);
   });
   it('measured to the cut\'s padded area: 0 inside it, the true gap ahead, beside and behind', () => {
     const cut = { x: 0, z: 0, yaw: 0 }, pad = Math.SQRT2 * 0.35;
