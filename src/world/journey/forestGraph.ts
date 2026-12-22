@@ -45,7 +45,7 @@ export function forestGraph(level: Level): MazeGraph {
     edges.push({ from: fwd ? t.a : t.b, to: fwd ? t.b : t.a, kind: 'walk', ...(m ? { main: true } : {}), path: id });
   }
   // GS → GN: a plain `walk` (the walled run gap that stood there, and its fast line, are out of the forest: `forestRunGap.ts`)
-  edges.push({ from: FOREST_DESIGN.gap.a, to: FOREST_DESIGN.gap.b, kind: 'walk' });
+  if (FOREST_DESIGN.gap) edges.push({ from: FOREST_DESIGN.gap.a, to: FOREST_DESIGN.gap.b, kind: 'walk' });
   // the hides: a thicket node each, a sneak in from the nearest clearing and on to its hunter's back
   const hides = level.zones.filter((z) => z.kind === 'thicket' && z.tag === 'hunter-hide');
   const hunters = level.spawns.enemies.filter((e) => e.ambush?.hunt === FOREST_HUNT.id);

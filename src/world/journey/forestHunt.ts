@@ -1,27 +1,25 @@
 // THE HUNTERS' FOREST (the user: "build it as drawn", 2026-12-21; the lead's fd85add8): the bamboo forest between the great
 // stair's top and the village, rebuilt as PATHS THROUGH BENDING BAMBOO, hunted by dispersed white assassins who hear him.
-// ONE post-stretch job of leg 4, in NEW coordinates, on the stretched ground and the terrain coder's forest ground (the spur,
-// the east wall, the tarn): it REPLACES what the old forest loop built inside the forest's floor — never renumbering anything
+// ONE post-stretch job of leg 4, in NEW coordinates, on the stretched ground and the terrain coder's valley (its two
+// banks, the cliff at z 658, the climb): it REPLACES what the old forest loop built inside the forest's floor — never renumbering anything
 // else of the journey (every record it removes keeps its id, unused; every record it adds takes a fresh id after the last).
 //  - RETIRED (inside the floor's outline): the snow road's forest pieces, the palisade, the road torii, the stepping stones,
 //    every solid rock (tag 'rock') centred in the hunt's bounds (`huntRock`: a player on one could rest where no hunter can
-//    arrive; the small decor stones stay), every bamboo decor (World Art's renderer scatters the canes itself
-//    from the hunt's record, 1.0 per m²), the road's lanterns, every thicket zone; F1–F5's 15 phantoms (their ids re-posted
-//    as 15 of the hunters); the main river's leg-3 ford stones the spur now stands on (the terrain coder's list).
-//  - BUILT: the trails (`Level.paths`, `forest-trail-*`, the lit way `main`), lanterns (lit at the way's true exits, dark at
-//    the wrong turns), the glade on the bench with checkpoint 16 moved there (id kept), D6's slit (two rock boxes in the
-//    spur's notch), the shrine stone at D7 and the fallen lantern at D8, ink caches at D1 and D7, the 48 hunters (45 lone on
-//    the drawn hex + the nest of three at D8; each facing the entry, a `hunter-hide` thicket 3 m behind it), and the HUNT
-//    (`Level.hunts`): the floor's outline, the trails, the clearings with their cane islands, the glade.
+//    arrive; the small decor stones stay), every bamboo decor (World Art's renderer scatters the canes itself from the hunt's
+//    record, 1.0 per m²), the road's lanterns, every thicket zone; F1–F5's 15 phantoms (their ids re-posted on the nearest
+//    hunters, when there are hunters); the main river's leg-3 ford stones (he crosses on the bridges).
+//  - BUILT from `FOREST_DESIGN`, every height read from the finished ground: the trails (`Level.paths`, `forest-trail-*`, the
+//    lit way `main`), lanterns, the glade with checkpoint 16 moved there (id kept), the hunters (each facing the entry, a
+//    `hunter-hide` thicket 3 m behind it), and the HUNT (`Level.hunts`): both banks and both levels up to the village's edge
+//    (`villageEdge`), the trails, the clearings, the glade.
 //  - THE POSTS' RULES (the lead's, for lone hunters): ≥ 4 m from a drop over 2 m, ≥ 10 m from the run gap's pit, ≥ 4 m from
 //    water, ≥ 12 m from the stair's top, ≥ 15 m from the glade's edge and the Village shrine; a post that breaks one moves to
 //    the nearest lawful point within 3 m, else it is OMITTED and recorded (`checks.huntOmitted`), never thrown.
-import { MAX_WALK_SLOPE_DEG, type Decor, type EnemySpawn, type Level, type Pickup, type Solid, type Zone } from '../../core/contract';
+import { MAX_WALK_SLOPE_DEG, type Decor, type EnemySpawn, type Level, type Solid, type Zone } from '../../core/contract';
 import { box3, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
-import { FOREST_GROUND, FOREST_GROUND_OF, forestFloorOutline } from '../forestGround';
 import { dropWithin } from './forestLoop';
 import { FOREST_DESIGN } from './forestHunt.design';
 import type { LegStructures } from './types';
@@ -81,16 +79,14 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const replaced = (kind: 'enemy' | 'zone' | 'decor' | 'solid' | 'checkpoint', id: number, how?: 'removed' | 'added') =>
     (stretch.replaced ??= []).push({ kind, id, by: F.by, ...(how === 'removed' ? { removed: true } : how === 'added' ? { added: true } : {}) });
 
-  // (1) THE FLOOR: a flood of walkable, dry ground from the stair's top (2 m cells), its outline the terrain coder's
+  // (1) THE FLOOR: every place a body walks or wades to from the stair's top, on both banks and both levels (`huntReach`), and
+  // its outline: where the posts, trails and hides stand and what the forest retires. The HUNT's bounds run `margin` past it
+  // on every closed edge, into the rock or the deep water: `huntBoundsOf` — the lead's ruling
   const water0 = new PhysicsWorld({ terrain: level.terrain, solids: [], zones: [], rivers: [...level.rivers] } as unknown as Level);
-  // (the bounds: a walker's floor, the shallow water he wades counted in — the tarn, the brook: the movement coder's rows)
-  const reached = floodFrom(hf, water0, S0.x, S0.z, { wade: 0.8 });
-  // (`bounds` here is the walker's FLOOR — the posts, the trails, the glade, the hides and what is retired are placed on it;
-  // the HUNT's bounds (`Level.hunts[0].bounds`) run past every place a body can stand or wade between the open north and
-  // south edges, ≥ 3 m into the rock or the deep water: `huntBoundsOf` — the lead's ruling)
-  const bounds = forestFloorOutline(level, reached).polygon.map((p) => ({ x: p.x, z: p.z }));
+  const reach = huntReach(level);
+  const bounds = huntBoundsOf(reach, 0);
   const inside = (x: number, z: number) => inPolygon(bounds, x, z);
-  const huntBounds = huntBoundsOf(huntReach(level));
+  const huntBounds = huntBoundsOf(reach);
   const cx = (b: { min: { x: number }; max: { x: number } }) => (b.min.x + b.max.x) / 2;
   const cz = (b: { min: { z: number }; max: { z: number } }) => (b.min.z + b.max.z) / 2;
 
@@ -209,15 +205,12 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     let n = Math.max(0, ...xs.map((q) => q.id)) + 1;
     return () => n++;
   };
-  const solidId = next(level.solids);
   const decorId = next(level.decor);
   const zoneId = next(level.zones);
-  const pickupId = next(level.pickups ?? []);
   const phys = new PhysicsWorld(level);
   const feetY = (x: number, z: number) => Math.round(phys.groundHeight(x, z, th(x, z) + 3).y * 1000) / 1000;
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   const addDecor = (d: Decor) => (level.decor.push(d), replaced('decor', d.id, 'added'));
-  const addSolid = (q: Solid) => (level.solids.push(q), replaced('solid', q.id, 'added'));
   const addZone = (q: Zone) => (level.zones.push(q), replaced('zone', q.id, 'added'));
 
   // the trails — densified to 1 m where the ground under them is steeper than 40° (on a seed whose scattered ground does
@@ -323,9 +316,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   for (const t of FOREST_DESIGN.trails) if (t.lit) lit.add(`${t.a}-${t.b}`);
   for (const t of FOREST_DESIGN.trails) {
     const id = `forest-trail-${t.a}-${t.b}`;
-    const ends: string[] = [t.a, t.b];
-    const bridge = ends.includes('BS') && ends.includes('BN');
-    level.paths = [...(level.paths ?? []), { leg: 4, id, points: walkable(t.pts).map(([x, z]) => ({ x, y: feetY(x, z), z })), width: F.trailWidth, surface: bridge ? 'boards' : 'earth', ...(t.lit ? { main: true } : {}) }];
+    level.paths = [...(level.paths ?? []), { leg: 4, id, points: (t.bridge ? t.pts : walkable(t.pts)).map(([x, z]) => ({ x, y: feetY(x, z), z })), width: F.trailWidth, surface: t.bridge ? 'boards' : 'earth', ...(t.lit ? { main: true } : {}) }];
     rec.trails.push(id);
     replacedPath(id, 'added');
   }
@@ -337,37 +328,6 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     Object.assign(cp16.pos, { x: GLADE.x, y: feetY(GLADE.x, GLADE.z), z: GLADE.z });
     replaced('checkpoint', cp16.id);
   }
-  // D6's slit: two rock boxes filling the spur's notch (z 672 … 676) but for 0.40 m at its middle; tops at the crest
-  const D6 = { x0: 58, x1: 71, z0: 672, z1: 676, slit: 0.4 };
-  let crest = 78.4;
-  for (let x = D6.x0; x <= D6.x1; x += 1) for (const z of [D6.z0 - 1, D6.z1 + 1]) crest = Math.max(crest, th(x, z));
-  let floor = Infinity;
-  for (let x = D6.x0; x <= D6.x1; x += 0.5) for (let z = D6.z0; z <= D6.z1; z += 0.5) floor = Math.min(floor, th(x, z));
-  const zm = (D6.z0 + D6.z1) / 2;
-  const rock = (x0: number, z0: number, x1: number, z1: number, y0: number, y1: number, tag: string): Solid => ({ leg: 4, id: solidId(), box: box3(x0, y0, z0, x1, y1, z1), material: 'rock', tag });
-  addSolid(rock(D6.x0, D6.z0, D6.x1, zm - D6.slit / 2, floor - 1, r3(crest), 'spur-slit'));
-  addSolid(rock(D6.x0, zm + D6.slit / 2, D6.x1, D6.z1, floor - 1, r3(crest), 'spur-slit'));
-  // the shrine stone at D7, the fallen lantern at D8 (low tops: ≤ 0.8 m)
-  const node = (id: string) => FOREST_DESIGN.nodes.find((n) => n.id === id)!;
-  const D7 = node('D7');
-  // (each past its trail's end, at the clearing's far side: the trail ends on open ground)
-  const beyond = (id: string, d: number) => {
-    const n = node(id);
-    const t = FOREST_DESIGN.trails.find((q) => q.a === id || q.b === id)!;
-    const pts = t.a === id ? [...t.pts].reverse() : t.pts;
-    const [px, pz] = pts[pts.length - 2];
-    const L = Math.hypot(n.x - px, n.z - pz) || 1;
-    return { x: r3(n.x + ((n.x - px) / L) * d), z: r3(n.z + ((n.z - pz) / L) * d) };
-  };
-  const s7 = beyond('D7', 2.2);
-  const s8 = beyond('D8', 2.2);
-  const g7 = feetY(s7.x, s7.z);
-  const g8 = feetY(s8.x, s8.z);
-  addSolid(rock(s7.x - 0.5, s7.z - 0.5, s7.x + 0.5, s7.z + 0.5, g7 - 0.3, r3(g7 + 0.6), 'shrine-stone'));
-  addSolid({ leg: 4, id: solidId(), box: box3(s8.x - 1.2, g8 - 0.2, s8.z - 0.4, s8.x + 1.2, r3(g8 + 0.8), s8.z + 0.4), material: 'stone', tag: 'fallen-lantern' });
-  // the ink caches (D1, D7): one pip each
-  for (const d of [node('D1'), D7]) (level.pickups ??= []).push({ leg: 4, id: pickupId(), pos: { x: d.x + 1.5, y: feetY(d.x + 1.5, d.z), z: d.z }, kind: 'pip' } as Pickup);
-
   // (4) THE HUNTERS
   const pitBoxes = level.solids.filter((s) => s.tag === 'runnable' && inside(cx(s.box), cz(s.box)));
   const pit = pitBoxes.length ? { x0: Math.min(...pitBoxes.map((s) => s.box.min.x)), x1: Math.max(...pitBoxes.map((s) => s.box.max.x)), z0: Math.min(...pitBoxes.map((s) => s.box.min.z)), z1: Math.max(...pitBoxes.map((s) => s.box.max.z)) } : null;
@@ -395,7 +355,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const halfT = F.trailHalf;
   const plantable = (x: number, z: number) => {
     if (!inside(x, z)) return false;
-    for (const n of FOREST_DESIGN.nodes) if (Math.hypot(n.x - x, n.z - z) <= n.r) return false;
+    for (const n of [...FOREST_DESIGN.nodes, ...FOREST_DESIGN.opens]) if (Math.hypot(n.x - x, n.z - z) <= n.r) return false;
     for (const t of FOREST_DESIGN.trails)
       for (let i = 0; i + 1 < t.pts.length; i++) {
         const [ax, az] = t.pts[i];
@@ -502,7 +462,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       bounds: huntBounds,
       trails: rec.trails,
       trailHalf: F.trailHalf,
-      clearings: FOREST_DESIGN.nodes.filter((n) => n.kind !== 'glade').map((n) => ({ pos: { x: n.x, y: feetY(n.x, n.z), z: n.z }, radius: n.r, ...('island' in n && n.island ? { island: n.island } : {}) })),
+      clearings: [...FOREST_DESIGN.nodes.filter((n) => n.kind !== 'glade'), ...FOREST_DESIGN.opens].map((n) => ({ pos: { x: n.x, y: feetY(n.x, n.z), z: n.z }, radius: n.r })),
       glades: [{ pos: { x: GLADE.x, y: feetY(GLADE.x, GLADE.z), z: GLADE.z }, radius: GLADE.r }],
     },
   ];
@@ -511,24 +471,14 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
 };
 
 /** THE HUNT's REACH (the lead's ruling on the closed edges): every 0.5 m cell a body can stand on (terrain within the walk
- *  slope + 1°, the motor's hysteresis and lip margin) or wade (water ≤ 0.8 m), connected to the stair top's S0 without
- *  crossing the open edges (z 562 … 684, and the step round the spur's tip: `huntStep`), steps ≤ 1.4 m. The hunt's measures run on it (the walker's floor, the strip
- *  along the walls' feet counted) */
-export const HUNT_REACH = { cell: 0.5, z0: 562, z1: 684, slope: MAX_WALK_SLOPE_DEG + 1, step: 1.4, wade: 0.8, x0: -130, x1: 130, margin: 4.5 };
-/** THE OPEN NORTH EDGE's STEP ROUND THE SPUR's TIP (the lead's ruling (a)): north of the tip (z > `z`) and east of the spur's
- *  crest there (x > `x`) the ground opens straight onto the village bank — a player there has left the forest, as anywhere
- *  on the north edge. Null without the forest's ground (no spur record) */
-export function huntStep(level: Level): { x: number; z: number } | null {
-  const crest = FOREST_GROUND_OF.get(level)?.crest;
-  if (!crest?.length) return null;
-  const z = FOREST_GROUND.spur.z1;
-  const at = crest.reduce((b, c) => (Math.abs(c.z - z) < Math.abs(b.z - z) ? c : b), crest[0]);
-  return { x: at.x, z };
-}
-export function huntReach(level: Level): { has: (x: number, z: number) => boolean; cells: { x: number; z: number }[]; step: { x: number; z: number } | null } {
+ *  slope + 1°, the motor's hysteresis and lip margin) or wade (water ≤ `wade` m: the river too), connected to the stair top's
+ *  S0 without crossing the open edges (z0, z1, and beside the village `villageEdge`), steps ≤ `step` m */
+export const HUNT_REACH = { cell: 0.5, z0: 562, z1: 734, slope: MAX_WALK_SLOPE_DEG + 1, step: 1.4, wade: 0.8, x0: -130, x1: 130, margin: 4.5 };
+/** THE VILLAGE's EDGE: the forest's least x on a row. South of z 684 the whole valley; beside the village only the second
+ *  bridge's landing, then the east bank from the river's middle (the village's houses and shrine are no hunting ground) */
+export const villageEdge = (z: number): number => (z <= 684 ? -Infinity : z <= 698 ? 58 : 76);
+export function huntReach(level: Level): { has: (x: number, z: number) => boolean; cells: { x: number; z: number }[] } {
   const H = HUNT_REACH;
-  const step = huntStep(level);
-  const beyondStep = (x: number, z: number) => !!step && z > step.z && x > step.x;
   const hf = new Heightfield(level.terrain);
   const water = new PhysicsWorld({ terrain: level.terrain, solids: [], zones: [], rivers: [...level.rivers] } as unknown as Level);
   const C = Math.round((H.x1 - H.x0) / H.cell) + 1;
@@ -542,7 +492,7 @@ export function huntReach(level: Level): { has: (x: number, z: number) => boolea
       const x = X(c);
       const z = Z(r);
       const w = water.waterAt(x, z);
-      ok[k] = !beyondStep(x, z) && hf.slopeDeg(x, z) <= H.slope && (!w || w.depth <= H.wade) ? 1 : 0;
+      ok[k] = x >= villageEdge(z) && hf.slopeDeg(x, z) <= H.slope && (!w || w.depth <= H.wade) ? 1 : 0;
     }
     return ok[k] === 1;
   };
@@ -570,7 +520,6 @@ export function huntReach(level: Level): { has: (x: number, z: number) => boolea
   for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) if (seen[r * C + c]) cells.push({ x: X(c), z: Z(r) });
   return {
     cells,
-    step,
     has: (x, z) => {
       const c = Math.round((x - H.x0) / H.cell);
       const r = Math.round((z - H.z0) / H.cell);
@@ -578,18 +527,18 @@ export function huntReach(level: Level): { has: (x: number, z: number) => boolea
     },
   };
 }
-/** THE HUNT's BOUNDS from its reach: row by row (2 m) from the open south edge (z 562) to the open north edge (684), each
+/** THE HUNT's BOUNDS from its reach: row by row (2 m) from the open south edge (z0) to the open north edge (z1), each
  *  row's span the reach's widened by `margin` (a disc round every reached cell) — so on every closed edge the polygon runs
  *  ≥ 3 m into the rock or the deep water; the open edges stay on their lines */
-export function huntBoundsOf(reach: { cells: { x: number; z: number }[]; step?: { x: number; z: number } | null }): { x: number; z: number }[] {
+export function huntBoundsOf(reach: { cells: { x: number; z: number }[] }, margin = HUNT_REACH.margin): { x: number; z: number }[] {
   const H = HUNT_REACH;
   const rows = Math.round((H.z1 - H.z0) / 2) + 1;
   const lo = new Array<number>(rows).fill(Infinity);
   const hi = new Array<number>(rows).fill(-Infinity);
   for (const p of reach.cells)
-    for (let i = Math.max(0, Math.ceil((p.z - H.margin - H.z0) / 2)); i < rows && H.z0 + i * 2 <= p.z + H.margin; i++) {
+    for (let i = Math.max(0, Math.ceil((p.z - margin - H.z0) / 2)); i < rows && H.z0 + i * 2 <= p.z + margin; i++) {
       const dz = H.z0 + i * 2 - p.z;
-      const half = Math.sqrt(Math.max(0, H.margin * H.margin - dz * dz));
+      const half = Math.sqrt(Math.max(0, margin * margin - dz * dz));
       lo[i] = Math.min(lo[i], p.x - half);
       hi[i] = Math.max(hi[i], p.x + half);
     }
@@ -598,10 +547,9 @@ export function huntBoundsOf(reach: { cells: { x: number; z: number }[]; step?: 
   for (let i = 0; i < rows; i++) {
     if (lo[i] === Infinity) continue;
     const z = H.z0 + i * 2;
-    // (north of the spur's tip the east side is the open edge's step, on the crest's x)
-    const east = reach.step && z > reach.step.z ? Math.min(Math.ceil(hi[i] * 2) / 2, reach.step.x) : Math.ceil(hi[i] * 2) / 2;
-    W.push({ x: Math.floor(lo[i] * 2) / 2, z });
-    E.push({ x: east, z });
+    // (beside the village the west side is the open edge, on its own line)
+    W.push({ x: Math.max(villageEdge(z), Math.floor(lo[i] * 2) / 2), z });
+    E.push({ x: Math.ceil(hi[i] * 2) / 2, z });
   }
   const thin = (pts: { x: number; z: number }[]) => pts.filter((p, i) => i === 0 || i === pts.length - 1 || !(pts[i - 1].x === p.x && pts[i + 1].x === p.x));
   return [...thin(W), ...thin(E).reverse()];

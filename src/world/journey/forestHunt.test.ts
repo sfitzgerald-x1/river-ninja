@@ -22,8 +22,9 @@ const T = { timeout: 900_000 };
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 
 describe("the hunters' forest on the built level", () => {
+  // (the bigger valley's step 1 is the lit way alone: no post in the design, nothing for these measures to read)
   for (const seed of SEEDS)
-    it(`seed ${seed}: 48 hunters as drawn; first notice on every walking and sprinting crossing; ≥ 90 % covered; the pack's reach; no high top`, T, () => {
+    it.skipIf(!FOREST_DESIGN.posts.length)(`seed ${seed}: ${FOREST_DESIGN.posts.length} hunters as drawn; first notice on every walking and sprinting crossing; ≥ 90 % covered; the pack's reach; no high top`, T, () => {
       const L = buildJourney(seed);
       const rec = FOREST_HUNT_OF.get(L)!;
       const hunt = L.hunts!.find((q) => q.id === FOREST_HUNT.id)!;
