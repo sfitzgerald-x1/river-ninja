@@ -1,6 +1,7 @@
 // DROP ATTACK (plan §10.4, numbers from shared DROP) on the real player + kit.
 import { describe, expect, it } from 'vitest';
-import type { InputState } from '../../core/contract';
+import type { Action, InputState, Level } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3 } from '../../core/math';
 import { createPlayer } from '../player';
@@ -9,6 +10,7 @@ import type { PlayerOptions } from '../shared/player';
 import { TrainingDummy } from '../shared/testing/stubs';
 import { DROP } from '../shared/tuning';
 import { terrainFromFn } from '../../core/terrain';
+import { buildJourney } from '../../world/ascent/journey';
 import { DROP_ANIM, dropNumbers, LAND_GRAZE } from './drop';
 import { DODGE_LOCK_BUFFER } from './playerCombat';
 import { AT, dummy, makeArena, stepAt, wall } from './testing';
@@ -394,6 +396,125 @@ describe('drop attack — B1 / B2: what it can land on', () => {
     w.step(emptyInput(), 30);
     expect(impacts(w)).toHaveLength(1);
   });
+
+  // THE STALL: beside a cliff the body rests on the face by its rim while the ground under its centre is metres below
+  // the feet, out of the B2 ray's reach.
+  /** Half the terrain footprint core stands a body on (0.9 × the player's radius). */
+  const RIM = 0.9 * BODY_SIZE.player.radius;
+  /** He is released 3 m above the place where his rim meets a `deg` cliff (foot at z 2, rising toward +z) `rimY` above the floor. */
+  const besideCliff = (deg: number, rimY: number, side = false) => {
+    const tan = Math.tan((deg * Math.PI) / 180);
+    return fallFrom(rimY + 3, [], (l) => {
+      l.terrain = terrainFromFn(-24, -4, 0.5, 17, 33, (_x, z) => (z > 2 ? Math.min(30, (z - 2) * tan) : 0));
+      if (side) l.solids.push(wall(9610, -22, 0, -4, -20 - BODY_SIZE.player.radius - 0.05, 40, 12)); // (a tall wall close at his side)
+    }, -20, 2 + rimY / tan - RIM);
+  };
+  /** The drop is over with no impact and he is still in the air. */
+  const endedInAir = (w: Arena) => starts(w).length > 0 && impacts(w).length === 0 && w.kit.combat.phase() !== 'drop' && !w.m.grounded;
+  /** Press attack, then run (with `held` down) until he stands or swims: the longest stretch of steps in the air without moving. */
+  const pressAndLand = (w: Arena, held: Action[] = []) => {
+    let still = 0;
+    let longest = 0;
+    let stalled = false;
+    for (let k = 0; k < 600; k++) {
+      const q = { ...w.p.pos };
+      w.step(w.input(held, k === 0 ? ['attack'] : []));
+      if (w.m.grounded || w.m.mode === 'swim') return { longest, stalled, landed: true };
+      still = Math.hypot(w.p.pos.x - q.x, w.p.pos.y - q.y, w.p.pos.z - q.z) < 0.001 ? still + 1 : 0;
+      longest = Math.max(longest, still);
+      stalled = stalled || endedInAir(w);
+    }
+    return { longest, stalled, landed: false };
+  };
+  const MAX_STILL = stepAt(0.3);
+
+  it('a dive beside a CLIFF (70° … 88°, bare and beside a wall) never leaves him hanging: ≤ 0.3 s motionless in the air', () => {
+    let stalls = 0;
+    for (const deg of [70, 74, 78, 80, 83, 86, 88]) {
+      for (const [rimY, side] of [[4.2, false], [6, false], [9, false], [6, true], [9, true]] as const) {
+        const w = besideCliff(deg, rimY, side);
+        const r = pressAndLand(w);
+        const at = `${deg}°, rim at ${rimY} m${side ? ', beside a wall' : ''}`;
+        expect(starts(w), at).toHaveLength(1);
+        expect(r.landed, at).toBe(true);
+        expect(r.longest, at).toBeLessThanOrEqual(MAX_STILL);
+        if (r.stalled) stalls++;
+      }
+    }
+    expect(stalls).toBeGreaterThan(0); // (the cliff really stalled a dive: the row is not passing by missing it)
+  });
+
+  it('MASHING attack beside a cliff never holds him there: one dive an airtime once it stalled, ≤ 0.5 s within 5 cm', () => {
+    let stalls = 0;
+    for (const deg of [80, 83, 86, 88]) for (const every of [3, 6, 10]) {
+      const w = besideCliff(deg, 9);
+      let at = { ...w.p.pos };
+      let still = 0;
+      let longest = 0;
+      let landed = false;
+      for (let k = 0; k < 900 && !landed; k++) {
+        w.step(w.input([], k % every === 0 ? ['attack'] : []));
+        if (endedInAir(w)) stalls++;
+        const q = w.p.pos;
+        if (Math.hypot(q.x - at.x, q.y - at.y, q.z - at.z) > 0.05) [at, still] = [{ ...q }, 0];
+        else longest = Math.max(longest, ++still);
+        landed = w.m.grounded;
+      }
+      expect(landed, `${deg}°, every ${every} steps`).toBe(true);
+      expect(longest, `${deg}°, every ${every} steps`).toBeLessThanOrEqual(stepAt(0.5));
+      expect(starts(w), `${deg}°, every ${every} steps`).toHaveLength(1);
+    }
+    expect(stalls).toBeGreaterThan(0);
+  });
+
+  it('a stalled dive costs nothing: health unchanged, a dodge or an attack pressed right after it starts', () => {
+    const stalled = (deg: number) => {
+      const w = besideCliff(deg, 9);
+      const hp = w.p.hp();
+      w.step(w.input([], ['attack']));
+      let n = 0;
+      while (w.kit.combat.phase() === 'drop' && n++ < 120) w.step();
+      expect(endedInAir(w), `${deg}°`).toBe(true);
+      expect(w.p.hp()).toBe(hp);
+      return { w, hp };
+    };
+    const d = stalled(83);
+    d.w.step(d.w.input([], ['dodge']));
+    expect(d.w.m.mode).toBe('airDash');
+    expect(d.w.kit.combat.phase()).not.toBe('drop');
+    // (an air swing, also where there is air enough under him for another dive: one stalled dive an airtime)
+    const a = stalled(86);
+    a.w.step(a.w.input([], ['attack']));
+    expect(a.w.kit.combat.phase()).toBe('swipe');
+    for (const { w, hp } of [d, a]) {
+      let n = 0;
+      while (!w.m.grounded && n++ < 600) w.step();
+      expect(w.m.grounded).toBe(true);
+      expect(w.p.hp()).toBe(hp);
+    }
+  });
+
+  it("the journey's third leg: a dive beside the real cliff (x 64, z 491 … 533) never leaves him hanging", () => {
+    const J = buildJourney(1);
+    J.spawns.enemies = [];
+    const onJourney = (l: Level) => {
+      for (const k of Object.keys(l)) delete (l as unknown as Record<string, unknown>)[k]; // (nothing of the test range stays)
+      Object.assign(l, J);
+    };
+    let drops = 0;
+    for (let z = 491; z <= 533; z += 7) {
+      for (const x of [64, 64.3, 64.6]) {
+        const w = makeArena(real, AT(x, z, 58.5), Math.PI / 2, [], onJourney);
+        for (let k = 0; k < 8; k++) w.step(w.input(['forward']));
+        const r = pressAndLand(w, ['forward']);
+        const at = `x ${x}, z ${z}`;
+        drops += starts(w).length;
+        expect(r.landed, at).toBe(true);
+        expect(r.longest, at).toBeLessThanOrEqual(MAX_STILL);
+      }
+    }
+    expect(drops).toBeGreaterThan(0);
+  }, 120_000);
 });
 
 describe('drop attack — cue', () => {
