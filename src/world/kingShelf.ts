@@ -27,7 +27,7 @@ export const KING_SHELF_ON = { on: true };
 export const KING_SHELF = {
   /** each side: its switch, where its crest may stand, its least height and how much its top varies over that; `pad`: the rim is looked for so far past the
    *  box; `by`: a part of it that must stand higher */
-  west: { on: false, x0: -104, x1: -44, z0: -130, z1: -98, pad: [2, 0], least: 25.6, vary: 2.2, by: { x: -46, z: -Infinity, least: 26 } },
+  west: { on: true, x0: -104, x1: -44, z0: -130, z1: -98, pad: [2, 0], least: 25.6, vary: 2.2, by: { x: -46, z: -Infinity, least: 26 } },
   east: { on: true, x0: -34, x1: -8, z0: -108, z1: -78, pad: [0, 2], least: 23.95, vary: 2.6, by: { x: -Infinity, z: -90, least: 25.6 } },
   /** its least rise over the rim before it (60° in one 2 m step) */
   step: 3.4,
