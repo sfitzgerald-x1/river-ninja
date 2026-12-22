@@ -16,7 +16,7 @@ import { Rng, yawOf, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { components } from '../../../game/registry';
-import { dropInFlightProjectiles, previousShrinePos, resolveResumePose, resumePlayer, resumePoint, ShrineTracker, shrinesOf } from '../../../game/resume';
+import { resumePoint, ShrineTracker, shrinesOf } from '../../../game/resume';
 import { applySaveToLevel } from '../../../game/runSave';
 import type { Player } from '../../../mechanics/player';
 import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
@@ -30,6 +30,7 @@ import { searchWell, SKIP_ROUTES, skipRun, WELL_STARTS, wellWall, type WellResul
 import { fortGraph } from './graph';
 import { LADDER } from './kit';
 import { MAIN_WAY, WEST_WAY } from './palace';
+import { worldRewind, type WorldRewind } from './rewind.testkit';
 
 const T = { timeout: 1_800_000 };
 const SEARCH = (globalThis as unknown as { process?: { env: Record<string, string | undefined> } }).process?.env.PALACE_GATE_SEARCH === '1';
@@ -134,6 +135,8 @@ function crossing(g: BarredGate): { s0: number; s1: number } | null {
 // ——— a run, wired as the game wires it ———
 interface Run {
   L: Level; sim: Sim; player: Player; gates: BarredGates; tracker: ShrineTracker;
+  /** the last save point (a shrine first reached, the save it started from, or its start), and the way back to it after a death */
+  world: WorldRewind;
   lifts: Map<number, number>; warnings: string[]; deaths: Map<number, number>; heals: { gateId: number; amount: number }[];
   /** the first moment a member of a group was seen awake */
   woke: Map<number, number>;
@@ -169,8 +172,11 @@ function start(L: Level, at: Vec3, yaw: number, o: { spawns?: EnemySpawn[]; open
   });
   sim.events.on('gateHeal', (e) => void run.heals.push({ gateId: e.gateId, amount: e.amount }));
   run.gates = new BarredGates(sim, { opened: o.opened, warn: (m) => warnings.push(m) });
-  components.spawnSome(sim, L, o.spawns ?? palaceSpawns(L));
+  const spawns = o.spawns ?? palaceSpawns(L), onLevel = new Set(L.spawns.enemies.map((e) => e.id));
+  components.spawnSome(sim, L, spawns);
   if (o.opened) run.gates.restore();
+  // (the save's dead are those `applySaveToLevel` took off the level)
+  run.world = worldRewind({ sim, level: L, player, gates: run.gates, spawns, runSpawn: { pos: at, yaw }, killed: BUILT.spawns.enemies.filter((e) => !onLevel.has(e.id)).map((e) => e.id) });
   const step0 = sim.step.bind(sim);
   sim.step = (input, dt) => {
     if (run.topUp && player.alive()) player.health.hp = player.health.max;
@@ -178,7 +184,7 @@ function start(L: Level, at: Vec3, yaw: number, o: { spawns?: EnemySpawn[]; open
     run.pin?.();
     run.gates.step();
     const grounded = player.view().grounded;
-    run.tracker.step({ pos: player.pos, alive: player.alive(), grounded }, false);
+    if (run.tracker.step({ pos: player.pos, alive: player.alive(), grounded }, false)) run.world.take(); // (after the gates' step, as in the game)
     heal?.step(player, { grounded, spawning: false, inFight: false, beaten: new Set() });
     for (const a of sim.actors as Body[]) {
       if (a.id === player.id || a.groupId === undefined) continue;
@@ -333,7 +339,16 @@ function comeTo(run: Run, pos: Vec3): void {
 /** a start in the gate box */
 const atTheGateBox = (L: Level): Vec3 => ground(L, WAY[0][0], WAY[0][1], 66);
 
-/** He dies in front of a shut gate, and the game puts him back (`resumeAfterDeath` in `game/main.ts`; its boss-fort squads aside). */
+/** The end of a death: the world goes back to the last save point and he to this shrine (`rewind.testkit`), and the run's records with
+ *  them: who is back has not died or woken yet, and a gate that is shut again has not lifted. */
+function goBack(run: Run, shrineId: number | null): ReturnType<WorldRewind['rewind']> {
+  const r = run.world.rewind(shrineId), back = new Set(r.back);
+  for (const id of back) run.deaths.delete(id);
+  for (const e of run.L.spawns.enemies) if (back.has(e.id)) run.woke.delete(e.groupId);
+  for (const id of [...run.lifts.keys()]) if (!run.gates.isOpen(id)) run.lifts.delete(id);
+  return r;
+}
+/** He dies in front of a shut gate, and the game takes the world and him back to the last shrine (`resumeAfterDeath` in `game/main.ts`). */
 function dieAndResume(run: Run): void {
   run.topUp = false;
   wait(run, 5, () => {
@@ -342,11 +357,8 @@ function dieAndResume(run: Run): void {
   });
   expect(run.player.alive(), 'he would not die').toBe(false);
   wait(run, 1);
-  const spawn = { pos: { ...run.L.spawns.player }, yaw: run.L.spawns.playerYaw };
-  const pt = resumePoint(run.L, run.tracker.last, spawn), pose = resolveResumePose(run.sim.physics, pt, null, spawn.pos, previousShrinePos(run.L, pt.shrineId));
-  expect(pose.source, `the resume at shrine ${pt.name ?? pt.shrineId}`).toBe('point');
-  dropInFlightProjectiles(run.sim);
-  resumePlayer(run.player, pose.pos, run.sim.context(emptyInput(), FIXED_DT));
+  const { pose } = goBack(run, run.tracker.last);
+  expect(pose.source, `the resume at shrine ${run.tracker.last}`).toBe('point');
   run.topUp = true;
   wait(run, 0.5);
   expect(run.player.alive()).toBe(true);
@@ -599,25 +611,40 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     console.log(`WALK whole: ${run.sim.time.toFixed(1)} s, ends at ${at(run.player.pos)}`);
   });
 
-  step('no trap: he dies before each gate past a shrine, resumes at that shrine, and still finishes', [GARRISON, GATES, RISE, SHRINE], () => {
+  // (at each gate one red of its court falls to him first: killed after the shrine, whatever the way's own squads were)
+  step('no trap: he dies before each gate past a shrine, resumes at that shrine with everyone he killed since alive again, and still finishes', [GARRISON, GATES, RISE, SHRINE], () => {
     const L = copy(), run = start(L, atTheGateBox(L), 0);
     wait(run, 2);
     let s = 0;
     for (const c of COURTS) {
       const sh = SHRINES.find((q) => q.next === c.id);
+      let onWay = c.onWay;
       if (sh) {
         const cp = shrineAt(L, sh)!, c0 = crossing(gateOf(L, c.id))!;
         if (c.onWay.length) slay(run, c.onWay, `${c.name}: the squad on the way`);
         walk(run, s, c0.s0 - 1.2, `${sh.name}: on to the next gate`);
         expect(run.tracker.last, `${sh.name}: the shrine he last reached, walking the main way past it`).toBe(cp.id);
+        const [red, ...others] = members(run, c.first);
+        slay(run, c.first, `${sh.name}: one red of the court ahead`, others.map((a) => a.id));
+        // who fell up to the save point, and who after it
+        const { point, takenAt } = run.world, fell = [...run.deaths].sort((a, b) => a[0] - b[0]);
+        const before = fell.filter(([, t]) => t <= takenAt).map(([id]) => id), after = fell.filter(([, t]) => t > takenAt).map(([id]) => id);
+        expect(point.killed, `${sh.name}: the dead of the save point are those who fell before it`).toEqual(before);
+        expect(before.length, `${sh.name}: somebody fell before the shrine`).toBeGreaterThan(0);
+        expect(after, `${sh.name}: the red fell after the shrine`).toContain(red.id);
         dieAndResume(run);
+        const alive = new Set((run.sim.actors as Body[]).filter((a) => a.id !== run.player.id && a.hp() > 0).map((a) => a.id));
+        expect(before.filter((id) => alive.has(id)), `${sh.name}: killed before the shrine, and back`).toEqual([]);
+        expect(after.filter((id) => !alive.has(id)), `${sh.name}: killed after the shrine, and still dead`).toEqual([]);
+        // whoever is back and is not of the court ahead stands on his way: he has to beat them again
+        const again = new Set(L.spawns.enemies.filter((e) => after.includes(e.id)).map((e) => e.groupId));
+        onWay = [...again].filter((q) => ![...c.first, ...c.second, ...c.over].includes(q));
+        console.log(`WALK DEATH ${sh.name}: ${before.length} stay dead, ${after.length} are back (${after.join(', ')}); on the way again: ${onWay.join(', ') || 'nobody'}`);
         expect(Math.hypot(run.player.pos.x - cp.pos.x, run.player.pos.z - cp.pos.z), `${sh.name}: he resumes at ${at(run.player.pos)}`).toBeLessThanOrEqual(3);
         expect(run.gates.isOpen(c.id), `${sh.name}: ${c.name} opened by his death`).toBe(false);
         s = nearWay(run);
-        // (what rose before he died goes home and hides again: its next rise is judged afresh)
-        for (const q of c.second) run.woke.delete(q);
       }
-      s = clearCourt(run, { ...c, onWay: sh ? [] : c.onWay }, s);
+      s = clearCourt(run, { ...c, onWay }, s);
       s = through(run, c);
     }
     walk(run, s, LENGTH, 'through his doors');
@@ -979,8 +1006,8 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     });
 
   // A SHRINE IS A REST (the lead's rule): he resumes there as after a death, with every squad ahead alive and the stair's heavy (509)
-  // still up, stands 10 s, then wanders anywhere within 3 m for 10 s: nobody notices him, 20 runs of 20 (each run starts the
-  // enemies' clocks 0.45 s later and wanders its own way). Reported, not judged: who first sees him once he sets off, and where.
+  // still up, stands 10 s, then wanders anywhere within 3 m for 10 s: nobody notices him, 20 runs of 20 (each run comes
+  // back 0.45 s later on the world's clock, to enemies fresh at their posts, and wanders its own way). Reported, not judged: who first sees him once he sets off, and where.
   for (const sh of SHRINES)
     step(`a rest: nobody notices him at ${sh.name}, standing 10 s and wandering 3 m round it, 20 of 20`, [GARRISON, GATES, RISE, SHRINE], () => {
       const seen: string[] = [], off: string[] = [];
@@ -990,12 +1017,11 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
         const opened = (L.barredGates ?? []).filter((g) => before.some((c) => [...c.first, ...c.second].sort().join() === [...g.groups].sort().join())).map((g) => g.id);
         const cp = shrineAt(L, sh)!, pt = resumePoint(L, cp.id, { pos: cp.pos, yaw: 0 });
         applySaveToLevel(L, { beaten: [], killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
-        // (the enemies' clocks first run with him far off, in the gate box; then he resumes as after a death)
+        // (the world's clock first runs with him far off, in the gate box; then it goes back to the save, and he resumes, as after a death)
         const run = start(L, atTheGateBox(L), pt.yaw, { opened }), rng = new Rng(0x5e17 + n * 977);
         run.tracker.restore(cp.id, [cp.id]);
         wait(run, 0.5 + n * 0.45);
-        const pose = resolveResumePose(run.sim.physics, pt, null, cp.pos, previousShrinePos(L, pt.shrineId));
-        resumePlayer(run.player, pose.pos, run.sim.context(emptyInput(), FIXED_DT));
+        goBack(run, cp.id);
         const who = () => (run.sim.actors as Body[]).filter((a) => a.groupId !== undefined && a.hp() > 0 && a.awareness() !== 'unaware');
         const say = (a: Body) => `${a.id} (group ${a.groupId}) at ${at(a.pos)}, ${Math.hypot(a.pos.x - run.player.pos.x, a.pos.z - run.player.pos.z).toFixed(1)} m off`;
         const t0 = run.sim.time;
@@ -1021,27 +1047,35 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     });
 
   // …AND WITH THE COURT's REDS DEAD AND ITS WHITES STILL DOWN (the lead's row): he resumes inside that court's box and stands still. For
-  // 10 s nothing at all happens — no cue, no warning, no white moves — and nobody strikes him in 90 s. By a death, and by a page reload.
+  // 10 s nothing at all happens — no cue, no warning, no white moves — and nobody strikes him in 90 s. By a death, and by a page reload:
+  // the reds were dead when the save point was reached, so both lead to the same world.
   for (const sh of SHRINES.filter((q) => q.name !== 'TERRACE')) // (TERRACE's next court has no whites)
     for (const by of ['a death', 'a page reload'] as const)
       step(`a rest with the reds dead and the whites down: ${sh.name}, back by ${by}`, [GARRISON, GATES, RISE, SHRINE], () => {
-        const back = () => {
+        const back = (how: 'a death' | 'a page reload' = by) => {
           const L = copy(), i = COURTS.findIndex((c) => c.id === sh.next), c = COURTS[i], before = COURTS.slice(0, i);
           const dead = new Set([...before.flatMap((z) => [...z.first, ...z.second, ...z.over, ...z.onWay]), ...c.first]);
           const opened = (L.barredGates ?? []).filter((g) => before.some((z) => [...z.first, ...z.second].sort().join() === [...g.groups].sort().join())).map((g) => g.id);
           const cp = shrineAt(L, sh)!, pt = resumePoint(L, cp.id, { pos: cp.pos, yaw: 0 });
           applySaveToLevel(L, { beaten: [], killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
-          const run = start(L, by === 'a death' ? atTheGateBox(L) : { ...cp.pos }, pt.yaw, { opened });
+          const run = start(L, how === 'a death' ? atTheGateBox(L) : { ...cp.pos }, pt.yaw, { opened });
           run.tracker.restore(cp.id, [cp.id]);
           run.topUp = false;
-          if (by === 'a death') {
+          if (how === 'a death') {
             wait(run, 1);
-            const pose = resolveResumePose(run.sim.physics, pt, null, cp.pos, previousShrinePos(L, pt.shrineId));
-            resumePlayer(run.player, pose.pos, run.sim.context(emptyInput(), FIXED_DT));
+            goBack(run, cp.id);
           }
           return { L, run, c };
         };
+        const world = (r: Run) => ({
+          enemies: (r.sim.actors as (Body & { inAmbush?(): boolean })[]).filter((a) => a.id !== r.player.id).sort((a, b) => a.id - b.id).map((a) => `${a.id} ${at(a.pos)} hp ${a.hp()} ${a.awareness()}${a.inAmbush?.() ? ' hidden' : ''}`),
+          open: r.gates.openedIds(),
+          dead: [...r.world.point.killed],
+        });
+        const reloaded = by === 'a death' ? world(back('a page reload').run) : null;
         const { run, c } = back();
+        if (reloaded) expect(world(run), `${sh.name}: a death and a page reload lead to the same world`).toEqual(reloaded);
+        expect(members(run, c.first).map((a) => a.id), `${sh.name}: its reds were dead at the save point`).toEqual([]);
         const t0 = run.sim.time, whites = members(run, c.second), posts = new Map(whites.map((a) => [a.id, { ...a.pos }])), ids = new Set(whites.map((a) => a.id)), log: string[] = [];
         expect(whites.length, `${sh.name}: its whites are on the level`).toBeGreaterThan(0);
         let struck = '';
