@@ -15,7 +15,8 @@ import { STEALTH, STEEP } from '../shared/tuning';
 import { createPlayer } from './index';
 
 type Kind = 'dense' | 'thicket' | 'open';
-function world(kind: Kind) {
+/** `edit` shapes the level BEFORE the simulation is built from it (its physics copies the ground and the zones then). */
+function world(kind: Kind, edit: (L: Level) => void = () => {}, spawn: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 }) {
   const L: Level = makeTestLevel();
   L.solids.length = 0;
   L.spawns.enemies = [];
@@ -23,7 +24,8 @@ function world(kind: Kind) {
   for (const k of ['zones', 'rivers', 'forts', 'decor', 'checkpoints']) Q[k] = [];
   Q.terrain = terrainFromFn(-60, -60, 5, 25, 25, () => 0);
   if (kind !== 'open') Q.zones = [{ id: 1, kind: 'thicket', box: box3(-20, -1, -20, 20, 8, 40), ...(kind === 'dense' ? { dense: true } : {}) } as Zone];
-  const kit = createCombatKit(), sim = new Sim(L), p = createPlayer({ spawn: { x: 0, y: 0, z: 0 }, yaw: 0, combat: kit.combat });
+  edit(L);
+  const kit = createCombatKit(), sim = new Sim(L), p = createPlayer({ spawn, yaw: 0, combat: kit.combat });
   sim.add(p);
   const step = (down: Action[], n: number, pressed: Action[] = [], walk = false): void => {
     for (let i = 0; i < n; i++) {
@@ -94,10 +96,11 @@ describe('dense growth: what the player publishes', () => {
   });
   it('a slide down ground too steep to stand on is heard as a run there too, and as ever outside it', () => {
     const heard = (dense: boolean) => {
-      const w = world(dense ? 'dense' : 'thicket');
-      w.sim.level.terrain = terrainFromFn(-60, -60, 0.5, 241, 241, (_x, z) => Math.max(0, 25 - z) * 1.7); // (60 degrees, down along +z)
-      w.sim.level.zones.length = 0;
-      w.sim.level.zones.push({ id: 1, kind: 'thicket', box: box3(-20, -1, -20, 20, 90, 40), ...(dense ? { dense: true } : {}) } as Zone);
+      const w = world(dense ? 'dense' : 'thicket', (L) => {
+        L.terrain = terrainFromFn(-60, -60, 0.5, 241, 241, (_x, z) => Math.max(0, 25 - z) * 1.7); // (60 degrees, down along +z)
+        L.zones = [{ id: 1, kind: 'thicket', box: box3(-20, -1, -20, 20, 90, 40), ...(dense ? { dense: true } : {}) } as Zone];
+      }, { x: 0, y: 0, z: 32 }); // (he spawns on the flat at its foot)
+      expect(w.sim.physics.terrainHeight(0, 5), 'the ground he is on is the slope').toBeCloseTo(34, 1);
       w.p.body.reset({ x: 0, y: 25 * 1.7 + 0.1, z: 0 }, w.sim.physics, 0);
       const out = new Set<number>();
       let n = 0;
@@ -111,8 +114,7 @@ describe('dense growth: what the player publishes', () => {
   it('AT A NARROW EDGE of a hunt, over an ordinary thicket: no better hidden beside a sliver of the growth than in it', () => {
     // (the growth is a sliver 0.2 m wide: his body spans it, and none of its corners is in it)
     const at4 = (x: number, keys: Action[]) => {
-      const w = world('thicket'), L = w.sim.level;
-      L.hunts = [{ id: 1, bounds: [{ x: -0.1, z: -20 }, { x: 0.1, z: -20 }, { x: 0.1, z: 40 }, { x: -0.1, z: 40 }], trails: [], denseOffTrail: true } as unknown as NonNullable<Level['hunts']>[number]];
+      const w = world('thicket', (L) => { L.hunts = [{ id: 1, bounds: [{ x: -0.1, z: -20 }, { x: 0.1, z: -20 }, { x: 0.1, z: 40 }, { x: -0.1, z: 40 }], trails: [], denseOffTrail: true } as unknown as NonNullable<Level['hunts']>[number]]; });
       w.p.body.reset({ x, y: 0, z: 0 }, w.sim.physics, 0);
       w.step(keys, 60);
       expect(w.p.pos.x).toBeCloseTo(x, 2);
