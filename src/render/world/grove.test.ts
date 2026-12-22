@@ -187,6 +187,36 @@ it.each(['5 m relief', 'raised solid', 'broken slope'])('roots each stealth blad
   release(grove);
 });
 
+it.each(['fern','bush','shrub'])('batches neighbouring %s and overlaps LODs through the brush fade',tag=>{
+  const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
+  level.decor=[23.99,24.01].map((x,id)=>({kind:tag==='shrub'?'maple':'grass',tag,id,
+    pos:{x,y:0,z:0},scale:1,yaw:0,seed:id}));
+  const grove=new Grove(level), eye=new T.Vector3(24,0,0);
+  const [near,far]=grove.meshes;
+  expect(grove.meshes).toHaveLength(2);
+  expect(near.castShadow).toBe(true);
+  expect(far.castShadow).toBe(false);
+  expect(near.material).toBe(far.material);
+  expect((near.material as T.MeshLambertMaterial).defines?.INK_BRUSH_LOD).toBe(1);
+  for(const mesh of [near,far]) {
+    const {index,attributes:{brushDetail:centres}}=mesh.geometry;
+    const a=new T.Vector3(),b=new T.Vector3();
+    let maxError=0;
+    for(let i=0;i<index!.count;i++) {
+      const k=index!.getX(i);
+      if(centres.getW(k)!==+(mesh===near)) throw Error('wrong brush tier');
+      if(i%3===0) a.fromBufferAttribute(centres,k);
+      maxError=Math.max(maxError,a.distanceTo(b.fromBufferAttribute(centres,k)));
+    }
+    expect(maxError).toBe(0); // every triangle folds to a point before retirement
+  }
+  for(const [d,n,f] of [[0,2,0],[21,2,2],[30,2,2],[33,0,2],[94,0,2],[98,0,0]]) {
+    grove.update(eye.setZ(d));
+    expect([near.count,far.count]).toEqual([n,f]);
+  }
+  release(grove);
+});
+
 it('omits redundant decor tufts inside cover, but keeps shrubs and separate elevations', () => {
   const level = makeTestLevel();
   level.terrain = terrainFromFn(0, 0, 1, 11, 11, x => x * .5);

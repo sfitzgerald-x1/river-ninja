@@ -5,6 +5,7 @@ import { forestReach } from './range';
 export const COVER_NEAR = 42, COVER_FAR = 128, TREE_NEAR = 63, TREE_FAR = 285;
 export const HORIZON = { journey: TREE_FAR, ascent: 195 } as const;
 export const FADE_START = .85;
+export const BRUSH = { start: 21, end: 30, far: 96 } as const;
 
 // Centred thresholds keep the two endpoints fully solid / fully absent.
 // A card takes exactly the screen samples that its detailed crown gives up.
@@ -24,15 +25,19 @@ export class FoliageFade {
   readonly survey = { value: false };
   constructor(readonly horizon: number = HORIZON.ascent) {}
 
-  bind(material: Material, far = forestReach, card = false) {
+  bind(material: Material, far = forestReach, card = false, brush = false) {
     const compile = material.onBeforeCompile;
     material.defines = { ...material.defines, INK_FOLIAGE_FADE: 1 };
     if (card) material.defines.INK_HORIZON_CARD = 1;
+    if (brush) material.defines.INK_BRUSH_LOD = 1;
     material.onBeforeCompile = (shader, renderer) => {
       compile.call(material, shader, renderer);
       shader.uniforms.groveFar = { value: far };
       shader.uniforms.groveSurvey = this.survey;
       shader.vertexShader = `
+        #ifdef INK_BRUSH_LOD
+          attribute vec4 brushDetail;
+        #endif
         uniform float groveFar;
         uniform bool groveSurvey;
         flat varying vec2 vGroveBand;
@@ -52,6 +57,15 @@ export class FoliageFade {
               if (abs(color.a*255.-6.5) < 1.) vGroveBand.x = outerBand;
             #endif
           #endif`);
+      if(brush) {
+        // Overlap in object space. A screen-door pattern on short, broken
+        // shapes crawls across the riverbank when the camera turns.
+        shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`$&
+          float blend=smoothstep(${BRUSH.start}.,${BRUSH.end}.,length(groveDelta));
+          float span=brushDetail.w>.5 ? 1.-blend : blend;
+          transformed=mix(brushDetail.xyz,transformed,smoothstep(0.,.72,span)*vGroveBand.x);`);
+        return;
+      }
       shader.fragmentShader = screenDoor + '\n' + shader.fragmentShader.replace(shaderMain, `$&
         #ifdef INK_HORIZON_CARD
           float rank = groveThreshold();
