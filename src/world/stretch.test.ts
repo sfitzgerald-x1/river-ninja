@@ -4,9 +4,8 @@
 //    checkpoint, fort, fall and path wholly south of it;
 //  - INSIDE EACH MOVED BLOCK, RIGID: every solid's box (never across a cut) and tag, every decor item, zone (one that spans a
 //    cut stretches with it: listed), spawn, checkpoint, fall and fort box is the old one moved by its block's dz — ids and
-//    order unchanged; every height row is its old row moved (the valley edges' crest band |x| ≥ 138 excepted where the crest
-//    is carried on: z ≤ its new end);
-//  - EACH STRIP IS ITS CUT ROW CARRIED NORTH (the band excepted as above);
+//    order unchanged; every height row is its old row moved (the far fields the same: `stretch.far.test.ts`);
+//  - EACH STRIP IS ITS CUT ROW CARRIED NORTH (the valley edges' crest band |x| ≥ 138 excepted: its crest is varied there);
 //  - THE CUTS: no solid across any cut used (a seed's cut moved by whole cells is recorded); the long form also builds the
 //    12 seeds and lists their cuts — no cut moved on any;
 //  - THE GUARD: no enemy group (members, trigger, patrol, watch), fort (its own boxes and points) or checkpoint (and its
@@ -21,7 +20,6 @@ import { Heightfield } from '../core/terrain';
 import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
-import { VALLEY_EDGES } from './relief';
 import { dzOf, jz, JOURNEY_STRETCH, STRETCH_OF } from './stretch';
 import { PALACE_GROUND_ON } from './palaceGround';
 
@@ -72,7 +70,6 @@ describe('the stretch', () => {
       const tb = b.terrain;
       const cs = ta.cellSize;
       const C = ta.cols;
-      const crestEnd = VALLEY_EDGES.z1 + rec.total;
       let rowsBad = 0;
       let firstRow = '';
       for (let r = 0; r < tb.rows; r++) {
@@ -93,7 +90,7 @@ describe('the stretch', () => {
         const ro = Math.round((zo - ta.originZ) / cs);
         for (let c = 0; c < C; c++) {
           const x = ta.originX + c * cs;
-          if (zn > z0 + E && zn <= crestEnd + E && Math.abs(x) >= 138 - E) continue; // (the crest carried on)
+          if (Number.isNaN(acc) && Math.abs(x) >= 138 - E) continue; // (a strip's crest, varied)
           if (ta.heights[ro * C + c] !== tb.heights[r * C + c]) {
             rowsBad++;
             if (!firstRow) firstRow = `(${x}, ${zn}) from (${x}, ${zo}): ${ta.heights[ro * C + c]} → ${tb.heights[r * C + c]}`;
