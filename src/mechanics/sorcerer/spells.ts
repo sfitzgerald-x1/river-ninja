@@ -18,10 +18,10 @@ import { FIRE, MOVE } from '../shared/tuning';
 
 /** His numbers (the Mechanics Lead's second frame, 2026-12-22: "he should be able to fly at all times"). */
 export const SORCERER = {
-  hp: 32, // a red ninja has 40: four shurikens (8 each), or two of the player's fire bolts (18)
+  hp: 36, // the user: "enough health that you must hit with all 5 shurikens" (8 each: four leave him 4). Under a red ninja's 40. One thrown from hiding counts double: then three more. Two fire bolts (18); four air swipes (10)
   // --- in the air for the whole fight ---
   calmAloft: false as boolean, // THE FLAG: false = calm, he stands at his post and can be assassinated there; true = he hovers there too (then only a throw from hiding, at double damage, rewards stealth)
-  height: 6.6, // m from the ground under him to his feet. Two bars (the Lead's): no sword stroke meets him, with every ability and from a prop (reach.test), and all of him, hat and casting hand, is in the resting camera's frame from keepMin on (at 7.2 the fan could hardly ever be cast)
+  height: 4.7, // m from the ground under him to his feet. The user, having fought him at 6.6: "keep him at about 2/3rds the height". Not 4.4: an ordinary jump with a swipe at its top reaches 4.55, and only a skilled one is to reach him (a double jump, a wall jump, a bounce: reach.test)
   takeOff: 7, // m/s up: about 1 s to his height
   keepMin: 15, // m (over the ground) he keeps from the player: from here the game's camera, as it stands, holds him whole in the frame at his height …
   keepMax: 18, // … and well inside the throw's auto-target (24 m) and lock-on (30 m)

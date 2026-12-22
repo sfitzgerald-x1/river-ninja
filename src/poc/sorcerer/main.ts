@@ -2,7 +2,7 @@
 // greybox range. Scenes: 1 one sorcerer · 2 the same sorcerer with two red ninjas. N starts the scene again, T changes it.
 // He is drawn by the characters renderer; ?chars=grey (or B) shows the simple stand-in made here instead.
 // ?ground=journey: the same two scenes on the real ground of the journey.
-// URL options (screenshots): ?scene=1|2 · ?alert=1 · ?freeze=charge|ring|fan|hit|fall · ?view=side · ?chase=run|sprint · ?near=1 · ?turn=1 · ?debug=1 · ?hp=500
+// URL options (screenshots): ?scene=1|2 · ?alert=1 · ?freeze=charge|ring|fan|hit|fall|splash (&after=<s from his landing>) · ?view=side · ?chase=run|sprint · ?near=1 · ?turn=1 · ?debug=1 · ?hp=500
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
@@ -20,6 +20,7 @@ import { createCombatKit } from '../../mechanics/combat';
 import { createNinja } from '../../mechanics/enemies';
 import { createPlayer } from '../../mechanics/player';
 import { buildHudView, byClass, spawnEnemies, type EnemyActor } from '../../mechanics/shared/enemy';
+import { makeHit } from '../../mechanics/shared/damage';
 import { fireField } from '../../mechanics/shared/fire';
 import { PLAYER } from '../../mechanics/shared/tuning';
 import { createSorcerer, Ground, isSorcerer } from '../../mechanics/sorcerer';
@@ -166,6 +167,7 @@ const standIn = new StandIn();
 // ------------------------------------------------------------------ keys, feel, readouts
 let debug = params.get('debug') === '1';
 let frozen = false;
+let landedAt = 0;
 const freeze = params.get('freeze');
 const chase = params.get('chase'); // run | sprint
 let alertPending = params.get('alert') === '1';
@@ -216,8 +218,8 @@ function drawOverlay(ctx: CanvasRenderingContext2D): void {
 pocOverlay('The Sorcerer', [
   'Click the view to capture the mouse; Esc releases it. W A S D move, Space jump, Shift tap: dodge roll, hold: sprint, C / Ctrl: sneak',
   'Left click: sword, E: shuriken, Q: lock on. You start with four hearts, as in the game.',
-  'He takes off when he sees you, stays out of the sword\'s reach, and keeps his distance: bring him down with shurikens. You hold five, and one comes back every 2.5 seconds, even in a fight.',
-  'A shuriken breaks the spell he is charging and throws him about. Four kill him. A throw from hiding, while he stands calm at his post, counts double.',
+  'He takes off when he sees you, stays above an ordinary jump, and keeps his distance: bring him down with shurikens. You hold five, and one comes back every 2.5 seconds, even in a fight.',
+  'A shuriken breaks the spell he is charging and throws him about. It takes all five. A throw from hiding, while he stands calm at his post, counts double.',
   'Fan: three bolts from above, sidestep or roll. Ring: a marked circle where you stood closes in, so run or roll out of it.',
   'He never throws a fan from outside your view; from there he only uses the ring, which is marked at your feet.',
   'T: other scene, N: start again, V: alert them, F1: what he is thinking, Z: freeze, B: simple figure.',
@@ -256,6 +258,22 @@ const loop = new Loop({
     if (freeze === 'charge' && d.act === 'charge' && d.actT > 0.8) frozen = true;
     if (freeze === 'hit' && enemies.some((e) => isSorcerer(e) && e.view().anim === 'hurt' && e.view().animProgress > 0.3)) frozen = true;
     if (freeze === 'fall' && enemies.some((e) => isSorcerer(e) && e.isDead() && e.pos.y > 1 && e.pos.y < 5)) frozen = true;
+    if (freeze === 'splash') {
+      // (a screenshot: he is struck down over the nearest deep water 15 m off, the camera on him, and stopped as he lands)
+      const h = enemies.find(isSorcerer)!;
+      if (!h.isDead() && sim.time > 2) {
+        for (let k = 0; k < 72; k++) {
+          const a = YAW + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 36);
+          const q = { x: player.pos.x + Math.sin(a) * 15, z: player.pos.z + Math.cos(a) * 15 };
+          if ((sim.physics.waterAt(q.x, q.z)?.depth ?? 0) < 0.4) continue;
+          Object.assign(h.pos, q);
+          cam.yaw = a;
+          h.receiveHit(makeHit(player, h, { kind: 'shuriken', damage: 99, knockback: 0, heavy: false }), now());
+          break;
+        }
+      }
+      if (h.isDead() && h.view().grounded && (landedAt ||= sim.time) <= sim.time - Number(params.get('after') ?? 0.2)) frozen = true;
+    }
     if (freeze === 'ring' && d.act === 'charge' && d.spell === 'ring' && d.actT > 0.8) frozen = true;
     if (freeze === 'fan' && d.act === 'cast' && d.actT > 0.3) frozen = true;
   },

@@ -405,7 +405,7 @@ describe('coming up on him unseen', () => {
 });
 
 describe('struck', () => {
-  it("the player's own shurikens reach him up there: four kill him, and he falls out of the sky", () => {
+  it("the player's own shurikens reach him up there: all five are needed, and he falls out of the sky", () => {
     const w = watcher();
     const s = w.sorcerers[0];
     w.run(1.2);
@@ -419,8 +419,8 @@ describe('struck', () => {
     const hits = w.events('hit', (p) => p.targetId === 301);
     console.log(`[sorcerer] thrown at from ${distXZ(s.pos, w.player.pos).toFixed(1)} m: ${w.events('throw', (p) => p.ownerId === w.player.id).length} shurikens thrown, ${hits.length} hit, dead ${(w.sim.time - t0).toFixed(1)} s after the first`);
     expect(s.alive()).toBe(false);
-    expect(hits).toHaveLength(4);
-    expect(s.pos.y).toBeGreaterThan(4);
+    expect(hits).toHaveLength(5);
+    expect(s.pos.y).toBeGreaterThan(SORCERER.height - 1);
     w.run(2);
     expect(s.pos.y).toBeLessThan(0.1);
     expect(s.view()).toMatchObject({ anim: 'dead', grounded: true });
@@ -841,5 +841,12 @@ describe('the basics', () => {
     expect(quiet).toHaveBeenCalledTimes(1);
     quiet.mockRestore();
   });
-  it('has less health than a red ninja', () => expect(SORCERER.hp).toBeLessThan(NINJA.hp));
+  it('from the open four shurikens leave him alive and the fifth kills him; after one from hiding three more do; a red ninja has more', () => {
+    const S = COMBAT.shurikenDamage;
+    expect(SORCERER.hp).toBeGreaterThan(4 * S);
+    expect(SORCERER.hp).toBeLessThanOrEqual(5 * S);
+    expect(SORCERER.hp - 2 * S).toBeGreaterThan(2 * S);
+    expect(SORCERER.hp - 2 * S).toBeLessThanOrEqual(3 * S);
+    expect(SORCERER.hp).toBeLessThan(NINJA.hp);
+  });
 });
