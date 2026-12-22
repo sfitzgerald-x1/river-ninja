@@ -33,8 +33,10 @@ const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === '
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { BossPowers } from './bossPowers';
-import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
+import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, searchReturnPose, shrinesOf } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
+import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
+import { askUpdate } from './updateCard';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, provenWins, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
@@ -89,7 +91,18 @@ if (NEW_RUN) {
   history.replaceState(null, '', `${location.pathname}${q.toString() ? `?${q}` : ''}${location.hash}`);
 }
 const loaded: RunSave | null = NEW_RUN ? null : store.load();
-const saved = loaded && provenWins(loaded, level);
+const savedRun = loaded && provenWins(loaded, level);
+// the map has had a big update since this run was saved (mapEdition.ts): the level is built for "Continue" (the run carried
+// onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive)
+const editions = editionsOf(store.key.level);
+const unseen = unseenEditions(savedRun, editions);
+const saved: RunSave | null =
+  savedRun &&
+  carryOver(savedRun, unseen, level, {
+    standable: (id) => searchReturnPose(sim.physics, resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos) !== null,
+    pastBoss: (id, b) => pastUnbeatenBoss(level, resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos, b),
+  });
+const answered: Promise<void> = unseen.length ? askUpdate(unseen[unseen.length - 1].news, () => playAgain()) : Promise.resolve();
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
 const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
 const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
@@ -379,6 +392,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
       if (pt.name) toast(pt.name);
     }
     runLive = true;
+    if (unseen.length) saveDue = true; // "Continue" was chosen: the save is on today's edition from here, so the card is not shown again
     if (store.role === 'reader') readerNotice(store.readerReason);
     hideBootVeil();
   }
@@ -430,6 +444,7 @@ function buildSave(): RunSave {
     spent: [...spentIds].sort((a, b) => a - b),
     savedAt: 0,
     shape: levelShape(level),
+    edition: currentEdition(editions),
   };
 }
 function writeSave(): void {
@@ -841,6 +856,7 @@ void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
   .finally(() => compileTarget?.dispose()) // its last use was the warm-up's compile
   .catch((e) => console.warn('GPU warm-up skipped:', e))
   .then(() => frames(3)) // let the GPU drain the warm-up draw (everything unculled) before the run clock starts
+  .then(() => answered) // the map-update card, when there is one
   .then(() => playerSpawn('start'));
 
 /** Minimal run-end screen (the ink HUD replaces it once it draws HudView.run); the DOM share link sits below it. */

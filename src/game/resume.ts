@@ -132,6 +132,13 @@ export function searchReturnPose(ph: PoseProbe, c: Vec3, radius = 3): Vec3 | nul
   return null;
 }
 
+/** Is `pos` beyond the arena of a boss who is not in `beaten`? The valley runs north (+z), arena after arena, and each arena
+ *  closes it from side to side, so beyond = north of its courtyard. (Not by the main path: a level does not list its paths in
+ *  walking order.) */
+export function pastUnbeatenBoss(level: Pick<Level, 'forts'>, pos: Vec3, beaten: readonly { fortId: number }[]): boolean {
+  return level.forts.some((f) => pos.z > f.courtyard.max.z && !beaten.some((b) => b.fortId === f.id));
+}
+
 /** The shrine before `shrineId` in the level's route order (its authored position), or null. */
 export function previousShrinePos(level: Pick<Level, 'checkpoints'>, shrineId: number | null): Vec3 | null {
   if (shrineId === null) return null;

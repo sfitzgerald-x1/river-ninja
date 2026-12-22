@@ -64,13 +64,24 @@ export interface RunSave {
    *  field existed) the resume falls back to the shrine's own position (`resumePoseOf`). Ids (shrines, spawns, pickups)
    *  are stable across reshapes, so everything else in the save still applies. */
   shape?: string;
+  /** The map's edition the run was last played on (mapEdition.ts). Absent = the first. */
+  edition?: number;
 }
 
-/** A compact signature of the level's ground grid: any reshape that moves world coordinates (a stretch inserting rows,
- *  a re-origined or re-celled terrain) changes it. */
+const shapes = new WeakMap<Level['terrain'], string>();
+/** A compact signature of the level's ground: any reshape that moves world coordinates (a stretch inserting rows, a
+ *  re-origined or re-celled terrain) changes it, and so does raising or lowering the ground on the same grid (the rounded
+ *  sum of its heights). Worked out once per terrain: the save is written often. */
 export function levelShape(level: Pick<Level, 'terrain'>): string {
   const t = level.terrain;
-  return `${t.originX},${t.originZ},${t.cellSize},${t.cols}x${t.rows}`;
+  let s = shapes.get(t);
+  if (s === undefined) {
+    let sum = 0;
+    for (const h of t.heights) sum += h;
+    s = `${t.originX},${t.originZ},${t.cellSize},${t.cols}x${t.rows},${Math.round(sum)}`;
+    shapes.set(t, s);
+  }
+  return s;
 }
 
 /** The saved pose to resume at, or null (resume at the shrine's own position) when the save was written on a level of
@@ -181,6 +192,7 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
     savedAt: fin(o.savedAt) ? o.savedAt : 0,
     rev: fin(o.rev) ? o.rev : 0,
     ...(typeof o.shape === 'string' ? { shape: o.shape } : {}),
+    ...(fin(o.edition) ? { edition: o.edition } : {}),
   };
 }
 
