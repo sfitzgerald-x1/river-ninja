@@ -14,7 +14,6 @@ import { END_FAILSAFE, FireTell } from './fireTell';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { HuntMarks } from './huntMarks';
 import { clearWhites, noteBodies, noteWhite, silent, WHITE_AMBUSH } from './whiteAmbush';
-import { CrossingFx } from './crossing';
 import { RushLanes, type Footing, type SolidsIn } from './rushLane';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { GateNudge } from './gateNudge';
@@ -68,7 +67,7 @@ function committed(a: CharacterView) {
 const REAIM_COS = Math.cos(3 * Math.PI / 180);
 const tau = 2 * Math.PI;
 const unit = (x: number) => clamp(x, 0, 1);
-const up = new T.Vector3(0, 1, 0), down = new T.Vector3(0, -1, 0), right = new T.Vector3(1, 0, 0), front = new T.Vector3(0, 0, 1);
+const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0), front = new T.Vector3(0, 0, 1);
 /** The ink swipe of a safety return (`playerReturned`): the spawn's entrance, shortened (s). */
 export const RETURN_SWIPE = 0.45;
 /** The owner a safety return's stroke and flecks carry (no actor id is negative), so a death can end exactly them. */
@@ -243,8 +242,6 @@ export class InkVfx implements VfxSystem {
     this.p.set(spot.x, spot.y + 1.05, spot.z);
     this.portalCue(this.cueCtx!, this.cueW, this.cueH, this.p, 1, 'portal');
   };
-  /** Crossings that need a power: the spray across the gap, the wisps' trail over it, the ghost. */
-  readonly crossings = new CrossingFx();
   /** The true ground of a committed straight charge ('rushLane'). */
   readonly rushLanes = new RushLanes();
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
@@ -389,8 +386,8 @@ export class InkVfx implements VfxSystem {
   private weatherCover: readonly Box3[] = [];
   /** The visible surface under a ward, from the ground sampler (sampled once per ward column when the level is set). */
   private readonly wardGround = (x: number, z: number, fromY: number) => this.sample ? this.sample(x, z, fromY)?.y : undefined;
-  setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns' | 'crossings' | 'decor' | 'barredGates'>>) {
-    this.level = level; this.ownPhysics = undefined; this.crossings.setCrossings(level.crossings, level.decor);
+  setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns' | 'barredGates'>>) {
+    this.level = level; this.ownPhysics = undefined;
     this.gateDust.clear(); this.gateDust.setGates(level.barredGates);
     this.gateHeal.clear(); this.gateHeal.setSolids(level.solids);
     this.squads.clear(); this.roninSquads.clear();
@@ -436,7 +433,7 @@ export class InkVfx implements VfxSystem {
   }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
-    this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.crossings.init(scene); this.rushLanes.init(scene); this.snow.roof?.setCover(this.weatherCover);
+    this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.rushLanes.init(scene); this.snow.roof?.setCover(this.weatherCover);
     this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
     this.wards?.dispose(); this.wards = new Wards(scene);
@@ -462,7 +459,7 @@ export class InkVfx implements VfxSystem {
   }
   dispose() {
     for (const unsub of this.off) unsub();
-    this.off.length = 0; this.clear(); this.lines.dispose(); this.crossings.dispose(); this.rushLanes.dispose();
+    this.off.length = 0; this.clear(); this.lines.dispose(); this.rushLanes.dispose();
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
@@ -493,7 +490,7 @@ export class InkVfx implements VfxSystem {
     this.launched.clear();
     this.enemySwipes?.clear();
     for (const warning of this.warnings) warning.remaining = 0;
-    this.cutMarks.clear(); this.wispTells.clear(); this.gateNudge.clear(); this.huntMarks.clear(); this.crossings.reset(); this.rushLanes.clear();
+    this.cutMarks.clear(); this.wispTells.clear(); this.gateNudge.clear(); this.huntMarks.clear(); this.rushLanes.clear();
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
     this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
@@ -1300,18 +1297,10 @@ export class InkVfx implements VfxSystem {
       }),
       // A safety return (deep water, a hazard, wedged in geometry): the spawn's ink swipe at the safe spot, shorter, so he sees
       // why he moved — and a small splash of ink where he stood (his last view), when that is somewhere else.
-      bus.on('hint', e => this.crossings.hint(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('playerReturned', e => {
         for (const v of this.views) {
           if (v.kind !== 'player') continue;
           const dx = v.pos.x - e.pos.x, dz = v.pos.z - e.pos.z;
-          // A crossing's spray took him: it crashes where he touched it, shakes the view and is flung back over him where he is set
-          // down. That IS his return: no ink swipe over the water that teaches him it throws him back.
-          if (this.crossings.caught(v.pos, e.pos, this.eventTime?.() ?? this.previousTime ?? 0)) {
-            this.shake(0.7); this.dust(e.pos, 1.5, true); this.p.set(e.pos.x, e.pos.y + 2.6, e.pos.z); this.tagOwner = RETURN_OWNER;
-            this.scatter(this.p, down, 46, 2.6, 0.07, paper, Stamp.Bead, true); this.scatter(this.p, down, 20, 2.1, 0.06, blue, Stamp.Bead, true); this.tagOwner = -1;
-            this.cancel('spawn', -1); this.cancel('spawn', RETURN_OWNER); return;
-          }
           if (dx * dx + dz * dz > 1) {
             this.p.set(v.pos.x, v.pos.y + 0.9, v.pos.z);
             this.tagOwner = RETURN_OWNER; this.scatter(this.p, up, 14, 2.2, 0.09, ink, Stamp.Brush, true); this.tagOwner = -1;
@@ -2727,6 +2716,7 @@ export class InkVfx implements VfxSystem {
     this.encounters!.begin(time);
     // Live enemy tells: area flames fade where they would cover one.
     const enc = this.encounters!; enc.tellCount = 0;
+    this.rushLanes.aims(this.ended ? [] : views, time, this.footing, this.solidsIn); // (first: while his true lane shows, faint or full, the short mark does not)
     for (const v of this.views) {
       if (enc.tellCount >= enc.tells.length) break;
       if (v.kind === 'player' || v.hp <= 0 || !v.telegraph || silent(v.id)) continue;
@@ -2769,7 +2759,6 @@ export class InkVfx implements VfxSystem {
     if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
     this.rushLanes.draw(time, this.viewOf);
     if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);
-    this.crossings.update(time, this.camera, views.find(v => v.kind === 'player'));
     if (this.decals) this.gateNudge.draw(time, this.views, this.decals);
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
     for (const id of this.launched) if (this.actor(id)?.anim !== 'launched') this.launched.delete(id);

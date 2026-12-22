@@ -30,11 +30,20 @@ describe('the side trails through the bamboo valley', () => {
       for (const t of links(id)) for (const o of [t.a, t.b]) if (!seen.has(o)) (seen.add(o), open.push(o));
     }
     expect(FOREST_DESIGN.nodes.filter((n) => !seen.has(n.id)).map((n) => n.id)).toEqual([]);
+    // (each trail is drawn from its one place to its other: a place moved without its trails would leave the way doubling back)
+    const off = FOREST_DESIGN.trails.flatMap((t) =>
+      ([[t.a, t.pts[0]], [t.b, t.pts[t.pts.length - 1]]] as const).flatMap(([id, [x, z]]) => {
+        const n = FOREST_DESIGN.nodes.find((q) => q.id === id)!;
+        const d = Math.hypot(n.x - x, n.z - z);
+        return d > 1 ? [`${t.a}-${t.b} is drawn ${d.toFixed(1)} m from ${id}`] : [];
+      }));
+    expect(off).toEqual([]);
     const ends = FOREST_DESIGN.nodes.filter((n) => n.kind === 'deadEnd');
     for (const n of ends) expect(links(n.id).length, n.id).toBe(1);
     expect(ends.length).toBeGreaterThanOrEqual(10);
-    // (independent loops, trails − places + 1: the approved map's three below the cliff — by camp 1's east, round the glade, over the brook)
-    expect(FOREST_DESIGN.trails.length - FOREST_DESIGN.nodes.length + 1).toBeGreaterThanOrEqual(3);
+    // (independent loops, trails − places + 1: the short way against the long one, and round the glade. No side trail joins the two
+    // ways between start and bridge: each leads back to the way it left)
+    expect(FOREST_DESIGN.trails.length - FOREST_DESIGN.nodes.length + 1).toBeGreaterThanOrEqual(2);
   });
 
   for (const seed of [1, 2, 3])

@@ -282,6 +282,41 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #endif
         #ifdef WALKING_PATHS
           uniform sampler2D pathMap;
+          #ifdef GATE_BORDERS
+            uniform vec4 bridgeAxis, bridgeEdges;
+            uniform float bridgeY;
+            // Four dressed blocks per verge. Paint straight on the existing
+            // terrain triangles: the border cannot float or form a step.
+            vec3 vergeStones(vec3 base,vec3 flags,vec3 point,float grain) {
+              vec2 d=point.xz-bridgeAxis.xy, axis=bridgeAxis.zw;
+              float along=dot(d,axis), run=abs(along)-bridgeEdges.x;
+              float crossRoad=dot(d,vec2(axis.y,-axis.x));
+              if(run< -1.45 || run>2. || abs(crossRoad)>2.) return base;
+              // Where the high bank cuts diagonally through the sill,
+              // return its granite joints along the actual contact line.
+              float rise=point.y-bridgeY+.17*max(run,0.);
+              if(abs(crossRoad)<bridgeEdges.y && run<1. && rise>=0.) {
+                // Where the terrain stands higher still, continue the road
+                // flags right up to the slant instead of exposing turf.
+                base=mix(flags,base,smoothstep(.48,1.,run));
+                float tile=.2-abs(mod(crossRoad+bridgeEdges.y,.4)-.2);
+                float key=min(.15-rise,min(rise,tile));
+                vec3 lip=mix(vec3(.078,.064,.05),vec3(.52,.49,.41)*(.85+.3*grain),smoothstep(.003,.014,key));
+                base=mix(base,lip,1.-smoothstep(.14,.15,rise));
+              }
+              if(run<0.) return base;
+              float bend=along<0.?bridgeEdges.z:bridgeEdges.w;
+              float side=abs(crossRoad-bend*run*.5);
+              float centre=mix(bridgeEdges.y-.15,1.23,run*.5);
+              float edge=.15-abs(side-centre);
+              float joint=.25-abs(mod(run,.5)-.25);
+              float cut=min(edge,joint)+grain*.01;
+              float light=smoothstep(.007,.026,cut)*(1.-smoothstep(.026,.047,cut));
+              float shade=.77+.15*mod(floor(run*2.),2.)+.32*grain+.19*light;
+              vec3 granite=mix(vec3(.074,.066,.061),vec3(.61,.575,.47)*shade,smoothstep(.006,.018,cut));
+              return mix(base,granite,smoothstep(-.009,.0,edge));
+            }
+          #endif
           // Staggered flags with chipped joints, a pale lip and diluted ink
           // in the recess. Fade the mortar before it becomes subpixel.
           vec3 flagstones(vec2 xz,vec2 tooth,float grain) {
@@ -446,6 +481,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             flags*=1.-mortar*vec3(.23,.26,.41)*(.69+.72*stain);
             vec3 surface=mix(clay,flags,smoothstep(.04,.51,track.g));
             col=mix(col,surface,mask);
+            #ifdef GATE_BORDERS
+              col=vergeStones(col,flags,p,grain);
+            #endif
             #ifdef TOLL
               // Keep the ochre line continuous through the dark reeds. Let
               // the track dissolve once more on the sunlit far bank.
@@ -1229,6 +1267,17 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
   const piles=site ? site.piers.map(({box:{min,max}})=>new T.Vector3((min.x+max.x)/2,(min.z+max.z)/2,(max.x-min.x)/2)) : [];
   // Pigment only on the flowing reach over the crossing. The stream
   // stays opaque and continuous, with its original sampled swim plane.
+  // Put the deep wash on the actual moving water, not a false floor in
+  // the gap. Only the reach flowing below the broken pair gets this shade.
+  const lips=crossings.filter(s=>s.tag==='broken-bridge' && s.leg===4 && s.group===9640);
+  let gorge:T.Vector3|undefined;
+  if(lips.length===2) {
+    const [west,east]=lips.map(s=>s.box).sort((a,b)=>a.min.x-b.min.x);
+    const x=(west.max.x+east.min.x)/2,z=(west.min.z+west.max.z)/2;
+    const water=riverSample(r,x,z);
+    if(water && water.dist<water.halfWidth && water.surfaceY<west.min.y)
+      gorge=new T.Vector3(x,z,(east.min.x-west.max.x)/2);
+  }
   let ford:T.Vector4|undefined;
   const stones:T.Vector3[]=[],bounds=new T.Box2();
   for(const {tag,box:{min,max}} of crossings) {
@@ -1253,9 +1302,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
     // Still ponds own their reflection over a same-height outlet. Bias
     // only raster depth, never move the sampled swim plane.
     polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
-    defines:{TRIBUTARY:!!join,MOUTH:!!mouth,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
+    defines:{GORGE:!!gorge,TRIBUTARY:!!join,MOUTH:!!mouth,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
     uniforms: { ...mouth?.uniforms, ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
-      jet:{value:join?.jet}, ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
+      gorge:{value:gorge}, jet:{value:join?.jet}, ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
       stoneBounds:{value:new T.Vector4(bounds.min.x,bounds.min.y,bounds.max.x,bounds.max.y)},
       contact:{value:hit ? new T.Vector4(hit.tangentX,hit.tangentZ,hit.radius,hit.along) : null},
       pool:{value:pool}, span:{value:hit?.width??0}, lip:{value:lip}, width:{value:upper?.halfWidth??0},
@@ -1306,6 +1355,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
       #ifdef PLUNGE
       uniform vec4 pool, contact;
       uniform float span;
+      #endif
+      #ifdef GORGE
+      uniform vec3 gorge;
       #endif
       // A broad translucent wash, a loaded edge and one stray bristle. Travel
       // downstream, but let the brush lift independently on each strand.
@@ -1392,6 +1444,11 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
             }
           #endif
         }
+        #endif
+        #ifdef GORGE
+          vec2 under=abs(p.xz-gorge.xy);
+          float shade=(1.-smoothstep(gorge.z,gorge.z+6.,under.x))*(1.-smoothstep(2.,7.,under.y+.7*tooth));
+          col=mix(col,col*vec3(.066,.137,.19),shade);
         #endif
         col=mix(col,vec3(.03,.09,.15),clamp(ink,0.,.9));
         #ifdef PLUNGE

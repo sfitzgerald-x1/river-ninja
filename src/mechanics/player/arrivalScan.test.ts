@@ -26,6 +26,10 @@ const TABLE: Record<string, Row> = {
   'bandit/king.ts::stepForward': { n: 1, cats: ["gate-A"], why: "capSites.test.ts › supportedAt (each step's footing)" },
   'bandit/king.ts::stepIn': { n: 1, cats: ["gate-A"], why: "capSites.test.ts › supportedAt (each step's footing)" },
   'bandit/king.ts::walkHome': { n: 1, cats: ["gate-B"], why: "capSites.test.ts › the bandits and the King: standable (the home spot is chosen and placed on the same tick)" },
+  'berserker/berserker.ts::constructor': { n: 1, cats: ["constructor"] },
+  'berserker/berserker.ts::integrate': { n: 4, cats: ["physics-copy", "restore"] },
+  'berserker/berserker.ts::runLeap': { n: 5, cats: ["gate-B", "arc-step", "clears-grounded"], why: "berserker/landing.test.ts › the chop leap and the hop onto a slide-off top" },
+  'berserker/berserker.ts::runRush': { n: 2, cats: ["gate-A", "physics-copy", "restore"], why: "capSites.test.ts › supportedAt (each step's footing)" },
   'boss/master/echo.ts::constructor': { n: 1, cats: ["not-a-body"] },
   'boss/master/master.ts::breakCast': { n: 1, cats: ["clears-grounded"] },
   'boss/master/master.ts::cancelAttack': { n: 2, cats: ["gate-B", "restore"], why: "capSites.test.ts › blinkSpotOk (safePoint; else his own vanish pose)" },
@@ -162,6 +166,7 @@ const SUPPORT: [string, string][] = [
 /** Support QUERIES that return a height or a shape, not a verdict: every predicate built on them is gated above. */
 export const SUPPORT_HEIGHTS: Record<string, string> = {
   'bandit/bandit.ts::supported': 'calls supportedAt (gated)',
+  'berserker/berserker.ts::supported': 'calls supportedAt (gated)',
   'bandit/king.ts::footSupport': "a height; the King's steps are judged by supportedAt (gated)",
   'player/motor.ts::standable': "a shape query; the poses it blesses are settled through settles / resolveSupport (gated)",
   'player/motor.ts::supportUnder': 'a height; as standable',

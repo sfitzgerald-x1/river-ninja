@@ -124,7 +124,7 @@ describe('the gorge above the cliff', () => {
       }
 
       // THE BOUNDARY WATER, by the water's own rule: over the surface by half a metre and more, and bank to bank
-      for (const p of boundaryZoneProblems({ ...level, zones, crossings: [] }, (x, z) => world.waterAt(x, z))) note(p);
+      for (const p of boundaryZoneProblems({ ...level, zones }, (x, z) => world.waterAt(x, z))) note(p);
 
       // NO CREVICE HOLDS HIM: beside a tower's side, wherever the gap to the ground is no wider than a body, rock fills it
       let ribs = 0;

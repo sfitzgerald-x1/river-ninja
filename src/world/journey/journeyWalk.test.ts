@@ -16,7 +16,7 @@ import { applyDebugStart, resolveDebugStart } from '../../game/debugStart';
 import { PALACE_SHRINES } from './palace/shrines';
 import { ShrineTracker, shrinesOf } from '../../game/resume';
 import { createPlayer, type Player } from '../../mechanics/player';
-import { longJump, phaseKit, slotChain } from '../../mechanics/player/jumpkit';
+import { longJump, slotChain } from '../../mechanics/player/jumpkit';
 import { driveRoute } from '../../poc/world/routeDriver';
 import type { RoutePoint } from '../riverValley';
 import { components } from '../../game/registry';
@@ -25,7 +25,7 @@ import { ASCENT_ROUTE } from '../ascent/route';
 import { LEG3_SLOT, LEG4_JOURNEY } from '../relief';
 import { LEG3_GORGE } from './leg3';
 import { STRETCH_OF } from '../stretch';
-import { BROKEN_BRIDGE, BROKEN_BRIDGE_OF } from '../forestBridges';
+import { BROKEN_BRIDGE_OF } from '../forestBridges';
 import { FOREST_DESIGN } from './forestHunt.design';
 import { inp } from '../../mechanics/player/testkit';
 import { ozDeep } from './stretch.testkit';
@@ -82,9 +82,7 @@ function journey(params: string, arenas: readonly string[] = ARENAS): { L: Level
     }
     return c;
   };
-  // (PHASE is the Hollow Ronin's power: his from the third fort on, as the game grants a start that skips its boss)
-  const phase = Number(new URLSearchParams(params).get('skip') ?? 0) >= 3;
-  player = createPlayer({ spawn: L.spawns.player, yaw: L.spawns.playerYaw, ...(phase ? { combat: phaseKit() } : {}) });
+  player = createPlayer({ spawn: L.spawns.player, yaw: L.spawns.playerYaw });
   sim.add(player);
   const gates: GameEvents['gate'][] = [];
   const shrines = reached;
@@ -116,24 +114,22 @@ function valleyWay(L: Level, sim: Sim, player: Player, go: (name: string, pts: R
     half.push(...(t.a === W[i] ? path.points : [...path.points].reverse()).map(xz));
   }
   go('the lit way to the gorge', near);
-  // THE JUMP, west, as `brokenBridge.test.ts` proves it: a sprint, a jump just before the end, a second at its top, and ONE PHASE
-  // STEP where the crossing's record has it, through the spray that nothing else passes
+  // THE JUMP, west, as `brokenBridge.test.ts` proves it: a sprint, a jump off the end, the second jump falling, the dash.
+  // (no power needed: the wall of spray that stood in the gap is gone)
   const yaw = -Math.PI / 2;
   const out = () => bridge.east.end - player.pos.x;
-  const press = bridge.east.end - bridge.crossing.step.from.x;
-  expect(L.zones.some((z) => z.tag === 'spray'), 'the spray stands in the gap').toBe(true);
   let jumps = 0;
-  let stepped = false;
+  let dashed = false;
   let over = false;
   let k = 0;
   for (; k < 600 && !over; k++) {
-    const step = !stepped && out() >= press;
-    const first = !step && jumps === 0 && out() > BROKEN_BRIDGE.jump.rise[0][0];
-    const second = !step && jumps === 1 && player.vel.y < 1;
-    if (step) stepped = true;
+    const first = jumps === 0 && out() > -0.8;
+    const second = jumps === 1 && player.vel.y < -2 && out() > 1;
+    const dash = !dashed && jumps === 2 && player.vel.y < -2;
     if (first || second) jumps++;
+    if (dash) dashed = true;
     const hang = player.motor.mode === 'ledgeHang' && k % 10 === 0;
-    sim.step(inp({ yaw, down: ['forward', 'sprint', ...(jumps ? ['jump'] : [])] as Action[], pressed: [...(first || second || hang ? ['jump'] : []), ...(step ? ['ability3'] : [])] as Action[] }), FIXED_DT);
+    sim.step(inp({ yaw, down: ['forward', 'sprint', ...(jumps ? ['jump'] : [])] as Action[], pressed: [...(first || second || hang ? ['jump'] : []), ...(dash ? ['dodge'] : [])] as Action[] }), FIXED_DT);
     over = player.motor.grounded && player.pos.x < bridge.west.end + 0.4 && player.pos.y > bridge.top - 0.1;
   }
   console.log(`WALK the broken bridge: ${over ? 'across' : 'NOT across'} in ${(k * FIXED_DT).toFixed(1)} s, at (${player.pos.x.toFixed(1)}, ${player.pos.y.toFixed(1)}, ${player.pos.z.toFixed(1)})`);

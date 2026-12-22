@@ -36,6 +36,10 @@ export const FOREST_BROOK = {
   /** the bed rises to the waterline over `shelve` m; beyond it the bank rises at most `bank` m per m (27°) */
   shelve: 1.4,
   bank: 0.5,
+  /** THE LANDINGS of the plank bridge (`forestBridges.ts`, 'forest-bridge-brook'): inside this box both banks are cut down to one
+   *  level, the lowest of the ground at the deck's two ends (never under `over` m above the water), and rise from it by at most
+   *  `rise` m per m around it. Cut only, never raised. */
+  landing: { x0: 56, x1: 60, z0: 614, z1: 628, ends: [616.5, 625.1], over: 0.3, rise: 0.35 },
 } as const;
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -116,6 +120,21 @@ export function openForestBrook(level: Level): void {
       const s = riverSample(up, x, z)!;
       const h = s.surfaceY - Math.max(0.02, B.depth * Math.min(1, (s.halfWidth - s.dist) / B.shelve));
       if (s.dist < s.halfWidth && h > t.heights[i] + 1e-6) (t.heights[i] = h), edited.push(i);
+    }
+  // (the plank bridge's landings)
+  const N = B.landing;
+  const dug = new Heightfield(t);
+  let level0 = Infinity;
+  for (const z of N.ends) for (let x = N.x0 + 0.75; x <= N.x1 - 0.75 + 1e-6; x += 0.25) level0 = Math.min(level0, dug.height(x, z));
+  const nx = (N.x0 + N.x1) / 2;
+  level0 = Math.max(level0, riverSample(run, nx, line.reduce((b, q) => (Math.abs(q.x - nx) < Math.abs(b.x - nx) ? q : b)).z)!.surfaceY + N.over);
+  for (let z = B.patch.z0; z <= B.patch.z1; z += cs)
+    for (let x = B.patch.x0; x <= B.patch.x1; x += cs) {
+      const inRiver = riverSample(main, x, z)!;
+      if (inRiver.dist <= inRiver.halfWidth + 0.5) continue;
+      const i = Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
+      const h = level0 + N.rise * Math.hypot(Math.max(N.x0 - x, 0, x - N.x1), Math.max(N.z0 - z, 0, z - N.z1));
+      if (h < t.heights[i] - 1e-6) (t.heights[i] = h), edited.includes(i) || edited.push(i);
     }
   // (what stood on ground that moved: judged by the ground under it, so a plant on an untouched bank beside the filled bed stays)
   const was = new Heightfield({ ...t, heights: Array.from(old) });

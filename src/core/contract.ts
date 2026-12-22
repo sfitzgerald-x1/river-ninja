@@ -41,12 +41,14 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker';
 // 'wisp' — a ghost ninja of the Hollow Ronin's fight (user, 2026-12-20: "wisp enemies, that are ghost ninjas - give them a
 //          bit of a unique design … They will spawn in the ronin fight and assist"). A runtime actor (never a level spawn,
 //          never counted as a kill): it RISES (marked on the ground first, AnimState 'rise') and drifts rather than walks;
 //          light and fragile; its one attack is a marked strike ('wispStrike'); it fades out ('dissolve') when killed or
 //          when the fight ends. Characters draws a look distinct from the phantom and the Ronin.
+// 'berserker' — a lean brute with two cleavers (user, 2026-12-22: "to prep you for bandit king"): the King's rush, leaping
+//               chop and cleaver combo in a smaller form, each ending in an opening. Alone or in a turn-taking pair.
 // 'heavy' — blue-armoured samurai foot soldier (user, 2026-12-18): heavy samurai armour, large two-handed katana (nōdachi),
 //           slow, heavy telegraphed attacks that cost 2 hearts (pips); guards fort fronts / gates. Not stealthy, not a climber.
 
@@ -878,6 +880,13 @@ export interface Crossing {
    *  bottom is at the water's surface and its top at least 8 m above the upper face of both. VALIDATION: ordinary movement
    *  cannot get past it, and a safe return exists on either approach. Absent: the gap alone is the crossing. */
   curtain?: Box3;
+  /** Jumps that make up one bridge in one direction (a pillar between its halves), in travel order: crossings with the same `chain`
+   *  count their falls together, and only the last one's `landing` or `beyond` sets them back to zero. Their hint shows on the
+   *  first one's `near` alone. Absent = a crossing of its own. */
+  chain?: number;
+  /** Falls before the hint's line shows (user: "If the player falls 3 times, add a reminder cue"). With it set there is no ghost.
+   *  Absent = the line at once and the ghost after two falls. */
+  lineAfter?: number;
 }
 
 export interface Checkpoint {
@@ -891,6 +900,8 @@ export interface Checkpoint {
    *  anything wider clear of the shrine's reach. `shrineInReach` in src/game/resume.ts is the test, and the level check in
    *  shrineBarriers.ts holds every shipped level to it), a death or a page reload resumes the run here, with the timer still
    *  running and deaths counted.
+   *  THE FIRST TIME IN A RUN that he reaches a shrine it heals him to full (`heal`, source 'shrine'); never again at the same
+   *  one, through deaths and reloads (`RunSave.shrines` remembers it).
    *  Plain checkpoints (absent / false) are hazard-return and debug anchors only.
    *  Level rule: no shrine stands within 5 m of the far side of a barrier. */
   shrine?: boolean;
@@ -1265,6 +1276,10 @@ export interface CharacterView {
    *  bolt shows as cover). 'fan': one entry per bolt, left to right (to its floor contact, or its range); 'line': one
    *  entry, the line's length to the first wall. Absent = renderers draw a short direction tell only. */
   castReach?: number[];
+  /** A charger winding up, his aim still turning: the ground he would cover if he ran on this step, as `rushLane` publishes
+   *  it (XZ rectangle a → b, square ends, the body included); while he has lost sight of the player it points at where he
+   *  last saw him. Absent once the line is fixed (`rushLane` takes over) or the wind-up is broken off. */
+  rushAim?: { a: Vec3; b: Vec3; halfWidth: number };
   /** An actor another one summoned (the Shogun master's phantom echoes, the Hollow Ronin's power): the summoner's id.
    *  Renderers draw the echo look. Never fodder: never a kill, never counted by streaks, spill or finishers. */
   summonedBy?: number;
@@ -1905,6 +1920,8 @@ export interface GameEvents {
    *    2  the line and the ghost: the power is unlocked and at least two falls are counted, crossed before or not.
    *    1  the line, with his own key for the power: not crossed yet.
    *    0  otherwise.
+   *  With `Crossing.lineAfter` stage 1 shows from that many falls on instead, crossed before or not, and there is never a
+   *  stage 2; a `Crossing.chain` counts its jumps' falls together and shows on its first `near` alone.
    *  0 is emitted on every change from visible to hidden, death included; a respawn clears a visible hint; a load starts
    *  hidden.
    *  A FALL is one `playerReturned` ('water' or 'hazard') during a flight that began from `near`, by a jump or by stepping
@@ -1935,7 +1952,7 @@ export interface GameEvents {
   /** The player executed a finishable enemy (emitted only when the receiver accepted the execution). */
   finisher: { attackerId: number; targetId: number; pos: Vec3 };
   /** The player's health rose by `amount` whole pips (never emitted when nothing was healed). */
-  heal: { amount: number; source: 'finisher' | 'boss' | 'assassination' };
+  heal: { amount: number; source: 'finisher' | 'boss' | 'assassination' | 'shrine' };
   /** A kill's ink spill: the seconds of recharge actually granted to each ability, at the streak tier before the kill. */
   inkSpill: { pos: Vec3; tier: 0 | 1 | 2 | 3; fire: number; phase: number; berserk: number };
   /** The kill streak changed (count 0 / tier 0 after it ended). */

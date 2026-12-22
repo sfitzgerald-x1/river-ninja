@@ -1,7 +1,7 @@
 // THE NEW VALLEY's ORDER — the one place that says what runs when (the forest owner's rule), after the leg's other post-stretch
 // jobs and before the hunters' forest:
-//   the ground (`forestGround.ts`, already run by the stretch) → the bridges → THE LIFT → THE GORGE → the hillside by the climb → the broken
-//   bridge → THE ROCK FACE by the landing → OUR ROCKS (the lookout, beside the climb, the cover) → THE STABLES before the gate → the hunt.
+//   the ground (`forestGround.ts`, already run by the stretch) → the bridges → THE LIFT → THE GORGE → the hillside by the climb → the lower
+//   river's bed → the broken bridge → THE ROCK FACE by the landing → OUR ROCKS (the lookout, beside the climb, the cover) → THE STABLES before the gate → the hunt.
 // What is placed at the old heights comes before the lift and rises with it (the palace too, when it joins); what is placed on
 // the finished ground comes after.
 import type { PostStretchJob } from './ascent/journey';
@@ -14,6 +14,7 @@ import { NORTH_LIFT, northLift, valleyBanks } from './northLift';
 import { snowRocks } from './snowRocks';
 import { gorgeEast, VALLEY_GORGE, valleyGorge } from './valleyGorge';
 import { valleyHillside } from './valleyHillside';
+import { wadeRiver } from './valleyRiver';
 import { valleyRock } from './valleyRock';
 
 export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => {
@@ -30,6 +31,8 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   // (the hill's foot is cut for shrine 3's pad by then)
   valleyHillside(level, stretch);
   joinGorgeRiver(level);
+  // (its bed, waded: no place in it that a hunter cannot reach)
+  wadeRiver(level);
   // (the broken bridge, on the finished rims)
   if (VALLEY_GORGE.on) addBrokenBridge(level, { east: gorgeEast(VALLEY_GORGE.bridge.z) }, BROKEN_BRIDGE, stretch);
   valleyRock(level, stretch);
