@@ -62,9 +62,22 @@ export function buildDrillYard(level: Level): Solid[] {
   for (const s of posts) {
     const west = s.box.min.x < 28;
     const front = s.box.min.z < 789;
-    b.reshape(s, box3(west ? D.sanmon.x0 : 31.02, s.box.min.y, front ? D.sanmon.z0 : mid, west ? 24.98 : D.sanmon.x1, W, front ? mid : D.sanmon.z1));
+    // (a ROUND solid is the circle inside its box: a square box, so that box and body are one; each at the middle of its half)
+    const z = front ? (D.sanmon.z0 + mid) / 2 : (mid + D.sanmon.z1) / 2, r = (24.98 - D.sanmon.x0) / 2;
+    b.reshape(s, box3(west ? D.sanmon.x0 : 31.02, s.box.min.y, z - r, west ? 24.98 : D.sanmon.x1, W, z + r));
   }
-  b.slab(24.98, D.sanmon.lintel, D.sanmon.z0, 31.02, W, D.sanmon.z1, 'stone', 'lintel');
+  // (from wall end to wall end, over the round posts: between the wall and a lintel no wider than the opening a niche 0.75 m wide stood open in
+  // front of each post, from the lintel's foot to 80, right over the first gate; their old boxes hid it)
+  b.slab(D.sanmon.x0 + 0.1, D.sanmon.lintel, D.sanmon.z0, D.sanmon.x1 - 0.1, W, D.sanmon.z1, 'stone', 'lintel');
+  // (the posts are ROUND, as drawn: the yard wall's ends met them along a line only, so each runs 0.1 m into its post; gate 1's bar laps them
+  // too, `gates.ts`; the world coder's joint check, 2026-12-22)
+  for (const s of level.solids) {
+    if (s.tag !== 'yard-wall' && s.tag !== 'court-wall') continue;
+    const B = s.box;
+    if (Math.abs(B.min.z - D.northLine.z0) > 0.05 || Math.abs(B.max.z - D.northLine.z1) > 0.05) continue;
+    if (Math.abs(B.max.x - D.sanmon.x0) < 0.02) b.reshape(s, box3(B.min.x, B.min.y, B.min.z, D.sanmon.x0 + 0.1, B.max.y, B.max.z));
+    else if (Math.abs(B.min.x - D.sanmon.x1) < 0.02) b.reshape(s, box3(D.sanmon.x1 - 0.1, B.min.y, B.min.z, B.max.x, B.max.y, B.max.z));
+  }
 
   // THE WEST WALL (x −40) and THE x 62 WALL with the postern (80; 86.2 from z 812, within reach of the gorge's spine). The west wall is 1 m
   // higher: it stood exactly 8.2 m over the stable's roof beside it, the yard's reds and whites come to its foot (thrown up beside a wall, one of

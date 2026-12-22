@@ -115,3 +115,12 @@ export function buildGarden(level: Level): Solid[] {
   }
   return b.added;
 }
+
+/** THE LANDING AT THE MOAT's NORTH STAIR: the moat is cut to z 869 and its stair ends at z 868, so behind the top tread stood a slot 1 m long
+ *  and up to 3 m deep that held whoever fell into it (the world coder's trace, 2026-12-22). A plain landing from the hall's wall to the garden, 6 cm
+ *  under its floor: under the ground wherever that is whole, so no lip. Built last of all (`palace.ts`): no built id moves. Its own tag: it is
+ *  no wall-walk (`walk-deck` is one, for the graph and the courts). */
+export function landMoatStair(level: Level): number {
+  const M = GARDEN.moat;
+  return new PalaceBuilder(level).block(M.x0, M.z1, -22, 870, LADDER.floor - 0.06, 'stone', 'moat-landing').id;
+}

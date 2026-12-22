@@ -145,7 +145,9 @@ describe('the barred gates (I-2)', () => {
 
   it('(1d) no bar meets its frame at an edge only: each side and the head touch it over 0.25 m of depth, or the bar laps it by 5 cm', T, () => {
     // (the Mechanics Lead, 2026-12-22: two boxes that share an edge and no face are where a thin line, or a push out of a solid, may slip by)
-    const solid = (p: Vec3) => L.solids.some((s) => p.x > s.box.min.x && p.x < s.box.max.x && p.y > s.box.min.y && p.y < s.box.max.y && p.z > s.box.min.z && p.z < s.box.max.z);
+    // (by its SHAPE, not its box: gate 1's side posts were round until 65a3d877, and their boxes hid it)
+    const round = (s: Solid, p: Vec3) => { const r = Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2; return Math.hypot(p.x - (s.box.min.x + s.box.max.x) / 2, p.z - (s.box.min.z + s.box.max.z) / 2) < r; };
+    const solid = (p: Vec3) => L.solids.some((s) => p.x > s.box.min.x && p.x < s.box.max.x && p.y > s.box.min.y && p.y < s.box.max.y && p.z > s.box.min.z && p.z < s.box.max.z && (s.shape !== 'cylinder' || round(s, p)));
     const loose = (b: Box3, n: 'x' | 'z'): string[] => {
       const w = n === 'x' ? 'z' : 'x', out: string[] = [], at = (a: number, y: number, d: number) => (n === 'x' ? { x: d, y, z: a } : { x: a, y, z: d });
       // (`out` and `in`: a point just outside the bar's edge, and one 5 cm inside it)
@@ -169,6 +171,14 @@ describe('the barred gates (I-2)', () => {
     // THE CONTROL: gate 8's bar as it was until 65a3d877, exactly as large as the doorway behind it
     const was = loose(box3(-5, 78, 934, 5, 84, 935), 'z');
     expect([was.some((q) => q.startsWith('its low side')), was.some((q) => q.startsWith('its high side')), was.some((q) => q.startsWith('its head'))]).toEqual([true, true, true]);
+    // ... and gate 1's between its ROUND posts (drawn round, so solid round), without the 0.15 m it runs into them
+    const posts = L.solids.filter((s) => s.tag === 'temple-gate-post' && s.box.min.z > 787 && s.box.max.z < 791), g1 = gates.find((g) => g.id === 1)!.bar[0];
+    expect(posts.map((s) => s.shape)).toEqual(['cylinder', 'cylinder', 'cylinder', 'cylinder']);
+    const between = loose(box3(g1.min.x + 0.15, g1.min.y, g1.min.z, g1.max.x - 0.15, g1.max.y, g1.max.z), 'z');
+    expect([between.some((q) => q.startsWith('its low side')), between.some((q) => q.startsWith('its high side'))]).toEqual([true, true]);
+    // ... and the yard wall's two ends stand 0.1 m in the front pair
+    const ends = L.solids.filter((s) => Math.abs(s.box.min.z - 787.8) < 0.05 && Math.abs(s.box.max.z - 788.6) < 0.05 && s.box.max.y > 79 && s.box.max.y - s.box.min.y > 3);
+    expect([ends.some((s) => Math.abs(s.box.max.x - 24.23) < 0.02), ends.some((s) => Math.abs(s.box.min.x - 31.78) < 0.02)]).toEqual([true, true]);
   });
 
   it('(1b) and round it: with a gate shut, walking and dropping never leads from its approach to its far side', T, () => {
