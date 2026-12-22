@@ -343,12 +343,12 @@ function spawnRise(layout: AscentLayout): { y: number; a1y: number } | null {
   return { y: sp.y, a1y: a1.y };
 }
 
-/** The river's width (m) at a course point: the valley's river south of the first arena (1A-2, 5 m), else the layout's. */
-const hasValley = new WeakMap<AscentLayout, boolean>();
+/** The river's width (m) at a course point: the valley's river south of the first arena (1A-2, 5 m), else the layout's.
+ *  (No cache by the layout's identity: a layout edited in place between two builds must read its own values — Sol on #475.
+ *  `hasTightValley` is `tightValley`'s own two null tests, by value: a few finds per call, no allocation.) */
 export function riverWidthAt(layout: AscentLayout, z: number, x?: number): number {
   const a1 = layout.stops.find((q) => q.boss && q.pad);
-  let v = hasValley.get(layout);
-  if (v === undefined) hasValley.set(layout, (v = !!tightValley(layout)));
+  const v = hasTightValley(layout);
   const w = a1?.pad && v && z < a1.pad.z0 + 5 ? VALLEY_RIVER_W : layout.river.width;
   // (BESIDE THE GATE TOWERS — the fort's footings over the bank, FORT_BLUFF: the water's west edge held at
   // FORT_GATE_EDGE, clear of the towers' faces; the east edge where it was, the toll bridge's bearing dry)
@@ -6732,6 +6732,14 @@ export const VALLEY_OPEN = 20;
  * (smoothed over ± 15 m), 12 m wide for 3 m past the gate (walls flush with its posts), ≈ 30 m walkable 18 m on, ≈ 42 m
  * from 38 m on — and always wide enough for the glade.
  */
+/** Whether `tightValley(layout)` is non-null — its own two null tests (the spawn's and the first arena's pads; the road's
+ *  points), read by value on every call; `riverWidth.test.ts` holds the two equal. */
+export function hasTightValley(layout: AscentLayout): boolean {
+  if (!layout.stops.find((s) => s.kind === 'spawn')?.pad || !layout.stops.find((s) => s.boss && s.pad)?.pad) return false;
+  let n = 0;
+  for (const id of ['grove', 'toll-road']) n += layout.paths.find((p) => p.id === id)?.points.length ?? 0;
+  return n >= 2;
+}
 export function tightValley(layout: AscentLayout): TightValley | null {
   const sp = layout.stops.find((s) => s.kind === 'spawn');
   const a1 = layout.stops.find((s) => s.boss && s.pad);
