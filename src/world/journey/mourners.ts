@@ -138,9 +138,9 @@ export const mournersAfterStretch: PostStretchJob = (level, _parts, stretch) => 
   const solidId = fresh('solid', level.solids);
   const decorId = fresh('decor', level.decor);
 
-  // (1) WHAT GOES: the trees with their trunks, and the loose rocks
+  // (1) WHAT GOES: the trees with their trunks, the loose rocks, and an old bamboo stem on the ground itself (the ring keeps its own)
   const mid = (s: Solid): XZ => [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2];
-  const decorGone = new Set(level.decor.filter((d) => (TREES.has(d.kind) || d.kind === 'rock') && nearMourners(d.pos.x, d.pos.z)));
+  const decorGone = new Set(level.decor.filter((d) => ((TREES.has(d.kind) || d.kind === 'rock') && nearMourners(d.pos.x, d.pos.z)) || (d.kind === 'bamboo' && inMourners(d.pos.x, d.pos.z))));
   const felled = [...decorGone].filter((d) => TREES.has(d.kind));
   const solidGone = new Set(
     level.solids.filter((s) => {

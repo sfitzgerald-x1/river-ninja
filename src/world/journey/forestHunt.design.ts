@@ -84,6 +84,10 @@ export const FOREST_DESIGN = {
     { x: 107.5, z: 563.0, r: 9.0 },
     { x: 108.5, z: 569.5, r: 4.5 },
     { x: 110.2, z: 572.6, r: 2.3 },
+    // (the hollow's back: the hunt's ground reaches into it)
+    { x: 114.0, z: 564.5, r: 5.0 },
+    { x: 113.4, z: 569.5, r: 3.6 },
+    { x: 111.8, z: 573.2, r: 1.8 },
     // (the two northern corners of the ronin's floor, 18 × 12 m, which reach past the oval)
     { x: 91.0, z: 574.5, r: 4.5 },
     { x: 103.2, z: 574.7, r: 4.0 },

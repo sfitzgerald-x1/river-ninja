@@ -207,6 +207,8 @@ for (const seed of SEEDS)
 
     it('6. the great tree is the only maple, pine or blossom on the ground', () => {
       expect(L.decor.filter((d) => ['maple', 'pine', 'blossom'].includes(d.kind) && inMourners(d.pos.x, d.pos.z)).map((d) => d.id)).toEqual([R.decor.tree]);
+      // (and no old bamboo stem)
+      expect(L.decor.filter((d) => d.kind === 'bamboo' && inMourners(d.pos.x, d.pos.z)).map((d) => d.id)).toEqual([]);
     });
 
     it('7. the five posts: on open ground, clear of every solid, 2 to 4 m from a front stone and facing it', () => {
@@ -253,6 +255,39 @@ for (const seed of SEEDS)
       }
       expect(held).toEqual([]);
     }, T);
+
+    it('8b. nobody gets wedged among the stones or between them and the rock: from every metre of the graveyard the real player walks away', () => {
+      const alone = (l: Level) => void Object.assign(l, { ...L, spawns: { ...L.spawns, enemies: [] }, checkpoints: [] });
+      const near = L.solids.filter((s) => planDist(s, 112, 563) < 14);
+      const held: string[] = [];
+      let n = 0;
+      for (let x = 109; x <= 118; x += 1)
+        for (let z = 552; z <= 574; z += 1) {
+          if (!inMourners(x, z) || hf.slopeDeg(x, z) > 45 || near.some((s) => planDist(s, x, z) < 0.42)) continue;
+          n++;
+          const r = rig({ x, y: hf.height(x, z) + 0.05, z }, { yaw: 0, settle: 0, level: alone });
+          r.run(30);
+          const from = { ...r.p.pos };
+          let went = 0;
+          for (let k = 0; k < 8 && went < 1.5; k++) {
+            r.run(45, { yaw: -Math.PI / 2 + (k * Math.PI) / 4, down: ['forward'] });
+            went = Math.hypot(r.p.pos.x - from.x, r.p.pos.z - from.z);
+          }
+          if (went < 1.5) held.push(`(${x}, ${z}): ${went.toFixed(2)} m`);
+        }
+      console.log(`MOURNERS seed ${seed}: walked away from ${n} places among the stones`);
+      expect(n).toBeGreaterThan(100);
+      expect(held).toEqual([]);
+    }, T);
+
+    it('the ground is open: no bamboo deeper than 0.3 m anywhere on it', () => {
+      const deep: string[] = [];
+      for (const [x, z] of ground(0.5)) {
+        const d = denseDepth({ level: L, physics: ph }, { x, y: hf.height(x, z), z });
+        if (d > 0.3) deep.push(`${d.toFixed(2)} m at (${x}, ${z})`);
+      }
+      expect(deep).toEqual([]);
+    });
 
     it('9. a risen wisp always finds a place: 7 to 10 m from the player, on the ground, 1 m from every solid', () => {
       const near = L.solids.filter((s) => planDist(s, 102, 563) < 40);
