@@ -34,17 +34,8 @@ export interface FollowOptions {
    *  that are a floor for it while he is on top of them (it only comes nearer). See `tunnelHeadroom`. */
   headroom?: Headroom;
   /** Boxes only the lens may not pass, solid or not: e.g. the leaves of a door in motion (game/doorScreens.ts). It stops as
-   *  far short of them as of a solid (but see `Screen.nearest`), and glides there instead of jumping. One that his shoulder
-   *  is inside of does not count. */
-  screens?: readonly Screen[];
-}
-
-/** A box only the lens may not pass (`FollowOptions.screens`). */
-export interface Screen {
-  box: Box3;
-  /** This screen never brings the lens nearer to his shoulder than this (m), even if the lens then hangs inside the box or
-   *  past it. Left out: as near as a solid may. */
-  nearest?: number;
+   *  far short of them as of a solid, and glides there instead of jumping. One that his shoulder is inside of does not count. */
+  screens?: readonly Box3[];
 }
 
 /** Drawn beams with no solid behind them. */
@@ -281,10 +272,10 @@ export class ThirdPersonCamera implements CameraRig {
     let screen = Infinity;
     if (opts.screens?.length) {
       const way = { x: ideal.x - target.x, y: ideal.y - target.y, z: ideal.z - target.z };
-      for (const { box, nearest } of opts.screens) {
+      for (const box of opts.screens) {
         const cut = segmentBox(target, way, box);
         // (t is 0 only when the target itself is inside the box)
-        if (cut && cut.t > 0) screen = Math.min(screen, Math.max(nearest ?? this.minDistance * 0.5, cut.t * this.distance - 0.3));
+        if (cut && cut.t > 0) screen = Math.min(screen, Math.max(this.minDistance * 0.5, cut.t * this.distance - 0.3));
       }
     }
     if (screen < dist) {

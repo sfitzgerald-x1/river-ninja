@@ -157,8 +157,8 @@ const gates = new GateController(sim, {
   },
 });
 barred?.composeWith(() => gates.refresh()); // one owner of the dynamic-solid list
-// while the leaves move they are not solid: the lens keeps to his side of them all the same
-const doorScreens = new DoorScreens(sim.events, level.forts, () => sim.time);
+// while the leaves shut they are not solid yet: the lens takes them as shut all the same, and glides in
+const doorScreens = new DoorScreens(sim.events, level.forts);
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
