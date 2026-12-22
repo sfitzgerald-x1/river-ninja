@@ -1264,16 +1264,16 @@ export function wayPatches(ways: OrderPoint[]): WayPatch[] {
   });
   return out.sort((a, b) => a.z[0] - b.z[0] || a.x[0] - b.x[0] || a.y[0] - b.y[0]);
 }
-/** One stage of the whole-map order check: from `from`, with every seal closed and the powers of the bosses already beaten
+/** One stage of the whole-map order check: from `from`, in the state `state` and with the powers of the bosses already beaten
  *  (`kit`), is anything past seal `past` reached? `route`: the whole way there; `crosses`: the index in it of the hop's end
  *  that first passes the seal's line (or its last hop, where it ends on the seal itself); `ways`: EVERY place on the
  *  near side, reached without ever leaving it, with a legal hop over the seal's line, whatever the search found first; `patches`: the
  *  same, as patches of touching places. */
-export interface OrderStage { from: string; past: number; kit: Power[]; reached: string | null; route: OrderPoint[]; crosses: number; ways: OrderPoint[]; patches: WayPatch[]; seconds: number; surfaces: number }
+export interface OrderStage { from: string; past: number; /** which seals stand open and which shut */ state: string; kit: Power[]; reached: string | null; route: OrderPoint[]; crosses: number; ways: OrderPoint[]; patches: WayPatch[]; seconds: number; surfaces: number }
 const ORDER_CACHE = new WeakMap<Level, { problems: string[]; stages: OrderStage[] }>();
 /**
- * THE WHOLE-MAP ORDER CHECK (containment re-review, CONTAIN 2): the reach closure over the WHOLE level, every seal
- * closed, from the spawn and from just past each seal in turn (`beyondSeal`'s points 2…11 on the path); nothing past the
+ * THE WHOLE-MAP ORDER CHECK (containment re-review, CONTAIN 2): the reach closure over the WHOLE level, the seals
+ * of the fallen bosses open and the others shut, from the spawn and from just past each seal in turn (`beyondSeal`'s points 2…11 on the path); nothing past the
  * NEXT seal may be reached. EACH STAGE HAS ITS OWN KIT (the lead): the powers of the bosses whose seals lie behind it — of
  * them only Phase changes how far he gets, so no stage up to the Ronin's seal uses the Phase rows, wherever he stands.
  * `grant`: powers added to every stage's kit (a test's: what the same level does for a player who holds them).
@@ -1283,7 +1283,7 @@ export function ascentOrder(level: Level, grant?: Power[]): { problems: string[]
   const hit = grant ? undefined : ORDER_CACHE.get(level);
   if (hit) return hit;
   const sealed = level.forts.filter((f) => f.seal?.length);
-  const seals = sealed.flatMap((f) => f.seal!);
+  const list = (from: number, to: number, what: string) => (to <= from ? '' : `seal${to - from > 1 ? 's' : ''} ${Array.from({ length: to - from }, (_, i) => from + i + 1).join(', ').replace(/, (\d+)$/, ' and $1')} ${what}`);
   // (THE LEVEL's OWN BOUNDS, not a layout's: on the journey today's box ended at z 305, 233 m short of the Ronin's seal, and the
   // stage from past the Empress's to his flooded 0 surfaces and "reached nothing")
   const B = level.bounds;
@@ -1295,6 +1295,10 @@ export function ascentOrder(level: Level, grant?: Power[]): { problems: string[]
   for (let k = 0; k < sealed.length; k++) {
     const t0 = performance.now();
     const from = k === 0 ? 'the spawn' : `past seal ${k}`;
+    // THE STATE HE FINDS (the lead's rule; the arena audit's find): a fallen boss's seal is gone for good (`core/gates.ts`), so the seals
+    // before this stage stand OPEN, and a way back through one and round the outside is looked for; this one and those after it are shut
+    const seals = sealed.slice(k).flatMap((f) => f.seal!);
+    const state = [list(0, k, 'open'), list(k, sealed.length, 'shut')].filter(Boolean).join(', ');
     const kit = [...sealed.slice(0, k).map((f) => POWER_OF_FORT[f.id]).filter((q): q is Power => !!q), ...(grant ?? [])];
     const starts = k === 0 ? [level.spawns.player] : beyondSeal(sealed[k - 1].seal![sealed[k - 1].seal!.length - 1], level).slice(2, 12);
     const search = (within?: (n: { x: number; z: number }) => boolean) => {
@@ -1334,11 +1338,11 @@ export function ascentOrder(level: Level, grant?: Power[]): { problems: string[]
         break;
       }
     }
-    stages.push({ from, past: k + 1, kit, reached, route, crosses, ways, patches, seconds: (performance.now() - t0) / 1000, surfaces: cl.reached.reduce((a, v) => a + v, 0) });
+    stages.push({ from, past: k + 1, state, kit, reached, route, crosses, ways, patches, seconds: (performance.now() - t0) / 1000, surfaces: cl.reached.reduce((a, v) => a + v, 0) });
     // A STAGE THAT NEVER COMES TO ITS OWN SEAL PROVES NOTHING: some surface reached within 8 m of the seal it is held by
     if (!cl.nodes.some((n, i) => cl.reached[i] && Math.hypot(Math.max(S.min.x - n.x, 0, n.x - S.max.x), Math.max(S.min.z - n.z, 0, n.z - S.max.z)) <= 8))
       problems.push(`the whole-map order: from ${from} the reach closure never comes within 8 m of seal ${k + 1} (${stages[stages.length - 1].surfaces} surfaces reached): the stage tests nothing`);
-    if (reached) problems.push(`the whole-map order: from ${from}, every seal closed, with ${kit.length ? kit.join(' and ') : 'no power'}, the reach closure reaches past seal ${k + 1} at ${reached}`);
+    if (reached) problems.push(`the whole-map order: from ${from}, ${state}, with ${kit.length ? kit.join(' and ') : 'no power'}, the reach closure reaches past seal ${k + 1} at ${reached}`);
   }
   const out = { problems, stages };
   if (!grant) ORDER_CACHE.set(level, out);
