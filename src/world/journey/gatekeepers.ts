@@ -4,8 +4,15 @@
 // over the ground before the gate as far as z 709. The ronin is read by the light on his blade, so he stands on the sunlit floor
 // in the yard's south, where the player comes in; the sorcerer hangs behind it over the road, his leash (22 m) over most of that floor.
 // The yard itself — the barn out of the way, the cover — is stables.ts.
-import type { Level } from '../../core/contract';
-import { box3, type Box3 } from '../../core/math';
+import type { BarredGate, EnemySpawn, Level, NinjaClass } from '../../core/contract';
+import { box3, yawOf, type Box3 } from '../../core/math';
+import { Heightfield } from '../../core/terrain';
+import type { StretchRecord } from '../stretch';
+
+/** THE FOUR AND THEIR GATE are on the level, and with them what the yard is for them (stables.ts): roofs nobody stands on, and the ink cache.
+ *  OFF until the ronin, the sorcerer and the return of all four after a death are on main: then this switch turns, and nothing else */
+export const GATEKEEPERS_ON = { on: false };
+const BY = 'the gatekeepers';
 
 export const GATEKEEPERS = {
   /** one group, one court: all four are awake together, and the gate counts them alone */
@@ -62,3 +69,60 @@ export function sunlit(level: Level, sees: (a: { x: number; y: number; z: number
   return sees(p, { x: p.x + (d.x / l) * 160, y: p.y + (d.y / l) * 160, z: p.z + (d.z / l) * 160 });
 }
 
+/** Their classes: the ronin is 'wanderer', a red ninja 'blade'. (Both others are not in this contract yet; the cast goes when they are) */
+const CLASS = { ronin: 'wanderer', sorcerer: 'sorcerer', red1: 'blade', red2: 'blade' } as Record<keyof typeof GATEKEEPERS.posts, string> as Record<keyof typeof GATEKEEPERS.posts, NinjaClass>;
+
+/**
+ * THE FOUR, and the main gate they hold shut (contract: `BarredGate.keepers`). One step of the new valley's build (`newValley.ts`), right
+ * after the stables, on the finished ground. The ink cache is the stables' own (`addStables`, 6.). The four are in the stretch's `replaced`
+ * list; that list has no kind for a gate, so the gate is not (nor are the palace's).
+ * NOTHING OF `GATEKEEPERS` GOES INTO THE LEVEL ITSELF, only copies: a later step may move a level's boxes and points in place (as the lift
+ * does), and a shared one would rise with every build of the same process.
+ */
+export function addGatekeepers(level: Level, stretch?: StretchRecord): void {
+  if (!GATEKEEPERS_ON.on) return;
+  const G = GATEKEEPERS;
+  const hf = new Heightfield(level.terrain);
+  const ground = (x: number, z: number) => hf.height(x, z);
+  /** the lowest and the highest ground under a rectangle, every metre and along its far edges */
+  const range = (r: { x0: number; x1: number; z0: number; z1: number }) => {
+    let min = Infinity, max = -Infinity;
+    const nx = Math.max(1, Math.ceil(r.x1 - r.x0)), nz = Math.max(1, Math.ceil(r.z1 - r.z0));
+    for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) {
+      const y = ground(r.x0 + ((r.x1 - r.x0) * i) / nx, r.z0 + ((r.z1 - r.z0) * j) / nz);
+      min = Math.min(min, y);
+      max = Math.max(max, y);
+    }
+    return { min, max };
+  };
+  const lowest = (q: { min: number }[]) => Math.min(...q.map((r) => r.min)), highest = (q: { max: number }[]) => Math.max(...q.map((r) => r.max));
+
+  // THE FOUR, each facing the road the player comes in by. (The ronin's boxes: y is ignored by the rule; they hold the whole yard)
+  const [fx, fz] = G.comesIn[0];
+  const yard = G.roninGround.map(range);
+  for (const who of ['ronin', 'sorcerer', 'red1', 'red2'] as const) {
+    const { id, at: [x, z] } = G.posts[who];
+    const spawn: EnemySpawn = { id, leg: 4, kind: 'ninja', class: CLASS[who], groupId: G.group, pos: { x, y: ground(x, z), z }, yaw: yawOf({ x: fx - x, y: 0, z: fz - z }) };
+    if (who === 'ronin') (spawn as EnemySpawn & { ground?: Box3[] }).ground = G.roninGround.map((b) => box3(b.x0, lowest(yard) - 1, b.z0, b.x1, highest(yard) + 4, b.z1));
+    // (THE REDS stay in the yard too, or they follow him to the shrine: the ronin's ground by the lead's ruling, for now its larger box alone —
+    //  `guardBox` holds one)
+    if (CLASS[who] === 'blade') { const b = G.roninGround[0]; spawn.guardBox = box3(b.x0, lowest(yard) - 1, b.z0, b.x1, highest(yard) + 4, b.z1); }
+    level.spawns.enemies.push(spawn);
+    if (stretch) (stretch.replaced ??= []).push({ kind: 'enemy', id, by: BY, added: true });
+  }
+
+  // THE GATE. Its court's floor band (floor - 0.5 ... floor + 3) is taken over the fight's floor, the four posts and the gate's sill: the
+  // yard slopes, and the court's rectangle also holds the rock face, which is no floor of it
+  const bar = gateLeaves(level, ground);
+  const floors = [G.floor, { x0: bar[0].min.x, x1: bar[1].max.x, z0: G.gate.z0 - 1, z1: G.gate.z0 }, ...Object.values(G.posts).map(({ at: [x, z] }) => ({ x0: x, x1: x, z0: z, z1: z }))].map(range);
+  const C = G.court;
+  const gate: BarredGate = {
+    id: G.gate.id,
+    bar,
+    court: box3(C.x0, lowest(floors) - 0.5, C.z0, C.x1, highest(floors) + 3, C.z1),
+    groups: [G.group],
+    keepers: true,
+    look: 'doors',
+  };
+  (level.barredGates ??= []).push(gate);
+}
