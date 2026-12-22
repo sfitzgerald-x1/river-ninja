@@ -1,8 +1,9 @@
 // TWO WAYS FROM THE START of the bamboo maze (the user: "offer two paths at the start of the bamboo maze"). On the built level,
 // seeds 1–3:
 //  - both are lit and leave the start's own clearing, each with a lantern within 12 m of the start's shrine;
-//  - they part at once (10 m apart 15 m along), never touch, and meet again before the glade; neither has a dead end on it;
-//  - the second is one flowing curve on dry, gentle, open ground, and longer than the first: a choice, not a short cut;
+//  - they part at once (10 m apart 15 m along), never touch, and meet again only at the first bridge;
+//  - the second is THE SHORT WAY, less than half as long: one flowing curve of three bends on dry, gentle, open ground. The first is
+//    the long one, through the first camp and the lantern glade (what the bamboo between them costs: forestCut.test.ts);
 //  - THE REAL PLAYER walks the second there and back (the first is `forestWay.test.ts`'s).
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
@@ -42,7 +43,10 @@ describe('two ways from the start of the bamboo maze', () => {
       const W1 = FOREST_DESIGN.litWay as readonly string[];
       const end = W1.indexOf(W2[W2.length - 1]);
       expect(end).toBeGreaterThan(0);
-      expect(end).toBeLessThan(W1.indexOf('G'));
+      // (they meet again at the first bridge; the long one goes through the first camp and the lantern glade before it)
+      expect(W1[end + 1], 'just before the first bridge').toBe('B1W');
+      expect(end).toBeGreaterThan(W1.indexOf('G'));
+      expect(W2.slice(1, -1).filter((id) => W1.includes(id)), 'nothing shared between start and bridge').toEqual([]);
       const one = evenly(wayOf(W1.slice(0, end + 1)), 0.5);
       const two = evenly(wayOf(W2), 0.5);
       expect(two[0]).toEqual(one[0]);
@@ -50,7 +54,24 @@ describe('two ways from the start of the bamboo maze', () => {
       const apart = (i: number) => Math.min(...one.map((q) => Math.hypot(q[0] - two[i][0], q[1] - two[i][1])));
       expect(apart(30)).toBeGreaterThan(10);
       for (let i = 30; i < two.length - 40; i++) if (apart(i) < 9) problems.push(`the ways touch at (${two[i][0].toFixed(1)}, ${two[i][1].toFixed(1)})`);
-      expect(len(two)).toBeGreaterThan(len(one) + 20);
+      // THE SHORT WAY: 100 to 140 m, less than half the long one; three bends, and from none of them a view past the next
+      expect(len(two)).toBeGreaterThan(100);
+      expect(len(two)).toBeLessThan(140);
+      expect(len(one)).toBeGreaterThan(2 * len(two));
+      const mid = evenly(two, 1);
+      let sees = 0;
+      for (let i = 0; i < mid.length; i += 3)
+        for (let j = i + 22; j < Math.min(mid.length, i + 60); j += 2) {
+          const d = Math.hypot(mid[j][0] - mid[i][0], mid[j][1] - mid[i][1]);
+          let open = d > sees;
+          for (let k = 1; open && k < 16; k++) {
+            const x = mid[i][0] + ((mid[j][0] - mid[i][0]) * k) / 16;
+            const z = mid[i][1] + ((mid[j][1] - mid[i][1]) * k) / 16;
+            open = mid.slice(Math.max(0, i - 2), j + 3).some((q) => Math.hypot(q[0] - x, q[1] - z) <= 2.8);
+          }
+          if (open) sees = d;
+        }
+      expect(sees, 'm he sees ahead along the short way').toBeLessThan(32);
       const lamps = L.decor.filter((d) => d.tag === 'forest-lantern-lit');
       for (const [k, w] of [one, two].entries()) {
         const near = lamps.filter((d) => Math.hypot(d.pos.x - one[0][0], d.pos.z - one[0][1]) < 12 && Math.min(...w.slice(0, 40).map((q) => Math.hypot(q[0] - d.pos.x, q[1] - d.pos.z))) < 4);
@@ -69,9 +90,11 @@ describe('two ways from the start of the bamboo maze', () => {
         const top = phys.groundHeight(x, z);
         const at = `(${x.toFixed(1)}, ${z.toFixed(1)})`;
         if (prev !== null && Math.abs(top.y - prev) > 0.5) problems.push(`a ${(top.y - prev).toFixed(2)} m step at ${at}`);
-        if (hf.slopeDeg(x, z) > 30) problems.push(`${hf.slopeDeg(x, z).toFixed(0)}° at ${at}`);
-        if (phys.waterAt(x, z)) problems.push(`water at ${at}`);
-        const s = L.solids.find((q) => x > q.box.min.x - 0.6 && x < q.box.max.x + 0.6 && z > q.box.min.z - 0.6 && z < q.box.max.z + 0.6 && q.box.min.y < top.y + 1.8 && q.box.max.y > top.y + 0.3);
+        // (the brook's small bridge: its planks, not the bed under them)
+        const deck = top.solid?.tag === 'bridge';
+        if (!deck && hf.slopeDeg(x, z) > 30) problems.push(`${hf.slopeDeg(x, z).toFixed(0)}° at ${at}`);
+        if (!deck && phys.waterAt(x, z)) problems.push(`water at ${at}`);
+        const s = L.solids.find((q) => q.tag !== 'bridge' && x > q.box.min.x - 0.6 && x < q.box.max.x + 0.6 && z > q.box.min.z - 0.6 && z < q.box.max.z + 0.6 && q.box.min.y < top.y + 1.8 && q.box.max.y > top.y + 0.3);
         if (s) problems.push(`#${s.id} ${s.tag ?? s.material} across it at ${at}`);
         prev = top.y;
       }
@@ -86,7 +109,7 @@ describe('two ways from the start of the bamboo maze', () => {
         const r = driveRoute(sim, player, route.map(([a, b]) => ({ x: a, z: b })), { legTimeout: 20 });
         if (r.failure) problems.push(`the player: ${JSON.stringify(r.failure).slice(0, 120)}`);
       }
-      console.log(`FORK seed ${seed}: the first way ${len(one).toFixed(0)} m, the second ${len(two).toFixed(0)} m; problems ${problems.length}`);
+      console.log(`FORK seed ${seed}: the long way ${len(one).toFixed(0)} m, the short ${len(two).toFixed(0)} m, sees ${sees.toFixed(0)} m ahead; problems ${problems.length}`);
       expect([...new Set(problems)].slice(0, 30)).toEqual([]);
     });
 });
