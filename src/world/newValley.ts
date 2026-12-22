@@ -11,6 +11,7 @@ import { openForestBrook } from './forestBrook';
 import { joinGorgeRiver } from './gorgeRiver';
 import { addStables } from './journey/stables';
 import { NORTH_LIFT, northLift, valleyBanks } from './northLift';
+import { snowCover } from './snowCover';
 import { snowRocks } from './snowRocks';
 import { gorgeEast, VALLEY_GORGE, valleyGorge } from './valleyGorge';
 import { valleyRock } from './valleyRock';
@@ -33,5 +34,6 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   // (OUR ROCKS, on the finished ground; before the stables, whose test counts what follows them)
   snowRocks(level, stretch); // (the lookout at the cliff's edge)
   climbRocks(level, stretch); // (the quick line beside the climb)
+  snowCover(level, stretch); // (the cover rocks, above the cliff and beside shrine 2)
   addStables(level, parts, stretch);
 };
