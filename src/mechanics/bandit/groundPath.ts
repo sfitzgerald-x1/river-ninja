@@ -19,7 +19,7 @@
 import type { Solid } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
-import { isUnstandableTop } from '../shared/kinematics';
+import { isUnstandableTop, onCapAt } from '../shared/kinematics';
 import { MOVE } from '../shared/tuning';
 import { hazardFor, waterAtNear } from './common';
 
@@ -302,7 +302,7 @@ export class GroundPlanner {
         const w = waterAtNear(this.phys, x, z);
         const wet = w ? Math.max(0, w.surfaceY - y) : 0;
         // a tree trunk's (or a ward's) TOP is no floor (shared isUnstandableTop): no cell stands on one
-        const top = Number.isFinite(g.y) && g.y >= t && isUnstandableTop(g.solid);
+        const top = Number.isFinite(g.y) && g.y >= t && (isUnstandableTop(g.solid) || onCapAt(this.phys, x, g.y, z, r, this.height)); // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
         const ok = !top && this.phys.isFree(box) && !hazardFor(this.phys, { x, y, z }, r, this.height) && wet <= this.maxWade;
         const solidTop = !!g.solid && Number.isFinite(g.y) && g.y > t + 0.05;
         if (!c) c = { x, z, y, ok, top: solidTop };
