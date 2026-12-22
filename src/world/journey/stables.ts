@@ -29,9 +29,10 @@ const BY = 'the stables';
 export const STABLES = {
   /** the village's houses by their bodies' centres (the stretched map) */
   gone: { lodging: [45, 699], watchtower: [53.25, 697.25], 'village storehouse': [16, 690] } as Record<string, [number, number]>,
-  kept: { teahouse: { at: [42, 713], tag: 'stable-long' }, farmhouse: { at: [16, 716], tag: 'stable-barn', lower: 0.7, to: [7, 716] } } as Record<string, { at: [number, number]; tag: string; lower?: number; to?: [number, number] }>,
+  kept: { teahouse: { at: [42, 713], tag: 'stable-long' }, farmhouse: { at: [16, 716], tag: 'stable-barn', lower: 0.7, to: [7, 718] } } as Record<string, { at: [number, number]; tag: string; lower?: number; to?: [number, number] }>,
   // (`to`: THE HAY BARN STANDS 9 m WEST of the farmhouse it was: there it hid the gate and the sorcerer from the road, and whoever comes in
-  // is to see all four gatekeepers, the gate and its lock in one picture before the first blow (the forest owner, 2026-12-22))
+  // is to see all four gatekeepers, the gate and its lock in one picture before the first blow (the forest owner, 2026-12-22); and 2 m
+  // north, or its roof's edge just covers the lock from the road)
   // (`lower`: the barn's walls 2.7 m, not 3.4: the rock face's crest, 89.3, must stand 9.5 m over every place he can stand within 50 m
   // (the lead's reach rules, 2026-12-22 09:50); the archer's board on this roof is the highest)
   shed: { name: "the smith's shed", tag: 'stable-shed', at: [42, 726] as [number, number], w: 6, d: 6, h: 3.4 },

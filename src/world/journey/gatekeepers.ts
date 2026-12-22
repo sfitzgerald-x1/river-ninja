@@ -15,8 +15,8 @@ export const GATEKEEPERS = {
     sorcerer: { id: 2251, at: [22, 724] as [number, number], hangs: 4.7 },
     // (off the ronin's floor, on the road behind it: a red in his lane makes him hold his draw — the lead)
     red1: { id: 2252, at: [24, 710] as [number, number] },
-    // (north of the trough: at (35.5, 709.5) a cart hid him from the road, and he stood in the reeds)
-    red2: { id: 2253, at: [33.8, 716] as [number, number] },
+    // (level ground before the long stable, seen from the road beside the others: a cart hid (35.5, 709.5), (33.8, 716) is too steep)
+    red2: { id: 2253, at: [39.5, 706.5] as [number, number] },
   },
   /** the sunlit floor he fights the ronin on: clear, level, at least 5 m wide everywhere (17 × 7.6: west of x 13 the ground breaks away
    *  to the road, up to 23°) */
