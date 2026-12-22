@@ -20,3 +20,5 @@ export { BAMBOO, DECOR_ROCK_MAX_H } from './metrics';
 export { arenasOf, ASCENT, ASCENT_CHECKPOINTS, ASCENT_ROUTE, buildAscent, buildJourney, checkAscentRoute, validateAscent, type AscentOptions } from './ascent';
 export { GREAT_TREE_RADIUS, TRUNK_BASE_RADII, TRUNK_COLUMN_HEIGHT, trunkBaseRadius, trunkVariantIndex } from './trunks';
 export { FORECOURT, forecourtData } from './journey/palace/forecourt';
+export { fortGraph } from './journey/palace/graph';
+export type { FortGraph, FortLink, FortLinkKind, FortSpace, FortSpaceKind } from './journey/palace/graph';
