@@ -50,8 +50,13 @@ export const VALLEY_GORGE = {
   cap: { x0: 93.15, x1: 94.6, y0: 87, y1: 90.6, z0: 657.6, z1: 685, tag: 'gorge-cap' },
   /** the upper river's lip: under the water gate, on the first row behind the wall's face */
   lip: 750,
-  /** the zone's top, m under the water: a body that sinks or swims touches it, one that skims the surface not yet */
-  under: 0.6,
+  /** THE CREVICE between the west face and the fortress tower at x 60 narrows to a body's width: one that fell in hung there over
+   *  the water for 30 s (the movement audit). A rib of the gorge's rock fills it, flush with the tower's front and as high as the
+   *  tower, from x0 (the rock face's crest: `valleyRock.ts`), so no gap and no ledge is left on either side */
+  rib: { x0: 54.7, tag: 'gorge-rib' },
+  /** the zone's top, m OVER the water: a sprinter runs on the surface and never touches a zone under it (`boundaryZoneProblems`,
+   *  `water.ts`: ≥ 0.5) */
+  over: 0.55,
 };
 
 export type ValleyGorgeRecord = { edited: number[]; removed: number[]; standing: string[]; footed: number[]; water: number; zones: number[] };
@@ -183,7 +188,7 @@ export function valleyGorge(level: Level, rec?: StretchRecord): void {
   for (let k = 0; k + 1 < steps.length; k++) {
     const z0 = k === 0 ? G.z0 + 1 : steps[k] - 1;
     const z1 = k + 2 === steps.length ? steps[k + 1] : steps[k + 1] - 1;
-    level.zones.push({ leg: 4, id: ++id, kind: 'deepWater', box: { min: { x: G.west + 1, y: G.bed - 3, z: z0 }, max: { x: gorgeEast(steps[k]) - 1, y: water - G.under, z: z1 } }, tag: G.tag });
+    level.zones.push({ leg: 4, id: ++id, kind: 'deepWater', box: { min: { x: G.west + 1, y: G.bed - 3, z: z0 }, max: { x: gorgeEast(steps[k]) - 1, y: water + G.over, z: z1 } }, tag: G.tag });
     zones.push(id);
     replaced.push({ kind: 'zone', id, by: step, added: true });
   }
@@ -196,6 +201,11 @@ export function valleyGorge(level: Level, rec?: StretchRecord): void {
     b.min.y = G.footing.y;
     footed.push(s.id);
     replaced.push({ kind: 'solid', id: s.id, by: step });
+  }
+  for (const s of level.solids.filter((q) => footed.includes(q.id) && q.tag === 'curtain-tower' && q.box.min.x > G.west && q.box.min.x < G.west + cs + 0.5)) {
+    const sid = level.solids.reduce((m, q) => Math.max(m, q.id), 0) + 1;
+    level.solids.push({ leg: 4, id: sid, box: { min: { x: G.rib.x0, y: G.footing.y, z: s.box.min.z }, max: { x: s.box.min.x, y: s.box.max.y, z: G.z1 + 1 } }, material: 'rock', tag: G.rib.tag });
+    replaced.push({ kind: 'solid', id: sid, by: step, added: true });
   }
 
   // (4) WHAT STOOD THERE: trunks, rocks and decor go; what is built is reported, never moved (the wall and its towers stand)
