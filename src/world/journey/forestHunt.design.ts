@@ -2,32 +2,35 @@
 // own scripts (`shots/forest-maze/scripts/export_forest.py`: hex3final's placement, seed 11, an 18.5 m jittered hex + the D8 nest +
 // three corner hunters). NEW (post-stretch) coordinates, metres. Data only: `forestHunt.ts` builds it on the level.
 export type ForestNodeKind = 'entry' | 'junction' | 'deadEnd' | 'glade' | 'exit';
+/** `island`: a clump of canes at the node's centre, this radius (m); none has one (the user: "I dont like the bamboo in the
+ *  way of the path") */
+export type ForestNode = { id: string; kind: ForestNodeKind; x: number; z: number; r: number; island?: number };
 export const FOREST_DESIGN = {
-  /** the trail graph's nodes: each a clearing of radius `r` (the glade 8 m), an island of canes at a junction's centre */
+  /** the trail graph's nodes: each a clearing of radius `r` (the glade 8 m) */
   nodes: [
     { id: 'S0', kind: 'entry' as ForestNodeKind, x: 22.0, z: 563.0, r: 4.5 },
-    { id: 'J1', kind: 'junction' as ForestNodeKind, x: 10.0, z: 576.0, r: 4.5, island: 1.3 },
-    { id: 'J2', kind: 'junction' as ForestNodeKind, x: -25.0, z: 573.0, r: 4.5, island: 1.3 },
+    { id: 'J1', kind: 'junction' as ForestNodeKind, x: 10.0, z: 576.0, r: 4.5 },
+    { id: 'J2', kind: 'junction' as ForestNodeKind, x: -25.0, z: 573.0, r: 4.5 },
     { id: 'GS', kind: 'junction' as ForestNodeKind, x: -37.0, z: 571.0, r: 4.5 },
     { id: 'GN', kind: 'junction' as ForestNodeKind, x: -37.0, z: 609.0, r: 4.5 },
-    { id: 'J3', kind: 'junction' as ForestNodeKind, x: -21.0, z: 596.0, r: 4.5, island: 1.3 },
-    { id: 'J0', kind: 'junction' as ForestNodeKind, x: 2.0, z: 594.0, r: 4.5, island: 1.3 },
-    { id: 'J4', kind: 'junction' as ForestNodeKind, x: 22.0, z: 586.0, r: 4.5, island: 1.3 },
-    { id: 'J5', kind: 'junction' as ForestNodeKind, x: 47.0, z: 574.0, r: 4.5, island: 1.3 },
-    { id: 'J6', kind: 'junction' as ForestNodeKind, x: 49.0, z: 600.0, r: 4.5, island: 1.3 },
+    { id: 'J3', kind: 'junction' as ForestNodeKind, x: -21.0, z: 596.0, r: 4.5 },
+    { id: 'J0', kind: 'junction' as ForestNodeKind, x: 2.0, z: 594.0, r: 4.5 },
+    { id: 'J4', kind: 'junction' as ForestNodeKind, x: 22.0, z: 586.0, r: 4.5 },
+    { id: 'J5', kind: 'junction' as ForestNodeKind, x: 47.0, z: 574.0, r: 4.5 },
+    { id: 'J6', kind: 'junction' as ForestNodeKind, x: 49.0, z: 600.0, r: 4.5 },
     { id: 'G', kind: 'glade' as ForestNodeKind, x: -52.5, z: 614.0, r: 8.0 },
-    { id: 'BS', kind: 'junction' as ForestNodeKind, x: 1.0, z: 613.0, r: 4.5, island: 1.3 },
-    { id: 'BN', kind: 'junction' as ForestNodeKind, x: 0.5, z: 630.0, r: 4.5, island: 1.3 },
-    { id: 'J8', kind: 'junction' as ForestNodeKind, x: -14.0, z: 609.0, r: 4.5, island: 1.3 },
-    { id: 'J9', kind: 'junction' as ForestNodeKind, x: -34.0, z: 618.0, r: 4.5, island: 1.3 },
-    { id: 'J11', kind: 'junction' as ForestNodeKind, x: -39.0, z: 630.0, r: 4.5, island: 1.3 },
-    { id: 'J12', kind: 'junction' as ForestNodeKind, x: 9.0, z: 641.0, r: 4.5, island: 1.3 },
-    { id: 'J13', kind: 'junction' as ForestNodeKind, x: -20.0, z: 645.0, r: 4.5, island: 1.3 },
-    { id: 'J14', kind: 'junction' as ForestNodeKind, x: -38.0, z: 657.0, r: 4.5, island: 1.3 },
-    { id: 'J16', kind: 'junction' as ForestNodeKind, x: 12.0, z: 659.0, r: 4.5, island: 1.3 },
-    { id: 'J17', kind: 'junction' as ForestNodeKind, x: 42.0, z: 641.0, r: 4.5, island: 1.3 },
-    { id: 'J18', kind: 'junction' as ForestNodeKind, x: 46.0, z: 663.0, r: 4.5, island: 1.3 },
-    { id: 'J19', kind: 'junction' as ForestNodeKind, x: 24.0, z: 669.0, r: 4.5, island: 1.3 },
+    { id: 'BS', kind: 'junction' as ForestNodeKind, x: 1.0, z: 613.0, r: 4.5 },
+    { id: 'BN', kind: 'junction' as ForestNodeKind, x: 0.5, z: 630.0, r: 4.5 },
+    { id: 'J8', kind: 'junction' as ForestNodeKind, x: -14.0, z: 609.0, r: 4.5 },
+    { id: 'J9', kind: 'junction' as ForestNodeKind, x: -34.0, z: 618.0, r: 4.5 },
+    { id: 'J11', kind: 'junction' as ForestNodeKind, x: -39.0, z: 630.0, r: 4.5 },
+    { id: 'J12', kind: 'junction' as ForestNodeKind, x: 9.0, z: 641.0, r: 4.5 },
+    { id: 'J13', kind: 'junction' as ForestNodeKind, x: -20.0, z: 645.0, r: 4.5 },
+    { id: 'J14', kind: 'junction' as ForestNodeKind, x: -38.0, z: 657.0, r: 4.5 },
+    { id: 'J16', kind: 'junction' as ForestNodeKind, x: 12.0, z: 659.0, r: 4.5 },
+    { id: 'J17', kind: 'junction' as ForestNodeKind, x: 42.0, z: 641.0, r: 4.5 },
+    { id: 'J18', kind: 'junction' as ForestNodeKind, x: 46.0, z: 663.0, r: 4.5 },
+    { id: 'J19', kind: 'junction' as ForestNodeKind, x: 24.0, z: 669.0, r: 4.5 },
     { id: 'X1', kind: 'exit' as ForestNodeKind, x: 0.0, z: 679.5, r: 4.5 },
     { id: 'X2', kind: 'exit' as ForestNodeKind, x: 32.0, z: 679.5, r: 4.5 },
     { id: 'D1', kind: 'deadEnd' as ForestNodeKind, x: -22.0, z: 559.5, r: 4.0 },
@@ -38,8 +41,8 @@ export const FOREST_DESIGN = {
     { id: 'D6', kind: 'deadEnd' as ForestNodeKind, x: 56.0, z: 672.0, r: 4.0 },
     { id: 'D7', kind: 'deadEnd' as ForestNodeKind, x: -26.0, z: 666.0, r: 4.0 },
     { id: 'D8', kind: 'deadEnd' as ForestNodeKind, x: -2.0, z: 658.0, r: 4.0 },
-    { id: 'J7', kind: 'junction' as ForestNodeKind, x: 29.0, z: 606.0, r: 4.5, island: 1.3 },
-  ],
+    { id: 'J7', kind: 'junction' as ForestNodeKind, x: 29.0, z: 606.0, r: 4.5 },
+  ] as readonly ForestNode[],
   /** the trails: centre lines (x, z), meandered as drawn; `lit` = the lit way (the way of rest and rewards) */
   trails: [
     { a: 'S0', b: 'J1', lit: true, pts: [[22.0, 563.0], [17.63, 565.33], [16.0, 570.0], [10.0, 576.0]] as [number, number][] },
