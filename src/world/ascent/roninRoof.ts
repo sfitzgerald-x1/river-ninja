@@ -1,11 +1,15 @@
 // THE HOLLOW RONIN's GATEHOUSE ROOF IS NO PLACE TO STAND (the Mechanics Lead's ruling; the Movement Audit): from its flat top, 12 m
 // over his floor, the real player jumped to the ledge outside the fort and walked on past his shut seal, without Phase.
 //  A COPING covers the whole roof — both posts and the lintel over the door — in two slide-off strips (`Solid.slideTop`): the outer
-//  one, and along the inner edge a rib a little higher. The motor sends a sliding body on the way it is already moving; one that
-//  lands from the hillside south of the fort meets the rib and goes back OUT, not into the court.
+//  one, and along the inner edge a rib a little higher.
+//  THE RULE (the lead and the captain, after Sol's review): nobody comes to rest on this roof, and nobody gets from it to the ledge.
+//  A SLIDE INTO THE COURT IS ALLOWED, and is no fault: the motor sheds a body off the nearest side, so one that lands on the court's
+//  half of the rib goes down into the court. That is no way past anything — before the fight the door under this roof stands open, so
+//  the court is already his to walk into; without the coping he can step off that side too; and the seal onward stays shut either way.
+//  He ends on the court's floor and the fight starts as for one who walked in (`roninRoof.test.ts`).
 //  The gatehouse's own three pieces keep every field: flagged themselves, their faces in his court could no longer be run along or
 //  kicked off in his fight.
-// Journey only (today's layout is unchanged); appended after every other solid, so no id moves.
+// Journey only (today's layout is unchanged). Its two stones take the lowest ids no solid of the level has, so none moves.
 import type { Level } from '../../core/contract';
 import { box3 } from '../../core/math';
 
@@ -41,9 +45,11 @@ export function copeRoninRoof(level: Level): number[] {
   const cut = north ? max.z - R.ribDeep : min.z + R.ribDeep;
   const outer = north ? box3(min.x, top, min.z, max.x, top + R.coping, cut) : box3(min.x, top, cut, max.x, top + R.coping, max.z);
   const rib = north ? box3(min.x, top, cut, max.x, top + R.coping + R.rib, max.z) : box3(min.x, top, min.z, max.x, top + R.coping + R.rib, cut);
-  let id = Math.max(0, ...level.solids.map((s) => s.id));
+  const used = new Set(level.solids.map((s) => s.id));
+  let id = 0;
   return [outer, rib].map((box) => {
-    level.solids.push({ id: ++id, box, material: 'stone', tag: R.tag, group: house[0].group, ...(house[0].leg !== undefined ? { leg: house[0].leg } : {}), slideTop: true });
+    do id++; while (used.has(id));
+    level.solids.push({ id, box, material: 'stone', tag: R.tag, group: house[0].group, ...(house[0].leg !== undefined ? { leg: house[0].leg } : {}), slideTop: true });
     return id;
   });
 }
