@@ -46,7 +46,8 @@ class Stroke {
   readonly maxX: number;
   readonly maxZ: number;
   readonly turn:number;
-  constructor(readonly path: LevelPath, readonly i: number, readonly start: number, readonly total: number, radius:number, bend=1) {
+  constructor(readonly path: LevelPath, readonly i: number, readonly start: number, readonly total: number, radius:number, bend=1,
+    private readonly joinStart=false, private readonly joinEnd=false) {
     const a=path.points[i-1], b=path.points[i];
     this.length=Math.hypot(b.x-a.x,b.z-a.z);
     this.dx=(b.x-a.x)/this.length; this.dz=(b.z-a.z)/this.length;
@@ -59,7 +60,9 @@ class Stroke {
     this.maxX=Math.max(a.x,b.x)+r; this.maxZ=Math.max(a.z,b.z)+r;
   }
 
-  // Inset from the edge: positive inside. Square the two open ends.
+  // Inset from the edge: positive inside. Square the two open ends. An end
+  // that joins another branch stays round: squared, both fade out on the
+  // shared point and the tread line is drawn straight across the way.
   inset(x:number,z:number) {
     const a=this.path.points[this.i-1];
     const along=(x-a.x)*this.dx+(z-a.z)*this.dz;
@@ -71,7 +74,7 @@ class Stroke {
     const beyond=Math.max(0,-along,along-this.length);
     const alongPath=this.start+along;
     return Math.min(this.radius+cut-Math.sqrt(beyond*beyond+across*across),
-      alongPath+.18,this.total-alongPath+.18);
+      this.joinStart?Infinity:alongPath+.18,this.joinEnd?Infinity:this.total-alongPath+.18);
   }
 }
 
@@ -79,10 +82,23 @@ export class WalkingPaths {
   private readonly strokes: Stroke[]=[];
   constructor(paths?: readonly LevelPath[],solids:readonly Solid[]=[],private readonly hunt?:Hunt) {
     if (!paths) return;
+    // A forest crossing is 'boards' from node to node, far past its deck.
+    // Tread the ground up to the planks; texture() clips the built deck.
+    if(hunt) paths=paths.map(p=>p.surface==='boards' && hunt.trails.includes(p.id) ? {...p,surface:'earth' as const} : p);
     // The fallback palace also has an A2-floor and a matching lintel, but
     // only Journey has the leg-2 approach. Leave the older bent route alone.
     const approach=paths.find(p=>p.leg===2 && p.id==='court-approach' && p.points.length>1 &&
       p.points.every(q=>q.x===p.points[0].x));
+    // Where the hunt's trails meet each other, or the road at the forest's
+    // edge, the earth runs on. Dead ends keep their square ends.
+    const key=(p:{x:number;z:number})=>`${p.x},${p.z}`;
+    const met=new Map<string,{ends:number;trail:boolean}>();
+    if(hunt) for(const {id,surface,width,points} of paths) if(surface==='earth' && width>0 && points.length>1)
+      for(const p of [points[0],points.at(-1)!]) {
+        const m=met.get(key(p));
+        met.set(key(p),{ends:(m?.ends??0)+1,trail:!!m?.trail || hunt.trails.includes(id)});
+      }
+    const joins=(p:{x:number;z:number})=>{const m=met.get(key(p));return !!m && m.trail && m.ends>1;};
     const crossings=solids.filter(s=>s.tag==='bridge'||s.tag==='ford-paving'||s.tag==='stepping-stone'||s.tag==='temple-step');
     for(const path of paths) {
       if (!(path.width>0)) continue;
@@ -107,6 +123,7 @@ export class WalkingPaths {
         distance.push(distance[i-1]+Math.hypot(b.x-a.x,b.z-a.z));
       }
       const total=distance.at(-1)!;
+      const earth=path.surface==='earth', joinStart=earth && joins(path.points[0]), joinEnd=earth && joins(path.points.at(-1)!);
       // Ease the wider spur into the straight approach during the final
       // quarter turn so its inner shoulder doesn't pull the wash off axis.
       const end=points.at(-1);
@@ -135,7 +152,7 @@ export class WalkingPaths {
           wander=taper*.15*wave*wave*bend;
         }
         const width=join ? T.MathUtils.lerp(approach.width,path.width,T.MathUtils.smoothstep(total-s,1,5)) : path.width;
-        this.strokes.push(new Stroke(clean,i,distance[i-1],total,width*.5*(1+wander),bend));
+        this.strokes.push(new Stroke(clean,i,distance[i-1],total,width*.5*(1+wander),bend,joinStart,joinEnd));
       }
     }
   }
