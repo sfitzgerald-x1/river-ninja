@@ -4,6 +4,7 @@ import { box3 } from '../../core/math';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
 import { mapleLeaves } from './leaves';
+import { gateLeaves } from './gateLeaves';
 import { ground as groundMesh } from './ground';
 
 it('banks leaves at the Thousand Gates, against their posts and on steps in the same wind draw', () => {
@@ -57,5 +58,34 @@ it('banks leaves at the Thousand Gates, against their posts and on steps in the 
   update(eye.set(0, 2, 4), 2);
   expect(mesh.instanceMatrix.array).toBe(buffer);
   mesh.dispose(); mesh.material.dispose(); mesh.geometry.dispose();
+  floor.geometry.dispose(); floor.material.dispose();
+});
+
+it('rejects tread litter where rising ground covers any part of a card', () => {
+  const level = makeTestLevel();
+  // Every centre is at x <= .12, clear of the bank. Only the outer
+  // parts of the uphill cards intersect it, so a centre check won't do.
+  level.terrain = terrainFromFn(-4, -5, .5, 17, 21, x => .88 + x);
+  level.decor = [{ kind: 'torii', id: 1, tag: 'tunnel', yaw: 0, seed: 1, pos: { x: 0, y: 1, z: -3 }, scale: 1 }];
+  level.paths = [{ id: 'thousand-gates-paving', surface: 'stone', width: 2.6,
+    points: [{ x: 0, y: 1, z: -4 }, { x: 0, y: 1, z: -3 }] }];
+  level.solids = [{ id: 1782, leg: 3, material: 'stone', tag: 'temple-step', box: box3(-.25, 0, 2, .25, 1, 2.65) }];
+  const floor = groundMesh(level.terrain, new T.MeshBasicMaterial(), level.solids);
+  const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0, -1, 0));
+  let kept = 0;
+  for (const { pos, buf } of gateLeaves(level, new Heightfield(level.terrain))) {
+    if (pos.z < 2) continue;
+    for (let i = 0; i < buf.length; i += 16) {
+      kept++;
+      const r = buf[i], x = buf[i + 12], y = buf[i + 13], z = buf[i + 14];
+      for (const dx of [-r, 0, r]) for (const dz of [-r, 0, r]) {
+        ray.ray.origin.set(x + dx, 5, z + dz);
+        expect(y).toBeGreaterThan(ray.intersectObject(floor, false)[0].point.y);
+      }
+      expect(y).toBeCloseTo(1.01, 2);
+    }
+  }
+  expect(kept).toBeGreaterThan(0);
+  expect(kept).toBeLessThan(12);
   floor.geometry.dispose(); floor.material.dispose();
 });
