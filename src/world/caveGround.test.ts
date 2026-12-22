@@ -17,7 +17,7 @@ const build = (seed: number, cave: boolean): Level => {
 };
 const finds = (lv: Level) => (lv as Level & { finds?: { id: number }[] }).finds ?? [];
 /** everything that is the cave's own */
-const own = (lv: Level) => [...lv.solids.filter((q) => q.tag?.startsWith('cave-')), ...lv.decor.filter((q) => q.tag === 'cave-candle'), ...(lv.paths ?? []).filter((q) => q.id === 'sakura-cave-way'), ...finds(lv).filter((q) => q.id === 9301)];
+const own = (lv: Level) => [...lv.solids.filter((q) => q.tag?.startsWith('cave-')), ...lv.decor.filter((q) => q.tag === 'cave-candle'), ...(lv.paths ?? []).filter((q) => q.id === 'sakura-cave-way'), ...finds(lv).filter((q) => q.id === 701)];
 
 describe('the floor of the cave behind the watchtower', () => {
   it.each(SEEDS)('seed %i: nine vertices at one height, and nothing else', (seed) => {
