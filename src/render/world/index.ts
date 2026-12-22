@@ -22,6 +22,7 @@ import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
 import { SwingGate } from './gate';
+import { partitionGates, VillageGates } from './villageGates';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
@@ -53,6 +54,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private updateFog?: ReturnType<typeof surveyFog>;
   private grove?: Grove;
   private village?: Village;
+  private villageGates?: VillageGates;
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
   private mistBed?: ReturnType<typeof shrineFog>;
@@ -331,6 +333,11 @@ export class InkWorldRenderer implements WorldRenderer {
       for(const mesh of this.village.meshes) if(mesh.instanceColor) mesh.material=tintedInstances ??= instanceWash();
       this.root.add(...this.village.meshes,...this.village.lights);
     }
+    const { village } = partitionGates(level.barredGates ?? []);
+    if (village) {
+      this.villageGates = new VillageGates(village.entry, village.exit, field, eventTime, events);
+      this.root.add(this.villageGates.mesh);
+    }
     const sites=this.village?.smoke.length?level.decor.concat(this.village.smoke):level.decor;
     this.hearth = campfires(sites,field,camp,toll?.camp);
     if (this.hearth) this.root.add(this.hearth.mesh,this.hearth.lamp);
@@ -464,6 +471,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.leaves?.update(camera.position, time);
     this.hearth?.update(camera.position,time);
     this.village?.update(camera,time);
+    this.villageGates?.update(time);
     const simDt=this.rustle?.update(time);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
@@ -495,6 +503,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.ready = Promise.resolve();
     this.root.removeFromParent();
     this.rites?.dispose(); this.rites = undefined;
+    this.villageGates?.dispose(); this.villageGates = undefined;
     this.rustle?.off(); this.rustle = undefined;
     this.mistBed?.off(); this.mistBed = undefined;
     this.unbindCaches?.(); this.unbindCaches = undefined;

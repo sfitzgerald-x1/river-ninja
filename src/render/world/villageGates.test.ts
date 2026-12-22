@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { afterEach, expect, it } from 'vitest';
-import type { BarredGate } from '../../core/contract';
+import type { BarredGate, GameEvents } from '../../core/contract';
+import { EventBus } from '../../core/events';
 import { partitionGates, VillageGates } from './villageGates';
 
 const court = { min: { x: -38, y: 23, z: 132 }, max: { x: -9, y: 27, z: 154 } };
@@ -18,6 +19,7 @@ function fixture(eventTime?: () => number) {
 }
 afterEach(() => {
   if (!gates) return;
+  gates.dispose();
   gates.mesh.material.uniforms.field.value.dispose();
   gates.mesh.material.dispose(); gates.mesh.geometry.dispose();
 });
@@ -54,6 +56,28 @@ it('uses one opaque batch for both sides, fitting split leaves and all of the li
   expect(seals.sort((a, b) => a - b)).toEqual([-2, -1, 1, 2]);
   expect(doors.toArray()).toEqual([1, 0, 0]);
   expect(grille.toArray()).toEqual([0, 0, 1]);
+});
+
+it('restores mid-swing or cleared without a live event and stops listening on disposal', () => {
+  const bus = new EventBus<GameEvents>();
+  gates = new VillageGates({ ...entry, shutTime: 1.2 }, exit, new T.Texture(), undefined, bus);
+  const { entry: doors, exitGate: grille } = gates.mesh.material.uniforms;
+  gates.restore(id => id === entry.id ? { state: 'shutting', left: .6 } : { state: 'barred' }, 10);
+  expect(doors.value.x).toBeCloseTo(.5);
+  gates.update(11);
+  expect(doors.value.toArray()).toEqual([0, 0, 1]);
+  gates.shut(entry.id, 'open', .9, true);
+  expect(doors.value.toArray()).toEqual([1, 0, 0]);
+  gates.restore(() => ({ state: 'lifted' }), 20);
+  expect(doors.value.toArray()).toEqual([1, 0, 0]);
+  expect(grille.value.toArray()).toEqual([1, 0, 0]);
+  gates.restore(() => null, 0);
+  gates.dispose();
+  bus.emit('barredGate', lift(entry.id));
+  bus.emit('barredGate', lift(exit.id));
+  gates.update(2);
+  expect(doors.value.toArray()).toEqual([1, 0, 0]);
+  expect(grille.value.toArray()).toEqual([0, 0, 1]);
 });
 
 it('uses the event clock, not wall time, for a quiet swing; opening without a clear shows no check', () => {

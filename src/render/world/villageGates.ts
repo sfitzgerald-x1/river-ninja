@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Box3 } from '../../core/math';
 import type { BarredGate, GameEvents } from '../../core/contract';
+import type { EventBus } from '../../core/events';
 
 const sides = [-1, 1];
 const pitch = '#3b241e', iron = '#262323', bronze = '#bf8c4f';
@@ -118,22 +119,53 @@ function opening(gate: BarredGate) {
   return bounds;
 }
 
+// Playback adapter for the proposed village events, pending the shared contract.
+type VillageEvents = GameEvents & {
+  barredGateShut: { gateId: number; pos: Box3['min']; state: 'shutting' | 'shut' | 'open'; shutIn?: number; restored?: boolean };
+};
+type GateState = { state: 'barred' | 'open' | 'shutting' | 'shut' | 'lifted'; left?: number };
+
 export class VillageGates {
   readonly mesh;
   private readonly doors: GateMotion;
   private readonly grille: GateMotion;
   private readonly lifted = new Set<number>();
   private time = 0;
+  private readonly off: (() => void)[] = [];
 
-  constructor(private readonly entry: BarredGate, private readonly exit: BarredGate, field: T.Texture,
-              private readonly eventTime?: () => number) {
+  constructor(private readonly entry: BarredGate & { shutTime?: number }, private readonly exit: BarredGate,
+              field: T.Texture, private readonly eventTime?: () => number, events?: EventBus<GameEvents>) {
     this.mesh = villageTimber(opening(entry), opening(exit), field);
     const u = this.mesh.material.uniforms;
     this.doors = new GateMotion(u.entry.value);
     this.grille = new GateMotion(u.exitGate.value);
+    if (events) this.off.push(
+      events.on('barredGate', e => this.lift(e)),
+      (events as Pick<EventBus<VillageEvents>, 'on'>).on('barredGateShut', e => this.shut(e.gateId, e.state, e.shutIn, e.restored)),
+    );
   }
 
-  shut(id: number, state: 'shutting' | 'shut' | 'open', seconds = .9, restored = false) {
+  /** Rebuild a snapshot without needing to synthesize an event or replay a clear. */
+  restore(stateOf: (id: number) => GateState | null, at: number) {
+    this.lifted.clear();
+    for (const gate of [this.entry, this.exit]) {
+      const motion = gate === this.entry ? this.doors : this.grille;
+      const snap = stateOf(gate.id);
+      const state = snap?.state ?? (gate === this.entry ? 'open' : 'barred');
+      if (state === 'lifted') this.lifted.add(gate.id);
+      motion.move(state === 'open' || state === 'lifted' || state === 'shutting' ? 'open' : 'shut', at, 0);
+      if (state === 'shutting') {
+        const duration = this.entry.shutTime ?? .9;
+        motion.move('shut', at - duration + (snap?.left ?? duration), duration);
+      }
+    }
+    this.update(at);
+  }
+
+  // The renderer owns the geometry, material and shared ink field.
+  dispose() { for (const off of this.off) off(); }
+
+  shut(id: number, state: 'shutting' | 'shut' | 'open', seconds = this.entry.shutTime ?? .9, restored = false) {
     if (id !== this.entry.id || this.lifted.has(id)) return;
     const at = this.eventTime?.() ?? this.time;
     if (state === 'open') this.doors.move('open', at, restored ? 0 : seconds);
@@ -232,6 +264,11 @@ function timberMaterial(field: T.Texture) {
           badge = vec4(position.xy * 2., sign(part.z), motion.z);
           grain = badge.xy * .32;
           p.z = part.z;
+          // From the village, keep the check just ahead of the swinging
+          // stiles until the gap between them is wider than the badge.
+          if (door && p.z > 0.) {
+            p.z += hinge.w * sin(motion.x * 1.57079633) * (1. - smoothstep(.48,.84,motion.x));
+          }
           p.xy = mix(p.xy, vec2(0.,size.z - .62) + position.xy * size.xy * .63, motion.y);
           if (normal.z < .5 || motion.z == 0.) p.xy = vec2(0.);
         } else if (door) {
@@ -244,7 +281,7 @@ function timberMaterial(field: T.Texture) {
           p.z = arm*sin(a) + p.z*cos(a);
         } else {
           p.y -= motion.x * hinge.w;
-          clearance = -hinge.w - p.y;
+          clearance = motion.x >= 1. ? -1. : -hinge.w - p.y;
         }
         vec3 world = hinge.xyz + vec3(p.z,p.y,-p.x);
         vec4 mvPosition = modelViewMatrix * vec4(world,1.);
