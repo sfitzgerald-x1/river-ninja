@@ -53,6 +53,12 @@ export const HUNT_WAVES = { wave: 2, lull: 22, lullTravel: 45 }; // (the user's 
  *     sleeper hears him, now or within `noticed` s: 0.5 = half as long. Nobody notices him: the ordinary lull.
  *  Never reset by a change of ground. Mutable: the bench. */
 export const HUNT_LULL = { lit: 1, dense: 1, noticed: 1.0, travel: true };
+/** THE HUNT PAUSES FOR OTHER ENEMIES (the Mechanics Lead, 2026-12-22): camps, a lone blue or ronin — every enemy POSTED inside the
+ *  bounds that is not the hunt's own (no `ambush.hunt`). While a living one is alert and he is within `near` m of ITS POST no wave opens:
+ *  as in a lull, a warning that has begun runs its course and every other hunter is a shadow. The next wave comes no sooner than `rest` s
+ *  after that ends (a fixed time: neither his travel nor HUNT_LULL shortens it), the ordinary lull since the last wave's last start being
+ *  over as well. Those still alert then count with the strikers: never more than `onHim` together. `on` false: the bench. */
+export const HUNT_PAUSE = { on: true, near: 30, rest: 8, onHim: 5 };
 
 /** BREAKING THE TRUCE COSTS ITS SHELTER (the Mechanics Lead's ruling on the rim dance, be38b68a): for `breakFor` s after
  *  any hit of his DAMAGES or WAKES a hunt member (blade, shuriken, Ink Fire and its splash, an assassination; wherever he
