@@ -100,6 +100,53 @@ describe('the gatekeepers’ line and marks', () => {
     expect(r.line()).toBeNull();
   });
 
+  it('`only`: a keeper\u2019s own men share his group but are neither counted nor marked, also after a reload and after a death', () => {
+    // 101 and 102 are the keepers; 103 follows one of them
+    const yard = () => {
+      const lv = makeLevel(3, { ...GATE, groups: [40], only: [101, 102] });
+      lv.spawns.enemies = [101, 102, 103].map((id, i) => ({ id, kind: 'ninja', pos: { x: i * 2 - 3, y: 0, z: 40 }, yaw: 0, groupId: 40 }));
+      return lv;
+    };
+    const r = rig(null, yard());
+    r.at(0, 36);
+    expect(r.line()).toBe('0/2 [101,102]');
+    r.kill(103);
+    r.run();
+    expect(r.line()).toBe('0/2 [101,102]');
+    r.kill(102);
+    r.run();
+    expect(r.line()).toBe('1/2 [101]');
+    const b = rig(r.save(), yard());
+    b.at(0, 36);
+    expect([b.line(), b.shut()]).toEqual(['1/2 [101]', true]);
+    r.kill(101); // (nobody else: his man, had he lived, would not hold it)
+    r.run(LIFT_CLEAR_S + OPEN_S + 0.2);
+    expect(r.shut()).toBe(false);
+    r.barred.reset([]);
+    for (const id of [101, 102, 103]) (r.sim.actors.find((a) => a.id === id) as Man).life = 30;
+    r.barred.restore();
+    r.run();
+    expect([r.line(), r.shut()]).toEqual(['0/2 [101,102]', true]);
+    r.kill(101);
+    r.kill(102); // (103 lives)
+    r.run(LIFT_CLEAR_S + 0.1);
+    expect(r.shut()).toBe(false);
+  });
+
+  it('two gates of one court and group that wait for different people by `only` do not lift together', () => {
+    const lv = makeLevel(3, { ...GATE, keepers: undefined, groups: [40], only: [101] });
+    lv.barredGates!.push({ ...GATE, id: 8, keepers: undefined, bar: [box3(20, 0, 50, 24, 4, 50.5)], groups: [40], only: [102] });
+    for (const e of lv.spawns.enemies) e.groupId = 40;
+    const r = rig(null, lv);
+    r.at(0, 36);
+    r.kill(101);
+    r.run(LIFT_CLEAR_S + 0.1);
+    expect([r.barred.isOpen(7), r.barred.isOpen(8)]).toEqual([true, false]);
+    r.kill(102);
+    r.run(LIFT_CLEAR_S + 0.1);
+    expect(r.barred.isOpen(8)).toBe(true);
+  });
+
   it('four in one yard, two of whom fall in the same step: the count goes up by two, and the gate lifts once', () => {
     const lv = makeLevel(3, { ...GATE, groups: [40] });
     lv.spawns.enemies = [101, 102, 103, 104].map((id, i) => ({ id, kind: 'ninja', pos: { x: i * 2 - 3, y: 0, z: 40 }, yaw: 0, groupId: 40 }));

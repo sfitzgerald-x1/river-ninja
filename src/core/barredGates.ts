@@ -252,9 +252,11 @@ const inXZ = (p: Vec3, b: Box3): boolean => p.x >= b.min.x && p.x <= b.max.x && 
 /** Do two boxes overlap (faces that only meet do not)? */
 const touches = (a: Box3, b: Box3): boolean => a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y && a.min.z < b.max.z && a.max.z > b.min.z;
 
-/** Two gates of one court: the same box and the same groups. */
+/** The same ids, in any order; absent (everyone in the groups) is only the same as absent. */
+const sameIds = (a?: readonly number[], b?: readonly number[]): boolean => (a && b ? a.every((q) => b.includes(q)) && b.every((q) => a.includes(q)) : a === b);
+/** Two gates of one court: the same box, and they wait for the same people. */
 const sameCourt = (a: BarredGate, b: BarredGate): boolean =>
-  (['x', 'y', 'z'] as const).every((k) => a.court.min[k] === b.court.min[k] && a.court.max[k] === b.court.max[k]) && a.groups.every((q) => b.groups.includes(q)) && b.groups.every((q) => a.groups.includes(q));
+  (['x', 'y', 'z'] as const).every((k) => a.court.min[k] === b.court.min[k] && a.court.max[k] === b.court.max[k]) && sameIds(a.groups, b.groups) && sameIds(a.only, b.only);
 
 /** Are its bars solid with nobody about: at a load, and after a death? */
 const startsShut = (g: Pick<Gate, 'def' | 'open'>): boolean => !g.open && !g.def.shutsBehind;
