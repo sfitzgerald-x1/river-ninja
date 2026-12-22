@@ -419,7 +419,7 @@ class Timber {
   yard(ground: T.BufferGeometry) {
     // Fixed world projection from stables.bake.mjs: the cart tracks follow
     // the road, not the barn when a new layout moves it.
-    const left = 0, start = 677;
+    const left = -6, start = 677, width = 54;
     const pos = ground.attributes.position,
       index = ground.index!,
       seen = new Map<number, number>();
@@ -427,7 +427,7 @@ class Timber {
       const id = index.getX(i),
         dx = pos.getX(id) - left,
         dz = pos.getZ(id) - start;
-      if (dx < 0 || dx > 48 || dz < 0 || dz > 60) continue;
+      if (dx < -2 || dx > width + 2 || dz < -2 || dz > 62) continue;
       for (let j = i; j < i + 3; j++) {
         const k = index.getX(j);
         let n = seen.get(k);
@@ -438,7 +438,7 @@ class Timber {
             Z = pos.getZ(k);
           this.xyz.push(X, pos.getY(k), Z);
           this.rgb.push(1, 1, 1);
-          this.uv.push(T.MathUtils.clamp((X - left) * 32, 2, 1534) / 2048, 1 - T.MathUtils.clamp((Z - start) * 32, 2, 1918) / 2048);
+          this.uv.push(T.MathUtils.clamp((X - left) * 1536 / width, 2, 1534) / 2048, 1 - T.MathUtils.clamp((Z - start) * 32, 2, 1918) / 2048);
         }
         this.decals.push(n);
       }

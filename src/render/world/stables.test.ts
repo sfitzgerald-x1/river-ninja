@@ -149,10 +149,22 @@ it('copies the existing snow triangles instead of creating a raised slab and fre
   expect(mesh.geometry.drawRange.count).toBe(Infinity);
   expect(mesh.geometry.attributes.position.array.slice(-9)).toEqual(new Float32Array(points));
   // The road at x=23 still samples the same cart tracks after moving the barn.
-  expect(mesh.geometry.attributes.uv.getX(mesh.geometry.attributes.uv.count - 3)).toBeCloseTo(23 * 32 / 2048);
+  expect(mesh.geometry.attributes.uv.getX(mesh.geometry.attributes.uv.count - 3)).toBeCloseTo((23 + 6) / 54 * 1536 / 2048);
   expect(yard.meshes.every((m) => m.material === mesh.material)).toBe(true);
   mesh.material.dispose();
   expect(dispose).toHaveBeenCalledOnce();
+});
+
+it('maps both sides of the torii into the straw wash, not its straight western gutter', () => {
+  const floor = new T.BufferGeometry();
+  floor.setAttribute('position', new T.Float32BufferAttribute([-2,76,683, 0,76,685, 2,76,683], 3));
+  floor.setIndex([0,1,2]);
+  const [yard] = stableGeometry(new Set([only('stable-barn')[0]]), floor);
+  const uv = yard.attributes.uv;
+  const row = [0,1,2].map(i => uv.getX(uv.count - 3 + i) * 2048);
+  expect(row[0]).toBeGreaterThan(100);
+  expect(row[1] - row[0]).toBeCloseTo(row[2] - row[1]);
+  floor.dispose(); yard.dispose();
 });
 
 it('does not bind an atlas that arrives after leaving the level', async () => {

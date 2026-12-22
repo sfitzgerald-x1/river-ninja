@@ -176,10 +176,12 @@ try {
       }
     });
     swatch(0, 0, 1536, 1920, (c, w, h) => {
-      const px = 32;
+      // Let the gate road cross x=0. The old west margin ran through
+      // the middle of the approach; a thresholded gradient cut it square.
+      const px = w / 54;
       c.save();
-      c.scale(px, px);
-      c.translate(0, -677);
+      c.scale(px, 32);
+      c.translate(6, -677);
       const road = [
         [0, 683],
         [3, 688],
@@ -273,11 +275,12 @@ try {
         smear(x + Math.cos(a) * q, z + Math.sin(a) * q, 0.02 + r() * 0.157, 0.019 + r() * 0.062, col, r() * pi);
       }
       c.globalAlpha = 0.62;
-      for (let i = 0; i < 3000; i++) {
-        const x = r() * 5.5,
-          z = 701 + r() * 19;
-        if (x > 1.98 && Math.abs(z - 706) > 2.8 && Math.abs(z - 717) > 1) continue;
-        smear(x, z, 0.07 + r() * 0.35, 0.046 + r() * 0.17, r() > 0.68 ? '#958672' : '#c1b5a5', r() * pi);
+      // Hooves fan out from the paddock gate and bunch at the rail.
+      for (let i = 0; i < 1400; i++) {
+        const a = r() * tau, radius = r() ** .72, gate = i % 3 !== 0;
+        const x = (gate ? 2 : -.4) + Math.cos(a) * radius * (gate ? 5.6 : 2.1);
+        const z = (gate ? 708 : 710) + Math.sin(a) * radius * (gate ? 2.6 : 9.4) + .41 * Math.sin(x);
+        smear(x, z, .07 + r() * .34, .046 + r() * .17, r() > .68 ? '#958672' : '#c1b5a5', r() * pi);
       }
       c.globalAlpha = 0.9;
       for (let side of [-1, 1])
@@ -329,27 +332,41 @@ try {
       }
       c.globalCompositeOperation = 'destination-out';
       c.globalAlpha = 1;
-      for (let i = 0; i < 2000; i++) smear(21 + r() * 10, 733 + r() * 5, 0.1 + r() * 0.43, 0.16 + r() * 0.65, '#000', 0);
+      // Punch overlapping snow pockets into the cart ruts. Erode the sides
+      // first, leaving the centre churned several strides farther out. A
+      // broad dab and its chips share a centre, not a row of noisy pixels.
+      for (const exit of [false, true]) {
+        for (let i = 0; i < 1700; i++) {
+          const t = r(), z = exit ? 736 - 13 * t : 681 + 15 * t;
+          const u = r() * 10 - 5, x = u + (exit ? 26 : .69 * (z - 683));
+          const wear = t - .065 * Math.abs(u) + .07 * Math.sin(2 * x + z);
+          if (r() < wear) continue;
+          const s = .04 + Math.max(0, .78 - wear) * (.21 + r() * .46);
+          smear(x, z, s, s * 1.43, '#000', exit ? .24 : -.54);
+          for (let j = 0; j < 6; j++)
+            smear(x + (r() - .5) * s * 3, z + (r() - .5) * s * 4, .02 + s * r() * .34, .04 + r() * s * .5, '#000', r());
+        }
+      }
+      // Broken straws survive out on the snow well beyond the last mud.
+      c.globalCompositeOperation = 'source-over';
+      for (let i = 0; i < 360; i++) {
+        const exit = i % 2, t = Math.sqrt(r()), z = exit ? 734 - t * 9 : 682 + t * 12;
+        const x = (exit ? 26 : .69 * (z - 683)) + (r() - .5) * (3 + 3 * t);
+        const a = r() * pi, len = .07 + .25 * r();
+        line(c, r() < .42 ? '#a8855d' : '#d8b87e', .025 + .018 * r(), [[x,z],[x+len*Math.cos(a),z+len*Math.sin(a)]]);
+      }
       c.restore();
+      // A transparent gutter protects the neighbouring atlas swatches even
+      // at oblique mip levels. The apron is already clear inside it.
+      c.clearRect(0, 0, w, 24);
+      c.clearRect(0, h - 64, w, 64);
+      c.clearRect(0, 0, 24, h);
+      c.clearRect(w - 24, 0, 24, h);
+      // Resume the original atlas stream before the tiled roof swatch.
+      seed = -991536788;
       c.globalCompositeOperation = 'source-atop';
       tooth(c, w, h, 33000);
       c.globalCompositeOperation = 'source-over';
-      // Leave a clear margin so the decal never ends on a straight edge.
-      for (const axis of [0, 1]) {
-        const mask = c.createLinearGradient(0, 0, axis ? 0 : w, axis ? h : 0);
-        for (const [u, v] of [
-          [0, 0],
-          [0.014, 0],
-          [0.071, 1],
-          [0.945, 1],
-          [0.986, 0],
-          [1, 0],
-        ])
-          mask.addColorStop(u, `rgba(0,0,0,${v})`);
-        c.globalCompositeOperation = 'destination-in';
-        c.fillStyle = mask;
-        c.fillRect(0, 0, w, h);
-      }
     });
     // Tile washes continuous across adjacent courses. The drift hangs over
     // the risers in places, leaving pools of exposed slate between patches.
