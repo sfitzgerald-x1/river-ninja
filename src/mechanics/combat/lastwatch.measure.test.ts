@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Actor, EnemySpawn, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
+import { ThirdPersonCamera } from '../../core/camera';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { box3, Rng, yawOf, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
@@ -972,6 +973,20 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
     const log: BenchEvent[] = [];
     sim.events.onAny((type, p) => log.push({ type: type as never, p: p as Record<string, unknown>, time: sim.time }));
     const reactFrames = Math.floor(new Rng(o.seed * 7919 + 17).next() * 4);
+    // A PLAYER WHO DOES NOTHING STILL HAS A CAMERA: the whites' arrival search refuses a point he can see, judged from it. An
+    // emptyInput() leaves it at (0, 0, 0) — in this frame the middle of the court's south wall, looking north — so every
+    // standing row before 2026-12-22 05:05 UTC was judged from there. The game's chase camera, behind the way he faces:
+    // the resume's facing at the shrine, else a facing by seed (five, 72° apart).
+    const cam = new ThirdPersonCamera();
+    const faces = o.entry === 'shrine' ? L.spawns.playerYaw : ((o.seed - 1) % 5) * ((2 * Math.PI) / 5);
+    let camOn = false;
+    const still = (): InputState => {
+      if (!camOn) { cam.snap(player.pos, faces); camOn = true; }
+      cam.follow(player.pos, FIXED_DT, sim.physics);
+      const i = scriptedInput([], [], [], faces);
+      i.cameraPos = { ...cam.position };
+      return i;
+    };
     const bot = decentBot(hintFor())(new Rng(o.seed));
     const queued: InputState[] = [];
     const route = [...R.route, { x: 0, y: 0, z: 20 }];
@@ -1052,7 +1067,7 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
       let inp: InputState;
       // the reds told where he is on the first step (as if he had been seen and then hid): do they reach him there?
       if (o.alertReds && n === 0) for (const r of R5) (r as B).notice(sim.context(emptyInput(), FIXED_DT), { ...o.at! }, 'group');
-      if (o.idle !== undefined && sim.time < o.idle) { sim.step(emptyInput(), FIXED_DT); continue; }
+      if (o.idle !== undefined && sim.time < o.idle) { sim.step(still(), FIXED_DT); continue; }
       const walkTo = (g: Vec3, sprint = false) => alongYaw(player, Math.atan2(g.x - player.pos.x, g.z - player.pos.z), null, sprint ? ['forward', 'sprint'] : ['forward']);
       // EVERY scripted policy goes in through his entry first: a straight line from outside runs along the outside of the walls
       if (!inside && Math.hypot(R.route[0].x - player.pos.x, R.route[0].z - player.pos.z) < 1.0) inside = true;
@@ -1061,7 +1076,7 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
       } else if (policy === 'stand') {
         const tgt = o.at!;
         const d = Math.hypot(tgt.x - player.pos.x, tgt.z - player.pos.z);
-        inp = d > 0.25 ? walkTo(tgt) : emptyInput();
+        inp = d > 0.25 ? walkTo(tgt) : still();
       } else if (policy === 'assassinate' && W.some((w) => !isDead(w) && !awake(w)) && R5.some((r) => !isDead(r))) {
         // straight for the nearest waiting white, ignoring the reds; at 1.6 m the blade (an assassination when prompted)
         const tgt = W.filter((w) => !isDead(w) && !awake(w)).sort((a, b) => Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z) - Math.hypot(b.pos.x - player.pos.x, b.pos.z - player.pos.z))[0];
