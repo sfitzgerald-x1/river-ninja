@@ -16,10 +16,13 @@ import { buildJourney } from './journey';
 import { rig } from '../../mechanics/player/testkit';
 
 describe('the reach table', () => {
-  // FIRST IN THE FILE, building in the parent script's order (today 1, journey 1, today 2, journey 2, …): `landforms.ts`'s
-  // scratch POOL is reused across builds without being cleared, so a build depends on the one before it in the process (main
-  // too: journey seed 2 built after today's seed 2 differs in 621 trunk boxes and ~11,600 decor records) — the parent's pins
-  // were taken in this order; re-pin both when the pool is cleared per build
+  // THE PINS ARE FRESH BUILDS' (the lead's 1ec2c632): every level built in its own fresh module state — PARENT by the parent's
+  // closure (main ce2f6b65) on the parent's fresh builds, one level per process; CROUCH_PINS by this closure on main bb9cc3a4's
+  // fresh builds (`reachPins.repin.test.ts`, REACH_REPIN=1, prints both tables: its crouch-off table equals PARENT exactly).
+  // ORDER NO LONGER MATTERS: with the terrain coder's pool fix (`landforms.ts` zeroes a reused buffer; `buildPure.test.ts`) a
+  // level is its fresh build whatever was built before it in the process, so this test builds in any order. (The earlier pins
+  // for the journey's seed 2 were taken after today's seed 2 in one process, from main's order-dependent build: 18,744 /
+  // 15,192 / 9,516 surfaces then, 18,748 / 15,202 / 9,516 fresh.)
   it('THE FIRST THREE STRETCHES: the closure reaches EXACTLY the parent\'s surfaces round forts 1–3 (Phase off), both layouts, seeds 1–3', { timeout: 1_800_000 }, () => {
     const was = CLOSURE_OPTS.phase, wasC = CLOSURE_OPTS.crouch;
     CLOSURE_OPTS.phase = 'never';
@@ -150,12 +153,11 @@ describe('the reach table', () => {
   });
 });
 
-/** The parent's reached sets (main ce2f6b65's closure.ts, the same domains / starts / gates and seals: `reachedPins`). */
-const PARENT: { today: Record<number, Record<number, string>>; journey: Record<number, Record<number, string>> } = {"today":{"1":{"1":"e0bcb8f3618c9765:18279","2":"93f34c7c63ef41a6:19155","3":"34b48d26d3da1f98:20127"},"2":{"1":"d40762b0a3b457fa:18277","2":"ca186d0cb8c9d3f2:19040","3":"b0338b963a7577c8:19779"},"3":{"1":"5e4aa4a3e4ed7e81:18252","2":"6302e9db1d0549fd:19099","3":"67953813153db6cd:20134"}},"journey":{"1":{"1":"21d37df13083302f:18685","2":"2c42f7a41918e5e6:15151","3":"59878a6ed225b65c:9440"},"2":{"1":"61e01ad4161a1022:18744","2":"8147fa208453dda6:15192","3":"21a52dcfcc265b59:9516"},"3":{"1":"92f0d772e8d005c8:18704","2":"17c1a0403ad09f46:15202","3":"0bb5cebb333e3b69:9581"}}};
-/** With the crouched body (default): the same domains, Phase off (re-taken from fresh builds with the parent's once the
- *  build-order fix is on main). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
+/** The parent's reached sets (main ce2f6b65's closure.ts on its FRESH builds, the same domains / starts / gates and seals: `reachedPins`). */
+const PARENT: { today: Record<number, Record<number, string>>; journey: Record<number, Record<number, string>> } = {"today":{"1":{"1":"e0bcb8f3618c9765:18279","2":"93f34c7c63ef41a6:19155","3":"34b48d26d3da1f98:20127"},"2":{"1":"d40762b0a3b457fa:18277","2":"ca186d0cb8c9d3f2:19040","3":"b0338b963a7577c8:19779"},"3":{"1":"5e4aa4a3e4ed7e81:18252","2":"6302e9db1d0549fd:19099","3":"67953813153db6cd:20134"}},"journey":{"1":{"1":"21d37df13083302f:18685","2":"2c42f7a41918e5e6:15151","3":"59878a6ed225b65c:9440"},"2":{"1":"e1a00d6809593126:18748","2":"3fd2718ccbcf12a6:15202","3":"dda15739d7f9a33b:9516"},"3":{"1":"92f0d772e8d005c8:18704","2":"17c1a0403ad09f46:15202","3":"0bb5cebb333e3b69:9581"}}};
+/** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
  *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six
  *  the parent reached there are the same cells' nodes moved to the cell's centre (the crouched body now fits there) — net + 4;
  *  round fort 2 (today) the ground under the bridges at (− 30, − 57) (#342 … #346; 1.10 … 1.35 m of headroom): + 30; fort 3
  *  and the journey's forts 2–3: unchanged. Nothing the parent reached is lost. */
-const CROUCH_PINS: { today: Record<number, Record<number, string>>; journey: Record<number, Record<number, string>> } | null = {"today":{"1":{"1":"cee4c0285d282bce:18283","2":"9fb1082e24366104:19185","3":"34b48d26d3da1f98:20127"},"2":{"1":"4498319b8335fb59:18281","2":"9a0e495e05ff8400:19070","3":"b0338b963a7577c8:19779"},"3":{"1":"5233bb08936269fa:18256","2":"faf2a7658ec43313:19129","3":"67953813153db6cd:20134"}},"journey":{"1":{"1":"239d5b82103dd43c:18689","2":"2c42f7a41918e5e6:15151","3":"59878a6ed225b65c:9440"},"2":{"1":"7d328eed0e327cfb:18748","2":"8147fa208453dda6:15192","3":"21a52dcfcc265b59:9516"},"3":{"1":"5a3c49a76cea0e75:18708","2":"17c1a0403ad09f46:15202","3":"0bb5cebb333e3b69:9581"}}};
+const CROUCH_PINS: { today: Record<number, Record<number, string>>; journey: Record<number, Record<number, string>> } | null = {"today":{"1":{"1":"cee4c0285d282bce:18283","2":"9fb1082e24366104:19185","3":"34b48d26d3da1f98:20127"},"2":{"1":"4498319b8335fb59:18281","2":"9a0e495e05ff8400:19070","3":"b0338b963a7577c8:19779"},"3":{"1":"5233bb08936269fa:18256","2":"faf2a7658ec43313:19129","3":"67953813153db6cd:20134"}},"journey":{"1":{"1":"239d5b82103dd43c:18689","2":"2c42f7a41918e5e6:15151","3":"59878a6ed225b65c:9440"},"2":{"1":"5777bac17140175f:18752","2":"3fd2718ccbcf12a6:15202","3":"dda15739d7f9a33b:9516"},"3":{"1":"5a3c49a76cea0e75:18708","2":"17c1a0403ad09f46:15202","3":"0bb5cebb333e3b69:9581"}}};
