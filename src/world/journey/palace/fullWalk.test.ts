@@ -63,7 +63,7 @@ const COURTS: Court[] = [
 const SHRINES: { name: string; x: number; z: number; next: number }[] = [
   { name: 'SANMON', x: 30, z: 797, next: 2 },
   { name: 'GARDEN GATE', x: 30, z: 845, next: 4 },
-  { name: 'TERRACE', x: -28, z: 886, next: 6 },
+  { name: 'TERRACE', x: -29, z: 888, next: 6 },
   { name: 'FORECOURT', x: FORECOURT.shrine.x, z: FORECOURT.shrine.z, next: 8 },
 ];
 
@@ -137,7 +137,7 @@ function start(L: Level, at: Vec3, yaw: number, o: { spawns?: EnemySpawn[]; open
   const sim = new Sim(L, { activation: true });
   const warnings: string[] = [];
   const player = components.createPlayer(sim, L) as unknown as Player;
-  const run = { L, sim, player, tracker: new ShrineTracker(shrinesOf(L)), lifts: new Map(), warnings, deaths: new Map(), heals: [], woke: new Map(), topUp: true, pin: null } as unknown as Run;
+  const run = { L, sim, player, tracker: new ShrineTracker(shrinesOf(L), sim.physics), lifts: new Map(), warnings, deaths: new Map(), heals: [], woke: new Map(), topUp: true, pin: null } as unknown as Run;
   // (before the controller: it learns of every lift from the event)
   const heal = THRESHOLD?.ThresholdHeal ? new THRESHOLD.ThresholdHeal(L, sim.events, sim.physics) : null;
   sim.events.on('barredGate', (e) => { if (!run.lifts.has(e.gateId)) run.lifts.set(e.gateId, sim.time); });
@@ -813,7 +813,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
           doing = 'wandering';
           const a = rng.next() * 2 * Math.PI, r = 3 * Math.sqrt(rng.next());
           const q = { x: cp.pos.x + r * Math.sin(a), z: cp.pos.z + r * Math.cos(a) };
-          // (only ground he can walk straight to from the shrine, on its own level: FORECOURT has a wall and the west gap 1.4 m off)
+          // (only ground he can walk straight to from the shrine, on its own level: FORECOURT has a wall 1.9 m off and the west gap beside it)
           if (run.sim.physics.raycast({ ...cp.pos, y: cp.pos.y + 0.6 }, { ...q, y: cp.pos.y + 0.6 }) || Math.abs(ground(L, q.x, q.z, cp.pos.y).y - cp.pos.y) > 0.4 || (sh.name === 'FORECOURT' && q.x < FORECOURT.court.x0 + 1.2)) { run.sim.step(still(run), FIXED_DT); continue; }
           driveRoute(run.sim, run.player, [{ x: run.player.pos.x, z: run.player.pos.z }, q], { legTimeout: 1.5, arrive: 0.4, onStep: () => (who().length ? 'seen' : null) });
           caught = who().length > 0;
