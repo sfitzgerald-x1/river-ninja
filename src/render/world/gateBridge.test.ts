@@ -6,7 +6,7 @@ import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
 import { Forms, gateBridge } from './forms';
 import { bridgeBorders } from './gateBridge';
-import { gateLeaves } from './gateLeaves';
+import { bridgeWindGap, gateLeaves } from './gateLeaves';
 import { mapleLeaves } from './leaves';
 import { ground } from './ground';
 
@@ -103,10 +103,20 @@ it('returns the stone footing only at a high bank and keeps the lane clear', () 
   mesh.geometry.dispose(); mesh.material.dispose();
 });
 
+it('keeps the legacy wind when only the path matches or the sill belongs to another leg', () => {
+  const level = makeTestLevel();
+  level.paths = [path];
+  level.solids = [{ ...slice, tag: 'bridge' }];
+  expect(bridgeWindGap(level)).toBeUndefined();
+  level.solids.push({ ...slice, id: 18, tag: 'bridge-sill', leg: 2 });
+  expect(bridgeWindGap(level)).toBeUndefined();
+});
+
 it('keeps even wind from nearby crowns off the boards throughout its fall', () => {
   const level = makeTestLevel();
   level.terrain = terrainFromFn(25, 332, 1, 17, 17, () => 42);
   level.paths = [path];
+  level.solids = [slice, { ...slice, id: 18, tag: 'bridge-sill', material: 'stone' }];
   level.decor = [33, 34, 35].map((x, id) => ({ kind: 'maple', id, seed: id, yaw: 0, scale: 1, pos: { x, y: 42, z: 340 } }));
   const { mesh, update } = mapleLeaves(level);
   update(new T.Vector3(33, 43, 340), 0);
