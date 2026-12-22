@@ -4,6 +4,8 @@
 //   (2) nothing outside the changed cells moves: solids (by id and box) but the natural rocks and trunks removed, decor but
 //       the items removed, zones, spawns, checkpoints, rivers, paths; south of the fortress (z < 786) the level identical;
 //   (3) the dry moat: its floor flat at 65 from end to end, no water in it.
+// The hillside outside the west walls (`palaceSlope.ts`), the last thing this step does, is off in both levels: what it changes is held piece by
+// piece in `palaceSlope.test.ts`, which also holds that it touches nothing inside the walls.
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
@@ -11,26 +13,29 @@ import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { PALACE_GROUND, PALACE_GROUND_OF, PALACE_GROUND_ON, palaceRectVertex } from './palaceGround';
+import { PALACE_SLOPE_ON } from './palaceSlope';
 import { LEG4_LAKE } from './relief';
 import { jzRect, STRETCH_OF } from './stretch';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
 const T = 2_400_000;
 
-function offBuild(seed: number): Level {
-  PALACE_GROUND_ON.on = false;
+function build(seed: number, ground: boolean): Level {
+  PALACE_GROUND_ON.on = ground;
+  PALACE_SLOPE_ON.on = false;
   try {
     return buildJourney(seed);
   } finally {
     PALACE_GROUND_ON.on = true;
+    PALACE_SLOPE_ON.on = true;
   }
 }
 
 describe('the palace fortress ground (post-stretch)', () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, () => {
-      const off = offBuild(seed);
-      const on = buildJourney(seed);
+      const off = build(seed, false);
+      const on = build(seed, true);
       const rec = PALACE_GROUND_OF.get(on)!;
       expect(rec, 'the palace ground ran').toBeTruthy();
       const t = on.terrain;
