@@ -1,7 +1,8 @@
 // THE HUNTERS' FOREST ON THE BUILT LEVEL (the lead's fd85add8 (6): the design's three measures as tests, on `buildJourney`;
 // seed 1 by default, seeds 1–3 in the long form, the 12 seeds' counts logged):
 //  (i)   FIRST NOTICE: the least-noticed WALK and SPRINT crossings from the stair's top to the climb wake ≥ 1 hunter in
-//        their first 45 m and ≥ 3 in all (the radii: on a trail — within `trailHalf` of one or in a clearing — walk 9 m,
+//        their first 45 m; the walk is noticed by ≥ 3 in all, camps, blues and ronin counted, ≥ 2 of them hunters, the sprint
+//        wakes ≥ 3 hunters (the radii: on a trail — within `trailHalf` of one or in a clearing — walk 9 m,
 //        sprint 14 m; off the trails 12 m / 16 m; nothing is heard inside the glade);
 //  (ii)  COVERAGE: ≥ 65 % of the floor within a walker's off-trail notice (12 m) of some hunter (the lead, for the bigger valley:
 //        quiet ways through the canes are wanted);
@@ -16,9 +17,9 @@ import { describe, expect, it } from 'vitest';
 import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../ascent/journey';
 import { FOREST_DESIGN } from './forestHunt.design';
-import { FOREST_HUNT, FOREST_HUNT_OF, inPolygon } from './forestHunt';
+import { FOREST_HUNT, FOREST_HUNT_OF, huntReach, inPolygon } from './forestHunt';
 import { longForm } from './mode';
-import { grid, leastNoticed, masks, RAD } from './forestHunt.testkit';
+import { both, grid, leastNoticed, masks, noticedOn, RAD, watched } from './forestHunt.testkit';
 
 const T = { timeout: 900_000 };
 const SEEDS = longForm() ? [1, 2, 3] : [1];
@@ -31,14 +32,17 @@ describe("the hunters' forest on the built level", () => {
       const rec = FOREST_HUNT_OF.get(L)!;
       const hunt = L.hunts!.find((q) => q.id === FOREST_HUNT.id)!;
       // the record
+      const ground = new Heightfield(L.terrain);
       const hunters = L.spawns.enemies.filter((e) => e.ambush?.hunt === FOREST_HUNT.id);
       expect(hunters.length).toBe(FOREST_DESIGN.posts.length);
       expect(rec.omitted).toEqual([]);
       for (const e of hunters) {
         expect(e.class).toBe('phantom');
+        // (on the FINISHED ground: steps that run after this one still shape it)
+        expect(Math.abs(e.pos.y - ground.height(e.pos.x, e.pos.z)), `#${e.id} off the ground at (${e.pos.x}, ${e.pos.z})`).toBeLessThan(0.1);
         expect(inPolygon(hunt.bounds, e.pos.x, e.pos.z)).toBe(true);
         // (nobody within 30 m of either end of the crossing, within 24 m under the lookout, or within 20 m of a shrine)
-        for (const [x, z, d] of [[103, 691, 30], [57, 691, 30], [53.5, 662.5, 24], ...L.checkpoints.filter((c) => c.shrine).map((c) => [c.pos.x, c.pos.z, 20])]) expect(Math.hypot(e.pos.x - x, e.pos.z - z), `#${e.id} and (${x}, ${z})`).toBeGreaterThanOrEqual(d);
+        for (const [x, z, d] of [[103, 691, 30], [57, 691, 30], [53.9, 658.5, 28], ...L.checkpoints.filter((c) => c.shrine).map((c) => [c.pos.x, c.pos.z, 20])]) expect(Math.hypot(e.pos.x - x, e.pos.z - z), `#${e.id} and (${x}, ${z})`).toBeGreaterThanOrEqual(d);
       }
       for (const id of FOREST_HUNT.oldIds) expect(hunters.some((e) => e.id === id), `id ${id} re-posted`).toBe(true);
       expect(new Set(L.spawns.enemies.map((e) => e.id)).size).toBe(L.spawns.enemies.length);
@@ -48,7 +52,19 @@ describe("the hunters' forest on the built level", () => {
       const G = grid(L);
       const posts = hunters.map((e) => ({ x: e.pos.x, z: e.pos.z }));
       const S0 = FOREST_DESIGN.nodes.find((n) => n.id === 'S0')!;
-      const walk = leastNoticed(G, masks(G, posts, 'walk'), S0.x, S0.z + 1);
+      // (the lead, 2026-12-22: the quietest WALK is sought with everybody counted — each hunter one, each camp, blue and ronin one)
+      const N = posts.length;
+      const M = both(masks(G, posts, 'walk'), watched(L, G, 'walk'), N);
+      const walk = leastNoticed(G, M, S0.x, S0.z + 1);
+      const met = noticedOn(G, M, walk.points, N);
+      // (for information: the sneak is the stealth the bamboo rewards)
+      const MS = both(masks(G, hunters.map((e) => ({ x: e.pos.x, z: e.pos.z, yaw: e.yaw })), 'sneak'), watched(L, G, 'sneak'), N);
+      const sneak = leastNoticed(G, MS, S0.x, S0.z + 1);
+      const missed = noticedOn(G, MS, sneak.points, N);
+      console.log(
+        `QUIET seed ${seed}: walk ${walk.len.toFixed(0)} m, noticed by ${met.hunters} hunters + ${met.watchers.join(', ') || 'nobody else'}; sneak ${sneak.len.toFixed(0)} m, ${missed.hunters} hunters + ${missed.watchers.join(', ') || 'nobody else'}; ` +
+          `the walk ${walk.points.filter((_, i) => i % 8 === 0).map((q) => `(${Math.round(q.x)}, ${Math.round(q.z)})`).join(' ')}`,
+      );
       const sprint = leastNoticed(G, masks(G, posts, 'sprint'), S0.x, S0.z + 1);
       // (ii) coverage at a walker's off-trail notice; (iii) the pack's reach outside the glade's keep-out
       let floorN = 0;
@@ -69,11 +85,18 @@ describe("the hunters' forest on the built level", () => {
         }
       // (iv) no high top: every solid on the floor, its top over the lowest ground within 1 m round it
       const hf = new Heightfield(L.terrain);
+      const reach = huntReach(L);
       const high: string[] = [];
       for (const s of L.solids) {
         const cx = (s.box.min.x + s.box.max.x) / 2;
         const cz = (s.box.min.z + s.box.max.z) / 2;
         if (!inPolygon(hunt.bounds, cx, cz) || s.tag === 'spur-slit') continue;
+        // (up on the cliff's edge, over the bounds' margin: ≥ 6.8 m sheer over all the maze's ground beside it, out of the
+        // player's reach from below, as forestTops has it: the lookout's ledge is no top of the maze's)
+        let foot = -Infinity;
+        for (let x = s.box.min.x - 1.5; x <= s.box.max.x + 1.5 + 1e-9; x += 0.5)
+          for (let z = s.box.min.z - 1.5; z <= s.box.max.z + 1.5 + 1e-9; z += 0.5) if (reach.has(x, z)) foot = Math.max(foot, hf.height(x, z));
+        if (s.box.max.y - foot >= 6.8) continue;
         // (the ground a body strikes from: the highest ground in the 1 m ring round it — a run gap's face, flush with its rim,
         // is no top over the rim, whatever the channel below)
         let lo = -Infinity;
@@ -92,7 +115,8 @@ describe("the hunters' forest on the built level", () => {
       const sunk = L.decor.filter((d) => d.kind === 'bamboo' && Math.abs(d.pos.x - 4) < 120 && d.pos.z > 520 && d.pos.z < 730 && d.pos.y < hf.height(d.pos.x, d.pos.z) - 0.02);
       expect(sunk.map((d) => `#${d.id} (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) ${(hf.height(d.pos.x, d.pos.z) - d.pos.y).toFixed(2)} m under`)).toEqual([]);
       expect(walk.first45).toBeGreaterThanOrEqual(1);
-      expect(walk.woken).toBeGreaterThanOrEqual(3);
+      expect(met.hunters + met.watchers.length).toBeGreaterThanOrEqual(3);
+      expect(met.hunters).toBeGreaterThanOrEqual(2);
       expect(sprint.first45).toBeGreaterThanOrEqual(1);
       expect(sprint.woken).toBeGreaterThanOrEqual(3);
       expect(cov).toBeGreaterThanOrEqual(0.65);

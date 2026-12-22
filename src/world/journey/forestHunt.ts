@@ -12,7 +12,7 @@
 //    lit way `main`), lanterns, the glade with checkpoint 16 moved there (id kept), the hunters (each facing the entry, a
 //    `hunter-hide` thicket 3 m behind it), and the HUNT (`Level.hunts`): both banks below the cliff, short of the climb
 //    (`climbEdge`), the trails, the clearings, the glade.
-//  - THE POSTS' RULES (the lead's, for lone hunters): ≥ 4 m from a drop over 2 m, ≥ 10 m from the run gap's pit, ≥ 4 m from
+//  - THE POSTS' RULES (the lead's, for lone hunters): ≥ 4 m from a drop over 2 m, ≥ 4 m from
 //    water, ≥ 12 m from the stair's top, ≥ 15 m from the glade's edge and the Village shrine; a post that breaks one moves to
 //    the nearest lawful point within 3 m, else it is OMITTED and recorded (`checks.huntOmitted`), never thrown.
 import { MAX_WALK_SLOPE_DEG, type Decor, type EnemySpawn, type Level, type Solid, type Zone } from '../../core/contract';
@@ -38,7 +38,7 @@ export const FOREST_HUNT = {
   trailHalf: 2.5,
   trailWidth: 3.5,
   /** the posts' rules (the lead, for lone hunters) */
-  post: { drop: 2, dropReach: 4, pit: 10, water: 4, stairTop: 12, gladeEdge: 15, shrine: 20, slope: 35, search: 3 },
+  post: { drop: 2, dropReach: 4, water: 4, stairTop: 12, gladeEdge: 15, shrine: 20, slope: 35, search: 3 },
   /** a hunter's hide: a thicket this far behind it, this wide */
   hide: { behind: 3, size: 5 },
   /** the thick bamboo on the gorge's east rim: a record of its own with no hunter in it (x, z) */
@@ -152,7 +152,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   }
   level.solids = level.solids.filter((s) => !retireSolid(s));
   // (and bamboo just OUTSIDE the bounds that the post-stretch ground edit buried — the west foot's face rises over the old
-  // loop's shelf groves: a stem whose base lies more than 2 cm under the final ground within 45 m of the bounds)
+  // loop's shelf groves: a stem whose base lies more than 2 cm under the final ground within 60 m of the bounds)
   const nearBounds = (x: number, z: number) => {
     let d = Infinity;
     for (let i = 0; i < bounds.length; i++) {
@@ -162,7 +162,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       const t = Math.max(0, Math.min(1, ((x - a.x) * (b.x - a.x) + (z - a.z) * (b.z - a.z)) / L2));
       d = Math.min(d, Math.hypot(x - (a.x + (b.x - a.x) * t), z - (a.z + (b.z - a.z) * t)));
     }
-    return d <= 45;
+    return d <= 60;
   };
   const buried = (d: Decor) => d.kind === 'bamboo' && !inside(d.pos.x, d.pos.z) && d.pos.y < th(d.pos.x, d.pos.z) - 0.02 && nearBounds(d.pos.x, d.pos.z);
   // (bamboo decor inside the HUNT's bounds goes — World Art's canes scatter there (the lead's canes ruling); the torii and the
@@ -419,8 +419,6 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     replaced('checkpoint', cp16.id);
   }
   // (4) THE HUNTERS
-  const pitBoxes = level.solids.filter((s) => s.tag === 'runnable' && inside(cx(s.box), cz(s.box)));
-  const pit = pitBoxes.length ? { x0: Math.min(...pitBoxes.map((s) => s.box.min.x)), x1: Math.max(...pitBoxes.map((s) => s.box.max.x)), z0: Math.min(...pitBoxes.map((s) => s.box.min.z)), z1: Math.max(...pitBoxes.map((s) => s.box.max.z)) } : null;
   const shrines = level.checkpoints.filter((c) => c.shrine);
   const P = F.post;
   const wetNear = (x: number, z: number) => {
@@ -434,7 +432,6 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     if (Math.hypot(x - S0.x, z - S0.z) < P.stairTop) return "the stair's top";
     if (Math.hypot(x - GLADE.x, z - GLADE.z) < GLADE.r + P.gladeEdge) return 'the glade';
     if (shrines.some((c) => Math.hypot(x - c.pos.x, z - c.pos.z) < P.shrine)) return 'a shrine';
-    if (pit && Math.hypot(Math.max(0, pit.x0 - x, x - pit.x1), Math.max(0, pit.z0 - z, z - pit.z1)) < P.pit) return "the run gap's pit";
     if (wetNear(x, z)) return 'water';
     if (dropWithin(hf, x, z, 0, P.dropReach, th(x, z)).drop > P.drop) return 'a drop';
     const y = th(x, z);

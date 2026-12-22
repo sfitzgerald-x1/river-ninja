@@ -4,6 +4,7 @@
 import { expect } from 'vitest';
 import type { Level } from '../../core/contract';
 import { Heightfield } from '../../core/terrain';
+import { PhysicsWorld } from '../../core/physics';
 import { FOREST_HUNT, huntReach } from './forestHunt';
 
 export const RAD = { walk: [9, 12], sprint: [14, 16], sneak: [3, 3] } as const;
@@ -178,4 +179,50 @@ export function leastNoticed(G: Grid, M: bigint[], sx: number, sz: number, to: {
   }
   return { len, first45, woken: pop(seen), points: path.map((u) => ({ x: G.x0 + (u % G.C) + 0.5, z: G.z0 + Math.floor(u / G.C) + 0.5 })) };
 }
-
+/** WHO ELSE WATCHES THE MAZE (the lead: "a walk that meets a camp and a blue is not quiet"): the camps, blues and ronin below the
+ *  cliff, one group each, where they are to stand and look. PLANNED: they come with their own commit; from then on the level says it. */
+export const WATCHERS: readonly { name: string; eyes: readonly { x: number; z: number; to: readonly [number, number]; range: number }[] }[] = [
+  { name: 'camp 1', eyes: [{ x: -24, z: 598, to: [-25, 584], range: 16 }, { x: -18, z: 594, to: [-14, 609], range: 16 }] },
+  { name: 'camp 2', eyes: [{ x: 28, z: 640.5, to: [9, 641], range: 16 }, { x: 25, z: 643.5, to: [25, 630], range: 16 }, { x: 28, z: 636.5, to: [42, 641], range: 16 }] },
+  { name: 'camp 3', eyes: [{ x: 95, z: 612.5, to: [90, 628], range: 14 }] },
+  { name: 'blue 1', eyes: [{ x: -8, z: 577, to: [10, 576], range: 14 }] },
+  { name: 'blue 2', eyes: [{ x: 66, z: 630, to: [56, 642], range: 14 }] },
+  { name: 'the ronin at the side trail', eyes: [{ x: 7, z: 593.3, to: [18, 588], range: 14 }] },
+  { name: 'the ronin before shrine 2', eyes: [{ x: 0.5, z: 622, to: [1, 613], range: 14 }] },
+  { name: 'the ronin past the glade', eyes: [{ x: -37.8, z: 633.7, to: [-50, 621], range: 14 }] },
+];
+/** Per cell, the watchers (one bit each, in their order) who SEE him there (the shared perception's rules: the range, 50° to each
+ *  side of where they look, a clear line; within 6 m in the thick growth) or hear him (3 m at a walk, 10 m at a sprint). */
+export function watched(L: Level, G: Grid, pace: 'walk' | 'sprint' | 'sneak'): bigint[] {
+  const phys = new PhysicsWorld(L);
+  const out: bigint[] = new Array(G.C * G.R).fill(0n);
+  const ear = { walk: 3, sprint: 10, sneak: 0 }[pace];
+  WATCHERS.forEach(({ eyes }, bit) => {
+    for (const e of eyes) {
+      const eye = { x: e.x, y: phys.terrainHeight(e.x, e.z) + 1.6, z: e.z };
+      const n = Math.hypot(e.to[0] - e.x, e.to[1] - e.z);
+      const [fx, fz] = [(e.to[0] - e.x) / n, (e.to[1] - e.z) / n];
+      for (let r = 0; r < G.R; r++)
+        for (let c = 0; c < G.C; c++) {
+          const k = r * G.C + c;
+          if (!G.floor[k]) continue;
+          const [dx, dz] = [G.x0 + c + 0.5 - e.x, G.z0 + r + 0.5 - e.z];
+          const d = Math.hypot(dx, dz);
+          if (d > e.range) continue;
+          let on = d <= ear;
+          if (!on && d <= (G.onTrail[k] ? e.range : 6) && (d < 0.3 || (dx * fx + dz * fz) / d >= Math.cos((50 * Math.PI) / 180)))
+            on = [1.6, 0.9, 0.35].some((h) => phys.lineOfSight(eye, { x: e.x + dx, y: G.h[k] + h, z: e.z + dz }));
+          if (on) out[k] |= 1n << BigInt(bit);
+        }
+    }
+  });
+  return out;
+}
+/** two sets of masks as one: the second's bits after the first's `n` */
+export const both = (a: bigint[], b: bigint[], n: number): bigint[] => a.map((m, k) => m | (b[k] << BigInt(n)));
+/** who noticed him along a route: how many of the first `n` bits (the hunters), and which watchers */
+export function noticedOn(G: Grid, M: bigint[], points: readonly { x: number; z: number }[], n: number): { hunters: number; watchers: string[] } {
+  let all = 0n;
+  for (const q of points) all |= M[Math.floor(q.z - G.z0) * G.C + Math.floor(q.x - G.x0)];
+  return { hunters: pop(all & ((1n << BigInt(n)) - 1n)), watchers: WATCHERS.filter((_, i) => all & (1n << BigInt(n + i))).map((w) => w.name) };
+}
