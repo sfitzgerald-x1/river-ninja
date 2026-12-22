@@ -99,7 +99,11 @@ describe('the palace fortress ground (post-stretch)', () => {
         if (!q) note(`solid #${s.id} ${s.tag ?? ''} missing`);
         else if (JSON.stringify(q) !== JSON.stringify(s)) note(`solid #${s.id} ${s.tag ?? ''} changed`);
       }
-      if (onM.solids.length !== offM.solids.length - removed.size) note('a solid added');
+      // (only the removals that stand in the "off" build: a rock the palace's own clearing already took there is not counted
+      // twice — the world coder's report on ae041589)
+      const offIds = new Set(offM.solids.map((so) => so.id));
+      const removedHere = [...removed].filter((i) => offIds.has(i)).length;
+      if (onM.solids.length !== offM.solids.length - removedHere) note('a solid added');
       const onDecor = new Set(onM.decor.map((d) => JSON.stringify(d)));
       let decorGone = 0;
       for (const d of offM.decor)
