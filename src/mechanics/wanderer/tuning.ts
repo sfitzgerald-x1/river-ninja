@@ -15,7 +15,7 @@ export const WANDERER = {
     tell: 0.75,
     lockAt: 0.5,
     speed: 26,
-    minRange: 5,
+    minRange: 3.5, // never from the close cut's range: two moves at two distances
     maxRange: 10,
     past: 3, // m he slides beyond where the player stood
     minPast: 1, // m of clear ground beyond the player without which he does not start
@@ -23,13 +23,16 @@ export const WANDERER = {
     halfWidth: 0.85, // of the steel, about the line through the player (the player's own body adds to it)
     lead: 0.65, // m the blade reaches ahead of his centre
     knockback: 6,
-    recover: 1.2, // his back is turned and the guard is down
+    recover: 1.2, // DODGED: his back is turned and the guard is down
+    recoverHit: 0.5, // it LANDED: he is ready again before the player is
   },
   // range: the blade tip as Characters measured it (1.522 m ahead at 0.28 of the swing); in the lunge it reaches 1.49 m to
   // his right, past the hurt lane's 1.30 m, so nothing is hurt beyond the steel
-  cut: { tell: 0.5, active: 0.1, recover: 0.7, start: 2.4, stand: 1.4, stepIn: 0.8, stepSpeed: 4, range: 1.52, arcDeg: 120, damage: 1, knockback: 7 },
-  /** After a cut he steps back to win the distance for a draw. */
-  backstep: { dist: 3.5, time: 0.4, cooldown: 4, minDist: 1.5 },
+  cut: { tell: 0.5, active: 0.1, recover: 0.7, recoverHit: 0.3, start: 2.4, stand: 1.4, stepIn: 0.8, stepSpeed: 4, range: 1.52, arcDeg: 120, damage: 1, knockback: 7 },
+  /** AN EXCHANGE ENDS WITH A LEAP BACK, guard up, to his draw's distance: when an opening has run its time or he has taken
+   *  `blows` in it, a heavy or a spin counting for `heavyBlows` (a guard break's own blow not counted). Once, then he must
+   *  attack before the next. Boxed in, he guards. */
+  leap: { blows: 2, heavyBlows: 2, toGap: 6.5, maxDist: 5.5, minDist: 1.5, time: 0.45, height: 0.7, within: 5, thenMin: 0, thenMax: 0.15 },
   /** THE GUARD: up only between attacks while he is fighting; a light swing or a shuriken from the front is stopped. */
   guard: {
     arcDeg: 60, // half-angle about his facing
@@ -37,8 +40,14 @@ export const WANDERER = {
     answerCount: 2, // blocks …
     answerWithin: 1.2, // … inside this many s make him answer with the cut (which drops the guard)
     breakTime: 1.2, // s staggered by a guard breaker
-    breakImmunity: 2, // s after a stagger in which another breaker lands in full but does not stagger him again
-    turnRate: 4, // rad/s near the player: slow enough to get round
+    // ONE PUNISH AN EXCHANGE (the lead's rule): after any opening in which he was struck he is BRACED until he has made his
+    // next attack, or this long. A
+    // breaker from the front then does the heavy samurai's quarter, and he skids back and holds.
+    bracedMax: 4,
+    bracedMul: 0.25,
+    skid: { dist: 1.6, time: 0.25 },
+    turnRate: 4, // rad/s within `near` m of the player: slow enough to get round
+    near: 5,
   },
   turnRate: 10,
   /** SHURIKEN: at a player who is leaving (at most `perEscape`), or one who stands where he cannot get to. */
@@ -63,8 +72,12 @@ export const WANDERER = {
   flinchTime: 0.2,
   flinchImmunity: 0.9,
   finishHpFrac: 0.5, // finishable while staggered or down at or below this health
-  decideMin: 0.5,
-  decideMax: 0.9,
+  /** …while a fighting enemy is within `mates` m of the player (a red throws from 8 to 18 m). */
+  standOffAt: { near: 8, far: 11, mates: 18 },
+  decideMin: 0.9, // he waits on guard: the player must read him, not outpace him
+  decideMax: 1.7,
+  /** s more he waits after a blow of his LANDED (his answers to blocks too): the player gets up and has time to think. */
+  afterHit: 4.2, // (measured, 60 fights: a masher loses 4 of 6 hearts at the median, lives past 20 s in 60 of 60, never kills him in 30 s)
   /** TWO RONIN: one attack at a time. */
   pair: { within: 30, gap: 0.4, ringMin: 5, ringMax: 6.5, behindDeg: 60 },
 } as const;
@@ -99,10 +112,15 @@ export const WANDERER_AI = {
   progress: 0.4,
   routeFor: 3,
   perchMove: 1, // m the player may shift and still count as standing there
-  standOff: { near: 7, far: 9 }, // m he keeps from under a perch he cannot get up to
+  standOff: { near: 7, far: 13 }, // m he keeps from under a perch he cannot get up to (as far as he needs to see over its edge)
   footstep: 0.28,
 } as const;
 
 /** The two numbers the lead's four measured rows decide (health 70 / 90, the slash at 1 / 2 hearts): one value for every
  *  ronin in the game. Mutable so that the bench and the test page can switch rows; read at spawn and at the cut. */
 export const WANDERER_ROW: { hp: number; drawDamage: number } = { hp: 70, drawDamage: 1 };
+
+/** Being measured. staysBraced: only a DODGED attack of his ends the brace; one that landed renews it. standsBy: while another
+ *  enemy is fighting the player within 8 m of him, he keeps to his guard `standOffAt` m away and starts nothing of his own (he
+ *  still answers two blocked cuts). */
+export const WANDERER_TRY = { staysBraced: true, standsBy: true };

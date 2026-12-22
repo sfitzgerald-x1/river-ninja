@@ -2,6 +2,7 @@
 // reaction in five missed). Nothing in the game imports this file.
 import type { AbilityId, CharacterView, EnemySpawn, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
 import { arena, flatLevel, solid } from '../archer/testkit';
 import { box3, type Vec3 } from '../../core/math';
 import { decentBot, hintFor, spamBot, type BotMaker } from '../combat/bench';
@@ -34,10 +35,23 @@ export const guardBreaker =
     };
   };
 
-export type Fighter = 'reader' | 'lights' | 'masher';
+export type Fighter = 'reader' | 'lights' | 'masher' | 'heavies' | 'runner';
+/** Nothing but heavy strokes, never a dodge: the other button to mash. */
+const heavyMash: BotMaker = (rng) => {
+  const bot = spamBot(rng);
+  return (s) => {
+    const i = bot(s);
+    const pr = i.pressed as Record<string, boolean>;
+    if (pr.attack) {
+      pr.attack = i.down.attack = false;
+      pr.heavy = i.down.heavy = true;
+    }
+    return i;
+  };
+};
 export interface FightOptions {
   seed: number;
-  scene: 'alone' | 'reds';
+  scene: 'alone' | 'reds' | 'reds only';
   hearts: number;
   /** hearts already lost at the start */
   down?: number;
@@ -66,6 +80,16 @@ export interface FightRow {
   thrown: number;
   thrownHits: number;
   openings: number[];
+  /** his first attack of the fight, and when it began (s) */
+  /** from full health: what the first guard break and its whole stagger took, as a share of his health */
+  firstBreak: number;
+  /** hearts the ronin took, and the others */
+  byHim: number;
+  byOthers: number;
+  /** the player still lived 20 s in (or had won) */
+  alive20: boolean;
+  first: 'draw' | 'cut' | 'throw' | 'none';
+  firstAt: number;
 }
 
 export function fight(o: FightOptions): FightRow {
@@ -74,7 +98,9 @@ export function fight(o: FightOptions): FightRow {
   const jitter = { x: Math.sin(turn) * 1.5, z: Math.cos(turn) };
   const start: Vec3 = { x: jitter.x, y: 0.01, z: -5.5 };
   const S = (id: number, cls: 'wanderer' | 'blade', x: number, z: number): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: { x, y: 0, z }, yaw: Math.PI, groupId: 9 });
-  const w = arena(o.scene === 'alone' ? [S(50, 'wanderer', 0, 5 + jitter.z)] : [S(50, 'wanderer', 0, 6), S(61, 'blade', -3, 4.5), S(62, 'blade', 3, 4.5)], start, { level: clearing() });
+  // (an enemy's id decides his random choices: a fresh one every fight, or a whole row opens the same way)
+  const id = 100 + o.seed * 7;
+  const w = arena(o.scene === 'reds only' ? [S(id, 'wanderer', 0, 70), S(id + 1, 'blade', -3, 4.5), S(id + 2, 'blade', 3, 4.5)] : o.scene === 'alone' ? [S(id, 'wanderer', 0, 5 + jitter.z)] : [S(id, 'wanderer', 0, 6), S(id + 1, 'blade', -3, 4.5), S(id + 2, 'blade', 3, 4.5)], start, { level: o.who === 'runner' ? flatLevel() : clearing() });
   const health = (w.player as unknown as { health: { hp: number; max: number } }).health;
   health.max = o.hearts;
   health.hp = o.hearts - (o.down ?? 0);
@@ -83,22 +109,25 @@ export function fight(o: FightOptions): FightRow {
   const r = w.enemies[0] as WandererActor;
   w.run(0.1);
   w.alertAll();
+  if (o.scene === 'reds only') r.retire(w.ctx()); // (the baseline: he is out of it)
   const eye = new GameEye(w.sim.physics, w.player, 0);
   // the cut: he waits for the blow. The draw: he answers the LANE, which shows once his line is fixed, 0.25 s ± 0.04 later —
   // not a guess from where the settle began (he keeps walking meanwhile, so the blade arrives sooner than that)
   const cut = beforeBlow(0.15, 'in');
-  const notice: Notice = o.who === 'masher' ? () => null : (k) => (k.enemy.anim === 'windup' && rushing(k.id) ? { at: k.shownAt + WANDERER.draw.lockAt + 0.25 + (k.u * 2 - 1) * 0.04, way: o.way ?? 'left' } : cut(k));
+  const notice: Notice = o.who === 'masher' || o.who === 'heavies' ? () => null : (k) => (rushing(k.id) ? { at: k.shownAt + WANDERER.draw.lockAt + 0.25 + (k.u * 2 - 1) * 0.04, way: o.way ?? 'left' } : cut(k));
   const rushing = (id: number) => id === r.id && (r.debug().action === 'drawTell' || r.debug().action === 'lunge');
-  const swords = o.who === 'masher' ? spamBot : o.who === 'lights' ? decentBot(hintFor()) : guardBreaker(decentBot(hintFor()));
+  const swords = o.who === 'masher' ? spamBot : o.who === 'heavies' ? heavyMash : o.who === 'lights' ? decentBot(hintFor()) : guardBreaker(decentBot(hintFor()));
   const bot = fighterBot({
     eye, seed: o.seed, physics: w.sim.physics, view: viewOf(w.enemies), notice, swords,
     windupWithin: (v) => (v.ninjaClass === 'wanderer' && v.telegraph === 'rush' ? 12 : 3.2),
     blowAt: (k) => (k.view.telegraph === 'rush' ? k.shownAt + k.duration + (k.distance - 1) / 26 : k.shownAt + k.duration),
   });
-  const row: FightRow = { won: false, died: false, time: 0, lost: 0, blocks: 0, blockRate: 0, breaks: 0, heavies: 0, draws: 0, punished: 0, drawHits: 0, cuts: 0, thrown: 0, thrownHits: 0, openings: [] };
+  const row: FightRow = { won: false, died: false, time: 0, lost: 0, blocks: 0, blockRate: 0, breaks: 0, heavies: 0, draws: 0, punished: 0, drawHits: 0, cuts: 0, thrown: 0, thrownHits: 0, openings: [], first: 'none', firstAt: NaN, firstBreak: NaN, alive20: true, byHim: 0, byOthers: 0 };
+  let breakFrom = -1;
   let seen = w.log.length;
   let landed = 0;
   let hitThisOpening = false;
+  let hpBefore = r.hp();
   const t0 = w.sim.time;
   while (w.sim.time - t0 < (o.seconds ?? 90)) {
     const events = w.log.slice(seen);
@@ -113,14 +142,26 @@ export function fight(o: FightOptions): FightRow {
           row.punished++;
         }
       }
+      if (e.type === 'hit' && p.targetId === w.player.id) row[p.attackerId === r.id ? 'byHim' : 'byOthers'] += p.damage ?? 0;
       if (e.type === 'hit' && p.targetId === w.player.id && p.attackerId === r.id && (p.damage ?? 0) > 0) {
         if (p.kind === 'enemyRush') row.drawHits++;
         if (p.kind === 'enemyShuriken') row.thrownHits++;
       }
     }
     if (r.debug().action !== 'spent') hitThisOpening = false;
+    if (row.first === 'none') {
+      const a = r.debug().action;
+      if (a === 'drawTell' || a === 'cutTell' || a === 'throwTell') {
+        row.first = a === 'drawTell' ? 'draw' : a === 'cutTell' ? 'cut' : 'throw';
+        row.firstAt = w.sim.time - t0;
+      }
+    }
+    if (breakFrom < 0 && r.debug().action === 'stagger') breakFrom = hpBefore;
+    if (breakFrom >= 0 && Number.isNaN(row.firstBreak) && r.debug().action !== 'stagger') row.firstBreak = (breakFrom - r.hp()) / r.maxHp();
+    hpBefore = r.hp();
     if (!w.player.alive()) {
       row.died = true;
+      row.alive20 = w.sim.time - t0 >= 20;
       break;
     }
     if (w.enemies.every((e) => !e.alive())) {
@@ -130,7 +171,13 @@ export function fight(o: FightOptions): FightRow {
     // the recovery of his cut keeps the 'attack' pose; to the player's eye it is a recovery
     const sense = senseFor(w.sim, w.player, w.enemies, events);
     sense.enemies = sense.enemies.map((v) => (v.ninjaClass === 'wanderer' && v.attackPhase === 'recovery' ? { ...v, anim: 'recover' as const } : v));
-    const input = eye.see(bot.decide(sense));
+    const act = o.who === 'runner' ? scriptedInput(['forward'], [], [], Math.atan2(w.player.pos.x - r.pos.x, w.player.pos.z - r.pos.z)) : bot.decide(sense);
+    // (a player who reads him does not run on into a draw he sees being settled: he stands, and rolls out of the lane)
+    if (act && (o.who === 'reader' || o.who === 'lights') && r.debug().action === 'drawTell' && !act.pressed.dodge) {
+      act.move = { x: 0, y: 0 };
+      act.down.forward = act.down.attack = act.down.heavy = act.pressed.attack = act.pressed.heavy = false;
+    }
+    const input = eye.see(act);
     w.sim.step(input, FIXED_DT);
   }
   row.time = w.sim.time - t0;
@@ -152,5 +199,6 @@ export function summary(name: string, rows: FightRow[]): string {
   const per = (f: (r: FightRow) => number) => (sum(f) / n).toFixed(1);
   const times = rows.filter((r) => r.won).map((r) => r.time);
   const open = rows.flatMap((r) => r.openings);
-  return `${name.padEnd(44)} deaths ${sum((r) => +r.died)}/${n} won ${sum((r) => +r.won)} · lost median ${at(rows.map((r) => r.lost), 0.5)} worst ${at(rows.map((r) => r.lost), 1)} · win time median ${at(times, 0.5).toFixed(0)} (${at(times, 0.1).toFixed(0)}–${at(times, 0.9).toFixed(0)}) s · per fight: draws ${per((r) => r.draws)} (hit him ${per((r) => r.drawHits)}, punished ${per((r) => r.punished)}) cuts ${per((r) => r.cuts)} blocks ${per((r) => r.blocks)} = ${((100 * sum((r) => r.blockRate)) / n).toFixed(0)} % breaks ${per((r) => r.breaks)} heavies ${per((r) => r.heavies)} throws ${per((r) => r.thrown)} (landed ${per((r) => r.thrownHits)}) · openings median ${at(open, 0.5).toFixed(2)} s (${at(open, 0.1).toFixed(2)}–${at(open, 0.9).toFixed(2)})`;
+  const br = rows.map((r) => r.firstBreak).filter(Number.isFinite);
+  return `${name.padEnd(44)} deaths ${sum((r) => +r.died)}/${n} won ${sum((r) => +r.won)} · lost median ${at(rows.map((r) => r.lost), 0.5)} worst ${at(rows.map((r) => r.lost), 1)} · win time median ${at(times, 0.5).toFixed(0)} (${at(times, 0.1).toFixed(0)}–${at(times, 0.9).toFixed(0)}) s · hearts by him ${per((r) => r.byHim)} others ${per((r) => r.byOthers)} · alive at 20 s ${sum((r) => +r.alive20)}/${n} · first break takes ${(100 * at(br, 0.5)).toFixed(0)} % (p90 ${(100 * at(br, 0.9)).toFixed(0)}) · draws median ${at(rows.map((r) => r.draws), 0.5)} · per fight: draws ${per((r) => r.draws)} (hit him ${per((r) => r.drawHits)}, punished ${per((r) => r.punished)}) cuts ${per((r) => r.cuts)} blocks ${per((r) => r.blocks)} = ${((100 * sum((r) => r.blockRate)) / n).toFixed(0)} % breaks ${per((r) => r.breaks)} heavies ${per((r) => r.heavies)} throws ${per((r) => r.thrown)} (landed ${per((r) => r.thrownHits)}) · openings median ${at(open, 0.5).toFixed(2)} s (${at(open, 0.1).toFixed(2)}–${at(open, 0.9).toFixed(2)}) · opens with ${(['draw', 'cut', 'throw', 'none'] as const).map((k) => [k, rows.filter((r) => r.first === k).length] as const).filter(([, c]) => c).map(([k, c]) => `${k} ${c}`).join(', ')} at ${at(rows.map((r) => r.firstAt).filter(Number.isFinite), 0.5).toFixed(1)} s`;
 }

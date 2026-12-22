@@ -54,7 +54,7 @@ describe('the draw slash', () => {
     expect(Math.abs(angleDiff(r.yaw, yawToward(r.pos, w.player.pos)))).toBeGreaterThan(Math.PI / 2); // his back
     const t1 = w.sim.time;
     until(w, () => act(r) !== 'spent', 3);
-    expect(w.sim.time - t1).toBeGreaterThanOrEqual(W.draw.recover - 0.05);
+    expect(w.sim.time - t1).toBeCloseTo(W.draw.recoverHit, 1); // it landed: no opening to speak of
   });
 
   it('a step aside once the line is fixed avoids it', () => {
@@ -65,6 +65,9 @@ describe('the draw slash', () => {
     until(w, () => act(r) === 'spent', 2, () => w.input(['right']));
     expect(act(r)).toBe('spent');
     expect(hurts(w)).toHaveLength(0);
+    const t = w.sim.time;
+    until(w, () => act(r) !== 'spent', 3);
+    expect(w.sim.time - t).toBeCloseTo(W.draw.recover, 1); // dodged: the whole opening
   });
 
   it('every hit lies inside the published lane, and the lane is lit and closed exactly once', () => {
@@ -183,22 +186,55 @@ describe('the guard', () => {
     expect(act(w.r[0])).toBe('down');
   });
 
-  it('an opening lasts as long as it lasts: a heavy blow or a leg cut in it hurts in full and does not stretch it', () => {
-    for (const [kind, extra] of [['heavy', { heavy: true, pierce: true }], ['legSweep', {}], ['swipe', { heavy: true }]] as [HitKind, Partial<MechanicsHitInfo>][]) {
+  it('an opening is never stretched: a light cut or a leg cut in it hurts in full and it runs its time; a heavy ends it', () => {
+    for (const [kind, extra, ends] of [['swipe', {}, false], ['legSweep', {}, false], ['heavy', { heavy: true, pierce: true }, true], ['swipe', { heavy: true }, true]] as [HitKind, Partial<MechanicsHitInfo>, boolean][]) {
       const w = mk([ronin(50, P(0, 8))], P(0, 0));
       const r = w.r[0];
       w.alertAll();
-      expect(until(w, () => act(r) === 'spent')).toBe(true);
+      until(w, () => !!r.debug().lane?.locked);
+      expect(until(w, () => act(r) === 'spent', 2, () => w.input(['right']))).toBe(true);
       const t = w.sim.time;
       const hp = r.hp();
       w.run(0.5);
       expect(strike(w, r, kind, extra).applied, kind).toBe(true);
       expect(r.hp()).toBe(hp - 10);
-      expect(act(r), kind).toBe('spent');
+      expect(act(r) === 'spent', kind).toBe(!ends);
+      expect(act(r), kind).not.toBe('stagger');
+      expect(act(r), kind).not.toBe('down');
+      if (ends) continue;
       until(w, () => act(r) !== 'spent', 3);
       expect(w.sim.time - t).toBeCloseTo(W.draw.recover, 1);
-      expect(r.guard()).toBe('deflect');
+      expect(r.guard()).toBe('deflect'); // leaping out of it, or on guard again
     }
+  });
+
+  it('stays braced when his attack LANDS: only a dodged one opens his front again', () => {
+    const w = guarding(3);
+    manyHearts(w);
+    const r = w.r[0];
+    r.health.hp = r.health.max = 9999;
+    const heavy = () => strike(w, r, 'heavy', { heavy: true, pierce: true });
+    heavy();
+    const n = r.stats.draws + r.stats.cuts;
+    // the player stands still: the next attack lands
+    expect(until(w, () => r.stats.draws + r.stats.cuts > n && !r.attacking() && !r.isOpen() && act(r) === 'none', 12)).toBe(true);
+    expect(hurts(w).length).toBeGreaterThan(0);
+    expect(r.view().stance).toBe('planted');
+    expect(heavy()).toMatchObject({ armoured: 'heavy' });
+  });
+
+  it('stands by, guard up and out of the way, while red ninjas fight the player; steps in when they are down', () => {
+    const w = mk([ronin(50, P(0, 9)), { id: 61, kind: 'ninja', class: 'blade', pos: P(-2, 4), yaw: Math.PI, groupId: 5 }], P(0, 0));
+    manyHearts(w);
+    const r = w.r[0];
+    w.alertAll();
+    w.run(1);
+    w.run(12, undefined, () => {
+      expect(r.attacking(), `${act(r)} at ${w.sim.time.toFixed(1)} s, the red ${w.enemies[1].pos.x.toFixed(1)}, ${w.enemies[1].pos.z.toFixed(1)} ${(w.enemies[1] as unknown as { awareness(): string }).awareness()}`).toBe(false);
+      expect(Math.hypot(r.pos.x - w.player.pos.x, r.pos.z - w.player.pos.z)).toBeGreaterThan(5);
+    });
+    deliverHit(w.ctx(), w.enemies[1], { ...makeHit(w.player, w.enemies[1], { kind: 'swipe', damage: 999, knockback: 0 }) });
+    expect(until(w, () => r.attacking(), 5)).toBe(true);
   });
 
   it('does not cover his back, and is down in every tell, strike and recovery', () => {
@@ -210,8 +246,8 @@ describe('the guard', () => {
     v.alertAll();
     v.run(12, undefined, () => {
       const a = act(v.r[0]);
-      if (a !== 'none' && a !== 'block') expect(v.r[0].guard(), a).toBe('open');
-      if (a !== 'none' && a !== 'block') expect(v.r[0].view().guard).toBe('open');
+      if (a !== 'none' && a !== 'block' && a !== 'leap' && a !== 'skid') expect(v.r[0].guard(), a).toBe('open');
+      expect(v.r[0].view().guard).toBe(v.r[0].guard());
     });
   });
 
@@ -228,6 +264,8 @@ describe('the guard', () => {
       expect(r.guard()).toBe('deflect');
       strike(w, r, kind);
       until(w, () => r.stats.cuts > cuts, 1);
+      // (his answer is wound up behind the blade: a third light blow glances off it too)
+      if (r.stats.cuts > cuts) expect(strike(w, r, 'swipe').deflected).toBe(true);
       return r.stats.cuts > cuts;
     };
     expect(answered('swipe')).toBe(true);
@@ -244,6 +282,97 @@ describe('the guard', () => {
     w.step();
     expect(act(r)).toBe('stagger');
     expect(hint()).toBe(false);
+  });
+
+  it('ONE BREAK AN EXCHANGE: after a stagger he is braced (drawn as such) until he has made his next attack', () => {
+    const w = guarding(3);
+    const r = w.r[0];
+    const heavy = () => strike(w, r, 'heavy', { heavy: true, pierce: true });
+    expect(r.view().stance).toBe('guard');
+    heavy();
+    expect(act(r)).toBe('stagger');
+    until(w, () => act(r) !== 'stagger', 3);
+    until(w, () => act(r) === 'none', 2);
+    expect(r.view().stance).toBe('planted');
+    const hp = r.hp();
+    const x0 = { ...r.pos };
+    expect(heavy()).toMatchObject({ applied: true, armoured: 'heavy' }); // a quarter of the blow …
+    expect(r.hp()).toBe(hp - 2.5);
+    expect(act(r)).toBe('skid'); // … and he skids and holds
+    w.run(0.3);
+    expect(Math.hypot(r.pos.x - x0.x, r.pos.z - x0.z)).toBeGreaterThan(0.8);
+    expect(r.guard()).toBe('deflect');
+    const n = r.stats.draws + r.stats.cuts;
+    // his next attack, dodged (the player is no longer there)
+    expect(until(w, () => r.stats.draws + r.stats.cuts > n && (act(r) === 'cutTell' || !!r.debug().lane?.locked), 8)).toBe(true);
+    w.player.pos.x += 5;
+    expect(until(w, () => !r.attacking(), 3)).toBe(true);
+    expect(until(w, () => r.guard() === 'deflect' && act(r) === 'none', 3)).toBe(true);
+    expect(r.view().stance).toBe('guard');
+    heavy();
+    expect(act(r)).toBe('stagger');
+  });
+
+  it('takes two blows in an opening, then leaps back out of reach with his guard up; a break gives its own blow and two', () => {
+    const w = mk([ronin(50, P(0, 8))], P(0, 0));
+    const r = w.r[0];
+    w.alertAll();
+    until(w, () => !!r.debug().lane?.locked);
+    expect(until(w, () => act(r) === 'spent', 2, () => w.input(['right']))).toBe(true);
+    Object.assign(r.pos, { x: w.player.pos.x + 1.6, z: w.player.pos.z });
+    strike(w, r, 'swipe');
+    expect(act(r)).toBe('spent');
+    strike(w, r, 'swipe');
+    expect(act(r)).toBe('leap');
+    let top = 0;
+    until(w, () => (top = Math.max(top, r.pos.y), expect(r.guard()).toBe('deflect'), act(r) !== 'leap'), 1);
+    expect(top).toBeGreaterThan(0.5);
+    expect(Math.hypot(r.pos.x - w.player.pos.x, r.pos.z - w.player.pos.z)).toBeGreaterThan(5.5);
+    const g = guarding(3);
+    const q = g.r[0];
+    strike(g, q, 'heavy', { heavy: true, pierce: true });
+    strike(g, q, 'swipe');
+    expect(act(q)).toBe('stagger');
+    strike(g, q, 'swipe');
+    expect(act(q)).toBe('leap');
+    expect(q.view()).toMatchObject({ footwork: 'hop', stance: 'planted' });
+  });
+
+  it('leaps only over ground his slash could run: a ledge, water, a wall behind him; boxed in, he guards', () => {
+    for (const [name, level, y] of [
+      ['a ledge', flatLevel([solid(box3(-4, 0, -4, 4, 3, 4.4))]), 3],
+      ['water', flatLevel([], [{ id: 900, kind: 'deepWater', box: box3(-20, -3, 4.4, 20, 0.5, 30) }, { id: 901, kind: 'deepWater', box: box3(1.6, -3, -20, 20, 0.5, 30) }, { id: 902, kind: 'deepWater', box: box3(-20, -3, -20, -1.6, 0.5, 30) }]), 0],
+      ['walls', flatLevel([solid(box3(-20, 0, 3.6, 20, 5, 4.4)), solid(box3(1.6, 0, -20, 2, 5, 4)), solid(box3(-2, 0, -20, -1.6, 5, 4))]), 0],
+    ] as [string, Level, number][]) {
+      const w = mk([ronin(50, P(0, 2.8, y))], P(0, 0.4, y), level);
+      manyHearts(w);
+      const r = w.r[0];
+      r.health.hp = r.health.max = 9999;
+      w.alertAll();
+      for (let k = 0; k < 40; k++) {
+        w.run(0.25);
+        strike(w, r, 'heavy', { heavy: true, pierce: true });
+        strike(w, r, 'swipe');
+        strike(w, r, 'swipe');
+        expect(r.pos.y, name).toBeGreaterThan(y - 0.1);
+        expect(r.alive(), name).toBe(true);
+      }
+    }
+  });
+
+  it('never leaps twice without attacking in between', () => {
+    const w = mk([ronin(50, P(0, 8))], P(0, 0));
+    manyHearts(w);
+    w.alertAll();
+    const seq: string[] = [];
+    let last = '';
+    w.run(40, undefined, () => {
+      const a = act(w.r[0]);
+      if (a !== last && (a === 'leap' || a === 'drawTell' || a === 'cutTell')) seq.push(a);
+      last = a;
+    });
+    expect(seq.filter((a) => a === 'leap').length).toBeGreaterThan(2);
+    for (let k = 1; k < seq.length; k++) expect(seq[k] === 'leap' && seq[k - 1] === 'leap').toBe(false);
   });
 
   it('a finisher works only while he is staggered or down, at or below half health', () => {
@@ -307,9 +436,17 @@ describe('the shuriken for a runner', () => {
   it('answers a player on a perch he cannot reach, every 3 s at most', () => {
     const w = mk([ronin(50, P(0, 9))], P(0, 0, 5), flatLevel([solid(box3(-1.5, 0, -1.5, 1.5, 5, 1.5))]));
     w.alertAll();
-    w.run(14);
+    const trace: string[] = [];
+    let next = 0;
+    w.run(14, undefined, () => {
+      if (w.sim.time < next) return;
+      next = w.sim.time + 1;
+      const r = w.r[0];
+      const q = r as unknown as { seen: boolean; unreachable: number; plan: { whole: boolean } | null; throwReady: number };
+      trace.push(`${w.sim.time.toFixed(0)}s z ${r.pos.z.toFixed(1)} y ${r.pos.y.toFixed(1)} ${r.awareness()} ${act(r)} seen ${q.seen} out ${q.unreachable.toFixed(1)} whole ${q.plan?.whole} · player (${w.player.pos.x.toFixed(1)}, ${w.player.pos.y.toFixed(1)}, ${w.player.pos.z.toFixed(1)})`);
+    });
     const n = w.events('throw', (p) => p.ownerId === 50);
-    expect(n.length).toBeGreaterThan(1);
+    expect(n.length, trace.join('\n')).toBeGreaterThan(1);
     for (let k = 1; k < n.length; k++) expect(n[k].time - n[k - 1].time).toBeGreaterThanOrEqual(W.flee.cooldown - 0.05);
     expect(w.r[0].awareness()).toBe('alert'); // he keeps the player in sight instead of losing him under the wall
   });
@@ -354,16 +491,17 @@ describe('the basics', () => {
     w.sim.add(new WandererActor(ronin(50, P(5, 20)), { shuriken: w.kit.shuriken }));
     expect(() => w.step()).toThrow(/second live actor/);
   });
-  it('reports the whole fight as finite numbers, and never leaves the ground', () => {
+  it('reports the whole fight as finite numbers, and leaves the ground only to leap', () => {
     const w = mk([ronin(50, P(0, 8))], P(0, 0));
     manyHearts(w);
     w.alertAll();
     w.run(40, undefined, () => {
       const r = w.r[0];
       expect(Number.isFinite(r.pos.x + r.pos.y + r.pos.z + r.yaw)).toBe(true);
-      expect(Math.abs(r.pos.y)).toBeLessThan(0.1);
+      expect(r.pos.y).toBeGreaterThan(-0.05);
+      expect(r.pos.y).toBeLessThan(act(r) === 'leap' ? W.leap.height + 0.1 : 0.1);
     });
     expect(w.r[0].stats.draws).toBeGreaterThan(1);
-    expect(w.r[0].stats.cuts).toBeGreaterThan(1);
+    expect(w.r[0].stats.cuts).toBeGreaterThan(0);
   });
 });
