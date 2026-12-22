@@ -30,6 +30,8 @@ export const CHARACTER_DRAW_DISTANCE = 300;
 // Wake before the first visible metre: 15 m is 1.2 s at a full sprint.
 const restDistance = CHARACTER_DRAW_DISTANCE + 15;
 const fadeStart = CHARACTER_DRAW_DISTANCE - 30;
+const coverSeconds = 0.15;
+const hiddenFade = 0.48;
 // A tell can precede target acquisition, and the release can outlive the tell.
 const attackPoses = new Set<CharacterView['anim']>([
   'windup',
@@ -64,6 +66,8 @@ class ActorInk {
   private ribbons?: ReturnType<typeof unravel>;
   private neck = new T.Vector3();
   private ghost = 0;
+  private spawnThrough = -Infinity;
+  private recoveringCover = false;
   private previousPresence = 0;
   private blinking = false;
   private coats: T.ShaderMaterial[];
@@ -318,7 +322,7 @@ class ActorInk {
   }
   // Update coverage even between sparse poses. Keep simulating the cloth
   // out of sight, so it has the same history when the player returns.
-  private visibility(v: CharacterView, present: boolean, silk: number) {
+  private visibility(v: CharacterView, present: boolean, silk: number, dt = 0) {
     const scarf =
       silk > 0 &&
       this.variant !== 'hollowRonin' &&
@@ -333,8 +337,16 @@ class ActorInk {
     // The portal already cuts away the arriving white ninja. A second
     // stipple would turn his white hood black under the depth outlines.
     const stipple = v.invulnerable && !v.berserk && !this.wash.snowArrival.value;
-    const solid = fallen || v.anim === 'finisher' ? 1 : v.hidden ? 0.48 : stipple ? 0.66 : 1;
-    this.wash.fade.value = this.coverage * (solid + (1 - solid) * this.wash.ghost.value);
+    const solid = fallen || v.anim === 'finisher' ? 1 : v.hidden ? hiddenFade : stipple ? 0.66 : 1;
+    const fade = this.coverage * (solid + (1 - solid) * this.wash.ghost.value);
+    // Phase already crossfades each layer's alpha. Don't punch a second set
+    // of holes in it on the way to cover. If we came from stippled ink
+    // (spawn, Berserk or a dodge), restore those pixels at the wash rate.
+    // Both uncovered and washed ink end opaque. If we leave cover before
+    // that recovery finishes, keep filling pixels even as the dye reverses.
+    const recover = (v.hidden && this.wash.stealth.value > 0) || (this.recoveringCover && fade === 1);
+    this.wash.fade.value = recover ? Math.min(1, this.wash.fade.value + (1 - hiddenFade) * dt / coverSeconds) : fade;
+    this.recoveringCover = recover && this.wash.fade.value < 1;
     return scarf;
   }
   private update(v: CharacterView, dt: number, time: number, clothDt: number) {
@@ -375,6 +387,18 @@ class ActorInk {
     if (this.kind === 'player') {
       this.ghost = entering || v.anim === 'dead' ? 0 : heldPhase ? 1 : Math.max(0, this.ghost - dt / 0.2);
       this.wash.ghost.value = smoothstep(0, 1, this.ghost);
+      // Spawn reports Hidden for the whole first fully present sim step.
+      // Several render frames can sample that same step on bare ground.
+      // A missed zero can make the first respawn sample look like a blink
+      // to the portal effect. Arm on partial presence, not its direction.
+      if (presence < 1 && !imprint && v.anim !== 'shadowStep') this.spawnThrough = Infinity;
+      else if (this.spawnThrough === Infinity) this.spawnThrough = time;
+      const cover =
+        time !== this.spawnThrough && !heldPhase && presence === 1 && !v.berserk &&
+        !fallen && v.anim !== 'finisher' && v.anim !== 'shadowStep';
+      if (!cover) this.recoveringCover = false;
+      const ink = this.wash.stealth;
+      ink.value = cover ? clamp(ink.value + (v.hidden ? dt : -dt) / coverSeconds, 0, 1) : 0;
       // Depth stipple becomes a field of black edges under the ink pass.
       // Keep depth testing against scenery, but let the paper show through
       // without writing any ghost fragments into the contour depth buffer.
@@ -392,7 +416,7 @@ class ActorInk {
       this.variant === 'banditKing' && (v.hp < 0.33 * v.maxHp || v.anim === 'rush' || v.telegraph === 'rush') ? 1 : 0;
     this.wash.portal.value.set(origin.x, origin.y + 1.05, origin.z);
     const present = fallen || (presence > 0 && !(v.anim === 'dead' && v.animTime > 3));
-    const scarf = this.visibility(v, present, silk);
+    const scarf = this.visibility(v, present, silk, dt);
     if (!present) return;
     this.rig.pose(v, dt, clothDt, time);
     if (floating) this.wash.updraft.value.x = this.rig.silks!.wind;
