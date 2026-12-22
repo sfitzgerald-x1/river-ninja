@@ -6,7 +6,7 @@
 //
 // This file is the planting, the camps, the shrines, the lanterns and the two stone gates. The GROUND (the cut, the ridges, the
 // filled gully) is the falls hillside coder's `sakuraGround.ts`; the two are one feature and are switched on together.
-import type { BarredGate, Level } from '../../core/contract';
+import type { BarredGate, Growth, Level } from '../../core/contract';
 import { box3, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { trunkBaseRadius } from '../trunks';
@@ -63,8 +63,17 @@ export const SAKURA_MAZE = {
    *  the path; `sight` stays free of trunks, so the blossom at the far end shows through the cleft. x, z, scale */
   entrance: [[55.5, -171.2, 1.55], [61.5, -170.6, 1.65], [57.5, -179.8, 1.6], [63.5, -179.6, 1.65], [69.5, -178.8, 1.5]] as (readonly [number, number, number])[],
   sight: { from: [48.6, -180.4] as P2, to: [80, -165] as P2, half: 1.6 },
-  /** ground kept open whatever the wood does: the heavy's yard, both stone gates, the round rocks, the glade's shrine. x, z, radius */
-  open: [[45.1, -173.7, 5], [29.5, -169.5, 11], [31, -145, 6], [62.4, -210, 5], [60, -156, 4], [62, -230, 2.6]] as (readonly [number, number, number])[],
+  /** THE GROWTH (contract: `Level.growths`): off the trail it is thick and slow, so the path is the way. Its outline runs inside the
+   *  ridges and the hill's face, so no clear strip is left along their feet, and keeps off the stream, but for the ford. Clear
+   *  ground: 6 m round every fight, the shrines, the round rocks, the ford's three. */
+  growth: {
+    trailHalf: 1.9,
+    bounds: [[40, -249.5], [66, -249.5], [66, -224], [69, -212], [72, -200], [78, -188], [88, -178], [114, -170], [114, -147], [104, -141], [92, -127], [80, -110], [78, -84], [66, -78], [54, -76], [38, -88], [34, -102], [30, -126], [30, -139], [36, -139], [50.5, -138.5], [50.5, -150.5], [36, -151.5], [31, -152], [33, -162], [38, -167], [38, -180], [44, -190], [55, -202], [52, -212], [44, -222]] as P2[],
+    clear: [[45.8, -175, 6.5], [90.5, -143.2, 6], [57.5, -102.5, 6], [77, -173, 3.6], [56, -130.5, 3.6], [44.2, -246.3, 3.2], [60, -150.5, 2.6], [56.6, -225, 6.5], [62, -230, 3.2], [44, -144.5, 8.5]] as (readonly [number, number, number])[],
+  },
+  /** ground kept open whatever the wood does: the heavy's yard, both stone gates, the round rocks, the glade's shrine, the ford's three
+   *  (their fight stays as it was). x, z, radius */
+  open: [[45.1, -173.7, 5], [29.5, -169.5, 11], [31, -145, 6], [62.4, -210, 5], [60, -156, 4], [62, -230, 2.6], [56.6, -225, 6.5]] as (readonly [number, number, number])[],
   cane: { near: 10.5, far: 20, space: 2.1 },
   under: { near: 0.55, far: 11.5, step: 1.45 },
   /** the chase camera hangs this far behind a player on the trail: no trunk within `clear` of its way */
@@ -186,7 +195,6 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     standing.push(s.box);
   };
   for (const [x, z] of S.bait) cherry(x, z, 1.05);
-  for (const [x, z, scale] of S.entrance) cherry(x, z, scale);
   const views = trail.flatMap((p, i) => {
     const a = trail[Math.max(0, i - 3)], b = trail[Math.min(trail.length - 1, i + 3)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return [-1, 1].map((s) => [p, [p[0] + (s * (b[0] - a[0]) * S.camera.back) / l, p[1] + (s * (b[1] - a[1]) * S.camera.back) / l]] as const);
@@ -208,6 +216,8 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   });
   /** (the ridges and the bank carry no tree: nothing there to climb by; their ground is over y 7 and steep) */
   const plantable = (x: number, z: number) => z > S.from + 1 && z < -68 && x > (z > -150 ? 27 : z > -170 ? 19.5 : 12) && x < 116 && S.open.every(([a, b, r]) => Math.hypot(a - x, b - z) > r) && !(h(x, z) > 7.6 && z > -200) && slope(x, z) < S.cherry.slope;
+  // (the set trees at the way in: none where the broken rock steps out to it)
+  for (const [x, z, scale] of S.entrance) if (plantable(x, z)) cherry(x, z, scale);
   const points = (step: number): P2[] => {
     const out: [number, number, number][] = [];
     for (let z = S.from; z < -68; z += step) for (let x = 12; x < 116; x += step) out.push([x + rng.range(0, step), z + rng.range(0, step), rng.next()]);
@@ -266,24 +276,6 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     P.out.checks.fights.push({ key: `SM-${key}`, x: c.fire[0], z: c.fire[1], ...(key === 'camp2' ? { stealth: true } : {}) });
   }
 
-  // --- the dense growth: off the trail it is thick and slow, so the path is the way
-  const cell = 4;
-  for (let z = S.from + 11; z + cell <= -70; z += cell) {
-    let from: number | null = null, lo = 0, hi = 0;
-    const close = (x: number) => {
-      if (from !== null) P.out.zones.push({ kind: 'thicket', dense: true, box: box3(from, lo - 0.1, z, x, hi + 3, z + cell), tag: 'sakura maze' });
-      from = null;
-    };
-    for (let x = 12; x < 116; x += cell) {
-      const thick = [0, 0.5, 1].every((a) => [0, 0.5, 1].every((b) => { const [u, v] = [x + a * cell, z + b * cell]; return edge(u, v) > 0.3 && plantable(u, v) && !wet(u, v, 0); }));
-      if (!thick) { close(x); continue; }
-      const g = P.range(x, z, x + cell, z + cell);
-      if (from !== null && Math.max(hi, g.max) - Math.min(lo, g.min) > 2.4) close(x);
-      if (from === null) (from = x), (lo = g.min), (hi = g.max);
-      else (lo = Math.min(lo, g.min)), (hi = Math.max(hi, g.max));
-    }
-    close(116);
-  }
   P.out.checks.road = trail.map(at);
   P.out.checks.roadWidth = S.width;
   return P.out;
@@ -291,7 +283,7 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
 
 /** What only the assembly can do, once every piece is on (one call at the end of `buildJourney`): the old road ends at the glade
  *  and picks up again on the bridge; the Fort shrine and its lantern move back up the trail, out of the keeper's clearing, and the
- *  bare checkpoint under the new ridge becomes the half-way shrine; the toll bridge's gate is barred. */
+ *  bare checkpoint under the new ridge becomes the half-way shrine; the toll bridge's gate is barred; the growth is laid. */
 export function finishSakuraMaze(level: Level): void {
   const S = SAKURA_MAZE;
   const phys = new PhysicsWorld(level);
@@ -315,4 +307,12 @@ export function finishSakuraMaze(level: Level): void {
   const t = S.toll, c = S.court, mid = (t.x0 + t.x1) / 2, floor = phys.terrainHeight((c.x0 + c.x1) / 2, (c.z0 + c.z1) / 2);
   const gate: BarredGate = { id: 1 + Math.max(0, ...(level.barredGates ?? []).map((g) => g.id)), bar: [box3(mid - 0.2, t.y0, t.open[0], mid + 0.2, t.arch, t.open[1])], court: box3(c.x0, floor - 0.5, c.z0, c.x1, floor + 3, c.z1), groups: [S.camps.keeper.group] };
   level.barredGates = [...(level.barredGates ?? []), gate];
+  const growth: Growth = {
+    id: 1 + Math.max(0, ...(level.growths ?? []).map((q) => q.id)),
+    bounds: S.growth.bounds.map(([x, z]) => ({ x, z })),
+    trails: ['sakura-maze', ...Object.keys(S.sides).map((id) => `sakura-${id}`)],
+    trailHalf: S.growth.trailHalf,
+    clearings: S.growth.clear.map(([x, z, radius]) => ({ pos: at([x, z]), radius })),
+  };
+  level.growths = [...(level.growths ?? []), growth];
 }

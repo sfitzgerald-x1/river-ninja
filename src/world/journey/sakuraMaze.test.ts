@@ -41,14 +41,26 @@ describe('the sakura maze', () => {
     const trail = sakuraTrail();
     const had = new Set(off.solids.map((s) => s.id));
     const trunks = on.solids.filter((s) => s.tag === 'trunk' && !had.has(s.id));
-    const zones = on.zones.filter((z) => z.tag === 'sakura maze').length, canes = on.decor.filter((d) => d.kind === 'bamboo').length - off.decor.filter((d) => d.kind === 'bamboo').length;
-    console.log(`SAKURA MAZE seed 1: ${trunks.length} cherries, ${zones} zones, canes ${canes}, decor ${off.decor.length} -> ${on.decor.length}`);
+    const canes = on.decor.filter((d) => d.kind === 'bamboo').length - off.decor.filter((d) => d.kind === 'bamboo').length;
+    console.log(`SAKURA MAZE seed 1: ${trunks.length} cherries, canes ${canes}, decor ${off.decor.length} -> ${on.decor.length}`);
     expect(trunks.length).toBeGreaterThan(150);
     for (const t of trunks) {
       expect(t.climbable).toBe(false);
       const near = Math.min(...trail.map((p) => d2(p, mid(t))));
       expect(near - (t.box.max.x - t.box.min.x) / 2, `trunk ${t.id} at ${mid(t)}`).toBeGreaterThan(S.width / 2 - 0.35);
     }
+  });
+
+  it('lays its growth off the trail and clear of every fight and shrine, the trail through it end to end', () => {
+    const [g] = on.growths!;
+    expect(on.growths).toHaveLength(1);
+    for (const id of g.trails) expect(on.paths!.filter((p) => p.id === id && p.points.length >= 2), id).toHaveLength(1);
+    const clear = (x: number, z: number) => g.clearings!.some((c) => Math.hypot(c.pos.x - x, c.pos.z - z) <= c.radius);
+    const inside = (x: number, z: number) => { let c = false; for (let i = 0, j = g.bounds.length - 1; i < g.bounds.length; j = i++) { const p = g.bounds[i], q = g.bounds[j]; if (p.z > z !== q.z > z && x < ((q.x - p.x) * (z - p.z)) / (q.z - p.z) + p.x) c = !c; } return c; };
+    // (every enemy whose post is in its outline stands on clear ground, and so do both shrines)
+    for (const e of on.spawns.enemies) if (inside(e.pos.x, e.pos.z)) expect(clear(e.pos.x, e.pos.z), `enemy ${e.id}`).toBe(true);
+    for (const c of on.checkpoints) if (c.shrine && inside(c.pos.x, c.pos.z)) expect(clear(c.pos.x, c.pos.z), c.name).toBe(true);
+    expect(off.growths).toBeUndefined();
   });
 
   it('shows the keeper and his gate clear of the player’s own back from the last bend', () => {
