@@ -98,12 +98,21 @@ const PLANK_V = `attribute vec4 seed; uniform float t,W; varying float lit; void
     float A = s*(2.+3.*seed.z) + seed.x*9., B = s*(3.-5.*seed.w) + seed.y*7.; mat3 R = mat3(cos(A),0.,-sin(A),0.,1.,0.,sin(A),0.,cos(A))*mat3(cos(B),sin(B),0.,-sin(B),cos(B),0.,0.,0.,1.);
     vec3 c = vec3((j-.5)*1.7*W, 1. + 18.5*s - 5.*s*s, .05 + .12*seed.z); lit = .5 + .5*(R*normal).y; gl_Position = projectionMatrix*modelViewMatrix*vec4(c + R*(position*vec3(.3,1.+.7*seed.w,.08)), 1.); }`;
 const PLANK = `varying float lit; ${NOISE} void main(){ gl_FragColor = seen(mix(vec3(.17,.075,.06), vec3(.42,.20,.15), smoothstep(.35,.75,lit)), 1.); }`;
-/** The rocks it breaks on: sharp, leaning, wet and awash, so nobody aims to stand on one. Drawn only: nothing in the gorge is
- *  solid, and none comes near the decks. */
-const ROCK_V = `attribute vec4 seed; uniform float W; varying vec3 n; varying float up; void main(){ float tall = 1.9 + 3.*seed.y*seed.y, fat = .55 + .6*seed.z; vec3 q = position*vec3(fat, tall, fat*.8); q.xz += position.y*vec2(seed.w-.5, .4*(seed.x-.5))*tall*.7;
-    float A = seed.w*6.3; q.xz = mat2(cos(A),-sin(A),sin(A),cos(A))*q.xz; up = q.y; n = normalize(vec3(mat2(cos(A),-sin(A),sin(A),cos(A))*normal.xz, normal.y + .25)); gl_Position = projectionMatrix*modelViewMatrix*vec4(q + vec3((fract(seed.x*9.7)-.5)*2.*W, -.5, .5 + .9*seed.z), 1.); }`;
-const ROCK = `uniform float t; varying vec3 n; varying float up; ${NOISE} void main(){ float l = dot(normalize(n), vec3(.35,.8,.45)); vec3 c = mix(vec3(.05,.065,.08), vec3(.20,.24,.27), smoothstep(.2,.7,l)); c = mix(c, vec3(.62,.72,.77), smoothstep(.80,.92,l)*.6);
-    float wash = up - .30 - .6*n2(vec2(n.x*3. + t*1.7, t*2.3)); c = mix(vec3(.74,.83,.87), c, smoothstep(-.35,.12,wash)); gl_FragColor = seen(c, 1.); }`;
+/** The rocks it breaks on, broken and uneven, wet, sunk in heaps of foam that boil along the foot. Drawn only: nothing in the gorge is
+ *  solid, and none comes near the decks. Both write their depth: the ink pass would draw the water's straight edge through them. */
+const LUMP_V = `attribute vec4 seed; uniform float t,W; varying vec3 at; varying vec4 sd;
+  float bump(vec3 p, float k){ return fract(sin(dot(floor(p*53.+.5), vec3(12.99,78.23,37.72)) + k*91.7)*4375.85); }`;
+const ROCK_V = `${LUMP_V}
+  void main(){ sd = seed; float big = pow(seed.y,2.2), A = seed.w*6.3; vec3 q = position*(.62 + .62*bump(position,seed.x)); q *= vec3(.8+1.5*seed.z, .7+2.3*big, .7+.9*seed.x); q.xy += q.y*vec2(.55*(seed.w-.5), 0.);
+    q.xz = mat2(cos(A),-sin(A),sin(A),cos(A))*q.xz; float home = (floor(seed.x*11.)+.5)/11.; vec3 c = vec3((home-.5)*2.*W + (seed.z-.5)*4.6, -.25, .25 + 1.1*seed.w); vec4 w = modelMatrix*vec4(q + c, 1.); at = w.xyz; sd.x = q.y + c.y; gl_Position = projectionMatrix*viewMatrix*w; }`;
+const ROCK = `uniform float t; varying vec3 at; varying vec4 sd; ${NOISE} void main(){ vec3 n = normalize(cross(dFdx(at), dFdy(at))); if (dot(n, cameraPosition - at) < 0.) n = -n; float l = dot(n, normalize(vec3(.35,.85,.4))) + .35*(n2(at.xz*2.1 + at.y*1.7)-.5);
+    vec3 c = mix(vec3(.07,.085,.10), vec3(.30,.34,.37), smoothstep(-.1,.75,l)); c = mix(c, vec3(.66,.75,.79), smoothstep(.72,.95,l)*smoothstep(.45,.6,n2(at.xz*3.3 + 5.)));
+    float wash = sd.x - .35 - .9*n2(vec2(at.x*1.3 + at.z*1.3 + t*.9, t*1.7)); c = mix(vec3(.90,.94,.95), c, smoothstep(-.25,.18,wash)); gl_FragColor = seen(c, 1.); }`;
+const FOAM_V = `${LUMP_V} varying vec3 n;
+  void main(){ sd = seed; float k = t*(.75+.5*seed.y) + seed.x*9., a = fract(k), j = fract(sin(floor(k)*12.9 + seed.z*78.)*4375.5), up = sin(3.1416*a); vec3 q = position*(.80 + .34*bump(position,seed.z + j)); q *= vec3(.40+.75*seed.w, (.15+.80*j)*up, .40+.45*seed.y);
+    vec3 c = vec3((fract(seed.x*7.3 + seed.y + j*.13)-.5)*2.*(W+.8), -.05, .15 + 1.7*seed.z*seed.z + .6*a); vec4 w = modelMatrix*vec4(q + c, 1.); at = w.xyz; n = position; gl_Position = projectionMatrix*viewMatrix*w; }`;
+const FOAM = `uniform float t; varying vec3 at, n; varying vec4 sd; ${NOISE} void main(){ vec2 g = vec2(at.x + at.z, at.y*1.4 - t*.8) + sd.x*30.; float froth = n2(g*4.3)*.55 + n2(g*12.)*.45, l = normalize(n).y + 1.1*(froth-.5);
+    if (froth < .30 + .22*smoothstep(.35,-.05,normalize(n).y)) discard; vec3 c = mix(vec3(.52,.65,.72), vec3(.985), smoothstep(-.10,.30,l)); gl_FragColor = seen(c, 1.); }`; // (torn, not whole: heaps of bubbles, never blocks to stand on)
 /** Every mark of the trail and the ghost: a camera-facing quad, long along its own direction. */
 const MARK_V = `attribute vec4 at; attribute vec4 way; attribute vec4 look; varying vec2 u; varying vec4 l; void main(){ l = look; u = position.xy*2.; vec4 m = modelViewMatrix*vec4(at.xyz,1.); vec2 d = (modelViewMatrix*vec4(way.xyz,0.)).xy; float n = length(d);
     vec2 e = n > 1e-3 ? d/n : vec2(0.,1.); float len = look.x > 2.5 || look.x < .5 ? at.w : max(way.w, at.w*n); m.xy += e*position.y*len*2. + vec2(e.y,-e.x)*position.x*way.w*2.; gl_Position = projectionMatrix*m; }`;
@@ -206,7 +215,8 @@ export class CrossingFx {
     });
     const box = new T.BoxGeometry(1, 1, 1), seeds = (o: number) => (i: number) => [rnd(4 * i + o), rnd(4 * i + 1 + o), rnd(4 * i + 2 + o), rnd(4 * i + 3 + o)];
     add(quads(Math.min(9, Math.ceil(W / 2.5)), [['seed', 4, seeds(900)]], box), this.material(PLANK, PLANK_V, size), 4.25); // (between its ranks: flung about IN it, never out at him)
-    add(quads(Math.ceil(W * 1.1), [['seed', 4, seeds(400)]], new T.ConeGeometry(1, 1, 5, 1).translate(0, 0.5, 0)), this.material(ROCK, ROCK_V, size), 4.43); // (before it, at the foot alone)
+    // (before it, at the foot alone)
+    for (const [n, o, at_, mat] of [[Math.ceil(W * 2.2), 400, new T.IcosahedronGeometry(1, 0), this.material(ROCK, ROCK_V, size)], [Math.ceil(W * 11), 600, new T.IcosahedronGeometry(1, 2), this.material(FOAM, FOAM_V, size)]] as const) { mat.depthWrite = true; add(quads(n, [['seed', 4, seeds(o)]], at_), mat, 4.43); }
     add(quads(Math.min(2400, Math.ceil(70 * 2 * W)), [['seed', 4, seeds(0)]]), this.material(DROP, DROP_V, size), 4.6);
     // (its own quad on the water's face, over the drops and under the trail)
     b.far = add(new T.PlaneGeometry(2 * Math.min(W, 13), 15).translate(0, b.c.lipY - k.min.y + 0.6, 0), this.material(FAR, FAR_V, { mid: { value: b.mid }, ahead: { value: new T.Vector3() }, lip: { value: b.c.lipY }, reach: { value: 0 }, deep: { value: 0 }, half_: { value: 0 }, lamp: { value: new T.Vector3() }, lit: { value: 0 } }), 4.65, 0.45) as Built['far']; b.far!.name = 'Crossing far bank';
