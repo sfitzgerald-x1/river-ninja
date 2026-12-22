@@ -64,6 +64,27 @@ export function byBoss(bosses: Partial<Record<BossId, EnemyFactory>>, fallback: 
   return (spawn, level, deps) => (spawn.boss ? (bosses[spawn.boss] ?? fallback) : fallback)(spawn, level, deps);
 }
 
+/**
+ * TEST LINK ONLY: `?at=<place>&ronin=1` puts the ronin 11 m in front of a practice start in the real level; `ronin=pair` two
+ * of them, `ronin=reds` one with two red ninjas (the berserker's link in the same form). Every group with a member within
+ * 45 m is left out, so the fight is his. Off without BOTH parameters: `at` is a debug parameter the deployed site removes
+ * (debugGate.ts), and a practice start is never a scored run. No level places him.
+ */
+export function roninTrial(level: Level, q: URLSearchParams, groundY: (x: number, z: number, nearY: number) => number = (_x, _z, y) => y): EnemySpawn[] | null {
+  const kind = q.get('ronin');
+  if (!q.has('at') || (kind !== '1' && kind !== 'pair' && kind !== 'reds')) return null;
+  const p = level.spawns.player;
+  const yaw = level.spawns.playerYaw;
+  const make = (id: number, cls: 'wanderer' | 'blade', ahead: number, side: number): EnemySpawn => {
+    const x = p.x + Math.sin(yaw) * ahead - Math.cos(yaw) * side;
+    const z = p.z + Math.cos(yaw) * ahead + Math.sin(yaw) * side;
+    return { id, kind: 'ninja', class: cls, pos: { x, y: groundY(x, z, p.y), z }, yaw: yaw + Math.PI, groupId: 9800 };
+  };
+  const his = kind === 'pair' ? [make(9801, 'wanderer', 11, -1.5), make(9802, 'wanderer', 13, 1.5)] : [make(9801, 'wanderer', 11, 0), ...(kind === 'reds' ? [make(9811, 'blade', 13, -1.5), make(9812, 'blade', 13, 1.5)] : [])];
+  const near = new Set(level.spawns.enemies.filter((e) => Math.hypot(e.pos.x - p.x, e.pos.z - p.z) < 45).map((e) => e.groupId));
+  return [...level.spawns.enemies.filter((e) => !near.has(e.groupId)), ...his];
+}
+
 function enemyFactories(): { ninja: EnemyFactory; shogun: EnemyFactory } {
   // enemy classes by EnemySpawn.ninjaClass; classes whose module has not landed yet (archer) fall back to blades
   const ninja = rejectWispSpawns(byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, wanderer: createWanderer }));
@@ -91,6 +112,7 @@ export const components = {
     return p;
   },
   spawnEnemies(sim: Sim, level: Level): void {
+    level.spawns.enemies = roninTrial(level, new URLSearchParams(gatedSearch()), (x, z, y) => sim.physics.groundHeight(x, z, y + 4).y) ?? level.spawns.enemies;
     spawnEnemies(level, enemyFactories(), { shuriken: kit.shuriken }, (a) => sim.add(a));
   },
   /** Spawn just `spawns` (a fort group coming back fresh on a resume), exactly as at load. */

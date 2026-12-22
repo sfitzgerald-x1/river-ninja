@@ -1,13 +1,13 @@
 // POC: THE RONIN (ninja class 'wanderer', an ordinary enemy; not the Hollow Ronin) on the real player, combat, VFX and
-// HUD, over the greybox test range. T: one ronin → two → one with two red ninjas. Until his own body lands he is drawn as
-// the greybox figure with a stand-in guard plate: BLUE and raised while a light blow would be blocked, gone when he is
-// open. The ground lane of his lunge is drawn here until VFX draws the published one.
+// HUD, over the greybox test range, with his own body and poses. T: one ronin → two → one with two red ninjas. The ground
+// lane of his lunge is drawn here until VFX draws the published one. B shows his guard as a blue plate (a test mark: the
+// pose alone must tell the player). The same fight on the real road: game.html?at=…&ronin=1|pair|reds.
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
 import type { EnemySpawn, GameEvents, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
-import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
+import { GreyboxWorld } from '../../core/greybox';
 import { Input } from '../../core/input';
 import { Loop } from '../../core/loop';
 import type { Vec3 } from '../../core/math';
@@ -20,6 +20,7 @@ import { createNinja } from '../../mechanics/enemies';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { buildHudView, byClass, spawnEnemies } from '../../mechanics/shared/enemy';
 import { createWanderer, isWanderer, WANDERER, WANDERER_ROW, type WandererActor } from '../../mechanics/wanderer';
+import { RushLaneMark } from '../../game/roninLane';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
@@ -29,8 +30,6 @@ const cam = new ThirdPersonCamera();
 const input = new Input(stage.canvas);
 input.camera = cam;
 const world = new GreyboxWorld();
-const chars = new GreyboxCharacters();
-chars.init(stage.scene);
 const ink = new InkCharacterRenderer();
 ink.init(stage.scene);
 const vfx = new InkVfx();
@@ -40,9 +39,11 @@ vfx.setGroundSampler((x, z, nearY) => {
   return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
 });
 const hud = new InkHud();
+const lane = new RushLaneMark(stage.scene, (x, z, y) => sim.physics.groundHeight(x, z, y).y);
 
 const q = new URLSearchParams(location.search);
-/** Screenshot aid: ?show=guard|lane|open pauses on the first such moment (he fights a player who stands still). */
+/** Screenshot aid: ?show=guard|lane|lunge|open|block pauses on the first such moment (he fights a player who stands still;
+ *  for `block` the player swings into his guard). */
 const SHOW = q.get('show');
 let frozen = false;
 
@@ -52,7 +53,7 @@ const SCENES: { name: string; spawns: EnemySpawn[] }[] = [
   { name: 'two ronin', spawns: [S(801, 'wanderer', -25, 22), S(802, 'wanderer', -19, 23)] },
   { name: 'one ronin with two red ninjas', spawns: [S(801, 'wanderer', -22, 24), S(811, 'blade', -26, 21), S(812, 'blade', -18, 21)] },
 ];
-const START: Vec3 = { x: -22, y: 0.02, z: 4 };
+const START: Vec3 = { x: -22, y: 0.02, z: 10 }; // inside his sight (18 m): the fight starts by itself
 const ROWS = [
   { hp: 70, drawDamage: 1 },
   { hp: 90, drawDamage: 1 },
@@ -69,6 +70,7 @@ let debug = false;
 let slowT = 0;
 let slowScale = 1;
 let slowMo = false;
+let plate = false;
 let overT = 0;
 const prevPos = new Map<number, Vec3>();
 const log: { text: string; t: number }[] = [];
@@ -88,6 +90,7 @@ function reset(): void {
   spawnEnemies(level, { ninja: byClass({ blade: createNinja, wanderer: createWanderer }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   vfx.attach(sim.events);
   hud.attach(sim.events);
+  lane.attach(sim.events);
   prevPos.clear();
   log.length = 0;
   overT = 0;
@@ -120,12 +123,13 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyT') scene = (scene + 1) % SCENES.length;
   else if (e.code === 'KeyV') row = (row + 1) % ROWS.length;
   else if (e.code === 'KeyG') slowMo = !slowMo;
+  else if (e.code === 'KeyB') plate = !plate;
   if (e.code === 'KeyT' || e.code === 'KeyV' || e.code === 'KeyZ') reset();
 });
 
 pocOverlay('The Ronin', [
   'Click the view to capture the mouse; Esc releases it.',
-  'BLUE PLATE in front of him = his guard is up: light swings and shurikens from the front are blocked. No plate = hit him.',
+  'GUARD: while his blade is raised, light swings and shurikens from the front are blocked. Blade down = hit him. (B shows the guard as a blue plate, for checking.)',
   'Break his guard: heavy attack (right click), charged spin, sprint attack, drop attack, or strike right after a perfect dodge. The slide attack sweeps his legs. From the side or behind, everything lands.',
   `DRAW SLASH: he settles for ${WANDERER.draw.tell} s, a red lane shows where he will run, then he cuts past you. Step or roll out of the lane, then hit his back.`,
   'If you run away he throws a shuriken, twice at most.',
@@ -133,13 +137,11 @@ pocOverlay('The Ronin', [
   'T: next scene (one ronin, two, one with two red ninjas) · V: next version (health 70 or 90, draw slash 1 or 2 hearts) · Z: again · G: slow motion · F1: debug text',
 ]);
 
-// ---------------------------------------------------------------- stand-in marks (his guard, the lane)
+// ---------------------------------------------------------------- the test mark for his guard (B)
 const fx = new THREE.Group();
 stage.scene.add(fx);
 const guardMat = new THREE.MeshBasicMaterial({ color: 0x2a5fa8, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false });
 const joltMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false });
-const laneMat = new THREE.MeshBasicMaterial({ color: 0xc8231c, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false });
-const litMat = new THREE.MeshBasicMaterial({ color: 0xc8231c, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false });
 function quad(p: Vec3[], mat: THREE.Material): void {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute([p[0], p[1], p[2], p[0], p[2], p[3]].flatMap((v) => [v.x, v.y, v.z]), 3));
@@ -154,25 +156,13 @@ function drawFx(): void {
     if (!isWanderer(a) || !a.alive()) continue;
     const w = a as WandererActor;
     const d = w.debug();
-    if (d.guard === 'deflect') {
+    if (plate && d.guard === 'deflect') {
       const arc = (WANDERER.guard.arcDeg * Math.PI) / 180;
       const at = (k: number, y: number) => {
         const f = forwardFromYaw(w.yaw - arc + (2 * arc * k) / 8);
         return { x: w.pos.x + f.x * 0.75, y: w.pos.y + y, z: w.pos.z + f.z * 0.75 };
       };
       for (let k = 0; k < 8; k++) quad([at(k, 0.6), at(k + 1, 0.6), at(k + 1, 1.6), at(k, 1.6)], d.action === 'block' ? joltMat : guardMat);
-    }
-    if (d.lane?.locked) {
-      const l = w.hurtLane();
-      const n = 16;
-      const len = Math.hypot(l.to.x - l.from.x, l.to.z - l.from.z) || 1;
-      const s = { x: ((l.to.z - l.from.z) / len) * l.halfWidth, z: (-(l.to.x - l.from.x) / len) * l.halfWidth };
-      const p = (k: number, side: number) => {
-        const x = l.from.x + ((l.to.x - l.from.x) * k) / n + s.x * side;
-        const z = l.from.z + ((l.to.z - l.from.z) * k) / n + s.z * side;
-        return { x, y: sim.physics.groundHeight(x, z, w.pos.y + 1).y + 0.06, z };
-      };
-      for (let k = 0; k < n; k++) quad([p(k, -1), p(k + 1, -1), p(k + 1, 1), p(k, 1)], d.action === 'lunge' ? litMat : laneMat);
     }
   }
 }
@@ -210,7 +200,7 @@ function showing(): boolean {
   const w = sim.actors.find(isWanderer) as WandererActor | undefined;
   const d = w?.debug();
   if (!w || !d) return false;
-  return (SHOW === 'guard' && d.guard === 'deflect' && Math.hypot(w.pos.x - player.pos.x, w.pos.z - player.pos.z) < 7) || (SHOW === 'lane' && d.action === 'drawTell' && !!d.lane?.locked) || (SHOW === 'open' && d.action === 'spent');
+  return (SHOW === 'guard' && d.guard === 'deflect' && Math.hypot(w.pos.x - player.pos.x, w.pos.z - player.pos.z) < 7) || (SHOW === 'lane' && d.action === 'drawTell' && !!d.lane?.locked) || (SHOW === 'lunge' && d.action === 'lunge') || (SHOW === 'block' && d.action === 'block' && w.view().animProgress > 0.3) || (SHOW === 'open' && d.action === 'spent');
 }
 
 const loop = new Loop({
@@ -223,11 +213,18 @@ const loop = new Loop({
       scale *= slowScale;
     }
     if (frozen) return;
+    const foe = SHOW === 'block' ? (sim.actors.find(isWanderer) as WandererActor | undefined) : undefined;
+    if (foe && foe.guard() === 'deflect' && Math.hypot(foe.pos.x - player.pos.x, foe.pos.z - player.pos.z) < 2.6) {
+      i.cameraYaw = Math.atan2(foe.pos.x - player.pos.x, foe.pos.z - player.pos.z);
+      i.pressed.attack = i.down.attack = sim.time % 0.2 < FIXED_DT;
+    }
     for (const a of sim.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
     sim.step(i, FIXED_DT * scale);
     if (SHOW && sim.time > 0.5 && showing()) {
       frozen = true;
-      cam.snap(player.pos, -0.7);
+      // from the side, both of them in view
+      const w = sim.actors.find(isWanderer) as WandererActor;
+      cam.snap({ x: (player.pos.x + w.pos.x) / 2, y: player.pos.y, z: (player.pos.z + w.pos.z) / 2 }, Math.atan2(w.pos.x - player.pos.x, w.pos.z - player.pos.z) - 1.1);
     }
     if (!sim.actors.some((a) => a.faction === 'enemy' && a.alive()) && (overT += dt) > dt * 1.5 && overT <= dt * 2.5) say(`won in ${sim.time.toFixed(0)} s with ${player.hp()} of ${player.maxHp()} hearts: Z again, T next scene`);
   },
@@ -244,15 +241,14 @@ const loop = new Loop({
     const t = sim.time;
     cam.shake = vfx.shakeOffset();
     const pv = views.find((v) => v.id === player.id);
-    if (pv) cam.follow(pv.pos, frameDt, sim.physics);
+    if (pv && !frozen) cam.follow(pv.pos, frameDt, sim.physics);
     stage.applyCamera(cam);
     const projectiles = sim.projectiles.map((p) => p.view());
-    chars.sync(views.filter((v) => v.ninjaClass === 'wanderer'));
-    chars.syncProjectiles([]);
-    ink.sync(views.filter((v) => v.ninjaClass !== 'wanderer'), frameDt, t);
+    ink.sync(views, frameDt, t);
     ink.syncProjectiles(projectiles, frameDt, t);
     vfx.update(frameDt, views, t);
     drawFx();
+    lane.update();
     world.update();
     hud.update(frameDt, buildHudView(sim.actors, player, false));
     stage.renderer.render(stage.scene, stage.camera);

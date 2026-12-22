@@ -25,7 +25,9 @@ export const WANDERER = {
     knockback: 6,
     recover: 1.2, // his back is turned and the guard is down
   },
-  cut: { tell: 0.5, active: 0.1, recover: 0.7, start: 2.4, stand: 1.4, stepIn: 0.8, stepSpeed: 4, range: 1.65, arcDeg: 120, damage: 1, knockback: 7 },
+  // range: the blade tip as Characters measured it (1.522 m ahead at 0.28 of the swing); in the lunge it reaches 1.49 m to
+  // his right, past the hurt lane's 1.30 m, so nothing is hurt beyond the steel
+  cut: { tell: 0.5, active: 0.1, recover: 0.7, start: 2.4, stand: 1.4, stepIn: 0.8, stepSpeed: 4, range: 1.52, arcDeg: 120, damage: 1, knockback: 7 },
   /** After a cut he steps back to win the distance for a draw. */
   backstep: { dist: 3.5, time: 0.4, cooldown: 4, minDist: 1.5 },
   /** THE GUARD: up only between attacks while he is fighting; a light swing or a shuriken from the front is stopped. */

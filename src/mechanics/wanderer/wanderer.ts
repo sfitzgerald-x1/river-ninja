@@ -9,7 +9,7 @@
 // growth or a top nobody may stand on, and it is not started unless it passes the player.
 // TWO RONIN take turns (mayOpen); with any squad he uses its melee / throw tokens, slash spacing and contact gate.
 // Not supported (nothing asks for it): EnemySpawn.rest, EnemySpawn.ambush, Squad 'hold' dormancy, climbing.
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, GameEvents, HitInfo, ProjectileLike, SimContext, Solid } from '../../core/contract';
+import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, ProjectileLike, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, clamp, dist3, distXZ, forwardFromYaw, norm3, rightFromYaw, Rng, sub3, wrapAngle } from '../../core/math';
@@ -34,9 +34,6 @@ const R = W.radius;
 const H = W.height;
 const CHEST = 1.2;
 const deg = (d: number) => (d * Math.PI) / 180;
-/** The lunge's published ground warning. (A cast until the contract's 'rushLane' line is on main.) */
-export const RUSH_LANE = 'rushLane' as GameEvents['groundTell']['kind'];
-
 /** groundTell ids: unique per owner id for the run (a re-spawn under the same id continues the count), per world. */
 const TELL_IDS = new WeakMap<object, Map<number, number>>();
 function nextTellId(world: object, ownerId: number): number {
@@ -538,8 +535,10 @@ export class WandererActor implements EnemyActor {
     // a strike in progress, a stagger, the ground: damage only
     if (this.striking() || this.action === 'stagger' || this.action === 'down' || this.action === 'getUp') return done;
     const opening = this.action === 'spent' || this.action === 'cutRecover';
-    // a light blow never cuts a sword attack or an opening short; a heavy one stops a tell until it is committed
-    if ((opening || this.action === 'drawTell' || this.action === 'cutTell') && !breaker && !legs) return done;
+    // nothing cuts an opening short or stretches it: every blow lands in full, none staggers him on top of it
+    if (opening) return done;
+    // a light blow never stops a sword attack; a heavy one stops a tell until it is committed
+    if ((this.action === 'drawTell' || this.action === 'cutTell') && !breaker && !legs) return done;
     if (this.telling() && this.committed()) return done;
     if (legs && this.kdImmune <= 0) this.react(ctx, hit, 'down', KNOCKDOWN.down);
     else if (breaker && this.breakImmune <= 0) {
@@ -547,7 +546,7 @@ export class WandererActor implements EnemyActor {
       this.react(ctx, hit, 'stagger', W.guard.breakTime);
       this.broken = true;
     } else {
-      if (opening || this.action === 'hurt' || this.flinchImmune > 0) return done;
+      if (this.action === 'hurt' || this.flinchImmune > 0) return done;
       this.react(ctx, hit, 'hurt', W.flinchTime);
       return done;
     }
@@ -1123,7 +1122,7 @@ export class WandererActor implements EnemyActor {
     const id = nextTellId(ctx.physics, this.id);
     const dangerStart = this.actionLen - this.actionT;
     this.laneTell = { id, events: ctx.events, lit: false };
-    ctx.events.emit('groundTell', { ownerId: this.id, kind: RUSH_LANE, a: ground(from), b: ground(to), halfWidth, dangerStart, duration: dangerStart + this.laneLen / W.draw.speed, startTime: ctx.time, tellId: id, litEvent: true });
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'rushLane', a: ground(from), b: ground(to), halfWidth, dangerStart, duration: dangerStart + this.laneLen / W.draw.speed, startTime: ctx.time, tellId: id, litEvent: true });
     return true;
   }
   /** The locked lane as the ground a target's FEET must be on to be hit (its body included): what is published. */
@@ -1265,7 +1264,9 @@ export class WandererActor implements EnemyActor {
     }
     const p = this.plan;
     if (!p || ctx.time - p.at >= (p.path ? 1 : 2) || dist3(p.goal, goal) > 3) {
-      const r = this.planner.path(this.pos, goal, Infinity, ctx.time);
+      // (to a floor at the goal's own height: the ground beside a block is no way onto it)
+      const floor = { x: goal.x, y: ctx.physics.groundHeight(goal.x, goal.z, goal.y + 0.3).y, z: goal.z };
+      const r = this.planner.path(this.pos, floor, AI.sameLevel, ctx.time);
       if (r !== PENDING) this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time, whole: !!r && !isPartial(r) };
     }
     const path = this.plan?.path;

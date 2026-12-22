@@ -183,6 +183,24 @@ describe('the guard', () => {
     expect(act(w.r[0])).toBe('down');
   });
 
+  it('an opening lasts as long as it lasts: a heavy blow or a leg cut in it hurts in full and does not stretch it', () => {
+    for (const [kind, extra] of [['heavy', { heavy: true, pierce: true }], ['legSweep', {}], ['swipe', { heavy: true }]] as [HitKind, Partial<MechanicsHitInfo>][]) {
+      const w = mk([ronin(50, P(0, 8))], P(0, 0));
+      const r = w.r[0];
+      w.alertAll();
+      expect(until(w, () => act(r) === 'spent')).toBe(true);
+      const t = w.sim.time;
+      const hp = r.hp();
+      w.run(0.5);
+      expect(strike(w, r, kind, extra).applied, kind).toBe(true);
+      expect(r.hp()).toBe(hp - 10);
+      expect(act(r), kind).toBe('spent');
+      until(w, () => act(r) !== 'spent', 3);
+      expect(w.sim.time - t).toBeCloseTo(W.draw.recover, 1);
+      expect(r.guard()).toBe('deflect');
+    }
+  });
+
   it('does not cover his back, and is down in every tell, strike and recovery', () => {
     const w = guarding();
     const r = w.r[0];
