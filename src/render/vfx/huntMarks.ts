@@ -64,6 +64,8 @@ class Line {
   owner = -1;
   tellId = -1;
   lit = false;
+  /** Metres above the ground nothing of it is drawn over (its `hurtHeight`). */
+  top = Infinity;
   /** Its groundTellEnd: 1 queued (drawn on the next frame), 2 that frame drawn (gone at the next update). */
   ended = 0;
   /** Ground points of its two edges, STEPS + 1 each: [x, y, z] flat. */
@@ -75,7 +77,7 @@ class Line {
  *  the ground must be visible from the camera for its whole live time, even through the dense canes (opaque, depth-
  *  writing stems and sprays). It is drawn on the 2D overlay, above every scene pass and post, as the perspective outline
  *  of its REAL ground footprint: at its true place and reach, so his dodge reads where the line is.
- *  Lines: a phantom's `fireLine` tell while a hunt is active (the sprint chain's stand-in). Shown from its `groundTell`,
+ *  Lines: a 'chain' tell (#479, a hunter's snare), or its stand-in, a phantom's `fireLine` while a hunt is active. Shown from its `groundTell`,
  *  stronger once `groundTellLit`; on `groundTellEnd` drawn on that frame and gone from the next; on `groundTellCancel`
  *  gone on that frame (withdrawn on the step the hunt withdraws it). Fixed slots, no allocation per frame. */
 export class HuntMarks {
@@ -91,6 +93,10 @@ export class HuntMarks {
 
   /** Whether any hunt is running (its marks are drawn over the canes only then). */
   get active() { return this.hunts.size > 0; }
+  /** Whether anything may be drawn: a hunt running, or a chain still up. */
+  get drawing() { return this.active || this.count > 0; }
+  /** Whether `owner` still has a chain that can trip. */
+  pending(owner: number) { for (const l of this.lines) if (l.live && l.owner === owner) return true; return false; }
   /** Live lines (tests). */
   get count() { let n = 0; for (const l of this.lines) if (l.live) n++; return n; }
   /** Live arrivals (tests). */
@@ -128,12 +134,19 @@ export class HuntMarks {
 
   hunt(e: GameEvents['hunt']) {
     if (e.state === 'started') this.hunts.add(e.huntId);
-    else { this.hunts.delete(e.huntId); if (!this.hunts.size) this.clear(); }
+    else {
+      this.hunts.delete(e.huntId);
+      if (this.hunts.size) return;
+      // Its warnings go with it; a LIT chain only on its own groundTellEnd (it may come before or after this, same step).
+      for (const l of this.lines) if (!l.lit) l.live = false;
+      for (const a of this.arrivals) a.live = false;
+    }
   }
 
-  /** A ground tell: kept if it is a hunter's line (`hunter`: its owner is a phantom) during a hunt. */
+  /** A ground tell: kept if it is a 'chain', or a hunter's `fireLine` stand-in (`hunter`: its owner is a phantom) in a hunt. */
   tell(e: GroundTell, hunter: boolean, sample?: GroundSampler) {
-    if (!this.active || !hunter || e.kind !== 'fireLine' || !e.b || !(e.halfWidth! > 0) || e.tellId === undefined) return false;
+    if (e.kind !== 'chain' && !(e.kind === 'fireLine' && hunter && this.active)) return false;
+    if (!e.b || !(e.halfWidth! > 0) || e.tellId === undefined) return false;
     let line = this.lines.find(l => l.live && l.owner === e.ownerId && l.tellId === e.tellId) ?? this.lines.find(l => !l.live);
     if (!line) { // (all slots taken: the oldest gives way — never more than a hunt's strikers in practice)
       line = this.lines[0];
@@ -150,7 +163,7 @@ export class HuntMarks {
         out[i * 3] = x; out[i * 3 + 1] = (Number.isFinite(y) ? y! : cy) + LIFT; out[i * 3 + 2] = z;
       }
     }
-    line.live = true; line.owner = e.ownerId; line.tellId = e.tellId; line.lit = false; line.ended = 0;
+    line.live = true; line.owner = e.ownerId; line.tellId = e.tellId; line.lit = false; line.ended = 0; line.top = e.hurtHeight ?? Infinity;
     return true;
   }
   lit(owner: number, tellId: number) { for (const l of this.lines) if (l.live && l.owner === owner && l.tellId === tellId) l.lit = true; }
@@ -243,7 +256,8 @@ export class HuntMarks {
     this.centre(c, l, project, () => 0, BAND_PX + 4, P.ink, 0.9, !l.lit, BAND_DASH);
     this.centre(c, l, project, () => 0, BAND_PX, red, 1, !l.lit, BAND_DASH);
     // 2. the chain at shin height: strung (sagging, dashed) or taut (straight, heavy)
-    const sag = (t: number) => l.lit ? CHAIN_H : CHAIN_H * (0.3 + 0.7 * Math.abs(2 * t - 1));
+    const high = Math.min(CHAIN_H, l.top - LIFT);
+    const sag = (t: number) => l.lit ? high : high * (0.3 + 0.7 * Math.abs(2 * t - 1));
     this.centre(c, l, project, sag, l.lit ? 7 : 4.5, P.ink, 0.95, !l.lit);
     this.centre(c, l, project, sag, l.lit ? 3.6 : 1.8, red, l.lit ? 1 : 0.8, !l.lit);
     // 3. ticks from the chain down to the snow (its height reads against the ground)
@@ -259,7 +273,7 @@ export class HuntMarks {
     for (const i of [0, STEPS]) {
       this.midInto(l, i);
       const lo = project(p); const lx = lo.x, ly = lo.y, lv = lo.visible;
-      p.y += STAKE; const hi = project(p);
+      p.y += Math.min(STAKE, l.top - LIFT); const hi = project(p);
       if (!lv || !hi.visible) continue;
       // at least STAKE_PX tall on screen, up along its own direction (straight up if it projects to a point)
       let hx = hi.x, hy = hi.y; const sl = Math.hypot(hx - lx, hy - ly);

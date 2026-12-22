@@ -2258,7 +2258,7 @@ export class InkVfx implements VfxSystem {
     for (const w of this.warnings) if (w.remaining && w.owner === owner && !w.dropped) return true;
     for (const m of this.meteors) if (m.active && m.owner === owner) return true;
     if (this.landing(owner)) return true; // (the King's held landing ring)
-    return this.cutMarks.pending(owner) || this.wispTells.pending(owner);
+    return this.cutMarks.pending(owner) || this.wispTells.pending(owner) || this.huntMarks.pending(owner);
   }
   /** The tells of `owner` whose strike has resolved (a contact, its swipe, its release). */
   private resolveTells(owner: number) {
@@ -2835,7 +2835,7 @@ export class InkVfx implements VfxSystem {
       this.offscreen.draw(c, w, h, _time, this.camera, player, this.frameDt);
     }
     // The hunt's ground warnings, over the canes (and over every scene pass and post: this overlay is drawn last).
-    if (this.huntMarks.active) this.huntMarks.draw(c, project, this.actorFn, this.player, this.camera?.position, this.views); // (he draws in front of a mark beyond him)
+    if (this.huntMarks.drawing) this.huntMarks.draw(c, project, this.actorFn, this.player, this.camera?.position, this.views); // (he draws in front of a mark beyond him)
     // A hunt arrival's screen cue (its eye in frame, its edge arrow off it) for its WHOLE warning (0.8 s): its portal's
     // stroke draws it for the portal's 0.5 s; after that, while the arrival is live, it is drawn here.
     if (this.huntMarks.active && this.camera) { this.cueCtx = c; this.cueW = w; this.cueH = h; this.huntMarks.eachArrival(this.arrivalCueFn); }

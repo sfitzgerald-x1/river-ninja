@@ -4509,6 +4509,14 @@ describe('the hunt\'s warnings over the canes, through the bus', () => {
     let still = 0; for (let i = 0; i < pts.length; i += 2) if (pts[i] > 10.4) still++;
     expect(still).toBe(0);
   });
+  it('the \'chain\' kind (#479) goes to the overlay and never takes a fire tell (it is not fire)', () => {
+    const { bus, vfx } = harness();
+    vfx.update(0, [phantom(5)], 0);
+    bus.emit('groundTell', { ownerId: 5, kind: 'chain', a: v3(0, 0, 0), b: v3(6, 0, 0), halfWidth: 0.3, hurtHeight: 0.7,
+      duration: 1.05, dangerStart: 0.8, tellId: 1, litEvent: true, startTime: 0 } as GameEvents['groundTell']);
+    expect(vfx.huntMarks.count).toBe(1);
+    expect((vfx as unknown as { warnings: { remaining: number }[] }).warnings.every(w => !w.remaining)).toBe(true);
+  });
   it('its chain line: kept from its tell, drawn through its end\'s frame, gone on a cancel; only a hunter\'s, only in a hunt', () => {
     const { bus, vfx } = harness();
     const line = (tellId: number, ownerId = 5) => ({ ownerId, kind: 'fireLine', a: v3(0, 0, 0), b: v3(6, 0, 0), halfWidth: 0.3, hurtHeight: 0.7,

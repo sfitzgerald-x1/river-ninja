@@ -80,6 +80,27 @@ describe('the hunt\'s chain line drawn over the canes (the 2D overlay)', () => {
     m.hunt({ huntId: 1, state: 'ended', reason: 'left', awake: 0 } as GameEvents['hunt']);
     expect(m.active).toBe(false); expect(m.count).toBe(0);
   });
+  it('the \'chain\' kind (#479): kept whoever\'s view is known and with no hunt event seen; nothing of it over its hurtHeight', () => {
+    const m = new HuntMarks();
+    expect(m.tell({ ...chain(), kind: 'chain', hurtHeight: 0.3 } as GameEvents['groundTell'], false)).toBe(true);
+    expect(m.drawing).toBe(true); expect(m.pending(7)).toBe(true); expect(m.pending(8)).toBe(false);
+    for (const lit of [false, true]) {
+      if (lit) m.lit(7, 1);
+      let top = 0;
+      m.draw(recorder().c, p => { top = Math.max(top, p.y); return { x: p.x, y: -p.y, visible: true }; });
+      expect(top).toBeGreaterThan(0.2); expect(top).toBeLessThanOrEqual(0.3 + 1e-9);
+    }
+  });
+  it.each(['before', 'after'] as const)('a LIT chain whose hunt ends on its last step (its end %s the hunt\'s): still drawn on that frame, gone from the next; an unlit one goes with the hunt', order => {
+    const m = new HuntMarks(); m.hunt(started);
+    m.tell({ ...chain(1), kind: 'chain' } as GameEvents['groundTell'], true); m.tell({ ...chain(2), kind: 'chain' } as GameEvents['groundTell'], true);
+    m.lit(7, 1); m.update(); m.drawn();
+    const over = () => m.hunt({ huntId: 1, state: 'ended', reason: 'died', awake: 0 } as GameEvents['hunt']);
+    if (order === 'before') { m.ended(7, 1); over(); } else { over(); m.ended(7, 1); }
+    m.update(); expect(m.count).toBe(1); expect(m.drawing).toBe(true);
+    const r = recorder(); m.draw(r.c, topDown); expect(r.painted()).toBeGreaterThan(0); m.drawn();
+    m.update(); expect(m.count).toBe(0); expect(m.drawing).toBe(false);
+  });
   it('a section behind the camera is not drawn (never a stripe flipped through the screen)', () => {
     const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
     const r = recorder(); m.draw(r.c, p => ({ x: p.x, y: p.z, visible: p.x < 3 }));
