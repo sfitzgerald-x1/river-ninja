@@ -24,12 +24,15 @@ import { STABLES, STABLES_ARCHER, STABLES_OF, STABLES_ON, groundAt } from './sta
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
 const T = 1_800_000;
-const make = (seed: number, on: boolean): Level => {
+const SHIPPED = STABLES_ARCHER.on;
+const make = (seed: number, on: boolean, archer = true): Level => {
   STABLES_ON.on = on;
+  STABLES_ARCHER.on = archer;
   try {
     return buildJourney(seed);
   } finally {
     STABLES_ON.on = true;
+    STABLES_ARCHER.on = SHIPPED;
   }
 };
 /** the rock face's strip, foot to foot 10 m (World Terrain's): its centre lines */
@@ -67,9 +70,15 @@ for (const seed of SEEDS)
       const rec = STRETCH_OF.get(now)!.replaced!.filter((q) => q.by === 'the stables');
       const named = (kind: string) => new Set(rec.filter((q) => q.kind === kind).map((q) => q.id));
       for (const [kind, key] of [['solid', 'solids'], ['decor', 'decor'], ['zone', 'zones'], ['checkpoint', 'checkpoints']] as const) {
-        const n = named(kind);
-        const keep = (l: Level) => (l[key] as { id: number }[]).filter((q) => !n.has(q.id));
-        expect(keep(now), key).toEqual(keep(was));
+        // (what the hunt's step adds after this one is numbered past our own additions: the same pieces, their ids moved up by as many)
+        const added = rec.filter((q) => q.kind === kind && q.added).map((q) => Number(q.id));
+        const first = added.length ? Math.min(...added) : Infinity;
+        const touched = new Set(rec.filter((q) => q.kind === kind && !q.added).map((q) => q.id));
+        const list = (l: Level) => l[key] as { id: number }[];
+        const mineToo = new Set(added);
+        const kept = list(now).filter((q) => !touched.has(q.id) && !mineToo.has(q.id)).map((q) => ({ ...q, id: q.id < first ? q.id : q.id - added.length }));
+        expect(kept, key).toEqual(list(was).filter((q) => !touched.has(q.id)));
+        expect(new Set(list(now).map((q) => q.id)).size, `${key}: every id once`).toBe(list(now).length);
       }
       const n = named('enemy');
       expect([...n]).toEqual([STABLES.archer]);
@@ -189,13 +198,7 @@ for (const seed of SEEDS)
     }, T);
 
     it('the archer switched off: he is gone and nothing else has changed', () => {
-      STABLES_ARCHER.on = false;
-      let L: Level;
-      try {
-        L = make(seed, true);
-      } finally {
-        STABLES_ARCHER.on = true;
-      }
+      const L = make(seed, true, false);
       expect(L.spawns.enemies).toEqual(now.spawns.enemies.filter((e) => e.id !== STABLES.archer));
       for (const k of Object.keys(now) as (keyof Level)[]) if (k !== 'spawns') expect(L[k], `Level.${k}`).toEqual(now[k]);
     }, T);
