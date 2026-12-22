@@ -9,7 +9,7 @@ import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudVi
 import type { Vec2, Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
-import { AttackSwing } from './attackSwing';
+import { AttackSwing, swingTarget } from './attackSwing';
 import { Input, emptyInput } from '../core/input';
 import { GateController } from '../core/gates';
 import { Loop } from '../core/loop';
@@ -25,7 +25,6 @@ import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { HeartTracker } from './hearts';
 import { PLAYER } from '../mechanics/shared/tuning';
-import { chestOf } from '../mechanics/shared/targeting';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
 import { loadLevel } from './prebuiltLevel';
@@ -673,10 +672,7 @@ sim.events.on('playerDied', () => swing?.stop());
 sim.events.on('playerReturned', () => swing?.stop());
 sim.events.on('playerRespawn', () => swing?.stop());
 /** Where the swing's enemy stands, while he lives and can be seen: the camera never turns toward a wall. */
-const enemyAt = (id: number): Vec3 | null => {
-  const a = sim.actors.find((o) => o.id === id && o.alive());
-  return a && sim.physics.lineOfSight(chestOf(player), chestOf(a)) ? a.pos : null;
-};
+const enemyAt = (id: number): Vec3 | null => swingTarget(sim.actors, sim.physics, player, id);
 /** Combat reads the stick to choose the stroke, so only his own running is steered. */
 const RUNNING = new Set<string>(['idle', 'walk', 'run', 'sprint', 'skid', 'jump', 'doubleJump', 'fall', 'land', 'crouch', 'sneak']);
 const PARKOUR = new Set<string>(['wallRun', 'wallRunUp', 'wallSlide', 'wallJump', 'wallCling', 'climb', 'ledgeHang', 'mantle', 'shimmy', 'vault', 'waterSkim', 'swim']);

@@ -1,7 +1,11 @@
 // THE ATTACK SWING (user: "I find it hard to hit people after dodging because my view is the wrong direction, I want
 // attacking to feel fluid"): a sword attack that turns him to an enemy he is not looking at (GameEvents.attackTurn) also turns
 // the camera, gently, until that enemy is comfortably in view. The player always wins: it ends at his first look input.
+import type { Actor } from '../core/contract';
 import { angleDiff, clamp, smoothstep, yawOf, type Vec2, type Vec3 } from '../core/math';
+import type { PhysicsWorld } from '../core/physics';
+import { chestOf } from '../mechanics/shared/targeting';
+import { PHANTOM } from '../mechanics/shared/tuning';
 
 export const ATTACK_SWING = {
   /** rad between the view and the enemy (from the player) that counts as comfortably in view: the swing stops there, short of
@@ -16,6 +20,18 @@ export const ATTACK_SWING = {
   /** s in which his running direction comes back to the camera's once the swing's rest is over */
   release: 0.5,
 } as const;
+
+/**
+ * Where the swing's enemy `id` stands, while he lives, is seen and has a clear line to the player (chest to chest); else null.
+ * Seen as the lock-on means it (`seen` in combat/lockOn.ts): the Hollow Ronin stays alive() while he is invisible, and whoever
+ * has vanished is not given away by the camera.
+ */
+export function swingTarget(actors: readonly Actor[], physics: PhysicsWorld, player: Actor, id: number): Vec3 | null {
+  const a = actors.find((o) => o.id === id && o.alive());
+  if (!a) return null;
+  const view = a.view(), seen = (view.presence ?? 1) >= PHANTOM.hittablePresence && !view.untargetable;
+  return seen && physics.lineOfSight(chestOf(player), chestOf(a)) ? a.pos : null;
+}
 
 export class AttackSwing {
   private targetId: number | null = null;
