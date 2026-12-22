@@ -2,6 +2,8 @@
 // the telegraphs, the strikes, the shurikens in the air — never from the turn itself.
 import { describe, expect, it } from 'vitest';
 import { emptyInput } from '../../core/input';
+import { box3 } from '../../core/math';
+import { deliverHit, makeHit } from '../shared/damage';
 import { at, flatLevel, setupReal, spawn, type World } from './testkit';
 
 const PI = Math.PI;
@@ -80,5 +82,23 @@ describe('four reds that share one turn', () => {
       without = Math.max(without, fight(s, true).near);
     }
     expect(without, 'without the limit').toBeGreaterThan(2);
+  });
+  it('two guards with a box, both hurt from outside it in the same step: both throw back, never at once', () => {
+    const l = { ...flatLevel([]), battles: [{ groupId: 77, gap: 0.4 }] };
+    const guard = (id: number, x: number) => spawn(id, at(x, 0, 8), PI, { groupId: 77, guardBox: box3(-7.5, 0, 0.6, 7.5, 0, 11.4) });
+    const w = setupReal([guard(7791, -2), guard(7792, 2)], at(0, 0, -5), l, 0) as unknown as World;
+    for (let i = 0; i < 90; i++) w.step(emptyInput());
+    for (const n of w.ninjas) deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'shuriken', damage: 5, knockback: 0 }));
+    let two = 0;
+    const threw = new Set<number>();
+    for (let i = 0; i < 180; i++) {
+      w.player.health.hp = w.player.health.max;
+      w.step(emptyInput());
+      const live = w.ninjas.filter((n) => n.debug().action === 'throwWindup');
+      for (const n of live) threw.add(n.id);
+      if (live.length > 1) two++;
+    }
+    expect(threw.size, 'both answer within 3 s').toBe(2);
+    expect(two).toBe(0);
   });
 });
