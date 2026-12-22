@@ -1129,8 +1129,10 @@ export class NinjaActor implements EnemyActor {
     if (this.aware === 'unaware') this.returning = true;
     if (this.guardThrowBack(ctx)) return;
     if (this.mySurface(ctx) !== this.postSurface(ctx) && this.pursue(ctx, this.post, true)) return;
-    // (no arrival short of the post: it may stand beside the edge, and near it is still outside)
-    if (this.travel(ctx, this.post, NINJA.investigateSpeed, 0.01, NINJA_AI.returnCap) === 'stuck') this.steer.resetEpisode();
+    // (to the place nearest its post that is well inside: beside the edge, "near the post" may still be outside)
+    const b = this.guardBox!, m = Math.min(0.2, (b.max.x - b.min.x) / 2, (b.max.z - b.min.z) / 2);
+    const goal = { x: clamp(this.post.x, b.min.x + m, b.max.x - m), y: this.post.y, z: clamp(this.post.z, b.min.z + m, b.max.z - m) };
+    if (this.travel(ctx, goal, NINJA.investigateSpeed, m / 4, NINJA_AI.returnCap) === 'stuck') this.steer.resetEpisode();
   }
   /** GUARD BOX, the edge: a player beyond its reach is faced from the nearest point inside, then from its post. */
   private holdGround(ctx: SimContext, at: Vec3): void {
