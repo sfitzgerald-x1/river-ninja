@@ -35,7 +35,7 @@ import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart'
 import { Pickups } from './pickups';
 import { BossPowers } from './bossPowers';
 import { CrossingHints, footing, pursued } from './crossingHints';
-import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, healAtShrine, reachedToday, removeBeatenGroups, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, resumeAt } from './resume';
+import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, healAtShrine, reachedToday, removeBeatenGroups, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, resumeAt, routeFacts } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
@@ -103,12 +103,8 @@ const savedRun = loaded && provenWins(loaded, level);
 // onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive)
 const editions = editionsOf(store.key.level);
 const unseen = unseenEditions(savedRun, editions);
-const saved: RunSave | null =
-  savedRun &&
-  carryOver(savedRun, unseen, level, {
-    standable: (id) => searchReturnPose(sim.physics, resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos) !== null,
-    pastBoss: (id, b) => pastUnbeatenBoss(level, resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos, b),
-  });
+const route = routeFacts(level, sim.physics);
+const saved: RunSave | null = savedRun && carryOver(savedRun, unseen, level, route);
 // (no card where neither answer could be kept: the run just goes on, and this page writes nothing)
 const answered: Promise<void> = unseen.length && store.canKeep() ? askUpdate(unseen[unseen.length - 1].news, () => playAgain(store.freshRequest())) : Promise.resolve();
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
@@ -129,9 +125,9 @@ if (saved) {
     beaten.push(b);
     fights.defeat(b.fortId);
   }
-  for (const id of saved.killed) killedIds.add(id);
+  for (const id of persistableKilled(saved.killed, groups, fights.beaten)) killedIds.add(id); // (as applySaveToLevel reads it)
   for (const id of saved.spent) spentIds.add(id);
-  shrineTracker.restore(resumeAt(level, saved), reachedToday(level, saved.shrines), saved.beaten);
+  shrineTracker.restore(resumeAt(level, saved, route), reachedToday(level, saved.shrines), saved.beaten); // (the same choice with and without a card)
   const pt = resumePoint(level, shrineTracker.last, runSpawn);
   // a pose saved on a level of another shape (a reshaped / stretched journey) is not trusted: the shrine's own position
   const pose = resolveResumePose(sim.physics, pt, shrineTracker.last !== null && shrineTracker.last === saved.shrine ? resumePoseOf(saved, level) : null, runSpawn.pos, previousShrinePos(level, pt.shrineId));

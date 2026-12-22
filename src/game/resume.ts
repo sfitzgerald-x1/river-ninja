@@ -74,24 +74,44 @@ export const reachedToday = (level: Pick<Level, 'checkpoints' | 'retiredShrines'
   [...new Set(reached.flatMap((id) => { const to = retiredTo(level, id); return typeof to === 'number' ? [id, to] : [id]; }))];
 
 /** May a run with these bosses beaten resume here? An exit is earned only by its own boss's fall, however he came to it. */
-const earned = (c: Checkpoint, beaten: readonly { fortId: number }[]): boolean => c.bossExit === undefined || beaten.some((b) => b.fortId === c.bossExit);
+export const earned = (c: Checkpoint, beaten: readonly { fortId: number }[]): boolean => c.bossExit === undefined || beaten.some((b) => b.fortId === c.bossExit);
+
+/** What the choice of a resume point needs to know of today's level. */
+export interface RouteFacts {
+  /** Can a player be put down at this resume point (a safe standing place at it or beside it)? */
+  standable(id: number): boolean;
+  /** Is it beyond the arena of a boss that is not in `beaten`? */
+  pastBoss(id: number, beaten: readonly { fortId: number }[]): boolean;
+}
+/** The real ones. Ask them while the level still has the run's own spawn. */
+export const routeFacts = (level: Pick<Level, 'checkpoints' | 'paths' | 'spawns' | 'forts'>, ph: PoseProbe): RouteFacts => {
+  const at = (id: number): Vec3 => resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos;
+  return { standable: (id) => searchReturnPose(ph, at(id)) !== null, pastBoss: (id, beaten) => pastUnbeatenBoss(level, at(id), beaten) };
+};
 
 /**
- * Where a saved run resumes on today's level: THE ONE CHOICE, for every load (null = the run's start). His last point, or what the
- * table puts in its place; where that is unknown, unearned or not `fit`, the latest of the points he reached that is none of these.
+ * Where a saved run resumes on today's level: THE ONE CHOICE, for every load, and nothing after it decides anew (null = the run's
+ * start). His last point, or what the table puts in its place; where that is unknown, unearned, unsafe to stand at or past a
+ * living boss, the latest of the points he reached that is none of these. Then, if the exit of a boss who fell before exits
+ * existed (earned, but not among the reached) lies beyond it and has no such fault either, that one. Where the table says the
+ * start, it is the start. Asked again of its own result (after `carryOver`) it gives the same.
  */
 export function resumeAt(
   level: Pick<Level, 'checkpoints' | 'retiredShrines'>,
   save: { readonly shrine: number | null; readonly shrines: readonly number[]; readonly beaten: readonly { fortId: number }[] },
-  fit: (id: number) => boolean = () => true,
+  route: RouteFacts,
 ): number | null {
-  if (save.shrine === null) return null;
-  const own = retiredTo(level, save.shrine);
-  if (own === null) return null;
   const points = resumePointsOf(level);
-  const good = (id: number | null | undefined): id is number => typeof id === 'number' && points.some((c) => c.id === id && earned(c, save.beaten)) && fit(id);
-  if (good(own)) return own;
-  return [...save.shrines].reverse().map((id) => retiredTo(level, id)).find(good) ?? null;
+  const good = (id: number | null | undefined): id is number =>
+    typeof id === 'number' && points.some((c) => c.id === id && earned(c, save.beaten)) && route.standable(id) && !route.pastBoss(id, save.beaten);
+  let at: number | null = null;
+  if (save.shrine !== null) {
+    const own = retiredTo(level, save.shrine);
+    if (own === null) return null;
+    at = good(own) ? own : ([...save.shrines].reverse().map((id) => retiredTo(level, id)).find(good) ?? null);
+  }
+  const from = points.findIndex((c) => c.id === at);
+  return points.filter((c, i) => i > from && c.bossExit !== undefined && !save.shrines.includes(c.id) && good(c.id)).pop()?.id ?? at;
 }
 
 /** Facing on resume: the shrine's `yaw`, else toward the next point of the main path (Level.paths `main`), else the
@@ -318,18 +338,14 @@ export class ShrineTracker {
     this.last = this.taken = id;
   }
 
-  /** A saved run: `last` as it stands today (`resumeAt`). An exit counts as reached exactly when its boss is in `beaten`: also
-   *  that of one who fell before exits existed, and he continues there when it lies beyond his last shrine. */
+  /** A saved run: `last` as `resumeAt` chose it, kept as it is. An exit counts as reached exactly when its boss is in `beaten`,
+   *  also that of one who fell before exits existed. */
   restore(last: number | null, seen: readonly number[], beaten: readonly { fortId: number }[] = []): void {
     const own = this.shrines.find((s) => s.id === last);
     for (const id of seen) if (this.shrines.every((s) => s.id !== id || earned(s, beaten))) this.seen.add(id);
+    for (const s of this.shrines) if (s.bossExit !== undefined && earned(s, beaten)) this.seen.add(s.id);
     this.last = own && earned(own, beaten) ? own.id : null;
     if (this.last !== null) this.seen.add(this.last);
-    this.shrines.forEach((s, i) => {
-      if (s.bossExit === undefined || this.seen.has(s.id) || !earned(s, beaten)) return;
-      this.seen.add(s.id);
-      if (i > this.at(this.last)) this.last = s.id;
-    });
   }
 
   /** This fort's boss fell: his arena's exit is reached (null: the level has none, or it was before). Before `step`. */

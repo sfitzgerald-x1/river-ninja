@@ -582,8 +582,10 @@ export function persistableKilled(killed: Iterable<number>, groups: readonly For
  */
 export function applySaveToLevel(level: Level, save: Pick<RunSave, 'beaten' | 'killed' | 'spent'>): number[] {
   const beaten = new Set(save.beaten.map((b) => b.fortId));
-  const dead = new Set(save.killed);
-  for (const g of fortGroups(level)) if (beaten.has(g.fortId)) for (const id of g.ids) dead.add(id);
+  // (an unbeaten fort's people always stand again, also those an older save lists as killed: they may have joined the fort since)
+  const groups = fortGroups(level);
+  const dead = new Set(persistableKilled(save.killed, groups, beaten));
+  for (const g of groups) if (beaten.has(g.fortId)) for (const id of g.ids) dead.add(id);
   for (const f of level.forts) if (beaten.has(f.id)) f.seal = undefined;
   const removed = level.spawns.enemies.filter((e) => dead.has(e.id)).map((e) => e.id);
   level.spawns.enemies = level.spawns.enemies.filter((e) => !dead.has(e.id));
