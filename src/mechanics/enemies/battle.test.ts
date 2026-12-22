@@ -169,7 +169,7 @@ describe('one fight on one ground', () => {
       expect(w.events('enemyTelegraph', (e) => Number(e.enemyId) > 7900).length, `run ${k}`).toBe(tells);
       expect(out.some((n) => n.awareness() === 'alert'), `run ${k}`).toBe(false);
       const hp = out[0].hp();
-      expect(deliverHit(w.ctx(), out[0], makeHit(w.player, out[0], { kind: 'shuriken', damage: 1, knockback: 0 }))).toMatchObject({ applied: false, deflected: true });
+      expect(deliverHit(w.ctx(), out[0], makeHit(w.player, out[0], { kind: 'shuriken', damage: 1, knockback: 0 }))).toEqual({ applied: false, damage: 0, killed: false });
       expect(out[0].hp()).toBe(hp);
     }
   });
@@ -230,7 +230,7 @@ describe('one fight on one ground', () => {
     run(3, 0.1);
     expect(resets, 'the game brings them back whole').toEqual([78]);
     expect(b.reports()[0]).toMatchObject({ state: 'asleep', outside: 0 });
-    expect(blow(w, 'swipe'), 'nobody hurts a sleeper').toMatchObject({ applied: false, deflected: true });
+    expect(blow(w, 'swipe'), 'nobody hurts a sleeper').toEqual({ applied: false, damage: 0, killed: false });
     const tells = w.events('enemyTelegraph').length;
     run(3, 12);
     expect(w.events('enemyTelegraph').length - tells, 'only what was begun').toBeLessThanOrEqual(2);
