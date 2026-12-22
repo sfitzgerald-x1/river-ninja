@@ -15,6 +15,9 @@ import { createPlayer } from '../../../mechanics/player';
 import { inp, jumpOnto } from '../../../mechanics/player/testkit';
 import { HEAVY, MOVE } from '../../../mechanics/shared/tuning';
 import { memberIds } from '../../../core/barredGates';
+import { slotChain } from '../../../mechanics/player/jumpkit';
+import { LEG4_JOURNEY } from '../../relief';
+import { ozDeep } from '../stretch.testkit';
 import { FORECOURT } from './forecourt';
 import { COURT_GROUPS, PALACE_GATES, placeGates } from './gates';
 import { GARDEN } from './garden';
@@ -63,6 +66,18 @@ class Flood {
     }
     return null;
   }
+  /** over ground too steep to stand on he slides down it: to the first standing place (one way: nothing walks back up) */
+  private slide(at: Vec3): Vec3 | null {
+    const b = { pos: { ...at }, vel: { x: 0, y: 0, z: 0 }, radius: R, height: H }, t = (x: number, z: number) => this.ph.terrainHeight(x, z);
+    for (let i = 0; i < 400; i++) {
+      const gx = t(b.pos.x + 0.35, b.pos.z) - t(b.pos.x - 0.35, b.pos.z), gz = t(b.pos.x, b.pos.z + 0.35) - t(b.pos.x, b.pos.z - 0.35), l = Math.hypot(gx, gz) || 1;
+      b.vel = { x: (-gx / l) * 6, y: -12, z: (-gz / l) * 6 };
+      if (!this.ph.moveAndCollide(b, FIXED_DT, { wasGrounded: false, stepHeight: 0, snapDown: 0 }).grounded) continue;
+      const cx = (Math.floor(b.pos.x / C) + 0.5) * C, cz = (Math.floor(b.pos.z / C) + 0.5) * C, p = this.settle(cx, b.pos.y + 0.4, cz);
+      if (p && Math.abs(p.y - b.pos.y) < 1) return p;
+    }
+    return null;
+  }
   private node(p: Vec3): number {
     const k = `${Math.floor(p.x / C)},${Math.floor(p.z / C)},${Math.round(p.y * 5)}`;
     let id = this.ids.get(k);
@@ -97,13 +112,13 @@ class Flood {
         g = this.ph.moveAndCollide(b, FIXED_DT, { wasGrounded: g, stepHeight: STEP, snapDown: MOVE.snapDown }).grounded;
       }
       if (Math.hypot(b.pos.x - tx, b.pos.z - tz) > 0.03) continue;
-      const p = this.settle(tx, b.pos.y, tz);
+      const p = this.settle(tx, b.pos.y, tz) ?? this.slide(b.pos);
       if (!p) continue;
       const m = this.node(p);
       if (m === n || out.includes(m)) continue;
       out.push(m);
       const top = Math.max(a.y, b.pos.y, p.y) + H;
-      this.sweeps.set(n * 1e6 + m, box3(Math.min(a.x, tx) - R, Math.min(a.y, p.y), Math.min(a.z, tz) - R, Math.max(a.x, tx) + R, top, Math.max(a.z, tz) + R));
+      this.sweeps.set(n * 1e6 + m, box3(Math.min(a.x, tx, p.x) - R, Math.min(a.y, p.y), Math.min(a.z, tz, p.z) - R, Math.max(a.x, tx, p.x) + R, top, Math.max(a.z, tz, p.z) + R));
     }
     return out;
   }
@@ -121,6 +136,26 @@ class Flood {
       }
     }
     return seen;
+  }
+  /** the shortest walk from `st` that meets `first` and then (there or later) `then`: its length in cells and where it ends */
+  walk(st: number, first: (n: number) => boolean, then: (n: number) => boolean, bars: Box3[]): { cells: number; end: number } | null {
+    let ring: [number, number][] = [[st, first(st) ? 1 : 0]];
+    const seen = [new Set<number>(), new Set<number>()];
+    seen[ring[0][1]].add(st);
+    for (let d = 0; ring.length; d++) {
+      const next: [number, number][] = [];
+      for (const [n, k] of ring) {
+        if (k && then(n)) return { cells: d, end: n };
+        for (const m of this.from(n)) {
+          const j = k || first(m) ? 1 : 0;
+          if (seen[j].has(m) || bars.some((b) => crosses(b, this.sweeps.get(n * 1e6 + m)!))) continue;
+          seen[j].add(m);
+          next.push([m, j]);
+        }
+      }
+      ring = next;
+    }
+    return null;
   }
   /** those of `within` that can reach one of `goals` with `bars` shut (moves run backwards) */
   canReach(goals: Set<number>, within: Set<number>, bars: Box3[]): Set<number> {
@@ -267,10 +302,10 @@ describe('the barred gates (I-2)', () => {
     }
     // THE RIDGE between the ward and the gorge, north of the x 62 wall: how far its crest stands over the ward's ground beside it
     const ridge: string[] = [];
-    for (let z = GARDEN.east.z1 - 1; z <= 930; z += 2) {
+    for (let z = GARDEN.strip.z0; z <= 930; z += 2) {
       let crest = -Infinity;
-      for (let x = 56; x <= 66; x += 0.25) crest = Math.max(crest, F.ph.groundHeight(x, z, 95).y);
-      const here = east.filter((n) => Math.abs(F.at[n].z - z) < 1.5 && F.at[n].x < 72).map((n) => F.at[n].y);
+      for (let x = 56; x <= 70; x += 0.25) crest = Math.max(crest, F.ph.groundHeight(x, z, 95).y);
+      const here = east.filter((n) => Math.abs(F.at[n].z - z) < 1.5 && F.at[n].x < 76).map((n) => F.at[n].y);
       if (here.length) ridge.push(`${z}:${(crest - Math.max(...here)).toFixed(1)}`);
     }
     console.log(`EAST WARD: ${east.length} places; the crest over its highest ground, by z: ${ridge.join(' ')}`);
@@ -289,8 +324,10 @@ describe('the barred gates (I-2)', () => {
       const a = beside(g, -1), s = F.reach([a], all), floor = floorOf(s, g);
       // (the postern is not on its court: he meets it only from the drill yard, where it and the sanmon have both lifted)
       if (g.id === 12) continue;
-      const back = F.canReach(new Set([a]), s, all), stuck = [...floor].filter((n) => !back.has(n));
-      console.log(`ALL SHUT ${nameOf(g.id)}: from ${show(F.at[a])} ${floor.size} places of its court's floor, ${stuck.length} of them without a way back`);
+      const back = F.canReach(new Set([a]), s, all), walkless = [...floor].filter((n) => !back.has(n));
+      // (a place with no WALK back: the real player must get out of it by one jump or climb, onto a place that has one)
+      const stuck = walkless.filter((n) => !getsOut(F.at[n], back, all));
+      console.log(`ALL SHUT ${nameOf(g.id)}: from ${show(F.at[a])} ${floor.size} places of its court's floor, ${walkless.length} of them without a walk back${walkless.length ? ` (${walkless.slice(0, 4).map((n) => show(F.at[n])).join(' ')}: a jump)` : ''}, ${stuck.length} without any way back`);
       // (each enemy it waits for stands on that floor: a place the player walks to)
       // (or one hop, ≤ 1.2 m, up from it: two blades drill on the yard's dais, 1 m high)
       for (const p of POSTS.filter((q) => g.groups.includes(q.group))) if (![...floor].some((n) => Math.hypot(F.at[n].x - p.x, F.at[n].z - p.z) < 2 && p.y - F.at[n].y < 1.2)) out.push(`${nameOf(g.id)}: post ${p.id} ${show(p)} is not on the floor reached from its approach`);
@@ -432,6 +469,130 @@ describe('the barred gates (I-2)', () => {
       out.push(...list.map((l) => `${nameOf(g.id)}: ${l}`));
     }
     expect(out).toEqual([]);
+  });
+
+  it('(7) the hidden whites can always be made to rise after a respawn, every bar shut', T, () => {
+    // Re-armed: 4 m from where he resumed, or outside the group's leash. Sprung: inside the leash, within `radius` of `at` (flat) and
+    // within 3 m of its height. The shortest walk (cells of 0.5 m) that does the one and then the other, from every shrine and way in
+    const all = bars(gates), out: string[] = [];
+    const shrine = (name: string) => { const c = L.checkpoints.find((q) => q.shrine && q.name === name)!; return F.start(c.pos.x, c.pos.z); };
+    const inside = (id: number) => beside(gate(id), 1), before = (id: number) => beside(gate(id), -1);
+    const upper: [string, number][] = [['the Forecourt shrine', shrine('Forecourt shrine')], ['the Temple walk shrine', shrine('Temple walk shrine')], ['the west gap', F.start(-21, 910.5, 78.1)], ['the east doorway', F.start(21, 920)], ["S4's foot", inside(6)], ["the gorge's end", F.start(55, 918)]];
+    const starts: Record<number, [string, number][]> = {
+      502: [['the Sanmon shrine', shrine('Sanmon shrine')], ['the sanmon', inside(1)], ["W1's door", inside(11)], ['the postern', before(12)], ["W2's door", before(13)]],
+      507: [['the Garden gate shrine', shrine('Garden gate shrine')], ['the Terrace shrine', shrine('Terrace shrine')], ['G3', inside(3)], ["W4's door", before(14)], ['the bridge', before(4)], ["the gorge stair's foot", F.start(50, 842)]],
+      514: upper,
+      517: upper,
+    };
+    const groups = [...new Set(L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 520 && e.ambush).map((e) => e.groupId))].sort();
+    expect(groups).toEqual([502, 507, 514, 517]);
+    for (const q of groups) {
+      const a = L.spawns.enemies.find((e) => e.groupId === q)!.ambush!, leash = a.leash!;
+      const flat = (p: Vec3) => p.x >= leash.min.x && p.x <= leash.max.x && p.z >= leash.min.z && p.z <= leash.max.z;
+      const line: string[] = [];
+      for (const [name, st] of starts[q]) {
+        const from = F.at[st];
+        const arms = (n: number) => { const p = F.at[n]; return !flat(p) || Math.hypot(p.x - from.x, p.z - from.z) >= 4; };
+        const springs = (n: number) => { const p = F.at[n]; return flat(p) && Math.hypot(p.x - a.at.x, p.z - a.at.z) <= a.radius && Math.abs(p.y - a.at.y) <= 3; };
+        const walk = F.walk(st, arms, springs, all);
+        if (!walk) out.push(`group ${q} from ${name} ${show(from)}: no walk re-arms and springs them`);
+        else line.push(`${name} ${(walk.cells * C).toFixed(1)} m (springs at ${show(F.at[walk.end])})`);
+      }
+      console.log(`RISE ${q}: ${line.join('; ')}`);
+      // THE LEASH LIES IN ITS GATE's COURT (else the reds are counted by the flat rectangle, at any height, and one up on a roof
+      // keeps the whites hidden and the gate shut)
+      for (const g of gates.filter((x) => x.groups.includes(q))) if (leash.min.x < g.court.min.x - E || leash.max.x > g.court.max.x + E || leash.min.z < g.court.min.z - E || leash.max.z > g.court.max.z + E) out.push(`group ${q}'s leash x ${leash.min.x} … ${leash.max.x}, z ${leash.min.z} … ${leash.max.z} runs past ${nameOf(g.id)}'s court`);
+    }
+    expect(out).toEqual([]);
+  });
+
+  it("(10) he stands inside a gate's court when he stands at its shut bar", T, () => {
+    const out: string[] = [];
+    for (const g of gates) for (const b of g.bar) {
+      const way = specOf(g.id)?.way ?? '+z', n = way[1] as 'x' | 'z', w = n === 'x' ? 'z' : 'x', c = g.court;
+      let far = 0;
+      for (let a = b.min[w] + R; a <= b.max[w] - R + E; a += 0.25) {
+        const at = way[0] === '+' ? b.min[n] - R - 0.01 : b.max[n] + R + 0.01, p = n === 'x' ? { x: at, z: a } : { x: a, z: at };
+        far = Math.max(far, Math.hypot(Math.max(c.min.x - p.x, p.x - c.max.x, 0), Math.max(c.min.z - p.z, p.z - c.max.z, 0)));
+      }
+      // (the side doors stand up on the walks, and the postern in the next court: outside the box by the rule that no walk is in it)
+      console.log(`AT THE BAR ${nameOf(g.id)}: ${far ? `${far.toFixed(2)} m outside its court` : 'inside its court'}`);
+      if (g.id < 10 && far > 0) out.push(`${nameOf(g.id)}: ${far.toFixed(2)} m outside`);
+    }
+    expect(out).toEqual([]);
+  });
+
+  it("(11) over the water yard's wall into the east ward (a jump he can make): with every gate shut it leads no further, and he gets back", T, () => {
+    // (the wall stands at 71.5, 2.5 … 3.5 m over the floors either side; the ward's only way on is the barred postern)
+    const all = bars(gates), out: string[] = [];
+    const ward = F.reach([F.start(64, 782), F.start(80, 800)], all), box = F.reach([F.start(28, 755)], all);
+    for (const q of fortGraph(L).spaces.filter((x) => !['K0', 'K1', 'K2', 'EW'].includes(x.id))) {
+      const got = [...ward].filter((n) => (q.parts ?? [q.box]).some((p) => holds(p, F.at[n])));
+      if (got.length) out.push(`from the ward ${q.id}: ${got.length} places, first ${show(F.at[got[0]])}`);
+    }
+    // back: every place of the ward walks to the wall's foot, and from there the real player goes over it into the water yard
+    const foot = new Set([...ward].filter((n) => F.at[n].x > 62.8 && F.at[n].x < 64 && F.at[n].z > 776 && F.at[n].z < 786));
+    const ok = F.canReach(foot, ward, all), lost = [...ward].filter((n) => !ok.has(n) && !box.has(n));
+    const over = [...foot].filter((_, i) => i % 5 === 0), held = over.filter((n) => !getsOut(F.at[n], box, all));
+    console.log(`WARD, every gate shut: ${ward.size} places, ${lost.length} without a walk to the water yard's wall${lost.length ? ' (' + lost.slice(0, 5).map((n) => show(F.at[n])).join(' ') + ')' : ''}; ${over.length - held.length}/${over.length} tries over it from its foot`);
+    if (!foot.size || held.length === over.length) out.push('no way back over the wall');
+    for (const n of lost.slice(0, 10)) if (!getsOut(F.at[n], new Set([...ok, ...box]), all)) out.push(`held in the ward at ${show(F.at[n])}`);
+    expect(out).toEqual([]);
+  });
+
+  it('(8) the gorge way: it still walks from the garden to the upper ward, and one who falls walks back with every gate shut', T, () => {
+    const all = bars(gates), GJ = ozDeep(LEG4_JOURNEY.gorge, L), out: string[] = [];
+    // THE FALLER (the Lead's condition): from every place of the pit's floor, every gate shut, the postern too, back to the garden
+    const from = new Set<number>();
+    for (let x = GJ.pit.x0 + 0.75; x < GJ.pit.x1; x += 1) for (let z = GJ.pit.z0 + 1; z < GJ.pit.z1; z += 2) { try { from.add(F.start(x, z, GJ.pit.y)); } catch { /* (under a stub) */ } }
+    const s = F.reach([...from], all), garden = new Set([...s].filter((n) => holds(gate(4).court, F.at[n]))), ok = F.canReach(garden, s, all);
+    const lost = [...from].filter((n) => !ok.has(n));
+    const foot = (n: number) => Math.hypot(F.at[n].x - GJ.x, F.at[n].z - (GJ.stair.z0 - 2)) < 2;
+    const mid = F.start(GJ.x, (GJ.pit.z0 + GJ.pit.z1) / 2, GJ.pit.y), back = F.walk(mid, () => true, foot, all);
+    console.log(`GORGE pit: ${from.size} places, ${lost.length} without a walk to the garden with every gate shut; from its middle to the gorge stair's foot ${back ? `${back.cells * C} m` : 'NO WALK'}`);
+    if (!from.size || lost.length || !back) out.push(`${lost.length} of ${from.size} places of the pit have no walk to the garden with every gate shut`);
+    // THE WAY UP: the garden → the gorge stair → the entry deck, walked
+    const deck = F.walk(F.start(47, 839), () => true, (n) => Math.abs(F.at[n].y - GJ.entry.y) < 0.2 && F.at[n].z > GJ.entry.z0 + 1 && Math.abs(F.at[n].x - GJ.x) < 1.5, all);
+    console.log(`GORGE way up: garden to the entry deck ${deck ? `${deck.cells * C} m` : 'NO WALK'}`);
+    if (!deck) out.push('no walk from the garden up the gorge stair to the entry deck');
+    // ACROSS: the real player's three kicks, then on foot into the upper ward and to his court's east doorway
+    const runX = GJ.faces.west.x1, sim = new Sim(L);
+    sim.physics.setDynamicSolids(all.map((box, i): Solid => ({ id: 910_000 + i, box, material: 'wood', tag: 'gate', slideTop: true })));
+    const at = { x: runX + 3.5, z: GJ.entry.z0 - 5.5 };
+    const p = createPlayer({ spawn: { x: at.x, y: sim.physics.groundHeight(at.x, at.z, 90).y, z: at.z }, yaw: 0 });
+    sim.add(p);
+    for (let i = 0; i < 30; i++) sim.step(emptyInput(), FIXED_DT);
+    const c = slotChain(sim, p, { wall: { from: { x: runX, z: GJ.entry.z0 + 0.5 }, to: { x: runX, z: GJ.faces.west.z1 } }, exchanges: 3 });
+    console.log(`GORGE across: ${c.runs.length} runs, first ground ${c.firstGround ? show(c.firstGround) : 'none'}`);
+    if (!c.firstGround || c.firstGround.z < GJ.far.z0 - 1.3) out.push('the three kicks do not cross the gorge');
+    else {
+      const on = F.reach([F.start(c.firstGround.x, GJ.far.z0 + 2, GJ.far.y)], all);
+      if (![...on].some((n) => Math.hypot(F.at[n].x - 21, F.at[n].z - 920) < 1)) out.push("no walk from the far deck to his court's east doorway");
+    }
+    expect(out).toEqual([]);
+  });
+
+  it('(9) nobody is held between the x 62 wall and the rising rock beside it', T, () => {
+    const b = bars(shut([1, 2, 3])), out: string[] = [], x1 = GARDEN.east.x0, z1 = GARDEN.east.z1;
+    const s = F.reach([F.start(28, 755), F.start(50, 842)], b), ok = F.canReach(new Set([...s].filter((n) => holds(gate(4).court, F.at[n]))), s, b);
+    const tops = new Map<string, number[]>();
+    for (const n of ok) { const k = cell(F.at[n].x, F.at[n].z); tops.set(k, [...(tops.get(k) ?? []), F.at[n].y]); }
+    let tried = 0;
+    for (let x = x1 - 2; x <= GARDEN.east.x1 + 3; x += 0.25) for (let z = 838; z <= z1 + 7; z += 0.5) {
+      // dropped in from over the rock (79): the real player, hands off, until he comes to rest
+      if (!F.ph.isFree(bodyAt({ x, y: 79, z }))) continue;
+      const sim = new Sim(L);
+      sim.physics.setDynamicSolids(b.map((box, i): Solid => ({ id: 910_000 + i, box, material: 'wood', tag: 'gate', slideTop: true })));
+      const p = createPlayer({ spawn: { x, y: 79, z }, yaw: 0 });
+      sim.add(p);
+      for (let i = 0; i < 150; i++) sim.step(emptyInput(), FIXED_DT);
+      tried++;
+      if (p.motor.grounded && near(p.pos.x, p.pos.z).some((k) => (tops.get(k) ?? []).some((y) => Math.abs(y - p.pos.y) < 0.6))) continue;
+      if (!getsOut(p.pos, ok, b)) out.push(`dropped at (${x}, ${z}) he is held at ${show(p.pos)} (${p.motor.mode})`);
+    }
+    console.log(`BESIDE THE WALL: ${tried} drops, ${out.length} held`);
+    expect(tried).toBeGreaterThan(100);
+    expect(out.slice(0, 12)).toEqual([]);
   });
 
   it('the groups are the pin’s', () => {
