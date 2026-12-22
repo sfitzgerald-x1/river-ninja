@@ -5,9 +5,8 @@
 // TODAY THE RONIN STANDS BY with his guard up until the other three are down (`standBy`, src/mechanics/wanderer); the shared turns are not
 // built yet. So the last part only logs who strikes.
 //
-// AFTER A DEATH THE GAME DOES NOT BRING THE FOUR BACK YET: `respawnUnbeatenGroups` (src/game/main.ts) re-spawns the groups of forts with an
-// unbeaten boss and nobody else, so a fallen keeper stays fallen and a hurt one keeps his wounds. The death part does the swap itself, with
-// the game's own `replaceGroups` as main.ts does it for a fort, and logs beside it what is left of the four without the swap.
+// AFTER A DEATH the world goes back to its last save point by the game's own rule (`resetWorld`, src/game/worldReset.ts): all four stand at
+// their posts, whole, and the gate is as it was at that shrine — shut, unless it was open when he reached the next one.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Action, Actor, EnemySpawn, Level, SimContext } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -17,12 +16,15 @@ import { yawOf, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { components } from '../../game/registry';
+import { fortGroups } from '../../game/runSave';
+import { resetWorld, takeWorldPoint, type WorldPoint } from '../../game/worldReset';
 import { dropInFlightProjectiles, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, searchReturnPose, SHRINE_RADIUS } from '../../game/resume';
-import { squadsOf } from '../../mechanics/enemies';
+import { forgetSquads, squadsOf } from '../../mechanics/enemies';
 import type { Player } from '../../mechanics/player';
 import { inp } from '../../mechanics/player/testkit';
 import { deliverHit, makeHit } from '../../mechanics/shared/damage';
 import { isEnemyActor } from '../../mechanics/shared/enemy';
+import { fireField } from '../../mechanics/shared/fire';
 import { isSorcerer, SORCERER } from '../../mechanics/sorcerer';
 import { isWanderer, roninPostProblems } from '../../mechanics/wanderer';
 import { buildJourney } from '../ascent/journey';
@@ -156,18 +158,29 @@ function start(built: Level, x: number, z: number) {
     expect(player.alive(), 'he is dead').toBe(false);
     wait(2.2); // the death beat
   };
-  /** main.ts `resumeAfterDeath`, at the Stables shrine; `back`: with the four re-spawned as a fort's group is */
-  const resume = (back: boolean) => {
+  /** the world as at a shrine: the Stables shrine as he set out (nobody fallen, the gate shut), until `reach` takes a later one */
+  let point: WorldPoint = { killed: [], opened: [], spent: [] };
+  const groups = fortGroups(L);
+  const reach = () => { point = takeWorldPoint(sim.actors, IDS.filter((id) => !living().some((a) => a.id === id)), groups, new Set(), gates.openedIds(), new Set()); };
+  /** he comes back as in the game (main.ts `resumeAfterDeath`; the order is worldReset.test.ts's `page`), at the Stables shrine. The ids back */
+  const resume = (): number[] => {
     const cp = shrineOf(L), pt = resumePoint(L, cp.id, runSpawn);
+    const back = resetWorld<SimContext, Actor>(sim, point, loadSpawns, groups, new Set(), [], context(), {
+      forget: () => { forgetSquads(sim.physics); dropInFlightProjectiles(sim); fireField(sim.physics).clear(context()); },
+      shut: (o) => gates.reset(o),
+      refill: () => [],
+      spawn: (q) => components.spawnSome(sim, L, q),
+      settle: () => gates.restore(),
+    });
+    components.forgetKills(back);
     const pose = resolveResumePose(sim.physics, pt, null, runSpawn.pos, previousShrinePos(L, pt.shrineId));
-    if (back) swap(IDS);
-    dropInFlightProjectiles(sim);
     resumePlayer(player, pose.pos, context());
     mortal = false;
     expect(player.alive(), 'he is back').toBe(true);
     expect(flat(player.pos, cp.pos), 'at the shrine').toBeLessThan(SHRINE_RADIUS);
+    return back;
   };
-  return { L, sim, player, gates, warnings, step, wait, runTo, four, living, wake, slay, open, rays, expectShut, die, resume, began, struck, putBacks: () => putBacks, hisBlows: () => hisBlows };
+  return { L, sim, player, gates, warnings, step, wait, runTo, four, living, wake, slay, open, rays, expectShut, die, reach, resume, began, struck, putBacks: () => putBacks, hisBlows: () => hisBlows };
 }
 
 for (const seed of [1, 2, 3])
@@ -256,29 +269,34 @@ for (const seed of [1, 2, 3])
       console.log(`GATEKEEPERS seed ${seed} order: open after the fourth: ${log.join('; ')}`);
     }, T);
 
-    it('after a death the gate is shut and all four are back, whole, at their posts (with the swap main.ts does not make for them yet)', () => {
+    it('after a death all four are back, whole, at their posts, and the gate is shut: with none, one, three or all four fallen; once he has reached the next shrine it stays open', () => {
       const log: string[] = [];
-      for (const fallen of [[], [2252], [2250, 2251, 2252]]) for (const back of [true, false]) {
+      for (const fallen of [[], [2252], [2250, 2251, 2252], [2253, 2252, 2251, 2250]]) {
         const r = start(on, G.posts.red1.at[0] - 4, G.floor.z1), what = `${fallen.length} fallen`;
         r.wait(0.5);
         for (const id of fallen) expect(r.slay(id)).toBe(true);
-        // (one of the living is hurt as well)
-        const last = r.living().at(-1)!;
-        deliverHit(r.sim.context(emptyInput(), FIXED_DT), last, makeHit(r.player, last, { kind: 'swipe', damage: 5, knockback: 0, heavy: true }));
-        r.wake();
-        r.wait(4);
-        r.expectShut(`${what}, before he dies`);
-        r.die();
-        r.resume(back);
-        r.wait(back ? 5 : 25); // (without the swap the living walk home)
-        r.expectShut(`${what}, after he is back`);
-        const whole = r.living().filter((a) => a.hp() >= a.maxHp()).length;
-        if (!back) {
-          log.push(`${what}: as the game stands ${r.living().length} of 4 alive, ${whole} whole`);
-          continue;
+        if (fallen.length < 4) {
+          // (one of the living is hurt as well)
+          const last = r.living().at(-1)!;
+          deliverHit(r.sim.context(emptyInput(), FIXED_DT), last, makeHit(r.player, last, { kind: 'swipe', damage: 5, knockback: 0, heavy: true }));
+          r.wake();
+          r.wait(4);
+          r.expectShut(`${what}, before he dies`);
+        } else {
+          // (THE GATE IS OPEN, he goes through and dies behind it)
+          expect(r.wait(3, r.open), `${what}: open`).toBe(true);
+          const x = (G.court.x0 + G.court.x1) / 2, leaves = r.L.barredGates![0].bar, mid = (leaves[0].min.x + leaves[1].max.x) / 2;
+          r.player.teleport({ x: mid, y: r.sim.physics.groundHeight(mid, G.gate.z1 + 3).y + 0.03, z: G.gate.z1 + 3 }, r.sim.context(emptyInput(), FIXED_DT), 0);
+          r.wait(1);
+          expect(r.player.pos.z, `${what}: behind the gate (the court's middle is x ${x})`).toBeGreaterThan(G.gate.z1);
+          expect(r.open()).toBe(true);
         }
+        r.die();
+        expect(r.resume().sort((a, b) => a - b), `${what}: who came back`).toEqual(IDS);
+        r.wait(5);
+        r.expectShut(`${what}, after he is back`);
         expect(r.living().map((a) => a.id).sort((a, b) => a - b), what).toEqual(IDS);
-        expect(whole, `${what}: with full health`).toBe(4);
+        expect(r.living().filter((a) => a.hp() >= a.maxHp()).length, `${what}: with full health`).toBe(4);
         for (const a of r.living()) {
           const p = r.L.spawns.enemies.find((e) => e.id === a.id)!.pos;
           expect(flat(a.pos, p), `${what}: ${NAME.get(a.id)} at his post`).toBeLessThan(0.6);
@@ -288,8 +306,20 @@ for (const seed of [1, 2, 3])
         for (const id of IDS) expect(r.slay(id)).toBe(true);
         expect(r.wait(3, r.open), `${what}: open once all four have fallen again`).toBe(true);
         expect(r.warnings).toEqual([]);
-        log.push(`${what}: with the swap 4 of 4 back, whole`);
+        log.push(`${what}: 4 of 4 back, whole, the gate shut`);
       }
+      // the gate open, the next shrine reached, then a death: it stays open and nobody comes back
+      const r = start(on, G.posts.red1.at[0] - 4, G.floor.z1);
+      r.wait(0.5);
+      for (const id of IDS) expect(r.slay(id)).toBe(true);
+      expect(r.wait(3, r.open)).toBe(true);
+      r.reach();
+      r.die();
+      expect(r.resume(), 'after the next shrine nobody comes back').toEqual([]);
+      r.wait(5);
+      expect([r.open(), r.living().length]).toEqual([true, 0]);
+      expect(r.warnings).toEqual([]);
+      log.push('the next shrine reached: the gate stays open, nobody back');
       console.log(`GATEKEEPERS seed ${seed} death: ${log.join('; ')}`);
     }, T);
 
