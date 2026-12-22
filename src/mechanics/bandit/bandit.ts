@@ -16,7 +16,7 @@ import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
-import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
+import { JUMP_CLEARANCE, NinjaActor, Squad, squadFor, STEER, Steering, type SteerResult } from '../enemies';
 import { GroundPlanner, isPartial, PENDING } from './groundPath';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -96,7 +96,8 @@ export const BANDIT_AI = {
   turnRate: 9,
   rearm: 0.6, // s after its strike before it may take a melee token again
   overhead: 1.6, // m the player's feet above its own beyond which it cannot reach (it waits below)
-  maxDrop: 1.5, // m: it never walks (or is pushed) off a deeper drop
+  maxDrop: 1.5, // m: it is never pushed (nor shuffles, nor patrols) off a deeper drop; a move it CHOOSES: comeDownLimit
+  comeDownNear: 3.5, // m (XZ): a player this near but too far below to swing at — it steps off beside him
   hitRevealRange: 4,
   respawnJump: 6,
   pushFriction: 20, // m/s² while knocked back (≈ 2 m of travel from a 9 m/s push)
@@ -191,6 +192,10 @@ export class BanditActor implements EnemyActor, HoldMember {
   private wantYaw: number;
   private wish = { x: 0, z: 0 };
   private jumpWish = false;
+  /** COMING DOWN: the deepest drop this step's own walk may take (moveTo sets it; every update starts at maxDrop). */
+  private dropLimit: number = BANDIT_AI.maxDrop;
+  /** It last stood on a solid's top (a block, a deck), not on terrain. */
+  private onSolid = false;
   private pushing = false;
   /** Sliding off an un-standable top (a trunk / ward): the shared helper chose a safe exit; its own guards stand aside. */
   private topExit = false;
@@ -1107,6 +1112,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.steer.tick(dt);
     this.wish = { x: 0, z: 0 };
     this.jumpWish = false;
+    this.dropLimit = BANDIT_AI.maxDrop;
     const playerAlive = !!ctx.player && ctx.player.alive();
     if (this.playerWasAlive && !playerAlive) this.playerDown(ctx);
     this.playerWasAlive = playerAlive;
@@ -1224,6 +1230,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.steer.tick(dt);
     this.wish = { x: 0, z: 0 };
     this.jumpWish = false;
+    this.dropLimit = BANDIT_AI.maxDrop;
     if (this.dead) {
       this.deadTime += dt;
       // K-FINISH: an executed bandit holds the 'finished' pose IN PLACE (an airborne one too: no fall, no drift) for
@@ -1406,6 +1413,7 @@ export class BanditActor implements EnemyActor, HoldMember {
 
   // ---------------------------------------------------------------- on foot
   private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
+    this.dropLimit = this.comeDownLimit(goal);
     if (hazardFor(ctx.physics, this.pos, R, H)) {
       // standing in a hazard (knocked there, spawned there): the steerer refuses every probe — walk straight out
       const dx = goal.x - this.pos.x;
@@ -1473,6 +1481,52 @@ export class BanditActor implements EnemyActor, HoldMember {
     return 'moving';
   }
 
+  /**
+   * COMING DOWN (the user: "when on a ledge, it looks like barbarians cant come back down"): its steerer JUMPS it onto
+   * anything up to JUMP_CLEARANCE (≈ 1.82 m), but its footing rule refused every drop over maxDrop (1.5 m) — a block
+   * between the two took it up and kept it there. A move it CHOOSES may step off a SOLID by any drop it could jump back up
+   * (it never jumps a terrain bank, so none there); and take a deeper one, up to the blades' own limit (STEER.maxDrop), only when its goal is below it — never deeper than maxDrop past the
+   * goal's own level (a player across a pit is no reason to walk into it). Hazards are refused at the landing as ever.
+   * A patroller's round keeps maxDrop: nothing is chasing it off its walls.
+   */
+  private comeDownLimit(goal: Vec3): number {
+    if (this.route && this.aware === 'unaware') return BANDIT_AI.maxDrop;
+    const below = this.pos.y - goal.y;
+    return Math.max(this.onSolid ? JUMP_CLEARANCE : BANDIT_AI.maxDrop, below > MOVE.stepHeight ? Math.min(STEER.maxDrop, below + BANDIT_AI.maxDrop) : 0);
+  }
+  /** COMING DOWN: the nearest free floor beside the player at `tp`, on his level, that nobody stands on and that it can
+   *  walk off to in a straight line (its own footing rule all the way); null when there is none. */
+  private landingBeside(ctx: SimContext, tp: Vec3): Vec3 | null {
+    this.dropLimit = this.comeDownLimit(tp);
+    const base = Math.atan2(this.pos.x - tp.x, this.pos.z - tp.z);
+    let best: Vec3 | null = null;
+    let bestD = Infinity;
+    for (const r of [1.4, 2.2])
+      for (let a = 0; a < 360; a += 30) {
+        const q = standable(ctx.physics, tp.x + Math.sin(base + deg(a)) * r, tp.z + Math.cos(base + deg(a)) * r, tp.y, R, H);
+        if (!q || this.pos.y - q.y <= BANDIT_AI.swingDy) continue; // (not the ledge itself)
+        const d = distXZ(this.pos, q);
+        if (d >= bestD || ctx.actors.some((o) => o !== this && o.alive() && distXZ(o.pos, q) < 2 * R + 0.1 && Math.abs(o.pos.y - q.y) < H)) continue;
+        if (!this.clearWayDown(ctx, q, tp)) continue;
+        best = q;
+        bestD = d;
+      }
+    return best;
+  }
+  /** The straight way to `q` keeps its footing rule, its body free of solids and clear of the player at `tp`. */
+  private clearWayDown(ctx: SimContext, q: Vec3, tp: Vec3): boolean {
+    const l = distXZ(this.pos, q);
+    const n = Math.max(1, Math.ceil(l / 0.25));
+    const start = distXZ(this.pos, tp);
+    for (let i = 1; i <= n; i++) {
+      const x = this.pos.x + ((q.x - this.pos.x) * i) / n;
+      const z = this.pos.z + ((q.z - this.pos.z) * i) / n;
+      if (!this.supported(ctx, this.pos, x, z)) return false;
+      if (!ctx.physics.isFree(bodyBox({ pos: { x, y: this.pos.y + 0.05, z }, radius: R * 0.9, height: H - 0.1 }))) return false;
+      if (Math.hypot(x - tp.x, z - tp.z) < Math.min(start, 2 * R) - 0.05) return false;
+    }
+    return true;
+  }
   /** The plain steerer (walls, jumps, hazards), with the motor's refusals as extra blocking contacts. */
   private steerTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
     this.steer.observeWalls(this.contacts());
@@ -1672,6 +1726,17 @@ export class BanditActor implements EnemyActor, HoldMember {
     const sq = this.squad!;
     const mayToken = sq.melee.has(this.id) || (sq.melee.size < NINJA.meleeTokens && ctx.time >= this.rearmAt);
     const stop = mayToken ? BANDIT_AI.engageDistance : BANDIT.holdDistance;
+    // COMING DOWN: a player close by but more than a swing's height BELOW is not in reach however near he stands — it
+    // steps off beside him first (not onto him: his body fills the way straight down)
+    if (dy < -BANDIT_AI.swingDy && dxz <= BANDIT_AI.comeDownNear) {
+      const spot = this.landingBeside(ctx, tp);
+      if (spot) {
+        this.resetStuck();
+        this.releaseMelee();
+        this.moveTo(ctx, spot, Math.min(BANDIT.chaseSpeed, 4.5), 0.2);
+        return;
+      }
+    }
     // S4: stuck → detours, then a hold at range
     if (ctx.time < this.holdUntil && this.holdAnchor && distXZ(this.holdAnchor, tp) < BANDIT_AI.holdMoved) {
       if (dxz < BANDIT_AI.holdRange - 0.5) this.moveTo(ctx, { x: this.pos.x + (this.pos.x - tp.x), y: this.pos.y, z: this.pos.z + (this.pos.z - tp.z) }, BANDIT.walkSpeed, 0.2);
@@ -2090,7 +2155,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       // crowding: the separation push moves the body through physics — its RESOLVED pose must be safe too (B1)
       const before = { ...this.pos };
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
-      if ((this.pos.x !== before.x || this.pos.z !== before.z) && !this.safeMove(ctx, before)) this.setPos(before);
+      if ((this.pos.x !== before.x || this.pos.z !== before.z) && !this.safeMove(ctx, before, BANDIT_AI.maxDrop)) this.setPos(before); // (a mate's push, not its own step)
     }
     // never a step (voluntary or pushed) into a hazard or off a drop deeper than BANDIT_AI.maxDrop
     if (!this.topExit && (this.vel.x !== 0 || this.vel.z !== 0)) {
@@ -2136,6 +2201,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) this.topExit = true;
     else if (c.grounded) this.topExit = false;
     this.grounded = c.grounded;
+    if (c.grounded) this.onSolid = !!c.groundSolid;
     this.walls = c.walls;
     this.steer.observeWalls(this.contacts());
     if (this.dead) return;
@@ -2154,7 +2220,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
 
   private supported(ctx: SimContext, from: Vec3, x: number, z: number): boolean {
-    return supportedAt(ctx.physics, from, x, z, R, H, BANDIT_AI.maxDrop);
+    return supportedAt(ctx.physics, from, x, z, R, H, this.pushing ? BANDIT_AI.maxDrop : this.dropLimit);
   }
 
   /** Move the body in place (the motor's Body shares this.pos). */
@@ -2168,17 +2234,17 @@ export class BanditActor implements EnemyActor, HoldMember {
    * Is the RESOLVED pose `p` safe coming from `from`: no hazard overlap now, its LANDING (the support under it: where this
    * step leaves it to come down) not in a hazard either, and that support at most maxDrop below the support it left?
    */
-  private safePose(ctx: SimContext, from: Vec3, p: Vec3): boolean {
+  private safePose(ctx: SimContext, from: Vec3, p: Vec3, maxDrop: number): boolean {
     if (hazardFor(ctx.physics, p, R, H)) return false;
     const gFrom = ctx.physics.groundHeight(from.x, from.z, from.y + MOVE.stepHeight + 0.05).y;
     const gNew = ctx.physics.groundHeight(p.x, p.z, Math.max(p.y, from.y) + MOVE.stepHeight + 0.05).y;
     if (p.y - gNew > 0.05 && hazardFor(ctx.physics, { x: p.x, y: gNew, z: p.z }, R, H)) return false;
-    return gFrom - gNew <= BANDIT_AI.maxDrop + 0.02;
+    return gFrom - gNew <= maxDrop + 0.02;
   }
   /** The move from `before` to the current pose is acceptable (or `before` itself was already unsafe: never trapped). */
-  private safeMove(ctx: SimContext, before: Vec3): boolean {
-    if (this.safePose(ctx, this.pos, this.pos) && this.safePose(ctx, before, this.pos)) return true;
-    return !this.safePose(ctx, before, before);
+  private safeMove(ctx: SimContext, before: Vec3, maxDrop: number = this.pushing ? BANDIT_AI.maxDrop : this.dropLimit): boolean {
+    if (this.safePose(ctx, this.pos, this.pos, maxDrop) && this.safePose(ctx, before, this.pos, maxDrop)) return true;
+    return !this.safePose(ctx, before, before, maxDrop);
   }
 
   // ---------------------------------------------------------------- view
