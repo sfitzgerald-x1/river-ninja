@@ -324,7 +324,7 @@ interface DropAction {
   offBody: Vec3 | null;
   /** Combat clock at the impact. */
   impactAt: number;
-  /** For how long (game s) his feet have not left `stallFrom` with the fall stalled (see DIVE_STALL_TIME). */
+  /** For how long (game s) his feet have not left `stallFrom` (see DIVE_STALL_TIME). */
   stalled: number;
   /** Where his feet were when that began. */
   readonly stallFrom: Vec3;
@@ -411,10 +411,12 @@ const TELEGRAPH_REACH: Record<NonNullable<CharacterView['telegraph']>, number> =
 export const CUE_SCAN_RANGE = Math.max(COMBAT.lockRange, 25, ...Object.values(TELEGRAPH_REACH));
 /** A dive that has not met the ground / water / its target after this long ends (never stuck). */
 const DIVE_MAX_TIME = 3;
-/** A dive that hangs this long (game s: four steps at full speed) on a cliff by its rim, with no surface or head to land on, just ends… */
+/** A dive that hangs this long (game s: four steps at full speed) with no surface or head to land on just ends: by its rim on a cliff, or on a
+ *  slide-off top's edge, where the aim pulls him back as fast as the top sheds him… */
 const DIVE_STALL_TIME = 4 / 60;
-/** …if his feet have stayed within this (m) all the while: a contact zeroes the falling speed also while the aim carries him along an edge. */
-const DIVE_STALL_MOVE = 0.005;
+/** …if his feet have stayed within this (m) all the while. The falling speed does not tell: a contact zeroes it also while the aim carries him
+ *  along an edge, and a slide-off top leaves it running while he hangs. */
+const DIVE_STALL_MOVE = 0.02;
 /** D3: how far a moving dive target may pull the landing point away from the ring frozen at the commit (m). */
 const DIVE_TRACK = 0.5;
 /** Horizontal gap between two bodies' surfaces (m), as stepTowardTarget measures it. */
@@ -1408,7 +1410,8 @@ export class PlayerCombat implements PlayerCombatModule {
       // B2: steep, non-walkable support stops the fall without grounding the motor — a terminal contact too (the
       // motor's slide takes over at once); until MotorView publishes steepContact, a ray under the feet + a stalled fall
       const stalled = a.phaseT > 2 * ctx.dt && motor.vel.y > -0.5 * DROP.diveSpeed;
-      if (stalled && dist3(motor.pos, a.stallFrom) <= DIVE_STALL_MOVE) a.stalled += ctx.dt;
+      // (his feet alone tell: on a slide-off top the motor lets the falling speed run on, so it reads as a full dive there)
+      if (a.phaseT > 2 * ctx.dt && dist3(motor.pos, a.stallFrom) <= DIVE_STALL_MOVE) a.stalled += ctx.dt;
       else {
         a.stalled = 0;
         Object.assign(a.stallFrom, motor.pos);

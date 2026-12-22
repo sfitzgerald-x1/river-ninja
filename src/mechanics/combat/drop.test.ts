@@ -473,6 +473,34 @@ describe('drop attack — B1 / B2: what it can land on', () => {
     });
   }
 
+  it('the edge of a SLIDE-OFF top (an eave) above an enemy never holds him: ≤ 0.5 s within 5 cm, and he comes down', () => {
+    let stalls = 0;
+    for (const over of [0.05, 0.12, 0.2, 0.28]) for (const under of [0.3, 0.7, 1.2]) for (const thick of [0.3, 0.8]) {
+      const at = `his rim ${over} m over the eave, the enemy ${under} m under it, ${thick} m thick`;
+      const edge = BODY_SIZE.player.radius - over;
+      const w = fallFrom(9, [dummy(50, AT(-20, edge + under), { hp: 200, awareness: 'alert' })], (l) => {
+        l.solids.push({ ...wall(9620, -24, 3.5, edge, -16, 3.5 + thick, 8), slideTop: true });
+      });
+      w.step(w.input([], ['attack']));
+      expect(starts(w), at).toHaveLength(1);
+      let anchor = { ...w.p.pos };
+      let still = 0;
+      let longest = 0;
+      let landed = false;
+      for (let k = 0; k < 600 && !landed; k++) {
+        w.step();
+        if (endedInAir(w)) stalls++;
+        const q = w.p.pos;
+        if (Math.hypot(q.x - anchor.x, q.y - anchor.y, q.z - anchor.z) > 0.05) [anchor, still] = [{ ...q }, 0];
+        else longest = Math.max(longest, ++still);
+        landed = w.m.grounded;
+      }
+      expect(landed, at).toBe(true);
+      expect(longest, at).toBeLessThanOrEqual(stepAt(0.5));
+    }
+    expect(stalls).toBeGreaterThan(0); // (some of them really hung there)
+  });
+
   it('a real stall ends in slow motion too, after as much game time', () => {
     for (const scale of [0.25, 0.1]) {
       const w = besideCliff(83, 9);
