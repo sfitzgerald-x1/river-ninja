@@ -56,6 +56,17 @@ it('draws the four looks and both doorways in one opaque batch; a lift changes o
   expect(clock.array).toEqual(frozen);
 });
 
+it('reserves the split gold crest for the doors guarding a heal',()=>{
+  const bars=new CourtBars([door,{...door,id:21,heal:court}],new Texture());
+  const {anchor,part}=bars.mesh.geometry.attributes;
+  let petals=0;
+  for(let i=0;i<anchor.count;i++) if(anchor.getW(i)===1) {
+    expect([2,3]).toContain(part.getW(i));
+    petals++;
+  }
+  expect(petals).toBe(28); // fourteen on each face
+});
+
 it('opens a zero-duration gate immediately, even before the first frame',()=>{
   const bus=new EventBus<GameEvents>(), bars=new CourtBars([bridge],new Texture(),bus);
   bus.emit('barredGate',{gateId:bridge.id,pos,liftIn:0});

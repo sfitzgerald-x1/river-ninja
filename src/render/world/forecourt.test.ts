@@ -2,7 +2,17 @@ import { expect, it } from 'vitest';
 import type { GameEvents, Level, Solid } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { box3 } from '../../core/math';
-import { forecourt } from './forecourt';
+import { forecourt, paving } from './forecourt';
+import { Box3, Texture } from 'three';
+
+it('lays the flags on the drawn rectangle without adding a step',()=>{
+  const field=new Texture();
+  const plane=paving(box3(35,71.98,-31,59,72.02,-17),field);
+  const bounds=new Box3().setFromObject(plane);
+  expect(bounds.min.toArray()).toEqual([35,72.02,-31]);
+  expect(bounds.max.toArray()).toEqual([59,72.02,-17]);
+  expect(plane.material.uniforms.field.value).toBe(field);
+});
 
 const basin:Solid={id:5,material:'stone',tag:'forecourt-basin',box:box3(3.2,9.4,-5.5,4.8,10.9,-4.5)};
 const lamp:Solid={id:9,material:'stone',tag:'lantern-post',box:box3(1.85,9.4,-2.15,2.15,12,-1.85)};
@@ -26,6 +36,34 @@ it('replaces only the tagged solids; water, glow and lamp follow translated hard
   expect(src.getZ(0)).toBe(-5);
   expect(src.getY(2)).toBeCloseTo(11.4);
   expect(glow.geometry.boundingSphere!.radius).toBeLessThan(6);
+});
+
+it('fits the broken torii in either pier order and leaves lone piers to the generic renderer',()=>{
+  const left={...basin,id:1,tag:'forecourt-gate-pier',box:box3(-4.2,9.4,-1,-3,16,.5)};
+  const right={...left,id:2,box:box3(3,9.4,-1,4.2,16,.5)};
+  const beam={...basin,id:3,tag:'forecourt-lintel',box:box3(5,9.4,-4,10,10.9,-3)};
+  const make=(...solids:Solid[])=>forecourt({solids:[...solids,basin]} as Level)!;
+  expect(make(left).handled.has(left)).toBe(false);
+  const result=make(right,left,beam);
+  expect(result.handled.size).toBe(4);
+  const g=result.art.geometry();
+  expect(g.attributes.position.array.every(Number.isFinite)).toBe(true);
+  g.computeBoundingBox();
+  expect(g.boundingBox!.max.x).toBeCloseTo(10);
+  expect(g.boundingBox!.max.y).toBeGreaterThan(17);
+  expect(g.attributes.position.array).toEqual(make(left,right,beam).art.geometry().attributes.position.array);
+});
+
+it('centres the toppled bell and broken yoke on the authored dome',()=>{
+  const bell:Solid={...basin,id:6,tag:'forecourt-bell-dome',shape:'cylinder',box:box3(28.8,9.4,-11.2,31.2,12.2,-8.8)};
+  const result=forecourt({solids:[bell,basin]} as Level)!;
+  expect(result.handled.has(bell)).toBe(true);
+  const g=result.art.geometry();
+  g.computeBoundingBox();
+  expect(g.boundingBox!.max.y).toBeGreaterThan(14);
+  expect(g.boundingBox!.max.x).toBeGreaterThan(31.2);
+  expect(g.boundingBox!.min.z).toBeLessThan(-11.2);
+  expect(g.groups).toHaveLength(0);
 });
 
 it('only an actual gateHeal turns the water to ink; it can recover and repeat',()=>{
