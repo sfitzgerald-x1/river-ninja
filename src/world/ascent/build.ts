@@ -24,7 +24,7 @@ import { platform, RONIN_COLUMNS, stairs, templeGate, torii, TORII, TORII_PLACED
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentLayout, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { curtainFrame, trimAtLips, withFalls } from '../water';
-import { inCorridor, newComposer } from './relief';
+import { inCorridor, newComposer, resetCorridorField } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo, clearCurtains } from '../relief';
 import type { Box3 } from '../../core/math';
@@ -111,9 +111,12 @@ export const REVEAL_CLEARING = { z0: SPAWN_GROVE.zEnd - 20, bank: 6 } as const;
  *  opening frame needs to pass OVER the bamboo: to the great sakura's crown and the fire's smoke column. The bamboo along
  *  them is drawn shorter (a height band, never a cleared strip). */
 export const SPAWN_CAMERA = { x: 62.39, y: 13.1, z: -431.3 } as const;
-let SIGHT_TARGETS: { x: number; y: number; z: number }[] | null = null;
+// (memoised PER LAYOUT: the targets read the layout's camp stop — a memo kept across layouts gave a journey built after
+// today's level today's sight lines, and moved its spawn grove's canes and trunks)
+let SIGHT_TARGETS: { ly: AscentLayout; t: { x: number; y: number; z: number }[] } | null = null;
 export function sightTargets(): { x: number; y: number; z: number }[] {
-  return (SIGHT_TARGETS ??= sightTargetsOf());
+  if (!SIGHT_TARGETS || SIGHT_TARGETS.ly !== LY) SIGHT_TARGETS = { ly: LY, t: sightTargetsOf() };
+  return SIGHT_TARGETS.t;
 }
 function sightTargetsOf(): { x: number; y: number; z: number }[] {
   const t = GREAT_TREES.sakura;
@@ -1648,6 +1651,13 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   POST_ARCHERS = opts.postArchers ?? FORT_POST_ARCHERS;
   const prev = [LY, OWN, CUT, ARENAS_ON] as const;
   LY = opts.layout ?? ASCENT;
+  // A LEVEL IS A FUNCTION OF ITS SEED AND OPTIONS ONLY (Sol on #475): every layout-derived memo lives for ONE build call. They were
+  // keyed on the layout object's identity, and a layout edited in place between two builds (the same object, new numbers) kept
+  // the first build's sight lines, sites and road grid — so the second build depended on what had been built before it.
+  SIGHT_TARGETS = null;
+  sitesMemo = null;
+  ROAD_GRID = null;
+  resetCorridorField();
   CUT = opts.cut ?? Infinity;
   ARENAS_ON = [...new Set([...(opts.arenas ?? ['A1', 'A2', 'A3', 'A4']), ...(opts.sealed ?? [])])];
   OWN = trimmedLayout(LY, CUT, ARENAS_ON);
