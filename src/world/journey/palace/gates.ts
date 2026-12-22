@@ -7,7 +7,7 @@
 // lintel's depth, and it spans that slice from jamb face to jamb face and from the lowest floor under it to the lintel's underside.
 // So a wall moved by a later stage moves its bar with it, and nothing stands open at the sides, the sill or the head.
 //
-// EACH COURT is its space's floor band in the graph, cut 0.1 m below the lowest wall-walk deck standing in its footprint (the gate
+// EACH COURT is its space's floor band in the graph, carried to (or ended at) the approach face of its main gate's bar, and cut 0.1 m below the lowest wall-walk deck standing in its footprint (the gate
 // box's band reaches 71.0, over the landing of W1's stair at 70.5).
 import type { BarredGate, Level, Solid } from '../../../core/contract';
 import type { Box3 } from '../../../core/math';
@@ -33,7 +33,9 @@ export interface PalaceGateSpec {
 export const COURT_GROUPS: Record<string, number[]> = { K0: [500], KD: [501, 502], K3: [503], K5: [506, 507], HALL: [508], K6: [510, 511] };
 
 export const PALACE_GATES: PalaceGateSpec[] = [
-  { id: 1, gate: 'G-SANMON', look: 'portcullis', way: '+z', thick: 0.5, set: 0.5 },
+  // (its jambs are the sanmon's ROUND posts, two a side: the bar stands across the front pair's middle, where they are widest; between
+  // the pairs, 0.5 m of daylight would show beside it)
+  { id: 1, gate: 'G-SANMON', look: 'portcullis', way: '+z', thick: 0.5, set: 0.2 },
   { id: 2, gate: 'G-D', look: 'portcullis', way: '+z', thick: 0.5, set: 0 },
   { id: 3, gate: 'G3', look: 'doors', way: '+z', thick: 0.5, set: 0.5 },
   // (the raised leaf: flush with the wall's OUTER face, so there is no ledge at the sill over the moat)
@@ -125,15 +127,16 @@ export function placeGates(level: Level): void {
     const groups = court && COURT_GROUPS[court.id];
     const bar = link && fitBar(level, ph, link.at, spec);
     if (!court || !groups || !bar) continue;
-    // (the court ends at its MAIN gate's bar: the hall's band runs 3 m on, up S3's flight behind the barricade)
+    // THE COURT RUNS EXACTLY TO ITS MAIN GATE's BAR: no further (the hall's band ran 3 m on, up S3's flight behind the barricade) and
+    // no less (the garden's stopped at the moat's bank, 6 m short of the drawbridge: whoever stood at the shut leaf was outside it)
     const box = courtBox(level, court.box);
     const main = PALACE_GATES.find((q) => q.id < 10 && g.links.some((l) => l.barred?.gate === q.gate && l.barred.opensWith === court.id));
     const mainLink = main && g.links.find((l) => l.barred?.gate === main.gate);
     const mainBar = main && mainLink && fitBar(level, ph, mainLink.at, main);
     if (main && mainBar) {
       const n = main.way[1] as Axis;
-      if (main.way[0] === '+') box.max[n] = Math.min(box.max[n], mainBar.min[n]);
-      else box.min[n] = Math.max(box.min[n], mainBar.max[n]);
+      if (main.way[0] === '+') box.max[n] = mainBar.min[n];
+      else box.min[n] = mainBar.max[n];
     }
     gates.push({ id: spec.id, bar: [bar], court: box, groups: [...groups], look: spec.look });
   }

@@ -3,21 +3,29 @@
 // the archers are not; the white assassins' groups agree on their arming and leash; the shrines' 16 m and the Shogun's hall are kept.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../../../core/contract';
+import { FIXED_DT } from '../../../core/contract';
+import { emptyInput, scriptedInput } from '../../../core/input';
 import type { Box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
+import { Sim } from '../../../core/sim';
+import { createPlayer } from '../../../mechanics/player';
+import { longJump } from '../../../mechanics/player/jumpkit';
 import { HEAVY } from '../../../mechanics/shared/tuning';
 import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
 import { buildAscent } from '../../ascent/build';
 import { buildJourney } from '../../ascent/journey';
 import { GARRISON, placeGarrison, REPOSTED, RETIRED, RISERS } from './garrison';
+import { FORECOURT } from './forecourt';
 import { fortGraph, type FortSpace } from './graph';
 
 const T = { timeout: 1_800_000 };
 /** the palace's four resume shrines, and the ground kept clear of posts round each (the lead's limit) */
-const SHRINES: [string, number, number][] = [['SANMON', 30, 797], ['GARDEN GATE', 30, 845], ['TERRACE', -28, 886], ['FORECOURT', -20, 909.75]];
+const SHRINES: [string, number, number][] = [['SANMON', 30, 797], ['GARDEN GATE', 30, 845], ['TERRACE', -29, 888], ['FORECOURT', -20, 909.75]];
 const SHRINE_CLEAR = 16;
 /** posts inside that ground the lead has accepted BY NAME (walls block every line to a player at the shrine) */
-const SHRINE_ACCEPTED: Record<number, string> = {};
+const SHRINE_ACCEPTED: Record<number, string> = {
+  3031: "15.49 m from FORECOURT: no line to a player standing or crouched anywhere on its 3 m of open ground, and 21 m on foot (S4's landing and second flight between)",
+};
 
 const POSTS = [REPOSTED, ...GARRISON];
 const inXZ = (p: { x: number; z: number }, b: Box3) => p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
@@ -81,6 +89,8 @@ describe("the palace fortress's garrison (seed 1)", () => {
       for (const id of Object.keys(courts)) if (inBox(e.pos, space.get(id)!.box)) bad.push(`${at(e)}: a walk post inside ${id}'s court box`);
       for (const g of L.barredGates ?? []) if (inBox(e.pos, g.court) || g.groups.includes(e.groupId)) bad.push(`${at(e)}: a walk post counted by gate ${g.id}`);
     }
+    // (no hidden red in a court with a barred gate: one never found would hold the gate shut. Held for the whole fortress)
+    for (const e of ours) if (e.class !== 'phantom' && e.ambush) bad.push(`${at(e)}: hidden in a barred court`);
     expect(bad).toEqual([]);
   });
 
@@ -113,6 +123,47 @@ describe("the palace fortress's garrison (seed 1)", () => {
     const hall = space.get('BOSS')!.box, fort = L.forts.find((f) => f.id === 4)!;
     for (const e of ours) if (inXZ(e.pos, hall) || inXZ(e.pos, fort.sealInside ?? fort.courtyard)) bad.push(`${at(e)}: in the Shogun's hall`);
     expect(bad).toEqual([]);
+  });
+
+  it('a post accepted inside a shrine\'s 16 m has no line to a player anywhere on its 3 m of open ground, standing or crouched', T, () => {
+    const bad: string[] = [];
+    for (const e of ours.filter((q) => SHRINE_ACCEPTED[q.id])) for (const [name, sx, sz] of SHRINES) {
+      if (Math.hypot(e.pos.x - sx, e.pos.z - sz) >= SHRINE_CLEAR) continue;
+      let lines = 0;
+      for (let a = -3; a <= 3; a += 0.5) for (let b = -3; b <= 3; b += 0.5) {
+        if (Math.hypot(a, b) > 3) continue;
+        const x = sx + a, z = sz + b, y = ph.groundHeight(x, z, ph.terrainHeight(sx, sz) + 0.7).y, d = Math.hypot(x - e.pos.x, z - e.pos.z);
+        const px = (-(z - e.pos.z) / d) * 0.5, pz = ((x - e.pos.x) / d) * 0.5;
+        for (const h of [0.35, 0.8, 1.1, 1.6]) for (const o of [-1, 0, 1]) {
+          lines++;
+          if (ph.lineOfSight({ x: e.pos.x + px * o, y: e.pos.y + 1.55, z: e.pos.z + pz * o }, { x: x + px * o, y: y + h, z: z + pz * o })) bad.push(`${at(e)} sees (${x}, ${z}) at ${h} m by ${name}, shifted ${o * 0.5}`);
+        }
+      }
+      expect(lines).toBeGreaterThan(1000);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("the forecourt's five stand exactly where `FORECOURT.posts` puts them; whites only in courts", T, () => {
+    const five = ours.filter((e) => e.groupId === 513 || e.groupId === 514).map((e) => [e.pos.x, e.pos.z, e.groupId, e.class]);
+    expect(five).toEqual(FORECOURT.posts);
+    for (const p of POSTS) if (p.class === 'phantom') expect(space.get(p.space)!.kind, `${p.id}`).toBe('court');
+  });
+
+  it("the pagoda's archer can be reached: the real player jumps from W4's deck onto the ring and walks round it to him", T, () => {
+    const archer = ours.find((e) => e.id === 3014)!, ring = archer.pos.y;
+    const sim = new Sim({ ...structuredClone(L), spawns: { ...L.spawns, enemies: [] } });
+    const p = createPlayer({ spawn: { x: -14, y: 71, z: 833.4 }, yaw: 0 });
+    sim.add(p);
+    for (let i = 0; i < 30; i++) sim.step(emptyInput(), FIXED_DT);
+    expect(p.pos.y).toBeCloseTo(70.5, 1); // (on W4's deck)
+    longJump(sim, p, { target: { x: -14, z: 843 }, rise: ring - 70.5, onto: 'solid' });
+    expect(p.pos.y, 'on the ring').toBeCloseTo(ring, 1);
+    for (const [x, z] of [[-10.2, 843], [-10.2, 854], [archer.pos.x + 1.5, 854]]) {
+      for (let i = 0; i < 600 && Math.hypot(p.pos.x - x, p.pos.z - z) > 0.5; i++) sim.step(scriptedInput(['forward'], [], [], Math.atan2(x - p.pos.x, z - p.pos.z)), FIXED_DT);
+      expect(Math.hypot(p.pos.x - x, p.pos.z - z), `at (${x}, ${z})`).toBeLessThan(0.6);
+      expect(p.pos.y, 'still on the ring').toBeCloseTo(ring, 1);
+    }
   });
 
   it('a level with no palace is left alone', T, () => {

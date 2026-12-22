@@ -17,6 +17,7 @@
 //
 // While its presence is below PHANTOM.hittablePresence (late vanish, gone, early tell) alive() is FALSE: hits, separation,
 // soft / lock targeting and squad pruning all skip it; bounds() stays where its body is (or will be).
+import { LIFT_CLEAR_S, OUT_S } from '../../core/barredGates';
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, SimContext } from '../../core/contract';
 import { ACTIVATION, FIXED_DT } from '../../core/contract';
@@ -59,6 +60,13 @@ const AMBUSH_REARM = new WeakMap<Squad, 'check' | 'exit'>();
 const AMBUSH_LEASH_AT = new WeakMap<Squad, number>();
 const AMBUSH_FAR = new WeakMap<Squad, number>();
 const AMBUSH_BY_HIT = new WeakSet<Squad>();
+/** (`ambush.leash`) where he stood when a court's group re-armed with him inside its trigger (see courtRearmed). */
+const COURT_REARM_FROM = new WeakMap<Squad, Vec3>();
+/** (`ambush.armAfter`) per listed member: since when its mid-body has been inside a solid or the ground / its feet out of
+ *  the barred gate's court, and when it was last seen so (see lasting). */
+type Clock = WeakMap<Actor, { since: number; last: number }>;
+const ARM_EMBEDDED: Clock = new WeakMap();
+const ARM_OUT: Clock = new WeakMap();
 /** (the door line) s an escort may try to walk clear of a gate / ward box before it vanishes and waits out the close. */
 const DOOR_WALK_MAX = 1.0;
 /** (pursuit) per group: the step times he was outside the corridor (pruned to the trailing pursueWindow s). */
@@ -400,7 +408,7 @@ export class PhantomActor implements EnemyActor {
   private respawned = false;
   private unlisten: (() => void) | null = null;
   /** EnemySpawn.ambush: lies in wait (contract). Null = an ordinary phantom (no change). */
-  readonly ambush: { at: Vec3; radius: number; pursue?: boolean; pursuePath?: string | string[] } | null;
+  readonly ambush: { at: Vec3; radius: number; pursue?: boolean; pursuePath?: string | string[]; armAfter?: number[]; leash?: Box3 } | null;
   /** (ambush) the player FOUND it while hidden (within ambushFound; kept within ambushKeep): passive and assassinable */
   private found = false;
   /** (ambush) the player hit something else after finding it: it joins the sprung ambush */
@@ -481,8 +489,8 @@ export class PhantomActor implements EnemyActor {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     // (pursuit: the contract's `pursue` / `pursuePath` kept when the spawn carries them)
-    const amb = spawn.ambush as ({ at: Vec3; radius: number; pursue?: boolean; pursuePath?: string | string[] } | undefined);
-    this.ambush = amb ? { at: { ...amb.at }, radius: amb.radius, ...(amb.pursue !== undefined ? { pursue: amb.pursue } : {}), ...(amb.pursuePath !== undefined ? { pursuePath: amb.pursuePath } : {}) } : null;
+    const amb = spawn.ambush;
+    this.ambush = amb ? { at: { ...amb.at }, radius: amb.radius, ...(amb.pursue !== undefined ? { pursue: amb.pursue } : {}), ...(amb.pursuePath !== undefined ? { pursuePath: amb.pursuePath } : {}), ...(amb.armAfter ? { armAfter: [...amb.armAfter] } : {}), ...(amb.leash ? { leash: { min: { ...amb.leash.min }, max: { ...amb.leash.max } } } : {}) } : null;
     // the snow assassin (the Lead's ruling, PHANTOM.snow): TOUGHER (and, in endSequence, MORE OFTEN); everything else
     // — strikeDamage, appearTell, the leap, recover, firstVanishDelay, the spacing, the leash, the found-first kill — is
     // the plain phantom's
@@ -687,13 +695,18 @@ export class PhantomActor implements EnemyActor {
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     if (!p || sq.ambushAt !== null) return;
     const within = (pad: number) => group.some((a) => a.ambush && distXZ(p.pos, a.ambush.at) <= a.ambush.radius + pad && Math.abs(p.pos.y - a.ambush.at.y) <= PHANTOM_AI.ambushDy);
+    const court = this.ambush!.leash;
+    if (court && this.courtRearmed(sq, p.pos, court)) AMBUSH_REARM.delete(sq);
     const rearm = AMBUSH_REARM.get(sq);
     // re-armed inside: he walks out first — for a PURSUE group inside the padded region (#406's text), for any other
     // ambush inside the trigger itself (today's rule, unchanged)
     if (rearm === 'check' && within(this.pursuitCfg(ctx) ? 1 : 0)) AMBUSH_REARM.set(sq, 'exit');
     if (AMBUSH_REARM.get(sq) === 'exit' && within(1)) return; // (a hit on a member still springs it)
     if (rearm) AMBUSH_REARM.delete(sq);
-    const inTrigger = within(0);
+    // (a court's group: from inside its box only — sprung from outside it would let go a second later; `armAfter`: judged on
+    //  this check, nothing kept)
+    const held = this.prerequisiteLives(ctx); // (every step, wherever he is: its clocks run)
+    const inTrigger = within(0) && (!court || inBoxXZ(court, p.pos)) && !held;
     if (inTrigger && this.pursuitCfg(ctx)) {
       // (pursuit) ONE PURSUIT: the slot is resolved for ALL pursuing groups at once (lowest groupId); while a group holds
       // it this ROAD trigger is suppressed (not queued: it is judged again every step)
@@ -701,6 +714,35 @@ export class PhantomActor implements EnemyActor {
       return;
     }
     if (inTrigger) this.wakeGroup(ctx, false);
+  }
+  /** (`ambush.armAfter`) THE ONE RULE of what holds the road trigger back: an authored spawn of one of the listed groups
+   *  (a runtime reinforcement has none) that is still in the sim with HP, neither retired nor gone — hidden, asleep or
+   *  phased out alike, so hp(), never alive(). With a `leash` it counts only while its feet are inside the court: the full
+   *  `court` box, floor band and all, of the barred gate that waits for this group too (a red knocked up onto a gallery no
+   *  longer holds that gate, so he may not hold the whites hidden behind it), else the flat rectangle. It stops counting
+   *  after LIFT_CLEAR_S in a row outside, as for the gate: one in the air for a moment still counts. One stuck inside a
+   *  wall for OUT_S stops counting, again as for the gate: a hidden group must never be left unable to rise. */
+  private prerequisiteLives(ctx: SimContext): boolean {
+    const after = this.ambush?.armAfter;
+    if (!after) return false;
+    const box = this.ambush!.leash;
+    const gate = box && ctx.level.barredGates?.find((g) => g.groups.includes(this.groupId) && inBoxXZ(g.court, box.min) && inBoxXZ(g.court, box.max))?.court;
+    const outside = (a: Actor) => (gate ? !inBoxXZ(gate, a.pos) || a.pos.y < gate.min.y || a.pos.y > gate.max.y : !!box && !inBoxXZ(box, a.pos));
+    const listed = new Set<number>();
+    for (const e of ctx.level.spawns.enemies) if (e.groupId !== undefined && after.includes(e.groupId)) listed.add(e.id);
+    const holding = ctx.actors.filter(
+      (a) => listed.has(a.id) && a.faction === 'enemy' && a.hp() > 0 && !(a as { retired?: boolean }).retired && !a.gone?.() && !lasting(ARM_OUT, ctx, a, outside(a), LIFT_CLEAR_S) && !lasting(ARM_EMBEDDED, ctx, a, embedded(ctx, a), OUT_S), // (filter: every member's clocks run)
+    );
+    return holding.length > 0;
+  }
+  /** (`ambush.leash`) Is a court's re-arm spent? Its circle covers the whole court — often its shrine and the ground outside
+   *  too — so "leave the circle first" could hold the group down for good behind a barred gate. It is spent as soon as he is
+   *  outside the box (coming back in springs it), or, if he resumed inside, once he has moved shrineReach from there. */
+  private courtRearmed(sq: Squad, him: Vec3, court: Box3): boolean {
+    const state = AMBUSH_REARM.get(sq);
+    if (!state) return false;
+    if (state === 'check' || !COURT_REARM_FROM.has(sq)) COURT_REARM_FROM.set(sq, { ...him });
+    return !inBoxXZ(court, him) || distXZ(him, COURT_REARM_FROM.get(sq)!) > PHANTOM_AI.shrineReach;
   }
   /** A shrine resume: back to hidden at its post, its group's latch cleared — the ambush springs again with its tell.
    *  Dead members stay dead (a group of three with one dead re-springs with two). */
@@ -750,6 +792,7 @@ export class PhantomActor implements EnemyActor {
     if (this.pursuingNow) return this.pursueGroup(ctx);
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     const group = this.livingMembers(ctx);
+    if (this.ambush!.leash) return this.leashCourt(ctx, p, group);
     if (!p || !group.length) return void AMBUSH_FAR.delete(sq);
     const home = Math.min(...group.map((a) => distXZ(p.pos, a.ambush!.at)));
     if (home > PHANTOM_AI.ambushLeash && !AMBUSH_BY_HIT.has(sq)) {
@@ -757,6 +800,15 @@ export class PhantomActor implements EnemyActor {
     } else AMBUSH_FAR.delete(sq);
     const far = AMBUSH_FAR.get(sq);
     if (far !== undefined && ctx.time - far >= PHANTOM_AI.ambushLetGo - 1e-9) this.letGoGroup(ctx, group);
+  }
+  /** (`ambush.leash`) the group's let-go in a court: his feet outside the box (XZ, edges inside) for ambushLetGo without a
+   *  break, in place of the distance from `at` — however it woke (the Lead: a hit or throw of his is no exemption here). */
+  private leashCourt(ctx: SimContext, p: Actor | null, group: PhantomActor[]): void {
+    const sq = this.squad!;
+    if (!p || !group.length || inBoxXZ(this.ambush!.leash!, p.pos)) return void AMBUSH_FAR.delete(sq);
+    const since = AMBUSH_FAR.get(sq) ?? ctx.time;
+    AMBUSH_FAR.set(sq, since);
+    if (ctx.time - since >= PHANTOM_AI.ambushLetGo - 1e-9) this.letGoGroup(ctx, group);
   }
   /** Every living member of this phantom's ambush group (not alive(): one inside its portal has no body yet). */
   private livingMembers(ctx: SimContext): PhantomActor[] {
@@ -883,6 +935,7 @@ export class PhantomActor implements EnemyActor {
         AMBUSH_REARM.delete(sq);
       }
       if (!ms.some((a) => distXZ(p.pos, a.ambush!.at) <= a.ambush!.radius && Math.abs(p.pos.y - a.ambush!.at.y) <= PHANTOM_AI.ambushDy)) continue;
+      if (ms.some((a) => a.prerequisiteLives(ctx))) continue; // (`armAfter`)
       for (const a of ms) a.ensureAmbushListeners(ctx);
       rep.wakeGroup(ctx, false);
       if (sq.ambushAt !== null) {
@@ -1082,6 +1135,9 @@ export class PhantomActor implements EnemyActor {
       // hit or its boss springs the group; ordinary noise and anything else it is blind to while it lies in wait
       if (reason === 'group' || reason === 'hit' || reason === 'boss') {
         if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+        // (the barred gate's stall alert: whatever his place in the trigger and the re-arm say, it raises the group — but
+        //  never while the squad before it still holds it down)
+        if (reason === 'group' && this.prerequisiteLives(ctx)) return;
         this.wakeGroup(ctx, reason === 'hit');
       }
       return;
@@ -1519,7 +1575,7 @@ export class PhantomActor implements EnemyActor {
     // (no free kills) a member he STANDS above (on a top: a jump does not count; more than the old band) and can hit — his throw line reaches its body —
     // keeps track of him though a top's edge hides his chest from its eyes: it stays in the fight (strikes, or its clock
     // runs and it phases out) instead of searching beneath him. Alert / searching members only; within the old band, as before.
-    if ((this.aware === 'alert' || this.aware === 'searching') && !s.seen && playerStanding(p) && p.pos.y - this.pos.y > PHANTOM.strikeHalfHeight + 1e-6 && distXZ(p.pos, this.post) <= PHANTOM_AI.leash && clearPath(ctx, { x: p.pos.x, y: p.pos.y + CHEST, z: p.pos.z }, this.bounds())) {
+    if ((this.aware === 'alert' || this.aware === 'searching') && !s.seen && playerStanding(p) && p.pos.y - this.pos.y > PHANTOM.strikeHalfHeight + 1e-6 && this.nearHome(p.pos) && clearPath(ctx, { x: p.pos.x, y: p.pos.y + CHEST, z: p.pos.z }, this.bounds())) {
       this.heard = true;
       this.sinceSeen = 0;
       this.know(p.pos, p.vel, ctx.time);
@@ -1686,7 +1742,7 @@ export class PhantomActor implements EnemyActor {
     const squad = this.squad!;
     const speed = NINJA.chaseSpeed * this.variance.speed;
     // LEASH: beyond it for leashGrace → walk back to its post (no teleports meanwhile)
-    this.leashOut = !this.pursuingNow && distXZ(this.pos, this.post) > PHANTOM_AI.leash ? this.leashOut + ctx.dt : 0;
+    this.leashOut = !this.pursuingNow && !this.nearHome(this.pos) ? this.leashOut + ctx.dt : 0;
     if (this.leashOut > PHANTOM_AI.leashGrace) {
       squad.leaveRing(this.id);
       this.releaseMelee();
@@ -1699,7 +1755,7 @@ export class PhantomActor implements EnemyActor {
       // (no free kills) lost him — a top's edge can hide him — yet standing in his throw line: no strike of any kind
       // exists for it either; the same clock and phase-out as below
       const pl = ctx.player && ctx.player.alive() ? ctx.player : null;
-      const inFight = !!pl && distXZ(pl.pos, this.post) <= PHANTOM_AI.leash && !this.strikeExistsAgainst(ctx, pl.pos, false);
+      const inFight = !!pl && this.nearHome(pl.pos) && !this.strikeExistsAgainst(ctx, pl.pos, false);
       const exposed = inFight && clearPath(ctx, { x: pl!.pos.x, y: pl!.pos.y + CHEST, z: pl!.pos.z }, this.bounds());
       if (!inFight) this.noStrikeT = 0;
       else if (exposed && this.grounded) this.noStrikeT += ctx.dt;
@@ -1884,7 +1940,7 @@ export class PhantomActor implements EnemyActor {
    *  him that it cannot answer — it phases out (today's vanish) and holds gone. True when it did. */
   private noFreeKills(ctx: SimContext, target: Vec3, strikeNow: boolean): boolean {
     const ply = ctx.player && ctx.player.alive() ? ctx.player : null;
-    const engaged = !!ply && distXZ(target, this.post) <= PHANTOM_AI.leash;
+    const engaged = !!ply && this.nearHome(target);
     if (!engaged || strikeNow) this.noStrikeT = 0;
     // (it runs while it stands in his sight — its eyes on him — or in his throw line; it pauses only while neither)
     else if (this.grounded && (this.seen || clearPath(ctx, { x: ply!.pos.x, y: ply!.pos.y + CHEST, z: ply!.pos.z }, this.bounds()))) this.noStrikeT += ctx.dt;
@@ -2033,15 +2089,23 @@ export class PhantomActor implements EnemyActor {
     return !this.dead && this.seq !== 'none' && !this.perchWait;
   }
 
+  /** Its individual distance limit: its court's box (`ambush.leash`) when it has one, else PHANTOM_AI.leash of its post. */
+  private nearHome(q: Vec3): boolean {
+    const court = this.ambush?.leash;
+    return court ? inBoxXZ(court, q) : distXZ(q, this.post) <= PHANTOM_AI.leash;
+  }
+
   /** Within its reach: the post leash, or (a pursuing group) anywhere — its corridor is judged for the group. */
   private inReach(q: Vec3): boolean {
-    return this.pursuingNow || distXZ(q, this.post) <= PHANTOM_AI.leash;
+    return this.pursuingNow || this.nearHome(q);
   }
   /** Goals are clamped inside the leash (not for a pursuing group). */
   private leashed(p: Vec3): Vec3 {
     if (this.pursuingNow) return p;
     const dx = p.x - this.post.x;
     const dz = p.z - this.post.z;
+    const court = this.ambush?.leash;
+    if (court) return inBoxXZ(court, p) ? p : { x: clamp(p.x, court.min.x, court.max.x), y: p.y, z: clamp(p.z, court.min.z, court.max.z) };
     const d = Math.hypot(dx, dz);
     if (d <= PHANTOM_AI.leash) return p;
     return { x: this.post.x + (dx / d) * PHANTOM_AI.leash, y: p.y, z: this.post.z + (dz / d) * PHANTOM_AI.leash };
@@ -2066,7 +2130,7 @@ export class PhantomActor implements EnemyActor {
   private appearFilter(from: Vec3 = this.pos): AppearFilter {
     const side = this.fort && this.gateClosed ? this.insideFort(from) : null;
     const door = this.doorFort; // (the door line) no appear spot / landing in the gate or a ward strip while the close is pending
-    return (q) => (this.pursuingNow || distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6) && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R));
+    return (q) => (this.pursuingNow || !!this.ambush?.leash || distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6) && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R)) && (!this.ambush?.leash || inBoxXZ(this.ambush.leash, q));
   }
   /** (the door line) its group's boss's fort, while the boss is engaged and that fort's gate is not yet solid. */
   private doorFort: Fort | null = null;
@@ -2371,7 +2435,7 @@ export class PhantomActor implements EnemyActor {
           // appear search on the fallback cadence — a chosen point is its return by the normal marked arrival
           const ply = ctx.player && ctx.player.alive() ? ctx.player : null;
           const him = ply ? { ...ply.pos } : null; // (where he is: it holds for him, as the door line's return does)
-          if (!ply || !him || distXZ(him, this.post) > PHANTOM_AI.leash) {
+          if (!ply || !him || !this.nearHome(him)) {
             this.perchWait = false;
             this.abortSequence(ctx);
             break;
@@ -3213,6 +3277,29 @@ export const isPhantom = (a: Actor): a is PhantomActor => a instanceof PhantomAc
 export const phantomChestOf = chestOf;
 export const PHANTOM_APPEAR = APPEAR;
 export const phantomForward = (p: PhantomActor): Vec3 => forwardFromYaw(p.yaw);
+
+/** (`ambush.leash`) `p` inside the closed rectangle, in XZ only. */
+function inBoxXZ(b: Box3, p: Vec3): boolean {
+  return p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
+}
+
+/** Is its mid-body (a 10 cm cube, the barred gate's test) inside a solid or the ground now? */
+function embedded(ctx: SimContext, a: Actor): boolean {
+  const b = a.bounds();
+  const y = (b.min.y + b.max.y) / 2;
+  return !ctx.physics.isFree({ min: { x: a.pos.x - 0.05, y: y - 0.05, z: a.pos.z - 0.05 }, max: { x: a.pos.x + 0.05, y: y + 0.05, z: a.pos.z + 0.05 } });
+}
+/** Has `now` held for `a` for `secs` in a row, by checks no more than half a second apart? */
+function lasting(clock: Clock, ctx: SimContext, a: Actor, now: boolean, secs: number): boolean {
+  if (!now) {
+    clock.delete(a);
+    return false;
+  }
+  const was = clock.get(a);
+  const since = was && ctx.time - was.last <= 0.5 ? was.since : ctx.time;
+  clock.set(a, { since, last: ctx.time });
+  return ctx.time - since >= secs - 1e-9;
+}
 
 /** The nearest point of a polyline to `p` (XZ): its distance, the point, and the segment index. */
 function polyDist(pts: Vec3[], p: Vec3): { d: number; q: Vec3; i: number } {
