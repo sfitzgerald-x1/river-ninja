@@ -291,4 +291,8 @@ describe('the pause menu\u2019s count', () => {
   it('the journey never hides more than the count says (once all are placed: exactly as many)', { timeout: 120_000 }, () => {
     expect((buildJourney(1).finds ?? []).length).toBeLessThanOrEqual(JOURNEY_SECRETS.shuriken);
   });
+
+  it('on the finished journey, after every lift and stretch, each find lies on something', { timeout: 120_000 }, () => {
+    expect(findProblems(buildJourney(1))).toEqual([]);
+  });
 });
