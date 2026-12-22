@@ -1897,6 +1897,36 @@ describe('3D character renderer', () => {
     after.forEach((o, i) => expect(o).toBe(before[i]));
     renderer.dispose();
   });
+  it('forms a white attacker’s shoulders by 0.2 s without advancing the portal, vanish or escorts', async () => {
+    const scene = new T.Scene(), renderer = new InkCharacterRenderer();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = {
+      ...hero(), kind: 'ninja', ninjaClass: 'phantom', snowAssassin: true, anim: 'portal', telegraph: 'leap',
+    };
+    const sample = (presence: number, patch: Partial<CharacterView> = {}) => {
+      renderer.sync([{ ...v, presence, invulnerable: presence < 0.5, ...patch }], FIXED_DT, presence / 2);
+      const actor = renderer['actors'].get(v.id)!;
+      const u = (actor.root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms;
+      expect(actor.root.visible).toBe(presence > 0);
+      expect(u.presence.value).toBe(presence);
+      expect(actor.scarf!.mesh.material.uniforms.snowArrival).toBe(u.snowArrival);
+      expect(u.fade.value).toBe(presence < 0.5 && !u.snowArrival.value ? 0.66 : 1);
+      return u.snowArrival.value as number;
+    };
+    try {
+      expect(sample(0)).toBe(0);
+      expect(sample(0.2)).toBeCloseTo(0.4);
+      for (const p of [0.4, 0.8, 1]) expect(p + sample(p)).toBeCloseTo(1);
+      expect(sample(0.4, { telegraph: undefined })).toBe(0); // same portal clip on the way out
+      expect(sample(0.4, { snowAssassin: undefined })).toBe(0);
+      expect(sample(0.4, { summonedBy: 0 })).toBe(0);
+      expect(sample(0.4, { anim: 'windup' })).toBe(0);
+      expect(sample(0, { shadow: true })).toBe(0);
+    } finally {
+      renderer.dispose();
+    }
+  });
   it('distinguishes the two summoned echoes and clears a cut tell on the first vanish frame', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();

@@ -18,7 +18,7 @@ const labels: Record<ControlCue, Label> = {
   heavy: ['Right click', 'Heavy'], launcher: ['Left, Left, Right', 'Launcher'],
   throw: ['E', 'Throw shuriken (auto-aims)'], lockOn: ['Q', 'Lock on'], switchTarget: ['Q', 'Aim at another foe to switch'],
   assassinate: ['Left click', 'Assassinate'], plunge: ['Left click', 'Plunge attack'], dropAttack: ['Left click', 'Dive strike'],
-  cutArrow: ['Left click', 'Cut the arrow'], shrine: ['Click', 'Strike the bell'],
+  cutArrow: ['Left click', 'Cut the arrow'],
   sprintAttack: ['Shift + Left click', 'Rush slash'], slideAttack: ['C + Left click', 'Leg sweep'],
   finish: ['Left click', 'Finish'], fireCharge: ['Hold R', 'Charge Dragon’s Breath'],
   ...powers,
@@ -89,7 +89,7 @@ export function drawCues(c: Ctx, w: number, h: number, q: CueQueue, v: HudView) 
   const finish = !!v.affordances?.includes('finish');
   const verb = v.prompt?.replace(/^\[?(?:(?:Left\s+)?Click|E|F(?:\s*\/\s*Click)?)\b\]?\s*[—:\-]?\s*/i, '');
   if (v.prompt && verb !== undefined && !/^finish\b/i.test(verb)) {
-    const action: Label = /shrine|bell/i.test(verb) ? labels.shrine : [labels.assassinate[0], verb];
+    const action: Label = [labels.assassinate[0], verb];
     caption(c, action, w / 2, y, scale * 0.91, 1);
   } else if (finish) {
     // Combat's own prompt (its 'finish' cue, never the enemy's view flag): shown every time, like Assassinate.
@@ -124,7 +124,7 @@ const touchCombat: Label[] = [
   ['Tap', 'Strike on a gold glint to chain attacks'], ['Hold', 'Release to spin'],
   ['Heavy', 'Pierce armour and guard'], ['Tap, tap, heavy', 'Launch a light foe'],
   ['Shuriken', 'Throw · auto-aims'], ['Lock on', 'Track a foe · tap again to release'],
-  ['Tap', 'Assassinate from behind or plunge from above'], ['Walk to the bell', 'Heal and claim a power after the boss'],
+  ['Tap', 'Assassinate from behind or plunge from above'], ['Beat a boss', 'Win a power and full hearts'],
 ];
 const lockedRows = ABILITY_ORDER.map(id => `${powers[id][1]} · ${earnedFrom[id]}`);
 const combat: Label[] = [
@@ -134,7 +134,7 @@ const combat: Label[] = [
   labels.throw, [labels.assassinate[0], 'Assassinate from behind'], [labels.plunge[0], 'Plunge from above an unaware foe'],
   ['Q / Middle', 'Lock on or release'], ['Aim + Q', 'Switch to a centered enemy'],
   ['Click', 'Capture mouse · move to look'], ['Wheel', 'Adjust camera distance'],
-  [labels.shrine[0], 'Strike the bell · heal and claim power'],
+  ['Beat a boss', 'Win a power and full hearts'],
   ['Esc', 'Menu · frees the mouse'], ['Tab / P', 'Pause or resume'],
 ];
 

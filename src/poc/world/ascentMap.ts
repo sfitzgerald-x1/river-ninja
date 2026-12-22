@@ -1,6 +1,6 @@
 // The ascent's ROUTE MAP, drawn from the layout table alone (src/world/ascent/layout.ts): stops and arenas with their
 // boss, the paths (stairs hatched, torii ticks), the river with its falls, the mirror pond and its island, the planned
-// enemy groups by class, close-quarters marks, shrine bells, height labels, a scale bar and a legend. North up and EAST
+// enemy groups by class, close-quarters marks, height labels, a scale bar and a legend. North up and EAST
 // TO THE RIGHT: world −X is east, so the map mirrors x.
 import { ASCENT, pathLength, type AscentLayout, type PlannedClass } from '../../world/ascent/layout';
 
@@ -183,7 +183,7 @@ export function drawAscentMap(canvas: HTMLCanvasElement, w: number, h: number, L
       g.stroke();
     });
   }
-  // bosses + bells
+  // bosses
   for (const st of L.stops) {
     if (!st.boss) continue;
     g.fillStyle = CLASS_COLOUR.boss;
@@ -193,15 +193,6 @@ export function drawAscentMap(canvas: HTMLCanvasElement, w: number, h: number, L
     const by = Y(st.centre[1]) + (st.kind === 'temple' ? 0 : 0);
     g.fillRect(bx - 7, by - 7, 14, 14);
     g.strokeRect(bx - 7, by - 7, 14, 14);
-  }
-  for (const b of L.bells) {
-    g.fillStyle = '#6b4f1d';
-    g.beginPath();
-    g.moveTo(X(b.at[0]), Y(b.at[1]) - 6);
-    g.lineTo(X(b.at[0]) + 5, Y(b.at[1]) + 4);
-    g.lineTo(X(b.at[0]) - 5, Y(b.at[1]) + 4);
-    g.closePath();
-    g.fill();
   }
   // stop labels: numbered, in a column right of the map with a leader line to the stop (sorted, never overlapping)
   const mapRight = X(B.x0);
@@ -285,7 +276,6 @@ export function drawAscentMap(canvas: HTMLCanvasElement, w: number, h: number, L
   row(() => ((g.fillStyle = CLASS_COLOUR.boss), g.fillRect(lx + 16, y - 6, 12, 12)), 'boss');
   for (const c of ['bandit', 'blade', 'archer', 'phantom', 'heavy'] as PlannedClass[]) row(() => ((g.fillStyle = CLASS_COLOUR[c]), g.beginPath(), g.arc(lx + 22, y, 5, 0, Math.PI * 2), g.fill()), c + (c === 'bandit' ? ' (small: sitting)' : ''));
   row(() => ((g.strokeStyle = '#111'), (g.lineWidth = 3), g.beginPath(), g.moveTo(lx + 16, y - 6), g.lineTo(lx + 16, y + 6), g.moveTo(lx + 27, y - 6), g.lineTo(lx + 27, y + 6), g.stroke()), 'close quarters (wall pair: kick up, drop in)');
-  row(() => ((g.fillStyle = '#6b4f1d'), g.beginPath(), g.moveTo(lx + 22, y - 6), g.lineTo(lx + 27, y + 4), g.lineTo(lx + 17, y + 4), g.closePath(), g.fill()), 'shrine bell (where the boss stands)');
   y += 6;
   g.font = 'bold 12px sans-serif';
   g.fillStyle = '#111';
