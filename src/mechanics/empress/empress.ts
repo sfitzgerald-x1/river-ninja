@@ -28,7 +28,7 @@ import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResu
 import { fortOf, isEnemyActor, throwShuriken, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
 import { fireField, type FireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, isUnstandableTop, offTrunkTop, onCap, placeOnGround, type TopExitMemo } from '../shared/kinematics';
+import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, onCap, placeOnGround, type TopExitMemo } from '../shared/kinematics';
 import { dropNumbers, DROP_HIT_KIND } from '../combat/drop';
 import { canSee, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
@@ -1145,7 +1145,7 @@ export class EmpressActor implements BossActor {
     this.castCd = TUNE.castCooldown;
     this.setAct('drop');
     this.vel = { x: 0, y: 0, z: 0 };
-    this.grounded = this.levH <= 0.05; // in the air (her hover height): she falls under gravity
+    this.grounded = this.levH <= 0.05 && !arriveOnCap(ctx.physics, this.pos.x, this.pos.y, this.pos.z, R, H); // in the air (her hover height): she falls under gravity (#470 gate B: never grounded on a slideTop cap)
     void ctx;
   }
 
@@ -2751,6 +2751,13 @@ export class EmpressActor implements BossActor {
     if (t >= 1 - 1e-9) {
       this.pos = { ...b };
       this.vel = { x: 0, y: 0, z: 0 };
+      if (arriveOnCap(ctx.physics, b.x, b.y, b.z, R, H)) {
+        // (#470 gate B) the hop's landing is on a slideTop cap (moved under it after take-off): handed off — not grounded,
+        // no `land`, not on a pillar; she falls from here and her NOTREE shed (the shared exit, home if boxed in) takes her
+        this.grounded = false;
+        this.setAct('move');
+        return;
+      }
       this.supportY = b.y;
       this.grounded = true;
       this.onPillar = b.y > ctx.physics.terrainHeight(b.x, b.z) + 1;
