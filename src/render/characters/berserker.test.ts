@@ -125,12 +125,12 @@ describe('Berserker', () => {
     play('recover', 72, undefined, tick => {
       if (tick === 33) {
         expect(pt(hood).y).toBeLessThan(1.36);
-        for (const blade of [sword, offhand]) {
-          expect(tip(blade).y).toBeGreaterThan(0);
-          expect(tip(blade).y).toBeLessThan(0.23);
-        }
+        // The corners bite into the ground while he catches his breath.
+        // Bound both burial and hovering, not just clearance above y = 0.
+        for (const blade of [sword, offhand]) expect(Math.abs(tip(blade).y)).toBeLessThan(0.05);
       }
     });
+    for (const blade of [sword, offhand]) expect(tip(blade).y).toBeGreaterThan(0.23);
     rig.dispose();
   });
 
