@@ -355,12 +355,14 @@ import { parsePrebuilt, prebuiltJson } from '../game/prebuiltLevel';
 const SEEDS12 = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 const SEEDS3 = longForm() ? [1, 2, 3] : [1];
 /** every field of `Level`, classified: a key not listed here FAILS the invariant (a field added later is never forgotten) */
-const LEVEL_FIELDS: Record<string, 'same' | 'records' | 'spawns' | 'lines' | 'rivers' | 'bounds' | 'ground' | 'far'> = {
+const LEVEL_FIELDS: Record<string, 'same' | 'records' | 'spawns' | 'lines' | 'rivers' | 'bounds' | 'ground' | 'far' | 'post'> = {
   name: 'same', preview: 'same', backdrop: 'same',
   solids: 'records', zones: 'records', decor: 'records', checkpoints: 'records', forts: 'records', falls: 'records', sections: 'records', routes: 'records', pickups: 'records', hunts: 'records',
   spawns: 'spawns', paths: 'lines', rivers: 'rivers', bounds: 'bounds',
   // (the grid's rows and the far fields: the rows above, and the terrain coder's far-field rows)
   terrain: 'ground', farTerrain: 'far',
+  // (the palace's own, authored in stretched coordinates by its post-stretch job: main's level has none to compare)
+  drawn: 'post', barredGates: 'post',
 };
 const isDirKey = (k: string) => /dir|normal|facing|forward|heading/i.test(k);
 /** a deep copy with every point's z and every box's z moved by `d` (directions never move) */
@@ -411,7 +413,9 @@ describe("the stretch's one rule: every field of the level classified; every rec
         const A = (a as unknown as Record<string, unknown>)[k];
         const B = (b as unknown as Record<string, unknown>)[k];
         if (A === undefined && B === undefined) continue;
-        if (cls === 'same') {
+        if (cls === 'post') {
+          if (A !== undefined) note(`Level.${k}: on the unstretched level too, so it needs a rule of its own`);
+        } else if (cls === 'same') {
           if (canon(A) !== canon(B)) note(`Level.${k} changed`);
         } else if (cls === 'bounds') {
           const t = cuts.reduce((s, c) => s + c.dz, 0);
@@ -471,6 +475,7 @@ describe("the stretch's one rule: every field of the level classified; every rec
           const As = A as { id?: string; points: { x: number; y: number; z?: number }[] }[];
           const Bs = B as typeof As;
           for (let i = 0; i < As.length; i++) {
+            if (cls === 'lines' && re.has(`path:${As[i].id}`)) continue; // (a path a post-stretch job re-drew: named in `replaced`)
             const zOf = (p: { y: number; z?: number }) => (cls === 'rivers' ? p.y : (p.z as number));
             const old = As[i].points.map((p) => (cls === 'rivers' ? { ...p, y: p.y + D(p.y) } : { ...p, z: (p.z as number) + D(p.z as number) }));
             const kept = Bs[i].points.filter((p) => !onCut(zOf(p)) || old.some((o) => Math.abs(zOf(o) - zOf(p)) < 1e-6 && Math.abs(o.x - p.x) < 1e-6));
