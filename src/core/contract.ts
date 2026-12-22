@@ -903,6 +903,30 @@ export interface Level {
   crossings?: Crossing[];
   /** Barred gates (see BarredGate): each solid until its court's floor groups are cleared. Absent = none. */
   barredGates?: BarredGate[];
+  /** Battles (see Battle): groups that fight as one, one warning at a time. Absent = none: every group as ever. */
+  battles?: Battle[];
+}
+
+/** A group whose members share one turn: from the start of any member's warning until its hit is over (a spell's or a shot's flight
+ *  included) no other member begins one; then `gap` s; the longest waiter goes next. At most one entry per `groupId`. */
+export interface Battle {
+  groupId: number;
+  /** s between the end of one attack and the next warning (0.4 to begin with). */
+  gap: number;
+  /** At most `max` members on foot within `within` m of the player by their own steps; one he walks up to backs away. Absent = no limit. */
+  pressing?: { max: number; within: number };
+  /** ONE FIGHT ON ONE GROUND: inside any of these boxes seen from above (height ignored), edges inside. With the player's feet outside
+   *  it nothing of his hurts or wakes a member and none sees, hears or answers him (what was in the air as he left still lands). Every
+   *  member's post lies on it. 10 s outside, added up over one attempt, and the battle is as it was: every member whole, back and at its
+   *  post. A member killed in a battle not yet won is never saved as dead. Absent = none of this (the turn alone). */
+  ground?: Box3[];
+  /** Wisps of a battle: one rises as it begins, one from `from` (a point on the ground) after each member's fall, two at a time at
+   *  most. Never a kill. The battle is won when the last member AND the last wisp are gone. Needs `ground`. Absent = none. */
+  wisps?: { from: Vec3 };
+  /** The well of a battle for a heart: its spot on the ground. Locked from the start, for everyone to see; open once the battle is won, and
+   *  it stays open until he has drunk: one heart more and full hearts, once a run. The save keeps both by `groupId`, which is therefore
+   *  fixed for good. Needs `ground`. Absent = a battle without a reward (the stables' keepers). */
+  well?: Vec3;
 }
 
 export type PathSurface = 'earth' | 'stone' | 'stairs' | 'boards';
