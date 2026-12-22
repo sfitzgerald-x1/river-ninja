@@ -16,8 +16,10 @@ import type { NinjaActor } from './index';
 import { at, flatLevel, setupReal, spawn, zone, type World } from './testkit';
 
 const PI = Math.PI;
-/** (`Level.growths` — cap/core-growth: its row goes in when the contract is on main and growth.ts reads it) */
-const GROWTHS = (_square: { x: number; z: number }[]): [string, () => Level][] => [];
+/** `Level.growths`: the ground's shape alone, with no zone and no hunt. */
+const GROWTHS = (square: { x: number; z: number }[]): [string, () => Level][] => [
+  ['a growth, no zone and no hunt', () => ({ ...flatLevel([]), growths: [{ id: 1, bounds: square, trails: [] }] }) as unknown as Level],
+];
 const strip = (dense: boolean): Level => flatLevel([], [{ ...zone('thicket', box3(-30, -1, -30, 30, 8, 30)), ...(dense ? { dense: true } : {}) } as Zone]);
 
 /** (the player publishes his own half: player.ts) */
