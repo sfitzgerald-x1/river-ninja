@@ -20,6 +20,7 @@ import { buildJourney } from '../../ascent/journey';
 import { capDrops, capStops, realPlayer } from '../../realTries.testkit';
 import { capExitProblems, slideTopProblems } from '../../slideTop';
 import { FORECOURT, TORII_TAG } from './forecourt';
+import { GATE1_CAPS_OF } from './copings';
 import { PALACE_STAGES } from './palace';
 
 const T = { timeout: 1_800_000 };
@@ -44,7 +45,9 @@ for (const seed of SEEDS)
       expect(mine.length).toBe(2 + F.torii.cap.pieces.length); // (the crossbeam, the cap, the splinters)
       // (the splinters go in after everything the palace had before them: their id is past all of those)
       const last = L.solids.findIndex((s) => s.tag === TORII_TAG && s.box.max.y === F.torii.splinters.top);
-      expect(last).toBeGreaterThan(L.solids.map((s) => s.tag).lastIndexOf('court-coping'));
+      // (gate 1's caps carry the copings' tag too and are built after the splinters: `gate1Top.test.ts`)
+      const caps = new Set([...(GATE1_CAPS_OF.get(L) ?? [])].map(([c]) => c));
+      expect(last).toBeGreaterThan(L.solids.map((s) => (caps.has(s.id) ? '' : s.tag)).lastIndexOf('court-coping'));
       expect(L.solids[last].id).toBeGreaterThan(Math.max(...L.solids.slice(0, last).map((s) => s.id)));
       // (the copings and what else is built after it take later ids, their pieces are the same)
       const first = L.solids.indexOf(mine[0]), bare = (s: Solid) => JSON.stringify({ ...s, id: 0 });
