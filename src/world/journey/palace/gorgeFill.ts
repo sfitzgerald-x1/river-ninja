@@ -13,6 +13,10 @@ export const GORGE_FILL = {
   wide: 1.5,
   /** stretched z the east piece begins at: south of it is the bay's floor, with no hill behind the rock */
   eastFrom: 878,
+  /** the east piece's north end: there the gorge's wall falls to the court while the mountain's cliff behind it stands on (from 78 at x 60 to 111 at
+   *  x 62), and between the piece and the cliff a slot one body wide held him (the combat coder: 3 of 18,172 falls, at (60.05, 84.2, 916.3)).
+   *  A corner stone closes it: so far into the cliff (it passes the rocks' top at x 60.52), and over the last `long` m */
+  corner: { wide: 1.2, long: 3 },
 };
 
 /** leg 4's run-rocks, by their tag and place: [west, east] */
@@ -30,4 +34,13 @@ export function fillGorge(level: Level): Solid[] {
   const [W, E] = rocks.map((s) => s.box);
   const piece = (x0: number, x1: number, z0: number, q: typeof W) => b.solid(box3(r3(x0), q.min.y, z0, r3(x1), q.max.y, q.max.z), 'rock', G.tag, { slideTop: true });
   return [piece(W.min.x - G.wide, W.min.x, W.min.z, W), piece(E.max.x, E.max.x + G.wide, Math.max(E.min.z, G.eastFrom), E)];
+}
+
+/** The corner stone at the east piece's north end (`GORGE_FILL.corner`). Added after the push that has the fill: after the outer wall's coping, the
+ *  very last of the palace's solids, so that no id of that build moves. */
+export function closeGorgeCorner(level: Level): Solid | null {
+  const rocks = gorgeRocks(level);
+  if (!rocks) return null;
+  const G = GORGE_FILL, E = rocks[1].box, r3 = (v: number) => Math.round(v * 1000) / 1000, x0 = r3(E.max.x + G.wide);
+  return new PalaceBuilder(level).solid(box3(x0, E.min.y, r3(E.max.z - G.corner.long), r3(x0 + G.corner.wide), E.max.y, E.max.z), 'rock', G.tag, { slideTop: true });
 }

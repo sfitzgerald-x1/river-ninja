@@ -8,7 +8,7 @@ import { emptyInput } from '../../../core/input';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { buildJourney } from '../../ascent/journey';
-import { capDrops, realPlayer } from '../../realTries.testkit';
+import { capDrops, capStops, realPlayer } from '../../realTries.testkit';
 import { capExitProblems, slideTopProblems } from '../../slideTop';
 import { longForm } from '../mode';
 import { GORGE_FILL, gorgeRocks } from './gorgeFill';
@@ -18,7 +18,6 @@ const T = 3_600_000;
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const STEP = longForm() ? 1 : 2;
 function built(seed: number, on: boolean): Level {
-  // (the outer wall's pieces are built after the fill and lower the old walls under them: left out on both sides)
   Object.assign(PALACE_STAGES, { gorgeFill: on, outerWall: false });
   try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { gorgeFill: true, outerWall: true }); }
 }
@@ -31,7 +30,7 @@ function tries(L: Level) {
   const sim = new Sim(alone(L)), { p } = realPlayer(sim), held: string[] = [];
   let freed = 0, n = 0;
   sim.events.on('playerReturned', () => void freed++);
-  const go = (what: string, start: P3, vel: P3, input: (k: number) => { yaw: number; walk: boolean }, ticks: number) => {
+  const go = (what: string, start: P3, vel: P3, input: (k: number) => { yaw: number; walk: boolean; jump?: boolean; hold?: boolean; dash?: boolean }, ticks: number) => {
     // (on the upper ward's floor first: there he last stood)
     p.respawn({ x: 40, y: 78, z: 940 }, sim.context(emptyInput(), FIXED_DT));
     for (let i = 0; i < 20; i++) sim.step(emptyInput(), FIXED_DT);
@@ -41,8 +40,9 @@ function tries(L: Level) {
     let spot = { ...p.pos }, still = 0;
     n++;
     for (let k = 0; k < ticks; k++) {
-      const { yaw, walk } = input(k), i = { ...emptyInput(), cameraYaw: yaw } as ReturnType<typeof emptyInput>;
-      if (walk) (i.move = { x: 0, y: 1 }), (i.down = { ...i.down, forward: true });
+      const { yaw, walk, jump, hold, dash } = input(k), i = { ...emptyInput(), cameraYaw: yaw } as ReturnType<typeof emptyInput>;
+      if (walk) (i.move = { x: 0, y: 1 }), (i.down = { ...i.down, forward: true, sprint: hold !== undefined, jump: !!hold });
+      i.pressed = { ...i.pressed, jump: !!jump, dodge: !!dash };
       sim.step(i, FIXED_DT);
       const m = Math.hypot(p.pos.x - spot.x, p.pos.y - spot.y, p.pos.z - spot.z) >= 0.03;
       const loose = !p.body.grounded && p.body.mode !== 'swim' && p.body.mode !== 'ledgeHang';
@@ -60,19 +60,23 @@ for (const seed of SEEDS)
     /** [side, the rock, its outer face's x, outward] */
     const SIDES = [['west', W, W.min.x, -1], ['east', E, E.max.x, 1]] as const;
 
-    it('two pieces of rock behind the two run-rocks, level with them, into the hill; nothing else has changed, and the rules for slide-off tops hold', () => {
+    it('two pieces of rock behind the two run-rocks and a corner stone at the east one’s north end, level with them, into the hill; nothing else has changed, and the rules for slide-off tops hold', () => {
       expect(fills.map((s) => [s.material, s.slideTop, s.box.min.x, s.box.max.x, s.box.max.y, s.box.min.z, s.box.max.z])).toEqual([
         ['rock', true, W.min.x - 1.5, W.min.x, W.max.y, W.min.z, W.max.z],
         ['rock', true, E.max.x, 59.7, E.max.y, GORGE_FILL.eastFrom, E.max.z],
+        ['rock', true, 59.7, 60.9, E.max.y, E.max.z - 3, E.max.z],
       ]);
       const mine = new Set(fills.map((s) => s.id));
       expect(L.solids.filter((s) => !mine.has(s.id))).toEqual(bare.solids);
       expect(L.terrain).toEqual(bare.terrain);
       // (no crack behind it instead: the hill meets its outer edge less than a body's half width under its top; at the north end the ground falls away to the deck)
-      for (const s of fills) {
+      for (const s of fills.slice(0, 2)) {
         const x = s.box.min.x < 55 ? s.box.min.x - 0.35 : s.box.max.x + 0.35;
         for (let z = s.box.min.z + 0.5; z <= s.box.max.z - 1.75; z += 0.25) expect(ph.terrainHeight(x, z), `the hill at (${x.toFixed(2)}, ${z})`).toBeGreaterThan(s.box.max.y);
       }
+      // (the corner stone runs into the cliff: all along its outer edge, to its very end, the ground stands over its top)
+      const c = fills[2].box;
+      for (let z = c.min.z; z <= c.max.z + 1e-9; z += 0.1) expect(ph.terrainHeight(c.max.x, z), `the cliff at (${c.max.x}, ${z.toFixed(1)})`).toBeGreaterThan(c.max.y);
       expect(slideTopProblems(L)).toEqual([]);
       expect(capExitProblems(L, ph)).toEqual([]);
     }, T);
@@ -117,11 +121,82 @@ for (const seed of SEEDS)
       expect(t.held.slice(0, 8)).toEqual([]);
     }, T);
 
+    it('at all four ends of the fill he is held nowhere: every 10 to 20 cm, still and moving four ways', () => {
+      const run = (l: Level) => {
+        const t = tries(l), g = new PhysicsWorld(l), d = longForm() ? 0.1 : 0.2;
+        for (const [x0, x1, end] of [[48.6, 51.8, W.max.z], [58.2, 61.4, E.max.z], [48.6, 51.8, W.min.z], [58.2, 61.4, GORGE_FILL.eastFrom]]) for (let x = x0; x <= x1; x += d) for (let z = end - 1.2; z <= end + 1.2; z += d) {
+          const y = Math.max(...[-0.35, 0, 0.35].flatMap((a) => [-0.35, 0, 0.35].map((b) => g.groundHeight(x + a, z + b, 100).y))) + 1.2;
+          if (y > 96) continue;
+          for (const [vx, vz] of [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4]]) t.go('a fall at the end', { x, y, z }, { x: vx, y: 0, z: vz }, () => ({ yaw: 0, walk: false }), 300);
+        }
+        return t;
+      };
+      const on = run(L);
+      console.log(`GORGE seed ${seed}, the four ends: ${on.held.length} of ${on.count()} held: ${on.held.slice(0, 5).join(' | ')}`);
+      expect(on.count()).toBeGreaterThan(600);
+      expect(on.held.slice(0, 8)).toEqual([]);
+    }, T);
+
+    it('jumping on purpose from both rocks at the fill’s north-east corner he is held nowhere (the combat coder: 146 of 2,016 tries before the corner stone)', () => {
+      const run = (l: Level) => {
+        const t = tries(l), aim = { x: 60.05, z: 916.3 };
+        for (const [x, zs] of [[57.6, [900, 905, 908, 911, 913, 914, 915, 915.5]], [52.4, [900, 905, 910, 914]]] as const) for (const z of zs) for (const off of [-0.12, -0.06, 0, 0.06, 0.12]) for (const dj of [8, 14, 20, 28]) for (const dash of longForm() ? [0, 12, 30] : [0, 20]) {
+          const yaw = Math.atan2(aim.x - x, aim.z - z) + off;
+          t.go('a jump at the corner', { x, y: W.max.y + 0.02, z }, { x: 0, y: 0, z: 0 }, (k) => ({ yaw, walk: k >= 6 && k < 120, hold: k >= 6 && k < 60, jump: k === 8 || k === 8 + dj, dash: !!dash && k === 8 + dash }), 360);
+        }
+        return t;
+      };
+      const [on, off] = [run(L), run(bare)];
+      console.log(`GORGE seed ${seed}, jumps at the corner: ${on.held.length} of ${on.count()} held; without the fill ${off.held.length}; ${on.held.slice(0, 4).join(' | ')}`);
+      expect(off.held.length).toBeGreaterThan(20);
+      expect(on.held.slice(0, 8)).toEqual([]);
+    }, T);
+
+    it('the corner stone, of which only its outer corner lies open: let fall every 5 cm there, with every air move after a real touch, no foothold and nothing given back', () => {
+      const sim = new Sim(alone(L)), { p } = realPlayer(sim), stops = capStops(sim, p), c = fills[2].box, faults: string[] = [];
+      let [n, mine, freed] = [0, 0, 0];
+      sim.events.on('playerReturned', () => void freed++);
+      for (let x = c.min.x - 0.3; x <= c.max.x + 1e-9; x += 0.05) for (let z = c.max.z - 1; z <= c.max.z + 0.3 + 1e-9; z += 0.05) {
+        const y = Math.max(...[-0.35, 0, 0.35].flatMap((a) => [-0.35, 0, 0.35].map((b) => ph.groundHeight(x + a, z + b, 100).y))) + 1.2;
+        if (y > c.max.y + 3) continue;
+        for (const [m, move] of (['none', 'jump', 'dash', 'both'] as const).entries()) for (const wait of m ? [0, 5, 10] : [0]) {
+          const yaw = (((n * 7) % 8) * Math.PI) / 4;
+          p.respawn({ x, y, z }, sim.context(emptyInput(), FIXED_DT));
+          stops();
+          n++;
+          let at = -1, seen = false, said = '';
+          for (let k = 0; k < 300 && !said; k++) {
+            const a = at < 0 ? -1 : k - at - wait, i = { ...emptyInput(), cameraYaw: yaw } as ReturnType<typeof emptyInput>;
+            if (move !== 'none' && a >= 0 && a < 60) (i.move = { x: 0, y: 1 }), (i.down = { ...i.down, forward: true, sprint: true });
+            i.pressed = { ...i.pressed, jump: (move === 'jump' || move === 'both') && a === 0, dodge: (move === 'dash' && a === 0) || (move === 'both' && a === 8) };
+            const [j0, d0] = [p.body.airJumpAvailable, p.body.airDashAvailable];
+            sim.step(i, FIXED_DT);
+            const by = stops(), q = p.pos;
+            if (by.length && at < 0) at = k + 1;
+            if (by.some((b) => Math.abs(b.min.x - c.min.x) < 0.01 && Math.abs(b.max.x - c.max.x) < 0.01)) seen = true;
+            // (over the fill and clear of the run-rock, where he may stand)
+            if (Math.abs(q.y - c.max.y) > 0.3 || q.x < E.max.x + 0.36 || q.z > c.max.z + 0.35) continue;
+            if (p.body.grounded || p.body.mode === 'ledgeHang') said = 'a foothold';
+            else if ((!j0 && p.body.airJumpAvailable) || (!d0 && p.body.airDashAvailable)) said = 'a move given back';
+            if (said) faults.push(`${move}, ${wait} after the touch, from ${show({ x, y, z })}: ${said} at ${show(q)}`);
+          }
+          if (seen) mine++;
+        }
+      }
+      console.log(`GORGE seed ${seed}, the corner stone: ${n} falls, ${mine} touch this stone itself; ${faults.length} footholds, ${freed} put back; ${faults.slice(0, 3).join(' | ')}`);
+      expect(mine).toBeGreaterThan(20);
+      expect(faults.slice(0, 8)).toEqual([]);
+      expect(freed).toBe(0);
+    }, T);
+
     it('the fill is no place to stand or rest (`capDrops`): no foothold, no rest, nobody put back', () => {
       const sim = new Sim(alone(L));
       // (up there and not on the rock: his footprint clear of the rock's own top)
-      const on = (q: P3) => q.y > W.max.y - 0.5 && q.z > W.min.z - 0.35 && q.z < W.max.z + 0.35 && ((q.x < W.min.x - 0.36 && q.x > W.min.x - GORGE_FILL.wide - 0.3) || (q.x > E.max.x + 0.36 && q.x < E.max.x + GORGE_FILL.wide + 0.3)) && q.y < W.max.y + 0.3;
-      const r = capDrops(sim, realPlayer(sim).p, fills.map((s) => s.box), 13, on, { grid: longForm() ? 0.75 : 2 });
+      const on = (q: P3) => q.y > W.max.y - 0.5 && q.z > W.min.z - 0.35 && q.z < W.max.z + 0.35 && ((q.x < W.min.x - 0.36 && q.x > W.min.x - GORGE_FILL.wide - 0.3) || (q.x > E.max.x + 0.36 && q.x < E.max.x + GORGE_FILL.wide + GORGE_FILL.corner.wide + 0.3)) && q.y < W.max.y + 0.3;
+// (where the hill covers a top there is no landing on it. The corner stone, nearly all of it inside the cliff, has a row of its own)
+      const buried = (q: P3) => [-0.35, 0, 0.35].some((a) => [-0.35, 0, 0.35].some((b) => ph.terrainHeight(q.x + a, q.z + b) > q.y + 0.4));
+      const p = realPlayer(sim).p;
+      const r = capDrops(sim, p, fills.slice(0, 2).map((s) => s.box), 13, on, { grid: longForm() ? 0.75 : 2, skip: buried });
       console.log(`GORGE seed ${seed}, drops: ${r.touched} of ${r.drops} touch, ${r.unplaced} without a clear start; ${r.footholds.length} footholds, ${r.rescued} put back; ${r.pieces.map((q) => `hit ${q.hits}, off by ${JSON.stringify(q.sides)}`).join(' | ')}${r.elsewhere.length ? `; stuck elsewhere: ${r.elsewhere.slice(0, 5).join(' | ')}` : ''}`);
       expect(r.faults.slice(0, 8)).toEqual([]);
       expect(r.pieces.map((q) => q.returns)).toEqual([0, 0]);

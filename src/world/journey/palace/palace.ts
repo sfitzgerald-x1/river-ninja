@@ -22,7 +22,7 @@ import { placeShrines } from './shrines';
 import { fortressCap } from '../../fortressCap';
 import { capGate1, closeHallRoof, copeWalls, returnFromPocket } from './copings';
 import { returnFromHillside } from './hillsideReturn';
-import { fillGorge } from './gorgeFill';
+import { closeGorgeCorner, fillGorge } from './gorgeFill';
 
 export { PALACE_BY };
 
@@ -179,6 +179,7 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.copings && PALACE_STAGES.gate1Tops) capGate1(level);
     if (PALACE_STAGES.gorgeFill) fillGorge(level); // (after every other solid: no built id moves)
     if (PALACE_STAGES.outerWall) fortressCap(level, stretch);
+    if (PALACE_STAGES.gorgeFill) closeGorgeCorner(level); // (after the outer wall: no id moves)
     // (outside the west walls: the ground there gives him back; its boxes begin at the walls' outer faces)
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.hillside) returnFromHillside(level);
   }

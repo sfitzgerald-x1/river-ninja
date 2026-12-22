@@ -9,6 +9,7 @@ import { box3, type Vec3 } from '../core/math';
 import { Sim } from '../core/sim';
 import { terrainFromFn } from '../core/terrain';
 import { forgetSquads, prepareNav } from '../mechanics/enemies';
+import { forgetWhites } from '../mechanics/phantom';
 import type { Player } from '../mechanics/player';
 import { fireField } from '../mechanics/shared/fire';
 import { REWARD } from '../mechanics/shared/tuning';
@@ -91,7 +92,7 @@ function page(saved: RunSave | null = null, level = makeLevel()) {
   const rewind = () => {
     fallen = [];
     const back = resetWorld<SimContext, Actor>(sim, point, spawns, groups, beaten, [], ctx(), {
-      forget: () => { forgetSquads(sim.physics); dropInFlightProjectiles(sim); fireField(sim.physics).clear(ctx()); keepers.forget(); },
+      forget: () => { forgetSquads(sim.physics); forgetWhites(sim.physics); dropInFlightProjectiles(sim); fireField(sim.physics).clear(ctx()); keepers.forget(); },
       shut: (o) => barred.reset(o),
       refill: (s) => pickups.reset(s),
       spawn: (s) => components.spawnSome(sim, level, s),

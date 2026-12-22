@@ -2134,6 +2134,12 @@ export class PhantomActor implements EnemyActor {
   withdrawn(): boolean {
     return !!this.courtBox && this.aware !== 'unaware' && !this.waitingClose && this.untargetableNow();
   }
+  /** Lying in wait for its group's ambush, nothing noticed and not found: hidden at its post, with a body or `unseen`. (The game's gate mark
+   *  asks, as of the red blades.) Not once its group has sprung: one that has lost him walks home `unaware`, but in the open; back in hiding
+   *  — let go, a resume — it is again. */
+  inAmbush(): boolean {
+    return !this.dead && !!this.ambush && this.aware === 'unaware' && !this.found && (this.squad?.ambushAt ?? null) === null;
+  }
   private placeAskAt = -Infinity;
   /** THE COURT's CLOCK (the Mechanics Lead's rule, on the combat coder's stand on the drill yard's wall-walk, where two whites leapt
    *  at its foot for ever, in his sight only in mid-air): what counts is EXPOSURE, whatever the white is doing. Every step a risen one
