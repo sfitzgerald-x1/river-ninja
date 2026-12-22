@@ -134,7 +134,7 @@ describe('the draw slash', () => {
     w.alertAll();
     expect(until(w, () => act(r) === 'lunge')).toBe(true);
     const gate = solid(box3(-6, 0, -1.4, 6, 4, -1));
-    w.sim.physics.dynamicSolids = () => [gate];
+    w.sim.physics.setDynamicSolids([gate]);
     until(w, () => act(r) === 'spent', 2);
     expect(act(r)).toBe('spent');
     expect(r.pos.z).toBeGreaterThan(-1);
@@ -197,14 +197,23 @@ describe('the guard', () => {
     });
   });
 
-  it('two quick blocks make him answer with his cut', () => {
-    const w = guarding(2);
-    const r = w.r[0];
-    const cuts = r.stats.cuts;
-    if (act(r) === 'none') strike(w, r, 'swipe');
-    w.run(0.3);
-    if (r.guard() === 'deflect') strike(w, r, 'swipe');
-    expect(until(w, () => r.stats.cuts > cuts, 1)).toBe(true);
+  it('two quick sword blocks make him answer with his cut; knocked-away shurikens do not', () => {
+    const answered = (kind: 'swipe' | 'shuriken') => {
+      const w = guarding();
+      const r = w.r[0];
+      // the player right in front of him, his next attack not due yet
+      Object.assign(r.pos, { x: w.player.pos.x, z: w.player.pos.z + 1.8 });
+      (r as unknown as { decideIn: number }).decideIn = 5;
+      const cuts = r.stats.cuts;
+      strike(w, r, kind);
+      w.run(0.3);
+      expect(r.guard()).toBe('deflect');
+      strike(w, r, kind);
+      until(w, () => r.stats.cuts > cuts, 1);
+      return r.stats.cuts > cuts;
+    };
+    expect(answered('swipe')).toBe(true);
+    expect(answered('shuriken')).toBe(false);
   });
 
   it("shows the player the heavy attack's key while he can block, and not while he is open", () => {
@@ -246,8 +255,26 @@ describe('the shuriken for a runner', () => {
     const tell = w.events('enemyTelegraph', (p) => p.kind === 'throw');
     expect(n[0].time - tell[0].time).toBeCloseTo(W.flee.tell, 1);
   });
-  it('never at a player who stands, fights, or circles him', () => {
-    for (const keys of [[], ['forward'], ['left']]) expect(chase((v) => v.input(keys as never[])).r[0].stats.throws).toBe(0);
+  it('never at a player who stands, comes at him, or circles him', () => {
+    expect(chase((v) => v.input([])).r[0].stats.throws).toBe(0);
+    const toward = (keys: never[]) => {
+      const w = mk([ronin(50, P(0, 12))], P(0, 0));
+      w.alertAll();
+      w.run(6, () => {
+        w.setCamera(yawToward(w.player.pos, w.r[0].pos)); // he keeps looking at him
+        return w.input(keys);
+      });
+      return w.events('enemyTelegraph', (p) => p.kind === 'throw').length;
+    };
+    expect(toward(['forward'] as never[])).toBe(0);
+    expect(toward(['left'] as never[])).toBe(0);
+  });
+  it('stops the throw when the player turns to face him', () => {
+    const w = mk([ronin(50, P(0, 10))], P(0, 0));
+    w.alertAll();
+    expect(until(w, () => act(w.r[0]) === 'throwTell', 6, () => w.input(['back']))).toBe(true);
+    w.run(1, () => w.input(['forward']));
+    expect(w.events('throw')).toHaveLength(0);
   });
   it('never while another enemy is on the player', () => {
     const w = mk([ronin(50, P(0, 10)), { id: 60, kind: 'ninja', class: 'blade', pos: P(0, -4), yaw: 0, groupId: 6 }], P(0, 0));
@@ -266,6 +293,7 @@ describe('the shuriken for a runner', () => {
     const n = w.events('throw', (p) => p.ownerId === 50);
     expect(n.length).toBeGreaterThan(1);
     for (let k = 1; k < n.length; k++) expect(n[k].time - n[k - 1].time).toBeGreaterThanOrEqual(W.flee.cooldown - 0.05);
+    expect(w.r[0].awareness()).toBe('alert'); // he keeps the player in sight instead of losing him under the wall
   });
 });
 

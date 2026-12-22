@@ -18,7 +18,7 @@ import { PRESSURE, turnsInUse } from '../archer/pressure';
 import { shotBookFor } from '../archer/shots';
 import { admitId, BoundsMemo, clearContact, contactAllowed, GONE_BOX, hazardFor, isBurnTick, isProduction, noteContact, purgeStale, releaseId, SlashEchoes, supportedAt } from '../bandit/common';
 import { GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
-import { squadFor, Steering, type Squad, type SteerResult } from '../enemies';
+import { JUMP_CLEARANCE, squadFor, Steering, type Squad, type SteerResult } from '../enemies';
 import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -168,7 +168,7 @@ export class WandererActor implements EnemyActor {
   private prog: { goal: Vec3; best: number; t: number } | null = null;
   private routeUntil = -Infinity;
   private planner: GroundPlanner | null = null;
-  private plan: { goal: Vec3; path: Vec3[] | null; at: number } | null = null;
+  private plan: { goal: Vec3; path: Vec3[] | null; at: number; whole: boolean } | null = null;
   private planGen = 0;
   private unreachable = 0;
   /** Where the player has been standing (see `unreachable`). */
@@ -522,7 +522,7 @@ export class WandererActor implements EnemyActor {
     const breaker = WandererActor.breaks(hit);
     const legs = hit.kind === 'legSweep';
     const guarded = byPlayer && this.guard() === 'deflect' && this.fromFront(hit, p);
-    if (guarded && !breaker && !legs && (hit.kind === 'swipe' || hit.kind === 'shuriken')) return this.block(ctx, p);
+    if (guarded && !breaker && !legs && (hit.kind === 'swipe' || hit.kind === 'shuriken')) return this.block(ctx, p, hit.kind === 'swipe');
 
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
@@ -564,12 +564,12 @@ export class WandererActor implements EnemyActor {
     this.pushing = true;
   }
   /** THE BLOCK: no damage; reported as the heavy samurai's (`deflected`), so the sword bounces and a shuriken glances off. */
-  private block(ctx: SimContext, p: Actor): HitResultEx {
+  private block(ctx: SimContext, p: Actor, blade: boolean): HitResultEx {
     this.stats.blocks++;
     this.know(p.pos, ctx.time);
     this.sinceSeen = 0;
     this.blocks = this.blocks.filter((t) => ctx.time - t <= W.guard.answerWithin + 1e-9);
-    this.blocks.push(ctx.time);
+    if (blade) this.blocks.push(ctx.time); // (shurikens knocked away from afar are no reason to walk in and cut)
     if (this.blocks.length >= W.guard.answerCount) {
       this.blocks = [];
       this.answer = true;
@@ -593,6 +593,7 @@ export class WandererActor implements EnemyActor {
       this.vel.z = hit.knockback.z;
       this.pushing = true;
     }
+    this.refreshAnim(); // the pose from this very tick
   }
 
   // ---------------------------------------------------------------- update
@@ -760,14 +761,37 @@ export class WandererActor implements EnemyActor {
     }
     // closing: at a run from afar, then on guard; he keeps the distance of a draw while the next one is due
     const holdForDraw = level && this.drawsInARow < 2 && !this.answer && d >= W.draw.minRange && d <= W.draw.maxRange && this.laneTo(ctx, at) !== null;
+    const stood = !!this.perch && distXZ(this.perch, at) <= AI.perchMove && Math.abs(this.perch.y - at.y) <= AI.perchMove;
+    if (!stood) this.perch = { ...at };
+    if (this.tooHigh(ctx, at)) {
+      this.unreachable = stood ? this.unreachable + ctx.dt : 0;
+      this.standOff(ctx, at, d);
+      return;
+    }
     const walking = !holdForDraw && (d > W.cut.stand + 0.3 || !level);
     if (walking) this.go(ctx, at, d > W.draw.maxRange ? W.chaseSpeed : W.guardSpeed, level ? W.cut.stand : 0.3);
     // OUT OF REACH: he wants to come closer and gets nowhere, while the player stays where he is
-    const stood = !!this.perch && distXZ(this.perch, at) <= AI.perchMove && Math.abs(this.perch.y - at.y) <= AI.perchMove;
     if (walking && this.grounded && this.prog && ctx.time - this.prog.t >= AI.stuckAfter && stood) this.unreachable += ctx.dt;
     else if (!walking || !stood) this.unreachable = 0;
-    if (!stood) this.perch = { ...at };
     if (d <= W.draw.maxRange) this.wantYaw = want;
+  }
+
+  /** The player's footing is higher than he can jump, and no way on foot leads up to it. */
+  private tooHigh(ctx: SimContext, at: Vec3): boolean {
+    const y = ctx.physics.groundHeight(at.x, at.z, at.y + 0.3).y; // under him: a jump is no perch
+    if (y - this.pos.y <= JUMP_CLEARANCE) return false;
+    this.routeTo(ctx, { x: at.x, y, z: at.z });
+    return !!this.plan && !this.plan.whole;
+  }
+  /** Below a perch: back to where he can see its top (under the wall he would lose the player), guard up, facing him. */
+  private standOff(ctx: SimContext, at: Vec3, d: number): void {
+    const S = AI.standOff;
+    if ((d < S.near || !this.seen) && d < S.far) {
+      const out = d > 1e-3 ? { x: (this.pos.x - at.x) / d, z: (this.pos.z - at.z) / d } : forwardFromYaw(this.yaw + Math.PI);
+      const goal = { x: at.x + out.x * S.far, y: this.pos.y, z: at.z + out.z * S.far };
+      if (this.supported(ctx, this.pos, this.pos.x + out.x * 0.5, this.pos.z + out.z * 0.5, AI.maxDrop)) this.go(ctx, goal, W.guardSpeed, 0.3);
+    } else if (d > W.flee.maxRange - 3) this.go(ctx, at, W.chaseSpeed, W.flee.maxRange - 4);
+    this.wantYaw = yawToward(this.pos, at);
   }
 
   /** Waiting: pair.ringMin–ringMax out, never straight behind the player as the attacker sees him (a way out stays). */
@@ -1242,7 +1266,7 @@ export class WandererActor implements EnemyActor {
     const p = this.plan;
     if (!p || ctx.time - p.at >= (p.path ? 1 : 2) || dist3(p.goal, goal) > 3) {
       const r = this.planner.path(this.pos, goal, Infinity, ctx.time);
-      if (r !== PENDING) this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time };
+      if (r !== PENDING) this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time, whole: !!r && !isPartial(r) };
     }
     const path = this.plan?.path;
     if (!path?.length) return null;

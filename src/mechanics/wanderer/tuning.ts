@@ -97,6 +97,7 @@ export const WANDERER_AI = {
   progress: 0.4,
   routeFor: 3,
   perchMove: 1, // m the player may shift and still count as standing there
+  standOff: { near: 7, far: 9 }, // m he keeps from under a perch he cannot get up to
   footstep: 0.28,
 } as const;
 
