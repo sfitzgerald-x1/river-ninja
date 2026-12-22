@@ -26,14 +26,14 @@ export const BANKS = [
 ] as const;
 export const BANK = { half: 4, z0: 12, z1: 20, cell: 0.5 } as const;
 
-export function spinLevel(): Level {
+export function spinLevel(banks = true): Level {
   const L = makeTestLevel();
   L.solids.length = 0;
   L.spawns.enemies = [];
   const loose = L as unknown as Record<string, unknown>;
   for (const k of ['zones', 'rivers', 'forts', 'decor', 'checkpoints']) if (Array.isArray(loose[k])) loose[k] = [];
   L.terrain = terrainFromFn(-40, -40, BANK.cell, 161, 161, (x, z) => {
-    const b = BANKS.find((q) => Math.abs(x - q.x) <= BANK.half && z >= BANK.z0 && z <= BANK.z1);
+    const b = banks && BANKS.find((q) => Math.abs(x - q.x) <= BANK.half && z >= BANK.z0 && z <= BANK.z1);
     return b ? b.h : 0;
   });
   L.spawns.player = { x: 0, y: 0, z: 0 };
@@ -90,13 +90,13 @@ export const scriptStart = (s: SpinScript): number => Math.min(0, ...s.attack.ma
 export const PICTURE: { title: string; keys: string[]; script: SpinScript; feet: number }[] = [
   { title: 'Jump + double jump', keys: ['Space, held', 'Space again 0.4 s later, held'], script: { attack: [], double: 24 }, feet: 3.83 },
   {
-    title: 'One spin',
+    title: 'One spin + double jump',
     keys: ['Hold left mouse for 0.5 s', 'Space, held', 'Let go of the mouse at take-off', 'Space again at 0.6 s, held'],
     script: { attack: [[-30, 1]], double: 36 },
     feet: 5.99,
   },
   {
-    title: 'Two spins',
+    title: 'Two spins + double jump',
     keys: ['Hold left mouse for 0.5 s', 'Space, held', 'Let go of the mouse at take-off', 'Space again at 0.6 s, held', 'Hold left mouse with it, let go after 0.3 s'],
     script: { attack: [[-30, 1], [37, 56]], double: 36 },
     feet: 6.36,
