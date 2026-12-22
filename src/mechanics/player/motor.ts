@@ -4570,7 +4570,10 @@ export class Motor implements MotorView {
   /** One idle physics step from `p` (standing body, zero velocity, grounded) leaves it within the rest epsilon. */
   settles(p: Vec3, ph: SimContext['physics']): boolean {
     const body = { pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, radius: BODY_R, height: STAND_HEIGHT };
-    ph.moveAndCollide(body, FIXED_DT, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    const c = ph.moveAndCollide(body, FIXED_DT, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    // (#470: a slideTop cap ANYWHERE under the full footprint — between the support samples too — that the idle step
+    //  stops on: never a place to put him)
+    if ((c as { capStop?: Solid | null }).capStop) return false;
     return Math.abs(body.pos.y - p.y) <= LOCAL.restEps + 0.002 && Math.hypot(body.pos.x - p.x, body.pos.z - p.z) <= 0.002;
   }
 
@@ -4640,6 +4643,14 @@ export class Motor implements MotorView {
   }
 
   /** Ground support right now (spawn, respawn, teleport): grounded state without waiting for a physics step. */
+  /** #470: does the idle physics step from where he is stop his full footprint on a slideTop cap (core's `capStop`)?
+   *  Placements only (a reset, a return): never per step. */
+  private capUnderFootprint(ph: SimContext['physics']): boolean {
+    const body = { pos: { ...this.pos }, vel: { x: 0, y: 0, z: 0 }, radius: BODY_R, height: this.height };
+    const c = ph.moveAndCollide(body, FIXED_DT, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    return !!(c as { capStop?: Solid | null }).capStop;
+  }
+
   private resolveSupport(ph: SimContext['physics']): void {
     // the same footprint physics stands on (centre + corners at 0.9 R), not just the centre height (slopes)
     const r = BODY_R * 0.9;
@@ -4652,9 +4663,10 @@ export class Motor implements MotorView {
         solid = g.solid;
       }
     }
-    if (noParkour(solid) && top >= this.pos.y - 0.05) {
+    if ((noParkour(solid) && top >= this.pos.y - 0.05) || this.capUnderFootprint(ph)) {
       // NOTREE: a placement (teleport, respawn, resume, a return) onto a trunk top is no support — not grounded, no jumps
-      // restored from it; the next step sheds him off
+      // restored from it; the next step sheds him off. (#470: the same for a slideTop cap anywhere under his FULL
+      // footprint, between the five samples too — the idle physics step's `capStop`)
       this.airJumpAvailable = false;
       this.airDashAvailable = false;
       return;

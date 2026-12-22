@@ -8,6 +8,7 @@ import type { Action, EnemySpawn, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3 } from '../../core/math';
+import { createArcher } from '../archer';
 import { createBandit } from '../bandit';
 import { createCombatKit } from '../combat/kit';
 import { createNinja } from '../enemies';
@@ -253,5 +254,53 @@ describe('SLIDE-TOP: a top no body stands on', () => {
     const pos = placeOnGround(r.sim.physics, { x: 0, y: 6, z: 0 }, 0.35);
     expect(onTop(PIECES[1], pos.x, pos.y, pos.z)).toBe(false);
     expect((r.sim.physics.groundHeight(pos.x, pos.z, pos.y + 0.5).solid as { slideTop?: boolean } | null)?.slideTop ?? false).toBe(false);
+  });
+
+  // ---------------------------------------------------------------- #470 round 4: the reviewer's repros
+  const CAP7 = (): Solid => ({ id: 7201, box: box3(-0.7, 0, -0.7, 0.7, 3, 0.7), material: 'stone', slideTop: true }) as Solid;
+  const BOX4 = (): Solid[] => [
+    { id: 7211, box: box3(-1.55, 0, -1.55, 1.55, 6, -0.95), material: 'stone' } as Solid,
+    { id: 7212, box: box3(-1.55, 0, 0.95, 1.55, 6, 1.55), material: 'stone' } as Solid,
+    { id: 7213, box: box3(-1.55, 0, -0.95, -0.95, 6, 0.95), material: 'stone' } as Solid,
+    { id: 7214, box: box3(0.95, 0, -0.95, 1.55, 6, 0.95), material: 'stone' } as Solid,
+  ];
+  const ENEMIES: [string, 'blade' | 'archer' | 'bandit' | 'heavy' | 'phantom', typeof createNinja][] = [
+    ['archer', 'archer', createArcher], ['blade', 'blade', createNinja], ['bandit', 'bandit', createBandit], ['heavy', 'heavy', createHeavy], ['phantom', 'phantom', createPhantom],
+  ];
+  for (const [name, cls, make] of ENEMIES) for (const boxed of [true, false]) {
+    it(`the reviewer's ${boxed ? 'BOXED-IN' : 'open'} cap: a${name === 'archer' ? 'n' : ''} ${name} dropped from (0, 4, 0) onto a flagged 3 m cap${boxed ? ' walled 6 m on all four sides goes home ONCE: on valid ground within 1 s, never inside a wall' : ' is shed to the floor with no return (the control)'}`, () => {
+      const r = rig({ x: 30, y: 0, z: 30 }, { level: flatLevel([CAP7(), ...(boxed ? BOX4() : [])]) });
+      const kit = createCombatKit();
+      const e = make({ id: 50, kind: 'ninja', class: cls, pos: { x: 0, y: 4, z: 0 }, yaw: 0, groupId: 9 } as EnemySpawn, r.sim.level, { shuriken: kit.shuriken } as never);
+      r.sim.add(e);
+      e.pos.x = 0; e.pos.y = 4; e.pos.z = 0;
+      let jumps = 0, landed = -1, px = e.pos.x, pz = e.pos.z, insideWall = 0;
+      for (let k = 0; k < 600; k++) {
+        r.sim.step(emptyInput(), FIXED_DT);
+        if (Math.hypot(e.pos.x - px, e.pos.z - pz) > 1) jumps++;
+        px = e.pos.x; pz = e.pos.z;
+        const bb = box3(e.pos.x - 0.3, e.pos.y + 0.05, e.pos.z - 0.3, e.pos.x + 0.3, e.pos.y + 1.6, e.pos.z + 0.3);
+        if (!r.sim.physics.isFree(bb)) insideWall++;
+        if (landed < 0 && e.pos.y < 0.1 && !(Math.abs(e.pos.x) < 0.7 && Math.abs(e.pos.z) < 0.7)) landed = k;
+      }
+      expect(landed, `${name}: ends on the floor`).toBeGreaterThanOrEqual(0);
+      expect(landed * FIXED_DT, `${name}: within ${boxed ? 1 : 1.5} s`).toBeLessThanOrEqual(boxed ? 1 : 1.5); // (open: the fall to the cap and off it)
+      expect(jumps, `${name}: returns home`).toBe(boxed ? 1 : 0);
+      expect(insideWall, `${name}: never inside a solid`).toBe(0);
+      expect(e.pos.y).toBeLessThan(0.1);
+      if (boxed) expect(Math.abs(e.pos.x) > 1.55 || Math.abs(e.pos.z) > 1.55).toBe(true);
+    }, 60_000);
+  }
+  it("the reviewer's off-centre cap under a placement: Motor.reset at (0, 0.05, 0) over a flagged chip between the support samples is NOT grounded there, and he is shed", () => {
+    const chip = { id: 7301, box: box3(0.11, 0, 0.06, 0.27, 0.0495, 0.22), material: 'stone', slideTop: true } as Solid;
+    const r = rig({ x: 8, y: 0, z: 8 }, { level: flatLevel([chip]) });
+    r.p.body.reset({ x: 0, y: 0.05, z: 0 }, r.sim.physics, 0);
+    expect(r.p.body.grounded).toBe(false);
+    expect(r.p.body.airJumpAvailable).toBe(false);
+    expect(r.p.body.placedSafe({ x: 0, y: 0.05, z: 0 }, r.sim.physics)).toBeNull();
+    r.run(60);
+    expect(r.p.body.grounded).toBe(true);
+    const c = r.sim.physics.moveAndCollide({ pos: { ...r.p.pos }, vel: { x: 0, y: 0, z: 0 }, radius: 0.35, height: 1.7 }, FIXED_DT, { wasGrounded: true, stepHeight: 0.4, snapDown: 0.3 }) as { capStop?: unknown };
+    expect(c.capStop ?? null).toBeNull(); // (he ends where the full footprint is off the chip)
   });
 });

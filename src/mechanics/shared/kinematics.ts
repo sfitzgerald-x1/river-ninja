@@ -4,7 +4,7 @@
 import type { Solid, Zone } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import type { PhysicsWorld } from '../../core/physics';
+import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { MOVE } from './tuning';
 
 /** Downward acceleration (m/s², positive number) for a body with vertical velocity `vy` (positive = rising). */
@@ -92,7 +92,17 @@ export interface TopExitOptions {
    *  The helper reads and writes it; it needs the context's `time`. Absent (or no `time`): exactly as before. Start it as
    *  `{ yaw: 0, until: -Infinity }`, one per body. */
   memo?: TopExitMemo;
+  /** HOME (#470: "if every exit is blocked, use the actor's validated safe-return pose"): the class's validated standing
+   *  place (its spawn / post). When no exit off the top has been collision-free and hazard-free for UNSTANDABLE_HOME_AFTER s
+   *  the body is put there ONCE (through placeOnGround: never on a cap, never inside a solid; rings round it when it does
+   *  not validate), its velocity zeroed, and the call returns true. Absent: exactly as before. */
+  home?: Vec3;
 }
+
+/** s with every exit off an un-standable top blocked before the body goes home (TopExitOptions.home): the player's own. */
+export const UNSTANDABLE_HOME_AFTER = 0.25;
+/** Per body (keyed by its pos object): seconds blocked, when last seen on a top, and whether this episode already went home. */
+const HOME_STATE = new WeakMap<Vec3, { blocked: number; seen: number; returned: boolean }>();
 
 /** A body's committed exit off an un-standable top (TopExitOptions.memo): its bearing and the context time it is kept until. */
 export interface TopExitMemo {
@@ -289,6 +299,38 @@ export function offTrunkTop(
   if (memo && commit) {
     memo.yaw = bestYaw;
     memo.until = now! + UNSTANDABLE_EXIT_COMMIT;
+  }
+  // EVERY EXIT BLOCKED (#470): no candidate both collision-free and hazard-free; after UNSTANDABLE_HOME_AFTER s of it, the
+  // class's home, once per episode (an episode ends when the body has been off every top for a step)
+  const home = opts?.home;
+  if (home) {
+    let st = HOME_STATE.get(body.pos);
+    const t = now ?? 0;
+    if (!st || (now !== undefined && t - st.seen > 2.5 * FIXED_DT)) HOME_STATE.set(body.pos, (st = { blocked: 0, seen: t, returned: false }));
+    st.seen = t;
+    if (best < EXIT_WALLED) st.blocked = 0;
+    else if (!st.returned) {
+      st.blocked += FIXED_DT;
+      if (st.blocked >= UNSTANDABLE_HOME_AFTER - 1e-9) {
+        const to = placeOnGround(phys, { ...home }, body.radius);
+        if (!phys.isFree(bodyBox({ pos: { x: to.x, y: to.y + 0.01, z: to.z }, radius: body.radius, height: body.height }))) {
+          // (home blocked by a solid: the nearest free, cap-free ground on rings round it)
+          search: for (let r = 0.5; r <= 3 + 1e-9; r += 0.5) for (let i = 0; i < 16; i++) {
+            const a = (i / 16) * Math.PI * 2;
+            const q = placeOnGround(phys, { x: home.x + Math.cos(a) * r, y: home.y, z: home.z + Math.sin(a) * r }, body.radius);
+            if (phys.isFree(bodyBox({ pos: { x: q.x, y: q.y + 0.01, z: q.z }, radius: body.radius, height: body.height }))) { to.x = q.x; to.y = q.y; to.z = q.z; break search; }
+          }
+        }
+        body.pos.x = to.x;
+        body.pos.y = to.y;
+        body.pos.z = to.z;
+        body.vel.x = body.vel.y = body.vel.z = 0;
+        st.returned = true;
+        result.grounded = false;
+        result.groundSolid = null;
+        return true;
+      }
+    }
   }
   const dx = Math.sin(bestYaw);
   const dz = Math.cos(bestYaw);
