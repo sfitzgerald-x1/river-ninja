@@ -2962,6 +2962,14 @@ export class PhantomActor implements EnemyActor, Hunter {
       // (the one predicate, live) his feet at most strikeUp (2.0 m) above its feet at contact
       if (t.pos.y - this.pos.y > APPEAR.strikeUp + 1e-6) continue;
       if (this.hunter && t === ctx.player && this.hc?.sheltered(t, ctx.time) && !this.huntTellBroken) continue; // (THE HUNT) nothing damages him in a glade's shelter (a cut telegraphed while the truce was broken still lands)
+      // (THE CHAIN) nor while he is down from a trip or just risen (HUNT_SNARE.rise): the cut plays, its hit is refused
+      if (this.huntAuthored && t === ctx.player) {
+        const hc = this.huntCtlAuthored(ctx);
+        if (hc?.downProtected(ctx.time)) {
+          hc.snareCount.refused['a cut refused: he is down from a trip'] = (hc.snareCount.refused['a cut refused: he is down from a trip'] ?? 0) + 1;
+          continue;
+        }
+      }
       if (!this.hitOnce.first(t.id)) continue;
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: PHANTOM.strikeDamage, knockback: PHANTOM.strikeKnockback }));
     }
@@ -3595,8 +3603,8 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  following), not in a clearing or a glade now. THE WARNING — at the tell's opening, the part of the drawn line he will
    *  hit seen: a sample within `seenNear` m of his crossing in his ±60° cone with a clear line from his eyes to it (the
    *  snarer need not be seen; the wave's led cut is held to no more). THE CHAIN — across his committed line, 4–8 m, its
-   *  snarer at EITHER end where standable (centred, or offset); every sample inside the bounds, outside every glade, and on
-   *  a trail only where his line crosses it at ≥ `crossDeg`. None fits: no snare (the wave's led cut goes ahead). */
+   *  snarer at EITHER end where standable (centred, or offset); inside the bounds, its whole band clear of every glade, and on
+   *  a trail only where his line crosses it at ≥ `crossDeg` (HuntGround.chainRefusal: exact). None fits: no snare (the wave's led cut goes ahead). */
   private huntSnare(ctx: SimContext, p: Actor): boolean {
     const hc = this.hc;
     if (!hc) return false;
@@ -3649,12 +3657,9 @@ export class PhantomActor implements EnemyActor, Hunter {
             why = 'chain outside the bounds';
             continue;
           }
-          if (pts.some((q) => g0.glade(q.x, q.z) !== null)) {
-            why = 'chain in a glade';
-            continue;
-          }
-          if (pts.some((q) => !g0.crossingOk(q.x, q.z, ux, uz, HUNT_SNARE.crossDeg))) {
-            why = 'chain along a trail (< 30°) or in a clearing';
+          const no = g0.chainRefusal(pts[0], pts[pts.length - 1], HUNT_SNARE.depth / 2, ux, uz, HUNT_SNARE.crossDeg);
+          if (no) {
+            why = no;
             continue;
           }
           pick = { a: pts[0], b: pts[pts.length - 1], spot };
@@ -3731,7 +3736,9 @@ export class PhantomActor implements EnemyActor, Hunter {
       s.prev = { ...p!.pos };
       ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: s.tellId });
     }
-    if (p && !s.tripped && s.prev && snareCrossed(s.prev, p.pos, s.a, s.b, HUNT_SNARE.depth / 2) && this.snareTrips(ctx, p)) {
+    // (the Lead's ruling) the chain's hit is refused like every hunt hit: never on a man the glade shelters, nor on one still
+    // down from a trip or just risen — whatever the chain's state
+    if (p && !s.tripped && s.prev && !hc?.sheltered(p, ctx.time) && !hc?.downProtected(ctx.time) && snareCrossed(s.prev, p.pos, s.a, s.b, HUNT_SNARE.depth / 2) && this.snareTrips(ctx, p)) {
       // (ruling C1) the chain is a warned, answerable HIT: HUNT_SNARE.damage pips through the ordinary hit path (its
       // `playerDamaged` and its mercy i-frames, PLAYER.hurtInvuln 0.8 s) — and he is down HUNT_SNARE.stun s
       // (#479) the owner's hit (its size the Hunt's tuning); ONLY IF THAT HIT IS APPLIED is he knocked down (a player in his

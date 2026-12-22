@@ -66,6 +66,9 @@ export const HUNT_SNARE = {
   clearHeight: 0.7,
   litFor: 0.25,
   cutAfter: 0.6,
+  /** (the Lead's ruling on the reviewer's read of 3a535d80) no hunt member's hit and no chain applies to him from the trip until
+   *  this long (s) after he is back on his feet: `stun` + `rise` = 1.4 s, the earliest a follow-up cut lands */
+  rise: 0.4,
   /** (the Lead's second ruling (b)) he has sprinted continuously, and followed no trail, for at least this long (s);
    *  FOLLOWING = on a trail's width with his direction within `crossDeg` of the trail's */
   offTrailFor: 1.0,
@@ -204,6 +207,13 @@ export function insidePolygon(poly: readonly { x: number; z: number }[], x: numb
   return inside;
 }
 
+/** The distance in XZ between the segments a → b and c → d (0 where they cross). */
+export function segSegDist(a: Vec3, b: Vec3, c: Vec3, d: Vec3): number {
+  const cr = (o: Vec3, p: Vec3, q: Vec3) => (p.x - o.x) * (q.z - o.z) - (p.z - o.z) * (q.x - o.x);
+  if (cr(a, b, c) * cr(a, b, d) < 0 && cr(c, d, a) * cr(c, d, b) < 0) return 0;
+  return Math.min(segDist(a.x, a.z, c, d), segDist(b.x, b.z, c, d), segDist(c.x, c.z, a, b), segDist(d.x, d.z, a, b));
+}
+
 /** Distance in plan from (x, z) to the segment a–b. */
 export function segDist(x: number, z: number, a: { x: number; z: number }, b: { x: number; z: number }): number {
   const ex = b.x - a.x, ez = b.z - a.z;
@@ -224,11 +234,13 @@ export function inDisk(d: { pos: Vec3; radius: number }, x: number, z: number): 
  */
 export class HuntGround {
   readonly hunt: Hunt;
+  private readonly level: Level;
   private readonly half: number;
   private readonly segs: { a: Vec3; b: Vec3 }[] = [];
   private readonly buckets = new Map<string, number[]>();
   constructor(level: Level, hunt: Hunt) {
     this.hunt = hunt;
+    this.level = level;
     this.half = hunt.trailHalf ?? HUNT.trailHalf;
     for (const id of hunt.trails) {
       const p = (level.paths ?? []).find((q) => q.id === id);
@@ -274,6 +286,21 @@ export class HuntGround {
       if (Math.abs((dx * ux + dz * uz) / L) > cosMax + 1e-9) return false; // (within minDeg of running along it)
     }
     return true;
+  }
+  /** (THE CHAIN) why its band — everything within `half` m of a → b — may not lie here for a man running along (ux, uz), or
+   *  null. EXACT distances, no samples: never touching any glade of any hunt, nor a clearing, nor a trail he would be
+   *  running along (within `minDeg` of its direction). */
+  chainRefusal(a: Vec3, b: Vec3, half: number, ux: number, uz: number, minDeg: number): string | null {
+    const touches = (d: { pos: Vec3; radius: number }) => segDist(d.pos.x, d.pos.z, a, b) <= d.radius + half + 1e-9;
+    for (const h of this.level.hunts ?? []) if ((h.glades ?? []).some(touches)) return 'chain in a glade';
+    if ((this.hunt.glades ?? []).some(touches)) return 'chain in a glade';
+    if ((this.hunt.clearings ?? []).some(touches)) return 'chain along a trail (< 30°) or in a clearing';
+    const cosMax = Math.cos((minDeg * Math.PI) / 180);
+    for (const s of this.segs) {
+      const dx = s.b.x - s.a.x, dz = s.b.z - s.a.z, L = Math.hypot(dx, dz) || 1;
+      if (Math.abs((dx * ux + dz * uz) / L) > cosMax + 1e-9 && segSegDist(a, b, s.a, s.b) <= this.half + half + 1e-9) return 'chain along a trail (< 30°) or in a clearing';
+    }
+    return null;
   }
   /** (THE SNARE, the Lead's second ruling (b)) is a man at (x, z) running along (ux, uz) FOLLOWING a trail: on a trail's
    *  width with his direction within `maxDeg` of that trail's there? (Crossing it at a wider angle is not following.) */
