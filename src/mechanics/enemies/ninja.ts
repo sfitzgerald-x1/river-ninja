@@ -2207,10 +2207,11 @@ export class NinjaActor implements EnemyActor {
     may.sort((a, b) => far(b) - far(a) || a.id - b.id);
     sq.reserve = { since: ctx.time, held: new Set(may.slice(0, Math.max(0, Math.min(this.reserve!.hold, mates.length - 2))).map((m) => m.id)), fought: false, on: false, joined: false, at: NaN };
   }
-  /** Struck by him while holding back: they join. */
+  /** Struck by him while chosen to hold back: they join, though the shout may not have reached it yet. (Chosen in an alarm that is
+   *  over: the next one makes a fresh record.) */
   private struckInReserve(): void {
     const r = this.reserve !== null ? this.squad?.reserve : null;
-    if (r?.held.has(this.id) && (this.aware === 'alert' || this.aware === 'searching')) r.joined = true;
+    if (r?.held.has(this.id)) r.joined = true;
   }
   /** Alert or searching: does it still hold back? Judged once per step for all of them, so they join on the same step. */
   private holdsBack(ctx: SimContext): boolean {

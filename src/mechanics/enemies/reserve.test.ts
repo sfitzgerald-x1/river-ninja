@@ -131,6 +131,29 @@ describe('a squad\'s reserve', () => {
       expect(joined(w).every((s) => s === 'joined'), `${kind} ${damage}: ${joined(w)}`).toBe(true);
     }
   });
+  it('a hit after the alarm and before the shout has reached it counts too; one from an alarm that is over does not', () => {
+    for (const kind of ['swipe', 'shuriken'] as const) for (const damage of [1, 999]) {
+      const w = build(squad(), at(0, 0, -30));
+      step(w, 5);
+      N(w, 7101).notice(w.ctx(), at(0, 0, 0), 'boss');
+      expect(held(w)).toEqual(SECOND);
+      expect(N(w, 7103).awareness(), 'nobody has told it').toBe('unaware');
+      blow(w, N(w, 7103), damage, kind);
+      for (let i = 0; i < 120 && N(w, 7104).awareness() !== 'alert'; i++) step(w);
+      step(w, 45);
+      expect(joined(w).every((q) => q === 'joined'), `${kind} ${damage}: ${joined(w)}`).toBe(true);
+    }
+    const v = build();
+    alarm(v);
+    v.player.respawn(at(0, 0, -58), v.ctx());
+    for (let i = 0; i < 1200 && !v.ninjas.every((n) => n.awareness() === 'unaware' && distXZ(n.pos, n.spawnPos) < 0.5); i++) step(v);
+    blow(v, N(v, 7103), 999);
+    step(v, 10);
+    put(v, at(0, 0, 0));
+    for (let i = 0; i < 600 && N(v, 7104).awareness() !== 'alert'; i++) step(v);
+    step(v, 45);
+    expect(joined(v), 'three left: one holds back').toEqual(['holding']);
+  });
   it('a shuriken that strikes within 2 m of one counts as a blow; 3 m away it does not', () => {
     for (const [x, want] of [[6.5, 'joined'], [8.4, 'holding']] as const) {
       const w = build();
