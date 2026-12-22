@@ -21,6 +21,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { buildAscent } from './ascent/build';
 import { buildJourney } from './ascent/journey';
+import { EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { PALACE_STAGES } from './journey/palace/palace';
 import { PALACE_GROUND_ON } from './relief';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
@@ -31,6 +32,10 @@ const MAIN = {
   journey: ['d69d1b79b4b77215 3dcb3b3f11f71bd1', '0815b7116272b00a 5444fc088d215171', 'ca8e9613785b11fb 4f2cbefad4348b68'],
 };
 const STRETCHED = ['f371385b55e4a240 cfcc189c05e891c7', 'e75281176821b755 7b1f90afa30e337f', 'b7701ac456dbaa5f 69096c6ea5f48a7b'];
+
+/** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
+ *  compared, so a pin still says what it said; a feature without such a switch re-pins. The last row holds that each of them changes the level */
+const LATER: Record<string, { on: boolean }> = { EMPRESS_WOODS_ON };
 
 const f = (v: number) => v.toFixed(5);
 /** SHA-256 of the parts one after another, its first 16 hex digits */
@@ -62,7 +67,8 @@ function rest(l: Level): Promise<string> {
 const both = async (l: Level) => `${await digest(l)} ${await rest(l)}`;
 
 const stages = PALACE_STAGES as Record<string, boolean>;
-function set(stretch: boolean, palace: boolean): void {
+function set(stretch: boolean, palace: boolean, later = true): void {
+  for (const s of Object.values(LATER)) s.on = later;
   JOURNEY_STRETCH.on = stretch;
   PALACE_GROUND_ON.on = palace;
   for (const k of Object.keys(stages)) stages[k] = palace;
@@ -72,12 +78,12 @@ describe('with every palace switch off, nothing of the palace is left', () => {
   afterEach(() => set(true, true));
   for (const seed of [1, 2, 3]) {
     it(`seed ${seed}: the stretch off too — the ascent and the journey are main's, every field`, T, async () => {
-      set(false, false);
+      set(false, false, false);
       expect(await both(buildAscent(seed)), 'the ascent').toBe(MAIN.ascent[seed - 1]);
       expect(await both(buildJourney(seed)), 'the journey').toBe(MAIN.journey[seed - 1]);
     });
     it(`seed ${seed}: the stretch on — the journey is the stretch's own, every field, and no record names the palace`, T, async () => {
-      set(true, false);
+      set(true, false, false);
       const l = buildJourney(seed);
       expect((STRETCH_OF.get(l)?.replaced ?? []).filter((r) => /palace/.test(r.by))).toEqual([]);
       expect(await both(l)).toBe(STRETCHED[seed - 1]);
@@ -91,4 +97,10 @@ describe('with every palace switch off, nothing of the palace is left', () => {
     set(true, true);
     expect(await both(buildJourney(1))).toBe(first);
   });
+  for (const name of Object.keys(LATER))
+    it(`seed 1: ${name} alone changes the level — its switch hides nothing else`, T, async () => {
+      set(true, false, false);
+      LATER[name].on = true;
+      expect(await both(buildJourney(1))).not.toBe(STRETCHED[0]);
+    });
 });
