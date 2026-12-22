@@ -1,0 +1,174 @@
+// THE GARRISON's POSTS on the built journey (seed 1, the seed the game ships): the 50 are all there and nothing else moved; every
+// post stands on the floor of its own space with its body clear; the gates' floor groups are inside the courts that count them and
+// the archers are not; the white assassins' groups agree on their arming and leash; the shrines' 16 m and the Shogun's hall are kept.
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { EnemySpawn, Level } from '../../../core/contract';
+import { FIXED_DT } from '../../../core/contract';
+import { emptyInput, scriptedInput } from '../../../core/input';
+import type { Box3 } from '../../../core/math';
+import { PhysicsWorld } from '../../../core/physics';
+import { Sim } from '../../../core/sim';
+import { createPlayer } from '../../../mechanics/player';
+import { longJump } from '../../../mechanics/player/jumpkit';
+import { HEAVY } from '../../../mechanics/shared/tuning';
+import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
+import { buildAscent } from '../../ascent/build';
+import { buildJourney } from '../../ascent/journey';
+import { GARRISON, placeGarrison, REPOSTED, RETIRED, RISERS } from './garrison';
+import { FORECOURT } from './forecourt';
+import { fortGraph, type FortSpace } from './graph';
+
+const T = { timeout: 1_800_000 };
+/** the palace's four resume shrines, and the ground kept clear of posts round each (the lead's limit) */
+const SHRINES: [string, number, number][] = [['SANMON', 30, 797], ['GARDEN GATE', 30, 845], ['TERRACE', -29, 888], ['FORECOURT', -20, 909.75]];
+const SHRINE_CLEAR = 16;
+/** posts inside that ground the lead has accepted BY NAME (walls block every line to a player at the shrine) */
+const SHRINE_ACCEPTED: Record<number, string> = {
+  3031: "15.49 m from FORECOURT: no line to a player standing or crouched anywhere on its 3 m of open ground, and 21 m on foot (S4's landing and second flight between)",
+};
+
+const POSTS = [REPOSTED, ...GARRISON];
+const inXZ = (p: { x: number; z: number }, b: Box3) => p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
+const inBox = (p: { x: number; y: number; z: number }, b: Box3) => inXZ(p, b) && p.y >= b.min.y && p.y <= b.max.y;
+const inSpace = (p: { x: number; y: number; z: number }, s: FortSpace) => (s.parts ?? [s.box]).some((b) => inBox(p, b));
+const at = (e: EnemySpawn) => `${e.id} ${e.class} (${e.pos.x}, ${e.pos.y.toFixed(2)}, ${e.pos.z})`;
+
+describe("the palace fortress's garrison (seed 1)", () => {
+  let L: Level, before: EnemySpawn[], ours: EnemySpawn[], ph: PhysicsWorld, space: Map<string, FortSpace>;
+  beforeAll(() => {
+    L = buildJourney(1);
+    before = structuredClone(L.spawns.enemies);
+    placeGarrison(L);
+    ours = L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 520);
+    ph = new PhysicsWorld(L);
+    space = new Map(fortGraph(L).spaces.map((s) => [s.id, s]));
+  }, T.timeout);
+
+  it('50 spawns by class; ids unique; 2210 and 2211 gone; every other spawn untouched; a second call changes nothing', T, () => {
+    const count: Record<string, number> = {};
+    for (const e of ours) count[e.class ?? 'blade'] = (count[e.class ?? 'blade'] ?? 0) + 1;
+    expect(ours.length).toBe(50);
+    expect(count).toEqual({ blade: 33, heavy: 5, archer: 3, phantom: 9 });
+    expect(ours.every((e) => e.kind === 'ninja' && e.leg === 4)).toBe(true);
+    const ids = L.spawns.enemies.map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of [...RETIRED, 3003]) expect(ids).not.toContain(id);
+    expect(ours.map((e) => e.id).sort((a, b) => a - b)).toEqual([2212, ...Array.from({ length: 50 }, (_, i) => 3000 + i).filter((id) => id !== 3003)]);
+    const mine = new Set(ours.map((e) => e.id));
+    const others = (es: EnemySpawn[]) => es.filter((e) => !mine.has(e.id) && !RETIRED.includes(e.id));
+    expect(others(L.spawns.enemies)).toEqual(others(before));
+    expect(ours.find((e) => e.id === 2212)!.patrol).toBeUndefined();
+    const once = structuredClone(L.spawns.enemies);
+    placeGarrison(L);
+    expect(L.spawns.enemies).toEqual(once);
+  });
+
+  it('every post stands on its floor, clear of solids, on no slide-off top, inside its own space', T, () => {
+    const bad: string[] = [];
+    for (const e of ours) {
+      const heavy = e.class === 'heavy', r = heavy ? HEAVY.radius : 0.35, h = heavy ? HEAVY.height : 1.7, { x, y, z } = e.pos;
+      const under = [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]].map(([i, j]) => ph.groundHeight(x + i * 0.9 * r, z + j * 0.9 * r, y + 0.1));
+      const top = Math.max(...under.map((g) => g.y));
+      if (Math.abs(top - y) > 0.02) bad.push(`${at(e)}: its floor is at ${top.toFixed(3)}`);
+      if (under.some((g) => isUnstandableTop(g.solid))) bad.push(`${at(e)}: on a slide-off top`);
+      if (!ph.isFree({ min: { x: x - r, y: y + 0.001, z: z - r }, max: { x: x + r, y: y + 0.001 + h, z: z + r } })) bad.push(`${at(e)}: its body is in a solid`);
+      const p = POSTS.find((q) => q.id === e.id)!, s = space.get(p.space)!;
+      // (the pagoda's archer stands on its ring, over the garden's floor band: inside the garden's footprint only)
+      if (!(p.group === 505 ? inXZ(e.pos, s.box) : inSpace(e.pos, s))) bad.push(`${at(e)}: outside ${s.id}`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("the gates' floor groups stand inside the court that counts them; the gallery's and the pagoda's archers in none", T, () => {
+    const courts: Record<string, number[]> = { K0: [500], KD: [501, 502], K3: [503], K5: [506, 507], HALL: [508], K6: [510, 511], K8: [513, 514] };
+    const bad: string[] = [];
+    for (const [id, groups] of Object.entries(courts)) for (const e of ours) if (groups.includes(e.groupId) && !inBox(e.pos, space.get(id)!.box)) bad.push(`${at(e)}: outside ${id}'s court box`);
+    // (and the level's own gate records, for whichever of these groups they count)
+    for (const g of L.barredGates ?? []) for (const e of ours) if (g.groups.includes(e.groupId) && !inBox(e.pos, g.court)) bad.push(`${at(e)}: outside gate ${g.id}'s court`);
+    for (const e of ours) if (e.groupId === 504 || e.groupId === 505) {
+      for (const id of Object.keys(courts)) if (inBox(e.pos, space.get(id)!.box)) bad.push(`${at(e)}: a walk post inside ${id}'s court box`);
+      for (const g of L.barredGates ?? []) if (inBox(e.pos, g.court) || g.groups.includes(e.groupId)) bad.push(`${at(e)}: a walk post counted by gate ${g.id}`);
+    }
+    // (no hidden red in a court with a barred gate: one never found would hold the gate shut. Held for the whole fortress)
+    for (const e of ours) if (e.class !== 'phantom' && e.ambush) bad.push(`${at(e)}: hidden in a barred court`);
+    expect(bad).toEqual([]);
+  });
+
+  it("the white assassins' groups: 502, 507, 514, 517 only; every member the same; armed by groups that exist; each leash within its court and clear of the forts; every member inside its leash", T, () => {
+    const court: Record<number, string> = { 502: 'KD', 507: 'K5', 514: 'K8', 517: 'K9' };
+    expect([...new Set(ours.filter((e) => e.ambush).map((e) => e.groupId))].sort()).toEqual([502, 507, 514, 517]);
+    const bad: string[] = [];
+    for (const [g, id] of Object.entries(court)) {
+      const es = ours.filter((e) => e.groupId === +g), a = es[0].ambush!, r = RISERS[+g];
+      for (const e of es) {
+        expect(e.class).toBe('phantom');
+        expect(e.ambush).toEqual(a);
+        if (!inXZ(e.pos, a.leash!)) bad.push(`${at(e)}: outside its leash`);
+      }
+      expect(a.armAfter).toEqual(r.armAfter);
+      for (const k of a.armAfter!) expect(ours.some((e) => e.groupId === k), `group ${g} is armed by ${k}`).toBe(true);
+      const l = a.leash!, c = L.barredGates?.find((q) => q.groups.includes(+g))?.court ?? space.get(id)!.box, m = 1e-6;
+      if (l.min.x < c.min.x - m || l.max.x > c.max.x + m || l.min.z < c.min.z - m || l.max.z > c.max.z + m) bad.push(`group ${g}: leash x ${l.min.x}…${l.max.x} z ${l.min.z}…${l.max.z} over its court x ${c.min.x}…${c.max.x} z ${c.min.z}…${c.max.z}`);
+      for (const f of L.forts) { const q = f.sealInside ?? f.courtyard; if (l.min.x <= q.max.x && l.max.x >= q.min.x && l.min.z <= q.max.z && l.max.z >= q.min.z) bad.push(`group ${g}: leash touches fort ${f.id}`); }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it(`no post within ${SHRINE_CLEAR} m of a shrine but the ones accepted by name; nobody in the Shogun's hall`, T, () => {
+    const bad: string[] = [];
+    for (const e of ours) for (const [name, x, z] of SHRINES) {
+      const d = Math.hypot(e.pos.x - x, e.pos.z - z);
+      if (d < SHRINE_CLEAR && !SHRINE_ACCEPTED[e.id]) bad.push(`${at(e)}: ${d.toFixed(2)} m from ${name}`);
+    }
+    const hall = space.get('BOSS')!.box, fort = L.forts.find((f) => f.id === 4)!;
+    for (const e of ours) if (inXZ(e.pos, hall) || inXZ(e.pos, fort.sealInside ?? fort.courtyard)) bad.push(`${at(e)}: in the Shogun's hall`);
+    expect(bad).toEqual([]);
+  });
+
+  it('a post accepted inside a shrine\'s 16 m has no line to a player anywhere on its 3 m of open ground, standing or crouched', T, () => {
+    const bad: string[] = [];
+    for (const e of ours.filter((q) => SHRINE_ACCEPTED[q.id])) for (const [name, sx, sz] of SHRINES) {
+      if (Math.hypot(e.pos.x - sx, e.pos.z - sz) >= SHRINE_CLEAR) continue;
+      let lines = 0;
+      for (let a = -3; a <= 3; a += 0.5) for (let b = -3; b <= 3; b += 0.5) {
+        if (Math.hypot(a, b) > 3) continue;
+        const x = sx + a, z = sz + b, y = ph.groundHeight(x, z, ph.terrainHeight(sx, sz) + 0.7).y, d = Math.hypot(x - e.pos.x, z - e.pos.z);
+        const px = (-(z - e.pos.z) / d) * 0.5, pz = ((x - e.pos.x) / d) * 0.5;
+        for (const h of [0.35, 0.8, 1.1, 1.6]) for (const o of [-1, 0, 1]) {
+          lines++;
+          if (ph.lineOfSight({ x: e.pos.x + px * o, y: e.pos.y + 1.55, z: e.pos.z + pz * o }, { x: x + px * o, y: y + h, z: z + pz * o })) bad.push(`${at(e)} sees (${x}, ${z}) at ${h} m by ${name}, shifted ${o * 0.5}`);
+        }
+      }
+      expect(lines).toBeGreaterThan(1000);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("the forecourt's five stand exactly where `FORECOURT.posts` puts them; whites only in courts", T, () => {
+    const five = ours.filter((e) => e.groupId === 513 || e.groupId === 514).map((e) => [e.pos.x, e.pos.z, e.groupId, e.class]);
+    expect(five).toEqual(FORECOURT.posts);
+    for (const p of POSTS) if (p.class === 'phantom') expect(space.get(p.space)!.kind, `${p.id}`).toBe('court');
+  });
+
+  it("the pagoda's archer can be reached: the real player jumps from W4's deck onto the ring and walks round it to him", T, () => {
+    const archer = ours.find((e) => e.id === 3014)!, ring = archer.pos.y;
+    const sim = new Sim({ ...structuredClone(L), spawns: { ...L.spawns, enemies: [] } });
+    const p = createPlayer({ spawn: { x: -14, y: 71, z: 833.4 }, yaw: 0 });
+    sim.add(p);
+    for (let i = 0; i < 30; i++) sim.step(emptyInput(), FIXED_DT);
+    expect(p.pos.y).toBeCloseTo(70.5, 1); // (on W4's deck)
+    longJump(sim, p, { target: { x: -14, z: 843 }, rise: ring - 70.5, onto: 'solid' });
+    expect(p.pos.y, 'on the ring').toBeCloseTo(ring, 1);
+    for (const [x, z] of [[-10.2, 843], [-10.2, 854], [archer.pos.x + 1.5, 854]]) {
+      for (let i = 0; i < 600 && Math.hypot(p.pos.x - x, p.pos.z - z) > 0.5; i++) sim.step(scriptedInput(['forward'], [], [], Math.atan2(x - p.pos.x, z - p.pos.z)), FIXED_DT);
+      expect(Math.hypot(p.pos.x - x, p.pos.z - z), `at (${x}, ${z})`).toBeLessThan(0.6);
+      expect(p.pos.y, 'still on the ring').toBeCloseTo(ring, 1);
+    }
+  });
+
+  it('a level with no palace is left alone', T, () => {
+    const A = buildAscent(1), was = structuredClone(A.spawns.enemies);
+    placeGarrison(A);
+    expect(A.spawns.enemies).toEqual(was);
+  });
+});

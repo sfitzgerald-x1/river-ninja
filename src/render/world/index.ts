@@ -22,6 +22,8 @@ import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
 import { SwingGate } from './gate';
+import { CourtBars } from './palaceGates';
+import { forecourt } from './forecourt';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
@@ -61,6 +63,8 @@ export class InkWorldRenderer implements WorldRenderer {
   private formMaterial: T.ShaderMaterial | null = null;
   private cover: T.Box3[] = [];
   private gates = new Map<number, SwingGate>();
+  private bars?: CourtBars;
+  private patio?: ReturnType<typeof forecourt>;
   private rites?: FortRites;
   private unbindCaches?: () => void;
   private sun?: T.DirectionalLight;
@@ -225,7 +229,8 @@ export class InkWorldRenderer implements WorldRenderer {
       this.mistBed=shrineFog(level,terrain,field,events,eventTime);
       if(this.mistBed) this.root.add(this.mistBed.mesh);
     }
-    for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)) {
+    const patio=this.patio=forecourt(level,events,eventTime);
+    for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!patio?.handled.has(s)) {
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
@@ -306,7 +311,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(this.leaves.mesh);
     }
     const hasRites = level.forts.some(f => f.seal?.length || f.shrine);
-    const formMaterial = this.formMaterial = hasVillage || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
+    const formMaterial = this.formMaterial = hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     if(formMaterial) {
       forms.hallEaves = courtFloor(level, wash, formMaterial);
@@ -348,6 +353,15 @@ export class InkWorldRenderer implements WorldRenderer {
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events, () => plainInstances ??= instanceWash());
     if (this.rites) for (const bell of this.rites.bells.values()) this.cover.push(...bell.roofs);
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
+    if(patio) {
+      const fittings=patio.art.mesh(formMaterial!);
+      fittings.receiveShadow=fittings.castShadow=true;
+      this.root.add(fittings,patio.glow);
+    }
+    if (level.barredGates?.length) {
+      this.bars = new CourtBars(level.barredGates, field, events, eventTime);
+      this.root.add(this.bars.mesh);
+    }
     forms.dressForest(walls,level.paths);
     forms.palaceCourt=walls.some(s=>s.tag==='palace-tower');
     forms.palaceCrowned=walls.some(s=>s.tag==='palace-crown');
@@ -455,6 +469,8 @@ export class InkWorldRenderer implements WorldRenderer {
   restoreBell(fortId: number, rung: boolean) { this.rites?.restore(fortId, rung); }
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
+    this.bars?.update(time);
+    this.patio?.update(time);
     this.rites?.update(time, dt);
     this.mistBed?.update(camera.position,time,actors);
     for (const gate of this.gates.values()) gate.update(time);
@@ -494,6 +510,8 @@ export class InkWorldRenderer implements WorldRenderer {
     this.forestLoad = undefined;
     this.ready = Promise.resolve();
     this.root.removeFromParent();
+    this.bars?.dispose(); this.bars = undefined;
+    this.patio?.off?.(); this.patio = undefined;
     this.rites?.dispose(); this.rites = undefined;
     this.rustle?.off(); this.rustle = undefined;
     this.mistBed?.off(); this.mistBed = undefined;

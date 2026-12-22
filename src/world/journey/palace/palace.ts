@@ -15,6 +15,9 @@ import { buildDrillYard } from './drillYard';
 import { buildGarden } from './garden';
 import { buildWestWing } from './westWing';
 import { buildForecourt } from './forecourt';
+import { placeGates } from './gates';
+import { placeGarrison } from './garrison';
+import { placeShrines } from './shrines';
 
 export { PALACE_BY };
 
@@ -122,8 +125,12 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing) buildWestWing(level);
     if (PALACE_STAGES.westWing && PALACE_STAGES.forecourt) buildForecourt(level);
     rerouteMainWay(level, parts.legs);
+    // I-2 and I-3: the barred gates, the garrison and the shrines, on the finished walls
+    if (PALACE_STAGES.gates) placeGates(level);
+    if (PALACE_STAGES.garrison) placeGarrison(level);
+    if (PALACE_STAGES.shrines) placeShrines(level);
   }
 };
 
 /** The I-1 stages built (tests switch a stage off to compare). */
-export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true, pagoda: true };
+export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true, pagoda: true, gates: true, garrison: true, shrines: true };

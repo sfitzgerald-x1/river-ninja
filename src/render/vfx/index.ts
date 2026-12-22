@@ -16,6 +16,7 @@ import { WISP_STAMPS, WispTells } from './wispTells';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow } from './snow';
+import { GateDust, GatePuff } from './barredGate';
 import { Wards } from './ward';
 import { snowAt } from '../../core/snow';
 import { PhysicsWorld, riverSampleInto } from '../../core/physics';
@@ -293,6 +294,29 @@ export class InkVfx implements VfxSystem {
   private m = new T.Matrix4(); private scale = new T.Vector3(); private tangent = new T.Vector3();
   private horizontal = new T.Vector3();
   private p = new T.Vector3(); private v = new T.Vector3(); private q = new T.Quaternion();
+  /** Barred gates lifting: the ink dust off their bars. */
+  private gateDust = new GateDust();
+  /** One puff of a lifting bar's dust (made once: no closure per frame). */
+  private readonly gatePuff = (x: number, y: number, z: number, kind: GatePuff, strength: number) => {
+    const r = this.rand, v = this.v.set(x, y, z);
+    if (kind === GatePuff.Top) {
+      // Flecks of ink knocked off its top, falling.
+      for (let i = 0; i < 2; i++) {
+        const f = this.particle(v, Stamp.Bead, ink, r.range(0.03, 0.07), r.range(0.5, 0.9));
+        f.vel.set(r.range(-0.6, 0.6), r.range(0.2, 1.2), r.range(-0.6, 0.6)); f.gravity = 9; f.stretch = r.range(1.1, 2.2);
+      }
+      return;
+    }
+    // Dust off its foot: soft paper-and-ink mist rolling out low (the burst thick, the trickle thinning, the settle slow).
+    const size = kind === GatePuff.Burst ? r.range(0.7, 1.25) : kind === GatePuff.Settle ? r.range(0.8, 1.3) : r.range(0.35, 0.65) * (0.4 + 0.6 * strength);
+    const f = this.particle(v, Stamp.Mist, r.next() < 0.62 ? paper : ink, size, kind === GatePuff.Settle ? r.range(0.9, 1.3) : r.range(0.6, 1));
+    const out = kind === GatePuff.Burst ? 1.3 : kind === GatePuff.Settle ? 0.5 : 0.35;
+    f.vel.set(r.range(-out, out), kind === GatePuff.Settle ? r.range(0.05, 0.25) : r.range(0.2, 0.8), r.range(-out, out)); f.gravity = 0.2; f.stretch = 1.4;
+    if (kind === GatePuff.Burst && r.next() < 0.5) {
+      const g = this.particle(v, Stamp.Bead, ink, r.range(0.03, 0.06), r.range(0.3, 0.6));
+      g.vel.set(r.range(-2, 2), r.range(0.6, 2), r.range(-2, 2)); g.gravity = 9; g.stretch = r.range(1.2, 2.6);
+    }
+  };
   private w = new T.Vector3(); private side = new T.Vector3();
   private roll = new T.Quaternion();
 
@@ -307,8 +331,9 @@ export class InkVfx implements VfxSystem {
   private weatherCover: readonly Box3[] = [];
   /** The visible surface under a ward, from the ground sampler (sampled once per ward column when the level is set). */
   private readonly wardGround = (x: number, z: number, fromY: number) => this.sample ? this.sample(x, z, fromY)?.y : undefined;
-  setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>) {
+  setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns' | 'barredGates'>>) {
     this.level = level; this.ownPhysics = undefined;
+    this.gateDust.clear(); this.gateDust.setGates(level.barredGates);
     this.squads.clear(); this.roninSquads.clear();
     for (const e of level.spawns?.enemies ?? []) {
       this.squads.set(e.id, e.groupId);
@@ -383,6 +408,7 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
+    this.gateDust.clear();
     this.endsAfter.clear(); this.warningsAfter.clear(); this.meteorsAfter.clear(); this.litAfter.clear(); this.strokesAfter.clear(); this.tellsAfter.clear();
     for (const m of this.fanMarkers) m.active = false; this.fanVolley.ids.length = 0;
     for (const m of this.meteors) m.active = false;
@@ -1158,6 +1184,8 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('fireZoneEnd', e => this.encounters?.extinguish(e.id)),
       bus.on('gateNudge', e => this.gateNudge.push(e, this.eventTime?.() ?? this.previousTime ?? 0)),
+      // A barred gate lifting (live only): the ink dust it shakes loose along its bar, over its liftIn. A restored one: none.
+      bus.on('barredGate', e => this.gateDust.begin(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('abilityUnlocked', e => {
         const dye = e.id === 'phase' ? spectral : e.id === 'berserk' ? gold : ember;
         const bell = this.stroke('unlock', e.pos, 1.2);
@@ -2593,6 +2621,7 @@ export class InkVfx implements VfxSystem {
     this.snow?.update(snow, time, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
     this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
     this.wards?.update(time, this.player?.pos ?? null, views);
+    if (this.gateDust.active) this.gateDust.step(time, this.rand, this.gatePuff);
     if (!this.masterSwipe && this.scene?.userData.masterBlade) this.masterSwipe = new MasterSwipe(this.scene);
     this.masterSwipe?.sample(time);
     this.encounters!.begin(time);
