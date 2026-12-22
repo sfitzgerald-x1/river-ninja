@@ -30,7 +30,7 @@ const EXEMPT: Record<string, Record<number, number>> = {
 };
 /** NAMED PENDING EXCEPTIONS — PENDING THE MECHANICS LEAD's RULING (exempt by name or regrouped; not this branch's to fix), each
  *  pinned per seed at today's seen points: group 4's terrace archers 124 / 125 over group 3's bandits 121–123 (awaiting the
- *  enemies coder's row on groups 3 + 4 as one encounter). */
+ *  enemies coder's row on groups 3 + 4 as one encounter); the watchtower's 2209 over hunt groups 442 / 445. */
 /** NAMED EXCEPTIONS of a third kind — SEEN, NEVER DRAWN AT: `ARCHER_AI.noDraw` rule (2) (#423: a non-fort archer does not
  *  draw at a target on another group's ambush ground — that group's trigger ± (radius + `ambushMargin`), 3 + `ambushMargin`
  *  vertically). The lead's ruling: K2's archer 2101 stays at its own post on the storehouse ridge and sees K3's ground; the
@@ -41,6 +41,10 @@ const NODRAW: Record<string, Record<number, number>> = {
 };
 const PENDING: Record<string, Record<number, number>> = {
   '124→3': { 1: 91, 2: 91, 3: 91 },
+  // (the village watchtower's archer over two hunt groups at the forest's north edge — the hunters' forest: pending the
+  // lead's ruling on whether a non-hunt archer may draw into a hunt's bounds at all)
+  '2209→442': { 1: 48, 2: 48, 3: 48 },
+  '2209→445': { 1: 48, 2: 48, 3: 48 },
   '125→3': { 1: 84, 2: 84, 3: 84 },
 };
 

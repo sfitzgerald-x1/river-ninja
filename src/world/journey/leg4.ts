@@ -21,6 +21,7 @@ import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF
 import { FORTRESS, journeyFortress } from './fortress';
 import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
+import { forestHuntAfterStretch } from './forestHunt';
 import { addPostStretch } from './postStretch';
 import { Heightfield } from '../../core/terrain';
 
@@ -599,6 +600,9 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
+  // THE HUNTERS' FOREST (the user's "build it as drawn"; the lead's fd85add8): replaces the old loop on the forest's floor, after
+  // the stretch, in new coordinates — LAST of leg 4's post-stretch jobs (F5's and the brook's run first)
+  addPostStretch(P.out, forestHuntAfterStretch);
   return P.out;
 }
 

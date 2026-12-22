@@ -21,6 +21,8 @@ import { composeLeg2, composeLeg3, composeLeg4 } from './compose';
 import { LEG3_GORGE, LEG3_LESSON } from './leg3';
 import { setFinishedMode } from './mode';
 import { journeyProblems } from './validate';
+import { floodFrom } from './forestHunt';
+import { PhysicsWorld } from '../../core/physics';
 import { ozDeep } from './stretch.testkit';
 
 setFinishedMode(true, 1);
@@ -54,12 +56,16 @@ describe('the finished level (seed 1, by default): journeyProblems, the margins,
     const phys = new Sim(structuredClone(C.level)).physics;
     let worst = Infinity;
     const TW = J.village.tower;
+    const shrine = C.level.checkpoints.find((c) => c.shrine && /village/i.test(c.name ?? ''))!;
+    const walked = floodFrom(phys.terrain, new PhysicsWorld({ terrain: C.level.terrain, solids: [], zones: [], rivers: [...C.level.rivers] } as unknown as Level), shrine.pos.x, shrine.pos.z);
     for (let dx = -42; dx <= 42; dx++)
       for (let dz = -42; dz <= 42; dz++) {
         const x = archer.pos.x + dx;
         const z = archer.pos.z + dz;
         const d = Math.hypot(Math.max(0, TW.x0 - x, x - TW.x1), Math.max(0, TW.z0 - z, z - TW.z1));
-        if (d <= 38) worst = Math.min(worst, archer.pos.y - (phys.terrain.height(x, z) + KIT_PHASE.lip(d)));
+        // (ground a player REACHES only: walkable and joined to the village by walkable ground — the spur's crest and the east
+        // wall's rim are no ground anybody stands on)
+        if (d <= 38 && walked(x, z)) worst = Math.min(worst, archer.pos.y - (phys.terrain.height(x, z) + KIT_PHASE.lip(d)));
       }
     const floor = Math.max(...[G.x - 1.5, G.x, G.x + 1.5].map((x) => phys.terrain.height(x, G.far.z0 - 2.5)));
     const pit = G.far.y - floor - KIT_PHASE.lip(1);
