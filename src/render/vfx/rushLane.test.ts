@@ -121,6 +121,15 @@ describe('rushLane: the drawn ground is the ground that hurts', () => {
       expect(sunk).toBe(0); expect(crest).toBeGreaterThan(0.03); expect(gap).toBeLessThanOrEqual(0.25);
     }
   }, 60000);
+  it.each([['with a low kerb to each side', true], ['alone', false]])('a 47 cm bar across a 49° crest, %s: too high to step on, so the lane stays down', (_, kerbs) => {
+    const t = Math.tan(49 * Math.PI / 180), bar = (x: number, z: number) => [x, z, 3, 0.1, 0.47, -4];
+    const top = (physics: PhysicsWorld, a: ReturnType<typeof v3>, b: ReturnType<typeof v3>) => { const { bus, frame, tris } = rig(undefined, physics); bus.emit('groundTell', tell({ a, b })); frame(); return Math.max(...tris().flat().map(p => p.y)); };
+    for (const x0 of [0, 0.075]) { // (the crest right under one of its columns, and between two)
+      const land: Land = x => -t * Math.abs(x), sides = kerbs ? [1, -1].map(s => [s * 0.3, 9, 0.06, 20, -t * 0.27 + 0.024, -4]) : [];
+      expect(top(world([bar(0, 9), ...sides], land), v3(x0, land(x0, 2), 2), v3(x0, land(x0, 15), 15))).toBeLessThanOrEqual(0.25); // (over the crest, which lies at 0)
+    }
+    const land: Land = x => -t * Math.abs(x - 4); expect(top(world([bar(4, 6)], land), v3(1, land(1, 2), 2), v3(8.8, land(8.8, 12.4), 12.4))).toBeLessThanOrEqual(0.25); // (the crest slantwise under it)
+  }, 60000);
   it('a crate at the top of the stairs is not climbed', () => {
     const stairs = flight(5, 0.4, 0.5, 4, true), r = over([...stairs, [5, 10, 24, 7, 2], [6, 8.6, 0.7, 0.7, 3]], (p, x, z) => Math.min(2, p.groundHeight(x, z, 4).y)); expect(r.top).toBeLessThan(2.1); expect(r).toMatchObject({ bare: 0, sunk: 0, high: 0 });
   }, 60000);

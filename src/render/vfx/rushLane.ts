@@ -91,6 +91,8 @@ export class RushLanes {
   private readonly raw = new Float32Array((MAX_ROWS + 1) * (COLS + 1));
   private readonly bare = new Uint8Array((MAX_ROWS + 1) * (COLS + 1));
   private readonly land = new Float32Array((MAX_ROWS + 1) * (COLS + 1));
+  /** The footing round each point, with no allowance for a ridge: what a step is measured from. */
+  private readonly reach = new Float32Array((MAX_ROWS + 1) * (COLS + 1));
   private static readonly white = new T.Color('#ffffff');
 
   /** Two are made with the scene, so their program is compiled at load, never in the frame of a first charge. */
@@ -124,7 +126,7 @@ export class RushLanes {
    *  can walk, nor offset treads that a straight charge cannot climb; and a crest inside its outermost column can bury part of its
    *  outer 0.15 m by about 3 cm. */
   private lay(k: Lane, a: { x: number; y: number; z: number }, ux: number, uz: number, climb: number, len: number, half: number, footing?: Footing, solids?: SolidsIn) {
-    const rows = Math.min(MAX_ROWS, Math.max(2, Math.ceil(len / ROW))), s = COLS + 1, raw = this.raw, bare = this.bare, land = this.land;
+    const rows = Math.min(MAX_ROWS, Math.max(2, Math.ceil(len / ROW))), s = COLS + 1, raw = this.raw, bare = this.bare, land = this.land, reach = this.reach;
     for (let i = 0; i <= rows; i++) for (let j = 0; j < s; j++) {
       const u = len * i / rows, v = half * (2 * j / COLS - 1), o = i * s + j; let before = i ? -Infinity : a.y;
       for (let di = Math.max(0, i - SPAN); di < i; di++) for (let dj = Math.max(0, j - 1); dj <= Math.min(COLS, j + 1); dj++) before = Math.max(before, raw[di * s + dj]);
@@ -134,11 +136,11 @@ export class RushLanes {
     for (let i = 0; i <= rows; i++) for (let j = 0; j < s; j++) {
       const o = i * s + j; let top = raw[o];
       for (let di = Math.max(0, i - 1); di <= Math.min(rows, i + 1); di++) for (let dj = Math.max(0, j - 1); dj <= Math.min(COLS, j + 1); dj++) if (!bare[di * s + dj]) top = Math.max(top, raw[di * s + dj]);
+      reach[o] = top; // (the ridge's allowance is only drawn: a step is never measured from it)
       if (land[o] === land[o]) top = Math.max(top, land[o] + this.ridge(o, i, rows, s) + this.ridge(o, j, COLS, 1));
       k.pos[3 * o + 1] = top - a.y + LIFT;
     }
-    // (Compared with the surface as raised so far, not the bare samples: a step's corner can poke out between two of them.)
-    if (solids) { for (let o = (rows + 1) * s - 1; o >= 0; o--) raw[o] = k.pos[3 * o + 1] + a.y - LIFT; this.solidsInto(k, a, ux, uz, len, half, rows, solids); }
+    if (solids) this.solidsInto(k, a, ux, uz, len, half, rows, solids);
     const g = k.mesh.geometry, u = k.mesh.material.uniforms; k.mesh.position.set(a.x, a.y, a.z); g.setDrawRange(0, rows * COLS * 6);
     for (const name of ['position', 'way']) { const t = g.getAttribute(name) as T.BufferAttribute; t.clearUpdateRanges(); t.addUpdateRange(0, (rows + 1) * s * t.itemSize); t.needsUpdate = true; }
     u.len.value = len; u.half_.value = half;
@@ -156,8 +158,8 @@ export class RushLanes {
   /** Take the tops of the solids that cross it into its surface: a sill, a plank or a kerb can be thinner than the grid. Every
    *  cell one touches is raised to its top at all four corners, so the surface stands over the whole of it. */
   private solidsInto(k: Lane, a: { x: number; y: number; z: number }, ux: number, uz: number, len: number, half: number, rows: number, solids: SolidsIn) {
-    const s = COLS + 1, raw = this.raw, du = len / rows, dv = 2 * half / COLS; let lo = Infinity, hi = -Infinity;
-    for (let o = (rows + 1) * s - 1; o >= 0; o--) { lo = Math.min(lo, raw[o]); hi = Math.max(hi, raw[o]); }
+    const s = COLS + 1, reach = this.reach, du = len / rows, dv = 2 * half / COLS; let lo = Infinity, hi = -Infinity;
+    for (let o = (rows + 1) * s - 1; o >= 0; o--) { lo = Math.min(lo, reach[o]); hi = Math.max(hi, reach[o]); }
     const wx = Math.abs(uz) * half, wz = Math.abs(ux) * half, bx = a.x + ux * len, bz = a.z + uz * len;
     for (const { box } of solids({ min: { x: Math.min(a.x, bx) - wx, y: lo - 0.1, z: Math.min(a.z, bz) - wz }, max: { x: Math.max(a.x, bx) + wx, y: hi + STEP, z: Math.max(a.z, bz) + wz } })) {
       const cx = (box.min.x + box.max.x) / 2 - a.x, cz = (box.min.z + box.max.z) / 2 - a.z, hx = (box.max.x - box.min.x) / 2, hz = (box.max.z - box.min.z) / 2;
@@ -167,7 +169,7 @@ export class RushLanes {
       const ex = Math.abs(ux) * du / 2 + Math.abs(uz) * dv / 2, ez = Math.abs(uz) * du / 2 + Math.abs(ux) * dv / 2;
       for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
         const mu = (i + 0.5) * du, mv = (j + 0.5) * dv - half; if (Math.abs(ux * mu + uz * mv - cx) > hx + ex || Math.abs(uz * mu - ux * mv - cz) > hz + ez) continue;
-        const o = i * s + j, top = box.max.y; if (top > Math.max(raw[o], raw[o + 1], raw[o + s], raw[o + s + 1]) + STEP) continue; // (a wall or a post: not ground)
+        const o = i * s + j, top = box.max.y; if (top > Math.max(reach[o], reach[o + 1], reach[o + s], reach[o + s + 1]) + STEP) continue; // (a wall or a post: not ground)
         for (const c of [o, o + 1, o + s, o + s + 1]) k.pos[3 * c + 1] = Math.max(k.pos[3 * c + 1], top - a.y + LIFT);
       }
     }
