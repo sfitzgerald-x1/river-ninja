@@ -1,13 +1,15 @@
 // THE HUNTERS' FOREST ON THE BUILT LEVEL (the lead's fd85add8 (6): the design's three measures as tests, on `buildJourney`;
 // seed 1 by default, seeds 1–3 in the long form, the 12 seeds' counts logged):
-//  (i)   FIRST NOTICE: the least-noticed WALK and SPRINT crossings from the stair's top to the village edge wake ≥ 1 hunter in
+//  (i)   FIRST NOTICE: the least-noticed WALK and SPRINT crossings from the stair's top to the climb wake ≥ 1 hunter in
 //        their first 45 m and ≥ 3 in all (the radii: on a trail — within `trailHalf` of one or in a clearing — walk 9 m,
 //        sprint 14 m; off the trails 12 m / 16 m; nothing is heard inside the glade);
-//  (ii)  COVERAGE: ≥ 90 % of the floor within a walker's off-trail notice (12 m) of some hunter;
-//  (iii) THE PACK's REACH: ≥ 3 hunters within 30 m of every floor point outside the glade's keep-out;
+//  (ii)  COVERAGE: ≥ 65 % of the floor within a walker's off-trail notice (12 m) of some hunter (the lead, for the bigger valley:
+//        quiet ways through the canes are wanted);
+//  (iii) THE PACK's REACH: the fewest hunters within 30 m of a floor point outside the glade's keep-out, logged (the lead dropped the
+//        old bar of 3);
 //  (iv)  NO HIGH TOP: no solid on the floor stands more than 2.0 m over the highest ground beside it (within 1 m) (a top the hunt cannot answer),
 //        but the named ones out of everybody's reach (D6's slit: the spur's crest);
-//  and the record: 48 hunters (none omitted on seeds 1–3), each a phantom naming the hunt, ≥ the posts' rules; ids kept.
+//  and the record: 38 hunters (none omitted on seeds 1–3), each a phantom naming the hunt, ≥ the posts' rules; ids kept.
 // The route search is the design's (`hex3.py`): a Dijkstra over 1 m floor cells (a step ≤ 1.0 m of rise; diagonals only past
 // two open sides), each cell's cost its length + 1000 × the hunters newly in notice there.
 import { describe, expect, it } from 'vitest';
@@ -24,7 +26,7 @@ const SEEDS = longForm() ? [1, 2, 3] : [1];
 describe("the hunters' forest on the built level", () => {
   // (the bigger valley's step 1 is the lit way alone: no post in the design, nothing for these measures to read)
   for (const seed of SEEDS)
-    it.skipIf(!FOREST_DESIGN.posts.length)(`seed ${seed}: ${FOREST_DESIGN.posts.length} hunters as drawn; first notice on every walking and sprinting crossing; ≥ 90 % covered; the pack's reach; no high top`, T, () => {
+    it.skipIf(!FOREST_DESIGN.posts.length)(`seed ${seed}: ${FOREST_DESIGN.posts.length} hunters as drawn; first notice on every walking and sprinting crossing; ≥ 65 % covered; no high top`, T, () => {
       const L = buildJourney(seed);
       const rec = FOREST_HUNT_OF.get(L)!;
       const hunt = L.hunts!.find((q) => q.id === FOREST_HUNT.id)!;
@@ -35,6 +37,8 @@ describe("the hunters' forest on the built level", () => {
       for (const e of hunters) {
         expect(e.class).toBe('phantom');
         expect(inPolygon(hunt.bounds, e.pos.x, e.pos.z)).toBe(true);
+        // (nobody within 30 m of either end of the crossing, within 24 m under the lookout, or within 20 m of a shrine)
+        for (const [x, z, d] of [[103, 691, 30], [57, 691, 30], [53.5, 662.5, 24], ...L.checkpoints.filter((c) => c.shrine).map((c) => [c.pos.x, c.pos.z, 20])]) expect(Math.hypot(e.pos.x - x, e.pos.z - z), `#${e.id} and (${x}, ${z})`).toBeGreaterThanOrEqual(d);
       }
       for (const id of FOREST_HUNT.oldIds) expect(hunters.some((e) => e.id === id), `id ${id} re-posted`).toBe(true);
       expect(new Set(L.spawns.enemies.map((e) => e.id)).size).toBe(L.spawns.enemies.length);
@@ -91,8 +95,7 @@ describe("the hunters' forest on the built level", () => {
       expect(walk.woken).toBeGreaterThanOrEqual(3);
       expect(sprint.first45).toBeGreaterThanOrEqual(1);
       expect(sprint.woken).toBeGreaterThanOrEqual(3);
-      expect(cov).toBeGreaterThanOrEqual(0.9);
-      expect(worst.n).toBeGreaterThanOrEqual(3);
+      expect(cov).toBeGreaterThanOrEqual(0.65);
       expect(high).toEqual([]);
       // (the hides: each with ≥ 40 % (10 m²) of its 5 × 5 m box plantable floor — off the trails and the clearings: World
       // Art's canes; it asks ≥ 4 m²)

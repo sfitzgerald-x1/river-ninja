@@ -29,7 +29,8 @@ export const FOREST_DESIGN = {
     { id: 'E1', kind: 'junction' as ForestNodeKind, x: 105.0, z: 650.0, r: 7.5 },
     { id: 'E2', kind: 'junction' as ForestNodeKind, x: 105.0, z: 685.0, r: 4.5 },
     { id: 'B2E', kind: 'junction' as ForestNodeKind, x: 103.0, z: 691.0, r: 3.0 },
-    { id: 'B2W', kind: 'junction' as ForestNodeKind, x: 60.0, z: 691.0, r: 4.5 },
+    { id: 'B2W', kind: 'junction' as ForestNodeKind, x: 57.0, z: 691.0, r: 4.5 },
+    { id: 'L0', kind: 'junction' as ForestNodeKind, x: 53.0, z: 690.0, r: 3.0 },
     { id: 'X1', kind: 'exit' as ForestNodeKind, x: 0.0, z: 679.5, r: 4.5 },
     // the side trails' places (the user: "we should add secondary trails to make it a proper maze")
     { id: 'J0', kind: 'junction' as ForestNodeKind, x: 2.0, z: 594.0, r: 4.5 },
@@ -53,6 +54,8 @@ export const FOREST_DESIGN = {
     { id: 'D6', kind: 'deadEnd' as ForestNodeKind, x: 58.0, z: 651.0, r: 3.0 },
     { id: 'D8', kind: 'deadEnd' as ForestNodeKind, x: 4.0, z: 651.5, r: 4.0 },
     { id: 'D9', kind: 'deadEnd' as ForestNodeKind, x: 95.0, z: 586.0, r: 4.0 },
+    // THE LOOKOUT on the cliff's edge, over the whole maze (the user: "It will be cool to look out over the bamboo maze")
+    { id: 'LK', kind: 'deadEnd' as ForestNodeKind, x: 53.5, z: 662.5, r: 4.0 },
     { id: 'D10', kind: 'deadEnd' as ForestNodeKind, x: 102.0, z: 567.0, r: 4.0 },
   ] as readonly ForestNode[],
   /** the camps' places below the cliff, open ground until the camps are built (the fourth's is above it) */
@@ -60,6 +63,9 @@ export const FOREST_DESIGN = {
   /** open ground besides the nodes' clearings, no canes: THE CLIMB, in plain view from the first crossing (the user's wish) —
    *  the line of sight from the bridge's east end (B1E) to the opening's mouth, and the slope between its rock walls */
   opens: [
+    // the start: open to both sides alike, so that neither way hides behind canes (first the old way's side, then the new one's)
+    { x: 16.5, z: 565.0, r: 5.0 },
+    { x: 27.5, z: 565.5, r: 5.0 },
     { x: 94.0, z: 635.5, r: 7.5 },
     { x: 100.5, z: 642.5, r: 8.0 },
     { x: 105.0, z: 657.0, r: 7.5 },
@@ -91,8 +97,9 @@ export const FOREST_DESIGN = {
     { a: 'E1', b: 'E2', lit: true, pts: [[105.0, 650.0], [105.8, 662.0], [104.2, 674.0], [105.0, 685.0]] as [number, number][] },
     { a: 'E2', b: 'B2E', lit: true, pts: [[105.0, 685.0], [106.4, 688.0], [105.6, 690.4], [103.0, 691.0]] as [number, number][] },
     // (THE GORGE: from rim to rim, no trail laid between — `gap`: the path keeps its two ends only)
-    { a: 'B2E', b: 'B2W', lit: true, bridge: true, gap: true, pts: [[103.0, 691.0], [60.0, 691.0]] as [number, number][] },
-    { a: 'B2W', b: 'X1', lit: true, pts: [[60.0, 691.0], [54.0, 690.6], [48.0, 689.9], [43.0, 688.3], [39.0, 685.8], [30.5, 670.5], [25.0, 667.6], [16.0, 668.4], [9.0, 669.2], [5.0, 669.6], [0.5, 670.6], [-1.0, 674.2], [0.0, 679.5]] as [number, number][] },
+    { a: 'B2E', b: 'B2W', lit: true, bridge: true, gap: true, pts: [[103.0, 691.0], [57.0, 691.0]] as [number, number][] },
+    { a: 'B2W', b: 'L0', lit: true, pts: [[57.0, 691.0], [53.0, 690.0]] as [number, number][] },
+    { a: 'L0', b: 'X1', lit: true, pts: [[53.0, 690.0], [49.0, 688.4], [44.0, 686.6], [39.5, 684.6], [36.8, 681.6], [30.5, 670.5], [25.0, 667.6], [16.0, 668.4], [9.0, 669.2], [5.0, 669.6], [0.5, 670.6], [-1.0, 674.2], [0.0, 679.5]] as [number, number][] },
     // THE SECOND WAY from the start (the user: "offer two paths at the start of the bamboo maze"): longer, with no guard on it, and
     // back on the lit way north of the first camp
     { a: 'S0', b: 'J4', lit: true, pts: [[22.00, 563.00], [25.00, 568.50], [28.00, 574.00], [30.50, 576.30]] as [number, number][] },
@@ -120,9 +127,10 @@ export const FOREST_DESIGN = {
     { a: 'C3', b: 'J19', lit: false, pts: [[95.00, 612.50], [102.00, 603.00], [97.00, 595.00]] as [number, number][] },
     { a: 'J19', b: 'D9', lit: false, pts: [[97.00, 595.00], [95.00, 586.00]] as [number, number][] },
     { a: 'J19', b: 'D10', lit: false, pts: [[97.00, 595.00], [103.00, 588.00], [97.00, 577.00], [102.00, 567.00]] as [number, number][] },
+    { a: 'L0', b: 'LK', lit: false, pts: [[53.0, 690.0], [54.4, 684.0], [54.2, 673.0], [53.5, 662.5]] as [number, number][] },
   ] as readonly ForestTrail[],
   /** the lit way, node by node, to the village */
-  litWay: ['S0', 'J1', 'J2', 'J3', 'J8', 'J9', 'G', 'J11', 'J13', 'J12', 'K2', 'J17', 'J18', 'B1W', 'B1E', 'E1', 'E2', 'B2E', 'B2W', 'X1'],
+  litWay: ['S0', 'J1', 'J2', 'J3', 'J8', 'J9', 'G', 'J11', 'J13', 'J12', 'K2', 'J17', 'J18', 'B1W', 'B1E', 'E1', 'E2', 'B2E', 'B2W', 'L0', 'X1'],
   /** the second lit way: from the start round by the east, joining the first at its last node */
   secondWay: ['S0', 'J4', 'J5', 'J6', 'J7', 'BS', 'J8'],
   /** a walk between two places with no trail drawn (GS → GN, the old run gap): none in step 1 */
@@ -168,8 +176,9 @@ export const FOREST_DESIGN = {
     { x: 108.4, z: 683.4, lit: true },
     { x: 56.5, z: 687.4, lit: true },
     { x: 56.5, z: 694.6, lit: true },
-    { x: 45.2, z: 685.6, lit: true },
+    { x: 46.8, z: 683.4, lit: true },
     { x: 21, z: 664.8, lit: true },
+    { x: 50.4, z: 661.2, lit: true },
     { x: -2.9, z: 680.5, lit: true },
     { x: 2.9, z: 681.5, lit: true },
   ] as readonly { x: number; z: number; lit: boolean }[],

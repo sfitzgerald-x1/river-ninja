@@ -20,7 +20,7 @@ import { evenly, turnRadius } from './smoothWay';
 const SIDES = FOREST_DESIGN.trails.filter((t) => !t.lit);
 const RIVERSIDE = ['B1E-C3', 'C3-J19'];
 
-describe('the side trails through the bamboo valley, below the cliff', () => {
+describe('the side trails through the bamboo valley', () => {
   it('make a maze: all joined, true dead ends, more than one way round', () => {
     const links = (id: string) => FOREST_DESIGN.trails.filter((t) => t.a === id || t.b === id);
     const seen = new Set<string>(['S0']);

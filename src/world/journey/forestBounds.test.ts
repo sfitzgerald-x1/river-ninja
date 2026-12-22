@@ -3,9 +3,9 @@
 // On the 12 seeds, independently of the build's own flood:
 //  - every 0.5 m cell a body can stand on (terrain within the motor's limit, 50° + its 0.74° hysteresis) or wade (water ≤ 0.8 m,
 //    the river too), connected to the stair top's S0 without crossing the open edges, is INSIDE `Level.hunts[0].bounds` and
-//    ≥ 3 m from every CLOSED edge: the polygon runs into the rock or the deep water, on both banks and both levels;
-//  - the OPEN edges stay on their lines: the stair's top step (z 562), the north end of the east bank (z 734), and THE VILLAGE's
-//    EDGE (`villageEdge`: z 684, the second bridge's landing, the river's middle) — past it he has left the forest;
+//    ≥ 3 m from every CLOSED edge: the polygon runs into the rock or the deep water, on both banks;
+//  - the OPEN edges stay on their lines: the stair's top step (z 562), the cliff (z 658), and THE CLIMB's EDGE (`climbEdge`: x 96
+//    from z 646 on) — past them he has left the hunt;
 //  - THE GLADE (the lead's rule from the boss reviewer's read): no hunter's post within 3 m of a glade's edge (the phantom's
 //    "found" radius 2 m + 1 m), no `hunter-hide` thicket overlapping a glade — the smallest gap printed;
 // AND THE LEVEL's REPORT (the lead: the accepted limit — from a top no hunter can reach he can hit each hunter within 24 m
@@ -18,11 +18,11 @@ import { Heightfield } from '../../core/terrain';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../ascent/journey';
 import { FOREST_DESIGN } from './forestHunt.design';
-import { FOREST_HUNT, FOREST_HUNT_OF, inPolygon, villageEdge } from './forestHunt';
+import { FOREST_HUNT, FOREST_HUNT_OF, climbEdge, inPolygon } from './forestHunt';
 
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 const Z0 = 562;
-const Z1 = 734;
+const Z1 = 658;
 const MARGIN = 3;
 const CELL = 0.5;
 
@@ -85,20 +85,31 @@ describe("the hunt's bounds run past every place a body can stand or wade (the l
       expect(Math.min(...B.map((p) => p.z))).toBe(Z0);
       expect(Math.max(...B.map((p) => p.z))).toBe(Z1);
       // (the closed edges: every polygon edge but the two lying on the open lines)
-      const open = (p: { x: number; z: number }) => p.z >= 684 && p.x <= 76;
+      const open = (p: { x: number; z: number }) => p.z >= 646 && p.x >= 96;
       const closed = B.map((a, i) => [a, B[(i + 1) % B.length]] as const).filter(
         ([a, b]) => !((a.z === Z0 && b.z === Z0) || (a.z === Z1 && b.z === Z1) || (open(a) && open(b))),
       );
-      const cells = bodyReach(L, { keep: (x, z) => x >= villageEdge(z) });
+      const cells = bodyReach(L, { keep: (x, z) => x <= climbEdge(z) });
       // (the village stays out: none of its houses nor its shrine is hunting ground)
       for (const c of L.checkpoints) if (c.shrine && /village/i.test(c.name ?? '')) expect(inPolygon(B, c.pos.x, c.pos.z)).toBe(false);
       expect(L.solids.filter((s) => s.tag === 'village-roof' && inPolygon(B, (s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2)).map((s) => s.id)).toEqual([]);
+      // (nor the climb, nor the ground above the cliff, nor anything within 30 m of the crossing's two ends)
+      for (const [x, z] of [[105, 650], [105, 668], [105, 685], [53.5, 662.5], [34.5, 678], [8, 669.9]]) expect(inPolygon(B, x, z), `(${x}, ${z})`).toBe(false);
+      for (const [x, z] of [[103, 691], [57, 691]]) expect(Math.min(...B.map((a, i) => segD(x, z, a, B[(i + 1) % B.length])))).toBeGreaterThanOrEqual(30);
+      // (THE EAST RIM's bamboo has a record of its own: dense, no hunter in it, clear of the crossing's approach and the climb)
+      const rim = L.hunts!.find((h) => h.id === FOREST_HUNT.rim.id)!;
+      expect(rim.denseOffTrail).toBe(true);
+      expect(L.spawns.enemies.filter((e) => e.ambush?.hunt === rim.id)).toEqual([]);
+      for (const [x, z] of [[103, 691], [110.3, 690.3], [105, 685], [105, 668], [57, 691]]) expect(inPolygon(rim.bounds, x, z), `(${x}, ${z})`).toBe(false);
+      for (const [x, z] of [[106, 700], [106, 730], [105, 746]]) expect(inPolygon(rim.bounds, x, z), `(${x}, ${z})`).toBe(true);
+      // (THE RUN-UP: no slow growth on the crossing's deck, its approach or its landing, a metre to spare on both sides)
+      for (let x = 56; x <= 114; x += 1) for (let z = 688; z <= 694; z += 0.5) for (const h of L.hunts!) expect(inPolygon(h.bounds, x, z), `slow ground at (${x}, ${z}), hunt ${h.id}`).toBe(false);
       const outside: string[] = [];
       const near: string[] = [];
       let least = Infinity;
       for (const p of cells) {
         // (a cell ON an open edge's line is that edge itself: the open edges are where a hunt may end)
-        if (p.z <= Z0 || p.z >= Z1 || (p.z >= 684 && p.x <= villageEdge(Math.max(p.z, 684.5)) + CELL)) continue;
+        if (p.z <= Z0 || p.z >= Z1 || (p.z >= 646 && p.x >= climbEdge(Math.max(p.z, 646.5)) - CELL)) continue;
         if (!inPolygon(B, p.x, p.z)) {
           outside.push(`(${p.x}, ${p.z})`);
           continue;

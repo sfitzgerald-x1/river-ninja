@@ -94,8 +94,10 @@ export const pop = (m: bigint) => {
   }
   return n;
 };
-/** the least-noticed crossing from (sx, sz) to the floor's last row: its points, length, woken in the first 45 m and in all */
-export function leastNoticed(G: Grid, M: bigint[], sx: number, sz: number): { len: number; first45: number; woken: number; points: { x: number; z: number }[] } {
+/** where a crossing of the maze ends: before the climb's opening, on the hunt's edge */
+export const CROSSED = { x: 102, z: 645 } as const;
+/** the least-noticed crossing from (sx, sz) to `to`: its points, length, woken in the first 45 m and in all */
+export function leastNoticed(G: Grid, M: bigint[], sx: number, sz: number, to: { x: number; z: number } = CROSSED): { len: number; first45: number; woken: number; points: { x: number; z: number }[] } {
   const N = G.C * G.R;
   const D = new Float64Array(N).fill(Infinity);
   const P = new Int32Array(N).fill(-1);
@@ -139,7 +141,7 @@ export function leastNoticed(G: Grid, M: bigint[], sx: number, sz: number): { le
     if (d > D[u]) continue;
     const r = Math.floor(u / G.C);
     const c = u % G.C;
-    if (r >= G.R - 2) {
+    if (Math.hypot(G.x0 + c + 0.5 - to.x, G.z0 + r + 0.5 - to.z) < 2) {
       goal = u;
       break;
     }
@@ -158,7 +160,7 @@ export function leastNoticed(G: Grid, M: bigint[], sx: number, sz: number): { le
       }
     }
   }
-  expect(goal, 'a crossing reaches the village edge').toBeGreaterThanOrEqual(0);
+  expect(goal, 'a crossing reaches the climb').toBeGreaterThanOrEqual(0);
   const path: number[] = [];
   for (let u = goal; u >= 0; u = P[u]) path.push(u);
   path.reverse();
