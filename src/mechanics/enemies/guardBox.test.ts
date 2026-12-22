@@ -122,6 +122,100 @@ describe('a red with a guard box', () => {
     expect(nearest).toBeLessThan(1.2);
     expect(w.ninjas[0].awareness()).toBe('unaware');
   });
+  // ——— the reviewer's four, and the two that woke each other ———
+  it('throws nothing at a player just outside who never touched it, whatever its role: four of them, he within a slash of the edge', () => {
+    const w = build([guard(6201, 0, 3.6), guard(6202, 1, 6), guard(6203, -1, 7), guard(6204, 0, 9)], at(0, 0, -1.3), 0);
+    for (let i = 0; i < 18 * 60; i++) step(w);
+    expect(w.events('enemyTelegraph', (p) => p.kind === 'slash').length, 'they do cut him').toBeGreaterThan(0);
+    expect(w.events('enemyTelegraph', (p) => p.kind === 'throw').length).toBe(0);
+  });
+  it('a player it cannot cut (2.4 m up a ledge, 1.9 m outside) is let go on the usual clock', () => {
+    const ledge: Solid = { id: 9, box: box3(-2.2, 0, -4, 2.2, 2.4, -0.25), material: 'stone' } as Solid;
+    const w = setupReal([guard(6211, 0, 3.6)], at(0, 2.401, -1.3), flatLevel([ledge]), 0) as unknown as World;
+    let alertAt = NaN, calmAt = NaN;
+    for (let i = 0; i < 30 * 60; i++) {
+      step(w);
+      const a = w.ninjas[0].awareness();
+      if (Number.isNaN(alertAt) && a === 'alert') alertAt = w.sim.time;
+      if (!Number.isNaN(alertAt) && Number.isNaN(calmAt) && a === 'unaware') calmAt = w.sim.time;
+      if (!Number.isNaN(calmAt)) expect(a, `noticed again at ${w.sim.time.toFixed(1)} s`).toBe('unaware');
+    }
+    expect(calmAt - alertAt).toBeLessThan(13);
+    expect(anyEngaged(w.ctx(), w.player)).toBe(false);
+  });
+  it('a moving wall pushes it off its ground with no free place inside: it stays where physics put it, never in the wall, and walks home', () => {
+    const box = box3(-5, 0, -5, 0, 0, 5);
+    const w = setupReal([spawn(6221, at(-0.06, 0, 0), PI / 2, { groupId: 61, guardBox: box })], at(-30, 0, -30), flatLevel([]), 0) as unknown as World;
+    const n = w.ninjas[0], free = () => w.sim.physics.isFree({ min: { x: n.pos.x - 0.34, y: n.pos.y + 0.05, z: n.pos.z - 0.34 }, max: { x: n.pos.x + 0.34, y: n.pos.y + 1.6, z: n.pos.z + 0.34 } });
+    w.step(scriptedInput());
+    w.sim.physics.setDynamicSolids([{ id: 9, box: box3(-2, 0, -2, 0.09, 4, 2), material: 'stone' } as Solid]);
+    for (let i = 0; i < 60; i++) {
+      w.step(scriptedInput());
+      expect(free(), `t ${w.sim.time.toFixed(2)} at ${JSON.stringify(n.pos)}`).toBe(true);
+    }
+    w.sim.physics.setDynamicSolids([]);
+    w.run(10);
+    expect(inside(n.pos, box)).toBe(true);
+    expect(distXZ(n.pos, n.spawnPos)).toBeLessThan(0.6);
+  });
+  it('outside its box it walks back in, never in one step, and neither cuts nor throws on the way', () => {
+    for (const z of [-1.8, -5]) {
+      const w = build([spawn(6231, at(0, 0, 6), 0, { groupId: 61, guardBox: BOX })], at(0, 0, z - 1.5), 0);
+      const n = w.ninjas[0];
+      w.step(scriptedInput());
+      n.pos.x = 0;
+      n.pos.z = z;
+      let last = { ...n.pos }, back = -1;
+      for (let i = 0; i < 12 * 60; i++) {
+        w.player.health.hp = w.player.health.max;
+        const out = !inside(n.pos), before = w.events('enemyTelegraph').length;
+        w.step(scriptedInput());
+        expect(distXZ(n.pos, last), `from z ${z}, t ${w.sim.time.toFixed(2)}`).toBeLessThan(0.3);
+        if (out) expect(w.events('enemyTelegraph').length, 'no blow begun outside').toBe(before);
+        last = { ...n.pos };
+        if (back < 0 && inside(n.pos)) back = w.sim.time;
+      }
+      expect(back, `back inside from z ${z}`).toBeGreaterThan(0.3);
+    }
+  });
+  /** He is inside with them for a second, leaves by the gap and stands still at `spot`; then `each` on every step. */
+  const leaves = (w: World, spot: Vec3, seconds: number, each: (sinceLeft: number) => void): void => {
+    for (let i = 0; i < 60; i++) step(w);
+    let left = NaN;
+    for (let i = 0; i < seconds * 60; i++) {
+      const p = w.player.pos;
+      step(w, distXZ(p, spot) > 0.5 ? scriptedInput(['forward'], [], [], look(w, p.z > -2.5 ? at(0, 0, -3) : spot)) : scriptedInput());
+      if (Number.isNaN(left) && w.player.pos.z < BOX.min.z) left = w.sim.time;
+      if (!Number.isNaN(left)) each(w.sim.time - left);
+    }
+    expect(distXZ(w.player.pos, spot), 'he got there').toBeLessThan(0.6);
+  };
+  it('two that see him in turn from the gap, not from their posts, do not wake each other: forgotten within 15 s, and for the next 120', () => {
+    const w = build([guard(6241, 0, 4), guard(6242, -6, 9)], at(0, 0, 2.5), 0);
+    leaves(w, at(4.5, 0, -4), 135, (t) => {
+      if (t > 15) for (const n of w.ninjas) expect(n.awareness(), `${n.id}, ${t.toFixed(1)} s after he left`).toBe('unaware');
+    });
+    for (const n of w.ninjas) expect(distXZ(n.pos, n.spawnPos), `${n.id} home`).toBeLessThan(0.6);
+  });
+  it('in view of a post: noticed afresh from there at most once, then let go for good (its own walk home is not him going away)', () => {
+    const w = build([guard(6245, 0, 4), guard(6246, -6, 9)], at(0, 0, 2.5), 0);
+    leaves(w, at(3.2, 0, -4), 180, (t) => {
+      if (t > 45) for (const n of w.ninjas) expect(n.awareness(), `${n.id}, ${t.toFixed(1)} s after he left`).toBe('unaware');
+    });
+  });
+  it('a mate\'s shout about a player nobody can reach does not wake one that let him go; about one inside, it does', () => {
+    const w = build([guard(6251, 5, 9)], at(0, 0, 4), 0), n = w.ninjas[0];
+    n.notice(w.ctx(), at(0, 0, 4), 'group');
+    expect(n.awareness()).toBe('alert');
+    w.player.pos.z = -30;
+    for (let i = 0; i < 25 * 60; i++) step(w);
+    expect(n.awareness()).toBe('unaware');
+    n.relay(w.ctx(), at(0, 0, -6), w.sim.time);
+    n.notice(w.ctx(), at(0, 0, -6), 'group');
+    expect(n.awareness()).toBe('unaware');
+    n.relay(w.ctx(), at(0, 0, 4), w.sim.time + 0.01);
+    expect(n.awareness()).toBe('alert');
+  });
   it('without a guard box the same red follows him out (today\'s rule)', () => {
     const w = build([spawn(6171, at(0, 0, 8), PI, { groupId: 62 })], at(0, 0, -5), 0);
     let out = false;

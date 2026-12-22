@@ -325,6 +325,8 @@ export class NinjaActor implements EnemyActor {
   /** Noticed out there for long enough: he is ignored until he comes in, comes within reach, hurts it, or is lost to it. */
   private guardIgnores = false;
   private guardUnseen = 0;
+  /** It has let him go (however): a squad-mate's word about a player none of them can reach never wakes it again. */
+  private guardLetGo = false;
   /** Sim time he last hurt it. */
   private guardHurtAt = -Infinity;
   /** Lying in wait (not yet sprung): still and crouched, blind to sight, ordinary noise and its group's shouts. */
@@ -668,6 +670,8 @@ export class NinjaActor implements EnemyActor {
     this.meter = 1;
     this.sinceSeen = Math.min(this.sinceSeen, 0);
     if (this.aware === 'alert') return;
+    this.guardIgnores = false;
+    if (reason !== 'group') this.guardLetGo = false;
     this.alertAt = ctx.time;
     // S49: an alert ends any distraction scan / glance for good (the 30 s scan cooldown stays: no retrigger at once)
     this.scanT = 0;
@@ -699,6 +703,14 @@ export class NinjaActor implements EnemyActor {
   }
 
   private becomeUnaware(ctx: SimContext): void {
+    if (this.guardBox !== null && (this.aware === 'alert' || this.aware === 'searching')) {
+      this.guardLetGo = true;
+      // (given up by its search before the clock ran out: a player it last knew of out there is let go all the same)
+      if (this.lastKnown && !this.guardReaches(ctx, this.lastKnown, true)) {
+        this.guardIgnores = true;
+        this.guardUnseen = 0;
+      }
+    }
     this.releaseTokens();
     this.bodyAt = null;
     this.bodyOf = null;
@@ -753,6 +765,8 @@ export class NinjaActor implements EnemyActor {
       }
     }
     this.becomeUnaware(ctx);
+    this.guardLetGo = this.guardIgnores = false; // (a new encounter)
+    this.guardOut = 0;
     this.meter = 0;
     if (lurk) this.returning = false; // (still in its hide)
     else if (this.rearm) this.seated = false;
@@ -765,10 +779,12 @@ export class NinjaActor implements EnemyActor {
   relay(ctx: SimContext, at: Vec3, observedAt: number): void {
     if (!this.admit(ctx)) return;
     if (this.lurking) return;
-    if (this.dead || this.guardIgnores) return;
+    if (this.dead) return;
     // the squad may already share a fresher (or better) observation than the one being shouted: use that instead
     const sq = this.squad;
-    if (sq?.center && (sq.centerTime > observedAt || (sq.centerTime === observedAt && sq.centerRank > KNOW.relayed))) {
+    const fresher = !!sq?.center && (sq.centerTime > observedAt || (sq.centerTime === observedAt && sq.centerRank > KNOW.relayed));
+    if (this.guardDeaf(ctx, fresher ? sq!.center! : at)) return;
+    if (sq?.center && fresher) {
       this.becomeAlert(ctx, 'group', sq.center, null, sq.centerRank, sq.centerTime);
       return;
     }
@@ -779,7 +795,7 @@ export class NinjaActor implements EnemyActor {
     if (!this.admit(ctx)) return;
     if (this.dead) return;
     if (this.lurking && reason !== 'hit') return; // lying in wait: deaf to shouts and stirs
-    if (this.guardIgnores && reason === 'group') return; // (a mate's shout about a player it has given up on)
+    if (reason === 'group' && this.guardDeaf(ctx, at)) return;
     if (reason === 'group' || reason === 'hit' || reason === 'boss') {
       this.becomeAlert(ctx, reason, at, null, reason === 'hit' ? KNOW.hit : KNOW.relayed);
       return;
@@ -833,6 +849,7 @@ export class NinjaActor implements EnemyActor {
       this.guardHurtAt = ctx.time;
       this.guardOut = 0;
       this.guardIgnores = false;
+      this.guardLetGo = false;
     }
     if (fromPlayer && r.damage > 0) this.squad?.noteHurt(ctx.time); // anti-turtle: any applied damage, lethal too (S29)
     if (r.killed) {
@@ -1017,37 +1034,63 @@ export class NinjaActor implements EnemyActor {
     this.step(ctx);
     this.keepInBox(ctx, this.guardBox, from);
   }
-  /** GUARD BOX, the hard edge: whatever moved it this step (a walk, a lunge, a hop, a push, a knockback, a launch, a
-   *  climb), its centre ends inside the box: stopped there as by a wall, and never inside a solid. */
+  /** GUARD BOX, the edge: a step that began inside and would end outside (a walk, a lunge, a push, a knockback, a launch,
+   *  a climb) is stopped there as by a wall. It never overrides physics: with no free place at the edge or where the step
+   *  began, the body stays where physics put it. A body already outside is never moved: it walks back (comeBack). */
   private keepInBox(ctx: SimContext, box: Box3, from: Vec3): void {
-    const q = clampToBox(this.pos, box);
-    if (q.x === this.pos.x && q.z === this.pos.z) return;
+    if (!insideBox(from, box) || insideBox(this.pos, box)) return;
     const free = (at: Vec3) => ctx.physics.isFree(bodyBox({ pos: { x: at.x, y: at.y + 0.02, z: at.z }, radius: R, height: H }));
-    const back = clampToBox(from, box);
+    const q = clampToBox(this.pos, box);
+    const at = [q, { x: from.x, y: this.pos.y, z: from.z }, from].find(free);
+    if (!at) return;
     if (q.x !== this.pos.x) this.vel.x = 0;
     if (q.z !== this.pos.z) this.vel.z = 0;
     this.lungeLeft = 0;
-    const at = free(q) ? q : free({ x: back.x, y: this.pos.y, z: back.z }) ? { x: back.x, y: this.pos.y, z: back.z } : back;
     this.pos.x = at.x;
     this.pos.y = at.y;
     this.pos.z = at.z;
   }
-  /** Can it fight a player at `at` without leaving its box: he is inside it, or (seen) within a slash of its edge. */
-  private guardReaches(at: Vec3, seen: boolean): boolean {
+  /** Is it off its own ground (knocked or pushed out where physics left no free place inside)? */
+  private guardOff(): boolean {
+    return this.guardBox !== null && !insideBox(this.pos, this.guardBox);
+  }
+  /** Can it fight a player at `at` without leaving its box: he is inside it, or (`near`) a slash lands on him from the edge
+   *  or from where it stands: the slash's reach, its height limit and a clear line. His height is the ground under him. */
+  private guardReaches(ctx: SimContext, at: Vec3, near: boolean): boolean {
     const box = this.guardBox;
-    if (box === null) return true;
-    const d = distXZ(at, clampToBox(at, box));
-    return d === 0 || (seen && d <= slashReach());
+    if (box === null || insideBox(at, box)) return true;
+    const e = clampToBox(at, box);
+    if (!near || distXZ(at, e) > slashReach()) return false;
+    const phys = ctx.physics;
+    const him = { x: at.x, y: phys.groundHeight(at.x, at.z, at.y + 0.1).y, z: at.z };
+    const lands = (f: Vec3) => Math.abs(him.y - f.y) <= NINJA_AI.meleeLevel && phys.lineOfSight({ x: f.x, y: f.y + H * 0.6, z: f.z }, { x: him.x, y: him.y + H * 0.6, z: him.z });
+    if (lands({ x: e.x, y: phys.groundHeight(e.x, e.z, him.y + NINJA_AI.meleeLevel).y, z: e.z })) return true;
+    return insideBox(this.pos, box) && distXZ(this.pos, at) <= slashReach() && lands(this.pos);
+  }
+  /** GUARD BOX, every throw start: at a player off its ground (or from off it) only within guardAnswer of being hurt by him. */
+  private guardMayThrow(ctx: SimContext, p: Actor): boolean {
+    const box = this.guardBox;
+    return box === null || ctx.time - this.guardHurtAt <= NINJA_AI.guardAnswer || (insideBox(p.pos, box) && insideBox(this.pos, box));
+  }
+  /** GUARD BOX: a squad-mate's word about a player none of them can act on neither wakes one that let him go nor restarts
+   *  the clock of one still watching for him. */
+  private guardDeaf(ctx: SimContext, at: Vec3): boolean {
+    if (this.guardBox === null || this.guardReaches(ctx, at, true)) return false;
+    return this.guardIgnores || this.guardLetGo || this.aware === 'alert' || this.aware === 'searching';
   }
   /** GUARD BOX, being noticed: judged on what it perceives. Returns true while he is to be ignored out there. */
   private guardNotice(ctx: SimContext, p: Actor, seen: boolean, heard: boolean): boolean {
-    const at = seen || heard ? p.pos : this.lastKnown;
+    const felt = seen || heard;
+    const at = felt ? p.pos : this.lastKnown;
+    const reach = !!at && this.guardReaches(ctx, at, seen);
+    if (felt && reach) this.guardLetGo = false;
     if (this.guardIgnores) {
-      this.guardUnseen = seen || heard ? 0 : this.guardUnseen + ctx.dt;
-      if (((seen || heard) && this.guardReaches(p.pos, seen)) || this.guardUnseen >= NINJA.trackGrace + NINJA.loseSightTime) this.guardIgnores = false;
+      // (lost to it only as seen from its post: its own walk home behind a wall is not him going away)
+      this.guardUnseen = felt || this.returning ? 0 : this.guardUnseen + ctx.dt;
+      if ((felt && reach) || this.guardUnseen >= NINJA.trackGrace + NINJA.loseSightTime) this.guardIgnores = false;
       return this.guardIgnores;
     }
-    if (this.aware === 'unaware' || !at || this.guardReaches(at, seen)) this.guardOut = 0;
+    if (this.aware === 'unaware' || !at || reach) this.guardOut = 0;
     else if ((this.guardOut += ctx.dt) >= NINJA_AI.guardEdgeHold + NINJA_AI.guardLapse && this.action === 'none') {
       this.guardOut = 0;
       this.guardIgnores = true;
@@ -1063,23 +1106,39 @@ export class NinjaActor implements EnemyActor {
     }
     return this.guardIgnores;
   }
-  /** GUARD BOX, the edge: a player beyond its reach is faced from the nearest point inside, then from its post. */
-  private holdGround(ctx: SimContext, at: Vec3): void {
+  /** GUARD BOX: the throw back at a player off its ground who hurt it a moment ago. True if one began. */
+  private guardThrowBack(ctx: SimContext): boolean {
     const squad = this.squad!;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
-    squad.releaseMelee(this.id);
-    squad.leaveRing(this.id);
-    this.clearRoute();
-    this.role = 'hold';
-    // THE ANSWER: no throw at a player out there — unless he hurt it a moment ago
     const shot = !!p && this.seen && this.grounded && this.footingT <= 0 && ctx.time - this.guardHurtAt <= NINJA_AI.guardAnswer && distXZ(this.pos, p.pos) <= NINJA.throwRangeMax && ctx.physics.lineOfSight(chestOf(this), chestOf(p));
     if (shot && this.throwCooldown <= 0 && (squad.throwers.has(this.id) || squad.requestThrow(this.id))) {
       this.role = 'throw';
       this.startThrow(ctx, p!);
-      return;
+      return true;
     }
     squad.releaseThrow(this.id);
     this.throwHold = 0;
+    return false;
+  }
+  /** GUARD BOX, off its ground: it walks home by a path and fights nobody (but the throw back) until it is inside. */
+  private comeBack(ctx: SimContext): void {
+    const squad = this.squad!;
+    squad.releaseMelee(this.id);
+    squad.leaveRing(this.id);
+    this.role = 'return';
+    if (this.aware === 'unaware') this.returning = true;
+    if (this.guardThrowBack(ctx)) return;
+    if (this.mySurface(ctx) !== this.postSurface(ctx) && this.pursue(ctx, this.post, true)) return;
+    if (this.travel(ctx, this.post, NINJA.investigateSpeed, 0.25, NINJA_AI.returnCap) === 'stuck') this.steer.resetEpisode();
+  }
+  /** GUARD BOX, the edge: a player beyond its reach is faced from the nearest point inside, then from its post. */
+  private holdGround(ctx: SimContext, at: Vec3): void {
+    const squad = this.squad!;
+    squad.releaseMelee(this.id);
+    squad.leaveRing(this.id);
+    this.clearRoute();
+    this.role = 'hold';
+    if (this.guardThrowBack(ctx)) return;
     const goal = this.guardOut < NINJA_AI.guardEdgeHold ? at : this.post;
     if (this.moveTo(ctx, goal, this.guardOut < NINJA_AI.guardEdgeHold ? NINJA.chaseSpeed : NINJA.patrolSpeed, 0.3) !== 'moving') this.wantYaw = yawToward(this.pos, at);
   }
@@ -1173,6 +1232,7 @@ export class NinjaActor implements EnemyActor {
     // and its lunge composes with the push (v4.1 S4b)
     this.applyPush(ctx);
     if (this.action !== 'none') this.runAction(ctx);
+    else if (this.guardOff() && this.grounded && !this.dead) this.comeBack(ctx);
     else if (this.flourish > 0) {
       this.role = 'none';
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
@@ -1912,7 +1972,7 @@ export class NinjaActor implements EnemyActor {
 
   // ---------------------------------------------------------------- behaviours
   private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number, capDirect = false): SteerResult {
-    if (this.guardBox !== null) goal = clampToBox(goal, this.guardBox);
+    if (this.guardBox !== null && !this.guardOff()) goal = clampToBox(goal, this.guardBox);
     this.lastGoal = { ...goal };
     // a walker never steps toward a squad-mate in a kinematic manoeuvre (it cannot yield): wait a step
     if (this.grounded && this.yieldsTo(ctx, goal)) return 'moving';
@@ -2125,7 +2185,7 @@ export class NinjaActor implements EnemyActor {
 
     // PURSUIT (v3): the player is on a surface walking does not reach — follow by nav links
     const aim = target ?? (p ? this.lastKnown : null);
-    if (this.guardBox !== null && aim && !this.guardReaches(aim, this.seen)) return this.holdGround(ctx, aim);
+    if (this.guardBox !== null && aim && !this.guardReaches(ctx, aim, this.seen)) return this.holdGround(ctx, aim);
     if (aim && this.pursue(ctx, aim)) return;
     // footing: a ninja that just arrived (on the player's surface) needs PURSUIT.footing before it may attack
     if (this.footingT > 0) {
@@ -2149,7 +2209,7 @@ export class NinjaActor implements EnemyActor {
     const dxz = distXZ(this.pos, target);
     const dy = target.y - this.pos.y;
     const inMelee = dxz <= NINJA.meleeRange && Math.abs(dy) <= NINJA_AI.meleeLevel;
-    const clearShot = !!p && this.seen && ctx.physics.lineOfSight(chestOf(this), chestOf(p));
+    const clearShot = !!p && this.seen && ctx.physics.lineOfSight(chestOf(this), chestOf(p)) && this.guardMayThrow(ctx, p);
 
     // role: keep a held token; else melee, else the throw token, else the ring (tokens are mutually exclusive)
     let role: NinjaRole;
@@ -2486,7 +2546,7 @@ export class NinjaActor implements EnemyActor {
 
   /** Commit to a manoeuvre (the hop / grab / climb / drop starts now; the commitment is visible and audible). */
   private commitLink(ctx: SimContext, link: NavLink, home: boolean): void {
-    if (this.guardBox !== null && !(insideBox(link.start, this.guardBox) && insideBox(link.end, this.guardBox))) {
+    if (this.guardBox !== null && !this.guardOff() && !(insideBox(link.start, this.guardBox) && insideBox(link.end, this.guardBox))) {
       this.rejectLink(ctx, link); // (a way that leads off its ground)
       return;
     }
