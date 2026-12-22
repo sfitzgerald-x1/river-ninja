@@ -227,7 +227,9 @@ function live(seed: number, activation: boolean, ticks = TICKS, hp = seed % 4 ==
     // strikeAim IS PUBLISHED IF AND ONLY IF the hunter is in an OPEN STRIKE that can still cut (its mark open — not a plain
     // return, not a chain — its leap, or the step its cut executes), on EVERY tick
     for (const h of H) {
-      const open = (h.seq === 'tell' && !h.returnPlain && !h.snare) || h.seq === 'leap' || cutsNow.some((c) => c.id === h.id);
+      // (an executed cut keeps its pose through its step whatever else happens in it; a leap committed to no cut — noLand at
+      // launch, or its landing taken — is no warning)
+      const open = cutsNow.some((c) => c.id === h.id) || (!h.dead && ((h.seq === 'tell' && !h.returnPlain && !h.snare) || (h.seq === 'leap' && !h.noLand && !h.landBlocked)));
       const pub = !!h.view().strikeAim;
       if (pub !== open && !ENV.LIVE_NOAIM) v(`tick ${tick}: #${h.id} strikeAim ${pub ? 'published' : 'absent'} but its strike is ${open ? 'open' : 'not open'} (seq ${h.seq})`);
       if (prevPub.get(h.id) && !pub) count(cutsPrev.has(h.id) ? 'aims ended by their cut' : 'aims ended by a cancellation');
@@ -383,6 +385,89 @@ describe('THE LIVE DRIVER: the real player, randomised real inputs, the reviewer
     expect(returned).toBe(1);
     expect(afterReturn === owed || (owed.told && afterReturn === null)).toBe(true); // (the same debt; or its told strike resolved on that step)
     expect(restored).toBe(0);
+  }, 120_000);
+
+  it("(the reviewer's read of d9791eb8, by name) seed 26 of its rim schedules: a hunter's cut executes and his shuriken wounds it on the SAME tick — strikeAim stays published on the cut's tick, both activation modes", () => {
+    for (const activation of [true, false]) {
+      const posts = [[0, 0, 65], [-4, 0, 70], [4, 0, 76], [-8, 0, 78], [8, 0, 69], [0, 0, 82]], groups = [0, 1, 1, 2, 3, 3];
+      const f = huntField({ spacing: 0, nest: false, pair: false, lone: posts.map(([x, y, z]) => at(x, y, z)) });
+      f.spawns.forEach((sp, i) => ((sp as B).groupId = 401 + groups[i]));
+      const w = huntWorldReal(f.level, at(0, 0, 53.6), 0, { activation }) as B;
+      const p = w.player as B;
+      p.health.hp = p.health.max = 999;
+      p.combat.grantAbility('fire');
+      const H = w.hunters as B[];
+      // (the reviewer's schedule generator, n = 26)
+      const n = 26;
+      let rs = (0x3ac3491f ^ Math.imul(1 + n, 0x9e3779b9)) >>> 0;
+      const next = () => ((rs = (Math.imul(1664525, rs) + 1013904223) >>> 0), rs / 4294967296);
+      let walk = 1, choose = 1, dive = 0, bad = 0, cutsSeen = 0, woundedCut = 0;
+      const cuts = new Set<number>();
+      const hitOnCutter = new Set<number>();
+      w.sim.events.on('swipe', (e: B) => H.some((h) => h.id === e.ownerId) && cuts.add(e.ownerId));
+      w.sim.events.on('hit', (e: B) => e.attackerId === p.id && cuts.has(e.targetId) && hitOnCutter.add(e.targetId));
+      for (let k = 0; k < 1600; k++) {
+        const acts: B[] = [], down: B[] = [];
+        if (k >= choose) {
+          choose = k + 13 + Math.floor(next() * 49);
+          walk = next() < 0.53 ? -1 : 1;
+          const z = p.pos.z;
+          if (z < 49) walk = 1;
+          if (z > 61) walk = -1;
+          if (next() < 0.64) acts.push((['throw', 'ability2', 'attack', 'dodge'] as const)[Math.floor(next() * 4)]);
+          if (next() < 0.14) dive = 6;
+        }
+        if (k >= 5 && p.pos.z > 48.1 && p.pos.z < 62.3 && dive === 0) down.push(walk < 0 ? 'back' : 'forward');
+        if (p.pos.z <= 48.1) down.push('forward');
+        if (p.pos.z >= 62.3) down.push('back');
+        if (dive) dive--;
+        const i = scriptedInput(down, acts, [], 0);
+        const a = H.filter((q) => q.huntLiving()).sort((u, v) => Math.hypot(u.pos.x - p.pos.x, u.pos.z - p.pos.z) - Math.hypot(v.pos.x - p.pos.x, v.pos.z - p.pos.z))[0];
+        i.cameraPos = at(p.pos.x, p.pos.y + 1.02, p.pos.z);
+        if (a) {
+          const x = a.pos.x - p.pos.x, y = a.pos.y - p.pos.y, z = a.pos.z - p.pos.z, d = Math.hypot(x, y, z) || 1;
+          i.aimDir = at(x / d, y / d, z / d);
+        }
+        cuts.clear();
+        hitOnCutter.clear();
+        w.step(i);
+        for (const id of cuts) {
+          cutsSeen++;
+          if (hitOnCutter.has(id)) woundedCut++;
+          if (!H.find((h) => h.id === id).view().strikeAim) bad++;
+        }
+      }
+      console.log(`[live seed 26] activation ${activation}: ${cutsSeen} cuts, ${woundedCut} wounded by him on their own tick, ${bad} without strikeAim on that tick`);
+      expect(woundedCut).toBeGreaterThan(0);
+      expect(bad).toBe(0);
+    }
+  }, 300_000);
+
+  it("(the reviewer's read of d9791eb8, by name) a leap COMMITTED TO NO CUT — he stepped onto a 4 m platform before its launch — publishes no strikeAim from its launch", () => {
+    const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(0, 0, 70)] });
+    f.level.solids.push({ id: 9101, box: box3(-1.5, 0, 60.5, 1.5, 4, 63.5), kind: 'wall' } as never);
+    const w = huntWorldReal(f.level, at(0, 0, 58), 0, { activation: true }) as B;
+    const p = w.player as B;
+    p.health.hp = p.health.max = 999;
+    const [h] = w.hunters as B[];
+    for (let n = 0; n < 4; n++) w.step(scriptedInput());
+    deliverHit(w.sim.context(scriptedInput(), FIXED_DT), h, makeHit(p, h, { kind: 'swipe' as never, damage: 4, knockback: 0 }));
+    let moved = false, launch = -1, swung = false, aimAfterLaunch = 0, tick = 0;
+    w.sim.events.on('swipe', (e: B) => e.ownerId === h.id && (swung = true));
+    for (tick = 0; tick < 900 && !(launch >= 0 && h.seq !== 'leap'); tick++) {
+      w.step(scriptedInput());
+      if (!moved && h.seq === 'tell') {
+        Object.assign(p.pos, { x: 0, y: 4.001, z: 62 }); // (onto the platform, before its launch)
+        moved = true;
+      }
+      if (launch < 0 && h.seq === 'leap') launch = tick;
+      if (launch >= 0 && h.seq === 'leap' && h.view().strikeAim) aimAfterLaunch++;
+    }
+    console.log(`[live platform] moved ${moved}, launch at tick ${launch}, noLand ${h.noLand}, swung ${swung}, ticks with strikeAim after launch ${aimAfterLaunch}`);
+    expect(moved).toBe(true);
+    expect(launch).toBeGreaterThan(0);
+    expect(swung).toBe(false);
+    expect(aimAfterLaunch).toBe(0);
   }, 120_000);
 
   it('strikeAim on a strike opened ON FOOT (tryGroundLeap: no portal): published from its `enemyTelegraph` step, exact at the cut, ≥ 48 ticks ahead', () => {

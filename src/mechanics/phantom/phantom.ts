@@ -3485,10 +3485,16 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  tell of a strike, not a plain return, not a chain), its leap, or the step its cut executes — with the pose computed
    *  on this very step. Computed when the view is built, from the live state: no path sets or clears it. */
   huntAimOpen(): boolean {
-    if (!this.hunter || !HUNT_AIM.publish || !this.huntAimView || this.huntAimView.t !== this.huntUpdT || this.dead) return false;
+    if (!this.hunter || !HUNT_AIM.publish || !this.huntAimView || this.huntAimView.t !== this.huntUpdT) return false;
+    // (the reviewer's read of d9791eb8, 1) an EXECUTED cut's pose is a fact of its step: published through that step whatever
+    // happens to the cutter later in it (a nonlethal hit ending its recovery, its death), cleared on the next
+    if (this.huntCutStepT === this.huntUpdT) return true;
+    if (this.dead) return false;
     if (this.seq === 'tell') return !this.returnPlain && !this.snare;
-    if (this.seq === 'leap') return true;
-    return this.seq === 'recover' && this.huntCutStepT === this.huntUpdT;
+    // (2) a leap COMMITTED TO NO CUT — its line or height gone at launch (`noLand`, fixed at launch and never re-judged: it
+    // will not swing whatever he does next), or its landing taken after launch (`landBlocked`) — is no warning from that step
+    if (this.seq === 'leap') return !this.noLand && !this.landBlocked;
+    return false;
   }
   /** (the owed answer) how its last marked strike ended (null while one is open) */
   huntStrikeEnd(): 'cut' | 'his' | 'other' | null {
