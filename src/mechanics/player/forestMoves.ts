@@ -15,9 +15,9 @@ import { inp } from './testkit';
 
 export type MoveName = 'jump' | 'double jump' | 'dash' | 'wall kick' | 'repeated jump' | 'charged spin' | 'second swing' | 'slide jump' | 'mid-air turn' | 'back off a ledge' | 'Phase' | 'foothold restart' | 'run-up along the edge' | 'third swing';
 export type Tally = Map<MoveName, number>;
-/** SPIN=0: no charged spin and no swing in the air. The user has decided the air spin (and the air swipe) will give no height
- *  (2026-12-22, `rn/combat-air-float`): until that is built, a search leaves them out — and says so. */
-const NO_SPIN = ((globalThis as unknown as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {}).SPIN === '0';
+/** On rn/combat-air-float (392bfd10) the charged spin and the air swipe give no height, only a slower fall: every search keeps
+ *  them in (the movement coder). NOSPIN=1 leaves them out. (SPIN=0, for levels built before it, is not read here.) */
+const NO_SPIN = ((globalThis as unknown as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {}).NOSPIN === '1';
 const dry = (g: Plan): Plan => (NO_SPIN ? { ...g, atk: [] } : g);
 export function realKit(all: boolean): PlayerCombatModule { const k = createCombatKit(); if (all) for (const a of ['berserk', 'fire', 'phase'] as const) k.combat.ab.grant(a); return k.combat; }
 
