@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { bossExitProblems } from '../../game/shrineBarriers';
+import { fortBenchLevel } from '../../mechanics/bandit/fortBench';
 import { buildJourney } from '../ascent/journey';
 import { BOSS_EXITS, BOSS_EXITS_ON, exitsOf } from './bossExits';
 
@@ -32,4 +33,7 @@ describe("the bosses' exits", () => {
       expect(at(93)).toBeGreaterThan(named('Gorge shrine'));
       expect(at(93)).toBeLessThan(named('the forest clearing'));
     }, T);
+  it("the King's measured fights keep their men: he, his three bandits and his fort's three archers, not the two at the stairs' foot", () => {
+    expect(fortBenchLevel().spawns.enemies.map((e) => e.id).sort((a, b) => a - b)).toEqual([113, 114, 115, 116, 117, 118, 900]);
+  }, T);
 });
