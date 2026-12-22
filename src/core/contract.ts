@@ -703,11 +703,12 @@ export interface Fort {
  *  GEOMETRY: world-space metres; points are feet poses; ids are unique and stable within a level. `near` and `landing` are
  *  closed boxes whose XZ footprints are disjoint, edges included; their Y bands are [floor − 0.5, floor + 3], the floor
  *  being `rise[0].y` for `near` and `lipY` for `landing`.
- *  THE TRAIL (render, always there): along `rise`, then straight from `step.from` to `step.to`, the brightest part. It
- *  flares only for the crossing named by `CharacterView.crossingReady`; renderers never infer that from velocity, timers or
- *  interpolation. The segment illustrates the tested jump; it does not set the power's range.
- *  Drawn only for a player on the near side: hidden while he stands on `landing` or in `beyond`, or is past the `curtain`,
- *  because from there it shows a jump that would put him in the spray.
+ *  THE TRAIL (render): along `rise`, then straight from `step.from` to `step.to`, the brightest part. The segment
+ *  illustrates the tested jump; it does not set the power's range. Drawn while the player's `pos` is on the approach side of
+ *  the DIVIDING PLANE, in the air and before the jump alike, wherever he is; hidden on or beyond it, because from there it
+ *  shows a jump that would put him in the spray. The plane is vertical, square to the horizontal direction from `rise[0]` to
+ *  `step.to`, through the XZ centre of `curtain`, or of the step's segment without one. `CharacterView.crossingReady` only
+ *  makes a drawn trail flare; renderers never infer that from velocity, timers or interpolation.
  *  THE HINT: `GameEvents.hint`.
  *  CROSSED: latched when he arrives on the ground inside `landing`, saved with the run by id; going back to `near` does not
  *  unset it. At a spawn or a resume it is also latched when his grounded pose lies in one of the `beyond` boxes. */
@@ -721,8 +722,9 @@ export interface Crossing {
   landing: Box3;
   /** The jump's arc in travel order, ≥ 2 points: from a grounded take-off inside `near` to its top, exactly `step.from`. */
   rise: Vec3[];
-  /** Where the power's step starts and ends, level. `to` is beyond `curtain`, at least 0.3 m clear of it, and his own fall
-   *  carries him on from there onto `landing`; without a curtain it is inside `landing`'s footprint. */
+  /** Where the power's step starts and ends, level. `to` is beyond `curtain`, his body box there at least 0.3 m
+   *  clear of it in XZ, and his own fall carries him on from there onto `landing`; without a curtain it is inside `landing`'s
+   *  footprint. */
   step: { from: Vec3; to: Vec3 };
   /** The height of `landing`'s floor. */
   lipY: number;
@@ -1027,12 +1029,12 @@ export interface CharacterView {
   /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
   presence?: number;
   /** PLAYER only: the id of the crossing (`Level.crossings`) whose trail flares now, telling him to press the power. It leads
-   *  the window, because he reacts to it: true from 0.1 s before a press would carry him over (Movement's measured lead, for a
-   *  press 0.15 to 0.45 s after the flare) until a press now no longer would. "Would carry him over": airborne from that
-   *  crossing's `near`, feet at or above its `lipY`, a fresh directional press with the current input commits at once under
-   *  the ordinary combat and movement rules, and its step crosses `curtain` and ends with his body box at least 0.3 m clear
-   *  of it in XZ, from where he falls onto `landing`; without a curtain, it ends over walkable ground inside `landing`.
-   *  Published by the simulation; absent = no flare. */
+   *  the window by 0.1 s (Movement's measured lead), because he reacts to it. THE TEST, on every step while he is airborne
+   *  from that crossing's `near` with his feet at or above its `lipY`: hold his current input and camera yaw, and try a fresh
+   *  directional press of the power now and on each of the next six fixed steps, under the ordinary combat and movement rules.
+   *  It is true if one of them commits at once, ends its step with his body box at least 0.3 m clear of `curtain` in XZ (if
+   *  there is one), and then, the same movement input held and nothing else pressed, his first ground contact is inside
+   *  `landing`, before any return or death. Published by the simulation; absent = no flare. */
   crossingReady?: number;
   /** True while the actor cannot be targeted (a phantom phased out with no possible strike: alive and counted; it
    *  re-enters the fight only by an ordinary marked arrival, though it may rematerialize unmarked when its fight ends
@@ -1715,14 +1717,18 @@ export interface GameEvents {
   abilityLocked: { id: AbilityId };
   /** The hint at a crossing (`Crossing.id`). Published at the end of a sim step, per crossing, when `stage` or `lacksPower`
    *  changes, or for `firstFall`. The HUD, touch and VFX read this alone and decide nothing.
-   *    0  hide. Whenever he is not alive and on the ground inside `near`, or a living hostile is alert. Emitted on every
-   *       change from visible to hidden, death included; a respawn clears a visible hint; a load starts hidden.
-   *    1  the line, with his own key for the power: eligible, not crossed yet.
-   *    2  the line and the ghost: eligible, the power unlocked, and two falls counted, crossed before or not.
-   *  A FALL is one `playerReturned` ('water' or 'hazard') during a jump launched from `near`, before he lands or dies; the
-   *  curtain's return is one. A successful crossing resets the count, a death keeps it, a load resets it.
-   *  `firstFall`: a one-shot notice on the run's first such return, emitted even when `stage` did not change; never kept as
-   *  display state. Its words suit both kinds of return.
+   *  ELIGIBLE = alive, on the ground inside `near`, and no living hostile alert. The stages, first match wins:
+   *    0  hide: not eligible.
+   *    2  the line and the ghost: the power is unlocked and at least two falls are counted, crossed before or not.
+   *    1  the line, with his own key for the power: not crossed yet.
+   *    0  otherwise.
+   *  0 is emitted on every change from visible to hidden, death included; a respawn clears a visible hint; a load starts
+   *  hidden.
+   *  A FALL is one `playerReturned` ('water' or 'hazard') during a jump launched from `near`, before he lands or dies; it
+   *  uses that jump up, and the curtain's return is one. A successful crossing resets the count, a death keeps it, a load
+   *  resets it: falls are not saved.
+   *  `firstFall`: a one-shot notice on the first such return since the run was loaded (so it can repeat after a reload),
+   *  emitted even when `stage` did not change; never kept as display state. Its words suit both kinds of return.
    *  `lacksPower`: only on a visible hint, when he has not won the power (a practice start): the line says whose it is. */
   hint: { id: number; stage: 0 | 1 | 2; lacksPower?: true; firstFall?: true };
   checkpoint: { id: number; pos: Vec3 };
