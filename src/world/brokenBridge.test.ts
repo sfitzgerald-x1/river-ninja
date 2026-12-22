@@ -1,151 +1,157 @@
-// THE BROKEN BRIDGE (`addBrokenBridge`), on a gorge cut here with the terrain coder's rims (x 58 and 102) into the built valley's
-// raised ground, until his own is in the build; seed 1, or 1–12 with `JOURNEY_LONG=1`:
-//  - every length is the number given, whatever they are (three layouts), the two decks level, the pier as high over them as asked, each half's deck as long
-//    as asked;
-//  - the pier's eastern edge is one the real player grabs and pulls himself up by;
-//  - nothing else stands in the gorge beside it;
-//  - the REAL player sprints from the bank out along each half, down the middle and along both edges: onto it without a stop, at
-//    full speed at its end, never through it; and off its end without a jump he drops into the gorge.
-//  - A FALL PUTS HIM BACK ON THE HALF HE CAME FROM: from the east half he drops into the first gap, and from the pier into the
-//    second; both times the gorge's boundary water returns him, unhurt, to the east half. (And from the west half, to the west.)
-// Whether a gap can be crossed, and by what, is the movement coder's to measure.
+// THE BROKEN BRIDGE (`addBrokenBridge`) as the built valley has it, over the terrain coder's gorge; seed 1, or 1–12 with
+// `JOURNEY_LONG=1`:
+//  - its lengths are the numbers given, and other numbers move only the two ends; the halves are level and one step from their banks;
+//  - nothing solid stands in the gorge beside it;
+//  - THE RECORD fits what is built: the hint ground on the east half, the path from the take-off to the step, the step ending past
+//    the west half's end and over it;
+//  - the REAL player sprints out along each half, down the middle and along both edges: onto it without a stop, at full speed at
+//    its end, never through it;
+//  - HE GETS ACROSS BOTH WAYS without Phase, by a sprint, a double jump and a dash: the way on is open. The gap alone is NO LOCK:
+//    when the wall of spray is in, this row turns round;
+//  - A FALL puts him back on the half he left, at most 10 m from its end, facing the gap, unhurt: by a walk off the end, a short jump, and a
+//    full sprint.
 import { describe, expect, it } from 'vitest';
-import type { Action, Level } from '../core/contract';
+import type { Action } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput } from '../core/input';
+import { forwardFromYaw } from '../core/math';
 import { Sim } from '../core/sim';
 import { createPlayer } from '../mechanics/player';
 import { inp } from '../mechanics/player/testkit';
 import { buildJourney } from './ascent/journey';
-import { addBrokenBridge, BROKEN_BRIDGE, type BrokenBridge, FOREST_BRIDGES_OF } from './forestBridges';
+import { addBrokenBridge, BROKEN_BRIDGE, BROKEN_BRIDGE_OF } from './forestBridges';
 import { longForm } from './journey/mode';
+import { gorgeEast } from './valleyGorge';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
-const RIMS = { west: 58, east: 102 };
-const LAYOUTS: Record<string, BrokenBridge> = {
-  shipped: BROKEN_BRIDGE,
-  'no pier, one 28 m gap': { ...BROKEN_BRIDGE, deck: { east: 8.5, west: 9 }, east: 8, firstGap: 28, pier: null, secondGap: 0 },
-  'a thin low pier': { ...BROKEN_BRIDGE, deck: { east: 10, west: 8 }, east: 3, firstGap: 12.5, pier: { x: 1.2, z: 3, over: -0.8 }, secondGap: 22 },
-};
-
-/** the valley with a plain gorge under the bridge's site and no whole bridge there */
-function gorge(seed: number): Level {
-  const L = buildJourney(seed);
-  const upper = new Set((FOREST_BRIDGES_OF.get(L) ?? []).filter((b) => b.box.min.z > 658).map((b) => b.solid));
-  L.solids = L.solids.filter((s) => !upper.has(s.id) && !(s.box.max.z > 680 && s.box.min.z < 716 && s.box.max.x > 54 && s.box.min.x < 106));
-  const t = L.terrain;
-  for (let z = 682; z <= 712; z += t.cellSize)
-    for (let x = RIMS.west + t.cellSize; x < RIMS.east; x += t.cellSize) t.heights[Math.round((z - t.originZ) / t.cellSize) * t.cols + Math.round((x - t.originX) / t.cellSize)] = 60;
-  L.rivers = L.rivers.filter((r) => !r.points.some((p) => p.y > 680 && p.y < 716 && p.x > 60 && p.x < 100));
-  // (its banks flat behind both rims, as the terrain coder makes them)
-  for (let z = 686; z <= 696; z += t.cellSize)
-    for (const x of [48, 50, 52, 54, 56, 58, 102, 104, 106, 108, 110, 112]) t.heights[Math.round((z - t.originZ) / t.cellSize) * t.cols + Math.round((x - t.originX) / t.cellSize)] = 74.8;
-  // (its boundary water, as the terrain coder's: from just inside the rims, 0.6 m under the surface)
-  L.zones.push({ id: Math.max(...L.zones.map((z) => z.id)) + 1, kind: 'deepWater', box: { min: { x: RIMS.west + 1, y: 57, z: 683 }, max: { x: RIMS.east - 1, y: 61, z: 711 } }, tag: 'valley gorge' });
-  L.spawns.enemies = [];
-  return L;
-}
+const EAST = gorgeEast(691);
+const B = BROKEN_BRIDGE;
 
 describe('the broken bridge', () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, { timeout: 1_200_000 }, () => {
+      const L = buildJourney(seed);
+      L.spawns.enemies = [];
+      const b = BROKEN_BRIDGE_OF.get(L)!;
+      expect(b).toBeTruthy();
       const bad: string[] = [];
-      const ground = gorge(seed);
-      for (const [name, B] of Object.entries(LAYOUTS)) {
-        const L = structuredClone(ground);
-        const n = L.solids.length;
-        const b = addBrokenBridge(L, RIMS, B);
-        const mine = L.solids.slice(n);
-        const say = (m: string) => bad.push(`${name}: ${m}`);
-        const near = (p: number, q: number) => Math.abs(p - q) < 1e-9;
-        const wood = mine.filter((s) => s.material === 'wood');
-        const west = b.westEnd - Math.min(...wood.map((s) => s.box.min.x));
-        const east = Math.max(...wood.map((s) => s.box.max.x)) - b.eastEnd;
-        if (!near(RIMS.east - b.eastEnd, B.east)) say('the east half does not reach as asked');
-        if (B.pier) {
-          const q = mine.find((s) => s.tag === 'broken-bridge-pier')!.box;
-          if (!near(b.eastEnd - q.max.x, B.firstGap) || !near(q.min.x - b.westEnd, B.secondGap)) say(`the gaps are ${(b.eastEnd - q.max.x).toFixed(2)} and ${(q.min.x - b.westEnd).toFixed(2)}`);
-          if (!near(q.max.x - q.min.x, B.pier.x) || !near(q.max.z - q.min.z, B.pier.z) || !near(q.max.y - b.top, B.pier.over)) say('the pier is not the size asked');
-          if (q.min.y > 60) say('the pier hangs over the bed');
-        } else if (!near(b.eastEnd - b.westEnd, B.firstGap) || mine.some((s) => s.material === 'stone')) say('no single gap as asked');
-        if (west < B.deck.west - 1e-9 || east < B.deck.east - 1e-9) say(`only ${west.toFixed(1)} / ${east.toFixed(1)} m of deck`);
-        if (new Set(wood.map((s) => s.box.max.y)).size !== 1) say('the halves are not level');
-        const other = L.solids.slice(0, n).filter((s) => s.box.max.x > RIMS.west + 0.1 && s.box.min.x < RIMS.east - 0.1 && s.box.max.z > 684 && s.box.min.z < 698);
-        if (other.length) say(`beside it stands ${other.map((s) => `${s.tag} #${s.id}`).join(', ')}`);
-        if (Math.max(...b.steps) > 0.34) say(`a step of ${Math.max(...b.steps).toFixed(2)} m onto a half`);
-        if (B !== BROKEN_BRIDGE) continue;
-        const sim = new Sim(L);
-        const p = createPlayer({ spawn: { x: 0, y: 200, z: 0 }, yaw: 0, maxHp: 999 });
-        sim.add(p);
-        const speeds: string[] = [];
-        for (const dir of [1, -1])
-          for (const dz of [0, -1.5, 1.5]) {
-            const start = dir > 0 ? b.westEnd - west - 6 : b.eastEnd + east + 6;
-            const end = dir > 0 ? b.westEnd : b.eastEnd;
-            p.respawn({ x: start, y: sim.physics.groundHeight(start, 691 + dz).y + 0.02, z: 691 + dz }, sim.context(emptyInput(), FIXED_DT));
-            for (let k = 0; k < 6; k++) sim.step(emptyInput(), FIXED_DT);
-            let slow = 0;
-            let at = 0;
-            let k = 0;
-            for (; k < 300 && (end - p.pos.x) * dir > 0; k++) {
-              sim.step(inp({ yaw: (dir * Math.PI) / 2, down: ['forward', 'sprint'] as Action[] }), FIXED_DT);
-              if (k > 40 && Math.abs(p.vel.x) < 8) slow++;
-              if ((end - p.pos.x) * dir > 0.4) at = Math.abs(p.vel.x);
-              if ((end - p.pos.x) * dir < west - 1 && p.pos.y < b.top - 0.1 && (end - p.pos.x) * dir > 0.4) bad.push(`through the deck at x ${p.pos.x.toFixed(1)}`);
-            }
-            if (k >= 300 || slow) bad.push(`the run ${dir > 0 ? 'east' : 'west'} along z ${691 + dz}: ${k >= 300 ? `stopped at x ${p.pos.x.toFixed(1)}` : `slowed for ${slow} ticks`}`);
-            speeds.push(at.toFixed(1));
-            let low = Infinity;
-            for (let j = 0; j < 240 && low > b.top - 5; j++) {
-              sim.step(inp({ yaw: (dir * Math.PI) / 2, down: ['forward'] as Action[] }), FIXED_DT);
-              low = Math.min(low, p.pos.y);
-            }
-            if (low > b.top - 5) bad.push(`he ran off the ${dir > 0 ? 'west' : 'east'} half and never fell: lowest ${low.toFixed(1)}`);
-          }
-        // THE PIER's EASTERN EDGE: from the air beside it, his head just under its top, he holds forward and climbs up
-        const pierTop = b.top + B.pier!.over;
-        let climbed = false;
-        {
-          p.respawn({ x: b.eastEnd + 1.5, y: b.top + 0.02, z: 691 }, sim.context(emptyInput(), FIXED_DT));
-          for (let k = 0; k < 10; k++) sim.step(emptyInput(), FIXED_DT);
-          sim.step(inp({ yaw: -Math.PI / 2, down: ['forward', 'jump'] as Action[], pressed: ['jump'] as Action[] }), FIXED_DT);
-          Object.assign(p.pos, { x: b.pier![1] + 0.8, y: pierTop - 1.7, z: 691 });
-          for (let k = 0; k < 150 && !climbed; k++) {
-            const hang = p.motor.mode === 'ledgeHang';
-            sim.step(inp({ yaw: -Math.PI / 2, down: ['forward', ...(k < 20 || hang ? (['jump'] as Action[]) : [])], pressed: hang && k % 10 === 0 ? (['jump'] as Action[]) : [] }), FIXED_DT);
-            climbed = p.motor.grounded && Math.abs(p.pos.y - pierTop) < 0.1 && p.pos.x < b.pier![1] + 0.36;
-          }
-          if (!climbed) say(`he does not get up the pier's eastern edge: ${p.motor.mode} at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)})`);
-        }
-        // THE RETURN
-        const returned: { x: number; reason: string }[] = [];
-        sim.events.on('playerReturned', (e) => returned.push({ x: e.pos.x, reason: e.reason }));
-        const fallFrom = (name2: string, stand: number, over: number | null, off: number, back: (x: number) => boolean) => {
-          p.respawn({ x: stand, y: b.top + 0.02, z: 691 }, sim.context(emptyInput(), FIXED_DT));
-          for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
-          const hp = p.hp();
-          if (over !== null) {
-            // (set down on the pier from the air: whether he can jump to it is not this test's question)
-            Object.assign(p.pos, { x: over, y: pierTop + 0.6, z: 691 });
-            for (let k = 0; k < 60; k++) sim.step(emptyInput(), FIXED_DT);
-            if (!p.motor.grounded || Math.abs(p.pos.x - over) > 0.6) say(`${name2}: he does not stand on the pier (x ${p.pos.x.toFixed(1)}, y ${p.pos.y.toFixed(1)})`);
-          }
-          returned.length = 0;
-          for (let k = 0; k < 600 && !returned.length; k++) sim.step(inp({ yaw: (off * Math.PI) / 2, down: ['forward'] as Action[] }), FIXED_DT);
-          if (!returned.length) say(`${name2}: no return, at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
-          else if (!back(returned[0].x)) say(`${name2}: put back at x ${returned[0].x.toFixed(1)}`);
-          if (p.hp() !== hp) say(`${name2}: it cost him ${hp - p.hp()}`);
-          return `${name2} → x ${returned[0]?.x.toFixed(1)}`;
-        };
-        const onEast = (x: number) => x >= b.eastEnd;
-        const falls = [
-          fallFrom('off the east half', b.eastEnd + 3, null, -1, onEast),
-          fallFrom('off the pier, west', b.eastEnd + 3, (b.pier![0] + b.pier![1]) / 2, -1, onEast),
-          fallFrom('off the pier, east', b.eastEnd + 3, (b.pier![0] + b.pier![1]) / 2, 1, onEast),
-          fallFrom('off the west half', b.westEnd - 3, null, 1, (x) => x <= b.westEnd),
-        ];
-        console.log(`BROKEN BRIDGE seed ${seed}: west half to x ${b.westEnd}, pier x ${b.pier?.join(' … ')}, east half from x ${b.eastEnd}; decks ${west.toFixed(1)} / ${east.toFixed(1)} m, top ${b.top}, ${b.steps.map((q) => q.toFixed(2)).join(' / ')} m over the banks; at the end he runs ${speeds.join(', ')} m/s; up the pier's edge (${B.pier!.over} m over the deck): ${climbed ? 'yes' : 'NO'}; falls: ${falls.join(', ')}`);
+      const say = (m: string) => void (bad.length < 40 && bad.push(m));
+      const mine = L.solids.filter((s) => b.solids.includes(s.id));
+      if (EAST - b.east.end !== B.reach || b.east.end - b.west.end !== B.gap) say(`the gap runs x ${b.west.end} … ${b.east.end}`);
+      if (Math.max(b.steps.west, b.steps.east) > 0.3) say(`steps of ${b.steps.west.toFixed(2)} / ${b.steps.east.toFixed(2)} m onto the halves`);
+      if (mine.length !== 4 || mine.some((s) => s.box.max.y !== b.top)) say(`${mine.length} pieces, not all level`);
+      const others = L.solids.filter((s) => !mine.includes(s) && s.box.max.x > b.rims.west + 0.1 && s.box.min.x < EAST - 0.1 && s.box.max.z > 686 && s.box.min.z < 698);
+      if (others.length) say(`beside it stands ${others.map((s) => `${s.tag} #${s.id}`).join(', ')}`);
+      {
+        const M = { ...L, zones: [...L.zones], decor: [...L.decor], solids: L.solids.filter((s) => !b.solids.includes(s.id)) };
+        const other = addBrokenBridge(M, { east: EAST }, { ...B, reach: 6, gap: 20.5 });
+        if (other.east.end !== EAST - 6 || other.west.end !== EAST - 26.5 || other.top !== b.top || other.west.bank !== b.west.bank || other.east.bank !== b.east.bank) say('other lengths move more than the two ends');
+        expect(() => addBrokenBridge(M, { east: EAST }, { ...B, gap: 40 })).toThrow(/past the west one/);
       }
+      // THE RECORD
+      const c = b.crossing;
+      const inHint = (q: { x: number; y: number; z: number }) => q.x >= c.hint.min.x && q.x <= c.hint.max.x && q.y >= c.hint.min.y && q.y <= c.hint.max.y && q.z >= c.hint.min.z && q.z <= c.hint.max.z;
+      if (!inHint(c.takeOff) || c.hint.min.x < b.east.end || c.hint.max.x > b.east.bank) say('the record: the hint ground is not on the east half, or the take-off not in it');
+      if (c.path.some((q, k) => k > 0 && q.x >= c.path[k - 1].x)) say('the record: the path turns back');
+      if (c.lip.x !== b.west.end || c.step.to.x > c.lip.x - 0.4 || c.step.to.y < c.lip.y) say(`the record: the step ends at (${c.step.to.x}, ${c.step.to.y}), the edge is (${c.lip.x}, ${c.lip.y})`);
+
+      const sim = new Sim(L);
+      const p = createPlayer({ spawn: { x: 0, y: 200, z: 0 }, yaw: 0, maxHp: 999 });
+      sim.add(p);
+      const returned: { x: number }[] = [];
+      sim.events.on('playerReturned', (e) => returned.push({ x: e.pos.x }));
+      const put = (x: number, z: number, settle = 10) => {
+        p.respawn({ x, y: sim.physics.groundHeight(x, z).y + 0.02, z }, sim.context(emptyInput(), FIXED_DT));
+        for (let k = 0; k < settle; k++) sim.step(emptyInput(), FIXED_DT);
+        returned.length = 0;
+      };
+      const sides = [
+        { name: 'west', dir: -1, start: EAST + 5, half: b.east, goal: b.west.end },
+        { name: 'east', dir: 1, start: b.rims.west - 5, half: b.west, goal: b.east.end },
+      ];
+      const speeds: string[] = [];
+      const over: string[] = [];
+      const falls: string[] = [];
+      for (const { name, dir, start, half, goal } of sides) {
+        const yaw = (dir * Math.PI) / 2;
+        const out = () => (p.pos.x - half.end) * dir;
+        for (const dz of [0, -1.5, 1.5]) {
+          // THE RUN OUT
+          put(start, 691 + dz);
+          let at = 0;
+          let k = 0;
+          let top = 0;
+          const slow: string[] = [];
+          for (; k < 400 && out() < 0; k++) {
+            sim.step(inp({ yaw, down: ['forward', 'sprint'] as Action[] }), FIXED_DT);
+            // (slowed: a loss of speed, wherever he is on his way up to a full sprint)
+            const v = p.vel.x * dir;
+            top = Math.max(top, v);
+            if (v < top - 1) slow.push(`${v.toFixed(1)} m/s at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
+            if (out() < -0.4) {
+              at = Math.abs(p.vel.x);
+              if ((p.pos.x - half.bank) * dir > 1 && p.pos.y < b.top - 0.1) say(`through the deck at x ${p.pos.x.toFixed(1)}`);
+            }
+          }
+          if (k >= 400) say(`going ${name} along z ${691 + dz}: stopped at x ${p.pos.x.toFixed(1)}`);
+          else if (slow.length) say(`going ${name} along z ${691 + dz}: slowed for ${slow.length} ticks, ${slow[0]} … ${slow[slow.length - 1]}`);
+          speeds.push(at.toFixed(1));
+          // ACROSS
+          const tally: Record<string, number> = {};
+          for (const dash of [false, true])
+            for (const vy of [1, -2, -5]) {
+              put(start, 691 + dz);
+              let jumps = 0;
+              let dashed = false;
+              let there = false;
+              for (let q = 0; q < 500 && !there && !returned.length; q++) {
+                const a = jumps === 0 && out() > -0.8;
+                const c2 = jumps === 1 && p.vel.y < vy && out() > 1;
+                const d = dash && !dashed && jumps === 2 && p.vel.y < -2;
+                if (a || c2) jumps++;
+                if (d) dashed = true;
+                const hang = p.motor.mode === 'ledgeHang';
+                sim.step(inp({ yaw, down: ['forward', 'sprint', ...(jumps ? ['jump'] : [])] as Action[], pressed: [...(a || c2 || (hang && q % 10 === 0) ? ['jump'] : []), ...(d ? ['dodge'] : [])] as Action[] }), FIXED_DT);
+                there = p.motor.grounded && (p.pos.x - goal) * dir > -0.4 && p.pos.y > b.top - 0.1;
+              }
+              const key = dash ? 'double jump + dash' : 'double jump';
+              tally[key] = (tally[key] ?? 0) + (there ? 1 : 0);
+            }
+          if (tally['double jump + dash'] < 3) say(`going ${name} along z ${691 + dz}: ${tally['double jump + dash']} of 3 across by a double jump and a dash`);
+          over.push(`${name} z ${691 + dz}: ${Object.entries(tally).map(([m, n]) => `${m} ${n}/3`).join(', ')}`);
+        }
+        // THE FALLS
+        for (const what of ['a walk off the end', 'one short jump', 'a full sprint off the end'] as const) {
+          // (the sprint is held to the last: on the water he would run on, over any zone that stops under the surface)
+          const jump = what === 'one short jump';
+          const sprint = what.startsWith('a full sprint');
+          put(sprint ? start : half.end - dir * 7, 691, 30);
+          const hp = p.hp();
+          let ticks = 0;
+          let off = 0;
+          for (let k = 0; k < 900 && !returned.length; k++) {
+            const leap = jump && out() > -1;
+            sim.step(inp({ yaw, down: leap ? [] : sprint ? ['forward', 'sprint'] : ['forward'], pressed: leap && !off ? ['jump'] : [] }), FIXED_DT);
+            if (leap) off = 1;
+            if (out() > 0) ticks++;
+          }
+          if (!returned.length) {
+            say(`going ${name}, ${what}: no return, at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)})`);
+            continue;
+          }
+          for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
+          const back = -out();
+          if (back < 0 || back > 10 || Math.abs(p.pos.y - b.top) > 0.1) say(`going ${name}, ${what}: put back ${back.toFixed(1)} m from the end, at height ${p.pos.y.toFixed(1)}`);
+          if (forwardFromYaw(p.yaw).x * dir < 0.7) say(`going ${name}, ${what}: put back facing away`);
+          if (p.hp() !== hp) say(`going ${name}, ${what}: it cost him ${hp - p.hp()}`);
+          if (ticks > 180) say(`going ${name}, ${what}: ${(ticks / 60).toFixed(1)} s until he was back`);
+          falls.push(`${name}, ${what} → ${back.toFixed(1)} m from the end after ${(ticks / 60).toFixed(1)} s`);
+        }
+      }
+      console.log(
+        `BROKEN BRIDGE seed ${seed}: west half x ${b.west.bank} … ${b.west.end}, gap ${B.gap} m, east half x ${b.east.end} … ${b.east.bank}, top ${b.top}, ${b.steps.west.toFixed(2)} / ${b.steps.east.toFixed(2)} m over the banks; ` +
+          `at the ends he runs ${speeds.join(', ')} m/s\n  across without Phase: ${over.join('; ')}\n  falls: ${falls.join('; ')}; faults ${bad.length}`,
+      );
       expect(bad).toEqual([]);
     });
 });

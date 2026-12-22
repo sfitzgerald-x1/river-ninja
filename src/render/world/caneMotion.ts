@@ -5,6 +5,8 @@ import type { forestScarf } from '../ink/forest';
 
 type Player = Pick<CharacterView, 'pos'|'vel'|'anim'>;
 type Scarf = ReturnType<typeof forestScarf.get>;
+type Arrival = Pick<CharacterView,'ninjaClass'|'snowAssassin'|'summonedBy'|'shadow'|'strikeAim'|'pos'>;
+const wakeRadius=1.5, hold=Math.fround(.8);
 const cell=(x:number,z:number)=>Math.floor(x/4)+Math.floor(z/4)*65536;
 const maxWidth=1.9, shaft=.116, bow=.12;
 const omega=24;
@@ -29,6 +31,8 @@ class Envelope {
  * The geometry and both GPU draws share the same instance order. */
 export class CaneMotion {
   readonly offset:T.InstancedBufferAttribute;
+  readonly powder:T.InstancedBufferAttribute;
+  private readonly arrivals:Vec3[]=[];
   private readonly bins=new Map<number,number[]>();
   private readonly active=new Set<number>();
   private readonly velocity:Float32Array;
@@ -42,6 +46,7 @@ export class CaneMotion {
   constructor(readonly roots:Float32Array) {
     const values=new Float32Array(roots.length);
     this.velocity=new Float32Array(roots.length/2);
+    this.powder=new T.InstancedBufferAttribute(new Float32Array(roots.length/4),1).setUsage(T.DynamicDrawUsage);
     for(let i=0;i<roots.length;i+=4) {
       const key=cell(roots[i],roots[i+2]), bin=this.bins.get(key);
       if(bin) bin.push(i); else this.bins.set(key,[i]);
@@ -68,7 +73,7 @@ export class CaneMotion {
     return d;
   }
 
-  update(hero:Player|undefined, scarf:Scarf, dt:number) {
+  update(hero:Player|undefined, scarf:Scarf, dt:number, actors?:readonly Arrival[], eye?:Vec3) {
     this.count=0;
     if(hero) {
       const {pos,vel,anim}=hero, speed=Math.hypot(vel.x,vel.z);
@@ -97,21 +102,53 @@ export class CaneMotion {
         if(j%8===0 || j===p.length-1) this.include(p[j]);
       }
     }
+    // The tell opens on the burst, before the body finishes fading in.
+    // Follow actual feet through the leap, never the predicted landing.
+    this.arrivals.length=0;
+    if(actors) for(const a of actors) {
+      if(a.ninjaClass!=='phantom' || !a.snowAssassin || !a.strikeAim || a.shadow || a.summonedBy!==undefined) continue;
+      this.arrivals.push(a.pos); this.include(a.pos);
+    }
+    const bodyCount=this.count;
     const t=T.MathUtils.clamp(dt,0,.1), decay=Math.exp(-omega*t);
     const out=this.offset.array, v=this.velocity;
-    let first=Infinity, last=-1;
+    let first=Infinity, last=-1, shedFirst=Infinity, shedLast=-1;
     for(const i of this.active) {
       const x=this.roots[i], z=this.roots[i+2], j=i/2;
+      this.count=bodyCount;
+      let nearest:Vec3|undefined, best=wakeRadius*wakeRadius;
+      for(const p of this.arrivals) {
+        const dd=(x-p.x)**2+(z-p.z)**2;
+        if(dd>=wakeRadius*wakeRadius) continue;
+        // Include all overlapping arrivals in the same clearance solve.
+        this.add(p,p,1.1);
+        if(dd<best) { best=dd; nearest=p; }
+      }
+      const slot=i/4, age=this.powder.getX(slot);
+      // One spill per disturbance, then slowly reveal the remaining snow.
+      const nextAge=Math.fround(nearest?Math.min(hold,(age>hold?0:age)+t):
+        age===0 || age+t>=1.6?0:age+t);
+      if(nextAge!==age) {
+        this.powder.setX(slot,nextAge);
+        shedFirst=Math.min(shedFirst,slot);shedLast=Math.max(shedLast,slot);
+      }
       const d=this.clearance(x,z);
       // The entire shaft fits in this envelope: 11.5 cm radius, plus
       // 12 cm of additional bow. Fold sprays around their attached node.
       const pressure=Math.max(0,shaft+bow+.16-d);
       let ax=0,az=0;
       if(pressure) {
-        let dot=hero ? (x-hero.pos.x)*this.nx+(z-hero.pos.z)*this.nz : 0;
-        if(Math.abs(dot)<.1) dot=out[i]*this.nx+out[i+1]*this.nz;
+        let nx=this.nx,nz=this.nz;
+        // Split across the view, not down its axis in front of the chest.
+        if(nearest && eye) {
+          const rx=nearest.z-eye.z,rz=eye.x-nearest.x,len=Math.hypot(rx,rz);
+          if(len>.001) { nx=rx/len;nz=rz/len; }
+        }
+        const centre=nearest??hero?.pos;
+        let dot=centre ? (x-centre.x)*nx+(z-centre.z)*nz : 0;
+        if(Math.abs(dot)<.1) dot=out[i]*nx+out[i+1]*nz;
         const side=dot ? Math.sign(dot) : this.roots[i+3]<.5 ? -1 : 1;
-        ax=this.nx*side; az=this.nz*side;
+        ax=nx*side; az=nz*side;
       }
       // Exact critical response. Clamp residual velocity when unloaded so
       // neither axis can overshoot rest and flutter back through the scarf.
@@ -144,12 +181,20 @@ export class CaneMotion {
       // restoring the spray, even when only its outside leaves approach.
       const lean=T.MathUtils.smoothstep(room,maxWidth+bow,maxWidth+bow+1.1);
       const width=Math.fround(Math.min(maxWidth,room-bow-1.1*lean));
-      if(!dx && !dz && lean===1) this.active.delete(i);
+      if(!dx && !dz && lean===1 && !nextAge) this.active.delete(i);
       // Compare at attribute precision. Unchanged rest widths (notably 1.9)
       // otherwise dirty the whole interval even while the scene is paused.
       if(out[i]===dx && out[i+1]===dz && out[i+2]===width && out[i+3]===Math.fround(lean)) continue;
       this.offset.setXYZW(i/4,dx,dz,width,lean);
       first=Math.min(first,i); last=Math.max(last,i);
+    }
+    if(shedLast>=shedFirst) {
+      const range=this.powder.updateRanges[0];
+      if(range) {
+        shedLast=Math.max(shedLast,range.start+range.count-1);shedFirst=Math.min(shedFirst,range.start);
+      }
+      this.powder.clearUpdateRanges();this.powder.addUpdateRange(shedFirst,shedLast-shedFirst+1);
+      this.powder.needsUpdate=true;
     }
     if(last>=first) {
       // One contiguous update. Retain dirty data until the next draw, even

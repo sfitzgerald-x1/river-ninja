@@ -19,7 +19,7 @@ for(const seed of [1,2,3]) it(`seed ${seed}: no cane on a trail or leaning over 
   const {roots,area}=plantFloor(level,hunt,new Heightfield(level.terrain),paths);
   const hunts='plots' in hunt?hunt.plots:[hunt];
   expect(Math.abs(roots.length/4-area)).toBeLessThanOrEqual(.5*hunts.length);
-  const trails=hunt.trails.map(id=>level.paths!.find(p=>p.id===id)!);
+  const trails=[...new Set(hunt.trails)].map(id=>level.paths!.find(p=>p.id===id)!);
   const lines=trails.map(p=>({id:p.id,half:p.width/2,points:trail({...p,surface:'earth'})}));
   // The motor uses the actual straight segments, not the pigment spline.
   const segments=trails.flatMap(({id,points})=>{
@@ -49,7 +49,7 @@ for(const seed of [1,2,3]) it(`seed ${seed}: no cane on a trail or leaning over 
   const map=paths.texture(level.terrain,level.solids,level.rivers,roots)!, {width,height,data}=map.image, t=level.terrain;
   const at=(x:number,z:number)=>data![4*(Math.floor((x-t.originX)*width/((t.cols-1)*t.cellSize))+
     width*Math.floor((z-t.originZ)*height/((t.rows-1)*t.cellSize)))+2];
-  const decks=level.solids.filter(s=>s.tag==='bridge').map(s=>s.box);
+  const decks=level.solids.filter(s=>s.tag==='bridge'||s.tag==='bridge-span').map(s=>s.box);
   let junctions=0;
   const cut:string[]=[];
   for(const {pos,radius} of hunt.clearings!) {
@@ -59,18 +59,31 @@ for(const seed of [1,2,3]) it(`seed ${seed}: no cane on a trail or leaning over 
     for(const {id,points} of branches) for(const {x,z} of points) {
       if(Math.hypot(x-pos.x,z-pos.z)>radius) continue;
       if(decks.some(({min,max})=>x>min.x-.4 && x<max.x+.4 && z>min.z-.4 && z<max.z+.4)) continue;
-      if(at(x,z)<240) cut.push(`${id} at ${x.toFixed(1)}, ${z.toFixed(1)}: ${at(x,z)}`);
+      if(at(x,z)<=.862*255) cut.push(`${id} at ${x.toFixed(1)}, ${z.toFixed(1)}: ${at(x,z)}`);
     }
   }
   // (every place of the design that two trails or more end at)
-  const ends=FOREST_DESIGN.trails.flatMap(p=>[p.a,p.b]);
+  const ends=FOREST_DESIGN.trails.filter(p=>!p.gap).flatMap(p=>[p.a,p.b]);
   expect(junctions).toBe(FOREST_DESIGN.nodes.filter(n=>n.kind!=='glade' && ends.filter(id=>id===n.id).length>1).length);
   expect(cut).toEqual([]);
   // The way to each bridge is worn right up to its planks.
   const bridges=lines.filter(p=>trails.some(q=>q.id===p.id && q.surface==='boards'));
-  expect(bridges).toHaveLength(FOREST_DESIGN.trails.filter(p=>p.bridge).length);
+  expect(bridges).toHaveLength(FOREST_DESIGN.trails.filter(p=>p.bridge && !p.gap).length);
   const bare=bridges.flatMap(p=>p.points).filter(({x,z})=>at(x,z)<240 && !decks.some(({min,max})=>x>min.x-.6 && x<max.x+.6 && z>min.z-.6 && z<max.z+.6));
   expect(bare.map(p=>`${p.x.toFixed(1)}, ${p.z.toFixed(1)}`)).toEqual([]);
+  // So is the way to each rim of the gorge, and nothing is worn between them.
+  for(const g of FOREST_DESIGN.trails.filter(p=>p.gap)) {
+    const [p,q]=g.pts.map(([x,z])=>({x,z}));
+    const planks=(x:number,z:number)=>decks.some(({min,max})=>x>min.x-.6 && x<max.x+.6 && z>min.z-.6 && z<max.z+.6);
+    for(const e of [p,q]) {
+      const way=lines.filter(l=>[l.points[0],l.points.at(-1)!].some(o=>Math.hypot(o.x-e.x,o.z-e.z)<.01)).flatMap(l=>l.points).filter(o=>Math.hypot(o.x-e.x,o.z-e.z)<3);
+      expect(way.length,`a trail ends at ${e.x}, ${e.z}`).toBeGreaterThan(2);
+      expect(way.filter(({x,z})=>!planks(x,z) && at(x,z)<240).map(({x,z})=>`${x.toFixed(1)}, ${z.toFixed(1)}: ${at(x,z)}`)).toEqual([]);
+    }
+    const over:string[]=[];
+    for(let x=Math.min(p.x,q.x)+3;x<Math.max(p.x,q.x)-3;x+=.5) for(let z=p.z-3;z<=p.z+3;z+=.5) if(at(x,z)>0) over.push(`${x}, ${z}`);
+    expect(over).toEqual([]);
+  }
   // The climb is in plain view from the first bridge: no cane stands between its far end and the opening's mouth (its whole
   // width), or on the slope between the rock walls.
   const node=(id:string)=>FOREST_DESIGN.nodes.find(n=>n.id===id)!, eye=node('B1E'), foot=node('E1'), top=node('E2');

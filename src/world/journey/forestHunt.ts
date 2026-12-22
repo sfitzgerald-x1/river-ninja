@@ -10,8 +10,8 @@
 //    hunters, when there are hunters); the main river's leg-3 ford stones (he crosses on the bridges).
 //  - BUILT from `FOREST_DESIGN`, every height read from the finished ground: the trails (`Level.paths`, `forest-trail-*`, the
 //    lit way `main`), lanterns, the glade with checkpoint 16 moved there (id kept), the hunters (each facing the entry, a
-//    `hunter-hide` thicket 3 m behind it), and the HUNT (`Level.hunts`): both banks and both levels up to the village's edge
-//    (`villageEdge`), the trails, the clearings, the glade.
+//    `hunter-hide` thicket 3 m behind it), and the HUNT (`Level.hunts`): both banks below the cliff, short of the climb
+//    (`climbEdge`), the trails, the clearings, the glade.
 //  - THE POSTS' RULES (the lead's, for lone hunters): ≥ 4 m from a drop over 2 m, ≥ 10 m from the run gap's pit, ≥ 4 m from
 //    water, ≥ 12 m from the stair's top, ≥ 15 m from the glade's edge and the Village shrine; a post that breaks one moves to
 //    the nearest lawful point within 3 m, else it is OMITTED and recorded (`checks.huntOmitted`), never thrown.
@@ -38,9 +38,11 @@ export const FOREST_HUNT = {
   trailHalf: 2.5,
   trailWidth: 3.5,
   /** the posts' rules (the lead, for lone hunters) */
-  post: { drop: 2, dropReach: 4, pit: 10, water: 4, stairTop: 12, gladeEdge: 15, shrine: 15, slope: 35, search: 3 },
+  post: { drop: 2, dropReach: 4, pit: 10, water: 4, stairTop: 12, gladeEdge: 15, shrine: 20, slope: 35, search: 3 },
   /** a hunter's hide: a thicket this far behind it, this wide */
   hide: { behind: 3, size: 5 },
+  /** the thick bamboo on the gorge's east rim: a record of its own with no hunter in it (x, z) */
+  rim: { id: 2, bounds: [[102, 696], [121, 696], [121, 748], [104, 748], [104, 714], [102, 711]] as readonly (readonly [number, number])[] },
   /** the old road's forest pieces (retired: the trails replace them) */
   roadIds: /^snow-road/,
   by: "the hunters' forest",
@@ -84,15 +86,21 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   // its outline: where the posts, trails and hides stand and what the forest retires. The HUNT's bounds run `margin` past it
   // on every closed edge, into the rock or the deep water: `huntBoundsOf` — the lead's ruling
   const water0 = new PhysicsWorld({ terrain: level.terrain, solids: [], zones: [], rivers: [...level.rivers] } as unknown as Level);
-  const reach = huntReach(level);
-  const bounds = huntBoundsOf(reach, 0);
+  // THE HUNT ENDS AT THE CLIFF (the user: "no reason to keep the bamboo thick once clearing the gorge"): its bounds are the maze
+  // below it (`huntReach`). What the old loop built is cleared on both levels all the same (`wide`), so nothing comes back above
+  const wide = huntReach(level, true);
+  const bounds = huntBoundsOf(wide, 0, true);
   const inside = (x: number, z: number) => inPolygon(bounds, x, z);
+  const clearBounds = huntBoundsOf(wide, HUNT_REACH.margin, true);
+  const reach = huntReach(level);
+  const huntFloor = huntBoundsOf(reach, 0);
+  const onFloor = (x: number, z: number) => inPolygon(huntFloor, x, z);
   const huntBounds = huntBoundsOf(reach);
   const cx = (b: { min: { x: number }; max: { x: number } }) => (b.min.x + b.max.x) / 2;
   const cz = (b: { min: { z: number }; max: { z: number } }) => (b.min.z + b.max.z) / 2;
 
   // (2) RETIRE what the old loop built on the floor
-  const rec: ForestHuntRecord = { bounds: huntBounds, floor: bounds, removed: { enemies: [], solids: [], decor: 0, bamboo: 0, buried: 0, zones: [], paths: [] }, hunters: [], omitted: [], retiredIds: [], trails: [] };
+  const rec: ForestHuntRecord = { bounds: huntBounds, floor: huntFloor, removed: { enemies: [], solids: [], decor: 0, bamboo: 0, buried: 0, zones: [], paths: [] }, hunters: [], omitted: [], retiredIds: [], trails: [] };
   const oldIds = new Set<number>(F.oldIds);
   const old = level.spawns.enemies.filter((e) => oldIds.has(e.id));
   // (the hunters take the forest phantoms' place in the enemy list: every other enemy keeps its index)
@@ -159,8 +167,10 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const buried = (d: Decor) => d.kind === 'bamboo' && !inside(d.pos.x, d.pos.z) && d.pos.y < th(d.pos.x, d.pos.z) - 0.02 && nearBounds(d.pos.x, d.pos.z);
   // (bamboo decor inside the HUNT's bounds goes — World Art's canes scatter there (the lead's canes ruling); the torii and the
   // road's lanterns by the walker's floor, as before)
-  const inHunt = (x: number, z: number) => inPolygon(huntBounds, x, z);
+  const inHunt = (x: number, z: number) => inPolygon(clearBounds, x, z);
+  // (and the stems beside the start, south of the bounds: from there both ways and both their lanterns are in view)
   const retireDecor = (d: Decor) =>
+    (d.kind === 'bamboo' && Math.hypot(d.pos.x - S0.x, d.pos.z - S0.z) <= 11) ||
     (d.kind === 'bamboo' && inHunt(d.pos.x, d.pos.z)) ||
     (inside(d.pos.x, d.pos.z) && (d.kind === 'torii' || (d.kind === 'stoneLantern' && d.tag === 'snow-road'))) ||
     buried(d);
@@ -216,8 +226,11 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
 
   // the trails — densified to 1 m where the ground under them is steeper than 40° (on a seed whose scattered ground does
   // so: seed 3's J6 → J7, the movement coder's row), each such point moved sideways (≤ 3 m) to the nearest gentler ground
-  const walkable = (pts: readonly (readonly [number, number])[]): [number, number][] => {
-    const gentle = (x: number, z: number) => hf.slopeDeg(x, z) <= 40;
+  // (`limit`: the steepest ground it may cross, deg; `room`: m to each side as gentle — the side trails go round a bank the
+  // lit way's rule would let them climb, and fall back to that rule where no such way is left)
+  const walkable = (pts: readonly (readonly [number, number])[], limit = 40, room = 0): [number, number][] => {
+    const soft = (x: number, z: number) => hf.slopeDeg(x, z) <= limit;
+    const gentle = (x: number, z: number) => soft(x, z) && (!room || (soft(x + room, z) && soft(x - room, z) && soft(x, z + room) && soft(x, z - room)));
     const steepOn = (ax: number, az: number, bx: number, bz: number) => {
       const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.25));
       for (let k = 0; k <= n; k++) if (!gentle(ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n)) return true;
@@ -239,6 +252,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       // names it)
       const way = gentleWay(ax, az, bx, bz);
       if (way) for (const q of way) out.push([r3(q[0]), r3(q[1])]);
+      else if (limit < 40) out.push(...walkable([[ax, az], [bx, bz]]).slice(1));
       else out.push([bx, bz]);
     }
     return out;
@@ -314,24 +328,29 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   };
 
   // THE LINES (the user: "path could be a bit smoother here"): the lit way is ONE curve from the stair to the village, cut at
-  // its nodes only afterwards, so no corner is left where two trails meet; a side trail runs from the way's own points. The
+  // its nodes only afterwards, so no corner is left where two trails meet, and so is the second way from the start; a side trail runs from the way's own points. The
   // bridges stay straight. `at`: where each node's clearing lies on the curve
   const at = new Map<string, [number, number]>(FOREST_DESIGN.nodes.map((n) => [n.id, [n.x, n.z]]));
   const line = new Map<string, [number, number][]>();
   const r3p = (q: readonly [number, number]): [number, number] => [r3(q[0]), r3(q[1])];
   const drawn = (t: (typeof FOREST_DESIGN.trails)[number]) => (t.bridge ? t.pts : walkable(t.pts));
-  {
-    const W = FOREST_DESIGN.litWay as readonly string[];
-    const decks = FOREST_DESIGN.trails.filter((t) => t.bridge).map((t) => t.pts);
+  for (const W of [FOREST_DESIGN.litWay, FOREST_DESIGN.secondWay] as readonly (readonly string[])[]) {
+    const second = W === (FOREST_DESIGN.secondWay as readonly string[]);
+    const decks = FOREST_DESIGN.trails.filter((t) => t.bridge && !t.gap).map((t) => t.pts);
     // (the planks and a step beyond them; past that the approach is free to bend)
     const onDeck = (x: number, z: number) => decks.some((d) => Math.abs(z - d[0][1]) < 0.01 && x > Math.min(d[0][0], d[1][0]) + 2 && x < Math.max(d[0][0], d[1][0]) - 1);
-    const raw: [number, number][] = [];
+    // (one part each side of the gorge: a curve's own ends never move, so each rim's stays on its rim)
+    const parts: [number, number][][] = [[]];
     const legs = W.slice(1).map((b, i) => ({ a: W[i], b, t: FOREST_DESIGN.trails.find((q) => (q.a === W[i] && q.b === b) || (q.a === b && q.b === W[i]))! }));
     for (const { a, t } of legs) {
-      const p = drawn(t);
-      raw.push(...(t.a === a ? p : [...p].reverse()).slice(raw.length ? 1 : 0));
+      const p = second ? walkable(t.pts, 27, 1.5) : drawn(t);
+      const q = t.a === a ? p : [...p].reverse();
+      if (t.gap) parts.push([q[q.length - 1]]);
+      else parts[parts.length - 1].push(...q.slice(parts[parts.length - 1].length ? 1 : 0));
     }
-    const curve = smoothWay(raw, { pin: onDeck }).map(r3p);
+    // (the second way leaves the first at the start and ends on it, where its last node lies on the curve)
+    if (second) (parts[0][0] = at.get(W[0])!), (parts[0][parts[0].length - 1] = at.get(W[W.length - 1])!);
+    const curve = parts.flatMap((q) => smoothWay(q, { pin: onDeck })).map(r3p);
     let from = 0;
     for (const { b, t, a } of legs) {
       const n = FOREST_DESIGN.nodes.find((q) => q.id === b)!;
@@ -341,20 +360,29 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
         const len = t.pts.reduce((s, q, i) => (i ? s + Math.hypot(q[0] - t.pts[i - 1][0], q[1] - t.pts[i - 1][1]) : 0), 0);
         for (let i = from + 1; i < Math.min(curve.length - 1, from + len + 8); i++) if (Math.hypot(curve[i][0] - n.x, curve[i][1] - n.z) < Math.hypot(curve[k][0] - n.x, curve[k][1] - n.z)) k = i;
       }
-      const piece = curve.slice(from, k + 1);
+      const piece = t.gap ? [curve[from], curve[k]] : curve.slice(from, k + 1);
       line.set(`${t.a}-${t.b}`, t.a === a ? piece : piece.reverse());
       if (n.kind !== 'glade') at.set(b, curve[k]);
       from = k;
     }
   }
-  for (const t of FOREST_DESIGN.trails) if (!line.has(`${t.a}-${t.b}`)) line.set(`${t.a}-${t.b}`, smoothWay([at.get(t.a)!, ...drawn(t).slice(1, -1), at.get(t.b)!]).map(r3p));
+  // (in the glade the lit way passes to one side of its middle: a side trail leaves from the way's nearest point)
+  const lit0 = FOREST_DESIGN.trails.filter((t) => t.lit).flatMap((t) => line.get(`${t.a}-${t.b}`)!);
+  const joins = (id: string, next: readonly [number, number]): [number, number] =>
+    FOREST_DESIGN.nodes.find((n) => n.id === id)!.kind !== 'glade' ? at.get(id)! : lit0.reduce((b, q) => (Math.hypot(q[0] - next[0], q[1] - next[1]) < Math.hypot(b[0] - next[0], b[1] - next[1]) ? q : b));
+  for (const t of FOREST_DESIGN.trails) {
+    if (line.has(`${t.a}-${t.b}`)) continue;
+    const ends = [joins(t.a, t.pts[1]), joins(t.b, t.pts[t.pts.length - 2])] as const;
+    line.set(`${t.a}-${t.b}`, smoothWay(walkable([ends[0], ...t.pts.slice(1, -1), ends[1]], 27, 1.5), { radius: 4.5 }).map(r3p));
+  }
 
   const lit = new Set<string>();
   for (const t of FOREST_DESIGN.trails) if (t.lit) lit.add(`${t.a}-${t.b}`);
   for (const t of FOREST_DESIGN.trails) {
     const id = `forest-trail-${t.a}-${t.b}`;
     level.paths = [...(level.paths ?? []), { leg: 4, id, points: line.get(`${t.a}-${t.b}`)!.map(([x, z]) => ({ x, y: feetY(x, z), z })), width: F.trailWidth, surface: t.bridge ? 'boards' : 'earth', ...(t.lit ? { main: true } : {}) }];
-    rec.trails.push(id);
+    // (the gorge's crossing is no trail of the hunt's: nothing is painted, planted round or walked over the gap)
+    if (!t.gap) rec.trails.push(id);
     replacedPath(id, 'added');
   }
   // the lanterns: beside the trail as it runs now — one the curve has come too near steps back from it
@@ -368,6 +396,16 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       x = r3(x + (x - best.x) * f);
       z = r3(z + (z - best.z) * f);
     }
+    // (and on ground a lantern stands on: from a seed's bank or its water, the nearest gentle, dry spot as clear of the trails)
+    const stands = (px: number, pz: number) => hf.slopeDeg(px, pz) <= 28 && !water0.waterAt(px, pz);
+    if (stands(x, z)) return { x, z };
+    const off = (px: number, pz: number) => Math.min(...[...line.values()].map((p) => Math.min(...p.map((q) => Math.hypot(q[0] - px, q[1] - pz)))));
+    for (let r = 0.5; r <= 6; r += 0.5)
+      for (let a = 0; a < 24; a++) {
+        const px = r3(x + r * Math.cos((a * Math.PI) / 12));
+        const pz = r3(z + r * Math.sin((a * Math.PI) / 12));
+        if (stands(px, pz) && off(px, pz) >= clear) return { x: px, z: pz };
+      }
     return { x, z };
   };
   for (const l of FOREST_DESIGN.lanterns) {
@@ -383,7 +421,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   // (4) THE HUNTERS
   const pitBoxes = level.solids.filter((s) => s.tag === 'runnable' && inside(cx(s.box), cz(s.box)));
   const pit = pitBoxes.length ? { x0: Math.min(...pitBoxes.map((s) => s.box.min.x)), x1: Math.max(...pitBoxes.map((s) => s.box.max.x)), z0: Math.min(...pitBoxes.map((s) => s.box.min.z)), z1: Math.max(...pitBoxes.map((s) => s.box.max.z)) } : null;
-  const shrine = level.checkpoints.find((c) => c.shrine && /village/i.test(c.name ?? ''));
+  const shrines = level.checkpoints.filter((c) => c.shrine);
   const P = F.post;
   const wetNear = (x: number, z: number) => {
     if (water0.waterAt(x, z)) return true;
@@ -391,11 +429,11 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     return false;
   };
   const why = (x: number, z: number): string | null => {
-    if (!inside(x, z)) return 'outside the floor';
+    if (!onFloor(x, z)) return 'outside the floor';
     if (hf.slopeDeg(x, z) > P.slope) return 'steep';
     if (Math.hypot(x - S0.x, z - S0.z) < P.stairTop) return "the stair's top";
     if (Math.hypot(x - GLADE.x, z - GLADE.z) < GLADE.r + P.gladeEdge) return 'the glade';
-    if (shrine && Math.hypot(x - shrine.pos.x, z - shrine.pos.z) < P.shrine) return 'the Village shrine';
+    if (shrines.some((c) => Math.hypot(x - c.pos.x, z - c.pos.z) < P.shrine)) return 'a shrine';
     if (pit && Math.hypot(Math.max(0, pit.x0 - x, x - pit.x1), Math.max(0, pit.z0 - z, z - pit.z1)) < P.pit) return "the run gap's pit";
     if (wetNear(x, z)) return 'water';
     if (dropWithin(hf, x, z, 0, P.dropReach, th(x, z)).drop > P.drop) return 'a drop';
@@ -406,7 +444,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   // plantable floor: inside the outline, off every trail (its `trailHalf`) and outside every clearing and the glade
   const halfT = F.trailHalf;
   const plantable = (x: number, z: number) => {
-    if (!inside(x, z)) return false;
+    if (!onFloor(x, z)) return false;
     for (const n of [...FOREST_DESIGN.nodes, ...FOREST_DESIGN.opens]) if (Math.hypot(n.x - x, n.z - z) <= n.r) return false;
     for (const t of FOREST_DESIGN.trails)
       for (let i = 0; i + 1 < t.pts.length; i++) {
@@ -426,8 +464,15 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       for (let z = cz0 - F.hide.size / 2 + 0.25; z < cz0 + F.hide.size / 2; z += 0.5) (k++, plantable(x, z) && n++);
     return n / k;
   };
+  // each watches the trail nearest him, the canes at his back: a player who leaves the trail can come up behind him
+  const watch = (px: number, pz: number): { x: number; z: number } => {
+    let best = { d: Infinity, x: S0.x, z: S0.z };
+    for (const l of line.values()) for (const q of l) { const d = Math.hypot(q[0] - px, q[1] - pz); if (d < best.d) best = { d, x: q[0], z: q[1] }; }
+    return best;
+  };
   const hideSpot = (px: number, pz: number) => {
-    const back = Math.atan2(pz - S0.z, px - S0.x);
+    const w = watch(px, pz);
+    const back = Math.atan2(pz - w.z, px - w.x);
     let best = { x: px, z: pz, s: -1, off: Infinity };
     for (const r of [F.hide.behind, F.hide.behind + 1, F.hide.behind + 2])
       for (let a = 0; a < 16; a++) {
@@ -481,13 +526,14 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   placed.forEach((p, i) => {
     const id = idOf.get(i)!;
     const y = feetY(p.x, p.z);
-    const yaw = rf(yawOf({ x: S0.x - p.x, y: 0, z: S0.z - p.z }));
+    const w = watch(p.x, p.z);
+    const yaw = rf(yawOf({ x: w.x - p.x, y: 0, z: w.z - p.z }));
     const pos = { x: rf(p.x), y, z: rf(p.z) };
     hunterRecords.push({ leg: 4, id, kind: 'ninja', class: 'phantom', pos, yaw, groupId: gOf.get(p.group)!, ambush: { at: { ...pos }, radius: 4, hunt: F.id } });
     replaced('enemy', id, old.some((o) => o.id === id) ? undefined : 'added');
     rec.hunters.push({ id, group: gOf.get(p.group)!, kind: p.kind, x: pos.x, z: pos.z, moved: rf(p.moved), hide: 0 });
     // its hide: a thicket 3 … 5 m from it, where the most of its 5 × 5 m box is plantable floor (off every trail and every
-    // clearing: World Art plants the canes there) — straight behind it (away from the entry) when that ties
+    // clearing: World Art plants the canes there) — straight behind it (away from the trail it watches) when that ties
     const { x: hx, z: hz, s: hideShare } = hideSpot(p.x, p.z);
     let lo = Infinity;
     let hi = -Infinity;
@@ -501,14 +547,14 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   // (5) THE HUNT — and NO SOLID ROCK IN IT (the lead's ruling: on many a player stood where no hunter can arrive). The scatter
   // runs before the stretch, on ground these bounds do not exist on yet, so the forest leaves its rocks out here, by the very
   // polygon it writes as `bounds`: true on every seed. AFTER the posts, which keep clear of solids: no hunter moves for it.
-  const scattered = level.solids.filter((s) => huntRock(huntBounds, s));
+  const scattered = level.solids.filter((s) => huntRock(huntBounds, s) || huntRock(clearBounds, s));
   for (const s of scattered) {
     rec.removed.solids.push(s.id);
     replaced('solid', s.id, 'removed');
   }
   level.solids = level.solids.filter((s) => !scattered.includes(s));
   level.hunts = [
-    ...(level.hunts ?? []).filter((h) => h.id !== F.id),
+    ...(level.hunts ?? []).filter((h) => h.id !== F.id && h.id !== F.rim.id),
     {
       id: F.id,
       bounds: huntBounds,
@@ -519,6 +565,15 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       clearings: [...FOREST_DESIGN.nodes.filter((n) => n.kind !== 'glade').map((n) => ({ x: at.get(n.id)![0], z: at.get(n.id)![1], r: n.r })), ...FOREST_DESIGN.opens].map((n) => ({ pos: { x: n.x, y: feetY(n.x, n.z), z: n.z }, radius: n.r })),
       glades: [{ pos: { x: GLADE.x, y: feetY(GLADE.x, GLADE.z), z: GLADE.z }, radius: GLADE.r }],
     },
+    // THE EAST RIM's THICK BAMBOO (the lead: nothing open there to run up on for a jump over the gorge). Growth only: it names
+    // the canes' ground and the slow growth, and no hunter belongs to it. North of the crossing's approach, to the fortress
+    {
+      id: F.rim.id,
+      bounds: F.rim.bounds.map(([x, z]) => ({ x, z })),
+      trails: ['forest-trail-E2-B2E'],
+      trailHalf: F.trailHalf,
+      denseOffTrail: true,
+    },
   ];
   (leg4.checks as LegStructures['checks'] & { huntOmitted?: { x: number; z: number; why: string }[] }).huntOmitted = rec.omitted;
   FOREST_HUNT_OF.set(level, rec);
@@ -527,12 +582,16 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
 /** THE HUNT's REACH (the lead's ruling on the closed edges): every 0.5 m cell a body can stand on (terrain within the walk
  *  slope + 1°, the motor's hysteresis and lip margin) or wade (water ≤ `wade` m: the river too), connected to the stair top's
  *  S0 without crossing the open edges (z0, z1, and beside the village `villageEdge`), steps ≤ `step` m */
-export const HUNT_REACH = { cell: 0.5, z0: 562, z1: 734, slope: MAX_WALK_SLOPE_DEG + 1, step: 1.4, wade: 0.8, x0: -130, x1: 130, margin: 4.5 };
+export const HUNT_REACH = { cell: 0.5, z0: 562, z1: 658, slope: MAX_WALK_SLOPE_DEG + 1, step: 1.4, wade: 0.8, x0: -130, x1: 130, margin: 4.5 };
+/** THE CLIMB's EDGE: the hunt's greatest x on a row: the climb's foot, its slope and the top belong to no hunt */
+export const climbEdge = (z: number): number => (z <= 646 ? Infinity : 96);
+/** (`wide`: the ground the old loop stood on, both levels: what the build clears) */
+const WIDE_Z1 = 734;
 /** THE VILLAGE's EDGE: the forest's least x on a row. South of z 684 the whole valley; beside the village only the second
  *  bridge's landing, then the east bank from the river's middle (the village's houses and shrine are no hunting ground) */
 export const villageEdge = (z: number): number => (z <= 684 ? -Infinity : z <= 698 ? 58 : 76);
-export function huntReach(level: Level): { has: (x: number, z: number) => boolean; cells: { x: number; z: number }[] } {
-  const H = HUNT_REACH;
+export function huntReach(level: Level, wide = false): { has: (x: number, z: number) => boolean; cells: { x: number; z: number }[] } {
+  const H = { ...HUNT_REACH, z1: wide ? WIDE_Z1 : HUNT_REACH.z1 };
   const hf = new Heightfield(level.terrain);
   const water = new PhysicsWorld({ terrain: level.terrain, solids: [], zones: [], rivers: [...level.rivers] } as unknown as Level);
   const C = Math.round((H.x1 - H.x0) / H.cell) + 1;
@@ -546,7 +605,7 @@ export function huntReach(level: Level): { has: (x: number, z: number) => boolea
       const x = X(c);
       const z = Z(r);
       const w = water.waterAt(x, z);
-      ok[k] = x >= villageEdge(z) && hf.slopeDeg(x, z) <= H.slope && (!w || w.depth <= H.wade) ? 1 : 0;
+      ok[k] = (wide ? x >= villageEdge(z) : x <= climbEdge(z)) && hf.slopeDeg(x, z) <= H.slope && (!w || w.depth <= H.wade) ? 1 : 0;
     }
     return ok[k] === 1;
   };
@@ -584,8 +643,8 @@ export function huntReach(level: Level): { has: (x: number, z: number) => boolea
 /** THE HUNT's BOUNDS from its reach: row by row (2 m) from the open south edge (z0) to the open north edge (z1), each
  *  row's span the reach's widened by `margin` (a disc round every reached cell) — so on every closed edge the polygon runs
  *  ≥ 3 m into the rock or the deep water; the open edges stay on their lines */
-export function huntBoundsOf(reach: { cells: { x: number; z: number }[] }, margin = HUNT_REACH.margin): { x: number; z: number }[] {
-  const H = HUNT_REACH;
+export function huntBoundsOf(reach: { cells: { x: number; z: number }[] }, margin = HUNT_REACH.margin, wide = false): { x: number; z: number }[] {
+  const H = { ...HUNT_REACH, z1: wide ? WIDE_Z1 : HUNT_REACH.z1 };
   const rows = Math.round((H.z1 - H.z0) / 2) + 1;
   const lo = new Array<number>(rows).fill(Infinity);
   const hi = new Array<number>(rows).fill(-Infinity);
@@ -602,8 +661,8 @@ export function huntBoundsOf(reach: { cells: { x: number; z: number }[] }, margi
     if (lo[i] === Infinity) continue;
     const z = H.z0 + i * 2;
     // (beside the village the west side is the open edge, on its own line)
-    W.push({ x: Math.max(villageEdge(z), Math.floor(lo[i] * 2) / 2), z });
-    E.push({ x: Math.ceil(hi[i] * 2) / 2, z });
+    W.push({ x: Math.max(wide ? villageEdge(z) : -Infinity, Math.floor(lo[i] * 2) / 2), z });
+    E.push({ x: Math.min(wide ? Infinity : climbEdge(z), Math.ceil(hi[i] * 2) / 2), z });
   }
   const thin = (pts: { x: number; z: number }[]) => pts.filter((p, i) => i === 0 || i === pts.length - 1 || !(pts[i - 1].x === p.x && pts[i + 1].x === p.x));
   return [...thin(W), ...thin(E).reverse()];

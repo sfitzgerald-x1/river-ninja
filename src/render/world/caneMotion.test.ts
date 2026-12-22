@@ -42,6 +42,50 @@ it('clears a walk, sprint, roll and abrupt reversal including the folded scarf a
   }
 });
 
+it('parts only at a white hunter’s actual feet from the burst to the cut, then settles',()=>{
+  const field=new CaneMotion(new Float32Array([0,0,0,.75, 0,0,1.51,.8, 0,0,3,.6, 0,0,6,.8]));
+  const arrival={pos:point(0,0),ninjaClass:'phantom' as const,snowAssassin:true,strikeAim:{pos:point(0,6),yaw:0}};
+  const eye=point(0,-10);
+  for(const actor of [{...arrival,strikeAim:undefined},{...arrival,shadow:true},{...arrival,summonedBy:0},
+    {...arrival,snowAssassin:false},{...arrival,ninjaClass:undefined}]) {
+    field.update(undefined,undefined,1/60,[actor],eye);
+    expect(field.offset.version).toBe(0); expect(field.powder.version).toBe(0);
+  }
+  field.update(undefined,undefined,0,[arrival],eye);
+  expect(field.offset.getX(0)).toBeGreaterThan(1.3);
+  expect(field.powder.getX(0)).toBe(0); // paused
+  field.update(undefined,undefined,1/60,[arrival],eye);
+  expect(field.powder.getX(0)).toBeGreaterThan(0);
+  for(let i=1;i<=3;i++) expect(field.offset.getX(i)).toBe(0);
+  for(let frame=0;frame<48;frame++) {
+    if(frame>=30) arrival.pos.z=3;
+    field.update(undefined,undefined,1/60,[arrival],eye);
+    expect(field.offset.getX(frame<30?0:2)).toBeGreaterThan(1.3);
+    expect(field.offset.getX(3)).toBe(0);expect(field.powder.getX(3)).toBe(0);
+  }
+  for(let i=0;i<105;i++)field.update(undefined,undefined,1/60);
+  for(let i=0;i<4;i++) {
+    expect(field.powder.getX(i)).toBe(0); expect(field.offset.getX(i)).toBe(0);
+    expect(field.offset.getW(i)).toBe(1);
+  }
+});
+
+it('keeps the runner and scarf clear between two strikes without repeated snowfall when paused',()=>{
+  const field=new CaneMotion(new Float32Array([0,0,0,.78, .75,0,.32,.8]));
+  const hero={pos:point(0,0),vel:point(0,10),anim:'sprint' as const};
+  const points=[hero.pos,point(.1,-1)];
+  const actors=[-.7,.7].map(x=>({pos:point(x,0),snowAssassin:true,ninjaClass:'phantom' as const,
+    strikeAim:{pos:point(0,5),yaw:0}}));
+  for(let j=0;j<60;j++) {
+    field.update(hero,{points,halfWidth:.085},1/60,actors,point(0,-5));
+    check(field,hero.pos,points);
+  }
+  expect(field.powder.getX(0)).toBeCloseTo(.8);
+  const version=field.powder.version;
+  field.update(hero,{points,halfWidth:.085},0,actors,point(0,-5));
+  expect(field.powder.version).toBe(version);
+});
+
 it('parts the exact centre on a zero-time Phase landing without sweeping across the gap',()=>{
   const field=new CaneMotion(new Float32Array([0,0,0,.75, 0,0,6,.5, 0,0,12,.65]));
   const player={pos:point(0,0),vel:point(0,0),anim:'idle' as CharacterView['anim']};

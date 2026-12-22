@@ -5,8 +5,24 @@ import {box3} from '../../core/math';
 import {Heightfield,terrainFromFn} from '../../core/terrain';
 import type {Hunt} from '../../core/contract';
 import {forestWeather,forestWeight} from '../ink/forest';
-import {DENSE_FULL_DEPTH, TRAIL_HALF, huntFloor, huntWeather, plantFloor} from './forestFloor';
+import {DENSE_FULL_DEPTH, TRAIL_HALF, huntFloor, huntWeather, plantFloor, snowFloor} from './forestFloor';
 import {WalkingPaths} from './paths';
+import {shelfView} from './forestCanes';
+
+it('keeps the stable yard snowy outside the hunt and only opens the haze on the lookout',()=>{
+  const level=makeTestLevel(), camera=new T.PerspectiveCamera();
+  const hunt={id:1,bounds:[p(-40,560),p(118,560),p(118,658),p(-40,658)],trails:['maze']};
+  level.hunts=[hunt];level.solids=[];
+  level.zones=[{id:1,kind:'deepWater',tag:'valley gorge',box:box3(58,50,658,102,61,748)}];
+  const snow=snowFloor(level,hunt);
+  camera.position.set(22,78,708);
+  expect(huntWeather(snow,[],level).sample(undefined,camera)).toBe(1);
+  expect(huntWeather(hunt,[],level).sample(undefined,camera)).toBe(0);
+  expect(shelfView(camera.position)).toBe(0);
+  expect(shelfView(camera.position.set(50,77,660))).toBe(1);
+  expect(shelfView(camera.position.set(50,67,655))).toBe(0);
+  expect(shelfView(camera.position.set(50,78,900))).toBe(0);
+});
 
 const p=(x:number,z:number)=>({x,y:65,z});
 function fixture() {

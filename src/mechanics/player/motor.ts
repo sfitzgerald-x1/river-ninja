@@ -104,6 +104,8 @@ export const LOCAL = {
   denseMaxDecel: 9.8,
   /** … and (s) the fading of a sprint carried in from outside, so that skimming along the edge is no way to keep one. */
   denseSprintOut: 1,
+  /** … and (s) of sprinting in the clear before he is carrying a sprint in at all. */
+  denseSprintEarn: 0.5,
   /** m: the assassination snapTo is refused beyond this ground-plane distance (v4.1); upward, above
    *  COMBAT.assassinLevelTolerance (a behind assassination legitimately snaps a victim's step higher). */
   snapMaxDist: 4.5,
@@ -723,7 +725,9 @@ export class Motor implements MotorView {
     this.denseV = Infinity;
     this.denseK = 0;
     this.denseAt = 0;
+    this.densePhaseAt = 0;
     this.denseSprint = 0;
+    this.clearSprint = 0;
     this.denseBurst = 0;
     this.sinceDensePhase = Infinity;
     this.vel.x = this.vel.y = this.vel.z = 0;
@@ -953,7 +957,8 @@ export class Motor implements MotorView {
     // never while a move lifts him or holds him on geometry (mantle / vault, ledge hang, climb, wall run / cling,
     // hurt): a step out of a mantle kept its partial lift and enabled a double jump from it (an 8.2 m gate topped)
     const freeState = this.mode === 'ground' || this.mode === 'slide' || this.mode === 'dodge' || this.mode === 'air' || this.mode === 'airDash' || this.mode === 'swim';
-    const gate = d.phaseStep ? (!freeState ? 'state' : this.phaseLockT > 1e-9 || (this.denseAt > 0 && this.sinceDensePhase < MOVE.dense.phaseEvery - EPS) ? 'lockout' : airStep && this.airPhaseLeft <= 0 ? 'airSteps' : null) : null;
+    if (d.phaseStep) this.densePhaseAt = denseShare(denseDepth(ctx, this.pos)); // (where it is launched from, not where he was last step)
+    const gate = d.phaseStep ? (!freeState ? 'state' : this.phaseLockT > 1e-9 || (this.densePhaseAt > 0 && this.sinceDensePhase < MOVE.dense.phaseEvery - EPS) ? 'lockout' : airStep && this.airPhaseLeft <= 0 ? 'airSteps' : null) : null;
     let phase = d.phaseStep && !gate ? this.phaseEnd(d.phaseStep, ctx.physics, ctx) : null;
     // (v4.3: 'applied' only with REAL displacement — at least minDistance on the ground plane; else nothing moves)
     if (phase && Math.hypot(phase.x - this.pos.x, phase.z - this.pos.z) < ABILITY.phase.minDistance - 1e-9) phase = null;
@@ -972,7 +977,7 @@ export class Motor implements MotorView {
         this.snapResult = 'applied';
         if (phase) {
           this.phaseLockT = PHASE_V51.stepLockout; // (v5.1)
-          if (this.denseAt > 0) this.sinceDensePhase = 0;
+          if (this.densePhaseAt > 0) this.sinceDensePhase = 0;
           if (airStep) this.airPhaseLeft = Math.max(0, this.airPhaseLeft - 1);
         }
         if (scripted) this.detachScripted(); // (a mantle / air dash: aborted into the air from the valid pose)
@@ -1447,7 +1452,8 @@ export class Motor implements MotorView {
     this.vel.y = 0;
     this.yaw = yaw;
     const from = { ...this.pos };
-    const want = { x: this.vel.x, z: this.vel.z };
+    const slow = this.denseFactor(); // (the step asks for the speed the move is allowed, dense growth included)
+    const want = { x: this.vel.x * slow, z: this.vel.z * slow };
     const c = this.move(false);
     const ph = this.ctx.physics;
     if (c.walls.length && this.skimStepUp(from, want)) return; // a low bank lip: step onto it, keep the speed
@@ -2180,22 +2186,32 @@ export class Motor implements MotorView {
   private denseAt = 0;
   /** `denseAt` where the running roll / air dash began: it is slowed by that to its end, or not at all. */
   private denseBurst = 0;
+  /** 0..1 by depth where this step's Phase step is launched. */
+  private densePhaseAt = 0;
   /** Seconds since the last Phase step begun in the growth. */
   private sinceDensePhase = Infinity;
-  /** The ceiling of a sprint he carried in from outside, fading to his run (0: none — a sprint never starts in here). */
+  /** The ceiling of a sprint he carried in from outside, fading to his run (0: none — a sprint never starts in here). It is
+   *  for that one stay: only LOCAL.denseSprintEarn of real sprinting in the clear earns the next, so weaving over the edge
+   *  keeps none. */
   private denseSprint = 0;
+  /** Seconds he has now been sprinting in the clear (a dash with the sprint key pressed at its end is not a sprint). */
+  private clearSprint = 0;
   private updateDense(): void {
     const dt = this.ctx.dt;
     const was = this.denseAt;
     const at = (this.denseAt = denseShare(denseDepth(this.ctx, this.pos)));
-    if (at === 0 && this.denseV === Infinity) return;
     const run = MOVE.runSpeed;
     const speed = this.speedXZ();
-    if (at > 0 && was === 0) this.denseSprint = this.sprintHeld && speed > run ? MOVE.sprintSpeed : 0;
+    if (at > 0) {
+      if (was === 0) this.denseSprint = this.clearSprint >= LOCAL.denseSprintEarn ? clamp(speed, run, MOVE.sprintSpeed) : 0;
+      this.clearSprint = 0;
+    } else if (!this.sprintHeld || speed <= run) this.clearSprint = 0;
+    else if (this.mode !== 'dodge' && this.mode !== 'airDash') this.clearSprint += dt;
     if (this.denseSprint > 0) {
       this.denseSprint = run + (this.denseSprint - run) * Math.exp(-dt / LOCAL.denseSprintOut);
-      if (at === 0 || !this.sprintHeld || speed <= run || this.denseSprint < run + 0.1) this.denseSprint = 0;
+      if (!this.sprintHeld || speed <= run || this.denseSprint < run + 0.1) this.denseSprint = 0;
     }
+    if (at === 0 && this.denseV === Infinity) return;
     // (the sprint keys give a run in here; no release brake)
     if (at > 0 && this.denseSprint === 0) this.sprintHeld = false;
     this.denseK += (at - this.denseK) * (1 - Math.exp(-dt / (at > this.denseK ? LOCAL.denseIn : LOCAL.denseOut)));
@@ -2203,7 +2219,9 @@ export class Motor implements MotorView {
     const target = at > 0 ? lerp(Math.max(run, this.denseSprint), MOVE.dense.run, at) : SPEED_CAP;
     const from = this.denseV === Infinity ? Math.max(target, speed) : this.denseV > target ? Math.max(target, Math.min(this.denseV, speed)) : this.denseV;
     const eased = target + (from - target) * Math.exp(-dt / (from > target ? LOCAL.denseIn : LOCAL.denseOut));
-    this.denseV = Math.max(eased, from - LOCAL.denseMaxDecel * dt);
+    // (faster than a run with no sprint carried in — a dash, a second clip of the edge: slowed as hard as the ease allows)
+    const over = at > 0 && this.denseSprint === 0 && from > run;
+    this.denseV = Math.max(over ? target : eased, from - LOCAL.denseMaxDecel * dt);
     if (at === 0 && this.denseV > SPEED_CAP - 0.1) {
       this.denseV = Infinity;
       this.denseK = 0;
@@ -2216,18 +2234,21 @@ export class Motor implements MotorView {
   /** Holds his own travel to `denseV` and a combat drive to his run there. A roll and an air dash are held by where they
    *  began; a knockback and a mantle are not touched. */
   private slowInDense(): void {
-    if (this.denseV === Infinity || !DENSE_MODES.includes(this.mode)) return;
-    if (this.d.setVelXZ) {
-      const v = Math.hypot(this.vel.x, this.vel.z);
-      const f = v > 0 ? this.burstSpeed(v, this.denseAt) / v : 1;
-      this.vel.x *= f;
-      this.vel.z *= f;
-      return;
+    const f = this.denseFactor();
+    if (f === 1) return;
+    this.vel.x *= f;
+    this.vel.z *= f;
+  }
+  /** What `slowInDense` leaves of his speed (0..1). Exempt (contract: Zone.dense): the drives of a kill that needs an enemy
+   *  in the required state within reach — a drop assassination's plunge, a finisher's lunge. */
+  private denseFactor(): number {
+    if (this.denseV === Infinity || !DENSE_MODES.includes(this.mode)) return 1;
+    const v = this.speedXZ();
+    if (this.d.setVelXZ && !this.skimming) {
+      const a = this.d.anim?.anim as string | undefined;
+      return v > 0 && a !== 'assassinate' && a !== 'finisher' ? this.burstSpeed(v, this.denseAt) / v : 1;
     }
-    const h = Math.hypot(this.vel.x, this.vel.z);
-    if (h <= this.denseV) return;
-    this.vel.x *= this.denseV / h;
-    this.vel.z *= this.denseV / h;
+    return v > this.denseV ? this.denseV / v : 1;
   }
 
   /** End of a run straight up a wall (climbable or not — a wall run never becomes a climb): wall slide when pressing in, else fall away. */
@@ -4258,7 +4279,7 @@ export class Motor implements MotorView {
    * fire stops short; when he STARTS in fire any end out of it will do (no standoff); his own side's fire never counts.
    */
   private phaseEnd(dir: { x: number; z: number }, ph: SimContext['physics'], ctx?: SimContext): Vec3 | null {
-    const A = this.denseAt > 0 ? { ...ABILITY.phase, distance: lerp(ABILITY.phase.distance, MOVE.dense.phaseStep, this.denseAt) } : ABILITY.phase;
+    const A = this.densePhaseAt > 0 ? { ...ABILITY.phase, distance: lerp(ABILITY.phase.distance, MOVE.dense.phaseStep, this.densePhaseAt) } : ABILITY.phase;
     const l = Math.hypot(dir.x, dir.z);
     if (!(l > 1e-6)) return null;
     const ux = dir.x / l, uz = dir.z / l;

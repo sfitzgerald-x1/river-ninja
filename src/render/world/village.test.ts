@@ -113,6 +113,55 @@ it('turns both snapped rope ends into the gap without changing post height or de
   material.dispose();
 });
 
+it('hangs snapped planks below the western lip, without drawing a platform',()=>{
+  const remnant=new Forms();
+  remnant.decor({kind:'bridge',tag:'broken-bridge-hanging',pos:{x:62,y:75,z:691},yaw:Math.PI/2,scale:1,seed:1,id:1,leg:4});
+  const g=remnant.geometry();g.computeBoundingBox();
+  expect(g.boundingBox!.max.y).toBeLessThan(74.81);
+  expect(g.boundingBox!.max.x).toBeLessThan(62.25);
+  expect(g.boundingBox!.min.y).toBeLessThan(71);
+  g.dispose();
+});
+
+it.each([1.6,25])('repeats boards across a %s m sound span along X',length=>{
+  const span=new Forms();
+  span.solid({id:2,leg:4,group:9640,tag:'bridge-span',material:'wood',box:box3(0,-.47,-2,length,0,2)});
+  const deck=span.geometry(), v=deck.attributes.position;
+  const xs=new Set<number>();
+  for(let i=0;i<v.count;i++) if(Math.abs(v.getY(i))<.0001 && Math.abs(v.getZ(i))>1.99) xs.add(v.getX(i));
+  expect(xs.size).toBe(2*Math.ceil(length/.35));
+  deck.dispose();
+});
+
+it('turns matching snapped ends across the gorge and only splinters the two gap faces',()=>{
+  const level=journeyStudy(true),material=new T.ShaderMaterial({side:T.DoubleSide});
+  level.decor=[];
+  level.solids=[
+    {id:1,leg:4,tag:'bridge-span',material:'wood',box:box3(0,-.47,-2,6,0,2)},
+    {id:2,leg:4,tag:'broken-bridge',material:'wood',box:box3(6,-.47,-2,8.4,0,2)},
+    {id:3,leg:4,tag:'broken-bridge',material:'wood',box:box3(36.4,-.47,-2,38.8,0,2)},
+    {id:4,leg:4,tag:'bridge-span',material:'wood',box:box3(38.8,-.47,-2,44.8,0,2)},
+  ];
+  const village=new Village(level,material,[]),eye=new T.PerspectiveCamera(90,1,.01,250);
+  eye.position.set(22,32,0);eye.lookAt(22,0,0);village.update(eye,0);
+  const ends=village.meshes.find(m=>m.name==='village-snapped-end')!;
+  expect(ends.count).toBe(2);
+  const m=new T.Matrix4(),p=new T.Vector3();
+  for(let i=0;i<2;i++) {
+    ends.getMatrixAt(i,m);
+    const west=m.elements[12]<22;
+    expect(p.set(0,0,.5).applyMatrix4(m).x).toBeCloseTo(west?8.4:36.4,4);
+    for(const z of [-1.99,1.99]) {
+      const ray=new T.Raycaster(new T.Vector3(west?8.39:36.41,2,z),new T.Vector3(0,-1,0));
+      expect(ray.intersectObject(ends,false)[0].point.y).toBeCloseTo(0,4);
+      ray.ray.origin.x=west?8.41:36.39;
+      expect(ray.intersectObject(ends,false)).toHaveLength(0);
+    }
+  }
+  for(const mesh of village.meshes) { mesh.geometry.dispose();mesh.dispose(); }
+  material.dispose();
+});
+
 function study(snow=false) {
   const level=journeyStudy(snow);
   const material=new T.ShaderMaterial({side:T.DoubleSide,defines:snow?{FROST:1}:{}});

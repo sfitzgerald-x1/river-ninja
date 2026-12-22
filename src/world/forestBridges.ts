@@ -6,6 +6,7 @@
 // `BEARING` m on dry ground at each end is an error, not a short bridge.
 // The trails that cross them are the forest's (`forestHunt.design.ts`): no path here. Call after the valley's ground is shaped.
 import type { Level, Solid } from '../core/contract';
+import type { Box3, Vec3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
 
@@ -75,18 +76,14 @@ export function addForestBridges(level: Level, bridges: readonly ForestBridge[] 
 
 /**
  * THE BROKEN BRIDGE over the gorge above the cliff (the user: it "can only be crossed with a jump plus Phase, over a broken
- * bridge"). Along x, from the EAST, the side he comes from: the east half out past its rim, the first gap, the one pier that still
- * stands, the second gap, the west half in to its rim. Each length is its own number in `BROKEN_BRIDGE`; the west half's reach is
- * what they leave of the gorge (its rims are the terrain coder's: `valleyGorge.ts`).
- *  - Both decks have ONE height, 2 cm over the higher bank. The pier's top stands `pier.over` above them: he grabs its edge, pulls
- *    himself up and starts the long jump from a standstill — what makes Phase necessary (the Mechanics Lead). Its sides are sheer
- *    and square, so every edge of its top is one he can grab.
- *  - Each half lies back on its bank as far as its `deck` needs.
- *  - A FALL FROM EITHER GAP PUTS HIM BACK ON THE HALF HE CAME FROM, never on the pier (the Mechanics Lead). The game returns him to
- *    the last firm ground he stood on, and firm ground touches no hazard zone 10 cm under his feet (`safePose`): so a boundary-
- *    water zone is sealed INSIDE the pier's rock, 5 cm under its top. No body can touch it; the pier is just no place to return to.
- *  - NOTHING ELSE: no posts, no rails, no struts. Anything beside or under a gap is a wall to run along or a foothold.
- * Two pieces a half: the sound planks (`bridge-span`) and the snapped end (`broken-bridge`, the last `snapped` m, toward the gap),
+ * bridge"). One plank deck along x with a piece gone, level from end to end. From the EAST, the side he comes from: the east half
+ * out past its rim, the gap, the west half in to its rim.
+ *  - THE GAP IS NEAR THE EAST RIM (the forest owner): the open west rim is then out of any jump from the east half, and the only
+ *    thing in reach is the west half's own end.
+ *  - THE GAP ALONE IS NO LOCK: he can jump it without Phase. What locks it is a wall of spray in the gap, which is not here yet.
+ *  - `reach` and `gap` are its two lengths; the west half takes what they leave. Both rims are read from the finished ground.
+ *  - NOTHING ELSE: no pier, no posts, no rails, no struts. Anything beside or under the gap is a wall to run along or a foothold.
+ * Two pieces a half: the sound planks (`bridge-span`) and the snapped end (`broken-bridge`, the last `SNAPPED` m, toward the gap),
  * touching, of one width and top: World Art draws the break from that. Neither is a 'bridge': that tag's rule is a deck that spans
  * its water.
  * Call on the finished rims: after the gorge is cut.
@@ -94,85 +91,121 @@ export function addForestBridges(level: Level, bridges: readonly ForestBridge[] 
 export interface BrokenBridge {
   z: number;
   width: number;
-  /** each half's whole length at the least, on its bank and past its rim */
-  deck: { east: number; west: number };
   /** how far the east half reaches past its rim */
-  east: number;
-  /** from the east half's end to the pier — or to the west half, with no pier */
-  firstGap: number;
-  /** its size along x and z, and how far its top stands over the decks' */
-  pier: { x: number; z: number; over: number } | null;
-  /** from the pier to the west half's end (0 with no pier) */
-  secondGap: number;
+  reach: number;
+  gap: number;
+  /** the crossing's jump, for its record: his feet, as [m west of the take-off, m over the deck] */
+  jump: {
+    /** false: drawn by hand, not to be shown to a player */
+    measured: boolean;
+    /** the take-off, m short of the east half's end */
+    takeOff: number;
+    /** from the take-off up to the top, where the Phase step starts */
+    path: readonly (readonly [number, number])[];
+    /** the step's length */
+    step: number;
+  };
 }
-/** PROVISIONAL (the forest owner, 07:15 UTC): the movement coder's measurements set the two gaps and the pier's height */
-export const BROKEN_BRIDGE: BrokenBridge = { z: 691, width: 4, deck: { east: 4, west: 4 }, east: 2.5, firstGap: 10, pier: { x: 2, z: 3, over: 2.5 }, secondGap: 24 };
-/** the pier along the line of the jump (the Mechanics Lead): no room to sprint or slide off it */
-export const PIER_MAX = 3;
+/** The lengths are the forest owner's (07:55 UTC). PROVISIONAL: the jump's path, until the movement coder's measurement is in */
+export const BROKEN_BRIDGE: BrokenBridge = {
+  z: 691,
+  width: 4,
+  reach: 8,
+  gap: 14,
+  jump: { measured: false, takeOff: 0.5, path: [[0, 0], [2.5, 1.4], [5, 2.4], [7.5, 3.1], [9.5, 3.5]], step: 6 },
+};
 const SNAPPED = 2.4;
 const BROKEN_THICK = 0.47;
-/** of each half on its bank, at the least */
+/** of each half on its bank */
 const ON_BANK = 1.5;
 const BROKEN_GROUP = 9640;
 
+/** THE CROSSING'S RECORD (the Mechanics Lead's `gorge-crossing-frame.md`, section 4), for the hint and the wisps along its path. A
+ *  plain value until the contract has a field for it. */
+export interface CrossingRecord {
+  id: string;
+  /** false until the path comes from the movement coder's measured jump: draw nothing from it */
+  measured: boolean;
+  /** the ground the hint shows on: the east half */
+  hint: Box3;
+  takeOff: Vec3;
+  /** his feet, from the take-off up to the top */
+  path: Vec3[];
+  /** where the Phase step starts (the path's last point) and ends */
+  step: { from: Vec3; to: Vec3 };
+  /** the far edge he has to reach: the west half's end, and its height */
+  lip: { x: number; y: number };
+}
+
 export interface BuiltBrokenBridge {
-  /** the halves' ends over the gorge, the pier's two sides, and the one top */
-  eastEnd: number;
-  westEnd: number;
-  pier: [number, number] | null;
+  /** each half along x, from its bank to its end over the gorge */
+  east: { bank: number; end: number };
+  west: { bank: number; end: number };
+  /** the two rims, and the decks' one top */
+  rims: { west: number; east: number };
   top: number;
   solids: number[];
-  /** how far the deck stands over the ground just behind each half: west, east */
-  steps: [number, number];
+  /** how far the deck stands over the ground just behind each half */
+  steps: { west: number; east: number };
+  crossing: CrossingRecord;
 }
 export const BROKEN_BRIDGE_OF = new WeakMap<Level, BuiltBrokenBridge>();
 
-/** `rims`: the gorge's, at the bridge's rows */
-export function addBrokenBridge(level: Level, rims: { west: number; east: number }, b: BrokenBridge = BROKEN_BRIDGE): BuiltBrokenBridge {
+/** `rims.east`: the gorge's east rim at the bridge's rows; the west one is found from it. */
+export function addBrokenBridge(level: Level, rims: { east: number }, b: BrokenBridge = BROKEN_BRIDGE): BuiltBrokenBridge {
   const t = new Heightfield(level.terrain);
+  const cs = level.terrain.cellSize;
   const z0 = b.z - b.width / 2;
   const z1 = b.z + b.width / 2;
-  const eastEnd = rims.east - b.east;
-  if (b.pier && b.pier.x > PIER_MAX) throw new Error(`the broken bridge: a pier ${b.pier.x} m along the jump gives a run-up (at most ${PIER_MAX})`);
-  const pier: [number, number] | null = b.pier ? [eastEnd - b.firstGap - b.pier.x, eastEnd - b.firstGap] : null;
-  const westEnd = pier ? pier[0] - b.secondGap : eastEnd - b.firstGap;
-  const west = westEnd - rims.west;
-  if (west < 1 || b.east < 1) throw new Error(`the broken bridge: the gaps leave ${west.toFixed(1)} m of the west half and ${b.east} m of the east past the rims (x ${rims.west}, ${rims.east})`);
-  const backW = Math.max(ON_BANK, b.deck.west - west);
-  const backE = Math.max(ON_BANK, b.deck.east - b.east);
+  // (the west rim: from the east one across the cut, the first column of ground as high as the east bank less a step, all the
+  //  deck's width; its face is the cell beyond it)
+  const near = t.height(rims.east, b.z);
+  let rim = rims.east - 2 * cs;
+  while (![z0, b.z, z1].every((z) => t.height(rim, z) > near - 0.3)) if ((rim -= cs) < rims.east - 60) throw new Error('the broken bridge: no far side within 60 m');
+  const east = { bank: rims.east + ON_BANK, end: rims.east - b.reach };
+  const west = { bank: rim - ON_BANK, end: rims.east - b.reach - b.gap };
+  if (b.reach < SNAPPED || west.end - rim < SNAPPED) throw new Error(`the broken bridge: ${b.reach} m past the east rim and a ${b.gap} m gap leave ${(west.end - rim).toFixed(1)} m past the west one (at least ${SNAPPED} each)`);
   const high = (x0: number, x1: number) => {
     let h = -Infinity;
-    for (let x = x0; x <= x1 + 1e-6; x += 0.25) for (let z = z0; z <= z1 + 1e-6; z += 0.25) h = Math.max(h, t.height(Math.min(x, x1), Math.min(z, z1)));
+    for (let x = x0; x <= x1 + 1e-6; x += 0.25) for (let z = z0; z <= z1 + 1e-6; z += 0.25) h = Math.max(h, t.height(x, z));
     return h;
   };
-  const top = Math.round((Math.max(high(rims.west - backW, rims.west), high(rims.east, rims.east + backE)) + 0.02) * 1000) / 1000;
+  const top = Math.round((Math.max(high(west.bank, rim), high(rims.east, east.bank)) + 0.02) * 1000) / 1000;
   let id = level.solids.reduce((m, s) => Math.max(m, s.id), 0) + 1;
   const solids: number[] = [];
-  const add = (x0: number, x1: number, y0: number, y1: number, zz0: number, zz1: number, material: Solid['material'], tag: string) => {
-    level.solids.push({ leg: 4, id, box: { min: { x: x0, y: y0, z: zz0 }, max: { x: x1, y: y1, z: zz1 } }, material, tag, group: BROKEN_GROUP });
+  const add = (x0: number, x1: number, tag: string) => {
+    level.solids.push({ leg: 4, id, box: { min: { x: x0, y: top - BROKEN_THICK, z: z0 }, max: { x: x1, y: top, z: z1 } }, material: 'wood', tag, group: BROKEN_GROUP });
     solids.push(id++);
   };
-  const wood = (x0: number, x1: number, tag: string) => add(x0, x1, top - BROKEN_THICK, top, z0, z1, 'wood', tag);
-  wood(rims.west - backW, westEnd - SNAPPED, 'bridge-span');
-  wood(westEnd - SNAPPED, westEnd, 'broken-bridge');
-  wood(eastEnd, eastEnd + SNAPPED, 'broken-bridge');
-  wood(eastEnd + SNAPPED, rims.east + backE, 'bridge-span');
-  if (pier && b.pier) {
-    const y = top + b.pier.over;
-    const inside = 0.02;
-    level.zones.push({
-      leg: 4,
-      id: level.zones.reduce((m, q) => Math.max(m, q.id), 0) + 1,
-      kind: 'deepWater',
-      box: { min: { x: pier[0] + inside, y: y - 1, z: b.z - b.pier.z / 2 + inside }, max: { x: pier[1] - inside, y: y - 0.05, z: b.z + b.pier.z / 2 - inside } },
-      tag: 'broken-bridge-pier',
-    });
-  }
-  if (pier && b.pier) add(pier[0], pier[1], t.height((pier[0] + pier[1]) / 2, b.z) - 1, top + b.pier.over, b.z - b.pier.z / 2, b.z + b.pier.z / 2, 'stone', 'broken-bridge-pier');
+  add(west.bank, west.end - SNAPPED, 'bridge-span');
+  add(west.end - SNAPPED, west.end, 'broken-bridge');
+  add(east.end, east.end + SNAPPED, 'broken-bridge');
+  add(east.end + SNAPPED, east.bank, 'bridge-span');
   // (what grew where the halves stand goes)
-  const on = (p: { x: number; z: number }) => p.z > z0 - 1 && p.z < z1 + 1 && ((p.x > rims.west - backW - 1 && p.x < westEnd + 1) || (p.x > eastEnd - 1 && p.x < rims.east + backE + 1));
+  const on = (p: { x: number; z: number }) => p.z > z0 - 1 && p.z < z1 + 1 && ((p.x > west.bank - 1 && p.x < west.end + 1) || (p.x > east.end - 1 && p.x < east.bank + 1));
   level.decor = level.decor.filter((d) => !(on(d.pos) && ['bamboo', 'grass', 'reeds', 'rock', 'pine', 'maple', 'blossom'].includes(d.kind)));
-  const built: BuiltBrokenBridge = { eastEnd, westEnd, pier, top, solids, steps: [top - t.height(rims.west - backW - 0.3, b.z), top - t.height(rims.east + backE + 0.3, b.z)] };
+
+  const from = east.end + b.jump.takeOff;
+  const path = b.jump.path.map(([d, up]) => ({ x: from - d, y: top + up, z: b.z }));
+  const start = path[path.length - 1];
+  const crossing: CrossingRecord = {
+    id: 'gorge-bridge',
+    measured: b.jump.measured,
+    hint: { min: { x: east.end, y: top - 0.2, z: z0 }, max: { x: east.bank, y: top + 2.2, z: z1 } },
+    takeOff: { x: from, y: top, z: b.z },
+    path,
+    step: { from: { ...start }, to: { ...start, x: start.x - b.jump.step } },
+    lip: { x: west.end, y: top },
+  };
+  const built: BuiltBrokenBridge = {
+    east,
+    west,
+    rims: { west: rim, east: rims.east },
+    top,
+    solids,
+    steps: { west: top - t.height(west.bank - 0.3, b.z), east: top - t.height(east.bank + 0.3, b.z) },
+    crossing,
+  };
   BROKEN_BRIDGE_OF.set(level, built);
   return built;
 }

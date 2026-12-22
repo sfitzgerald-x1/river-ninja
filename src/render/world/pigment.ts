@@ -1127,7 +1127,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             // whole bank. Lift the nib on level powder, not rock or actors.
             if(inkPass) {
               vec2 inset=min(p.xz-caneBounds.xy,caneBounds.zw-p.xz);
-              nib*=1.-snow*smoothstep(.90,.97,plane.y)*smoothstep(0.,3.,min(inset.x,inset.y));
+              // Reach full relief at the first trail fork, not 3 m inside it.
+              nib*=1.-snow*smoothstep(.71,.85,plane.y)*smoothstep(-3.,0.,min(inset.x,inset.y));
             }
           #endif
           #if defined(DRIFT_LEDGE) && !defined(TERRAIN)

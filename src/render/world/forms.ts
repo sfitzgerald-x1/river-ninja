@@ -5,6 +5,7 @@ import { WalkingPaths } from './paths';
 import { boxesOverlap, Rng, type Box3 } from '../../core/math';
 import { boulder, cutRock, forestRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
+import { crestRock } from './crestRock';
 import { shrineStage, stele } from './sunken';
 import { boards, TollKit } from './toll';
 import { portalPosts } from './portal';
@@ -619,11 +620,15 @@ export class Forms extends TollKit {
       this.add(g,basalt,0,0,0,1,1,1);g.dispose();
       return;
     }
-    if(s.leg===2 && s.tag==='bridge' && s.material==='wood') {
+    // The bridge at the forest gorge (group 9640) runs along X, even
+    // where only a plank or two survive between the bank and the break.
+    const gorgeSpan=s.tag==='bridge-span' && s.group===9640;
+    if((gorgeSpan || s.leg===2 && s.tag==='bridge') && s.material==='wood') {
       // Warm replacement timbers on the brook and court crossings. Sink
       // the pitch bed, but leave each board flush with the walking plane.
-      if(w>d) this.yaw=Math.PI/2;
-      const span=Math.max(w,d),width=Math.min(w,d),n=Math.ceil(span/.35),step=span/n;
+      const alongX=gorgeSpan || w>d;
+      if(alongX) this.yaw=Math.PI/2;
+      const span=alongX?w:d,width=alongX?d:w,n=Math.ceil(span/.35),step=span/n;
       const bed=h-.012;
       this.box(ink,0,bed/2,0,width-.026,bed,span-.018);
       for(let i=0;i<n;i++) {
@@ -661,6 +666,10 @@ export class Forms extends TollKit {
         this.add(g,cut,0,0,0,1,1,1);g.dispose();
       } else this.box(strata,0,h*.5,0,w,h,d);
     } else if (s.material === 'rock') {
+      if(s.tag==='rock-face-cap' || s.tag==='gorge-cap') {
+        const g=crestRock(w,h,d,s.id);
+        this.add(g,scarp,0,0,0,1,1,1);g.dispose();return;
+      }
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
         this.origin.y=this.footing(radius,a.y,ground);
@@ -1410,6 +1419,32 @@ export class Forms extends TollKit {
         if (count > 1) this.box(ink, 0, 17.55, 0, .18, 4.2, .18); break;
       }
       case 'fence': case 'bridge':
+        if(d.kind==='bridge' && d.tag==='broken-bridge-hanging') {
+          // No stub or coping on the landing side. The rock slopes out
+          // slightly below the rim: drape the remnants over the actual cut.
+          const start=this.points.length;
+          for(const [x,length] of [[-1.52,3.82],[-.36,2.43],[1.28,4.8]]) {
+            this.box('#978065',x,-.21-length/2,.12,.054,length,.054);
+            for(let i=0;i<3;i++) {
+              const u=x+(i-1)*.25, h=length*(.41+.17*((i+Math.round(length))%3));
+              this.box(boards[i],u,-.52-h*.5,.07,.224,h,.107,.02*(i-1));
+              this.box('#b08258',u-.064,-.53-h,.075,.069,.35,.069,.04);
+              this.box(ink,u,-.76,.135,.065,.072,.063);
+            }
+          }
+          const dx=Math.sin(d.yaw),dz=Math.cos(d.yaw);
+          if(ground) for(let i=start;i<this.points.length;i+=3) {
+            const px=this.points[i],pz=this.points[i+2],y=this.points[i+1];
+            const depth=(px-d.pos.x)*dx+(pz-d.pos.z)*dz;
+            let lo=0,hi=1.4;
+            for(let j=0;j<7;j++) {
+              const t=(lo+hi)/2;
+              if(ground.height(px+(t-depth)*dx,pz+(t-depth)*dz)>y)lo=t;else hi=t;
+            }
+            this.points[i]+=hi*dx;this.points[i+2]+=hi*dz;
+          }
+          break;
+        }
         for (const x of [-2, 0, 2]) this.box(timber, x, .58, 0, .14, 1.16, .14);
         for (const y of [.4, .91]) this.box(timber, 0, y, 0, 4.3, .12, .14);
         if (d.kind === 'bridge') this.box(timber, 0, 0, .7, 4.5, .2, 1.4);
