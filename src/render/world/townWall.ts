@@ -192,40 +192,55 @@ export function townGeometry(solids:readonly Solid[]) {
     lantern(x-2.17,32.23,z-.95,.97); lantern(x-.97,32.23,z-2.17,.94);
     for(let i=first+1;i<pts.length;i+=3)pts[i]+=shift;
   }
-  // Local dimensions of a 4 m opening. The beam underside coincides
-  // with the authored lintel. Keep the post bands outside the sweep.
   function gate(x:number,z0:number,head:number,top:number,width:number) {
+    // The watch is flush with one jamb. Its deck projects 10.5 cm past
+    // the stone. Recess BOTH ends above the beam, not just the tower end.
+    const half=width/2, eave=half-.17, gable=eave-.13;
+    // Put both lantern posts on the exterior face, clear of the watch's
+    // stonework. At the exit the wall returns along the -X side; at the
+    // bridge that side is clear, and the doors swing inward towards +X.
+    const side=solids.some(s=>s.tag==='town-wall' && s.box.min.x<x-2 && s.box.max.x>=x &&
+      s.box.min.z<z0-half && s.box.max.z>=z0-half-.3) ? 1 : -1;
+    const post=x+side*2.05;
     for(const s of [-1,1]) {
-      const z=s*(width*.5+.57);
-      for(const u of [-.72,.72]) {
-        box(x+u,head-2.46,z+z0,.78,5.98,.78,wood);
-        box(x+u,head-4.55,z+z0,.89,.79,.89,'#4a4744');
-        for(const h of [.54,1.23,3.33,4.18])box(x+u,head-h,z+z0,.83,.18,.83,ink);
+      const z=z0+s*(half+.3);
+      box(post,head-2.36,z,.42,5.56,.46,wood);
+      box(post,head-4.68,z,.5,.92,.56,'#4a4744');
+      for(const h of [.54,1.23,3.33,4.18])box(post,head-h,z,.48,.16,.52,ink);
+      box(post,head+.28,z0+s*half,.48,.32,1.16,oak);
+      box(x+side*2.44,head-.62,z,1.02,.18,.18,oak);
+      lantern(x+side*2.78,head-1.42,z,.92);
+    }
+    // Full-width lintel at the collision head. Use the same plank and tile
+    // counts as before: the bridge shares this batch's seeded colour picks.
+    box(x,head+.24,z0,4.44,.48,width,ink);
+    box(x,head+.56,z0,4.16,.22,width,oak);
+    for(let k=-6;k<=6;k++)box(x,head+.75,z0+gable*k/6,4.55,.18,.15,bread);
+    const spring=head+2.27;
+    box(x,head+.75,z0,3.42,.2,2*gable,ink);
+    box(x,head+1.65,z0,3.34,1.66,2*gable,wood);
+    for(let k=-13;k<=13;k++) {
+      const colour=pick([oak,bread,wood]);
+      for(const face of [-1,1])box(x+face*1.69,head+1.63,z0+gable*k/13.5,.12,1.55,gable/15,colour);
+    }
+    for(const face of [-1,1]) {
+      box(x+face*1.79,head+1.61,z0,.15,1.39,2.12,ink);
+      box(x+face*1.88,head+1.61,z0,.09,1.17,1.92,oak);
+      for(let j=-1;j<=1;j++) {
+        const z=z0+j*.53;
+        box(x+face*1.94,head+1.58,z,.06,.74,.044,brass);
+        for(const s of [-1,1])for(let k=0;k<3;k++)box(x+face*1.97,head+1.5+.16*k,z+s*.105,.25,.083,.05,'#dfc287',Math.PI/2,-s*.61);
       }
-      box(x-1.15,head-.8,z+z0,1.56,.22,.23,oak);
-      lantern(x-1.72,head-1.81,z+z0,1.12);
     }
-    const start=pts.length;
-    box(-38.2,28.12,137.5,2.96,.5,7.47,ink);box(-38.2,28.5,137.5,2.7,.36,7.31,oak);
-    for(let k=-6;k<=6;k++)box(-38.2,28.76,137.5+.52*k,3.36,.19,.23,bread);
-    // Timber gable; the matching angular rice sheaf appears on both watches.
-    box(-38.2,29.43,137.5,2.5,1.25,7.34,wood);
-    for(let k=-13;k<=13;k++)box(-39.48,29.45,137.5+.26*k,.12,1.16,.225,pick([oak,bread,wood]));
-    box(-39.63,29.48,137.5,.21,1.27,2.44,ink);box(-39.76,29.48,137.5,.09,1.04,2.2,oak);
-    for(let j=-1;j<=1;j++){
-      box(-39.84,29.43,137.5+j*.54,.06,.68,.044,brass);
-      for(const s of [-1,1])for(let k=0;k<3;k++)box(-39.86,29.35+.15*k,137.5+j*.54+s*.105,.25,.083,.05,'#dfc287',Math.PI/2,-s*.61);
-    }
-    for(let i=-16;i<=16;i++){
-      const z=137.5+i*.25,y=30.05+.35*(i/16)**4;
-      for(const s of [-1,1])box(-38.2+s*1.04,y+.49,z,2.34,.21,.246,pick([tile,'#494442','#333533']),0,-s*.45);
-      box(-38.2,y+1.03,z,.32,.24,.25,black);
-    }
-    const scale=(top-head)/(31.144-27.87);
-    for(let i=start;i<pts.length;i+=3){
-      pts[i]+=x+38.4;
-      pts[i+1]=head+(pts[i+1]-27.87)*scale;
-      pts[i+2]+=z0-137.5;
+    // Hip the ridge down at both ends under the lower watch's hanging
+    // lantern. Only the outer tips of the eaves curl up.
+    const run=2.42,step=eave*2/33;
+    for(let i=-16;i<=16;i++) {
+      const z=z0+i*step, edge=spring+.2*(i/16)**4;
+      const ridge=top-.17-.84*Math.max(0,(Math.abs(i)-9)/7);
+      const rise=ridge-edge,pitch=Math.atan2(rise,run);
+      for(const s of [-1,1])box(x+s*run/2,edge+rise/2,z,Math.hypot(run,rise),.21,step,pick([tile,'#494442','#333533']),0,-s*pitch);
+      box(x,ridge,z,.32,.24,step,black);
     }
   }
   const towers:Box3[]=[];

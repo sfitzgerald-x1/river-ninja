@@ -2,6 +2,7 @@ import { it, expect } from 'vitest';
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
+import { SUMMER_TOWN as town, TOWN_TOWERS, townRuns } from '../../world/journey/summerTown';
 import { townGeometry, townParts, townPiece, townWall } from './townWall';
 
 function slab(tag:string, a:number, b:number, c:number, d:number, e:number, f:number):Solid {
@@ -32,6 +33,56 @@ it('keeps the door sweep clear but closes the former daylight under the bridge',
   }
   t.dispose();
 });
+it.each([
+  ['main',town.main,town.top,'main-south'],
+  ['exit',town.exit,townRuns().find(r=>r.key==='exit-north')!.top,'exit-north'],
+  ['exit with lower village watch',town.exit,town.top,'exit-north'],
+] as const)('%s: centres the gate over the sweep and clears the rendered watch at every height',(_,door,top,key)=>{
+  const {x,z0,z1,head}=door, mid=(z0+z1)/2;
+  const watch=TOWN_TOWERS.find(t=>t.key===key)!, r=town.towerSide/2;
+  const watchTop=(top===town.top ? town.top : watch.top)+town.towerOver;
+  const tower=townGeometry([slab('town-tower',watch.x-r,19,watch.z-r,watch.x+r,watchTop,watch.z+r)]);
+  const lintel=slab('town-gate-head',x-.5,head,z0,x+.5,top,z1);
+  // The return wall of the second gate puts its lanterns on the +X side.
+  const back=door===town.exit ? [slab('town-wall',town.river.west,19,town.river.z-.5,x+.5,top,town.river.z+.5)] : [];
+  const gate=fixture([lintel,...back]);
+  // Use the actual drawn quads, including the watch's projecting deck,
+  // roof, lanterns and railings. Allow shared edges, but no penetration.
+  function bounds(g:T.BufferGeometry) {
+    const p=g.attributes.position,out:T.Box3[]=[];
+    for(let i=0;i<p.count;i+=4) {
+      const b=new T.Box3();
+      for(let j=i;j<i+4;j++)b.expandByPoint(new T.Vector3().fromBufferAttribute(p,j));
+      out.push(b);
+    }
+    return out;
+  }
+  const onlyGate=townGeometry([lintel]);
+  const faces=bounds(gate.mesh.geometry).slice(0,onlyGate.attributes.position.count/4), body=bounds(tower);
+  onlyGate.dispose();
+  const posts=faces.filter(f=>f.min.y<head-1);
+  expect(posts.length).toBeGreaterThan(0);
+  expect(posts.every(f=>door===town.exit ? f.min.x>x : f.max.x<x)).toBe(true);
+  const overlap=faces.find(f=>{
+    const envelope=new T.Box3();
+    for(const b of body)if(f.min.y<b.max.y-.0001 && f.max.y>b.min.y+.0001)envelope.union(b);
+    return f.min.x<envelope.max.x-.0001 && f.max.x>envelope.min.x+.0001 &&
+      f.min.z<envelope.max.z-.0001 && f.max.z>envelope.min.z+.0001;
+  });
+  expect(overlap).toBeUndefined();
+  for(const [part,y] of [['beam',head+.08],['gable',head+1.3],['roof',head+2.56]] as const) {
+    const section=faces.filter(b=>b.min.y<=y && b.max.y>=y && (part!=='beam' || (b.min.x<x && b.max.x>x)));
+    const left=mid-Math.min(...section.map(b=>b.min.z)),right=Math.max(...section.map(b=>b.max.z))-mid;
+    expect(left,part).toBeGreaterThan(1.5);
+    expect(right,part).toBeCloseTo(left,4);
+  }
+  for(const z of [z0+.001,mid,z1-.001]) {
+    expect(gate.hit(x-4,head-.01,z)).toBeUndefined();
+    expect(gate.hit(x,head-2,z,0,1).y).toBeCloseTo(head,4);
+  }
+  gate.dispose();tower.dispose();
+});
+
 it('leaves narrow openings in the grate, behind solid cheeks and beneath the tiled head',()=>{
   const t=fixture([grate]);
   let solid=0, openings=0;
