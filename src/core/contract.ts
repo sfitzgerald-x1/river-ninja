@@ -922,7 +922,8 @@ export interface Battle {
    *  as it was: every member whole, back and at its post. A member killed in a battle not yet won is never saved as dead. Absent = none of this (the turn alone). */
   ground?: Box3[];
   /** At most `max` members UP at once; the others wait unseen and come as those fall. A waiting member counts as living. Only a class
-   *  that can wait unseen (the white assassins) is held back. Absent = all at once. */
+   *  that can wait unseen (the white assassins) is held back. A white assassin with `ambush.unseen` waits so; in a battle with `up` its
+   *  circle does not call it, a free place does. Absent = all at once. */
   up?: { max: number };
   /** Wisps of a battle: one rises as it begins, one from `from` (a point on the ground) after each member's fall, two at a time at
    *  most. Never a kill. The battle is won when the last member AND the last wisp are gone. Needs `ground`. Absent = none. */
@@ -931,6 +932,19 @@ export interface Battle {
    *  it stays open until he has drunk: one heart more and full hearts, once a run. The save keeps both by `groupId`, which is therefore
    *  fixed for good. Needs `ground`. Absent = a battle without a reward (the stables' keepers). */
   well?: Vec3;
+}
+
+/** A battle as it stands, for the picture and the HUD: the game hands over the list of all of them every frame, right from the first one
+ *  after a load (WorldRenderer.setBattles). */
+export interface BattleView {
+  groupId: number;
+  /** 'waiting': nobody has woken yet, or it has just started over. 'asleep': a boss is in his fight with the player, and it is as at its
+   *  start. 'won' also in a loaded run in which it was won. */
+  state: 'waiting' | 'fighting' | 'won' | 'asleep';
+  /** s outside its ground used up in this attempt, of 10 */
+  outside: number;
+  /** its wisps risen in this attempt, of how many in all. Absent: it has none. */
+  wisps?: { risen: number; of: number };
 }
 
 export type PathSurface = 'earth' | 'stone' | 'stairs' | 'boards';
@@ -2041,6 +2055,8 @@ export interface WorldRenderer {
    *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */
   weatherCover?(): readonly Box3[];
   dispose(): void;
+  /** The battles as they stand, every frame before it is drawn (the Mourners' candles). */
+  setBattles?(list: readonly BattleView[]): void;
 }
 
 /**
