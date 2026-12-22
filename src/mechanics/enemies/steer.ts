@@ -39,6 +39,9 @@ const HAZARDS: readonly ZoneKind[] = ['deepWater', 'killVolume'];
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
 const WALK_NORMAL_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+const WALK_GRADE = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+/** m: half the baseline over which the physics takes the ground's gradient (core/physics.ts SLOPE_BASE; footFirst.test.ts holds the two together). */
+const SLOPE_BASE = 0.35;
 
 export type SteerResult = 'arrived' | 'moving' | 'blocked';
 
@@ -177,13 +180,32 @@ export function safeFooting(phys: PhysicsWorld, from: Vec3, x: number, z: number
   return !hazardAtXYZ(phys, x, top, z);
 }
 
+/** Would the physics stop a body at x/z, feet at `y`, that walks along `dir` (unit, XZ) — terrain that lifts it, steeper than the walk limit, uphill
+ *  along either axis it moves on? (PhysicsWorld's own test: the gradient under the leading edge, its middle and both corners.) A
+ *  height gained per step does not show it: a 53° bank crossed at 45° rises 0.375 m in 0.4 m. */
+function bankStops(phys: PhysicsWorld, ax0: number, az0: number, y: number, dx: number, dz: number): boolean {
+  const t = phys.terrain, r = BODY_SIZE.ninja.radius, here = t.height(ax0, az0);
+  for (const ax of [0, 1]) {
+    const s = Math.sign(ax ? dz : dx);
+    if (Math.abs(ax ? dz : dx) < 1e-3) continue;
+    for (let k = -1; k <= 1; k++) {
+      const px = ax0 + (ax ? k * r * 0.9 : s * r), pz = az0 + (ax ? s * r : k * r * 0.9), h = t.height(px, pz);
+      if (h <= here || h < y - MOVE.stepHeight) continue; // (ground that does not rise; or it walks on a solid over that ground: `y` is the HIGHEST point under it)
+      const gx = (t.height(px + SLOPE_BASE, pz) - t.height(px - SLOPE_BASE, pz)) / (2 * SLOPE_BASE);
+      const gz = (t.height(px, pz + SLOPE_BASE) - t.height(px, pz - SLOPE_BASE)) / (2 * SLOPE_BASE);
+      if ((ax ? gz : gx) * s > 0 && gx * gx + gz * gz > WALK_GRADE * WALK_GRADE) return true;
+    }
+  }
+  return false;
+}
 /** One line of canWalk: every WALK_LINE.step of it is footing a walker may take from the last (a step up, a drop it takes, no
- *  hazard) with room for its body over a step's height. Returns where its feet come out, or null. */
+ *  bank the physics stops it on, no hazard) with room for its body over a step's height. Returns where its feet come out, or null. */
 function walkLine(phys: PhysicsWorld, a: Vec3, bx: number, bz: number): Vec3 | null {
   const len = Math.hypot(bx - a.x, bz - a.z), n = Math.max(1, Math.ceil(len / WALK_LINE.step));
-  const r = BODY_SIZE.ninja.radius, at = { ...a };
+  const r = BODY_SIZE.ninja.radius, at = { ...a }, ux = (bx - a.x) / (len || 1), uz = (bz - a.z) / (len || 1);
   for (let i = 1; i <= n; i++) {
     const x = a.x + ((bx - a.x) * i) / n, z = a.z + ((bz - a.z) * i) / n;
+    if (bankStops(phys, at.x, at.z, at.y, ux, uz)) return null;
     if (!safeFooting(phys, at, x, z)) return null;
     const y = groundTop(phys, x, z, at.y + MOVE.stepHeight + 0.05, GT_FOOTING).y;
     if (y > at.y + MOVE.stepHeight + 0.05) return null;
@@ -194,8 +216,8 @@ function walkLine(phys: PhysicsWorld, a: Vec3, bx: number, bz: number): Vec3 | n
   }
   return at;
 }
-/** The bounds of canWalk: its sample step, the longest way it judges, how far its bent lines swing out. */
-export const WALK_LINE = { step: 0.4, max: 30, bow: 4 } as const;
+/** The bounds of canWalk: its sample step (at 0.4 a body's width jumps a gap of 1.1 m), the longest way it judges, how far its bent lines swing out. */
+export const WALK_LINE = { step: 0.2, max: 30, bow: 4 } as const;
 /**
  * Is there a way ON FOOT from `from` to `to` (feet)? Bounded, no search: the straight line, else one bent to either side round
  * what stands in it, half way or right in front of it; never more than 5 lines. False means "not confirmed", not "none".

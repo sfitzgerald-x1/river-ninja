@@ -2,9 +2,10 @@
 // ground beside it — its own surface to the route search, whose only link up is the ledge on its low, far side — below a
 // blade on a terrace. The blade walks down to him; it does not go past him to climb back up, nor stand at the edge throwing.
 import { describe, expect, it } from 'vitest';
-import type { Level, Solid } from '../../core/contract';
+import { BODY_SIZE, type Level, type Solid } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3 } from '../../core/math';
+import { MOVE } from '../shared/tuning';
 import { PhysicsWorld } from '../../core/physics';
 import { canWalk } from './steer';
 import { at, flatLevel, setup, spawn } from './testkit';
@@ -70,7 +71,9 @@ describe('a player on a deck level with the ground beside it', () => {
     // it does without the rule (3.1 and 3.9 s); told there is no way up, it stood in the dip first (5.0 s, both)
     for (const [edge, top, by] of [[6, 3, 3.5], [6, 4, 3.5], [7, 3.5, 4.3]] as const) {
       const l = flatLevel([{ ...deck(3, -3, 3), box: box3(-4, -1, -3, 4, top, 3) } as Solid], [], (_x, q) => (q >= edge ? top : 0));
-      expect(watch(l, at(0, top, edge + 0.6), at(0, top + 0.05, 0)).struck, `dip ${edge - 3} m, ${top} m deep`).toBeLessThan(by);
+      const dip = watch(l, at(0, top, edge + 0.6), at(0, top + 0.05, 0));
+      console.log(`WINDUP dip ${edge - 3} m ${dip.struck.toFixed(2)}`);
+      expect(dip.struck, `dip ${edge - 3} m, ${top} m deep`).toBeLessThan(by);
     }
     // two decks of one height
     expect(watch(flatLevel([deck(4, -3, 3), deck(5, 9, 15)]), at(0, 3.05, 12), at(0, 3.05, 0)).struck).toBeLessThan(4.5);
@@ -81,7 +84,98 @@ describe('a player on a deck level with the ground beside it', () => {
     expect(canWalk(new PhysicsWorld(narrow), at(0, 3, 12), at(0, 3.05, 0))).toBe(true);
     expect(canWalk(new PhysicsWorld(wide), at(0, 3, 12), at(0, 3.05, 0))).toBe(false);
     const r = watch(narrow, at(0, 3, 12), at(0, 3.1, 0));
+    console.log(`WINDUP wall ${r.struck.toFixed(2)}`);
     expect(r.struck, 'sooner than by the climb (3.1 s)').toBeLessThan(2.6);
     expect(r.turns).toBe(0);
+  });
+
+  // ---------------------------------------------------------------- Sol's review of ebd19dc1
+  /** A bank of `deg` from the dip (0) up to 3, its foot line turned `turn` degrees from the red's way (−Z); his deck stands beyond it. */
+  const bank = (deg: number, turn: number, foot = 8.5) => {
+    const g = Math.tan((deg * Math.PI) / 180), c = Math.cos((turn * Math.PI) / 180), q = Math.sin((turn * Math.PI) / 180);
+    return (x: number, z: number) => (z >= 12 ? 3 : Math.max(0, Math.min(3, g * ((foot - z) * c + x * q))));
+  };
+  it('the look agrees with the physics on a bank at any angle: never a yes where a walking body is stopped', () => {
+    let yes = 0, no = 0;
+    const bad: string[] = [];
+    for (const deg of [35, 44, 48, 49, 51, 53, 57, 62]) for (const turn of [0, 15, 30, 45, 60]) {
+      const ph = new PhysicsWorld(flatLevel([], [], bank(deg, turn, 4))), from = at(0, 0, 9), to = at(0, 0, -9);
+      to.y = ph.groundHeight(to.x, to.z, 10).y;
+      if (to.y < 2.9) continue;
+      const says = canWalk(ph, from, to), b = { pos: { ...from }, vel: at(0, 0, 0), radius: BODY_SIZE.ninja.radius, height: BODY_SIZE.ninja.height };
+      for (let k = 0; k < 600 && b.pos.z > to.z + 0.3; k++) {
+        const d = Math.hypot(to.x - b.pos.x, to.z - b.pos.z);
+        Object.assign(b.vel, { x: ((to.x - b.pos.x) / d) * 5, y: -2, z: ((to.z - b.pos.z) / d) * 5 });
+        ph.moveAndCollide(b, 1 / 60, { stepHeight: MOVE.stepHeight });
+      }
+      const walks = b.pos.y > 2.8;
+      if (says && !walks) bad.push(`${deg}° turned ${turn}°: said yes, stopped at y ${b.pos.y.toFixed(2)}`);
+      if (says) yes++; else no++;
+      if (deg <= 48 && !says) bad.push(`${deg}° turned ${turn}°: walkable, not confirmed`);
+    }
+    expect(bad).toEqual([]);
+    expect(yes).toBeGreaterThan(8);
+    expect(no).toBeGreaterThan(8);
+  });
+  const flush = (): Solid => ({ id: 8, box: box3(-6, -1, -3, 6, 3.05, 2), material: 'wood' }) as Solid;
+  it('a dip whose far bank is too steep, crossed at an angle (53°, 0.375 m up in 0.4 m along the line): the climb stands', () => {
+    // (the way round: down into the dip, past the bank's end at |x| 10, up the ledge on the deck's low side, z −3)
+    const far = bank(53, 45), l = flatLevel([flush()], [], (x, z) => (z >= 12 ? 3 : Math.abs(x) > 10 || z < -3 ? 0 : far(x, z)));
+    // the route up that was found is kept, not thrown away for a walk into the dip
+    const w = setup([spawn(7405, at(0, 3, 12.6), PI)], at(0, 3.1, 0), l, 0), n = w.ninjas[0];
+    w.run(0.1);
+    n.notice(w.ctx(), w.player.pos, 'group');
+    const up: number[] = []; // (the steps on which it follows a route)
+    for (let i = 0; i < 48; i++) { w.player.health.invuln = 5; w.step(emptyInput()); if (n.debug().pursuit?.length) up.push(i); }
+    console.log(`SOL bank route on steps ${up[0]} … ${up.at(-1)} (${up.length} of 48)`);
+    expect(up.length, 'it takes the route up it has found').toBeGreaterThan(0);
+    expect(canWalk(new PhysicsWorld(l), at(0, 3, 12.6), at(0, 3.05, 0))).toBe(false);
+  });
+  /** A red at (0, 3, 14) with only his deck before it, on foot; `then` changes something; the first link of its route from then on. */
+  const onFoot = (level: Level, then: (w: ReturnType<typeof setup>) => void, each: (w: ReturnType<typeof setup>, i: number) => void = () => {}, steps = 60) => {
+    const w = setup([spawn(7404, at(0, 3, 14), PI)], at(0, 3.1, 0), level, 0), n = w.ninjas[0];
+    w.run(0.1);
+    n.notice(w.ctx(), w.player.pos, 'group');
+    for (let i = 0; i < 45; i++) { w.player.health.invuln = 5; w.step(emptyInput()); }
+    const before = n.debug().pursuit?.[0]?.kind ?? 'foot', z = n.pos.z;
+    then(w);
+    let climbAt = Infinity;
+    for (let i = 0; i < steps && climbAt === Infinity; i++) {
+      w.player.health.invuln = 5;
+      each(w, i);
+      w.step(emptyInput());
+      const k = n.debug().pursuit?.[0]?.kind;
+      if (k && k !== 'walk' && k !== 'drop') climbAt = (i + 1) / 60;
+    }
+    return { before, z, climbAt, role: n.debug().role, next: (n.debug().pursuit ?? []).map((q) => q.kind).join('>') };
+  };
+  const hall = (extra: Solid[] = []): Level => flatLevel([flush(), { id: 9, box: box3(-30, 3, 6, -1.5, 8, 6.6), material: 'stone' } as Solid, { id: 10, box: box3(1.5, 3, 6, 30, 8, 6.6), material: 'stone' } as Solid, ...extra], [], (_x, z) => (z >= 2 ? 3 : 0));
+  it('a gate that shuts on its way ends the yes: it goes round to the climb at its next look', () => {
+    const r = onFoot(hall(), (w) => w.sim.physics.setDynamicSolids([{ id: 11, box: box3(-1.5, 3, 6, 1.5, 8, 6.6), material: 'wood', dynamic: true } as Solid]));
+    console.log(`SOL gate ${JSON.stringify(r)}`);
+    expect(r.before).toBe('foot');
+    expect(r.z, 'the gate shuts before it is through').toBeGreaterThan(7);
+    expect(r.climbAt).toBeLessThan(0.8);
+  });
+  it('he steps over a seam onto a ledge no one walks to, 1.4 m on: the yes was for the other surface', () => {
+    const l = flatLevel([{ id: 8, box: box3(-6, -1, -3, 0, 3.05, 2), material: 'wood' } as Solid, { id: 12, box: box3(0.9, -1, -3, 5, 3.05, 0.9), material: 'stone' } as Solid], [], (_x, z) => (z >= 2 ? 3 : 0));
+    const r = onFoot(l, (w) => Object.assign(w.player.pos, { x: 1.3, y: 3.06, z: 0 }), (w) => Object.assign(w.player.pos, { x: 1.3, y: 3.06, z: 0 }));
+    console.log(`SOL seam ${JSON.stringify(r)}`);
+    expect(r.before).toBe('foot');
+    expect(r.climbAt).toBeLessThan(0.8);
+  });
+  it('stuck on foot in a role that keeps no progress watch (the ring, the throw): the attempt runs out all the same', () => {
+    const roles = new Set<string>();
+    const r = onFoot(hall(), () => {}, (w) => {
+      const n = w.ninjas[0], q = (n as unknown as { squad: { melee: Set<number>; requestMelee(id: number): boolean } }).squad;
+      q.requestMelee = () => false; // (both cutting places are others')
+      q.melee.delete(n.id);
+      Object.assign(n.pos, { x: 0, y: 3, z: 10 }); // (held where it stands)
+      roles.add(n.debug().role);
+    }, 60 * 8);
+    console.log(`SOL stuck ${JSON.stringify(r)} roles ${[...roles].join(' ')}`);
+    expect(r.before).toBe('foot');
+    expect(roles.has('ring') || roles.has('throw')).toBe(true);
+    expect(r.climbAt).toBeLessThan(5.5);
   });
 });

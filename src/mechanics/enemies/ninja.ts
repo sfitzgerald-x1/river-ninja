@@ -6,7 +6,7 @@ import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, L
 import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf } from '../../core/math';
-import { type PhysicsWorld, bodyBox, type Body } from '../../core/physics';
+import { bodyBox, type Body } from '../../core/physics';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { bodyNearby } from '../shared/rest';
 import { hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type CorpseActor, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -43,6 +43,7 @@ export const NINJA_AI = {
   giveUpTime: 6, // s of walking without net progress before an investigation / search / return gives up
   netProgress: 0.5, // m the distance to a travel goal must shrink to count as progress
   unreachableTime: 2, // s without progress toward the player → hold and throw
+  footTime: 5, // s an attempt to reach him on foot instead of by a climb may take (30 m at a chase's pace)
   unreachableRetry: 3, // s as an "unreachable" thrower before trying to path again
   overheadRate: 6, // the player standing overhead (roof / cliff / crate) counts as no progress this many times faster
   progressStep: 1, // m the distance to the player must shrink to count as progress
@@ -428,8 +429,9 @@ export class NinjaActor implements EnemyActor {
   private brakeNext = false;
   private noRouteTo = GROUND - 2;
   private noRouteUntil = -Infinity;
-  /** Where he stood when a way to him on foot was last confirmed (pursue: on foot first). */
-  private footAim: Vec3 | null = null;
+  /** The way on foot to him last confirmed (pursue: on foot first), with all it was confirmed for: where he stood and on which surface,
+   *  the solids as they were; and the attempt: where this blade began it and when it runs out (whatever its role). */
+  private footWay: { aim: Vec3; surf: number; dyn: number; solids: number; from: Vec3; until: number } | null = null;
   private kickIdx = 0;
   private pincerNoSpot = 0;
   private pincerSpot = false; // this step's movement heads for a pincer flank point (a defensive move)
@@ -2157,13 +2159,23 @@ export class NinjaActor implements EnemyActor {
     if (this.moveTo(ctx, slot, NINJA.chaseSpeed, 0.35) !== 'moving') this.wantYaw = yawToward(this.pos, target);
   }
 
-  /** A way on foot to `aim` is confirmed: now, or before and he has not moved from there since (so it does not turn back to climb
-   *  while it rounds what stands between them; walking that fails makes him `unreachable`, which ends it). */
-  private onFootTo(phys: PhysicsWorld, aim: Vec3): boolean {
-    if (this.footAim && dist3(this.footAim, aim) <= 1.5) return true;
-    const ok = canWalk(phys, this.pos, { x: aim.x, y: groundTopY(phys, aim.x, aim.z, aim.y + MOVE.stepHeight), z: aim.z });
-    this.footAim = ok ? { ...aim } : null;
-    return ok;
+  /**
+   * On foot to `aim` (on surface `surf`)? A confirmed way holds while he stays there, so that it does not turn back to climb while it
+   * rounds what stands between them — and only as long as what it was confirmed for: his surface, the level's moving and static
+   * solids. An attempt lasts footTime, in EVERY role (the ring and the throw keep no progress watch); run out, the climb stands
+   * until he or the solids have changed. A blade that has not moved does not begin a new attempt because he did.
+   */
+  private onFootTo(ctx: SimContext, aim: Vec3, surf: number): boolean {
+    const phys = ctx.physics, dyn = phys.dynamicVersion(), solids = ctx.level.solids.length, w = this.footWay;
+    const same = !!w && w.surf === surf && w.dyn === dyn && w.solids === solids;
+    if (same && dist3(w.aim, aim) <= 1.5) return ctx.time < w.until;
+    if (!canWalk(phys, this.pos, { x: aim.x, y: groundTopY(phys, aim.x, aim.z, aim.y + MOVE.stepHeight), z: aim.z })) {
+      this.footWay = null;
+      return false;
+    }
+    const stood = same && distXZ(w.from, this.pos) < 1;
+    this.footWay = { aim: { ...aim }, surf, dyn, solids, from: stood ? w.from : { ...this.pos }, until: stood ? w.until : ctx.time + NINJA_AI.footTime };
+    return ctx.time < this.footWay.until;
   }
 
   /**
@@ -2176,7 +2188,7 @@ export class NinjaActor implements EnemyActor {
    * Returns true while it pursues (this step's behaviour is decided).
    */
   private pursue(ctx: SimContext, aim: Vec3, home = false): boolean {
-    if (this.unreachable) this.footAim = null;
+    if (this.unreachable) this.footWay = null;
     if (!PURSUIT.enabled) return false;
     // far away (beyond PURSUIT.planRadius): plain chase on the ground first — no route search across the valley
     if (!home && distXZ(this.pos, aim) > PURSUIT.planRadius) {
@@ -2229,7 +2241,7 @@ export class NinjaActor implements EnemyActor {
       // simply walk to him: it would send the blade past him, down and round, and leave it covering at a terrace edge. Only
       // when a way on foot is CONFIRMED (onFootTo: a bounded look, no search); otherwise the climb stands. The route found is
       // not forgotten either: it is asked for again at the next replan.
-      const roundabout = !!r && r.length > 0 && !home && !this.unreachable && r[0].kind !== 'walk' && r[0].kind !== 'drop' && aim.y <= this.pos.y + MOVE.stepHeight && r[0].start.y < aim.y - MOVE.stepHeight && this.onFootTo(phys, aim);
+      const roundabout = !!r && r.length > 0 && !home && !this.unreachable && r[0].kind !== 'walk' && r[0].kind !== 'drop' && aim.y <= this.pos.y + MOVE.stepHeight && r[0].start.y < aim.y - MOVE.stepHeight && this.onFootTo(ctx, aim, theirs);
       this.route = r && r.length && !roundabout ? r : null;
       if (!r) {
         this.noRouteTo = theirs;
