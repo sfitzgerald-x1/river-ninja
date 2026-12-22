@@ -38,10 +38,10 @@ describe('the sakura maze', () => {
 
   it('stands as planted: one of its trunks deleted, moved or made lower is caught', () => expectCaught(on, own));
 
-  it('adds nine men in four groups; the gate waits for the heavy, the lieutenant and the berserker', () => {
+  it('adds ten enemies in four groups; the gate waits for the heavy, the lieutenant and the berserker', () => {
     const had = new Set(off.spawns.enemies.map((e) => e.id));
     const added = on.spawns.enemies.filter((e) => !had.has(e.id));
-    expect(added.map((e) => [e.id, e.groupId]).sort((a, b) => a[0]! - b[0]!)).toEqual([[2500, 340], [2501, 340], [2502, 340], [2503, 341], [2504, 341], [2505, 341], [2506, 342], [2507, 343], [2508, 343]]);
+    expect(added.map((e) => [e.id, e.groupId]).sort((a, b) => a[0]! - b[0]!)).toEqual([[2500, 340], [2501, 340], [2502, 340], [2503, 341], [2504, 341], [2505, 341], [2506, 342], [2507, 343], [2508, 343], [2509, 343]]);
     const gate = on.barredGates!.find((g) => g.groups.includes(S.camps.berserker.group))!;
     expect([...gate.groups].sort()).toEqual([18, 340, 342]);
     expect((gate as { only?: number[] }).only).toEqual([112, 2500, 2506]);

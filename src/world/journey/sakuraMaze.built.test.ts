@@ -13,7 +13,7 @@ import { growthReport } from '../growthRules';
 import { longForm } from './mode';
 import { quickMap, quickWay, wayText } from './quickWay.testkit';
 import { SAKURA_GROUND_ON } from '../sakuraGround';
-import { KING_WALL as W, SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail, wallD } from './sakuraMaze';
+import { KING_WALL as W, SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail, wallD, watchLine } from './sakuraMaze';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 5];
 const T = 300_000;
@@ -62,7 +62,7 @@ for (const seed of SEEDS)
       let [lo, hi] = [Infinity, -Infinity];
       for (let x = cx - 6; x <= cx + 6; x++) for (let z = cz - 6; z <= cz + 6; z++) (lo = Math.min(lo, h(x, z))), (hi = Math.max(hi, h(x, z)));
       expect(hi - lo).toBeLessThanOrEqual(1.1);
-      for (const [name, camp] of Object.entries(S.camps)) for (const m of camp.men) expect(slope(m.at[0], m.at[1]), `${name} (${m.at})`).toBeLessThan(26);
+      for (const [name, camp] of Object.entries(S.camps)) for (const m of camp.men) if (!m.on) expect(slope(m.at[0], m.at[1]), `${name} (${m.at})`).toBeLessThan(26);
     });
 
     it('three keepers hold the gate, each in a group of his own, inside its court; the lieutenant’s men are his and do not count', () => {
@@ -193,5 +193,120 @@ for (const seed of SEEDS)
       const trees = level.decor.filter((d) => ours(d.tag));
       expect(trees.length).toBeGreaterThan(270); // (292 on the first walk: "feels really good")
       for (const d of trees) expect(Math.abs(d.pos.y - h(d.pos.x, d.pos.z)), `(${d.pos.x}, ${d.pos.z})`).toBeLessThan(0.05);
+    });
+
+    // --- the watchtower camp in the hollow
+    const K = S.watch, watch = (tag: string) => level.solids.filter((s) => s.tag === `watch-${tag}`);
+    const boxD = (b: Solid['box'], x: number, z: number) => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z));
+    const middle = (b: Solid['box']) => [(b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2] as const;
+    const floorOf = () => { const f = watch('floor'); expect(f).toHaveLength(1); return f[0].box; };
+    /** her eye, or her chest, over the middle of the floor */
+    const her = (up: number) => { const b = floorOf(), [x, z] = middle(b); return { x, y: b.max.y + up, z }; };
+    /** a line with a point every `step` metres or closer */
+    const fine = (line: readonly (readonly [number, number])[], step: number) => line.flatMap((p, i) => {
+      const q = line[i + 1];
+      if (!q) return [p];
+      const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / step));
+      return Array.from({ length: n }, (_, k) => [p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n] as const);
+    });
+
+    it('the watchtower: its floor 3.5 m up, a low roof over her, and a stair he can walk', () => {
+      const f = floorOf(), steps = watch('stair').sort((a, b) => a.box.min.x - b.box.min.x), roof = watch('roof');
+      let ground = -Infinity;
+      for (let x = f.min.x; x <= f.max.x + 1e-6; x += 0.25) for (let z = f.min.z; z <= f.max.z + 1e-6; z += 0.25) ground = Math.max(ground, h(x, z));
+      expect(Math.abs(f.max.y - ground - K.floor.up), `floor ${(f.max.y - ground).toFixed(2)} m up`).toBeLessThanOrEqual(0.1);
+      expect(roof).toHaveLength(2);
+      for (const s of roof) {
+        expect(s.box.max.y - f.max.y).toBeLessThanOrEqual(2.3 + 1e-3);
+        expect(s.box.min.y - f.max.y).toBeGreaterThanOrEqual(2 - 1e-3);
+        expect(Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z)).toBeLessThanOrEqual(1.5 + 1e-3);
+      }
+      expect(watch('post')).toHaveLength(4);
+      // (the risers: ground to first tread, tread to tread, last tread to the floor's edge)
+      const foot = Math.min(...[0, 0.5, 1].map((t) => h(K.stair.x0, K.stair.z0 + (K.stair.z1 - K.stair.z0) * t)));
+      const tops = [foot, ...steps.map((s) => s.box.max.y), f.max.y], risers = tops.slice(1).map((y, i) => y - tops[i]), treads = steps.map((s) => s.box.max.x - s.box.min.x);
+      const pitch = (Math.atan(Math.max(...risers) / Math.min(...treads)) * 180) / Math.PI;
+      console.log(`WATCH seed ${seed}: floor y ${f.max.y.toFixed(2)}, ${(f.max.y - ground).toFixed(2)} m up; ${steps.length} treads of ${Math.min(...treads).toFixed(3)} m, risers ${Math.min(...risers).toFixed(3)} to ${Math.max(...risers).toFixed(3)} m, ${pitch.toFixed(1)} degrees`);
+      expect(Math.max(...risers)).toBeLessThanOrEqual(0.3 + 2e-3);
+      expect(Math.min(...risers)).toBeGreaterThan(0.1);
+      expect(pitch).toBeLessThanOrEqual(30.5);
+      expect(steps[0].box.min.x).toBeCloseTo(K.stair.x0, 2);
+      expect(steps[steps.length - 1].box.max.x, 'the stair meets the floor').toBeCloseTo(f.min.x, 2);
+      steps.forEach((s, i) => { if (i) expect(s.box.min.x).toBeCloseTo(steps[i - 1].box.max.x, 2); expect(s.box.min.y, 'no gap under a tread').toBeLessThan(Math.min(h(s.box.min.x, s.box.min.z), h(s.box.max.x, s.box.max.z))); });
+      const she = posts().get(2509)!;
+      expect(she.pos.y).toBeCloseTo(f.max.y, 2);
+      expect((she as { class?: string }).class).toBe('archer');
+    });
+
+    it('the King’s wall keeps its height over the tower: 26 m off or more, and the farther rule holds from there', () => {
+      const f = floorOf(), text: string[] = [];
+      for (const { key, run: [a, b, c, d], top } of W.runs) {
+        const m = Math.min(...fine([[a, b], [c, d]], 0.25).map(([x, z]) => boxD(f, x, z)));
+        expect(m, key).toBeGreaterThanOrEqual(26);
+        if (m > W.reach) continue;
+        text.push(`${key} ${m.toFixed(1)} m off, ${(top - W.over + W.farther - f.max.y).toFixed(2)} m to spare`);
+        expect(f.max.y, key).toBeLessThanOrEqual(top - W.over + W.farther);
+      }
+      console.log(`WATCH seed ${seed}: the wall over the tower: ${text.join('; ') || 'no run within its reach'}`);
+    });
+
+    it('she is no part of the keepers’ fights: 26 m from every one of them, and no line to them', () => {
+      const f = floorOf(), eye = her(1.55);
+      for (const id of [...S.camps.lieutenant.ids, ...S.camps.berserker.ids]) {
+        const p = posts().get(id)!.pos;
+        expect(boxD(f, p.x, p.z), `${id}`).toBeGreaterThanOrEqual(26);
+        expect(physics.lineOfSight(eye, { x: p.x, y: p.y + 1.55, z: p.z }), `${id}`).toBe(false);
+      }
+    });
+
+    it('from the path he sees her over the palisade, and she sees nobody on it', () => {
+      const eye = her(1.55), chest = her(1), trail = sakuraTrail(), path = fine(trail, 0.5), seen = path.filter(([x, z]) => Math.hypot(x - eye.x, z - eye.z) <= 30 && physics.lineOfSight(eye, { x, y: h(x, z) + 1.45, z }));
+      // (the way down to the opening: from there on he has his back to her)
+      const turn = path.reduce((b, p, i) => (Math.hypot(p[0] - K.opening[0], p[1] - K.opening[1]) < Math.hypot(path[b][0] - K.opening[0], path[b][1] - K.opening[1]) ? i : b), 0);
+      const from = path.slice(0, turn + 1).filter(([, z]) => z >= -88 && z <= -80), sees = from.filter(([x, z]) => physics.lineOfSight({ x, y: h(x, z) + 3.2, z }, chest));
+      console.log(`WATCH seed ${seed}: she sees ${seen.length} places on the path${seen.length ? `: ${seen.slice(0, 6).map(([x, z]) => `(${x.toFixed(1)}, ${z.toFixed(1)})`).join(' ')}` : ''}; he sees her from ${sees.length} of ${from.length}`);
+      expect(seen).toEqual([]);
+      const metres = sees.reduce((m, p) => { const q = path[path.indexOf(p) + 1]; return m + Math.hypot(q[0] - p[0], q[1] - p[1]); }, 0);
+      expect(metres).toBeGreaterThanOrEqual(6);
+    });
+
+    it('the palisade is closed but for its one opening, and keeps off the path', () => {
+      const [ox, oz, r] = K.opening, half = 0.25;
+      const gaps = (line: readonly (readonly [number, number])[]) => fine(line, 0.25).filter(([x, z]) => {
+        const g = Math.max(...[[0, 0], [half, half], [half, -half], [-half, half], [-half, -half]].map(([a, b]) => h(x + a, z + b)));
+        return [0, 0.5, 1, 1.5, 2, 2.5].some((y) => physics.isFree({ min: { x: x - half, y: g + 0.02 + y, z: z - half }, max: { x: x + half, y: g + 0.5 + y, z: z + half } }));
+      });
+      const line = watchLine(), open = gaps(line), text = (l: readonly (readonly [number, number])[]) => l.map(([x, z]) => `(${x.toFixed(2)}, ${z.toFixed(2)})`);
+      const wide = open.length ? Math.hypot(open[open.length - 1][0] - open[0][0], open[open.length - 1][1] - open[0][1]) + 2 * half : 0;
+      console.log(`WATCH seed ${seed}: palisade ${line.length} points from ${text([line[0]])} to ${text([line[line.length - 1]])}; opening ${wide.toFixed(2)} m wide`);
+      expect(text(open.filter(([x, z]) => Math.hypot(x - ox, z - oz) > r + K.palisade.step + 0.3)), 'a way through').toEqual([]);
+      expect(wide, 'the opening lets him in').toBeGreaterThan(1.2);
+      expect(text(gaps([[K.screen[0][0] + half, K.screen[0][1]], [K.screen[1][0] - half, K.screen[1][1]]])), 'the screen').toEqual([]);
+      const path = fine(sakuraTrail(), 0.1);
+      for (const s of watch('palisade')) expect(Math.min(...path.map(([x, z]) => boxD(s.box, x, z))), `piece ${s.id} at ${text([middle(s.box)])}`).toBeGreaterThanOrEqual(1.9);
+    });
+
+    it('every fight with ground of its own stands inside it, with room for a body', () => {
+      for (const { ids, box: [x0, z0, x1, z1] } of S.grounds) for (const id of ids) {
+        const e = posts().get(id)!, b = e.guardBox!;
+        expect([b.min.x, b.min.z, b.max.x, b.max.z], `${id}`).toEqual([x0, z0, x1, z1]);
+        expect(Math.min(e.pos.x - x0, x1 - e.pos.x, e.pos.z - z0, z1 - e.pos.z), `${id}`).toBeGreaterThan(1);
+      }
+    });
+
+    it('nobody rests on its palisade, carts, posts or roof, and no trunk or plant crowds it', () => {
+      const shed = ['palisade', 'cart', 'post', 'roof'].flatMap(watch), all = [...shed, ...watch('floor'), ...watch('stair')];
+      expect(watch('cart')).toHaveLength(2);
+      for (const s of shed) expect(s.slideTop === true && s.climbable === false, `${s.tag} ${s.id}`).toBe(true);
+      const close: string[] = [];
+      for (const t of level.solids) if (t.tag === 'trunk') { const [x, z] = middle(t.box), r = (t.box.max.x - t.box.min.x) / 2; for (const s of all) if (boxD(s.box, x, z) - r < 1) close.push(`trunk ${t.id} at (${x.toFixed(1)}, ${z.toFixed(1)}) by ${s.tag} ${s.id}`); }
+      for (const d of level.decor) if (d.tag === 'shrub' || d.tag === 'fern' || d.kind === 'stoneLantern') for (const s of all) if (boxD(s.box, d.pos.x, d.pos.z) < K.free) close.push(`${d.tag ?? d.kind} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) by ${s.tag} ${s.id}`);
+      expect(close).toEqual([]);
+      // (and the crowns keep off the two lines to the tower)
+      const [tx, tz] = middle(floorOf());
+      for (const line of K.views) for (const d of level.decor) if (ours(d.tag)) {
+        const dx = tx - line[0], dz = tz - line[1], t = Math.max(0, Math.min(1, ((d.pos.x - line[0]) * dx + (d.pos.z - line[1]) * dz) / (dx * dx + dz * dz)));
+        expect(Math.hypot(d.pos.x - line[0] - dx * t, d.pos.z - line[1] - dz * t), `cherry at (${d.pos.x}, ${d.pos.z})`).toBeGreaterThanOrEqual(K.view - 0.01);
+      }
     });
   });
