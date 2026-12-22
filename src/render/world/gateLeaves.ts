@@ -6,9 +6,9 @@ import { trail } from './paths';
 
 // Fit a flat card to the grade under its entire footprint, not a normal
 // averaged across a whole grid cell. Reject sharp breaks at the banks.
-function slope(ground: Heightfield, x: number, z: number, r: number, y: number) {
-  const dx = (ground.height(x + r, z) - ground.height(x - r, z)) / (2 * r);
-  const dz = (ground.height(x, z + r) - ground.height(x, z - r)) / (2 * r);
+function fit(ground: Heightfield, x: number, z: number, r: number, y: number, tread = false) {
+  const dx = tread ? 0 : (ground.height(x + r, z) - ground.height(x - r, z)) / (2 * r);
+  const dz = tread ? 0 : (ground.height(x, z + r) - ground.height(x, z - r)) / (2 * r);
   const { originX, originZ, cellSize } = ground.data;
   // The fit error on each bilinear patch is extremal at a corner. The
   // rendered triangles can deviate by a further |twist| / 4 (ground.ts).
@@ -18,11 +18,14 @@ function slope(ground: Heightfield, x: number, z: number, r: number, y: number) 
     for (let j = row; originZ + j * cellSize < z + r; j++) {
       const twist = ground.vertex(i, j) - ground.vertex(i + 1, j) - ground.vertex(i, j + 1) + ground.vertex(i + 1, j + 1);
       const allowance = .009 - Math.abs(twist) / 4;
-      if (allowance < 0) return;
+      if (!tread && allowance < 0) return;
       const left = originX + i * cellSize, near = originZ + j * cellSize;
       for (const u of [Math.max(left, x - r), Math.min(left + cellSize, x + r)]) {
         for (const v of [Math.max(near, z - r), Math.min(near + cellSize, z + r)]) {
-          if (Math.abs(ground.height(u, v) - y - dx * (u - x) - dz * (v - z)) > allowance) return;
+          // A tread supports the card above lower soil, but rising terrain
+          // must clear the entire flat footprint, including cell boundaries.
+          const rise = ground.height(u, v) - y - dx * (u - x) - dz * (v - z);
+          if ((tread ? rise : Math.abs(rise)) > allowance) return;
         }
       }
     }
@@ -41,13 +44,16 @@ export function gateLeaves(level: Level, ground: Heightfield) {
     const needle = rng.chance(air ? .15 : .08);
     const radius = needle ? rng.range(.06, .10) : rng.range(.065, air ? .137 : .125);
     const y = step ?? ground.height(x, z);
-    const n = air || step !== undefined ? up : slope(ground, x, z, radius, y);
+    const n = air || step !== undefined ? up : fit(ground, x, z, radius, y);
     if (!n) return;
     matrix.set(radius, rng.next(), rng.range(.05, .95), x,
       air ? rng.range(3.9, 7.6) : 0, n.x, n.y, y + rng.range(.0095, .0105),
       n.z, rng.range(.09, .146), 0, z,
       needle ? 4 : 0, 0, 1, 1);
-    matrix.toArray(buf, buf.length);
+    // Consume the full placement seed even when a buried tread is culled.
+    if (step !== undefined && !fit(ground, x, z, radius, step, true)) return;
+    // Keep Matrix4.toArray on the typed-array path used by instanced trees.
+    buf.push(...matrix.elements);
   };
   const save = (x: number, z: number, buf: number[]) => {
     if (buf.length) clusters.push({ pos: { x, y: ground.height(x, z), z }, buf: new Float32Array(buf) });
