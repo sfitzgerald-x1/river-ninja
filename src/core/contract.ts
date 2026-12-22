@@ -282,6 +282,42 @@ export interface Decor {
   tag?: string;
 }
 
+/**
+ * A DRAWN-ONLY BOX: static render-only geometry (a ruined hall's half roof above all reach, a flush stone patio or
+ * indoor floor). Body collision and footing, traversal and Phase queries, chase-camera pull-in, gameplay sight/aim rays,
+ * and projectile queries all ignore it. Renderers may fade or hide a roof to keep the player visible, but must not move
+ * the camera because of it. Use a Solid if the piece is meant to provide support, obstruct movement, or block gameplay
+ * rays.
+ *
+ * The level validator checks these rules on the final assembled level:
+ * - 'roof': `box` bounds all rendered roof geometry, including eaves; `box.min.y` is its lowest permitted point. Its
+ *   interior must not intersect terrain or any Solid.box. Boundary contact with supporting walls is allowed. Wherever a
+ *   reachable actor's swept body or traversal contact volume can overlap the roof's XZ footprint, its upper bound must
+ *   be strictly below `box.min.y`. Include approaches from outside the footprint and from above, drops and chained
+ *   traversal, and both Phase air steps where available. Use each actor's full width and standing height for a
+ *   conservative bound; use a lower posture only where standing is impossible. Landing tables alone are not a
+ *   clearance proof. If clearance cannot be established, do not author it as a drawn roof.
+ * - 'paving': `box` defines the XZ footprint and `box.max.y` is the nominal finished floor height. At every point in the
+ *   footprint, including edges and seams, the highest walkable collision surface at or below `box.max.y + 0.02` must
+ *   exist and be within 0.02 m of `box.max.y`. Use the terrain heightfield or an existing solid top at that floor
+ *   layer, not an overhead storey. The support must remain in every playable state where the paving is present. Draw a
+ *   finish on the matching rendered support, with render-only depth bias if needed; do not draw a slab, underside, or
+ *   exposed sides. `box.min.y` does not define floor thickness.
+ */
+export interface DrawnBox {
+  /** Required when `Level.chunks` is present, otherwise omitted. The whole box must fit in at least one chunk of this
+   *  leg. Per-leg and per-chunk level subsets retain it only with a containing chunk of that leg. Render it once even
+   *  if several active chunks contain it. This is ownership and culling metadata only. */
+  leg?: LegId;
+  /** Stable integer unique within `Level.drawn`; not a `Solid` ID or a save key. */
+  id: number;
+  kind: 'roof' | 'paving';
+  /** Finite world-space AABB in metres, with positive XZ extent and ordered Y bounds. Roofs require positive Y extent. */
+  box: Box3;
+  /** Optional renderer style hint. An absent or unknown tag uses the default for `kind`. */
+  tag?: string;
+}
+
 export interface EnemySpawn {
   /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
    *  gameplay validators. */
@@ -329,6 +365,38 @@ export interface EnemySpawn {
   ambush?: {
     at: Vec3;
     radius: number;
+    /** ROAD-TRIGGER PREREQUISITES (a fortress court's second beat: "the white assassins rise once the squad is down").
+     *  If present, every ambush-marked spawn of this `groupId` must specify the same nonempty set of other authored
+     *  enemy `groupId`s; order does not matter. On the unpruned level, validation rejects unknown IDs,
+     *  self-dependencies, dependency cycles, and any use in a group marked `hunt`.
+     *
+     *  At each road-trigger check, the prerequisites are clear if no actor corresponding to an authored spawn in any
+     *  listed group is still in the sim with HP above zero and neither retired nor gone. Hidden, sleeping, and
+     *  phased-out actors with HP count; runtime reinforcements do not. A listed group with no such actor is clear,
+     *  including when all its spawns were removed by save restoration. This is not the barred gate's counted-floor
+     *  test: a living member outside its court still blocks arming.
+     *
+     *  On the first check that sees the prerequisites clear, test the player's current feet against the normal road
+     *  triggers; a player already inside needs no new crossing. A death, retirement, or removal after that check is
+     *  seen on the next step. This gates only the road trigger: discovery, hit wakes, re-arm restrictions, and
+     *  pursuit-slot rules still apply. On shrine respawn or reload, recompute from the restored roster; no arming
+     *  state is saved and the normal resume rules still apply. Absent means no prerequisite. */
+    armAfter?: number[];
+    /** COURT DISTANCE LEASH. If present, every ambush-marked spawn of this `groupId` must specify the same closed XZ
+     *  rectangle. Y is ignored; edges count as inside. Validation rejects the field if any member sets `pursue: true`
+     *  or is marked `hunt`. With neither mode active, the box replaces both the ordinary group-distance test and the
+     *  individual post-distance limits for the sprung encounter. A group subject to the distance timeout lets go after
+     *  the living player's feet have been continuously outside the rectangle for at least 1 simulation second;
+     *  re-entry resets the timer. Its members' arrival points are confined to the rectangle too (a point outside it is
+     *  never chosen), so a court's group never appears beyond its walls or inside a fort. Existing hit-wake
+     *  exemptions, other release and reset rules, and movement, appear-point, collision, and gate restrictions still
+     *  apply. Absent means the existing class rules apply.
+     *
+     *  Validate that the rectangle lies within one authored court's XZ footprint (use `BarredGate.court` for a barred
+     *  court) and does not touch or overlap the XZ footprint of any fort's `sealInside ?? courtyard`. This does not
+     *  change any gate, seal, or ward rule. A standing point inside the rectangle is not excluded by the leash; the
+     *  field does not guarantee a legal approach, appear point, or strike. */
+    leash?: Box3;
     /** PURSUIT (the white assassins). A group whose ROAD trigger springs it while no other group is pursuing takes the
      *  one pursuit slot: its living members then have no distance leash from `at` or their posts and follow the player
      *  by their own portal sequences, each arrival and strike with its normal tell. A pursuit's arrivals at a fast-moving
@@ -615,7 +683,7 @@ export interface Level {
   name: string;
   bounds: Box3; // playable volume (camera & physics clamp)
   /** Optional journey structure for budgets, culling and per-leg builds. When present, every decor item, solid, zone,
-   *  enemy spawn, river, fall, path, pickup, checkpoint and parkour route carries `leg`, and lies inside at least one
+   *  enemy spawn, river, fall, path, pickup, checkpoint, parkour route and drawn box carries `leg`, and lies inside at least one
    *  chunk of its leg. Physics, AI and gameplay validators never read `leg`; containment keeps using seals and forts,
    *  so a wrong tag can cost frames but never opens a route. Absent = one piece. */
   chunks?: LevelChunk[];
@@ -640,6 +708,11 @@ export interface Level {
    *  downstream of lip in XZ) plus foam / mist; validators check reaches against it. Absent = none. */
   falls?: Fall[];
   decor: Decor[];
+  /** Static authored render data. Preserve these records in prebuilt level JSON; absence means none, not inferred
+   *  geometry. Before rendering a prebuilt asset, check the shape of any present `drawn` list and fall back to building
+   *  the level if malformed. Never serialize these records in a run save or use them to validate or select a resume
+   *  pose; resume draws them from the loaded level. */
+  drawn?: DrawnBox[];
   spawns: { player: Vec3; playerYaw: number; enemies: EnemySpawn[] };
   forts: Fort[];
   checkpoints: Checkpoint[];
@@ -1166,9 +1239,9 @@ export interface FireZoneView {
   age: number;
   duration: number;
   faction: Faction;
-  /** Seconds since the zone's creation (compare with `age`). While `age < dangerStart` the zone is a WARNING: draw its
-   *  footprint as one; it cannot deal damage. `duration` includes the warning. Omitted: no zone-wide delay (any existing
-   *  per-body grace still applies). */
+  /** Scheduled activation in seconds since creation. When `lit` is omitted, draw the footprint as a warning while
+   *  `age < dangerStart`, and as burning otherwise. `duration` includes the warning. If `dangerStart` is also omitted,
+   *  there is no zone-wide delay; any per-body grace still applies. */
   dangerStart?: number;
   /** Low fire: metres above the TERRAIN under a body's feet up to which the lit zone hurts it. The height is the feet's
    *  height over the terrain at that point, never over a box top: feet carried higher clear it (a jump, or a platform
@@ -1176,6 +1249,10 @@ export interface FireZoneView {
    *  solid top (a meteor's burn) is its owner's own rule, not a `hurtHeight` zone. Draw it no taller. Omitted: the
    *  existing vertical damage rules apply. */
   hurtHeight?: number;
+  /** This frame's result of the owner's zone-wide damage-admission predicate. When present, renderers must use
+   *  it as-is: `true` means burning, `false` means warning. Do not recompute it from `age` and `dangerStart`.
+   *  When omitted, use the `dangerStart` fallback. Per-body damage rules still apply. */
+  lit?: boolean;
 }
 
 /** Player actions the HUD can teach with a contextual key cue (left-hand keys + mouse; see the controls table above). */
@@ -1267,19 +1344,37 @@ export interface GameEvents {
    *  'wispStrike' is a wisp's CHARGE. It will dash from `a` to `b` (both fixed at the tell's first tick): draw the lane
    *  a → b, 2 × `halfWidth` wide, as its PATH: the dash deals no damage. At `b` it plants and cuts: a wedge of `radius`
    *  from `b`, facing along a → b, ± `halfAngleDeg` either side (as cutWedge): draw it as the cut, scheduled to light at
-   *  `dangerStart` unless cancelled (the windup + the dash + the plant: nothing can hurt before it). ONLY a body inside
-   *  that wedge at the cut is hit. Killing the wisp before it executes the cut calls off the tell (`groundTellCancel`),
+   *  `dangerStart` unless cancelled (the windup + the dash + the plant: nothing can hurt before it). At the cut, a target's
+   *  body box must overlap the unpadded wedge; draw the cut mark with `pad`. Killing the wisp before it executes the cut calls off the tell (`groundTellCancel`),
    *  including on the contact tick itself.
+   *  'landing' is a leaper's announced landing (e.g. the Bandit King's chop leap). Draw the XZ disc of `radius` m
+   *  centred at `a` (the landing point on its floor), without adding body padding. For every body damaged by the
+   *  landing, `Math.hypot(target.pos.x - a.x, target.pos.z - a.z) <= radius` at the damage check. Being inside the
+   *  disc does not guarantee a hit; the attack's existing damage rules still apply.
+   *  Publish with `dangerStart` (the scheduled time to touchdown), `tellId` and `litEvent: true`. On the landing
+   *  tick, emit `groundTellLit` before any damage checks, then `groundTellEnd` after all checks and damage
+   *  application on that same tick, even if no target is hit. If called off before execution, emit
+   *  `groundTellCancel` instead of either event. Renderers light only on `groundTellLit` and keep the disc lit
+   *  through the frame carrying `groundTellEnd`, then drop it (see `groundTellEnd`).
    *  FIRE FOOTPRINTS (fireLine / fireRing / meteor only): test the centre of the feet against the published XZ hurt
    *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
    *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
    *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
     yaw?: number;
     halfAngleDeg?: number;
+    /** Non-negative visual padding in metres for a body-overlap tell. For `cutWedge` and the cutting wedge of
+     *  `wispStrike`, publish `Math.SQRT2 * BODY_SIZE.player.radius`, the XZ half-diagonal of the player's body box.
+     *  For other body-overlap tells, use at least the greatest XZ distance from the intended target's feet centre
+     *  to its body-box corners. Draw all XZ points within `pad` of the published hurt shape (its Minkowski sum
+     *  with a disc of radius `pad`), including around the apex, sides and outer arc of a wedge.
+     *  A hit's feet centre must be inside this outline at the damage check; being inside does not guarantee a hit.
+     *  Padding changes neither the damage test nor `wispStrike`'s harmless dash lane.
+     *  Absent = 0. Omit for fire footprints, `landing`, and non-damaging tells. */
+    pad?: number;
     /** cutWedge: this cut's place in its string (1 = first). Absent = a single cut (a step-strike or a feint's portal). */
     index?: number;
     /** cutWedge: the teleport portal the mark belongs to (`teleport.portalId`; absent = the actor's single portal). */
@@ -1336,6 +1431,11 @@ export interface GameEvents {
   /** The announced tell `tellId` of `ownerId` (published with `litEvent: true`) is LIT on this tick: its danger starts
    *  now. Emitted once, before any damage from it, and never for a tell that is cancelled (see `groundTell.litEvent`). */
   groundTellLit: { ownerId: number; tellId: number };
+  /** The announced tell `tellId` of `ownerId` (`litEvent: true`) can no longer hurt. Emit exactly once after
+   *  `groundTellLit`, never for a cancelled tell. Emit on the step that retires the tell, after any damage
+   *  checks and damage application for it on that step, even if it hit no target. Renderers must keep
+   *  painting the lit tell through the frame that carries this event, then drop it. Never expire it on a clock. */
+  groundTellEnd: { ownerId: number; tellId: number };
   /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
    *  or the attack was refused at its release, or the owner ended before executing it. Only tells published with both
    *  `tellId` and `dangerStart` are cancellable (legacy tells are not). Emitted at most once per (`ownerId`, `tellId`),
@@ -1455,8 +1555,9 @@ export interface GameEvents {
   maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
-    /** As FireZoneView.dangerStart / hurtHeight: seconds after this event before the zone can hurt (warning until then;
-     *  `duration` includes it), and low fire's hurt height above the terrain. Omitted: existing behaviour. */
+    /** As in FireZoneView: scheduled activation in seconds after this event (the warning is included in `duration`),
+     *  and low fire's hurt height above the terrain. The view's `lit`, when present, is authoritative for the current
+     *  frame. Omitted: existing behaviour. */
     dangerStart?: number;
     hurtHeight?: number };
   /** A fire zone is removed (expired, quenched by water, arena reset). */

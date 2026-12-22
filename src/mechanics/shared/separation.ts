@@ -56,9 +56,15 @@ interface Contact {
   yielding: number;
 }
 
-function contacts(ctx: SimContext, self: Actor, opts: SeparationOptions): Contact[] {
-  const out: Contact[] = [];
-  if (!self.alive() || passesThrough(self)) return out;
+// The contacts of the last `contacts` call: the first `n` entries of a pool reused every call (no per-step arrays or
+// objects: perf, 2026-12-21, ≈ 17 KiB a sim step on the journey). Valid until the next call; every caller reads them at
+// once.
+const pool: Contact[] = [];
+
+/** Fill the pool with `self`'s contacts; returns how many (the first n entries of `pool`). */
+function contacts(ctx: SimContext, self: Actor, opts: SeparationOptions): number {
+  let n = 0;
+  if (!self.alive() || passesThrough(self)) return n;
   const sb = self.bounds();
   const sr = (sb.max.x - sb.min.x) / 2;
   const sw = bodyWeightOf(self);
@@ -69,6 +75,10 @@ function contacts(ctx: SimContext, self: Actor, opts: SeparationOptions): Contac
     const or = (ob.max.x - ob.min.x) / 2;
     let dx = self.pos.x - o.pos.x;
     let dz = self.pos.z - o.pos.z;
+    // clearly apart (squared distance beyond the radii sum with a 1e-6 margin): no contact, without Math.hypot (it
+    // allocates in V8). Anything nearer takes the exact Math.hypot below, so every contact is computed as before.
+    const reach = sr + or;
+    if (dx * dx + dz * dz > reach * reach * (1 + 1e-6) + 1e-12) continue;
     let d = Math.hypot(dx, dz);
     const depth = sr + or - d;
     if (depth <= 0) continue;
@@ -80,27 +90,44 @@ function contacts(ctx: SimContext, self: Actor, opts: SeparationOptions): Contac
       d = 1;
     }
     const ow = bodyWeightOf(o);
-    out.push({ nx: dx / d, nz: dz / d, depth, yielding: sw >= ow * 5 ? 0 : ow / (sw + ow) });
+    const c = pool[n] ?? (pool[n] = { nx: 0, nz: 0, depth: 0, yielding: 0 });
+    c.nx = dx / d;
+    c.nz = dz / d;
+    c.depth = depth;
+    c.yielding = sw >= ow * 5 ? 0 : ow / (sw + ow);
+    n++;
   }
-  return out;
+  return n;
 }
 
 /** Horizontal push velocity (m/s) for `self` this step; {0,0,0} when nothing overlaps or `self` passes through. */
 export function separationPush(ctx: SimContext, self: Actor, opts: SeparationOptions = {}): Vec3 {
-  const out = { x: 0, y: 0, z: 0 };
+  return pushInto(ctx, self, opts, { x: 0, y: 0, z: 0 });
+}
+
+/** separationPush into `out` (its x / z set, y 0); returns `out`. */
+function pushInto(ctx: SimContext, self: Actor, opts: SeparationOptions, out: Vec3): Vec3 {
+  out.x = 0;
+  out.y = 0;
+  out.z = 0;
   const k = (opts.stiffness ?? 1) / Math.max(ctx.dt, 1e-4);
-  for (const c of contacts(ctx, self, opts)) {
+  for (let i = 0, n = contacts(ctx, self, opts); i < n; i++) {
+    const c = pool[i];
     out.x += c.nx * c.depth * c.yielding * k;
     out.z += c.nz * c.depth * c.yielding * k;
   }
   const max = opts.maxSpeed ?? 14;
-  const l = Math.hypot(out.x, out.z);
-  if (l > max) {
-    out.x *= max / l;
-    out.z *= max / l;
+  // (the exact Math.hypot only when the push may exceed the cap: within a 1e-6 margin of it or beyond)
+  if (out.x * out.x + out.z * out.z >= max * max * (1 - 1e-6)) {
+    const l = Math.hypot(out.x, out.z);
+    if (l > max) {
+      out.x *= max / l;
+      out.z *= max / l;
+    }
   }
   return out;
 }
+const pushScratch: Vec3 = { x: 0, y: 0, z: 0 };
 
 /**
  * Make `self` solid against the bodies it overlaps. Call once per step BEFORE the actor's own moveAndCollide:
@@ -110,10 +137,11 @@ export function separationPush(ctx: SimContext, self: Actor, opts: SeparationOpt
  * Returns true when a contact was resolved. A dodging player is unaffected and affects nobody.
  */
 export function applySeparation(ctx: SimContext, self: Actor, body: { pos: Vec3; vel?: Vec3; radius: number; height: number }, grounded: boolean, opts: SeparationOptions = {}): boolean {
-  const cs = contacts(ctx, self, opts);
-  if (cs.length === 0) return false;
+  const nc = contacts(ctx, self, opts);
+  if (nc === 0) return false;
   if (body.vel) {
-    for (const c of cs) {
+    for (let i = 0; i < nc; i++) {
+      const c = pool[i];
       if (c.yielding === 0) continue;
       const into = -(body.vel.x * c.nx + body.vel.z * c.nz); // > 0: moving toward the other body
       if (into > 0) {
@@ -122,7 +150,7 @@ export function applySeparation(ctx: SimContext, self: Actor, body: { pos: Vec3;
       }
     }
   }
-  const push = separationPush(ctx, self, opts);
+  const push = pushInto(ctx, self, opts, pushScratch);
   if (push.x !== 0 || push.z !== 0) ctx.physics.moveAndCollide({ pos: body.pos, vel: push, radius: body.radius, height: body.height }, ctx.dt, { wasGrounded: grounded });
   return true;
 }

@@ -24,7 +24,7 @@ import { platform, RONIN_COLUMNS, stairs, templeGate, torii, TORII, TORII_PLACED
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentLayout, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { curtainFrame, trimAtLips, withFalls } from '../water';
-import { inCorridor, newComposer } from './relief';
+import { inCorridor, newComposer, resetCorridorField } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo, clearCurtains } from '../relief';
 import type { Box3 } from '../../core/math';
@@ -1651,6 +1651,13 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   POST_ARCHERS = opts.postArchers ?? FORT_POST_ARCHERS;
   const prev = [LY, OWN, CUT, ARENAS_ON] as const;
   LY = opts.layout ?? ASCENT;
+  // A LEVEL IS A FUNCTION OF ITS SEED AND OPTIONS ONLY (Sol on #475): every layout-derived memo lives for ONE build call. They were
+  // keyed on the layout object's identity, and a layout edited in place between two builds (the same object, new numbers) kept
+  // the first build's sight lines, sites and road grid — so the second build depended on what had been built before it.
+  SIGHT_TARGETS = null;
+  sitesMemo = null;
+  ROAD_GRID = null;
+  resetCorridorField();
   CUT = opts.cut ?? Infinity;
   ARENAS_ON = [...new Set([...(opts.arenas ?? ['A1', 'A2', 'A3', 'A4']), ...(opts.sealed ?? [])])];
   OWN = trimmedLayout(LY, CUT, ARENAS_ON);

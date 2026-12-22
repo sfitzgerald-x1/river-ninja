@@ -19,9 +19,11 @@
 // soft / lock targeting and squad pruning all skip it; bounds() stays where its body is (or will be).
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, SimContext } from '../../core/contract';
+import { ACTIVATION, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
+import { bodyNearby } from '../shared/rest';
 import { hazardAt, NinjaActor, safeFooting, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { classVariance, fortOf, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -30,7 +32,7 @@ import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop } from '../s
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
-import { KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
+import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
 import { APPEAR, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
@@ -41,6 +43,14 @@ const FORCED_DROP_MAX = 1.5;
 
 /** (ambush) the sim time each ambush group was last resolved (once per step for the whole group). */
 const AMBUSH_RESOLVED = new WeakMap<Squad, number>();
+/** (E-SLEEP, Sol #448) THE ROAD TRIGGER keeps its group awake: a hidden member does not sleep while the player's feet are
+ *  within any of its group's trigger radii + this margin (m, in plan) — the farthest he can move between two of a thinned
+ *  sleeper's updates: a Phase step (instant) plus ACTIVATION.thinEvery steps at 20 m/s, plus a metre. So the spring is
+ *  judged at full rate whatever the members' own distance from him (Sol: a trio 87–92 m from the trigger's far side). */
+const TRIGGER_WAKE_MARGIN = ABILITY.phase.distance + ACTIVATION.thinEvery * FIXED_DT * 20 + 1;
+/** (E-SLEEP, Sol #448 r3) the group's LIVE roster's road triggers — the same members resolveGroup judges (ambushGroup:
+ *  flagged, same group, alive, not retired; a member just added counts at once) — gathered once per squad per step. */
+const LIVE_TRIGGERS = new WeakMap<Squad, { t: number; list: { x: number; z: number; r: number }[] }>();
 /** (ambush) a group re-armed by a shrine resume: 'check' until its first step, then 'exit' while a player who resumed
  *  inside its radius has not yet been beyond radius + 1 m — the road trigger cannot spring it until he has. */
 const AMBUSH_REARM = new WeakMap<Squad, 'check' | 'exit'>();
@@ -453,7 +463,12 @@ export class PhantomActor implements EnemyActor {
   private assassinated = false;
   private deadTime = 0;
   private anim: AnimState = 'idle';
+  /** The clip's time — MAIN's clock exactly: 0 on the update its clip changes, else + the step's ACTUAL dt (hit-stop
+   *  scales it). (E-SLEEP, Sol #448 r3) added ONCE PER SIM STEP by whichever sees the step first: updateAnim on an awake
+   *  step, canSleep on a step it sleeps through (core asks it every step, with that step's own dt, before any update) —
+   *  so a thinned update's summed dt is never added twice, and the view is the same asleep or awake. */
   private animTime = 0;
+  private animStep = -Infinity;
 
   constructor(
     spawn: EnemySpawn,
@@ -3060,13 +3075,83 @@ export class PhantomActor implements EnemyActor {
   }
 
   private updateAnim(dt: number): void {
+    // (main: `animTime = 0` on a clip change, else `+= dt`) — the step's dt added once (see animTime)
+    if (this.animStep !== this.clock) {
+      this.animStep = this.clock;
+      this.animTime += dt;
+    }
     const a = this.currentAnim();
     if (a !== this.anim) {
       this.anim = a;
       this.animTime = 0;
-    } else this.animTime += dt;
+    }
   }
 
+  /**
+   * E-SLEEP (RestingActor, shared/rest.ts): this white assassin is doing NOTHING — the class's own sleep conditions
+   * without the group check (squad-mates of any class may ask it). Only a HIDDEN AMBUSH MEMBER lying in wait sleeps:
+   * placed and in its squad, unaware with an empty meter, not FOUND, not marked by a hit on something else, no re-hide
+   * due, no sequence (vanish / tell / leap / gone) and no reaction, on the ground, motionless (no speed, no wish), no
+   * shout pending. Every other phantom (a patrol, a leashed fighter, a pursuer, a boss's escort) never sleeps.
+   * NOTHING DRAWN MAY BE RUNNING (the boss reviewer): what the player SEES of a sleeper is its view(), so every view
+   * field must hold still or be derived from absolute time: `hitFlash` (health.flash: 0), the post-hit mercy (health.invuln:
+   * 0), `presence` (exactly 1), `animProgress` (no reaction, no sequence; the flourish is not stepped while hidden),
+   * `anim` / `animTime` (absolute: see updateAnim), `pos` / `vel` / `yaw` (motionless, no turn: hidden members do not turn),
+   * `hp` (no regeneration on this class), `awareness` / `telegraph` / `untargetable` (unaware, no sequence).
+   */
+  atRest(): boolean {
+    if (this.retired || this.dead) return true;
+    if (!this.placed || !this.squad || !this.ambush) return false;
+    if (this.aware !== 'unaware' || this.meter !== 0 || this.found || this.hitOther || this.rehideDue) return false;
+    if (this.health.flash !== 0 || this.health.invuln !== 0 || this.presence !== 1) return false;
+    // (Sol, #448 r4) its PUBLISHED clip matches its state: a member re-hidden by a later-updating squad's spring (after its
+    // own update) still shows its last clip ('alerted') until one full update resets it — it does not sleep before that
+    if (this.anim !== this.currentAnim()) return false;
+    if (this.seq !== 'none' || this.react !== 'none' || !this.grounded) return false;
+    if (this.vel.x !== 0 || this.vel.z !== 0 || this.steer.wish.x !== 0 || this.steer.wish.z !== 0) return false;
+    return this.shoutIn === null;
+  }
+  /**
+   * E-SLEEP (Actor.canSleep; core's activation thins / pauses a sleeper more than ACTIVATION.full from the player). True
+   * ONLY while skipping its update cannot be noticed: it is at rest (above), its group is NOT SPRUNG and has no re-arm
+   * pending (a re-arm's check / exit transitions must happen on the same step as at full rate), its group does not hold
+   * the pursuit slot, the player is alive (his death / respawn is handled in update), he is not within any of its group's
+   * road-trigger radii + TRIGGER_WAKE_MARGIN (so the spring is judged at full rate), no other body is close enough to
+   * push it, and its squad is wholly at rest (Squad.atRest: nobody stirred, no boss in the group — so a boss's escorts
+   * never sleep). While all that holds its update is a no-op: hidden, blind to noise, the group resolved by whichever
+   * member is awake. A dead body keeps ticking (its clock); a retired instance never acts. Events (a hit, a squad-mate's
+   * shout, the group's spring) change these fields directly, so the very next evaluation sees them without an update.
+   */
+  canSleep(ctx?: SimContext): boolean {
+    const sleeps = this.sleepNow(ctx);
+    // (view only) a step it sleeps through still runs its clip's clock, with that step's own dt — once (see animTime)
+    if (sleeps && ctx && this.animStep !== ctx.time) {
+      this.animStep = ctx.time;
+      this.animTime += ctx.dt;
+    }
+    return sleeps;
+  }
+  private sleepNow(ctx?: SimContext): boolean {
+    if (this.retired) return true;
+    if (this.dead || !this.atRest()) return false;
+    const sq = this.squad!;
+    if (sq.ambushAt !== null || AMBUSH_REARM.has(sq)) return false;
+    const c = ctx ?? (sq.lastContext as SimContext | null);
+    if (!c || !c.player || !c.player.alive() || !this.playerWasAlive) return false;
+    if (PURSUE_SLOT.get(c.physics)?.sq === sq) return false;
+    // (Sol, #448) the group's ROAD TRIGGER: never asleep while he could reach it before its next update
+    // (Sol r3) every LIVE member's own trigger — the same roster resolveGroup judges (a member just added counts at once)
+    let live = LIVE_TRIGGERS.get(sq);
+    if (!live || live.t !== c.time) {
+      const list = c.actors.filter((a): a is PhantomActor => a instanceof PhantomActor && a.groupId === this.groupId && !!a.ambush && a.alive() && !a.retired).map((a) => ({ x: a.ambush!.at.x, z: a.ambush!.at.z, r: a.ambush!.radius }));
+      LIVE_TRIGGERS.set(sq, (live = { t: c.time, list }));
+    }
+    const pp = c.player.pos;
+    if (live.list.some((t) => Math.hypot(pp.x - t.x, pp.z - t.z) <= t.r + TRIGGER_WAKE_MARGIN)) return false;
+    if (ctx) sq.observe(ctx);
+    if (bodyNearby(c, this)) return false;
+    return sq.atRest(ctx?.time);
+  }
   view(): CharacterView {
     return {
       id: this.id,
@@ -3083,6 +3168,7 @@ export class PhantomActor implements EnemyActor {
       vel: { ...this.vel },
       yaw: this.yaw,
       anim: this.anim,
+      // (main's clock; with activation on the same, asleep or awake — see animTime)
       animTime: this.animTime,
       animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : this.progress(),
       comboIndex: 0,

@@ -477,7 +477,21 @@ export interface ValleyOptions {
 /** Solids each level's landform hook placed (for `landformsRespectSites`). */
 export const HOOK_SOLIDS = new WeakMap<Level, number[]>();
 
+/** How deep `buildRiverValley` is nested: `valleySites` builds a reference valley (no hook) from inside the landform pass. */
+let valleyDepth = 0;
 export function buildRiverValley(seed = 1, opts: ValleyOptions = {}): Level {
+  // A LEVEL IS A FUNCTION OF ITS SEED AND OPTIONS (Sol on #475): the keep-out sites are derived from the valley's module data
+  // (MAIN_ROUTE, the pads, a reference build), which a caller may edit in place between two builds — so every outermost build
+  // derives them afresh (the reference build nested inside `valleySites` must not reset them mid-derivation)
+  if (valleyDepth === 0) sitesMemo = null;
+  valleyDepth++;
+  try {
+    return buildValley(seed, opts);
+  } finally {
+    valleyDepth--;
+  }
+}
+function buildValley(seed: number, opts: ValleyOptions): Level {
   const hook = opts.landforms;
   const { tc, river, ctx } = composeTerrain(seed, hook);
   paintTerrain(tc, river);
