@@ -1133,7 +1133,7 @@ export class NinjaActor implements EnemyActor {
     const squad = this.squad!;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     const shot = !!p && this.seen && this.grounded && this.footingT <= 0 && ctx.time - this.guardHurtAt <= NINJA_AI.guardAnswer && distXZ(this.pos, p.pos) <= NINJA.throwRangeMax && ctx.physics.lineOfSight(chestOf(this), chestOf(p));
-    if (shot && this.throwCooldown <= 0 && (squad.throwers.has(this.id) || squad.requestThrow(this.id))) {
+    if (shot && this.throwCooldown <= 0 && (squad.throwers.has(this.id) || squad.requestThrow(this.id)) && this.myTurn(ctx, true)) {
       this.role = 'throw';
       this.startThrow(ctx, p!);
       return true;
