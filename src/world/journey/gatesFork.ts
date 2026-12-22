@@ -22,12 +22,14 @@ export const GATES_FORK_ON = { on: true };
 export const GATES_FORK = {
   /** the left path, from the road's bend to the far bank's trail; straight on from the road's last stretch before the bend */
   left: { width: 3.2, line: [[20.6, 285], [27, 288.9], [34, 292.2], [44, 295], [58, 296], [70, 296], [75, 292.5], [80, 286.4]] as XZ[] },
-  /** THE LINK halfway: from the ronin's ground over the old stepping stones (z 346) to the road by the waystation's shrine */
-  link: { width: 2.6, line: [[90, 343.5], [84, 343.5], [79, 344.5], [73.4, 345.8], [64.5, 346], [57, 349.5], [50, 355], [43, 357.5]] as XZ[], lanterns: [7.5, 29, 41] },
+  /** THE LINK halfway: from the ronin's ground over the old stepping stones (z 346) into the red tunnel and to
+   *  its shrine, through the opening where the run on the gate tops leaves its sixth gate out (gateTops.ts) */
+  link: { width: 2.6, line: [[90, 343.5], [84, 343.5], [79, 344.5], [73.4, 345.8], [64.5, 346], [57, 349.5], [50.5, 357], [46.16, 359.65], [44.3, 360.55]] as XZ[], lanterns: [7.5, 29, 41] },
   /** THE FOOTBRIDGE over the river 14 m above its fall, where the far bank's trail comes back; then up to the road, where both paths meet */
   bridge: { x0: 74.2, x1: 90.4, z: 416.5, width: 3.2, walk: 2.8 },
   /** its red rails, to the measure of the stream bridge's (World Art's drawing): the rail's line from the deck's middle, its top over the
-   *  deck, half its thickness, how far short of the deck's ends. Their tops are slide-off: at 0.93 m he would vault them into the river */
+   *  deck, half its thickness, how far short of the deck's ends. Their tops are slide-off: at 0.93 m he would vault them into the river.
+   *  Their tag is their own, `fork-rail`: the drawing leaves out leg 3's `bridge-rail`s, which it draws with the stream bridge (`gateBridge`) */
   rail: { v: 1.61, top: 0.933, r: 0.15, end: 0.12 },
   top: { width: 3.2, line: [[74.2, 416.5], [73.4, 420.5], [69.5, 424.4], [64, 425.8], [60, 426]] as XZ[] },
   /** THE VIEW ACROSS from the knight's clearing to the maples on the far bank: the bushes standing on this line go, `half` m either side
@@ -186,7 +188,7 @@ export function journeyGatesFork(ctx: JourneyCtx): LegStructures {
     P.out.paths.push({ id: 'fork-footbridge', points: [{ x: B.x1, y: top, z: B.z }, { x: B.x0, y: top, z: B.z }], width: B.walk, surface: 'boards' });
     const R = F.rail;
     for (const side of [-1, 1])
-      Object.assign(P.solid(box3(B.x0 + R.end, top - 0.32, B.z + side * R.v - R.r, B.x1 - R.end, r3(top + R.top), B.z + side * R.v + R.r), 'wood', { tag: 'bridge-rail' }), { climbable: false, slideTop: true });
+      Object.assign(P.solid(box3(B.x0 + R.end, top - 0.32, B.z + side * R.v - R.r, B.x1 - R.end, r3(top + R.top), B.z + side * R.v + R.r), 'wood', { tag: 'fork-rail' }), { climbable: false, slideTop: true });
   }
   // (none of these clears takes a zone: the far bank's slow ground is laid clear of them, farBank.ts)
   for (const c of P.out.clear) c.zones = false;

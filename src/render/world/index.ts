@@ -248,6 +248,8 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!watch?.handled.has(s)&&!patio?.handled.has(s)) {
+      // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
+      if(s.tag==='torii-top') continue;
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;

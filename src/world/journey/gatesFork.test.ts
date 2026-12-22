@@ -1,22 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level } from '../../core/contract';
 import { emptyInput } from '../../core/input';
+import { Rng } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
+import { gateBridge } from '../../render/world/forms';
 import { CLOSURE_OPTS, reachClosure } from '../ascent/closure';
-import { buildJourney } from '../ascent/journey';
+import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { farBankTrail } from './farBank';
-import { GATES_FORK, GATES_FORK_ON } from './gatesFork';
+import { GATES_FORK, GATES_FORK_ON, journeyGatesFork } from './gatesFork';
 import { GATE_TOPS_ON } from './gateTops';
 import { WATCH_ON } from './watchTower';
 
 type XZ = readonly [number, number];
-/** the real player holds forward and sprint along `pts`, no enemies; why he did not arrive (null: he did) */
-function sprint(L: Level, pts: readonly XZ[]): { t: number; failed: string | null } {
+/** the real player holds forward (and sprint, unless `gait` is 'run') along `pts`, no enemies, from `off` m beside the first point: why he
+ *  did not arrive (null: he did), the longest he stood still (s), the hearts he lost */
+function follow(L: Level, pts: readonly XZ[], gait: 'run' | 'sprint' = 'sprint', off = 0): { t: number; failed: string | null; still: number; lost: number } {
   const sim = new Sim(L);
-  const [x, z] = pts[0];
+  const [ex, ez] = [pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]];
+  const [x, z] = [pts[0][0] + (ez / Math.hypot(ex, ez)) * off, pts[0][1] - (ex / Math.hypot(ex, ez)) * off];
   const p = createPlayer({ spawn: { x, y: sim.physics.groundHeight(x, z).y, z }, yaw: Math.atan2(pts[1][0] - x, pts[1][1] - z), autoRespawn: false });
   sim.add(p);
+  const hp = p.health.hp;
+  let [halt, still] = [0, 0];
   let failed: string | null = null;
   let i = 1;
   let leg = 0;
@@ -31,11 +38,15 @@ function sprint(L: Level, pts: readonly XZ[]): { t: number; failed: string | nul
     const inp = emptyInput();
     inp.cameraYaw = Math.atan2(dx, dz);
     inp.move = { x: 0, y: 1 };
-    inp.down.forward = inp.down.sprint = true;
-    inp.held.sprint = n * FIXED_DT;
+    inp.down.forward = true;
+    if (gait === 'sprint') {
+      inp.down.sprint = true;
+      inp.held.sprint = n * FIXED_DT;
+    }
     sim.step(inp, FIXED_DT);
+    still = Math.max(still, (halt = Math.hypot(p.vel.x, p.vel.z) < 0.2 ? halt + 1 : 0));
   }
-  return { t: n * FIXED_DT, failed };
+  return { t: n * FIXED_DT, failed, still: still * FIXED_DT, lost: hp - p.health.hp };
 }
 const long = (p: readonly XZ[]) => p.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - p[i][0], q[1] - p[i][1]), 0);
 
@@ -89,11 +100,89 @@ describe('the fork in the thousand gates', () => {
     const failed: string[] = [];
     for (const [name, pts] of ways)
       for (const [dir, p] of [['there', pts], ['back', [...pts].reverse()]] as const) {
-        const r = sprint(on, p);
+        const r = follow(on, p);
         console.log(`FORK ${name}, ${dir}: ${long(p).toFixed(0)} m in ${r.t.toFixed(1)} s${r.failed ? ' FAILED ' + r.failed : ''}`);
         if (r.failed) failed.push(`${name}, ${dir}: ${r.failed}`);
       }
     expect(failed).toEqual([]);
+  });
+
+  describe('on the level as shipped, every switch on', () => {
+    const L = buildJourney(1);
+    const pathOf = (id: string): XZ[] => L.paths!.find((q) => q.id === id)!.points.map((q) => [q.x, q.z] as const);
+
+    it("THE FOOTBRIDGE's RAILS ARE DRAWN: the stream bridge's drawing (`gateBridge`) leaves out no solid of the fork's", () => {
+      const drawn = new Set(gateBridge(L)!.solids);
+      const leftOut = new Set(L.solids.filter((q) => !drawn.has(q)).map((q) => q.tag));
+      expect(leftOut.has('bridge-rail'), 'the stream bridge has its own rails').toBe(true);
+      const built = journeyGatesFork(JOURNEY_PARTS.get(L)!.ctx).solids;
+      expect(built.length).toBeGreaterThan(0);
+      expect(built.filter((q) => leftOut.has(q.tag)).map((q) => q.tag)).toEqual([]);
+      const B = GATES_FORK.bridge;
+      const rails = [...drawn].filter((q) => q.tag === 'fork-rail');
+      expect(rails.map((q) => Math.sign((q.box.min.z + q.box.max.z) / 2 - B.z)).sort()).toEqual([-1, 1]);
+      for (const q of rails) expect([q.leg, q.slideTop, q.climbable, q.box.min.x > B.x0, q.box.max.x < B.x1]).toEqual([3, true, false, true, true]);
+    });
+
+    it('THE WAYS ARE FREE: nothing within 1.1 m of their middle lines but what he walks on; the real player runs and sprints the link into the tunnel and back', () => {
+      const ph = new PhysicsWorld(L);
+      const WALKED = new Set(['stepping-stone', 'bridge']);
+      const near: string[] = [];
+      const least: string[] = [];
+      for (const id of ['gates-fork-link', 'gates-fork-left', 'fork-footbridge', 'gates-fork-paving']) {
+        const pts = L.paths!.find((q) => q.id === id)!.points;
+        const [xs, zs] = [pts.map((q) => q.x), pts.map((q) => q.z)];
+        const round = L.solids.filter((q) => !WALKED.has(q.tag ?? '') && q.box.max.x > Math.min(...xs) - 4 && q.box.min.x < Math.max(...xs) + 4 && q.box.max.z > Math.min(...zs) - 4 && q.box.min.z < Math.max(...zs) + 4);
+        // (the stone lanterns have no solid of their own: 0.74 m across as drawn)
+        const lamps = L.decor.filter((d) => d.kind === 'stoneLantern');
+        let best = { d: Infinity, at: '' };
+        const see = (d: number, what: string, x: number, z: number) => {
+          const at = `${what}, ${d.toFixed(2)} m from (${x.toFixed(1)}, ${z.toFixed(1)})`;
+          if (d < best.d) best = { d, at };
+          if (d < 1.1) near.push(`${id}: ${at}`);
+        };
+        for (let i = 1; i < pts.length; i++) {
+          const [a, b] = [pts[i - 1], pts[i]];
+          const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.1);
+          for (let k = 0; k <= n; k++) {
+            const [x, y, z] = [a.x + ((b.x - a.x) * k) / n, a.y + ((b.y - a.y) * k) / n, a.z + ((b.z - a.z) * k) / n];
+            const floor = Math.max(y, ph.terrainHeight(x, z));
+            for (const q of round) {
+              // (not what lies lower than the way, nor the gates' beams 5 m over his head)
+              if (q.box.max.y < floor || q.box.min.y > floor + 2.5) continue;
+              const c = q.box;
+              const d = q.shape === 'cylinder'
+                ? Math.hypot(x - (c.min.x + c.max.x) / 2, z - (c.min.z + c.max.z) / 2) - Math.min(c.max.x - c.min.x, c.max.z - c.min.z) / 2
+                : Math.hypot(Math.max(c.min.x - x, 0, x - c.max.x), Math.max(c.min.z - z, 0, z - c.max.z));
+              see(d, `${q.tag ?? q.material} #${q.id}`, x, z);
+            }
+            if (id === 'gates-fork-link') for (const d of lamps) see(Math.hypot(x - d.pos.x, z - d.pos.z) - 0.37, 'a stone lantern', x, z);
+          }
+        }
+        least.push(`${id} ${best.at}`);
+      }
+      const rng = new Rng(11);
+      const link = pathOf('gates-fork-link');
+      const bad: string[] = [];
+      const runs: string[] = [];
+      for (const gait of ['run', 'sprint'] as const)
+        for (const [dir, p] of [['in', link], ['back', [...link].reverse()]] as const) {
+          let [ok, still, slowest] = [0, 0, 0];
+          for (let k = 0; k < 10; k++) {
+            const off = rng.range(-0.8, 0.8);
+            const r = follow(L, p, gait, off);
+            still = Math.max(still, r.still);
+            slowest = Math.max(slowest, r.t);
+            if (!r.failed && r.still <= 0.5 && r.lost === 0) ok++;
+            else bad.push(`${gait} ${dir} from ${off.toFixed(2)} m off: ${r.failed ?? 'arrived'}, still ${r.still.toFixed(2)} s, lost ${r.lost}`);
+          }
+          runs.push(`${gait} ${dir} ${ok} of 10 (${slowest.toFixed(1)} s at most, still ${still.toFixed(2)} s)`);
+        }
+      console.log(`FORK LINK nearest: ${least.join('; ')}; ${runs.join(', ')}`);
+      expect([link[0], link.at(-1)]).toEqual([[90, 343.5], [44.3, 360.55]]);
+      expect([...new Set(near)].slice(0, 12)).toEqual([]);
+      expect(bad).toEqual([]);
+    });
   });
 
   it('the reach round fort 2 (the reach model, Phase off): what is new lies where a gate or a tree went, none of it inside her fort', () => {
