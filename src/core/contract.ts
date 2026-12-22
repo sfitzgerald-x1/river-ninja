@@ -414,6 +414,15 @@ export interface EnemySpawn {
      *  change any gate, seal, or ward rule. A standing point inside the rectangle is not excluded by the leash; the
      *  field does not guarantee a legal approach, appear point, or strike. */
     leash?: Box3;
+    /** NOT THERE UNTIL IT RISES. If set, every ambush-marked spawn of this `groupId` must set it; phantoms only, and never
+     *  with `pursue` or `hunt`. While the group lies in wait its members are absent: `CharacterView.presence` 0 with
+     *  `untargetable`, no body, no hit of any kind lands on or wakes them, and they cannot be FOUND or assassinated. They
+     *  keep their HP and their place, so a barred gate counts them all the while. The road trigger and the gate's alert
+     *  raise the group with its one `ambush` event; each member then arrives through its portal (`teleport` 'appear') at its
+     *  post, without an attack, or, if he stands within an ordinary arrival's distance of it or it is not free, at the
+     *  nearest valid point (inside `leash` when set). Its strikes follow with their ordinary tells. Let go or re-armed after a
+     *  respawn, it is absent again. Absent field = visible while it waits, as for any ambush. */
+    unseen?: boolean;
     /** PURSUIT (the white assassins). A group whose ROAD trigger springs it while no other group is pursuing takes the
      *  one pursuit slot: its living members then have no distance leash from `at` or their posts and follow the player
      *  by their own portal sequences, each arrival and strike with its normal tell. A pursuit's arrivals at a fast-moving
