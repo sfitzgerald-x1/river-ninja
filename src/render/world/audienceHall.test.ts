@@ -1,0 +1,84 @@
+import * as T from 'three';
+import { afterEach, expect, it, vi } from 'vitest';
+import { Heightfield } from '../../core/terrain';
+import { buildJourney } from '../../world/ascent/journey';
+import { RoofMask } from '../vfx/snow';
+import { audienceHall } from './audienceHall';
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+it('dresses the real hall in one opaque draw, with a flush, sheltered floor and no level changes', async () => {
+  const level = buildJourney(1), field = new Heightfield(level.terrain);
+  const snapshot = () => JSON.stringify([level.solids, level.drawn, level.barredGates, level.spawns]);
+  const before = snapshot();
+  const atlas = new T.Texture<HTMLImageElement>();
+  const dispose = vi.spyOn(atlas, 'dispose');
+  const load = vi.spyOn(T.TextureLoader.prototype, 'load').mockImplementation((_url, onLoad) => {
+    onLoad?.(atlas);
+    return atlas;
+  });
+  expect(audienceHall({ ...level, drawn: [] }, field)).toBeUndefined();
+  expect(load).not.toHaveBeenCalled();
+  const { mesh, ready, cover } = audienceHall(level, field)!;
+  await ready;
+  expect(snapshot() === before).toBe(true);
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(mesh.children).toHaveLength(0);
+  expect(mesh.castShadow).toBe(false);
+  expect(mesh.material).toBeInstanceOf(T.MeshBasicMaterial);
+  expect(mesh.material.visible).toBe(true);
+  expect(mesh.material.transparent).toBe(false);
+  expect(mesh.material.map).toBe(atlas);
+  const g = mesh.geometry;
+  expect(g.groups).toHaveLength(0);
+  expect(g.index!.count).toBeGreaterThan(0);
+  expect(g.attributes.uv.array.every(Number.isFinite)).toBe(true);
+  const roof = level.drawn!.find(d => d.tag === 'palace-hall-roof')!.box;
+  const supports = [...level.solids.map(s => s.box), roof]
+    .filter(b => b.max.x >= -42 && b.min.x <= -28 && b.max.z >= 832 && b.min.z <= 871)
+    .map(b => new T.Box3(new T.Vector3().copy(b.min), new T.Vector3().copy(b.max)));
+  const p = new T.Vector3(), { position, uv } = g.attributes;
+  let reach = 0, error = 0, boards = 0;
+  for (let i = 0; i < position.count; ++i) {
+    p.fromBufferAttribute(position, i);
+    const ground = field.height(p.x, p.z);
+    // Only the cedar rectangle occupies this region of the painting.
+    if (uv.getX(i) < .5 && uv.getY(i) > .235) {
+      error = Math.max(error, Math.abs(p.y - ground));
+      ++boards;
+    }
+    let gap = Math.abs(p.y - ground);
+    for (const b of supports) gap = Math.min(gap, b.distanceToPoint(p));
+    reach = Math.max(reach, gap);
+  }
+  expect(boards).toBeGreaterThan(0);
+  expect(error).toBeLessThan(1e-5);
+  expect(reach).toBeLessThanOrEqual(.25);
+
+  // Use the authored garrison rather than framing the artwork around any
+  // one arrangement of the two reds and their heavy.
+  const actors = level.spawns.enemies.filter(s => s.groupId === 508);
+  expect(actors).toHaveLength(3);
+  const tri = new T.Triangle(), index = g.index!;
+  for (const { id, pos: { x, y, z } } of actors) {
+    const lane = new T.Box3(new T.Vector3(x - 1.1, y + .14, z - 1.1), new T.Vector3(x + 1.1, y + 3.1, z + 1.1));
+    let hits = 0;
+    for (let i = 0; i < index.count; i += 3) {
+      tri.setFromAttributeAndIndices(position, index.getX(i), index.getX(i + 1), index.getX(i + 2));
+      if (lane.intersectsTriangle(tri)) ++hits;
+    }
+    expect(hits, `actor ${id}`).toBe(0);
+  }
+
+  const mask = new RoofMask();
+  mask.setCover([cover]);
+  mask.build(undefined, -35, 70, 842);
+  for (let x = roof.min.x; x <= roof.max.x; x += .5) {
+    for (let z = roof.min.z; z <= roof.max.z; z += .5) expect(mask.covered(x, 80, z)).toBe(1);
+  }
+  expect(mask.covered(-35, 70, 852)).toBe(0);
+  expect(mask.covered(-35, roof.max.y + 1, 842)).toBe(0);
+  mask.dispose();
+  g.dispose(); mesh.material.dispose();
+  expect(dispose).toHaveBeenCalledTimes(1);
+}, 60_000);

@@ -25,6 +25,7 @@ import { SwingGate } from './gate';
 import { CourtBars } from './palaceGates';
 import { forecourt, paving } from './forecourt';
 import { drillYard } from './drillYard';
+import { audienceHall } from './audienceHall';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
@@ -363,6 +364,13 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(yard.mesh);
       this.rubble.push(yard.mesh);
       this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
+    }
+    const audience = audienceHall(level, terrain);
+    if (audience) {
+      this.root.add(audience.mesh);
+      this.rubble.push(audience.mesh);
+      this.cover.push(audience.cover);
+      this.ready = Promise.all([this.ready, audience.ready]).then(() => {});
     }
     if(patio) {
       const fittings=patio.art.mesh(formMaterial!);
