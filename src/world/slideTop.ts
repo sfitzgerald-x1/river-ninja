@@ -84,6 +84,11 @@ export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, le
     // the palace's bell record, by its own tag, shape and spot (FORECOURT.bell, (−15, 919)) — not a generic tag
     is: (s) => s.tag === 'forecourt-bell-dome' && s.shape === 'cylinder' && Math.abs((s.box.min.x + s.box.max.x) / 2 + 15) < 1e-6 && Math.abs((s.box.min.z + s.box.max.z) / 2 - 919) < 1e-6,
   },
+  ...([['stable-barn', 'hay barn'], ['stable-long', 'long stable'], ['stable-shed', "smith's shed"]] as const).map(([tag, what]) => ({
+    name: `the stables' ${what}: its roof's courses (journey/stables.ts)`,
+    why: 'a stepped roof with no flat of its own: a course shows a tread of under 1 m at the sides and 0.28 m at the ends, its ridge is under 1.2 m wide',
+    is: (s: Solid, level: Level) => s.tag === 'village-roof' && s.group !== undefined && level.solids.some((q) => q.tag === tag && q.group === s.group && q.leg === s.leg),
+  })),
 ];
 
 const planWidth = (s: Solid): number => Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
