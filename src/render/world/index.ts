@@ -12,8 +12,9 @@ import { courtCourses } from './courtCoping';
 import { cemetery, cemeterySolids } from './cemetery';
 import { shrineFog } from './cemetery/fog';
 import { WalkingPaths } from './paths';
+import { bridgeBorders } from './gateBridge';
 import { caneBarrier } from './forestLoop';
-import { naturalRock, outcrops, rockJoints } from './forms';
+import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
@@ -150,11 +151,17 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.defines.GLADE=1;
       wash.uniforms.glade={ value: new T.Vector4(tree.x,tree.z,fire.x,fire.z) };
     }
-    Object.assign(wash.uniforms, contact(level, field));
-    const paths = new WalkingPaths(level.paths,level.solids), pathMap = paths.texture(level.terrain, level.solids, level.rivers);
+    const crossing=gateBridge(level), solids=crossing?.solids ?? level.solids;
+    Object.assign(wash.uniforms, contact(level, field, solids));
+    const paths = new WalkingPaths(level.paths,level.solids), pathMap = paths.texture(level.terrain, solids, level.rivers);
     if (pathMap) {
       wash.defines.WALKING_PATHS = 1;
       wash.uniforms.pathMap = { value: pathMap };
+      if (crossing) {
+        wash.defines.GATE_BORDERS = 1;
+        const paving = level.paths?.find(p => p.id === 'thousand-gates-paving');
+        Object.assign(wash.uniforms, bridgeBorders(crossing.deck, paving));
+      }
     }
     const toll=tollCrossing(level);
     if(toll) {
@@ -163,8 +170,8 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const scarps = escarpments(level, paths);
     const cherry=level.decor.find(d=>d.kind==='blossom' && d.tag==='snow-sakura');
-    const floor = ground(level.terrain, wash, level.solids, pathMap ? level.rivers : undefined, scarps.mask,
-      mountainLeg ? cherry?.pos : undefined);
+    const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, scarps.mask,
+      mountainLeg ? cherry?.pos : undefined, crossing?.deck);
     if(floor.geometry.hasAttribute('ice')) {
       wash.defines.LAKE_ICE=1;
       wash.uniforms.winterCherry={value:cherry ? new T.Vector3(cherry.pos.x,cherry.pos.z,cherry.scale) : new T.Vector3()};
@@ -197,9 +204,10 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const pond of this.ponds) if(pond.mouth) for(const bed of reedBeds(pond.mouth,terrain,paths)) {
       batch(bed,f=>{ f.litter(bed.blades); f.shingle(bed.chips,terrain); },true);
     }
+    if(crossing) batch(crossing.deck.points[0], f=>f.streamBridge(crossing.deck,crossing.slice,terrain,crossing.sill));
     // The solid owns the complete contact surface. Paired decor contributes
     // branches only; changing its scale, yaw or LOD must never move the bark.
-    const { walls, hanging } = vineRoutes(courtCourses(level.solids), level.zones);
+    const { walls, hanging } = vineRoutes(courtCourses(solids), level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     if(court) {

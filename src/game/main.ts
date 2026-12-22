@@ -3,7 +3,7 @@
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { PauseControl } from './pauseControl';
 import { cemeterySolids } from '../render/world/cemetery';
-import { ThirdPersonCamera, cameraPasses } from '../core/camera';
+import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
 import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext, Solid } from '../core/contract';
 import type { Vec3 } from '../core/math';
@@ -24,7 +24,7 @@ import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
-import { HeartTracker } from './hearts';
+import { HeartTracker, enterWithHearts } from './hearts';
 import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
@@ -65,6 +65,8 @@ const cam = new ThirdPersonCamera();
 /** The cemetery's three old trees are drawn as part of the graves and never fade: they stop the camera like a wall. */
 const graveTrees = cemeterySolids(level.solids);
 const lensPasses = (s: Solid): boolean => cameraPasses(s) && !graveTrees?.has(s);
+/** Under the thousand gates the lens slips below their beams (drawn, not solid). */
+const lensHeadroom = tunnelHeadroom(level.decor) ?? undefined;
 const input = new Input(stage.canvas);
 // phone / tablet: floating joystick, tap-to-strike, minimal ink buttons (inactive on desktop)
 const touch = createTouchControls(input, stage.canvas);
@@ -428,10 +430,9 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
   sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: spawnYaw, reason, duration: SPAWN_DURATION });
-  // the heart max for this (re)spawn / resume / restore: set, nothing healed, no message (a restored run's counted kills
-  // came back with run.restore above)
-  sim.events.emit('maxHealthUp', hearts.sync(run.uniqueKills + priorKills));
-  if (reason === 'start' && priorKills) player.heal?.(hearts.maxHp); // the event raises the maximum and heals nothing
+  // the hearts he has earned (a restored run's counted kills came back with run.restore above; a practice start brings its own count,
+  // `?kills=`): full at a page's start
+  enterWithHearts(hearts, run.uniqueKills + priorKills, reason, player, sim.events);
 }
 sim.events.on('playerRespawn', () => playerSpawn('respawn'));
 
@@ -817,7 +818,7 @@ const loop = new Loop({
     if (pv && deathDir && pv.anim === 'dead') pv.deathDir = deathDir;
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     if (vfx) cam.shake = vfx.shakeOffset();
-    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv), passes: lensPasses });
+    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv), passes: lensPasses, headroom: lensHeadroom });
     stage.applyCamera(cam);
 
     const dt = paused || runEnded ? 0 : frameDt;

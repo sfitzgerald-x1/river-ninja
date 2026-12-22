@@ -13,6 +13,7 @@ import type { Level, Solid } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { box3 } from '../core/math';
 import type { PhysicsWorld } from '../core/physics';
+import { isGateCap, isStripBehindTower, isTowerCap } from './fortressCap';
 import { BODY } from './metrics';
 
 /** The fence's widest flagged cap (shorter plan dimension, m). */
@@ -53,6 +54,28 @@ export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, le
     why: 'the solid block that closes the strip west of the hall: 3 m wide, level with the hall wall, the same perch (the lead, a08bcac0)',
     is: (s) => s.tag === 'temple-wall' && s.box.min.x === -22 && s.box.max.x === -19 && s.box.min.z === 934.4 && s.box.max.z === 966,
     returns: true,
+  },
+  {
+    name: "gate 1's lintel",
+    why: "the last 0.3 m of the lintel over the palace's first gate, 2.8 m deep from wall end to wall end: 8.5 m over anything he can stand on before it, no place to stand (the lead, f45be53b)",
+    is: (s) => s.tag === 'court-coping' && s.box.min.z === 787.8 && s.box.max.z === 790.6 && s.box.min.x > 24 && s.box.max.x < 32 && s.box.max.y === 80,
+  },
+  {
+    name: "the outer wall's towers",
+    why: 'the 3.5 × 2.5 m of each tower that stands before the wall, level with it; from its middle the nearest way off is up to 2.25 m away, the game looks 2 m (the lead, 93e6c37e: until rn/movement-wide-tops is in)',
+    is: (s) => isTowerCap(s),
+    returns: true,
+  },
+  {
+    name: "the outer wall's front strips, where a tower stands before them",
+    why: 'the same places: the tower before him, the other strip behind him (the lead, 93e6c37e: until rn/movement-wide-tops is in)',
+    is: (s, level) => isStripBehindTower(s, level),
+    returns: true,
+  },
+  {
+    name: "the outer wall's main gatehouse",
+    why: 'its posts and lintel, 3.4 m deep, in two strips of 1.7 m level with the wall (the lead, 86ee67ca)',
+    is: (s) => isGateCap(s),
   },
   {
     name: "the forecourt bell's dome",
@@ -137,18 +160,24 @@ export function slideTopProblems(level: Level): string[] {
   return out;
 }
 
+/** ZONES THAT GIVE HIM BACK, by tag: closed ground outside the palace's walls where a `deepWater` zone puts the PLAYER back, unhurt, on the
+ *  last safe ground he stood on (the pocket beside the Shogun's hall, `copings.ts`; the strip behind the west walls, `hillsideReturn.ts`).
+ *  A fall into one is a way off (`capExitProblems`); a fall into any other deep water, or into a kill volume, is not.
+ *  FOR THE PLAYER ONLY: an enemy's own slide-off search avoids every `deepWater` zone, so a cap an enemy can get onto needs a dry side. */
+export const RETURN_ZONE_TAGS: readonly string[] = ['closed pocket', 'closed hillside'];
+
 /** EVERY AUTHORED CAP HAS A WAY OFF (the lead, after the captain's reviewer stranded an enemy on a boxed cap): from every point of a
  *  flagged top where a body stands (its footprint free over it), a body's footprint slides off it by a CLEAR sideways path — one of
  *  eight directions, the body (the player's footprint + 0.1 m a side, 1.7 m tall, just over the top) free of every solid all the way
  *  until its footprint has cleared the cap — and lands on a standable top that is no cap (terrain or a plain solid, outside a kill
- *  or deep-water zone), or on a LOWER cap that itself has a way off. One report per cap, naming the first point with no way off. */
+ *  or deep-water zone, or inside one of RETURN_ZONE_TAGS, which gives him back), or on a LOWER cap that itself has a way off. One report per cap, naming the first point with no way off. */
 export function capExitProblems(level: Level, phys: PhysicsWorld): string[] {
   const out: string[] = [];
   const caps = level.solids.filter((s) => s.slideTop === true).sort((a, b) => a.box.max.y - b.box.max.y);
   if (!caps.length) return out;
   const r = BODY.player.radius + 0.1, h = BODY.player.height;
   const ok = new Map<Solid, boolean>();
-  const hazard = (x: number, y: number, z: number) => level.zones.some((zn) => (zn.kind === 'killVolume' || zn.kind === 'deepWater') && x >= zn.box.min.x && x <= zn.box.max.x && z >= zn.box.min.z && z <= zn.box.max.z && y >= zn.box.min.y - 0.5 && y <= zn.box.max.y);
+  const hazard = (x: number, y: number, z: number) => level.zones.some((zn) => (zn.kind === 'killVolume' || (zn.kind === 'deepWater' && !RETURN_ZONE_TAGS.includes(zn.tag ?? ''))) && x >= zn.box.min.x && x <= zn.box.max.x && z >= zn.box.min.z && z <= zn.box.max.z && y >= zn.box.min.y - 0.5 && y <= zn.box.max.y);
   const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [Math.SQRT1_2, Math.SQRT1_2], [Math.SQRT1_2, -Math.SQRT1_2], [-Math.SQRT1_2, Math.SQRT1_2], [-Math.SQRT1_2, -Math.SQRT1_2]];
   for (const c of caps) {
     const B = c.box, top = B.max.y;

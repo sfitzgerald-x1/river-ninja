@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { stubForestAssets } from './forestTestKit';
 import * as T from 'three';
 import { box3 } from '../../core/math';
 import { makeTestLevel } from '../../core/testLevel';
@@ -6,8 +7,9 @@ import { ThirdPersonCamera } from '../../core/camera';
 import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
 import { Grove } from './grove';
+import { Sight } from '../ink/sight';
 import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown } from './crown';
-import { cultivar, Forest } from './nature';
+import { cultivar, Forest, readForest } from './nature';
 import { sprig } from './sprig';
 import { SHADOW_LAYER, Stem } from './stems';
 
@@ -113,12 +115,68 @@ it('keeps leaf clusters broad from every trail direction, not a stack of edge-on
   }
 });
 
+it('keeps six old summers beside two light maze crowns, with one fade even without colliders',async()=>{
+  const level=makeTestLevel(), sight=new Sight();
+  level.solids=[];level.paths=[];level.zones=[];
+  level.terrain=terrainFromFn(-100,-100,10,21,21,()=>0);
+  const seeds=new Map<string,number>();
+  for(let i=0;i<256;i++) seeds.set(cultivar('summer',i,9,'summer'),i);
+  expect(seeds.size).toBe(6);
+  // Pair each old green with an identically seeded maze tree. The marker
+  // is a whole word, not a zone, substring or seed convention.
+  level.decor=[...seeds.values()].flatMap((seed,i)=>['summer','summer summer-wood'].map((tag,j)=>({
+    id:2*i+j,kind:'maple' as const,tag,seed,yaw:0,scale:1,pos:{x:3*i-8,y:0,z:4+4*j},
+  })));
+  level.decor.push({id:12,kind:'blossom',tag:'sakura-trail',seed:7,yaw:0,scale:1,pos:{x:0,y:0,z:12}});
+  expect(cultivar('summer',1,9,'summer summer-woodland')).toBe(cultivar('summer',1,9));
+  const grove=new Grove(level,undefined,undefined,undefined,undefined,sight);
+  await stubForestAssets();
+  const kit=await readForest(undefined,undefined,false,grove.fade).finally(()=>vi.unstubAllGlobals());
+  expect(kit.variants.has('SummerWood_1')).toBe(false);
+  const meshes=grove.install(kit);
+  grove.update(new T.Vector3(0,2,0));
+  const leaves=meshes.filter(m=>m.name.endsWith('-near') && (m.material as T.Material).alphaTest);
+  expect(leaves).toHaveLength(9);
+  const disposed=vi.fn();
+  for(const m of leaves) {
+    const material=m.material as T.Material;
+    expect(material.defines?.INK_TREE_DOOR).toBe(1);
+    expect(material.defines?.INK_SIGHT).toBeUndefined();
+    expect(m.userData.sightSlots).toBeUndefined();
+    if(m.name.startsWith('sakura-trail_')) {expect(m.count).toBe(1);continue;}
+    const key=m.name.slice(0,-5), maze=key.startsWith('SummerWood_');
+    expect(m.count).toBe(maze?9:3);
+    const autumn=kit.variants.get(`Maple_${key.at(-1)}`)!;
+    kit.variants.get(key)!.forEach((part,i)=>{
+      expect(part.geometry===autumn[i].geometry).toBe(!maze);
+      expect(part.reduced===autumn[i].reduced).toBe(!maze);
+      for(const mesh of [part.geometry,part.reduced!,part.shadow!]) mesh.addEventListener('dispose',disposed);
+    });
+  }
+  for(const m of [...meshes,...grove.meshes]) m.dispose();
+  for(const m of grove.meshes) {m.geometry.dispose();(m.material as T.Material).dispose();}
+  sight.dispose();kit.dispose();
+  expect(disposed).toHaveBeenCalledTimes(8*6);
+});
+
+it('keeps both light summer crowns cheap without dropping the distant canopy',()=>{
+  for(const seed of [268,269]) {
+    const {leaf,branch}=sprig(seed,false,true);
+    const farLeaf=reduceCrown(leaf,true,{summer:true}), farBranch=reduceCrown(branch,false);
+    expect((leaf.index!.count+branch.index!.count)/3).toBeLessThan(600);
+    expect((farLeaf.index!.count+farBranch.index!.count)/3).toBeLessThan(130);
+    expect(farLeaf.index!.count/3).toBeGreaterThan(50);
+    expect(farBranch.index!.count/3).toBeGreaterThan(30);
+    for(const g of [leaf,branch,farLeaf,farBranch]) g.dispose();
+  }
+});
+
 it.each(['blossom','maple','summer'] as const)('separates %s crown shadows without losing close detail, far forks or sightline culling',kind=>{
   const seed=771, key=cultivar(kind,seed,8.6);
-  const {branch,leaf}=sprig((kind==='blossom'?731:267)+Number(key.at(-1)),kind==='blossom');
+  const {branch,leaf}=sprig((kind==='blossom'?731:267)+Number(key.at(-1)),kind==='blossom',kind==='summer');
   const parts=[branch,leaf].map(geometry=>{
     const material=new T.MeshLambertMaterial({alphaTest:geometry===leaf ? .33 : 0});
-    const reduced=reduceCrown(geometry,geometry===leaf);
+    const reduced=reduceCrown(geometry,geometry===leaf,{summer:kind==='summer'});
     const shadow=crownShadow(reduced);
     expect(shadow.index).toBe(reduced.index);
     expect(shadow.attributes.position).toBe(geometry.attributes.crownTarget);

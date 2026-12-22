@@ -5,12 +5,12 @@ import { box3 } from '../core/math';
 import { Sim } from '../core/sim';
 import { terrainFromFn } from '../core/terrain';
 import { makeTestLevel } from '../core/testLevel';
-import { capDrops, type DropOptions, realPlayer } from './realTries.testkit';
+import { capDrops, type DropOptions, farOnGround, realPlayer } from './realTries.testkit';
 
 const T = 300_000;
-function world(solids: Solid[]): Sim {
+function world(solids: Solid[], ground: (x: number, z: number) => number = () => 0): Sim {
   const l = makeTestLevel();
-  return new Sim(Object.assign(l, { terrain: terrainFromFn(-60, -60, 2, 61, 61, () => 0), rivers: [], zones: [], checkpoints: [], forts: [], decor: [], barredGates: [], spawns: { ...l.spawns, enemies: [] }, solids }) as Level);
+  return new Sim(Object.assign(l, { terrain: terrainFromFn(-60, -60, 2, 61, 61, ground), rivers: [], zones: [], checkpoints: [], forts: [], decor: [], barredGates: [], spawns: { ...l.spawns, enemies: [] }, solids }) as Level);
 }
 const wall = (id: number, x0: number, x1: number, y: number, top: number): Solid => ({ id, box: box3(x0, y, 0, x1, top, 1), material: 'stone', tag: 'test' });
 /** a wall 4 m high whose last 0.3 m is one piece, or two of unlike height */
@@ -81,6 +81,17 @@ describe('capDrops', () => {
     expect(good.faults).toEqual([]);
     expect(wrong.faults.filter((f) => f.includes('a zone (water)')).length).toBeGreaterThan(3);
   }, T);
+  it('a cliff close behind the stone: no arrival starts up on it (he would only stand there and never come near the stone)', () => {
+    // the stone ends 0.6 m before a cliff 80 m high: an arrival at 10 m/s comes from 0.9 m behind it, and would start on the cliff's top. (The slot
+    // between the two holds him: he is given back, which is not this row's matter)
+    const s: Solid[] = [{ id: 1, box: box3(-0.7, 0, -5, 0.7, 6, -0.6), material: 'stone', tag: 'test', slideTop: true }];
+    const sim = world(s, (_x, z) => (z <= 0 ? 0 : Math.min(80, 40 * z)));
+    const r = capDrops(sim, realPlayer(sim).p, [s[0].box], 4, (q) => q.y > 5.5, { grid: 1, back: { from: { x: 0, y: 0, z: -14 }, ok: () => true, wide: 'a slot beside it' } });
+    console.log(`CAPDROPS a cliff behind it: ${r.drops} drops, ${r.unplaced} without a start of their own, ${r.touched} touched, ${r.faults.length} faults: ${r.faults[0] ?? ''}`);
+    expect(r.unplaced).toBeGreaterThan(0);
+    expect(r.drops).toBeGreaterThan(20);
+    expect(r.faults).toEqual([]);
+  }, T);
   it('a plain wall beside the stone, its edge within his reach from up there but not from the ground: the hold is found with `back` and without', () => {
     const s: Solid[] = [
       { id: 1, box: box3(-0.7, 0, 0, 0.7, 8, 3), material: 'stone', tag: 'test', slideTop: true },
@@ -101,6 +112,33 @@ describe('capDrops', () => {
     expect(r.unplaced).toBe(0);
     expect(r.faults).toEqual([]);
   }, T);
+  it('every stone itself (Sol on #503): one he never lands on is told by name, or named by the row with the reason; a blocked middle is no excuse', () => {
+    // two stones side by side, level; over the second a slab: over all of it, over its middle only, or over none
+    const two: Solid[] = [wall(1, -4, 0, 0, 4), wall(2, 0, 4, 0, 4)].map((q) => ({ ...q, slideTop: true }));
+    const at = (slab: [number, number] | null, o: DropOptions = {}) => {
+      const sim = world([...two, ...(slab ? [{ id: 3, box: box3(slab[0], 4.5, -3, slab[1], 9, 4), material: 'stone' as const, tag: 'slab' }] : [])]);
+      return capDrops(sim, realPlayer(sim).p, two.map((q) => q.box), 2, (q) => q.y > 3.9, o);
+    };
+    const told = (r: ReturnType<typeof capDrops>) => r.faults.filter((f) => f.includes('no drop landed on it itself'));
+    const [free, mid, all] = [at(null), at([1.2, 2.8]), at([-0.6, 5])];
+    console.log(`CAPDROPS each stone: free ${free.pieces.map((q) => q.hits)}, its middle blocked ${mid.pieces.map((q) => q.hits)}, all of it ${all.pieces.map((q) => q.hits)}: ${told(all)[0] ?? ''}; off the first by ${JSON.stringify(free.pieces[0].sides)}`);
+    expect([told(free), told(mid)]).toEqual([[], []]);
+    expect(mid.pieces[1].hits).toBeGreaterThan(0);
+    expect(told(all).length).toBe(1);
+    expect(told(all)[0]).toContain('x 0.00…4.00');
+    const why = [{ at: { x: 2, z: 0.5 }, why: 'a slab lies over it' }];
+    expect(told(at([-0.6, 5], { covered: why }))).toEqual([]);
+    expect(at([-0.6, 5], { covered: why }).covered[0]).toContain('a slab lies over it');
+    expect(at(null, { covered: why }).faults.some((f) => f.includes('named as covered'))).toBe(true);
+    // (and he comes off a wall 1 m thick to both of its sides)
+    expect(free.pieces[0].sides['z-']).toBeGreaterThan(0);
+    expect(free.pieces[0].sides['z+']).toBeGreaterThan(0);
+  }, T);
+  it('stuck far from every stone, on bare ground: not the stone’s; beside it, or beside another piece out there, it is', () => {
+    const sim = world([...stones(true), { id: 9, box: box3(20, 0, 20, 21, 5, 21), material: 'stone', tag: 'test' }]), caps = [stones(true)[1].box];
+    const far = (x: number, z: number) => farOnGround(sim, { x, y: 0, z }, caps);
+    expect([far(12, 12), far(0, 2.5), far(19.7, 20.5)]).toEqual([true, false, false]);
+  });
   it('a stone he cannot reach from above fails: nothing was tested', () => {
     const s = [...stones(true), { ...wall(4, -5, 5, 4.5, 5), box: box3(-5, 4.5, -1, 5, 5, 2) }];
     const sim = world(s);

@@ -32,7 +32,10 @@ export const FORECOURT = {
    *  `half`: half its depth, the slide-off fence's widest (drawn 0.6 at the underside, 0.85 at the snow) */
   torii: {
     z: 916.75,
-    post: 83.4, // (its splinters stand as wide as the post up to here; their tips, to 83.75, are air)
+    post: 82.78, // (the shaft ends here)
+    // the splinters on it, fitted to their drawing on all four sides: 0.29 m behind the shaft's box in front (their tips, to 83.75, are air,
+    // and so are the outermost 2 cm in front and 9 cm behind: they thin out upward, and a box round all of it would stop him in the air)
+    splinters: { x0: -4.13, x1: -3.05, z0: 916.29, z1: 917.15, top: 83.4 },
     beam: { x0: -1.155, x1: 5.435, half: 0.42, y0: 82.165, y1: 82.68 },
     cap: { half: 0.75, pieces: [[-1.235, 0.73, 84, 84.98], [0.73, 2.3, 84.05, 85.06], [2.3, 3.48, 84.11, 85.15], [3.48, 4.265, 84.24, 85.28], [4.265, 5.05, 84.4, 85.45], [5.05, 5.445, 84.67, 85.64]] as [number, number, number, number][] },
   },
@@ -82,6 +85,16 @@ export function breakTorii(level: Level): Solid[] {
   b.reshape(post, box3(B.min.x, B.min.y, B.min.z, B.max.x, T.post, B.max.z));
   const hang = (x0: number, x1: number, y0: number, y1: number, half: number) => b.solid(box3(x0, y0, T.z - half, x1, y1, T.z + half), 'wood', TORII_TAG, { slideTop: true });
   return [hang(T.beam.x0, T.beam.x1, T.beam.y0, T.beam.y1, T.beam.half), ...T.cap.pieces.map(([x0, x1, y0, y1]) => hang(x0, x1, y0, y1, T.cap.half))];
+}
+
+/** The solids without the torii's splinters: they are built after the copings and the hall's roof, so with one of those stages off they
+ *  only carry another id (tests that compare such builds leave them out). */
+export const withoutSplinters = (level: Level): Solid[] => level.solids.filter((s) => !(s.tag === TORII_TAG && s.box.min.y === FORECOURT.torii.post));
+/** The splinters on the snapped west post, built after the pieces there were before them, so none of those ids moves. */
+export function splinterTorii(level: Level): Solid | null {
+  const T = FORECOURT.torii, S = T.splinters;
+  if (!level.solids.some((s) => s.tag === TORII_TAG)) return null;
+  return new PalaceBuilder(level).solid(box3(S.x0, T.post, S.z0, S.x1, S.top, S.z1), 'wood', TORII_TAG, { slideTop: true });
 }
 
 const BELL_TAG = 'forecourt-bell-dome';

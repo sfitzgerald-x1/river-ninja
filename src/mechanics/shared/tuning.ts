@@ -862,6 +862,11 @@ export const REWARD = {
   // never a second kill toward score or hearts. No overheal.
   // A sneak-damage shuriken kill is an ordinary kill: no heal.
   stealth: { heal: [1, 2, 2, 2] },
+  // HEARTS BY WAITING: OFF (the user, 2026-12-22: "No, only shrines, stealth kills, finishers and finds heal").
+  // false = no heart ever comes back by time, in a fight or out of one, BOSS FIGHTS INCLUDED: this ends his earlier
+  // "Let slow regeneration run during boss fights" too. `regenOnlyUnengaged`, `regenInBossFights` and `regen` below are
+  // read only while this is true; they are kept so the old behaviour can still be measured against.
+  regenByWaiting: false as boolean,
   // REGENERATION runs only while NO enemy is engaged with the player: none suspicious, searching, alert or fighting,
   // and no boss fight active (a boss that has LOST an invisible player is still engaged) — and it is VERY SLOW:
   // `regen.delay` s unhurt AND unengaged, then one pip per `regen.interval` s (was PLAYER.regenDelay 8 / regenInterval 4,
