@@ -15,12 +15,15 @@ import { composeLeg4 } from './compose';
 import { baseSeed, finishedMode, cheapOnly, loopSeeds } from './mode';
 import { LEG4 } from './leg4';
 import { journeyProblems } from './validate';
+import { cloneStructures, gorgeOn, lakeOn, oz, ozDeep } from './stretch.testkit';
+import { STRETCH_OF } from '../stretch';
 
 /** a heavy real-player test: on the finished level's seeds 2 and 3, the long form only (`JOURNEY_LONG=1`; see ./mode.ts) */
 const heavy = cheapOnly() ? it.skip : it;
 const T = { timeout: 900_000 };
 const base = composeLeg4(baseSeed());
-const J = LEG4_JOURNEY;
+// (the layout in OLD coordinates, read on the level: identity on an unstretched one)
+const J = ozDeep(LEG4_JOURNEY, base.level);
 const G = J.gorge;
 /** what waits on the terrain's later steps (the gorge's pit: step 4) — named, printed, not passed silently */
 const PENDING = /PENDING the terrain's cut/;
@@ -48,7 +51,7 @@ describe('the journey, leg 4: journeyProblems', () => {
 });
 
 describe('the journey, leg 4: the frozen lake (the user\'s garden set-piece)', () => {
-  const L = base.structures.checks.lake!;
+  const L = lakeOn(base.structures.checks.lake!, base.level);
   it('one snow-covered sakura on the island, with its trunk column; the lake is ice (ground, no water)', T, () => {
     const trees = base.level.decor.filter((d) => d.tag === 'snow-sakura');
     expect(trees.length).toBe(1);
@@ -65,7 +68,9 @@ describe('the journey, leg 4: the frozen lake (the user\'s garden set-piece)', (
   it('mutations: a lantern on the ice, a second sakura, a pine in the bamboo leg, the island at the shore — each caught', T, () => {
     const run = (f: (lv: typeof base.level, s: typeof base.structures) => void) => {
       const lv = structuredClone(base.level);
-      const s = structuredClone(base.structures);
+      const sr = STRETCH_OF.get(base.level);
+      if (sr) STRETCH_OF.set(lv, sr);
+      const s = cloneStructures(base.structures);
       f(lv, s);
       return journeyProblems(lv, s, base.ctx).filter((q) => !LAKE_PENDING.test(q));
     };
@@ -202,7 +207,7 @@ describe('the journey, leg 4: the gorge (the real player, no Phase yet)', () => 
     console.log(`JOURNEY leg 4 far deck → doorway: ${r.legs} legs, failure ${r.failure}, shrine armed ${armed}, at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(1)})`);
     expect(r.failure).toBeNull();
     expect(armed).toBe(true);
-    expect(Math.hypot(p.pos.x - J.doorway[0], p.pos.z - J.doorway[2])).toBeLessThan(2);
+    expect(Math.hypot(p.pos.x - J.doorway[0], p.pos.z - oz(J.doorway[2], base.level))).toBeLessThan(2);
   });
 
   heavy('from the pit (near and far) and the bay no jump reaches the far deck (30 each); a faller walks back by the bay and the ramp to the forecourt', T, () => {
@@ -216,9 +221,9 @@ describe('the journey, leg 4: the gorge (the real player, no Phase yet)', () => 
       }
     console.log(`JOURNEY leg 4 gorge from the pit / bay: ${reached}/90 reach the far deck`);
     expect(reached).toBe(0);
-    const back = rig(base.level, { x: G.x, z: 790 }, Math.PI);
+    const back = rig(base.level, { x: G.x, z: oz(790, base.level) }, Math.PI);
     const R = G.ramp;
-    const way: RoutePoint[] = [{ x: G.x, z: 790 }, { x: G.x, z: (G.bay.z0 + G.bay.z1) / 2 }, { x: (G.bay.x0 + G.bay.x1) / 2, z: (G.bay.z0 + G.bay.z1) / 2 }, { x: (R.x0 + R.x1) / 2, z: R.zTop - 1 }, { x: (R.x0 + R.x1) / 2, z: R.zFoot + 1 }, { x: (R.x0 + R.x1) / 2, z: R.zFoot - 3 }];
+    const way: RoutePoint[] = [{ x: G.x, z: oz(790, base.level) }, { x: G.x, z: (G.bay.z0 + G.bay.z1) / 2 }, { x: (G.bay.x0 + G.bay.x1) / 2, z: (G.bay.z0 + G.bay.z1) / 2 }, { x: (R.x0 + R.x1) / 2, z: R.zTop - 1 }, { x: (R.x0 + R.x1) / 2, z: R.zFoot + 1 }, { x: (R.x0 + R.x1) / 2, z: R.zFoot - 3 }];
     const r = driveRoute(back.sim, back.p, way, { legTimeout: 40 });
     console.log(`JOURNEY leg 4 gorge way back: ${r.legs}/${way.length - 1} legs, failure ${r.failure}, at (${back.p.pos.x.toFixed(1)}, ${back.p.pos.y.toFixed(2)}, ${back.p.pos.z.toFixed(1)})`);
     expect(r.failure).toBeNull();
@@ -291,7 +296,7 @@ describe('the journey, leg 4: the gorge WITH PHASE (the real combat kit, Phase g
 // under the faces' tops (decks and treads included).
 describe("the journey, leg 4: nothing of ours under a face's top within the Phase lip", () => {
   it('every top within 10 m of either face: ≥ 7.5 m under the faces\' top', T, () => {
-    const g = base.structures.checks.gorge!;
+    const g = gorgeOn(base.structures.checks.gorge!, base.level);
     const faceTop = Math.min(g.east.max.y, g.west.max.y);
     const [s0, s1] = base.structures.applied!.solids;
     const near = base.level.solids.filter((q) => q.id >= s0 && q.id < s1 && q.tag !== 'run-rock' && Math.min(...[g.east, g.west].map((F) => Math.hypot(Math.max(F.min.x - q.box.max.x, 0, q.box.min.x - F.max.x), Math.max(F.min.z - q.box.max.z, 0, q.box.min.z - F.max.z)))) <= 10);
@@ -304,12 +309,14 @@ describe("the journey, leg 4: nothing of ours under a face's top within the Phas
 describe('the journey, leg 4: held spawns (the skeleton head: nothing spawned beyond the closed court)', () => {
   it('with every leg-4 enemy held back, journeyProblems(…, { held: true }) passes; a leg with SOME enemies but no tower archer still fails', T, () => {
     const lv = structuredClone(base.level);
+    if (STRETCH_OF.get(base.level)) STRETCH_OF.set(lv, STRETCH_OF.get(base.level)!);
     const all4 = lv.spawns.enemies.filter((e) => e.leg === 4);
     lv.spawns.enemies = lv.spawns.enemies.filter((e) => e.leg !== 4);
     const held = journeyProblems(lv, base.structures, base.ctx, { held: true }).filter((q) => !PENDING.test(q) && !LAKE_PENDING.test(q));
     console.log(`JOURNEY leg 4 held: ${all4.length} enemies held back, ${held.length} problems${held.length ? '\n  ' + held.join('\n  ') : ''}`);
     expect(held).toEqual([]);
     const lv2 = structuredClone(base.level);
+    if (STRETCH_OF.get(base.level)) STRETCH_OF.set(lv2, STRETCH_OF.get(base.level)!);
     // (the finished level is the skeleton's: it carries none of leg 4's enemies, so put the leg's squads back first, as the
     // assembly would apply them, to make a leg with SOME enemies)
     if (!lv2.spawns.enemies.some((e) => e.leg === 4)) {
@@ -324,7 +331,7 @@ describe('the journey, leg 4: held spawns (the skeleton head: nothing spawned be
 
 describe('the journey, leg 4: the frozen lake on the carved ground (the terrain coder 12f30654)', () => {
   it("the sakura's trunk column stands inside the island's flat top", T, () => {
-    const L = base.structures.checks.lake!;
+    const L = lakeOn(base.structures.checks.lake!, base.level);
     const t = base.level.decor.find((d) => d.tag === 'snow-sakura')!;
     const col = base.level.solids.find((so) => so.tag === 'trunk' && Math.hypot((so.box.min.x + so.box.max.x) / 2 - t.pos.x, (so.box.min.z + so.box.max.z) / 2 - t.pos.z) < 0.01)!;
     const rT = (col.box.max.x - col.box.min.x) / 2;
@@ -336,7 +343,7 @@ describe('the journey, leg 4: the frozen lake on the carved ground (the terrain 
   for (const seed of loopSeeds())
     it(`seed ${seed}: the real player walks from the garden onto the ice, up the south ramp onto the island's top and back — no step stops him, no slope slides him`, T, () => {
       const C = seed === baseSeed() ? base : composeLeg4(seed);
-      const L = C.structures.checks.lake!;
+      const L = lakeOn(C.structures.checks.lake!, C.level);
       const I = L.island;
       const sim = new Sim(structuredClone(C.level));
       const startZ = Math.min(...L.outline.filter((q) => Math.abs(q[0] - I.x) < 6).map((q) => q[1])) - 3.5;
@@ -391,7 +398,7 @@ describe('the journey, leg 4: the pagoda is solid as drawn (the captain\'s revie
       into.push(`from ${dx ? (dx > 0 ? '+x' : '−x') : dz > 0 ? '+z' : '−z'}: stopped ${inside.toFixed(2)} m outside the wall`);
       expect(inside, 'stopped at the wall').toBeGreaterThan(-0.05);
     }
-    const court = { x0: -22, z0: 806, x1: 22, z1: 862 };
+    const court = ozDeep({ x0: -22, z0: 806, x1: 22, z1: 862 }, base.level);
     const toCourt = Math.min(...parts.map((so) => Math.hypot(Math.max(0, court.x0 - so.box.max.x, so.box.min.x - court.x1), Math.max(0, court.z0 - so.box.max.z, so.box.min.z - court.z1))));
     const top = Math.max(...parts.map((so) => so.box.max.y));
     console.log(`JOURNEY leg 4 pagoda: centre (${cx.toFixed(1)}, ${cz.toFixed(1)}), ground storey ${(s0.box.max.x - s0.box.min.x).toFixed(2)} × ${(s0.box.max.z - s0.box.min.z).toFixed(2)} m, first eave ${(e0.box.max.x - e0.box.min.x).toFixed(2)} × ${(e0.box.max.z - e0.box.min.z).toFixed(2)} m at +${(e0.box.max.y - gy).toFixed(3)}, top +${(top - gy).toFixed(2)}, ${parts.length} solids, ${toCourt.toFixed(1)} m from the court; ${into.join('; ')}`);
