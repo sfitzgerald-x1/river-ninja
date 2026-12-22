@@ -3655,7 +3655,7 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  of radius and every 1° of bearing (in the canes, legal points come in pockets a few decimetres wide: seed 7's
    *  (60, 587) has 20 in 11,160), every ground level from +6.5 m to −2.5 m — every appear check (`checkAppear`) as a live
    *  search applies it. Run only when the hunt's own randomised pass found none. */
-  arrivalSweep(ctx: SimContext, p: Actor): boolean {
+  arrivalSweep(ctx: SimContext, p: Actor, closeInner?: number): boolean {
     return edgeToleranceFor(HUNT_EDGE_TOLERANCE, () => {
       const role = this.hRole;
       this.hc ??= huntControllerFor(ctx, this.huntNamed!);
@@ -3664,7 +3664,7 @@ export class PhantomActor implements EnemyActor, Hunter {
         const T = p.pos, filter = this.appearFilter();
         const rings: [number, boolean][] = [];
         const cr = HUNT.closeRing;
-        for (let r = cr[0]; r <= cr[cr.length - 1] + 1e-9; r += 0.1) rings.push([r, true]);
+        for (let r = closeInner ?? cr[0]; r <= cr[cr.length - 1] + 1e-9; r += 0.1) rings.push([r, true]);
         for (let r = PHANTOM.appearDistMin; r <= PHANTOM.appearDistMax + 1e-9; r += 0.1) rings.push([r, false]);
         for (const [r, atMark] of rings)
           for (let k = 0; k < 360; k++) {
@@ -3846,7 +3846,9 @@ export class PhantomActor implements EnemyActor, Hunter {
  *  still reach him there (seed 1's west foot told once at 3.22 s): a live hunter re-searches with a fresh seeded jitter
  *  each attempt, from wherever its body is, and when its searches fail it fights on foot from the ring (walking in to a
  *  ground strike), none of which this one probe from a still body counts. So a level that passes this has no refuge. */
-export function huntArrivalExists(level: Level, at: Vec3): boolean {
+/** `opts.closeInner` (THE ROCKS experiment, the Lead's f81a4bc3 — the PREDICATE only, no live change): the close ring's
+ *  inner radius for the sweep (default HUNT.closeRing[0], 2.5 m) */
+export function huntArrivalExists(level: Level, at: Vec3, opts: { closeInner?: number } = {}): boolean {
   let probe = ARRIVAL_PROBES.get(level);
   if (probe === undefined) {
     const spawn = level.spawns.enemies.find((e) => e.class === 'phantom' && isHuntMember(level, huntOfSpawn(e.ambush), e.groupId));
@@ -3880,7 +3882,7 @@ export function huntArrivalExists(level: Level, at: Vec3): boolean {
   // the hunt's own searches (one randomised pass each, as a live hunter's single attempt) — else EVERY point of the hunt's
   // own bands, deterministically: a live hunter searches again and again with new seeds until one is found (the
   // survivors: their live arrivals came 6.5–7.5 m off, from points a single pass had missed)
-  return probe.ph.arrivalProbe(ctx, probe.body) || probe.ph.arrivalSweep(ctx, probe.body);
+  return probe.ph.arrivalProbe(ctx, probe.body) || probe.ph.arrivalSweep(ctx, probe.body, opts.closeInner);
 }
 const ARRIVAL_PROBES = new WeakMap<Level, { sim: Sim; ph: PhantomActor; body: Actor } | null>();
 /** (THE SNARE) does the feet's path this step (`p0` → `p1`, XZ) cross the chain `a` → `b`, or end within `half` of it? */

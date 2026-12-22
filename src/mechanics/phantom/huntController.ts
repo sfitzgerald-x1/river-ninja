@@ -192,12 +192,7 @@ export class HuntController {
     ctx.events.on('hit', (e) => {
       if (e.attackerId !== this.playerId || !this.memberIds.has(e.targetId)) return;
       // (the hit's own time: a projectile updates after this controller's step, so `eventNow` would be a tick late)
-      // (R4) `held`: this hit will owe an answer (it wakes a sleeper: not a silent kill), or one is outstanding
-      const v = this.byId.get(e.targetId);
-      // (a non-silent kill of a sleeper wakes its group: then a groupmate owes the answer)
-      const mates = !!v && [...this.byId.values()].some((m) => m !== v && m.groupId === v.groupId && m.huntLiving() && m.huntRole() === 'asleep' && !m.huntFound());
-      const willOwe = !!v && v.huntRole() === 'asleep' && !v.huntAnswering() && !!this.pRef && this.isInside(this.pRef) && e.kind !== 'assassination' && (!e.killed || mates);
-      if (e.damage > 0 || e.killed) this.breakTruce(ctx, this.hitTime ?? this.eventNow, false, willOwe);
+      if (e.damage > 0 || e.killed) this.breakTruce(ctx, this.hitTime ?? this.eventNow, false);
       else this.wakeBreaks.add(e.targetId);
     });
     ctx.events.on('throw', (e) => {
@@ -364,18 +359,19 @@ export class HuntController {
   sheltered(p: Actor | null, t: number): boolean {
     return this.inGlade(p) && !this.truceBroken(t);
   }
-  private breakTruce(ctx: SimContext, t: number, now = true, willOwe = false): void {
+  private breakTruce(ctx: SimContext, t: number, now = true): void {
     this.truceUntil = t + HUNT_TRUCE.breakFor;
     this.truceSignalled = true;
     // ONE 'broken' PER QUALIFYING HIT, each with its new `until` (the contract's #474; the lanterns' timing follows it).
     // From a `hit` listener it is QUEUED and published at this hunt's next step, before its wakes — so every observer of
     // the bus (an `onAny` one too) sees that hit's `hit` first (the reviewer's re-check of 74239e10)
-    // (R4) `until`: not before; `held`: an owed answer keeps the end open beyond it
-    const e = { huntId: this.hunt.id, state: 'broken', until: this.truceUntil, ...(willOwe || this.owed ? { held: true } : {}) };
+    // (R4) `until`: the truce is not restored before this time (the Lead's e800ec33: no `held` — 'restored' is the only
+    // authority on when it is back; an owed answer may keep it broken past `until`)
+    const e = { huntId: this.hunt.id, state: 'broken', until: this.truceUntil };
     if (now) ctx.events.emit('huntTruce' as never, e as never);
     else this.pendingBroken.push(e);
   }
-  private pendingBroken: { huntId: number; state: string; until: number; held?: boolean }[] = [];
+  private pendingBroken: { huntId: number; state: string; until: number }[] = [];
   /** the hunt's END and his death clear a broken truce WITHOUT a 'restored' (nothing is saved: a resume starts steady) */
   private clearTruce(): void {
     this.truceUntil = -Infinity;
@@ -454,6 +450,17 @@ export class HuntController {
       }
     }
     this.died = false;
+    // (R3) THE OWED ANSWER (settled BEFORE the truce's restore check, so 'restored' comes on the very step it resolves): resolved once its strike has; its answerer replaced if it died before telling (the nearest
+    // awake member), dropped if nobody awake is left
+    if (this.owed) {
+      const o = this.owed;
+      if (o.told) {
+        if (!o.by.huntLiving() || !o.by.huntTelling()) this.owed = null;
+      } else if (!o.by.huntLiving() || o.by.huntRole() === 'asleep') {
+        const next = living.filter((h) => h.huntRole() !== 'asleep' && h.huntLiving()).sort((a, b) => (c ? dXZ(a.pos, c) - dXZ(b.pos, c) : 0) || a.id - b.id)[0];
+        this.owed = next ? { by: next, told: false } : null;
+      }
+    }
     // BREAKING THE TRUCE: 'restored' on the first step at or past `until` — after the END checks, before notice and strikes
     if (this.truceSignalled && !this.truceBroken(ctx.time)) {
       this.truceSignalled = false;
@@ -550,17 +557,6 @@ export class HuntController {
       }
     }
 
-    // (R3) THE OWED ANSWER: resolved once its strike has; its answerer replaced if it died before telling (the nearest
-    // awake member), dropped if nobody awake is left
-    if (this.owed) {
-      const o = this.owed;
-      if (o.told) {
-        if (!o.by.huntLiving() || !o.by.huntTelling()) this.owed = null;
-      } else if (!o.by.huntLiving() || o.by.huntRole() === 'asleep') {
-        const next = living.filter((h) => h.huntRole() !== 'asleep' && h.huntLiving()).sort((a, b) => (c ? dXZ(a.pos, c) - dXZ(b.pos, c) : 0) || a.id - b.id)[0];
-        this.owed = next ? { by: next, told: false } : null;
-      }
-    }
     const answerer = this.owed ? this.owed.by : null;
 
     // 4. THE GLADE RULES

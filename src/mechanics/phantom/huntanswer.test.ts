@@ -336,7 +336,7 @@ describe('THE RULING f66d3c38: no free kill at the rim or in a lull', () => {
       console.log(`[answer outside] hunter hp ${h.hp()} · answering ${h.huntAnswering()} · ambush ${amb} · hunt started ${started} · owed ${owed ? '#' + owed.by.id : 'none'} · truce ${ev.map((e) => `${e.state}${e.held ? '(held)' : ''}`).join(',') || 'none'}`);
       expect(started).toBe(0);
       expect(owed).toBeNull();
-      expect(ev.some((e) => e.held)).toBe(false);
+      expect(ev.every((e) => !('held' in e))).toBe(true); // (no `held` field: the Lead's e800ec33)
     }
     const dead = (kill: boolean) => {
       const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(0, 0, 75)] });
@@ -375,7 +375,7 @@ describe('THE RULING f66d3c38: no free kill at the rim or in a lull', () => {
     expect(alive.hp).toBeLessThan(36);
   }, BACKSTOP);
 
-  it("(the reviewer's d5f4f1b2 blocker) a non-silent KILL of a sleeper wakes its group, as on main, and a groupmate owes the answer; on every 'broken', `held` is true IF AND ONLY IF a debt is outstanding on the next step", () => {
+  it("(the reviewer's d5f4f1b2 blocker) a non-silent KILL of a sleeper wakes its group, as on main, and a groupmate owes the answer; a silent kill wakes nobody and owes nothing", () => {
     type Case = { name: string; lone: [number, number, number][]; group?: number[]; act: (c: SimContext, p: B, H: B[]) => void };
     const cases: Case[] = [
       // (two posts of ONE group: lone posts are their own groups, so the pair shares a group id below)
@@ -400,21 +400,26 @@ describe('THE RULING f66d3c38: no free kill at the rim or in a lull', () => {
         if (n === 5) cs.act(c, p, H);
       };
       const broken: { n: number; held: boolean }[] = [];
-      w.sim.events.on('huntTruce' as never, (e: B) => e.state === 'broken' && broken.push({ n, held: !!e.held }));
+      w.sim.events.on('huntTruce' as never, (e: B) => e.state === 'broken' && broken.push({ n, held: 'held' in e }));
       const owedAt = new Map<number, boolean>();
       for (; n < 200; n++) {
         w.step(scriptedInput());
         owedAt.set(n, !!(w.ctl() as B)?.owed);
       }
       const mate = H[1];
-      const checks = broken.map((b) => ({ held: b.held, debt: owedAt.get(b.n + 1) ?? false }));
-      console.log(`[answer held] ${cs.name}: groupmate #${mate.id} role ${mate.huntRole()} · broken ${checks.map((x) => `held ${x.held}/debt ${x.debt}`).join(', ') || 'none'}`);
-      for (const x of checks) expect(x.held).toBe(x.debt);
+      const debt = broken.map((b) => owedAt.get(b.n + 1) ?? false);
+      console.log(`[answer wake] ${cs.name}: groupmate #${mate.id} role ${mate.huntRole()} · broken ${broken.length} (no \`held\` field: ${broken.every((b) => !b.held)}) · a debt the step after: ${debt.join(', ') || '-'}`);
+      expect(broken.every((b) => !b.held)).toBe(true);
       if (cs.name.startsWith('lethal swipe, a sleeping')) {
         expect(mate.huntRole()).not.toBe('asleep');
-        expect(checks[0]?.held).toBe(true);
+        expect(debt[0]).toBe(true);
       }
-      if (cs.name.startsWith('a silent')) expect(mate.huntRole()).toBe('asleep');
+      if (cs.name.startsWith('lethal swipe, no groupmate')) expect(debt[0]).toBe(false);
+      if (cs.name.startsWith('a wounding')) expect(debt[0]).toBe(true);
+      if (cs.name.startsWith('a silent')) {
+        expect(mate.huntRole()).toBe('asleep');
+        expect(debt.every((d) => !d)).toBe(true);
+      }
     }
   }, BACKSTOP);
 });
