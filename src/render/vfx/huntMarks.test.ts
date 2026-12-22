@@ -31,7 +31,8 @@ describe('the hunt\'s chain line drawn over the canes (the 2D overlay)', () => {
     expect(m.tell(chain(), true)).toBe(true);
     const r = recorder(); m.draw(r.c, topDown);
     expect(r.painted()).toBeGreaterThan(0);
-    const xs = r.pts.map(p => p.x), ys = r.pts.map(p => p.y);
+    const band = r.pts.filter(p => Math.abs(p.y + 16) > 1e-9); // (top-down, a stake projects to a point: its 16 px floor stands up the screen)
+    const xs = band.map(p => p.x), ys = band.map(p => p.y);
     expect(Math.min(...xs)).toBeCloseTo(0, 6); expect(Math.max(...xs)).toBeCloseTo(6, 6); // its two ends
     expect(Math.min(...ys)).toBeCloseTo(-0.3, 6); expect(Math.max(...ys)).toBeCloseTo(0.3, 6); // its width
   });
@@ -99,21 +100,40 @@ describe('a hunter\'s arrival drawn over the canes: its spot and its cut', () =>
     const r = recorder(); m.draw(r.c, topDown, () => view());
     expect(near(r.pts, 2, 3, 0.6)).toBeGreaterThan(20);
   });
-  it('its cut: round where it lands, from the CURRENT view — `strikeAim` (at its stated reach, else 2 m), else `leapTo` at 2 m — and a line to it', () => {
+  // #478: the cut's hit volume is a 2 m XZ sector, ±60° about `strikeAim.yaw`, apex at its feet `pos`; the ground warning
+  // is that sector grown by √2 × the player's radius all round.
+  const PAD = Math.SQRT2 * 0.35;
+  /** XZ distance from (x, z) to the sector (apex (ax, az), facing yaw, 2 m, ±60°); 0 inside. */
+  const toSector = (x: number, z: number, ax: number, az: number, yaw: number) => {
+    const dx = x - ax, dz = z - az, r = Math.hypot(dx, dz);
+    let d = Math.atan2(dx, dz) - yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+    if (Math.abs(d) <= Math.PI / 3) return Math.max(0, r - 2);
+    let best = Infinity; // (to either side's segment)
+    for (const b of [Math.PI / 3, -Math.PI / 3]) {
+      const ux = Math.sin(yaw + b), uz = Math.cos(yaw + b), t = Math.max(0, Math.min(2, dx * ux + dz * uz));
+      best = Math.min(best, Math.hypot(dx - t * ux, dz - t * uz));
+    }
+    return best;
+  };
+  it('its cut: the 2 m ±60° sector at `strikeAim` grown by its pad, exactly — from the CURRENT view; else `leapTo` facing its yaw; never `aim`', () => {
     const m = new HuntMarks(); m.hunt(started); m.appear(appear(), true);
-    let r = recorder(); m.draw(r.c, topDown, () => view());
-    expect(near(r.pts, 8, 3, 2), 'nothing published: no cut drawn').toBe(0);
-    r = recorder(); m.draw(r.c, topDown, () => view({ leapTo: { x: 8, y: 0, z: 3 } }));
-    expect(near(r.pts, 8, 3, 2), 'its leap: round leapTo, 2 m').toBeGreaterThan(20);
-    r = recorder(); m.draw(r.c, topDown, () => view({ strikeAim: { pos: { x: 7, y: 0, z: 5 }, yaw: 0 } }));
-    expect(near(r.pts, 7, 5, 2), 'strikeAim: its 2 m strike radius').toBeGreaterThan(20);
-    r = recorder(); m.draw(r.c, topDown, () => view({ strikeAim: { pos: { x: 7, y: 0, z: 5 }, yaw: 0, reach: 1.5 } }));
-    expect(near(r.pts, 7, 5, 1.5), 'strikeAim at a stated reach').toBeGreaterThan(20);
-    r = recorder(); m.draw(r.c, topDown, () => view({ strikeAim: { pos: { x: 9, y: 0, z: 1 }, yaw: 0 } }));
-    expect(near(r.pts, 9, 1, 2), 're-aimed: drawn where it is NOW').toBeGreaterThan(20);
-    expect(near(r.pts, 7, 5, 2)).toBe(0);
-    r = recorder(); m.draw(r.c, topDown, () => view({ aim: { x: 4, y: 0, z: 4 }, strikeAim: null }));
-    expect(near(r.pts, 4, 4, 2), 'never `aim` (the player\'s throw direction)').toBe(0);
+    const outline = (v: CharacterView) => { const r = recorder(); m.draw(r.c, topDown, () => v); return r.pts; };
+    expect(outline(view()).filter(p => toSector(p.x, p.y, 8, 3, Math.PI / 2) < 1).length, 'nothing published: no cut drawn').toBe(0);
+    const onLine = (p: { x: number; y: number }) => Math.abs(p.y - 3) < 1e-9 && p.x <= 8 + 1e-9 && Math.abs(p.x - (8 - PAD)) > 1e-6; // (the dashed line spot → aim)
+    const pts = outline(view({ strikeAim: { pos: { x: 8, y: 0, z: 3 }, yaw: Math.PI / 2 } })).filter(p => Math.hypot(p.x - 2, p.y - 3) > 0.7 && !onLine(p) && toSector(p.x, p.y, 8, 3, Math.PI / 2) < 1);
+    expect(pts.length).toBeGreaterThan(60);
+    for (const p of pts.filter(q => Math.abs(toSector(q.x, q.y, 8, 3, Math.PI / 2) - PAD) > 1e-6))
+      expect.fail(`a cut outline point not on the grown sector: (${p.x.toFixed(3)}, ${p.y.toFixed(3)})`);
+    const xs = pts.map(p => p.x), zs = pts.map(p => p.y);
+    expect(Math.max(...xs), 'ahead: 2 m + its pad').toBeCloseTo(8 + 2 + PAD, 3);
+    expect(Math.min(...xs), 'behind its apex: its pad only').toBeGreaterThan(8 - PAD - 1e-6);
+    expect(Math.max(...zs), 'across: ±60° of 2 m, plus its pad').toBeGreaterThan(3 + 2 * Math.sin(Math.PI / 3) + PAD - 0.02);
+    const moved = outline(view({ strikeAim: { pos: { x: 9, y: 0, z: 1 }, yaw: 0 } })).filter(p => Math.hypot(p.x - 2, p.y - 3) > 0.7); // (not its spot)
+    expect(Math.max(...moved.map(p => p.y)), 're-aimed: drawn where it is NOW, facing +Z').toBeCloseTo(1 + 2 + PAD, 3);
+    const leap = outline(view({ leapTo: { x: 8, y: 0, z: 3 }, yaw: Math.PI / 2 }));
+    expect(Math.max(...leap.map(p => p.x)), 'leapTo, facing its yaw').toBeCloseTo(8 + 2 + PAD, 3);
+    const throwDir = outline(view({ aim: { x: 4, y: 0, z: 4 }, strikeAim: null }));
+    expect(throwDir.filter(p => Math.hypot(p.x - 4, p.y - 4) < 2.6 && Math.hypot(p.x - 2, p.y - 3) > 0.7).length, 'never `aim`').toBe(0);
   });
   it('until its strike resolves: drawn on the frame of its strike, gone from the next', () => {
     const m = new HuntMarks(); m.hunt(started); m.appear(appear(), true);
@@ -176,6 +196,30 @@ describe('the chain reads: its weight, its height, strung against taut, and the 
     const r = strokes(); m.draw(r.c, topDown);
     expect(Math.max(...r.out.map(s => s.width))).toBeGreaterThanOrEqual(9);
     expect(r.out.filter(s => s.width >= 4.5 && s.color === '#151515').length).toBeGreaterThan(0);
+  });
+  it('STRUNG has its weight from its first frame at ANY distance (the Lead: he decides ten metres off): an amber band ≥ 10 px over its ink, stakes ≥ 16 px', () => {
+    const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
+    const far: ScreenProjector = p => ({ x: 500 + p.x * 4, y: 300 - p.y * 4 + p.z * 1, visible: true }); // (the whole chain a few px)
+    const r = strokes(); const segs: number[][] = [];
+    const c = new Proxy(r.c as unknown as Record<string, unknown>, {
+      get(t, k) {
+        if (k === 'moveTo') return (x: number, y: number) => { segs.push([x, y]); };
+        if (k === 'lineTo') return (x: number, y: number) => { segs[segs.length - 1]?.push(x, y); };
+        return Reflect.get(t, k);
+      },
+    }) as unknown as CanvasRenderingContext2D;
+    m.draw(c, far);
+    const gold = r.out.filter(s => s.color === '#e3b21c');
+    expect(Math.max(...gold.map(s => s.width)), 'its amber band').toBeGreaterThanOrEqual(10);
+    expect(gold.some(s => s.dash > 0), 'strung: dashed').toBe(true);
+    expect(r.out.some(s => s.color === '#151515' && s.width >= 14), 'over its ink').toBe(true);
+    const stakes = segs.filter(s => s.length === 4 && Math.abs(s[0] - s[2]) < 1e-6 && s[3] < s[1]).map(s => s[1] - s[3]);
+    expect(stakes.length, 'both stakes').toBeGreaterThanOrEqual(2);
+    for (const h of stakes.slice(-2)) expect(h, 'a stake on screen').toBeGreaterThanOrEqual(16 - 1e-6);
+    m.lit(7, 1);
+    const t = strokes(); m.draw(t.c, far);
+    expect(t.out.some(s => s.color === '#e3b21c'), 'taut: no amber').toBe(false);
+    expect(Math.max(...t.out.filter(s => s.color === '#d11a14').map(s => s.width)), 'taut: its red band').toBeGreaterThanOrEqual(10);
   });
   it('low on the ground: the chain hangs at shin height over its line, with ticks down to the snow', () => {
     const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true); m.lit(7, 1);

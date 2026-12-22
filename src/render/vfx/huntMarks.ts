@@ -1,4 +1,4 @@
-import type { CharacterView, GameEvents, GroundSampler, ScreenProjector } from '../../core/contract';
+import { BODY_SIZE, type CharacterView, type GameEvents, type GroundSampler, type ScreenProjector } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 
@@ -15,32 +15,34 @@ const STAKE = 0.55;
 /** The chain's height over its line (m): shin-high, below its hurt height — something low to jump or roll. */
 const CHAIN_H = 0.35;
 /** Its band's least width on screen (px): seen edge-on from a low camera it never thins to a hairline. */
-const BAND_PX = 9;
+const BAND_PX = 10;
+/** Its stakes' least height on screen (px): still marked from ten metres off. */
+const STAKE_PX = 16;
+const BAND_DASH = [16, 9];
 /** His silhouette's half-width as a share of his height (the capsule cut from marks behind him). */
 const BODY_R = 0.2;
 const DASH = [9, 6], NO_DASH: number[] = [];
 
 /** An arrival's spot: a small ring on the floor round where the hunter appears (m). */
 const SPOT_R = 0.6;
-/** The cut's reach round its landing point when only `leapTo` says where (the boss coder: a 2 m strike radius). */
-const CUT_R = 2;
+/** The cut's hit volume (#478 `strikeAim`): a 2 m XZ sector, ±60° about its yaw, from the cutter's feet. */
+const CUT_R = 2, CUT_HALF = Math.PI / 3;
+/** Its ground warning is the sector grown by this all round (as `cutWedge`'s `pad`): the player box's half-diagonal. */
+const CUT_PAD = Math.SQRT2 * BODY_SIZE.player.radius;
 /** Points round a ring (the spot's, the cut's). */
-const RING = 32;
+const RING = 72;
 
-/** Where a hunter's cut will land and how far it reaches, from its CURRENT view (redrawn every step: during the tell it
- *  follows where the cut would land if launched now; fixed at launch; exact on the cut's step): `strikeAim` (the boss
- *  coder's field, its contract diff with the Lead — read untyped until it lands; NOT `aim`, the player's throw direction)
- *  at its stated reach (`reach` / `radius` if it carries one, else the 2 m strike radius), else `leapTo` in the leap.
- *  Null when the view says neither. */
-export function cutOf(v: CharacterView | undefined): { x: number; y: number; z: number; r: number } | null {
-  type Aim = { pos?: { x: number; y: number; z: number }; reach?: number; radius?: number };
+/** A hunter's cut, from its CURRENT view (redrawn every step: during the tell the pose the leap would use if launched
+ *  then; fixed at launch; exact on the cut's step): `strikeAim` (#478: its feet `pos` and facing `yaw`), else `leapTo`
+ *  facing the hunter's own yaw in the leap. Never `aim` (the player's throw direction). Null when neither is published. */
+export function cutOf(v: CharacterView | undefined): { x: number; y: number; z: number; yaw: number } | null {
+  type Aim = { pos?: { x: number; y: number; z: number }; yaw?: number };
   const view = v as (CharacterView & { strikeAim?: Aim | null; leapTo?: { x: number; y: number; z: number } }) | undefined;
-  const aim = view?.strikeAim?.pos;
-  const p = aim ?? view?.leapTo;
+  const aim = view?.strikeAim;
+  const p = aim?.pos ?? view?.leapTo;
   if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) return null;
-  const stated = aim ? view!.strikeAim!.reach ?? view!.strikeAim!.radius : undefined;
-  const r = Number.isFinite(stated) && stated! > 0 ? stated! : CUT_R;
-  return { x: p.x, y: p.y, z: p.z, r };
+  const yaw = aim?.pos && Number.isFinite(aim.yaw) ? aim.yaw! : view?.yaw ?? 0;
+  return { x: p.x, y: p.y, z: p.z, yaw };
 }
 
 class Arrival {
@@ -187,7 +189,7 @@ export class HuntMarks {
       // the cut: its outline round where it will land, from the hunter's current view, and a thin line to it
       const cut = cutOf(actor?.(a.owner));
       if (cut) {
-        this.ringOn(this.cutRing, cut.x, cut.y, cut.z, cut.r);
+        this.sectorOn(this.cutRing, cut.x, cut.y, cut.z, cut.yaw);
         this.ringPath(c, this.cutRing, project, 0.2, P.enemyRed, false);
         this.groundLine(c, a, cut, project);
       }
@@ -209,19 +211,22 @@ export class HuntMarks {
    *    bright red core;
    *  - its two ends staked: the anchor (a, the hunter's end) with a knot, the far end plain. */
   private chain(c: CanvasRenderingContext2D, l: Line, project: ScreenProjector) {
-    const p = this.p, red = l.lit ? P.scarfRed : P.enemyRed;
+    // strung: amber (it reads against the dark stems and, over its ink, against the snow), dashed; taut: red, solid
+    const p = this.p, red = l.lit ? P.scarfRed : P.gold;
     // 1. the band on the ground: its true footprint
     for (let i = 0; i < STEPS; i++) {
       if (!this.at(l.left, i, project, 0) || !this.at(l.left, i + 1, project, 1) || !this.at(l.right, i + 1, project, 2) || !this.at(l.right, i, project, 3)) continue;
       const qx = this.qx, qy = this.qy;
       c.beginPath(); c.moveTo(qx[0], qy[0]); for (let k = 1; k < 4; k++) c.lineTo(qx[k], qy[k]); c.closePath();
-      c.globalAlpha = l.lit ? 0.5 : 0.34; c.fillStyle = l.lit ? P.scarfRed : P.ink; c.fill();
+      c.globalAlpha = l.lit ? 0.5 : 0.45; c.fillStyle = red; c.fill();
       c.beginPath(); c.moveTo(qx[0], qy[0]); c.lineTo(qx[1], qy[1]); c.moveTo(qx[3], qy[3]); c.lineTo(qx[2], qy[2]);
       if (i === 0) { c.moveTo(qx[0], qy[0]); c.lineTo(qx[3], qy[3]); }
       if (i === STEPS - 1) { c.moveTo(qx[1], qy[1]); c.lineTo(qx[2], qy[2]); }
       c.globalAlpha = 0.9; c.strokeStyle = P.ink; c.lineWidth = 2.4; c.stroke();
     }
-    this.centre(c, l, project, () => 0, BAND_PX, l.lit ? P.scarfRed : P.ink, l.lit ? 0.55 : 0.42, false);
+    // its weight from its first frame, at any distance: a centre stroke of a FIXED screen width over an ink underlay
+    this.centre(c, l, project, () => 0, BAND_PX + 4, P.ink, 0.9, !l.lit, BAND_DASH);
+    this.centre(c, l, project, () => 0, BAND_PX, red, 1, !l.lit, BAND_DASH);
     // 2. the chain at shin height: strung (sagging, dashed) or taut (straight, heavy)
     const sag = (t: number) => l.lit ? CHAIN_H : CHAIN_H * (0.3 + 0.7 * Math.abs(2 * t - 1));
     this.centre(c, l, project, sag, l.lit ? 7 : 4.5, P.ink, 0.95, !l.lit);
@@ -241,17 +246,20 @@ export class HuntMarks {
       const lo = project(p); const lx = lo.x, ly = lo.y, lv = lo.visible;
       p.y += STAKE; const hi = project(p);
       if (!lv || !hi.visible) continue;
-      c.beginPath(); c.moveTo(lx, ly); c.lineTo(hi.x, hi.y);
+      // at least STAKE_PX tall on screen, up along its own direction (straight up if it projects to a point)
+      let hx = hi.x, hy = hi.y; const sl = Math.hypot(hx - lx, hy - ly);
+      if (sl < STAKE_PX) { if (sl > 1e-6) { hx = lx + (hx - lx) / sl * STAKE_PX; hy = ly + (hy - ly) / sl * STAKE_PX; } else { hx = lx; hy = ly - STAKE_PX; } }
+      c.beginPath(); c.moveTo(lx, ly); c.lineTo(hx, hy);
       c.globalAlpha = 0.95; c.strokeStyle = P.ink; c.lineWidth = 5; c.stroke();
       c.globalAlpha = 1; c.strokeStyle = red; c.lineWidth = 2.2; c.stroke();
       if (i === 0) { // the anchor's knot
-        c.beginPath(); c.arc(hi.x, hi.y, 5, 0, Math.PI * 2);
+        c.beginPath(); c.arc(hx, hy, 5, 0, Math.PI * 2);
         c.globalAlpha = 1; c.fillStyle = P.ink; c.fill(); c.lineWidth = 2; c.strokeStyle = red; c.stroke();
       }
     }
   }
   /** Stroke a polyline along the line's centre, `h(t)` m above the floor at t ∈ [0, 1]. */
-  private centre(c: CanvasRenderingContext2D, l: Line, project: ScreenProjector, h: (t: number) => number, width: number, color: string, alpha: number, dashed: boolean) {
+  private centre(c: CanvasRenderingContext2D, l: Line, project: ScreenProjector, h: (t: number) => number, width: number, color: string, alpha: number, dashed: boolean, dash = DASH) {
     const p = this.p;
     c.beginPath();
     let prev = false;
@@ -261,7 +269,7 @@ export class HuntMarks {
       if (s.visible) { if (prev) c.lineTo(s.x, s.y); else c.moveTo(s.x, s.y); }
       prev = s.visible;
     }
-    c.setLineDash(dashed ? DASH : NO_DASH);
+    c.setLineDash(dashed ? dash : NO_DASH);
     c.globalAlpha = alpha; c.strokeStyle = color; c.lineWidth = width; c.stroke();
     c.setLineDash(NO_DASH);
   }
@@ -291,6 +299,25 @@ export class HuntMarks {
     c.arc(fx, fy, r, ang + Math.PI, ang + 2 * Math.PI); // round his feet
     c.closePath();
     c.clip('evenodd');
+  }
+  /** The cut's ground warning: its sector (CUT_R, ±CUT_HALF about `yaw`, apex at (x, z)) grown by CUT_PAD all round,
+   *  as RING points on the floor. The sector is convex, so its grown outline in each direction n is the sector's
+   *  furthest point that way plus CUT_PAD · n: the outer arc, both sides and the rounded apex, exactly. */
+  private sectorOn(out: Float64Array, x: number, y: number, z: number, yaw: number) {
+    for (let i = 0; i < RING; i++) {
+      const t = i / RING * Math.PI * 2, nx = Math.sin(t), nz = Math.cos(t); // (direction at bearing t, yaw convention)
+      let d = t - yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+      let sx = 0, sz = 0;
+      if (Math.abs(d) <= CUT_HALF) { sx = CUT_R * nx; sz = CUT_R * nz; } // (on its arc)
+      else {
+        const c = (b: number) => CUT_R * Math.cos(d - b); // (a corner's reach that way)
+        const b = d > 0 ? CUT_HALF : -CUT_HALF;
+        if (c(b) > 0) { sx = CUT_R * Math.sin(yaw + b); sz = CUT_R * Math.cos(yaw + b); } // (its nearer corner, else the apex)
+      }
+      const px = x + sx + CUT_PAD * nx, pz = z + sz + CUT_PAD * nz;
+      const g = this.sample?.(px, pz, y + 1)?.y;
+      out[i * 3] = px; out[i * 3 + 1] = (Number.isFinite(g) ? g! : y) + LIFT; out[i * 3 + 2] = pz;
+    }
   }
   /** A ring of RING ground points round (x, z) at radius r, each on the floor under it. */
   private ringOn(out: Float64Array, x: number, y: number, z: number, r: number) {
