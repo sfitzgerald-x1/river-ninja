@@ -5,12 +5,12 @@
 // second after he sees it; light = he never uses the heavy; spam = he only swings and never dodges.
 import { describe, expect, it } from 'vitest';
 import type { CharacterView } from '../../core/contract';
-import { Rng } from '../../core/math';
+import { box3, Rng } from '../../core/math';
 import { backKiterBot, decentBot, heavyMashBot, hintFor, kiteBot, mixedMashBot, slideLoopBot, spamBot, sprintLoopBot, sprintMashBot, type BotMaker } from '../combat/bench';
 import { beforeBlow, fighterBot, GameEye, senseFor, viewOf } from '../combat/fighter';
 import { COMBAT } from '../shared/tuning';
 import { LIEUTENANT, type LieutenantActor } from './lieutenant';
-import { at, flatLevel, setupReal, spawn } from './testkit';
+import { at, flatLevel, setupReal, solid, spawn } from './testkit';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const THREAT = new Set(['windup', 'attack']);
@@ -126,7 +126,63 @@ function fight(kind: Kind, seed: number, hearts: number, men: number, maxTime = 
   return { died: !w.player.alive(), won: w.player.alive() && !foes.some((a) => a.alive()), t: w.sim.time - (start ?? 0), lost: hits.reduce((a, e) => a + (e.p.damage as number), 0), his: hits.reduce((a, e) => a + by(e), 0), two, fell: (fell ?? w.sim.time) - (start ?? 0), left, men: [1, 2].slice(0, men).map((k) => first(id + k)), ...L.stats, went, blows, back, end: Math.max(0, h.health.hp), seed, menFell: [1, 2].slice(0, men).map((k) => (died.get(id + k) ?? Infinity) - (start ?? 0)) };
 }
 const med = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] ?? NaN;
+/** THE PERCH: a player 1 minute on a block `h` m high, throwing at the nearest, at him or at his men as fast as his hand refills;
+ *  the three alert at its foot. `wall=1`: with a wall to stand behind. `on=0`: without the stand-off (what it cures). */
+function perch(spec: string): string {
+  const o = Object.fromEntries(spec.trim().split(/\s+/).slice(1).map((x) => x.split('='))) as Record<string, string | undefined>;
+  (LIEUTENANT.perch as { on: boolean }).on = o.on !== '0';
+  (LIEUTENANT as { hp: number }).hp = 130;
+  (COMBAT as { shurikenMax: number }).shurikenMax = 3;
+  const n = Number(o.n ?? 20);
+  const top = Number(o.h ?? 3);
+  const half = o.wide === '1' ? 3 : 1.5; // `move=1`: he walks to the edge nearest to his mark; `wide=1`: on a perch 6 m wide
+  const lost: number[][] = [];
+  let dead = 0;
+  let thrown = 0;
+  let down = 0;
+  let hurt = 0;
+  for (let seed = 1; seed <= n; seed++) {
+    const rng = new Rng(0x9e4c + seed * 131);
+    const j = (x: number, z: number) => at(x + rng.range(-1.5, 1.5), 0, z + rng.range(-1.5, 1.5));
+    const w = setupReal([spawn(900, j(0, 6), Math.PI, {}, 'lieutenant'), spawn(901, j(-3, 6), Math.PI), spawn(902, j(3, 6), Math.PI)], at(0, top, 0), flatLevel([solid(box3(-half, 0, -half, half, top, half)), ...(o.wall === '1' ? [solid(box3(-6, 0, 9, 6, 2.6, 9.4))] : [])]), 0, { check: false, autoRespawn: false });
+    const foes = [900, 901, 902].map((id) => w.sim.actors.find((a) => a.id === id)!) as unknown as LieutenantActor[];
+    const eye = new GameEye(w.sim.physics, w.player, 0);
+    w.step();
+    for (const f of foes) f.notice(w.ctx(), { ...w.player.pos }, 'group');
+    let next = w.sim.time + 2; // (the fight is on: they have had 2 s to see him up there)
+    for (let i = 0; i < 62 * 60; i++) {
+      const s = senseFor(w.sim, w.player, foes, []);
+      const near = [...s.enemies].sort((a, b) => s.dist(a) - s.dist(b));
+      const his = near.find((e) => e.id === 900);
+      const men = near.filter((e) => e.id !== 900);
+      const mark = seed % 3 === 0 ? (his ?? near[0]) : seed % 3 === 1 ? (men[i % 240 < 120 ? 0 : men.length - 1] ?? near[0]) : near[0];
+      const go = !!mark && s.t >= next && s.ammo > 0;
+      if (go) next = s.t + COMBAT.throwCooldown + 0.02;
+      let keys: string[] = [];
+      if (o.move === '1' && mark) {
+        // to the edge nearest to the one he throws at, half a metre from it: from the middle its rim hides whoever stands below
+        const rim = (v: number) => Math.max(-half + 0.5, Math.min(half - 0.5, v));
+        const goal = [rim(mark.pos.x), rim(mark.pos.z)];
+        const gx = goal[0] - w.player.pos.x;
+        const gz = goal[1] - w.player.pos.z;
+        const a = Math.atan2(gx, gz) - Math.atan2(mark.pos.x - w.player.pos.x, mark.pos.z - w.player.pos.z);
+        if (Math.hypot(gx, gz) > 0.35) keys = [...(Math.cos(a) > 0.38 ? ['forward'] : Math.cos(a) < -0.38 ? ['back'] : []), ...(Math.sin(a) > 0.38 ? ['left'] : Math.sin(a) < -0.38 ? ['right'] : [])];
+      }
+      w.step(eye.see(mark ? s.aim(s.chest(mark), keys as never, go ? ['throw'] : []) : null));
+      if (w.player.pos.y < top - 0.5) down++;
+    }
+    thrown += w.events('throw', (p) => p.ownerId === w.player.id).length;
+    hurt += w.events('hit', (p) => p.targetId === w.player.id).length;
+    lost.push(foes.map((f) => f.maxHp() - Math.max(0, f.hp())));
+    dead += foes.filter((f) => !f.alive()).length;
+  }
+  (LIEUTENANT.perch as { on: boolean }).on = true;
+  const col = (k: number) => lost.map((l) => l[k]);
+  const men = lost.map((l) => Math.max(l[1], l[2]));
+  return `[row] ${spec} | fallen ${dead} of ${n * 3} | he lost most ${Math.max(...col(0))}, in ${col(0).filter((v) => v > 0).length} stands | a man lost most ${Math.max(...men)}, over 16 in ${men.filter((v) => v > 16).length} stands, median ${med(men)} | thrown ${(thrown / n).toFixed(0)} a stand | the player was hit ${hurt} times, off his perch ${down} steps`;
+}
 function row(spec: string): string {
+  if (spec.trim().startsWith('perch')) return perch(spec);
   const [kind, ...rest] = spec.trim().split(/\s+/);
   const o = Object.fromEntries(rest.map((x) => x.split('='))) as Record<string, string | undefined>;
   const T = LIEUTENANT as unknown as { hp: number; finishHpFrac: number; opensWithReap: boolean; reapChance: number; drawnAny: boolean; answers: boolean; menFirst: number; yieldMen: number; guard: { stagger: number; again: number } };
