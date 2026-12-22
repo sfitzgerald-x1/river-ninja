@@ -76,6 +76,11 @@ export interface Closure {
   runLines: { axis: 'x' | 'z'; n: 1 | -1; p: number; a0: number; a1: number; top: number; ids: number[] }[];
   /** The relay chain that reached node i (start first): "(x, y, z) tag" strings. */
   chain(i: number): string[];
+  /** The same way, whole, as nodes: from its start to node i. */
+  route(i: number): CNode[];
+  /** Where the search first leaves the `near` side: the nodes a hop to the far side starts from whose own way there never
+   *  left it before (a way that came back round is not one). */
+  takeOffs(near: (n: CNode) => boolean): CNode[];
   /** Reached nodes within a rect (x/z). */
   reachedIn(r: Rect): CNode[];
   /** Nodes (reached or not) within r m of (x, z), by index. */
@@ -588,6 +593,26 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     parent,
     wall,
     runLines: lines.map((L) => ({ axis: L.axis, n: L.n, p: L.p, a0: Math.min(...L.pieces.map((q) => q.a0)), a1: Math.max(...L.pieces.map((q) => q.a1)), top: Math.max(...L.pieces.map((q) => q.s.box.max.y)), ids: L.pieces.map((q) => q.s.id) })),
+    route(i: number) {
+      const out: CNode[] = [];
+      for (let k = i; k >= 0; k = parent[k]) out.unshift(nodes[k]);
+      return out;
+    },
+    takeOffs(near: (n: CNode) => boolean) {
+      // (1: its whole way is on the near side; 2: it is not)
+      const side = new Uint8Array(nodes.length);
+      const stays = (i: number): boolean => {
+        const way: number[] = [];
+        let k = i;
+        while (k >= 0 && !side[k]) way.push(k), (k = parent[k]);
+        let ok = k < 0 || side[k] === 1;
+        for (const q of way.reverse()) side[q] = (ok = ok && near(nodes[q])) ? 1 : 2;
+        return side[i] === 1;
+      };
+      const out = new Set<number>();
+      nodes.forEach((n, i) => { if (reached[i] && parent[i] >= 0 && !near(n) && stays(parent[i])) out.add(parent[i]); });
+      return [...out].map((i) => nodes[i]);
+    },
     chain(i: number) {
       const out: string[] = [];
       for (let k = i; k >= 0 && out.length < 60; k = parent[k]) {
