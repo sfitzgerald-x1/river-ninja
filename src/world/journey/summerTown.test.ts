@@ -83,10 +83,10 @@ describe('the walled village (rough version)', () => {
       const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2];
       expect(Math.min(Math.hypot(x + 7.5, z - 134.5), Math.hypot(x - 8, z - 131)), `solid ${s.id} ${s.tag} at (${x}, ${z}) is one of the two farmhouses`).toBeLessThan(8);
     }
-    // the enemies: four go, four come, 2010 moves; everyone else, and the player's start, is as it was
+    // the enemies: four go, five come (the rice camp and the berserker), 2010 moves; everyone else, and the player's start, is as it was
     const ids = (l: Level) => l.spawns.enemies.map((e) => e.id);
     expect(ids(a).filter((id) => !ids(b).includes(id)).sort()).toEqual([2002, 2003, 2006, 2009]);
-    expect(ids(b).filter((id) => !ids(a).includes(id)).sort()).toEqual([2020, 2021, 2022, 2023]);
+    expect(ids(b).filter((id) => !ids(a).includes(id)).sort()).toEqual([2020, 2021, 2022, 2023, 2024]);
     for (const e of b.spawns.enemies) { const w = a.spawns.enemies.find((q) => q.id === e.id); if (w && e.id !== 2010) expect(e, `enemy ${e.id}`).toEqual(w); }
     expect({ ...b.spawns, enemies: [] }).toEqual({ ...a.spawns, enemies: [] });
     // the shrines: the same ones in the same order; two of them move

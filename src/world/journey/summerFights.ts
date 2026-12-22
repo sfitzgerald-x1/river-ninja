@@ -23,7 +23,7 @@ export const TOWN_FIGHTS = {
   out: [2002, 2003, 2006, 2009],
   bridgeGuard: { id: 2010, at: [34.3, 111.6], group: 202 },
   /** the berserker's square, 12 × 12 m; a rush from his post ends on the houses or on a tree (that stuns him) */
-  duel: { id: 2024, at: [-8, 144.2], trees: [[-0.6, 140.2], [-8.5, 152.8]] },
+  duel: { id: 2024, at: [-8, 144.2], faces: [6.2, 141.4], trees: [[-0.6, 140.2], [-8.5, 152.8]] },
   /** THREE HOUSES (the user, 2026-12-22, of the walled plots that stood here: "dont make these stone gardens, just remove them and replace with
    *  houses"), in the hamlet's own kit. The first faces the stone bridge, the second stands by the lane behind it: together they hide the
    *  berserker from the lane and the rice camp; the third keeps the village squad and the berserker out of each other's sight. [name, tag, x, z, along its door face, deep, walls, door] */
@@ -60,8 +60,10 @@ export function townFights(P: Parts): void {
     ],
   });
 
-  // the berserker's square (he himself comes with his class) and the houses that hide him
-  fightGround(P, 'berserker', [F.duel.at[0], F.duel.at[1]]);
+  // the berserker, alone on his square, his face to the road the player comes by (from the squad's end of the lane); and the houses that hide him
+  const [dx, dz] = F.duel.at;
+  fightGround(P, 'berserker', [dx, dz]);
+  P.out.squads.push({ key: 'berserker', members: [{ id: F.duel.id, kind: 'ninja' as const, class: 'berserker' as const, pos: feet(th, dx, dz), yaw: yawOf({ x: F.duel.faces[0] - dx, y: 0, z: F.duel.faces[1] - dz }) }] });
   // (their roofs shed him: a place to stand up there would be a step over the second gate's wall. The courses are steps in the model of a
   // sloping roof; from wherever he comes down on one it is at most 0.83 m to that course's own edge, and so on down to the eaves)
   for (const q of F.houses) {

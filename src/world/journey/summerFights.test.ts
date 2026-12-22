@@ -37,13 +37,15 @@ describe("the walled village's fights, as placed", () => {
     for (const id of F.out) expect(by.has(id), `${id} left`).toBe(false);
     for (const id of [2020, 2021, 2022, 2023, 2024]) expect(was.spawns.enemies.some((e) => e.id === id), `${id} is new`).toBe(false);
     expect(CAMP.map((id) => [by.get(id)!.class, by.get(id)!.groupId])).toEqual([['bandit', 205], ['bandit', 205], ['bandit', 205], ['archer', 205]]);
+    expect([by.get(F.duel.id)!.class, by.get(F.duel.id)!.groupId]).toEqual(['berserker', 206]);
+    expect(l.spawns.enemies.filter((e) => e.groupId === 206)).toHaveLength(1); // (alone: his own group, and nobody shouts to him)
     expect(SQUAD.map((id) => by.get(id)!.groupId)).toEqual([202, 202, 202, 202]);
     // nobody else moved
-    const mine = new Set<number>([...CAMP, ...F.out, F.bridgeGuard.id]);
+    const mine = new Set<number>([...CAMP, ...F.out, F.bridgeGuard.id, F.duel.id]);
     expect(l.spawns.enemies.filter((e) => !mine.has(e.id))).toEqual(was.spawns.enemies.filter((e) => !mine.has(e.id)));
 
     const bad: string[] = [];
-    for (const id of [...CAMP, F.bridgeGuard.id]) {
+    for (const id of [...CAMP, F.bridgeGuard.id, F.duel.id]) {
       const p = by.get(id)!.pos;
       if (Math.abs(ph.groundHeight(p.x, p.z, p.y + 0.3).y - p.y) > 0.05) bad.push(`${id} does not stand on the ground`);
       if (!ph.isFree(box3(p.x - 0.35, p.y + 0.42, p.z - 0.35, p.x + 0.35, p.y + 1.75, p.z + 0.35))) bad.push(`${id} stands in something`);
