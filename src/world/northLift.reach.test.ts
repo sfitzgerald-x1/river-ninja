@@ -4,7 +4,8 @@
 //  - nothing north of the line is reached, nor either side wall's top (seed 1 had a way up the west one, seed 6 up the east one);
 //  - THE FLOOR: at every point of the line but the climb, the edge stands 9.5 m over the highest place reached within 35 m (the
 //    lead: 7.95 m is the highest a real player got up a steep earth face, + 1.5);
-//  - PHASE: the rock behind the edge, and the wall between the raised ground and the climb, are thicker than its 3.3 m step.
+//  - PHASE: the rock behind the edge, and the wall between the raised ground and the climb, are thicker than its step on open ground, 6 m
+//    (3.3 only inside thick bamboo).
 import { describe, expect, it } from 'vitest';
 import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
@@ -13,10 +14,11 @@ import { buildJourney } from './ascent/journey';
 import { realStandable } from './forestGround';
 import { longForm } from './journey/mode';
 import { NORTH_LIFT } from './northLift';
+import { inGorge } from './valleyGorge';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 const FLOOR = 9.5;
-const STEP = 3.3;
+const STEP = 6;
 /** the highest ledge World Construction's rocks may have in the climb's opening */
 const LEDGE = 75.2;
 const B = { x0: -90, x1: 134, z0: 542, z1: 690 };
@@ -34,6 +36,7 @@ describe('the new valley: no way past the cliff but the climb', () => {
       const N: Node[] = [];
       for (let z = B.z0; z <= B.z1; z += 2)
         for (let x = B.x0; x <= B.x1; x += 2) {
+          if (inGorge(x, z)) continue; // (its boundary water returns him: no place to go on from — `valleyGorge.test`)
           const w = world.waterAt(x, z);
           if (w && w.depth > 0.05) N.push({ x, z, y: w.surfaceY, k: ' water' });
           else if (realStandable(hf, x, z)) N.push({ x, z, y: hf.height(x, z), k: '' });
@@ -88,12 +91,14 @@ describe('the new valley: no way past the cliff but the climb', () => {
         expect(first((n) => n.z >= line && !climb(n)), `${kit}: over the cliff`).toBeNull();
         expect(first((n) => n.z < line && n.x < -48 && n.y > 72), `${kit}: the west wall's top`).toBeNull();
         expect(first((n) => n.z < line && n.x > K.x1 && n.y > 70), `${kit}: the east wall`).toBeNull();
+        // (THE LEAD: no perch — a place over the maze he stands on and no hunter answers him; seed 6's hill at (106, 71, 544))
+        expect(first((n) => n.z < line && n.x > 84 && n.y > 66 && !climb(n)), `${kit}: a perch on the east bank`).toBeNull();
         if (!phase) continue;
         const S = q.map((i) => N[i]).filter((n) => n.z < line);
         let least = { m: Infinity, x: 0 };
         let thin = { t: Infinity, x: 0 };
         for (let x = -84; x <= 134; x += 2) {
-          if (x >= K.x0 && x <= K.x1) continue;
+          if ((x >= K.x0 && x <= K.x1) || inGorge(x, line)) continue;
           let top = -Infinity;
           for (const n of S) if (Math.hypot(n.x - x, n.z - (line - 2)) <= 35) top = Math.max(top, n.y);
           if (top === -Infinity) continue;

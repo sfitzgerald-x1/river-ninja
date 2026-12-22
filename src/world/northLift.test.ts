@@ -1,6 +1,6 @@
 // THE NEW VALLEY's CLIFF AND HIGHER GROUND (`northLift.ts`), on the finished level:
 //  - THE WAY, by a real player walking (forward held, steered from point to point, never jumping): the forest's start → across
-//    the river → up the climb → back across → the village;
+//    the river → up the climb → back across → the village (with the gorge: to the broken bridge's end, where walking ends);
 //  - THE CLIFF: at every point of it but the climb, its edge stands over the highest ground walked to within 35 m of its foot
 //    (the lead's rule: 9.5 m at the least), and nothing south of it that a body stands on rises toward it;
 //  - THE LIFT: against the same journey with only this step off, every record north of the line differs by exactly the lift.
@@ -13,6 +13,7 @@ import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { Heightfield } from '../core/terrain';
 import { NORTH_LIFT, NORTH_LIFT_OF, northLift, walked } from './northLift';
+import { gorgeEast, inGorge, VALLEY_GORGE } from './valleyGorge';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 const T = 2_400_000;
@@ -22,15 +23,20 @@ export const VALLEY_WAY: [string, number, number][] = [
   ['the upper west bank', 60, 691], ['toward the village', 30, 690], ['the village', 6, 700],
 ];
 
+/** (the gorge cuts the way on: over it only by the broken bridge) */
+const WAY: typeof VALLEY_WAY = VALLEY_GORGE.on
+  ? [...VALLEY_WAY.slice(0, VALLEY_WAY.findIndex((w) => w[0] === 'the upper east bank')), ['the broken bridge’s end', gorgeEast(VALLEY_GORGE.bridge.z) + 2, VALLEY_GORGE.bridge.z]]
+  : VALLEY_WAY;
+
 function walkWay(level: Level): { log: string[]; stuck: string | null; seconds: number } {
   const sim = new Sim(structuredClone(level));
-  const [, x0, z0] = VALLEY_WAY[0];
+  const [, x0, z0] = WAY[0];
   const p = createPlayer({ spawn: { x: x0, y: sim.physics.groundHeight(x0, z0).y, z: z0 }, yaw: 0 });
   sim.add(p);
   for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
   const log: string[] = [];
   let ticks = 0;
-  for (const [name, x, z] of VALLEY_WAY.slice(1)) {
+  for (const [name, x, z] of WAY.slice(1)) {
     let near = Infinity;
     let still = 0;
     let side = 0;
@@ -54,7 +60,7 @@ function walkWay(level: Level): { log: string[]; stuck: string | null; seconds: 
 
 describe('the new valley', () => {
   for (const seed of SEEDS)
-    it(`seed ${seed}: walked from the start to the village`, () => {
+    it(`seed ${seed}: walked from the start to its end`, () => {
       const w = walkWay(buildJourney(seed));
       console.log(`VALLEY WAY seed ${seed}: ${w.log.join(' → ')}${w.stuck ? ` | STUCK ${w.stuck}` : ''}`);
       expect(w.stuck).toBeNull();
@@ -73,6 +79,7 @@ describe('the new valley', () => {
       const t = L.terrain;
       const H = (x: number, z: number) => t.heights[Math.round((z - t.originZ) / t.cellSize) * t.cols + Math.round((x - t.originX) / t.cellSize)];
       for (const q of R.edge) {
+        if (inGorge(q.x, NORTH_LIFT.z)) continue; // (no edge there: `valleyGorge.test`)
         const e = { ...q, y: H(q.x, NORTH_LIFT.z), top: Math.max(...stand.filter((p) => Math.hypot(p.x - q.x, p.z - (NORTH_LIFT.z - 2)) <= 35).map((p) => p.y)) };
         // (only where the foot is floor: beyond it the valley's own walls stand)
         if (e.foot > e.top + 4) continue;
