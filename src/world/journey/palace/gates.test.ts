@@ -143,6 +143,34 @@ describe('the barred gates (I-2)', () => {
     expect(out.slice(0, 30)).toEqual([]);
   });
 
+  it('(1d) no bar meets its frame at an edge only: each side and the head touch it over 0.25 m of depth, or the bar laps it by 5 cm', T, () => {
+    // (the Mechanics Lead, 2026-12-22: two boxes that share an edge and no face are where a thin line, or a push out of a solid, may slip by)
+    const solid = (p: Vec3) => L.solids.some((s) => p.x > s.box.min.x && p.x < s.box.max.x && p.y > s.box.min.y && p.y < s.box.max.y && p.z > s.box.min.z && p.z < s.box.max.z);
+    const loose = (b: Box3, n: 'x' | 'z'): string[] => {
+      const w = n === 'x' ? 'z' : 'x', out: string[] = [], at = (a: number, y: number, d: number) => (n === 'x' ? { x: d, y, z: a } : { x: a, y, z: d });
+      // (`out` and `in`: a point just outside the bar's edge, and one 5 cm inside it)
+      const check = (what: string, outside: (d: number) => Vec3, inside: (d: number) => Vec3) => {
+        let deep = 0;
+        for (let d = b.min[n] + 0.005; d < b.max[n]; d += 0.01) if (solid(outside(d))) deep += 0.01;
+        if (deep >= 0.25 - E) return;
+        if (solid(inside(b.max[n] + 0.02)) || solid(inside(b.min[n] - 0.02))) return; // (it lies before the frame, 5 cm over its edge)
+        out.push(`${what}: ${deep.toFixed(2)} m of depth against the frame, no lap`);
+      };
+      for (let y = b.min.y + 0.6; y < b.max.y; y += 0.25) {
+        check(`its low side at y ${y.toFixed(2)}`, (d) => at(b.min[w] - 0.01, y, d), (d) => at(b.min[w] + 0.05, y, d));
+        check(`its high side at y ${y.toFixed(2)}`, (d) => at(b.max[w] + 0.01, y, d), (d) => at(b.max[w] - 0.05, y, d));
+      }
+      for (let a = b.min[w] + 0.1; a < b.max[w]; a += 0.25) check(`its head at ${w} ${a.toFixed(2)}`, (d) => at(a, b.max.y + 0.01, d), (d) => at(a, b.max.y - 0.05, d));
+      return out;
+    };
+    const found = gates.flatMap((g) => g.bar.flatMap((b) => loose(b, (specOf(g.id)?.way ?? '+z')[1] as 'x' | 'z').map((q) => `${nameOf(g.id)}: ${q}`)));
+    expect(found.slice(0, 20)).toEqual([]);
+    expect(gates.length).toBe(12);
+    // THE CONTROL: gate 8's bar as it was until 65a3d877, exactly as large as the doorway behind it
+    const was = loose(box3(-5, 78, 934, 5, 84, 935), 'z');
+    expect([was.some((q) => q.startsWith('its low side')), was.some((q) => q.startsWith('its high side')), was.some((q) => q.startsWith('its head'))]).toEqual([true, true, true]);
+  });
+
   it('(1b) and round it: with a gate shut, walking and dropping never leads from its approach to its far side', T, () => {
     const out: string[] = [];
     for (const m of MAIN) {

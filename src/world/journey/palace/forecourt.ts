@@ -112,7 +112,10 @@ export function buildForecourt(level: Level): Solid[] {
   drawn.push({ id: Math.max(0, ...drawn.map((d) => d.id)) + 1, kind: 'paving', box: box3(P.x0, F.floor - 0.02, P.z0, P.x1, F.floor + 0.02, P.z1), tag: 'forecourt-patio' });
   // THE EIGHTH BARRED GATE (his doors' beam)
   const g = F.gate;
-  const gate: BarredGate = { id: g.id, bar: [box3(g.bar.x0, g.bar.y0, g.bar.z0, g.bar.x1, g.bar.y1, g.bar.z1)], court: box3(g.court.x0, g.court.y0, g.court.z0, g.court.x1, g.court.y1, g.court.z1), groups: [...g.groups], look: 'doors', heal: box3(F.heal.x0, F.heal.y0, F.heal.z0, F.heal.x1, F.heal.y1, F.heal.z1) };
+  // (a beam against the FACE of his hall's wall, z 935, as large as the doorway behind it: 8 cm more to each side and on top, so that it lies
+  // before the walls and the lintel and into the two wall posts instead of meeting them at an edge only; never nearer to his own doors)
+  const lap = 0.08;
+  const gate: BarredGate = { id: g.id, bar: [box3(g.bar.x0 - lap, g.bar.y0, g.bar.z0, g.bar.x1 + lap, g.bar.y1 + lap, g.bar.z1)], court: box3(g.court.x0, g.court.y0, g.court.z0, g.court.x1, g.court.y1, g.court.z1), groups: [...g.groups], look: 'doors', heal: box3(F.heal.x0, F.heal.y0, F.heal.z0, F.heal.x1, F.heal.y1, F.heal.z1) };
   (level.barredGates ??= []).push(gate);
   return b.added;
 }
