@@ -35,7 +35,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, restedAt, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 import { HUNT, HUNT_AIM, huntOfSpawn, isHuntMember } from './hunt';
@@ -3520,7 +3520,7 @@ export class PhantomActor implements EnemyActor, Hunter {
         for (const top of [target.y + 0.5, target.y - 0.5]) {
           const gy = ctx.physics.groundHeight(x, z, top + 0.05).y;
           if (!Number.isFinite(gy)) continue;
-          const pos = { x, y: gy + 0.001, z };
+          const pos = restedAt(ctx, { x, y: gy + 0.001, z });
           const reason = checkAppear(ctx, this, p, target, pos, count, filter, { allowView: true, atMark: true });
           candidates.push({ pos, ok: reason === null, reason, category: 0 });
           if (reason === null) return { perceived: { ...target }, view: playerView(p), candidates, chosen: candidates[candidates.length - 1], checks: count.n };
@@ -3552,7 +3552,7 @@ export class PhantomActor implements EnemyActor, Hunter {
         const x = M.x + Math.sin(a) * r, z = M.z + Math.cos(a) * r;
         const gy = ctx.physics.groundHeight(x, z, C.y + 1.5).y;
         if (!Number.isFinite(gy)) continue;
-        const pos = { x, y: gy + 0.001, z };
+        const pos = restedAt(ctx, { x, y: gy + 0.001, z });
         const reason = checkAppear(ctx, this, p, C, pos, count, filter, { allowView: true, atMark: true });
         candidates.push({ pos, ok: reason === null, reason, category: 0 });
         if (reason === null) return { perceived: { ...C }, view: playerView(p), candidates, chosen: candidates[candidates.length - 1], checks: count.n };
@@ -3620,7 +3620,7 @@ export class PhantomActor implements EnemyActor, Hunter {
               const g = ctx.physics.groundHeight(x, z, top + 0.05).y;
               if (!Number.isFinite(g) || Math.abs(g - last) < 0.05) continue;
               last = g;
-              if (checkAppear(ctx, this, p, T, { x, y: g + 0.001, z }, undefined, filter, { allowView: true, atMark }) === null) return true;
+              if (checkAppear(ctx, this, p, T, restedAt(ctx, { x, y: g + 0.001, z }), undefined, filter, { allowView: true, atMark }) === null) return true;
             }
           }
         return false;
