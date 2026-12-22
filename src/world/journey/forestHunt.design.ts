@@ -54,8 +54,9 @@ export const FOREST_DESIGN = {
     { id: 'D6', kind: 'deadEnd' as ForestNodeKind, x: 58.0, z: 651.0, r: 3.0 },
     { id: 'D8', kind: 'deadEnd' as ForestNodeKind, x: 4.0, z: 651.5, r: 4.0 },
     { id: 'D9', kind: 'deadEnd' as ForestNodeKind, x: 95.0, z: 586.0, r: 4.0 },
-    // THE LOOKOUT on the cliff's edge, over the whole maze (the user: "It will be cool to look out over the bamboo maze")
-    { id: 'LK', kind: 'deadEnd' as ForestNodeKind, x: 53.5, z: 662.5, r: 4.0 },
+    // THE LOOKOUT on the cliff's edge, over the whole maze (the user: "It will be cool to look out over the bamboo maze"): the
+    // trail ends at the foot of the ledge's way up (snowRocks.ts), and he walks on south to its top
+    { id: 'LK', kind: 'deadEnd' as ForestNodeKind, x: 55.2, z: 668.5, r: 4.0 },
     { id: 'D10', kind: 'deadEnd' as ForestNodeKind, x: 102.0, z: 567.0, r: 4.0 },
   ] as readonly ForestNode[],
   /** the camps' places below the cliff, open ground until the camps are built (the fourth's is above it) */
@@ -127,7 +128,7 @@ export const FOREST_DESIGN = {
     { a: 'C3', b: 'J19', lit: false, pts: [[95.00, 612.50], [102.00, 603.00], [97.00, 595.00]] as [number, number][] },
     { a: 'J19', b: 'D9', lit: false, pts: [[97.00, 595.00], [95.00, 586.00]] as [number, number][] },
     { a: 'J19', b: 'D10', lit: false, pts: [[97.00, 595.00], [103.00, 588.00], [97.00, 577.00], [102.00, 567.00]] as [number, number][] },
-    { a: 'L0', b: 'LK', lit: false, pts: [[53.0, 690.0], [54.4, 684.0], [54.2, 673.0], [53.5, 662.5]] as [number, number][] },
+    { a: 'L0', b: 'LK', lit: false, pts: [[53.0, 690.0], [54.4, 684.0], [54.2, 673.0], [55.2, 668.5]] as [number, number][] },
   ] as readonly ForestTrail[],
   /** the lit way, node by node, to the village */
   litWay: ['S0', 'J1', 'J2', 'J3', 'J8', 'J9', 'G', 'J11', 'J13', 'J12', 'K2', 'J17', 'J18', 'B1W', 'B1E', 'E1', 'E2', 'B2E', 'B2W', 'L0', 'X1'],
@@ -178,7 +179,7 @@ export const FOREST_DESIGN = {
     { x: 56.5, z: 694.6, lit: true },
     { x: 46.8, z: 683.4, lit: true },
     { x: 21, z: 664.8, lit: true },
-    { x: 50.4, z: 661.2, lit: true },
+    { x: 52.0, z: 669.6, lit: true },
     { x: -2.9, z: 680.5, lit: true },
     { x: 2.9, z: 681.5, lit: true },
   ] as readonly { x: number; z: number; lit: boolean }[],
