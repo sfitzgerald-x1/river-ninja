@@ -1,0 +1,86 @@
+name: Tests on demand
+# Tests for any pushed commit, without a pull request: the whole suite, or only the test files whose path contains one of
+# the given filters. Always started from main (`--ref main`) with the commit as an input, so that it works for branches
+# that don't have this file yet, and so that its results never mix with a pull request's own checks.
+run-name: "on demand [${{ inputs.tag }}] ${{ inputs.sha }}"
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full commit SHA to test (must be pushed)
+        required: true
+        type: string
+      paths:
+        description: Path filters separated by spaces (empty = the whole suite)
+        required: false
+        default: ''
+        type: string
+      shards:
+        description: How many machines share the tests
+        required: false
+        default: '1'
+        type: choice
+        options: ['1', '2', '4', '8']
+      long:
+        description: Run the long form (JOURNEY_LONG=1)
+        required: false
+        default: false
+        type: boolean
+      tag:
+        description: A short name to find this run by
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  types:
+    name: on demand, typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+  tests:
+    name: on demand, tests ${{ matrix.shard }}/${{ inputs.shards }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards == '8' && '[1,2,3,4,5,6,7,8]' || inputs.shards == '4' && '[1,2,3,4]' || inputs.shards == '2' && '[1,2]' || '[1]') }}
+    env:
+      PATHS: ${{ inputs.paths }}
+      SHARD: ${{ matrix.shard }}/${{ inputs.shards }}
+      LONG: ${{ inputs.long }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Every filter must name at least one test file
+        run: |
+          read -ra filters <<< "$PATHS"
+          for f in "${filters[@]}"; do
+            [[ "$f" =~ ^[A-Za-z0-9_./][A-Za-z0-9_./-]*$ ]] || { echo "not a path filter: $f"; exit 1; }
+            n=$(git ls-files '*.test.ts' | grep -cF -- "$f" || true)
+            echo "$f: $n test files"
+            [ "$n" -gt 0 ] || { echo "no test file matches $f"; exit 1; }
+          done
+      - run: npm ci
+      - name: vitest
+        run: |
+          read -ra filters <<< "$PATHS"
+          [ "$LONG" = true ] && export JOURNEY_LONG=1
+          # with few files, a machine may get none; the step above has made sure that the filters themselves match
+          extra=(); [ ${#filters[@]} -gt 0 ] && extra=(--passWithNoTests)
+          npx vitest run "${filters[@]}" --shard="$SHARD" "${extra[@]}"
