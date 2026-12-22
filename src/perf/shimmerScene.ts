@@ -345,12 +345,9 @@ function writeLabels({ mesh, name, faces, copies }: Item, labels: Labels, labelO
 const MIN_PAIR_AREA = 4e-4;
 /** m²: smaller places are not worth a look. */
 const MIN_PLACE_AREA = 0.01;
-/** m: overlaps of the same two routines within a block of this size are one place. */
+/** m: overlaps of the same two routines within a block of this size are one place. Blocks only group overlaps for the
+ *  report: which ones count is decided before, and a kind's areas are the same wherever the blocks' edges run. */
 const PLACE_SIZE = 16;
-/** m: visibility is decided once per cell of this size (and per two names and facing). Fine enough that a hidden overlap
- *  does not speak for a visible one a few steps away; coarse enough that rays are cast per cell, not for each of about
- *  700 000 overlaps. PLACE_SIZE must be a multiple of it, so that a cell never straddles two places. */
-const SIGHT_CELL = 1;
 
 /** One spot where a surface of `a` lies on one of `b` (in the order of their names), facing `normal`. */
 export interface Place {
@@ -370,72 +367,66 @@ export interface Sight {
   lineOfSight(a: Vec3, b: Vec3): boolean;
 }
 
-/** The overlaps of the same two names and the same facing within one SIGHT_CELL. */
-interface Cell {
-  area: number;
-  tight: number;
-  /** its largest overlap: this one decides whether the cell is in view */
-  best: Overlap;
+/** The places in view, and how many overlaps were looked at and found in view, for the log. */
+export interface FoundPlaces {
+  /** all of them, also those too small to be worth a look: they can be the rest of a patch cut by a block's edge */
+  places: Place[];
+  overlaps: number;
+  overlapsInView: number;
 }
 
-/** The places in view, and how many cells were looked at and found in view, for the log. */
-export interface FoundPlaces {
-  places: Place[];
-  cells: number;
-  cellsInView: number;
+/** A place that is still being summed up. */
+interface OpenPlace extends Place {
+  /** weightOf its largest overlap in view, the one at `at` */
+  weight: number;
+  /** the view that saw its last overlap: most likely it sees the next one too */
+  view: View;
 }
 
 /**
  * Find the surfaces that lie in the same plane where a player can see them, and join neighbouring overlaps of the same
- * two names into places. Hidden cells are dropped BEFORE anything is summed, so what is buried in a wall neither adds to
- * a visible place nor hides it. The result does not depend on the order in which the overlaps are found. (One trace of the
- * triangles' order is left: coplanar measures a pair on its first triangle, so a pair d apart may be placed d away.)
+ * two names into places. Every overlap is looked at by itself and dropped when it is hidden, BEFORE anything is summed:
+ * what is buried in a wall neither adds to a visible place nor hides it. The result does not depend on the order in which
+ * the overlaps are found. (One trace of the triangles' order is left: coplanar measures a pair on its first triangle, so a
+ * pair d apart may be placed d away.)
  */
 export function findPlaces(faces: DrawnFaces, sight: Sight): FoundPlaces {
-  const cells = collectCells(faces);
-  const places = new Map<string, Place & { best: Overlap }>();
-  let cellsInView = 0;
-  for (const { area, tight, best } of cells) {
-    const at = { x: best.x, y: best.y, z: best.z };
-    const normal = { x: best.nx, y: best.ny, z: best.nz };
-    if (!canBeSeen({ at, normal }, sight)) continue;
-    cellsInView++;
-    // (by name, as in kindOf: the labels' numbers follow the order in which the world was drawn)
-    const [a, b] = [faces.labels[faces.labelOf[best.a]], faces.labels[faces.labelOf[best.b]]].sort();
-    const key = `${a}|${b}|${spotOf(best, PLACE_SIZE)}`;
-    const place = places.get(key);
+  const { labels, labelOf, both } = faces;
+  // (by name, as in kindOf: the labels' own numbers follow the order in which the world was drawn)
+  const names = [...labels].sort();
+  const rankOf = labels.map((label) => names.indexOf(label));
+  const open = new Map<string, OpenPlace>();
+  let overlaps = 0;
+  let overlapsInView = 0;
+  // (about 700 000 overlaps on the journey: none of them is kept)
+  coplanar(faces, MIN_PAIR_AREA, (overlap: Overlap) => {
+    overlaps++;
+    settleSide(overlap, both);
+    const p = rankOf[labelOf[overlap.a]];
+    const q = rankOf[labelOf[overlap.b]];
+    const first = Math.min(p, q);
+    const second = Math.max(p, q);
+    const key = `${first}|${second}|${spotOf(overlap)}`;
+    const place = open.get(key);
+    const normal = { x: overlap.nx, y: overlap.ny, z: overlap.nz };
+    const view = findView(overlap, normal, sight, place?.view);
+    if (!view) return;
+    overlapsInView++;
+    const { area, tight, x, y, z } = overlap;
+    const weight = weightOf(overlap);
     if (!place) {
-      places.set(key, { a, b, area, tight, at, normal, best });
-      continue;
+      open.set(key, { a: names[first], b: names[second], area, tight, at: { x, y, z }, normal, weight, view });
+      return;
     }
     place.area += area;
     place.tight += tight;
-    if (!comesFirst(weightOf(best), best, weightOf(place.best), place.best)) continue;
-    Object.assign(place, { at, normal, best });
-  }
-  const sorted = [...places].sort(([p], [q]) => (p < q ? -1 : 1)).map(([, { best: _best, ...place }]) => place);
-  return { places: sorted.filter((place) => place.area > MIN_PLACE_AREA), cells: cells.length, cellsInView };
-}
-
-/** Sum the overlaps up by cell. This runs once per overlap: apart from the key it allocates only for a new cell. */
-function collectCells(faces: DrawnFaces): Cell[] {
-  const { labelOf, both } = faces;
-  const cells = new Map<string, Cell>();
-  coplanar(faces, MIN_PAIR_AREA, (overlap: Overlap) => {
-    settleSide(overlap, both);
-    const p = labelOf[overlap.a];
-    const q = labelOf[overlap.b];
-    const key = `${Math.min(p, q)}|${Math.max(p, q)}|${spotOf(overlap, SIGHT_CELL)}`;
-    const cell = cells.get(key);
-    if (!cell) {
-      cells.set(key, { area: overlap.area, tight: overlap.tight, best: overlap });
-      return;
-    }
-    cell.area += overlap.area;
-    cell.tight += overlap.tight;
-    if (comesFirst(weightOf(overlap), overlap, weightOf(cell.best), cell.best)) cell.best = overlap;
+    place.view = view;
+    if (comesFirst(weight, overlap, place.weight, place.at)) Object.assign(place, { at: { x, y, z }, normal, weight });
   });
-  return [...cells.values()];
+  const places = [...open]
+    .sort(([p], [q]) => (p < q ? -1 : 1))
+    .map(([, { a, b, area, tight, at, normal }]): Place => ({ a, b, area, tight, at, normal }));
+  return { places, overlaps, overlapsInView };
 }
 
 /** Two steep surfaces drawn from both sides have no front: coplanar gives them the side of the one that comes first in
@@ -449,10 +440,10 @@ function settleSide(overlap: Overlap, both: Uint8Array): void {
   overlap.nz = -overlap.nz;
 }
 
-/** Key of the way an overlap faces and of the block of `size` m it lies in. */
-function spotOf({ x, y, z, nx, ny, nz }: Overlap, size: number): string {
+/** Key of the way an overlap faces and of the block it lies in. */
+function spotOf({ x, y, z, nx, ny, nz }: Overlap): string {
   const facing = `${Math.round(nx * 4)},${Math.round(ny * 4)},${Math.round(nz * 4)}`;
-  return `${facing}|${Math.floor(x / size)},${Math.floor(y / size)},${Math.floor(z / size)}`;
+  return `${facing}|${Math.floor(x / PLACE_SIZE)},${Math.floor(y / PLACE_SIZE)},${Math.floor(z / PLACE_SIZE)}`;
 }
 
 /** Ranks overlaps and places: the largest tight area first; without one, the largest. In whole 1e-8 m², because equal
@@ -468,38 +459,53 @@ function comesFirst(weight: number, at: Vec3, bestWeight: number, best: Vec3): b
   return at.z < best.z;
 }
 
-/** Camera positions tried around a place: distance and height above it (m). */
-const VIEWS = [
+/** A camera position tried around an overlap (m). */
+interface View {
+  /** 1: on the side the normal points to, -1: on the other */
+  side: 1 | -1;
+  dx: number;
+  dz: number;
+  /** height above a lying surface */
+  above: number;
+}
+const DISTANCES = [
   { away: 4, above: 1.7 },
   { away: 14, above: 3 },
 ];
 const DIRECTIONS = 12;
+const VIEWS = ([1, -1] as const).flatMap((side) =>
+  Array.from({ length: DIRECTIONS }, (_, i) => (i / DIRECTIONS) * 2 * Math.PI).flatMap((angle) =>
+    DISTANCES.map(({ away, above }): View => ({ side, dx: Math.sin(angle) * away, dz: Math.cos(angle) * away, above })),
+  ),
+);
 
 /** Can a camera at a player's height see this position on a surface facing `normal`? Many overlaps are buried inside a
  *  wall or under a floor. */
 export function canBeSeen({ at, normal }: Pick<Place, 'at' | 'normal'>, sight: Sight): boolean {
-  const lying = Math.abs(normal.y) > 0.7;
-  for (const side of [1, -1]) {
-    // start a little off the surface, or it hides itself
-    const off = 0.06 * side;
-    const from = { x: at.x + normal.x * off, y: at.y + normal.y * off, z: at.z + normal.z * off };
-    for (let i = 0; i < DIRECTIONS; i++)
-      for (const { away, above } of VIEWS) {
-        const angle = (i / DIRECTIONS) * 2 * Math.PI;
-        const dx = Math.sin(angle) * away;
-        const dy = lying ? above : 0.6;
-        const dz = Math.cos(angle) * away;
-        const inFront = (dx * normal.x + dy * normal.y + dz * normal.z) * side > 0.1;
-        if (inFront && sight.lineOfSight(from, { x: from.x + dx, y: from.y + dy, z: from.z + dz })) return true;
-      }
-  }
-  return false;
+  return findView(at, normal, sight) !== undefined;
+}
+
+/** A view that sees this position, if there is one. `hint` is tried first: it saves rays, but never changes whether a view
+ *  is found. */
+function findView(at: Vec3, normal: Vec3, sight: Sight, hint?: View): View | undefined {
+  if (hint && isSeenFrom(hint, at, normal, sight)) return hint;
+  return VIEWS.find((view) => view !== hint && isSeenFrom(view, at, normal, sight));
+}
+
+function isSeenFrom({ side, dx, dz, above }: View, at: Vec3, normal: Vec3, sight: Sight): boolean {
+  const dy = Math.abs(normal.y) > 0.7 ? above : 0.6;
+  if ((dx * normal.x + dy * normal.y + dz * normal.z) * side <= 0.1) return false; // (behind the surface)
+  // start a little off the surface, or it hides itself
+  const off = 0.06 * side;
+  const from = { x: at.x + normal.x * off, y: at.y + normal.y * off, z: at.z + normal.z * off };
+  return sight.lineOfSight(from, { x: from.x + dx, y: from.y + dy, z: from.z + dz });
 }
 
 /** All places where the same two routines meet. */
 export interface Kind {
+  /** how many are larger than MIN_PLACE_AREA; 1 when none is */
   places: number;
-  /** m² less than 15 mm apart, over all places: from far away this can flicker */
+  /** m² less than 15 mm apart, over all places, also the small ones: from far away this can flicker */
   area: number;
   /** the part of `area` less than 1 mm apart: this can flicker from close by */
   tight: number;
@@ -516,7 +522,8 @@ export function kindOf({ a, b }: Pick<Place, 'a' | 'b'>): string {
   return [plain(a), plain(b)].sort().join(LIES_ON);
 }
 
-/** Sum the places by kind; kinds with less than `minArea` m² (under 15 mm apart) in all are dropped. */
+/** Sum the places by kind; kinds with less than `minArea` m² (under 15 mm apart) in all are dropped. Small places are not
+ *  counted, but their areas are: a block's edge can cut a sliver off a patch. */
 export function sumKinds(places: readonly Place[], minArea: number): Map<string, Kind> {
   const kinds = new Map<string, Kind & { weight: number }>();
   for (const place of places) {
@@ -524,7 +531,7 @@ export function sumKinds(places: readonly Place[], minArea: number): Map<string,
     const weight = weightOf(place);
     let kind = kinds.get(name);
     if (!kind) kinds.set(name, (kind = { places: 0, area: 0, tight: 0, at: place.at, weight }));
-    kind.places++;
+    if (place.area > MIN_PLACE_AREA) kind.places++;
     kind.area += place.area;
     kind.tight += place.tight;
     if (comesFirst(weight, place.at, kind.weight, kind.at)) {
@@ -532,5 +539,6 @@ export function sumKinds(places: readonly Place[], minArea: number): Map<string,
       kind.at = place.at;
     }
   }
+  for (const kind of kinds.values()) kind.places = Math.max(kind.places, 1);
   return new Map([...kinds].filter(([, kind]) => kind.area >= minArea));
 }

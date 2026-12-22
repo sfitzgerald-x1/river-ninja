@@ -37,6 +37,7 @@ const GROWTH_M2 = 0.1;
 
 /** An accepted kind, as shimmer.known.json lists it. */
 interface KnownKind {
+  /** those larger than a speck; at least 1 while the kind is there */
   places: number;
   /** m² under 15 mm apart */
   area: number;
@@ -218,6 +219,12 @@ const inBothOrders = (tris: readonly Tri[], sight: Sight) => [tris, [...tris].re
 
 const ALL_IN_VIEW: Sight = { lineOfSight: () => true };
 
+/** Two patches of one kind side by side, 5 cm apart: a visible 0.40 m square from `x` on, then a larger hidden one. */
+const visibleByHidden = (x: number): Tri[] =>
+  ['stone', 'deck'].flatMap((label) => [...floor(label, x + 0.45, 1, 2.1, 0.45), ...floor(label, x, 1, 2.1, 0.4)]);
+/** Sees only the first of the two. */
+const leftOfGap = (x: number): Sight => ({ lineOfSight: (from) => from.x < x + 0.425 });
+
 describe('shimmer: surfaces in the same plane', () => {
   it('the journey has no more of those that flicker, and reports new ones', async () => {
     const { level, faces } = await drawJourney();
@@ -226,11 +233,11 @@ describe('shimmer: surfaces in the same plane', () => {
     expect(total, 'the journey is far smaller than it was: is part of it no longer gathered?').toBeGreaterThan(1_000_000);
 
     const physics = new PhysicsWorld(level);
-    const { places, cells, cellsInView } = findPlaces(faces, physics);
+    const { places, overlaps, overlapsInView } = findPlaces(faces, physics);
     const kinds = sumKinds(places, MIN_AREA);
     console.log(
-      `[shimmer] ${total} triangles; ${cells} cells with surfaces in the same plane, ${cellsInView} in view: ` +
-        `${places.length} places, ${kinds.size} kinds listed\n` +
+      `[shimmer] ${total} triangles; ${overlaps} overlaps in the same plane, ${overlapsInView} in view: ` +
+        `${places.length} places (with the smallest), ${kinds.size} kinds listed\n` +
         `    searched ${JSON.stringify(faces.kept)}\n    left out ${JSON.stringify(faces.leftOut)}`,
     );
 
@@ -330,14 +337,61 @@ describe('shimmer: surfaces in the same plane', () => {
     const results = inBothOrders([...hidden, ...visible], { lineOfSight: (from) => from.x < 8 });
     const [first, second] = results.map(({ places }) => places.map(({ a, b, at, normal }) => ({ a, b, at, normal })));
     expect(second).toEqual(first);
-    for (const { places, cells, cellsInView } of results) {
-      expect({ cells, cellsInView }).toEqual({ cells: 3, cellsInView: 1 }); // (the large square's halves have a cell each)
+    for (const { places, overlaps, overlapsInView } of results) {
+      expect({ overlaps, overlapsInView }).toEqual({ overlaps: 4, overlapsInView: 2 }); // (each square's halves overlap in pairs)
       expect(places).toHaveLength(1);
       expect([places[0].a, places[0].b]).toEqual(['deck', 'stone']);
       expect(places[0].area).toBeCloseTo(1, 6);
       expect(places[0].tight).toBeCloseTo(1, 6);
       expect(places[0].at.x).toBeLessThan(3);
     }
+  });
+
+  it('keeps a visible patch beside a larger hidden one within the same square metre', () => {
+    for (const { places, overlaps, overlapsInView } of inBothOrders(visibleByHidden(2.05), leftOfGap(2.05))) {
+      expect({ overlaps, overlapsInView }).toEqual({ overlaps: 4, overlapsInView: 2 });
+      expect(places).toHaveLength(1);
+      expect(places[0].area).toBeCloseTo(0.16, 6);
+      expect(places[0].tight).toBeCloseTo(0.16, 6);
+      expect(places[0].at.x).toBeLessThan(2.45);
+    }
+  });
+
+  it('finds the same areas wherever the edge of a metre or of a block runs', () => {
+    for (const edge of [3, 16])
+      for (const before of [0.425, 0.2]) {
+        // the edge lies between the two patches, then in the middle of the visible one
+        const x = edge - before;
+        for (const { places } of inBothOrders(visibleByHidden(x), leftOfGap(x))) {
+          const kind = sumKinds(places, MIN_AREA).get('deck <> stone')!;
+          expect(kind.area).toBeCloseTo(0.16, 6);
+          expect(kind.tight).toBeCloseTo(0.16, 6);
+          expect(kind.places).toBe(edge === 16 && before === 0.2 ? 2 : 1); // (only a block's edge parts the halves)
+        }
+      }
+  });
+
+  it('fails when a repaired kind returns beside a larger hidden patch', () => {
+    const repaired: KnownKinds = { 'deck <> stone': { places: 0, area: 0, tight: 0, flickers: true } };
+    for (const { places } of inBothOrders(visibleByHidden(2.05), leftOfGap(2.05))) {
+      const failing = newShimmer(sumKinds(places, MIN_AREA), repaired).filter(flickersMore);
+      expect(failing.map(({ name }) => name)).toEqual(['deck <> stone']);
+    }
+  });
+
+  it("counts the area of a sliver that a block's edge splits off, but not as a place", () => {
+    const sliver = floor('deck', 16, 1, 2, 0.08);
+    const tris = [...floor('stone', 15.6, 1, 2, 0.48), ...floor('deck', 15.6, 1, 2, 0.4), ...sliver];
+    for (const { places } of inBothOrders(tris, ALL_IN_VIEW)) {
+      expect(places).toHaveLength(2);
+      const kind = sumKinds(places, MIN_AREA).get('deck <> stone')!;
+      expect(kind.area).toBeCloseTo(0.16 + 0.0064, 6);
+      expect(kind.tight).toBeCloseTo(0.16 + 0.0064, 6);
+      expect(kind.places).toBe(1);
+    }
+    // a kind of slivers only still has a place
+    const { places } = findPlaces(facesOf([...sliver, ...floor('stone', 16, 1, 2, 0.08)]), ALL_IN_VIEW);
+    expect(sumKinds(places, 0).get('deck <> stone')?.places).toBe(1);
   });
 
   it('picks the same position among equal overlaps, in whatever order they come', () => {
