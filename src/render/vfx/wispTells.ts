@@ -147,7 +147,7 @@ export class WispTells {
     k.halfWidth = Math.max(0.1, e.halfWidth ?? 0.35); k.duration = Math.max(0.1, e.duration);
     k.danger = Math.min(k.duration, Math.max(0, e.dangerStart ?? 0)); k.born = e.startTime ?? now; k.dropAt = NaN;
     k.announced = !!e.litEvent && k.tellId >= 0; k.litAge = NaN; k.endSeen = k.endDone = false;
-    k.pad = Math.max(0, (e as { pad?: number }).pad ?? 0);
+    k.pad = Math.max(0, e.pad ?? 0);
     const r = k.radius, b = e.b;
     // The wash: rays well inside the edges (each stroke's half-width inset), from near b out to inside the rim.
     // Each stamp's inner corners (nearest b) are the tightest: its half-width is held to what fits there, inside the edges.
