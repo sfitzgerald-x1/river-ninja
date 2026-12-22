@@ -301,66 +301,105 @@ describe('his rhythm', () => {
   });
 });
 
-describe('the one sidestep (variant C)', () => {
-  const flag = SORCERER as { sidestep: string };
-  it('the first throw between two casts makes him dart, he is spent until his next charge, and the second lands', () => {
-    flag.sidestep = 'once';
+describe('the first charge as he rises (variant E)', () => {
+  const flag = SORCERER as { early: boolean };
+  const early = (f: () => void) => {
+    flag.early = true;
     try {
-      const w = watcher({}, 16);
-      const s = w.sorcerers[0];
-      const full = () => Object.assign((s as unknown as { health: { hp: number } }).health, { hp: SORCERER.hp });
-      const hits = () => w.events('hit', (p) => p.targetId === 301).length;
-      let [first, second, spent] = [0, 0, 0];
-      const N = 8;
-      for (let n = 0; n < N; n++) {
-        const c = s.stats.casts.fan + s.stats.casts.ring;
-        // (always on the move, and past his fire's arrival: a hit would cost the player his throw)
-        until(w, () => s.stats.casts.fan + s.stats.casts.ring > c && act(w) === 'none');
-        w.run(1.1, () => facing(w, ['left']));
-        full();
-        const [h0, side] = [hits(), s.stats.sidesteps];
-        expect(s.view().exposed ?? false).toBe(false);
-        w.step(facing(w, ['left'], ['throw']));
-        w.run(0.75, () => facing(w, ['left']));
-        if (s.stats.sidesteps === side) {
-          console.log(`[sorcerer] variant C, first throw ${n}: he did not step aside, ${hits() - h0} hit, ${distXZ(s.pos, at(0, 0, 16)).toFixed(1)} m from his post, ${distXZ(s.pos, w.player.pos).toFixed(1)} m off, hand ${w.player.hud().shuriken}`);
-          continue;
-        }
-        spent++;
-        first += hits() - h0;
-        expect(s.view().exposed).toBe(true);
-        const h1 = hits();
-        const n1 = w.events('throw', (p) => p.ownerId === w.player.id).length;
-        const v0 = { ...s.vel };
-        w.step(facing(w, ['left'], ['throw']));
-        w.run(1.1, () => facing(w, ['left']), () => act(w) === 'charge' || hits() > h1);
-        expect(s.stats.sidesteps).toBe(side + 1);
-        if (hits() === h1) console.log(`[sorcerer] variant C, second throw ${n}: MISSED (${w.events('throw', (p) => p.ownerId === w.player.id).length - n1} thrown), his speed ${Math.hypot(v0.x, v0.z).toFixed(1)} as it was thrown, ${Math.hypot(s.vel.x, s.vel.z).toFixed(1)} after, ${distXZ(s.pos, w.player.pos).toFixed(1)} m off`);
-        second += hits() - h1;
-        until(w, () => act(w) === 'charge');
-        expect(s.view().exposed ?? false).toBe(false);
-      }
-      console.log(`[sorcerer] variant C, he stepped aside ${spent} times in ${N}: the first throw hit ${first}, the second ${second}`);
-      expect(first).toBe(0);
-      expect(spent).toBeGreaterThanOrEqual(N / 2);
-      expect(second).toBe(spent);
+      f();
     } finally {
-      flag.sidestep = 'never';
+      flag.early = false;
     }
-  });
-  it('charging he never steps aside: a hit breaks the cast', () => {
-    flag.sidestep = 'once';
-    try {
+  };
+  it('begins sooner, with its whole warning, and no bolt leaves before he is at his height', () =>
+    early(() => {
       const w = watcher({}, 16);
       const s = w.sorcerers[0];
-      until(w, () => act(w) === 'charge');
-      const side = s.stats.sidesteps;
-      w.step(facing(w, [], ['throw']));
-      w.run(1, () => facing(w), () => s.stats.broken > 0);
-      expect(s.stats.sidesteps).toBe(side);
-      expect(s.stats.broken).toBe(1);
-    } finally {
-      flag.sidestep = 'never';
+      const t0 = w.sim.time;
+      until(w, () => act(w) === 'charge', 3);
+      const t1 = w.sim.time;
+      expect(t1 - t0).toBeLessThan(0.8);
+      expect(w.events('enemyTelegraph').at(-1)!.p).toMatchObject({ kind: 'fire', duration: SORCERER.charge });
+      until(w, () => act(w) === 'cast', 3);
+      expect(w.sim.time - t1).toBeCloseTo(SORCERER.charge, 1);
+      expect(s.pos.y).toBeGreaterThan(SORCERER.height - 0.1);
+      console.log(`[sorcerer] variant E: first charge ${(t1 - t0).toFixed(2)} s after he is roused, its bolts ${(w.sim.time - t0).toFixed(2)} s after`);
+    }));
+  // (a throw at an enemy who has not noticed the player flies where it is aimed, and is drawn to him only within 8 degrees of the
+  // crosshair, for every class: the player looks AT him here. The resting camera points at the ground a few metres ahead)
+  for (const E of [false, true])
+    it(`a shuriken from hiding counts double, rouses him, and puts his first charge off by the full 2 s${E ? ' (variant E)' : ''}`, () => {
+      flag.early = E;
+      try {
+        for (const d of [8, 14, 22]) {
+          const w = arena([spawn(301, at(0, 0, d), 0)], at(0, 0, 0), { maxHp: 500 }); // (his back to the player)
+          const s = w.sorcerers[0];
+          w.rig.pitch = -0.1;
+          w.run(0.5);
+          expect(s.view().awareness).toBe('unaware');
+          w.step(facing(w, [], ['throw']));
+          until(w, () => s.view().hp < SORCERER.hp, 2);
+          expect(SORCERER.hp - s.view().hp).toBe(2 * COMBAT.shurikenDamage);
+          expect(s.view().awareness).toBe('alert');
+          const t = w.sim.time;
+          if (d > 14) continue; // (22 m: the player stands at the edge of his ground)
+          until(w, () => act(w) === 'charge', 6);
+          expect(w.sim.time - t).toBeGreaterThanOrEqual(SORCERER.shaken - 0.02);
+        }
+      } finally {
+        flag.early = false;
+      }
+    });
+});
+
+describe('coming up on him unseen', () => {
+  const N = 20;
+  /** The player comes from bearing `from` (0: straight before him) to `to` m; how it went. */
+  const come = (from: number, to: number, keys: string[], o: { level?: Level; start?: number; out?: boolean } = {}) => {
+    const d0 = o.start ?? 32;
+    const w = arena([spawn(301, at(0, 0, 0), Math.PI)], at(-Math.sin(from) * d0, 0, -Math.cos(from) * d0), { level: o.level, maxHp: 500 });
+    const s = w.sorcerers[0];
+    w.rig.pitch = -0.1;
+    let noticed = NaN;
+    const off = () => distXZ(s.pos, w.player.pos);
+    const see = () => {
+      if (Number.isNaN(noticed) && s.view().awareness !== 'unaware') noticed = off();
+    };
+    w.run(20, () => facing(w, keys), () => (see(), off() <= to));
+    // (behind cover: he steps out to the side until he has a clear throw)
+    const clear = (dx: number) => {
+      const c = chestOf(w.player);
+      return w.sim.physics.lineOfSight({ x: c.x + dx, y: c.y, z: c.z }, chestOf(s));
+    };
+    if (o.out) w.run(3, () => facing(w, ['left', 'sneak']), () => (see(), clear(0) && clear(-0.15)));
+    const unseen = s.view().awareness === 'unaware';
+    const low = keys.filter((k) => k === 'sneak');
+    w.step(facing(w, low, ['throw']));
+    w.run(1.2, () => facing(w, low), () => s.view().hp < SORCERER.hp);
+    return { unseen, noticed, damage: SORCERER.hp - s.view().hp };
+  };
+  it('from shadow, growth, cover or out of his view the player comes unseen and his throw counts double; what the open gives', () => {
+    {
+      const zone = (kind: string) => flat({ zones: [{ id: 1, kind, box: box3(-40, -1, -40, 40, 8, -3) } as never] });
+      const wall = () => flat({ solids: [solid(box3(-6, 0, -12.4, 0.5, 2.4, -12))] });
+      const fan = (k: number) => ((k / (N - 1)) * 2 - 1) * 0.5; // (up to 29 degrees either way of straight before him)
+      const ways: [string, (k: number) => ReturnType<typeof come>][] = [
+        ['in shadow, sneaking, to 15 m', (k) => come(fan(k), 15, ['forward', 'sneak'], { level: zone('shadow'), start: 28 })],
+        ['through thick growth, sneaking, to 10 m', (k) => come(fan(k), 10, ['forward', 'sneak'], { level: zone('thicket'), start: 24 })],
+        ['out of his view, sneaking, to 12 m', (k) => come((k % 2 ? 1 : -1) * (1.05 + (k / N) * 2.05), 12, ['forward', 'sneak'], { start: 24 })],
+        ['behind a wall, then a step out, at 13 m', (k) => come(0, 13 + k * 0.1, ['forward', 'sneak'], { level: wall(), start: 16, out: true })],
+        ['in the open from the front, sneaking', (k) => come(fan(k), 12, ['forward', 'sneak'])],
+        ['in the open from the front, running', (k) => come(fan(k), 12, ['forward'])],
+      ];
+      const bad: string[] = [];
+      for (const [n, [name, go]] of ways.entries()) {
+        const rs = Array.from({ length: N }, (_, k) => go(k));
+        const seenAt = rs.map((q) => q.noticed).filter((v) => !Number.isNaN(v)).sort((a, b) => a - b);
+        const double = rs.filter((q) => q.damage === 2 * COMBAT.shurikenDamage).length;
+        console.log(`[sorcerer] coming ${name}: unseen as he throws ${rs.filter((q) => q.unseen).length} of ${N}, double damage ${double}, plain ${rs.filter((q) => q.damage === COMBAT.shurikenDamage).length}${seenAt.length ? `, first noticed at ${seenAt[0].toFixed(1)}-${seenAt.at(-1)!.toFixed(1)} m` : ''}`);
+        if (n < 4 && double < N) bad.push(`${name}: ${double}`);
+      }
+      expect(bad).toEqual([]);
     }
   });
 });
@@ -484,11 +523,8 @@ describe('the fan', () => {
       console.log(`[sorcerer] 30 s, ${name}: ${hearts} hearts lost to ${st.fan} fans and ${st.ring} rings`);
       return hearts;
     };
-    const slow = (i: InputState, k: number): InputState => ({ ...i, move: { x: i.move.x * k, y: i.move.y * k } });
     const REACTS = 0.25;
     expect(lost('circling at a run', (_t, _n, w) => facing(w, ['left']))).toBeGreaterThanOrEqual(3);
-    expect(lost('circling at a walk (3.5 m/s)', (_t, _n, w) => slow(facing(w, ['left']), 0.41))).toBeGreaterThanOrEqual(3);
-    lost('circling at 4.25 m/s (half a stick; the keyboard has no such speed)', (_t, _n, w) => slow(facing(w, ['left']), 0.5)); // (information)
     expect(lost('circling at a sneak (2.2 m/s)', (_t, _n, w) => facing(w, ['left', 'sneak']))).toBeGreaterThanOrEqual(3);
     // (0.25 s after each fan has left him)
     expect(lost('turning back in answer to each fan', (t, n, w) => facing(w, [(t >= REACTS ? n : n - 1) % 2 === 1 ? 'right' : 'left']))).toBeLessThanOrEqual(1);
@@ -505,33 +541,75 @@ describe('the fan', () => {
     lost('running straight at him', (_t, _n, w) => facing(w, ['forward']));
     lost('running straight away from him, camera on him', (_t, _n, w) => facing(w, ['back']));
   });
-  // THE LEAD'S MARK: on dry ground a player who turns or stops at any moment from 0.2 to 0.5 s after the fan leaves loses 0 hearts
-  // over 30 s; one who holds his course loses to every fan. Every width, both shapes, from both ends of his band; and in water
-  it.runIf((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.FANS === '1')('(measured) which fan a change of course always answers', { timeout: 900_000 }, () => {
-    const F = SORCERER.fan as { spreadDeg: number; ahead: boolean };
-    const was = { ...F };
-    const play = (deep: number, from: number, key: (t: number, n: number) => string) => {
+  // THE LEAD'S MARK. A player who holds his course at any constant speed, circling or straight across, is met by at least 6 fans
+  // of 7; one who turns or stops at any moment from 0.2 to 0.5 s after a fan leaves loses nothing. Every width, both shapes.
+  // (A stick gives 0-1.75 m/s and 4.25-8.5 m/s: at half way the motor changes from a walk to a run. 2.2 is the sneak; 3.5 is
+  // forced here, no control holds it)
+  type Hold = 'circles' | 'straight';
+  const SPEEDS = [0, 1, 2.2, 3.5, 4.3, 6, 8.5, 12.5];
+  const mover = (speed: number, mode: Hold, answer: { late: number; how: 'stops' | 'turns' } | null, deep = 0, from = 16) => {
+    const walk = MOVE as { walkSpeed: number };
+    const was = walk.walkSpeed;
+    if (speed === 3.5) walk.walkSpeed = 3.5 / 0.49;
+    try {
+      const k = speed === 3.5 ? 0.49 : speed < 1.75 ? speed / was : speed === 2.2 || speed >= 8.5 ? 1 : speed / MOVE.runSpeed;
+      const extra = speed === 2.2 ? ['sneak'] : speed > 8.5 ? ['sprint'] : [];
       const level = deep ? flat({ height: () => -deep, extra: { rivers: [{ points: [{ x: -80, y: 0 }, { x: 80, y: 0 }], widths: [160, 160], surfaceY: [0, 0], flow: 0 }] as never } }) : flat();
       const w = arena([spawn(301, at(0, -deep, from))], at(0, -deep, 0), { level, maxHp: 500 });
+      const s = w.sorcerers[0];
       w.step();
       w.alertAll();
+      let way: { x: number; z: number } | null = null;
+      let sign = 1;
+      let [slow, fast] = [99, 0];
+      const go = (d: { x: number; z: number }) => {
+        const i = facing(w, extra);
+        const [sy, cy] = [Math.sin(i.cameraYaw), Math.cos(i.cameraYaw)];
+        i.move = { x: (-d.x * cy + d.z * sy) * k, y: (d.x * sy + d.z * cy) * k };
+        i.down.forward = true;
+        return i;
+      };
       w.run(30, (t) => {
-        const left = w.events('throw', (p) => p.ownerId === 301).filter((_, i) => i % 3 === 0);
-        const d = key(left.length ? t - left[left.length - 1].time : Infinity, left.length);
-        return facing(w, d ? [d] : []);
-      });
-      return w.events('playerDamaged').reduce((n, e) => n + (e.p.amount as number), 0);
-    };
-    const late = [0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5];
-    for (const ahead of [false, true])
-      for (const width of [20, 25, 30, 40, 50])
-        for (const deep of [0, 0.85]) {
-          Object.assign(F, { spreadDeg: width, ahead });
-          const both = (f: (d: number) => number) => [15, 18].map(f).join('/');
-          const stops = late.map((l) => both((d) => play(deep, d, (t) => (t >= l && t < l + 1.4 ? '' : 'left'))));
-          const turns = late.map((l) => both((d) => play(deep, d, (t, n) => ((t >= l ? n : n - 1) % 2 === 1 ? 'right' : 'left'))));
-          console.log(`[sorcerer] FAN ${width} deg ${ahead ? 'ahead' : 'even'}, ${deep ? `${deep} m of water` : 'dry'} (hearts in 30 s, met at 15/18 m): holds ${both((d) => play(deep, d, () => 'left'))} | stands ${both((d) => play(deep, d, () => ''))} | stops at 0.2..0.5: ${stops.join(' ')} | turns at 0.2..0.5: ${turns.join(' ')}`);
+        const left = w.events('throw', (p) => p.ownerId === 301).filter((_, n) => n % 3 === 0);
+        const since = left.length ? t - left[left.length - 1].time : Infinity;
+        const c = s.debug();
+        const q = { x: s.pos.x - w.player.pos.x, z: s.pos.z - w.player.pos.z };
+        const l = Math.hypot(q.x, q.z) || 1;
+        const across = { x: (q.z / l) * sign, z: (-q.x / l) * sign };
+        if (speed === 0) return facing(w);
+        // straight: one line across his front, from the middle of the charge until the bolts are past; the other way next time
+        if (mode === 'straight') {
+          if (c.act === 'charge' && c.actT > 0.5) way ??= across;
+          else if (way && since > 1.6 && c.act !== 'charge') [way, sign] = [null, -sign];
         }
+        const d = mode === 'circles' ? across : way;
+        if (!d) return facing(w);
+        if (since < 1 && !answer) [slow, fast] = [Math.min(slow, Math.hypot(w.player.vel.x, w.player.vel.z)), Math.max(fast, Math.hypot(w.player.vel.x, w.player.vel.z))];
+        if (answer && since >= answer.late && since < 1.6) return answer.how === 'stops' ? facing(w) : go({ x: -d.x, z: -d.z });
+        return go(d);
+      });
+      return { hearts: w.events('playerDamaged').reduce((n, e) => n + (e.p.amount as number), 0), fans: s.stats.casts.fan, slow, fast };
+    } finally {
+      walk.walkSpeed = was;
+    }
+  };
+  it.runIf((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.FANS === '1')('(measured) which fan meets every steady course, and is answered by every change of it', { timeout: 1_800_000 }, () => {
+    const F = SORCERER.fan as { spreadDeg: number; ahead: boolean };
+    const was = { ...F };
+    const late = [0.2, 0.3, 0.4, 0.5];
+    for (const ahead of [false, true])
+      for (const width of [20, 30, 40, 50]) {
+        Object.assign(F, { spreadDeg: width, ahead });
+        const name = `FAN ${width} deg ${ahead ? 'ahead' : 'even'}`;
+        for (const mode of ['circles', 'straight'] as const) {
+          const rows = SPEEDS.map((v) => ({ v, r: mover(v, mode, null) }));
+          console.log(`[sorcerer] ${name}, holds his course, ${mode}: ${rows.map(({ v, r }) => `${v} m/s ${r.hearts}/${r.fans}${v && (r.fast - r.slow > 0.4) ? ` (${r.slow.toFixed(1)}-${r.fast.toFixed(1)})` : ''}`).join(', ')}`);
+          for (const how of ['stops', 'turns'] as const)
+            console.log(`[sorcerer] ${name}, ${mode}, ${how} at 0.2/0.3/0.4/0.5 s: ${SPEEDS.slice(1).map((v) => `${v} m/s ${late.map((l) => mover(v, mode, { late: l, how }).hearts).join('/')}`).join(', ')}`);
+        }
+        for (const how of ['stops', 'turns'] as const)
+          console.log(`[sorcerer] ${name}, in 0.85 m of water, circles, ${how} at 0.2/0.25/0.3/0.4/0.5 s: ${[0.2, 0.25, 0.3, 0.4, 0.5].map((l) => mover(8.5, 'circles', { late: l, how }, 0.85).hearts).join('/')}; holds ${mover(8.5, 'circles', null, 0.85).hearts}`);
+      }
     Object.assign(F, was);
   });
 

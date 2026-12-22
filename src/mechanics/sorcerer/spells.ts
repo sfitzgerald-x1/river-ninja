@@ -30,15 +30,13 @@ export const SORCERER = {
   drift: 2.4, // m/s between casts, while the distance suits him
   fly: 11, // m/s backing away or closing up: faster than the player's run (8.5), slower than his sprint (12.5). (At 9 a player who kept running at him held him inside 12.5 m, half out of the frame, for 80 % of the time, on open ground)
   dart: { within: 8, speed: 18, reach: 13, every: 0.4 }, // (every 0.8: a sprinter was under him 37 % of the time, nearly all of it at the edge of his ground; at 0.4 never) a player this near (m) is left behind in one committed dart, past him if there is no room behind; s between darts
-  sidestep: 'never' as 'never' | 'once' | 'always', // VARIANTS (off until the Lead chooses): outside his charge he darts aside from a shuriken thrown at him from more than sideFrom m: once between two casts, or every time; charging he cannot
-  sideFrom: 8,
-  side: 4.5, // m of that dart
   overWater: true as boolean, // water counts as open ground (never the far bank), and he keeps his height above its surface
   leash: 22, // m from his post: his own ground (see `Ground` in flight.ts for the lines he never crosses)
   // --- his rhythm ---
   charge: 1.2, // the tell, as long as the Empress's
   release: 0.35, // the casting pose
   rest: 3.0, // s at least from a cast to the next charge: the player's time to throw with no spell coming
+  early: false as boolean, // OFF, kept for his next version (the Captain): his first charge begins while he is still rising, as soon as he has seen somebody
   ready: 1.0, // s from noticing the player to his first charge at the soonest
   // --- struck ---
   reel: 0.55, // s thrown about in the air by any hit (it breaks a charge) …

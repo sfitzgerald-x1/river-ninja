@@ -21,6 +21,12 @@
 //  - no cast at a player near a resume shrine (unless he struck first: the archers' answer rule) or in a lantern glade;
 //  - he keeps a clear line to the player and stays inside throwing and lock-on range;
 //  - where his fire may burn: spells.ts `patchAllowed`.
+//
+// WHERE HE MAY STAND (the Lead's rules for whoever places him; NOT checked here): one to a camp, never two that see the same
+// ground, never with an archer who has a clear shot at it, nor with a heavy, a berserker or a ronin; 20 m of clear ground
+// beside water, or 40 m dry (anything over 1.2 m high is a wall to him).
+// (Measured 2026-12-22 and set aside: noticing an open walker from 26 m. Alone he still got a spell off in only 35 fights of 60,
+// for any hit breaks a charge; the noticing up close must then stay a red's, or a throw from thick growth no longer counts double.)
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
@@ -47,7 +53,6 @@ const deg = (d: number) => (d * Math.PI) / 180;
 /** Behaviour timings and distances that are not his numbers (SORCERER). */
 export const SORCERER_AI = {
   accel: 16, // m/s²
-  brake: 80, // m/s², at the end of a sidestep
   climb: 5, // m/s down, landing or as the ground under him falls away
   replan: 0.2, // s between choices of a way
   bearings: 16,
@@ -117,8 +122,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private side: 1 | -1;
   private dartUntil = -Infinity;
   private dartAt = -Infinity;
-  /** a shuriken the player has just thrown at him: the way it flies */
-  private incoming: { x: number; z: number } | null = null;
   private trail: Vec3[] = [];
   /** m his feet are above the ground under him: 0 standing at his post, SORCERER.height in a fight */
   private lift = 0;
@@ -184,7 +187,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { casts: { fan: 0, ring: 0 }, broken: 0, calledOff: 0, darts: 0, sidesteps: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
+  readonly stats = { casts: { fan: 0, ring: 0 }, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -321,7 +324,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       ctx.events.on('throw', (e) => {
         if (e.ownerId !== this.playerId || (e.kind ?? 'shuriken') !== 'shuriken') return;
         this.playerShots.add(e.projectileId);
-        if (SORCERER.sidestep !== 'never') this.watchThrow(e.pos, e.vel);
       }),
       ctx.events.on('projectileImpact', (e) => {
         this.fire.onImpact(now(), e.projectileId, e.pos, e.onEntity);
@@ -406,7 +408,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.alertReason = reason;
     if (Number.isNaN(this.stats.alertAt)) [this.stats.alertAt, this.stats.alertFrom] = [ctx.time, distXZ(this.pos, at)];
     this.flourish = this.struck ? 0 : SORCERER_AI.alertFlourish;
-    this.restLeft = Math.max(this.restLeft, SORCERER.ready);
+    this.restLeft = Math.max(this.restLeft, SORCERER.early && Number.isNaN(this.stats.chargeAt) ? 0 : SORCERER.ready);
     this.wantYaw = yawToward(this.pos, at);
     this.setAwareness(ctx, 'alert', reason);
     if (reason !== 'group') this.shoutIn ??= NINJA.shoutDelay;
@@ -635,7 +637,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
     if (this.struck && (this.struckT += dt) >= this.struckFor - 1e-9) this.struck = null;
     if (this.act !== 'none') this.stepCast(ctx);
-    if (this.struck || this.act === 'charge' || this.aware !== 'alert') this.incoming = null;
     if (!this.struck && this.act === 'charge') {
       // charging he hangs almost still, unless the player comes on: then he gives ground as he charges
       const P = this.target(ctx);
@@ -650,35 +651,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
 
   // ---------------------------------------------------------------- his casts
-  /** Is this throw meant for him (it would pass within 3 m), and from far enough away to be seen coming? */
-  private watchThrow(from: Vec3, vel: Vec3): void {
-    const c = chestOf(this);
-    const d = { x: c.x - from.x, y: c.y - from.y, z: c.z - from.z };
-    const v = Math.hypot(vel.x, vel.y, vel.z) || 1;
-    const along = (d.x * vel.x + d.y * vel.y + d.z * vel.z) / v;
-    const wide = Math.sqrt(Math.max(0, d.x * d.x + d.y * d.y + d.z * d.z - along * along));
-    const flat = Math.hypot(vel.x, vel.z) || 1;
-    if (along > SORCERER.sideFrom && wide < 3) this.incoming = { x: vel.x / flat, z: vel.z / flat };
-  }
-  /** Spent: he has stepped aside, and cannot again until his next charge has begun (his view says so: `exposed`). */
-  private stepped = false;
-  /** The sidestep: one short dart across the throw's path, to whichever side has room. */
-  private stepAside(ctx: SimContext): boolean {
-    const t = this.incoming;
-    this.incoming = null;
-    if (!t || !this.seen || this.act !== 'none' || ctx.time < this.dartAt || this.lift < SORCERER.height - 1) return false;
-    if (SORCERER.sidestep === 'once' && this.stepped) return false;
-    for (const side of [this.side, -this.side as 1 | -1]) {
-      const dir = { x: t.z * side, z: -t.x * side };
-      if (this.ground!.reach(ctx, this.pos, dir, SORCERER.side) < SORCERER.side - 1e-6) continue;
-      this.side = side;
-      this.dartFor(ctx, dir, SORCERER.side);
-      this.stats.sidesteps++;
-      this.stepped = true;
-      return true;
-    }
-    return false;
-  }
   private dartFor(ctx: SimContext, dir: { x: number; z: number }, len: number): void {
     const D = SORCERER.dart;
     this.dartUntil = ctx.time + len / D.speed;
@@ -746,7 +718,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       return false;
     };
     if (!this.seen) return no('sight');
-    if (this.lift < SORCERER.height - 1) return no('taking off');
+    if (this.lift < (SORCERER.early && Number.isNaN(this.stats.chargeAt) ? 0.3 : SORCERER.height - 1)) return no('taking off');
     if (distXZ(this.pos, P) > SORCERER.castRange) return no('range');
     if (this.fortId !== undefined && bossHoldsAlliesAt(ctx, this.fortId)) return no('the boss holds');
     if (inGlade(ctx.level, P)) return no('glade');
@@ -781,7 +753,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.castAt = { ...(pick.ground ?? P) };
     this.act = 'charge';
     this.actT = 0;
-    this.stepped = false;
     if (Number.isNaN(this.stats.chargeAt)) [this.stats.chargeAt, this.stats.chargeFrom] = [ctx.time, distXZ(this.pos, P)];
     this.wantYaw = yawToward(this.pos, P);
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: SORCERER.charge });
@@ -800,7 +771,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const P = this.target(ctx);
     if (!P) return;
     this.wantYaw = yawToward(this.pos, P);
-    if (this.incoming && this.stepAside(ctx)) return;
     if (this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none' && this.tryCast(ctx, P)) return;
     this.keepAway(ctx, P);
   }
@@ -821,13 +791,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.dartUntil > -Infinity && ctx.time >= this.dartUntil) this.dartUntil = -Infinity;
     if (d < S.dart.within && this.act !== 'charge' && ctx.time >= this.dartAt && this.dart(ctx, P, d)) return;
     const clear = this.sees(ctx, this.pos.x, this.pos.z, P);
-    // (spent, he holds his course through a wider band: the player's next throw is to land)
-    const slack = this.stepped ? 3 : 0;
-    if (d >= S.keepMin - slack && d <= S.keepMax + slack && clear) {
+    if (d >= S.keepMin && d <= S.keepMax && clear) {
       // (cut off by the screen's edge, and farther off he would not be: there, so that his cast can be seen)
       const out = { x: (this.pos.x - P.x) / d, z: (this.pos.z - P.z) / d };
       const more = S.keepMax - 0.3 - d;
-      if (more > 0 && !this.stepped && !wholeOnScreen(ctx, this.pos) && wholeOnScreen(ctx, { x: this.pos.x + out.x * more, y: this.pos.y, z: this.pos.z + out.z * more }) && G.reach(ctx, this.pos, out, 1) >= 1 - 1e-6) return this.go(out, S.edge);
+      if (more > 0 && !wholeOnScreen(ctx, this.pos) && wholeOnScreen(ctx, { x: this.pos.x + out.x * more, y: this.pos.y, z: this.pos.z + out.z * more }) && G.reach(ctx, this.pos, out, 1) >= 1 - 1e-6) return this.go(out, S.edge);
       for (const side of [this.side, -this.side as 1 | -1]) {
         const dir = { x: ((this.pos.z - P.z) / d) * side, z: (-(this.pos.x - P.x) / d) * side };
         if (G.reach(ctx, this.pos, dir, 1) < 1 - 1e-6) continue;
@@ -963,8 +931,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const G = this.ground!;
     // (struck, he is carried: the shove dies away by itself)
     const want = this.struck ? { x: 0, z: 0 } : this.wish;
-    // (spent after his sidestep he stops short and then holds his course, so that the next throw meets him)
-    const rate = (this.struck ? SORCERER.shove / this.struckFor : this.stepped && ctx.time >= this.dartUntil ? SORCERER_AI.brake : SORCERER_AI.accel) * dt;
+    const rate = (this.struck ? SORCERER.shove / this.struckFor : SORCERER_AI.accel) * dt;
     const dx = want.x - this.vel.x;
     const dz = want.z - this.vel.z;
     const l = Math.hypot(dx, dz);
@@ -1087,7 +1054,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       finishable: this.finishable(),
       wounded: this.wounded(),
       ...(charging ? { telegraph: 'fire' as const } : {}),
-      ...(this.stepped && !this.dead ? { exposed: true } : {}),
       ...((charging || leaving) && this.spell
         ? { castPattern: this.spell, castPhase: charging ? ('charge' as const) : ('release' as const), castT: t, ...(this.castAt ? { castAim: yawToward(this.pos, this.castAt) } : {}) }
         : {}),

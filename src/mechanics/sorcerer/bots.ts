@@ -14,8 +14,12 @@ export type Tier = 'decent' | 'skilled';
 export interface SorcererBotOptions {
   /** 'him': throws at him whenever nobody is on top of him; 'reds': the men on the ground first; 'never': does not throw */
   first: 'him' | 'reds' | 'never';
-  /** throws only while he charges (a player who has learned the sidestep) */
-  wait?: boolean;
+  /** he sneaks up while nobody has noticed him, and throws from 16 m */
+  sneak?: boolean;
+  /** he stops this far from the sorcerer's post (where he was first seen to stand) and only throws */
+  standOff?: number;
+  /** the share of his throws that go wide of everybody */
+  wide?: number;
   /** a player who never throws and answers a fan by turning round instead of rolling; between fans he circles */
   circle?: 'steady' | 'turns';
   /** s from a fan's leaving to his answer, never missed (else his tier's own) */
@@ -54,7 +58,7 @@ export const sorcererBot =
     let fan: { from: number; until: number; side: 1 | -1; rolled: boolean } | null = null;
     const zones = new Map<number, { pos: Vec3; r: number; from: number }>();
     let throwAt = -1;
-    let charge: { from: number } | null = null;
+    let post: Vec3 | null = null;
     let way: 1 | -1 = 1;
     let turnAt = Infinity;
     let dry = 0;
@@ -83,12 +87,6 @@ export const sorcererBot =
       }
       const look = him ? s.chest(him) : near ? s.chest(near) : null;
       if (!look) return emptyInput();
-      if (him?.castPhase === 'charge') {
-        if (!charge) {
-          const r = T.tell(rng);
-          charge = { from: r.miss ? Infinity : s.t + r.react };
-        }
-      } else charge = null;
       if (o.circle) {
         // (he keeps one direction; 'turns': he reverses, a reaction after each fan has left)
         if (o.circle === 'turns' && s.events.some((e) => e.type === 'throw' && e.p.kind === 'fireBolt')) turnAt = Math.min(turnAt, fan ? fan.from : Infinity);
@@ -98,6 +96,9 @@ export const sorcererBot =
         }
         return strafe(s, look, yawFrom(me, look) + (way * Math.PI) / 2);
       }
+      if (o.sneak && him && s.enemies.every((v) => v.awareness === 'unaware') && s.dist(him) > 16) return s.aim(look, ['forward', 'sneak']);
+      if (him) post ??= { ...him.pos };
+      if (o.standOff && post && distXZ(me, post) > o.standOff) return s.aim(look, ['forward']);
       // 1. out of the marked ring, and off burning ground
       if (ring && s.t > ring.until) ring = null;
       const under = ring && s.t >= ring.from && distXZ(me, ring.at) < SORCERER.ring.outer + 0.3 ? ring.at : ([...zones.values()].find((z) => s.t >= z.from && distXZ(me, z.pos) < z.r + 0.2)?.pos ?? null);
@@ -111,16 +112,16 @@ export const sorcererBot =
       if (near && (!him || o.first === 'reds' || s.dist(near) < 4.5)) return melee({ ...s, enemies: others });
       if (!him) return emptyInput();
       // 4. him: throw, at a person's pace, with a person's aim
-      if (o.first !== 'never' && s.ammo > 0 && s.t >= throwAt && s.dist(him) < 22 && (!o.wait || (charge && s.t >= charge.from))) {
+      if (o.first !== 'never' && s.ammo > 0 && s.t >= throwAt && s.dist(him) < (o.standOff ? 24 : 22)) {
         throwAt = s.t + (o.every ?? T.gap(rng));
-        const off = ((rng.next() * 2 - 1) * T.aimDeg * Math.PI) / 180;
+        const off = o.wide && rng.next() < o.wide ? Math.PI / 3 : ((rng.next() * 2 - 1) * T.aimDeg * Math.PI) / 180;
         const c = Math.cos(off);
         const n = Math.sin(off);
         const dx = look.x - me.x;
         const dz = look.z - me.z;
         return s.aim({ x: me.x + dx * c + dz * n, y: look.y + ((rng.next() * 2 - 1) * T.aimDeg * Math.PI * s.dist(him)) / 180, z: me.z + dz * c - dx * n }, [], ['throw']);
       }
-      return s.dist(him) > 20 ? s.aim(look, ['forward']) : s.aim(look);
+      return s.dist(him) > 20 && !o.standOff ? s.aim(look, ['forward']) : s.aim(look);
     };
   };
 
