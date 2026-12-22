@@ -456,6 +456,12 @@ export interface EnemySpawn {
  *  at impact. A projectile released while sheltered cannot damage, kill, or wake that hunt's members with any hit
  *  carrying that ID, including direct, burst, and splash hits, even if the truce breaks before impact. A projectile
  *  released outside shelter does not acquire this protection when the player enters a glade or the truce returns.
+ *  ANSWER. A player hit that wakes a member (other than a silent assassination) makes the hunt owe him one strike: a
+ *  member's ordinary marked strike, with its full tell, that may start despite the lull and the wave's count. At most
+ *  one owed strike is outstanding. It is cleared only when that strike's cut resolves, hit or miss, or when his own
+ *  applied hit cancels the strike or kills its holder during it. A told strike that ends any other way without its cut
+ *  playing out passes the debt to the nearest awake living member, as an untold one does when its holder dies.
+ *  Another member's cut does not clear it. ENDS, `playerDied` and `playerRespawn` clear it.
  *  ENDS, judged first on each step and only for an active encounter (events received after judgment count on the next
  *  step; no hunter starts or lands a strike against a dead player), in this priority: DIED (`playerDied`); LEFT (he
  *  has been outside `bounds` continuously for 1 s); CLEARED (no member with hp remaining is still in the sim: a phased member counts as
