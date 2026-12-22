@@ -14,6 +14,8 @@ import { climbRun, plan, sayTally, type Tally } from './forestMoves';
 import { inp } from './testkit';
 import { at, env, ground, MAP, put, rig, RUNS, SEEDS, stands, swims, valley } from './valleyKit';
 
+/** where the trail coder's map v3 puts them (paper, not built): blue 2, blue 3, camp 3 */
+const POSTS: [string, number, number][] = [['blue 2', 66, 630], ['blue 3', 66, 691], ['camp 3', 95, 612.5]];
 const want = (n: string) => !env.ONLY || env.ONLY.split(',').includes(n);
 describe('the other ways round the valley', () => {
   for (const seed of SEEDS) {
@@ -33,10 +35,22 @@ describe('the other ways round the valley', () => {
       for (const kit of [false, true]) { const { sim, p } = rig(L, kit), wet = (x: number, z: number) => { const w = sim.physics.waterAt(x, z); return !!w && w.depth > 0.3; };
         for (let z = 546; z <= 712; z += 4) { let a = 80; for (let d = 0; d < 30 && !wet(a, z); d++) a = 80 + (d % 2 ? 1 : -1) * Math.ceil(d / 2); if (!wet(a, z)) { if (!kit) rows.push(`z ${z}: no river here`); continue; } let w0 = a, w1 = a; while (wet(w0 - 1, z)) w0--; while (wet(w1 + 1, z)) w1++;
           const o: string[] = []; for (const dir of [1, -1]) { let x = dir > 0 ? w0 - 1 : w1 + 1; for (let k = 0; k < 14 && !(low.has(x, z) || high.has(x, z)); k++) x -= dir; if (!(low.has(x, z) || high.has(x, z))) { o.push(`${dir > 0 ? 'from the west' : 'from the east'}: no ground at the water`); continue; }
-            const res: string[] = []; for (const back of [7, 3]) for (const hop of [true, false]) for (const turn of [0, 0.6, -0.6]) { const yaw = (dir * Math.PI) / 2 + turn; if (!put(sim, p, hf, x - dir * back, z, yaw)) continue; const from = low.has(p.pos.x, p.pos.z); tries++; let swam = 0, k = 0, got = ''; for (; k < 900 && !got; k++) { const edge = dir > 0 ? p.pos.x > w0 - 1.2 : p.pos.x < w1 + 1.2, pr: Action[] = hop && edge && p.motor.grounded && k % 8 === 0 && !swam ? ['jump'] : kit && k % 70 === 60 ? ['ability3'] : k % 90 === 80 ? ['dodge'] : swam && k % 25 === 0 ? ['jump'] : []; sim.step(inp({ yaw, down: ['forward', 'sprint', ...(p.vel.y > 0 ? (['jump'] as Action[]) : [])], pressed: pr }), FIXED_DT); if (swims(p)) swam++; const over = dir > 0 ? p.pos.x > w1 + 0.5 : p.pos.x < w0 - 0.5; if (stands(p) && (low.has(p.pos.x, p.pos.z) || high.has(p.pos.x, p.pos.z))) { if (from && high.has(p.pos.x, p.pos.z)) { crossed.push(`${at(p.pos)} from the bank (${x}, ${z})`); got = 'CLIFF'; } else if (over) got = swam ? 'swims over' : 'DRY'; } } if (got === 'DRY') dry++; if (got) res.push(got); }
-            o.push(`${dir > 0 ? 'west → east' : 'east → west'}: ${res.length ? [...new Set(res)].join(' / ') : 'does not get out on the far side'}`); }
+            // three ways, each with its own result: 'plain' = forward + sprint and nothing else; 'jump' = a jump at the edge; 'moves' = jump,
+            // dash (and Phase with every ability), a jump rhythm once swimming. Each: how he went over, the seconds from bank to bank, where
+            // he came out, and the nearest he was on the way to the posts on the trail coder's map v3 (pointers of a paper map: printed only)
+            const res: string[] = []; for (const way of ['plain', 'jump', 'moves']) { let best = '', bestT = Infinity, n = 0, ok = 0; const how = new Map<string, number>(); for (const back of [7, 3]) for (const turn of [0, 0.6, -0.6]) {
+              const yaw = (dir * Math.PI) / 2 + turn; if (!put(sim, p, hf, x - dir * back, z, yaw)) continue; const from = low.has(p.pos.x, p.pos.z); tries++; n++; let swam = 0, wade = 0, skim = 0, k = 0, t0 = -1, got = '', near = Infinity, who = '';
+              for (; k < 900 && !got; k++) { const edge = dir > 0 ? p.pos.x > w0 - 1.2 : p.pos.x < w1 + 1.2; if (edge && t0 < 0) t0 = k;
+                const pr: Action[] = way === 'plain' ? [] : edge && p.motor.grounded && k % 8 === 0 && !swam ? ['jump'] : way === 'jump' ? [] : kit && k % 70 === 60 ? ['ability3'] : k % 90 === 80 ? ['dodge'] : swam && k % 25 === 0 ? ['jump'] : [];
+                sim.step(inp({ yaw, down: ['forward', 'sprint', ...(way !== 'plain' && p.vel.y > 0 ? (['jump'] as Action[]) : [])], pressed: pr }), FIXED_DT);
+                if (swims(p)) swam++; else if ((p.motor as unknown as { skimming?: boolean }).skimming) skim++; else if (p.motor.grounded && wet(p.pos.x, p.pos.z)) wade++;
+                for (const [name, px, pz] of POSTS) { const d = Math.hypot(p.pos.x - px, p.pos.z - pz); if (d < near) { near = d; who = name; } }
+                const over = dir > 0 ? p.pos.x > w1 + 0.5 : p.pos.x < w0 - 0.5; if (stands(p) && (low.has(p.pos.x, p.pos.z) || high.has(p.pos.x, p.pos.z))) { if (from && high.has(p.pos.x, p.pos.z)) { crossed.push(`${at(p.pos)} from the bank (${x}, ${z})`); got = 'CLIFF'; } else if (over) got = swam ? 'swimming' : wade ? 'wading' : skim ? 'running on the water' : 'in the air'; } }
+              if (got) { ok++; how.set(got, (how.get(got) ?? 0) + 1); if (got === 'in the air' || got === 'running on the water') dry++; const t = (k - Math.max(0, t0)) * FIXED_DT; if (t < bestT) { bestT = t; best = `${t.toFixed(1)} s to ${at(p.pos)}, nearest ${near.toFixed(0)} m to ${who}`; } } }
+              res.push(`${way} ${ok} of ${n}${ok ? ` (${[...how].map(([a, b]) => `${a} ${b}`).join(', ')}; best ${best})` : ''}`); }
+            o.push(`${dir > 0 ? 'west → east' : 'east → west'}: ${res.join(' | ')}`); }
           rows.push(`z ${z}${kit ? ' (every ability)' : ''}: river x ${w0}…${w1} (${w1 - w0 + 1} m); ${o.join('; ')}`); } }
-      console.log(`WATER seed ${seed}: ${tries} crossings tried (sprint, a jump at the edge or none, dash, a jump rhythm once swimming, Phase); over dry-footed ${dry}; low side to high side ${crossed.length}\n  ${rows.join('\n  ')}${crossed.map((q) => `\n  CROSS ${q}`).join('')}`); expect(tries).toBeGreaterThan(100); expect(crossed).toEqual([]);
+      console.log(`WATER seed ${seed}: ${tries} crossings tried (plain; a jump at the edge; jump, dash, a jump rhythm once swimming, Phase; no spin, no air swipe); over dry-footed ${dry}; low side to high side ${crossed.length}\n  ${rows.join('\n  ')}${crossed.map((q) => `\n  CROSS ${q}`).join('')}`); expect(tries).toBeGreaterThan(100); expect(crossed).toEqual([]);
     }, 2_400_000);
     it.runIf(want('THIN'))(`seed ${seed}: THIN`, () => {
       const { L, G, hf, low, high } = setup(), { sim, p } = rig(L, true), rows: string[] = [], crossed: string[] = []; let through = 0;
