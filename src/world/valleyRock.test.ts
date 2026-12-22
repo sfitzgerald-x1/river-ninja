@@ -17,7 +17,7 @@ import { buildJourney } from './ascent/journey';
 import { realStandable } from './forestGround';
 import { longForm } from './journey/mode';
 import { NORTH_LIFT } from './northLift';
-import { VALLEY_GORGE } from './valleyGorge';
+import { VALLEY_GORGE, VALLEY_GORGE_OF } from './valleyGorge';
 import { rockRow, VALLEY_ROCK, VALLEY_ROCK_OF } from './valleyRock';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
@@ -105,7 +105,12 @@ describe('the rock face by the landing', () => {
       // (and on every stone with a real touch, then his double jump and dash: `capDrops`, the lead's rule for such drops)
       const onto = new Sim(bareRock);
       const stones = capDrops(onto, realPlayer(onto).p, caps, 3, (q) => q.y > high + 1.2 && (capped(q.x, q.z) || caps.some((c) => q.x > c.min.x - 5 && q.x < c.max.x + 5 && q.z > c.min.z - 5 && q.z < c.max.z + 5 && hf.height(q.x, q.z) > high + 1.2)), {
-        back: { from: { x: rim - 3, y: hf.height(rim - 3, 690), z: 690 }, ok: (q, stuck) => q.z < 700 && q.y < high + 1.2 && corner(stuck) },
+        // (back on the landing's side in every case: out of the gorge's water, as everybody who falls in there, or out of the named corner)
+        back: {
+          from: { x: rim - 3, y: hf.height(rim - 3, 690), z: 690 },
+          ok: (q, stuck) => q.z < 700 && q.y < high + 1.2 && (corner(stuck) || stuck.y < VALLEY_GORGE_OF.get(level)!.water + 1.5),
+          wide: "the rock's southern corner, named by the lead: a small stone there may give back more than one drop in ten",
+        },
       });
       for (const f of stones.faults) note(f);
       console.log(`ROCK STONES seed ${seed}: put back ${stones.rescued} times, to ${[...stones.backAt].map(([k, n]) => `${k} ×${n}`).join(' ') || 'nowhere'}; at most ${Math.max(...stones.pieces.map((q) => q.returns / Math.max(1, q.drops))).toFixed(3)} of one stone's drops`);
