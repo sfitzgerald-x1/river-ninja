@@ -22,6 +22,7 @@ import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
 import { dropWithin } from './forestLoop';
 import { FOREST_DESIGN } from './forestHunt.design';
+import { smoothWay } from './smoothWay';
 import type { LegStructures } from './types';
 
 export const FOREST_HUNT = {
@@ -312,16 +313,67 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     }
   };
 
+  // THE LINES (the user: "path could be a bit smoother here"): the lit way is ONE curve from the stair to the village, cut at
+  // its nodes only afterwards, so no corner is left where two trails meet; a side trail runs from the way's own points. The
+  // bridges stay straight. `at`: where each node's clearing lies on the curve
+  const at = new Map<string, [number, number]>(FOREST_DESIGN.nodes.map((n) => [n.id, [n.x, n.z]]));
+  const line = new Map<string, [number, number][]>();
+  const r3p = (q: readonly [number, number]): [number, number] => [r3(q[0]), r3(q[1])];
+  const drawn = (t: (typeof FOREST_DESIGN.trails)[number]) => (t.bridge ? t.pts : walkable(t.pts));
+  {
+    const W = FOREST_DESIGN.litWay as readonly string[];
+    const decks = FOREST_DESIGN.trails.filter((t) => t.bridge).map((t) => t.pts);
+    // (the planks and a step beyond them; past that the approach is free to bend)
+    const onDeck = (x: number, z: number) => decks.some((d) => Math.abs(z - d[0][1]) < 0.01 && x > Math.min(d[0][0], d[1][0]) + 2 && x < Math.max(d[0][0], d[1][0]) - 1);
+    const raw: [number, number][] = [];
+    const legs = W.slice(1).map((b, i) => ({ a: W[i], b, t: FOREST_DESIGN.trails.find((q) => (q.a === W[i] && q.b === b) || (q.a === b && q.b === W[i]))! }));
+    for (const { a, t } of legs) {
+      const p = drawn(t);
+      raw.push(...(t.a === a ? p : [...p].reverse()).slice(raw.length ? 1 : 0));
+    }
+    const curve = smoothWay(raw, { pin: onDeck }).map(r3p);
+    let from = 0;
+    for (const { b, t, a } of legs) {
+      const n = FOREST_DESIGN.nodes.find((q) => q.id === b)!;
+      let k = b === W[W.length - 1] ? curve.length - 1 : from + 1;
+      if (b !== W[W.length - 1]) {
+        // (the first pass by the node, not a later one: the way doubles back)
+        const len = t.pts.reduce((s, q, i) => (i ? s + Math.hypot(q[0] - t.pts[i - 1][0], q[1] - t.pts[i - 1][1]) : 0), 0);
+        for (let i = from + 1; i < Math.min(curve.length - 1, from + len + 8); i++) if (Math.hypot(curve[i][0] - n.x, curve[i][1] - n.z) < Math.hypot(curve[k][0] - n.x, curve[k][1] - n.z)) k = i;
+      }
+      const piece = curve.slice(from, k + 1);
+      line.set(`${t.a}-${t.b}`, t.a === a ? piece : piece.reverse());
+      if (n.kind !== 'glade') at.set(b, curve[k]);
+      from = k;
+    }
+  }
+  for (const t of FOREST_DESIGN.trails) if (!line.has(`${t.a}-${t.b}`)) line.set(`${t.a}-${t.b}`, smoothWay([at.get(t.a)!, ...drawn(t).slice(1, -1), at.get(t.b)!]).map(r3p));
+
   const lit = new Set<string>();
   for (const t of FOREST_DESIGN.trails) if (t.lit) lit.add(`${t.a}-${t.b}`);
   for (const t of FOREST_DESIGN.trails) {
     const id = `forest-trail-${t.a}-${t.b}`;
-    level.paths = [...(level.paths ?? []), { leg: 4, id, points: (t.bridge ? t.pts : walkable(t.pts)).map(([x, z]) => ({ x, y: feetY(x, z), z })), width: F.trailWidth, surface: t.bridge ? 'boards' : 'earth', ...(t.lit ? { main: true } : {}) }];
+    level.paths = [...(level.paths ?? []), { leg: 4, id, points: line.get(`${t.a}-${t.b}`)!.map(([x, z]) => ({ x, y: feetY(x, z), z })), width: F.trailWidth, surface: t.bridge ? 'boards' : 'earth', ...(t.lit ? { main: true } : {}) }];
     rec.trails.push(id);
     replacedPath(id, 'added');
   }
-  // the lanterns
-  for (const l of FOREST_DESIGN.lanterns) addDecor({ leg: 4, id: decorId(), kind: 'stoneLantern', pos: { x: l.x, y: feetY(l.x, l.z), z: l.z }, yaw: 0, scale: 1, seed: Math.round(Math.abs(l.x * 131 + l.z * 17)) % 100_000, tag: l.lit ? 'forest-lantern-lit' : 'forest-lantern-dark' });
+  // the lanterns: beside the trail as it runs now — one the curve has come too near steps back from it
+  const beside = (x: number, z: number): { x: number; z: number } => {
+    const clear = F.trailWidth / 2 + 0.85;
+    for (let k = 0; k < 20; k++) {
+      let best = { d: Infinity, x: 0, z: 0 };
+      for (const p of line.values()) for (const q of p) { const d = Math.hypot(q[0] - x, q[1] - z); if (d < best.d) best = { d, x: q[0], z: q[1] }; }
+      if (best.d >= clear) break;
+      const f = best.d > 1e-6 ? (clear + 0.02 - best.d) / best.d : 1;
+      x = r3(x + (x - best.x) * f);
+      z = r3(z + (z - best.z) * f);
+    }
+    return { x, z };
+  };
+  for (const l of FOREST_DESIGN.lanterns) {
+    const q = beside(l.x, l.z);
+    addDecor({ leg: 4, id: decorId(), kind: 'stoneLantern', pos: { x: q.x, y: feetY(q.x, q.z), z: q.z }, yaw: 0, scale: 1, seed: Math.round(Math.abs(l.x * 131 + l.z * 17)) % 100_000, tag: l.lit ? 'forest-lantern-lit' : 'forest-lantern-dark' });
+  }
   // the glade's checkpoint (16, "the forest clearing": moved, id kept)
   const cp16 = level.checkpoints.find((c) => c.name === 'the forest clearing' && !c.shrine);
   if (cp16) {
@@ -464,7 +516,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       trailHalf: F.trailHalf,
       // (the user: thick bamboo off the trails slows him — `shared/growth.ts` reads it: everything off the trails, clearings and glade)
       denseOffTrail: true,
-      clearings: [...FOREST_DESIGN.nodes.filter((n) => n.kind !== 'glade'), ...FOREST_DESIGN.opens].map((n) => ({ pos: { x: n.x, y: feetY(n.x, n.z), z: n.z }, radius: n.r })),
+      clearings: [...FOREST_DESIGN.nodes.filter((n) => n.kind !== 'glade').map((n) => ({ x: at.get(n.id)![0], z: at.get(n.id)![1], r: n.r })), ...FOREST_DESIGN.opens].map((n) => ({ pos: { x: n.x, y: feetY(n.x, n.z), z: n.z }, radius: n.r })),
       glades: [{ pos: { x: GLADE.x, y: feetY(GLADE.x, GLADE.z), z: GLADE.z }, radius: GLADE.r }],
     },
   ];

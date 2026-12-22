@@ -1,6 +1,7 @@
 // THE LIT WAY through the bigger bamboo valley (the user's map): from the stair's top, past the lantern glade, over the river,
 // up the slope on the east bank, back over the second bridge to the village. On the built level, seeds 1–3:
 //  - the way is one chain of lit trails, start to village, and it goes where the map says: both bridges, the climb between them;
+//  - it is one flowing curve, no turn tighter than 5 m, the joins of its pieces included;
 //  - it lies on the finished ground: every point's height is the ground's (or the deck's), and nothing stands across it;
 //  - the camps' places are open and nearly level; every lantern stands clear of every trail, dry, on the ground;
 //  - THE REAL PLAYER walks all of it, both ways (`driveRoute`).
@@ -14,6 +15,7 @@ import { createPlayer } from '../../mechanics/player';
 import { driveRoute } from '../../poc/world/routeDriver';
 import { buildJourney } from '../ascent/journey';
 import { FOREST_DESIGN } from './forestHunt.design';
+import { evenly, turnRadius } from './smoothWay';
 
 const node = (id: string) => FOREST_DESIGN.nodes.find((n) => n.id === id)!;
 const segDist = (x: number, z: number, a: { x: number; z: number }, b: { x: number; z: number }) => {
@@ -41,13 +43,23 @@ describe("the lit way through the bamboo valley", () => {
         expect(t?.lit, `${a} → ${b}`).toBe(true);
         const p = L.paths!.find((q) => q.id === `forest-trail-${t!.a}-${t!.b}`)!;
         const pts = t!.a === a ? p.points : [...p.points].reverse();
-        expect(Math.hypot(pts[0].x - node(a).x, pts[0].z - node(a).z), `${a} → ${b} starts at ${a}`).toBeLessThan(0.01);
+        // (each piece begins exactly where the last one ends, by its node)
+        expect(Math.hypot(pts[0].x - node(a).x, pts[0].z - node(a).z), `${a} → ${b} starts by ${a}`).toBeLessThan(3.5);
+        if (i) expect([pts[0].x, pts[0].z]).toEqual([way[way.length - 1].x, way[way.length - 1].z]);
         way.push(...pts.slice(i ? 1 : 0).map((q) => ({ ...q, deck: !!t!.bridge })));
       }
       const order = (id: string) => W.indexOf(id as never);
       expect(order('G')).toBeLessThan(order('B1W'));
       expect(node('B1W').x < 70 && node('B1E').x > 80 && node('E1').z < 658 && node('E2').z > 658 && node('B2E').x > 80 && node('B2W').x < 70).toBe(true);
       expect(node('E2').z).toBeLessThan(node('B2E').z);
+
+      // ONE FLOWING CURVE (the user: "path could be a bit smoother here"): no turn tighter than 5 m anywhere on it, the places
+      // where two pieces meet included — so the inside edge, half a width in, stays round
+      const line = evenly(way.map((q): [number, number] => [q.x, q.z]), 1);
+      for (let i = 2; i < line.length - 2; i++) {
+        const r = turnRadius(line[i - 2], line[i], line[i + 2]);
+        if (r < 5) problems.push(`a ${r.toFixed(1)} m turn at ${at(line[i][0], line[i][1])}`);
+      }
 
       // on the ground, nothing across it
       for (let i = 0; i + 1 < way.length; i++) {
