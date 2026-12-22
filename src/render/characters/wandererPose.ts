@@ -31,6 +31,7 @@ export class Wanderer {
   private age = 0;
   private yieldWeight = 1;
   private chase = false;
+  private brakeHold = 0;
   private readonly pelvisRest = new T.Quaternion();
   private readonly spineRest = new T.Quaternion();
   private readonly hipsTurn = new T.Quaternion();
@@ -92,10 +93,15 @@ export class Wanderer {
     this.deflect(v, dt);
     const settle = v.anim === 'windup' && v.telegraph === 'rush';
     const chasing = v.anim === 'sprint' || v.anim === 'skid';
-    this.chase = chasing || (settle && !this.discontinuous && this.chase);
+    // The decision after braking can leave one neutral tick before drawTell.
+    // Hold the planted pose there, not a drawn guard and a new walking step.
+    const holdPlant = v.anim === 'idle' && v.grounded && !v.footwork && !braced(v) &&
+      !this.discontinuous && this.brakeHold > 0;
+    this.brakeHold = v.anim === 'skid' ? 0.04 : holdPlant ? this.brakeHold - dt : 0;
+    this.chase = chasing || holdPlant || (settle && !this.discontinuous && this.chase);
     const brake = v.anim === 'skid' ? smoothstep(0, 1, v.animProgress) : 0;
     const sprint = chasing ? 1 - brake : 0;
-    const walk = this.striding(v) && v.grounded && v.footwork !== 'hop' && !(braced(v) && v.footwork === 'backstep');
+    const walk = !holdPlant && this.striding(v) && v.grounded && v.footwork !== 'hop' && !(braced(v) && v.footwork === 'backstep');
     if (walk) this.steps.update(v, dt, braced(v), sprint);
     else this.steps.reset();
     // A stationary catch gives ground on one foot. In retreat the stride
@@ -104,6 +110,8 @@ export class Wanderer {
     if (!this.parry.z) this.yieldWeight = yieldTarget;
     else this.yieldWeight += (yieldTarget - this.yieldWeight) * Math.min(1, dt * 20);
     const { x: side, y: high, z: catchWeight } = this.parry;
+    const moving = this.steps.moving * (1 - brake);
+    const sway = this.steps.sway * (1 - brake);
     const a = v.anim,
       p = v.animProgress;
     const { hood, arrow, bow, sword, armL, armR, handL, handR, hips } = r.parts;
@@ -159,10 +167,10 @@ export class Wanderer {
     if (hop || (v.grounded && (ready || low || slash || stagger))) {
       const spread = ready ? (1 - low) * (1 - slash) : 0;
       const tuck = hop ? Math.sin(Math.PI * step) * (a === 'jump' ? 1 : 0.43) : 0;
-      r.scene.position.x += 0.16 * this.steps.sway;
+      r.scene.position.x += 0.16 * sway;
       // Only the airborne chase rises and falls. In guard the knees absorb
       // the stride and the hat travels at a steady height.
-      r.scene.position.y += (0.23 * Math.abs(this.steps.sway) - 0.026) * sprint - 0.064 * this.steps.moving;
+      r.scene.position.y += (0.23 * Math.abs(sway) - 0.026) * sprint - 0.064 * moving;
       r.scene.position.y += 0.067 * high - 0.128 * wind;
       r.scene.position.x += 0.102 * side;
       r.scene.position.y -= 0.205 * low + 0.101 * slash + 0.08 * stagger + 0.089 * back + 0.074 * spread + 0.166 * press;
@@ -213,7 +221,7 @@ export class Wanderer {
         this.goal.z -= 0.187 * yieldFoot;
         this.goal.y += 0.063 * Math.sin(yieldFoot * Math.PI);
         this.rot.setFromAxisAngle(up, yaw + 0.28 * s * yieldFoot).multiply(this.pitch.setFromAxisAngle(xAxis, 2.106));
-        this.pole.set(s * (1.11 - 0.91 * this.steps.moving), 0.1, 1).applyAxisAngle(up, bearing);
+        this.pole.set(s * (1.11 - 0.91 * moving), 0.1, 1).applyAxisAngle(up, bearing);
         contacts.solve(ankle, this.goal, true, this.pole, this.rot);
       }
       if (bearing) {
@@ -227,7 +235,7 @@ export class Wanderer {
     if (!throwing && a !== 'hurt') {
       this.goal.setFromMatrixPosition(hat);
       hat
-        .makeRotationZ(0.139 + 0.072 * wind - 0.211 * stagger - 0.17 * this.steps.sway)
+        .makeRotationZ(0.139 + 0.072 * wind - 0.211 * stagger - 0.17 * sway)
         .multiply(this.turn.makeRotationX(0.111 + 0.37 * sprint + 0.34 * wind + 0.153 * open - 0.25 * stagger))
         .scale(this.axis.setScalar(0.442))
         .setPosition(this.goal);

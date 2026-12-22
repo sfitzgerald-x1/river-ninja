@@ -405,6 +405,36 @@ it('chases low with the katana sheathed, brakes and settles without redrawing', 
   rig.dispose();
 });
 
+it.each([30, 60, 120])('holds both sandals and sheathed blade through the idle tick after braking at %i Hz', (hz) => {
+  const rig = new Rig(library, 'ninja', 'wanderer');
+  const pos = new Vector3(), vel = new Vector3();
+  const ankles = () => [rig.parts.footR, rig.parts.footL].map(foot => new Vector3().setFromMatrixPosition(foot.parent!.matrixWorld));
+  for (const draw of [true, false]) {
+    let last;
+    for (let i = 0; i < 0.3 * hz; i++) {
+      const p = i / (0.3 * hz);
+      vel.z = 12.5 * (1 - p);
+      pos.addScaledVector(vel, 1 / hz);
+      last = sample(rig, 'skid', p, { pos, vel, guard: 'open' }, 1 / hz);
+    }
+    const planted = ankles();
+    for (let i = 0; i < hz / 60; i++) {
+      const pause = sample(rig, 'idle', 0, { pos, guard: 'deflect' }, 1 / hz);
+      expect(rig.drawn).toBe(false);
+      expect(Math.abs(pause.height - last!.height)).toBeLessThan(0.02);
+      ankles().forEach((ankle, j) => expect(ankle.distanceTo(planted[j])).toBeLessThan(0.02));
+    }
+    if (draw) {
+      sample(rig, 'windup', 0, { pos, telegraph: 'rush' }, 1 / hz);
+      expect(rig.drawn).toBe(false);
+    } else {
+      for (let i = 0; i < hz / 10; i++) sample(rig, 'idle', 0, { pos, guard: 'deflect' }, 1 / hz);
+      expect(rig.drawn).toBe(true);
+    }
+  }
+  rig.dispose();
+});
+
 it.each([30, 60, 120])('locks one supporting sandal through a circle, reversal and half-steps at %i Hz', (hz) => {
   const rig = new Rig(library, 'ninja', 'wanderer');
   const axis = new Vector3(0, 1, 0);
