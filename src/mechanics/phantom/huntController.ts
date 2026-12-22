@@ -66,6 +66,8 @@ export interface Hunter extends Actor {
   huntStandingAt(t: number): boolean;
   /** (R3) its strike on him has not yet resolved (its tell or its leap) */
   huntTelling(): boolean;
+  /** in a strike of its own on him, its recovery included */
+  huntInStrikeAt(t: number): boolean;
   /** (HUNT_LULL) would it see or hear him now from where it stands, by the ordinary notice rules? It learns nothing by being asked */
   huntNotices(ctx: SimContext, p: Actor): boolean;
   /** how its last marked strike ended: 'cut' (its cut resolved), 'his' (his applied hit ended it), 'other'; null while open */
@@ -310,7 +312,7 @@ export class HuntController {
     let near = false;
     for (const a of ctx.actors) {
       const post = a.kind === 'player' ? undefined : this.posted.get(a.id);
-      if (!post || !a.alive() || a.awareness() !== 'alert') continue;
+      if (!post || a.hp() <= 0 || a.awareness() !== 'alert') continue; // (living: one that has only vanished for a moment too)
       this.others++;
       near ||= dXZ(p.pos, post) <= HUNT_PAUSE.near + 1e-9;
     }
@@ -330,6 +332,10 @@ export class HuntController {
     // the glade's truce by WHERE HE STANDS — only for a hit with no source (his own blow); a projectile's hit is judged by
     // where it was released (gladeThrown), never by where he stands when it lands (the reviewer's re-check of fb197e4d)
     if (!bySource && this.sheltered(p, this.clock)) return true;
+    // (HUNT_PAUSE) the one hit that wakes it stands; from then on, while there is no room for its answer, none lands
+    if (this.waits(h) || ((this.others >= HUNT_PAUSE.onHim || this.resting()) && this.queuedByHim.has(h))) return true;
+    // (a sleeper struck from outside the bounds would answer at once, as an ordinary ambusher: not in his rest, nor as a sixth)
+    if ((this.resting() || this.others >= HUNT_PAUSE.onHim) && h.huntRole() === 'asleep' && !this.isInside(p)) return true;
     if (this.isInside(p) || h.huntAnswering() || h.huntRole() !== 'asleep') return false;
     const q = h.huntPosNow();
     return Math.hypot(p.pos.x - q.x, p.pos.z - q.z) > HUNT.answerRange + 1e-9;
@@ -376,12 +382,27 @@ export class HuntController {
   /** Is the truce broken at `t` (a hit of his damaged or woke a member within HUNT_TRUCE.breakFor s)? */
   truceBroken(t: number): boolean {
     // (R4) broken until 4 s after his last qualifying hit AND no owed answer is outstanding
-    return t < this.truceUntil - 1e-9 || this.owed !== null || this.handOff;
+    return t < this.truceUntil - 1e-9 || (this.owed !== null && !this.owed.waited) || (this.handOff && !this.handWaited);
   }
   /** (R3) A WAKE IS ANSWERED: a hit of his that woke a member owes him ONE answer — a strike by `by` (the one he woke, else
    *  the nearest awake member) that may start despite the lull and the wave's count; `told` once its telegraph opened;
    *  resolved when that strike has (its cut played out, landed, dodged, missed or cancelled) or nobody awake is left */
-  private owed: { by: Hunter; told: boolean } | null = null;
+  /** `waited`: it had to wait for room (HUNT_PAUSE): from then on it never breaks the glade's truce and is not collected there */
+  private owed: { by: Hunter; told: boolean; waited?: boolean } | null = null;
+  private handWaited = false;
+  /** (HUNT_PAUSE) the owed answer waits: as many as may be on him are on him already */
+  private owedWaits = false;
+  /** (HUNT_PAUSE.resume) he died; he is back since the last step; until then he is left alone */
+  private fell = false;
+  private cameBack = false;
+  private restUntil = -Infinity;
+  private resting(): boolean {
+    return this.clock < this.restUntil - 1e-9;
+  }
+  /** (HUNT_PAUSE) a hunter that may not join them: it waits as a shadow, can neither hurt nor be hurt, and does not follow him out */
+  private waits(h: Hunter): boolean {
+    return h.huntRole() === 'shadow' && !h.huntInStrikeAt(this.clock) && (this.others >= HUNT_PAUSE.onHim || this.resting() || (this.owedWaits && this.owed?.by === h));
+  }
   /** (R3) the members by id (his hits name their target) */
   private readonly byId = new Map<number, Hunter>();
   /** when his NEXT blow is judged (the next step's time): a member's view (`untargetable`) reads it, so the flag says
@@ -412,6 +433,7 @@ export class HuntController {
    *  hand-off: still outstanding (no 'restored' over it). With no living member at all it is dropped at once. */
   private handOff = false;
   private beginHandOff(living: readonly Hunter[]): void {
+    this.handWaited = !!this.owed?.waited; // (the same debt, whoever holds it)
     this.owed = null;
     this.handOff = living.some((h) => h.huntLiving());
   }
@@ -419,7 +441,7 @@ export class HuntController {
     if (!this.handOff) return;
     this.handOff = false;
     const next = living.filter((h) => h.huntLiving() && h.huntRole() !== 'asleep').sort((a, b) => (c ? dXZ(a.pos, c) - dXZ(b.pos, c) : 0) || a.id - b.id)[0];
-    this.owed = next ? { by: next, told: false } : null;
+    this.owed = next ? { by: next, told: false, waited: this.handWaited } : null;
     // dropped (nobody awake to answer): the interval closes on this very step if its `until` has passed — after the
     // wakes that decided it, still before any strike (the one case 'restored' follows the step's notices)
     if (!this.owed) this.restoreIfDue(ctx);
@@ -436,6 +458,7 @@ export class HuntController {
     this.wakeBreaks.clear();
     this.pendingBroken = [];
     this.owed = null;
+    this.owedWaits = false;
     this.handOff = false;
   }
   /** Is he (his bounds' centre) inside a glade now? */
@@ -455,6 +478,12 @@ export class HuntController {
     this.clock = ctx.time;
     this.lastDt = ctx.dt;
     for (const [id, t0] of this.gladeSources) if (ctx.time - t0 > HuntController.SOURCE_LIFE) this.gladeSources.delete(id);
+    // (stepping out of the ink — a death's respawn, a loaded save, a start — he is not on his feet yet: the rest counts from its end)
+    if (this.cameBack || (ctx.player as { spawning?: boolean } | null)?.spawning) {
+      this.cameBack = false;
+      this.restUntil = ctx.time + ctx.dt + HUNT_PAUSE.resume; // (it is still so on this step: from the next on)
+      this.pauseUntil = Math.max(this.pauseUntil, this.restUntil); // (a camp's rest still running: the longer of the two)
+    }
     this.playerId = ctx.player?.id ?? -1;
     this.pRef = ctx.player ?? null;
     // (the queued 'broken's of last step's hits, in order: after their `hit`, before this step's END checks and wakes)
@@ -463,12 +492,14 @@ export class HuntController {
     if (!this.listening) {
       this.listening = true;
       ctx.events.on('playerDied', () => {
-        this.died = true;
+        this.died = this.fell = true;
         this.clearTruce();
       });
       ctx.events.on('playerRespawn' as never, () => {
         this.owed = null; // (the stricter rule (iii): a respawn clears the debt — NOT the truce: a hazard return that is not a
         this.handOff = false; //  death leaves the broken interval running to its `until`, closed by 'restored' as usual)
+        if (this.fell) this.cameBack = true; // (after a death: the rest, from the next step on; a hazard return is none)
+        this.fell = false;
       });
     }
     if (!this.keeper) {
@@ -498,7 +529,7 @@ export class HuntController {
       this.died = false;
       if (reason) {
         // (FROM OUTSIDE (b)) a LEFT end: a hunter he hurt within the answer window answers him instead of going home
-        for (const h of living) if (h.huntRole() !== 'asleep') reason === 'left' && h.huntHitRecently(ctx.time) ? h.huntBeginAnswer(ctx) : h.huntHome(ctx);
+        for (const h of living) if (h.huntRole() !== 'asleep') reason === 'left' && h.huntHitRecently(ctx.time) && !this.waits(h) ? h.huntBeginAnswer(ctx) : h.huntHome(ctx);
         this.active = false;
         this.lastTell = null;
         this.phase = 'wave';
@@ -542,8 +573,8 @@ export class HuntController {
     // none: it is over), and it ends no sooner than `rest` s after the pause
     const near = this.fightsOthers(ctx, p);
     if (near) this.pauseUntil = ctx.time + ctx.dt + HUNT_PAUSE.rest; // (it is still so on this step: from the next on)
-    if ((near || !this.slots()) && this.phase === 'wave') {
-      this.phase = 'lull'; // (or so many are on him from farther off that no hunter may join them: until one is free)
+    if ((near || !this.slots() || ctx.time < this.pauseUntil - 1e-9) && this.phase === 'wave') {
+      this.phase = 'lull'; // (or so many are on him from farther off that no hunter may join them; or he left the bounds and is back before `rest` is over)
       this.lullFrom = this.waveStarts > 0 && this.lastTell ? this.lastTell.t : ctx.time - HUNT.waves.lull;
       this.lullTravel = this.lullGain = 0;
       if (this.active) this.stats.lulls++;
@@ -647,15 +678,31 @@ export class HuntController {
     // (THE PAUSE) others have joined in from farther off: no more strikers than there is room for; an open warning finishes
     if (this.phase === 'wave' && this.others) {
       const on = living.filter((h) => h.huntRole() === 'striker' && h !== answerer).sort((a, b) => Number(a.huntTelling()) - Number(b.huntTelling()) || b.id - a.id);
-      for (const h of on.slice(0, Math.max(0, on.length - this.slots()))) h.huntFallBack(ctx, null);
+      const keep = Math.min(this.slots(), HUNT_PAUSE.onHim - this.others - Number(answerer?.huntRole() === 'striker'));
+      for (const h of on.slice(0, Math.max(0, on.length - Math.max(0, keep)))) h.huntFallBack(ctx, null);
     }
     // (R3) the answerer strikes: a shadow owing it is promoted at once (an ordinary marked arrival), lull or not
-    if (answerer && !this.owed!.told && answerer.huntRole() === 'shadow' && p) answerer.huntPromote(ctx);
+    // (HUNT_PAUSE) — but never as one too many on him: it waits for room (that many are alert to him meanwhile: the hunt is never quiet then,
+    //  so only its end takes the debt), and while he is in a glade; a warning that has begun runs its course, whoever joins in
+    this.owedWaits = false;
+    const on = this.others && this.others + living.filter((h) => h.huntRole() === 'striker' && h !== answerer).length;
+    // (warned already: it gives up its place as any other does, and its cut comes)
+    if (answerer && this.owed!.told && on >= HUNT_PAUSE.onHim && answerer.huntRole() === 'striker') answerer.huntFallBack(ctx, null);
+    if (answerer && !this.owed!.told && p) {
+      const inShelter = !!this.owed!.waited && !!c && this.ground.glade(c.x, c.z) !== null;
+      if (on < HUNT_PAUSE.onHim && !this.resting() && !inShelter) {
+        if (answerer.huntRole() === 'shadow') answerer.huntPromote(ctx);
+      } else if (!answerer.huntTelling()) {
+        if (answerer.huntRole() === 'striker') answerer.huntFallBack(ctx, null);
+        this.owedWaits = this.owed!.waited = true;
+      }
+    }
 
     // 5. SLOTS (shadows promoted by ordinary marked arrivals) and SHADOWS (drawn in the band around him)
     if (p && c && !gladeNow && this.phase === 'wave') {
       let strikers = living.filter((h) => h.huntRole() === 'striker').length;
-      const shadows = living.filter((h) => h.huntRole() === 'shadow').sort((a, b) => dXZ(a.pos, c) - dXZ(b.pos, c) || a.id - b.id);
+      // (never the one whose owed strike waits: an ordinary place is no way round it)
+      const shadows = living.filter((h) => h.huntRole() === 'shadow' && !(this.owedWaits && this.owed?.by === h)).sort((a, b) => dXZ(a.pos, c) - dXZ(b.pos, c) || a.id - b.id);
       while (strikers < this.slots() && shadows.length) {
         shadows.shift()!.huntPromote(ctx);
         this.stats.promotions++;
