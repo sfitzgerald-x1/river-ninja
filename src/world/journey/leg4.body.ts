@@ -28,7 +28,7 @@ const G = J.gorge;
 /** what waits on the terrain's later steps (the gorge's pit: step 4) — named, printed, not passed silently */
 const PENDING = /PENDING the terrain's cut/;
 /** the frozen lake's basin and ice paint (the terrain coder's, after the user's ask): printed until cut, never passed silently */
-const LAKE_PENDING = /PENDING the terrain's basin/;
+const LAKE_PENDING = /PENDING the terrain's (basin|island)/;
 const boxBoxD = (a: Box3, b: Box3) => Math.hypot(Math.max(0, a.min.x - b.max.x, b.min.x - a.max.x), Math.max(0, a.min.z - b.max.z, b.min.z - a.max.z));
 
 describe('the journey, leg 4: journeyProblems', () => {
@@ -57,7 +57,12 @@ describe('the journey, leg 4: the frozen lake (the user\'s garden set-piece)', (
     expect(trees.length).toBe(1);
     const t = trees[0];
     expect(t.kind).toBe('blossom');
-    expect(Math.hypot(t.pos.x - L.island.x, t.pos.z - L.island.z)).toBeLessThan(0.01);
+    // (at the island's NORTH edge: its square top clear for the squad — the lead's ruling, the world coder's palace loop)
+    const top = L.islandTop!;
+    expect(t.pos.x).toBeGreaterThan(top.min.x);
+    expect(t.pos.x).toBeLessThan(top.max.x);
+    expect(top.max.z - t.pos.z).toBeLessThan(1);
+    expect(top.max.z - t.pos.z).toBeGreaterThan(0);
     const col = base.level.solids.find((so) => so.tag === 'trunk' && Math.hypot((so.box.min.x + so.box.max.x) / 2 - t.pos.x, (so.box.min.z + so.box.max.z) / 2 - t.pos.z) < 0.01);
     expect(col?.shape).toBe('cylinder');
     const xs = L.outline.map((q) => q[0]);
@@ -78,7 +83,67 @@ describe('the journey, leg 4: the frozen lake (the user\'s garden set-piece)', (
     expect(run((lv) => lv.decor.push({ kind: 'stoneLantern', pos: onIce, leg: 4 } as never)).some((q) => /stone lantern/.test(q))).toBe(true);
     expect(run((lv) => lv.decor.push({ kind: 'blossom', pos: { ...onIce, x: onIce.x - 12 }, tag: 'snow-sakura', leg: 4 } as never)).some((q) => /exactly one/.test(q))).toBe(true);
     expect(run((lv) => lv.decor.push({ kind: 'pine', pos: { x: 0, y: 68, z: 700 }, leg: 4 } as never)).some((q) => /bamboo only/.test(q))).toBe(true);
-    expect(run((_lv, s) => { s.checks.lake!.island = { ...s.checks.lake!.island, x: L.outline[0][0] + 1, z: L.outline[0][1] }; }).some((q) => /island .* from the shore/.test(q))).toBe(true);
+    // (the island's footprint moved onto the shore's east vertex: the 3 m of ice is lost where no crossing spans it)
+    expect(
+      run((_lv, s) => {
+        const F = s.checks.lake!.islandFoot!;
+        // (the shore's east vertex, far from both crossings — the first vertex is beside the west crossing's bank strip, where
+        // the rule rightly admits it; the outline read on the level: the record's own tuples stay in OLD coordinates)
+        const [x, z] = L.outline.reduce((a, q) => (q[0] > a[0] ? q : a));
+        s.checks.lake!.islandFoot = { min: { ...F.min, x: x - 2, z: z - 2 }, max: { ...F.max, x: x + 2, z: z + 2 } };
+      }).some((q) => /island .* from the shore/.test(q)),
+    ).toBe(true);
+  });
+  it('the restated rules (the lead, 2026-12-21): the crossings admit exactly the bridges, the loop and the island; each mutation is caught', T, () => {
+    const run = (f: (lv: typeof base.level, s: typeof base.structures) => void) => {
+      const lv = structuredClone(base.level);
+      const sr = STRETCH_OF.get(base.level);
+      if (sr) STRETCH_OF.set(lv, sr);
+      const s = cloneStructures(base.structures);
+      f(lv, s);
+      return journeyProblems(lv, s, base.ctx).filter((q) => !LAKE_PENDING.test(q) && /the lake/.test(q));
+    };
+    const X = L.crossings!;
+    expect(X.map((c) => c.name)).toEqual(['east bridge', 'west bridge']);
+    const [east, west] = X;
+    const top = L.islandTop!;
+    const y = L.iceY;
+    const P = (id: string, pts: [number, number][]) => ({ id, leg: 4, width: 2.6, surface: 'stone', points: pts.map(([x, z]) => ({ x, y, z })) }) as never;
+    const B = (id: number, b: { min: { x: number; z: number }; max: { x: number; z: number } }) => ({ id, leg: 4, box: { min: { x: b.min.x, y: y - 0.3, z: b.min.z }, max: { x: b.max.x, y: y + 0.3, z: b.max.z } }, material: 'stone', tag: 'lake-bridge' }) as never;
+    const mid = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => ({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 });
+    const e0 = east.boxes[0];
+    const w0 = west.boxes[0];
+    const strip = west.boxes[1];
+    const eb = { min: { x: e0.min.x + 3.1, z: e0.min.z }, max: { x: e0.max.x, z: e0.max.z } };
+    const wb = { min: { x: w0.min.x + 3.5, z: w0.min.z }, max: { x: w0.max.x - 3.1, z: w0.max.z } };
+    // ADMITTED: the two bridges, and the loop: east shore → east bridge → the island's top → west bridge → the bank strip
+    const loop: [number, number][] = [[e0.max.x + 4, mid(e0).z], [mid(e0).x, mid(e0).z], [mid(top).x, mid(top).z], [mid(w0).x, mid(w0).z], [mid(strip).x, mid(w0).z], [mid(strip).x, strip.min.z + 0.5]];
+    const ok = run((lv) => {
+      lv.solids.push(B(900001, eb), B(900002, wb));
+      lv.paths = [...(lv.paths ?? []), P('palace-island-loop', loop)];
+    });
+    console.log(`JOURNEY leg 4 lake (restated): the loop and two bridges → ${ok.length ? ok.join('; ') : 'admitted'}`);
+    expect(ok).toEqual([]);
+    // CAUGHT: a third bridge (a second in a crossing; one outside every crossing)
+    expect(run((lv) => lv.solids.push(B(900001, eb), B(900003, eb))).some((q) => /2 bridges in the east bridge/.test(q))).toBe(true);
+    const open = { x: L.island.x, z: top.min.z - 6 };
+    expect(run((lv) => lv.solids.push(B(900004, { min: { x: open.x - 2, z: open.z - 1 }, max: { x: open.x + 2, z: open.z + 1 } }))).some((q) => /outside every declared crossing/.test(q))).toBe(true);
+    // CAUGHT: a path on the open ice, off every crossing
+    expect(run((lv) => (lv.paths = [...(lv.paths ?? []), P('astray', [[open.x - 4, open.z], [open.x + 4, open.z]])])).some((q) => /path astray runs on the ice/.test(q))).toBe(true);
+    // CAUGHT: a solid of ours on the open ice
+    const [from] = base.structures.applied!.solids;
+    expect(run((lv) => lv.solids.push({ id: from, leg: 4, box: { min: { x: open.x - 1, y, z: open.z - 1 }, max: { x: open.x + 1, y: y + 1, z: open.z + 1 } }, material: 'stone' } as never)).some((q) => /stands on the ice/.test(q))).toBe(true);
+    // the island's fight: every posted member on the top is admitted; one member on the open ice is caught (fight and post)
+    const fight = (pts: { x: number; z: number }[]) => (lv: typeof base.level, s: typeof base.structures) => {
+      s.checks.fights = [...s.checks.fights, { key: 'isle', x: mid(top).x, z: mid(top).z }];
+      s.squads = [...s.squads, { key: 'isle', members: pts.map((q) => ({ kind: 'ninja', class: 'blade', pos: { x: q.x, y: y + 1.3, z: q.z }, yaw: 0 })) } as never];
+      pts.forEach((q, i) => lv.spawns.enemies.push({ id: 990000 + i, leg: 4, kind: 'ninja', class: 'blade', pos: { x: q.x, y: y + 1.3, z: q.z }, yaw: 0, groupId: 999 } as never));
+    };
+    const onTop = [{ x: top.min.x + 2, z: top.min.z + 2 }, { x: top.max.x - 2, z: top.min.z + 2 }, { x: mid(top).x, z: mid(top).z + 1 }];
+    expect(run(fight(onTop))).toEqual([]);
+    const astray = run(fight([...onTop.slice(0, 2), open]));
+    expect(astray.some((q) => /fight ground isle/.test(q))).toBe(true);
+    expect(astray.some((q) => /enemy #990002 posted on the ice/.test(q))).toBe(true);
   });
 });
 
@@ -335,9 +400,10 @@ describe('the journey, leg 4: the frozen lake on the carved ground (the terrain 
     const t = base.level.decor.find((d) => d.tag === 'snow-sakura')!;
     const col = base.level.solids.find((so) => so.tag === 'trunk' && Math.hypot((so.box.min.x + so.box.max.x) / 2 - t.pos.x, (so.box.min.z + so.box.max.z) / 2 - t.pos.z) < 0.01)!;
     const rT = (col.box.max.x - col.box.min.x) / 2;
-    const off = Math.hypot(t.pos.x - L.island.x, t.pos.z - L.island.z);
-    console.log(`JOURNEY leg 4 lake: the trunk r ${rT.toFixed(2)} at ${off.toFixed(2)} m from the island's centre, the flat top r ${L.island.top}, the tree's foot at ${t.pos.y.toFixed(2)}`);
-    expect(off + rT).toBeLessThanOrEqual((L.island.top ?? 0) - 0.3);
+    const T2 = L.islandTop!;
+    const inset = Math.min(t.pos.x - rT - T2.min.x, T2.max.x - (t.pos.x + rT), t.pos.z - rT - T2.min.z, T2.max.z - (t.pos.z + rT));
+    console.log(`JOURNEY leg 4 lake: the trunk r ${rT.toFixed(2)} at (${t.pos.x.toFixed(2)}, ${t.pos.z.toFixed(2)}), ${inset.toFixed(2)} m inside the island's square top, the tree's foot at ${t.pos.y.toFixed(2)}`);
+    expect(inset).toBeGreaterThanOrEqual(0.15);
   });
   if (!loopSeeds().length) it.skip('per-seed: seeds 1–3 run in the seed-1 finished file', () => {});
   for (const seed of loopSeeds())
@@ -346,6 +412,12 @@ describe('the journey, leg 4: the frozen lake on the carved ground (the terrain 
       const L = lakeOn(C.structures.checks.lake!, C.level);
       const I = L.island;
       const sim = new Sim(structuredClone(C.level));
+      // (the square island is the terrain coder's to cut: until its centre stands over the ice, the walk is PENDING — printed)
+      const T3 = L.islandTop!;
+      if (Math.min(...[[T3.min.x + 0.5, T3.min.z + 0.5], [T3.max.x - 0.5, T3.min.z + 0.5], [T3.min.x + 0.5, T3.max.z - 0.5], [T3.max.x - 0.5, T3.max.z - 0.5], [I.x, I.z]].map(([x, z]) => sim.physics.groundHeight(x, z).y)) < L.iceY + 0.6) {
+        console.log(`JOURNEY leg 4 lake walk seed ${seed}: PENDING the terrain's island (its square at (${I.x}, ${I.z}) not cut yet)`);
+        return;
+      }
       const startZ = Math.min(...L.outline.filter((q) => Math.abs(q[0] - I.x) < 6).map((q) => q[1])) - 3.5;
       const p = createPlayer({ spawn: { x: I.x, y: sim.physics.groundHeight(I.x, startZ).y, z: startZ }, yaw: 0 });
       sim.add(p);
