@@ -17,6 +17,7 @@ import * as THREE from 'three';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
 import { prepareNav, squadsOf } from '../mechanics/enemies';
+import { isEnemyActor } from '../mechanics/shared/enemy';
 import { rememberAuthoredZones } from '../mechanics/archer';
 import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
@@ -34,6 +35,7 @@ const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === '
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { ThresholdHeal } from './threshold';
+import { GateKeepers } from './gateKeepers';
 import { BossPowers } from './bossPowers';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, searchReturnPose, shrinesOf } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
@@ -98,7 +100,7 @@ const loaded: RunSave | null = NEW_RUN ? null : store.load();
 const savedRun = loaded && provenWins(loaded, level);
 // barred gates (Level.barredGates): bars solid from here, so neither the shrine of a run carried onto today's map nor a resume
 // pose is ever validated inside one; the saved run's lifted gates start open. Null on a level without any: nothing below runs.
-const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedRun ? (savedRun.opened ?? []) : undefined }) : null;
+const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedRun ? (savedRun.opened ?? []) : undefined, putBack: (id, woken) => putKeeperBack(id, woken) }) : null;
 // the map has had a big update since this run was saved (mapEdition.ts): the level is built for "Continue" (the run carried
 // onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive)
 const editions = editionsOf(store.key.level);
@@ -163,6 +165,8 @@ if (saved) powers.resume(saved, player);
 // the full heal at the Shogun's doors (BarredGate.heal): it hears every lift, so it is built before barred.restore()
 const thresholdHeal = new ThresholdHeal(level, sim.events, sim.physics);
 components.spawnEnemies(sim, level);
+// the line and the marks for a gate's keepers, once he has reached it (BarredGate.keepers)
+const keepers = new GateKeepers(barred?.keeperGates() ?? [], () => sim.actors, sim.physics, saved?.reached);
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 await bootStage('planting the forest…', BOOT.scene);
 prepareNav(sim.physics);
@@ -456,10 +460,11 @@ function buildSave(): RunSave {
     beaten: [...beaten],
     rung: [],
     abilities: powers.abilities(),
-    killed: persistableKilled(killedIds, groups, fights.beaten),
+    killed: persistableKilled(new Set([...killedIds, ...keepers.fallenIds()]), groups, fights.beaten), // (a keeper however he died)
     counted: r.counted,
     spent: [...spentIds].sort((a, b) => a - b),
     ...(barred ? { opened: barred.openedIds() } : {}),
+    ...(keepers.reachedIds().length ? { reached: keepers.reachedIds() } : {}),
     savedAt: 0,
     shape: levelShape(level),
     edition: currentEdition(editions),
@@ -539,6 +544,30 @@ function respawnUnbeatenGroups(si: SimContext['input']): void {
     emitDisengage: (d) => sim.events.emit('bossDisengaged', d),
     spawnFresh: () => components.spawnSome(sim, level, loadSpawns.filter((s) => spawnIds.has(s.id)).map((s) => ({ ...s, pos: { ...s.pos } }))),
   });
+}
+
+/** A gate's keeper who is lost (fallen through the world, stuck, or cut off from his post) comes back to it, fresh, by the
+ *  respawn a resume uses. Alert if he had been woken, or with the player within 20 m of the post; else asleep. */
+function putKeeperBack(id: number, woken: boolean): boolean {
+  const s = loadSpawns.find((e) => e.id === id);
+  const pos = s && searchReturnPose(sim.physics, s.pos);
+  if (!s || !pos) return false;
+  const ctx = sim.context(emptyInput(), FIXED_DT);
+  const squads = squadsOf(sim.physics);
+  replaceGroups<SimContext, Actor>(sim, new Set([id]), new Set(), [], ctx, {
+    release: (one) => {
+      for (const sq of squads) {
+        sq.release(one);
+        sq.members.delete(one);
+      }
+    },
+    emitDisengage: () => undefined,
+    spawnFresh: () => components.spawnSome(sim, level, [{ ...s, pos: { ...pos } }]),
+  });
+  prevPos.delete(id); // (drawn at his post at once, not sliding there)
+  const back = sim.actors.find((a) => a.id === id);
+  if (back && isEnemyActor(back) && (woken || Math.hypot(player.pos.x - pos.x, player.pos.z - pos.z) <= 20)) back.notice(ctx, { ...player.pos }, 'group');
+  return !!back;
 }
 
 /** After the death beat: back at the last shrine reached (or the run's spawn), abilities kept, fully restored. */
@@ -727,6 +756,7 @@ const loop = new Loop({
     if (run.takeResume()) resumeAfterDeath(si);
     gates.step();
     barred?.step(); // after the resume, so it judges the roster as it now stands
+    if (keepers.any && keepers.step({ pos: player.pos, alive: player.alive() }, stepDt)) saveDue = true; // (after the gates)
     // after the gates' lifts (`barredGate` is emitted before `gateHeal`); never in a spawn-in or the death beat
     thresholdHeal.step(player, { grounded: player.view().grounded, spawning: spawnT > 0 || run.falling, inFight: inBossFight(), beaten: fights.beaten });
     if (saveDue) {
@@ -764,6 +794,7 @@ const loop = new Loop({
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
+    if (keepers.any) hv.keepers = runEnded ? null : keepers.view(views);
     if (pv) hv.player = pv; // before the touch layer: its first-encounter hints read the player and nearby actors
     if (!runEnded) touch.update(hv, views);
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
