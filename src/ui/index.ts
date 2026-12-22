@@ -8,6 +8,7 @@ import { crescent, streak } from '../render/vfx/brush';
 import { PortalWarnings } from '../render/vfx/portals';
 import { CueQueue } from './cues';
 import { drawCues, pauseSheet } from './controls';
+import { PhaseHint } from './phaseHint';
 import { usesTouchControls } from './touch/hints';
 import { flashDenied } from './touch';
 import { Danger } from './danger';
@@ -298,6 +299,8 @@ export class InkHud implements Hud {
   private run = new RunInk();
   private rewards = new Rewards();
   /** Kill-earned heart pips: the new pip's bloom, its line, and the stroke toward the next. */
+  /** The reminder at the collapsed bridge that he can Phase as he runs. */
+  private phaseHint = new PhaseHint();
   readonly hearts = new Hearts();
   private cues: CueQueue;
   constructor(storageKey?: string) { this.cues = new CueQueue(storageKey); }
@@ -323,7 +326,7 @@ export class InkHud implements Hud {
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
       ...this.cues.attach(bus),
-      ...this.card.attach(bus),
+      ...this.card.attach(bus), ...this.phaseHint.attach(bus),
       ...this.hearts.attach(bus),
       bus.on('bossEngaged', e => {
         // A hold that ran out before this event (between renders) has ended first: it is not cancelled.
@@ -405,7 +408,7 @@ export class InkHud implements Hud {
     this.pair = Math.max(0, this.pair - dt / 0.58);
     this.focus = Math.max(0, this.focus - dt * 4);
     if (!hud.paused) {
-      this.run.update(dt); this.phaseTime = Math.max(0, this.phaseTime - dt); this.beatTime = Math.max(0, this.beatTime - dt);
+      this.phaseHint.update(dt); this.run.update(dt); this.phaseTime = Math.max(0, this.phaseTime - dt); this.beatTime = Math.max(0, this.beatTime - dt);
     }
     // A two-stage boss's armour breaking: the bars crack and change over from that moment.
     const stage = hud.boss?.stage;
@@ -416,7 +419,7 @@ export class InkHud implements Hud {
     this.danger.update(dt, hud);
     this.rewards.update(dt, hud);
     this.hearts.update(dt, hud.run?.uniqueKills);
-    this.cues.update(dt, hud);
+    this.cues.update(dt, hud, this.phaseHint.showing);
     if (this.review !== undefined) { this.card.force(this.review); this.review = undefined; }
     this.card.update(dt, hud, this.run.announcing);
   }
@@ -531,7 +534,9 @@ export class InkHud implements Hud {
       : v.boss ?? (this.pendingEnd >= 0 && this.lastBossFor === this.pendingEnd ? this.lastBoss : null);
     if (boss) bossBar(c, width, height, boss, this.phase, this.phaseTime, this.crack, v.mouseLocked === undefined);
     // Touch has its own contextual prompts. Desktop lessons can still be queued (or inferred from abilities).
-    if (!this.run.touch) drawCues(c, width, height, this.cues, v);
+    // The bridge's reminder has the captions' place while it shows (no enemy is near him then).
+    if (!this.run.touch && !this.phaseHint.showing) drawCues(c, width, height, this.cues, v);
+    this.phaseHint.draw(c, width, height, this.run.touch);
     c.restore();
   }
 }
