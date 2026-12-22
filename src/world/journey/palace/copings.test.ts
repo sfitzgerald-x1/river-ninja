@@ -9,6 +9,7 @@ import { terrainFromFn } from '../../../core/terrain';
 import { rig } from '../../../mechanics/player/testkit';
 import { buildJourney } from '../../ascent/journey';
 import { capExitProblems, slideTopProblems } from '../../slideTop';
+import { NORTH_LIFT_OF } from '../../northLift';
 import { longForm } from '../mode';
 import { COPING, COPINGS_OF, copable, GATE1_CAPS_OF } from './copings';
 import { withoutSplinters } from './forecourt';
@@ -62,8 +63,11 @@ for (const seed of SEEDS)
       // (every other solid as it was, in its place, with its id)
       const mine = new Set(P.map((q) => q.wall.id));
       const [now, old] = [withoutSplinters(L), withoutSplinters(bare)];
-      expect(now.slice(0, old.length).map((s) => s.id)).toEqual(old.map((s) => s.id));
-      expect(now.slice(0, old.length).filter((s) => !mine.has(s.id))).toEqual(old.filter((s) => !mine.has(s.id)));
+      // (what is built after them, the new valley's stables, with its ids that much further on)
+      const caps = new Set(P.map((q) => q.cap.id)), last = Math.max(...caps);
+      const rest = now.filter((s) => !caps.has(s.id)).map((s) => (s.id > last ? { ...s, id: s.id - caps.size } : s));
+      expect(rest.map((s) => s.id)).toEqual(old.map((s) => s.id));
+      expect(rest.filter((s) => !mine.has(s.id))).toEqual(old.filter((s) => !mine.has(s.id)));
       expect(now.length).toBe(old.length + P.length);
       expect(slideTopProblems(L)).toEqual([]);
       expect(capExitProblems(L, ph)).toEqual([]);
@@ -222,12 +226,13 @@ describe('the thick gatehouse tops', () => {
   it('five of them stand over the walls beside them (81 and 86.8); of the other high barriers only the sanmon’s lintel is as wide, and that ends in a slide-off piece (gate1Top.test.ts)', () => {
     // (#2313 on seed 1, 2.8 m deep, stays at 80: 8.5 m over the highest top he can stand on within 40 m, yard wall #2167 at 71.5; the palace
     //  owner, by the lead's 8.2 m)
-    const sanmon = (s: Solid) => s.tag === 'lintel' && s.box.min.x <= 24.98 && s.box.max.x >= 31.02 && s.box.min.z === 787.8 && s.box.max.z === 790.6 && s.box.max.y === 79.7; // (24.98 … 31.02, or on over the round posts beside it to the yard wall's ends)
-    const L = buildJourney(1);
-    const thick = L.solids.filter((s) => ['court-wall', 'yard-wall', 'gatehouse', 'lintel'].includes(s.tag ?? '') && s.box.min.z >= 780 && s.box.max.y > 79.5 && !s.slideTop && Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) > 1.5 && !sanmon(s));
+    const L = buildJourney(1), dy = NORTH_LIFT_OF.get(L)?.dy ?? 0; // (the new valley raises the whole palace)
+    const at = (y: number, s: Solid) => Math.abs(s.box.max.y - y - dy) < 1e-6;
+    const sanmon = (s: Solid) => s.tag === 'lintel' && s.box.min.x <= 24.98 && s.box.max.x >= 31.02 && s.box.min.z === 787.8 && s.box.max.z === 790.6 && at(79.7, s); // (24.98 … 31.02, or on over the round posts beside it to the yard wall's ends)
+    const thick = L.solids.filter((s) => ['court-wall', 'yard-wall', 'gatehouse', 'lintel'].includes(s.tag ?? '') && s.box.min.z >= 780 && s.box.max.y > 79.5 + dy && !s.slideTop && Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) > 1.5 && !sanmon(s));
     expect(L.solids.filter(sanmon).length).toBe(1);
     console.log(`COPINGS thick: ${thick.map((s) => `#${s.id} ${s.tag} x ${s.box.min.x}…${s.box.max.x} z ${s.box.min.z}…${s.box.max.z} top ${s.box.max.y}`).join(' | ')}`);
-    expect(thick.filter((s) => s.box.max.y !== LADDER.thickGd && s.box.max.y !== LADDER.thickG3).map((s) => `#${s.id} ${s.tag} top ${s.box.max.y}`)).toEqual([]);
-    expect(thick.map((s) => s.box.max.y).sort()).toEqual([81, 81, 86.8, 86.8, 86.8]);
+    expect(thick.filter((s) => !at(LADDER.thickGd, s) && !at(LADDER.thickG3, s)).map((s) => `#${s.id} ${s.tag} top ${s.box.max.y}`)).toEqual([]);
+    expect(thick.map((s) => Math.round((s.box.max.y - dy) * 1000) / 1000).sort()).toEqual([81, 81, 86.8, 86.8, 86.8]);
   }, T);
 });
