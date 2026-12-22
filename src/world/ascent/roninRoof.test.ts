@@ -52,6 +52,19 @@ const MOVES: [string, number, Action[]][] = [
   ['still', 0, []], ['crouched', 0, ['sneak']],
   ['sprint to the court', 0, ['forward', 'sprint']], ['sprint out', Math.PI, ['forward', 'sprint']], ['sprint east', Math.PI / 2, ['forward', 'sprint']], ['sprint west', -Math.PI / 2, ['forward', 'sprint']],
 ];
+/** the stones that really stopped HIM: a `capStop` the physics reports for his own step (his own position object; every probe of the
+ *  game's uses a copy), by solid id, since the last call */
+function capStops(r: ReturnType<typeof rig>): () => number[] {
+  const ph = r.sim.physics, real = ph.moveAndCollide.bind(ph);
+  let ids: number[] = [];
+  ph.moveAndCollide = (body, dt, opts) => {
+    const c = real(body, dt, opts);
+    if (c.capStop && body.pos === r.p.pos) ids.push(c.capStop.id);
+    return c;
+  };
+  return () => { const out = ids; ids = []; return out; };
+}
+const copings = (L: Level) => new Set(L.solids.filter((q) => q.tag === RONIN_ROOF.tag).map((q) => q.id));
 interface Drop { at: string; x: number; z: number; rest: boolean; touched: boolean; first: { x: number; y: number; z: number } | null; end: { x: number; y: number; z: number } }
 /** let go over the roof with his seal shut, no idle ticks first; the keys are held until he first leaves the roof
  *  (let go 1 m over it and falling at 14 m/s, so that he comes down on the spot from the air with every move left: set down under 0.8 m the motor treats him as placed on it, sheds him and takes the double jump and the dash — the Movement Audit) */
@@ -62,6 +75,7 @@ function drops(L: Level): Drop[] {
     const r = rig({ x, y: R.top + RONIN_ROOF.coping + RONIN_ROOF.rib + 1, z }, { yaw, settle: 0, level: alone(L), ...(phase ? { combat: phaseKit() } : {}) });
     const gates = new GateController(r.sim, { swing: true });
     r.p.vel.y = -14;
+    const stops = capStops(r), stone = copings(L);
     let touched = false;
     let first: Drop['first'] = null;
     let still = 0;
@@ -72,7 +86,7 @@ function drops(L: Level): Drop[] {
       gates.step();
       const p = r.p.pos;
       if (p.y < R.top - 0.2) off = true;
-      if (!off && [0, RONIN_ROOF.coping, RONIN_ROOF.coping + RONIN_ROOF.rib].some((h) => Math.abs(p.y - R.top - h) < 0.03)) touched = true;
+      if (stops().some((id) => stone.has(id))) touched = true;
       // (at rest: a quarter of a second on the roof without moving)
       still = !off && Math.hypot(r.p.vel.x, r.p.vel.y, r.p.vel.z) < 0.05 ? still + 1 : 0;
       if (still >= 15) rest = true;
@@ -132,9 +146,12 @@ describe('the Hollow Ronin’s gatehouse roof is no place to stand', () => {
         const by = (k: string) => d.filter((q) => q.first && where(q.first) === k);
         console.log(`RONIN ROOF seed ${seed}: ${d.length} drops: ${d.filter((q) => q.rest).length} rest; first outside ${by('outside').length}, in the court ${by('court').length}, on its wall ${by('wall').length}, elsewhere ${by('elsewhere').length}; without the coping ${was} rest`);
         expect(d.filter((q) => q.rest).map(say)).toEqual([]);
-        // (and the row means something only if they do come down on it)
-        console.log(`RONIN ROOF seed ${seed}: ${d.filter((q) => q.touched).length} of ${d.length} drops touch the stone`);
-        expect(d.filter((q) => q.touched).length).toBeGreaterThan(d.length * 0.9);
+        // (and each of them really comes down on it: the physics stops him on one of the two coping stones. Any that slides past is listed
+        //  here by its place and its input, never allowed as a number)
+        expect(copings(L).size).toBe(2);
+        const past = d.filter((q) => !q.touched).map((q) => q.at);
+        console.log(`RONIN ROOF seed ${seed}: ${d.length - past.length} of ${d.length} drops are stopped by a coping stone; past it: ${past.join(' | ') || 'none'}`);
+        expect(past).toEqual([]);
         expect(was).toBeGreaterThan(d.length / 4);
         expect(d.filter((q) => !q.first).map(say)).toEqual([]);
         // (the slide Sol found is real, and tested, not assumed)
@@ -201,11 +218,14 @@ describe('the Hollow Ronin’s gatehouse roof is no place to stand', () => {
           for (const phase of [false, true]) for (const x of [R.x0 + 0.3, (R.x0 + R.x1) / 2, R.x1 - 0.6]) for (const z of [R.z0 + 0.2, mid, R.z1 - 0.1]) for (const yaw of [1.0, 1.2, 1.4, 1.57]) for (const speed of [0, 12.5]) {
             // (`press`: ticks after the touch; null: only to find the touch)
             const go = (touch: number, press: number | null, dash: number): number => {
-              const r = rig({ x, y: cap + RONIN_ROOF.rib + 0.9, z }, { yaw, settle: 0, level: alone(l), ...(phase ? { combat: phaseKit() } : {}) });
+              // (falling at 14 m/s from as far back as he travels on the way, so that he comes down on (x, z) itself)
+              const up = RONIN_ROOF.rib + 0.9, back = (speed * up) / 14;
+              const r = rig({ x: x - Math.sin(yaw) * back, y: cap + up, z: z - Math.cos(yaw) * back }, { yaw, settle: 0, level: alone(l), ...(phase ? { combat: phaseKit() } : {}) });
               new GateController(r.sim, { swing: true });
-              Object.assign(r.p.vel, { x: Math.sin(yaw) * speed, z: Math.cos(yaw) * speed });
+              Object.assign(r.p.vel, { x: Math.sin(yaw) * speed, y: -14, z: Math.cos(yaw) * speed });
               const at = press === null ? Infinity : Math.max(0, touch + press);
               let last = r.p.pos.y;
+              const stops = capStops(r), stone = copings(l);
               for (let i = 0; i < 260; i++) {
                 const pressed: Action[] = [];
                 if (i >= at && (i - at) % 9 === 0) pressed.push('jump');
@@ -214,7 +234,12 @@ describe('the Hollow Ronin’s gatehouse roof is no place to stand', () => {
                 r.step({ yaw, down: i >= at ? ['forward', 'sprint', 'jump'] : ['forward', 'sprint'], pressed });
                 const y = r.p.pos.y;
                 // (the touch: he is on the roof's top, or on the rib's, and has stopped falling)
-                if (press === null) { if (i > 1 && (r.p.motor.grounded || y > last - 1e-4 || y < cap - 0.1)) return i; last = y; continue; }
+                if (press === null) {
+                  if (stone.size ? stops().some((id) => stone.has(id)) : i > 1 && (r.p.motor.grounded || y > last - 1e-4)) return i;
+                  if (y < cap - 0.5) throw new Error(`he comes down past the roof from (${x.toFixed(1)}, ${z.toFixed(1)}), yaw ${yaw}, at ${speed} m/s`);
+                  last = y;
+                  continue;
+                }
                 if (i >= at) rise = Math.max(rise, y - cap);
                 if (y > 60) far = Math.max(far, r.p.pos.x);
                 if (r.p.motor.grounded && r.p.pos.x > 62 && y > 62) { landed++; break; }
