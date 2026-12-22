@@ -26,6 +26,8 @@ import { InkWorldRenderer } from '../render/world';
 import { buildAscent, buildJourney } from '../world';
 import { FALLS_HILL_ON } from '../world/fallsHill';
 import { SUMMER_TOWN, SUMMER_TOWN_ON } from '../world/journey/summerTown';
+import { SUMMER_WOOD_ON } from '../world/journey/summerWood';
+import { RING_GROUND_ON } from '../world/ringGround';
 import { makeTestLevel } from '../core/testLevel';
 import { InkHud } from '../ui';
 
@@ -55,6 +57,8 @@ export function chooseLevel(q: URLSearchParams): Level {
   SUMMER_TOWN.shut.clear();
   if (town === 'shut') SUMMER_TOWN.shut.add('main').add('exit');
   FALLS_HILL_ON.on = SUMMER_TOWN_ON.on; // (the real cliff by the falls camp; the plain slab stays off)
+  RING_GROUND_ON.on = SUMMER_TOWN_ON.on; // (the ground round the ring: the wall's rule, and the trail's floor)
+  SUMMER_WOOD_ON.on = SUMMER_TOWN_ON.on && q.get('wood') === '1'; // (`&wood=1`: the summer maze outside, its camps with it)
   return levelOf(q) === 'journey' ? buildJourney(s) : buildAscent(s);
 }
 
