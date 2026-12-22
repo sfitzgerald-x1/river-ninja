@@ -131,3 +131,22 @@ describe('a layout edited in place builds what a fresh copy of it builds (Sol on
       expect(diff(warm, cold)).toEqual([]);
     });
 });
+
+// THE RIVER VALLEY's MODULE DATA EDITED IN PLACE (Sol on #475, the last case): the valley's keep-out sites (`valleySites`, read by
+// the landform pass) were memoised across builds; MAIN_ROUTE moved 40 m between two builds left the first build's route keep-out
+// (72 heights and solids, zones and decor different). A warm build after the edit must equal a cold one in a fresh module state.
+describe("the river valley's route edited in place builds what a fresh module builds (Sol on #475)", () => {
+  it('MAIN_ROUTE[0] moved 40 m, the landform pass on', { timeout: 1_800_000 }, async () => {
+    const build = async (warm: boolean) => {
+      vi.resetModules();
+      const { buildRiverValley, MAIN_ROUTE } = await import('./riverValley');
+      const { valleyLandforms } = await import('./landforms');
+      const opts = { landforms: valleyLandforms };
+      if (warm) buildRiverValley(1, opts);
+      MAIN_ROUTE[0].x += 40;
+      return records(buildRiverValley(1, opts));
+    };
+    const warm = await build(true), cold = await build(false);
+    expect(diff(warm, cold)).toEqual([]);
+  });
+});
