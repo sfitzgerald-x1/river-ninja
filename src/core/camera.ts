@@ -92,8 +92,9 @@ const GATE = { beam: 3.62, half: 3.62, top: 5.08, tips: 0.48, deep: 0.345 } as c
 const UNDER = { clear: 0.9, near: 1.2, far: 5, above: 0.6 } as const;
 /** His feet this high over a gate's foot (m): he is on top of the gates (they are 4.76 m high; a double jump from the road
  *  reaches 3.83), and this low: under them again. `glide`: s the lens takes from one side of the beams to the other. From `stands`
- *  down to `falls` he is dropping off, and the beams beside him no longer hold the lens near. */
-const OVER = { on: 4.4, off: 3.9, glide: 0.4, stands: 4.6, falls: 4.2 } as const;
+ *  down to `falls` he is dropping off, and the beams beside him no longer hold the lens near. `pull`: m/s at which they bring it
+ *  nearer at most (0.55 m in a frame at 60 Hz). */
+const OVER = { on: 4.4, off: 3.9, glide: 0.4, stands: 4.6, falls: 4.2, pull: 33 } as const;
 
 /**
  * The camera under the rows of gates ('torii' decor tagged 'tunnel'), for `FollowOptions.headroom`. Only a gate's posts are
@@ -226,6 +227,9 @@ export class ThirdPersonCamera implements CameraRig {
   private over: number | null = null;
   /** Its distance while the gates' beams hold it nearer than `currentDist`, and while it eases out again (null: they do not). */
   private held: number | null = null;
+  /** The distance and the pitch of the last frame (null: none yet, he was just set down). */
+  private shown: number | null = null;
+  private looked = 0;
 
   /** Apply look deltas (mouse pixels or stick * dt * speed). */
   look(dx: number, dy: number): void {
@@ -314,9 +318,21 @@ export class ThirdPersonCamera implements CameraRig {
       const least = this.minDistance * 0.5, flat = Math.max(0.01, Math.hypot(fwd.x, fwd.z));
       if (room.reach(st.x, target.y, st.z, 0) >= Math.hypot(off, least)) {
         // from the point the shoulder turns round: at `m` along the line the lens is hypot(off, m * flat) away from it
-        const rho = room.reach(st.x, target.y, st.z, fwd.y / flat);
-        const limit = Math.max(least, Math.sqrt(Math.max(0, rho * rho - off * off)) / flat);
-        if (limit < d) d += (limit - d) * s * smoothstep(OVER.falls, OVER.stands, room.above(feet.x, feet.y, feet.z));
+        const limitAt = (sink: number, level: number): number => {
+          const rho = room.reach(st.x, target.y, st.z, sink / level);
+          return Math.max(least, Math.sqrt(Math.max(0, rho * rho - off * off)) / level);
+        };
+        const limit = limitAt(fwd.y, flat);
+        if (limit < d) {
+          let to = d + (limit - d) * s * smoothstep(OVER.falls, OVER.stands, room.above(feet.x, feet.y, feet.z));
+          // the limit can shrink by metres in a frame: he catches the edge of a beam and pulls himself up, he lands. The lens glides
+          // there. What his own look up takes off it comes at once, for there the lens must follow the mouse
+          if (this.shown !== null && to < this.shown) {
+            const before = this.looked === this.pitch ? limit : Math.min(this.distance, limitAt(Math.sin(this.looked), Math.max(0.01, Math.cos(this.looked))));
+            to = Math.max(to, this.shown - OVER.pull * dt - Math.max(0, before - limit));
+          }
+          d = Math.min(d, to);
+        }
       }
     }
     // held nearer by them it eases out again like anything else that held it; in, it goes at once
@@ -327,6 +343,8 @@ export class ThirdPersonCamera implements CameraRig {
       else d = this.held;
     }
     this.position = eye(d);
+    this.shown = d;
+    this.looked = this.pitch;
   }
 
   /** Snap (no smoothing) — use on spawn / respawn. */
@@ -338,6 +356,7 @@ export class ThirdPersonCamera implements CameraRig {
     this.over = null;
     this.held = null;
     this.follow(feet, 1, null);
+    this.shown = null;
   }
 
   /** The rig's unobstructed eye position at its full `distance` (what `follow` raycasts toward from `target` before

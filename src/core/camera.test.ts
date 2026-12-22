@@ -180,6 +180,40 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
     for (const q of hop) expect(q.over).toBeLessThan(3.02);
   });
 
+  it('he falls short of a beam, catches its edge and pulls himself up: the beams bring the lens nearer in a glide, not at once', () => {
+    let out = 0, nearer = 0;
+    // a row with one empty place (gate 12): he stands on gate 11, jumps, falls short of gate 13 and catches it
+    const gap = tunnelHeadroom(gates.filter((_, i) => i !== 12))!, from = gates[11].pos, to = gates[13].pos;
+    for (const short of [0.5, 0.8]) for (const low of [3.7, 4.1]) for (const pitch of [0.07, 0.1, 0.15]) for (const zoom of [6.5, 12]) for (const speed of [4, 12, 20]) {
+      const caught = to.z - short, feet = Array.from({ length: 160 }, (_, i) => {
+        if (i < 30) return { x: 0, y: from.y + 5.1, z: from.z };
+        if (i < 78) return { x: 0, y: from.y + 5.1 + 2.2 * (1 - ((i - 54) / 24) ** 2), z: from.z + ((caught - from.z) * (i - 30)) / 48 };
+        // (the last of the fall, three frames at the edge, and up)
+        const up = i < 84 ? from.y + 5.1 + ((to.y + low - from.y - 5.1) * (i - 77)) / 7 : to.y + Math.min(5.1, low + (Math.max(0, i - 87) * speed) / 60);
+        return { x: 0, y: up, z: up < to.y + 5.1 ? caught : to.z };
+      });
+      // (along the line he looks along: how far the lens is lowered under the beams at the same time does not count)
+      const cam = new ThirdPersonCamera(), dist = (): number => Math.hypot(cam.position.x - cam.target.x, cam.position.z - cam.target.z) / Math.cos(pitch);
+      cam.pitch = pitch;
+      cam.distance = zoom;
+      cam.snap(feet[0], 0);
+      let was = dist(), most = 0;
+      for (const [i, f] of feet.entries()) {
+        cam.follow(f, 1 / 60, null, { headroom: gap });
+        const now = dist();
+        // (from the catch on: what the jump before it does to the lens is another matter)
+        if (i > 77) most = Math.max(most, was - now);
+        if (i === 87 && now > zoom - 2) out++;
+        was = now;
+      }
+      if (was < zoom - 2) nearer++;
+      // (33 m/s: 0.55 m in a frame)
+      expect.soft(most, `${short} m short, caught at ${low} m, pitch ${pitch}, zoom ${zoom}, ${speed} m/s up`).toBeLessThan(0.551);
+    }
+    expect(out, 'places where the lens is out when he catches the edge').toBeGreaterThan(20);
+    expect(nearer, 'places where the beams then bring it nearer').toBeGreaterThan(20);
+  });
+
   const world = (...solids: Partial<Solid>[]): PhysicsWorld => new PhysicsWorld({ terrain: terrainFromFn(-50, -50, 2, 51, 51, () => 0), solids: solids.map((s, i) => ({ material: 'wood', ...s, id: i + 1 }) as Solid), zones: [], rivers: [], bounds: box3(-50, -10, -50, 50, 50, 50) } as unknown as Level);
   const gateAt = (z: number): typeof room => tunnelHeadroom([{ ...gates[0], pos: { x: 0, y: 0, z } }])!;
 
