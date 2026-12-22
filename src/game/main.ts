@@ -558,7 +558,7 @@ function stepShrines(): void {
 
 /** The world as it stood at the last save point (worldReset.ts), before he is put there. */
 function rewind(si: SimContext['input']): void {
-  resetWorld<SimContext, Actor>(sim, point, worldSpawns, groups, fights.beaten, [...fights.engaged].map(([fortId, enemyId]) => ({ fortId, enemyId })), sim.context(si, FIXED_DT), {
+  const back = resetWorld<SimContext, Actor>(sim, point, worldSpawns, groups, fights.beaten, [...fights.engaged].map(([fortId, enemyId]) => ({ fortId, enemyId })), sim.context(si, FIXED_DT), {
     forget: () => {
       forgetSquads(sim.physics); // (a sprung ambush, held tokens, known bodies)
       dropInFlightProjectiles(sim); // nothing released in the previous life lands in this one
@@ -570,6 +570,7 @@ function rewind(si: SimContext['input']): void {
     spawn: (spawns) => components.spawnSome(sim, level, spawns),
     settle: () => barred?.restore(),
   });
+  components.forgetKills(back); // a stealth kill or a finisher on one who came back heals him again (score and hearts: never twice)
   killedIds.clear();
   for (const id of point.killed) killedIds.add(id);
   spentIds.clear();

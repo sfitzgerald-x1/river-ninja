@@ -2,15 +2,16 @@
 // and caches in the game's order (main.ts). Every row looks at the world after a death AND after a reload: they must be the same.
 import { describe, expect, it } from 'vitest';
 import { BarredGates, LIFT_CLEAR_S } from '../core/barredGates';
-import type { Actor, BarredGate, EnemySpawn, GameEvents, Level, SimContext } from '../core/contract';
+import type { Action, Actor, BarredGate, EnemySpawn, GameEvents, Level, SimContext } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
-import { emptyInput } from '../core/input';
+import { emptyInput, scriptedInput } from '../core/input';
 import { box3, type Vec3 } from '../core/math';
 import { Sim } from '../core/sim';
 import { terrainFromFn } from '../core/terrain';
 import { forgetSquads, prepareNav } from '../mechanics/enemies';
 import type { Player } from '../mechanics/player';
 import { fireField } from '../mechanics/shared/fire';
+import { REWARD } from '../mechanics/shared/tuning';
 import { buildJourney } from '../world';
 import { GateKeepers } from './gateKeepers';
 import { Pickups } from './pickups';
@@ -91,6 +92,7 @@ function page(saved: RunSave | null = null, level = makeLevel()) {
       spawn: (s) => components.spawnSome(sim, level, s),
       settle: () => barred.restore(),
     });
+    components.forgetKills(back);
     killed.clear(); spent.clear();
     for (const id of point.killed) killed.add(id);
     for (const id of point.spent) spent.add(id);
@@ -211,6 +213,28 @@ describe('a death takes the world back to the last save point, exactly as a relo
     p.rewind();
     expect(on).toBe(true);
     for (let i = 0; i < 60; i++) { p.run(); expect(p.enemy(201)!.awareness()).toBe('unaware'); }
+  });
+
+  it('a stealth kill on one who came back heals him again; on one who is dead from before the shrine there is nobody to kill', { timeout: 120_000 }, () => {
+    const p = page();
+    const heals: GameEvents['heal'][] = [];
+    p.sim.events.on('heal', (e) => heals.push(e));
+    const stealthKill = () => {
+      p.run(1.5);
+      p.strike(p.player, 2);
+      p.run(1.5);
+      p.go(v(60, -101.8)); // behind 201, who looks the other way
+      const held = (n: number, pressed: Action[] = []) => { for (let i = 0; i < n; i++) p.sim.step(scriptedInput(['sneak'], pressed), FIXED_DT); };
+      held(15);
+      held(1, ['attack']);
+      held(120);
+      expect(p.enemy(201)!.hp()).toBe(0);
+    };
+    p.go(SHRINE);
+    stealthKill();
+    p.die();
+    stealthKill();
+    expect(heals.filter((e) => e.source === 'assassination')).toEqual([{ amount: REWARD.stealth.heal[0], source: 'assassination' }, { amount: REWARD.stealth.heal[0], source: 'assassination' }]);
   });
 
   it('before the first shrine: back to the start of the run', { timeout: 120_000 }, () => {
