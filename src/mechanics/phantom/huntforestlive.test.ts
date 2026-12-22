@@ -1,4 +1,4 @@
-// THE FOREST LIVE DRIVER: the REAL player with randomised REAL inputs on the REAL hunters' forest (`buildJourney(1)`, its 48
+// THE FOREST LIVE DRIVER: the REAL player with randomised REAL inputs on the REAL hunters' forest (`buildJourney(1)`, its 38
 // authored hunters), watched every tick — huntlive.test.ts's observer (fixture fields) on the ground the user plays. The
 // camera is the game's own chase camera (ThirdPersonCamera, steered and followed every step), because the hunters read it
 // to choose where they appear; the player and the camera are checked to be where they should be on every tick.
@@ -16,7 +16,7 @@
 //       stalking shadow never holds him, not for one tick (two controls: a targetable hunter's block is seen, an
 //       untargetable one's is a fault);
 //   (g) his own hits on hunters are applied or refused as the truce says.
-// PLAIN CASES, the same observer on: the lit trail to the exit; a straight sprint through the bamboo; resting in the
+// PLAIN CASES, the same observer on: the lit trail out of the hunt; a straight sprint through the bamboo; resting in the
 // glade; fighting back.
 //   npx vitest run src/mechanics/phantom/huntforestlive.test.ts --maxWorkers=1
 // Longer: HUNTFOREST=full (seeds 1–12 × 6,000 ticks × both activation modes); or HF_SEEDS, HF_TICKS,
@@ -30,12 +30,10 @@ import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
 import { FOREST_DESIGN } from '../../world/journey/forestHunt.design';
 import { FOREST_HUNT } from '../../world/journey/forestHunt';
-import { createArcher } from '../archer';
 import { boxInWedge, facingWedge } from '../shared/hitbox';
 import { MOVE, PHANTOM } from '../shared/tuning';
 import { insidePolygon } from './hunt';
 import { huntWorldReal, traceOf } from './huntkit';
-import { stubShuriken } from '../shared/testing/stubs';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const ENV = (globalThis as unknown as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
@@ -64,14 +62,20 @@ const MAP = (() => {
     return n;
   };
   const glade = hunt.glades![0];
-  // the lit trail, entry to exit, along its drawn lines
+  // the lit trail as it is BUILT (one smoothed curve, cut at its nodes: `Level.paths`), from the entry to where it leaves the hunt
   const trail: { x: number; z: number }[] = [];
-  for (let i = 0; i + 1 < FOREST_DESIGN.litWay.length; i++) {
+  walk: for (let i = 0; i + 1 < FOREST_DESIGN.litWay.length; i++) {
     const a = FOREST_DESIGN.litWay[i], b = FOREST_DESIGN.litWay[i + 1];
     const t = FOREST_DESIGN.trails.find((q) => (q.a === a && q.b === b) || (q.a === b && q.b === a))!;
-    for (const [x, z] of t.a === a ? t.pts : [...t.pts].reverse()) if (!trail.length || Math.hypot(trail[trail.length - 1].x - x, trail[trail.length - 1].z - z) > 0.3) trail.push({ x, z });
+    const pts = level.paths!.find((q) => q.id === `forest-trail-${t.a}-${t.b}`)!.points;
+    for (const { x, z } of t.a === a ? pts : [...pts].reverse()) {
+      if (trail.length > 20 && !insidePolygon(hunt.bounds, x, z)) break walk;
+      if (!trail.length || Math.hypot(trail[trail.length - 1].x - x, trail[trail.length - 1].z - z) > 0.3) trail.push({ x, z });
+    }
   }
-  const archer = level.spawns.enemies.find((e) => e.class === 'archer' && Math.hypot(e.pos.x - 53, e.pos.z - 697) < 2)!;
+  const west = FOREST_DESIGN.nodes.filter((n) => n.kind !== 'glade' && n.x < 60 && insidePolygon(hunt.bounds, n.x, n.z));
+  // (the first point of the way that is within 25 m of the glade)
+  const short = trail.find((q) => Math.hypot(q.x - glade.pos.x, q.z - glade.pos.z) < 25)!;
   return {
     level,
     hunt,
@@ -79,32 +83,29 @@ const MAP = (() => {
     glade,
     trail,
     /** how many hunters the design places, and the size of its one nest */
-    hunterCount: 48,
-    nestSize: 3,
+    hunterCount: 38,
+    nestSize: 0, // (every hunter of the wide valley is alone; a nest's case below is played again once there is one)
     /** the south entry (facing +Z), and a height its ground is surely above */
     entry: node('S0') as { x: number; z: number },
     entryAbove: 60,
     /** on the trail 25 m short of the glade, facing it; and a way from there through sleepers' hearing into the glade */
-    gladeApproach: { at: { x: -27, z: 619 }, yaw: -Math.PI / 2 },
-    wakeWay: [{ x: -20, z: 625 }, { x: -30, z: 628 }, { x: -44, z: 621 }, { x: glade.pos.x, z: glade.pos.z }],
-    /** straight sprints through the bamboo: name, from, to; `long`: the long form only */
+    gladeApproach: { at: short, yaw: Math.atan2(glade.pos.x - short.x, glade.pos.z - short.z) },
+    wakeWay: [{ x: -29, z: 622 }, { x: -32, z: 627 }, { x: -42, z: 622 }, { x: glade.pos.x, z: glade.pos.z }],
+    /** straight sprints through the bamboo on the west bank (the gorge lies east of it): name, from, to; `long`: the long form only */
     sprints: [
-      { name: 'entry to the east exit', from: node('S0'), to: node('X2'), long: false },
-      { name: 'entry to the west exit', from: node('S0'), to: node('X1'), long: false },
-      { name: 'up the west side', from: node('D1'), to: node('D7'), long: true },
+      { name: 'entry to the north-west', from: node('S0'), to: node('J13'), long: false },
+      { name: 'entry to the crossing\'s side', from: node('S0'), to: node('J17'), long: false },
+      { name: 'up the west side', from: node('J2'), to: node('J13'), long: true },
       { name: 'up the east side', from: node('D2'), to: node('J18'), long: true },
     ],
-    /** the ends of the random sprints: standable places in the forest's south and in its north */
-    south: FOREST_DESIGN.nodes.filter((n) => n.z < 600 && n.kind !== 'glade'),
-    north: FOREST_DESIGN.nodes.filter((n) => n.z > 640),
-    /** the archer beyond the north-east exit (outside the hunt), and the way out to him */
-    archer,
-    archerWay: { from: node('J18'), pts: [node('J19'), node('X2'), { x: node('X2').x + 6, z: 688 }, { x: archer.pos.x, z: archer.pos.z }] },
+    /** the ends of the random sprints: the west bank's places in the hunt's south and in its north */
+    south: west.filter((n) => n.z < 600),
+    north: west.filter((n) => n.z > 640),
   };
 })();
 // ====================================================================================================== (the map ends) ===
-const { level: L, hunt: HUNT_OF, glade: GLADE, hunters: HUNTERS, archer: ARCHER, entry: S0, trail: LIT } = MAP;
-/** the forest's own roster: the same level, only the hunt's members spawned, and the exit's archer beside them (the rest of the journey is far from it) */
+const { level: L, hunt: HUNT_OF, glade: GLADE, hunters: HUNTERS, entry: S0, trail: LIT } = MAP;
+/** the forest's own roster: the same level, only the hunt's members spawned (the rest of the journey is far from it) */
 const FOREST: Level = { ...L, spawns: { ...L.spawns, enemies: HUNTERS } };
 const GROUND = new PhysicsWorld(FOREST);
 const LIT_LENGTH = LIT.slice(1).reduce((d, q, i) => d + Math.hypot(q.x - LIT[i].x, q.z - LIT[i].z), 0);
@@ -169,7 +170,6 @@ class Watched {
     this.control = !!o.control;
     this.w = huntWorldReal(o.level ?? FOREST, { x: start.x, y: GROUND.groundHeight(start.x, start.z).y + 0.02, z: start.z }, yaw, { activation: o.activation ?? true, skip: o.skip });
     this.p = this.w.player;
-    if (!o.skip && !o.level) this.w.sim.add(createArcher(ARCHER, FOREST, { shuriken: stubShuriken }));
     this.p.bindEvents?.(this.w.sim.events);
     this.p.health.hp = this.p.health.max = o.hp ?? 400;
     for (const a of ['berserk', 'fire', 'phase']) this.p.combat?.grantAbility?.(a); // (the three skipped bosses' abilities, as the trial's link grants)
@@ -224,7 +224,7 @@ class Watched {
     ev.on('playerDamaged', (e: B) => (this.damageNow += e.amount));
     ev.on('enemyTelegraph', (e: B) => {
       this.tellAt.set(e.enemyId, this.tick);
-      if (!this.ids.has(e.enemyId)) return void this.count('archer tells');
+      if (!this.ids.has(e.enemyId)) return void this.count('tells by others');
       this.count('tells');
       const c = this.ctl();
       if (c && this.p.alive() && c.sheltered(this.p, this.w.sim.time)) this.v(`(a) a warning opened by #${e.enemyId} while he is sheltered`);
@@ -392,7 +392,7 @@ class Watched {
     }
     for (const x of this.hitsNow) {
       if (!this.ids.has(x.by)) {
-        this.count(x.by === ARCHER.id ? `archer hits (he ${inHunt(p.pos) ? 'inside' : 'outside'} the hunt)` : 'hits by others');
+        this.count('hits by others');
         const t0 = this.tellAt.get(x.by);
         if (t0 === undefined || this.tick - t0 > 300) this.v(`(b) hit by #${x.by}, no hunter, with no warning in the 5 s before`);
         continue;
@@ -631,7 +631,7 @@ describe.skipIf(!HUNTERS.length)("THE FOREST LIVE DRIVER: the real player on the
     ...(FULL || ENV.HF_WALK ? ([['walks', 0.49, Math.round((LIT_LENGTH / (MOVE.walkSpeed * 0.49) / FIXED_DT) * 1.3)]] as const) : []),
     ['runs', 1, 7_200],
   ] as const)
-    it(`PLAIN: he ${how} the lit trail from the entry to the exit`, () => {
+    it(`PLAIN: he ${how} the lit trail from the entry to where it leaves the hunt`, () => {
       const r = new Watched(`lit trail, he ${how}`, S0, 0);
       const next = follower(LIT);
       let to: { x: number; z: number } | null = null;
@@ -676,17 +676,6 @@ describe.skipIf(!HUNTERS.length)("THE FOREST LIVE DRIVER: the real player on the
     console.log(`[forest] ${LANES} random sprints: ${JSON.stringify(sum)} · VIOLATIONS ${bad.length}`);
     expect(bad).toEqual([]);
   }, 1_800_000);
-
-  it("PLAIN: he comes out by the north-east exit and runs up to the archer beyond it", () => {
-    const r = new Watched('the exit and its archer', MAP.archerWay.from, 0);
-    const way = follower(MAP.archerWay.pts);
-    let to: { x: number; z: number } | null;
-    while (r.tick < 1500 && (to = way(r.p.pos, 2))) r.step({ to });
-    for (let k = 0; k < 300; k++) r.step({});
-    r.finish();
-    console.log(r.line());
-    expect(r.violations).toEqual([]);
-  }, 600_000);
 
   it('PLAIN: he runs into the glade with the hunt awake and rests there 20 s: once the truce shelters him nothing opens and nothing lands', () => {
     const r = new Watched('rest in the glade', MAP.gladeApproach.at, MAP.gladeApproach.yaw);
@@ -763,7 +752,7 @@ describe.skipIf(!HUNTERS.length)("THE FOREST LIVE DRIVER: the real player on the
   const nest = HUNTERS.filter((e) => HUNTERS.filter((q) => q.groupId === e.groupId).length === MAP.nestSize);
   for (const [name, last] of [
     ['the last lone sleeper by the glade', near.slice(0, 1)],
-    ['the last nest of three', nest],
+    ...(nest.length ? ([['the last nest', nest]] as const) : []),
   ] as const)
     it(`THE LAST SLEEPERS DIE (${name}): the broken truce closes with 'restored', once, on the tick it clears`, () => {
       const c = { x: last.reduce((s, e) => s + e.pos.x, 0) / last.length, z: last.reduce((s, e) => s + e.pos.z, 0) / last.length };
