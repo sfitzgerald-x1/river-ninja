@@ -10,7 +10,7 @@ import { Sim } from '../core/sim';
 import { terrainFromFn } from '../core/terrain';
 import { createCombatKit } from '../mechanics/combat';
 import { createPlayer } from '../mechanics/player';
-import { BossFights, ShrineTracker, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
+import { BossFights, ShrineTracker, healAtShrine, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
 import { RunTracker } from './run';
 import { RunStore, applySaveToLevel, type LockManagerLike, type RunSave, type SaveStorage } from './runSave';
 
@@ -54,14 +54,20 @@ function boot(level: Level) {
   const run = new RunTracker(sim.events, () => player.id, () => '', () => 0, 2.2, { resumeOnDeath: true });
   const shrines = new ShrineTracker(shrinesOf(level));
   const fights = new BossFights();
-  return { sim, player, run, shrines, fights, respawns };
+  const heals: GameEvents['heal'][] = [];
+  sim.events.on('heal', (e) => heals.push(e));
+  /** Something that happens to him in the next step, before the shrines are looked at. */
+  const next: { hit: (() => void) | null } = { hit: null };
+  return { sim, player, run, shrines, fights, respawns, heals, next };
 }
 
 function step(g: ReturnType<typeof boot>, down: string[] = []): SimContext {
   const input = scriptedInput(down as never[]);
   const ctx = g.sim.step(input, FIXED_DT);
   g.run.step(FIXED_DT);
-  g.shrines.step({ pos: g.player.pos, alive: g.player.alive(), grounded: g.player.view().grounded }, g.fights.inFight(g.player.pos, [], () => false));
+  g.next.hit?.();
+  g.next.hit = null;
+  if (g.shrines.step({ pos: g.player.pos, alive: g.player.alive(), grounded: g.player.view().grounded }, g.fights.inFight(g.player.pos, [], () => false))) healAtShrine(g.player, g.sim.events);
   return ctx;
 }
 
@@ -177,5 +183,96 @@ describe('resume shrines, end to end (a level with a shrine: true checkpoint)', 
     expect(g.player.alive()).toBe(true);
     expect(dist(g.player.pos, SHRINE.pos)).toBeLessThan(5); // back beside the shrine …
     expect(dist(g.player.pos, { x: 0, z: -40 })).toBeGreaterThan(30); // … not down the road
+  });
+});
+
+describe('a shrine heals him to full, once in a run', () => {
+  const hurt = (g: ReturnType<typeof boot>, damage = 2) => {
+    const before = g.player.hp();
+    g.player.receiveHit({ attackerId: 0, kind: 'hazard', damage, knockback: { x: 0, y: 0, z: 0 }, pos: { ...g.player.pos }, heavy: false }, g.sim.context(scriptedInput([]), FIXED_DT));
+    expect(g.player.hp()).toBe(Math.max(0, before - damage));
+  };
+  const full = (g: ReturnType<typeof boot>) => g.player.hp() === g.player.maxHp();
+  const leaveAndReturn = (g: ReturnType<typeof boot>) => {
+    for (let i = 0; i < 120; i++) step(g, ['forward']);
+    expect(dist(g.player.pos, SHRINE.pos)).toBeGreaterThan(8);
+    for (let i = 0; i < 300 && dist(g.player.pos, SHRINE.pos) > 2; i++) step(g, ['back']);
+    expect(dist(g.player.pos, SHRINE.pos)).toBeLessThan(2.5);
+    for (let i = 0; i < 30; i++) step(g);
+  };
+  const dieAndResume = (g: ReturnType<typeof boot>, level: Level) => {
+    die(g);
+    for (let i = 0; i < 400; i++) {
+      const ctx = step(g);
+      if (!g.run.takeResume()) continue;
+      resumePlayer(g.player, resolveResumePose(g.sim.physics, resumePoint(level, g.shrines.last, runSpawn(level)), null, level.spawns.player).pos, ctx);
+      break;
+    }
+    expect(g.player.alive()).toBe(true);
+    for (let i = 0; i < 90; i++) step(g);
+  };
+
+  it('first visit: full, told once with what it gave; second visit: nothing', { timeout: 30_000 }, () => {
+    const g = boot(shrineLevel());
+    hurt(g);
+    walkToShrine(g);
+    expect([full(g), g.heals]).toEqual([true, [{ amount: 2, source: 'shrine' }]]);
+    for (let i = 0; i < 120; i++) step(g);
+    hurt(g, 1);
+    leaveAndReturn(g);
+    expect([full(g), g.heals.length]).toEqual([false, 1]);
+  });
+
+  it('after a death he is back at the shrine with full hearts, as ever, and it does not heal again', { timeout: 30_000 }, () => {
+    const level = shrineLevel();
+    const g = boot(level);
+    hurt(g);
+    walkToShrine(g);
+    for (let i = 0; i < 120; i++) step(g);
+    dieAndResume(g, level);
+    expect([full(g), g.heals.length]).toEqual([true, 1]);
+    hurt(g, 1);
+    leaveAndReturn(g);
+    expect([full(g), g.heals.length]).toEqual([false, 1]);
+  });
+
+  it('after a reload, and with an older save that lists the shrine, it is used; another shrine still heals', { timeout: 30_000 }, () => {
+    const level = shrineLevel();
+    level.checkpoints.push({ id: 8, pos: { x: 0, y: 0, z: 25 }, shrine: true, name: 'The next one' });
+    const g = boot(level);
+    g.shrines.restore(SHRINE.id, [SHRINE.id]); // (the list every save has had since shrines exist: no new field)
+    hurt(g);
+    for (let i = 0; i < 160; i++) step(g, ['forward']); // through the used one
+    expect([full(g), g.heals]).toEqual([false, []]);
+    for (let i = 0; i < 400 && g.shrines.last !== 8; i++) step(g, ['forward']);
+    expect([full(g), g.heals]).toEqual([true, [{ amount: 2, source: 'shrine' }]]);
+  });
+
+  it('reached at full health: nothing to tell, and it is used', { timeout: 30_000 }, () => {
+    const g = boot(shrineLevel());
+    walkToShrine(g);
+    expect(g.heals).toEqual([]);
+    hurt(g, 1);
+    leaveAndReturn(g);
+    expect([full(g), g.heals]).toEqual([false, []]);
+  });
+
+  it('reached in the step of a hit: he lives and is whole; or it kills him, and the shrine is not reached', { timeout: 30_000 }, () => {
+    /** Walk until the next step reaches the shrine, and have the hit land in that very step. */
+    const hitOnReach = (damage: number) => {
+      const probe = boot(shrineLevel());
+      let n = 0;
+      while (probe.shrines.last === null && n < 600) { step(probe, ['forward']); n++; }
+      const g = boot(shrineLevel());
+      for (let i = 0; i < n - 1; i++) step(g, ['forward']);
+      expect(g.shrines.last).toBeNull();
+      g.next.hit = () => hurt(g, damage);
+      step(g, ['forward']);
+      return g;
+    };
+    const lives = hitOnReach(2);
+    expect([lives.shrines.last, full(lives), lives.heals]).toEqual([SHRINE.id, true, [{ amount: 2, source: 'shrine' }]]);
+    const dies = hitOnReach(99);
+    expect([dies.shrines.last, dies.player.alive(), dies.heals]).toEqual([null, false, []]);
   });
 });
