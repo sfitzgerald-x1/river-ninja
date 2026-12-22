@@ -5982,6 +5982,7 @@ describe('3D character renderer', () => {
     expect(sword.matrixWorld.elements[9]).toBeGreaterThan(0.95);
     expect(offhand.matrixWorld.elements[9]).toBeGreaterThan(0.95);
     v.anim = 'rush';
+    v.animTime = 0.28; // trailing guard, after the opening clash
     v.grounded = true;
     r.pose(v, FIXED_DT);
     expect(sword.matrixWorld.elements[10]).toBeLessThan(-0.75);
