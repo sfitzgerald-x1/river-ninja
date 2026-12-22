@@ -1906,6 +1906,10 @@ export interface Actor {
   gone?(): boolean;
   receiveHit(hit: HitInfo, ctx: SimContext): HitResult;
   update(ctx: SimContext): void;
+  /** Optional: called once while the game loads, after every actor of the level has been added and before the first step.
+   *  For work an actor would otherwise spread over its first seconds (the Bandit King's path map). It moves nobody, emits
+   *  nothing and changes no answer. Absent = nothing to prepare. */
+  prepare?(ctx: SimContext): void;
   view(): CharacterView;
   /**
    * ACTIVATION (optional; read by Sim.step only when the Sim's `activation` option is on). Return true only while

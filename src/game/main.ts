@@ -163,6 +163,8 @@ if (saved) powers.resume(saved, player);
 // the hint at a crossing that needs a power (Level.crossings): when it shows, and which are crossed
 const crossings = new CrossingHints(level.crossings ?? [], sim.events, saved?.crossed);
 components.spawnEnemies(sim, level);
+// work an actor would otherwise spread over its first seconds is done now, while the game loads (Actor.prepare)
+for (const a of sim.actors) a.prepare?.(sim.context(emptyInput(), FIXED_DT));
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 await bootStage('planting the forest…', BOOT.scene);
 prepareNav(sim.physics);
