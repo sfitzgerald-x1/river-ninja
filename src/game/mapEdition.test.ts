@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Checkpoint, EnemySpawn, Level } from '../core/contract';
 import { applySaveToLevel, levelShape, parseSave, serializeSave, RunStore, saveKey, type LockManagerLike, type RunSave, type SaveStorage } from './runSave';
-import { MAP_EDITIONS, carryOver, currentEdition, editionsOf, unseenEditions, type MapEdition, type RouteFacts } from './mapEdition';
+import { MAP_EDITIONS, carryOver, currentEdition, editionsOf, unseenEditions, type MapEdition } from './mapEdition';
+import type { RouteFacts } from './resume';
 import { buildJourney } from '../world';
 import { pastUnbeatenBoss, resumePoint, shrinesOf } from './resume';
 import { RunTracker } from './run';
@@ -92,6 +93,12 @@ describe('Continue', () => {
     expect(carried(save({ beaten: [], bosses: 0 }))).toMatchObject({ shrine: 2, shrines: [1, 2] });
     expect(carried(save(), level(), [1, 2, 3]).shrine).toBeNull();
     expect(carried(save({ shrine: null, shrines: [] })).shrine).toBeNull();
+  });
+  it('a retired shrine: the one the table names, though another reached one is nearer; an exit is carried like a shrine', () => {
+    const l = level({ checkpoints: [shrine(1, 10), shrine(2, 50)], retiredShrines: [{ id: 3, to: 1 }] });
+    expect(carried(save(), l)).toMatchObject({ shrine: 1, shrines: [1, 2], pose: null });
+    const exits = level({ checkpoints: [shrine(1, 10), shrine(2, 50), { id: 9, pos: at(260), bossExit: 1 }], retiredShrines: [{ id: 3, to: 9 }] });
+    expect(carried(save(), exits)).toMatchObject({ shrine: 9, shrines: [1, 2, 9] });
   });
 });
 
