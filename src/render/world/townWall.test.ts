@@ -8,7 +8,7 @@ function slab(tag:string, a:number, b:number, c:number, d:number, e:number, f:nu
   return {tag,id:1,leg:2,material:'stone',box:box3(a,b,c,d,e,f)};
 }
 const head=slab('town-gate-head',-38.9,28.5,135.5,-37.9,32.7,139.5);
-const sill=slab('town-wall',-38.9,19,135.5,-37.9,23.45,139.5);
+const sill=slab('town-wall',-39.2,19,135.5,-37.9,23.45,139.5);
 const grate=slab('town-grate',-49.9,19,146.5,-37.9,32.7,147.5);
 function fixture(parts:Solid[]) {
   const mesh=new T.Mesh(townGeometry(parts),new T.MeshBasicMaterial({side:T.DoubleSide}));
@@ -23,7 +23,10 @@ function fixture(parts:Solid[]) {
 it('keeps the door sweep clear but closes the former daylight under the bridge',()=>{
   const t=fixture([head,sill]);
   for(const z of [135.501,136,137.5,139,139.499]) {
-    for(const y of [20,21.2,23.42]) expect(t.hit(-42,y,z).x).toBeCloseTo(-38.9,3);
+    for(const y of [19.01,20,21.2,22,22.89,23.42,23.449]) {
+      expect(t.hit(-42,y,z).x).toBeCloseTo(sill.box.min.x,4);
+      expect(t.hit(-36,y,z,-1).x).toBeCloseTo(sill.box.max.x,4);
+    }
     for(const y of [23.9,25.7,28.49])expect(t.hit(-42,y,z)).toBeUndefined();
     expect(t.hit(-38.4,24,z,0,1).y).toBeCloseTo(28.5,4);
   }

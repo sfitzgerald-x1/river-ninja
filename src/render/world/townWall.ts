@@ -58,6 +58,22 @@ function paintStone() {
     for(let k=0;k<19;k++) {ctx.beginPath();ctx.ellipse(x+rand()*51,y+rand()*33,rand()*12,rand()*8,rand()-.5,0,Math.PI*2);ctx.fill()}
   }
   for(let i=0;i<45000;i++){ctx.fillStyle=rand()<.5?'#19180b36':'#fff7cb2b';ctx.fillRect(rand()*2048,rand()*2048,1+rand()*8,1+rand()*3)}
+  // Dress the gate foundations from a strip above the river cobbles
+  // (their V stops at .97). Mortar stays painted, never a climbable ledge.
+  for(let k=0;k<16;k++) {
+    const x=80+k*112,v=170+rand()*32;
+    ctx.fillStyle='#4b493d';ctx.fillRect(x,0,112,56);
+    const face=ctx.createLinearGradient(x,3,x+5,50);
+    face.addColorStop(0,shade(v+32));face.addColorStop(.17,shade(v+4));
+    face.addColorStop(.83,shade(v-11));face.addColorStop(1,shade(v-56));
+    ctx.save();ctx.beginPath();ctx.roundRect(x+2,2,108,51,[3+rand()*7,4,6+rand()*5,4]);
+    ctx.fillStyle=face;ctx.fill();ctx.clip();
+    for(let i=0;i<65;i++) {
+      ctx.fillStyle=rand()<.5?'#39372f25':'#fff8e11f';
+      ctx.fillRect(x+rand()*110,rand()*52,rand()*24,1+rand()*4);
+    }
+    ctx.restore();
+  }
   ctx.fillStyle='white';ctx.fillRect(0,0,40,40);
   const tex=new T.CanvasTexture(canvas); tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=4;
   return tex;
@@ -121,6 +137,28 @@ export function townGeometry(solids:readonly Solid[]) {
       }
     }
     if(trim) box(x,y+h-.15,z,w+trim,.26,d+trim,'#545044');
+  }
+  // Under the arch the ordinary dark fieldstone reads like an opening.
+  // Bond broad, light-faced foundation stones across the entire gate. Keep
+  // the mortar and bevels in the face plane: no shelf at the waterline.
+  function abutment({min:a,max:b}:Box3) {
+    const rows=Math.max(1,Math.ceil((b.y-a.y)/.64)),rise=(b.y-a.y)/rows;
+    for(let f=0;f<4;f++) {
+      const len=f%2?b.z-a.z:b.x-a.x,start=Math.floor(16*rand());
+      const p=(u:number,y:number)=>f%2?[f===1?a.x:b.x,y,a.z+u]:[a.x+u,y,f===0?a.z:b.z];
+      for(let i=0;i<rows;i++) {
+        const y=b.y-(i+1)*rise,top=y+rise;
+        const shade=.68+.48*Math.min(1,(y-a.y)/2.2);
+        const n=Math.ceil(len/1.32),step=len/n;
+        for(let u=0;u<len-.0001;) {
+          const end=Math.min(len,u+(i%2 && !u ? step*.5 : step));
+          const tile=(start+i*5+Math.round(u*2/step)*3)%16,s=(80+112*tile)/2048;
+          q(p(u,y),p(end,y),p(end,top),p(u,top),'#fff7ec',
+            [s,1-56/2048,s+112/2048,1],[shade*.86,shade*.84,shade,shade*1.07]);
+          u=end;
+        }
+      }
+    }
   }
   function cap(x:number,y:number,z:number,w:number,d:number){
     const along=w>d,l=Math.max(w,d),n=Math.ceil(l/.27);
@@ -199,8 +237,8 @@ export function townGeometry(solids:readonly Solid[]) {
         // A sill under a bridge ends at the underside of the boards.
         const sill=solids.some(t=>t.tag==='town-gate-head' && t.box.max.x===b.x &&
           t.box.min.z===a.z && t.box.max.z===b.z);
-        masonry(x,a.y,z,w,h,d,sill?0:.16);
-        if(!sill) cap(x,b.y,z,w,d);
+        if(sill) abutment(s.box);
+        else {masonry(x,a.y,z,w,h,d);cap(x,b.y,z,w,d);}
         break;
       }
       case 'town-tower': towers.push(s.box);break;
