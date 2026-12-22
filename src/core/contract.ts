@@ -2020,7 +2020,8 @@ export interface GameEvents {
   /** How many shurikens he can carry. The GAME counts the finds. It emits this in the step he takes one (`gained: true`: the
    *  maximum rises and the new shuriken is in his hand, the others he had thrown are not; the HUD shows the new star and says
    *  "One more shuriken"), and once after every (re)spawn, resume or restore with the current value (`gained: false`: the
-   *  maximum is set and his hand is full, no message). `HudView.shurikenMax` follows it. */
+   *  maximum is set and his hand is full, no message). At the ceiling (`COMBAT.shurikenCeiling`) a find sends `gained: false`: his
+   *  hand is filled, the maximum stays. `HudView.shurikenMax` follows it. */
   maxShurikenUp: { shurikenMax: number; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
