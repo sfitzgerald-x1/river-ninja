@@ -14,6 +14,7 @@ import { driveRoute } from '../../poc/world/routeDriver';
 import { buildJourney } from '../ascent/journey';
 import { bodySurvey } from '../bodySurvey';
 import { loopRecords } from './forestLoop.testkit';
+import { COPINGS_OF } from './palace/copings';
 import { FORTRESS } from './fortress';
 import { lateBlockProblems } from './lateOrder';
 import { LEG4 } from './leg4';
@@ -35,6 +36,13 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
     const hf = new Heightfield(L.terrain);
     const shell = L.solids.filter((s) => TAGS.test(s.tag ?? ''));
     const tag = (t: string) => shell.filter((s) => s.tag === t);
+    // (a wall under a coping — `palace/copings.ts` — is as high as before: its own box ends 0.3 m lower and the coping carries its top)
+    // (only a coping that slides him off: without its flag he could stand on it)
+    const caps = new Map([...(COPINGS_OF.get(L) ?? [])].flatMap(([cap, wall]) => {
+      const c = L.solids.find((q) => q.id === cap);
+      return c?.slideTop ? [[wall, c.box.max.y] as const] : [];
+    }));
+    const topOf = (s: Solid) => caps.get(s.id) ?? s.box.max.y;
     const above = (s: Solid) => s.box.max.y - hf.height((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2);
     // THE PALACE's records (the world coder's post-stretch job, `palace/`): its additions come after every late block, and its
     // pieces — the reshaped north line and sanmon among them — are judged by the palace's own validator (its slots and chimneys
@@ -87,12 +95,12 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
     });
 
     it(`seed ${seed}: EVERY NEW TOP IS A STANDING PLACE — each below the curtain keeps ≥ 1.5 m of lip slack to every protected top within ${REACH} m; every existing standing top near the curtain and G0 reported`, () => {
-      const prot = shell.filter((s) => s.box.max.y >= FORTRESS.curtain.top);
+      const prot = shell.filter((s) => topOf(s) >= FORTRESS.curtain.top);
       const rows: string[] = [];
-      for (const s of shell.filter((s) => s.box.max.y < FORTRESS.curtain.top)) {
+      for (const s of shell.filter((s) => topOf(s) < FORTRESS.curtain.top)) {
         const near = prot.filter((p) => plan(p.box, s.box) <= REACH);
         if (!near.length) continue;
-        const slack = Math.min(...near.map((p) => p.box.max.y)) - (s.box.max.y + KIT_LIP);
+        const slack = Math.min(...near.map(topOf)) - (topOf(s) + KIT_LIP);
         rows.push(`${s.id} ${s.tag} top ${s.box.max.y} → slack ${slack.toFixed(2)}`);
         expect(slack).toBeGreaterThanOrEqual(1.5);
       }
