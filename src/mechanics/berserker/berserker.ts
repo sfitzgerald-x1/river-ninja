@@ -26,6 +26,7 @@ import { isAmbushHit } from '../heavy/ambush';
 import { armourMul, deliverHit, Health, isThrownHit, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
+import { denseDepth } from '../shared/growth';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canSee, detectionRate, inPlayerView, isPhased, isUnawareForAssassination, stealthOf } from '../shared/perception';
 import { bodyNearby, memberAtRest } from '../shared/rest';
@@ -1184,17 +1185,17 @@ export class BerserkerActor implements EnemyActor {
     ctx.events.emit('shake', { trauma: 0.4 });
     this.endStrike(ctx, 'recover', B.chop.recover);
   }
-  /** Is a body of his at x / z (feet `y`) in thick growth? He neither rushes nor leaps from it or into it. (Every thicket for
-   *  now; the shared dense-growth rule replaces this when it lands.) */
+  /** Is a body of his at x / z (feet `y`) in thick growth? He neither rushes nor leaps from it or into it. Every thicket
+   *  counts, and all DENSE GROWTH (shared denseDepth: a dense thicket, or a hunt's ground off its trails). */
   private inGrowth(ctx: SimContext, x: number, y: number, z: number): boolean {
-    return ctx.physics.inZone(bodyBox({ pos: { x, y: y + 0.05, z }, radius: R, height: H }), 'thicket');
+    return ctx.physics.inZone(bodyBox({ pos: { x, y: y + 0.05, z }, radius: R, height: H }), 'thicket') || denseDepth(ctx, { x, y, z }) > 0;
   }
   /** Ground he never springs onto: thick growth, or in a fort's gate (on the way or at the end). */
   private barredGround(ctx: SimContext, to: Vec3): boolean {
     for (let k = 1; k <= 4; k++) {
       const p = { x: this.pos.x + ((to.x - this.pos.x) * k) / 4, y: to.y, z: this.pos.z + ((to.z - this.pos.z) * k) / 4 };
       const body = bodyBox({ pos: p, radius: R, height: H });
-      if (ctx.physics.inZone(body, 'thicket') || (ctx.level.forts ?? []).some((f) => f.gate && boxesOverlap(body, f.gate))) return true;
+      if (this.inGrowth(ctx, p.x, p.y, p.z) || (ctx.level.forts ?? []).some((f) => f.gate && boxesOverlap(body, f.gate))) return true;
     }
     return false;
   }

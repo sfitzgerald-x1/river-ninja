@@ -204,6 +204,19 @@ describe('his three attacks', () => {
     }
   });
 
+  it('a hunting ground off its trails is dense growth to him: he only walks and swings there', () => {
+    const level = flat();
+    const c = (x: number, z: number) => ({ x, y: 0, z });
+    level.hunts = [{ id: 1, bounds: [c(-30, -30), c(30, -30), c(30, 30), c(-30, 30)], trails: [], clearings: [], denseOffTrail: true } as never];
+    const w = setup([spawn(701, at(0, 0, 7))], at(0, 0, 0), level);
+    const b = w.berserkers()[0];
+    w.step();
+    alert(w, b);
+    w.run(12, immortal(w, at(0, 0, 0)));
+    expect(b.stats).toMatchObject({ rush: 0, chop: 0, springs: 0 });
+    expect(b.stats.combo).toBeGreaterThan(1);
+  });
+
   it('a heavy hit early in the warning leaves no lane on the ground; he starts no rush across a shrine', () => {
     const { w, b } = startAt('rush', 7);
     w.run(0.2, immortal(w));
