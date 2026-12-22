@@ -25,7 +25,7 @@ afterAll(() => {
   vi.restoreAllMocks();
 });
 
-function fighter() {
+function fighter(warm = true) {
   const rig = new Rig(lib, 'ninja', 'berserker', shape);
   const v: CharacterView = {
     id: 4, kind: 'ninja', ninjaClass: 'berserker', height: 1.9, pos: {x: 0, y: 0, z: 0}, vel: {x: 0, y: 0, z: 0},
@@ -37,7 +37,7 @@ function fighter() {
     sample?: (tick: number) => void) {
     v.anim = anim;
     v.telegraph = telegraph;
-    v.grounded = anim !== 'slam';
+    v.grounded = anim !== 'slam' && anim !== 'fall' && anim !== 'jump';
     v.vel.z = anim === 'rush' ? 15 : anim === 'run' ? 7.8 : 0;
     // At duration the producer has already published the following state.
     for (let i = 0; i < ticks; i++) {
@@ -48,7 +48,7 @@ function fighter() {
       sample?.(i);
     }
   }
-  play('idle', 16);
+  if (warm) play('idle', 16);
   return { rig, v, play };
 }
 const pt = (o: T.Object3D, x = 0, y = 0, z = 0) => new T.Vector3(x, y, z).applyMatrix4(o.matrixWorld);
@@ -158,13 +158,32 @@ describe('Berserker', () => {
     rig.dispose();
   });
 
+  it.each(['hop', 'camp', 'first sight'] as const)('keeps both grips through landing or rising: %s', source => {
+    const { rig, play, v } = fighter(source === 'hop');
+    const { sword, offhand, handL, handR } = rig.parts;
+    const held = (tick: number) => {
+      for (const [blade, hand] of [[sword, handR], [offhand, handL]]) {
+        const label = `${source} ${v.anim} ${tick}`;
+        expect(blade.matrixWorld.determinant(), label).toBeCloseTo(0.803 ** 3, 5);
+        expect(pt(blade).distanceTo(pt(hand, 0, 0.078, 0.009)), label).toBeLessThan(0.12);
+      }
+    };
+    if (source === 'camp') {
+      play('sit', 30);
+      for (const blade of [sword, offhand]) expect(blade.matrixWorld.determinant()).toBe(0);
+    } else if (source === 'hop') play('fall', 12, undefined, held);
+    if (source === 'hop') play('land', 9, undefined, held);
+    else play('standUp', 48, undefined, held);
+    play('idle', 16, undefined, held);
+    play('windup', 39, 'rush', held);
+    play('rush', 40, undefined, held);
+    play('sit', 30, undefined, held);
+    rig.dispose();
+  });
+
   it('keeps both cleavers with the fitted hands through falls, recovery and death', () => {
     const { rig, play } = fighter();
     const { sword, offhand, handL, handR } = rig.parts;
-    play('sit', 30);
-    for (const blade of [sword, offhand]) expect(blade.matrixWorld.determinant()).toBe(0);
-    play('standUp', 48);
-    play('idle', 20);
     for (const a of ['knockdown', 'getUp', 'idle', 'dead', 'finished', 'dead'] as const) {
       play(a, a === 'knockdown' ? 42 : a === 'getUp' ? 24 : 60, undefined, tick => {
         for (const [blade, hand] of [[sword, handR], [offhand, handL]]) {
