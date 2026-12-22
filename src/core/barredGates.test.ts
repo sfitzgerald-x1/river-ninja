@@ -797,3 +797,52 @@ describe('with the real enemies', () => {
       expect(r.enemy.pos.z).toBeGreaterThan(11);
     });
 });
+
+describe('barred gates: two gates of one court', () => {
+  const SOUTH = box3(-2, 0, -10.5, 2, 4, -10);
+  /** Gate 7 waits for group 40, gate 8 for 40 and `more`; 101 is dead, 102 stands right behind gate 7's bars. */
+  const two = (more: number[] = []) => {
+    const r = rig(level([{ id: 7, bar: [BAR], court: COURT, groups: [40] }, { id: 8, bar: [SOUTH], court: COURT, groups: [40, ...more] }]));
+    const c = body(103, { x: -6, y: 0, z: 0 });
+    r.sim.add(c);
+    r.a.life = 0;
+    r.b.pos = { x: 0, y: 0, z: 11.2 };
+    return { ...r, c, open: () => [7, 8].filter((id) => r.barred.isOpen(id)) };
+  };
+
+  it('the last one given up behind the bars of the first: both lift, the second does not take him back once those bars are gone', () => {
+    const r = two();
+    r.run(AWAY_S - 0.1);
+    expect(r.open()).toEqual([]);
+    r.run(LIFT_CLEAR_S + 0.3);
+    expect(r.open()).toEqual([7, 8]);
+  });
+
+  it('the same with the second gate clear half a second later than the first', () => {
+    const r = two([41]);
+    r.run(AWAY_S + 0.5);
+    r.c.life = 0;
+    r.run(LIFT_CLEAR_S - 0.2);
+    expect(r.open()).toEqual([7]);
+    r.run(0.5);
+    expect(r.open()).toEqual([7, 8]);
+  });
+
+  it('given up, then back: in the court, struck, or beside it with nothing between (a walk along its edge): he counts again', () => {
+    for (const back of ['in the court', 'struck', 'beside it'] as const) {
+      const r = two([41]);
+      r.run(AWAY_S + LIFT_CLEAR_S + 0.3);
+      expect(r.open(), back).toEqual([7]);
+      if (back === 'in the court') r.b.pos = { x: 0, y: 0, z: 8 };
+      else if (back === 'beside it') r.b.pos = { x: 10 + EDGE_M - 0.2, y: 0, z: 0 };
+      else r.sim.events.emit('hit', { attackerId: 1, targetId: 102, damage: 1, killed: false } as GameEvents['hit']);
+      r.run(0.5);
+      r.c.life = 0;
+      r.run(20);
+      expect(r.open(), back).toEqual([7]);
+      r.b.life = 0;
+      r.run(LIFT_CLEAR_S + 0.3);
+      expect(r.open(), back).toEqual([7, 8]);
+    }
+  });
+});

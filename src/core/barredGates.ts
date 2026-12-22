@@ -38,6 +38,7 @@ import type { Actor, BarredGate, Level, SimContext, Solid } from './contract';
 import { FIXED_DT, MAX_WALK_SLOPE_DEG } from './contract';
 import { emptyInput } from './input';
 import type { Box3, Vec3 } from './math';
+import { segmentBox } from './math';
 import type { PhysicsWorld } from './physics';
 import type { Sim } from './sim';
 
@@ -465,14 +466,19 @@ export class BarredGates {
     return now - o.since >= need - EPS ? `${why} for ${need} s` : null;
   }
 
-  /** Is there nothing solid (a wall, the gate's own bars) between this body and the nearest edge of its court? One free line, at
-   *  the middle of the body or at its head, is enough: a battlement he looks over is no wall. */
+  /** Is there nothing solid (a wall, a gate's bars) between this body and the nearest edge of its court? One free line, at the
+   *  middle of the body or at its head, is enough: a battlement he looks over is no wall. The place of a bar that has lifted
+   *  still counts as one, for the gates he belongs to: whoever was given up behind it would else hold the court's other gates. */
   private openToCourt(g: Gate, a: Actor): boolean {
     const { min, max } = g.def.court;
     const b = a.bounds();
     const { x, z } = a.pos;
     const edge = { x: Math.min(Math.max(x, min.x), max.x), z: Math.min(Math.max(z, min.z), max.z) };
-    return [(b.min.y + b.max.y) / 2, b.max.y - 0.1].some((y) => this.sim.physics.lineOfSight({ x, y, z }, { x: edge.x, y, z: edge.z }));
+    const way = { x: edge.x - x, y: 0, z: edge.z - z };
+    const lifted = this.gates.filter((o) => o.open && o.ids.has(a.id)).flatMap((o) => o.def.bar);
+    return [(b.min.y + b.max.y) / 2, b.max.y - 0.1].some(
+      (y) => this.sim.physics.lineOfSight({ x, y, z }, { x: edge.x, y, z: edge.z }) && !lifted.some((bar) => segmentBox({ x, y, z }, way, bar)),
+    );
   }
 
   /** Advance the stalled clocks (alerting the court when the first runs out); true when the gate must open. */
