@@ -1,6 +1,6 @@
 // DODGE RATES (test-only): how many of an enemy's warnings does each standard player really dodge? One enemy of one class on open
-// ground, 60 s a run, both with health to go on for ever. VERSION 1 of the two players (standardPlayers.copy.testkit.ts, DECENT and
-// ORDINARY), and `never`, the control: DECENT who answers nothing, so he shows how often a warning hits a man who does not dodge.
+// ground, 60 s a run, both with health to go on for ever. DODGE_V=1 (default): VERSION 1 of the two players (standardPlayers.copy.testkit.ts,
+// DECENT and ORDINARY); DODGE_V=2: VERSION 2 (stretchPlayersV2.testkit.ts); and `never`, the control: DECENT who answers nothing, so he shows how often a warning hits a man who does not dodge.
 // Only warnings are judged. Nothing here is decided by who wins, and no dodge share is asserted.
 //
 // Run: DODGE=blade|bandit|phantom|heavy|archer|berserker [DODGE_RUNS=24] npx vitest run src/mechanics/phantom/dodgerates.bench.test.ts
@@ -18,6 +18,7 @@ import { GameEye, senseFor, viewOf, type StrikeLog } from '../combat/fighter';
 import { HEAVY_ATTACKS } from '../heavy';
 import { HEAVY_V2 } from '../heavy/heavy';
 import { ARCHER, BANDIT, COMBAT, MOVE, NINJA, PHANTOM, PLAYER } from '../shared/tuning';
+import { PLAYERS_V2, stretchPlayerV2, unknown, VERSION, WHITE_SIGN, type WarningLog, type WhoV2 } from './stretchPlayersV2.testkit';
 import { DECENT, lagFrames, ORDINARY, standardPlayer, type HeavyStrike, type PlayerSettings } from './standardPlayers.copy.testkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -80,7 +81,9 @@ const overBy = (r: Rule) => r.live + (r.travel ? r.travel.longest : r.active + (
 const CLASSES: Partial<Record<NinjaClass, readonly [near: number, far: number]>> = {
   blade: [5, 14], bandit: [5, 14], phantom: [5, 14], heavy: [5, 14], archer: [12, 25], berserker: [5, 14],
 };
-const PLAYERS: Record<string, PlayerSettings> = { decent: DECENT, ordinary: ORDINARY, never: { ...DECENT, miss: 1 } };
+const PLAYERS: Record<WhoV2, PlayerSettings> = { decent: DECENT, ordinary: ORDINARY, never: { ...DECENT, miss: 1 } };
+const NAMES = Object.keys(PLAYERS) as WhoV2[];
+const V2 = env.DODGE_V === '2';
 const SECONDS = 60, LEAST = 40, FOE = 101;
 
 type Outcome = 'hit' | 'covered' | 'missed him' | 'broken' | 'sheltered';
@@ -109,10 +112,10 @@ interface Warning {
   /** the blow's first live moment, and his last roll between the warning and the end of the blow's time */
   liveAt: number | null;
   rolledAt: number | null;
-  answer: 'meant' | 'dice' | 'never noticed';
+  answer: 'meant' | 'dice' | 'never noticed' | 'too short';
 }
 
-function attempt(cls: NinjaClass, set: PlayerSettings, seed: number): { warnings: Warning[]; stray: number; farthest: number } {
+function attempt(cls: NinjaClass, who: WhoV2, seed: number): { warnings: Warning[]; stray: number; farthest: number } {
   const L = flatArena();
   const place = new Rng(seed * 104729 + 11), [near, far] = CLASSES[cls]!;
   const bearing = place.next() * 2 * Math.PI, away = place.range(near, far);
@@ -133,7 +136,8 @@ function attempt(cls: NinjaClass, set: PlayerSettings, seed: number): { warnings
   // (all six have `notice`, and 'group' alerts each of them at once)
   foe.notice(sim.context(emptyInput(), FIXED_DT), { ...player.pos }, 'group');
 
-  const him = standardPlayer(set, { eye, seed, physics: sim.physics, view: viewOf(foes), heavies: new Set(cls === 'heavy' ? [FOE] : []) });
+  const given = { eye, seed, physics: sim.physics, view: viewOf(foes), heavies: new Set(cls === 'heavy' ? [FOE] : []) };
+  const v1 = V2 ? null : standardPlayer(PLAYERS[who], given), v2 = V2 ? stretchPlayerV2(who, given) : null, him = (v1 ?? v2)!;
   const lag = lagFrames(seed), queue: (InputState | null)[] = [];
   const warnings: Warning[] = [], rolls: number[] = [], harms: number[] = [];
   let open: Warning[] = [], told = 0, stray = 0;
@@ -225,7 +229,7 @@ function attempt(cls: NinjaClass, set: PlayerSettings, seed: number): { warnings
     step(queue.length > lag ? queue.shift()! : null);
     read(t);
   }
-  for (const w of warnings) w.answer = cls === 'heavy' ? answerOfHeavy(him.heavy[w.nth], w) : answerOf(him.strikes, w);
+  for (const w of warnings) w.answer = v2 ? answerV2(v2.warnings, w, cls, who) : cls === 'heavy' ? answerOfHeavy(v1!.heavy[w.nth], w) : answerOf(v1!.strikes, w);
   return { warnings, stray, farthest: eye.farthest };
 }
 /** What his own log says of a warning. (`missed` is on every entry of fighter.ts's log, `Open`; its published `why` says
@@ -239,6 +243,13 @@ function answerOfHeavy(k: HeavyStrike | undefined, w: Warning): Warning['answer'
   if (!k) return 'never noticed';
   if (k.kind !== w.kind) throw new Error(`warning ${w.nth} is a ${w.kind}, his log says ${k.kind}`);
   return k.miss ? 'dice' : 'meant';
+}
+
+/** Version 2 logs every warning he noticed. ('too short': it left him no time, whatever he did) */
+function answerV2(log: WarningLog[], w: Warning, cls: NinjaClass, who: WhoV2): Warning['answer'] {
+  const k = log.find((q) => Math.abs(q.shownAt - (cls === 'phantom' ? WHITE_SIGN : 0) - w.at) < SLACK);
+  if (!k) return 'never noticed';
+  return who === 'never' || k.fate === 'missed by the dice' ? 'dice' : k.fate === 'too short' ? 'too short' : 'meant';
 }
 
 /** A hit he meant to answer: was the roll's protection over by then, or not yet there? */
@@ -256,15 +267,16 @@ if (CLASS && !CLASSES[CLASS]) throw new Error(`no class '${CLASS}'`);
 describe('how many warnings each standard player dodges, measured', () => {
   (CLASS ? it : it.skip)(`DODGE RATES ${CLASS ?? ''}`, () => {
     const cls = CLASS!, runs = Number(env.DODGE_RUNS ?? 24);
-    say(`${cls} | base ${env.ST_BASE ?? '?'} | commit ${env.SHA ?? '?'} | players, version 1: ${Object.entries(PLAYERS).map(([k, v]) => `${k} ${JSON.stringify(v)}`).join(' | ')}`);
+    say(`${cls} | base ${env.ST_BASE ?? '?'} | commit ${env.SHA ?? '?'} | players, version ${V2 ? `2 (${VERSION})` : 1}: ${Object.entries(V2 ? PLAYERS_V2 : PLAYERS).map(([k, v]) => `${k} ${JSON.stringify(v)}`).join(' | ')}`);
     const all: Record<string, Warning[]> = {};
-    for (const [name, set] of Object.entries(PLAYERS)) {
-      const r = Array.from({ length: runs }, (_, k) => attempt(cls, set, k + 1));
+    for (const name of NAMES) {
+      const r = Array.from({ length: runs }, (_, k) => attempt(cls, name, k + 1));
       all[name] = r.flatMap((q) => q.warnings);
       say(`${cls}, ${name}: ${runs} runs of ${SECONDS} s, seeds 1 to ${runs} | warnings ${all[name].length}, judged ${all[name].filter(isJudged).length} | hits outside every warning's time ${r.reduce((a, q) => a + q.stray, 0)} (should be 0) | camera farthest ${Math.max(...r.map((q) => q.farthest)).toFixed(1)} m`);
     }
     const kinds = [...new Set(Object.values(all).flatMap((q) => q.map((w) => w.kind)))].sort();
-    for (const kind of kinds) for (const name of Object.keys(PLAYERS)) {
+    if (V2) say(`${cls} | warnings not in version 2's table: ${[...unknown].join(', ') || 'none'}`);
+    for (const kind of kinds) for (const name of NAMES) {
       const ws = all[name].filter((w) => w.kind === kind), judged = ws.filter(isJudged);
       const count = (o: Outcome) => ws.filter((w) => w.outcome === o).length;
       const meant = judged.filter((w) => w.answer === 'meant'), struck = meant.filter((w) => w.outcome === 'hit');
@@ -274,11 +286,11 @@ describe('how many warnings each standard player dodges, measured', () => {
       say(`${cls} | ${name} | ${kind} | ${runs} runs, seeds 1 to ${runs} | warnings ${ws.length}: ${OUTCOMES.map((o) => `${o} ${count(o)}`).join(', ')} | as it opens, median: ${med(ws.map((w) => w.distance)).toFixed(1)} m away, ${med(ws.map((w) => w.duration)).toFixed(2)} s long`);
       say(`    judged ${judged.length} | dodged share ${share(count('covered') + count('missed him'), judged.length)} | hit share ${share(count('hit'), judged.length)}, the control's ${share(control.filter((w) => w.outcome === 'hit').length, control.length)}`);
       say(`    of the ${meant.length} judged he MEANT to answer, still hit ${struck.length}: rolled too early ${because('too early')}, too late or not in time ${because('too late') + because('no roll')} (no roll at all ${because('no roll')})`);
-      say(`    of all ${ws.length}: never noticed ${ws.filter((w) => w.answer === 'never noticed').length}, the dice took ${ws.filter((w) => w.answer === 'dice').length}${ws.some((w) => w.shot !== null) ? ` | shots his sword cut down (in 'missed him' if judged) ${ws.filter((w) => w.cutDown).length}` : ''}`);
+      say(`    of all ${ws.length}: never noticed ${ws.filter((w) => w.answer === 'never noticed').length}, the dice took ${ws.filter((w) => w.answer === 'dice').length}, too short for him ${ws.filter((w) => w.answer === 'too short').length} (of those judged, hit ${judged.filter((w) => w.answer === 'too short' && w.outcome === 'hit').length})${ws.some((w) => w.shot !== null) ? ` | shots his sword cut down (in 'missed him' if judged) ${ws.filter((w) => w.cutDown).length}` : ''}`);
       say(`    his roll's start before the blow's first live moment, s (judged, ${leads.length} rolls; minus = after it): ${leads.length ? `median ${med(leads).toFixed(2)}, earliest ${Math.max(...leads).toFixed(2)}, latest ${Math.min(...leads).toFixed(2)}` : 'none'}`);
     }
     // THE BENCH's own guards (the camera guard throws by itself)
-    for (const name of Object.keys(PLAYERS)) {
+    for (const name of NAMES) {
       expect(all[name].filter((w) => w.outcome === null).length, `${name}: warnings with no outcome`).toBe(0);
       expect(all[name].filter(isJudged).length, `${name}: judged warnings`).toBeGreaterThanOrEqual(LEAST);
     }
