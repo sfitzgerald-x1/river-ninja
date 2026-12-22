@@ -23,7 +23,8 @@
 //  - where his fire may burn: spells.ts `patchAllowed`.
 //
 // WHERE HE MAY STAND (the Lead's rules for whoever places him; NOT checked here): one to a camp, never two that see the same
-// ground, never with an archer who has a clear shot at it, nor with a heavy, a berserker or a ronin; 20 m of clear ground
+// ground, never with an archer who has a clear shot at it, nor with a heavy, a berserker or a ronin (but for the one place the
+// user chose: the stables' gate, with a ronin and two reds, where he and the ronin share one turn); never alone; 20 m of clear ground
 // beside water, or 40 m dry (anything over 1.2 m high is a wall to him).
 // (Measured 2026-12-22 and set aside: noticing an open walker from 26 m. Alone he still got a spell off in only 35 fights of 60,
 // for any hit breaks a charge; the noticing up close must then stay a red's, or a throw from thick growth no longer counts double.)

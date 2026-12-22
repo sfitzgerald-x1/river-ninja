@@ -32,11 +32,11 @@ interface Row {
   him: SorcererActor[];
   hand: NonNullable<SorcererBotOptions['hand']>;
 }
-function cohort(tier: Tier | 'stand' | 'walk', mates: Mates, n: number, o: { first?: SorcererBotOptions['first']; every?: number; wide?: number; circle?: SorcererBotOptions['circle']; react?: number; hearts?: number; maxTime?: number; start?: Start; standOff?: number; cast?: 'mute' | 'unbooked'; tally?: Tally } = {}): Row {
+function cohort(tier: Tier | 'stand' | 'walk', mates: Mates, n: number, o: { first?: SorcererBotOptions['first']; every?: number; wide?: number; circle?: SorcererBotOptions['circle']; react?: number; hearts?: number; maxTime?: number; start?: Start; standOff?: number; sword?: boolean; cast?: 'mute' | 'unbooked'; tally?: Tally } = {}): Row {
   const him: SorcererActor[] = [];
   const hand = { total: 0, empty: 0, longest: 0 };
   const mate: EnemyMaker = mates === 'bandits' ? createBandit : createNinja;
-  const play = tier === 'stand' || tier === 'walk' ? ignoringBot(tier === 'walk') : sorcererBot(tier, { first: o.first ?? 'him', every: o.every, wide: o.wide, circle: o.circle, react: o.react, sneak: o.start === 'sneaks', standOff: o.standOff, hand });
+  const play = tier === 'stand' || tier === 'walk' ? ignoringBot(tier === 'walk') : sorcererBot(tier, { first: o.first ?? 'him', every: o.every, wide: o.wide, circle: o.circle, react: o.react, sneak: o.start === 'sneaks', standOff: o.standOff, sword: o.sword, hand });
   // (the player waits for the start's `idle`; what he sees is counted)
   const idle = STARTS[o.start ?? 'noticed'].idle ?? 0;
   const bot: BotMaker = (rng) => {
@@ -185,15 +185,19 @@ describe('the sorcerer, measured', () => {
   // THE SET: the player walks up openly from 30 m to a calm camp, sneaks up, or stands off and throws
   it.runIf(env.SET === '1')('a player who walks up openly, one who sneaks, one who stands off', () => {
     const was = { hp: S.hp, early: S.early };
-    for (const V of (env.VARIANTS ?? 'A,E').split(',')) {
+    for (const V of (env.VARIANTS ?? 'A').split(',')) {
       Object.assign(S, was, VARIANTS[V]);
       const row = (name: string, c: Row) => {
         print(`${V} ${name}`, c);
-        console.log(`[set] ${V} ${name}: he got a spell off in ${c.him.filter((h) => casts(h) > 0).length} of ${c.rs.length} fights, hearts ${(c.rs.reduce((a, q) => a + q.pipsLost, 0) / c.rs.length).toFixed(2)}, deaths ${c.rs.filter((q) => q.died).length}`);
+        console.log(`[set] ${V} ${name}: he got a spell off in ${c.him.filter((h) => casts(h) > 0).length} of ${c.rs.length} fights, hearts ${(c.rs.reduce((a, q) => a + q.pipsLost, 0) / c.rs.length).toFixed(2)}, median ${med(c.rs.map((q) => q.pipsLost))}, deaths ${c.rs.filter((q) => q.died).length}, he lived ${med(c.him.filter((h) => h.isDead()).map((h) => h.stats.diedAt - h.stats.alertAt)).toFixed(1)} s`);
       };
-      row('alone, walks up, 5 hearts', cohort('decent', 'none', 60, { start: 'walks' }));
-      row('alone, walks up, 3 hearts', cohort('decent', 'none', 80, { start: 'walks', hearts: 3 }));
-      row('alone, sneaks up, 5 hearts', cohort('decent', 'none', 60, { start: 'sneaks' }));
+      for (const [hearts, n] of [[7, 60], [5, 60], [3, 100]] as const) row(`alone, walks up, ${hearts} hearts`, cohort('decent', 'none', n, { start: 'walks', hearts }));
+      row('alone, sneaks up in the open, 5 hearts', cohort('decent', 'none', 60, { start: 'sneaks' }));
+      {
+        const c = cohort('decent', 'none', 60, { start: 'walks', sword: true });
+        const dead = c.him.filter((h) => h.isDead());
+        console.log(`[set] ${V} alone, sword only (double jumps under him), 60 s: killed ${dead.length} of 60, median ${med(dead.map((h) => h.stats.diedAt - h.stats.alertAt)).toFixed(1)} s after he was roused, spells ${(c.him.reduce((a, h) => a + casts(h), 0) / 60).toFixed(1)} a fight, hearts ${(c.rs.reduce((a, q) => a + q.pipsLost, 0) / 60).toFixed(2)}, deaths ${c.rs.filter((q) => q.died).length}`);
+      }
       for (const standOff of [23, 23.9]) {
         const c = cohort('decent', 'none', 60, { start: 'walks', standOff });
         const free = c.him.filter((h) => h.isDead() && casts(h) === 0).length;
@@ -203,15 +207,15 @@ describe('the sorcerer, measured', () => {
       for (const mates of ['reds', 'bandits'] as const)
         for (const first of ['him', 'reds'] as const) {
           const who = first === 'him' ? 'him first' : 'the pair first';
-          row(`two ${mates}, ${who}, walks up, 5 hearts`, cohort('decent', mates, 60, { first, start: 'walks' }));
-          row(`two ${mates}, ${who}, walks up, 3 hearts`, cohort('decent', mates, 80, { first, start: 'walks', hearts: 3 }));
+          for (const [hearts, n] of [[7, 60], [5, 60], [3, 100]] as const) row(`two ${mates}, ${who}, walks up, ${hearts} hearts`, cohort('decent', mates, n, { first, start: 'walks', hearts }));
         }
     }
     Object.assign(S, was);
     // (the same pairs, met the same way, without him)
-    for (const [name, make] of [['reds', createNinja], ['bandits', createBandit]] as const) {
-      const rs = Array.from({ length: 60 }, (_, k) => fight({ player: createPlayer, enemy: make, bot: sorcererBot('decent', { first: 'reds' }), size: 2, ground: 'flat', approach: 30, radius: 3, unaware: true, campYaw: Math.PI, vary: true, seed: 1001 + k }));
-      console.log(`[set] two ${name} alone, walks up: hearts ${(rs.reduce((a, q) => a + q.pipsLost, 0) / rs.length).toFixed(2)}, deaths ${rs.filter((q) => q.died).length}, cleared ${rs.filter((q) => q.won).length} of 60`);
+    for (const [name, make] of [['reds', createNinja], ['bandits', createBandit]] as const)
+      for (const [hearts, n] of [[7, 60], [5, 60], [3, 100]] as const) {
+        const rs = Array.from({ length: n }, (_, k) => fight({ player: (q) => createPlayer({ ...q, maxHp: hearts }), enemy: make, bot: sorcererBot('decent', { first: 'reds' }), size: 2, ground: 'flat', approach: 30, radius: 3, unaware: true, campYaw: Math.PI, vary: true, seed: 1001 + k }));
+        console.log(`[set] two ${name} WITHOUT him, walks up, ${hearts} hearts: hearts ${(rs.reduce((a, q) => a + q.pipsLost, 0) / n).toFixed(2)}, median ${med(rs.map((q) => q.pipsLost))}, deaths ${rs.filter((q) => q.died).length} of ${n}`);
     }
   });
   // (the same two men without him: what he adds)

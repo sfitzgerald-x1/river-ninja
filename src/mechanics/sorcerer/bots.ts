@@ -16,6 +16,8 @@ export interface SorcererBotOptions {
   first: 'him' | 'reds' | 'never';
   /** he sneaks up while nobody has noticed him, and throws from 16 m */
   sneak?: boolean;
+  /** he never throws: he runs under him, jumps twice and swipes */
+  sword?: boolean;
   /** he stops this far from the sorcerer's post (where he was first seen to stand) and only throws */
   standOff?: number;
   /** the share of his throws that go wide of everybody */
@@ -59,6 +61,7 @@ export const sorcererBot =
     const zones = new Map<number, { pos: Vec3; r: number; from: number }>();
     let throwAt = -1;
     let post: Vec3 | null = null;
+    let up = -1; // (steps since his jump)
     let way: 1 | -1 = 1;
     let turnAt = Infinity;
     let dry = 0;
@@ -98,6 +101,13 @@ export const sorcererBot =
       }
       if (o.sneak && him && s.enemies.every((v) => v.awareness === 'unaware') && s.dist(him) > 16) return s.aim(look, ['forward', 'sneak']);
       if (him) post ??= { ...him.pos };
+      if (o.sword && him) {
+        if (up < 0 && s.me.grounded && s.dist(him) < 5) up = 0;
+        else if (up >= 0) up++;
+        if (up > 25 && s.me.grounded) up = -1;
+        // (up on the first jump, up again near its top, and a swipe whenever one is ready near the top of the second)
+        return s.aim(look, up >= 0 ? ['forward', 'jump'] : ['forward', 'sprint'], up === 0 || up === 20 ? ['jump'] : up > 28 && up % 9 === 0 ? ['attack'] : []);
+      }
       if (o.standOff && post && distXZ(me, post) > o.standOff) return s.aim(look, ['forward']);
       // 1. out of the marked ring, and off burning ground
       if (ring && s.t > ring.until) ring = null;
