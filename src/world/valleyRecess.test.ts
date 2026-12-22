@@ -13,6 +13,7 @@ import { forwardFromYaw } from '../core/math';
 import { Sim } from '../core/sim';
 import { Heightfield } from '../core/terrain';
 import { buildJourney } from './ascent/journey';
+import { MOURNERS } from './journey/mourners';
 import { realStandable } from './forestGround';
 import { DROP_FROM, realPlayer } from './realTries.testkit';
 import { VALLEY_RECESS, VALLEY_RECESS_OF } from './valleyRecess';
@@ -64,7 +65,7 @@ const build = (seed: number, on: boolean): Level => {
   try {
     return buildJourney(seed);
   } finally {
-    VALLEY_RECESS.on = true;
+    VALLEY_RECESS.on = null;
   }
 };
 // (built once per seed: no test changes a level, the simulations run on their own copy of its lists)
@@ -341,5 +342,19 @@ describe('the hollow behind the graves', () => {
     expect(s.places).toBeGreaterThan(0);
     expect(s.count).toBeGreaterThan(0);
     expect(s.over).toBeGreaterThan(5);
+  }, T);
+
+  it('g. by itself it follows the graveyard: with that switched off nothing is cut, and the ground is the one from before', () => {
+    expect(VALLEY_RECESS.on, 'as the game loads it').toBeNull();
+    const was = MOURNERS.on;
+    MOURNERS.on = false;
+    let game: Level;
+    try {
+      game = buildJourney(1);
+    } finally {
+      MOURNERS.on = was;
+    }
+    expect(VALLEY_RECESS_OF.has(game)).toBe(false);
+    expect(JSON.stringify(game.terrain) === JSON.stringify(levels(1).off.terrain), 'the same ground').toBe(true);
   }, T);
 });

@@ -8,11 +8,13 @@
 // ground, and before the hunters are laid. It does not ask for the gorge: that lies 80 m further north, and the valley is built without it too.
 import type { Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
+import { GRAVEYARD } from './journey/mournersOn';
 import { NORTH_LIFT_OF } from './northLift';
 import type { StretchRecord } from './stretch';
 
 export const VALLEY_RECESS = {
-  on: true,
+  /** null: with the graveyard, which it is cut for (`MOURNERS.on`), so that no empty pit stands there; true or false: by itself, for its own test */
+  on: null as boolean | null,
   /** the column whose height is the floor of its row */
   floor: 110,
   /** the vertices that come down: z, and the x on that row */
@@ -36,7 +38,7 @@ export const VALLEY_RECESS_OF = new WeakMap<Level, ValleyRecessRecord>();
 
 export function valleyRecess(level: Level, rec?: StretchRecord): void {
   const R = VALLEY_RECESS;
-  if (!R.on || !NORTH_LIFT_OF.has(level) || VALLEY_RECESS_OF.has(level)) return;
+  if (!(R.on ?? GRAVEYARD.on) || !NORTH_LIFT_OF.has(level) || VALLEY_RECESS_OF.has(level)) return;
   const t = level.terrain;
   const cs = t.cellSize;
   const H = t.heights;
