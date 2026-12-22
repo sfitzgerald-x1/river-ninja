@@ -58,9 +58,10 @@ export const HUNT_LULL = { lit: 1, dense: 1, noticed: 1.0, travel: true };
  *  as in a lull, a warning that has begun runs its course and every other hunter is a shadow. The next wave comes no sooner than `rest` s
  *  after that ends (a fixed time: neither his travel nor HUNT_LULL shortens it), the ordinary lull since the last wave's last start being
  *  over as well. Those still alert then count with the strikers: never more than `onHim` together. A sleeper he hits while there is no room
- *  wakes and OWES him its strike: it waits as a shadow, out of his reach, first into the room; the debt lapses with the hunt, or after
- *  `lapse` s in which no hunter noticed him. BACK FROM A DEATH he is left alone for `resume` s: no wave, no warning (0: the bench). `on` false: the bench. */
-export const HUNT_PAUSE = { on: true, near: 30, rest: 8, onHim: 5, lapse: 60, resume: 8 };
+ *  wakes and OWES him its strike: it waits as a shadow, out of his reach, first into the room; the debt lapses with the
+ *  hunt (that many are alert to him while it waits, so it never waits unnoticed);
+ *  having waited it neither breaks a glade's truce nor is collected there, but once he is out again. BACK FROM A DEATH he is left alone for `resume` s: no wave, no warning (0: the bench). `on` false: the bench. */
+export const HUNT_PAUSE = { on: true, near: 30, rest: 8, onHim: 5, resume: 8 };
 
 /** BREAKING THE TRUCE COSTS ITS SHELTER (the Mechanics Lead's ruling on the rim dance, be38b68a): for `breakFor` s after
  *  any hit of his DAMAGES or WAKES a hunt member (blade, shuriken, Ink Fire and its splash, an assassination; wherever he
