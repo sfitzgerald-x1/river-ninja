@@ -55,10 +55,12 @@ const FLOOR_SLACK = 0.6;
 const COURT_BELOW = 0.5;
 
 export interface BarredGatesOptions {
-  /** Gate ids lifted in the saved run: open from construction. Unknown ids are ignored. */
+  /** A saved run is being resumed: its lifted gates, open from construction. Unknown ids are ignored. Absent = a fresh run. */
   opened?: Iterable<number>;
   /** Where watchdog openings are reported. Default: console.warn. */
   warn?: (message: string) => void;
+  /** Where level faults (`barredGateProblems`) are reported at load. Default: console.error. */
+  error?: (message: string) => void;
 }
 
 interface Gate {
@@ -90,6 +92,22 @@ export function memberIds(level: Pick<Level, 'forts' | 'spawns'>, gate: Pick<Bar
     if (!gate.groups.includes(s.groupId) || s.id >= RUNTIME_ID) continue;
     if (isBoss(s) || bossGroups.has(s.groupId) || (s.fortId !== undefined && fortIds.has(s.fortId))) continue;
     out.add(s.id);
+  }
+  return out;
+}
+
+/**
+ * Level faults in who the gates wait for (level tests should expect none; the game logs them as errors and still loads):
+ *   - nobody to wait for: the gate would open by itself;
+ *   - a hidden blade or bandit: no alert raises it, so it would hold the gate until the player happens to find it.
+ */
+export function barredGateProblems(level: Pick<Level, 'forts' | 'spawns' | 'barredGates'>): string[] {
+  const out: string[] = [];
+  for (const g of level.barredGates ?? []) {
+    const ids = memberIds(level, g);
+    if (!ids.size) out.push(`[barred gate ${g.id}] waits for nobody: no counted spawn in groups ${g.groups.join(', ')}`);
+    const deaf = level.spawns.enemies.filter((e) => ids.has(e.id) && e.ambush && (e.class === undefined || e.class === 'blade' || e.class === 'bandit'));
+    if (deaf.length) out.push(`[barred gate ${g.id}] waits for hidden blades or bandits that no alert can raise: ${deaf.map((e) => `enemy ${e.id}`).join(', ')}`);
   }
   return out;
 }
@@ -215,11 +233,8 @@ export class BarredGates {
     this.recompose = () => sim.physics.setDynamicSolids(this.bars.slice());
     if (!this.gates.length) return;
     this.rebuild();
-    // a hidden blade or bandit is deaf to the alert: it would hold the gate until the player happens to find it
-    for (const g of this.gates) {
-      const deaf = sim.level.spawns.enemies.filter((e) => g.ids.has(e.id) && e.ambush && (e.class === undefined || e.class === 'blade' || e.class === 'bandit'));
-      if (deaf.length) this.warn(`[barred gate ${g.def.id}] waits for hidden blades or bandits that no alert can raise: ${deaf.map((e) => `enemy ${e.id}`).join(', ')}`);
-    }
+    // (a resumed level has its dead removed, so an empty court there is no fault)
+    if (!opts.opened) for (const p of barredGateProblems(sim.level)) (opts.error ?? ((m: string) => console.error(m)))(p);
     const acted = (id: number) => {
       for (const g of this.gates) if (g.ids.has(id)) g.idle = 0;
     };

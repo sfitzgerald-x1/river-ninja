@@ -7,7 +7,7 @@ import { createHeavy } from '../mechanics/heavy';
 import { createPhantom } from '../mechanics/phantom';
 import { createPlayer } from '../mechanics/player';
 import type { EnemyFactory } from '../mechanics/shared/enemy';
-import { BarredGates, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_OPEN_S, courtFloor, memberIds } from './barredGates';
+import { BarredGates, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_OPEN_S, barredGateProblems, courtFloor, memberIds } from './barredGates';
 import type { Actor, BarredGate, EnemySpawn, GameEvents, Level } from './contract';
 import { FIXED_DT } from './contract';
 import { GateController } from './gates';
@@ -150,6 +150,15 @@ describe('barred gates: the rule', () => {
     r.run(LIFT_CLEAR_S + 0.1);
     expect(r.events.map((e) => [e.gateId, e.liftIn])).toEqual([[7, 1.2], [8, 2]]);
     expect(r.sim.physics.dynamicSolids()).toHaveLength(0);
+  });
+
+  it('level faults: a gate that waits for nobody, or for a hidden blade or bandit', () => {
+    const lv = level([{ id: 7, bar: [BAR], court: COURT, groups: [40] }, { id: 8, bar: [BAR], court: COURT, groups: [90, 555] }]);
+    expect(barredGateProblems(lv)).toEqual([expect.stringContaining('[barred gate 8] waits for nobody')]);
+    lv.spawns.enemies[0].ambush = { at: { x: 0, y: 0, z: 0 }, radius: 3 };
+    expect(barredGateProblems(lv)[0]).toContain('enemy 101');
+    lv.spawns.enemies[0].class = 'phantom'; // wakes with its group's cue
+    expect(barredGateProblems(lv)).toHaveLength(1);
   });
 
   it('a level without barred gates gets no solids and no events', () => {
@@ -380,7 +389,8 @@ describe('with the real enemies', () => {
     lv.spawns.player = { x: -8, y: 0, z: -8 };
     const sim = new Sim(lv);
     const warnings: string[] = [];
-    const barred = new BarredGates(sim, { warn: (m) => warnings.push(m) });
+    const errors: string[] = [];
+    const barred = new BarredGates(sim, { warn: (m) => warnings.push(m), error: (m) => errors.push(m) });
     const kit = createCombatKit();
     const player = createPlayer({ spawn: lv.spawns.player, yaw: 0, combat: kit.combat, autoRespawn: false });
     sim.add(player);
@@ -396,7 +406,7 @@ describe('with the real enemies', () => {
         barred.step();
       }
     };
-    return { sim, barred, player, enemy, warnings, run, attacks: () => attacks, shut: () => !sim.physics.isFree(BAR_SPOT) };
+    return { sim, barred, player, enemy, warnings, errors, run, attacks: () => attacks, shut: () => !sim.physics.isFree(BAR_SPOT) };
   }
 
   for (const [name, make] of CLASSES) {
@@ -427,7 +437,7 @@ describe('with the real enemies', () => {
   const hide = { ambush: { at: { x: 60, y: 0, z: 60 }, radius: 1 } }; // a trigger he never crosses
   it('a hidden phantom is woken by the alert and does not hand him the gate', { timeout: 60_000 }, () => {
     const r = real(createPhantom, { ...hide, class: 'phantom' });
-    expect(r.warnings).toEqual([]);
+    expect(r.errors).toEqual([]);
     r.run(STALL_ALERT_S - 1);
     expect(r.enemy.awareness()).toBe('unaware');
     r.run(2);
@@ -438,8 +448,8 @@ describe('with the real enemies', () => {
   for (const [name, make] of CLASSES.slice(0, 2))
     it(`a hidden ${name} that never rises holds the gate until he finds and kills it`, { timeout: 60_000 }, () => {
       const r = real(make, hide);
-      expect(r.warnings).toHaveLength(1); // named at load
-      expect(r.warnings[0]).toContain('enemy 101');
+      expect(r.errors).toHaveLength(1); // a level fault, named at load
+      expect(r.errors[0]).toContain('enemy 101');
       r.run(180);
       expect(r.shut()).toBe(true);
       r.enemy.receiveHit({ attackerId: 1, kind: 'assassination', damage: 999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...r.enemy.pos }, heavy: true }, r.sim.context(emptyInput(), FIXED_DT));
