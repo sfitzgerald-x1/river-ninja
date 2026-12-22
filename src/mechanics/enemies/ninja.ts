@@ -1129,7 +1129,8 @@ export class NinjaActor implements EnemyActor {
     if (this.aware === 'unaware') this.returning = true;
     if (this.guardThrowBack(ctx)) return;
     if (this.mySurface(ctx) !== this.postSurface(ctx) && this.pursue(ctx, this.post, true)) return;
-    if (this.travel(ctx, this.post, NINJA.investigateSpeed, 0.25, NINJA_AI.returnCap) === 'stuck') this.steer.resetEpisode();
+    // (no arrival short of the post: it may stand beside the edge, and near it is still outside)
+    if (this.travel(ctx, this.post, NINJA.investigateSpeed, 0.01, NINJA_AI.returnCap) === 'stuck') this.steer.resetEpisode();
   }
   /** GUARD BOX, the edge: a player beyond its reach is faced from the nearest point inside, then from its post. */
   private holdGround(ctx: SimContext, at: Vec3): void {
@@ -1231,6 +1232,8 @@ export class NinjaActor implements EnemyActor {
     // the sprint push is resolved BEFORE this step's action, so a strike starting now queries from the pushed pose
     // and its lunge composes with the push (v4.1 S4b)
     this.applyPush(ctx);
+    // GUARD BOX: pushed off its ground in the middle of an attack, it ends there (but the throw back it is owed)
+    if (this.guardOff() && (this.action === 'windup' || this.action === 'strike' || (this.action === 'throwWindup' && !(ctx.player && this.guardMayThrow(ctx, ctx.player))))) this.interruptAction();
     if (this.action !== 'none') this.runAction(ctx);
     else if (this.guardOff() && this.grounded && !this.dead) this.comeBack(ctx);
     else if (this.flourish > 0) {

@@ -158,6 +158,34 @@ describe('a red with a guard box', () => {
     expect(inside(n.pos, box)).toBe(true);
     expect(distXZ(n.pos, n.spawnPos)).toBeLessThan(0.6);
   });
+  /** One at the edge x 0 of its box (post 0.06 m inside), he on open ground beyond it; `wall` pushes it out. */
+  const atTheEdge = (playerX: number) => {
+    const box = box3(-5, 0, -5, 0, 0, 5);
+    const w = setupReal([spawn(6225, at(-0.06, 0, 0), PI / 2, { groupId: 61, guardBox: box })], at(playerX, 0, 0), flatLevel([]), -PI / 2) as unknown as World;
+    const keep = () => { w.player.health.hp = w.player.health.max; w.step(scriptedInput()); };
+    const wall = () => w.sim.physics.setDynamicSolids([{ id: 9, box: box3(-2, 0, -5, 0.09, 4, 5), material: 'stone' } as Solid]);
+    return { w, n: w.ninjas[0], keep, wall };
+  };
+  it('pushed off its ground while winding up a cut, it does not land it from outside', () => {
+    const { w, n, keep, wall } = atTheEdge(1.45);
+    let cuts = 0;
+    for (let i = 0; i < 240; i++) {
+      if (!cuts && w.events('enemyTelegraph', (p) => p.kind === 'slash').length) { cuts = 1; wall(); }
+      const before = w.events('playerDamaged').length;
+      keep();
+      if (n.pos.x > 0) expect(w.events('playerDamaged').length, `t ${w.sim.time.toFixed(2)}, from x ${n.pos.x.toFixed(2)}`).toBe(before);
+    }
+    expect(cuts, 'it did wind one up').toBe(1);
+    expect(n.pos.x, 'and it was pushed out').toBeGreaterThan(0);
+  });
+  it('just outside, with its post just inside: it comes all the way back in (near its post is not home)', () => {
+    const { w, n, keep } = atTheEdge(-30);
+    keep();
+    n.pos.x = 0.1;
+    for (let i = 0; i < 5 * 60; i++) keep();
+    expect(n.pos.x, 'inside').toBeLessThanOrEqual(0);
+    expect(w.events('enemyTelegraph').length).toBe(0);
+  });
   it('outside its box it walks back in, never in one step, and neither cuts nor throws on the way', () => {
     for (const z of [-1.8, -5]) {
       const w = build([spawn(6231, at(0, 0, 6), 0, { groupId: 61, guardBox: BOX })], at(0, 0, z - 1.5), 0);
