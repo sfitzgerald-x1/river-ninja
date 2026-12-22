@@ -11028,8 +11028,8 @@ export const LEG_BUDGET = {
   legs: { 3: { solids: 1600 } } as Record<number, { solids?: number }>,
   map: { decor: 30000, canes: 6000, solids: 3500, zones: 600 },
   /**
-   * How many pieces may stand within `r` metres of any point of a path: this one protects FRAME TIME, because what stands
-   * around the camera is what costs while playing. The numbers are the densest place that was measured and passed (the
+   * How many pieces may stand within `r` metres of a path, a SAMPLED check (a point every 10 m or less along each path, `densestNearPaths`):
+   * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The numbers are the densest place that was measured and passed (the
    * thousand gates: 3,736 and 9,629), not the point where it breaks. Need more? Bring the performance worker a timing.
    */
   near: [
