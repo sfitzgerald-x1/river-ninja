@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import type { CharacterView, GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { v3, type Vec3 } from '../../core/math';
-import { END_FADE, EXPIRE_FADE, MAX_MARKS, OffscreenTells, markReach, markSize } from './offscreen';
+import { END_FADE, EXPIRE_FADE, MAX_MARKS, OffscreenTells, markEllipse, markReach, markSize } from './offscreen';
 
 const W = 960, H = 540;
 /** A chase camera 6 m behind the player at the origin (facing -Z), pitched by `pitch` degrees (+ = looking up). */
@@ -171,5 +171,23 @@ it('keeps every painted pixel of an urgent, doubled mark clear of the screen edg
       expect(far).toBeLessThanOrEqual(reach + 0.5); expect(far).toBeGreaterThan(reach - 1.5);
     }
     expect(drawn).toBeGreaterThan(20);
+  }
+});
+
+it('a charge from outside the picture keeps its mark while he runs, until he stops or comes into view; any other tell ends as before', () => {
+  const at = (z: number, anim: string, telegraph?: CharacterView['telegraph']) => ({ ...enemy(5, v3(0, 0, z), telegraph), anim }) as CharacterView, cam = chase();
+  const { tells, tell } = setup(), see = (a: CharacterView) => { tells.update(1 / 60, [player, a]); tells.layout(W, H, cam, player); return tells.shown; };
+  tell(5, v3(0, 0, 24), 'rush', 0.65); for (let i = 0; i < 39; i++) see(at(24, 'windup', 'rush')); expect(see(at(24, 'windup', 'rush'))).toBe(1);
+  for (let i = 0; i < 40; i++) expect(see(at(24 - i * 0.25, 'rush')), `running, frame ${i}`).toBe(1);
+  expect(see(at(-8, 'rush'))).toBe(0); expect(see(at(12, 'rush'))).toBe(1); // (in view: he himself is seen)
+  let n = 0; while (see(at(12, 'idle')) && n < 60) n++; expect(n / 60).toBeLessThan(END_FADE + 0.05);
+  const slash = setup(); slash.tell(5, v3(0, 0, 24), 'slash', 0.65); for (let i = 0; i < 39; i++) { slash.tells.update(1 / 60, [player, at(24, 'windup', 'slash')]); } for (let i = 0; i < 14; i++) slash.tells.update(1 / 60, [player, at(24, 'rush')]); slash.tells.layout(W, H, cam, player); expect(slash.tells.shown).toBe(0);
+});
+
+it('sits out by the edge in the lower corners, never past it, on a desktop and on a phone either way up', () => {
+  for (const [w, h] of [[1280, 720], [960, 540], [844, 390], [390, 844]]) for (let deg = 0; deg < 360; deg += 3) {
+    const { tells, tell } = setup(), a = enemy(5, v3(30 * Math.cos(deg * Math.PI / 180), 0, 30 * Math.sin(deg * Math.PI / 180)), 'rush'), r = markReach(markSize(w, h), 1); tell(5, a.pos, 'rush'); tells.update(0.2, [player, a]); tells.layout(w, h, chase(-14, w, h), player); if (!tells.shown) continue;
+    const m = tells.marks[0]; expect(m.x - r).toBeGreaterThanOrEqual(0); expect(m.x + r).toBeLessThanOrEqual(w); expect(m.y - r).toBeGreaterThanOrEqual(0); expect(m.y + r).toBeLessThanOrEqual(h);
+    const e = markEllipse(w, h); if (deg >= 30 && deg <= 60) expect(Math.hypot((m.x - e.cx) / e.rx, (m.y - e.cy) / e.ry), `${w}x${h} at ${deg}`).toBeGreaterThan(1.1); // (out past the ellipse, towards the corner)
   }
 });

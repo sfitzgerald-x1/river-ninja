@@ -6,7 +6,7 @@
 //
 // - Live: the tell lasts while the attacker's view still shows it (`telegraph`), so an attack a hit cancels clears at
 //   once (even between updates: no mark is ever raised), and a committed one (mechanics keep `telegraph` set) stays to
-//   its blow. Only an attacker with no view at all falls back to the event's duration. The source is the attacker's live position (it follows a teleport).
+//   its blow; a charge's (`rush`) stays through the run. Only an attacker with no view at all falls back to the event's duration. The source is the attacker's live position (it follows a teleport).
 // - Bearing: on the ground, relative to the camera's heading, so pitching the camera never turns "behind" into
 //   "above". Behind is the bottom edge, ahead the top, left and right the sides.
 // - Feints: no mark for an attacker with several exits open (it would single out the real one), like its tell.
@@ -63,6 +63,10 @@ export function markEllipse(w: number, h: number) {
   const side = Math.max(14, w * 0.03) + r, top = Math.max(92, h * 0.15) + r * 0.5, bottom = Math.max(70, h * 0.13) + r;
   return { cx: w / 2, cy: (top + (h - bottom)) / 2, rx: Math.max(30, w / 2 - side), ry: Math.max(30, (h - bottom - top) / 2) };
 }
+
+/** How far past the ellipse a mark at `a` goes: in the lower half out towards the screen's corners, where the eye looks for it; above, the
+ *  corners are the HUD's (his health, the dials, the clock). */
+const outward = (a: number) => { const c = Math.cos(a), s = Math.sin(a); return s > 0 ? (c ** 4 + s ** 4) ** -0.25 : 1; };
 
 const colour = (k: Kind) => (k === 'sweep' || k === 'slam' || k === 'thrust' ? P.gold : k === 'fire' ? '#e8481c' : P.enemyRed);
 
@@ -123,8 +127,9 @@ export class OffscreenTells {
         if (a.telegraph) t.seen = true;
         // Cancelled before any frame showed it (a hit between updates): it never gets a mark.
         else if (!t.seen) { t.live = false; continue; }
-        // The view shows the tell's end (its blow, or a hit that cancelled it); a committed tell keeps `telegraph`.
-        else t.ended = simDt;
+        // The view shows the tell's end (its blow, or a hit that cancelled it); a committed tell keeps `telegraph`. A charge is not over
+        // as it starts: its mark stays for as long as he runs (no lane on the ground says that he comes).
+        else if (t.kind !== 'rush' || a.anim !== 'rush') t.ended = simDt;
       } else if (t.age >= t.duration) {
         // A view that never publishes its wind-up (or no view): the event's own duration, fading from when it ran out.
         t.ended = t.age - t.duration;
@@ -194,9 +199,9 @@ export class OffscreenTells {
       let best = k.angle;
       for (let step = 0; step <= 126; step++) {
         const a = k.angle + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 0.05;
-        if (!blocked(cx + Math.cos(a) * ex, cy + Math.sin(a) * ey, reach, rects, n)) { best = a; break; }
+        if (!blocked(cx + Math.cos(a) * ex * outward(a), cy + Math.sin(a) * ey * outward(a), reach, rects, n)) { best = a; break; }
       }
-      k.x = cx + Math.cos(best) * ex; k.y = cy + Math.sin(best) * ey;
+      k.x = cx + Math.cos(best) * ex * outward(best); k.y = cy + Math.sin(best) * ey * outward(best);
     }
   }
 
