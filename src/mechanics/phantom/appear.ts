@@ -572,12 +572,23 @@ export function strikeLineAndHeight(ctx: SimContext, feet: Vec3, target: Vec3): 
  * are drawn only and unknown here), judged again when its strike opens; none there → today's rule, out of his view.
  * Inside a hunt, OPEN GROUND FIRST (the canes hide him, and only the drawing knows where they stand): the best tier that has a
  * point in the frame (`groundTier`), then the nearest the centre within that tier.
+ * WHAT COUNTS AS IN VIEW (`arrivalRank`): his chest seen and his WHOLE FIGURE inside the frame; first where he stands no nearer to the
+ * lens than the player does (never looming between the two), then at least `LENS_MIN` m from it; that before the ground's tier.
+ * BEFORE ALL OF IT, that it STAYS (`arrivalStays`): the first of these holds at the mark and STAY_S later, the player and his camera
+ * carried on at the velocity he has now. None stays: the best as above, counted in `kept.leaves`.
+ * `kept` counts, as a strike would open: nobody had noticed him (no strike), it waited a step for a search, nothing valid was in view
+ * (its first choice stood), its place would leave the frame.
  * `marks` / `onScreen` / `fallbacks` count its strikes' openings by portal, whatever the switch says (reset them freely), and
  * `strikes` holds each assassin's LATEST one, by its id: a hit of his is looked up there. For the bench; nothing reads them.
  */
-export const WHITE_ARRIVAL = { inView: false, marks: 0, onScreen: 0, fallbacks: 0, strikes: new Map<number, ArrivalRecord>() };
-/** time: when its mark opened (s) · inView: its chest was in the frame then · tier: the ground it opened on · led: a hunter's led mark */
-export type ArrivalRecord = { time: number; inView: boolean; tier: GroundTier; led: boolean };
+export const WHITE_ARRIVAL = { inView: false, marks: 0, onScreen: 0, fallbacks: 0, strikes: new Map<number, ArrivalRecord>(), kept: { lost: 0, waited: 0, noSpot: 0, leaves: 0 } };
+/** s: WHITE_ARRIVAL: a strike is decided only if any member of its hunt (its group, outside a hunt) sees or hears the player, or did within this */
+export const NOTICED_WITHIN = 1.0;
+/** s: WHITE_ARRIVAL: its place must still be in the frame this much later, he and his camera carried on as they move now (0.25 to read
+ *  the assassin, 0.25 to react) */
+export const STAY_S = 0.5;
+/** time: when its mark opened (s) · inView: it was in view then (arrivalRank) · rank: how well (null: not) · tier: the ground it opened on · led: a hunter's led mark · stays: arrivalStays */
+export type ArrivalRecord = { time: number; inView: boolean; rank: 0 | 1 | null; tier: GroundTier; led: boolean; stays: boolean };
 /** 0 on a hunt's trail or in a clearing · 1 within `OPEN_BAND` m of one · 2 anywhere else: in the canes, in a glade (never open
  *  ground here: no strike opens into one), or outside every hunt */
 export type GroundTier = 0 | 1 | 2;
@@ -598,24 +609,53 @@ export function groundTier(ctx: SimContext, x: number, z: number): GroundTier {
   if (!g || g.ground.glade(x, z)) return 2;
   return g.ground.onTrail(x, z) ? 0 : g.wide.onTrail(x, z) ? 1 : 2;
 }
-/** the game camera's frame (core/three.ts: 60° vertical, 16:9), as tangents of its half-angles */
-export const CAMERA_FRAME = { v: Math.tan(Math.PI / 6), h: (Math.tan(Math.PI / 6) * 16) / 9 };
+/** The camera's frame this step as the game supplies it (a phone held upright is narrow), as tangents of its half-angles; absent
+ *  (scripted inputs): 60° high and 16:9, as the contract says. */
+export function cameraFrame(ctx: SimContext): { v: number; h: number } {
+  const v = Math.tan((ctx.input.fovY ?? Math.PI / 3) / 2);
+  return { v, h: v * (ctx.input.aspect ?? 16 / 9) };
+}
+/** m from the lens: nearer than this an arrival is never chosen for being in view */
+export const LENS_MIN = 3;
+/** An arrival with its feet at `pos`, for the player's eye: 0 = its whole figure in the frame, its chest seen, no nearer to the lens
+ *  than the player; 1 = the same, nearer than he is but at least LENS_MIN from the lens; null = not in view. */
+export function arrivalRank(ctx: SimContext, player: Actor & { yaw?: number }, pos: Vec3, by: Vec3 = STILL): 0 | 1 | null {
+  const { from: eye, yaw } = playerView(player), chest = { x: pos.x, y: pos.y + CHEST, z: pos.z }, b = player.bounds();
+  const from = { x: eye.x + by.x, y: eye.y, z: eye.z + by.z };
+  const lens = Math.hypot(chest.x - from.x, chest.y - from.y, chest.z - from.z);
+  if (lens < LENS_MIN) return null;
+  const rx = Math.cos(yaw) * R, rz = -Math.sin(yaw) * R; // (its width, square to the camera)
+  for (const y of [pos.y, pos.y + H]) for (const s of [-1, 1]) if (frameOffset(ctx, player, { x: pos.x + s * rx, y, z: pos.z + s * rz }, by) === null) return null;
+  if (inCameraFrame(ctx, player, chest, by) === null) return null;
+  return lens >= Math.hypot((b.min.x + b.max.x) / 2 - eye.x, b.min.y + CHEST - eye.y, (b.min.z + b.max.z) / 2 - eye.z) - 1e-9 ? 0 : 1; // (he moves with it)
+}
+const STILL: Vec3 = { x: 0, y: 0, z: 0 };
+/** An arrival at `pos` is in view as well as can be now (arrivalRank 0) and still will be STAY_S from now, he and his camera carried on at
+ *  the velocity he has. */
+export function arrivalStays(ctx: SimContext, player: Actor & { yaw?: number }, pos: Vec3): boolean {
+  const v = player.vel;
+  return arrivalRank(ctx, player, pos) === 0 && arrivalRank(ctx, player, pos, { x: v.x * STAY_S, y: 0, z: v.z * STAY_S }) === 0;
+}
 
 /** How far `point` lies from the centre of the camera's frame (0 = the centre, 1 = its edge), or null: outside it, or hidden from
  *  the camera by a solid, the terrain or the player's own body. */
-export function inCameraFrame(ctx: SimContext, player: Actor & { yaw?: number }, point: Vec3): number | null {
-  const o = frameOffset(ctx, player, point);
-  return o !== null && clearOfPlayer(player, playerView(player).from, point) && ctx.physics.lineOfSight(playerView(player).from, point) ? o : null;
+export function inCameraFrame(ctx: SimContext, player: Actor & { yaw?: number }, point: Vec3, by: Vec3 = STILL): number | null {
+  const o = frameOffset(ctx, player, point, by);
+  if (o === null) return null;
+  const { from } = playerView(player);
+  // (`by`: he and his camera moved on by that much; his own body by the same, so it is the point that is moved back for it)
+  if (!clearOfPlayer(player, from, { x: point.x - by.x, y: point.y, z: point.z - by.z })) return null;
+  return ctx.physics.lineOfSight({ x: from.x + by.x, y: from.y, z: from.z + by.z }, point) ? o : null;
 }
-function frameOffset(ctx: SimContext, player: Actor & { yaw?: number }, point: Vec3): number | null {
+function frameOffset(ctx: SimContext, player: Actor & { yaw?: number }, point: Vec3, by: Vec3 = STILL): number | null {
   const { from, yaw } = playerView(player);
   // the frame's axes: ahead along the camera's yaw and pitch (its forward is the input's aim), its right level, its up square to both
   const a = ctx.input.aimDir, flat = Math.hypot(a.x, a.z), pitch = flat > 1e-6 ? Math.atan2(a.y, flat) : 0;
   const c = Math.cos(pitch), s = Math.sin(pitch), sy = Math.sin(yaw), cy = Math.cos(yaw);
-  const dx = point.x - from.x, dy = point.y - from.y, dz = point.z - from.z;
+  const dx = point.x - by.x - from.x, dy = point.y - from.y, dz = point.z - by.z - from.z;
   const ahead = dx * sy + dz * cy, depth = ahead * c + dy * s;
   if (depth < 0.1) return null;
-  const x = Math.abs(dx * cy - dz * sy) / depth / CAMERA_FRAME.h, y = Math.abs(dy * c - ahead * s) / depth / CAMERA_FRAME.v;
+  const f = cameraFrame(ctx), x = Math.abs(dx * cy - dz * sy) / depth / f.h, y = Math.abs(dy * c - ahead * s) / depth / f.v;
   return x <= 1 && y <= 1 ? Math.hypot(x, y) : null;
 }
 /** Does the line from the camera to `point` miss the player's own body? */
@@ -633,7 +673,8 @@ function clearOfPlayer(player: Actor, from: Vec3, point: Vec3): boolean {
   }
   return t0 >= t1;
 }
-/** The valid arrival point in the camera's frame (WHITE_ARRIVAL) on the best ground tier, nearest the frame's centre; null: none. */
+/** The valid arrival point in view (WHITE_ARRIVAL): one that stays (arrivalStays), else any; then the best arrivalRank, then the best ground tier, then nearest the frame's centre;
+ *  null: none. */
 export function searchInFrame(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, accept?: AppearFilter): AppearSearch | null {
   const view = playerView(player), count = { n: 0 }, candidates: AppearCandidate[] = [];
   let chosen: AppearCandidate | null = null, best = Infinity;
@@ -646,14 +687,16 @@ export function searchInFrame(ctx: SimContext, self: Actor | null, player: Actor
         if (!Number.isFinite(g.y) || g.y === last) continue;
         last = g.y;
         const pos = restedAt(ctx, { x, y: g.y + 0.001, z }), chest = { x, y: pos.y + CHEST, z };
-        const o = frameOffset(ctx, player, chest);
-        const off = o === null ? null : 10 * groundTier(ctx, x, z) + o; // (the tier first; an offset is at most √2)
-        if (off === null || off >= best || inCameraFrame(ctx, player, chest) === null) continue; // (the frame first: it is cheap)
+        const o = frameOffset(ctx, player, chest), rank = o === null ? null : arrivalRank(ctx, player, pos);
+        const off = o === null || rank === null ? null : 100 * rank + 10 * groundTier(ctx, x, z) + o; // (an offset is at most √2)
+        if (off === null || off >= best) continue; // (the frame first: it is cheap)
+        const cost = arrivalStays(ctx, player, pos) ? off : 1000 + off;
+        if (cost >= best) continue;
         const reason = checkAppear(ctx, self, player, perceived, pos, count, accept, { allowView: true });
         const c: AppearCandidate = { pos, ok: reason === null, reason, category: categoryOf(pos, perceived, view) };
         candidates.push(c);
         if (c.ok) {
-          best = off;
+          best = cost;
           chosen = c;
         }
       }
