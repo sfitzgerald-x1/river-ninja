@@ -6,7 +6,7 @@
 // engages. What cannot pass yet on this base is a `todo` naming its reason (never skipped silently).
 import { describe, expect, it } from 'vitest';
 import type { Box3, Vec3 } from '../../core/math';
-import type { GameEvents, Level } from '../../core/contract';
+import type { Action, GameEvents, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { GateController } from '../../core/gates';
 import { emptyInput } from '../../core/input';
@@ -15,7 +15,7 @@ import { Sim } from '../../core/sim';
 import { applyDebugStart, resolveDebugStart } from '../../game/debugStart';
 import { ShrineTracker, shrinesOf } from '../../game/resume';
 import { createPlayer, type Player } from '../../mechanics/player';
-import { longJump, slotChain } from '../../mechanics/player/jumpkit';
+import { longJump, phaseKit, slotChain } from '../../mechanics/player/jumpkit';
 import { driveRoute } from '../../poc/world/routeDriver';
 import type { RoutePoint } from '../riverValley';
 import { components } from '../../game/registry';
@@ -24,6 +24,9 @@ import { ASCENT_ROUTE } from '../ascent/route';
 import { LEG3_SLOT, LEG4_JOURNEY } from '../relief';
 import { LEG3_GORGE } from './leg3';
 import { STRETCH_OF } from '../stretch';
+import { BROKEN_BRIDGE, BROKEN_BRIDGE_OF } from '../forestBridges';
+import { FOREST_DESIGN } from './forestHunt.design';
+import { inp } from '../../mechanics/player/testkit';
 import { ozDeep } from './stretch.testkit';
 
 const T = { timeout: 3_600_000 };
@@ -48,6 +51,8 @@ function journeyLevel(arenas: readonly string[]): Level {
   JOURNEY_PARTS.set(c, JOURNEY_PARTS.get(L)!);
   const sr = STRETCH_OF.get(L);
   if (sr) STRETCH_OF.set(c, sr);
+  const bb = BROKEN_BRIDGE_OF.get(L);
+  if (bb) BROKEN_BRIDGE_OF.set(c, bb);
   return c;
 }
 
@@ -76,7 +81,9 @@ function journey(params: string, arenas: readonly string[] = ARENAS): { L: Level
     }
     return c;
   };
-  player = createPlayer({ spawn: L.spawns.player, yaw: L.spawns.playerYaw });
+  // (PHASE is the Hollow Ronin's power: his from the third fort on, as the game grants a start that skips its boss)
+  const phase = Number(new URLSearchParams(params).get('skip') ?? 0) >= 3;
+  player = createPlayer({ spawn: L.spawns.player, yaw: L.spawns.playerYaw, ...(phase ? { combat: phaseKit() } : {}) });
   sim.add(player);
   const gates: GameEvents['gate'][] = [];
   const shrines = reached;
@@ -85,6 +92,54 @@ function journey(params: string, arenas: readonly string[] = ARENAS): { L: Level
   sim.events.on('bossEngaged', (e) => engaged.push(e));
   for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
   return { L, sim, player: player!, gates, shrines, engaged };
+}
+
+/** THE NEW VALLEY's WAY (the user's: up the cliff, over the broken bridge): from where he stands at the great stair's top, by the lit
+ *  trail over the lower bridge and up the climb to the near half; across the gap; from the landing to the trail's end at the
+ *  stables' torii, where the old road goes on. Every point is the built level's own path. Returns null on a level without that
+ *  valley (the old road then runs all the way). */
+function valleyWay(L: Level, sim: Sim, player: Player, go: (name: string, pts: RoutePoint[]) => void): { end: { x: number; z: number } } | null {
+  const bridge = BROKEN_BRIDGE_OF.get(L);
+  if (!bridge) return null;
+  const near: { x: number; z: number }[] = [];
+  const far: { x: number; z: number }[] = [];
+  let half = near;
+  const W = FOREST_DESIGN.litWay;
+  for (let i = 0; i + 1 < W.length; i++) {
+    const t = FOREST_DESIGN.trails.find((q) => (q.a === W[i] && q.b === W[i + 1]) || (q.a === W[i + 1] && q.b === W[i]))!;
+    const path = L.paths!.find((q) => q.id === `forest-trail-${t.a}-${t.b}`)!;
+    if (t.gap) {
+      half = far;
+      continue;
+    }
+    half.push(...(t.a === W[i] ? path.points : [...path.points].reverse()).map(xz));
+  }
+  go('the lit way to the gorge', near);
+  // THE JUMP, west, as `brokenBridge.test.ts` proves it: a sprint, a jump just before the end, a second at its top, and ONE PHASE
+  // STEP where the crossing's record has it, through the spray that nothing else passes
+  const yaw = -Math.PI / 2;
+  const out = () => bridge.east.end - player.pos.x;
+  const press = bridge.east.end - bridge.crossing.step.from.x;
+  expect(L.zones.some((z) => z.tag === 'spray'), 'the spray stands in the gap').toBe(true);
+  let jumps = 0;
+  let stepped = false;
+  let over = false;
+  let k = 0;
+  for (; k < 600 && !over; k++) {
+    const step = !stepped && out() >= press;
+    const first = !step && jumps === 0 && out() > BROKEN_BRIDGE.jump.rise[0][0];
+    const second = !step && jumps === 1 && player.vel.y < 1;
+    if (step) stepped = true;
+    if (first || second) jumps++;
+    const hang = player.motor.mode === 'ledgeHang' && k % 10 === 0;
+    sim.step(inp({ yaw, down: ['forward', 'sprint', ...(jumps ? ['jump'] : [])] as Action[], pressed: [...(first || second || hang ? ['jump'] : []), ...(step ? ['ability3'] : [])] as Action[] }), FIXED_DT);
+    over = player.motor.grounded && player.pos.x < bridge.west.end + 0.4 && player.pos.y > bridge.top - 0.1;
+  }
+  console.log(`WALK the broken bridge: ${over ? 'across' : 'NOT across'} in ${(k * FIXED_DT).toFixed(1)} s, at (${player.pos.x.toFixed(1)}, ${player.pos.y.toFixed(1)}, ${player.pos.z.toFixed(1)})`);
+  expect(over, 'across the broken bridge').toBe(true);
+  for (let i = 0; i < 20; i++) sim.step(emptyInput(), FIXED_DT);
+  go("the landing to the stables' torii", far.filter((q) => q.x < player.pos.x - 1));
+  return { end: far[far.length - 1] };
 }
 
 describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=start&skip=4, the real GateController)', () => {
@@ -167,7 +222,8 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     const GJ = ozDeep(LEG4_JOURNEY.gorge, L); // (the layout in OLD coordinates, read on the stretched level)
     const runX = GJ.faces.west.x1;
     const start4 = { x: runX + 3.5, z: GJ.entry.z0 - 5.5 };
-    stage('leg 4 to the temple gorge', [...road4.slice(1).filter((p) => p.z < GJ.entry.z0 - 5.5).map(xz), start4], 40);
+    const v4 = valleyWay(L, sim, player, (name, pts) => stage(name, pts, 40));
+    stage('leg 4 to the temple gorge', [...road4.slice(1).filter((p) => p.z > (v4 ? v4.end.z + 1 : -Infinity) && p.z < GJ.entry.z0 - 5.5).map(xz), start4], 40);
     const c4 = slotChain(sim, player, { wall: { from: { x: runX, z: GJ.entry.z0 + 0.5 }, to: { x: runX, z: GJ.faces.west.z1 } }, exchanges: 3 });
     console.log(`WALK the temple gorge: ${c4.runs.length} runs, first ground ${c4.firstGround ? `(${c4.firstGround.x.toFixed(1)}, ${c4.firstGround.y.toFixed(2)}, ${c4.firstGround.z.toFixed(1)})` : 'none'}`);
     expect(c4.firstGround && c4.firstGround.z >= GJ.far.z0 - 1.3, 'across the temple gorge').toBe(true);
@@ -216,6 +272,11 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     const road4 = P.legs[2].checks.road;
     const GJ = ozDeep(LEG4_JOURNEY.gorge, L); // (the layout in OLD coordinates, read on the stretched level)
     const runX = GJ.faces.west.x1;
+    valleyWay(L, sim, player, (name, pts) => {
+      const r = driveRoute(sim, player, [xz(player.pos), ...pts], { legTimeout: 40 });
+      console.log(`WALK (from leg4-forest) ${name}: ${r.legs}/${pts.length} legs, ${(r.steps * FIXED_DT).toFixed(0)} s, failure ${r.failure}`);
+      expect(r.failure, name).toBeNull();
+    });
     const r1 = driveRoute(sim, player, [xz(player.pos), ...road4.filter((p) => p.z > player.pos.z + 1 && p.z < GJ.entry.z0 - 5.5).map(xz), { x: runX + 3.5, z: GJ.entry.z0 - 5.5 }], { legTimeout: 40 });
     console.log(`WALK leg 4 (from leg4-forest) to the temple gorge: ${r1.legs} legs, failure ${r1.failure}`);
     expect(r1.failure).toBeNull();
