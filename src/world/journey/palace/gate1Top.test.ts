@@ -19,8 +19,9 @@ import { PALACE_STAGES } from './palace';
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 10_800_000;
 function built(seed: number, on: boolean): Level {
-  PALACE_STAGES.gate1Tops = on;
-  try { return buildJourney(seed); } finally { PALACE_STAGES.gate1Tops = true; }
+  // (the outer wall's pieces are built after the gate's: left out on both sides, so only the gate differs)
+  Object.assign(PALACE_STAGES, { gate1Tops: on, outerWall: false });
+  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { gate1Tops: true, outerWall: true }); }
 }
 /** every bar down as the slide-off solid it is, nobody in the level */
 function shut(L: Level): Level {

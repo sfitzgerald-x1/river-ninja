@@ -13,6 +13,7 @@ import type { Level, Solid } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { box3 } from '../core/math';
 import type { PhysicsWorld } from '../core/physics';
+import { isGateCap, isStripBehindTower, isTowerCap } from './fortressCap';
 import { BODY } from './metrics';
 
 /** The fence's widest flagged cap (shorter plan dimension, m). */
@@ -58,6 +59,23 @@ export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, le
     name: "gate 1's lintel",
     why: "the last 0.3 m of the lintel over the palace's first gate, 2.8 m deep from wall end to wall end: 8.5 m over anything he can stand on before it, no place to stand (the lead, f45be53b)",
     is: (s) => s.tag === 'court-coping' && s.box.min.z === 787.8 && s.box.max.z === 790.6 && s.box.min.x > 24 && s.box.max.x < 32 && s.box.max.y === 80,
+  },
+  {
+    name: "the outer wall's towers",
+    why: 'the 3.5 × 2.5 m of each tower that stands before the wall, level with it; from its middle the nearest way off is up to 2.25 m away, the game looks 2 m (the lead, 93e6c37e: until rn/movement-wide-tops is in)',
+    is: (s) => isTowerCap(s),
+    returns: true,
+  },
+  {
+    name: "the outer wall's front strips, where a tower stands before them",
+    why: 'the same places: the tower before him, the other strip behind him (the lead, 93e6c37e: until rn/movement-wide-tops is in)',
+    is: (s, level) => isStripBehindTower(s, level),
+    returns: true,
+  },
+  {
+    name: "the outer wall's main gatehouse",
+    why: 'its posts and lintel, 3.4 m deep, in two strips of 1.7 m level with the wall (the lead, 86ee67ca)',
+    is: (s) => isGateCap(s),
   },
   {
     name: "the forecourt bell's dome",

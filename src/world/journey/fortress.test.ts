@@ -14,6 +14,7 @@ import { driveRoute } from '../../poc/world/routeDriver';
 import { buildJourney } from '../ascent/journey';
 import { bodySurvey } from '../bodySurvey';
 import { loopRecords } from './forestLoop.testkit';
+import { FORTRESS_CAPS_OF } from '../fortressCap';
 import { COPINGS_OF } from './palace/copings';
 import { FORTRESS } from './fortress';
 import { lateBlockProblems } from './lateOrder';
@@ -36,9 +37,9 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
     const hf = new Heightfield(L.terrain);
     const shell = L.solids.filter((s) => TAGS.test(s.tag ?? ''));
     const tag = (t: string) => shell.filter((s) => s.tag === t);
-    // (a wall under a coping — `palace/copings.ts` — is as high as before: its own box ends 0.3 m lower and the coping carries its top)
+    // (a wall under a coping — `palace/copings.ts`, and the outer wall's, `fortressCap.ts` — is as high as before: its own box ends 0.3 m lower and the coping carries its top)
     // (only a coping that slides him off: without its flag he could stand on it)
-    const caps = new Map([...(COPINGS_OF.get(L) ?? [])].flatMap(([cap, wall]) => {
+    const caps = new Map([...(COPINGS_OF.get(L) ?? []), ...(FORTRESS_CAPS_OF.get(L) ?? [])].flatMap(([cap, wall]) => {
       const c = L.solids.find((q) => q.id === cap);
       return c?.slideTop ? [[wall, c.box.max.y] as const] : [];
     }));
@@ -68,7 +69,7 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
       const runs = tag('curtain').sort((a, b) => a.box.min.x - b.box.min.x);
       const posts = tag('g0-gatehouse').sort((a, b) => a.box.min.x - b.box.min.x);
       const wg = tag('water-gate')[0];
-      for (const s of [...runs, ...posts, wg, ...tag('g0-gatehouse-lintel')]) expect(s.box.max.y).toBe(C.top);
+      for (const s of [...runs, ...posts, wg, ...tag('g0-gatehouse-lintel')]) expect(topOf(s)).toBe(C.top);
       // the line: run 0 | G0's post | (the door) | G0's post | run 1 | the water gate | run 2 — each butting the next
       expect(runs[0].box.max.x).toBeCloseTo(posts[0].box.min.x, 6);
       expect(posts[1].box.max.x).toBeCloseTo(runs[1].box.min.x, 6);
