@@ -416,6 +416,11 @@ export const STEALTH = {
   thicketRevealTime: 1.5,
   noiseThicketSprint: 13, // sprinting through a thicket rustles: louder than an open sprint (noiseSprint)
   noiseThicketRun: 7, // running rustles like an open run; walking and sneaking stay as quiet as in the open
+  // DENSE growth (shared/growth.ts denseDepth > 0; user: "slow walking movement too through thick bamboo, but you can use
+  // stealth effectively in it"): how far off he is seen (in the viewer's cone, with a clear line) by his gait, and how far
+  // a run or a roll is heard. Walking and sneaking keep noiseWalk / noiseSneak; an attack, a throw or a hit taken reveals
+  // him for thicketRevealTime, as in a thicket.
+  dense: { seenSneak: 2.5, seenWalk: 6, seenRun: 12, noiseRun: 12 },
 } as const;
 
 export const NINJA = {
@@ -856,6 +861,11 @@ export const REWARD = {
   // assassination (isMajorEnemy). Once per spawn id per run (a re-spawned group never heals twice). No overheal.
   // A sneak-damage shuriken kill is an ordinary kill: no heal.
   stealth: { heal: [1, 2, 2, 2] },
+  // HEARTS BY WAITING: OFF (the user, 2026-12-22: "No, only shrines, stealth kills, finishers and finds heal").
+  // false = no heart ever comes back by time, in a fight or out of one, BOSS FIGHTS INCLUDED: this ends his earlier
+  // "Let slow regeneration run during boss fights" too. `regenOnlyUnengaged`, `regenInBossFights` and `regen` below are
+  // read only while this is true; they are kept so the old behaviour can still be measured against.
+  regenByWaiting: false as boolean,
   // REGENERATION runs only while NO enemy is engaged with the player: none suspicious, searching, alert or fighting,
   // and no boss fight active (a boss that has LOST an invisible player is still engaged) — and it is VERY SLOW:
   // `regen.delay` s unhurt AND unengaged, then one pip per `regen.interval` s (was PLAYER.regenDelay 8 / regenInterval 4,
@@ -867,8 +877,9 @@ export const REWARD = {
   // (shared `regenSuppressed`). Ordinary squad fights still stop it. The two ink beads per boss stay as built.
   regenInBossFights: true,
   regen: { delay: 15, interval: 60, engageRadius: 60 }, // engageRadius (m, in plan): an ordinary hostile that has noticed something counts as engaged only within this distance of the player — a squad alerted by a body 300 m away is not his fight (measured: it delayed his next pip by 75 s). Bosses count by their own fight state at any distance.
-  // PLAIN CHECKPOINTS NEVER HEAL (they healed to full within PLAYER.checkpointRadius on every tick): they stay the
-  // hazard-return fallback and debug anchors. Full restores: a shrine bell after a boss, and a resume after a death.
+  // PLAIN CHECKPOINTS NEVER HEAL: they stay the hazard-return fallback and debug anchors. Full restores: each SHRINE the
+  // first time he reaches it in a run (the game shell; once per shrine per run, kept through death and reload), a boss's
+  // fall, and a resume after a death.
   checkpointHeals: false,
 } as const;
 

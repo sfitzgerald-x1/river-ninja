@@ -68,3 +68,20 @@ export class HeartTracker {
     return { maxHp: pips, kills, nextAt: nextPipAt(this.cfg, kills), prevAt: lastPipAt(this.cfg, kills), gained: true };
   }
 }
+
+/**
+ * He steps into the world: the maximum he has earned, then, at the START of a page (a new run or a saved one), full hearts. The
+ * player is built with `start` pips and the event raises only the maximum, so without this a run saved with 5 loaded at 4 of 5.
+ * No heal is announced. After a death `restore()` fills him right after his respawn. `kills`: the run's unique kills, the
+ * restored run's included.
+ */
+export function enterWithHearts(
+  hearts: HeartTracker,
+  kills: number,
+  reason: GameEvents['playerSpawn']['reason'],
+  player: { heal?(pips: number): number },
+  events: { emit(type: 'maxHealthUp', payload: MaxHealthUp): void },
+): void {
+  events.emit('maxHealthUp', hearts.sync(kills));
+  if (reason === 'start') player.heal?.(hearts.maxHp);
+}

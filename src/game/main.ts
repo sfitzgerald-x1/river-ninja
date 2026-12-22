@@ -2,9 +2,10 @@
 //   world (Level) + mechanics (player, enemies, boss) + renderers (world, characters, VFX, HUD, ink post).
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { PauseControl } from './pauseControl';
-import { ThirdPersonCamera } from '../core/camera';
+import { cemeterySolids } from '../render/world/cemetery';
+import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
-import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext } from '../core/contract';
+import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext, Solid } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
@@ -21,7 +22,7 @@ import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
-import { HeartTracker } from './hearts';
+import { HeartTracker, enterWithHearts } from './hearts';
 import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
@@ -33,7 +34,8 @@ const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === '
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { BossPowers } from './bossPowers';
-import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, searchReturnPose, shrinesOf } from './resume';
+import { CrossingHints, footing, pursued } from './crossingHints';
+import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, healAtShrine, replaceGroups, resolveResumePose, resumePlayer, resumePoint, searchReturnPose, shrinesOf } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
@@ -55,6 +57,11 @@ const chapter = chapterEnd(level);
 // (src/perf/activationTrace.test.ts compares them step by step with it off and on).
 const sim = new Sim(level, { activation: true });
 const cam = new ThirdPersonCamera();
+/** The cemetery's three old trees are drawn as part of the graves and never fade: they stop the camera like a wall. */
+const graveTrees = cemeterySolids(level.solids);
+const lensPasses = (s: Solid): boolean => cameraPasses(s) && !graveTrees?.has(s);
+/** Under the thousand gates the lens slips below their beams (drawn, not solid). */
+const lensHeadroom = tunnelHeadroom(level.decor) ?? undefined;
 const input = new Input(stage.canvas);
 // phone / tablet: floating joystick, tap-to-strike, minimal ink buttons (inactive on desktop)
 const touch = createTouchControls(input, stage.canvas);
@@ -153,6 +160,8 @@ const pickups = Pickups.of(level);
 const powers = new BossPowers(sim.events, () => sim.actors);
 if (debugStart) powers.skip(level, debugStart.fortsBefore, player);
 if (saved) powers.resume(saved, player);
+// the hint at a crossing that needs a power (Level.crossings): when it shows, and which are crossed
+const crossings = new CrossingHints(level.crossings ?? [], sim.events, saved?.crossed);
 components.spawnEnemies(sim, level);
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 await bootStage('planting the forest…', BOOT.scene);
@@ -402,9 +411,8 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
   sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: spawnYaw, reason, duration: SPAWN_DURATION });
-  // the heart max for this (re)spawn / resume / restore: set, nothing healed, no message (a restored run's counted kills
-  // came back with run.restore above)
-  sim.events.emit('maxHealthUp', hearts.sync(run.uniqueKills));
+  // the hearts he has earned (a restored run's counted kills came back with run.restore above): full at a page's start
+  enterWithHearts(hearts, run.uniqueKills, reason, player, sim.events);
 }
 sim.events.on('playerRespawn', () => playerSpawn('respawn'));
 
@@ -448,6 +456,7 @@ function buildSave(): RunSave {
     savedAt: 0,
     shape: levelShape(level),
     edition: currentEdition(editions),
+    ...(crossings.crossedIds().length ? { crossed: crossings.crossedIds() } : {}), // (also those of a map without any)
   };
 }
 function writeSave(): void {
@@ -489,7 +498,8 @@ function stepShrines(): void {
   const pt = resumePoint(level, cp.id, runSpawn);
   const pose = resolveResumePose(sim.physics, pt, null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
   resumePose = { ...pose.pos, yaw: pt.yaw };
-  toast(cp.name ?? 'Shrine reached');
+  const healed = healAtShrine(player, sim.events) > 0; // the first reach of each shrine in a run
+  toast(`${cp.name ?? 'Shrine reached'}${healed ? ' · hearts restored' : ''}`);
   saveDue = true;
 }
 
@@ -708,6 +718,7 @@ const loop = new Loop({
     if (chapter && run.running && !run.falling && run.view().bosses >= chapter.fortIndex && atDoor(player.pos, chapter.door)) run.completeChapter();
     stepShrines(); // village shrines: the resume point
     if (run.takeResume()) resumeAfterDeath(si);
+    if (level.crossings?.length && crossings.step({ pos: player.pos, alive: player.alive(), ...footing(player.motor), pursued: () => pursued(sim.actors), has: (p) => powers.abilities().includes(p) })) saveDue = true;
     gates.step();
     if (saveDue) {
       saveDue = false;
@@ -732,7 +743,7 @@ const loop = new Loop({
     if (pv && deathDir && pv.anim === 'dead') pv.deathDir = deathDir;
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     if (vfx) cam.shake = vfx.shakeOffset();
-    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv) });
+    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv), passes: lensPasses, headroom: lensHeadroom });
     stage.applyCamera(cam);
 
     const dt = paused || runEnded ? 0 : frameDt;
@@ -834,9 +845,9 @@ function withCappedCompile<R>(fn: () => R): R {
 }
 const bounded = (p: Promise<void> | undefined): Promise<void> =>
   p ? Promise.race([p.catch(() => undefined), new Promise<void>((r) => setTimeout(r, LOAD_CAP_MS))]) : Promise.resolve();
-bootStage('waking the ninja…', BOOT.models);
+bootStage('grinding the ink…', BOOT.models);
 void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
-  .then(() => bootStage('grinding ink…', BOOT.warm))
+  .then(() => bootStage('summoning the ninja…', BOOT.warm))
   .then(() => frames(2)) // one chars.sync builds the actors
   // off-scene render paths (the ponds' mirror scenes into their own targets) are warmed too
   // material variants a fight switches into later (the cleaver's thrown material, Phase's translucent body): perf found

@@ -27,7 +27,11 @@ import { spectralPaint, vapor } from './paperVow';
 
 /** Horizontal metres from the player. At 300 m a ninja is only ~5 px tall at 1080p. */
 export const CHARACTER_DRAW_DISTANCE = 300;
+// Wake before the first visible metre: 15 m is 1.2 s at a full sprint.
+const restDistance = CHARACTER_DRAW_DISTANCE + 15;
 const fadeStart = CHARACTER_DRAW_DISTANCE - 30;
+const coverSeconds = 0.15;
+const hiddenFade = 0.48;
 // A tell can precede target acquisition, and the release can outlive the tell.
 const attackPoses = new Set<CharacterView['anim']>([
   'windup',
@@ -62,6 +66,8 @@ class ActorInk {
   private ribbons?: ReturnType<typeof unravel>;
   private neck = new T.Vector3();
   private ghost = 0;
+  private spawnThrough = -Infinity;
+  private recoveringCover = false;
   private previousPresence = 0;
   private blinking = false;
   private coats: T.ShaderMaterial[];
@@ -70,6 +76,10 @@ class ActorInk {
   seen = 0;
   private pending = 0;
   private clothDebt = 0;
+  private outOfSight = false;
+  private resting = false;
+  private distant = false;
+  private unengaged = false;
   private lastAnim?: CharacterView['anim'];
   private lastYaw = 0;
   private coverage = 1;
@@ -78,21 +88,24 @@ class ActorInk {
   cadence(v: CharacterView, player: CharacterView | undefined) {
     const d2 = player ? (v.pos.x - player.pos.x) ** 2 + (v.pos.z - player.pos.z) ** 2 : 0;
     // A searching enemy (including the blind master) can have no target.
+    // Both sides of a lock need a live pose, even before the first tell.
+    this.unengaged =
+      v.awareness === 'unaware' && v.targetId == null && player?.targetId !== v.id && !hasAttackCue(v);
     const canFade =
       d2 > fadeStart ** 2 &&
-      v.awareness === 'unaware' &&
-      v.targetId == null &&
-      !hasAttackCue(v) &&
+      this.unengaged &&
       (this.kind === 'shogun' ? v.anim === 'idle' : !attackPoses.has(v.anim));
     this.coverage = canFade ? 1 - smoothstep(fadeStart ** 2, CHARACTER_DRAW_DISTANCE ** 2, d2) : 1;
+    this.outOfSight = canFade && d2 > restDistance ** 2;
     if (this.kind !== 'ninja') return d2 > 90 * 90 ? 4 : d2 > 45 * 45 ? 2 : 1;
+    this.distant = d2 > 45 * 45;
     // Change the stroke even on a held pose. At the cut both hulls have
     // already contracted onto the unchanged fill, including the weapons.
     const detail = 1 - smoothstep(30 * 30, 42 * 42, d2);
     this.wash.lineWeight.value = detail;
     this.costumeLine.visible = detail > 0;
     if (this.bodyLine) this.bodyLine.visible = detail > 0;
-    return d2 > 45 * 45 ? 4 : d2 > 35 * 35 ? 2 : 1;
+    return this.distant ? 4 : d2 > 35 * 35 ? 2 : 1;
   }
   // Only quiet, grounded poses are eligible. Forget eligibility while a
   // cue is active so its last frame can't linger when the cue clears.
@@ -131,15 +144,30 @@ class ActorInk {
     const quiet =
       (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'sit') &&
       v.grounded &&
-      v.awareness === 'unaware' &&
+      this.unengaged &&
       !v.exposed &&
-      !hasAttackCue(v) &&
       !v.enragedT &&
       !v.phased;
+    const fullyPresent = (v.presence ?? 1) === 1 && this.previousPresence === 1;
+    // Always pose once for warm-up. Forget the held clip and elapsed time
+    // while resting so even an off-beat teleport gets a fresh pose at once.
+    if (this.outOfSight && quiet && fullyPresent) {
+      this.root.visible = this.scarf.mesh.visible = false;
+      this.resting = true;
+      this.lastAnim = undefined;
+      this.pending = this.clothDebt = 0;
+      return;
+    }
+    if (this.resting) {
+      // A short unseen walk can still be within the old planted toe's reach.
+      // Drop that world-space constraint, not the clip's stride clock.
+      this.rig.releaseFootLocks();
+      this.resting = false;
+    }
     // A held pose can translate, but a turn needs the live neck socket
     // and scarf history. Even straight movement can drag planted feet.
     const straight = v.yaw === this.lastYaw;
-    const planted = this.kind === 'shogun' || this.variant === 'heavy';
+    const planted = this.kind === 'shogun' || this.variant === 'heavy' || this.variant === 'berserker';
     if (
       dt > 0 &&
       offBeat &&
@@ -148,9 +176,8 @@ class ActorInk {
       (!this.omen || !!v.armourCracked === this.rig.guard!.cracked) &&
       straight &&
       (!planted || this.root.position.equals(v.pos)) &&
-      this.pending + this.clothDebt + dt <= 0.067 &&
-      (v.presence ?? 1) === 1 &&
-      this.previousPresence === 1 &&
+      this.pending + this.clothDebt + dt <= (this.distant ? 0.22 : 0.067) &&
+      fullyPresent &&
       this.root.position.distanceToSquared(v.pos) <= 0.36
     ) {
       // The scarf is a scene sibling, unlike the pelt. Translate the drawn
@@ -170,6 +197,9 @@ class ActorInk {
     this.clothDebt += elapsed;
     const clothDt = dt > 0 ? Math.min(0.067, this.clothDebt) : 0;
     this.clothDebt -= clothDt;
+    // Only distant quiet ninjas may drop old cloth substeps. Otherwise a
+    // slow frame leaves enough debt to defeat the next four-frame cadence.
+    if (this.distant && quiet) this.clothDebt = Math.min(this.clothDebt, FIXED_DT);
     this.update(v, elapsed, time, clothDt);
   }
   constructor(
@@ -218,7 +248,7 @@ class ActorInk {
     line.bindMode = T.DetachedBindMode;
     line.bind(skin.skeleton, skin.bindMatrix);
     line.boundingSphere = skin.boundingSphere;
-    const red = kind === 'ninja' && variant !== 'heavy' && variant !== 'bandit';
+    const red = kind === 'ninja' && variant !== 'heavy' && variant !== 'bandit' && variant !== 'berserker';
     const skinInk = paint(this.wash, this.rig.matrices, false, red);
     skinInk.defines.BASE_SKIN = 1;
     skin.material = skinInk;
@@ -292,13 +322,14 @@ class ActorInk {
   }
   // Update coverage even between sparse poses. Keep simulating the cloth
   // out of sight, so it has the same history when the player returns.
-  private visibility(v: CharacterView, present: boolean, silk: number) {
+  private visibility(v: CharacterView, present: boolean, silk: number, dt = 0) {
     const scarf =
       silk > 0 &&
       this.variant !== 'hollowRonin' &&
       this.variant !== 'dragonEmpress' &&
       this.variant !== 'heavy' &&
       this.variant !== 'banditKing' &&
+      this.variant !== 'berserker' &&
       this.variant !== 'bandit';
     this.root.visible = present && this.coverage > 0;
     if (this.scarf) this.scarf.mesh.visible = this.root.visible && scarf;
@@ -307,8 +338,16 @@ class ActorInk {
     // The portal already cuts away the arriving white ninja. A second
     // stipple would turn his white hood black under the depth outlines.
     const stipple = v.invulnerable && !v.berserk && !this.wash.snowArrival.value;
-    const solid = fallen || v.anim === 'finisher' ? 1 : v.hidden ? 0.48 : stipple ? 0.66 : 1;
-    this.wash.fade.value = this.coverage * (solid + (1 - solid) * this.wash.ghost.value);
+    const solid = fallen || v.anim === 'finisher' ? 1 : v.hidden ? hiddenFade : stipple ? 0.66 : 1;
+    const fade = this.coverage * (solid + (1 - solid) * this.wash.ghost.value);
+    // Phase already crossfades each layer's alpha. Don't punch a second set
+    // of holes in it on the way to cover. If we came from stippled ink
+    // (spawn, Berserk or a dodge), restore those pixels at the wash rate.
+    // Both uncovered and washed ink end opaque. If we leave cover before
+    // that recovery finishes, keep filling pixels even as the dye reverses.
+    const recover = (v.hidden && this.wash.stealth.value > 0) || (this.recoveringCover && fade === 1);
+    this.wash.fade.value = recover ? Math.min(1, this.wash.fade.value + (1 - hiddenFade) * dt / coverSeconds) : fade;
+    this.recoveringCover = recover && this.wash.fade.value < 1;
     return scarf;
   }
   private update(v: CharacterView, dt: number, time: number, clothDt: number) {
@@ -349,6 +388,18 @@ class ActorInk {
     if (this.kind === 'player') {
       this.ghost = entering || v.anim === 'dead' ? 0 : heldPhase ? 1 : Math.max(0, this.ghost - dt / 0.2);
       this.wash.ghost.value = smoothstep(0, 1, this.ghost);
+      // Spawn reports Hidden for the whole first fully present sim step.
+      // Several render frames can sample that same step on bare ground.
+      // A missed zero can make the first respawn sample look like a blink
+      // to the portal effect. Arm on partial presence, not its direction.
+      if (presence < 1 && !imprint && v.anim !== 'shadowStep') this.spawnThrough = Infinity;
+      else if (this.spawnThrough === Infinity) this.spawnThrough = time;
+      const cover =
+        time !== this.spawnThrough && !heldPhase && presence === 1 && !v.berserk &&
+        !fallen && v.anim !== 'finisher' && v.anim !== 'shadowStep';
+      if (!cover) this.recoveringCover = false;
+      const ink = this.wash.stealth;
+      ink.value = cover ? clamp(ink.value + (v.hidden ? dt : -dt) / coverSeconds, 0, 1) : 0;
       // Depth stipple becomes a field of black edges under the ink pass.
       // Keep depth testing against scenery, but let the paper show through
       // without writing any ghost fragments into the contour depth buffer.
@@ -366,7 +417,7 @@ class ActorInk {
       this.variant === 'banditKing' && (v.hp < 0.33 * v.maxHp || v.anim === 'rush' || v.telegraph === 'rush') ? 1 : 0;
     this.wash.portal.value.set(origin.x, origin.y + 1.05, origin.z);
     const present = fallen || (presence > 0 && !(v.anim === 'dead' && v.animTime > 3));
-    const scarf = this.visibility(v, present, silk);
+    const scarf = this.visibility(v, present, silk, dt);
     if (!present) return;
     this.rig.pose(v, dt, clothDt, time);
     if (floating) this.wash.updraft.value.x = this.rig.silks!.wind;
@@ -593,11 +644,22 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private offStep?: () => void;
   private offHit?: () => void;
   private offSwipe?: () => void;
+  private offRespawn?: () => void;
   attach(events: EventBus<GameEvents>, eventTime?: () => number) {
     this.offFire?.();
     this.offStep?.();
     this.offHit?.();
     this.offSwipe?.();
+    this.offRespawn?.();
+    // Unbeaten groups can be replaced between syncs with the same spawn IDs.
+    this.offRespawn = events.on('playerRespawn', () => {
+      for (const [id, actor] of this.actors) {
+        if (actor.variant !== 'berserker') continue;
+        actor.dispose();
+        this.actors.delete(id);
+        this.weaponTips.delete(id);
+      }
+    });
     // The game can give us the exact end of this step, even when scaled.
     // Event-only viewers assume the first fixed tick since their last pose.
     this.offHit = events.on('hit', (e) => {
@@ -780,6 +842,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offStep?.();
     this.offHit?.();
     this.offSwipe?.();
+    this.offRespawn?.();
     this.weaponTips.clear();
     if (this.scene?.userData.weaponTips === this.weaponTips) delete this.scene.userData.weaponTips;
     this.actors.forEach((a) => a.dispose());

@@ -7,12 +7,14 @@ import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
 import { EVADED, Health, NO_HIT, WITHHELD, type EvadeReason, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import { denseDepth } from '../shared/growth';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
 import { arriveOnCap } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
 import { regenSuppressed } from '../shared/engagement';
 import { MOVE, PLAYER, PLAYER_ID, REWARD, STEALTH, STEEP } from '../shared/tuning';
+import { CrossingForecast } from './crossing';
 import { Motor } from './motor';
 import { openHeadings as openHeadingsAt, UNSTUCK_OPEN_MAX } from './enclosure';
 
@@ -22,8 +24,10 @@ import { openHeadings as openHeadingsAt, UNSTUCK_OPEN_MAX } from './enclosure';
  * engagement rule is shared `regenSuppressed` (user: "Let slow regeneration run during boss fights": while a boss is in
  * its fight with him the trickle runs, escorts included; otherwise `anyEngaged` — a boss by its fight state at any
  * distance, any other hostile aware within REWARD.regen.engageRadius). Tests may override these (the regression against main's numbers).
+ * All of this only while `regenByWaiting` is on; it is off in the game (the user, 2026-12-22).
  */
 export const HEALTH_RULES = {
+  regenByWaiting: REWARD.regenByWaiting,
   regenOnlyUnengaged: REWARD.regenOnlyUnengaged,
   regenDelay: REWARD.regen.delay,
   regenInterval: REWARD.regen.interval,
@@ -111,6 +115,20 @@ export class Player implements PlayerActor {
   private revealT = 0;
   /** Inside a 'thicket' zone after the last step (sprint / run rustle louder there). */
   private inThicket = false;
+  /** CharacterView.crossingReady: the crossing whose trail flares after this step (player/crossing.ts). */
+  readonly crossing = new CrossingForecast();
+  private crossingReady: number | undefined = undefined;
+  /** Motor.placements when it was set: put anywhere since (a respawn, a teleport), and it is over at once, before his next step. */
+  private crossingReadyAt = 0;
+  /** In DENSE growth after the last step (shared/growth.ts): concealed at every gait, to `hiddenRange` (his gait's). */
+  private inDense = false;
+  private hiddenRange: number | undefined = undefined;
+  /** Really creeping on foot after the last step: not under Phase, Berserk or an attack still playing out. What `sneaking` says
+   *  in dense growth, where it decides how close he gets (elsewhere it is the motor's sneak state, as before). */
+  private creeping = false;
+  /** The running roll began inside dense growth: it is heard as far as a run there. */
+  private rollDense = false;
+  private wasRolling = false;
   /** The third-person camera of the last step's input (perception.inPlayerView); null before the first step. */
   private cam: PlayerCamera | null = null;
   /** The motor's control cues of the last step (HudView.affordances). */
@@ -340,10 +358,13 @@ export class Player implements PlayerActor {
   stealth(): StealthProfile {
     if (this.spawning) return { sneaking: false, hidden: true, noiseRadius: 0, untargetable: true };
     // PHASE (still): invisible and undetectable — hidden, untargetable (so it also passes through bodies), silent
-    if (this.phased) return { sneaking: this.body.sneaking, hidden: true, untargetable: true, phased: true, noiseRadius: 0 };
+    const sneaking = this.inDense ? this.creeping : this.body.sneaking;
+    if (this.phased) return { sneaking, hidden: true, untargetable: true, phased: true, noiseRadius: 0 };
     // VANISH (the Phase step's blink): untargetable — no body contact — without the still Phase's other rules
-    if (this.vanish) return { sneaking: this.body.sneaking, hidden: this.hidden, untargetable: true, noiseRadius: this.noise };
-    return { sneaking: this.body.sneaking, hidden: this.hidden, noiseRadius: this.noise };
+    const p: StealthProfile = { sneaking, hidden: this.hidden, noiseRadius: this.noise };
+    if (this.vanish) p.untargetable = true;
+    if (this.hidden && this.hiddenRange !== undefined) p.hiddenRange = this.hiddenRange;
+    return p;
   }
   hud(): PlayerHud {
     const c = this.combat.hud();
@@ -351,7 +372,7 @@ export class Player implements PlayerActor {
     const live = this.alive() && !this.spawning;
     const affordances: ControlCue[] = [];
     if (live) for (const a of [...this.cues, ...(c.affordances ?? [])]) if (!affordances.includes(a)) affordances.push(a);
-    return { ...c, hp: this.health.hp, maxHp: this.health.max, hidden: this.hidden, dead: !this.alive(), affordances };
+    return { ...c, hp: this.health.hp, maxHp: this.health.max, hidden: this.hidden && (!this.inDense || this.creeping || this.phased), dead: !this.alive(), affordances }; // (in dense growth only a sneak reads as hidden: a walk is seen from 6 m, a run from 12. The one exception is still Phase, which hides him whatever he does)
   }
   /** The directive in force this step (debug HUD). */
   currentDirective(): Readonly<MotorDirective> {
@@ -569,6 +590,7 @@ export class Player implements PlayerActor {
   }
 
   update(ctx: SimContext): void {
+    this.crossingReady = undefined; // (set again at the end of the step while the forecast says so)
     const dt = ctx.dt;
     const m = this.body;
     this.cam = { pos: { ...ctx.input.cameraPos }, yaw: ctx.input.cameraYaw };
@@ -634,6 +656,7 @@ export class Player implements PlayerActor {
     // 3. motor (a dead player is exempt from the door-line nudge: the dead branch above returned)
     m.gateNudge = nudge && this.alive() ? nudge : null;
     const before = { ...m.pos };
+    if (ctx.level.crossings) this.crossing.before(m);
     const res = m.step(ctx, ctx.input, d);
     if (m.gateNudge && this.alive()) m.nudgeDisplace(ctx, before);
     m.gateNudge = null;
@@ -744,15 +767,26 @@ export class Player implements PlayerActor {
     // directive in force became FREE); quiet poses (assassinations) never reveal
     const revealing = !!d.anim && !d.quiet;
     if (revealing) this.revealT = STEALTH.thicketRevealTime;
-    const cover = concealment(ctx.physics, b, m.sneaking);
+    const wasDense = this.inDense;
+    const cover = concealment(ctx.physics, b, m.sneaking, denseDepth(ctx, m.pos));
     this.inThicket = cover === 'thicket';
-    const revealed = revealing || (cover === 'thicket' && this.revealT > 0);
+    this.inDense = cover === 'dense';
+    const rolling = m.mode === 'dodge';
+    if (rolling && !this.wasRolling) this.rollDense = wasDense;
+    this.wasRolling = rolling;
+    // dense growth: how far off he is seen, by his gait (anything faster than a walk, or off the ground at speed, is a run)
+    const D = STEALTH.dense;
+    this.creeping = m.sneaking && !this.phased && !this.vanish && !this.berserk && !(dd.anim && !dd.quiet && !d.quiet);
+    this.hiddenRange = !this.inDense ? undefined : this.creeping ? D.seenSneak : rolling || m.speedXZ() > MOVE.walkSpeed + 0.25 ? D.seenRun : D.seenWalk;
+    const revealed = revealing || ((this.inThicket || this.inDense) && this.revealT > 0);
     this.hidden = cover !== null && !revealed;
     // MotorDirective.quiet (assassinations): the motor's own noise is 0; only the directive's noise counts
     const quiet = dd.quiet || d.quiet; // (d: the directive the motor stepped with, before any interrupt strip)
     this.noise = this.phased ? 0 : Math.max(quiet ? 0 : this.moveNoise(res.landImpact), dd.noise ?? 0);
     if (this.phased) this.hidden = true;
     this.cues = m.affordances(ctx.input, ctx);
+    this.crossingReadyAt = m.placements;
+    if (ctx.level.crossings) this.crossingReady = this.crossing.update(ctx, m, this.directive, (n) => this.hooks().phasePressIn?.(n) ?? false);
   }
 
   /** One step of the spawn-in: stand at the spawn, no input, nothing combat; at its end no buffered action fires. */
@@ -760,6 +794,8 @@ export class Player implements PlayerActor {
   private hooks(): {
     afterMotor?: (ctx: SimContext, self: Player, motor: Motor) => void;
     tickClocks?: (ctx: SimContext) => void;
+    /** Would a fresh directional Phase press commit at once `steps` fixed steps from now, nothing else pressed? */
+    phasePressIn?: (steps: number) => boolean;
   } {
     return this.combat as never;
   }
@@ -1229,17 +1265,17 @@ export class Player implements PlayerActor {
     const sp = m.speedXZ();
     if (m.skimming) n = STEALTH.noiseSprint;
     else if (m.mode === 'ground' && m.grounded && sp >= 0.5 && (!m.sneaking || m.wading)) {
-      if (m.crouched && sp > MOVE.sneakSpeed + 0.5) n = STEALTH.noiseRun; // crouch-braking out of a slide
+      if (m.crouched && sp > MOVE.sneakSpeed + 0.5) n = this.inDense ? STEALTH.dense.noiseRun : STEALTH.noiseRun; // crouch-braking out of a slide
       else if (m.crouched) n = STEALTH.noiseWalk; // (a wading sneak)
       else {
         // shared bands (plan §9.1): a held sprint counts as sprinting from just under run speed; thickets rustle louder
         const band = m.sprinting && sp > MOVE.runSpeed * 0.95 ? Math.max(sp, MOVE.runSpeed + 0.3) : sp;
-        n = movementNoise(band, false, this.inThicket, MOVE.runSpeed, MOVE.walkSpeed);
+        n = movementNoise(band, false, this.inThicket, MOVE.runSpeed, MOVE.walkSpeed, this.inDense);
       }
       if (m.wading) n *= MOVE.waterNoiseMul; // shallow water is loud, sneaking or not
-    } else if (m.mode === 'slide' || m.mode === 'wallRun' || m.mode === 'dodge') n = STEALTH.noiseRun;
+    } else if (m.mode === 'slide' || m.mode === 'wallRun' || m.mode === 'dodge') n = (m.mode === 'dodge' && this.rollDense) || (m.mode === 'slide' && this.inDense) ? STEALTH.dense.noiseRun : STEALTH.noiseRun;
     else if (m.mode === 'swim' && sp >= 0.5) n = STEALTH.noiseWalk;
-    else if (m.steepSliding && m.mode === 'air' && sp > STEEP.noiseSpeed) n = STEALTH.noiseRun; // sliding scree is audible
+    else if (m.steepSliding && m.mode === 'air' && sp > STEEP.noiseSpeed) n = this.inDense ? STEALTH.dense.noiseRun : STEALTH.noiseRun; // sliding scree is audible
     if (landImpact > STEALTH.noiseLandSpeed) n = Math.max(n, STEALTH.noiseLand);
     return n;
   }
@@ -1253,7 +1289,7 @@ export class Player implements PlayerActor {
   private regen(ctx: SimContext): void {
     const h = this.health;
     const R = HEALTH_RULES;
-    if (h.hp >= h.max) {
+    if (h.hp >= h.max || !R.regenByWaiting) {
       this.regenT = 0;
       return;
     }
@@ -1357,6 +1393,7 @@ export class Player implements PlayerActor {
       // CharacterView.attackRate (contract #250 pending — typed cast): Characters speed the swing poses by it; absent at 1
       ...(rate !== 1 ? ({ attackRate: rate } as object) : {}),
       ...(this.phased ? { phased: true } : {}),
+      ...(this.crossingReady !== undefined && this.crossingReadyAt === this.body.placements && this.alive() && !this.spawning ? { crossingReady: this.crossingReady } : {}),
     };
   }
 }

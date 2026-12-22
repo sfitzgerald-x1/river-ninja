@@ -44,6 +44,9 @@ export class Squad {
   /** Where the player stood when the ROAD TRIGGER sprang the ambush (the trigger firing IS the detection: every member it
    *  springs rises ALERT on this point); null for a spring by a blow on a lurker, or not sprung. */
   ambushTarget: Vec3 | null = null;
+  /** Where a member noticed or heard him in dense growth, when that is what sprang the ambush (else null): the group looks
+   *  for an unseen player there instead of at its road point. */
+  ambushSpot: Vec3 | null = null;
   /** Ids holding a throw token (≤ NINJA.throwTokens). */
   readonly throwers = new Set<number>();
   /** Ids committed to an up manoeuvre toward the player: the squad's PURSUIT.maxInTransit (two) climb tokens, the third token type. */
@@ -230,6 +233,7 @@ export class Squad {
     this.linkUse.clear();
     this.ambushAt = null;
     this.ambushTarget = null;
+    this.ambushSpot = null;
     this.anchor = null;
     this.anchorSince = 0;
     this.trackedAt = -Infinity;

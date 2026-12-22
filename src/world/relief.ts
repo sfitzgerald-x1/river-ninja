@@ -63,12 +63,12 @@ export interface Band {
 
 export interface ReliefInfo {
   layout: AscentLayout;
-  /** On a STRETCHED journey (`stretch.ts`): a stretched z → the old z the record's own shapes are in (a strip's z → its cut
-   *  row). The declared features are then queried in the stretched level's coordinates. */
-  zOld?: (z: number) => number;
   /** Rock features declared AFTER the build, by a step on the finished level (the generator reads `reliefFeatures` while it shapes
    *  the ground, so a feature of its own list moves ground): the validators see them. */
   declared?: ReliefFeature[];
+  /** On a STRETCHED journey (`stretch.ts`): a stretched z → the old z the record's own shapes are in (a strip's z → its cut
+   *  row). The declared features are then queried in the stretched level's coordinates. */
+  zOld?: (z: number) => number;
   /** Faces a post-stretch edit declares (the forest's ground: its spur, wall, ridge and tarn), in the stretched coordinates. */
   extraFeature?: (x: number, z: number) => boolean;
   /** Vertices `gradeWalk` brought down to a forest walk's grade (the far side of a line at its path's height, not its
