@@ -4,7 +4,7 @@
 // the switchbacks (cues on the two runnable slabs, the landing's ambush, a rail on its downhill edge), the LESSON slot and
 // THE SLOT GORGE (the first required wall run: two faces 3.2 m apart over a 36 m dry pit), the resume shrine at the
 // gorge's far deck, the shrine stairs down to A3's gate. Frame: +Y up, −X is EAST.
-import type { Level } from '../../core/contract';
+import type { Level, TerrainData } from '../../core/contract';
 import { box3, Rng, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { TREE } from '../metrics';
@@ -179,19 +179,25 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   // bridge, the boards path World Art draws it from); its other slices are applied at the end of the build (`journeyStreamDeck`)
   const SD = STREAM_DECK_ON.on ? streamDeck(pts('stream-bridge'), phys, P.hf) : null;
   if (SD) {
+    STREAM_DECK_OF.set(ctx.terrain, SD);
+    // (OFF: on the 2 m terrain grid the grading moves the stepping stones' line and 21 vertices up to 2.7 m outside the deck,
+    // slows a run onto the near end, and still leaves a wet vertex's cell under a bearing — the captain's to rule; the
+    // terrain coder's to do on a finer edit)
+    if (STREAM_DECK_GRADE.on) gradeDeckBearings(ctx.terrain, SD, phys);
     const m = SD.bands[SD.mid];
     const ab = SD.aabb;
     P.clear(ab.min.x - 1, ab.min.z - 1, ab.max.x + 1, ab.max.z + 1, { undergrowth: true, trees: true, zones: true });
     P.solid(m, 'wood', { tag: 'bridge-slice', key: 'stream-bridge' });
-    P.out.checks.bridges.push({ name: 'stream-bridge', box: ab, axis: 'z', oriented: { cx: SD.cx, cz: SD.cz, yaw: SD.yaw, length: SD.length, width: SD.width } });
-    P.out.paths.push({ id: 'stream-bridge', points: SD.ends.map((q) => ({ x: q.x, y: SD.top, z: q.z })), width: SD.width, surface: 'boards', main: true });
+    P.out.checks.bridges.push({ name: 'stream-bridge', box: ab, axis: 'z', oriented: { cx: SD.cx, cz: SD.cz, yaw: SD.yaw, length: SD.length, width: SD.width, tops: SD.tops } });
+    // (the boards path World Art draws the deck from: its two ends' centres, each at ITS end's top)
+    P.out.paths.push({ id: 'stream-bridge', points: SD.ends.map((q, i) => ({ x: q.x, y: SD.tops[i], z: q.z })), width: SD.width, surface: 'boards', main: true });
   } else crossingDeck(P, phys, 'stream-bridge', pts('stream-bridge'), 3);
   {
     // stepping stones 4 m downstream (the stream runs west, +x): a line along z at the bridge's x + 4
     const deck = P.out.checks.bridges.find((b) => b.name === 'stream-bridge');
-    const x = deck ? (deck.box.min.x + deck.box.max.x) / 2 + 4 + (deck.box.max.x - deck.box.min.x) / 2 : 40;
-    const z0 = deck ? deck.box.min.z : 336;
-    const z1 = deck ? deck.box.max.z : 346;
+    const x = SD ? SD.stones.x : deck ? (deck.box.min.x + deck.box.max.x) / 2 + 4 + (deck.box.max.x - deck.box.min.x) / 2 : 40;
+    const z0 = SD ? SD.stones.z0 : deck ? deck.box.min.z : 336;
+    const z1 = SD ? SD.stones.z1 : deck ? deck.box.max.z : 346;
     const spots: { z: number; wet: boolean }[] = [];
     for (let z = z0 - 3; z <= z1 + 3; z += 1.5) spots.push({ z, wet: !!phys.waterAt(x, z) });
     const first = spots.findIndex((q) => q.wet);
@@ -498,8 +504,10 @@ export function gatePathCentred(route: Vec3[], seals: readonly { min: Vec3; max:
  *  deep, each the largest box INSIDE the rotated deck over its band: their union never leaves the drawn deck (no edge pokes
  *  out over the stream or a bank), and leaves at most `slice` × tan(heading) of jag inside its edges; every slice shares the
  *  top (no lip). `mid` is the slice under the deck's centre (leg 3 keeps it where the axis-aligned deck was: no id moves). */
-export const STREAM_DECK = { width: 2.8, overhang: 1.75, bearing: 1.5, slice: 0.25, depth: 0.32 };
+export const STREAM_DECK = { width: 2.8, overhang: 1.75, bearing: 1.5, slice: 0.25, depth: 0.32, flush: 0.02, blend: 1 };
 export const STREAM_DECK_ON = { on: true };
+/** the bearings' grading (`gradeDeckBearings`): off until it is ruled (see where leg 3 calls it) */
+export const STREAM_DECK_GRADE = { on: false };
 export function streamDeck(route: Vec3[], phys: PhysicsWorld, hf: { height(x: number, z: number): number }) {
   const D = STREAM_DECK;
   const smp: { x: number; z: number; s: number; k: number; wet: boolean }[] = [];
@@ -546,11 +554,13 @@ export function streamDeck(route: Vec3[], phys: PhysicsWorld, hf: { height(x: nu
   const c = at((s0 + s1) / 2);
   const length = s1 - s0;
   const ends = [at(s0), at(s1)];
-  // (the deck's one flat top: the mean of its two banks — each sampled 0.1 m in from its end, on the axis, as the validator
-  // does — plus 0.05, so both ends are a small step (≤ STREAM_DECK.bankStep) from the bank; the higher bank meets it within
-  // a few centimetres, the lower one a step up onto the boards)
+  // (FLUSH ENDS — the captain and World Art 2: the deck RISES from bank to bank. Each end's top is its bank — sampled 0.1 m
+  // in from the end, on the axis, as the validator does — plus `STREAM_DECK.flush`; between them the top is linear along
+  // the deck. Each slice takes the top at its own centre, so neighbouring slices differ by about a centimetre: no lip.)
   const bank = [at(s0 + 0.1), at(s1 - 0.1)].map((q) => hf.height(q.x, q.z));
-  const top = Math.round(((bank[0] + bank[1]) / 2 + 0.05) * 1000) / 1000;
+  const tops: [number, number] = [Math.round((bank[0] + D.flush) * 1000) / 1000, Math.round((bank[1] + D.flush) * 1000) / 1000];
+  const topAtU = (u: number) => tops[0] + ((tops[1] - tops[0]) * Math.max(0, Math.min(1, (u + (s1 - s0) / 2) / (s1 - s0))));
+  const top = Math.max(tops[0], tops[1]);
   const hl = length / 2;
   const hw = D.width / 2;
   const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => ({ x: c.x + f.x * u * hl + r.x * v * hw, z: c.z + f.z * u * hl + r.z * v * hw }));
@@ -577,19 +587,77 @@ export function streamDeck(route: Vec3[], phys: PhysicsWorld, hf: { height(x: nu
     const lo = Math.max(A[0], B[0]);
     const hi = Math.min(A[1], B[1]);
     if (hi - lo < 0.3) continue;
-    bands.push(box3(r3(lo), r3(top - D.depth), r3(za), r3(hi), top, r3(zb)));
+    // (this slice's top: the deck's at the slice's centre, measured along the deck from its centre)
+    const ux = (lo + hi) / 2 - c.x;
+    const uz = (za + zb) / 2 - c.z;
+    const tb = r3(topAtU(ux * f.x + uz * f.z));
+    bands.push(box3(r3(lo), r3(tb - D.depth), r3(za), r3(hi), tb, r3(zb)));
   }
   const bz = (q: Box3) => (q.min.z + q.max.z) / 2;
   const midIdx = bands.reduce((m, q, i) => (Math.abs(bz(q) - c.z) < Math.abs(bz(bands[m]) - c.z) ? i : m), 0);
-  const aabb = box3(r3(Math.min(...corners.map((q) => q.x))), r3(top - D.depth), r3(zMin), r3(Math.max(...corners.map((q) => q.x))), top, r3(zMax));
-  return { cx: r3(c.x), cz: r3(c.z), yaw: Math.atan2(f.x, f.z), length: r3(length), width: D.width, top, ends, corners, bands, mid: midIdx, aabb };
+  const aabb = box3(r3(Math.min(...corners.map((q) => q.x))), r3(Math.min(...tops) - D.depth), r3(zMin), r3(Math.max(...corners.map((q) => q.x))), top, r3(zMax));
+  // (the stepping stones' line, exactly where it was: from the box the old axis-aligned deck had — `crossingDeck`'s rule, the
+  // wet stretch's x-span + 1.2 m each side (≥ 3 m wide), its z-ends ± 1.75 m — never from this deck's bounding box)
+  const wetXs = smp.slice(i0, i1 + 1).map((q) => q.x);
+  const oldW = Math.max(3, Math.max(...wetXs) - Math.min(...wetXs) + 2.4);
+  const stones = { x: (Math.min(...wetXs) + Math.max(...wetXs)) / 2 + 4 + oldW / 2, z0: Math.min(smp[i0].z, smp[i1].z) - 1.75, z1: Math.max(smp[i0].z, smp[i1].z) + 1.75 };
+  return { cx: r3(c.x), cz: r3(c.z), yaw: Math.atan2(f.x, f.z), length: r3(length), width: D.width, top, tops, ends, corners, bands, mid: midIdx, aabb, stones };
+}
+/** the stream deck, once per terrain: leg 3 computes it (and grades its bearings), the late slices reuse it */
+const STREAM_DECK_OF = new WeakMap<object, ReturnType<typeof streamDeck>>();
+/** THE DECK's BEARINGS GRADED (the captain, 546dfca1: "level the ground under each end across the deck's width"): under each
+ *  end's 1.5 m bearing, across the deck's whole width, every DRY vertex of the cells it covers is set to the deck's top there
+ *  − `STREAM_DECK.flush`, blended out over `STREAM_DECK.blend` m; a wet vertex (the stream's bed) is never touched. Returns
+ *  the vertices it changed (index → old height). */
+export function gradeDeckBearings(t: TerrainData, SD: NonNullable<ReturnType<typeof streamDeck>>, phys: PhysicsWorld): Map<number, number> {
+  const D = STREAM_DECK;
+  const fx = Math.sin(SD.yaw);
+  const fz = Math.cos(SD.yaw);
+  const hl = SD.length / 2;
+  const hw = SD.width / 2;
+  const cs = t.cellSize;
+  const topAt = (u: number) => SD.tops[0] + ((SD.tops[1] - SD.tops[0]) * (Math.max(-hl, Math.min(hl, u)) + hl)) / SD.length;
+  const bear = [
+    { u0: -hl, u1: -hl + D.bearing },
+    { u0: hl - D.bearing, u1: hl },
+  ];
+  const xs = SD.corners.map((q) => q.x);
+  const zs = SD.corners.map((q) => q.z);
+  const pad = cs + D.blend + 1;
+  const c0 = Math.max(0, Math.floor((Math.min(...xs) - pad - t.originX) / cs));
+  const c1 = Math.min(t.cols - 1, Math.ceil((Math.max(...xs) + pad - t.originX) / cs));
+  const r0 = Math.max(0, Math.floor((Math.min(...zs) - pad - t.originZ) / cs));
+  const r1 = Math.min(t.rows - 1, Math.ceil((Math.max(...zs) + pad - t.originZ) / cs));
+  const changed = new Map<number, number>();
+  for (let r = r0; r <= r1; r++)
+    for (let c = c0; c <= c1; c++) {
+      const x = t.originX + c * cs;
+      const z = t.originZ + r * cs;
+      if (phys.waterAt(x, z)) continue;
+      const u = (x - SD.cx) * fx + (z - SD.cz) * fz;
+      const v = (x - SD.cx) * fz - (z - SD.cz) * fx;
+      for (const b of bear) {
+        // (the distance from the bearing's rectangle, in the deck's frame; within one cell of it the vertex is part of a cell
+        // the bearing covers — flat; beyond, blended out)
+        const du = Math.max(b.u0 - u, 0, u - b.u1);
+        const dv = Math.max(Math.abs(v) - hw, 0);
+        const d = Math.hypot(du, dv);
+        const w = d <= cs ? 1 : d <= cs + D.blend ? 1 - (d - cs) / D.blend : 0;
+        if (w <= 0) continue;
+        const i = r * t.cols + c;
+        const target = topAt(Math.max(b.u0, Math.min(b.u1, u))) - D.flush;
+        if (!changed.has(i)) changed.set(i, t.heights[i]);
+        (t.heights as number[])[i] = Math.round((changed.get(i)! + w * (target - changed.get(i)!)) * 1000) / 1000;
+      }
+    }
+  return changed;
 }
 /** the stream deck's other slices, applied at the very end of the build (after the gates' wood): no id anywhere moves */
 export function journeyStreamDeck(ctx: JourneyCtx): LegStructures {
   const P = new Parts(ctx.terrain, 3, 0);
   const phys = new PhysicsWorld({ terrain: ctx.terrain, solids: [], zones: [], rivers: [...ctx.ground.rivers] } as unknown as Level);
   const route = (ctx.layout.paths.find((q) => q.id === 'stream-bridge')?.points ?? []).map(([x, y, z]) => ({ x, y, z }));
-  const SD = streamDeck(route, phys, P.hf);
+  const SD = STREAM_DECK_OF.get(ctx.terrain) ?? streamDeck(route, phys, P.hf);
   if (SD) SD.bands.forEach((b, i) => { if (i !== SD.mid) P.solid(b, 'wood', { tag: 'bridge-slice', key: `stream-bridge-${i}` }); });
   return P.out;
 }

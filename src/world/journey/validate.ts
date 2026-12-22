@@ -191,7 +191,8 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
         }
       }
       const g = hf.height(...at(end + dir * 0.1, O ? 0 : br.axis === 'z' ? cx(b) : cz(b)));
-      if (Math.abs(top - g) > R.bankStep) out.push(`bridge ${br.name}: its ${dir > 0 ? 'near' : 'far'} end ${f2(top - g)} m over the bank (a step ≤ ${R.bankStep})`);
+      const topEnd = O?.tops ? O.tops[dir > 0 ? 0 : 1] : top;
+      if (Math.abs(topEnd - g) > R.bankStep) out.push(`bridge ${br.name}: its ${dir > 0 ? 'near' : 'far'} end ${f2(topEnd - g)} m over the bank (a step ≤ ${R.bankStep})`);
     }
   }
   for (const line of C.stones) {
