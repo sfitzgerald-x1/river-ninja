@@ -16,7 +16,7 @@ export const DRILL_YARD = {
   /** the sanmon's gatehouse: its opening x 24.98 … 31.02 (6 m), lintel from the posts' old top */
   sanmon: { x0: 24.13, x1: 31.88, z0: 787.8, z1: 790.6, lintel: 72.9 },
   w1Door: { x0: 15, x1: 17, head: 73.5, stairFoot: 22 },
-  westWall: { x0: -40.5, x1: -39.5 },
+  westWall: { x0: -40.5, x1: -39.5, over: 1 },
   eastWall: { x0: 61.5, x1: 62.5, z1: 833, spineFrom: 812, postern: { z0: 805.5, z1: 808.5, head: 71.5 } },
   lane: { z0: 822, z1: 823.5, x0: -62, spineFrom: 29 },
   /** (its tower reaches the west wall: a 2.5 m slot between them would be a chimney to the barrier's top) */
@@ -66,8 +66,10 @@ export function buildDrillYard(level: Level): Solid[] {
   }
   b.slab(24.98, D.sanmon.lintel, D.sanmon.z0, 31.02, W, D.sanmon.z1, 'stone', 'lintel');
 
-  // THE WEST WALL (x −40) and THE x 62 WALL with the postern (80; 86.2 from z 812, within reach of the gorge's spine)
-  b.block(D.westWall.x0, D.w1.z0, D.westWall.x1, D.lane.z0, W, 'stone', 'court-wall');
+  // THE WEST WALL (x −40) and THE x 62 WALL with the postern (80; 86.2 from z 812, within reach of the gorge's spine). The west wall is 1 m
+  // higher: it stood exactly 8.2 m over the stable's roof beside it, the yard's reds and whites come to its foot (thrown up beside a wall, one of
+  // them lifts his feet to 7.2 m), and the hillside behind it leads up beside the audience hall (the Mechanics Lead, 2026-12-22)
+  b.block(D.westWall.x0, D.w1.z0, D.westWall.x1, D.lane.z0, W + D.westWall.over, 'stone', 'court-wall');
   const E = D.eastWall, P = E.postern;
   b.block(E.x0, D.w1.z0, E.x1, P.z0, W, 'stone', 'court-wall');
   b.slab(E.x0, P.head, P.z0, E.x1, W, P.z1, 'stone', 'lintel');
