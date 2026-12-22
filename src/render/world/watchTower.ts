@@ -237,35 +237,8 @@ export function watchTower(solids:readonly Solid[]) {
     wall(f,along?q.x-p.x:q.z-p.z,W.stake.thick/2,p.y+W.sink*.6,q.y,p.y,p.y);
   }
 
-  // The river sees the outside of the landing. The old arched slit was
-  // bricked in with smaller reddish stones. Keep all of it flush: no sill.
+  // Leave the foot unbroken: the only way in is up the stair.
   const footR=R.at+R.r;
-  const window=(x:number,h:number,d=.042)=>at(-46*rad+x/footR,Y+h,footR+d);
-  const spring=3.17;
-  for(let j=0;j<11;j++) {
-    const voussoir=(t:number,r:number,d=.055)=>window(Math.cos(t*Math.PI/11)*r,spring+Math.sin(t*Math.PI/11)*r,d);
-    paint(ink,1,window(0,spring,.02),voussoir(j,.96,.02),voussoir(j+1,.96,.02));
-    paint(rng.pick(ash),1.25,voussoir(j+.05,.65),voussoir(j+.05,.94),voussoir(j+.95,j===5?1.06:.94),voussoir(j+.95,.65));
-  }
-  for(let side=-1;side<=1;side+=2) {
-    const from=faces.length;
-    const jamb=(r:number,h:number,d:number)=>window(side*r,h,d);
-    paint(ink,1,jamb(0,1.48,.02),jamb(.96,1.48,.02),jamb(.96,spring,.02),jamb(0,spring,.02));
-    for(let j=0;j<4;j++) {
-      const h=spring-.42*j;
-      paint(rng.pick(ash),1.24,jamb(.65,h,.055),jamb(.92,h,.055),jamb(.94,h-.396,.055),jamb(.65,h-.396,.055));
-    }
-    if(side<0) reverse(from);
-  }
-  for(let j=0;j<10;j++) {
-    const h=1.54+j*.218,w=Math.sqrt(.61**2-Math.max(0,h+.19-spring)**2);
-    for(let x=-w,k=0;x<w-.025;k++) {
-      const v=Math.min(w,x+(j%2&&!k?.21:.43));
-      paint(rng.pick(['#735448','#795e4e','#574741','#624c40']),1,window(x,h),window(v-.021,h),window(v-.021,h+.19),window(x,h+.19));
-      x=v;
-    }
-  }
-
   // Branching curtains of pointed, folded leaves. Keep the lintels and
   // the pale backing behind the sentries clear of this darker wash.
   function ivy(a:number,r:number,h:number,length:number,count:number) {
