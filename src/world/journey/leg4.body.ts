@@ -100,6 +100,9 @@ describe('the journey, leg 4: the frozen lake (the user\'s garden set-piece)', (
       const sr = STRETCH_OF.get(base.level);
       if (sr) STRETCH_OF.set(lv, sr);
       const s = cloneStructures(base.structures);
+      // (the palace's own two bridges and its loop, where the level has them: this row tries its own)
+      lv.solids = lv.solids.filter((q) => q.tag !== 'lake-bridge');
+      lv.paths = (lv.paths ?? []).filter((q) => q.id !== 'palace-island-loop');
       f(lv, s);
       return journeyProblems(lv, s, base.ctx).filter((q) => !LAKE_PENDING.test(q) && /the lake/.test(q));
     };
@@ -300,11 +303,16 @@ describe('the journey, leg 4: the gorge (the real player, no Phase yet)', () => 
     expect(reached).toBe(0);
     const back = rig(base.level, { x: G.x, z: oz(790, base.level) }, Math.PI);
     const R = G.ramp;
-    const way: RoutePoint[] = [{ x: G.x, z: oz(790, base.level) }, { x: G.x, z: (G.bay.z0 + G.bay.z1) / 2 }, { x: (G.bay.x0 + G.bay.x1) / 2, z: (G.bay.z0 + G.bay.z1) / 2 }, { x: (R.x0 + R.x1) / 2, z: R.zTop - 1 }, { x: (R.x0 + R.x1) / 2, z: R.zFoot + 1 }, { x: (R.x0 + R.x1) / 2, z: R.zFoot - 3 }];
+    const out: RoutePoint[] = [{ x: G.x, z: oz(790, base.level) }, { x: G.x, z: (G.bay.z0 + G.bay.z1) / 2 }, { x: (G.bay.x0 + G.bay.x1) / 2, z: (G.bay.z0 + G.bay.z1) / 2 }, { x: (R.x0 + R.x1) / 2, z: R.zTop - 1 }, { x: (R.x0 + R.x1) / 2, z: R.zFoot + 1 }, { x: (R.x0 + R.x1) / 2, z: R.zFoot - 3 }];
+    // (with the palace the ramp's foot comes out into its garden, round the end of the wall that stands across the old line: the
+    // palace shrines agent's route, 45 of 45 starts a seed out of the pit with every gate shut; its opening is 2 m, z 842 … 844)
+    const palace = base.level.solids.some((q) => q.tag === 'court-wall');
+    const way: RoutePoint[] = palace ? [...out.slice(0, 4), { x: 63, z: 843 }, { x: 58, z: 843 }, { x: 47, z: 839 }, { x: 34, z: 845 }] : out;
     const r = driveRoute(back.sim, back.p, way, { legTimeout: 40 });
     console.log(`JOURNEY leg 4 gorge way back: ${r.legs}/${way.length - 1} legs, failure ${r.failure}, at (${back.p.pos.x.toFixed(1)}, ${back.p.pos.y.toFixed(2)}, ${back.p.pos.z.toFixed(1)})`);
     expect(r.failure).toBeNull();
-    expect(back.p.pos.y).toBeGreaterThan(J.forecourt.y - 0.5);
+    // (the forecourt; with the palace, its garden's floor)
+    expect(back.p.pos.y).toBeGreaterThan((palace ? J.garden.y : J.forecourt.y) - 0.5);
   });
 });
 
@@ -472,8 +480,14 @@ describe('the journey, leg 4: the pagoda is solid as drawn (the captain\'s revie
     const into: string[] = [];
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as [number, number][]) {
       const sim = new Sim(structuredClone(base.level));
-      const sx = cx + dx * 11;
-      const sz = cz + dz * 9.5;
+      // (from open ground: nearer in where something of the palace's stands at the start — its wall west of the pagoda: set down on
+      // it, he came along its top onto the ring)
+      let away = 1;
+      const ground = (k: number) => sim.physics.groundHeight(cx + dx * 11 * k, cz + dz * 9.5 * k).y - sim.physics.terrain.height(cx + dx * 11 * k, cz + dz * 9.5 * k);
+      while (away > 0.75 && ground(away) > 0.3) away -= 0.05;
+      const sx = cx + dx * 11 * away;
+      const sz = cz + dz * 9.5 * away;
+      expect(ground(away), 'set down on the ground').toBeLessThan(0.3);
       const p = createPlayer({ spawn: { x: sx, y: sim.physics.groundHeight(sx, sz).y, z: sz }, yaw: 0 });
       sim.add(p);
       for (let k = 0; k < 40; k++) sim.step(emptyInput(), FIXED_DT);
