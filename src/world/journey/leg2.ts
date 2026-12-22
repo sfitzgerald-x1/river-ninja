@@ -370,8 +370,9 @@ export function torii(P: Parts, x: number, z: number, yaw: number, scale: number
 /** A resume shrine: the checkpoint by the road and its stone lantern a metre off. */
 export function shrine(P: Parts, th: (x: number, z: number) => number, s: { name: string; x: number; z: number; toward: XZ; zones?: Box3[] }): void {
   const yaw = yawOf({ x: s.toward[0] - s.x, y: 0, z: s.toward[1] - s.z });
-  // (`zones`: the shrine stands off the road — `Checkpoint.activateZones`, each over a stretch of the road, arm it)
-  P.out.checkpoints.push({ pos: feet(th, s.x, s.z), shrine: true, name: s.name, yaw: Math.round(yaw * 1000) / 1000, ...(s.zones?.length ? { activateZones: s.zones } : {}) });
+  // (`zones`: the shrine stands off the road — `Checkpoint.activateZones`, each over a stretch of the road, arm it. A COPY: the valley's lift
+  // moves the level's boxes in place, and a box shared with a constant would rise again with every build)
+  P.out.checkpoints.push({ pos: feet(th, s.x, s.z), shrine: true, name: s.name, yaw: Math.round(yaw * 1000) / 1000, ...(s.zones?.length ? { activateZones: structuredClone(s.zones) } : {}) });
   // the lantern 1.2 m from the shrine on the side AWAY from the road (it stood on the road before the waystation's torii)
   let lx = s.x + Math.cos(yaw) * 1.2;
   let lz = s.z - Math.sin(yaw) * 1.2;

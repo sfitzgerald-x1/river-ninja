@@ -6,6 +6,7 @@ import { boxesOverlap, distXZ, Rng, sub3, yawOf, type Box3 } from '../../core/ma
 import { boulder, cutRock, forestRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
 import { crestRock } from './crestRock';
+import { masonry } from './collapsedBridge';
 import { snowCrag } from './snowCrag';
 import { shrineStage, stele } from './sunken';
 import { boards, TollKit } from './toll';
@@ -256,7 +257,7 @@ export class Forms extends TollKit {
       else if (this.plasterRun && color===ivory) this.colors.push(198,green,blue,finish);
       else if (patina) this.colors.push(Math.round(T.MathUtils.clamp(patina.getX(i),0,1)*255),
         Math.round(T.MathUtils.clamp(patina.getY(i),0,1)*255),
-        Math.round(T.MathUtils.clamp(patina.getZ(i),0,1)*255),finish);
+        Math.round(T.MathUtils.clamp(patina.getZ(i),0,1)*255),rim ? finish+16*rim.getX(i) : finish);
       // Low nibble is still the material. Bit 4 marks the upper rim of a cap.
       else this.colors.push(red,green,blue,rim ? finish+16*rim.getX(i) : finish);
     }
@@ -556,6 +557,15 @@ export class Forms extends TollKit {
     this.yaw=0;
   }
 
+  gorgeStone(s:Solid, direction:-1|0|1) {
+    const {min,max}=s.box;
+    this.origin.set((min.x+max.x)/2,min.y,(min.z+max.z)/2);
+    this.scale=1; this.yaw=0;
+    const g=masonry(s,direction);
+    this.add(g,basalt,0,0,0,1,1,1);
+    g.dispose();
+  }
+
   solid(s: Solid, ground?:Heightfield) {
     const { min: a, max: b } = s.box;
     const r = new Rng(s.id);
@@ -676,28 +686,17 @@ export class Forms extends TollKit {
       const alongX=gorgeSpan || w>d;
       if(alongX) this.yaw=Math.PI/2;
       const span=alongX?w:d,width=alongX?d:w,n=Math.ceil(span/.35),step=span/n;
-      const bed=h-.012, pier=gorgeSpan && width<3.6;
-      // Cool, deeply shadowed wet timber under each pale landing. From
-      // the east the front faces are the only part visible in the gap.
-      this.box(pier?'#162834':ink,0,bed/2,0,width-.026,bed,span-.018);
+      const bed=h-.012;
+      this.box(ink,0,bed/2,0,width-.026,bed,span-.018);
       for(let i=0;i<n;i++) {
         const z=step*(i+.5)-span/2;
-        const depth=pier && (i===0 || i===n-1) ? step-.084 : step-.015;
-        this.box(r.pick(boards),0,h-.041,z,width,.082,depth);
+        this.box(r.pick(boards),0,h-.041,z,width,.082,step-.015);
         for(const side of [-1,1]) {
           const pin=side*(width*.5-.153+r.range(-.016,.016));
           this.add(log,ink,pin,h-.005,z,.032,.023,.032);
         }
       }
       for(const side of [-1,1]) this.box(timber,side*(width*.5-.071),h*.38,0,.145,h*.71,span-.062);
-      // What still stands in the gorge's gap (narrower than the decks):
-      // raked posts down into the river and two braces. Drawn only.
-      if(pier) for(const end of [-1,1]) {
-        const at=end*(span*.5-.32);
-        for(const side of [-1,1]) this.box(timber,side*(width*.5-.02),-6.95,at,.29,14.1,.29,side*.04);
-        this.box(timber,0,-.16,at,width-.3,.24,.26);
-        this.box(ink,0,-3.1,at+end*.17,.17,5.1,.1,end*.62);
-      }
       this.yaw=0;
       return;
     }

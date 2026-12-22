@@ -58,7 +58,8 @@ export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, le
   {
     name: "gate 1's lintel",
     why: "the last 0.3 m of the lintel over the palace's first gate, 2.8 m deep from wall end to wall end: 8.5 m over anything he can stand on before it, no place to stand (the lead, f45be53b)",
-    is: (s) => s.tag === 'court-coping' && s.box.min.z === 787.8 && s.box.max.z === 790.6 && s.box.min.x > 24 && s.box.max.x < 32 && s.box.max.y === 80,
+    // (by its place, not its height: with the new valley the whole fortress stands 12 m higher)
+    is: (s) => s.tag === 'court-coping' && s.box.min.z === 787.8 && s.box.max.z === 790.6 && s.box.min.x > 24 && s.box.max.x < 32,
   },
   {
     name: "the outer wall's towers",
@@ -83,6 +84,11 @@ export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, le
     // the palace's bell record, by its own tag, shape and spot (FORECOURT.bell, (−15, 919)) — not a generic tag
     is: (s) => s.tag === 'forecourt-bell-dome' && s.shape === 'cylinder' && Math.abs((s.box.min.x + s.box.max.x) / 2 + 15) < 1e-6 && Math.abs((s.box.min.z + s.box.max.z) / 2 - 919) < 1e-6,
   },
+  ...([['stable-barn', 'hay barn'], ['stable-long', 'long stable'], ['stable-shed', "smith's shed"]] as const).map(([tag, what]) => ({
+    name: `the stables' ${what}: its roof's courses (journey/stables.ts)`,
+    why: 'a stepped roof with no flat of its own: a course shows a tread of under 1 m at the sides and 0.28 m at the ends, its ridge is under 1.2 m wide',
+    is: (s: Solid, level: Level) => s.tag === 'village-roof' && s.group !== undefined && level.solids.some((q) => q.tag === tag && q.group === s.group && q.leg === s.leg),
+  })),
 ];
 
 const planWidth = (s: Solid): number => Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);

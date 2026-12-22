@@ -2,14 +2,25 @@ import * as T from 'three';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../../world/ascent/journey';
+import { NORTH_LIFT, NORTH_LIFT_OF } from '../../world/northLift';
 import { RoofMask } from '../vfx/snow';
 import { audienceHall } from './audienceHall';
 import { ground } from './ground';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-it('dresses the real hall in one opaque draw, with sheltered boards clear of the fallback and no level changes', async () => {
-  const level = buildJourney(1), field = new Heightfield(level.terrain);
+it.each([false, true])('dresses the hall in one draw without changing the level (north lift: %s)', async (lift) => {
+  const previous = NORTH_LIFT.on;
+  let level: ReturnType<typeof buildJourney>;
+  try {
+    NORTH_LIFT.on = lift;
+    level = buildJourney(1);
+  } finally {
+    NORTH_LIFT.on = previous;
+  }
+  const field = new Heightfield(level.terrain);
+  const dy = lift ? NORTH_LIFT.dy : 0;
+  expect(NORTH_LIFT_OF.get(level)?.dy ?? 0).toBe(dy);
   const snapshot = () => JSON.stringify([level.solids, level.drawn, level.barredGates, level.spawns]);
   const before = snapshot();
   const atlas = new T.Texture<HTMLImageElement>();
@@ -99,13 +110,19 @@ it('dresses the real hall in one opaque draw, with sheltered boards clear of the
     expect(hits, `actor ${id}`).toBe(0);
   }
 
+  // The upper edge of the silk beside the burnt doorway must move with
+  // the northern plateau. A buried screen can pass the support check.
+  const silkTop = new T.Vector3(-39.08 + 1.05, 71.5 + 7.05 + dy, 865.86);
+  let nearest = Infinity;
+  for (let i = 0; i < position.count; ++i) nearest = Math.min(nearest, p.fromBufferAttribute(position, i).distanceTo(silkTop));
+  expect(nearest).toBeLessThan(.0001);
   const mask = new RoofMask();
   mask.setCover([cover]);
-  mask.build(undefined, -35, 70, 842);
+  mask.build(undefined, -35, 70 + dy, 842);
   for (let x = roof.min.x; x <= roof.max.x; x += .5) {
-    for (let z = roof.min.z; z <= roof.max.z; z += .5) expect(mask.covered(x, 80, z)).toBe(1);
+    for (let z = roof.min.z; z <= roof.max.z; z += .5) expect(mask.covered(x, 80 + dy, z)).toBe(1);
   }
-  expect(mask.covered(-35, 70, 852)).toBe(0);
+  expect(mask.covered(-35, 70 + dy, 852)).toBe(0);
   expect(mask.covered(-35, roof.max.y + 1, 842)).toBe(0);
   mask.dispose();
   g.dispose(); mesh.material.dispose();

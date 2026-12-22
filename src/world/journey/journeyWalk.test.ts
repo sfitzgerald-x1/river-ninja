@@ -25,7 +25,8 @@ import { ASCENT_ROUTE } from '../ascent/route';
 import { LEG3_SLOT, LEG4_JOURNEY } from '../relief';
 import { LEG3_GORGE } from './leg3';
 import { STRETCH_OF } from '../stretch';
-import { BROKEN_BRIDGE_OF } from '../forestBridges';
+import { STONE_BRIDGE, STONE_BRIDGE_OF } from '../stoneBridge';
+import { leap } from '../stoneBridge.testkit';
 import { FOREST_DESIGN } from './forestHunt.design';
 import { inp } from '../../mechanics/player/testkit';
 import { ozDeep } from './stretch.testkit';
@@ -52,8 +53,8 @@ function journeyLevel(arenas: readonly string[]): Level {
   JOURNEY_PARTS.set(c, JOURNEY_PARTS.get(L)!);
   const sr = STRETCH_OF.get(L);
   if (sr) STRETCH_OF.set(c, sr);
-  const bb = BROKEN_BRIDGE_OF.get(L);
-  if (bb) BROKEN_BRIDGE_OF.set(c, bb);
+  const bb = STONE_BRIDGE_OF.get(L);
+  if (bb) STONE_BRIDGE_OF.set(c, bb);
   return c;
 }
 
@@ -93,12 +94,12 @@ function journey(params: string, arenas: readonly string[] = ARENAS): { L: Level
   return { L, sim, player: player!, gates, shrines, engaged };
 }
 
-/** THE NEW VALLEY's WAY (the user's: up the cliff, over the broken bridge): from where he stands at the great stair's top, by the lit
+/** THE NEW VALLEY's WAY (the user's: up the cliff, over the stone bridge): from where he stands at the great stair's top, by the lit
  *  trail over the lower bridge and up the climb to the near half; across the gap; from the landing to the trail's end at the
  *  stables' torii, where the old road goes on. Every point is the built level's own path. Returns null on a level without that
  *  valley (the old road then runs all the way). */
 function valleyWay(L: Level, sim: Sim, player: Player, go: (name: string, pts: RoutePoint[]) => void): { end: { x: number; z: number } } | null {
-  const bridge = BROKEN_BRIDGE_OF.get(L);
+  const bridge = STONE_BRIDGE_OF.get(L);
   if (!bridge) return null;
   const near: { x: number; z: number }[] = [];
   const far: { x: number; z: number }[] = [];
@@ -114,26 +115,28 @@ function valleyWay(L: Level, sim: Sim, player: Player, go: (name: string, pts: R
     half.push(...(t.a === W[i] ? path.points : [...path.points].reverse()).map(xz));
   }
   go('the lit way to the gorge', near);
-  // THE JUMP, west, as `brokenBridge.test.ts` proves it: a sprint, a jump off the end, the second jump falling, the dash.
-  // (no power needed: the wall of spray that stood in the gap is gone)
-  const yaw = -Math.PI / 2;
-  const out = () => bridge.east.end - player.pos.x;
-  let jumps = 0;
-  let dashed = false;
+  // THE TWO JUMPS, west, as `stoneBridge.test.ts` proves them: a sprint, a jump off the end and a second at its top, onto the
+  // platform; back to its near end; the same again. (No power: he has none on every start of this walk, and Phase only makes it safer.)
+  const { platform: { box }, east, west, top } = bridge;
+  const why: string[] = [];
   let over = false;
-  let k = 0;
-  for (; k < 600 && !over; k++) {
-    const first = jumps === 0 && out() > -0.8;
-    const second = jumps === 1 && player.vel.y < -2 && out() > 1;
-    const dash = !dashed && jumps === 2 && player.vel.y < -2;
-    if (first || second) jumps++;
-    if (dash) dashed = true;
-    const hang = player.motor.mode === 'ledgeHang' && k % 10 === 0;
-    sim.step(inp({ yaw, down: ['forward', 'sprint', ...(jumps ? ['jump'] : [])] as Action[], pressed: [...(first || second || hang ? ['jump'] : []), ...(dash ? ['dodge'] : [])] as Action[] }), FIXED_DT);
-    over = player.motor.grounded && player.pos.x < bridge.west.end + 0.4 && player.pos.y > bridge.top - 0.1;
+  for (let n = 0; n < 4 && !over; n++) {
+    // (a fall puts him back on the east half: up to his run-up again)
+    for (let k = 0; k < 240 && player.pos.x < east.end + 7; k++) sim.step(inp({ yaw: Math.PI / 2, down: ['forward'] as Action[], pressed: [] }), FIXED_DT);
+    for (let i = 0; i < 20; i++) sim.step(emptyInput(), FIXED_DT);
+    const one = leap(sim, player, null, -1, east.end, box.max.x, box.max.y, { phase: false, stop: true, z: STONE_BRIDGE.z });
+    if (!one.ok) {
+      why.push(`first gap: ${one.why}`);
+      continue;
+    }
+    for (let k = 0; k < 200 && player.pos.x < box.max.x - 0.7; k++) sim.step(inp({ yaw: Math.PI / 2, down: ['forward', 'sneak'] as Action[], pressed: [] }), FIXED_DT);
+    for (let i = 0; i < 20; i++) sim.step(emptyInput(), FIXED_DT);
+    const two = leap(sim, player, null, -1, box.min.x, west.end, top, { phase: false, stop: false, z: STONE_BRIDGE.z });
+    if (!two.ok) why.push(`second gap: ${two.why}`);
+    over = two.ok;
   }
-  console.log(`WALK the broken bridge: ${over ? 'across' : 'NOT across'} in ${(k * FIXED_DT).toFixed(1)} s, at (${player.pos.x.toFixed(1)}, ${player.pos.y.toFixed(1)}, ${player.pos.z.toFixed(1)})`);
-  expect(over, 'across the broken bridge').toBe(true);
+  console.log(`WALK the stone bridge: ${over ? 'across' : 'NOT across'}, at (${player.pos.x.toFixed(1)}, ${player.pos.y.toFixed(1)}, ${player.pos.z.toFixed(1)})${why.length ? `; before that ${why.join(', ')}` : ''}`);
+  expect(over, 'across the stone bridge').toBe(true);
   for (let i = 0; i < 20; i++) sim.step(emptyInput(), FIXED_DT);
   go("the landing to the stables' torii", far.filter((q) => q.x < player.pos.x - 1));
   return { end: far[far.length - 1] };

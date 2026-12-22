@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
+import { NORTH_LIFT_OF } from '../../world/northLift';
 
 // The six paintings from the approved Ash and Gold sheet. Pixel rectangles
 // exclude the gutter. Plain timber samples the white chip in the corner.
@@ -101,7 +102,7 @@ class Hall {
     for (const z of [838.7, 844.58, 850.46, 859]) this.lamp(x + inward * .203, z);
   }
 
-  ruin(field: Heightfield) {
+  splinters(field: Heightfield) {
     // Fallen splinters are only a few centimetres deep, scattered along
     // the west edge of the open court, away from the stair and the door.
     const rng = new Rng(508);
@@ -111,6 +112,15 @@ class Hall {
       m.scale(new T.Vector3(rng.range(.05, .153), .057, rng.range(.06, .65)));
       this.stamp(cube, white, i % 4 ? soot : wood, m.setPosition(x, field.height(x, z) + .0285, z));
     }
+  }
+
+  // Only these details were painted at absolute palace elevations. The roof,
+  // steps, floor and loose splinters already follow lifted solids or terrain.
+  wallArt(left: number, right: number, dy: number) {
+    const start = this.xyz.length;
+    this.endScreen();
+    this.screens(left, 1);
+    this.screens(right, -1);
     // Split beams lie along the wall. The flames and moving gate are separate.
     for (const [z, y, tilt, length] of [[860.6, 70.86, .56, 8.1], [861.1, 69.73, -.39, 6.9],
       [854, 73.64, .36, 5.72], [845, 74.7, .41, 4.63]]) {
@@ -127,6 +137,7 @@ class Hall {
     }
     this.box(ink, -34.5, 77.86, 865.91, 6.84, .71, .28);
     this.box(ochre, -34.5, 77.97, 865.81, 6.66, .066, .105);
+    for (let i = start + 1; i < this.xyz.length; i += 3) this.xyz[i] += dy;
   }
 
   finish() {
@@ -198,10 +209,8 @@ export function audienceHall(level: Level, field: Heightfield, ground: T.BufferG
     art.box(soot, cx, b.y - .15, dry ? b.z : a.z, width, .30, .056);
     if (dry) art.box(ochre, cx, b.y - .025, b.z + .033, width, .036, .011);
   }
-  art.endScreen();
-  art.screens(min.x, 1);
-  art.screens(max.x, -1);
-  art.ruin(field);
+  art.wallArt(min.x, max.x, NORTH_LIFT_OF.get(level)?.dy ?? 0);
+  art.splinters(field);
   // RoofMask blends four neighbouring half-metre samples. Start the fade
   // outside the eave, so even the last centimetre of cedar stays sheltered.
   const cover = new T.Box3(new T.Vector3().copy(min), new T.Vector3().copy(max));
