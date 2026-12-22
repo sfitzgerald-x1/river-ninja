@@ -1223,6 +1223,51 @@ describe('the basics', () => {
     w.sim.add(new WandererActor(ronin(50, P(5, 20)), { shuriken: w.kit.shuriken }));
     expect(() => w.step()).toThrow(/second live actor/);
   });
+  // A DEATH TAKES THE WORLD BACK (the user): whoever died since the last save stands at his post again, as at load. The game's own
+  // way (game/resume.ts): retire, out of the actor list, the same spawn made anew
+  for (const how of ['killed', 'broken off in the middle of a duel', 'broken off while the player is berserk'] as const)
+    it(`spawned anew at the same post (${how}) he is as on the first day, step for step`, () => {
+      const spawn = ronin(50, P(0, 0), Math.PI);
+      const meet = (w: World) => {
+        // the player well out of his sight, then coming up in front of him
+        const r = new WandererActor({ ...spawn, pos: { ...spawn.pos } }, { shuriken: w.kit.shuriken });
+        Object.assign(w.player.pos, { x: 0, y: 0.01, z: -40 });
+        Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+        w.setCamera(0);
+        w.sim.add(r);
+        const first = { hp: r.hp(), aware: r.awareness(), guard: r.guard(), stats: JSON.stringify(r.stats) };
+        const trace: string[] = [];
+        w.run(1, undefined, () => void trace.push([r.awareness(), act(r), r.pos.x, r.pos.z, r.yaw].join(' ')));
+        Object.assign(w.player.pos, { x: 0, y: 0.01, z: -8 });
+        w.run(8, undefined, () => void trace.push([r.awareness(), act(r), r.pos.x.toFixed(6), r.pos.z.toFixed(6), r.yaw.toFixed(6), r.guard(), r.view().stance].join(' ')));
+        return { first, trace };
+      };
+      const old = mk([{ ...spawn, pos: { ...spawn.pos } }], P(0, -7), undefined, false);
+      manyHearts(old);
+      old.player.grantAbility?.('berserk');
+      const r = old.r[0];
+      old.alertAll();
+      old.run(4);
+      if (how === 'killed') {
+        while (r.alive()) strike(old, r, 'heavy', { heavy: true, pierce: true, damage: 200 });
+        old.run(0.5);
+      }
+      if (how.endsWith('berserk')) {
+        let n = 0;
+        until(old, () => old.player.view().berserk === true, 2, () => (n++ % 4 === 1 ? old.input(['ability1'], ['ability1']) : old.input()));
+        old.run(6);
+      } else expect(r.awareness() === 'alert' || !r.alive()).toBe(true);
+      r.retire(old.ctx());
+      old.sim.actors = old.sim.actors.filter((a) => a !== (r as unknown));
+      const again = meet(old);
+      const fresh = mk([], P(0, -40), undefined, false);
+      manyHearts(fresh);
+      const day1 = meet(fresh);
+      expect(again.first).toEqual(day1.first);
+      expect(again.first.aware).toBe('unaware');
+      expect(again.trace).toEqual(day1.trace);
+      expect(day1.trace.some((t) => t.startsWith('alert'))).toBe(true); // (a fight did begin)
+    });
   it('reports the whole fight as finite numbers, and leaves the ground only to leap or for a light hop', () => {
     const w = mk([ronin(50, P(0, 8))], P(0, 0));
     manyHearts(w);

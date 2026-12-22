@@ -350,7 +350,7 @@ export class WandererActor implements EnemyActor {
     const own = this.mine();
     if (own) {
       own.release(this.id);
-      own.members.delete(this.id);
+      own.leave(this.id); // (the last one out: the registry forgets the group, as at load)
       clearContact(own, this);
     }
     releaseId(ctx, this);
