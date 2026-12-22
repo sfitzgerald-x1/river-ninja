@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { Vector3 } from 'three';
+import { Group, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FIXED_DT, type CharacterView, type NinjaClass } from '../../core/contract';
 import { Library } from './library';
 import { model } from './model';
 import { Rig } from './pose';
+import { WandererLight } from './wandererLight';
+import { WeaponTip } from './weaponTip';
 
 let library: Library;
 beforeAll(async () => {
@@ -17,7 +19,7 @@ beforeAll(async () => {
 });
 afterAll(() => library.dispose());
 
-const sample = (rig: Rig, anim: CharacterView['anim'], p: number, changes: Partial<CharacterView> = {}) => {
+const sample = (rig: Rig, anim: CharacterView['anim'], p: number, changes: Partial<CharacterView> = {}, dt = FIXED_DT) => {
   rig.pose(
     {
       id: 2,
@@ -46,7 +48,7 @@ const sample = (rig: Rig, anim: CharacterView['anim'], p: number, changes: Parti
       targetId: null,
       ...changes,
     },
-    FIXED_DT,
+    dt,
   );
   const { sword, arrow, hood, armR } = rig.parts;
   const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
@@ -189,6 +191,138 @@ it('does not carry the brace into open cuts, the sheathed draw or the strike', (
   }
   a.dispose();
   b.dispose();
+});
+
+it('runs one light to the tip, flashes only at commit and cancels on the first lost frame', () => {
+  const rig = new Rig(library, 'ninja', 'wanderer');
+  const edge = new WandererLight();
+  const cue = edge.mesh.material.uniforms.cue.value;
+  const update = (p: number, committed: boolean, draw = true, dt = FIXED_DT) => {
+    const v = { anim: draw ? 'windup' : 'rush', telegraph: 'rush', animProgress: p, telegraphCommitted: committed,
+      commitAt: 0.8 } as CharacterView & { commitAt: number };
+    sample(rig, v.anim, p, v);
+    edge.update(v, rig, dt, 1);
+  };
+  update(0.4, false);
+  expect(cue.x).toBeCloseTo(0.5);
+  expect(cue.y).toBe(0);
+  update(0.8, true);
+  expect(cue.x).toBe(1);
+  expect(cue.y).toBe(1);
+  const exposed = new Vector3().setFromMatrixPosition(rig.parts.arrow.matrixWorld)
+    .distanceTo(new Vector3().setFromMatrixPosition(rig.parts.bow.matrixWorld));
+  expect(exposed).toBeCloseTo(0.28 * 0.94);
+  const { upperL, upperR, footR } = rig.parts;
+  expect(upperL.matrixWorld.elements[14]).toBeCloseTo(upperR.matrixWorld.elements[14], 5);
+  expect(footR.parent!.matrixWorld.elements[4]).toBeCloseTo(0, 5);
+  update(0.8, true, true, 0);
+  expect(cue.y).toBe(1);
+  for (let i = 0; i < 10; i++) update(0.81 + i / 60, true);
+  expect(cue.y).toBe(0);
+  update(0, false, false);
+  expect(edge.mesh.visible).toBe(false);
+  update(0.21, false);
+  expect(edge.mesh.visible).toBe(true);
+  edge.update({ anim: 'stagger' } as CharacterView, rig, FIXED_DT, 1);
+  expect(edge.mesh.visible).toBe(false);
+  edge.dispose();
+  rig.dispose();
+});
+
+it('publishes the displayed guard and tip in world space for both draw and parry', () => {
+  const rig = new Rig(library, 'ninja', 'wanderer');
+  const light = new WandererLight(), blade = new WeaponTip(), root = new Group();
+  root.position.set(99, 18, -61);
+  root.rotation.y = 1.91;
+  for (const anim of ['windup', 'recoil'] as const) {
+    const view = { anim, animProgress: 0.68, ...(anim === 'windup' ? { telegraph: 'rush' } :
+      { guard: 'deflect', parry: { side: 'left', seq: 2 } }) } as CharacterView;
+    for (let i = 0; i < 5; i++) sample(rig, anim, 0.68, view);
+    light.update(view, rig, FIXED_DT, 1);
+    expect(light.mesh.visible).toBe(true);
+    expect(blade.sample(view, rig, root, 42)).toBe(true);
+    const uniforms = light.mesh.material.uniforms;
+    expect(blade.grip.distanceTo(root.localToWorld(uniforms.start.value.clone()))).toBeLessThan(1e-6);
+    expect(blade.tip.distanceTo(root.localToWorld(uniforms.tip.value.clone()))).toBeLessThan(1e-6);
+    expect(blade.time).toBe(42);
+  }
+  light.dispose();
+  rig.dispose();
+});
+
+it('turns blows left, right and high without snapping when a second blow lands', () => {
+  const rig = new Rig(library, 'ninja', 'wanderer');
+  const guard = sample(rig, 'idle', 0, { guard: 'deflect' });
+  let seq = 0, last = guard;
+  for (const side of ['left', 'right', 'high'] as const) {
+    const hit = { guard: 'deflect', parry: { side, seq: ++seq } } as const;
+    const caught = sample(rig, 'recoil', 0, hit);
+    expect(caught.tip.distanceTo(last.tip)).toBeLessThan(0.04);
+    for (let i = 1; i <= 5; i++) last = sample(rig, 'recoil', i / 14, hit);
+    if (side === 'high') {
+      expect(last.grip.y).toBeGreaterThan(guard.grip.y + 0.45);
+      expect(last.tip.y).toBeGreaterThan(last.height + 0.1);
+    } else expect(last.tip.x * (side === 'right' ? -1 : 1)).toBeGreaterThan(1.05);
+    if (side === 'high') for (let i = 6; i <= 15; i++) last = sample(rig, 'recoil', i / 15, hit);
+  }
+  expect(last.tip.distanceTo(guard.tip)).toBeLessThan(0.04);
+  rig.dispose();
+});
+
+it('parries during a counter wind-up, then clears the edge on a guard break', () => {
+  const rig = new Rig(library, 'ninja', 'wanderer');
+  const light = new WandererLight();
+  const view = { guard: 'deflect', telegraph: 'slash', parry: { seq: 1, side: 'right' } } as const;
+  for (let i = 0; i <= 5; i++) sample(rig, 'windup', 0.35, view);
+  expect(rig.parts.sword.matrixWorld.elements[8]).toBeLessThan(-0.8);
+  light.update({ anim: 'windup', telegraph: 'slash' } as CharacterView, rig, FIXED_DT, 1);
+  expect(light.mesh.visible).toBe(true);
+  const broken = sample(rig, 'stagger', 0.05, { guard: 'open', guardBroken: true });
+  expect(broken.tip.y).toBeLessThan(broken.grip.y);
+  light.update({ anim: 'stagger' } as CharacterView, rig, FIXED_DT, 1);
+  expect(light.mesh.visible).toBe(false);
+  light.dispose();
+  rig.dispose();
+});
+
+it('forgets the previous deflection after a teleport or a missed interval', () => {
+  const rig = new Rig(library, 'ninja', 'wanderer');
+  const v = { guard: 'deflect', parry: { side: 'high', seq: 1 }, pos: new Vector3() } as const;
+  for (const dt of [FIXED_DT, 0.5]) {
+    for (let i = 0; i < 6; i++) sample(rig, 'walk', 0, v);
+    expect(rig.wanderer!.parry.y).toBeGreaterThan(0.9);
+    if (dt === FIXED_DT) v.pos.x += 6;
+    sample(rig, 'walk', 0, v, dt);
+    expect(rig.wanderer!.parry.y).toBe(0);
+  }
+  rig.dispose();
+});
+
+it.each([30, 60, 120])('locks one supporting sandal through a circle, reversal and half-steps at %i Hz', (hz) => {
+  const rig = new Rig(library, 'ninja', 'wanderer');
+  const axis = new Vector3(0, 1, 0);
+  const pos = new Vector3();
+  let yaw = 0, lifted = 0;
+  const prev = [new Vector3(), new Vector3()];
+  let maxSlip = 0;
+  for (let i = 0; i < 150; i++) {
+    yaw += i < 90 ? 0.78 / hz : 0;
+    const vel = new Vector3(i < 45 ? 3.7 : i < 90 ? -3.7 : 0, 0, i < 90 ? 0 : i < 110 ? 1.5 : i < 130 ? -1.5 : 0)
+      .applyAxisAngle(axis, yaw);
+    pos.addScaledVector(vel, 1 / hz);
+    sample(rig, 'walk', 0, { guard: 'deflect', pos, vel, yaw, footwork: 'sidestep' }, 1 / hz);
+    let slip = Infinity;
+    for (const [n, foot] of [rig.parts.footR, rig.parts.footL].entries()) {
+      const ankle = new Vector3().setFromMatrixPosition(foot.parent!.matrixWorld).applyAxisAngle(axis, yaw).add(pos);
+      if (ankle.y > 0.15) lifted++;
+      slip = Math.min(slip, Math.hypot(ankle.x - prev[n].x, ankle.z - prev[n].z));
+      prev[n].copy(ankle);
+    }
+    if (i > 0) maxSlip = Math.max(maxSlip, slip);
+  }
+  expect(maxSlip).toBeLessThan(0.001);
+  expect(lifted).toBeGreaterThan(45);
+  rig.dispose();
 });
 
 it('fits the red ninja triangle budget without the mannequin or its scarf', () => {
