@@ -38,6 +38,22 @@ it('replaces only the tagged solids; water, glow and lamp follow translated hard
   expect(glow.geometry.boundingSphere!.radius).toBeLessThan(6);
 });
 
+it('fits the broken torii in either pier order and leaves lone piers to the generic renderer',()=>{
+  const left={...basin,id:1,tag:'forecourt-gate-pier',box:box3(-4.2,9.4,-1,-3,16,.5)};
+  const right={...left,id:2,box:box3(3,9.4,-1,4.2,16,.5)};
+  const beam={...basin,id:3,tag:'forecourt-lintel',box:box3(5,9.4,-4,10,10.9,-3)};
+  const make=(...solids:Solid[])=>forecourt({solids:[...solids,basin]} as Level)!;
+  expect(make(left).handled.has(left)).toBe(false);
+  const result=make(right,left,beam);
+  expect(result.handled.size).toBe(4);
+  const g=result.art.geometry();
+  expect(g.attributes.position.array.every(Number.isFinite)).toBe(true);
+  g.computeBoundingBox();
+  expect(g.boundingBox!.max.x).toBeCloseTo(10);
+  expect(g.boundingBox!.max.y).toBeGreaterThan(17);
+  expect(g.attributes.position.array).toEqual(make(left,right,beam).art.geometry().attributes.position.array);
+});
+
 it('only an actual gateHeal turns the water to ink; it can recover and repeat',()=>{
   const events=new EventBus<GameEvents>();
   const {glow,update,off}=forecourt({solids:[basin]} as Level,events)!;

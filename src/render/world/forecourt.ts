@@ -10,6 +10,10 @@ const ink='#191921', iron='#3d4248', slate='#535963', stone='#7e8284', brass='#c
 const sides=[-1,1];
 const drum=new T.CylinderGeometry(1,1,1,10), cap=new T.CylinderGeometry(.2,1,1,8);
 const petal=new T.IcosahedronGeometry(1);
+const cedar='#8e291f', red='#b33d25', snow='#e4ebec';
+const nail=drum.clone().rotateX(Math.PI/2);
+const pillar=new T.CylinderGeometry(.53,.61,1,12);
+const centre=({box:{min,max}}:Solid)=>(min.x+max.x)*.5;
 
 class Fittings extends Forms {
   private flower(x:number,y:number,z:number,r:number) {
@@ -31,6 +35,71 @@ class Fittings extends Forms {
     }
     this.box(ink,0,.844,0,1.365,.032,.785);
     this.flower(0,.45,-.44,.19);
+  }
+
+  // The two piers and fallen half are separate solids. Anchor the break,
+  // sagging rope, paper offerings and surviving cap to the pair itself.
+  torii(left:Solid,right:Solid) {
+    const spacing=centre(right)-centre(left);
+    const foot=right.box.max.y-6;
+    const z=(right.box.min.z+right.box.max.z)*.5;
+    this.origin.set(centre(left)+spacing*.5,foot,z);
+    const radius=spacing*.5;
+    for(const s of sides) {
+      const x=radius*s, h=s<0?4.75:6.08;
+      this.box(stone,x,.27,0,1.42,.54,1.55);
+      this.box(iron,x,.59,0,1.29,.19,1.43);
+      this.add(pillar,cedar,x,h/2+.24,0,1,h-.42,1);
+      for(const y of [.79,1.09,h-1.34,h-.39,h-.2]) {
+        this.add(drum,ink,x,y,0,.62,.205,.62);
+        this.add(drum,brass,x,y+.074,0,.626,.029,.626);
+      }
+      for(const dx of [-.34,0,.34]) this.add(nail,gold,x+dx,1.08,-Math.sqrt(.62**2-dx**2),.075,.075,.08);
+      if(s<0) {
+        for(let i=0;i<10;i++) this.add(petal,i%2?'#622523':'#b47749',x+.43*Math.sin(i*7),h+.25,.32*Math.cos(i*4),
+          .12,.44+.46*Math.abs(Math.sin(i*2)),.17,.17*Math.cos(i*5));
+      } else {
+        for(let j=0;j<3;j++) this.box(j===1?red:ink,x,5.61+.2*j,0,1.65+.35*j,.22,1.29+.19*j);
+        this.box(brass,x,5.93,0,2.16,.06,1.74);
+      }
+    }
+    this.box(cedar,radius-1.46,4.49,0,6.5,.38,.83);
+    this.box(iron,radius-1.46,4.23,0,6.59,.13,.85);
+    this.box(brass,radius-1.46,4.37,-.43,6.52,.056,.057);
+    for(let j=0;j<17;j++) {
+      const x=radius-4.64+j*.393, lift=.52*(Math.abs(x)/5.25)**4+.025*x;
+      this.box(j%2?'#622523':cedar,x,6.27+lift,0,.396,.49,1.21);
+      this.box(brass,x,6.49+lift,0,.398,.064,1.34);
+      this.box(ink,x,6.73+lift,0,.398,.39,1.69);
+      this.box(snow,x,6.94+lift,0,.401,.082+.031*Math.sin(j*7),1.65);
+      this.add(nail,slate,x,6.75+lift,-.87,.095,.095,.16);
+    }
+    for(let i=0;i<9;i++) this.add(petal,i%2?'#bd8c5e':'#844b31',radius-4.74,6.41+.33*Math.cos(5*i),.49*Math.sin(i*4),
+      .31+.28*Math.sin(i*8),.13,.16,.26*Math.cos(i*9));
+    this.box(brass,.15,5.48,-.64,1.54,1.97,.17,-.1);
+    this.box(ink,.15,5.48,-.76,1.42,1.83,.12,-.1);
+    this.flower(.15,5.5,-.86,.59);
+    const rope=(x:number)=>3.16+.97*(x/radius)**2;
+    for(let j=0;j<20;j++) {
+      const x=spacing*(j/20-.5), dx=spacing/20, dy=rope(x+dx)-rope(x);
+      this.box('#b3986c',x+dx*.5,rope(x)+dy*.5,-.48,Math.hypot(dx,dy)+.016,.088,.089,Math.atan2(dy,dx));
+    }
+    for(let i=-3;i<=3;i++) for(let j=0;j<3;j++) {
+      const x=i*radius*.26;
+      this.box(i%3?'#e1d6bd':red,x+.07*(j%2),rope(x)-.11-.134*j,-.49,.17,.23,.024,j%2?.45:-.39);
+    }
+  }
+
+  fallenBeam({min,max}:Box3) {
+    const w=max.x-min.x,d=max.z-min.z;
+    this.origin.set((min.x+max.x)/2,max.y-.9,(min.z+max.z)/2);
+    this.box(red,0,.4,0,w,.67,d);
+    this.box(ink,0,.77,0,w,.16,d*1.06);
+    this.box(snow,0,.875,0,w-.16,.05,d);
+    for(const s of sides) {
+      this.box(iron,.364*w*s,.43,0,.42,.86,d+.11);
+      for(const face of sides) this.add(nail,brass,.364*w*s,.46,face*(d*.5+.06),.11,.11,.064);
+    }
   }
 
   lamp(x:number,y:number,z:number) {
@@ -150,11 +219,18 @@ export function forecourt(level:Level, events?:EventBus<GameEvents>, eventTime?:
   const basin=level.solids.find(s=>s.tag==='forecourt-basin');
   if(!basin) return;
   const art=new Fittings(true), handled=new Set<Solid>(), points:number[]=[];
+  const piers=level.solids.filter(s=>s.tag==='forecourt-gate-pier').sort((a,b)=>centre(a)-centre(b));
+  if(piers.length===2 && centre(piers[1])>centre(piers[0])) {
+    art.torii(piers[0],piers[1]);
+    for(const pier of piers) handled.add(pier);
+  }
   for(const s of level.solids) {
     const {min,max}=s.box, x=(min.x+max.x)/2, z=(min.z+max.z)/2;
     if(s===basin) {
       art.basin(x,max.y-.9,z);
       points.push(x,max.y-.036,z,-1,x,max.y+.045,z,2.6);
+    } else if(s.tag==='forecourt-lintel') {
+      art.fallenBeam(s.box);
     } else if(s.tag==='lantern-post') {
       art.lamp(x,max.y-2,z);
       points.push(x,max.y-.6,z,1.85);
