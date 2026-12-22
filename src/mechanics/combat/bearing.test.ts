@@ -1,6 +1,7 @@
-// §11.10a — EVERY ATTACK GOES WHERE THE CAMERA LOOKS (user: "You should attack in the direction you are
-// looking/clicking"). No lock: the bearing is input.cameraYaw at the press, never the move input or the body's yaw; soft
-// targeting is an assist within COMBAT.softHalfAngle of that bearing only; a live lock owns the bearing.
+// §11.10a — WHERE AN ATTACK GOES. A live lock (Q) owns the bearing. With no lock a sword attack goes at the CLOSEST enemy in
+// reach, wherever the camera looks (user: "make your attacks auto lock on the closest enemy"; rows in autotarget.test.ts).
+// NOBODY in reach: where the camera looks — input.cameraYaw at the press, never the move input or the body's yaw (his
+// earlier rule: "You should attack in the direction you are looking/clicking"). These rows pin that second half.
 import { describe, expect, it } from 'vitest';
 import type { Action, InputState } from '../../core/contract';
 import { emptyInput } from '../../core/input';

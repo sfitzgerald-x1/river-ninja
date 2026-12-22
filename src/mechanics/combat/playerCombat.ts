@@ -53,7 +53,7 @@ const LOCKED_KEYS: ReadonlyArray<readonly [string, AbilityId]> = [
 export const CUE_SLIDE = 'slideAttack' as ControlCue;
 /** A base special move riding the swipe machinery (wedge, whiff cost, progress, footwork). */
 export type SpecialMove = 'sprint' | 'slide' | 'heavy' | 'launcher' | Directional;
-/** V2 directional lights (STROKES): the stick at the press against the attack bearing. */
+/** V2 directional lights (STROKES): the stick at the press against the attack bearing (lock, else target, else camera). */
 export type Directional = 'thrust' | 'back' | 'wide';
 const isDirectional = (m: SpecialMove | undefined): m is Directional => m === 'thrust' || m === 'back' || m === 'wide';
 /** Lights that still chain like a combo step (the thrust is step 1, a wide arc any step). */
@@ -1719,9 +1719,9 @@ export class PlayerCombat implements PlayerCombatModule {
     return this.lastIndex + 1;
   }
 
-  /** Horizontal direction the player wants to attack in: move input if held, else the camera's forward. */
-  /** THE BEARING (plan §11.10a): with no lock, every attack goes where the camera LOOKS (`input.cameraYaw` at the
-   *  press) — never the move input (the body's facing need not follow the camera, e.g. steering movement). */
+  /** THE BEARING (plan §11.10a) of an attack with no lock and NOBODY IN REACH: where the camera LOOKS (`input.cameraYaw`
+   *  at the press) — never the move input. With an enemy in reach a sword attack goes at the closest one, wherever the
+   *  camera looks (AUTO TARGET, `autoPick`). The charge spin, the slide cut and the drop attack keep their own aim. */
   private wantDir(ctx: SimContext): Vec3 {
     return forwardFromYaw(ctx.input.cameraYaw);
   }
@@ -2088,8 +2088,8 @@ export class PlayerCombat implements PlayerCombatModule {
     const halfHeight = move === 'sprint' ? COMBAT.sprintAttack.halfHeight : COMBAT.slideAttack.yMax / 2;
     const knockback = move === 'sprint' && Number.isFinite(DEPTH.sprintKnockback) ? DEPTH.sprintKnockback : S.knockback;
     const spec: SwipeSpec = { startup: S.startup, active: S.active, recovery: S.recovery, radius: S.radius, arcDeg: S.arcDeg, halfHeight, tiltDeg: 0, damage: S.damage, poise: S.poise, knockback, heavy: false };
-    // the SPRINT attack: along the CAMERA bearing (or the lock), whatever the run's direction (specialOffBearing refuses
-    // far-off ones); the SLIDE attack strikes ALONG THE SLIDE (V2.2 B2): its travel direction, never the camera or a
+    // the SPRINT attack: along the CAMERA bearing (or the lock, or at the closest enemy ahead of the run), whatever the
+    // run's direction (specialOffBearing refuses far-off ones); the SLIDE attack strikes ALONG THE SLIDE (V2.2 B2): its travel direction, never the camera or a
     // lock — it hits what the body sweeps through (soft targeting assists inside softHalfAngle of that direction)
     const lt0 = this.lockLive(ctx);
     const slideYaw = Math.hypot(motor.vel.x, motor.vel.z) > 0.5 ? yawOf(motor.vel) : motor.yaw;
@@ -2164,7 +2164,8 @@ export class PlayerCombat implements PlayerCombatModule {
 
   /**
    * V2 DIRECTIONAL LIGHTS (STROKES): the stick (deflection ≥ dirDeflection) against the attack bearing — the lock, else
-   * the soft target ahead of the camera, else the camera forward. Forward = the THRUST (only as combo step 1, and only
+   * the soft target ahead of the camera, else the camera forward. (AUTO TARGET: the closest enemy beside or behind the
+   * look gets the plain swipe instead, or the wide arc if the stick asks for it and it reaches him.) Forward = the THRUST (only as combo step 1, and only
    * when the target is beyond a plain swipe's reach or there is none); back = the RETREATING SLASH (off cooldown);
    * sideways = the WIDE ARC. Ground only; neutral stick → the plain combo (null).
    */
