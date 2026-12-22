@@ -1388,12 +1388,17 @@ export class BanditKing implements BossActor {
   private planner: GroundPlanner | null = null;
   private henchPlanner: GroundPlanner | null = null;
   private warmed = false;
-  private warmGrids(ctx: SimContext): void {
+  /** Contract `Actor.prepare`: both grids sampled to the end while the game loads, so his dormant steps sample nothing.
+   *  A King nobody prepares (one who joins after the player's death, most tests) still warms them step by step in update. */
+  prepare(ctx: SimContext): void {
+    if (!KING_TEST.legacyCamp) this.warmGrids(ctx, Infinity);
+  }
+  private warmGrids(ctx: SimContext, budget: number = KING_AI.warmBudget): void {
     if (this.warmed) return;
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
     if (!this.henchPlanner) this.henchPlanner = new GroundPlanner(ctx.physics, BANDIT_R, BANDIT_H, BANDIT_AI.maxDrop);
-    const a = this.planner.warm(this.post, KING_AI.warmRadius, KING_AI.warmBudget);
-    const b = a && this.henchPlanner.warm(this.post, KING_AI.warmRadius, KING_AI.warmBudget);
+    const a = this.planner.warm(this.post, KING_AI.warmRadius, budget);
+    const b = a && this.henchPlanner.warm(this.post, KING_AI.warmRadius, budget);
     this.warmed = a && b;
   }
   private plan: { goal: Vec3; path: Vec3[] | null; at: number } | null = null;
