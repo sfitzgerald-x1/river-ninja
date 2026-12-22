@@ -1,6 +1,6 @@
 // Headless pixel regression: node src/render/world/caneSight.mjs from the repo root.
-// Keep a single cane still and switch only the sight target. A white patch
-// stands in for a hunter behind it: count the actual pixels exposed by the cut.
+// Hold the camera, depth, rig and bent cane fixed. Compare the visible ink of
+// a dormant white against main's opaque solid stems, not a white background.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
@@ -60,7 +60,58 @@ async function probe() {
       rows.push({label,name,covered,changed});
     }
   }
-  return rows;
+  const { PhantomActor }=await import('/src/mechanics/phantom/phantom.ts');
+  const { InkCharacterRenderer }=await import('/src/render/characters/index.ts');
+  const { buildJourney }=await import('/src/world/index.ts');
+  const spawn=buildJourney(1).spawns.enemies.find(e=>e.class==='phantom' && e.ambush);
+  if (!spawn) throw Error('Missing Journey ambusher');
+  const chars=new InkCharacterRenderer();
+  chars.init(scene); await chars.ready;
+  renderer.setClearColor(0x905783);
+  camera.layers.set(0); camera.lookAt(0,1,0);
+  renderer.setRenderTarget(null);
+  target.setSize(320,320);
+  renderer.setRenderTarget(target);
+  const hunters=[];
+  for (const x of [0,.47]) {
+    // Same leg-four ambusher, translated onto and just off the sightline.
+    const hunter=new PhantomActor({...spawn,pos:{x,y:0,z:2}},{}).view();
+    if(!hunter.snowAssassin || hunter.awareness!=='unaware' || hunter.presence===0) throw Error('Not a waiting white');
+    chars.sync([hunter],1/60,1);
+    const stalk=x*.65,z=3.4;
+    const stem=new Stem({id:1,tag:'trunk',material:'bamboo',shape:'cylinder',
+      box:{min:{x:stalk-.1,y:-.6,z:z-.1},max:{x:stalk+.1,y:6,z:z+.1}}},true);
+    const batch=new StemBatches([stem],wash,new T.Vector3(0,1,0));
+    batch.update(camera.position);
+    const mesh=batch.meshes.find(m=>m.name==='canes-near');
+    const actor=chars.actors.get(hunter.id);
+    if(!actor?.root.visible) throw Error('Hunter missing from character renderer');
+    const rig=[actor.root,actor.scarf.mesh];
+    scene.add(mesh);
+    // Pixels where removing the actor actually changes the image. Reuse the
+    // same pose and clear colour so a cane fading over empty ground is ignored.
+    function mask(enabled,actor) {
+      fade.chest.value.set(0,1,0,enabled);
+      fade.screens.update(camera,[actor]);
+      const out=[];
+      for (const visible of [false,true]) {
+        for (const root of rig) root.visible=visible;
+        renderer.render(scene,camera);
+        const image=new Uint8Array(320*320*4);
+        renderer.readRenderTargetPixels(target,0,0,320,320,image);
+        out.push(new Uint32Array(image.buffer));
+      }
+      return out[0].map((p,i)=>Number(p!==out[1][i]));
+    }
+    // Main registers non-collidable canes only with Sight. A solid stem
+    // never ghosted. Also a conservative bound for decorative stalks.
+    const main=mask(0,hunter), waiting=mask(1,hunter), sprung=mask(1,{...hunter,awareness:'alert'});
+    const extra=m=>m.reduce((n,p,i)=>n+Number(p && !main[i]),0);
+    hunters.push({x,main:main.reduce((a,b)=>a+b,0),extra:extra(waiting),sprung:extra(sprung)});
+    scene.remove(mesh);
+  }
+  chars.dispose();
+  return {rows,hunters};
 }
 
 const server=await createServer({
@@ -78,8 +129,13 @@ try {
   page.on('pageerror',error=>errors.push(error));
   page.on('console',m=>{if(m.type()==='error') errors.push(m.text());});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/src/render/world/foliageFade.ts`);
-  const rows=await page.evaluate(probe);
+  const {rows,hunters}=await page.evaluate(probe);
   assert.deepEqual(errors,[]);
+  console.table(hunters);
+  for(const h of hunters) {
+    assert(h.main>0 && h.sprung>0,`Missing rig or ineffective control at ${h.x}`);
+    assert.equal(h.extra,0,`Exposed a waiting hunter at ${h.x}`);
+  }
   console.table(rows);
   for(const {label,name,covered,changed} of rows) {
     assert(covered>0,`${label} ${name} was missing`);

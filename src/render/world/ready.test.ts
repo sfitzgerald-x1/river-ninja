@@ -98,7 +98,7 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
   camera.position.set(0,2,-5); camera.lookAt(0,1,1);
   const player={id:1,kind:'player',height:1.8,hp:1,pos:{x:0,y:0,z:.5},vel:{x:0,y:0,z:6}} as CharacterView;
   world.update(camera,1,1/60,[player]);
-  const seen:string[]=[];
+  const screenCounts:T.IUniform<number>[]=[];
   scene.traverse(mesh=>{
     if(!(mesh instanceof T.InstancedMesh) || !/^(canes-|bamboo-)/.test(mesh.name)) return;
     const material=mesh.material as T.Material;
@@ -114,21 +114,33 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
       expect(mesh.count).toBe(1);
       return;
     }
-    seen.push(mesh.name);
     const shaft=mesh.name.startsWith('canes-');
     expect(mesh.userData.sightSlots).toBeUndefined();
     expect(material.defines?.INK_TREE_DOOR).toBe(1);
     const source=shaft ? material as T.ShaderMaterial : T.ShaderLib.lambert;
     const shader={vertexShader:source.vertexShader,fragmentShader:source.fragmentShader,uniforms:{...source.uniforms}};
     material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
-    expect(shader.fragmentShader).toContain(shaft?'abs(finish-6.5)<1. && treeCoverage(p-cameraPosition)':'treeCoverage(-vViewPosition');
+    expect(shader.fragmentShader).toContain(shaft?'caneCoverage(p-cameraPosition)':'caneCoverage(-vViewPosition');
+    screenCounts.push(shader.uniforms.screenCount);
+    expect(shader.uniforms.screenCount.value).toBe(0);
     expect(shader.uniforms.groveChest.value).toEqual(new T.Vector4(0,1.08,.5,1));
     if(mesh.name.endsWith('-near')) {
       expect(mesh.count).toBe(1);
       expect(mesh.instanceColor?.getZ(0)??0).toBe(leg===4?1:0);
     }
   });
-  expect(seen).toHaveLength(4);
+  expect(screenCounts).toHaveLength(4);
+  // A change in awareness must reach *both* cane programs without waiting
+  // for a camera translation, even when the visibility list is reused.
+  const white={...player,id:2,kind:'ninja',snowAssassin:true,awareness:'unaware',
+    pos:{x:.1,y:0,z:-1},vel:{x:0,y:0,z:0}} as CharacterView;
+  const states: [Partial<CharacterView>,number][]=[
+    [{},1], [{awareness:'alert'},0], [{presence:0},0], [{hp:0},0], [{vel:{x:1,y:0,z:0}},0],
+  ];
+  for(const [state,count] of states) {
+    world.update(camera,1,1/60,[player,{...white,...state}]);
+    for(const uniform of screenCounts) expect(uniform.value).toBe(count);
+  }
 });
 
 it('opens both great cherries from bole through every streamed branch and blossom between the lens and player',async()=>{
