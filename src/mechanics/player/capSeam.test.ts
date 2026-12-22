@@ -39,3 +39,13 @@ it('the deck itself stays footing right up to the seam, and an unflagged neighbo
   const plain = seam([deck, { ...cap, slideTop: undefined }], 0.15);
   expect(plain.r.p.pos.y).toBeCloseTo(1.6, 1);
 });
+
+it('three tops within a millimetre: the player never rests over the flagged one, in any of the six orders', () => {
+  const a: Solid = { id: 1, box: box3(-3, 0, -2, -0.15, 1.6009, 2), material: 'stone' };
+  const b: Solid = { id: 2, box: box3(-0.15, 0, -2, 0, 1.6004, 2), material: 'stone' };
+  const c: Solid = { id: 3, box: box3(0, 0, -2, 1.2, 1.6, 2), material: 'stone', slideTop: true };
+  for (const solids of [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]) {
+    const { level, r } = seam(solids, 0.15);
+    expect(capUnder(level, r.p.pos, BODY_R), `${solids.map((s) => s.id)} → ${JSON.stringify(r.p.pos)}`).toBeNull();
+  }
+});
