@@ -1266,10 +1266,11 @@ export function wayPatches(ways: OrderPoint[]): WayPatch[] {
 }
 /** One stage of the whole-map order check: from `from`, with every seal closed and the powers of the bosses already beaten
  *  (`kit`), is anything past seal `past` reached? `route`: the whole way there; `crosses`: the index in it of the hop's end
- *  that first passes the seal's line (or its last hop, where it ends on the seal itself); `ways`: EVERY place on the
- *  near side, reached without ever leaving it, with a legal hop over the seal's line, whatever the search found first; `patches`: the
- *  same, as patches of touching places. */
-export interface OrderStage { from: string; past: number; kit: Power[]; reached: string | null; route: OrderPoint[]; crosses: number; ways: OrderPoint[]; patches: WayPatch[]; seconds: number; surfaces: number }
+ *  that first passes the seal's line (or its last hop, where it ends on the seal itself); `ways`: the reached places on
+ *  the near side with a legal hop over the seal's line, read off the finished search (`Closure.hopsOver`): places reached by
+ *  crossing and coming back are in it, and the order of discovery does not matter; `patches`: the same, as patches of touching
+ *  places; `firsts`: a DIAGNOSTIC, not a claim: where the search's own tree first left for the far side (depends on that order). */
+export interface OrderStage { from: string; past: number; kit: Power[]; reached: string | null; route: OrderPoint[]; crosses: number; ways: OrderPoint[]; patches: WayPatch[]; firsts: OrderPoint[]; seconds: number; surfaces: number }
 const ORDER_CACHE = new WeakMap<Level, { problems: string[]; stages: OrderStage[] }>();
 /**
  * THE WHOLE-MAP ORDER CHECK (containment re-review, CONTAIN 2): the reach closure over the WHOLE level, every seal
@@ -1297,16 +1298,15 @@ export function ascentOrder(level: Level, grant?: Power[]): { problems: string[]
     const from = k === 0 ? 'the spawn' : `past seal ${k}`;
     const kit = [...sealed.slice(0, k).map((f) => POWER_OF_FORT[f.id]).filter((q): q is Power => !!q), ...(grant ?? [])];
     const starts = k === 0 ? [level.spawns.player] : beyondSeal(sealed[k - 1].seal![sealed[k - 1].seal!.length - 1], level).slice(2, 12);
-    const search = (within?: (n: { x: number; z: number }) => boolean) => {
-      const was = CLOSURE_OPTS.phase;
-      CLOSURE_OPTS.phase = kit.includes('phase') ? 'always' : 'never';
-      try {
-        return reachClosure(level, dom, starts.map((p) => ({ x: p.x, z: p.z, y: p.y })), seals, within);
-      } finally {
-        CLOSURE_OPTS.phase = was;
-      }
-    };
-    const cl = search();
+    const was = CLOSURE_OPTS.phase;
+    CLOSURE_OPTS.phase = kit.includes('phase') ? 'always' : 'never';
+    let cl: ReturnType<typeof reachClosure>;
+    try {
+      // (exact: what is reached must not hang on which launch along a wall was looked at first)
+      cl = reachClosure(level, dom, starts.map((p) => ({ x: p.x, z: p.z, y: p.y })), seals, { exact: true });
+    } finally {
+      CLOSURE_OPTS.phase = was;
+    }
     const S = sealed[k].seal![sealed[k].seal!.length - 1];
     const past = beyondSeal(S, level);
     if (!probesAtSeal(S, past)) problems.push(`the whole-map order: the probes past seal ${k + 1} do not start at it (${past.length} probes): the stage tests nothing`);
@@ -1319,22 +1319,23 @@ export function ascentOrder(level: Level, grant?: Power[]): { problems: string[]
     let crosses = -1;
     let ways: OrderPoint[] = [];
     let patches: WayPatch[] = [];
+    let firsts: OrderPoint[] = [];
     for (const p of past) {
       const n = cl.reachedIn({ x0: p.x - 1.5, z0: p.z - 1.5, x1: p.x + 1.5, z1: p.z + 1.5 }).find((q) => q.y >= p.y - 2);
       if (n) {
         route = cl.route(cl.nodes.indexOf(n)).map(point);
         const over = route.findIndex((q, i) => i > 0 && !short(q) && short(route[i - 1]));
         crosses = over > 0 ? over : route.length - 1;
-        // (the second look: only once a seal is got past)
-        const side = search(short);
-        ways = side.crossings.map((q) => point(side.nodes[q])).sort((a, b) => a.z - b.z || a.x - b.x || a.y - b.y);
+        const south = (a: OrderPoint, b: OrderPoint) => a.z - b.z || a.x - b.x || a.y - b.y;
+        ways = cl.hopsOver(short).map((q) => point(cl.nodes[q])).sort(south);
+        firsts = cl.takeOffs(short).map(point).sort(south);
         patches = wayPatches(ways);
         const hop = crosses > 0 ? `; ${over > 0 ? "it first passes the seal's line" : 'it ends on the seal itself'} at hop ${crosses}, ${say(route[crosses - 1])} → ${say(route[crosses])}` : '';
-        reached = `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})${hop}; ${ways.length} near places have a hop over that line, in ${patches.length} patch(es): ${patches.map((w) => `${w.n} at x ${w.x.join('…')}, z ${w.z.join('…')}, y ${w.y.join('…')}`).join('; ')}; the whole way, ${route.length - 1} hops: ${route.map(say).join(' → ')}`;
+        reached = `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})${hop}; ${ways.length} reached places on its near side have a hop over that line, in ${patches.length} patch(es): ${patches.map((w) => `${w.n} at x ${w.x.join('…')}, z ${w.z.join('…')}, y ${w.y.join('…')}`).join('; ')}; the whole way, ${route.length - 1} hops: ${route.map(say).join(' → ')}`;
         break;
       }
     }
-    stages.push({ from, past: k + 1, kit, reached, route, crosses, ways, patches, seconds: (performance.now() - t0) / 1000, surfaces: cl.reached.reduce((a, v) => a + v, 0) });
+    stages.push({ from, past: k + 1, kit, reached, route, crosses, ways, patches, firsts, seconds: (performance.now() - t0) / 1000, surfaces: cl.reached.reduce((a, v) => a + v, 0) });
     // A STAGE THAT NEVER COMES TO ITS OWN SEAL PROVES NOTHING: some surface reached within 8 m of the seal it is held by
     if (!cl.nodes.some((n, i) => cl.reached[i] && Math.hypot(Math.max(S.min.x - n.x, 0, n.x - S.max.x), Math.max(S.min.z - n.z, 0, n.z - S.max.z)) <= 8))
       problems.push(`the whole-map order: from ${from} the reach closure never comes within 8 m of seal ${k + 1} (${stages[stages.length - 1].surfaces} surfaces reached): the stage tests nothing`);

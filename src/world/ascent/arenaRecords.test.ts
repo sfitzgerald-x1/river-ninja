@@ -118,9 +118,9 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
   // the air spin's lift); not yet done with the air-spin change. Players get seed 1, which passes this check. Fix: the outside
   // ledge (World Terrain) and the gatehouse's top stop being places to stand.
   // (Pinned as far as the hop that passes the seal's line; beyond it the way back round to the seal is not a finding.)
-  // `hops`: EVERY place on the near side, reached without leaving it, with a legal hop over the seal's line — not only the first
-  // found (Sol on #481: a second way to the same landing hid behind the first). All of them, exactly: how many, a fingerprint of the
-  // whole list, and its patches for the reader.
+  // `hops`: the reached places on the seal's near side with a legal hop over its line, read off the finished exact search (Sol on
+  // #481): neither the order of discovery nor whether he came back over the line to get there changes the list. Exactly: how
+  // many, a fingerprint of the whole list, and its patches for the reader.
   const KNOWN_WAY: Record<number, { past: number; route: [number, number, number, string | null][]; hops: { n: number; print: string; patches: { n: number; x: [number, number]; z: [number, number]; y: [number, number] }[] } }> = {
     100: {
       past: 3,
@@ -134,7 +134,7 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
         print: 'e1d1fcaefb38a068',
         patches: [
           { n: 261, x: [66.5, 75.5], z: [508.5, 538.5], y: [65.2, 66.2] }, // the ledge outside his fort
-          { n: 342, x: [44.5, 69.5], z: [520.5, 543.5], y: [51.9, 54.5] }, // the low ground north of his court
+          { n: 342, x: [44.5, 69.5], z: [520.5, 543.5], y: [51.9, 54.5] }, // the low ground north of his court: its hops lead nowhere further
           { n: 609, x: [-20.5, 33.5], z: [524.5, 543.5], y: [62.1, 67] }, // the bank west of the seal
           { n: 533, x: [87.5, 127.5], z: [526.5, 543.5], y: [63, 72.9] }, // the bank east of the river
           { n: 48, x: [34.5, 41.5], z: [538.5, 543.5], y: [64, 64] }, // the seal's own lintel
@@ -161,8 +161,9 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
     expect(o.problems.length, o.problems.join('\n')).toBe(K ? 1 : 0);
     if (!K) return;
     const st = o.stages.find((s) => s.past === K.past)!;
+    console.log(`HOPS seed ${seed}: ${st.ways.length}, print ${print(st.ways)}; first left from ${st.firsts.length}; patches ${JSON.stringify(st.patches)}`);
+    console.log(`WAY seed ${seed}: ${JSON.stringify(wayOver(st))}`);
     expect(wayOver(st)).toEqual(K.route);
-    console.log(`HOPS seed ${seed}: ${st.ways.length}, print ${print(st.ways)}`);
     expect(st.patches).toEqual(K.hops.patches);
     expect({ n: st.ways.length, print: print(st.ways) }).toEqual({ n: K.hops.n, print: K.hops.print });
   };
