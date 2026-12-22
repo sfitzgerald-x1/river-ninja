@@ -467,6 +467,16 @@ describe('counted by identity: stepping up on a wall never opens a gate', () => 
     }
   });
 
+  it("on that deck behind a battlement stone he looks over (W2's, 1.2 m): still the court's", () => {
+    const lv = level();
+    lv.solids.push({ id: 60, box: box3(10, 3.5, -10, 10.5, 4.7, 10), material: 'stone' });
+    const r = rig(lv);
+    r.a.life = 0;
+    r.b.pos = { x: 12, y: 3.5, z: 0 };
+    r.run(AWAY_S * 2);
+    expect(r.shut()).toBe(true);
+  });
+
   it('behind a wall or behind the bars, one step outside is outside: let go after 30 s', () => {
     const walled = level();
     walled.solids.push({ id: 60, box: box3(10, 0, -10, 10.5, 6, 10), material: 'stone' });

@@ -463,13 +463,14 @@ export class BarredGates {
     return now - o.since >= need - EPS ? `${why} for ${need} s` : null;
   }
 
-  /** Is there nothing solid (a wall, the gate's own bars) between this body and the nearest edge of its court, at its height? */
+  /** Is there nothing solid (a wall, the gate's own bars) between this body and the nearest edge of its court? One free line, at
+   *  the middle of the body or at its head, is enough: a battlement he looks over is no wall. */
   private openToCourt(g: Gate, a: Actor): boolean {
     const { min, max } = g.def.court;
     const b = a.bounds();
-    const y = (b.min.y + b.max.y) / 2;
     const { x, z } = a.pos;
-    return this.sim.physics.lineOfSight({ x, y, z }, { x: Math.min(Math.max(x, min.x), max.x), y, z: Math.min(Math.max(z, min.z), max.z) });
+    const edge = { x: Math.min(Math.max(x, min.x), max.x), z: Math.min(Math.max(z, min.z), max.z) };
+    return [(b.min.y + b.max.y) / 2, b.max.y - 0.1].some((y) => this.sim.physics.lineOfSight({ x, y, z }, { x: edge.x, y, z: edge.z }));
   }
 
   /** Advance the stalled clocks (alerting the court when the first runs out); true when the gate must open. */
