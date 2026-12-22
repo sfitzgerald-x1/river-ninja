@@ -72,9 +72,11 @@ describe("the walled village's fights, as placed", () => {
     // the squad's four at least 3 m apart; the camp's archer has no line to the gateway or the shrine
     for (const a of SQUAD) for (const b of SQUAD) if (a < b && far(by.get(a)!.pos, by.get(b)!.pos) < 3) bad.push(`${a} and ${b} under 3 m apart`);
     const archer = by.get(2023)!.pos;
-    for (const [n, x, z] of [['the main gateway', -36, 137.5], ['the shrine', -49, 114]] as const) if (far(archer, { x, z }) <= ARCHER.watchRange && sees(archer, { x, y: ph.groundHeight(x, z, 25).y, z })) bad.push(`the camp's archer can shoot at ${n}`);
+    for (const [n, x, z] of [['the main gateway', -36, 137.5], ['the shrine', ...F.shrines.outside.at]] as const) if (far(archer, { x, z }) <= ARCHER.watchRange && sees(archer, { x, y: ph.groundHeight(x, z, 25).y, z })) bad.push(`the camp's archer can shoot at ${n}`);
 
-    // the shrines: two moved in place, dry, level, nobody within 16 m; the walks back
+    // the shrine: moved in place, dry, level, nobody within 16 m; the leap's checkpoint, no shrine; the walks back
+    const leap = l.checkpoints.find((q) => q.name === F.leap.was)!;
+    expect([leap.pos.x, leap.pos.z, !!leap.shrine]).toEqual([...F.leap.at, false]);
     const names = l.checkpoints.map((c) => c.name);
     expect(names).not.toContain('Hamlet shrine');
     expect(l.checkpoints.map((c) => c.id)).toEqual(was.checkpoints.map((c) => c.id));

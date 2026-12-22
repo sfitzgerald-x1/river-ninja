@@ -35,9 +35,11 @@ export const TOWN_FIGHTS = {
     { name: 'field house', tag: 'farm-thatch', x: 8, z: 131.4, w: 9, d: 5.4, h: 2.7, door: '+z' },
   ],
   floorTop: 24.45,
-  /** resume shrines, moved in place (their ids and order stay): the Hamlet shrine to the trail before the bridge, the cliff road's
-   *  checkpoint a shrine now, just past the second gate. None inside */
-  shrines: { outside: { was: 'Hamlet shrine', name: 'River shrine', at: [-58.5, 115.5], toward: [-60, 127] }, past: { was: 'cliff road', name: 'Cliff road shrine', at: [-28.5, 153], toward: [-31, 159.5] } },
+  /** the resume shrine, moved in place (its id and its place in the order stay): the Hamlet shrine to the trail before the bridge, beside its
+   *  middle, more than 20 m from each of the bridge guard's three and 175 m or less on foot from 2010 (the Mechanics Lead). None inside */
+  shrines: { outside: { was: 'Hamlet shrine', name: 'River shrine', at: [-61.3, 110.7], toward: [-61.6, 117.6] } },
+  /** the cliff road's plain checkpoint, for a fall at the leap, just past the second gate. No shrine (the captain, 2026-12-22) */
+  leap: { was: 'cliff road', at: [-28.5, 153], toward: [-31, 159.5] },
 } as const;
 
 /** the groups of the three houses (590 and 591 are the ring's and its bridge's) */
@@ -85,16 +87,20 @@ export function townFights(P: Parts): void {
     P.decor('maple', x, z, { y, scale: 1.35, seed, yaw: 1.1 + k, tag: 'summer' });
     P.solid(box3(x - r, y - 0.6, z - r, x + r, y + TRUNK_COLUMN_HEIGHT, z + r), 'wood', { tag: 'trunk', shape: 'cylinder', key: `duel-tree-${k}` });
   }
-  for (const q of Object.values(F.shrines)) P.clear(q.at[0] - 4, q.at[1] - 4, q.at[0] + 4, q.at[1] + 4, { trees: true, undergrowth: true, zones: true });
+  for (const q of [...Object.values(F.shrines), F.leap]) P.clear(q.at[0] - 4, q.at[1] - 4, q.at[0] + 4, q.at[1] + 4, { trees: true, undergrowth: true, zones: true });
 }
 
-/** On the finished level, with the road's last step: who leaves, who moves, and the two shrines. */
+/** On the finished level, with the road's last step: who leaves, who moves, the shrine and the leap's checkpoint. */
 export function townRoster(level: Level, height: (x: number, z: number) => number): void {
   const F = TOWN_FIGHTS;
   level.spawns.enemies = level.spawns.enemies.filter((e) => !(F.out as readonly number[]).includes(e.id));
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   const on = (x: number, z: number) => ({ x, y: r3(height(x, z)), z });
   level.spawns.enemies = level.spawns.enemies.map((e) => (e.id === F.bridgeGuard.id ? { ...e, groupId: F.bridgeGuard.group, pos: on(F.bridgeGuard.at[0], F.bridgeGuard.at[1]), yaw: Math.PI } : e));
+  const leap = level.checkpoints.find((q) => q.name === F.leap.was);
+  if (!leap) throw new Error(`no checkpoint '${F.leap.was}' to move`);
+  const [lx, lz] = F.leap.at;
+  Object.assign(leap, { pos: on(lx, lz), yaw: r3(yawOf({ x: F.leap.toward[0] - lx, y: 0, z: F.leap.toward[1] - lz })) });
   for (const s of Object.values(F.shrines)) {
     const c = level.checkpoints.find((q) => q.name === s.was);
     if (!c) throw new Error(`no checkpoint '${s.was}' to move`);
@@ -104,7 +110,7 @@ export function townRoster(level: Level, height: (x: number, z: number) => numbe
     const stood = c.shrine ? level.decor.find((d) => d.kind === 'stoneLantern' && d.tag === 'resume-shrine' && Math.hypot(d.pos.x - old.x, d.pos.z - old.z) < 4) : undefined;
     Object.assign(c, { pos: on(x, z), yaw, name: s.name, shrine: true });
     delete (c as { activateZones?: unknown }).activateZones;
-    const lamp = on(x + (s === F.shrines.outside ? 1.2 : -1.2), z);
+    const lamp = on(x + 1.2, z);
     if (stood) Object.assign(stood, { pos: lamp, yaw });
     else {
       const id = level.decor.reduce((m, d) => Math.max(m, d.id), 0) + 1;

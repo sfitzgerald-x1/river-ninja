@@ -132,6 +132,10 @@ for (const seed of SEEDS) for (const four of [false, true])
       expect(kind).toBe('shuriken');
       expect([p.x, p.z]).toEqual([FX, FZ]);
       const ground = ph.groundHeight(p.x, p.z, p.y + 0.5).y;
+      // its stone: a solid of its own, the find on the middle of its top, low enough to walk over from every side
+      const stone = l.solids.filter((q) => q.tag === 'find-stone' && Math.abs((q.box.min.x + q.box.max.x) / 2 - p.x) < 0.01 && Math.abs((q.box.min.z + q.box.max.z) / 2 - p.z) < 0.01);
+      expect(stone.map((q) => Math.abs(q.box.max.y - p.y) < 0.002)).toEqual([true]);
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) expect(p.y - ph.terrainHeight(p.x + dx * 0.75, p.z + dz * 0.75), 'the step up').toBeLessThan(0.4);
       expect(Math.abs(ground - p.y)).toBeLessThanOrEqual(0.05);
       expect(ph.waterAt(p.x, p.z)).toBeNull();
       const { radius: r, height } = BODY_SIZE.player;

@@ -61,6 +61,8 @@ export const SUMMER_WOOD = {
   /** what stands behind it, so that a man who comes up the trail knows the spot is meant: an old garden pagoda of five tiers, `back` m past
    *  the find. No lantern: those are the village's lamps and the shrines that save. `scale`: 1.67 m to its tip, less than a man */
   findMark: { back: 1.6, scale: 0.085 },
+  /** the stone it lies on: half its width, and its top over the ground (he steps up 0.4 m) */
+  findStone: { half: 0.4, h: 0.35 },
   /** THE FOOTBRIDGE (the user: "make sure the bridge aligns with both sides of the path and looks stylish"): along z 3, the path dead
    *  straight on its line past both ends, its deck as wide as the path and flush with the ground at x[0] and x[1]; a low arch walked on
    *  treads. Railings and posts stand outside the deck and are slide-off. Its drawing reads the solids (`fork-bridge-*`) */
@@ -70,7 +72,7 @@ export const SUMMER_WOOD = {
   /** a lantern at the mouth of each path */
   lamps: [[-32.6, -5.6], [-25.2, -12]],
   /** clearings [x, z, radius]: the three camps, the two shrines */
-  clear: [[-41.5, 11.5, 5.5], [-44, 54, 5.5], [-60, 131.5, 5], [-58.5, 115.5, 4], [-24.5, -4, 4], [6.8, 40, 4.2], [38, 71, 3]],
+  clear: [[-41.5, 11.5, 5.5], [-44, 54, 5.5], [-60, 131.5, 5], [-61.3, 110.7, 4], [-24.5, -4, 4], [6.8, 40, 4.2], [38, 71, 3]],
   /** THE CAMPS on the road's long lanes, one fight each, out of each other's sight: bandits, bandits, and three reds before the bridge.
    *  Groups 210, 211, 212 (`late` in leg4.ts); an id is never used again */
   camps: [
@@ -368,12 +370,16 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   P.out.paths.push({ id: 'left-path', points: L, width: 3.2, surface: 'earth' });
   P.out.paths.push({ id: 'left-find', points: W.find.map(([x, z]) => ({ x, y: r3(th(x, z)), z })), width: 2, surface: 'earth' });
   for (const [x, z] of W.lamps) P.decor('stoneLantern', x, z, { tag: 'village-lamp' });
-  // THE FIND's PLACE: it lies at the trail's last point, the old pagoda behind it, turned to whoever comes, among three low stones. All of
-  // it drawn only: nothing to stand on, no slot
+  // THE FIND's PLACE: it lies at the trail's last point, the old pagoda behind it, turned to whoever comes, among three low stones, all
+  // drawn only. Under it a flat stone, a solid of its own: it stays when he has taken the find (the game drops the find from the level at a
+  // reload), and he walks over it: nothing to stand on, no slot
   const [bx, bz]: XZ = W.find[W.find.length - 2];
   const [fx, fz]: XZ = W.find[W.find.length - 1];
   const toFind = Math.atan2(fx - bx, fz - bz);
-  P.out.finds = [{ id: W.findId, kind: 'shuriken', pos: feet(th, fx, fz) }];
+  const { half, h: rise } = W.findStone;
+  const top = r3(th(fx, fz) + rise);
+  P.solid(box3(fx - half, P.range(fx - half, fz - half, fx + half, fz + half).min - 0.4, fz - half, fx + half, top, fz + half), 'rock', { tag: 'find-stone', key: 'summer-find-stone' });
+  P.out.finds = [{ id: W.findId, kind: 'shuriken', pos: { x: fx, y: top, z: fz } }];
   const [mx, mz] = [fx + Math.sin(toFind) * W.findMark.back, fz + Math.cos(toFind) * W.findMark.back];
   // (its foot on the lowest ground under it: on a slope no corner hangs)
   P.decor('pagoda', mx, mz, { y: P.range(mx - 0.35, mz - 0.35, mx + 0.35, mz + 0.35).min - 0.03, yaw: toFind + Math.PI, scale: W.findMark.scale });
