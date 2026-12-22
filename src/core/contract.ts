@@ -780,6 +780,10 @@ export interface BarredGate {
    *  the save too, and the lift's event names him. At a load the gate is open exactly when no keeper lives:
    *  `RunSave.opened` is not read for it. */
   keepers?: true;
+  /** Of `groups`, ONLY these authored spawn ids count (and are marked): a keeper may then stand with men of his own group, who
+   *  follow him and need not fall. Every id must be a counted spawn of one of `groups`. Absent = everyone in `groups`. An
+   *  empty list is a level fault: the gate waits for nobody, is reported, and stays shut. */
+  only?: number[];
   /** Seconds the bar takes to lift (drawing only). Absent = 1.2 s. */
   liftTime?: number;
   /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
