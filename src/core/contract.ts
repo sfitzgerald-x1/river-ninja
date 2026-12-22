@@ -1444,12 +1444,14 @@ export interface GameEvents {
    *  wake from the same hit count once; distinct hits in one step each emit 'broken' in resolution order, with the same
    *  deadline. Each break sets `until` to `SimContext.time + 4` in the step that confirms the qualifying outcome. This
    *  is an absolute simulation timestamp, on the same timeline as HUD/VFX `eventTime` but measured from the step's
-   *  start, not its end or wall time.
+   *  start, not its end or wall time. `until` means the truce is not restored BEFORE this time.
    *
-   *  All glades of this hunt lose shelter together while `SimContext.time < until`; other hunts are unaffected.
-   *  Changing glades does not reset the timer. After checking ENDS and before notice or strikes, emit 'restored' once
-   *  on the first controller step at or past `until`, unless a hit has already refreshed it. Omit `until` on
-   *  'restored'. A later qualifying hit can break it again.
+   *  All glades of this hunt lose shelter together while the truce is broken; other hunts are unaffected. Changing
+   *  glades does not reset the timer. The truce is broken while `SimContext.time` is before the latest `until`, or
+   *  while the hunt owes him an answer (a strike owed for a hit of his that woke a member). After checking ENDS and
+   *  before notice or strikes, emit 'restored' once on the first controller step on which neither holds. Omit `until`
+   *  on 'restored'. A later qualifying hit can break it again. 'restored' is the only authority on the truce's
+   *  return: it may come later than until, because the truce also stays broken while the hunt owes him an answer.
    *
    *  `hunt` 'ended' clears the timer and settles presentation for that hunt without 'restored'; do not break it again
    *  on that ending step. `playerDied` clears all truces without 'restored', including any with no active encounter;
