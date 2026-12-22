@@ -10,7 +10,7 @@ import { makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { chestOf } from '../shared/targeting';
 import { COMBAT, MOVE } from '../shared/tuning';
-import { FLIGHT } from './flight';
+import { FLIGHT, Ground } from './flight';
 import { RING_HALF, SORCERER, leavesWay, patchAllowed } from './spells';
 import { arena, at, flat, solid, spawn, type Arena } from './testkit';
 
@@ -175,6 +175,73 @@ describe('flight', () => {
     hitBy(w, 'shuriken', 1);
     w.run(8, () => facing(w), c.note);
     expect(c.out).toHaveLength(1);
+  });
+
+  // (user's autumn field, 2026-12-22: by drifting a few centimetres a step he slid over the cliff's edge, hung there and found no way back)
+  it('over a 12 m edge he goes neither by short steps nor along it, 20 of 20 ways', () => {
+    const w = arena([spawn(301, at(0, 0, 0))], at(-10, 0, 0), { level: flat({ height: (x) => (x > 14 ? -12 : 0) }) });
+    w.step();
+    const G = new Ground(w.level, at(0, 0, 0));
+    let over = 0;
+    for (let i = 0; i < 20; i++) {
+      // (from square on to the edge to nearly along it, by steps of 1 to 6 cm; where a step is refused he tries the next way, as he does)
+      const step = 0.01 + (i % 6) * 0.01;
+      const p = at(12, 0, 0);
+      let low = 0;
+      for (let k = 0; k < 4000; k++) {
+        const a = ((i * 4.5 + (k % 3) * 10) * Math.PI) / 180;
+        const dir = { x: Math.cos(a), z: Math.sin(a) * (p.z > 8 ? -1 : 1) };
+        if (G.reach(w.ctx(), p, dir, step) < step - 1e-9) continue;
+        p.x += dir.x * step;
+        p.z += dir.z * step;
+        low = Math.min(low, w.sim.physics.terrainHeight(p.x, p.z));
+      }
+      if (low < -FLIGHT.cliff - 1e-6) over++;
+    }
+    console.log(`[sorcerer] a 12 m edge, short steps from 20 bearings: over it in ${over} of 20`);
+    expect(over).toBe(0);
+  });
+
+  it('driven to a cliff by a player who runs at him he stays on top, from 20 starts', () => {
+    let over = 0;
+    for (let i = 0; i < 20; i++) {
+      const w = arena([spawn(301 + i, at(4 + (i % 5) * 2, 0, 0))], at(-8 + (i % 4) * 2, 0, (i - 10) * 1.5), { level: flat({ height: (x, z) => (x > 14 || z < -16 ? -12 : 0) }), maxHp: 500 });
+      w.step();
+      w.alertAll();
+      let low = 0;
+      w.run(20, () => facing(w, w.player.pos.x < 12 && w.player.pos.z > -14 ? ['forward'] : []), () => ((low = Math.min(low, w.sim.physics.terrainHeight(w.sorcerers[0].pos.x, w.sorcerers[0].pos.z))), false));
+      if (low < -FLIGHT.cliff - 1e-6) over++;
+    }
+    console.log(`[sorcerer] driven to a cliff for 20 s: over it in ${over} of 20 starts`);
+    expect(over).toBe(0);
+  });
+
+  it('two of him keep apart; one alone flies exactly as he would without that rule', () => {
+    const S = SORCERER as { apart: number };
+    const was = S.apart;
+    const fly = (apart: number, many: number) => {
+      S.apart = apart;
+      try {
+        const w = arena(Array.from({ length: many }, (_, i) => spawn(301 + i, at(i, 0, 0))), at(0, 0, -14), { maxHp: 500 });
+        w.step();
+        w.alertAll();
+        const track: number[] = [];
+        let [near, n] = [0, 0];
+        w.run(30, () => facing(w, w.sim.time % 8 < 3 ? ['forward'] : []), () => {
+          n++;
+          for (const s of w.sorcerers) track.push(s.pos.x, s.pos.y, s.pos.z);
+          if (many > 1 && distXZ(w.sorcerers[0].pos, w.sorcerers[1].pos) < 3) near++;
+          return false;
+        });
+        return { track, near: near / n };
+      } finally {
+        S.apart = was;
+      }
+    };
+    expect(fly(8, 1).track).toEqual(fly(0, 1).track);
+    const [off, on] = [fly(0, 2).near, fly(8, 2).near];
+    console.log(`[sorcerer] two of him, posted 1 m from each other: within 3 m ${(100 * off).toFixed(0)} % of 30 s without the rule, ${(100 * on).toFixed(0)} % with it`);
+    expect(on).toBeLessThan(0.15);
   });
 
   // THE LEAD'S QUESTION: how much open ground does he need? A round clearing walled by dense growth, a player who runs at him
