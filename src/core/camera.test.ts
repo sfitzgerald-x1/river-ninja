@@ -334,6 +334,46 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
     expect(passed, `lines through a solid beam, of ${tries} tries`).toBeGreaterThan(20);
   });
 
+  it('turning on top of a gate does not tilt the view', () => {
+    let tries = 0, lifted = 0, worst = 0, where = '', stuck = '';
+    for (const slope of [0.12, 0.5]) for (const turn of [0.47, 0]) {
+      const row = Array.from({ length: 12 }, (_, i): Decor => ({ ...gates[0], id: i + 1, pos: { x: 0, y: i * 1.6 * slope, z: i * 1.6 }, yaw: turn }));
+      const pieces = row.flatMap((g) => Array.from({ length: 18 }, (_, i) => piece(g, -3.4 + i * 0.4))).map((s, i) => ({ ...s, id: i + 1 }));
+      const headroom = tunnelHeadroom(row)!;
+      const physics = new PhysicsWorld({ terrain: terrainFromFn(-50, -50, 2, 51, 51, (_, z) => z * slope), solids: pieces, zones: [], rivers: [], bounds: box3(-50, -40, -50, 50, 60, 50) } as unknown as Level);
+      for (const n of [0, 5, 11]) for (const v of [0, 3]) for (const pitch of [-0.6, 0, 0.4, 0.75]) for (const zoom of [4, 6.5, 12]) {
+        // (his feet on the beam as it is drawn there: at the top of a piece of it at that place)
+        const cam = new ThirdPersonCamera(), foot = row[n].pos, f = { x: foot.x + v * Math.cos(turn), y: piece(row[n], v).box.max.y, z: foot.z - v * Math.sin(turn) };
+        const tilt = (): number => Math.atan2(cam.position.y - cam.target.y, Math.hypot(cam.position.x - cam.target.x, cam.position.z - cam.target.z));
+        const say = (): string => `road ${slope}, turned ${turn}, gate ${n}, ${v} m out, pitch ${pitch}, zoom ${zoom}, yaw ${cam.yaw.toFixed(2)}`;
+        const frame = (): void => {
+          cam.follow(f, 1 / 60, physics, { headroom, passes: cameraPasses });
+          const q = cam.position;
+          if (!stuck && pieces.some(({ box: { min, max } }) => q.y > min.y && q.y < max.y && Math.hypot(q.x - (min.x + max.x) / 2, q.z - (min.z + max.z) / 2) < 0.345)) stuck = say();
+        };
+        cam.pitch = pitch;
+        cam.distance = zoom;
+        cam.snap(f, 0);
+        for (let i = 0; i < 40; i++) frame();
+        tries++;
+        let was = tilt();
+        // (not lifted, the lens hangs right on the line he looks along: its tilt is the pitch, the other way round)
+        if (Math.abs(was + pitch) > (2 * Math.PI) / 180) lifted++;
+        for (const step of [0.05, -0.05, 0.1, -0.1]) for (let i = 0; i < (2 * Math.PI) / Math.abs(step); i++) {
+          cam.yaw += step;
+          frame();
+          const now = tilt();
+          if (Math.abs(now - was) > worst) [worst, where] = [Math.abs(now - was), `${say()}, step ${step}`];
+          was = now;
+        }
+      }
+    }
+    expect((worst * 180) / Math.PI, where).toBeLessThanOrEqual(1);
+    expect(stuck, 'where the eye was inside a solid piece').toBe('');
+    // (half of them look up, and all of those have beams round them to be lifted over)
+    expect(lifted, `lenses lifted, of ${tries} tries`).toBeGreaterThan(tries / 3);
+  }, 60_000);
+
   it('passes a piece only up to the height of the beam as it is drawn there', () => {
     const one = gateAt(0), g = gates[0];
     for (const v of [0, 1.8, -1.8, 3.4, -3.4]) expect(one.covers(piece(g, v)), `the beam's own piece at ${v}`).toBe(true);

@@ -42,6 +42,11 @@ export interface Headroom {
   /** Metres to lower a lens that would hang at (x, y, z): under the beams at `over` 0, over them (negative: lifted) at 1,
    *  between the two as it glides; 0 for none. */
   drop(x: number, y: number, z: number, over: number): number;
+  /** The greatest lift (m, 0 or more) a lens at height y needs over the beams anywhere on the level circle of radius r round
+   *  (x, z): the circle it runs on when he only turns. Lifted by that much whichever way he looks, turning on top of the gates
+   *  does not tilt the view; lifted by what its own place asks, it would bob over every beam it swings past. The price: up
+   *  there he cannot look up as steeply, whichever way he looks, also where no beam is behind him. */
+  round(x: number, y: number, z: number, r: number): number;
   /** Does (x, y, z) lie among the beams: at the gates, neither clear under them nor clear over them, or right at the timber of
    *  any one gate, whatever its neighbours' heights? */
   among(x: number, y: number, z: number): boolean;
@@ -77,12 +82,14 @@ const UNDER = { clear: 0.9, near: 1.2, far: 5, above: 0.6 } as const;
 /** His feet this high over a gate's foot (m): he is on top of the gates (they are 4.76 m high; a double jump from the road
  *  reaches 3.83), and this low: under them again. `glide`: s the lens takes from one side of the beams to the other. */
 const OVER = { on: 4.4, off: 3.9, glide: 0.4 } as const;
+/** The directions `Headroom.round` asks in: fixed in the world, so that its answer cannot change with the yaw. */
+const RING = Array.from({ length: 48 }, (_, i) => ({ x: Math.cos((i * Math.PI) / 24), z: Math.sin((i * Math.PI) / 24) }));
 
 /**
  * The camera under the rows of gates ('torii' decor tagged 'tunnel'), for `FollowOptions.headroom`. Only a gate's posts are
  * solid: its beams are drawn, so nothing stops the lens at them, and on a climb it hangs at just their height. Here it slips
  * under them, by a smooth function of where it would hang; `ThirdPersonCamera.follow` keeps it over them while he is on
- * top. Null when the level has no such gates.
+ * top, by the same height whichever way he looks (`round`). Null when the level has no such gates.
  */
 export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
   const gates = decor.filter((d) => d.kind === 'torii' && d.tag === 'tunnel').map((d) => ({ x: d.pos.x, z: d.pos.z, c: Math.cos(d.yaw), s: Math.sin(d.yaw), foot: d.pos.y, half: GATE.half * d.scale, top: d.pos.y + GATE.beam * d.scale - UNDER.clear }));
@@ -106,20 +113,21 @@ export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
   // what the gates round (x, z) ask of a lens there: how much (0 … 1), the height to stay under, the height to stay over.
   // The heights blend over a short stretch only: at a gate its own counts by far the most (a neighbour's 0.135 of it), half way
   // between two of them both the same. On a steep road a wide blend drifts away from the very beam the lens hangs at.
+  // (`list`, its first `n`: the gates to look at, where the caller knows that all the others are too far away to matter)
   let most = 0, low = 0, high = 0;
-  const ask = (x: number, z: number): boolean => {
+  const ask = (x: number, z: number, list = gates, n = gates.length): boolean => {
     most = low = high = 0;
     let all = 0, d2min = Infinity;
-    for (const g of gates) {
-      const dx = x - g.x, dz = z - g.z;
+    for (let i = 0; i < n; i++) {
+      const g = list[i], dx = x - g.x, dz = z - g.z;
       const d = Math.hypot(Math.max(0, Math.abs(dx * g.c - dz * g.s) - g.half), dx * g.s + dz * g.c);
       if (d >= UNDER.far) continue;
       most = Math.max(most, 1 - smoothstep(UNDER.near, UNDER.far, d));
       d2min = Math.min(d2min, d * d);
     }
     if (d2min === Infinity) return false;
-    for (const g of gates) {
-      const dx = x - g.x, dz = z - g.z;
+    for (let i = 0; i < n; i++) {
+      const g = list[i], dx = x - g.x, dz = z - g.z;
       const u = Math.abs(dx * g.c - dz * g.s), along = dx * g.s + dz * g.c;
       const d = Math.hypot(Math.max(0, u - g.half), along);
       if (d >= UNDER.far) continue;
@@ -136,6 +144,19 @@ export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
     if (!ask(x, z)) return 0;
     const s = smoothstep(0, 1, over);
     return (Math.max(0, y - low) * (1 - s) - Math.max(0, high - y) * s) * most;
+  };
+  const close = gates.slice(); // (`round`'s own list, filled anew in every call: it runs in every frame he is up there)
+  const round = (x: number, y: number, z: number, r: number): number => {
+    let n = 0, tallest = -Infinity, lift = 0;
+    for (const g of gates) {
+      if (Math.hypot(g.x - x, g.z - z) >= r + UNDER.far + g.half) continue;
+      close[n++] = g;
+      tallest = Math.max(tallest, crest(g, g.half) + UNDER.above);
+    }
+    // (clear over the tips of them all, as it mostly is while he looks down: nothing to ask)
+    if (y >= tallest) return 0;
+    for (const p of RING) if (ask(x + p.x * r, z + p.z * r, close, n)) lift = Math.max(lift, (high - y) * most);
+    return lift;
   };
   const among = (x: number, y: number, z: number): boolean => {
     if (!ask(x, z)) return false;
@@ -160,7 +181,7 @@ export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
     }
     return false;
   };
-  return { near, drop, among, above, covers };
+  return { near, drop, round, among, above, covers };
 }
 
 export class ThirdPersonCamera implements CameraRig {
@@ -224,7 +245,13 @@ export class ThirdPersonCamera implements CameraRig {
       this.onGates = up > (this.onGates ? OVER.off : OVER.on);
       const goal = this.onGates ? 1 : 0, step = dt / OVER.glide;
       this.over = this.over === null ? goal : clamp(goal, this.over - step, this.over + step);
-      drop = room.drop(ideal.x, ideal.y, ideal.z, this.over);
+      drop = room.drop(ideal.x, ideal.y, ideal.z, 0);
+      if (this.over > 0) {
+        // over the beams by one height for every yaw: when he turns, the unobstructed eye runs on a circle round `st`, for the
+        // shoulder turns round it too. (Its own place counts as well: between two of `round`'s directions it may need a little more.)
+        const s = smoothstep(0, 1, this.over), r = Math.hypot(ideal.x - st.x, ideal.z - st.z);
+        drop = drop * (1 - s) - Math.max(room.round(st.x, ideal.y, st.z, r), -room.drop(ideal.x, ideal.y, ideal.z, 1)) * s;
+      }
       ideal.y -= drop;
     }
     const passes = room ? (s: Solid): boolean => room.covers(s) || !!opts.passes?.(s) : opts.passes;
