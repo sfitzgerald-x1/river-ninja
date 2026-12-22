@@ -347,7 +347,7 @@ for (const seed of [1, 2, 3])
       r.expectShut('after 180 s');
       expect(r.warnings).toEqual([]);
       expect(r.putBacks()).toBe(0);
-      expect([...r.gates.keeperGates()[0].released]).toEqual([]);
+      expect(r.gates.facts().map((f) => [f.def.id, [...f.released]])).toContainEqual([G.gate.id, []]);
       expect(r.living().length).toBe(4);
       expect(r.four().find(isSorcerer), 'the same sorcerer').toBe(him);
       expect(aloft / n, 'aloft').toBeGreaterThan(0.9);
