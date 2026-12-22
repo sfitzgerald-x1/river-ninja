@@ -39,7 +39,9 @@ describe("the forest's route graph", () => {
       const hf = new Heightfield(L.terrain);
       const bad: string[] = [];
       // (each trail's walk; GS → GN has no path: `forestRunGap.test.ts` walks it)
-      for (const e of G.edges.filter((q) => q.kind === 'walk' && q.path)) {
+      // (the crossing of the gorge is no walk: it keeps its two ends and has its own rows)
+      const gaps = new Set(FOREST_DESIGN.trails.filter((t) => t.gap).map((t) => `forest-trail-${t.a}-${t.b}`));
+      for (const e of G.edges.filter((q) => q.kind === 'walk' && q.path && !gaps.has(q.path))) {
         const p = (L.paths ?? []).find((q) => q.id === e.path)!;
         let prev: number | null = null;
         for (let i = 0; i + 1 < p.points.length; i++) {

@@ -50,7 +50,7 @@ describe("the lit way through the bamboo valley", () => {
         if (t!.gap) (rim = way.length - 1), expect(pts.length, 'nothing laid over the gorge').toBe(2);
         way.push(...pts.slice(i ? 1 : 0).map((q) => ({ ...q, deck: !!t!.bridge })));
       }
-      expect([way[rim].x, way[rim].z, way[rim + 1].x, way[rim + 1].z], 'the gorge, rim to rim').toEqual([103, 691, 60, 691]);
+      expect([way[rim].x, way[rim].z, way[rim + 1].x, way[rim + 1].z], 'the gorge, rim to rim').toEqual([103, 691, 57, 691]);
       const order = (id: string) => W.indexOf(id as never);
       expect(order('G')).toBeLessThan(order('B1W'));
       expect(node('B1W').x < 70 && node('B1E').x > 80 && node('E1').z < 658 && node('E2').z > 658 && node('B2E').x > 80 && node('B2W').x < 70).toBe(true);

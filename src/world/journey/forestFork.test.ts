@@ -56,6 +56,9 @@ describe('two ways from the start of the bamboo maze', () => {
         const near = lamps.filter((d) => Math.hypot(d.pos.x - one[0][0], d.pos.z - one[0][1]) < 12 && Math.min(...w.slice(0, 40).map((q) => Math.hypot(q[0] - d.pos.x, q[1] - d.pos.z))) < 4);
         if (!near.length) problems.push(`way ${k + 1} has no lantern in sight of the start`);
       }
+      // (nothing tall by the start hides one way more than the other: no stem of the old road's within 11 m; the hunt's canes
+      // keep off both ways: forestTrails.test.ts)
+      expect(L.decor.filter((d) => d.kind === 'bamboo' && Math.hypot(d.pos.x - one[0][0], d.pos.z - one[0][1]) <= 11).map((d) => d.id)).toEqual([]);
       const line = evenly(two, 1);
       for (let i = 2; i < line.length - 2; i++) {
         const r = turnRadius(line[i - 2], line[i], line[i + 2]);
