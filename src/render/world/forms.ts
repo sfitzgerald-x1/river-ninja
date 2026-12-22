@@ -723,7 +723,7 @@ export class Forms extends TollKit {
         this.add(g,cut,0,0,0,1,1,1);g.dispose();
       } else this.box(strata,0,h*.5,0,w,h,d);
     } else if (s.material === 'rock') {
-      if(s.tag==='rock-face-cap' || s.tag==='gorge-cap') {
+      if(s.tag==='rock-face-cap' || s.tag==='gorge-cap' || (s.tag==='ledge-cap' && s.slideTop)) {
         const g=crestRock(w,h,d,s.id);
         this.add(g,scarp,0,0,0,1,1,1);g.dispose();return;
       }

@@ -30,7 +30,10 @@ for (const seed of SEEDS)
       expect(olds.map((s) => s.tag).sort()).toEqual(['curtain', 'curtain', 'curtain', 'curtain-tower', 'curtain-tower', 'curtain-tower', 'curtain-tower', 'curtain-tower', 'g0-gatehouse', 'g0-gatehouse', 'g0-gatehouse-lintel', 'water-gate']);
       expect(caps.length).toBe(3 * 2 + 2 + 3 * 2 + 5);
       const mine = new Set([...olds, ...caps].map((s) => s.id));
-      expect(L.solids.filter((s) => !mine.has(s.id))).toEqual(bare.solids.filter((s) => !mine.has(s.id)));
+      // (what is built after the coping, the gorge's corner stone and the new valley's stables, stands as before with its ids that much further on)
+      const last = Math.max(...caps.map((s) => s.id)), first = Math.min(...caps.map((s) => s.id)), under = new Set(olds.map((s) => s.id));
+      expect(caps.map((s) => s.id)).toEqual(caps.map((_, i) => first + i));
+      expect(L.solids.filter((s) => !mine.has(s.id)).map((s) => (s.id > last ? { ...s, id: s.id - caps.length } : s))).toEqual(bare.solids.filter((s) => !under.has(s.id)));
       for (const old of olds) expect(L.solids.find((s) => s.id === old.id)).toEqual({ ...old, box: box3(old.box.min.x, old.box.min.y, old.box.min.z, old.box.max.x, TOP - FORTRESS_CAP.high, old.box.max.z) });
       for (const c of caps) expect([c.box.max.y, c.slideTop, c.material, c.group]).toEqual([TOP, true, 'stone', olds.find((s) => s.id === of.get(c.id))!.group]);
       for (let i = 0; i < caps.length; i++) for (let j = i + 1; j < caps.length; j++) {

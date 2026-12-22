@@ -4,8 +4,8 @@
 //    (one shelf is named and left: 92.5, x 84 – 86, z 900 – 914, behind 108 m of cliff);
 //  - THE REAL PLAYER, 5,000 aimed tries a side from both rocks' tops, without powers and with Phase (he has it here): never on his feet on the rim, never a
 //    spent double jump or dash given back there;
-//  - LET FALL on the faces he comes down in the gorge, on the rocks or in the east ward, never in the hall's garden in the west. (The cracks behind the
-//    rocks still hold him: world construction fills them on this ground; counted and printed here, held in his test);
+//  - LET FALL on the faces he comes down in the gorge, on the rocks or in the east ward, never in the hall's garden in the west. NOT ONE ENDS IN A CRACK behind the
+//    rocks: a strip of rock fills them (`journey/palace/gorgeFill.ts`);
 //  - THE GORGE's WAY stays: its edges, the ground under the rocks, stair and deck do not change; everything changed is raised;
 //  - THE CONTROL (seed 1): with the rim as it was, the same tries get him onto it on both sides.
 import { describe, expect, it } from 'vitest';
@@ -154,8 +154,10 @@ describe("the slot gorge's rim", () => {
         if (Math.hypot(p.pos.x - x, p.pos.z - z) > 0.01) continue;
         falls++;
         const b0 = back;
-        for (let k = 0; k < 240 && back === b0; k++) {
+        // (10 s: two of 2,064 falls slide along the rock and its fill for up to 6.25 s before he stands. At rest for half a second he is done)
+        for (let k = 0, feet = 0; k < 600 && back === b0 && !(k >= 240 && feet >= 30); k++) {
           sim.step(emptyInput(), FIXED_DT);
+          feet = p.body.grounded ? feet + 1 : 0;
           if (p.body.grounded && p.pos.y > 87.4 && p.pos.y < P.limit) {
             note(`let fall at (${x}, ${z}) he is on his feet on the rim at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
             break;
@@ -164,7 +166,7 @@ describe("the slot gorge's rim", () => {
         const q = p.pos;
         const inCrack = back > b0 || (!p.body.grounded && q.y < 86.6 && q.y > 71);
         const where = inCrack ? 'a crack behind the rocks' : q.x < 43 && q.y < 84 ? 'the garden' : Math.abs(q.y - 86.5) < 0.2 ? "a rock's top" : q.x > 64 ? 'the east ward' : 'the gorge';
-        if (inCrack) cracks++;
+        if (inCrack) cracks++, note(`let fall at (${x}, ${z}) he ends in a crack behind the rocks at (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`);
         if (where === 'the garden') note(`let fall at (${x}, ${z}) he comes down in the garden`);
         ends[where] = (ends[where] ?? 0) + 1;
       }
