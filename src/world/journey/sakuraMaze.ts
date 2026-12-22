@@ -34,13 +34,13 @@ export const SAKURA_MAZE = {
   /** The camps, by place (fixed enemy ids; a group each, so nothing already built renumbers). THE GATE COUNTS WHOLE GROUPS: a keeper has one of his
    *  own, and the lieutenant's two men another that the gate does not name. `class`: a bandit stands in for the lieutenant and for the ronin until their own are on main. */
   camps: {
-    lieutenant: { keeper: true, group: 340, ids: [2500], class: 'bandit', men: [{ at: [69.8, -158.9], face: [65, -159.5] }] },
+    lieutenant: { keeper: true, group: 340, ids: [2500], class: 'lieutenant', men: [{ at: [69.8, -158.9], face: [65, -159.5] }] },
     // (12 m off the trail on both sides, the wood between: a sitting bandit sees 10.8 m, so whoever keeps to the path passes them)
     camp2: { keeper: false, group: 341, ids: [2503, 2504, 2505], class: 'bandit', fire: [52.8, -106.6], men: [{ at: [54.2, -105.4], face: [52.8, -106.6], rest: 'sit' }, { at: [51.6, -105.4], face: [52.8, -106.6], rest: 'sit' }, { at: [53, -108.4], face: [52.8, -106.6], rest: 'sit' }] },
     berserker: { keeper: true, group: 342, ids: [2506], class: 'berserker', fire: [45.6, -150.2], men: [{ at: [39, -145], face: [51, -142] }] },
     camp1: { keeper: false, group: 343, ids: [2501, 2502], class: 'bandit', fire: [72.6, -160.4], tent: [75.6, -157.6], men: [{ at: [74.4, -159.8], face: [72.6, -160.4], rest: 'sit' }, { at: [73.4, -162.2], face: [72.6, -160.4], rest: 'sit' }] },
-    ronin: { keeper: true, group: 344, ids: [2507], class: 'bandit', fire: [46.6, -70.4], men: [{ at: [50.6, -71.8], face: [54, -79.5] }] },
-  } as Record<string, { keeper: boolean; group: number; ids: number[]; class: 'bandit' | 'berserker'; fire?: P2; tent?: P2; men: { at: P2; face: P2; rest?: 'sit' }[] }>,
+    ronin: { keeper: true, group: 344, ids: [2507], class: 'wanderer', fire: [46.6, -70.4], men: [{ at: [50.6, -71.8], face: [54, -79.5] }] },
+  } as Record<string, { keeper: boolean; group: number; ids: number[]; class: 'bandit' | 'berserker' | 'lieutenant' | 'wanderer'; fire?: P2; tent?: P2; men: { at: P2; face: P2; rest?: 'sit' }[] }>,
   /** the trunks that bait the berserker's rush (with his coder) */
   bait: [[48.4, -139.6], [48.8, -150.2], [40.6, -151], [39.4, -138.6]] as P2[],
   /** the gate's own ground: all of the maze he may have to search for its keepers */
@@ -51,7 +51,7 @@ export const SAKURA_MAZE = {
   shrines: { fort: [29, -148.6] as P2 },
   caches: { half: [80, -128.2], gate: [35.4, -111] } as Record<string, P2>,
   /** the stream's gate (a fixed grate) and the toll gate (barred until its keepers fall), as their artist built them */
-  water: { z0: -171, z1: -168, y0: 1.5, wall: [25.75, 33.75] as P2, top: 8.25, open: [27, 32.5] as P2, arch: 6.4 },
+  water: { z0: -171, z1: -168, y0: 1.5, wall: [25.5, 33.5] as P2, top: 8.25, open: [26.75, 32.25] as P2, arch: 6.4 },
   toll: { x0: 30.5, x1: 33.5, y0: 3, wall: [-149.5, -140.5] as P2, top: 12.4, open: [-146.8, -143.2] as P2, arch: 10.5 },
   group: 901,
   /** the lanterns, on the outside of the bends */
@@ -63,11 +63,13 @@ export const SAKURA_MAZE = {
   /** THE GROWTH (contract: `Level.growths`): off the trail it is thick and slow, so the path is the way. It keeps off the stream and the ford */
   growth: {
     trailHalf: 1.9,
-    bounds: [[58, -203.5], [80, -207], [80, -190], [72, -180], [78, -168], [108, -166], [112, -150], [104, -132], [84, -118], [76, -104], [74, -84], [72, -64], [25.5, -64], [25.5, -82], [29.5, -86], [29.5, -102], [33.5, -106], [33.5, -170], [34.8, -176.5], [37.5, -181], [46, -189.5], [50.5, -194.5], [55, -199]] as P2[],
+    bounds: [[58, -203.5], [80, -207], [80, -190], [72, -180], [78, -168], [108, -166], [112, -150], [104, -132], [84, -118], [76, -104], [74, -84], [72, -64], [25.5, -64], [25.5, -82], [29.5, -86], [29.5, -102], [33.5, -106], [33.5, -157], [39, -157], [39, -171], [34.8, -176.5], [37.5, -181], [46, -189.5], [50.5, -194.5], [55, -199]] as P2[],
     clear: [[45.8, -175, 6.5], [72, -160, 6.4], [52.8, -106.6, 5], [50, -72.6, 7], [43, -145, 7.4], [80, -128.2, 3.4], [35.8, -110.8, 2.8], [59.5, -149.5, 2.8]] as (readonly [number, number, number])[],
   },
   /** ground kept open whatever the wood does: the heavy's yard, both gates, the round rocks, the ford, its shrine and its three men. x, z, radius */
   open: [[45.1, -173.7, 5.5], [29.5, -169.5, 7], [31, -145, 6], [62.4, -210, 5], [60.8, -156.2, 3.2], [62, -230, 2.6], [56.6, -225, 5.5]] as (readonly [number, number, number])[],
+  /** the Captain, from Sol's review of the lieutenant: nothing to stand on more than `up` over his camp within `reach` with a clear throw */
+  perch: { up: 1.6, reach: 26 },
   under: { near: 0.55, far: 14, step: 1.5 },
   /** the chase camera hangs this far behind a player on the trail: no trunk within `clear` of its way */
   camera: { back: 5.6, clear: 1.25, ahead: 12, across: 1 },
@@ -90,8 +92,13 @@ export const KING_WALL = {
   reach: 40,
   farther: 3,
   runs: [
-    { key: 'south', run: [-6, -169.5, 25.75, -169.5], top: 15.2 },
-    { key: 'gate-south', run: [32, -169.5, 32, -149.5], top: 15.2 },
+    { key: 'south', run: [-6, -169.5, 25.5, -169.5], top: 15.2 },
+    // (the corner by the river arch stands 5.5 m out, so the arch is whole, both feet clear of the side wall: the user, "could we make this sit
+    // a bit cleaner?")
+    { key: 'arch-side', run: [33.5, -169.5, 37.5, -169.5], top: 15.2 },
+    { key: 'corner', run: [37.5, -169.5, 37.5, -158], top: 15.2 },
+    { key: 'corner-step', run: [32, -158, 37.5, -158], top: 15.2 },
+    { key: 'gate-south', run: [32, -158, 32, -149.5], top: 15.2 },
     { key: 'gate-north', run: [32, -140.5, 32, -136], top: 15.2 },
     { key: 'gully', run: [32, -136, 32, -120], top: 16.2 },
     { key: 'pond', run: [32, -120, 32, -104], top: 18 },
@@ -108,7 +115,7 @@ export const KING_WALL = {
   clear: 4,
 } as const;
 /** metres from the wall's line */
-export const wallD = (x: number, z: number): number => Math.min(...KING_WALL.runs.map(({ run: [a, b, c, d] }) => segD(x, z, [a, b], [c, d])), segD(x, z, [25.75, -169.5], [32, -169.5]), segD(x, z, [32, -149.5], [32, -140.5]));
+export const wallD = (x: number, z: number): number => Math.min(...KING_WALL.runs.map(({ run: [a, b, c, d] }) => segD(x, z, [a, b], [c, d])), segD(x, z, [25.5, -169.5], [33.5, -169.5]), segD(x, z, [32, -149.5], [32, -140.5]));
 
 /** World Art 2's trunk under a full cherry */
 const trunkRadius = (trail: boolean, scale: number, seed: number) => mm((trail ? 0.382 : 0.48) * (0.9 + 0.13 * scale) + 0.023 * (seed % 3));
@@ -221,7 +228,7 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   }
   for (const { run: [x0, z0, x1, z1], top } of W.runs) {
     const flat = z0 === z1; // (it runs along x; a step's ends reach to the outer face of the runs it joins)
-    const [a, b, c, d] = flat ? [x0 - (x0 < 0 || x0 === 24 || x0 === 28 ? half : 0), z0 - half, x1 + (x1 === 32 || x1 === 28 ? half : 0), z1 + half] : [x0 - half, z0, x1 + half, z1];
+    const [a, b, c, d] = flat ? [x0 - (x0 < 0 || x0 === 24 || x0 === 28 || x0 === 32 ? half : 0), z0 - half, x1 + (x1 === 32 || x1 === 28 || x1 === 37.5 ? half : 0), z1 + half] : [x0 - half, z0, x1 + half, z1];
     slide(box3(a, P.range(a, b, c, d).min - W.foot, b, c, top, d), 'king-wall');
   }
   // (a tower is three slabs side by side, so each cap keeps the slide-off rule's 1.5 m)
@@ -398,6 +405,13 @@ export function finishSakuraMaze(level: Level): void {
   bare.pos = at(S.caches.half); bare.yaw = facing(S.caches.half);
   const last = Math.max(0, ...(level.pickups ?? []).map((q) => q.id));
   level.pickups = [...(level.pickups ?? []), ...Object.values(S.caches).map((q, i) => ({ id: last + 1 + i, leg: 1 as const, pos: at(q), kind: 'pip' as const }))];
+  // (no perch over the lieutenant's camp to throw from: a boulder that stands more than `up` over his men within `reach` keeps its place and its
+  // look, but its top sheds a body, as a trunk's does. The tall round rock the user knows is one)
+  for (const q of level.solids) {
+    if (q.tag !== 'rock' || q.slideTop) continue;
+    const x = (q.box.min.x + q.box.max.x) / 2, z = (q.box.min.z + q.box.max.z) / 2;
+    if (S.camps.lieutenant.men.concat(S.camps.camp1.men).some((m) => Math.hypot(m.at[0] - x, m.at[1] - z) < S.perch.reach && q.box.max.y - phys.terrainHeight(m.at[0], m.at[1]) > S.perch.up)) Object.assign(q, { slideTop: true, climbable: false });
+  }
   if (lantern) lantern.pos = at([S.shrines.fort[0] + 0.6, S.shrines.fort[1] - 1.9]);
   const t = S.toll, c = S.court, mid = (t.x0 + t.x1) / 2, floor = phys.terrainHeight((c.x0 + c.x1) / 2, (c.z0 + c.z1) / 2);
   const gate: BarredGate = { id: 1 + Math.max(0, ...(level.barredGates ?? []).map((g) => g.id)), bar: [box3(mid - 0.2, t.y0, t.open[0], mid + 0.2, t.arch, t.open[1])], court: box3(c.x0, floor - 8, c.z0, c.x1, floor + 14, c.z1), groups: Object.values(S.camps).filter((q) => q.keeper).map((q) => q.group) };

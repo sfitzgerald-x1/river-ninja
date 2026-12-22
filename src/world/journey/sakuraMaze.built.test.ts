@@ -1,9 +1,12 @@
 // The sakura tree maze BUILT, on the valley's own ground. What must hold on every seed: the way is walkable and clear, the fights have their
 // floor and their distance, the wall closes the valley and keeps the Mechanics Lead's height, and the trail is the quick way to every keeper.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Level } from '../../core/contract';
+import type { Level, Solid } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput } from '../../core/input';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
+import { createPlayer } from '../../mechanics/player';
 import { buildJourney } from '../ascent/journey';
 import { growthReport } from '../growthRules';
 import { longForm } from './mode';
@@ -79,6 +82,31 @@ for (const seed of SEEDS)
       expect(near.filter((q) => q.sees).map((q) => q.id)).toEqual([]);
     });
 
+    it('there is no perch over the lieutenant’s camp: nothing to stand on 1.6 m up with a clear throw at him or his men, and he slides off the tall rock', () => {
+      const men = [...S.camps.lieutenant.ids, ...S.camps.camp1.ids].map((id) => posts().get(id)!), bad: string[] = [], shed: Solid[] = [];
+      for (const s of level.solids) {
+        const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2], over = men.filter((m) => Math.hypot(m.pos.x - x, m.pos.z - z) < S.perch.reach && s.box.max.y - m.pos.y > S.perch.up);
+        if (!over.length) continue;
+        if (s.slideTop || s.tag === 'trunk') { if (s.tag === 'rock') shed.push(s); continue; }
+        if (over.some((m) => physics.lineOfSight({ x, y: s.box.max.y + 1.4, z }, { x: m.pos.x, y: m.pos.y + 1.2, z: m.pos.z }))) bad.push(`${s.id} ${s.tag ?? s.material} at (${x.toFixed(1)}, ${z.toFixed(1)}), ${(s.box.max.y - men[0].pos.y).toFixed(1)} m up`);
+      }
+      // (and the ground itself: how high is the highest place on a walkable bank with a clear throw?)
+      let bank = [0, 0, 0];
+      for (let x = 46; x < 102; x += 2) for (let z = -186; z < -132; z += 2) if (slope(x, z) < 46 && men.some((m) => Math.hypot(m.pos.x - x, m.pos.z - z) < S.perch.reach && physics.lineOfSight({ x, y: h(x, z) + 1.4, z }, { x: m.pos.x, y: m.pos.y + 1.2, z: m.pos.z }))) if (h(x, z) - men[0].pos.y > bank[0]) bank = [h(x, z) - men[0].pos.y, x, z];
+      // (the real player set down on each shed top, all over it: gone from it within 3 s)
+      const rests: string[] = [];
+      for (const s of shed) for (let k = 0; k < 13; k++) {
+        const r = ((s.box.max.x - s.box.min.x) / 2) * (k === 0 ? 0 : k < 7 ? 0.45 : 0.85), a = k * 1.047, sim = new Sim(level);
+        const p = createPlayer({ spawn: { x: (s.box.min.x + s.box.max.x) / 2 + Math.sin(a) * r, y: s.box.max.y + 0.05, z: (s.box.min.z + s.box.max.z) / 2 + Math.cos(a) * r }, yaw: a });
+        sim.add(p);
+        for (let i = 0; i < 180; i++) sim.step(emptyInput(), FIXED_DT);
+        if (p.pos.y > s.box.max.y - 0.6) rests.push(`${s.id} from ${k}`);
+      }
+      console.log(`TREE MAZE seed ${seed}: the lieutenant's camp: perches ${bad.length ? bad.join('; ') : 'none'}; tops that shed him: ${shed.map((s) => `${s.id} (${(s.box.max.y - men[0].pos.y).toFixed(1)} m up, ${(s.box.max.x - s.box.min.x).toFixed(1)} m wide)`).join(', ') || 'none'}, rests ${rests.length}; highest bank with a clear throw ${bank[0].toFixed(1)} m up at (${bank[1]}, ${bank[2]})`);
+      expect(bad).toEqual([]);
+      expect(rests).toEqual([]);
+    }, T);
+
     it('both ink caches can be taken in peace: 16 m from every post, and in nobody’s sight within 30', () => {
       const near: string[] = [];
       for (const [name, at] of Object.entries(S.caches)) {
@@ -104,7 +132,7 @@ for (const seed of SEEDS)
         expect(Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z)).toBeLessThanOrEqual(1.5 + 1e-6);
       }
       // (in front of it: the maze's side, up to the hillsides too steep to stand on; loose rocks and all)
-      const front = (x: number, z: number) => (z < -84 ? x > (z < -170.2 ? 14 : z < -104 ? 32.8 : 28.8) : x > 24.8);
+      const front = (x: number, z: number) => (z < -84 ? x > (z < -170.2 ? 14 : z < -157.2 ? 38.3 : z < -104 ? 32.8 : 28.8) : x > 24.8);
       const low: string[] = [];
       let worst = Infinity;
       for (const { key, run: [a, b, c, d], top } of W.runs) {

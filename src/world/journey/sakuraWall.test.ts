@@ -14,7 +14,7 @@ describe("the King's wall", () => {
     const level = buildJourney(seed), physics = new PhysicsWorld(level);
     [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was;
     const stone = [...level.solids.filter((s) => s.tag === 'king-wall' || s.tag?.startsWith('sakura-toll') || s.tag?.startsWith('sakura-water')).map((s) => s.box), ...level.barredGates!.flatMap((g) => g.bar)];
-    const line = [[W.runs[0].run[0], -169.5], [32, -169.5], [32, -104], [28, -104], [28, -84], [24, -84], [24, -58]], open: string[] = [], top = Math.min(...W.runs.map((r) => r.top));
+    const line = [[W.runs[0].run[0], -169.5], [37.5, -169.5], [37.5, -158], [32, -158], [32, -104], [28, -104], [28, -84], [24, -84], [24, -58]], open: string[] = [], top = Math.min(...W.runs.map((r) => r.top));
     let points = 0;
     for (let i = 1; i < line.length; i++) {
       const [a, b] = [line[i - 1], line[i]], n = Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) * 20);

@@ -2104,6 +2104,9 @@ export class InkVfx implements VfxSystem {
         if (s.id === this.bossActor && this.feintOpen) break;
         const kind = tell?.ninjaClass;
         const tk = tell?.telegraph ?? s.tellKind; // (while it strikes, the view no longer telegraphs: its own kind)
+        // The straw-hat ronin's slash: his blade alone tells, no glint and nothing on the ground (the user: "make his telegraph on
+        // the sword unique"). His thrown shuriken is told as anyone's.
+        if (tk === 'rush' && (kind as string | undefined) === 'wanderer') break;
         if (tell && (tk === 'rush' || tk === 'fire')) {
           const span = 0.9 + t * t * 1.2;
           this.glint(p.copy(s.pos), span, tk === 'fire' ? ember : pink);
