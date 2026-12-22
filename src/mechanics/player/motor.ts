@@ -236,6 +236,10 @@ export const LOCAL = {
   cueClimbRange: 1.5,
   /** m ahead the 'waterRun' cue looks for deep water while sprinting. */
   cueWaterRange: 4,
+  /** m: … and no farther below his feet than this; once the cue shows it stays until the water is farther than cueWaterDropOff
+   *  below (no flicker from stone to stone). A tip, not a promise that the run will start: it only stays off high bridges. */
+  cueWaterDrop: 4,
+  cueWaterDropOff: 5,
   /** m above the normal hand reach a ledge may be for the 'doubleJump' (ledge just out of reach) cue. */
   cueLedgeAbove: 1.5,
   /** A mantle onto a top narrower than this (m) arrives standing (no exit speed): trunk perches, posts. */
@@ -416,6 +420,8 @@ export class Motor implements MotorView {
   phasedTo: Vec3 = { x: 0, y: 0, z: 0 };
   /** Times he has been put somewhere (reset: a respawn, a return, any other placement) instead of moving there. */
   placements = 0;
+  /** The 'waterRun' cue is up for water ahead (its limit is wider while it is). */
+  private cueWater = false;
   airJumpAvailable = true;
   airDashAvailable = true;
   /** v5.1: Phase steps left in this AIRBORNE period (PHASE_V51.airSteps; refilled exactly where the air dash is). */
@@ -736,6 +742,7 @@ export class Motor implements MotorView {
     this.denseBurst = 0;
     this.sinceDensePhase = Infinity;
     this.vel.x = this.vel.y = this.vel.z = 0;
+    this.cueWater = false;
     this.yaw = yaw;
     this.height = STAND_HEIGHT;
     this.crouched = false;
@@ -5571,8 +5578,9 @@ export class Motor implements MotorView {
     if (this.skimming) out.push('waterRun');
     else if (grounded && this.sprinting && !this.skimSpent) {
       const w = ph.waterAt(this.pos.x + fwd.x * LOCAL.cueWaterRange, this.pos.z + fwd.z * LOCAL.cueWaterRange);
-      if (w && w.depth >= MOVE.shallowDepth) out.push('waterRun');
-    }
+      this.cueWater = !!w && w.depth >= MOVE.shallowDepth && this.pos.y - w.surfaceY <= (this.cueWater ? LOCAL.cueWaterDropOff : LOCAL.cueWaterDrop);
+      if (this.cueWater) out.push('waterRun');
+    } else if (grounded) this.cueWater = false;
     if (m === 'swim') out.push('swim');
     return out;
   }
