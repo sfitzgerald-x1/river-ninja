@@ -7,7 +7,8 @@
 //     toward the next main-path point — or at the run's spawn when none was reached.
 //   - The pose is validated like a hazard return (shared RETURN_POSE); a failed stored pose falls back to the shrine's own
 //     position (searched around, then as authored: the player's respawn snaps it to the ground).
-import type { Checkpoint, Level, SimContext, Solid, ZoneKind } from '../core/contract';
+import type { Checkpoint, Level, ProjectileLike, SimContext, Solid, ZoneKind } from '../core/contract';
+import { isCuttable } from '../mechanics/combat/shuriken';
 import type { PlayerActor } from '../mechanics/shared/player';
 import type { Box3, Vec3 } from '../core/math';
 import { yawOf } from '../core/math';
@@ -292,4 +293,17 @@ export function groupActorIds(actors: readonly { id: number; faction: string; gr
 export function resumePlayer(p: Pick<PlayerActor, 'respawn' | 'restore'>, pos: Vec3, ctx: SimContext): void {
   p.respawn(pos, ctx);
   p.restore?.(ctx);
+}
+
+/**
+ * A resume starts with NOTHING IN THE AIR: every projectile still in flight when the death beat ends (the player's
+ * shuriken or Ink Fire bolt, an archer's arrow, an enemy's throw) is dropped, so nothing released in the previous life
+ * can land, hurt or wake anything in the new one. `ProjectileLike` carries no owner, so all are dropped; enemies stand
+ * down on `playerRespawn` anyway, and a retiring boss already cuts its own. Called before `resumePlayer`.
+ */
+export function dropInFlightProjectiles(sim: { projectiles: ProjectileLike[] }): void {
+  // the combat kit and the archers' pressure registry keep references to these objects and read alive(): cut each
+  // (silent: no event, no fake impact that could alert anything) so every holder sees it dead, then forget them
+  for (const p of sim.projectiles) if (p.alive() && isCuttable(p)) p.cut();
+  sim.projectiles.length = 0;
 }

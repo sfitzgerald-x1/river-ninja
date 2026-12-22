@@ -50,6 +50,9 @@ export interface MechanicsHitInfo extends HitInfo {
    *  (ABILITY.fire.levels). Absent = 1. Damage, poise and knockback already arrive as values on the hit; receivers read
    *  the level only through `castBreakOf`. */
   level?: 1 | 2 | 3;
+  /** The thing that delivered this hit: a projectile's id (its `throw` event's `projectileId`) on its direct hit and on
+   *  its burst / splash. Absent for a body's own blow. */
+  sourceId?: number;
 }
 
 /** The armour / guard multiplier a receiver applies to this hit: `mul`, or 1 when the hit pierces a reduction. */

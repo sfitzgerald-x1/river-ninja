@@ -11,13 +11,17 @@ import type { Vec3 } from '../../core/math';
 import { scriptedInput } from '../../core/input';
 import { forwardFromYaw, rightFromYaw, Rng } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
-import { setupReal } from './testkit';
+import { setupReal, TESTKIT } from './testkit';
 import { attackVanish, IdleMeter, type IdleEvent } from './idlemeter';
 import { PHANTOM_AI } from './phantom';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type B = any;
 const env = ((globalThis as B).process?.env ?? {}) as Record<string, string | undefined>;
+// (E-SLEEP) P_ACT=1: core's actor activation on (sleepers thinned / paused far from the player); HASH lines compare it
+TESTKIT.activation = env.P_ACT === '1';
+/** FNV-1a over the player's position every step: activation on must give the same walk, tick for tick. */
+const hashPos = (h: number, q: { x: number; y: number; z: number }) => { const s = `${q.x.toFixed(5)},${q.y.toFixed(5)},${q.z.toFixed(5)};`; for (let k = 0; k < s.length; k++) h = Math.imul(h ^ s.charCodeAt(k), 16777619) >>> 0; return h; };
 const RUN = env.FOREST_BENCH === '1';
 const KILLALL = env.P_KILLALL === '1';
 /** Line points ahead of his progress that count (progress, and the walkable route's goal: the same window). */
@@ -102,6 +106,7 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
   const perGroup: { pips: number; len: number; n: number; deaths: number }[] = [];
   const pipsL: number[] = [], times: number[] = [];
   for (let seed = env.P_ONLY ? Number(env.P_ONLY) : 1; seed <= (env.P_ONLY ? Number(env.P_ONLY) : N); seed++) {
+    let trail = 2166136261 >>> 0;
     const w = setupReal(spawns, { ...line[0], y: line[0].y + 0.05 }, L) as B;
     const p = w.player;
     // (the Lead: a bench bot plays the game the player plays) the player wired as src/game's registry wires it: bound to the
@@ -335,7 +340,9 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
         if (airStill > 3) { airStill = 0; airAt = { ...p.pos }; unsticks++; }
       }
       w.step(scriptedInput(down, pressed, [], yaw));
+      trail = hashPos(trail, p.pos);
     }
+    console.log(`HASH seed ${seed} #${trail.toString(16)}`);
     meter.finish(`seed ${seed} end`);
     keepIdle(meter);
     const dead = !p.alive();

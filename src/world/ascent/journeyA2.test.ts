@@ -23,7 +23,7 @@ import { createHollowRonin } from '../../mechanics/ronin';
 import { byClass, spawnEnemies, type EnemyFactory } from '../../mechanics/shared/enemy';
 import { driveRoute } from '../../poc/world/routeDriver';
 import { reachClosure } from './closure';
-import { LINE_TOP_MARGIN, lipReach } from '../airReach';
+import { LINE_TOP_MARGIN, lipContain } from '../airReach';
 import { buildJourney, JOURNEY_PARTS } from './journey';
 import { buildAscent } from './build';
 import type { Box3 } from '../../core/math';
@@ -134,7 +134,7 @@ describe("the journey, HEAD 1: the Empress's court live", () => {
         if (!cl.reached[i] || Math.hypot(n.x - gc.x, n.z - gc.z) > 30 || (n.solid && tops.some((t) => t.id === n.solid!.id))) return;
         for (const t of tops) {
           const d = Math.hypot(Math.max(t.box.min.x - n.x, 0, n.x - t.box.max.x), Math.max(t.box.min.z - n.z, 0, n.z - t.box.max.z));
-          const need = lipReach(d);
+          const need = lipContain(d, false); // (ruling (a): the shared lip or the fixture where larger; leg 2: no Phase)
           if (!Number.isFinite(need)) continue;
           const sl = t.box.max.y - (n.y + need + LINE_TOP_MARGIN);
           if (sl < tight) { tight = sl; at = `${t.tag} ${t.id} top ${t.box.max.y.toFixed(1)} from (${n.x.toFixed(1)}, ${n.y.toFixed(1)}, ${n.z.toFixed(1)})${n.solid ? ' ' + n.solid.tag : ''} at ${d.toFixed(1)} m`; }

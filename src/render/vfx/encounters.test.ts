@@ -176,3 +176,43 @@ it('fits the charge mark to a 15 % slope and lifts it onto water that covers the
   }
   fx.support = undefined;
 });
+
+// Sol on #440 (class 4): her A2 repro had 37 live patches against 24 paint slots, a 2.50 m disc at (-13.367, 30, 226)
+// unpainted. The live patches from that repro, laid out round that disc (its exact centre among them).
+it('paints every live patch at once — 37 of them (her A2 repro): the pool grows, a live patch is never dropped', () => {
+  camera.position.set(-13.4, 38, 240); camera.lookAt(-13.367, 30, 226); fx.begin(1.2);
+  const snaps = Array.from({ length: 37 }, (_, i) => ({
+    id: 100 + i, faction: 'enemy' as const, pos: { x: -13.367 + ((i % 7) - 3) * 2.6, y: 30, z: 226 + (Math.floor(i / 7) - 2) * 2.6 },
+    duration: 6, radius: 1.25, age: 1, dangerStart: 0.5, hurtHeight: 0.6 }));
+  expect(snaps.some(p => Math.abs(p.pos.x + 13.367) < 1e-9 && p.pos.z === 226)).toBe(true);
+  const at = new T.Vector3();
+  for (let frame = 0; frame < 2; frame++) {
+    ribbons.list.length = 0;
+    fx.hazards(1 / 60, snaps as never);
+    for (const p of snaps) {
+      const painted = ribbons.list.some(r => { at.setFromMatrixPosition(r.transform); return Math.hypot(at.x - p.pos.x, at.z - p.pos.z) < 0.3; });
+      expect(painted, `patch ${p.id} at ${p.pos.x.toFixed(2)}, ${p.pos.z.toFixed(2)} (frame ${frame})`).toBe(true);
+    }
+  }
+});
+
+// Sol on #440 (class 3): lit by the SAME test as its damage (fire.ts: lit once time + 1e-9 >= born + grace).
+it('paints a patch lit exactly when the mechanics count it lit: at age 0.4999999999999982 of a 0.5 s grace it burns', () => {
+  const col = new T.Vector3(), row = new T.Vector3();
+  const flames = () => stamps.list.filter(s => s.kind === Stamp.Rise && col.setFromMatrixColumn(s.transform, 1).length() > 1.3 * row.setFromMatrixColumn(s.transform, 0).length());
+  const snap = (age: number) => [{ id: 5, faction: 'enemy', pos: { x: 0, y: 0, z: 0 }, duration: 4, radius: 1.2, age, dangerStart: 0.5, hurtHeight: 0.6 }];
+  fx.hazards(0, snap(0.4999999999999982) as never);
+  expect(flames().length).toBeGreaterThan(0); // the tick it takes a pip: drawn burning
+  fx.clear(); stamps.list.length = ribbons.list.length = decals.list.length = 0;
+  fx.hazards(0, snap(0.4999) as never);
+  expect(flames()).toHaveLength(0); // still its grace: catching
+});
+
+it('reads the mechanics\' own lit state when the patch carries it (FireZoneView.lit), as-is', () => {
+  const col = new T.Vector3(), row = new T.Vector3();
+  const flames = () => stamps.list.filter(s => s.kind === Stamp.Rise && col.setFromMatrixColumn(s.transform, 1).length() > 1.3 * row.setFromMatrixColumn(s.transform, 0).length());
+  const snap = (age: number, lit: boolean) => [{ id: 6, faction: 'enemy', pos: { x: 0, y: 0, z: 0 }, duration: 4, radius: 1.2, age, dangerStart: 0.5, hurtHeight: 0.6, lit }];
+  fx.hazards(0, snap(0.45, true) as never); expect(flames().length).toBeGreaterThan(0); // lit says burning: burning
+  fx.clear(); stamps.list.length = ribbons.list.length = decals.list.length = 0;
+  fx.hazards(0, snap(0.6, false) as never); expect(flames()).toHaveLength(0); // lit says not yet: catching
+});

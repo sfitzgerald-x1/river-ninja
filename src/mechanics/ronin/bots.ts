@@ -269,6 +269,10 @@ export function roninFight(
     }
   });
   w.sim.events.on('groundTellCancel', (e) => {
+    // (a blocked wisp's HARMLESS cut — its tell cancelled at the plant, the captain's reviewer on #464 — the bot keeps
+    //  stepping out of it as before: it judges the danger it saw, not the paint, so its inputs do not move)
+    const x = wispsNow().find((q) => q.id === e.ownerId) as unknown as { harmlessTellId?: number } | undefined;
+    if (x && x.harmlessTellId === e.tellId && e.tellId) return; // (THAT charge only: keyed by its tell id)
     const k = wispMarks.findIndex((m) => m.owner === e.ownerId && m.tellId === e.tellId);
     if (k >= 0) wispMarks.splice(k, 1);
   });
@@ -301,7 +305,8 @@ export function roninFight(
     if (e.attackerId === p.id && e.kind === 'shuriken' && wispsNow().some((x) => x.id === e.targetId)) wispShurikenHits++;
   });
   w.sim.events.on('groundTell', (e) => {
-    if (e.ownerId === r.id && e.kind === 'cutWedge') hisMarksUntil = Math.max(hisMarksUntil, w.sim.time + e.duration);
+    // (until his cut lands: an announced mark's `duration` adds its lit flare after it)
+    if (e.ownerId === r.id && e.kind === 'cutWedge') hisMarksUntil = Math.max(hisMarksUntil, w.sim.time + (e.dangerStart ?? e.duration));
   });
   w.sim.events.on('groundTellCancel', (e) => {
     const x = wispsNow().find((q) => q.id === e.ownerId);
