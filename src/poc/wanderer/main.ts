@@ -1,6 +1,5 @@
 // POC: THE RONIN (ninja class 'wanderer', an ordinary enemy; not the Hollow Ronin) on the real player, combat, VFX and
-// HUD, over the greybox test range, with his own body and poses. T: one ronin → two → one with two red ninjas. The ground
-// lane of his lunge is drawn here until VFX draws the published one. B shows his guard as a blue plate (a test mark: the
+// HUD, over the greybox test range, with his own body and poses. T: one ronin → two → one with two red ninjas. B shows his guard as a blue plate (a test mark: the
 // pose alone must tell the player). The same fight on the real road: game.html?at=…&ronin=1|pair|reds.
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
@@ -20,7 +19,6 @@ import { createNinja } from '../../mechanics/enemies';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { buildHudView, byClass, spawnEnemies } from '../../mechanics/shared/enemy';
 import { createWanderer, isWanderer, WANDERER, WANDERER_ROW, type WandererActor } from '../../mechanics/wanderer';
-import { RushLaneMark } from '../../game/roninLane';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
@@ -39,7 +37,6 @@ vfx.setGroundSampler((x, z, nearY) => {
   return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
 });
 const hud = new InkHud();
-const lane = new RushLaneMark(stage.scene, (x, z, y) => sim.physics.groundHeight(x, z, y).y);
 
 const q = new URLSearchParams(location.search);
 /** Screenshot aid: ?show=guard|lane|lunge|open|block pauses on the first such moment (he fights a player who stands still;
@@ -89,7 +86,6 @@ function reset(): void {
   spawnEnemies(level, { ninja: byClass({ blade: createNinja, wanderer: createWanderer }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   vfx.attach(sim.events);
   hud.attach(sim.events);
-  lane.attach(sim.events);
   prevPos.clear();
   log.length = 0;
   overT = 0;
@@ -247,7 +243,6 @@ const loop = new Loop({
     ink.syncProjectiles(projectiles, frameDt, t);
     vfx.update(frameDt, views, t);
     drawFx();
-    lane.update();
     world.update();
     hud.update(frameDt, buildHudView(sim.actors, player, false));
     stage.renderer.render(stage.scene, stage.camera);

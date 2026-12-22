@@ -787,7 +787,8 @@ describe('the basics', () => {
         const near = back > 0.9 && Math.hypot(dx, dz) < 1.7;
         w.setCamera(yawToward(w.player.pos, near ? r.pos : goal));
         if (near) behind++;
-        if (near && !wait && !struck) {
+        // (after 2 s: his last attack at where he lost the player is over; a blow during it would only hurt him)
+        if (near && !wait && !struck && phased > 2) {
           struck = true;
           return w.input(['attack'], ['attack']);
         }

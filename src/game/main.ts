@@ -37,7 +37,6 @@ import { BossPowers } from './bossPowers';
 import { CrossingHints, footing, pursued } from './crossingHints';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, searchReturnPose, shrinesOf } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
-import { RushLaneMark } from './roninLane';
 import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, provenWins, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
@@ -257,10 +256,6 @@ chars.attach?.(sim.events, () => sim.time + stepDt); // teleport / abilityUsed: 
 const vfx = components.createVfx();
 vfx?.attach(sim.events, () => sim.time + stepDt); // same event clock as the characters: the Berserk eruption peaks on the brace frame
 vfx?.init(stage.scene, stage.camera);
-// TEST LINK ONLY (?at=…&ronin=…): the ronin's true lane on the ground until VFX draws 'rushLane' (roninLane.ts)
-const trialQuery = new URLSearchParams(gatedSearch());
-const roninLane = trialQuery.has('at') && trialQuery.has('ronin') ? new RushLaneMark(stage.scene, (x, z, y) => sim.physics.groundHeight(x, z, y).y) : null;
-roninLane?.attach(sim.events);
 const groundSampler: GroundSampler = (x, z, nearY) => {
   const g = sim.physics.groundHeight(x, z, nearY + 0.5);
   return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
@@ -754,7 +749,6 @@ const loop = new Loop({
     const projectiles = sim.projectiles.map((p) => p.view());
     chars.syncProjectiles(projectiles, dt, t);
     vfx?.update(dt, views, t, projectiles, fire.views());
-    roninLane?.update();
     world.update(stage.camera, t, dt, views);
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
