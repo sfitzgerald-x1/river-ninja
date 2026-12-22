@@ -32,6 +32,13 @@ export function nextPipAt(cfg: HeartsConfig, kills: number): number | null {
   return null;
 }
 
+/** The unique-kill count of the last pip earned, 0 before the first. */
+export function lastPipAt(cfg: HeartsConfig, kills: number): number {
+  let last = 0;
+  for (const at of cfg.kills) if (kills >= at) last = at;
+  return last;
+}
+
 /** Tracks the pips the player has earned and says when a new one is gained. */
 export class HeartTracker {
   private pips: number;
@@ -48,7 +55,7 @@ export class HeartTracker {
    *  re-derives the pips from the kill count, so a restored run (its counted ids come back from the save) is exact. */
   sync(kills: number): MaxHealthUp {
     this.pips = pipsForKills(this.cfg, kills);
-    return { maxHp: this.pips, kills, nextAt: nextPipAt(this.cfg, kills), gained: false };
+    return { maxHp: this.pips, kills, nextAt: nextPipAt(this.cfg, kills), prevAt: lastPipAt(this.cfg, kills), gained: false };
   }
 
   /** After a counted kill: the event when the count passes a threshold (`gained: true`), else null. If one kill ever
@@ -58,6 +65,6 @@ export class HeartTracker {
     const pips = pipsForKills(this.cfg, kills);
     if (pips <= this.pips) return null;
     this.pips = pips;
-    return { maxHp: pips, kills, nextAt: nextPipAt(this.cfg, kills), gained: true };
+    return { maxHp: pips, kills, nextAt: nextPipAt(this.cfg, kills), prevAt: lastPipAt(this.cfg, kills), gained: true };
   }
 }

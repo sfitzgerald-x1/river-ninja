@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { InkHud } from './index';
-import { HEART_LINE, LINE_TIME, PIP_ROW, pipLayout } from './hearts';
+import { HEART_LINE, Hearts, LINE_TIME, PIP_ROW, pipLayout } from './hearts';
+import hearts from './hearts.ts?raw';
 import type { GameEvents, HudView } from '../core/contract';
 import { EventBus } from '../core/events';
 import { PALETTE as P } from '../core/palette';
+import { HeartTracker } from '../game/hearts';
+import { PLAYER } from '../mechanics/shared/tuning';
 
 /** A canvas recording its text and the pip sockets (ink rects at the sockets' 0.81 alpha) in the bar's own space. */
 function paper() {
@@ -35,7 +38,8 @@ function rig() {
   };
   return { hud, bus, frame };
 }
-const up = (maxHp: number, kills: number, nextAt: number | null, gained: boolean) => ({ maxHp, kills, nextAt, gained });
+/** For the label and the line only: the stroke's start (`prevAt`) is the game's own in the threshold tests below. */
+const up = (maxHp: number, kills: number, nextAt: number | null, gained: boolean) => ({ maxHp, kills, nextAt, prevAt: 0, gained });
 const progressLabel = (texts: string[]) => texts.find(s => / \/ /.test(s));
 
 describe('kill-earned heart pips', () => {
@@ -115,3 +119,31 @@ describe('kill-earned heart pips', () => {
     expect(progressLabel(frame(4, 4).texts)).toBe('0 / 10');
   });
 });
+
+// The thresholds are the game's (10 / 25 / 60 today, 14 / 36 / 75 as the mazes land): the HUD reads both ends of the step
+// from `maxHealthUp`, `nextAt` and `prevAt`, and holds no number of its own.
+describe.each([[[...PLAYER.hearts.kills]], [[14, 36, 75]]])('the kill counter follows the game\'s thresholds %j', steps => {
+  const [a, b, c] = steps;
+  /** The game's own event at `kills`, from its own rule. */
+  const at = (kills: number, gained = false) => { const t = new HeartTracker({ start: 4, max: 7, kills: steps }); if (!gained) return t.sync(kills); t.sync(kills - 1); return t.onKills(kills)!; };
+  const shown = (h: ReturnType<typeof rig>, kills: number) => progressLabel(h.frame(4, 7, 0.1, kills).texts);
+  const fill = (h: ReturnType<typeof rig>) => (h.hud as unknown as { hearts: Hearts }).hearts.progress();
+  it('a new run before any kill: nothing until the game speaks, then 0 of the first', () => {
+    const h = rig(); h.bus.emit('runStart', {} as GameEvents['runStart']);
+    expect(shown(h, 0)).toBeUndefined();
+    h.bus.emit('maxHealthUp', at(0)); expect(shown(h, 0)).toBe(`0 / ${a}`); expect(fill(h)).toBe(0);
+    expect(shown(h, a - 1)).toBe(`${a - 1} / ${a}`); expect(fill(h)).toBeCloseTo((a - 1) / a, 9);
+    h.bus.emit('maxHealthUp', at(a, true)); expect(shown(h, a)).toBe(`${a} / ${b}`); expect(fill(h)).toBe(0);
+  });
+  it('the game\'s sync in the middle of a step (it sends one after every spawn, resume and restore): its numbers, and the stroke filled from the last pip', () => {
+    const h = rig(), k = b + 4; h.bus.emit('runStart', {} as GameEvents['runStart']);
+    h.bus.emit('maxHealthUp', at(k)); expect(shown(h, k)).toBe(`${k} / ${c}`); expect(fill(h)).toBeCloseTo(4 / (c - b), 9);
+    h.bus.emit('maxHealthUp', at(k)); shown(h, k); expect(fill(h)).toBeCloseTo(4 / (c - b), 9); // (a respawn)
+  });
+  it('every pip earned, on the kill and on a resume: no counter', () => {
+    const h = rig(); h.bus.emit('maxHealthUp', at(c, true)); expect(shown(h, c)).toBeUndefined();
+    h.bus.emit('maxHealthUp', at(c + 9)); expect(shown(h, c + 9)).toBeUndefined();
+  });
+});
+it('the HUD\'s heart counter keeps no threshold of its own', () => { expect(hearts).not.toMatch(/\b(10, 25, 60|14, 36, 75)\b|KILL_PIPS/); });
+
