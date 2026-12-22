@@ -1,0 +1,192 @@
+// THE FORTRESS's STABLES (the user, 2026-12-22, on the village before the Shogun's gate: "The village in front of the fortress
+// should be more of a stable, rather than a proper village, it would be more thematic - people dont live outside the walls
+// traditionally"). One step of the new valley's build (`newValley.ts`), after the lift, on the finished ground: leg 4's own
+// village is built as before and turned into the yard here, so leg 4 and every level without the valley stay as they are.
+//
+//  - three houses go (the lodging, the watchtower, the storehouse: they stand where the rock face comes, foot to foot 10 m from
+//    (58, 703) to (12, 684) and up the gorge's rim); their ids are left unused;
+//  - the teahouse becomes THE LONG STABLE, the farmhouse THE HAY BARN, on their footprints; THE SMITH's AND TACK SHED is new;
+//  - a yard beside the gate road (a trough, hitching rails, two carts, hay) and a fenced paddock west of it;
+//  - THE ARCHER (2209) leaves the watchtower for a level lookout board on the barn's ridge (the Lead's ruling: he may neither see
+//    nor notice a player at the landing or on the broken bridge — the rock face stands between). It also mends his range: his two
+//    watch points on the road were 36 m and 50.7 m from the tower, beyond his 30 m; from the barn both are within 24 m.
+//
+// Every record it removes, adds or changes is in the stretch's `replaced` list (by 'the stables').
+import type { Decor, Level, Solid } from '../../core/contract';
+import { box3, yawOf, type Box3 } from '../../core/math';
+import { Heightfield } from '../../core/terrain';
+import type { StretchRecord } from '../stretch';
+import { Parts } from './kit';
+import type { LegStructures } from './types';
+
+export const STABLES_ON = { on: true };
+/** the cover pieces beside the trail (below): OFF until the forest owner says go — the map they belong to is not approved yet */
+export const STABLES_COVER = { on: false };
+const BY = 'the stables';
+
+export const STABLES = {
+  /** the village's houses by their bodies' centres (the stretched map) */
+  gone: { lodging: [45, 699], watchtower: [53.25, 697.25], 'village storehouse': [16, 690] } as Record<string, [number, number]>,
+  kept: { teahouse: { at: [42, 713], tag: 'stable-long' }, farmhouse: { at: [16, 716], tag: 'stable-barn' } } as Record<string, { at: [number, number]; tag: string }>,
+  shed: { name: "the smith's shed", tag: 'stable-shed', at: [42, 726] as [number, number], w: 6, d: 6, h: 3.4 },
+  /** the lookout board on the barn's ridge (it runs along z): level, 1.8 × 2.4 m */
+  lookout: { hx: 0.9, hz: 1.2, thick: 0.12 },
+  archer: 2209,
+  /** the paddock's rails, their opening on the road's side by the old well */
+  paddock: { x0: -12, x1: 2, z0: 696, z1: 720, h: 1, thick: 0.12, gate: [706, 710] as [number, number], piece: 3.5 },
+  yard: { x0: 20, x1: 36, z0: 700, z1: 722 },
+  /** [tag, x0, z0, x1, z1, height] — each ≥ 1.6 m from every other solid (no slot that holds a body) */
+  props: [
+    ['stable-trough', 33.2, 711, 34, 714, 0.7],
+    ['stable-rail', 30.5, 709, 30.64, 716, 1],
+    ['stable-cart', 31, 704, 32.8, 707, 1.3],
+    ['stable-cart', 34.4, 724, 36.2, 727, 1.3],
+    ['stable-hay', 14, 707.6, 17, 709.6, 1.6],
+  ] as [string, number, number, number, number, number][],
+  /** COVER beside the trail south of the rock face, as if left on the way here (the forest owner: an enemy on the open ground
+   *  must be approachable from behind, through cover; the trail coder's spots, map v9): a crouching player close behind one is
+   *  hidden from the enemy it is named for. [tag, x0, z0, x1, z1, height, round]. `slideTop` (contract #470, ≤ 1.5 m across): no
+   *  place to stand and no hold, so none shortens the climb up the rock face */
+  cover: [
+    ['stable-hay', 35.25, 670.75, 36.75, 672.25, 1.6, true], // the ronin, (34.5, 678)
+    ['stable-cart', -5.55, 671.1, -4.05, 674.1, 1.3, false], // blue 3, (8, 669.9)
+    ['stable-hay', -42.25, 675, -40.75, 678, 1.6, false], // camp 4's two reds, (-35, 677) and (-35, 671)
+  ] as [string, number, number, number, number, number, boolean][],
+  /** the snow reeds that stood before the teahouse: the stalls open there */
+  reeds: { x0: 35, x1: 37.5, z0: 703.5, z1: 720.5 },
+  names: { shrine: ['Village shrine', 'Stables shrine'], section: ['leg4-village', 'Leg 4: the stables'] },
+} as const;
+
+export interface StablesRecord {
+  removed: number[];
+  added: { id: number; tag: string; box: Box3 }[];
+  archer: { x: number; y: number; z: number };
+  /** the ground's spread under the shed (m) */
+  shedGround: { min: number; max: number };
+}
+export const STABLES_OF = new WeakMap<Level, StablesRecord>();
+
+const mid = (b: Box3) => ({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 });
+
+export function addStables(level: Level, parts?: { legs: LegStructures[] } | null, rec?: StretchRecord): StablesRecord | null {
+  if (!STABLES_ON.on) return null;
+  const S = STABLES;
+  const replaced = rec ? (rec.replaced ??= []) : [];
+  const leg4 = parts?.legs.find((l) => l.leg === 4);
+  const checks = leg4?.checks;
+  const houseAt = (name: string, [x, z]: readonly [number, number]): Solid[] => {
+    const body = level.solids.find((s) => s.leg === 4 && s.group !== undefined && s.material === 'wood' && s.tag !== 'porch' && s.box.max.y - s.box.min.y > 2.5 && Math.hypot(mid(s.box).x - x, mid(s.box).z - z) < 0.3);
+    if (!body) throw new Error(`the stables: no ${name} at (${x}, ${z})`);
+    return level.solids.filter((s) => s.leg === 4 && s.group === body.group && Math.hypot(mid(s.box).x - x, mid(s.box).z - z) < 8);
+  };
+  const drop = (ss: readonly Solid[]) => {
+    const ids = new Set(ss.map((s) => s.id));
+    level.solids = level.solids.filter((s) => !ids.has(s.id));
+    for (const id of ids) replaced.push({ kind: 'solid', id, by: BY, removed: true });
+    return [...ids];
+  };
+  const dropDecor = (gone: (d: Decor) => boolean) => {
+    level.decor = level.decor.filter((d) => !gone(d) || !replaced.push({ kind: 'decor', id: d.id, by: BY, removed: true }));
+  };
+  const within = (p: { x: number; z: number }, r: { x0: number; x1: number; z0: number; z1: number }, m = 0) => p.x > r.x0 - m && p.x < r.x1 + m && p.z > r.z0 - m && p.z < r.z1 + m;
+
+  // 1. THE HOUSES: three go, two are kept under their new names
+  const removed: number[] = [];
+  for (const [name, at] of Object.entries(S.gone)) {
+    removed.push(...drop(houseAt(name, at)));
+    dropDecor((d) => d.tag === 'village-front' && Math.hypot(d.pos.x - at[0], d.pos.z - at[1]) < 0.3);
+  }
+  for (const [name, k] of Object.entries(S.kept)) {
+    const body = houseAt(name, k.at).find((s) => s.tag !== 'porch' && s.tag !== 'village-roof')!;
+    body.tag = k.tag;
+    replaced.push({ kind: 'solid', id: body.id, by: BY });
+  }
+
+  // 2. THE GROUND THEY STAND ON: loose rocks, trunks and undergrowth out of the yard, the shed and along the paddock's rails
+  const P = new Parts(level.terrain, 4, level.solids.reduce((m, s) => Math.max(m, s.group ?? 0), 0) + 1);
+  const Q = S.paddock;
+  const shedRect = { x0: S.shed.at[0] - 4.5, x1: S.shed.at[0] + 4.5, z0: S.shed.at[1] - 4.5, z1: S.shed.at[1] + 4.5 };
+  const onRails = (p: { x: number; z: number }, m: number) => within(p, Q, m) && !within(p, { x0: Q.x0 + 2 * m, x1: Q.x1 - 2 * m, z0: Q.z0 + 2 * m, z1: Q.z1 - 2 * m }, m);
+  const cover = STABLES_COVER.on ? S.cover : [];
+  const cleared = (p: { x: number; z: number }, m: number) => within(p, S.yard, m) || within(p, shedRect, m) || onRails(p, m) || cover.some(([, x0, z0, x1, z1]) => within(p, { x0, x1, z0, z1 }, m));
+  const natural = (s: Solid) => s.tag === 'trunk' || (s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'));
+  removed.push(...drop(level.solids.filter((s) => natural(s) && cleared(mid(s.box), 1.5))));
+  dropDecor((d) => ['pine', 'bamboo', 'grass', 'reeds', 'rock', 'maple', 'blossom'].includes(d.kind) && (cleared(d.pos, 0.6) || within(d.pos, S.reeds)));
+  level.zones = level.zones.filter((z) => !(z.kind === 'grass' && within(mid(z.box), S.reeds)) || !replaced.push({ kind: 'zone', id: z.id, by: BY, removed: true }));
+
+  // 3. WHAT IS NEW
+  const shedGround = P.range(S.shed.at[0] - 3, S.shed.at[1] - 3, S.shed.at[0] + 3, S.shed.at[1] + 3);
+  const shed = P.house(S.shed.name, S.shed.tag, S.shed.at[0], S.shed.at[1], S.shed.w, S.shed.d, S.shed.h, '-x');
+  // (no porch: carts and the forge stand at its open front; the front marker says which way it faces)
+  P.out.solids.splice(P.out.solids.findIndex((s) => s.tag === 'porch'), 1);
+  P.decor('house', S.shed.at[0], S.shed.at[1], { y: shedGround.max, yaw: -Math.PI / 2, tag: 'village-front' });
+  const low = (tag: string, x0: number, z0: number, x1: number, z1: number, h: number) => {
+    const g = P.range(x0, z0, x1, z1);
+    P.solid(box3(x0, g.min - 0.13, z0, x1, g.max + h, z1), 'wood', { tag });
+  };
+  const rail = (x0: number, z0: number, x1: number, z1: number) => {
+    const L = Math.max(x1 - x0, z1 - z0);
+    const n = Math.max(1, Math.round(L / Q.piece));
+    for (let i = 0; i < n; i++) {
+      const a = (L * i) / n;
+      const b = (L * (i + 1)) / n;
+      if (x1 - x0 > z1 - z0) low('stable-fence', x0 + a, z0, x0 + b, z0 + Q.thick, Q.h);
+      else low('stable-fence', x0, z0 + a, x0 + Q.thick, z0 + b, Q.h);
+    }
+  };
+  rail(Q.x0, Q.z0, Q.x1, Q.z0);
+  rail(Q.x0, Q.z1 - Q.thick, Q.x1, Q.z1 - Q.thick);
+  rail(Q.x0, Q.z0 + Q.thick, Q.x0, Q.z1 - Q.thick);
+  rail(Q.x1 - Q.thick, Q.z0 + Q.thick, Q.x1 - Q.thick, Q.gate[0]);
+  rail(Q.x1 - Q.thick, Q.gate[1], Q.x1 - Q.thick, Q.z1 - Q.thick);
+  for (const [tag, x0, z0, x1, z1, h] of S.props) low(tag, x0, z0, x1, z1, h);
+  for (const [tag, x0, z0, x1, z1, h, round] of cover) {
+    low(tag, x0, z0, x1, z1, h);
+    const s = P.out.solids[P.out.solids.length - 1];
+    s.slideTop = true;
+    if (round) s.shape = 'cylinder';
+  }
+  const barn = houseAt('farmhouse', S.kept.farmhouse.at);
+  const ridge = barn.filter((s) => s.tag === 'village-roof').reduce((m, s) => (s.box.max.y > m.box.max.y ? s : m)).box;
+  const c = mid(ridge);
+  P.solid(box3(c.x - S.lookout.hx, ridge.max.y, c.z - S.lookout.hz, c.x + S.lookout.hx, ridge.max.y + S.lookout.thick, c.z + S.lookout.hz), 'wood', { tag: 'stable-lookout' });
+
+  const added: StablesRecord['added'] = [];
+  let sid = level.solids.reduce((m, s) => Math.max(m, s.id), Math.max(0, ...removed)) + 1;
+  for (const { key: _key, ...s } of P.out.solids) {
+    level.solids.push({ ...s, id: sid, leg: 4 });
+    added.push({ id: sid, tag: s.tag ?? '', box: s.box });
+    replaced.push({ kind: 'solid', id: sid++, by: BY, added: true });
+  }
+  let did = Math.max(level.decor.reduce((m, d) => Math.max(m, d.id), 0), ...replaced.filter((q) => q.kind === 'decor').map((q) => Number(q.id))) + 1;
+  for (const d of P.out.decor) {
+    level.decor.push({ ...d, id: did, leg: 4 });
+    replaced.push({ kind: 'decor', id: did++, by: BY, added: true });
+  }
+
+  // 4. THE ARCHER on his board, facing the road he watches
+  const pos = { x: c.x, y: ridge.max.y + S.lookout.thick, z: c.z };
+  const archer = level.spawns.enemies.find((e) => e.id === S.archer);
+  const member = leg4?.squads.find((q) => q.key === 'tower')?.members[0];
+  if (archer) {
+    const w = archer.watch ?? [];
+    const look = { x: w.reduce((m, p) => m + p.x, 0) / (w.length || 1), z: w.reduce((m, p) => m + p.z, 0) / (w.length || 1) };
+    for (const e of [archer, member]) if (e) (e.pos = { ...pos }), (e.yaw = yawOf({ x: look.x - pos.x, y: 0, z: look.z - pos.z }));
+    replaced.push({ kind: 'enemy', id: S.archer, by: BY });
+  }
+
+  // 5. THE NAMES THE PLAYER SEES
+  for (const q of level.checkpoints) if (q.name === S.names.shrine[0]) (q.name = S.names.shrine[1]), replaced.push({ kind: 'checkpoint', id: q.id, by: BY });
+  for (const list of [level.sections, leg4?.sections]) for (const q of list ?? []) if (q.id === S.names.section[0]) q.name = S.names.section[1];
+  for (const q of leg4?.checkpoints ?? []) if (q.name === S.names.shrine[0]) q.name = S.names.shrine[1];
+  if (checks) {
+    checks.buildings = [...checks.buildings.filter((b) => !(b.name in S.gone)), shed];
+    checks.roofLines = checks.roofLines.filter((r) => !r.houses.some((h) => h in S.gone));
+  }
+
+  const record: StablesRecord = { removed, added, archer: pos, shedGround };
+  STABLES_OF.set(level, record);
+  return record;
+}
+/** how high the ground lies at (x, z): the probe's and the tests' */
+export const groundAt = (level: Level) => { const hf = new Heightfield(level.terrain); return (x: number, z: number) => hf.height(x, z); };
