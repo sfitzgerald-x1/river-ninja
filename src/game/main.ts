@@ -98,7 +98,7 @@ const barred = level.barredGates?.length ? new BarredGates(sim, { opened: saved 
 const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
 const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
 const groups = fortGroups(level, loadSpawns);
-const shrineTracker = new ShrineTracker(shrinesOf(level));
+const shrineTracker = new ShrineTracker(shrinesOf(level), sim.physics); // (the physics' dynamic solids: a shut gate blocks the reach)
 const fights = new BossFights();
 const beaten: BeatenFort[] = [];
 const killedIds = new Set<number>();

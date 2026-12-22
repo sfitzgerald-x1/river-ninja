@@ -1,8 +1,9 @@
 // Resume points (Checkpoint.shrine) and the resume pose. Owned by the captain. Pure (physics in, poses out).
 // Rules (Mechanics Lead):
-//   - REACHED: a living, grounded player within SHRINE_RADIUS m (horizontal) of a `shrine: true` checkpoint, or with his
-//     feet inside one of its `activateZones`, outside any boss fight. Each shrine is reached once; the most recent one
-//     is the resume point.
+//   - REACHED: a living, grounded player within SHRINE_RADIUS m (horizontal) of a `shrine: true` checkpoint, less than
+//     SHRINE_DY m above or below it and with a clear line from his chest to it (never through a wall, a shut gate, a floor
+//     or a cliff: a death would put him past it); or with his feet inside one of its `activateZones` (no line needed);
+//     outside any boss fight. Each shrine is reached once; the most recent one is the resume point.
 //   - A death (after the death beat) or a page reload resumes at the last shrine reached — its pos, facing its `yaw` or
 //     toward the next main-path point — or at the run's spawn when none was reached.
 //   - The pose is validated like a hazard return (shared RETURN_POSE); a failed stored pose falls back to the shrine's own
@@ -16,6 +17,10 @@ import { onCap } from '../mechanics/shared/kinematics';
 import { RETURN_POSE } from '../mechanics/shared/tuning';
 
 export const SHRINE_RADIUS = 4;
+/** By distance, a shrine counts only from less than this far (m) above or below it. */
+export const SHRINE_DY = 2;
+/** The reach's sight line runs from this far (m) over the player's feet, his chest, to as far over the shrine's pos. */
+export const SHRINE_CHEST = 1.1;
 /** A stored resume pose more than this far (m, horizontal) from its shrine's current position is stale and ignored. */
 export const STORED_POSE_DRIFT = 6;
 
@@ -185,13 +190,30 @@ function inAnyZone(p: Vec3, zones: readonly Box3[] | undefined): boolean {
   return false;
 }
 
+/** The sight the reach rule needs (PhysicsWorld satisfies it; its dynamic solids are the shut gates). */
+export interface SightProbe {
+  lineOfSight(a: Vec3, b: Vec3): boolean;
+}
+
+/** Does the shrine count from `feet` BY DISTANCE: near enough, about level with it, and in a clear line from the chest?
+ *  Without `sight` (a test on bare ground) the line is not judged. */
+export function shrineInReach(feet: Vec3, shrine: Pick<Checkpoint, 'pos'>, sight?: SightProbe): boolean {
+  const s = shrine.pos;
+  if ((s.x - feet.x) ** 2 + (s.z - feet.z) ** 2 > SHRINE_RADIUS * SHRINE_RADIUS || Math.abs(s.y - feet.y) >= SHRINE_DY) return false;
+  return !sight || sight.lineOfSight({ x: feet.x, y: feet.y + SHRINE_CHEST, z: feet.z }, { x: s.x, y: s.y + SHRINE_CHEST, z: s.z });
+}
+
 /** Tracks the shrines reached; `step` returns a shrine the moment it is first reached. */
 export class ShrineTracker {
   private readonly seen = new Set<number>();
   /** The resume point: the most recently reached shrine (Checkpoint.id), or null. */
   last: number | null = null;
 
-  constructor(private readonly shrines: readonly Checkpoint[]) {}
+  /** `sight`: the game passes its physics, so a shrine never counts through a wall or a shut gate. */
+  constructor(
+    private readonly shrines: readonly Checkpoint[],
+    private readonly sight?: SightProbe,
+  ) {}
 
   restore(last: number | null, seen: readonly number[]): void {
     for (const id of seen) this.seen.add(id);
@@ -207,9 +229,7 @@ export class ShrineTracker {
     if (!p.alive || !p.grounded || inBossFight) return null;
     for (const s of this.shrines) {
       if (this.seen.has(s.id)) continue;
-      const dx = s.pos.x - p.pos.x;
-      const dz = s.pos.z - p.pos.z;
-      if (dx * dx + dz * dz > SHRINE_RADIUS * SHRINE_RADIUS && !inAnyZone(p.pos, s.activateZones)) continue;
+      if (!inAnyZone(p.pos, s.activateZones) && !shrineInReach(p.pos, s, this.sight)) continue;
       this.seen.add(s.id);
       this.last = s.id;
       return s;
