@@ -1,0 +1,95 @@
+// THE GROUND ROUND THE SUMMER VILLAGE's RING (the captain, 2026-12-22): the ring's wall stands at 32.7, and from ground over 24.5
+// within 40 m of it he leaps it (8.2 m up; the distance is the lead's of 2026-12-22, from the real player's longest jumps: it was 35). Two places have such
+// ground, both the gentle foot of a hill, 24.5 – 29 m, under a slope of about 60°:
+//   THE RIGHT BANK, from z 50 to the wall at z 147: it becomes a floor at 22 – 24 m between the river and the hill (the trail
+//   winds there), dug back to x −64 … −68 where the hill
+//   stands further east, with a level landing at the stone bridge's foot;
+//   SOUTH OF THE SOUTH WALL, z 44 – 84 (the wall's own row: it stands on the finished ground), x 22 – 78: the same foot comes down to 24 m and under.
+// The hill is its own wall: row by row the floor runs back until the natural ground behind it stands 4 m over it and goes on rising
+// too steeply to stand on. The foot keeps a fifth of its own bumps. No step, no ledge, no crest.
+//
+// A LATE ground edit (`deferLateTerrain`): after every scatter, before anything of the journey's is built, so the ring, the bridge
+// and the trees stand on the finished ground. Journey only, behind its own switch, off by default (it goes on with the town).
+import type { LevelBuilder } from './builder';
+
+export const RING_GROUND_ON = { on: false };
+export const RING_GROUND = {
+  /** the highest he may stand on within 40 m of the ring */
+  foothold: 24.5,
+  /** heights over `from` keep `keep` of what they rise over it */
+  from: 22.6,
+  keep: 0.2,
+  /** the wall behind the floor: its first vertex this much over the floor, and rising this much a cell from there on */
+  wall: 4,
+  rise: 2.6,
+  /** the right bank: rows, the river side it starts from (nearer the river south of `southOf`, where the foot reaches down to it; the
+   *  bank itself, under `from`, is never touched), the hill side it is dug back to at least, and at most */
+  bank: { z0: 50, z1: 146, ease: 4, x0: -48, southOf: 62, southX0: -40, dig: (z: number) => (z < 66 || z > 130 ? -60 : -66 + 2 * Math.round(Math.sin(z / 9))), limit: -84 },
+  /** the bridge's foot: level, `half` m each way */
+  landing: { x: -61, z: 137.5, half: 3.5, ease: 3, y: 22.5 },
+  /** south of the south wall */
+  south: { z0: 44, z1: 84, ease: 4, x0: 14, limit: 92 },
+};
+export type RingGroundInfo = { cells: number; open: string[]; cleared?: unknown };
+/** the last build's record (`open`: rows with no hill steep enough behind the floor inside its limit) */
+export const RING_GROUND_LAST: RingGroundInfo = { cells: 0, open: [] };
+type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before?: ArrayLike<number>) => unknown;
+
+export function shapeRingGround(H: LevelBuilder['terrain']['heights'], t: { originX: number; originZ: number; cellSize: number; cols: number; rows: number }): { changed: Uint8Array; open: string[] } {
+  const G = RING_GROUND;
+  const cs = t.cellSize;
+  const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
+  const was = Float64Array.from(H);
+  const changed = new Uint8Array(t.cols * t.rows);
+  const open: string[] = [];
+  const low = (y: number) => (y > G.from ? G.from + (y - G.from) * G.keep : y);
+  const strip = (z0: number, z1: number, ease: number, from: (z: number) => number, dir: 1 | -1, dig: (z: number) => number, limit: number, name: string) => {
+    for (let z = z0 - ease + cs; z <= z1; z += cs) {
+      const w = Math.min(1, (z - (z0 - ease)) / ease);
+      const h = (x: number) => was[at(x, z)];
+      const x0 = from(z);
+      // the floor's last vertex on this row
+      let f = x0;
+      const stands = (x: number) => h(x + dir * cs) - low(h(x)) >= G.wall && h(x + 2 * dir * cs) - h(x + dir * cs) >= G.rise && h(x + 3 * dir * cs) - h(x + 2 * dir * cs) >= G.rise;
+      while ((f - dig(z)) * dir < 0 || !stands(f)) {
+        f += dir * cs;
+        if ((f - limit) * dir > 0) break;
+      }
+      if ((f - limit) * dir > 0) {
+        open.push(`${name} z ${z}`);
+        continue;
+      }
+      for (let x = x0; (f - x) * dir >= 0; x += dir * cs) {
+        // (what was hill, dug: the floor goes on as it came)
+        const y = Math.min(low(h(x)), G.from + (G.foothold - 0.3 - G.from));
+        const to = h(x) + (y - h(x)) * w;
+        const i = at(x, z);
+        if (Math.abs(to - H[i]) > 0.02) (H[i] = to), (changed[i] = 1);
+      }
+    }
+  };
+  const B = G.bank;
+  strip(B.z0, B.z1, B.ease, (z) => (z < B.southOf ? B.southX0 : B.x0), -1, B.dig, B.limit, 'right bank');
+  const S = G.south;
+  strip(S.z0, S.z1, S.ease, () => S.x0, 1, () => S.x0, S.limit, 'south');
+  const L = G.landing;
+  const r = L.half + L.ease;
+  for (let z = Math.ceil((L.z - r) / cs) * cs; z <= L.z + r; z += cs)
+    for (let x = Math.ceil((L.x - r) / cs) * cs; x <= L.x + r; x += cs) {
+      const d = Math.max(Math.abs(x - L.x), Math.abs(z - L.z)) - L.half;
+      const w = d <= 0 ? 1 : Math.max(0, 1 - d / L.ease);
+      const i = at(x, z);
+      if (w > 0 && Math.abs(H[i] - L.y) > 0.02) (H[i] += (L.y - H[i]) * w), (changed[i] = 1);
+    }
+  return { changed, open };
+}
+
+export function applyRingGround(b: LevelBuilder, journey: boolean, clear: ClearEdited): number {
+  if (!RING_GROUND_ON.on || !journey) return 0;
+  const before = Float64Array.from(b.terrain.heights);
+  const { changed, open } = shapeRingGround(b.terrain.heights, b.terrain);
+  RING_GROUND_LAST.cells = changed.reduce((n, v) => n + v, 0);
+  RING_GROUND_LAST.open = open;
+  RING_GROUND_LAST.cleared = clear(b, changed, before);
+  return RING_GROUND_LAST.cells;
+}
