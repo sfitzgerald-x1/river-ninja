@@ -1,12 +1,17 @@
 // THE GROUND ROUND THE SUMMER VILLAGE's RING (`ringGround.ts`), on the finished journey with the ring built:
 //  - NOTHING TO LEAP FROM: walked from the right bank's floor and from the meadow south of the south wall, no ground over 24.5 m within
 //    40 m of the ring, sampled every half metre by the motor's own standing rule;
+//  - INSIDE, by the back wall's end: nowhere to stand over 26 m within 40 m of that wall, every 6 cm (x 40 – 80, z 112 – 152); and the REAL
+//    player, dropped along the strip and the hill above it from 1.2 m, rests nowhere over 27.5 m there (the lead);
 //  - THE HILL IS THE WALL on every row; the floor's width; the bridge's landing level at 22.5;
-//  - NOTHING ELSE MOVES: heights change inside the two strips and the landing only; off, the level is what it was.
+//  - NOTHING ELSE MOVES: heights change inside the three strips and the landing only; off, the level is what it was.
 // Seed 1; JOURNEY_LONG=1: 1 – 12.
 import { describe, expect, it } from 'vitest';
-import { MAX_WALK_SLOPE_DEG, type Level } from '../core/contract';
+import { FIXED_DT, MAX_WALK_SLOPE_DEG, type Level } from '../core/contract';
+import { emptyInput } from '../core/input';
+import { Sim } from '../core/sim';
 import { Heightfield } from '../core/terrain';
+import { createPlayer } from '../mechanics/player';
 import { buildJourney } from './ascent/journey';
 import { FALLS_HILL_ON } from './fallsHill';
 import { longForm } from './journey/mode';
@@ -16,6 +21,8 @@ import { RING_GROUND, RING_GROUND_LAST, RING_GROUND_ON } from './ringGround';
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 const G = RING_GROUND;
 const REACH = 40;
+/** the back wall as the summer coder has it now (z 157, x -22 … 36, top 34.8) */
+const backWall = (x: number, z: number) => Math.hypot(x - Math.max(-22, Math.min(36, x)), z - 157);
 /** where the REAL player stands: the walk limit (50.74° walking), or a rounded lip (`forestGround.ts` on the stretch) */
 function stands(hf: Heightfield, x: number, z: number): boolean {
   if (hf.slopeDeg(x, z) <= 50.74) return true;
@@ -82,6 +89,36 @@ describe("the ground round the summer village's ring", () => {
             const y = hf.height(x, z);
             if (y > G.foothold && y < G.foothold + 9.5 && dist(x, z) <= REACH && !walled(x, z) && stands(hf, x, z)) note(`a ledge at (${x}, ${y.toFixed(1)}, ${z}), ${dist(x, z).toFixed(0)} m from the ring`);
           }
+      // (1b) inside, by the back wall's end
+      let inside = -Infinity;
+      let steps = 0;
+      for (let x = 40; x <= 80; x += 0.0625)
+        for (let z = 112; z <= 152; z += 0.0625) {
+          if (backWall(x, z) > REACH) continue;
+          const y = hf.height(x, z);
+          if (y > 45 || walled(x, z) || !stands(hf, x, z)) continue;
+          inside = Math.max(inside, y);
+          if (y > G.inside.foothold && steps++ < 8) note(`inside: he stands at (${x}, ${y.toFixed(2)}, ${z}), ${backWall(x, z).toFixed(0)} m from the back wall`);
+        }
+      const sim = new Sim({ ...on, spawns: { ...on.spawns, enemies: [] } });
+      const p = createPlayer({ spawn: { x: 40, y: 30, z: 130 }, yaw: 0 });
+      sim.add(p);
+      let drops = 0;
+      let rest = -Infinity;
+      for (let z = G.inside.z0; z <= 151; z += seed === 1 ? 1 : 2.5)
+        for (let x = 46; x <= 78; x += seed === 1 ? 1 : 2.5) {
+          if (backWall(x, z) > REACH || hf.height(x, z) > 45 || walled(x, z)) continue;
+          p.respawn({ x, y: hf.height(x, z) + 1.2, z }, sim.context(emptyInput(), FIXED_DT));
+          drops++;
+          let still = 0;
+          let k = 0;
+          for (; k < 480 && still < 20; k++) {
+            sim.step(emptyInput(), FIXED_DT);
+            still = p.body.grounded && Math.hypot(p.body.vel.x, p.body.vel.z) < 0.2 ? still + 1 : 0;
+          }
+          if (still >= 20 && backWall(p.pos.x, p.pos.z) <= REACH) rest = Math.max(rest, p.pos.y);
+          if (p.pos.y > 27.5 && backWall(p.pos.x, p.pos.z) <= REACH) note(`inside: dropped at (${x}, ${z}) he is at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) after ${(k / 60).toFixed(1)} s`);
+        }
       // (2) the landing
       const L = G.landing;
       for (let z = L.z - 3; z <= L.z + 3; z += 0.5) for (let x = L.x - 3; x <= L.x + 3; x += 0.5) if (Math.abs(hf.height(x, z) - L.y) > 0.25) note(`the bridge's landing at (${x}, ${z}) stands at ${hf.height(x, z).toFixed(2)}`);
@@ -111,9 +148,11 @@ describe("the ground round the summer village's ring", () => {
         const z = t.originZ + Math.floor(i / t.cols) * t.cellSize;
         const inBank = z >= G.bank.z0 - G.bank.ease && z <= G.bank.z1 && x <= (z < G.bank.southOf ? G.bank.southX0 : G.bank.x0) && x >= G.bank.limit;
         const inSouth = z >= G.south.z0 - G.south.ease && z <= G.south.z1 && x >= G.south.x0 && x <= G.south.limit;
-        if (!inBank && !inSouth) note(`changed outside the strips at (${x}, ${z})`);
+        const inside = z > G.inside.z0 - G.inside.ease && z <= G.inside.z1 && x >= G.inside.x0 && x <= G.inside.x1;
+        if (!inBank && !inSouth && !inside) note(`changed outside the strips at (${x}, ${z})`);
         if (d > 0 && Math.max(Math.abs(x - L.x), Math.abs(z - L.z)) > L.half + L.ease) note(`raised at (${x}, ${z}) by ${d.toFixed(2)}`);
       });
+      console.log(`RING INSIDE seed ${seed}: the highest he can stand within ${REACH} m of the back wall ${inside.toFixed(2)}; ${drops} drops, he rests at ${rest.toFixed(2)} at most`);
       console.log(`RING GROUND seed ${seed}: ${cells} vertices, down by ${(-deepest).toFixed(1)} m at most; the highest he walks to within ${REACH} m of the ring: right bank ${bank.top.toFixed(2)} (${bank.cells} places), south ${south.top.toFixed(2)} (${south.cells}); the right bank's floor ${rows.join(', ')}; cleared ${JSON.stringify(RING_GROUND_LAST.cleared).slice(0, 300)}`);
       expect(bad).toEqual([]);
     }, 1_200_000);

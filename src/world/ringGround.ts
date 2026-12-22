@@ -5,6 +5,9 @@
 //   winds there), dug back to x −64 … −68 where the hill
 //   stands further east, with a level landing at the stone bridge's foot;
 //   SOUTH OF THE SOUTH WALL, z 44 – 84 (the wall's own row: it stands on the finished ground), x 22 – 78: the same foot comes down to 24 m and under.
+//   INSIDE, by the back wall's end (36, 157), x 40 – 78, z 122 – 150: the village's floor ran up the same kind of foot to 30.5 m, too close
+//   under the end of the wall (34.8). What stands over 23.6 comes down to 25.2 and under; the hill behind it, from 31.5 m on, stays, 6 m
+//   and more over it in one step. The bank the wall leans on (north of z 152) and the lane are not touched.
 // The hill is its own wall: row by row the floor runs back until the natural ground behind it stands 4 m over it and goes on rising
 // too steeply to stand on. The foot keeps a fifth of its own bumps. No step, no ledge, no crest.
 //
@@ -29,6 +32,8 @@ export const RING_GROUND = {
   landing: { x: -61, z: 137.5, half: 3.5, ease: 3, y: 22.5 },
   /** south of the south wall */
   south: { z0: 44, z1: 84, ease: 4, x0: 14, limit: 92 },
+  /** inside the back wall's end: the foot between `from` and `top` keeps `keep` of what it rises; what is higher is hill, and stays */
+  inside: { x0: 40, x1: 78, z0: 122, z1: 150, ease: 4, from: 23.6, top: 31.5, foothold: 26 },
 };
 export type RingGroundInfo = { cells: number; open: string[]; cleared?: unknown };
 /** the last build's record (`open`: rows with no hill steep enough behind the floor inside its limit) */
@@ -72,6 +77,15 @@ export function shapeRingGround(H: LevelBuilder['terrain']['heights'], t: { orig
   strip(B.z0, B.z1, B.ease, (z) => (z < B.southOf ? B.southX0 : B.x0), -1, B.dig, B.limit, 'right bank');
   const S = G.south;
   strip(S.z0, S.z1, S.ease, () => S.x0, 1, () => S.x0, S.limit, 'south');
+  const N = G.inside;
+  for (let z = N.z0 - N.ease + cs; z <= N.z1; z += cs)
+    for (let x = N.x0; x <= N.x1; x += cs) {
+      const i = at(x, z);
+      const y = was[i];
+      if (y <= N.from || y > N.top) continue;
+      const to = y - (y - N.from) * (1 - G.keep) * Math.min(1, (z - (N.z0 - N.ease)) / N.ease);
+      if (y - to > 0.02) (H[i] = to), (changed[i] = 1);
+    }
   const L = G.landing;
   const r = L.half + L.ease;
   for (let z = Math.ceil((L.z - r) / cs) * cs; z <= L.z + r; z += cs)
