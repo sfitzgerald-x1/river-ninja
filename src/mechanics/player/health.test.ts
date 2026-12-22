@@ -1,7 +1,7 @@
 // HEALTH (user: "Yes, no regen during fights" · "healing over time should be very slow, as to encourage killing
 // stealthily for health"): regeneration only while no enemy is engaged, REWARD.regen.delay unhurt AND unengaged, then a
 // pip per REWARD.regen.interval; plain checkpoints never heal; restore() / respawn() / heal() as stated.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Actor, Awareness, Checkpoint, Level } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
@@ -13,6 +13,8 @@ import { HEALTH_RULES } from './player';
 import { inp, rig } from './testkit';
 
 const KEEP = { ...HEALTH_RULES };
+// (hearts by waiting are OFF in the game, REWARD.regenByWaiting: these rows keep the mechanism itself right)
+beforeEach(() => { HEALTH_RULES.regenByWaiting = true; });
 afterEach(() => Object.assign(HEALTH_RULES, KEEP));
 
 /** A hostile that only reports an awareness (a stand-in for an enemy / a boss in its fight). */
