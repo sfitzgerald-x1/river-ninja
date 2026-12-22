@@ -3,6 +3,7 @@
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { PauseControl } from './pauseControl';
 import { cemeterySolids } from '../render/world/cemetery';
+import { windStartsAt } from '../render/vfx/wind';
 import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
 import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext, Solid } from '../core/contract';
@@ -400,6 +401,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
     run.start(debugStart?.fortsBefore ?? 0);
     if (saved) {
       run.restore(saved); // the timer continues from the saved time; kills, deaths and bosses carry on
+      windStartsAt(saved.time); // (drawing only) the wind blows on from there too
       const pt = resumePoint(level, shrineTracker.last, runSpawn);
       if (pt.name) toast(pt.name);
     }
