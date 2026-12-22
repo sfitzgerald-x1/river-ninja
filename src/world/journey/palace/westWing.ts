@@ -70,7 +70,8 @@ export function buildWestWing(level: Level): Solid[] {
   // stops a body walking in at exactly 78 (a wall just under the feet, uphill only)
   const F1 = S4.f1, F2 = S4.f2, Ld = S4.landing;
   b.stair('+z', F1.z0, F1.z1, F1.x0, F1.x1, Ld.y, 'walk-stair', W.terrace);
-  b.block(F1.x0, Ld.z0, S4.x1, Ld.z1, Ld.y, 'stone', 'stair-landing');
+  // (the landing runs on north to the stairwell's wall: room to step back from its heavy, and no pit behind him to be swept into)
+  b.block(F1.x0, Ld.z0, S4.x1, S4.z1 - 0.6, Ld.y, 'stone', 'stair-landing');
   b.stair('-z', F2.z0, F2.z1, F2.x0, F2.x1, 78, 'walk-stair', Ld.y);
   b.block(F2.x0, S4.top.z0, S4.x1, S4.top.z1, 78.1, 'stone', 'stair-landing');
   b.block(S4.x1, W.gap.z0, -20.8, W.gap.z1, 78.1, 'stone', 'door-sill');

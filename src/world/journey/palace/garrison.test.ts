@@ -17,7 +17,7 @@ import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
 import { buildAscent } from '../../ascent/build';
 import { buildJourney } from '../../ascent/journey';
 import { STRETCH_OF } from '../../stretch';
-import { GARRISON, placeGarrison, REPOSTED, RETIRED, RISERS } from './garrison';
+import { GARRISON, placeGarrison, REPOSTED, RETIRED, RISERS, WAITERS } from './garrison';
 import { FORECOURT } from './forecourt';
 import { GARDEN } from './garden';
 import { fortGraph, type FortSpace } from './graph';
@@ -46,7 +46,7 @@ describe("the palace fortress's garrison (seed 1)", () => {
     try { L = buildJourney(1); } finally { PALACE_STAGES.garrison = true; }
     before = structuredClone(L.spawns.enemies);
     placeGarrison(L);
-    ours = L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 520);
+    ours = L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522);
     ph = new PhysicsWorld(L);
     space = new Map(fortGraph(L).spaces.map((s) => [s.id, s]));
   }, T.timeout);
@@ -54,7 +54,7 @@ describe("the palace fortress's garrison (seed 1)", () => {
   it('50 spawns by class; ids unique; 2210 and 2211 gone; every other spawn untouched; a second call changes nothing', T, () => {
     const count: Record<string, number> = {};
     for (const e of ours) count[e.class ?? 'blade'] = (count[e.class ?? 'blade'] ?? 0) + 1;
-    expect(before.some((e) => e.groupId >= 500 && e.groupId <= 520)).toBe(false);
+    expect(before.some((e) => e.groupId >= 500 && e.groupId <= 522)).toBe(false);
     for (const id of [2212, ...RETIRED]) expect(before.some((e) => e.id === id)).toBe(true);
     expect(buildJourney(1).spawns.enemies, 'the build posts the same garrison').toEqual(L.spawns.enemies);
     expect(ours.length).toBe(50);
@@ -96,7 +96,7 @@ describe("the palace fortress's garrison (seed 1)", () => {
   });
 
   it("the gates' floor groups stand inside the court that counts them; the gallery's and the pagoda's archers in none", T, () => {
-    const courts: Record<string, number[]> = { K0: [500], KD: [501, 502], K3: [503], K5: [506, 507], HALL: [508], K6: [510, 511], K8: [513, 514] };
+    const courts: Record<string, number[]> = { K0: [500], KD: [501, 502], K3: [503], K5: [506, 507], HALL: [508, 521], K6: [510, 511], K8: [513, 514] };
     const bad: string[] = [];
     for (const [id, groups] of Object.entries(courts)) for (const e of ours) if (groups.includes(e.groupId) && !inBox(e.pos, space.get(id)!.box)) bad.push(`${at(e)}: outside ${id}'s court box`);
     // (and the level's own gate records, for whichever of these groups they count)
@@ -105,14 +105,49 @@ describe("the palace fortress's garrison (seed 1)", () => {
       for (const id of Object.keys(courts)) if (inBox(e.pos, space.get(id)!.box)) bad.push(`${at(e)}: a walk post inside ${id}'s court box`);
       for (const g of L.barredGates ?? []) if (inBox(e.pos, g.court) || g.groups.includes(e.groupId)) bad.push(`${at(e)}: a walk post counted by gate ${g.id}`);
     }
-    // (no hidden red in a court with a barred gate: one never found would hold the gate shut. Held for the whole fortress)
-    for (const e of ours) if (e.class !== 'phantom' && e.ambush) bad.push(`${at(e)}: hidden in a barred court`);
+    // (no hidden red in a court with a barred gate: one never found would hold the gate shut. Held for the whole fortress; the two
+    // waiting heavies stand in plain sight and rise at their gate's call)
+    for (const e of ours) if (e.class !== 'phantom' && e.ambush && !(e.class === 'heavy' && WAITERS[e.id])) bad.push(`${at(e)}: hidden in a barred court`);
     expect(bad).toEqual([]);
+  });
+
+  it('the waiting heavies: 3020 after the hall\'s two reds, 3030 on his landing; at their posts, in their own space, no red\'s post within 6 m of 3020', T, () => {
+    const by = (id: number) => ours.find((e) => e.id === id)!;
+    expect(ours.filter((e) => e.class === 'heavy' && e.ambush).map((e) => e.id)).toEqual([3020, 3030]);
+    for (const id of [3020, 3030]) {
+      const e = by(id), a = e.ambush!, w = WAITERS[id];
+      expect(a.unseen ?? false).toBe(false); // (seen from the start: a sequence, not a trap)
+      expect(a.leash).toEqual(w.leash);
+      expect(inXZ(e.pos, a.leash!), at(e)).toBe(true);
+      expect(Math.abs(e.pos.y - a.at.y)).toBeLessThanOrEqual(3);
+    }
+    expect(by(3020).ambush!.armAfter).toEqual([508]);
+    expect(ours.filter((e) => e.groupId === 521).map((e) => e.id)).toEqual([3020]); // (his own group: his reds' shout never raises him)
+    expect(ours.filter((e) => e.groupId === 508).map((e) => e.id)).toEqual([3021, 3022]);
+    // (his circle covers the hall's whole floor: once the reds are dead he comes, wherever the player stands in it)
+    const a = by(3020).ambush!, l = a.leash!;
+    for (const x of [l.min.x, l.max.x]) for (const z of [l.min.z, l.max.z]) expect(Math.hypot(x - a.at.x, z - a.at.z)).toBeLessThanOrEqual(a.radius);
+    for (const r of [3021, 3022]) expect(Math.hypot(by(r).pos.x - by(3020).pos.x, by(r).pos.z - by(3020).pos.z), `red ${r}`).toBeGreaterThan(6);
+    // (a red's shout and the gate's alarm carry the same reason: only his own group keeps the reds' first shout from raising him)
+    for (const id of [3020, 3030]) expect(L.spawns.enemies.filter((e) => e.groupId === by(id).groupId && !e.ambush).map((e) => e.id), `not waiting, in ${id}'s group`).toEqual([]);
+    // (3030 has nobody to wait for: no circle at all)
+    expect([by(3030).ambush!.radius, by(3030).ambush!.armAfter]).toEqual([0, undefined]);
+  });
+
+  it('no other heavy lies in wait: seeds 1 to 3, with the palace and without it, and on the ascent (the field was ignored by heavies before)', T, () => {
+    const waiting = (L: Level) => L.spawns.enemies.filter((e) => e.class === 'heavy' && e.ambush).map((e) => e.id);
+    for (const seed of [1, 2, 3]) {
+      expect(waiting(buildJourney(seed)), `journey ${seed}`).toEqual([3020, 3030]);
+      expect(waiting(buildAscent(seed)), `ascent ${seed}`).toEqual([]);
+      const was = PALACE_STAGES.drillYard;
+      PALACE_STAGES.drillYard = false;
+      try { expect(waiting(buildJourney(seed)), `journey ${seed} without the palace`).toEqual([]); } finally { PALACE_STAGES.drillYard = was; }
+    }
   });
 
   it("the white assassins' groups: 502, 507, 514, 517 only; every member the same; armed by groups that exist; each leash within its court and clear of the forts; every member inside its leash", T, () => {
     const court: Record<number, string> = { 502: 'KD', 507: 'K5', 514: 'K8', 517: 'K9' };
-    expect([...new Set(ours.filter((e) => e.ambush).map((e) => e.groupId))].sort()).toEqual([502, 507, 514, 517]);
+    expect([...new Set(ours.filter((e) => e.ambush && !WAITERS[e.id]).map((e) => e.groupId))].sort()).toEqual([502, 507, 514, 517]);
     // (not there until they rise: every member of the three courts' groups; his doors' three, and everyone else on the level, are)
     expect(L.spawns.enemies.filter((e) => e.ambush?.unseen).map((e) => e.id)).toEqual(ours.filter((e) => [502, 507, 517].includes(e.groupId)).map((e) => e.id));
     const bad: string[] = [];

@@ -410,6 +410,12 @@ export interface EnemySpawn {
    *  - Discovery: a player whose feet come within 2 m (XZ, same rule vertically) of a still-hidden ambusher has FOUND it:
    *    it stays passive and assassinable while the player remains within 3 m, and a road trigger does not spring it; it
    *    joins the ambush only if the player attacks something else or moves away.
+   *  - A HEAVY ('heavy') with this field is not hidden: he waits at his post in plain sight, deaf to noise and to other groups'
+   *    alarms. He alone rises (there is no cue and no spring) when the player comes within 6 m of him (3 m of height), when he
+   *    is hit, when his barred gate's watchdog calls him, or when the player is inside the circle and no group in `armAfter`
+   *    has a living member left. Without `armAfter` the circle alone raises him: use radius 0 for none. After a respawn he
+   *    walks home and waits again with the health he had. He ignores the other fields; `leash` is his own ground: an
+   *    archer posted outside it does not hold its fire for his circle.
    *  - Hunts: groups with no `ambush.hunt` marker are unchanged by hunts. If a marked group fails hunt validation, its
    *    ambush-marked spawns use ordinary leashed ambushes without pursuit. VALID hunt groups are excluded from the
    *    ordinary ambush and pursuit logic above (trigger, discovery's springing, pursuit and pursuit validation);

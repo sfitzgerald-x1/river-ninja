@@ -1,5 +1,5 @@
 // THE PALACE FORTRESS's GARRISON: its 50 enemies, court by court (the enemies coder's pin, garrison v2; stretched coordinates).
-// 49 new spawns (ids 3000 … 3049; 3003 is unused) in groups 500 … 520, and main's landing blade 2212, re-posted at the sanmon as
+// 49 new spawns (ids 3000 … 3049; 3003 is unused) in groups 500 … 522, and main's landing blade 2212, re-posted at the sanmon as
 // the gate box's fourth. The landing's other two (2210, 2211) are retired: their ids are never reused, and an old save that lists
 // them as killed removes nothing. The Shogun himself takes `STAGE1_HP_MUL`; no other spawn is touched.
 import type { EnemySpawn, Level, NinjaClass } from '../../../core/contract';
@@ -61,10 +61,11 @@ export const GARRISON: readonly GarrisonPost[] = [
   // 507 — whites: rise by the sakura once 506 is dead
   { id: 3018, space: 'K5', group: 507, class: 'phantom', at: [-9.5, 69, 876.5], yaw: S },
   { id: 3019, space: 'K5', group: 507, class: 'phantom', at: [-4.5, 69, 876.5], yaw: S },
-  // 508 — the audience hall: the heavy at the floor's centre, a blade west and south of him
-  { id: 3020, space: 'HALL', group: 508, class: 'heavy', at: [-34, 68, 843], yaw: 0.644 },
+  // 508 — the audience hall: its two reds fight first; 521 — its heavy, in plain sight in the far corner, waits for them to fall
+  // (`WAITERS`; the lead's ruling: one after the other, never all three at once)
+  { id: 3020, space: 'HALL', group: 521, class: 'heavy', at: [-38.9, 68, 835.6], yaw: 0.49 },
   { id: 3021, space: 'HALL', group: 508, class: 'blade', at: [-38, 68, 845], yaw: 1.03 },
-  { id: 3022, space: 'HALL', group: 508, class: 'blade', at: [-34, 68, 839], yaw: 0.464 },
+  { id: 3022, space: 'HALL', group: 508, class: 'blade', at: [-33, 68, 841], yaw: 0.464 },
   // 509 — alone, at the head of the hall stair, facing down it (the pin's z 873 stood 3 m back from the flight as built)
   { id: 3023, space: 'S3', group: 509, class: 'heavy', at: [-35.5, 72.5, 871], yaw: S },
   // 510 — the west alley
@@ -75,8 +76,9 @@ export const GARRISON: readonly GarrisonPost[] = [
   { id: 3027, space: 'K6', group: 511, class: 'blade', at: [-48, 72.5, 916.8], yaw: W },
   { id: 3028, space: 'K6', group: 511, class: 'blade', at: [-42, 72.5, 916.8], yaw: W },
   { id: 3029, space: 'K6', group: 511, class: 'blade', at: [-37.5, 72.5, 916.8], yaw: W },
-  // 512 — S4's switchback: the heavy on its landing, a blade on the first flight and one at the foot of the second (≥ 16 m from the FORECOURT shrine; it faces the first flight's head)
-  { id: 3030, space: 'K7', group: 512, class: 'heavy', at: [-27.3, 75.25, 926], yaw: S },
+  // 512 — S4's switchback: a blade on the first flight and one at the foot of the second; 522 — its heavy, waiting in plain sight
+  // at the back of the landing (`WAITERS`), alone in his group: a red's shout reaches its own group, and must not raise him (≥ 16 m from the FORECOURT shrine; it faces the first flight's head)
+  { id: 3030, space: 'K7', group: 522, class: 'heavy', at: [-27.3, 75.25, 931.5], yaw: S },
   { id: 3031, space: 'K7', group: 512, class: 'blade', at: [-30.1, 74.15, 921.5], yaw: S },
   { id: 3032, space: 'K7', group: 512, class: 'blade', at: [-23.6, 75.25, 926], yaw: -2.13 },
   // 513 — the reds, at the ruined gate
@@ -117,6 +119,16 @@ export const RISERS: Readonly<Record<number, { at: [number, number, number]; rad
   517: { at: [41, 78, 935], radius: 27, armAfter: [516], leash: box3(22, 77.5, 916, 60, 81, 954), unseen: true },
 };
 
+/** THE WAITING HEAVIES, by id (`EnemySpawn.ambush` on a heavy): each stands at his post in plain sight and rises when the player
+ *  comes within 6 m of him or hits him, when his gate calls him, or, inside the circle, once the groups before him are dead.
+ *  3020: the hall's reds first. 3030 has no group before him, so ANY circle would raise him at once: his radius must stay 0, and
+ *  only his own ground, a blow or his gate raises him.
+ *  `leash`: his own space, so that archers outside it do not take his circle for an ambush of theirs to keep out of. */
+export const WAITERS: Readonly<Record<number, { at: [number, number, number]; radius: number; armAfter?: number[]; leash: Box3 }>> = {
+  3020: { at: [-35, 68, 851], radius: 22, armAfter: [508], leash: box3(-41, 67.5, 833, -29, 71, 869) },
+  3030: { at: [-27.3, 75.25, 931.5], radius: 0, leash: box3(-31.5, 74.5, 924, -22.6, 78, 933.8) },
+};
+
 /** THE GUARD BOXES: squads that keep to their own ground, whatever is done to them (`EnemySpawn.guardBox`: the body's centre).
  *  512 never leaves the last stairwell (x -22.6 keeps every body out of the forecourt, so none is shut in with the Shogun);
  *  519 never leaves its yard (its heavy never stands in the last stair's doorway); its box runs north into the rock face that
@@ -125,6 +137,7 @@ export const RISERS: Readonly<Record<number, { at: [number, number, number]; rad
 export const GUARD_BOXES: Readonly<Record<number, Box3>> = {
   512: box3(-32, 60, 904.2, -22.6, 90, 933.8),
   519: box3(-56.4, 60, 920.4, -34, 90, 940),
+  522: box3(-32, 60, 904.2, -22.6, 90, 933.8), // (512's heavy)
 };
 
 /** half-width of the footprint a post's feet are set by (the heavy's is the widest of the classes posted here) */
@@ -139,13 +152,13 @@ function feet(ph: PhysicsWorld, p: GarrisonPost): { x: number; y: number; z: num
 }
 
 function spawnOf(ph: PhysicsWorld, p: GarrisonPost): EnemySpawn {
-  const a = RISERS[p.group], g = GUARD_BOXES[p.group];
+  const a: { at: [number, number, number]; radius: number; armAfter?: number[]; leash: Box3; unseen?: true } | undefined = WAITERS[p.id] ?? RISERS[p.group], g = GUARD_BOXES[p.group];
   return {
     id: p.id, leg: 4, kind: 'ninja', class: p.class, groupId: p.group, pos: feet(ph, p), yaw: p.yaw,
     ...(p.rest ? { rest: p.rest } : {}),
     ...(g ? { guardBox: { min: { ...g.min }, max: { ...g.max } } } : {}),
     // (a fresh copy for every member: no two spawns share a record)
-    ...(a ? { ambush: { at: { x: a.at[0], y: a.at[1], z: a.at[2] }, radius: a.radius, armAfter: [...a.armAfter], leash: { min: { ...a.leash.min }, max: { ...a.leash.max } }, ...(a.unseen ? { unseen: true } : {}) } } : {}),
+    ...(a ? { ambush: { at: { x: a.at[0], y: a.at[1], z: a.at[2] }, radius: a.radius, ...(a.armAfter ? { armAfter: [...a.armAfter] } : {}), leash: { min: { ...a.leash.min }, max: { ...a.leash.max } }, ...(a.unseen ? { unseen: true } : {}) } } : {}),
   };
 }
 

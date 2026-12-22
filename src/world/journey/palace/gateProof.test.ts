@@ -14,7 +14,7 @@ const T = { timeout: 1_800_000 };
 const BUILT = buildJourney(1);
 const MAIN = [1, 2, 3, 4, 5, 6, 8];
 const GATES = (BUILT.barredGates ?? []).filter((g) => MAIN.includes(g.id));
-const garrison = (L: Level) => L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 520);
+const garrison = (L: Level) => L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522);
 const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
 
 function start(at: Vec3, spawns: (L: Level) => EnemySpawn[]) {
