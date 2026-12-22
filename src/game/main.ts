@@ -4,7 +4,7 @@
 import { PauseControl } from './pauseControl';
 import { ThirdPersonCamera } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
-import type { AbilityId, Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext } from '../core/contract';
+import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
@@ -33,11 +33,11 @@ declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
 const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
-import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
 import { ThresholdHeal } from './threshold';
+import { BossPowers } from './bossPowers';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
-import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
+import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, provenWins, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
@@ -90,7 +90,8 @@ if (NEW_RUN) {
   q.delete('newrun');
   history.replaceState(null, '', `${location.pathname}${q.toString() ? `?${q}` : ''}${location.hash}`);
 }
-const saved: RunSave | null = NEW_RUN ? null : store.load();
+const loaded: RunSave | null = NEW_RUN ? null : store.load();
+const saved = loaded && provenWins(loaded, level);
 // barred gates (Level.barredGates): bars solid from here, so a resume pose is never validated inside one; the saved run's
 // lifted gates start open. Null on a level without any: nothing below runs.
 const barred = level.barredGates?.length ? new BarredGates(sim, { opened: saved ? (saved.opened ?? []) : undefined }) : null;
@@ -103,7 +104,6 @@ const fights = new BossFights();
 const beaten: BeatenFort[] = [];
 const killedIds = new Set<number>();
 const spentIds = new Set<number>();
-const granted = new Set<AbilityId>();
 let resumePose: SavedPose | null = null; // the validated pose of the current resume shrine
 let spawnYaw = level.spawns.playerYaw; // facing of the next playerSpawn (start / resume)
 if (saved) {
@@ -139,19 +139,13 @@ barred?.composeWith(() => gates.refresh()); // one owner of the dynamic-solid li
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
 const pickups = Pickups.of(level);
-// shrine bells: each mini-boss's bell arms when it falls; ringing it unlocks that boss's ability and fully restores
-// the player. A practice start is granted the abilities of the bosses it skipped.
-const bells = new ShrineBells(level, sim.events);
+// each mini-boss's ability is the player's the moment the boss falls, with full hearts. A practice start has those of the
+// bosses it skipped, a saved run those of every boss it has beaten; they stay granted across deaths and reloads.
+const powers = new BossPowers(sim.events, () => sim.actors);
+if (debugStart) powers.skip(level, debugStart.fortsBefore, player);
+if (saved) powers.resume(saved, player);
 // the full heal at the Shogun's doors (BarredGate.heal): it hears every lift, so it is built before barred.restore()
 const thresholdHeal = new ThresholdHeal(level, sim.events, sim.physics);
-if (debugStart) bells.skip(debugStart.fortsBefore, player as BellPlayer);
-if (saved) {
-  bells.restore(saved.beaten, saved.rung);
-  for (const a of saved.abilities) {
-    (player as BellPlayer).grantAbility?.(a); // abilities stay granted across deaths and reloads
-    granted.add(a);
-  }
-}
 components.spawnEnemies(sim, level);
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 await bootStage('planting the forest…', BOOT.scene);
@@ -241,8 +235,6 @@ cam.snap(player.pos, level.spawns.playerYaw);
 let stepDt = FIXED_DT;
 const world = components.createWorldRenderer();
 world.init(level, stage.scene, stage.renderer, sim.events, () => sim.time + stepDt); // same event clock as chars / VFX
-// a restored run: show the bells its beaten bosses earned (revealed, or already rung) without replaying any event
-if (saved) restoreBells(world, level, saved.beaten, saved.rung);
 sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
   seal ? world.setSealOpen?.(fortId) : closeIn !== undefined ? world.setGateClosing?.(fortId, closeIn, sim.time) : world.setGateClosed?.(fortId, closed),
 );
@@ -427,10 +419,6 @@ sim.events.on('hit', (e) => {
   if (e.killed && e.targetId !== player.id && e.targetId < 10_000) killedIds.add(e.targetId);
 });
 sim.events.on('pickup', (e) => spentIds.add(e.id));
-sim.events.on('abilityUnlocked', (e) => {
-  granted.add(e.id);
-  saveDue = true;
-});
 sim.events.on('barredGate', () => (saveDue = true)); // a lifted gate stays open after a death or a reload
 sim.events.on('playerDied', () => (saveDue = true)); // after the RunTracker counted it (it subscribed first)
 
@@ -449,8 +437,8 @@ function buildSave(): RunSave {
     deaths: r.deaths,
     bosses: r.bosses,
     beaten: [...beaten],
-    rung: bells.rungForts(),
-    abilities: [...granted],
+    rung: [],
+    abilities: powers.abilities(),
     killed: persistableKilled(killedIds, groups, fights.beaten),
     counted: r.counted,
     spent: [...spentIds].sort((a, b) => a - b),
@@ -713,7 +701,7 @@ const loop = new Loop({
     stepDt = FIXED_DT * scale;
     sim.step(si, stepDt);
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
-    bells.step(player as BellPlayer, () => sim.context(si, FIXED_DT * scale)); // shrine bells: ability + full restore
+    powers.step(player, () => sim.context(si, FIXED_DT * scale)); // a mini-boss fell this step: his ability + full hearts
     run.step(FIXED_DT * scale);
     // the chapter's end: every boss before the first closed arena beaten, and the player at its shut door
     if (chapter && run.running && !run.falling && run.view().bosses >= chapter.fortIndex && atDoor(player.pos, chapter.door)) run.completeChapter();

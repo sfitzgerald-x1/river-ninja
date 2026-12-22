@@ -1,18 +1,15 @@
 import * as T from 'three';
-import { RoofTemplate } from './roofCover';
-import type { Decor, Fort, GameEvents, Level } from '../../core/contract';
-import type { EventBus } from '../../core/events';
-import { Rng, type Box3, type Vec3 } from '../../core/math';
+import type { Decor, Fort, Level } from '../../core/contract';
+import { Rng, type Box3 } from '../../core/math';
 import { Forms } from './forms';
 import { palacePanel } from './palace';
 
 const ink = '#23232b', red = '#c43522', gold = '#e29f42', straw = '#f5ce80', paper = '#f4eadd';
-const shaft = new T.CylinderGeometry(.5, .5, 1, 16);
 const disc = new T.CylinderGeometry(.5, .5, 1, 24).rotateX(Math.PI / 2);
 const ring = new T.TorusGeometry(.46, .029, 5, 28);
 const bead = new T.IcosahedronGeometry(.5, 1);
 
-/** The same plum crest binds the road and marks the bell. Parts are baked once,
+/** A plum crest binds the road. Parts are baked once,
  * in local coordinates, so the two sides read the same on a rotated stair. */
 class ShrineForms extends Forms {
   private crest(y: number, z: number, diameter: number, depth: number) {
@@ -93,47 +90,6 @@ class ShrineForms extends Forms {
     this.crest(y, 0, 1.42 * k, d * .946);
   }
 
-  frame() {
-    this.add(shaft, '#52565a', 0, .053, 0, 2.14, .106, 1.62);
-    this.add(shaft, '#a59980', 0, .137, 0, 1.97, .065, 1.44);
-    for (const side of [-1, 1]) {
-      const x = side * .814;
-      this.add(shaft, '#60646a', x, .244, 0, .48, .32, .51);
-      this.add(shaft, red, x, 1.4, 0, .202, 2.19, .202);
-      for (const y of [.44, 1.97, 2.27]) this.add(shaft, gold, x, y, 0, .241, .083, .241);
-      this.box(ink, x, 2.38, 0, .45, .13, 1.04);
-      this.box(red, side * .67, 2.16, 0, .115, .62, .16, -side * .87);
-      for (const face of [-1, 1]) this.streamer(side * .687, 2.24, face * .224, .79);
-    }
-    this.box(ink, 0, 2.32, 0, 2.37, .204, .38);
-    this.box(red, 0, 2.46, 0, 2.54, .102, .56);
-    this.crest(2.32, 0, .43, .436);
-    this.roof(2.58, 2.88, 1.86, .55, gold);
-    this.add(shaft, straw, 0, 2.12, 0, .066, .28, .066);
-  }
-
-  // Hollow cast bronze. The rolled mouth is open underneath; raised cords,
-  // shoulder studs and striking plates are legible at the interaction radius.
-  bell() {
-    const body = new T.LatheGeometry([
-      [.53, .75], [.545, .79], [.46, .89], [.414, 1.59], [.36, 1.74], [.235, 1.84],
-      [.085, 1.89], [0, 1.89], [0, 1.78], [.29, 1.67], [.36, 1.56], [.397, .873], [.46, .75], [.53, .75],
-    ].map(([x,y]) => new T.Vector2(x,y)), 24);
-    this.add(body, '#bc803e', 0, 0, 0, 1, 1, 1); body.dispose();
-    this.add(ring, gold, 0, 1.945, 0, .27, .28, 1.34);
-    for (const [y, diameter] of [[.78, 1.09], [.92, .94], [1, .93], [1.41, .876], [1.68, .786]]) {
-      this.add(shaft, gold, 0, y, 0, diameter, y === .78 ? .08 : .029, diameter);
-    }
-    for (let i = 0; i < 16; i++) {
-      const angle = i * Math.PI / 8;
-      for (const y of [1.49, 1.59]) this.add(bead, gold, Math.cos(angle) * .413, y, Math.sin(angle) * .413, .084, .084, .084);
-    }
-    this.crest(1.205, 0, .372, .91);
-    this.add(shaft, red, 0, .656, 0, .09, .28, .09);
-    this.add(bead, gold, 0, .55, 0, .2, .2, .2);
-    this.add(shaft, red, 0, .39, 0, .105, .24, .105);
-  }
-
   charm() {
     this.box(paper, 0, 0, 0, .115, .39, .009);
     this.box(red, 0, .095, 0, .087, .078, .012);
@@ -200,63 +156,18 @@ export class ExitSeal {
   }
 }
 
-export class ShrineBell {
-  readonly frame: T.Mesh;
-  readonly roofs: T.Box3[]=[];
-  readonly bell: T.Mesh;
-  readonly light: T.Mesh<T.PlaneGeometry,T.ShaderMaterial>;
-  private rung = false;
-
-  constructor(pos: Vec3, marker: Decor | undefined, material: T.Material) {
-    const roofs=new RoofTemplate();
-    const forms = new ShrineForms(false,roofs);
-    forms.frame(); this.frame = forms.mesh(material);
-    forms.bell(); this.bell = forms.mesh(material);
-    this.frame.name = 'shrine-marker'; this.bell.name = 'shrine-bell';
-    for (const m of [this.frame, this.bell]) {
-      m.position.copy(pos); m.rotation.y = marker?.yaw ?? 0; m.scale.setScalar(marker?.scale ?? 1);
-      m.castShadow = m.receiveShadow = true;
-    }
-    this.frame.updateMatrix();
-    roofs.place(this.roofs,this.frame.matrix);
-    // A breathing pool at the foot, NOT the expanding ink ring or unlock burst.
-    this.light = new T.Mesh(new T.PlaneGeometry(4,4).rotateX(-Math.PI/2), new T.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: T.AdditiveBlending,
-      uniforms: { power: { value: 1 } },
-      vertexShader: `varying vec2 p;
-        void main(){ p=uv*2.-1.; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-      fragmentShader: `uniform float power; varying vec2 p;
-        void main(){ float r=length(p); float a=pow(max(0.,1.-r),2.);
-          gl_FragColor=vec4(1.,.46,.105,a*power);
-          #include <colorspace_fragment>
-        }`,
-    }));
-    this.light.position.copy(pos).y += .18*this.frame.scale.y;
-    this.light.scale.copy(this.frame.scale);
-    this.light.visible = this.bell.visible = false;
-  }
-
-  reveal() { this.bell.visible = true; this.light.visible = !this.rung; }
-  claim() { this.rung = true; this.reveal(); }
-  update(time: number) {
-    if (this.light.visible) this.light.material.uniforms.power.value = .82+.16*Math.sin(time*3.6);
-  }
-}
-
+/** The stand of the shrine bell that a boss's power used to wait at. The bell is gone (the user), its marker stays in the
+ * level data: it is never drawn, not as an ordinary stone lantern either. */
 export const bellMarker = (d: Decor) => d.kind === 'stoneLantern' && d.tag === 'shrine-bell';
 
 /** Separate from the reversible entrance doors. Group by Fort.id, never
- * by spawn order. Fort.shrine is the event anchor even on rounded maps. */
+ * by spawn order. */
 export class FortRites {
   readonly seals = new Map<number, ExitSeal[]>();
-  readonly bells = new Map<number, ShrineBell>();
   private readonly panels: ExitSeal[] = [];
-  private readonly shrines: ShrineBell[] = [];
-  private off: Array<() => void> = [];
 
-  constructor(root: T.Group, level: Pick<Level,'forts'|'decor'>, material: T.Material, events?: EventBus<GameEvents>, charmMaterial = () => material) {
-    const markers = level.decor.filter(bellMarker);
-    for (const { id, seal, shrine, bossSpawnId } of level.forts) {
+  constructor(root: T.Group, level: Pick<Level,'forts'>, material: T.Material, charmMaterial = () => material) {
+    for (const { id, seal, bossSpawnId } of level.forts) {
       if (seal?.length) this.seals.set(id, seal.map((box,i) => {
         // The sealed preview shrine has one real entry and a perimeter.
         // Never replace a live boss's exit or the combat VFX wards.
@@ -266,37 +177,15 @@ export class FortRites {
         this.panels.push(exit);
         root.add(exit.barrier, exit.charms); return exit;
       }));
-      if (shrine) {
-        const marker = markers.find(d => Math.hypot(d.pos.x-shrine.x, d.pos.z-shrine.z) < .1);
-        const bell = new ShrineBell(shrine, marker, material);
-        this.shrines.push(bell);
-        this.bells.set(id, bell); root.add(bell.frame, bell.bell, bell.light);
-      }
     }
-    if (events) this.off.push(
-      events.on('bossDefeated', e => this.bells.get(e.fortId)?.reveal()),
-      events.on('abilityUnlocked', e => {
-        for (const bell of this.bells.values()) if (bell.frame.position.distanceToSquared(e.pos) < .01) bell.claim();
-      }),
-    );
-  }
-
-  restore(fortId: Fort['id'], rung: boolean) {
-    const bell = this.bells.get(fortId);
-    if (rung) bell?.claim();
-    else bell?.reveal();
   }
 
   open(fortId: Fort['id']) {
     for (const exit of this.seals.get(fortId) ?? []) exit.open();
-    this.bells.get(fortId)?.reveal();
-  }
-
-  update(time: number, dt: number) {
-    for (let i = 0; i < this.panels.length; i++) this.panels[i].update(dt);
-    for (let i = 0; i < this.shrines.length; i++) this.shrines[i].update(time);
   }
 
   // The renderer owns all root children and their shared materials.
-  dispose() { for (const unsubscribe of this.off) unsubscribe(); this.off.length = 0; }
+  update(dt: number) {
+    for (let i = 0; i < this.panels.length; i++) this.panels[i].update(dt);
+  }
 }

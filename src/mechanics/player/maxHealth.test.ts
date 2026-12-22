@@ -20,7 +20,7 @@ const road = (l: Level) => {
   l.forts = [];
   l.decor = [];
 };
-const up = (r: ReturnType<typeof rig>, maxHp: number, gained: boolean) => r.sim.events.emit('maxHealthUp', { maxHp, kills: 0, nextAt: null, gained });
+const up = (r: ReturnType<typeof rig>, maxHp: number, gained: boolean) => r.sim.events.emit('maxHealthUp', { maxHp, kills: 0, nextAt: null, prevAt: 0, gained });
 
 describe('max health follows the maxHp option and GameEvents.maxHealthUp', () => {
   it('default construction is PLAYER.maxHp, as on main', () => {
