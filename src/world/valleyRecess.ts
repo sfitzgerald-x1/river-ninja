@@ -12,7 +12,8 @@ import { NORTH_LIFT_OF } from './northLift';
 import type { StretchRecord } from './stretch';
 
 export const VALLEY_RECESS = {
-  on: true,
+  /** OFF ON THIS TEST BRANCH: main gets the valley without the graveyard, so without its hollow (on rn/valley-mourners it follows the graveyard's switch) */
+  on: false,
   /** the column whose height is the floor of its row */
   floor: 110,
   /** the vertices that come down: z, and the x on that row */
