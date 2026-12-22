@@ -380,6 +380,7 @@ export class InkHud implements Hud {
       bus.on('streakEnd', () => this.rewards.end()),
       bus.on('playerKill', e => this.rewards.kill(e)),
       bus.on('heal', e => this.rewards.heal(e, this.view)),
+      bus.on('gateHeal', e => this.rewards.gateHeal(e, this.view)),
       bus.on('inkSpill', e => this.run.spill(e)),
       bus.on('playerRespawn', () => {
         this.endAllFights(); this.deathBeat = false; this.portals.clear(); this.lockTarget = null;
@@ -473,7 +474,7 @@ export class InkHud implements Hud {
     streak(c, 299, 54, P.paper, 64); c.restore();
     emblem(c, v.charge);
     const pips = pipLayout(v.maxHp);
-    vitality(c, ratio(v.hp, v.maxHp), this.flash, this.pair, pips.slots, pips.w);
+    vitality(c, this.rewards.shown(ratio(v.hp, v.maxHp) * pips.slots) / pips.slots, this.flash, this.pair, pips.slots, pips.w);
     // A heal: its whole pips brushed in; a kill-earned pip's bloom; the stroke toward the next — in the bar's own transform.
     c.save(); c.translate(53, 15); c.transform(1, -0.017, -0.31, 1, 0, 0);
     this.rewards.drawHeal(c, ratio(v.hp, v.maxHp) * pips.slots, pips.w);

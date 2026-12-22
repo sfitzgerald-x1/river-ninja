@@ -17,6 +17,7 @@ import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow } from './snow';
 import { GateDust, GatePuff } from './barredGate';
+import { GateHeal, HealPuff } from './gateHeal';
 import { Wards } from './ward';
 import { snowAt } from '../../core/snow';
 import { PhysicsWorld, riverSampleInto } from '../../core/physics';
@@ -296,6 +297,29 @@ export class InkVfx implements VfxSystem {
   private p = new T.Vector3(); private v = new T.Vector3(); private q = new T.Quaternion();
   /** Barred gates lifting: the ink dust off their bars. */
   private gateDust = new GateDust();
+  /** The full heal at the Shogun's doors: ink rising off the basin, the lamps' flare. */
+  private gateHeal = new GateHeal();
+  private readonly healPuff = (x: number, y: number, z: number, kind: HealPuff, strength: number) => {
+    const r = this.rand, v = this.v.set(x, y, z);
+    if (kind === HealPuff.Ember) {
+      const f = this.particle(v, Stamp.Bead, ember, r.range(0.03, 0.06), r.range(0.6, 1.1));
+      f.vel.set(r.range(-0.7, 0.7), r.range(0.5, 1.8), r.range(-0.7, 0.7)); f.gravity = 0.6; f.stretch = r.range(1.2, 2.2);
+    } else if (kind === HealPuff.Strand) {
+      // A soft column of ink, wide and slow: tallest at first.
+      const f = this.particle(v, r.next() < 0.5 ? Stamp.Mist : Stamp.Brush, ink, r.range(0.35, 0.7) * (0.5 + 0.5 * strength), r.range(0.8, 1.3));
+      f.vel.set(r.range(-0.15, 0.15), r.range(1.5, 2.6) * (0.55 + 0.45 * strength), r.range(-0.15, 0.15)); f.stretch = 1.9;
+    } else {
+      // Beads of ink: flung low off the rim at the splash, then lifting off the water with the strands.
+      const f = this.particle(v, Stamp.Bead, ink, r.range(0.03, 0.08), kind === HealPuff.Splash ? r.range(0.3, 0.55) : r.range(0.7, 1.2)), out = kind === HealPuff.Splash ? 0.9 : 0.35;
+      f.vel.set(r.range(-out, out), kind === HealPuff.Splash ? r.range(1.2, 2.4) : r.range(1.6, 3.2), r.range(-out, out)); f.gravity = kind === HealPuff.Splash ? 9 : 1.2; f.stretch = r.range(1.3, 2.6);
+    }
+  };
+  /** A lamp's flare: a star just in front of it (a loose particle would be a solid ball, not a light). */
+  private readonly healFlare = (x: number, y: number, z: number, strength: number) => {
+    const p = this.p.set(x, y, z);
+    this.v.subVectors(this.camera!.position, p).normalize(); p.addScaledVector(this.v, 0.45);
+    this.glint(p, 2.6 * strength, gold);
+  };
   /** One puff of a lifting bar's dust (made once: no closure per frame). */
   private readonly gatePuff = (x: number, y: number, z: number, kind: GatePuff, strength: number) => {
     const r = this.rand, v = this.v.set(x, y, z);
@@ -334,6 +358,7 @@ export class InkVfx implements VfxSystem {
   setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns' | 'barredGates'>>) {
     this.level = level; this.ownPhysics = undefined;
     this.gateDust.clear(); this.gateDust.setGates(level.barredGates);
+    this.gateHeal.clear(); this.gateHeal.setSolids(level.solids);
     this.squads.clear(); this.roninSquads.clear();
     for (const e of level.spawns?.enemies ?? []) {
       this.squads.set(e.id, e.groupId);
@@ -408,7 +433,7 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
-    this.gateDust.clear();
+    this.gateDust.clear(); this.gateHeal.clear();
     this.endsAfter.clear(); this.warningsAfter.clear(); this.meteorsAfter.clear(); this.litAfter.clear(); this.strokesAfter.clear(); this.tellsAfter.clear();
     for (const m of this.fanMarkers) m.active = false; this.fanVolley.ids.length = 0;
     for (const m of this.meteors) m.active = false;
@@ -1186,6 +1211,7 @@ export class InkVfx implements VfxSystem {
       bus.on('gateNudge', e => this.gateNudge.push(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       // A barred gate lifting (live only): the ink dust it shakes loose along its bar, over its liftIn. A restored one: none.
       bus.on('barredGate', e => this.gateDust.begin(e, this.eventTime?.() ?? this.previousTime ?? 0)),
+      bus.on('gateHeal', e => this.gateHeal.begin(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('abilityUnlocked', e => {
         const dye = e.id === 'phase' ? spectral : e.id === 'berserk' ? gold : ember;
         const bell = this.stroke('unlock', e.pos, 1.2);
@@ -2622,6 +2648,7 @@ export class InkVfx implements VfxSystem {
     this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
     this.wards?.update(time, this.player?.pos ?? null, views);
     if (this.gateDust.active) this.gateDust.step(time, this.rand, this.gatePuff);
+    if (this.gateHeal.active) this.gateHeal.step(time, this.rand, this.healPuff);
     if (!this.masterSwipe && this.scene?.userData.masterBlade) this.masterSwipe = new MasterSwipe(this.scene);
     this.masterSwipe?.sample(time);
     this.encounters!.begin(time);
@@ -2784,6 +2811,7 @@ export class InkVfx implements VfxSystem {
       this.drawStroke(s, time, dt, actor);
     }
     this.enemySwipes!.end();
+    if (this.gateHeal.active) this.gateHeal.eachFlare(time, this.healFlare);
     if (this.rageKick > this.trauma) {
       // Berserk's kick, from its activation's own age: it holds through hit-stop with the rest of the eruption.
       this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.rageKick ** 2);
