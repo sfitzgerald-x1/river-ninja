@@ -1,4 +1,4 @@
-import type { Material } from 'three';
+import { Vector3, type Material } from 'three';
 import { forestReach } from './range';
 
 // Metres from the camera, not from the player or the centre of a tile.
@@ -23,6 +23,8 @@ const screenDoor = `
  * Survey cameras keep the full forest, but still transition to silhouette cards. */
 export class FoliageFade {
   readonly survey = { value: false };
+  // cameraPosition in the depth pass is the light, not the viewer.
+  readonly brushEye = { value: new Vector3() };
   constructor(readonly horizon: number = HORIZON.ascent) {}
 
   bind(material: Material, far = forestReach, card = false, brush = false) {
@@ -34,9 +36,11 @@ export class FoliageFade {
       compile.call(material, shader, renderer);
       shader.uniforms.groveFar = { value: far };
       shader.uniforms.groveSurvey = this.survey;
+      if (brush) shader.uniforms.brushEye = this.brushEye;
       shader.vertexShader = `
         #ifdef INK_BRUSH_LOD
           attribute vec4 brushDetail;
+          uniform vec3 brushEye;
         #endif
         uniform float groveFar;
         uniform bool groveSurvey;
@@ -46,7 +50,7 @@ export class FoliageFade {
         }\n` + shader.vertexShader.replace(shaderMain, `$&
           vGroveBand = vec2(1.);
           #ifdef USE_INSTANCING
-            vec3 groveDelta = instanceMatrix[3].xyz-cameraPosition;
+            vec3 groveDelta = instanceMatrix[3].xyz-${brush ? 'brushEye' : 'cameraPosition'};
             float outerBand = groveSurvey ? 1. : groveCoverage(length(groveDelta.xz),${forestReach}.);
             #ifndef WELDED
               vGroveBand.x = groveFar == ${forestReach}. ? outerBand : groveCoverage(length(groveDelta),groveFar);

@@ -11,6 +11,7 @@ import { fanBrush } from './foliage';
 import { plantGeometry } from './trees';
 
 function release(grove: Grove) {
+  for (const depth of new Set(grove.meshes.map(m => m.customDepthMaterial))) depth?.dispose();
   for (const mesh of grove.meshes) mesh.dispose();
   for (const geometry of new Set(grove.meshes.map(m => m.geometry))) geometry.dispose();
   for (const material of new Set(grove.meshes.map(m => m.material as T.Material))) material.dispose();
@@ -186,6 +187,36 @@ it.each(['5 m relief', 'raised solid', 'broken slope'])('roots each stealth blad
     expect(worstRoot).toBeLessThan(0);
     expect(error).toBeLessThan(1e-5);
     template.dispose();
+  }
+  release(grove);
+});
+
+it('folds the last 105 bush shadow triangles from the portrait eye before the 96 m cutoff',()=>{
+  const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
+  level.decor=[{kind:'grass',tag:'bush',id:1,yaw:0,scale:1,pos:{x:0,y:0,z:0},seed:1}];
+  const grove=new Grove(level),camera=new T.PerspectiveCamera(60,9/16,.1,150);
+  const base=grove.meshes[1],depth=base.customDepthMaterial!;
+  expect(base.castShadow).toBe(true);
+  expect(base.geometry.index!.count/3).toBe(105);
+  expect(depth).toBeInstanceOf(T.MeshDepthMaterial);
+  function compile(material:T.Material,lib:typeof T.ShaderLib.depth) {
+    const shader={...lib,uniforms:{...lib.uniforms}} as T.WebGLProgramParametersWithUniforms;
+    material.onBeforeCompile(shader,{} as T.WebGLRenderer);
+    expect(shader.vertexShader).toContain('vec3 groveDelta = instanceMatrix[3].xyz-brushEye;');
+    expect(shader.vertexShader).toContain('groveCoverage(length(groveDelta),groveFar)');
+    expect(shader.vertexShader).toContain('transformed=mix(brushDetail.xyz,transformed,span*vGroveBand.x)');
+    expect(shader.uniforms.groveFar.value).toBe(96);
+    return shader.uniforms.brushEye;
+  }
+  const eye=compile(depth,T.ShaderLib.depth);
+  expect(eye).toBe(compile(base.material as T.Material,T.ShaderLib.lambert));
+  // The CPU keeps this instance for another metre. The light must already
+  // see zero-area triangles at 96 m, even before the next compaction.
+  for(const [distance,count] of [[95.9,1],[96.1,1],[97.2,0]]) {
+    camera.position.z=distance;
+    grove.update(camera);
+    expect(base.count).toBe(count);
+    expect(eye.value.z).toBe(distance);
   }
   release(grove);
 });

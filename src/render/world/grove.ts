@@ -486,7 +486,7 @@ export class Grove {
       kind==='blossom'||maple(kind) ? 'blossom' : 'green';
     const materials = new Map<string, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
     const loadedCanes = this.stems.some(stem => stem.frost);
-    let green:T.Texture|undefined;
+    let green:T.Texture|undefined, brushDepth:T.MeshDepthMaterial|undefined;
     for (const stand of this.stands.values()) {
       const key = surface(stand.kind);
       const materialKey = `${key}:${stand.farRadius}`;
@@ -516,7 +516,17 @@ export class Grove {
         this.fade.bind(material, stand.farRadius,false,brush(stand.kind));
         materials.set(materialKey, material);
       }
-      this.meshes.push(...stand.build(materials.get(materialKey)!, templates, terrain,occlusion));
+      const meshes=stand.build(materials.get(materialKey)!, templates, terrain,occlusion);
+      this.meshes.push(...meshes);
+      if(brush(stand.kind)) {
+        // One program and eye uniform for all base casters. The shadow map
+        // supplies the same alpha stamp as the colour pass.
+        if(!brushDepth) {
+          brushDepth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking});
+          this.fade.bind(brushDepth,BRUSH.far,false,true);
+        }
+        meshes[1].customDepthMaterial=brushDepth;
+      }
       (stand.kind==='bamboo'?this.bambooStands:small(stand.kind)?this.undergrowth:this.activeStands).register(stand);
     }
     // One draw per species across all distant stands, not one per spatial bucket.
@@ -565,6 +575,8 @@ export class Grove {
   update(view: T.Vector3 | T.PerspectiveCamera, dt = 0, actors = noActors, simDt = dt) {
     const camera = view instanceof T.PerspectiveCamera ? view : undefined;
     const eye = view instanceof T.PerspectiveCamera ? view.position : view;
+    // Update even below the one-metre instance refresh threshold.
+    this.fade.brushEye.value.copy(eye);
     const horizonDistance=this.fade.horizon;
     let bending = false;
     this.cover?.update(eye,dt,actors);
