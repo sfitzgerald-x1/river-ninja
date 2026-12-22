@@ -1256,11 +1256,12 @@ describe('four-boss signals', () => {
       const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), out: T.Vector3[] = [];
       for (let i = 0; i < ribbons.count; i++) {
         ribbons.getMatrixAt(i, m);
-        const start = params.getY(i), arc = params.getZ(i), width = Math.abs(params.getW(i));
+        const start = params.getY(i), arc = params.getZ(i), coded = Math.abs(params.getW(i));
+        const even = coded > 5, width = even ? coded - 10 : coded; // (an EVEN ribbon: width + 10, no wave — see ink.ts)
         for (let k = 0; k <= 64; k++) for (const y of [-0.5, 0.5]) {
           const u = k / 64, load = Math.sin(u * Math.PI);
           const wave = Math.sin(u * 22 + width) + 0.44 * Math.sin(u * 58);
-          const r = 1 - (0.5 - y) * width + load * width * wave * 0.038, angle = start + arc * u;
+          const r = 1 - (0.5 - y) * width + (even ? 0 : load * width * wave * 0.038), angle = start + arc * u;
           out.push(new T.Vector3(r * Math.cos(angle), r * Math.sin(angle), 0).applyMatrix4(m));
         }
       }
@@ -1449,6 +1450,114 @@ describe('four-boss signals', () => {
       for (let i = 1; i <= 5; i++) other.vfx.update(0.1, [shogun(-14 + i * 1.7)], i / 10);
       expect(strokesOf(other.vfx).some(s => s.life && s.type === 'skid')).toBe(false);
     });
+    // HIS ANNOUNCED LANDING (the Lead's tell audit): a 'landing' groundTell at his TRUE reach (3.5 m), lit on the landing
+    // tick by its event, ended by groundTellEnd. dropStart still fires on the same tick: never drawn twice.
+    const landing = { ownerId: 2, kind: 'landing', a: v3(0, 0, -6), radius: 3.5, duration: 0.8, dangerStart: 0.6, startTime: 0, tellId: 5, litEvent: true } as GameEvents['groundTell'];
+    const announce = (bus: EventBus<GameEvents>, vfx: InkVfx) => {
+      vfx.update(0, [king('idle', -8)], 0);
+      bus.emit('groundTell', landing);
+      bus.emit('dropStart', { ownerId: 2, from: v3(0, 0, -8), to: v3(0, 0, -6), duration: 0.6, radius: 3.0 });
+    };
+    const rings = (vfx: InkVfx) => (strokesOf(vfx) as unknown as { type: string; life: number; id: number; litAt: number }[]).filter(k => k.life && k.type === 'dive' && k.id === 2);
+    const slams = (vfx: InkVfx) => strokesOf(vfx).filter(k => k.life && k.type === 'slam' && k.id === 2).length;
+    /** The furthest any ribbon paints from the landing point. */
+    const reach = (ribbons: T.InstancedMesh) => Math.max(0, ...painted(ribbons).map(q => Math.hypot(q.x, q.z + 6)));
+    const impact = (bus: EventBus<GameEvents>, end = true) => {
+      bus.emit('groundTellLit', { ownerId: 2, tellId: 5 });
+      bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 });
+      if (end) bus.emit('groundTellEnd', { ownerId: 2, tellId: 5 });
+    };
+    it('announced landing: one ring (dropStart adds none), held past its clock, lit at his true reach on the landing frame, gone after groundTellEnd; one shock', () => {
+      const { bus, vfx, ribbons } = harness(); engage(bus);
+      announce(bus, vfx);
+      expect(rings(vfx)).toHaveLength(1);
+      vfx.update(0.3, [king('idle', -7)], 0.3);
+      vfx.update(0.6, [king('idle', -6.5)], 0.9); // past its warning and its duration on the clock: still held, not lit
+      expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeNaN();
+      impact(bus); // the landing tick: lit, the damage, its end
+      vfx.update(1 / 60, [king('dropLand', -6)], 0.9167);
+      expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeGreaterThan(0);
+      const r = reach(ribbons); expect(r).toBeGreaterThan(3.3); expect(r).toBeLessThanOrEqual(3.5 + 0.12);
+      expect(slams(vfx)).toBe(1); // laid once, at the lit event (land lays none)
+      vfx.update(1 / 60, [king('dropLand', -6)], 0.9333);
+      expect(rings(vfx)).toHaveLength(0); // gone from the next frame
+    });
+    it('announced landing, two steps in one frame: lit and hurting in step 1, the King defeated in step 2: drawn on that frame, gone from the next', () => {
+      const { bus, vfx } = harness(); engage(bus);
+      announce(bus, vfx); vfx.update(0.6, [king('idle', -7)], 0.6);
+      impact(bus, false); // step 1: lit, the damage
+      bus.emit('hit', { attackerId: 1, targetId: 2, pos: v3(0, 1, -6), damage: 99, kind: 'sword', dir: v3(0, 0, -1), killed: true, heavy: false } as never); // step 2
+      bus.emit('bossDefeated', { enemyId: 2, fortId: 1, boss: 'banditKing' });
+      vfx.update(1 / 30, [king('dropLand', -6)], 0.6333); expect(rings(vfx), 'the landing frame').toHaveLength(1);
+      vfx.update(1 / 30, [king('dropLand', -6)], 0.6667); expect(rings(vfx)).toHaveLength(0);
+    });
+    it('announced landing, LETHAL: playerDied on the landing tick, its ring still drawn on that frame, gone from the next', () => {
+      const { bus, vfx } = harness(); engage(bus);
+      announce(bus, vfx); vfx.update(0.6, [king('idle', -7)], 0.6);
+      bus.emit('groundTellLit', { ownerId: 2, tellId: 5 });
+      bus.emit('playerDied', {} as GameEvents['playerDied']);
+      bus.emit('hit', { attackerId: 2, targetId: 1, pos: v3(1, 0.5, -6), damage: 1, kind: 'enemyMelee', dir: v3(0, 0, 1), killed: true, heavy: true } as never);
+      bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 });
+      bus.emit('groundTellEnd', { ownerId: 2, tellId: 5 });
+      vfx.update(1 / 30, [king('dropLand', -6)], 0.6333); expect(rings(vfx), 'the landing frame').toHaveLength(1);
+      vfx.update(1 / 30, [king('dropLand', -6)], 0.6667); expect(rings(vfx)).toHaveLength(0);
+    });
+    it('a REPLACED King\'s first leap: the old tell cancelled (id 1), the new one (id 2) drawn once, lit on its own id, gone after its end; a late event for the old id changes nothing', () => {
+      const { bus, vfx } = harness(); engage(bus);
+      vfx.update(0, [king('idle', -8)], 0);
+      bus.emit('groundTell', { ...landing, tellId: 1 } as GameEvents['groundTell']);
+      vfx.update(0.2, [king('idle', -7)], 0.2);
+      bus.emit('groundTellCancel', { ownerId: 2, tellId: 1 }); // the old King retired mid-leap
+      vfx.update(1 / 60, [king('idle', -7)], 0.2167); expect(rings(vfx)).toHaveLength(0);
+      // the replacement (same owner id) leaps: its tell continues the sequence
+      bus.emit('groundTell', { ...landing, tellId: 2, startTime: 1 } as GameEvents['groundTell']);
+      bus.emit('dropStart', { ownerId: 2, from: v3(0, 0, -8), to: v3(0, 0, -6), duration: 0.6, radius: 3.0 });
+      vfx.update(0.3, [king('idle', -7)], 1.3); expect(rings(vfx)).toHaveLength(1);
+      bus.emit('groundTellLit', { ownerId: 2, tellId: 1 }); bus.emit('groundTellEnd', { ownerId: 2, tellId: 1 }); // stale: ignored
+      vfx.update(1 / 60, [king('idle', -7)], 1.3167); expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeNaN();
+      bus.emit('groundTellLit', { ownerId: 2, tellId: 2 }); bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 });
+      bus.emit('groundTellEnd', { ownerId: 2, tellId: 2 });
+      vfx.update(1 / 60, [king('dropLand', -6)], 1.6); expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeGreaterThan(0);
+      expect(slams(vfx)).toBe(1);
+      vfx.update(1 / 60, [king('dropLand', -6)], 1.6167); expect(rings(vfx)).toHaveLength(0);
+    });
+    it('a takeoff under hit-stop (dangerStart 0.5917 s, under 0.6): its warning fills over the published span, lit on the event, drawn once, gone after its end', () => {
+      const { bus, vfx } = harness(); engage(bus);
+      vfx.update(0, [king('idle', -8)], 0);
+      bus.emit('groundTell', { ...landing, dangerStart: 0.5917, duration: 0.7417 } as GameEvents['groundTell']);
+      bus.emit('dropStart', { ownerId: 2, from: v3(0, 0, -8), to: v3(0, 0, -6), duration: 0.6, radius: 3.0 });
+      const warn = (vfx as unknown as { strokes: { life: number; type: string; id: number; power: number }[] }).strokes.find(k => k.life && k.type === 'dive' && k.id === 2)!;
+      expect(warn.power).toBeCloseTo(0.5917, 6); // its fill runs over the span it published, not an assumed 0.6
+      vfx.update(0.59, [king('idle', -7)], 0.59); expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeNaN();
+      impact(bus); // lit at 0.5917, the damage, its end
+      vfx.update(1 / 60, [king('dropLand', -6)], 0.6067); expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeGreaterThan(0);
+      expect(slams(vfx)).toBe(1);
+      vfx.update(1 / 60, [king('dropLand', -6)], 0.6233); expect(rings(vfx)).toHaveLength(0);
+    });
+    it.each(['before', 'after'] as const)('a cancel ON the death step (%s playerDied, as his emitter now sends it): no ring, no shock, and the deferred death cleanup runs once', order => {
+      const { bus, vfx } = harness(); engage(bus);
+      announce(bus, vfx); vfx.update(0.3, [king('idle', -7)], 0.3);
+      // one step: the player dies (a hit from elsewhere), and the King calls his pending landing off on that tick
+      if (order === 'before') bus.emit('groundTellCancel', { ownerId: 2, tellId: 5 });
+      bus.emit('playerDied', {} as GameEvents['playerDied']);
+      if (order === 'after') bus.emit('groundTellCancel', { ownerId: 2, tellId: 5 });
+      bus.emit('hit', { attackerId: 7, targetId: 1, pos: v3(1, 0.5, -6), damage: 1, kind: 'enemyMelee', dir: v3(0, 0, 1), killed: true, heavy: false } as never);
+      vfx.update(1 / 60, [king('idle', -7)], 0.3167); expect(rings(vfx)).toHaveLength(0); expect(slams(vfx)).toBe(0);
+      vfx.update(1 / 60, [king('idle', -7)], 0.3333); expect(rings(vfx)).toHaveLength(0); expect(slams(vfx)).toBe(0); // its deferred cleanup ran
+      // the cleanup ran once: a fresh landing afterwards (the respawned fight) is drawn and stays drawn
+      engage(bus);
+      bus.emit('groundTell', { ...landing, tellId: 6, startTime: 0.35 } as GameEvents['groundTell']);
+      vfx.update(1 / 60, [king('idle', -7)], 0.35); expect(rings(vfx)).toHaveLength(1);
+      vfx.update(1 / 60, [king('idle', -7)], 0.3667); vfx.update(1 / 60, [king('idle', -7)], 0.3833);
+      expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeNaN();
+    });
+    it('announced landing cancelled in its warning: gone at once, never lit, no shock', () => {
+      const { bus, vfx } = harness(); engage(bus);
+      announce(bus, vfx); vfx.update(0.3, [king('idle', -7)], 0.3);
+      bus.emit('groundTellCancel', { ownerId: 2, tellId: 5 });
+      vfx.update(1 / 60, [king('hurt', -7)], 0.3167);
+      expect(rings(vfx)).toHaveLength(0); expect(slams(vfx)).toBe(0);
+    });
     it('clears his slam, scuffs, wall flash and debris when he is defeated, and nobody else’s', () => {
       const { bus, vfx } = harness(); engage(bus); leap(bus, vfx);
       vfx.update(0.05, [king('idle', -6)], 0.75);
@@ -1489,6 +1598,84 @@ describe('four-boss signals', () => {
       bus.emit('bossDefeated', { enemyId: 2, fortId: 1, boss: 'banditKing' });
       vfx.update(0.016, [king('idle', -8)], 0.4); // (its frame drawn)
       vfx.update(0.016, [king('idle', -8)], 0.416); expect(bristles()).toBe(0);
+    });
+    // Sol on #472: his landing ring was a flat disc at the centre's height — under an uphill ramp the chop hits, and short
+    // of the published reach downhill (its XZ projection shrank). It now follows the floor in short sections.
+    describe('his landing ring on sloped ground', () => {
+      const R = 3.495;
+      /** The DEFORMED outer edge of every ribbon of his ring, as the ribbon vertex shader draws it (src/render/vfx/ink.ts):
+       *  the sweep geometry's end taper (its cross-section × sin(πu)^0.61), the wave, and the EVEN flag (+10 on the width:
+       *  no taper, no wave) — sampled every 0.05°, both ends of each section (its joins) included. */
+      const edge = (ribbons: T.InstancedMesh) => {
+        const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), out: { p: T.Vector3; outer: boolean }[] = [];
+        for (let i = 0; i < ribbons.count; i++) {
+          ribbons.getMatrixAt(i, m);
+          const radius = Math.hypot(m.elements[0], m.elements[1], m.elements[2]);
+          if (radius < 0.96 * R - 0.01) continue; // (his outer rings: the ink ring at R, the red one at 0.97 R)
+          const start = params.getY(i), arc = params.getZ(i), coded = Math.abs(params.getW(i));
+          const even = coded > 5, width = even ? coded - 10 : coded;
+          const n = Math.max(8, Math.ceil(Math.abs(arc) / (Math.PI / 3600)));
+          for (let k = 0; k <= n; k++) {
+            const u = k / n, pressure = Math.sin(Math.PI * u) ** 0.61, load = Math.sin(Math.PI * u);
+            const wave = Math.sin(u * 22 + width) + 0.44 * Math.sin(u * 58);
+            const y = even ? 0.5 : pressure * 0.5; // its outer edge (θ = 0 of the lens)
+            const r = 1 - (0.5 - y) * width + (even ? 0 : load * width * wave * 0.038), a = start + arc * u;
+            const z = pressure * -0.305 + load * wave * 0.029;
+            out.push({ p: new T.Vector3(r * Math.cos(a), r * Math.sin(a), z).applyMatrix4(m), outer: Math.abs(radius - R) < 0.01 });
+          }
+        }
+        return out;
+      };
+      const land = (h: (x: number, z: number) => number, grad: (x: number, z: number) => [number, number], at = v3(0, 0, 0)) => {
+        const { bus, vfx, ribbons } = harness();
+        vfx.setGroundSampler((x, z) => { const [gx, gz] = grad(x, z); const n = new T.Vector3(-gx, 1, -gz).normalize(); return { y: h(x, z), normal: { x: n.x, y: n.y, z: n.z } }; });
+        vfx.update(0, [king('idle', -6)], 0);
+        bus.emit('groundTell', { ownerId: 2, kind: 'landing', a: at, radius: R, duration: 0.75, dangerStart: 0.6, startTime: 0, tellId: 1, litEvent: true } as GameEvents['groundTell']);
+        vfx.update(0.4025, [king('idle', -6)], 0.4025); const warning = edge(ribbons); // (Sol's warning frame)
+        bus.emit('groundTellLit', { ownerId: 2, tellId: 1 });
+        vfx.update(1 / 60, [king('idle', -6)], 0.6167); const lit = edge(ribbons);
+        return { warning, lit };
+      };
+      /** Its ring's reach at an exact bearing (rad, in XZ from the centre `c`): the farthest edge point above the ground there. */
+      const reachAt = (pts: { p: T.Vector3 }[], c: T.Vector3Like, bearing: number, h: (x: number, z: number) => number) => {
+        let far = 0;
+        for (const { p } of pts) {
+          const dx = p.x - c.x, dz = p.z - c.z;
+          let d = Math.atan2(dz, dx) - bearing; d = Math.atan2(Math.sin(d), Math.cos(d));
+          if (Math.abs(d) <= 0.0015 && p.y > h(p.x, p.z)) far = Math.max(far, Math.hypot(dx, dz));
+        }
+        return far;
+      };
+      const allAtReach = (name: string, pts: { p: T.Vector3; outer: boolean }[], c: T.Vector3Like) => {
+        const outer = pts.filter(q => q.outer);
+        expect(outer.length, `${name}: its outer ring`).toBeGreaterThan(0);
+        for (const { p } of outer) { // every point of its edge, the joins included: at the published reach, never short, never past
+          const d = Math.hypot(p.x - c.x, p.z - c.z);
+          expect(d, `${name}: its edge at (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBeGreaterThanOrEqual(R - 1e-3);
+          expect(d).toBeLessThanOrEqual(R + 1e-3);
+        }
+      };
+      it('an UPHILL ramp (Sol\'s 0.28 · max(0, z − 1)): the drawn edge is above the terrain and at the full 3.495 m at Sol\'s bearing (+Z, a join), warning and lit', () => {
+        const h = (_x: number, z: number) => 0.28 * Math.max(0, z - 1), c = v3(0, 0, 0);
+        const { warning, lit } = land(h, (_x, z) => [0, z > 1 ? 0.28 : 0], c);
+        for (const [name, pts] of [['warning', warning], ['lit', lit]] as const) {
+          allAtReach(name, pts, c);
+          expect(reachAt(pts, c, Math.PI / 2, h), `${name}: its reach uphill (Sol: 3.412 / 3.215 m)`).toBeGreaterThanOrEqual(R - 1e-3);
+          for (const { p } of pts.filter(q => q.p.z >= 2)) expect(p.y - h(p.x, p.z), `${name}: above the ramp at (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBeGreaterThan(0.01);
+          // EVERY point of its outer rings' edges, z unrestricted — its sections spanning the ramp's crease (z 1) too (Sol:
+          // 19.4 mm under just past the 12.006° join, z ≈ 0.73): never more than 2 mm below the ground.
+          for (const { p } of pts) expect(p.y - h(p.x, p.z), `${name}: clear of the ground at (${p.x.toFixed(3)}, ${p.z.toFixed(3)})`).toBeGreaterThanOrEqual(-0.002);
+        }
+      });
+      it('a DOWNHILL slope (Sol\'s min(0, −0.38 (x + z) / √2), the King landing on it): the drawn edge reaches the full 3.495 m at Sol\'s bearing (45°, a join), above the ground, warning and lit', () => {
+        const k = 0.38 * Math.SQRT1_2;
+        const h = (x: number, z: number) => Math.min(0, -k * (x + z)), c = v3(0.5, h(0.5, 0.5), 0.5);
+        const { warning, lit } = land(h, (x, z) => x + z > 0 ? [-k, -k] : [0, 0], c);
+        for (const [name, pts] of [['warning', warning], ['lit', lit]] as const) {
+          allAtReach(name, pts, c);
+          expect(reachAt(pts, c, Math.PI / 4, h), `${name}: its reach downhill (Sol: 3.475 / 3.215 m)`).toBeGreaterThanOrEqual(R - 1e-3);
+        }
+      });
     });
   });
   it('projects a charging boss’s dust on both sides of a head-on approach', () => {
@@ -3505,7 +3692,7 @@ describe('the Empress\'s meteor', () => {
     // Past its nominal burnFor (lit + 2.5): a hit-stop delayed its last burning step; it still burns, at full strength.
     vfx.update(1 / 60, [], 3.5183); expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10); expect(maxWash()).toBeGreaterThan(0.4);
     // Its end, on the step it last burned: drawn on that frame, at full strength; gone on the next.
-    bus.emit('groundTellEnd' as never, { ownerId: 7, tellId: 4 } as never);
+    bus.emit('groundTellEnd', { ownerId: 7, tellId: 4 });
     vfx.update(1 / 60, [], 3.535); expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10); expect(maxWash()).toBeGreaterThan(0.4);
     vfx.update(1 / 60, [], 3.5517); expect(count(stamps, Stamp.Rise) + count(stamps, Stamp.Stroke)).toBe(0);
   });
@@ -3522,7 +3709,7 @@ describe('the Empress\'s meteor', () => {
     bus.emit('groundTell', { ...meteor, burnFor: 2.5, tellId: 5, litEvent: true, dangerStart: 1 });
     vfx.update(0.5, [], 0.5); vfx.update(0.5, [], 1.0); bus.emit('groundTellLit', { ownerId: 7, tellId: 5 });
     vfx.update(0.1, [], 3.3); expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10);
-    lethal(bus, () => bus.emit('groundTellEnd' as never, { ownerId: 7, tellId: 5 } as never));
+    lethal(bus, () => bus.emit('groundTellEnd', { ownerId: 7, tellId: 5 }));
     vfx.update(1 / 60, [], 3.3183); expect(count(stamps, Stamp.Rise), 'the damage frame').toBeGreaterThan(10);
     vfx.update(1 / 60, [], 3.335); expect(count(stamps, Stamp.Rise) + count(stamps, Stamp.Stroke)).toBe(0);
   });
@@ -3552,7 +3739,7 @@ describe('the Empress\'s meteor', () => {
     const { bus, vfx, stamps } = burning(9);
     // step 1: his death, the hit, the burn's end
     bus.emit('playerDied', {} as GameEvents['playerDied']); hitHim(bus, true);
-    bus.emit('groundTellEnd' as never, { ownerId: 7, tellId: 9 } as never);
+    bus.emit('groundTellEnd', { ownerId: 7, tellId: 9 });
     // step 2
     if (end === 'disengage') bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
     else if (end === 'defeat') bus.emit('bossDefeated', { enemyId: 7, fortId: 2, boss: 'dragonEmpress' });
@@ -3592,7 +3779,7 @@ describe('the Empress\'s meteor', () => {
     bus.emit('groundTell', { ownerId: 7, kind: 'fireRing', a: v3(0, 0, -10), radius: 8, halfWidth: 1.1, duration: 2.3, startTime: 0, dangerStart: 0.7, tellId: 8, litEvent: true });
     vfx.update(0.5, [], 0.5); bus.emit('groundTellLit', { ownerId: 7, tellId: 8 });
     vfx.update(0.2, [], 0.7); vfx.update(1.5, [], 2.2); expect(stamps.count).toBeGreaterThan(0);
-    lethal(bus, () => bus.emit('groundTellEnd' as never, { ownerId: 7, tellId: 8 } as never)); // its closing step
+    lethal(bus, () => bus.emit('groundTellEnd', { ownerId: 7, tellId: 8 })); // its closing step
     vfx.update(0.1, [], 2.3); expect(count(stamps, Stamp.Stroke), 'the closing ring on the damage frame').toBeGreaterThan(0);
     vfx.update(1 / 60, [], 2.3167); expect(count(stamps, Stamp.Stroke)).toBe(0); // (the hit's own ink burst may linger: not the ring)
   });
@@ -3952,13 +4139,13 @@ describe('the announced boss tells (the Shogun\'s line, the Ronin\'s marks, the 
   const priv = (vfx: InkVfx) => vfx as unknown as Priv;
   const line = { ownerId: 3, kind: 'fireLine', a: v3(-4, 0, -8), b: v3(4, 0, -8), halfWidth: 1, duration: 1.3, dangerStart: 1.1, startTime: 0, tellId: 1, litEvent: true } as GameEvents['groundTell'];
   const mark = (tellId: number, portalId: number, x: number) => ({ ownerId: 2, kind: 'cutWedge', a: v3(x, 0, -7), radius: 2.6, yaw: Math.PI, halfAngleDeg: 60,
-    duration: 0.8, dangerStart: 0.6, startTime: 0, tellId, portalId, litEvent: true }) as unknown as GameEvents['groundTell'];
+    duration: 0.8, dangerStart: 0.6, startTime: 0, tellId, portalId, litEvent: true }) as GameEvents['groundTell'];
   const strike = { ownerId: 41, kind: 'wispStrike', a: v3(0, 0, -3), b: v3(0, 0, -9), halfWidth: 0.35, radius: 1.5, halfAngleDeg: 20,
-    duration: 1.2, dangerStart: 1.0, startTime: 0, tellId: 3, litEvent: true } as unknown as GameEvents['groundTell'];
+    duration: 1.2, dangerStart: 1.0, startTime: 0, tellId: 3, litEvent: true } as GameEvents['groundTell'];
   const lit = (bus: EventBus<GameEvents>, ownerId: number, tellId: number, end = true) => {
     bus.emit('groundTellLit', { ownerId, tellId });
     bus.emit('hit', { attackerId: ownerId, targetId: 1, pos: v3(0, 0.5, -8), damage: 1, kind: 'enemyFire', dir: v3(0, 0, 1), killed: false, heavy: false } as never);
-    if (end) bus.emit('groundTellEnd' as never, { ownerId, tellId } as never);
+    if (end) bus.emit('groundTellEnd', { ownerId, tellId });
   };
   const lines = (vfx: InkVfx) => priv(vfx).warnings.filter(w => w.remaining && w.owner === 3);
 
@@ -4127,7 +4314,7 @@ describe('the announced boss tells (the Shogun\'s line, the Ronin\'s marks, the 
       bus.emit('groundTellLit', { ownerId: o, tellId: t });
       bus.emit('playerDied', {} as GameEvents['playerDied']);
       bus.emit('hit', { attackerId: o, targetId: 1, pos: v3(0, 0.5, -8), damage: 1, kind: 'enemyFire', dir: v3(0, 0, 1), killed: true, heavy: false } as never);
-      bus.emit('groundTellEnd' as never, { ownerId: o, tellId: t } as never);
+      bus.emit('groundTellEnd', { ownerId: o, tellId: t });
     }
     vfx.update(1 / 60, [], 1.0167);
     expect(lines(vfx)).toHaveLength(1); expect(priv(vfx).cutMarks.litCount).toBe(1); expect(priv(vfx).wispTells.lit(41, 1.0167)).toBe(true);
