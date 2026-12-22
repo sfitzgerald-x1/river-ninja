@@ -133,7 +133,10 @@ export function openForestBrook(level: Level): void {
       const inRiver = riverSample(main, x, z)!;
       if (inRiver.dist <= inRiver.halfWidth + 0.5) continue;
       const i = Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
-      const h = level0 + N.rise * Math.hypot(Math.max(N.x0 - x, 0, x - N.x1), Math.max(N.z0 - z, 0, z - N.z1));
+      let h = level0 + N.rise * Math.hypot(Math.max(N.x0 - x, 0, x - N.x1), Math.max(N.z0 - z, 0, z - N.z1));
+      // (the bank's first row stays `over` above the water beside it, which stands higher upstream: seed 11)
+      const s = riverSample(run, x, z)!;
+      if (s.dist > s.halfWidth && s.dist < s.halfWidth + 1) h = Math.max(h, s.surfaceY + N.over);
       if (h < t.heights[i] - 1e-6) (t.heights[i] = h), edited.includes(i) || edited.push(i);
     }
   // (what stood on ground that moved: judged by the ground under it, so a plant on an untouched bank beside the filled bed stays)

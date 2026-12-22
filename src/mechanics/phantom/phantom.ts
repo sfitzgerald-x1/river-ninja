@@ -1774,10 +1774,13 @@ export class PhantomActor implements EnemyActor, Hunter {
   private noticed(ctx: SimContext): boolean {
     return ctx.time - (NOTICED_AT.get(this.noticeKey()) ?? -Infinity) <= NOTICED_WITHIN + 1e-9;
   }
-  /** (WHITE_ARRIVAL) does the switch govern this one? Hunters and the ambushers of the roads. NOT a white with a court of its own
-   *  (`ambush.leash`): its place, its return and its clocks stay as its court was measured (the Mechanics Lead, 2026-12-22). */
+  /** (WHITE_ARRIVAL) does the switch govern this one? The whites (spawned with `ambush`): hunters and the ambushers of the roads. NOT a
+   *  white with a court of its own (`ambush.leash`): its place, its return and its clocks stay as its court was measured (the Mechanics
+   *  Lead, 2026-12-22). And no ordinary phantom, whose marks are drawn: the Hollow Ronin's escorts, a squad's own.
+   *  LATER (the user, 2026-12-22: no attack warning is painted on the ground, for every enemy): the day an ordinary phantom's arrival mark
+   *  goes, it needs this too, for the reason the whites do. Its own change, with the Hollow Ronin's fight measured again. */
   get arrivesInView(): boolean {
-    return WHITE_ARRIVAL.inView && !this.ambush?.leash;
+    return WHITE_ARRIVAL.inView && !!this.ambush && !this.ambush.leash;
   }
   /** (WHITE_ARRIVAL) so it was when its strike was decided: as it vanished for it, or as its hold chose its return. */
   private strikeNoticed = false;

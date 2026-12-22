@@ -51,9 +51,9 @@ const circle = (t: number): Where => {
   return { pos: at(Math.sin(u) * 6, 0, -10 + Math.cos(u) * 6), vel: at(Math.cos(u) * 4.2, 0, -Math.sin(u) * 4.2) };
 };
 /** one sleeping hunter at (0, 0, 0) and `n` posted enemies alert to him; they stand by, the first falls at `falls` s */
-function camp(n: number, falls: number, post = at(0, 0, 0)) {
-  const f = huntField({ spacing: 0, nest: false, pair: false, glade: false, lone: [post] }) as B;
-  const posts = Array.from({ length: n }, (_, i) => at(post.x + 13 + i, 0, post.z + 3)), ids = posts.map((_, i) => 9500 + i);
+function camp(n: number, falls: number, post = at(0, 0, 0), glade = false, far = 0) {
+  const f = huntField({ spacing: 0, nest: false, pair: false, glade, lone: [post] }) as B;
+  const posts = Array.from({ length: n }, (_, i) => at(post.x + 13 + far + i, 0, post.z + 3)), ids = posts.map((_, i) => 9500 + i);
   posts.forEach((q, i) => f.level.spawns.enemies.push({ id: ids[i], kind: 'ninja', pos: q, yaw: 0, groupId: 9000 + i }));
   const guards = (w: B) =>
     posts.map((q, i) => {
@@ -70,12 +70,12 @@ function camp(n: number, falls: number, post = at(0, 0, 0)) {
   return { f, guards, onHim, skip: new Set(ids) };
 }
 /** he strikes the sleeper from 10 m at 0.2 s and again on EVERY step until `until`, standing (or as `plan` says) */
-function struck(n: number, falls: number, seconds: number, activation: boolean, plan?: (t: number) => Where, post?: Vec3, until = Infinity) {
-  const k = camp(n, falls, post), start = plan ? plan(0).pos : at(0, 0, -10), pl = new Puppet(start) as B;
+function struck(n: number, falls: number, seconds: number, activation: boolean, plan?: (t: number) => Where, post?: Vec3, until = Infinity, glade = false, far = 0) {
+  const k = camp(n, falls, post, glade, far), start = plan ? plan(0).pos : at(0, 0, -10), pl = new Puppet(start) as B;
   Object.assign(pl, { hpNow: 9999, plan: plan ?? (() => ({ pos: start })) });
   const w = huntWorld(k.f.level, pl, { activation, skip: k.skip }) as B, gs = k.guards(w), h = w.hunters[0];
   const up = pl.update.bind(pl), hits: number[] = [], tells: number[] = [], cuts: number[] = [];
-  let most = 0;
+  let most = 0, broken = 0;
   pl.update = (c: B) => {
     up(c);
     const hp = h.hp();
@@ -84,8 +84,13 @@ function struck(n: number, falls: number, seconds: number, activation: boolean, 
   };
   w.sim.events.on('enemyTelegraph', (e: B) => e.enemyId === h.id && tells.push(w.sim.time));
   w.sim.events.on('swipe', (e: B) => e.ownerId === h.id && cuts.push(w.sim.time));
-  w.run(seconds, undefined, () => void (most = Math.max(most, k.onHim(w, gs))));
-  return { hits, tells, cuts, most, role: h.huntRole(), owed: w.ctl()?.owed ?? null };
+  w.run(seconds, undefined, () => {
+    most = Math.max(most, k.onHim(w, gs));
+    // (his hit itself breaks the truce for its 4 s: from then on)
+    const c = w.ctl() as B;
+    if (hits.length && w.sim.time > hits[0] + 4.1 && c?.inGlade(pl) && c.truceBroken(w.sim.time)) broken++;
+  });
+  return { broken, hits, tells, cuts, most, role: h.huntRole(), owed: w.ctl()?.owed ?? null };
 }
 const CAMP = at(0, 0, -10), s = (q: number) => q.toFixed(2);
 
@@ -239,12 +244,72 @@ describe('THE HUNT PAUSES FOR OTHER ENEMIES', () => {
         expect(r.tells[0]).toBeLessThanOrEqual(11);
       }, T);
 
+      it('70 s of it: the debt neither lapses nor lets him strike it; the first of the five falls, and it is paid', () => {
+        const r = struck(5, 70, 75, activation, undefined, undefined, 69.9);
+        expect([r.hits.length, r.most, r.tells.filter((x) => x < 70).length]).toEqual([1, 5, 0]);
+        expect(r.tells[0]).toBeLessThanOrEqual(73);
+      }, T);
+
+      it('the fifth joins in as its warning is open: that warning runs its course, and nothing opens after it', () => {
+        const k = camp(5, Infinity), pl = new Puppet(at(0, 0, -10)) as B;
+        Object.assign(pl, { hpNow: 9999, plan: () => ({ pos: at(0, 0, -10) }) });
+        const w = huntWorld(k.f.level, pl, { activation, skip: k.skip }) as B, gs = k.guards(w), h = w.hunters[0], up = pl.update.bind(pl);
+        let told = Infinity, cut = Infinity, after = 0, fifth = false, most = 0, hurtInRecovery = 0;
+        gs[4].awareness = () => (fifth ? 'alert' : 'unaware');
+        const strike = (c: B) => deliverHit(c, h, makeHit(pl, h, { kind: 'shuriken' as never, damage: 1, knockback: 0 }));
+        pl.update = (c: B) => {
+          up(c);
+          fifth ||= c.time > told + 0.2;
+          if (c.time >= 0.2 - 1e-6 && c.time < 0.215) strike(c);
+          // (after its cut it stands there and can be struck, demoted or not)
+          if (c.time > cut + 0.2 && c.time < cut + 0.3) hurtInRecovery += Number(strike(c).applied);
+        };
+        w.sim.events.on('enemyTelegraph', () => (told === Infinity ? (told = w.sim.time) : after++));
+        w.sim.events.on('swipe', (e: B) => e.ownerId === h.id && cut === Infinity && (cut = w.sim.time));
+        w.run(20, undefined, () => void (most = Math.max(most, gs.filter((g: B) => g.awareness() === 'alert').length + Number(h.huntRole() === 'striker'))));
+        expect(most).toBe(5);
+        expect(hurtInRecovery).toBeGreaterThan(0);
+        expect(told).toBeLessThan(4);
+        expect(cut - told).toBeGreaterThanOrEqual(0.79);
+        expect(cut - told).toBeLessThan(1.2);
+        expect([after, h.huntRole()]).toEqual([0, 'shadow']);
+      }, T);
+
       it('with four on him it answers at once', () => {
         const r = struck(4, Infinity, 6, activation, undefined, undefined, 0.215);
         console.log(`[pause] four on him, activation ${activation}: struck at ${r.hits.map(s).join(' ')}, warned ${r.tells.map(s).join(' ')}, at most ${r.most} on him`);
         expect(r.tells[0]).toBeLessThanOrEqual(3.2);
         expect(r.cuts.length).toBeGreaterThan(0);
         expect(r.most).toBeLessThanOrEqual(5);
+      }, T);
+
+      it('he takes the debt into the glade, five on him: 60 s there, one of them falls meanwhile: no warning, the truce whole; out again with four, it is paid', () => {
+        // (past the sleeper at 5 m/s into the glade, there from 6 s to 66 s; one of the five falls at 40 s; out again by 71 s)
+        const z = (t: number) => (t < 1 ? 20 : t < 6 ? 20 + (t - 1) * 5 : t < 66 ? 45 : Math.max(20, 45 - (t - 66) * 5));
+        const plan = (t: number): Where => ({ pos: at(4, 0, z(t)), vel: at(0, 0, (t >= 1 && t < 6) ? 5 : t >= 66 && t < 71 ? -5 : 0) });
+        const r = struck(5, 40, 76, activation, plan, at(0, 0, 29), 0.215, true);
+        console.log(`[pause] the debt and the glade, activation ${activation}: struck at ${r.hits.map(s).join(' ')}, truce broken there on ${r.broken} steps, warned ${r.tells.map(s).join(' ')}, cut ${r.cuts.map(s).join(' ')}`);
+        expect([r.hits.length, r.broken, r.most]).toEqual([1, 0, 5]);
+        expect(r.tells[0]).toBeGreaterThanOrEqual(66 + Math.sqrt(8 * 8 - 4 * 4) / 5 - 1e-6); // (he crosses the glade's edge, 8 m, on his line at x 4)
+        expect(r.tells[0]).toBeLessThan(72);
+        expect(r.cuts[0] - r.tells[0]).toBeGreaterThanOrEqual(0.79);
+      }, T);
+
+      it('the reviewer\u2019s case: they are posted far off (no 8 s), he steps into the glade at once, one falls at 1.1 s while his own hit still holds the truce open: not collected there', () => {
+        const z = (t: number) => (t < 0.3 ? 36.5 : t < 1 ? 36.5 + (t - 0.3) * 5 : t < 20 ? 40 : Math.max(30, 40 - (t - 20) * 5));
+        const r = struck(5, 1.1, 30, activation, (t) => ({ pos: at(4, 0, z(t)), vel: at(0, 0, 0) }), at(0, 0, 29), 0.215, true, 45);
+        console.log(`[pause] far posts, into the glade at once, activation ${activation}: struck at ${r.hits.map(s).join(' ')}, warned ${r.tells.map(s).join(' ')}`);
+        expect([r.hits.length, r.broken]).toEqual([1, 0]);
+        expect(r.tells[0]).toBeGreaterThanOrEqual(20 + (40 - (45 - Math.sqrt(48))) / 5 - 1e-6);
+        expect(r.tells[0]).toBeLessThan(24);
+      }, T);
+
+      it('from outside the bounds, five on him: his hit does not land, nobody wakes; with four it does, and it answers him', () => {
+        const from = (n: number) => struck(n, Infinity, 6, activation, () => ({ pos: at(0, 0, -96) }), at(0, 0, -88), 0.215);
+        const five = from(5), four = from(4);
+        expect([five.hits.length, five.tells.length, five.role]).toEqual([0, 0, 'asleep']);
+        expect(four.hits.length).toBe(1);
+        expect(four.tells.length).toBeGreaterThan(0);
       }, T);
 
       it('the debt lapses as he leaves the bounds: it goes home and never strikes, also once there is room', () => {

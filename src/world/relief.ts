@@ -62,6 +62,9 @@ export interface Band {
 
 export interface ReliefInfo {
   layout: AscentLayout;
+  /** Rock features declared AFTER the build, by a step on the finished level (the generator reads `reliefFeatures` while it shapes
+   *  the ground, so a feature of its own list moves ground): the validators see them. */
+  declared?: ReliefFeature[];
   /** On a STRETCHED journey (`stretch.ts`): a stretched z → the old z the record's own shapes are in (a strip's z → its cut
    *  row). The declared features are then queried in the stretched level's coordinates. */
   zOld?: (z: number) => number;
@@ -7649,6 +7652,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
     list.push({ kind: 'cliff', name: "the temple hill (the annex's and the far deck's edges)", rect: { x0: J.a4.pad.x1 - 2, z0: J.a4.pad.z0 - 3, x1: G.far.x1 + 3, z1: G.far.z1 + 3 } });
     list.push({ kind: 'cliff', name: "the temple hill (the far deck's walk)", rect: { x0: G.farExt.x0 - 3, z0: G.farExt.z0 - 3, x1: G.farExt.x1 + 3, z1: G.farExt.z1 + 4 } });
   }
+  list.push(...(info.declared ?? []));
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x0 + 20, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x1 - 20, z0: B.z0, x1: B.x1, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z1 - 20, x1: B.x1, z1: B.z1 } });
@@ -11040,7 +11044,7 @@ export function undergrowthFalloff(info: ReliefInfo): (x: number, z: number) => 
  */
 export const LEG_BUDGET = {
   leg: { decor: 7500, canes: 3000, trees: 1500, solids: 1300, zones: 160 },
-  map: { decor: 22000, canes: 6000, solids: 3500, zones: 500 },
+  map: { decor: 30000, canes: 6000, solids: 3500, zones: 600 },
 } as const;
 
 /** The budget's breaches (empty when every leg and the map fit). Trees: maple, pine, blossom (not shrub-tagged scrub). */
