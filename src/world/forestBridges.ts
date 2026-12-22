@@ -6,8 +6,7 @@
 // The banks are the terrain coder's: flat for 3 m beyond each end, at the deck's height. A deck that does not span the water with
 // `BEARING` m on dry ground at each end is an error, not a short bridge.
 // The trails that cross them are the forest's (`forestHunt.design.ts`): no path here. Call after the valley's ground is shaped.
-import type { Crossing, Level, Solid } from '../core/contract';
-import type { Box3 } from '../core/math';
+import type { Level, Solid } from '../core/contract';
 import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
 import type { StretchRecord } from './stretch';
@@ -94,16 +93,13 @@ export function addForestBridges(level: Level, bridges: readonly ForestBridge[] 
 }
 
 /**
- * THE BROKEN BRIDGE over the gorge above the cliff (the user: it "can only be crossed with a jump plus Phase, over a broken
- * bridge"). One plank deck along x with a piece gone, level from end to end. From the EAST, the side he comes from: the east half
+ * THE BROKEN BRIDGE over the gorge above the cliff (the user's collapsed bridge). One plank deck along x with a piece gone, level from end to end. From the EAST, the side he comes from: the east half
  * out past its rim, the gap, the west half in to its rim.
  *  - THE GAP IS NEAR THE EAST RIM (the forest owner): the open west rim is then out of any jump from the east half, and the only
  *    thing in reach is the west half's own end.
- *  - THE GAP ALONE IS NO LOCK: he can jump it without Phase. THE SPRAY locks it: a thin sheet of boundary water standing in the gap,
- *    thrown up from the river. Whatever touches it is set back, unhurt, on the side it came from; a Phase step moves him past it in
- *    one go. It is wide enough that no jump goes round its ends, and high enough that none goes over it (the movement coder).
+ *  - IT IS NO LOCK: he jumps the gap with a run and two jumps, no power needed. (A wall of spray stood in it for a day, passed only by
+ *    a Phase step: 56fa153e. The user could not tell how to cross, so it went.)
  *  - `reach` and `gap` are its two lengths; the west half takes what they leave. Both rims are read from the finished ground.
- *  - `Level.crossings` tells the hint and the drawing where it all is (the contract's `Crossing`).
  *  - NOTHING ELSE: no pier, no posts, no rails, no struts. Anything beside or under the gap is a wall to run along or a foothold.
  * Two pieces a half: the sound planks (`bridge-span`) and the snapped end (`broken-bridge`, the last `SNAPPED` m, toward the gap),
  * touching, of one width and top: World Art draws the break from that. Neither is a 'bridge': that tag's rule is a deck that spans
@@ -116,46 +112,18 @@ export interface BrokenBridge {
   /** how far the east half reaches past its rim */
   reach: number;
   gap: number;
-  /** the sheet of spray: its near face from the east half's end, its thickness, its width along z, and its top over the decks */
-  spray: { out: number; thick: number; width: number; over: number };
-  /** the crossing's jump going west, for its record: his feet, as [m west of the east half's end, m over the deck] */
-  jump: {
-    /** from the take-off (short of the end: below 0) up to where the Phase step starts */
-    rise: readonly (readonly [number, number])[];
-    /** where the step ends: past the spray; his own fall takes him on to the west half */
-    to: readonly [number, number];
-  };
 }
-/** THE CROSSING AS DECIDED (the captain, 2026-12-22, on the movement coder's measurements: `shots/gorge-spray.md` in his worktree).
- *  - `reach` + `gap` puts the west half's end at x 80: NO FURTHER EAST without the movement coder. The highest ground by the
- *    bridge's east end, (111, 696), 0.8 m over the decks, is a jump without Phase 0.8 … 1.4 m short of it (the terrain coder, 12
- *    seeds).
- *  - THE SPRAY stands off-centre, just `SPRAY_CLEAR` m from the west half, so that going west he meets it after the top of his
- *    jump: in the middle of the gap, who misses the trail's flare makes it 12 % of the time. 33 m is wide enough THERE; nearer the
- *    east half it has to be wider (37 m in the middle).
- *  - THE JUMP is an ordinary run: a sprint, a jump 1.2 m before the end, a second at its top, one Phase step pressed mid-window.
- *    Going back east is another move, with no hint: the step at the deck's edge, then the two jumps. */
+/** The lengths are the forest owner's (07:55 UTC) */
 export const BROKEN_BRIDGE: BrokenBridge = {
   z: 691,
   width: 4,
   reach: 8,
   gap: 14,
-  spray: { out: 10.7, thick: 0.3, width: 37, over: 11.2 },
-  jump: {
-    rise: [[-1.2, 0], [-1, 0.2], [-0.2, 0.9], [0.7, 1.4], [1.5, 1.8], [2.4, 2.1], [3.2, 2.2], [4, 2.4], [4.9, 2.9], [5.7, 3.4], [6.5, 3.7], [7.4, 3.8], [8, 3.8]],
-    to: [14.1, 3.8],
-  },
 };
 const SNAPPED = 2.4;
 const BROKEN_THICK = 0.47;
 /** of each half on its bank */
 const ON_BANK = 1.5;
-/** the raised ground's south edge (the cliff's first raised row but one) and the fortress wall's far side, for `Crossing.beyond` */
-const BEYOND = { south: 660, wall: 752, /** behind the wall: short of the upper river (its west bank: x 67.8 and east of it) and of the spray's line */ east: 66 };
-/** the crossing's id */
-export const GORGE_CROSSING = 1;
-/** the sheet stands at least this far from both halves (the contract's `Crossing.curtain`) */
-export const SPRAY_CLEAR = 3;
 const BROKEN_GROUP = 9640;
 
 export interface BuiltBrokenBridge {
@@ -168,7 +136,6 @@ export interface BuiltBrokenBridge {
   solids: number[];
   /** how far the deck stands over the ground just behind each half */
   steps: { west: number; east: number };
-  crossing: Crossing;
 }
 export const BROKEN_BRIDGE_OF = new WeakMap<Level, BuiltBrokenBridge>();
 
@@ -206,43 +173,6 @@ export function addBrokenBridge(level: Level, rims: { east: number }, b: BrokenB
   // (what grew where the halves stand goes)
   const on = (p: { x: number; z: number }) => p.z > z0 - 1 && p.z < z1 + 1 && ((p.x > west.bank - 1 && p.x < west.end + 1) || (p.x > east.end - 1 && p.x < east.bank + 1));
   clearUnder(level, on, rec);
-
-  // THE SPRAY, from the water (under it the gorge's own boundary water does the same) to `over` m above the decks
-  const mm = (v: number) => Math.round(v * 1000) / 1000;
-  const face = mm(east.end - b.spray.out);
-  const behind = mm(face - b.spray.thick);
-  if (Math.min(b.spray.out, behind - west.end) < SPRAY_CLEAR) throw new Error(`the broken bridge: the spray at x ${face} stands less than ${SPRAY_CLEAR} m from a half`);
-  const curtain: Box3 = { min: { x: behind, y: 0, z: b.z - b.spray.width / 2 }, max: { x: face, y: top + b.spray.over, z: b.z + b.spray.width / 2 } };
-  const water = new PhysicsWorld(level).waterAt((curtain.min.x + curtain.max.x) / 2, b.z);
-  if (!water) throw new Error(`the broken bridge: no water under the spray at x ${face}`);
-  curtain.min.y = water.surfaceY;
-  const zone = level.zones.reduce((m, q) => Math.max(m, q.id), 0) + 1;
-  if (rec) (rec.replaced ??= []).push({ kind: 'zone', id: zone, by: BY, added: true });
-  level.zones.push({ leg: 4, id: zone, kind: 'deepWater', box: structuredClone(curtain), tag: 'spray' });
-
-  // THE RECORD
-  const ground = (x0: number, x1: number): Box3 => ({ min: { x: x0, y: top - 0.5, z: z0 }, max: { x: x1, y: top + 3, z: z1 } });
-  const at = ([d, up]: readonly [number, number]) => ({ x: east.end - d, y: top + up, z: b.z });
-  const rise = b.jump.rise.map(at);
-  const crossing: Crossing = {
-    id: GORGE_CROSSING,
-    power: 'phase',
-    near: ground(east.end, east.bank),
-    landing: ground(west.bank, west.end),
-    rise,
-    step: { from: at(b.jump.rise[b.jump.rise.length - 1]), to: at(b.jump.to) },
-    lipY: top,
-    curtain,
-  };
-  // (past the crossing: the raised ground west of the gorge, and all that lies behind the fortress wall; a run that resumes there
-  //  has crossed. East of the gorge, south of the wall, he has not)
-  const E = level.bounds;
-  const low = top - 6;
-  crossing.beyond = [
-    { min: { x: E.min.x, y: low, z: BEYOND.south }, max: { x: west.bank, y: E.max.y, z: BEYOND.wall } },
-    { min: { x: E.min.x, y: low, z: BEYOND.wall }, max: { x: BEYOND.east, y: E.max.y, z: E.max.z } },
-  ];
-  (level.crossings ??= []).push(crossing);
   const built: BuiltBrokenBridge = {
     east,
     west,
@@ -250,7 +180,6 @@ export function addBrokenBridge(level: Level, rims: { east: number }, b: BrokenB
     top,
     solids,
     steps: { west: top - t.height(west.bank - 0.3, b.z), east: top - t.height(east.bank + 0.3, b.z) },
-    crossing,
   };
   BROKEN_BRIDGE_OF.set(level, built);
   return built;
