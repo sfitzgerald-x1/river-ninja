@@ -7,11 +7,12 @@
 //   const level = buildJourney(1); level.spawns.enemies = [];
 //   for (const [name, pts] of Object.entries(SKIP_ROUTES)) for (let n = 0; n < 10; n++)
 //     for (const phase of [false, true]) expect(skipRun(level, pts, n, phase).past, name).toBeNull();
-import type { Action, Level } from '../../../core/contract';
+import type { Action, Level, Solid } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
 import { BarredGates } from '../../../core/barredGates';
-import type { Vec3 } from '../../../core/math';
+import { Rng, type Vec3 } from '../../../core/math';
 import { Sim } from '../../../core/sim';
+import { createCombatKit } from '../../../mechanics/combat';
 import { createPlayer } from '../../../mechanics/player';
 import { phaseKit } from '../../../mechanics/player/jumpkit';
 import { inp } from '../../../mechanics/player/testkit';
@@ -57,4 +58,77 @@ export function skipRun(level: Level, pts: [number, number][], n: number, phase 
     if (Math.hypot(pts[i][0] - p.pos.x, pts[i][1] - p.pos.z) < 1.2 && i < pts.length - 1) i++;
   }
   return { past: null, at: { ...p.pos }, seconds: k * FIXED_DT, jumps };
+}
+
+// ——— THE LAST STAIRWELL'S WALL (the captain's and the lead's word: past the stair there is no way but the stair) ———
+// The real player with his real sword, from a random place of each start, plays random runs, turns, jumps, wall-kicks and dashes (and
+// attacks, and Phase, where asked); the second half of the tries are small changes to the best so far (the highest his feet came beside
+// the wall). A try is OVER when he stands beyond the wall, on the second flight or the top landing, never having come in by the stair's own
+// opening on the middle landing (z 924, east of the wall).
+
+/** [x0, x1, z0, z1, the height his feet are dropped from] */
+export const WELL_STARTS: Record<string, [number, number, number, number, number]> = {
+  floor: [-32.2, -28.3, 909, 918.6, 73.5],
+  'floor south of the landing': [-32, -22.6, 904.2, 908.3, 73.5],
+  'ledge by the court wall': [-22.75, -22.36, 904.8, 908.3, 77.5],
+  'first flight, halfway': [-32.2, -28.2, 920.8, 922.2, 75],
+  'first flight, its head': [-32.2, -28.2, 922.9, 925, 76],
+  'middle landing': [-27.2, -22.5, 924.5, 927.6, 76],
+};
+interface WellTry { x: number; z: number; sprint: boolean; heads: [number, number][]; jumps: [number, number][]; dash: number; attacks: [number, number][]; steps: number[] }
+export interface WellResult { tries: number; over: number; highest: number; first: string }
+export const wellWall = (L: Level): Solid[] => L.solids.filter((s) => s.tag === 'stair-partition');
+
+const beyond = (p: Vec3) => p.x > -27.6 && p.x < -21.95 && p.z > 909 && p.z < 924 && p.y > 74.9;
+function playWell(sim: Sim, s: WellTry, from: number, phase: boolean): { over: boolean; high: number; at: Vec3 } {
+  const kit = createCombatKit();
+  if (phase) kit.combat.ab.grant('phase');
+  const p = createPlayer({ spawn: { x: s.x, y: sim.physics.groundHeight(s.x, s.z, from).y + 0.02, z: s.z }, yaw: s.heads[0][1], combat: kit.combat });
+  sim.actors = [];
+  sim.add(p);
+  let yaw = s.heads[0][1], high = 0, was = { ...p.pos }, inside = false, byStair = false, stood = 0, held = 0;
+  for (let n = 0; n < 170; n++) {
+    for (const [t, h] of s.heads) if (n === t) yaw = h;
+    const down: Action[] = s.sprint ? ['forward', 'sprint'] : ['forward'], pressed: Action[] = [], released: Action[] = [];
+    for (const [t, h] of s.jumps) { if (n === t) pressed.push('jump'); if (n >= t && n < t + h) down.push('jump'); }
+    if (n === s.dash) pressed.push('dodge');
+    if (s.attacks.some(([a, b]) => n >= a && n < b)) { if (!held++) pressed.push('attack'); down.push('attack'); } else if (held) { released.push('attack'); held = 0; }
+    if (s.steps.includes(n)) pressed.push('ability3');
+    sim.step(inp({ yaw, down, pressed, released, held: { attack: held * FIXED_DT } }), FIXED_DT);
+    const q = p.pos, now = beyond(q);
+    if (now && !inside && was.z >= 924 && was.x + ((q.x - was.x) * (was.z - 924)) / (was.z - q.z) > -27.6) byStair = true;
+    inside = now;
+    stood = now && !byStair && p.motor.grounded ? stood + 1 : 0;
+    if (stood >= 3) return { over: true, high, at: { ...q } };
+    if (!now && ((q.x <= -27.6 && q.x > -28.6 && q.z > 908 && q.z < 924) || (q.z <= 909 && q.z > 907.9 && q.x > -28.6 && q.x < -21.9))) high = Math.max(high, q.y);
+    was = { ...q };
+  }
+  return { over: false, high, at: { ...p.pos } };
+}
+/** `tries` from one start; stops at nothing: every try is played. The level must have no enemies. */
+export function searchWell(L: Level, start: string, tries: number, o: { attacks?: boolean; phase?: boolean } = {}): WellResult {
+  const [x0, x1, z0, z1, from] = WELL_STARTS[start], r = new Rng(0x9a1 + Math.round(x0 * 7 + z0 * 13)), sim = new Sim(L), E = Math.PI / 2;
+  const u = (a: number, b: number) => r.range(a, b), ri = (a: number, b: number) => Math.floor(u(a, b + 1)), cl = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v)), j = (v: number, d: number) => Math.max(0, v + ri(-d, d));
+  const head = () => { const k = r.next(); return (k < 0.45 ? E : k < 0.75 ? -E : k < 0.87 ? 0 : Math.PI) + u(-0.6, 0.6); };
+  const random = (): WellTry => {
+    const heads: [number, number][] = [[0, head()]], jumps: [number, number][] = [], attacks: [number, number][] = [];
+    for (let t = ri(8, 50), k = ri(0, 3); k > 0; k--) { heads.push([t, head()]); t += ri(6, 45); }
+    for (let t = ri(2, 30), k = ri(1, 4); k > 0; k--) { jumps.push([t, ri(4, 30)]); t += ri(7, 40); }
+    if (o.attacks) for (let t = ri(0, 40), k = ri(1, 3); k > 0; k--) { const h = r.next() < 0.7 ? ri(14, 45) : ri(1, 5); attacks.push([t, t + h]); t += h + ri(2, 25); }
+    return { x: u(x0, x1), z: u(z0, z1), sprint: r.next() < 0.6, heads, jumps, dash: r.next() < 0.4 ? ri(8, 100) : -1, attacks, steps: o.phase && r.next() < 0.7 ? [ri(5, 60), ri(40, 110)] : [] };
+  };
+  const nudge = (s: WellTry): WellTry => ({
+    x: cl(s.x + u(-0.5, 0.5), x0, x1), z: cl(s.z + u(-0.5, 0.5), z0, z1), sprint: s.sprint,
+    heads: s.heads.map(([t, h], i) => [i ? j(t, 3) : 0, h + u(-0.15, 0.15)]), jumps: s.jumps.map(([t, h]) => [j(t, 3), Math.max(3, h + ri(-4, 6))]),
+    dash: s.dash < 0 ? (r.next() < 0.1 ? ri(8, 100) : -1) : j(s.dash, 4), attacks: s.attacks.map(([a, b]) => { const q = j(a, 3); return [q, Math.max(q + 1, b + ri(-3, 3))]; }), steps: s.steps.map((t) => j(t, 4)),
+  });
+  const best: { v: number; s: WellTry }[] = [], out: WellResult = { tries, over: 0, highest: 0, first: '' };
+  for (let i = 0; i < tries; i++) {
+    const s = i < tries / 2 ? random() : nudge(best[ri(0, best.length - 1)].s), q = playWell(sim, s, from, !!o.phase);
+    if (q.over) { out.over++; out.first ||= `try ${i + 1}, to (${q.at.x.toFixed(1)}, ${q.at.y.toFixed(1)}, ${q.at.z.toFixed(1)}): ${JSON.stringify(s, (_, v) => (typeof v === 'number' ? +v.toFixed(2) : v))}`; } else out.highest = Math.max(out.highest, q.high);
+    best.push({ v: q.over ? 1000 : q.high, s });
+    best.sort((a, b) => b.v - a.v);
+    best.length = Math.min(best.length, 12);
+  }
+  return out;
 }
