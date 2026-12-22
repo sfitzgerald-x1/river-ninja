@@ -160,7 +160,9 @@ export class Wanderer {
       const spread = ready ? (1 - low) * (1 - slash) : 0;
       const tuck = hop ? Math.sin(Math.PI * step) * (a === 'jump' ? 1 : 0.43) : 0;
       r.scene.position.x += 0.16 * this.steps.sway;
-      r.scene.position.y += 0.23 * Math.abs(this.steps.sway) - 0.042 * this.steps.moving - 0.048 * sprint;
+      // Only the airborne chase rises and falls. In guard the knees absorb
+      // the stride and the hat travels at a steady height.
+      r.scene.position.y += (0.23 * Math.abs(this.steps.sway) - 0.026) * sprint - 0.064 * this.steps.moving;
       r.scene.position.y += 0.067 * high - 0.128 * wind;
       r.scene.position.x += 0.102 * side;
       r.scene.position.y -= 0.205 * low + 0.101 * slash + 0.08 * stagger + 0.089 * back + 0.074 * spread + 0.166 * press;
@@ -178,7 +180,7 @@ export class Wanderer {
       }
       // Turn the UAL pelvis under a counter-rotated spine. Restore both
       // local rotations after posing: the next animation sample is absolute.
-      const bearing = this.steps.heading * (1 - brake);
+      const bearing = this.steps.heading * (1 - brake) + (walk && !chasing ? this.steps.hipLead(v) : 0);
       const pelvis = hips.parent!, spine = r.parts.chest.parent!;
       if (bearing) {
         this.pelvisRest.copy(pelvis.quaternion);

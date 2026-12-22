@@ -12,6 +12,7 @@ export class WandererSteps {
   private swing = -1;
   private elapsed = 0;
   private duration = 0;
+  private reach = 0;
   private valid = false;
   private wide = false;
   private takeoff = 0;
@@ -61,7 +62,7 @@ export class WandererSteps {
     this.last.copy(pos);
     for (let i = 0; i < 2; i++) {
       const sign = i ? 1 : -1;
-      const x = sign * (.13 + (wide ? .336 : .181)*(1-this.moving));
+      const x = sign * (.105 + (wide ? .361 : .206)*(1-this.moving));
       const z = -sign * (wide ? .19 : .1)*(1-this.moving);
       this.rest[i].set(pos.x + c*x + s*z, bearing + sign*(0.4-0.33*this.moving), pos.z + c*z - s*x);
       if (!this.valid) this.feet[i].copy(this.rest[i]);
@@ -83,8 +84,12 @@ export class WandererSteps {
       this.from.copy(this.feet[this.swing]);
       this.takeoff = this.flight;
       this.elapsed = 0;
-      const reach = wide ? .58 : .65;
-      this.duration = Math.max(.155*sprint, clamp(reach / Math.max(speed, .1), .084, .29));
+      // Two gliding steps in half a second at 3.4 m/s. Use a shorter
+      // pickup from rest, then use the full reach on each transfer.
+      const glide = (1 - sprint) * (1 - smoothstep(4, 5.5, speed));
+      this.reach = 0.65 + glide * (wide ? 0.15 : 0.21);
+      const pickup = this.previous < 0 ? Math.min(this.reach, 0.49) : this.reach;
+      this.duration = Math.max(0.155 * sprint, clamp(pickup / Math.max(speed, 0.1), 0.084, 0.32));
     }
     this.elapsed += dt;
     // A sharp reversal can leave the old support on the wrong side of
@@ -93,7 +98,7 @@ export class WandererSteps {
     const t = !sprint && lag > .56 ? 1 : Math.min(1, this.elapsed / this.duration);
     const mix = smoothstep(0, 1, t);
     const foot = this.feet[this.swing], target = this.rest[this.swing];
-    const ahead = Math.min((wide ? .29 : .33) / Math.max(.001, speed), .5*this.duration) / dt;
+    const ahead = Math.min(this.reach * 0.5, speed * 0.16) / (Math.max(0.001, speed) * dt);
     // Limit the change to the projected landing when velocity reverses
     // partway through a step. The support point never follows this lead.
     this.lead.lerp(this.restLead.set(dx*ahead, 0, dz*ahead), this.elapsed === dt ? 1 : 1 - Math.exp(-15*dt));
@@ -101,8 +106,11 @@ export class WandererSteps {
     // stretched back all the way to the previous 12 m/s takeoff point.
     this.from.x += sprint * dx;
     this.from.z += sprint * dz;
-    foot.x = this.from.x + mix * (target.x + this.lead.x - this.from.x);
-    foot.z = this.from.z + mix * (target.z + this.lead.z - this.from.z);
+    // Aim for the future landing, not a point moving under the hips.
+    // The rear leg can push through and decelerate into a still plant.
+    const remaining = (1 - sprint) * (1 - t) * this.duration / dt;
+    foot.x = this.from.x + mix * (target.x + remaining*dx + this.lead.x - this.from.x);
+    foot.z = this.from.z + mix * (target.z + remaining*dz + this.lead.z - this.from.z);
     foot.y = this.from.y + mix * angleDiff(this.from.y, target.y);
     const arc = Math.sin(Math.PI*t);
     this.lift = arc * (.074 + .012*Math.min(4,speed) + .17*sprint) + this.takeoff*.26*(1-mix);
@@ -122,6 +130,14 @@ export class WandererSteps {
       this.previous = this.swing;
       this.swing = -1;
     }
+  }
+
+  // Let the belt follow the leading thigh. Measuring the actual separation
+  // keeps this continuous through changes of lead and direction.
+  hipLead(v: CharacterView) {
+    const angle = v.yaw + this.heading;
+    const dx = this.feet[0].x - this.feet[1].x, dz = this.feet[0].z - this.feet[1].z;
+    return 0.13 * this.moving * clamp(dx*Math.sin(angle) + dz*Math.cos(angle), -1, 1);
   }
 
   ankle(i: number, v: CharacterView, goal: T.Vector3) {

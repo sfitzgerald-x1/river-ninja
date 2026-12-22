@@ -356,6 +356,32 @@ it('turns the legs into a long circling stride without turning the sword off tar
   rig.dispose();
 });
 
+it.each([30, 60, 120])('glides at 3.4 m/s for about half a second per pair of steps at %i Hz', (hz) => {
+  const rig = new Rig(library, 'ninja', 'wanderer');
+  const pos = new Vector3(), vel = new Vector3(), up = new Vector3(0, 1, 0);
+  const contacts: number[] = [];
+  let min = Infinity, max = -Infinity, above = false;
+  for (let i = 0; i < 2 * hz; i++) {
+    const yaw = -0.68 * i / hz;
+    vel.set(3.4, 0, 0).applyAxisAngle(up, yaw);
+    pos.addScaledVector(vel, 1 / hz);
+    const { height } = sample(rig, 'walk', 0, { guard: 'deflect', pos, vel, yaw }, 1 / hz);
+    const raised = rig.parts.footL.parent!.matrixWorld.elements[13] > 0.16;
+    if (above && !raised) contacts.push(i / hz);
+    above = raised;
+    min = Math.min(min, height);
+    max = Math.max(max, height);
+  }
+  expect(max - min).toBeLessThan(0.02);
+  expect(contacts.length).toBeGreaterThanOrEqual(3);
+  for (let i = 1; i < contacts.length; i++) {
+    const cycle = contacts[i] - contacts[i - 1];
+    expect(cycle).toBeGreaterThan(0.45);
+    expect(cycle).toBeLessThan(0.6);
+  }
+  rig.dispose();
+});
+
 it('chases low with the katana sheathed, brakes and settles without redrawing', () => {
   const rig = new Rig(library, 'ninja', 'wanderer');
   const pos = new Vector3(), vel = new Vector3();
