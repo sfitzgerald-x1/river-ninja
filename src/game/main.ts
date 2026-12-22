@@ -96,7 +96,7 @@ const saved = loaded && provenWins(loaded, level);
 const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
 const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
 const groups = fortGroups(level, loadSpawns);
-const shrineTracker = new ShrineTracker(shrinesOf(level));
+const shrineTracker = new ShrineTracker(shrinesOf(level), sim.physics); // (the physics' dynamic solids: a shut gate blocks the reach)
 const fights = new BossFights();
 const beaten: BeatenFort[] = [];
 const killedIds = new Set<number>();
@@ -465,7 +465,8 @@ store.onConflict = () => {
 };
 store.acquire().catch(() => undefined); // (never rejects: every lock failure turns read-only with the notice)
 
-/** Reach check, once per step: a living, grounded player within 4 m of a shrine, outside any boss fight. */
+/** Reach check, once per step: a living, grounded player outside any boss fight, with a shrine in reach (`shrineInReach`:
+ *  within 4 m, about level with it, no barrier between them) or inside one of its zones. */
 function stepShrines(): void {
   const v = player.view();
   const hasBoss = (fortId: number) => groups.some((g) => g.fortId === fortId && loadSpawns.some((s) => s.id === g.bossSpawnId));
