@@ -5,6 +5,7 @@ import { WalkingPaths } from './paths';
 import { boxesOverlap, Rng, type Box3 } from '../../core/math';
 import { boulder, cutRock, forestRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
+import { rockfall, shrineScreen } from './rockfall';
 import { shrineStage, stele } from './sunken';
 import { boards, TollKit } from './toll';
 import { portalPosts } from './portal';
@@ -664,6 +665,11 @@ export class Forms extends TollKit {
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
         this.origin.y=this.footing(radius,a.y,ground);
+        if(shrineScreen(s)) {
+          const g=rockfall(radius,b.y-this.origin.y,s.id);
+          this.add(g,forestBank,0,0,0,1,1,1);g.dispose();
+          return;
+        }
         const snowy=this.winter && s.leg===4 && s.climbable;
         const forest=this.forestBanks.has(s.id) || snowy,height=b.y-this.origin.y;
         const g=forest?forestRock(radius,height,s.id):
@@ -972,6 +978,12 @@ export class Forms extends TollKit {
 
   /** Choose the wet lip and two exposed ends, not a collar per solid. */
   outcropDetail(patch:readonly Solid[],field:Heightfield,pass:'bank'|'chips'|'all'='all') {
+    // The maze already scatters loose rubble. Bed it in a low mossy
+    // skirt instead of hanging the ordinary round pads from the rim.
+    if(patch.every(shrineScreen)) {
+      if(pass!=='chips') for(const s of patch) this.scree(s,field,s.box.max.y,pass);
+      return;
+    }
     const selected=new Set<Solid>();
     let ceiling=Infinity;
     for(const s of patch) ceiling=Math.min(ceiling,s.box.max.y-.09);
@@ -1163,6 +1175,18 @@ export class Forms extends TollKit {
     };
     if(s.shape==='cylinder') {
       const radius=Math.min(w,d)*.5;
+      if(shrineScreen(s)) {
+        for(let j=0;j<18;j++) {
+          const a=r.range(0,Math.PI*2),reach=radius+r.range(-.1,.18);
+          const x=min.x+w*.5+Math.sin(a)*reach,z=min.z+d*.5+Math.cos(a)*reach;
+          const y=field.height(x,z),size=r.range(.25,.86),first=this.points.length;
+          if(y>max.y-.6) continue;
+          this.add(stone,j%3?moss:shale,x,y,z,size,.52*size,.76*size,r.range(-.66,.66));
+          drape(first,y,.19,max.y-.18);
+          capShard(this.points,first,field,x,z,.19);
+        }
+        return;
+      }
       if(this.forestBanks.has(s.id)) {
         // The verge is walkable right up to the cylinder. Keep the broken
         // stone in its shell and soften its foot with roots and bracken only.
