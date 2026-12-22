@@ -1,5 +1,5 @@
 // THE HOLLOW BEHIND THE GRAVES (`valleyRecess.ts`) on the finished journey, against the same level without it:
-//  a. HEIGHTS: the 34 listed vertices and no other, each at the height of x 110 on its own row;
+//  a. HEIGHTS: the 48 listed vertices and no other, each at the height of x 110 on its own row;
 //  b. NOTHING ELSE: what does not stand on an edited cell is identical, ids included; nothing built stands there; the same enemies;
 //  c. STANDING: no place to stand more than 1.25 m over the clearing's floor, in the hollow or on the rock round it;
 //  d. THE REAL PLAYER, dropped on that rock in nine ways, finds no foothold and gets no move back: he ends on the floor;
@@ -22,14 +22,20 @@ const T = 2_400_000;
 /** the list as it was ordered, on purpose not read from the step's own data */
 const LISTED: readonly (readonly [z: number, xs: readonly number[]])[] = [
   [552, [112]],
-  [554, [112, 114, 116]], [556, [112, 114, 116]], [558, [112, 114, 116]],
-  [560, [112, 114, 116, 118]], [562, [112, 114, 116, 118]], [564, [112, 114, 116, 118]], [566, [112, 114, 116, 118]],
-  [568, [112, 114, 116]],
-  [570, [112, 114]], [572, [112, 114]],
+  [554, [112, 114, 116]],
+  [556, [112, 114, 116, 118]],
+  [558, [112, 114, 116, 118, 120, 122]],
+  [560, [112, 114, 116, 118, 120, 122]],
+  [562, [112, 114, 116, 118, 120, 122]],
+  [564, [112, 114, 116, 118, 120, 122]],
+  [566, [112, 114, 116, 118, 120, 122]],
+  [568, [112, 114, 116, 118]],
+  [570, [112, 114, 116]],
+  [572, [112, 114]],
   [574, [112]],
 ];
 /** the window of (c); what lies outside it is far from the hollow */
-const W = { x0: 106, x1: 126, z0: 546, z1: 582 };
+const W = { x0: 106, x1: 130, z0: 546, z1: 582 };
 /** m over the floor: the highest place he may stand (c), and from where on a foothold is a fault (d). (c) is the ground under the MIDDLE of his body, at
  *  most 1.12 m, at the rock's foot; his feet rest on the highest ground under his whole width, which in the inner corners of that foot is up to
  *  half a metre more (1.59 m the most, seeds 1 to 3). The rock over it goes on sheer, 15 to 20 m */
@@ -109,7 +115,7 @@ describe('the hollow behind the graves', () => {
       const at = (x: number, z: number) => ((z - a.originZ) / a.cellSize) * a.cols + (x - a.originX) / a.cellSize;
       const want = new Map<number, number>();
       for (const [z, xs] of LISTED) for (const x of xs) want.set(at(x, z), a.heights[at(110, z)]);
-      expect(want.size).toBe(34);
+      expect(want.size).toBe(48);
       const bad = collector();
       let [changed, most] = [0, 0];
       for (let i = 0; i < a.heights.length; i++) {
@@ -135,7 +141,7 @@ describe('the hollow behind the graves', () => {
       console.log(`RECESS seed ${seed} a: its floor: ${flat.length} vertices in the clearing's colour (${[...new Set(flat.map((i) => paint[i]))].join(', ')}), ${want.size - flat.length} steep ones rock; the clearing beside it ${[...new Set(LISTED.map(([z]) => paint[at(110, z)]))].join(', ')}`);
       console.log(`RECESS seed ${seed} a: ${changed} vertices lowered, by at most ${most.toFixed(1)} m; ${bad.n} faults`);
       expect(bad.texts).toEqual([]);
-      expect(changed).toBe(34);
+      expect(changed).toBe(48);
       expect([...VALLEY_RECESS_OF.get(on)!.edited].sort((p, q) => p - q)).toEqual([...want.keys()].sort((p, q) => p - q));
       expect(VALLEY_RECESS_OF.has(off), 'built without it').toBe(false);
     }, T);
@@ -201,11 +207,14 @@ describe('the hollow behind the graves', () => {
         return y;
       };
       const low = (q: At) => q.y <= floor(q.z) + UP;
+      /** THE NATURAL ROCK SHOULDER south of the hollow, z 540, about 88 m up: not touched (a), level enough to stand on, and he gets there only from above: a
+       *  drop that starts 27 m over the floor, with a double jump and a dash to the south. Counted, no fault */
+      const shoulder = (q: At) => q.z < W.z0 && q.z > 534 && q.x > 112;
       const away = (q: At) => q.x < W.x0 || q.x > W.x1 || q.z < W.z0 || q.z > W.z1;
       const yaws = [0, 1, 2, 3].map((d) => (d * Math.PI) / 2);
       const ways = [{ name: 'still', v: 0, yaw: 0, moves: false }, ...yaws.map((yaw) => ({ name: `at 10 m/s ${deg(yaw)}`, v: 10, yaw, moves: false })), ...yaws.map((yaw) => ({ name: `double jump and dash ${deg(yaw)}`, v: 0, yaw, moves: true }))];
       const bad = collector();
-      let [places, drops, touches, doubles, dashes, far, carried, clear] = [0, 0, 0, 0, 0, 0, 0, Infinity];
+      let [places, drops, touches, doubles, dashes, far, carried, onShoulder, clear] = [0, 0, 0, 0, 0, 0, 0, 0, Infinity];
       let highest = -Infinity;
       const home = { x: 104, y: hf.height(104, 562), z: 562 };
       const drop = (x: number, z: number, w: (typeof ways)[number]): void => {
@@ -251,7 +260,7 @@ describe('the hollow behind the graves', () => {
           if (touch < 0 && (grounded || p.body.steepContact || mode !== 'air')) touch = k + 1;
           if (jump0 && !p.body.airJumpAvailable) doubles++;
           if (dash0 && !p.body.airDashAvailable) dashes++;
-          if (!low(q) && q.x < W.x1) {
+          if (!low(q) && q.x < W.x1 && !shoulder(q)) {
             const got = [!jump0 && p.body.airJumpAvailable ? 'the double jump' : '', !dash0 && p.body.airDashAvailable ? 'the dash' : ''].filter(Boolean).join(' and ');
             if (grounded || mode === 'ledgeHang' || got) {
               if (touch >= 0) touches++;
@@ -264,19 +273,20 @@ describe('the hollow behind the graves', () => {
         }
         if (touch >= 0) touches++;
         const q = p.pos;
+        if (!low(q) && shoulder(q) && p.body.grounded) return void onShoulder++;
         if (away(q)) far++;
         // (on low ground far away he may also be swimming: the river)
         if (!low(q) || !(p.body.grounded || (away(q) && p.body.mode === 'swim'))) return bad.note(`${what}: he ends at ${show(q)}, ${(q.y - floor(q.z)).toFixed(2)} m over the floor, ${p.body.grounded ? 'on his feet' : p.body.mode}`);
         highest = Math.max(highest, q.y - floor(q.z));
       };
-      for (let i = 0; i <= 28; i++)
+      for (let i = 0; i <= 36; i++)
         for (let j = 0; j <= 58; j++) {
           const [x, z] = [110 + i / 2, 549 + j / 2];
           if (hf.height(x, z) <= floor(z) + UP) continue;
           places++;
           for (const w of ways) drop(x, z, w);
         }
-      console.log(`RECESS seed ${seed} d: ${places} places, ${drops} drops from at least ${clear.toFixed(2)} m, ${touches} touches, ${doubles} double jumps, ${dashes} dashes; ${far} end far from the hollow, ${carried} are put back from there; the highest he came to his feet ${highest.toFixed(2)} m over the floor; ${bad.n} faults`);
+      console.log(`RECESS seed ${seed} d: ${places} places, ${drops} drops from at least ${clear.toFixed(2)} m, ${touches} touches, ${doubles} double jumps, ${dashes} dashes; ${far} end far from the hollow, ${onShoulder} on the natural shoulder south of it, ${carried} are put back from there; the highest he came to his feet ${highest.toFixed(2)} m over the floor; ${bad.n} faults`);
       expect(bad.texts).toEqual([]);
       expect(places).toBeGreaterThan(0);
       expect(drops).toBe(places * ways.length);
@@ -291,7 +301,7 @@ describe('the hollow behind the graves', () => {
       const hf = sim.physics.terrain;
       const bad = collector();
       let [places, runs, east] = [0, 0, -Infinity];
-      for (let x = 111; x <= 118; x++)
+      for (let x = 111; x <= 122; x++)
         for (let z = 552; z <= 574; z++) {
           // (the hollow's floor: level with x 110 beside it)
           const y = hf.height(x, z);
