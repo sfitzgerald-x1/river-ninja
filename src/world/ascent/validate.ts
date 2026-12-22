@@ -1542,8 +1542,8 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
  *  fort's box and ward ring; (3) on the approach side of its activation zones: walkable from each zone WITHOUT entering
  *  any fort (the forts' boxes are walls to the walk). */
 export const SHRINE_OPEN = 3;
-/** Shrines allowed less open ground BY NAME: the palace's last, by his forecourt's west wall (its sheet's row: 1.5 m clear of every
- *  solid and ≥ 16 m from the five's posts, which 3 m would break). */
+/** Shrines allowed less open ground BY NAME: the palace's last, in his forecourt's south-west corner (its sheet's row: 1.5 m clear of
+ *  every solid; 3 m would bring it nearer the five's posts). */
 export const SHRINE_OPEN_BY_NAME: Readonly<Record<string, number>> = { 'Forecourt shrine': 1.5 };
 /**
  * NO VERTICAL FACE IN A STEEP BAND BESIDE A STAIR (the user's stuck spot at the pond stair's foot; the lead's rule): a

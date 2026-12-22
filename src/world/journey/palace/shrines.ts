@@ -55,7 +55,9 @@ export const PALACE_SHRINES: readonly PalaceShrine[] = [
       over(WEST.g5.x1, 879, -27, 893, terrace), // the strip along the terrace face's landing (z 880 … 892)
     ],
   },
-  { key: 'FORECOURT', name: 'Forecourt shrine', x: FORECOURT.shrine.x, z: FORECOURT.shrine.z, toward: [-8, 911], lantern: [0, -1.2], zones: [] },
+  { key: 'FORECOURT', name: 'Forecourt shrine', x: FORECOURT.shrine.x, z: FORECOURT.shrine.z, toward: [-8, 911], lantern: [-0.9, -0.6],
+    zones: [over(-21.2, WEST.gap.z0, -20, WEST.gap.z1, FORECOURT.floor)], // the west gap's mouth: who turns straight north along the wall passes over 4 m off
+  },
 ];
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;

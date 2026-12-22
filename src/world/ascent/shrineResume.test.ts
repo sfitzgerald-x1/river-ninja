@@ -45,7 +45,7 @@ describe('resume shrines', () => {
           fc.name = 'Garden gate shrine';
           const n = shrineResumeProblems(l).join('\n');
           fc.name = 'Forecourt shrine';
-          expect(n).toMatch(/Garden gate shrine[^\n]*not on open ground[^\n]*1\.59 m away/);
+          expect(n).toMatch(/Garden gate shrine[^\n]*not on open ground[^\n]*1\.90 m away/);
           // and the wider search (70 m) still finds a zone with no way back: the Garden gate's, moved up onto the outer curtain (a
           // sheer wall 18 m over the ground, 40 m of its top with nothing beside it)
           const gg = l.checkpoints.find((c) => c.name === 'Garden gate shrine')!;

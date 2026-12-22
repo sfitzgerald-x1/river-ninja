@@ -148,7 +148,7 @@ describe('the palace’s white courts: no safe corner', () => {
   });
 
   // ---- A PAGE RELOAD AT A SHRINE IS A REST, as a death's resume is (the walk test's find; a freeze item of the Lead's)
-  const SHRINES = [['SANMON', 30, 797, 502], ['GARDEN GATE', 30, 845, 507], ['TERRACE', -28, 886, null], ['FORECOURT', -20, 909.75, 514]] as const;
+  const SHRINES = [['SANMON', 30, 797, 502], ['GARDEN GATE', 30, 845, 507], ['TERRACE', -29, 888, null], ['FORECOURT', -18.4, 908.5, 514]] as const;
   const at0 = (x: number, z: number, top: number): Vec3 => ({ x, y: ph.groundHeight(x, z, top).y + 0.01, z });
   const reload = (spawns: EnemySpawn[], spot: Vec3) => {
     const w = setupReal(spawns, spot, L);

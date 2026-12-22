@@ -72,17 +72,19 @@ describe('the forecourt (I-1 (v))', () => {
         expect(x > h.min.x && x < h.max.x && z > h.min.z && z < h.max.z, `(${x}, ${z}) at the basin is in the heal box`).toBe(true);
         expect(F.floor > h.min.y && F.floor < h.max.y).toBe(true);
       }
-      // THE FORECOURT SHRINE (the lead's rows): ≥ 16 m from every post of the five; 3 m of open ground (1.5 m clear of every solid at
-      // body height, level floor); HIDDEN FROM BOTH REDS at the gate by the game's own sight test (a blade's eye, 1.55 m, to the
+      // THE FORECOURT SHRINE (the lead's rows): ≥ 16 m from every post of the five but the west red's (≥ 15.5 m, by name); 3 m of open ground (1.5 m clear of every solid at
+      // body height, level floor); HIDDEN FROM ALL FIVE by the game's own sight test (a blade's eye, 1.55 m, to the
       // head, chest and shins of a body at the resume point ± its radius) with 0.5 m to spare: every line still blocked with the
       // whole line (eye and body) shifted sideways by up to 0.5 m in 0.05 m steps — whatever blocks it (the west screen; for the east
       // red, the east pier, the west screen's east end face through the gate's opening, and the west pier, in turn)
       const sh = F.shrine, posts = F.posts.map(([x, z]) => [x, z] as [number, number]);
-      expect(Math.min(...posts.map(([x, z]) => Math.hypot(x - sh.x, z - sh.z)))).toBeGreaterThanOrEqual(16);
+      expect(Math.min(...posts.slice(1).map(([x, z]) => Math.hypot(x - sh.x, z - sh.z)))).toBeGreaterThanOrEqual(16);
+      expect(posts[0]).toEqual([-6, 918]);
+      expect(Math.hypot(posts[0][0] - sh.x, posts[0][1] - sh.z)).toBeGreaterThanOrEqual(15.5);
       const atBody = L.solids.filter((s) => s.box.max.y > F.floor + 0.4 && s.box.min.y < F.floor + 1.7);
       const plan = (s: Solid, x: number, z: number) => Math.hypot(Math.max(s.box.min.x - x, x - s.box.max.x, 0), Math.max(s.box.min.z - z, z - s.box.max.z, 0));
       expect(atBody.filter((s) => plan(s, sh.x, sh.z) < 1.5).map((s) => `#${s.id} ${s.tag}`)).toEqual([]);
-      for (const [rx, rz] of posts.slice(0, 2)) {
+      for (const [rx, rz] of posts) {
         const n = Math.hypot(sh.x - rx, sh.z - rz), nx = -(sh.z - rz) / n, nz = (sh.x - rx) / n;
         for (let k = -10; k <= 10; k++) {
           const o = k * 0.05;

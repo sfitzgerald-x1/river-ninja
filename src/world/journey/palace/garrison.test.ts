@@ -25,11 +25,11 @@ import { PALACE_STAGES } from './palace';
 
 const T = { timeout: 1_800_000 };
 /** the palace's four resume shrines, and the ground kept clear of posts round each (the lead's limit) */
-const SHRINES: [string, number, number][] = [['SANMON', 30, 797], ['GARDEN GATE', 30, 845], ['TERRACE', -29, 888], ['FORECOURT', -20, 909.75]];
+const SHRINES: [string, number, number][] = [['SANMON', 30, 797], ['GARDEN GATE', 30, 845], ['TERRACE', -29, 888], ['FORECOURT', FORECOURT.shrine.x, FORECOURT.shrine.z]];
 const SHRINE_CLEAR = 16;
 /** posts inside that ground the lead has accepted BY NAME (walls block every line to a player at the shrine) */
 const SHRINE_ACCEPTED: Record<number, string> = {
-  3031: "15.49 m from FORECOURT: no line to a player standing or crouched anywhere on its 3 m of open ground, and 21 m on foot (S4's landing and second flight between)",
+  3033: '15.62 m from FORECOURT: no line to a player standing or crouched anywhere on its 3 m of open ground (the west screen and the ruined gate between); he stays where his fights were measured',
 };
 
 const POSTS = [REPOSTED, ...GARRISON];

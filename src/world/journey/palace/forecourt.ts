@@ -37,11 +37,11 @@ export const FORECOURT = {
   lanternTop: 80,
   plinths: [{ x0: -21.4, x1: -20.2, z0: 906.6, z1: 907.8 }, { x0: 20.2, x1: 21.4, z0: 906.6, z1: 907.8 }],
   trees: [{ x: 13.5, z: 922.5, seed: 502, yaw: 0.6 }, { x: -13.5, z: 922.5, seed: 529, yaw: -0.9 }],
-  /** the FORECOURT shrine's resume point (placed at I-2; the lead's ruling) in the west gap's lee: ≥ 16 m from every post of the
-   *  five, and hidden from both reds at the gate — the west red by the west screen; the east red by the chain the east pier, the
-   *  west screen's east end face (lines through the gate's opening) and the west pier, every line blocked with the whole line
-   *  shifted up to 1 m sideways */
-  shrine: { x: -20, z: 909.75 },
+  /** the FORECOURT shrine's resume point, in the south-west corner, off the straight way in: ≥ 5 m from the last stairwell's floor behind
+   *  his west wall and from the garden's under his south wall (`shrineBarriers.ts`: a shrine is never near the far side of a wall), 1.9 m
+   *  clear of every solid, and hidden from all five with 0.5 m to spare. Every post is ≥ 16 m off but the west red's, 15.6 m, accepted by
+   *  id (the lead): the two 5 m and his 16 m miss each other by 20 cm here, and he stays where his fights were measured */
+  shrine: { x: -18.4, z: 908.5 },
   /** THE NORTH CORNERS (the lead's ruling: a barred court has exactly its two entries). Between the hall's corner posts (x ±19.06)
    *  and the court's (x ±21.34) the floor ran out at z 935: east onto K9's floor beside the hall, west onto a strip beside the hall
    *  above a sealed pocket (a 4.5 m step to 73.5, the gutter at 69; the rim, the hall's wall and S4's north wall round it; no way
@@ -99,6 +99,10 @@ export function buildForecourt(level: Level): Solid[] {
   const C = F.court;
   for (const s of level.solids)
     if ((s.tag === 'temple-wall' || s.tag === 'wall-post') && s.box.max.y < 81.5 && s.box.max.x > C.x0 - 0.2 && s.box.min.x < C.x1 + 0.2 && s.box.max.z > C.z0 - 0.2 && s.box.min.z < C.z1 + 0.2) b.flag(s);
+  // the stairwell's closer beside his south-west corner post (0.7 m wide, 89.2 high): no place to stand, and no far side of a wall for
+  // the shrine's 5 m rule
+  for (const s of level.solids)
+    if (s.tag === 'court-wall' && Math.abs(s.box.min.x + 22) < 1e-6 && Math.abs(s.box.max.x + 21.3) < 1e-6 && Math.abs(s.box.max.z - C.z0) < 1e-6) b.flag(s);
   // the forecourt's own pieces replace what was drawn in his court (stone lanterns, rocks: World Art found the old pair at (±6, 914)
   // standing in the fallen lintel); the lantern posts are the court's lanterns now
   const P = F.patio;
