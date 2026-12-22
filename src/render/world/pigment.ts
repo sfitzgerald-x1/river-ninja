@@ -273,6 +273,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #endif
         #ifdef CANE_FLOOR
           uniform vec4 caneBounds;
+          uniform sampler2D oldPrints;
         #endif
         #ifdef GORGE
           uniform vec3 gorge;
@@ -474,8 +475,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             vec3 clay=mix(vec3(.48,.289,.147),vec3(.785,.535,.304),wear*(1.-.62*scuff));
             clay*=.91+.17*tread-.33*fine.b+.41*tooth-.33*water-.3*scuff;
             clay=mix(clay,vec3(.118,.166,.053),grass*.84);
-            vec3 packedSnow=vec3(.39,.46,.52)*(.87+.32*tooth-.35*scuff-.19*tread);
-            clay=mix(clay,packedSnow,smoothstep(.015,.41,track.b));
+            // The snow road is a shallow bed in the powder, not the pair
+            // of parallel earth ruts. Reserve the undisturbed snow below.
+            float coldWay=smoothstep(.0,.12,track.b);
+            mask*=1.-coldWay;
             vec3 flags=flagstones(p.xz,fine.rg,grain);
             float mortar=apron*(1.-smoothstep(.36,.81,track.g));
             flags*=1.-mortar*vec3(.23,.26,.41)*(.69+.72*stain);
@@ -1161,6 +1164,26 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
           paperInk=mix(paperInk,powder,depth);
           #if defined(CANE_FLOOR) && defined(WALKING_PATHS) && defined(TERRAIN)
+            // Scallop the bank in world space. Wide, soft blue shadows on
+            // the compressed side, white frost on the drifting outer lip.
+            vec2 printUV=(p.xz-caneBounds.xy)/(caneBounds.zw-caneBounds.xy);
+            float steps=texture2D(oldPrints,printUV).r-128./255.;
+            float crust=.64*tooth+.39*(fine.g-.5)+.28*pool;
+            float pressure=track.b+crust*.94;
+            float driftEdge=smoothstep(.02,.55,pressure)*(1.-smoothstep(.38,.84,pressure));
+            float bed=smoothstep(.22,.92,pressure);
+            float hollow=smoothstep(.61,1.14,track.b-.53*crust);
+            float grit=smoothstep(.12,.34,scuff*.18-grain*.37-.7*pool+.18*(fine.g-.5));
+            float slush=grit*hollow*(.43+.57*smoothstep(.02,.28,fine.b));
+            vec3 blueIce=mix(vec3(.59,.665,.74),vec3(.30,.35,.41),hollow);
+            vec3 trod=mix(blueIce,vec3(.255,.167,.10),slush);
+            trod*=mix(.48,1.08,level)*(.94+.33*grain+.49*tooth+.21*pool);
+            vec3 packedWay=mix(paperInk,powder*1.12,.64*driftEdge);
+            packedWay=mix(packedWay,trod,.91*bed);
+            packedWay*=1.+min(0.,steps)*2.27;
+            packedWay+=max(0.,steps)*vec3(1.35,1.39,1.41);
+            float roadSnow=coldWay*snow*smoothstep(.52,.86,plane.y)*(1.-smoothstep(.01,.42,track.g));
+            paperInk=mix(paperInk,packedWay,roadSnow);
             paperInk*=1.-vec3(.53,.43,.31)*track.a*(.94+.35*grain);
             // At grazing angles a shallow fold in the snow can outline the
             // whole bank. Lift the nib on level powder, not rock or actors.
