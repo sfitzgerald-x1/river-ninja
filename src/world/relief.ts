@@ -8929,13 +8929,31 @@ export function farSides(): { z0: number | null; cell: 2 | 4 } {
   const cell = cs === undefined ? FAR_SIDES.cell : cs === '4' ? 4 : 2;
   return { z0: z0 !== null && Number.isFinite(z0) ? z0 : null, cell };
 }
-/** The far fields over a STRETCHED journey (`stretch.ts`): `northShift` moves the north field's ridge and far edge north (its
- *  shape is the unstretched one moved); `zNoise` maps a new z to the one the fields' noise is read at (the unstretched z, so
- *  each moved block's far ground is its own, moved); `peakEnd` the crest's new end for the side fields' pointed peaks. */
-export type FarStretch = { northShift: number; zNoise: (z: number) => number; peakEnd: number };
-export function farFields(t: TerrainData, st?: FarStretch): TerrainData[] {
-  const zn = st ? st.zNoise : (z: number) => z;
-  const nShift = st ? st.northShift : 0;
+/** ONE ROW of a side far field at z: its heights at 0, `scs`, 2 `scs` … m out from the grid's edge (the ridge's crest over the
+ *  highest near ground within 30 m of the edge, its noise, the valley edges' pointed peaks to `end`; not its seam vertex, which
+ *  is the grid's own edge). `farFields` builds the fields from it; the stretch builds the ground of its inserted strips. */
+export function farSideRow(main: Heightfield, sgn: 1 | -1, z: number, scs: number, end: number = VALLEY_EDGES.z1): number[] {
+  const S = FAR.side;
+  const t = main.data;
+  const xe = sgn > 0 ? t.originX + (t.cols - 1) * t.cellSize : t.originX;
+  const zc = Math.max(t.originZ, z);
+  const s0 = main.height(xe, zc);
+  let hc = s0;
+  for (let k = 0; k <= 30; k += 2) hc = Math.max(hc, main.height(xe - sgn * k, zc));
+  const crest = hc + S.over + 10 * (valueNoise(sgn * 4.1, z / 45, 9911) * 0.5 + 0.5) + 6 * (1 - Math.abs(valueNoise(sgn * 7.3, z / 17, 9913)));
+  const out: number[] = [];
+  for (let j = 0; j < Math.round(S.width / scs) + 1; j++) {
+    const off = j * scs;
+    let y = off <= S.crestAt ? s0 + (crest - s0) * smoothstep(0, S.crestAt, off) : crest - S.fall * smoothstep(S.crestAt, S.width, off);
+    y += 4 * (1 - Math.abs(valueNoise((xe + sgn * off) / 13, z / 11, 9915))) * smoothstep(0, 12, off);
+    // (legs 1–3, the valley's edges: POINTED PEAKS at |x| ≈ 185 … 207, tallest behind the near crest's gaps — fading out
+    // by z 560, so leg 4's far ground is as the valley head built it)
+    y += valleyEdgePeak(sgn, z, off, end);
+    out.push(y);
+  }
+  return out;
+}
+export function farFields(t: TerrainData): TerrainData[] {
   const SW = farSides();
   const cs = FAR.cell;
   const main = new Heightfield(t);
@@ -8980,16 +8998,9 @@ export function farFields(t: TerrainData, st?: FarStretch): TerrainData[] {
       const zc = Math.max(mz0, z);
       const xe = sgn > 0 ? mx1 : mx0;
       const s0 = main.height(xe, zc);
-      let hc = s0;
-      for (let k = 0; k <= 30; k += 2) hc = Math.max(hc, main.height(xe - sgn * k, zc));
-      const crest = hc + S.over + 10 * (valueNoise(sgn * 4.1, zn(z) / 45, 9911) * 0.5 + 0.5) + 6 * (1 - Math.abs(valueNoise(sgn * 7.3, zn(z) / 17, 9913)));
+      const row = farSideRow(main, sgn, z, scs);
       for (let j = 0; j < sideCols; j++) {
-        const off = j * scs;
-        let y = off <= S.crestAt ? s0 + (crest - s0) * smoothstep(0, S.crestAt, off) : crest - S.fall * smoothstep(S.crestAt, S.width, off);
-        y += 4 * (1 - Math.abs(valueNoise((xe + sgn * off) / 13, zn(z) / 11, 9915))) * smoothstep(0, 12, off);
-        // (legs 1–3, the valley's edges: POINTED PEAKS at |x| ≈ 185 … 207, tallest behind the near crest's gaps — fading out
-        // by z 560, so leg 4's far ground is as the valley head built it)
-        y += valleyEdgePeak(sgn, z, off, st?.peakEnd);
+        let y = row[j];
         if (j === 0) y = s0;
         // (a row south of the grid's edge: its seam vertex carries the edge's line on, so the field's first segment passes
         //  through the grid's own edge vertex — no step at z −460)
@@ -9014,19 +9025,19 @@ export function farFields(t: TerrainData, st?: FarStretch): TerrainData[] {
   const N = FAR.north;
   const nx0 = sides ? mx0 - S.width : mx0;
   const nCols = Math.round((mx1 - mx0 + (sides ? 2 * S.width : 0)) / cs) + 1;
-  const nRows = Math.round((N.z1 + nShift - mz1) / cs) + 1;
+  const nRows = Math.round((N.z1 - mz1) / cs) + 1;
   const nh = new Array<number>(nCols * nRows);
   const seam = (x: number) => (x < mx0 - 1e-6 ? west.heights[(sideRows - 1) * sideCols + Math.round((x - west.originX) / scs)] : x > mx1 + 1e-6 ? east.heights[(sideRows - 1) * sideCols + Math.round((x - east.originX) / scs)] : main.height(x, mz1));
   for (let r = 0; r < nRows; r++) {
     const z = mz1 + r * cs;
     for (let j = 0; j < nCols; j++) {
       const x = nx0 + j * cs;
-      const zc = N.ridgeZ + nShift + 20 * valueNoise(x / 60, 0.7, 9901);
+      const zc = N.ridgeZ + 20 * valueNoise(x / 60, 0.7, 9901);
       const peak = N.peaks.reduce((m, p) => Math.max(m, p.h * Math.exp(-(((x - p.x) / p.w) ** 2))), 0);
       const s0 = seam(x);
       const crest = Math.max(N.ridgeH + 20 * valueNoise(x / 40, 2.3, 9903) + peak, s0 + 25);
-      let y = z <= zc ? s0 + (crest - s0) * smoothstep(mz1, zc, z) : crest + (N.edgeH + 10 * valueNoise(x / 30, 5.1, 9907) - crest) * smoothstep(zc, N.z1 + nShift, z);
-      y += 6 * (1 - Math.abs(valueNoise(x / 14, (z - nShift) / 12, 9905))) * smoothstep(mz1, mz1 + 12, z);
+      let y = z <= zc ? s0 + (crest - s0) * smoothstep(mz1, zc, z) : crest + (N.edgeH + 10 * valueNoise(x / 30, 5.1, 9907) - crest) * smoothstep(zc, N.z1, z);
+      y += 6 * (1 - Math.abs(valueNoise(x / 14, z / 12, 9905))) * smoothstep(mz1, mz1 + 12, z);
       if (r === 0) y = s0;
       nh[r * nCols + j] = y;
     }
