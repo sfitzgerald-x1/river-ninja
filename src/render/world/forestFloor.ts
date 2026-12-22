@@ -53,6 +53,13 @@ export function huntWeather(hunt:Hunt, cover:readonly Box3[], level:Level) {
   }};
 }
 
+/** The tip's rest lean in plan, up to 1.1 m, from the cane's own random:
+ * the shader's `lean` (forestCanes.ts). The shaft is straight at rest. */
+export function restLean(r:number) {
+  const fract=(v:number)=>v-Math.floor(v);
+  return {x:(fract(97.1*r)-.5)*1.55, z:(fract(43.2*r)-.5)*1.55};
+}
+
 /** One root per eligible square metre in plan. Quadrature and quota use
  * the same cells. A running fractional remainder crosses plot boundaries,
  * so a ragged verge isn't rounded down on every row. The most two adjacent
@@ -60,6 +67,19 @@ export function huntWeather(hunt:Hunt, cover:readonly Box3[], level:Level) {
 export function plantFloor(level:Level, hunt:Hunt, terrain:Heightfield, paths:WalkingPaths) {
   const {x0,x1,z0,z1}=limits(hunt), rng=new Rng(30517);
   const rows:number[]=[], trail=paths.localMask(.15);
+  // No shaft (half width .115) leans over the way. Keep the root, and turn
+  // the few that would: density and every other cane are untouched.
+  const verge=paths.localMask(1.25), way=paths.localMask(.12);
+  function upright(x:number,z:number,r:number) {
+    if(!verge(x,z)) return r;
+    for(let n=0,q=r;n<64;n++,q=(q+.6180339887)%1) {
+      const {x:u,z:v}=restLean(Math.fround(q));
+      let clear=true;
+      for(let k=1;k<=12 && clear;k++) clear=!way(x+u*k/12,z+v*k/12);
+      if(clear) return q;
+    }
+    return r;
+  }
   const discs:Disc[]=[...hunt.clearings??[],...hunt.glades??[]];
   for(const d of level.decor) {
     if(d.kind==='stoneLantern' || d.kind==='bamboo') discs.push({pos:d.pos,radius:d.kind==='bamboo'?.52:.65*d.scale+.2});
@@ -105,7 +125,7 @@ export function plantFloor(level:Level, hunt:Hunt, terrain:Heightfield, paths:Wa
       if(Math.round(quarters/4)<=rows.length/4) continue;
       const u=x+rng.range(.17,.83), v=z+rng.range(.17,.83);
       if(free(u,v)) { bestX=u; bestZ=v; }
-      rows.push(bestX,terrain.height(bestX,bestZ),bestZ,rng.next());
+      rows.push(bestX,terrain.height(bestX,bestZ),bestZ,upright(bestX,bestZ,rng.next()));
     }
   }
   return {area:quarters/4, roots:new Float32Array(rows)};

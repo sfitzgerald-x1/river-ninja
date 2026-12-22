@@ -2,7 +2,7 @@
 // its `main` edges join the start to the goal in order; every edge's ends are nodes; every dead end is a leaf; every `walk`
 // edge is WALKABLE on the built ground (its trail sampled every 0.5 m: no rise over 0.6 m in a step, no solid standing
 // across it at a body's height); each hide is a `thicket` node with its box and two `sneak` edges (in, and on to its
-// hunter); the run gap GS → GN a `walk`, with its fast line's recipe where its faces stand.
+// hunter); GS → GN a plain `walk`.
 import { describe, expect, it } from 'vitest';
 import { PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
@@ -12,7 +12,7 @@ import { longForm } from './mode';
 
 describe("the forest's route graph", () => {
   for (const seed of longForm() ? [1, 2, 3] : [1])
-    it(`seed ${seed}: main joins start to goal; leaves are dead ends; every walk walkable; a thicket per hide; the run gap a walk`, { timeout: 600_000 }, () => {
+    it(`seed ${seed}: main joins start to goal; leaves are dead ends; every walk walkable; a thicket per hide; GS → GN a walk`, { timeout: 600_000 }, () => {
       const L = buildJourney(seed);
       const G = forestGraph(L);
       const ids = new Set(G.nodes.map((n) => n.id));
@@ -37,7 +37,7 @@ describe("the forest's route graph", () => {
       const phys = new PhysicsWorld(L);
       const hf = new Heightfield(L.terrain);
       const bad: string[] = [];
-      // (each trail's walk; the run gap's walk has no path — the movement coder's row walks it)
+      // (each trail's walk; GS → GN has no path: `forestRunGap.test.ts` walks it)
       for (const e of G.edges.filter((q) => q.kind === 'walk' && q.path)) {
         const p = (L.paths ?? []).find((q) => q.id === e.path)!;
         let prev: number | null = null;
@@ -65,9 +65,9 @@ describe("the forest's route graph", () => {
       expect(thickets.length).toBe(hides.length);
       for (const t of thickets) expect(t.box).toBeTruthy();
       expect(G.edges.filter((e) => e.kind === 'sneak').length).toBe(2 * hides.length);
-      // (the run gap: a walk, GS → GN — no skill edge with no stands on its rims; its fast line's recipe where its faces stand)
+      // (GS → GN: a plain walk; the run gap is out of the forest — `forestRunGap.ts`)
       const gap = G.edges.find((e) => e.from === 'GS' && e.to === 'GN');
       expect(gap?.kind).toBe('walk');
-      expect(!!gap?.recipe).toBe(L.solids.some((q) => q.tag === 'runnable' && q.box.min.z > 570 && q.box.max.z < 610 && q.box.min.x > -44 && q.box.max.x < -30));
+      expect(gap?.recipe).toBeUndefined();
     });
 });

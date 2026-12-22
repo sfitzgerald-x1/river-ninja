@@ -100,8 +100,34 @@ export class DeathFall {
     bone.updateMatrixWorld(true);
   }
 
+  tripping = false;
+  trip(v: CharacterView, rig: Rig) {
+    this.tripping = true;
+    const { scene, parts } = rig;
+    const { x, y, z } = v.pos;
+    const ground = rig.groundSampler?.(x, z, y);
+    const n = this.plane.normal.copy(ground?.normal ?? up).normalize();
+    this.plane.constant = -this.p.set(x, ground?.y ?? y, z).dot(n);
+    const local = this.local.copy(n).applyAxisAngle(up, -rig.yaw);
+    // Knockback lands supine. Pitch its shoulders over the caught feet
+    // instead, pivoting at the belt and carrying the chest along +Z.
+    const p = v.animProgress;
+    const w = 1 - smoothstep(0.61, 0.87, p);
+    const hip = this.p.setFromMatrixPosition(parts.hips.matrixWorld);
+    const spine = this.start.setFromMatrixPosition(parts.hood.matrixWorld).sub(hip);
+    // Roll past horizontal as the toes touch so they don't prop the
+    // chest in midair. Release the shoulders first on the way back up.
+    const pitch = 1.62 * smoothstep(0, 0.26, p) - Math.atan2(spine.z, spine.y);
+    scene.quaternion.setFromUnitVectors(up, local).slerp(this.q.identity(), 1 - w);
+    scene.rotateX(pitch * w * smoothstep(0, 0.12, p));
+    scene.position.sub(hip).applyQuaternion(scene.quaternion).add(hip);
+    scene.position.z += 0.53 * smoothstep(0, 0.26, p) * w;
+    scene.updateMatrixWorld(true);
+    this.project(v, rig, local, 1, 0.57 * w);
+  }
+
   settle(v: CharacterView, rig: Rig) {
-    const { scene, body, parts } = rig;
+    const { scene, parts } = rig;
     const { x, y, z } = v.pos;
     // A ledge ceases to support us the instant the motor loses contact.
     // Project the airborne silhouette against the moving feet, not the
@@ -117,7 +143,6 @@ export class DeathFall {
     }
     this.grounded = v.grounded;
     const w = this.weight;
-    const gap = v.grounded ? this.plane.distanceToPoint(this.p.copy(v.pos)) : 0;
     const local = this.local.copy(n).applyAxisAngle(up, -rig.yaw);
     scene.quaternion.setFromUnitVectors(up, local).slerp(this.q.identity(), 1 - smoothstep(0, 0.45, this.age));
     // The chest carries on after the motor brakes. Let the belt swing past
@@ -134,6 +159,12 @@ export class DeathFall {
     parts.hips.rotation.y = w * 0.27 * Math.sin(this.age * 12) * (1 - smoothstep(0.36, 1.24, this.age));
     scene.updateMatrixWorld(true);
 
+    this.project(v, rig, local, w, 0.57 * smoothstep(0.84, 1.26, this.age));
+  }
+
+  private project(v: CharacterView, rig: Rig, local: T.Vector3, w: number, drapeWeight: number) {
+    const { scene, body, parts } = rig;
+    const gap = v.grounded ? this.plane.distanceToPoint(this.p.copy(v.pos)) : 0;
     // The first support changes from sole to knee, then to hip/shoulder or
     // palm. Project the actual skin, not the upright capsule or just a toe.
     const positions = body.geometry.attributes.position;
@@ -144,7 +175,7 @@ export class DeathFall {
     }
     // A standing downhill foot may already be below the tangent. Inherit
     // that correction too; do not pop the whole actor up on the fatal tick.
-    const lift = (w * (0.005 - floor - gap)) / Math.max(0.1, n.y);
+    const lift = (w * (0.005 - floor - gap)) / Math.max(0.1, local.y);
     scene.position.y += lift;
     scene.updateMatrixWorld(true);
     parts.sword.matrixWorld.makeScale(0, 0, 0);
@@ -152,13 +183,13 @@ export class DeathFall {
     else parts.sash.matrixWorld.makeScale(0, 0, 0);
     // Fold soft panels against the support plane. A rigid skirt otherwise
     // holds the entire back hundreds of millimetres above the ground.
-    floor += lift * n.y;
+    floor += lift * local.y;
     for (let i = 0; i < this.panels.length; i++) {
       const m = rig.matrices[i];
       const low = panelFloor(m, this.panels[i], local);
       // The free tails also settle under gravity when the player lands
       // face down, rather than sticking straight up above the belt.
-      const drape = m === parts.hips.matrixWorld ? 0.57 * smoothstep(0.84, 1.26, this.age) : 0;
+      const drape = m === parts.hips.matrixWorld ? drapeWeight : 0;
       if (low >= floor && !drape) continue;
       const pivot = this.p.setFromMatrixPosition(m).dot(local);
       const fold = w * clamp((floor - low) / Math.max(0.001, pivot - low), drape, 0.78);

@@ -227,25 +227,44 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
       if (got) ok++; }
     expect(ok).toBeGreaterThanOrEqual(3);
   }, 120_000);
-  it('(R2-A) TRUE TODAY (restate when the pagoda is capped): from its 93.2 tier, with Phase, a leap lands on the west rim’s plateau (31–40 m; arrival only — where the plateau leads is not asserted here)', () => {
-    const L = shut(1); const c = C(L); const { sim, p } = rig(L, true); const lx = -21.7, lz = P(L) + 3.0, top = 93.2; const yaw = Math.atan2(-42 - lx, c + 39 - lz);
+  it('(R2-A) from the pagoda’s 93.2 tier, with Phase: TODAY a leap lands on the west rim’s plateau (31–40 m away); STRETCHED it cannot (the plateau is 53 m or more away) — arrival only', () => {
+    const L = shut(1); const c = C(L); const pz = P(L); const { sim, p } = rig(L, true); const lx = -21.7, lz = pz + 3.0, top = 93.2;
+    // WHICH LAYOUT, from the level's own data (the pagoda's south face: z 741.7 on today's main, 841.7 on the stretched level)
+    const stretched = Math.abs(pz - 841.7) < 1;
+    expect(stretched || Math.abs(pz - 741.7) < 1, `the pagoda's south face ${pz.toFixed(1)} is one of the two known layouts`).toBe(true);
+    // THE PLATEAU, found in the level's terrain FIRST (the west rim's strip x −53…−39.5, the ground over 91.5 m, from 20 m south
+    // to 60 m north of the curtain's south face): it must exist, and its distance from the tier is the layout's
+    const hf = new Heightfield(L.terrain); let cells = 0, near = Infinity, nx = 0, nz = 0, z0 = Infinity, z1 = -Infinity;
+    for (let x = -53; x <= -39.5; x += 0.5) for (let z = c - 20; z <= c + 60; z += 0.5) if (hf.height(x, z) > 91.5) {
+      cells++; z0 = Math.min(z0, z); z1 = Math.max(z1, z); const d = Math.hypot(x - lx, z - lz); if (d < near) { near = d; nx = x; nz = z; } }
+    expect(cells, 'the west rim plateau is in the level where the row looks for it').toBeGreaterThan(20);
+    if (stretched) expect(near).toBeGreaterThanOrEqual(53);
+    else { expect(near).toBeGreaterThan(29); expect(near).toBeLessThanOrEqual(40); }
+    // the leap: aimed as the audit measured it today (at (−42, c + 39)); on the stretched level at the plateau's nearest point
+    const yaw = stretched ? Math.atan2(nx - lx, nz - lz) : Math.atan2(-42 - lx, c + 39 - lz);
     const dx = Math.sin(yaw), dz = Math.cos(yaw); let e = 0; for (; e < 6; e += 0.05) if (sim.physics.groundHeight(lx + dx * e, lz + dz * e, top + 1).y < top - 0.5) break;
     place(sim, p, lx + dx * (e - 2.36), lz + dz * (e - 2.36), top + 1, yaw);
+    expect(p.pos.y, 'the try starts on the 93.2 tier').toBeGreaterThan(top - 0.3);
     let jt = -1, hit = false;
     for (let i = 0; i < 480 && !hit; i++) { const pr: Action[] = []; const front = (p.pos.x - lx) * dx + (p.pos.z - lz) * dz + 0.36 - e; if (jt < 0 && front >= 0) { pr.push('jump'); jt = i; }
       if (jt >= 0) { if (i === jt + 36) pr.push('jump'); if (i === jt + 40) pr.push('dodge'); if (i === jt + 5 || i === jt + 35) pr.push('ability3'); }
       sim.step(inp({ yaw, down: ['forward', 'sprint', ...(pr.includes('jump') || (!p.motor.grounded && p.vel.y > 0) ? ['jump'] as Action[] : []), ...(pr.includes('dodge') ? ['dodge'] as Action[] : [])], pressed: pr }), FIXED_DT);
       if (p.motor.mode === 'ledgeHang') sim.step(inp({ yaw, down: ['forward'], pressed: ['jump'] }), FIXED_DT);
-      hit = p.motor.grounded && p.pos.x < -39.5 && p.pos.x > -53 && p.pos.z > c + 30 && p.pos.z < c + 43 && p.pos.y > 91.5; }
-    // the plateau's nearest standable point to the tier: within the shared table's Phase reach (35 m) on today's main, so he
-    // lands; the stretch carries the pagoda 100 m north and the plateau 70 m, past any reach, and there he must NOT land
-    const hf = new Heightfield(L.terrain); let near = Infinity;
-    for (let x = -53; x <= -39.5; x += 0.5) for (let z = c + 30; z <= c + 43; z += 0.5) if (hf.height(x, z) > 91.5) near = Math.min(near, Math.hypot(x - lx, z - lz));
-    expect(hit, `the plateau's nearest point is ${near.toFixed(1)} m from the tier`).toBe(near <= 40);
+      hit = p.motor.grounded && p.pos.x < -39.5 && p.pos.x > -53 && p.pos.z >= z0 - 0.5 && p.pos.z <= z1 + 0.5 && p.pos.y > 91.5; }
+    expect(jt, 'the leap was taken').toBeGreaterThanOrEqual(0);
+    // THE LANDING, its own expectation per layout (not derived from the distance above)
+    if (stretched) expect(hit, `stretched: the plateau is ${near.toFixed(1)} m away — no landing`).toBe(false);
+    else expect(hit, `today: the plateau is ${near.toFixed(1)} m away — the leap lands`).toBe(true);
   }, 60_000);
   it('(R2-A) the west rim’s plateau over the curtain’s west end is not reached from outside the curtain (the west slopes)', () => {
     const { sim, p } = rig(shut(1), true); let n = 0;
-    const c = C(shut(1)), s = S(shut(1)); for (const [x, z, yaw] of [[-46, s - 9, 0], [-56, s - 11, 0], [-62, s - 14, 0]] as [number, number, number][]) n += NEG(null, sim, p, x, z, 100, yaw, true, 20, (_x, y, z2, g) => g && y > 90 && z2 > s - 5 && z2 < c + 46);
+    const c = C(shut(1)), s = S(shut(1));
+    // (the plateau's south face is FOUND, not assumed: the ground on the line x −50 is over 90 m at it and under 90 m just south)
+    const hf = new Heightfield(shut(1).terrain);
+    expect(s, 'the west rim plateau is found south of the curtain').toBeGreaterThan(c - 119);
+    expect(hf.height(-50, s)).toBeGreaterThan(90);
+    expect(hf.height(-50, s - 1)).toBeLessThanOrEqual(90);
+    for (const [x, z, yaw] of [[-46, s - 9, 0], [-56, s - 11, 0], [-62, s - 14, 0]] as [number, number, number][]) n += NEG(null, sim, p, x, z, 100, yaw, true, 20, (_x, y, z2, g) => g && y > 90 && z2 > s - 5 && z2 < c + 46);
     expect(n).toBe(0);
   }, 300_000);
   it('(R2-D) today’s layout, seed 1: the hillside launch (−33, 84.1, 177) by the Ronin’s fort is not reached (Phase)', () => {

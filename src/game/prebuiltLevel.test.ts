@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { runnerImport } from 'vite';
+import { crestPines } from '../render/world/crest';
 import { buildAscent, buildJourney } from '../world';
+import { STRETCH_OF } from '../world/stretch';
 import { assetHash, loadLevel, parsePrebuilt, prebuiltAssetFor, prebuiltJson } from './prebuiltLevel';
 
 /** The asset map a build would write for `text` (its real content hash in the name). */
@@ -33,7 +36,28 @@ describe('prebuilt default level', () => {
     expect(back).toStrictEqual(JSON.parse(JSON.stringify(a)));
     expect(back).toEqual(a);
     expect(prebuiltJson(build(1))).toBe(text);
+    // the stretch record travels with it, so the crest pines (which map old coordinates by its cuts) are the build's own
+    expect(STRETCH_OF.get(back)).toEqual(STRETCH_OF.get(a));
+    expect(crestPines(back)).toEqual(crestPines(a));
   }, 180_000);
+
+  // Made the way vite.config.ts makes it (its own module runner), not with this test's copy of the modules: loading the
+  // world and the writer separately gives each its own STRETCH_OF, and the shipped file loses the record.
+  it('the file `vite build` writes carries the stretch record', async () => {
+    const { module: pre } = await runnerImport<typeof import('./prebuiltBuild')>('./src/game/prebuiltBuild.ts', { configFile: false, logLevel: 'error' });
+    const here = buildJourney(1);
+    expect(STRETCH_OF.get(here)).toBeDefined();
+    const shipped = parsePrebuilt(pre.prebuiltJson(pre.buildJourney(1)));
+    expect(STRETCH_OF.get(shipped)).toEqual(STRETCH_OF.get(here));
+    expect(crestPines(shipped)).toEqual(crestPines(here));
+  }, 180_000);
+
+  it('refuses a file without its stretch record, or with a broken one', () => {
+    const text = prebuiltJson(buildAscent(1));
+    for (const stretch of [undefined, {}, { total: 100, cuts: [] }, { total: 100, cuts: [{ z: 632 }] }]) {
+      expect(() => parsePrebuilt(JSON.stringify({ ...JSON.parse(text), stretch }))).toThrow(/stretch record/);
+    }
+  }, 60_000);
 
   it('a bad asset falls back to the build, a good one is used', async () => {
     const level = buildAscent(1);

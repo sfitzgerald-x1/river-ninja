@@ -5,7 +5,7 @@
 // dressing (forest, understory, bamboo); the path, the arenas and every post are the same on every seed.
 import { MAX_WALK_SLOPE_DEG, type Backdrop, type EnemySpawn, type Fort, type Level, type LevelPath, type PathSurface, type Solid } from '../../core/contract';
 import { addShrines, arenaStartOf, chainArc, quietStartProblem, type ArenaStart, chainOf, entryArc, shrineOrder, type ChainPt, type ShrineApproach } from '../shrines';
-import { pathChain } from './closure';
+import { keepChain, pathChain } from './closure';
 import { box3, clamp, Rng } from '../../core/math';
 import type { Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -2008,7 +2008,8 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   level.sections = [...mineSections, ...extSections.filter((q) => !mineSections.some((m) => m.id === q.id))];
   ascentShrines(level);
   sealOnly(level, opts.sealed ?? []);
-  keepArenas(level, ARENAS.map((a) => ({ ...a })));
+  keepArenas(level, ARENAS.map((a) => ({ ...a, pad: { ...LY.stops.find((s) => s.id === a.stop)!.pad! } })));
+  keepChain(level, pathChain(LY)); // (the way it is walked: the seal probes read it)
   if (hook) HOOK_SOLIDS.set(level, hookSolids);
   // the arenas' LATE solids last, ids past every other (no existing solid renumbered: the renderer seeds meshes from ids)
   {

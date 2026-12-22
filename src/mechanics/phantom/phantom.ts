@@ -31,14 +31,14 @@ import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from 
 import { classVariance, fortOf, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { clearPath, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop } from '../shared/kinematics';
-import { assassinationOpening, canHear, canSee, detectionRate, inPlayerView, isPhased, isUnawareForAssassination, type Sighting } from '../shared/perception';
+import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, inCameraFrame, restedAt, searchInFrame, WHITE_ARRIVAL, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
-import { HUNT, HUNT_AIM, HUNT_SNARE, huntOfSpawn, isHuntMember, paceOfPlayer, tripPlayer } from './hunt';
+import { HUNT, HUNT_AIM, huntOfSpawn, isHuntMember } from './hunt';
 import { huntControllerFor, type Hunter, type HuntController, type HuntRole } from './huntController';
 import type { HuntGround } from './hunt';
 
@@ -455,10 +455,6 @@ export class PhantomActor implements EnemyActor, Hunter {
   private huntEnd: 'cut' | 'his' | 'other' | null = null;
   /** (BREAKING THE TRUCE) its current tell opened while the truce was broken: it plays out, inside a glade or not */
   private huntTellBroken = false;
-  /** (THE SNARE, HUNT_SNARE.on) its strung chain: the published line a → b (its `tellId`), lit or not, and his feet last
-   *  step (the crossing test) */
-  private snare: { tellId: number; a: Vec3; b: Vec3; lit: boolean; tripped: boolean; prev: Vec3 | null } | null = null;
-  private snareSeq = 0;
 
   // the teleport sequence
   private squad: Squad | null = null;
@@ -570,6 +566,11 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** shared/separation BodyContact: no body in the world while vanished (pushes nobody, is pushed by nobody). */
   get noBodyContact(): boolean {
     return !this.dead && !this.bodyPresent();
+  }
+  /** (THE HUNT; the Mechanics Lead's ruling) a member's body blocks HIM only while he can hit it: none for him from the step it
+   *  turns untargetable (into a shadow, its body still fading) until it is targetable again. Hunt members only. */
+  get noPlayerContact(): boolean {
+    return this.hunter && this.untargetableNow();
   }
   hp(): number {
     return this.health.hp;
@@ -2659,10 +2660,6 @@ export class PhantomActor implements EnemyActor, Hunter {
         }
         this.presence = next;
         if (target) this.wantYaw = yawToward(this.pos, target);
-        if (this.snare) {
-          this.snareStep(ctx); // (THE SNARE) its chain: taut at the cut's own time, checked, then its recovery
-          break;
-        }
         if (this.seqT >= PHANTOM.appearTell - 1e-9 && this.returnPlain) {
           // (the door line) a non-attack return: it stands there, fully present — no leap, no strike
           this.returnPlain = false;
@@ -2733,10 +2730,17 @@ export class PhantomActor implements EnemyActor, Hunter {
     // (he slowed below the lead speed; beyond the bounds, in a glade) → the chosen point, as any mark. An UNLED arrival
     // keeps its ordinary mark (a sprinter may outrun it, as on main).
     if (this.hunter && this.huntLed && p && p.alive() && !this.returnPlain) {
-      // (THE SNARE, trial) a striker due a telegraph against a sprinter off the trails strings a chain instead (one a wave)
-      if (HUNT_SNARE.on && !rf && this.huntSnare(ctx, p)) return;
       const re = this.huntLeadMark(ctx, p, PHANTOM.appearTell + PHANTOM.leapTime);
       if (re?.chosen) at = re.chosen.pos;
+    }
+    // (WHITE_ARRIVAL: on) the point chosen when it vanished is out of the camera's frame by now, or he has walked off its distances:
+    // chosen again in the frame as it opens (none there, or no search left this step: as chosen)
+    if (WHITE_ARRIVAL.inView && p && p.alive() && target && !rf && !this.returnPlain && !(this.hunter && this.huntLed)) {
+      const d = distXZ(at, target);
+      if ((d < PHANTOM.appearDistMin || d > PHANTOM.appearDistMax || inCameraFrame(ctx, p, { x: at.x, y: at.y + CHEST, z: at.z }) === null) && takeSearch(ctx, this.id)) {
+        const v = searchInFrame(ctx, this, p, target, this.appearFilter());
+        if (v?.chosen) at = v.chosen.pos;
+      }
     }
     // THE TELL GATE (the Mechanics Lead's rule, replacing #429 r1's re-plan): at the mark, against his position then, a tell
     // opens only where the strike's LINE and HEIGHT exist from the leap's own final landing (a solid came between; he
@@ -2800,6 +2804,11 @@ export class PhantomActor implements EnemyActor, Hunter {
     }
     if (!this.returnPlain) {
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...at }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
+      if (p) {
+        WHITE_ARRIVAL.marks++; // (a count for the bench: no state, no event)
+        if (inCameraFrame(ctx, p, { x: at.x, y: at.y + CHEST, z: at.z }) !== null) WHITE_ARRIVAL.onScreen++;
+        else if (WHITE_ARRIVAL.inView) WHITE_ARRIVAL.fallbacks++;
+      }
       if (this.hunter) {
         this.hc?.stampTell(this, ctx.time);
         this.huntEnd = null;
@@ -2839,11 +2848,11 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (target && !strikeLineAndHeight(ctx, to, target)) this.noLand = true;
   }
   /** (THE HUNT: `strikeAim`, view only) the cut pose its leap would use if launched this step — the launch's own
-   *  computation (leapTargetFor → finalLanding; the yaw from here to that target), no state changed. None for a chain or a
+   *  computation (leapTargetFor → finalLanding; the yaw from here to that target), no state changed. None for a
    *  plain return (no cut). */
   private huntPublishAim(ctx: SimContext, target: Vec3 | null): void {
     if (!this.hunter || !HUNT_AIM.publish) return;
-    if (!target || this.snare || this.returnPlain) return;
+    if (!target || this.returnPlain) return;
     const tt = this.leapTargetFor(ctx, target), pl = ctx.player;
     this.huntAimView = { pos: this.finalLanding(ctx, this.pos, tt, pl ? [this, pl] : [this], this.seqFrom ?? this.pos), yaw: yawToward(this.pos, tt), t: ctx.time };
   }
@@ -2995,7 +3004,6 @@ export class PhantomActor implements EnemyActor, Hunter {
    */
   private cancelSequence(ctx: SimContext, reason: TeleportCancelReason): void {
     if (this.hunter && (this.seq === 'tell' || this.seq === 'leap') && this.huntEnd === null) this.huntEnd = 'other';
-    if (this.snare) this.settleSnare(ctx); // (THE SNARE) called off before taut: cancelled; after: ended
     this.waitingClose = false;
     this.waitFort = null;
     switch (this.seq) {
@@ -3482,7 +3490,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     return this.seq === 'tell' || this.seq === 'leap';
   }
   /** `strikeAim` is published IF AND ONLY IF this hunter is in an OPEN STRIKE THAT CAN STILL CUT — its mark open (the
-   *  tell of a strike, not a plain return, not a chain), its leap, or the step its cut executes — with the pose computed
+   *  tell of a strike, not a plain return), its leap, or the step its cut executes — with the pose computed
    *  on this very step. Computed when the view is built, from the live state: no path sets or clears it. */
   huntAimOpen(): boolean {
     if (!this.hunter || !HUNT_AIM.publish || !this.huntAimView || this.huntAimView.t !== this.huntUpdT) return false;
@@ -3490,7 +3498,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     // happens to the cutter later in it (a nonlethal hit ending its recovery, its death), cleared on the next
     if (this.huntCutStepT === this.huntUpdT) return true;
     if (this.dead) return false;
-    if (this.seq === 'tell') return !this.returnPlain && !this.snare;
+    if (this.seq === 'tell') return !this.returnPlain;
     // (2) a leap COMMITTED TO NO CUT — its line or height gone at launch (`noLand`, fixed at launch and never re-judged: it
     // will not swing whatever he does next), or its landing taken after launch (`landBlocked`) — is no warning from that step
     if (this.seq === 'leap') return !this.noLand && !this.landBlocked;
@@ -3526,7 +3534,7 @@ export class PhantomActor implements EnemyActor, Hunter {
         for (const top of [target.y + 0.5, target.y - 0.5]) {
           const gy = ctx.physics.groundHeight(x, z, top + 0.05).y;
           if (!Number.isFinite(gy)) continue;
-          const pos = { x, y: gy + 0.001, z };
+          const pos = restedAt(ctx, { x, y: gy + 0.001, z });
           const reason = checkAppear(ctx, this, p, target, pos, count, filter, { allowView: true, atMark: true });
           candidates.push({ pos, ok: reason === null, reason, category: 0 });
           if (reason === null) return { perceived: { ...target }, view: playerView(p), candidates, chosen: candidates[candidates.length - 1], checks: count.n };
@@ -3558,7 +3566,7 @@ export class PhantomActor implements EnemyActor, Hunter {
         const x = M.x + Math.sin(a) * r, z = M.z + Math.cos(a) * r;
         const gy = ctx.physics.groundHeight(x, z, C.y + 1.5).y;
         if (!Number.isFinite(gy)) continue;
-        const pos = { x, y: gy + 0.001, z };
+        const pos = restedAt(ctx, { x, y: gy + 0.001, z });
         const reason = checkAppear(ctx, this, p, C, pos, count, filter, { allowView: true, atMark: true });
         candidates.push({ pos, ok: reason === null, reason, category: 0 });
         if (reason === null) return { perceived: { ...C }, view: playerView(p), candidates, chosen: candidates[candidates.length - 1], checks: count.n };
@@ -3575,189 +3583,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.huntAim = p && sp >= PHANTOM_AI.leadMinSpeed - 1e-9 ? { x: p.pos.x + p.vel.x * T, y: p.pos.y, z: p.pos.z + p.vel.z * T } : null;
   }
   /** Into a SHADOW: today's vanish, then gone and held — phased, harmless, untargetable, no search of its own. */
-  /** (THE SNARE) settle its chain once: not yet taut → `groundTellCancel`; taut → `groundTellEnd`. */
-  private settleSnare(ctx: SimContext): void {
-    const s = this.snare;
-    if (!s) return;
-    this.snare = null;
-    if (this.hunter && this.huntEnd === null) this.huntEnd = s.lit ? 'cut' : 'other'; // (the owed answer: a taut chain resolved)
-    if (s.lit) ctx.events.emit('groundTellEnd', { ownerId: this.id, tellId: s.tellId });
-    else ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: s.tellId });
-  }
-  /** (THE SNARE) string a chain across his committed line, if every condition holds (the Mechanics Lead's second ruling):
-   *  HIM — an awake hunt with no snare yet this wave; he at SPRINT pace continuously for HUNT_SNARE.offTrailFor s, having
-   *  FOLLOWED no trail in that time (on a trail's width within `crossDeg` of its direction — crossing one is not
-   *  following), not in a clearing or a glade now. THE WARNING — at the tell's opening, the part of the drawn line he will
-   *  hit seen: a sample within `seenNear` m of his crossing in his ±60° cone with a clear line from his eyes to it (the
-   *  snarer need not be seen; the wave's led cut is held to no more). THE CHAIN — across his committed line, 4–8 m, its
-   *  snarer at EITHER end where standable (centred, or offset); every sample inside the bounds, outside every glade, and on
-   *  a trail only where his line crosses it at ≥ `crossDeg`. None fits: no snare (the wave's led cut goes ahead). */
-  private huntSnare(ctx: SimContext, p: Actor): boolean {
-    const hc = this.hc;
-    if (!hc) return false;
-    const n = hc.snareCount;
-    const refuse = (k: string) => {
-      n.refused[k] = (n.refused[k] ?? 0) + 1;
-      return false;
-    };
-    // (for the bench: every led arrival due, and why it was not a snare's)
-    if (!hc.snareOk()) return refuse('not eligible: a snare already this wave');
-    if (paceOfPlayer(p) !== 'sprint' || !hc.sprintedFor(ctx.time)) return refuse('not eligible: not sprinting for 1 s');
-    if (hc.followedWithin(ctx.time)) return refuse('not eligible: followed a trail in the last 1 s');
-    if (hc.ground.inClearing(p.pos.x, p.pos.z) || hc.ground.glade(p.pos.x, p.pos.z) !== null) return refuse('not eligible: in a clearing / glade');
-    n.eligible++;
-    const g0 = hc.ground;
-    const sp = Math.hypot(p.vel.x, p.vel.z);
-    const T = PHANTOM.appearTell + PHANTOM.leapTime;
-    const ux = p.vel.x / sp, uz = p.vel.z / sp;
-    const C = { x: p.pos.x + p.vel.x * T, z: p.pos.z + p.vel.z * T };
-    if (!g0.inside(C.x, C.z)) return refuse('crossing outside the bounds');
-    const nx = uz, nz = -ux; // (across his line)
-    const groundAt = (x: number, z: number) => {
-      const y = ctx.physics.groundHeight(x, z, p.pos.y + 2).y;
-      return Number.isFinite(y) ? y : p.pos.y;
-    };
-    // (2) the part he will hit, seen at the tell's opening (the chain itself is only ever across his line here)
-    const near: Vec3[] = [];
-    for (let k = -2; k <= 2; k++) {
-      const x = C.x + nx * k * HUNT_SNARE.sample, z = C.z + nz * k * HUNT_SNARE.sample;
-      near.push({ x, y: groundAt(x, z), z });
-    }
-    if (!near.some((q) => Math.hypot(q.x - C.x, q.z - C.z) <= HUNT_SNARE.seenNear + 1e-9 && inPlayerView(ctx, p, { x: q.x, y: q.y + 0.05, z: q.z }, PHANTOM.appearViewHalfDeg))) return refuse('(2) the part he will hit not seen');
-    // the chain: 4–8 m, its snarer at EITHER end (`d` m one side of his line, `L − d` the other), first that works
-    let why = 'no standable snarer end at any length';
-    let pick: { a: Vec3; b: Vec3; spot: Vec3 } | null = null;
-    for (const L of HUNT_SNARE.lengths) {
-      for (const d of [L / 2, HUNT_SNARE.side, L - HUNT_SNARE.side]) {
-        for (const side of [1, -1]) {
-          const sx = C.x + nx * side * d, sz = C.z + nz * side * d;
-          const spot = { x: sx, y: groundAt(sx, sz) + 0.001, z: sz };
-          if (!this.spotOk(ctx, spot, this.appearFilter())) continue;
-          const bx = C.x - nx * side * (L - d), bz = C.z - nz * side * (L - d);
-          const steps = Math.max(1, Math.round(L / HUNT_SNARE.sample));
-          const pts: Vec3[] = [];
-          for (let k = 0; k <= steps; k++) {
-            const f = k / steps, x = sx + (bx - sx) * f, z = sz + (bz - sz) * f;
-            pts.push({ x, y: groundAt(x, z), z });
-          }
-          if (pts.some((q) => !g0.inside(q.x, q.z))) {
-            why = 'chain outside the bounds';
-            continue;
-          }
-          if (pts.some((q) => g0.glade(q.x, q.z) !== null)) {
-            why = 'chain in a glade';
-            continue;
-          }
-          if (pts.some((q) => !g0.crossingOk(q.x, q.z, ux, uz, HUNT_SNARE.crossDeg))) {
-            why = 'chain along a trail (< 30°) or in a clearing';
-            continue;
-          }
-          pick = { a: pts[0], b: pts[pts.length - 1], spot };
-          break;
-        }
-        if (pick) break;
-      }
-      if (pick) break;
-    }
-    if (!pick) return refuse(why);
-    {
-      const { a, b, spot } = pick;
-      // it materialises crouched at its end, facing along the chain, with the cut's own warning
-      this.appearAt = { ...spot };
-      this.lastPortal = { ...spot };
-      this.pos = { ...spot };
-      this.vel = { x: 0, y: 0, z: 0 };
-      this.grounded = true;
-      this.yaw = this.wantYaw = Math.atan2(b.x - a.x, b.z - a.z);
-      this.seq = 'tell';
-      this.seqT = 0;
-      this.presence = 0;
-      this.phaseOut = false;
-      this.huntAim = null;
-      this.huntDrawn = null;
-      this.huntShadow = false;
-      const tellId = ++this.snareSeq;
-      this.snare = { tellId, a: { ...a }, b: { ...b }, lit: false, tripped: false, prev: null };
-      ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.seqFrom! }, to: { ...spot }, duration: PHANTOM.appearTell });
-      ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...spot }, kind: 'sweep', duration: T });
-      // (#479: the contract's 'chain' kind — a low chain, drawn as one, that never burns)
-      ctx.events.emit('groundTell', { ownerId: this.id, kind: 'chain', a: { ...a }, b: { ...b }, halfWidth: HUNT_SNARE.depth / 2, hurtHeight: HUNT_SNARE.clearHeight, duration: T + HUNT_SNARE.litFor, dangerStart: T, tellId, litEvent: true, startTime: ctx.time });
-      hc.stampTell(this, ctx.time);
-      hc.noteSnare();
-      n.strung++;
-      this.noteStrike(ctx);
-      return true;
-    }
-    return refuse(why);
-  }
-  /** (THE SNARE) each step of its tell: called off (he died, left the bounds or entered a glade; the hunt ended or it went
-   *  back to sleep) → cancelled, its sequence ends; taut at the cut's time → `groundTellLit`, then for `litFor` s every
-   *  step his crossing of the chain is checked (his feet's path this step crosses it, or his feet are on it): at SPRINT
-   *  pace, on the ground, not rolling, feet below `clearHeight` → TRIPPED (`stun` s; the controller notes the trip);
-   *  then `groundTellEnd` and its ordinary recovery and stand (a player who answered it can punish it). */
-  private snareStep(ctx: SimContext): void {
-    const s = this.snare!;
-    const T = PHANTOM.appearTell + PHANTOM.leapTime;
-    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
-    const hc = this.hc;
-    const off = !p || !hc || !hc.active || this.hRole === 'asleep' || !hc.ground.inside(p.pos.x, p.pos.z) || hc.ground.glade(p.pos.x, p.pos.z) !== null;
-    if (!s.lit) {
-      if (off) {
-        this.settleSnare(ctx);
-        this.presence = 1;
-        this.seq = 'recover';
-        this.seqT = 0;
-        this.huntCutAt = ctx.time;
-        return;
-      }
-      if (this.seqT < T - 1e-9) return;
-      // (the second ruling (b)) FOLLOWING a trail when it would light: a player who has come back to the trail is not
-      // punished for the canes he left — cancelled, never lit (crossing one is not following)
-      if (hc!.following(p!)) {
-        hc!.snareCount.refused['cancelled: following a trail at the light'] = (hc!.snareCount.refused['cancelled: following a trail at the light'] ?? 0) + 1;
-        this.settleSnare(ctx);
-        this.presence = 1;
-        this.seq = 'recover';
-        this.seqT = 0;
-        this.huntCutAt = ctx.time;
-        return;
-      }
-      s.lit = true;
-      s.prev = { ...p!.pos };
-      ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: s.tellId });
-    }
-    if (p && !s.tripped && s.prev && snareCrossed(s.prev, p.pos, s.a, s.b, HUNT_SNARE.depth / 2) && this.snareTrips(ctx, p)) {
-      // (ruling C1) the chain is a warned, answerable HIT: HUNT_SNARE.damage pips through the ordinary hit path (its
-      // `playerDamaged` and its mercy i-frames, PLAYER.hurtInvuln 0.8 s) — and he is down HUNT_SNARE.stun s
-      // (#479) the owner's hit (its size the Hunt's tuning); ONLY IF THAT HIT IS APPLIED is he knocked down (a player in his
-      // mercy frames is not floored by a chain); a chain trips him at most once
-      const hr = HUNT_SNARE.damage > 0 ? deliverHit(ctx, p, makeHit(this, p, { kind: 'enemySlash', damage: HUNT_SNARE.damage, knockback: 0 })) : null;
-      if (hr?.applied && p.alive() && tripPlayer(p, HUNT_SNARE.stun)) {
-        s.tripped = true;
-        hc?.noteTrip(ctx.time);
-      }
-    }
-    if (p) s.prev = { ...p.pos };
-    if (this.seqT >= T + HUNT_SNARE.litFor - 1e-9) {
-      this.settleSnare(ctx);
-      this.presence = 1;
-      this.seq = 'recover';
-      this.seqT = 0;
-      this.huntCutAt = ctx.time; // (it stands its recovery and stand: the answer can be punished)
-    }
-  }
-  /** (THE SNARE) does crossing the taut chain trip him now? sprint pace, on the ground, not rolling (no dodge i-frames),
-   *  feet below `clearHeight` above the ground under him. */
-  private snareTrips(ctx: SimContext, p: Actor): boolean {
-    if (paceOfPlayer(p) !== 'sprint') return false;
-    const v = (p as { view?: () => { grounded?: boolean; anim?: string } }).view?.();
-    if (v?.grounded === false || v?.anim === 'roll' || v?.anim === 'dodge') return false;
-    if ((p as unknown as { body?: { dodgeInvulnerable?: boolean } }).body?.dodgeInvulnerable) return false;
-    const g = ctx.physics.groundHeight(p.pos.x, p.pos.z, p.pos.y + 0.1).y;
-    return !(Number.isFinite(g) && p.pos.y - g >= HUNT_SNARE.clearHeight - 1e-9);
-  }
   private huntPhaseOut(ctx: SimContext): void {
-    if (this.snare) this.settleSnare(ctx);
     this.perchWait = true;
     this.perchReturn = false;
     this.returnPlain = false;
@@ -3808,7 +3634,7 @@ export class PhantomActor implements EnemyActor, Hunter {
               const g = ctx.physics.groundHeight(x, z, top + 0.05).y;
               if (!Number.isFinite(g) || Math.abs(g - last) < 0.05) continue;
               last = g;
-              if (checkAppear(ctx, this, p, T, { x, y: g + 0.001, z }, undefined, filter, { allowView: true, atMark }) === null) return true;
+              if (checkAppear(ctx, this, p, T, restedAt(ctx, { x, y: g + 0.001, z }), undefined, filter, { allowView: true, atMark }) === null) return true;
             }
           }
         return false;
@@ -4021,16 +3847,6 @@ export function huntArrivalExists(level: Level, at: Vec3, opts: { closeInner?: n
   return probe.ph.arrivalProbe(ctx, probe.body) || probe.ph.arrivalSweep(ctx, probe.body, opts.closeInner);
 }
 const ARRIVAL_PROBES = new WeakMap<Level, { sim: Sim; ph: PhantomActor; body: Actor } | null>();
-/** (THE SNARE) does the feet's path this step (`p0` → `p1`, XZ) cross the chain `a` → `b`, or end within `half` of it? */
-function snareCrossed(p0: Vec3, p1: Vec3, a: Vec3, b: Vec3, half: number): boolean {
-  const cr = (ox: number, oz: number, px: number, pz: number, qx: number, qz: number) => (px - ox) * (qz - oz) - (pz - oz) * (qx - ox);
-  const d1 = cr(a.x, a.z, b.x, b.z, p0.x, p0.z), d2 = cr(a.x, a.z, b.x, b.z, p1.x, p1.z);
-  const d3 = cr(p0.x, p0.z, p1.x, p1.z, a.x, a.z), d4 = cr(p0.x, p0.z, p1.x, p1.z, b.x, b.z);
-  if (d1 * d2 <= 0 && d3 * d4 <= 0 && (d1 !== 0 || d2 !== 0)) return true;
-  const ex = b.x - a.x, ez = b.z - a.z, L2 = ex * ex + ez * ez || 1;
-  const t = Math.max(0, Math.min(1, ((p1.x - a.x) * ex + (p1.z - a.z) * ez) / L2));
-  return Math.hypot(p1.x - (a.x + ex * t), p1.z - (a.z + ez * t)) <= half + 1e-9;
-}
 /** (THE HUNT) a hunter's REST SPOT: its authored post snapped to the ground exactly as at its placement — one function of
  *  the level and the post, on every path a hunter comes home by (placed, held or updated, a shadow, a striker, one
  *  answering outside). */

@@ -60,6 +60,7 @@ class ActorInk {
   private omen?: T.Vector3;
   private wash;
   hitAt = -Infinity;
+  tripped = false;
   private ribbons?: ReturnType<typeof unravel>;
   private neck = new T.Vector3();
   private ghost = 0;
@@ -359,7 +360,15 @@ class ActorInk {
     const present = fallen || (presence > 0 && !(v.anim === 'dead' && v.animTime > 3));
     const scarf = this.visibility(v, present, silk);
     if (!present) return;
-    this.rig.pose(v, dt, clothDt, time);
+    // The motor's hurt clock owns both halves. Never extend a pose past
+    // recovery, or change the gameplay view seen by cloth, VFX and input.
+    if (v.anim !== 'hurt') this.tripped = false;
+    if (this.tripped) {
+      const p = v.animProgress;
+      const down = p < 0.5;
+      this.rig.pose({ ...v, anim: down ? 'knockdown' : 'getUp', animProgress: down ? 2 * p : 2 * p - 1 }, dt, clothDt, time);
+      this.rig.fall!.trip(v, this.rig);
+    } else this.rig.pose(v, dt, clothDt, time);
     if (floating) this.wash.updraft.value.x = this.rig.silks!.wind;
     this.pelt?.update(this.rig, v, dt, time, clothDt);
     this.root.position.copy(origin);
@@ -402,7 +411,7 @@ class ActorInk {
       .add(this.root.position);
     if (scarf) {
       this.scarf.turnLag = this.rig.guard?.active ? this.rig.guard.cloth : 0;
-      const plane = fallen && v.grounded ? this.rig.fall?.plane : undefined;
+      const plane = (fallen || this.tripped) && v.grounded ? this.rig.fall?.plane : undefined;
       if (plane) this.neck.addScaledVector(plane.normal, Math.max(0, 0.11 - plane.distanceToPoint(this.neck)));
       this.scarf.update(v, this.neck, this.rig.yaw, clothDt, time, plane, ability?.roarAge);
     }
@@ -590,12 +599,32 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offStep?.();
     this.offHit?.();
     this.offSwipe?.();
-    // The game can give us the exact end of this step, even when scaled.
-    // Event-only viewers assume the first fixed tick since their last pose.
-    this.offHit = events.on('hit', (e) => {
-      const actor = this.actors.get(e.targetId);
-      if (actor) actor.hitAt = eventTime?.() ?? this.lastSync + FIXED_DT;
-    });
+    // A hunter can own one snare at a time. Only an applied hit while
+    // taut counts; the tell can retire on the hit tick, before sync.
+    const chains = new Map<number, { id: number; lit: boolean }>();
+    const close = (e: GameEvents['groundTellEnd']) => {
+      if (chains.get(e.ownerId)?.id === e.tellId) chains.delete(e.ownerId);
+    };
+    const off = [
+      events.on('groundTell', (e) => {
+        if (e.kind === 'chain' && e.tellId !== undefined) chains.set(e.ownerId, { id: e.tellId, lit: false });
+      }),
+      events.on('groundTellLit', (e) => {
+        const chain = chains.get(e.ownerId);
+        if (chain && chain.id === e.tellId) chain.lit = true;
+      }),
+      events.on('groundTellCancel', close),
+      events.on('groundTellEnd', close),
+      events.on('hit', (e) => {
+        const actor = this.actors.get(e.targetId);
+        if (!actor) return;
+        // Event-only viewers assume the first fixed tick since their last pose.
+        actor.hitAt = eventTime?.() ?? this.lastSync + FIXED_DT;
+        if (actor.kind === 'player')
+          actor.tripped = !e.killed && e.kind === 'enemySlash' && !!chains.get(e.attackerId)?.lit;
+      }),
+    ];
+    this.offHit = () => off.forEach((stop) => stop());
     this.offSwipe = events.on('swipe', (e) => {
       const actor = this.actors.get(e.ownerId);
       if (actor?.variant === 'dragonEmpress') actor.empressCut = e.comboIndex;

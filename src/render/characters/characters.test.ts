@@ -59,6 +59,60 @@ function hero(): CharacterView {
   };
 }
 
+it('pitches over a taut chain only on its owner’s hit and rises inside the player hurt clock', async () => {
+  const renderer = new InkCharacterRenderer();
+  const events = new EventBus<GameEvents>();
+  const v = hero();
+  renderer.init(new T.Scene());
+  renderer.attach(events);
+  await renderer.ready;
+  let time = 0;
+  const sample = (anim: CharacterView['anim'], p: number) => {
+    Object.assign(v, { anim, animProgress: p, animTime: p });
+    renderer.sync([v], FIXED_DT, (time += FIXED_DT));
+    const { hood, hips } = renderer['actors'].get(v.id)!.rig.parts;
+    return {
+      head: new T.Vector3().setFromMatrixPosition(hood.matrixWorld),
+      hip: new T.Vector3().setFromMatrixPosition(hips.matrixWorld),
+    };
+  };
+  const tell = { ownerId: 8, tellId: 2 };
+  const hit: GameEvents['hit'] = {
+    attackerId: 8, targetId: v.id, kind: 'enemySlash', pos: v.pos, dir: v.vel,
+    damage: 1, killed: false, heavy: false,
+  };
+  try {
+    sample('sprint', 0);
+    events.emit('groundTell', {
+      ...tell, kind: 'chain', a: v.pos, b: { x: 5, y: 0, z: 0 }, duration: 1, litEvent: true, dangerStart: 0.75,
+    });
+    events.emit('hit', hit);
+    expect(sample('hurt', 0.4).head.y).toBeGreaterThan(1);
+    events.emit('groundTellLit', tell);
+    events.emit('hit', { ...hit, attackerId: 9 });
+    expect(sample('hurt', 0.4).head.y).toBeGreaterThan(1);
+    for (let i = 0; i < 12; i++) sample('sprint', i / 12);
+    events.emit('hit', hit);
+    events.emit('groundTellEnd', tell); // even on the last damaging tick
+    for (let i = 0; i < 60; i++) {
+      const { head, hip } = sample('hurt', i / 60);
+      expect(v.anim).toBe('hurt');
+      if (i === 12) expect(head.z).toBeGreaterThan(0.55);
+      if (i === 26) {
+        expect(head.y).toBeGreaterThan(0.08);
+        expect(head.y).toBeLessThan(0.3);
+        expect(head.z - hip.z).toBeGreaterThan(0.45);
+      }
+      if (i === 59) expect(head.y).toBeGreaterThan(1.25);
+    }
+    expect(sample('sprint', 0).head.y).toBeGreaterThan(1);
+    events.emit('hit', hit);
+    expect(sample('hurt', 0.4).head.y).toBeGreaterThan(1);
+  } finally {
+    renderer.dispose();
+  }
+});
+
 describe('Paper Vow wisp', () => {
   const spirit = (): CharacterView => ({ ...hero(), kind: 'ninja', ninjaClass: 'wisp', hp: 1, maxHp: 1 });
   const point = (joint: T.Object3D) => new T.Vector3().setFromMatrixPosition(joint.matrixWorld);
