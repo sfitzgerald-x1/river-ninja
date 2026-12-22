@@ -8,7 +8,7 @@ import { ground } from './ground';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-it('dresses the real hall in one opaque draw, with a flush, sheltered floor and no level changes', async () => {
+it('dresses the real hall in one opaque draw, with sheltered boards clear of the fallback and no level changes', async () => {
   const level = buildJourney(1), field = new Heightfield(level.terrain);
   const snapshot = () => JSON.stringify([level.solids, level.drawn, level.barredGates, level.spawns]);
   const before = snapshot();
@@ -54,22 +54,34 @@ it('dresses the real hall in one opaque draw, with a flush, sheltered floor and 
     .filter(b => b.max.x >= -42 && b.min.x <= -28 && b.max.z >= 832 && b.min.z <= 871)
     .map(b => new T.Box3(new T.Vector3().copy(b.min), new T.Vector3().copy(b.max)));
   const p = new T.Vector3(), { position, uv } = g.attributes;
-  let reach = 0, error = 0, boards = 0;
+  let reach = 0, error = 0, boards = 0, ash = 0;
   for (let i = 0; i < position.count; ++i) {
     p.fromBufferAttribute(position, i);
     const ground = field.height(p.x, p.z);
-    // Only the cedar rectangle occupies this region of the painting.
-    if (uv.getX(i) < .5 && uv.getY(i) > .235) {
-      error = Math.max(error, Math.abs(p.y - ground));
-      ++boards;
+    // The two floor rectangles in the atlas: cedar inside and ash outside.
+    const cedar = uv.getX(i) < .5 && uv.getY(i) > .235;
+    if (cedar || (uv.getX(i) > .5 && uv.getY(i) > .31 && uv.getY(i) < .59)) {
+      error = Math.max(error, Math.abs(p.y - ground - .012));
+      if (cedar) ++boards; else ++ash;
     }
     let gap = Math.abs(p.y - ground);
     for (const b of supports) gap = Math.min(gap, b.distanceToPoint(p));
     reach = Math.max(reach, gap);
   }
   expect(boards).toBeGreaterThan(0);
-  expect(error).toBeLessThan(1e-5);
+  expect(ash).toBeGreaterThan(0);
+  expect(error).toBeLessThan(1e-4);
   expect(reach).toBeLessThanOrEqual(.25);
+
+  // Shoot down just behind the nose of each stair, not under the next
+  // (overlapping) solid. Cover both the cedar flight and the burnt steps.
+  const ray = new T.Raycaster(undefined, new T.Vector3(0, -1, 0), 0, .1);
+  for (const [x, z] of [[-35.15, 835], [-34, 864.15]]) {
+    const tread = level.solids.find(s => s.tag === 'walk-stair' && s.box.min.x <= x && s.box.max.x >= x &&
+      s.box.min.z <= z && s.box.max.z >= z)!;
+    ray.ray.origin.set(x, tread.box.max.y + .05, z);
+    expect(ray.intersectObject(mesh)[0].point.y - tread.box.max.y).toBeCloseTo(.012, 4);
+  }
 
   // Use the authored garrison rather than framing the artwork around any
   // one arrangement of the two reds and their heavy.

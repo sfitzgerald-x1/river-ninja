@@ -41,12 +41,14 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker';
 // 'wisp' — a ghost ninja of the Hollow Ronin's fight (user, 2026-12-20: "wisp enemies, that are ghost ninjas - give them a
 //          bit of a unique design … They will spawn in the ronin fight and assist"). A runtime actor (never a level spawn,
 //          never counted as a kill): it RISES (marked on the ground first, AnimState 'rise') and drifts rather than walks;
 //          light and fragile; its one attack is a marked strike ('wispStrike'); it fades out ('dissolve') when killed or
 //          when the fight ends. Characters draws a look distinct from the phantom and the Ronin.
+// 'berserker' — a lean brute with two cleavers (user, 2026-12-22: "to prep you for bandit king"): the King's rush, leaping
+//               chop and cleaver combo in a smaller form, each ending in an opening. Alone or in a turn-taking pair.
 // 'heavy' — blue-armoured samurai foot soldier (user, 2026-12-18): heavy samurai armour, large two-handed katana (nōdachi),
 //           slow, heavy telegraphed attacks that cost 2 hearts (pips); guards fort fronts / gates. Not stealthy, not a climber.
 
@@ -891,6 +893,8 @@ export interface Checkpoint {
    *  anything wider clear of the shrine's reach. `shrineInReach` in src/game/resume.ts is the test, and the level check in
    *  shrineBarriers.ts holds every shipped level to it), a death or a page reload resumes the run here, with the timer still
    *  running and deaths counted.
+   *  THE FIRST TIME IN A RUN that he reaches a shrine it heals him to full (`heal`, source 'shrine'); never again at the same
+   *  one, through deaths and reloads (`RunSave.shrines` remembers it).
    *  Plain checkpoints (absent / false) are hazard-return and debug anchors only.
    *  Level rule: no shrine stands within 5 m of the far side of a barrier. */
   shrine?: boolean;
@@ -1939,7 +1943,7 @@ export interface GameEvents {
   /** The player executed a finishable enemy (emitted only when the receiver accepted the execution). */
   finisher: { attackerId: number; targetId: number; pos: Vec3 };
   /** The player's health rose by `amount` whole pips (never emitted when nothing was healed). */
-  heal: { amount: number; source: 'finisher' | 'boss' | 'assassination' };
+  heal: { amount: number; source: 'finisher' | 'boss' | 'assassination' | 'shrine' };
   /** A kill's ink spill: the seconds of recharge actually granted to each ability, at the streak tier before the kill. */
   inkSpill: { pos: Vec3; tier: 0 | 1 | 2 | 3; fire: number; phase: number; berserk: number };
   /** The kill streak changed (count 0 / tier 0 after it ended). */

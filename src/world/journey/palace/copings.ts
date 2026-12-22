@@ -51,6 +51,34 @@ export function copeWalls(level: Level, which: (s: Solid) => boolean = () => tru
   COPINGS_OF.set(level, of);
 }
 
+// GATE 1's TOP (the lead, f45be53b; the palace owner's yes): the sanmon's lintel, wall end to wall end, and its four round posts end in a slide-off
+// piece like the walls' copings: their last 0.3 m, the same outline, so nothing looks different and their faces stay as they were. IT SHEDS TO
+// EITHER SIDE, from its back half into the drill yard: what keeps him off it is its HEIGHT (80; the highest place he can stand on within 40 m
+// before the gate is 71.5). `gate1Top.test.ts` holds both. The lintel is 2.8 m deep, allowed by name (`slideTop.ts`).
+export const GATE1 = { x0: 24.13, x1: 31.88, z0: 787.8, z1: 790.6, top: 80 };
+/** each cap's id → its piece's */
+export const GATE1_CAPS_OF = new WeakMap<Level, Map<number, number>>();
+export function gate1Tops(level: Level): Solid[] {
+  const G = GATE1, e = 0.05;
+  return level.solids.filter((s) => (s.tag === 'lintel' || s.tag === 'temple-gate-post') && !s.slideTop && s.box.min.x >= G.x0 - e && s.box.max.x <= G.x1 + e && s.box.min.z >= G.z0 - e && s.box.max.z <= G.z1 + e && Math.abs(s.box.max.y - G.top) < 1e-6);
+}
+export function capGate1(level: Level): void {
+  const tops = gate1Tops(level);
+  if (!tops.length) return;
+  const b = new PalaceBuilder(level), rec = STRETCH_OF.get(level), of = new Map<number, number>();
+  const known = new Set((rec?.replaced ?? []).filter((q) => q.kind === 'solid' && q.by === PALACE_BY).map((q) => q.id));
+  for (const w of tops) {
+    const B = w.box, cut = Math.round((B.max.y - COPING.high) * 1000) / 1000;
+    const cap = b.solid(box3(B.min.x, cut, B.min.z, B.max.x, B.max.y, B.max.z), w.material, COPING.tag, { slideTop: true, ...(w.shape ? { shape: w.shape } : {}), ...(w.group !== undefined ? { group: w.group } : {}), ...(w.leg !== undefined ? { leg: w.leg } : {}) });
+    w.box = box3(B.min.x, B.min.y, B.min.z, B.max.x, cut, B.max.z);
+    if (rec && !known.has(w.id)) (rec.replaced ??= []).push({ kind: 'solid', id: w.id, by: PALACE_BY });
+    of.set(cap.id, w.id);
+  }
+  GATE1_CAPS_OF.set(level, of);
+  // (and beside the walls' own: whoever asks for a barrier's full height finds it there)
+  COPINGS_OF.set(level, new Map([...(COPINGS_OF.get(level) ?? []), ...of]));
+}
+
 // THE SHOGUN'S HALL's ROOF IS NO PLACE TO STAND (the palace owner; the lead's rulings dcd7ea96 and a08bcac0): from the forecourt the real
 // player got his hands within 0.4 m of the roof's edge near the west corner, and bounced off a guard his feet come within half a metre of
 // the corner fill, on paper. So the whole roof and the whole top of the fill beside it slide him off, by their flag alone: no edge to pull

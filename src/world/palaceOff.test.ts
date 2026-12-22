@@ -11,6 +11,12 @@
 // deliberate change to either re-pins its row here the same way, with the reason in the commit.
 // (Taken again on main f6dff2e6, 2026-12-22: the woods behind the bandit camp, #502, are in; the ascent and all THE REST are unchanged. The same build of
 // main b01a8fc0 gave the pins that stood here before, all nine.)
+// (And on main 7f753d90, 2026-12-22: two stones cope the Hollow Ronin's gatehouse roof, #523; only the journey's and the stretch's digests moved,
+// THE REST did not. The same build of f6dff2e6 gave the pins that stood here before.)
+// (And on main b7a0fd4a, 2026-12-22: the level deck at the thousand gates, #528; the ascent is unchanged. The same build of 7f753d90 gave the
+// pins that stood here before.)
+// (And on main 55da4db8, 2026-12-22: the ledge outside the Hollow Ronin's fort is closed, #503; the ascent is unchanged. The same build of b7a0fd4a
+// gave the pins that stood here before.)
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { buildAscent } from './ascent/build';
@@ -22,9 +28,9 @@ import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
 const T = { timeout: 3_600_000 };
 const MAIN = {
   ascent: ['49524b1b601ec4fd ecee2ab21b36cd6e', '35202f9102b4d7db 053f6c01813a5a95', '6a3e3fe3985840ef 16a81a29f5285cfb'],
-  journey: ['68a972a958fd4721 1e671d9cdc295c45', '872f0e0eff6933dc 3c3aec031d6e7801', '8ce7deabc6bceca6 8b40685db36a8634'],
+  journey: ['d69d1b79b4b77215 3dcb3b3f11f71bd1', '0815b7116272b00a 5444fc088d215171', 'ca8e9613785b11fb 4f2cbefad4348b68'],
 };
-const STRETCHED = ['532f3df8274553b1 cae2119f2d1efb35', '8c1fe40fa4ab0f2d 196993522c50c4fb', 'bf2a906fde9578c6 da301bde19b83c02'];
+const STRETCHED = ['f371385b55e4a240 cfcc189c05e891c7', 'e75281176821b755 7b1f90afa30e337f', 'b7701ac456dbaa5f 69096c6ea5f48a7b'];
 
 const f = (v: number) => v.toFixed(5);
 /** SHA-256 of the parts one after another, its first 16 hex digits */
