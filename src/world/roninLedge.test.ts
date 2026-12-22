@@ -13,11 +13,12 @@ import { emptyInput } from '../core/input';
 import { Sim } from '../core/sim';
 import type { Vec3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
-import { createPlayer } from '../mechanics/player';
 import { roninFight, shrineArena } from '../mechanics/ronin/bots';
 import { CLOSURE_OPTS, reachClosure } from './ascent/closure';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
+import { CHAINS, chainStep, realPlayer, type RealPlayer } from './realTries.testkit';
+import { crestRock } from '../render/world/crestRock';
 import { RONIN_LEDGE, RONIN_LEDGE_OF } from './roninLedge';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 100] : [1, 2, 3, 100];
@@ -41,7 +42,7 @@ function stands(hf: Heightfield, x: number, z: number): boolean {
 }
 
 /** a body of the real player's put somewhere, with a speed, a stick and presses; the first tick it is on its feet inside `inside` */
-function touches(sim: Sim, p: ReturnType<typeof createPlayer>, at: Vec3, vel: Vec3, move: { x: number; y: number }, inside: (q: Vec3) => boolean): Vec3 | null {
+function touches(sim: Sim, p: RealPlayer, at: Vec3, vel: Vec3, move: { x: number; y: number }, inside: (q: Vec3) => boolean): Vec3 | null {
   p.respawn(at, sim.context(emptyInput(), FIXED_DT));
   const m = p.body;
   Object.assign(m.vel, vel);
@@ -115,8 +116,7 @@ describe("the ledge outside the Ronin's fort is closed", () => {
       // (3) THE REAL PLAYER never gets his feet down on either: not only where he ends (the PR's reviewer: a runner northbound at 12.5
       // m/s settled at (70, 72.2, 536.2) on the first shape, an idle drop at (70.9, 537.5)). Dropped idle, and running each way.
       const sim = new Sim(on);
-      const p = createPlayer({ spawn: { x: 0, y: 100, z: 0 }, yaw: 0 });
-      sim.add(p);
+      const { p } = realPlayer(sim);
       const inside = (q: Vec3) => (q.y > 62 && q.x > 65 && q.x < 78 && q.z > R.z0 + 0.5 && q.z < K.z0) || (q.y > 67.5 && q.x > K.x0 - 0.5 && q.x < 74.5 && q.z >= K.z0 - 1 && q.z < K.z1);
       let tries = 0;
       const go = (x: number, z: number, vx: number, vz: number, mx: number, my: number) => {
@@ -162,8 +162,8 @@ describe("the Hollow Ronin's reference fights are identical with the ledge close
 
 // THE PLACES THE PINS GAINED (Sol on #503): the reach model's surfaces round fort 3 with the ridge and without it, the same domain, starts and
 // shut seals as `reachPins.testkit.ts`. On each place that is new, the real player (every move he has there; Phase comes with this
-// boss) is put down and left, then sent off in 24 directions with ten chains of run-up, jump, double jump, dash, spin and kick.
-const CHAINS: [number, number | null, number | null, boolean][] = [[0, 14, 30, false], [18, 30, 18, true], [30, null, 22, true], [18, 40, null, false], [30, 10, 40, true], [0, 20, 10, true], [18, null, null, true], [30, 8, null, true], [18, 24, 48, false], [30, 26, 50, true]];
+// boss) is put down and left, then sent off in 24 directions with ten chains of run-up, jump, double jump, dash, spin and kick
+// (`realTries.testkit.ts`: his real combat kit; the spins are counted).
 describe('the places the reach pins gained: he rests there as before, and gets nowhere new from them', () => {
   for (const seed of [1, 2, 3])
     it(`seed ${seed}`, () => {
@@ -198,8 +198,7 @@ describe('the places the reach pins gained: he rests there as before, and gets n
         const f = L.forts.find((q) => q.id === 3)!;
         const boxes = [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])];
         const sim = new Sim({ ...L, spawns: { ...L.spawns, enemies: [] }, solids: [...L.solids, ...boxes.map((box, i) => ({ id: 97000 + i, box, material: 'wood', tag: 'seal' }) as Level['solids'][number])] });
-        const p = createPlayer({ spawn: { x: 0, y: 100, z: 0 }, yaw: 0 });
-        sim.add(p);
+        const { p, airSpins } = realPlayer(sim);
         const rest: { ok: boolean; at: Vec3 }[] = [];
         const high = new Map<string, string>();
         let tries = 0;
@@ -210,19 +209,12 @@ describe('the places the reach pins gained: he rests there as before, and gets n
           for (let k = 0; k < 180; k++) sim.step(emptyInput(), FIXED_DT);
           rest.push({ ok: p.body.grounded && Math.hypot(p.pos.x - g.x, p.pos.z - g.z) < 1, at: { ...p.pos } });
           for (let d = 0; d < 24; d++)
-            for (const [run, dj, dash, kick] of CHAINS) {
+            for (const chain of CHAINS) {
               tries++;
               const yaw = (d * Math.PI) / 12;
               p.respawn({ x: g.x, y: y + 0.05, z: g.z }, sim.context(emptyInput(), FIXED_DT));
-              for (let k = 0; k < run + 170; k++) {
-                const input = { ...emptyInput(), move: { x: 0, y: 1 }, cameraYaw: yaw } as ReturnType<typeof emptyInput>;
-                const a = k - run;
-                const jump = a === 0 || a === dj || (kick && a > 12 && a % 9 === 0 && !!p.body.wallNormal) || (p.body.mode === 'ledgeHang' && k % 6 === 0);
-                const held = a >= 0 && a < 70;
-                input.down = { ...input.down, forward: true, sprint: true, jump: held };
-                input.held = { ...input.held, sprint: 1, jump: held ? a * FIXED_DT : 0 };
-                input.pressed = { ...input.pressed, jump, dodge: a === dash, attack: a === 60 };
-                sim.step(input, FIXED_DT);
+              for (let k = 0; k < chain[0] + 170; k++) {
+                chainStep(sim, p, yaw, k, chain);
                 top = Math.max(top, p.pos.y);
                 if (p.body.grounded && p.pos.y > 57) {
                   const key = `${Math.round(p.pos.x / 3)},${Math.round(p.pos.z / 3)}`;
@@ -232,13 +224,60 @@ describe('the places the reach pins gained: he rests there as before, and gets n
               }
             }
         }
-        return { rest, high, tries, top };
+        return { rest, high, tries, top, spins: airSpins() };
       };
       const [a, b] = [probe(off), probe(on)];
       const fresh = [...b.high].filter(([k]) => ![0, 1, -1].some((dx) => [0, 1, -1].some((dz) => a.high.has(`${Number(k.split(',')[0]) + dx},${Number(k.split(',')[1]) + dz}`)))).map(([, v]) => v);
-      const say = (r: typeof a) => `rests on ${r.rest.filter((q) => q.ok).length} of ${gained.length}, over 57 m at ${r.high.size} places, highest ${r.top.toFixed(1)}`;
+      const say = (r: typeof a) => `rests on ${r.rest.filter((q) => q.ok).length} of ${gained.length}, over 57 m at ${r.high.size} places, highest ${r.top.toFixed(1)}, ${r.spins} spins in the air`;
       console.log(`RONIN GAINED seed ${seed}: ${gained.length} places (${gained.slice(0, 3).map((g) => `(${g.x}, ${g.y.toFixed(1)}, ${g.z})`).join(' ')} …); without the ridge ${say(a)}; with it ${say(b)}; ${b.tries} tries each; new high places: ${fresh.join(' ') || 'none'}; does not rest: ${b.rest.map((q, i) => (q.ok ? '' : `(${gained[i].x}, ${gained[i].z}) → (${q.at.x.toFixed(1)}, ${q.at.y.toFixed(1)}, ${q.at.z.toFixed(1)})`)).filter(Boolean).join(' ') || 'none'}`);
+      // (nine chains of ten ask for one; some are cut short by water or a wall)
+      expect(Math.min(a.spins, b.spins), 'spins that really fired in the air').toBeGreaterThan(b.tries / 4);
       expect(fresh, 'high places he gets to only with the ridge').toEqual([]);
       expect(b.rest.filter((q) => !q.ok).length, 'places he does not rest on, beside before').toBeLessThanOrEqual(a.rest.filter((q) => !q.ok).length);
     }, 1_200_000);
+});
+
+// HOW THE STONES ARE DRAWN (World Art's `crestRock`): never outside the solid; at the long sides the drawn rock ends under the solid's top.
+// MEASURED on seeds 1 – 3, where neither the ground nor a neighbouring stone hides it: typically 1.4 m, one place in ten over 1.65 m,
+// at most 2.25 m (2.37 m with the places inside a neighbour's box, which is what this row looks at).
+// THE LIMIT, 2.5 m, IS FOR THIS RIDGE ONLY (the captain, 2026-12-22): nobody gets up here or comes to rest here, and the broken
+// outline is the point; a full block read as a wall. Where a player can come close, the drawn rock follows its solid to within about 0.5 m
+// at his height.
+describe('the stones as drawn', () => {
+  it('stay inside their solids; at the sides they end at most 2.5 m under the top (this ridge only)', () => {
+    let worst = 0;
+    let where = '';
+    let raw = 0;
+    for (const seed of [1, 2, 3]) {
+      const lv = buildJourney(seed);
+      const hf = new Heightfield(lv.terrain);
+      const mine = new Set(RONIN_LEDGE_OF.get(lv)!.caps);
+      for (const s of lv.solids.filter((q) => mine.has(q.id))) {
+        const { min, max } = s.box;
+        const [w, h, d] = [max.x - min.x, max.y - min.y, max.z - min.z];
+        const [cx, cz] = [(min.x + max.x) / 2, (min.z + max.z) / 2];
+        const g = crestRock(w, h, d, s.id);
+        const at = g.getAttribute('position');
+        const side: [Vec3[], Vec3[]] = [[], []];
+        for (let i = 0; i < at.count; i++) {
+          const [x, y, z] = [at.getX(i), at.getY(i), at.getZ(i)];
+          expect(Math.abs(x) <= w / 2 + 1e-4 && Math.abs(z) <= d / 2 + 1e-4 && y >= -1e-4 && y <= h + 1e-4, `stone #${s.id} stays inside`).toBe(true);
+          // (rings of 7: 1 and 5 are the upper corners at the two long sides)
+          if (i % 7 === 1) side[0].push({ x, y, z });
+          if (i % 7 === 5) side[1].push({ x, y, z });
+        }
+        for (const line of side)
+          for (let k = 1; k < line.length; k++)
+            for (let f = 0; f <= 1; f += 0.125) {
+              const q = { x: line[k - 1].x + (line[k].x - line[k - 1].x) * f, y: line[k - 1].y + (line[k].y - line[k - 1].y) * f, z: line[k - 1].z + (line[k].z - line[k - 1].z) * f };
+              const seen = max.y - Math.max(min.y + q.y, hf.height(cx + q.x, cz + q.z));
+              raw = Math.max(raw, h - q.y);
+              if (seen > worst) (worst = seen), (where = `#${s.id} at (${(cx + q.x).toFixed(1)}, ${(cz + q.z).toFixed(1)}), seed ${seed}`);
+            }
+        g.dispose();
+      }
+    }
+    console.log(`RONIN STONES DRAWN: at the sides at most ${worst.toFixed(2)} m under the solid's top over the ground (${where}); ${raw.toFixed(2)} m with what the ground hides`);
+    expect(worst, where).toBeLessThanOrEqual(2.5);
+  }, 600_000);
 });
