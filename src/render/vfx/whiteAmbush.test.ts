@@ -10,7 +10,8 @@ import { clearWhites, noteBodies, noteWhite, onlySilentTells, silent, silentAt, 
 
 afterEach(() => { WHITE_AMBUSH.on = false; clearWhites(); vi.unstubAllGlobals(); });
 
-type Kind = 'white' | 'red' | 'ghost' | 'echo';
+/** `court`: a white assassin that does not arrive in view (a palace court's); `plain`: an ordinary phantom of the road */
+type Kind = 'white' | 'court' | 'plain' | 'red' | 'ghost' | 'echo';
 /** One enemy's whole strike through the real InkVfx, frame by frame: how much is drawn in each batch, and every call on the
  *  2D overlay. `none`: the same enemy standing there, with no arrival and no strike. */
 function strike(kind: Kind, z: number, on: boolean | ((frame: number) => boolean), none = false) {
@@ -36,7 +37,7 @@ function strike(kind: Kind, z: number, on: boolean | ((frame: number) => boolean
   for (let i = 0; i < 60; i++) {
     WHITE_AMBUSH.on = typeof on === 'function' ? on(i) : on;
     const t = i / 60, at = v3(2, 0, z), tell = !none && i >= 2 && t - 2 / 60 < 0.8;
-    const it = { id: 5, kind: 'ninja', ninjaClass: kind === 'red' ? 'blade' : 'phantom', ...(kind === 'echo' ? { summonedBy: 40 } : {}), pos: at, vel: v3(0, 0, 0), yaw: 0,
+    const it = { id: 5, kind: 'ninja', ninjaClass: kind === 'red' ? 'blade' : 'phantom', ...(kind === 'echo' ? { summonedBy: 40 } : {}), ...(kind === 'white' ? { snowAssassin: true, arrivesInView: true } : kind === 'court' ? { snowAssassin: true } : {}), pos: at, vel: v3(0, 0, 0), yaw: 0,
       anim: 'idle', height: 1.7, hp: 3, maxHp: 3, grounded: true, ...(tell ? { telegraph: 'leap', strikeAim: { pos: v3(0, 0, -6), yaw: 0 } } : {}) } as CharacterView;
     if (i === 2 && !none) {
       bus.emit('hunt', { huntId: 1, state: 'started', awake: 1 } as GameEvents['hunt']);
@@ -67,6 +68,13 @@ describe('WHITE_AMBUSH: a white ninja\'s strike is never announced', () => {
       expect(shown.slice(4, PUFF).every((f, i) => f.world > empty[i + 4].world && f.overlay > empty[i + 4].overlay)).toBe(true);
     });
   }
+  it.each(['court', 'plain'] as const)('a phantom without `arrivesInView` (%s) keeps every warning with the switch on', kind => {
+    for (const z of [-11, 6]) {
+      const on = strike(kind, z, true), empty = strike(kind, z, true, true);
+      expect(on).toEqual(strike(kind, z, false));
+      expect(on.slice(4, PUFF).every((f, i) => f.world > empty[i + 4].world && f.overlay > empty[i + 4].overlay)).toBe(true);
+    }
+  });
   it.each(['red', 'ghost', 'echo'] as const)('changes nothing for a %s (a red ninja, a ghost of the Hollow Ronin\'s fight, a boss\'s echo)', kind => {
     for (const z of [-11, 6]) expect(strike(kind, z, true)).toEqual(strike(kind, z, false));
   });

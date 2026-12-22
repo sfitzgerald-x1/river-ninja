@@ -1,15 +1,16 @@
 // THE WHITE NINJAS ARE A TRUE AMBUSH (the user: "the white ninjas should not show their line of sight/attacking region. I
-// want it to be a true ambush"; everywhere: the forest, the road ambushes and the palace). A SWITCH, OFF BY DEFAULT until he
-// has seen what it costs him. ON: no drawn warning of theirs: no cut outline, edge fan, arrival spot, rift, eye or arrow, no
-// glint or alert mark over them, no edge chevron, no throw mark, and no fight hint set off by them.
-// What belongs to the ninja stays: its puff of ink as it arrives, its body, its wind-up, its blade. Every other enemy keeps its warnings; so do the
-// ghosts of the Hollow Ronin's fight and any echo a boss summons, although they share the class.
+// want it to be a true ambush"). Only for one that says in its view that it arrives where the player can see it
+// (`CharacterView.arrivesInView`): it is silent because he sees it come. A white or a phantom that does not keeps its
+// warnings, and so does one whose first view has not come yet. A SWITCH, OFF BY DEFAULT. ON: no drawn warning of theirs: no
+// cut outline, edge fan, arrival spot, rift, eye or arrow, no glint or alert mark over them, no edge chevron, no throw
+// mark, and no fight hint set off by them. What belongs to the ninja stays: its puff of ink as it arrives, its body, its
+// wind-up, its blade. Every other enemy keeps its warnings.
 import type { CharacterView } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 
 export const WHITE_AMBUSH = { on: false };
 
-/** The white ninjas now in play, by actor id: kept by InkVfx (the level's spawns, then each frame's views). */
+/** The ninjas now in play that arrive in his view, by actor id: kept by InkVfx (each frame's views). */
 const whites = new Set<number>();
 export function noteWhite(id: number, white: boolean) { if (white) whites.add(id); else whites.delete(id); }
 export function clearWhites() { whites.clear(); bodies = []; }

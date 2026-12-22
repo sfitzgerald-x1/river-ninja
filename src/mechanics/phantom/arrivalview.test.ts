@@ -1,5 +1,5 @@
 // ARRIVING IN VIEW (WHITE_ARRIVAL.inView, off by default; the Mechanics Lead's option A): with it on, a white assassin's strike
-// opens where the game camera sees it, nearest the centre of the frame; nowhere valid in the frame: a hunter does not strike, any other goes by today's rule.
+// opens where the game camera sees it, nearest the centre of the frame; nowhere valid in the frame: no strike (silentwhite.test.ts).
 // Real player, the game's own camera behind him; a hunter of the fixture field, and the same assassin as an ordinary ambusher.
 import { NOTICED_AT } from './phantom';
 import { afterEach, describe, expect, it } from 'vitest';
