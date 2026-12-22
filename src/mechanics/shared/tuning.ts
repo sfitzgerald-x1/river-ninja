@@ -16,6 +16,10 @@ export const MOVE = {
   sneakSpeed: 2.2,
   walkSpeed: 3.5, // analog stick < 0.5
   runSpeed: 8.5,
+  /** DENSE GROWTH ('thicket' zones flagged `dense`: thick bamboo, choked trees): every gait's speed (m/s) inside it. No
+   *  sprint: its keys give the run. A roll begun inside travels `roll` m, any other burst `burst` × its distance: their
+   *  timing and protection are whole. */
+  dense: { sneak: 2.0, walk: 2.6, run: 4.7, roll: 2.8, burst: 0.55 },
   sprintSpeed: 12.5,
   /**
    * Sprint lasts only while its key is held: `sprint` (X) down, or `dodge` (Shift) held at least this long — the Shift
