@@ -18,6 +18,7 @@ import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD, LEG4_ROAD_LOOPED }
 import { ascentMainLine, buildAscent } from './build';
 import { chainArc } from '../shrines';
 import { ASCENT } from './layout';
+import { closeRoninLedge } from '../roninLedge';
 
 export const JOURNEY_NAME = 'The Journey (preview)';
 /** Where my authored content stops: the pond crossing's end (−30, −15.5), where the journey coder's leg 2 begins. */
@@ -166,6 +167,8 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
   // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
   if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
+  // (the ledge outside the Hollow Ronin's fort, closed: the terrain coder's; last, before the stretch)
+  closeRoninLedge(level);
   return level;
 }
 
