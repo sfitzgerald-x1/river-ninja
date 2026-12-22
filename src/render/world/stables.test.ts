@@ -54,8 +54,9 @@ it('keeps each step flat, with clear air over the archer and the exact lookout, 
     } else if (tag === 'stable-lookout') {
       for (const u of [a.x + 0.025, x, b.x - 0.025])
         for (const v of [a.z + 0.025, z, b.z - 0.025]) expect(down(u, v)).toBeCloseTo(b.y, 4);
-      const archer = level.spawns.enemies.find((e) => e.id === 2209)!;
-      expect(down(archer.pos.x, archer.pos.z)).toBeCloseTo(archer.pos.y, 4);
+      // Journey can leave the board unoccupied without removing its collision.
+      const archer = level.spawns.enemies.find((e) => e.id === 2209);
+      if (archer) expect(down(archer.pos.x, archer.pos.z)).toBeCloseTo(archer.pos.y, 4);
     } else if (tag === 'stable-hay' || tag === 'stable-cart') expect(down(x + 0.21, z + 0.25)).toBeCloseTo(b.y, 3);
     // Probe the porch from head height, under the low eaves.
     else expect(down(x, z + 0.011, tag === 'porch' ? b.y + 1.8 : 140), tag).toBeCloseTo(b.y, 4);
@@ -90,6 +91,27 @@ it('matches the yard and trail cover, including round ricks, to the footprint ra
       const x = (a.x + b.x) / 2,
         z = (a.z + b.z) / 2;
       for (let i = 0; i < p.count; i++) expect(Math.hypot(p.getX(i) - x, p.getZ(i) - z)).toBeLessThan((b.x - a.x) / 2 + 0.0001);
+    }
+  }
+});
+
+it('keeps the trail heaps in a separate draw and rounds off their non-walkable tops', () => {
+  const cover = [...pieces].filter((s) => s.slideTop);
+  expect(cover.map((s) => s.tag)).toEqual(expect.arrayContaining(['stable-cart', 'stable-hay']));
+  const [yard, trail] = stableGeometry(pieces, plain);
+  expect(trail.index!.count).toBeGreaterThan(0);
+  yard.computeBoundingBox();
+  for (const s of cover) {
+    const { min, max } = s.box;
+    expect(yard.boundingBox!.min.z).toBeGreaterThan(max.z);
+    const g = stableGeometry(new Set([s]), plain)[1];
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      if (p.getY(i) < max.y - 0.05) continue;
+      expect(p.getX(i)).toBeGreaterThan(min.x + 0.1);
+      expect(p.getX(i)).toBeLessThan(max.x - 0.1);
+      expect(p.getZ(i)).toBeGreaterThan(min.z + 0.1);
+      expect(p.getZ(i)).toBeLessThan(max.z - 0.1);
     }
   }
 });

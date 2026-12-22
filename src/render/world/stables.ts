@@ -133,8 +133,8 @@ class Timber {
     for (const s of [-1, 1]) this.stamp(drum, ink, x, y + s * 0.24, z, 0.11, 0.07, 0.11);
     this.box('#ffcc60', x - 0.155, y, z, 0.025, 0.24, 0.036);
   }
-  private bale(x: number, y: number, z: number, w: number, h: number, d: number) {
-    this.stamp(cube, '#fff', x, y + h / 2, z, w, h, d, 0, 0, 0, straw);
+  private bale(x: number, y: number, z: number, w: number, h: number, d: number, tint = '#fff') {
+    this.stamp(cube, tint, x, y + h / 2, z, w, h, d, 0, 0, 0, straw);
     for (const s of [-1, 1]) this.box('#81562d', x + s * w * 0.32, y + h * 0.5, z, 0.033, h + 0.003, d + 0.005);
   }
 
@@ -318,25 +318,40 @@ class Timber {
         if (s.shape === 'cylinder') {
           const r = Math.min(w, d) / 2;
           this.stamp(rick, '#fff', x, b.min.y + (h - 0.39) / 2, z, r, h - 0.39, r, 0, 0, 0, straw);
-          this.stamp(crown, '#daa954', x, top - 0.195, z, r * 0.84, 0.39, r * 0.84);
+          this.stamp(crown, '#ffe0a5', x, top - 0.195, z, r * 0.84, 0.39, r * 0.84, 0, 0, 0, straw);
+          for (const f of [0.28, 0.76]) {
+            const radius = r * (1 - 0.22 * f) + 0.005;
+            this.stamp(drum, '#85532d', x, b.min.y + f * (h - 0.39), z, radius, 0.047, radius);
+          }
         } else {
-          const nx = Math.ceil(w / 1.1),
-            nz = Math.ceil(d / 1.1);
+          // Shadow in the seams, with a continuous flat top underfoot in the yard.
+          // A loose cap distinguishes the slippery trail stacks from the walkable ones.
+          const height = h - (s.slideTop ? 0.4 : 0),
+            rows = s.slideTop ? 2 : 3,
+            nx = Math.ceil(w / 1.1),
+            nz = Math.ceil(d / 1.1),
+            a = w / nx,
+            c = d / nz,
+            row = height / rows;
+          // Keep the shadow core below the exposed straw so the two tops never fight for depth.
+          const core = height - 0.018;
+          this.box('#865627', x, b.min.y + core / 2, z, w - 0.13, core, d - 0.13);
+          const tints = ['#fff5d1', '#edc88d', '#fff', '#f5e7bc'];
           for (let i = 0; i < nx; i++)
             for (let j = 0; j < nz; j++)
-              for (let k = 0; k < 3; k++) {
-                const a = w / nx,
-                  c = d / nz,
-                  heap = s.slideTop && k === 2;
+              for (let k = 0; k < rows; k++) {
+                const tone = (i + 2 * j + 3 * k) % tints.length;
                 this.bale(
                   b.min.x + (i + 0.5) * a,
-                  b.min.y + (k * h) / 3,
+                  b.min.y + k * row + 0.036,
                   b.min.z + (j + 0.5) * c,
-                  a * (heap ? 0.78 : 0.99),
-                  h / 3,
-                  c * (heap ? 0.8 : 0.99),
+                  a - 0.044,
+                  row - 0.036,
+                  c - 0.044,
+                  tints[tone],
                 );
               }
+          if (s.slideTop) this.stamp(crown, '#fff3ca', x, top - 0.2, z, w / 2, 0.4, d / 2, 0, 0, 0, straw);
         }
         break;
       }
@@ -362,8 +377,10 @@ class Timber {
       this.box('#805038', x, y + 0.86, z + side * d * 0.45, bed - 0.17, 0.45, 0.09);
     }
     this.box(tar, x, y + 0.565, z, bed, 0.13, d * 0.94);
-    if (s.slideTop) this.stamp(rick, '#fff', x, y + 0.965, z, bed * 0.48, 0.67, d * 0.431, 0, 0, 0, straw);
-    else for (const q of [-1, 1]) this.bale(x, y + 0.63, z + q * d * 0.21, bed - 0.19, 0.67, d * 0.41);
+    if (s.slideTop) {
+      this.stamp(rick, '#fff', x, y + 0.84, z, bed * 0.48, 0.42, d * 0.431, 0, 0, 0, straw);
+      this.stamp(crown, '#fff3ca', x, y + 1.175, z, bed * 0.45, 0.25, d * 0.414, 0, 0, 0, straw);
+    } else for (const q of [-1, 1]) this.bale(x, y + 0.63, z + q * d * 0.21, bed - 0.19, 0.67, d * 0.41);
   }
 
   /** Reuse the rendered snow triangles, including cliff refinements. A depth
