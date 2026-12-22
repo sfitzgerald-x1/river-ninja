@@ -150,6 +150,8 @@ export class BerserkerActor implements EnemyActor {
   private groundWarning: { id: number; events: SimContext['events']; off: () => void; lit: boolean } | null = null;
   /** While his aim still turns: the ground he would cover if he ran on this step (view().rushAim). */
   private rushAim: { a: Vec3; b: Vec3; halfWidth: number } | null = null;
+  /** The lane of the rush under way, as published. */
+  private lane: { a: Vec3; b: Vec3; halfWidth: number; run: number } | null = null;
   /** The rush's line is fixed (as he starts to run; rush.lock s earlier if set): he neither turns nor gives way. */
   private locked = false;
   private decideIn = 0;
@@ -159,6 +161,8 @@ export class BerserkerActor implements EnemyActor {
   /** Since when the player has been out of his reach; when he last took cover from such a player, and where. */
   private noReachSince: number | null = null;
   private coveredAt = -Infinity;
+  /** He found no way round a wall to the player: AI.feel does not reach through it until he has a clear line again. */
+  private lostBehind = false;
   private cover: { spot: Vec3; until: number } | null = null;
   /** When he may spring back again; and, after one, until when his rush waits to be seen (null: no rush owed). */
   private springAt = -Infinity;
@@ -168,11 +172,11 @@ export class BerserkerActor implements EnemyActor {
   private flinchImmune = 0;
   private kdImmune = 0;
 
-  private prog: { goal: Vec3; best: number; t: number } | null = null;
+  private prog: { goal: Vec3; best: number; t: number; left?: number } | null = null;
   private routeUntil = -Infinity;
   private hopTryAt = -Infinity;
   private planner: GroundPlanner | null = null;
-  private plan: { goal: Vec3; path: Vec3[] | null; at: number } | null = null;
+  private plan: { goal: Vec3; path: Vec3[] | null; whole: boolean; at: number } | null = null;
   private planGen = 0;
 
   private dead = false;
@@ -297,14 +301,21 @@ export class BerserkerActor implements EnemyActor {
     if (this.flourish > 0 || this.shoutIn !== null || this.stim || this.bodyAt || this.meter > 0) return false;
     return Math.abs(angleDiff(this.yaw, this.wantYaw)) <= 1e-9 && (this.seated || distXZ(this.pos, this.post) <= 0.4);
   }
+  /** Where he last found still ground under him: asked again only once he, or something that moves, has moved. */
+  private restOn = { x: NaN, y: NaN, z: NaN, v: -1 };
   private readonly groundOut: { y: number; solid: Solid | null } = { y: 0, solid: null };
   canSleep(ctx?: SimContext): boolean {
     if (this.left || this.retired) return true;
     if (ctx) this.tickAnim(ctx.time, ctx.dt);
     if (!ctx || this.neverSleeps || !this.atRest() || bodyNearby(ctx, this)) return false;
     // never on something that can move away under him
-    const g = ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.05, this.groundOut);
-    if (g.solid && !ctx.level.solids.includes(g.solid)) return false;
+    const v = ctx.physics.dynamicVersion();
+    const r = this.restOn;
+    if (r.v !== v || r.x !== this.pos.x || r.y !== this.pos.y || r.z !== this.pos.z) {
+      const g = ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.05, this.groundOut);
+      if (g.solid && !ctx.level.solids.includes(g.solid)) return false;
+      this.restOn = { x: this.pos.x, y: this.pos.y, z: this.pos.z, v };
+    }
     for (const a of ctx.actors) {
       if (a === this || (a as { groupId?: number }).groupId !== this.groupId) continue;
       if (a.alive() ? !memberAtRest(a) : this.freshBody(a)) return false;
@@ -381,6 +392,7 @@ export class BerserkerActor implements EnemyActor {
     this.lastKnownTime = -Infinity;
     this.history = [];
     this.rushOwed = null;
+    this.lostBehind = false;
     const own = this.mine();
     if (own) own.center = null;
     this.becomeUnaware(ctx);
@@ -410,7 +422,8 @@ export class BerserkerActor implements EnemyActor {
     });
     const noise = stealthOf(p).noiseRadius * B.hearingMul * (this.seated ? AI.sitHearingMul : 1);
     this.heard = noise > 0 && dist3(p.pos, this.pos) <= noise;
-    const felt = this.aware === 'alert' && dist3(p.pos, this.pos) <= AI.feel && !isPhased(p) && !stealthOf(p).untargetable;
+    if (this.lostBehind && this.clearLine(ctx, p.pos)) this.lostBehind = false;
+    const felt = this.aware === 'alert' && !this.lostBehind && dist3(p.pos, this.pos) <= AI.feel && !isPhased(p) && !stealthOf(p).untargetable;
     if (sight.seen || felt) {
       this.seen = true;
       this.meter = Math.min(1, this.meter + detectionRate(sight, p, NINJA) * dt);
@@ -714,10 +727,17 @@ export class BerserkerActor implements EnemyActor {
       return;
     }
     const level = Math.abs(dy) <= AI.sameLevel;
-    if (d > B.combo.stand + 0.3 || !level) this.go(ctx, at, d > 5 ? B.chaseSpeed : 4.5, level ? B.combo.stand : 0.3);
-    if (d <= 5) this.wantYaw = want;
+    const near = level && d <= B.combo.stand + 0.3;
+    // near enough, but through a wall: no blow gets there, so he goes on walking (round it; takeCover gives up)
+    const walled = near && !this.clearLine(ctx, at);
+    if (!near || walled) this.go(ctx, at, d > 5 ? B.chaseSpeed : 4.5, level && !walled ? B.combo.stand : 0.3);
+    if (d <= 5 && !(walled && this.routeUntil > ctx.time)) this.wantYaw = want;
   }
 
+  /** Nothing solid between his chest and a player at `at`. */
+  private clearLine(ctx: SimContext, at: Vec3): boolean {
+    return ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: at.x, y: at.y + 1.0, z: at.z });
+  }
   /** Is `at` on a resume shrine's ground? (no attack starts at a player there) */
   private atShrine(ctx: SimContext, at: Vec3): boolean {
     return (ctx.level.checkpoints ?? []).some((c) => c.shrine && distXZ(c.pos, at) <= B.shrine && Math.abs(c.pos.y - at.y) <= 3);
@@ -733,6 +753,8 @@ export class BerserkerActor implements EnemyActor {
       return false;
     }
     this.noReachSince ??= barred ? ctx.time : ctx.time - C.after;
+    // no way round what stands between them: he stops feeling the player through it, and so loses him
+    if (!barred && !this.clearLine(ctx, at)) this.lostBehind = true;
     const wait = ctx.time - this.coveredAt <= C.memory ? C.again : C.after;
     if (ctx.time - this.noReachSince < wait) return false;
     this.waiting = true;
@@ -793,7 +815,7 @@ export class BerserkerActor implements EnemyActor {
   private choose(ctx: SimContext, at: Vec3, d: number, dy: number, mayRush: boolean): BerserkerAttack | null {
     const spent = (a: BerserkerAttack) => this.history[0] === a && (B.neverTwice || this.history[1] === a);
     const level = Math.abs(dy) <= AI.sameLevel;
-    const clear = ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: at.x, y: at.y + 1.0, z: at.z });
+    const clear = this.clearLine(ctx, at);
     if (level && d <= B.combo.start && clear && !spent('combo') && this.rushOwed === null) return 'combo';
     const opts: BerserkerAttack[] = [];
     // the chop: a gap, a target above or below, or right in his face once the combo is spent
@@ -1010,6 +1032,7 @@ export class BerserkerActor implements EnemyActor {
     this.vel = { x: 0, y: this.vel.y, z: 0 };
     const lane = this.laneAlong(ctx, this.yaw);
     this.rushLeft = lane.run;
+    this.lane = lane;
     this.rushFrom = { ...this.pos };
     // the run's first step comes one step after the tell's last
     const dangerStart = (Math.max(0, Math.ceil((this.actionLen - this.actionT - 1e-9) / ctx.dt)) + 1) * ctx.dt;
@@ -1048,14 +1071,23 @@ export class BerserkerActor implements EnemyActor {
       run,
     };
   }
+  /** Inside the lane he published (contract: every target hurt stands in it, though a graze may nudge him off its middle). */
+  private inLane(p: Vec3): boolean {
+    const l = this.lane;
+    if (!l) return false;
+    const f = forwardFromYaw(this.attackYaw);
+    const along = (p.x - l.a.x) * f.x + (p.z - l.a.z) * f.z;
+    return along >= -1e-6 && along <= l.run + 2 * l.halfWidth + 1e-6 && Math.abs((p.x - l.a.x) * f.z - (p.z - l.a.z) * f.x) <= l.halfWidth + 1e-6;
+  }
   private runRush(ctx: SimContext): void {
-    this.lightWarning(); // he can hurt from his first step on
     const f = forwardFromYaw(this.attackYaw);
     const step = Math.min(B.rush.speed * ctx.dt, this.rushLeft);
     if (step <= 1e-6 || !this.supported(ctx, this.pos, this.pos.x + f.x * step, this.pos.z + f.z * step, AI.rushDrop)) {
-      this.endStrike(ctx, 'recover', B.rush.recover); // his run is spent, or a lip / water ahead: he stops short
+      // his run is spent, or a lip / water ahead: he stops short (at the very first step his lane never lit: it is called off)
+      this.endStrike(ctx, 'recover', B.rush.recover);
       return;
     }
+    this.lightWarning(); // he takes this step, so he can hurt from here on
     const start = { ...this.pos };
     const body: Body = { pos: this.pos, vel: { x: (f.x * step) / ctx.dt, y: -0.5, z: (f.z * step) / ctx.dt }, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, ctx.dt, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
@@ -1072,7 +1104,7 @@ export class BerserkerActor implements EnemyActor {
     for (const t of targetsInCapsule(ctx, a, b, reach + 0.6, hostileTo(this.faction))) {
       const tb = t.bounds();
       if (segmentDistXZ(start, this.pos, t.pos) > reach + (tb.max.x - tb.min.x) / 2 + 1e-6) continue;
-      if (tb.max.y < this.pos.y - 0.05 || tb.min.y > this.pos.y + H || !this.contact(ctx, t)) continue;
+      if (tb.max.y < this.pos.y - 0.05 || tb.min.y > this.pos.y + H || !this.inLane(t.pos) || !this.contact(ctx, t)) continue;
       const side = rightFromYaw(this.attackYaw);
       const s = (t.pos.x - this.pos.x) * side.x + (t.pos.z - this.pos.z) * side.z >= 0 ? 1 : -1;
       const k = B.rush.knockback;
@@ -1168,8 +1200,16 @@ export class BerserkerActor implements EnemyActor {
     const chop = this.action === 'leap';
     const prev = { ...this.pos };
     const next = this.arc(clamp(this.actionT / this.actionLen, 0, 1), chop ? B.chop.apex : AI.hopApex);
-    this.pos = next;
     this.grounded = false;
+    if (!ctx.physics.isFree(bodyBox({ pos: { x: next.x, y: next.y + 0.05, z: next.z }, radius: R, height: H - 0.05 }))) {
+      // something shut in his way since he took off (a gate, a ward): never into it — he drops from where he is, no strike
+      this.leapFrom = this.leapTo = null;
+      this.vel = { x: 0, y: 0, z: 0 };
+      if (chop) this.endStrike(ctx, 'recover', B.chop.recover);
+      else this.setAction('none', 0);
+      return;
+    }
+    this.pos = next;
     this.vel = { x: (next.x - prev.x) / ctx.dt, y: (next.y - prev.y) / ctx.dt, z: (next.z - prev.z) / ctx.dt };
     if (!done) return;
     const at = { ...this.leapTo! };
@@ -1319,7 +1359,20 @@ export class BerserkerActor implements EnemyActor {
     }
     const eye = (q: Vec3) => ({ x: q.x, y: q.y + 0.6, z: q.z });
     let wp = goal;
-    if (this.routeUntil > ctx.time || (d > 4 && !ctx.physics.lineOfSight(eye(this.pos), eye(goal)))) wp = this.routeTo(ctx, goal) ?? goal;
+    if (this.routeUntil > ctx.time || (d > 4 && !ctx.physics.lineOfSight(eye(this.pos), eye(goal)))) {
+      wp = this.routeTo(ctx, goal) ?? goal;
+      // on a route that gets there, headway is counted along it, and he stays on it: going round is not being stuck
+      if (this.plan?.whole && this.plan.path?.length) {
+        const path = this.plan.path;
+        let left = distXZ(this.pos, path[0]);
+        for (let i = 1; i < path.length; i++) left += distXZ(path[i - 1], path[i]);
+        if (this.prog.left === undefined || left < this.prog.left - AI.progress) {
+          this.prog.left = left;
+          this.prog.t = ctx.time;
+          this.routeUntil = ctx.time + AI.routeFor;
+        }
+      }
+    }
     const walls = this.refused && this.refused.until > ctx.time ? [...this.walls, { normal: { x: this.refused.nx, y: 0, z: this.refused.nz }, solid: null }] : this.walls;
     this.steer.observeWalls(walls);
     this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, wp, v, wp === goal ? arrive : 0.3, ctx.dt);
@@ -1339,7 +1392,7 @@ export class BerserkerActor implements EnemyActor {
     const p = this.plan;
     if (!p || ctx.time - p.at >= (p.path ? 1 : 2) || dist3(p.goal, goal) > 3) {
       const r = this.planner.path(this.pos, goal, Infinity, ctx.time);
-      if (r !== PENDING) this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time };
+      if (r !== PENDING) this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, whole: !isPartial(r), at: ctx.time };
     }
     const path = this.plan?.path;
     if (!path?.length) return null;

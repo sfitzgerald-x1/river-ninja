@@ -30,6 +30,7 @@ const ROWS: Record<string, Row> = {
   /** Him beside two reds: no level asks for it (in the village he stands alone). */
   reds: { arena: 'yard', spawns: [arenaSpawns('yard')[0], blade(721, -4, 4), blade(722, 4, 4)], hearts: 5 },
   pair: { arena: 'hall', spawns: arenaSpawns('hall'), hearts: 7 },
+  bandits: { arena: 'yard', spawns: arenaSpawns('yard'), hearts: 4 },
 };
 
 /** Where to stand to have a solid right behind him on the line of an announced rush, if he can still get there. */

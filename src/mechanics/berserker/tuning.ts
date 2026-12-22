@@ -9,9 +9,9 @@ export const BERSERKER = {
   radius: 0.42,
   height: 1.9,
   bodyWeight: 2, // a bandit or the player gives way to him more than he does to them
-  // SET BY THE LEAD, 2026-12-22 (the user: "he should have a good bit of health"): the highest at which the pair still loses
-  // at most 1 fight in 50 at 5 hearts. At 110 the duel was over in 6 s. Bandit 50, blade 40, King 380
-  hp: 230,
+  // SET BY THE USER, 2026-12-22, after fighting him at 230: "Give him 200 health and then ship it." (230 was the lead's: the
+  // highest at which the pair still beat a 5-heart player at most 1 time in 50.) Bandit 50, blade 40, King 380
+  hp: 200,
   /** Never assassinated (shared isMajorEnemy); an unaware one takes the shared AMBUSH instead. The lead decides. */
   major: true,
   walkSpeed: 3.2,

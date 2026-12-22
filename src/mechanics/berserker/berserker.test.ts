@@ -1,6 +1,6 @@
 // THE BERSERKER: his attacks, his openings, the pair's turns, and the basics every enemy has.
 import { describe, expect, it } from 'vitest';
-import type { HitInfo, Level } from '../../core/contract';
+import type { HitInfo, Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { angleDiff, distXZ, type Vec3 } from '../../core/math';
 import { findAssassinationTarget, isMajorEnemy } from '../shared/perception';
@@ -162,6 +162,56 @@ describe('his three attacks', () => {
       w.step();
       expect(b.view().rushAim !== undefined, `${what}, a step on`).toBe(stays);
     }
+  });
+
+  it('a rush whose first step is refused never lights its lane: it is called off; one that takes a step lights it, then ends it', () => {
+    const seen = new Set<string>();
+    for (let z = 5.5; z > 3.6; z -= 0.1) {
+      const w = setup([spawn(701, at(0, 0, z))], at(0, 0, z - 5), flat([], [], (_x, q) => (q < 4 ? -8 : 0)));
+      const b = w.berserkers()[0];
+      w.step();
+      if (b.pos.y < -0.3 || !b.debugStart(w.ctx(), 'rush')) continue;
+      until(w, () => b.debug().action === 'rush', 2, immortal(w, at(0, 0, z - 5)));
+      const from = { ...b.pos };
+      until(w, () => b.debug().action === 'recover', 2, immortal(w, at(0, 0, z - 5)));
+      const tells = w.log.filter((e) => e.type.startsWith('groundTell')).map((e) => e.type);
+      const moved = distXZ(from, b.pos) > 1e-6;
+      expect(tells, `from ${z.toFixed(1)}`).toEqual(['groundTell', ...(moved ? ['groundTellLit', 'groundTellEnd'] : ['groundTellCancel'])]);
+      seen.add(moved ? 'ran' : 'refused');
+    }
+    expect([...seen].sort()).toEqual(['ran', 'refused']);
+  });
+
+  it('a rush that grazes along a wall hurts only inside the lane he published', () => {
+    let hits = 0;
+    let misses = 0;
+    for (const lean of [0.02, 0.05, 0.08, 0.12])
+      for (let off = 0.78; off < 1; off += 0.02)
+        for (const along of [3, 5, 7]) {
+          // the wall runs down his right-hand side (+x), his line leans into it; the player stands at the lane's other edge
+          const w = setup([spawn(701, at(0, 0, 7))], at(lean * 7, 0, 0), flat([solid(0.46, 0, -6, 1.5, 9, 6.2)]));
+          const b = w.berserkers()[0];
+          w.step();
+          b.yaw = Math.atan2(lean * 7, -7);
+          expect(b.debugStart(w.ctx(), 'rush')).toBe(true);
+          const aim = at(Math.min(lean * 7, 0.1), 0, 0);
+          until(w, () => w.events('groundTell').length > 0, 2, immortal(w, aim));
+          const t = w.events('groundTell')[0].p as unknown as { a: Vec3; b: Vec3; halfWidth: number };
+          const l = distXZ(t.a, t.b);
+          const u = { x: (t.b.x - t.a.x) / l, z: (t.b.z - t.a.z) / l };
+          // `off` m to the side away from the wall
+          const n = u.z < 0 ? { x: u.z, z: -u.x } : { x: -u.z, z: u.x };
+          const p = at(t.a.x + u.x * along + n.x * off, 0, t.a.z + u.z * along + n.z * off);
+          until(w, () => b.debug().action === 'recover' || b.debug().action === 'stun', 3, immortal(w, p));
+          const hit = w.events('hit', (q) => q.targetId === w.player.id).length > 0;
+          if (hit) {
+            hits++;
+            expect(off, `lean ${lean}, ${along} m along`).toBeLessThanOrEqual(t.halfWidth + 1e-5);
+          } else misses++;
+        }
+    console.log(`[berserker] grazing a wall: ${hits} hits, all inside the lane; ${misses} misses`);
+    expect(hits).toBeGreaterThan(0);
+    expect(misses).toBeGreaterThan(0);
   });
 
   it('losing sight of the player mid-warning: the lane stays, he runs at the last place he saw him, and only who stands there is hit', () => {
@@ -527,6 +577,34 @@ describe('ground', () => {
     w.player.health.hp = 0; // he falls: the fight is over
     until(w, () => distXZ(b.pos, at(0, 0, 8)) < 0.5, 25);
     expect(b.awareness()).toBe('unaware');
+  });
+
+  /** The player pressed to the far side of a 4 m wall, he to the near side: closer than his blades, and nothing gets through. */
+  const pressed = (walls: Solid[]) => {
+    const w = setup([spawn(701, at(0, 0, 9))], at(0, 0, -0.8), flat(walls));
+    const b = w.berserkers()[0];
+    w.step();
+    Object.assign(b.pos, at(0, 0, 0.85));
+    alert(w, b);
+    return { w, b, hits: () => w.events('hit', (p) => p.targetId === w.player.id).length };
+  };
+  it.each([3, 9])('a player pressed to the other side of a wall reaching %s m to each side: he goes round it and hits him', (half) => {
+    const { w, b, hits } = pressed([solid(-half, 0, -0.4, half, 4, 0.4)]);
+    const t = until(w, () => hits() > 0, 12, immortal(w, at(0, 0, -0.8)));
+    expect(b.pos.z).toBeLessThan(0.4);
+    console.log(`[berserker] round a wall ${half} m to each side: hit after ${t.toFixed(1)} s`);
+  });
+
+  it('with no way round he does not stand at the wall: he loses the player, goes home, and knows him again once he sees him', () => {
+    const room = [solid(-3, 0, -0.4, 3, 4, 0.4), solid(-3, 0, -5.4, 3, 4, -4.6), solid(-3.8, 0, -5.4, -3, 4, 0.4), solid(3, 0, -5.4, 3.8, 4, 0.4)];
+    const { w, b, hits } = pressed(room);
+    const gone = until(w, () => b.awareness() !== 'alert', 15, immortal(w, at(0, 0, -0.8)));
+    until(w, () => b.awareness() === 'unaware' && distXZ(b.pos, at(0, 0, 9)) < 0.6, 30, immortal(w, at(0, 0, -0.8)));
+    expect(hits()).toBe(0);
+    console.log(`[berserker] no way round: gave up after ${gone.toFixed(1)} s`);
+    Object.assign(w.player.pos, at(0, 0, 3)); // out in the open, 6 m before him
+    b.yaw = Math.PI;
+    until(w, () => b.awareness() === 'alert', 6, immortal(w, at(0, 0, 3)));
   });
 
   it('a player on a pillar he cannot reach is not stood under: he goes out of sight', () => {
