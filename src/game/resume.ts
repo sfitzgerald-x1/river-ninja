@@ -408,22 +408,6 @@ export function replaceGroups<C, A extends RetiringActor<C>>(
   return gone;
 }
 
-/** He comes back after a death: whoever is left of a BEATEN boss's group goes (retired first, then removed), exactly as a load
- *  leaves them out (`applySaveToLevel`): a death and a reload lead to the same world. Returns the ids removed. */
-export function removeBeatenGroups<C, A extends RetiringActor<C>>(
-  host: { actors: A[] },
-  groups: readonly { fortId: number; groupId: number | null; ids: ReadonlySet<number> }[],
-  beaten: ReadonlySet<number>,
-  ctx: C,
-  release: (id: number) => void,
-): Set<number> {
-  const gone = groups.filter((g) => beaten.has(g.fortId));
-  if (!gone.length) return new Set();
-  const spawnIds = new Set(gone.flatMap((g) => [...g.ids]));
-  const groupIds = new Set(gone.flatMap((g) => (g.groupId === null ? [] : [g.groupId])));
-  return replaceGroups<C, A>(host, spawnIds, groupIds, [], ctx, { release, emitDisengage: () => undefined, spawnFresh: () => undefined });
-}
-
 /** The actors a group respawn removes: the group's spawn ids, and runtime actors (ids ≥ 10000, e.g. the Bandit King's
  *  reinforcements) carrying one of the groups' groupIds. Never the player. */
 export function groupActorIds(actors: readonly { id: number; faction: string; groupId?: number }[], spawnIds: ReadonlySet<number>, groupIds: ReadonlySet<number>): number[] {

@@ -123,7 +123,7 @@ describe('the gatekeepers’ line and marks', () => {
     expect(v).toEqual({ gateId: 7, total: 1, fallen: 0, living: [{ id: 101, pos: { x: 1, y: 3.7, z: 3 } }], open: false });
   });
 
-  it('dead he sees nothing; back alive it is all as it was, and the fallen stay fallen', () => {
+  it('dead he sees nothing; back alive the line follows whoever stands then', () => {
     const r = rig();
     r.at(0, 40);
     r.kill(102);
@@ -138,7 +138,8 @@ describe('the gatekeepers’ line and marks', () => {
 });
 
 describe('a gate with keepers across a save', () => {
-  it('reload at any moment: the count, the marks and the gate are as he left them', () => {
+  // (the save holds the world of the last save point, worldReset.ts; who fell since stands again: worldReset.test.ts)
+  it('saved at any moment: the count, the marks and the gate are as they were then', () => {
     const a = rig();
     a.at(0, 40);
     a.kill(101);

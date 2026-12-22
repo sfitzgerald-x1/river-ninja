@@ -7,11 +7,12 @@ import { FIXED_DT } from '../core/contract';
 import { GateController } from '../core/gates';
 import { emptyInput } from '../core/input';
 import { Sim } from '../core/sim';
-import { prepareNav, squadsOf } from '../mechanics/enemies';
+import { forgetSquads, prepareNav } from '../mechanics/enemies';
 import { buildJourney } from '../world';
 import { components } from './registry';
-import { BossFights, removeBeatenGroups, resumePlayer, searchReturnPose } from './resume';
+import { BossFights, dropInFlightProjectiles, resumePlayer, searchReturnPose } from './resume';
 import { applySaveToLevel, fortGroups } from './runSave';
+import { resetWorld, takeWorldPoint } from './worldReset';
 
 describe('back in a beaten boss’s arena', () => {
   for (const [i, name] of [[0, 'the Bandit King'], [1, 'the Dragon Empress'], [2, 'the Hollow Ronin']] as const)
@@ -62,19 +63,24 @@ describe('back in a beaten boss’s arena', () => {
       }
       expect(fights.beaten.has(fort.id), `he never fell: ${JSON.stringify(seen)} ${log.join(', ')}`).toBe(true);
       expect(gates.isSealed(fort.id)).toBe(false);
+      // his fall is the save point (Checkpoint.bossExit)
+      const point = takeWorldPoint(sim.actors, killed, fortGroups(level), fights.beaten, [], []);
       run(1);
       // he dies, and comes back in the arena (main.ts's order)
       for (let k = 0; k < 600 && player.alive(); k++) { strike(player, 99); run(FIXED_DT, undefined, false); }
       expect(player.alive()).toBe(false);
       run(2.2, undefined, false);
       const left = sim.actors.filter((a) => group.ids.has(a.id) && a.hp() > 0).map((a) => a.id);
-      const squads = squadsOf(sim.physics);
-      removeBeatenGroups<SimContext, Actor>(sim, fortGroups(level), fights.beaten, ctx, (id) => { for (const sq of squads) { sq.release(id); sq.members.delete(id); } });
+      resetWorld<SimContext, Actor>(sim, point, level.spawns.enemies, fortGroups(level), fights.beaten, [], ctx, {
+        forget: () => { forgetSquads(sim.physics); dropInFlightProjectiles(sim); },
+        shut: () => [], refill: () => [], settle: () => undefined,
+        spawn: (s) => components.spawnSome(sim, level, s),
+      });
       resumePlayer(player, inCourt, ctx);
       // a reload in this moment gives the same enemies
       const living = () => sim.actors.filter((a) => a.faction === 'enemy' && a.hp() > 0).map((a) => a.id).sort((a, b) => a - b);
       const reload = { ...level, forts: level.forts.map((f) => ({ ...f })), spawns: { ...level.spawns } };
-      applySaveToLevel(reload, { beaten: [{ fortId: fort.id }], killed, spent: [] });
+      applySaveToLevel(reload, { beaten: [{ fortId: fort.id }], killed: [...point.killed], spent: [] });
       expect(living()).toEqual(reload.spawns.enemies.map((e) => e.id).sort((a, b) => a - b));
       expect(left.length, 'some of his men outlived him').toBeGreaterThan(0);
       log.length = 0;

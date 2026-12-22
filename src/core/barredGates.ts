@@ -420,7 +420,34 @@ export class BarredGates {
   }
 
   /**
-   * A saved run was loaded: call once, after the enemies are spawned and the renderers listen, before the first sim step.
+   * After a death the world goes back to the last save point: every gate not in `opened` (the point's `openedIds`) bars again,
+   * and everything the gates remember of the enemies of before is forgotten. Call it once those have left the simulation. The
+   * bars are solid from here, so the place he comes back to is validated against them; the player himself must be put there
+   * before the next sim step (his body may lie in a gateway). Then spawn the point's enemies and call `restore()`: until then a
+   * court is empty. No event (`worldReset` carries the ids). Returns the gates that shut, ascending.
+   */
+  reset(opened: Iterable<number>): number[] {
+    const keep = new Set(opened);
+    const shut: number[] = [];
+    for (const g of this.gates) {
+      if (g.open && !keep.has(g.def.id)) {
+        g.open = false;
+        shut.push(g.def.id);
+      }
+      g.clearSince = null;
+      g.stall = g.idle = g.called = g.sinceAlert = 0;
+      g.lowHp = Infinity;
+      for (const m of [g.lost, g.away, g.still, g.back, g.released]) m.clear();
+    }
+    this.struck.clear();
+    this.attacked.clear();
+    this.rebuild();
+    return shut.sort((a, b) => a - b);
+  }
+
+  /**
+   * A saved run was loaded: call once, after the enemies are spawned and the renderers listen, before the first sim step (and
+   * likewise after `reset()`, once the save point's enemies are in).
    * Still-barred gates whose court is already empty lift at once (everyone stands at an authored pose: nobody is in
    * mid-leap), then every open gate emits its one `restored` snapshot.
    */

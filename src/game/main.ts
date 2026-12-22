@@ -17,7 +17,7 @@ import { Sim } from '../core/sim';
 import * as THREE from 'three';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
-import { prepareNav, squadsOf } from '../mechanics/enemies';
+import { forgetSquads, prepareNav, squadsOf } from '../mechanics/enemies';
 import { isEnemyActor } from '../mechanics/shared/enemy';
 import { rememberAuthoredZones } from '../mechanics/archer';
 import { fireField } from '../mechanics/shared/fire';
@@ -39,11 +39,12 @@ import { ThresholdHeal } from './threshold';
 import { GateKeepers } from './gateKeepers';
 import { BossPowers } from './bossPowers';
 import { CrossingHints, footing, pursued } from './crossingHints';
-import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, healAtShrine, removeBeatenGroups, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, standsFor } from './resume';
+import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, healAtShrine, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, standsFor } from './resume';
+import { pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
-import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, provenWins, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
+import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, provenWins, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
@@ -127,6 +128,8 @@ const fights = new BossFights();
 const beaten: BeatenFort[] = [];
 const killedIds = new Set<number>();
 const spentIds = new Set<number>();
+let point = pointOf(saved); // the world at the last save point: what the save says of it, and where a death takes it back to
+let pointDue = false; // a save point was reached in this step: the world as the step leaves it
 let resumePose: SavedPose | null = null; // the validated pose of the current resume shrine
 let spawnYaw = level.spawns.playerYaw; // facing of the next playerSpawn (start / resume)
 if (saved) {
@@ -172,6 +175,7 @@ const thresholdHeal = new ThresholdHeal(level, sim.events, sim.physics);
 // the hint at a crossing that needs a power (Level.crossings): when it shows, and which are crossed
 const crossings = new CrossingHints(level.crossings ?? [], sim.events, saved?.crossed);
 components.spawnEnemies(sim, level);
+const worldSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e, pos: { ...e.pos } })); // everyone this page started with
 // the line and the marks for a gate's keepers, once he has reached it (BarredGate.keepers)
 const keepers = new GateKeepers(barred?.keeperGates() ?? [], () => sim.actors, sim.physics, saved?.reached);
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
@@ -417,6 +421,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
       if (pt.name) toast(pt.name);
     }
     if (saved) barred?.restore(); // behind the boot veil: gates opened at this load are drawn already open
+    point = { ...point, opened: barred?.openedIds() ?? [] };
     runLive = true;
     if (unseen.length) saveDue = true; // "Continue" was chosen: the save is on today's edition from here, so the card is not shown again
     if (store.role === 'reader') readerNotice(store.readerReason);
@@ -445,6 +450,7 @@ sim.events.on('bossDefeated', (e) => {
   const exit = shrineTracker.fell(e.fortId);
   if (exit) {
     resumeFrom(exit.id);
+    pointDue = true;
     savedNoteT = SAVED_NOTE_S;
   }
   saveDue = true;
@@ -453,8 +459,14 @@ sim.events.on('hit', (e) => {
   if (e.killed && e.targetId !== player.id && e.targetId < 10_000) killedIds.add(e.targetId);
 });
 sim.events.on('pickup', (e) => spentIds.add(e.id));
-sim.events.on('barredGate', () => (saveDue = true)); // a lifted gate stays open after a death or a reload
 sim.events.on('playerDied', () => (saveDue = true)); // after the RunTracker counted it (it subscribed first)
+
+/** A save point was reached: the world stands from here on (an enemy who fell in this very step stays dead). */
+function takePoint(): void {
+  if (!pointDue) return;
+  pointDue = false;
+  point = takeWorldPoint(sim.actors, [...killedIds, ...keepers.fallenIds()], groups, fights.beaten, barred?.openedIds() ?? [], spentIds);
+}
 
 function buildSave(): RunSave {
   const r = run.snapshot();
@@ -473,10 +485,10 @@ function buildSave(): RunSave {
     beaten: [...beaten],
     rung: [],
     abilities: powers.abilities(),
-    killed: persistableKilled(new Set([...killedIds, ...keepers.fallenIds()]), groups, fights.beaten), // (a keeper however he died)
+    killed: [...point.killed],
     counted: r.counted,
-    spent: [...spentIds].sort((a, b) => a - b),
-    ...(barred ? { opened: barred.openedIds() } : {}),
+    spent: [...point.spent],
+    ...(barred ? { opened: [...point.opened] } : {}),
     ...(keepers.reachedIds().length ? { reached: keepers.reachedIds() } : {}),
     savedAt: 0,
     shape: levelShape(level),
@@ -538,40 +550,30 @@ function stepShrines(): void {
   const cp = shrineTracker.step({ pos: player.pos, alive: player.alive(), grounded: v.grounded }, inFight);
   if (!cp) return;
   resumeFrom(cp.id);
+  pointDue = true;
   const healed = healAtShrine(player, sim.events) > 0; // the first reach of each shrine in a run
   toast(`${cp.name ?? 'Shrine reached'}${healed ? ' · hearts restored' : ''}`);
   saveDue = true;
 }
 
-/** Every fort whose boss is NOT beaten gets its whole group back fresh, exactly as at load (Mechanics Lead amendment):
- *  the boss, guards, phantoms, the Bandit King's henchmen and any reinforcements are removed and re-spawned. */
-function respawnUnbeatenGroups(si: SimContext['input']): void {
-  const spawnIds = new Set<number>();
-  const groupIds = new Set<number>();
-  const disengage: { fortId: number; enemyId: number }[] = [];
-  for (const g of groups) {
-    if (fights.beaten.has(g.fortId) || !loadSpawns.some((s) => s.id === g.bossSpawnId)) continue; // beaten / skipped by a practice start
-    for (const id of g.ids) spawnIds.add(id);
-    if (g.groupId !== null) groupIds.add(g.groupId);
-    const enemyId = fights.engaged.get(g.fortId);
-    if (enemyId !== undefined) disengage.push({ fortId: g.fortId, enemyId });
-  }
-  if (!spawnIds.size) return;
-  // every selected actor retires first (Actor.retire: bosses release tokens, cut projectiles and fire, and emit
-  // bossDisengaged themselves; a vanished phantom unhooks too), then all are removed, then the groups spawn fresh, all
-  // in this call (no sim step in between). An engaged boss WITHOUT retire gets bossDisengaged from us.
-  const ctx = sim.context(si, FIXED_DT);
-  const squads = squadsOf(sim.physics);
-  replaceGroups<SimContext, Actor>(sim, spawnIds, groupIds, disengage, ctx, {
-    release: (id) => {
-      for (const sq of squads) {
-        sq.release(id); // no token stays held by a body that left the sim
-        sq.members.delete(id);
-      }
+/** The world as it stood at the last save point (worldReset.ts), before he is put there. */
+function rewind(si: SimContext['input']): void {
+  resetWorld<SimContext, Actor>(sim, point, worldSpawns, groups, fights.beaten, [...fights.engaged].map(([fortId, enemyId]) => ({ fortId, enemyId })), sim.context(si, FIXED_DT), {
+    forget: () => {
+      forgetSquads(sim.physics); // (a sprung ambush, held tokens, known bodies)
+      dropInFlightProjectiles(sim); // nothing released in the previous life lands in this one
+      fire.clear(sim.context(si, FIXED_DT)); // nor does its burning ground
+      prevPos.clear(); // (drawn at their posts at once, not sliding there)
     },
-    emitDisengage: (d) => sim.events.emit('bossDisengaged', d),
-    spawnFresh: () => components.spawnSome(sim, level, loadSpawns.filter((s) => spawnIds.has(s.id)).map((s) => ({ ...s, pos: { ...s.pos } }))),
+    shut: (opened) => barred?.reset(opened) ?? [],
+    refill: (spent) => pickups.reset(spent),
+    spawn: (spawns) => components.spawnSome(sim, level, spawns),
+    settle: () => barred?.restore(),
   });
+  killedIds.clear();
+  for (const id of point.killed) killedIds.add(id);
+  spentIds.clear();
+  for (const id of point.spent) spentIds.add(id);
 }
 
 /** A gate's keeper who is lost (fallen through the world, stuck, or cut off from his post) comes back to it, fresh, by the
@@ -598,21 +600,13 @@ function putKeeperBack(id: number, woken: boolean): boolean {
   return !!back;
 }
 
-/** After the death beat: back at the last shrine reached (or the run's spawn), abilities kept, fully restored. */
+/** After the death beat: the world of the last save point, and he at it (or at the run's spawn), abilities kept, fully restored. */
 function resumeAfterDeath(si: SimContext['input']): void {
+  rewind(si); // (first: his place is validated against the gates that are shut again)
   const pt = resumePoint(level, shrineTracker.last, runSpawn);
   const stored = shrineTracker.last !== null ? resumePose : null;
   const pose = resolveResumePose(sim.physics, pt, stored, runSpawn.pos, previousShrinePos(level, pt.shrineId));
   if (shrineTracker.last !== null) resumePose = { ...pose.pos, yaw: pt.yaw };
-  respawnUnbeatenGroups(si);
-  const squads = squadsOf(sim.physics);
-  removeBeatenGroups<SimContext, Actor>(sim, groups, fights.beaten, sim.context(si, FIXED_DT), (id) => {
-    for (const sq of squads) {
-      sq.release(id);
-      sq.members.delete(id);
-    }
-  });
-  dropInFlightProjectiles(sim); // nothing released in the previous life lands in this one
   spawnYaw = pt.yaw;
   const ctx = sim.context(si, FIXED_DT);
   // respawn() emits `playerRespawn` with the resume pose on sim.events (enemies stand down on it; our handler above
@@ -789,13 +783,17 @@ const loop = new Loop({
     if (chapter && run.running && !run.falling && run.view().bosses >= chapter.fortIndex && atDoor(player.pos, chapter.door)) run.completeChapter();
     stepShrines(); // village shrines: the resume point
     stepSavedNote(FIXED_DT);
-    if (run.takeResume()) resumeAfterDeath(si);
+    if (run.takeResume()) {
+      takePoint(); // (a boss who fell in this very step)
+      resumeAfterDeath(si);
+    }
     if (level.crossings?.length && crossings.step({ pos: player.pos, alive: player.alive(), ...footing(player.motor), pursued: () => pursued(sim.actors), has: (p) => powers.abilities().includes(p) })) saveDue = true;
     gates.step();
     barred?.step(); // after the resume, so it judges the roster as it now stands
     if (keepers.any && keepers.step({ pos: player.pos, alive: player.alive() }, stepDt)) saveDue = true; // (after the gates)
     // after the gates' lifts (`barredGate` is emitted before `gateHeal`); never in a spawn-in or the death beat
     if (barred) thresholdHeal.step(player, { grounded: player.view().grounded, spawning: spawnT > 0 || run.falling, inFight: inBossFight(), beaten: fights.beaten });
+    takePoint(); // after the gates and the pickups: the whole step counts
     if (saveDue) {
       saveDue = false;
       writeSave();

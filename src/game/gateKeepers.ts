@@ -78,8 +78,8 @@ export class GateKeepers {
     return g.open ? [] : this.actors().filter((a) => g.ids.has(a.id) && a.hp() > 0 && !g.released.has(a.id)).sort((a, b) => a.id - b.id);
   }
 
-  /** Every keeper who has fallen, however he died; at an open gate all of them. They are saved as dead (RunSave.killed), so a
-   *  load finds the gate as he left it. */
+  /** Every keeper who has fallen, however he died; at an open gate all of them. A save point keeps them as dead
+   *  (RunSave.killed), so a death or a load after it finds the gate as it was then. */
   fallenIds(): number[] {
     return this.gates.flatMap((g) => {
       const alive = new Set(this.living(g).map((a) => a.id));
