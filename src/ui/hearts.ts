@@ -55,10 +55,7 @@ export class Hearts {
   }
   up(e: GameEvents['maxHealthUp']) {
     this.kills = Math.max(0, e.kills);
-    // `prevAt` (the last pip's count, 0 before the first) is read untyped until the contract has it. Without it: the kill
-    // that earned the pip; the same step as before (a respawn); else from 0.
-    const last = (e as { prevAt?: number }).prevAt;
-    this.prevAt = last ?? (e.gained ? this.kills : this.known && e.nextAt === this.nextAt ? this.prevAt : 0);
+    this.prevAt = e.prevAt;
     this.nextAt = e.nextAt; this.known = true;
     if (e.gained) { this.bloomSlot = pipLayout(e.maxHp).slots - 1; this.bloomAge = 0; this.lineAge = 0; }
     // A sync (spawn, respawn, restore) ends any gain still showing: a pip earned in the death beat says nothing after.

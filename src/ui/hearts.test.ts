@@ -5,6 +5,7 @@ import hearts from './hearts.ts?raw';
 import type { GameEvents, HudView } from '../core/contract';
 import { EventBus } from '../core/events';
 import { PALETTE as P } from '../core/palette';
+import { HeartTracker } from '../game/hearts';
 
 /** A canvas recording its text and the pip sockets (ink rects at the sockets' 0.81 alpha) in the bar's own space. */
 function paper() {
@@ -36,7 +37,8 @@ function rig() {
   };
   return { hud, bus, frame };
 }
-const up = (maxHp: number, kills: number, nextAt: number | null, gained: boolean) => ({ maxHp, kills, nextAt, gained });
+/** For the label and the line only: the stroke's start (`prevAt`) is the game's own in the threshold tests below. */
+const up = (maxHp: number, kills: number, nextAt: number | null, gained: boolean) => ({ maxHp, kills, nextAt, prevAt: 0, gained });
 const progressLabel = (texts: string[]) => texts.find(s => / \/ /.test(s));
 
 describe('kill-earned heart pips', () => {
@@ -121,9 +123,8 @@ describe('kill-earned heart pips', () => {
 // from `maxHealthUp`, `nextAt` and `prevAt`, and holds no number of its own.
 describe.each([[[10, 25, 60]], [[14, 36, 75]]])('the kill counter follows the game\'s thresholds %j', steps => {
   const [a, b, c] = steps;
-  /** The game's event at `kills` (src/game/hearts.ts, with the last pip's count). */
-  const at = (kills: number, gained = false) => ({ maxHp: 4 + steps.filter(s => kills >= s).length, kills, nextAt: steps.find(s => kills < s) ?? null,
-    prevAt: [0, ...steps].filter(s => kills >= s).pop()!, gained });
+  /** The game's own event at `kills`, from its own rule. */
+  const at = (kills: number, gained = false) => { const t = new HeartTracker({ start: 4, max: 7, kills: steps }); if (!gained) return t.sync(kills); t.sync(kills - 1); return t.onKills(kills)!; };
   const shown = (h: ReturnType<typeof rig>, kills: number) => progressLabel(h.frame(4, 7, 0.1, kills).texts);
   const fill = (h: ReturnType<typeof rig>) => (h.hud as unknown as { hearts: Hearts }).hearts.progress();
   it('a new run before any kill: nothing until the game speaks, then 0 of the first', () => {
@@ -133,7 +134,7 @@ describe.each([[[10, 25, 60]], [[14, 36, 75]]])('the kill counter follows the ga
     expect(shown(h, a - 1)).toBe(`${a - 1} / ${a}`); expect(fill(h)).toBeCloseTo((a - 1) / a, 9);
     h.bus.emit('maxHealthUp', at(a, true)); expect(shown(h, a)).toBe(`${a} / ${b}`); expect(fill(h)).toBe(0);
   });
-  it.each(['a resumed save', 'a practice start with kills='])('%s in the middle of a step: its numbers, and the stroke filled from the last pip', () => {
+  it('the game\'s sync in the middle of a step (it sends one after every spawn, resume and restore): its numbers, and the stroke filled from the last pip', () => {
     const h = rig(), k = b + 4; h.bus.emit('runStart', {} as GameEvents['runStart']);
     h.bus.emit('maxHealthUp', at(k)); expect(shown(h, k)).toBe(`${k} / ${c}`); expect(fill(h)).toBeCloseTo(4 / (c - b), 9);
     h.bus.emit('maxHealthUp', at(k)); shown(h, k); expect(fill(h)).toBeCloseTo(4 / (c - b), 9); // (a respawn)
