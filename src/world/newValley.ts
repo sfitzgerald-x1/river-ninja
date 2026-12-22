@@ -1,7 +1,7 @@
 // THE NEW VALLEY's ORDER — the one place that says what runs when (the forest owner's rule), after the leg's other post-stretch
 // jobs and before the hunters' forest:
-//   the ground (`forestGround.ts`, already run by the stretch) → the bridges → THE LIFT → THE GORGE → the rocks beside the climb
-//   → the hunt.
+//   the ground (`forestGround.ts`, already run by the stretch) → the bridges → THE LIFT → THE GORGE → the broken bridge → THE ROCK FACE
+//   by the landing → the stables → the rocks beside the climb → the hunt.
 // What is placed at the old heights comes before the lift and rises with it (the palace too, when it joins); what is placed on
 // the finished ground comes after.
 import type { PostStretchJob } from './ascent/journey';
@@ -9,9 +9,11 @@ import { addForestBridges, FOREST_BRIDGES, FOREST_BRIDGES_OF } from './forestBri
 import { openForestBrook } from './forestBrook';
 import { NORTH_LIFT, northLift, valleyBanks } from './northLift';
 import { VALLEY_GORGE, valleyGorge } from './valleyGorge';
+import { valleyRock } from './valleyRock';
 
 export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => {
-  if (!NORTH_LIFT.on) return;
+  // (without the stretch there is no such valley: every step here is placed on the stretched ground — the one gate for them all)
+  if (!NORTH_LIFT.on || !stretch) return;
   openForestBrook(level);
   valleyBanks(level);
   // (with the gorge, the upper crossing is the broken bridge: its halves are built on the finished rims)
@@ -21,4 +23,5 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   for (const b of FOREST_BRIDGES_OF.get(level) ?? []) if (b.box.min.z >= NORTH_LIFT.z) b.banks = [b.banks[0] + NORTH_LIFT.dy, b.banks[1] + NORTH_LIFT.dy];
   valleyGorge(level, stretch);
   // (the broken bridge, on the finished rims, goes here: the water coder's `addBrokenBridge`, once its far side is the rock's)
+  valleyRock(level, stretch);
 };
