@@ -171,21 +171,30 @@ function column(c: Ctx, title: string, rows: Label[], x: number, y: number, span
   c.restore();
 }
 /** The pause sheet's geometry, shared with the New run pill (game/main.ts). Sheet units from the screen centre, except
- *  `newRunY`: the pill's centre in CSS px, midway between the last key and the footer (wide) or second title (tall). */
+ *  `centerY` and `newRunY` in CSS px: the sheet's centre, and the pill's, midway between the last key and the footer
+ *  (wide) or second title (tall). If the pill plus a row of clearance either side can't fit there, the sheet shrinks to
+ *  leave it a strip along the bottom. */
 export function pauseLayout(w: number, h: number, touch: boolean) {
   const tall = w / h < 0.97;
-  const scale = Math.min(w / (tall ? 480 : 960), h / (tall ? 1270 : 750), 1.55);
+  const fit = (height: number) => Math.min(w / (tall ? 480 : 960), height / (tall ? 1270 : 750), 1.55);
   const top = tall ? -575 : -317, title = top + 65, second = tall ? top + 649 : title, footer = 20 - top;
-  const span = touch ? 405 : tall ? 430 : 440; // the height of a column's rows
+  // The height of a column's rows: tighter on small phones, to leave New run its gap.
+  const span = touch ? (fit(h) < 0.58 ? 375 : 405) : tall ? 430 : 440;
   const first = (touch ? touchMovement : movement).length, other = (touch ? touchCombat : combat).length;
   const rows = tall ? first : Math.max(first, other);
   const above = title + 34 + span * (1 - 1 / rows) + 14, below = tall ? second - 21 : footer - 15;
-  return { tall, scale, top, title, second, footer, span, newRunY: h / 2 + scale * (above + below) / 2 };
+  // The pill's smallest height in CSS px (.rn-newrun in style.css); where its type grows, the gap has room to spare.
+  const pill = touch ? 44 : 39;
+  const squeezed = fit(h) * (below - above - 2 * span / rows) < pill + 2; // 2px for rounding
+  const strip = squeezed ? Math.min(60, h / 2) : 0; // at most half, so the scale stays positive
+  const scale = fit(h - strip), centerY = (h - strip) / 2;
+  const newRunY = squeezed ? h - strip / 2 : centerY + scale * (above + below) / 2;
+  return { tall, scale, top, title, second, footer, span, centerY, newRunY };
 }
 export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean, abilities?: readonly AbilityView[], touch = false) {
   c.save(); c.globalAlpha = 0.94; c.fillStyle = P.paper; c.fillRect(0, 0, w, h);
-  const { tall, scale, top, title, second, footer, span } = pauseLayout(w, h, touch);
-  c.translate(w / 2, h / 2); c.scale(scale, scale);
+  const { tall, scale, top, title, second, footer, span, centerY } = pauseLayout(w, h, touch);
+  c.translate(w / 2, centerY); c.scale(scale, scale);
   c.save(); c.translate(0, top); c.globalAlpha = 0.18; crescent(c, 59, -1, 6.2, 20, P.scarfRed, 18); c.restore();
   c.globalAlpha = 1; c.fillStyle = P.ink; c.textAlign = 'center'; c.font = `italic bold 56px ${serif}`;
   c.fillText('Paused', 0, top + 16);

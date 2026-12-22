@@ -123,7 +123,8 @@ canvas#overlay {
 .rn-again:focus-visible { outline: 2px solid #b22a1a; outline-offset: 3px; }
 .rn-again[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { .rn-again { animation: none; opacity: 1; } }
-/* New run: the ink twin of the end screen’s pills. Centre it in the gap measured by pauseLayout. */
+/* New run: the ink twin of the end screen’s pills, centred in the gap measured by pauseLayout. Sized in em, so the whole
+   pill grows with its type: 15px at 1280×720, 22.5px at 1920×1080, 30px at 2560×1440. */
 .rn-newrun {
   position: fixed;
   left: 50%;
@@ -137,6 +138,7 @@ canvas#overlay {
   gap: 0.62em;
   padding: 0.42em 1.35em 0.42em 0.42em;
   font: 600 15px/1 "Iowan Old Style", Georgia, serif;
+  font-size: clamp(15px, min(1.5625vw, 2.083333vh), 30px);
   letter-spacing: 0.05em;
   color: #f4efe3;
   background: #15120f;
@@ -221,7 +223,8 @@ canvas#overlay {
 .rn-menucue-sep { opacity: 0.6; }
 .rn-menucue[hidden] { display: none; }
 /* More games (pause screen, top left; user: a link back to play.scottfitzgerald.ai): a small paper pill, the quiet
-   twin of New run, clear of the centred "Paused" title and the two control lists. */
+   twin of New run, clear of the centred "Paused" title and the two control lists. It grows more gently: 14px at
+   1280×720, 17.5px at 1920×1080, 21px at 2560×1440. */
 .rn-moregames {
   position: fixed;
   left: max(18px, env(safe-area-inset-left));
@@ -232,6 +235,7 @@ canvas#overlay {
   gap: 0.5em;
   padding: 0.6em 1.25em 0.6em 1em;
   font: 600 14px/1 "Iowan Old Style", Georgia, serif;
+  font-size: clamp(14px, calc(7px + min(0.729167vw, 0.972222vh)), 21px);
   letter-spacing: 0.05em;
   color: #15120f;
   background: rgba(244, 239, 227, 0.94);
@@ -247,9 +251,8 @@ canvas#overlay {
 .rn-moregames:hover .rn-moregames-arrow { transform: translateX(-2px); }
 .rn-moregames:focus-visible { outline: 2px solid #b22a1a; outline-offset: 3px; }
 .rn-moregames[hidden] { display: none; }
-/* Phones (Touch thread, tested at 390×844, 320×568, 568×320): a compact More games pill clear of the title, and a
-   slimmer New run on the shortest screens so it never grazes the last instruction. */
-@media (pointer: coarse) and (max-width: 780px) {
+/* Phones and very small windows: a compact More games pill, clear of the title. */
+@media (pointer: coarse) and (max-width: 780px), (max-width: 480px) {
   .rn-moregames {
     left: max(10px, env(safe-area-inset-left));
     top: max(6px, env(safe-area-inset-top));
@@ -258,10 +261,10 @@ canvas#overlay {
     font-size: 12px;
   }
 }
-@media (pointer: coarse) and (max-height: 370px),
-       (pointer: coarse) and (orientation: portrait) and (max-height: 740px) {
-  .rn-newrun { font-size: 13px; padding-block: 0.23em; }
-}
+@media (max-width: 320px) { .rn-moregames { left: max(5px, env(safe-area-inset-left)); } }
+@media (max-height: 500px) and (orientation: portrait) { .rn-moregames { top: max(2px, env(safe-area-inset-top)); padding: 0.16em 0.42em; font-size: 11px; } }
+/* Touch: New run is always at least a 44px target; pauseLayout reserves the room. */
+@media (pointer: coarse) { .rn-newrun { box-sizing: border-box; min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .rn-moregames, .rn-moregames-arrow { transition: none; } .rn-moregames:hover, .rn-moregames:hover .rn-moregames-arrow { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .rn-share { animation: none; opacity: 1; } }
 

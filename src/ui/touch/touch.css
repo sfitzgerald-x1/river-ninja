@@ -19,7 +19,7 @@
 /* Below the clock, death count and streak. On short screens sit beside them, clear of throw hints. */
 .rn-touch-pause, .rn-touch-fullscreen {
   position: fixed;
-  z-index: 5;
+  z-index: 4; /* One below .rn-touch: if a squeezed screen or safe inset makes them overlap, the combat button takes the tap. */
   top: clamp(90px, min(21vw, 15.5vh), 138px);
   right: calc(9px + env(safe-area-inset-right, 0px));
   width: 48px;
@@ -54,7 +54,7 @@
 .rn-touch-pause:not(.resume) circle { fill-opacity: 1; }
 .rn-touch-pause:not(.resume) .play, .rn-touch-pause.resume .bars, .rn-touch-pause.resume span { display: none; }
 .rn-touch-pause.resume { color: #922415; top: calc(6px + env(safe-area-inset-top, 0px)); }
-@media (max-height: 440px) and (min-width: 530px) {
+@media (max-height: 440px) and (min-width: 450px) {
   .rn-touch-pause:not(.resume) { top: 4px; right: calc(166px + env(safe-area-inset-right, 0px)); }
   .rn-touch-fullscreen { top: 4px; right: calc(221px + env(safe-area-inset-right, 0px)); }
 }
