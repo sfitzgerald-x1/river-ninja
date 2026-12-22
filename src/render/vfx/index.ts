@@ -2614,6 +2614,7 @@ export class InkVfx implements VfxSystem {
     this.encounters!.begin(time);
     // Live enemy tells: area flames fade where they would cover one.
     const enc = this.encounters!; enc.tellCount = 0;
+    this.rushLanes.aims(this.ended ? [] : views, time, this.footing, this.solidsIn); // (first: while his true lane shows, faint or full, the short mark does not)
     for (const v of this.views) {
       if (enc.tellCount >= enc.tells.length) break;
       if (v.kind === 'player' || v.hp <= 0 || !v.telegraph) continue;
