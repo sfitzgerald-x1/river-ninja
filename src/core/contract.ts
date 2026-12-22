@@ -714,8 +714,8 @@ export interface Fort {
  *  unset it. At a spawn or a resume it is also latched when his grounded pose lies in one of the `beyond` boxes. */
 export interface Crossing {
   id: number;
-  /** The power the crossing needs. Only 'phase' is supported. */
-  power: AbilityId;
+  /** The power the crossing needs. */
+  power: 'phase';
   /** The hint's ground on the near side: his feet inside, on the ground. */
   near: Box3;
   /** The far lip's ground: his feet inside, on the ground = crossed. */
@@ -1030,11 +1030,13 @@ export interface CharacterView {
   presence?: number;
   /** PLAYER only: the id of the crossing (`Level.crossings`) whose trail flares now, telling him to press the power. It leads
    *  the window by 0.1 s (Movement's measured lead), because he reacts to it. THE TEST, on every step while he is airborne
-   *  from that crossing's `near` with his feet at or above its `lipY`: hold his current input and camera yaw, and try a fresh
-   *  directional press of the power now and on each of the next six fixed steps, under the ordinary combat and movement rules.
-   *  It is true if one of them commits at once, ends its step with his body box at least 0.3 m clear of `curtain` in XZ (if
-   *  there is one), and then, the same movement input held and nothing else pressed, his first ground contact is inside
-   *  `landing`, before any return or death. Published by the simulation; absent = no flare. */
+   *  from that crossing's `near`: seven independent trials from the same current state, his movement input and camera yaw
+   *  held, no new action presses except one fresh directional press of the power, on this step or 1 to 6 fixed steps on. A
+   *  trial fails if he lands, returns or dies before the press, or if his feet are below `lipY` at the press. The press must
+   *  commit at once under the ordinary combat and movement rules. With a `curtain`, that step itself must cross it from the
+   *  approach side to the far side and end with his body box at least 0.3 m clear of it in XZ. Then, the same input held,
+   *  his first ground contact must be inside `landing`, before any return or death. True if any trial succeeds. Published by
+   *  the simulation; absent = no flare. */
   crossingReady?: number;
   /** True while the actor cannot be targeted (a phantom phased out with no possible strike: alive and counted; it
    *  re-enters the fight only by an ordinary marked arrival, though it may rematerialize unmarked when its fight ends
@@ -1717,7 +1719,9 @@ export interface GameEvents {
   abilityLocked: { id: AbilityId };
   /** The hint at a crossing (`Crossing.id`). Published at the end of a sim step, per crossing, when `stage` or `lacksPower`
    *  changes, or for `firstFall`. The HUD, touch and VFX read this alone and decide nothing.
-   *  ELIGIBLE = alive, on the ground inside `near`, and no living hostile alert. The stages, first match wins:
+   *  ELIGIBLE = alive, on the ground inside `near`, and nobody after him: no living boss with `bossInfo().engaged`, and no
+   *  other living hostile whose awareness is 'alert' (a boss waiting at his post does not count). The stages, first match
+   *  wins:
    *    0  hide: not eligible.
    *    2  the line and the ghost: the power is unlocked and at least two falls are counted, crossed before or not.
    *    1  the line, with his own key for the power: not crossed yet.
