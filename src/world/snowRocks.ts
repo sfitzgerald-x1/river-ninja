@@ -33,20 +33,16 @@ const LEDGE: Piece[] = [
   { r: [-3.7, EDGE, -2.1, 660.9], u: 0.95 },
   { r: [-3.2, 657.3, -1.5, EDGE], u: 1.3, thick: 0.8 }, // (up to the slab: a gap here was a slot over the drop)
   { r: [-4.6, 658.7, -3.7, 660.2], u: 2.05 },
-  { r: [1.5, EDGE, 3.0, 660.2], u: 1.45 },
   { r: [3.0, 658.5, 3.8, 659.8], u: 2.3 }, // (inside the gorge's rim, x 58)
 ];
-/** THE WAY UP, from the ledge down: how far north each slab runs, its x span, its drop under the last */
-const WAY: [number, number, number, number][] = [
-  [661.2, -2.3, 0.5, 0.36],
-  [661.9, -2.0, 0.9, 0.33],
-  [662.5, -2.4, 0.6, 0.38],
-  [663.3, -1.8, 1.2, 0.36],
-  [663.9, -1.4, 1.5, 0.34],
-  [664.7, -1.0, 2.1, 0.38],
-  [665.3, -0.5, 2.3, 0.36],
-  [666.1, 0.0, 2.9, 0.35],
-  [666.8, -0.2, 2.6, 0.38],
+/** THE WAY UP (the forest owner: "no row of even steps"): the snow bank World Terrain lays against the ledge carries him the first
+ *  2 m; the rest is three boulders of clearly different size, set across each other, so that he turns twice: up the bank, west onto
+ *  the big one, south over the second onto the slab. `u`: under the ledge's own top; a rise he walks up without a jump each time. */
+const BOULDERS: Piece[] = [
+  { r: [-2.7, 660.4, -0.4, 663.2], u: 0.76, walk: true }, // the big one, across the bank's top
+  { r: [-2.2, 660.4, -0.9, 661.7], u: 0.38, walk: true }, // the second, on its back, against the slab
+  { r: [1.4, EDGE, 3.3, 661.8], u: 0.75 }, // the third, east of the way: sheer, never walked on
+  { r: [2.1, 661.8, 3.0, 663.1], u: 1.4 }, // … and a small one beside it
 ];
 export interface SnowRocksRecord { lookout: { ids: number[]; walk: number[]; group: number; top: number; ground: number } }
 export const SNOW_ROCKS_OF = new WeakMap<Level, SnowRocksRecord>();
@@ -73,23 +69,15 @@ export function snowRocks(level: Level, stretch?: StretchRecord): void {
     return { lo, hi };
   };
   const L = SNOW_ROCKS.lookout;
-  const ground = range(L.x - L.half, EDGE, L.x + L.half, L.z1).hi;
+  // (the shelf's own height, at the cliff's edge: behind it the snow banks up)
+  const ground = range(L.x - L.half, EDGE, L.x + L.half, EDGE).hi;
   const top = r3(ground + L.top);
-  for (const p of LEDGE) {
+  for (const p of [...LEDGE, ...BOULDERS]) {
     const [x0, z0, x1, z1] = [L.x + p.r[0], p.r[1], L.x + p.r[2], p.r[3]];
     const y = r3(top - p.u);
     // (a hanging piece: never under the cliff's edge; a standing one from the ground)
     const under = p.thick !== undefined ? Math.max(range(x0, EDGE, x1, EDGE).hi + 0.05, y - p.thick) : range(x0, Math.max(z0, EDGE), x1, z1).lo - 0.6;
     if (y - under > 0.25) add(box3(r3(x0), r3(under), z0, r3(x1), y, z1), !!p.walk);
-  }
-  let y = top;
-  for (const [z1, a, b, drop] of WAY) {
-    y = r3(y - drop);
-    const [x0, x1] = [L.x + a, L.x + b];
-    const g = range(x0, 660, x1, z1);
-    if (y <= g.lo + 0.03) break; // (it has met the shelf)
-    // (each runs back under the last one, so nothing is hollow)
-    add(box3(r3(x0), r3(g.lo - 0.6), 659.9, r3(x1), y, z1), true);
   }
   SNOW_ROCKS_OF.set(level, { lookout: { ids, walk, group, top, ground } });
 }
