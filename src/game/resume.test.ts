@@ -240,3 +240,34 @@ describe('fort group respawn', () => {
     expect(host.actors.map((a) => a.id)).toEqual([1, 101, 500, 501]);
   });
 });
+
+describe('a resume drops every projectile in flight', () => {
+  it('nothing released before the death lands, hurts or updates after the resume', async () => {
+    const { Sim } = await import('../core/sim');
+    const { makeTestLevel } = await import('../core/testLevel');
+    const { emptyInput } = await import('../core/input');
+    const { dropInFlightProjectiles } = await import('./resume');
+    const sim = new Sim(makeTestLevel());
+    let updates = 0;
+    const mk = (id: number) => ({
+      id,
+      alive: () => true,
+      update: () => {
+        updates++;
+      },
+      view: () => ({ id, kind: 'shuriken', pos: { x: 0, y: 1, z: 0 }, dir: { x: 0, y: 0, z: 1 } }) as never,
+    });
+    sim.projectiles.push(mk(1), mk(2));
+    sim.step(emptyInput(), 1 / 60);
+    expect(updates).toBe(2); // in flight before the resume
+    dropInFlightProjectiles(sim);
+    expect(sim.projectiles.length).toBe(0);
+    updates = 0;
+    sim.step(emptyInput(), 1 / 60);
+    expect(updates).toBe(0); // none survives into the new life
+    // a projectile spawned in the new life still flies (the spawn hook still feeds the same list)
+    sim.context(emptyInput(), 1 / 60).spawnProjectile(mk(3));
+    sim.step(emptyInput(), 1 / 60);
+    expect(updates).toBe(1);
+  });
+});

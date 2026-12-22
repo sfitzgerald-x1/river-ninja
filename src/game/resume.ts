@@ -293,3 +293,13 @@ export function resumePlayer(p: Pick<PlayerActor, 'respawn' | 'restore'>, pos: V
   p.respawn(pos, ctx);
   p.restore?.(ctx);
 }
+
+/**
+ * A resume starts with NOTHING IN THE AIR: every projectile still in flight when the death beat ends (the player's
+ * shuriken or Ink Fire bolt, an archer's arrow, an enemy's throw) is dropped, so nothing released in the previous life
+ * can land, hurt or wake anything in the new one. `ProjectileLike` carries no owner, so all are dropped; enemies stand
+ * down on `playerRespawn` anyway, and a retiring boss already cuts its own. Called before `resumePlayer`.
+ */
+export function dropInFlightProjectiles(sim: { projectiles: unknown[] }): void {
+  sim.projectiles.length = 0;
+}
