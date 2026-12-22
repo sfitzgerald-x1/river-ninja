@@ -93,7 +93,7 @@ if (NEW_RUN) {
 const saved: RunSave | null = NEW_RUN ? null : store.load();
 // barred gates (Level.barredGates): bars solid from here, so a resume pose is never validated inside one; the saved run's
 // lifted gates start open. Null on a level without any: nothing below runs.
-const barred = level.barredGates?.length ? new BarredGates(sim, { opened: saved?.opened }) : null;
+const barred = level.barredGates?.length ? new BarredGates(sim, { opened: saved ? (saved.opened ?? []) : undefined }) : null;
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
 const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
 const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));

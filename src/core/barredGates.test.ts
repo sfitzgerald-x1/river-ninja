@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { EMBEDDED_S, BarredGates, LIFT_CLEAR_S, STALL_S, memberIds } from './barredGates';
+import { createArcher } from '../mechanics/archer';
+import { createBandit } from '../mechanics/bandit';
+import { createCombatKit } from '../mechanics/combat';
+import { createNinja, prepareNav } from '../mechanics/enemies';
+import { createHeavy } from '../mechanics/heavy';
+import { createPhantom } from '../mechanics/phantom';
+import { createPlayer } from '../mechanics/player';
+import type { EnemyFactory } from '../mechanics/shared/enemy';
+import { BarredGates, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_OPEN_S, barredGateProblems, courtFloor, memberIds } from './barredGates';
 import type { Actor, BarredGate, EnemySpawn, GameEvents, Level } from './contract';
 import { FIXED_DT } from './contract';
 import { GateController } from './gates';
 import { emptyInput } from './input';
 import { box3, type Box3, type Vec3 } from './math';
+import { PhysicsWorld } from './physics';
 import { Sim } from './sim';
 import { terrainFromFn } from './terrain';
 
@@ -34,6 +43,15 @@ function level(gates: BarredGate[] | undefined = [{ id: 7, bar: [BAR], court: CO
     ...(gates ? { barredGates: gates } : {}),
   } as unknown as Level;
 }
+
+/** The same court with a closed-off cell at floor height (interior x -8..-5, z 4..7). */
+function cellLevel(): Level {
+  const lv = level();
+  const walls = [box3(-8.5, 0, 3.5, -8, 5, 7.5), box3(-5, 0, 3.5, -4.5, 5, 7.5), box3(-8.5, 0, 3.5, -4.5, 5, 4), box3(-8.5, 0, 7, -4.5, 5, 7.5)];
+  walls.forEach((b, i) => lv.solids.push({ id: 50 + i, box: b, material: 'stone' }));
+  return lv;
+}
+const IN_CELL = { x: -6.5, y: 0, z: 5.5 };
 
 interface Body extends Actor {
   pos: Vec3;
@@ -134,6 +152,15 @@ describe('barred gates: the rule', () => {
     expect(r.sim.physics.dynamicSolids()).toHaveLength(0);
   });
 
+  it('level faults: a gate that waits for nobody, or for a hidden blade or bandit', () => {
+    const lv = level([{ id: 7, bar: [BAR], court: COURT, groups: [40] }, { id: 8, bar: [BAR], court: COURT, groups: [90, 555] }]);
+    expect(barredGateProblems(lv)).toEqual([expect.stringContaining('[barred gate 8] waits for nobody')]);
+    lv.spawns.enemies[0].ambush = { at: { x: 0, y: 0, z: 0 }, radius: 3 };
+    expect(barredGateProblems(lv)[0]).toContain('enemy 101');
+    lv.spawns.enemies[0].class = 'phantom'; // wakes with its group's cue
+    expect(barredGateProblems(lv)).toHaveLength(1);
+  });
+
   it('a level without barred gates gets no solids and no events', () => {
     const lv = level();
     delete lv.barredGates;
@@ -219,10 +246,10 @@ describe('never softlocked: a gate cannot stay shut with nobody reachable holdin
     }
   });
 
-  it('an enemy stuck in a wall stops counting after EMBEDDED_S; brushing a wall never does', () => {
+  it('an enemy stuck in a wall stops counting after OUT_S, named in the console; brushing a wall never does', () => {
     const r = last();
     r.b.pos = { x: 7, y: 0, z: 7 }; // inside the stone block
-    r.run(EMBEDDED_S - 0.1);
+    r.run(OUT_S - 0.1);
     expect(r.shut()).toBe(true);
     r.run(LIFT_CLEAR_S + 0.3);
     expect(r.shut()).toBe(false);
@@ -230,25 +257,43 @@ describe('never softlocked: a gate cannot stay shut with nobody reachable holdin
     expect(r.warnings[0]).toContain('enemy 102');
     const brush = last();
     brush.b.pos = { x: 4.8, y: 0, z: 7 };
-    brush.run(EMBEDDED_S + 3);
+    brush.run(OUT_S + 3);
     expect(brush.shut()).toBe(true);
   });
 
-  it('an enemy on a ledge he cannot reach: the stalled watchdog opens the gate and names it', () => {
+  it('an enemy on a ledge he cannot reach, inside the floor band', () => {
     const r = last();
-    r.b.pos = { x: 7, y: 3, z: 7 }; // on the block, inside the floor band
-    r.run(STALL_S - 1);
+    r.b.pos = { x: 7, y: 3, z: 7 }; // on top of the 3 m block
+    r.run(OUT_S - 0.1);
+    expect(r.shut()).toBe(true);
+    r.run(LIFT_CLEAR_S + 0.3);
+    expect(r.shut()).toBe(false);
+    expect(r.warnings[0]).toContain('off the reachable floor');
+  });
+
+  it('an ambush whose members never rise: alerted at 90 s; in the open he can walk up and end it, and in a closed-off cell the gate opens 60 s later', () => {
+    const open = rig();
+    const noticed: number[] = [];
+    for (const x of [open.a, open.b]) (x as unknown as { notice: () => void }).notice = () => void noticed.push(x.id);
+    open.run(STALL_ALERT_S - 0.1);
+    expect(noticed).toEqual([]);
+    open.run(0.2);
+    expect(noticed).toEqual([101, 102]);
+    open.run(STALL_OPEN_S * 3);
+    expect(open.shut()).toBe(true); // both stand on his own floor: never free for waiting
+    open.a.life = open.b.life = 0;
+    open.run(LIFT_CLEAR_S + 0.1);
+    expect(open.shut()).toBe(false);
+
+    const r = rig(cellLevel());
+    r.a.life = 0;
+    r.b.pos = { ...IN_CELL };
+    r.run(STALL_ALERT_S + STALL_OPEN_S - 1);
     expect(r.shut()).toBe(true);
     r.run(1.2);
     expect(r.shut()).toBe(false);
-    expect(r.warnings[0]).toContain('watchdog');
+    expect(r.warnings[0]).toContain('FAULT');
     expect(r.warnings[0]).toContain('enemy 102');
-  });
-
-  it('an ambush whose members never rise: the same watchdog', () => {
-    const r = rig(); // both lie in wait, untouched, for good
-    r.run(STALL_S + 0.2);
-    expect(r.shut()).toBe(false);
   });
 
   it('an enemy knocked into the air: a short flight keeps the gate shut, landing outside opens it', () => {
@@ -275,36 +320,152 @@ describe('never softlocked: a gate cannot stay shut with nobody reachable holdin
     expect(s.shut()).toBe(false);
   });
 
-  it('bounded for ANY enemy behaviour: healing or wandering in and out cannot keep it shut', () => {
-    const r = last();
-    let low = 30;
-    r.run(STALL_S * 3, (t) => {
-      if (t > 60 && low === 30) r.b.life = low = 20; // one real hit: progress, the clock restarts
-      else r.b.life = low + (Math.floor(t) % 2) * 10; // healing back and forth is not progress
-      r.b.pos.x = Math.floor(t * 2) % 2 ? 9.9 : 10.2; // over the court's edge every half second
-    });
+  it('healing back and forth is not progress: a member he cannot reach still opens it', () => {
+    const r = rig(cellLevel());
+    r.a.life = 0;
+    r.b.pos = { ...IN_CELL };
+    r.run(STALL_ALERT_S + STALL_OPEN_S + 2, (t) => (r.b.life = 20 + (Math.floor(t) % 2) * 10));
     expect(r.shut()).toBe(false);
   });
 });
 
-describe('the stalled watchdog does not open a gate that is being fought for', () => {
-  it('hits restart it; it pauses while he is outside or dead; a respawn restarts it', () => {
-    const r = rig();
-    r.run(STALL_S * 2, (t) => (r.b.life = 30 - Math.floor(t / 10))); // a slow fight
-    expect(r.shut()).toBe(true);
+describe('never free for waiting', () => {
+  it('the clocks pause while he is outside, above or dead, restart on a respawn, and an attack restarts the last one', () => {
+    const r = rig(cellLevel());
+    r.a.life = 0;
+    r.b.pos = { ...IN_CELL };
+    const total = STALL_ALERT_S + STALL_OPEN_S;
     r.player.pos.x = 30;
-    r.run(STALL_S * 2);
-    expect(r.shut()).toBe(true);
-    r.player.pos.x = 0;
+    r.run(total * 2);
+    r.player.pos = { x: 0, y: 8, z: 0 }; // perched above the court
+    r.run(total * 2);
+    r.player.pos.y = 0;
     r.player.life = 0;
-    r.run(STALL_S * 2);
+    r.run(total * 2);
     expect(r.shut()).toBe(true);
     r.player.life = 5;
-    r.run(STALL_S - 20);
+    r.run(STALL_ALERT_S + 10);
     r.sim.events.emit('playerRespawn', { pos: { x: 0, y: 0, z: 0 } });
-    r.run(STALL_S - 5);
+    r.run(total - 1);
     expect(r.shut()).toBe(true);
-    r.run(6);
+    r.sim.events.emit('enemyTelegraph', { enemyId: 102, pos: { ...r.b.pos }, kind: 'throw', duration: 0.5 });
+    r.run(STALL_OPEN_S - 1);
+    expect(r.shut()).toBe(true);
+    r.run(1.2);
     expect(r.shut()).toBe(false);
   });
+});
+
+describe("the court's reachable floor", () => {
+  it('follows stairs and low steps; not a crate top, a ledge, or a slide-off cap', () => {
+    const lv = level();
+    for (let i = 0; i < 6; i++) lv.solids.push({ id: 10 + i, box: box3(-9, 0, -9 + i * 0.4, -7, 0.3 * (i + 1), -8.6 + i * 0.4), material: 'stone' });
+    lv.solids.push({ id: 20, box: box3(-9, 0, -6.6, -7, 1.8, -4), material: 'stone' }); // the landing at the stair's top
+    lv.solids.push({ id: 21, box: box3(0, 0, -9, 2, 1.2, -7), material: 'wood' });
+    lv.solids.push({ id: 22, box: box3(-1, 0, 5, 0.4, 0.3, 6.4), material: 'stone', slideTop: true });
+    const on = courtFloor(new PhysicsWorld(lv), COURT);
+    expect(on({ x: 0, y: 0, z: 0 }).size).toBe(1);
+    expect(on({ x: -8, y: 1.8, z: -5 })).toEqual(on({ x: 0, y: 0, z: 0 })); // up the stairs, the same area
+    expect(on({ x: 1, y: 1.2, z: -8 }).size).toBe(0); // on the crate
+    expect(on({ x: 7, y: 3, z: 7 }).size).toBe(0);
+    expect(on({ x: -0.3, y: 1.4, z: 5.7 }).size).toBe(0);
+    const cell = courtFloor(new PhysicsWorld(cellLevel()), COURT);
+    expect(cell(IN_CELL).size).toBe(1);
+    expect(cell(IN_CELL)).not.toEqual(cell({ x: 0, y: 0, z: 0 })); // a closed-off cell is its own area
+  });
+});
+
+// The same rig with the real player, combat and enemy classes, in a walled court whose only way north is the bar.
+describe('with the real enemies', () => {
+  const CLASSES: [string, EnemyFactory][] = [['blade', createNinja], ['bandit', createBandit], ['heavy', createHeavy], ['archer', createArcher], ['phantom', createPhantom]];
+  const WALLS = [box3(-10.5, 0, 10, -2, 12, 10.5), box3(2, 0, 10, 10.5, 12, 10.5), box3(-10.5, 0, -10.5, -10, 12, 10.5), box3(10, 0, -10.5, 10.5, 12, 10.5), box3(-10.5, 0, -10.5, 10.5, 12, -10)];
+  function real(make: EnemyFactory, extra: Partial<EnemySpawn> = {}, at: Vec3 = { x: 0, y: 0, z: 6 }) {
+    const lv = level();
+    lv.solids = WALLS.map((b, i) => ({ id: 30 + i, box: b, material: 'stone' as const }));
+    lv.forts = [];
+    lv.zones = [{ id: 70, kind: 'killVolume', box: box3(55, -10, -65, 65, 2, -55) }];
+    const s = spawn(101, 40, { pos: at, ...extra });
+    lv.spawns.enemies = [s];
+    lv.spawns.player = { x: -8, y: 0, z: -8 };
+    const sim = new Sim(lv);
+    const warnings: string[] = [];
+    const errors: string[] = [];
+    const barred = new BarredGates(sim, { warn: (m) => warnings.push(m), error: (m) => errors.push(m) });
+    const kit = createCombatKit();
+    const player = createPlayer({ spawn: lv.spawns.player, yaw: 0, combat: kit.combat, autoRespawn: false });
+    sim.add(player);
+    const enemy = make(s, lv, { shuriken: kit.shuriken });
+    sim.add(enemy);
+    prepareNav(sim.physics);
+    let attacks = 0;
+    sim.events.on('enemyTelegraph', () => attacks++);
+    const run = (seconds: number, until: () => boolean = () => false) => {
+      for (let i = 0; i < Math.round(seconds / FIXED_DT) && !until(); i++) {
+        const ctx = sim.step(emptyInput(), FIXED_DT);
+        player.restore?.(ctx); // he survives: this is about the gate
+        barred.step();
+      }
+    };
+    return { sim, barred, player, enemy, warnings, errors, run, attacks: () => attacks, shut: () => !sim.physics.isFree(BAR_SPOT) };
+  }
+
+  for (const [name, make] of CLASSES) {
+    it(`${name}: a player hiding in the corner for three minutes gets no gate`, { timeout: 60_000 }, () => {
+      const r = real(make);
+      r.run(180);
+      // (an alerted heavy comes 8 m, then goes back to his post: he can be walked up to, so he keeps the gate)
+      if (name !== 'heavy') expect(r.attacks()).toBeGreaterThan(0);
+      expect(r.enemy.awareness()).not.toBe('unaware');
+      expect(r.warnings).toEqual([]);
+      expect(r.shut()).toBe(true);
+    });
+
+    it(`${name}: knocked over the wall, or into a kill volume, it does not hold the gate`, () => {
+      const over = real(make);
+      over.run(0.5);
+      Object.assign(over.enemy.pos, { x: 16, y: 3, z: 0 });
+      over.run(LIFT_CLEAR_S + 0.5);
+      expect(over.shut()).toBe(false);
+      const pit = real(make);
+      pit.run(0.5);
+      Object.assign(pit.enemy.pos, { x: 60, y: 0, z: -60 });
+      pit.run(LIFT_CLEAR_S + 0.5);
+      expect(pit.shut()).toBe(false);
+    });
+  }
+
+  const hide = { ambush: { at: { x: 60, y: 0, z: 60 }, radius: 1 } }; // a trigger he never crosses
+  it('a hidden phantom is woken by the alert and does not hand him the gate', { timeout: 60_000 }, () => {
+    const r = real(createPhantom, { ...hide, class: 'phantom' });
+    expect(r.errors).toEqual([]);
+    r.run(STALL_ALERT_S - 1);
+    expect(r.enemy.awareness()).toBe('unaware');
+    r.run(2);
+    expect(r.enemy.awareness()).toBe('alert');
+    r.run(90);
+    expect(r.shut()).toBe(true);
+  });
+  for (const [name, make] of CLASSES.slice(0, 2))
+    it(`a hidden ${name} that never rises holds the gate until he finds and kills it`, { timeout: 60_000 }, () => {
+      const r = real(make, hide);
+      expect(r.errors).toHaveLength(1); // a level fault, named at load
+      expect(r.errors[0]).toContain('enemy 101');
+      r.run(180);
+      expect(r.shut()).toBe(true);
+      r.enemy.receiveHit({ attackerId: 1, kind: 'assassination', damage: 999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...r.enemy.pos }, heavy: true }, r.sim.context(emptyInput(), FIXED_DT));
+      r.run(LIFT_CLEAR_S + 0.1);
+      expect(r.shut()).toBe(false);
+    });
+
+  for (const [name, make] of CLASSES.slice(0, 3))
+    it(`${name}: walks out through a lifted gate after the player`, { timeout: 60_000 }, () => {
+      const r = real(make, {}, { x: 5, y: 0, z: 0 });
+      r.sim.physics.setDynamicSolids([]); // lifted by hand: the rule keeps it shut while this one lives
+      r.player.teleport?.({ x: 0, y: 0, z: 18 }, r.sim.context(emptyInput(), FIXED_DT));
+      for (let k = 0; k < 6 && r.enemy.pos.z < 11; k++) {
+        r.enemy.notice(r.sim.context(emptyInput(), FIXED_DT), { ...r.player.pos }, 'group');
+        r.run(5, () => r.enemy.pos.z > 11);
+      }
+      expect(r.enemy.pos.z).toBeGreaterThan(11);
+    });
 });
