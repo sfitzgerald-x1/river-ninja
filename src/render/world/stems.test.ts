@@ -158,7 +158,7 @@ it.each([true,false])('keeps all three seeded silhouettes inside short columns t
   batches.update(new T.Vector3(0,0,28));
   const poses=near.instanceColor!.array.slice();
   expect(near.count).toBe(3);
-  batches.update(new T.Vector3(0,0,29));
+  batches.update(new T.Vector3(0,0,180));
   expect(far.count).toBe(3);
   expect(far.instanceColor!.array).toEqual(poses);
   expect(far.instanceMatrix.array).toEqual(near.instanceMatrix.array);
@@ -166,7 +166,7 @@ it.each([true,false])('keeps all three seeded silhouettes inside short columns t
     expect(far.geometry.attributes[name]).toBe(near.geometry.attributes[name]);
   expect(near.geometry.index!.count/3).toBe(forked ? 624 : 816);
   const index=far.geometry.index!;
-  expect(index.count/3).toBe(96);
+  expect(index.count/3).toBe(forked ? 176 : 192);
   // Closed, consistently wound, and still seated on the same soil,
   // shoulder and crown rings (including the narrow pine tip).
   const edges=new Set<string>(), heights=new Set<number>();
@@ -177,8 +177,76 @@ it.each([true,false])('keeps all three seeded silhouettes inside short columns t
     if(!edges.delete(`${b}:${a}`)) edges.add(`${a}:${b}`);
   }
   expect(edges.size).toBe(0);
-  expect(heights).toEqual(new Set(forked ? [0,85,460,680,880,1000] : [0,85,460,790,1000,1140]));
+  expect(heights).toEqual(new Set([0,85,200,350,460,570,680,790,880,950,1000,...(forked ? [] : [1140])]));
   release(batches.meshes);g.dispose();
+});
+
+// Slice the actual indexed triangles after the bark shader's bend, including
+// the diagonal of each tapered quad. The support in each direction is one
+// visible edge; sweeping a full turn checks both sides and off-axis bends.
+function outline(g:T.BufferGeometry, levels:number[]) {
+  const p=g.attributes.position, index=g.index!, result:number[]=[];
+  for(const y of levels) {
+    const slice:T.Vector2[]=[];
+    for(let i=0;i<index.count;i++) {
+      const a=index.getX(i), b=index.getX(i%3===2 ? i-2 : i+1);
+      const lo=p.getY(a), hi=p.getY(b);
+      if(hi<=lo || y<lo || y>hi) continue;
+      const t=(y-lo)/(hi-lo);
+      slice.push(new T.Vector2(T.MathUtils.lerp(p.getX(a),p.getX(b),t),T.MathUtils.lerp(p.getZ(a),p.getZ(b),t)));
+    }
+    expect(slice.length).toBeGreaterThan(0);
+    for(let k=0;k<96;k++) {
+      const a=k*Math.PI/48, axis=new T.Vector2(Math.cos(a),Math.sin(a));
+      let edge=-Infinity;
+      for(const point of slice) edge=Math.max(edge,point.dot(axis));
+      result.push(edge);
+    }
+  }
+  g.dispose();
+  return result;
+}
+
+it('limits bent bark outline changes to 1 px at 28 m and each size-dependent handoff (1080p, 60°)',()=>{
+  const focal=540/Math.tan(Math.PI/6);
+  let at28=0, atSwitch=0;
+  for(const forked of [false,true]) for(const diameter of [.236,.50,.84,1.38]) {
+    const r=diameter/2;
+    const stem=new Stem({...tree(0,0),shape:'cylinder',box:box3(-r,-.63,-r,r,1.8,r)},true);
+    if(forked) stem.fork(.71);
+    stem.grow(0,0,.71,diameter/.6);
+    const batch=new StemBatches([stem],new T.MeshBasicMaterial(),new T.Vector3(0,1,0));
+    const [near,far]=batch.meshes;
+    const distance=Math.sqrt(stem.detailDistanceSq);
+    const shown=(d:number)=>{
+      batch.update(new T.Vector3(0,1,d+r));
+      expect(near.count+far.count).toBe(1);
+      return near.count ? near.geometry : far.geometry;
+    };
+    const before=shown(27.99), after=shown(28.01);
+    expect(before).toBe(near.geometry);
+    if(diameter===.236) expect(after).toBe(far.geometry);
+    else expect(after).toBe(before); // identical triangles and ink normals
+    expect(shown(distance-.01)).toBe(near.geometry);
+    expect(shown(distance+.01)).toBe(far.geometry);
+    for(const profile of [0,1,2,3]) {
+      stem.profile=profile;
+      const painted=stemSurface(before,stem);
+      const heights=[...new Set(Array.from(painted.attributes.position.array).filter((_,i)=>i%3===1))].sort((a,b)=>a-b);
+      const levels=heights.flatMap((h,i)=>i ? [(h+heights[i-1])/2,h] : [h]);
+      const a=outline(painted,levels), b=outline(stemSurface(far.geometry,stem),levels);
+      for(let i=0;i<a.length;i++) {
+        const delta=focal*Math.abs(a[i]-b[i]);
+        if(after===far.geometry) at28=Math.max(at28,delta/28);
+        atSwitch=Math.max(atSwitch,delta/distance);
+      }
+    }
+    release(batch.meshes);
+  }
+  const report=`Largest edge change: ${at28.toFixed(3)} px at 28 m, ${atSwitch.toFixed(3)} px across all handoffs`;
+  console.info(report);
+  expect(at28,report).toBeLessThanOrEqual(1);
+  expect(atSwitch,report).toBeLessThanOrEqual(1);
 });
 
 it('seats near and far fallback branches on the visible fork without shifting the stream anchor',()=>{
@@ -436,7 +504,7 @@ it('reuses bark and shadow buffers while matching box distance and sun-cylinder 
       s.active=(i+frame)%7!==0; s.visible=(i+frame)%4!==0;
       if(!s.active) continue;
       if(s.visible) {
-        const name=(s.bamboo?'canes':'bark')+(s.box.distanceToPoint(eye)<=28?'-near':'-far');
+        const name=(s.bamboo?'canes':'bark')+(s.box.distanceToPoint(eye)**2<=s.detailDistanceSq?'-near':'-far');
         counts.set(name,1+(counts.get(name)??0));
       }
       offset.subVectors(s.bounds.center,eye);
