@@ -120,6 +120,8 @@ export const components = {
       if (make) sim.add(make(s, level, { shuriken: kit.shuriken }));
     }
   },
+  /** The world was taken back: these enemies' next kills pay again (PlayerCombat.forgetKills). */
+  forgetKills: (ids: Iterable<number>): void => kit.combat.forgetKills(ids),
   createWorldRenderer: (): WorldRenderer => new InkWorldRenderer(),
   createCharacterRenderer: (): CharacterRenderer => new InkCharacterRenderer(),
   createVfx: (): VfxSystem | null => new InkVfx(),

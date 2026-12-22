@@ -741,7 +741,8 @@ export interface Hunt {
  *  `bar` boxes and `liftIn` = `liftTime` ?? 1.2. Lifted ids are saved with shrine saves.
  *  ON A RESUME the saved lifts are applied first; then, after the actor roster is restored and before player
  *  movement is enabled, every still-barred gate with no counted member lifts. Each gate opened at load emits one
- *  `barredGate` with `restored: true` (no sound). A lifted gate never re-bars and never lifts twice.
+ *  `barredGate` with `restored: true` (no sound). A lifted gate bars again only when a death takes the
+ *  world back to a save point at which it was shut (`worldReset`); it then lifts anew.
  *  VALIDATION (the level's, judged with ALL gates shut, on the combined layout): from every reachable approach to a
  *  gate and from every legal start or resume point there is a traversable route to its court's counted floor, and a
  *  retreat route back, that crosses no bar; galleries or roofs that fall inside a floor band, and spawn bodies
@@ -762,8 +763,51 @@ export interface BarredGate {
   /** The court's FLOOR groups (never a gallery's or wall top's group, never a boss's group). Several BarredGate
    *  records may name the same `court` and `groups` (a ground gate and its wall-walk door lift together). */
   groups: number[];
+  /** Its counted members are its GATEKEEPERS: once he has reached the shut gate, the HUD says how many have fallen and marks
+   *  each living one (HudView.keepers). Everyone in `groups` is marked, so give them a group of their own. Keepers may stand
+   *  in different places: one group each, all listed in `groups`, with a `court` that covers them all. Never on a gate
+   *  with a hidden member (`EnemySpawn.ambush`) or a phantom: the level's validator rejects it. Absent = no line, no marks.
+   *  HOW THEY HOLD IT: they stand far apart, so no rule of the floor band, the footprint or the watchdog applies, and nobody
+   *  is alerted. Each holds the gate wherever he is, asleep or awake, until he has no HP left or is gone. One who is LOST is
+   *  put back on his post with full HP, alert to the player if he had been woken or the player is within 20 m of it, else
+   *  asleep. Lost = fallen through the world or embedded in a solid (as for any member), or more than 5 m off his post, on one spot and out of any fight for 90 s, with no way on foot from there to it (one who hovers can fly home). Only when that
+   *  has failed twice running (no room there, or lost again at once) is he RELEASED: from then on he counts as fallen, in
+   *  the save too, and the lift's event names him. At a load the gate is open exactly when no keeper lives:
+   *  `RunSave.opened` is not read for it. */
+  keepers?: true;
   /** Seconds the bar takes to lift (drawing only). Absent = 1.2 s. */
   liftTime?: number;
+  /** A WAY IN THAT SHUTS BEHIND HIM (the user, for the walled village: "When you enter, the gate can close behind you and you
+   *  have to clear the village before the second gate lifts"). Absent = the rule above: solid from load. Present: this gate
+   *  starts OPEN, and the box is where the player must be for it to shut: closed, its XZ inside `court`'s, from ≈ 8 m in
+   *  (nearer, the bars can turn solid between him and his camera).
+   *  IT SHUTS when the player is alive with his feet on the ground inside the box, the court has a counted member left, none
+   *  of them is outside its XZ footprint, and no body, his or an enemy's (a dead one that still lies there too), overlaps a bar (`barredGateShut` 'shutting',
+   *  not solid yet). `shutTime` later the same is asked again, with the player anywhere over the court, in the air too: if it
+   *  holds the bars turn solid ('shut'), else it swings open again ('open') and waits. With nobody counted any more it swings
+   *  open at once. It never turns solid on a body, and it alerts nobody.
+   *  IT OPENS AGAIN ('open') once he has stood on the ground outside the court for 1 s without a break (over the wall,
+   *  knocked or put back out: never shut out), and after a death, since he comes back outside (`restored: true`, no swing).
+   *  Walking in shuts it again. The court ends at this gate's inner face: no `bar` of it reaches into `court`'s XZ.
+   *  IT LIFTS for good by the same rule and on the same step as every gate of its court. Lifted while it stands open, it
+   *  simply never shuts (`barredGate` with `restored: true`: already open, no effect).
+   *  MEMBERS OUTSIDE: they can come out through it to meet him. While this gate stands open, one alive outside who has a way
+   *  on foot back to it holds every gate of the court and keeps this one from shutting, however long he takes: luring them out
+   *  and slipping back in wins nothing. Only one who can't get back (more than 40 m from the gate: who hasn't moved for
+   *  30 s), or is outside once it has shut, is let go by the rule above, after 30 s with the player inside, and then no longer
+   *  keeps it waiting.
+   *  Only a lift is saved (`RunSave.opened`): a gate that is not in it loads open, so no load finds him behind shut bars.
+   *  After a death it is never in `worldReset.shut`.
+   *  Give the way out, an ordinary gate, the same `court` and `groups`, and the level a resume shrine outside with no member
+   *  near it. Never together with `keepers`.
+   *  VALIDATION: with both gates shut this court has no way out, by design; it rests on the lift rule and the watchdog. */
+  shutsBehind?: Box3;
+  /** Seconds a `shutsBehind` gate takes to shut. Absent = 0.9 s. */
+  shutTime?: number;
+  /** A COURT THAT MAY BE CLEARED QUIETLY (the Mechanics Lead). Absent = the palace's watchdog. True: the 90 s without progress
+   *  run only while a counted member is aware of the player or he is not sneaking; and whatever he does, the court is
+   *  alerted after 240 s without a kill. What follows an alert is the same. Set it on every gate of the court (the level check asks). */
+  quiet?: boolean;
   /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
    *  'portcullis'. */
   look?: 'portcullis' | 'doors' | 'drawbridge' | 'barricade';
@@ -886,6 +930,14 @@ export interface Checkpoint {
    *  Plain checkpoints (absent / false) are hazard-return and debug anchors only.
    *  Level rule: no shrine stands within 5 m of the far side of a barrier. */
   shrine?: boolean;
+  /** A MINI-BOSS'S EXIT (Fort.id): a resume point nobody walks to. It is reached in the step this fort's boss falls, whether or
+   *  not the player outlives him, and never otherwise; from then on a death or a reload resumes the run here, as at a shrine
+   *  (`yaw`, `name`, the resume-pose rules). It never heals: the fall does. `shrine` is absent, so no shrine rule, shelter or
+   *  drawing applies; it is also an ordinary plain checkpoint. Level rules: inside its own boss's arena or past its seal, never
+   *  in another boss's arena, and listed among the checkpoints where it comes on the route; a valid place to stand, clear of
+   *  every door's swing; nobody who can still be alive then within 24 m with a clear line to it (36 m for one who sees farther
+   *  than 16 m), and in no ambush's trigger. At most one per fort, never the Shogun's. */
+  bossExit?: number;
   /** Extra boxes that also count as reaching it, besides its radius. A SHRINE: the player's feet inside any box, alive,
    *  grounded, not in a boss fight, besides its reach by distance (see `shrine`); a zone needs no line of sight, so it must lie
    *  wholly on the shrine's side of every barrier; e.g. the Fort shrine at the bridge's near end, whose only
@@ -974,6 +1026,12 @@ export interface Level {
   /** Optional authored platforming lines (plan §11.11): wall-run / kick / ledge routes into arenas, onto perches, round
    *  posts, as shortcuts or to an ink cache. Validators reach-check each against MOTOR_REACH. Absent = none. */
   routes?: ParkourRoute[];
+  /** Resume points a map update has removed: a run saved at `id` resumes at `to`, the nearest that remains in the same
+   *  COMPARTMENT (the same gates and seals between him and the end, so he never stands before a gate that run has not opened, nor
+   *  behind one it has); an earlier one only where there is none (null = the run's start). By this table only, never by
+   *  distance at run time; entries may chain. Both count as reached, so neither heals again. A retired id is never used again.
+   *  Absent = none. */
+  retiredShrines?: { id: number; to: number | null }[];
   /** Optional pickups (ink caches). Rule (same as GameEvents.pickup): on touch the game heals a living player by up to one
    *  pip; only if HP increased is the pickup spent and `pickup` emitted (once). At full HP it stays available, nothing is
    *  emitted. Absent = none. */
@@ -1437,6 +1495,35 @@ export interface HudView {
   /** Ink Fire held to charge (only while R is held): the level the release would cast, progress 0..1 toward the next
    *  level (1 at the top level the charges allow), and whether R is still held. */
   fireCharge?: { level: 1 | 2 | 3; progress: number; holding: boolean };
+  /** WHAT OPENS THE SHUT GATE BEFORE HIM (the user: "either tell you that there are gatekeepers (and add targets to them) or that
+   *  you must clear all enemies to open the gates"). One line at a time, for the nearest gate that has one; the HUD and touch
+   *  draw from this alone.
+   *  A BARRED GATE is REACHED once he was alive within 20 m of the shut bar with a clear line from his eyes to it, or touched it.
+   *  Latched per gate for the run and saved with it: a death or a reload keeps it, a new run starts without. Present while he is
+   *  alive, has reached the gate, the gate is shut and he is in its area: over its `court`'s XZ, or within 30 m of the bar.
+   *  THE LINE, by `says`: absent = its gatekeepers (`BarredGate.keepers`): "Defeat the gatekeeper" when `total` is 1, else "Defeat
+   *  the gatekeepers: `fallen` of `total`"; 'all' = a court without keepers: "Defeat all enemies to open the gate: `left` left",
+   *  `left` being exactly those the gate waits for in this step; 'boss' = an undefeated mini-boss's `Fort.seal`, with `name` as it
+   *  reads after "Defeat" ("the Bandit King"): only within 8 m of the seal, in sight of it or touching it, never while a boss is
+   *  engaged, and not remembered.
+   *  THE MARKS: one over each of `living`, also through walls and trees; an arrow at the screen's edge for one out of view.
+   *  Keepers: all who live. 'boss': none. 'all': only the last one, so that nobody has to search the court for him: at once if
+   *  he is in plain sight; one who still lies in hiding keeps his ambush until he has been the only one left for 10 s (counted
+   *  afresh once anybody else counts again); never one without a body. `left` is never 0 while the gate is shut.
+   *  `open`: for 3 s after a live lift that happens while this is present, `living` is empty and the line says that the gate
+   *  is open. A lift restored at a load shows nothing. Absent or null = draw nothing. */
+  keepers?: {
+    /** BarredGate.id; for 'boss' minus the fort's id. */
+    gateId: number;
+    says?: { kind: 'all'; left: number } | { kind: 'boss'; name: string };
+    /** All its keepers (or members), those who fell before a reload included. */
+    total: number;
+    /** Those with no HP left, gone from the sim or released: up by one in the step one falls. */
+    fallen: number;
+    /** The others who are marked, by ascending id. `pos` = the top of the head, interpolated for this frame like the characters. */
+    living: { id: number; pos: Vec3 }[];
+    open: boolean;
+  } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1851,13 +1938,23 @@ export interface GameEvents {
    *  interval.
    *  For HUD/VFX only; gameplay does not read this event. */
   huntTruce: { huntId: number; state: 'broken' | 'restored'; until?: number };
-  /** A live lift emits once per gate per run, after a normal or watchdog lift as defined by `BarredGate`. Each
+  /** A live lift emits once per gate (again only after a `worldReset` that shut it), after a normal or watchdog lift as
+   *  defined by `BarredGate`. Each
    *  resume emits one `restored: true` snapshot per gate opened at that load, whether from a saved lift or an empty
    *  restored court. Both are emitted after collision is removed, with `pos` at the centre of the union of the bar
    *  boxes. On a live lift, the world renderer lifts the bar over `liftIn` s and VFX plays its ink-dust burst along
    *  it; the HUD may show a quiet cue. On a snapshot, the bar is drawn already open with no effect. (The game has no
-   *  audio.) */
-  barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean };
+   *  audio.) `released`: the living keepers (spawn ids) a keepers' gate had to let go (`BarredGate.keepers`); it never
+   *  happens on a sound level, and is there for tests. Absent = none. */
+  barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean; released?: number[] };
+  /** A gate that shuts behind the player (`BarredGate.shutsBehind`) moves. 'shutting': draw it closing over `shutIn` s, not
+   *  solid yet; 'shut': solid now; 'open': not solid. It eases back from an aborted swing (a doorway that filled, a member or
+   *  the player gone out, nobody left to fight) or from shut (he was shut out), or, with `restored: true`, stands open at once
+   *  because he died and comes back: one per way in that has not lifted, after `worldReset`, however it
+   *  stood before (it may have been drawn lifted). Its lift is `barredGate`, as
+   *  for every gate; one that stood open, or was still swinging, then has `restored: true`: draw it open at once.
+   *  No event on a load: a gate not in the save's `opened` stands open. */
+  barredGateShut: { gateId: number; pos: Vec3; state: 'shutting' | 'shut' | 'open'; shutIn?: number; restored?: boolean };
   /** The full heal at a barred gate's threshold (`BarredGate.heal`), emitted once after HP increases: `amount` = the whole
    *  pips actually restored (≥ 1); `pos` = the heal box's XZ centre at its walkable floor, not its lower face. VFX, audio and
    *  the HUD play the threshold's heal from this event alone, never from `barredGate` or a restored snapshot. No companion
@@ -1892,6 +1989,13 @@ export interface GameEvents {
    *  `lacksPower`: only on a visible hint, when he has not won the power (a practice start): the line says whose it is. */
   hint: { id: number; stage: 0 | 1 | 2; lacksPower?: true; firstFall?: true };
   checkpoint: { id: number; pos: Vec3 };
+  /** After a death the world went back to the last save point (a shrine reached, a mini-boss's exit; before the first, the start
+   *  of the run): every enemy of before has left the simulation, and those that point had alive are spawned right after this
+   *  event, before the player wakes. `shut`: barred gates that closed again (their solids are back; never a
+   *  `shutsBehind` gate, which stands open again: `barredGateShut`); `refilled`: pickups that are
+   *  back in place. Emitted once per resume after a death, before `playerRespawn`, also with both lists empty. Never at a load:
+   *  that level is built from the same snapshot. */
+  worldReset: { shut: number[]; refilled: number[] };
   /** The player (re)enters the world: game start, checkpoint respawn. VFX draws the ink-swipe entrance at `pos`;
    *  the player's CharacterView.presence ramps 0 → 1 over `duration` s (input locked meanwhile). */
   playerSpawn: { pos: Vec3; yaw: number; reason: 'start' | 'respawn'; duration: number };
