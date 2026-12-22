@@ -7,10 +7,10 @@
 // WHAT THIS IS NOT. It is not a fight: the walker does not fight, and his hearts are topped up every step (except where the full
 // heal and the deaths are tested), so it says nothing about how hard a court is. A squad is killed by one heavy blow a member through
 // `deliverHit`, the path every sword blow takes, and only once he stands in its court. The Shogun himself is not spawned.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { Actor, BarredGate, Checkpoint, EnemySpawn, InputState, Level } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
-import { BarredGates, holdsCourt, LIFT_CLEAR_S } from '../../../core/barredGates';
+import { AWAY_MAX_S, AWAY_S, BarredGates, FIGHT_S, holdsCourt, LIFT_CLEAR_S, OUT_S } from '../../../core/barredGates';
 import { emptyInput } from '../../../core/input';
 import { Rng, yawOf, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
@@ -138,19 +138,35 @@ interface Run {
   /** the first moment a member of a group was seen awake */
   woke: Map<number, number>;
   topUp: boolean;
+  /** gates that lifted while an enemy they wait for was alive in the sim (checked at every lift of every run, after each step of this file) */
+  early: string[];
+  /** the one enemy a step loses on purpose */
+  lost: number | null;
   /** run after every step, before the gates judge it */
   pin: (() => void) | null;
 }
+/** every run of the step under way */
+const RUNS: Run[] = [];
+afterEach(() => {
+  const early = RUNS.splice(0).flatMap((r) => r.early);
+  expect(early, 'a gate lifted while an enemy it waits for was alive').toEqual([]);
+});
 function start(L: Level, at: Vec3, yaw: number, o: { spawns?: EnemySpawn[]; opened?: number[] } = {}): Run {
   L.spawns.player = { ...at };
   L.spawns.playerYaw = yaw;
   const sim = new Sim(L, { activation: true });
   const warnings: string[] = [];
   const player = components.createPlayer(sim, L) as unknown as Player;
-  const run = { L, sim, player, tracker: new ShrineTracker(shrinesOf(L), sim.physics), lifts: new Map(), warnings, deaths: new Map(), heals: [], woke: new Map(), topUp: true, pin: null } as unknown as Run;
+  const run = { L, sim, player, tracker: new ShrineTracker(shrinesOf(L), sim.physics), lifts: new Map(), warnings, deaths: new Map(), heals: [], woke: new Map(), topUp: true, pin: null, early: [], lost: null } as unknown as Run;
+  RUNS.push(run);
   // (before the controller: it learns of every lift from the event)
   const heal = THRESHOLD?.ThresholdHeal ? new THRESHOLD.ThresholdHeal(L, sim.events, sim.physics) : null;
   sim.events.on('barredGate', (e) => { if (!run.lifts.has(e.gateId)) run.lifts.set(e.gateId, sim.time); });
+  sim.events.on('barredGate', (e) => {
+    const g = (L.barredGates ?? []).find((q) => q.id === e.gateId);
+    const alive = (sim.actors as Body[]).filter((a) => a.id !== player.id && a.id !== run.lost && a.groupId !== undefined && !!g?.groups.includes(a.groupId) && a.hp() > 0);
+    if (alive.length) run.early.push(`gate ${e.gateId} at ${sim.time.toFixed(2)} s, with him at (${player.pos.x.toFixed(1)}, ${player.pos.y.toFixed(2)}, ${player.pos.z.toFixed(1)}): ${list(alive)}; ${warnings.join(' / ') || 'no warning'}`);
+  });
   sim.events.on('gateHeal', (e) => void run.heals.push({ gateId: e.gateId, amount: e.amount }));
   run.gates = new BarredGates(sim, { opened: o.opened, warn: (m) => warnings.push(m) });
   components.spawnSome(sim, L, o.spawns ?? palaceSpawns(L));
@@ -792,6 +808,36 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     expect(run.warnings).toEqual([]);
   });
 
+  // A WHITE THAT HAS FOLLOWED HIM OFF THE FLOOR STILL HOLDS ITS GATE (the fault that held the push: gate 2 lifted with both whites alive beside
+  // him on W1, gate 4 with them down in the moat): he stands there 25 s among them; the gate stays shut, and lifts once both have fallen
+  for (const { gate, where, x, y, z } of [{ gate: 2, where: 'on W1', x: -32.75, y: 70.5, z: 789.25 }, ...PLACES.filter((q) => q.where === "the moat's floor").map((q) => ({ ...q, where: 'down in the moat' }))])
+    step(`the whites ${where} with him hold their gate`, [GARRISON, GATES, RISE], () => {
+      const L = copy(), c = COURTS.find((q) => q.id === gate)!, g = gateOf(L, gate), run = start(L, atTheGateBox(L), 0, { spawns: L.spawns.enemies.filter((e) => [...c.first, ...c.second].includes(e.groupId)) }), spot = ground(L, x, z, y + 0.4);
+      comeTo(run, spot);
+      slay(run, c.first, `${c.name}: its first squad`);
+      const whites = members(run, c.second);
+      expect(wait(run, 4, () => whites.every((a) => a.awareness() !== 'unaware')), `risen: ${list(whites)}`).toBe(true);
+      const t0 = run.sim.time;
+      let bare = 0, open = -1;
+      for (let n = 0; n < 25 / FIXED_DT; n++) {
+        const i = still(run);
+        i.cameraYaw = 0;
+        i.cameraPos = { x: run.player.pos.x, y: run.player.pos.y + 2.2, z: run.player.pos.z - 5 };
+        i.aimDir = { x: 0, y: 0, z: 1 };
+        run.sim.step(i, FIXED_DT);
+        if (Math.hypot(run.player.pos.x - spot.x, run.player.pos.z - spot.z) > 0.3) (run.player as unknown as { body: { reset(p: Vec3, ph: PhysicsWorld): void } }).body.reset({ ...spot, y: spot.y + 0.02 }, run.sim.physics);
+        // (the floor band's own test, which the gate used to ask)
+        if (!whites.some((a) => holdsCourt(run.sim, g.court, a))) bare += FIXED_DT;
+        if (open < 0 && run.gates.isOpen(gate)) open = run.sim.time - t0;
+      }
+      console.log(`WALK FOLLOWED ${where}, ${at(spot)}: for ${bare.toFixed(1)} of 25 s neither white was on the court's floor; the gate ${open < 0 ? 'stayed shut' : `LIFTED after ${open.toFixed(1)} s`}; ${list(whites)}`);
+      expect(bare, 'neither white ever left the floor: this step shows nothing').toBeGreaterThan(LIFT_CLEAR_S);
+      expect(open, 'the gate lifted with both alive').toBe(-1);
+      slay(run, c.second, `${c.name}: its whites`);
+      expect(wait(run, LIFT_CLEAR_S + 1, () => run.gates.isOpen(gate)), 'the gate lifts once they are dead').toBe(true);
+      expect(run.warnings).toEqual([]);
+    });
+
   // PAST THE LAST STAIR THERE IS NO WAY BUT THE STAIR (the captain's and the lead's word, 6007cd9f): one jump and a pull-up from the floor used
   // to put him on the top landing, past its whole fight. 500 tries (WELL_TRIES=n) over every place of the well he can start from, half of them
   // with Phase, without an attack and again with attacks in the air, and none of them stands beyond the wall; with the wall taken away the
@@ -1039,8 +1085,13 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
         comeTo(run, ground(L, p.x, p.z, g.court.min.y + 0.5));
         wait(run, 0.5);
         const lost = members(run, c.first)[0], fallen = how === 'fallen out of the world';
+        run.lost = lost.id;
+        // (a hit it takes or deals out there holds its clock back: its blades may still find him)
+        let struck = -Infinity;
+        run.sim.events.on('hit', (e) => { if (e.targetId === lost.id || e.attackerId === lost.id) struck = run.sim.time; });
         // over the court's wall, alive, and held there where nobody reaches it; or let go 5 m under the floor, to fall as it will
         const away = fallen ? { x: lost.pos.x, y: g.court.min.y - 5, z: lost.pos.z } : { x: g.court.min.x - 6, y: g.court.max.y + 3, z: (g.court.min.z + g.court.max.z) / 2 };
+        const out = run.sim.time;
         Object.assign(lost.pos, away);
         if (!fallen) run.pin = () => void (lost.hp() > 0 && Object.assign(lost.pos, away));
         slay(run, c.first, `${c.name}: the first squad but the lost one`, [lost.id]);
@@ -1051,7 +1102,16 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
           expect(wait(run, 4, () => members(run, c.second).every((a) => a.awareness() !== 'unaware')), `${c.name}: with ${lost.id} lost at ${at(away)}, 4 s on the second wave is ${list(members(run, c.second))}`).toBe(true);
           slay(run, c.second, `${c.name}: its second wave`);
         }
-        expect(wait(run, LIFT_CLEAR_S + 1, () => run.gates.isOpen(c.id)), `${c.name}: still shut ${(run.sim.time - t0).toFixed(1)} s after everyone but ${lost.id} fell`).toBe(true);
-        expect(run.warnings, `${c.name}: a watchdog opened it`).toEqual([]);
+        const alive = lost.hp() > 0, since = () => run.sim.time - out;
+        if (!fallen) {
+          // outside the footprint it holds its gate for 30 s, with him inside the court all the while
+          expect(alive, 'the lost one is alive').toBe(true);
+          expect(wait(run, 25 - since(), () => run.gates.isOpen(c.id)), `${c.name}: open ${since().toFixed(1)} s after ${lost.id} was knocked out of it`).toBe(false);
+        }
+        const by = () => (!alive ? t0 - out : fallen ? Math.max(OUT_S, t0 - out) : Math.min(AWAY_MAX_S, AWAY_S + Math.max(0, struck + FIGHT_S - out))) + LIFT_CLEAR_S;
+        wait(run, AWAY_MAX_S + 5, () => run.gates.isOpen(c.id) || since() > by() + 1);
+        console.log(`WALK LOST ${c.name}, ${how}: ${lost.id} ${alive ? `alive at ${at(lost.pos)}` : 'dead'}, ${run.gates.isOpen(c.id) ? `the gate lifts ${since().toFixed(1)} s after` : `STILL SHUT ${since().toFixed(1)} s after`}${struck > out ? ` (its last hit ${(struck - out).toFixed(1)} s after)` : ''}; ${run.warnings.join(' / ') || 'no warning'}`);
+        expect(run.gates.isOpen(c.id), `${c.name}: still shut ${since().toFixed(1)} s after ${lost.id} was lost; it should lift by ${by().toFixed(1)} s`).toBe(true);
+        expect(run.warnings.filter((w) => w.includes('FAULT')), `${c.name}: the watchdog opened it`).toEqual([]);
       });
 });
