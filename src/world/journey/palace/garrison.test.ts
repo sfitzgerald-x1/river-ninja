@@ -10,12 +10,14 @@ import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { createPlayer } from '../../../mechanics/player';
 import { longJump } from '../../../mechanics/player/jumpkit';
-import { HEAVY } from '../../../mechanics/shared/tuning';
+import { HEAVY, STEALTH } from '../../../mechanics/shared/tuning';
 import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
 import { buildAscent } from '../../ascent/build';
 import { buildJourney } from '../../ascent/journey';
+import { STRETCH_OF } from '../../stretch';
 import { GARRISON, placeGarrison, REPOSTED, RETIRED, RISERS } from './garrison';
 import { FORECOURT } from './forecourt';
+import { GARDEN } from './garden';
 import { fortGraph, type FortSpace } from './graph';
 
 const T = { timeout: 1_800_000 };
@@ -56,8 +58,14 @@ describe("the palace fortress's garrison (seed 1)", () => {
     expect(ours.map((e) => e.id).sort((a, b) => a - b)).toEqual([2212, ...Array.from({ length: 50 }, (_, i) => 3000 + i).filter((id) => id !== 3003)]);
     const mine = new Set(ours.map((e) => e.id));
     const others = (es: EnemySpawn[]) => es.filter((e) => !mine.has(e.id) && !RETIRED.includes(e.id));
-    expect(others(L.spawns.enemies)).toEqual(others(before));
+    // (the Shogun's first stage has a tenth more health — he alone, and nothing else of his changed)
+    const boss = L.forts.find((f) => f.id === 4)!.bossSpawnId;
+    expect(L.spawns.enemies.filter((e) => e.stage1HpMul !== undefined).map((e) => [e.id, e.stage1HpMul])).toEqual([[boss, 1.1]]);
+    expect(others(L.spawns.enemies)).toEqual(others(before).map((e) => (e.id === boss ? { ...e, stage1HpMul: 1.1 } : e)));
     expect(ours.find((e) => e.id === 2212)!.patrol).toBeUndefined();
+    // (the stretch's record lists every one of them, so its own test can count them)
+    const recs = (STRETCH_OF.get(L)!.replaced ?? []).filter((r) => r.kind === 'enemy' && r.by === 'the palace');
+    expect([recs.filter((r) => r.added).length, recs.filter((r) => r.removed).map((r) => r.id), recs.filter((r) => !r.added && !r.removed).map((r) => r.id)]).toEqual([49, [2210, 2211], [2212, boss]]);
     const once = structuredClone(L.spawns.enemies);
     placeGarrison(L);
     expect(L.spawns.enemies).toEqual(once);
@@ -107,7 +115,9 @@ describe("the palace fortress's garrison (seed 1)", () => {
       }
       expect(a.armAfter).toEqual(r.armAfter);
       for (const k of a.armAfter!) expect(ours.some((e) => e.groupId === k), `group ${g} is armed by ${k}`).toBe(true);
-      const l = a.leash!, c = L.barredGates?.find((q) => q.groups.includes(+g))?.court ?? space.get(id)!.box, m = 1e-6;
+      // (its gate's court where that gate is built; else the space's box, the garden's run on west to the drawbridge's far bank)
+      const own = space.get(id)!.box, l = a.leash!, m = 1e-6;
+      const c = L.barredGates?.find((q) => q.groups.includes(+g))?.court ?? (id === 'K5' ? { min: { ...own.min, x: GARDEN.moat.x0 }, max: own.max } : own);
       if (l.min.x < c.min.x - m || l.max.x > c.max.x + m || l.min.z < c.min.z - m || l.max.z > c.max.z + m) bad.push(`group ${g}: leash x ${l.min.x}…${l.max.x} z ${l.min.z}…${l.max.z} over its court x ${c.min.x}…${c.max.x} z ${c.min.z}…${c.max.z}`);
       for (const f of L.forts) { const q = f.sealInside ?? f.courtyard; if (l.min.x <= q.max.x && l.max.x >= q.min.x && l.min.z <= q.max.z && l.max.z >= q.min.z) bad.push(`group ${g}: leash touches fort ${f.id}`); }
     }
@@ -164,6 +174,35 @@ describe("the palace fortress's garrison (seed 1)", () => {
       expect(Math.hypot(p.pos.x - x, p.pos.z - z), `at (${x}, ${z})`).toBeLessThan(0.6);
       expect(p.pos.y, 'still on the ring').toBeCloseTo(ring, 1);
     }
+  });
+
+  it("the forecourt is fought alone: no post of the upper ward's squad (516) has a line to the patio or the reds' ground, sees any forecourt cell within 16.5 m, or can hear one", T, () => {
+    // (a ninja not yet alerted sees 16 m; the loudest sound a fight makes, a sprint through a thicket, carries 13 m and walls do not
+    // stop it; a shout reaches the shouter's own group only)
+    const court = space.get('K8')!.box, bad: string[] = [];
+    const cells: { x: number; y: number; z: number; patio: boolean }[] = [];
+    for (let x = -21; x <= 22; x += 0.5) for (let z = 906.5; z < 934.5; z += 0.5) {
+      const y = ph.groundHeight(x, z, 79).y;
+      if (y < 77.5 || y > 79.2 || !ph.isFree({ min: { x: x - 0.3, y: y + 0.001, z: z - 0.3 }, max: { x: x + 0.3, y: y + 1.6, z: z + 0.3 } })) continue;
+      cells.push({ x, y, z, patio: Math.abs(x) <= 12 && z >= 916 });
+    }
+    expect(cells.length).toBeGreaterThan(4000);
+    for (const e of ours.filter((q) => q.groupId === 516)) {
+      const quiet = Math.hypot(Math.max(0, e.pos.x - court.max.x), Math.max(0, e.pos.z - court.max.z));
+      if (quiet <= STEALTH.noiseThicketSprint) bad.push(`${at(e)}: ${quiet.toFixed(1)} m from the forecourt, in hearing`);
+      let patio = 0, near = Infinity;
+      for (const c of cells) {
+        const d = Math.hypot(c.x - e.pos.x, c.z - e.pos.z);
+        if (!c.patio && d >= Math.min(near, 16.5)) continue;
+        const px = (-(c.z - e.pos.z) / d) * 0.35, pz = ((c.x - e.pos.x) / d) * 0.35;
+        if (![1.55, 0.9].some((h) => [-1, 0, 1].some((o) => ph.lineOfSight({ x: e.pos.x, y: e.pos.y + 1.55, z: e.pos.z }, { x: c.x + px * o, y: c.y + h, z: c.z + pz * o })))) continue;
+        if (c.patio) patio++;
+        near = Math.min(near, d);
+      }
+      if (patio) bad.push(`${at(e)}: a line to ${patio} cells of the patio`);
+      if (near < 16.5) bad.push(`${at(e)}: sees a forecourt cell ${near.toFixed(1)} m away`);
+    }
+    expect(bad).toEqual([]);
   });
 
   it('a level with no palace is left alone', T, () => {
