@@ -30,7 +30,7 @@ import type { Box3, Vec2, Vec3 } from '../../core/math';
 import { angleDiff, box3, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
 import { fireField } from '../shared/fire';
-import { applyGravity, placeOnGround, UNSTANDABLE_EXIT_MAX_DROP } from '../shared/kinematics';
+import { applyGravity, onCap, placeOnGround, UNSTANDABLE_EXIT_MAX_DROP } from '../shared/kinematics';
 import { FREE, type MotorDirective, type MotorMode, type MotorView } from '../shared/player';
 import { ABILITY, COMBAT, FIRE, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
 
@@ -1567,6 +1567,7 @@ export class Motor implements MotorView {
       if (g.y <= from.y + EPS || g.y > from.y + MOVE.stepHeight + EPS) continue;
       if (noParkour(g.solid)) continue; // (NOTREE / WARD: never stepped up onto a trunk or ward top)
       to.y = g.y + LOCAL.restEps;
+      if (onCap(ph, to, BODY_R, STAND_HEIGHT)) continue; // (#470: the shared full-footprint cap probe)
       const path = this.bounds(STAND_HEIGHT, { x: from.x, y: to.y, z: from.z });
       if (!ph.isFree(path) || !ph.isFree(this.bounds(STAND_HEIGHT, to))) continue;
       this.pos.x = to.x;
@@ -4285,6 +4286,7 @@ export class Motor implements MotorView {
         return !(burning(land) || burning(p) || burning({ x: p.x, y: this.footLandY(ph, p), z: p.z }));
       }
       if (!this.standable(land)) return false;
+      if (onCap(ph, land, BODY_R, STAND_HEIGHT)) return false; // (#470: the shared full-footprint cap probe)
       if (this.inHazard(this.bounds(STAND_HEIGHT, land)) || this.endInHazard(ph, h, p)) return false;
       // (pick 2 / v4.8: never onto hostile burning ground — as placed, and as it would settle)
       if (burning(land) || burning(p) || burning({ x: p.x, y: this.footLandY(ph, p), z: p.z })) return false;
@@ -4570,10 +4572,9 @@ export class Motor implements MotorView {
   /** One idle physics step from `p` (standing body, zero velocity, grounded) leaves it within the rest epsilon. */
   settles(p: Vec3, ph: SimContext['physics']): boolean {
     const body = { pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, radius: BODY_R, height: STAND_HEIGHT };
-    const c = ph.moveAndCollide(body, FIXED_DT, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
-    // (#470: a slideTop cap ANYWHERE under the full footprint — between the support samples too — that the idle step
-    //  stops on: never a place to put him)
-    if ((c as { capStop?: Solid | null }).capStop) return false;
+    // (#470: a slideTop cap ANYWHERE under the full footprint — the shared downward probe: never a place to put him)
+    if (onCap(ph, p, BODY_R, STAND_HEIGHT)) return false;
+    ph.moveAndCollide(body, FIXED_DT, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     return Math.abs(body.pos.y - p.y) <= LOCAL.restEps + 0.002 && Math.hypot(body.pos.x - p.x, body.pos.z - p.z) <= 0.002;
   }
 
@@ -4630,6 +4631,7 @@ export class Motor implements MotorView {
     const settled = { x: pos.x, y: top.y + LOCAL.restEps, z: pos.z };
     const b = this.bounds(STAND_HEIGHT, settled);
     if (!ph.isFree(b)) return null;
+    if (onCap(ph, settled, BODY_R, STAND_HEIGHT)) return null; // (#470: the shared full-footprint cap probe)
     const lb = ph.level.bounds;
     if (b.min.x < lb.min.x || b.max.x > lb.max.x || b.min.z < lb.min.z || b.max.z > lb.max.z || b.min.y < lb.min.y || b.max.y > lb.max.y) return null;
     const m = MOVE.hazardMarginXZ;
@@ -4646,9 +4648,7 @@ export class Motor implements MotorView {
   /** #470: does the idle physics step from where he is stop his full footprint on a slideTop cap (core's `capStop`)?
    *  Placements only (a reset, a return): never per step. */
   private capUnderFootprint(ph: SimContext['physics']): boolean {
-    const body = { pos: { ...this.pos }, vel: { x: 0, y: 0, z: 0 }, radius: BODY_R, height: this.height };
-    const c = ph.moveAndCollide(body, FIXED_DT, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
-    return !!(c as { capStop?: Solid | null }).capStop;
+    return onCap(ph, this.pos, BODY_R, this.height); // (#470: the shared full-footprint cap probe)
   }
 
   private resolveSupport(ph: SimContext['physics']): void {
