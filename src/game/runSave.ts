@@ -586,9 +586,10 @@ export function persistableKilled(killed: Iterable<number>, groups: readonly For
 }
 
 /** The spawns that stand in the world: all but the dead and the whole group of every beaten fort. A load and a death both ask
- *  this, so they agree. */
+ *  this, so they agree. An unbeaten fort's people always stand again, also those an older save lists as killed: they may have
+ *  joined the fort since. */
 export function standing(spawns: readonly EnemySpawn[], groups: readonly FortGroup[], beaten: ReadonlySet<number>, killed: Iterable<number>): EnemySpawn[] {
-  const dead = new Set(killed);
+  const dead = new Set(persistableKilled(killed, groups, beaten));
   for (const g of groups) if (beaten.has(g.fortId)) for (const id of g.ids) dead.add(id);
   return spawns.filter((s) => !dead.has(s.id));
 }

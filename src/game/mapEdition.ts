@@ -12,8 +12,8 @@
 //            again adds nothing. A beaten boss stays beaten, with his whole group.
 //   roster   record this edition's enemies: `MAP_ROSTER=1 npx vitest run src/game/mapRoster.test.ts` writes
 //            mapRosters/edition<N>.json. That test then fails if a later map gives an old id to another enemy.
-import type { BossId, Level } from '../core/contract';
-import { reachedToday, resumeAt, resumePointsOf } from './resume';
+import type { Level } from '../core/contract';
+import { earned, reachedToday, resumeAt, resumePointsOf, type RouteFacts } from './resume';
 import type { RunSave } from './runSave';
 
 export interface MapEdition {
@@ -49,14 +49,6 @@ export function unseenEditions(save: Pick<RunSave, 'edition'> | null, editions: 
   return editions.filter((e) => e.edition > on);
 }
 
-/** What the saved run needs to know of today's level. */
-export interface RouteFacts {
-  /** Can a player be put down at this shrine (a safe standing place at it or beside it)? */
-  standable(shrineId: number): boolean;
-  /** Is this shrine beyond the arena of a boss that is not in `beaten`? */
-  pastBoss(shrineId: number, beaten: readonly { fortId: number; boss?: BossId }[]): boolean;
-}
-
 /**
  * A run saved on an older edition, carried onto today's map ("Continue"): clock, score, deaths, powers and beaten bosses
  * as they were. In the parts that changed no enemy stays dead; a dead id that no enemy has today is forgotten too, so an
@@ -69,9 +61,9 @@ export function carryOver(save: RunSave, unseen: readonly MapEdition[], level: P
   const group = new Map(level.spawns.enemies.map((e) => [e.id, e.groupId]));
   const changed = (id: number): boolean =>
     unseen.some(({ changed: c }) => c.groups?.includes(group.get(id)!) || c.ids?.some(([a, b]) => id >= a && id <= b));
-  const shrine = resumeAt(level, save, (id) => route.standable(id) && !route.pastBoss(id, save.beaten));
+  const shrine = resumeAt(level, save, route);
   const points = resumePointsOf(level);
-  const shrines = [...new Set([...reachedToday(level, save.shrines), ...(shrine === null ? [] : [shrine])])].filter((id) => points.some((c) => c.id === id));
+  const shrines = [...new Set([...reachedToday(level, save.shrines), ...points.filter((c) => c.bossExit !== undefined && earned(c, save.beaten)).map((c) => c.id), ...(shrine === null ? [] : [shrine])])].filter((id) => points.some((c) => c.id === id));
   return {
     ...save,
     edition: unseen[unseen.length - 1].edition,

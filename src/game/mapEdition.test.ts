@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Checkpoint, EnemySpawn, Level } from '../core/contract';
 import { applySaveToLevel, levelShape, parseSave, serializeSave, RunStore, saveKey, type LockManagerLike, type RunSave, type SaveStorage } from './runSave';
-import { MAP_EDITIONS, carryOver, currentEdition, editionsOf, unseenEditions, type MapEdition, type RouteFacts } from './mapEdition';
+import { MAP_EDITIONS, carryOver, currentEdition, editionsOf, unseenEditions, type MapEdition } from './mapEdition';
+import type { RouteFacts } from './resume';
 import { buildJourney } from '../world';
 import { pastUnbeatenBoss, resumePoint, shrinesOf } from './resume';
 import { RunTracker } from './run';
