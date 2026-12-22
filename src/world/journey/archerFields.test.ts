@@ -39,6 +39,9 @@ const EXEMPT: Record<string, Record<number, number>> = {
   '3014→506': { 1: 147, 2: 147, 3: 147 },
   '3014→507': { 1: 20, 2: 20, 3: 20 },
   '3014→502': { 1: 2, 2: 2, 3: 2 },
+  // and over the hall's waiting heavy, 3020 (his circle seen through the open drawbridge door; ruling 832630f8). Silent for the same
+  // reason. NEVER A HEAVY UNDER AN ARCHER: whatever window 3014 is given later, he must have no shot at a player fighting 3020.
+  '3014→521': { 1: 5, 2: 5, 3: 5 },
 };
 /** NAMED PENDING EXCEPTIONS — PENDING THE MECHANICS LEAD's RULING (exempt by name or regrouped; not this branch's to fix), each
  *  pinned per seed at today's seen points: group 4's terrace archers 124 / 125 over group 3's bandits 121–123 (awaiting the
