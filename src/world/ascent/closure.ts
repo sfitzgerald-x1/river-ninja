@@ -663,6 +663,15 @@ export function pathChain(layout: AscentLayout = ASCENT): { x: number; y: number
   return out;
 }
 
+/** Whether seal probes start AT their seal (the first within 8 m of its box, in height too: today's chain passed over the journey's
+ *  Empress's seal 31 m up): probes elsewhere judge nothing. */
+export function probesAtSeal(seal: Box3, probes: { x: number; y: number; z: number }[]): boolean {
+  const p = probes[0];
+  if (!p) return false;
+  const off = (v: number, lo: number, hi: number) => Math.max(lo - v, 0, v - hi);
+  return Math.hypot(off(p.x, seal.min.x, seal.max.x), off(p.y, seal.min.y, seal.max.y), off(p.z, seal.min.z, seal.max.z)) <= 8;
+}
+
 /** Arc length along the chain of the point nearest (x, z). */
 export function chainArc(chain: { x: number; z: number; s: number }[], x: number, z: number): { s: number; d: number } {
   let best = { s: 0, d: Infinity };
@@ -679,9 +688,32 @@ export function chainArc(chain: { x: number; z: number; s: number }[], x: number
   return best;
 }
 
-/** Probe points on the way on past a seal: the chain from 2 m to 40 m beyond it (x, y, z). */
-export function beyondSeal(seal: Box3): { x: number; y: number; z: number }[] {
-  const chain = pathChain();
+/**
+ * THE WALKED CHAIN OF A BUILT LEVEL: its own layout's (`buildAscent` keeps it), moved with the level where it is stretched. The seal
+ * probes read today's chain on every level: on the journey, 3 of them in the air past the Empress's seal and none at all past the
+ * Ronin's (Sol on #481, the sweep) — the order check judged only the King's seal there. A level built by nobody we know of: today's.
+ */
+type Chain = ReturnType<typeof pathChain>;
+const CHAIN_OF = new WeakMap<Level, Chain>();
+export const keepChain = (l: Level, chain: Chain): void => void CHAIN_OF.set(l, chain);
+export const chainOfLevel = (l?: Level): Chain => (l ? CHAIN_OF.get(l) : undefined) ?? pathChain();
+/** the chain moved with its level (the stretch): each point by its own z, the arc measured again */
+export function moveChain(l: Level, dz: (z: number) => number): void {
+  let s = 0;
+  const from = chainOfLevel(l);
+  const out: Chain = [];
+  for (const q of from) {
+    const p = { ...q, z: q.z + dz(q.z) };
+    const last = out[out.length - 1];
+    if (last) s += Math.hypot(p.x - last.x, p.z - last.z);
+    out.push({ ...p, s });
+  }
+  keepChain(l, out);
+}
+
+/** Probe points on the way on past a seal of `level`: its chain from 2 m to 40 m beyond it (x, y, z). */
+export function beyondSeal(seal: Box3, level?: Level): { x: number; y: number; z: number }[] {
+  const chain = chainOfLevel(level);
   const s0 = chainArc(chain, (seal.min.x + seal.max.x) / 2, (seal.min.z + seal.max.z) / 2).s;
   const out: { x: number; y: number; z: number }[] = [];
   for (let s = s0 + 2; s <= s0 + 40; s += 2)
