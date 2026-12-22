@@ -25,7 +25,7 @@ export const TOWN_FIGHTS = {
   garden: { x0: 3, z0: 127.8, x1: 13, z1: 135.6, gap: 2.4, trees: [[6, 130], [10.2, 133.4]] },
   /** resume shrines, moved in place (their ids and order stay): the Hamlet shrine to the trail before the bridge, the cliff road's
    *  checkpoint a shrine now, just past the second gate. None inside */
-  shrines: { outside: { was: 'Hamlet shrine', name: 'River shrine', at: [-49, 114], toward: [-55, 126] }, past: { was: 'cliff road', name: 'Cliff road shrine', at: [-28.5, 153], toward: [-31, 159.5] } },
+  shrines: { outside: { was: 'Hamlet shrine', name: 'River shrine', at: [-58.5, 115.5], toward: [-60, 127] }, past: { was: 'cliff road', name: 'Cliff road shrine', at: [-28.5, 153], toward: [-31, 159.5] } },
 } as const;
 
 /** The camp, the screen and the trees, as parts of the village's late structure. */

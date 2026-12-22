@@ -6,13 +6,14 @@ import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { ARCHER } from '../../mechanics/shared/tuning';
 import { buildJourney } from '../ascent/journey';
+import { RING_GROUND_ON } from '../ringGround';
 import { TOWN_FIGHTS } from './summerFights';
 import { TOWN_ROAD } from './summerRoad';
 import { SUMMER_TOWN_ON } from './summerTown';
 
 const F = TOWN_FIGHTS;
-const build = (on: boolean, seed = 1): Level => { SUMMER_TOWN_ON.on = on; return buildJourney(seed); };
-afterEach(() => void (SUMMER_TOWN_ON.on = false));
+const build = (on: boolean, seed = 1): Level => { SUMMER_TOWN_ON.on = RING_GROUND_ON.on = on; return buildJourney(seed); };
+afterEach(() => void (SUMMER_TOWN_ON.on = RING_GROUND_ON.on = false));
 const CAMP = [2020, 2021, 2022, 2023];
 const SQUAD = [2005, 2007, 2008, 2010];
 

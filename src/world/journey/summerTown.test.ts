@@ -9,6 +9,7 @@ import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { lateBlockProblems } from './lateOrder';
 import { bridgeTop, FALLS_CHERRIES, SUMMER_TOWN, SUMMER_TOWN_ON, tallBoulder, TOWN_TOWERS, type TownGate } from './summerTown';
 import { FALLS_HILL_ON } from '../fallsHill';
+import { RING_GROUND_ON } from '../ringGround';
 import { OLD_ROAD, TOWN_ROAD_ID, TOWN_TAKES } from './summerRoad';
 
 const build = (on: boolean, seed = 1, shut: TownGate[] = []): Level => {
@@ -17,7 +18,7 @@ const build = (on: boolean, seed = 1, shut: TownGate[] = []): Level => {
   for (const g of shut) SUMMER_TOWN.shut.add(g);
   return buildJourney(seed);
 };
-afterEach(() => { SUMMER_TOWN_ON.on = false; SUMMER_TOWN.shut.clear(); });
+afterEach(() => { SUMMER_TOWN_ON.on = RING_GROUND_ON.on = false; SUMMER_TOWN.shut.clear(); });
 const town = (l: Level): Solid[] => l.solids.filter((s) => s.tag?.startsWith('town-') || (s.group === undefined && s.tag === 'bridge-step'));
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -188,6 +189,7 @@ describe('the walled village (rough version)', () => {
 
   for (const seed of [1, 8])
     it(`seed ${seed}: one road from the red gate through both gates to the cliff road: dry, gentle, nothing in the way; the walked road is the drawn one`, () => {
+      RING_GROUND_ON.on = true; // (the winding road stands on the terrain coder's floor)
       const l = build(true, seed);
       const paths = l.paths!.filter((p) => p.leg === 2);
       expect(paths.filter((p) => OLD_ROAD.includes(p.id))).toEqual([]);
