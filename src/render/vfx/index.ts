@@ -12,10 +12,13 @@ import { PortalWarnings } from './portals';
 import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
+import { RushLanes, type Footing, type SolidsIn } from './rushLane';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow } from './snow';
+import { GateDust, GatePuff } from './barredGate';
+import { GateHeal, HealPuff } from './gateHeal';
 import { Wards } from './ward';
 import { snowAt } from '../../core/snow';
 import { PhysicsWorld, riverSampleInto } from '../../core/physics';
@@ -221,9 +224,21 @@ export class InkVfx implements VfxSystem {
   readonly cutMarks = new CutMarks();
   /** The wisps' tells: where one will rise, and a charge's path and planted cut (drawn in the cut-mark batch). */
   readonly wispTells = new WispTells();
+  /** The true ground of a committed straight charge ('rushLane'). */
+  readonly rushLanes = new RushLanes();
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
   readonly gateNudge = new GateNudge();
   /** Bound once: a mark whose caster has fallen lifts off. */
+  private readonly foot = { y: 0, solid: null as Solid | null };
+  private readonly under = { y: 0, terrain: false, land: NaN };
+  private readonly footing: Footing = (x, z, fromY) => {
+    const p = this.physics ?? this.levelPhysics(), u = this.under;
+    if (p?.groundHeight) { const g = p.groundHeight(x, z, fromY, this.foot); u.y = g.y; u.terrain = !g.solid; u.land = p.terrainHeight(x, z); }
+    else { u.y = this.sample?.(x, z, fromY - 0.5)?.y ?? NaN; u.terrain = false; u.land = NaN; } // (a study page has the sampler alone, which looks from 0.5 m over its height and cannot tell a step from a slope)
+    return u;
+  };
+  private readonly solidsIn: SolidsIn = b => (this.physics ?? this.levelPhysics())?.querySolids(b) ?? [];
+  private readonly viewOf = (id: number) => this.actor(id);
   private readonly casterDown = (id: number) => { const a = this.actor(id); return !!a && a.hp <= 0; };
   private drops?: Batch;
   private sample?: GroundSampler;
@@ -293,6 +308,52 @@ export class InkVfx implements VfxSystem {
   private m = new T.Matrix4(); private scale = new T.Vector3(); private tangent = new T.Vector3();
   private horizontal = new T.Vector3();
   private p = new T.Vector3(); private v = new T.Vector3(); private q = new T.Quaternion();
+  /** Barred gates lifting: the ink dust off their bars. */
+  private gateDust = new GateDust();
+  /** The full heal at the Shogun's doors: ink rising off the basin, the lamps' flare. */
+  private gateHeal = new GateHeal();
+  private readonly healPuff = (x: number, y: number, z: number, kind: HealPuff, strength: number) => {
+    const r = this.rand, v = this.v.set(x, y, z);
+    if (kind === HealPuff.Ember) {
+      const f = this.particle(v, Stamp.Bead, ember, r.range(0.03, 0.06), r.range(0.6, 1.1));
+      f.vel.set(r.range(-0.7, 0.7), r.range(0.5, 1.8), r.range(-0.7, 0.7)); f.gravity = 0.6; f.stretch = r.range(1.2, 2.2);
+    } else if (kind === HealPuff.Strand) {
+      // A soft column of ink, wide and slow: tallest at first.
+      const f = this.particle(v, r.next() < 0.5 ? Stamp.Mist : Stamp.Brush, ink, r.range(0.35, 0.7) * (0.5 + 0.5 * strength), r.range(0.8, 1.3));
+      f.vel.set(r.range(-0.15, 0.15), r.range(1.5, 2.6) * (0.55 + 0.45 * strength), r.range(-0.15, 0.15)); f.stretch = 1.9;
+    } else {
+      // Beads of ink: flung low off the rim at the splash, then lifting off the water with the strands.
+      const f = this.particle(v, Stamp.Bead, ink, r.range(0.03, 0.08), kind === HealPuff.Splash ? r.range(0.3, 0.55) : r.range(0.7, 1.2)), out = kind === HealPuff.Splash ? 0.9 : 0.35;
+      f.vel.set(r.range(-out, out), kind === HealPuff.Splash ? r.range(1.2, 2.4) : r.range(1.6, 3.2), r.range(-out, out)); f.gravity = kind === HealPuff.Splash ? 9 : 1.2; f.stretch = r.range(1.3, 2.6);
+    }
+  };
+  /** A lamp's flare: a star just in front of it (a loose particle would be a solid ball, not a light). */
+  private readonly healFlare = (x: number, y: number, z: number, strength: number) => {
+    const p = this.p.set(x, y, z);
+    this.v.subVectors(this.camera!.position, p).normalize(); p.addScaledVector(this.v, 0.45);
+    this.glint(p, 2.6 * strength, gold);
+  };
+  /** One puff of a lifting bar's dust (made once: no closure per frame). */
+  private readonly gatePuff = (x: number, y: number, z: number, kind: GatePuff, strength: number) => {
+    const r = this.rand, v = this.v.set(x, y, z);
+    if (kind === GatePuff.Top) {
+      // Flecks of ink knocked off its top, falling.
+      for (let i = 0; i < 2; i++) {
+        const f = this.particle(v, Stamp.Bead, ink, r.range(0.03, 0.07), r.range(0.5, 0.9));
+        f.vel.set(r.range(-0.6, 0.6), r.range(0.2, 1.2), r.range(-0.6, 0.6)); f.gravity = 9; f.stretch = r.range(1.1, 2.2);
+      }
+      return;
+    }
+    // Dust off its foot: soft paper-and-ink mist rolling out low (the burst thick, the trickle thinning, the settle slow).
+    const size = kind === GatePuff.Burst ? r.range(0.7, 1.25) : kind === GatePuff.Settle ? r.range(0.8, 1.3) : r.range(0.35, 0.65) * (0.4 + 0.6 * strength);
+    const f = this.particle(v, Stamp.Mist, r.next() < 0.62 ? paper : ink, size, kind === GatePuff.Settle ? r.range(0.9, 1.3) : r.range(0.6, 1));
+    const out = kind === GatePuff.Burst ? 1.3 : kind === GatePuff.Settle ? 0.5 : 0.35;
+    f.vel.set(r.range(-out, out), kind === GatePuff.Settle ? r.range(0.05, 0.25) : r.range(0.2, 0.8), r.range(-out, out)); f.gravity = 0.2; f.stretch = 1.4;
+    if (kind === GatePuff.Burst && r.next() < 0.5) {
+      const g = this.particle(v, Stamp.Bead, ink, r.range(0.03, 0.06), r.range(0.3, 0.6));
+      g.vel.set(r.range(-2, 2), r.range(0.6, 2), r.range(-2, 2)); g.gravity = 9; g.stretch = r.range(1.2, 2.6);
+    }
+  };
   private w = new T.Vector3(); private side = new T.Vector3();
   private roll = new T.Quaternion();
 
@@ -307,8 +368,10 @@ export class InkVfx implements VfxSystem {
   private weatherCover: readonly Box3[] = [];
   /** The visible surface under a ward, from the ground sampler (sampled once per ward column when the level is set). */
   private readonly wardGround = (x: number, z: number, fromY: number) => this.sample ? this.sample(x, z, fromY)?.y : undefined;
-  setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>) {
+  setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns' | 'barredGates'>>) {
     this.level = level; this.ownPhysics = undefined;
+    this.gateDust.clear(); this.gateDust.setGates(level.barredGates);
+    this.gateHeal.clear(); this.gateHeal.setSolids(level.solids);
     this.squads.clear(); this.roninSquads.clear();
     for (const e of level.spawns?.enemies ?? []) {
       this.squads.set(e.id, e.groupId);
@@ -338,7 +401,7 @@ export class InkVfx implements VfxSystem {
   }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
-    this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
+    this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.rushLanes.init(scene); this.snow.roof?.setCover(this.weatherCover);
     this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
     this.wards?.dispose(); this.wards = new Wards(scene);
@@ -364,7 +427,7 @@ export class InkVfx implements VfxSystem {
   }
   dispose() {
     for (const unsub of this.off) unsub();
-    this.off.length = 0; this.clear(); this.lines.dispose();
+    this.off.length = 0; this.clear(); this.lines.dispose(); this.rushLanes.dispose();
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
@@ -383,6 +446,7 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
+    this.gateDust.clear(); this.gateHeal.clear();
     this.endsAfter.clear(); this.warningsAfter.clear(); this.meteorsAfter.clear(); this.litAfter.clear(); this.strokesAfter.clear(); this.tellsAfter.clear();
     for (const m of this.fanMarkers) m.active = false; this.fanVolley.ids.length = 0;
     for (const m of this.meteors) m.active = false;
@@ -394,7 +458,7 @@ export class InkVfx implements VfxSystem {
     this.launched.clear();
     this.enemySwipes?.clear();
     for (const warning of this.warnings) warning.remaining = 0;
-    this.cutMarks.clear(); this.wispTells.clear(); this.gateNudge.clear();
+    this.cutMarks.clear(); this.wispTells.clear(); this.rushLanes.clear(); this.gateNudge.clear();
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
     this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
@@ -1109,6 +1173,7 @@ export class InkVfx implements VfxSystem {
         // Only fire takes a fire-tell slot: any other kind (the wisps' 'wispRise' / 'wispStrike', drawn later) is ignored
         // here, so it never takes or resets a live fire warning's slot.
         if (this.wispTells.start(e, this.eventTime?.() ?? this.previousTime ?? 0, this.sample)) return;
+        if (this.rushLanes.start(e, this.eventTime?.() ?? this.previousTime ?? 0, this.footing, this.solidsIn)) return;
         if (e.kind !== 'fireLine' && e.kind !== 'fireRing') return;
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
@@ -1124,7 +1189,7 @@ export class InkVfx implements VfxSystem {
         this.cutMarks.cancel(e.ownerId, e.tellId); // (the Ronin's decoys at his cut, an aborted portal: gone, never lit)
         const ring = this.landing(e.ownerId, e.tellId);
         if (ring) { ring.life = 0; if (ring.litAt === ring.litAt) this.cancel('slam', e.ownerId); }
-        this.wispTells.cancel(e.ownerId, e.tellId, t);
+        this.wispTells.cancel(e.ownerId, e.tellId, t); this.rushLanes.cancel(e.ownerId, e.tellId, t);
         // Its strike will never resolve (no lit, no swipe, no hit): its owner's held telegraph cue goes with it, on this
         // frame (Sol on #464: a blocked wisp's rush cue stayed up 483 ms after its cancel) — unless the owner still has a
         // tell that can strike (the Ronin's feint: his decoys cancelled, his real mark cuts).
@@ -1134,7 +1199,7 @@ export class InkVfx implements VfxSystem {
       bus.on('groundTellEnd', e => {
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.ended();
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.ended();
-        this.cutMarks.ended(e.ownerId, e.tellId); this.wispTells.ended(e.ownerId, e.tellId);
+        this.cutMarks.ended(e.ownerId, e.tellId); this.wispTells.ended(e.ownerId, e.tellId); this.rushLanes.ended(e.ownerId, e.tellId);
         const ring = this.landing(e.ownerId, e.tellId);
         if (ring) this.strokesAfter.add(ring); // (drawn on the frame carrying its last step; gone from the next)
       }),
@@ -1143,7 +1208,7 @@ export class InkVfx implements VfxSystem {
         const t = this.eventTime?.() ?? this.previousTime ?? 0;
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.lit(t);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.lit(t);
-        this.cutMarks.light(e.ownerId, e.tellId, t); this.wispTells.light(e.ownerId, e.tellId, t);
+        this.cutMarks.light(e.ownerId, e.tellId, t); this.wispTells.light(e.ownerId, e.tellId, t); this.rushLanes.light(e.ownerId, e.tellId, t);
         const ring = this.landing(e.ownerId, e.tellId);
         if (ring && ring.litAt !== ring.litAt) {
           // His landing: its ring lit at his true reach on this frame, and his ink shock starting (harmless aftermath).
@@ -1158,6 +1223,9 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('fireZoneEnd', e => this.encounters?.extinguish(e.id)),
       bus.on('gateNudge', e => this.gateNudge.push(e, this.eventTime?.() ?? this.previousTime ?? 0)),
+      // A barred gate lifting (live only): the ink dust it shakes loose along its bar, over its liftIn. A restored one: none.
+      bus.on('barredGate', e => this.gateDust.begin(e, this.eventTime?.() ?? this.previousTime ?? 0)),
+      bus.on('gateHeal', e => this.gateHeal.begin(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('abilityUnlocked', e => {
         const dye = e.id === 'phase' ? spectral : e.id === 'berserk' ? gold : ember;
         // (at the boss as he falls: the player has his power from this step on)
@@ -2039,7 +2107,7 @@ export class InkVfx implements VfxSystem {
         if (tell && (tk === 'rush' || tk === 'fire')) {
           const span = 0.9 + t * t * 1.2;
           this.glint(p.copy(s.pos), span, tk === 'fire' ? ember : pink);
-          if (tk === 'rush') {
+          if (tk === 'rush' && !this.rushLanes.pending(tell.id)) { // (once his true lane is down, only it shows where)
             this.v.set(Math.sin(tell.yaw), 0, Math.cos(tell.yaw));
             this.p.copy(tell.pos).addScaledVector(this.v, 4.3);
             this.encounters!.rush(tell.pos, this.p, 0.28 + 0.39 * t, true);
@@ -2241,7 +2309,7 @@ export class InkVfx implements VfxSystem {
     for (const w of this.warnings) if (w.remaining && w.owner === owner && !w.dropped) return true;
     for (const m of this.meteors) if (m.active && m.owner === owner) return true;
     if (this.landing(owner)) return true; // (the King's held landing ring)
-    return this.cutMarks.pending(owner) || this.wispTells.pending(owner);
+    return this.cutMarks.pending(owner) || this.wispTells.pending(owner) || this.rushLanes.pending(owner);
   }
   /** The tells of `owner` whose strike has resolved (a contact, its swipe, its release). */
   private resolveTells(owner: number) {
@@ -2257,7 +2325,7 @@ export class InkVfx implements VfxSystem {
   private clearWarningsFn = (id: number) => this.clearWarnings(id);
   private clearWarnings(id: number) {
     for (const w of this.warnings) if (w.owner === id) w.remaining = 0;
-    this.cutMarks.clear(id);
+    this.cutMarks.clear(id); this.rushLanes.clear(id);
   }
   private clearMasterSwipe(id: number) {
     if (!this.master(id)) return;
@@ -2595,11 +2663,14 @@ export class InkVfx implements VfxSystem {
     this.snow?.update(snow, time, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
     this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
     this.wards?.update(time, this.player?.pos ?? null, views);
+    if (this.gateDust.active) this.gateDust.step(time, this.rand, this.gatePuff);
+    if (this.gateHeal.active) this.gateHeal.step(time, this.rand, this.healPuff);
     if (!this.masterSwipe && this.scene?.userData.masterBlade) this.masterSwipe = new MasterSwipe(this.scene);
     this.masterSwipe?.sample(time);
     this.encounters!.begin(time);
     // Live enemy tells: area flames fade where they would cover one.
     const enc = this.encounters!; enc.tellCount = 0;
+    this.rushLanes.aims(this.ended ? [] : views, time, this.footing, this.solidsIn); // (first: while his true lane shows, faint or full, the short mark does not)
     for (const v of this.views) {
       if (enc.tellCount >= enc.tells.length) break;
       if (v.kind === 'player' || v.hp <= 0 || !v.telegraph) continue;
@@ -2640,6 +2711,7 @@ export class InkVfx implements VfxSystem {
       if (m.endSeen) m.active = false; // (its end's own frame was drawn; the next is not)
     }
     if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
+    this.rushLanes.draw(time, this.viewOf);
     if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);
     if (this.decals) this.gateNudge.draw(time, this.views, this.decals);
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
@@ -2757,6 +2829,7 @@ export class InkVfx implements VfxSystem {
       this.drawStroke(s, time, dt, actor);
     }
     this.enemySwipes!.end();
+    if (this.gateHeal.active) this.gateHeal.eachFlare(time, this.healFlare);
     if (this.rageKick > this.trauma) {
       // Berserk's kick, from its activation's own age: it holds through hit-stop with the rest of the eruption.
       this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.rageKick ** 2);

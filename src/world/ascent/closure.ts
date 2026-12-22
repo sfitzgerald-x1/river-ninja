@@ -754,12 +754,14 @@ export function moveChain(l: Level, dz: (z: number) => number): void {
   keepChain(l, out);
 }
 
-/** Probe points on the way on past a seal of `level`: its chain from 2 m to 40 m beyond it (x, y, z). */
-export function beyondSeal(seal: Box3, level?: Level): { x: number; y: number; z: number }[] {
+/** Probe points on the way on past a seal of `level`: its chain from 2 m to 40 m beyond it (x, y, z); with `next` all the way: to just before
+ *  the next seal, or with null to the road's end. */
+export function beyondSeal(seal: Box3, level?: Level, next?: Box3 | null): { x: number; y: number; z: number }[] {
   const chain = chainOfLevel(level);
   const s0 = chainArc(chain, (seal.min.x + seal.max.x) / 2, (seal.min.z + seal.max.z) / 2).s;
   const out: { x: number; y: number; z: number }[] = [];
-  for (let s = s0 + 2; s <= s0 + 40; s += 2)
+  const end = next === undefined ? s0 + 40 : next ? chainArc(chain, (next.min.x + next.max.x) / 2, (next.min.z + next.max.z) / 2).s - 4 : chain[chain.length - 1].s;
+  for (let s = s0 + 2; s <= Math.max(s0 + 40, end); s += 2)
     for (let i = 1; i < chain.length; i++)
       if (chain[i].s >= s) {
         const a = chain[i - 1];

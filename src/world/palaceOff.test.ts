@@ -1,0 +1,106 @@
+// THE PALACE OFF IS THE LEVEL WITHOUT IT (the lead's merge condition): the nine stages (`PALACE_STAGES`) and the ground's one switch
+// (`PALACE_GROUND_ON`: the post-stretch edit, K9's cleared rocks, the frozen lake's square island with its tree and its ice paint)
+// take every palace change with them. In two states, seeds 1 – 3, every field of the level:
+//   (1) THE STRETCH OFF TOO: the ascent and the journey equal main's (d97e5409, the thousand gates' wood in);
+//   (2) THE STRETCH ON: the journey equals the stretch's own (rn/stretch d8e8cf6f with main d97e5409) — the state that shows K9's rocks and the
+//       ground edit, which never run with the stretch off.
+// Each pin is two hashes of the level's records, numbers to 5 decimals, in their order: the Gate Runner's digest (solids, decor, zones,
+// enemies, checkpoints, forts, terrain heights), then ALL THE REST (terrain paint and its other fields, paths, rivers, falls, far
+// terrain, routes, sections, pickups, bounds, backdrop, the player's spawn, any field added later).
+// The pins are taken from builds of main and of the stretch that hold NO palace code, never from this branch's own output. A
+// deliberate change to either re-pins its row here the same way, with the reason in the commit.
+// (Taken again on main f6dff2e6, 2026-12-22: the woods behind the bandit camp, #502, are in; the ascent and all THE REST are unchanged. The same build of
+// main b01a8fc0 gave the pins that stood here before, all nine.)
+// (And on main 7f753d90, 2026-12-22: two stones cope the Hollow Ronin's gatehouse roof, #523; only the journey's and the stretch's digests moved,
+// THE REST did not. The same build of f6dff2e6 gave the pins that stood here before.)
+// (And on main b7a0fd4a, 2026-12-22: the level deck at the thousand gates, #528; the ascent is unchanged. The same build of 7f753d90 gave the
+// pins that stood here before.)
+// (And on main 55da4db8, 2026-12-22: the ledge outside the Hollow Ronin's fort is closed, #503; the ascent is unchanged. The same build of b7a0fd4a
+// gave the pins that stood here before.)
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Level } from '../core/contract';
+import { buildAscent } from './ascent/build';
+import { buildJourney } from './ascent/journey';
+import { FAR_BANK_ON } from './journey/farBank';
+import { PALACE_STAGES } from './journey/palace/palace';
+import { PALACE_GROUND_ON } from './relief';
+import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
+
+const T = { timeout: 3_600_000 };
+const MAIN = {
+  ascent: ['49524b1b601ec4fd ecee2ab21b36cd6e', '35202f9102b4d7db 053f6c01813a5a95', '6a3e3fe3985840ef 16a81a29f5285cfb'],
+  journey: ['d69d1b79b4b77215 3dcb3b3f11f71bd1', '0815b7116272b00a 5444fc088d215171', 'ca8e9613785b11fb 4f2cbefad4348b68'],
+};
+const STRETCHED = ['f371385b55e4a240 cfcc189c05e891c7', 'e75281176821b755 7b1f90afa30e337f', 'b7701ac456dbaa5f 69096c6ea5f48a7b'];
+
+/** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
+ *  compared, so a pin still says what it said; a feature without such a switch re-pins. The last row holds that each of them changes the level */
+const LATER: Record<string, { on: boolean }> = { FAR_BANK_ON };
+
+const f = (v: number) => v.toFixed(5);
+/** SHA-256 of the parts one after another, its first 16 hex digits */
+const short = async (parts: string[]): Promise<string> =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(parts.join(''))))].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
+/** the Gate Runner's digest, unchanged (its numbers are compared across threads) */
+function digest(l: Level): Promise<string> {
+  const h: string[] = [];
+  for (const s of l.solids) h.push(JSON.stringify(s, (_k, v) => (typeof v === 'number' ? f(v) : v)));
+  for (const d of l.decor) h.push(JSON.stringify(d));
+  for (const z of l.zones) h.push(JSON.stringify(z));
+  for (const e of l.spawns.enemies) h.push(JSON.stringify(e));
+  for (const c of l.checkpoints) h.push(JSON.stringify(c));
+  for (const x of l.forts ?? []) h.push(JSON.stringify(x));
+  h.push(Array.from(l.terrain.heights, f).join(','));
+  return short(h);
+}
+/** every field the digest leaves out: keys sorted, numbers to 5 decimals, absent fields dropped */
+function rest(l: Level): Promise<string> {
+  const { solids: _s, decor: _d, zones: _z, checkpoints: _c, forts: _f, ...o } = l;
+  const canon = (v: unknown): unknown =>
+    typeof v === 'number' ? f(v)
+    : ArrayBuffer.isView(v) ? Array.from(v as unknown as number[], f)
+    : Array.isArray(v) ? v.map(canon)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, q]) => q !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, q]) => [k, canon(q)]))
+    : v;
+  return short([JSON.stringify(canon({ ...o, terrain: { ...l.terrain, heights: undefined }, spawns: { ...l.spawns, enemies: undefined } }))]);
+}
+const both = async (l: Level) => `${await digest(l)} ${await rest(l)}`;
+
+const stages = PALACE_STAGES as Record<string, boolean>;
+function set(stretch: boolean, palace: boolean, later = true): void {
+  for (const s of Object.values(LATER)) s.on = later;
+  JOURNEY_STRETCH.on = stretch;
+  PALACE_GROUND_ON.on = palace;
+  for (const k of Object.keys(stages)) stages[k] = palace;
+}
+
+describe('with every palace switch off, nothing of the palace is left', () => {
+  afterEach(() => set(true, true));
+  for (const seed of [1, 2, 3]) {
+    it(`seed ${seed}: the stretch off too — the ascent and the journey are main's, every field`, T, async () => {
+      set(false, false, false);
+      expect(await both(buildAscent(seed)), 'the ascent').toBe(MAIN.ascent[seed - 1]);
+      expect(await both(buildJourney(seed)), 'the journey').toBe(MAIN.journey[seed - 1]);
+    });
+    it(`seed ${seed}: the stretch on — the journey is the stretch's own, every field, and no record names the palace`, T, async () => {
+      set(true, false, false);
+      const l = buildJourney(seed);
+      expect((STRETCH_OF.get(l)?.replaced ?? []).filter((r) => /palace/.test(r.by))).toEqual([]);
+      expect(await both(l)).toBe(STRETCHED[seed - 1]);
+    });
+  }
+  it('seed 1: the switches are read at build time — off and on again in one process gives the palace back unchanged', T, async () => {
+    set(true, true);
+    const first = await both(buildJourney(1));
+    set(true, false);
+    expect(await both(buildJourney(1))).not.toBe(first);
+    set(true, true);
+    expect(await both(buildJourney(1))).toBe(first);
+  });
+  for (const name of Object.keys(LATER))
+    it(`seed 1: ${name} alone changes the level — its switch hides nothing else`, T, async () => {
+      set(true, false, false);
+      LATER[name].on = true;
+      expect(await both(buildJourney(1))).not.toBe(STRETCHED[0]);
+    });
+});

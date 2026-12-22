@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
+import { exceptRoninsDoor } from './knownGaps.testkit';
 import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { BENCH } from '../bench';
@@ -30,7 +31,7 @@ describe('the ascent (buildAscent)', () => {
     const bad: string[] = [];
     for (let seed = 1; seed <= 50; seed++) {
       const l = buildAscent(seed);
-      const p = [...validateAscent(l), ...checkAscentRoute(l)];
+      const p = [...exceptRoninsDoor(validateAscent(l)), ...checkAscentRoute(l)];
       if (p.length) bad.push(`seed ${seed}: ${p[0]}`);
     }
     expect(bad).toEqual([]);

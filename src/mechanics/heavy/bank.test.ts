@@ -160,18 +160,31 @@ describe('the heavy on a river bank', () => {
     for (const s of heavies)
       for (const [dx, dz] of [[8, 0], [-8, 0], [0, 8], [0, -8]]) {
         let worstFall = 0;
+        let worstTread = 0;
         let inHazard = false;
         let prevY = NaN;
+        let prev = { ...s.pos };
+        const stairs = FULL.solids.filter((q) => q.tag === 'walk-stair' && Math.abs((q.box.min.x + q.box.max.x) / 2 - s.pos.x) < 30 && Math.abs((q.box.min.z + q.box.max.z) / 2 - s.pos.z) < 30);
         bait(FULL, s, feetAt(FULL, s.pos.x + dx, s.pos.z + dz), 30, (_w, hv) => {
-          if (Number.isFinite(prevY)) worstFall = Math.max(worstFall, prevY - hv.pos.y);
+          if (Number.isFinite(prevY)) {
+            // (down an authored stair he drops a tread at a time: a `walk-stair` top lies under his footprint where he lands, or
+            // where he stood a tick ago — the lowest tread leads onto the plain floor)
+            const R = HEAVY.radius, drop = prevY - hv.pos.y;
+            const onStair = (at: { x: number; y: number; z: number }) => stairs.some((q) => Math.abs(q.box.max.y - at.y) < 0.02 && at.x + R > q.box.min.x && at.x - R < q.box.max.x && at.z + R > q.box.min.z && at.z - R < q.box.max.z);
+            const tread = drop > 0 && (onStair(hv.pos) || onStair(prev));
+            if (tread) worstTread = Math.max(worstTread, drop);
+            else worstFall = Math.max(worstFall, drop);
+          }
           prevY = hv.pos.y;
+          prev = { ...hv.pos };
           const body = box3(hv.pos.x - HEAVY.radius, hv.pos.y, hv.pos.z - HEAVY.radius, hv.pos.x + HEAVY.radius, hv.pos.y + HEAVY.height, hv.pos.z + HEAVY.radius);
           if (ph.inZone(body, 'deepWater') || ph.inZone(body, 'killVolume')) inHazard = true;
         });
-        rows.push(`#${s.id} (${dx},${dz}) fall ${worstFall.toFixed(3)}`);
+        rows.push(`#${s.id} (${dx},${dz}) fall ${worstFall.toFixed(3)}${worstTread ? ` (stair tread ${worstTread.toFixed(3)})` : ''}`);
         expect(inHazard, `#${s.id} from (${dx}, ${dz})`).toBe(false);
         // one tick of walking down a 50° slope at his top speed is well under this; a ledge is a fall
         expect(worstFall, `#${s.id} from (${dx}, ${dz})`).toBeLessThan(0.2);
+        expect(worstTread, `#${s.id} from (${dx}, ${dz}): one stair tread at most`).toBeLessThan(0.31);
       }
     console.log(`[bank] journey heavies, largest one-tick drop: ${rows.join(' · ')}`);
   }, 900_000);
