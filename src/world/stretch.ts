@@ -22,6 +22,7 @@ import { Heightfield } from '../core/terrain';
 import { RELIEF_OF } from './ascent/build';
 import { applyForestGround } from './forestGround';
 import { runGapLast } from './forestRunGap';
+import { applyPalaceGround } from './palaceGround';
 import { farSideRow, VALLEY_EDGES, VALLEY_EDGES_ON, VALLEY_HEAD_EDITED, valleyEdgeFraction } from './relief';
 
 export type StretchCut = { z: number; dz: number };
@@ -423,6 +424,8 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
   applyForestGround(level, record);
   // THE FOREST's RUN GAP taken out (the user's own play): registered here, run after every other post-stretch job
   runGapLast(level, parts?.legs, record);
+  // THE PALACE FORTRESS's GROUND (the user's "as drawn"): the post-stretch terrain edit, before the legs' post-stretch jobs
+  applyPalaceGround(level, record);
   return level;
 }
 

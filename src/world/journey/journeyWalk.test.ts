@@ -13,6 +13,7 @@ import { emptyInput } from '../../core/input';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { applyDebugStart, resolveDebugStart } from '../../game/debugStart';
+import { PALACE_SHRINES } from './palace/shrines';
 import { ShrineTracker, shrinesOf } from '../../game/resume';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { longJump, phaseKit, slotChain } from '../../mechanics/player/jumpkit';
@@ -240,8 +241,11 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     const door = road4[road4.length - 1];
     stage('the far deck to the Shogun\'s hall', [...road4.filter((p) => p.z >= GJ.far.z0).map(xz), { x: door.x - 8, z: door.z }, { x: g4.x, z: g4.z - 4 }, { x: g4.x, z: g4.z + 1 }, xz(hall)], 40);
     expect(A4.courtyard.min.x <= player.pos.x && player.pos.x <= A4.courtyard.max.x && A4.courtyard.min.z <= player.pos.z && player.pos.z <= A4.courtyard.max.z, "on the hall's floor").toBe(true);
-    // every shrine passed, in the level's route order
-    const want = L.checkpoints.filter((c) => c.shrine).map((c) => c.id);
+    // every shrine passed, in the level's route order (this walk takes the temple gorge to his door: the palace's TERRACE and
+    // FORECOURT shrines stand on the way round by its west wing, walked by `palace/shrines.test.ts`)
+    const westWing = new Set(PALACE_SHRINES.filter((s) => s.key === 'TERRACE' || s.key === 'FORECOURT').map((s) => s.name));
+    expect(L.checkpoints.filter((c) => c.shrine && westWing.has(c.name ?? '')).length, 'exactly the two west-wing shrines are exempt').toBe(2);
+    const want = L.checkpoints.filter((c) => c.shrine && !westWing.has(c.name ?? '')).map((c) => c.id);
     console.log(`WALK shrines passed ${J.shrines.map((id) => L.checkpoints.find((c) => c.id === id)!.name).join(' → ')} (of ${want.length})`);
     expect(J.shrines).toEqual(want);
   });

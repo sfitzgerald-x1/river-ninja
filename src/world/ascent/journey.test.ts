@@ -4,6 +4,7 @@
 // REAL player driven from the start to A2's shut gate (my route to the pond crossing's end, the journey coder's leg 2
 // route with its long jump over the cliff road's gap).
 import { STABLES_ON } from '../journey/stables';
+import { PALACE_SHRINES } from '../journey/palace/shrines';
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -59,11 +60,15 @@ describe('the thin journey (preview)', () => {
       expect(f4.gate).toBeTruthy();
       expect(f4.seal ?? []).toEqual([]);
       expect(l.spawns.enemies.filter((e) => e.boss).map((e) => e.boss)).toEqual(['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun']);
-      // the checkpoints in route order: ids 1 … n, mine first (south of the cut)
-      expect(l.checkpoints.map((c) => c.id)).toEqual(l.checkpoints.map((_, i) => i + 1));
+      // the checkpoints in route order: ids 1 … n, mine first (south of the cut); the palace's four shrines stand in route order
+      // with fresh ids past the last (saves store shrine ids)
+      const fresh = new Set(PALACE_SHRINES.map((s) => s.name));
+      const old = l.checkpoints.filter((c) => !fresh.has(c.name ?? ''));
+      expect(old.map((c) => c.id)).toEqual(old.map((_, i) => i + 1));
+      expect(l.checkpoints.filter((c) => fresh.has(c.name ?? '')).map((c) => c.id)).toEqual(PALACE_SHRINES.map((_, i) => old.length + 1 + i));
       const k = l.checkpoints.findIndex((c) => c.pos.z >= JOURNEY_CUT);
       expect(l.checkpoints.slice(0, k).every((c) => c.pos.z < JOURNEY_CUT)).toBe(true);
-      expect(l.checkpoints.filter((c) => c.shrine).map((c) => c.name)).toEqual(['Sakura shrine', 'Fort shrine', 'Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine', STABLES_ON.on ? 'Stables shrine' : 'Village shrine', 'Temple walk shrine']);
+      expect(l.checkpoints.filter((c) => c.shrine).map((c) => c.name)).toEqual(['Sakura shrine', 'Fort shrine', 'Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine', STABLES_ON.on ? 'Stables shrine' : 'Village shrine', ...PALACE_SHRINES.map((s) => s.name), 'Temple walk shrine']);
       console.log(`journey seed ${seed}: ${l.solids.length} solids, ${l.decor.length} decor, ${l.spawns.enemies.length} enemies; checkpoints ${l.checkpoints.map((c) => `${c.id}${c.shrine ? `:${c.name}` : ''}`).join(' ')}`);
     });
 

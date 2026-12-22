@@ -120,6 +120,20 @@ describe('combat variety', () => {
     vfx.setForestWeight(); vfx.update(0.016, [at(60, -25)], 0.4); expect(flakes().visible).toBe(false); // restored
     forestWeather.delete(scene);
   });
+  it('a barred gate lifting raises ink dust along its bar (a live lift); a restored one raises none', () => {
+    const run = (mode: 'none' | 'live' | 'restored') => {
+      const { bus, vfx, drops, stamps } = harness();
+      const bar = { min: v3(-3, 0, -10.2), max: v3(3, 3, -9.8) };
+      vfx.setLevel({ backdrop: {} as Level['backdrop'], barredGates: [{ id: 3, bar: [bar], court: { min: v3(-6, -0.5, -20), max: v3(6, 3, -10.5) }, groups: [1] }] });
+      vfx.update(0.016, [], 0);
+      if (mode !== 'none') bus.emit('barredGate', { gateId: 3, pos: v3(0, 1.5, -10), liftIn: 1.2, ...(mode === 'restored' ? { restored: true } : {}) });
+      vfx.update(0.016, [], 0.016);
+      return drops.count + stamps.count;
+    };
+    const none = run('none');
+    expect(run('live')).toBeGreaterThan(none + 10);
+    expect(run('restored')).toBe(none);
+  });
   it('warmVariants (the load-time GPU warm-up, perf): the enemy tip trails join the scene for one warm draw and leave; the Shogun\'s trail is made for good and draws nothing without his blade', () => {
     const { vfx, scene } = harness();
     expect(scene.getObjectByName('Enemy tip trails')).toBeUndefined(); // (joins only on the first hostile cut)

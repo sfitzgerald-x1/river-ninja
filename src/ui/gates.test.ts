@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import { InkHud } from './index';
+import { GATE_LINE, GATE_LINE_TIME } from './gates';
+import type { GameEvents, HudView } from '../core/contract';
+import { EventBus } from '../core/events';
+
+/** A canvas recording the text it draws. */
+function paper() {
+  const texts: string[] = [];
+  const state = { globalAlpha: 1, fillStyle: '' as unknown, strokeStyle: '' as unknown };
+  const c = new Proxy(state as Record<string, unknown>, {
+    get(t, k) {
+      if (k === 'fillText') return (s: string) => texts.push(s);
+      if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (k === 'measureText') return () => ({ width: 100 });
+      return Reflect.get(t, k) ?? (() => {});
+    },
+    set(t, k, v) { t[k as string] = v; return true; },
+  }) as unknown as CanvasRenderingContext2D;
+  return { c, texts };
+}
+const view = { hp: 4, maxHp: 4, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null, paused: false, dead: false, lockOn: null } as unknown as HudView;
+function rig() {
+  const hud = new InkHud('test.gates'), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const frame = (dt = 0.1) => { const p = paper(); hud.update(dt, view); hud.draw(p.c, 1280, 720, 0, () => ({ visible: false, x: 0, y: 0 })); return p.texts; };
+  return { bus, frame };
+}
+const lift = (restored?: boolean) => ({ gateId: 3, pos: { x: 0, y: 3, z: 0 }, liftIn: 1.2, ...(restored ? { restored } : {}) });
+
+describe('a barred gate lifted: the HUD says the way is open', () => {
+  it('a live lift shows the line, quietly, for its time, then it is gone', () => {
+    const { bus, frame } = rig();
+    expect(frame()).not.toContain(GATE_LINE);
+    bus.emit('barredGate', lift());
+    expect(frame(0.3)).toContain(GATE_LINE);
+    let t = 0.3; while (t < GATE_LINE_TIME - 0.2) { frame(0.2); t += 0.2; }
+    for (let i = 0; i < 3; i++) frame(0.2);
+    expect(frame()).not.toContain(GATE_LINE);
+  });
+  it('paired gates (a ground gate and its wall-walk door) lifting on one step show ONE line, not two', () => {
+    const { bus, frame } = rig();
+    bus.emit('barredGate', { ...lift(), gateId: 4 }); bus.emit('barredGate', { ...lift(), gateId: 5 });
+    expect(frame(0.3).filter(t => t === GATE_LINE)).toHaveLength(1);
+  });
+  it('a restored gate (a resume or restore) says nothing; a new run or a respawn clears a showing line', () => {
+    const r = rig();
+    r.bus.emit('barredGate', lift(true));
+    expect(r.frame(0.3)).not.toContain(GATE_LINE);
+    r.bus.emit('barredGate', lift()); expect(r.frame(0.3)).toContain(GATE_LINE);
+    r.bus.emit('playerRespawn', { pos: { x: 0, y: 0, z: 0 } }); expect(r.frame()).not.toContain(GATE_LINE);
+  });
+});
