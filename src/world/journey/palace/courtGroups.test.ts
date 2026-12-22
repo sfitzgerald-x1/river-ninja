@@ -5,6 +5,9 @@
 //   (1) IT NEVER SPRINGS FOR A PLAYER OUTSIDE ITS BOX: its first squad dead, he stands inside the circle but outside the box, 20 s at each
 //       of several real standing places — no cue, no arrival, nobody awake; a step inside the box then springs it (it was armed);
 //   (2) IT NEVER ARRIVES OUTSIDE IT: with him inside and the group risen, every arrival in 30 s has its feet in the box, on real footing.
+//       And EVERY CUE IS ACCOUNTED FOR (the lead's ruling on the returns; contract `ambush`): one for the rising, one for each return a
+//       withdrawn white begins, at the place it comes to, its portal there at least 0.8 s later; one called off opens none; nobody on its
+//       feet gives one.
 // If either fails, the exemption goes, not the row.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../../../core/contract';
@@ -38,6 +41,16 @@ describe('every ambush group with a leash keeps to its court (what exempts it fr
   const groupOf = (g: number) => L.spawns.enemies.filter((e) => e.groupId === g);
   /** where a body really stands over (x, z): the resume's own standing test, from the walks' height down to the ground */
   const standing = (x: number, z: number, y: number): Vec3 | null => validReturnPose(ph, { x, y: y + 3, z }) ?? validReturnPose(ph, { x, y, z });
+  /** Set down at `q`, does a body stay there? (Beside a kerb its feet are held up though the ground under its middle lies lower.) */
+  const rests = (q: Vec3): boolean => {
+    const b = { pos: { x: q.x, y: q.y + 0.01, z: q.z }, vel: { x: 0, y: 0, z: 0 }, radius: 0.35, height: 1.7 };
+    let grounded = false;
+    for (let i = 0; i < 30; i++) {
+      b.vel.y -= 20 * FIXED_DT;
+      grounded = ph.moveAndCollide(b, FIXED_DT, { wasGrounded: grounded }).grounded;
+    }
+    return grounded && Math.hypot(b.pos.x - q.x, b.pos.y - q.y, b.pos.z - q.z) < 0.05;
+  };
   /** `PLACES` standing places among those that pass, each the farthest from the ones before it */
   const spread = (at: Vec3, r: number, ok: (p: Vec3) => boolean): Vec3[] => {
     const all: Vec3[] = [];
@@ -75,6 +88,45 @@ describe('every ambush group with a leash keeps to its court (what exempts it fr
       arrivals: () => w.events('teleport', (p) => p.phase === 'appear' && ids.has(p.actorId as number)),
       stand: (p: Vec3, s: number, each?: () => void) => { for (let i = 0; i < s / FIXED_DT; i++) { put(p); w.step(); each?.(); } put(p); },
     };
+  };
+
+  /** Follows a group step by step: the returns its whites begin, read from their own state, not from the cue. Faults go to `bad`. */
+  const returnsOf = (c: ReturnType<typeof court>, g: number, bad: string[]) => {
+    type Back = { id: number; t: number; pos: Vec3; portal: number | null; off: boolean };
+    const backs: Back[] = [], open = new Map<number, Back>(), was = new Map<number, { waits: boolean; gone: boolean }>();
+    const near = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 0.01;
+    const see = () => { for (const e of c.mine) was.set(e.id, { waits: e.perchWait, gone: e.withdrawn() }); };
+    let cues = c.cues(), portals = c.arrivals().length;
+    see();
+    const each = () => {
+      const t = c.w.sim.time, said = c.w.events('ambush', (p) => p.groupId === g).slice(cues).map((e) => e.p.pos as Vec3), opened = c.arrivals().slice(portals);
+      cues += said.length;
+      portals += opened.length;
+      for (const e of c.mine) {
+        const before = was.get(e.id)!, back = open.get(e.id);
+        if (back && e.perchWait) (back.off = true), open.delete(e.id);
+        if (before.waits && !e.perchWait && e.perchReturn) {
+          const b: Back = { id: e.id, t, pos: { ...e.appearAt }, portal: null, off: false }, k = said.findIndex((q) => near(q, b.pos));
+          backs.push(b);
+          open.set(e.id, b);
+          if (k < 0) bad.push(`${t.toFixed(2)} s: ${e.id} begins its return to ${show(b.pos)} without a cue there`);
+          else said.splice(k, 1);
+          if (!before.gone) bad.push(`${t.toFixed(2)} s: ${e.id} gives a cue on its feet`);
+        }
+      }
+      for (const q of said) bad.push(`${t.toFixed(2)} s: a cue at ${show(q)} that belongs to no return`);
+      for (const o of opened) {
+        const id = o.p.actorId as number, to = o.p.to as Vec3, back = open.get(id);
+        if (back) {
+          back.portal = t - back.t;
+          open.delete(id);
+          if (back.portal < 0.8 - 1e-6) bad.push(`${t.toFixed(2)} s: ${id}'s portal only ${back.portal.toFixed(2)} s after its cue`);
+          if (!near(to, back.pos)) bad.push(`${t.toFixed(2)} s: ${id}'s portal at ${show(to)}, its cue at ${show(back.pos)}`);
+        } else if (was.get(id)!.waits) bad.push(`${t.toFixed(2)} s: ${id}'s portal at ${show(to)} with no cue since it withdrew`);
+      }
+      see();
+    };
+    return { backs, each };
   };
 
   it('the groups are the palace’s four, each with one box and one circle for all its members and a first squad that is posted', () => {
@@ -119,16 +171,21 @@ describe('every ambush group with a leash keeps to its court (what exempts it fr
     const bad: string[] = [];
     const rows: string[] = [];
     for (const p of inside) {
-      const c = court(g);
-      c.stand(p, 30);
+      const c = court(g), faults: string[] = [];
+      c.stand(p, FIXED_DT);
       expect(c.cues(), `${g}: risen, he at ${show(p)}`).toBe(1);
+      const { backs, each } = returnsOf(c, g, faults);
+      c.stand(p, 30 - FIXED_DT, each);
+      bad.push(...faults.map((f) => `he at ${show(p)}, ${f}`));
+      expect(c.cues(), `${g}: he at ${show(p)}, one cue for the rising and one for each return`).toBe(1 + backs.length);
       const all = c.arrivals().map((e) => e.p.to as Vec3);
-      rows.push(`${show(p)} ${all.length}`);
+      const ran = backs.filter((b) => b.portal !== null);
+      rows.push(`${show(p)} ${all.length}${backs.length ? ` (${backs.length} returns with their cues: ${ran.length} came, ${ran.length ? `${Math.min(...ran.map((b) => b.portal!)).toFixed(2)} s after it at the soonest, ` : ''}${backs.filter((b) => b.off).length} called off)` : ''}`);
       if (!all.length) bad.push(`he at ${show(p)}: nobody arrived in 30 s`);
       for (const q of all) {
         const s = ph.groundHeight(q.x, q.z, q.y + 0.3);
         if (!inXZ(box, q)) bad.push(`he at ${show(p)}: arrives outside the box at ${show(q)}`);
-        if (Math.abs(s.y - q.y) > 0.3) bad.push(`he at ${show(p)}: arrives ${(q.y - s.y).toFixed(2)} m off the floor at ${show(q)}`);
+        if (Math.abs(s.y - q.y) > 0.3 - 1e-6 && !rests(q)) bad.push(`he at ${show(p)}: arrives ${(q.y - s.y).toFixed(2)} m off the floor at ${show(q)}`);
         if (s.solid?.slideTop || onCapAt(ph, q.x, q.y, q.z, 0.35, 1.7)) bad.push(`he at ${show(p)}: arrives on a slide-off top (${s.solid?.tag ?? 'cap'}) at ${show(q)}`);
       }
     }
