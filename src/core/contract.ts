@@ -210,6 +210,31 @@ export interface Solid {
    * so you collide with the visible bark and not the box corners. Wall contacts report the radial normal.
    */
   shape?: 'box' | 'cylinder';
+  /** NEVER A PLACE TO STAND OR A HOLD (a pagoda's eave, a thin wall's or screen's top, a pier, a bell's dome).
+   *  Collision-only for traversal. When true, the cap is not footing for any actor (player or enemy).
+   *  Do not step or snap onto it, count it as footprint support, grant grounded state or refresh air
+   *  moves from it, or accept it as a spawn, respawn, resume, AI standing, landing, blink or appear
+   *  destination. A geometric surface query may still return the cap and its Solid; callers looking
+   *  for footing must reject it, not treat the collider as transparent.
+   *
+   *  On descending contact, move the actor sideways along a collision-free path until its full
+   *  footprint clears the cap. Prefer safe footing; if a clear exit has no footing, continue the
+   *  fall. If every exit is blocked, use the actor's validated safe-return pose (or its validated
+   *  spawn/checkpoint if that pose is invalid). Do not leave it perched, retry indefinitely, or
+   *  move it through the cap or a neighboring wall.
+   *
+   *  No parkour may use this solid: no ledge grab, mantle, vault, climb, cling, wall slide, wall kick
+   *  or wall-run, even if climbable is set. Keep ordinary collision, wall contacts (including radial
+   *  cylinder normals), sight and projectile blocking. Do not apply the movement motor's extra
+   *  trunk/thin-stem deflection. The flag does not change rendering; false or absent preserves
+   *  existing shape and tag behavior, including trunk and ward restrictions.
+   *
+   *  Validation: use the shorter full X/Z cap dimension for a box, or the cap diameter for a
+   *  cylinder; it must be <= 1.5 m. Wider caps are allowed only for explicit entries in the level
+   *  validator's allowlist of collision proxies for non-flat roof or dome details (including
+   *  finials), keyed by authored piece identity. A generic tag or material does not qualify;
+   *  never allowlist a flat deck, walk, or perch. */
+  slideTop?: boolean;
 }
 
 /** Non-solid volumes that change movement, stealth or rendering. */

@@ -20,6 +20,7 @@ import type { Solid } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { boxesOverlap, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
+import { onCapAt } from '../shared/kinematics';
 import { MOVE, NINJA } from '../shared/tuning';
 import { climbBody, CLIMB, JUMP_APEX, validateClimb, type ClimbPlan } from './climb';
 import { hazardAt, JUMP_CLEARANCE, STEER } from './steer';
@@ -119,7 +120,8 @@ export function supportAt(phys: PhysicsWorld, x: number, z: number, fromY: numbe
       solid = g.solid;
     }
   }
-  if (solid && solid.tag === 'trunk') return { y, id: null };
+  if (solid && (solid.tag === 'trunk' || solid.slideTop)) return { y, id: null }; // (#470: a slideTop cap is no support)
+  if (Number.isFinite(y) && onCapAt(phys, x, y, z, R, H)) return { y, id: null }; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
   return { y, id: solid ? solid.id : GROUND };
 }
 
@@ -259,7 +261,7 @@ export class NavGraph {
     // S51: a gate closed at build time must not be baked in — build against the static geometry only
     this.phys = new PhysicsWorld(live.level);
     for (const s of live.level.solids) this.staticIds.add(s.id);
-    for (const s of live.level.solids) if (s.tag !== 'trunk') this.edgesOf(s);
+    for (const s of live.level.solids) if (s.tag !== 'trunk' && !s.slideTop) this.edgesOf(s); // (#470: no climb edge onto a slideTop cap)
     for (const l of this.links) {
       let arr = this.out.get(l.from);
       if (!arr) this.out.set(l.from, (arr = []));
@@ -388,7 +390,7 @@ export class NavGraph {
     for (const inset of [PURSUIT.edgeInset, 0]) {
       const o = { x: ex - f.n.x * (R + inset), y: top + CLIMB.lift, z: ez - f.n.z * (R + inset) };
       const g = phys.groundHeight(o.x, o.z, top + 0.05);
-      if (!g.solid || g.solid.id === s.id || g.solid.tag === 'trunk' || Math.abs(g.y - top) > 0.05) continue;
+      if (!g.solid || g.solid.id === s.id || g.solid.tag === 'trunk' || g.solid.slideTop || Math.abs(g.y - top) > 0.05) continue;
       const sup = supportAt(phys, o.x, o.z, top + 0.05);
       if (sup.id === null || Math.abs(sup.y - top) > 0.05 || !standable(phys, { ...o, y: top })) continue;
       over = o;

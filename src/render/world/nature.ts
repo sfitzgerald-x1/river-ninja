@@ -19,12 +19,16 @@ export interface Sapling {
   matrix: T.Matrix4;
   scenery?: boolean;
   glade?: boolean;
+  tag?: string;
 }
 
-export function cultivar(kind: Sapling['kind'], seed: number, height: number) {
+export function cultivar(kind: Sapling['kind'], seed: number, height: number, tag?: string) {
   const h = Math.imul(seed ^ (seed >>> 16), 0x45d9f3b) >>> 0;
   if (kind === 'blossom') return `CherryBlossom_${1 + ((h >>> 6) % 5)}`;
   if (kind === 'maple' || kind === 'summer') return `${kind==='summer'?'Summer':'Maple'}_${1 + ((h >>> 7) % 6)}`;
+  // The gate banks are a stand of two pines, not the valley's entire kit.
+  // Reuse those near/mid draws, retaining the recorded height, turn and bark.
+  if (tag === 'gates-wood') return `Pine_${2 + (h & 1)}`;
   if (height >= 11) return `GiantPine_${1 + h % 3}`;
   if (h % 13 === 0) return `TwistedTree_${1 + h % 3}`;
   if (h % 7 === 0) return `CommonTree_${1 + h % 3}`;
@@ -210,9 +214,9 @@ export class Forest {
     const groups = new Map<string, Row[]>();
     const profiles=new Map<string,ReturnType<typeof canopyProfile>>();
     const leaders:Row[]=[];
-    for (const { kind, matrix, seed, stem, glade } of trees) {
+    for (const { kind, matrix, seed, stem, glade, tag } of trees) {
       const height = 8.6 * matrix.getMaxScaleOnAxis();
-      const key = cultivar(kind, seed, height);
+      const key = cultivar(kind, seed, height, tag);
       if (!groups.has(key)) groups.set(key, []);
       if(stem.forked) {
         // Pivot at the graft ring, preserving the anchor for culling and

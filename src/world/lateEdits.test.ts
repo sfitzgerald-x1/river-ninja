@@ -66,7 +66,16 @@ function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = ne
   const dk = (lv: Level) => lv.decor.filter((d) => !onCell(d.pos.x, d.pos.z) && !loopOn.decor(d) && !loopOn.cleared(d.pos.x, d.pos.z)).map((d) => `${d.kind}|${d.tag ?? ''}|${d.pos.x.toFixed(3)},${d.pos.y.toFixed(3)},${d.pos.z.toFixed(3)}|${(d.scale ?? 1).toFixed(3)}|${(d.yaw ?? 0).toFixed(3)}|${d.leg ?? ''}`);
   // (a solid on an edited cell may be removed — natural pieces only; a solid off them must be identical, id and all)
   // (the fortress's openings: ONLY the solids it recorded removing from the original build are exempt — Sol's review of #426)
-  const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !(lv === off && removedIds.has(so.id)) && !loopOn.solid(so)).map((so) => `#${so.id}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
+  // (the gates' wood — leg 3's late structure, appended LAST so no id on main moves — is identical with the edits on and off;
+  // only its trunk columns' ids shift when the fortress's late block is not built: each keyed by its `gates-wood` decor partner)
+  const woodAt = (lv: Level) => new Set(lv.decor.filter((d) => d.tag === 'gates-wood').map((d) => `${d.pos.x.toFixed(3)},${d.pos.z.toFixed(3)}`));
+  const woodOn = woodAt(on);
+  const woodOff = woodAt(off);
+  const isWood = (lv: Level, so: Level['solids'][number]) => so.tag === 'trunk' && (lv === on ? woodOn : woodOff).has(`${((so.box.min.x + so.box.max.x) / 2).toFixed(3)},${((so.box.min.z + so.box.max.z) / 2).toFixed(3)}`);
+  // (… compared by everything BUT the id: geometry, material, tag, shape, climbability, leg and group — a wood trunk deleted, moved or
+  // raised is still caught; Sol's review of #482. The fortress's recorded removals are ids of the edited build: with the edits
+  // off the wood's shifted ids can coincide with them — and with the forest loop's ids — so neither exemption applies to a wood trunk)
+  const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !(lv === off && removedIds.has(so.id) && !isWood(lv, so)) && !(loopOn.solid(so) && !isWood(lv, so))).map((so) => `${isWood(lv, so) ? `wood|${so.shape ?? ''}|${so.climbable ?? ''}|${so.leg ?? ''}|${so.group ?? ''}` : `#${so.id}`}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
   const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z));
   // (the world coder's condition: every solid on an edited cell stays as grounded as it was — its bottom no further over the
   // lowest ground under its footprint than before the edit, and no edit raises ground further through its top; sampled every
@@ -189,6 +198,23 @@ describe("the removal exemption is exactly the recorded set: a solid deleted in 
     const listed = outsideDiff(off, mutated, new Set([...on.removed, pick!.id]));
     expect(listed.solids, `#${pick!.id} deleted and recorded: exempt`).toEqual([]);
     console.log(`EXEMPTION seed 1: recorded ${on.removed.size} (${[...on.removed].map((i) => '#' + i).join(' ')}); #${pick!.id} ${pick!.tag ?? pick!.material} deleted in G0's mouth: unlisted → caught, listed → exempt`);
+  }, 2_400_000);
+});
+
+describe("the gates' wood's trunk columns are compared by geometry, only their ids exempt (Sol's review of #482)", () => {
+  it('buildJourney, seed 1: a wood trunk deleted, or its top raised 4 m, is caught', () => {
+    const off = withEdits(false, () => buildJourney(1));
+    const on = withEdits(true, () => PATHS[0][1](1));
+    const woodKeys = new Set(on.level.decor.filter((d) => d.tag === 'gates-wood').map((d) => `${d.pos.x.toFixed(3)},${d.pos.z.toFixed(3)}`));
+    const trunk = on.level.solids.find((so) => so.tag === 'trunk' && woodKeys.has(`${((so.box.min.x + so.box.max.x) / 2).toFixed(3)},${((so.box.min.z + so.box.max.z) / 2).toFixed(3)}`));
+    expect(trunk, 'a wood trunk').toBeDefined();
+    const parts = JOURNEY_PARTS.get(on.level);
+    const keep = (lv: Level) => (parts && JOURNEY_PARTS.set(lv, parts), lv);
+    expect(outsideDiff(off, keep({ ...on.level }), on.removed).solids, 'unchanged: no difference').toEqual([]);
+    const deleted = keep({ ...on.level, solids: on.level.solids.filter((so) => so !== trunk) });
+    expect(outsideDiff(off, deleted, on.removed).solids.length, `wood trunk #${trunk!.id} deleted: caught`).toBeGreaterThan(0);
+    const raised = keep({ ...on.level, solids: on.level.solids.map((so) => (so === trunk ? { ...so, box: { min: { ...so.box.min }, max: { ...so.box.max, y: so.box.max.y + 4 } } } : so)) });
+    expect(outsideDiff(off, raised, on.removed).solids.length, `wood trunk #${trunk!.id} raised 4 m: caught`).toBeGreaterThan(0);
   }, 2_400_000);
 });
 
