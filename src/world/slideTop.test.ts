@@ -5,7 +5,8 @@ import type { Checkpoint, EnemySpawn, Level, Solid } from '../core/contract';
 import { box3 } from '../core/math';
 import { buildAscent } from './ascent/build';
 import { PhysicsWorld } from '../core/physics';
-import { capExitProblems, capUnder, SLIDE_TOP_ALLOWLIST, slideTopProblems } from './slideTop';
+import { POCKET } from './journey/palace/copings';
+import { capExitProblems, capUnder, RETURN_ZONE_TAGS, SLIDE_TOP_ALLOWLIST, slideTopProblems } from './slideTop';
 import { validateLevel } from './validate';
 
 /** a 1.4 m square cap, 3 m tall, at (0, 0) */
@@ -76,6 +77,31 @@ describe('slide-off caps: no authored anchor on one; the fence', () => {
       expect(capExitProblems(L, new PhysicsWorld(L)).filter((q) => q.includes('990001'))).toEqual([]);
     } finally {
       L.solids.length = base;
+    }
+  }, 600_000);
+  it('a fall into a zone that gives him back is a way off; ordinary deep water, a kill volume, and either of them over such a zone are not', () => {
+    expect(RETURN_ZONE_TAGS).toContain(POCKET.tag); // (the tag the level really uses)
+    const L = buildAscent(1), solids = L.solids.length, zones = L.zones.length, y = 300;
+    const pier: Solid = { id: 990001, box: box3(-0.7, y - 3, -0.7, 0.7, y, 0.7), material: 'stone', tag: 'pier', slideTop: true };
+    const wall = (id: number, x0: number, z0: number, x1: number, z1: number): Solid => ({ id, box: box3(x0, y - 3, z0, x1, y + 3, z1), material: 'stone', tag: 'wall' });
+    // boxed on three sides: the east side is the only one open, and the zone covers all the ground there
+    L.solids.push(pier, wall(990002, -1.3, -1.3, 1.3, -1.0), wall(990003, -1.3, 1.0, 1.3, 1.3), wall(990004, -1.3, -1.0, -1.0, 1.0));
+    const zone = (kind: 'deepWater' | 'killVolume', tag?: string) => ({ id: 990010, kind, box: box3(0.75, -200, -4, 6, 290, 4), ...(tag ? { tag } : {}) });
+    const says = (...zs: ReturnType<typeof zone>[]) => {
+      L.zones.push(...zs);
+      try { return capExitProblems(L, new PhysicsWorld(L)).filter((q) => q.includes('990001')); } finally { L.zones.length = zones; }
+    };
+    const none = [expect.stringContaining('no clear way off')];
+    try {
+      expect(says()).toEqual([]); // (dry ground there: a way off, so whatever is reported below is the zone's doing)
+      for (const tag of RETURN_ZONE_TAGS) expect(says(zone('deepWater', tag))).toEqual([]);
+      expect(says(zone('deepWater'))).toEqual(none);
+      expect(says(zone('deepWater', 'gorge'))).toEqual(none);
+      expect(says(zone('killVolume', RETURN_ZONE_TAGS[0]))).toEqual(none);
+      expect(says(zone('deepWater', RETURN_ZONE_TAGS[0]), zone('deepWater'))).toEqual(none);
+      expect(says(zone('deepWater', RETURN_ZONE_TAGS[0]), zone('killVolume'))).toEqual(none);
+    } finally {
+      L.solids.length = solids;
     }
   }, 600_000);
   it('validateLevel reports it: today\'s level unchanged has none; a checkpoint moved onto a flagged pier is rejected', { timeout: 600_000 }, () => {
