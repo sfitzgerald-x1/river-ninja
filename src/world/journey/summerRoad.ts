@@ -49,17 +49,17 @@ export const TOWN_ROAD_ID = 'town-road';
 /** leg 2's drawn paths it stands in for */
 export const OLD_ROAD: readonly string[] = ['forest-road', 'ford', 'forest-road-2', 'forest-flight-1', 'forest-road-3', 'forest-flight-2', 'village-road', 'north-road'];
 
-/** The planks over the brook inside the main gate: up from the rice, then level with the far bank. [z, top] */
-export const BROOK_PLANKS = { x: -22, width: 3.6, tread: 0.5, thick: 0.35, line: [[114, 21.2], [118, 22.45], [128, 23.15]] } as const;
-export function planksTop(z: number): number {
-  const L = BROOK_PLANKS.line;
-  for (let k = 1; k < L.length; k++) if (z <= L[k][0]) return L[k - 1][1] + ((L[k][1] - L[k - 1][1]) * Math.max(0, z - L[k - 1][0])) / (L[k][0] - L[k - 1][0]);
-  return L[L.length - 1][1];
-}
+/** THE STONE BRIDGE over the brook inside the main gate (the user, 2026-12-22: "this bridge inside the fort after the summer maze should be
+ *  more stylish, use cobblestone"): along x -22, the road dead straight past both ends; its ends flush with the banks where these lie level
+ *  across, a low arch walked on 16 treads, closed down to the bed. Parapets and posts stand outside the deck and are slide-off. Drawn by
+ *  World Art from its solids (`brook-arch-*`) */
+export const BROOK_ARCH = { x: -22, z: [118, 126], width: 3.6, treads: 16, crown: 0.6, parapet: { thick: 0.35, h: 0.6, piece: 1 }, post: { side: 0.5, h: 0.95 } } as const;
+/** the deck's height at `u` (0 at the south end, 1 at the north) between the banks' own heights */
+export const brookTop = (h0: number, h1: number, u: number): number => h0 + (h1 - h0) * u + BROOK_ARCH.crown * Math.sin(Math.PI * u);
 
 /** What the road takes away: the lowest rice terrace (it runs over it; the rice camp stands there), and the two farmhouses by the
  *  second gate, whose roofs were steps over its wall (the Journey coder: take the whole group out). A roof that wide cannot shed him:
- *  a slide-off top finds its way off within 2 m. A walled garden stands in the second one's place (summerFights.ts). */
+ *  a slide-off top finds its way off within 2 m. The houses that stand there now are lower on the wall's side of that rule: their roofs shed him in steps (summerFights.ts). */
 export const TOWN_TAKES = { terrace: { x0: -23.6, z0: 89.8, x1: -16.4, z1: 116.2 }, farmhouses: [[-7.5, 134.5], [8, 131]] } as const;
 
 /**
@@ -80,7 +80,7 @@ export function townRoad(level: Level, checks?: { road: { x: number; y: number; 
     level.solids = level.solids.filter((s) => s.group !== body.group);
   }
 
-  const decks = level.solids.filter((q) => ['town-bridge-deck', 'bridge-step', 'bridge'].includes(q.tag ?? '')).map((q) => q.box).sort((p, q) => q.max.y - p.max.y);
+  const decks = level.solids.filter((q) => ['town-bridge-deck', 'brook-arch-deck', 'bridge-step', 'bridge'].includes(q.tag ?? '')).map((q) => q.box).sort((p, q) => q.max.y - p.max.y);
   const h = (x: number, z: number) => {
     const t = level.terrain;
     const u = (x - t.originX) / t.cellSize;

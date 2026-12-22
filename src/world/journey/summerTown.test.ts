@@ -9,8 +9,9 @@ import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { lateBlockProblems } from './lateOrder';
 import { bridgeTop, FALLS_CHERRIES, SUMMER_TOWN, SUMMER_TOWN_ON, tallBoulder, TOWN_TOWERS, type TownGate } from './summerTown';
 import { FALLS_HILL_ON } from '../fallsHill';
+import { HOUSE_GROUPS } from './summerFights';
 import { RING_GROUND_ON } from '../ringGround';
-import { OLD_ROAD, TOWN_ROAD_ID, TOWN_TAKES } from './summerRoad';
+import { OLD_ROAD, TOWN_ROAD, TOWN_ROAD_ID, TOWN_TAKES } from './summerRoad';
 
 const build = (on: boolean, seed = 1, shut: TownGate[] = []): Level => {
   SUMMER_TOWN_ON.on = on;
@@ -19,7 +20,7 @@ const build = (on: boolean, seed = 1, shut: TownGate[] = []): Level => {
   return buildJourney(seed);
 };
 afterEach(() => { SUMMER_TOWN_ON.on = RING_GROUND_ON.on = false; SUMMER_TOWN.shut.clear(); });
-const town = (l: Level): Solid[] => l.solids.filter((s) => s.tag?.startsWith('town-') || (s.group === undefined && s.tag === 'bridge-step'));
+const town = (l: Level): Solid[] => l.solids.filter((s) => s.tag?.startsWith('town-') || s.tag?.startsWith('brook-arch-') || (s.group === undefined && s.tag === 'bridge-step'));
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Where a walker, wader or swimmer gets from `start`: a 0.5 m flood over the real physics (step ≤ 0.45 m up, any drop),
@@ -219,7 +220,7 @@ describe('the walled village (rough version)', () => {
       expect(l.zones.filter((z) => z.tag === 'paddy' && z.box.max.x > T.x0 && z.box.min.x < T.x1 && z.box.max.z > 88 && z.box.min.z < 118).length, 'no rice is left on the lowest terrace').toBe(0);
       const walked = JOURNEY_PARTS.get(l)!.legs.find((q) => q.leg === 2)!.checks.road;
       for (const p of pts) expect(walked.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 0.6)).toBe(true);
-      for (const [fx, fz] of TOWN_TAKES.farmhouses) expect(l.solids.filter((s) => /^(farm-|village-roof|porch)/.test(s.tag ?? '') && Math.hypot((s.box.min.x + s.box.max.x) / 2 - fx, (s.box.min.z + s.box.max.z) / 2 - fz) < 5)).toEqual([]);
+      for (const [fx, fz] of TOWN_TAKES.farmhouses) expect(l.solids.filter((s) => !HOUSE_GROUPS.some((g) => g === s.group) && /^(farm-|village-roof|porch)/.test(s.tag ?? '') && Math.hypot((s.box.min.x + s.box.max.x) / 2 - fx, (s.box.min.z + s.box.max.z) / 2 - fz) < 5)).toEqual([]);
     }, 120_000);
 
   it('cherry trees at the falls cliff: only with the cliff, on the checked spots, none beside a standing trunk (six on seed 1)', () => {
@@ -237,6 +238,24 @@ describe('the walled village (rough version)', () => {
       expect(around[0].top - on.terrain.heights[Math.round((z - on.terrain.originZ) / on.terrain.cellSize) * on.terrain.cols + Math.round((x - on.terrain.originX) / on.terrain.cellSize)]).toBeLessThanOrEqual(2.6);
     }
   }, 120_000);
+
+  it('the stone bridge over the brook: flush with both banks, no step on it, closed below, the road straight on past both ends', () => {
+    for (const seed of [1, 3, 8, 11]) {
+      const l = build(true, seed);
+      const ph = new PhysicsWorld(l);
+      const deck = l.solids.filter((s) => s.tag === 'brook-arch-deck').sort((p, q) => p.box.min.z - q.box.min.z);
+      expect(deck.length).toBe(16);
+      const ends = [[deck[0], 117.95], [deck[15], 126.05]] as const;
+      for (const [q, z] of ends) for (const x of [-23.6, -22, -20.4]) expect(Math.abs(q.box.max.y - ph.terrainHeight(x, z)), `seed ${seed}: the end at z ${z}, x ${x}`).toBeLessThan(0.12);
+      const steps = deck.slice(1).map((q, k) => Math.abs(q.box.max.y - deck[k].box.max.y));
+      expect(Math.max(...steps)).toBeLessThan(0.16);
+      for (const q of deck) expect(q.box.min.y).toBeLessThan(ph.terrainHeight(-22, (q.box.min.z + q.box.max.z) / 2));
+      const over = Math.max(...deck.map((q) => q.box.max.y));
+      expect(over).toBeLessThan(24.5);
+      console.log(`BROOK ARCH seed ${seed}: ends ${deck[0].box.max.y.toFixed(2)} and ${deck[15].box.max.y.toFixed(2)}, top ${over.toFixed(2)}, highest step ${Math.max(...steps).toFixed(3)} m`);
+    }
+    expect(TOWN_ROAD.filter(([x, z]) => x < -15 && x > -25 && z > 115 && z < 128).every(([x]) => Math.abs(x + 22) < 0.05)).toBe(true);
+  }, 240_000);
 
   it('town pieces are found by the helper (tags are what the renderer reads)', () => {
     const t = new Set(town(build(true, 1, ['main', 'exit'])).map((s) => s.tag));

@@ -20,8 +20,8 @@
 import { box3, type Box3 } from '../../core/math';
 import type { Solid, SolidMaterial } from '../../core/contract';
 import { Parts } from './kit';
-import { townFights } from './summerFights';
-import { BROOK_PLANKS, planksTop, TOWN_ROAD } from './summerRoad';
+import { HOUSE_GROUPS, townFights } from './summerFights';
+import { BROOK_ARCH, brookTop, TOWN_ROAD } from './summerRoad';
 import { FALLS_HILL_ON } from '../fallsHill';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import type { JourneyCtx, LegStructures, SolidSpec } from './types';
@@ -133,7 +133,7 @@ export const TOWN_TOWERS: { key: string; x: number; z: number; top: number }[] =
 
 export function journeySummerTown(ctx: JourneyCtx): LegStructures {
   const S = SUMMER_TOWN;
-  const P = new Parts(ctx.terrain, 2, 0);
+  const P = new Parts(ctx.terrain, 2, HOUSE_GROUPS[0]); // (its groups are the three houses': the drawing sorts roofs by them)
   const g = 590; // one group for the whole ring, so the renderers can treat it as one structure
   const h = S.thick / 2;
   /** the lowest ground under a footprint, every 0.25 m (the wall's foot goes under it: no gap at a dip) */
@@ -252,19 +252,30 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
     P.clear(x - 3.4, z - 3.4, x + 3.4, z + 3.4, { trees: false, undergrowth: false, zones: false, rocks: true });
   }
   {
-    const Q = BROOK_PLANKS;
+    const Q = BROOK_ARCH;
+    const [z0, z1] = Q.z;
     const [x0, x1] = [Q.x - Q.width / 2, Q.x + Q.width / 2];
-    const z1 = Q.line[Q.line.length - 1][0];
-    for (let z: number = Q.line[0][0], k = 0; z < z1 - 1e-6; z += Q.tread, k++) {
-      const top = planksTop(z + Q.tread / 2);
-      P.solid(box3(x0, top - Q.thick, z, x1, top, z + Q.tread), 'wood', { tag: 'bridge-step', key: `town-brook-plank-${k}` });
+    const [h0, h1] = [P.hf.height(Q.x, z0), P.hf.height(Q.x, z1)];
+    const tread = (z1 - z0) / Q.treads;
+    const at = (z: number) => brookTop(h0, h1, (z - z0) / (z1 - z0));
+    const put = (b: Box3, tag: string, key: string, slide: boolean) => { const q = P.solid(b, 'stone', { tag, key }); if (slide) q.slideTop = true; };
+    for (let k = 0; k < Q.treads; k++) {
+      const z = z0 + k * tread;
+      // (the first and the last lie exactly level with the ground; each goes down through the bed: no hollow to be caught in)
+      put(box3(x0, P.range(x0, z, x1, z + tread).min - 0.4, z, x1, brookTop(h0, h1, k / (Q.treads - 1)), z + tread), 'brook-arch-deck', `brook-arch-tread-${k}`, false);
     }
-    // (and down to the far bank where it lies lower: each step no higher than the walker's)
-    let top = planksTop(z1);
-    for (let k = 0, z: number = z1; k < 6 && top - P.range(x0, z, x1, z + 0.6).min > 0.3; k++, z += 0.6) {
-      top -= 0.2;
-      P.solid(box3(x0, P.range(x0, z, x1, z + 0.6).min - 0.3, z, x1, top, z + 0.6), 'wood', { tag: 'bridge-step', key: `town-brook-step-${k}` });
+    for (const [i, side] of [-1, 1].entries()) {
+      const face = side < 0 ? x0 : x1;
+      const span = (w: number): [number, number] => (side < 0 ? [face - w, face] : [face, face + w]);
+      const [a0, a1] = span(Q.parapet.thick);
+      for (let z: number = z0, k = 0; z < z1 - 1e-6; z += Q.parapet.piece, k++) {
+        const zb = Math.min(z + Q.parapet.piece, z1);
+        put(box3(a0, P.range(a0, z, a1, zb).min - 0.4, z, a1, Math.max(at(z), at(zb)) + Q.parapet.h, zb), 'brook-arch-rail', `brook-arch-rail-${i}-${k}`, true);
+      }
+      const [b0, b1] = span(Q.post.side);
+      for (const [j, z] of [z0, z1 - Q.post.side].entries()) put(box3(b0, P.range(b0, z, b1, z + Q.post.side).min - 0.4, z, b1, at(j ? z1 : z0) + Q.post.h, z + Q.post.side), 'brook-arch-post', `brook-arch-post-${i}-${j}`, true); // (their outer faces at the bridge's ends)
     }
+    P.clear(x0 - 1.8, z0 - 2.5, x1 + 1.8, z1 + 2.5, { trees: true, undergrowth: true, zones: false, rocks: true });
   }
 
   townFights(P);

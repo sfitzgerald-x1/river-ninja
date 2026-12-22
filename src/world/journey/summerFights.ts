@@ -1,7 +1,7 @@
 // THE WALLED VILLAGE's FIGHTS (summerTown.ts; the Mechanics Lead's list, 2026-12-22): nine who count for the second gate, in three
 // fights that never join. The rice camp just inside the main gate (three bandits by a fire, an archer on a low stand the player
 // can climb); the village squad among the houses (leg 2's own 2005, 2007 and archer 2008, with 2010 at the brook bridge); and the
-// berserker ALONE on the square before the second gate, behind a screen, so the village does not start with him by accident.
+// berserker ALONE on the square before the second gate, behind two houses, so the village does not start with him by accident.
 // Every id is explicit and new; 2002, 2003, 2006 and 2009 leave and stay unused.
 import { box3, yawOf } from '../../core/math';
 import type { Level } from '../../core/contract';
@@ -12,23 +12,36 @@ import { feet, fightGround } from './leg2';
 export const TOWN_FIGHTS = {
   /** the first group of ours (`late` in leg4.ts counts up from it: the rice camp, then the berserker) */
   group: 205,
-  camp: { fire: [-19.6, 102.8], bandits: [{ id: 2020, at: [-18.3, 104.6], sit: true }, { id: 2021, at: [-18.3, 101], sit: true }, { id: 2022, at: [-23.5, 108], sit: false }], archer: { id: 2023, at: [-16, 97] }, stand: { half: 1.1, h: 2 } },
+  /** on the brook's south bank, at the foot of the stone bridge (7 m further north than at first: the Mechanics Lead, 2026-12-22, so that the
+   *  sorcerer on the bridge house's roof has its ground in reach). `archer` holds his place in the group until his class is on main */
+  camp: { fire: [-19.6, 109.8], bandits: [{ id: 2020, at: [-18.3, 111.6], sit: true }, { id: 2021, at: [-18.3, 108], sit: true }, { id: 2022, at: [-22.8, 106.4], sit: false }], archer: { id: 2023, at: [-16, 103.6] }, stand: { half: 1.1, h: 2 } },
+  /** THE SORCERER's PLACE (the user: "Put a sorceror on the roof closest to the path"): in the air over the bridge house's south slope */
+  /** (`yaw`: 28° off south toward the bridge: both its ends and the camp lie within his 50° either way, the lane behind him does not;
+   *  `ground`: the point on the camp his fighting ground is measured from) */
+  sorcerer: { at: [-13.75, 130], over: 0.5, yaw: -2.653, ground: [-14, 107], takesThePlaceOf: 2023 },
   /** taken out for good; and 2010, who joins the village squad (group 202) by the brook bridge */
   out: [2002, 2003, 2006, 2009],
   bridgeGuard: { id: 2010, at: [34.3, 111.6], group: 202 },
-  /** the berserker's square, 12 × 12 m; a rush from his post ends on the screen or on a tree (that stuns him) */
+  /** the berserker's square, 12 × 12 m; a rush from his post ends on the houses or on a tree (that stuns him) */
   duel: { id: 2024, at: [-8, 144.2], trees: [[-0.6, 140.2], [-8.5, 152.8]] },
-  /** the screen: a plastered village wall, L-shaped, its gap at the north by the second gate. A sight screen, no lock */
-  screen: { x: -18.5, z0: 127.5, z1: 144.2, x1: -11, thick: 0.6, h: 2.5 },
-  /** the kitchen garden where the second farmhouse stood: low plastered walls and fruit trees, a gap in each long side. It keeps the
-   *  village squad and the berserker out of each other's sight; nothing on it can be stood on */
-  garden: { x0: 3, z0: 127.8, x1: 13, z1: 135.6, gap: 2.4, trees: [[6, 130], [10.2, 133.4]] },
+  /** THREE HOUSES (the user, 2026-12-22, of the walled plots that stood here: "dont make these stone gardens, just remove them and replace with
+   *  houses"), in the hamlet's own kit. The first faces the stone bridge, the second stands by the lane behind it: together they hide the
+   *  berserker from the lane and the rice camp; the third keeps the village squad and the berserker out of each other's sight. [name, tag, x, z, along its door face, deep, walls, door] */
+  houses: [
+{ name: 'bridge house', tag: 'farm-tile', x: -13.75, z: 131.9, w: 9.5, d: 4.4, h: 2.7, door: '-z' },
+    { name: 'lane house', tag: 'farm-thatch', x: -16.4, z: 140, w: 7, d: 4.4, h: 2.7, door: '-x' },
+    { name: 'field house', tag: 'farm-thatch', x: 8, z: 131.4, w: 9, d: 5.4, h: 2.7, door: '+z' },
+  ],
+  floorTop: 24.45,
   /** resume shrines, moved in place (their ids and order stay): the Hamlet shrine to the trail before the bridge, the cliff road's
    *  checkpoint a shrine now, just past the second gate. None inside */
   shrines: { outside: { was: 'Hamlet shrine', name: 'River shrine', at: [-58.5, 115.5], toward: [-60, 127] }, past: { was: 'cliff road', name: 'Cliff road shrine', at: [-28.5, 153], toward: [-31, 159.5] } },
 } as const;
 
-/** The camp, the screen and the trees, as parts of the village's late structure. */
+/** the groups of the three houses (590 and 591 are the ring's and its bridge's) */
+export const HOUSE_GROUPS = [592, 593, 594] as const;
+
+/** The camp, the houses and the trees, as parts of the village's late structure. */
 export function townFights(P: Parts): void {
   const F = TOWN_FIGHTS;
   const th = (x: number, z: number) => P.hf.height(x, z);
@@ -47,27 +60,20 @@ export function townFights(P: Parts): void {
     ],
   });
 
-  // the berserker's square and its screen (he himself comes with his class)
+  // the berserker's square (he himself comes with his class) and the houses that hide him
   fightGround(P, 'berserker', [F.duel.at[0], F.duel.at[1]]);
-  const Q = F.screen;
-  const h = Q.thick / 2;
-  const wall = (x0: number, z0: number, x1: number, z1: number, key: string) => {
-    const r = P.range(x0, z0, x1, z1);
-    P.solid(box3(x0, r.min - 0.5, z0, x1, r.max + Q.h, z1), 'plaster', { tag: 'village-screen', key }).slideTop = true;
-    P.clear(x0 - 1.5, z0 - 1.5, x1 + 1.5, z1 + 1.5, { trees: true, undergrowth: true, zones: false, rocks: true });
-  };
-  wall(Q.x - h, Q.z0 - h, Q.x + h, Q.z1, 'screen-long');
-  wall(Q.x + h, Q.z0 - h, Q.x1, Q.z0 + h, 'screen-short');
-  const G = F.garden;
-  const mid = (G.x0 + G.x1) / 2;
-  // (the long sides' gaps lie at opposite ends: no line runs through both)
-  wall(G.x0, G.z0, G.x1 - G.gap, G.z0 + Q.thick, 'garden-south');
-  wall(G.x0 + G.gap, G.z1 - Q.thick, G.x1, G.z1, 'garden-north');
-  wall(G.x0, G.z0 + Q.thick, G.x0 + Q.thick, G.z1 - Q.thick, 'garden-west');
-  wall(G.x1 - Q.thick, G.z0 + Q.thick, G.x1, G.z1 - Q.thick, 'garden-east');
-  P.clear(G.x0, G.z0, G.x1, G.z1, { trees: true, undergrowth: true, zones: true, rocks: true });
-  P.decor('stoneLantern', mid, G.z0 + 3.4, { scale: 0.9, tag: 'village-lamp' });
-  for (const [k, [x, z]] of [...F.duel.trees, ...G.trees].entries()) {
+  // (their roofs shed him: a place to stand up there would be a step over the second gate's wall. The courses are steps in the model of a
+  // sloping roof; from wherever he comes down on one it is at most 0.83 m to that course's own edge, and so on down to the eaves)
+  for (const q of F.houses) {
+    const b = P.house(q.name, q.tag, q.x, q.z, q.w, q.d, q.h, q.door);
+    for (const r of P.out.solids) {
+      if (r.group !== b.group) continue;
+      if (r.tag === 'village-roof') r.slideTop = true;
+      // (8.2 m under the river side's wall and more: no floor by the gates over `floorTop`)
+      if (r.tag === 'porch') r.box.max.y = Math.min(r.box.max.y, F.floorTop);
+    }
+  }
+  for (const [k, [x, z]] of F.duel.trees.entries()) {
     const seed = 6011 + k * 41;
     const r = trunkBaseRadius('maple', 1.35, seed)!;
     const y = th(x, z);

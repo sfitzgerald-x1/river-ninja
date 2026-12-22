@@ -21,7 +21,13 @@ export const SLIDE_TOP_REST = 0.05;
 /** Wider flagged caps allowed by AUTHORED PIECE IDENTITY. Empty until the palace's pieces exist (the pagoda's roofs 2–5 and its
  *  finial; the forecourt bell's dome): each entry names the piece, why it is not a place to stand, and how the level's own
  *  records identify that exact piece. */
-export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, level: Level) => boolean }[] = [];
+export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, level: Level) => boolean }[] = [
+  {
+    name: "the walled village's three houses by the stone bridge: their tiled roofs",
+    why: 'a sloping roof in five steps: from any place he can come down on a course it is at most 0.83 m to its own edge (summerHouses.test.ts)',
+    is: (s) => s.tag === 'village-roof' && s.leg === 2 && s.group !== undefined && s.group >= 592 && s.group <= 594,
+  },
+];
 
 const planWidth = (s: Solid): number => Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
 
