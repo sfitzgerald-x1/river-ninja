@@ -3,7 +3,7 @@ import type { Decor, Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { WalkingPaths } from './paths';
-import { gateLeaves } from './gateLeaves';
+import { bridgeWindGap, gateLeaves } from './gateLeaves';
 import { sakuraCamp } from './campfire';
 import { snowAt } from '../../core/snow';
 
@@ -36,7 +36,8 @@ function canopy(decor:readonly Decor[]) {
 const spray = 84, capacity = 32;
 export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths), camp = sakuraCamp(level.decor)) {
   const ground = new Heightfield(level.terrain);
-  const clusters = gateLeaves(level, ground);
+  const overDeck = bridgeWindGap(level);
+  const clusters = gateLeaves(level, ground, overDeck);
   for (const { kind, pos, scale, seed, tag } of canopy(level.decor)) {
     // VFX owns snowfall. Summer hardwoods keep their leaves.
     if ((kind==='maple' && tag?.split(' ').includes('summer')) || snowAt(level,pos.y)>0) continue;
@@ -78,7 +79,7 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
         height, n.x, n.y, y,
         n.z, species===1 ? r.range(.075,.128) : r.range(.11,.175), r.next(), z,
         species,glade?1:0,0,1);
-      if (air || !paths.overlaps(x,z,m.elements[0])) m.toArray(buf, 16*used++);
+      if ((air || !paths.overlaps(x,z,m.elements[0])) && !overDeck?.(m.elements)) m.toArray(buf, 16*used++);
     }
     const cluster = {pos,buf:buf.subarray(0,16*used)};
     if(sakura) clusters.unshift(cluster);

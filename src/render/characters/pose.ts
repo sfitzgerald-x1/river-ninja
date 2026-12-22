@@ -4,6 +4,7 @@ import { Guard } from './guard';
 import { TempleDraw } from './draw';
 import { PlayerAbilities } from './abilities';
 import { CampSeat } from './camp';
+import { BerserkerPose } from './berserkerPose';
 import { GroundFit } from './ground';
 import { DeathFall } from './fall';
 import { UpperBlend } from './upper';
@@ -294,6 +295,7 @@ export class Rig {
   readonly matrices: T.Matrix4[];
   readonly sorcerer?: Sorcerer;
   readonly wisp?: Wisp;
+  private berserker?: BerserkerPose;
   yaw = 0;
   drawn = false;
   constructor(
@@ -330,14 +332,20 @@ export class Rig {
       this.abilities = new PlayerAbilities(this.nodes);
       this.fall = new DeathFall(body.geometry, geometry);
     }
-    if (variant === 'bandit') this.seat = new CampSeat();
+    if (variant === 'berserker') {
+      this.berserker = new BerserkerPose();
+      this.scale = 1.012;
+      this.nodes.upperarm_l.scale.setScalar(1.075);
+      this.nodes.upperarm_r.scale.setScalar(1.075);
+    }
+    if (variant === 'bandit' || this.berserker) this.seat = new CampSeat();
     if (variant === 'banditKing') this.king = new KingStep();
     if (variant === 'heavy') {
       this.scale = 1.099;
       this.heavy = new Heavy(this.nodes);
       this.nodes.upperarm_l.scale.setScalar(1.1);
       this.nodes.upperarm_r.scale.setScalar(1.1);
-    } else if (!this.boss && !this.wisp) this.motion = new Motion(this.nodes);
+    } else if (!this.boss && !this.wisp && !this.berserker) this.motion = new Motion(this.nodes);
     this.blend = body.skeleton.bones.map((bone) => ({
       bone,
       from: new T.Quaternion(),
@@ -442,6 +450,7 @@ export class Rig {
     )
       return 'Idle_Loop';
     if (this.king && a !== 'dead') return 'Idle_Loop';
+    if (this.berserker?.fighting(a)) return 'Idle_Loop';
     if (a === 'rush' || (a === 'windup' && v.telegraph === 'rush')) return 'Sword_Dash';
     if (a === 'levitate' || (a === 'cast' && !throwing(v))) return 'Idle_Loop';
     if (a === 'shadowStep') return 'Sword_Aerial_B';
@@ -1101,6 +1110,7 @@ export class Rig {
   }
   releaseFootLocks() {
     this.contacts.releaseFootLocks();
+    this.berserker?.releaseFootLocks();
   }
   pose(view: CharacterView, dt: number, clothDt = dt, time?: number) {
     if (this.wisp) {
@@ -1110,7 +1120,7 @@ export class Rig {
       return;
     }
     const v = this.abilities?.base(view) ?? view;
-    if ((this.variant === 'shogun' || this.king) && this.heldStep(v, dt)) return;
+    if ((this.variant === 'shogun' || this.king || this.berserker) && this.heldStep(v, dt)) return;
     // A repeated hit-stop sample must not spend another frame of catch-up.
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
@@ -1198,7 +1208,7 @@ export class Rig {
         armed.has(a) ||
         this.boss ||
         !!this.heavy ||
-        (this.variant === 'bandit' && !swept) ||
+        ((this.variant === 'bandit' || this.berserker !== undefined) && !swept) ||
         a === 'sit' ||
         a === 'standUp' ||
         a === 'rush' ||
@@ -1259,6 +1269,18 @@ export class Rig {
     // Stow the sheath along the thigh rather than sticking out of the river.
     this.parts.sash.rotation.x = a === 'swim' ? -1.52 : -0.26;
     this.scene.updateMatrixWorld(true);
+    if (this.berserker?.fighting(a)) {
+      // A wounded idle already saved the unmodified spine before its sag.
+      if (!this.restoreTorso) {
+        this.chestRest.copy(this.nodes.spine_01.quaternion);
+        this.headRest.copy(this.nodes.Head.quaternion);
+        this.restoreTorso = true;
+      }
+      this.berserker.pose(v, this, this.contacts, dt);
+      this.berserker.ties(this, false);
+      this.ground?.reset();
+      return;
+    }
     if (this.heavy && this.drawn) {
       this.heavy.pose(v, this, this.contacts, dt);
       return;
@@ -1403,7 +1425,9 @@ export class Rig {
       this.bow ??= new Bow();
       if (!fitting || !this.ground) this.bow.pose(v, this.parts);
     }
-    if (a === 'finisher') (this.disciplines ??= new Disciplines()).finishCut(v, this, this.contacts);
+    if (this.berserker) {
+      if (!fitting) this.berserker.rest(v, this, dt);
+    } else if (a === 'finisher') (this.disciplines ??= new Disciplines()).finishCut(v, this, this.contacts);
     else if (
       (this.boss && (this.variant || this.guard)) ||
       (this.variant === 'bandit' && a !== 'finished') ||
@@ -1506,6 +1530,7 @@ export class Rig {
     // GroundFit can refresh the skeleton and hide the old sword socket.
     // Attach the open palm and the hem to the final, fitted pose.
     this.sorcerer?.advance(this, v, this.contacts, dt);
+    if (this.berserker && fitting) this.berserker.rest(v, this, dt);
     this.guard?.remember(v, this.scene, this.nodes, this.yaw);
   }
 

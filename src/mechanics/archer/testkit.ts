@@ -12,6 +12,7 @@ import { createHeavy } from '../heavy';
 import { createPhantom } from '../phantom';
 import { createPlayer } from '../player';
 import { createBandit } from '../bandit';
+import { createBerserker } from '../berserker';
 import { createSorcerer } from '../sorcerer';
 import type { EnemyActor, EnemyFactory } from '../shared/enemy';
 import type { PlayerActor } from '../shared/player';
@@ -32,7 +33,7 @@ export const bladeSpawn = (id: number, pos: Vec3, yaw: number, extra: Partial<En
  *  authored class — the type fails to compile if a new NinjaClass is added without its constructor here, so a class can no
  *  longer fall back to a blade ninja unseen (#455: authored bandits came out as blades). ('wisp' is never a level spawn:
  *  the game rejects one.) */
-export const ROSTER: Record<Exclude<NinjaClass, 'wisp'>, EnemyFactory> = { blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, sorcerer: createSorcerer };
+export const ROSTER: Record<Exclude<NinjaClass, 'wisp'>, EnemyFactory> = { blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker, sorcerer: createSorcerer };
 /** THE STRICT FACTORY (Sol, #463): a ninja spawn of a class in ROSTER is made by its own constructor; `class` omitted is a
  *  blade (the game's default). Anything else THROWS — an unsupported class (a 'wisp': the game rejects one) or a BOSS
  *  (`kind` other than 'ninja', or a `boss` field) — never a silent blade ninja. Used by `factory`, `arena` and the
