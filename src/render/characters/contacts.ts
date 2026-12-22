@@ -61,6 +61,12 @@ export class Contacts {
   get sink() {
     return this.steps?.sink ?? 0;
   }
+  releaseFootLocks() {
+    for (const foot of this.stance) {
+      foot.lock = foot.braking = foot.outgoing = false;
+      foot.step = 0;
+    }
+  }
   // Plant in world XZ, never in the actor's turning frame. Keep the authored
   // vertical roll of the shoe; release on lift, teleport or an unreachable step.
   plant(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, active: boolean, fade: number, dt: number) {
@@ -103,12 +109,7 @@ export class Contacts {
     travel: number,
   ) {
     this.moving = active && travel <= 1 && (travel > 1e-10 || this.moving);
-    if (!this.moving) {
-      this.stance[0].lock = this.stance[1].lock = false;
-      this.stance[0].step = this.stance[1].step = 0;
-      this.stance[0].outgoing = this.stance[1].outgoing = false;
-      return;
-    }
+    if (!this.moving) return this.releaseFootLocks();
     const cos = Math.cos(yaw),
       sin = Math.sin(yaw);
     // A walk has no flight phase. Transfer the trailing shoe into the clip
