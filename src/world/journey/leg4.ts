@@ -594,9 +594,11 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // (one feature with its ground: built only with the fortress ground's late edit — `FORTRESS_GROUND_ON`, as the loop with its)
   if (FORTRESS_GROUND_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFortress(ctx), ninja: FORTRESS.ninja, group: FORTRESS.group }];
   // THE GATES' WOOD (leg 3's: the user's "more trees and foliage" round the thousand gates), LAST of all: no id moves (leg3.ts)
-  if (GATES_WOOD_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGatesWood(ctx), ninja: 0, group: 0 }];
+  const wood = journeyGatesWood(ctx);
+  if (GATES_WOOD_ON.on) P.out.late = [...(P.out.late ?? []), { structures: wood, ninja: 0, group: 0 }];
   // THE FAR BANK (leg 3's: every way round the gates' road is thick growth), after the gates' wood: no id moves (farBank.ts)
-  if (FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFarBank(ctx, (P.out.late ?? []).map((a) => a.structures)), ninja: FAR_BANK.ninja, group: FAR_BANK.group }];
+  // (its trees keep off the wood's whether the wood is switched on or not: neither planting depends on the other's switch)
+  if (FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFarBank(ctx, [...(P.out.late ?? []).map((a) => a.structures), wood]), ninja: FAR_BANK.ninja, group: FAR_BANK.group }];
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });

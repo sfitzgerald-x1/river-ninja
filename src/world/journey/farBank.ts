@@ -42,10 +42,13 @@ export const FAR_BANK = {
     ends: [[[109, 292], [113, 296], [117, 303]], [[109, 364], [113, 366], [118, 373]], [[97, 384], [93, 389], [93, 396]]] as XZ[][],
     straight: { x: 90, z0: 336, z1: 348 },
   },
-  /** trees: closest two trunks (centre to centre), bark to any other solid, off the trail's line, off the water; the steepest ground */
-  tree: { space: 2.9, gap: 1.6, trail: 2.2, water: 1.6, slope: 40, rim: 2, maple: [1.25, 1.65] as XZ, pine: [1.1, 1.5] as XZ },
-  /** undergrowth: a piece per cell this wide (the hillside, seen from afar only, is thinner) */
-  under: { cell: 1.5, hillCell: 2.6, trail: 1.5 },
+  /** trees: closest two trunks (centre to centre, and never under `gap` + 5 cm bark to bark), bark to any other solid, off the trail's line, off the water; the steepest ground */
+  tree: { space: 2.4, gap: 1.6, trail: 2.2, water: 1.6, slope: 45, rim: 2, maple: [1.25, 1.65] as XZ, pine: [1.1, 1.5] as XZ },
+  /** tall scrub where a tree is refused: off the trail by, its size */
+  scrub: { trail: 5, scale: [0.9, 1.3] as XZ },
+  /** undergrowth: a piece per cell this wide (the hillside, seen from afar only, is thinner); within `low` m of
+   *  the trail's line only ferns, so the way ahead reads */
+  under: { cell: 1.5, hillCell: 2.6, trail: 1.6, low: 4.6 },
   /** a dense box's top over the highest ground under it, and over any rock a player could jump from inside it (his feet reach 3.83 m) */
   top: { ground: 5.5, rock: 4.4 },
 } as const;
@@ -57,21 +60,23 @@ export const FAR_BANK = {
 export const FAR_BANK_DENSE: readonly (readonly [number, number, number, number])[] = [
   [59, 264, 119, 280], [60, 264, 120, 281], [60, 264, 66, 282], [68, 264, 126, 282], [72, 264, 126, 283], [76, 264, 87, 284], [98, 264, 126, 284], [101, 264, 126, 286],
   [103, 264, 126, 287], [107, 264, 126, 290], [109, 264, 126, 292], [113, 264, 126, 295], [116, 264, 126, 299], [117, 264, 126, 301], [58, 268, 118, 278], [56, 269, 116, 274],
-  [57, 269, 117, 276], [119, 282, 126, 342], [65, 285, 71, 289], [66, 286, 75, 291], [89, 286, 97, 309], [68, 287, 99, 307], [75, 287, 94, 310], [75, 287, 83, 314],
-  [75, 287, 87, 311], [76, 287, 80, 321], [76, 287, 81, 317], [-44, 288, 5, 337], [-44, 289, 6, 336], [68, 289, 102, 305], [-44, 290, 8, 334], [46, 290, 57, 340],
-  [68, 290, 104, 304], [45, 291, 58, 338], [68, 291, 105, 303], [45, 293, 61, 338], [46, 293, 106, 302], [47, 293, 107, 300], [63, 293, 100, 307], [110, 300, 114, 360],
-  [-44, 301, 10, 332], [-44, 302, 11, 331], [-44, 302, 12, 328], [109, 302, 115, 362], [-44, 303, 13, 326], [45, 303, 62, 338], [-44, 304, 14, 323], [108, 304, 116, 361],
-  [109, 305, 126, 363], [110, 305, 126, 364], [106, 306, 126, 358], [114, 306, 126, 366], [104, 307, 126, 356], [57, 308, 63, 346], [101, 309, 126, 356], [117, 310, 126, 370],
-  [98, 311, 126, 355], [96, 312, 126, 355], [88, 313, 126, 330], [90, 313, 126, 333], [86, 314, 126, 328], [85, 315, 126, 327], [48, 316, 64, 342], [50, 316, 64, 343],
-  [55, 316, 64, 345], [84, 316, 126, 325], [-44, 317, 4, 377], [76, 323, 81, 376], [66, 324, 81, 338], [65, 326, 82, 338], [75, 329, 84, 376], [45, 334, 84, 338],
+  [57, 269, 117, 276], [119, 282, 126, 342], [35, 283, 45, 288], [36, 283, 45, 291], [37, 284, 51, 294], [38, 284, 51, 300], [65, 285, 71, 289], [38, 286, 53, 300],
+  [66, 286, 75, 291], [89, 286, 97, 309], [68, 287, 99, 307], [75, 287, 94, 310], [75, 287, 83, 314], [75, 287, 87, 311], [76, 287, 80, 321], [76, 287, 81, 317],
+  [-44, 288, 5, 337], [39, 288, 55, 322], [-44, 289, 6, 336], [68, 289, 102, 305], [-44, 290, 8, 334], [51, 290, 57, 347], [68, 290, 104, 304], [68, 291, 105, 303],
+  [40, 293, 61, 327], [46, 293, 106, 302], [47, 293, 107, 300], [63, 293, 100, 307], [110, 300, 114, 360], [-44, 301, 10, 332], [-44, 302, 11, 331], [-44, 302, 12, 328],
+  [109, 302, 115, 362], [-44, 303, 13, 326], [51, 303, 62, 347], [-44, 304, 14, 323], [108, 304, 116, 361], [109, 305, 126, 363], [110, 305, 126, 364], [106, 306, 126, 358],
+  [114, 306, 126, 366], [104, 307, 126, 356], [41, 308, 63, 330], [43, 308, 63, 334], [101, 309, 126, 356], [117, 310, 126, 370], [98, 311, 126, 355], [96, 312, 126, 355],
+  [88, 313, 126, 330], [90, 313, 126, 333], [86, 314, 126, 328], [85, 315, 126, 327], [44, 316, 64, 336], [46, 316, 64, 340], [48, 316, 64, 343], [49, 316, 64, 345],
+  [51, 316, 64, 347], [84, 316, 126, 325], [-44, 317, 4, 377], [76, 323, 81, 376], [66, 324, 81, 338], [65, 326, 82, 338], [75, 329, 84, 376], [45, 334, 84, 338],
   [-44, 339, 6, 389], [74, 339, 84, 361], [-44, 341, 8, 389], [-44, 343, 10, 389], [-44, 345, 13, 389], [73, 347, 84, 357], [-44, 348, 16, 389], [120, 348, 126, 408],
   [12, 351, 19, 396], [75, 351, 90, 373], [81, 351, 88, 379], [82, 351, 88, 395], [-40, 352, 20, 389], [8, 352, 20, 392], [11, 352, 20, 395], [58, 354, 63, 365],
-  [75, 354, 92, 371], [57, 356, 64, 365], [75, 357, 95, 370], [75, 358, 98, 369], [75, 359, 103, 369], [75, 361, 105, 368], [62, 362, 104, 369], [62, 362, 92, 371],
-  [62, 362, 106, 367], [63, 362, 67, 386], [68, 362, 89, 374], [69, 362, 89, 376], [109, 368, 113, 389], [108, 369, 114, 387], [107, 370, 114, 386], [105, 371, 115, 384],
-  [63, 372, 68, 386], [102, 372, 116, 383], [94, 373, 116, 381], [92, 374, 117, 380], [100, 375, 126, 383], [110, 375, 126, 427], [63, 377, 70, 386], [82, 378, 89, 395],
-  [64, 380, 71, 390], [73, 381, 90, 395], [84, 382, 91, 399], [85, 382, 91, 409], [65, 383, 72, 394], [73, 383, 92, 391], [66, 387, 91, 395], [66, 387, 74, 396],
-  [100, 387, 105, 414], [99, 388, 106, 412], [95, 389, 106, 412], [95, 390, 107, 409], [86, 398, 105, 413], [87, 398, 105, 414], [89, 398, 104, 415], [91, 398, 102, 416],
-  [109, 410, 126, 427], [108, 413, 126, 427], [106, 416, 126, 427], [103, 418, 126, 427], [88, 419, 92, 424], [99, 419, 126, 427], [89, 420, 126, 427],
+  [75, 354, 92, 371], [57, 356, 64, 365], [75, 357, 95, 370], [75, 358, 98, 369], [75, 359, 103, 369], [56, 361, 65, 365], [75, 361, 105, 368], [62, 362, 104, 369],
+  [62, 362, 92, 371], [62, 362, 106, 367], [63, 362, 67, 386], [68, 362, 89, 374], [69, 362, 89, 376], [109, 368, 113, 389], [108, 369, 114, 387], [107, 370, 114, 386],
+  [105, 371, 115, 384], [63, 372, 68, 386], [102, 372, 116, 383], [94, 373, 116, 381], [92, 374, 117, 380], [100, 375, 126, 383], [110, 375, 126, 427], [63, 377, 70, 386],
+  [82, 378, 89, 395], [64, 380, 71, 390], [73, 381, 90, 395], [84, 382, 91, 399], [85, 382, 91, 409], [65, 383, 72, 394], [73, 383, 92, 391], [66, 387, 91, 395],
+  [66, 387, 74, 396], [100, 387, 105, 414], [99, 388, 106, 412], [95, 389, 106, 412], [95, 390, 107, 409], [86, 398, 105, 413], [87, 398, 105, 414], [89, 398, 104, 415],
+  [91, 398, 102, 416], [93, 398, 98, 417], [109, 410, 126, 427], [108, 413, 126, 427], [106, 416, 126, 427], [103, 418, 126, 427], [88, 419, 92, 424], [99, 419, 126, 427],
+  [89, 420, 126, 427],
 ];
 
 /** the trail's lines, smoothed: the main way, then its blind ends (each from the nearest point of the main way) */
@@ -158,17 +163,27 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
       if (grows(t.x, t.z)) throws.push(t);
     }
   throws.sort((p, q) => p.k - q.k);
-  const cell = new Map<number, XZ[]>();
+  const cell = new Map<number, [number, number, number][]>();
   const key = (x: number, z: number) => (Math.floor(x / 3) + 100) * 1000 + Math.floor(z / 3);
-  const crowded = (x: number, z: number) => {
-    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if ((cell.get(key(x + i * 3, z + j * 3)) ?? []).some((q) => Math.hypot(q[0] - x, q[1] - z) < W.space)) return true;
+  const crowded = (x: number, z: number, r: number) => {
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if ((cell.get(key(x + i * 3, z + j * 3)) ?? []).some((q) => Math.hypot(q[0] - x, q[1] - z) < Math.max(W.space, q[2] + r + W.gap + 0.05))) return true;
     return false;
   };
-  const count = { maples: 0, pines: 0, under: 0, reeds: 0 };
+  const count = { maples: 0, pines: 0, scrub: 0, under: 0, reeds: 0, refused: {} as Record<string, number> };
+  // (which rule refused a spot, and where: the far bank or the road's side)
+  // TALL SCRUB in its place (as in the approved gates' wood: decor, no collider, no perch), away from the trail and the water, so a
+  // bank where no trunk may stand still reads as wood
+  const no = (why: string, x: number, z: number, yaw: number, k: number) => {
+    if (offTrail(x, z) > F.scrub.trail && slope(x, z) <= 45 && !wet(x, z, 1)) {
+      P.decor('maple', x, z, { yaw, scale: r3(F.scrub.scale[0] + (F.scrub.scale[1] - F.scrub.scale[0]) * k), tag: 'shrub' });
+      count.scrub++;
+    }
+    const key = `${far(x, z) ? 'far' : 'near'} ${why}`;
+    count.refused[key] = (count.refused[key] ?? 0) + 1;
+  };
   for (const t of throws) {
     const { x, z } = t;
-    if (offTrail(x, z) < W.trail || crowded(x, z)) continue;
-    cell.set(key(x, z), [...(cell.get(key(x, z)) ?? []), [x, z]]);
+    if (offTrail(x, z) < W.trail) continue;
     // maples by the water, pines up the slope
     const up = far(x, z) ? Math.max(0, Math.min(1, (x - mid(z) - 8) / 28)) : 0.35;
     const kind = t.a < 0.22 + 0.4 * up ? ('pine' as const) : ('maple' as const);
@@ -181,11 +196,14 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
       if (kind === 'pine' ? h % 2 === 0 : (h >>> 7) % 6 < 2) break;
     }
     const r = trunkBaseRadius(kind, scale, seed) as number;
+    if (crowded(x, z, r)) continue;
+    cell.set(key(x, z), [...(cell.get(key(x, z)) ?? []), [x, z, r]]);
     const y = th(x, z);
-    if (slope(x, z) > W.slope || wet(x, z, W.water) || contain(x, z) < W.rim + r) continue;
-    if (contain(x, z) <= 33 && sealTop(x, z) - (y + TRUNK_COLUMN_HEIGHT) < 8.5) continue;
-    if (routes.some((p) => segD(x, z, p.pts) < p.half + 1.5 + r)) continue;
-    if (solids.some((s) => Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < W.gap + r)) continue;
+    const why = slope(x, z) > W.slope ? 'slope' : wet(x, z, W.water) ? 'water' : contain(x, z) < W.rim + r ? 'rim' : null;
+    if (why) { no(why, x, z, t.b * 6.283, t.a); continue; }
+    if (contain(x, z) <= 33 && sealTop(x, z) - (y + TRUNK_COLUMN_HEIGHT) < 8.5) { no('containment', x, z, t.b * 6.283, t.a); continue; }
+    if (routes.some((p) => segD(x, z, p.pts) < p.half + 1.5 + r)) { no('route', x, z, t.b * 6.283, t.a); continue; }
+    if (solids.some((s) => Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < W.gap + r)) { no('gap', x, z, t.b * 6.283, t.a); continue; }
     P.decor(kind, x, z, { y, scale, seed, yaw: r3(t.b * 6283) / 1000, tag: 'gates-wood' });
     P.solid(box3(x - r, y - 0.6, z - r, x + r, y + TRUNK_COLUMN_HEIGHT, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' }).climbable = false;
     if (kind === 'pine') count.pines++;
@@ -201,7 +219,7 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
         const z = r3((j + q.next()) * size);
         if (!where(x, z) || clearing(x, z) || offTrail(x, z) < F.under.trail || slope(x, z) > 45 || wet(x, z, 0.5)) continue;
         if (solids.some((s) => s.tag !== 'trunk' && x > s.box.min.x - 0.4 && x < s.box.max.x + 0.4 && z > s.box.min.z - 0.4 && z < s.box.max.z + 0.4)) continue;
-        const k = q.next();
+        const k = offTrail(x, z) < F.under.low ? 1 : q.next();
         const yaw = r3(q.range(0, Math.PI * 2));
         if (k < 0.3) P.decor('maple', x, z, { yaw, scale: r3(q.range(0.5, 0.8)), tag: 'shrub' });
         else if (k < 0.55) P.decor('grass', x, z, { yaw, scale: r3(q.range(0.8, 1.25)), tag: 'bush' });
@@ -235,7 +253,8 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
     { key: 'FB3', members: [red(2110, 95.5, 386, [90, 382]), red(2111, 98.5, 386.5, [90, 382])] },
     { key: 'FB4', members: [red(2112, 100, 418.5, [106, 415])] },
     // THE GATES' ENTRY: three who reach him one after another between the posts; the first has his back to the way he comes
-    { key: 'GE', members: [red(2113, 2.7, 269.7, [5, 274]), red(2114, 8, 276.1, [5, 274]), red(2115, 15, 281, [5, 274])] },
+    // and is the only one seen from the road's start; the second stands just outside the posts, out of the first's sight
+    { key: 'GE', members: [red(2113, 1.7, 267.8, [5, 274]), red(2114, 8.2, 279.9, [5, 274]), red(2115, 15, 281, [5, 274])] },
   );
   // (the ronin's place, id 2109, group 235, until the user has met him on his own page)
   P.out.omittedSquads = [{ at: 1, size: 1, key: 'FB2 (the ronin, (90, 346))' }];
