@@ -1,10 +1,11 @@
-// THE MOURNERS' GRAVEYARD, THE PLACE ALONE (`mourners.ts`), on the finished journey with its switch on against the same level with it off.
+// THE MOURNERS' GRAVEYARD, THE PLACE ALONE (`mourners.ts`), on the finished journey with its switch on; against the same level with its ground only (`bare`), and with it off.
 // Its numbers are written out here again, from the plan, so that a slip in the data fails.
 // THE HOLLOW in the rock is World Terrain's: where it is missing, `lower` cuts it for these rows only (each of its rows as high as at
 // x 110) and the job runs again on that ground; the call in `leg4.ts` is proved all the same, by the record it leaves.
 // Seeds 1 – 3; JOURNEY_LONG=1: 1 – 12.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, MAX_WALK_SLOPE_DEG, type DecorKind, type Level, type Solid } from '../../core/contract';
+import { VALLEY_RECESS_OF } from '../valleyRecess';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { forwardFromYaw, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -144,6 +145,8 @@ const playerOn = (l: Level) => {
 for (const seed of SEEDS)
   describe(`the mourners' graveyard, seed ${seed}`, () => {
     let off: Level;
+    /** the clearing and the hollow, without the pieces */
+    let bare: Level;
     let L: Level;
     let R: MournersPlace;
     let hf: Heightfield;
@@ -163,6 +166,12 @@ for (const seed of SEEDS)
     const over = (s: Solid) => s.box.max.y - under(s).hi;
     beforeAll(() => {
       off = switched(false, false, () => buildJourney(seed));
+      MOURNERS.bare = true;
+      try {
+        bare = switched(true, false, () => buildJourney(seed));
+      } finally {
+        MOURNERS.bare = false;
+      }
       ({ L, cut } = built(seed, false));
       R = placeOf(L);
       hf = new Heightfield(L.terrain);
@@ -185,11 +194,27 @@ for (const seed of SEEDS)
       expect(MOURNERS_OF.has(off)).toBe(false);
     }, T);
 
+    it('1c. off: the far bank as it was before the graveyard: no hollow, no clearing, both dead ends, bamboo over the rest', () => {
+      expect(MOURNERS.on, 'off in the code: main gets the valley without it').toBe(false);
+      expect(VALLEY_RECESS_OF.has(off), 'the hollow is not cut').toBe(false);
+      expect(VALLEY_RECESS_OF.has(L), 'with the graveyard it is').toBe(true);
+      expect([...off.solids, ...off.decor].filter((q) => /^(mourners-|heart-well)/.test(q.tag ?? '')).map((q) => `${q.id} ${q.tag}`)).toEqual([]);
+      const end = (l: Level, id: string) => { const q = (l.paths ?? []).find((p) => p.id === `forest-trail-${id}`)?.points.at(-1); return q && [Math.round(q.x), Math.round(q.z)]; };
+      expect([end(off, 'J19-D9'), end(off, 'J19-D10')]).toEqual([[95, 586], [102, 567]]);
+      expect([end(L, 'J19-D9'), end(L, 'J19-D10')]).toEqual([undefined, [106, 578]]);
+      const hunt = (l: Level) => l.hunts!.find((h) => h.id === FOREST_HUNT.id)!;
+      // (17 discs and one dead end less: the way in takes the place of the other)
+      expect(hunt(L).clearings!.length - hunt(off).clearings!.length).toBe(16);
+      expect(hunt(off).clearings!.filter((c) => c.pos.x > 85 && c.pos.z < 590).map((c) => [Math.round(c.pos.x), Math.round(c.pos.z)])).toEqual([[95, 586], [102, 567]]);
+      const [h, w] = [new Heightfield(off.terrain), new PhysicsWorld(off)];
+      expect(denseDepth({ level: off, physics: w }, { x: 92, y: h.height(92, 571), z: 571 }), 'bamboo over the clearing').toBeGreaterThan(1.5);
+    });
+
     it('1b. on: only what its record names is new or gone', () => {
       const bad: string[] = [];
       const news = { solids: [R.trunk, R.ring, R.roof, ...R.stones, R.headstone, R.marker], decor: [R.decor.tree, R.decor.well, ...R.decor.stones, R.decor.headstone, R.decor.mound, ...R.decor.candles, ...R.decor.votives] };
       for (const k of ['solids', 'decor'] as const) {
-        const [a, b] = [new Map(off[k].map((q) => [q.id, JSON.stringify(q)])), new Map(L[k].map((q) => [q.id, JSON.stringify(q)]))];
+        const [a, b] = [new Map(bare[k].map((q) => [q.id, JSON.stringify(q)])), new Map(L[k].map((q) => [q.id, JSON.stringify(q)]))];
         expect(b.size, `${k}: each id once`).toBe(L[k].length);
         expect([...b.keys()].filter((id) => !a.has(id)).sort((p, q) => p - q), `new ${k}`).toEqual([...news[k]].sort((p, q) => p - q));
         expect([...a.keys()].filter((id) => !b.has(id)).sort((p, q) => p - q), `${k} gone`).toEqual([...R.removed[k]].sort((p, q) => p - q));
@@ -200,10 +225,10 @@ for (const seed of SEEDS)
         expect(listed.filter((q) => q.removed).map((q) => q.id)).toEqual(R.removed[k]);
         expect(listed.length).toBe(news[k].length + R.removed[k].length);
       }
-      expect(L.hunts!.filter((g) => g.id !== R.growth)).toEqual(off.hunts);
-      expect(L.hunts!.length).toBe(off.hunts!.length + 1);
+      expect(L.hunts!.filter((g) => g.id !== R.growth)).toEqual(bare.hunts);
+      expect(L.hunts!.length).toBe(bare.hunts!.length + 1);
       // (the ground is the terrain's: the same but for the hollow this test may have cut)
-      const same = { ...off, terrain: { ...off.terrain, heights: [...off.terrain.heights] } };
+      const same = { ...bare, terrain: { ...bare.terrain, heights: [...bare.terrain.heights] } };
       if (cut) lower(same);
       for (const k of new Set([...Object.keys(same), ...Object.keys(L)]) as Set<keyof Level>)
         if (k !== 'solids' && k !== 'decor' && k !== 'hunts' && JSON.stringify(same[k]) !== JSON.stringify(L[k])) bad.push(`the level's ${k} changed`);
@@ -591,11 +616,11 @@ for (const seed of SEEDS)
 
     it('12. the five come with their own switch only: one group of their own, standing still, no part of the hunt', () => {
       expect(R.guards).toBeUndefined();
-      expect(L.spawns.enemies).toEqual(off.spawns.enemies);
+      expect(L.spawns.enemies).toEqual(bare.spawns.enemies);
       const { L: G } = built(seed, true);
       const g = placeOf(G).guards!;
-      const n = off.spawns.enemies.length;
-      expect(G.spawns.enemies.slice(0, n)).toEqual(off.spawns.enemies);
+      const n = bare.spawns.enemies.length;
+      expect(G.spawns.enemies.slice(0, n)).toEqual(bare.spawns.enemies);
       const five = G.spawns.enemies.slice(n);
       expect(five.map((e) => String(e.class))).toEqual(['sorcerer', 'heavy', 'phantom', 'wanderer', 'sorcerer']);
       expect(five.map((e) => e.id)).toEqual(g.ids);
@@ -603,7 +628,7 @@ for (const seed of SEEDS)
       expect(Math.max(...g.ids)).toBeLessThan(10_000);
       expect(five.every((e) => e.groupId === g.group)).toBe(true);
       expect(g.group, 'fixed for good: the save keeps the fight by it').toBe(7701);
-      expect(off.spawns.enemies.some((e) => e.groupId === g.group)).toBe(false);
+      expect(bare.spawns.enemies.some((e) => e.groupId === g.group)).toBe(false);
       five.forEach((e, i) => {
         expect([e.kind, e.patrol, e.ambush]).toEqual(['ninja', undefined, undefined]);
         const p = MOURNERS.five[i];

@@ -13,6 +13,7 @@ import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
 import { DECOR_SIZE } from '../metrics';
 import { FOREST_HUNT, inPolygon } from './forestHunt';
+import { GRAVEYARD } from './mournersOn';
 
 type XZ = readonly [x: number, z: number];
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -25,8 +26,15 @@ export interface Gravestone { readonly x: number; readonly z: number; readonly h
 const stone = (x: number, z: number, h: number, faces: number, lean?: number): Gravestone => ({ x, z, h, yaw: deg(faces), ...(lean === undefined ? {} : { lean }) });
 
 export const MOURNERS = {
-  /** off: the level is exactly as it is without this file */
-  on: false,
+  /** off: the level is exactly as it is without this file. The forest's clearing and World Terrain's hollow follow the same switch */
+  get on(): boolean {
+    return GRAVEYARD.on;
+  },
+  set on(v: boolean) {
+    GRAVEYARD.on = v;
+  },
+  /** for this file's own test: the clearing, the hollow and the way in, without the pieces that stand there */
+  bare: false,
   /** the five enemies, separate from the place (only with `on`) */
   guards: false,
   /** their one group: FIXED for good, the save keeps the fight's outcome by it */
@@ -202,7 +210,7 @@ const TREES = new Set<DecorKind>(['maple', 'pine', 'blossom']);
 
 export const mournersAfterStretch: PostStretchJob = (level, _parts, stretch) => {
   const M = MOURNERS;
-  if (!M.on || !stretch?.cuts.length) return;
+  if (!M.on || M.bare || !stretch?.cuts.length) return;
   const had = MOURNERS_OF.get(level);
   if (had && !had.missing) return;
   const hf = new Heightfield(level.terrain);
