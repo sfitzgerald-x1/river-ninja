@@ -15,7 +15,7 @@ import { box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { DRILL_YARD } from './drillYard';
 import { GARDEN } from './garden';
-import { fortGraph } from './graph';
+import { fortGraph, type FortGraph, type FortLink } from './graph';
 
 type Axis = 'x' | 'z';
 
@@ -50,7 +50,20 @@ export const PALACE_GATES: PalaceGateSpec[] = [
   { id: 12, gate: 'POSTERN', look: 'doors', way: '+x', thick: 0.5, set: 0.5 },
   { id: 13, gate: 'W2-DOOR', look: 'doors', way: '-x', thick: 0.5, set: 0.5 },
   { id: 14, gate: 'W4-DOOR', look: 'doors', way: '-x', thick: 0.5, set: 0.5 },
+  // THE NW YARD's DOOR, flush with the north alley: the optional yard's heavy and blade joined the alleys' fight in 20 of 20 runs (8
+  // deaths in 20 at 5 hearts), so it opens with G6, once the alleys are clear. The graph has it as a plain door: named here (`linkOf`)
+  { id: 15, gate: 'NW-DOOR', look: 'doors', way: '+z', thick: 0.5, set: 0 },
 ];
+
+/** A gate's link in the graph and the court that opens it. */
+function linkOf(g: FortGraph, gate: string): { link: FortLink; opensWith: string } | undefined {
+  if (gate === 'NW-DOOR') {
+    const link = g.links.find((l) => l.a === 'K6' && l.b === 'NW' && l.kind === 'door');
+    return link && { link, opensWith: 'K6' };
+  }
+  const link = g.links.find((l) => l.barred?.gate === gate);
+  return link && { link, opensWith: link.barred!.opensWith };
+}
 
 const EPS = 1e-6;
 const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1, b1) - Math.max(a0, b0);
@@ -125,8 +138,8 @@ export function placeGates(level: Level): void {
   const gates = (level.barredGates ??= []);
   for (const spec of PALACE_GATES) {
     if (gates.some((q) => q.id === spec.id)) continue;
-    const link = g.links.find((l) => l.barred?.gate === spec.gate);
-    const court = link && g.spaces.find((s) => s.id === link.barred!.opensWith);
+    const found = linkOf(g, spec.gate), link = found?.link;
+    const court = found && g.spaces.find((s) => s.id === found.opensWith);
     const groups = court && COURT_GROUPS[court.id];
     const bar = link && fitBar(level, ph, link.at, spec);
     if (!court || !groups || !bar) continue;

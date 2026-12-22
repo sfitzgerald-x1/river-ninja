@@ -227,15 +227,15 @@ beforeAll(() => {
 }, 600_000);
 
 describe('the barred gates (I-2)', () => {
-  it('the records: seven main gates and the four side doors, each fitted to its opening', T, () => {
+  it('the records: seven main gates and the five side doors, each fitted to its opening', T, () => {
     for (const g of gates) for (const b of g.bar) console.log(`GATE ${g.id} ${nameOf(g.id)} ${g.look}: x ${b.min.x.toFixed(2)} … ${b.max.x.toFixed(2)}, y ${b.min.y.toFixed(2)} … ${b.max.y.toFixed(2)}, z ${b.min.z.toFixed(2)} … ${b.max.z.toFixed(2)}; groups ${g.groups.join(', ')}; court x ${g.court.min.x} … ${g.court.max.x}, y ${g.court.min.y} … ${g.court.max.y.toFixed(2)}, z ${g.court.min.z} … ${g.court.max.z}`);
-    expect(gates.map((g) => g.id).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 8, 11, 12, 13, 14]);
+    expect(gates.map((g) => g.id).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 8, 11, 12, 13, 14, 15]);
     // every barred link of the graph has its record, and nothing is added twice
-    expect(fortGraph(L).links.filter((l) => l.barred).map((l) => l.barred!.gate).sort()).toEqual(gates.map((g) => nameOf(g.id)).sort());
+    expect(fortGraph(L).links.filter((l) => l.barred).map((l) => l.barred!.gate).sort()).toEqual(gates.filter((g) => g.id !== 15).map((g) => nameOf(g.id)).sort()); // (15, the NW yard's door: a plain door in the graph)
     placeGates(L);
-    expect(L.barredGates!.length).toBe(11);
+    expect(L.barredGates!.length).toBe(12);
     // a side door has its main gate's court and groups
-    for (const [side, main] of [[11, 1], [12, 1], [13, 2], [14, 4]]) expect([gate(side).court, gate(side).groups]).toEqual([gate(main).court, gate(main).groups]);
+    for (const [side, main] of [[11, 1], [12, 1], [13, 2], [14, 4], [15, 6]]) expect([gate(side).court, gate(side).groups]).toEqual([gate(main).court, gate(main).groups]);
     const today = buildAscent(1);
     placeGates(today);
     expect(today.barredGates ?? []).toEqual([]);
