@@ -7,7 +7,7 @@
 //   3. elsewhere, a 'thicket' zone flagged `dense`.
 // Prepared once per level; a call allocates nothing.
 import type { Growth, Hunt, Level, SimContext, Zone } from '../../core/contract';
-import type { Vec3 } from '../../core/math';
+import type { Box3, Vec3 } from '../../core/math';
 
 /** m: the depth at which the growth's limits are whole (they blend in linearly from its edge). */
 export const DENSE_FULL_DEPTH = 2.5;
@@ -130,6 +130,48 @@ export function denseDepth(ctx: Pick<SimContext, 'level' | 'physics'>, pos: Vec3
     d = Math.max(d, Math.min(DENSE_MAX_DEPTH, pos.x - b.min.x, b.max.x - pos.x, pos.z - b.min.z, b.max.z - pos.z));
   }
   return d;
+}
+
+/** m: how far a point lies inside a source's growth (at most DENSE_MAX_DEPTH) or, negative, outside it: never farther from its
+ *  nearest growth than this says. (huntDepth, kept signed.) */
+function clearance(g: Ground, x: number, z: number): number {
+  let d = DENSE_MAX_DEPTH;
+  let inside = false;
+  const b = g.bounds;
+  for (let i = 0, j = b.length - 1; i < b.length; j = i++) {
+    const p = b[i];
+    const q = b[j];
+    if (p.z > z !== q.z > z && x < ((q.x - p.x) * (z - p.z)) / (q.z - p.z) + p.x) inside = !inside;
+    d = Math.min(d, segDist(x, z, p.x, p.z, q.x, q.z));
+  }
+  if (!inside) d = -d;
+  for (const c of g.disks) d = Math.min(d, Math.hypot(x - c.pos.x, z - c.pos.z) - c.radius);
+  const l = g.cells.get(Math.floor(x / CELL) * KEY + Math.floor(z / CELL));
+  if (l) for (let k = 0; k < l.length; k++) d = Math.min(d, segDist(x, z, g.segs[l[k]], g.segs[l[k] + 1], g.segs[l[k] + 2], g.segs[l[k] + 3]) - g.half);
+  return d;
+}
+
+/** Does the square of half-width `h` round (x, z) reach into this source's growth, feet at `y`? Not by test points: a square is
+ *  given up only when its centre is farther from the growth than its own corners, else it is quartered (to 1 cm). */
+function touches(physics: SimContext['physics'], g: Ground, x: number, z: number, h: number, y: number): boolean {
+  const d = clearance(g, x, z);
+  if (d > EPS && y < physics.terrainHeight(x, z) + HUNT_GROWTH_TOP) return true;
+  if (d <= -h * Math.SQRT2 || h < 0.005) return false;
+  const q = h / 2;
+  return touches(physics, g, x - q, z - q, q, y) || touches(physics, g, x + q, z - q, q, y) || touches(physics, g, x - q, z + q, q, y) || touches(physics, g, x + q, z + q, q, y);
+}
+
+/** Does any part of a body at `b` reach into dense growth? (denseDepth goes by his feet: a body standing just outside it still
+ *  overlaps it, and is no better hidden there than one inside.) False on a level with none, after one map lookup. */
+export function denseTouched(physics: SimContext['physics'], b: Box3): boolean {
+  const p = prepare(physics.level);
+  for (let i = 0; i < p.boxes.length; i++) {
+    const z = p.boxes[i].box;
+    if (b.min.x < z.max.x && b.max.x > z.min.x && b.min.y < z.max.y && b.max.y > z.min.y && b.min.z < z.max.z && b.max.z > z.min.z) return true;
+  }
+  const h = (b.max.x - b.min.x) / 2; // (a body's footprint is square)
+  for (let i = 0; i < p.grounds.length; i++) if (touches(physics, p.grounds[i], (b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2, h, b.min.y)) return true;
+  return false;
 }
 
 /** 0 … 1: how much of the growth's limits a body at this depth has taken on. */

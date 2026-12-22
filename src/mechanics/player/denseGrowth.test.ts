@@ -224,6 +224,31 @@ describe('dense growth slows him', () => {
     console.log(`DENSE dashed in, sprint pressed inside: ${[0, 12, 24, 48].map((k) => a[k].toFixed(1)).join(', ')} m/s after 0, 0.2, 0.4, 0.8 s; not pressed: ${[0, 12, 24, 48].map((k) => b[k].toFixed(1)).join(', ')}`);
     for (let k = 0; k < 60; k++) expect(a[k]).toBeLessThanOrEqual(b[k] + 0.02);
   });
+  it('… nor does a slide outside, the sprint key held: only real sprinting earns the carry', () => {
+    const w = world('dense'), b = w.p.body as unknown as { mode: string; clearSprint: number };
+    at(w, 25, -36); // (beside the growth, never in it)
+    for (let k = 0; k < 20; k++) w.sim.step(inp({ down: ['forward', 'sprint'] }), FIXED_DT);
+    let slid = 0, over = 0, was = b.clearSprint;
+    expect(was).toBeGreaterThan(0);
+    for (let k = 0; k < 90; k++) {
+      w.sim.step(inp({ down: ['forward', 'sprint', 'sneak'], pressed: k === 0 ? ['sneak'] : [] }), FIXED_DT);
+      if (b.mode === 'slide') { slid++; if (speed(w.p) > MOVE.runSpeed) over++; if (slid > 1) expect(b.clearSprint, `slide tick ${slid}`).toBeLessThanOrEqual(was); } // (he was still sprinting as the first one began)
+      was = b.clearSprint;
+    }
+    expect(slid).toBeGreaterThan(10);
+    expect(over, 'faster than a run for part of it').toBeGreaterThan(5);
+  });
+  it('… nor does a wall run at a run, the sprint key held on the wall', () => {
+    const w = world('dense', false, (L) => { L.solids.push({ id: 71, box: box3(27, -1, -40, 28, 12, 60), material: 'plaster' } as Level['solids'][number]); }), b = w.p.body as unknown as { mode: string; clearSprint: number };
+    at(w, 24.5, -36, 0.5); // (beside the growth, never in it)
+    let on = 0;
+    for (let k = 0; k < 160; k++) {
+      const wall = b.mode === 'wallRun', near = w.p.pos.x > 25.4;
+      w.sim.step(inp({ yaw: 0.5, down: ['forward', ...(near ? ['jump' as Action] : []), ...(wall ? ['sprint' as Action] : [])], pressed: near && on === 0 && k % 12 === 0 ? ['jump'] : [] }), FIXED_DT);
+      if (b.mode === 'wallRun') { on++; expect(b.clearSprint, `tick ${on} on the wall`).toBe(0); }
+    }
+    expect(on, 'he ran on the wall').toBeGreaterThan(30);
+  });
   it('… and weaving over the edge does not renew one: after the first stay he is always being slowed as hard as the ease allows', () => {
     const w = world('dense');
     at(w, -19, -8);
