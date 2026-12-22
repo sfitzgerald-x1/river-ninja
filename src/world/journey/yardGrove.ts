@@ -61,9 +61,9 @@ export const YARD_GROVE = {
     cell: 0.9,
     /** m between stems toward the yard, and at the cliff's foot */
     edge: 2.1,
-    deep: 1.2,
+    deep: 1.3,
     /** from edge to deep: beginning `lead` m in from the yard's side, over `across` m, or sooner by `up` m of rise over the yard's floor
-     *  (the two are added). Measured on seed 1's ground: 506 canes, 66 % of the lines at eye height toward the four's floor stay open */
+     *  (the two are added). Measured on seeds 1-3: 494 to 512 canes, 65 % of the lines at eye height toward the four's floor stay open, and 16 % and more from every place after a step */
     blend: { lead: 4, across: 22, up: 10 },
     /** the clumps and gaps: noise of these wavelengths; under `gap` nothing grows, from `full` on `gain` times the field */
     clumps: { waves: [5, 12] as [number, number], gap: -0.7, full: 0.35, gain: 1.7 },
