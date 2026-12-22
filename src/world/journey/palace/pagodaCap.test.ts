@@ -40,6 +40,19 @@ describe("the pagoda: main's, its roofs above the ring slide-off", () => {
       expect(P.filter((s) => s.box.max.y > ring + 1e-6 && !s.slideTop && !covered(s)).map((s) => `#${s.id} ${s.box.max.y}`)).toEqual([]);
       // the fence: the five are allowlisted (and nothing else on the level breaks it)
       expect(slideTopProblems(L)).toEqual([]);
+      // NO WALL HANGS OVER OPEN GROUND (the moat's bank runs under the west one): every 0.25 m along the foot of the lowest
+      // storey's four walls, 5 cm inside, stone or earth stands within 1 cm of it; and the footing makes no step outside the wall
+      const tower = P.filter((s) => s.material === 'wood').sort((a, b) => a.box.min.y - b.box.min.y)[0].box;
+      const foot = L.solids.filter((s) => s.tag === 'pagoda-foot');
+      expect(foot.length).toBe(1);
+      const F = foot[0].box;
+      expect(F.min.x >= tower.min.x && F.max.x <= tower.max.x && F.min.z >= tower.min.z && F.max.z <= tower.max.z && F.max.y <= tower.min.y).toBe(true);
+      const hangs: string[] = [];
+      const ground = new PhysicsWorld(L);
+      const check = (x: number, z: number) => { const y = Math.max(ground.terrainHeight(x, z), x >= F.min.x && x <= F.max.x && z >= F.min.z && z <= F.max.z ? F.max.y : -Infinity); if (y < tower.min.y - 0.01) hangs.push(`(${x.toFixed(2)}, ${z.toFixed(2)}) ${(tower.min.y - y).toFixed(2)} m`); };
+      for (let x = tower.min.x + 0.05; x < tower.max.x; x += 0.25) for (const z of [tower.min.z + 0.05, tower.max.z - 0.05]) check(x, z);
+      for (let z = tower.min.z + 0.05; z < tower.max.z; z += 0.25) for (const x of [tower.min.x + 0.05, tower.max.x - 0.05]) check(x, z);
+      expect(hangs).toEqual([]);
       // SHED LANDINGS: straight down from 0.5 m outside each flagged roof's edge (its four sides' midpoints and corners)
       const ph = new PhysicsWorld(L);
       const land: string[] = [];

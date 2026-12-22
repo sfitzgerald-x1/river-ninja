@@ -113,6 +113,16 @@ export function flagPagoda(level: Level): number[] {
   return roofs.length === 6 ? roofs.slice(1).map((s) => b.flag(s).id) : [];
 }
 
+/** THE PAGODA's FOOTING: the moat's bank was cut up to its west wall, whose foot then hung up to 0.9 m over the slope. Plain stone,
+ *  flush under the wall and never above its foot (no step, no hold), from the slope up to it; the ground closes it 1.5 m in. The
+ *  pagoda's own records stay main's. */
+export function underpinPagoda(level: Level): number | null {
+  const tower = level.solids.filter((s) => s.tag === 'pagoda' && s.material === 'wood').sort((a, b) => a.box.min.y - b.box.min.y)[0];
+  if (!tower) return null;
+  const T = tower.box;
+  return new PalaceBuilder(level).block(T.min.x, T.min.z, T.min.x + 2, T.max.z, T.min.y, 'stone', 'pagoda-foot').id;
+}
+
 export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
   // (authored in STRETCHED coordinates only: with the stretch off — a comparison build — the palace is not built)
   if (!stretch) return;
@@ -124,6 +134,7 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden) buildGarden(level);
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing) buildWestWing(level);
     if (PALACE_STAGES.westWing && PALACE_STAGES.forecourt) buildForecourt(level);
+    if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.pagoda) underpinPagoda(level); // (last, so no built id moves)
     rerouteMainWay(level, parts.legs);
     // I-2 and I-3: the barred gates, the garrison and the shrines, on the finished walls
     if (PALACE_STAGES.gates) placeGates(level);
