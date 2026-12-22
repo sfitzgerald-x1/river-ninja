@@ -246,7 +246,7 @@ describe("the palace's shrines", () => {
       // (3033 by id, the lead's yes: he cannot see the shrine's ground, and he is not moved, his fights being measured where he stands)
       expect(five.filter((q) => q.d < 16).map((q) => q.id)).toEqual([3033]);
       expect(five.find((q) => q.id === 3033)!.d).toBeCloseTo(15.62, 2);
-      const stair = L.spawns.enemies.filter((e) => e.groupId === 512).map((e) => Math.hypot(e.pos.x - c.x, e.pos.z - c.z));
+      const stair = L.spawns.enemies.filter((e) => e.groupId === 512 || e.groupId === 522).map((e) => Math.hypot(e.pos.x - c.x, e.pos.z - c.z));
       expect(stair.length).toBe(3);
       expect(Math.min(...stair), "the stair's squad").toBeCloseTo(17.49, 2);
     });

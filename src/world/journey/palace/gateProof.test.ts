@@ -52,7 +52,7 @@ describe('the palace gates and their garrison', () => {
     const n = garrison(r.L).length;
     r.run(35);
     console.log(`[proof] ${n} posted; warnings after 35 s: ${JSON.stringify(r.warnings)}`);
-    expect(n).toBe(50);
+    expect(n).toBe(49);
     expect(r.warnings).toEqual([]);
     expect(r.gates.openedIds()).toEqual([]);
     for (const g of r.L.barredGates!) for (const id of memberIds(r.L, g)) expect(holdsCourt(r.sim, g.court, by(r.sim, id)), `gate ${g.id}, enemy ${id} at ${show(by(r.sim, id).pos)}`).toBe(true);

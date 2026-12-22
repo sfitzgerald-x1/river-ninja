@@ -1,4 +1,4 @@
-// THE GARRISON's POSTS on the built journey (seed 1, the seed the game ships): the 50 are all there and nothing else moved; every
+// THE GARRISON's POSTS on the built journey (seed 1, the seed the game ships): the 49 are all there and nothing else moved; every
 // post stands on the floor of its own space with its body clear; the gates' floor groups are inside the courts that count them and
 // the archers are not; the white assassins' groups agree on their arming and leash; the shrines' 16 m and the Shogun's hall are kept.
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -51,19 +51,19 @@ describe("the palace fortress's garrison (seed 1)", () => {
     space = new Map(fortGraph(L).spaces.map((s) => [s.id, s]));
   }, T.timeout);
 
-  it('50 spawns by class; ids unique; 2210 and 2211 gone; every other spawn untouched; a second call changes nothing', T, () => {
+  it('49 spawns by class; ids unique; 2210 and 2211 gone; every other spawn untouched; a second call changes nothing', T, () => {
     const count: Record<string, number> = {};
     for (const e of ours) count[e.class ?? 'blade'] = (count[e.class ?? 'blade'] ?? 0) + 1;
     expect(before.some((e) => e.groupId >= 500 && e.groupId <= 522)).toBe(false);
     for (const id of [2212, ...RETIRED]) expect(before.some((e) => e.id === id)).toBe(true);
     expect(buildJourney(1).spawns.enemies, 'the build posts the same garrison').toEqual(L.spawns.enemies);
-    expect(ours.length).toBe(50);
-    expect(count).toEqual({ blade: 33, heavy: 5, archer: 3, phantom: 9 });
+    expect(ours.length).toBe(49);
+    expect(count).toEqual({ blade: 32, heavy: 5, archer: 3, phantom: 9 });
     expect(ours.every((e) => e.kind === 'ninja' && e.leg === 4)).toBe(true);
     const ids = L.spawns.enemies.map((e) => e.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const id of [...RETIRED, 3003]) expect(ids).not.toContain(id);
-    expect(ours.map((e) => e.id).sort((a, b) => a - b)).toEqual([2212, ...Array.from({ length: 50 }, (_, i) => 3000 + i).filter((id) => id !== 3003)]);
+    for (const id of [...RETIRED, 3003, 3022]) expect(ids).not.toContain(id);
+    expect(ours.map((e) => e.id).sort((a, b) => a - b)).toEqual([2212, ...Array.from({ length: 50 }, (_, i) => 3000 + i).filter((id) => id !== 3003 && id !== 3022)]);
     const mine = new Set(ours.map((e) => e.id));
     const others = (es: EnemySpawn[]) => es.filter((e) => !mine.has(e.id) && !RETIRED.includes(e.id));
     // (the Shogun's first stage has a tenth more health — he alone, and nothing else of his changed)
@@ -73,7 +73,7 @@ describe("the palace fortress's garrison (seed 1)", () => {
     expect(ours.find((e) => e.id === 2212)!.patrol).toBeUndefined();
     // (the stretch's record lists every one of them, so its own test can count them)
     const recs = (STRETCH_OF.get(L)!.replaced ?? []).filter((r) => r.kind === 'enemy' && r.by === 'the palace');
-    expect([recs.filter((r) => r.added).length, recs.filter((r) => r.removed).map((r) => r.id), recs.filter((r) => !r.added && !r.removed).map((r) => r.id)]).toEqual([49, [2210, 2211], [2212, boss]]);
+    expect([recs.filter((r) => r.added).length, recs.filter((r) => r.removed).map((r) => r.id), recs.filter((r) => !r.added && !r.removed).map((r) => r.id)]).toEqual([48, [2210, 2211], [2212, boss]]);
     const once = structuredClone(L.spawns.enemies);
     placeGarrison(L);
     expect(L.spawns.enemies).toEqual(once);
@@ -111,7 +111,7 @@ describe("the palace fortress's garrison (seed 1)", () => {
     expect(bad).toEqual([]);
   });
 
-  it('the waiting heavies: 3020 after the hall\'s two reds, 3030 on his landing; at their posts, in their own space, no red\'s post within 6 m of 3020', T, () => {
+  it('the waiting heavies: 3020 after the hall\'s red, 3030 on his landing; at their posts, in their own space, no red\'s post within 6 m of 3020', T, () => {
     const by = (id: number) => ours.find((e) => e.id === id)!;
     expect(ours.filter((e) => e.class === 'heavy' && e.ambush).map((e) => e.id)).toEqual([3020, 3030]);
     for (const id of [3020, 3030]) {
@@ -123,11 +123,11 @@ describe("the palace fortress's garrison (seed 1)", () => {
     }
     expect(by(3020).ambush!.armAfter).toEqual([508]);
     expect(ours.filter((e) => e.groupId === 521).map((e) => e.id)).toEqual([3020]); // (his own group: his reds' shout never raises him)
-    expect(ours.filter((e) => e.groupId === 508).map((e) => e.id)).toEqual([3021, 3022]);
+    expect(ours.filter((e) => e.groupId === 508).map((e) => e.id)).toEqual([3021]);
     // (his circle covers the hall's whole floor: once the reds are dead he comes, wherever the player stands in it)
     const a = by(3020).ambush!, l = a.leash!;
     for (const x of [l.min.x, l.max.x]) for (const z of [l.min.z, l.max.z]) expect(Math.hypot(x - a.at.x, z - a.at.z)).toBeLessThanOrEqual(a.radius);
-    for (const r of [3021, 3022]) expect(Math.hypot(by(r).pos.x - by(3020).pos.x, by(r).pos.z - by(3020).pos.z), `red ${r}`).toBeGreaterThan(6);
+    for (const r of [3021]) expect(Math.hypot(by(r).pos.x - by(3020).pos.x, by(r).pos.z - by(3020).pos.z), `red ${r}`).toBeGreaterThan(6);
     // (a red's shout and the gate's alarm carry the same reason: only his own group keeps the reds' first shout from raising him)
     for (const id of [3020, 3030]) expect(L.spawns.enemies.filter((e) => e.groupId === by(id).groupId && !e.ambush).map((e) => e.id), `not waiting, in ${id}'s group`).toEqual([]);
     // (3030 has nobody to wait for: no circle at all)

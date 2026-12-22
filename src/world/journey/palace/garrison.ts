@@ -1,5 +1,5 @@
-// THE PALACE FORTRESS's GARRISON: its 50 enemies, court by court (the enemies coder's pin, garrison v2; stretched coordinates).
-// 49 new spawns (ids 3000 … 3049; 3003 is unused) in groups 500 … 522, and main's landing blade 2212, re-posted at the sanmon as
+// THE PALACE FORTRESS's GARRISON: its 49 enemies, court by court (the enemies coder's pin, garrison v2; stretched coordinates).
+// 48 new spawns (ids 3000 … 3049; 3003 is unused, 3022 left out for now) in groups 500 … 522, and main's landing blade 2212, re-posted at the sanmon as
 // the gate box's fourth. The landing's other two (2210, 2211) are retired: their ids are never reused, and an old save that lists
 // them as killed removes nothing. The Shogun himself takes `STAGE1_HP_MUL`; no other spawn is touched.
 import type { EnemySpawn, Level, NinjaClass } from '../../../core/contract';
@@ -61,11 +61,12 @@ export const GARRISON: readonly GarrisonPost[] = [
   // 507 — whites: rise by the sakura once 506 is dead
   { id: 3018, space: 'K5', group: 507, class: 'phantom', at: [-9.5, 69, 876.5], yaw: S },
   { id: 3019, space: 'K5', group: 507, class: 'phantom', at: [-4.5, 69, 876.5], yaw: S },
-  // 508 — the audience hall: its two reds fight first; 521 — its heavy, in plain sight in the far corner, waits for them to fall
+  // 508 — the audience hall: its red fights first; 521 — its heavy, in plain sight in the far corner, waits for him to fall
   // (`WAITERS`; the lead's ruling: one after the other, never all three at once)
   { id: 3020, space: 'HALL', group: 521, class: 'heavy', at: [-38.9, 68, 835.6], yaw: 0.49 },
   { id: 3021, space: 'HALL', group: 508, class: 'blade', at: [-38, 68, 845], yaw: 1.03 },
-  { id: 3022, space: 'HALL', group: 508, class: 'blade', at: [-33, 68, 841], yaw: 0.464 },
+  // (3022, the hall's second red, is left out until the hall's fight is remade: with one red before the heavy it passes the lead's
+  // bar — 0 deaths in 60 at 7 hearts, 1 in 80 at 5 — and with two it did not; his id stays free for him)
   // 509 — alone, at the head of the hall stair, facing down it (the pin's z 873 stood 3 m back from the flight as built)
   { id: 3023, space: 'S3', group: 509, class: 'heavy', at: [-35.5, 72.5, 871], yaw: S },
   // 510 — the west alley
@@ -121,7 +122,7 @@ export const RISERS: Readonly<Record<number, { at: [number, number, number]; rad
 
 /** THE WAITING HEAVIES, by id (`EnemySpawn.ambush` on a heavy): each stands at his post in plain sight and rises when the player
  *  comes within 6 m of him or hits him, when his gate calls him, or, inside the circle, once the groups before him are dead.
- *  3020: the hall's reds first. 3030 has no group before him, so ANY circle would raise him at once: his radius must stay 0, and
+ *  3020: the hall's red first. 3030 has no group before him, so ANY circle would raise him at once: his radius must stay 0, and
  *  only his own ground, a blow or his gate raises him.
  *  `leash`: his own space, so that archers outside it do not take his circle for an ambush of theirs to keep out of. */
 export const WAITERS: Readonly<Record<number, { at: [number, number, number]; radius: number; armAfter?: number[]; leash: Box3 }>> = {
