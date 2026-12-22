@@ -9,7 +9,6 @@
 // terrain, routes, sections, pickups, bounds, backdrop, the player's spawn, any field added later).
 // The pins are taken from builds of main and of the stretch that hold NO palace code, never from this branch's own output. A
 // deliberate change to either re-pins its row here the same way, with the reason in the commit.
-import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { buildAscent } from './ascent/build';
@@ -26,21 +25,23 @@ const MAIN = {
 const STRETCHED = ['d5d47d90ddcbb494 cae2119f2d1efb35', '1b2db2a1f08b84cc 196993522c50c4fb', '086aec1c59655bb8 da301bde19b83c02'];
 
 const f = (v: number) => v.toFixed(5);
-const short = (h: ReturnType<typeof createHash>) => h.digest('hex').slice(0, 16);
+/** SHA-256 of the parts one after another, its first 16 hex digits */
+const short = async (parts: string[]): Promise<string> =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(parts.join(''))))].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
 /** the Gate Runner's digest, unchanged (its numbers are compared across threads) */
-function digest(l: Level): string {
-  const h = createHash('sha256');
-  for (const s of l.solids) h.update(JSON.stringify(s, (_k, v) => (typeof v === 'number' ? f(v) : v)));
-  for (const d of l.decor) h.update(JSON.stringify(d));
-  for (const z of l.zones) h.update(JSON.stringify(z));
-  for (const e of l.spawns.enemies) h.update(JSON.stringify(e));
-  for (const c of l.checkpoints) h.update(JSON.stringify(c));
-  for (const x of l.forts ?? []) h.update(JSON.stringify(x));
-  h.update(Array.from(l.terrain.heights, f).join(','));
+function digest(l: Level): Promise<string> {
+  const h: string[] = [];
+  for (const s of l.solids) h.push(JSON.stringify(s, (_k, v) => (typeof v === 'number' ? f(v) : v)));
+  for (const d of l.decor) h.push(JSON.stringify(d));
+  for (const z of l.zones) h.push(JSON.stringify(z));
+  for (const e of l.spawns.enemies) h.push(JSON.stringify(e));
+  for (const c of l.checkpoints) h.push(JSON.stringify(c));
+  for (const x of l.forts ?? []) h.push(JSON.stringify(x));
+  h.push(Array.from(l.terrain.heights, f).join(','));
   return short(h);
 }
 /** every field the digest leaves out: keys sorted, numbers to 5 decimals, absent fields dropped */
-function rest(l: Level): string {
+function rest(l: Level): Promise<string> {
   const { solids: _s, decor: _d, zones: _z, checkpoints: _c, forts: _f, ...o } = l;
   const canon = (v: unknown): unknown =>
     typeof v === 'number' ? f(v)
@@ -48,9 +49,9 @@ function rest(l: Level): string {
     : Array.isArray(v) ? v.map(canon)
     : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, q]) => q !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, q]) => [k, canon(q)]))
     : v;
-  return short(createHash('sha256').update(JSON.stringify(canon({ ...o, terrain: { ...l.terrain, heights: undefined }, spawns: { ...l.spawns, enemies: undefined } }))));
+  return short([JSON.stringify(canon({ ...o, terrain: { ...l.terrain, heights: undefined }, spawns: { ...l.spawns, enemies: undefined } }))]);
 }
-const both = (l: Level) => `${digest(l)} ${rest(l)}`;
+const both = async (l: Level) => `${await digest(l)} ${await rest(l)}`;
 
 const stages = PALACE_STAGES as Record<string, boolean>;
 function set(stretch: boolean, palace: boolean): void {
@@ -62,24 +63,24 @@ function set(stretch: boolean, palace: boolean): void {
 describe('with every palace switch off, nothing of the palace is left', () => {
   afterEach(() => set(true, true));
   for (const seed of [1, 2, 3]) {
-    it(`seed ${seed}: the stretch off too — the ascent and the journey are main's, every field`, T, () => {
+    it(`seed ${seed}: the stretch off too — the ascent and the journey are main's, every field`, T, async () => {
       set(false, false);
-      expect(both(buildAscent(seed)), 'the ascent').toBe(MAIN.ascent[seed - 1]);
-      expect(both(buildJourney(seed)), 'the journey').toBe(MAIN.journey[seed - 1]);
+      expect(await both(buildAscent(seed)), 'the ascent').toBe(MAIN.ascent[seed - 1]);
+      expect(await both(buildJourney(seed)), 'the journey').toBe(MAIN.journey[seed - 1]);
     });
-    it(`seed ${seed}: the stretch on — the journey is the stretch's own, every field, and no record names the palace`, T, () => {
+    it(`seed ${seed}: the stretch on — the journey is the stretch's own, every field, and no record names the palace`, T, async () => {
       set(true, false);
       const l = buildJourney(seed);
       expect((STRETCH_OF.get(l)?.replaced ?? []).filter((r) => /palace/.test(r.by))).toEqual([]);
-      expect(both(l)).toBe(STRETCHED[seed - 1]);
+      expect(await both(l)).toBe(STRETCHED[seed - 1]);
     });
   }
-  it('seed 1: the switches are read at build time — off and on again in one process gives the palace back unchanged', T, () => {
+  it('seed 1: the switches are read at build time — off and on again in one process gives the palace back unchanged', T, async () => {
     set(true, true);
-    const first = both(buildJourney(1));
+    const first = await both(buildJourney(1));
     set(true, false);
-    expect(both(buildJourney(1))).not.toBe(first);
+    expect(await both(buildJourney(1))).not.toBe(first);
     set(true, true);
-    expect(both(buildJourney(1))).toBe(first);
+    expect(await both(buildJourney(1))).toBe(first);
   });
 });
