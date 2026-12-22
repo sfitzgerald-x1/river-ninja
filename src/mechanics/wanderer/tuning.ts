@@ -40,9 +40,10 @@ export const WANDERER = {
     answerCount: 2, // blocks …
     answerWithin: 1.2, // … inside this many s make him answer with the cut (which drops the guard)
     breakTime: 1.2, // s staggered by a guard breaker
-    // ONE PUNISH AN EXCHANGE (the lead's rule): after any opening in which he was struck he is BRACED until he has made his
-    // next attack, or this long. A
-    // breaker from the front then does the heavy samurai's quarter, and he skids back and holds.
+    // ONE PUNISH AN EXCHANGE (the lead's rule): after any opening in which he was struck he is BRACED until an attack of his is
+    // DODGED, or this long (one that lands starts it again). A breaker from the front then does the heavy samurai's quarter,
+    // and he skids back and holds. Shorter than afterHit + the shortest wait: his front is always breakable for a while
+    // before he attacks again, so a player who is hit by everything still has one honest way in
     bracedMax: 4,
     bracedMul: 0.25,
     skid: { dist: 1.6, time: 0.25 },
@@ -72,8 +73,11 @@ export const WANDERER = {
   flinchTime: 0.2,
   flinchImmunity: 0.9,
   finishHpFrac: 0.5, // finishable while staggered or down at or below this health
-  /** …while a fighting enemy is within `mates` m of the player (a red throws from 8 to 18 m). */
-  standOffAt: { near: 8, far: 11, mates: 18 },
+  /** HE STANDS BY while another enemy (not a ronin) fights the player within `mates` m of him: guard up, near–far m off, clear
+   *  of growth and of his mates' paths (`pathClear` m), starting nothing. `breath` s after the last of them his first attack
+   *  may come. No free target: he answers two blocked cuts, he answers a blow that hurt him with one attack, and he steps out
+   *  of the line of a Fire bolt, which his guard cannot stop. */
+  standBy: { near: 8, far: 11, mates: 18, breath: 2, pathClear: 1.5, dodge: { react: 0.08, dist: 1.8, time: 0.22, within: 1.1, cooldown: 0.6 } },
   decideMin: 0.9, // he waits on guard: the player must read him, not outpace him
   decideMax: 1.7,
   /** s more he waits after a blow of his LANDED (his answers to blocks too): the player gets up and has time to think. */
@@ -116,11 +120,6 @@ export const WANDERER_AI = {
   footstep: 0.28,
 } as const;
 
-/** The two numbers the lead's four measured rows decide (health 70 / 90, the slash at 1 / 2 hearts): one value for every
- *  ronin in the game. Mutable so that the bench and the test page can switch rows; read at spawn and at the cut. */
-export const WANDERER_ROW: { hp: number; drawDamage: number } = { hp: 70, drawDamage: 1 };
-
-/** Being measured. staysBraced: only a DODGED attack of his ends the brace; one that landed renews it. standsBy: while another
- *  enemy is fighting the player within 8 m of him, he keeps to his guard `standOffAt` m away and starts nothing of his own (he
- *  still answers two blocked cuts). */
-export const WANDERER_TRY = { staysBraced: true, standsBy: true };
+/** His health and the slash's price (the lead, on 60 fights a row): one value for every ronin in the game. Mutable only so that
+ *  the bench and the test page can compare rows; read at spawn and at the cut. */
+export const WANDERER_ROW: { hp: number; drawDamage: number } = { hp: 110, drawDamage: 1 };

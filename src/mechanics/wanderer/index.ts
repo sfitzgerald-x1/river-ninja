@@ -6,4 +6,4 @@ import { WandererActor } from './wanderer';
 export const createWanderer: EnemyFactory = (spawn, _level, deps) => new WandererActor(spawn, deps);
 
 export { WandererActor, isWanderer, type WandererAction, type WandererDebug } from './wanderer';
-export { WANDERER, WANDERER_AI, WANDERER_ROW, WANDERER_TRY } from './tuning';
+export { WANDERER, WANDERER_AI, WANDERER_ROW } from './tuning';

@@ -27,6 +27,7 @@ const manyHearts = (w: World) => {
   h.hp = h.max = 99;
 };
 const act = (r: WandererActor) => r.debug().action;
+const zone = (kind: Zone['kind'], b: Zone['box']): Zone => ({ id: 900, kind, box: b });
 const hurts = (w: World) => w.events('hit', (p) => p.targetId === w.player.id);
 const strike = (w: World, r: WandererActor, kind: HitKind, extra: Partial<MechanicsHitInfo> = {}) => deliverHit(w.ctx(), r, { ...makeHit(w.player, r, { kind, damage: 10, knockback: 3 }), ...extra });
 /** Alert, facing the player at `z` m in front, guard up. */
@@ -104,7 +105,6 @@ describe('the draw slash', () => {
     expect(hits).toBeGreaterThan(8);
   });
 
-  const zone = (kind: Zone['kind'], b: Zone['box']): Zone => ({ id: 900, kind, box: b });
   for (const [name, level] of [
     ['a wall behind the player', flatLevel([solid(box3(-20, 0, -1.6, 20, 4, -1))])],
     ['deep water behind the player', flatLevel([], [zone('deepWater', box3(-20, -3, -6, 20, 0.5, -0.9))])],
@@ -235,6 +235,97 @@ describe('the guard', () => {
     });
     deliverHit(w.ctx(), w.enemies[1], { ...makeHit(w.player, w.enemies[1], { kind: 'swipe', damage: 999, knockback: 0 }) });
     expect(until(w, () => r.attacking(), 5)).toBe(true);
+  });
+
+  /** The ronin 9 m in front, a red ninja behind the player: he stands by. */
+  const watching = (level?: Level) => {
+    const w = mk([ronin(50, P(0, 9)), { id: 61, kind: 'ninja', class: 'blade', pos: P(-3, -5), yaw: 0, groupId: 5 }], P(0, 0), level);
+    manyHearts(w);
+    w.alertAll();
+    return w;
+  };
+  const standing = (r: WandererActor) => (r as unknown as { standing: boolean }).standing;
+
+  it('is no free target while he stands by: shurikens glance off his guard, Fire he steps out of, and what hurts him he answers', () => {
+    for (const [verb, kind] of [['throw', 'shuriken'], ['ability2', 'fireBolt']] as const) {
+      const w = watching();
+      w.player.grantAbility?.('fire');
+      const r = w.r[0];
+      let k = 0;
+      let owed = -1; // when a blow hurt him that he has not answered yet
+      let hurt = 0;
+      let answered = 0;
+      let hp = r.hp();
+      w.run(24, () => (++k % 24 === 0 ? w.input([verb], [verb]) : w.input()), () => {
+        if (r.hp() < hp) {
+          hurt++;
+          if (owed < 0) owed = w.sim.time;
+        }
+        hp = r.hp();
+        if (owed >= 0 && r.attacking()) {
+          owed = -1;
+          answered++;
+        }
+        if (owed >= 0) expect(w.sim.time - owed, `${kind}: hurt and no answer`).toBeLessThan(8);
+      });
+      const thrown = w.events('throw', (p) => p.ownerId === w.player.id && p.kind === kind).length;
+      console.log(`${kind}: ${thrown} thrown at him while he stood by, ${r.stats.blocks} stopped, hurt him ${hurt} times (${W ? r.maxHp() - r.hp() : 0} health), answered ${answered}`);
+      expect(thrown, kind).toBeGreaterThan(3);
+      if (kind === 'shuriken') expect(hurt).toBe(0);
+      else expect(hurt).toBeLessThan(thrown / 2);
+    }
+  });
+
+  it('never stands by in growth, nor on a red ninja\'s way to the player', () => {
+    const w = watching(flatLevel([], [zone('thicket', box3(-4, -1, 7, 4, 3, 12))]));
+    const r = w.r[0];
+    let bad = 0;
+    let longest = 0;
+    w.run(2);
+    w.run(15, undefined, () => {
+      const red = w.enemies[1].pos;
+      const p = w.player.pos;
+      const dx = p.x - red.x;
+      const dz = p.z - red.z;
+      const t = Math.max(0, Math.min(1, ((r.pos.x - red.x) * dx + (r.pos.z - red.z) * dz) / Math.max(1e-6, dx * dx + dz * dz)));
+      const crossed = Math.hypot(r.pos.x - red.x - dx * t, r.pos.z - red.z - dz * t) < 1.2;
+      const inside = Math.abs(r.pos.x) < 4 && r.pos.z > 7 && r.pos.z < 12;
+      bad = standing(r) && (crossed || inside) ? bad + 1 / 60 : 0;
+      longest = Math.max(longest, bad);
+    });
+    expect(standing(r)).toBe(true);
+    expect(longest).toBeLessThan(0.8); // (long enough to step aside)
+  });
+
+  it('takes a breath of 2 s after the last red ninja falls', () => {
+    const w = watching();
+    const r = w.r[0];
+    w.run(6);
+    expect(r.attacking()).toBe(false);
+    deliverHit(w.ctx(), w.enemies[1], { ...makeHit(w.player, w.enemies[1], { kind: 'swipe', damage: 999, knockback: 0 }) });
+    const t = w.sim.time;
+    expect(until(w, () => r.attacking(), 8)).toBe(true);
+    expect(w.sim.time - t).toBeGreaterThan(W.standBy.breath - 0.05);
+  });
+
+  it('a player hit by every attack still finds his front breakable before each next one', () => {
+    const w = guarding(3);
+    manyHearts(w);
+    const r = w.r[0];
+    r.health.hp = r.health.max = 9999;
+    strike(w, r, 'heavy', { heavy: true, pierce: true });
+    let landed = 0;
+    let open = false; // the plain guard was up since his last attack
+    let was = false;
+    w.run(40, undefined, () => {
+      const now = r.attacking();
+      if (now && !was && landed > 0) expect(open, 'no way in between two attacks').toBe(true);
+      if (now) open = false;
+      if (!now && was) landed = hurts(w).length;
+      was = now;
+      if (r.guard() === 'deflect' && r.view().stance === 'guard') open = true;
+    });
+    expect(landed).toBeGreaterThan(3);
   });
 
   it('does not cover his back, and is down in every tell, strike and recovery', () => {
@@ -401,6 +492,20 @@ describe('the shuriken for a runner', () => {
     expect(n.length).toBeLessThanOrEqual(W.flee.perEscape);
     const tell = w.events('enemyTelegraph', (p) => p.kind === 'throw');
     expect(n[0].time - tell[0].time).toBeCloseTo(W.flee.tell, 1);
+  });
+  it('leads his throw: a player who runs off at a slant is hit too, and one who changes his line is not', () => {
+    for (const turns of [false, true]) {
+      const w = mk([ronin(50, P(-4, 10))], P(0, 0));
+      manyHearts(w);
+      w.alertAll();
+      let threw = -1;
+      w.run(7, () => w.input(threw >= 0 && turns ? ['right'] : ['back']), () => {
+        if (threw < 0 && w.events('throw', (p) => p.ownerId === 50).length) threw = w.sim.time;
+        return threw >= 0 && w.sim.time - threw > 1.8;
+      });
+      expect(threw).toBeGreaterThan(0);
+      expect(hurts(w).filter((h) => h.p.kind === 'enemyShuriken').length > 0, turns ? 'turned' : 'straight on').toBe(!turns);
+    }
   });
   it('never at a player who stands, comes at him, or circles him', () => {
     expect(chase((v) => v.input([])).r[0].stats.throws).toBe(0);

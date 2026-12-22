@@ -55,10 +55,9 @@ const SCENES: { name: string; spawns: EnemySpawn[] }[] = [
 ];
 const START: Vec3 = { x: -22, y: 0.02, z: 10 }; // inside his sight (18 m): the fight starts by itself
 const ROWS = [
-  { hp: 70, drawDamage: 1 },
+  { hp: 110, drawDamage: 1 }, // his number
   { hp: 90, drawDamage: 1 },
-  { hp: 70, drawDamage: 2 },
-  { hp: 90, drawDamage: 2 },
+  { hp: 130, drawDamage: 1 },
 ];
 let scene = Math.min(SCENES.length - 1, Math.max(0, Number(q.get('scene') ?? 1) - 1 || 0));
 let row = 0;
@@ -134,7 +133,7 @@ pocOverlay('The Ronin', [
   `DRAW SLASH: he settles for ${WANDERER.draw.tell} s, a red lane shows where he will run, then he cuts past you. Step or roll out of the lane, then hit his back.`,
   'If you run away he throws a shuriken, twice at most.',
   'W A S D move · Space jump · Shift tap: roll, hold: sprint · Ctrl / C: sneak · Left click: sword (hold: charged spin) · Right click: heavy · E: shuriken · Q: lock on',
-  'T: next scene (one ronin, two, one with two red ninjas) · V: next version (health 70 or 90, draw slash 1 or 2 hearts) · Z: again · G: slow motion · F1: debug text',
+  'T: next scene (one ronin, two, one with two red ninjas) · V: next version (health 110, 90 or 130) · Z: again · G: slow motion · F1: debug text',
 ]);
 
 // ---------------------------------------------------------------- the test mark for his guard (B)

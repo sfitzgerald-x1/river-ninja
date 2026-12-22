@@ -129,6 +129,7 @@ export function fight(o: FightOptions): FightRow {
   let hitThisOpening = false;
   let hpBefore = r.hp();
   const t0 = w.sim.time;
+  const away = Math.atan2(start.x, start.z - 5); // a runner's heading: from where they all stood, kept
   while (w.sim.time - t0 < (o.seconds ?? 90)) {
     const events = w.log.slice(seen);
     seen = w.log.length;
@@ -171,7 +172,7 @@ export function fight(o: FightOptions): FightRow {
     // the recovery of his cut keeps the 'attack' pose; to the player's eye it is a recovery
     const sense = senseFor(w.sim, w.player, w.enemies, events);
     sense.enemies = sense.enemies.map((v) => (v.ninjaClass === 'wanderer' && v.attackPhase === 'recovery' ? { ...v, anim: 'recover' as const } : v));
-    const act = o.who === 'runner' ? scriptedInput(['forward'], [], [], Math.atan2(w.player.pos.x - r.pos.x, w.player.pos.z - r.pos.z)) : bot.decide(sense);
+    const act = o.who === 'runner' ? scriptedInput(['forward'], [], [], away) : bot.decide(sense);
     // (a player who reads him does not run on into a draw he sees being settled: he stands, and rolls out of the lane)
     if (act && (o.who === 'reader' || o.who === 'lights') && r.debug().action === 'drawTell' && !act.pressed.dodge) {
       act.move = { x: 0, y: 0 };
@@ -200,5 +201,5 @@ export function summary(name: string, rows: FightRow[]): string {
   const times = rows.filter((r) => r.won).map((r) => r.time);
   const open = rows.flatMap((r) => r.openings);
   const br = rows.map((r) => r.firstBreak).filter(Number.isFinite);
-  return `${name.padEnd(44)} deaths ${sum((r) => +r.died)}/${n} won ${sum((r) => +r.won)} · lost median ${at(rows.map((r) => r.lost), 0.5)} worst ${at(rows.map((r) => r.lost), 1)} · win time median ${at(times, 0.5).toFixed(0)} (${at(times, 0.1).toFixed(0)}–${at(times, 0.9).toFixed(0)}) s · hearts by him ${per((r) => r.byHim)} others ${per((r) => r.byOthers)} · alive at 20 s ${sum((r) => +r.alive20)}/${n} · first break takes ${(100 * at(br, 0.5)).toFixed(0)} % (p90 ${(100 * at(br, 0.9)).toFixed(0)}) · draws median ${at(rows.map((r) => r.draws), 0.5)} · per fight: draws ${per((r) => r.draws)} (hit him ${per((r) => r.drawHits)}, punished ${per((r) => r.punished)}) cuts ${per((r) => r.cuts)} blocks ${per((r) => r.blocks)} = ${((100 * sum((r) => r.blockRate)) / n).toFixed(0)} % breaks ${per((r) => r.breaks)} heavies ${per((r) => r.heavies)} throws ${per((r) => r.thrown)} (landed ${per((r) => r.thrownHits)}) · openings median ${at(open, 0.5).toFixed(2)} s (${at(open, 0.1).toFixed(2)}–${at(open, 0.9).toFixed(2)}) · opens with ${(['draw', 'cut', 'throw', 'none'] as const).map((k) => [k, rows.filter((r) => r.first === k).length] as const).filter(([, c]) => c).map(([k, c]) => `${k} ${c}`).join(', ')} at ${at(rows.map((r) => r.firstAt).filter(Number.isFinite), 0.5).toFixed(1)} s`;
+  return `${name.padEnd(44)} deaths ${sum((r) => +r.died)}/${n} won ${sum((r) => +r.won)} · lost median ${at(rows.map((r) => r.lost), 0.5)} worst ${at(rows.map((r) => r.lost), 1)} · win time median ${at(times, 0.5).toFixed(1)} (${at(times, 0.1).toFixed(0)}–${at(times, 0.9).toFixed(0)}, worst ${at(times, 1).toFixed(0)}) s · hearts by him ${per((r) => r.byHim)} others ${per((r) => r.byOthers)} · alive at 20 s ${sum((r) => +r.alive20)}/${n} · first break takes ${(100 * at(br, 0.5)).toFixed(0)} % (p90 ${(100 * at(br, 0.9)).toFixed(0)}) · draws median ${at(rows.map((r) => r.draws), 0.5)} · per fight: draws ${per((r) => r.draws)} (hit him ${per((r) => r.drawHits)}, punished ${per((r) => r.punished)}) cuts ${per((r) => r.cuts)} blocks ${per((r) => r.blocks)} = ${((100 * sum((r) => r.blockRate)) / n).toFixed(0)} % breaks ${per((r) => r.breaks)} heavies ${per((r) => r.heavies)} throws ${per((r) => r.thrown)} (landed ${per((r) => r.thrownHits)}) · openings median ${at(open, 0.5).toFixed(2)} s (${at(open, 0.1).toFixed(2)}–${at(open, 0.9).toFixed(2)}) · opens with ${(['draw', 'cut', 'throw', 'none'] as const).map((k) => [k, rows.filter((r) => r.first === k).length] as const).filter(([, c]) => c).map(([k, c]) => `${k} ${c}`).join(', ')} at ${at(rows.map((r) => r.firstAt).filter(Number.isFinite), 0.5).toFixed(1)} s`;
 }

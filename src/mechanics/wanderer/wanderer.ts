@@ -7,7 +7,7 @@
 //               heavy samurai's report). Guard breakers stagger him; two quick blocks make him answer with the cut.
 // The lane of the draw is checked on the ground he will run (planLane): it ends before a wall, a gate, a drop, water, dense
 // growth or a top nobody may stand on, and it is not started unless it passes the player.
-// TWO RONIN take turns (mayOpen); with any squad he uses its melee / throw tokens, slash spacing and contact gate.
+// With other enemies on the player he STANDS BY (standBy). TWO RONIN take turns (mayOpen); with any squad he uses its melee / throw tokens, slash spacing and contact gate.
 // Not supported (nothing asks for it): EnemySpawn.rest, EnemySpawn.ambush, Squad 'hold' dormancy, climbing.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, ProjectileLike, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
@@ -26,9 +26,9 @@ import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../s
 import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf } from '../shared/perception';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { applySeparation } from '../shared/separation';
-import { chestOf, yawToward } from '../shared/targeting';
+import { chestOf, leadPoint, yawToward } from '../shared/targeting';
 import { ARCHER, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
-import { WANDERER as W, WANDERER_AI as AI, WANDERER_ROW as ROW, WANDERER_TRY as TRY } from './tuning';
+import { WANDERER as W, WANDERER_AI as AI, WANDERER_ROW as ROW } from './tuning';
 
 const R = W.radius;
 const H = W.height;
@@ -150,6 +150,14 @@ export class WandererActor implements EnemyActor {
   private drawsInARow = 0;
   private decideIn = 0;
   private waiting = false;
+  /** Leaving the player to the others (standBy): the spot he holds, and when it was last looked for. */
+  private standing = false;
+  private spot: { at: Vec3 | null; when: number } | null = null;
+  /** Hurt while he stood by: he answers with one attack, whoever else is fighting. */
+  private challenged = false;
+  private bolt: { pos: Vec3; vel: Vec3; at: number } | null = null;
+  private boltReady = 0;
+  private unlisten: (() => void) | null = null;
   private strikeEnd = -Infinity;
   private flinchImmune = 0;
   private kdImmune = 0;
@@ -287,6 +295,9 @@ export class WandererActor implements EnemyActor {
     this.neverSleeps = (ctx.level.forts ?? []).some((f) => boxContains(f.courtyard, this.post));
     this.squad = sq;
     sq.join(this);
+    this.unlisten = ctx.events.on('throw', (e) => {
+      if (this.standing && e.kind === 'fireBolt' && e.ownerId === this.playerId) this.bolt = { pos: { ...e.pos }, vel: { ...e.vel }, at: this.now };
+    });
     return (this.admitted = true);
   }
   /** The squad while the roster entry under this id is this object. */
@@ -307,6 +318,8 @@ export class WandererActor implements EnemyActor {
     releaseId(ctx, this);
     this.retired = this.left = true;
     this.squad = null;
+    this.unlisten?.();
+    this.unlisten = null;
   }
   private cutThrown(): void {
     for (const p of this.thrown) if (p.alive()) (p as { cut?: () => void }).cut?.();
@@ -345,6 +358,8 @@ export class WandererActor implements EnemyActor {
     this.perch = null;
     this.escapeThrows = 0;
     this.unreachable = this.leavingFor = 0;
+    this.standing = this.challenged = false;
+    this.bolt = this.spot = null;
     ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level, reason });
   }
   private know(at: Vec3, time: number): void {
@@ -536,6 +551,10 @@ export class WandererActor implements EnemyActor {
     const held = breaker && this.braced > 0 && byPlayer && this.fromFront(hit, p) && !this.isOpen() ? W.guard.bracedMul : 1;
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage * held);
     if (byPlayer && r.damage > 0 && p.alive()) this.squad?.noteHurt(ctx.time);
+    if (byPlayer && r.damage > 0 && this.standing) {
+      this.challenged = true;
+      this.decideIn = Math.min(this.decideIn, 0.4);
+    }
     if (r.killed) {
       this.die(silent, hit);
       return { applied: true, damage: r.damage, killed: true };
@@ -662,9 +681,11 @@ export class WandererActor implements EnemyActor {
     if (this.action !== 'stagger') this.braced = Math.max(0, this.braced - dt);
     this.noAnswer = Math.max(0, this.noAnswer - dt);
     this.throwReady = Math.max(0, this.throwReady - dt);
+    this.boltReady = Math.max(0, this.boltReady - dt);
     this.perceive(ctx);
     this.trackLeaving(ctx);
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
+    this.dodgeBolt(ctx);
     if (this.action !== 'none') this.runAction(ctx);
     else if (this.flourish > 0) {
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
@@ -770,6 +791,11 @@ export class WandererActor implements EnemyActor {
     }
     const d = distXZ(this.pos, at);
     const level = Math.abs(at.y - this.pos.y) <= AI.sameLevel;
+    const fighting = !this.answer && !this.challenged && this.mateFighting(ctx, at);
+    // (by the ground under the player: his jump does not call the ronin in)
+    const spot = fighting && Math.abs(ctx.physics.groundHeight(at.x, at.z, at.y + 0.3).y - this.pos.y) <= AI.sameLevel ? this.standSpot(ctx, at, d) : null;
+    this.standing = spot !== null;
+    if (this.standing) this.decideIn = Math.max(this.decideIn, W.standBy.breath);
     const want = yawToward(this.pos, at);
     const partners = this.partners(ctx);
     const myTurn = this.mayOpen(ctx, partners);
@@ -779,7 +805,7 @@ export class WandererActor implements EnemyActor {
         if (Math.abs(angleDiff(this.yaw, want)) <= deg(AI.aimDeg)) this.startThrow(ctx);
         return;
       }
-      if (this.decideIn <= 0 && level && !this.mateAttacking(ctx, at) && !(TRY.standsBy && !this.answer && this.mateFighting(ctx, at))) {
+      if (this.decideIn <= 0 && level && !this.mateAttacking(ctx, at)) {
         const a = this.choose(ctx, at, d, partners);
         if (a) {
           this.wantYaw = want;
@@ -789,8 +815,8 @@ export class WandererActor implements EnemyActor {
         }
       }
     }
-    if (level && TRY.standsBy && !this.answer && this.mateFighting(ctx, at)) {
-      this.standBy(ctx, at, d);
+    if (spot) {
+      this.standBy(ctx, at, d, spot);
       return;
     }
     if (!myTurn) {
@@ -873,22 +899,86 @@ export class WandererActor implements EnemyActor {
     }
     return false;
   }
-  /** A duelist's manners: others are fighting the player; he watches from standOffAt m, guard up, and leaves them room. */
-  private standBy(ctx: SimContext, at: Vec3, d: number): void {
-    const S = W.standOffAt;
+  /** A duelist's manners: others are fighting the player; he watches from standBy.near–far m, guard up, and leaves them room. */
+  private standBy(ctx: SimContext, at: Vec3, d: number, spot: Vec3): void {
     this.waiting = true;
     this.mine()?.releaseMelee(this.id);
-    if (d > S.far) this.go(ctx, at, d > S.far + 4 ? W.chaseSpeed : W.guardSpeed, S.far - 0.5);
-    else if (d < S.near && d > 1e-3) {
-      const out = { x: (this.pos.x - at.x) / d, z: (this.pos.z - at.z) / d };
-      const g = { x: at.x + out.x * S.near, y: this.pos.y, z: at.z + out.z * S.near };
-      if (this.supported(ctx, this.pos, this.pos.x + out.x * 0.6, this.pos.z + out.z * 0.6, AI.laneDrop)) this.go(ctx, g, 4.2, 0.3);
-    }
+    if (distXZ(this.pos, spot) > 0.3) this.go(ctx, spot, d > W.standBy.far + 4 ? W.chaseSpeed : 4.2, 0.25);
     this.wantYaw = yawToward(this.pos, at);
   }
+  /** Where he stands by: where he is if that is a good place, else the nearest good one round the player, looked for every
+   *  0.3 s. Null: there is none (growth all round) — then he does not stand by, he fights. */
+  private standSpot(ctx: SimContext, at: Vec3, d: number): Vec3 | null {
+    const S = W.standBy;
+    const paths = this.matePaths(ctx, at);
+    if (d >= S.near && d <= S.far && this.goodSpot(ctx, this.pos, paths)) {
+      this.spot = null;
+      return { ...this.pos };
+    }
+    if (this.spot && ctx.time - this.spot.when < 0.3) return this.spot.at;
+    const bearing = Math.atan2(this.pos.x - at.x, this.pos.z - at.z);
+    let found: Vec3 | null = null;
+    for (const r of [clamp(d, S.near + 0.4, S.far - 0.4), (S.near + S.far) / 2]) {
+      for (const o of [0, 15, -15, 30, -30, 50, -50, 75, -75, 105, -105, 140, -140, 180]) {
+        const x = at.x + Math.sin(bearing + deg(o)) * r;
+        const z = at.z + Math.cos(bearing + deg(o)) * r;
+        const g = { x, y: ctx.physics.groundHeight(x, z, this.pos.y + MOVE.stepHeight + 0.05).y, z };
+        if (Math.abs(g.y - this.pos.y) > AI.maxDrop || !this.supported(ctx, g, x, z, AI.laneDrop) || !this.goodSpot(ctx, g, paths)) continue;
+        found = g;
+        break;
+      }
+      if (found) break;
+    }
+    this.spot = { at: found, when: ctx.time };
+    return found;
+  }
+  private goodSpot(ctx: SimContext, g: Vec3, paths: readonly [Vec3, Vec3][]): boolean {
+    if (this.inThicket(ctx, g) || this.dense(ctx, g)) return false;
+    if (!ctx.physics.isFree(bodyBox({ pos: { x: g.x, y: g.y + MOVE.stepHeight, z: g.z }, radius: R * 0.95, height: H - MOVE.stepHeight }))) return false;
+    for (const [a, b] of paths) {
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const t = clamp(((g.x - a.x) * dx + (g.z - a.z) * dz) / Math.max(1e-6, dx * dx + dz * dz), 0, 1);
+      if (Math.hypot(g.x - a.x - dx * t, g.z - a.z - dz * t) < W.standBy.pathClear) return false;
+    }
+    return true;
+  }
+  /** The straight way to the player of every enemy fighting him. */
+  private matePaths(ctx: SimContext, at: Vec3): [Vec3, Vec3][] {
+    const out: [Vec3, Vec3][] = [];
+    for (const o of ctx.actors) if (this.isMateAt(o, at)) out.push([o.pos, at]);
+    return out;
+  }
+  private isMateAt(o: Actor, at: Vec3): boolean {
+    return o !== this && o.alive() && o.faction === this.faction && !(o instanceof WandererActor) && distXZ(o.pos, at) <= W.standBy.mates && (o as { awareness?: () => Awareness }).awareness?.() === 'alert';
+  }
+  /** Standing by, a Fire bolt coming at him: his guard cannot stop it, so he steps out of its line. */
+  private dodgeBolt(ctx: SimContext): void {
+    const b = this.bolt;
+    const D = W.standBy.dodge;
+    if (!b || ctx.time - b.at < D.react - 1e-9) return;
+    this.bolt = null;
+    if (this.boltReady > 0 || !this.grounded || (this.action !== 'none' && this.action !== 'block')) return;
+    const v = Math.hypot(b.vel.x, b.vel.z);
+    if (v < 1e-3) return;
+    const rx = this.pos.x - b.pos.x;
+    const rz = this.pos.z - b.pos.z;
+    const side = { x: -b.vel.z / v, z: b.vel.x / v };
+    const off = rx * side.x + rz * side.z;
+    if (rx * b.vel.x + rz * b.vel.z <= 0 || Math.abs(off) > D.within) return;
+    for (const s of off >= 0 ? [1, -1] : [-1, 1]) {
+      const yaw = Math.atan2(side.x * s, side.z * s);
+      const run = this.planLane(ctx, yaw, D.dist, AI.laneDrop);
+      if (run < D.within + 0.2) continue;
+      this.stepYaw = yaw;
+      this.stepRun = run;
+      this.boltReady = D.cooldown;
+      this.setAction('skid', D.time);
+      return;
+    }
+  }
   private mateFighting(ctx: SimContext, at: Vec3): boolean {
-    for (const o of ctx.actors) if (o !== this && o.alive() && o.faction === this.faction && !(o instanceof WandererActor) && distXZ(o.pos, at) <= W.standOffAt.mates && (o as { awareness?: () => Awareness }).awareness?.() === 'alert') return true;
-    return false;
+    return ctx.actors.some((o) => this.isMateAt(o, at));
   }
   private choose(ctx: SimContext, at: Vec3, d: number, partners: WandererActor[]): 'draw' | 'cut' | null {
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: at.x, y: at.y + 1, z: at.z })) return null;
@@ -1017,9 +1107,9 @@ export class WandererActor implements EnemyActor {
     if (!this.throwAtPerch) this.escapeThrows++;
     this.stats.throws++;
     const from = chestOf(this);
-    const dir = norm3(sub3(chestOf(p), from));
-    this.aim = dir;
     const v = W.flee.speedOf;
+    const dir = norm3(sub3(leadPoint(from, p, v), from)); // led: a runner is never where he was
+    this.aim = dir;
     for (let i = this.thrown.length - 1; i >= 0; i--) if (!this.thrown[i].alive()) this.thrown.splice(i, 1);
     this.thrown.push(throwShuriken(ctx, this.deps.shuriken, { ownerId: this.id, faction: 'enemy', hitKind: 'enemyShuriken', damage: W.flee.damage, pos: from, vel: { x: dir.x * v, y: dir.y * v, z: dir.z * v }, gravity: 0 }));
     this.strikeEnd = ctx.time;
@@ -1043,7 +1133,7 @@ export class WandererActor implements EnemyActor {
     this.locked = false;
     this.struck = false;
     this.answering = a === 'cut' && this.answer;
-    this.answer = false;
+    this.answer = this.challenged = false;
     this.stepLeft = a === 'cut' ? W.cut.stepIn : 0;
     this.drawsInARow = a === 'draw' ? this.drawsInARow + 1 : 0;
     this.stats[a === 'draw' ? 'draws' : 'cuts']++;
@@ -1117,7 +1207,7 @@ export class WandererActor implements EnemyActor {
           break;
         }
         if (at) this.wantYaw = yawToward(this.pos, at);
-        if (ctx.player) this.aim = norm3(sub3(chestOf(ctx.player), chestOf(this)));
+        if (ctx.player) this.aim = norm3(sub3(leadPoint(chestOf(this), ctx.player, W.flee.speedOf), chestOf(this)));
         if (done) this.release(ctx);
         break;
       case 'down':
@@ -1151,8 +1241,8 @@ export class WandererActor implements EnemyActor {
   /** The strike is over: slot and token go back, the partner's gap starts, his opening begins. */
   private endStrike(ctx: SimContext, to: 'spent' | 'cutRecover', len: number): void {
     this.strikeEnd = ctx.time;
-    // the attack is made: his guard can be broken again
-    this.braced = TRY.staysBraced && this.struck && this.braced > 0 ? W.afterHit + 1.5 : 0;
+    // DODGED: his guard can be broken again. It landed: he stays braced a while longer
+    this.braced = this.struck && this.braced > 0 ? W.guard.bracedMax : 0;
     this.closeLane();
     this.echoes.release(this.mine());
     this.mine()?.releaseMelee(this.id);
