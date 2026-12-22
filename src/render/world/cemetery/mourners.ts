@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { Level, CharacterView, Solid, Decor } from '../../../core/contract';
+import type { BattleView, Level, CharacterView, Solid, Decor } from '../../../core/contract';
 import type { Heightfield } from '../../../core/terrain';
 import { DECOR_SIZE } from '../../../world/metrics';
 import { Brush } from './brush';
@@ -117,11 +117,18 @@ export function drawStone(p:Brush,s:Solid,mark:Decor|undefined,tree:{x:number;z:
   }));
 }
 
+// Never infer progress from attacks, deaths or marks shared with the Ronin.
+export function litCandles(count:number,report?:Pick<BattleView,'state'|'wisps'>) {
+  if(report?.state==='won')return 0;
+  if(report?.state!=='fighting')return count;
+  return count-T.MathUtils.clamp(report.wisps?.risen??0,0,count);
+}
 export function mourners(level:Level,ground:Heightfield,field:T.Texture,material:T.Material){
   const tree=level.decor.find(d=>d.tag==='mourners-tree');
   if(!tree)return;
   const mark=level.decor.find(d=>d.tag==='heart-well' && Math.hypot(d.pos.x-tree.pos.x,d.pos.z-tree.pos.z)<6);
   if(!mark)return;
+  const group=level.battles?.find(b=>b.wisps && b.well && Math.hypot(b.well.x-mark.pos.x,b.well.z-mark.pos.z)<.05)?.groupId;
   const state:PipWell={pos:mark.pos};
   const body=level.solids.find(s=>s.cameraTag==='duel-tree' &&
     Math.hypot((s.box.min.x+s.box.max.x)/2-tree.pos.x,(s.box.min.z+s.box.max.z)/2-tree.pos.z)<.01)?.box;
@@ -257,7 +264,17 @@ export function mourners(level:Level,ground:Heightfield,field:T.Texture,material
   };
   const objects=new T.Mesh(g,wash);objects.name='Hollow and memorials';objects.receiveShadow=true;
   root.add(objects,pools,lights);
-  return {root,update(time:number,actors:readonly CharacterView[]){
+  let first=true,opening=false;
+  return {root,setBattles(list:readonly BattleView[]) {
+    const report=list.find(b=>b.groupId===group);
+    pools.count=lights.count=lit.value=votives.length+litCandles(offerings.length,report);
+    pools.visible=lights.visible=lights.count>0;
+    if(report?.state!=='won') {opening=false;state.litAt=undefined;}
+    else if(first) {state.litAt=-2;well.update(0);}
+    else if(state.litAt===undefined) opening=true;
+    first=false;
+  },update(time:number,actors:readonly CharacterView[]){
+    if(opening){state.litAt=time+1.2;opening=false;}
     elder.update(actors);well.update(time);lights.material.uniforms.time.value=time;
   }};
 }

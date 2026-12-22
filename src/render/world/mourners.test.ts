@@ -9,7 +9,7 @@ import { shrineFog } from './cemetery/fog';
 import { plantFloor } from './forestFloor';
 import { WalkingPaths } from './paths';
 
-import { drawStone, isMemorial, mourners } from './cemetery/mourners';
+import { drawStone, isMemorial, litCandles, mourners } from './cemetery/mourners';
 import { Brush } from './cemetery/brush';
 import { MOURNERS, mournersAfterStretch } from '../../world/journey/mourners';
 
@@ -48,6 +48,14 @@ it('fits the actual caps and post, including all leaning stones, without adding 
   mat.dispose();field.dispose();
 });
 
+it('dims only for actual rises, and honors both resets and a saved victory',()=>{
+  const progress=(risen:number)=>litCandles(6,{state:'fighting',wisps:{risen,of:6}});
+  expect([0,1,1,2,4,5,6].map(progress)).toEqual([6,5,5,4,2,1,0]);
+  expect(litCandles(6,{state:'asleep'})).toBe(6);
+  expect(litCandles(6,{state:'waiting'})).toBe(6);
+  expect(litCandles(6,{state:'won'})).toBe(0);
+});
+
 const tree={x:97.8,y:63,z:560};
 it('screens the far maples without reseeding existing canes or intruding on the path or clearing',()=>{
   const level=makeTestLevel(),pos=(x:number,z:number)=>({x,y:63,z});
@@ -68,6 +76,66 @@ it('screens the far maples without reseeding existing canes or intruding on the 
     expect(Math.abs(thicker[i]-88)).toBeGreaterThanOrEqual(5);
     expect(Math.hypot(thicker[i]-tree.x,thicker[i+2]-tree.z)).toBeGreaterThanOrEqual(11.5);
   }
+});
+it('shows only this group’s waiting candles, in id order, with no flash on a loaded win',()=>{
+  const level=makeTestLevel(),field=new T.Texture(),wash=new T.MeshBasicMaterial();
+  const well={x:95.5,y:63,z:562.9},from={x:114.7,y:63,z:562.2};
+  level.terrain=terrainFromFn(65,518,1,90,100,()=>63);level.solids=[];
+  level.battles=[{groupId:71,gap:.4,well,wisps:{from}}];
+  const marker={kind:'routeMarker' as const,seed:0,yaw:0,scale:1};
+  level.decor=[{...marker,pos:{x:-49.4,y:6,z:-135.6},tag:'heart-well',id:7},
+    {...marker,pos:tree,kind:'blossom',tag:'mourners-tree',id:8},
+    {...marker,pos:well,tag:'heart-well',id:9},
+    ...[3,1,5,2,4,6].map(id=>({...marker,pos:{x:111,y:63,z:554+id},tag:'mourners-candle',id}))];
+  const m=mourners(level,new Heightfield(level.terrain),field,wash)!;
+  const lights=m.root.getObjectByName('Six offerings') as T.InstancedMesh;
+  const pools=m.root.getObjectByName('Amber on snow') as T.InstancedMesh;
+  expect(pools.instanceMatrix.array).toEqual(lights.instanceMatrix.array);
+  const base=m.root.getObjectByName('Drinking well')!;
+  expect(base.position).toMatchObject(well);expect(lights.count).toBe(6);
+  const mat=new T.Matrix4();lights.getMatrixAt(5,mat);expect(mat.elements[14]).toBe(555);
+  m.update(0,[]);
+  const seal=base.children[4].position;
+  for(const chain of base.children.slice(2,4) as T.Mesh[]) {
+    const links=chain.geometry.attributes.position;
+    let gap=Infinity;
+    for(let i=0;i<links.count;i++)gap=Math.min(gap,new T.Vector3().fromBufferAttribute(links,i).add(chain.position).distanceTo(seal));
+    expect(gap).toBeLessThan(.08);
+  }
+  m.setBattles([{groupId:71,state:'won',outside:0}]);
+  expect(lights.visible).toBe(false);expect(pools.visible).toBe(false);expect(base.children[1].visible).toBe(false);
+  m.setBattles([{groupId:71,state:'waiting',outside:0},{groupId:32,state:'won',outside:0}]);
+  m.update(0,[]);expect(lights.count).toBe(6);expect(base.children[1].visible).toBe(true);
+  m.setBattles([{groupId:71,state:'fighting',outside:0,wisps:{risen:2,of:6}}]);
+  expect(lights.count).toBe(4);expect(pools.count).toBe(4);expect(pools.visible).toBe(true);
+  m.setBattles([{groupId:71,state:'won',outside:0}]);m.update(12,[]);
+  expect(lights.visible).toBe(false);expect(base.children[1].visible).toBe(true);
+  m.update(14,[]);expect(base.children[1].visible).toBe(false);
+  m.root.traverse(o=>{if(o instanceof T.Mesh){o.geometry.dispose();o.material.dispose();}});
+  lights.dispose();pools.dispose();field.dispose();
+});
+it('keeps the fresh grave lit when all six wisp offerings have gone out',()=>{
+  const level=makeTestLevel(),field=new T.Texture(),wash=new T.MeshBasicMaterial();
+  const well={x:95.5,y:63,z:562.9};
+  level.terrain=terrainFromFn(65,518,1,90,100,()=>63);
+  level.battles=[{groupId:71,gap:.4,well,wisps:{from:tree}}];
+  const marker={kind:'routeMarker' as const,seed:0,yaw:0,scale:1};
+  level.decor=[{...marker,pos:tree,kind:'blossom',tag:'mourners-tree',id:10},
+    {...marker,pos:well,tag:'heart-well',id:11},
+    ...[8,7,3,1,5,2,4,6].map(id=>({...marker,pos:{x:111,y:63,z:554+id},tag:id<7?'mourners-candle':'mourners-votive',id}))];
+  level.solids=[{id:12,tag:'mourners-headstone',material:'stone',box:{min:{x:110.71,y:62.8,z:562.61},max:{x:111.29,y:64.4,z:563.39}}}];
+  const m=mourners(level,new Heightfield(level.terrain),field,wash)!;
+  const lights=m.root.getObjectByName('Six offerings') as T.InstancedMesh;
+  const pools=m.root.getObjectByName('Amber on snow') as T.InstancedMesh;
+  for(const risen of [0,1,5,6,0]) {
+    m.setBattles([{groupId:71,state:'fighting',outside:0,wisps:{risen,of:6}}]);
+    expect([lights.count,pools.count]).toEqual([8-risen,8-risen]);
+  }
+  m.setBattles([{groupId:71,state:'won',outside:0}]);
+  expect(lights.count).toBe(2);expect(pools.visible).toBe(true);
+  const a=new T.Matrix4();lights.getMatrixAt(0,a);expect(a.elements[14]).toBe(562);
+  m.root.traverse(o=>{if(o instanceof T.Mesh){o.geometry.dispose();o.material.dispose();}});
+  lights.dispose();pools.dispose();field.dispose();
 });
 it('keeps the white canopy above the bamboo and its old bole on the measured cylinder',()=>{
   const field=new T.Texture(),{mesh}=winterTree(tree,field);

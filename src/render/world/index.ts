@@ -3,7 +3,7 @@ import { GHOST_LAYER, Sight } from '../ink/sight';
 import { gorgeBanks, withNib } from '../ink/nib';
 import { reedBeds } from './confluence';
 import { tributaries } from './tributary';
-import type { CharacterView, GameEvents, Level, Solid, WorldRenderer } from '../../core/contract';
+import type { BattleView, CharacterView, GameEvents, Level, Solid, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
@@ -565,6 +565,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   setSealOpen(fortId: number) { this.rites?.open(fortId); }
+  setBattles(list: readonly BattleView[]) { this.memorial?.setBattles(list); }
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
     this.bars?.update(time);
