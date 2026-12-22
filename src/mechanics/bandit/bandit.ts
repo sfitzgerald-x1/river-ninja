@@ -159,6 +159,15 @@ const windupsOf = (sq: Squad): Set<number> => {
   return s;
 };
 
+/** A LIEUTENANT leading a squad (lieutenant.ts sets it): his men take turns with him, one warning at a time, and start none
+ *  while he guards, winds up his wide swing or recovers from it. No squad without one is ever in here. */
+export interface SquadLeader {
+  readonly id: number;
+  alive(): boolean;
+  holds(): boolean;
+}
+export const LEADER_OF_SQUAD = new WeakMap<Squad, SquadLeader>();
+
 /** Scratch points for the chasing henchman's line-of-sight probe (read synchronously by the physics query: reused, no
  *  allocation per step). */
 const LOS_A: Vec3 = { x: 0, y: 0, z: 0 };
@@ -180,7 +189,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
 
-  private readonly rng: Rng;
+  protected readonly rng: Rng;
   private readonly steer: Steering;
   private readonly variance: { speed: number; cooldown: number };
   private post: Vec3;
@@ -193,10 +202,10 @@ export class BanditActor implements EnemyActor, HoldMember {
   private routePause = 0;
 
   private placed = false;
-  private grounded = false;
-  private wantYaw: number;
-  private wish = { x: 0, z: 0 };
-  private jumpWish = false;
+  protected grounded = false;
+  protected wantYaw: number;
+  protected wish = { x: 0, z: 0 };
+  protected jumpWish = false;
   /** COMING DOWN: the deepest drop this step's own walk may take (moveTo sets it; every update starts at maxDrop). */
   private dropLimit: number = BANDIT_AI.maxDrop;
   /** It last stood on a solid's top (a block, a deck), not on terrain. */
@@ -211,7 +220,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   private topExit = false;
 
   // perception
-  private aware: Awareness = 'unaware';
+  protected aware: Awareness = 'unaware';
   private meter = 0;
   private seen = false;
   private heard = false;
@@ -231,26 +240,26 @@ export class BanditActor implements EnemyActor, HoldMember {
   private lookT = 0;
   private lookBase = 0;
   private lookSide: 1 | -1 = 1;
-  private flourish = 0;
+  protected flourish = 0;
   private shoutIn: number | null = null;
   private alertReason: AlertReason = 'sight';
   private prevPlayerPos: Vec3 | null = null;
   private playerId: number | null = null;
-  private seated: boolean;
+  protected seated: boolean;
   private bodyAt: Vec3 | null = null;
   private readonly bodiesSeen = new Set<number>();
 
   // combat
-  private squad: Squad | null = null;
-  private action: Action = 'none';
-  private actionT = 0;
-  private actionLen = 0;
-  private attackYaw = 0;
+  protected squad: Squad | null = null;
+  protected action: Action = 'none';
+  protected actionT = 0;
+  protected actionLen = 0;
+  protected attackYaw = 0;
   private hitOnce = new HitOnce();
-  private cooldown = 0;
-  private rearmAt = -Infinity;
-  private kdImmune = 0;
-  private flinchImmune = 0;
+  protected cooldown = 0;
+  protected rearmAt = -Infinity;
+  protected kdImmune = 0;
+  protected flinchImmune = 0;
   /** A stand-up's deadline: no swing before it, whatever happens meanwhile (S2). */
   private standUpUntil = -Infinity;
   // S4 stuck detection
@@ -284,7 +293,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   private vaultRetargeted = false;
 
   // death / anim
-  private dead = false;
+  protected dead = false;
   private assassinated = false;
   /** It LEFT the world (despawned / fled / vault called off): `gone()` — the Sim removes it. A killed bandit is dead,
    *  not gone: its corpse stays. */
@@ -302,11 +311,11 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** The AMBUSH: its road trigger, whether it still lies in wait, and the spring (rise until, no strike before). */
   private readonly ambush: { at: Vec3; radius: number } | null;
   private readonly ambushHome: Vec3;
-  private lurking: boolean;
+  protected lurking: boolean;
   /** The player found it (within ambushFound; kept while within ambushFoundKeep): passive, and the opening. */
   private found = false;
   /** Frames of the rise (the tell) left: ONE counted transition, never a time comparison (K8a.2 B1). */
-  private riseFrames = 0;
+  protected riseFrames = 0;
   /** Sim time of the tick it sprang on (its rise counts from the NEXT tick). */
   private springTime = -Infinity;
   /** Set by its King while a chip-timeout reset is latched: a player at such a position is not perceived (K8a.5). */
@@ -430,7 +439,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.wantYaw = yawToward(this.pos, at);
     this.setAwareness(ctx, 'suspicious', reason);
   }
-  private becomeAlert(ctx: SimContext, reason: AlertReason, at: Vec3 | null, time = ctx.time, rank: number = reason === 'group' ? BANDIT_KNOW.relayed : reason === 'hit' ? BANDIT_KNOW.hit : BANDIT_KNOW.sight): void {
+  protected becomeAlert(ctx: SimContext, reason: AlertReason, at: Vec3 | null, time = ctx.time, rank: number = reason === 'group' ? BANDIT_KNOW.relayed : reason === 'hit' ? BANDIT_KNOW.hit : BANDIT_KNOW.sight): void {
     if (at) this.know(at, time, rank);
     this.meter = 1;
     this.sinceSeen = Math.min(this.sinceSeen, 0);
@@ -583,7 +592,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     return { applied: true, damage: r.damage, killed: false, staggered: hit.heavy };
   }
 
-  private die(silent: boolean, hit: HitInfo | null): void {
+  protected die(silent: boolean, hit: HitInfo | null): void {
     this.abortSwing(true);
     this.mine()?.cancelSlash(this.id);
     this.endAction();
@@ -1242,7 +1251,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
   /** Its squad, for a RELEASE — only while the roster entry under its id is this object (OBJECT-IDENTITY-safe: a late
    *  clean-up of an old instance strips nothing a fresh same-id one holds). */
-  private mine(): Squad | null {
+  protected mine(): Squad | null {
     const s = this.squad;
     if (!s) return null;
     const m = s.members.get(this.id);
@@ -1450,7 +1459,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
 
   // ---------------------------------------------------------------- on foot
-  private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
+  protected moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
     this.dropLimit = this.comeDownLimit(ctx);
     if (hazardFor(ctx.physics, this.pos, R, H)) {
       // standing in a hazard (knocked there, spawned there): the steerer refuses every probe — walk straight out
@@ -1774,7 +1783,7 @@ export class BanditActor implements EnemyActor, HoldMember {
 
   // ---------------------------------------------------------------- alert: chase and swing
   /** The perceived player (seen / heard, or within trackGrace of the last sighting at its last observed spot). */
-  private target(ctx: SimContext): { actor: Actor; at: Vec3 } | null {
+  protected target(ctx: SimContext): { actor: Actor; at: Vec3 } | null {
     const p = ctx.player;
     if (!p || !p.alive()) return null;
     if (this.seen || this.heard) return { actor: p, at: p.pos };
@@ -1782,7 +1791,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     return null;
   }
 
-  private combat(ctx: SimContext): void {
+  protected combat(ctx: SimContext): void {
     const t = this.target(ctx);
     if (!t) {
       this.releaseMelee();
@@ -2067,12 +2076,16 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
 
   /** Squad admission (slot clear of every squad-mate's landing, the wind-up cap, a melee token), then the wind-up. */
-  private startSwing(ctx: SimContext, at: Vec3): boolean {
+  protected startSwing(ctx: SimContext, at: Vec3): boolean {
+    return this.openStrike(ctx, at, SWING.telegraph, 'slash');
+  }
+  /** A strike's tell of `telegraph` s opens, if the squad admits it. */
+  protected openStrike(ctx: SimContext, at: Vec3, telegraph: number, kind: 'slash' | 'sweep'): boolean {
     const sq = this.squad!;
     // K9.4: nothing of a mate REMOVED from the sim (without retire, and with no same-id successor to purge it) holds a
     // token, a wind-up, a reservation or a slash echo any more
     purgeStale(sq, ctx.actors);
-    const landAt = ctx.time + SWING.telegraph;
+    const landAt = ctx.time + telegraph;
     if (ctx.time < this.rearmAt && !sq.melee.has(this.id)) return false;
     if (ctx.time < this.standUpUntil - 1e-9) return false; // S2: a flinch during the stand-up never shortens it
     if (ctx.time < this.noStrikeUntil - 1e-9) return false; // an ambusher's first strike STARTS ≥ ambushNoStrike after the spring
@@ -2080,18 +2093,20 @@ export class BanditActor implements EnemyActor, HoldMember {
     for (const id of w) if (!sq.members.get(id)?.alive()) w.delete(id);
     if (BANDIT_KING.henchmen.holdInOpenings && KING_OF_SQUAD.get(sq)?.inOpening()) return false; // K9: his openings are his own
     if (w.size >= BANDIT.maxWindups) return false;
+    const lead = LEADER_OF_SQUAD.get(sq);
+    if (lead && (w.size > 0 || (lead.id !== this.id && lead.alive() && lead.holds()))) return false;
     if (!sq.canSlash(this.id, landAt)) return false;
     if (!sq.requestMelee(this.id)) return false;
     sq.reserveSlash(this.id, landAt);
     w.add(this.id);
-    this.setAction('windup', SWING.telegraph);
+    this.setAction('windup', telegraph);
     this.hitOnce = new HitOnce();
     this.wantYaw = yawToward(this.pos, at);
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: SWING.telegraph });
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind, duration: telegraph });
     return true;
   }
 
-  private runAction(ctx: SimContext): void {
+  protected runAction(ctx: SimContext): void {
     const dt = ctx.dt;
     this.actionT += dt;
     const done = this.actionT >= this.actionLen - 1e-9;
@@ -2197,9 +2212,9 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
   }
 
-  private strike(ctx: SimContext, first: boolean): void {
+  protected strike(ctx: SimContext, first: boolean): void {
     const w = this.wedge();
-    if (first) ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 25), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
+    if (first) ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, this.cutTilt()), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
     for (const t of targetsInWedge(ctx, w, hostileTo(this.faction))) {
       if (!this.hitOnce.first(t.id)) continue;
       // the squad's contact gate (K2 S2): withheld when a squad-mate's strike reached the player within 0.25 s
@@ -2211,6 +2226,11 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
   }
 
+  /** Degrees the drawn cut is tilted. */
+  protected cutTilt(): number {
+    return 25;
+  }
+
   /** The swing's wedge (chest apex, BANDIT.swing range / arc, feet to head). */
   wedge(): Wedge {
     const yaw = this.action === 'active' ? this.attackYaw : this.yaw;
@@ -2220,22 +2240,22 @@ export class BanditActor implements EnemyActor, HoldMember {
     return { ...facingWedge(c, yaw, SWING.bladeReach, SWING.arcDeg, 0), yMin: this.pos.y - 0.2, yMax: this.pos.y + H };
   }
 
-  private setAction(a: Action, len: number): void {
+  protected setAction(a: Action, len: number): void {
     this.action = a;
     this.actionT = 0;
     this.actionLen = len;
   }
-  private endAction(): void {
+  protected endAction(): void {
     this.action = 'none';
     this.actionT = 0;
     this.actionLen = 0;
   }
-  private windupDone(): void {
+  protected windupDone(): void {
     const own = this.mine();
     if (own) windupsOf(own).delete(this.id);
   }
   /** Its swing is cut short (hit, death, lost target): the slot, the token and the wind-up count go back. */
-  private abortSwing(endIt = false): void {
+  protected abortSwing(endIt = false): void {
     if (this.action === 'windup' || this.action === 'active') {
       this.mine()?.cancelSlash(this.id);
       this.windupDone();
@@ -2244,7 +2264,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     this.releaseMelee();
   }
-  private releaseMelee(): void {
+  protected releaseMelee(): void {
     this.mine()?.releaseMelee(this.id);
   }
   private standUp(time: number): void {
@@ -2362,7 +2382,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
   }
 
-  private supported(ctx: SimContext, from: Vec3, x: number, z: number): boolean {
+  protected supported(ctx: SimContext, from: Vec3, x: number, z: number): boolean {
     return supportedAt(ctx.physics, from, x, z, R, H, this.pushing ? BANDIT_AI.maxDrop : this.dropLimit);
   }
 
