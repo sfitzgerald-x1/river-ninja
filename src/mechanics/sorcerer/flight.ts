@@ -5,10 +5,12 @@
 //  - crosses a gate (open or shut), an arena seal or a barred gate, or a court's edge from either side;
 //  - crosses water (SORCERER.overWater: he may), a hazard or a cliff's edge;
 //  - hangs in dense growth, where the player could not see him.
+// With EnemySpawn.fightAt his ground lies round THAT point, and `Crossing` is the one way between it and where he waits.
 import type { Level, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { distXZ } from '../../core/math';
+import { distXZ, lerp } from '../../core/math';
+import { bodyBox } from '../../core/physics';
 import { hazardAt } from '../enemies';
 import { FIRE } from '../shared/tuning';
 import { SORCERER } from './spells';
@@ -21,6 +23,8 @@ export const FLIGHT = {
   cliff: 1.0, // m the ground may rise or fall over one probe
   follow: 2.0, // m: a player who stands this much higher than the ground under him (a rock, a crate, up a slope) raises him by as much, so that he is as far out of a sword's reach and as well in view as from level ground; from higher up (a roof) he can be got at
   probe: 0.5, // m between probes along a way
+  inside: 2.0, // m past the first open, dry point of his fighting ground: there a crossing ends
+  arch: 8.0, // m: the most a crossing is bent upward in its middle to clear what stands in its way
 } as const;
 
 const inXZ = (b: Box3, x: number, z: number, g = 0): boolean => x >= b.min.x - g && x <= b.max.x + g && z >= b.min.z - g && z <= b.max.z + g;
@@ -53,13 +57,18 @@ export class Ground {
     const key = Math.round(x) * 100003 + Math.round(z);
     const known = this.far.get(key);
     if (known !== undefined) return known;
+    const far = this.across(ctx, x, z);
+    this.far.set(key, far);
+    return far;
+  }
+  /** The same asked for the exact point, not for its square metre: a player at the water's edge stands on one side of it. */
+  across(ctx: SimContext, x: number, z: number): boolean {
     const deep = (px: number, pz: number) => (ctx.physics.waterAt(px, pz)?.depth ?? 0) > FIRE.waterDepth;
     let far = false;
     if (!deep(x, z)) {
       const n = Math.ceil(Math.hypot(x - this.post.x, z - this.post.z));
       for (let i = 1; i < n && !far; i++) far = deep(this.post.x + ((x - this.post.x) * i) / n, this.post.z + ((z - this.post.z) * i) / n);
     }
-    this.far.set(key, far);
     return far;
   }
   /** The terrain, or the water's surface over it when he may fly there. */
@@ -90,6 +99,22 @@ export class Ground {
     return t;
   }
 
+  /** Where a straight way from `from` toward `to` comes well inside his ground, over dry land; `to` itself if it never does. */
+  entry(ctx: SimContext, from: Vec3, to: Vec3): Vec3 {
+    const l = distXZ(from, to);
+    let first = Infinity;
+    for (let d = 0; d <= l; d += FLIGHT.probe) {
+      const t = l > 0 ? d / l : 0;
+      const x = lerp(from.x, to.x, t);
+      const z = lerp(from.z, to.z, t);
+      const y = this.at(ctx, x, z);
+      if (y === null || ctx.physics.waterAt(x, z)) continue;
+      first = Math.min(first, d);
+      if (d >= first + FLIGHT.inside - 1e-9) return { x, y, z };
+    }
+    return to;
+  }
+
   /** How far (≤ want) he may fly from `from` along the unit `dir`. */
   reach(ctx: SimContext, from: Vec3, dir: { x: number; z: number }, want: number): number {
     let y = this.top(ctx, from.x, from.z);
@@ -106,5 +131,45 @@ export class Ground {
   open(ctx: SimContext, a: Vec3, b: Vec3): boolean {
     const l = distXZ(a, b);
     return l < 1e-6 || this.reach(ctx, a, { x: (b.x - a.x) / l, z: (b.z - a.z) / l }, l) >= l - 1e-6;
+  }
+}
+
+/**
+ * THE WAY OVER, between the place where he waits and his fighting ground: straight over the ground, its height going evenly from
+ * the one to the other. Only where something solid stands in that line is it bent upward, by no more than clears it. He goes
+ * back by the same way.
+ */
+export class Crossing {
+  /** m over the ground */
+  readonly len: number;
+  private arch = 0;
+
+  constructor(
+    ctx: SimContext,
+    readonly from: Vec3,
+    readonly end: Vec3,
+  ) {
+    this.len = distXZ(from, end);
+    while (this.arch < FLIGHT.arch && !this.clear(ctx)) this.arch += 0.5;
+    if (!this.clear(ctx)) this.arch = 0; // (no way over it: he will stop before it)
+  }
+  /** His feet, `s` m along it. */
+  at(s: number): Vec3 {
+    const t = s / this.len;
+    return { x: lerp(this.from.x, this.end.x, t), y: lerp(this.from.y, this.end.y, t) + this.arch * 4 * t * (1 - t), z: lerp(this.from.z, this.end.z, t) };
+  }
+  /** m up for each m over the ground, `s` m along it. */
+  slope(s: number): number {
+    return (this.end.y - this.from.y + this.arch * 4 * (1 - (2 * s) / this.len)) / this.len;
+  }
+  private clear(ctx: SimContext): boolean {
+    const { radius, height } = BODY_SIZE.ninja;
+    for (let s = 0; s < this.len; s += 0.1) {
+      // (a finger's breadth to spare, but none where he starts: he may wait close above a roof)
+      const spare = Math.min(0.02, s * 0.05);
+      const pos = this.at(s);
+      if (!ctx.physics.isFree(bodyBox({ pos: { x: pos.x, y: pos.y - spare, z: pos.z }, radius: radius + spare, height: height + 2 * spare }))) return false;
+    }
+    return true;
   }
 }
