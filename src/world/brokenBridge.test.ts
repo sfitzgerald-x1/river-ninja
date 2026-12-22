@@ -8,7 +8,8 @@
 //    its end, never through it;
 //  - HE GETS ACROSS BOTH WAYS without Phase, by a sprint, a double jump and a dash: the way on is open. The gap alone is NO LOCK:
 //    when the wall of spray is in, this row turns round;
-//  - A FALL puts him back on the half he left, at most 10 m from its end, facing the gap, unhurt.
+//  - A FALL puts him back on the half he left, at most 10 m from its end, facing the gap, unhurt: by a walk off the end, a short jump, and a
+//    full sprint.
 import { describe, expect, it } from 'vitest';
 import type { Action } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
@@ -120,14 +121,17 @@ describe('the broken bridge', () => {
           over.push(`${name} z ${691 + dz}: ${Object.entries(tally).map(([m, n]) => `${m} ${n}/3`).join(', ')}`);
         }
         // THE FALLS
-        for (const [what, jump] of [['a walk off the end', false], ['one short jump', true]] as const) {
-          put(half.end - dir * 7, 691, 30);
+        for (const what of ['a walk off the end', 'one short jump', 'a full sprint off the end'] as const) {
+          // (the sprint is held to the last: on the water he would run on, over any zone that stops under the surface)
+          const jump = what === 'one short jump';
+          const sprint = what.startsWith('a full sprint');
+          put(sprint ? start : half.end - dir * 7, 691, 30);
           const hp = p.hp();
           let ticks = 0;
           let off = 0;
           for (let k = 0; k < 900 && !returned.length; k++) {
             const leap = jump && out() > -1;
-            sim.step(inp({ yaw, down: leap ? [] : ['forward'], pressed: leap && !off ? ['jump'] : [] }), FIXED_DT);
+            sim.step(inp({ yaw, down: leap ? [] : sprint ? ['forward', 'sprint'] : ['forward'], pressed: leap && !off ? ['jump'] : [] }), FIXED_DT);
             if (leap) off = 1;
             if (out() > 0) ticks++;
           }
