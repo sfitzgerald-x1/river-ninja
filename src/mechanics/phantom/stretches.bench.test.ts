@@ -1,10 +1,13 @@
 // STRETCHES (test-only; the Mechanics Lead, 2026-12-22): the unit the user's shrine rule makes — from one shrine, or a mini-boss's fall
 // (now a save), to the next shrine, begun at full hearts, hearts carried from fight to fight. A death takes the world back to the last save
 // (the user, 2026-12-22), so every attempt is INDEPENDENT: a fresh level, player and combat kit each time; nothing carries over, a stealth
-// kill's and a finisher's heal included. TWO KITS (the user, 2026-12-22: he starts with 4 hearts and 3 shurikens and FINDS up to three more of
-// each; hearts by kill count are gone): NOTHING found, and HALF found. THE BAR (18:17, starting figures): with HALF the ORDINARY player
-// succeeds in 6 to 8 attempts of 10 with 1 to 3 hearts left at the median, the DECENT one in at least 9 of 10; with NOTHING the ordinary
-// one in at least 4 of 10, the decent one in at least 8. A clean attempt of the decent player takes at most 4 minutes.
+// kill's and a finisher's heal included. THREE KITS (he starts with 4 hearts and 3 shurikens and FINDS
+// more of each; hearts by kill count are gone; what lies on the stretch itself is in no kit). THE BARS (the Mechanics Lead, 22:41):
+//   NOTHING found, the floor:                  the ORDINARY player at least 4 attempts of 10, the DECENT one at least 8
+//   HALF found, the kit the bars are for:      ordinary 6 to 8 of 10 with 1 to 3 hearts left at the median; decent at least 9, his clean
+//                                              attempt in at most 4 minutes
+//   EVERYTHING he could have found by then:    reported, no bar (does it become a walk?)
+//   start -> Sakura has one kit, 4 and 3, and the HALF bar.
 // Grown from the summer coder's village test (villageFights.measure.test.ts, 2e294899) and the combat coder's fighter (combat/fighter.ts).
 //
 // THE GAME, as far as it is here: the real level (buildJourney(1)), the save applied the game's way (beaten forts open, their garrisons
@@ -14,7 +17,7 @@
 // bot's scripts).
 //
 // On GitHub (on-demand.yml passes no settings) a row is a small file in stretchrows/ that sets these and loads this one.
-// Run: STRETCH=empress|opening|king1|king2 [ST_PLAYER=own|weak] [ST_KIT=half|nothing] [ST_N=40] [ST_FROM=1] [ST_MID=1 the shrine on the way heals and saves, 0 it is
+// Run: STRETCH=empress|opening|king1|king2 [ST_PLAYER=own|weak] [ST_KIT=half|nothing|all] [ST_N=40] [ST_FROM=1] [ST_MID=1 the shrine on the way heals and saves, 0 it is
 //      not there] [ST_TRACE=1] npx vitest run --maxWorkers=1 --testTimeout=0 src/mechanics/phantom/stretches.bench.test.ts
 import { describe, expect, it } from 'vitest';
 import type { Actor, InputState, Level } from '../../core/contract';
@@ -22,7 +25,7 @@ import { FIXED_DT } from '../../core/contract';
 import * as CAMERA from '../../core/camera';
 import { GateController } from '../../core/gates';
 import { scriptedInput } from '../../core/input';
-import { Rng, type Vec3 } from '../../core/math';
+import type { Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { Pickups } from '../../game/pickups';
@@ -36,7 +39,8 @@ import { LEG3_SLOT } from '../../world/relief';
 import { chainAt, chainOf, type ChainPt } from '../../world/shrines';
 import { decentBot, hintFor, withAbilities, withHeavyPlay, type BenchEvent, type BotSense } from '../combat/bench';
 import { beforeBlow, everyStrike, fighterBot, GameEye, senseFor, viewOf } from '../combat/fighter';
-import { DECENT, lagFrames, ORDINARY, type PlayerSettings, standardPlayer } from './standardPlayers.copy.testkit';
+import { DECENT, lagFrames, standardPlayer } from './standardPlayers.copy.testkit';
+import { stretchPlayer } from './stretchPlayers.testkit';
 import { longJump, slotChain } from '../player/jumpkit';
 import { HEALTH_RULES } from '../player/player';
 import { COMBAT } from '../shared/tuning';
@@ -55,49 +59,32 @@ else RULES.regenDelay = Infinity;
 
 interface Stretch {
   title: string;
-  /** a fort whose fall is the start (just inside its opened seal), a shrine, or the run's spawn */
-  from: { fort: number } | { shrine: number } | 'spawn';
+  /** a fort whose fall is the start, with the point he returns to after it (shrine-table.md, measured on seed 1, accepted by the Lead), a
+   *  shrine, or the run's spawn */
+  from: { fort: number; at: readonly [x: number, y: number, z: number] } | { shrine: number } | 'spawn';
   to: number;
   /** a shrine on the way: ST_MID=1 heals him to full once and is where he resumes; 0: it is not there */
   mid?: number;
   groups: number[];
   /** hearts and shurikens, by what he has found so far */
-  kits: Record<'nothing' | 'half', readonly [hearts: number, shurikens: number]>;
+  kits: Record<'nothing' | 'half' | 'all', readonly [hearts: number, shurikens: number]>;
   powers: string[];
   beaten: number[];
 }
 const STRETCHES: Record<string, Stretch> = {
-  empress: { title: "Empress's exit -> Gorge shrine", from: { fort: 2 }, to: 15, mid: 13, groups: [230, 231, 233, 232], kits: { nothing: [4, 3], half: [5, 4] }, powers: ['berserk', 'fire'], beaten: [1, 2] },
-  opening: { title: 'start -> Sakura shrine', from: 'spawn', to: 1, groups: [14, 300, 15, 16, 1], kits: { nothing: [4, 3], half: [4, 3] }, powers: [], beaten: [] },
-  king1: { title: "King's exit -> Hamlet shrine", from: { fort: 1 }, to: 8, groups: [3, 4, 200, 201], kits: { nothing: [4, 3], half: [5, 3] }, powers: ['berserk'], beaten: [1] },
-  king2: { title: 'Hamlet shrine -> Spur shrine', from: { shrine: 8 }, to: 10, groups: [202, 203], kits: { nothing: [4, 3], half: [5, 3] }, powers: ['berserk'], beaten: [1] },
+  empress: { title: "Empress's exit -> Gorge shrine", from: { fort: 2, at: [-11, 30, 246] }, to: 15, mid: 13, groups: [230, 231, 233, 232], kits: { nothing: [4, 3], half: [5, 4], all: [6, 5] }, powers: ['berserk', 'fire'], beaten: [1, 2] },
+  opening: { title: 'start -> Sakura shrine', from: 'spawn', to: 1, groups: [14, 300, 15, 16, 1], kits: { nothing: [4, 3], half: [4, 3], all: [4, 3] }, powers: [], beaten: [] },
+  // (all found, the King's: 5 hearts only for one who did the Campfire, behind his fort, BEFORE him; it is planned, not walked yet. The two
+  //  split at the Hamlet shrine on this main; at the River shrine once the summer maze is in)
+  king1: { title: "King's exit -> Hamlet shrine", from: { fort: 1, at: [-42, 6, -114.5] }, to: 8, groups: [3, 4, 200, 201], kits: { nothing: [4, 3], half: [5, 3], all: [5, 4] }, powers: ['berserk'], beaten: [1] },
+  king2: { title: 'Hamlet shrine -> Spur shrine', from: { shrine: 8 }, to: 10, groups: [202, 203], kits: { nothing: [4, 3], half: [5, 3], all: [5, 5] }, powers: ['berserk'], beaten: [1] },
 };
 const NAME = env.STRETCH ?? '';
 const MID = env.ST_MID !== '0';
-const KIT = (env.ST_KIT ?? 'half') as 'nothing' | 'half';
-if (KIT !== 'nothing' && KIT !== 'half') throw new Error(`no kit '${KIT}'`);
+const KIT = (env.ST_KIT ?? 'half') as 'nothing' | 'half' | 'all';
+if (!['nothing', 'half', 'all'].includes(KIT)) throw new Error(`no kit '${KIT}'`);
 
 /** WHO PLAYS (a setting: the Lead's ordinary and decent players come as one frozen file). `lag`: frames his hands are late. */
-/**
- * THE STRETCH PLAYERS (frozen by the Mechanics Lead, 2026-12-22 21:45, before any counted row; changed only by his word): the palace's
- * player with FOUR HABITS, the same for both and no others: he throws at an enemy the sword cannot reach (below: 3 s without getting
- * nearer); Berserk when two enemies are within 4 m; Fire at the nearest, 4 to 14 m off; a finisher when the game offers it. His roll
- * comes before all of them. NEVER: Phase in a fight, the heavy stroke, the charged circle, a stealth kill, a retreat, hiding.
- */
-const withHabits = (set: PlayerSettings) => (o: Parameters<typeof standardPlayer>[1]): { decide(s: BotSense): InputState | null } => {
-  const him = standardPlayer(set, o);
-  let now: InputState | null = null;
-  const powers = withAbilities(() => () => now!)(new Rng(o.seed));
-  return {
-    decide(s) {
-      now = him.decide(s);
-      const near = s.enemies.reduce<BotSense['enemies'][number] | null>((b, e) => (!b || s.dist(e) < s.dist(b) ? e : b), null);
-      if (!near || !now || (now.pressed as B).dodge) return now;
-      if (s.prompt === 'Finish') return s.aim(s.chest(near), [], ['attack']);
-      return powers({ ...s, abilities: (s.abilities ?? []).filter((a) => a.id !== 'phase') });
-    },
-  };
-};
 interface Who { lag: (seed: number) => number; bot: Partial<Parameters<typeof fighterBot>[0]>; powers: boolean; make?: (o: Parameters<typeof standardPlayer>[1]) => { decide(s: BotSense): InputState | null } }
 const PLAYERS: Record<string, Who> = {
   // NOT one of the Lead's two: the shared fighter's defaults (0.25 s to react, 1 strike in 5 missed), rolling before the blow of a long tell
@@ -110,8 +97,8 @@ const PLAYERS: Record<string, Who> = {
   // finisher, never answers an arrow. Not proven there yet: counted rows need ST_FROZEN=<the commit he is frozen at>
   decent: { lag: lagFrames, powers: true, bot: {}, make: (o) => standardPlayer(DECENT, o) },
   // THE TWO THE STRETCHES ARE JUDGED BY
-  sdecent: { lag: lagFrames, powers: true, bot: {}, make: withHabits(DECENT) },
-  sordinary: { lag: lagFrames, powers: true, bot: {}, make: withHabits(ORDINARY) },
+  sdecent: { lag: lagFrames, powers: true, bot: {}, make: (o) => stretchPlayer('decent', o) },
+  sordinary: { lag: lagFrames, powers: true, bot: {}, make: (o) => stretchPlayer('ordinary', o) },
   // the control: he answers 1 strike in 10, half a second late, and has no powers
   weak: { lag: () => 6, powers: false, bot: { miss: 0.9, swords: decentBot(), notice: (k) => ({ at: k.shownAt + 0.5, way: 'in' }) } },
 };
@@ -141,7 +128,6 @@ function along(ch: ChainPt[], p: { x: number; z: number }, lo = -Infinity, hi = 
   }
   return at;
 }
-const mid = (b: { min: Vec3; max: Vec3 }): Vec3 => ({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 });
 
 interface Plan { s0: number; s1: number; before: number[] }
 function planOf(st: Stretch): Plan {
@@ -151,7 +137,7 @@ function planOf(st: Stretch): Plan {
     if (!c) throw new Error(`no shrine ${id} on this level`);
     return along(ch, c.pos);
   };
-  const s0 = st.from === 'spawn' ? along(ch, L.spawns.player) : 'shrine' in st.from ? shrine(st.from.shrine) : along(ch, mid((L.forts.find((f) => f.id === (st.from as { fort: number }).fort) as B).seal[0])) - 6;
+  const s0 = st.from === 'spawn' ? along(ch, L.spawns.player) : 'shrine' in st.from ? shrine(st.from.shrine) : along(ch, { x: st.from.at[0], z: st.from.at[2] });
   const s1 = shrine(st.to);
   const mine = L.spawns.enemies.filter((e) => st.groups.includes(e.groupId as number));
   for (const g of st.groups) if (!mine.some((e) => e.groupId === g)) throw new Error(`no group ${g} on this level`);
@@ -200,9 +186,10 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
   const ambush = new Set(L.spawns.enemies.filter((e) => (e as B).ambush).map((e) => e.id));
   const probe = new PhysicsWorld(L);
   const s0 = plan.s0;
-  const a0 = chainAt(ch, s0);
+  const line = chainAt(ch, s0), own = typeof st.from === 'object' && 'at' in st.from ? st.from.at : null;
+  const a0 = own ? { x: own[0], z: own[2], yaw: Math.atan2(chainAt(ch, s0 + 6).x - own[0], chainAt(ch, s0 + 6).z - own[2]) } : line;
   const yAt = (s: number) => { const k = ch.findIndex((q) => q.s >= s); return ch[k < 0 ? ch.length - 1 : k].y; };
-  L.spawns.player = { x: a0.x, y: probe.groundHeight(a0.x, a0.z, yAt(s0) + 2).y + 0.02, z: a0.z };
+  L.spawns.player = { x: a0.x, y: probe.groundHeight(a0.x, a0.z, (own ? own[1] : yAt(s0)) + 2).y + 0.02, z: a0.z };
   L.spawns.playerYaw = a0.yaw;
 
   const sim = new Sim(L, { activation: true });
