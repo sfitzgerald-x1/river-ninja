@@ -412,6 +412,8 @@ export class Motor implements MotorView {
   private driven = false;
   /** The SLIDE ATTACK holds the slide's low profile (crouched, no jump) until its directive ends. */
   private slideAtk = false;
+  /** Where the last Phase step itself ended: before that tick's ordinary movement. */
+  phasedTo: Vec3 = { x: 0, y: 0, z: 0 };
   /** Times he has been put somewhere (reset: a respawn, a return, any other placement) instead of moving there. */
   placements = 0;
   airJumpAvailable = true;
@@ -979,6 +981,7 @@ export class Motor implements MotorView {
       else {
         this.snapResult = 'applied';
         if (phase) {
+          this.phasedTo = { ...to };
           this.phaseLockT = PHASE_V51.stepLockout; // (v5.1)
           if (this.densePhaseAt > 0) this.sinceDensePhase = 0;
           if (airStep) this.airPhaseLeft = Math.max(0, this.airPhaseLeft - 1);

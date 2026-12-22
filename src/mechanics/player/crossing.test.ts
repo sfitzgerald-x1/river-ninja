@@ -64,9 +64,9 @@ const through = (a: { x: number; y: number; z: number }, b: { x: number; y: numb
   return false;
 };
 /** The contract's test after tick n of the script, by brute force (but for "absent while he attacks"). `seen`: the modes of the flight that worked. */
-function oracle(script: Script, n: number, phase = true, q = PLAIN, seen?: Set<string>): boolean {
+function oracle(script: Script, n: number, phase = true, q = PLAIN, seen?: Set<string>, from = 0): boolean {
   const C = crossingOf(q);
-  for (let k = 0; k <= CROSSING_LEAD_STEPS; k++) {
+  for (let k = from; k <= CROSSING_LEAD_STEPS; k++) {
     const w = start(phase, true, q);
     for (let i = 0; i <= n; i++) w.sim.step(input(script(i)), FIXED_DT);
     const held = script(n);
@@ -76,7 +76,9 @@ function oracle(script: Script, n: number, phase = true, q = PLAIN, seen?: Set<s
     const used = w.seen.used, at = { ...w.p.pos }, modes = new Set<string>();
     w.sim.step(input({ ...held, down: [...held.down, PH] }, [PH]), FIXED_DT);
     if (w.seen.used === used) continue;
-    const to = { ...w.p.pos }, c = C.curtain;
+    const to = { ...w.p.body.phasedTo }, c = C.curtain; // (where the power's step itself ended; the rest of the tick is his own movement)
+    expect(Math.abs(to.y - at.y), 'the step is level').toBeLessThan(1e-9);
+    expect(Math.hypot(to.x - at.x, to.z - at.z)).toBeLessThanOrEqual(6 + 1e-6);
     if (c && (Math.hypot(Math.max(c.min.x - (to.x + 0.35), to.x - 0.35 - c.max.x, 0), Math.max(c.min.z - (to.z + 0.35), to.z - 0.35 - c.max.z, 0)) < 0.3 - 1e-9 || at.z >= FACE + THICK / 2 || to.z <= FACE + THICK / 2 || !through(at, to, c))) continue;
     for (let i = 0; i < 300 && !w.p.body.grounded && !w.seen.back; i++) { w.sim.step(input(held, []), FIXED_DT); modes.add(w.p.body.mode); }
     const e = w.p.pos, b = C.landing;
@@ -195,6 +197,30 @@ describe('crossingReady is the contract test, step for step', () => {
     };
     expect(fly(false), 'the flight he took off on').toBeGreaterThan(5);
     expect(fly(true), 'put there by a respawn').toBe(0);
+  });
+  it('a forecast that ran out of its budget leaves nothing behind: the next one, under a new aim, begins at the immediate press', () => {
+    const open = play(straight, 260).flag, lastOn = open.lastIndexOf(true);
+    let only0 = 0;
+    for (let t = lastOn - 5; t <= lastOn; t++) { // (the end of the window: the later presses no longer work)
+      const script = jumper(s, s + 24, sprint, (k) => ({ yaw: k === t - 1 ? 0.6 : 0 })), w = start(); // (one frame aimed past the landing, then back)
+      w.p.crossing.budget = 1; // (spent by the immediate press's trial alone)
+      for (let k = 0; k < t; k++) w.sim.step(input(script(k)), FIXED_DT);
+      expect(w.p.crossing.ranOut, `tick ${t - 1} ran out`).toBe(true);
+      w.sim.step(input(script(t)), FIXED_DT);
+      const want = oracle(script, t);
+      expect('crossingReady' in w.p.view(), `tick ${t}, turned back`).toBe(want);
+      if (want && !oracle(script, t, true, PLAIN, undefined, 1)) only0++;
+    }
+    expect(only0, 'ticks on which only the immediate press works').toBeGreaterThan(0);
+  }, 240_000);
+  it('put anywhere, or dead: the light is gone from his view at once, before his next step', () => {
+    const lit = () => { const w = start(); for (let k = 0; k < 260; k++) { w.sim.step(input(straight(k)), FIXED_DT); if ('crossingReady' in w.p.view()) return w; } throw new Error('never lit'); };
+    const ctx = (w: ReturnType<typeof start>) => w.sim.context(input({ down: sprint }), FIXED_DT);
+    const a = lit(); a.p.respawn({ x: 0, y: TOP, z: -14 }, ctx(a)); expect('crossingReady' in a.p.view(), 'respawn').toBe(false);
+    const b = lit(); b.p.teleport({ x: 0, y: TOP + 2, z: 5 }, ctx(b)); expect('crossingReady' in b.p.view(), 'teleport').toBe(false);
+    const c = lit(); (c.p as unknown as { health: { hp: number } }).health.hp = 1;
+    c.p.receiveHit({ attackerId: 77, kind: 'enemySlash', damage: 5, knockback: { x: 0, y: 0, z: 0 }, pos: { x: 0, y: TOP + 3, z: 9 } } as never, ctx(c));
+    expect(c.p.alive()).toBe(false); expect('crossingReady' in c.p.view(), 'death').toBe(false);
   });
   it('dark while an attack runs, though a press after it would carry him; and the contract test again on every other tick', () => {
     const first = play(straight, 260).flag.indexOf(true);

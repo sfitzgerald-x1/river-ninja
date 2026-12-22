@@ -20,9 +20,10 @@ export const CROSSING_LEAD_STEPS = Math.round(0.1 / FIXED_DT);
 const CURTAIN_CLEAR = 0.3;
 /** A forecast flight is given up after this many steps (he lands or meets the water long before). */
 const MAX_FLIGHT = 300;
-/** Motor steps after which a forecast starts no further trial: the presses left are tried on the next step, from where he is
- *  then. No flight is cut short, and none is called lost for its height, its fall or its heading (a wall run or a ledge can
- *  still win it), so the flare may come a step late behind several long lost falls and is never wrong. */
+/** Motor steps after which a forecast starts no further trial. Every forecast begins at the immediate press, so what is left
+ *  untried is only the latest presses of this step, never the one that matters now. No flight is cut short, and none is called
+ *  lost for its height, its fall or its heading (a wall run or a ledge can still win it): the flare may come a step late behind
+ *  several long lost falls and is never wrong. */
 export const CROSSING_STEP_BUDGET = 400;
 const R = BODY_SIZE.player.radius;
 
@@ -69,8 +70,10 @@ export class CrossingForecast {
   private placed = 0;
   private stood = false;
   private readonly feet: Vec3 = { x: 0, y: 0, z: 0 };
-  /** The first press the next forecast tries (> 0 only after one that ran out of its budget). */
-  private next = 0;
+  /** CROSSING_STEP_BUDGET (tests lower it). */
+  budget = CROSSING_STEP_BUDGET;
+  /** The last forecast left its latest presses untried. */
+  ranOut = false;
   /** Motor steps the last forecast ran (tests and the cost measurement). */
   steps = 0;
 
@@ -96,8 +99,7 @@ export class CrossingForecast {
     else if (this.stood) this.from = all.find((c) => inBox(c.near, this.feet)) ?? null;
     this.stood = false;
     const c = this.from;
-    const first = this.next;
-    this.next = 0;
+    this.ranOut = false;
     if (!c) return undefined;
     const move = ctx.input.move;
     if (Math.hypot(move.x, move.y) <= ABILITY.phase.stickDeadzone) return undefined; // (no direction: that press is the other power)
@@ -117,9 +119,9 @@ export class CrossingForecast {
 
     const scout = (this.scout = this.load(this.scout, m));
     for (let k = 0; ; k++) {
-      if (k >= first && pressable(k)) {
-        if (this.steps >= CROSSING_STEP_BUDGET) {
-          this.next = k;
+      if (pressable(k)) {
+        if (this.steps >= this.budget) {
+          this.ranOut = true;
           return undefined;
         }
         if (this.carries(fctx, scout, press, hold, c)) return c.id;
@@ -137,22 +139,25 @@ export class CrossingForecast {
     const g = (this.ghost = this.load(this.ghost, at));
     const x = g.pos.x;
     const z = g.pos.z;
+    const h = g.height;
     const start = c.curtain ? g.bounds() : null;
     g.step(ctx, ctx.input, press);
     this.steps++;
-    if (g.snapResult !== 'applied' || Math.hypot(g.pos.x - x, g.pos.z - z) < ABILITY.phase.minDistance - 1e-6) return false;
+    // (the power's step ends at `end`; the rest of that tick is his ordinary movement and counts for the landing only)
+    const end = g.phasedTo;
+    if (g.snapResult !== 'applied' || Math.hypot(end.x - x, end.z - z) < ABILITY.phase.minDistance - 1e-6) return false;
     if (c.curtain && start) {
       const b = c.curtain;
-      const dx = Math.max(b.min.x - (g.pos.x + R), g.pos.x - R - b.max.x, 0);
-      const dz = Math.max(b.min.z - (g.pos.z + R), g.pos.z - R - b.max.z, 0);
+      const dx = Math.max(b.min.x - (end.x + R), end.x - R - b.max.x, 0);
+      const dz = Math.max(b.min.z - (end.z + R), end.z - R - b.max.z, 0);
       if (Math.hypot(dx, dz) < CURTAIN_CLEAR - 1e-9) return false;
       // (the step itself crosses it: his body goes through this very sheet, from its approach side to its far side)
-      if (!sweeps(start, g.bounds(), b)) return false;
+      if (!sweeps(start, g.bounds(h, end), b)) return false;
       const ux = c.step.to.x - c.rise[0].x;
       const uz = c.step.to.z - c.rise[0].z;
       const px = (b.min.x + b.max.x) / 2;
       const pz = (b.min.z + b.max.z) / 2;
-      if ((x - px) * ux + (z - pz) * uz >= 0 || (g.pos.x - px) * ux + (g.pos.z - pz) * uz <= 0) return false;
+      if ((x - px) * ux + (z - pz) * uz >= 0 || (end.x - px) * ux + (end.z - pz) * uz <= 0) return false;
     }
     for (let i = 0; i < MAX_FLIGHT; i++) {
       if (this.lost(ctx, g)) return false;

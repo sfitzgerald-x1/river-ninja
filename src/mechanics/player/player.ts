@@ -115,6 +115,8 @@ export class Player implements PlayerActor {
   /** CharacterView.crossingReady: the crossing whose trail flares after this step (player/crossing.ts). */
   readonly crossing = new CrossingForecast();
   private crossingReady: number | undefined = undefined;
+  /** Motor.placements when it was set: put anywhere since (a respawn, a teleport), and it is over at once, before his next step. */
+  private crossingReadyAt = 0;
   /** The third-person camera of the last step's input (perception.inPlayerView); null before the first step. */
   private cam: PlayerCamera | null = null;
   /** The motor's control cues of the last step (HudView.affordances). */
@@ -759,6 +761,7 @@ export class Player implements PlayerActor {
     this.noise = this.phased ? 0 : Math.max(quiet ? 0 : this.moveNoise(res.landImpact), dd.noise ?? 0);
     if (this.phased) this.hidden = true;
     this.cues = m.affordances(ctx.input, ctx);
+    this.crossingReadyAt = m.placements;
     if (ctx.level.crossings) this.crossingReady = this.crossing.update(ctx, m, this.directive, (n) => this.hooks().phasePressIn?.(n) ?? false);
   }
 
@@ -1366,7 +1369,7 @@ export class Player implements PlayerActor {
       // CharacterView.attackRate (contract #250 pending — typed cast): Characters speed the swing poses by it; absent at 1
       ...(rate !== 1 ? ({ attackRate: rate } as object) : {}),
       ...(this.phased ? { phased: true } : {}),
-      ...(this.crossingReady !== undefined ? { crossingReady: this.crossingReady } : {}),
+      ...(this.crossingReady !== undefined && this.crossingReadyAt === this.body.placements && this.alive() && !this.spawning ? { crossingReady: this.crossingReady } : {}),
     };
   }
 }
