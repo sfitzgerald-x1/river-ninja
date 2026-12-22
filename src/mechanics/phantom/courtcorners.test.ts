@@ -1,0 +1,193 @@
+// THE PALACE's FOUR WHITE COURTS on the built level (seed 1, the real posts and leashes): once awake, a court's whites strike
+// a player standing still ANYWHERE in their box — its four corners — with the full warning first, and never go back to hiding.
+// They are woken as the barred gate's stall alert wakes them (`notice`, 'group'), so a corner outside the round trigger counts.
+import { beforeAll, describe, expect, it } from 'vitest';
+import { barredGateProblems, courtFloor } from '../../core/barredGates';
+import type { EnemySpawn, Level } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { onCapAt } from '../shared/kinematics';
+import { buildJourney } from '../../world/ascent/journey';
+import { bodyFree } from './appear';
+import { setupReal } from './testkit';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type B = any;
+const T = { timeout: 1_800_000 };
+const COURTS = [502, 507, 514, 517];
+
+describe('the palace’s white courts: no safe corner', () => {
+  let L: Level;
+  let ph: PhysicsWorld;
+  beforeAll(() => {
+    L = buildJourney(1);
+    ph = new PhysicsWorld(L);
+  }, T.timeout);
+
+  /** The standing place nearest a corner of the box, on the court's own floor (within 1.2 m of its trigger's height). */
+  const cornerSpot = (whites: EnemySpawn[], cx: number, cz: number): Vec3 | null => {
+    const { at, leash } = whites[0].ambush!;
+    let best: Vec3 | null = null;
+    let bd = Infinity;
+    for (let i = 0; i <= 24; i++)
+      for (let k = 0; k <= 24; k++) {
+        const x = cx + (cx === leash!.min.x ? 1 : -1) * (0.45 + i * 0.4);
+        const z = cz + (cz === leash!.min.z ? 1 : -1) * (0.45 + k * 0.4);
+        const d = Math.hypot(x - cx, z - cz);
+        if (d >= bd || x < leash!.min.x || x > leash!.max.x || z < leash!.min.z || z > leash!.max.z) continue;
+        const g = ph.groundHeight(x, z, at.y + 1.2);
+        if (!Number.isFinite(g.y) || Math.abs(g.y - at.y) > 1.2 || g.solid?.slideTop) continue;
+        const q = { x, y: g.y + 0.01, z };
+        if (!bodyFree({ physics: ph, actors: [], level: L } as B, q, [])) continue;
+        best = q;
+        bd = d;
+      }
+    return best;
+  };
+
+  it('the gates that wait for 502, 507 and 514 contain those groups’ leashes (so arming follows the gate); 517 has no gate; no authored fault', () => {
+    const rows: string[] = [];
+    for (const g of COURTS) {
+      const b = L.spawns.enemies.find((e) => e.groupId === g)!.ambush!.leash!;
+      const gs = (L.barredGates ?? []).filter((q) => q.groups.includes(g));
+      const within = gs.filter(({ court: c }) => c.min.x <= b.min.x && c.max.x >= b.max.x && c.min.z <= b.min.z && c.max.z >= b.max.z);
+      console.log(`[corners] ${g}: leash x ${b.min.x}…${b.max.x} z ${b.min.z}…${b.max.z}; gates ${gs.map((q) => `${q.id} x ${q.court.min.x}…${q.court.max.x} z ${q.court.min.z}…${q.court.max.z}`).join(' | ') || 'none'}; containing ${within.length}`);
+      if (g !== 517 && (!gs.length || within.length !== gs.length)) rows.push(`${g}: ${within.length} of ${gs.length} gates contain its leash`);
+      if (g === 517) expect(gs).toHaveLength(0);
+      // the court's floor areas: any but the one its reds stand on is floor he cannot walk to from there
+      if (gs.length) {
+        const c = gs[0].court;
+        const floor = courtFloor(ph, c);
+        const n = new Map<number, { cells: number; x: number; z: number; y: number }>();
+        for (let x = c.min.x + 0.15; x < c.max.x; x += 0.6)
+          for (let z = c.min.z + 0.15; z < c.max.z; z += 0.6) {
+            const y = ph.groundHeight(x, z, c.max.y).y;
+            if (!(y >= c.min.y && y <= c.max.y)) continue;
+            for (const a of floor({ x, y, z })) n.set(a, { cells: (n.get(a)?.cells ?? 0) + 1, x, y, z });
+          }
+        const reds = L.spawns.enemies.filter((e) => L.spawns.enemies.find((q) => q.groupId === g)!.ambush!.armAfter!.includes(e.groupId));
+        console.log(`[corners] ${g}: floor areas ${[...n].sort((a, b2) => b2[1].cells - a[1].cells).map(([a, q]) => `#${a} ${(q.cells * 0.36).toFixed(0)} m2 (…${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`).join('; ')} | its reds stand on ${reds.map((r) => [...floor(r.pos)].join('+') || 'none').join(', ')}`);
+      }
+    }
+    expect(rows).toEqual([]);
+    expect(barredGateProblems(L)).toEqual([]);
+  });
+
+  it.each(COURTS)('group %i: struck in each corner of its court, warned ≥ 0.8 s, never back to hiding', T, (g) => {
+    // (502, 507 and 517 wait unseen, 514 stands in view: as the garrison has them)
+    const whites = L.spawns.enemies.filter((e) => e.groupId === g).map((e) => ({ ...e, ambush: { ...e.ambush!, ...(g === 514 ? {} : { unseen: true }) } }));
+    expect(whites.length).toBeGreaterThan(1);
+    const leash = whites[0].ambush!.leash!;
+    const bad: string[] = [];
+    for (const [nm, cx, cz] of [['SW', leash.min.x, leash.min.z], ['SE', leash.max.x, leash.min.z], ['NW', leash.min.x, leash.max.z], ['NE', leash.max.x, leash.max.z]] as const) {
+      const spot = cornerSpot(whites, cx, cz);
+      if (!spot) {
+        bad.push(`${g} ${nm}: no standing floor within 10 m of the corner`);
+        continue;
+      }
+      const w = setupReal(whites, spot, L);
+      Object.assign((w.player as B).health, { max: 999, hp: 999 });
+      const hold = () => (Object.assign((w.player as B).pos, spot), Object.assign((w.player as B).vel, { x: 0, y: 0, z: 0 }));
+      w.step();
+      hold();
+      if (g !== 514) for (const q of w.phantoms) expect(q.awareness() !== 'unaware' || q.view().presence === 0).toBe(true);
+      (w.phantoms[0] as B).notice(w.ctx(), { ...spot }, 'group');
+      const ids = new Set(whites.map((e) => e.id));
+      const cuts = () => w.events('hit', (p) => p.targetId === w.player.id && ids.has(p.attackerId as number) && (p.damage as number) > 0);
+      const t0 = w.sim.time;
+      let hidden = 0;
+      for (let i = 0; i < 40 / FIXED_DT && cuts().length < 3; i++) {
+        w.step();
+        hold();
+        if (i > 60 && (w.phantoms as B[]).every((q) => q.awareness() === 'unaware')) hidden++;
+      }
+      const c = cuts();
+      const warn = c.map((h) => h.time - Math.max(-Infinity, ...w.events('enemyTelegraph', (p) => p.enemyId === h.p.attackerId).filter((t) => t.time < h.time).map((t) => t.time)));
+      const line = `${g} ${nm} at (${spot.x.toFixed(1)}, ${spot.y.toFixed(1)}, ${spot.z.toFixed(1)}): first cut ${c[0] ? (c[0].time - t0).toFixed(1) : '-'} s, third ${c[2] ? (c[2].time - t0).toFixed(1) : '-'} s, shortest warning ${warn.length ? Math.min(...warn).toFixed(2) : '-'} s, steps all hidden ${hidden}, cues ${w.events('ambush').length}`;
+      console.log(`[corners] ${line}`);
+      if (c.length < 3 || Math.min(...warn) < 0.8 - 1e-6 || hidden || w.events('ambush').length !== 1) bad.push(line);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('he stands on the wall-walks W1 / W4 (the boxes that take them in): every arrival, the rise included, is on a floor or a deck — never a rail, a merlon or a slide-off top — and inside the box; he is struck there', T, () => {
+    const grown: Record<number, { z?: number; x?: number }> = { 502: { z: 788.6 }, 507: { x: -28, z: 833.75 } };
+    const spots: Record<number, [number, number][]> = { 502: [[-30, 790.3], [0, 790.3], [45, 790.3]], 507: [[-24, 835], [0, 835], [20, 835]] };
+    const bad: string[] = [];
+    for (const g of [502, 507]) {
+      const whites = L.spawns.enemies.filter((e) => e.groupId === g).map((e) => {
+        const b = e.ambush!.leash!;
+        return { ...e, ambush: { ...e.ambush!, unseen: true, leash: { min: { ...b.min, x: Math.min(b.min.x, grown[g].x ?? b.min.x), z: Math.min(b.min.z, grown[g].z ?? b.min.z) }, max: b.max } } };
+      });
+      const b = whites[0].ambush.leash;
+      for (const [x, z] of spots[g]) {
+        const spot = { x, y: ph.groundHeight(x, z, 71.5).y + 0.01, z };
+        const w = setupReal(whites, spot, L);
+        Object.assign((w.player as B).health, { max: 999, hp: 999 });
+        const hold = () => (Object.assign((w.player as B).pos, spot), Object.assign((w.player as B).vel, { x: 0, y: 0, z: 0 }));
+        w.step();
+        hold();
+        (w.phantoms[0] as B).notice(w.ctx(), { ...spot }, 'group');
+        w.run(25, undefined, hold);
+        const tags = new Map<string, number>();
+        for (const e of w.events('teleport', (p) => p.phase === 'appear')) {
+          const q = e.p.to as Vec3;
+          const s0 = ph.groundHeight(q.x, q.z, q.y + 0.2).solid;
+          const tag = s0?.tag ?? 'terrain';
+          tags.set(tag, (tags.get(tag) ?? 0) + 1);
+          if (s0?.slideTop || onCapAt(ph, q.x, q.y, q.z, 0.35, 1.7) || /merlon|rail|parapet/.test(tag)) bad.push(`${g} from (${x}, ${z}): arrives on ${tag} at (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`);
+          if (q.x < b.min.x || q.x > b.max.x || q.z < b.min.z || q.z > b.max.z) bad.push(`${g}: outside its box at (${q.x.toFixed(1)}, ${q.z.toFixed(1)})`);
+        }
+        const cuts = w.events('hit', (p) => p.targetId === w.player.id && (p.damage as number) > 0).length;
+        console.log(`[walks] ${g}, him at (${x}, ${spot.y.toFixed(1)}, ${z}): arrivals on ${[...tags].map(([t, n]) => `${t} ${n}`).join(', ')}; cuts ${cuts}; cues ${w.events('ambush').length}`);
+        if (!cuts) bad.push(`${g}: never struck at (${x}, ${z})`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  // ---- A PAGE RELOAD AT A SHRINE IS A REST, as a death's resume is (the walk test's find; a freeze item of the Lead's)
+  const SHRINES = [['SANMON', 30, 797, 502], ['GARDEN GATE', 30, 845, 507], ['TERRACE', -28, 886, null], ['FORECOURT', -20, 909.75, 514]] as const;
+  const at0 = (x: number, z: number, top: number): Vec3 => ({ x, y: ph.groundHeight(x, z, top).y + 0.01, z });
+  const reload = (spawns: EnemySpawn[], spot: Vec3) => {
+    const w = setupReal(spawns, spot, L);
+    Object.assign((w.player as B).health, { max: 999, hp: 999 });
+    const hold = (q: Vec3) => () => (Object.assign((w.player as B).pos, q), Object.assign((w.player as B).vel, { x: 0, y: 0, z: 0 }));
+    return { w, hold };
+  };
+  const allWhites = () => L.spawns.enemies.filter((e) => COURTS.includes(e.groupId)).map((e) => ({ ...e, ambush: { ...e.ambush!, ...(e.groupId === 514 ? {} : { unseen: true }) } }));
+
+  it('A RELOAD at each of the four shrines, every red dead: no cue and no hit in 89 s of standing still; 4 m on (the three inside a white court or at its edge), that court rises when he is in its trigger', T, () => {
+    for (const [name, x, z, g] of SHRINES) {
+      const spot = at0(x, z, name === 'TERRACE' ? 74 : name === 'FORECOURT' ? 79.5 : 69.5);
+      const { w, hold } = reload(allWhites(), spot);
+      w.run(89, undefined, hold(spot));
+      console.log(`[reload] ${name} (${x}, ${spot.y.toFixed(1)}, ${z}): ${w.events('ambush').length} cues, ${w.events('hit').length} hits in 89 s`);
+      expect([name, w.events('ambush').length, w.events('hit').length]).toEqual([name, 0, 0]);
+      if (g === null) continue;
+      const on = g === 514 ? at0(0, 926, 79.5) : at0(x - 4.1, z, 69.5); // (the forecourt's circle is 14 m round the patio)
+      hold(on)();
+      w.run(0.1, undefined, hold(on));
+      expect([name, w.events('ambush').map((e) => e.p.groupId)]).toEqual([name, [g]]);
+    }
+  });
+
+  it('A RELOAD with the reds alive: the whites stay down as before, and after the reds fall they still wait for his 4 m', T, () => {
+    for (const [name, x, z, g] of SHRINES) {
+      if (g === null || g === 514) continue;
+      const armers = L.spawns.enemies.find((e) => e.groupId === g)!.ambush!.armAfter!;
+      const spot = at0(x, z, 69.5);
+      const { w, hold } = reload([...allWhites(), ...L.spawns.enemies.filter((e) => armers.includes(e.groupId))], spot);
+      w.run(5, undefined, hold(spot));
+      expect([name, w.events('ambush').length]).toEqual([name, 0]);
+      for (const r of w.enemies as B[]) if (armers.includes(r.groupId)) r.retire(w.ctx());
+      w.run(3, undefined, hold(spot));
+      expect([name, w.events('ambush').length]).toEqual([name, 0]);
+      const on = at0(x - 4.1, z, 69.5);
+      w.run(0.1, undefined, hold(on));
+      w.run(0.1, undefined, hold(on));
+      expect([name, w.events('ambush').map((e) => e.p.groupId)]).toEqual([name, [g]]);
+    }
+  });
+});

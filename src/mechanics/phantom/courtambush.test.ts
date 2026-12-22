@@ -10,11 +10,20 @@ import { createNinja } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
 import { stubShuriken } from '../shared/testing/stubs';
 import { PHANTOM_AI } from './phantom';
-import { at, flatLevel, setup, setupReal, solid, spawn, TESTKIT } from './testkit';
+import { at, flatLevel, setup as rawSetup, setupReal, solid, spawn, TESTKIT } from './testkit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type B = any;
-type W = ReturnType<typeof setup>;
+type W = ReturnType<typeof rawSetup>;
+/** A world whose player ENTERS: outside the court on the first step (where a group first sees him is where he resumed),
+ *  then at `playerAt`. */
+const setup: typeof rawSetup = (spawns, playerAt, level, yaw = 0) => {
+  const w = rawSetup(spawns, at(0, 0, -58), level, yaw);
+  w.step();
+  Object.assign((w.player as unknown as { pos: object }).pos, playerAt);
+  return w;
+};
+
 const REDS = 13;
 const WHITES = 14;
 /** The court: x −40…40, z −10…10 (as wide as the drill yard: its ends are over 30 m from a post at the other end). */
@@ -310,8 +319,10 @@ describe('ambush.leash: the court’s rectangle in place of the distances', () =
 
   it('phased out for want of a strike, him on a 4 m top 37 m from their posts but in the court: they keep holding, and come back only by a marked arrival', () => {
     const s = trio(tied);
-    const w = setupReal(s, at(0, 0, -5), court(s, s, { solids: [solid(box3(-38, 0, -1, -36, 4, 1), 'stone', 'rock')] })) as B;
+    const w = setupReal(s, at(0, 0, -58), court(s, s, { solids: [solid(box3(-38, 0, -1, -36, 4, 1), 'stone', 'rock')] })) as B;
     Object.assign(w.player.health, { max: 999, hp: 999 });
+    w.step();
+    Object.assign(w.player.pos, at(0, 0, -5)); // (he enters: see `setup`)
     w.run(1);
     expect(cues(w)).toBe(1);
     const outs = new Map<number, number>();
@@ -586,6 +597,30 @@ describe('armAfter with a leash: a red counts only while its feet are in the cou
       for (let i = 0; i < 1200 && by(w, id).hp() > 0; i++) (by(w, id).alive() && kill(w, id), w.step(), stand());
     w.run(1.2, undefined, stand);
     expect(gates.isOpen(8)).toBe(true);
+  });
+
+  it('A RELOAD AT A SHRINE IS A REST: the level begins with him inside, the reds dead — nothing while he stands there, until the gate’s alert; 4 m away they rise with the full warning', () => {
+    for (const where of [SHRINE, at(4, 0, -2)]) {
+      const { s, l } = forecourt([]);
+      const w = rawSetup(s, where, l);
+      const gates = new BarredGates(w.sim, { warn: () => undefined });
+      const stand = () => (fill(w), Object.assign((w.player as B).pos, where), gates.step());
+      w.run(STALL_ALERT_S - 1, undefined, stand);
+      expect([cues(w), w.events('hit').length]).toEqual([0, 0]);
+      w.run(3, undefined, stand);
+      expect(cues(w)).toBe(1);
+      const v = rawSetup(s, at(4, 0, -2), l);
+      v.run(10, undefined, () => (fill(v), put(v, 4, -2)));
+      expect(cues(v)).toBe(0);
+      put(v, 4, -6.1);
+      v.step();
+      expect(cues(v)).toBe(1);
+      v.run(8, undefined, () => (fill(v), put(v, 4, -6.1)));
+      const hits = v.events('hit', (p) => p.targetId === v.player.id);
+      const warn = hits.map((h) => h.time - Math.max(...v.events('enemyTelegraph', (p) => p.enemyId === h.p.attackerId).filter((t) => t.time < h.time).map((t) => t.time)));
+      expect(hits.length).toBeGreaterThan(0);
+      expect(Math.min(...warn)).toBeGreaterThanOrEqual(0.8 - 1e-6);
+    }
   });
 
   it('while a red still counts, the alert wakes the red and leaves the whites down', () => {
