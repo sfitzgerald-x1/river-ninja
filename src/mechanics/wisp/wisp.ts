@@ -101,6 +101,8 @@ export interface WispHost {
   /** Inside his court and clear of his gate box (with its margin): where a wisp may be. */
   wispInCourt(p: Vec3): boolean;
   wispSquad(): Squad | null;
+  /** (a battle, not a master) its group: its wisps are its members, on its ground (shared/battle.ts) */
+  readonly battleGroup?: number;
 }
 
 type Seq = 'rise' | 'hover' | 'windup' | 'dash' | 'cut' | 'recover' | 'dissolve' | 'gone';
@@ -337,6 +339,7 @@ export function wedgesProvablyApart(w1: Wedge, w2: Wedge, r: number, h: number, 
 export class WispActor implements Actor {
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
+  readonly groupId: number | undefined;
   readonly pos: Vec3;
   readonly vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -390,6 +393,7 @@ export class WispActor implements Actor {
     readonly fromPhantom: number | null,
     faceTo: Vec3,
   ) {
+    this.groupId = host.battleGroup;
     this.pos = { ...at };
     this.yaw = yawToward(at, faceTo);
     this.orbitDir = id % 2 ? 1 : -1;
@@ -642,6 +646,9 @@ export class WispActor implements Actor {
     const dangerStart = Math.max(this.coven.windup + dash + WISP.charge.plantTicks * TICK, WISP.charge.minWarning);
     const contact = ctx.time + dangerStart;
     if (!this.landingClear(contact)) return false;
+    const turn = this.host.wispSquad()?.turn;
+    if (turn && !turn.ask(this.id, ctx.time)) return false; // (one warning at a time, where the battle says so)
+    turn?.begin(this.id, ctx.time, contact + 0.2);
     // commit: the claim, the tell (both ends fixed now)
     this.coven.claimCharge(this);
     this.stats.charges++;
@@ -978,7 +985,16 @@ export class WispCoven {
   /** Bench counters for the fight. */
   readonly stats = { risen: 0, free: 0 };
 
-  constructor(private readonly host: WispHost) {}
+  /** `from` (a battle's wisps): one always rises as it begins, and each fallen member's rises there, not where he fell. */
+  constructor(private readonly host: WispHost, private readonly from: Vec3 | null = null) {}
+  /** How many have risen in this fight (an attempt that starts over: from 0 again). */
+  risenNow(): number {
+    return this.risen.size + (this.freeUsed ? 1 : 0);
+  }
+  /** Wisps here, or still to rise for the fallen among `escorts`. */
+  pending(escorts: readonly Escort[]): boolean {
+    return this.wisps.some((w) => !w.gone()) || (this.on && this.armed() && ((this.freeDue && !this.freeUsed) || escorts.some((e) => e.isDead() && !this.risen.has(e.id))));
+  }
 
   /** The breath after his beat ended at `at`: rises may start. Once a fight. */
   arm(at: number): void {
@@ -994,7 +1010,9 @@ export class WispCoven {
     this.chargeOwner = w;
   }
   releaseCharge(w: WispActor): void {
-    if (this.chargeOwner === w) this.chargeOwner = null;
+    if (this.chargeOwner !== w) return;
+    this.chargeOwner = null;
+    this.host.wispSquad()?.turn?.end(w.id, this.now);
   }
   active(): WispActor[] {
     return this.wisps.filter((w) => w.active());
@@ -1015,10 +1033,10 @@ export class WispCoven {
     const dead = escorts.filter((e) => e.isDead() && !this.risen.has(e.id));
     if (!this.freeDecided) {
       this.freeDecided = true;
-      this.freeDue = !escorts.some((e) => e.isDead());
+      this.freeDue = this.from !== null || !escorts.some((e) => e.isDead());
     }
     if (this.freeDue && !this.freeUsed) {
-      const at = this.farthestSpot(ctx, p.pos);
+      const at = this.from ? this.spotNear(ctx, this.from, p.pos) : this.farthestSpot(ctx, p.pos);
       if (at) {
         this.freeUsed = true;
         this.raise(ctx, at, null);
@@ -1031,7 +1049,7 @@ export class WispCoven {
       const died = this.deathAt.get(e.id)!;
       const due = died < this.riseFrom ? this.riseFrom : died + WISP.coven.laterDelay;
       if (ctx.time < due - 1e-9) continue;
-      const at = this.spotNear(ctx, e.pos, p.pos);
+      const at = this.spotNear(ctx, this.from ?? e.pos, p.pos);
       if (!at) continue;
       this.risen.add(e.id);
       this.raise(ctx, at, e.id);
@@ -1101,15 +1119,22 @@ export class WispCoven {
   end(ctx: SimContext, reset: boolean): void {
     for (const w of this.wisps) w.dissolve(ctx);
     this.chargeOwner = null;
-    if (reset) {
-      this.risen.clear();
-      this.deathAt.clear();
-      this.freeDecided = false;
-      this.freeDue = false;
-      this.freeUsed = false;
-      this.riseFrom = Infinity;
-      this.lastRise = -Infinity;
-    }
+    if (reset) this.startOver();
+  }
+  private startOver(): void {
+    this.risen.clear();
+    this.deathAt.clear();
+    this.freeDecided = false;
+    this.freeDue = false;
+    this.freeUsed = false;
+    this.riseFrom = Infinity;
+    this.lastRise = -Infinity;
+  }
+  /** (a battle that starts over) As new, whoever takes its wisps out of the sim: it waits for none of them. */
+  forget(): void {
+    this.wisps.length = 0;
+    this.chargeOwner = null;
+    this.startOver();
   }
   /** Removed at once (his instance left the sim). */
   remove(ctx: SimContext): void {

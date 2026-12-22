@@ -7,6 +7,7 @@
 //                    hit-stop (`timeScale`) and `shake` for that hit kind (tuning.ts FEEL).
 //   victim side    — receiveHit() applies damage / knockback to itself and emits only victim-owned events:
 //                    player: `playerDamaged`, `playerDied`, `perfectDodge`;  boss: `bossDefeated`.
+import { hitCrossesEdge } from './battle';
 import type { Actor, HitInfo, HitKind, HitResult, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { boxCenter, clamp, norm3 } from '../../core/math';
@@ -230,6 +231,11 @@ export function makeHit(attacker: Actor | { id: number; pos: Vec3 }, target: Act
  * Returns the (possibly extended) result so the attacker can react (pogo, combo, perfect-dodge whiff).
  */
 export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo): HitResultEx {
+  if (hitCrossesEdge(ctx, target, hit.attackerId)) {
+    const d = norm3(hit.knockback); // (turned, as a guard turns it; he never learns of it)
+    ctx.events.emit('deflect', { attackerId: hit.attackerId, targetId: target.id, pos: hit.pos, dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d, guard: true, kind: hit.kind });
+    return { ...NO_HIT, deflected: true };
+  }
   const res = target.receiveHit(hit, ctx) as HitResultEx;
   if (res.withheld) return res; // a conditional hit that would have landed: nothing applied, nothing emitted
   if (res.applied) {
