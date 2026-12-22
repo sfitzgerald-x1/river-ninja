@@ -441,8 +441,8 @@ export interface EnemySpawn {
      *  outside on every simulation step, even while the road trigger is suppressed: it still counts until it has
      *  spent 1 simulation second outside, and re-entry resets the timer immediately. In a matched barred court, a
      *  member the gate has excluded as embedded or off reachable floor also stops blocking the ambush. Without
-     *  `leash`, there is no spatial exclusion. Without a matched gate, a member embedded in a solid for 5 simulation
-     *  seconds stops blocking too.
+     *  `leash`, there is no spatial exclusion. Without a matched gate, a member with a body embedded in a solid for 5
+     *  simulation seconds stops blocking too.
      *
      *  On the first check with no prerequisite holding, test the player's current feet against the normal road
      *  trigger; no fresh crossing is required. For a group counted by a barred gate, no wake may bypass a held
@@ -675,10 +675,17 @@ export interface Hunt {
  *  dynamic-solid list. A lift never emits `gate` and never changes a boss's door, ward or seal.
  *  THE RULE. Solid from load, for the player and enemies alike. In normal play, after actor and projectile updates,
  *  lift once and for good after 1 continuous simulation second with no counted member; any counted member resets that
- *  clock. Resume and watchdog lifts are exceptions. A counted member is an authored `Level.spawns.enemies` spawn of
- *  one of `groups` that has hp remaining, is not gone from the sim, and has its feet inside the closed `court` box
- *  (its faces inclusive). Runtime actors (ids ≥ 10000) never count, nor does a boss's group or his escorts.
- *  A member continuously embedded in a solid or off reachable court floor for 5 simulation seconds stops counting.
+ *  clock. Resume and watchdog lifts are exceptions. MEMBERS COUNT BY IDENTITY: an authored `Level.spawns.enemies` spawn
+ *  of one of `groups` that has hp remaining and is not gone from the sim counts wherever it is over the court's XZ
+ *  footprint: on the floor, on a wall-walk or roof above the floor band, in the air, or between two portals. Runtime
+ *  actors (ids ≥ 10000) never count, nor does a boss's group or his escorts.
+ *  A LIVING MEMBER STOPS COUNTING only after one of these has held without a break, and counts again when it ends:
+ *  fallen through the world (more than 3 m beneath the terrain at its own spot, or a broken position) for 5 simulation
+ *  seconds; outside the footprint, all with the player alive inside it (any height), for 30 with none within 10 of a hit
+ *  it took or dealt, or for 90 whatever it hit; with a
+ *  body embedded in a solid, or inside the floor band off the reachable court floor, for 5, none of them within 10 of an
+ *  attack it began or a hit it took or dealt. A withdrawn member has no body: it counts until it returns or its group lets
+ *  the player go, and one of the two always happens in bounded time.
  *  After 90 simulation seconds without a new low in the court groups' total remaining HP while the player is alive in
  *  the court, the watchdog alerts counted members, repeating every 10 simulation seconds and respecting
  *  `ambush.armAfter`. It may lift with members still counted only after a further 60 simulation seconds with no court
@@ -704,8 +711,9 @@ export interface BarredGate {
   id: number;
   /** The bar's solid(s) while barred: one box, or the shut leaves. Removed when it lifts. */
   bar: Box3[];
-  /** The court it locks: a closed box whose y range is the court's FLOOR band (floor − 0.5 … floor + 3 m). A member
-   *  is counted only with its feet inside it. */
+  /** The court it locks: a closed box whose y range is the court's FLOOR band (floor − 0.5 … floor + 3 m). Its XZ is the
+   *  FOOTPRINT over which members count at any height: every walk, deck and stair a member can arrive on lies inside it.
+   *  Its band is where the player counts as being in the court, and what `ambush.armAfter` asks about. */
   court: Box3;
   /** The court's FLOOR groups (never a gallery's or wall top's group, never a boss's group). Several BarredGate
    *  records may name the same `court` and `groups` (a ground gate and its wall-walk door lift together). */

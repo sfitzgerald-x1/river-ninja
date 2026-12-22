@@ -1,17 +1,26 @@
 // Barred gates (Level.barredGates; contract: BarredGate, GameEvents.barredGate). Owned by the captain.
 // Each gate's bars are solid from load and lift once, for good, when its court has no COUNTED member left.
 //
-// COUNTED: an authored spawn of one of the gate's `groups` (never a boss, his group or his escorts; never a runtime actor)
-// that is in the sim, has hp left, and has its feet inside the closed `court` box. It reads hp(), not alive(): a vanished
-// phantom, or a hidden one with no body yet, can't be seen or hit and still counts.
+// COUNTED, BY IDENTITY: an authored spawn of one of the gate's `groups` (never a boss, his group or his escorts; never a
+// runtime actor) that is in the sim and has hp left counts WHEREVER IT STANDS over the court's footprint: on the floor, on a
+// wall-walk it followed him up to, in the air, between two portals. It reads hp(), not alive(): a vanished phantom, or a
+// hidden one with no body yet, can't be seen or hit and still counts. A gate never opens for a player who steps up on a wall.
 //
-// LIFT: after LIFT_CLEAR_S in a row with nobody counted, so an enemy in mid-leap over the floor band can't open it early.
+// LIFT: after LIFT_CLEAR_S in a row with nobody counted.
 //
 // NEVER SOFTLOCKED (user: "is there a chance that a gate could ever get softlocked by an enemy falling out of bounds?"), and
-// never free for waiting. An enemy that dies, falls, leaves, is knocked out or is removed fails the counted test. For one
-// INSIDE the band that the player can't fight (Mechanics Lead's rulings; every case logs a warning naming gate and members):
-//   - OUT OF REACH: a member that for OUT_S in a row has been off the court's reachable floor (`courtFloor`, a flood fill of
-//     slopes, steps and easy hops, made once at load), or stuck with its mid-body inside a solid, is not counted;
+// never free for waiting. An enemy that dies or is removed fails the counted test at once. A living one is let go only after a
+// time WITHOUT A BREAK in one of these (`lost`; every case logs a warning naming gate and member):
+//   - FALLEN, for OUT_S: no ground under it (more than FALLEN_M beneath the terrain at its own spot, or no position at all).
+//     A member standing at the bottom of a moat or a pit has not fallen: whites follow him down there;
+//   - AWAY, for AWAY_S: outside the footprint WHILE THE PLAYER IS ALIVE INSIDE IT, at any height. He can't lead the last one
+//     out and have the gate lift behind him: the clock starts afresh when he leaves. A real hit it took or dealt holds it
+//     back for FIGHT_S; an attack that reaches nobody doesn't (an archer knocked over the wall would shoot at him for ever).
+//     After AWAY_MAX_S out there without a break, with him inside, it is let go whatever it has hit;
+//   - OUT OF REACH, for OUT_S: in the floor band but off the court's reachable floor (`courtFloor`, a flood fill of slopes,
+//     steps and easy hops, made once at load), or stuck with its mid-body inside a solid; never within FIGHT_S of an attack
+//     it began or a hit it took or dealt.
+// For one that counts and that the player still can't get to (Mechanics Lead's rulings):
 //   - STALLED: after STALL_ALERT_S of the player being alive in the court without progress (the members' total remaining hp
 //     reaching a new low), THE COURT TURNS ON HIM: every counted member is alerted to his position through its own
 //     `notice`, again every REALERT_S so hiding doesn't help. Only if a further STALL_OPEN_S passes in which no member
@@ -33,6 +42,14 @@ import type { Sim } from './sim';
 export const LIFT_CLEAR_S = 1;
 /** Seconds in a row a member must be off the reachable floor, or stuck inside a solid, before it stops counting. */
 export const OUT_S = 5;
+/** Seconds in a row a living member must be outside the court's footprint before it stops counting. */
+export const AWAY_S = 30;
+/** The same, whatever it has hit from out there. */
+export const AWAY_MAX_S = 90;
+/** m beneath the terrain at its own spot: it has fallen through the world. */
+export const FALLEN_M = 3;
+/** Seconds after an attack or a hit in which a member is fighting, and is never let go for being out of reach. */
+export const FIGHT_S = 10;
 /** The same clock under its first name (src/mechanics/phantom reads it). */
 export const EMBEDDED_S = OUT_S;
 /** Seconds the player is alive in the court without progress before its members are alerted to him. */
@@ -84,6 +101,10 @@ interface Gate {
   idle: number;
   sinceAlert: number;
   lowHp: number;
+  /** Per living member: since when, and how, it has been lost to the court (see `lost`). */
+  lost: Map<number, { why: string; since: number; at: Vec3 }>;
+  /** Per living member: since when it has been outside the footprint with the player inside, hits or not. */
+  away: Map<number, number>;
 }
 
 /** The authored spawns a gate waits for: its `groups`, minus every boss, boss group and escort. */
@@ -230,6 +251,11 @@ const outClocks = new WeakMap<Actor, Map<CourtFloor, OutClock>>();
 function outOfReach(w: { physics: PhysicsWorld; time: number }, court: Box3, a: Actor): string | null {
   const floor = courtFloorOf(w.physics, court);
   let m = outClocks.get(a);
+  // (withdrawn for want of a place: no body, only the place it is kept at, so nothing can wall it in; it counts while it lives)
+  if ((a as Alertable).withdrawn?.()) {
+    m?.delete(floor);
+    return null;
+  }
   const stuck = !w.physics.isFree(midBody(a));
   if (!stuck && floor(a.pos).size) {
     m?.delete(floor);
@@ -247,9 +273,10 @@ function outOfReach(w: { physics: PhysicsWorld; time: number }, court: Box3, a: 
 }
 
 /**
- * Does this member still hold its court right now? THE one test, for the barred gates and for enemy code alike (a hidden
- * group's `armAfter`; a court needs no gate): hp left, feet inside the closed `court` box, and not out of the player's
- * reach (off the court's reachable floor, or stuck inside a solid) for OUT_S in a row. A body nobody can see or hit counts.
+ * Does this member still hold the FLOOR of its court right now? The test enemy code asks for a hidden group's `armAfter` (a
+ * court needs no gate): hp left, feet inside the closed `court` box, and not out of the player's reach (off the court's
+ * reachable floor, or stuck inside a solid) for OUT_S in a row. A body nobody can see or hit counts. It is stricter than the
+ * gates' own count on purpose: a red stuck on a roof must not keep the next group from rising, while a gate waits for him.
  * Call it every step for every member (it runs the member's clock); callers of the same step get the same answer. The
  * caller decides who is a member, passes only actors still in the sim, and waits LIFT_CLEAR_S with nobody holding.
  * `court` needs the BarredGate shape: y from floor − 0.5 to floor + 3. `w` is a SimContext or a Sim.
@@ -262,6 +289,9 @@ export class BarredGates {
   private readonly gates: Gate[];
   private bars: Solid[] = [];
   private readonly reported = new WeakSet<Actor>();
+  /** Sim time of each actor's last attack begun, and of its last hit taken or dealt. */
+  private readonly attacked = new Map<number, number>();
+  private readonly struck = new Map<number, number>();
   private recompose: () => void;
   private last: number;
   private readonly warn: (message: string) => void;
@@ -286,6 +316,8 @@ export class BarredGates {
       idle: 0,
       sinceAlert: 0,
       lowHp: Infinity,
+      lost: new Map(),
+      away: new Map(),
     }));
     // until composeWith(): the bars are the whole dynamic list (a resume pose is validated against them at boot)
     this.recompose = () => sim.physics.setDynamicSolids(this.bars.slice());
@@ -296,8 +328,14 @@ export class BarredGates {
     const acted = (id: number) => {
       for (const g of this.gates) if (g.ids.has(id)) g.idle = 0;
     };
-    sim.events.on('enemyTelegraph', (e) => acted(e.enemyId));
-    sim.events.on('hit', (e) => acted(e.targetId));
+    sim.events.on('enemyTelegraph', (e) => {
+      acted(e.enemyId);
+      this.attacked.set(e.enemyId, sim.time);
+    });
+    sim.events.on('hit', (e) => {
+      acted(e.targetId);
+      for (const id of [e.targetId, e.attackerId]) this.struck.set(id, sim.time);
+    });
     sim.events.on('playerRespawn', () => {
       for (const g of this.gates) {
         g.stall = g.idle = 0;
@@ -361,15 +399,52 @@ export class BarredGates {
 
   private counted(g: Gate): Actor[] {
     return this.sim.actors.filter((a) => {
-      if (!g.ids.has(a.id)) return false;
-      if (holdsCourt(this.sim, g.def.court, a)) return true;
-      const why = a.hp() > 0 && inBox(a.pos, g.def.court) && !this.reported.has(a) ? outOfReach(this.sim, g.def.court, a) : null;
-      if (why) {
+      if (!g.ids.has(a.id) || !(a.hp() > 0)) return false;
+      const why = this.lost(g, a);
+      if (!why) return true;
+      if (!this.reported.has(a)) {
         this.reported.add(a);
-        this.warn(`[barred gate ${g.def.id}] no longer waits for ${describe(a)}: ${why} for ${OUT_S} s`);
+        this.warn(`[barred gate ${g.def.id}] no longer waits for ${describe(a)}: ${why}`);
       }
       return false;
     });
+  }
+
+  /** Why a living member no longer holds its gate, or null while it does. Runs its clock: call it every step. */
+  private lost(g: Gate, a: Actor): string | null {
+    const now = this.sim.time;
+    const { x, y, z } = a.pos;
+    const { min, max } = g.def.court;
+    const over = (p: Vec3) => p.x >= min.x && p.x <= max.x && p.z >= min.z && p.z <= max.z;
+    const him = this.sim.player;
+    const since = (m: Map<number, number>) => now - (m.get(a.id) ?? -Infinity);
+    const struck = since(this.struck) < FIGHT_S - EPS;
+    const fighting = struck || since(this.attacked) < FIGHT_S - EPS;
+    const withdrawn = !!(a as Alertable).withdrawn?.(); // (no body, only the place it is kept at)
+    const away = !withdrawn && Number.isFinite(x + y + z) && !over(a.pos) && !!him?.alive() && over(him.pos);
+    if (!away) g.away.delete(a.id);
+    else if (!g.away.has(a.id)) g.away.set(a.id, now);
+    else if (now - g.away.get(a.id)! >= AWAY_MAX_S - EPS) return `outside the court for ${AWAY_MAX_S} s`;
+    let why: string | null = null;
+    let need = OUT_S;
+    if (!Number.isFinite(x + y + z) || y < this.sim.physics.terrainHeight(x, z) - FALLEN_M) why = 'fallen out of the world';
+    else if (withdrawn) why = null;
+    else if (!over(a.pos)) {
+      if (!struck && away) why = 'outside the court';
+      need = AWAY_S;
+    } else if (!fighting && !this.sim.physics.isFree(midBody(a))) why = 'stuck inside a wall';
+    else if (!fighting && inBox(a.pos, g.def.court) && !g.floor(a.pos).size) why = 'off the reachable floor';
+    if (!why) {
+      g.lost.delete(a.id);
+      return null;
+    }
+    const o = g.lost.get(a.id);
+    // (a new clock for a new reason, and while a body inside a wall is still moving through it)
+    if (!o || o.why !== why || (why === 'stuck inside a wall' && Math.hypot(x - o.at.x, y - o.at.y, z - o.at.z) > STUCK_MOVE)) {
+      g.lost.set(a.id, { why, since: now, at: { x, y, z } });
+      return null;
+    }
+    return now - o.since >= need - EPS ? `${why} for ${need} s` : null;
   }
 
   /** Advance the stalled clocks (alerting the court when the first runs out); true when the gate must open. */

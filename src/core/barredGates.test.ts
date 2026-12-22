@@ -7,7 +7,7 @@ import { createHeavy } from '../mechanics/heavy';
 import { createPhantom } from '../mechanics/phantom';
 import { createPlayer } from '../mechanics/player';
 import type { EnemyFactory } from '../mechanics/shared/enemy';
-import { BarredGates, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_OPEN_S, barredGateProblems, courtFloor, holdsCourt, memberIds } from './barredGates';
+import { AWAY_MAX_S, AWAY_S, BarredGates, FALLEN_M, FIGHT_S, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_OPEN_S, barredGateProblems, courtFloor, holdsCourt, memberIds } from './barredGates';
 import type { Actor, BarredGate, EnemySpawn, GameEvents, Level } from './contract';
 import { FIXED_DT } from './contract';
 import { GateController } from './gates';
@@ -264,19 +264,94 @@ describe('never softlocked: a gate cannot stay shut with nobody reachable holdin
     return r;
   };
 
-  it('an enemy that leaves the court', () => {
+  it('an enemy that stays outside the court: let go after 30 s; one that walks home in time still holds it', () => {
     const r = last();
     r.b.pos.x = 10.01;
-    r.run(LIFT_CLEAR_S + 0.1);
+    r.run(AWAY_S - 0.1);
+    expect(r.shut()).toBe(true);
+    r.run(LIFT_CLEAR_S + 0.3);
+    expect(r.shut()).toBe(false);
+    expect(r.warnings).toEqual([expect.stringContaining('outside the court')]);
+    const home = last();
+    for (let i = 0; i < 4; i++) {
+      home.b.pos.x = 14;
+      home.run(AWAY_S - 1);
+      home.b.pos.x = 4;
+      home.run(1);
+    }
+    expect(home.shut()).toBe(true);
+  });
+
+  it('outside, a real hit keeps him in the fight, but attacks that reach nobody do not (an archer behind the wall)', () => {
+    const shoots = last();
+    shoots.b.pos.x = 14;
+    shoots.run(AWAY_S + LIFT_CLEAR_S + 0.3, (t) => {
+      if (Math.abs(t % 2) < FIXED_DT / 2) shoots.sim.events.emit('enemyTelegraph', { enemyId: 102, pos: { ...shoots.b.pos }, kind: 'throw', duration: 0.5 });
+    });
+    expect(shoots.shut()).toBe(false);
+    const fights = last();
+    fights.b.pos.x = 14;
+    const hits = (t: number) => {
+      if (Math.abs(t % 20) < FIXED_DT / 2) fights.sim.events.emit('hit', { attackerId: 102, targetId: 1, damage: 1, killed: false } as GameEvents['hit']);
+    };
+    fights.run(AWAY_MAX_S - 0.1, hits);
+    expect(fights.shut()).toBe(true);
+    fights.run(LIFT_CLEAR_S + 0.3); // 90 s of hitting him from out there, and that is the end of it
+    expect(fights.shut()).toBe(false);
+  });
+
+  it('he leads the last one out and stays out: no lift behind him; he comes back without it: 30 s from there', () => {
+    const r = last();
+    r.player.pos = { x: 30, y: 0, z: 0 };
+    r.b.pos = { x: 25, y: 0, z: 0 };
+    r.run(60);
+    expect(r.shut()).toBe(true);
+    r.player.pos = { x: 0, y: 6, z: 0 }; // back, up on a walk
+    r.run(AWAY_S - 1);
+    r.player.pos = { x: 30, y: 0, z: 0 }; // and out again: afresh
+    r.run(1);
+    r.player.pos = { x: 0, y: 0, z: -5 };
+    r.run(AWAY_S - 0.1);
+    expect(r.shut()).toBe(true);
+    r.run(LIFT_CLEAR_S + 0.3);
     expect(r.shut()).toBe(false);
   });
 
-  it('an enemy that falls through the world, or whose position breaks (NaN)', () => {
-    for (const y of [-0.51, -500, NaN]) {
+  it('knocked out by his launcher while he stays inside: not within 10 s of the hit, and then the full 30 s', () => {
+    const r = last();
+    r.sim.events.emit('hit', { attackerId: 1, targetId: 102, damage: 1, killed: false } as GameEvents['hit']);
+    r.b.pos = { x: 16, y: 0, z: 0 };
+    r.run(FIGHT_S + AWAY_S - 0.1);
+    expect(r.shut()).toBe(true);
+    r.run(LIFT_CLEAR_S + 0.3);
+    expect(r.shut()).toBe(false);
+  });
+
+  it('a pit inside the footprint: standing on its floor, 8 m down, it holds the gate; 3 m beneath that floor it has fallen', () => {
+    const lv = level();
+    (lv as { terrain: Level['terrain'] }).terrain = terrainFromFn(-100, -100, 2, 101, 101, (x, z) => (x >= -9 && x <= -1 && z >= -4 && z <= 4 ? -8 : 0));
+    const r = rig(lv);
+    r.a.life = 0;
+    r.b.pos = { x: -5, y: -8, z: 0 };
+    r.run(60);
+    expect(r.shut()).toBe(true);
+    r.b.pos.y = -8 - FALLEN_M - 0.1;
+    r.run(OUT_S - 0.1);
+    expect(r.shut()).toBe(true);
+    r.run(LIFT_CLEAR_S + 0.3);
+    expect(r.shut()).toBe(false);
+  });
+
+  it('an enemy that falls through the world, or whose position breaks (NaN): after OUT_S, even just after a hit', () => {
+    const cases: [string, Vec3][] = [['beside the court', { x: 14, y: -FALLEN_M - 0.1, z: 0 }], ['through the world', { x: 4, y: -500, z: 0 }], ['no position', { x: 4, y: NaN, z: 0 }]];
+    for (const [what, at] of cases) {
       const r = last();
-      r.b.pos.y = y;
-      r.run(LIFT_CLEAR_S + 0.1);
-      expect(r.shut(), `y ${y}`).toBe(false);
+      r.sim.events.emit('hit', { attackerId: 1, targetId: 102, damage: 1, killed: false } as GameEvents['hit']); // the blow that threw him
+      r.b.pos = { ...at };
+      r.run(OUT_S - 0.1);
+      expect(r.shut(), what).toBe(true);
+      r.run(LIFT_CLEAR_S + 0.3);
+      expect(r.shut(), what).toBe(false);
     }
   });
 
@@ -330,7 +405,7 @@ describe('never softlocked: a gate cannot stay shut with nobody reachable holdin
     expect(r.warnings[0]).toContain('enemy 102');
   });
 
-  it('an enemy knocked into the air: a short flight keeps the gate shut, landing outside opens it', () => {
+  it('an enemy knocked into the air counts all the way; landing outside for good opens it', () => {
     const r = last();
     r.run(0.8, () => (r.b.pos.y = 6)); // above the floor band
     r.b.pos.y = 0;
@@ -339,7 +414,7 @@ describe('never softlocked: a gate cannot stay shut with nobody reachable holdin
     r.b.pos.y = 6;
     r.run(0.5);
     r.b.pos = { x: 14, y: 0, z: 0 };
-    r.run(LIFT_CLEAR_S);
+    r.run(AWAY_S + LIFT_CLEAR_S + 0.1);
     expect(r.shut()).toBe(false);
   });
 
@@ -360,6 +435,63 @@ describe('never softlocked: a gate cannot stay shut with nobody reachable holdin
     r.b.pos = { ...IN_CELL };
     r.run(STALL_ALERT_S + STALL_OPEN_S + 2, (t) => (r.b.life = 20 + (Math.floor(t) % 2) * 10));
     expect(r.shut()).toBe(false);
+  });
+});
+
+describe('counted by identity: stepping up on a wall never opens a gate', () => {
+  // (the palace's drill yard, 2026-12-22: the reds dead, the player on the wall-walk, both whites up there swinging at him; the
+  // gate counted only the floor band and lifted after 6.35 s)
+  const UP = [{ x: 9, y: 3.1, z: -9 }, { x: 0, y: 6, z: 0 }, { x: -9, y: 14, z: 9 }];
+  it('members on a walk, a roof or in the air over the court hold it, with the player beside them or on the floor', () => {
+    for (const at of UP)
+      for (const him of [{ x: at.x, y: at.y, z: at.z + 0.8 }, { x: 0, y: 0, z: -5 }]) {
+        const r = rig();
+        r.a.life = 0;
+        r.b.pos = { ...at };
+        r.player.pos = { ...him };
+        r.run(60);
+        expect(r.shut(), `${JSON.stringify(at)} him ${JSON.stringify(him)}`).toBe(true);
+        r.b.life = 0;
+        r.run(LIFT_CLEAR_S + 0.1);
+        expect(r.shut()).toBe(false);
+      }
+  });
+
+  it('one left up there where nobody can get to him opens it by the stalled rule alone, never sooner', () => {
+    const r = rig();
+    r.a.life = 0;
+    r.b.pos = { x: 9, y: 6, z: -9 };
+    r.run(STALL_ALERT_S + STALL_OPEN_S - 1);
+    expect(r.shut()).toBe(true);
+    r.run(1.2);
+    expect(r.shut()).toBe(false);
+    expect(r.warnings[0]).toContain('FAULT');
+  });
+
+  it('in the band but off the reachable floor: held for as long as he fights from there, and OUT_S after the last FIGHT_S', () => {
+    const r = rig();
+    r.a.life = 0;
+    r.b.pos = { x: 7, y: 3, z: 7 }; // on top of the 3 m block
+    const swing = () => r.sim.events.emit('enemyTelegraph', { enemyId: 102, pos: { ...r.b.pos }, kind: 'throw', duration: 0.5 });
+    r.run(60, (t) => {
+      if (Math.abs(t % 6) < FIXED_DT / 2) swing();
+    });
+    expect(r.shut()).toBe(true);
+    swing();
+    r.run(FIGHT_S + OUT_S - 0.1);
+    expect(r.shut()).toBe(true);
+    r.run(LIFT_CLEAR_S + 0.3);
+    expect(r.shut()).toBe(false);
+  });
+
+  it('a hidden group still asks for the floor only: a red on a roof does not keep it from rising', () => {
+    const r = rig();
+    r.b.pos = { x: 0, y: 6, z: 0 };
+    r.run(1);
+    expect(holdsCourt(r.sim, COURT, r.b)).toBe(false);
+    r.a.life = 0;
+    r.run(10);
+    expect(r.shut()).toBe(true);
   });
 });
 
@@ -508,7 +640,7 @@ describe('with the real enemies', () => {
       const over = real(make);
       over.run(0.5);
       Object.assign(over.enemy.pos, { x: 16, y: 3, z: 0 });
-      over.run(LIFT_CLEAR_S + 0.5);
+      over.run(AWAY_S + LIFT_CLEAR_S + 0.5);
       expect(over.shut()).toBe(false);
       const pit = real(make);
       pit.run(0.5);
