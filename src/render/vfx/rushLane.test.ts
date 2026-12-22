@@ -256,19 +256,23 @@ describe('rushAim: the lane while his aim still turns', () => {
     expect(marks(true)).toBeLessThan(marks(false));
   });
 });
-describe('the straw-hat ronin marks nothing on the ground', () => {
+describe('the straw-hat ronin warns with his blade alone', () => {
   /** Every drawn piece's centre, over a wind-up and into the rush, that lies more than 1 m from him over the ground: how many per frame, and how high. */
-  const ahead = (ninjaClass: string) => {
-    const r = rig(), him = { ...r.him, ninjaClass, pos: v3(1, 0, 2), yaw: 0 } as unknown as CharacterView, m = new T.Matrix4(), p = new T.Vector3(), frames: { n: number; y: number[] }[] = [];
-    r.bus.emit('enemyTelegraph', { enemyId: 7, pos: v3(1, 1, 2), kind: 'rush', duration: 0.75 });
+  const ahead = (ninjaClass: string, tells = true) => {
+    const r = rig(), him = { ...r.him, ninjaClass, pos: v3(1, 0, 2), yaw: 0 } as unknown as CharacterView, m = new T.Matrix4(), p = new T.Vector3(), frames: { n: number; y: number[]; all: number }[] = [];
+    if (tells) r.bus.emit('enemyTelegraph', { enemyId: 7, pos: v3(1, 1, 2), kind: 'rush', duration: 0.75 });
     for (let k = 0; k <= 60; k++) {
-      const windup = k <= 45; r.frame(1, [{ ...him, anim: windup ? 'windup' : 'rush', animProgress: windup ? k / 45 : (k - 45) / 15, telegraph: windup ? 'rush' : undefined, telegraphCommitted: windup && k >= 30 } as CharacterView]);
-      const y: number[] = []; r.scene.traverseVisible(o => { const q = o as T.InstancedMesh; if (q.isInstancedMesh) for (let i = 0; i < q.count; i++) { q.getMatrixAt(i, m); p.setFromMatrixPosition(m); if (Math.hypot(p.x - 1, p.z - 2) > 1) y.push(p.y); } });
-      frames.push({ n: y.length, y }); expect(r.lanes()).toHaveLength(0);
+      const windup = k <= 45; r.frame(1, [{ ...him, anim: windup ? 'windup' : 'rush', animProgress: windup ? k / 45 : (k - 45) / 15, telegraph: windup && tells ? 'rush' : undefined, telegraphCommitted: windup && tells && k >= 30 } as CharacterView]);
+      const y: number[] = []; let all = 0; r.scene.traverseVisible(o => { const q = o as T.InstancedMesh; if (q.isInstancedMesh) all += q.count; if (q.isInstancedMesh) for (let i = 0; i < q.count; i++) { q.getMatrixAt(i, m); p.setFromMatrixPosition(m); if (Math.hypot(p.x - 1, p.z - 2) > 1) y.push(p.y); } });
+      frames.push({ n: y.length, y, all }); expect(r.lanes()).toHaveLength(0);
     }
     return frames;
   };
-  it('at no point of his wind-up or his rush', () => { expect(ahead('wanderer').map(f => f.n)).toEqual(Array(61).fill(0)); });
+  it('his wind-up draws nothing at all, no glint either: every frame is as if he told nothing; a bandit shows his', () => {
+    const all = (c: string, tells: boolean) => ahead(c, tells).slice(0, 46).map(f => f.all); expect(all('wanderer', true)).toEqual(all('wanderer', false));
+    const told = all('bandit', true), quiet = all('bandit', false); for (let k = 1; k < 45; k++) expect(told[k]).toBe(quiet[k] + 7); // (his glint's two, his mark's five)
+  });
+  it('nothing on the ground at any point of his wind-up or his rush', () => { expect(ahead('wanderer').map(f => f.n)).toEqual(Array(61).fill(0)); });
   it("another enemy's mark is as it was: five strokes in front of him, all through his wind-up", () => {
     const f = ahead('bandit').slice(1, 45); for (const { n, y } of f) { expect(n).toBe(5); for (const h of y) expect(Math.abs(h - 0.62)).toBeLessThan(0.45); }
   });
