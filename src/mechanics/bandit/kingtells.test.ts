@@ -249,8 +249,10 @@ describe("the King's chop landing: an announced ground tell over its true reach"
   // THE CONTRACT's GUARANTEE (#461 'landing'): for every body the landing damages, the XZ distance of its pos from `a`
   // at the damage check is at most `radius`. Asserted on every landing hit of his fights — default 6 fort + 6
   // bench-court fights; KINGTELLS=full: his 60 + 60 (average 1-40, skilled 1-20, each camp)
-  it('every landing hit in his fights: hypot(target.pos - a) <= radius at the damage check', () => {
-    const full = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env.KINGTELLS === 'full';
+  // (explicit timeout: the default 6 + 6 fights take 20–45 s, against vitest's 30 s default; KINGTELLS=full's 60 + 60
+  // need ten times that)
+  const full = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env.KINGTELLS === 'full';
+  it('every landing hit in his fights: hypot(target.pos - a) <= radius at the damage check', { timeout: full ? 1_800_000 : 240_000 }, () => {
     const specs: ['decent' | 'skilled', number][] = full ? [...Array.from({ length: 40 }, (_, i) => ['decent', i + 1] as ['decent', number]), ...Array.from({ length: 20 }, (_, i) => ['skilled', i + 1] as ['skilled', number])] : [['decent', 1], ['decent', 2], ['decent', 3], ['decent', 4], ['skilled', 1], ['skilled', 2]];
     let hits = 0;
     let landings = 0;
