@@ -1,7 +1,7 @@
 // A gate that shuts behind him, and a court that may be cleared quietly (contract: BarredGate.shutsBehind / quiet): the walled
 // village's two gates. The palace's rule for every other gate is barredGates.test.ts, unchanged.
-import { describe, expect, it } from 'vitest';
-import { AWAY_S, BarredGates, barredGateProblems, LIFT_CLEAR_S, OUTSIDE_S, QUIET_KILL_S, SHUT_TIME_S, STALL_ALERT_S, STALL_OPEN_S } from './barredGates';
+import { describe, expect, it, vi } from 'vitest';
+import { AWAY_MAX_S, AWAY_S, BarredGates, barredGateProblems, LIFT_CLEAR_S, OUTSIDE_S, QUIET_KILL_S, SHUT_TIME_S, STALL_ALERT_S, STALL_MAX_S, STALL_OPEN_S } from './barredGates';
 import type { Actor, Awareness, BarredGate, EnemySpawn, GameEvents, Level } from './contract';
 import { CROUCH_HEIGHT, FIXED_DT } from './contract';
 import { GateController } from './gates';
@@ -18,6 +18,8 @@ const WELL_IN = box3(-20, -0.5, -12, 20, 3, 20);
 const WALLS = [
   box3(-20.5, 0, -20.5, -2, 6, -20), box3(2, 0, -20.5, 20.5, 6, -20), box3(-20.5, 0, 20, -2, 6, 20.5), box3(2, 0, 20, 20.5, 6, 20.5),
   box3(-20.5, 0, -20, -20, 6, 20), box3(20, 0, -20, 20.5, 6, 20),
+  // outside, a pit with no way out (FAR_OUT)
+  box3(28, 0, -2, 28.5, 6, 2), box3(31.5, 0, -2, 32, 6, 2), box3(28.5, 0, -2, 31.5, 6, -1.5), box3(28.5, 0, 1.5, 31.5, 6, 2),
 ];
 const gates = (o: Partial<BarredGate> = {}): BarredGate[] => [
   { id: 21, bar: [IN], court: COURT, groups: [40], shutsBehind: WELL_IN, ...o },
@@ -163,6 +165,20 @@ describe('a gate that shuts behind him', () => {
     expect(r.moves.slice(2)).toEqual(['21 shutting', '21 shut']);
   });
 
+  it('nor through a dead one that still lies there: it waits until that is gone (each class says so in its own way)', () => {
+    for (const says of ['corpseExpired', 'gone']) {
+      const r = rig();
+      let over = false;
+      r.sim.add(Object.assign(body(10_004, { x: 0, y: 0, z: -20.2 }), { life: 0, [says]: () => over }));
+      r.player.pos = { ...INSIDE };
+      r.run(3);
+      expect(r.moves, says).toEqual([]);
+      over = true;
+      r.run(SHUT_TIME_S + 0.2);
+      expect(r.moves, says).toEqual(['21 shutting', '21 shut']);
+    }
+  });
+
   it('never on his own body, at the start of the swing or at its end', () => {
     const inGateway = { x: 0, y: 0, z: -19.8 }; // his feet in the court, his back in the gateway
     const r = rig(gates({ shutsBehind: COURT }));
@@ -276,14 +292,75 @@ describe('members outside the court', () => {
     }
   });
 
-  it('luring all of them out and slipping in past them wins nothing: neither gate lifts, nor does the way in shut on an empty court', () => {
+  it('luring all of them out and slipping in past them wins nothing, however long he waits: neither gate lifts, nor does the way in shut on an empty court', { timeout: 60_000 }, () => {
     const r = rig();
     r.a.pos = { x: -3, y: 0, z: -26 };
     r.b.pos = { x: 3, y: 0, z: -26 };
     r.run(5);
     r.player.pos = { ...INSIDE };
-    r.run(25);
+    r.run(AWAY_MAX_S + 5);
     expect([r.lifts, r.moves, r.wayIn(), r.wayOut()]).toEqual([[], [], false, true]);
+    r.run(STALL_ALERT_S + STALL_MAX_S); // (nor does the watchdog open on them: he can walk out to them)
+    expect([r.lifts, r.moves, r.wayIn(), r.wayOut()]).toEqual([[], [], false, true]);
+    r.a.pos = { ...POSTS[101] };
+    r.b.pos = { ...POSTS[102] };
+    r.run(SHUT_TIME_S + 0.2);
+    expect(r.moves).toEqual(['21 shutting', '21 shut']);
+  });
+
+  it('one in the air holds it just the same; so does one farther out than 40 m, as long as he keeps moving', { timeout: 60_000 }, () => {
+    const up = rig();
+    up.a.life = 0;
+    up.b.pos = { x: -3, y: 4, z: -26 };
+    up.player.pos = { ...INSIDE };
+    up.run(AWAY_MAX_S + 5);
+    expect([up.lifts, up.moves]).toEqual([[], []]);
+    const far = rig();
+    far.a.life = 0;
+    far.b.pos = { x: 0, y: 0, z: 45 };
+    far.player.pos = { ...INSIDE };
+    for (let k = 0; k < 8; k++) {
+      far.run(15);
+      far.b.pos.x = k % 2 ? 0 : 3;
+    }
+    expect([far.lifts, far.moves]).toEqual([[], []]);
+    far.run(2 * AWAY_S + LIFT_CLEAR_S + 0.3); // (and one who stands still out there is let go)
+    expect(far.lifts).toHaveLength(2);
+  });
+
+  it('the ways on foot are worked out at the load and after a death, never in play', () => {
+    const r = rig();
+    const asked = vi.spyOn(r.sim.physics, 'querySolids');
+    r.a.pos = { x: -3, y: 0, z: -26 };
+    r.b.pos = { ...FAR_OUT };
+    r.player.pos = { ...INSIDE };
+    let most = 0;
+    r.run(AWAY_S + 3, () => {
+      most = Math.max(most, asked.mock.calls.length);
+      asked.mockClear();
+    });
+    expect(most).toBeLessThan(500); // (one flood asks tens of thousands of times)
+  });
+
+  it('one stuck in the wall outside is no trap either', () => {
+    const r = rig();
+    r.a.life = 0;
+    r.b.pos = { x: 10, y: 0, z: -20.35 };
+    r.player.pos = { ...INSIDE };
+    r.run(AWAY_S + LIFT_CLEAR_S + 0.3);
+    expect(r.lifts).toHaveLength(2);
+  });
+
+  it('it counts anew in the very step it closes: one let go who is suddenly back before the doorway is not shut out', () => {
+    const r = rig();
+    r.player.pos = { ...INSIDE };
+    r.a.pos = { ...FAR_OUT };
+    r.run(AWAY_S + 0.3); // (let go: the gate swings on the other)
+    expect(r.barred.stateOf(21)?.state).toBe('shutting');
+    r.run(5, () => {
+      if ((r.barred.stateOf(21)?.left ?? 9) <= FIXED_DT * 1.5) r.a.pos = { x: 0, y: 0, z: -22.9 };
+    });
+    expect([r.moves, r.wayIn(), r.lifts]).toEqual([['21 shutting', '21 open'], false, []]);
   });
 
   it('one stuck outside for good is no trap: he walks in, and after the 30 s both lift, on the same step', () => {
@@ -570,7 +647,10 @@ describe('level faults of a way in', () => {
   it('none for a sound pair, in either order', () => {
     for (const order of bothOrders()) expect(faults(order)).toEqual([]);
   });
-  it('a box that reaches out of the court, a bar that stands in it, keepers, no way out', () => {
+  it('a box that reaches out of the court, a bar that stands in it, keepers, no way out, `quiet` on one gate only', () => {
+    const [inQuiet, outLoud] = [gates({ quiet: true })[0], gates()[1]];
+    expect(faults([inQuiet, outLoud])).toEqual([expect.stringMatching(/gate 21\].*quiet/)]);
+    expect(faults(gates({ quiet: true }))).toEqual([]);
     expect(faults(gates({ shutsBehind: box3(-20, -0.5, -25, 20, 3, 20) }))).toEqual([expect.stringMatching(/gate 21\].*reaches past/)]);
     expect(faults(gates({ court: box3(-20, -0.5, -20.2, 20, 3, 20) }))).toEqual([expect.stringMatching(/gate 21\].*bar stands inside/)]);
     // (a bar over the court's band, but over its ground)

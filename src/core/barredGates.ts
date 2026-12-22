@@ -35,7 +35,9 @@
 // A WAY IN THAT SHUTS BEHIND HIM (`shutsBehind`) stands open at first: `shut` says whether its bars are solid, `open` still
 // means lifted for good. It shuts once he is well inside with every counted member in the court, opens again when he is shut
 // out or comes back from a death, and lifts on the same step as the other gates of its court (`mates`). Who counts is the
-// rule above and nothing else: while he is outside, one who came out to meet him is not AWAY and holds every gate.
+// rule above with one thing added, because its members can walk out through it: while it stands open, one outside who has a way
+// on foot back to it (`canWalkIn`) is not AWAY, however long he takes, and the watchdog doesn't open on him either. Luring them
+// out and slipping back in wins nothing; only one who can't get back is let go after AWAY_S.
 //
 // Bars are `slideTop` (nobody stands on one; a drawbridge's `bar` boxes are its raised deck, so it carries the flag exactly
 // while raised) and tagged 'gate' with no `group`: the player's stuck-recovery never crosses one, and no fort claims it.
@@ -89,6 +91,8 @@ export const SHUT_TIME_S = 0.9;
 export const OUTSIDE_S = 1;
 /** A `quiet` court is alerted after this long without a kill, however he moves. */
 export const QUIET_KILL_S = 240;
+/** m around a way in, in which the ways on foot back to it are known (farther out: `canWalkIn`). */
+const WAY_IN_M = 40;
 /** Feet this close to the floor (m) are on the ground, for a gate that shuts behind him. */
 const GROUNDED = 0.15;
 /** Actor ids from here up are runtime actors (Sim.nextId): never counted. */
@@ -139,6 +143,10 @@ interface Gate {
   outside: number | null;
   /** A way in, after a `reset`: `restore` tells the renderers that it stands open, however it was drawn before. */
   redraw: boolean;
+  /** A way in: the ways on foot around it while it stands open (`survey`). */
+  around?: CourtFloor;
+  /** Per member outside with the player inside: since when he has been on one spot. */
+  stood: Map<number, { at: Vec3; since: number }>;
   /** Every gate of its court, itself included, if one of them is a way in: they lift together. Else empty. */
   mates: readonly Gate[];
   /** A `quiet` court: seconds he has been alive in it since the last kill, and the members then living. */
@@ -197,7 +205,7 @@ export function memberIds(level: Pick<Level, 'forts' | 'spawns'>, gate: Pick<Bar
  *   - a gate with `keepers`: one who hides (the marks would give him away), or whose post lies outside the court;
  *   - a way in (`shutsBehind`) whose box reaches out of its court (he would count as inside where he is not), whose own bar
  *     stands in the court (in the gateway he would count as inside), that has `keepers` (they stand anywhere: it would wait
- *     for ever), or whose court has no ordinary gate: no way out.
+ *     for ever), whose `quiet` is not that of its court's other gates, or whose court has no ordinary gate: no way out.
  */
 export function barredGateProblems(level: Pick<Level, 'forts' | 'spawns' | 'barredGates'>): string[] {
   const out: string[] = [];
@@ -217,6 +225,7 @@ export function barredGateProblems(level: Pick<Level, 'forts' | 'spawns' | 'barr
       if (s.min.x < min.x - EPS || s.max.x > max.x + EPS || s.min.z < min.z - EPS || s.max.z > max.z + EPS) out.push(`[barred gate ${g.id}] shuts behind him from outside its court: \`shutsBehind\` reaches past \`court\``);
       if (g.bar.some((b) => touches(b, { min: { ...min, y: -Infinity }, max: { ...max, y: Infinity } }))) out.push(`[barred gate ${g.id}] its bar stands inside its court: end the court at the gate's inner face`);
       if (g.keepers) out.push(`[barred gate ${g.id}] shuts behind him and has keepers: a way in can't have both`);
+      if (level.barredGates!.some((o) => sameCourt(o, g) && !!o.quiet !== !!g.quiet)) out.push(`[barred gate ${g.id}] \`quiet\` is not the same on every gate of its court`);
       if (!level.barredGates!.some((o) => !o.shutsBehind && sameCourt(o, g))) out.push(`[barred gate ${g.id}] shuts behind him with no way out: no ordinary gate has the same \`court\` and \`groups\``);
     }
     if (deaf.length) out.push(`[barred gate ${g.id}] waits for hidden blades or bandits that no alert can raise: ${deaf.map((e) => `enemy ${e.id}`).join(', ')}`);
@@ -414,6 +423,7 @@ export class BarredGates {
       swing: null,
       outside: null,
       redraw: false,
+      stood: new Map(),
       mates: [],
       sinceKill: 0,
       living: Infinity,
@@ -440,6 +450,7 @@ export class BarredGates {
     this.recompose = () => sim.physics.setDynamicSolids(this.bars.slice());
     if (!this.gates.length) return;
     this.rebuild();
+    this.survey();
     // (a resumed level has its dead removed, so an empty court there is no fault)
     if (!opts.opened) for (const p of barredGateProblems(sim.level)) (opts.error ?? ((m: string) => console.error(m)))(p);
     sim.events.on('enemyTelegraph', (e) => {
@@ -523,11 +534,12 @@ export class BarredGates {
       g.holders = null; // (nobody has been counted yet)
       g.stall = g.idle = g.called = g.sinceAlert = g.sinceKill = 0;
       g.lowHp = g.living = Infinity;
-      for (const m of [g.lost, g.away, g.still, g.back, g.released]) m.clear();
+      for (const m of [g.lost, g.away, g.stood, g.still, g.back, g.released]) m.clear();
     }
     this.struck.clear();
     this.attacked.clear();
     this.rebuild();
+    this.survey();
     return shut.sort((a, b) => a - b);
   }
 
@@ -592,15 +604,15 @@ export class BarredGates {
   /** A way in that is not solid (contract: `shutsBehind`): it waits, swings, and turns solid. */
   private shutting(g: Gate, now: number): void {
     const p = this.sim.player;
-    // (whom it waited for a step ago, where they are now)
-    const held = (g.holders ?? []).filter((a) => a.hp() > 0 && this.sim.actors.includes(a));
     if (g.swing === null) {
-      if (!p?.alive() || !inBox(p.pos, g.def.shutsBehind!) || !this.grounded(p) || !this.mayShut(g, held)) return;
+      if (!p?.alive() || !inBox(p.pos, g.def.shutsBehind!) || !this.grounded(p) || !this.mayShut(g, this.counted(g))) return;
       const shutIn = g.def.shutTime ?? SHUT_TIME_S;
       g.swing = now + shutIn;
       this.emitShut(g, { state: 'shutting', shutIn });
       return;
     }
+    // (counted anew, through the doorway that is still open: a step ago one just outside may not have counted yet)
+    const held = this.counted(g);
     if (!held.length) return this.reopen(g); // (nobody left to be shut in with)
     if (now < g.swing - EPS) return;
     // (he may be in mid-jump by now, anywhere over the court)
@@ -609,10 +621,10 @@ export class BarredGates {
     this.emitShut(g, { state: 'shut' });
   }
 
-  /** Somebody to fight, all of them in the court with him, and no living body in the gateway (hp, not alive(): a vanished
-   *  assassin stands there too). */
+  /** Somebody to fight, all of them in the court with him, and no body in the gateway: a living one (hp, not alive(): a vanished
+   *  assassin stands there too), or a dead one that still lies there. */
   private mayShut(g: Gate, held: readonly Actor[]): boolean {
-    return held.length > 0 && held.every((a) => inXZ(a.pos, g.def.court)) && !this.sim.actors.some((a) => a.hp() > 0 && g.def.bar.some((b) => touches(a.bounds(), b)));
+    return held.length > 0 && held.every((a) => inXZ(a.pos, g.def.court)) && !this.sim.actors.some((a) => (a.hp() > 0 || lies(a)) && g.def.bar.some((b) => touches(a.bounds(), b)));
   }
 
   /** Never shut out: over the wall, knocked out or put back outside while the way in is shut, he could reach nobody and no
@@ -679,9 +691,15 @@ export class BarredGates {
     const fighting = struck || since(this.attacked) < FIGHT_S - EPS;
     const withdrawn = !!(a as Alertable).withdrawn?.(); // (no body, only the place it is kept at)
     const away = !withdrawn && Number.isFinite(x + y + z) && !inside && !!him?.alive() && over(him.pos);
+    const spot = g.stood.get(a.id);
+    if (!away) g.stood.delete(a.id);
+    else if (!spot || Math.hypot(x - spot.at.x, z - spot.at.z) > STUCK_MOVE) g.stood.set(a.id, { at: { x, y, z }, since: now });
     if (!away) g.away.delete(a.id);
     else if (!g.away.has(a.id)) g.away.set(a.id, now);
-    else if (now - g.away.get(a.id)! >= AWAY_MAX_S - EPS) return `outside the court for ${AWAY_MAX_S} s`;
+    else if (now - g.away.get(a.id)! >= AWAY_S - EPS && this.canWalkIn(g, a)) {
+      g.away.set(a.id, now); // (both clocks afresh)
+      g.lost.delete(a.id);
+    } else if (now - g.away.get(a.id)! >= AWAY_MAX_S - EPS) return `outside the court for ${AWAY_MAX_S} s`;
     let why: string | null = null;
     let need = OUT_S;
     if (!Number.isFinite(x + y + z) || y < this.sim.physics.terrainHeight(x, z) - FALLEN_M) why = 'fallen out of the world';
@@ -818,7 +836,7 @@ export class BarredGates {
     }
     if (g.idle < STALL_OPEN_S - EPS && g.called < STALL_MAX_S - EPS) return false;
     // (up on a prop: wait until he is back on the floor)
-    return g.floor(p.pos).size > 0 && this.ways(g)(p.pos).size > 0 && !holders.some((a) => this.onHisFloor(g, a));
+    return g.floor(p.pos).size > 0 && this.ways(g)(p.pos).size > 0 && !holders.some((a) => this.onHisFloor(g, a) || this.canWalkIn(g, a));
   }
 
   /** Is there a way on foot between the player and this member: over the court's floor, down into its moat, up onto its walks,
@@ -840,6 +858,34 @@ export class BarredGates {
       min.y + COURT_BELOW,
       WAYS_HOP,
     ));
+  }
+
+  /** While the way in of this gate's court stands open: can a member outside walk back to it (one in the air can fly)? Farther out
+   *  than WAY_IN_M nothing is searched: he counts as long as he has moved within AWAY_S. */
+  private canWalkIn(g: Gate, a: Actor): boolean {
+    const way = g.mates.find((q) => q.def.shutsBehind);
+    if (!way?.around || way.open || way.shut) return false;
+    if (!this.sim.physics.isFree(midBody(a))) return false; // (stuck in a wall)
+    if (this.hovers(a)) return true;
+    if (Math.max(Math.abs(a.pos.x - way.pos.x), Math.abs(a.pos.z - way.pos.z)) > WAY_IN_M - 1) return this.sim.time - (g.stood.get(a.id)?.since ?? -Infinity) < AWAY_S - EPS;
+    const home = way.around(this.doorstep(way));
+    return [...way.around(a.pos)].some((k) => home.has(k));
+  }
+
+  /** The floor in the middle of a gateway. */
+  private doorstep(g: Gate): Vec3 {
+    const { x, y, z } = g.pos;
+    return { x, y: this.sim.physics.groundHeight(x, z, y).y, z };
+  }
+
+  /** The ways on foot around every way in, with it open and the other gates barred: at a load and after a death, never in play
+   *  (≈ 0.1 s each). They are only asked while it stands open, so they hold for the whole run. */
+  private survey(): void {
+    for (const g of this.gates) {
+      if (!g.def.shutsBehind || g.open || g.around) continue;
+      const { x, y, z } = this.doorstep(g);
+      g.around = courtFloor(this.sim.physics, { min: { x: x - WAY_IN_M, y: y - WAYS_M, z: z - WAY_IN_M }, max: { x: x + WAY_IN_M, y: y + WAYS_M, z: z + WAY_IN_M } }, y, WAYS_HOP);
+    }
   }
 
   private lift(g: Gate): void {
@@ -885,6 +931,12 @@ type Alertable = Actor & {
   /** A white assassin of a court that has withdrawn only because no place lets it reach the player (src/mechanics/phantom). */
   withdrawn?(): boolean;
 };
+
+/** Does a dead body still lie there? (The classes say so themselves, each in its own way; it is gone after a few seconds.) */
+function lies(a: Actor): boolean {
+  const b = a as Actor & { corpseExpired?(): boolean; gone?(): boolean };
+  return a.hp() <= 0 && (b.corpseExpired ? !b.corpseExpired() : b.gone ? !b.gone() : false);
+}
 
 /** A 10 cm cube at the middle of the body: inside a solid only when the body is well into it, never from brushing a wall. */
 function midBody(a: Actor): Box3 {

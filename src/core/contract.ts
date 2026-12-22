@@ -782,7 +782,7 @@ export interface BarredGate {
    *  starts OPEN, and the box is where the player must be for it to shut: closed, its XZ inside `court`'s, from ≈ 8 m in
    *  (nearer, the bars can turn solid between him and his camera).
    *  IT SHUTS when the player is alive with his feet on the ground inside the box, the court has a counted member left, none
-   *  of them is outside its XZ footprint, and no living body, his or an enemy's, overlaps a bar (`barredGateShut` 'shutting',
+   *  of them is outside its XZ footprint, and no body, his or an enemy's (a dead one that still lies there too), overlaps a bar (`barredGateShut` 'shutting',
    *  not solid yet). `shutTime` later the same is asked again, with the player anywhere over the court, in the air too: if it
    *  holds the bars turn solid ('shut'), else it swings open again ('open') and waits. With nobody counted any more it swings
    *  open at once. It never turns solid on a body, and it alerts nobody.
@@ -791,9 +791,11 @@ export interface BarredGate {
    *  Walking in shuts it again. The court ends at this gate's inner face: no `bar` of it reaches into `court`'s XZ.
    *  IT LIFTS for good by the same rule and on the same step as every gate of its court. Lifted while it stands open, it
    *  simply never shuts (`barredGate` with `restored: true`: already open, no effect).
-   *  MEMBERS OUTSIDE: they can come out through it to meet him. Who counts is the rule above, unchanged: one alive outside
-   *  holds every gate of the court for as long as the player is outside too, and keeps this one from shutting. With the player
-   *  inside he is let go after the usual 30 s (or 90 s) out there, and then no longer keeps it waiting.
+   *  MEMBERS OUTSIDE: they can come out through it to meet him. While this gate stands open, one alive outside who has a way
+   *  on foot back to it holds every gate of the court and keeps this one from shutting, however long he takes: luring them out
+   *  and slipping back in wins nothing. Only one who can't get back (more than 40 m from the gate: who hasn't moved for
+   *  30 s), or is outside once it has shut, is let go by the rule above, after 30 s with the player inside, and then no longer
+   *  keeps it waiting.
    *  Only a lift is saved (`RunSave.opened`): a gate that is not in it loads open, so no load finds him behind shut bars.
    *  After a death it is never in `worldReset.shut`.
    *  Give the way out, an ordinary gate, the same `court` and `groups`, and the level a resume shrine outside with no member
@@ -804,7 +806,7 @@ export interface BarredGate {
   shutTime?: number;
   /** A COURT THAT MAY BE CLEARED QUIETLY (the Mechanics Lead). Absent = the palace's watchdog. True: the 90 s without progress
    *  run only while a counted member is aware of the player or he is not sneaking; and whatever he does, the court is
-   *  alerted after 240 s without a kill. What follows an alert is the same. Set it on every gate of the court. */
+   *  alerted after 240 s without a kill. What follows an alert is the same. Set it on every gate of the court (the level check asks). */
   quiet?: boolean;
   /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
    *  'portcullis'. */
