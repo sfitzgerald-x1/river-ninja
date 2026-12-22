@@ -50,7 +50,7 @@ function sprintThrough(L: Level) {
 }
 
 describe('the chain as shipped', () => {
-  it('the forest strings chains across a sprinter with no option set, at 1 pip; switched off (what ?trip=0 sets) it strings none', () => {
+  it('the forest strings chains across a sprinter with no option set, at 1 pip; switched off (HUNT_SNARE.on false) it strings none', () => {
     const L = buildJourney(1) as Level;
     const on = sprintThrough(L);
     HUNT_SNARE.on = false;
