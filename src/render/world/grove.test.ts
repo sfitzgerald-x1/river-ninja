@@ -221,6 +221,27 @@ it('tracks a moving player without re-packing trees and clears survey / absent a
   release(grove);
 });
 
+it('opens both tiers of low maple crowns, not their shared caster or the nearby ferns',()=>{
+  const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
+  level.decor=[
+    {kind:'grass',tag:'fern',id:1,yaw:0,scale:1,pos:{x:0,y:0,z:1},seed:1},
+    {kind:'maple',tag:'shrub',id:2,yaw:0,scale:1.7,pos:{x:0,y:0,z:2},seed:2},
+  ];
+  const grove=new Grove(level);
+  const [leaf,root]=grove.meshes.filter(m=>m.name.startsWith('scrub-'));
+  const fern=grove.meshes.find(m=>m.name.startsWith('fern-')&&m.castShadow)!;
+  expect(leaf.material).toBe(root.material);
+  expect(root.customDepthMaterial).toBe(fern.customDepthMaterial);
+  expect(root.customDepthMaterial!.defines?.INK_TREE_DOOR).toBeUndefined();
+  expect((fern.material as T.Material).defines?.INK_TREE_DOOR).toBeUndefined();
+  const shader={...T.ShaderLib.lambert,uniforms:{...T.ShaderLib.lambert.uniforms}} as T.WebGLProgramParametersWithUniforms;
+  (leaf.material as T.Material).onBeforeCompile(shader,{} as T.WebGLRenderer);
+  expect(shader.uniforms.coverPressure).toBeDefined();
+  expect(shader.uniforms.groveChest).toBe(grove.fade.chest);
+  expect(shader.fragmentShader).toContain('treeCoverage(-vViewPosition*mat3(viewMatrix))');
+  release(grove);
+});
+
 it('folds the last 105 bush shadow triangles from the portrait eye before the 96 m cutoff',()=>{
   const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
   level.decor=[{kind:'grass',tag:'bush',id:1,yaw:0,scale:1,pos:{x:0,y:0,z:0},seed:1}];

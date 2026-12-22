@@ -489,7 +489,10 @@ export class Grove {
     let green:T.Texture|undefined, brushDepth:T.MeshDepthMaterial|undefined;
     for (const stand of this.stands.values()) {
       const key = surface(stand.kind);
-      const materialKey = `${key}:${stand.farRadius}`;
+      // A tall maple shrub is a low crown. Keep the pressure bend and
+      // shared brush shadow, but don't charge every fern for its sight fade.
+      const scrub=stand.kind==='scrub';
+      const materialKey = `${scrub?'scrub':key}:${stand.farRadius}`;
       if (!materials.has(materialKey)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
         if(key==='bamboo') {
@@ -513,7 +516,7 @@ export class Grove {
         }
         material.alphaTest = .15;
         material.shadowSide = T.DoubleSide;
-        if(key==='green'||key==='blossom'||key==='needles') this.fade.bindTree(material,stand.farRadius);
+        if(scrub||key==='green'||key==='blossom'||key==='needles') this.fade.bindTree(material,stand.farRadius,scrub);
         else this.fade.bind(material, stand.farRadius,false,brush(stand.kind));
         materials.set(materialKey, material);
       }

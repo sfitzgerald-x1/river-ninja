@@ -55,9 +55,9 @@ export class FoliageFade {
   };
   constructor(readonly horizon: number = HORIZON.ascent) {}
 
-  bindTree(material: Material, far = forestReach) {
+  bindTree(material: Material, far = forestReach, scrub = false) {
     material.defines = { ...material.defines, INK_TREE_DOOR: 1 };
-    this.bind(material,far);
+    this.bind(material,far,false,scrub);
   }
 
   bind(material: Material, far = forestReach, card = false, brush = false) {
@@ -103,7 +103,9 @@ export class FoliageFade {
           float blend=smoothstep(${BRUSH.start}.,${BRUSH.end}.,length(groveDelta));
           float span=brushDetail.w>.5 ? 1.-blend : brushDetail.w<-.5 ? mix(.07,1.,blend) : 1.;
           transformed=mix(brushDetail.xyz,transformed,span*vGroveBand.x);`);
-        return;
+        // Tall maple scrub uses the same folded geometry, but its colour
+        // still needs the sight opening. Never cut its shadow or fold twice.
+        if(depth || !material.defines?.INK_TREE_DOOR) return;
       }
       const tree=material.defines?.INK_TREE_DOOR;
       if(tree) shader.uniforms.groveChest=this.chest;
@@ -120,7 +122,7 @@ export class FoliageFade {
         #ifdef INK_HORIZON_CARD
           float rank = groveThreshold();
           if (rank <= vGroveBand.x || rank > vGroveBand.y) discard;
-        #else
+        #elif !defined(INK_BRUSH_LOD)
           if (vGroveBand.x < 1. && groveThreshold() > vGroveBand.x) discard;
         #endif`);
     };
