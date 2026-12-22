@@ -695,6 +695,16 @@ describe('run save', () => {
     for (const [k, v] of others) expect(mem.map.get(k)).toBe(v);
   });
 
+  it('opened barred gates round-trip; an older save without the field (or with a broken one) still loads', () => {
+    expect(parseSave(serializeSave(sample({ opened: [7, 12] })), KEY)?.opened).toEqual([7, 12]);
+    const old = parseSave(serializeSave(sample()), KEY);
+    expect(old?.time).toBe(734.5);
+    expect(old && 'opened' in old).toBe(false);
+    const broken = parseSave(JSON.stringify({ ...sample(), opened: 'x' }), KEY);
+    expect(broken?.time).toBe(734.5);
+    expect(broken?.opened).toBeUndefined();
+  });
+
   it('a save whose boss count disagrees with its beaten forts is normalised (bosses = what the beaten forts prove)', () => {
     const over = parseSave(serializeSave(sample({ bosses: 3 })), KEY)!; // claims 3, beat 2
     expect(over.bosses).toBe(2);
@@ -739,6 +749,12 @@ describe('run save', () => {
       expect(load([{ fortId: 2 }, { fortId: 2, boss: 'dragonEmpress' }, { fortId: 77, boss: 'hollowRonin' }], ['fire'], closed)).toEqual({ beaten: [], bosses: 0, abilities: [] });
       expect(load([{ fortId: 1 }, { fortId: 1 }]).beaten).toHaveLength(1);
     });
+  });
+
+  it('crossed crossings survive a reload; a save without them, or with a damaged list, loads with none', () => {
+    expect(parseSave(serializeSave(sample({ crossed: [7] })), KEY)?.crossed).toEqual([7]);
+    expect(parseSave(serializeSave(sample()), KEY)?.crossed).toBeUndefined();
+    expect(parseSave(JSON.stringify({ ...sample(), crossed: 'x' }), KEY)).toMatchObject({ time: sample().time });
   });
 
   it('a save without `rung`, or with a damaged one, still loads', () => {

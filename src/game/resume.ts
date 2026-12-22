@@ -9,7 +9,7 @@
 //     toward the next main-path point — or at the run's spawn when none was reached.
 //   - The pose is validated like a hazard return (shared RETURN_POSE); a failed stored pose falls back to the shrine's own
 //     position (searched around, then as authored: the player's respawn snaps it to the ground).
-import type { Checkpoint, Level, ProjectileLike, SimContext, Solid, ZoneKind } from '../core/contract';
+import type { Checkpoint, GameEvents, Level, ProjectileLike, SimContext, Solid, ZoneKind } from '../core/contract';
 import { MAX_WALK_SLOPE_DEG } from '../core/contract';
 import { isCuttable } from '../mechanics/combat/shuriken';
 import type { PlayerActor } from '../mechanics/shared/player';
@@ -284,6 +284,17 @@ export class ShrineTracker {
     }
     return null;
   }
+}
+
+/** The user: "we should make shrines heal you to full once. This way you always save at full health". Call it when a shrine is
+ *  REACHED (`ShrineTracker.step` returns each one once per run; the save's `shrines` remember it), after the sim step, so a hit
+ *  landing in that step is healed too. Hearts only: no refill of shurikens or abilities. Returns the pips healed (0: he was
+ *  whole; the shrine is used all the same). */
+export function healAtShrine(player: { alive(): boolean; hp(): number; maxHp(): number; heal?(pips: number): number }, bus: { emit(type: 'heal', e: GameEvents['heal']): void }): number {
+  if (!player.alive()) return 0;
+  const amount = player.heal?.(Math.ceil(player.maxHp() - player.hp())) ?? 0;
+  if (amount > 0) bus.emit('heal', { amount, source: 'shrine' });
+  return amount;
 }
 
 /** The boss-fight state the game knows: forts whose boss is engaged (bossEngaged … bossDisengaged / bossDefeated). */

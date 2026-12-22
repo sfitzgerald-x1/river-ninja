@@ -29,7 +29,7 @@ import { bodyBox, solidOverlaps } from '../../core/physics';
 import { groundTop, hazardAt, safeFooting } from '../enemies';
 import { inPlayerView, type PlayerCamera } from '../shared/perception';
 import { boxInWedge, clearPath, facingWedge } from '../shared/hitbox';
-import { PHANTOM } from '../shared/tuning';
+import { MOVE, PHANTOM } from '../shared/tuning';
 
 export const R = BODY_SIZE.ninja.radius;
 export const H = BODY_SIZE.ninja.height;
@@ -49,7 +49,7 @@ export const APPEAR = {
   behindDeg: 120, // |bearing from view yaw| beyond this counts as "behind"
 } as const;
 
-export type AppearReject = 'dist' | 'leash' | 'bounds' | 'floor' | 'edge' | 'slope' | 'hazard' | 'solid' | 'body' | 'los' | 'view' | 'leap';
+export type AppearReject = 'dist' | 'leash' | 'shrine' | 'bounds' | 'floor' | 'edge' | 'slope' | 'hazard' | 'solid' | 'body' | 'los' | 'view' | 'leap';
 /** A caller's extra acceptance rule for appear points (true = allowed). */
 export type AppearFilter = (p: Vec3) => boolean;
 export interface AppearCandidate {
@@ -99,10 +99,45 @@ export function landingFor(ctx: SimContext, from: Vec3, target: Vec3): Vec3 {
   return near;
 }
 
-/** The landing surface under (x, z) at or below `fromY` (feet + 1 mm), or null when there is none. */
+/** The landing under (x, z) from the ground at or below `fromY`: the feet where physics rests the body there (restedY,
+ *  + 1 mm), or null when there is none. */
 export function groundAtLanding(ctx: SimContext, x: number, z: number, fromY: number): Vec3 | null {
   const g = ctx.physics.groundHeight(x, z, fromY);
-  return Number.isFinite(g.y) ? { x, y: g.y + 0.001, z } : null;
+  return Number.isFinite(g.y) ? { x, y: restedY(ctx, x, z, g.y) + 0.001, z } : null;
+}
+
+/**
+ * THE RESTED POSE (the Mechanics Lead's ruling): the height physics stands a body's feet at over (x, z), where the ground
+ * under its centre is `gy`: the terrain at the centre and the corners at 0.9 of the half-width (as PhysicsWorld.groundUnder),
+ * and a raised solid top a WALKER CAN STEP UP to (at most MOVE.stepHeight over the ground under the centre) that carries a WHOLE
+ * SIDE of the body — two neighbouring corners — as a stair's next step or a kerb does. Physics would also hold a body up on a
+ * sliver somewhere inside its footprint (the reviewer's 3 × 9 cm block, centre and corners over a 39 cm drop): that is no
+ * support, so there the body is judged on the ground under it, and the sliver is a solid inside it. An arrival and a strike's
+ * landing are both judged at this pose: judged at the height of the ground under its centre, on a slope or a flight of steps the
+ * body's uphill part was "inside" the hill or the next step (measured on main: no arrival on slopes of 20–30°, nor on steep
+ * flights such as the palace's, risers 0.278 m on treads up to 0.7 m). Anything taller stays a solid the body may not overlap; how
+ * far the footprint may slope or hang over an edge is standable's rule, unchanged.
+ */
+export function restedY(ctx: SimContext, x: number, z: number, gy: number): number {
+  const ph = ctx.physics, q = R * 0.9, cap = gy + MOVE.stepHeight + 1e-6;
+  let y = gy;
+  for (let i = 0; i < 4; i++) y = Math.max(y, ph.terrain.height(x + (i & 1 ? q : -q), z + (i & 2 ? q : -q)));
+  // (no raised top within the step under the footprint: nothing more to ask — the common case, one query)
+  if (!ph.querySolids({ min: { x: x - R, y: gy, z: z - R }, max: { x: x + R, y: cap, z: z + R } }).some((s) => s.box.max.y > y && s.box.max.y <= cap)) return y;
+  const top = (sx: number, sz: number) => {
+    const g = ph.groundHeight(x + sx * q, z + sz * q, cap);
+    return isUnstandableTop(g.solid) ? -Infinity : g.y;
+  };
+  const a = top(-1, -1), b = top(1, -1), c = top(1, 1), d = top(-1, 1);
+  return Math.max(y, Math.min(a, b), Math.min(b, c), Math.min(c, d), Math.min(d, a));
+}
+
+/** `p` moved to the rested pose over the ground under its centre — unless it stands higher than that (nothing under it). */
+export function restedAt(ctx: SimContext, p: Vec3): Vec3 {
+  const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
+  if (!Number.isFinite(g.y) || p.y < g.y - 0.05) return p;
+  const y = restedY(ctx, p.x, p.z, g.y);
+  return p.y - y > 0.15 ? p : { x: p.x, y: y + 0.001, z: p.z };
 }
 
 /** The footprint at `p` inside level.bounds. */
@@ -399,7 +434,8 @@ export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' 
   // the ground UNDER THE CENTRE (never the highest footprint sample: a corner on a ledge must not hold a body whose
   // centre hangs over a drop or sits on a cliff)
   const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
-  if (!Number.isFinite(g.y) || p.y - g.y > 0.15 || p.y < g.y - 0.05) return 'floor';
+  // (the feet on that ground — or at the body's rested pose over it: restedY)
+  if (!Number.isFinite(g.y) || p.y < g.y - 0.05 || (p.y - g.y > 0.15 && p.y - restedY(ctx, p.x, p.z, g.y) > 0.002)) return 'floor';
   if (isUnstandableTop(g.solid)) return 'floor'; // (a tree trunk's or a boss ward's top: never an appear spot)
   if (onCapAt(ctx.physics, p.x, g.y, p.z, R, BODY_SIZE.ninja.height)) return 'floor'; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
   const tol = APPEAR.edgeTolerance;
@@ -409,7 +445,7 @@ export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' 
     [-R, R],
     [R, R],
   ]) {
-    if (Math.abs(ctx.physics.groundHeight(p.x + sx, p.z + sz, p.y + 0.2).y - g.y) > tol) return 'edge';
+    if (Math.abs(ctx.physics.groundHeight(p.x + sx, p.z + sz, Math.min(p.y, g.y + 0.15) + 0.2).y - g.y) > tol) return 'edge';
   }
   if (!g.solid && ctx.physics.terrain.normal(p.x, p.z).y < WALK_NORMAL_Y) return 'slope';
   return null;
@@ -426,6 +462,7 @@ export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor &
   const d = Math.hypot(p.x - perceived.x, p.z - perceived.z);
   if (d < PHANTOM.appearDistMin - 1e-6 || d > PHANTOM.appearDistMax + 1e-6 || p.y - perceived.y > APPEAR.topReach + 1e-6 || perceived.y - p.y > APPEAR.dropMax + 1e-6) return 'dist';
   if (accept && !accept(p)) return 'leash';
+  if (nearShrine(ctx, p)) return 'shrine';
   if (!inBounds(ctx, p)) return 'bounds';
   bump();
   const st = standable(ctx, p);
@@ -478,6 +515,18 @@ export function strikeLands(ctx: SimContext, feet: Vec3, target: Vec3): boolean 
   return boxInWedge(b, w) && clearPath(ctx, c, b);
 }
 
+/** NO ARRIVAL ON A SHRINE (the Mechanics Lead's ruling): no white assassin appears within `clear` m (XZ) of a RESUME shrine
+ *  (`Checkpoint.shrine`), nor over or under one within `dy` m (a roof over a shrine is still the shrine), whoever it is: a hunter,
+ *  a road or a court ambusher. Plain checkpoints do not count. */
+export const SHRINE_CLEAR = { clear: 3, dy: 6 };
+const SHRINES = new WeakMap<object, readonly Vec3[]>();
+export function nearShrine(ctx: SimContext, p: Vec3): boolean {
+  let l = SHRINES.get(ctx.level);
+  if (!l) SHRINES.set(ctx.level, (l = (ctx.level.checkpoints ?? []).filter((c) => c.shrine).map((c) => ({ ...c.pos }))));
+  for (const q of l) if (Math.hypot(p.x - q.x, p.z - q.z) < SHRINE_CLEAR.clear && Math.abs(p.y - q.y) <= SHRINE_CLEAR.dy) return true;
+  return false;
+}
+
 /** THE STRIKE's STRUCTURE from `feet` at `target` — its HEIGHT (his feet ≤ APPEAR.strikeUp above) and, where he is
  *  within the blade's reach, its LINE (the blade's clear path from the chest to his body: the live hit's wall check) —
  *  WITHOUT its reach. The tell gate (the Mechanics Lead's rule): a tell opens only where line and height exist; RANGE lost
@@ -521,7 +570,7 @@ export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: A
         const key = `${i}:${r}:${g.y.toFixed(2)}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        const pos = { x, y: g.y + 0.001, z };
+        const pos = restedAt(ctx, { x, y: g.y + 0.001, z });
         const reason = checkAppear(ctx, self, player, perceived, pos, count, accept);
         candidates.push({ pos, ok: reason === null, reason, category: categoryOf(pos, perceived, view) });
       }
