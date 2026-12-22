@@ -1,6 +1,6 @@
 // THE BERSERKER: his attacks, his openings, the pair's turns, and the basics every enemy has.
 import { describe, expect, it } from 'vitest';
-import type { HitInfo } from '../../core/contract';
+import type { HitInfo, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { angleDiff, distXZ, type Vec3 } from '../../core/math';
 import { findAssassinationTarget, isMajorEnemy } from '../shared/perception';
@@ -178,6 +178,46 @@ describe('his three attacks', () => {
     w.run(12, immortal(w, at(0, 0, 0)));
     expect(w.events('enemyTelegraph').filter((e) => e.time - t0 > 0.6 + 2 * FIXED_DT)).toEqual([]);
     expect(b.awareness()).not.toBe('alert');
+  });
+
+  // A bank 1.2 m deep from z = -1 on (deeper than a rush goes), with a stepping stone 1 to 2.2 m out
+  const bank = () => flat([solid(-0.7, -1.2, -3.2, 0.7, -0.4, -2)], [], (_x, z) => (z < -1 ? -1.2 : 0));
+  const stone = at(0, -0.4, -2.6);
+
+  it('a player behind a drop his rush cannot cross: he starts none, and his chops and swings come instead', () => {
+    const tally = (level: Level, p: Vec3) => {
+      const w = setup([spawn(701, at(0, 0, 8))], p, level);
+      const b = w.berserkers()[0];
+      w.step();
+      alert(w, b);
+      w.run(60, immortal(w, p));
+      return { b, hits: w.events('hit', (q) => q.targetId === w.player.id).length };
+    };
+    const out = tally(bank(), stone);
+    const open = tally(bank(), at(0, 0, 0));
+    expect(out.b.stats.rush).toBe(0);
+    expect(out.b.stats.shortGround).toBeGreaterThan(0);
+    expect(out.b.stats.chop).toBeGreaterThan(2);
+    expect(out.b.stats.combo).toBeGreaterThan(2);
+    expect(open.b.stats.rush).toBeGreaterThan(0);
+    // (20 to 22 a minute: he still springs back for a rush he then passes up; with rush.springToo it is 22 to 22)
+    expect(out.hits).toBeGreaterThanOrEqual(open.hits * 0.9);
+  });
+
+  it('a rush he has begun is committed: a player who gets onto the stone while he winds up is not reached, and he recovers for its full time', () => {
+    const w = setup([spawn(701, at(0, 0, 8))], at(0, 0, -0.6), bank());
+    const b = w.berserkers()[0];
+    w.step();
+    alert(w, b);
+    until(w, () => b.debug().attack === 'rush' && b.debug().action === 'tell', 4, immortal(w, at(0, 0, -0.6)));
+    w.run(0.2, immortal(w, at(0, 0, -0.6)));
+    until(w, () => b.debug().action === 'rush', 2, immortal(w, stone));
+    until(w, () => b.debug().action !== 'rush', 2, immortal(w, stone));
+    expect(b.debug().action).toBe('recover');
+    expect(b.pos.z).toBeLessThan(0.5); // it ran on past where the player had stood, to the bank
+    expect(distXZ(b.pos, stone)).toBeGreaterThan(0.95);
+    expect(until(w, () => b.debug().action !== 'recover', 3, immortal(w, stone))).toBeCloseTo(B.rush.recover, 1);
+    expect(w.events('hit', (p) => p.targetId === w.player.id)).toEqual([]);
   });
 
   it('thick growth: he never rushes or leaps into it or out of it, and a rush past the player ends at its edge', () => {

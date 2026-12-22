@@ -163,6 +163,8 @@ export class BerserkerActor implements EnemyActor {
   /** When he may spring back again; and, after one, until when his rush waits to be seen (null: no rush owed). */
   private springAt = -Infinity;
   private rushOwed: number | null = null;
+  /** When he last passed up a rush that could not reach the player (stats count each occasion once). */
+  private shortAt = -Infinity;
   private flinchImmune = 0;
   private kdImmune = 0;
 
@@ -182,7 +184,7 @@ export class BerserkerActor implements EnemyActor {
   private animStep = NaN;
   private footT = 0;
   /** Bench counters. */
-  readonly stats = { rush: 0, chop: 0, combo: 0, wallStuns: 0, hops: 0, springs: 0 };
+  readonly stats = { rush: 0, chop: 0, combo: 0, wallStuns: 0, hops: 0, springs: 0, shortGround: 0, shortFar: 0 };
 
   constructor(spawn: EnemySpawn) {
     this.id = spawn.id;
@@ -797,12 +799,21 @@ export class BerserkerActor implements EnemyActor {
     // the chop: a gap, a target above or below, or right in his face once the combo is spent
     const near = !level || spent('combo') ? 0 : B.chop.minRange;
     if (this.seen && d >= near && d <= B.chop.maxRange && !spent('chop') && this.chopLanding(ctx, at)) opts.push('chop');
-    if (mayRush && level && clear && d >= (this.rushOwed !== null ? B.springRushMin : B.rush.minRange) && d <= B.rush.maxRange && !spent('rush') && this.laneClear(ctx, at)) opts.push('rush', 'rush');
+    if (mayRush && level && clear && d >= (this.rushOwed !== null ? B.springRushMin : B.rush.minRange) && d <= B.rush.maxRange && !spent('rush') && this.laneClear(ctx, at) && this.laneReaches(ctx, at, d)) opts.push('rush', 'rush');
     // THE LESSON: a rush he can make comes first, until it is one of his last two attacks (so it opens every fight begun
     // from a distance, whatever his id's dice say)
     if (opts.includes('rush') && !this.history.includes('rush')) return 'rush';
     if (opts.length) return opts[Math.min(opts.length - 1, Math.floor(this.rng.next() * opts.length))];
     return level && d <= B.combo.start && clear ? 'combo' : null;
+  }
+  /** Would a rush begun now get to a player who stays at `at`? (the lane he would be shown, laneAlong) */
+  private laneReaches(ctx: SimContext, at: Vec3, d: number): boolean {
+    if (!B.rush.mustReach) return true;
+    const lane = this.laneAlong(ctx, yawToward(this.pos, at));
+    if (lane.run + lane.halfWidth >= d - 1e-6) return true;
+    if (ctx.time - this.shortAt > 0.5) this.stats[lane.run < B.rush.maxDistance - 1e-6 ? 'shortGround' : 'shortFar']++;
+    this.shortAt = ctx.time;
+    return false;
   }
   /** The first 3 m of the lane walkable, and no other enemy standing in it. */
   private laneClear(ctx: SimContext, at: Vec3): boolean {
@@ -1010,13 +1021,13 @@ export class BerserkerActor implements EnemyActor {
    * hand's breadth into whatever stops him) and its rectangle, his body and the player's included. ONE function for the lane
    * he will be held to and for the one shown while he still turns (view().rushAim), so the two never disagree.
    */
-  private laneAlong(ctx: SimContext, yaw: number): { a: Vec3; b: Vec3; halfWidth: number; run: number } {
+  private laneAlong(ctx: SimContext, yaw: number, from: Vec3 = this.pos): { a: Vec3; b: Vec3; halfWidth: number; run: number } {
     const f = forwardFromYaw(yaw);
     let len = 0;
-    const at = { ...this.pos };
+    const at = { ...from };
     while (len < B.rush.maxDistance - 1e-9) {
-      const x = this.pos.x + f.x * (len + 0.1);
-      const z = this.pos.z + f.z * (len + 0.1);
+      const x = from.x + f.x * (len + 0.1);
+      const z = from.z + f.z * (len + 0.1);
       if (!this.supported(ctx, at, x, z, AI.rushDrop) || this.inGrowth(ctx, x, at.y, z)) break;
       const y = Math.max(ctx.physics.groundHeight(x, z, at.y + MOVE.stepHeight + 0.05).y, at.y - AI.rushDrop);
       if (!ctx.physics.isFree(bodyBox({ pos: { x, y: y + 0.05, z }, radius: R * 0.98, height: H - 0.1 }))) {
@@ -1031,8 +1042,8 @@ export class BerserkerActor implements EnemyActor {
     const run = Math.min(len, B.rush.maxDistance);
     const halfWidth = R + B.rush.contactMargin + BODY_SIZE.player.radius;
     return {
-      a: { x: this.pos.x - f.x * halfWidth, y: this.pos.y, z: this.pos.z - f.z * halfWidth },
-      b: { x: this.pos.x + f.x * (run + halfWidth), y: at.y, z: this.pos.z + f.z * (run + halfWidth) },
+      a: { x: from.x - f.x * halfWidth, y: from.y, z: from.z - f.z * halfWidth },
+      b: { x: from.x + f.x * (run + halfWidth), y: at.y, z: from.z + f.z * (run + halfWidth) },
       halfWidth,
       run,
     };
@@ -1211,6 +1222,10 @@ export class BerserkerActor implements EnemyActor {
       if (!spot || Math.abs(spot.y - this.pos.y) > AI.sameLevel || !this.arcClear(ctx, spot, AI.hopApex, AI.hopFlight)) continue;
       if (ctx.actors.some((o) => o !== this && o.alive() && distXZ(o.pos, spot) < R + 0.6 && Math.abs(o.pos.y - spot.y) < H)) continue;
       if (this.barredGround(ctx, spot) || this.atShrine(ctx, spot)) continue;
+      if (B.rush.springToo) {
+        const lane = this.laneAlong(ctx, yawToward(spot, at), spot);
+        if (lane.run + lane.halfWidth < distXZ(spot, at) - 1e-6) continue;
+      }
       // he likes the side from which something hard stands behind the player: who steps aside sees him run into it
       const stun = this.runsIntoWall(ctx, spot, at);
       if (!to || stun) to = spot;

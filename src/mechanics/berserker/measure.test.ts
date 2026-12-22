@@ -114,6 +114,7 @@ function fight(row: Row, bot: BotKind, seed: number, berserk = false, maxTime = 
       if (key && !live.has(b.id)) live.set(b.id, { key, sum: o ? 0 : took });
     }
   };
+  let trace = 0;
   let raged = false;
   let start: number | null = null;
   while (w.sim.time < maxTime && w.player.alive() && foes.some((a) => a.alive())) {
@@ -130,10 +131,11 @@ function fight(row: Row, bot: BotKind, seed: number, berserk = false, maxTime = 
     queue.push(input);
     w.step(eye.see(queue.length > lag ? queue.shift()! : null));
     watch();
+    for (const a of w.sim.actors.filter((x) => x === w.player || foes.includes(x))) for (const v of [a.pos.x, a.pos.y, a.pos.z, a === w.player ? w.player.health.hp : foes.filter(isBerserker).find((b) => b === a)?.hp() ?? 0]) trace = (Math.imul(trace, 31) + Math.round(v * 1e6)) | 0;
     if (start === null && w.events('awareness', (p) => p.level === 'alert').length) start = w.sim.time;
   }
   const bs = foes.filter(isBerserker);
-  const sum = (k: 'rush' | 'chop' | 'combo' | 'wallStuns' | 'springs') => bs.reduce((n, b) => n + b.stats[k], 0);
+  const sum = (k: 'rush' | 'chop' | 'combo' | 'wallStuns' | 'springs' | 'shortGround' | 'shortFar') => bs.reduce((n, b) => n + b.stats[k], 0);
   const by: Record<string, number> = {};
   const blows: { t: number; id: number; what: string }[] = [];
   for (const e of w.events('hit', (p) => p.targetId === w.player.id && (p.damage as number) > 0)) {
@@ -144,7 +146,7 @@ function fight(row: Row, bot: BotKind, seed: number, berserk = false, maxTime = 
   }
   const why: Record<string, number> = {};
   for (const k of his.strikes) if (k.why) why[k.why] = (why[k.why] ?? 0) + 1;
-  return { seed, won: w.player.alive() && !foes.some((a) => a.alive()), died: !w.player.alive(), lost: Object.values(by).reduce((a, b) => a + b, 0), t: w.sim.time - (start ?? 0), rush: sum('rush'), chop: sum('chop'), combo: sum('combo'), stuns: sum('wallStuns'), springs: sum('springs'), by, why, openings, outside, sprung, blows, tells: w.events('enemyTelegraph').length, seen: his.strikes.length, leads: his.strikes.filter((k) => k.askedAt !== null).map((k) => k.landsAt - k.askedAt!), waits: his.strikes.filter((k) => k.askedAt !== null).map((k) => k.askedAt! - k.shownAt) };
+  return { seed, won: w.player.alive() && !foes.some((a) => a.alive()), died: !w.player.alive(), lost: Object.values(by).reduce((a, b) => a + b, 0), t: w.sim.time - (start ?? 0), rush: sum('rush'), chop: sum('chop'), combo: sum('combo'), stuns: sum('wallStuns'), springs: sum('springs'), shortGround: sum('shortGround'), shortFar: sum('shortFar'), trace, by, why, openings, outside, sprung, blows, tells: w.events('enemyTelegraph').length, seen: his.strikes.length, leads: his.strikes.filter((k) => k.askedAt !== null).map((k) => k.landsAt - k.askedAt!), waits: his.strikes.filter((k) => k.askedAt !== null).map((k) => k.askedAt! - k.shownAt) };
 }
 const med = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] ?? NaN;
 const add = (rs: Record<string, number>[]) => rs.reduce<Record<string, number>>((o, r) => (Object.entries(r).forEach(([k, v]) => (o[k] = (o[k] ?? 0) + v)), o), {});
@@ -181,6 +183,33 @@ function measure(spec: string): string {
   );
 }
 
+/** `trace duel n=60 flag=mustReach`: each fight without and with that rush switch, compared step by step (every body's place and health). */
+function traces(spec: string): string {
+  const [name, ...rest] = spec.trim().split(/\s+/);
+  const o = Object.fromEntries(rest.map((x) => x.split('='))) as Record<string, string | undefined>;
+  const flag = o.flag === 'springToo' ? 'springToo' : 'mustReach';
+  const table = BERSERKER.rush as unknown as Record<string, boolean>;
+  const set = table[flag];
+  const row = { ...ROWS[name], ...(o.hearts ? { hearts: Number(o.hearts) } : {}) };
+  const n = Number(o.n ?? 60);
+  let same = 0;
+  let ground = 0;
+  let far = 0;
+  const odd: number[] = [];
+  for (let k = 1; k <= n; k++) {
+    table[flag] = false;
+    const was = fight(row, (o.bot ?? 'fighter') as BotKind, k);
+    table[flag] = true;
+    const now = fight(row, (o.bot ?? 'fighter') as BotKind, k);
+    ground += now.shortGround;
+    far += now.shortFar;
+    if (was.trace === now.trace) same++;
+    else if (now.shortGround + now.shortFar === 0) odd.push(k);
+  }
+  table[flag] = set;
+  return `[trace] ${spec} | identical ${same}/${n} | rushes passed up: ${ground} for the ground, ${far} at a player just past a full lane's end | differ with none passed up: ${odd.length ? odd.join(',') : 'none'}`;
+}
+
 /** What killed him: the blows of each lost fight, and the shortest gap between blows of two different enemies in any fight. */
 function deaths(rs: ReturnType<typeof fight>[]): string {
   let gap = Infinity;
@@ -194,7 +223,7 @@ describe('measured fights', () => {
     const broken: string[] = [];
     for (const spec of (env.MEASURE ?? '').split(';').filter((x) => x.trim())) {
       try {
-        console.log(measure(spec));
+        console.log(spec.trim().startsWith('trace ') ? traces(spec.trim().slice(6)) : measure(spec));
       } catch (e) {
         broken.push(`${spec}: ${(e as Error).message}`);
         console.log(`[row] ${spec} | BROKEN ${(e as Error).message}`);
