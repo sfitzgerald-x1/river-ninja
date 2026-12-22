@@ -35,7 +35,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, groundTier, inCameraFrame, restedAt, searchInFrame, WHITE_ARRIVAL, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, arrivalRank, arrivalStays, groundTier, NOTICED_WITHIN, restedAt, searchInFrame, WHITE_ARRIVAL, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 import { HUNT, HUNT_AIM, huntOfSpawn, isHuntMember } from './hunt';
@@ -83,6 +83,8 @@ const PURSUE_CFG = new WeakMap<Squad, Vec3[] | null>();
 /** (across groups) every ambusher's reserved strike landing, per world: openers of two groups awake together (his own hit
  *  woke the second) never land within PHANTOM_AI.strikeSpacing of each other — the squad's own spacing, shared. */
 const AMBUSH_SLASHES = new WeakMap<object, Map<number, number>>();
+/** (WHITE_ARRIVAL: on) when a member of the hunt — of its group, outside one — last saw or heard the player, by the notice rules */
+export const NOTICED_AT = new WeakMap<object, number>();
 
 /** (pursuit) each pursuing group's last strike start: when, and by whom (see PHANTOM_AI.pursueStartGap). */
 const pursueLastStart = new WeakMap<object, { t: number; by: PhantomActor }>();
@@ -1585,6 +1587,23 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.updateAnim(dt);
   }
 
+  /** (WHITE_ARRIVAL) whose notice counts for its strike: every member's of its hunt, or of its group. */
+  noticeKey(): object {
+    return this.hc ?? this.squad!;
+  }
+  /** (WHITE_ARRIVAL) it sees or hears him from where it is, at his gait and depth: the notice rules as they are, asked of one that is
+   *  gone too (what it knows of him does not change by it; a shadow perceives nothing and is not asked). */
+  private noticesNow(ctx: SimContext, p: Actor): boolean {
+    if (canHear(this.pos, p)) return true;
+    const alertish = this.aware === 'alert' || this.aware === 'searching';
+    return canSee(ctx, this, p, { range: alertish ? NINJA.visionRangeAlert : NINJA.visionRange, halfAngleDeg: NINJA.visionHalfAngleDeg, upDeg: NINJA.visionUpDeg, downDeg: NINJA.visionDownDeg, eyeHeight: NINJA.eyeHeight }).seen;
+  }
+  /** (WHITE_ARRIVAL) may a strike be decided now: he is noticed, or was within NOTICED_WITHIN. */
+  private noticed(ctx: SimContext): boolean {
+    return ctx.time - (NOTICED_AT.get(this.noticeKey()) ?? -Infinity) <= NOTICED_WITHIN + 1e-9;
+  }
+  /** (WHITE_ARRIVAL) so it was when its strike was decided: as it vanished for it, or as its hold chose its return. */
+  private strikeNoticed = false;
   private perceive(ctx: SimContext): void {
     const dt = ctx.dt;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
@@ -1615,6 +1634,7 @@ export class PhantomActor implements EnemyActor, Hunter {
         else this.abortSequence(ctx);
       }
     }
+    if (WHITE_ARRIVAL.inView && this.aware !== 'unaware' && this.noticesNow(ctx, p)) NOTICED_AT.set(this.noticeKey(), ctx.time);
     if (this.seq === 'gone' || this.seq === 'limbo' || (this.seq === 'vanish' && !this.bodyPresent())) {
       // no eyes while gone: the perceived position is the remembered one
       this.sinceSeen += dt;
@@ -2467,6 +2487,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
 
   private startVanish(ctx: SimContext, to: Vec3): void {
+    this.strikeNoticed = this.noticed(ctx);
     this.stampStart(ctx);
     this.squad!.leaveRing(this.id);
     this.role = 'sequence';
@@ -2516,7 +2537,15 @@ export class PhantomActor implements EnemyActor, Hunter {
             this.abortSequence(ctx);
             break;
           }
-          if (ctx.time < this.perchRetryAt - 1e-9 || !takeSearch(ctx, this.id)) break;
+          if (ctx.time < this.perchRetryAt - 1e-9) break;
+          if (WHITE_ARRIVAL.inView && !this.noticed(ctx)) {
+            // (nobody has noticed him: no strike is decided on where he is; it stays out of sight and asks again)
+            this.perchRetryAt = ctx.time + PHANTOM_AI.fallbackRetry;
+            WHITE_ARRIVAL.kept.lost++;
+            break;
+          }
+          if (!takeSearch(ctx, this.id)) break;
+          this.strikeNoticed = true;
           this.perchRetryAt = ctx.time + PHANTOM_AI.fallbackRetry;
           this.searches++;
           // (a held search: its tell opens as soon as its slot allows — the lead is the tell and the leap)
@@ -2733,11 +2762,29 @@ export class PhantomActor implements EnemyActor, Hunter {
       const re = this.huntLeadMark(ctx, p, PHANTOM.appearTell + PHANTOM.leapTime);
       if (re?.chosen) at = re.chosen.pos;
     }
-    // (WHITE_ARRIVAL: on) chosen AGAIN as it opens: since it vanished he has turned, or walked past the point (nothing valid in the
-    // frame now, or no search left this step: the first choice stands)
-    if (WHITE_ARRIVAL.inView && p && p.alive() && target && !rf && !this.returnPlain && !(this.hunter && this.huntLed) && takeSearch(ctx, this.id)) {
-      const v = searchInFrame(ctx, this, p, target, this.appearFilter());
-      if (v?.chosen) at = v.chosen.pos;
+    // (WHITE_ARRIVAL: on; the Mechanics Lead) WHETHER it strikes is what its hunt has NOTICED: no strike opens if, when it was decided,
+    // no member saw or heard him or had within NOTICED_WITHIN (one out of notice never gets an arrival that knows where he is): the
+    // ordinary abort. WHERE it appears is the truth: its place is chosen again, once, round where he really is and by what his camera
+    // shows (since it vanished he has turned, or walked past the first choice), never moved after. No search left this step: it waits
+    // for one. Nothing valid in view: the first choice stands.
+    if (WHITE_ARRIVAL.inView && p && p.alive() && !rf && !this.returnPlain) {
+      if (!this.strikeNoticed) {
+        WHITE_ARRIVAL.kept.lost++;
+        if (this.perchReturn) this.backToHold(ctx);
+        else this.abortSequence(ctx);
+        return;
+      }
+      target = { ...p.pos };
+      if (!(this.hunter && this.huntLed)) {
+        if (!takeSearch(ctx, this.id)) {
+          WHITE_ARRIVAL.kept.waited++;
+          this.squad?.cancelSlash(this.id); // (S4, as below: stay gone, the reservation released and tried again; maxHold bounds it)
+          return;
+        }
+        const v = searchInFrame(ctx, this, p, { ...p.pos }, this.appearFilter());
+        if (v?.chosen) at = v.chosen.pos;
+        else WHITE_ARRIVAL.kept.noSpot++;
+      }
     }
     // THE TELL GATE (the Mechanics Lead's rule, replacing #429 r1's re-plan): at the mark, against his position then, a tell
     // opens only where the strike's LINE and HEIGHT exist from the leap's own final landing (a solid came between; he
@@ -2803,10 +2850,12 @@ export class PhantomActor implements EnemyActor, Hunter {
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...at }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
       if (p) {
         WHITE_ARRIVAL.marks++; // (a count for the bench: no state, no event)
-        const seen = inCameraFrame(ctx, p, { x: at.x, y: at.y + CHEST, z: at.z }) !== null;
+        const rank = arrivalRank(ctx, p, at), seen = rank !== null;
+        const stays = arrivalStays(ctx, p, at);
+        if (seen && !stays) WHITE_ARRIVAL.kept.leaves++;
         if (seen) WHITE_ARRIVAL.onScreen++;
         else if (WHITE_ARRIVAL.inView) WHITE_ARRIVAL.fallbacks++;
-        WHITE_ARRIVAL.strikes.set(this.id, { time: ctx.time, inView: seen, tier: groundTier(ctx, at.x, at.z), led: this.hunter && this.huntLed });
+        WHITE_ARRIVAL.strikes.set(this.id, { time: ctx.time, inView: seen, rank, tier: groundTier(ctx, at.x, at.z), led: this.hunter && this.huntLed, stays });
       }
       if (this.hunter) {
         this.hc?.stampTell(this, ctx.time);
