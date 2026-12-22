@@ -198,12 +198,19 @@ export class Fire {
     const chord = v * t * (Math.abs(half) > 1e-4 ? Math.sin(half) / half : 1);
     return { x: at.x + Math.sin(h + half) * chord, y: at.y, z: at.z + Math.cos(h + half) * chord };
   }
+  /** s the last fan's middle bolt takes to where it was aimed. */
+  flight = 0;
+  /** s a bolt from `from` would take to a player standing at `chest`. */
+  flightTo(from: Vec3, chest: Vec3): number {
+    return solveShot(from, chest, BOLT).flight;
+  }
   castFan(ctx: SimContext, from: Vec3, chest: Vec3, going: Vec3, turn: number, deps: EnemyDeps): Bolt[] {
     const F = SORCERER.fan;
     const aim = { x: chest.x, y: chest.y - F.low, z: chest.z };
     let shot = solveShot(from, aim, BOLT);
     // (a place farther off takes longer to reach: asked again with the longer flight)
     for (let i = 0; i < 3; i++) shot = solveShot(from, this.ahead(aim, going, turn, shot.flight), BOLT);
+    this.flight = shot.flight;
     const flat = Math.hypot(shot.dir.x, shot.dir.z);
     // (F.ahead: against a player who crosses in front of him the other two bolts go ahead of the middle one, none behind it: he
     // who stops or turns is missed, he who speeds up is not. Against one who stands, or comes straight on, one goes to each side)

@@ -36,7 +36,7 @@ import { applyGravity, isUnstandableTop, offTrunkTop } from '../shared/kinematic
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination } from '../shared/perception';
 import { bodyNearby } from '../shared/rest';
 import { chestOf, yawToward } from '../shared/targeting';
-import { DROP, KNOCKDOWN, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
+import { DROP, KNOCKDOWN, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { FLIGHT, Ground } from './flight';
 import { Fire, inGlade, nearShrine, PALM, SORCERER, terrainUnder, wholeOnScreen, type Spell } from './spells';
 
@@ -83,6 +83,8 @@ export interface SorcererDebug {
 
 const LIVE = new WeakMap<object, Map<number, SorcererActor>>();
 
+/** s to either side of a fan's arrival that the squad's schedule keeps free for it. */
+const LANDS = 0.1;
 /** rad/s: the most of a player's turning he follows with a fan (a sharp turn is not taken for a circle). */
 const TURN_MAX = 1.2;
 
@@ -711,6 +713,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const chest = this.seen ? chestOf(p) : { x: this.castAt.x, y: this.castAt.y + 1, z: this.castAt.z };
       for (const b of this.fire.castFan(ctx, { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chest, this.lastKnownVel, this.seenTurn, this.deps)) noteArrow(ctx.physics, b, this, p.id);
       this.stats.casts.fan++;
+      const land = ctx.time + this.fire.flight;
+      this.squad!.reserveInterval(`sorcerer:${this.id}`, this.id, land - LANDS, land + LANDS, ctx.time);
     } else {
       this.stats.calledOff++; // the player is out of his sight: nothing leaves his hand
       this.breakOff(ctx);
@@ -755,10 +759,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     // from here on he could really cast: he is a waiter in the shared queue
     stampEligible(this.elig, ctx.time, ctx.dt, p.id);
     if (this.busySorcerer(ctx)) return no('another sorcerer');
-    // when it lands: the fan from the soonest a player running into it is met, to its flight past him; the ring while it closes
+    // when it lands: the fan as its middle bolt arrives (booked again, exactly, as it leaves him); the ring while it closes. (Booked
+    // from the soonest to the latest a bolt could meet anybody, 0.65 s and the spacing at both ends, it kept two bandits from a
+    // quarter of their blows, and he made their camp EASIER. Two blows at once are still ruled out: `fire.admit`)
     const at = ctx.time + SORCERER.charge;
-    const d = dist3(this.pos, P);
-    const win = pick.spell === 'ring' ? { from: at, to: at + SORCERER.ring.closeTime } : { from: at + Math.max(0, d - 1) / (SORCERER.fan.speed + MOVE.sprintSpeed), to: at + (d + 1) / SORCERER.fan.speed };
+    const fly = this.fire.flightTo({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p));
+    const win = pick.spell === 'ring' ? { from: at, to: at + SORCERER.ring.closeTime } : { from: at + fly - LANDS, to: at + fly + LANDS };
     const sq = this.squad!;
     const book = shotBookFor(sq);
     if (!book.canLand(this.id, win.from, win.to, SORCERER.shotSpacing)) return no('shot spacing');
