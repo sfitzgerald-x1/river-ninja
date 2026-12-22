@@ -31,7 +31,7 @@ import { JUMP_CLEARANCE, squadFor, Steering, type Squad, type SteerResult } from
 import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
+import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { DENSE_FULL_DEPTH, denseDepth, denseSpeed, denseTouched } from '../shared/growth';
 import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed } from '../shared/perception';
 import { bodyNearby, memberAtRest } from '../shared/rest';
@@ -165,8 +165,9 @@ export class WandererActor implements EnemyActor {
   private spot: { at: Vec3 | null; when: number } | null = null;
   /** Hurt while he stood by: he answers with one attack, whoever else is fighting. */
   private challenged = false;
-  /** s left of: the player was invisible (Phase) a moment ago and he has not set eyes on him since. */
+  /** s left in which a blow counts as begun while the player was invisible (Phase); and the ids of throws begun so. */
   private ghost = 0;
+  private readonly ghostShots = new Set<number>();
   private bolt: { pos: Vec3; vel: Vec3; at: number } | null = null;
   private boltReady = 0;
   /** s the player has stood where he can neither be reached nor thrown at. */
@@ -318,6 +319,10 @@ export class WandererActor implements EnemyActor {
     this.squad = sq;
     sq.join(this);
     this.unlisten = ctx.events.on('throw', (e) => {
+      if (this.ghost > 0 && e.ownerId === this.playerId) {
+        this.ghostShots.add(e.projectileId);
+        this.ghost = 0;
+      }
       if (this.standing && e.kind === 'fireBolt' && e.ownerId === this.playerId) this.bolt = { pos: { ...e.pos }, vel: { ...e.vel }, at: this.now };
     });
     return (this.admitted = true);
@@ -479,7 +484,6 @@ export class WandererActor implements EnemyActor {
     this.heard = noise > 0 && dist3(p.pos, this.pos) <= noise;
     if (sight.seen) {
       this.seen = true;
-      this.ghost = 0;
       this.meter = Math.min(1, this.meter + detectionRate(sight, p, NINJA) * dt);
       this.sinceSeen = 0;
       this.know(p.pos, ctx.time);
@@ -575,6 +579,17 @@ export class WandererActor implements EnemyActor {
       return this.block(ctx, p, false);
     }
     const breaker = WandererActor.breaks(hit);
+    const unseen = byPlayer && !isBurnTick(hit) && (isThrownHit(hit) ? this.ghostShots.has((hit as MechanicsHitInfo).sourceId ?? -1) : this.ghost > 0);
+    if (unseen && W.unseen.rung === 2 && this.braced > 0 && this.aware === 'alert' && !this.isOpen()) {
+      const k = hit.knockback;
+      const from = isThrownHit(hit) && Math.hypot(k.x, k.z) > 1e-6 ? Math.atan2(-k.x, -k.z) : yawToward(this.pos, p.pos);
+      if (Math.abs(angleDiff(this.yaw, from)) <= deg(W.unseen.behindDeg)) {
+        this.ghost = 0;
+        this.wantYaw = yawToward(this.pos, p.pos);
+        return this.block(ctx, p, false);
+      }
+      hit = { ...hit, damage: Math.min(hit.damage, W.unseen.backDamage) };
+    }
     const legs = hit.kind === 'legSweep';
     const guarded = byPlayer && this.guard() === 'deflect' && this.fromFront(hit, p);
     if (guarded && !breaker && !legs && (hit.kind === 'swipe' || hit.kind === 'shuriken')) return this.block(ctx, p, hit.kind === 'swipe');
@@ -595,6 +610,20 @@ export class WandererActor implements EnemyActor {
     if (!p || !p.alive()) return done;
     this.becomeAlert(ctx, 'hit', byPlayer && distXZ(p.pos, this.pos) <= AI.hitRevealRange ? p.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
     if (isBurnTick(hit)) return done;
+    if (unseen) {
+      this.ghost = 0;
+      // (into a stagger, on the ground, in a strike already under way: it only hurts)
+      if (this.action === 'stagger' || this.action === 'down' || this.action === 'getUp' || this.striking() || (this.telling() && this.committed())) return done;
+      this.dropAttack();
+      this.struck = false;
+      this.ready();
+      this.braced = W.guard.bracedMax;
+      this.stepped = false;
+      this.flourish = 0;
+      this.wantYaw = yawToward(this.pos, p.pos);
+      this.startLeap(ctx, p.pos);
+      return done;
+    }
     // a strike in progress, a stagger, the ground: damage only
     if (this.action === 'stagger') return this.openBlow(ctx, p, done, breaker ? W.leap.heavyBlows : 1);
     if (this.striking() || this.action === 'down' || this.action === 'getUp') return done;
@@ -613,17 +642,7 @@ export class WandererActor implements EnemyActor {
       return done;
     }
     if (legs && this.kdImmune <= 0) this.react(ctx, hit, 'down', KNOCKDOWN.down);
-    else if (byPlayer && !front && this.ghost > 0) {
-      // STRUCK OUT OF PHASE in the back: it hurts in full, but no guard was broken: that blow WAS the exchange. He leaps clear,
-      // turned to where it came from, and is braced (the lead's rule: the Phase route is no better than reading him)
-      this.struck = false;
-      this.ready();
-      this.braced = W.guard.bracedMax;
-      this.stepped = false;
-      this.wantYaw = yawToward(this.pos, p.pos);
-      this.startLeap(ctx, p.pos);
-      return done;
-    } else if (breaker) {
+    else if (breaker) {
       this.stats.breaks++;
       this.react(ctx, hit, 'stagger', W.guard.breakTime);
       this.broken = true;
@@ -914,6 +933,8 @@ export class WandererActor implements EnemyActor {
         c.clear = 0;
       } else c.clear += ctx.dt;
     }
+    // (he does not go home to stand in clear line of ground he was shot from and cannot answer)
+    if (ctx.time >= c.until && !this.hiddenFrom(ctx, this.post, c.from)) c.until = ctx.time + 10;
     if (ctx.time >= c.until || c.clear > 0.3) {
       this.cover = null;
       this.helplessFor = 0;
@@ -1574,11 +1595,13 @@ export class WandererActor implements EnemyActor {
     this.grounded = false;
     if (at) this.yaw = this.wantYaw = yawToward(this.pos, at);
     if (!done && free) return;
-    this.grounded = free;
+    // (#470 gate B) the ground was judged at the take-off: a slideTop cap that came under him since is no landing. Not
+    // grounded, no `land`: he falls from here and the shared exit (integrate) takes him off it
+    this.grounded = free && !arriveOnCap(ctx.physics, x, floor, z, R, H);
     this.vel = { x: 0, y: 0, z: 0 };
     this.laneFrom = null;
     this.setAction('none', 0);
-    if (free) ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: 7 });
+    if (this.grounded) ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: 7 });
   }
   /** Braced and struck by a breaker: pushed back a step on his feet, guard up. */
   private skid(ctx: SimContext, from: Vec3): void {

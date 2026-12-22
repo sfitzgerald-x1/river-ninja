@@ -60,6 +60,8 @@ export interface FightOptions {
   /** hearts already lost at the start */
   down?: number;
   powers?: AbilityId[];
+  /** who 'phase': the stroke that ends each Phase, from where, and Fire thrown right after it */
+  phase?: { verb: 'heavy' | 'attack' | 'ability2'; from: 'front' | 'behind'; thenFire?: boolean };
   who: Fighter;
   hp: number;
   slash: number;
@@ -131,24 +133,34 @@ export function fight(o: FightOptions): FightRow {
   let phaseAt = 0;
   let wasPhased = false;
   let tick = 0;
+  let fireUntil = 0;
   const unseen = (): InputState | null => {
     if (o.who !== 'phase' && o.who !== 'phaseWait') return null;
     tick++;
     const p = w.player;
     const on = stealthOf(p).phased === true;
     const now = w.sim.time - t0;
-    if (wasPhased && !on) phaseAt = now + 10.05;
+    if (wasPhased && !on) {
+      phaseAt = now + 10.05;
+      fireUntil = o.phase?.thenFire ? now + 1.7 : 0;
+    }
     wasPhased = on;
     const f = { x: Math.sin(r.yaw), z: Math.cos(r.yaw) };
     const dx = p.pos.x - r.pos.x;
     const dz = p.pos.z - r.pos.z;
     const face = yawToward(p.pos, r.pos);
+    if (!on && now < fireUntil && !r.attacking()) return scriptedInput([], tick % 8 === 0 ? ['ability2'] : [], [], face);
     if (!on) return now >= phaseAt && !r.attacking() && Math.hypot(dx, dz) > 2 ? scriptedInput([], tick % 10 === 0 ? ['ability3'] : [], [], face) : null;
+    if (o.phase?.from === 'front') {
+      const close = o.phase.verb === 'ability2' ? 7 : 1.7;
+      if (Math.hypot(dx, dz) > close) return scriptedInput(['forward'], [], [], face);
+      return tick % 6 === 0 ? scriptedInput([o.phase.verb], [o.phase.verb], [], face) : scriptedInput([], [], [], face);
+    }
     const back = -(dx * f.x + dz * f.z);
     const side = dx * f.z - dz * f.x >= 0 ? 1 : -1;
     if (back > 0.8 && Math.hypot(dx, dz) < 1.8) {
       const strike = o.who === 'phase' || findAssassinationTarget(w.ctx(), p)?.target === r;
-      const verb = o.who === 'phase' ? 'heavy' : 'attack';
+      const verb = o.who === 'phase' ? (o.phase?.verb ?? 'heavy') : 'attack';
       return strike && tick % 6 === 0 ? scriptedInput([verb], [verb], [], face) : scriptedInput([], [], [], face);
     }
     const g = back > 0.5 ? { x: r.pos.x - f.x * 1.3, z: r.pos.z - f.z * 1.3 } : { x: r.pos.x + f.z * side * 2.6 - f.x * 1.5, z: r.pos.z - f.x * side * 2.6 - f.z * 1.5 };

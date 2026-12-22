@@ -7,3 +7,4 @@ export const createWanderer: EnemyFactory = (spawn, _level, deps) => new Wandere
 
 export { WandererActor, isWanderer, type WandererAction, type WandererDebug } from './wanderer';
 export { WANDERER, WANDERER_AI, WANDERER_ROW } from './tuning';
+export { RONIN_POST_CLEAR, roninPostProblems } from './placement';

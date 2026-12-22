@@ -1,14 +1,17 @@
 // THE RONIN (class 'wanderer'): the draw slash and its lane, the guard, the shuriken at a runner, two at once, the basics.
 import { describe, expect, it } from 'vitest';
-import type { EnemySpawn, HitKind, Level, Zone } from '../../core/contract';
+import type { EnemySpawn, HitKind, Level, Solid, Zone } from '../../core/contract';
 import { angleDiff, box3, type Vec3 } from '../../core/math';
 import { arena, flatLevel, solid } from '../archer/testkit';
 import { deliverHit, makeHit, type MechanicsHitInfo } from '../shared/damage';
 import { DENSE_FULL_DEPTH, denseDepth } from '../shared/growth';
+import { onCap } from '../shared/kinematics';
 import { findAssassinationTarget, stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
 import { ABILITY } from '../shared/tuning';
-import { WANDERER as W, WANDERER_ROW, WandererActor } from './index';
+import { RONIN_POST_CLEAR, roninPostProblems, WANDERER as W, WANDERER_AI, WANDERER_ROW, WandererActor } from './index';
+
+const W_SHRINE = WANDERER_AI.shrineClear;
 
 const P = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
 const ronin = (id: number, pos: Vec3, yaw = Math.PI, extra: Partial<EnemySpawn> = {}): EnemySpawn => ({ id, kind: 'ninja', class: 'wanderer', pos, yaw, groupId: 5, ...extra });
@@ -564,6 +567,29 @@ describe('the guard', () => {
     }
   });
 
+  for (const flagged of [true, false])
+    it(`his leap back onto a chip that came under it after take-off${flagged ? ' (a slideTop cap): no `land`, never at rest on it' : ' (the unflagged twin): he lands there'}`, () => {
+      const w = guarding(2);
+      manyHearts(w);
+      const r = w.r[0];
+      strike(w, r, 'heavy', { heavy: true, pierce: true });
+      expect(until(w, () => act(r) === 'leap', 4)).toBe(true);
+      const q = r as unknown as { laneFrom: Vec3; stepYaw: number; stepRun: number };
+      const to = P(q.laneFrom.x + Math.sin(q.stepYaw) * q.stepRun, q.laneFrom.z + Math.cos(q.stepYaw) * q.stepRun);
+      w.sim.physics.addSolid({ id: 7950, box: box3(to.x + 0.16, -0.01, to.z + 0.11, to.x + 0.24, 0.0005, to.z + 0.19), material: 'stone', ...(flagged ? { slideTop: true } : {}) } as Solid);
+      const lands = () => w.events('land', (p) => p.id === r.id).length;
+      const before = lands();
+      expect(until(w, () => act(r) !== 'leap', 2)).toBe(true);
+      expect(Math.hypot(r.pos.x - to.x, r.pos.z - to.z)).toBeLessThan(0.05);
+      expect(lands() - before).toBe(flagged ? 0 : 1);
+      if (!flagged) return;
+      w.run(3, undefined, () => {
+        if (onCap(w.sim.physics, r.pos, W.radius, W.height)) expect(r.view().grounded && Math.hypot(r.vel.x, r.vel.y, r.vel.z) < 0.05, 'at rest on the cap').toBe(false);
+      });
+      expect(onCap(w.sim.physics, r.pos, W.radius, W.height)).toBe(false);
+      expect(r.alive()).toBe(true);
+    });
+
   it('never leaps twice without attacking in between', () => {
     const w = mk([ronin(50, P(0, 8))], P(0, 0));
     manyHearts(w);
@@ -752,6 +778,69 @@ describe('a player he cannot answer', () => {
     }, 120_000);
 });
 
+describe('his post and the shrines', () => {
+  const place = (post: Vec3, solids: Parameters<typeof flatLevel>[0] = []): Level => {
+    const l = { ...flatLevel(solids), checkpoints: [{ id: 42, name: 'shrine', pos: P(0, 0), shrine: true }] } as Level;
+    return { ...l, spawns: { ...l.spawns, enemies: [ronin(50, post, 0)] } };
+  };
+  it('the level check names a post in clear line of a shrine, and nothing else', () => {
+    expect(roninPostProblems(place(P(0, 9)))).toHaveLength(1); // the reviewer's layout
+    expect(roninPostProblems(place(P(0, 9)))[0]).toContain('ronin 50');
+    expect(roninPostProblems(place(P(0, RONIN_POST_CLEAR - 0.5)))).toHaveLength(1);
+    expect(roninPostProblems(place(P(0, RONIN_POST_CLEAR + 0.5)))).toHaveLength(0);
+    expect(roninPostProblems(place(P(0, 15), [solid(box3(-8, 0, 7, 8, 6, 8))]))).toHaveLength(0); // out of its sight
+    const reds = place(P(0, 9));
+    expect(roninPostProblems({ ...reds, spawns: { ...reds.spawns, enemies: [{ id: 61, kind: 'ninja', class: 'blade', pos: P(0, 9), yaw: 0, groupId: 5 }] } })).toHaveLength(0);
+  });
+  it('at a lawful post nothing thrown from the shrine\'s ground reaches him', () => {
+    const reach: string[] = [];
+    for (const d of [24, 27, 30, 33, 36, 39]) {
+      const got: string[] = [];
+      for (const [name, verb, hold] of [['shuriken', 'throw', 0], ['Fire', 'ability2', 0], ['Fire, 2 charges', 'ability2', 1.2], ['Fire, 3 charges', 'ability2', 2]] as const) {
+        let hurt = 0;
+        for (const pitch of [0, 0.04, 0.08, 0.14, 0.22, 0.32]) {
+          const l = place(P(0, d));
+          const w = mk([ronin(50, P(0, d), 0)], P(0, W_SHRINE), l); // (from the edge of its ground nearest to him)
+          w.player.grantAbility?.('fire');
+          const n = Math.round(hold * 60) + 1;
+          let k = 0;
+          w.run(hold + 2.2, () => {
+            k++;
+            const i = k <= n ? w.input([verb], k === 1 ? [verb] : []) : w.input([], [], k === n + 1 ? [verb] : []);
+            i.cameraPitch = pitch;
+            return i;
+          });
+          hurt = Math.max(hurt, w.r[0].maxHp() - w.r[0].hp());
+        }
+        if (hurt > 0) got.push(`${name} ${hurt}`);
+        if (d >= RONIN_POST_CLEAR) expect.soft(hurt, `${name} at ${d} m`).toBe(0);
+      }
+      reach.push(`${d} m: ${got.join(', ') || 'nothing'}`);
+    }
+    console.log(`thrown from the shrine's edge at a ronin who has not noticed (distance from the shrine): ${reach.join(' · ')}`);
+  }, 60_000);
+  it('hit from ground he cannot answer, he does not come back to stand unaware in clear line of it', () => {
+    const w = mk([ronin(50, P(0, 9), 0)], P(0, 0), place(P(0, 9)));
+    manyHearts(w);
+    const r = w.r[0];
+    until(w, () => r.hp() < r.maxHp(), 3, () => w.input(['throw'], ['throw']));
+    expect(r.hp()).toBeLessThan(r.maxHp()); // the first shot is every enemy's price
+    const hp = r.hp();
+    w.run(8);
+    let exposed = 0;
+    let k = 0;
+    w.run(200, () => {
+      w.setCamera(yawToward(w.player.pos, r.pos));
+      return k++ % 60 === 0 ? w.input(['throw'], ['throw']) : w.input();
+    }, () => {
+      const near = Math.hypot(r.pos.x, r.pos.z) <= 26;
+      if (near && r.awareness() === 'unaware' && w.sim.physics.lineOfSight(P(0, 0, 1.2), { x: r.pos.x, y: 1.2, z: r.pos.z })) exposed += 1 / 60;
+    });
+    expect(exposed).toBe(0);
+    expect(r.hp()).toBe(hp);
+  });
+});
+
 describe('two ronin', () => {
   it('never attack at once: a tell opens at least the pair gap after the other strike ended', () => {
     const w = mk([ronin(50, P(-3, 8)), ronin(51, P(3, 8))], P(0, 0));
@@ -812,6 +901,38 @@ describe('the basics', () => {
         expect(r.stats.breaks).toBe(0);
       }
     }
+  });
+  it('what he cannot see cannot break his guard: a strike out of Phase hurts him from any side, never staggers him; he leaps clear, braced', () => {
+    for (const verb of ['heavy', 'attack', 'ability2', 'throw'] as const)
+      for (const from of [0, 90, 180]) {
+        const w = guarding(3.1);
+        manyHearts(w);
+        const r = w.r[0];
+        w.player.grantAbility?.('phase');
+        w.player.grantAbility?.('fire');
+        const what = `${verb} from ${from} degrees off his front`;
+        until(w, () => stealthOf(w.player).phased === true, 1, () => w.input(['ability3'], ['ability3']));
+        // (put there: the way round him is the bench's business)
+        w.run(2.4); // his last attack at where he lost the player is over
+        const a = r.yaw + (from * Math.PI) / 180;
+        const at = verb === 'heavy' || verb === 'attack' ? 1.5 : 4;
+        Object.assign(w.player.pos, { x: r.pos.x + Math.sin(a) * at, y: r.pos.y, z: r.pos.z + Math.cos(a) * at });
+        const hp = r.hp();
+        let n = 0;
+        let staggered = false;
+        const hit = until(w, () => r.hp() < hp, 2, () => {
+          w.setCamera(yawToward(w.player.pos, r.pos));
+          return n++ === 1 ? w.input([verb], [verb]) : w.input();
+        });
+        expect(hit, what).toBe(true);
+        expect(r.stats.breaks, what).toBe(0);
+        w.run(0.7, undefined, () => {
+          if (act(r) === 'stagger') staggered = true;
+        });
+        expect(staggered, what).toBe(false);
+        expect(r.view().stance, what).toBe('planted');
+        expect(Math.abs(angleDiff(r.yaw, yawToward(r.pos, w.player.pos))), what).toBeLessThan((W.guard.arcDeg * Math.PI) / 180);
+      }
   });
   it('unaware: he can be assassinated, and his guard is down', () => {
     const w = mk([ronin(50, P(0, 20), 0)], P(0, 0));

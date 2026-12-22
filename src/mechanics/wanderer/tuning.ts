@@ -59,6 +59,11 @@ export const WANDERER = {
    *  cover: out of sight of that place, else `range` m from it (past Fire's 26). He keeps away for `memory` s unless he finds
    *  the player somewhere he can fight him. */
   cover: { after: 1, range: 28, memory: 90 },
+  /** WHAT HE CANNOT SEE CANNOT BREAK HIS GUARD (the lead's rule): a blow or a throw begun while the player was PHASED hurts him,
+   *  from any side, but never staggers him nor counts as the exchange's guard break; he leaps clear facing it, braced.
+   *  rung 1: at the strike's full damage. rung 2 (only if rung 1 fails the lead's row): once BRACED he meets such a strike like a
+   *  blade seen at the last instant: deflected from the front and the sides, at most `backDamage` from behind (`behindDeg`). */
+  unseen: { rung: 1 as 1 | 2, behindDeg: 120, backDamage: 15 },
   /** SHURIKEN: at a player who is leaving (at most `perEscape`), or one who stands where he cannot get to. */
   flee: {
     speedFrac: 0.8, // of the run speed allowed where the player is, away from him …

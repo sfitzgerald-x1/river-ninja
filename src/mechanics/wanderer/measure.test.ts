@@ -36,13 +36,6 @@ describe('measured fights', () => {
       expect.soft(it.time < best.time && it.lost <= best.lost, `${who}: quicker and no dearer`).toBe(false);
       expect.soft(q.every((r) => r.won && r.time < 60), who).toBe(true);
     }
-    for (const who of ['phase', 'phaseWait'] as const) {
-      const q = of(who, { powers: ['phase'] });
-      const it = { time: mid(q.map((r) => r.time)), lost: mid(q.map((r) => r.lost)) };
-      const mean = (x: number[]) => x.reduce((a, b) => a + b, 0) / x.length;
-      said.push(`${who} ${it.time.toFixed(1)} s, ${it.lost} (means ${mean(q.map((r) => r.time)).toFixed(1)} s, ${mean(q.map((r) => r.lost)).toFixed(1)}; reader ${mean(reader.map((r) => r.time)).toFixed(1)} s, ${mean(reader.map((r) => r.lost)).toFixed(1)})`);
-      expect.soft(it.time < best.time && it.lost <= best.lost, `${who}: quicker and no dearer`).toBe(false);
-    }
     const masher = of('masher', { seconds: 30 });
     said.push(`masher loses ${mid(masher.map((r) => r.lost))}`);
     Object.assign(WANDERER_ROW, restore);
@@ -50,6 +43,43 @@ describe('measured fights', () => {
     expect(masher.some((r) => r.won || r.died)).toBe(false);
     expect(mid(masher.map((r) => r.lost))).toBeGreaterThanOrEqual(2);
   }, 120_000);
+
+  // THE LEAD'S ROW FOR PHASE (2026-12-22), fixed before the numbers: 20 paired seeds, medians. Quicker for the same hearts is
+  // allowed (a power won from a boss may help); BOTH quicker AND cheaper is not
+  it('no Phase route is both quicker and cheaper in hearts than reading him', () => {
+    const mid = (x: number[]) => [...x].sort((a, b) => a - b)[Math.floor(x.length / 2)];
+    const of = (more: Partial<FightOptions>) => rows({ scene: 'alone', hearts: 6, who: 'phase', hp: restore.hp, slash: restore.drawDamage, powers: ['phase'], ...more }, 20);
+    const both = (q: ReturnType<typeof of>) => ({ time: mid(q.map((r) => r.time)), lost: mid(q.map((r) => r.lost)), won: q.filter((r) => r.won).length });
+    const read = both(of({ who: 'reader', powers: [] }));
+    const routes: [string, Partial<FightOptions>][] = [
+      ['heavy from the front, then read', { phase: { verb: 'heavy', from: 'front' } }],
+      ['light from the front, then read', { phase: { verb: 'attack', from: 'front' } }],
+      ['Fire from the front, then read', { phase: { verb: 'ability2', from: 'front' }, powers: ['phase', 'fire'] }],
+      ['cut from behind', { phase: { verb: 'heavy', from: 'behind' } }],
+      ['light from behind', { phase: { verb: 'attack', from: 'behind' } }],
+      ['cut from behind, then Fire', { phase: { verb: 'heavy', from: 'behind', thenFire: true }, powers: ['phase', 'fire'] }],
+      ['heavy from the front, then Fire', { phase: { verb: 'heavy', from: 'front', thenFire: true }, powers: ['phase', 'fire'] }],
+      ['wait behind him', { who: 'phaseWait' }],
+    ];
+    const U = WANDERER.unseen as unknown as { rung: 1 | 2 };
+    const live = U.rung;
+    const said = [`reads him ${read.time.toFixed(1)} s, ${read.lost} (every Phase route vanishes again whenever it is ready)`];
+    try {
+      for (const rung of [1, 2] as const) {
+        U.rung = rung;
+        for (const [name, more] of routes) {
+          const q = both(of(more));
+          const beats = q.time < read.time && q.lost < read.lost;
+          said.push(`rung ${rung}${rung === live ? ' (live)' : ''} ${name}: ${q.time.toFixed(1)} s, ${q.lost}, won ${q.won}/20${beats ? '  <-- BOTH' : ''}`);
+          if (rung === live) expect.soft(beats, name).toBe(false);
+        }
+      }
+    } finally {
+      U.rung = live;
+      Object.assign(WANDERER_ROW, restore);
+    }
+    console.log(said.join('\n'));
+  }, 180_000);
 
   it.runIf(env.RONIN_BENCH === '1')('the tables', () => {
     const out: string[] = [];
