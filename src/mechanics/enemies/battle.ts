@@ -1,10 +1,11 @@
 // The battles of a level (shared/battle.ts), run by the game: one step() per sim step. It keeps each attempt's clock and says which
 // group is to start over and which battle is won; taking the members out and spawning them fresh is the game's (then forgetSquad).
 import type { Actor, Battle, BattleView, Level, SimContext } from '../../core/contract';
-import type { Vec3 } from '../../core/math';
+import { boxCenter, type Vec3 } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
-import { battleOf, onGround, setBattleAsleep, setBattleWon } from '../shared/battle';
+import { battleOf, edgeBetween, onGround, setBattleAsleep, setBattleWon, setStandsBy, struckStandingBy, VIEW_HALF_DEG } from '../shared/battle';
 import { isBossActor } from '../shared/enemy';
+import { inPlayerView } from '../shared/perception';
 import { WispCoven, type Escort } from '../wisp';
 import { squadFor } from './squad';
 // (imported by its own path, not through ./index: the wisps import that)
@@ -14,12 +15,28 @@ export const BATTLE = {
   outside: 10,
   /** s after a boss's fight is over before the battles wake. */
   wakeAfter: 3,
+  /** s from the blow, or the other's fall, that makes one who stands by join to the first thing he may begin. */
+  joinAfter: 0.5,
 } as const;
 
-type Member = Actor & { hp?(): number; maxHp?(): number; awareness?(): string };
+type Member = Actor & { hp?(): number; maxHp?(): number; awareness?(): string; notice?(ctx: SimContext, at: Vec3, reason: 'group'): void };
+interface Run {
+  spec: Battle;
+  ids: ReadonlySet<number>;
+  report: BattleView;
+  coven: WispCoven | null;
+  escorts: (Escort & { pos: Vec3; dead: boolean })[];
+  /** he died in this attempt: nobody wins it any more, until restart() */
+  lost: boolean;
+  /** sim time this attempt began */
+  began: number;
+  /** who still stands by in it (Battle.standBy) */
+  standing: Set<number>;
+}
 
 export class Battles {
-  private readonly runs: { spec: Battle; ids: ReadonlySet<number>; report: BattleView; coven: WispCoven | null; escorts: (Escort & { pos: Vec3; dead: boolean })[]; /** he died in this attempt: nobody wins it any more, until restart() */ lost: boolean }[];
+  private readonly runs: Run[];
+  private now = 0;
   private physics: PhysicsWorld | null = null;
   private bossUntil = -Infinity;
   constructor(level: Level) {
@@ -38,11 +55,11 @@ export class Battles {
           plannedCuts: () => [],
           wispInCourt: (p) => onGround(ground, p.x, p.z),
           wispSquad: () => (this.physics ? squadFor(this.physics, spec.groupId) : null),
-        }, spec.wisps.from)
+        }, spec.wisps.from, !!spec.opening)
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false }];
+      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>() }];
     });
   }
 
@@ -55,6 +72,7 @@ export class Battles {
   step(ctx: SimContext): { reset: number[]; won: number[] } {
     const out = { reset: [] as number[], won: [] as number[] };
     this.physics = ctx.physics;
+    this.now = ctx.time;
     // A BOSS'S FIGHT OUTRANKS A HEART BATTLE: while one is on, every battle not yet won sleeps. One he had begun starts over as it falls
     // asleep, so no half-fought battle waits behind the boss.
     if (ctx.actors.some((a) => isBossActor(a) && (a as Member).hp!() > 0 && a.bossInfo().engaged)) this.bossUntil = ctx.time + BATTLE.wakeAfter;
@@ -80,6 +98,7 @@ export class Battles {
         if (left.length === ids.size && !left.some((a) => a.awareness?.() === 'alert' || (a.hp && a.maxHp && a.hp() < a.maxHp()))) continue;
         report.state = 'fighting';
         coven?.arm(ctx.time);
+        this.begin(ctx, run, left);
       }
       for (const e of escorts) e.dead = !left.some((a) => a.id === e.id);
       // he has died: it is lost, also when the last one falls with him, until the game's rewind restarts it; its wisps go
@@ -92,9 +111,11 @@ export class Battles {
         coven.update(ctx, escorts, true);
         report.wisps!.risen = coven.risenNow();
       }
+      if (spec.standBy || spec.opening) this.rules(ctx, run, left);
       if (!left.length && !coven?.pending(escorts)) {
         report.state = 'won';
         setBattleWon(ctx.physics, spec.groupId, true);
+        this.dismiss(ctx.physics, run);
         out.won.push(spec.groupId);
         continue;
       }
@@ -108,6 +129,59 @@ export class Battles {
     }
     return out;
   }
+  /** An attempt begins: who stands by, and how it opens. One of them already hurt has been attacked: he stands by no more, nor is he first. */
+  private begin(ctx: SimContext, run: Run, left: readonly Member[]): void {
+    const { standBy, opening } = run.spec;
+    run.began = ctx.time;
+    if (!standBy && !opening) return;
+    const turn = squadFor(ctx.physics, run.spec.groupId).turn;
+    const whole = (id: number) => left.some((a) => a.id === id && !(a.hp && a.maxHp && a.hp() < a.maxHp()));
+    for (const { id } of standBy ?? []) {
+      const stands = whole(id);
+      setStandsBy(ctx.physics, id, stands);
+      if (stands) run.standing.add(id);
+      turn?.hold(id, stands ? Infinity : ctx.time + BATTLE.joinAfter);
+    }
+    if (!opening) return;
+    turn?.open(ctx.time, opening);
+    if (opening.first !== undefined && !whole(opening.first)) turn?.passFirst();
+  }
+  /** Each step of it: who joins now, and, as it opens, whom the player sees. */
+  private rules(ctx: SimContext, run: Run, left: readonly Member[]): void {
+    const { standBy, opening } = run.spec, turn = squadFor(ctx.physics, run.spec.groupId).turn, lives = (id: number) => left.some((a) => a.id === id);
+    for (const { id, fallen } of standBy ?? []) {
+      if (!run.standing.has(id)) continue;
+      const struck = struckStandingBy(ctx.physics, id), enough = [...run.ids].filter((k) => k !== id && !lives(k)).length >= fallen;
+      if (struck === null && !enough) continue;
+      run.standing.delete(id);
+      if (struck === null) setStandsBy(ctx.physics, id, false); // (struck: the mark stays, it turns the rest of that step)
+      turn?.hold(id, (struck === null || enough ? ctx.time : struck) + BATTLE.joinAfter);
+      // (he may not have noticed the player yet: whoever joins knows of him)
+      const he = left.find((a) => a.id === id);
+      if (he && ctx.player && he.awareness?.() !== 'alert' && !edgeBetween(ctx, he, ctx.player)) he.notice?.(ctx, { ...ctx.player.pos }, 'group');
+    }
+    const p = ctx.player;
+    if (!opening || !turn || !p) return;
+    if (opening.first !== undefined && !lives(opening.first)) turn.passFirst();
+    if (ctx.time > run.began + opening.alone) return;
+    const seen = new Set<number>();
+    for (const a of [...left, ...(run.coven?.active() ?? [])]) if (inPlayerView(ctx, p, boxCenter(a.bounds()), VIEW_HALF_DEG)) seen.add(a.id);
+    turn.look(seen);
+  }
+  /** Nobody of this battle stands by. */
+  private dismiss(world: PhysicsWorld, run: Run): void {
+    for (const { id } of run.spec.standBy ?? []) setStandsBy(world, id, false);
+    run.standing.clear();
+  }
+  /** CharacterView.mourning of this actor (Battle.opening.mourning): 1 until his battle begins, evenly down to 0 over its quiet; undefined:
+   *  he is no member of such a battle. */
+  mourning(id: number): number | undefined {
+    const r = this.runs.find((q) => q.spec.opening?.mourning && q.ids.has(id));
+    if (!r) return undefined;
+    if (r.report.state === 'waiting' || r.report.state === 'asleep') return 1;
+    const quiet = r.spec.opening!.quiet;
+    return r.report.state === 'won' || quiet <= 0 ? 0 : Math.max(0, 1 - (this.now - r.began) / quiet);
+  }
   /** As before the first attempt (its reset; the game's own after a death). */
   restart(groupId: number): void {
     for (const r of this.runs) if (r.spec.groupId === groupId) {
@@ -115,12 +189,16 @@ export class Battles {
       Object.assign(r.report, { state: 'waiting', outside: 0 });
       if (r.report.wisps) r.report.wisps.risen = 0;
       r.coven?.forget();
+      if (this.physics) this.dismiss(this.physics, r);
     }
   }
   /** A saved run: this battle was won before. */
   setWon(world: PhysicsWorld, groupId: number): void {
     setBattleWon(world, groupId, true);
-    for (const r of this.runs) if (r.spec.groupId === groupId) Object.assign(r.report, { state: 'won', outside: 0 }, r.report.wisps && { wisps: { risen: r.report.wisps.of, of: r.report.wisps.of } });
+    for (const r of this.runs) if (r.spec.groupId === groupId) {
+      Object.assign(r.report, { state: 'won', outside: 0 }, r.report.wisps && { wisps: { risen: r.report.wisps.of, of: r.report.wisps.of } });
+      this.dismiss(world, r);
+    }
   }
   reports(): readonly Readonly<BattleView>[] {
     return this.runs.map((r) => r.report);

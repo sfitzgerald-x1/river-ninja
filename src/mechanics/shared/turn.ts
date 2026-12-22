@@ -7,6 +7,7 @@
 //   begin     the warning starts. A combo is ONE turn: its first warning to its last swing
 //   end       the hit is over, called off or interrupted: the pause runs from here
 //   mayPress  every step while he is, or would come, within pressing range on foot: may he? False: hold off, or back away
+// HOW A BATTLE OPENS (`open`) and WHO STANDS BY (`hold`) are told to it by the battle's runner; without them nothing here differs.
 // AN ANSWER to the player's blows is not dropped but OWED (ask with `owed`): the front of the queue, with its full warning.
 import { FIXED_DT } from '../../core/contract';
 
@@ -15,6 +16,12 @@ export interface TurnSpec {
   gap: number;
   /** At most `max` members on foot within `within` m of the player by their own steps. */
   pressing?: { max: number; within: number };
+}
+/** Battle.opening, as far as the turn goes. */
+export interface TurnOpening {
+  quiet: number;
+  first?: number;
+  alone: number;
 }
 
 export const TURN = {
@@ -26,6 +33,8 @@ export const TURN = {
   clear: 0.5,
   /** s without getting farther away after which one told to back away no longer fills his place: the player keeps after him. */
   backAway: 3,
+  /** the pressing limit until an opening's `alone`, whatever the battle's own says. */
+  alone: { max: 1, within: 6 },
 } as const;
 
 const EPS = 1e-9;
@@ -36,6 +45,16 @@ interface Waiter {
   /** the step he last asked for a turn (−∞: only for a place) */
   asked: number;
   owed: boolean;
+  /** s of warning before the attack he asks for */
+  warning: number;
+}
+interface Opening {
+  quietTo: number;
+  aloneTo: number;
+  /** whose the first turn is (null: nobody's in particular, or it has been had) */
+  first: number | null;
+  /** he is gone, and nobody has had it: it is the longest warning's */
+  longest: boolean;
 }
 interface Place {
   since: number;
@@ -57,7 +76,54 @@ export class SharedTurn {
   /** `overran`: turns that no one ended by `latest`; `clashes`: a begin while another held the turn. Both must stay 0. */
   readonly stats = { turns: 0, overran: 0, clashes: 0 };
 
+  private opening: Opening | null = null;
+  /** Who is in the player's view (read only during an opening). */
+  private inView: ReadonlySet<number> = new Set();
+  /** Who may neither begin nor press, and until when. */
+  private readonly held = new Map<number, number>();
+
   constructor(readonly spec: TurnSpec) {}
+
+  /** The battle begins now: the quiet, the first turn, and one at a time near him. */
+  open(now: number, o: TurnOpening): void {
+    this.opening = { quietTo: now + o.quiet, aloneTo: now + o.alone, first: o.first ?? null, longest: false };
+    this.inView = new Set();
+    this.places.clear();
+    this.next = null;
+  }
+  /** Whoever was to have the first turn is down or hurt: while nobody has had it, it is the longest warning's in the player's view. */
+  passFirst(): void {
+    if (this.opening && this.opening.first !== null) Object.assign(this.opening, { first: null, longest: true });
+  }
+  /** Who is in the player's view now: handed over every step of an opening. */
+  look(inView: ReadonlySet<number>): void {
+    this.inView = inView;
+  }
+  /** `id` neither begins nor presses before `until` (Infinity: until told otherwise), and stands in no queue. */
+  hold(id: number, until: number): void {
+    this.held.set(id, until);
+    this.waiters.delete(id);
+    this.places.delete(id);
+    if (this.next === id) this.next = null;
+  }
+  /** The pressing limit in force. */
+  limit(now: number): { max: number; within: number } | undefined {
+    return this.early(now) ? TURN.alone : this.spec.pressing;
+  }
+  /** The opening, until its `alone` is over. */
+  private early(now: number): Opening | null {
+    return this.opening && now < this.opening.aloneTo - EPS ? this.opening : null;
+  }
+  private isHeld(id: number, now: number): boolean {
+    const until = this.held.get(id);
+    return until !== undefined && now < until - EPS;
+  }
+  /** As far as the opening goes: may this one begin now? */
+  private opens(id: number, now: number): boolean {
+    if (this.opening && now < this.opening.quietTo - EPS) return false;
+    const o = this.early(now);
+    return !o || (this.inView.has(id) && (o.first === null || o.first === id));
+  }
 
   /** Who holds the turn (null: nobody). */
   current(): number | null {
@@ -69,12 +135,15 @@ export class SharedTurn {
     return w && now - w.last <= TURN.lapse + EPS ? now - w.since : 0;
   }
 
-  ask(id: number, now: number, owed = false): boolean {
+  /** `warning`: s of warning before this attack (read only when an opening's first turn goes to the longest). */
+  ask(id: number, now: number, owed = false, warning = 0): boolean {
     this.step(now);
+    if (this.isHeld(id, now)) return false;
     const w = this.wait(id, now);
     // (owed only while he still says so: an answer his class has let expire gives up the front of the queue)
     w.owed = owed || (w.owed && w.asked === now);
     w.asked = now;
+    w.warning = warning;
     return this.holder === null && now >= this.freeAt - EPS && this.next === id;
   }
 
@@ -86,6 +155,7 @@ export class SharedTurn {
     this.next = null;
     this.waiters.delete(id);
     this.stats.turns++;
+    if (this.opening) Object.assign(this.opening, { first: null, longest: false });
   }
 
   end(id: number, now: number): void {
@@ -106,9 +176,15 @@ export class SharedTurn {
 
   /** `dist`: his distance from the player now. */
   mayPress(id: number, now: number, dist: number): boolean {
-    const P = this.spec.pressing;
+    if (this.isHeld(id, now)) return false;
+    const P = this.limit(now);
     if (!P) return true;
     this.step(now);
+    const first = this.early(now)?.first ?? null;
+    if (first !== null && id !== first) {
+      this.wait(id, now); // (the one place is his who has the first turn, there or not)
+      return false;
+    }
     const own = this.places.get(id);
     if (own) {
       own.last = now;
@@ -121,7 +197,7 @@ export class SharedTurn {
       if (dist >= P.within + TURN.clear || now - own.leaving > TURN.backAway) this.places.delete(id);
       return false;
     }
-    if (this.places.size < P.max && this.firstForPlace(id, now)) {
+    if (this.places.size < P.max && (id === first || this.firstForPlace(id, now))) {
       this.places.set(id, { since: now, last: now, served: false, leaving: NaN, far: 0 });
       return true;
     }
@@ -140,7 +216,7 @@ export class SharedTurn {
 
   private wait(id: number, now: number): Waiter {
     let w = this.waiters.get(id);
-    if (!w || now - w.last > TURN.lapse + EPS) this.waiters.set(id, (w = { since: now, last: now, asked: -Infinity, owed: false }));
+    if (!w || now - w.last > TURN.lapse + EPS) this.waiters.set(id, (w = { since: now, last: now, asked: -Infinity, owed: false, warning: 0 }));
     w.last = now;
     return w;
   }
@@ -167,9 +243,13 @@ export class SharedTurn {
     // the next one: of those who asked in the step before, first the owed, then the longest waiter (the lower id on a tie)
     this.next = null;
     let best: Waiter | null = null;
+    const longest = this.early(now)?.longest ?? false;
     for (const [id, w] of this.waiters) {
       if (w.asked < before - EPS || now - w.asked > 2 * FIXED_DT + EPS) continue;
-      const earlier = !best || (w.owed !== best.owed ? w.owed : Math.abs(w.since - best.since) > EPS ? w.since < best.since : id < this.next!);
+      if (!this.opens(id, now)) continue;
+      const longer: number = longest && best ? w.warning - best.warning : 0;
+      const earlier: boolean = !best || (Math.abs(longer) > EPS ? longer > 0
+        : w.owed !== best.owed ? w.owed : Math.abs(w.since - best.since) > EPS ? w.since < best.since : id < this.next!);
       if (earlier) {
         best = w;
         this.next = id;

@@ -1133,7 +1133,7 @@ export class NinjaActor implements EnemyActor {
     const squad = this.squad!;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     const shot = !!p && this.seen && this.grounded && this.footingT <= 0 && ctx.time - this.guardHurtAt <= NINJA_AI.guardAnswer && distXZ(this.pos, p.pos) <= NINJA.throwRangeMax && ctx.physics.lineOfSight(chestOf(this), chestOf(p));
-    if (shot && this.throwCooldown <= 0 && (squad.throwers.has(this.id) || squad.requestThrow(this.id)) && this.myTurn(ctx, true)) {
+    if (shot && this.throwCooldown <= 0 && (squad.throwers.has(this.id) || squad.requestThrow(this.id)) && this.myTurn(ctx, NINJA.throwTelegraph, true)) {
       this.role = 'throw';
       this.startThrow(ctx, p!);
       return true;
@@ -2311,7 +2311,7 @@ export class NinjaActor implements EnemyActor {
       this.role = 'chase';
       if (!lk) return;
       // (no place near him: it looks for him from outside)
-      const near = squad.turn?.spec.pressing?.within ?? 0, far = distXZ(this.pos, lk);
+      const near = squad.turn?.limit(ctx.time)?.within ?? 0, far = distXZ(this.pos, lk);
       if (!this.mayClose && far <= near + 1) {
         const out = norm3({ x: this.pos.x - lk.x, y: 0, z: this.pos.z - lk.z });
         if (far < near + TURN.clear) this.moveTo(ctx, this.onSurface(ctx, { x: lk.x + out.x * (near + 2), y: this.pos.y, z: lk.z + out.z * (near + 2) }).goal, NINJA.patrolSpeed, 0.5);
@@ -2359,7 +2359,7 @@ export class NinjaActor implements EnemyActor {
       const startAt = TACTICS.punishRecovery && this.playerRecovering(ctx) ? slashReach() : TACTICS.longWindup ? slashReach() - 0.1 : NINJA.meleeRange;
       if (dxz <= startAt && Math.abs(dy) <= NINJA_AI.meleeLevel && this.grounded && this.seen) {
         this.wantYaw = yawToward(this.pos, target);
-        if (squad.canSlash(this.id, ctx.time + NINJA.slashTelegraph, ctx.time) && this.surfaceReady(ctx) && this.myTurn(ctx)) this.startWindup(ctx);
+        if (squad.canSlash(this.id, ctx.time + NINJA.slashTelegraph, ctx.time) && this.surfaceReady(ctx) && this.myTurn(ctx, NINJA.slashTelegraph)) this.startWindup(ctx);
       } else {
         this.moveTo(ctx, target, NINJA.chaseSpeed, NINJA.meleeRange * 0.6);
         if (dxz <= NINJA.meleeRange) this.wantYaw = yawToward(this.pos, target);
@@ -2400,7 +2400,7 @@ export class NinjaActor implements EnemyActor {
       }
       const r = goal && !cornered ? this.moveTo(ctx, goal, !this.mayClose && dxz < bandMin ? NINJA.patrolSpeed : NINJA.chaseSpeed, 0.5) : 'arrived';
       // he has walked up to one that holds off, and it cannot back away: its answer is owed
-      if (!this.mayClose && r !== 'moving' && dxz <= slashReach() && Math.abs(dy) <= NINJA_AI.meleeLevel && this.grounded && this.seen && this.myTurn(ctx, true)) {
+      if (!this.mayClose && r !== 'moving' && dxz <= slashReach() && Math.abs(dy) <= NINJA_AI.meleeLevel && this.grounded && this.seen && this.myTurn(ctx, NINJA.slashTelegraph, true)) {
         this.wantYaw = yawToward(this.pos, target);
         this.startWindup(ctx);
         return;
@@ -2410,7 +2410,7 @@ export class NinjaActor implements EnemyActor {
       // cornered at the edge: a legal close throw (clear shot, ≥ TACTICS.cornerThrowMin away) or give the reservation back
       const tooClose = cornered && dxz < TACTICS.cornerThrowMin;
       if (holds && clearShot && p && this.grounded && !tooClose && ctx.time >= this.ambushStrikeAt && (inBand || r !== 'moving' || cornered) && dxz <= bandMax + 0.5) {
-        if (this.myTurn(ctx)) {
+        if (this.myTurn(ctx, NINJA.throwTelegraph)) {
           this.startThrow(ctx, p);
           this.throwCornered = cornered;
         } else this.throwHold = 0; // (it waits for its turn, not for a clear shot)
@@ -2878,7 +2878,7 @@ export class NinjaActor implements EnemyActor {
       // S38: shuffle the feet first, THEN face the observed target (moveTo would turn it toward its travel)
       if (distXZ(this.pos, spot) > 0.5) this.moveTo(ctx, spot, NINJA.chaseSpeed, 0.3);
       this.wantYaw = yawToward(this.pos, target);
-      if ((this.playerCommitted(ctx) || this.pincerWait >= TACTICS.pincerMaxWait) && this.squad!.canSlash(this.id, ctx.time + NINJA.slashTelegraph, ctx.time) && this.surfaceReady(ctx) && this.myTurn(ctx)) {
+      if ((this.playerCommitted(ctx) || this.pincerWait >= TACTICS.pincerMaxWait) && this.squad!.canSlash(this.id, ctx.time + NINJA.slashTelegraph, ctx.time) && this.surfaceReady(ctx) && this.myTurn(ctx, NINJA.slashTelegraph)) {
         this.startWindup(ctx);
         return;
       }
@@ -3399,19 +3399,19 @@ export class NinjaActor implements EnemyActor {
 
   // ---------------------------------------------------------------- actions
   /** One warning at a time (squad.turn): may its own begin now? The last check before one. */
-  private myTurn(ctx: SimContext, owed = false): boolean {
+  private myTurn(ctx: SimContext, warning: number, owed = false): boolean {
     const t = this.squad?.turn;
-    return !t || t.ask(this.id, ctx.time, owed);
+    return !t || t.ask(this.id, ctx.time, owed, warning);
   }
   /** At most so many press him on foot (squad.turn): may it be one of them? Asked every step while it is near him or would close in. */
   private mayClose = true;
   private askPlace(ctx: SimContext): void {
-    const t = this.squad?.turn, near = t?.spec.pressing?.within, p = ctx.player;
+    const t = this.squad?.turn, near = t?.limit(ctx.time)?.within, p = ctx.player;
     this.mayClose = true;
-    if (!t || near === undefined || this.dead || !p || !p.alive() || this.aware !== 'alert') return;
+    if (!t || this.dead || !p || !p.alive() || this.aware !== 'alert') return;
     const d = distXZ(this.pos, p.pos);
-    // (one that rests between two cuts out there asks for no place, and has none)
-    this.mayClose = (d < near + TURN.clear || (!this.unreachable && this.meleeRearm <= 0)) && t.mayPress(this.id, ctx.time, d);
+    // (one that rests between two cuts out there asks for no place, and has none; without a limit only one who stands by is kept off)
+    this.mayClose = (near === undefined || d < near + TURN.clear || (!this.unreachable && this.meleeRearm <= 0)) && t.mayPress(this.id, ctx.time, d);
   }
   /** Its turn is over when it no longer winds up or strikes and none of its shurikens can still reach him. */
   private settleTurn(ctx: SimContext): void {

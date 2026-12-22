@@ -34,6 +34,32 @@ export function setBattleAsleep(world: PhysicsWorld, groupId: number, asleep: bo
   if (asleep) s.add(groupId);
   else s.delete(groupId);
 }
+/** WHO STANDS BY (Battle.standBy; the runner's: enemies/battle.ts): actor id → null while he does, then the step (sim time) in which a blow
+ *  of the player's first reached him. That step is kept until the attempt starts over: whatever else reaches him in it is turned too. */
+const STANDING = new WeakMap<PhysicsWorld, Map<number, number | null>>();
+export function setStandsBy(world: PhysicsWorld, id: number, stands: boolean): void {
+  let s = STANDING.get(world);
+  if (!s) STANDING.set(world, (s = new Map()));
+  if (stands) s.set(id, null);
+  else s.delete(id);
+}
+/** Does he stand by now: his battle is being fought, too few of the others are down, and the player has not attacked him? */
+export function standsBy(world: PhysicsWorld, actor: { readonly id: number }): boolean {
+  return !!world.level.battles && STANDING.get(world)?.get(actor.id) === null;
+}
+/** When the player's blow reached him as he stood by (null: none has). */
+export const struckStandingBy = (world: PhysicsWorld, id: number): number | null => STANDING.get(world)?.get(id) ?? null;
+/** (deliverHit's, for every weapon) Is this a blow of the player's on one who stands by? He turns it, and it is marked: he joins. */
+export function turnsStandingBy(ctx: SimContext, target: Actor, attackerId: number): boolean {
+  if (!ctx.level.battles || attackerId !== ctx.player?.id) return false;
+  const all = STANDING.get(ctx.physics), at = all?.get(target.id);
+  if (!all || at === undefined) return false;
+  if (at === null) all.set(target.id, ctx.time);
+  return at === null || at === ctx.time;
+}
+/** Half the angle (degrees, level) of what counts as in his view as a battle opens: just inside the picture (60° high, 16 : 9). */
+export const VIEW_HALF_DEG = 42;
+
 const groupOf = (enemy: object): number | undefined => (enemy as { groupId?: number }).groupId;
 
 /** Is x/z on the wrong side of an unwon battle's edge for this enemy: a member off his ground, anyone else on it? */
@@ -54,4 +80,31 @@ export const hitCrossesEdge = (ctx: SimContext, target: Actor, attackerId: numbe
 /** For Steering.closed: a step that would take this enemy over to the wrong side (one that is there may walk back). Undefined: no battles. */
 export function closedGround(world: PhysicsWorld, enemy: object): ((from: Vec3, x: number, z: number) => boolean) | undefined {
   return world.level.battles && ((from, x, z) => wrongSide(world, enemy, x, z) && !wrongSide(world, enemy, from.x, from.z));
+}
+/** The ground that takes the place of this member's own leash; null: he keeps his own (no battle or no ground, won, asleep, or his spawn
+ *  has a `guardBox`, which is narrower). */
+export function heldGround(world: PhysicsWorld, actor: Actor): readonly Box3[] | null {
+  const b = battleOf(world.level, groupOf(actor));
+  if (!b?.ground || WON.get(world)?.has(b.groupId) || ASLEEP.get(world)?.has(b.groupId)) return null;
+  return world.level.spawns.enemies.find((e) => e.id === actor.id)?.guardBox ? null : b.ground;
+}
+
+/** What is wrong with a level's battles, a plain sentence each; empty: nothing, or it has none. */
+export function battleProblems(level: Level): string[] {
+  const out: string[] = [], seen = new Set<number>();
+  for (const b of level.battles ?? []) {
+    const name = `Battle ${b.groupId}`, members = level.spawns.enemies.filter((e) => e.groupId === b.groupId), others = members.length - 1;
+    const member = (id: number) => members.some((e) => e.id === id);
+    if (seen.has(b.groupId)) out.push(`${name} is listed more than once.`);
+    seen.add(b.groupId);
+    if (b.opening?.first !== undefined && !member(b.opening.first)) out.push(`${name}: opening.first ${b.opening.first} is not one of its members.`);
+    for (const s of b.standBy ?? []) {
+      if (!member(s.id)) out.push(`${name}: standBy ${s.id} is not one of its members.`);
+      else if (!(s.fallen >= 1 && s.fallen <= others)) out.push(`${name}: standBy ${s.id} waits for ${s.fallen} fallen, but it must be 1 to ${others}.`);
+    }
+    if (b.wisps && !b.ground) out.push(`${name} has wisps but no ground.`);
+    if (b.well && !b.ground) out.push(`${name} has a well but no ground.`);
+    if (b.ground) for (const e of members) if (!onGround(b.ground, e.pos.x, e.pos.z)) out.push(`${name}: the post of ${e.id} is outside its ground.`);
+  }
+  return out;
 }

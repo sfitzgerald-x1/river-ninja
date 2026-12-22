@@ -31,7 +31,8 @@ import { intervalAllows } from '../phantom';
 import { deliverHit, makeHit } from '../shared/damage';
 import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { isUnstandableTop, onCapAt } from '../shared/kinematics';
-import { stealthOf } from '../shared/perception';
+import { VIEW_HALF_DEG } from '../shared/battle';
+import { inPlayerView, stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
 import { emitGroundTellEnd, LIT_FLARE, padField, WEDGE_PAD } from '../boss/groundTells';
 
@@ -87,7 +88,7 @@ export const WISP = {
     leadAim: true,
     leadMax: 4,
   },
-  coven: { maxAlive: 2, spacing: 0.75, laterDelay: 3.0, minFromPlayer: 3 },
+  coven: { maxAlive: 2, spacing: 0.75, laterDelay: 3.0, minFromPlayer: 3, /** m from him at least, the first one of a battle with an `opening` */ firstAway: 8 },
 };
 
 /** What a wisp needs of its summoner (the Hollow Ronin). */
@@ -647,7 +648,7 @@ export class WispActor implements Actor {
     const contact = ctx.time + dangerStart;
     if (!this.landingClear(contact)) return false;
     const turn = this.host.wispSquad()?.turn;
-    if (turn && !turn.ask(this.id, ctx.time)) return false; // (one warning at a time, where the battle says so)
+    if (turn && !turn.ask(this.id, ctx.time, false, dangerStart)) return false; // (one warning at a time, where the battle says so)
     turn?.begin(this.id, ctx.time, contact + 0.2);
     // commit: the claim, the tell (both ends fixed now)
     this.coven.claimCharge(this);
@@ -985,8 +986,9 @@ export class WispCoven {
   /** Bench counters for the fight. */
   readonly stats = { risen: 0, free: 0 };
 
-  /** `from` (a battle's wisps): one always rises as it begins, and each fallen member's rises there, not where he fell. */
-  constructor(private readonly host: WispHost, private readonly from: Vec3 | null = null) {}
+  /** `from` (a battle's wisps): one always rises as it begins, and each fallen member's rises there, not where he fell.
+   *  `shown` (Battle.opening): the first one rises at a distance, in the player's view, if there is such a place. */
+  constructor(private readonly host: WispHost, private readonly from: Vec3 | null = null, private readonly shown = false) {}
   /** How many have risen in this fight (an attempt that starts over: from 0 again). */
   risenNow(): number {
     return this.risen.size + (this.freeUsed ? 1 : 0);
@@ -1036,7 +1038,7 @@ export class WispCoven {
       this.freeDue = this.from !== null || !escorts.some((e) => e.isDead());
     }
     if (this.freeDue && !this.freeUsed) {
-      const at = this.from ? this.spotNear(ctx, this.from, p.pos) : this.farthestSpot(ctx, p.pos);
+      const at = this.from ? ((this.shown ? this.shownSpot(ctx, this.from, p) : null) ?? this.spotNear(ctx, this.from, p.pos)) : this.farthestSpot(ctx, p.pos);
       if (at) {
         this.freeUsed = true;
         this.raise(ctx, at, null);
@@ -1086,6 +1088,23 @@ export class WispCoven {
         if (g && this.riseOk(ctx, g, player)) return g;
       }
     return this.farthestSpot(ctx, player);
+  }
+  /** The valid point nearest the named one that is ≥ firstAway m from him and in his view: that point itself, else on a 1 m grid round
+   *  him, out to 20 m. Null: there is none. */
+  private shownSpot(ctx: SimContext, at: Vec3, p: Actor): Vec3 | null {
+    const good = (g: Vec3): boolean => distXZ(g, p.pos) >= WISP.coven.firstAway && this.riseOk(ctx, g, p.pos) && inPlayerView(ctx, p, { x: g.x, y: g.y + WISP.chest, z: g.z }, VIEW_HALF_DEG);
+    const g0 = this.ground(ctx, at.x, at.z, at.y);
+    if (g0 && good(g0)) return g0;
+    let best: Vec3 | null = null;
+    let bestD = Infinity;
+    for (let dx = -20; dx <= 20; dx += 1)
+      for (let dz = -20; dz <= 20; dz += 1) {
+        const g = this.ground(ctx, p.pos.x + dx, p.pos.z + dz, at.y);
+        if (!g || distXZ(g, at) >= bestD || !good(g)) continue;
+        best = g;
+        bestD = distXZ(g, at);
+      }
+    return best;
   }
   /** The valid court point farthest from the player within reach of his charge band (≤ hover.max + 2 m, a clear line
    *  to him) — a 1 m grid round his court's centre, out to 20 m. */

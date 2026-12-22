@@ -1,7 +1,7 @@
 // Perception + stealth API (3D): what enemies may know about the player, and the assassination rule.
 // Owned by the mechanics lead. Ninjas and the shogun sense the player ONLY through these helpers, and player
 // combat finds assassination targets ONLY through findAssassinationTarget(), so stealth rules live in one place.
-import { edgeBetween } from './battle';
+import { edgeBetween, standsBy } from './battle';
 import type { Actor, Awareness, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { boxCenter, clamp, forwardFromYaw, lerp } from '../../core/math';
@@ -322,7 +322,7 @@ export function findAssassinationTarget(ctx: SimContext, attacker: Actor): Assas
   // 'above' openings are also tested from the attacker's head: on a crate or wall top the chest-level line is cut by the edge
   const ah = { x: ac.x, y: ab.max.y - 0.1, z: ac.z };
   for (const t of ctx.actors) {
-    if (t === attacker || t.faction === attacker.faction || !t.alive() || isMajorEnemy(t) || !t.canBeAssassinatedBy?.(attacker) || edgeBetween(ctx, t, attacker)) continue;
+    if (t === attacker || t.faction === attacker.faction || !t.alive() || isMajorEnemy(t) || !t.canBeAssassinatedBy?.(attacker) || edgeBetween(ctx, t, attacker) || standsBy(ctx.physics, t)) continue;
     const kind = assassinationOpening(attacker, t);
     if (!kind) continue;
     const tb = t.bounds();
