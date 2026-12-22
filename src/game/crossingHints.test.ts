@@ -173,8 +173,9 @@ describe('with the real player and real water', () => {
       settle();
       const heard = said.splice(0);
       expect(heard[0]).toBe('0');
-      expect(heard.filter((s) => s === '0 first')).toHaveLength(after === 1 ? 1 : 0);
-      expect(heard[heard.length - 1]).toBe(now);
+      // the water puts him down standing, so the notice of the first fall comes with the line itself
+      expect(heard.filter((s) => s.endsWith(' first'))).toEqual(after === 1 ? ['1 first'] : []);
+      expect(heard[heard.length - 1][0]).toBe(now);
       expect(player.hp()).toBe(hp);
     }
     // over: put down on the far side, as a step through would
