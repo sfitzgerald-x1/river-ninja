@@ -1,7 +1,7 @@
 // THE RONIN (class 'wanderer'): the draw slash and its lane, the guard, the shuriken at a runner, two at once, the basics.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { EnemySpawn, HitKind, Level, Solid, Zone } from '../../core/contract';
-import { angleDiff, box3, Rng, type Vec3 } from '../../core/math';
+import { angleDiff, box3, norm3, Rng, sub3, type Vec3 } from '../../core/math';
 import { arena, flatLevel, solid } from '../archer/testkit';
 import { GameEye } from '../combat/fighter';
 import { deliverHit, makeHit, type MechanicsHitInfo } from '../shared/damage';
@@ -737,6 +737,50 @@ describe('the shuriken for a runner', () => {
     for (let k = 1; k < n.length; k++) expect(n[k].time - n[k - 1].time).toBeGreaterThanOrEqual(W.flee.cooldown - 0.05);
     expect(w.r[0].awareness()).toBe('alert'); // he keeps the player in sight instead of losing him under the wall
   });
+  it('is never thrown without a warning: not while he is on the screen but hidden, and one begun is stopped; behind the camera (the arrow shows) or in clear sight he throws', () => {
+    chaseOff();
+    // a long roof over both of them: from above it the camera looks at him and sees only tiles; under it chest sees chest
+    const roof = () => flatLevel([solid(box3(-8, 3.4, -40, 8, 3.6, 75))]);
+    type Look = 'hidden' | 'ahead' | 'clear';
+    const run = () => {
+      const w = mk([ronin(50, P(0, -10), 0)], P(0, 0), roof(), false);
+      manyHearts(w);
+      w.setCamera(0);
+      w.alertAll();
+      return w;
+    };
+    /** He runs away along +z; where he LOOKS is the camera's business. */
+    const see = (w: World, look: Look) => {
+      const i = w.input(['forward']);
+      const p = w.player.pos;
+      const r = w.r[0].pos;
+      i.cameraPos = look === 'ahead' ? { x: p.x, y: p.y + 2.5, z: p.z - 5 } : { x: p.x, y: p.y + (look === 'hidden' ? 6 : 2.5), z: p.z + 4 };
+      i.aimDir = look === 'ahead' ? { x: 0, y: 0, z: 1 } : norm3(sub3({ x: r.x, y: r.y + 1.2, z: r.z }, i.cameraPos));
+      return i;
+    };
+    const tells = (w: World) => w.events('enemyTelegraph', (p) => p.enemyId === 50 && p.kind === 'throw').length;
+    const thrown = (w: World) => w.events('throw', (p) => p.ownerId === 50).length;
+    for (const look of ['hidden', 'ahead', 'clear'] as const) {
+      const w = run();
+      let line = 0;
+      w.run(5, () => see(w, look), () => {
+        const [a, b] = [w.r[0].pos, w.player.pos];
+        if (w.sim.physics.lineOfSight({ ...a, y: a.y + 1.1 }, { ...b, y: b.y + 1 })) line++;
+      });
+      expect(line, `${look}: chest to chest the line is clear`).toBe(300);
+      if (look === 'hidden') expect(tells(w), 'hidden: no throw begins').toBe(0);
+      else expect(thrown(w), look).toBeGreaterThan(0);
+    }
+    // begun in clear sight, then the roof comes between
+    const w = run();
+    expect(until(w, () => act(w.r[0]) === 'throwTell', 6, () => see(w, 'clear'))).toBe(true);
+    w.run(0.1, () => see(w, 'clear'));
+    expect(act(w.r[0])).toBe('throwTell');
+    w.step(see(w, 'hidden'));
+    expect(act(w.r[0])).not.toBe('throwTell');
+    w.run(1, () => see(w, 'hidden'));
+    expect(thrown(w)).toBe(0);
+  });
 });
 
 describe('a player he cannot answer', () => {
@@ -1029,8 +1073,9 @@ describe('the basics', () => {
     expect(slowest).toBeLessThan(4);
   });
   it('THE SWORD IS SEEN: he begins a draw only with his whole figure on the player\'s screen; out of it he works round into it', () => {
-    // the player looks away from him and never turns
-    for (const yaw of [Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    // the player looks away from him and never turns; on a wide screen, and on a phone held upright
+    for (const aspect of [16 / 9, 9 / 19.5]) for (const yaw of [Math.PI / 2, Math.PI, -Math.PI / 2]) {
+      const edge = Math.ceil((Math.atan(Math.tan(Math.PI / 6) * aspect) * 180) / Math.PI); // 46 degrees, 15 on the phone
       const w = mk([ronin(50, P(0, 7))], P(0, 0), undefined, false);
       manyHearts(w);
       const r = w.r[0];
@@ -1038,16 +1083,16 @@ describe('the basics', () => {
       w.alertAll();
       let was = false;
       let begun = 0;
-      w.run(25, () => Object.assign(w.input(), { aimDir: { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) } }), () => {
+      w.run(25, () => Object.assign(w.input(), { aspect, aimDir: { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) } }), () => {
         const now = act(r) === 'drawTell';
         if (now && !was) {
           begun++;
           const off = Math.abs(angleDiff(yaw, yawToward(w.player.pos, r.pos)));
-          expect((off * 180) / Math.PI, 'off the middle of the screen').toBeLessThan(46);
+          expect((off * 180) / Math.PI, 'off the middle of the screen').toBeLessThan(edge);
         }
         was = now;
       });
-      expect(begun, `looking ${((yaw * 180) / Math.PI).toFixed(0)} degrees away: he comes round`).toBeGreaterThan(0);
+      expect(begun, `looking ${((yaw * 180) / Math.PI).toFixed(0)} degrees away, aspect ${aspect.toFixed(2)}: he comes round`).toBeGreaterThan(0);
     }
     // a wall between the camera and him
     const w = mk([ronin(50, P(0, 7))], P(0, 0), flatLevel([solid(box3(-1.2, 0, 3, 1.2, 1.4, 3.3))]));
@@ -1057,6 +1102,34 @@ describe('the basics', () => {
       if (act(w.r[0]) === 'drawTell' && Math.abs(w.r[0].pos.x) < 0.4) hidden++;
     });
     expect(hidden).toBe(0);
+  });
+  it("THE CUT'S LINE IS FIXED once he shows it is: he neither turns after a player who circles him nor follows him sideways", () => {
+    for (const id of [50, 57, 64]) for (const turn of [3, -3, 6, -6]) {
+      const w = mk([ronin(id, P(0, 2))], P(0, 0));
+      manyHearts(w);
+      const r = w.r[0];
+      w.alertAll();
+      expect(until(w, () => act(r) === 'cutTell')).toBe(true);
+      let a = yawToward(r.pos, w.player.pos);
+      let line: { yaw: number; x: number; z: number } | null = null;
+      let struck = false;
+      while (act(r) === 'cutTell' || act(r) === 'cut') {
+        if (r.view().telegraphCommitted) line ??= { yaw: r.yaw, x: r.pos.x, z: r.pos.z };
+        if (line) {
+          expect(Math.abs(angleDiff(line.yaw, r.yaw)), 'his yaw').toBeLessThan(0.001);
+          const side = (r.pos.x - line.x) * Math.cos(line.yaw) - (r.pos.z - line.z) * Math.sin(line.yaw);
+          expect(Math.abs(side), 'm sideways').toBeLessThan(0.01);
+        }
+        struck ||= act(r) === 'cut';
+        // (close to him until the line is fixed, then farther out: that is when he would step after the player)
+        a += turn / 60;
+        const d = line ? 1.9 : 1.35;
+        Object.assign(w.player.pos, { x: r.pos.x + Math.sin(a) * d, z: r.pos.z + Math.cos(a) * d });
+        w.step();
+      }
+      expect(line, 'he showed it').not.toBeNull();
+      expect(struck, 'and cut').toBe(true);
+    }
   });
   it('publishes the moment his line is fixed (commitAt), and the parry: which side, a new count each time, gone when it is over', () => {
     const w = mk([ronin(50, P(0, 8))], P(0, 0));
@@ -1272,7 +1345,7 @@ describe('the basics', () => {
     const FAR = P(0, 0);
     /** The player runs straight off with the camera ahead of him; the ronin `gap` m behind. `steer` (asked before every step) may
      *  give him another look and other keys; `prepare` gets the ronin before the first step. */
-    const flee = (id: number, gap: number, keys: string[], o: { wide?: boolean; level?: Level; heading?: number; others?: EnemySpawn[]; seconds?: number; each?: (w: World, r: WandererActor, i: ReturnType<World['input']>) => void; until?: (r: WandererActor, w: World) => boolean; steer?: (w: World, r: WandererActor) => { yaw: number; keys: string[] }; prepare?: (r: WandererActor) => void; /** seen through the game's own chase camera, behind and above him */ game?: boolean } = {}) => {
+    const flee = (id: number, gap: number, keys: string[], o: { wide?: boolean; level?: Level; heading?: number; others?: EnemySpawn[]; seconds?: number; each?: (w: World, r: WandererActor, i: ReturnType<World['input']>) => void; until?: (r: WandererActor, w: World) => boolean; steer?: (w: World, r: WandererActor) => { yaw: number; keys: string[] }; prepare?: (r: WandererActor) => void; /** seen through the game's own chase camera, behind and above him */ game?: boolean; /** his screen, width / height */ aspect?: number } = {}) => {
       const h = o.heading ?? 0;
       const from = o.wide ? P(-Math.sin(h) * 45, -Math.cos(h) * 45) : FAR;
       const post = ronin(id, P(from.x - Math.sin(h) * gap, from.z - Math.cos(h) * gap), h);
@@ -1291,6 +1364,7 @@ describe('the basics', () => {
         look.cameraYaw = now.yaw;
         look.aimDir = { x: Math.sin(now.yaw), y: 0, z: Math.cos(now.yaw) };
         const i = eye ? eye.see(look) : look;
+        if (o.aspect) i.aspect = o.aspect;
         w.step(i);
         o.each?.(w, r, i);
         if (o.until?.(r, w)) break;
@@ -1378,86 +1452,119 @@ describe('the basics', () => {
         const ahead = flat * Math.cos(off);
         const depth = ahead * Math.cos(pitch) + (q.y - eye.y) * Math.sin(pitch);
         const up = (q.y - eye.y) * Math.cos(pitch) - ahead * Math.sin(pitch);
-        return depth > 0 && Math.abs(flat * Math.sin(off)) <= depth * tan * (16 / 9) && Math.abs(up) <= depth * tan && w.sim.physics.lineOfSight(eye, q);
+        return depth > 0 && Math.abs(flat * Math.sin(off)) <= depth * tan * (i.aspect ?? 16 / 9) && Math.abs(up) <= depth * tan && w.sim.physics.lineOfSight(eye, q);
       };
       const upper = shows(1.2) && shows(1.85);
       return { upper, whole: upper && shows(0.1) }; // (0.1: a ray to the sole itself ends in the ground)
     };
-    it('no hit without the sign: a runner who turns to face him at the worst moments, 40 runs, and a control that shows a hit without it', () => {
-      const CASES = ['turns at any time', 'turns when he is level', 'turns as he brakes', 'stops, turns 1.5 s later'] as const;
-      const NEED = { enemyRush: 0.75, enemySlash: 0.45 } as const;
-      type Blow = keyof typeof NEED;
-      const play = (name: string, blind: boolean) => {
-        const landed: { kind: Blow; sign: number; upper: number; line: string }[] = [];
-        const missed: string[] = [];
-        let shurikens = 0;
-        for (let n = 0; n < 40; n++) {
-          const how = CASES[n % 4];
-          const rng = new Rng(7001 + n * 13);
-          const heading = rng.range(0, Math.PI * 2);
-          const gap = rng.range(8, 15);
-          const at = 1 + (5 * (Math.floor(n / 4) + rng.next())) / 10; // 1 to 6 s, one in each half second
-          let stopped = NaN;
-          let turned = NaN;
-          let was = '';
-          let sign = 0;
-          let upper = 0;
-          let began = '';
-          let struckFrom = '';
-          let seen = 0;
-          const side = (w: World, r: WandererActor, yaw: number) => {
-            const off = (angleDiff(yaw, yawToward(w.player.pos, r.pos)) * 180) / Math.PI;
-            return `${Math.abs(off) < 45 ? 'in front' : Math.abs(off) > 135 ? 'behind' : off > 0 ? 'left' : 'right'} at ${gapOf(w, r).toFixed(1)} m`;
-          };
-          flee(50 + n * 7, gap, ['forward'], {
-            wide: true, game: true, heading, seconds: 20,
-            prepare: (r) => {
-              if (blind) (r as unknown as { wholeInView: () => boolean }).wholeInView = () => true;
-            },
-            steer: (w, r) => {
-              const t = w.sim.time;
-              if (Number.isNaN(stopped)) {
-                const along = (r.pos.x - w.player.pos.x) * Math.sin(heading) + (r.pos.z - w.player.pos.z) * Math.cos(heading);
-                if (how === 'turns when he is level' ? along >= 0 : how === 'turns as he brakes' ? act(r) === 'brake' : t >= at) stopped = t;
-              }
-              if (Number.isNaN(turned) && t - stopped >= (how === 'stops, turns 1.5 s later' ? 1.5 : 0) - 1e-9) turned = t;
-              return { yaw: Number.isNaN(turned) ? heading : yawToward(w.player.pos, r.pos), keys: Number.isNaN(stopped) ? ['forward'] : [] };
-            },
-            each: (w, r, i) => {
-              const a = act(r);
-              if (a === 'drawTell' || a === 'cutTell') {
-                const yaw = Math.atan2(i.aimDir.x, i.aimDir.z);
-                if (a !== was) {
-                  sign = upper = 0;
-                  began = side(w, r, yaw);
-                }
-                const v = onScreen(w, r, i);
-                sign = v.whole ? sign + 1 / 60 : 0;
-                upper = v.upper ? upper + 1 / 60 : 0;
-                struckFrom = side(w, r, yaw);
-              }
-              was = a; // (the counts stand still from the strike's first step to the next tell)
-              for (const e of w.log.slice(seen)) {
-                if (e.type !== 'hit' || e.p.targetId !== w.player.id || e.p.attackerId !== r.id) continue;
-                const kind = e.p.kind as HitKind;
-                if (kind === 'enemyRush' || kind === 'enemySlash') landed.push({ kind, sign, upper, line: `run ${n} (${how}) ${kind}: whole in view ${sign.toFixed(2)} s before the strike, chest and head ${upper.toFixed(2)} s; tell begun ${began}, struck from ${struckFrom}` });
-                else shurikens++;
-              }
-              seen = w.log.length;
-            },
-            // (a moment that has not come after 12 s never will: the ground ends)
-            until: (_r, w) => w.sim.time - turned >= 6 || (Number.isNaN(stopped) && w.sim.time > 12),
-          });
-          if (Number.isNaN(turned)) missed.push(`run ${n} (${how})`);
-        }
-        const short = landed.filter((x) => x.sign < NEED[x.kind] - 1e-6);
-        const of = (kind: Blow) => {
-          const q = landed.filter((x) => x.kind === kind);
-          return `${kind} ${q.length}${q.length ? ` (shortest sign ${Math.min(...q.map((x) => x.sign)).toFixed(2)} s)` : ''}`;
+    /** THE RUNNERS who turn to face him at the worst moments: 40, or 20 when the view BREAKS after a tell has begun (`breaks`): the
+     *  camera swings 120 degrees away, or a trunk stands between it and him, for a third of a second. There the sign is the SUM of
+     *  the time in view (for the cut without his feet, as his own rule has it), else the unbroken stretch before the strike. */
+    const CASES = ['turns at any time', 'turns when he is level', 'turns as he brakes', 'stops, turns 1.5 s later'] as const;
+    const NEED = { enemyRush: 0.75, enemySlash: 0.45 } as const;
+    type Blow = keyof typeof NEED;
+    const play = (name: string, blind: boolean, o: { aspect?: number; breaks?: 'camera' | 'trunk'; noHold?: boolean } = {}) => {
+      const runs = o.breaks ? 20 : 40;
+      const landed: { kind: Blow; sign: number; upper: number; line: string }[] = [];
+      const missed: string[] = [];
+      let shurikens = 0;
+      for (let n = 0; n < runs; n++) {
+        const how = CASES[n % 4];
+        const rng = new Rng(7001 + n * 13);
+        const heading = rng.range(0, Math.PI * 2);
+        const gap = rng.range(8, 15);
+        const at = 1 + (5 * (Math.floor(n / 4) + rng.next())) / (runs / 4); // 1 to 6 s, one in each half second (of 40 runs)
+        let stopped = NaN;
+        let turned = NaN;
+        let was = '';
+        let sign = 0;
+        let upper = 0;
+        let began = '';
+        let struckFrom = '';
+        let seen = 0;
+        // the break: when in the tell it comes, which way the camera swings, and the tell it belongs to
+        const part = o.breaks ? rng.next() : 0;
+        const swing = (n % 2 ? 1 : -1) * ((120 * Math.PI) / 180);
+        let tellAt = NaN;
+        let lens = P(0, 0);
+        let trunkUp = false;
+        const broken = (w: World, r: WandererActor) => {
+          const a = act(r);
+          if (!o.breaks || (a !== 'drawTell' && a !== 'cutTell')) return false;
+          // (the trunk only before a draw: at the cut there is no room for one between the two. By turns it is gone before he fixes
+          // his line, stands in the lane as he does (he calls the draw off), or comes after it; never as he runs)
+          if (o.breaks === 'trunk' && a !== 'drawTell') return false;
+          const from = o.breaks === 'trunk' ? [part * 0.14, 0.15 + part * 0.3, 0.5 + part * 0.04][n % 3] : part * ((a === 'drawTell' ? W.draw.tell : W.cut.tell) - 1 / 3);
+          const since = w.sim.time - tellAt;
+          return since >= from - 1e-9 && since < from + 1 / 3 - 1e-9;
         };
-        console.log(`${name}: ${landed.length} hits, ${of('enemyRush')}, ${of('enemySlash')}, and ${shurikens} shurikens; ${short.length} without the sign (${short.filter((x) => x.kind === 'enemyRush').length} slashes, ${short.filter((x) => x.kind === 'enemySlash').length} cuts; in ${short.filter((x) => x.upper >= NEED[x.kind] - 1e-6).length} only his feet were off the screen)${missed.length ? `; the moment never came in ${missed.join(', ')}` : ''}`);
-        return { landed, missed, short: short.map((x) => x.line) };
+        const side = (w: World, r: WandererActor, yaw: number) => {
+          const off = (angleDiff(yaw, yawToward(w.player.pos, r.pos)) * 180) / Math.PI;
+          return `${Math.abs(off) < 45 ? 'in front' : Math.abs(off) > 135 ? 'behind' : off > 0 ? 'left' : 'right'} at ${gapOf(w, r).toFixed(1)} m`;
+        };
+        flee(50 + n * 7, gap, ['forward'], {
+          wide: true, game: true, heading, seconds: 20, aspect: o.aspect,
+          prepare: (r) => {
+            if (o.noHold) (r as unknown as { signSeen: () => boolean }).signSeen = () => true;
+            if (blind) (r as unknown as { wholeInView: () => boolean }).wholeInView = () => true;
+          },
+          steer: (w, r) => {
+            const t = w.sim.time;
+            if (Number.isNaN(stopped)) {
+              const along = (r.pos.x - w.player.pos.x) * Math.sin(heading) + (r.pos.z - w.player.pos.z) * Math.cos(heading);
+              if (how === 'turns when he is level' ? along >= 0 : how === 'turns as he brakes' ? act(r) === 'brake' : t >= at) stopped = t;
+            }
+            if (Number.isNaN(turned) && t - stopped >= (how === 'stops, turns 1.5 s later' ? 1.5 : 0) - 1e-9) turned = t;
+            const away = broken(w, r);
+            if (o.breaks === 'trunk' && away !== trunkUp) {
+              trunkUp = away;
+              // half way from him to the player, on the line to the camera
+              const to = yawToward(r.pos, lens);
+              const x = r.pos.x + (Math.sin(to) * gapOf(w, r)) / 2;
+              const z = r.pos.z + (Math.cos(to) * gapOf(w, r)) / 2;
+              w.sim.physics.setDynamicSolids(away ? [solid(box3(x - 0.3, 0, z - 0.3, x + 0.3, 6, z + 0.3), 'wood')] : []);
+            }
+            const yaw = Number.isNaN(turned) ? heading : yawToward(w.player.pos, r.pos);
+            return { yaw: away && o.breaks === 'camera' ? yaw + swing : yaw, keys: Number.isNaN(stopped) ? ['forward'] : [] };
+          },
+          each: (w, r, i) => {
+            const a = act(r);
+            lens = i.cameraPos;
+            if (a === 'drawTell' || a === 'cutTell') {
+              const yaw = Math.atan2(i.aimDir.x, i.aimDir.z);
+              if (a !== was) {
+                sign = upper = 0;
+                tellAt = w.sim.time;
+                began = side(w, r, yaw);
+              }
+              const v = onScreen(w, r, i);
+              sign = v.whole ? sign + 1 / 60 : o.breaks ? sign : 0;
+              upper = v.upper ? upper + 1 / 60 : o.breaks ? upper : 0;
+              struckFrom = side(w, r, yaw);
+            }
+            was = a; // (the counts stand still from the strike's first step to the next tell)
+            for (const e of w.log.slice(seen)) {
+              if (e.type !== 'hit' || e.p.targetId !== w.player.id || e.p.attackerId !== r.id) continue;
+              const kind = e.p.kind as HitKind;
+              if (kind === 'enemyRush' || kind === 'enemySlash') landed.push({ kind, sign: o.breaks && kind === 'enemySlash' ? upper : sign, upper, line: `run ${n} (${how}) ${kind}: whole in view ${sign.toFixed(2)} s before the strike, chest and head ${upper.toFixed(2)} s; tell begun ${began}, struck from ${struckFrom}` });
+              else shurikens++;
+            }
+            seen = w.log.length;
+          },
+          // (a moment that has not come after 12 s never will: the ground ends)
+          until: (_r, w) => w.sim.time - turned >= 6 || (Number.isNaN(stopped) && w.sim.time > 12),
+        });
+        if (Number.isNaN(turned)) missed.push(`run ${n} (${how})`);
+      }
+      const short = landed.filter((x) => x.sign < NEED[x.kind] - 1e-6);
+      const of = (kind: Blow) => {
+        const q = landed.filter((x) => x.kind === kind);
+        return `${kind} ${q.length}${q.length ? ` (shortest sign ${Math.min(...q.map((x) => x.sign)).toFixed(2)} s)` : ''}`;
       };
+      console.log(`${name}: ${landed.length} hits, ${of('enemyRush')}, ${of('enemySlash')}, and ${shurikens} shurikens; ${short.length} without the sign (${short.filter((x) => x.kind === 'enemyRush').length} slashes, ${short.filter((x) => x.kind === 'enemySlash').length} cuts; in ${short.filter((x) => x.upper >= NEED[x.kind] - 1e-6).length} only his feet were off the screen)${missed.length ? `; the moment never came in ${missed.join(', ')}` : ''}`);
+      return { landed, missed, short: short.map((x) => x.line) };
+    };
+    it('no hit without the sign: a runner who turns to face him at the worst moments, 40 runs, and a control that shows a hit without it', () => {
       const real = play('he turns at the worst moment', false);
       const control = play('control, his view condition off', true);
       if (real.short.length) console.log(real.short.join('\n'));
@@ -1466,6 +1573,23 @@ describe('the basics', () => {
       expect.soft(real.landed.length).toBeGreaterThanOrEqual(10);
       expect.soft(real.short, 'hits without the sign').toEqual([]);
       expect.soft(control.short.length, 'the control: hits without the sign').toBeGreaterThan(0);
+    }, 120_000);
+    for (const [breaks, name] of [['camera', 'the camera swings 120 degrees away'], ['trunk', 'a trunk stands before him']] as const)
+      it(`no hit without the sign when the view BREAKS during the tell (${name} for a third of a second): 20 runs, and a control without the hold`, () => {
+        const real = play(name, false, { breaks });
+        const control = play(`control, ${name}, his hold off`, false, { breaks, noHold: true });
+        if (real.short.length) console.log(real.short.join('\n'));
+        expect.soft(real.missed, 'every moment was tried').toEqual([]);
+        expect.soft(real.landed.length, 'he still strikes').toBeGreaterThan(0);
+        expect.soft(real.short, 'hits without the sign').toEqual([]);
+        expect.soft(control.short.length, 'the control: hits without the sign').toBeGreaterThan(0);
+      }, 120_000);
+    it('no hit without the sign on a phone held upright: the 40 runners once more', () => {
+      const real = play('a phone held upright', false, { aspect: 9 / 19.5 });
+      if (real.short.length) console.log(real.short.join('\n'));
+      expect.soft(real.missed, 'every moment was tried').toEqual([]);
+      expect.soft(real.landed.length, 'he still strikes').toBeGreaterThan(0);
+      expect.soft(real.short, 'hits without the sign').toEqual([]);
     }, 120_000);
     it('goes home with his eyes on a player who waits beyond the edge', () => {
       const { w, r } = flee(57, 8, ['forward', 'sprint'], { seconds: 4 });
@@ -1585,6 +1709,165 @@ describe('the basics', () => {
       }
       console.log(`from beyond his ground: ${worst} health at worst in a minute`);
       expect(worst).toBe(0);
+    });
+    /** He himself with his legs driven: every step `v` m/s along `yaw` (0: he stands), through his own `integrate`. Alert, but he
+     *  decides nothing. Short runs only: he does not look after the player. */
+    const drive = (w: World, r: WandererActor, from: Vec3, yaw: number, v: number, each: () => void, before?: () => void) => {
+      const legs = r as unknown as { combat: () => void; wish: { x: number; z: number } };
+      let go = 0;
+      legs.combat = () => void (legs.wish = { x: Math.sin(yaw) * go, z: Math.cos(yaw) * go });
+      r.notice(w.ctx(), { ...w.player.pos }, 'group');
+      w.run(0.5); // (past his start as he notices the player)
+      Object.assign(r.pos, { x: from.x, z: from.z });
+      Object.assign(r.vel, { x: 0, y: 0, z: 0 });
+      go = v;
+      w.run(2, () => {
+        before?.();
+        return w.input();
+      }, each);
+    };
+    /** Another group's man at his post, who never stirs. */
+    const other = (at: Vec3) => ({ id: 90, kind: 'ninja', pos: at, yaw: 0, groupId: 77 }) as EnemySpawn;
+    const beside = (his: EnemySpawn, at: Vec3, player: Vec3) => {
+      const lv = flatLevel();
+      const w = mk([his, other(at)], player, { ...lv, spawns: { ...lv.spawns, enemies: [other(at)] } });
+      (w.enemies[1] as unknown as { update: () => void }).update = () => {};
+      manyHearts(w);
+      return w;
+    };
+    it('the inner corner of an L-shaped ground: never outside it on any step, at a walk and at a sprint, a wall in his way or not', () => {
+      const yard = [box3(-20, -1, -20, 20, 5, 0), box3(-20, -1, 0, 0, 5, 20)]; // the corner at (0, 0), x > 0 and z > 0 is not his
+      const inside = (q: Vec3) => yard.some((b) => q.x >= b.min.x && q.x <= b.max.x && q.z >= b.min.z && q.z <= b.max.z);
+      const wall = solid(box3(-4, 0, -1.4, 6, 4, -0.395)); // its face just short of the corner: from the arm beyond it z is blocked
+      const to = (x: number, z: number) => Math.atan2(x, z);
+      for (const [name, from, yaw, solids] of [
+        ['along the first arm', P(-3, -0.05), to(10, 1), []],
+        ['along the second arm', P(-0.05, 3), to(1, -10), []],
+        ['diagonally from inside', P(-2.1, -2.1), to(1, 1), []],
+        ['across it, from the second arm to the first', P(-2, 1), to(2, -1), []],
+        ['across it, from the first arm to the second', P(1, -2), to(-1, 2), []],
+        ['from the second arm, z blocked by a wall', P(-2, 0.01), to(4, -3), [wall]],
+      ] as const)
+        for (const v of [W.walkSpeed, W.chase.speed])
+          for (const shift of [0, 0.03, 0.07, 0.11, 0.17]) {
+            const w = mk([{ ...ronin(50, P(-10, -10), 0), ground: yard } as EnemySpawn], P(-15, -5), flatLevel([...solids]), false);
+            const r = w.r[0];
+            let near = Infinity;
+            const at = P(from.x - Math.sin(yaw) * shift, solids.length ? from.z : from.z - Math.cos(yaw) * shift);
+            drive(w, r, at, yaw, v, () => {
+              expect(inside(r.pos), `${name}, ${v} m/s, ${shift}: at ${r.pos.x.toFixed(3)}, ${r.pos.z.toFixed(3)}`).toBe(true);
+              near = Math.min(near, Math.hypot(r.pos.x, r.pos.z));
+            });
+            expect(near, `${name}, ${v} m/s: he came to the corner`).toBeLessThan(1);
+          }
+    });
+    it('a body that leans on him does not push him off his ground', () => {
+      const w = mk([{ ...ronin(50, P(0, 0), 0), ground: [box3(-20, -1, -20, 20, 5, 10)] } as EnemySpawn], P(0, 5), undefined, false);
+      const r = w.r[0];
+      drive(w, r, P(0, 9.99), 0, 0, () => expect(r.pos.z).toBeLessThanOrEqual(10), () => void Object.assign(w.player.pos, { x: 0, z: r.pos.z - 0.5 }));
+    });
+    it("a grazing pass along another group's 16 m: never inside it, at a walk and at a sprint", () => {
+      for (const v of [W.walkSpeed, W.chase.speed])
+        for (const x of [15.5, 15.7, 15.9, 15.99, 16])
+          for (const slant of [-0.1, 0, 0.1]) {
+            const w = beside(ronin(50, P(24, 0), 0), P(0, 0), P(30, -4));
+            const r = w.r[0];
+            const from = P(x, -4.5);
+            if (Math.hypot(from.x, from.z) < 16) from.x = Math.sqrt(16.01 ** 2 - 4.5 ** 2);
+            let near = Infinity;
+            drive(w, r, from, slant, v, () => {
+              near = Math.min(near, Math.hypot(r.pos.x, r.pos.z));
+              expect(near, `from x ${from.x.toFixed(2)}, ${v} m/s, slant ${slant}`).toBeGreaterThanOrEqual(16);
+            });
+            expect(near).toBeLessThan(18);
+          }
+    });
+    it("a post 10 m from another group's: he stands at home, fights, comes home again, and is never nearer to that post than home is", () => {
+      const w = beside(ronin(50, P(0, 0)), P(0, 10), P(0, -40));
+      const r = w.r[0];
+      let near = Infinity;
+      const each = () => void (near = Math.min(near, Math.hypot(r.pos.x, r.pos.z - 10)));
+      w.run(1, undefined, each);
+      expect(Math.hypot(r.pos.x, r.pos.z), 'at home').toBeLessThan(0.4);
+      Object.assign(w.player.pos, { x: 0, y: 0.01, z: -6 });
+      r.notice(w.ctx(), { ...w.player.pos }, 'group');
+      w.run(20, undefined, each);
+      expect(r.stats.draws + r.stats.cuts, 'he fights').toBeGreaterThan(0);
+      // the player beside that post, off his ground
+      const lure = () => {
+        Object.assign(w.player.pos, { x: 4, z: 5 });
+        return w.input();
+      };
+      w.run(6, lure, each);
+      const home = until(w, () => {
+        each();
+        return Math.hypot(r.pos.x, r.pos.z) < 0.7;
+      }, 30, lure);
+      expect(home, 'home again').toBe(true);
+      expect(near).toBeGreaterThanOrEqual(10 - 0.01);
+    });
+    /** The player stands at `at` whatever happens, his eyes on the ronin, and from 1.5 s on throws twice a second, a shuriken and Fire in turn. */
+    const besiege = (w: World, r: WandererActor, at: Vec3, seconds: number) => {
+      w.player.grantAbility?.('fire');
+      manyHearts(w);
+      w.alertAll();
+      const hp = r.hp();
+      for (let n = 0; n < seconds * 60; n++) {
+        Object.assign(w.player.pos, { x: at.x, z: at.z });
+        const a = yawToward(w.player.pos, r.pos);
+        w.setCamera(a);
+        const verb = (n / 30) % 2 === 1 ? 'throw' : 'ability2';
+        const i = n >= 90 && n % 30 === 0 ? w.input([verb], [verb]) : w.input();
+        i.cameraPos = { x: at.x - Math.sin(a) * 3, y: w.player.pos.y + 1.6, z: at.z - Math.cos(a) * 3 };
+        w.step(i);
+      }
+      return { lost: hp - r.hp(), hits: hurts(w).filter((e) => e.p.attackerId === r.id).length };
+    };
+    it('no free damage: he stands at the edge of his ground, the player 2.3 m outside it with shurikens and Fire for a minute: 20 stands', () => {
+      let worst = 0;
+      let turned = 0;
+      for (let s = 0; s < 20; s++) {
+        const a = (s / 20) * Math.PI * 2;
+        const at = (m: number) => P(Math.sin(a) * m, Math.cos(a) * m);
+        const w = mk([ronin(50 + s * 7, P(0, 0), a)], at(32.3), undefined, false);
+        const r = w.r[0];
+        Object.assign(r.pos, { x: at(29.4).x, z: at(29.4).z });
+        worst = Math.max(worst, besiege(w, r, at(32.3), 60).lost);
+        turned += r.stats.blocks;
+      }
+      console.log(`2.3 m outside his edge: ${worst} health at worst in a minute, ${turned} throws turned aside`);
+      expect(turned, 'the throws did reach him').toBeGreaterThan(20);
+      expect(worst).toBe(0);
+    }, 120_000);
+    it('no free damage at any distance from the edge: either he loses nothing or he hits the player', () => {
+      for (const out of [0.5, 1, 1.5, 1.8, 2, 2.2, 2.4]) {
+        const w = mk([{ ...ronin(50, P(0, 0), 0), ground: [box3(-20, -1, -20, 20, 5, 10)] } as EnemySpawn], P(0, 10 + out), undefined, false);
+        const r = w.r[0];
+        Object.assign(r.pos, { x: 0, z: 9.7 });
+        const { lost, hits } = besiege(w, r, P(0, 10 + out), 60);
+        console.log(`${out} m outside: he lost ${lost} and hit the player ${hits} times`);
+        expect.soft(lost === 0 || hits > 0, `${out} m outside: lost ${lost}, hits ${hits}`).toBe(true);
+      }
+    }, 120_000);
+    it('the player turns berserk while he sprints after him: from the next step his guard is up, and a light swing at his front takes nothing', () => {
+      const { w, r } = flee(57, 10, ['forward'], { wide: true, seconds: 6, until: (r) => r.view().anim === 'sprint' });
+      expect(r.view().anim).toBe('sprint');
+      w.player.grantAbility?.('berserk');
+      let running = false;
+      let n = 0;
+      expect(until(w, () => w.player.view().berserk === true, 2, () => {
+        running = (r as unknown as { chase: unknown }).chase !== null;
+        return n++ % 4 === 1 ? w.input(['forward', 'ability1'], ['ability1']) : w.input(['forward']);
+      })).toBe(true);
+      expect(running, 'in the middle of the sprint').toBe(true);
+      for (let k = 0; k < 6; k++) {
+        w.step(w.input(['forward']));
+        expect(r.guard(), `step ${k + 1}`).toBe('deflect');
+      }
+      Object.assign(w.player.pos, { x: r.pos.x + Math.sin(r.yaw) * 1.6, z: r.pos.z + Math.cos(r.yaw) * 1.6 });
+      const hp = r.hp();
+      strike(w, r, 'swipe');
+      expect(r.hp()).toBe(hp);
     });
     it('changes nothing in a duel in which nobody runs away: the same step for step with and without it', () => {
       const fights: WandererActor[] = [];

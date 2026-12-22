@@ -30,6 +30,9 @@ export const WANDERER = {
   // range: the blade tip as Characters measured it (1.522 m ahead at 0.28 of the swing); in the lunge it reaches 1.49 m to
   // his right, past the hurt lane's 1.30 m, so nothing is hurt beyond the steel
   cut: { tell: 0.5, active: 0.1, recover: 0.7, recoverHit: 0.3, start: 2.4, stand: 1.4, stepIn: 0.8, stepSpeed: 4, range: 1.52, arcDeg: 120, damage: 1, knockback: 7 },
+  /** THE WHOLE WARNING MUST HAVE BEEN SEEN (the mechanics lead's ruling, 2026-12-22): s of the draw's and of the cut's tell he must
+   *  have been in the player's view, added up; short of it he holds the tell up to `hold` s longer, then takes the attack back. */
+  view: { draw: 0.75, cut: 0.45, hold: 0.4 },
   /** AN EXCHANGE ENDS WITH A LEAP BACK, guard up, to his draw's distance: when an opening has run its time or he has taken
    *  `blows` in it, a heavy or a spin counting for `heavyBlows` (a guard break's own blow not counted). Once, then he must
    *  attack before the next. Boxed in, he guards. */
