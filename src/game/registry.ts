@@ -24,6 +24,7 @@ import { InkPost } from '../render/ink';
 import { InkVfx } from '../render/vfx';
 import { InkWorldRenderer } from '../render/world';
 import { buildAscent, buildJourney } from '../world';
+import { SUMMER_TOWN, SUMMER_TOWN_ON, TOWN_HILLSIDE_ON } from '../world/journey/summerTown';
 import { makeTestLevel } from '../core/testLevel';
 import { InkHud } from '../ui';
 
@@ -46,6 +47,13 @@ export function chooseLevel(q: URLSearchParams): Level {
   if (q.has('test')) return makeTestLevel();
   const seed = Math.floor(Number(q.get('seed') ?? 1));
   const s = Number.isFinite(seed) && seed > 0 ? seed : 1;
+  // TRIAL (drop before main; the captain's yes, 2026-12-22): `?town=1` the walled village's rough version, both gateways open;
+  // `?town=shut` with plain bars in both, and the plain slab on the hillside by the falls camp
+  const town = q.get('town');
+  SUMMER_TOWN_ON.on = town === '1' || town === 'shut';
+  SUMMER_TOWN.shut.clear();
+  if (town === 'shut') SUMMER_TOWN.shut.add('main').add('exit');
+  TOWN_HILLSIDE_ON.on = town === 'shut';
   return levelOf(q) === 'journey' ? buildJourney(s) : buildAscent(s);
 }
 
