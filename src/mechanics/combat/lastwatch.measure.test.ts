@@ -24,7 +24,7 @@ import * as A from '../../world/ascent';
 import { alongYaw } from '../bandit/botkit';
 import { chestOf } from '../shared/targeting';
 import { decentBot, hintFor, type BenchEvent, type BotSense } from './bench';
-import { everyStrike, fighterBot, GameEye, onLaunch, onSeenLeap, senseFor, viewOf, type StrikeLog } from './fighter';
+import { everyStrike, fighterBot, GameEye, onLaunch, onSeenLeap, senseFor, viewOf, type Notice, type StrikeLog } from './fighter';
 import { PHANTOM_AI } from '../phantom/phantom';
 import { sees } from '../phantom/seen.testkit';
 // THE BUILT FORECOURT, exported from the level itself (rn/world-palace 2b328959, buildJourney(1)): every solid within
@@ -1092,7 +1092,7 @@ export function shrineRest(radius: number): { roseInRest: boolean; roseAfterM: n
     FC_SLIDE.on = keep;
   }
 }
-export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: number; policy?: PatioPolicy; at?: Vec3; reds?: Vec3[]; whites?: Vec3[]; whitesAwakeAtStart?: boolean; hold?: number; trace?: 'timeout' | 'search' | 'members' | 'hits' | 'outside'; idle?: number; alertReds?: boolean; noThrowNorth?: boolean; walkOnly?: boolean; back?: Vec3; fighter?: 'warning' | 'leap' | 'seen'; sightGate?: boolean; gates?: boolean }): PatioOut {
+export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: number; policy?: PatioPolicy; at?: Vec3; reds?: Vec3[]; whites?: Vec3[]; whitesAwakeAtStart?: boolean; hold?: number; trace?: 'timeout' | 'search' | 'members' | 'hits' | 'outside' | 'timeoutfine'; idle?: number; alertReds?: boolean; noThrowNorth?: boolean; walkOnly?: boolean; back?: Vec3; fighter?: 'warning' | 'leap' | 'seen' | (() => Notice); sightGate?: boolean; gates?: boolean }): PatioOut {
   const policy = o.policy ?? 'fighter';
   const reds = o.reds ?? (BUILT.on ? builtPosts().reds : PATIO_REDS);
   const whites = o.whites ?? (BUILT.on ? builtPosts().whites : PATIO_WHITES);
@@ -1153,7 +1153,7 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
     const oldBot = decentBot(hintFor())(new Rng(o.seed));
     // THE SHARED FIGHTER (fighter.ts), when asked for: the game's camera on every step, and an answer to portal strikes
     const eye = o.fighter ? new GameEye(sim.physics, player, Math.atan2(0 - player.pos.x, 22 - player.pos.z)) : null;
-    const shared = eye ? fighterBot({ eye, seed: o.seed, physics: sim.physics, view: viewOf(sim.actors.filter((a) => a.faction === 'enemy')), notice: o.fighter === 'leap' ? onLaunch : o.fighter === 'seen' ? onSeenLeap(sees) : everyStrike, ...(o.sightGate ? { sightGate: true } : {}) }) : null;
+    const shared = eye ? fighterBot({ eye, seed: o.seed, physics: sim.physics, view: viewOf(sim.actors.filter((a) => a.faction === 'enemy')), notice: typeof o.fighter === 'function' ? o.fighter() : o.fighter === 'leap' ? onLaunch : o.fighter === 'seen' ? onSeenLeap(sees) : everyStrike, ...(o.sightGate ? { sightGate: true } : {}) }) : null;
     const IDLE = emptyInput();
     const bot = (s: BotSense): InputState => (shared ? shared.decide(s) ?? IDLE : oldBot(s));
     const sense = shared ? senseFor : senseOf;
@@ -2027,7 +2027,7 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
         for (const fighter of (ENV.LW_NF ?? 'leap,warning').split(',') as ('leap' | 'warning' | 'seen')[])
           for (const [e, hp, k] of [['west', 7, 60], ['east', 7, 60], ['shrine', 7, 60], ['west', 5, 80], ['east', 5, 80], ['shrine', 5, 80]] as [Entry, number, number][]) {
             const rs = Array.from({ length: ENV.LW_SEEDS ? SEEDS : k }, (_, i) => patioRun({ mode: 'P1', entry: e, seed: i + 1, hp, fighter, gates: true, ...(ENV.LW_NFGATE ? { sightGate: true } : {}) }));
-            const st = rs.flatMap((r) => r.strikes), split = (kind: string) => { const q = st.filter((x) => x.kind === kind), h = q.filter((x) => x.hitAt !== null), why: Record<string, number> = {}; for (const x of h) why[x.why ?? '?'] = (why[x.why ?? '?'] ?? 0) + 1; return `${h.length} of ${q.length} ${kind} strikes landed ${JSON.stringify(why)}`; };
+            const st = rs.flatMap((r) => r.strikes), split = (kind: string) => { const q = st.filter((x) => x.kind === kind), h = q.filter((x) => x.hitAt !== null), why: Record<string, number> = {}; for (const x of h) why[x.why ?? '?'] = (why[x.why ?? '?'] ?? 0) + 1; const un = q.filter((x) => x.askedAt === null), dice = un.filter((x) => (x as unknown as { missed: boolean }).missed); return `${h.length} of ${q.length} ${kind} strikes landed ${JSON.stringify(why)}, ${un.length - dice.length} never answered though the dice let him (${un.filter((x) => x.hitAt !== null && !(x as unknown as { missed: boolean }).missed).length} of those landed), ${dice.length} missed by the dice, rolled a median ${f1(1000 * med(q.filter((x) => x.rolledAt !== null).map((x) => x.rolledAt! - x.landsAt)))} ms after the cut`; };
             const died = rs.flatMap((r, i) => (r.died ? [i + 1] : []));
             console.log(pLine(`nf rolls on the ${fighter}${ENV.LW_NFGATE ? ', fights only what he can see' : ''}, ${e}, ${hp} / 7`, rs) + ` | EARLY SPRINGS ${rs.filter((r) => r.spring).length}/${rs.length} | ${split('portal')}; ${split('windup')} | camera at most ${f1(Math.max(...rs.map((r) => r.eyeFar)))} m${died.length ? ` | DIED: seeds ${died.join(' ')}` : ''}`);
           }
