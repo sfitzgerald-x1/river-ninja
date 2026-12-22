@@ -124,6 +124,15 @@ describe('the hollow behind the graves', () => {
         } else if (y !== undefined) bad.note(`listed, but not changed: ${where}, ${was}`);
         if (y !== undefined && is !== y) bad.note(`not at the floor: ${where} is ${is}, the floor ${y}`);
       }
+      // (snow on its floor, as in the clearing; the rock's colour stays on what is steep)
+      const hf = new Heightfield(b);
+      const deg2 = (i: number) => hf.slopeDeg(b.originX + (i % b.cols) * b.cellSize, b.originZ + Math.floor(i / b.cols) * b.cellSize);
+      const paint = b.paint ?? [];
+      const flat = [...want.keys()].filter((i) => deg2(i) <= 35);
+      const rocky = flat.filter((i) => paint[i] === 2).length;
+      const steepSnow = [...want.keys()].filter((i) => deg2(i) > 35 && paint[i] !== 2).length;
+      if (rocky || steepSnow || !flat.length) bad.note(`its floor's colour: ${flat.length} flat vertices, ${rocky} of them rock; ${steepSnow} steep ones not rock`);
+      console.log(`RECESS seed ${seed} a: its floor: ${flat.length} vertices in the clearing's colour (${[...new Set(flat.map((i) => paint[i]))].join(', ')}), ${want.size - flat.length} steep ones rock; the clearing beside it ${[...new Set(LISTED.map(([z]) => paint[at(110, z)]))].join(', ')}`);
       console.log(`RECESS seed ${seed} a: ${changed} vertices lowered, by at most ${most.toFixed(1)} m; ${bad.n} faults`);
       expect(bad.texts).toEqual([]);
       expect(changed).toBe(34);
