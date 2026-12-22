@@ -176,7 +176,21 @@ const wait = (run: Run, s: number, until?: () => boolean): boolean => {
 };
 const at = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(2)}, ${p.z.toFixed(1)})`;
 const members = (run: Run, groups: number[]): Body[] => (run.sim.actors as Body[]).filter((a) => a.groupId !== undefined && groups.includes(a.groupId) && a.hp() > 0);
-const list = (as: Actor[]) => as.map((a) => `${a.id} ${at(a.pos)} ${a.awareness()}`).join(', ');
+/** a white that rose and withdrew, having no place to reach him from: out of sight, not hittable, still counted by its gate */
+const withdrawn = (a: Actor): boolean => !!(a as unknown as { withdrawn?(): boolean }).withdrawn?.();
+const list = (as: Actor[]) => as.map((a) => `${a.id} ${at(a.pos)} ${a.awareness()}${withdrawn(a) ? ', withdrawn' : ''}`).join(', ');
+/** gone home: asleep again, and not merely withdrawn until it has a place */
+const asleep = (a: Actor): boolean => a.awareness() === 'unaware' && !withdrawn(a);
+/** A group's `ambush` cues, told apart: its rising, and the returns of a member that had withdrawn (contract: a return cues again, and is
+ *  no new rising). A later cue with nobody withdrawn the step before is a second rising, and `rises` counts it. */
+function cuesOf(run: Run, group: number): { rises: number; returns: number } {
+  const n = { rises: 0, returns: 0 };
+  let away = false;
+  const pin = run.pin;
+  run.pin = () => { pin?.(); away = members(run, [group]).some(withdrawn); };
+  run.sim.events.on('ambush', (e) => { if (e.groupId === group) { if (n.rises && (away || members(run, [group]).some(withdrawn))) n.returns++; else n.rises++; } });
+  return n;
+}
 const spawnedIn = (run: Run, groups: number[]) => run.L.spawns.enemies.filter((e) => groups.includes(e.groupId)).length;
 
 /** Drive him along the way from where he is. The driver's own failure is the step's. */
@@ -493,7 +507,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
       //  would go home after a second, as they should)
       const box = L.spawns.enemies.find((e) => c.second.includes(e.groupId))!.ambush!.leash!;
       let knocked = 0, far = 0;
-      const home = () => members(run, c.second).filter((a) => a.awareness() === 'unaware');
+      const home = () => members(run, c.second).filter(asleep);
       const hold = () => {
         far = Math.max(far, Math.hypot(run.player.pos.x - from.x, run.player.pos.z - from.z));
         if (inXZ(run.player.pos, box)) return;
@@ -668,12 +682,13 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
       bad('two seconds later');
       if (shown.length) console.log(`WALK KEPT RED ${name}: ${trace.slice(-14).join(' | ')}`);
       expect(shown).toEqual([]);
-      // the last red falls, with him where he is: they come, with one cue
+      // the last red falls, with him where he is: they come, with one cue (a later one may only be a withdrawn white's return)
       run.pin = null;
+      const rising = cuesOf(run, gid);
       slay(run, [first], `${name}: the last red`);
       const t0 = run.sim.time;
       expect(wait(run, 4, () => whites.every((a) => a.awareness() !== 'unaware' && (a.view().presence ?? 1) > 0)), `${name}: 4 s after the last red: ${list(whites)}`).toBe(true);
-      expect(cues.length, 'one cue').toBe(1);
+      expect(rising.rises, `one cue for the rising (cues at ${cues.map((t) => t.toFixed(2)).join(', ')} s)`).toBe(1);
       console.log(`WALK UNSEEN ${name} (${gid}): ${whites.length} whites, untouched and unwoken; he passed within ${nearest.toFixed(2)} m of a post's middle; all in sight ${(run.sim.time - t0).toFixed(2)} s after the last red fell`);
     });
 
@@ -711,8 +726,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     step(`${gap ? 'KNOWN GAP, only once he walks toward the doors: ' : ''}the forecourt, pressed against the hall's wall at x ${x}, as the second red dies: the whites rise and stay out`, [GARRISON, GATES, RISE, WALL], () => {
       const L = copy(), run = start(L, atTheGateBox(L), 0, { spawns: L.spawns.enemies.filter((e) => e.groupId === 513 || e.groupId === 514) });
       comeTo(run, ground(L, x, 933.6, 78.5));
-      let cues = 0;
-      run.sim.events.on('ambush', (e) => void (e.groupId === 514 && cues++));
+      const cues = cuesOf(run, 514);
       const press = (s: number, until?: () => boolean): boolean => {
         for (let n = Math.round(s / FIXED_DT); n > 0; n--) {
           if (until?.()) return true;
@@ -755,20 +769,21 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
         expect(all, `on to ${at(run.player.pos)} (${r.failure ?? 'arrived'}), ${off().toFixed(1)} m from the trigger's middle: ${list(members(run, [514]))}`).toBeGreaterThanOrEqual(0);
         expect(back, 'metres he had to walk back').toBeLessThan(0.05);
         expect(all - inside, 'seconds from his first step inside the 14 m to all three up').toBeLessThanOrEqual(0.1);
-        expect(cues, 'one cue').toBe(1);
-        const from = all, still3 = () => members(run, [514]).filter((q) => q.awareness() === 'unaware');
+        expect(cues.rises, 'one cue for the rising').toBe(1);
+        const from = all, still3 = () => members(run, [514]).filter(asleep);
         wait(run, 1);
         expect(wait(run, 10, () => still3().length > 0), `gone home: ${list(still3())}`).toBe(false);
-        console.log(`WALK WALL x ${x} [KNOWN GAP]: down for 3 s with him pressed at z ${pressed.toFixed(2)}; all three up ${(all - inside).toFixed(2)} s after he came inside ${a.radius} m, ${(from - t0 - 3).toFixed(2)} s after he set off, ${cues} cue; all still out 10 s on`);
+        console.log(`WALK WALL x ${x} [KNOWN GAP]: down for 3 s with him pressed at z ${pressed.toFixed(2)}; all three up ${(all - inside).toFixed(2)} s after he came inside ${a.radius} m, ${(from - t0 - 3).toFixed(2)} s after he set off, ${cues.rises} cue, ${cues.returns} returns; all still out 10 s on`);
         return;
       }
       expect(press(3, up), `at ${at(run.player.pos)}, 3 s after the second red: ${list(members(run, [514]))}`).toBe(true);
       const rose = run.sim.time - t0;
       press(1);
       let home = '';
-      press(10, () => { const down = members(run, [514]).filter((a) => a.awareness() === 'unaware'); if (down.length) home = `${list(down)}, ${(run.sim.time - t0).toFixed(1)} s after the second red`; return !!home; });
+      press(10, () => { const down = members(run, [514]).filter(asleep); if (down.length) home = `${list(down)}, ${(run.sim.time - t0).toFixed(1)} s after the second red`; return !!home; });
       console.log(`WALK WALL x ${x}: pressed at z ${pressed.toFixed(2)}; the whites rise after ${rose.toFixed(2)} s; ${home ? `GONE HOME: ${home}` : 'all still out 10 s on'}`);
       expect(home, 'a white went home with him against the wall').toBe('');
+      expect(cues.rises, 'one cue for the rising').toBe(1);
     });
 
   // A SHRINE IS A REST (the lead's rule): he resumes there as after a death, with every squad ahead alive and the stair's heavy (509)

@@ -34,12 +34,13 @@ const BUILT = buildJourney(1);
 const BEATEN = new Set([500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 513, 514]);
 const at = (p: B) => `(${p.x.toFixed(1)}, ${p.y.toFixed(2)}, ${p.z.toFixed(1)})`;
 
-function walkIn(seed: number, hearts: number) {
+/** the built journey, wired as the game wires it, every gate lifted, with the player at `from` */
+function wired(from: (ph: PhysicsWorld) => { x: number; y: number; z: number }, hearts: number, hp: number, edit?: (L: B) => void) {
   const L = structuredClone(BUILT) as B, fort = L.forts.find((f: B) => L.spawns.enemies.some((e: B) => e.id === f.bossSpawnId && (e.boss ?? 'shogun') === 'shogun'));
-  const spawn = L.spawns.enemies.find((e: B) => e.id === fort.bossSpawnId), rng = new Rng(0x7e11 + seed * 6113), notes: string[] = [];
-  const x0 = rng.range(-9, 9), z0 = rng.range(929.4, 932.6), pause = rng.range(0, 1.2);
+  const spawn = L.spawns.enemies.find((e: B) => e.id === fort.bossSpawnId), notes: string[] = [];
+  edit?.(L);
   const ph = new PhysicsWorld(L);
-  L.spawns.player = { x: x0, y: ph.groundHeight(x0, z0, 79).y, z: z0 };
+  L.spawns.player = from(ph);
   L.spawns.playerYaw = 0;
   const sim = new Sim(L, { activation: true }) as B;
   const barred = new BarredGates(sim, { opened: L.barredGates.map((g: B) => g.id), warn: (m) => notes.push(m) });
@@ -47,7 +48,7 @@ function walkIn(seed: number, hearts: number) {
   barred.composeWith(() => gates.refresh());
   const player = components.createPlayer(sim, L) as B;
   player.health.max = hearts;
-  player.health.hp = 1;
+  player.health.hp = hp;
   const heal = new ThresholdHeal(L, sim.events, sim.physics), fights = new BossFights();
   const log: { type: string; p: B; time: number }[] = [];
   sim.events.onAny((type: string, p: B) => log.push({ type, p, time: sim.time }));
@@ -68,6 +69,12 @@ function walkIn(seed: number, hearts: number) {
     for (const a of others) if (a.awareness() !== 'unaware') joined.add(`${a.id} (group ${a.groupId}) ${a.awareness()} at ${at(a.pos)}`);
     return c;
   };
+  return { L, fort, spawn, sim, barred, gates, player, master, others, joined, fights, notes, log, step };
+}
+
+function walkIn(seed: number, hearts: number) {
+  const rng = new Rng(0x7e11 + seed * 6113), x0 = rng.range(-9, 9), z0 = rng.range(929.4, 932.6), pause = rng.range(0, 1.2);
+  const { L, fort, spawn, sim, player, master, others, joined, fights, notes, log, step } = wired((ph) => ({ x: x0, y: ph.groundHeight(x0, z0, 79).y, z: z0 }), hearts, 1);
   const go = (tx: number, tz: number, s: number, until: () => boolean) => {
     for (let n = 0; n < s / FIXED_DT && !until(); n++) {
       const p = player.pos, i = emptyInput(), yaw = yawOf({ x: tx - p.x, y: 0, z: tz - p.z });
@@ -157,6 +164,72 @@ describe('the Shogun on the palace level', () => {
     expect(r.fights.engaged.size).toBe(0);
     expect([r.master.hp(), r.master.maxHp()], 'whole again').toEqual([374, 374]);
     expect(Math.hypot(r.master.pos.x - r.spawn.pos.x, r.master.pos.z - r.spawn.pos.z), 'metres from his post').toBeLessThan(1);
+  });
+
+  // THE STAIR'S SQUAD (512) NEVER GETS IN WITH HIM (the lead): `guardBox` keeps its heavy and two blades on their stair. From the stair, all
+  // three awake and told where he is twice a second, he makes for the doors, walking or sprinting, and LEADS them: at every turn he waits
+  // up to 3 s for one of them to come within 3 m (run off at once and they lose him: nothing is tested). None of them is in the hall
+  // when the doors shut, none in the doors' sweep while they are open (a leaf's length to each side of the bar), none off its ground.
+  // (Measured on 99cd8b2c, before the boxes: led like this they stick at the stair's top, 17 m from the doors, so the hall and the sweep
+  //  stay clear with or without them; what shows the boxes at work is `off its ground`. CHASE_FREE=1 takes them away and still measures
+  //  against them: it must fail.)
+  const FREE = ENV.CHASE_FREE === '1', stair = (L: B) => L.spawns.enemies.filter((e: B) => e.groupId === 512), GUARDED = [512, 519].every((g) => { const m = BUILT.spawns.enemies.filter((e) => e.groupId === g); return m.length > 0 && m.every((e: B) => !!e.guardBox); });
+  const CHASES = 'from the stair with its squad after him, straight to the doors, 20 times: none of them in with him, none in the doors’ sweep';
+  if (!GUARDED && !FREE) it.todo(`${CHASES} — WAITS FOR guardBox on 512 and 519`);
+  else it(CHASES, { timeout: 900_000 }, () => {
+    const bad: string[] = [], said: string[] = [], N = Number(ENV.CHASES ?? 20);
+    for (let seed = 1; seed <= N; seed++) {
+      const rng = new Rng(0x51a1 + seed * 7717), x0 = rng.range(-26.4, -23.6), z0 = rng.range(920.5, 923.5), sprint = seed % 2 === 0;
+      const r = wired((ph) => ({ x: x0, y: ph.groundHeight(x0, z0, 78).y, z: z0 }), 7, 7, (L) => { if (FREE) for (const e of stair(L)) delete e.guardBox; });
+      const squad = r.others.filter((a) => a.groupId === 512), box = new Map<number, B>(stair(BUILT).map((e: B) => [e.id, e.guardBox])), g = r.fort.gate, leaf = Math.max(g.max.x - g.min.x, g.max.z - g.min.z) / 2, hall = r.fort.courtyard;
+      expect(squad.length, 'the stair’s squad').toBe(3);
+      let n = 0, shut = -1, awake = 0, nearest = Infinity, led = -Infinity;
+      const inside = (a: B) => a.pos.x > hall.min.x && a.pos.x < hall.max.x && a.pos.z > hall.min.z && a.pos.z < hall.max.z, name = (a: B) => `run ${seed}: ${a.id} (${a.class ?? a.constructor.name})`;
+      r.sim.events.on('gate', (e: B) => { if (e.fortId === r.fort.id && e.closed && shut < 0) shut = r.sim.time; });
+      const tick = (i: InputState) => {
+        r.player.health.hp = 7; // (he is not to die on the way: where they get to is the question)
+        if (n++ % 30 === 0 && shut < 0) for (const a of squad) a.notice?.(r.sim.context(emptyInput(), FIXED_DT), { ...r.player.pos }, 'group');
+        r.step(i);
+        for (const a of squad) if (a.alive()) {
+          const b = a.bounds(), was = bad.length, d = Math.max(g.min.z - b.max.z, b.min.z - g.max.z, g.min.x - b.max.x, b.min.x - g.max.x);
+          if (a.awareness() === 'alert') awake++;
+          nearest = Math.min(nearest, d);
+          if (bad.some((t) => t.startsWith(name(a)))) continue;
+          if (inside(a)) bad.push(`${name(a)} is in the hall at ${at(a.pos)}, the doors ${shut < 0 ? 'open' : 'shut'}`);
+          else if (d < leaf && shut < 0) bad.push(`${name(a)} is in the doors' sweep at ${at(a.pos)}`);
+          const q = box.get(a.id);
+          if (was === bad.length && q && (a.pos.x < q.min.x - 1e-6 || a.pos.x > q.max.x + 1e-6 || a.pos.z < q.min.z - 1e-6 || a.pos.z > q.max.z + 1e-6)) bad.push(`${name(a)} is off its ground at ${at(a.pos)}`);
+        }
+      };
+      for (let k = 0; k < 20 + (seed % 5) * 12; k++) tick(emptyInput());
+      for (const [tx, tz] of [[-25, 912.6], [-20.6, 910.5], [-8, 922], [0, 931], [0, 938], [0, 945]])
+        for (let k = 0; k < 8 / FIXED_DT; k++) {
+          const p = r.player.pos, i = emptyInput(), yaw = yawOf({ x: tx - p.x, y: 0, z: tz - p.z });
+          if (Math.hypot(tx - p.x, tz - p.z) < 0.7) break;
+          i.down.forward = true;
+          if (sprint) i.down.sprint = true;
+          i.move = { x: 0, y: 1 };
+          i.cameraYaw = yaw;
+          i.cameraPos = { x: p.x - 5 * Math.sin(yaw), y: p.y + 2.2, z: p.z - 5 * Math.cos(yaw) };
+          i.aimDir = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
+          tick(i);
+          // (at the turn, and in front of the doors: he lets them come up)
+          if (Math.hypot(tx - r.player.pos.x, tz - r.player.pos.z) < 0.7 && tz < 935) {
+            const close = () => squad.some((a) => a.alive() && Math.hypot(a.pos.x - r.player.pos.x, a.pos.z - r.player.pos.z) < 3);
+            for (let q = 0; q < 3 / FIXED_DT && !close(); q++) tick(emptyInput());
+            if (close()) led = Math.max(led, r.player.pos.z);
+          }
+        }
+      const there = at(r.player.pos), t0 = r.log.find((e) => e.type === 'bossEngaged')?.time ?? -1;
+      for (let k = 0; k < 12 / FIXED_DT && shut < 0; k++) tick(emptyInput());
+      for (let k = 0; k < 1 / FIXED_DT; k++) tick(emptyInput());
+      if (t0 < 0) bad.push(`run ${seed}: the Shogun never woke, with him at ${there}`);
+      else if (shut < 0) bad.push(`run ${seed}: the doors never shut, with him at ${there}`);
+      if (!awake) bad.push(`run ${seed}: the squad never woke`);
+      said.push(`${shut < 0 ? '-' : (shut - t0).toFixed(2)}/${nearest.toFixed(1)}${FREE ? ` (with him as far as z ${led.toFixed(0)}; at the end ${squad.map((a) => `${a.id} ${at(a.pos)} ${a.awareness()}`).join(', ')})` : ''}`);
+    }
+    console.log(`SHOGUN CHASE${FREE ? ' [no guard boxes]' : ''}: ${N} runs, seconds from his waking to the doors shut / the squad's nearest to the doors in metres: ${said.join(' ')}; ${bad.length} faults${bad.length ? `: ${bad.slice(0, 12).join(' | ')}` : ''}`);
+    expect(bad).toEqual([]);
   });
 
   const med = (a: number[]) => { const q = [...a].sort((m, n) => m - n); return q.length ? (q.length % 2 ? q[(q.length - 1) / 2] : (q[q.length / 2 - 1] + q[q.length / 2]) / 2) : NaN; };

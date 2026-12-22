@@ -27,6 +27,18 @@ const EXEMPT: Record<string, Record<number, number>> = {
   '115→91': { 1: 192, 2: 192, 3: 192 },
   // (seed 3 only: rampart archer 114 sees one point of group 13's posts — bandits 119 / 120 — exempt by name with the others)
   '114→13': { 1: 0, 2: 0, 3: 1 },
+  // THE PALACE's ARCHERS — EXEMPT BY NAME (the Mechanics Lead's ruling 8491bd51), pinned per seed. The Arrow Walk's 3012 / 3013
+  // are posted to shoot into the lane's own fight (its reds are group 503): 60 fights, no death at 7 hearts and half a heart
+  // lost to them on average; and each sees 3 points of the drill yard's floor (group 502's circle) over the gatehouse.
+  '3012→503': { 1: 139, 2: 139, 3: 139 },
+  '3013→503': { 1: 89, 2: 89, 3: 89 },
+  '3012→502': { 1: 3, 2: 3, 3: 3 },
+  '3013→502': { 1: 3, 2: 3, 3: 3 },
+  // 3014 on the garden's pagoda is SILENT today: he stands inside the white assassins' own box (507's `leash`), where the
+  // no-draw rule holds his fire. Revisit these three when the windowed archer lands.
+  '3014→506': { 1: 147, 2: 147, 3: 147 },
+  '3014→507': { 1: 20, 2: 20, 3: 20 },
+  '3014→502': { 1: 2, 2: 2, 3: 2 },
 };
 /** NAMED PENDING EXCEPTIONS — PENDING THE MECHANICS LEAD's RULING (exempt by name or regrouped; not this branch's to fix), each
  *  pinned per seed at today's seen points: group 4's terrace archers 124 / 125 over group 3's bandits 121–123 (awaiting the

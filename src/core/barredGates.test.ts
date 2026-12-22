@@ -364,6 +364,32 @@ describe('never softlocked: a gate cannot stay shut with nobody reachable holdin
 });
 
 describe('never free for waiting', () => {
+  it('withdrawn for want of a place: resting where they cannot reach him never opens the gate, and the cell opens it again once nobody is', () => {
+    const r = rig(cellLevel());
+    r.a.life = 0;
+    r.b.pos = { ...IN_CELL }; // no way on foot between the two, so only the last clock keeps the gate
+    let away = true;
+    (r.b as unknown as { withdrawn: () => boolean }).withdrawn = () => away;
+    r.run(200);
+    expect(r.shut()).toBe(true);
+    r.run(STALL_OPEN_S * 5);
+    expect(r.shut()).toBe(true);
+    away = false; // back in the fight, still cut off from him: the rule that lets him out runs as before
+    r.run(STALL_OPEN_S - 1);
+    expect(r.shut()).toBe(true);
+    r.run(1.2);
+    expect(r.shut()).toBe(false);
+    // and one that dies withdrawn holds nothing
+    const s = rig(cellLevel());
+    s.a.life = 0;
+    s.b.pos = { ...IN_CELL };
+    (s.b as unknown as { withdrawn: () => boolean }).withdrawn = () => true;
+    s.run(200);
+    s.b.life = 0;
+    s.run(LIFT_CLEAR_S + 0.1);
+    expect(s.shut()).toBe(false);
+  });
+
   it('the clocks pause while he is outside, above or dead, restart on a respawn, and an attack restarts the last one', () => {
     const r = rig(cellLevel());
     r.a.life = 0;

@@ -39,6 +39,24 @@ describe('resume shrines', () => {
         const q = shrineResumeProblems(l).join('\n');
         z0.min.x = x0;
         expect(q).toMatch(/an activation zone \(x 17…31[^)]*\) reaches into fort 1's box/);
+        if (name === 'the journey') {
+          // the palace's Forecourt shrine alone may stand 1.5 m from its wall: the same spot under another shrine's name fails
+          const fc = l.checkpoints.find((c) => c.name === 'Forecourt shrine')!;
+          fc.name = 'Garden gate shrine';
+          const n = shrineResumeProblems(l).join('\n');
+          fc.name = 'Forecourt shrine';
+          expect(n).toMatch(/Garden gate shrine[^\n]*not on open ground[^\n]*1\.59 m away/);
+          // and the wider search (70 m) still finds a zone with no way back: the Garden gate's, moved up onto the outer curtain (a
+          // sheer wall 18 m over the ground, 40 m of its top with nothing beside it)
+          const gg = l.checkpoints.find((c) => c.name === 'Garden gate shrine')!;
+          const top = l.solids.find((s) => s.tag === 'curtain' && s.box.min.x < 40 && s.box.max.x > 50)!.box;
+          const was = gg.activateZones;
+          gg.activateZones = [{ min: { x: 45, y: top.max.y - 0.5, z: top.min.z + 0.5 }, max: { x: 49, y: top.max.y + 3, z: top.max.z - 0.5 } }];
+          const w = shrineResumeProblems(l).join('\n');
+          gg.activateZones = was;
+          expect(w).toMatch(/Garden gate shrine[^\n]*not walkable from its activation zone/);
+          expect(shrineResumeProblems(l)).toEqual([]);
+        }
         // (the archer exception is the Fort shrine's ALONE: the same stand under any other shrine's name fails on fort 1's post archer)
         const phys = new PhysicsWorld(l);
         const ch = ascentMainLine();

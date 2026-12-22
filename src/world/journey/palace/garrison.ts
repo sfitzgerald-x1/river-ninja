@@ -117,6 +117,16 @@ export const RISERS: Readonly<Record<number, { at: [number, number, number]; rad
   517: { at: [41, 78, 935], radius: 27, armAfter: [516], leash: box3(22, 77.5, 916, 60, 81, 954), unseen: true },
 };
 
+/** THE GUARD BOXES: squads that keep to their own ground, whatever is done to them (`EnemySpawn.guardBox`: the body's centre).
+ *  512 never leaves the last stairwell (x -22.6 keeps every body out of the forecourt, so none is shut in with the Shogun);
+ *  519 never leaves its yard (its heavy never stands in the last stair's doorway); its box runs north into the rock face that
+ *  closes the yard behind its lower strip (z 935). So an edge only ever stops a guard in a doorway (`guardBox.test.ts`).
+ *  (y is ignored by the rule.) */
+export const GUARD_BOXES: Readonly<Record<number, Box3>> = {
+  512: box3(-32, 60, 904.2, -22.6, 90, 933.8),
+  519: box3(-56.4, 60, 920.4, -34, 90, 940),
+};
+
 /** half-width of the footprint a post's feet are set by (the heavy's is the widest of the classes posted here) */
 const FOOT: Partial<Record<NinjaClass, number>> = { heavy: 0.5 };
 
@@ -129,10 +139,11 @@ function feet(ph: PhysicsWorld, p: GarrisonPost): { x: number; y: number; z: num
 }
 
 function spawnOf(ph: PhysicsWorld, p: GarrisonPost): EnemySpawn {
-  const a = RISERS[p.group];
+  const a = RISERS[p.group], g = GUARD_BOXES[p.group];
   return {
     id: p.id, leg: 4, kind: 'ninja', class: p.class, groupId: p.group, pos: feet(ph, p), yaw: p.yaw,
     ...(p.rest ? { rest: p.rest } : {}),
+    ...(g ? { guardBox: { min: { ...g.min }, max: { ...g.max } } } : {}),
     // (a fresh copy for every member: no two spawns share a record)
     ...(a ? { ambush: { at: { x: a.at[0], y: a.at[1], z: a.at[2] }, radius: a.radius, armAfter: [...a.armAfter], leash: { min: { ...a.leash.min }, max: { ...a.leash.max } }, ...(a.unseen ? { unseen: true } : {}) } } : {}),
   };
