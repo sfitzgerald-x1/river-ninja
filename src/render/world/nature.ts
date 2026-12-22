@@ -3,13 +3,13 @@ import { pack, type Sight } from '../ink/sight';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { createInkMaterial } from '../ink';
-import type { Stem } from './stems';
+import { SHADOW_LAYER, type Stem } from './stems';
 import type { Backdrop } from '../../core/contract';
 import { frost } from './snow';
 import { sprig } from './sprig';
 import { Range, forestReach, surveyView } from './range';
 import { FoliageFade, TREE_NEAR } from './foliageFade';
-import { crownCut, crownEnd, crownWidth, reduceCrown } from './crown';
+import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown } from './crown';
 import type { Heightfield } from '../../core/terrain';
 
 export interface Sapling {
@@ -35,9 +35,9 @@ export function cultivar(kind: Sapling['kind'], seed: number, height: number, ta
   return `Pine_${1 + h % 5}`;
 }
 
-type Part = { geometry: T.BufferGeometry; material: T.Material; reduced?: T.BufferGeometry };
+type Part = { geometry: T.BufferGeometry; material: T.Material; reduced?: T.BufferGeometry; shadow?: T.BufferGeometry };
 type Row = { matrix: T.Matrix4; anchor: T.Matrix4; stem: Stem; kind:Sapling['kind'] };
-type Batch = { rows: Row[]; near: T.InstancedMesh[]; mid: T.InstancedMesh[]; far?: T.InstancedMesh[] };
+type Batch = { rows: Row[]; near: T.InstancedMesh[]; mid: T.InstancedMesh[]; far?: T.InstancedMesh[]; shadow?: T.InstancedMesh[] };
 
 /** One file shares the bark and cutout textures across all variants.
  * Quantization inserts an offset and a scale at the parent node. Bake that once,
@@ -107,6 +107,7 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
   // bark material on conifers and leaders, which have no morph attribute.
   const grafts=new Map<string,ReturnType<typeof sprig>>();
   const reductions=new Map<T.BufferGeometry,T.BufferGeometry>();
+  const shadows=new Map<T.BufferGeometry,T.BufferGeometry>();
   const bark=new Map<T.Material,T.MeshLambertMaterial>();
   for(const [key,parts] of variants) if(/^(CherryBlossom|Maple|Summer)_/.test(key)) {
     const family=key.replace('Summer','Maple'), cherry=key.startsWith('Cherry');
@@ -129,7 +130,9 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
       ink.defines={...ink.defines,INK_CROWN_END:crownEnd,INK_CROWN_WIDTH:crownWidth};
       const reduced=reductions.get(geometry)??reduceCrown(geometry,!!material.alphaTest);
       reductions.set(geometry,reduced);
-      parts[i]={geometry,material:ink,reduced};
+      const shadow=shadows.get(geometry)??crownShadow(reduced);
+      shadows.set(geometry,shadow);
+      parts[i]={geometry,material:ink,reduced,shadow};
     }
   }
   // A few small trees end below head height. Join those boles to their
@@ -155,6 +158,7 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
       for (const part of parts) part.geometry.dispose();
     }
     for (const g of reductions.values()) g.dispose();
+    for (const g of shadows.values()) g.dispose();
     for (const m of seasonal) m.dispose();
     for (const m of surfaces.values()) m.dispose();
     for (const map of images) {
@@ -307,14 +311,20 @@ export class Forest {
     const barkDepth = new Map<T.Material, T.MeshDepthMaterial>();
     for (const [key, rows] of groups) {
       const parts = kit.variants.get(key)!;
-      const batch = (tier:'near'|'mid'|'far') => parts.map(({ geometry, material, reduced }) => {
-        const mesh = new T.InstancedMesh(tier==='far' ? reduced! : geometry, material, rows.length);
+      // Grafts use two visible tiers plus a light-only batch instead of
+      // sending the whole 63 m caster disc through both full-detail passes.
+      const separate=parts.every(p=>p.shadow && p.reduced);
+      const batch = (tier:'near'|'mid'|'far'|'shadow') => parts.map(({ geometry, material, reduced, shadow }) => {
+        const shape=tier==='shadow' ? shadow! : tier==='far' ? reduced! : geometry;
+        const mesh = new T.InstancedMesh(shape, material, rows.length);
         mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
         mesh.name = `${key}-${tier}`;
         // Alpha-tested foliage only. Trunk, branch and leader geometry stays solid.
         if(tier==='near'&&material.alphaTest) sight?.instances(mesh,rows.filter(row=>!row.stem.collidable).map(row=>row.matrix));
         mesh.visible = false; mesh.count = 0;
-        mesh.castShadow = mesh.receiveShadow = tier==='near';
+        mesh.receiveShadow = tier==='near' || (separate && tier==='far');
+        mesh.castShadow = separate ? tier==='shadow' : tier==='near';
+        if(tier==='shadow') mesh.layers.set(SHADOW_LAYER);
         if (mesh.castShadow && !material.alphaTest) {
           let depth = barkDepth.get(material);
           if (!depth) {
@@ -329,7 +339,9 @@ export class Forest {
         this.meshes.push(mesh);
         return mesh;
       });
-      const group={rows,near:batch('near'),mid:batch('mid'),far:parts.every(p=>p.reduced)?batch('far'):undefined};
+      const near=batch('near');
+      const group={rows,near,mid:separate?near:batch('mid'),far:parts.every(p=>p.reduced)?batch('far'):undefined,
+        shadow:separate?batch('shadow'):undefined};
       this.batches.push(group);
       for(const row of rows) this.entries.add({row,batch:group},row.anchor.elements[12],row.anchor.elements[14]);
       for (const { stem, matrix } of rows) for (const { geometry } of parts) {
@@ -351,14 +363,21 @@ export class Forest {
     for (let i=0;i<this.meshes.length;i++) this.meshes[i].count=0;
     this.entries.pick(eye,survey);
     for (let i=0;i<this.entries.count;i++) {
-        const {row,batch:{near,mid,far}}=this.entries.nearby[i];
+        const {row,batch:{near,mid,far,shadow}}=this.entries.nearby[i];
         const {matrix,anchor,stem,kind}=row,e=anchor.elements;
         if(!survey && (e[12]-eye.x)**2+(e[14]-eye.z)**2>forestReach**2) continue;
         const d = (e[12]-eye.x)**2 + (e[13]-eye.y)**2 + (e[14]-eye.z)**2;
         if(kind==='pine' && d>horizon*horizon) continue;
-        if(!stem.visible && d>TREE_NEAR*TREE_NEAR) continue;
-        let meshes=d<=TREE_NEAR*TREE_NEAR ? near : mid;
-        if(far && meshes===mid) {
+        const casts=d<=TREE_NEAR*TREE_NEAR;
+        // A low sun can carry the shadow of a tree behind the camera into
+        // the shot. Only submit its proxy; paint follows the view frustum.
+        if(shadow && casts) for(let k=0;k<shadow.length;k++) {
+          const proxy=shadow[k];
+          proxy.setMatrixAt(proxy.count++,matrix);
+        }
+        if(!stem.visible && (shadow || !casts)) continue;
+        let meshes=casts ? near : mid;
+        if(far && (shadow || !casts)) {
           // Use the individual graft's origin and scale, as in the shader.
           const a=matrix.elements;
           const span=Math.max(1,(a[0]*a[0]+a[1]*a[1]+a[2]*a[2])/(crownWidth*crownWidth));
