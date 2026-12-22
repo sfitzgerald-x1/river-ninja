@@ -88,6 +88,9 @@ describe('the chop leap and the hop onto a slide-off top', () => {
         expect(onCap(w.sim.physics, b.pos, R, H)).toBe(false);
       } else {
         expect(since('land').length).toBe(1);
+        // his landing is its own pose at his full height, not the getting up from a seat (which puts the cleavers away)
+        expect(b.view().anim).toBe('land');
+        expect(b.view().height).toBe(H);
         expect(distXZ(since('land')[0].p.pos as Vec3, to)).toBeLessThan(0.01);
       }
     });

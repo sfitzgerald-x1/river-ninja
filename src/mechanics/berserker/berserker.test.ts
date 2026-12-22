@@ -182,6 +182,23 @@ describe('his three attacks', () => {
     expect([...seen].sort()).toEqual(['ran', 'refused']);
   });
 
+  it('a gate shut right against him as he starts: his first step goes nowhere, so the lane never lights and nobody is hurt; the wall stuns him', () => {
+    for (const gap of [0, 0.1]) {
+      const { w, b } = startAt('rush', 7);
+      // (never 6 m in one step: he would take that for a respawn and drop it)
+      until(w, () => w.events('groundTell').length > 0, 1, immortal(w, at(0, 0, 3)));
+      expect(w.events('groundTellLit')).toEqual([]);
+      // (the player squeezed in beside him: within his reach, had he run)
+      const face = b.pos.z - B.radius - 0.001 - gap;
+      w.sim.physics.addSolid(solid(-3, 0, face - 0.4, 3, 5, face, { tag: 'gate' }));
+      until(w, () => b.debug().action !== 'tell' && b.debug().action !== 'rush', 1, immortal(w, at(0.7, 0, b.pos.z)));
+      expect(b.debug().action).toBe('stun');
+      const tells = w.log.filter((e) => e.type.startsWith('groundTell')).map((e) => e.type);
+      expect(tells, `gap ${gap}`).toEqual(gap === 0 ? ['groundTell', 'groundTellCancel'] : ['groundTell', 'groundTellLit', 'groundTellEnd']);
+      if (gap === 0) expect(w.events('hit', (p) => p.targetId === w.player.id)).toEqual([]);
+    }
+  });
+
   it('a rush that grazes along a wall hurts only inside the lane he published', () => {
     let hits = 0;
     let misses = 0;

@@ -43,7 +43,7 @@ const deg = (d: number) => (d * Math.PI) / 180;
 export const BERSERKER_CHOP_REACH = B.chop.radius + BODY_SIZE.player.radius * Math.SQRT2;
 
 export type BerserkerAttack = 'rush' | 'chop' | 'combo';
-export type BerserkerAction = 'none' | 'tell' | 'rush' | 'leap' | 'swing' | 'retell' | 'recover' | 'stun' | 'hop' | 'hurt' | 'stagger' | 'down' | 'getUp' | 'standUp';
+export type BerserkerAction = 'none' | 'tell' | 'rush' | 'leap' | 'swing' | 'retell' | 'recover' | 'stun' | 'hop' | 'hurt' | 'stagger' | 'down' | 'getUp' | 'land' | 'standUp';
 
 export interface BerserkerDebug {
   awareness: Awareness;
@@ -1087,7 +1087,6 @@ export class BerserkerActor implements EnemyActor {
       this.endStrike(ctx, 'recover', B.rush.recover);
       return;
     }
-    this.lightWarning(); // he takes this step, so he can hurt from here on
     const start = { ...this.pos };
     const body: Body = { pos: this.pos, vel: { x: (f.x * step) / ctx.dt, y: -0.5, z: (f.z * step) / ctx.dt }, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, ctx.dt, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
@@ -1096,12 +1095,17 @@ export class BerserkerActor implements EnemyActor {
     // he never slides out of his lane: a glance off something hard ends the run where he last stood on the line
     const aside = Math.abs((this.pos.x - start.x) * f.z - (this.pos.z - start.z) * f.x);
     if (aside > 0.02) this.pos = { ...start };
+    const went = (this.pos.x - start.x) * f.x + (this.pos.z - start.z) * f.z;
+    // he can hurt from the first step that takes him anywhere: one blocked outright (a gate shut against him) never lights
+    // the lane, hurts nobody, and it is called off as he stops
+    if (went > 1e-3) this.lightWarning();
+    const running = this.groundWarning?.lit === true;
     this.vel = { x: (this.pos.x - start.x) / ctx.dt, y: 0, z: (this.pos.z - start.z) / ctx.dt };
     // BODY CONTACT: his footprint swept along this step (the King's rule)
     const reach = R + B.rush.contactMargin;
     const a = { x: start.x, y: start.y + 1, z: start.z };
     const b = { x: this.pos.x, y: this.pos.y + 1, z: this.pos.z };
-    for (const t of targetsInCapsule(ctx, a, b, reach + 0.6, hostileTo(this.faction))) {
+    for (const t of running ? targetsInCapsule(ctx, a, b, reach + 0.6, hostileTo(this.faction)) : []) {
       const tb = t.bounds();
       if (segmentDistXZ(start, this.pos, t.pos) > reach + (tb.max.x - tb.min.x) / 2 + 1e-6) continue;
       if (tb.max.y < this.pos.y - 0.05 || tb.min.y > this.pos.y + H || !this.inLane(t.pos) || !this.contact(ctx, t)) continue;
@@ -1112,7 +1116,6 @@ export class BerserkerActor implements EnemyActor {
       deliverHit(ctx, t, hit);
     }
     if (this.dead || this.action !== 'rush') return;
-    const went = (this.pos.x - start.x) * f.x + (this.pos.z - start.z) * f.z;
     if (went >= step * 0.5) return;
     // whatever tall thing stops him stuns him, square on or clipped at a shoulder (the King's rule)
     const wall = c.walls.find((w) => w.normal.x * f.x + w.normal.z * f.z < -0.05);
@@ -1226,7 +1229,7 @@ export class BerserkerActor implements EnemyActor {
     ctx.events.emit('land', { id: this.id, pos: { ...at }, impact: chop ? 12 : 8 });
     if (!chop) {
       this.prog = null;
-      this.setAction('standUp', AI.hopRecover);
+      this.setAction('land', AI.hopRecover);
       return;
     }
     this.lightWarning();
@@ -1575,7 +1578,7 @@ export class BerserkerActor implements EnemyActor {
     const p = ctx.player;
     if (!p || !this.admit(ctx) || this.dead) return false;
     this.becomeAlert(ctx, 'hit', p.pos);
-    if ((this.action !== 'none' && this.action !== 'standUp') || !this.mayOpen(ctx, this.partners(ctx))) return false;
+    if ((this.action !== 'none' && this.action !== 'standUp' && this.action !== 'land') || !this.mayOpen(ctx, this.partners(ctx))) return false;
     this.flourish = 0;
     this.yaw = yawToward(this.pos, p.pos);
     return this.start(ctx, a, p.pos);
