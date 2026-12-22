@@ -26,8 +26,8 @@ export const VALLEY_ROCK = {
   north: 750,
   profile: [83.2, 85.9, 89.3, 85.9, 83.2] as readonly number[],
   /** (`corner`: the hollows' stones, x z: found by a search over the shape for every place the real player could stand. The third number: so much lower than
-   *  the others. With all of them at one height a body on three stones in their middle had no way off but onto a stone as high as its own) */
-  corner: [[56.25, 704.5, 0.03], [56.25, 699.25, 0.03], [54, 698], [49.5, 702.25], [56.75, 705.5], [53, 699], [53, 701], [55, 703]] as [x: number, z: number, lower?: number][],
+   *  the others. With all of them at one height a body on four stones in their middle had no way off but onto a stone as high as its own: the long one's only other way was its north end, and there stands the fortress wall) */
+  corner: [[56.25, 704.5], [56.25, 699.25, 0.03], [54, 698], [49.5, 702.25], [56.75, 705.5], [53, 699], [53, 701], [55, 703, 0.03]] as [x: number, z: number, lower?: number][],
   cap: { half: 0.725, y0: 82, y1: 89.7, z1: 748.25, tag: 'rock-face-cap' },
 };
 
