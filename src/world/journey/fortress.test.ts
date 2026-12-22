@@ -14,6 +14,7 @@ import { driveRoute } from '../../poc/world/routeDriver';
 import { buildJourney } from '../ascent/journey';
 import { bodySurvey } from '../bodySurvey';
 import { loopRecords } from './forestLoop.testkit';
+import { FORTRESS_CAPS_OF } from '../fortressCap';
 import { COPINGS_OF } from './palace/copings';
 import { FORTRESS } from './fortress';
 import { lateBlockProblems } from './lateOrder';
@@ -40,9 +41,9 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
     const wallTop = () => ozDeep(FORTRESS.curtain, L).top;
     /** a slide-off cap lies over this ground: no place to stand, however level the ground under it */
     const capped = (x: number, z: number, y: number) => L.solids.some((s) => s.slideTop && x > s.box.min.x && x < s.box.max.x && z > s.box.min.z && z < s.box.max.z && s.box.min.y <= y && s.box.max.y > y + 0.1);
-    // (a wall under a coping — `palace/copings.ts` — is as high as before: its own box ends 0.3 m lower and the coping carries its top)
+    // (a wall under a coping — `palace/copings.ts`, and the outer wall's, `fortressCap.ts` — is as high as before: its own box ends 0.3 m lower and the coping carries its top)
     // (only a coping that slides him off: without its flag he could stand on it)
-    const caps = new Map([...(COPINGS_OF.get(L) ?? [])].flatMap(([cap, wall]) => {
+    const caps = new Map([...(COPINGS_OF.get(L) ?? []), ...(FORTRESS_CAPS_OF.get(L) ?? [])].flatMap(([cap, wall]) => {
       const c = L.solids.find((q) => q.id === cap);
       return c?.slideTop ? [[wall, c.box.max.y] as const] : [];
     }));
@@ -72,7 +73,7 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
       const runs = tag('curtain').sort((a, b) => a.box.min.x - b.box.min.x);
       const posts = tag('g0-gatehouse').sort((a, b) => a.box.min.x - b.box.min.x);
       const wg = tag('water-gate')[0];
-      for (const s of [...runs, ...posts, wg, ...tag('g0-gatehouse-lintel')]) expect(s.box.max.y).toBe(C.top);
+      for (const s of [...runs, ...posts, wg, ...tag('g0-gatehouse-lintel')]) expect(topOf(s)).toBe(C.top);
       // the line: run 0 | G0's post | (the door) | G0's post | run 1 | the water gate | run 2 — each butting the next
       expect(runs[0].box.max.x).toBeCloseTo(posts[0].box.min.x, 6);
       expect(posts[1].box.max.x).toBeCloseTo(runs[1].box.min.x, 6);

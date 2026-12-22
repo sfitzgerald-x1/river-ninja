@@ -124,7 +124,9 @@ class Range {
   }
 
   platform(x: number, y: number, z: number, w: number, d: number) {
-    this.add(panel, boards, x, y, z, w, d, 1, halfPi);
+    // The stone coping stays as the atlas fallback. Separate the boards in
+    // world space, like the snow print, well below the combat warnings.
+    this.add(panel, boards, x, y + .012, z, w, d, 1, halfPi);
     for (const s of sides) {
       const edge = z + s * d / 2, end = x + s * w / 2;
       this.add(box, black, x, y - .48, edge, w, .94, .19);
@@ -171,10 +173,7 @@ export function drillYard(solids: readonly Solid[], field: Heightfield) {
       range.platform(centre(s), max.y, depth(s), max.x - min.x, max.z - min.z);
     }
   }
-  // The dais cap and boards share the exact collision plane. Resolve the
-  // depth tie without lifting the player's floor or covering ground tells.
-  const material = new T.MeshBasicMaterial({ vertexColors: true, alphaTest: .42, side: T.DoubleSide,
-    polygonOffset: true, polygonOffsetUnits: -2, visible: false });
+  const material = new T.MeshBasicMaterial({ vertexColors: true, alphaTest: .42, side: T.DoubleSide, visible: false });
   const mesh = new T.Mesh(range.geometry(), material);
   mesh.name = 'Drill yard';
   const ready = new Promise<void>(resolve => {
