@@ -42,9 +42,9 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
 export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'sorcerer';
-// 'sorcerer' — a robed fire caster (user, 2026-12-22): rises and hovers, casts a small fan or ring of fire, then drops and
-//              must cool on the ground (CharacterView.exposed) before he can rise again. Light, no melee; any hit in the
-//              air knocks him down. Placed only after the Bandit King.
+// 'sorcerer' — a robed fire caster (user, 2026-12-22): takes off when he notices the player, flies for the whole fight, keeps
+//              his distance and casts a small fan or ring of fire. Light, no melee, out of the sword's reach: beaten with
+//              thrown weapons, which break his casts. Placed only after the Bandit King.
 // 'wisp' — a ghost ninja of the Hollow Ronin's fight (user, 2026-12-20: "wisp enemies, that are ghost ninjas - give them a
 //          bit of a unique design … They will spawn in the ronin fight and assist"). A runtime actor (never a level spawn,
 //          never counted as a kill): it RISES (marked on the ground first, AnimState 'rise') and drifts rather than walks;
@@ -1012,8 +1012,7 @@ export interface CharacterView {
   /** Phase of the current attack, when the producer knows it: renderers time anticipation / follow-through on it. */
   attackPhase?: 'startup' | 'active' | 'recovery';
   /** The Hollow Ronin's / Shogun's punish window right after a teleport (0.9 s / 0.7 s): normally hard to hit, he is
-   *  open while true. VFX/Characters cue it. Also the sorcerer's cool-down after a cast (2.0 s; 3.0 s when knocked out
-   *  of the air). Absent = false. */
+   *  open while true. VFX/Characters cue it. Absent = false. */
   exposed?: boolean;
   /** Seconds left in the current `exposed` window (recoveries included), when the producer knows it. Renderers drain
    *  their countdown from it. Absent = unknown: renderers show the window without a countdown. */

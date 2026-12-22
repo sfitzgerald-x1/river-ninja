@@ -16,30 +16,38 @@ import { fireReachFrom } from '../shared/firepath';
 import { hostileTo } from '../shared/hitbox';
 import { FIRE, MOVE } from '../shared/tuning';
 
-/** His numbers (the Mechanics Lead's frame, 2026-12-22; details proposed by this module until measured). */
+/** His numbers (the Mechanics Lead's second frame, 2026-12-22: "he should be able to fly at all times"). */
 export const SORCERER = {
-  hp: 32, // a red ninja has 40: one full three-swipe combo (34) or four shurikens (8 each)
-  // --- on the ground ---
-  keepMin: 8, // m he keeps from the player …
-  keepMax: 14,
-  castRange: 16, // … and the farthest he casts from
-  walkSpeed: 2.2,
-  moveSpeed: 5.5, // keeping his distance: slower than the player's run (8.5), so a runner catches him
-  // --- the loop: rise → charge → cast and drop → cool → rest ---
-  height: 2.5, // m his feet hover at (the Empress's)
-  minHeight: 1.5, // a ceiling lower than this over him: he does not cast there
-  rise: 0.4,
-  charge: 1.2, // the tell, as long as hers
-  cool: 2.0, // s on the ground, from the landing: THE OPENING
-  stun: 1.0, // s more, before the cooling, when a hit knocked him out of the air
-  rest: 1.5, // s after the cooling before he may rise again (× his own variance); he only walks through it
+  hp: 32, // a red ninja has 40: four shurikens (8 each), or two of the player's fire bolts (18)
+  // --- in the air for the whole fight ---
+  calmAloft: false as boolean, // THE FLAG: false = calm, he stands at his post and can be assassinated there; true = he hovers there too (then only a throw from hiding, at double damage, rewards stealth)
+  height: 7.2, // m from the ground under him to his feet: above the highest point any sword stroke reaches from a double jump (6.25 m, measured: sorcerer.test), by the Lead's ruling with room to spare
+  takeOff: 7, // m/s up: about 1 s to his height
+  keepMin: 15, // m (over the ground) he keeps from the player: from here the game's camera, as it stands, holds him whole in the frame at his height …
+  keepMax: 18, // … and well inside the throw's auto-target (24 m) and lock-on (30 m)
+  castRange: 22, // the farthest he casts from
+  drift: 2.4, // m/s between casts, while the distance suits him
+  fly: 9, // m/s backing away or closing up: a little faster than the player's run (8.5), slower than his sprint (12.5), and what a throw leads in full (COMBAT.throwLeadSpeedCap)
+  dart: { within: 8, speed: 18, reach: 13, every: 0.8 }, // a player this near (m) is left behind in one committed dart, past him if there is no room behind; s between darts
+  leash: 22, // m from his post: his own ground (see `Ground` in flight.ts for the lines he never crosses)
+  // --- his rhythm ---
+  charge: 1.2, // the tell, as long as the Empress's
+  release: 0.35, // the casting pose
+  rest: 3.0, // s at least from a cast to the next charge: the player's time to throw with no spell coming
+  ready: 1.0, // s from noticing the player to his first charge at the soonest
+  // --- struck ---
+  reel: 0.55, // s thrown about in the air by any hit (it breaks a charge) …
+  reelHard: 0.9, // … by a heavy one
+  shaken: 2.0, // s at least from a hit to his next charge
+  shove: 6, // m/s
   // --- spells ---
-  fan: { bolts: 3, spreadDeg: 40, speed: 14, gravity: 9, radius: 0.25, life: 2.2, damage: 1 },
-  ring: { outer: 2.2, closeTime: 0.5, thickness: 0.8, damage: 1, knockback: 2 }, // 2.2 m: left within the 1.2 s charge at the slowest gait (sneaking in dense growth, 2.0 m/s)
+  fan: { bolts: 3, spreadDeg: 40, speed: 14, gravity: 9, radius: 0.25, life: 2.6, damage: 1 },
+  ring: { outer: 2.0, closeTime: 0.5, thickness: 0.8, damage: 1, knockback: 2 }, // 2.0 m (the Lead's ruling): from its centre, 0.35 s after the mark, moving or rolling straight out gets clear; sneaking out is not promised (he has been seen)
   patch: { radius: 0.75, burn: 2.5, grace: 0.5, hurtHeight: 0.6 },
   // --- fairness ---
   shotSpacing: 0.8, // s between his fire's arrival and a squad-mate's shot (the squad's shot book)
-  viewHalfDeg: 45, // the fan starts only inside this half-angle of the player's camera
+  turnTail: 2.0, // s after a cast that he still holds his archer's turn
+  screenEdge: 0.96, // the fan starts only while his whole figure is inside this part of the player's screen
   shrineClear: 3, // m from a shrine to the edge of his burning ground
   passWidth: 1.5, // m of open ground that must stay beside a patch
 } as const;
@@ -52,6 +60,28 @@ export const RING_HALF = SORCERER.ring.thickness / 2 + FEET_REACH;
 const BOLT = { speed: SORCERER.fan.speed, gravity: SORCERER.fan.gravity, flatTime: 0, life: SORCERER.fan.life };
 /** Where the bolts leave him: his raised palm, above the feet. */
 export const PALM = 1.3;
+
+/**
+ * Is a body standing (or hovering) with its feet at `feet` WHOLE on the player's screen, and in his sight? From the step's
+ * own camera (position, look, field of view: 60° and 16:9 when the input does not say, as InputState documents).
+ */
+export function wholeOnScreen(ctx: SimContext, feet: Vec3, height: number): boolean {
+  const i = ctx.input;
+  const tanY = Math.tan((i.fovY ?? Math.PI / 3) / 2) * SORCERER.screenEdge;
+  const tanX = tanY * (i.aspect ?? 16 / 9);
+  const cp = Math.cos(i.cameraPitch);
+  const sp = Math.sin(i.cameraPitch);
+  const cy = Math.cos(i.cameraYaw);
+  const sy = Math.sin(i.cameraYaw);
+  const half = BODY_SIZE.ninja.radius;
+  for (const y of [0, height]) {
+    const d = { x: feet.x - i.cameraPos.x, y: feet.y + y - i.cameraPos.y, z: feet.z - i.cameraPos.z };
+    const flat = d.x * sy + d.z * cy; // along the look, over the ground
+    const depth = flat * cp + d.y * sp;
+    if (depth < 0.1 || Math.abs(-d.x * cy + d.z * sy) + half > depth * tanX || Math.abs(d.y * cp - flat * sp) > depth * tanY) return false;
+  }
+  return ctx.physics.lineOfSight(i.cameraPos, { x: feet.x, y: feet.y + height * 0.6, z: feet.z });
+}
 
 // ---------------------------------------------------------------- where fire may lie
 const wet = (ctx: SimContext, p: Vec3): boolean => {

@@ -1,35 +1,44 @@
-// THE SORCERER (ninja class 'sorcerer'; user, 2026-12-22: "he can levitate like the empress, but drops after attacking and
-// cools for a moment, he can cast a subset of the fire spells of the empress and has a slightly lower hp than a ninja").
+// THE SORCERER (ninja class 'sorcerer'). The user, 2026-12-22, having fought the first version: "I take back the cool off, he
+// should be able to fly at all times, requiring you to use your ranged attacks to defeat him", and "the sorceror should also
+// always try to maintain distance from you, forcing you to have to fight him with ranged attacks".
 //
-//   unaware (post / patrol / sitting) → suspicious → alert, exactly as a red ninja senses → searching → walks home
-//   alert: keeps 8–14 m on foot, no melee → RISE (0.4 s, to 2.5 m) → CHARGE (1.2 s, the tell) → the spell leaves him and
-//     he DROPS on that step → COOL (2.0 s from the landing, rooted: THE OPENING) → REST (1.5 s, walking only) → …
-//   ANY hit while he is off the ground breaks the cast (its warning is cancelled), and he lands STUNNED 1.0 s, then cools.
+//   unaware (stands at his post: SORCERER.calmAloft) → suspicious (looks) → alert, sensing as a red ninja does: he TAKES OFF
+//     → searching → flies home and lands
+//   alert: keeps 15–18 m away over his own ground (flight.ts), backing off as the player comes on, darting away or past him
+//     when he gets near; CHARGE (1.2 s, the tell) → the spell leaves him → at least 2.5 s of drifting → …
+//   ANY hit throws him about in the air (0.55 s, 0.9 s if heavy), breaks a charge (its warning is taken back) and keeps him
+//     from the next for 2.0 s. He never comes down until he is killed: then he falls out of the sky.
+//
+// Aloft, no sword reaches him from the ground and he cannot be assassinated, felled or executed; a dive from higher up
+// strikes him in passing. Before he takes off he is a light enemy like any other. The player's shurikens refill all through a fight (COMBAT.shurikenRegen), so he can always be hit.
 //
 // WHAT MAKES HIM FAIR, in code (not only by placement):
 //  - one sorcerer at a time has a cast or fire in the air (`busySorcerer`); each cast also takes one of the archers' shared
 //    turns (archer/pressure), the squad's throw token, a slot in its 0.8 s shot book and its 0.25 s blow spacing;
-//  - the FAN starts only from inside the player's view; otherwise only the RING, whose warning lies at the player's feet;
+//  - the FAN starts only while his whole figure is on the player's screen; otherwise only the RING, whose warning lies at
+//    the player's feet;
+//  - no cast at a player outside his own ground, unless he struck first (one answer a hit);
 //  - no cast at a player near a resume shrine (unless he struck first: the archers' answer rule) or in a lantern glade;
+//  - he keeps a clear line to the player and stays inside throwing and lock-on range;
 //  - where his fire may burn: spells.ts `patchAllowed`.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
+import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { ARCHER_AI, shotBookFor } from '../archer';
 import { maySlot, noteArrow, stampEligible, type Eligibility, type PressureArcher, type PressureFacts } from '../archer/pressure';
 import { DROP_HIT_KIND, dropNumbers } from '../combat/drop';
-import { hazardAt, NinjaActor, safeTravel, squadFor, Steering, type Squad } from '../enemies';
-import { deliverHit, EVADED, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
+import { NinjaActor, squadFor, type Squad } from '../enemies';
+import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { bossHoldsAlliesAt, classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
-import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
-import { assassinationOpening, canHear, canSee, detectionRate, inPlayerView, isPhased, isUnawareForAssassination, stealthOf } from '../shared/perception';
+import { applyGravity, isUnstandableTop, offTrunkTop } from '../shared/kinematics';
+import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination } from '../shared/perception';
 import { bodyNearby } from '../shared/rest';
-import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
-import { DROP, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
-import { Fire, inGlade, nearShrine, PALM, SORCERER, terrainUnder, type Spell } from './spells';
+import { DROP, KNOCKDOWN, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
+import { FLIGHT, Ground } from './flight';
+import { Fire, inGlade, nearShrine, PALM, SORCERER, terrainUnder, wholeOnScreen, type Spell } from './spells';
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
@@ -37,46 +46,37 @@ const deg = (d: number) => (d * Math.PI) / 180;
 
 /** Behaviour timings and distances that are not his numbers (SORCERER). */
 export const SORCERER_AI = {
-  replan: 0.4, // s between choices of where to stand
-  fleeReach: 8, // m looked ahead when backing away
-  fleeDeg: [0, 30, -30, 60, -60, 90, -90, 120, -120], // bearings tried, from straight away
-  pushDrop: 1.5, // m: a blow or a shove never carries him over a deeper edge
-  hitRevealRange: 4, // m: an attacker this close and in sight gives his place away; a farther one only a direction …
-  hitTraceBack: 8, // … a point this far back along the blow
+  accel: 16, // m/s²
+  climb: 5, // m/s down, landing or as the ground under him falls away
+  replan: 0.2, // s between choices of a way
+  bearings: 16,
+  look: 3, // m looked ahead along each
+  tooClose: 4, // m over the ground: nearer than this he would hang over the player's head
+  hitTraceBack: 8, // m back along a blow: where he looks for whoever threw it
   respawnJump: 6,
   suspiciousPause: 0.6,
   lookSweep: 1.1,
   lookSweepDeg: 60,
   patrolPause: 1.5,
   alertFlourish: 0.4,
-  standUp: 0.6,
-  sit: { senseMul: 0.6, halfAngleDeg: 40, eyeHeight: 0.9 },
-  returnStall: 6, // s without getting closer to his post before he settles where he is
+  crumb: 1.5, // m between the points of the way he came, kept so that he can always fly home
   answerFor: 3, // s: a player who struck him from a shrine may be answered once
 } as const;
 
-type Act = 'none' | 'rise' | 'charge' | 'fall' | 'stun' | 'cool';
-type React = 'none' | 'hurt' | 'stagger' | 'down' | 'getUp' | 'launched';
-
-/** One opening, for the benches: from his feet touching down. */
-export interface Opening {
-  landedAt: number;
-  /** knocked out of the air (stun, then cooling) or after his own cast */
-  broken: boolean;
-  /** player's distance when he landed */
-  distance: number;
-}
+type Act = 'none' | 'charge' | 'cast';
+/** Thrown about in the air; or, not yet aloft, a light enemy's flinch, stagger or knockdown. */
+type Struck = 'reel' | 'hurt' | 'stagger' | 'down';
 export interface SorcererDebug {
   act: Act;
   actT: number;
-  react: React;
+  struck: Struck | null;
+  lift: number;
   awareness: Awareness;
   meter: number;
   spell: Spell | null;
-  openLeft: number;
   restLeft: number;
   waiting: string | null;
-  goal: Vec3 | null;
+  darting: boolean;
   lastKnown: Vec3 | null;
 }
 
@@ -93,24 +93,28 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
 
-  private readonly variance: { speed: number; cooldown: number };
+  private readonly variance: { cooldown: number };
   private readonly rng: Rng;
-  private readonly steer: Steering;
-  private post: Vec3;
-  private readonly home: Vec3;
+  private readonly post: Vec3;
   private readonly postYaw: number;
   private readonly route: Vec3[] | null;
   private routeIdx = 0;
   private routePause = 0;
-  private readonly rests: boolean;
 
-  // body
-  private placed = false;
-  private grounded = false;
-  private supportY = 0;
+  // flight
+  private ground: Ground | null = null;
   private wantYaw: number;
+  /** the velocity he wants over the ground this step */
   private wish = { x: 0, z: 0 };
-  private topExit = false;
+  private heading: { x: number; z: number } | null = null;
+  private planAt = 0;
+  private side: 1 | -1;
+  private dartUntil = -Infinity;
+  private dartAt = -Infinity;
+  private trail: Vec3[] = [];
+  /** m his feet are above the ground under him: 0 standing at his post, SORCERER.height in a fight */
+  private lift = 0;
+  private readonly rests: boolean;
 
   // senses
   private aware: Awareness = 'unaware';
@@ -131,44 +135,33 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private lookBase = 0;
   private arrived = false;
   private stateT = 0;
-  private returning = false;
-  private returnBest = Infinity;
-  private returnStall = 0;
-  private sitting = false;
-  private standT = 0;
   private flourish = 0;
   private shoutIn: number | null = null;
   private readonly playerShots = new Set<number>();
   private noiseAt: Vec3 | null = null;
 
-  // the loop
+  // his casts
   private act: Act = 'none';
   private actT = 0;
-  /** hover: where he rose from and how high he may go */
-  private baseY = 0;
-  private lift = 0;
   private spell: Spell | null = null;
-  private lastSpell: Spell | null = null;
   private castAt: Vec3 | null = null;
-  private broken = false;
   private restLeft = 0;
   private readonly fire: Fire;
   private slotTo: number | null = null;
+  private slotLeft = 0;
   private readonly elig: Eligibility = { eligibleAt: -Infinity, eligibleSince: -Infinity, waitFor: null, admitAt: -Infinity };
   private answers: number[] = [];
   private waiting: string | null = null;
-  private goal: Vec3 | null = null;
-  private planAt = 0;
-  private dive: { from: Vec3; to: Vec3 } | null = null;
-  private diveStruckAt = -Infinity;
 
-  // reactions, death, lifecycle
-  private react: React = 'none';
-  private reactT = 0;
-  private downImmune = 0;
-  private juggles = 0;
-  private fromLaunch = false;
+  // struck, dead, lifecycle
+  private struck: Struck | null = null;
+  private struckT = 0;
+  private struckFor = 0;
+  private hard = false;
+  private dive: Vec3 | null = null;
+  private diveStruckAt = -Infinity;
   private dead = false;
+  private landed = false;
   private finished = false;
   private assassinated = false;
   private deadTime = 0;
@@ -177,11 +170,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private retired = false;
   private unlisten: (() => void)[] = [];
   private lastCtx: SimContext | null = null;
-  private anim: AnimState = 'idle';
+  private anim: AnimState = 'levitate';
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { casts: { fan: 0, ring: 0 }, broken: 0, calledOff: 0, openings: [] as Opening[] };
+  readonly stats = { casts: { fan: 0, ring: 0 }, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -192,13 +185,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.fortId = spawn.fortId;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
-    this.home = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.route = spawn.patrol && spawn.patrol.length > 1 ? spawn.patrol.map((p) => ({ ...p })) : null;
     this.rests = spawn.rest === 'sit' && !this.route;
-    this.sitting = this.rests;
     this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0x50c3) >>> 0);
-    this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
+    this.side = this.rng.chance(0.5) ? 1 : -1;
     this.variance = classVariance(spawn.id);
     this.fire = new Fire(spawn.id);
     // no burn tick of his lands on top of a squad-mate's blow
@@ -230,47 +221,34 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   corpseExpired(): boolean {
     return this.dead && this.deadTime >= NINJA.corpseTime;
   }
-  /** Off the ground by his own magic: rising, hovering or dropping. */
-  airborne(): boolean {
-    return this.act === 'rise' || this.act === 'charge' || this.act === 'fall';
-  }
-  /** A cast under way or fire of his still in the air (a corpse's bolts count until they land). */
+  /** A charge under way or fire of his still in the air (a corpse's bolts count until they land). */
   casting(): boolean {
-    return (this.alive() && (this.act === 'rise' || this.act === 'charge')) || this.fire.inAir();
+    return (this.alive() && this.act === 'charge') || this.fire.inAir();
+  }
+  /** His feet are off the ground: out of a swordsman's reach, or on his way there. */
+  aloft(): boolean {
+    return this.lift > 0.3;
   }
   canBeAssassinatedBy(attacker: Actor): boolean {
-    if (!this.alive() || this.airborne()) return false;
-    return (isUnawareForAssassination(this.aware) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
+    return this.alive() && !this.aloft() && (isUnawareForAssassination(this.aware) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
   }
-  launchable(): boolean {
-    return this.alive() && this.grounded && !this.airborne() && this.react !== 'launched' && this.downImmune <= 0;
-  }
-  /** Executable: staggered, downed or launched like any light enemy; in the stun of a broken cast only at half health. */
+  /** Executable only before he is aloft: staggered or swept off his feet. */
   finishable(): boolean {
-    if (!this.alive()) return false;
-    if (this.react === 'stagger' || this.react === 'down' || this.react === 'getUp' || this.react === 'launched') return true;
-    return this.act === 'stun' && this.health.hp <= this.health.max / 2;
+    return this.alive() && !this.aloft() && (this.struck === 'stagger' || this.struck === 'down');
   }
   wounded(): boolean {
-    return this.alive() && this.health.hp <= this.health.max * REWARD.streak.tier3FinishHpFrac;
-  }
-  /** Seconds of his opening left (stun and cooling); 0 when he is not open. */
-  openLeft(): number {
-    if (this.act === 'stun') return Math.max(0, SORCERER.stun - this.actT) + SORCERER.cool;
-    return this.act === 'cool' ? Math.max(0, SORCERER.cool - this.actT) : 0;
+    return this.alive() && !this.aloft() && this.health.hp <= this.health.max * REWARD.streak.tier3FinishHpFrac;
   }
   debug(): SorcererDebug {
-    return { act: this.act, actT: this.actT, react: this.react, awareness: this.aware, meter: this.meter, spell: this.spell, openLeft: this.openLeft(), restLeft: this.restLeft, waiting: this.waiting, goal: this.goal, lastKnown: this.lastKnown };
+    return { act: this.act, actT: this.actT, struck: this.struck, lift: this.lift, awareness: this.aware, meter: this.meter, spell: this.spell, restLeft: this.restLeft, waiting: this.waiting, darting: this.dartUntil > (this.lastCtx?.time ?? 0), lastKnown: this.lastKnown };
   }
 
-  /** The archers' turn budget reads him as a shooter: his turn runs from the rise to the end of the cooling. Reads only. */
+  /** The archers' turn budget reads him as a shooter: from the charge to `turnTail` after the cast. Reads only. */
   pressureFacts(): PressureFacts {
     const live = this.alive();
-    const shooting = this.act === 'rise' || this.act === 'charge';
-    const cooling = this.act === 'fall' || this.act === 'stun' || this.act === 'cool';
     return {
-      shootingAt: live && shooting ? this.slotTo : null,
-      coolingAt: live && cooling ? this.slotTo : null,
+      shootingAt: live && this.act === 'charge' ? this.slotTo : null,
+      coolingAt: live && this.act !== 'charge' && this.slotLeft > 0 ? this.slotTo : null,
       eligibleAt: live ? this.elig.eligibleAt : -Infinity,
       eligibleSince: this.elig.eligibleSince,
       waitsFor: this.elig.waitFor,
@@ -284,16 +262,16 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   // ---------------------------------------------------------------- sleep
   atRest(): boolean {
     if (this.admission === 'inert' || this.retired) return true;
-    if (this.dead || !this.placed || this.route || this.fire.live()) return false;
-    if (this.aware !== 'unaware' || this.meter > 0 || this.act !== 'none' || this.react !== 'none' || !this.grounded) return false;
-    if (this.vel.x !== 0 || this.vel.y !== 0 || this.vel.z !== 0 || this.wish.x !== 0 || this.wish.z !== 0) return false;
-    if (this.restLeft > 0 || this.standT > 0 || this.flourish > 0 || this.downImmune > 0 || this.shoutIn !== null || this.returning || this.noiseAt) return false;
+    if (this.dead || !this.ground || this.route || this.fire.live()) return false;
+    if (this.aware !== 'unaware' || this.meter > 0 || this.act !== 'none' || this.struck || this.trail.length) return false;
+    if (this.vel.x !== 0 || this.vel.y !== 0 || this.vel.z !== 0) return false;
+    if (this.restLeft > 0 || this.slotLeft > 0 || this.flourish > 0 || this.shoutIn !== null || this.noiseAt) return false;
     return Math.abs(wrapAngle(this.yaw - this.wantYaw)) <= 1e-9;
   }
   canSleep(ctx?: SimContext): boolean {
     if (this.admission === 'inert' || this.retired) return true;
     if (!ctx || this.admission !== 'admitted' || !this.squad) return false;
-    if (this.dead) return this.grounded && this.corpseExpired() && !this.fire.live();
+    if (this.dead) return this.landed && this.corpseExpired() && !this.fire.live();
     if (!this.atRest() || bodyNearby(ctx, this)) return false;
     this.squad.observe(ctx);
     return this.squad.atRest(ctx.time);
@@ -318,13 +296,17 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.admission = 'admitted';
     this.squad = squadFor(ctx.physics, this.groupId);
     this.squad.join(this);
+    this.ground = new Ground(ctx.level, this.post);
+    this.lift = SORCERER.calmAloft ? SORCERER.height : 0;
+    this.post.y = this.floor(ctx, this.post.x, this.post.z);
+    this.pos.y = this.post.y + this.lift;
     const now = () => this.lastCtx ?? ctx;
     this.unlisten = [
       ctx.events.on('playerDied', () => this.standDown(now())),
       ctx.events.on('playerRespawn', () => this.standDown(now())),
       ctx.events.on('fireZoneEnd', (e) => this.fire.onZoneEnd(e.id)),
       ctx.events.on('dropStart', (e) => {
-        if (e.ownerId === this.playerId) this.dive = { from: { ...e.from }, to: { ...e.to } };
+        if (e.ownerId === this.playerId) this.dive = { ...e.from };
       }),
       ctx.events.on('throw', (e) => {
         if (e.ownerId === this.playerId && (e.kind ?? 'shuriken') === 'shuriken') this.playerShots.add(e.projectileId);
@@ -349,6 +331,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   private releaseClaims(): void {
     this.slotTo = null;
+    this.slotLeft = 0;
     this.releaseLanding();
     this.squad?.release(this.id);
   }
@@ -358,19 +341,17 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     shotBookFor(this.squad).cancel(this.id);
     this.squad.releaseThrow(this.id);
   }
-  /** The player fell, or the run resumes: his fire goes out, he forgets and walks home (his own wounds stay). */
+  /** The player fell, or the run resumes: his fire goes out, he forgets and flies home (his own wounds stay). */
   private standDown(ctx: SimContext): void {
-    if (this.dead || this.retired) {
-      this.fire.clear(ctx);
-      return;
+    if (!this.dead && !this.retired) {
+      this.breakOff(ctx);
+      this.prevPlayerPos = null;
+      this.shoutIn = null;
+      this.noiseAt = null;
+      if (this.aware !== 'unaware') this.becomeUnaware(ctx);
+      else this.meter = 0;
     }
-    this.breakOff(ctx);
     this.fire.clear(ctx);
-    this.prevPlayerPos = null;
-    this.shoutIn = null;
-    this.noiseAt = null;
-    if (this.aware !== 'unaware') this.becomeUnaware(ctx);
-    else this.meter = 0;
   }
 
   // ---------------------------------------------------------------- awareness
@@ -379,13 +360,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.aware = level;
     this.stateT = 0;
     this.arrived = false;
-    this.goal = null;
     this.planAt = 0;
-    this.steer.resetEpisode();
-    if (level !== 'unaware' && this.sitting) {
-      this.sitting = false;
-      this.standT = SORCERER_AI.standUp;
-    }
+    this.heading = null;
+    this.dartUntil = -Infinity;
     ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level, reason });
   }
   private know(at: Vec3, vel: Vec3 | null, time: number): void {
@@ -401,7 +378,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.wantYaw = yawToward(this.pos, at);
     if (this.aware === 'suspicious') return;
     this.pauseT = SORCERER_AI.suspiciousPause;
-    this.returning = false;
     this.setAwareness(ctx, 'suspicious', reason);
   }
   private becomeAlert(ctx: SimContext, reason: AlertReason, at: Vec3, vel: Vec3 | null = null): void {
@@ -410,8 +386,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.sinceSeen = 0;
     if (this.aware === 'alert') return;
     this.alertReason = reason;
-    this.flourish = this.react === 'none' && this.act === 'none' ? SORCERER_AI.alertFlourish : 0;
-    this.returning = false;
+    if (Number.isNaN(this.stats.alertAt)) this.stats.alertAt = ctx.time;
+    this.flourish = this.struck ? 0 : SORCERER_AI.alertFlourish;
+    this.restLeft = Math.max(this.restLeft, SORCERER.ready);
     this.wantYaw = yawToward(this.pos, at);
     this.setAwareness(ctx, 'alert', reason);
     if (reason !== 'group') this.shoutIn ??= NINJA.shoutDelay;
@@ -419,9 +396,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private becomeUnaware(ctx: SimContext): void {
     this.meter = 0;
     this.stim = null;
-    this.returning = true;
-    this.returnBest = Infinity;
-    this.returnStall = 0;
     this.releaseClaims();
     this.setAwareness(ctx, 'unaware', this.alertReason);
   }
@@ -453,7 +427,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.sinceSeen += ctx.dt;
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * ctx.dt);
     };
-    const lost = () => this.aware === 'alert' && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && !this.airborne();
+    const lost = () => this.aware === 'alert' && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && this.act !== 'charge';
     if (!p) {
       drain();
       if (lost()) this.lose(ctx);
@@ -470,15 +444,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       if (this.aware === 'alert') this.lose(ctx);
     }
     const awake = this.aware === 'alert' || this.aware === 'searching';
-    const sit = SORCERER_AI.sit;
-    const s = canSee(ctx, this, p, {
-      range: awake ? NINJA.visionRangeAlert : NINJA.visionRange * (this.sitting ? sit.senseMul : 1),
-      halfAngleDeg: this.sitting ? sit.halfAngleDeg : NINJA.visionHalfAngleDeg,
-      upDeg: NINJA.visionUpDeg,
-      downDeg: NINJA.visionDownDeg,
-      eyeHeight: this.sitting ? sit.eyeHeight : NINJA.eyeHeight,
-    });
-    this.heard = this.sitting ? stealthOf(p).noiseRadius * sit.senseMul > dist3(p.pos, this.pos) : canHear(this.pos, p);
+    const s = canSee(ctx, this, p, { range: awake ? NINJA.visionRangeAlert : NINJA.visionRange, halfAngleDeg: NINJA.visionHalfAngleDeg, upDeg: NINJA.visionUpDeg, downDeg: awake ? 90 : NINJA.visionDownDeg, eyeHeight: NINJA.eyeHeight });
+    this.heard = canHear(this.pos, p);
     if (s.seen) {
       this.seen = true;
       this.sinceSeen = 0;
@@ -524,116 +491,97 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const tier3 = (hit as { finisherTier3?: boolean }).finisherTier3 === true && this.wounded();
       if (his && pl.alive() && (this.finishable() || tier3)) {
         const r = this.health.damage(Math.max(hit.damage, this.health.hp));
-        this.fire.cutBolts(); // (an execution never costs a heart to its victim's last bolt)
+        this.fire.cutBolts();
         this.finished = true;
         this.yaw = this.wantYaw = yawToward(this.pos, pl.pos);
-        this.die(ctx, false);
-        this.vel = { x: 0, y: 0, z: 0 };
-        this.updateAnim(0);
+        this.die(ctx, null);
         return { applied: true, damage: r.damage, killed: true, executed: true };
       }
       hit = { ...hit, kind: 'swipe', heavy: false };
     }
-    // the same dive never strikes him twice: once out of the air (strikeByDive), once more where he fell
-    if (hit.kind === 'drop' && ctx.time - this.diveStruckAt < 1) return EVADED;
-    const silent = hit.kind === 'assassination';
-    const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
+    if (hit.kind === 'drop' && ctx.time - this.diveStruckAt < 1) return EVADED; // (one dive strikes him once)
+    this.assassinated = hit.kind === 'assassination';
+    const r = this.health.damage(this.assassinated ? Math.max(hit.damage, this.health.hp) : hit.damage);
     if (his && r.damage > 0) this.answers.push(ctx.time);
     if (r.killed) {
-      this.die(ctx, silent);
+      this.die(ctx, hit);
       return { applied: true, damage: r.damage, killed: true };
     }
-    this.flourish = this.standT = 0;
-    if (this.sitting) this.sitting = false;
-    const done = (staggered: boolean): HitResultEx => {
-      this.learnFromHit(ctx, hit, his);
-      return { applied: true, damage: r.damage, killed: false, ...(staggered ? { staggered: true } : {}) };
-    };
-    if (this.airborne()) {
-      if (!this.broken) this.stats.broken++;
-      this.breakOff(ctx);
-      this.broken = true;
-      return done(true);
-    }
-    if (this.react === 'launched') {
-      if (this.juggles < LAUNCH.juggleMax) this.vel.y = LAUNCH.juggleVy * LAUNCH.juggleFalloff ** this.juggles++;
-      return done(true);
-    }
-    if (this.react === 'down' || this.react === 'getUp') return done(false);
-    // (his opening runs on through every reaction: a hit never ends or lengthens it)
-    if (this.launchable() && launchOf(hit) > 0) {
-      this.setReact('launched');
-      this.juggles = 0;
-      this.fromLaunch = true;
-      this.vel = { x: hit.knockback.x * 0.2, y: launchOf(hit), z: hit.knockback.z * 0.2 };
-      this.grounded = false;
-    } else if (hit.kind === 'legSweep' && this.downImmune <= 0 && this.grounded) {
-      this.setReact('down');
-      this.vel = { x: hit.knockback.x * 0.3, y: 0, z: hit.knockback.z * 0.3 };
-    } else {
-      const was = this.react;
-      if (hit.heavy) this.setReact('stagger');
-      else if (was !== 'stagger') this.setReact('hurt');
-      this.vel = { ...hit.knockback, y: this.grounded ? hit.knockback.y : Math.min(this.vel.y, hit.knockback.y) };
-      this.grounded = false;
-    }
-    return done(this.react !== 'hurt');
-  }
-  private setReact(r: React): void {
-    this.react = r;
-    this.reactT = 0;
-  }
-  /** A surviving hit alerts him; it gives the attacker's place away only from close by and in sight. */
-  private learnFromHit(ctx: SimContext, hit: HitInfo, his: boolean): void {
-    const p = ctx.player;
-    if (his && p && distXZ(p.pos, this.pos) <= SORCERER_AI.hitRevealRange && !isPhased(p) && ctx.physics.lineOfSight(chestOf(this), chestOf(p))) return this.becomeAlert(ctx, 'hit', p.pos);
+    // struck: thrown along the blow, a charge broken, the next one put off
+    if (this.act === 'charge') this.stats.broken++;
+    this.breakOff(ctx);
+    this.restLeft = Math.max(this.restLeft, SORCERER.shaken);
+    if (this.aloft()) this.strike('reel', hit.heavy ? SORCERER.reelHard : SORCERER.reel, hit.heavy);
+    else if (hit.kind === 'legSweep') this.strike('down', KNOCKDOWN.down + KNOCKDOWN.getUp, true);
+    else if (hit.heavy) this.strike('stagger', NINJA.staggerTime, true);
+    else if (!this.struck || this.struck === 'hurt') this.strike('hurt', NINJA.hurtTime, false);
     const k = hit.knockback;
     const l = Math.hypot(k.x, k.z);
-    if (l < 1e-3) return this.becomeAlert(ctx, 'hit', this.lastKnown ?? this.pos);
-    const from = chestOf(this);
-    const to = { x: from.x - (k.x / l) * SORCERER_AI.hitTraceBack, y: from.y, z: from.z - (k.z / l) * SORCERER_AI.hitTraceBack };
-    const wall = ctx.physics.raycast(from, to);
-    const at = wall ? wall.point : to;
-    this.becomeAlert(ctx, 'hit', { x: at.x, y: ctx.physics.groundHeight(at.x, at.z, at.y).y, z: at.z });
+    if (l > 1e-3) {
+      this.vel.x = (k.x / l) * SORCERER.shove;
+      this.vel.z = (k.z / l) * SORCERER.shove;
+    }
+    this.flourish = 0;
+    this.learnFromHit(ctx, hit, his);
+    return { applied: true, damage: r.damage, killed: false, ...(this.struck !== 'hurt' ? { staggered: true } : {}) };
   }
-  private die(ctx: SimContext, silent: boolean): void {
+  private strike(how: Struck, seconds: number, hard: boolean): void {
+    this.struck = how;
+    this.struckT = 0;
+    this.struckFor = seconds;
+    this.hard = hard;
+  }
+  /** A surviving hit alerts him: to the player if he can be seen from up there, else to a point back along the blow. */
+  private learnFromHit(ctx: SimContext, hit: HitInfo, his: boolean): void {
+    const p = ctx.player;
+    if (his && p && !isPhased(p) && distXZ(p.pos, this.pos) <= NINJA.visionRangeAlert && ctx.physics.lineOfSight(chestOf(this), chestOf(p))) return this.becomeAlert(ctx, 'hit', p.pos);
+    const k = hit.knockback;
+    const l = Math.hypot(k.x, k.z) || 1;
+    const x = this.pos.x - (k.x / l) * SORCERER_AI.hitTraceBack;
+    const z = this.pos.z - (k.z / l) * SORCERER_AI.hitTraceBack;
+    this.becomeAlert(ctx, 'hit', { x, y: ctx.physics.terrainHeight(x, z), z });
+  }
+  private die(ctx: SimContext, hit: HitInfo | null): void {
     this.dead = true;
-    this.assassinated = silent;
+    this.stats.diedAt = ctx.time;
     this.fire.dropRing(ctx); // (bolts already thrown fly on, as an archer's arrow does; ground already burning burns out)
     this.act = 'none';
-    this.react = 'none';
+    this.struck = null;
     this.spell = null;
     this.shoutIn = null;
     this.releaseClaims();
+    // he falls out of the sky, carried a little along the blow
+    const k = hit?.knockback ?? { x: 0, y: 0, z: 0 };
+    const l = Math.hypot(k.x, k.z);
+    this.vel = { x: l > 1e-3 ? (k.x / l) * 2 : 0, y: this.aloft() ? 1 : 0, z: l > 1e-3 ? (k.z / l) * 2 : 0 };
+    this.updateAnim(0);
   }
-  /** Stop a cast that has not left him: its warnings are taken back and he falls. */
+  /** Stop a charge that has not left him: its warnings are taken back, and the wait before the next begins again. */
   private breakOff(ctx: SimContext): void {
-    if (this.act === 'rise' || this.act === 'charge') {
-      ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: 0 });
-      this.fire.dropRing(ctx);
-      this.releaseLanding();
-      this.spell = null;
-      this.startFall();
-    }
-  }
-  private startFall(): void {
-    this.act = 'fall';
+    if (this.act !== 'charge') return;
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: 0 });
+    this.fire.dropRing(ctx);
+    this.releaseLanding();
+    this.act = 'none';
     this.actT = 0;
-    this.vel = { x: 0, y: 0, z: 0 };
-    this.grounded = false;
+    this.spell = null;
+    this.slotTo = null;
+    this.restLeft = this.restTime();
   }
-  /** The player's dive passing through his hovering body strikes him there (the kit itself only strikes at the ground). */
+  private restTime(): number {
+    return SORCERER.rest * Math.max(1, this.variance.cooldown);
+  }
+  /** The player's dive passing through his body strikes him there (the kit itself only strikes where the dive lands). */
   private strikeByDive(ctx: SimContext): void {
     const p = ctx.player;
-    const d = this.dive;
-    if (!d || !p) return;
+    if (!this.dive || !p) return;
     if (p.view().anim !== 'dropAttack') {
-      if (ctx.time - this.diveStruckAt > 1 && p.view().grounded) this.dive = null;
+      if (p.view().grounded) this.dive = null;
       return;
     }
-    if (!this.airborne() || distXZ(p.pos, this.pos) > DROP.directRadius || p.pos.y > this.pos.y + H + 0.2 || p.pos.y < this.pos.y - 0.2) return;
+    if (distXZ(p.pos, this.pos) > DROP.directRadius || p.pos.y > this.pos.y + H + 0.2 || p.pos.y < this.pos.y - 0.4) return;
+    const n = dropNumbers(this.dive.y - p.pos.y);
     this.dive = null;
-    const n = dropNumbers(d.from.y - p.pos.y);
     const at = ctx.time;
     deliverHit(ctx, this, makeHit(p, this, { kind: DROP_HIT_KIND, damage: n.directDamage, knockback: 0, heavy: true, poiseDamage: n.directPoise, from: { ...p.pos } }));
     this.diveStruckAt = at;
@@ -644,126 +592,59 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (!this.admit(ctx)) return;
     this.lastCtx = ctx;
     const dt = ctx.dt;
-    if (!this.placed) {
-      this.placed = true;
-      placeOnGround(ctx.physics, this.pos, R);
-      this.supportY = this.pos.y;
-    }
     this.squad!.join(this);
     this.health.tick(dt);
     this.fire.update(ctx);
     this.wish = { x: 0, z: 0 };
-    this.steer.clearOutputs();
-    this.steer.tick(dt);
+    if (!this.dead) {
+      this.strikeByDive(ctx);
+      if (!this.dead) this.perceive(ctx);
+    }
     if (this.dead) {
-      this.deadTime += dt;
-      if (!this.finished || this.deadTime >= REWARD.finisher.duration) this.integrate(ctx);
+      this.fall(ctx);
       this.updateAnim(dt);
       return;
     }
     this.flourish = Math.max(0, this.flourish - dt);
-    this.standT = Math.max(0, this.standT - dt);
-    this.downImmune = Math.max(0, this.downImmune - dt);
     this.stateT += dt;
-    this.strikeByDive(ctx);
-    if (!this.dead) this.perceive(ctx);
-    if (this.dead) return;
+    this.restLeft = Math.max(0, this.restLeft - dt);
+    if (this.act !== 'charge' && this.slotLeft > 0 && (this.slotLeft -= dt) <= 0) this.slotTo = null;
     if (this.noiseAt) {
       if (this.aware === 'unaware' || this.aware === 'suspicious') this.becomeSuspicious(ctx, this.noiseAt, 'noise');
       this.noiseAt = null;
     }
-    const helpless = this.react === 'down' || this.react === 'getUp' || this.react === 'launched';
-    if (this.shoutIn !== null && !helpless && (this.shoutIn -= dt) <= 0) this.shout(ctx);
-    this.stepReaction(dt);
-    this.stepLoop(ctx);
-    const free = this.react === 'none' && this.act === 'none' && this.standT <= 0;
-    if (free && this.flourish > 0) {
-      if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
-    } else if (free) {
+    if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
+    if (this.struck && (this.struckT += dt) >= this.struckFor - 1e-9) this.struck = null;
+    if (this.act !== 'none') this.stepCast(ctx);
+    if (!this.struck && this.act === 'charge') {
+      // charging he hangs almost still, unless the player comes on: then he gives ground as he charges
+      const P = this.target(ctx);
+      if (P && distXZ(this.pos, P) < SORCERER.keepMin) this.keepAway(ctx, P);
+    } else if (!this.struck) {
       if (this.aware === 'unaware') this.idle(ctx);
       else if (this.aware === 'alert') this.fight(ctx);
       else this.investigate(ctx, this.aware === 'searching');
     }
-    this.integrate(ctx);
+    this.fly(ctx);
     this.updateAnim(dt);
   }
 
-  private stepReaction(dt: number): void {
-    if (this.react === 'none') return;
-    this.reactT += dt;
-    if (this.react === 'launched') {
-      if (this.grounded && this.reactT > 0.1) this.setReact('getUp');
-      return;
-    }
-    if (this.reactT < this.reactLength() - 1e-9) return;
-    if (this.react === 'down') return this.setReact('getUp');
-    if (this.react === 'getUp') this.downImmune = KNOCKDOWN.immunity;
-    this.fromLaunch = false;
-    this.setReact('none');
-  }
-
-  // ---------------------------------------------------------------- the loop: rise, charge, fall, stun, cool, rest
-  private stepLoop(ctx: SimContext): void {
-    if (this.act === 'none') {
-      this.restLeft = Math.max(0, this.restLeft - ctx.dt);
-      return;
-    }
+  // ---------------------------------------------------------------- his casts
+  private stepCast(ctx: SimContext): void {
     this.actT += ctx.dt;
-    switch (this.act) {
-      case 'rise':
-      case 'charge': {
-        if (this.act === 'rise') {
-          const t = clamp(this.actT / SORCERER.rise, 0, 1);
-          this.hoverTo(ctx, this.lift * (1 - (1 - t) * (1 - t)));
-          if (t >= 1) {
-            this.act = 'charge';
-            this.actT = 0;
-            this.vel = { x: 0, y: 0, z: 0 };
-            // THE RING is laid where the player stands as the charge begins, and stays there: the whole charge is its warning
-            if (this.spell === 'ring') {
-              const now = this.target(ctx);
-              const g = (now && terrainUnder(ctx.physics, now)) ?? this.castAt!;
-              this.castAt = { ...g };
-              this.fire.warnRing(ctx, g, SORCERER.charge);
-            }
-          }
-        }
-        const P = this.target(ctx);
-        // (the ring's place is fixed; the fan follows him until it leaves)
-        if (P && this.spell === 'fan') this.castAt = P;
-        if (this.castAt) this.wantYaw = yawToward(this.pos, this.castAt);
-        if (this.act === 'charge' && this.actT >= SORCERER.charge - 1e-9) this.release(ctx);
-        break;
+    if (this.act === 'cast') {
+      if (this.actT >= SORCERER.release - 1e-9) {
+        this.act = 'none';
+        this.spell = null;
+        this.squad!.releaseThrow(this.id);
       }
-      case 'fall':
-        if (this.grounded) {
-          this.land(ctx);
-        }
-        break;
-      case 'stun':
-        if (this.actT >= SORCERER.stun - 1e-9) {
-          this.act = 'cool';
-          this.actT = 0;
-        }
-        break;
-      case 'cool':
-        if (this.actT >= SORCERER.cool - 1e-9) {
-          this.act = 'none';
-          this.actT = 0;
-          this.slotTo = null;
-          this.restLeft = SORCERER.rest * this.variance.cooldown;
-        }
-        break;
+      return;
     }
-  }
-  private hoverTo(ctx: SimContext, h: number): void {
-    const y = this.baseY + h;
-    if (y <= this.pos.y) return;
-    // (something moved over him since he started: he hovers under it)
-    if (!ctx.physics.isFree(bodyBox({ pos: { x: this.pos.x, y: y + 0.05, z: this.pos.z }, radius: R, height: H }))) return;
-    this.vel = { x: 0, y: (y - this.pos.y) / Math.max(ctx.dt, 1e-6), z: 0 };
-    this.pos.y = y;
-    this.grounded = false;
+    // (the ring's place is fixed; the fan follows him until it leaves)
+    const P = this.target(ctx);
+    if (P && this.spell === 'fan') this.castAt = P;
+    if (this.castAt) this.wantYaw = yawToward(this.pos, this.castAt);
+    if (this.actT >= SORCERER.charge - 1e-9) this.release(ctx);
   }
   private release(ctx: SimContext): void {
     const p = ctx.player;
@@ -776,22 +657,14 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       for (const b of this.fire.castFan(ctx, { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chest, this.deps)) noteArrow(ctx.physics, b, this, p.id);
       this.stats.casts.fan++;
     } else {
-      // the player is out of his sight: nothing leaves his hand; he drops and cools all the same
-      this.stats.calledOff++;
+      this.stats.calledOff++; // the player is out of his sight: nothing leaves his hand
       this.breakOff(ctx);
       return;
     }
-    this.lastSpell = spell;
-    this.startFall();
-  }
-  private land(ctx: SimContext): void {
-    this.act = this.broken ? 'stun' : 'cool';
+    this.act = 'cast';
     this.actT = 0;
-    this.squad!.releaseThrow(this.id);
-    const p = ctx.player;
-    this.stats.openings.push({ landedAt: ctx.time, broken: this.broken, distance: p ? distXZ(p.pos, this.pos) : NaN });
-    this.broken = false;
-    this.spell = null;
+    this.slotLeft = SORCERER.turnTail;
+    this.restLeft = this.restTime();
   }
 
   /** Another sorcerer casting at the player, or with fire still in the air (whoever's group he is in). */
@@ -800,51 +673,43 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   /** Which spell, if any, he may cast at a player standing at `P` now. */
   private pickSpell(ctx: SimContext, P: Vec3): { spell: Spell; ground: Vec3 | null } | null {
-    const p = ctx.player!;
     const ground = terrainUnder(ctx.physics, P);
     const w = ground && ctx.physics.waterAt(P.x, P.z);
     const ring = ground && !(w && w.depth > 0.05) ? ground : null;
-    const fan = inPlayerView(ctx, p, { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, SORCERER.viewHalfDeg);
-    if (fan && (!ring || this.lastSpell !== 'fan')) return { spell: 'fan', ground: null };
+    if (wholeOnScreen(ctx, this.pos, H)) return { spell: 'fan', ground: null };
     return ring ? { spell: 'ring', ground: ring } : null;
   }
-  /** Start a cast if every rule allows it; else say what he waits for. */
+  /** Start a charge if every rule allows it; else say what he waits for. */
   private tryCast(ctx: SimContext, P: Vec3): boolean {
     const p = ctx.player!;
     const no = (why: string) => {
       this.waiting = why;
       return false;
     };
-    if (!this.seen || !this.grounded) return no('sight');
+    if (!this.seen) return no('sight');
+    if (this.lift < SORCERER.height - 1) return no('taking off');
     if (distXZ(this.pos, P) > SORCERER.castRange) return no('range');
     if (this.fortId !== undefined && bossHoldsAlliesAt(ctx, this.fortId)) return no('the boss holds');
     if (inGlade(ctx.level, P)) return no('glade');
     this.answers = this.answers.filter((t) => ctx.time - t <= SORCERER_AI.answerFor);
-    const sheltered = nearShrine(ctx.level, P, ARCHER_AI.noDraw.shrineR, ARCHER_AI.noDraw.shrineDy);
-    if (sheltered && !this.answers.length) return no('shrine');
-    // room to hover, and a clear line from up there
-    let lift = 0;
-    for (let y = 0.25; y <= SORCERER.height + 1e-6; y += 0.25) {
-      if (!ctx.physics.isFree(bodyBox({ pos: { x: this.pos.x, y: this.pos.y + y + 0.05, z: this.pos.z }, radius: R, height: H }))) break;
-      lift = y;
-    }
-    if (lift < SORCERER.minHeight) return no('ceiling');
-    if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + lift + PALM, z: this.pos.z }, chestOf(p))) return no('line');
+    const sheltered = nearShrine(ctx.level, P, ARCHER_AI.noDraw.shrineR, ARCHER_AI.noDraw.shrineDy) || distXZ(P, this.post) > SORCERER.leash;
+    if (sheltered && !this.answers.length) return no('shrine, or off his ground');
+    if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p))) return no('line');
     const pick = this.pickSpell(ctx, P);
     if (!pick) return no('no spell');
     // from here on he could really cast: he is a waiter in the shared queue
     stampEligible(this.elig, ctx.time, ctx.dt, p.id);
     if (this.busySorcerer(ctx)) return no('another sorcerer');
     // when it lands: the fan from the soonest a player running into it is met, to its flight past him; the ring while it closes
-    const at = ctx.time + SORCERER.rise + SORCERER.charge;
-    const d = distXZ(this.pos, P);
+    const at = ctx.time + SORCERER.charge;
+    const d = dist3(this.pos, P);
     const win = pick.spell === 'ring' ? { from: at, to: at + SORCERER.ring.closeTime } : { from: at + Math.max(0, d - 1) / (SORCERER.fan.speed + MOVE.sprintSpeed), to: at + (d + 1) / SORCERER.fan.speed };
     const sq = this.squad!;
     const book = shotBookFor(sq);
     if (!book.canLand(this.id, win.from, win.to, SORCERER.shotSpacing)) return no('shot spacing');
     for (let t = win.from; t < win.to + 0.1; t += 0.1) if (!sq.canSlash(this.id, Math.min(t, win.to), ctx.time)) return no('blow spacing');
     this.elig.admitAt = ctx.time;
-    if (!maySlot(ctx.physics, ctx.actors, this, p.id, ctx.time, ctx.dt, false, SORCERER.rise + SORCERER.charge + SORCERER.cool)) return no('turn');
+    if (!maySlot(ctx.physics, ctx.actors, this, p.id, ctx.time, ctx.dt, false, SORCERER.charge + SORCERER.turnTail)) return no('turn');
     if (!sq.requestThrow(this.id)) return no('throw token');
     if (sheltered) this.answers.shift();
     this.waiting = null;
@@ -853,57 +718,127 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     sq.reserveInterval(`sorcerer:${this.id}`, this.id, win.from, win.to, ctx.time);
     this.spell = pick.spell;
     this.castAt = { ...(pick.ground ?? P) };
-    this.baseY = this.pos.y;
-    this.lift = lift;
-    this.broken = false;
-    this.act = 'rise';
+    this.act = 'charge';
     this.actT = 0;
-    this.goal = null;
-    this.vel = { x: 0, y: 0, z: 0 };
     this.wantYaw = yawToward(this.pos, P);
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: SORCERER.rise + SORCERER.charge });
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: SORCERER.charge });
+    // THE RING is laid where the player stands as the charge begins, and stays there: the whole charge is its warning
+    if (pick.ground) this.fire.warnRing(ctx, pick.ground, SORCERER.charge);
     return true;
   }
 
-  // ---------------------------------------------------------------- on foot
-  private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number, face = true): 'arrived' | 'moving' | 'blocked' {
-    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed * this.variance.speed, arrive, ctx.dt);
-    this.wish = { x: this.steer.wish.x, z: this.steer.wish.z };
-    if (face && this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
-    return r;
+  // ---------------------------------------------------------------- where he flies
+  private go(dir: { x: number; z: number } | null, speed: number): void {
+    this.heading = dir;
+    const v = speed;
+    this.wish = dir ? { x: dir.x * v, z: dir.z * v } : { x: 0, z: 0 };
   }
   private fight(ctx: SimContext): void {
     const P = this.target(ctx);
     if (!P) return;
     this.wantYaw = yawToward(this.pos, P);
-    if (this.restLeft <= 0 && this.tryCast(ctx, P)) return;
-    const resting = this.restLeft > 0;
-    const speed = resting ? SORCERER.walkSpeed : SORCERER.moveSpeed;
-    const d = distXZ(this.pos, P);
-    if (ctx.time >= this.planAt) {
-      this.planAt = ctx.time + SORCERER_AI.replan;
-      this.goal = d < SORCERER.keepMin ? this.awayFrom(ctx, P, d) : null;
-    }
-    if (this.goal) this.moveTo(ctx, this.goal, speed, 0.4, false);
-    else if (d > SORCERER.keepMax || !this.seen || (!resting && this.waiting === 'line')) this.moveTo(ctx, P, speed, SORCERER.keepMin + 1, !this.seen);
+    if (this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none' && this.tryCast(ctx, P)) return;
+    this.keepAway(ctx, P);
   }
-  /** The point within reach that gains the most distance from `P`: safe footing, no deep drop on the way. */
-  private awayFrom(ctx: SimContext, P: Vec3, d0: number): Vec3 | null {
-    const back = yawToward(P, this.pos);
-    let best: Vec3 | null = null;
-    let gain = 0.75;
-    for (const b of SORCERER_AI.fleeDeg) {
-      const f = forwardFromYaw(back + deg(b));
-      const from = { x: this.pos.x, y: this.pos.y + 0.9, z: this.pos.z };
-      const wall = ctx.physics.raycast(from, { x: from.x + f.x * SORCERER_AI.fleeReach, y: from.y, z: from.z + f.z * SORCERER_AI.fleeReach });
-      const len = safeTravel(ctx.physics, this.pos, f, Math.max(0, (wall ? wall.t : 1) * SORCERER_AI.fleeReach - 0.6), 0.5);
-      const q = { x: this.pos.x + f.x * len, y: this.pos.y, z: this.pos.z + f.z * len };
-      const g = distXZ(q, P) - d0 - Math.abs(b) * 0.005;
-      if (g <= gain) continue;
-      gain = g;
-      best = q;
+  /** Is there a clear line between him, hovering at x / z, and a player standing at `P`? */
+  private sees(ctx: SimContext, x: number, z: number, P: Vec3): boolean {
+    return ctx.physics.lineOfSight({ x, y: this.floor(ctx, x, z) + SORCERER.height + PALM, z }, { x: P.x, y: P.y + 1, z: P.z });
+  }
+  /**
+   * KEEPING HIS DISTANCE. While the distance suits him he drifts sideways at walking pace. Too near, too far or without a
+   * clear line, he takes the bearing that mends it best. A player who gets under him is left behind in one committed DART:
+   * away if there is room, else round and past him — so he is never cornered and never hangs over the player's head.
+   */
+  private keepAway(ctx: SimContext, P: Vec3): void {
+    const G = this.ground!;
+    const S = SORCERER;
+    const d = distXZ(this.pos, P);
+    if (ctx.time < this.dartUntil && this.heading && G.reach(ctx, this.pos, this.heading, 1) >= 1 - 1e-6) return this.go(this.heading, S.dart.speed);
+    if (this.dartUntil > -Infinity && ctx.time >= this.dartUntil) this.dartUntil = -Infinity;
+    if (d < S.dart.within && this.act !== 'charge' && ctx.time >= this.dartAt && this.dart(ctx, P, d)) return;
+    const clear = this.sees(ctx, this.pos.x, this.pos.z, P);
+    if (d >= S.keepMin && d <= S.keepMax && clear) {
+      for (const side of [this.side, -this.side as 1 | -1]) {
+        const dir = { x: ((this.pos.z - P.z) / d) * side, z: (-(this.pos.x - P.x) / d) * side };
+        if (G.reach(ctx, this.pos, dir, 1) < 1 - 1e-6) continue;
+        this.side = side;
+        return this.go(dir, S.drift);
+      }
+      return this.go(null, 0);
     }
-    return best;
+    if (ctx.time < this.planAt && this.heading && G.reach(ctx, this.pos, this.heading, 0.8) >= 0.8 - 1e-6) return this.go(this.heading, S.fly);
+    this.planAt = ctx.time + SORCERER_AI.replan;
+    const cost = (x: number, z: number): number => {
+      const q = Math.hypot(x - P.x, z - P.z);
+      return (q < S.keepMin ? (S.keepMin - q) * 3 : q > S.keepMax ? (q - S.keepMax) * 2 : 0) + (this.sees(ctx, x, z, P) ? 0 : 8);
+    };
+    let best: { x: number; z: number } | null = null;
+    let least = Infinity;
+    for (let i = 0; i < SORCERER_AI.bearings; i++) {
+      const f = forwardFromYaw((i / SORCERER_AI.bearings) * Math.PI * 2);
+      const len = G.reach(ctx, this.pos, f, SORCERER_AI.look);
+      if (len < 0.8) continue;
+      // (never a way that leads in under the player's nose; a change of course costs a little, so he does not dither)
+      const x = this.pos.x + f.x * len;
+      const z = this.pos.z + f.z * len;
+      const c = cost(x, z) + (Math.hypot(x - P.x, z - P.z) < SORCERER_AI.tooClose ? 10 : 0) + (this.heading ? (1 - (this.heading.x * f.x + this.heading.z * f.z)) * 1.5 : 0);
+      if (c >= least) continue;
+      least = c;
+      best = { x: f.x, z: f.z };
+    }
+    // (with the player near, the best way is taken even when it gains nothing: along the edge of his ground, not hanging at it)
+    if (best && (d < S.keepMin - 1 || least < cost(this.pos.x, this.pos.z) - 0.3)) this.go(best, S.fly);
+    else this.go(null, 0);
+  }
+  /** One committed dart to wherever, within its reach, leaves the player farthest behind. */
+  private dart(ctx: SimContext, P: Vec3, d: number): boolean {
+    const D = SORCERER.dart;
+    let best: { x: number; z: number } | null = null;
+    let most = d + 2;
+    let far = 0;
+    for (let i = 0; i < SORCERER_AI.bearings; i++) {
+      const f = forwardFromYaw((i / SORCERER_AI.bearings) * Math.PI * 2);
+      const len = this.ground!.reach(ctx, this.pos, f, D.reach);
+      if (len < 3) continue;
+      const x = this.pos.x + f.x * len;
+      const z = this.pos.z + f.z * len;
+      // (round him rather than over his head, when there is a choice)
+      const t = clamp((P.x - this.pos.x) * f.x + (P.z - this.pos.z) * f.z, 0, len);
+      const pass = Math.hypot(this.pos.x + f.x * t - P.x, this.pos.z + f.z * t - P.z);
+      const v = Math.hypot(x - P.x, z - P.z) - (d > 2.5 && pass < 2.5 ? 12 : 0) - (this.sees(ctx, x, z, P) ? 0 : 6);
+      if (v <= most) continue;
+      most = v;
+      best = { x: f.x, z: f.z };
+      far = len;
+    }
+    if (!best) return false;
+    this.dartUntil = ctx.time + far / D.speed;
+    this.dartAt = this.dartUntil + D.every;
+    this.stats.darts++;
+    this.vel.x = best.x * D.speed;
+    this.vel.z = best.z * D.speed;
+    this.go(best, D.speed);
+    return true;
+  }
+  /** Fly toward `to` as directly as his ground allows; true when there, or when no nearer point can be flown to. */
+  private flyTo(ctx: SimContext, to: Vec3, speed: number, arrive: number): boolean {
+    const d = distXZ(this.pos, to);
+    if (d <= arrive) return true;
+    let best: { x: number; z: number } | null = null;
+    let least = d - 0.2;
+    const straight = yawToward(this.pos, to);
+    for (const off of [0, 25, -25, 50, -50, 75, -75]) {
+      const f = forwardFromYaw(straight + deg(off));
+      const len = this.ground!.reach(ctx, this.pos, f, Math.min(d, SORCERER_AI.look));
+      const q = Math.hypot(this.pos.x + f.x * len - to.x, this.pos.z + f.z * len - to.z);
+      if (q >= least) continue;
+      least = q;
+      best = { x: f.x, z: f.z };
+    }
+    if (!best) return true;
+    this.go(best, Math.min(speed, d / Math.max(ctx.dt, 1e-3)));
+    this.wantYaw = yawOf({ x: best.x, y: 0, z: best.z });
+    return false;
   }
   private investigate(ctx: SimContext, searching: boolean): void {
     const at = searching ? (this.lastKnown ?? this.post) : (this.stim ?? this.pos);
@@ -914,12 +849,13 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       return;
     }
     if (!this.arrived) {
-      if (this.moveTo(ctx, at, NINJA.investigateSpeed, searching ? 3 : 1.2) !== 'moving') {
+      // (standing at his post he only turns and looks; aloft he goes to see)
+      if (!this.aloft() || this.flyTo(ctx, at, NINJA.investigateSpeed, 6)) {
         this.arrived = true;
         this.lookT = 0;
-        this.lookBase = this.yaw;
+        this.lookBase = yawToward(this.pos, at);
         if (!searching) this.stateT = 0;
-      } else if (!searching && this.stateT > SORCERER_AI.returnStall) this.arrived = true;
+      }
     } else {
       this.lookT += ctx.dt;
       this.wantYaw = this.lookBase + Math.sin((this.lookT / SORCERER_AI.lookSweep) * Math.PI) * deg(SORCERER_AI.lookSweepDeg);
@@ -927,130 +863,107 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (searching ? this.stateT >= NINJA.searchTime : this.arrived && this.stateT >= NINJA.suspiciousTime) this.becomeUnaware(ctx);
   }
   private idle(ctx: SimContext): void {
-    if (this.route) {
-      this.returning = false;
-      if (this.routePause > 0) {
-        this.routePause -= ctx.dt;
-        if (this.routePause <= 0) this.routeIdx = (this.routeIdx + 1) % this.route.length;
-      } else if (this.moveTo(ctx, this.route[this.routeIdx], NINJA.patrolSpeed, 0.3) !== 'moving') this.routePause = SORCERER_AI.patrolPause;
-      return;
+    // home: straight there when the way is open, else back along the way he came (every point of it was flown)
+    if (this.trail.length) {
+      if (this.ground!.open(ctx, this.pos, this.post)) this.trail.length = 1;
+      const to = this.trail[this.trail.length - 1];
+      const d = distXZ(this.pos, to);
+      const last = this.trail.length === 1;
+      if (d > (last ? 0.05 : 0.4)) {
+        const dir = { x: (to.x - this.pos.x) / d, z: (to.z - this.pos.z) / d };
+        this.go(dir, last ? Math.min(SORCERER.drift, d * 4) : SORCERER.drift);
+        this.wantYaw = yawOf({ x: dir.x, y: 0, z: dir.z });
+        return;
+      }
+      this.trail.pop();
+      if (!last) return;
+      this.pos.x = this.post.x;
+      this.pos.z = this.post.z;
+      this.vel.x = this.vel.z = 0;
     }
-    if (!this.returning) {
+    if (!this.route) {
       this.wantYaw = this.postYaw;
       return;
     }
-    const d = distXZ(this.pos, this.post);
-    if (d < this.returnBest - 0.1) {
-      this.returnBest = d;
-      this.returnStall = 0;
-    } else this.returnStall += ctx.dt;
-    if (this.moveTo(ctx, this.post, NINJA.patrolSpeed, 0.25) === 'moving' && this.returnStall < SORCERER_AI.returnStall) return;
-    this.returning = false;
-    this.wish = { x: 0, z: 0 };
-    this.wantYaw = this.postYaw;
-    if (distXZ(this.pos, this.post) > 1) this.post = { ...this.pos }; // (no way home: he settles here)
-    this.sitting = this.rests;
+    if (this.routePause > 0) {
+      this.routePause -= ctx.dt;
+      if (this.routePause <= 0) this.routeIdx = (this.routeIdx + 1) % this.route.length;
+    } else if (this.flyTo(ctx, this.route[this.routeIdx], NINJA.patrolSpeed, 0.3)) this.routePause = SORCERER_AI.patrolPause;
   }
 
   // ---------------------------------------------------------------- body
-  /** May his feet go to x / z: no hazard, and no drop deeper than `drop` below where he last stood? */
-  private footing(ctx: SimContext, x: number, z: number, drop: number): boolean {
-    const y = ctx.physics.groundHeight(x, z, this.pos.y + MOVE.stepHeight).y;
-    return this.supportY - y <= drop && !hazardAt(ctx.physics, { x, y, z });
-  }
-  private integrate(ctx: SimContext): void {
+  private fly(ctx: SimContext): void {
     const dt = ctx.dt;
-    // (rising and hovering are placed by hoverTo: no gravity, no shoves)
-    if (this.act === 'rise' || this.act === 'charge') {
-      this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
-      return;
-    }
-    const reeling = this.react !== 'none' || this.dead;
-    const want = reeling || this.act !== 'none' ? { x: 0, z: 0 } : this.wish;
-    const rate = NINJA.accel * (this.grounded ? 1 : 0.5) * (reeling ? 0.35 : 1) * dt;
+    const G = this.ground!;
+    // (struck, he is carried: the shove dies away by itself)
+    const want = this.struck ? { x: 0, z: 0 } : this.wish;
+    const rate = (this.struck ? SORCERER.shove / this.struckFor : SORCERER_AI.accel) * dt;
     const dx = want.x - this.vel.x;
     const dz = want.z - this.vel.z;
     const l = Math.hypot(dx, dz);
-    if (!this.topExit) {
-      this.vel.x = l <= rate ? want.x : this.vel.x + (dx / l) * rate;
-      this.vel.z = l <= rate ? want.z : this.vel.z + (dz / l) * rate;
+    this.vel.x = l <= rate ? want.x : this.vel.x + (dx / l) * rate;
+    this.vel.z = l <= rate ? want.z : this.vel.z + (dz / l) * rate;
+    const step = Math.hypot(this.vel.x, this.vel.z) * dt;
+    if (step > 0) {
+      const dir = { x: (this.vel.x * dt) / step, z: (this.vel.z * dt) / step };
+      // no step over any of his lines, whatever carries him; from a place he should not be in, any step is allowed
+      const may = G.reach(ctx, this.pos, dir, step) >= step - 1e-9 || (G.at(ctx, this.pos.x, this.pos.z) === null && this.aware === 'unaware');
+      if (may) {
+        this.pos.x += this.vel.x * dt;
+        this.pos.z += this.vel.z * dt;
+        if (this.aware !== 'unaware' && !this.route) this.crumb();
+      } else this.vel.x = this.vel.z = 0;
     }
-    if (this.steer.jump && this.grounded && !reeling && this.act === 'none') {
-      this.vel.y = NINJA.jumpSpeed;
-      this.grounded = false;
+    // up into the air when he is roused, down again only at his post; the ground under him is followed smoothly
+    const up = SORCERER.calmAloft || this.aware === 'alert' || this.aware === 'searching' || this.trail.length > 0;
+    const floored = this.struck === 'stagger' || this.struck === 'down';
+    if (!floored) this.lift = clamp(this.lift + (up ? SORCERER.takeOff : -SORCERER_AI.climb) * dt, 0, SORCERER.height);
+    const y = this.floor(ctx, this.pos.x, this.pos.z) + this.lift;
+    const rise = clamp(y - this.pos.y, -SORCERER_AI.climb * dt, SORCERER.takeOff * dt);
+    this.pos.y += rise;
+    this.vel.y = Math.abs(rise) < 1e-9 ? 0 : rise / dt;
+    this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
+    if (this.aware === 'unaware' && Math.abs(wrapAngle(this.yaw - this.wantYaw)) < 1e-3) this.yaw = this.wantYaw;
+  }
+  /** The ground (or a low solid he passes over) at x / z. */
+  private floor(ctx: SimContext, x: number, z: number): number {
+    return ctx.physics.groundHeight(x, z, ctx.physics.terrainHeight(x, z) + FLIGHT.low).y;
+  }
+  private crumb(): void {
+    if (!this.trail.length) this.trail.push({ ...this.post });
+    if (distXZ(this.trail[this.trail.length - 1], this.pos) < SORCERER_AI.crumb) return;
+    // (a loop in the way he came is cut short)
+    const back = this.trail.findIndex((q) => distXZ(q, this.pos) < SORCERER_AI.crumb * 0.6);
+    if (back >= 0) this.trail.length = back + 1;
+    else this.trail.push({ ...this.pos });
+  }
+  /** Dead: he falls out of the sky and lies where he lands. */
+  private fall(ctx: SimContext): void {
+    if (this.landed || this.finished) {
+      this.deadTime += ctx.dt;
+      this.landed = true;
+      return;
     }
-    if (!this.dead) {
-      const before = { ...this.pos };
-      applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
-      if ((before.x !== this.pos.x || before.z !== this.pos.z) && !this.footing(ctx, this.pos.x, this.pos.z, SORCERER_AI.pushDrop) && this.footing(ctx, before.x, before.z, SORCERER_AI.pushDrop)) this.pos = before;
-      // a blow never carries him into a hazard or over a deep edge (on his own feet the steering already sees to it)
-      if (!this.topExit && (this.vel.x || this.vel.z) && !this.footing(ctx, this.pos.x + this.vel.x * dt, this.pos.z + this.vel.z * dt, reeling ? SORCERER_AI.pushDrop : 6)) this.vel.x = this.vel.z = 0;
-      if (this.react === 'none' && this.act !== 'stun') this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
-    }
-    this.vel.y = applyGravity(this.vel.y, dt);
-    if (!this.dead && this.vel.y > 0 && !hazardAt(ctx.physics, this.pos) && hazardAt(ctx.physics, { x: this.pos.x, y: this.pos.y + this.vel.y * dt, z: this.pos.z })) this.vel.y = 0;
+    this.vel.y = applyGravity(this.vel.y, ctx.dt);
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
-    const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: this.act === 'fall' ? 0 : MOVE.snapDown });
-    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { home: this.home })) this.topExit = true;
-    else if (c.grounded) this.topExit = false;
-    this.grounded = c.grounded;
-    if (this.grounded) this.supportY = this.pos.y;
-    this.steer.observeWalls(c.walls);
-    if (!this.dead && (ctx.physics.inZone(this.bounds(), 'killVolume') || this.pos.y < ctx.level.bounds.min.y + 2)) {
-      this.health.damage(this.health.hp);
-      this.die(ctx, false);
+    const c = ctx.physics.moveAndCollide(body, ctx.dt, { wasGrounded: false, stepHeight: 0, snapDown: 0 });
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { home: this.post })) return;
+    if (c.grounded || this.pos.y < ctx.level.bounds.min.y) {
+      this.landed = true;
+      this.vel = { x: 0, y: 0, z: 0 };
     }
   }
 
   // ---------------------------------------------------------------- view
-  private reactLength(): number {
-    switch (this.react) {
-      case 'hurt':
-        return NINJA.hurtTime;
-      case 'stagger':
-        return NINJA.staggerTime;
-      case 'down':
-        return KNOCKDOWN.down;
-      case 'getUp':
-        return this.fromLaunch ? LAUNCH.landGetUp : KNOCKDOWN.getUp;
-      default:
-        return 0.6;
-    }
-  }
   private currentAnim(): AnimState {
     if (this.dead) return this.finished && this.deadTime < REWARD.finisher.duration ? 'finished' : this.assassinated ? 'assassinated' : 'dead';
-    if (this.react !== 'none') return this.react === 'down' ? 'knockdown' : this.react;
-    switch (this.act) {
-      case 'rise':
-      case 'charge':
-        return 'levitate';
-      case 'fall':
-        return this.spell && !this.broken ? 'cast' : 'fall';
-      case 'stun':
-        return 'stagger';
-      case 'cool':
-        return 'recover';
-    }
-    if (this.standT > 0) return 'standUp';
-    if (this.sitting) return 'sit';
-    if (this.flourish > 0) return 'alerted';
-    if (!this.grounded) return this.vel.y > 0 ? 'jump' : 'fall';
-    const v = Math.hypot(this.vel.x, this.vel.z);
-    if (v > NINJA.investigateSpeed + 0.5) return 'run';
-    if (v > 0.3) return 'walk';
-    return this.aware === 'suspicious' || this.aware === 'searching' ? 'suspicious' : 'idle';
-  }
-  private progress(): number {
-    if (this.dead) return clamp(this.deadTime / NINJA.corpseTime, 0, 1);
-    if (this.react !== 'none') return clamp(this.reactT / this.reactLength(), 0, 1);
-    switch (this.act) {
-      case 'none':
-        return this.standT > 0 ? 1 - this.standT / SORCERER_AI.standUp : this.flourish > 0 ? 1 - this.flourish / SORCERER_AI.alertFlourish : 0;
-      case 'fall':
-        return clamp(this.actT / 0.4, 0, 1);
-      default:
-        return clamp(this.actT / SORCERER[this.act], 0, 1);
-    }
+    if (this.struck === 'down') return this.struckT < KNOCKDOWN.down ? 'knockdown' : 'getUp';
+    if (this.struck) return this.hard ? 'stagger' : 'hurt';
+    if (this.act === 'cast') return 'cast';
+    if (this.lift > 0) return 'levitate';
+    if (this.aware === 'suspicious') return 'suspicious';
+    if (this.vel.x || this.vel.z) return 'walk';
+    return this.rests ? 'sit' : 'idle';
   }
   private updateAnim(dt: number): void {
     const a = this.currentAnim();
@@ -1058,9 +971,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.anim = a;
   }
   view(): CharacterView {
-    const up = !this.dead && (this.act === 'rise' || this.act === 'charge');
-    const leaving = !this.dead && this.act === 'fall' && this.spell !== null && !this.broken;
-    const open = this.dead ? 0 : this.openLeft();
+    const charging = !this.dead && this.act === 'charge';
+    const leaving = !this.dead && this.act === 'cast';
+    const t = charging ? clamp(this.actT / SORCERER.charge, 0, 1) : leaving ? clamp(this.actT / SORCERER.release, 0, 1) : 0;
     return {
       id: this.id,
       kind: 'ninja',
@@ -1070,10 +983,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       yaw: this.yaw,
       anim: this.anim,
       animTime: this.animTime,
-      animProgress: this.progress(),
+      animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : this.struck ? clamp(this.struckT / this.struckFor, 0, 1) : t,
       comboIndex: 0,
       charge: 0,
-      grounded: this.grounded,
+      grounded: this.dead ? this.landed : this.lift <= 0,
       wallNormal: null,
       climbDir: null,
       height: H,
@@ -1087,16 +1000,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
       finishable: this.finishable(),
       wounded: this.wounded(),
-      ...(up ? { telegraph: 'fire' as const } : {}),
-      ...((up || leaving) && this.spell
-        ? {
-            castPattern: this.spell,
-            castPhase: up ? (this.act as 'rise' | 'charge') : ('release' as const),
-            castT: this.progress(),
-            ...(this.castAt ? { castAim: yawToward(this.pos, this.castAt) } : {}),
-          }
+      ...(charging ? { telegraph: 'fire' as const } : {}),
+      ...((charging || leaving) && this.spell
+        ? { castPattern: this.spell, castPhase: charging ? ('charge' as const) : ('release' as const), castT: t, ...(this.castAt ? { castAim: yawToward(this.pos, this.castAt) } : {}) }
         : {}),
-      ...(open > 0 ? { exposed: true, exposedLeft: open } : {}),
     };
   }
 }

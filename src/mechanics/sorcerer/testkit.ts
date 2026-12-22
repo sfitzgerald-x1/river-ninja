@@ -1,6 +1,7 @@
 // Test helpers for the sorcerer's specs and fights (imported by *.test.ts and the bench only).
 import type { EnemySpawn, GameEvents, InputState, Level, NinjaClass, Solid, Zone } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
+import { ThirdPersonCamera } from '../../core/camera';
 import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { box3 } from '../../core/math';
@@ -53,8 +54,19 @@ export function arena(spawns: EnemySpawn[], playerAt: Vec3 = at(0, 0, 0), o: { l
   sim.add(player);
   const enemies: EnemyActor[] = spawnEnemies(level, { ninja: byClass({ blade: createNinja, bandit: createBandit, archer: createArcher, sorcerer: createSorcerer }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   let cam = o.yaw ?? 0;
+  // THE GAME'S CAMERA, at its resting pitch: every step's input carries where it stands and looks, as the game's does
+  const rig = new ThirdPersonCamera();
+  rig.snap(player.pos, cam);
+  const through = (i: InputState): InputState => {
+    rig.yaw = i.cameraYaw;
+    rig.follow(player.pos, FIXED_DT, sim.physics);
+    i.cameraPitch = rig.pitch;
+    i.cameraPos = { ...rig.position };
+    i.aimDir = rig.forward();
+    return i;
+  };
   const blank = (): InputState => ({ ...emptyInput(), cameraYaw: cam });
-  const step = (i: InputState = blank()) => sim.step(i, FIXED_DT);
+  const step = (i: InputState = blank()) => sim.step(through(i), FIXED_DT);
   const run = (seconds: number, input?: (t: number) => InputState, stop?: () => boolean) => {
     for (let n = Math.round(seconds / FIXED_DT); n > 0; n--) {
       step(input?.(sim.time) ?? blank());
@@ -67,6 +79,6 @@ export function arena(spawns: EnemySpawn[], playerAt: Vec3 = at(0, 0, 0), o: { l
   const alertAll = () => {
     for (const e of enemies) e.notice(ctx(), { ...player.pos }, 'group');
   };
-  return { sim, log, kit, player, enemies, sorcerers: enemies.filter(isSorcerer), step, run, ctx, events, alertAll, look: (y: number) => (cam = y), level };
+  return { rig, sim, log, kit, player, enemies, sorcerers: enemies.filter(isSorcerer), step, run, ctx, events, alertAll, look: (y: number) => (cam = y), level };
 }
 export type Arena = ReturnType<typeof arena>;

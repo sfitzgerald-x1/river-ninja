@@ -1,22 +1,24 @@
-// The sorcerer against his brief: the loop, the opening, what a hit in the air does, both spells and their warnings, the
-// turn-taking beside others, and the basics every enemy has. REAL player and REAL combat kit throughout.
+// The sorcerer against his brief: he flies for the whole fight, keeps his distance over his own ground, is hit only from
+// range, both spells and their warnings, the turn-taking beside others, and the basics every enemy has. REAL player and REAL
+// combat kit throughout.
 import { describe, expect, it, vi } from 'vitest';
-import type { Actor, InputState } from '../../core/contract';
+import type { Actor, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { box3, distXZ } from '../../core/math';
 import { makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
-import { NINJA } from '../shared/tuning';
+import { chestOf } from '../shared/targeting';
+import { COMBAT, MOVE, NINJA } from '../shared/tuning';
 import { RING_HALF, SORCERER, leavesWay, patchAllowed } from './spells';
 import { arena, at, flat, solid, spawn, type Arena } from './testkit';
 
 vi.setConfig({ testTimeout: 60_000 });
-const LAP = 12; // s: long enough for a whole cycle
+const LAP = 14; // s: long enough for a whole cycle
 const until = (w: Arena, f: () => boolean, max = LAP) => expect(w.run(max, undefined, f)).toBe(true);
 const act = (w: Arena, i = 0) => w.sorcerers[i].debug().act;
-const hitBy = (w: Arena, kind: 'shuriken' | 'swipe' | 'heavy' | 'drop', damage: number, heavy = false) =>
-  w.sorcerers[0].receiveHit(makeHit(w.player, w.sorcerers[0], { kind, damage, knockback: 3, heavy }), w.ctx());
+const hitBy = (w: Arena, kind: 'shuriken' | 'heavy', damage: number, heavy = false) =>
+  w.sorcerers[0].receiveHit(makeHit(w.player, w.sorcerers[0], { kind, damage, knockback: 2.5, heavy }), w.ctx());
 /** One alerted sorcerer 11 m in front of a player who looks at him. */
 const duel = (o: Parameters<typeof arena>[2] = {}, d = 11) => {
   const w = arena([spawn(301, at(0, 0, d))], at(0, 0, 0), o);
@@ -24,133 +26,336 @@ const duel = (o: Parameters<typeof arena>[2] = {}, d = 11) => {
   w.alertAll();
   return w;
 };
-/** Never hurt, so a long watch is not cut short by his death. */
+/** Never hurt, so a long watch is not cut short by the player's death. */
 const watcher = (o: Parameters<typeof arena>[2] = {}, d = 11) => duel({ maxHp: 500, ...o }, d);
+/** The camera turned toward him (its resting pitch), `down` held (W: straight at him), `pressed` this step. */
+const facing = (w: Arena, down: string[] = [], pressed: string[] = []): InputState => {
+  const s = w.sorcerers[0].pos;
+  const p = w.player.pos;
+  return scriptedInput(down as never, pressed as never, [], Math.atan2(s.x - p.x, s.z - p.z));
+};
+/** His whole figure, projected by the game's own camera: is it on the screen? (the test's own arithmetic) */
+const onScreen = (w: Arena): boolean => {
+  const c = w.rig.position;
+  const f = w.rig.forward();
+  const right = { x: -Math.cos(w.rig.yaw), z: Math.sin(w.rig.yaw) };
+  const pitch = Math.asin(f.y);
+  return [0, 1.7].every((h) => {
+    const q = w.sorcerers[0].pos;
+    const d = { x: q.x - c.x, y: q.y + h - c.y, z: q.z - c.z };
+    const depth = d.x * f.x + d.y * f.y + d.z * f.z;
+    const v = d.y * Math.cos(pitch) - (d.x * Math.sin(w.rig.yaw) + d.z * Math.cos(w.rig.yaw)) * Math.sin(pitch);
+    return depth > 0 && Math.abs(v / depth) <= Math.tan(Math.PI / 6) && Math.abs((d.x * right.x + d.z * right.z) / depth) <= (Math.tan(Math.PI / 6) * 16) / 9;
+  });
+};
+/** Every charge he begins during `run`, and whether he was on screen as it began. */
+const charges = (w: Arena) => {
+  const out: { spell: string; seen: boolean }[] = [];
+  let was = 'none';
+  return {
+    out,
+    note: () => {
+      const d = w.sorcerers[0].debug();
+      if (d.act === 'charge' && was !== 'charge') out.push({ spell: d.spell!, seen: onScreen(w) });
+      was = d.act;
+      return false;
+    },
+  };
+};
 
-describe('the loop', () => {
-  it('rises 0.4 s to 2.5 m, charges 1.2 s, casts and drops, cools 2.0 s on the ground, then rests at least 1.5 s', () => {
-    const w = watcher();
+describe('flight', () => {
+  it('calm he stands at his post; roused he is at his height in about a second and never lower again', () => {
+    const w = arena([spawn(301, at(0, 0, 11), 0)], at(0, 0, 0), { maxHp: 500 });
+    w.run(1);
+    expect(w.sorcerers[0].pos.y).toBeLessThan(0.05);
+    w.alertAll();
+    const t = w.sim.time;
+    until(w, () => w.sorcerers[0].pos.y > SORCERER.height - 0.05, 2);
+    expect(w.sim.time - t).toBeLessThan(1.3);
+    w.run(40, undefined, () => (expect(w.sorcerers[0].pos.y).toBeGreaterThan(SORCERER.height - 0.1), false));
+    expect(w.sorcerers[0].stats.casts.fan + w.sorcerers[0].stats.casts.ring).toBeGreaterThan(6);
+  });
+
+  it('hovers 0.7 m above the highest point any stroke of the sword reaches from a double jump (measured)', () => {
+    let top = 0;
+    for (let second = 0.2; second <= 0.62; second += 0.06)
+      for (let cut = 0; cut <= 0.5; cut += 0.05) {
+        const w = arena([spawn(301, at(0, 0, 70))], at(0, 0, 0));
+        w.run(0.2);
+        const t0 = w.sim.time;
+        const on = (t: number, a: number) => t - t0 >= a - 1e-6 && t - t0 < a + FIXED_DT - 1e-6;
+        w.run(1.6, (t) => scriptedInput(['jump'], [...(on(t, 0) || on(t, second) ? ['jump'] : []), ...(on(t, second + cut) ? ['attack'] : [])] as never, [], 0), () => {
+          const v = w.player.view();
+          const A = COMBAT.airSwipe;
+          if (v.anim === 'airSwipe' && v.animTime >= A.startup - FIXED_DT && v.animTime <= A.startup + A.active + FIXED_DT) top = Math.max(top, chestOf(w.player).y + COMBAT.airSwipe.halfHeight);
+          return false;
+        });
+      }
+    console.log(`[sorcerer] the highest a sword stroke reaches from a double jump: ${top.toFixed(2)} m; he hovers at ${SORCERER.height} m`);
+    expect(top).toBeGreaterThan(5);
+    expect(SORCERER.height).toBeGreaterThanOrEqual(top + 0.7 - 0.02);
+  });
+
+  for (const [gait, keys] of [['running', ['forward']], ['sprinting', ['forward', 'sprint']]] as const)
+    it(`a player ${gait} at him for 30 s: he keeps his distance, never hangs over him, keeps to his ground and in range`, () => {
+      const w = watcher();
+      const s = w.sorcerers[0];
+      let near = 0;
+      let still = 0;
+      let worst = 0;
+      let n = 0;
+      w.run(1.5);
+      w.run(30, () => facing(w, [...keys]), () => {
+        n++;
+        if (distXZ(s.pos, w.player.pos) < 4) near++;
+        still = Math.hypot(s.vel.x, s.vel.z) < 0.5 && act(w) !== 'charge' ? still + 1 : 0;
+        worst = Math.max(worst, still * FIXED_DT);
+        expect(distXZ(s.pos, at(0, 0, 11))).toBeLessThanOrEqual(SORCERER.leash + 1e-6);
+        expect(distXZ(s.pos, w.player.pos)).toBeLessThan(COMBAT.throwAutoRange - 2);
+        return false;
+      });
+      const over = near / n;
+      console.log(`[sorcerer] chased (${gait}) 30 s: ${((100 * near) / n).toFixed(0)} % of the time within 4 m over the ground, longest hang ${worst.toFixed(2)} s, ${s.stats.casts.fan + s.stats.casts.ring} casts, ${s.stats.darts} darts`);
+      expect(over).toBeLessThan(gait === 'running' ? 0.1 : 0.4);
+      expect(s.stats.casts.fan + s.stats.casts.ring).toBeGreaterThan(4);
+      expect(worst).toBeLessThan(1);
+    });
+
+  it('cornered between three walls he goes past the player instead of hanging there', () => {
+    const w = watcher({ level: flat({ solids: [solid(box3(-9, 0, 20, 9, 9, 21)), solid(box3(-9, 0, 4, -8, 9, 20)), solid(box3(8, 0, 4, 9, 9, 20))] }) }, 17);
     const s = w.sorcerers[0];
-    until(w, () => act(w) === 'rise');
-    const t0 = w.sim.time;
-    until(w, () => act(w) === 'charge');
-    expect(w.sim.time - t0).toBeCloseTo(SORCERER.rise, 1);
-    expect(s.pos.y).toBeCloseTo(SORCERER.height, 1);
-    until(w, () => act(w) === 'fall');
-    expect(w.sim.time - t0).toBeCloseTo(SORCERER.rise + SORCERER.charge, 1);
-    until(w, () => act(w) === 'cool', 1);
-    const landed = w.sim.time;
-    expect(s.pos.y).toBeLessThan(0.05);
-    const where = { ...s.pos };
-    until(w, () => act(w) === 'none', 3);
-    expect(w.sim.time - landed).toBeCloseTo(SORCERER.cool, 1);
-    expect(distXZ(where, s.pos)).toBeLessThan(0.05);
-    const cooled = w.sim.time;
-    until(w, () => act(w) === 'rise');
-    expect(w.sim.time - cooled).toBeGreaterThanOrEqual(SORCERER.rest * 0.85 - 0.05);
+    w.run(1.5);
+    let out = false;
+    w.run(20, () => facing(w, ['forward']), () => ((out = out || s.pos.z < w.player.pos.z - 2), out));
+    expect(out).toBe(true);
   });
 
-  it('shows the opening on his view for exactly as long as it lasts', () => {
-    const w = watcher();
-    until(w, () => act(w) === 'cool');
-    const v = w.sorcerers[0].view();
-    expect([v.anim, v.exposed]).toEqual(['recover', true]);
-    expect(v.exposedLeft).toBeCloseTo(SORCERER.cool, 1);
-    until(w, () => act(w) === 'none', 3);
-    expect(w.sorcerers[0].view().exposed).toBeUndefined();
+  // every line he never crosses, with a player who runs at him and pushes him against it for 25 s
+  const LINES: [string, () => Level, (p: { x: number; y: number; z: number }) => boolean][] = [
+    ['a town wall 3.5 m high', () => flat({ solids: [solid(box3(-40, 0, 16, 40, 3.5, 16.6))] }), (p) => p.z < 16],
+    ['a roof', () => flat({ solids: [solid(box3(-40, 4, 16, 40, 4.4, 24))] }), (p) => p.z < 16],
+    ['a tree trunk', () => flat({ solids: Array.from({ length: 27 }, (_, k) => solid(box3(-40 + k * 3 - 0.3, 0, 16, -40 + k * 3 + 0.3, 12, 16.6), { tag: 'trunk', shape: 'cylinder' } as never)) }), (p) => p.z < 16],
+    ['an open gate', () => flat({ extra: { forts: [{ id: 1, name: 'f', bounds: box3(-40, 0, 16, 40, 9, 60), courtyard: box3(-1, 0, 50, 1, 9, 52), entrances: [], bossSpawnId: 9, gate: box3(-40, 0, 16, 40, 5, 17) }] } }), (p) => p.z < 16],
+    ['an arena seal', () => flat({ extra: { forts: [{ id: 1, name: 'f', bounds: box3(-40, 0, 16, 40, 9, 60), courtyard: box3(-1, 0, 50, 1, 9, 52), entrances: [], bossSpawnId: 9, seal: [box3(-40, 0, 16, 40, 5, 17)] }] } }), (p) => p.z < 16],
+    ["a court's edge", () => flat({ extra: { forts: [{ id: 1, name: 'f', bounds: box3(-40, 0, 16, 40, 9, 60), courtyard: box3(-40, 0, 16, 40, 9, 60), entrances: [], bossSpawnId: 9 }] } }), (p) => p.z < 16],
+    ["a cliff's edge", () => flat({ height: (_, z) => (z > 16 ? -12 : 0) }), (p) => p.z < 17],
+    ['deep water', () => flat({ zones: [{ id: 1, kind: 'deepWater', box: box3(-40, -5, 16, 40, 2, 40) } as never] }), (p) => p.z < 16.4],
+    ['a river', () => flat({ extra: { rivers: [{ points: [{ x: -80, y: 20 }, { x: 80, y: 20 }], widths: [8, 8], surfaceY: [0.4, 0.4], flow: 1 }] as never } }), (p) => p.z < 16.4],
+    ['dense growth', () => flat({ zones: [{ id: 1, kind: 'thicket', box: box3(-40, -1, 16, 40, 5, 40) } as never] }), (p) => p.z < 16],
+  ];
+  for (const [name, level, ok] of LINES)
+    it(`never crosses ${name}`, () => {
+      const w = watcher({ level: level() });
+      const s = w.sorcerers[0];
+      let far = -Infinity;
+      w.run(1.5);
+      w.run(25, () => facing(w, w.player.pos.z < 12 ? ['forward'] : []), () => {
+        far = Math.max(far, s.pos.z);
+        expect(ok(s.pos)).toBe(true);
+        return false;
+      });
+      expect(far).toBeGreaterThan(12); // (he was driven up to it)
+      expect(s.stats.casts.fan + s.stats.casts.ring).toBeGreaterThan(2);
+    });
+
+  it('a player who gives up and leaves: he does not follow off his ground, nor cast at him there; he answers a hit once', () => {
+    const w = watcher({}, 11);
+    const s = w.sorcerers[0];
+    w.run(3);
+    let from = 0;
+    const off = () => distXZ(w.player.pos, at(0, 0, 11)) > SORCERER.leash;
+    const c = charges(w);
+    w.run(12, () => scriptedInput(['forward'], [], [], Math.PI), () => {
+      if (off()) c.note();
+      from = Math.max(from, distXZ(s.pos, at(0, 0, 11)));
+      return distXZ(w.player.pos, at(0, 0, 11)) > 27;
+    });
+    w.run(12, () => facing(w), c.note);
+    expect(from).toBeLessThanOrEqual(SORCERER.leash + 1e-6);
+    expect(c.out).toHaveLength(0);
+    hitBy(w, 'shuriken', 1);
+    w.run(8, () => facing(w), c.note);
+    expect(c.out).toHaveLength(1);
   });
 
-  it('has less health than a red ninja: one full three-swipe combo or four shurikens', () => {
-    expect(SORCERER.hp).toBeLessThan(NINJA.hp);
-    expect(SORCERER.hp).toBeLessThanOrEqual(34);
-    expect(SORCERER.hp).toBe(4 * 8);
+  // THE LEAD'S QUESTION: how much open ground does he need? A round clearing walled by dense growth, a player who runs at him
+  it('(measured) the clearing he needs to keep his distance from a player who runs at him', () => {
+    for (const across of [12, 20, 30, 40, 50, 160]) {
+      const zones: unknown[] = [];
+      for (let x = -40; x < 40; x += 2) for (let z = -40; z < 40; z += 2) if (Math.hypot(x + 1, z + 1) > across / 2) zones.push({ id: zones.length + 1, kind: 'thicket', box: box3(x, -1, z, x + 2, 5, z + 2) });
+      const w = arena([spawn(301, at(0, 0, 0))], at(0, 0, -Math.min(across / 2 - 1, 20)), { level: flat({ zones: zones as never }), maxHp: 500 });
+      const s = w.sorcerers[0];
+      w.step();
+      w.alertAll();
+      w.run(1.5);
+      let far = 0;
+      let still = 0;
+      let under = 0;
+      let n = 0;
+      w.run(30, () => facing(w, ['forward']), () => {
+        n++;
+        const d = distXZ(s.pos, w.player.pos);
+        if (d >= 12.5) far++;
+        if (d < 4) under++;
+        if (Math.hypot(s.vel.x, s.vel.z) < 0.5) still++;
+        return false;
+      });
+      const pct = (k: number) => `${((100 * k) / n).toFixed(0)} %`;
+      console.log(`[sorcerer] ${across > 100 ? 'open ground (his leash alone)' : `clearing ${across} m across`}, chased 30 s: 12.5 m or more away ${pct(far)}, within 4 m ${pct(under)}, hanging still ${pct(still)}, ${s.stats.darts} darts, ${s.stats.casts.fan} fans, ${s.stats.casts.ring} rings`);
+    }
   });
 
-  it('every wind-up is announced on the step it begins, and the view carries the tell until the release', () => {
+  it('over a slope he keeps his height above the ground under him', () => {
+    const w = watcher({ level: flat({ height: (x) => x * 0.25 }) });
+    const s = w.sorcerers[0];
+    w.run(1.6);
+    w.run(20, () => facing(w, ['left']), () => (expect(Math.abs(s.pos.y - s.pos.x * 0.25 - SORCERER.height)).toBeLessThan(0.4), false));
+  });
+});
+
+describe('his rhythm', () => {
+  it('charges 1.2 s, announced on its first step and carried by his view, then at least 3.0 s before the next', () => {
     const w = watcher();
     for (let n = 0; n < 4; n++) {
-      until(w, () => act(w) === 'rise');
-      const e = w.events('enemyTelegraph').at(-1)!;
-      expect(e.p).toMatchObject({ kind: 'fire', duration: SORCERER.rise + SORCERER.charge });
-      while (act(w) === 'rise' || act(w) === 'charge') {
-        expect(w.sorcerers[0].view().telegraph).toBe('fire');
+      until(w, () => act(w) === 'charge');
+      const t0 = w.sim.time;
+      expect(w.events('enemyTelegraph').at(-1)!.p).toMatchObject({ kind: 'fire', duration: SORCERER.charge });
+      while (act(w) === 'charge') {
+        expect(w.sorcerers[0].view()).toMatchObject({ telegraph: 'fire', castPhase: 'charge', anim: 'levitate' });
         w.step();
       }
-      until(w, () => act(w) === 'none');
+      const cast = w.sim.time;
+      expect(cast - t0).toBeCloseTo(SORCERER.charge, 1);
+      expect(w.sorcerers[0].view().anim).toBe('cast');
+      until(w, () => act(w) === 'charge');
+      expect(w.sim.time - cast).toBeGreaterThanOrEqual(SORCERER.rest - 0.02);
     }
   });
 });
 
-describe('hit in the air', () => {
-  for (const [name, kind, dmg] of [['one shuriken', 'shuriken', 8], ['one air swipe', 'swipe', 10]] as const)
-    it(`${name} breaks the cast: its warning is taken back, he falls, 1.0 s stunned and 2.0 s cooling`, () => {
-      const w = watcher();
-      until(w, () => act(w) === 'charge' && w.sorcerers[0].debug().spell === 'ring', 30);
-      const tell = w.events('groundTell').at(-1)!.p.tellId;
-      expect(hitBy(w, kind, dmg).applied).toBe(true);
-      expect(w.events('groundTellCancel').at(-1)!.p.tellId).toBe(tell);
-      expect(w.events('enemyTelegraph').at(-1)!.p.duration).toBe(0);
-      until(w, () => act(w) === 'stun', 1);
-      const t = w.sim.time;
-      expect(w.sorcerers[0].view().exposedLeft).toBeCloseTo(3, 1);
-      until(w, () => act(w) === 'none', 4);
-      expect(w.sim.time - t).toBeCloseTo(SORCERER.stun + SORCERER.cool, 1);
-      expect(w.events('groundTellLit', (p) => p.tellId === tell)).toHaveLength(0);
-    });
-
-  it('a swipe from the ground does not reach him while he hovers', () => {
-    const w = watcher({}, 9);
-    until(w, () => act(w) === 'charge');
-    const p = w.player.pos as { x: number; y: number; z: number };
-    Object.assign(p, { x: w.sorcerers[0].pos.x, y: 0, z: w.sorcerers[0].pos.z - 1.2 });
-    w.run(0.4, (t) => scriptedInput([], Math.round(t * 60) % 7 === 0 ? ['attack'] : [], [], 0));
-    expect(w.events('hit', (e) => e.targetId === 301)).toHaveLength(0);
-  });
-
-  it('a jump and an air swipe does reach him', () => {
-    const w = watcher({}, 9);
-    until(w, () => act(w) === 'charge');
-    const p = w.player.pos as { x: number; y: number; z: number };
-    Object.assign(p, { x: w.sorcerers[0].pos.x, y: 0, z: w.sorcerers[0].pos.z - 1.2 });
-    const t0 = w.sim.time;
-    w.run(0.6, (t) => scriptedInput(['jump'], t - t0 < 0.01 ? ['jump'] : t - t0 > 0.18 && t - t0 < 0.2 ? ['attack'] : [], [], 0));
-    expect(w.events('hit', (e) => e.targetId === 301).length).toBeGreaterThan(0);
-  });
-
-  it('is executed in the stun only at half health or below', () => {
+describe('struck', () => {
+  it("the player's own shurikens reach him up there: four kill him, and he falls out of the sky", () => {
     const w = watcher();
+    const s = w.sorcerers[0];
+    w.run(1.2);
+    const t0 = w.sim.time;
+    let last = -1;
+    w.run(20, (t) => {
+      const go = t - last > 0.45;
+      if (go) last = t;
+      return facing(w, [], go ? ['throw'] : []);
+    }, () => !s.alive());
+    const hits = w.events('hit', (p) => p.targetId === 301);
+    console.log(`[sorcerer] thrown at from ${distXZ(s.pos, w.player.pos).toFixed(1)} m: ${w.events('throw', (p) => p.ownerId === w.player.id).length} shurikens thrown, ${hits.length} hit, dead ${(w.sim.time - t0).toFixed(1)} s after the first`);
+    expect(s.alive()).toBe(false);
+    expect(hits).toHaveLength(4);
+    expect(s.pos.y).toBeGreaterThan(4);
+    w.run(2);
+    expect(s.pos.y).toBeLessThan(0.1);
+    expect(s.view()).toMatchObject({ anim: 'dead', grounded: true });
+  });
+  it('lock-on takes him at every distance he keeps', () => {
+    const w = watcher();
+    w.run(1.5);
+    w.step(facing(w, [], ['lock']));
+    w.run(0.2, () => facing(w));
+    expect(w.events('lockOn').at(-1)!.p.targetId).toBe(301);
+    w.run(15, () => facing(w, ['forward']));
+    expect(w.events('lockOn').at(-1)!.p.targetId).toBe(301);
+  });
+  it("the player's fire bolt hits him in the air", () => {
+    const w = watcher();
+    (w.kit.combat as unknown as { grantAbility(id: string): void }).grantAbility('fire');
+    w.run(1.5);
+    w.step(facing(w, [], ['ability2']));
+    w.run(1.5, () => facing(w));
+    expect(w.events('hit', (p) => p.targetId === 301 && p.kind === 'fire').length).toBeGreaterThan(0);
+  });
+  it('a hit breaks his charge, takes the ring back, throws him about, and he waits at least 2.0 s', () => {
+    const w = watcher();
+    const s = w.sorcerers[0];
+    w.look(Math.PI);
+    until(w, () => act(w) === 'charge' && s.debug().spell === 'ring');
+    w.run(0.4);
+    const tell = w.events('groundTell').at(-1)!.p.tellId;
+    const was = { ...s.pos };
+    hitBy(w, 'shuriken', 8);
+    expect(w.events('groundTellCancel').at(-1)!.p.tellId).toBe(tell);
+    expect(w.events('enemyTelegraph').at(-1)!.p.duration).toBe(0);
+    const t = w.sim.time;
+    w.step();
+    expect(s.view()).toMatchObject({ anim: 'hurt', grounded: false });
+    w.run(SORCERER.reel);
+    expect(distXZ(was, s.pos)).toBeGreaterThan(1);
+    expect(s.pos.y).toBeGreaterThan(SORCERER.height - 0.2);
     until(w, () => act(w) === 'charge');
-    hitBy(w, 'shuriken', 8);
-    until(w, () => act(w) === 'stun', 1);
-    expect(w.sorcerers[0].finishable()).toBe(false);
-    hitBy(w, 'shuriken', 8);
-    expect(w.sorcerers[0].finishable()).toBe(true);
+    expect(w.sim.time - t).toBeGreaterThanOrEqual(SORCERER.shaken - 0.02);
+    expect(w.events('groundTellLit', (p) => p.tellId === tell)).toHaveLength(0);
+  });
+  it('aloft he is neither assassinated nor executed; calm at his post he is assassinated like any light enemy', () => {
+    const f = watcher();
+    f.run(2);
+    hitBy(f, 'heavy', 20, true);
+    expect(f.sorcerers[0].finishable()).toBe(false);
+    expect(f.sorcerers[0].canBeAssassinatedBy(f.player as Actor)).toBe(false);
+    const w = arena([spawn(301, at(0, 0, 1.5), 0)]);
+    w.run(0.5, () => scriptedInput(['sneak'], [], [], 0));
+    expect(w.sorcerers[0].canBeAssassinatedBy(w.player as Actor)).toBe(true);
+  });
+  it('a dive from higher up strikes him once, in the air, and he stays up', () => {
+    const flag = SORCERER as { calmAloft: boolean };
+    flag.calmAloft = true;
+    try {
+      const w = arena([spawn(301, at(0, 0, 0), 0)], at(0, 14, -2.6), { level: flat({ solids: [solid(box3(-1.5, 0, -5, 1.5, 14, -1.8))] }) });
+      const s = w.sorcerers[0];
+      let fell = -1;
+      let cut = false;
+      w.run(3, (t) => {
+        if (fell < 0 && !w.player.view().grounded && w.player.pos.y < 13.8 && w.sim.time > 0.2) fell = t;
+        const now = fell >= 0 && !cut && t - fell > 0.02;
+        if (now) cut = true;
+        return scriptedInput(w.player.pos.z < -0.4 ? ['forward', 'sneak'] : [], now ? ['attack'] : [], [], 0);
+      });
+      const hits = w.events('hit', (p) => p.targetId === 301);
+      console.log(`[sorcerer] a dive from 14 m: ${hits.map((h) => `${h.p.kind} ${(h.p.damage as number).toFixed(0)}`).join(', ') || 'missed'}`);
+      expect(hits).toHaveLength(1);
+      expect(hits[0].p.kind).toBe('drop');
+      if (s.alive()) expect(s.pos.y).toBeGreaterThan(SORCERER.height - 0.5);
+    } finally {
+      flag.calmAloft = false;
+    }
   });
 });
 
 describe('the fan', () => {
-  const firstFan = (o: Parameters<typeof arena>[2] = {}, input?: (t: number, w: Arena) => InputState) => {
-    const w = duel(o);
-    until(w, () => act(w) === 'charge' && w.sorcerers[0].debug().spell === 'fan');
-    w.run(3, input && ((t) => input(t, w)), () => act(w) === 'cool' && !w.sorcerers[0].casting());
-    return w;
-  };
   it('throws three bolts over 40°; a player who stands still loses exactly one heart to it', () => {
-    const w = firstFan();
+    const w = duel();
+    w.run(LAP, () => facing(w), () => act(w) === 'charge');
+    expect(w.sorcerers[0].debug().spell).toBe('fan');
+    w.run(3, () => facing(w));
     const shots = w.events('throw', (p) => p.ownerId === 301);
     expect(shots).toHaveLength(3);
-    // (measured round his own way to the player, −Z: no wrap at ± 180°)
     const yaw = shots.map((e) => Math.atan2((e.p.vel as { x: number }).x, -(e.p.vel as { z: number }).z));
     expect(((Math.max(...yaw) - Math.min(...yaw)) * 180) / Math.PI).toBeCloseTo(SORCERER.fan.spreadDeg, 0);
     expect(w.events('playerDamaged').reduce((a, e) => a + (e.p.amount as number), 0)).toBe(1);
   });
-  it('is not cast from outside the player\'s view: then he uses the ring, warned at the player\'s feet', () => {
-    const w = watcher();
-    w.look(Math.PI); // the camera looks the other way
-    w.run(30);
-    expect(w.events('throw', (p) => p.ownerId === 301)).toHaveLength(0);
-    expect(w.events('groundTellLit').length).toBeGreaterThan(1);
-  });
+  // the Lead's row: through the game's camera, no fan begins while any of him is off the player's screen
+  for (const [name, play] of [
+    ['a player who looks at him and stands', (w: Arena) => facing(w)],
+    ['a player who circles, camera on him', (w: Arena) => facing(w, ['left'])],
+    ['a player who runs at him', (w: Arena) => facing(w, ['forward'])],
+    ['a player who never turns his camera', () => scriptedInput([], [], [], 0)],
+    ['a player who looks away', () => scriptedInput([], [], [], Math.PI)],
+  ] as const)
+    it(`begins only with his whole figure on the screen; else he uses the ring: ${name}, 30 s`, () => {
+      const w = watcher({}, 14);
+      const c = charges(w);
+      w.run(30, () => play(w), c.note);
+      const fans = c.out.filter((q) => q.spell === 'fan');
+      console.log(`[sorcerer] ${name}, 30 s: ${fans.length} fans (${fans.filter((q) => !q.seen).length} begun off screen), ${c.out.length - fans.length} rings`);
+      expect(fans.every((q) => q.seen)).toBe(true);
+      expect(c.out.length).toBeGreaterThan(3);
+    });
 });
 
 describe('the ring', () => {
@@ -172,31 +377,56 @@ describe('the ring', () => {
     expect(hurt[0].time).toBeGreaterThanOrEqual(lit);
     expect(w.events('groundTellEnd')).toHaveLength(1);
   });
-  // The real player's own legs, straight out from the ring's centre, no roll, no jump. `react`: he starts that long after
-  // the mark appears. (Dense growth closes round him once the rise has begun: standing in it unseen, he is never cast at.)
-  const walkOut = (keys: readonly string[], growth: boolean, react: number) => {
+  // THE ROW (the Lead's ruling): from the ring's centre, REACT s after the mark, straight out. On open ground on the real
+  // player's own legs. In dense growth with the speeds of rn/movement-canebrake FORCED (walk 2.6, run 4.7 m/s, a 2.1 m
+  // roll: not on main yet), so his feet are placed each step. Sneaking out is printed, not promised.
+  const REACT = 0.35;
+  const walkOut = (move: (t: number, w: Arena, c: { x: number; y: number; z: number }) => InputState) => {
     const w = duel();
     w.look(Math.PI);
-    until(w, () => act(w) === 'rise');
-    if (growth) w.level.zones.push({ id: 1, kind: 'thicket', box: box3(-20, -1, -20, 20, 3, 4) } as never);
-    until(w, () => act(w) === 'charge', 2);
+    until(w, () => act(w) === 'charge');
     const c = { ...(w.events('groundTell').at(-1)!.p.a as { x: number; y: number; z: number }) };
     const t0 = w.sim.time;
     let out = 0;
     w.run(1.8, (t) => {
       if (t - t0 <= SORCERER.charge) out = distXZ(c, w.player.pos);
-      return scriptedInput(t - t0 < react ? [] : ([...keys] as never), [], [], Math.PI);
+      return move(t - t0 - REACT, w, c);
     });
     expect(w.events('groundTellLit')).toHaveLength(1);
     return { out, hurt: w.events('playerDamaged').length };
   };
-  for (const [gait, keys] of [['sneaking', ['forward', 'sneak']], ['running', ['forward']], ['sprinting', ['forward', 'sprint']]] as const)
-    for (const growth of [false, true])
-      it(`${gait} out ${growth ? 'through dense growth' : 'over open ground'} from the mark on escapes it without a scratch`, () => {
-        const rows = [0, 0.15, 0.25, 0.35].map((react) => ({ react, ...walkOut(keys, growth, react) }));
-        console.log(`[sorcerer] ring, ${gait}${growth ? ' in dense growth' : ''}: ${rows.map((r) => `reacting after ${r.react} s ${r.out.toFixed(2)} m out as it lights, ${r.hurt ? 'HIT' : 'clear'}`).join('; ')}`);
-        expect(rows[0].hurt).toBe(0);
-      });
+  const keys = (down: string[], first: string[] = [], stick = 1) => (t: number): InputState => {
+    const EPS = 1e-6; // (the sim's clock is a sum of steps)
+    const i = scriptedInput((t < -EPS ? [] : down) as never, (t >= -EPS && t < FIXED_DT - EPS ? first : []) as never, [], Math.PI);
+    if (t >= -EPS && stick < 1) i.move = { x: 0, y: stick };
+    return i;
+  };
+  const forced = (at: (t: number) => number) => (t: number, w: Arena, c: { x: number; y: number; z: number }): InputState => {
+    Object.assign(w.player.pos as object, { x: c.x, y: c.y, z: c.z - (t < 0 ? 0 : at(t)) });
+    return scriptedInput([], [], [], Math.PI);
+  };
+  for (const [name, move] of [
+    ['running, open ground', keys(['forward'])],
+    ['rolling, open ground', keys(['forward'], ['dodge'])],
+    ['running, dense growth (4.7 m/s forced)', forced((t) => 4.7 * t)],
+    ['rolling, dense growth (2.1 m forced)', forced((t) => 2.1 * Math.min(1, t / MOVE.dodgeTime))],
+  ] as const)
+    it(`${name}: out of it unhurt, ${REACT} s after the mark`, () => {
+      const r = walkOut(move);
+      console.log(`[sorcerer] ring ${SORCERER.ring.outer} m, ${name}: ${r.out.toFixed(2)} m out as it lights, ${r.hurt ? 'HIT' : 'clear'}`);
+      expect(r.hurt).toBe(0);
+    });
+  // (printed, not promised: the keyboard has no walk, and a player he casts at has been seen and is expected to run or roll)
+  it('(information) sneaking and walking out', () => {
+    for (const [name, move] of [
+      ['sneaking, open ground', keys(['forward', 'sneak'])],
+      ['a half-pushed stick (4.25 m/s), open ground', keys(['forward'], [], 0.5)],
+      ['walking, dense growth (2.6 m/s forced)', forced((t) => 2.6 * t)],
+    ] as const) {
+      const r = walkOut(move);
+      console.log(`[sorcerer] ring ${SORCERER.ring.outer} m, ${name}: ${r.out.toFixed(2)} m out as it lights, ${r.hurt ? 'HIT' : 'clear'}`);
+    }
+  });
   it('never hurts a body whose feet are outside the circle it published', () => {
     const w = ringOn();
     const c = { ...w.player.pos };
@@ -258,22 +488,17 @@ describe('the basics', () => {
     behind.run(5);
     expect(behind.sorcerers[0].awareness()).toBe('unaware');
   });
-  it('unaware on the ground he is assassinated from behind; never while he hovers', () => {
-    const w = arena([spawn(301, at(0, 0, 1.5), 0)]);
-    w.run(0.5, () => scriptedInput(['sneak'], [], [], 0));
-    expect(w.sorcerers[0].canBeAssassinatedBy(w.player as Actor)).toBe(true);
-    const f = watcher();
-    until(f, () => act(f) === 'charge');
-    expect(f.sorcerers[0].canBeAssassinatedBy(f.player as Actor)).toBe(false);
-  });
-  it('loses a player who is gone, searches, walks home and faces as he was posted', () => {
-    const w = duel({}, 11);
-    w.run(1);
-    Object.assign(w.player.pos as object, { x: 70, y: 0, z: -70 });
-    w.run(45);
+  it('loses a player who is gone, searches, flies home round a wall, lands and faces as he was posted', () => {
+    const w = duel({ level: flat({ solids: [solid(box3(-6, 0, 13, 6, 6, 13.6))] }), maxHp: 500 }, 11);
     const s = w.sorcerers[0];
+    w.run(1.5);
+    // (chased round the wall, so that the straight way home is shut)
+    w.run(14, () => facing(w, ['forward']));
+    Object.assign(w.player.pos as object, { x: 75, y: 0, z: -75 });
+    w.run(60);
     expect(s.awareness()).toBe('unaware');
-    expect(distXZ(s.pos, at(0, 0, 11))).toBeLessThan(0.6);
+    expect(distXZ(s.pos, at(0, 0, 11))).toBeLessThan(0.1);
+    expect(s.pos.y).toBeLessThan(0.05);
     expect(s.atRest()).toBe(true);
   });
   it('sleeps far away at his post, and wakes to a player who comes near', () => {
@@ -284,17 +509,11 @@ describe('the basics', () => {
     w.run(3);
     expect(w.sorcerers[0].awareness()).toBe('alert');
   });
-  it('knocked off a ledge or standing on a slope he keeps his feet, and never walks into deep water', () => {
-    const pond = { id: 1, kind: 'deepWater', box: box3(-30, -5, 14, 30, 2, 40) } as never;
-    const w = watcher({ level: flat({ zones: [pond], height: (x) => x * 0.2 }) }, 9);
-    w.run(40, undefined, () => (expect(w.sorcerers[0].pos.z).toBeLessThan(14.3), false));
-    expect(w.sorcerers[0].alive()).toBe(true);
-    expect(w.sorcerers[0].stats.casts.fan + w.sorcerers[0].stats.casts.ring).toBeGreaterThan(2);
-  });
-  it('the player\'s death puts his fire out; retire leaves no fire, no warning and no claim behind', () => {
+  it("the player's death puts his fire out; retire leaves no fire, no warning and no claim behind", () => {
     for (const how of ['death', 'retire'] as const)
       for (const when of ['warned', 'burning'] as const) {
         const w = watcher();
+        if (when === 'warned') w.look(Math.PI);
         const burning = () => fireField(w.sim.physics).views().length;
         until(w, () => (when === 'burning' ? burning() > 0 : act(w) === 'charge' && w.sorcerers[0].debug().spell === 'ring'), 40);
         const s = w.sorcerers[0];
@@ -315,4 +534,5 @@ describe('the basics', () => {
     expect(quiet).toHaveBeenCalledTimes(1);
     quiet.mockRestore();
   });
+  it('has less health than a red ninja', () => expect(SORCERER.hp).toBeLessThan(NINJA.hp));
 });
