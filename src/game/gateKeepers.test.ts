@@ -242,6 +242,27 @@ describe('a court without keepers', () => {
     expect(says(s)?.[1]).toEqual([102]);
   });
 
+  it('discovered, and he is outside the court: the line only while he sees the gate or touches it; a keepers’ gate keeps its own', () => {
+    const walled = (gate: BarredGate) => {
+      const l = makeLevel(3, gate);
+      l.solids.push({ id: 2, box: box3(-20, 0, 56, -4, 6, 57), material: 'rock' });
+      return rig(null, l);
+    };
+    const r = walled(COURT);
+    r.at(0, 62);
+    expect(says(r)?.[0]).toEqual({ kind: 'all', left: 3 });
+    r.at(-12, 62); // the wall stands between
+    expect([says(r), r.keepers.reachedIds()]).toEqual([null, [7]]);
+    r.at(0, 62);
+    expect(says(r)?.[0]).toEqual({ kind: 'all', left: 3 });
+    r.at(-15, 40); // in its court, the bar out of sight
+    expect(says(r)?.[0]).toEqual({ kind: 'all', left: 3 });
+    const k = walled(GATE);
+    k.at(0, 62);
+    k.at(-12, 62);
+    expect(k.line()).toBe('0/3 [101,102,103]');
+  });
+
   it('never "0 left": not in the moment before the lift, nor when a gate is shut that has not counted yet', () => {
     const r = rig(null, court());
     r.at(0, 40);
@@ -321,6 +342,33 @@ it('never two at once: the nearest shut gate speaks', () => {
 });
 
 describe('the palace’s own gates', () => {
+  it('a real white assassin, the last one of the forecourt and still in hiding: no mark for HIDDEN_S, then his (Sol)', { timeout: 240_000 }, () => {
+    const level = buildJourney(1);
+    const gate = level.barredGates!.find((g) => g.id === 8)!;
+    // (at the court's far end, well out of the whites' trigger)
+    const x = (gate.court.min.x + gate.court.max.x) / 2, z = gate.court.min.z + 1.5;
+    const sim = new Sim(level);
+    level.spawns.player = { x, y: sim.physics.groundHeight(x, z, gate.court.min.y + 2).y, z };
+    const barred = new BarredGates(sim, { warn: () => undefined });
+    const player = components.createPlayer(sim, level);
+    components.spawnSome(sim, level, level.spawns.enemies.filter((e) => e.id === 3035));
+    const keepers = new GateKeepers(barred.facts(), () => sim.actors, sim.physics, [8]);
+    const white = sim.actors.find((a) => a.id === 3035) as Actor & { inAmbush(): boolean };
+    const run = (seconds: number) => {
+      for (let i = 0; i < Math.round(seconds / FIXED_DT); i++) {
+        sim.step(emptyInput(), FIXED_DT);
+        barred.step();
+        keepers.step({ pos: player.pos, alive: player.alive() }, FIXED_DT);
+      }
+      const v = keepers.view([]);
+      return [v?.gateId, v?.says, v?.living.map((l) => l.id), white.inAmbush()];
+    };
+    const ONE = { kind: 'all', left: 1 };
+    expect(run(0.1)).toEqual([8, ONE, [], true]);
+    expect(run(HIDDEN_S - 0.5)).toEqual([8, ONE, [], true]);
+    expect(run(1)).toEqual([8, ONE, [3035], true]);
+  });
+
   it('each says exactly how many it waits for: its members, and nobody from the galleries and wall tops', { timeout: 240_000 }, () => {
     const level = buildJourney(1), sim = new Sim(level);
     const barred = new BarredGates(sim, { warn: () => undefined });

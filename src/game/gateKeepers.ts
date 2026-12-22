@@ -142,7 +142,9 @@ export class GateKeepers {
       }
       const c = g.def.court;
       const over = p.pos.x >= c.min.x && p.pos.x <= c.max.x && p.pos.z >= c.min.z && p.pos.z <= c.max.z;
-      if (this.reached.has(g.def.id) && (over || d <= AREA_M) && d < best && (g.def.keepers || g.holders)) {
+      // (outside a court without keepers he must see its bar, or touch it, at this moment: not through the wall beside it)
+      const here = over || d <= TOUCH_M || (d <= AREA_M && (!!g.def.keepers || sees(this.sight, p.pos, g.def.bar)));
+      if (this.reached.has(g.def.id) && d < best && (g.def.keepers || g.holders) && here) {
         best = d;
         this.shown = g;
       }
