@@ -65,6 +65,22 @@ it('keeps each step flat, with clear air over the archer and the exact lookout, 
   expect(JSON.stringify([...pieces])).toBe(original);
 });
 
+it('leaves the top bale visible from the yard in both lowered barn bays', () => {
+  const { min, max } = only('stable-barn')[0].box;
+  const [yard] = stableGeometry(pieces, plain);
+  const mesh = new T.Mesh(yard, new T.MeshBasicMaterial({ side: T.DoubleSide }));
+  const bay = (max.z - min.z - 0.24) / 2;
+  // Each four-high stack is behind the hanging trim, on opposite sides of the centre post.
+  for (const z of [min.z + 0.12 + bay * 0.75, max.z - 0.12 - bay * 0.75]) {
+    const eye = new T.Vector3(max.x + 1, max.y - 0.5, z);
+    const [hit] = new T.Raycaster(eye, new T.Vector3(-1, 0, 0)).intersectObject(mesh, false);
+    // The ray must reach the straw patch, not untextured timber at the corner of the atlas.
+    const row = (1 - hit.uv!.y) * 2048;
+    expect(row).toBeGreaterThanOrEqual(431);
+    expect(row).toBeLessThanOrEqual(731);
+  }
+});
+
 it('matches the yard and trail cover, including round ricks, to the footprint rather than the study poses', () => {
   const sample: Solid = {
     id: -1,
