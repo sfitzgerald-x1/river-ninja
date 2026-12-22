@@ -134,6 +134,28 @@ describe("the palace fortress's garrison (seed 1)", () => {
     expect([by(3030).ambush!.radius, by(3030).ambush!.armAfter]).toEqual([0, undefined]);
   });
 
+  it('no court white’s post stands where a moving solid of the palace ever is (gate bars, the doors, their wards), seeds 1 to 3', T, () => {
+    // A withdrawn white has no body and its position is its post. A solid over that point would make the gate take it for stuck and stop
+    // counting it (the boss reviewer's staged case: a gate open with its enemy alive). Every solid that comes or goes is tried at every
+    // point of its travel: a bar or a leaf from its place up to twice its height, or aside by its own width, with half a metre round it
+    for (const seed of [1, 2, 3]) {
+      const L = buildJourney(seed), bad: string[] = [];
+      const moving: [string, Box3][] = [
+        ...(L.barredGates ?? []).flatMap((g) => g.bar.map((b): [string, Box3] => [`gate ${g.id}'s bar`, b])),
+        ...L.forts.flatMap((f): [string, Box3][] => [...(f.gate ? [[`fort ${f.id}'s doors`, f.gate] as [string, Box3]] : []), ...(f.wards ?? []).map((b): [string, Box3] => [`fort ${f.id}'s ward`, b])]),
+      ];
+      expect(moving.length).toBeGreaterThan(10);
+      const whites = L.spawns.enemies.filter((e) => e.class === 'phantom' && e.ambush?.leash);
+      expect(whites.map((e) => e.id)).toEqual([3007, 3008, 3018, 3019, 3035, 3036, 3037, 3042, 3043]);
+      for (const e of whites) for (const [name, b] of moving) {
+        const w = b.max.x - b.min.x, d = b.max.z - b.min.z, h = b.max.y - b.min.y, m = 0.5 + 0.35, across = w > d;
+        const swept = box3(b.min.x - m - (across ? w : 0), b.min.y - m, b.min.z - m - (across ? 0 : d), b.max.x + m + (across ? w : 0), b.max.y + h + m, b.max.z + m + (across ? 0 : d));
+        if (inXZ(e.pos, swept) && e.pos.y + 1.7 >= swept.min.y && e.pos.y <= swept.max.y) bad.push(`seed ${seed}: ${at(e)} in the way of ${name}`);
+      }
+      expect(bad).toEqual([]);
+    }
+  });
+
   it('no other heavy lies in wait: seeds 1 to 3, with the palace and without it, and on the ascent (the field was ignored by heavies before)', T, () => {
     const waiting = (L: Level) => L.spawns.enemies.filter((e) => e.class === 'heavy' && e.ambush).map((e) => e.id);
     for (const seed of [1, 2, 3]) {
