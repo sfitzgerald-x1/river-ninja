@@ -4,7 +4,7 @@
 // One save per level and seed (`river-ninja.run.<level>.<seed>`), written by ONE tab at a time (RunStore: the Web Locks
 // API picks the writer; other tabs play but never save). It holds everything a resume needs: the last village
 // shrine reached (and its validated resume pose), the run clock, kills (+ the spawn ids already counted), deaths, the
-// bosses beaten, the bells rung and abilities granted, the spawn ids that stay dead and the spent pickups.
+// bosses beaten, the abilities granted, the spawn ids that stay dead and the spent pickups.
 //   - practice starts (?at=…) never read or write it (RunStore with practice = true is inert);
 //   - a victory clears it, and so does "New run" (?newrun or the pause-screen button);
 //   - escorts of a boss that is NOT beaten are never persisted as dead (Mechanics Lead amendment): the whole group comes
@@ -44,8 +44,11 @@ export interface RunSave {
   /** Bosses beaten in BOSS_ORDER (RunTracker's count). */
   bosses: number;
   beaten: BeatenFort[];
-  /** Fort ids whose shrine bell has been rung. */
+  /** UNUSED, written empty: fort ids whose shrine bell had been rung, from when a boss's ability waited at his bell. Kept so
+   *  old saves and older builds still read each other's; the abilities come from `beaten`. */
   rung: number[];
+  /** Written for older builds, which read it. This one grants nothing from it: abilities follow from `beaten`
+   *  (`provenWins`, BossPowers.resume). */
   abilities: AbilityId[];
   /** Spawn ids that stay dead (ordinary enemies; never the escort of an unbeaten boss). */
   killed: number[];
@@ -61,13 +64,26 @@ export interface RunSave {
    *  field existed) the resume falls back to the shrine's own position (`resumePoseOf`). Ids (shrines, spawns, pickups)
    *  are stable across reshapes, so everything else in the save still applies. */
   shape?: string;
+  /** Crossings (Crossing.id) he has crossed: their hint is not shown again (crossingHints.ts). Absent = none. */
+  crossed?: number[];
+  /** The map's edition the run was last played on (mapEdition.ts). Absent = the first. */
+  edition?: number;
 }
 
-/** A compact signature of the level's ground grid: any reshape that moves world coordinates (a stretch inserting rows,
- *  a re-origined or re-celled terrain) changes it. */
+const shapes = new WeakMap<Level['terrain'], string>();
+/** A compact signature of the level's ground: any reshape that moves world coordinates (a stretch inserting rows, a
+ *  re-origined or re-celled terrain) changes it, and so does raising or lowering the ground on the same grid (the rounded
+ *  sum of its heights). Worked out once per terrain: the save is written often. */
 export function levelShape(level: Pick<Level, 'terrain'>): string {
   const t = level.terrain;
-  return `${t.originX},${t.originZ},${t.cellSize},${t.cols}x${t.rows}`;
+  let s = shapes.get(t);
+  if (s === undefined) {
+    let sum = 0;
+    for (const h of t.heights) sum += h;
+    s = `${t.originX},${t.originZ},${t.cellSize},${t.cols}x${t.rows},${Math.round(sum)}`;
+    shapes.set(t, s);
+  }
+  return s;
 }
 
 /** The saved pose to resume at, or null (resume at the shrine's own position) when the save was written on a level of
@@ -106,6 +122,31 @@ const nums = (v: unknown): number[] | null => (Array.isArray(v) && v.every((n) =
 const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 /** Parse and validate a stored save; null when absent, corrupt, from another version, or for another level / seed. */
+/** The boss count its beaten forts prove (RunTracker's rule: the leading bosses of BOSS_ORDER, in order). */
+function provenBosses(beaten: readonly BeatenFort[]): number {
+  const won = new Set(beaten.map((b) => b.boss));
+  let n = 0;
+  while (n < BOSS_ORDER.length && won.has(BOSS_ORDER[n])) n++;
+  return n;
+}
+
+/**
+ * What a loaded save has really won, by the level it is loaded into: each beaten fort counts for the boss the level puts
+ * there, whatever name the save has for him (old saves may have none), and one with no boss in the level (a closed arena, an
+ * unknown fort) does not count. Everything a win gives follows from this list alone: the boss count, the way open, his
+ * ability. Call before `applySaveToLevel`, which removes the spawns. (The greybox's shogun has no name: beaten, but he gives
+ * nothing.)
+ */
+export function provenWins(save: RunSave, level: Pick<Level, 'forts' | 'spawns'>): RunSave {
+  const beaten: BeatenFort[] = [];
+  for (const { fortId } of save.beaten) {
+    const fort = level.forts.find((f) => f.id === fortId);
+    const boss = fort && level.spawns.enemies.find((e) => e.id === fort.bossSpawnId);
+    if (boss && !beaten.some((b) => b.fortId === fortId)) beaten.push(boss.boss ? { fortId, boss: boss.boss } : { fortId });
+  }
+  return { ...save, beaten, bosses: provenBosses(beaten) };
+}
+
 export function parseSave(raw: string | null, key: { level: string; seed: number }): RunSave | null {
   if (!raw) return null;
   let o: Record<string, unknown>;
@@ -117,21 +158,20 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
   if (!o || typeof o !== 'object' || o.v !== SAVE_VERSION || o.level !== key.level || o.seed !== key.seed) return null;
   if (!fin(o.time) || !fin(o.kills) || !fin(o.deaths) || !fin(o.bosses)) return null;
   const shrines = nums(o.shrines);
-  const rung = nums(o.rung);
+  const rung = nums(o.rung) ?? []; // unused (see RunSave.rung): never a reason to lose the run
   const killed = nums(o.killed);
   const counted = nums(o.counted);
   const spent = nums(o.spent);
-  if (!shrines || !rung || !killed || !counted || !spent) return null;
+  const crossed = nums(o.crossed); // optional: missing or damaged = none, never a reason to lose the run
+  if (!shrines || !killed || !counted || !spent) return null;
   if (o.shrine !== null && !fin(o.shrine)) return null;
   if (!Array.isArray(o.beaten) || !o.beaten.every((b) => b && typeof b === 'object' && fin((b as BeatenFort).fortId))) return null;
-  if (!Array.isArray(o.abilities)) return null;
-  const abilities = (o.abilities as unknown[]).filter((a): a is AbilityId => (ABILITY_ORDER as readonly unknown[]).includes(a));
+  const abilities = (Array.isArray(o.abilities) ? (o.abilities as unknown[]) : []).filter((a): a is AbilityId => (ABILITY_ORDER as readonly unknown[]).includes(a));
   // consistency: the boss count is what the beaten forts prove (RunTracker's rule: the leading bosses of BOSS_ORDER, in
   // order), whatever the stored number says; only beaten forts can have a rung bell
-  const beaten = (o.beaten as BeatenFort[]).map((b) => (b.boss ? { fortId: b.fortId, boss: b.boss } : { fortId: b.fortId }));
-  const beatenBosses = new Set(beaten.map((b) => b.boss).filter(Boolean));
-  let bosses = 0;
-  while (bosses < BOSS_ORDER.length && beatenBosses.has(BOSS_ORDER[bosses])) bosses++;
+  // (a boss name nobody knows is dropped; `provenWins` then puts every name right by the level)
+  const beaten = (o.beaten as BeatenFort[]).map((b) => (b.boss && BOSS_ORDER.includes(b.boss) ? { fortId: b.fortId, boss: b.boss } : { fortId: b.fortId }));
+  const bosses = provenBosses(beaten);
   const beatenForts = new Set(beaten.map((b) => b.fortId));
   const p = o.pose as SavedPose | null;
   const pose = p && typeof p === 'object' && fin(p.x) && fin(p.y) && fin(p.z) && fin(p.yaw) ? { x: p.x, y: p.y, z: p.z, yaw: p.yaw } : null;
@@ -155,6 +195,8 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
     savedAt: fin(o.savedAt) ? o.savedAt : 0,
     rev: fin(o.rev) ? o.rev : 0,
     ...(typeof o.shape === 'string' ? { shape: o.shape } : {}),
+    ...(crossed ? { crossed } : {}),
+    ...(fin(o.edition) ? { edition: o.edition } : {}),
   };
 }
 
@@ -164,6 +206,17 @@ export const serializeSave = (s: RunSave): string => JSON.stringify(s);
 export interface LockManagerLike {
   request(name: string, options: { ifAvailable: true }, callback: (lock: unknown) => Promise<void> | void): Promise<unknown>;
 }
+
+/** Names one stored record exactly, short enough for a URL (FNV-1a of its text, and its length). */
+function printOf(raw: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i++) h = Math.imul(h ^ raw.charCodeAt(i), 0x01000193);
+  return `s${(h >>> 0).toString(36)}-${raw.length.toString(36)}`;
+}
+
+/** One read of a key: its text (null: nothing there), or that it could not be read. Never read twice for one decision: two
+ *  reads can disagree. */
+type Slot = { readonly ok: true; readonly text: string | null } | { readonly ok: false };
 
 export type StoreRole = 'practice' | 'pending' | 'writer' | 'reader' | 'gone';
 /** Why a page is read-only: another tab holds the lock, or this browser cannot give the guarantee (no Web Locks, or the
@@ -190,16 +243,25 @@ export type ReaderReason = 'other-tab' | 'unsupported';
  * - Practice: inert. Writes are deduped (an identical snapshot is not rewritten), never throttled by time; ordering is
  *   the record's monotonic `rev`, never the wall clock; storage / lock failures never throw. Keys other than this
  *   level + seed's are never touched.
+ * - READ-ONLY UNLESS WRITING IS PROVEN SAFE (`proven`): the storage takes a test write, the save's slot can be read ("could
+ *   not read" is never "nothing there"), and what it holds is nothing, a save this build can read, or a record it cannot
+ *   (damaged, or a later version's) that is, or can be, backed up in `<key>.unread`. Decided once at startup, and again under
+ *   the writer lock before anything is cleared or written; each decision, and the clear or write that follows it, works on
+ *   ONE read of the slot (`Slot`), handed on as a value. (A `<key>.probe` whose removal failed may stay: harmless.) Without the proof the page is a `reader` ('unsupported'): the run
+ *   plays on and nothing in storage changes. The backup is made once, before the record is first written over or cleared,
+ *   and never replaced: a second, different unreadable record stays where it is, and the page stays read-only.
  */
 export class RunStore {
   role: StoreRole;
   private lastBody: string | null = null;
   private closed = false;
   private requested = false;
-  /** What load() read at boot (serialized), to detect a write between the boot read and the lock. */
-  private bootPick: string | null = null;
-  /** ?newrun / New run asked for before the lock was granted: done when it is. */
-  private newRunPending = false;
+  /** The slot's text as this page read it at startup, to detect a write between that read and the lock. */
+  private bootRaw: string | null = null;
+  /** The save load() returned, as `printOf` names it. */
+  private shown: string | null = null;
+  /** ?newrun / New run asked for before the lock was granted: done when it is; `only`: for that record alone. */
+  private newRunPending: { only?: string } | null = null;
   private releaseLock: (() => void) | null = null;
   /** This page became read-only (once): another tab is the writer, or this browser cannot guarantee one writer. */
   onReader: ((reason: ReaderReason) => void) | null = null;
@@ -225,11 +287,51 @@ export class RunStore {
     return this.role === 'writer' && !this.closed;
   }
 
-  private get(): string | null {
+  private read(name: string): Slot {
     try {
-      return this.storage!.getItem(this.name);
+      return { ok: true, text: this.storage!.getItem(name) };
     } catch {
-      return null; // storage blocked
+      return { ok: false };
+    }
+  }
+
+  /** Is it proven that writing here is safe, the save's slot having been read as `slot` (see the class comment)? Changes
+   *  nothing: its test write is taken back. */
+  private proven(slot: Slot): boolean {
+    try {
+      const probe = `${this.name}.probe`;
+      this.storage!.setItem(probe, '1');
+      this.storage!.removeItem(probe);
+    } catch {
+      return false;
+    }
+    if (!slot.ok) return false;
+    if (slot.text === null || parseSave(slot.text, this.key)) return true;
+    const kept = this.read(this.aside);
+    return kept.ok && (kept.text === null || kept.text === slot.text);
+  }
+
+  /** The startup decision: without proof this page never asks for the lock, and so never writes. */
+  private decide(slot: Slot): void {
+    if (this.role === 'pending' && !this.requested && !this.proven(slot)) this.toReader('unsupported');
+  }
+
+  private get aside(): string {
+    return `${this.name}.unread`;
+  }
+
+  /** May the slot, read as `slot`, be written over or removed? An unreadable record is backed up first. */
+  private mayReplace(slot: Slot): boolean {
+    if (!slot.ok) return false;
+    if (slot.text === null || parseSave(slot.text, this.key)) return true;
+    const kept = this.read(this.aside);
+    if (!kept.ok) return false;
+    if (kept.text !== null) return kept.text === slot.text; // (another record's backup: neither is given up)
+    try {
+      this.storage!.setItem(this.aside, slot.text);
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -242,22 +344,61 @@ export class RunStore {
     }
   }
 
-  private wipe(): void {
+  /** Remove the record read as `slot`. False: it is still there. */
+  private wipe(slot: Slot): boolean {
+    if (!this.mayReplace(slot)) return false;
     try {
       this.storage!.removeItem(this.name);
     } catch {
-      /* blocked */
+      return false;
     }
     this.lastBody = null;
-    this.bootPick = null;
+    return true;
+  }
+
+  /** Could this page keep an answer about the save? (Known at startup; whether another tab holds the lock is not.) */
+  canKeep(): boolean {
+    return this.role === 'pending' && !!this.locks;
   }
 
   /** Read the save (any role but practice). Call once at boot, before building the level. */
   load(): RunSave | null {
     if (this.role === 'practice') return null;
-    const s = parseSave(this.get(), this.key);
-    this.bootPick = s ? serializeSave(s) : null;
+    const slot = this.read(this.name);
+    this.decide(slot);
+    if (!slot.ok) return null;
+    const s = parseSave(slot.text, this.key);
+    this.bootRaw = slot.text;
+    this.shown = s ? printOf(slot.text!) : null;
     return s;
+  }
+
+  /** What "Start fresh" on the card must carry (`?newrun=…`): it is about the save this page read, and no other. */
+  freshRequest(): string {
+    return this.shown ?? '1';
+  }
+
+  /**
+   * The page was opened with `?newrun=<ask>` (null: it was not). True: start a fresh run; the save is cleared once this page
+   * is the writer. `1` or nothing: whatever is stored. Otherwise `ask` names one record (`freshRequest`): if another tab has
+   * saved since, false, and nothing is cleared (the page loads the newer save, and asks again if it must). The same is
+   * checked under the writer lock, where a difference is an `onConflict`.
+   */
+  openNewRun(ask: string | null): boolean {
+    if (ask === null) return false;
+    const only = ask === '' || ask === '1' ? undefined : ask;
+    if (this.role !== 'practice') {
+      const slot = this.read(this.name);
+      this.decide(slot);
+      if (only && !this.isStill(slot, only)) return false;
+    }
+    this.clear(false, only);
+    return true;
+  }
+
+  /** Is what was read as `slot` the record `print` names, or nothing at all? A failed read is neither. */
+  private isStill(slot: Slot, print: string): boolean {
+    return slot.ok && (slot.text === null || printOf(slot.text) === print);
   }
 
   /** The one route to read-only (from `pending`, or a `writer` whose lock was revoked): records why, stops writing at
@@ -302,20 +443,25 @@ export class RunStore {
             resolve(this.role);
             return;
           }
-          if (this.newRunPending) {
-            this.newRunPending = false;
-            this.wipe();
-          } else {
-            const now = parseSave(this.get(), this.key);
-            if ((now ? serializeSave(now) : null) !== this.bootPick) {
-              // the previous writer flushed after this page read the save: never overwrite it
-              this.role = 'reader';
-              this.readerReason = 'other-tab';
-              resolve(this.role);
-              this.onConflict?.();
-              return; // the lock goes straight back (for the reloaded page)
-            }
+          const slot = this.read(this.name); // the one read everything below works on
+          if (!slot.ok || !this.proven(slot)) {
+            this.newRunPending = null;
+            this.toReader('unsupported'); // (the lock goes straight back)
+            resolve(this.role);
+            return;
           }
+          const only = this.newRunPending?.only;
+          if (this.newRunPending ? only && !this.isStill(slot, only) : slot.text !== this.bootRaw) {
+            // the previous writer flushed after this page read the save: never overwrite or clear it
+            this.newRunPending = null;
+            this.role = 'reader';
+            this.readerReason = 'other-tab';
+            resolve(this.role);
+            this.onConflict?.();
+            return; // the lock goes straight back (for the reloaded page)
+          }
+          if (this.newRunPending) this.wipe(slot);
+          this.newRunPending = null;
           this.role = 'writer';
           resolve(this.role);
           // hold the lock until release() (pagehide) or the page goes away
@@ -341,7 +487,9 @@ export class RunStore {
     if (!this.active) return false;
     const body = serializeSave({ ...s, savedAt: 0, rev: 0 });
     if (body === this.lastBody) return false;
-    const stored = parseSave(this.get(), this.key);
+    const slot = this.read(this.name);
+    if (!slot.ok || !this.mayReplace(slot)) return false;
+    const stored = parseSave(slot.text, this.key);
     const raw = serializeSave({ ...s, savedAt: Date.now(), rev: (stored?.rev ?? 0) + 1 });
     if (!this.set(raw)) return false;
     this.lastBody = body;
@@ -350,14 +498,16 @@ export class RunStore {
 
   /** New run / ?newrun: an unconditional fresh start in the writer (asked before the lock: done once it is granted; a
    *  reader cannot clear). `close` (default) also stops writing (New run right before the reload, whose pagehide must not
-   *  write the old run back); ?newrun keeps saving the new run. Returns whether the save was (or will be) cleared. */
-  clear(close = true): boolean {
+   *  write the old run back); ?newrun keeps saving the new run. `only`: just the record it names (`openNewRun`). Returns
+   *  whether the save was cleared, or will be once this page has the lock; false when the removal failed. */
+  clear(close = true, only?: string): boolean {
     let cleared = false;
     if (this.active) {
-      this.wipe();
-      cleared = true;
-    } else if (this.role === 'pending') {
-      this.newRunPending = true;
+      const slot = this.read(this.name);
+      cleared = (!only || this.isStill(slot, only)) && this.wipe(slot);
+    }
+    if (this.role === 'pending') {
+      this.newRunPending = { only };
       cleared = true;
     }
     if (close) this.closed = true;
@@ -366,8 +516,7 @@ export class RunStore {
 
   /** Victory: the writer clears the save; any other tab writes nothing. Always stops writing. */
   finish(): boolean {
-    const cleared = this.active;
-    if (cleared) this.wipe();
+    const cleared = this.active && this.wipe(this.read(this.name));
     this.closed = true;
     return cleared;
   }

@@ -107,8 +107,10 @@ it('pins soil and smoothly distributes the shoulder load into the leader and its
   const runner=body(-.1,0,6.5);
   const batch=new StemBatches([stem],new T.MeshBasicMaterial(),new T.Vector3(0,1,0));
   const [near,,shadow]=batch.meshes;
-  expect(near.geometry).toBe(shadow.geometry);
   const {position,uv}=near.geometry.attributes;
+  expect(shadow.geometry.attributes.uv).toBe(uv);
+  expect(shadow.geometry.attributes.position).toBe(position);
+  const used=new Set(Array.from(shadow.geometry.index!.array,i=>Math.round(position.getY(i)*100)));
   const rings: {ring:number; y:number; weight:number}[]=[];
   for(let i=0;i<position.count;i++) {
     if(i>0 && position.getY(i)===position.getY(i-1)) continue;
@@ -117,6 +119,17 @@ it('pins soil and smoothly distributes the shoulder load into the leader and its
   expect(rings[0].weight).toBe(0);
   expect(rings[1].weight).toBe(0);
   const fork=rings.findIndex(q=>q.ring===51);
+  const caster=rings.filter(r=>used.has(r.ring));
+  expect(caster.map(r=>r.ring)).toEqual([0,10,25,45,51,100]);
+  expect(caster[0].weight).toBe(0);
+  expect(caster[1].weight).toBe(0);
+  // Bound the shadow error even under a full metre of sway. The shoulder
+  // interpolates between retained nodes; the last span has the leader slope.
+  for(const r of rings.slice(2,fork+1)) {
+    const j=caster.findIndex(node=>node.y>=r.y),a=caster[j-1],b=caster[j];
+    const w=T.MathUtils.lerp(a.weight,b.weight,(r.y-a.y)/(b.y-a.y));
+    expect(Math.abs(w-r.weight)).toBeLessThan(.009);
+  }
   for(let i=-16;i<=0;i++) {
     runner.pos.z=i*6.5/60;
     spring.update([runner],1/60);
@@ -130,6 +143,8 @@ it('pins soil and smoothly distributes the shoulder load into the leader and its
   for(let i=1;i<segments.length;i++) expect(Math.abs(segments[i]-segments[i-1])).toBeLessThan(.3);
   expect(segments.at(-1)).toBeCloseTo(angle(crown.elements[4]),4);
   expect(segments.at(-2)).toBeCloseTo(angle(crown.elements[4]),4);
+  const a=caster[3],b=caster[4];
+  expect((b.weight-a.weight)/(b.y-a.y)*stem.transform.elements[4]).toBeCloseTo(crown.elements[4],6);
   for(const mesh of batch.meshes) {
     mesh.dispose(); mesh.geometry.dispose(); (mesh.material as T.Material).dispose(); mesh.customDepthMaterial?.dispose();
   }
@@ -278,7 +293,7 @@ it.each([1,42])('keeps every loaded tip inside its compacted Journey batch on se
   for(const m of grove.meshes) {m.dispose();m.geometry.dispose();(m.material as T.Material).dispose();}
 });
 
-it('keeps warm cane geometry and packed instances byte-identical to pre-#356 in a mixed stand', async () => {
+it('pins warm crowns and near shafts to pre-#356 and the reduced far index in a mixed stand', async () => {
   const level=makeTestLevel();
   level.solids=[]; level.zones=[]; level.paths=[];
   level.backdrop.snow={line:47,full:61};
@@ -287,7 +302,9 @@ it('keeps warm cane geometry and packed instances byte-identical to pre-#356 in 
   const batches=new StemBatches(grove.stems,new T.MeshBasicMaterial(),new T.Vector3(1,1,0),sight);
   // Captured on 20661ab4 with the same fixture. Include every dry vertex
   // stream, indices and first two placements; absent far tint meant zero.
-  const shaft='8729606e2f501e8cdaaf4b430a7c7cdaa955c53acb7dcda3e11b4abf322b71c5';
+  // Only the distant shaft's index changed: 8 sides and six profile rings.
+  const shafts=['8729606e2f501e8cdaaf4b430a7c7cdaa955c53acb7dcda3e11b4abf322b71c5',
+    '2705f3cd301b374e5b9de2f891424acae6390353df881ad03492222281eb9a8e'];
   const crowns=['e27dcbaf8aeae1da63c4a74983019b3194ec9e72ee8daebb8bb9c6a4c68b7fe6',
     '505a907c7bac9b8dd6cafe2a5ddd1b6ca4b69837f4b30e1299948c23e925b360'];
   for(const [i,z] of [2,72].entries()) {
@@ -305,7 +322,7 @@ it('keeps warm cane geometry and packed instances byte-identical to pre-#356 in 
       }
       const hash=await crypto.subtle.digest('SHA-256',new Uint8Array(bytes));
       const hex=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
-      expect(hex,mesh.name).toBe(mesh===grove.meshes[i]?crowns[i]:shaft);
+      expect(hex,mesh.name).toBe(mesh===grove.meshes[i]?crowns[i]:shafts[i]);
     }
   }
   sight.dispose();

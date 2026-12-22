@@ -1099,6 +1099,9 @@ export class Rig {
     }
     return held;
   }
+  releaseFootLocks() {
+    this.contacts.releaseFootLocks();
+  }
   pose(view: CharacterView, dt: number, clothDt = dt, time?: number) {
     if (this.wisp) {
       this.yaw = view.yaw;
@@ -1204,6 +1207,7 @@ export class Rig {
       a !== 'finished' &&
       a !== 'assassinated' &&
       !(a === 'windup' && v.telegraph === 'throw' && !this.king);
+    if (!this.drawn || a === 'berserk') this.disciplines?.resetCleaver();
     const momentumCut = technique || a === 'sprintAttack' || a === 'slideAttack' || a === 'finisher';
     // The cracked master's roar stays over its planted, two-handed guard.
     if ((this.boss && a === 'alerted' && !v.armourCracked) || a === 'berserk') this.roar(v.animProgress);
@@ -1409,7 +1413,7 @@ export class Rig {
       (!this.sorcerer && (a === 'levitate' || (a === 'cast' && !throwing(v)))) ||
       a === 'shadowStep'
     )
-      (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale, this.templeCuts?.active);
+      (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale, this.templeCuts?.active, dt, time);
     this.ronin?.dress(this);
     if (this.king) this.parts.sash.matrixWorld.identity();
     if (this.guard?.active) {
