@@ -130,6 +130,67 @@ it('keeps the block readable through guarded pursuit, backstep, recoil and relea
   rig.dispose();
 });
 
+it('sets a low, broad two-handed guard and catches a heavy without giving up the blade', () => {
+  const rig = new Rig(library, 'ninja', 'wanderer');
+  const { footL, footR, armL, arrow, hood } = rig.parts;
+  const width = () => Math.abs(footL.matrixWorld.elements[12] - footR.matrixWorld.elements[12]);
+  const normal = sample(rig, 'idle', 0, { guard: 'deflect', stance: 'guard' });
+  const narrow = width(), upright = hood.matrixWorld.elements[14];
+  const planted = { guard: 'deflect', stance: 'planted' } as const;
+  const ready = sample(rig, 'idle', 0, planted);
+  expect(ready.height).toBeLessThan(normal.height - 0.15);
+  expect(width()).toBeGreaterThan(narrow + 0.22);
+  expect(hood.matrixWorld.elements[14]).toBeGreaterThan(upright + 0.13);
+  expect(ready.tip.x).toBeLessThan(-0.7);
+  for (let i = 0; i <= 15; i++) {
+    const p = i / 15;
+    const { tip, grip, height } = sample(rig, 'idle', p * 0.25, {
+      ...planted, footwork: 'backstep', footworkT: p, pos: { x: 0, y: 0, z: -1.6 * p },
+    });
+    const rear = new Vector3(0, 0.359, 0).applyMatrix4(armL.matrixWorld);
+    expect(rear.distanceTo(new Vector3(0, 0, -0.157).applyMatrix4(arrow.matrixWorld))).toBeLessThan(0.065);
+    expect(tip.z).toBeGreaterThan(grip.z + 0.25);
+    expect(width()).toBeGreaterThan(narrow + 0.2);
+    if (i === 4) expect(grip.z).toBeLessThan(ready.grip.z - 0.07);
+    if (i === 15) expect(Math.abs(height - ready.height)).toBeLessThan(0.035);
+  }
+  rig.dispose();
+});
+
+it.each(['guard', 'planted'] as const)('keeps the %s blade forward through retreat and counter wind-up', (stance) => {
+  const rig = new Rig(library, 'ninja', 'wanderer');
+  const defence = { guard: 'deflect', stance } as const;
+  for (const anim of ['walk', 'jump', 'windup'] as const) {
+    for (let i = 0; i <= 24; i++) {
+      const p = i / 24;
+      const { tip, grip } = sample(rig, anim, p, {
+        ...defence, grounded: anim !== 'jump', footwork: anim === 'jump' ? 'hop' : undefined,
+        footworkT: p, telegraph: anim === 'windup' ? 'slash' : undefined,
+      });
+      expect(tip.z).toBeGreaterThan(grip.z + 0.23);
+      expect(tip.y).toBeGreaterThan(grip.y);
+      if (anim === 'jump' && i === 12) {
+        expect(rig.parts.footR.matrixWorld.elements[13]).toBeGreaterThan(0.23);
+      }
+      if (anim === 'windup' && i === 24) expect(tip.x).toBeGreaterThan(0.72);
+    }
+  }
+  rig.dispose();
+});
+
+it('does not carry the brace into open cuts, the sheathed draw or the strike', () => {
+  const a = new Rig(library, 'ninja', 'wanderer'), b = new Rig(library, 'ninja', 'wanderer');
+  for (const anim of ['windup', 'attack', 'recover'] as const) {
+    for (const telegraph of ['slash', 'rush'] as const) {
+      const regular = sample(a, anim, 0.77, { guard: 'open', telegraph });
+      const held = sample(b, anim, 0.77, { guard: 'open', telegraph, stance: 'planted' });
+      expect(held).toEqual(regular);
+    }
+  }
+  a.dispose();
+  b.dispose();
+});
+
 it('fits the red ninja triangle budget without the mannequin or its scarf', () => {
   const regular = model('ninja', 'blade'),
     wandering = model('ninja', 'wanderer');
