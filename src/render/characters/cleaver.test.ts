@@ -1,8 +1,8 @@
-import { Matrix4, Vector3 } from 'three';
+import { Matrix4, Quaternion, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { CharacterView } from '../../core/contract';
-import { alignCleaver } from './cleaver';
+import { Cleaver } from './cleaver';
 import { loadLibrary, type Library } from './library';
 import { joints, model } from './model';
 import { Rig } from './pose';
@@ -21,7 +21,7 @@ afterAll(() => {
   vi.restoreAllMocks();
 });
 
-it('carries the bandit cleaver edge down and cuts edge first on the original trail', () => {
+function bandit() {
   const kit = model('ninja', 'bandit'), rig = new Rig(lib, 'ninja', 'bandit', kit);
   const v: CharacterView = {
     id: 11, kind: 'ninja', ninjaClass: 'bandit', height: 1.7, pos: new Vector3(), vel: new Vector3(), yaw: 0,
@@ -29,6 +29,66 @@ it('carries the bandit cleaver edge down and cuts edge first on the original tra
     charge: 0, wallNormal: null, climbDir: null, hp: 5, maxHp: 5, invulnerable: false,
     hitFlash: 0, awareness: 'alert', hidden: false, aim: null, targetId: 1,
   };
+  return { kit, rig, v };
+}
+
+it.each(['idle', 'walk'] as const)('eases cleaver roll in and out of %s without delaying contact', rest => {
+  const { kit, rig, v } = bandit();
+  const { sword } = rig.parts;
+  v.anim = rest;
+  const axis = new Vector3(), edge = new Vector3(), swing = new Quaternion();
+  const sample = (anim: CharacterView['anim'], ticks: number, duration = ticks) => {
+    const from = v.anim;
+    v.anim = anim;
+    v.telegraph = anim === 'windup' ? 'slash' : undefined;
+    v.vel.z = anim === 'walk' ? 2 : anim === 'run' ? 5.4 : 0;
+    for (let i = 0; i < ticks; i++) {
+      v.animTime = i / 60;
+      v.animProgress = i / duration;
+      v.pos.z += v.vel.z / 60;
+      rig.pose(v, 1 / 60);
+      const m = sword.matrixWorld;
+      const nextAxis = new Vector3().setFromMatrixColumn(m, 2).normalize();
+      const nextEdge = new Vector3().setFromMatrixColumn(m, 1).normalize();
+      if (from !== anim && (from === rest || anim === rest) && i < 8) {
+        // Transport the previous edge with the shaft, so an arm swing
+        // does not count as a twist of the cutting edge about the handle.
+        edge.applyQuaternion(swing.setFromUnitVectors(axis, nextAxis));
+        expect(edge.angleTo(nextEdge) * 180 / Math.PI, `${from} → ${anim} ${i}`).toBeLessThan(10);
+      }
+      if (anim === 'attack' || anim === 'recover' || (anim === 'windup' && i >= 7)) {
+        const native = new Matrix4().multiplyMatrices(sword.parent!.matrixWorld, sword.matrix);
+        expect(m.elements, `${anim} ${i}`).toEqual(native.elements);
+      }
+      axis.copy(nextAxis);
+      edge.copy(nextEdge);
+    }
+  };
+  sample(rest, 40);
+  sample('windup', 33);
+  sample('attack', 7.2);
+  sample('recover', 42);
+  sample(rest, 40);
+  sample('hurt', 12);
+  sample(rest, 40);
+  sample('windup', 13, 33);
+  sample(rest, 40);
+  sample('run', 60);
+  sample(rest, 40);
+  // A short rest and truncated tell must not leak into the damage window.
+  sample('hurt', 12);
+  sample(rest, 2);
+  sample('windup', 1, 33);
+  sample('attack', 7.2);
+  sample('recover', 42);
+  sample(rest, 2);
+  sample('windup', 33);
+  rig.dispose();
+  kit.dispose();
+});
+
+it('carries the bandit cleaver edge down and cuts edge first on the original trail', () => {
+  const { kit, rig, v } = bandit();
   const { sword, handR, thighL, thighR, shinL, shinR } = rig.parts;
   const tip = new Vector3(0, 0.292, 1.106);
   const { position, swatch } = kit.attributes;
@@ -95,7 +155,7 @@ it('carries the bandit cleaver edge down and cuts edge first on the original tra
   for (const angle of [1.37, -1.37]) {
     const wrist = new Matrix4().makeRotationZ(angle).scale(q.setScalar(0.72));
     const corner = tip.clone().applyMatrix4(wrist);
-    alignCleaver(v, wrist);
+    new Cleaver().pose(v, wrist);
     expect(wrist.elements[5]).toBeLessThan(0);
     expect(point.copy(tip).applyMatrix4(wrist).distanceTo(corner)).toBeLessThan(1e-7);
   }
@@ -106,6 +166,7 @@ it('carries the bandit cleaver edge down and cuts edge first on the original tra
   sample('windup', 33);
   sample('attack', 7.2);
   sample('recover', 42);
+  sample('idle', 10);
   rig.dispose();
   kit.dispose();
 });
