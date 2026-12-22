@@ -1,10 +1,12 @@
 // DENSE GROWTH: how deep a body stands in growth thick enough to slow and hide it (the Lead's ruling, 2026-12-22). ONE function
-// answers for everyone: the player's motor, the walkers and perception. Two sources only:
+// answers for everyone: the player's motor, the walkers and perception. Three sources only, each on its own; where they overlap the
+// greatest depth counts, never the sum:
 //   1. a hunt flagged `denseOffTrail`: everything inside its bounds that is off its trails, clearings and glades. "Off a trail" is
 //      the hunt's own exact test (HuntGround.onTrail: farther than `trailHalf` from every segment of every named path);
-//   2. elsewhere, a 'thicket' zone flagged `dense`.
+//   2. a `Level.growths` entry: the same ground with nobody hunting in it, read by the same code (it has no glades);
+//   3. elsewhere, a 'thicket' zone flagged `dense`.
 // Prepared once per level; a call allocates nothing.
-import type { Hunt, Level, SimContext, Zone } from '../../core/contract';
+import type { Growth, Hunt, Level, SimContext, Zone } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 
 /** m: the depth at which the growth's limits are whole (they blend in linearly from its edge). */
@@ -23,7 +25,7 @@ const EPS = 1e-9;
 const isDenseHunt = (h: Hunt): boolean => (h as { denseOffTrail?: boolean }).denseOffTrail === true;
 const isDenseZone = (z: Zone): boolean => z.kind === 'thicket' && (z as { dense?: boolean }).dense === true;
 
-/** A hunt's clear ground: ax, az, bx, bz per trail segment, bucketed by every cell from which its edge is within reach. */
+/** A hunt's or a growth's clear ground: ax, az, bx, bz per trail segment, bucketed by every cell from which its edge is within reach. */
 interface Ground {
   bounds: readonly { x: number; z: number }[];
   half: number;
@@ -34,6 +36,8 @@ interface Ground {
 interface Prepared {
   hunts: readonly Hunt[] | undefined;
   nh: number;
+  growths: readonly Growth[] | undefined;
+  ng: number;
   zones: readonly Zone[];
   nz: number;
   grounds: Ground[];
@@ -49,7 +53,7 @@ function segDist(x: number, z: number, ax: number, az: number, bx: number, bz: n
   return Math.hypot(ax + t * ex - x, az + t * ez - z);
 }
 
-function groundOf(level: Level, h: Hunt): Ground {
+function groundOf(level: Level, h: Growth, glades: Hunt['glades'] = []): Ground {
   const half = h.trailHalf ?? TRAIL_HALF;
   const segs: number[] = [];
   for (const id of h.trails) {
@@ -72,18 +76,20 @@ function groundOf(level: Level, h: Hunt): Ground {
   }
   const cells = new Map<number, Int32Array>();
   for (const [k, l] of lists) cells.set(k, Int32Array.from(l));
-  return { bounds: h.bounds, half, segs: Float64Array.from(segs), cells, disks: [...(h.clearings ?? []), ...(h.glades ?? [])] };
+  return { bounds: h.bounds, half, segs: Float64Array.from(segs), cells, disks: [...(h.clearings ?? []), ...glades] };
 }
 
 function prepare(level: Level): Prepared {
   const p = prepared.get(level);
-  if (p && p.hunts === level.hunts && p.nh === (level.hunts?.length ?? 0) && p.zones === level.zones && p.nz === level.zones.length) return p;
+  if (p && p.hunts === level.hunts && p.nh === (level.hunts?.length ?? 0) && p.growths === level.growths && p.ng === (level.growths?.length ?? 0) && p.zones === level.zones && p.nz === level.zones.length) return p;
   const q: Prepared = {
     hunts: level.hunts,
     nh: level.hunts?.length ?? 0,
+    growths: level.growths,
+    ng: level.growths?.length ?? 0,
     zones: level.zones,
     nz: level.zones.length,
-    grounds: (level.hunts ?? []).filter(isDenseHunt).map((h) => groundOf(level, h)),
+    grounds: [...(level.hunts ?? []).filter(isDenseHunt).map((h) => groundOf(level, h, h.glades)), ...(level.growths ?? []).map((g) => groundOf(level, g))],
     boxes: level.zones.filter(isDenseZone),
   };
   prepared.set(level, q);
