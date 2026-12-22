@@ -30,7 +30,7 @@ if (new URLSearchParams(location.search).has('warm')) {
 }
 pocOverlay(runMode ? 'The ascent · run study' : 'Ink & shadow', runMode ? [
   '<b>1–4</b> Choose boss', '<b>Click</b> Attack · repeat for cleaver throw / Shogun cycle', '<b>B</b> Defeat boss',
-  '<b>Q</b> Next boss phase', '<b>Click</b> Strike the bell', '<b>X / R</b> Berserk · Fire', '<b>F</b> Phase · hold WASD to teleport',
+  '<b>Q</b> Next boss phase', '<b>X / R</b> Berserk · Fire', '<b>F</b> Phase · hold WASD to teleport',
   '<b>C / K</b> Victory / defeat', '<b>R</b> Restart after result', '<b>Mouse</b> Orbit · zoom',
   '<a href="vfx.html">Return to combat studies</a>',
 ] : [
