@@ -118,7 +118,14 @@ class ActorInk {
     // Spawn identity, not awareness: keep the same dye through spring,
     // dissolve and recovery. Refresh even on a held pose if an ID is reused.
     if (this.variant === 'phantom') {
-      this.wash.snowAssassin.value = v.snowAssassin && v.summonedBy === undefined ? 1 : 0;
+      const snow = v.snowAssassin && v.summonedBy === undefined;
+      this.wash.snowAssassin.value = snow ? 1 : 0;
+      // Vanishing uses the same clip, but only an attacking arrival announces
+      // a leap. Resolve its upper body by 40% of the tell (0.2 s); keep the
+      // original presence for visibility, feet, and all gameplay cues.
+      const p = v.presence ?? 1;
+      this.wash.snowArrival.value =
+        snow && v.anim === 'portal' && v.telegraph === 'leap' && p > 0 && p < 1 ? (1 - p) * smoothstep(0, 0.4, p) : 0;
     }
     this.pending += dt;
     const quiet =
@@ -299,7 +306,10 @@ class ActorInk {
     if (this.scarf) this.scarf.mesh.visible = this.root.visible && scarf;
     // Finisher protection covers the entire cut, not a dodge or a hit flash.
     const fallen = this.kind === 'player' && v.anim === 'dead';
-    const solid = fallen || v.anim === 'finisher' ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
+    // The portal already cuts away the arriving white ninja. A second
+    // stipple would turn his white hood black under the depth outlines.
+    const stipple = v.invulnerable && !v.berserk && !this.wash.snowArrival.value;
+    const solid = fallen || v.anim === 'finisher' ? 1 : v.hidden ? 0.48 : stipple ? 0.66 : 1;
     this.wash.fade.value = this.coverage * (solid + (1 - solid) * this.wash.ghost.value);
     return scarf;
   }

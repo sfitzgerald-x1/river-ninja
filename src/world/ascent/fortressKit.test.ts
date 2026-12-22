@@ -12,6 +12,8 @@ import { gatehouseSpecs } from './arenaKit';
 import { buildAscent } from './build';
 import { INNER_GATE2, splitInnerGate2, WATER_GATE, waterGateSpec } from './fortressKit';
 import { buildJourney } from './journey';
+import { JOURNEY_STRETCH } from '../stretch';
+import { oz, ozHi, ozLo } from '../journey/stretch.testkit';
 
 const T = { timeout: 600_000 };
 const west371 = (L: Level) => L.solids.find((q) => q.tag === 'temple-wall' && q.group === 104 && Math.abs(q.box.min.x - INNER_GATE2.x0) < 1e-6 && Math.abs(q.box.max.x - INNER_GATE2.x1) < 1e-6);
@@ -20,9 +22,10 @@ describe("the world coder's fortress pieces", () => {
   it('the water gate: one slab across the whole water on the curtain line, ≥ 0.6 m under the bed, up to 80', T, () => {
     const L = buildJourney(1);
     const hf = new Heightfield(L.terrain);
-    const s = waterGateSpec((x, z) => hf.height(x, z), 400);
+    // (the stretch: the spec and its line are OLD coordinates; the ground is read through this level's own cuts)
+    const s = waterGateSpec((x, z) => hf.height(x, oz(z, L)), 400);
     let lo = Infinity;
-    for (let x = WATER_GATE.x0; x <= WATER_GATE.x1; x += 0.25) for (let z = WATER_GATE.z0; z <= WATER_GATE.z1; z += 0.25) lo = Math.min(lo, hf.height(x, z));
+    for (let x = WATER_GATE.x0; x <= WATER_GATE.x1; x += 0.25) for (let z = WATER_GATE.z0; z <= WATER_GATE.z1; z += 0.25) lo = Math.min(lo, hf.height(x, oz(z, L)));
     expect(s.box.min.y).toBeLessThanOrEqual(lo - WATER_GATE.under + 1e-9);
     expect(s.box.max.y).toBe(80);
     expect([s.box.min.x, s.box.max.x, s.box.min.z, s.box.max.z]).toEqual([67, 79, 679, 682]);
@@ -30,7 +33,7 @@ describe("the world coder's fortress pieces", () => {
     const ph = new PhysicsWorld(L);
     let wet = 0, xMin = Infinity, xMax = -Infinity, surf = -Infinity;
     for (let x = 55; x <= 90; x += 0.25) for (const z of [679, 680.5, 682]) {
-      const w = ph.waterAt(x, z);
+      const w = ph.waterAt(x, oz(z, L));
       if (w && w.depth > 0.05) { wet++; xMin = Math.min(xMin, x); xMax = Math.max(xMax, x); surf = Math.max(surf, w.surfaceY); }
     }
     console.log(`WATER GATE: slab y ${s.box.min.y} … ${s.box.max.y}, bed's lowest ${lo.toFixed(2)}; water x ${xMin} … ${xMax} at ${surf.toFixed(2)} (${wet} wet samples)`);
@@ -55,8 +58,18 @@ describe("the world coder's fortress pieces", () => {
   });
 
   it('inner gate 2: with a fortress structure, his west wall keeps its id, gapped 3 m at z 809 … 812, its south piece handed over; without one, nothing', T, () => {
-    const L = buildJourney(1);
+    // ON THE STRETCHED JOURNEY: #371 is untouched (no fortress structure yet), its old span 806.6 … 835 read through the cuts
+    const S = buildJourney(1);
+    const ws = west371(S)!;
+    expect([ws.box.min.z, ws.box.max.z]).toEqual([ozLo(806.6, S), ozHi(835, S)]);
+    // THE SPLIT runs before the stretch (`buildJourney` calls it there, in OLD coordinates): judged on the journey built with
+    // the stretch off, so the claim is the same as before the stretch
+    const was = JOURNEY_STRETCH.on;
+    JOURNEY_STRETCH.on = false;
+    let L: Level;
+    try { L = buildJourney(1); } finally { JOURNEY_STRETCH.on = was; }
     const w = west371(L)!;
+    expect(w.id).toBe(ws.id);
     expect([w.box.min.z, w.box.max.z]).toEqual([806.6, 835]); // (no fortress structure yet: untouched)
     expect(splitInnerGate2(L, undefined)).toBeNull();
     const lv: Level = structuredClone(L);
