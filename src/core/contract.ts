@@ -406,6 +406,16 @@ export interface EnemySpawn {
    *  with room for his body; validation rejects it otherwise. Read by 'blade' and 'heavy'; other classes ignore it.
    *  Absent = today's rules exactly. */
   guardBox?: Box3;
+  /** A RESERVE ('blade' only; other classes ignore it; every blade of the group carries the same value). When the first of the
+   *  group goes alert, the `hold` living members farthest from the player at that step hold back: each stands at his post,
+   *  facing the player, and starts no attack, cut or throw. At least two always attack: of N living members at most N − 2 hold
+   *  back, so when one that attacks falls, the nearest to the player of those holding back takes his place, and a group of two
+   *  fights as today. All of them join at once on the first of: the player is within 4 m of one that holds back (3 m of
+   *  height); the player hits one, or his shuriken lands within 2 m of one; `joinAfter` seconds have passed since that alarm.
+   *  Never chosen: a member the player has just struck, is within 4 m of, or who is in the middle of an action; then fewer
+   *  hold back. When the others have let the player go, those holding back go home with them, and the next alarm chooses
+   *  afresh. Unaware, every member is an ordinary guard. Absent = today's rules exactly. */
+  reserve?: { hold: number; joinAfter: number };
   /** Lies in wait hidden in cover, passive (blind to sight, ordinary noise and its group's shouts) until its group springs.
    *  - Trigger: the player's feet within `radius` m of the road point `at`, measured horizontally (XZ) and only when the
    *    player stands within 3 m vertically of `at` (so a route above or below does not spring it); or any ambusher of the
