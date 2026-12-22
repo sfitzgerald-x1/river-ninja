@@ -9,6 +9,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { cemetery, cemeterySolids } from './cemetery';
+import { stoneCrossing } from './collapsedBridge';
 import { shrineFog } from './cemetery/fog';
 import { WalkingPaths } from './paths';
 import { bridgeBorders } from './gateBridge';
@@ -238,6 +239,7 @@ export class InkWorldRenderer implements WorldRenderer {
       batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'chips'),true);
     }
     for(const s of runFaces(walls)) batch(s.box.min,f=>f.runCrest(s));
+    const gorge=stoneCrossing(walls);
     const stable = stablePieces(walls);
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
     const fitted=rockJoints(walls);
@@ -262,6 +264,11 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for(const group of crags.values()) batch(group[0].box.min,f=>f.snowOutcrop(group));
     for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)) {
+      const face=gorge?.faces.get(s);
+      if(face!==undefined) {
+        batch(s.box.min,f=>f.gorgeStone(s,face));
+        continue;
+      }
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
@@ -437,7 +444,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(snow && stand) this.canes=forestCanes(level,snow,stand.roots,scene,this.root,this.cover);
     const falls=level.falls??[];
     const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003)||
-      (s.tag==='broken-bridge' && s.leg===4 && s.group===9640));
+      s===gorge?.west || s===gorge?.east);
     const joins=tributaries(level);
     const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
       this.ponds.find(p=>p.mouth?.streams.includes(r))?.mouth, joins.get(r)));

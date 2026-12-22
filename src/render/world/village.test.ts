@@ -4,6 +4,7 @@ import { box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { journeyStudy } from '../../poc/world-art/journey';
 import { campfires } from './campfire';
+import { masonry, stoneCrossing } from './collapsedBridge';
 import { homes } from './hamlet';
 import { Forms } from './forms';
 import { Grove } from './grove';
@@ -162,41 +163,54 @@ it('turns matching snapped ends across the gorge and only splinters the two gap 
   material.dispose();
 });
 
-it('keeps all four gorge landings clear and breaks the timber below the leap',()=>{
-  const level=journeyStudy(true), material=new T.ShaderMaterial({side:T.DoubleSide});
-  level.decor=[];
-  const span=(id:number,x:number,end:number,down=0,tag='bridge-span')=>{
-    const r=down ? 1.6 : 2;
-    return {id,leg:4,group:9640,material:'wood' as const,tag,box:box3(x,-down-(down ? .5 : .47),-r,end,-down,r)};
-  };
-  level.solids=[span(1,62,77.6),span(2,77.6,80,0,'broken-bridge'),span(3,94,96.4,0,'broken-bridge'),
-    span(4,96.4,103.5),span(5,88,91.2,.3),span(6,82.6,85.8,.6)];
-  const kit=new Village(level,material,[]),eye=new T.PerspectiveCamera(90,1,.01,250);
-  eye.position.set(87,32,0); eye.lookAt(87,0,0); kit.update(eye,0);
-  const ends=kit.meshes.find(m=>m.name==='village-gorge-break')!;
-  expect(ends.count).toBe(2);
+it.each([0,1.5])('leaves both stone leaps empty and follows a platform raised %s m',up=>{
+  const span=(id:number,x:number,end:number,y=0)=>({id,leg:4,group:9640,material:'stone' as const,
+    tag:'bridge-span',box:box3(x,y-.6,-2,end,y,2)});
+  const island=span(1,77.5,82.5,up),east=span(2,96.5,103.5),west=span(3,56.5,63.5);
+  const pillar={...span(4,79.25,80.75),tag:'bridge-pillar',box:box3(79.25,-15,-.75,80.75,up-.6,.75)};
+  const solids=[island,east,pillar,west];
+  const gorge=stoneCrossing([...solids,{...island,group:101}])!;
+  expect(gorge.faces.size).toBe(4);
+  expect([gorge.west,gorge.east,gorge.island,gorge.pillar]).toEqual([west,east,island,pillar]);
+  for(const [deck,side] of [[west,1],[island,-1],[island,1],[east,-1]] as const) {
+    const x=side>0?deck.box.max.x:deck.box.min.x, y=deck.box.max.y;
+    const slip={...deck,tag:'bridge-crumble',box:box3(x+(side<0?-.4:0),y-.9,-2,x+(side>0?.4:0),y-.3,2)};
+    expect(stoneCrossing([slip,...solids])!.faces.get(slip)).toBe(side);
+    const g=masonry(slip,side), {position,rim}=g.attributes;
+    for(let i=0;i<position.count;i++) {
+      const out=position.getX(i)*side+.2;
+      if(out>.401 || position.getY(i)>.601-Math.max(0,out)*.6 || rim.getX(i)!==1)
+        throw new Error(`unbroken ledge at ${x}, ${out}`);
+    }
+    g.dispose();
+  }
+  expect(stoneCrossing(solids.filter(s=>s!==pillar))).toBeUndefined();
+  expect(solids.some(villageSolid)).toBe(false);
   const pieces=new Forms();
-  for(const s of level.solids.slice(4)) pieces.solid(s);
-  const middle=new T.Mesh(pieces.geometry(),material);
+  for(const s of solids) pieces.gorgeStone(s,gorge.faces.get(s)!);
+  const mesh=pieces.mesh(new T.MeshBasicMaterial());
   const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
-  for(const z of [-1.25,0,1.25]) {
-    for(const [x,top] of [[79.86,0],[84.04,-.6],[89.44,-.3],[94.14,0]]) {
-      ray.ray.origin.set(x,3,z);
-      expect(ray.intersectObjects([ends,middle],false)[0].point.y).toBeCloseTo(top,2);
-    }
-    for(const x of [81.3,86.9,92.6]) {
-      ray.ray.origin.set(x,3,z);
-      expect(ray.intersectObjects([ends,middle],false)).toHaveLength(0);
+  for(const z of [-1.5,0,1.5]) {
+    for(const s of [west,island,east]) {
+      const {min,max}=s.box;
+      for(const x of [min.x+.1,(min.x+max.x)/2,max.x-.1]) {
+        ray.ray.origin.set(x,3,z);
+        expect(ray.intersectObject(mesh,false)[0].point.y).toBeCloseTo(max.y,2);
+      }
     }
   }
-  const p=ends.geometry.attributes.position;
+  const p=mesh.geometry.attributes.position;
   for(let i=0;i<p.count;i++) {
-    if(p.getY(i)>1.03) expect(Math.abs(p.getX(i))*4).toBeGreaterThan(1.65);
-    if(p.getZ(i)>.5) expect(p.getY(i)).toBeLessThan(1);
+    const x=p.getX(i),z=p.getZ(i);
+    const deck=[west,island,east].find(({box:{min,max}})=>x>=min.x && x<=max.x);
+    if(!deck) throw new Error(`stone in jump gap at ${x}, ${z}`);
+    const rail=deck!==island && Math.abs(z)>=2;
+    if(Math.abs(z)>(rail?2.301:2) || p.getY(i)>deck.box.max.y+(rail?.261:.004))
+      throw new Error(`stone obstructs run or protrudes from deck at ${x}, ${p.getY(i)}, ${z}`);
   }
-  middle.geometry.dispose();
-  for(const mesh of kit.meshes) { mesh.geometry.dispose(); mesh.dispose(); }
-  material.dispose();
+  ray.ray.origin.set(75,-10,0); ray.ray.direction.set(1,0,0);
+  expect(ray.intersectObject(mesh,false)[0].point.x).toBeCloseTo(pillar.box.min.x,1);
+  mesh.geometry.dispose(); mesh.material.dispose();
 });
 
 function study(snow=false) {

@@ -1,7 +1,6 @@
 import * as T from 'three';
 import { Forms } from './forms';
 import { cutRock } from './boulder';
-import { snappedBank } from './collapsedBridge';
 
 const ink='#23232b', beam='#4e3832', wood='#83604a', red='#823e28', plaster='#f4eadd',
   shoji='#dfc9aa', stone='#757970', slate='#414e5e', bronze='#395950';
@@ -273,10 +272,6 @@ export class Hamlet extends Forms {
     else if(key==='straw'||key==='tiles') { this.course(key==='straw');w=9;h=.36;d=7; }
     else if(key==='waterwheel') { this.wheel();w=h=3;d=.8; }
     else if(key==='abutment') this.abutment();
-    else if(key==='gorge-break') {
-      w=4;h=.47;d=2.4;
-      snappedBank((g,ink)=>this.add(g,ink,0,0,0,1,1,1));
-    }
     else if(key==='broken-bridge'||key==='snapped-end') this.brokenSpan(key==='snapped-end');
     else if(key==='mill-frame') {
       this.box(beam,0,.974,0,1,.052,1);
