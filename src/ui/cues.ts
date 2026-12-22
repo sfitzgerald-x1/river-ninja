@@ -183,7 +183,8 @@ export class CueQueue {
   private first(group: ControlCue[]) {
     for (const id of group) if (this.ready(id)) return id;
   }
-  update(dt: number, v: HudView) {
+  /** `quiet`: a crossing's own words have the captions' place. No lesson starts, runs out or counts as shown behind them. */
+  update(dt: number, v: HudView, quiet = false) {
     this.pause(v.paused && !v.dead);
     if (v.paused || v.dead) return;
     if (this.locked !== v.mouseLocked) { this.locked = v.mouseLocked; this.lockAge = 0; }
@@ -201,6 +202,7 @@ export class CueQueue {
     const action = player && !treading ? motion[player.anim] : undefined;
     if (action && action !== this.lastMotion) this.used(action);
     this.lastMotion = action;
+    if (quiet) return;
     this.collect(v, dt);
     // A live interaction owns the caption. Don't spend unrelated lessons behind it.
     // Distant lock/throw targets don't interrupt the first movement lessons.

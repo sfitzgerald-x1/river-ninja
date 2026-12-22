@@ -419,7 +419,7 @@ export class InkHud implements Hud {
     this.danger.update(dt, hud);
     this.rewards.update(dt, hud);
     this.hearts.update(dt, hud.run?.uniqueKills);
-    this.cues.update(dt, hud);
+    this.cues.update(dt, hud, this.crossingHint.showing);
     if (this.review !== undefined) { this.card.force(this.review); this.review = undefined; }
     this.card.update(dt, hud, this.run.announcing);
   }

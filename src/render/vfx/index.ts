@@ -328,8 +328,8 @@ export class InkVfx implements VfxSystem {
   private weatherCover: readonly Box3[] = [];
   /** The visible surface under a ward, from the ground sampler (sampled once per ward column when the level is set). */
   private readonly wardGround = (x: number, z: number, fromY: number) => this.sample ? this.sample(x, z, fromY)?.y : undefined;
-  setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns' | 'crossings'>>) {
-    this.level = level; this.ownPhysics = undefined; this.crossings.setCrossings(level.crossings);
+  setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns' | 'crossings' | 'decor'>>) {
+    this.level = level; this.ownPhysics = undefined; this.crossings.setCrossings(level.crossings, level.decor);
     this.squads.clear(); this.roninSquads.clear();
     for (const e of level.spawns?.enemies ?? []) {
       this.squads.set(e.id, e.groupId);

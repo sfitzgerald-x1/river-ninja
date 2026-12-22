@@ -46,3 +46,8 @@ it('the first fall alone holds the captions back for as long as its words show',
   const bus = new EventBus<GameEvents>(), hint = new CrossingHint(); hint.attach(bus); expect(hint.showing).toBe(false);
   bus.emit('hint', { id: 1, stage: 0, firstFall: true }); hint.update(1 / 60); expect(hint.showing).toBe(true); hint.update(FALL_TIME); expect(hint.showing).toBe(false);
 });
+it('a lesson hidden behind the line is not spent: it is taught in full once the line has gone', () => {
+  const { bus, words } = rig(), lesson = { affordances: ['waterRun'], mouseLocked: true } as Partial<HudView>, taught = () => words(1 / 60, lesson).includes('Hold to sprint across water');
+  bus.emit('hint', { id: 1, stage: 1 }); for (let i = 0; i < 600; i++) expect(taught()).toBe(false); // (10 s: longer than any lesson stands)
+  bus.emit('hint', { id: 1, stage: 0 }); let n = 0; for (let i = 0; i < 120; i++) if (taught()) n++; expect(n).toBeGreaterThan(60);
+});
