@@ -28,10 +28,12 @@ export const NORTH_LIFT = {
   rim: { z0: 598, lo: 82, hi: 96 },
   /** THE EAST BANK's FOOT: from x0 the bank's own 27–50° slope is a face, so the highest ground beside the cliff is the floor */
   eastFoot: { x0: 112, z0: 544, k: 3, over: 10 },
-  /** THE CLIMB: the broad slope, x0 … x1, from the floor at z0 to the raised ground at z1 */
+  /** THE CLIMB: the broad slope, x0 … x1, from the floor at z0 to the raised ground at z1 — cut INTO the cliff, not built up
+   *  before it: a slope rising south of the line stood at 69.7 m 16 m from the river's lip at 73 (the movement audit), a way
+   *  past the cliff from its side; now nothing south of the line stands over 64.5, and the cutting's walls close the rest */
   /** (`flank`: beside it, within 14 m, the edge stands 7.5 m over the climb's own top — nobody on the slope, or on the rocks
    *  beside it, reaches the edge but by the top itself; from the river's bank on: the water's edge is the lift's) */
-  climb: { x0: 98, x1: 112, z0: 638, z1: 668, flank: { within: 14, over: 7.5, x0: 86 } },
+  climb: { x0: 98, x1: 112, z0: 652, z1: 684, flank: { within: 14, over: 7.5, x0: 86 }, wall: { x0: 86, z1: 674, z2: 682 } },
   river: { x0: 60, x1: 92 },
   /** THE BRIDGES' BANKS (the water coder's decks, x 68 … 86): flat for 3 m beyond each end, at the lower deck's height; the
    *  upper one's by the lift */
@@ -39,7 +41,7 @@ export const NORTH_LIFT = {
 } as const as {
   on: boolean; z: number; dy: number; sill: number;
   edge: { over: number; reach: number; back: number }; rim: { z0: number; lo: number; hi: number };
-  eastFoot: { x0: number; z0: number; k: number; over: number }; climb: { x0: number; x1: number; z0: number; z1: number; flank: { within: number; over: number; x0: number } }; river: { x0: number; x1: number };
+  eastFoot: { x0: number; z0: number; k: number; over: number }; climb: { x0: number; x1: number; z0: number; z1: number; flank: { within: number; over: number; x0: number }; wall: { x0: number; z1: number; z2: number } }; river: { x0: number; x1: number };
   banks: { y: number; x: number[]; z: number[][] };
 };
 
@@ -52,7 +54,7 @@ const isBox = (o: unknown): o is { min: V3; max: V3 } => !!o && isV3((o as { min
 const isDir = (k: string) => /dir|normal|facing|forward|heading/i.test(k);
 
 /** the ground a body walks to from the forest's start, south of the line: grid vertices, the shallow river waded */
-function walked(hf: Heightfield, t: TerrainData, zEnd: number): { x: number; z: number; y: number }[] {
+export function walked(hf: Heightfield, t: TerrainData, zEnd: number): { x: number; z: number; y: number }[] {
   const cs = t.cellSize;
   const X0 = -70, X1 = 126, Z0 = 540;
   const C = Math.round((X1 - X0) / cs) + 1;
@@ -83,6 +85,16 @@ function walked(hf: Heightfield, t: TerrainData, zEnd: number): { x: number; z: 
   return out;
 }
 
+/** THE BRIDGES' BANKS, flat at the decks' ends: before the bridges are built (they read their tops off this ground) */
+export function valleyBanks(level: Level): void {
+  if (!NORTH_LIFT.on) return;
+  const t = level.terrain;
+  const { banks } = NORTH_LIFT;
+  for (const [z0, z1] of banks.z)
+    for (let z = z0; z <= z1 + 1e-6; z += t.cellSize)
+      for (const x of banks.x) t.heights[Math.round((z - t.originZ) / t.cellSize) * t.cols + Math.round((x - t.originX) / t.cellSize)] = banks.y;
+}
+
 export function northLift(level: Level, parts?: { legs: unknown[] } | null, rec?: StretchRecord): void {
   const N = NORTH_LIFT;
   if (!N.on || NORTH_LIFT_OF.has(level)) return;
@@ -99,8 +111,6 @@ export function northLift(level: Level, parts?: { legs: unknown[] } | null, rec?
   const row = (z: number) => Math.round((z - t.originZ) / cs);
   const rL = row(L);
 
-  // (0) THE BRIDGES' BANKS
-  for (const [z0, z1] of N.banks.z) for (let r = row(z0); r <= row(z1); r++) for (const x of N.banks.x) H[r * C + col(x)] = N.banks.y;
   // (1) THE GROUND: the north up as one piece; the rims ahead of it
   const rimLift = (z: number, y: number) => D * smoothstep(N.rim.z0, L, z) * smoothstep(N.rim.lo, N.rim.hi, y);
   for (let r = 0; r < t.rows; r++) {
@@ -146,6 +156,18 @@ export function northLift(level: Level, parts?: { legs: unknown[] } | null, rec?
         H[i] += w * Math.max(0, Math.max(top + N.edge.over, by) - H[i]);
       }
     edge.push({ x, foot, y: H[rL * C + c], top });
+  }
+  // (3b) THE CUTTING's WEST WALL (the rock line runs beside it): full height from the line to wall.z1, down to the raised ground by
+  // wall.z2; a rib that falls away to the west
+  {
+    const V = K.wall;
+    const high = climbTop + K.flank.over;
+    for (let r = rL; r <= row(V.z2); r++)
+      for (let c = col(V.x0); X(c) < K.x0 - 1e-6; c++) {
+        const w = (1 - smoothstep(V.z1, V.z2, Z(r))) * smoothstep(V.x0, K.x0 - cs - 2, X(c));
+        const i = r * C + c;
+        H[i] = Math.max(H[i], H[i] + w * (high - H[i]));
+      }
   }
   // (4) THE CLIMB: one even slope from the floor to the raised ground, cut into the edge and built up before it
   {
