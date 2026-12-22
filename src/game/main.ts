@@ -841,6 +841,7 @@ const loop = new Loop({
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
+    hv.secrets = finds.secrets(); // (the pause menu's count)
     if (keepers.any) hv.keepers = runEnded ? null : keepers.view(views);
     if (pv) hv.player = pv; // before the touch layer: its first-encounter hints read the player and nearby actors
     if (!runEnded) touch.update(hv, views);

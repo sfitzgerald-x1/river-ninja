@@ -14,6 +14,16 @@ export const OLD_RUN_SHURIKENS = 5;
 /** A find lies on a surface at most this far (m) above or below its `pos.y`. */
 const SURFACE_BAND = 0.3;
 
+/** What the finished journey hides (the captain's numbers), for the pause menu's "x of y". Fixed here: counted in the level, a build that
+ *  does not hold them all yet would promise too few. A test keeps the journey from ever holding more. */
+export const JOURNEY_SECRETS = { wellspring: 4, shuriken: 4 } as const;
+/** One line of that count. */
+export interface SecretCount {
+  kind: keyof typeof JOURNEY_SECRETS;
+  found: number;
+  total: number;
+}
+
 interface Emitter {
   emit<K extends keyof GameEvents>(type: K, payload: GameEvents[K]): void;
 }
@@ -21,6 +31,7 @@ interface Emitter {
 export class Finds {
   /** Also ids this map does not have (a save from another edition): they count, and stay in the save. */
   private readonly taken: Set<number>;
+  private counted: readonly SecretCount[] | null = null;
 
   /** `start`: the shurikens this run began with. */
   constructor(
@@ -41,6 +52,13 @@ export class Finds {
     return Math.min(COMBAT.shurikenCeiling, this.start + this.taken.size);
   }
 
+  /** How many he has found in this run, and of how many. Empty where the level hides none: nobody should look for what is not
+   *  there yet. The same array until he finds another. */
+  secrets(): readonly SecretCount[] {
+    const total = JOURNEY_SECRETS.shuriken;
+    return (this.counted ??= this.list.length ? [{ kind: 'shuriken', found: Math.min(total, this.taken.size), total }] : []);
+  }
+
   /** Ascending, for the save. */
   takenIds(): number[] {
     return [...this.taken].sort((a, b) => a - b);
@@ -59,6 +77,7 @@ export class Finds {
       if (dx * dx + dz * dz > PICKUP_RADIUS * PICKUP_RADIUS || dy < -PICKUP_HEIGHT || dy > PICKUP_HEIGHT) continue;
       const was = this.max;
       this.taken.add(f.id);
+      this.counted = null;
       events.emit('findTaken', { id: f.id, kind: f.kind, pos: { ...f.pos } });
       events.emit('maxShurikenUp', { shurikenMax: this.max, gained: this.max > was }); // (at the ceiling: no more, but his hand is full)
       any = true;
