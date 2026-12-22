@@ -21,17 +21,19 @@ export const SORCERER = {
   hp: 32, // a red ninja has 40: four shurikens (8 each), or two of the player's fire bolts (18)
   // --- in the air for the whole fight ---
   calmAloft: false as boolean, // THE FLAG: false = calm, he stands at his post and can be assassinated there; true = he hovers there too (then only a throw from hiding, at double damage, rewards stealth)
-  height: 7.2, // m from the ground under him to his feet: above the highest point any sword stroke reaches from a double jump (6.25 m, measured: sorcerer.test), by the Lead's ruling with room to spare
+  height: 6.6, // m from the ground under him to his feet. Two bars (the Lead's): no sword stroke meets him, with every ability and from a prop (reach.test), and all of him, hat and casting hand, is in the resting camera's frame from keepMin on (at 7.2 the fan could hardly ever be cast)
   takeOff: 7, // m/s up: about 1 s to his height
   keepMin: 15, // m (over the ground) he keeps from the player: from here the game's camera, as it stands, holds him whole in the frame at his height …
   keepMax: 18, // … and well inside the throw's auto-target (24 m) and lock-on (30 m)
   castRange: 22, // the farthest he casts from
+  edge: 5, // m/s outward, inside his band, while his hat or hand is cut off by the edge of the player's screen
   drift: 2.4, // m/s between casts, while the distance suits him
   fly: 11, // m/s backing away or closing up: faster than the player's run (8.5), slower than his sprint (12.5). (At 9 a player who kept running at him held him inside 12.5 m, half out of the frame, for 80 % of the time, on open ground)
   dart: { within: 8, speed: 18, reach: 13, every: 0.4 }, // (every 0.8: a sprinter was under him 37 % of the time, nearly all of it at the edge of his ground; at 0.4 never) a player this near (m) is left behind in one committed dart, past him if there is no room behind; s between darts
-  sidestep: false as boolean, // VARIANT (the Lead's, off until measured): outside his charge he darts aside from a shuriken thrown at him from more than sideFrom m; charging he cannot
+  sidestep: 'never' as 'never' | 'once' | 'always', // VARIANTS (off until the Lead chooses): outside his charge he darts aside from a shuriken thrown at him from more than sideFrom m: once between two casts, or every time; charging he cannot
   sideFrom: 8,
   side: 4.5, // m of that dart
+  overWater: false as boolean, // VARIANT (off until the Lead rules): water counts as open ground, and he keeps his height above its surface
   leash: 22, // m from his post: his own ground (see `Ground` in flight.ts for the lines he never crosses)
   // --- his rhythm ---
   charge: 1.2, // the tell, as long as the Empress's
@@ -50,7 +52,8 @@ export const SORCERER = {
   // --- fairness ---
   shotSpacing: 0.8, // s between his fire's arrival and a squad-mate's shot (the squad's shot book)
   turnTail: 2.0, // s after a cast that he still holds his archer's turn
-  screenEdge: 0.96, // the fan starts only while his whole figure is inside this part of the player's screen
+  screenEdge: 0.96, // the fan starts only while his whole figure is inside this part of the player's screen …
+  figure: { top: 2.1, half: 0.8 }, // … m: to the tip of his hat, and to each side as far as his charging hand and its flame
   shrineClear: 3, // m from a shrine to the edge of his burning ground
   passWidth: 1.5, // m of open ground that must stay beside a patch
 } as const;
@@ -68,7 +71,8 @@ export const PALM = 1.3;
  * Is a body standing (or hovering) with its feet at `feet` WHOLE on the player's screen, and in his sight? From the step's
  * own camera (position, look, field of view: 60° and 16:9 when the input does not say, as InputState documents).
  */
-export function wholeOnScreen(ctx: SimContext, feet: Vec3, height: number): boolean {
+export function wholeOnScreen(ctx: SimContext, feet: Vec3): boolean {
+  const { top: height, half } = SORCERER.figure;
   const i = ctx.input;
   const tanY = Math.tan((i.fovY ?? Math.PI / 3) / 2) * SORCERER.screenEdge;
   const tanX = tanY * (i.aspect ?? 16 / 9);
@@ -76,7 +80,6 @@ export function wholeOnScreen(ctx: SimContext, feet: Vec3, height: number): bool
   const sp = Math.sin(i.cameraPitch);
   const cy = Math.cos(i.cameraYaw);
   const sy = Math.sin(i.cameraYaw);
-  const half = BODY_SIZE.ninja.radius;
   for (const y of [0, height]) {
     const d = { x: feet.x - i.cameraPos.x, y: feet.y + y - i.cameraPos.y, z: feet.z - i.cameraPos.z };
     const flat = d.x * sy + d.z * cy; // along the look, over the ground

@@ -181,7 +181,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { casts: { fan: 0, ring: 0 }, broken: 0, calledOff: 0, darts: 0, sidesteps: 0, alertAt: NaN, diedAt: NaN };
+  readonly stats = { casts: { fan: 0, ring: 0 }, broken: 0, calledOff: 0, darts: 0, sidesteps: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -318,7 +318,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       ctx.events.on('throw', (e) => {
         if (e.ownerId !== this.playerId || (e.kind ?? 'shuriken') !== 'shuriken') return;
         this.playerShots.add(e.projectileId);
-        if (SORCERER.sidestep) this.watchThrow(e.pos, e.vel);
+        if (SORCERER.sidestep !== 'never') this.watchThrow(e.pos, e.vel);
       }),
       ctx.events.on('projectileImpact', (e) => {
         this.fire.onImpact(now(), e.projectileId, e.pos, e.onEntity);
@@ -401,7 +401,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.sinceSeen = 0;
     if (this.aware === 'alert') return;
     this.alertReason = reason;
-    if (Number.isNaN(this.stats.alertAt)) this.stats.alertAt = ctx.time;
+    if (Number.isNaN(this.stats.alertAt)) [this.stats.alertAt, this.stats.alertFrom] = [ctx.time, distXZ(this.pos, at)];
     this.flourish = this.struck ? 0 : SORCERER_AI.alertFlourish;
     this.restLeft = Math.max(this.restLeft, SORCERER.ready);
     this.wantYaw = yawToward(this.pos, at);
@@ -657,17 +657,21 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const flat = Math.hypot(vel.x, vel.z) || 1;
     if (along > SORCERER.sideFrom && wide < 3) this.incoming = { x: vel.x / flat, z: vel.z / flat };
   }
+  /** Spent: he has stepped aside, and cannot again until his next charge has begun (his view says so: `exposed`). */
+  private stepped = false;
   /** The sidestep: one short dart across the throw's path, to whichever side has room. */
   private stepAside(ctx: SimContext): boolean {
     const t = this.incoming;
     this.incoming = null;
-    if (!t || !this.seen || ctx.time < this.dartAt || this.lift < SORCERER.height - 1) return false;
+    if (!t || !this.seen || this.act !== 'none' || ctx.time < this.dartAt || this.lift < SORCERER.height - 1) return false;
+    if (SORCERER.sidestep === 'once' && this.stepped) return false;
     for (const side of [this.side, -this.side as 1 | -1]) {
       const dir = { x: t.z * side, z: -t.x * side };
       if (this.ground!.reach(ctx, this.pos, dir, SORCERER.side) < SORCERER.side - 1e-6) continue;
       this.side = side;
       this.dartFor(ctx, dir, SORCERER.side);
       this.stats.sidesteps++;
+      this.stepped = true;
       return true;
     }
     return false;
@@ -726,7 +730,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const ground = terrainUnder(ctx.physics, P);
     const w = ground && ctx.physics.waterAt(P.x, P.z);
     const ring = ground && !(w && w.depth > 0.05) ? ground : null;
-    if (wholeOnScreen(ctx, this.pos, H)) return { spell: 'fan', ground: null };
+    if (wholeOnScreen(ctx, this.pos)) return { spell: 'fan', ground: null };
     return ring ? { spell: 'ring', ground: ring } : null;
   }
   /** Start a charge if every rule allows it; else say what he waits for. */
@@ -770,6 +774,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.castAt = { ...(pick.ground ?? P) };
     this.act = 'charge';
     this.actT = 0;
+    this.stepped = false;
+    if (Number.isNaN(this.stats.chargeAt)) [this.stats.chargeAt, this.stats.chargeFrom] = [ctx.time, distXZ(this.pos, P)];
     this.wantYaw = yawToward(this.pos, P);
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: SORCERER.charge });
     // THE RING is laid where the player stands as the charge begins, and stays there: the whole charge is its warning
@@ -809,6 +815,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (d < S.dart.within && this.act !== 'charge' && ctx.time >= this.dartAt && this.dart(ctx, P, d)) return;
     const clear = this.sees(ctx, this.pos.x, this.pos.z, P);
     if (d >= S.keepMin && d <= S.keepMax && clear) {
+      // (cut off by the screen's edge, and farther off he would not be: there, so that his cast can be seen)
+      const out = { x: (this.pos.x - P.x) / d, z: (this.pos.z - P.z) / d };
+      const more = S.keepMax - 0.3 - d;
+      if (more > 0 && !wholeOnScreen(ctx, this.pos) && wholeOnScreen(ctx, { x: this.pos.x + out.x * more, y: this.pos.y, z: this.pos.z + out.z * more }) && G.reach(ctx, this.pos, out, 1) >= 1 - 1e-6) return this.go(out, S.edge);
       for (const side of [this.side, -this.side as 1 | -1]) {
         const dir = { x: ((this.pos.z - P.z) / d) * side, z: (-(this.pos.x - P.x) / d) * side };
         if (G.reach(ctx, this.pos, dir, 1) < 1 - 1e-6) continue;
@@ -974,7 +984,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   /** The ground (or a low solid he passes over) at x / z. */
   private floor(ctx: SimContext, x: number, z: number): number {
-    return ctx.physics.groundHeight(x, z, ctx.physics.terrainHeight(x, z) + FLIGHT.low).y;
+    const y = ctx.physics.groundHeight(x, z, ctx.physics.terrainHeight(x, z) + FLIGHT.low).y;
+    return SORCERER.overWater ? Math.max(y, ctx.physics.waterAt(x, z)?.surfaceY ?? y) : y;
   }
   private crumb(): void {
     if (!this.trail.length) this.trail.push({ ...this.post });
@@ -1048,6 +1059,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       finishable: this.finishable(),
       wounded: this.wounded(),
       ...(charging ? { telegraph: 'fire' as const } : {}),
+      ...(this.stepped && !this.dead ? { exposed: true } : {}),
       ...((charging || leaving) && this.spell
         ? { castPattern: this.spell, castPhase: charging ? ('charge' as const) : ('release' as const), castT: t, ...(this.castAt ? { castAim: yawToward(this.pos, this.castAt) } : {}) }
         : {}),

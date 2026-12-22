@@ -40,7 +40,7 @@ const onScreen = (w: Arena): boolean => {
   const f = w.rig.forward();
   const right = { x: -Math.cos(w.rig.yaw), z: Math.sin(w.rig.yaw) };
   const pitch = Math.asin(f.y);
-  return [0, 1.7].every((h) => {
+  return [0, 2.1].every((h) => {
     const q = w.sorcerers[0].pos;
     const d = { x: q.x - c.x, y: q.y + h - c.y, z: q.z - c.z };
     const depth = d.x * f.x + d.y * f.y + d.z * f.z;
@@ -93,7 +93,7 @@ describe('flight', () => {
       }
     console.log(`[sorcerer] the highest a sword stroke reaches from a double jump: ${top.toFixed(2)} m; he hovers at ${SORCERER.height} m`);
     expect(top).toBeGreaterThan(5);
-    expect(SORCERER.height).toBeGreaterThanOrEqual(top + 0.7 - 0.02);
+    // (whether a stroke MEETS him at his height is reach.test's question)
   });
 
   for (const [gait, keys] of [['running', ['forward']], ['sprinting', ['forward', 'sprint']]] as const)
@@ -205,6 +205,44 @@ describe('flight', () => {
     }
   });
 
+  // a clearing with a river 12 m wide and 2 m deep along the side he is driven toward; he may or may not fly over it
+  it('(measured) a clearing beside a river, with and without leave to fly over water', () => {
+    const flag = SORCERER as { overWater: boolean };
+    for (const across of [20, 30])
+      for (const over of [false, true]) {
+        flag.overWater = over;
+        try {
+          const bank = across / 2;
+          const zones: unknown[] = [];
+          for (let x = -40; x < 40; x += 2) for (let z = -40; z < 40; z += 2) if (Math.hypot(x + 1, z + 1) > across / 2 && !(z + 1 > bank && z + 1 < bank + 12)) zones.push({ id: zones.length + 1, kind: 'thicket', box: box3(x, -1, z, x + 2, 5, z + 2) });
+          const wet = (z: number) => z > bank && z < bank + 12;
+          const level = flat({ zones: zones as never, height: (_, z) => (wet(z) ? -2 : 0), extra: { rivers: [{ points: [{ x: -80, y: bank + 6 }, { x: 80, y: bank + 6 }], widths: [12, 12], surfaceY: [-0.2, -0.2], flow: 1 }] as never } });
+          const w = arena([spawn(301, at(0, 0, 0))], at(0, 0, 1 - bank), { level, maxHp: 500 });
+          const s = w.sorcerers[0];
+          w.step();
+          w.alertAll();
+          w.run(1.5);
+          let [far, still, under, water, n] = [0, 0, 0, 0, 0];
+          w.run(30, () => facing(w, ['forward']), () => {
+            n++;
+            const d = distXZ(s.pos, w.player.pos);
+            if (d >= 12.5) far++;
+            if (d < 4) under++;
+            if (wet(s.pos.z - 0.5)) water++; // (the first half metre is the bank's slope)
+            if (Math.hypot(s.vel.x, s.vel.z) < 0.5) still++;
+            if (over) expect(s.pos.y).toBeGreaterThan(SORCERER.height - 0.8);
+            expect(s.pos.z).toBeLessThan(bank + 12.6); // (never over the far bank)
+            return false;
+          });
+          const pct = (k: number) => `${((100 * k) / n).toFixed(0)} %`;
+          console.log(`[sorcerer] clearing ${across} m with a river, ${over ? 'MAY fly over water' : 'may not'}, chased 30 s: 12.5 m or more away ${pct(far)}, within 4 m ${pct(under)}, over water ${pct(water)}, hanging still ${pct(still)}, ${s.stats.darts} darts, ${s.stats.casts.fan} fans, ${s.stats.casts.ring} rings`);
+          if (!over) expect(water).toBe(0);
+        } finally {
+          flag.overWater = false;
+        }
+      }
+  });
+
   it('over a slope he keeps his height above the ground under him', () => {
     const w = watcher({ level: flat({ height: (x) => x * 0.25 }) });
     const s = w.sorcerers[0];
@@ -229,6 +267,62 @@ describe('his rhythm', () => {
       expect(w.sorcerers[0].view().anim).toBe('cast');
       until(w, () => act(w) === 'charge');
       expect(w.sim.time - cast).toBeGreaterThanOrEqual(SORCERER.rest - 0.02);
+    }
+  });
+});
+
+describe('the one sidestep (variant C)', () => {
+  const flag = SORCERER as { sidestep: string };
+  it('the first throw between two casts makes him dart, he is spent until his next charge, and the second lands', () => {
+    flag.sidestep = 'once';
+    try {
+      const w = watcher({}, 16);
+      const s = w.sorcerers[0];
+      const full = () => Object.assign((s as unknown as { health: { hp: number } }).health, { hp: SORCERER.hp });
+      const hits = () => w.events('hit', (p) => p.targetId === 301).length;
+      let [first, second] = [0, 0];
+      const N = 8;
+      for (let n = 0; n < N; n++) {
+        const c = s.stats.casts.fan + s.stats.casts.ring;
+        // (always on the move, and past his fire's arrival: a hit would cost the player his throw)
+        until(w, () => s.stats.casts.fan + s.stats.casts.ring > c && act(w) === 'none');
+        w.run(1.1, () => facing(w, ['left']));
+        full();
+        const [h0, side] = [hits(), s.stats.sidesteps];
+        expect(s.view().exposed ?? false).toBe(false);
+        w.step(facing(w, ['left'], ['throw']));
+        w.run(0.75, () => facing(w, ['left']));
+        expect(s.stats.sidesteps).toBe(side + 1);
+        first += hits() - h0;
+        expect(s.view().exposed).toBe(true);
+        const h1 = hits();
+        w.step(facing(w, ['left'], ['throw']));
+        w.run(0.75, () => facing(w, ['left']));
+        expect(s.stats.sidesteps).toBe(side + 1);
+        second += hits() - h1;
+        until(w, () => act(w) === 'charge');
+        expect(s.view().exposed ?? false).toBe(false);
+      }
+      console.log(`[sorcerer] variant C, two throws between two casts, ${N} times: the first hit ${first}, the second ${second}`);
+      expect(first).toBe(0);
+      expect(second).toBe(N);
+    } finally {
+      flag.sidestep = 'never';
+    }
+  });
+  it('charging he never steps aside: a hit breaks the cast', () => {
+    flag.sidestep = 'once';
+    try {
+      const w = watcher({}, 16);
+      const s = w.sorcerers[0];
+      until(w, () => act(w) === 'charge');
+      const side = s.stats.sidesteps;
+      w.step(facing(w, [], ['throw']));
+      w.run(1, () => facing(w), () => s.stats.broken > 0);
+      expect(s.stats.sidesteps).toBe(side);
+      expect(s.stats.broken).toBe(1);
+    } finally {
+      flag.sidestep = 'never';
     }
   });
 });
@@ -363,12 +457,49 @@ describe('the fan', () => {
     const rolls = (t: number, from: number) => (t >= from && t < from + FIXED_DT ? ['dodge'] : []);
     expect(lost('rolling back the other way in answer to each fan', (t, _n, w) => facing(w, [t >= REACTS && t < REACTS + 0.45 ? 'left' : 'right'], rolls(t, REACTS)))).toBeLessThanOrEqual(1);
     expect(lost('rolling through the bolts as they arrive', (t, _n, w) => facing(w, ['right'], rolls(t, 1.05)))).toBeLessThanOrEqual(1);
-    // (information: a roll is no faster than a run and guards 0.03-0.3 s of it: too early and along the same course, it does not help)
+    // (the Lead's slow learner: 0.4 s, not 0.25)
+    expect(lost('turning back 0.4 s after each fan', (t, n, w) => facing(w, [(t >= 0.4 ? n : n - 1) % 2 === 1 ? 'right' : 'left']))).toBeLessThanOrEqual(2);
+    expect(lost('stopping 0.4 s after each fan', (t, _n, w) => facing(w, t >= 0.4 && t < 1.8 ? [] : ['left']))).toBeLessThanOrEqual(2);
+    // (the information rows)
+    // (a roll is no faster than a run and guards 0.03-0.3 s of it: too early and along the same course, it does not help)
     lost('rolling too early, along the same course', (t, _n, w) => facing(w, ['right'], rolls(t, 0.75)));
     // (information: running at him he is off the screen and uses the ring; running away the player is soon off his ground)
     lost('running straight at him', (_t, _n, w) => facing(w, ['forward']));
     lost('running straight away from him, camera on him', (_t, _n, w) => facing(w, ['back']));
   });
+  // (the Lead's: can a player in the water answer the fan? If not he may not cast it at him)
+  it('(measured) the fan against a player who wades or swims', () => {
+    const flag = SORCERER as { overWater: boolean };
+    flag.overWater = true;
+    try {
+      for (const deep of [0.6, 0.85, 2.5])
+        for (const [name, play] of [
+          ['keeps one course', () => 'left'],
+          ['turns back at 0.25 s', (t: number, n: number) => ((t >= 0.25 ? n : n - 1) % 2 === 1 ? 'right' : 'left')],
+          ['turns back at 0.4 s', (t: number, n: number) => ((t >= 0.4 ? n : n - 1) % 2 === 1 ? 'right' : 'left')],
+          ['stops at 0.4 s', (t: number) => (t >= 0.4 && t < 1.8 ? '' : 'left')],
+          ['stands still', () => ''],
+          ['stands, then moves off at 0.4 s', (t: number) => (t >= 0.4 && t < 1.8 ? 'left' : '')],
+        ] as [string, (t: number, n: number) => string][]) {
+          const level = flat({ height: () => -deep, extra: { rivers: [{ points: [{ x: -80, y: 0 }, { x: 80, y: 0 }], widths: [160, 160], surfaceY: [0, 0], flow: 0 }] as never } });
+          const w = arena([spawn(301, at(0, -deep, 16))], at(0, -deep, 0), { level, maxHp: 500 });
+          w.step();
+          w.alertAll();
+          let top = 0;
+          w.run(30, (t) => {
+            const left = w.events('throw', (p) => p.ownerId === 301).filter((_, k) => k % 3 === 0);
+            const key = play(left.length ? t - left[left.length - 1].time : Infinity, left.length);
+            top = Math.max(top, Math.hypot(w.player.vel.x, w.player.vel.z));
+            return facing(w, key ? [key] : []);
+          });
+          const st = w.sorcerers[0].stats.casts;
+          console.log(`[sorcerer] in ${deep} m of water, ${name}: ${w.events('playerDamaged').reduce((n, e) => n + (e.p.amount as number), 0)} hearts lost to ${st.fan} fans and ${st.ring} rings, 30 s (at most ${top.toFixed(1)} m/s)`);
+        }
+    } finally {
+      flag.overWater = false;
+    }
+  });
+
   // the Lead's row: through the game's camera, no fan begins while any of him is off the player's screen
   for (const [name, play] of [
     ['a player who looks at him and stands', (w: Arena) => facing(w)],

@@ -18,6 +18,8 @@ export interface SorcererBotOptions {
   wait?: boolean;
   /** a player who never throws and answers a fan by turning round instead of rolling; between fans he circles */
   circle?: 'steady' | 'turns';
+  /** s from a fan's leaving to his answer, never missed (else his tier's own) */
+  react?: number;
   /** s between throws, whatever he holds (one per refill: COMBAT.shurikenRegen) */
   every?: number;
   /** counted over all fights: seconds alive with him alive, and of those with an empty hand */
@@ -65,7 +67,7 @@ export const sorcererBot =
         } else if (e.type === 'groundTellCancel') ring = null;
         else if (e.type === 'throw' && p.kind === 'fireBolt' && (!fan || e.time > fan.until)) {
           const r = T.tell(rng);
-          fan = { from: r.miss ? Infinity : e.time + r.react, until: e.time + 1.5, side: rng.next() < 0.5 ? 1 : -1, rolled: false };
+          fan = { from: o.react !== undefined ? e.time + o.react : r.miss ? Infinity : e.time + r.react, until: e.time + 1.5, side: rng.next() < 0.5 ? 1 : -1, rolled: false };
         } else if (e.type === 'fireZone') zones.set(p.id, { pos: p.pos, r: p.radius, from: e.time + T.tell(rng).react });
         else if (e.type === 'fireZoneEnd') zones.delete(p.id);
       }

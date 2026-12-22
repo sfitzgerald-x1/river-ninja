@@ -3,7 +3,7 @@
 //  - leaves the leash round his post, or the level;
 //  - passes over anything taller than LOW (walls, roofs, tree trunks, eaves, lintels), with a body's room to spare;
 //  - crosses a gate (open or shut), an arena seal or a barred gate, or a court's edge from either side;
-//  - crosses water, a hazard or a cliff's edge;
+//  - crosses water (SORCERER.overWater: he may), a hazard or a cliff's edge;
 //  - hangs in dense growth, where the player could not see him.
 import type { Level, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
@@ -26,6 +26,8 @@ const inXZ = (b: Box3, x: number, z: number, g = 0): boolean => x >= b.min.x - g
 
 export class Ground {
   private readonly shut: Box3[] = [];
+  /** Per square metre: is it dry ground on the far side of water from his post? (asked once each) */
+  private readonly far = new Map<number, boolean>();
   private readonly courts: { box: Box3; inside: boolean }[] = [];
 
   constructor(
@@ -45,6 +47,25 @@ export class Ground {
     }
   }
 
+  /** Dry ground with water between it and his post belongs to someone else: he may hang over the water, not over that bank. */
+  private farBank(ctx: SimContext, x: number, z: number): boolean {
+    const key = Math.round(x) * 100003 + Math.round(z);
+    const known = this.far.get(key);
+    if (known !== undefined) return known;
+    const deep = (px: number, pz: number) => (ctx.physics.waterAt(px, pz)?.depth ?? 0) > FIRE.waterDepth;
+    let far = false;
+    if (!deep(x, z)) {
+      const n = Math.ceil(Math.hypot(x - this.post.x, z - this.post.z));
+      for (let i = 1; i < n && !far; i++) far = deep(this.post.x + ((x - this.post.x) * i) / n, this.post.z + ((z - this.post.z) * i) / n);
+    }
+    this.far.set(key, far);
+    return far;
+  }
+  /** The terrain, or the water's surface over it when he may fly there. */
+  top(ctx: SimContext, x: number, z: number): number {
+    const t = ctx.physics.terrainHeight(x, z);
+    return SORCERER.overWater ? Math.max(t, ctx.physics.waterAt(x, z)?.surfaceY ?? t) : t;
+  }
   /** The height of the ground he would hover over at x / z, or null when he may not be there. */
   at(ctx: SimContext, x: number, z: number): number | null {
     if (Math.hypot(x - this.post.x, z - this.post.z) > SORCERER.leash) return null;
@@ -53,11 +74,14 @@ export class Ground {
     for (const b of this.shut) if (inXZ(b, x, z, FLIGHT.gate)) return null;
     for (const c of this.courts) if (inXZ(c.box, x, z) !== c.inside) return null;
     const ph = ctx.physics;
-    const t = ph.terrainHeight(x, z);
-    const w = ph.waterAt(x, z);
-    if (w && w.depth > FIRE.waterDepth) return null;
-    if (hazardAt(ph, { x, y: t, z })) return null;
     const s = FLIGHT.side;
+    const t = this.top(ctx, x, z);
+    if (SORCERER.overWater) {
+      if (ph.inZone({ min: { x: x - s, y: t - 0.5, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'killVolume') || this.farBank(ctx, x, z)) return null;
+    } else {
+      const w = ph.waterAt(x, z);
+      if ((w && w.depth > FIRE.waterDepth) || hazardAt(ph, { x, y: t, z })) return null;
+    }
     if (ph.inZone({ min: { x: x - s, y: t, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'thicket')) return null;
     const n = FLIGHT.tree;
     for (const q of ph.querySolids({ min: { x: x - n, y: t + FLIGHT.low, z: z - n }, max: { x: x + n, y: t + SORCERER.height + BODY_SIZE.ninja.height + 0.3, z: z + n } }))
@@ -67,7 +91,7 @@ export class Ground {
 
   /** How far (≤ want) he may fly from `from` along the unit `dir`. */
   reach(ctx: SimContext, from: Vec3, dir: { x: number; z: number }, want: number): number {
-    let y = ctx.physics.terrainHeight(from.x, from.z);
+    let y = this.top(ctx, from.x, from.z);
     let ok = 0;
     for (let d = Math.min(FLIGHT.probe, want); ; d = Math.min(d + FLIGHT.probe, want)) {
       const g = this.at(ctx, from.x + dir.x * d, from.z + dir.z * d);
