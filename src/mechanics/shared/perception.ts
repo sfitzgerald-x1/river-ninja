@@ -4,7 +4,7 @@
 import type { Actor, Awareness, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { boxCenter, clamp, forwardFromYaw, lerp } from '../../core/math';
-import { denseDepth, denseSpeed } from './growth';
+import { denseDepth, denseSpeed, denseTouched } from './growth';
 import { COMBAT, MOVE, NINJA, STEALTH } from './tuning';
 
 /** Published by the player every step (PlayerActor.stealth()). */
@@ -34,7 +34,8 @@ export interface StealthProfile {
  */
 export function concealment(physics: SimContext['physics'], bounds: Box3, sneaking: boolean, depth = 0): 'dense' | 'thicket' | 'grass' | null {
   if (depth > 0) return 'dense';
-  if (physics.inZone(bounds, 'thicket')) return 'thicket';
+  // (at its edge, feet outside: judged by the growth's rule for his gait too, never hidden better than inside it)
+  if (physics.inZone(bounds, 'thicket')) return denseTouched(physics, bounds) ? 'dense' : 'thicket';
   return sneaking && physics.inZone(bounds, 'grass') ? 'grass' : null;
 }
 

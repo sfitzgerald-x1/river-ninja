@@ -5,7 +5,7 @@
 //   2. elsewhere, a 'thicket' zone flagged `dense`.
 // Prepared once per level; a call allocates nothing.
 import type { Hunt, Level, SimContext, Zone } from '../../core/contract';
-import type { Vec3 } from '../../core/math';
+import type { Box3, Vec3 } from '../../core/math';
 
 /** m: the depth at which the growth's limits are whole (they blend in linearly from its edge). */
 export const DENSE_FULL_DEPTH = 2.5;
@@ -124,6 +124,24 @@ export function denseDepth(ctx: Pick<SimContext, 'level' | 'physics'>, pos: Vec3
     d = Math.max(d, Math.min(DENSE_MAX_DEPTH, pos.x - b.min.x, b.max.x - pos.x, pos.z - b.min.z, b.max.z - pos.z));
   }
   return d;
+}
+
+/** Does any part of a body at `b` reach into dense growth? (denseDepth goes by his feet: a body standing just outside it still
+ *  overlaps it, and is no better hidden there than one inside.) False on a level with none, after one map lookup. */
+export function denseTouched(physics: SimContext['physics'], b: Box3): boolean {
+  const p = prepare(physics.level);
+  for (let i = 0; i < p.boxes.length; i++) {
+    const z = p.boxes[i].box;
+    if (b.min.x < z.max.x && b.max.x > z.min.x && b.min.y < z.max.y && b.max.y > z.min.y && b.min.z < z.max.z && b.max.z > z.min.z) return true;
+  }
+  if (p.grounds.length)
+    for (let k = 0; k < 4; k++) {
+      const x = k & 1 ? b.max.x : b.min.x;
+      const z = k & 2 ? b.max.z : b.min.z;
+      if (b.min.y >= physics.terrainHeight(x, z) + HUNT_GROWTH_TOP) continue;
+      for (let i = 0; i < p.grounds.length; i++) if (huntDepth(p.grounds[i], x, z) > 0) return true;
+    }
+  return false;
 }
 
 /** 0 … 1: how much of the growth's limits a body at this depth has taken on. */

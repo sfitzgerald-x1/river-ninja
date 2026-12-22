@@ -115,6 +115,9 @@ export class Player implements PlayerActor {
   /** In DENSE growth after the last step (shared/growth.ts): concealed at every gait, to `hiddenRange` (his gait's). */
   private inDense = false;
   private hiddenRange: number | undefined = undefined;
+  /** Really creeping on foot after the last step: not under Phase, Berserk or an attack still playing out. What `sneaking` says
+   *  in dense growth, where it decides how close he gets (elsewhere it is the motor's sneak state, as before). */
+  private creeping = false;
   /** The running roll began inside dense growth: it is heard as far as a run there. */
   private rollDense = false;
   private wasRolling = false;
@@ -347,9 +350,10 @@ export class Player implements PlayerActor {
   stealth(): StealthProfile {
     if (this.spawning) return { sneaking: false, hidden: true, noiseRadius: 0, untargetable: true };
     // PHASE (still): invisible and undetectable — hidden, untargetable (so it also passes through bodies), silent
-    if (this.phased) return { sneaking: this.body.sneaking, hidden: true, untargetable: true, phased: true, noiseRadius: 0 };
+    const sneaking = this.inDense ? this.creeping : this.body.sneaking;
+    if (this.phased) return { sneaking, hidden: true, untargetable: true, phased: true, noiseRadius: 0 };
     // VANISH (the Phase step's blink): untargetable — no body contact — without the still Phase's other rules
-    const p: StealthProfile = { sneaking: this.body.sneaking, hidden: this.hidden, noiseRadius: this.noise };
+    const p: StealthProfile = { sneaking, hidden: this.hidden, noiseRadius: this.noise };
     if (this.vanish) p.untargetable = true;
     if (this.hidden && this.hiddenRange !== undefined) p.hiddenRange = this.hiddenRange;
     return p;
@@ -360,7 +364,7 @@ export class Player implements PlayerActor {
     const live = this.alive() && !this.spawning;
     const affordances: ControlCue[] = [];
     if (live) for (const a of [...this.cues, ...(c.affordances ?? [])]) if (!affordances.includes(a)) affordances.push(a);
-    return { ...c, hp: this.health.hp, maxHp: this.health.max, hidden: this.hidden && (!this.inDense || this.body.sneaking || this.phased), dead: !this.alive(), affordances }; // (in dense growth only a sneak reads as hidden: a walk is seen from 6 m, a run from 12)
+    return { ...c, hp: this.health.hp, maxHp: this.health.max, hidden: this.hidden && (!this.inDense || this.creeping || this.phased), dead: !this.alive(), affordances }; // (in dense growth only a sneak reads as hidden: a walk is seen from 6 m, a run from 12. The one exception is still Phase, which hides him whatever he does)
   }
   /** The directive in force this step (debug HUD). */
   currentDirective(): Readonly<MotorDirective> {
@@ -762,7 +766,8 @@ export class Player implements PlayerActor {
     this.wasRolling = rolling;
     // dense growth: how far off he is seen, by his gait (anything faster than a walk, or off the ground at speed, is a run)
     const D = STEALTH.dense;
-    this.hiddenRange = !this.inDense ? undefined : m.sneaking ? D.seenSneak : rolling || m.speedXZ() > MOVE.walkSpeed + 0.25 ? D.seenRun : D.seenWalk;
+    this.creeping = m.sneaking && !this.phased && !this.vanish && !this.berserk && !(dd.anim && !dd.quiet && !d.quiet);
+    this.hiddenRange = !this.inDense ? undefined : this.creeping ? D.seenSneak : rolling || m.speedXZ() > MOVE.walkSpeed + 0.25 ? D.seenRun : D.seenWalk;
     const revealed = revealing || ((this.inThicket || this.inDense) && this.revealT > 0);
     this.hidden = cover !== null && !revealed;
     // MotorDirective.quiet (assassinations): the motor's own noise is 0; only the directive's noise counts
@@ -1246,7 +1251,7 @@ export class Player implements PlayerActor {
     const sp = m.speedXZ();
     if (m.skimming) n = STEALTH.noiseSprint;
     else if (m.mode === 'ground' && m.grounded && sp >= 0.5 && (!m.sneaking || m.wading)) {
-      if (m.crouched && sp > MOVE.sneakSpeed + 0.5) n = STEALTH.noiseRun; // crouch-braking out of a slide
+      if (m.crouched && sp > MOVE.sneakSpeed + 0.5) n = this.inDense ? STEALTH.dense.noiseRun : STEALTH.noiseRun; // crouch-braking out of a slide
       else if (m.crouched) n = STEALTH.noiseWalk; // (a wading sneak)
       else {
         // shared bands (plan §9.1): a held sprint counts as sprinting from just under run speed; thickets rustle louder
@@ -1254,7 +1259,7 @@ export class Player implements PlayerActor {
         n = movementNoise(band, false, this.inThicket, MOVE.runSpeed, MOVE.walkSpeed, this.inDense);
       }
       if (m.wading) n *= MOVE.waterNoiseMul; // shallow water is loud, sneaking or not
-    } else if (m.mode === 'slide' || m.mode === 'wallRun' || m.mode === 'dodge') n = m.mode === 'dodge' && this.rollDense ? STEALTH.dense.noiseRun : STEALTH.noiseRun;
+    } else if (m.mode === 'slide' || m.mode === 'wallRun' || m.mode === 'dodge') n = (m.mode === 'dodge' && this.rollDense) || (m.mode === 'slide' && this.inDense) ? STEALTH.dense.noiseRun : STEALTH.noiseRun;
     else if (m.mode === 'swim' && sp >= 0.5) n = STEALTH.noiseWalk;
     else if (m.steepSliding && m.mode === 'air' && sp > STEEP.noiseSpeed) n = STEALTH.noiseRun; // sliding scree is audible
     if (landImpact > STEALTH.noiseLandSpeed) n = Math.max(n, STEALTH.noiseLand);

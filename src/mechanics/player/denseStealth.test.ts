@@ -23,7 +23,7 @@ function world(kind: Kind) {
   for (const k of ['zones', 'rivers', 'forts', 'decor', 'checkpoints']) Q[k] = [];
   Q.terrain = terrainFromFn(-60, -60, 5, 25, 25, () => 0);
   if (kind !== 'open') Q.zones = [{ id: 1, kind: 'thicket', box: box3(-20, -1, -20, 20, 8, 40), ...(kind === 'dense' ? { dense: true } : {}) } as Zone];
-  const sim = new Sim(L), p = createPlayer({ spawn: { x: 0, y: 0, z: 0 }, yaw: 0, combat: createCombatKit().combat });
+  const kit = createCombatKit(), sim = new Sim(L), p = createPlayer({ spawn: { x: 0, y: 0, z: 0 }, yaw: 0, combat: kit.combat });
   sim.add(p);
   const step = (down: Action[], n: number, pressed: Action[] = [], walk = false): void => {
     for (let i = 0; i < n; i++) {
@@ -33,7 +33,7 @@ function world(kind: Kind) {
     }
   };
   step([], 90); // (the spawn-in)
-  return { p, step };
+  return { p, step, sim, kit };
 }
 const D = STEALTH.dense;
 
@@ -76,6 +76,22 @@ describe('dense growth: what the player publishes', () => {
     expect(run(false)).toBe(0);
     expect(run(true)).toBe(1);
   });
+  it('a slide into it is heard as a run there, and so is braking out of it, until he creeps', () => {
+    const w = world('dense');
+    w.p.body.reset({ x: 0, y: 0, z: -28 }, w.sim.physics, 0);
+    w.step(['forward', 'sprint'], 28);
+    let slid = 0, braked = 0;
+    for (let k = 0; k < 150; k++) {
+      w.step(['forward', 'sneak'], 1, k === 0 ? ['sneak'] : []);
+      const m = w.p.body, sp = Math.hypot(w.p.vel.x, w.p.vel.z);
+      if (w.p.pos.z < -19.5) continue; // (still outside)
+      if (m.mode === 'slide') { slid++; expect(w.p.stealth().noiseRadius, `slide, tick ${k}`).toBe(D.noiseRun); }
+      else if (m.mode === 'ground' && m.crouched && !m.sneaking && sp > 3.1) { braked++; expect(w.p.stealth().noiseRadius, `braking, tick ${k}`).toBe(D.noiseRun); }
+    }
+    expect(slid, 'he slid in it').toBeGreaterThan(5);
+    console.log(`DENSE slide: ${slid} ticks sliding inside, ${braked} braking`);
+    expect(w.p.stealth()).toMatchObject({ sneaking: true, noiseRadius: 0 });
+  });
   it('an attack gives him away for thicketRevealTime, then he is hidden again', () => {
     const w = world('dense');
     w.step(['sneak'], 30);
@@ -85,6 +101,46 @@ describe('dense growth: what the player publishes', () => {
     expect(w.p.stealth().hiddenRange).toBeUndefined();
     w.step(['sneak'], Math.ceil((STEALTH.thicketRevealTime + 1) / FIXED_DT));
     expect(w.p.stealth()).toMatchObject({ hidden: true, hiddenRange: D.seenSneak });
+  });
+  it('AT THE EDGE, feet 10 cm outside: judged as inside it, at every gait; clear of it, as on open ground', () => {
+    const at3 = (x: number, keys: Action[], walk = false) => {
+      const w = world('dense');
+      w.p.body.reset({ x, y: 0, z: 0 }, w.sim.physics, 0);
+      w.step(keys, 60, [], walk);
+      expect(w.p.pos.x, 'he keeps to his line').toBeCloseTo(x, 2);
+      const s = w.p.stealth();
+      return { hidden: s.hidden, hiddenRange: s.hiddenRange, noiseRadius: s.noiseRadius, sneaking: s.sneaking };
+    };
+    for (const [keys, walk, seen, noise] of [[['forward', 'sneak'], false, D.seenSneak, 0], [['forward'], true, D.seenWalk, STEALTH.noiseWalk], [['forward'], false, D.seenRun, D.noiseRun]] as [Action[], boolean, number, number][]) {
+      expect(at3(20.1, keys, walk), `${keys.join(' + ')} at the edge`).toMatchObject({ hidden: true, hiddenRange: seen, noiseRadius: noise });
+      expect(at3(20.1, keys, walk)).toEqual(at3(19.9, keys, walk));
+      expect(at3(20.5, keys, walk).hidden, 'clear of it').toBe(false);
+    }
+  });
+  it('SNEAKING is creeping on foot: not in still Phase, a Phase step, Berserk, or an attack still playing out, the sneak key held through it all', () => {
+    const through = (press: Action, move: boolean, ticks: number, lead: (w: ReturnType<typeof world>) => void = () => {}) => {
+      const w = world('dense');
+      for (const a of ['phase', 'berserk'] as const) w.kit.combat.grantAbility!(a);
+      const keys: Action[] = move ? ['forward', 'sneak'] : ['sneak'];
+      w.step(keys, 60);
+      expect(w.p.stealth().sneaking).toBe(true);
+      lead(w);
+      let on = 0;
+      for (let k = 0; k < ticks; k++) {
+        w.step(keys, 1, k === 0 ? [press] : []);
+        const v = w.p.view() as { phased?: boolean; berserk?: boolean; presence?: number }, d = w.p.currentDirective();
+        if (v.phased || v.berserk || v.presence === 0 || (d.anim && !d.quiet)) { on++; expect(w.p.stealth().sneaking, `${press}, tick ${k}`).toBe(false); expect(w.p.stealth().hiddenRange ?? 99).toBeGreaterThan(D.seenSneak); }
+      }
+      expect(on, `${press} was seen at work`).toBeGreaterThan(2);
+      return w;
+    };
+    through('ability3', false, 60); // still Phase
+    through('ability3', true, 20); // the 3.3 m step
+    through('ability1', true, 60); // Berserk
+    const w = through('attack', true, 40);
+    w.step(['forward', 'sneak'], 120);
+    expect(w.p.stealth()).toMatchObject({ sneaking: true, hidden: true, hiddenRange: D.seenSneak }); // (and once it is over he creeps again)
+    through('attack', true, 60, (q) => { q.step(['forward', 'jump', 'sneak'], 1, ['jump']); q.step(['forward', 'sneak'], 14); }); // an air swipe, its recovery on the ground
   });
   it('the HUD says hidden only while he sneaks', () => {
     const w = world('dense');

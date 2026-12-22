@@ -238,6 +238,17 @@ describe('dense growth slows him', () => {
     expect(slid).toBeGreaterThan(10);
     expect(over, 'faster than a run for part of it').toBeGreaterThan(5);
   });
+  it('… nor does a wall run at a run, the sprint key held on the wall', () => {
+    const w = world('dense', false, (L) => { L.solids.push({ id: 71, box: box3(27, -1, -40, 28, 12, 60), material: 'plaster' } as Level['solids'][number]); }), b = w.p.body as unknown as { mode: string; clearSprint: number };
+    at(w, 24.5, -36, 0.5); // (beside the growth, never in it)
+    let on = 0;
+    for (let k = 0; k < 160; k++) {
+      const wall = b.mode === 'wallRun', near = w.p.pos.x > 25.4;
+      w.sim.step(inp({ yaw: 0.5, down: ['forward', ...(near ? ['jump' as Action] : []), ...(wall ? ['sprint' as Action] : [])], pressed: near && on === 0 && k % 12 === 0 ? ['jump'] : [] }), FIXED_DT);
+      if (b.mode === 'wallRun') { on++; expect(b.clearSprint, `tick ${on} on the wall`).toBe(0); }
+    }
+    expect(on, 'he ran on the wall').toBeGreaterThan(30);
+  });
   it('… and weaving over the edge does not renew one: after the first stay he is always being slowed as hard as the ease allows', () => {
     const w = world('dense');
     at(w, -19, -8);
