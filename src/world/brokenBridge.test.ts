@@ -14,7 +14,7 @@
 //    full sprint, and a drop attack in the gap or into the spray.
 import { describe, expect, it } from 'vitest';
 import type { Action } from '../core/contract';
-import { FIXED_DT } from '../core/contract';
+import { FIXED_DT, MAX_WALK_SLOPE_DEG } from '../core/contract';
 import { emptyInput } from '../core/input';
 import { forwardFromYaw } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
@@ -256,4 +256,44 @@ describe("the spray's ends", () => {
       expect(bad.slice(0, 20)).toEqual([]);
     }, 240_000);
   }
+});
+
+// THE GROUND BEYOND (the contract: standing there counts as crossed, at any time): strictly on the far side of the dividing plane,
+// clear of `near`, and nobody can stand in it in water; every checkpoint past the gorge lies in it, none before
+describe('the ground beyond the crossing', () => {
+  for (const seed of SEEDS)
+    it(`seed ${seed}`, { timeout: 600_000 }, () => {
+      const L = buildJourney(seed);
+      const phys = new PhysicsWorld(L);
+      const t = phys.terrain;
+      const c = BROKEN_BRIDGE_OF.get(L)!.crossing;
+      const plane = (c.curtain!.min.x + c.curtain!.max.x) / 2;
+      const bad: string[] = [];
+      const deep = L.zones.filter((q) => q.kind === 'deepWater');
+      const rows = new Map<number, typeof L.solids>();
+      for (const s of L.solids) for (let k = Math.floor(s.box.min.z / 4); k <= Math.floor(s.box.max.z / 4); k++) rows.set(k, [...(rows.get(k) ?? []), s]);
+      let poses = 0;
+      let lowest = Infinity;
+      c.beyond!.forEach((b, n) => {
+        if (b.max.x >= plane) bad.push(`box ${n + 1} reaches x ${b.max.x}, the plane is x ${plane}`);
+        if (b.min.x <= c.near.max.x && b.max.x >= c.near.min.x && b.min.z <= c.near.max.z && b.max.z >= c.near.min.z) bad.push(`box ${n + 1} meets near`);
+        for (let z = b.min.z; z <= Math.min(b.max.z, L.bounds.max.z); z += 1)
+          for (let x = Math.max(b.min.x, L.bounds.min.x); x <= b.max.x; x += 1) {
+            const g = t.height(x, z);
+            const over = (rows.get(Math.floor(z / 4)) ?? []).filter((s) => x >= s.box.min.x && x <= s.box.max.x && z >= s.box.min.z && z <= s.box.max.z);
+            for (const y of [...(t.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG ? [g] : []), ...over.map((s) => s.box.max.y).filter((h) => h >= g)]) {
+              if (y < b.min.y || y > b.max.y || over.some((s) => s.box.min.y < y + 1.8 && s.box.max.y > y + 0.01)) continue;
+              poses++;
+              lowest = Math.min(lowest, y);
+              const w = phys.waterAt(x, z);
+              if (w && y < w.surfaceY) bad.push(`box ${n + 1}: in water at (${x}, ${y.toFixed(2)}, ${z})`);
+              if (deep.some((q) => x + 0.35 > q.box.min.x && x - 0.35 < q.box.max.x && z + 0.35 > q.box.min.z && z - 0.35 < q.box.max.z && y + 1.8 > q.box.min.y && y < q.box.max.y)) bad.push(`box ${n + 1}: touching deep water at (${x}, ${y.toFixed(2)}, ${z})`);
+            }
+          }
+      });
+      const inside = (p: { x: number; y: number; z: number }) => c.beyond!.some((b) => p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y && p.z >= b.min.z && p.z <= b.max.z);
+      for (const q of L.checkpoints) if (inside(q.pos) !== (q.pos.z > 660 && q.pos.x < plane)) bad.push(`checkpoint ${q.id} at (${q.pos.x.toFixed(0)}, ${q.pos.z.toFixed(0)}): ${inside(q.pos) ? 'crossed' : 'not crossed'}`);
+      console.log(`BEYOND seed ${seed}: ${poses} standing places, the lowest y ${lowest.toFixed(2)}; checkpoints ${L.checkpoints.filter((q) => inside(q.pos)).map((q) => q.id).join(', ')}; faults ${bad.length}`);
+      expect(bad.slice(0, 20)).toEqual([]);
+    });
 });

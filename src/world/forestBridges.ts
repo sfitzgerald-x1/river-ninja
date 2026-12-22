@@ -146,7 +146,7 @@ const BROKEN_THICK = 0.47;
 /** of each half on its bank */
 const ON_BANK = 1.5;
 /** the raised ground's south edge (the cliff's first raised row but one) and the fortress wall's far side, for `Crossing.beyond` */
-const BEYOND = { south: 660, wall: 752 };
+const BEYOND = { south: 660, wall: 752, /** behind the wall: short of the upper river (its west bank: x 67.8 and east of it) and of the spray's line */ east: 66 };
 /** the crossing's id */
 export const GORGE_CROSSING = 1;
 /** the sheet stands at least this far from both halves (the contract's `Crossing.curtain`) */
@@ -235,7 +235,7 @@ export function addBrokenBridge(level: Level, rims: { east: number }, b: BrokenB
   const low = top - 6;
   crossing.beyond = [
     { min: { x: E.min.x, y: low, z: BEYOND.south }, max: { x: west.bank, y: E.max.y, z: BEYOND.wall } },
-    { min: { x: E.min.x, y: low, z: BEYOND.wall }, max: { x: E.max.x, y: E.max.y, z: E.max.z } },
+    { min: { x: E.min.x, y: low, z: BEYOND.wall }, max: { x: BEYOND.east, y: E.max.y, z: E.max.z } },
   ];
   (level.crossings ??= []).push(crossing);
   const built: BuiltBrokenBridge = {

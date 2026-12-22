@@ -17,6 +17,9 @@ export const GORGE_RIVER = {
   narrow: 651.5,
   /** rows between them, so that the water's pattern follows without a fold */
   steps: 10,
+  /** it starts narrowing at once, by this much more than an even ease: the first bank rows are low on some seeds, and the water
+   *  must not reach in over them */
+  early: 0.45,
   /** of water under each rim's face */
   under: 0.5,
 };
@@ -44,7 +47,7 @@ export function joinGorgeRiver(level: Level): void {
   // (eased by the width's ratio, not its metres: each row narrows by about the same share, so the pattern is squeezed evenly)
   const rows = Array.from({ length: G.steps + 1 }, (_, i) => {
     const t = i / G.steps;
-    return { z: G.wide + (G.narrow - G.wide) * t, w: w0 * (w1 / w0) ** smoothstep(0, 1, t), s: water + (s1 - water) * t };
+    return { z: G.wide + (G.narrow - G.wide) * t, w: w0 * (w1 / w0) ** (smoothstep(0, 1, t) + G.early * t * (1 - t) ** 2), s: water + (s1 - water) * t };
   });
   const joined: River = {
     ...lower,
