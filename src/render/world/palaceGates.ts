@@ -65,7 +65,7 @@ class Bars {
     }
   }
 
-  private doors() {
+  private doors(imperial:boolean) {
     const {w,h,d}=this.f, count=Math.max(3,Math.ceil(w/.62));
     for(const s of sides) {
       this.mode=s<0?2:3;
@@ -78,8 +78,14 @@ class Bars {
           this.beam(iron,x,h*y,d*.34*side,w*.48,.12,d*.10);
           for(let j=0;j<4;j++) this.part(stud,gold,w*s*(j+.55)/8,h*y,d*.40*side,.086,.086,.046);
         }
-        this.beam(ink,x,h*.46,d*.39*side,w*.5,.43,d*.16);
-        this.beam(wood,x,h*.46,d*.47*side,w*.5,.35,d*.06);
+        this.beam(imperial?gold:ink,x,h*.46,d*.39*side,w*.5,imperial?.56:.43,d*.16);
+        this.beam(imperial?umber:wood,x,h*.46,d*.47*side,w*.5,.35,d*.06);
+        // The crest splits down the middle with the crossbeam. Each leaf
+        // owns seven gilded petals, behind the lock on both faces.
+        if(imperial) for(let j=0;j<7;j++) {
+          const a=s*(j+.5)*Math.PI/7;
+          this.part(spike,'#fac066',Math.sin(a)*.99,h*.46+Math.cos(a)*.99,d*.53*side,.43,1.07,.08,-a);
+        }
         for(const offset of [.15,.41]) {
           this.beam(iron,s*w*offset,h*.46,d*.50*side,.14,.55,.045);
           this.part(stud,gold,s*w*offset,h*.46,d*.525*side,.1,.1,.06);
@@ -106,6 +112,9 @@ class Bars {
   private stakes() {
     const {w,h,d}=this.f, count=Math.ceil(w/.38);
     this.mode=5;
+    // No daylight above the broken tips: the collider reaches the soffit.
+    this.beam('#322124',0,h*.5,0,w,h,d*.34);
+    for(let i=0;i<5;i++) this.beam(i%2?umber:ink,0,h*(.64+.08*i),0,w,h*.078,d*.46);
     for(let i=0;i<count;i++) {
       const x=w*((i+.5)/count-.5), height=h*(.63+.26*(.5+.5*Math.sin(i*26))), tilt=.085*Math.sin(i*12.1);
       this.beam(i%3?umber:'#39292b',x,height/2,0,.28,height,d*.51,tilt);
@@ -120,11 +129,14 @@ class Bars {
         this.beam(gold,x,h*.65,d*.44*side,.59,.045,d*.14);
       }
     }
-    // Confine the moving ochre tips to the iron cups above the runners.
+    // Overlapping, torn brush strokes on the two cups and lower beam.
+    // The same cube supplies a front quad, as for the seals.
     this.mode=6;
-    for(const s of sides) for(const i of sides) for(let k=-2;k<=2;k++) {
-      const size=(.23-.045*Math.abs(k))*h;
-      this.part(spike,k%2?'#ffd05b':'#ff5214',i*w*.35+k*.084,h*.65+size/2,s*d*.47,.22,size,.13,k*.11);
+    for(const s of sides) for(const i of [-2,-1,0,1,2]) for(let k=-2;k<=2;k++) {
+      const cup=Math.abs(i)===2, height=(cup?.29:.18)*h*(1-.145*Math.abs(k));
+      const x=(cup?.175:.265)*i*w+k*.126;
+      this.part(badge,red,x,h*(cup?.65:.17)+height/2,s*(d*.495+.01*(3-Math.abs(k))),
+        .47,height,1);
     }
   }
 
@@ -136,7 +148,7 @@ class Bars {
       this.bounds.expandByPoint(new T.Vector3(x-r,y-1,z-r));
       this.bounds.expandByPoint(new T.Vector3(x+r,y+h+1,z+r));
       switch(gate.look) {
-        case 'doors': this.doors(); break;
+        case 'doors': this.doors(!!gate.heal); break;
         case 'drawbridge': this.bridge(); break;
         case 'barricade': this.stakes(); break;
         default: this.grille();
@@ -144,7 +156,7 @@ class Bars {
       const size=Math.min(w*.61,h*.53,2.17);
       for(const s of sides) {
         this.mode=7;
-        this.part(badge,ink,0,h*.46,s*(d*.55+.11),size,size,1);
+        this.part(badge,ink,0,h*.46,s*(d*.55+.11),size,size,gate.look==='drawbridge'?2:1);
       }
     }
   }
@@ -249,24 +261,33 @@ function barMaterial(field:T.Texture) {
           p.z=d*.5+y*sin(a)+z*cos(a);
           // The causeway already has collision. Flatten the timbers to
           // the painted surface as they settle; no step above the deck.
-          p.y=mix(p.y,.012-.024*z/d,smoothstep(.95,1.,t));
+          p.y=mix(p.y,.032-.048*z/d,smoothstep(.95,1.,t));
         } else if(part.w==5. || part.w==6.) {
           if(part.w==6.) {
-            float tip=max(0.,p.y-.65*h);
-            p.x+=tip*.13*sin(9.*now+p.x*8.);
-            p.y+=tip*.19*sin(12.*now+p.x*11.);
-            dye*=1.7;
-            margin=.4-t;
+            float tip=position.y+.5;
+            float phase=part.x*11.+now*6.;
+            p.x+=tip*.09*sin(phase);
+            p.y-=tip*fit.y*(.14+.12*cos(phase)+.69*smoothstep(0.,.42,t));
+            mark=vec4(position.x*2.,tip,phase,0.);
+            grain=vec2(part.x*.71+position.x*.33,tip*.42-now*.28);
+            margin=.42-t;
           }
-          p.y-=h*t*(1.05+.14*abs(p.x));
+          p.y-=h*t*(1.05+.22*abs(part.x)/w);
           margin=min(margin,p.y);
         } else {
           // Leave the cleared seal by the header, not on the moving leaf.
           mark=vec4(p.x,p.y-.46*h,sign(p.z),fit.x);
           mark.xy*=2./mark.w;
           if(clock.y!=0.) mark.w=-mark.w;
-          p.x*=1.-.32*t;
-          p.y=mix(p.y,h-.08+(mark.y-1.)*abs(mark.w)*.34,t);
+          float rise=min(1.,t*1.7);
+          p.x*=1.-.32*rise;
+          p.y=mix(p.y,h-.44+(mark.y-1.)*abs(mark.w)*.34,rise);
+          // Follow the outside of the falling timber until the check
+          // clears its leading edge, then drift back to the header.
+          if(fit.z==2. && p.z>0.) p.z+=h*.74*sin(t*3.14159265);
+          // Opaque ink dissolves into the paper over half a second.
+          if(clock.y<0.) margin=0.;
+          else if(clock.y>0.) margin=1.-smoothstep(0.,.5,now-clock.x-clock.y);
         }
         vec3 world=anchor.xyz+vec3(dot(p.xz,axis.yx),p.y,dot(p.xz,axis*vec2(-1.,1.)));
         vec4 mvPosition=modelViewMatrix*vec4(world,1.);
@@ -310,7 +331,17 @@ function barMaterial(field:T.Texture) {
         vec3 rgb=dye*(.66+.86*pigment.r-.24*pigment.b)+vec3(.032,.024,.014)*pigment.b;
         if(mark.w!=0.) {
           if((mark.z>0.)!=gl_FrontFacing) discard;
+          if(margin<1. && pigment.g>margin) discard;
           rgb=seal(vec2(mark.x*mark.z,mark.y),mark.w<0.);
+        } else if(mark.y>0.) {
+          // Campfire's curling bristles and hot cores, cut by the field's
+          // dry grain rather than replaying a second transparent pass.
+          float t=mark.y;
+          float edge=abs(mark.x+.57*t*sin(mark.z-5.*t));
+          if(edge+.53*(.51-pigment.g)>.94*(1.-t*t)) discard;
+          float heat=clamp(1.-t+.22*pigment.g-.34*edge,0.,1.);
+          rgb=mix(vec3(.57,.024,.008),vec3(1.,.26,.021),smoothstep(.12,.58,heat));
+          rgb=mix(rgb,vec3(1.,.82,.32),smoothstep(.6,1.,heat));
         }
         gl_FragColor=vec4(rgb,1.);
         #include <colorspace_fragment>
