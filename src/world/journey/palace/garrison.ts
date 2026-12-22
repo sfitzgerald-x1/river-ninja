@@ -1,5 +1,5 @@
-// THE PALACE FORTRESS's GARRISON: its 49 enemies, court by court (the enemies coder's pin, garrison v2; stretched coordinates).
-// 48 new spawns (ids 3000 … 3049; 3003 is unused, 3022 left out for now) in groups 500 … 522, and main's landing blade 2212, re-posted at the sanmon as
+// THE PALACE FORTRESS's GARRISON: its 48 enemies, court by court (the enemies coder's pin, garrison v2; stretched coordinates).
+// 47 new spawns (ids 3000 … 3049; 3003 is unused, 3022 and 3039 left out for now) in groups 500 … 522, and main's landing blade 2212, re-posted at the sanmon as
 // the gate box's fourth. The landing's other two (2210, 2211) are retired: their ids are never reused, and an old save that lists
 // them as killed removes nothing. The Shogun himself takes `STAGE1_HP_MUL`; no other spawn is touched.
 import type { EnemySpawn, Level, NinjaClass } from '../../../core/contract';
@@ -92,7 +92,8 @@ export const GARRISON: readonly GarrisonPost[] = [
   // 516 — about the ward's middle, out of the forecourt's fight: no line to its patio through the east entry (x 21.4 … 22, z 917.5 …
   // 922.5), no cell of it in sight within 16.5 m, and beyond hearing (the pin's doorway and south-west corner looked straight in)
   { id: 3038, space: 'K9', group: 516, class: 'blade', at: [44, 78, 931], yaw: S },
-  { id: 3039, space: 'K9', group: 516, class: 'blade', at: [33, 78, 941], yaw: S },
+  // (3039, the ward's fourth red, is left out: with four, two of them waiting, he died in 3 of 80 fights at 5 hearts from the east doorway, 1
+  // allowed; the lead's rule of 2026-12-22)
   { id: 3040, space: 'K9', group: 516, class: 'blade', at: [40, 78, 940], yaw: S },
   { id: 3041, space: 'K9', group: 516, class: 'blade', at: [36.5, 78, 930.5], yaw: S },
   // 517 — whites: rise once 516 is dead
@@ -152,7 +153,7 @@ function feet(ph: PhysicsWorld, p: GarrisonPost): { x: number; y: number; z: num
   return { x, y: top, z };
 }
 
-/** Squads that hold some back (`EnemySpawn.reserve`), by group: of the upper ward's four, the two farthest from him at the alarm wait,
+/** Squads that hold some back (`EnemySpawn.reserve`), by group: at least two always attack, so of the upper ward's three the one farthest from him at the alarm waits,
  *  whichever of its two entrances he came by. */
 export const RESERVES: Readonly<Record<number, { hold: number; joinAfter: number }>> = {
   516: { hold: 2, joinAfter: 25 },

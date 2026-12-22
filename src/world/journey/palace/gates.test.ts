@@ -267,7 +267,7 @@ describe('the barred gates (I-2)', () => {
   it('(3) no bar overlaps a spawn post, and every group a gate names has its posts on the counted floor', T, () => {
     const out: string[] = [];
     for (const p of POSTS) for (const g of gates) for (const b of g.bar) if (touches(b, bodyAt(p, SIZE[p.kind].radius, SIZE[p.kind].height))) out.push(`${nameOf(g.id)}'s bar overlaps post ${p.id} ${show(p)}`);
-    expect(POSTS.length).toBe(49);
+    expect(POSTS.length).toBe(48);
     for (const g of gates) {
       // THE CONTROLLER's OWN COUNT: every post of the gate's groups (none lost as a boss's group or escort), each group with some
       const ids = memberIds(L, g), mine = POSTS.filter((p) => g.groups.includes(p.group));

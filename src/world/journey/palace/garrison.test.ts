@@ -1,4 +1,4 @@
-// THE GARRISON's POSTS on the built journey (seed 1, the seed the game ships): the 49 are all there and nothing else moved; every
+// THE GARRISON's POSTS on the built journey (seed 1, the seed the game ships): the 48 are all there and nothing else moved; every
 // post stands on the floor of its own space with its body clear; the gates' floor groups are inside the courts that count them and
 // the archers are not; the white assassins' groups agree on their arming and leash; the shrines' 16 m and the Shogun's hall are kept.
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -51,19 +51,19 @@ describe("the palace fortress's garrison (seed 1)", () => {
     space = new Map(fortGraph(L).spaces.map((s) => [s.id, s]));
   }, T.timeout);
 
-  it('49 spawns by class; ids unique; 2210 and 2211 gone; every other spawn untouched; a second call changes nothing', T, () => {
+  it('48 spawns by class; ids unique; 2210 and 2211 gone; every other spawn untouched; a second call changes nothing', T, () => {
     const count: Record<string, number> = {};
     for (const e of ours) count[e.class ?? 'blade'] = (count[e.class ?? 'blade'] ?? 0) + 1;
     expect(before.some((e) => e.groupId >= 500 && e.groupId <= 522)).toBe(false);
     for (const id of [2212, ...RETIRED]) expect(before.some((e) => e.id === id)).toBe(true);
     expect(buildJourney(1).spawns.enemies, 'the build posts the same garrison').toEqual(L.spawns.enemies);
-    expect(ours.length).toBe(49);
-    expect(count).toEqual({ blade: 32, heavy: 5, archer: 3, phantom: 9 });
+    expect(ours.length).toBe(48);
+    expect(count).toEqual({ blade: 31, heavy: 5, archer: 3, phantom: 9 });
     expect(ours.every((e) => e.kind === 'ninja' && e.leg === 4)).toBe(true);
     const ids = L.spawns.enemies.map((e) => e.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const id of [...RETIRED, 3003, 3022]) expect(ids).not.toContain(id);
-    expect(ours.map((e) => e.id).sort((a, b) => a - b)).toEqual([2212, ...Array.from({ length: 50 }, (_, i) => 3000 + i).filter((id) => id !== 3003 && id !== 3022)]);
+    for (const id of [...RETIRED, 3003, 3022, 3039]) expect(ids).not.toContain(id);
+    expect(ours.map((e) => e.id).sort((a, b) => a - b)).toEqual([2212, ...Array.from({ length: 50 }, (_, i) => 3000 + i).filter((id) => id !== 3003 && id !== 3022 && id !== 3039)]);
     const mine = new Set(ours.map((e) => e.id));
     const others = (es: EnemySpawn[]) => es.filter((e) => !mine.has(e.id) && !RETIRED.includes(e.id));
     // (the Shogun's first stage has a tenth more health — he alone, and nothing else of his changed)
@@ -73,7 +73,7 @@ describe("the palace fortress's garrison (seed 1)", () => {
     expect(ours.find((e) => e.id === 2212)!.patrol).toBeUndefined();
     // (the stretch's record lists every one of them, so its own test can count them)
     const recs = (STRETCH_OF.get(L)!.replaced ?? []).filter((r) => r.kind === 'enemy' && r.by === 'the palace');
-    expect([recs.filter((r) => r.added).length, recs.filter((r) => r.removed).map((r) => r.id), recs.filter((r) => !r.added && !r.removed).map((r) => r.id)]).toEqual([48, [2210, 2211], [2212, boss]]);
+    expect([recs.filter((r) => r.added).length, recs.filter((r) => r.removed).map((r) => r.id), recs.filter((r) => !r.added && !r.removed).map((r) => r.id)]).toEqual([47, [2210, 2211], [2212, boss]]);
     const once = structuredClone(L.spawns.enemies);
     placeGarrison(L);
     expect(L.spawns.enemies).toEqual(once);
@@ -344,9 +344,9 @@ describe("the palace fortress's garrison (seed 1)", () => {
     expect(bad).toEqual([]);
   });
 
-  it("the reserve: the upper ward's four blades and nobody else, all with one value, and no two of their posts near each other", T, () => {
+  it("the reserve: the upper ward's three blades and nobody else, all with one value, and no two of their posts near each other", T, () => {
     const with_ = L.spawns.enemies.filter((e) => e.reserve);
-    expect(with_.map((e) => e.id).sort()).toEqual([3038, 3039, 3040, 3041]);
+    expect(with_.map((e) => e.id).sort()).toEqual([3038, 3040, 3041]);
     for (const e of with_) expect([e.groupId, e.class, e.reserve]).toEqual([516, 'blade', { hold: 2, joinAfter: 25 }]);
     // which two wait is chosen where he stands at the alarm; they join when he is within 4 m of one, so a fight at any post must be well away
     // from every other (at 4.1 m between two of them, until 65a3d877, it woke the pair in 12 fights of 20)

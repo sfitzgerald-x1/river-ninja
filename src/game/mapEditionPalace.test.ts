@@ -57,7 +57,7 @@ describe('a run of edition 1 continues in the palace', () => {
     expect(barred.openedIds(), 'gates open after 5 s').toEqual([]);
     const alive = new Set(sim.actors.filter((a) => a.hp() > 0).map((a) => a.id));
     const garrison = BUILT.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522);
-    expect(garrison.length).toBe(49);
+    expect(garrison.length).toBe(48);
     expect(garrison.filter((e) => !alive.has(e.id)).map((e) => e.id), 'dead who should be alive').toEqual([]);
     // (and nobody he killed on the unchanged road stands again)
     const road = BUILT.spawns.enemies.filter((e) => !EDITION.changed.groups!.includes(e.groupId) && s0.killed.includes(e.id));
