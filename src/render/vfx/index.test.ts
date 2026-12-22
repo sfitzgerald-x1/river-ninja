@@ -4509,6 +4509,44 @@ describe('the hunt\'s warnings over the canes, through the bus', () => {
     let still = 0; for (let i = 0; i < pts.length; i += 2) if (pts[i] > 10.4) still++;
     expect(still).toBe(0);
   });
+  // The Lead's rule: on every step of a strike's warning, a cut he could still get into (the distance from his feet to its
+  // padded area ≤ 12.5 m/s × the time left + a 7 m dash) has its outline in the camera's frame, or the cut's own fan at
+  // the screen's edge. Judged by brute force here (sampled area, three's own projection), not by huntMarks' geometry.
+  it('PROPERTY: no reachable cut goes unwarned, over random cameras, positions, cuts and times; none out of frame and reach gets a fan', () => {
+    const { bus, vfx, camera } = harness();
+    let sim = 0; vfx.attach(bus, () => sim); start(bus);
+    camera.fov = 60; camera.aspect = 16 / 9; camera.near = 0.1; camera.far = 4000; camera.updateProjectionMatrix();
+    const W = 960, H = 540, PAD = Math.SQRT2 * 0.35, v = new T.Vector3();
+    const project = (p: { x: number; y: number; z: number }) => { v.set(p.x, p.y, p.z).project(camera); return { x: (v.x + 1) / 2 * W, y: (1 - v.y) / 2 * H, visible: v.z > -1 && v.z < 1 && Math.abs(v.x) <= 1.2 && Math.abs(v.y) <= 1.2 }; };
+    const cue = vi.spyOn(vfx as unknown as { portalCue: (...a: unknown[]) => void }, 'portalCue');
+    const c = new Proxy({ globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) } as Record<string, unknown>, {
+      get(t, k) { return Reflect.get(t, k) ?? (() => {}); }, set(t, k, val) { return Reflect.set(t, k, val); },
+    }) as unknown as CanvasRenderingContext2D;
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const n = { frame: 0, fan: 0, none: 0 };
+    for (let k = 0; k < 1500; k++) {
+      const yaw = rnd() * 2 * Math.PI, away = rnd() * 30, dir = rnd() * 2 * Math.PI, face = rnd() * 2 * Math.PI, age = rnd() * 0.8, committed = rnd() < 0.4;
+      const cut = { x: away * Math.sin(dir), z: away * Math.cos(dir) };
+      camera.position.set(-6.5 * Math.sin(yaw), 2.8, -6.5 * Math.cos(yaw)); camera.lookAt(0, 1.4, 0); camera.updateMatrixWorld(true);
+      const him = { ...runner('idle', 0), pos: v3(0, 0, 0) } as CharacterView;
+      const hunter = { ...phantom(5, 'leap'), telegraphCommitted: committed, pos: v3(cut.x, 0, cut.z), strikeAim: { pos: v3(cut.x, 0, cut.z), yaw: face } } as CharacterView;
+      sim = k * 10; vfx.update(1 / 60, [him, hunter], sim);
+      bus.emit('enemyTelegraph', { enemyId: 5, pos: hunter.pos, kind: 'leap', duration: 0.8 });
+      sim += age; vfx.update(1 / 60, [him, hunter], sim);
+      let gap = Infinity, inFrame = false; // brute force: its area sampled, and that area's rim grown by the pad
+      for (let r = 0; r <= 2.0001; r += 0.05) for (let a = -60; a <= 60; a += 1.5) {
+        const b = face + a * Math.PI / 180, x = cut.x + r * Math.sin(b), z = cut.z + r * Math.cos(b);
+        gap = Math.min(gap, Math.hypot(x, z) - PAD);
+        const s = project({ x, y: 0.03, z }); if (s.visible && s.x >= 0 && s.x <= W && s.y >= 0 && s.y <= H) inFrame = true;
+      }
+      cue.mockClear(); vfx.drawScreen(c, W, H, sim, project);
+      const fans = cue.mock.calls.filter(a => a[5] === 'cut' || a[5] === 'cutRed'), limit = 12.5 * (0.8 - age) + 7;
+      if (gap <= limit - 0.1) expect(inFrame || fans.length === 1, `case ${k}: ${gap.toFixed(2)} m off, ${(0.8 - age).toFixed(2)} s left`).toBe(true);
+      if (gap > limit + 0.1) expect(fans.length, `case ${k}: out of his reach`).toBe(0);
+      if (fans.length) { expect(fans[0][5]).toBe(committed ? 'cutRed' : 'cut'); n.fan++; } else if (inFrame) n.frame++; else n.none++;
+    }
+    expect(Math.min(n.frame, n.fan, n.none), JSON.stringify(n)).toBeGreaterThan(50); // (every case met)
+  });
   it('the \'chain\' kind (#479) goes to the overlay and never takes a fire tell (it is not fire)', () => {
     const { bus, vfx } = harness();
     vfx.update(0, [phantom(5)], 0);

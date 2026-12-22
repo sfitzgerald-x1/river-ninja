@@ -4,7 +4,7 @@ import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, Hi
 import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
-import { crescent, finisher, glint, mark, portalFlick } from './brush';
+import { crescent, finisher, glint, mark, cutFlick, portalFlick } from './brush';
 import { Batch, EVEN_RIBBON, Stamp } from './ink';
 import { SpeedLines, rush } from './rush';
 import { Encounters, empressPalm } from './encounters';
@@ -226,6 +226,7 @@ export class InkVfx implements VfxSystem {
   readonly huntMarks = new HuntMarks();
   private actorFn = (id: number) => this.actor(id);
   private cueCtx?: CanvasRenderingContext2D; private cueW = 0; private cueH = 0;
+  private cutCueFn = (middle: Vec3, committed: boolean) => this.portalCue(this.cueCtx!, this.cueW, this.cueH, middle, 1, committed ? 'cutRed' : 'cut');
   private arrivalCueFn = (owner: number, spot: Vec3) => {
     for (const k of this.strokes) if (k.life && k.type === 'appear' && k.id === owner) return; // (its portal draws it)
     this.p.set(spot.x, spot.y + 1.05, spot.z);
@@ -1433,6 +1434,7 @@ export class InkVfx implements VfxSystem {
         }
       }),
       bus.on('enemyTelegraph', e => {
+        this.huntMarks.telegraph(e, this.eventTime?.() ?? this.previousTime ?? 0); // (when a hunter's strike cuts)
         // Her fan's release cue (at his spot; its duration is the flight to a body standing still there, NOT the impact:
         // running at the bolts meets them sooner — the Lead's ruling: the warning is the wind-up + the bolts' visible
         // flight). Not a tell on her body: a steady target marker there, BOUND TO ITS VOLLEY — pinned until that volley's
@@ -1644,14 +1646,15 @@ export class InkVfx implements VfxSystem {
     c.lineJoin = 'round'; c.lineWidth = 4; c.strokeStyle = '#162446'; c.fillStyle = '#b6f4ff';
     c.strokeText('Strike now', x, y, span); c.fillText('Strike now', x, y, span); c.restore();
   }
-  private portalCue(c: CanvasRenderingContext2D, w: number, h: number, pos: Vec3, t: number, mode: 'portal' | 'spectral' | 'master' | 'strike') {
+  private portalCue(c: CanvasRenderingContext2D, w: number, h: number, pos: Vec3, t: number, mode: 'portal' | 'spectral' | 'master' | 'strike' | 'cut' | 'cutRed') {
     const camera = this.camera!;
     const p = this.p.copy(pos).applyMatrix4(camera.matrixWorldInverse);
     const scale = clamp(Math.min(w / 1120, h / 660), 0.59, 1.4);
     // Use signed camera coordinates, not a divided projection: points behind us would
     // otherwise point left when they are actually on the player's right, and vice versa.
     const x = p.x * camera.projectionMatrix.elements[0], y = -p.y * camera.projectionMatrix.elements[5];
-    if (mode !== 'strike' && p.z < -camera.near && Math.abs(x) < -p.z * 0.96 && Math.abs(y) < -p.z * 0.94) {
+    const cut = mode === 'cut' || mode === 'cutRed';
+    if (mode !== 'strike' && !cut && p.z < -camera.near && Math.abs(x) < -p.z * 0.96 && Math.abs(y) < -p.z * 0.94) {
       // The small eye shines even through occluding foliage. The cut itself is depth-tested.
       const eye = scale * (11 + 11 * t * t + 9 * unit((3 + p.z) / 2));
       const px = w * (1 - x / p.z) * 0.5, py = h * (1 - y / p.z) * 0.5;
@@ -1665,7 +1668,7 @@ export class InkVfx implements VfxSystem {
     const rear = T.MathUtils.smoothstep(p.z, elevation, 2 * elevation);
     let dy = (y * (1 - rear) + p.z * rear) * h;
     if (Math.abs(dx) + Math.abs(dy) < 1e-5) dy = 1; // at the eye: use rear, never the centre
-    const inset = Math.min(27 * scale, w / 4, h / 4);
+    const inset = Math.min((cut ? 104 : 27) * scale, w / 4, h / 4); // (a cut's fan sits inside the hunter's arrow)
     const d = Math.max(Math.abs(dx) / (w / 2 - inset), Math.abs(dy) / (h / 2 - inset));
     const px = w / 2 + dx / d;
     let py = h / 2 + dy / d;
@@ -1676,6 +1679,7 @@ export class InkVfx implements VfxSystem {
       if (px < 295 * scale) py = Math.max(py, Math.min(h * 0.48, 185 * scale + 26));
       else if (px > w - 263 * scale) py = Math.max(py, Math.min(h * 0.48, 80 * scale + 22));
     }
+    if (cut) { cutFlick(c, px, py, Math.atan2(dy, dx), scale, mode === 'cutRed'); return; }
     portalFlick(c, px, py, Math.atan2(dy, dx), t, scale, mode !== 'portal' && mode !== 'master');
     if (mode === 'strike') {
       const side = Math.abs(dx) > Math.abs(dy);
@@ -2839,6 +2843,11 @@ export class InkVfx implements VfxSystem {
     // A hunt arrival's screen cue (its eye in frame, its edge arrow off it) for its WHOLE warning (0.8 s): its portal's
     // stroke draws it for the portal's 0.5 s; after that, while the arrival is live, it is drawn here.
     if (this.huntMarks.active && this.camera) { this.cueCtx = c; this.cueW = w; this.cueH = h; this.huntMarks.eachArrival(this.arrivalCueFn); }
+    // A hunter's cut out of frame that he could still run into: the cut's own fan at the screen's edge.
+    if (this.huntMarks.active && this.camera && this.player) {
+      this.cueCtx = c; this.cueW = w; this.cueH = h;
+      this.huntMarks.eachHiddenCut(this.views, this.player.pos, this.previousTime ?? 0, w, h, project, this.cutCueFn);
+    }
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i]; if (!s.life) continue;
       if (s.type === 'appear' && this.camera && (s.id !== this.bossActor || this.exposedAt === undefined)) {

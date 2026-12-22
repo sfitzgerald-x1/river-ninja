@@ -47,6 +47,30 @@ export function cutOf(v: CharacterView | undefined): { x: number; y: number; z: 
   return { x: leap.x, y: leap.y, z: leap.z, yaw: v?.yaw ?? 0 };
 }
 
+/** How far he can still get on the ground in `left` s (the Lead's rule): his sprint (12.5 m/s, MOVE.sprintSpeed) for all
+ *  of it, plus one dash at its longest (the Rush, 7 m). Render never imports mechanics: huntMarks.test.ts checks both against tuning.ts. */
+export const RUN_SPEED = 12.5, LONGEST_DASH = 7;
+export const reachIn = (left: number) => RUN_SPEED * Math.max(0, left) + LONGEST_DASH;
+/** XZ distance (m) from (x, z) to a cut's drawn (padded) area; 0 inside it. */
+export function cutDistance(cut: { x: number; z: number; yaw: number }, x: number, z: number) {
+  const dx = x - cut.x, dz = z - cut.z, r = Math.hypot(dx, dz);
+  let d = Math.atan2(dx, dz) - cut.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+  let out = Math.max(0, r - CUT_R);
+  if (Math.abs(d) > CUT_HALF) { // (outside its angle: to its nearer side)
+    const b = cut.yaw + (d > 0 ? CUT_HALF : -CUT_HALF), ux = Math.sin(b), uz = Math.cos(b);
+    const t = Math.max(0, Math.min(CUT_R, dx * ux + dz * uz));
+    out = Math.hypot(dx - t * ux, dz - t * uz);
+  }
+  return Math.max(0, out - CUT_PAD);
+}
+/** A cut's own area (unpadded) sampled evenly, [metres from its feet, bearing off its yaw]: IN_FRAME of these must be in
+ *  frame for its outline alone to warn of it. (Never judged by the outline's points: they crowd into its rounded corners,
+ *  so half a metre of pad showing at the edge counted as a quarter of it.) */
+const AREA: readonly (readonly [number, number])[] = [[0.3, 0], ...[0.8, 1.4, 1.9].flatMap(r => [-0.9, -0.45, 0, 0.45, 0.9].map(b => [r, b * CUT_HALF] as const))];
+const IN_FRAME = 0.25;
+/** A strike's length when its telegraph was not seen (s): its whole tell and leap, so its cue errs on the early side. */
+const FULL_TELL = 0.8;
+
 class Arrival {
   live = false;
   owner = -1;
@@ -102,6 +126,33 @@ export class HuntMarks {
   /** Live arrivals (tests). */
   get arriving() { let n = 0; for (const a of this.arrivals) if (a.live) n++; return n; }
   setGroundSampler(sample?: GroundSampler) { this.sample = sample; }
+
+  /** When each hunter's open strike cuts (sim s), from its 'leap' telegraph (a marked arrival's or one opened on foot). */
+  private cutsAt = new Map<number, number>();
+  telegraph(e: GameEvents['enemyTelegraph'], now: number) { if (e.kind === 'leap') this.cutsAt.set(e.enemyId, now + e.duration); }
+  /** THE CUTS HE COULD STILL RUN INTO BUT CANNOT SEE (the Lead's rule): for every hunter's cut whose area is not in
+   *  frame while his feet are within `reachIn` (its time left) of it, `fn` gets the middle of its area and whether it is
+   *  committed. In frame its outline warns; out of frame and out of his reach nothing more is needed. */
+  eachHiddenCut(views: readonly CharacterView[], feet: Vec3, now: number, w: number, h: number, project: ScreenProjector,
+    fn: (middle: Vec3, committed: boolean) => void) {
+    if (!this.active) return;
+    for (const v of views) {
+      if (v.ninjaClass !== 'phantom' || v.hp <= 0 || !v.strikeAim) continue;
+      const cut = cutOf(v)!, at = this.cutsAt.get(v.id);
+      const left = at === undefined ? FULL_TELL : Math.min(at - now, FULL_TELL);
+      if (cutDistance(cut, feet.x, feet.z) > reachIn(left)) continue;
+      const p = this.p;
+      let seen = 0;
+      for (const [r, b] of AREA) {
+        p.x = cut.x + r * Math.sin(cut.yaw + b); p.y = cut.y + LIFT; p.z = cut.z + r * Math.cos(cut.yaw + b);
+        const s = project(p);
+        if (s.visible && s.x >= 0 && s.x <= w && s.y >= 0 && s.y <= h) seen++;
+      }
+      if (seen >= IN_FRAME * AREA.length) continue;
+      p.x = cut.x + Math.sin(cut.yaw) * CUT_R / 2; p.y = cut.y; p.z = cut.z + Math.cos(cut.yaw) * CUT_R / 2;
+      fn(p, !!v.telegraphCommitted);
+    }
+  }
 
   /** A hunter's marked arrival (`teleport` 'appear' of a phantom during a hunt): its spot, from this step. */
   appear(e: GameEvents['teleport'], hunter: boolean) {
@@ -172,7 +223,7 @@ export class HuntMarks {
   /** Called off: gone at once, never drawn again. */
   cancel(owner: number, tellId: number) { for (const l of this.lines) if (l.live && l.owner === owner && l.tellId === tellId) l.live = false; }
   /** A new run: no hunt is running, nothing drawn. */
-  reset() { this.hunts.clear(); this.clear(); }
+  reset() { this.hunts.clear(); this.cutsAt.clear(); this.clear(); }
   /** Every mark of one hunter (its death), or all. */
   clear(owner?: number) {
     for (const l of this.lines) if (owner === undefined || l.owner === owner) l.live = false;

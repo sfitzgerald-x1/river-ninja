@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CharacterView, GameEvents, ScreenProjector } from '../../core/contract';
-import { HuntMarks } from './huntMarks';
+import { cutDistance, HuntMarks, LONGEST_DASH, reachIn, RUN_SPEED } from './huntMarks';
 
 /** A 2D context that records every path point drawn, and whether anything was filled or stroked. */
 const recorder = () => {
@@ -289,5 +289,23 @@ describe('the chain reads: its weight, its height, strung against taut, and the 
     const far = { pos: { x: 3, y: 0, z: 6 }, height: 1.8 }; // the chain between him and the camera
     r = strokes(); m.draw(r.c, project, undefined, far, eye);
     expect(r.clips).toEqual([]);
+  });
+});
+
+// The Lead's rule for a cut he cannot see: warned at the screen's edge while he could still get into it.
+describe('his reach in the time left to a cut', () => {
+  // (render never imports mechanics: the motor's source is read as text, so a tuning change fails here)
+  const tuning = Object.values(import.meta.glob('../../mechanics/shared/tuning.ts', { query: '?raw', import: 'default', eager: true }))[0] as string;
+  it('is the motor\'s own sprint speed over it, plus its longest dash', () => {
+    expect(Number(/\bsprintSpeed: ([\d.]+)/.exec(tuning)![1])).toBe(RUN_SPEED);
+    expect(Number(/a ([\d.]+) m dash THROUGH enemies/.exec(tuning)![1])).toBe(LONGEST_DASH);
+    expect(reachIn(0.8)).toBeCloseTo(17, 9); expect(reachIn(-1)).toBe(LONGEST_DASH);
+  });
+  it('measured to the cut\'s padded area: 0 inside it, the true gap ahead, beside and behind', () => {
+    const cut = { x: 0, z: 0, yaw: 0 }, pad = Math.SQRT2 * 0.35;
+    expect(cutDistance(cut, 0, 1)).toBe(0); expect(cutDistance(cut, 0, -pad / 2)).toBe(0);
+    expect(cutDistance(cut, 0, 10)).toBeCloseTo(8 - pad, 9); expect(cutDistance(cut, 0, -10)).toBeCloseTo(10 - pad, 9);
+    const side = Math.PI / 3 + Math.PI / 2; // (square off its right-hand side, 1 m along it)
+    expect(cutDistance(cut, Math.sin(Math.PI / 3) + 3 * Math.sin(side), Math.cos(Math.PI / 3) + 3 * Math.cos(side))).toBeCloseTo(3 - pad, 9);
   });
 });
