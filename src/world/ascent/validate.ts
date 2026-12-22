@@ -1604,6 +1604,12 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
  *  fort's box and ward ring; (3) on the approach side of its activation zones: walkable from each zone WITHOUT entering
  *  any fort (the forts' boxes are walls to the walk). */
 export const SHRINE_OPEN = 3;
+/** Shrines allowed less open ground BY NAME: the palace's last, in his forecourt's south-west corner (its sheet's row: 1.5 m clear of
+ *  every solid; 3 m would bring it nearer the five's posts). */
+export const SHRINE_OPEN_BY_NAME: Readonly<Record<string, number>> = { 'Forecourt shrine': 1.5 };
+/** Activation zones whose way down is looked for to 70 m, BY SHRINE NAME AND ZONE: wall-walk W1 behind its tower door, over the palace's
+ *  drill yard (its stairs down stand over 20 m from the zone). Any other zone must be walkable from within 20 m. */
+export const SHRINE_ZONE_FAR: Readonly<Record<string, readonly number[]>> = { 'Sanmon shrine': [1] };
 /**
  * NO VERTICAL FACE IN A STEEP BAND BESIDE A STAIR (the user's stuck spot at the pond stair's foot; the lead's rule): a
  * solid standing beside a stair's tread run — in its outer metre or up to 0.6 m outside its edge — whose face stands
@@ -1698,25 +1704,29 @@ export function shrineResumeProblems(level: Level): string[] {
       const d = Math.hypot(dx, dz);
       if (d < clear) { clear = d; by = s; }
     }
-    if (clear < SHRINE_OPEN) out.push(`${at}: not on open ground — solid ${by!.id} ('${by!.tag ?? ''}') ${clear.toFixed(2)} m away (≥ ${SHRINE_OPEN})`);
+    const open = SHRINE_OPEN_BY_NAME[c.name ?? ''] ?? SHRINE_OPEN;
+    if (clear < open) out.push(`${at}: not on open ground — solid ${by!.id} ('${by!.tag ?? ''}') ${clear.toFixed(2)} m away (≥ ${open})`);
     for (const f of forts) if (ringOf(f).some((b) => c.pos.x >= b.min.x && c.pos.x <= b.max.x && c.pos.z >= b.min.z && c.pos.z <= b.max.z)) out.push(`${at}: inside fort ${f.id}'s box or ward ring`);
     const zones = c.activateZones ?? [];
     if (!zones.length) continue;
     const xs = [c.pos.x, ...zones.flatMap((b) => [b.min.x, b.max.x])];
     const zs = [c.pos.z, ...zones.flatMap((b) => [b.min.z, b.max.z])];
-    const dom = { x0: Math.min(...xs) - 20, z0: Math.min(...zs) - 20, x1: Math.max(...xs) + 20, z1: Math.max(...zs) + 20 };
     const walls = forts.map((f) => box3(f.bounds.min.x, -1e3, f.bounds.min.z, f.bounds.max.x, 1e4, f.bounds.max.z));
-    const cl = reachClosure(level, dom, [], walls);
-    const home = cl.near(c.pos.x, c.pos.z, 1.5);
-    for (const zb of zones) {
+    const ground = (m: number) => {
+      const cl = reachClosure(level, { x0: Math.min(...xs) - m, z0: Math.min(...zs) - m, x1: Math.max(...xs) + m, z1: Math.max(...zs) + m }, [], walls);
+      return { cl, home: cl.near(c.pos.x, c.pos.z, 1.5) };
+    };
+    const near = ground(20);
+    let wide: ReturnType<typeof ground> | null = null;
+    for (const [k, zb] of zones.entries()) {
       const zc = { x: (zb.min.x + zb.max.x) / 2, z: (zb.min.z + zb.max.z) / 2 };
       // (the zone's WHOLE footprint, not its centre: the reviewer widened the deck zone's west edge 18.5 → 17 and armed the
       // shrine from inside the fort at (17.5, −145) with no error)
       const into = forts.find((f) => zb.min.x < f.bounds.max.x && zb.max.x > f.bounds.min.x && zb.min.z < f.bounds.max.z && zb.max.z > f.bounds.min.z);
       if (into) { out.push(`${at}: an activation zone (x ${zb.min.x}…${zb.max.x}, z ${zb.min.z}…${zb.max.z}) reaches into fort ${into.id}'s box (x ${into.bounds.min.x}…${into.bounds.max.x}, z ${into.bounds.min.z}…${into.bounds.max.z})`); continue; }
       const g = level.terrain ? zb.min.y + 1 : zb.min.y;
-      const walked = new Set(cl.walkFrom([{ x: zc.x, z: zc.z, y: g }]));
-      if (!home.some((i) => walked.has(i))) out.push(`${at}: not walkable from its activation zone at (${zc.x.toFixed(1)}, ${zc.z.toFixed(1)}) without entering a fort`);
+      const walks = ({ cl, home }: ReturnType<typeof ground>) => { const w = new Set(cl.walkFrom([{ x: zc.x, z: zc.z, y: g }])); return home.some((i) => w.has(i)); };
+      if (!walks(near) && !(SHRINE_ZONE_FAR[c.name ?? '']?.includes(k) && walks((wide ??= ground(70))))) out.push(`${at}: not walkable from its activation zone at (${zc.x.toFixed(1)}, ${zc.z.toFixed(1)}) without entering a fort`);
     }
   }
   return out;

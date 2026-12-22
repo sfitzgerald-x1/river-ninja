@@ -426,6 +426,8 @@ export class ShogunMaster implements BossActor {
   private stage: 1 | 2 = 1;
   /** (the rage shown) his roar after the armour break has begun: `enragedT` on every tick of stage 2 from then */
   private raging = false;
+  /** (the spawn's `stage1HpMul`; the palace: the user's +10 % in his first half) his stage-1 pool as tuned for THIS spawn */
+  private stage1Pool: number = MASTER_AI.stages.pools[0];
   /** (the stages) the spawn's `debugHp` ÷ the two pools' total (1 = as tuned) */
   private poolScale = 1;
   /** the armour break's kneel is running (hits capped on stage 2's pool), then its roar */
@@ -643,10 +645,10 @@ export class ShogunMaster implements BossActor {
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
     // (the stages; test builds' `?bosshp=N`) the spawn's debugHp is the TOTAL of his two pools, split in their proportion
     const dbg = spawn.debugHp;
-    if (dbg !== undefined && dbg > 0) {
-      this.poolScale = dbg / (MASTER_AI.stages.pools[0] + MASTER_AI.stages.pools[1]);
-      this.health.max = this.health.hp = this.stagePool(1);
-    }
+    const mul = spawn.stage1HpMul;
+    if (mul !== undefined && Number.isFinite(mul) && mul > 0) this.stage1Pool = Math.max(1, Math.round(MASTER_AI.stages.pools[0] * mul));
+    if (dbg !== undefined && dbg > 0) this.poolScale = dbg / (this.stage1Pool + MASTER_AI.stages.pools[1]);
+    this.health.max = this.health.hp = this.stagePool(1);
   }
 
   // ---------------------------------------------------------------- basics
@@ -1830,7 +1832,7 @@ export class ShogunMaster implements BossActor {
 
   /** (the stages) a stage's pool (the spawn's `debugHp` scales both in proportion) */
   private stagePool(stage: 1 | 2): number {
-    return MASTER_AI.stages.pools[stage - 1] * this.poolScale;
+    return (stage === 1 ? this.stage1Pool : MASTER_AI.stages.pools[1]) * this.poolScale;
   }
   /** (the stages) 1 armoured, 2 cracked (test hook) */
   stageNow(): 1 | 2 {

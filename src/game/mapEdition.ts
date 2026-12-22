@@ -26,7 +26,15 @@ export interface MapEdition {
 }
 
 /** The journey's editions, oldest first. A save without an edition is from the first. */
-export const MAP_EDITIONS: readonly MapEdition[] = [{ edition: 1, news: '', changed: {} }];
+export const MAP_EDITIONS: readonly MapEdition[] = [
+  { edition: 1, news: '', changed: {} },
+  {
+    edition: 2,
+    news: "The Shogun's fortress is now a whole palace, with locked courtyards to fight through.",
+    // the palace's garrison, and the old forecourt's squad (264) it replaced
+    changed: { groups: [264, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 514, 516, 517, 518, 519, 520, 521, 522] },
+  },
+];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */
 export const editionsOf = (level: string): readonly MapEdition[] => (level === 'journey' ? MAP_EDITIONS : MAP_EDITIONS.slice(0, 1));

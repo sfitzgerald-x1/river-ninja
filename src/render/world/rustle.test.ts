@@ -76,3 +76,25 @@ it('returns to the exact contact pose even when a second group interrupts',()=>{
   expect(a.crown.equals(b.crown)).toBe(true);
   expect(a.stem.transform.equals(b.stem.transform)).toBe(true);
 });
+
+it('a snowy court\'s group throws snow and ink flecks, with exactly the leaves\' motion; any other group keeps the leaves',()=>{
+  const run=(court:number)=>{
+    const bus=new EventBus<GameEvents>(),r=ambushRustle(bus,[],id=>id===court),frames:{leaves:number;flecks:number;at:number[]}[]=[];
+    r.update(10); bus.emit('ambush',{groupId:502,pos:{x:0,y:0,z:0},duration:.6});
+    for(let i=1;i<=40;i++) {
+      r.update(10+i/60);
+      const lit=r.flecks.count ? r.flecks : r.mesh;
+      frames.push({leaves:r.mesh.count,flecks:r.flecks.count,at:[...lit.instanceMatrix.array.slice(0,lit.count*16)]});
+      if(r.flecks.count>10) {
+        const c=new T.Color(),tones=new Set<string>();
+        for(let k=0;k<r.flecks.count;k++) { r.flecks.getColorAt(k,c); tones.add(c.getHexString()); }
+        expect(tones.size).toBe(2);
+      }
+    }
+    expect(r.mesh.visible || r.flecks.visible).toBe(false); r.off();
+    return frames;
+  };
+  const leaves=run(507),flecks=run(502); // (the group that rises is 502)
+  expect(Math.max(...leaves.map(f=>f.leaves))).toBe(48); expect(leaves.every(f=>!f.flecks)).toBe(true);
+  expect(flecks.every(f=>!f.leaves)).toBe(true); expect(flecks.map(f=>f.at)).toEqual(leaves.map(f=>f.at));
+});

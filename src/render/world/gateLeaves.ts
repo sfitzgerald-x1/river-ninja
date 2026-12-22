@@ -33,13 +33,33 @@ function fit(ground: Heightfield, x: number, z: number, r: number, y: number, tr
   return { x: -dx, y: 1, z: -dz };
 }
 
+/** Reject the full swept footprint, not just the landing point. The wind
+ * shader drifts from -2.6 m in X to zero, with .57/.64 m of flutter.
+ * Test the interval on each deck axis once, before uploading the cards. */
+export function bridgeWindGap(level: Level) {
+  const deck = level.paths?.find(p => p.id === 'stream-bridge' && p.surface === 'boards' && p.leg === 3);
+  // The original plank bridge has the very same path. Only the new
+  // crossing has dressed sills; keep the old wind and litter intact.
+  if (!deck || deck.points.length !== 2 || !level.solids.some(s => s.leg === 3 && s.tag === 'bridge-sill')) return;
+  const [a, b] = deck.points, length = Math.hypot(b.x - a.x, b.z - a.z);
+  const dx = (b.x - a.x) / length, dz = (b.z - a.z) / length;
+  const sill = 1;
+  return (card: number[]) => {
+    const air = card[1] > 0, r = card[0] * 1.1;
+    const x = card[12] - a.x - (air ? 1.3 : 0), z = card[14] - a.z;
+    const rx = air ? 1.3 + .57 : 0, rz = air ? .64 : 0;
+    return Math.abs(x * dx + z * dz - length / 2) <= length / 2 + sill + r + rx * Math.abs(dx) + rz * Math.abs(dz) &&
+      Math.abs(x * dz - z * dx) <= deck.width / 2 + r + rx * Math.abs(dz) + rz * Math.abs(dx);
+  };
+}
+
 /** Local wind and windrows share the prewarmed maple-wind instance buffer. */
-export function gateLeaves(level: Level, ground: Heightfield) {
+export function gateLeaves(level: Level, ground: Heightfield, overDeck = bridgeWindGap(level)) {
   const clusters: { pos: Vec3; buf: Float32Array }[] = [];
   const road = level.paths?.find(p => p.id === 'thousand-gates-paving');
   if (!road || !level.decor.some(d => d.kind === 'torii' && d.tag === 'tunnel')) return clusters;
   const rng = new Rng(7539), matrix = new T.Matrix4(), up = T.Object3D.DEFAULT_UP;
-  const bridges = level.solids.filter(s => s.tag === 'bridge' && s.leg === 3);
+  const bridges = level.solids.filter(s => s.leg === 3 && (s.tag === 'bridge' || s.tag === 'bridge-slice'));
   const add = (buf: number[], x: number, z: number, air = false, step?: number) => {
     const needle = rng.chance(air ? .15 : .08);
     const radius = needle ? rng.range(.06, .10) : rng.range(.065, air ? .137 : .125);
@@ -53,7 +73,7 @@ export function gateLeaves(level: Level, ground: Heightfield) {
     // Consume the full placement seed even when a buried tread is culled.
     if (step !== undefined && !fit(ground, x, z, radius, step, true)) return;
     // Keep Matrix4.toArray on the typed-array path used by instanced trees.
-    buf.push(...matrix.elements);
+    if (!overDeck?.(matrix.elements)) buf.push(...matrix.elements);
   };
   const save = (x: number, z: number, buf: number[]) => {
     if (buf.length) clusters.push({ pos: { x, y: ground.height(x, z), z }, buf: new Float32Array(buf) });
