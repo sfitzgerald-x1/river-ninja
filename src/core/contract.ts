@@ -741,7 +741,8 @@ export interface Hunt {
  *  `bar` boxes and `liftIn` = `liftTime` ?? 1.2. Lifted ids are saved with shrine saves.
  *  ON A RESUME the saved lifts are applied first; then, after the actor roster is restored and before player
  *  movement is enabled, every still-barred gate with no counted member lifts. Each gate opened at load emits one
- *  `barredGate` with `restored: true` (no sound). A lifted gate never re-bars and never lifts twice.
+ *  `barredGate` with `restored: true` (no sound). A lifted gate bars again only when a death takes the
+ *  world back to a save point at which it was shut (`worldReset`); it then lifts anew.
  *  VALIDATION (the level's, judged with ALL gates shut, on the combined layout): from every reachable approach to a
  *  gate and from every legal start or resume point there is a traversable route to its court's counted floor, and a
  *  retreat route back, that crosses no bar; galleries or roofs that fall inside a floor band, and spawn bodies
@@ -762,6 +763,18 @@ export interface BarredGate {
   /** The court's FLOOR groups (never a gallery's or wall top's group, never a boss's group). Several BarredGate
    *  records may name the same `court` and `groups` (a ground gate and its wall-walk door lift together). */
   groups: number[];
+  /** Its counted members are its GATEKEEPERS: once he has reached the shut gate, the HUD says how many have fallen and marks
+   *  each living one (HudView.keepers). Everyone in `groups` is marked, so give them a group of their own. Keepers may stand
+   *  in different places: one group each, all listed in `groups`, with a `court` that covers them all. Never on a gate
+   *  with a hidden member (`EnemySpawn.ambush`) or a phantom: the level's validator rejects it. Absent = no line, no marks.
+   *  HOW THEY HOLD IT: they stand far apart, so no rule of the floor band, the footprint or the watchdog applies, and nobody
+   *  is alerted. Each holds the gate wherever he is, asleep or awake, until he has no HP left or is gone. One who is LOST is
+   *  put back on his post with full HP, alert to the player if he had been woken or the player is within 20 m of it, else
+   *  asleep. Lost = fallen through the world or embedded in a solid (as for any member), or more than 5 m off his post, on one spot and out of any fight for 90 s, with no way on foot from there to it (one who hovers can fly home). Only when that
+   *  has failed twice running (no room there, or lost again at once) is he RELEASED: from then on he counts as fallen, in
+   *  the save too, and the lift's event names him. At a load the gate is open exactly when no keeper lives:
+   *  `RunSave.opened` is not read for it. */
+  keepers?: true;
   /** Seconds the bar takes to lift (drawing only). Absent = 1.2 s. */
   liftTime?: number;
   /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
@@ -993,6 +1006,8 @@ export interface Level {
    *  pip; only if HP increased is the pickup spent and `pickup` emitted (once). At full HP it stays available, nothing is
    *  emitted. Absent = none. */
   pickups?: Pickup[];
+  /** The hidden finds (`Find`). Absent = none. */
+  finds?: Find[];
   /** Optional named debug starts (src/game/debugStart.ts; `?at=<id>` or the backquote menu in dev builds), e.g. the start
    *  of each leg or a platforming line. `pos` is snapped to the ground (its y is a hint for stacked floors); `yaw` faces
    *  the way on. The game also derives starts outside / inside every fort and at every checkpoint. Absent = derived only. */
@@ -1077,6 +1092,18 @@ export interface Pickup {
   pos: Vec3;
   /** 'pip': restores one health pip (never above max). */
   kind: 'pip';
+}
+
+/** A hidden thing that is his for the rest of the run once he has it: saved at once, kept through deaths, never refilled. */
+export interface Find {
+  /** Fixed for good and unique among all finds of the level (a range of their own, apart from pickups, spawns and shrines): the
+   *  save keeps it. The id of a find that is removed is never used again. */
+  id: number;
+  /** 'shuriken': he carries one more shuriken from then on. */
+  kind: 'shuriken';
+  /** Where it lies: `y` = the surface under it, which may be a beam or a roof high above the ground. A level check wants a
+   *  surface there. */
+  pos: Vec3;
 }
 
 // ---------------------------------------------------------------------------
@@ -1446,12 +1473,44 @@ export interface HudView {
   abilities?: AbilityView[];
   /** The current run (the game fills it). Absent = free play (POC pages). */
   run?: RunView;
+  /** Pause menu only: how many secrets of each kind this run has found, and how many the finished journey holds. Never where they
+   *  are. A kind the build does not have yet is left out. Absent = no counters. */
+  secrets?: readonly { kind: 'wellspring' | 'shuriken'; found: number; total: number }[];
   /** The kill streak: kills in hand without taking damage, its tier (0 below 3 kills, 1 at 3, 2 at 6, 3 at 10) and the
    *  best this run. Absent = no reward system. */
   streak?: { count: number; tier: 0 | 1 | 2 | 3; best: number };
   /** Ink Fire held to charge (only while R is held): the level the release would cast, progress 0..1 toward the next
    *  level (1 at the top level the charges allow), and whether R is still held. */
   fireCharge?: { level: 1 | 2 | 3; progress: number; holding: boolean };
+  /** WHAT OPENS THE SHUT GATE BEFORE HIM (the user: "either tell you that there are gatekeepers (and add targets to them) or that
+   *  you must clear all enemies to open the gates"). One line at a time, for the nearest gate that has one; the HUD and touch
+   *  draw from this alone.
+   *  A BARRED GATE is REACHED once he was alive within 20 m of the shut bar with a clear line from his eyes to it, or touched it.
+   *  Latched per gate for the run and saved with it: a death or a reload keeps it, a new run starts without. Present while he is
+   *  alive, has reached the gate, the gate is shut and he is in its area: over its `court`'s XZ, or within 30 m of the bar.
+   *  THE LINE, by `says`: absent = its gatekeepers (`BarredGate.keepers`): "Defeat the gatekeeper" when `total` is 1, else "Defeat
+   *  the gatekeepers: `fallen` of `total`"; 'all' = a court without keepers: "Defeat all enemies to open the gate: `left` left",
+   *  `left` being exactly those the gate waits for in this step; 'boss' = an undefeated mini-boss's `Fort.seal`, with `name` as it
+   *  reads after "Defeat" ("the Bandit King"): only within 8 m of the seal, in sight of it or touching it, never while a boss is
+   *  engaged, and not remembered.
+   *  THE MARKS: one over each of `living`, also through walls and trees; an arrow at the screen's edge for one out of view.
+   *  Keepers: all who live. 'boss': none. 'all': only the last one, so that nobody has to search the court for him: at once if
+   *  he is in plain sight; one who still lies in hiding keeps his ambush until he has been the only one left for 10 s (counted
+   *  afresh once anybody else counts again); never one without a body. `left` is never 0 while the gate is shut.
+   *  `open`: for 3 s after a live lift that happens while this is present, `living` is empty and the line says that the gate
+   *  is open. A lift restored at a load shows nothing. Absent or null = draw nothing. */
+  keepers?: {
+    /** BarredGate.id; for 'boss' minus the fort's id. */
+    gateId: number;
+    says?: { kind: 'all'; left: number } | { kind: 'boss'; name: string };
+    /** All its keepers (or members), those who fell before a reload included. */
+    total: number;
+    /** Those with no HP left, gone from the sim or released: up by one in the step one falls. */
+    fallen: number;
+    /** The others who are marked, by ascending id. `pos` = the top of the head, interpolated for this frame like the characters. */
+    living: { id: number; pos: Vec3 }[];
+    open: boolean;
+  } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1866,13 +1925,15 @@ export interface GameEvents {
    *  interval.
    *  For HUD/VFX only; gameplay does not read this event. */
   huntTruce: { huntId: number; state: 'broken' | 'restored'; until?: number };
-  /** A live lift emits once per gate per run, after a normal or watchdog lift as defined by `BarredGate`. Each
+  /** A live lift emits once per gate (again only after a `worldReset` that shut it), after a normal or watchdog lift as
+   *  defined by `BarredGate`. Each
    *  resume emits one `restored: true` snapshot per gate opened at that load, whether from a saved lift or an empty
    *  restored court. Both are emitted after collision is removed, with `pos` at the centre of the union of the bar
    *  boxes. On a live lift, the world renderer lifts the bar over `liftIn` s and VFX plays its ink-dust burst along
    *  it; the HUD may show a quiet cue. On a snapshot, the bar is drawn already open with no effect. (The game has no
-   *  audio.) */
-  barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean };
+   *  audio.) `released`: the living keepers (spawn ids) a keepers' gate had to let go (`BarredGate.keepers`); it never
+   *  happens on a sound level, and is there for tests. Absent = none. */
+  barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean; released?: number[] };
   /** The full heal at a barred gate's threshold (`BarredGate.heal`), emitted once after HP increases: `amount` = the whole
    *  pips actually restored (≥ 1); `pos` = the heal box's XZ centre at its walkable floor, not its lower face. VFX, audio and
    *  the HUD play the threshold's heal from this event alone, never from `barredGate` or a restored snapshot. No companion
@@ -1907,6 +1968,12 @@ export interface GameEvents {
    *  `lacksPower`: only on a visible hint, when he has not won the power (a practice start): the line says whose it is. */
   hint: { id: number; stage: 0 | 1 | 2; lacksPower?: true; firstFall?: true };
   checkpoint: { id: number; pos: Vec3 };
+  /** After a death the world went back to the last save point (a shrine reached, a mini-boss's exit; before the first, the start
+   *  of the run): every enemy of before has left the simulation, and those that point had alive are spawned right after this
+   *  event, before the player wakes. `shut`: barred gates that closed again (their solids are back); `refilled`: pickups that are
+   *  back in place. Emitted once per resume after a death, before `playerRespawn`, also with both lists empty. Never at a load:
+   *  that level is built from the same snapshot. */
+  worldReset: { shut: number[]; refilled: number[] };
   /** The player (re)enters the world: game start, checkpoint respawn. VFX draws the ink-swipe entrance at `pos`;
    *  the player's CharacterView.presence ramps 0 → 1 over `duration` s (input locked meanwhile). */
   playerSpawn: { pos: Vec3; yaw: number; reason: 'start' | 'respawn'; duration: number };
@@ -1948,6 +2015,15 @@ export interface GameEvents {
    *  the maximum. `prevAt`: the kill count of the last pip earned, 0 before the first (the HUD's stroke fills from it to
    *  `nextAt`). */
   maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; prevAt: number; gained: boolean };
+  /** He took a hidden find (`Level.finds`): alive, by touching it, whatever his HP. Once per find and run: it is saved in the
+   *  same step, never comes back after a death, and a loaded level no longer holds it. For its drawing and the burst. */
+  findTaken: { id: number; kind: Find['kind']; pos: Vec3 };
+  /** How many shurikens he can carry. The GAME counts the finds. It emits this in the step he takes one (`gained: true`: the
+   *  maximum rises and the new shuriken is in his hand, the others he had thrown are not; the HUD shows the new star and says
+   *  "One more shuriken"), and once after every (re)spawn, resume or restore with the current value (`gained: false`: the
+   *  maximum is set and his hand is full, no message). At the ceiling (`COMBAT.shurikenCeiling`) a find sends `gained: false`: his
+   *  hand is filled, the maximum stays. `HudView.shurikenMax` follows it. */
+  maxShurikenUp: { shurikenMax: number; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
     /** As in FireZoneView: scheduled activation in seconds after this event (the warning is included in `duration`),

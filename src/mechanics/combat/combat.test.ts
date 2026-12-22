@@ -437,11 +437,12 @@ describe('lock-on', () => {
 
 describe('shuriken', () => {
   it('ammo decrements, regenerates on schedule, never exceeds max; empty = no throw', () => {
+    const MAX = COMBAT.shurikenMax;
     const w = arena(AT(-20, 0), 0);
     w.settle();
     w.clear();
     w.tap('throw');
-    expect(w.kit.combat.hud().shuriken).toBe(4);
+    expect(w.kit.combat.hud().shuriken).toBe(MAX - 1);
     const rel = stepAt(COMBAT.throwStartup);
     w.step(emptyInput(), rel - 2);
     expect(w.events('throw')).toHaveLength(0);
@@ -462,16 +463,16 @@ describe('shuriken', () => {
     expect(d[animEnd].anim).toBeUndefined();
     expect(d.every((x) => x.moveScale === 1 && x.setVelXZ === undefined)).toBe(true);
     w.step(emptyInput(), Math.round(COMBAT.shurikenRegen / FIXED_DT) - 2 - rel - 40 - 2);
-    expect(w.kit.combat.hud().shuriken).toBe(4);
+    expect(w.kit.combat.hud().shuriken).toBe(MAX - 1);
     w.step(emptyInput(), 4);
-    expect(w.kit.combat.hud().shuriken).toBe(5);
+    expect(w.kit.combat.hud().shuriken).toBe(MAX);
     w.step(emptyInput(), 600);
-    expect(w.kit.combat.hud().shuriken).toBe(5);
-    for (let k = 0; k < 6; k++) {
+    expect(w.kit.combat.hud().shuriken).toBe(MAX);
+    for (let k = 0; k < MAX + 1; k++) {
       w.tap('throw');
       w.step(emptyInput(), stepAt(COMBAT.throwCooldown));
     }
-    expect(w.events('throw')).toHaveLength(6); // 1 + 5: the sixth press found no ammo
+    expect(w.events('throw')).toHaveLength(1 + MAX); // (the last press found no ammo)
     expect(w.kit.combat.hud().shuriken).toBe(0);
   });
 
