@@ -167,7 +167,7 @@ try {
   await page.addInitScript(() => {
     let seed=1; Math.random=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296);
   });
-  await page.goto('http://127.0.0.1:5179/game.html?at=62,639&yaw=-90&skip=3&kills=25&seed=1&partCanes=1',{timeout:300000});
+  await page.goto('http://127.0.0.1:5179/game.html?at=62,639&yaw=-90&skip=3&kills=25&seed=1',{timeout:300000});
   await page.waitForFunction(() => window.readyToProbe, null, {timeout:300000});
   const site = await page.evaluate(setUp);
   console.log(site);
