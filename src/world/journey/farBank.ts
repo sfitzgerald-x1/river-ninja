@@ -5,6 +5,7 @@
 // EVERY WAY ROUND THE GATES' ROAD IS DENSE GROWTH (`Zone.dense`: he runs at 4.7 m/s in it, never sprints): the far bank, four reed
 // beds across the river, the near shore, the hillside behind the gates and the outer part of the gates' own wood (≥ 12 m from the
 // road; its look unchanged: zones only). A winding trail, at normal speed, leads through the far bank past its posts.
+// With the Watch (watchTower.ts) its meadow stays bare, the trail starts beyond it, and the slow ground and the reeds are the Watch's lists.
 // The posts and their numbers are the Mechanics Lead's (five on the far bank, the ronin's place kept; three at the gates' entry).
 import type { Level } from '../../core/contract';
 import { box3, Rng, type Box3 } from '../../core/math';
@@ -14,6 +15,7 @@ import { Parts } from './kit';
 import { feet } from './leg2';
 import { smoothWay } from './smoothWay';
 import type { JourneyCtx, LegStructures } from './types';
+import { WATCH, WATCH_DENSE, WATCH_ON } from './watchTower';
 
 type XZ = [number, number];
 /** on or off (one feature: off, the journey is as before it) */
@@ -93,12 +95,14 @@ export const FAR_BANK_DENSE: readonly (readonly [number, number, number, number]
   [9, 348, 24.5, 394], [9, 358, 29.5, 395], [9, 362.5, 34, 376], [9, 372.5, 36.5, 384], [9, 375, 35, 391.5],
 ];
 
-/** the trail's lines, smoothed: the main way, then its blind ends (each from the nearest point of the main way) */
+/** the trail's lines, smoothed: the main way, then its blind ends (each from the nearest point of the main way). With the Watch the bend
+ *  before `WATCH.trailFrom` is no trail any more, and the blind end that left it (the first) goes with it */
 export function farBankTrail(): XZ[][] {
   const T = FAR_BANK.trail;
-  const main = smoothWay(T.main, { pin: (x, z) => Math.abs(x - T.straight.x) < 0.8 && z > T.straight.z0 && z < T.straight.z1 });
-  const on = ([x, z]: XZ) => main.reduce((b, q) => (Math.hypot(q[0] - x, q[1] - z) < Math.hypot(b[0] - x, b[1] - z) ? q : b));
-  return [main, ...T.ends.map((e) => smoothWay([on(e[0]), ...e.slice(1)]))];
+  const whole = smoothWay(T.main, { pin: (x, z) => Math.abs(x - T.straight.x) < 0.8 && z > T.straight.z0 && z < T.straight.z1 });
+  const nearest = (line: readonly XZ[], [x, z]: readonly [number, number]) => line.reduce((b, q) => (Math.hypot(q[0] - x, q[1] - z) < Math.hypot(b[0] - x, b[1] - z) ? q : b));
+  const main = WATCH_ON.on ? whole.slice(whole.indexOf(nearest(whole, WATCH.trailFrom))) : whole;
+  return [main, ...T.ends.slice(WATCH_ON.on ? 1 : 0).map((e) => smoothWay([nearest(main, e[0]), ...e.slice(1)]))];
 }
 const segD = (x: number, z: number, p: readonly XZ[]) => {
   let d = Infinity;
@@ -138,16 +142,22 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
   };
   // ------------------------------------------------------------------------------------------------ the trail
   const trail = farBankTrail();
+  // (the ends keep their names when the Watch takes the first one)
+  const lost = WATCH_ON.on ? 1 : 0;
   trail.forEach((line, i) =>
-    P.out.paths.push({ id: i ? `far-bank-end-${i}` : 'far-bank-trail', points: line.map(([x, z]) => ({ x: r3(x), y: r3(th(x, z)), z: r3(z) })), width: F.trail.width, surface: 'earth' }),
+    P.out.paths.push({ id: i ? `far-bank-end-${i + lost}` : 'far-bank-trail', points: line.map(([x, z]) => ({ x: r3(x), y: r3(th(x, z)), z: r3(z) })), width: F.trail.width, surface: 'earth' }),
   );
-  const offTrail = (x: number, z: number) => Math.min(...trail.map((l) => segD(x, z, l)));
+  // (the Watch's side path is kept as clear as the trail)
+  const walked: (readonly XZ[])[] = WATCH_ON.on ? [...trail, WATCH.side.line] : trail;
+  const offTrail = (x: number, z: number) => Math.min(...walked.map((l) => segD(x, z, l)));
   // ------------------------------------------------------------------------------------------------ where it grows
   const D = F.duel;
   const clearing = (x: number, z: number) => (x > D.x0 && x < D.x1 && z > D.z0 && z < D.z1) || Math.hypot(x - F.pair.x, z - F.pair.z) < F.pair.r;
   const far = (x: number, z: number) => z > F.far.z0 && z < F.far.z1 && x < F.far.xMax && x > mid(z) + F.far.bank;
   const hill = (x: number, z: number) => F.hill.some((p) => inPoly(x, z, p));
-  const grows = (x: number, z: number) => (far(x, z) || hill(x, z) || F.near.some((p) => inPoly(x, z, p))) && !clearing(x, z);
+  const within = (x: number, z: number, b: { x0: number; z0: number; x1: number; z1: number }) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1;
+  const meadow = (x: number, z: number) => WATCH_ON.on && (within(x, z, WATCH.field) || within(x, z, WATCH.foot) || segD(x, z, WATCH.fence) < WATCH.stake.bare);
+  const grows = (x: number, z: number) => (far(x, z) || hill(x, z) || F.near.some((p) => inPoly(x, z, p))) && !clearing(x, z) && !meadow(x, z);
   const wet = (x: number, z: number, m: number) => [[0, 0], [m, 0], [-m, 0], [0, m], [0, -m]].some(([dx, dz]) => !!phys.waterAt(x + dx, z + dz));
   // (the steepest true gradient of the plant's own terrain cell, both axes: no plant depends on a neighbouring cell's ground)
   const T = ctx.terrain;
@@ -246,19 +256,20 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
   };
   sow(1, F.under.cell, (x, z) => grows(x, z) && !hill(x, z));
   sow(2, F.under.hillCell, hill);
-  for (const c of F.reeds.z)
-    for (let j = 0; j * F.reeds.cell < 2 * F.reeds.half; j++)
+  const beds: readonly (readonly [number, number])[] = WATCH_ON.on ? WATCH.reeds.beds : F.reeds.z.map((z) => [z, F.reeds.half] as const);
+  for (const [c, half] of beds)
+    for (let j = 0; j * F.reeds.cell < 2 * half; j++)
       for (let i = 0; i < 14; i++) {
         const q = spot(3, i + Math.round(c), j);
-        const z = r3(c - F.reeds.half + (j + q.next()) * F.reeds.cell);
+        const z = r3(c - half + (j + q.next()) * F.reeds.cell);
         const x = r3(mid(z) - 7 + (i + q.next()) * F.reeds.cell);
-        if (!phys.waterAt(x, z)) continue;
+        if (!phys.waterAt(x, z) || (WATCH_ON.on && Math.abs(z - WATCH.stones.z) < WATCH.reeds.offPath)) continue;
         P.decor('reeds', x, z, { yaw: r3(q.range(0, Math.PI * 2)), scale: r3(q.range(1.4, 2)) });
         count.reeds++;
       }
   // ------------------------------------------------------------------------------------------------ the slow ground
   const rocks = solids.filter((s) => s.material === 'rock' && s.tag !== 'stepping-stone');
-  for (const [x0, z0, x1, z1] of FAR_BANK_DENSE) {
+  for (const [x0, z0, x1, z1] of WATCH_ON.on ? WATCH_DENSE : FAR_BANK_DENSE) {
     const gr = P.range(x0, z0, x1, z1);
     const top = rocks.reduce((m, s) => (s.box.max.x > x0 - 1 && s.box.min.x < x1 + 1 && s.box.max.z > z0 - 1 && s.box.min.z < z1 + 1 ? Math.max(m, s.box.max.y + F.top.rock) : m), gr.max + F.top.ground);
     P.out.zones.push({ kind: 'thicket', box: box3(x0, r3(Math.max(gr.min - 1, F.floor)), z0, x1, r3(top), z1), tag: 'far-bank', dense: true });

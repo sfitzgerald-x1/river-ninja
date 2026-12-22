@@ -8,6 +8,7 @@ import { buildJourney } from '../ascent/journey';
 import { farBankTrail } from './farBank';
 import { GATES_FORK, GATES_FORK_ON } from './gatesFork';
 import { GATE_TOPS_ON } from './gateTops';
+import { WATCH_ON } from './watchTower';
 
 type XZ = readonly [number, number];
 /** the real player holds forward and sprint along `pts`, no enemies; why he did not arrive (null: he did) */
@@ -39,8 +40,9 @@ function sprint(L: Level, pts: readonly XZ[]): { t: number; failed: string | nul
 const long = (p: readonly XZ[]) => p.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - p[i][0], q[1] - p[i][1]), 0);
 
 describe('the fork in the thousand gates', () => {
-  // (without the run on the gate tops, which is built after it: gateTops.test.ts)
-  const build = (on: boolean) => { GATES_FORK_ON.on = on; GATE_TOPS_ON.on = false; try { return buildJourney(1); } finally { GATES_FORK_ON.on = GATE_TOPS_ON.on = true; } };
+  // (without the run on the gate tops, which is built after it: gateTops.test.ts; and without the Watch, which moves the left path's
+  // crossing and the start of the far bank's trail: watchTower.test.ts runs that line)
+  const build = (on: boolean) => { GATES_FORK_ON.on = on; GATE_TOPS_ON.on = WATCH_ON.on = false; try { return buildJourney(1); } finally { GATES_FORK_ON.on = GATE_TOPS_ON.on = WATCH_ON.on = true; } };
   const [on, off] = [build(true), build(false)];
   const missing = <Q extends { id: number }>(a: readonly Q[], b: readonly Q[]) => { const ids = new Set(b.map((q) => q.id)); return a.filter((q) => !ids.has(q.id)); };
   it('takes exactly three gates out of the tunnel, each with its two posts; whatever else stays is as it was, ids included', () => {
@@ -63,7 +65,9 @@ describe('the fork in the thousand gates', () => {
   });
 
   const F = GATES_FORK;
+  WATCH_ON.on = false;
   const trail = farBankTrail()[0];
+  WATCH_ON.on = true;
   const near = ([x, z]: XZ) => trail.reduce((b, q, i) => (Math.hypot(q[0] - x, q[1] - z) < Math.hypot(trail[b][0] - x, trail[b][1] - z) ? i : b), 0);
   // (the left path whole: in from the road, the far bank's own trail, the footbridge, up to where both paths meet)
   const whole: XZ[] = [...F.left.line.slice(0, -1), ...trail.slice(near([82, 286]), near([95, 419]) + 1).filter((_, i) => i % 3 === 0), [F.bridge.x1, F.bridge.z], ...F.top.line];

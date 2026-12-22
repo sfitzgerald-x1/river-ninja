@@ -15,6 +15,7 @@ import { GATE_TOPS_ON } from './gateTops';
 import { expectCaught, lateOwn, within, without, type LateOwn } from './latePieces.testkit';
 import { longForm } from './mode';
 import { quickMap, quickWay, wayText } from './quickWay.testkit';
+import { WATCH_DENSE, WATCH_ON } from './watchTower';
 
 type XZ = readonly [number, number];
 const T = 1_800_000;
@@ -72,15 +73,16 @@ function sprint(L: Level, pts: readonly XZ[]): { t: number; failed: string | nul
 
 const farBankOwn = (on: Level) => lateOwn(on, (s) => s.checks.farBank !== undefined, 'far-bank');
 /** the journey without the far bank, and with it; both without the fork that is built on it (gatesFork.ts: it opens paths through this
- *  wood and takes three gates out of the tunnel; gatesFork.test.ts holds what it changes) and the run on the gate tops (gateTops.test.ts) */
+ *  wood and takes three gates out of the tunnel; gatesFork.test.ts holds what it changes), the run on the gate tops (gateTops.test.ts)
+ *  and the Watch (watchTower.test.ts) */
 function both(seed: number): [Level, Level] {
-  GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = false;
+  WATCH_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = false;
   try {
     const off = buildJourney(seed);
     FAR_BANK_ON.on = true;
     return [off, buildJourney(seed)];
   } finally {
-    GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = true;
+    WATCH_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = true;
   }
 }
 
@@ -93,14 +95,17 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
     let on: Level;
     let sim: Sim;
     let own: LateOwn;
+    /** its pieces in the level as it ships: with the Watch it plants fewer, so its ids there are others */
+    let shipped: LateOwn;
     beforeAll(() => {
       [off, alone] = both(seed);
       on = buildJourney(seed);
       own = farBankOwn(alone);
+      shipped = farBankOwn(on);
       sim = new Sim(on);
     }, T);
     // (its own pieces by the ids it was given: the next wood is built after it — latePieces.testkit.ts)
-    const added = <K extends 'solids' | 'zones' | 'decor'>(k: K) => (on[k] as { id: number }[]).filter((q) => within(q, own[k])) as Level[K];
+    const added = <K extends 'solids' | 'zones' | 'decor'>(k: K) => (on[k] as { id: number }[]).filter((q) => within(q, shipped[k])) as Level[K];
     const depth = (x: number, z: number) => denseDepth(sim, { x, y: sim.physics.groundHeight(x, z).y, z });
 
     it('only adds: every solid, zone, decor item and enemy without it stays, in its place', () => {
@@ -133,6 +138,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
 
     it('the growth: at most 150 boxes; none within 11 m of the gates\' road, on the trail, in the clearings or within 3 m of a shrine', () => {
       expect(FAR_BANK_DENSE.length).toBeLessThanOrEqual(150);
+      expect(WATCH_DENSE.length).toBeLessThanOrEqual(150);
       expect(added('zones').every((z) => z.kind === 'thicket' && z.dense === true)).toBe(true);
       const bad: string[] = [];
       for (let i = 1; i < ROAD.length; i++)
@@ -208,9 +214,10 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       const hill = quickWay(cut((x, z) => Math.abs(x - 6.07) < 0.25 && z > 286 && z < 400), start, [14, 402], { blocked: onRoad([14, 402]) });
       expect(hill!.secs, `a slit up the hillside: ${wayText(hill)}`).toBeLessThan(road.get('past the crossing')!);
       const whole = quickWay(map, [70, 290], [92, 418])!;
-      // (east of the old rocks at x 88-92, z 392-403, which would stop it)
+      // (east of the old rocks at x 88-92, z 392-403, which would stop it; its first 14 m lie in the Watch's open meadow, where it saves
+      // nothing: 0.55 s in all)
       const slit = quickWay(cut((x, z) => Math.abs(x - (74.07 + (z - 290) * 0.2)) < 0.25), [70, 290], [92, 418])!;
-      expect(slit.secs, `a slit up the far bank: ${wayText(slit)}; without it ${wayText(whole)}`).toBeLessThan(whole.secs - 0.5);
+      expect(slit.secs, `a slit up the far bank: ${wayText(slit)}; without it ${wayText(whole)}`).toBeLessThan(whole.secs - 0.3);
     }, T);
 
     it("no slow ground on a porch or before a door at the waystation (Sol's review of #513: it reached cottage B's porch)", () => {

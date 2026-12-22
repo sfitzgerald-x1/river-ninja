@@ -4,14 +4,16 @@
 //
 // Where the gates' road bends right, the LEFT PATH goes straight on: three gates open there, so the last one he walks through frames
 // it. It crosses the river on stepping stones and meets the far bank's own trail (farBank.ts). The RIGHT PATH is the road as it was.
+// With the Watch (watchTower.ts) the left path crosses further up, over the terrain's own stepping stones; its line is WATCH.left.
 import type { Level } from '../../core/contract';
-import { box3 } from '../../core/math';
+import { box3, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TORII } from '../ascent/kit';
 import { Parts } from './kit';
 import { LEG3 } from './leg3';
 import { smoothWay } from './smoothWay';
 import type { JourneyCtx, LegStructures } from './types';
+import { WATCH, WATCH_ON } from './watchTower';
 
 type XZ = [number, number];
 /** on or off (one feature: off, the journey is as before it) */
@@ -39,6 +41,8 @@ export const GATES_FORK = {
   stones: { z: 296, every: 1.5, r: 0.6 },
   /** lanterns in pairs, one on each side of a path: how far along, how far off the line */
   lanterns: { left: [7.5, 14.5, 22, 30], off: 2.6 },
+  /** m: so far along, the left path is the same with the Watch and without it */
+  mouth: 25,
   /** the road's stone paving runs this far into the left path, up to one red gate of its own: from inside the tunnel it reads as a second way in */
   entry: { paved: 11, gate: 10.5, lantern: 4.2 },
   /** red maple scrub (drawn only) at the left path's mouth: the camera looks down the tunnel, so what glows at its end must be low.
@@ -47,6 +51,47 @@ export const GATES_FORK = {
 } as const;
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
+/** THE CROSSING WITH THE WATCH: the terrain's old stones stay; new ones stand only in the gaps between them and beside them, on to the dry
+ *  bank. Returns all of them in order across the river */
+function watchStones(ctx: JourneyCtx, P: Parts, phys: PhysicsWorld): Box3[] {
+  const W = WATCH.stones;
+  const S = GATES_FORK.stones;
+  const at = (b: Box3) => ({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2, top: b.max.y });
+  const boxes = ctx.ground.solids
+    .filter((q) => q.tag === 'stepping-stone')
+    .map((q) => q.box)
+    .filter((b) => at(b).x > W.x0 && at(b).x < W.x1 && Math.abs(at(b).z - W.z) < W.off);
+  let n = 0;
+  const put = (x: number, z: number, top: number) => {
+    const g = P.range(x - S.r, z - S.r, x + S.r, z + S.r);
+    const box = P.solid(box3(x - S.r, Math.min(g.min, top) - 0.4, z - S.r, x + S.r, top, z + S.r), 'rock', { tag: 'stepping-stone', shape: 'cylinder', key: `fork-stone-${n++}` }).box;
+    boxes.push(box);
+    return at(box);
+  };
+  if (!boxes.length) {
+    // (a seed whose terrain laid none here: the row starts in the middle of the water)
+    const x = (W.x0 + W.x1) / 2;
+    const w = phys.waterAt(x, W.z);
+    if (!w) return boxes;
+    put(x, W.z, w.surfaceY + 0.25);
+  }
+  const old = boxes.map(at).sort((a, b) => a.x - b.x);
+  for (let i = 1; i < old.length; i++) {
+    const [a, b] = [old[i - 1], old[i]];
+    const parts = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / W.most - 1e-6);
+    for (let k = 1; k < parts; k++) put(a.x + ((b.x - a.x) * k) / parts, a.z + ((b.z - a.z) * k) / parts, a.top + ((b.top - a.top) * k) / parts);
+  }
+  for (const [end, dir] of [[old[0], -1], [old[old.length - 1], 1]] as const)
+    for (let x = end.x + dir * S.every; x > W.x0 - 4 && x < W.x1 + 4; x += dir * S.every) {
+      const wet = !!phys.waterAt(x, W.z);
+      // (dry ground as high as the stones needs none)
+      if (!wet && P.hf.height(x, W.z) >= end.top - 0.1) break;
+      put(x, W.z, end.top);
+      if (!wet) break;
+    }
+  return boxes.sort((a, b) => at(a).x - at(b).x);
+}
 
 export function journeyGatesFork(ctx: JourneyCtx): LegStructures {
   const F = GATES_FORK;
@@ -65,15 +110,17 @@ export function journeyGatesFork(ctx: JourneyCtx): LegStructures {
     }
     return l;
   };
-  const line = way('gates-fork-left', F.left.line, F.left.width);
+  const line = way('gates-fork-left', WATCH_ON.on ? WATCH.left : F.left.line, F.left.width);
   const link = way('gates-fork-link', F.link.line, F.link.width);
   way('gates-fork-top', F.top.line, F.top.width);
   P.out.checks.road = line.map(([x, z]) => ({ x, y: th(x, z), z }));
   for (let t = 0; t <= 1.0001; t += 1 / 92) clear(F.view.from[0] + (F.view.to[0] - F.view.from[0]) * t, F.view.from[1] + (F.view.to[1] - F.view.from[1]) * t, F.view.half, { trees: true });
   P.clear(F.gates.x0, F.gates.z0, F.gates.x1, F.gates.z1, { ...none, gates: true });
   // ------------------------------------------------------------------------------------------------ the lanterns
-  /** the point `m` metres along a way (the left path), and its direction there */
-  const along = (m: number, way: readonly (readonly [number, number])[] = line) => {
+  // (its first metres are laid out on the line as it is without the Watch: nothing at the mouth moves by even a millimetre)
+  const mouth = WATCH_ON.on ? smoothWay(F.left.line) : line;
+  /** the point `m` metres along a way (the left path's mouth), and its direction there */
+  const along = (m: number, way: readonly (readonly [number, number])[] = mouth) => {
     let s = 0;
     for (let i = 1; ; i++) {
       const [a, b] = [way[i - 1], way[i]];
@@ -82,7 +129,7 @@ export function journeyGatesFork(ctx: JourneyCtx): LegStructures {
       s += L;
     }
   };
-  for (const q of [...F.lanterns.left.map((m) => along(m)), ...F.link.lanterns.map((m) => along(m, link))]) {
+  for (const q of [...F.lanterns.left.map((m) => along(m, m > F.mouth ? line : mouth)), ...F.link.lanterns.map((m) => along(m, link))]) {
     for (const side of [-1, 1]) {
       const [x, z] = [r3(q.x + q.ez * side * F.lanterns.off), r3(q.z - q.ex * side * F.lanterns.off)];
       if (![[0, 0], [0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]].some(([dx, dz]) => phys.waterAt(x + dx, z + dz))) P.decor('stoneLantern', x, z, { yaw: r3(Math.atan2(q.ex, q.ez)) });
@@ -116,11 +163,12 @@ export function journeyGatesFork(ctx: JourneyCtx): LegStructures {
   }
   // ------------------------------------------------------------------------------------------------ the river's stones
   const S = F.stones;
+  const boxes: Box3[] = [];
+  if (WATCH_ON.on) boxes.push(...watchStones(ctx, P, phys));
   const spots: number[] = [];
-  for (let x = 54; x <= 76; x += S.every) spots.push(r3(x));
+  if (!WATCH_ON.on) for (let x = 54; x <= 76; x += S.every) spots.push(r3(x));
   const wet = spots.map((x) => phys.waterAt(x, S.z));
   const [first, last] = [wet.findIndex((w) => !!w), wet.map((w) => !!w).lastIndexOf(true)];
-  const boxes = [];
   if (first >= 0) {
     const surf = Math.max(...wet.flatMap((w) => (w ? [w.surfaceY] : [])));
     for (let i = Math.max(0, first - 1); i <= Math.min(spots.length - 1, last + 1); i++) {
