@@ -20,11 +20,6 @@ function reach(solids: Solid[], passes?: (s: Solid) => boolean): number {
 }
 
 describe('the camera in a dense wood', () => {
-  it('looks past the solid beams of the gates, which it keeps clear of by itself, and past nothing else built there', () => {
-    expect(lens(at(-3, 0.35, { tag: 'torii-top' }))).toBeCloseTo(6.5, 6);
-    expect(lens(at(-3, 0.35, { tag: 'torii-post' }))).toBeLessThan(3);
-  });
-
   it('looks past slim trunks, however many stand in the line, and even with the lens inside one', () => {
     expect(lens()).toBeCloseTo(6.5, 6);
     expect(lens(trunk(-0.8))).toBeCloseTo(6.5, 6);
@@ -156,6 +151,59 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
     expect(steps(climb)).toBeLessThan(0.45);
     const hop = film(Array.from({ length: 80 }, (_, i) => ({ x: 0, y: rise(20) + Math.max(0, 3.83 - 3.83 * ((i - 40) / 32) ** 2), z: 20 })));
     for (const q of hop) expect(q.over).toBeLessThan(3.02);
+  });
+
+  const world = (...solids: Partial<Solid>[]): PhysicsWorld => new PhysicsWorld({ terrain: terrainFromFn(-50, -50, 2, 51, 51, () => 0), solids: solids.map((s, i) => ({ material: 'wood', ...s, id: i + 1 }) as Solid), zones: [], rivers: [], bounds: box3(-50, -10, -50, 50, 50, 50) } as unknown as Level);
+  const gateAt = (z: number): typeof room => tunnelHeadroom([{ ...gates[0], pos: { x: 0, y: 0, z } }])!;
+
+  it('a wall that pulls the lens in never pulls it into a beam, from on top or from the road, whatever the zoom', () => {
+    const one = gateAt(0);
+    let among = 0;
+    for (const up of [true, false]) for (const wall of [0.2, 0.3, 0.5, 0.7, 1, 2]) for (const pitch of up ? [0, 0.2, 0.41, 0.6, 0.75] : [-0.1, -0.25, -0.6, -1.2]) for (const zoom of [4, 6.5, 9, 12]) {
+      const physics = world({ box: box3(-6, 0, -wall - 1, 6, 14, -wall), material: 'stone' });
+      const cam = new ThirdPersonCamera(), f = { x: 0, y: up ? 4.76 : 0, z: 3 }, say = `${up ? 'top' : 'road'}, wall ${wall}, pitch ${pitch}, zoom ${zoom}`;
+      cam.pitch = pitch;
+      cam.distance = zoom;
+      cam.snap(f, 0);
+      for (let i = 0; i < 60; i++) {
+        cam.follow(f, 1 / 60, physics, { headroom: one });
+        const q = cam.position;
+        expect(q.z, say).toBeGreaterThan(-wall);
+        if (Math.abs(q.z) >= 0.4) continue;
+        among++;
+        if (up) expect(q.y, say).toBeGreaterThan(5.08 + 0.45);
+        else expect(q.y, say).toBeLessThan(3.02);
+      }
+    }
+    expect(among).toBeGreaterThan(1000);
+  });
+
+  it('a post that comes between them pulls the lens in without tilting the view', () => {
+    // under the gates, a post 1 m behind him for one second: the same direction from the lens to him, only nearer
+    const cam = new ThirdPersonCamera(), f = { x: 0, y: rise(20), z: 20 }, open = world(), post = world({ box: box3(-1.2, 0, 18.6, 0.3, 12, 19), material: 'wood' });
+    cam.snap(f, 0);
+    const tilt = (): number => Math.atan2(cam.position.y - cam.target.y, cam.target.z - cam.position.z);
+    for (let i = 0; i < 60; i++) cam.follow(f, 1 / 60, open, { headroom: room });
+    const was = tilt(), far = cam.target.z - cam.position.z;
+    cam.follow(f, 1 / 60, post, { headroom: room });
+    expect(cam.target.z - cam.position.z).toBeLessThan(far / 2);
+    expect(Math.abs(tilt() - was)).toBeLessThan(0.02);
+  });
+
+  it('looks past a solid beam only where it keeps clear of it: never without the gates, at another gate, or past more than a beam', () => {
+    const beam = { tag: 'torii-top', box: box3(-3, 4.4, -3.35, 3, 5.1, -2.65) };
+    const back = (headroom: typeof room | undefined, s: Partial<Solid>, passes?: (o: Solid) => boolean): number => {
+      const cam = new ThirdPersonCamera(), f = { x: 0, y: 3.5, z: 0 };
+      cam.pitch = 0;
+      cam.snap(f, 0);
+      cam.follow(f, 1 / 60, world(s), { headroom, passes });
+      return cam.target.z - cam.position.z;
+    };
+    expect(back(gateAt(-3), beam)).toBeCloseTo(6.5, 6);
+    expect(back(undefined, beam, cameraPasses)).toBeLessThan(3);
+    expect(back(gateAt(-20), beam, cameraPasses)).toBeLessThan(3);
+    expect(back(gateAt(-3), { ...beam, tag: 'torii-post' }, cameraPasses)).toBeLessThan(3);
+    expect(back(gateAt(-3), { ...beam, box: box3(-3, 0, -3.35, 3, 8, -2.65) }, cameraPasses)).toBeLessThan(3);
   });
 
   it('on top it keeps clear of the beams from above too, however he looks and zooms', () => {

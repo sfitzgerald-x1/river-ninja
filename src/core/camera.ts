@@ -44,6 +44,9 @@ export interface Headroom {
   drop(x: number, y: number, z: number, over: number): number;
   /** Height of (x, y, z) over the foot of the gates nearest to it. */
   above(x: number, y: number, z: number): number;
+  /** Is this solid one of the beams it keeps the lens clear of (tag 'torii-top', at one of its gates)? Then the camera looks
+   *  past it: stopping there too would throw the lens at his back whenever he climbs up or drops off. */
+  covers(s: Solid): boolean;
 }
 
 /** Widest tree trunk (m, across) the camera looks past. */
@@ -55,9 +58,6 @@ export const SLIM_TRUNK_M = 2;
  * (src/render/world/foliageFade.ts). Everything else, a bole over 2 m across included, still stops the camera.
  */
 export function cameraPasses(s: Solid): boolean {
-  // (the solid beams of the gates whose tops he runs along: `tunnelHeadroom` keeps the lens clear of them; stopping at them too
-  //  would throw it at his back whenever he climbs up or drops off)
-  if (s.tag === 'torii-top') return true;
   if (s.tag !== 'trunk' || s.material !== 'wood') return false;
   const { min, max } = s.box;
   return max.x - min.x <= SLIM_TRUNK_M && max.z - min.z <= SLIM_TRUNK_M;
@@ -113,7 +113,20 @@ export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
     const s = smoothstep(0, 1, over);
     return (Math.max(0, y - low / all) * (1 - s) - Math.max(0, high / all - y) * s) * most;
   };
-  return { near, drop, above };
+  const covers = (s: Solid): boolean => {
+    if (s.tag !== 'torii-top') return false;
+    const { min, max } = s.box;
+    return gates.some((g) => {
+      const k = g.half / GATE.half;
+      if (min.y < g.foot + GATE.beam * k - 0.05 || max.y > g.foot + (GATE.top + GATE.tips) * k + 0.05) return false;
+      // (all of it where the lens is kept wholly clear)
+      return [min.x, max.x].every((x) => [min.z, max.z].every((z) => {
+        const dx = x - g.x, dz = z - g.z;
+        return Math.hypot(Math.max(0, Math.abs(dx * g.c - dz * g.s) - g.half), dx * g.s + dz * g.c) <= UNDER.near;
+      }));
+    });
+  };
+  return { near, drop, above, covers };
 }
 
 export class ThirdPersonCamera implements CameraRig {
@@ -167,28 +180,39 @@ export class ThirdPersonCamera implements CameraRig {
     const target = { x: st.x + rx, y: st.y, z: st.z + rz };
     let dist = this.distance;
     const ideal = { x: target.x - fwd.x * dist, y: target.y - fwd.y * dist, z: target.z - fwd.z * dist };
+    const room = opts.headroom?.near(feet.x, feet.z) ? opts.headroom : null;
     let drop = 0;
-    if (opts.headroom && !opts.headroom.near(feet.x, feet.z)) this.over = null;
-    else if (opts.headroom) {
-      const up = opts.headroom.above(feet.x, feet.y, feet.z);
+    if (!room) this.over = null;
+    else {
+      const up = room.above(feet.x, feet.y, feet.z);
       this.onGates = up > (this.onGates ? OVER.off : OVER.on);
       const goal = this.onGates ? 1 : 0, step = dt / OVER.glide;
       this.over = this.over === null ? goal : clamp(goal, this.over - step, this.over + step);
-      drop = opts.headroom.drop(ideal.x, ideal.y, ideal.z, this.over);
+      drop = room.drop(ideal.x, ideal.y, ideal.z, this.over);
+      ideal.y -= drop;
     }
-    ideal.y -= drop;
+    const passes = room ? (s: Solid): boolean => room.covers(s) || !!opts.passes?.(s) : opts.passes;
     if (physics) {
-      const hit = physics.raycast(target, ideal, opts.passes);
+      const hit = physics.raycast(target, ideal, passes);
       if (hit) dist = Math.max(this.minDistance * 0.5, hit.t * dist - 0.3);
     }
     // pull in fast, ease out slow
     this.currentDist = dist < this.currentDist ? dist : damp(this.currentDist, dist, 4, dt);
     this.target = { x: target.x, y: target.y, z: target.z };
-    this.position = {
-      x: target.x - fwd.x * this.currentDist,
-      y: target.y - fwd.y * this.currentDist - (drop !== 0 ? (drop * this.currentDist) / this.distance : 0),
-      z: target.z - fwd.z * this.currentDist,
-    };
+    const eye = (d: number): Vec3 => ({ x: target.x - fwd.x * d, y: target.y - fwd.y * d, z: target.z - fwd.z * d });
+    this.position = eye(this.currentDist);
+    if (!room) return;
+    // a wall may have pulled the lens in: it stays on the line looked along above (so the view does not tilt), unless that leaves
+    // it among the beams where it really hangs; then it clears them there, and nothing solid may stand before it there either
+    for (let n = 0; ; n++) {
+      const line = (drop * this.currentDist) / this.distance, own = room.drop(this.position.x, this.position.y, this.position.z, this.over!);
+      this.position.y -= Math.max(line, own) * (1 - this.over!) + Math.min(line, own) * this.over!;
+      const hit = n < 3 ? physics?.raycast(target, this.position, passes) : null;
+      const d = hit ? Math.max(this.minDistance * 0.5, hit.t * this.currentDist - 0.3) : Infinity;
+      if (d >= this.currentDist) return;
+      this.currentDist = d;
+      this.position = eye(d);
+    }
   }
 
   /** Snap (no smoothing) — use on spawn / respawn. */
