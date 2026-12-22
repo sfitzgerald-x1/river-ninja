@@ -129,9 +129,10 @@ describe("the palace fortress's garrison (seed 1)", () => {
       const own = space.get(id)!.box, l = a.leash!, m = 1e-6;
       const c = L.barredGates?.find((q) => q.groups.includes(+g))?.court ?? (id === 'K5' ? { min: { ...own.min, x: GARDEN.moat.x0 }, max: own.max } : own);
       if (l.min.x < c.min.x - m || l.max.x > c.max.x + m || l.min.z < c.min.z - m || l.max.z > c.max.z + m) bad.push(`group ${g}: leash x ${l.min.x}…${l.max.x} z ${l.min.z}…${l.max.z} over its court x ${c.min.x}…${c.max.x} z ${c.min.z}…${c.max.z}`);
-      // (its trigger reaches every corner of the box: a last red killed from any edge of it raises them. 514's covers his doors' half
-      // on purpose, and 517's court has no gate to hold shut)
-      if (+g === 502 || +g === 507) for (const x of [l.min.x, l.max.x]) for (const z of [l.min.z, l.max.z]) {
+      // (its trigger reaches every corner of the box: a last red killed from any edge of it raises them. The forecourt's walls stand on
+      // its box's edges, so 514's is judged at the corners his body can reach, 0.35 m in; 517's court has no gate to hold shut)
+      const e = +g === 514 ? 0.35 : 0;
+      if (+g !== 517) for (const x of [l.min.x + e, l.max.x - e]) for (const z of [l.min.z + e, l.max.z - e]) {
         const d = Math.hypot(x - a.at.x, z - a.at.z);
         if (d > a.radius) bad.push(`group ${g}: its leash's corner (${x}, ${z}) is ${d.toFixed(1)} m from its trigger's centre, outside its ${a.radius} m`);
       }
