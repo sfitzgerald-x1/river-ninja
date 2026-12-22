@@ -45,7 +45,7 @@ for (const seed of SEEDS)
       for (const k of ['spawns', 'checkpoints', 'forts', 'paths'] as const) expect(b.on[k]).toEqual(b.off[k]);
       expect([...b.on.terrain.heights]).toEqual([...b.off.terrain.heights]);
       expect(legBudgetProblems(b.on)).toEqual(legBudgetProblems(b.off));
-      expect(trees.length).toBeGreaterThan(200);
+      expect(trees.length).toBeGreaterThan(150); // (the approved look: 160 … 169 on seeds 1–3)
       expect(trees.length).toBe(b.trunks.length);
     }, T);
 
@@ -121,6 +121,24 @@ for (const seed of SEEDS)
       expect(inIt(b.plants)).toEqual([]);
       const [gx, gz] = EMPRESS_WOODS.glade.at;
       console.log(`EMPRESS WOODS seed ${seed}: older maples in the lane to the glade: ${inIt(b.off.decor.filter((d) => (d.scale ?? 1) > 0.7 && Math.hypot(d.pos.x - gx, d.pos.z - gz) > 11)).join(', ') || 'none'}`);
+    }, T);
+
+    it('where the growth slows him something grows, and beside the road, the trail and the glade the ground is as open as it looks', () => {
+      const physics = new PhysicsWorld(b.on), ctx = { level: b.on, physics };
+      const green = b.on.decor.filter((d) => (d.kind === 'grass' || d.kind === 'maple' || d.kind === 'pine') && d.leg !== 4);
+      let deep = 0, bare = 0;
+      const slowed: string[] = [];
+      for (const a of EMPRESS_WOODS.areas) for (let x = a.x0 + 0.5; x < a.x1; x += 1) for (let z = a.z0 + 0.5; z < a.z1; z += 1) {
+        const y = physics.terrain.height(x, z);
+        const s = denseShare(denseDepth(ctx, { x, y, z }));
+        if (s > 0 && empressOpen(x, z, 1.5)) slowed.push(`(${x}, ${z})`);
+        if (s < 0.5 || physics.terrain.slopeDeg(x, z) > EMPRESS_WOODS.slope) continue;
+        deep++;
+        if (!green.some((d) => Math.abs(d.pos.x - x) < 3.4 && Math.abs(d.pos.z - z) < 3.4 && Math.hypot(d.pos.x - x, d.pos.z - z) < 3.4)) bare++;
+      }
+      console.log(`EMPRESS WOODS seed ${seed}: ${deep} m² slow him by half or more, ${((bare / deep) * 100).toFixed(1)} % of it with nothing growing within 3.4 m; slowed beside the open ground: ${slowed.length}`);
+      expect(slowed.slice(0, 8)).toEqual([]);
+      expect(bare / deep).toBeLessThan(0.08);
     }, T);
 
     it('the growth slows him where he stands in it, and at the top of a jump', () => {

@@ -53,10 +53,11 @@ export const EMPRESS_WOODS = {
   walls: 4,
   contain: 3,
   water: 1.2,
-  tree: { space: 3.7, clear: 2.1, scale: [0.95, 1.5] as const },
+  tree: { space: 3.7, clear: 2.1, gap: 1.45, scale: [0.95, 1.5] as const },
   /** `near`: within so many m of the road, the trail or the glade the shrubs are small (the camera stands among them) */
-  under: { step: 3.4, clear: 0.4, near: 7 },
-  growth: { above: 8.8, rise: 5, max: 34, floorMax: 60, edge: 0.6 },
+  under: { step: 3.4, clear: 0.4, near: 3 },
+  /** `edge`: it begins so many m from the open ground, where the large shrubs do: what slows and hides him is what he sees */
+  growth: { above: 8.8, rise: 5, max: 34, floorMax: 60, edge: 2 },
 } as const;
 
 /** m from a point to a line */
@@ -112,7 +113,7 @@ export function summerTree(P: Parts, x: number, z: number, look: ReturnType<type
 }
 
 /** THE WOOD's OWN TEST FOR A PLACE (den.ts plants by it too). `late`: what other late pieces plant near here (the gates' wood), which
- *  `ctx.ground` does not hold yet. `treeAt`: may a trunk stand here; `treeFits`: may a tree of this scale. The spacing between the new
+ *  `ctx.ground` does not hold yet. `treeAt`: may a trunk stand here; `treeFits`: may a tree of this look. The spacing between the new
  *  trees themselves (`tree.space`) is the caller's to keep */
 export function empressGround(ctx: JourneyCtx, late: readonly SolidSpec[] = []) {
   const W = EMPRESS_WOODS;
@@ -146,7 +147,8 @@ export function empressGround(ctx: JourneyCtx, late: readonly SolidSpec[] = []) 
   const inside = (x: number, z: number, m = 0) => W.areas.some((a) => x >= a.x0 && x <= a.x1 && z >= a.z0 && z <= a.z1) && !empressOpen(x, z, m) && settled(x, z) && h(x, z) < W.top && slope(x, z) < W.slope && toWater(x, z) > W.water;
   const edgeOfSight = [...W.sight, W.sight[0]];
   const treeAt = (x: number, z: number) => inside(x, z, 0.9) && !(toEdge(x, z) < W.contain + 0.6) && clearOf(x, z, W.tree.clear) && !(along(edgeOfSight, x, z) < W.crown);
-  const treeFits = (x: number, z: number, scale: number) => !inCrownLane(h, x, h(x, z), z, scale) && !(toCastle(x, z) < W.castle.far && h(x, z) + 1.8 > W.castle.top - W.castle.under);
+  // (the last: a body passes beside every trunk, however thick)
+  const treeFits = (x: number, z: number, { scale, seed }: { scale: number; seed: number }) => clearOf(x, z, (trunkBaseRadius('maple', scale, seed) as number) + W.tree.gap) && !inCrownLane(h, x, h(x, z), z, scale) && !(toCastle(x, z) < W.castle.far && h(x, z) + 1.8 > W.castle.top - W.castle.under);
   return { h, slope, whole, off, walls, toCastle, settled, clearOf, toWater, inside, treeAt, treeFits };
 }
 
@@ -174,7 +176,7 @@ export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] 
     const [x, z] = [mm(px), mm(pz)];
     if (tooNear(x, z, W.tree.space) || !treeAt(x, z)) continue;
     const look = summerLook(u);
-    if (!treeFits(x, z, look.scale)) continue;
+    if (!treeFits(x, z, look)) continue;
     const k = `${Math.floor(x / 6)},${Math.floor(z / 6)}`;
     cell.set(k, [...(cell.get(k) ?? []), [x, z]]);
     summerTree(P, x, z, look);

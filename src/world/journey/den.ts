@@ -146,7 +146,7 @@ export function journeyDen(ctx: JourneyCtx, late: readonly SolidSpec[] = []): Le
       for (let k = 0; k < n && !to; k++) {
         const a = turn + (Math.PI * 2 * k) / n;
         const q: P2 = [r3(d.pos.x + m * Math.sin(a)), r3(d.pos.z + m * Math.cos(a))];
-        if (wood.every((p) => apart(p, q) >= W.tree.space) && G.treeAt(...q) && G.treeFits(...q, look.scale)) to = q;
+        if (wood.every((p) => apart(p, q) >= W.tree.space) && G.treeAt(...q) && G.treeFits(...q, look)) to = q;
       }
     }
     if (!to) { noPlace.push(d.id); continue; }
@@ -171,7 +171,7 @@ export function journeyDen(ctx: JourneyCtx, late: readonly SolidSpec[] = []): Le
       const look = summerLook([rng.next(), rng.next(), rng.next()]);
       if (!G.inside(...q, 0.9)) continue;
       const room = roomAt(q);
-      if (room < D.meadow.space || !G.treeAt(...q) || !G.treeFits(...q, look.scale)) continue;
+      if (room < D.meadow.space || !G.treeAt(...q) || !G.treeFits(...q, look)) continue;
       open.push({ q, look, room, path: paths.some((l) => along(l, ...q) <= D.meadow.path) });
     }
   const more: { x: number; z: number; room: number }[] = [];
