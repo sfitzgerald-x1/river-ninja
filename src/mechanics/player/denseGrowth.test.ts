@@ -195,12 +195,13 @@ describe('dense growth slows him', () => {
   const at = (w: ReturnType<typeof world>, x: number, z: number, yaw = 0, y = 0) => { w.p.respawn({ x, y, z }, w.sim.context(emptyInput(), FIXED_DT)); (w.p.body as unknown as { yaw: number }).yaw = yaw; };
   const limit = (p: Player) => (p.body as unknown as { denseV: number }).denseV;
   it('PHASE is judged where it is launched: the very first tick at full depth, and the first tick over the edge', () => {
-    const w = world('dense', true);
+    let w = world('dense', true);
     /** Presses Phase every tick; each step's length and time. */
     const press = (ticks: number) => { const out: { d: number; t: number }[] = []; for (let k = 0; k < ticks; k++) { const x = w.p.pos.x, z = w.p.pos.z; w.sim.step(inp({ yaw: Math.PI / 2, down: ['forward', PH], pressed: [PH] }), FIXED_DT); const d = Math.hypot(w.p.pos.x - x, w.p.pos.z - z); if (d > 1) out.push({ d, t: k * FIXED_DT }); } return out; };
-    at(w, -18, 30, Math.PI / 2); // (no step before the press: he has just been placed there)
+    at(w, -12, 30, Math.PI / 2); // (8 m from the nearest side; no step before the press: he has just been placed there)
     const deep = press(260);
     // walking in over the edge: the press comes on the first tick after his feet are inside
+    w = world('dense', true); // (a new player: the half second between two steps is not running)
     at(w, -10, -0.6);
     let n = 0;
     while (w.p.pos.z <= 0 && n++ < 120) w.sim.step(inp({ down: ['forward'] }), FIXED_DT);
@@ -260,8 +261,9 @@ describe('dense growth slows him', () => {
   });
   it('on SLOPING ground, up and down: the same limits along the ground plane, Phase included', () => {
     const w = world('dense', true, (L) => { L.terrain = terrainFromFn(-30, -40, 2, 31, 101, (_x, z) => 0.3 * z); L.zones[0].box.min.y = -20; L.zones[0].box.max.y = 60; });
-    const v = (yaw: number, down: Action[]) => { at(w, 0, 40, yaw, 12); for (let k = 0; k < 120; k++) { w.sim.step(inp({ yaw, down }), FIXED_DT); expect(speed(w.p)).toBeLessThanOrEqual(CAP + 1e-6); } return speed(w.p); };
-    const up = v(0, ['forward', 'sprint']), dn = v(Math.PI, ['forward', 'sprint']), sneak = v(0, ['forward', 'sneak']);
+    const v = (yaw: number, down: Action[], ticks = 120) => { at(w, 0, 40, yaw, 12); for (let k = 0; k < ticks; k++) { w.sim.step(inp({ yaw, down }), FIXED_DT); expect(speed(w.p)).toBeLessThanOrEqual(CAP + 1e-6); } return speed(w.p); };
+    // (the sneak's own limit eases in with a time constant of 0.4 s: 7 s leaves nothing of it)
+    const up = v(0, ['forward', 'sprint']), dn = v(Math.PI, ['forward', 'sprint']), sneak = v(0, ['forward', 'sneak'], 420);
     at(w, 0, 40, 0, 12);
     const z0 = w.p.pos.z;
     w.sim.step(inp({ down: ['forward', PH], pressed: [PH] }), FIXED_DT);

@@ -2190,8 +2190,9 @@ export class Motor implements MotorView {
   private densePhaseAt = 0;
   /** Seconds since the last Phase step begun in the growth. */
   private sinceDensePhase = Infinity;
-  /** The ceiling of a sprint he carried in from outside, fading to his run (0: none — a sprint never starts in here). It
-   *  goes on fading through a brief exit: only LOCAL.denseSprintEarn of real sprinting in the clear earns a new one. */
+  /** The ceiling of a sprint he carried in from outside, fading to his run (0: none — a sprint never starts in here). It is
+   *  for that one stay: only LOCAL.denseSprintEarn of real sprinting in the clear earns the next, so weaving over the edge
+   *  keeps none. */
   private denseSprint = 0;
   /** Seconds he has now been sprinting in the clear (a dash with the sprint key pressed at its end is not a sprint). */
   private clearSprint = 0;
@@ -2202,7 +2203,7 @@ export class Motor implements MotorView {
     const run = MOVE.runSpeed;
     const speed = this.speedXZ();
     if (at > 0) {
-      if (was === 0 && this.clearSprint >= LOCAL.denseSprintEarn) this.denseSprint = clamp(speed, run, MOVE.sprintSpeed);
+      if (was === 0) this.denseSprint = this.clearSprint >= LOCAL.denseSprintEarn ? clamp(speed, run, MOVE.sprintSpeed) : 0;
       this.clearSprint = 0;
     } else if (!this.sprintHeld || speed <= run) this.clearSprint = 0;
     else if (this.mode !== 'dodge' && this.mode !== 'airDash') this.clearSprint += dt;
