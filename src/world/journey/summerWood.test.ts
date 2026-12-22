@@ -88,7 +88,7 @@ for (const seed of [1, 8])
       const gaps = stones.slice(1).map((q, k) => Math.hypot(q.box.min.x - stones[k].box.min.x, q.box.min.z - stones[k].box.min.z));
       const banks = [treads[0], treads[treads.length - 1]].flatMap((q, k) => [1.5, 3, 4.5].map((z) => q.box.max.y - sim.physics.terrainHeight(k ? q.box.max.x + 0.1 : q.box.min.x - 0.1, z)));
       console.log(`SUMMER WOOD crossings, seed ${seed}: ${stones.length} stones, widest spacing ${Math.max(...gaps).toFixed(2)} m, tops ${Math.min(...stones.map((q) => q.box.max.y)).toFixed(2)}..${Math.max(...stones.map((q) => q.box.max.y)).toFixed(2)}; footbridge ${treads.length} treads, highest step ${Math.max(...steps).toFixed(3)} m, at the ends ${banks.map((v) => v.toFixed(2)).join(' ')}, top ${Math.max(...treads.map((q) => q.box.max.y)).toFixed(2)}; far bank ${trunks.filter((q) => q.x > -30 && q.z < 82 && q.x > -4 - q.z * 0.33).length} trunks`);
-      expect(Math.max(...gaps)).toBeLessThan(1.7);
+      expect(Math.max(...gaps)).toBeLessThan(2.1); // (centre to centre: at most 0.6 m of water, he runs across without a jump)
       expect(Math.max(...stones.map((q) => q.box.max.y))).toBeLessThan(24.5);
       // THE FOOTBRIDGE: no step at either end, none on it, and the path runs straight on past both ends
       expect(treads.length).toBe(29);
@@ -97,7 +97,7 @@ for (const seed of [1, 8])
       expect(Math.max(...banks.map(Math.abs))).toBeLessThan(0.12);
       expect(Math.max(...steps)).toBeLessThan(0.12);
       expect(LEFT_PATH.filter(([x, z]) => x > -18 && x < 0.3 && z > 0 && z < 8).every(([, z]) => z === 3)).toBe(true);
-      expect(zones.length).toBe(SUMMER_WOOD_DENSE.length + SUMMER_WOOD.reeds.beds.length);
+      expect(zones.length).toBe(SUMMER_WOOD_DENSE.length + SUMMER_WOOD.reeds.beds.length + (SUMMER_WOOD.meadow.on ? SUMMER_WOOD.meadow.dense.length : 0));
       expect(trunks.length).toBeGreaterThan(120);
       expect(tight).toEqual([]);
       expect(onRoad).toEqual([]);

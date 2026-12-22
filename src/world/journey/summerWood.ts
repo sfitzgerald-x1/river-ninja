@@ -49,6 +49,9 @@ export const SUMMER_WOOD = {
   bank: 0.6,
   /** the far bank's wood: from its shore to the foot of the hill [z, x], south of the town's wall, on ground no higher than `top` */
   far: { z1: 81.5, top: 28, hill: [[-12, 27], [0, 28], [10, 24], [20, 20], [30, 19], [40, 20], [46, 24], [52, 30], [58, 34], [64, 42], [70, 50], [76, 54], [82, 56]] },
+  /** THE MEADOW south of it, left of the footbridge [x0, z0, x1, z1]: planted like the rest (the user: "as many trees"). Its own seed:
+   *  switching it off moves no other tree; its slow ground is `dense` */
+  meadow: { on: true as boolean, box: [1, -42, 28, -12], dense: [[1, -42, 28, -24], [1, -26, 28, -11]] },
   /** its dead end, with a find: one more shuriken for the rest of the run (the user, 2026-12-22); the pickup lies at its last point */
   find: [[5, 59], [16, 63], [28, 66], [38, 71]],
   /** THE FOOTBRIDGE (the user: "make sure the bridge aligns with both sides of the path and looks stylish"): along z 3, the path dead
@@ -56,7 +59,7 @@ export const SUMMER_WOOD = {
    *  treads. Railings and posts stand outside the deck and are slide-off. Its drawing reads the solids (`fork-bridge-*`) */
   bridge: { x: [-16.5, -2], z: 3, width: 3.2, crown: 0.6, tread: 0.5, thick: 0.35, rail: { off: 0.1, thick: 0.2, h: 0.9 }, post: { side: 0.3, h: 1.5 } },
   /** the stones up the river: radius, spacing, height over the water */
-  stones: { r: 0.8, every: 1.35, over: 0.25, z0: 70 },
+  stones: { r: 0.75, every: 1.95, over: 0.25, z0: 70 }, // (45 cm of water between two: less than his footing, he sprints across)
   /** a lantern at the mouth of each path */
   lamps: [[-32.6, -5.6], [-25.2, -12]],
   /** clearings [x, z, radius]: the three camps, the two shrines */
@@ -177,7 +180,9 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   const farShore = (z: number) => across(z, 1);
   const near = (x: number, z: number) => woodAt(x, z) && x < shore(z) - W.bank;
   const far = (x: number, z: number) => farWoodAt(x, z) && x > farShore(z) + W.bank && th(x, z) < W.far.top;
-  const grows = (x: number, z: number) => near(x, z) || far(x, z);
+  const M = W.meadow;
+  const meadow = (x: number, z: number) => M.on && x > M.box[0] && z > M.box[1] && x < M.box[2] && z < M.box[3] && th(x, z) < W.far.top;
+  const grows = (x: number, z: number) => near(x, z) || far(x, z) || meadow(x, z);
   const wet = (x: number, z: number, m: number) => [[0, 0], [m, 0], [-m, 0], [0, m], [0, -m]].some(([dx, dz]) => !!phys.waterAt(x + dx, z + dz));
   const off = (x: number, z: number) => Math.min(segD(x, z, OUTSIDE), segD(x, z, LEFT_PATH));
   const hides = (x: number, z: number) => {
@@ -185,14 +190,14 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     return a > W.sight.a0 && a < W.sight.a1 && x < W.sight.x1;
   };
   const slope = (x: number, z: number) => (Math.atan(Math.hypot(th(x + 1, z) - th(x - 1, z), th(x, z + 1) - th(x, z - 1)) / 2) * 180) / Math.PI;
-  const solids = [...ctx.ground.solids, ...town.solids].filter((s) => s.box.max.x > -95 && s.box.min.x < 62 && s.box.max.z > -25 && s.box.min.z < 150);
+  const solids = [...ctx.ground.solids, ...town.solids].filter((s) => s.box.max.x > -95 && s.box.min.x < 62 && s.box.max.z > -45 && s.box.min.z < 150);
 
   // ---- the trees: thrown over the plan alone, in an order drawn from the seed; then each is kept or dropped on its own ground
   const throws: { x: number; z: number; k: number; seed: number; b: number }[] = [];
-  for (const [salt, x0, x1, z1, here] of [[0x50a3e, -73, -10, W.z1, near], [0x71c5b, -34, 58, W.far.z1, far]] as const) {
+  for (const [salt, x0, x1, z0, z1, here] of [[0x50a3e, -73, -10, W.z0, W.z1, near], [0x71c5b, -34, 58, W.z0, W.far.z1, far], [0x3d2f7, M.box[0], M.box[2], M.box[1], M.box[3], meadow]] as const) {
    const rng = new Rng((Math.imul(ctx.seed, 73856093) ^ salt) >>> 0 || 1);
    const from = throws.length;
-   for (let z = W.z0; z < z1; z += 0.9)
+   for (let z: number = z0; z < z1; z += 0.9)
     for (let x = x0; x < x1; x += 0.9) {
       const t = { x: r3(x + rng.range(0, 0.9)), z: r3(z + rng.range(0, 0.9)), k: rng.next(), seed: rng.int(1, 1 << 30), b: rng.next() };
       if (here(t.x, t.z) && off(t.x, t.z) > W.tree.road && !hides(t.x, t.z)) throws.push(t);
@@ -211,13 +216,13 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     if (slope(x, z) > W.tree.slope || wet(x, z, W.tree.water)) continue;
     if (solids.some((s) => Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < W.tree.gap + r)) continue;
     const y = th(x, z);
-    P.decor('maple', x, z, { y, scale, seed, yaw: r3(t.b * Math.PI * 2), tag: 'summer' });
+    P.decor('maple', x, z, { y, scale, seed, yaw: r3(t.b * Math.PI * 2), tag: 'summer summer-wood' }); // (a list of words: World Art draws `summer-wood` with its two light crowns)
     Object.assign(P.solid(box3(x - r, y - 0.6, z - r, x + r, y + TRUNK_COLUMN_HEIGHT, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' }), { climbable: false, slideTop: true });
   }
 
   // ---- the undergrowth (drawn only): bushes and ferns; beside the road ferns alone, so the way ahead reads
   const C = W.under.cell;
-  for (let j = Math.floor(W.z0 / C); j * C < W.z1; j++)
+  for (let j = Math.floor((M.on ? M.box[1] : W.z0) / C); j * C < W.z1; j++)
     for (let i = Math.floor(-73 / C); i * C < 58; i++) {
       const q = new Rng((Math.imul(ctx.seed, 73856093) ^ Math.imul(i * 7 + 7919, 19349663) ^ Math.imul(j, 83492791)) >>> 0 || 1);
       const x = r3((i + q.next()) * C);
@@ -306,7 +311,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
 
   // ---- the slow ground
   const rocks = solids.filter((s) => s.material === 'rock' && s.tag !== 'stepping-stone');
-  for (const [x0, z0, x1, z1] of [...SUMMER_WOOD_DENSE, ...beds]) {
+  for (const [x0, z0, x1, z1] of [...SUMMER_WOOD_DENSE, ...(M.on ? M.dense : []), ...beds]) {
     const g = P.range(x0, z0, x1, z1);
     const top = rocks.reduce((m, s) => (s.box.max.x > x0 - 1 && s.box.min.x < x1 + 1 && s.box.max.z > z0 - 1 && s.box.min.z < z1 + 1 ? Math.max(m, s.box.max.y + W.top.rock) : m), g.max + W.top.ground);
     P.out.zones.push({ kind: 'thicket', box: box3(x0, r3(g.min - 1), z0, x1, r3(top), z1), tag: 'summer-wood', dense: true });
