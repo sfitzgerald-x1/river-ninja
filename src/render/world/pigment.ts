@@ -277,6 +277,27 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #endif
         #ifdef WALKING_PATHS
           uniform sampler2D pathMap;
+          #ifdef GATE_BORDERS
+            uniform vec4 bridgeAxis, bridgeEdges;
+            // Four dressed blocks per verge. Paint straight on the existing
+            // terrain triangles: the border cannot float or form a step.
+            vec3 vergeStones(vec3 base,vec2 xz,float grain) {
+              vec2 d=xz-bridgeAxis.xy, axis=bridgeAxis.zw;
+              float along=dot(d,axis), run=abs(along)-bridgeEdges.x;
+              float crossRoad=dot(d,vec2(axis.y,-axis.x));
+              if(run<0. || run>2. || abs(crossRoad)>2.) return base;
+              float bend=along<0.?bridgeEdges.z:bridgeEdges.w;
+              float side=abs(crossRoad-bend*run*.5);
+              float centre=mix(bridgeEdges.y-.15,1.23,run*.5);
+              float edge=.15-abs(side-centre);
+              float joint=.25-abs(mod(run,.5)-.25);
+              float cut=min(edge,joint)+grain*.01;
+              float light=smoothstep(.007,.026,cut)*(1.-smoothstep(.026,.047,cut));
+              float shade=.77+.15*mod(floor(run*2.),2.)+.32*grain+.19*light;
+              vec3 granite=mix(vec3(.074,.066,.061),vec3(.61,.575,.47)*shade,smoothstep(.006,.018,cut));
+              return mix(base,granite,smoothstep(-.009,.0,edge));
+            }
+          #endif
           // Staggered flags with chipped joints, a pale lip and diluted ink
           // in the recess. Fade the mortar before it becomes subpixel.
           vec3 flagstones(vec2 xz,vec2 tooth,float grain) {
@@ -436,6 +457,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             flags*=1.-mortar*vec3(.23,.26,.41)*(.69+.72*stain);
             vec3 surface=mix(clay,flags,smoothstep(.04,.51,track.g));
             col=mix(col,surface,mask);
+            #ifdef GATE_BORDERS
+              col=vergeStones(col,p.xz,grain);
+            #endif
             #ifdef TOLL
               // Keep the ochre line continuous through the dark reeds. Let
               // the track dissolve once more on the sunlit far bank.

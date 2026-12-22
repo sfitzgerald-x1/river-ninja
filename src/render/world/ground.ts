@@ -296,8 +296,9 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
       const along = x*dx+z*dz, side = Math.abs(x*dz-z*dx)-deck.width/2;
       const inward = Math.min(along,span-along);
       // Cover every triangle touching the seam (.125 m pitch diagonal).
-      // Beyond the first board only cut high spots; keep the low bank.
-      const sill = a.y + (b.y-a.y)*along/span - .014;
+      // The seam lies on the same plane as the end of the bridge. Pitch
+      // the soil slightly under the sill so the two faces never coincide.
+      const sill = a.y + (b.y-a.y)*along/span - T.MathUtils.clamp(.04*inward,-.007,.014);
       const offset = Math.max(side, -inward, inward > 0 && positions[j+1] < sill ? inward : 0);
       positions[j+1] = T.MathUtils.lerp(sill,positions[j+1],T.MathUtils.smoothstep(offset,.18,.75));
     }

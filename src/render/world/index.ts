@@ -11,6 +11,7 @@ import { contact } from './contact';
 import { cemetery, cemeterySolids } from './cemetery';
 import { shrineFog } from './cemetery/fog';
 import { WalkingPaths } from './paths';
+import { bridgeBorders } from './gateBridge';
 import { caneBarrier } from './forestLoop';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
@@ -148,6 +149,11 @@ export class InkWorldRenderer implements WorldRenderer {
     if (pathMap) {
       wash.defines.WALKING_PATHS = 1;
       wash.uniforms.pathMap = { value: pathMap };
+      if (crossing) {
+        wash.defines.GATE_BORDERS = 1;
+        const paving = level.paths?.find(p => p.id === 'thousand-gates-paving');
+        Object.assign(wash.uniforms, bridgeBorders(crossing.deck, paving));
+      }
     }
     const toll=tollCrossing(level);
     if(toll) {
@@ -156,7 +162,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const scarps = escarpments(level, paths);
     const cherry=level.decor.find(d=>d.kind==='blossom' && d.tag==='snow-sakura');
-    const floor = ground(level.terrain, wash, level.solids, pathMap ? level.rivers : undefined, scarps.mask,
+    const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, scarps.mask,
       mountainLeg ? cherry?.pos : undefined, crossing?.deck);
     if(floor.geometry.hasAttribute('ice')) {
       wash.defines.LAKE_ICE=1;
