@@ -91,8 +91,8 @@ export const SAKURA_MAZE = {
     sides: [[70.0, -74.0, 75.6, -72.6, 5.6, 9.0], [70.0, -72.6, 75.6, -71.2, 5.6, 9.0], [70.0, -68.8, 71.5, -67.4, 5.6, 9.0], [70.0, -67.4, 75.6, -66.0, 5.6, 9.0]] as B6[],
     /** they hide the mouth from the clearing; the way in is round their north end */
     boulders: [[66.4, -74.6, 67.6, -67.6, 5.8, 8.3], [67.6, -74.6, 70.2, -73.2, 5.8, 8.3]] as B6[],
-    /** the find, on a stone of its own: its middle, the stone's side, and its height over the ground under it */
-    find: { id: 9301, at: [73.4, -68.6] as P2, side: 0.5, high: 0.5 },
+    /** the find, spring's of the four hidden shurikens (701 to 704, fixed for good: runs save them), on a stone of its own: its middle, the stone's side, and its height over the ground under it */
+    find: { id: 701, at: [73.4, -68.6] as P2, side: 0.5, high: 0.5 },
     /** drawn only (an artist's, by its tag), `up` over the floor */
     candle: { at: [70.7, -70.8] as P2, up: 0.5 },
     /** (its bends are tight: between boulder and cave there are 2.4 m, and it keeps to their middle) */
