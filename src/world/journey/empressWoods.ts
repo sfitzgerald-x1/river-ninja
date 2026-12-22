@@ -5,18 +5,21 @@
 // trail from the torii along the east bank; and at its end a round glade (`glade`), where his den comes (den.ts, later).
 //
 // Planting only, as behind the bandit camp (campWoods.ts): no enemy, no ground change, nothing already there moved or cleared. A tree's
-// trunk is a round solid nobody can stand on or climb. Applied last (`late`), so no id moves.
+// trunk is a round solid nobody can stand on or climb. Applied late, after the gates' and the camp's woods: no id on the legs moves.
+// Every plant draws from numbers of its own, so one more or fewer (a ground edit under it) never shifts the others.
 import { box3, Rng } from '../../core/math';
 import { trunkBaseRadius } from '../trunks';
 import { denseCover } from './denseCover';
 import { Parts } from './kit';
-import type { JourneyCtx, LegStructures } from './types';
+import type { JourneyCtx, LegStructures, SolidSpec } from './types';
 
 type P2 = readonly [number, number];
 type Rect = { x0: number; z0: number; x1: number; z1: number };
 const mm = (v: number) => Math.round(v * 1000) / 1000;
 
 export const EMPRESS_WOODS_ON = { on: true };
+/** her trees' decor tag: World Art's light summer crowns (`summer summer-wood`), and this wood's own name for its tests */
+export const EMPRESS_WOODS_TAG = 'summer summer-wood empress-woods';
 
 export const EMPRESS_WOODS = {
   /** the three pieces of ground (the river and her walls part them) */
@@ -28,8 +31,9 @@ export const EMPRESS_WOODS = {
   /** the meadow's own level and the lower slopes: nothing on the rocks over her walls (the thousand gates' ground begins there) */
   top: 37,
   slope: 46,
-  /** her first sight, kept open: from the road before the torii to her whole front */
-  sight: [[-32, 183], [-47, 214], [7, 214], [-11, 183]] as P2[],
+  /** her first sight, kept open from the CAMERA behind him on the road before the torii to her whole front; no crown reaches in */
+  sight: [[-42, 164], [-49, 214], [10, 214], [2, 164]] as P2[],
+  crown: 3.5,
   road: { clear: 4.2, lines: [[[-28, 150], [-31, 160], [-33, 166], [-33, 172], [-30, 175], [-30, 186], [-26, 188], [-21, 189], [-20, 192], [-20, 216]]] as P2[][] },
   /** the trail to the glade, one body wide with room beside it */
   trail: { clear: 2.4, line: [[-20, 192], [-4, 191.5], [5, 193], [16, 201], [27, 211], [36, 220], [45, 229], [52, 237]] as P2[] },
@@ -39,7 +43,7 @@ export const EMPRESS_WOODS = {
   contain: 3,
   water: 1.2,
   tree: { space: 3.7, clear: 2.1, scale: [0.95, 1.5] as const },
-  under: { step: 2.3, clear: 0.4 },
+  under: { step: 3.4, clear: 0.4 },
   growth: { above: 8.8, rise: 5, max: 34, floorMax: 60, edge: 0.6 },
 } as const;
 
@@ -66,7 +70,8 @@ export function empressOpen(x: number, z: number, m = 0): boolean {
     || Math.hypot(x - W.glade.at[0], z - W.glade.at[1]) < W.glade.r + m || Math.hypot(x - W.shrine.at[0], z - W.shrine.at[1]) < W.shrine.clear + m;
 }
 
-export function journeyEmpressWoods(ctx: JourneyCtx): LegStructures {
+/** `late`: what other late pieces plant near here (the gates' wood), which `ctx.ground` does not hold yet */
+export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] = []): LegStructures {
   const W = EMPRESS_WOODS;
   const P = new Parts(ctx.terrain, 2, 0);
   const h = (x: number, z: number) => P.hf.height(x, z);
@@ -74,7 +79,7 @@ export function journeyEmpressWoods(ctx: JourneyCtx): LegStructures {
   const rng = new Rng(ctx.seed * 7727 + 41);
   const whole = { x0: Math.min(...W.areas.map((a) => a.x0)), z0: Math.min(...W.areas.map((a) => a.z0)), x1: Math.max(...W.areas.map((a) => a.x1)), z1: Math.max(...W.areas.map((a) => a.z1)) };
   const near = (b: { min: { x: number; z: number }; max: { x: number; z: number } }, m: number) => b.max.x > whole.x0 - m && b.min.x < whole.x1 + m && b.max.z > whole.z0 - m && b.min.z < whole.z1 + m;
-  const solids = ctx.ground.solids.filter((s) => near(s.box, 6));
+  const solids = [...ctx.ground.solids, ...late].filter((s) => near(s.box, 6));
   const off = (s: (typeof solids)[number], x: number, z: number) => Math.hypot(Math.max(s.box.min.x - x, 0, x - s.box.max.x), Math.max(s.box.min.z - z, 0, z - s.box.max.z));
   const walls = solids.filter((s) => s.tag !== 'trunk' && s.material !== 'rock' && s.box.max.y - s.box.min.y > 5);
   const clearOf = (x: number, z: number, m: number) => solids.every((s) => off(s, x, z) > m) && walls.every((s) => off(s, x, z) > W.walls);
@@ -95,10 +100,11 @@ export function journeyEmpressWoods(ctx: JourneyCtx): LegStructures {
     return Math.min(containD[r * g.cols + c], containD[r * g.cols + c + 1], containD[(r + 1) * g.cols + c], containD[(r + 1) * g.cols + c + 1]);
   };
   const inside = (x: number, z: number, m = 0) => W.areas.some((a) => x >= a.x0 && x <= a.x1 && z >= a.z0 && z <= a.z1) && !empressOpen(x, z, m) && h(x, z) < W.top && slope(x, z) < W.slope && toWater(x, z) > W.water;
-  const points = (step: number): P2[] => {
-    const out: [number, number, number][] = [];
-    for (let z = whole.z0; z < whole.z1; z += step) for (let x = whole.x0; x < whole.x1; x += step) out.push([x + rng.range(0, step), z + rng.range(0, step), rng.next()]);
-    return out.sort((a, b) => a[2] - b[2]).map(([x, z]) => [x, z] as const);
+  // (each with its own four numbers, 0 … 1)
+  const points = (step: number): [number, number, number[]][] => {
+    const out: [number, number, number, number[]][] = [];
+    for (let z = whole.z0; z < whole.z1; z += step) for (let x = whole.x0; x < whole.x1; x += step) out.push([x + rng.range(0, step), z + rng.range(0, step), rng.next(), [rng.next(), rng.next(), rng.next(), rng.next()]]);
+    return out.sort((a, b) => a[2] - b[2]).map(([x, z, , u]) => [x, z, u]);
   };
   const cell = new Map<string, P2[]>();
   const tooNear = (x: number, z: number, m: number): boolean => {
@@ -107,22 +113,26 @@ export function journeyEmpressWoods(ctx: JourneyCtx): LegStructures {
     return false;
   };
 
+  const lerp = ([a, b]: readonly [number, number], t: number) => mm(a + (b - a) * t);
+  const seedOf = (t: number) => 1 + Math.floor(t * ((1 << 30) - 1));
+  const edgeOfSight = [...W.sight, W.sight[0]];
+
   // the summer trees
-  for (const [px, pz] of points(1.3)) {
+  for (const [px, pz, u] of points(1.3)) {
     const [x, z] = [mm(px), mm(pz)];
-    if (!inside(x, z, 0.9) || tooNear(x, z, W.tree.space) || toEdge(x, z) < W.contain + 0.6 || !clearOf(x, z, W.tree.clear)) continue;
-    const scale = mm(rng.range(...W.tree.scale)), seed = rng.int(1, 1 << 30), y = h(x, z);
+    if (!inside(x, z, 0.9) || tooNear(x, z, W.tree.space) || toEdge(x, z) < W.contain + 0.6 || !clearOf(x, z, W.tree.clear) || along(edgeOfSight, x, z) < W.crown) continue;
+    const scale = lerp(W.tree.scale, u[0]), seed = seedOf(u[1]), y = h(x, z);
     const r = trunkBaseRadius('maple', scale, seed) as number;
     const k = `${Math.floor(x / 6)},${Math.floor(z / 6)}`;
     cell.set(k, [...(cell.get(k) ?? []), [x, z]]);
-    P.decor('maple', x, z, { y, scale, seed, yaw: rng.range(0, Math.PI * 2), tag: 'summer summer-wood' });
+    P.decor('maple', x, z, { y, scale, seed, yaw: u[2] * Math.PI * 2, tag: EMPRESS_WOODS_TAG });
     Object.assign(P.solid(box3(x - r, y - 0.6, z - r, x + r, y + 1.8, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' }), { climbable: false, slideTop: true });
   }
   // the undergrowth
-  for (const [x, z] of points(W.under.step)) {
+  for (const [x, z, u] of points(W.under.step)) {
     if (!inside(x, z) || !clearOf(x, z, W.under.clear)) continue;
-    const shrub = rng.chance(0.5);
-    P.decor('grass', x, z, { scale: shrub ? rng.range(1.5, 2.6) : rng.range(0.9, 1.5), seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag: shrub ? 'shrub' : 'fern' });
+    const shrub = u[3] < 0.55;
+    P.decor('grass', x, z, { scale: lerp(shrub ? [2, 3.3] : [1.2, 1.9], u[0]), seed: seedOf(u[1]), yaw: u[2] * Math.PI * 2, tag: shrub ? 'shrub' : 'fern' });
   }
   // the dense growth (denseCover.ts), piece by piece
   for (const a of W.areas) {

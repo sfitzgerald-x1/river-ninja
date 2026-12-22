@@ -7,7 +7,8 @@ import { PhysicsWorld } from '../../core/physics';
 import { denseDepth, denseShare } from '../../mechanics/shared/growth';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { legBudgetProblems } from '../relief';
-import { EMPRESS_WOODS, EMPRESS_WOODS_ON, empressOpen } from './empressWoods';
+import { EMPRESS_WOODS, EMPRESS_WOODS_ON, EMPRESS_WOODS_TAG, empressOpen } from './empressWoods';
+import { lateFaults, lateOwn, within, without } from './latePieces.testkit';
 import { longForm } from './mode';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
@@ -22,7 +23,10 @@ function build(seed: number) {
   try { off = buildJourney(seed); } finally { EMPRESS_WOODS_ON.on = true; }
   const t0 = performance.now();
   const on = buildJourney(seed);
-  return { off, on, ms: performance.now() - t0, trunks: on.solids.slice(off.solids.length), plants: on.decor.slice(off.decor.length), growth: on.zones.slice(off.zones.length) };
+  const ms = performance.now() - t0;
+  // (its own pieces by the ids it was given: the stream bridge's are built after it)
+  const own = lateOwn(on, (q) => q.decor.some((d) => d.tag === EMPRESS_WOODS_TAG), 'empress woods');
+  return { off, on, ms, own, trunks: on.solids.filter((q) => within(q, own.solids)), plants: on.decor.filter((q) => within(q, own.decor)), growth: on.zones.filter((q) => within(q, own.zones)) };
 }
 
 for (const seed of SEEDS)
@@ -34,9 +38,10 @@ for (const seed of SEEDS)
       const trees = b.plants.filter((d) => d.kind === 'maple');
       const leg2 = (l: Level) => `${l.decor.filter((d) => d.leg === 2).length} decor, ${l.solids.filter((s) => s.leg === 2).length} solids, ${l.zones.filter((z) => z.leg === 2).length} zones`;
       console.log(`EMPRESS WOODS seed ${seed}: ${trees.length} summer trees, ${b.plants.length - trees.length} undergrowth, ${b.growth.length} zones; leg 2: ${leg2(b.off)} → ${leg2(b.on)}; the whole journey builds in ${b.ms.toFixed(0)} ms`);
-      expect(b.on.solids.slice(0, b.off.solids.length)).toEqual(b.off.solids);
-      expect(b.on.decor.slice(0, b.off.decor.length)).toEqual(b.off.decor);
-      expect(b.on.zones.slice(0, b.off.zones.length)).toEqual(b.off.zones);
+      expect(without(b.on.solids, b.own.solids)).toEqual(b.off.solids);
+      expect(without(b.on.decor, b.own.decor)).toEqual(b.off.decor);
+      expect(without(b.on.zones, b.own.zones)).toEqual(b.off.zones);
+      expect(lateFaults(b.on, b.own)).toEqual([]);
       for (const k of ['spawns', 'checkpoints', 'forts', 'paths'] as const) expect(b.on[k]).toEqual(b.off[k]);
       expect([...b.on.terrain.heights]).toEqual([...b.off.terrain.heights]);
       expect(legBudgetProblems(b.on)).toEqual(legBudgetProblems(b.off));
@@ -89,6 +94,25 @@ for (const seed of SEEDS)
         const near = b.plants.filter((d) => d.kind === 'maple' && d.pos.z > z && d.pos.z < at.z).map((d) => { const t = (d.pos.z - z) / (at.z - z); return { d, off: Math.abs(x + (at.x - x) * t - d.pos.x) }; }).filter((q) => q.off < 6);
         expect(near.map((q) => `(${q.d.pos.x}, ${q.d.pos.z}) ${q.off.toFixed(1)} m off the line from (${x}, ${z}), eye ${y.toFixed(1)}`)).toEqual([]);
       }
+    }, T);
+
+    it('the camera, 7 m behind him anywhere on the road before the torii, sees her whole front: no crown in between', () => {
+      const F = b.on.forts.find((f) => f.id === 2)!.bounds;
+      const front = { x0: F.min.x, x1: F.max.x, z: F.min.z };
+      const bad: string[] = [];
+      for (const [px, pz] of [[-21, 182], [-20, 186], [-24, 178], [-30, 180], [-20, 192]]) {
+        const [gx, gz] = [(front.x0 + front.x1) / 2 - px, front.z - pz], l = Math.hypot(gx, gz);
+        const eye = { x: px - (gx / l) * 7, z: pz - (gz / l) * 7 };
+        for (const d of b.plants) if (d.kind === 'maple' && d.pos.z > eye.z - 1 && d.pos.z < front.z) {
+          const t = Math.max(0, (d.pos.z - eye.z) / (front.z - eye.z));
+          const [lo, hi] = [eye.x + (front.x0 - eye.x) * t, eye.x + (front.x1 - eye.x) * t];
+          const off = Math.max(lo - d.pos.x, d.pos.x - hi, 0);
+          if (off < 3) bad.push(`(${d.pos.x}, ${d.pos.z}): ${off.toFixed(1)} m from the view of the eye at (${eye.x.toFixed(1)}, ${eye.z.toFixed(1)})`);
+        }
+      }
+      expect(bad).toEqual([]);
+      const him = { x: -21, y: new PhysicsWorld(b.on).groundHeight(-21, 182).y, z: 182 };
+      expect(denseDepth({ level: b.on, physics: new PhysicsWorld(b.on) }, him), "open lawn before the torii").toBe(0);
     }, T);
 
     it('the growth slows him where he stands in it, and at the top of a jump', () => {
