@@ -84,7 +84,7 @@ describe.each(GATES.map((g) => ({ id: g.id, g })))('gate $id', ({ id, g }: { id:
   const met = (p: Vec3) => [...ways(p)].some((k) => his.has(k));
   const only = (m: number) => (L: Level) => garrison(L).filter((e) => e.id === m);
 
-  it('every member in turn, last one left and knocked out of the court alive, the player inside: he is back over the court, or the gate lifts after 30 s out there without a hit, 90 s at most', T, () => {
+  it('every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (by the gate's call at the latest), or it lifts after 30 s out there without a hit, 90 s at most', T, () => {
     const out: string[] = [];
     for (const m of members) {
       const r = start(inside, only(m));
@@ -96,10 +96,11 @@ describe.each(GATES.map((g) => ({ id: g.id, g })))('gate $id', ({ id, g }: { id:
       const side = [[c.min.x - 3, p.z, p.x - c.min.x], [c.max.x + 3, p.z, c.max.x - p.x], [p.x, c.min.z - 3, p.z - c.min.z], [p.x, c.max.z + 3, c.max.z - p.z]].sort((u, v) => u[2] - v[2])[0];
       Object.assign(a.pos, { x: side[0], y: c.max.y + 2, z: side[1] });
       let home = 0; // (3 s in all where he can walk to it, W2's deck past the edge included: it counts, and he can fight it; a white leaps too much for 3 s in a row)
-      const t = r.run(AWAY_MAX_S + LIFT_CLEAR_S + 1, () => void (home += met(a.pos) ? FIXED_DT : 0), () => r.gates.isOpen(id) || home >= 3);
+      const t = r.run(STALL_ALERT_S + 30, () => void (home += met(a.pos) ? FIXED_DT : 0), () => r.gates.isOpen(id) || home >= 3);
+      // (one that waits unaware just past the edge still counts: the gate's call after 90 s brings it back in)
       const open = r.gates.isOpen(id);
       const back = home >= 3;
-      if (open) expect(t, `gate ${id}: open too soon with ${m} alive outside`).toBeGreaterThan(AWAY_S);
+      if (open) expect(t, `gate ${id}: open too soon with ${m} alive outside`).toBeGreaterThan(AWAY_S), expect(t).toBeLessThan(AWAY_MAX_S + LIFT_CLEAR_S + 1);
       out.push(`${m}: ${open ? `open after ${t.toFixed(1)} s` : back ? `back where he can walk to it, at ${show(a.pos)}` : `SHUT, at ${show(a.pos)}`}`);
       expect(open || back, out[out.length - 1]).toBe(true);
     }
