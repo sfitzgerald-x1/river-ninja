@@ -5,7 +5,7 @@
 // Not gated: ?seed (share links keep it), ?level (the level the link names), ?newrun (the pause screen's New run).
 
 /** URL parameters that only debug and test builds honour. */
-export const DEBUG_PARAMS = ['debug', 'at', 'yaw', 'skip', 'bosshp', 'test', 'powercard'] as const;
+export const DEBUG_PARAMS = ['debug', 'at', 'yaw', 'skip', 'bosshp', 'test', 'powercard', 'kills'] as const;
 
 /** True in the dev server and in builds made with VITE_DEBUG=1; false in the deployed site. */
 export function debugAllowed(env: { DEV?: boolean; VITE_DEBUG?: string } = import.meta.env as { DEV?: boolean; VITE_DEBUG?: string }): boolean {

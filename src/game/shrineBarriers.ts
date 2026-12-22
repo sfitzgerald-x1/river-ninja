@@ -15,7 +15,9 @@ import type { Level, Solid } from '../core/contract';
 import { CROUCH_HEIGHT, MAX_WALK_SLOPE_DEG } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
-import { SHRINE_CHEST, shrineInReach, shrinesOf } from './resume';
+import { SHRINE, visionOf } from '../world/shrines';
+import { SHRINE_CHEST, resumePointsOf, retiredTo, shrineInReach, shrinesOf, validReturnPose } from './resume';
+import { fortGroups } from './runSave';
 
 /** No standing place on the far side of a barrier within this of a shrine (m, horizontal). */
 export const BARRIER_CLEAR = 5;
@@ -297,4 +299,89 @@ export function shrineZoneProblems(level: Level): string[] {
  *  the far side of one (every gate shut). */
 export function shrineBarrierProblems(level: Level): string[] {
   return [...farPatches(level).map(farPatchProblem), ...shrineZoneProblems(level)];
+}
+
+/** m clear of a gate leaf's sweep: a body's radius and a hand. */
+const LEAF_CLEAR = 0.6;
+/** m: nobody with a clear line this near an exit; this near when he sees farther than FAR_SIGHT (the Mechanics Lead's). */
+const EXIT_QUIET = 24;
+const EXIT_QUIET_FAR = 36;
+const FAR_SIGHT = 16;
+
+/** THE EXITS' RULE (Checkpoint.bossExit): each belongs to a fort whose boss is a mini-boss, one per fort; it lies inside that
+ *  boss's own arena or past it, never in another's nor beyond a later one (its boss may still live), and is listed where it comes
+ *  on the route (of points reached in one step the last on the route counts); a body can stand on it, out of every door's swing; and nobody but the
+ *  beaten boss's own men, who are gone when he comes back, is near enough with a clear line, nor any ambush. (No barrier rule:
+ *  an exit is never reached by coming near.) A retired id is gone from the level, and its line ends at a resume point or at the
+ *  start. */
+export function bossExitProblems(level: Level): string[] {
+  const out: string[] = [], ph = new PhysicsWorld(level), seen = new Set<number>(); // (the doors and seals open: more is seen)
+  const inside = (p: Vec3, b: Box3) => p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
+  for (const c of level.checkpoints) {
+    if (c.bossExit === undefined) continue;
+    const at = `exit ${c.id} '${c.name ?? ''}'`, f = level.forts.find((q) => q.id === c.bossExit), { x, z } = c.pos;
+    const boss = f && level.spawns.enemies.find((e) => e.id === f.bossSpawnId);
+    if (c.shrine) out.push(`${at}: it is a shrine too`);
+    if (!f) { out.push(`${at}: no fort ${c.bossExit}`); continue; }
+    if (f.bossSpawnId >= 0 && (!boss || (boss.boss ?? 'shogun') === 'shogun')) out.push(`${at}: fort ${f.id} has no mini-boss`);
+    if (seen.has(f.id)) out.push(`${at}: fort ${f.id} has another exit`);
+    seen.add(f.id);
+    const p = validReturnPose(ph, c.pos);
+    if (!p) { out.push(`${at}: no valid resume pose there`); continue; }
+    if (!inside(p, f.courtyard) && z <= f.courtyard.max.z) out.push(`${at}: neither in fort ${f.id}'s arena nor past it`);
+    for (const g of level.forts) {
+      if (g.id !== f.id && inside(p, g.courtyard)) out.push(`${at}: in fort ${g.id}'s arena`);
+      if (g.courtyard.max.z > f.courtyard.max.z && p.z > g.courtyard.max.z) out.push(`${at}: beyond fort ${g.id}'s arena, whose boss may still live`);
+      for (const l of g.gateLeaves ?? []) if (Math.abs(p.y - l.hinge.y) < l.height + 2 && Math.hypot(x - l.hinge.x, z - l.hinge.z) < l.width + LEAF_CLEAR) out.push(`${at}: in the swing of fort ${g.id}'s door`);
+    }
+    const route = resumePointsOf(level), n = route.indexOf(c);
+    const wrong = route.find((q, k) => (q.pos.z < f.courtyard.min.z && k > n) || (q.pos.z > Math.max(f.courtyard.max.z, p.z) && k < n));
+    if (wrong) out.push(`${at}: listed on the wrong side of resume point ${wrong.id}`);
+    const gone = fortGroups(level).find((g) => g.fortId === f.id)!.ids;
+    const chest = { x: p.x, y: p.y + SHRINE.chest, z: p.z };
+    for (const e of level.spawns.enemies) {
+      if (gone.has(e.id)) continue;
+      if (e.ambush) {
+        if (Math.hypot(e.ambush.at.x - x, e.ambush.at.z - z) < e.ambush.radius + SHRINE.ambushPlus) out.push(`${at}: in the trigger of ambusher ${e.id}`);
+        continue;
+      }
+      const quiet = visionOf(e) > FAR_SIGHT ? EXIT_QUIET_FAR : EXIT_QUIET;
+      const near = [e.pos, ...(e.patrol ?? [])].find((q) => Math.hypot(q.x - x, q.z - z) < quiet && ph.lineOfSight({ x: q.x, y: q.y + SHRINE.eye, z: q.z }, chest));
+      if (near) out.push(`${at}: enemy ${e.id} has a clear line from ${Math.hypot(near.x - x, near.z - z).toFixed(1)} m (none within ${quiet})`);
+    }
+  }
+  for (const r of level.retiredShrines ?? []) {
+    if (level.checkpoints.some((c) => c.id === r.id)) out.push(`retired resume point ${r.id} is still in the level`);
+    if (retiredTo(level, r.id) === undefined) out.push(`retired resume point ${r.id}: its line ends at no resume point`);
+  }
+  return out;
+}
+
+/** Where a resume point stood on an earlier map (mapShrines.test.ts records them). */
+export interface FormerPoint { id: number; pos: Vec3 }
+
+/** THE TABLE'S RULE (Level.retiredShrines): every resume point an earlier map had is still there or has an entry; the entry
+ *  leads to one in the same compartment, or, only where none remains in it, to an earlier one. The valley runs north, so a
+ *  compartment is judged by z against each arena and each barred gate that stands across it; a gate that stands along the
+ *  valley (its bar thinner in x) is not judged. */
+export function retiredShrineProblems(level: Level, former: readonly FormerPoint[]): string[] {
+  const out: string[] = [], points = resumePointsOf(level);
+  const lines = [
+    ...level.forts.map((f) => ({ z: (f.courtyard.min.z + f.courtyard.max.z) / 2, by: `fort ${f.id}'s arena` })),
+    ...(level.barredGates ?? []).flatMap((g) => g.bar.filter((b) => b.max.z - b.min.z <= b.max.x - b.min.x).map((b) => ({ z: (b.min.z + b.max.z) / 2, by: `barred gate ${g.id}` }))),
+  ];
+  const between = (a: Vec3, b: Vec3) => lines.find((l) => a.z < l.z !== b.z < l.z)?.by;
+  for (const w of former) {
+    if (points.some((c) => c.id === w.id)) continue;
+    if (!(level.retiredShrines ?? []).some((r) => r.id === w.id)) { out.push(`resume point ${w.id} is gone without an entry in retiredShrines`); continue; }
+    const to = points.find((c) => c.id === retiredTo(level, w.id));
+    const his = level.forts.find((f) => f.id === to?.bossExit);
+    if (his && w.pos.z <= his.courtyard.max.z) out.push(`retired resume point ${w.id} leads to exit ${to!.id}, which a run saved there need not have earned`);
+    const same = points.filter((c) => !between(w.pos, c.pos));
+    const by = to && between(w.pos, to.pos);
+    if (same.length && (!to || by)) out.push(`retired resume point ${w.id} leads ${to ? `to ${to.id}, across ${by}` : "to the run's start"}, though ${same.map((c) => c.id).join(', ')} stands in its own compartment`);
+    else if (to && by && to.pos.z > w.pos.z) out.push(`retired resume point ${w.id} leads ahead to ${to.id}, across ${by}`);
+    else if (!to && points.some((c) => c.pos.z < w.pos.z)) out.push(`retired resume point ${w.id} leads to the run's start, though earlier points remain`);
+  }
+  return out;
 }
