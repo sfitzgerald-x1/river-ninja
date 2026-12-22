@@ -3,8 +3,8 @@
  * onto anything up to JUMP_CLEARANCE (≈ 1.82 m); its footing rule refused every drop over 1.5 m, and a player right below
  * the block counted as in reach (a horizontal distance only) — so a block between the two heights took it up and kept it
  * there, the player in plain view at its foot. The rule now (bandit.ts comeDownLimit): a move it CHOOSES steps off a solid by
- * any drop it could jump back up, and takes a deeper one (≤ 6 m, the blades' limit) only toward a goal below it. Hazards, pits he stands
- * across, pushes and patrols are as before.
+ * any drop it could jump back up, and takes a deeper one (≤ 6 m, the blades' limit) only while it is after him and he is
+ * below it now. Hazards, pits he stands across, pushes and patrols are as before.
  */
 import { describe, expect, it } from 'vitest';
 import type { Actor, Level } from '../../core/contract';
@@ -116,6 +116,57 @@ describe('COMING DOWN: a bandit that got up comes back down after him', () => {
       w.step();
     }
     expect(b.pos.y).toBeLessThan(0.3);
+  });
+});
+
+describe('COMING DOWN: the review of 1a23aaaa', () => {
+  const alone = (h: number, solidBox: ReturnType<typeof box3>, from: Vec3, player: Vec3) => {
+    const w = setupReal([spawn(900, from, 0)], player, flatLevel([solid(solidBox)]), 0, { check: false, autoRespawn: false });
+    const b = w.bandits()[0];
+    w.step();
+    expect(b.pos.y).toBeGreaterThan(h - 0.1);
+    return { w, b, p: w.player as unknown as Held };
+  };
+
+  for (const [name, away] of [['60 m off on the ground', at(0, 0.01, 66)], ['behind it, on the ground', at(0, 0.01, -40)]] as const)
+    it(`on a 4 m wall-top, the place it last knew of him on the ground below, he himself ${name}: it does not take a drop it cannot climb back`, () => {
+      const { w, b, p } = alone(4, box3(-6, -1, -1, 6, 4, 1), at(0, 4.01, 0), at(0, 0.01, 6));
+      b.notice(w.ctx(), { ...w.player.pos }, 'group');
+      let low = Infinity;
+      for (let i = 0; i < 12 * 60; i++) {
+        holdAt(p, away);
+        w.step();
+        low = Math.min(low, b.pos.y);
+      }
+      console.log(`[come down] last known spot below, he is ${name}: lowest feet ${low.toFixed(2)} m, ${b.awareness()}`);
+      expect(low).toBeGreaterThan(3.9);
+    });
+
+  for (const [name, foot] of [['under its middle', at(0, 0.01, 0)], ['under it, 1 m in from its edge', at(0, 0.01, 4)]] as const)
+    it(`on a 10 × 10 m deck 2.6 m up, the player ${name}: it finds an edge and comes down`, () => {
+      const { w, b, p } = alone(2.6, box3(-5, 2.4, -5, 5, 2.6, 5), at(1, 2.61, 1), foot);
+      let t = Infinity;
+      for (let i = 0; i < 15 * 60 && t === Infinity; i++) {
+        if (i % 30 === 0) b.relay(w.ctx(), { ...p.pos }, w.sim.time); // (its mates below keep telling it where he is)
+        holdAt(p, foot);
+        w.step();
+        if (b.pos.y < 0.3) t = (i + 1) * FIXED_DT;
+      }
+      console.log(`[come down] deck 2.6 m, he is ${name}: down at ${t.toFixed(1)} s`);
+      expect(t).toBeLessThan(10);
+    });
+
+  it('a 4 m wall-top, the player right at its foot (its edge hides him): it comes down', () => {
+    const { w, b, p } = alone(4, box3(-6, -1, -1, 6, 4, 1), at(0, 4.01, 0), at(0, 0.01, 6));
+    b.notice(w.ctx(), { ...w.player.pos }, 'group');
+    let t = Infinity;
+    for (let i = 0; i < 12 * 60 && t === Infinity; i++) {
+      holdAt(p, at(0, 0.01, i < 60 ? 6 : 1.8));
+      if (i >= 60 && i % 30 === 0) b.relay(w.ctx(), { ...p.pos }, w.sim.time);
+      w.step();
+      if (b.pos.y < 0.3) t = (i + 1) * FIXED_DT;
+    }
+    expect(t).toBeLessThan(10);
   });
 });
 
