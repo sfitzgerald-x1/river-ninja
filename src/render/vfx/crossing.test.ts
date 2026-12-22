@@ -10,11 +10,11 @@ afterEach(() => vi.unstubAllGlobals());
 /** Going west along −x, as the gorge has it. */
 const gorge = (o: Partial<Crossing> = {}): Crossing => ({ id: 3, power: 'phase', lipY: 75, near: { min: v3(94, 74.5, 689), max: v3(100, 78, 693) }, landing: { min: v3(70, 74.5, 689), max: v3(80, 78, 693) },
   rise: [v3(95, 75, 691), v3(91, 77.2, 691), v3(86.1, 78.8, 691)], step: { from: v3(86.1, 78.8, 691), to: v3(80, 78.8, 691) }, curtain: { min: v3(83.15, 61.6, 674.5), max: v3(83.45, 86, 707.5) }, ...o });
-function rig(crossings: Crossing[] = [gorge()]) {
+function rig(crossings: Crossing[] = [gorge()], decor: unknown[] = []) {
   const ctx = new Proxy({ canvas: {}, globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) } as Record<string, unknown>, { get: (t, k) => Reflect.get(t, k) ?? (() => {}) }) as unknown as CanvasRenderingContext2D;
   vi.stubGlobal('Path2D', class {}); vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
   const bus = new EventBus<GameEvents>(), vfx = new InkVfx(), scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 400);
-  vfx.attach(bus); vfx.init(scene, camera); vfx.setLevel({ backdrop: {}, crossings } as never);
+  vfx.attach(bus); vfx.init(scene, camera); vfx.setLevel({ backdrop: {}, crossings, decor } as never);
   let t = 5; const me = { id: 1, kind: 'player', pos: v3(95, 75, 691), vel: v3(), yaw: 0, anim: 'idle', height: 1.7, hp: 5, maxHp: 5, grounded: true } as unknown as CharacterView & { crossingReady?: number };
   const frame = (steps = 1) => { t += steps / 60; camera.position.set(me.pos.x + 5, me.pos.y + 2.4, me.pos.z); vfx.update(steps / 60, [me], t); };
   const trail = () => scene.getObjectByName('Crossing trail') as T.Mesh<T.InstancedBufferGeometry> | undefined;
@@ -33,6 +33,17 @@ describe('a crossing that needs Phase', () => {
     expect(box.min.y).toBeLessThanOrEqual(k.min.y + 1e-4); expect(box.max.y).toBeGreaterThan(k.max.y + SHEET_OVER);
     expect(box.min.x).toBeCloseTo(dx > 0 ? k.max.x : k.min.x, 4); // (on the face toward him)
     const { H, W } = (sheet.material as T.ShaderMaterial).uniforms; expect(H.value).toBeCloseTo(24.4, 6); expect(W.value).toBeCloseTo(16.5, 6);
+  });
+  it('paints the half of the bridge across from him, where it really is, and the nearest real lantern there; from the other bank, the other half', () => {
+    const lamp = (x: number, z: number, kind = 'stoneLantern') => ({ kind, pos: v3(x, 75, z) }), { scene, me, frame } = rig(undefined, [lamp(68, 696), lamp(60, 690), lamp(74, 691, 'torii'), lamp(103, 688)]);
+    const far = () => (scene.getObjectByName('Crossing far bank') as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms, at = () => far().lamp.value.toArray().map((n: number) => +n.toFixed(3));
+    frame(); expect(far().ahead.value.x).toBeCloseTo(-1, 6); expect(far().reach.value).toBeCloseTo(3.3, 6); expect(far().deep.value).toBeCloseTo(11.8, 6); expect(far().half_.value).toBeCloseTo(2, 6); // (the west half: x 80 back to its rim, 71.5)
+    expect(far().lit.value).toBe(1); expect(Math.abs(at()[1])).toBe(5); expect([at()[0], at()[2]]).toEqual([15.3, 1.25]);
+    me.pos = v3(70, 75, 691); frame(); expect(far().ahead.value.x).toBeCloseTo(1, 6); expect(far().reach.value).toBeCloseTo(10.7, 6); expect([at()[0], at()[2]]).toEqual([19.7, 1.25]); expect(Math.abs(at()[1])).toBe(3);
+  });
+  it('shows no lantern where none stands', () => {
+    const { scene, frame } = rig(undefined, [{ kind: 'stoneLantern', pos: v3(20, 75, 691) }, { kind: 'stoneLantern', pos: v3(96, 75, 691) }]); frame(); // (too far off; on his own side)
+    expect((scene.getObjectByName('Crossing far bank') as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms.lit.value).toBe(0);
   });
   it('its solid sheet writes its depth, which the ink pass traces: the far bank is not outlined through it', () => {
     const { scene, frame } = rig(); frame(); expect(((scene.getObjectByName('Crossing sheet') as T.Mesh).material as T.Material).depthWrite).toBe(true);

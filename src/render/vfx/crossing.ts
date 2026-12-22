@@ -9,7 +9,7 @@
 //    a player on the far side.
 //  - THE GHOST (`hint` stage 2): a pale ninja making the jump and the step along the trail, every 3 s.
 import * as T from 'three';
-import type { CharacterView, Crossing, GameEvents } from '../../core/contract';
+import type { CharacterView, Crossing, GameEvents, Level } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 
 /** The solid sheet reaches this far over the curtain's top (its ragged crown starts there), and this far past each end. */
@@ -37,6 +37,24 @@ const SHEET = `uniform float t,H,W; varying vec2 p; ${NOISE}
     vec3 c = mix(vec3(.17,.26,.33), vec3(.42,.56,.63), smoothstep(.27,.50,tone)); c = mix(c, vec3(.80,.88,.90), smoothstep(.56,.72,tone));
     float foot = smoothstep(6.,.5,h); c = mix(c, vec3(.11,.17,.22), foot*.75); c = mix(c, vec3(.96), foot*smoothstep(.50,.62, n2(vec2(x*1.3, h*.5 - t*2.6))*.6 + fine*.4)); // dark at the foot, and boiling
     gl_FragColor = seen(c, a); }`;
+/** What stands on the other side, as dark soft ink on the water's face (the captain: else the curtain reads as the end of the
+ *  world): the snapped half of the bridge, the rock it juts from, and a lantern's glow. Each pixel follows its own line of sight
+ *  to where they really are, so it moves as they would. PAINTED on the whole sheet, never a hole in it, with the water racing over
+ *  it all. In the crossing's own frame: a = along it from the curtain, s = across it, y = height over the lip. */
+const FAR_V = 'uniform vec3 mid, ahead; uniform float lip; varying vec3 q; varying vec2 u; void main(){ vec4 w = modelMatrix*vec4(position,1.); vec3 d = w.xyz - mid; u = uv*2.-1.; q = vec3(dot(d.xz,ahead.xz), d.x*ahead.z - d.z*ahead.x, w.y - lip); gl_Position = projectionMatrix*viewMatrix*w; }';
+const FAR = `uniform float t, lip, reach, deep, half_; uniform vec3 mid, ahead, lamp; uniform float lit; varying vec3 q; varying vec2 u; ${NOISE}
+  void main(){ vec3 c0 = cameraPosition - mid, e = vec3(dot(c0.xz,ahead.xz), c0.x*ahead.z - c0.z*ahead.x, cameraPosition.y - lip), d = q - e; if (d.x < .01) discard;
+    float wob = .16*(n2(vec2(q.y*1.1, q.z*.8 - t*2.6))-.5) + .34*(n2(q.yz*vec2(3.1,2.6) + 7.)-.5), ink = 0., wood = 0.;
+    vec3 f = e + d*(deep - e.x)/d.x; float out_ = max(0., abs(f.y) - half_), rim = 2.6*(n2(vec2(f.y*.42, 3.))-.42)*smoothstep(0.,2.5,out_) + .7*(n2(vec2(f.y*1.9, 8.))-.5)*smoothstep(0.,.8,out_); // the rock under its bank, darkest by the bridge
+    float crag = n2(vec2(f.y*.9 + f.z*.35, f.z*.30))*.6 + n2(vec2(f.y*2.7 - f.z*.8, f.z*.9))*.4; ink = max(ink, smoothstep(.12,-.30, f.z - rim + wob)*mix(.95,.40,smoothstep(1.,9.,abs(f.y)))*smoothstep(-9.5,-3.,f.z)*(.42 + .75*smoothstep(.34,.60,crag)));
+    vec3 b = e + d*(reach - e.x)/d.x; float side = half_ - abs(b.y + wob); float board = h2(vec2(floor((b.y + 40.)*1.6), 4.)); wood = max(wood, smoothstep(.18,.40,board)*smoothstep(-.12,.24,side)*smoothstep(-.62-.7*board,-.22-.5*board,b.z + wob*1.6)*smoothstep(.34,.06,b.z + wob)); // the deck's snapped end, board by board
+    if (d.z < -1e-3) { vec3 g = e + d*(-e.z)/d.z; float snap = reach + 2.*max(0., .62 - h2(vec2(floor((g.y + 40.)*1.6), 4.))); wood = max(wood, smoothstep(-.12,.24, half_ - abs(g.y + wob))*smoothstep(snap - .1, snap + .5, g.x + wob*2.)*step(g.x, deep + 1.5)); }
+    vec3 l = lamp - e, r = normalize(d); float near_ = length(cross(r, l)), ahead_ = step(0., dot(r, l)); vec3 k = e + d*(lamp.x - e.x)/d.x; // the lantern: its post and roof, and its glow
+    ink = max(ink, lit*.85*max(smoothstep(.20,.12,abs(k.y-lamp.y))*step(k.z,lamp.z)*step(lamp.z-1.2,k.z), smoothstep(.52,.40,abs(k.y-lamp.y) + max(0.,k.z-lamp.z-.30)*1.3)*step(lamp.z+.26,k.z)));
+    float glow = lit*ahead_*(1.1*exp(-near_*near_/.20) + .62*exp(-near_*near_/2.6));
+    float run = n2(vec2(q.y*1.7, q.z*.20 - t*3.1))*.6 + n2(vec2(q.y*6., q.z*.55 - t*7.))*.4, over_ = mix(.38, 1., smoothstep(.62,.36,run)); // water racing up over it, all the time
+    float soft = 1. - smoothstep(.45, 1., length(u)), a = max(max(min(1.,ink)*.88*over_, wood*.96*mix(over_,1.,.32)), min(1.,glow)*mix(.65,1.,over_))*soft; if (a < .01) discard;
+    gl_FragColor = seen(mix(vec3(.10,.15,.20), mix(vec3(.98,.60,.22), vec3(1.,.90,.62), smoothstep(.5,1.1,glow)), clamp(glow*1.5,0.,1.)), a); }`;
 const PLANE = 'varying vec2 p; void main(){ p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }';
 /** One burst: shoots up off its rock, spreads, breaks into drops at its crown and falls apart while others are rising. Its
  *  shaded side and the shade under its crown give it a body; its crown is the white. */
@@ -106,7 +124,7 @@ const MARK = `varying vec2 u; varying vec4 l; ${NOISE}
     gl_FragColor = seen(c, a); }`;
 
 interface Built {
-  c: Crossing; spray?: T.Group; crash?: T.Mesh; thrown?: T.Mesh<T.BufferGeometry, T.ShaderMaterial>; trail: T.Mesh; at: Float32Array; way: Float32Array; look: Float32Array; marks: number;
+  c: Crossing; spray?: T.Group; far?: T.Mesh<T.BufferGeometry, T.ShaderMaterial>; crash?: T.Mesh; thrown?: T.Mesh<T.BufferGeometry, T.ShaderMaterial>; trail: T.Mesh; at: Float32Array; way: Float32Array; look: Float32Array; marks: number;
   /** The rise with its length so far at each point. */
   path: { p: T.Vector3; d: number }[]; long: number;
   /** Across the gap in XZ from the near side to the far side, and the curtain's thickness along it. */
@@ -117,7 +135,7 @@ const inXZ = (b: Box3, p: Vec3, by = 0) => p.x >= b.min.x - by && p.x <= b.max.x
 const middle = (b: Box3) => new T.Vector3((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2);
 
 export class CrossingFx {
-  private list: readonly Crossing[] = [];
+  private list: readonly Crossing[] = []; private lamps: Level['decor'] = [];
   private built: Built[] = [];
   private scene?: T.Scene;
   private uniforms = { t: { value: 0 }, fogColor: { value: new T.Color('#d8dedd') }, fogK: { value: 0 } };
@@ -125,7 +143,8 @@ export class CrossingFx {
   private static up = new T.Vector3(0, 1, 0);
 
   /** Built with the level, hidden: its programs are compiled at load, never in the frame it is first seen. */
-  setCrossings(list: readonly Crossing[] = []) { this.dispose(); this.list = list; this.build(); }
+  /** `decor`: the level's; the nearest stone lantern on each bank glows through the water. */
+  setCrossings(list: readonly Crossing[] = [], decor: Level['decor'] = []) { this.dispose(); this.list = list; this.lamps = list.length ? decor.filter(d => d.kind === 'stoneLantern') : []; this.build(); }
   init(scene: T.Scene) { this.dispose(); this.scene = scene; this.build(); }
   dispose() {
     for (const b of this.built) for (const o of [b.spray, b.trail, b.thrown]) o?.traverse(m => { if (m instanceof T.Mesh) { m.geometry.dispose(); (m.material as T.Material).dispose(); } }), o?.removeFromParent();
@@ -189,6 +208,8 @@ export class CrossingFx {
     add(quads(Math.min(9, Math.ceil(W / 2.5)), [['seed', 4, seeds(900)]], box), this.material(PLANK, PLANK_V, size), 4.25); // (between its ranks: flung about IN it, never out at him)
     add(quads(Math.ceil(W * 1.1), [['seed', 4, seeds(400)]], new T.ConeGeometry(1, 1, 5, 1).translate(0, 0.5, 0)), this.material(ROCK, ROCK_V, size), 4.43); // (before it, at the foot alone)
     add(quads(Math.min(2400, Math.ceil(70 * 2 * W)), [['seed', 4, seeds(0)]]), this.material(DROP, DROP_V, size), 4.6);
+    // (its own quad on the water's face, over the drops and under the trail)
+    b.far = add(new T.PlaneGeometry(2 * Math.min(W, 13), 15).translate(0, b.c.lipY - k.min.y + 0.6, 0), this.material(FAR, FAR_V, { mid: { value: b.mid }, ahead: { value: new T.Vector3() }, lip: { value: b.c.lipY }, reach: { value: 0 }, deep: { value: 0 }, half_: { value: 0 }, lamp: { value: new T.Vector3() }, lit: { value: 0 } }), 4.65, 0.45) as Built['far']; b.far!.name = 'Crossing far bank';
     b.crash = add(new T.PlaneGeometry(2, 2), this.material(CRASH_F, PLANE, { k: { value: 1 } }), 4.7, 0.6); b.crash.name = 'Crossing crash'; b.crash.visible = false;
     const thrown = b.thrown = new T.Mesh(quads(130, [['seed', 4, seeds(2000)]]), this.material(THROW, THROW_V, { k: { value: 1 }, from: { value: new T.Vector3() }, to: { value: new T.Vector3() } }));
     thrown.name = 'Crossing throw'; thrown.visible = false; thrown.frustumCulled = false; thrown.renderOrder = 7.5; this.scene!.add(thrown);
@@ -210,6 +231,7 @@ export class CrossingFx {
           const side = (eye.x - b.mid.x) * b.over.x + (eye.z - b.mid.z) * b.over.z < 0 ? -1 : 1, z = this.v.copy(b.over).multiplyScalar(side), x = this.w.crossVectors(CrossingFx.up, z);
           this.basis.makeBasis(x, CrossingFx.up, z); b.spray.quaternion.setFromRotationMatrix(this.basis);
           b.spray.position.set(b.mid.x, b.c.curtain!.min.y, b.mid.z).addScaledVector(z, b.thick / 2);
+          this.farBank(b, z);
           const k = (time - b.crashAt) / CRASH, crash = b.crash!; crash.visible = b.thrown!.visible = k >= 0 && k < 1; b.thrown!.material.uniforms.k.value = k;
           if (crash.visible) {
             const f = crash.userData.from as Vec3; (crash.material as T.ShaderMaterial).uniforms.k.value = k;
@@ -219,6 +241,15 @@ export class CrossingFx {
       }
       this.marks(b, time, player, far);
     }
+  }
+  /** The half of the bridge across from him, in the crossing's own frame (`FAR`). `toHim`: from the curtain toward the camera. */
+  private farBank(b: Built, toHim: T.Vector3) {
+    const u = b.far!.material.uniforms, ahead = u.ahead.value as T.Vector3; if (ahead.dot(toHim) < -0.5) return; ahead.copy(toHim).negate();
+    const box = toHim.dot(b.over) < 0 ? b.c.landing : b.c.near, a = (x: number, z: number) => (x - b.mid.x) * ahead.x + (z - b.mid.z) * ahead.z, s = (x: number, z: number) => (x - b.mid.x) * ahead.z - (z - b.mid.z) * ahead.x;
+    const p = a(box.min.x, box.min.z), q = a(box.max.x, box.max.z), c = middle(box); u.reach.value = Math.min(p, q); u.deep.value = Math.max(p, q) - 1.5; // (a half rests that far on its bank)
+    u.half_.value = Math.abs(s(box.max.x, box.max.z) - s(box.min.x, box.min.z)) / 2;
+    let best = 26; u.lit.value = 0;
+    for (const { pos } of this.lamps) { const l = a(pos.x, pos.z), d = Math.hypot(pos.x - c.x, pos.z - c.z); if (l > u.reach.value && d < best) { best = d; u.lit.value = 1; (u.lamp.value as T.Vector3).set(l, s(pos.x, pos.z), pos.y + 1.25 - b.c.lipY); } }
   }
   /** On or beyond the dividing plane (`Crossing`: square to rise[0] → step.to in XZ, through the curtain's centre, or the
    *  step's): from there the trail would point him back into the spray. */
