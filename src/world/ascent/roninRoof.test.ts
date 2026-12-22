@@ -65,7 +65,7 @@ function capStops(r: ReturnType<typeof rig>): () => number[] {
   return () => { const out = ids; ids = []; return out; };
 }
 const copings = (L: Level) => new Set(L.solids.filter((q) => q.tag === RONIN_ROOF.tag).map((q) => q.id));
-interface Drop { at: string; x: number; z: number; rest: boolean; touched: boolean; first: { x: number; y: number; z: number } | null; end: { x: number; y: number; z: number } }
+interface Drop { at: string; x: number; z: number; rest: boolean; foothold: string; touched: boolean; first: { x: number; y: number; z: number } | null; end: { x: number; y: number; z: number } }
 /** let go over the roof with his seal shut, no idle ticks first; the keys are held until he first leaves the roof
  *  (let go 1 m over it and falling at 14 m/s, so that he comes down on the spot from the air with every move left: set down under 0.8 m the motor treats him as placed on it, sheds him and takes the double jump and the dash — the Movement Audit) */
 function drops(L: Level): Drop[] {
@@ -75,6 +75,9 @@ function drops(L: Level): Drop[] {
     const r = rig({ x, y: R.top + RONIN_ROOF.coping + RONIN_ROOF.rib + 1, z }, { yaw, settle: 0, level: alone(L), ...(phase ? { combat: phaseKit() } : {}) });
     const gates = new GateController(r.sim, { swing: true });
     r.p.vel.y = -14;
+    // (no key here uses an air move: both are spent beforehand, so that one given back shows)
+    r.p.body.airJumpAvailable = r.p.body.airDashAvailable = false;
+    let foothold = '';
     const stops = capStops(r), stone = copings(L);
     let touched = false;
     let first: Drop['first'] = null;
@@ -87,12 +90,15 @@ function drops(L: Level): Drop[] {
       const p = r.p.pos;
       if (p.y < R.top - 0.2) off = true;
       if (stops().some((id) => stone.has(id))) touched = true;
+      // (a FOOTHOLD, the lead's rule: one tick on which the game would let him jump from up here, or gives him an air move back)
+      const m = r.p.body;
+      if (!off && !foothold) foothold = m.grounded ? `on his feet, tick ${i}` : m.mode === 'ledgeHang' ? `hanging, tick ${i}` : m.airJumpAvailable || m.airDashAvailable ? `an air move given back, tick ${i}` : '';
       // (at rest: a quarter of a second on the roof without moving)
       still = !off && Math.hypot(r.p.vel.x, r.p.vel.y, r.p.vel.z) < 0.05 ? still + 1 : 0;
       if (still >= 15) rest = true;
       if (!first && off && r.p.motor.grounded) first = { ...p };
     }
-    out.push({ at: `(${x.toFixed(2)}, ${z.toFixed(2)}) ${name}${phase ? ' (Phase)' : ''}`, x, z, rest: rest || !off, touched, first, end: { ...r.p.pos } });
+    out.push({ at: `(${x.toFixed(2)}, ${z.toFixed(2)}) ${name}${phase ? ' (Phase)' : ''}`, x, z, rest: rest || !off, foothold, touched, first, end: { ...r.p.pos } });
   }
   return out;
 }
@@ -142,10 +148,13 @@ describe('the Hollow Ronin’s gatehouse roof is no place to stand', () => {
 
       it('nobody rests on it, wherever he lands and whatever he holds; a slide into the court (allowed: the rule) ends on its floor or its own low wall', () => {
         const d = all();
-        const was = drops(bare).filter((q) => q.rest).length;
+        const old = drops(bare), was = old.filter((q) => q.rest).length;
+        console.log(`RONIN ROOF seed ${seed}: footholds ${d.filter((q) => q.foothold).length}, without the coping ${old.filter((q) => q.foothold).length}`);
         const by = (k: string) => d.filter((q) => q.first && where(q.first) === k);
         console.log(`RONIN ROOF seed ${seed}: ${d.length} drops: ${d.filter((q) => q.rest).length} rest; first outside ${by('outside').length}, in the court ${by('court').length}, on its wall ${by('wall').length}, elsewhere ${by('elsewhere').length}; without the coping ${was} rest`);
         expect(d.filter((q) => q.rest).map(say)).toEqual([]);
+        expect(d.filter((q) => q.foothold).map((q) => `${q.at}: ${q.foothold}`)).toEqual([]);
+        expect(old.filter((q) => q.foothold).length).toBeGreaterThan(d.length / 4);
         // (and each of them really comes down on it: the physics stops him on one of the two coping stones. Any that slides past is listed
         //  here by its place and its input, never allowed as a number)
         expect(copings(L).size).toBe(2);
