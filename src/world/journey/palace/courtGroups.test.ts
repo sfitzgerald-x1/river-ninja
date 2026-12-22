@@ -78,7 +78,9 @@ describe('every ambush group with a leash keeps to its court (what exempts it fr
   };
 
   it('the groups are the palace’s four, each with one box and one circle for all its members and a first squad that is posted', () => {
-    const leashed = [...new Set(L.spawns.enemies.filter((e) => e.ambush?.leash).map((e) => e.groupId))].sort((a, b) => a - b);
+    // (the two waiting heavies carry a `leash` too, but never spring or arrive: they stand at their posts in plain sight — `garrison.test.ts`)
+    expect(L.spawns.enemies.filter((e) => e.ambush?.leash && e.class !== 'phantom').map((e) => [e.id, e.class])).toEqual([[3020, 'heavy'], [3030, 'heavy']]);
+    const leashed = [...new Set(L.spawns.enemies.filter((e) => e.ambush?.leash && e.class === 'phantom').map((e) => e.groupId))].sort((a, b) => a - b);
     expect(leashed).toEqual(GROUPS);
     for (const g of leashed) {
       const m = groupOf(g);

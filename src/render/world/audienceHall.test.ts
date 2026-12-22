@@ -73,7 +73,7 @@ it('dresses the real hall in one opaque draw, with a flush, sheltered floor and 
 
   // Use the authored garrison rather than framing the artwork around any
   // one arrangement of the two reds and their heavy.
-  const ids = [3020, 3021, 3022];
+  const ids = [3020, 3021];
   const actors = level.spawns.enemies.filter(s => ids.includes(s.id));
   expect(actors.map(s => s.id).sort()).toEqual(ids);
   const tri = new T.Triangle(), index = g.index!;
