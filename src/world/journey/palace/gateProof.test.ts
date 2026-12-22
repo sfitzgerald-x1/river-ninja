@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Actor, BarredGate, EnemySpawn, Level } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
-import { BarredGates, LIFT_CLEAR_S, OUT_S, barredGateProblems, courtFloorOf, holdsCourt, memberIds } from '../../../core/barredGates';
+import { AWAY_MAX_S, AWAY_S, BarredGates, EDGE_M, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_OPEN_S, barredGateProblems, courtFloor, courtFloorOf, holdsCourt, memberIds } from '../../../core/barredGates';
 import { emptyInput } from '../../../core/input';
 import type { Vec3 } from '../../../core/math';
 import { Sim } from '../../../core/sim';
@@ -63,12 +63,31 @@ describe.each(GATES.map((g) => ({ id: g.id, g })))('gate $id', ({ id, g }: { id:
   const members = [...memberIds(BUILT, g)];
   const mid = { x: (g.court.min.x + g.court.max.x) / 2, z: (g.court.min.z + g.court.max.z) / 2 };
   const far = BUILT.spawns.player;
+  /** where he stands inside the court, on its floor: the clock of a member outside runs only while he is in there */
+  const inside = (() => {
+    const { sim } = start(far, () => []), floor = courtFloorOf(sim.physics, g.court), c = g.court;
+    let best: Vec3 | null = null, d = Infinity;
+    for (let x = c.min.x + 1.2; x < c.max.x - 1; x += 0.6) for (let z = c.min.z + 1.2; z < c.max.z - 1; z += 0.6) {
+      const e = Math.hypot(x - mid.x, z - mid.z), q = { x, y: sim.physics.groundHeight(x, z, c.max.y - 0.2).y, z };
+      if (e < d && q.y > c.min.y && floor(q).size && sim.physics.isFree({ min: { x: x - 0.4, y: q.y + 0.15, z: z - 0.4 }, max: { x: x + 0.4, y: q.y + 1.75, z: z + 0.4 } })) (best = q), (d = e);
+    }
+    if (!best) throw new Error(`gate ${id}: no floor for him in its court`);
+    return best;
+  })();
+  /** the ways on foot the gate itself follows: the court and 3 m round it, down into its moat, up onto its walks, one plain jump of 1.6 m */
+  const ways = (() => {
+    const c = g.court;
+    return courtFloor(start(far, () => []).sim.physics, { min: { x: c.min.x - EDGE_M, y: c.min.y - 12, z: c.min.z - EDGE_M }, max: { x: c.max.x + EDGE_M, y: c.max.y + 12, z: c.max.z + EDGE_M } }, c.min.y + 0.5, 1.6);
+  })();
+  const his = ways(inside);
+  /** can the player walk to it there? */
+  const met = (p: Vec3) => [...ways(p)].some((k) => his.has(k));
   const only = (m: number) => (L: Level) => garrison(L).filter((e) => e.id === m);
 
-  it('every member in turn, last one left and knocked out of the court alive: the gate lifts, or he is back on floor the player can walk to', T, () => {
+  it('every member in turn, last one left and knocked out of the court alive, the player inside: he is back over the court, or the gate lifts after 30 s out there without a hit, 90 s at most', T, () => {
     const out: string[] = [];
     for (const m of members) {
-      const r = start(far, only(m));
+      const r = start(inside, only(m));
       r.run(0.5);
       const a = by(r.sim, m);
       expect(r.gates.isOpen(id)).toBe(false);
@@ -76,31 +95,34 @@ describe.each(GATES.map((g) => ({ id: g.id, g })))('gate $id', ({ id, g }: { id:
       const p = a.pos, c = g.court;
       const side = [[c.min.x - 3, p.z, p.x - c.min.x], [c.max.x + 3, p.z, c.max.x - p.x], [p.x, c.min.z - 3, p.z - c.min.z], [p.x, c.max.z + 3, c.max.z - p.z]].sort((u, v) => u[2] - v[2])[0];
       Object.assign(a.pos, { x: side[0], y: c.max.y + 2, z: side[1] });
-      const t = r.run(20, undefined, () => r.gates.isOpen(id));
+      let home = 0; // (3 s in all where he can walk to it, W2's deck past the edge included: it counts, and he can fight it; a white leaps too much for 3 s in a row)
+      const t = r.run(AWAY_MAX_S + LIFT_CLEAR_S + 1, () => void (home += met(a.pos) ? FIXED_DT : 0), () => r.gates.isOpen(id) || home >= 3);
       const open = r.gates.isOpen(id);
-      const back = holdsCourt(r.sim, c, a);
-      out.push(`${m}: ${open ? `open after ${t.toFixed(1)} s` : back ? `back in the court at ${show(a.pos)}` : `SHUT, at ${show(a.pos)}`}`);
+      const back = home >= 3;
+      if (open) expect(t, `gate ${id}: open too soon with ${m} alive outside`).toBeGreaterThan(AWAY_S);
+      out.push(`${m}: ${open ? `open after ${t.toFixed(1)} s` : back ? `back where he can walk to it, at ${show(a.pos)}` : `SHUT, at ${show(a.pos)}`}`);
       expect(open || back, out[out.length - 1]).toBe(true);
     }
     console.log(`[proof] gate ${id}, knocked out: ${out.join('; ')}`);
   });
 
-  it('a member stranded on a ledge in the court (pinned there): the gate lifts within the times', T, () => {
+  it('a member stranded on a ledge (pinned there): off the reachable floor in the band it is let go within the times; higher up it holds the gate until the watchdog, unless it fights', T, () => {
     const probe = start(far, () => []);
     const floor = courtFloorOf(probe.sim.physics, g.court);
     let band: Vec3 | null = null;
-    let over: Vec3 | null = null;
+    let above: Vec3 | null = null; // (no way up there on foot)
+    let deck: Vec3 | null = null; // (a walk he can go up to)
     for (const s of probe.L.solids) {
       const x = (s.box.min.x + s.box.max.x) / 2, z = (s.box.min.z + s.box.max.z) / 2, y = s.box.max.y;
       if (s.slideTop || x < g.court.min.x + 0.5 || x > g.court.max.x - 0.5 || z < g.court.min.z + 0.5 || z > g.court.max.z - 0.5 || y < g.court.min.y + 1.5 || y > g.court.max.y + 8) continue;
       if (!probe.sim.physics.isFree({ min: { x: x - 0.3, y: y + 0.05, z: z - 0.3 }, max: { x: x + 0.3, y: y + 1.7, z: z + 0.3 } })) continue;
       const p = { x, y: y + 0.01, z };
       if (y <= g.court.max.y - 0.02 && !floor(p).size) band ??= p;
-      if (y > g.court.max.y) over ??= p;
+      if (y > g.court.max.y) { if (met(p)) deck ??= p; else above ??= p; }
     }
     const m = members[0];
     const res: string[] = [];
-    for (const [what, at, limit] of [['in the floor band', band, OUT_S + LIFT_CLEAR_S], ['above it', over, LIFT_CLEAR_S]] as const) {
+    for (const [what, at, limit] of [['in the floor band', band, OUT_S + LIFT_CLEAR_S]] as const) {
       if (!at) { res.push(`${what}: no such top in this court`); continue; }
       const r = start(far, only(m));
       r.run(0.5);
@@ -109,6 +131,29 @@ describe.each(GATES.map((g) => ({ id: g.id, g })))('gate $id', ({ id, g }: { id:
       res.push(`${what} at ${show(at)}: ${r.gates.isOpen(id) ? `open after ${t.toFixed(1)} s` : 'SHUT'}`);
       expect(r.gates.isOpen(id), res[res.length - 1]).toBe(true);
       expect(t).toBeLessThanOrEqual(limit + 0.1);
+    }
+    if (deck) {
+      const at = deck, r = start(inside, only(m));
+      r.run(0.5);
+      const a = by(r.sim, m);
+      r.run(STALL_ALERT_S + STALL_OPEN_S + 35, () => { Object.assign(a.pos, at); Object.assign(a.vel, { x: 0, y: 0, z: 0 }); }, () => r.gates.isOpen(id));
+      res.push(`up on a walk at ${show(at)}: ${r.gates.isOpen(id) ? `OPEN after ${r.sim.time.toFixed(1)} s` : `still shut after ${r.sim.time.toFixed(0)} s`}`);
+      expect(r.gates.isOpen(id), res[res.length - 1]).toBe(false);
+    }
+    if (!above) res.push('above it: no such top in this court');
+    else {
+      const at = above, r = start(inside, only(m));
+      r.run(0.5);
+      const a = by(r.sim, m);
+      let last = -Infinity, attacks = 0;
+      r.sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === m) (last = r.sim.time), attacks++; });
+      const pin = () => { Object.assign(a.pos, at); Object.assign(a.vel, { x: 0, y: 0, z: 0 }); };
+      r.run(STALL_ALERT_S - 1, pin, () => r.gates.isOpen(id));
+      expect(r.gates.isOpen(id), `gate ${id}: open ${r.sim.time.toFixed(1)} s in with ${m} alive at ${show(at)}`).toBe(false);
+      r.run(STALL_OPEN_S + 5, pin, () => r.gates.isOpen(id));
+      const fights = r.sim.time - last < STALL_OPEN_S;
+      res.push(`above it at ${show(at)}: ${r.gates.isOpen(id) ? `open after ${r.sim.time.toFixed(1)} s` : `shut, ${attacks} attacks, the last ${(r.sim.time - last).toFixed(1)} s ago`}`);
+      expect(r.gates.isOpen(id) || fights, res[res.length - 1]).toBe(true);
     }
     console.log(`[proof] gate ${id}, stranded (court middle ${mid.x.toFixed(0)}, ${mid.z.toFixed(0)}): ${res.join('; ')}`);
   });

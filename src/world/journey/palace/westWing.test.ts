@@ -12,7 +12,7 @@ import { buildJourney } from '../../ascent/journey';
 import { longForm } from '../mode';
 import { MAIN_WAY, WEST_WAY } from './palace';
 import { WEST } from './westWing';
-import { ladder, palaceSolids, slots } from './stage.testkit';
+import { barrierTop, ladder, palaceSolids, slots } from './stage.testkit';
 
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
 const T = { timeout: 3_600_000 };
@@ -45,7 +45,7 @@ describe('the west wing (I-1 (iv))', () => {
       expect(k6.low).toEqual([]);
       // (the terrace is ground, not a solid: every west-wing barrier stands ≥ 8.2 m over it, and over his court's walls, 81)
       const wingBarriers = mine.filter((q) => ['court-wall', 'granary', 'stair-tower', 'gatehouse'].includes(q.tag ?? '') && q.box.min.z > 870 && q.box.max.x < -21);
-      expect(wingBarriers.filter((q) => q.box.max.y < 81 + 8.2 - 1e-6).map((q) => `#${q.id} ${q.tag} ${q.box.max.y}`)).toEqual([]);
+      expect(wingBarriers.filter((q) => barrierTop(L, q) < 81 + 8.2 - 1e-6).map((q) => `#${q.id} ${q.tag} ${q.box.max.y}`)).toEqual([]);
       expect(k7.low).toEqual([]);
       // (D) no slot, no chimney among the west wing's pieces and what stands by them
       const wing = mine.filter((s) => s.box.min.z > 864 && s.box.max.x < -21);

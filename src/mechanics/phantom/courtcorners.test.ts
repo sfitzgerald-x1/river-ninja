@@ -162,6 +162,43 @@ describe('the palace’s white courts: no safe corner', () => {
     expect([worst <= 0.5, wrong]).toEqual([true, 0]);
   });
 
+  // UP ALREADY, AND FAR ACROSS THE YARD (the combat coder's stand, worst of 19 such places on 4cd39068): both rise at their posts 37 to 44 m
+  // off and ran at him in his line for 4 to 5 s, then withdrew, no strike begun: the time to close on foot (COURT_RETURN.close) is the
+  // return's after withdrawnMax alone, and only from where its run can end in a strike within it.
+  it('group 502 up already, he in the open yard at (17.25, 68, 812.25): in 20 s no white is in his line for over 2.5 s, the last 4 s before a strike of theirs apart', T, () => {
+    const whites = L.spawns.enemies.filter((e) => e.groupId === 502), out: string[] = [];
+    for (const [x, z, f] of [[17.25, 812.25, 3.14], [17.25, 812.25, 0], [21, 806, 3.14], [45, 800, 3.14]] as const) {
+      const w = setupReal(whites, { x, y: 68.02, z: z - 4 }, L, f) as B, cam = new ThirdPersonCamera(), W = w.phantoms as B[], shown = (h: B) => h.alive() && !h.view().untargetable, rose = new Set<number>();
+      const step = (snap = false) => {
+        const i = scriptedInput([], [], [], f);
+        cam.yaw = f;
+        if (snap) cam.snap(w.player.pos, f);
+        cam.follow(w.player.pos, FIXED_DT, w.sim.physics);
+        Object.assign(i, { cameraPos: { ...cam.position }, cameraPitch: cam.pitch, aimDir: cam.forward() });
+        w.step(i);
+      };
+      Object.assign(w.player.health, { max: 999, hp: 999 });
+      for (let k = 0; k < 6; k++) step(!k);
+      W[0].notice(w.ctx(), { ...w.player.pos }, 'group');
+      for (let k = 0; k < 900 && !(rose.size === W.length && W.some(shown)); k++) (step(), W.filter(shown).forEach((h) => rose.add(h.id)));
+      Object.assign(w.player.pos, { x, y: 68.02, z });
+      Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+      step(true);
+      for (const h of W.filter(shown)) h.notice(w.ctx(), { ...w.player.pos }, 'group');
+      const t0 = w.sim.time, line = new Map<number, number[]>(W.map((h) => [h.id, []]));
+      let tell = Infinity;
+      w.sim.events.on('enemyTelegraph', () => (tell = Math.min(tell, w.sim.time - t0)));
+      for (let k = 0; k < 20 * 60 && tell === Infinity; k++) {
+        step();
+        for (const h of W) if (shown(h) && clearPath(w.ctx(), { x: w.player.pos.x, y: w.player.pos.y + 0.9, z: w.player.pos.z }, h.bounds())) line.get(h.id)!.push(w.sim.time - t0);
+      }
+      const most = Math.max(...[...line.values()].map((l) => l.filter((t) => t < tell - 4).length / 60));
+      out.push(`(${x}, ${z}) facing ${f}: first warning ${tell === Infinity ? 'none' : `${tell.toFixed(1)} s`}, idle in his line ${most.toFixed(2)} s`);
+      expect(most, out[out.length - 1]).toBeLessThanOrEqual(2.5);
+    }
+    console.log(`[yard] ${out.join(' · ')}`);
+  });
+
   // THE FIGHT THAT NEVER ENDED (the palace's bench, seed 54): one white left, he stands still just south of the forecourt's west screen.
   // Facing four ways of eight no arrival exists: after withdrawnMax it comes back at its post, 23 m off, and must be let close on foot
   // (COURT_RETURN.close). `close` 0 is the control: sent away again half-way, every 32 s, for ever.

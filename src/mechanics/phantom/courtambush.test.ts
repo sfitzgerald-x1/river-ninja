@@ -458,7 +458,7 @@ describe('armAfter with a leash: a red counts only while its feet are in the cou
     expect(t).toBeLessThan(OUT_S + 0.1);
   });
 
-  it('THE GATE: a red knocked over the wall alive — the whites rise within a second, the gate stays shut until they are down, then opens', () => {
+  it('THE GATE: a red knocked over the wall alive — the whites rise within a second; the gate waits for them, and for him up to 30 s (AWAY_S: he is out of the court), then opens', () => {
     const s = [...trio(both), red(131, 20, 8)];
     const wall = solid(box3(-41, 0, 10, 41, 3, 10.5));
     const l = court(s, s, { solids: [wall], barredGates: [{ id: 3, bar: [box3(-41, 0, -10.5, -39, 4, -10)], court: box3(-40, -0.5, -10, 40, 3, 10), groups: [REDS, WHITES] }] });
@@ -493,7 +493,8 @@ describe('armAfter with a leash: a red counts only while its feet are in the cou
       }
     }
     expect(gates.isOpen(3)).toBe(false);
-    w.run(1.1, undefined, each);
+    // (kept out there, more than 3 m past the footprint: nearer he counts as inside)
+    w.run(31.5, undefined, () => (Object.assign(r.pos, at(20, 0.001, 14)), each()));
     expect(r.alive()).toBe(true);
     expect(gates.isOpen(3)).toBe(true);
   });
@@ -502,7 +503,7 @@ describe('armAfter with a leash: a red counts only while its feet are in the cou
   const gated = (spawns: EnemySpawn[], over: Partial<Level> = {}) => court(spawns, spawns, { barredGates: [{ id: 3, bar: [box3(-41, 0, -10.5, -39, 4, -10)], court: box3(-40, -0.5, -10, 40, 3, 10), groups: [REDS, WHITES] }], ...over });
   const gallery = () => solid(box3(10, 0, 4, 20, 4, 9), 'wood', 'gallery');
 
-  it('a living red up on a GALLERY inside the court’s plan: the whites rise after 1 s, and the gate opens when they are down', () => {
+  it('a living red up on a GALLERY inside the court’s plan: the whites rise after 1 s, and the gate waits for him too: it counts its members by identity, at any height', () => {
     const s = [...trio(both), red(131, 15, 6)];
     s[3].pos.y = 4.01;
     const w = setup(s, at(0, 0, -5), gated(s, { solids: [gallery()] }));
@@ -525,8 +526,11 @@ describe('armAfter with a leash: a red counts only while its feet are in the cou
         each();
       }
     // (the red may have come down to fight: held up on the gallery, as one who cannot)
-    w.run(1.2, undefined, () => (Object.assign(by(w, 131).pos, at(15, 4.01, 6)), each()));
+    w.run(6, undefined, () => (Object.assign(by(w, 131).pos, at(15, 4.01, 6)), each()));
     expect(by(w, 131).alive()).toBe(true);
+    expect(gates.isOpen(3)).toBe(false);
+    kill(w, 131);
+    w.run(1.2, undefined, each);
     expect(gates.isOpen(3)).toBe(true);
   });
 

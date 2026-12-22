@@ -6,12 +6,13 @@ vi.mock('./appear', async (orig) => {
   const m = (await orig()) as B;
   return { ...m, searchAppearPoint: (...a: B[]) => (NO_ARRIVAL.on ? { ...m.searchAppearPoint(...a), chosen: null } : m.searchAppearPoint(...a)) };
 });
+import { courtFloorOf } from '../../core/barredGates';
 import { ThirdPersonCamera } from '../../core/camera';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
-import { bodyFree } from './appear';
+import { bodyFree, searchAppearPoint } from './appear';
 import { setupReal } from './testkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -23,9 +24,9 @@ describe('a court’s white back at its post on foot', () => {
   // HE WAITS FOR IT AT ITS POST: the easiest target it will ever have (the Mechanics Lead). Every white of the four courts, alone, he
   // 1.2, 2 and 3 m from its post; no arrival spot anywhere while it lasts (as the level stands there always is one: then it never needs
   // its post at all, and cuts him within 5 s of withdrawing).
-  it('back at its post with him beside it: every court white strikes him within 2.5 s of standing there, with its full warning', T, () => {
-    const slow: string[] = [];
-    let worst = 0, soonest = Infinity, n = 0, usual = 0;
+  it('back at its post with him beside it: every court white is on its feet again 31.3 s after it withdrew, no cut without its full warning (as the level stands it cuts him within 5 s)', T, () => {
+    const slow: string[] = [], steps = new Map<string | null, number>();
+    let uncut = 0, worst = 0, soonest = Infinity, n = 0, usual = 0;
     for (const e of L.spawns.enemies.filter((q) => COURTS.includes(q.groupId!)))
       for (const d of [1.2, 2, 3]) for (const f of [0, 1, 2, 3]) for (const none of [true, false]) {
         NO_ARRIVAL.on = false;
@@ -57,7 +58,7 @@ describe('a court’s white back at its post on foot', () => {
         w.sim.events.on('ambush', () => cue < 0 && (cue = w.sim.time));
         w.sim.events.on('enemyTelegraph', () => tell < 0 && (tell = w.sim.time));
         w.sim.events.on('hit', (q: B) => q.targetId === w.player.id && cut < 0 && (cut = w.sim.time));
-        for (let k = 0; k < 40 * 60 && cut < 0; k++) {
+        for (let k = 0; k < 60 * 60 && cut < 0; k++) {
           step();
           if (back < 0 && !h.withdrawn() && h.seq === 'none') back = w.sim.time;
         }
@@ -66,12 +67,54 @@ describe('a court’s white back at its post on foot', () => {
           continue;
         }
         n++;
-        worst = Math.max(worst, tell < 0 ? Infinity : tell - back);
+        if (cut >= 0) worst = Math.max(worst, cut - t0);
+        steps.set(h.returnStep, (steps.get(h.returnStep) ?? 0) + 1);
         if (cut >= 0) soonest = Math.min(soonest, cut - cue);
-        if (tell < 0 || cut < 0 || tell - back > 2.5 || cut - tell < 0.8 - 1e-6) slow.push(`#${e.id} ${d} m, ${f * 90}°: back ${(back - t0).toFixed(1)}, warning +${(tell - back).toFixed(2)}, cut +${(cut - tell).toFixed(2)}`);
+        if (cut < 0) uncut++;
+        if (back < 0 || back - t0 > 31.6 || (cut >= 0 && cut - tell < 0.8 - 1e-6)) slow.push(`#${e.id} ${d} m, ${f * 90}°: back ${(back - t0).toFixed(1)}, warning +${(tell - back).toFixed(2)}, cut +${(cut - tell).toFixed(2)}`);
       }
-    console.log(`[beside] ${n} stands beside the nine posts with no arrival spot: its warning begins at most ${worst.toFixed(2)} s after it stands there, its cut at least ${soonest.toFixed(2)} s after its cue; as the level is, the cut comes at most ${usual.toFixed(2)} s after it withdrew; faults ${slow.length}: ${slow.slice(0, 8).join(' · ')}`);
+    console.log(`[beside] ${n} stands beside the nine posts with no arrival spot: back by ${[...steps].map(([q, k]) => `${q} ${k}`).join(', ')}; not cut in 60 s ${uncut}, the others at most ${worst.toFixed(2)} s after it withdrew, its cut at least ${soonest.toFixed(2)} s after its cue; as the level is, the cut comes at most ${usual.toFixed(2)} s after it withdrew; faults ${slow.length}: ${slow.slice(0, 8).join(' · ')}`);
     expect(slow).toEqual([]);
     expect(usual).toBeLessThan(6);
+  });
+
+  it('wherever he stands in the four courts, floor or deck, there is a way back for each of their whites; and never its post in his line where it needs one (facing any way of eight, no arrival spot)', T, () => {
+    let lasts = 0;
+    const steps = new Map<string, number>(), last: string[] = [], none: string[] = [], ms: number[] = [];
+    for (const g of COURTS) {
+      const es = L.spawns.enemies.filter((q) => q.groupId === g), box = es[0].ambush!.leash!, w = setupReal(es, { x: es[0].pos.x, y: es[0].pos.y + 0.01, z: es[0].pos.z - 6 }, L) as B;
+      w.step();
+      const c = L.barredGates!.find((q) => q.groups.includes(g))?.court;
+      if (c) courtFloorOf(w.sim.physics, c); // (made at load in the game)
+      for (let x = box.min.x + 0.75; x < box.max.x; x += 2.5) for (let z = box.min.z + 0.75; z < box.max.z; z += 2.5) {
+        const seen = new Set<number>();
+        for (const from of [1, 5, 12]) {
+          const y = ph.groundHeight(x, z, es[0].pos.y + from).y, him = { x, y: y + 0.01, z };
+          if (seen.has(y) || y < es[0].pos.y - 1 || !bodyFree({ physics: ph, actors: [], level: L } as B, him, [])) continue;
+          seen.add(y);
+          Object.assign(w.player.pos, him);
+          for (const h of w.phantoms as B[]) {
+            const t = performance.now(), r = h.postReturn(w.ctx(), him), k = r ? h.returnStep : 'none';
+            ms.push(performance.now() - t);
+            steps.set(k, (steps.get(k) ?? 0) + 1);
+            const needs = () => {
+              h.know({ ...him }, { x: 0, y: 0, z: 0 }, w.sim.time);
+              for (let f = 0; f < 8; f++) {
+                Object.defineProperty(w.player, 'yaw', { configurable: true, get: () => (f * Math.PI) / 4 });
+                if (!searchAppearPoint(w.ctx(), h, w.player, him, h.id * 1000 + f, h.appearFilter()).chosen) return true;
+              }
+              return false;
+            };
+            if (k === 'last') lasts++;
+            if (k === 'last' && needs()) last.push(`#${h.id} from (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})`);
+            if (k === 'none' && Math.hypot(x - h.post.x, z - h.post.z) > 1.2) none.push(`#${h.id} from (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})`);
+          }
+        }
+      }
+    }
+    ms.sort((p, q) => p - q);
+    console.log(`[ways back] ${[...steps].map(([q, k]) => `${q} ${k}`).join(', ')}; the search took ${ms[ms.length >> 1].toFixed(2)} ms (median), ${ms[Math.floor(ms.length * 0.99)].toFixed(1)} (99 %), ${ms[ms.length - 1].toFixed(1)} at most | its post in his line ${lasts} times, needed ${last.length}: ${last.slice(0, 12).join(' · ')} | none: ${none.slice(0, 12).join(' · ')}`);
+    expect(none).toEqual([]);
+    expect(last).toEqual([]);
   });
 });

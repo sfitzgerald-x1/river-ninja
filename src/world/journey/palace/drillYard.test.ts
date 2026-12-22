@@ -8,7 +8,7 @@ import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { DRILL_YARD } from './drillYard';
 import { LADDER, PALACE_BY } from './kit';
-import { arrivalList } from './stage.testkit';
+import { arrivalList, barrierTop } from './stage.testkit';
 
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
 const T = { timeout: 3_600_000 };
@@ -31,7 +31,7 @@ describe('the drill yard (I-1 (i))', () => {
       const tops = L.solids.filter((s) => inYard(s) && standable(s) && !barrierTags.has(s.tag ?? ''));
       const highest = Math.max(...tops.map((s) => s.box.max.y));
       const barriers = L.solids.filter((s) => ours.has(s.id) && barrierTags.has(s.tag ?? '') && s.tag !== 'lintel');
-      const low = barriers.filter((s) => s.box.max.y < highest + LADDER.margin - E);
+      const low = barriers.filter((s) => barrierTop(L, s) < highest + LADDER.margin - E);
       console.log(`DRILL YARD seed ${seed}: ${mine.length} palace pieces; highest top in the yard ${highest.toFixed(2)} (${tops.find((s) => s.box.max.y === highest)?.tag}); barriers ${barriers.length}, lowest ${Math.min(...barriers.map((s) => s.box.max.y)).toFixed(2)}`);
       expect(low.map((s) => `#${s.id} ${s.tag} ${s.box.max.y}`)).toEqual([]);
       expect(highest).toBeLessThanOrEqual(LADDER.barrier - LADDER.margin + E);
