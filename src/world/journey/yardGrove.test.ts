@@ -128,6 +128,10 @@ for (const seed of [1, 2, 3])
       const solids = on.solids.map((s) => ({ top: s.box.max.y, x0: s.box.min.x, x1: s.box.max.x, z0: s.box.min.z, z1: s.box.max.z }));
       none('a solid', (d) => solids.some((s) => toRect(d.pos, s) < F.solid.off - E && s.top - ground(Math.max(s.x0, Math.min(s.x1, d.pos.x)), Math.max(s.z0, Math.min(s.z1, d.pos.z))) > F.solid.over));
       none('the bare face', (d) => hf.slopeDeg(d.pos.x, d.pos.z) >= YARD_GROVE.cane.slope);
+      none("the cliff's edge", (d) => {
+        for (let x = -3.5; x <= 3.5; x += 0.5) for (let z = -3.5; z <= 3.5; z += 0.5) if (Math.hypot(x, z) <= 3.5 && ground(d.pos.x + x, d.pos.z + z) < d.pos.y - F.cliff.drop - 0.01) return true;
+        return false;
+      });
       none('off the ground', (d) => Math.abs(d.pos.y - ground(d.pos.x, d.pos.z)) > 0.001);
       // (and each is what its leg and the drawing allow)
       none('leg 4', (d) => d.leg !== 4);
@@ -159,6 +163,27 @@ for (const seed of [1, 2, 3])
       expect(spread).toBeGreaterThan(0.25);
       expect(east, 'open toward the yard, closer at the cliff').toBeGreaterThan(west);
     }, T);
+
+    it('c2. its southern edge is no line: bays and tongues, and single stems before it', () => {
+      // every 3 m of its width: where the closed wood begins (four stems within 3 m of a stem), and the stems south of that
+      const near = (d: Decor) => canes.filter((q) => q !== d && Math.hypot(q.pos.x - d.pos.x, q.pos.z - d.pos.z) < 3).length;
+      const closed = canes.filter((d) => near(d) >= 4);
+      const begins: number[] = [];
+      let before = 0;
+      for (let x = -46; x < -23; x += 3) {
+        const at = (d: Decor) => d.pos.x >= x && d.pos.x < x + 3;
+        const z = Math.min(...closed.filter(at).map((d) => d.pos.z));
+        begins.push(z);
+        before += canes.filter((d) => at(d) && d.pos.z < z - 1).length;
+      }
+      const steps = begins.slice(1).map((z, i) => Math.abs(z - begins[i]));
+      notes.push(`the closed wood begins, west to east every 3 m, at z ${begins.map((z) => z.toFixed(0)).join(' ')}; ${before} stems before it, the southernmost at z ${Math.min(...canes.map((d) => d.pos.z)).toFixed(1)}`);
+      expect(Math.max(...begins) - Math.min(...begins), 'from the deepest bay to the longest tongue').toBeGreaterThan(4);
+      expect(steps.filter((q) => q > 1.5).length, 'places where it steps back or forth').toBeGreaterThanOrEqual(3);
+      expect(before).toBeGreaterThanOrEqual(8);
+      // (the user at (-21.5, 662) has the paddock and the fortress wall in view on his left)
+      expect(canes.filter((d) => d.pos.z < 682 && d.pos.x > -22).map(spot)).toEqual([]);
+    });
 
     it('d. at eye height he sees between the stems toward the yard; the leaves hang above him', () => {
       // 32 places through the grove, from its westernmost stems to its yard side, and 8 along that side
