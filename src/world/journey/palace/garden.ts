@@ -16,6 +16,9 @@ export const GARDEN = {
   w4Door: { z0: 833.5, z1: 835.5, head: 73.5 },
   moat: { x0: -28, x1: -24, z0: 836, z1: 868, floor: 65, bank: [841, 862.75], bankX: [-25.3, -22] as [number, number] },
   east: { x0: 61.5, x1: 62.5, z0: 833, z1: 842 },
+  /** a short wall across the strip between the x 62 wall's north end and the ridge east of it (68 → 89 over x 64 … 68): the east ward
+   *  ends here, and the gorge pit's way back (the ramp, x 61 … 65, its foot at z 844) still comes out into the garden */
+  strip: { x0: 62.5, x1: 68, z0: 841, z1: 842 },
   // (the lead's ruling: a 12 × 12 clear square, x −41 … −29 by z 836.5 … 849, for the heavy's set-piece; the drawbridge's doorway
   // north of it at z 854 … 858, where the garden's floor north of the pagoda (z > 852.75) meets the bridge's east end)
   hall: { x0: -41, x1: -29, z0: 833, z1: 869, west: [-42, -41] as [number, number], east: [-29, -28] as [number, number], door: { z0: 854, z1: 858, head: 73 } },
@@ -54,6 +57,7 @@ export function buildGarden(level: Level): Solid[] {
   while (wx > -66 && !ends(b, wx - 1, G.pocketNorth.z0, G.pocketNorth.z1, P)) wx -= 1;
   b.block(wx, G.pocketNorth.z0, H.west[1], G.pocketNorth.z1, P, 'stone', 'court-wall');
   b.block(G.east.x0, G.east.z0, G.east.x1, G.east.z1, S, 'stone', 'court-wall');
+  b.block(G.strip.x0, G.strip.z0, G.strip.x1, G.strip.z1, S, 'stone', 'court-wall');
   // THE HALL's EAST WALL (over the moat's hall-side face, down to the moat's floor) with the drawbridge's doorway (sill 68) and
   // W4's door at its south-east corner (at the deck's height)
   const [e0, e1] = H.east, D = H.door, w = G.w4Door;
