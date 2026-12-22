@@ -89,10 +89,11 @@ const PIECES = {
   'the full heal (rn/palace-shrines)': !!THRESHOLD?.ThresholdHeal && (BUILT.barredGates ?? []).some((g) => g.id === 8 && !!g.heal),
   'the unseen whites (rn/palace-phantom, rn/palace-boxes)': /\bunseenNow\b/.test(PHANTOM_SRC) && palaceSpawns(BUILT).some((e) => (e.ambush as { unseen?: boolean } | undefined)?.unseen),
   'the forecourt out to the hall’s wall (gate 8’s court and 514’s leash to z 934.7)': (BUILT.barredGates ?? []).some((g) => g.id === 8 && g.court.max.z >= 934.69) && palaceSpawns(BUILT).filter((e) => e.groupId === 514).every((e) => (e.ambush?.leash?.max.z ?? 0) >= 934.69),
+  'the forecourt’s trigger over its whole floor (514’s radius 31 m)': palaceSpawns(BUILT).some((e) => e.groupId === 514) && palaceSpawns(BUILT).filter((e) => e.groupId === 514).every((e) => (e.ambush?.radius ?? 0) >= 30.9),
   'the rising groups (rn/palace-phantom)': /\barmAfter\b/.test(PHANTOM_SRC),
 } as const;
 type Piece = keyof typeof PIECES;
-const GARRISON: Piece = 'the garrison (rn/palace-garrison)', GATES: Piece = 'the gates (rn/palace-gates)', SHRINE: Piece = 'the shrines (rn/palace-shrines)', HEAL: Piece = 'the full heal (rn/palace-shrines)', RISE: Piece = 'the rising groups (rn/palace-phantom)', WALL: Piece = 'the forecourt out to the hall’s wall (gate 8’s court and 514’s leash to z 934.7)', UNSEEN: Piece = 'the unseen whites (rn/palace-phantom, rn/palace-boxes)';
+const GARRISON: Piece = 'the garrison (rn/palace-garrison)', GATES: Piece = 'the gates (rn/palace-gates)', SHRINE: Piece = 'the shrines (rn/palace-shrines)', HEAL: Piece = 'the full heal (rn/palace-shrines)', RISE: Piece = 'the rising groups (rn/palace-phantom)', WIDE: Piece = 'the forecourt’s trigger over its whole floor (514’s radius 31 m)', WALL: Piece = 'the forecourt out to the hall’s wall (gate 8’s court and 514’s leash to z 934.7)', UNSEEN: Piece = 'the unseen whites (rn/palace-phantom, rn/palace-boxes)';
 function step(name: string, needs: Piece[], fn: () => void): void {
   const missing = needs.filter((p) => !PIECES[p]);
   if (missing.length) it.todo(`${name} — WAITS FOR ${missing.join(', ')}`);
@@ -386,7 +387,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   // WHEREVER HE CAN STAND AND FIGHT, THE NEXT SQUAD STILL RISES (the captain's check): the last of the first squad dies while he stands on
   // each threshold, stair, walk and bridge approach touching the three courts with hidden whites. On the way OUT and ON the court's own
   // walks they rise with him standing there; on the way IN it is enough that they rise as he walks on (`on`: a point of the floor).
-  const PLACES: { gate: number; where: string; kind: 'in' | 'on' | 'out'; x: number; y: number; z: number; on?: XZ[] }[] = [
+  const PLACES: { gate: number; where: string; kind: 'in' | 'on' | 'out'; x: number; y: number; z: number; on?: XZ[]; wide?: true }[] = [
     { gate: 2, where: "the sanmon's passage", kind: 'in', x: 28, y: 68, z: 790.2, on: [[26, 799.5]] },
     { gate: 2, where: "W1's walk, west", kind: 'on', x: 0, y: 70.5, z: 790.3 },
     { gate: 2, where: "W1's rubble ramp", kind: 'on', x: -35.7, y: 69.4, z: 794.4 },
@@ -413,6 +414,13 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     { gate: 8, where: "S4's top landing", kind: 'in', x: -25, y: 78, z: 913, on: [[-20, 910.5], [-8, 911.7], [0, 913], [0, 919]] },
     { gate: 8, where: 'the east doorway', kind: 'in', x: 21.8, y: 78, z: 920, on: [[18.5, 922], [6, 920]] },
     { gate: 8, where: "the doors' approach", kind: 'out', x: 0, y: 78, z: 933.2 },
+    // the forecourt's worst spots (the combat coder's): with the trigger over its whole floor they rise wherever he stands in it
+    { gate: 8, where: 'the north-west corner', kind: 'on', x: -20.9, y: 78, z: 933.9, wide: true },
+    { gate: 8, where: 'the north-east corner', kind: 'on', x: 20.9, y: 78, z: 933.9, wide: true },
+    { gate: 8, where: 'the lee of the bell', kind: 'on', x: -15, y: 78, z: 917.2, wide: true },
+    { gate: 8, where: 'the lee of the west screen', kind: 'on', x: -14, y: 78, z: 912.6, wide: true },
+    { gate: 8, where: 'just inside the east doorway', kind: 'on', x: 20.6, y: 78, z: 920, wide: true },
+    { gate: 8, where: 'the farthest place, the south-east plinth', kind: 'on', x: 20.9, y: 79, z: 907, wide: true },
   ];
   // THE SIDE WAYS OUT (the lead's ruling): the only places touching these courts where the whites may stay down with him standing there.
   // At each he is not held — he walks back in with every gate from this court on still barred — and doing so raises them at once, with
@@ -456,7 +464,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
       if (hurt >= 0) expect(hurt - rose, `${q.where}: a cut before their full tell`).toBeGreaterThanOrEqual(PHANTOM.appearTell);
     });
   for (const q of PLACES.filter((z) => !SIDE_WAYS.includes(z.where)))
-    step(`${KNOWN_GAP.includes(q.where) ? 'KNOWN GAP, only once he comes down: ' : ''}the next squad rises: the last red of ${COURTS.find((c) => c.id === q.gate)!.name} dies while he stands on ${q.where}`, [GARRISON, GATES, RISE], () => {
+    step(`${KNOWN_GAP.includes(q.where) ? 'KNOWN GAP, only once he comes down: ' : ''}the next squad rises: the last red of ${COURTS.find((c) => c.id === q.gate)!.name} dies while he stands on ${q.where}`, q.wide ? [GARRISON, GATES, RISE, WIDE] : [GARRISON, GATES, RISE], () => {
       const L = copy(), c = COURTS.find((z) => z.id === q.gate)!, all = [...c.first, ...c.second];
       const run = start(L, atTheGateBox(L), 0, { spawns: L.spawns.enemies.filter((e) => all.includes(e.groupId)) });
       comeTo(run, ground(L, q.x, q.z, q.y + 0.4));
@@ -478,6 +486,24 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
       }
       console.log(`WALK RISE gate ${c.id} [${gap ? 'KNOWN GAP' : q.kind}] ${q.where} ${at(from)}: ${how}`);
       expect(up(), `${c.name}, ${q.where} at ${at(from)}: ${how}`).toBe(true);
+      if (!q.wide) return;
+      // (at once, and they stay out: ten seconds on none has gone home)
+      expect(run.sim.time - t0, `${q.where}: seconds from the last red to the whites`).toBeLessThanOrEqual(0.1);
+      // (he stands within a blow's push of the court's edge at some of them: knocked out through it, he is put back at once, or they
+      //  would go home after a second, as they should)
+      const box = L.spawns.enemies.find((e) => c.second.includes(e.groupId))!.ambush!.leash!;
+      let knocked = 0, far = 0;
+      const home = () => members(run, c.second).filter((a) => a.awareness() === 'unaware');
+      const hold = () => {
+        far = Math.max(far, Math.hypot(run.player.pos.x - from.x, run.player.pos.z - from.z));
+        if (inXZ(run.player.pos, box)) return;
+        knocked++;
+        (run.player as unknown as { body: { reset(p: Vec3, ph: PhysicsWorld): void } }).body.reset({ ...from, y: from.y + 0.02 }, run.sim.physics);
+      };
+      wait(run, 1, () => (hold(), false));
+      const gone = wait(run, 10, () => (hold(), home().length > 0));
+      console.log(`WALK STAY ${q.where}: ${gone ? 'GONE HOME' : 'all still out 10 s on'}; blows moved him up to ${far.toFixed(1)} m${knocked ? `, and out of the court ${knocked} times (put back)` : ''}`);
+      expect(gone, `${q.where}: gone home: ${list(home())}, with him at ${at(run.player.pos)}`).toBe(false);
     });
 
   for (const [k, c] of COURTS.entries()) {
@@ -677,10 +703,11 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
 
   // PRESSED AGAINST THE HALL's WALL: his feet reach z ≈ 934.65 there. The second red dies while he pushes at it: the whites rise, and they
   // stay out — ten seconds on, still pressed there, none has gone home (a strip outside the leash would send them off after one second)
-  // THE SECOND KNOWN GAP (the palace owner, for tonight's build): 514's trigger is 14 m round (0, 928), the radius its fight was measured
+  // WITH 514's TRIGGER AT 31 m (the lead) both are ordinary places. Until that number is on the level, x 17 is
+  // THE SECOND KNOWN GAP (the palace owner, for the first build): the trigger is 14 m round (0, 928), the radius its fight was measured
   // with, and the wall's far end lies outside it. From x 17 he walks along the wall toward the doors: all three must be up, with their one
   // cue, as he comes inside the 14 m; and should they rise with him still at x 17, the step fails, so that it is taken off as a gap
-  for (const { x, gap } of [{ x: -11.5, gap: false }, { x: 17, gap: true }])
+  for (const { x, gap } of [{ x: -11.5, gap: false }, { x: 17, gap: !PIECES[WIDE] }])
     step(`${gap ? 'KNOWN GAP, only once he walks toward the doors: ' : ''}the forecourt, pressed against the hall's wall at x ${x}, as the second red dies: the whites rise and stay out`, [GARRISON, GATES, RISE, WALL], () => {
       const L = copy(), run = start(L, atTheGateBox(L), 0, { spawns: L.spawns.enemies.filter((e) => e.groupId === 513 || e.groupId === 514) });
       comeTo(run, ground(L, x, 933.6, 78.5));
@@ -788,22 +815,26 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
 
   // …AND WITH THE COURT's REDS DEAD AND ITS WHITES STILL DOWN (the lead's row): he resumes inside that court's box and stands still. For
   // 10 s nothing at all happens — no cue, no warning, no white moves — and nobody strikes him in 90 s. By a death, and by a page reload.
-  for (const sh of SHRINES.filter((q) => q.name === 'SANMON' || q.name === 'GARDEN GATE'))
+  for (const sh of SHRINES.filter((q) => q.name !== 'TERRACE')) // (TERRACE's next court has no whites)
     for (const by of ['a death', 'a page reload'] as const)
       step(`a rest with the reds dead and the whites down: ${sh.name}, back by ${by}`, [GARRISON, GATES, RISE, SHRINE], () => {
-        const L = copy(), i = COURTS.findIndex((c) => c.id === sh.next), c = COURTS[i], before = COURTS.slice(0, i);
-        const dead = new Set([...before.flatMap((z) => [...z.first, ...z.second, ...z.over, ...z.onWay]), ...c.first]);
-        const opened = (L.barredGates ?? []).filter((g) => before.some((z) => [...z.first, ...z.second].sort().join() === [...g.groups].sort().join())).map((g) => g.id);
-        const cp = shrineAt(L, sh)!, pt = resumePoint(L, cp.id, { pos: cp.pos, yaw: 0 });
-        applySaveToLevel(L, { beaten: [], killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
-        const run = start(L, by === 'a death' ? atTheGateBox(L) : { ...cp.pos }, pt.yaw, { opened });
-        run.tracker.restore(cp.id, [cp.id]);
-        run.topUp = false;
-        if (by === 'a death') {
-          wait(run, 1);
-          const pose = resolveResumePose(run.sim.physics, pt, null, cp.pos, previousShrinePos(L, pt.shrineId));
-          resumePlayer(run.player, pose.pos, run.sim.context(emptyInput(), FIXED_DT));
-        }
+        const back = () => {
+          const L = copy(), i = COURTS.findIndex((c) => c.id === sh.next), c = COURTS[i], before = COURTS.slice(0, i);
+          const dead = new Set([...before.flatMap((z) => [...z.first, ...z.second, ...z.over, ...z.onWay]), ...c.first]);
+          const opened = (L.barredGates ?? []).filter((g) => before.some((z) => [...z.first, ...z.second].sort().join() === [...g.groups].sort().join())).map((g) => g.id);
+          const cp = shrineAt(L, sh)!, pt = resumePoint(L, cp.id, { pos: cp.pos, yaw: 0 });
+          applySaveToLevel(L, { beaten: [], killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
+          const run = start(L, by === 'a death' ? atTheGateBox(L) : { ...cp.pos }, pt.yaw, { opened });
+          run.tracker.restore(cp.id, [cp.id]);
+          run.topUp = false;
+          if (by === 'a death') {
+            wait(run, 1);
+            const pose = resolveResumePose(run.sim.physics, pt, null, cp.pos, previousShrinePos(L, pt.shrineId));
+            resumePlayer(run.player, pose.pos, run.sim.context(emptyInput(), FIXED_DT));
+          }
+          return { L, run, c };
+        };
+        const { run, c } = back();
         const t0 = run.sim.time, whites = members(run, c.second), posts = new Map(whites.map((a) => [a.id, { ...a.pos }])), ids = new Set(whites.map((a) => a.id)), log: string[] = [];
         expect(whites.length, `${sh.name}: its whites are on the level`).toBeGreaterThan(0);
         let struck = '';
@@ -818,6 +849,20 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
         console.log(`WALK REST, REDS DEAD ${sh.name}, by ${by}: in 10 s ${quiet.length + moved.length ? [...quiet.slice(0, 4), ...moved].join(', ') : 'nothing'}; in 90 s ${struck ? `STRUCK for ${struck}` : 'never struck'}; first event ${log[0] ?? 'none'}`);
         expect.soft([...quiet, ...moved], `${sh.name}, by ${by}: the first 10 s`).toEqual([]);
         expect(struck, `${sh.name}, by ${by}: struck while resting`).toBe('');
+        // …and the rest ends as he sets off, here after 10 s (at 90 s the gate alerts its court, wherever he is): they are up once he is
+        // 4 m or so from where he came back (at FORECOURT, once 514's trigger covers the shrine)
+        if (sh.name === 'FORECOURT' && !PIECES[WIDE]) return;
+        const again = back().run;
+        wait(again, 10);
+        again.topUp = true;
+        const o = { ...again.player.pos }, off = () => Math.hypot(again.player.pos.x - o.x, again.player.pos.z - o.z), awake = () => members(again, c.second).some((a) => a.awareness() !== 'unaware');
+        expect(awake(), `${sh.name}: up before he sets off`).toBe(false);
+        const s0 = nearWay(again);
+        driveRoute(again.sim, again.player, [{ x: o.x, z: o.z }, ...span(s0, Math.min(LENGTH, s0 + 14))], { legTimeout: 8, onStep: () => (awake() || off() > 12 ? 'enough' : null) });
+        console.log(`WALK REST ENDS ${sh.name}, by ${by}: ${awake() ? `the whites are up once he is ${off().toFixed(1)} m from where he came back` : `still down ${off().toFixed(1)} m off`}`);
+        expect(awake(), `${sh.name}: still down with him ${off().toFixed(1)} m off, at ${at(again.player.pos)}`).toBe(true);
+        expect(off()).toBeGreaterThan(3.5);
+        expect(off()).toBeLessThan(6);
       });
 
   for (const c of COURTS)
