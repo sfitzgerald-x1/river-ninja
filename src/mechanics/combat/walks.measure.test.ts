@@ -337,8 +337,9 @@ describe('the whites on the wall-walks', () => {
         console.log(`WT first cut ${r.cuts[0] ? r.cuts[0].t.toFixed(1) : 'never'}`);
       }
     if (parts.includes('3')) {
-      const spots: [string, CourtSpec, number, number, number][] = [['W1 top (west run)', YARD, 790, -34, 22], ['W1 top (east run)', YARD, 790, 34, 59], ['W4 top', GARDEN, 834.9, -26, 26]];
-      for (const [nm, c, z, xLo, xHi] of spots)
+      const spots: [string, CourtSpec, number, number, number][] = [['W1 top (west run)', YARD, 790, -34, 22], ['W1 top (east run)', YARD, 790, 34, 59], ['W4 top', GARDEN, 834.9, -26, 26],
+        ['(comparison) the yard’s floor', YARD, 800, -20, 22], ['(comparison) the garden’s floor', GARDEN, 850, 6, 26]];
+      for (const [nm, c, z, xLo, xHi] of spots.filter(([n]) => !ENV.WK_ONLY || n.includes(ENV.WK_ONLY)))
         for (const miss of [0, 0.2]) {
           const rs = Array.from({ length: N }, (_, i) => throwRun(c, feetAt(c, xLo + ((xHi - xLo) * (i + 0.5)) / N, z), xLo, xHi, i + 1, miss, 120));
           const both = rs.filter((r) => r.kills.length === 2);
