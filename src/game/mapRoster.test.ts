@@ -18,7 +18,9 @@ type Row = [number, string, number, number, number, number];
 interface Moved { upTo: number; fromZ: number; by: [number, number, number] }
 const MOVED: Moved[] = [];
 /** Ids given to another enemy on purpose, and why. */
-const SWAPS: Record<number, string> = {};
+const SWAPS: Record<number, string> = {
+  2212: "the old forecourt's red (group 264) stands in the palace's first squad (group 500): both groups are in edition 2's `changed`, so he stands again for a run that continues",
+};
 /** The same enemy, posted a little differently (m). Anything more is a move to be named, or another enemy. */
 const NEAR = 3;
 

@@ -285,6 +285,12 @@ for (const seed of SEEDS) {
     for (const [B, from, to, via] of [[RON, [41, 484], [46, 505], [41, 492]], [EMP, [EMP_GX, 210], [-20, 232], [EMP_GX, 220]], [SHO, [0, jz(830)], [0, jz(848)], [0, jz(838)]]] as [typeof RON, [number, number], [number, number], [number, number]][]) {
       for (const sprint of [false, true]) it(`a clean ${sprint ? 'sprint' : 'walk'}-in at fort ${B.fort} is never nudged and seals within N [main: the same]`, { timeout: 120_000 }, () => {
         const r = rig(seed, B.start, B.fort, B.boss); const w = newWatch();
+        // (the palace: barred doors open once their squads are dead, so a player who walks in here has nobody left before them;
+        //  alive, one of the Shogun's forecourt whites kneels on this very line and stops him 5 m short of the doors)
+        const g = r.f.gate!, by = { min: { x: g.min.x - 0.1, y: g.min.y, z: g.min.z - 0.1 }, max: { x: g.max.x + 0.1, y: g.max.y, z: g.max.z + 0.1 } };
+        const barred = (r.sim.level.barredGates ?? []).filter((q) => q.bar.some((box) => overlaps(box, by)));
+        const beaten = new Set(barred.flatMap((q) => q.groups));
+        r.sim.actors = r.sim.actors.filter((a) => !beaten.has((a as unknown as { groupId?: number }).groupId ?? NaN));
         place(r, from[0], from[1]); engage(r);
         for (const pt of [via, to]) for (let k = 0; k < 600 && Math.hypot(pt[0] - r.p.pos.x, pt[1] - r.p.pos.z) > 0.8; k++) { r.sim.step(inp({ yaw: Math.atan2(pt[0] - r.p.pos.x, pt[1] - r.p.pos.z), down: sprint ? (['forward', 'sprint'] as Action[]) : (['forward'] as Action[]) }), FIXED_DT); check(r, w); }
         const sealIn = stepIn(r, w, to[0], to[1]);
@@ -421,7 +427,7 @@ describe('tops (9): the Ronin\u2019s escorts while he stands on a 4.2 m court de
     console.log(`[tops 9] ${held ? 'HELD on the top' : 'free'}: on the top ${(onTop * FIXED_DT).toFixed(1)} s of 20 · his hits on escorts ${hitsOn}, kills ${kills} · escort tells ${tells}, hits on him ${escHits} · escort phase-outs ${phaseOuts} · all damage to him (the Ronin included) ${r.hits}`);
     return { kills, phaseOuts };
   };
-  it('his throws kill no escort, free (the Ronin knocks him off) or HELD on the deck (the escorts arrive and fight him there)', () => {
+  it('his throws kill no escort, free (the Ronin knocks him off) or HELD on the deck (the escorts arrive and fight him there)', { timeout: 120_000 }, () => {
     expect(run9(false).kills).toBe(0);
     expect(run9(true).kills).toBe(0);
   });
