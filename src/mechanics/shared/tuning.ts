@@ -858,7 +858,8 @@ export const REWARD = {
   //  - victim aware in any way (suspicious, searching, alert — only possible out of the invisibility): the FINISHER's
   //    row (streak.finisherHeal): a kill out of the shadows in a fight is worth a finisher, not more.
   // Never from a hit that does not kill (an ambush opener on a major heals nothing); majors stay immune to
-  // assassination (isMajorEnemy). Once per spawn id per run (a re-spawned group never heals twice). No overheal.
+  // assassination (isMajorEnemy). Once per life of that enemy: one that comes back at a death gives its heal again,
+  // never a second kill toward score or hearts. No overheal.
   // A sneak-damage shuriken kill is an ordinary kill: no heal.
   stealth: { heal: [1, 2, 2, 2] },
   // HEARTS BY WAITING: OFF (the user, 2026-12-22: "No, only shrines, stealth kills, finishers and finds heal").

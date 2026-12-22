@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { BarredGates, LIFT_CLEAR_S } from '../core/barredGates';
+import { AWAY_S, BarredGates, LIFT_CLEAR_S, memberIds } from '../core/barredGates';
 import type { Actor, BarredGate, CharacterView, EnemySpawn, Level } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput } from '../core/input';
 import { box3, type Vec3 } from '../core/math';
 import { Sim } from '../core/sim';
 import { terrainFromFn } from '../core/terrain';
-import { AREA_M, GateKeepers, OPEN_S, REACH_M } from './gateKeepers';
+import { buildJourney } from '../world';
+import { AREA_M, GateKeepers, HIDDEN_S, OPEN_S, REACH_M, SEAL_M, sealsOf } from './gateKeepers';
+import { components } from './registry';
 import { applySaveToLevel, parseSave, persistableKilled, serializeSave, type RunSave } from './runSave';
 
 // a maze-wide court (x, z -50..50) whose north gate stands at z 50; a wall hides the gate from the west side of its approach
@@ -23,7 +25,7 @@ const makeLevel = (n = 3, gate = GATE): Level =>
   }) as unknown as Level;
 type Man = Actor & { life: number };
 const man = (id: number, pos: Vec3, faction: 'player' | 'enemy' = 'enemy'): Man => {
-  const m = { id, faction, kind: faction === 'player' ? 'player' : 'ninja', pos: { ...pos }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, life: 30, hp: () => m.life, maxHp: () => 30, alive: () => m.life > 0, awareness: () => 'unaware', update: () => undefined, bounds: () => box3(m.pos.x - 0.35, m.pos.y, m.pos.z - 0.35, m.pos.x + 0.35, m.pos.y + 1.7, m.pos.z + 0.35) };
+  const m = { id, faction, kind: faction === 'player' ? 'player' : 'ninja', pos: { ...pos }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, life: 30, hp: () => m.life, maxHp: () => 30, alive: () => m.life > 0, awareness: () => 'unaware', view: () => ({}), update: () => undefined, bounds: () => box3(m.pos.x - 0.35, m.pos.y, m.pos.z - 0.35, m.pos.x + 0.35, m.pos.y + 1.7, m.pos.z + 0.35) };
   return m as unknown as Man;
 };
 /** The game's order: the gates are built from the whole level, then the save removes its dead, then the living are spawned. */
@@ -34,7 +36,7 @@ function rig(saved: RunSave | null = null, level = makeLevel()) {
   const player = man(1, { x: 0, y: 0, z: -45 }, 'player');
   sim.add(player);
   for (const s of level.spawns.enemies) sim.add(man(s.id, s.pos));
-  const keepers = new GateKeepers(barred.keeperGates(), () => sim.actors, sim.physics, saved?.reached);
+  const keepers = new GateKeepers(barred.facts(), () => sim.actors, sim.physics, saved?.reached);
   if (saved) barred.restore();
   let news = 0;
   const run = (seconds = FIXED_DT) => {
@@ -63,7 +65,7 @@ describe('the gatekeepers’ line and marks', () => {
     expect(r.news()).toBe(0);
     r.at(0, 50 - REACH_M + 1);
     expect([r.line(), r.news(), r.keepers.reachedIds()]).toEqual(['0/3 [101,102,103]', 1, [7]]);
-    const blind = new GateKeepers(rig().barred.keeperGates(), () => [], { lineOfSight: () => false });
+    const blind = new GateKeepers(rig().barred.facts(), () => [], { lineOfSight: () => false });
     blind.step({ pos: { x: 0, y: 0, z: 48 }, alive: true }, FIXED_DT);
     expect(blind.reachedIds()).toEqual([]);
     blind.step({ pos: { x: 0, y: 0, z: 49.6 }, alive: true }, FIXED_DT);
@@ -123,7 +125,7 @@ describe('the gatekeepers’ line and marks', () => {
     expect(v).toEqual({ gateId: 7, total: 1, fallen: 0, living: [{ id: 101, pos: { x: 1, y: 3.7, z: 3 } }], open: false });
   });
 
-  it('dead he sees nothing; back alive it is all as it was, and the fallen stay fallen', () => {
+  it('dead he sees nothing; back alive the line follows whoever stands then', () => {
     const r = rig();
     r.at(0, 40);
     r.kill(102);
@@ -138,7 +140,8 @@ describe('the gatekeepers’ line and marks', () => {
 });
 
 describe('a gate with keepers across a save', () => {
-  it('reload at any moment: the count, the marks and the gate are as he left them', () => {
+  // (the save holds the world of the last save point, worldReset.ts; who fell since stands again: worldReset.test.ts)
+  it('saved at any moment: the count, the marks and the gate are as they were then', () => {
     const a = rig();
     a.at(0, 40);
     a.kill(101);
@@ -167,10 +170,183 @@ describe('a gate with keepers across a save', () => {
     expect([b.shut(), b.line()]).toEqual([true, '2/3 [102]']);
   });
 
-  it('a gate this map does not have stays in the save; a gate without keepers has no line', () => {
-    const plain = makeLevel(3, { ...GATE, keepers: undefined });
-    const r = rig({ ...rig().save(), reached: [99] }, plain);
+  it('a gate this map does not have stays in the save', () => {
+    const b = rig({ ...rig().save(), reached: [99] });
+    expect([b.line(), b.keepers.reachedIds()]).toEqual([null, [99]]);
+  });
+});
+
+// The user: "…or that you must clear all enemies to open the gates."
+describe('a court without keepers', () => {
+  const COURT: BarredGate = { ...GATE, keepers: undefined };
+  /** Three who hold the gate, and a man of another group in the same court (a gallery's), who does not. */
+  const court = (): Level => {
+    const l = makeLevel(3, COURT);
+    l.spawns.enemies.push({ id: 190, kind: 'ninja', pos: { x: 10, y: 0, z: 20 }, yaw: 0, groupId: 77 });
+    return l;
+  };
+  const says = (r: ReturnType<typeof rig>) => { const v = r.keepers.view([]); return v && [v.says, v.living.map((l) => l.id), v.open]; };
+
+  it('nothing before he has reached the gate; then how many it still waits for, the others in the court never; the last one is marked', () => {
+    const r = rig(null, court());
+    r.run(1);
+    expect(says(r)).toBeNull();
     r.at(0, 40);
-    expect([r.keepers.any, r.line(), r.keepers.reachedIds()]).toEqual([false, null, [99]]);
+    expect(says(r)).toEqual([{ kind: 'all', left: 3 }, [], false]);
+    r.kill(190);
+    r.run();
+    expect(says(r)).toEqual([{ kind: 'all', left: 3 }, [], false]);
+    r.kill(101);
+    r.run();
+    expect(says(r)).toEqual([{ kind: 'all', left: 2 }, [], false]);
+    r.kill(103);
+    r.run();
+    expect(says(r)).toEqual([{ kind: 'all', left: 1 }, [102], false]);
+    r.kill(102);
+    r.run(LIFT_CLEAR_S + 0.1);
+    expect([says(r), r.shut()]).toEqual([[{ kind: 'all', left: 0 }, [], true], false]);
+    r.run(OPEN_S + 0.1);
+    expect(says(r)).toBeNull();
+  });
+
+  it('the last one in hiding keeps his ambush for HIDDEN_S, then he is marked; at once when he shows himself; without a body never', () => {
+    const r = rig(null, court());
+    r.at(0, 40);
+    const last = r.sim.actors.find((a) => a.id === 102) as Man & { inAmbush?: () => boolean; withdrawn?: () => boolean };
+    const other = r.sim.actors.find((a) => a.id === 103) as Man;
+    const marks = () => says(r)?.[1];
+    last.inAmbush = () => true;
+    r.run(HIDDEN_S + 1); // (three left: this time does not count)
+    r.kill(101);
+    r.kill(103);
+    r.run(HIDDEN_S - 0.1);
+    expect([marks(), says(r)?.[0]]).toEqual([[], { kind: 'all', left: 1 }]);
+    other.life = 30; // somebody counts again: afresh
+    r.run(0.2);
+    r.kill(103);
+    r.run(HIDDEN_S - 0.1);
+    expect(marks()).toEqual([]);
+    r.run(0.2);
+    expect(marks()).toEqual([102]);
+    last.withdrawn = () => true;
+    r.run();
+    expect(marks()).toEqual([]);
+    const s = rig(null, court());
+    s.at(0, 40);
+    const his = s.sim.actors.find((a) => a.id === 102) as typeof last;
+    his.inAmbush = () => true;
+    s.kill(101);
+    s.kill(103);
+    s.run(1);
+    his.inAmbush = () => false;
+    s.run();
+    expect(says(s)?.[1]).toEqual([102]);
+  });
+
+  it('never "0 left": not in the moment before the lift, nor when a gate is shut that has not counted yet', () => {
+    const r = rig(null, court());
+    r.at(0, 40);
+    const seen: number[] = [];
+    r.kill(101); r.kill(102); r.kill(103);
+    for (let i = 0; i < 90; i++) { r.run(); const v = r.keepers.view([]); if (v?.says?.kind === 'all' && !v.open) seen.push(v.says.left); }
+    expect([seen, says(r)]).toEqual([[], [{ kind: 'all', left: 0 }, [], true]]);
+    for (const holders of [null, []]) {
+      const g = { ...r.barred.facts()[0], open: false, holders };
+      const k = new GateKeepers([g], () => r.sim.actors, { lineOfSight: () => true });
+      k.step({ pos: { x: 0, y: 0, z: 40 }, alive: true }, FIXED_DT);
+      expect(k.view([])).toBeNull();
+    }
+  });
+
+  it('one the gate gives up (gone from the court) is not in the number either', () => {
+    const r = rig(null, court());
+    r.at(0, 40);
+    const a = r.sim.actors.find((q) => q.id === 102)!;
+    a.pos.x = 120;
+    r.run(AWAY_S - 1);
+    expect(says(r)?.[0]).toEqual({ kind: 'all', left: 3 });
+    r.run(2);
+    expect([says(r)?.[0], r.barred.facts()[0].holders?.length]).toEqual([{ kind: 'all', left: 2 }, 2]);
+  });
+
+  it('a reload: he still knows of the gate, and the number is right; its dead are not kept as fallen keepers', () => {
+    const a = rig(null, court());
+    a.at(0, 40);
+    a.kill(101);
+    a.run();
+    expect(a.keepers.fallenIds()).toEqual([]);
+    const b = rig({ ...a.save(), killed: [101] }, court());
+    b.at(40, -45);
+    expect([says(b), b.news()]).toEqual([[{ kind: 'all', left: 2 }, [], false], 0]);
+  });
+});
+
+describe('the seal of a boss who still stands', () => {
+  const SEAL = [box3(-2, 0, 30, 2, 5, 31)];
+  const fort = (id: number, seal: typeof SEAL | undefined, bossSpawnId: number) => ({ id, name: '', bounds: box3(0, 0, 0, 1, 1, 1), courtyard: box3(0, 0, 0, 1, 1, 1), entrances: [], bossSpawnId, seal });
+  const boss = (id: number, b?: string): EnemySpawn => ({ id, kind: 'shogun', pos: { x: 0, y: 0, z: 0 }, yaw: 0, groupId: 90, ...(b ? { boss: b } : {}) }) as EnemySpawn;
+  const stand = (seals = [{ fortId: 1, boxes: SEAL, name: 'the Bandit King' }], shut: () => boolean = () => true, clear = true) => {
+    const k = new GateKeepers([], () => [], { lineOfSight: () => clear }, [], seals, shut);
+    return (z: number, alive = true) => { k.step({ pos: { x: 0, y: 0, z }, alive }, FIXED_DT); return [k.view([]), k.reachedIds()]; };
+  };
+
+  it('names him while the player stands at it; not from farther off, not through a wall, not dead, and it is not remembered', () => {
+    const at = stand();
+    const line = { gateId: -1, says: { kind: 'boss', name: 'the Bandit King' }, total: 1, fallen: 0, living: [], open: false };
+    expect(at(30 - SEAL_M - 0.1)).toEqual([null, []]);
+    expect(at(30 - SEAL_M + 0.1)).toEqual([line, []]);
+    expect(at(28, false)).toEqual([null, []]);
+    expect(stand(undefined, undefined, false)(25)).toEqual([null, []]);
+    expect(stand(undefined, undefined, false)(29.7)).toEqual([line, []]); // touching it
+  });
+
+  it('nothing once it is open or while a boss fights', () => {
+    let shut = true;
+    const at = stand(undefined, () => shut);
+    expect(at(28)[0]).not.toBeNull();
+    shut = false;
+    expect(at(28)[0]).toBeNull();
+  });
+
+  it('the level’s seals: with each boss’s own name; none for a closed arena or a fort without one', () => {
+    const l = { forts: [fort(1, SEAL, 900), fort(2, SEAL, 901), fort(3, SEAL, -1), fort(4, undefined, 902)], spawns: { player: { x: 0, y: 0, z: 0 }, playerYaw: 0, enemies: [boss(900, 'banditKing'), boss(901, 'dragonEmpress'), boss(902)] } } as unknown as Level;
+    expect(sealsOf(l).map((s) => [s.fortId, s.name])).toEqual([[1, 'the Bandit King'], [2, 'the Dragon Empress']]);
+  });
+});
+
+it('never two at once: the nearest shut gate speaks', () => {
+  const r = rig();
+  const k = new GateKeepers(r.barred.facts(), () => r.sim.actors, { lineOfSight: () => true }, [], [{ fortId: 1, boxes: [box3(-2, 0, 40, 2, 5, 41)], name: 'the Bandit King' }]);
+  const at = (z: number) => { k.step({ pos: { x: 0, y: 0, z }, alive: true }, FIXED_DT); return k.view([])?.gateId; };
+  expect([at(38), at(44), at(47)]).toEqual([-1, -1, 7]);
+});
+
+describe('the palace’s own gates', () => {
+  it('each says exactly how many it waits for: its members, and nobody from the galleries and wall tops', { timeout: 240_000 }, () => {
+    const level = buildJourney(1), sim = new Sim(level);
+    const barred = new BarredGates(sim, { warn: () => undefined });
+    components.createPlayer(sim, level);
+    components.spawnEnemies(sim, level);
+    const keepers = new GateKeepers(barred.facts(), () => sim.actors, sim.physics, [], sealsOf(level));
+    const tell: string[] = [];
+    let others = 0;
+    expect(barred.facts().length).toBeGreaterThan(6);
+    for (let i = 0; i < 30; i++) { sim.step(emptyInput(), FIXED_DT); barred.step(); }
+    for (const g of barred.facts()) {
+      const b = g.def.bar[0], c = g.def.court, him = { x: (b.min.x + b.max.x) / 2, y: b.min.y + 0.5, z: (b.min.z + b.max.z) / 2 };
+      keepers.step({ pos: him, alive: true }, FIXED_DT);
+      const v = keepers.view([])!;
+      const members = memberIds(level, g.def);
+      expect([v.gateId, v.says, v.living.length], `gate ${g.def.id}`).toEqual([g.def.id, { kind: 'all', left: members.size }, members.size === 1 ? expect.any(Number) : 0]);
+      const besides = sim.actors.filter((a) => a.faction === 'enemy' && !members.has(a.id) && a.pos.x > c.min.x && a.pos.x < c.max.x && a.pos.z > c.min.z && a.pos.z < c.max.z).length;
+      others += besides;
+      tell.push(`${g.def.id}: ${members.size} (+${besides} who don't count)`);
+    }
+    console.log(`GATES ${tell.join(', ')}`);
+    expect(others, 'some court has men who do not count').toBeGreaterThan(0);
+    const g = barred.facts()[0], one = sim.actors.find((a) => a.id === g.holders![0].id)!, was = g.holders!.length;
+    one.receiveHit({ attackerId: 1, kind: 'heavy', damage: 9999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...one.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT));
+    barred.step();
+    expect(g.holders!.length).toBe(was - 1);
   });
 });
