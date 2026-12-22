@@ -528,8 +528,10 @@ export interface EnemySpawn {
  *  member's ordinary marked strike, with its full tell, that may start despite the lull and the wave's count. At most
  *  one owed strike is outstanding. A third party's hit, and a hit from outside the bounds that its group answers as an
  *  ordinary leashed ambush, create none. It is cleared only when that strike's cut resolves, hit or miss, or when his own
- *  applied hit cancels the strike or kills its holder during it. A told strike that ends any other way without its cut
- *  playing out passes the debt to the nearest awake living member, as an untold one does when its holder dies.
+ *  applied hit cancels the strike or kills its holder during it. If a told strike ends without its cut resolving for
+ *  any other reason, or an untold strike's holder dies or returns to sleep, the debt passes to the awake living member
+ *  nearest the player, judged after that step's wakes are applied. If no member is awake then, the debt is dropped:
+ *  nobody is left to answer, as when a lone sleeper is killed outright.
  *  Another member's cut does not clear it. ENDS, `playerDied` and `playerRespawn` clear it.
  *  ENDS, judged first on each step and only for an active encounter (events received after judgment count on the next
  *  step; no hunter starts or lands a strike against a dead player), in this priority: DIED (`playerDied`); LEFT (he
@@ -1528,7 +1530,7 @@ export interface GameEvents {
    *
    *  All glades of this hunt lose shelter together while the truce is broken; other hunts are unaffected. Changing
    *  glades does not reset the timer. The truce is broken while `SimContext.time` is before the latest `until`, or
-   *  while the hunt owes him an answer (a strike owed for a hit of his that woke a member). After checking ENDS and
+   *  while the hunt owes him an answer (see ANSWER). After checking ENDS and
    *  before notice or strikes, emit 'restored' once on the first controller step on which neither holds. Omit `until`
    *  on 'restored'. A later qualifying hit can break it again. 'restored' is the only authority on the truce's
    *  return: it may come later than until, because the truce also stays broken while the hunt owes him an answer.
@@ -1537,8 +1539,9 @@ export interface GameEvents {
    *  on that ending step. `playerDied` clears all truces without 'restored', including any with no active encounter;
    *  hits cannot break a truce while the player is dead. Otherwise an unstarted hunt's truce expires normally, even if
    *  no members remain. Shrine saves do not store the timer. Resume starts with steady lanterns and no truce event.
-   *  Every 'broken' is closed by exactly one of: 'restored', the hunt's 'ended', or `playerDied`. A hunt that never
-   *  started (his hits can break the truce before it starts) closes it with 'restored'.
+   *  Further 'broken' events refresh the same broken interval. That interval closes once: with 'restored', or without
+   *  it on the hunt's 'ended' or `playerDied`. If the hunt never starts, only 'restored' or `playerDied` can close the
+   *  interval.
    *  For HUD/VFX only; gameplay does not read this event. */
   huntTruce: { huntId: number; state: 'broken' | 'restored'; until?: number };
   /** A barred gate lifted (see BarredGate). A live lift is emitted once per gate per run, when its court has no
