@@ -45,12 +45,26 @@ export interface PoseProbe {
 export interface ResumePoint {
   pos: Vec3;
   yaw: number;
-  /** The shrine (Checkpoint.id), or null for the run's spawn. */
+  /** The shrine or exit (Checkpoint.id), or null for the run's spawn. */
   shrineId: number | null;
   name?: string;
 }
 
 export const shrinesOf = (level: Pick<Level, 'checkpoints'>): Checkpoint[] => level.checkpoints.filter((c) => c.shrine);
+/** Every resume point in the level's route order: the shrines, and the mini-bosses' exits (Checkpoint.bossExit). */
+export const resumePointsOf = (level: Pick<Level, 'checkpoints'>): Checkpoint[] => level.checkpoints.filter((c) => c.shrine || c.bossExit !== undefined);
+
+/** The resume point a run saved at `id` has today: itself while the level has it, else where `Level.retiredShrines` sends it
+ *  (null: the run's start, also for an id nobody retired). */
+export function standsFor(level: Pick<Level, 'checkpoints' | 'retiredShrines'>, id: number | null): number | null {
+  const points = resumePointsOf(level);
+  const table = level.retiredShrines ?? [];
+  for (let n = 0; id !== null && n <= table.length; n++) {
+    if (points.some((c) => c.id === id)) return id;
+    id = table.find((r) => r.id === id)?.to ?? null;
+  }
+  return null;
+}
 
 /** Facing on resume: the shrine's `yaw`, else toward the next point of the main path (Level.paths `main`), else the
  *  level's spawn yaw. */
@@ -77,9 +91,9 @@ export function resumeYaw(level: Pick<Level, 'paths' | 'spawns'>, cp: Pick<Check
   return level.spawns.playerYaw;
 }
 
-/** Where a resume puts the player: the shrine `shrineId` (when it is a shrine of this level) or the run's spawn. */
+/** Where a resume puts the player: the resume point `shrineId` (when this level has it) or the run's spawn. */
 export function resumePoint(level: Pick<Level, 'checkpoints' | 'paths' | 'spawns'>, shrineId: number | null, runSpawn: { pos: Vec3; yaw: number }): ResumePoint {
-  const cp = shrineId === null ? undefined : shrinesOf(level).find((c) => c.id === shrineId);
+  const cp = shrineId === null ? undefined : resumePointsOf(level).find((c) => c.id === shrineId);
   if (!cp) return { pos: { ...runSpawn.pos }, yaw: runSpawn.yaw, shrineId: null };
   return { pos: { ...cp.pos }, yaw: resumeYaw(level, cp), shrineId: cp.id, ...(cp.name ? { name: cp.name } : {}) };
 }
@@ -154,7 +168,7 @@ export function pastUnbeatenBoss(level: Pick<Level, 'forts'>, pos: Vec3, beaten:
 /** The shrine before `shrineId` in the level's route order (its authored position), or null. */
 export function previousShrinePos(level: Pick<Level, 'checkpoints'>, shrineId: number | null): Vec3 | null {
   if (shrineId === null) return null;
-  const list = shrinesOf(level);
+  const list = resumePointsOf(level);
   const i = list.findIndex((c) => c.id === shrineId);
   return i > 0 ? { ...list[i - 1].pos } : null;
 }
@@ -251,22 +265,39 @@ export function shrineInReach(feet: Vec3, shrine: Pick<Checkpoint, 'pos'>, sight
   return !sight || SHRINE_LANES.some((side) => laneClear(sight, feet, s, side, SHRINE_CHEST) || laneClear(sight, feet, s, side, SHRINE_HEAD));
 }
 
-/** Tracks the shrines reached; `step` returns a shrine the moment it is first reached. */
+/** Tracks the resume points reached: `step` returns a shrine the moment it is first reached, `fell` a mini-boss's exit. */
 export class ShrineTracker {
   private readonly seen = new Set<number>();
   /** The resume point: the most recently reached shrine (Checkpoint.id), or null. */
   last: number | null = null;
 
-  /** `sight`: the game passes its physics, so a shrine never counts through a wall or a shut gate. */
+  /** `shrines`: the level's resume points in route order (the exits are never reached by walking).
+   *  `sight`: the game passes its physics, so a shrine never counts through a wall or a shut gate. */
   constructor(
     private readonly shrines: readonly Checkpoint[],
     private readonly sight?: SightProbe,
   ) {}
 
-  restore(last: number | null, seen: readonly number[]): void {
+  /** A saved run: `last` as it stands today (`standsFor`). With `beaten` (the save's beaten forts): the exit of a boss who fell
+   *  before exits existed counts as reached, and he continues there when it lies beyond his last shrine. */
+  restore(last: number | null, seen: readonly number[], beaten: readonly { fortId: number }[] = []): void {
     for (const id of seen) this.seen.add(id);
     this.last = last !== null && this.shrines.some((s) => s.id === last) ? last : null;
     if (this.last !== null) this.seen.add(this.last);
+    this.shrines.forEach((s, i) => {
+      if (s.bossExit === undefined || this.seen.has(s.id) || !beaten.some((b) => b.fortId === s.bossExit)) return;
+      this.seen.add(s.id);
+      if (this.last === null || i > this.shrines.findIndex((q) => q.id === this.last)) this.last = s.id;
+    });
+  }
+
+  /** This fort's boss fell: his arena's exit is the resume point from now on (null: the level has none, or it was before). */
+  fell(fortId: number): Checkpoint | null {
+    const exit = this.shrines.find((s) => s.bossExit === fortId);
+    if (!exit || this.seen.has(exit.id)) return null;
+    this.seen.add(exit.id);
+    this.last = exit.id;
+    return exit;
   }
 
   reached(): number[] {
@@ -276,7 +307,7 @@ export class ShrineTracker {
   step(p: ReachProbe, inBossFight: boolean): Checkpoint | null {
     if (!p.alive || !p.grounded || inBossFight) return null;
     for (const s of this.shrines) {
-      if (this.seen.has(s.id)) continue;
+      if (this.seen.has(s.id) || !s.shrine) continue;
       if (!inAnyZone(p.pos, s.activateZones) && !shrineInReach(p.pos, s, this.sight)) continue;
       this.seen.add(s.id);
       this.last = s.id;
@@ -375,6 +406,22 @@ export function replaceGroups<C, A extends RetiringActor<C>>(
   host.actors = host.actors.filter((a) => !gone.has(a.id));
   hooks.spawnFresh();
   return gone;
+}
+
+/** He comes back after a death: whoever is left of a BEATEN boss's group goes (retired first, then removed), exactly as a load
+ *  leaves them out (`applySaveToLevel`): a death and a reload lead to the same world. Returns the ids removed. */
+export function removeBeatenGroups<C, A extends RetiringActor<C>>(
+  host: { actors: A[] },
+  groups: readonly { fortId: number; groupId: number | null; ids: ReadonlySet<number> }[],
+  beaten: ReadonlySet<number>,
+  ctx: C,
+  release: (id: number) => void,
+): Set<number> {
+  const gone = groups.filter((g) => beaten.has(g.fortId));
+  if (!gone.length) return new Set();
+  const spawnIds = new Set(gone.flatMap((g) => [...g.ids]));
+  const groupIds = new Set(gone.flatMap((g) => (g.groupId === null ? [] : [g.groupId])));
+  return replaceGroups<C, A>(host, spawnIds, groupIds, [], ctx, { release, emitDisengage: () => undefined, spawnFresh: () => undefined });
 }
 
 /** The actors a group respawn removes: the group's spawn ids, and runtime actors (ids ≥ 10000, e.g. the Bandit King's
