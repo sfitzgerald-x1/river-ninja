@@ -1,6 +1,9 @@
 // THE LEDGE OUTSIDE THE RONIN's FORT (`roninLedge.ts`), on the finished journey:
 //  - NOWHERE TO STAND on the ridge or on the rock west of the fall, every 6 cm, by the motor's own rule, but under the stones;
-//  - NOTHING ELSE MOVES, ids included, outside that patch: against the same level with only this step off;
+//  - EVERY SURVIVING RECORD KEEPS ITS ID AND PLACE, outside that patch: against the same level with only this step off. THE EXCEPTION, by
+//    name: the natural rocks, trees and small plants that stood on the changed ground are gone (`REMOVED`: how many, per seed);
+//  - THE PLACES THE REACH PINS GAINED (`reachTable`, fort 3: the river's edge at (78.5, 50, 523.5) and the low ground at the foot of the
+//    rock west of the fall), taken from the same model: the real player rests there as he did before, and gets nowhere new from them;
 //  - THE REAL PLAYER, dropped and running along both crests, base kit, never gets his feet down on them;
 //  - HIS FIGHT is the same.
 // Seeds 1, 2, 3 and 100; JOURNEY_LONG=1: 1 – 12 and 100.
@@ -12,6 +15,7 @@ import type { Vec3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import { createPlayer } from '../mechanics/player';
 import { roninFight, shrineArena } from '../mechanics/ronin/bots';
+import { CLOSURE_OPTS, reachClosure } from './ascent/closure';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { RONIN_LEDGE, RONIN_LEDGE_OF } from './roninLedge';
@@ -21,6 +25,8 @@ const R = RONIN_LEDGE;
 /** the motor's walk limit (`forestGround.ts` on the stretch: `realStandable`) */
 const WALK = 50.74;
 const BODY = 0.35;
+/** what the step takes away: [rocks and trees that are solids, plants and stones that are only drawn] */
+const REMOVED: Record<number, [number, number]> = { 1: [1, 160], 2: [0, 143], 3: [0, 141], 100: [1, 122] };
 /** where the REAL player stands (the movement coder's rule, `motor.ts`): the ground within the walk limit, or a rounded lip — a
  *  steeper centre whose ground one body radius uphill is within it and level with the footprint's support */
 function stands(hf: Heightfield, x: number, z: number): boolean {
@@ -104,6 +110,8 @@ describe("the ledge outside the Ronin's fort is closed", () => {
       const taken = off.solids.filter((s) => mine.has(s.id) && !gone.solids.has(s.id));
       if (taken.length) note(`stones on ids in use: ${taken.map((s) => s.id).join(', ')}`);
 
+      if (REMOVED[seed]) expect([gone.solids.size, gone.decor.size], 'rocks and trees, plants taken away').toEqual(REMOVED[seed]);
+      for (const q of off.solids) if (gone.solids.has(q.id) && !(q.tag === 'trunk' || (q.material === 'rock' && (q.tag === undefined || q.tag === 'rock')))) note(`#${q.id} ${q.tag ?? q.material} is no natural piece, and gone`);
       // (3) THE REAL PLAYER never gets his feet down on either: not only where he ends (the PR's reviewer: a runner northbound at 12.5
       // m/s settled at (70, 72.2, 536.2) on the first shape, an idle drop at (70.9, 537.5)). Dropped idle, and running each way.
       const sim = new Sim(on);
@@ -149,5 +157,87 @@ describe("the Hollow Ronin's reference fights are identical with the ledge close
           if (draw === 0) console.log(`RONIN FIGHT seed ${seed} ${kind}: ${a.length} characters of record, ${(JSON.parse(a) as { t: number }).t.toFixed(2)} s; ${a === b ? 'identical' : 'DIFFERENT'}`);
           expect(b === a, `${kind}, draw ${draw}`).toBe(true);
         }
+    }, 1_200_000);
+});
+
+// THE PLACES THE PINS GAINED (Sol on #503): the reach model's surfaces round fort 3 with the ridge and without it, the same domain, starts and
+// shut seals as `reachPins.testkit.ts`. On each place that is new, the real player (every move he has there; Phase comes with this
+// boss) is put down and left, then sent off in 24 directions with ten chains of run-up, jump, double jump, dash, spin and kick.
+const CHAINS: [number, number | null, number | null, boolean][] = [[0, 14, 30, false], [18, 30, 18, true], [30, null, 22, true], [18, 40, null, false], [30, 10, 40, true], [0, 20, 10, true], [18, null, null, true], [30, 8, null, true], [18, 24, 48, false], [30, 26, 50, true]];
+describe('the places the reach pins gained: he rests there as before, and gets nowhere new from them', () => {
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}`, () => {
+      const reached = (L: Level) => {
+        const f = L.forts.find((q) => q.id === 3)!;
+        const b = f.bounds;
+        const dom = { x0: b.min.x - 60, z0: b.min.z - 60, x1: b.max.x + 60, z1: b.max.z + 60 };
+        const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((q) => q.x >= dom.x0 && q.x <= dom.x1 && q.z >= dom.z0 && q.z <= dom.z1).map((q) => ({ x: q.x, y: q.y, z: q.z }));
+        CLOSURE_OPTS.phase = 'never';
+        try {
+          const c = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
+          return new Map(c.nodes.flatMap((n, i) => (c.reached[i] ? [[`${n.x},${n.z},${n.y.toFixed(2)},${n.solid?.id ?? -1}`, { x: n.x, y: n.y, z: n.z }] as const] : [])));
+        } finally {
+          CLOSURE_OPTS.phase = 'auto';
+        }
+      };
+      R.on = false;
+      let off: Level;
+      try {
+        off = buildJourney(seed);
+      } finally {
+        R.on = true;
+      }
+      const on = buildJourney(seed);
+      const [was, now] = [reached(off), reached(on)];
+      const gained = [...now].filter(([k]) => !was.has(k)).map(([, q]) => q);
+      expect(gained.length, 'the pins gained places').toBeGreaterThan(0);
+
+      /** on one level: where he comes to rest on each place, and every place over 57 m he then gets his feet on (the ground here is 50 – 55) */
+      const probe = (L: Level) => {
+        const f = L.forts.find((q) => q.id === 3)!;
+        const boxes = [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])];
+        const sim = new Sim({ ...L, spawns: { ...L.spawns, enemies: [] }, solids: [...L.solids, ...boxes.map((box, i) => ({ id: 97000 + i, box, material: 'wood', tag: 'seal' }) as Level['solids'][number])] });
+        const p = createPlayer({ spawn: { x: 0, y: 100, z: 0 }, yaw: 0 });
+        sim.add(p);
+        const rest: { ok: boolean; at: Vec3 }[] = [];
+        const high = new Map<string, string>();
+        let tries = 0;
+        let top = -Infinity;
+        for (const g of gained) {
+          const y = sim.physics.groundHeight(g.x, g.z, 56).y;
+          p.respawn({ x: g.x, y: y + 0.05, z: g.z }, sim.context(emptyInput(), FIXED_DT));
+          for (let k = 0; k < 180; k++) sim.step(emptyInput(), FIXED_DT);
+          rest.push({ ok: p.body.grounded && Math.hypot(p.pos.x - g.x, p.pos.z - g.z) < 1, at: { ...p.pos } });
+          for (let d = 0; d < 24; d++)
+            for (const [run, dj, dash, kick] of CHAINS) {
+              tries++;
+              const yaw = (d * Math.PI) / 12;
+              p.respawn({ x: g.x, y: y + 0.05, z: g.z }, sim.context(emptyInput(), FIXED_DT));
+              for (let k = 0; k < run + 170; k++) {
+                const input = { ...emptyInput(), move: { x: 0, y: 1 }, cameraYaw: yaw } as ReturnType<typeof emptyInput>;
+                const a = k - run;
+                const jump = a === 0 || a === dj || (kick && a > 12 && a % 9 === 0 && !!p.body.wallNormal) || (p.body.mode === 'ledgeHang' && k % 6 === 0);
+                const held = a >= 0 && a < 70;
+                input.down = { ...input.down, forward: true, sprint: true, jump: held };
+                input.held = { ...input.held, sprint: 1, jump: held ? a * FIXED_DT : 0 };
+                input.pressed = { ...input.pressed, jump, dodge: a === dash, attack: a === 60 };
+                sim.step(input, FIXED_DT);
+                top = Math.max(top, p.pos.y);
+                if (p.body.grounded && p.pos.y > 57) {
+                  const key = `${Math.round(p.pos.x / 3)},${Math.round(p.pos.z / 3)}`;
+                  if (!high.has(key)) high.set(key, `(${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) from (${g.x}, ${g.z})`);
+                  break;
+                }
+              }
+            }
+        }
+        return { rest, high, tries, top };
+      };
+      const [a, b] = [probe(off), probe(on)];
+      const fresh = [...b.high].filter(([k]) => ![0, 1, -1].some((dx) => [0, 1, -1].some((dz) => a.high.has(`${Number(k.split(',')[0]) + dx},${Number(k.split(',')[1]) + dz}`)))).map(([, v]) => v);
+      const say = (r: typeof a) => `rests on ${r.rest.filter((q) => q.ok).length} of ${gained.length}, over 57 m at ${r.high.size} places, highest ${r.top.toFixed(1)}`;
+      console.log(`RONIN GAINED seed ${seed}: ${gained.length} places (${gained.slice(0, 3).map((g) => `(${g.x}, ${g.y.toFixed(1)}, ${g.z})`).join(' ')} …); without the ridge ${say(a)}; with it ${say(b)}; ${b.tries} tries each; new high places: ${fresh.join(' ') || 'none'}; does not rest: ${b.rest.map((q, i) => (q.ok ? '' : `(${gained[i].x}, ${gained[i].z}) → (${q.at.x.toFixed(1)}, ${q.at.y.toFixed(1)}, ${q.at.z.toFixed(1)})`)).filter(Boolean).join(' ') || 'none'}`);
+      expect(fresh, 'high places he gets to only with the ridge').toEqual([]);
+      expect(b.rest.filter((q) => !q.ok).length, 'places he does not rest on, beside before').toBeLessThanOrEqual(a.rest.filter((q) => !q.ok).length);
     }, 1_200_000);
 });
