@@ -1,19 +1,24 @@
 // HE RESTS UP ON A WALL OR A ROOF OF THE GARDEN WHERE ITS WHITES CANNOT REACH HIM (the combat coder's rests, on the built palace): they lose
 // him and give up their search. He is still in their court: they withdraw and come back, none stands about unaware, no heart comes back, and
 // their gate stays shut.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { BarredGates } from '../../core/barredGates';
 import { ThirdPersonCamera } from '../../core/camera';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { buildJourney } from '../../world/ascent/journey';
 import { deliverHit, makeHit } from '../shared/damage';
+import { HEALTH_RULES } from '../player/player';
 import { regenSuppressed } from '../shared/engagement';
 import { box3 } from '../../core/math';
 import { at, setupReal, solid, TESTKIT } from './testkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const ACT = TESTKIT.activation;
+// (hearts by waiting are off in the game, REWARD.regenByWaiting: these rows keep it right that a court's whites hold them back, so it is on here)
+const WAITING = { ...HEALTH_RULES };
+beforeAll(() => void Object.assign(HEALTH_RULES, { regenByWaiting: true }));
+afterAll(() => void Object.assign(HEALTH_RULES, { regenByWaiting: false }, WAITING));
 afterEach(() => void (TESTKIT.activation = ACT));
 const L = buildJourney(1), WHITES = L.spawns.enemies.filter((e) => e.groupId === 507);
 
@@ -154,7 +159,7 @@ describe('a rest in the garden is no way out of its court', () => {
   };
   const held = (w: B) => regenSuppressed(w.ctx(), w.player);
 
-  it('he walks out: they let him go, and a heart comes back 15 + 60 s later; both dead: nothing holds it at once', { timeout: 120_000 }, () => {
+  it('he walks out: they let him go, and a heart comes back 15 + 60 s later (with hearts by waiting on), none by today’s rule; both dead: nothing holds it at once', { timeout: 120_000 }, () => {
     const w = lost();
     expect([held(w), w.phantoms.map((h: B) => h.awareness())]).toEqual([true, ['unaware', 'unaware']]);
     const t0 = w.sim.time;
@@ -170,6 +175,12 @@ describe('a rest in the garden is no way out of its court', () => {
     expect(free).toBeLessThanOrEqual(1.1);
     expect(heart - free).toBeGreaterThan(74.9);
     expect(heart - free).toBeLessThan(75.2);
+    // (today's rule: none comes back by itself, however long he waits out there)
+    const hp = w.player.health.hp;
+    Object.assign(HEALTH_RULES, { regenByWaiting: false });
+    for (let k = 0; k < 90 * 60; k++) (Object.assign(w.player.pos, at(0, 70.501, 829)), w.step());
+    Object.assign(HEALTH_RULES, { regenByWaiting: true });
+    expect(w.player.health.hp).toBe(hp);
     const d = lost();
     for (const h of d.phantoms) deliverHit(d.ctx(), h, makeHit(d.player, h, { kind: 'shuriken', damage: 999, knockback: 0 }));
     expect(d.phantoms.map((h: B) => h.hp())).toEqual([0, 0]);
