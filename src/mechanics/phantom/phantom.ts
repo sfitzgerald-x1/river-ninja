@@ -443,8 +443,13 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  the velocity he had then; the leap aims there (a stop, a turn or a roll leaves him outside it) */
   private huntAim: Vec3 | null = null;
   /** (THE HUNT: `aim`, view only) where its open strike will cut — published every step from its mark to its cut's step */
-  private huntAimView: { pos: Vec3; yaw: number } | null = null;
-  private huntAimClear = false;
+  /** (THE HUNT: `strikeAim`) the cut pose its open strike implies, as computed on the step `t` (the launch's own
+   *  computation during the tell, the leap's landing or stop, the cut's own pose); the VIEW publishes it only while the
+   *  live state is an open strike that can still cut, and only if computed on this very step (huntAimOpen) */
+  private huntAimView: { pos: Vec3; yaw: number; t: number } | null = null;
+  /** the sim time of this hunter's latest update, and of its latest executed cut */
+  private huntUpdT = -Infinity;
+  private huntCutStepT = -Infinity;
   /** (THE HUNT: the owed answer) how its last marked strike ended: its cut resolved, HIS applied hit cancelled it (or
    *  killed it during it), or anything else (a third party's hit, a blocked landing, …) — null while one is open */
   private huntEnd: 'cut' | 'his' | 'other' | null = null;
@@ -1416,10 +1421,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
   private updateBody(ctx: SimContext): void {
     if (this.retired) return;
-    if (this.huntAimClear) {
-      this.huntAimClear = false;
-      this.huntAimView = null;
-    }
+    this.huntUpdT = ctx.time;
     if (this.hunter) this.huntTick(ctx); // (THE HUNT) its controller's step, before this hunter acts
     if (!this.claimId(ctx)) return;
     const dt = ctx.dt;
@@ -2682,7 +2684,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       }
       case 'leap': {
         this.leapStep(ctx);
-        if (this.hunter && HUNT_AIM.publish && this.leapTo) this.huntAimView = { pos: this.leapStopped ? { ...this.pos } : { ...this.leapTo }, yaw: this.yaw };
+        if (this.hunter && HUNT_AIM.publish && this.leapTo) this.huntAimView = { pos: this.leapStopped ? { ...this.pos } : { ...this.leapTo }, yaw: this.yaw, t: ctx.time };
         if (this.seqT >= PHANTOM.leapTime - 1e-9) {
           // the announced strike time is kept; only an unsafe spot (a hazard under it) cancels the strike
           if (this.landBlocked) {
@@ -2691,17 +2693,14 @@ export class PhantomActor implements EnemyActor, Hunter {
             ctx.events.emit('teleportCancelled', { actorId: this.id, pos: { ...this.pos }, reason: 'landing-blocked' });
           } else if (!hazardAt(ctx.physics, this.pos) && !bodyInHazard(ctx, this.pos)) {
             const cuts = !this.noLand;
-            if (this.hunter && cuts && HUNT_AIM.publish) this.huntAimView = { pos: { ...this.pos }, yaw: this.yaw }; // (on the cut's step: exactly where it cuts)
+            if (this.hunter && cuts && HUNT_AIM.publish) this.huntAimView = { pos: { ...this.pos }, yaw: this.yaw, t: ctx.time }; // (on the cut's step: exactly where it cuts)
             this.strike(ctx);
-            if (this.hunter && cuts) this.huntEnd = 'cut';
-          }
-          if (this.hunter) {
-            if (this.huntEnd === 'cut') this.huntAimClear = true; // (published through the cut's step, cleared on the next)
-            else {
-              this.huntAimView = null; // (no cut executes — a blocked landing, a hazard, no line: withdrawn on this step)
-              if (this.huntEnd === null) this.huntEnd = 'other';
+            if (this.hunter && cuts) {
+              this.huntEnd = 'cut';
+              this.huntCutStepT = ctx.time;
             }
           }
+          if (this.hunter && this.huntEnd === null) this.huntEnd = 'other'; // (no cut executes — a blocked landing, a hazard, no line)
           this.vel = { x: 0, y: Math.min(0, this.vel.y), z: 0 };
           this.seq = 'recover';
           this.seqT = 0;
@@ -2844,12 +2843,9 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  plain return (no cut). */
   private huntPublishAim(ctx: SimContext, target: Vec3 | null): void {
     if (!this.hunter || !HUNT_AIM.publish) return;
-    if (!target || this.snare || this.returnPlain) {
-      this.huntAimView = null;
-      return;
-    }
+    if (!target || this.snare || this.returnPlain) return;
     const tt = this.leapTargetFor(ctx, target), pl = ctx.player;
-    this.huntAimView = { pos: this.finalLanding(ctx, this.pos, tt, pl ? [this, pl] : [this], this.seqFrom ?? this.pos), yaw: yawToward(this.pos, tt) };
+    this.huntAimView = { pos: this.finalLanding(ctx, this.pos, tt, pl ? [this, pl] : [this], this.seqFrom ?? this.pos), yaw: yawToward(this.pos, tt), t: ctx.time };
   }
   /** The leap's aim at a perceived `target`: (pursuit) at a FAST-MOVING player, where he will be when it lands (his velocity
    *  × the leap time): a player who runs on into it is struck; one who stops, turns or rolls clears it (its mark and tell
@@ -2998,10 +2994,7 @@ export class PhantomActor implements EnemyActor, Hunter {
    *   leap → it brakes (no leap velocity is kept) and lands under gravity; recover → ends.
    */
   private cancelSequence(ctx: SimContext, reason: TeleportCancelReason): void {
-    if (this.hunter && (this.seq === 'tell' || this.seq === 'leap')) {
-      this.huntAimView = null; // (its open strike withdrawn on this step; a cut already made keeps it to that step's end)
-      if (this.huntEnd === null) this.huntEnd = 'other';
-    }
+    if (this.hunter && (this.seq === 'tell' || this.seq === 'leap') && this.huntEnd === null) this.huntEnd = 'other';
     if (this.snare) this.settleSnare(ctx); // (THE SNARE) called off before taut: cancelled; after: ended
     this.waitingClose = false;
     this.waitFort = null;
@@ -3488,6 +3481,15 @@ export class PhantomActor implements EnemyActor, Hunter {
   huntTelling(): boolean {
     return this.seq === 'tell' || this.seq === 'leap';
   }
+  /** `strikeAim` is published IF AND ONLY IF this hunter is in an OPEN STRIKE THAT CAN STILL CUT — its mark open (the
+   *  tell of a strike, not a plain return, not a chain), its leap, or the step its cut executes — with the pose computed
+   *  on this very step. Computed when the view is built, from the live state: no path sets or clears it. */
+  huntAimOpen(): boolean {
+    if (!this.hunter || !HUNT_AIM.publish || !this.huntAimView || this.huntAimView.t !== this.huntUpdT || this.dead) return false;
+    if (this.seq === 'tell') return !this.returnPlain && !this.snare;
+    if (this.seq === 'leap') return true;
+    return this.seq === 'recover' && this.huntCutStepT === this.huntUpdT;
+  }
   /** (the owed answer) how its last marked strike ended (null while one is open) */
   huntStrikeEnd(): 'cut' | 'his' | 'other' | null {
     return this.huntEnd;
@@ -3852,7 +3854,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       // (THE HUNT) a DRAWN shadow: presence 0, untargetable (below), and `shadow` — a walking silhouette
       ...(this.hunter && this.huntDrawn && this.huntPhased() ? { shadow: true } : {}),
       // (THE HUNT) `strikeAim`: where its open strike will cut (the contract's CharacterView.strikeAim; never on a phantom outside a hunt)
-      ...(this.hunter && this.huntAimView ? ({ strikeAim: { pos: { ...this.huntAimView.pos }, yaw: this.huntAimView.yaw } } as object) : {}),
+      ...(this.huntAimOpen() ? { strikeAim: { pos: { ...this.huntAimView!.pos }, yaw: this.huntAimView!.yaw } } : {}),
       // the white snow assassin (user 2026-12-19): every phantom SPAWNED WITH `ambush`, for its whole life — hidden,
       // sprung, phasing, let go and re-armed, after a shrine resume, dead (`ambush` is set once from the spawn and never
       // cleared). Keyed on `ambush` because the journey's only phantom ambushers are leg 4's nine in the snowy bamboo

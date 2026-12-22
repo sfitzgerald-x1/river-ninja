@@ -18,6 +18,7 @@ import { describe, expect, it } from 'vitest';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { box3, Rng, type Vec3 } from '../../core/math';
+import { deliverHit, makeHit } from '../shared/damage';
 import { boxInWedge, facingWedge } from '../shared/hitbox';
 import { PHANTOM } from '../shared/tuning';
 import { HUNT_AIM } from './hunt';
@@ -49,6 +50,9 @@ function live(seed: number, activation: boolean, ticks = TICKS, hp = seed % 4 ==
     (f.spawns[1] as B).groupId = (f.spawns[0] as B).groupId; // (one group: the splash can kill the hunt's last members)
     f.level.solids.push({ id: 9001, box: box3(-0.5, -0.5, 72, 0.5, 3, 72.25), kind: 'wall' } as never); // (the reviewer's wall, between the two sleepers)
   }
+  // A REAL KILL VOLUME beside the rim (x 12…15, z 50…53): walking into it is a hazard return (`playerReturned`), no death
+  const KILL = { x: 13.5, z: 51.5 };
+  f.level.zones.push({ id: 9002, kind: 'killVolume', box: box3(12, -3, 50, 15, 0.4, 53) } as never);
   const w = huntWorldReal(f.level, at(0, 0, kind === 'rim' ? 53.6 : GLADE.pos.z + GLADE.radius - 1.5), 0, { activation }) as B;
   const p = w.player as B;
   p.health.hp = p.health.max = hp;
@@ -87,6 +91,13 @@ function live(seed: number, activation: boolean, ticks = TICKS, hp = seed % 4 ==
     closedNow = true;
   });
   w.sim.events.on('playerRespawn' as never, () => (respawnNow = true));
+  let returnedNow = false;
+  w.sim.events.on('playerReturned', (e: B) => {
+    if (e.reason === 'hazard') {
+      returnedNow = true;
+      count('hazard returns (real)');
+    }
+  });
   // (a) a tell opens on him while sheltered — judged where the gate judges it, at the opening
   const firstAim = new Map<number, number>(), kindOf = new Map<number, string>();
   w.sim.events.on('teleport', (e: B) => {
@@ -151,10 +162,11 @@ function live(seed: number, activation: boolean, ticks = TICKS, hp = seed % 4 ==
     else if (r < 0.7) ((mode = 'act'), (act = 'throw'));
     else if (r < 0.78) ((mode = 'act'), (act = 'ability2'));
     else if (r < 0.84) ((mode = 'act'), (act = 'dodge'));
-    else if (r < 0.88 && ctl()?.truceBroken(w.sim.time)) mode = 'hazard';
+    else if (r < 0.88 && ctl()?.truceBroken(w.sim.time)) ((mode = 'hazard'), (segEnd = tick + 240));
     else mode = 'wait';
   };
   let prevBroken = false, prevOwed: B = null, rimNext = 0, rimWalk = 1, rimStand = 0;
+  const prevPub = new Map<number, boolean>(), cutsPrev = new Set<number>();
   const N = ticks;
   for (tick = 0; tick < N; tick++) {
     if (tick >= segEnd) pick();
@@ -174,7 +186,7 @@ function live(seed: number, activation: boolean, ticks = TICKS, hp = seed % 4 ==
         if (p.pos.z > 61) rimWalk = -1;
         if (rng.next() < 0.64) acts.push((['throw', 'ability2', 'attack', 'dodge'] as const)[Math.floor(rng.next() * 4)]);
         if (rng.next() < 0.14) rimStand = 6 + Math.floor(rng.next() * 60);
-        if (rng.next() < 0.03 && ctl()?.truceBroken(w.sim.time)) mode = 'hazard';
+        if (rng.next() < 0.05 && ctl()?.truceBroken(w.sim.time)) ((mode = 'hazard'), (segEnd = tick + 240));
       }
       if (p.pos.z > 48.1 && p.pos.z < 62.3 && rimStand === 0) down.push(rimWalk < 0 ? 'back' : 'forward');
       if (p.pos.z <= 48.1) down.push('forward');
@@ -197,20 +209,32 @@ function live(seed: number, activation: boolean, ticks = TICKS, hp = seed % 4 ==
         input.cameraPos = { x: eye.x - Math.sin(yaw) * 3, y: eye.y + 0.8, z: eye.z - Math.cos(yaw) * 3 };
       }
     } else if (mode === 'hazard') {
-      // a HAZARD RETURN that is not a death: he is put back 3 m off and `playerRespawn` is published (as the game does)
-      p.pos.x += 3;
-      w.sim.events.emit('playerRespawn' as never, { pos: { ...p.pos } } as never);
-      count('hazard returns');
-      mode = 'wait';
-      input = scriptedInput();
+      // a REAL HAZARD RETURN: he runs into the kill volume beside the rim; the player puts him back (`playerReturned`)
+      input = scriptedInput(['forward', 'sprint'], [], [], yawTo({ x: KILL.x, y: 0, z: KILL.z }));
+      if (returnedNow || tick >= segEnd - 1) mode = 'wait';
     } else input = scriptedInput();
     restoredNow = 0;
     closedNow = false;
     respawnNow = false;
+    returnedNow = false;
+    const owedBefore = ctl()?.owed ?? null;
     cutsNow.length = 0;
     hitsOnHim.length = 0;
     w.step(input);
     const C = ctl();
+    // (the Lead's ruling) a hazard return that is not a death changes NOTHING in the hunt: the debt stays owed
+    if (returnedNow && owedBefore && C?.owed !== owedBefore && !closedNow && owedBefore.by.huntLiving() && !(owedBefore.told && !owedBefore.by.huntTelling())) v(`tick ${tick}: a hazard return (playerReturned) cleared or moved the debt`);
+    // strikeAim IS PUBLISHED IF AND ONLY IF the hunter is in an OPEN STRIKE that can still cut (its mark open — not a plain
+    // return, not a chain — its leap, or the step its cut executes), on EVERY tick
+    for (const h of H) {
+      const open = (h.seq === 'tell' && !h.returnPlain && !h.snare) || h.seq === 'leap' || cutsNow.some((c) => c.id === h.id);
+      const pub = !!h.view().strikeAim;
+      if (pub !== open && !ENV.LIVE_NOAIM) v(`tick ${tick}: #${h.id} strikeAim ${pub ? 'published' : 'absent'} but its strike is ${open ? 'open' : 'not open'} (seq ${h.seq})`);
+      if (prevPub.get(h.id) && !pub) count(cutsPrev.has(h.id) ? 'aims ended by their cut' : 'aims ended by a cancellation');
+      prevPub.set(h.id, pub);
+    }
+    cutsPrev.clear();
+    for (const c of cutsNow) cutsPrev.add(c.id);
     // strikeAim: the first published step of each strike, its truth at the cut
     for (const h of H) {
       const sa = h.view().strikeAim;
@@ -276,12 +300,17 @@ function live(seed: number, activation: boolean, ticks = TICKS, hp = seed % 4 ==
 }
 
 describe('THE LIVE DRIVER: the real player, randomised real inputs, the reviewer’s observer', () => {
-  it(`${SEEDS} seeds × ${TICKS} ticks (activation on and off alternately): (a) no tell on a sheltered man; (b) his hits judged right; (c) every 'broken' closed once; (d) 'restored' on the first clear tick; (e) no debt dropped while someone can answer; strikeAim exact at every cut, ≥ 48 ticks ahead`, () => {
+  it(`${SEEDS} seeds × ${TICKS} ticks, each seed in BOTH activation modes (identical): (a) no tell on a sheltered man; (b) his hits judged right; (c) every 'broken' closed once; (d) 'restored' on the first clear tick; (e) no debt dropped while someone can answer; strikeAim exact at every cut, ≥ 48 ticks ahead`, () => {
     const all: string[] = [];
     const counts: Record<string, number> = {};
     const aim = { cuts: 0, minLead: Infinity, kinds: {} as Record<string, number>, hitsChecked: 0 };
+    let pairsEqual = 0;
     for (let s = 1; s <= SEEDS; s++) {
-      const r = live(s, s % 2 === 1);
+      const r = live(s, true);
+      const off = live(s, false);
+      if (JSON.stringify(off.trace) === JSON.stringify(r.trace)) pairsEqual++;
+      else all.push(`seed ${s}: activation on and off differ`);
+      all.push(...off.violations);
       all.push(...r.violations);
       for (const [k, x] of Object.entries(r.counts)) counts[k] = (counts[k] ?? 0) + x;
       aim.cuts += r.aim.cuts;
@@ -289,7 +318,7 @@ describe('THE LIVE DRIVER: the real player, randomised real inputs, the reviewer
       aim.minLead = Math.min(aim.minLead, r.aim.minLead);
       for (const [k, x] of Object.entries(r.aim.kinds)) aim.kinds[k] = (aim.kinds[k] ?? 0) + x;
     }
-    console.log(`[live] ${SEEDS} × ${TICKS} · ${JSON.stringify(counts)} · strikeAim: ${aim.cuts} cuts ${JSON.stringify(aim.kinds)}, earliest publication ${aim.minLead} ticks before its cut, ${aim.hitsChecked} hits inside the wedge · violations ${all.length}${all.length ? ': ' + all.slice(0, 10).join(' | ') : ''}`);
+    console.log(`[live] ${SEEDS} seeds × both activation modes (${pairsEqual} pairs identical) × ${TICKS} · ${JSON.stringify(counts)} · strikeAim: ${aim.cuts} cuts ${JSON.stringify(aim.kinds)}, earliest publication ${aim.minLead} ticks before its cut, ${aim.hitsChecked} hits inside the wedge · violations ${all.length}${all.length ? ': ' + all.slice(0, 10).join(' | ') : ''}`);
     expect(all).toEqual([]);
     expect(aim.cuts).toBeGreaterThan(0);
     expect(aim.minLead).toBeGreaterThanOrEqual(48);
@@ -329,6 +358,33 @@ describe('THE LIVE DRIVER: the real player, randomised real inputs, the reviewer
       expect(restored[0][0]).toBe(clearAt);
     }, 120_000);
 
+  it('(the Lead\'s ruling) a HAZARD RETURN that is not a death (`playerReturned`) changes nothing in the hunt: the debt stays owed, the broken truce runs on to its own close', () => {
+    const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(0, 0, 70), at(3, 0, 74)] });
+    (f.spawns[1] as B).groupId = (f.spawns[0] as B).groupId;
+    f.level.zones.push({ id: 9002, kind: 'killVolume', box: box3(-1.5, -3, 60, 1.5, 0.4, 61.5) } as never);
+    const w = huntWorldReal(f.level, at(0, 0, 66), 0, { activation: true }) as B;
+    const p = w.player as B;
+    p.health.hp = p.health.max = 400;
+    const [a] = w.hunters as B[];
+    for (let n = 0; n < 4; n++) w.step(scriptedInput());
+    deliverHit(w.sim.context(scriptedInput(), FIXED_DT), a, makeHit(p, a, { kind: 'swipe' as never, damage: 4, knockback: 0 }));
+    w.step(scriptedInput());
+    const owed = w.ctl().owed;
+    expect(owed).toBeTruthy();
+    let returned = 0, restored = 0;
+    w.sim.events.on('playerReturned', (e: B) => e.reason === 'hazard' && returned++);
+    w.sim.events.on('huntTruce' as never, (e: B) => e.state === 'restored' && restored++);
+    let afterReturn: B = 'none';
+    for (let n = 0; n < 120 && !returned; n++) {
+      w.step(scriptedInput(['back', 'sprint'], [], [], 0));
+      if (returned) afterReturn = w.ctl().owed;
+    }
+    console.log(`[live hazard] returned ${returned} · the debt before ${owed?.by.id} (told ${owed?.told}) · after the return ${afterReturn === 'none' ? 'none' : afterReturn?.by.id ?? null} · restored so far ${restored}`);
+    expect(returned).toBe(1);
+    expect(afterReturn === owed || (owed.told && afterReturn === null)).toBe(true); // (the same debt; or its told strike resolved on that step)
+    expect(restored).toBe(0);
+  }, 120_000);
+
   it('strikeAim on a strike opened ON FOOT (tryGroundLeap: no portal): published from its `enemyTelegraph` step, exact at the cut, ≥ 48 ticks ahead', () => {
     const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(0, 0, 70)] });
     const w = huntWorldReal(f.level, at(0, 0, 65), 0, { activation: true }) as B;
@@ -343,7 +399,14 @@ describe('THE LIVE DRIVER: the real player, randomised real inputs, the reviewer
     w.sim.events.on('teleport', (e: B) => e.actorId === h.id && e.phase === 'appear' && (kindPortal = true));
     w.sim.events.on('swipe', (e: B) => e.ownerId === h.id && cutAt < 0 && (cutAt = tick, (cutPose = { x: e.pos.x, z: e.pos.z, yaw: h.yaw })));
     let tick = 0;
-    (h as B).tryGroundLeap(w.sim.context(scriptedInput(), FIXED_DT), { ...p.pos });
+    // its strike from where it stands, opened at the end of its OWN update in tick 0 (as its combat opens one)
+    const keepU = h.update.bind(h);
+    h.update = (c: B) => {
+      keepU(c);
+      h.update = keepU;
+      h.tryGroundLeap(c, { ...p.pos });
+    };
+    w.step(scriptedInput());
     const opened = h.seq === 'tell';
     if (h.view().strikeAim) first = 0;
     for (tick = 1; tick <= 120 && cutAt < 0; tick++) {
@@ -374,6 +437,7 @@ describe('THE LIVE DRIVER: the real player, randomised real inputs, the reviewer
     }
     console.log(`[live identity] ${on.trace.length} sampled traces, ${on.aim.cuts} cuts with it on; equal: ${JSON.stringify(on.trace) === JSON.stringify(off.trace)}`);
     expect(on.trace).toEqual(off.trace);
-    expect(on.counts).toEqual(off.counts);
+    const game = (c: Record<string, number>) => Object.fromEntries(Object.entries(c).filter(([k]) => !k.startsWith('aims ')));
+    expect(game(on.counts)).toEqual(game(off.counts));
   }, 600_000);
 });
