@@ -5,9 +5,10 @@
 // ONE RECIPE with the far bank's autumn wood (farBank.ts, the same trees, gaps and slow ground), in green: a tree every 2.4 m or
 // more, 1.6 m bark to bark, trunks nobody stands on or climbs; ferns beside the road, so the way ahead reads; dense growth
 // (`Zone.dense`) everywhere off the road. The road is TOWN_ROAD (summerRoad.ts); the wood keeps off it.
-import type { Level } from '../../core/contract';
+import { BODY_SIZE, type Level } from '../../core/contract';
 import { box3, Rng, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
+import { NINJA } from '../../mechanics/shared/tuning';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { Parts } from './kit';
 import { feet } from './leg2';
@@ -54,6 +55,12 @@ export const SUMMER_WOOD = {
   meadow: { on: true as boolean, box: [1, -42, 28, -12], dense: [[1, -42, 28, -24], [1, -26, 28, -11]] },
   /** its dead end, with a find: one more shuriken for the rest of the run (the user, 2026-12-22); the pickup lies at its last point */
   find: [[5, 59], [16, 63], [28, 66], [38, 71]],
+  /** the find's id (`Find.id`), FIXED FOR GOOD: the save keeps it; never counted, never changed, never given to another find
+   *  (701 spring, 702 summer, 703 autumn, 704 winter: the game shell) */
+  findId: 702,
+  /** what stands behind it, so that a man who comes up the trail knows the spot is meant: an old garden pagoda of five tiers, `back` m past
+   *  the find. No lantern: those are the village's lamps and the shrines that save. `scale`: 1.67 m to its tip, less than a man */
+  findMark: { back: 1.6, scale: 0.085 },
   /** THE FOOTBRIDGE (the user: "make sure the bridge aligns with both sides of the path and looks stylish"): along z 3, the path dead
    *  straight on its line past both ends, its deck as wide as the path and flush with the ground at x[0] and x[1]; a low arch walked on
    *  treads. Railings and posts stand outside the deck and are slide-off. Its drawing reads the solids (`fork-bridge-*`) */
@@ -73,6 +80,30 @@ export const SUMMER_WOOD = {
   ],
   /** from the split he sees the footbridge: no trunk in this wedge of the near bank [from, bearings in degrees from +z toward +x], low growth only */
   sight: { from: [-29.3, -9], a0: 42, a1: 72, x1: -14 },
+  /** THE LEFT PATH's FOUR, the quiet side (the Mechanics Lead, 2026-12-22: "a player who sneaks gets assassinations; one who runs gets
+   *  found"): each a group of his own (213 to 216), taken one at a time. OFF until the Movement Audit has cleared the far bank */
+  quiet: {
+    on: false as boolean,
+    /** BESIDE the path, on its east side, 2.6 to 3.6 m off it: on the way north he walks ahead of a player from the bridge, his back to
+     *  him. He stops three times on the way: he walks as fast as a sneaker (2.2 m/s), so only his stops let one catch up; back
+     *  he goes without a stop. `open`: the strip he walks in, no growth and no trunk [x0, z0, x1, z1]. `box`: his own ground (`guardBox`),
+     *  his round and the path beside it; he follows nobody north, to the archer */
+    first: { id: 2050, round: [[9, 17.2], [8.6, 19.45], [8.2, 21.7], [7.8, 23.95], [7.4, 26.2]], open: [6.6, 15.9, 10.4, 27.5], box: [1.5, 14.5, 11, 27] },
+    /** on a low lookout, a log pile between her and the path to come up behind [x0, z0, x1, z1, height]; so far from the river that the
+     *  right path is out of her bow's reach and of her sight once alarmed. `watch`: the path south and north of the pile, so far apart
+     *  that while she looks at one end the other is out of her eyes' corner: he slips round the pile then.
+     *  `screen`: a second pile, between her and the first sentry's ground. It stands by HIS ground: her eyes are 3.55 m up, over a 2.6 m
+     *  pile near her she would see all of it. 2.6 m at least, higher where the ground makes her look over it. `lean`: how far from the
+     *  middle of her stand she may be for that */
+    archer: { id: 2051, at: [11.4, 40.6], stand: { half: 1.1, h: 2, lean: 0.7 }, cover: [7.5, 38.7, 8.3, 41.3, 2.6], screen: [4.6, 28.6, 11, 29.4, 2.6], watch: [[1.3, 32.3], [4.3, 43.3]] },
+    /** on the path, stopping on the way north as the first does. He turns 5 m short of the white one's trigger: who takes him, or fights
+     *  him there, does not wake the next. `box`: up to where the path turns to the river, far short of the stones */
+    second: { id: 2052, round: [[8.6, 54], [7.57, 55.5], [6.53, 57], [5.5, 58.5]], box: [2.5, 50.5, 11.5, 60] },
+    /** hidden off the last bend; he rises as the player passes `at`, so that his first strike falls well before the stones.
+     *  No `ambush.leash`: the contract keeps that for a walled court (its box must lie inside one). He has the ordinary leash, 18 m
+     *  from `trigger` */
+    white: { id: 2053, at: [-10, 71.6], trigger: [1.5, 62], radius: 4 },
+  },
   /** the open bank before the bridge */
   view: { x0: -63, x1: -46, z0: 121 },
   /** the way to the falls camp, off the first bend: open ground, a narrower path */
@@ -122,6 +153,25 @@ export const SUMMER_WOOD_DENSE: readonly (readonly [number, number, number, numb
 ];
 
 type XZ = readonly [number, number];
+type Rect = readonly [number, number, number, number];
+/** a slow box less `hole`: what is left on its four sides, each as long as it can be (they overlap: the depth counts inside each alone) */
+const around = ([x0, z0, x1, z1]: Rect, [hx0, hz0, hx1, hz1]: Rect): Rect[] =>
+  x0 >= hx1 || x1 <= hx0 || z0 >= hz1 || z1 <= hz0
+    ? [[x0, z0, x1, z1]]
+    : ([[x0, z0, hx0, z1], [hx1, z0, x1, z1], [x0, z0, x1, hz0], [x0, hz1, x1, z1]] as Rect[]).filter(([a, b, c, d]) => c - a > 0.01 && d - b > 0.01);
+/** where the line a → b leaves the rectangle, as a share of its length; null: it passes it by */
+const leaves = (a: { x: number; z: number }, b: { x: number; z: number }, [x0, z0, x1, z1]: Rect): number | null => {
+  let [t0, t1] = [0, 1];
+  for (const [p, d, lo, hi] of [[a.x, b.x - a.x, x0, x1], [a.z, b.z - a.z, z0, z1]]) {
+    if (Math.abs(d) < 1e-9) {
+      if (p < lo || p > hi) return null;
+      continue;
+    }
+    t0 = Math.max(t0, Math.min((lo - p) / d, (hi - p) / d));
+    t1 = Math.min(t1, Math.max((lo - p) / d, (hi - p) / d));
+  }
+  return t0 < t1 ? t1 : null;
+};
 const segD = (x: number, z: number, p: readonly XZ[]) => {
   let d = Infinity;
   for (let i = 1; i < p.length; i++) {
@@ -192,6 +242,16 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   const slope = (x: number, z: number) => (Math.atan(Math.hypot(th(x + 1, z) - th(x - 1, z), th(x, z + 1) - th(x, z - 1)) / 2) * 180) / Math.PI;
   const solids = [...ctx.ground.solids, ...town.solids].filter((s) => s.box.max.x > -95 && s.box.min.x < 62 && s.box.max.z > -45 && s.box.min.z < 150);
 
+  // (the left path's four, when they are on: the first sentry's strip and the archer's second pile stand free. A tree there is left out
+  //  AFTER it has taken its place among the others, so no other tree moves)
+  const bare: { box: Rect; gap: number }[] = [];
+  if (W.quiet.on) {
+    const [x0, z0, x1, z1] = W.quiet.archer.screen;
+    bare.push({ box: W.quiet.first.open, gap: 0 }, { box: [x0, z0, x1, z1], gap: W.tree.gap });
+    for (const { box: [a, b, c, d] } of bare) P.clear(a, b, c, d, { trees: true, undergrowth: true, zones: false, rocks: true });
+  }
+  const isBare = (x: number, z: number, r: number) => bare.some(({ box: [a, b, c, d], gap }) => Math.max(a - x, x - c, b - z, z - d) < gap + r);
+
   // ---- the trees: thrown over the plan alone, in an order drawn from the seed; then each is kept or dropped on its own ground
   const throws: { x: number; z: number; k: number; seed: number; b: number }[] = [];
   for (const [salt, x0, x1, z0, z1, here] of [[0x50a3e, -73, -10, W.z0, W.z1, near], [0x71c5b, -34, 58, W.z0, W.far.z1, far], [0x3d2f7, M.box[0], M.box[2], M.box[1], M.box[3], meadow]] as const) {
@@ -213,6 +273,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     const r = trunkBaseRadius('maple', scale, seed) as number;
     if (kept.some((q) => Math.hypot(q[0] - x, q[1] - z) < Math.max(W.tree.space, q[2] + r + W.tree.gap + 0.05))) continue;
     kept.push([x, z, r]);
+    if (isBare(x, z, r)) continue;
     if (slope(x, z) > W.tree.slope || wet(x, z, W.tree.water)) continue;
     if (solids.some((s) => Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < W.tree.gap + r)) continue;
     const y = th(x, z);
@@ -221,6 +282,8 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   }
 
   // ---- the undergrowth (drawn only): bushes and ferns; beside the road ferns alone, so the way ahead reads
+  // (none on the straight line from the trail's mouth to the find, 1.3 m off the trail at its last bend: the glint is seen from the path)
+  const glint: readonly XZ[] = [W.find[0], W.find[W.find.length - 1]];
   const C = W.under.cell;
   for (let j = Math.floor((M.on ? M.box[1] : W.z0) / C); j * C < W.z1; j++)
     for (let i = Math.floor(-73 / C); i * C < 58; i++) {
@@ -228,7 +291,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
       const x = r3((i + q.next()) * C);
       const z = r3((j + q.next()) * C);
       const d = off(x, z);
-      if (!grows(x, z) || d < W.under.road || slope(x, z) > 45 || wet(x, z, 0.5)) continue;
+      if (!grows(x, z) || d < W.under.road || segD(x, z, glint) < 1.1 || slope(x, z) > 45 || wet(x, z, 0.5) || isBare(x, z, 0)) continue;
       if (solids.some((s) => x > s.box.min.x - 0.4 && x < s.box.max.x + 0.4 && z > s.box.min.z - 0.4 && z < s.box.max.z + 0.4)) continue;
       const k = d < W.under.low ? 1 : q.next();
       P.decor('grass', x, z, { yaw: r3(q.range(0, Math.PI * 2)), scale: r3(k < 0.5 ? q.range(0.8, 1.25) : q.range(0.7, 1.1)), tag: k < 0.5 ? 'bush' : 'fern' });
@@ -305,13 +368,27 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   P.out.paths.push({ id: 'left-path', points: L, width: 3.2, surface: 'earth' });
   P.out.paths.push({ id: 'left-find', points: W.find.map(([x, z]) => ({ x, y: r3(th(x, z)), z })), width: 2, surface: 'earth' });
   for (const [x, z] of W.lamps) P.decor('stoneLantern', x, z, { tag: 'village-lamp' });
-  // the find's place: mossy stones and a small old lantern half behind one of them, a hint and no lamp (the find itself glints)
-  P.decor('stoneLantern', 40.6, 72.4, { scale: 0.6, tag: 'village-lamp' });
+  // THE FIND's PLACE: it lies at the trail's last point, the old pagoda behind it, turned to whoever comes, among three low stones. All of
+  // it drawn only: nothing to stand on, no slot
+  const [bx, bz]: XZ = W.find[W.find.length - 2];
+  const [fx, fz]: XZ = W.find[W.find.length - 1];
+  const toFind = Math.atan2(fx - bx, fz - bz);
+  P.out.finds = [{ id: W.findId, kind: 'shuriken', pos: feet(th, fx, fz) }];
+  const [mx, mz] = [fx + Math.sin(toFind) * W.findMark.back, fz + Math.cos(toFind) * W.findMark.back];
+  // (its foot on the lowest ground under it: on a slope no corner hangs)
+  P.decor('pagoda', mx, mz, { y: P.range(mx - 0.35, mz - 0.35, mx + 0.35, mz + 0.35).min - 0.03, yaw: toFind + Math.PI, scale: W.findMark.scale });
   for (const [x, z, k] of [[39.8, 71.9, 0.8], [38.6, 73, 0.6], [36.4, 72.6, 0.5]]) P.decor('rock', x, z, { scale: k });
+  // (the older trees, shrubs and boulders of the ground go from the clearing, and from nowhere else: boxes that fill its circle)
+  const open = W.clear.find(([x, z]) => x === fx && z === fz)![2];
+  for (let k = 1; k < 18; k++) {
+    const [a, b] = [open * Math.cos((k * Math.PI) / 36), open * Math.sin((k * Math.PI) / 36)];
+    P.clear(fx - a, fz - b, fx + a, fz + b, { trees: true, undergrowth: true, zones: false, rocks: true });
+  }
 
   // ---- the slow ground
   const rocks = solids.filter((s) => s.material === 'rock' && s.tag !== 'stepping-stone');
-  for (const [x0, z0, x1, z1] of [...SUMMER_WOOD_DENSE, ...(M.on ? M.dense : []), ...beds]) {
+  const slow: Rect[] = [...SUMMER_WOOD_DENSE, ...(M.on ? M.dense : []), ...beds];
+  for (const [x0, z0, x1, z1] of W.quiet.on ? slow.flatMap((b) => around(b, W.quiet.first.open)) : slow) {
     const g = P.range(x0, z0, x1, z1);
     const top = rocks.reduce((m, s) => (s.box.max.x > x0 - 1 && s.box.min.x < x1 + 1 && s.box.max.z > z0 - 1 && s.box.min.z < z1 + 1 ? Math.max(m, s.box.max.y + W.top.rock) : m), g.max + W.top.ground);
     P.out.zones.push({ kind: 'thicket', box: box3(x0, r3(g.min - 1), z0, x1, r3(top), z1), tag: 'summer-wood', dense: true });
@@ -325,6 +402,47 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
       key: c.key,
       members: c.who.map(([id, x, z], k) => ({ id, kind: 'ninja' as const, class: c.of, pos: feet(th, x, z), yaw: k < 2 ? Math.atan2(fx - x, fz - z) : Math.PI })),
     });
+  }
+
+  // ---- the left path's four
+  if (W.quiet.on) {
+    const Q4 = W.quiet;
+    const walk = (q: { id: number; round: readonly XZ[]; box: Rect }) => {
+      const r = q.round.map(([x, z]) => feet(th, x, z));
+      const [x0, z0, x1, z1] = q.box;
+      const h = P.range(x0, z0, x1, z1); // (the rule reads x and z alone)
+      return { id: q.id, kind: 'ninja' as const, class: 'blade' as const, pos: { ...r[0] }, yaw: Math.atan2(r[1].x - r[0].x, r[1].z - r[0].z), patrol: r, guardBox: box3(x0, r3(h.min - 1), z0, x1, r3(h.max + 4), z1) };
+    };
+    const [ax, az] = Q4.archer.at;
+    const s = Q4.archer.stand;
+    const g = P.range(ax - s.half, az - s.half, ax + s.half, az + s.half);
+    P.solid(box3(ax - s.half, g.min - 0.4, az - s.half, ax + s.half, g.max + s.h, az + s.half), 'wood', { tag: 'lookout-deck', key: 'fork-lookout' });
+    const [cx0, cz0, cx1, cz1, tall] = Q4.archer.cover;
+    const c = P.range(cx0, cz0, cx1, cz1);
+    P.solid(box3(cx0, c.min - 0.4, cz0, cx1, c.max + tall, cz1), 'wood', { tag: 'log-pile', key: 'fork-log-pile' }).slideTop = true;
+    // the second pile: as high as it takes to hide a man's head on the first sentry's round, and on the path in his box, from her eyes
+    const [sx0, sz0, sx1, sz1, low] = Q4.archer.screen;
+    const under = P.range(sx0, sz0, sx1, sz1);
+    const [bx0, bz0, bx1, bz1] = Q4.first.box;
+    const heads = [
+      ...Q4.first.round.slice(1).flatMap(([x, z], k) => [0, 0.25, 0.5, 0.75, 1].map((t) => [Q4.first.round[k][0] + (x - Q4.first.round[k][0]) * t, Q4.first.round[k][1] + (z - Q4.first.round[k][1]) * t])),
+      ...LEFT_PATH.filter(([x, z]) => x >= bx0 && x <= bx1 && z >= bz0 && z <= bz1),
+    ].map(([x, z]) => ({ x, y: th(x, z) + BODY_SIZE.ninja.height, z }));
+    let top = under.max + low;
+    for (const [i, j] of [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const eye = { x: ax + i * s.lean, y: g.max + s.h + NINJA.eyeHeight, z: az + j * s.lean };
+      for (const h of heads) {
+        const t = leaves(eye, h, [sx0, sz0, sx1, sz1]);
+        if (t !== null) top = Math.max(top, eye.y + (h.y - eye.y) * t + 0.1);
+      }
+    }
+    P.solid(box3(sx0, under.min - 0.4, sz0, sx1, top, sz1), 'wood', { tag: 'log-pile', key: 'fork-log-pile-south' }).slideTop = true;
+    const [wx, wz] = Q4.white.at;
+    const [tx, tz] = Q4.white.trigger;
+    P.out.squads.push({ key: 'left path, first sentry', members: [walk(Q4.first)] });
+    P.out.squads.push({ key: 'left path, archer', members: [{ id: Q4.archer.id, kind: 'ninja', class: 'archer', pos: { x: ax, y: r3(g.max + s.h), z: az }, yaw: -Math.PI / 2, watch: Q4.archer.watch.map(([x, z]) => feet(th, x, z)) }] });
+    P.out.squads.push({ key: 'left path, second sentry', members: [walk(Q4.second)] });
+    P.out.squads.push({ key: 'left path, white', members: [{ id: Q4.white.id, kind: 'ninja', class: 'phantom', pos: feet(th, wx, wz), yaw: Math.atan2(tx - wx, tz - wz), ambush: { at: feet(th, tx, tz), radius: Q4.white.radius } }] });
   }
   return P.out;
 }
