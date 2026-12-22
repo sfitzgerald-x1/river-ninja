@@ -677,10 +677,15 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
 
   // PRESSED AGAINST THE HALL's WALL: his feet reach z ≈ 934.65 there. The second red dies while he pushes at it: the whites rise, and they
   // stay out — ten seconds on, still pressed there, none has gone home (a strip outside the leash would send them off after one second)
-  for (const x of [-11.5, 17])
-    step(`the forecourt, pressed against the hall's wall at x ${x}, as the second red dies: the whites rise and stay out`, [GARRISON, GATES, RISE, WALL], () => {
+  // THE SECOND KNOWN GAP (the palace owner, for tonight's build): 514's trigger is 14 m round (0, 928), the radius its fight was measured
+  // with, and the wall's far end lies outside it. From x 17 he walks along the wall toward the doors: all three must be up, with their one
+  // cue, as he comes inside the 14 m; and should they rise with him still at x 17, the step fails, so that it is taken off as a gap
+  for (const { x, gap } of [{ x: -11.5, gap: false }, { x: 17, gap: true }])
+    step(`${gap ? 'KNOWN GAP, only once he walks toward the doors: ' : ''}the forecourt, pressed against the hall's wall at x ${x}, as the second red dies: the whites rise and stay out`, [GARRISON, GATES, RISE, WALL], () => {
       const L = copy(), run = start(L, atTheGateBox(L), 0, { spawns: L.spawns.enemies.filter((e) => e.groupId === 513 || e.groupId === 514) });
       comeTo(run, ground(L, x, 933.6, 78.5));
+      let cues = 0;
+      run.sim.events.on('ambush', (e) => void (e.groupId === 514 && cues++));
       const press = (s: number, until?: () => boolean): boolean => {
         for (let n = Math.round(s / FIXED_DT); n > 0; n--) {
           if (until?.()) return true;
@@ -708,6 +713,28 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
       deliverHit(ctx, reds[1], makeHit(run.player as unknown as Actor, reds[1], { kind: 'swipe', damage: 999, knockback: 0, heavy: true }));
       expect(reds[1].hp(), 'the second red').toBeLessThanOrEqual(0);
       const t0 = run.sim.time;
+      if (gap) {
+        const a = L.spawns.enemies.find((e) => e.groupId === 514)!.ambush!, off = () => Math.hypot(run.player.pos.x - a.at.x, run.player.pos.z - a.at.z);
+        expect(press(3, up), `x ${x}: the whites rise with him at the wall's far end now: take it off as a gap`).toBe(false);
+        expect(off(), 'he is outside the trigger there').toBeGreaterThan(a.radius);
+        let inside = -1, all = -1, nearest = off(), back = 0;
+        const r = driveRoute(run.sim, run.player, [{ x: run.player.pos.x, z: run.player.pos.z }, { x: 9, z: 934 }], { legTimeout: 6, arrive: 0.5, onStep: () => {
+          back = Math.max(back, off() - nearest);
+          nearest = Math.min(nearest, off());
+          if (inside < 0 && off() <= a.radius) inside = run.sim.time;
+          if (all < 0 && members(run, [514]).length === 3 && members(run, [514]).every((q) => q.awareness() !== 'unaware')) { all = run.sim.time; return 'all up'; }
+          return null;
+        } });
+        expect(all, `on to ${at(run.player.pos)} (${r.failure ?? 'arrived'}), ${off().toFixed(1)} m from the trigger's middle: ${list(members(run, [514]))}`).toBeGreaterThanOrEqual(0);
+        expect(back, 'metres he had to walk back').toBeLessThan(0.05);
+        expect(all - inside, 'seconds from his first step inside the 14 m to all three up').toBeLessThanOrEqual(0.1);
+        expect(cues, 'one cue').toBe(1);
+        const from = all, still3 = () => members(run, [514]).filter((q) => q.awareness() === 'unaware');
+        wait(run, 1);
+        expect(wait(run, 10, () => still3().length > 0), `gone home: ${list(still3())}`).toBe(false);
+        console.log(`WALK WALL x ${x} [KNOWN GAP]: down for 3 s with him pressed at z ${pressed.toFixed(2)}; all three up ${(all - inside).toFixed(2)} s after he came inside ${a.radius} m, ${(from - t0 - 3).toFixed(2)} s after he set off, ${cues} cue; all still out 10 s on`);
+        return;
+      }
       expect(press(3, up), `at ${at(run.player.pos)}, 3 s after the second red: ${list(members(run, [514]))}`).toBe(true);
       const rose = run.sim.time - t0;
       press(1);
