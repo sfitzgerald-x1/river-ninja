@@ -97,12 +97,14 @@ it('the King and the player fall in the same step: the power is his when he come
   expect([player.alive(), has(), unlocked]).toEqual([true, ['berserk'], ['berserk']]);
 });
 
-it('the King dies to the player’s burning ground: the power and full hearts, once', () => {
+it('the King dies to burning ground of the player’s, with no blow struck: the power and full hearts, once', () => {
   const { w, player, king, powers, unlocked, has } = lastBlow();
-  fireField(w.sim.physics).ignite(w.ctx(), { ownerId: player.id, faction: 'player', pos: { ...king.pos }, radius: 6, duration: 20, hitKind: 'fire' });
+  const field = fireField(w.sim.physics); // (nothing in his fight steps it, so the test does: only the Empress and the Shogun light the ground today)
+  field.ignite(w.ctx(), { ownerId: player.id, faction: 'player', pos: { ...king.pos }, radius: 6, duration: 20, hitKind: 'fire' });
   for (let i = 0; i < 600 && king.alive(); i++) {
     player.health.hp = 1;
     player.health.invuln = 1;
+    field.update(w.ctx());
     w.step();
     powers.step(player, w.ctx);
   }
