@@ -11,6 +11,7 @@ import { roofProblems, type RoofRow } from './roofs';
 import { densestWindow, GROVE_DATA } from './forest';
 import { footprintGrade, terrainRangeExact } from './terrain';
 import { DEEP_MIN, RiverIndex, WADE_MAX } from './water';
+import { capExitProblems, drawnProblems, slideTopProblems } from './slideTop';
 
 const MAX_GRID = 4096;
 /** Surface gradient (m/m) above which the deep-water check also runs on a 0.125 m grid. */
@@ -222,6 +223,12 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     if (!Number.isFinite(sc.yaw)) out.push(`section '${sc.id}': non-finite yaw`);
     onGround(`section '${sc.id}'`, sc.pos, BODY.player.radius, ENVELOPE.standClearance, true);
   }
+
+  // ------------------------------------------------------------------ slide-off caps (`Solid.slideTop`, #470)
+  // No authored anchor stands on a flagged cap; a flagged cap is ≤ 1.5 m across or an allowlisted roof / dome piece (slideTop.ts)
+  out.push(...slideTopProblems(level));
+  out.push(...drawnProblems(level, (x, z) => phys.terrainHeight(x, z)));
+  out.push(...capExitProblems(level, phys));
 
   // ------------------------------------------------------------------ slivers
   // No solid with a walkable top thinner than 0.12 m in either horizontal dimension (a sliver beside a wall can fool the

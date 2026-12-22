@@ -12,6 +12,7 @@ import { isCuttable } from '../mechanics/combat/shuriken';
 import type { PlayerActor } from '../mechanics/shared/player';
 import type { Box3, Vec3 } from '../core/math';
 import { yawOf } from '../core/math';
+import { onCap } from '../mechanics/shared/kinematics';
 import { RETURN_POSE } from '../mechanics/shared/tuning';
 
 export const SHRINE_RADIUS = 4;
@@ -85,6 +86,7 @@ export function validReturnPose(ph: PoseProbe, p: Vec3): Vec3 | null {
   const f = R.footprint * R.radius;
   const from = centre.y + R.maxLift + 0.05;
   const samples = [[0, 0], [f, f], [-f, f], [f, -f], [-f, -f]].map(([dx, dz]) => ph.groundHeight(p.x + dx, p.z + dz, from));
+  if (samples.some((s) => s.solid?.slideTop)) return null; // a slideTop cap is never footing (#470)
   let top = -Infinity;
   for (const s of samples) top = Math.max(top, s.y);
   if (!Number.isFinite(top) || top - centre.y > R.maxLift + 1e-6) return null; // straddles a wall / step
@@ -108,6 +110,8 @@ export function validReturnPose(ph: PoseProbe, p: Vec3): Vec3 | null {
   if (w && feet.y <= w.surfaceY + R.dryAbove) return null;
   // settles: one idle physics step leaves it where it is
   const body = { pos: { ...feet }, vel: { x: 0, y: 0, z: 0 }, radius: R.radius, height: R.height };
+  // (#470: a slideTop cap anywhere under the full footprint — the shared downward probe, never sample points)
+  if (onCap(ph, feet, R.radius, R.height)) return null;
   ph.moveAndCollide(body, 1 / 60, { wasGrounded: true, stepHeight: R.maxLift, snapDown: 0.3 });
   if (Math.abs(body.pos.y - feet.y) > R.settleTolY + 0.002 || Math.hypot(body.pos.x - feet.x, body.pos.z - feet.z) > R.settleTolXZ + 1e-4) return null;
   return feet;
@@ -128,11 +132,28 @@ export function searchReturnPose(ph: PoseProbe, c: Vec3, radius = 3): Vec3 | nul
   return null;
 }
 
+/** The shrine before `shrineId` in the level's route order (its authored position), or null. */
+export function previousShrinePos(level: Pick<Level, 'checkpoints'>, shrineId: number | null): Vec3 | null {
+  if (shrineId === null) return null;
+  const list = shrinesOf(level);
+  const i = list.findIndex((c) => c.id === shrineId);
+  return i > 0 ? { ...list[i - 1].pos } : null;
+}
+
 /**
- * The pose a resume uses: the stored pose if it still validates, else the resume point's own position (validated, or
- * searched around), else that position as authored (the respawn snaps it to the ground). `source` says which.
+ * The pose a resume uses, every candidate through `validReturnPose` (#470: never an unvalidated pose): the stored pose
+ * if it still validates, else the resume point's own position (validated, or searched around), else the previous
+ * shrine's (searched around), else the level's player spawn (searched around). If nothing at all validates, the level's
+ * player spawn AS AUTHORED: the level validator guarantees it is a valid standing pose, never on a slideTop cap.
+ * `source` says which.
  */
-export function resolveResumePose(ph: PoseProbe, point: ResumePoint, stored?: Vec3 | null): { pos: Vec3; source: 'stored' | 'point' | 'authored' } {
+export function resolveResumePose(
+  ph: PoseProbe,
+  point: ResumePoint,
+  stored: Vec3 | null | undefined,
+  spawn: Vec3,
+  previous?: Vec3 | null,
+): { pos: Vec3; source: 'stored' | 'point' | 'previous' | 'spawn' | 'spawnAuthored' } {
   // A stored pose belongs to its shrine. One farther than STORED_POSE_DRIFT (horizontal) from the shrine's current
   // position is stale (the shrine has moved since it was saved), so the shrine's own position wins.
   if (stored && Math.hypot(stored.x - point.pos.x, stored.z - point.pos.z) <= STORED_POSE_DRIFT) {
@@ -141,7 +162,11 @@ export function resolveResumePose(ph: PoseProbe, point: ResumePoint, stored?: Ve
   }
   const p = searchReturnPose(ph, point.pos);
   if (p) return { pos: p, source: 'point' };
-  return { pos: { ...point.pos }, source: 'authored' };
+  const prev = previous ? searchReturnPose(ph, previous) : null;
+  if (prev) return { pos: prev, source: 'previous' };
+  const sp = searchReturnPose(ph, spawn);
+  if (sp) return { pos: sp, source: 'spawn' };
+  return { pos: { ...spawn }, source: 'spawnAuthored' };
 }
 
 /** What the reach check reads of the player. */

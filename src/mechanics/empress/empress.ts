@@ -28,7 +28,7 @@ import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResu
 import { fortOf, isEnemyActor, throwShuriken, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
 import { fireField, type FireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround, type TopExitMemo } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, onCap, placeOnGround, type TopExitMemo } from '../shared/kinematics';
 import { dropNumbers, DROP_HIT_KIND } from '../combat/drop';
 import { canSee, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
@@ -1448,6 +1448,7 @@ export class EmpressActor implements BossActor {
   /** A landing for her feet: supported, dry, unburnt, inside her court, clear of solids and bodies (≥ her radius + theirs + landClear). */
   private landingOk(ctx: SimContext, p: Vec3): boolean {
     if (!this.insideCourt(p, R + 0.2) || this.wet(ctx, p) || hazardAt(ctx.physics, p)) return false;
+    if (onCap(ctx.physics, p, R, H)) return false; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
     if (this.fire!.burns(ctx, p, 'player') && !this.fire!.burns(ctx, { ...this.pos, y: this.baseY }, 'player')) return false;
     return this.bodyFree(ctx, p, EMPRESS_AI.landClear);
   }
@@ -1455,6 +1456,7 @@ export class EmpressActor implements BossActor {
   private touchOk(ctx: SimContext, p: Vec3): boolean {
     if (!this.insideCourt(p, R + 0.2) || this.wet(ctx, p) || hazardAt(ctx.physics, p) || this.fire!.burns(ctx, p, 'player')) return false;
     if (!ctx.physics.isFree(this.standBox(p))) return false;
+    if (onCap(ctx.physics, p, R, H)) return false; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
     for (const a of ctx.actors) if (a !== this && a.alive() && distXZ(a.pos, p) < EMPRESS.descent.glideClear) return false;
     return true;
   }
@@ -1678,6 +1680,7 @@ export class EmpressActor implements BossActor {
   private dropColumnOk(ctx: SimContext, x: number, z: number, fromY: number): Vec3 | null {
     const c = this.columnBelow(ctx, x, z, fromY);
     if (!c || this.wet(ctx, c) || hazardAt(ctx.physics, c) || this.fire!.burns(ctx, c, 'player')) return null;
+    if (onCap(ctx.physics, c, R, H)) return null; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
     for (const a of ctx.actors) {
       if (a === this || !a.alive()) continue;
       const b = a.bounds();
@@ -2585,6 +2588,7 @@ export class EmpressActor implements BossActor {
     if (fromY - g.y > 0.6 || g.y - fromY > MOVE.stepHeight) return false; // ledge-safe: no drop, no climb
     const feet = { x: p.x, y: g.y, z: p.z };
     if (!phys.isFree(this.standBox({ x: p.x, y: g.y, z: p.z }))) return false;
+    if (onCap(phys, feet, R, H)) return false; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
     if (hazardAt(phys, feet)) return false;
     // never INTO her own fire (standing in it already — after a cast at a player beside her — she may dash out through it)
     if (this.fire!.burns(ctx, feet, 'player') && !this.fire!.burns(ctx, this.pos, 'player')) return false;
@@ -2684,6 +2688,7 @@ export class EmpressActor implements BossActor {
       const dp = distXZ(top, P);
       if (dp < 4 || dp > EMPRESS.move.keepMax + 4) continue; // away from him (a pillar top is out of his sword reach anyway)
       if (!ctx.physics.isFree(bodyBox({ pos: { ...top, y: top.y + 0.05 }, radius: R, height: H - 0.1 }))) continue;
+      if (onCap(ctx.physics, top, R, H)) continue; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
       const score = -d * 0.3 - Math.abs(dp - (EMPRESS.move.keepMin + EMPRESS.move.keepMax) / 2) * 0.5;
       if (score > bestScore) {
         bestScore = score;
@@ -2705,6 +2710,7 @@ export class EmpressActor implements BossActor {
         if (this.pos.y - g.y < 1) continue;
         if (hazardAt(ctx.physics, g) || this.wet(ctx, g) || this.fire!.burns(ctx, g, 'player')) continue;
         if (!ctx.physics.isFree(this.standBox(g))) continue;
+        if (onCap(ctx.physics, g, R, H)) continue; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
         return this.startHop(g);
       }
     }
@@ -3818,7 +3824,7 @@ export class EmpressActor implements BossActor {
     // NOTREE: a tree trunk's (or a ward's) TOP is not support for any body (the shared rule): if she comes to rest on
     // one — a knock, a fall from her hover — she is not grounded there and slides off by a clear exit with safe footing
     // (no wall, hazard or deep drop); her own pillars are ordinary ground. (Options built only on such a top.)
-    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw, memo: this.topMemo })) {
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, memo: this.topMemo, home: this.post })) {
       this.grounded = false;
       this.topExit = true;
     } else if (this.grounded) this.topExit = false;

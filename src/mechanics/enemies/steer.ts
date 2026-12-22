@@ -115,9 +115,9 @@ export function groundTop(phys: PhysicsWorld, x: number, z: number, fromY: numbe
     if (g.y > y + 1e-6) {
       y = g.y;
       solid = g.solid !== null;
-      trunk = g.solid !== null && g.solid.tag === 'trunk';
+      trunk = g.solid !== null && (g.solid.tag === 'trunk' || g.solid.slideTop === true); // (#470: a cap is no floor either)
     }
-    if (g.solid !== null && g.solid.tag === 'trunk') phys.groundHeight(sx, sz, g.solid.box.min.y + 0.01, GT_SAMPLE);
+    if (g.solid !== null && (g.solid.tag === 'trunk' || g.solid.slideTop === true)) phys.groundHeight(sx, sz, g.solid.box.min.y + 0.01, GT_SAMPLE);
     if (g.y > yOther + 1e-6) {
       yOther = g.y;
       otherSolid = g.solid !== null;

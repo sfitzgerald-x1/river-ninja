@@ -30,7 +30,7 @@ import type { Box3, Vec2, Vec3 } from '../../core/math';
 import { angleDiff, box3, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
 import { fireField } from '../shared/fire';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, onCap, placeOnGround, UNSTANDABLE_EXIT_MAX_DROP } from '../shared/kinematics';
 import { FREE, type MotorDirective, type MotorMode, type MotorView } from '../shared/player';
 import { ABILITY, COMBAT, FIRE, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
 
@@ -279,7 +279,12 @@ const isWard = (s: Solid | null | undefined): boolean => s?.tag === 'ward';
 /** NOTREE + WARD: a tree trunk or a boss ward is collision only for parkour (the lead: "treat 'ward' like 'trunk'"):
  *  no climb, grab, mantle, vault, wall run, cling or wall jump; never a standing place on top. (A trunk also deflects
  *  like a stem; a ward is a wall: he stops at it and slides along it.) */
-const noParkour = (s: Solid | null | undefined): boolean => isTree(s) || isWard(s);
+/** SLIDE-TOP (`Solid.slideTop`, the Mechanics Lead's ruling: a pagoda's eave, a thin wall's or screen's top, a pier, a
+ *  bell's dome): its top is never a floor, support, step-up or return pose (shed like a trunk's), and its faces are never
+ *  grabbed, mantled, climbed, vaulted or wall-run; otherwise an ordinary solid: it stops him like a wall (no stem
+ *  deflection, which stays a trunk's). Read through a structural type so this merges cleanly before and after the field. */
+const isSlideTop = (s: Solid | null | undefined): boolean => (s as { slideTop?: boolean } | null | undefined)?.slideTop === true;
+const noParkour = (s: Solid | null | undefined): boolean => isTree(s) || isWard(s) || isSlideTop(s);
 
 export interface Ledge {
   top: number;
@@ -483,6 +488,13 @@ export class Motor implements MotorView {
   private topExitDir: { x: number; z: number } | null = null;
   private topExitL = 1;
   private topExitAt = -Infinity;
+  /** SLIDE-TOP (contract #470): seconds his footprint has been on a flagged cap with EVERY exit blocked (no collision-free
+   *  sideways path off it). The player turns this into its validated safe return (an unstuck return: no damage). */
+  private slideTopBlockedT = 0;
+  /** Seconds on a slide-off cap with every exit blocked (0 when not; the player's safe return reads it). */
+  get slideTopBlocked(): number {
+    return this.slideTopBlockedT;
+  }
   /** Directive one-shots queued during a scripted move (mantle / vault / air dash), applied on its exit. */
   private queuedVelXZ: { x: number; z: number } | null = null;
   private queuedVelY: number | undefined = undefined;
@@ -775,6 +787,7 @@ export class Motor implements MotorView {
     this.touchedTop = false;
     this.topExitActive = false;
     this.topExitDir = null;
+    this.slideTopBlockedT = 0;
     this.clearQueued();
     this.skimming = false;
     this.skimSpent = false;
@@ -1554,6 +1567,7 @@ export class Motor implements MotorView {
       if (g.y <= from.y + EPS || g.y > from.y + MOVE.stepHeight + EPS) continue;
       if (noParkour(g.solid)) continue; // (NOTREE / WARD: never stepped up onto a trunk or ward top)
       to.y = g.y + LOCAL.restEps;
+      if (onCap(ph, to, BODY_R, STAND_HEIGHT)) continue; // (#470: the shared full-footprint cap probe)
       const path = this.bounds(STAND_HEIGHT, { x: from.x, y: to.y, z: from.z });
       if (!ph.isFree(path) || !ph.isFree(this.bounds(STAND_HEIGHT, to))) continue;
       this.pos.x = to.x;
@@ -2569,7 +2583,7 @@ export class Motor implements MotorView {
   }
   /** May this wall still grant a wall run this airtime? */
   canRunOn(s: Solid, n: Vec3): boolean {
-    if (s.tag === 'trunk' || isWard(s)) return false; // never wall-run on a tree (bamboo clumps can be wider than wallRunMinWidth)
+    if (s.tag === 'trunk' || isWard(s) || isSlideTop(s)) return false; // never wall-run on a tree (or a slide-top) (bamboo clumps can be wider than wallRunMinWidth)
     const width = Math.abs(n.x) > Math.abs(n.z) ? s.box.max.z - s.box.min.z : s.box.max.x - s.box.min.x;
     if (width < MOVE.wallRunMinWidth) return false; // tree trunks / posts: no wall run, sprinting in just stops you
     return !this.sameWall(s, n) || (!this.usedRan && !this.usedJumped);
@@ -2784,14 +2798,15 @@ export class Motor implements MotorView {
   }
 
   // ------------------------------------------------------------------ wall / ledge / vault entries
-  /** Walls touched this step that are solid boxes (steep terrain is neither runnable nor climbable). A boss WARD is
-   *  never a parkour surface (it only collides): no wall run, cling, kick or climb from it. */
+  /** Walls touched this step that are solid boxes (steep terrain is neither runnable nor climbable). A boss WARD and a
+   *  SLIDE-TOP solid are never parkour surfaces (they only collide): no wall run, cling, slide, kick or climb from them,
+   *  climbable or not (contract #470). */
   private solidWalls(): (WallContact & { solid: Solid })[] {
-    return this.walls.filter((w): w is WallContact & { solid: Solid } => w.solid !== null && !isWard(w.solid));
+    return this.walls.filter((w): w is WallContact & { solid: Solid } => w.solid !== null && !isWard(w.solid) && !isSlideTop(w.solid));
   }
 
   private touching(n: Vec3): boolean {
-    return this.walls.some((w) => w.solid !== null && !isWard(w.solid) && w.normal.x * n.x + w.normal.z * n.z > 0.9);
+    return this.walls.some((w) => w.solid !== null && !isWard(w.solid) && !isSlideTop(w.solid) && w.normal.x * n.x + w.normal.z * n.z > 0.9);
   }
 
   /**
@@ -2994,7 +3009,7 @@ export class Motor implements MotorView {
 
   /** A wall the stick rule applies to: a solid face at least wallRunMinWidth wide — never a trunk, a post or a strand. */
   private stickable(s: Solid, n: Vec3): boolean {
-    if (s.tag === 'trunk' || isWard(s) || s.shape === 'cylinder' || this.isStrand(s, n)) return false;
+    if (s.tag === 'trunk' || isWard(s) || isSlideTop(s) || s.shape === 'cylinder' || this.isStrand(s, n)) return false;
     const width = Math.abs(n.x) > Math.abs(n.z) ? s.box.max.z - s.box.min.z : s.box.max.x - s.box.min.x;
     return width >= MOVE.wallRunMinWidth;
   }
@@ -3314,17 +3329,64 @@ export class Motor implements MotorView {
     };
     const fits = (x: number, z: number) => pathFree(x, z) && !onTop(x, z);
     const clear = (dx: number, dz: number) => fits(this.pos.x + dx, this.pos.z + dz);
-    // (a bearing chosen within topExitCommit s is kept while its swept path stays clear — a body between symmetric
-    //  obstacles does not flip each tick)
-    const keep = this.topExitDir;
-    if (keep && this.time - this.topExitAt < LOCAL.topExitCommit && pathFree(this.pos.x + keep.x * this.topExitL, this.pos.z + keep.z * this.topExitL))
-      return keep;
-    const pick = (d: { x: number; z: number }, L = 1) => {
-      if (!keep || keep.x * d.x + keep.z * d.z < 0.999) this.topExitAt = this.time;
+    const keep0 = this.topExitDir;
+    const pick0 = (d: { x: number; z: number }, L = 1) => {
+      if (!keep0 || keep0.x * d.x + keep0.z * d.z < 0.999) this.topExitAt = this.time;
       this.topExitDir = d;
       this.topExitL = L;
       return d;
     };
+    // SLIDE-TOP (contract #470): the exit order is — a clear exit WITH footing (ground ≤ UNSTANDABLE_EXIT_MAX_DROP below,
+    // not another cap, no kill volume or deep water), else a clear exit (he falls), else, every exit blocked, his
+    // validated safe return (the player's, after slideTopBlockHold s). Trunk and ward tops keep their order exactly.
+    if (isSlideTop(top)) {
+      const footing = (x: number, z: number) => {
+        const g = ph.groundHeight(x, z, y + 0.05);
+        if (!Number.isFinite(g.y) || noParkour(g.solid) || y - g.y > UNSTANDABLE_EXIT_MAX_DROP) return false;
+        // (ground to stand on, not a cliff face: the footprint's corners within a walkable rise of each other)
+        let lo = g.y, hi = g.y;
+        for (const [dx, dz] of [[-BODY_R, -BODY_R], [BODY_R, -BODY_R], [-BODY_R, BODY_R], [BODY_R, BODY_R]]) {
+          const h = ph.groundHeight(x + dx, z + dz, y + 0.05).y;
+          lo = Math.min(lo, h);
+          hi = Math.max(hi, h);
+        }
+        if (hi - lo > 2 * BODY_R * Math.tan(MAX_WALK_SLOPE_DEG * DEG)) return false;
+        const body = this.bounds(STAND_HEIGHT, { x, y: g.y + 0.02, z });
+        return !ph.inZone(body, 'killVolume') && !ph.inZone(body, 'deepWater');
+      };
+      const b = top.box;
+      let ox = this.pos.x - (b.min.x + b.max.x) / 2, oz = this.pos.z - (b.min.z + b.max.z) / 2;
+      const f = forwardFromYaw(this.yaw);
+      let od = Math.hypot(ox, oz);
+      if (od < 1e-3) [ox, oz, od] = [f.x, f.z, 1];
+      const base = Math.atan2(ox / od, oz / od);
+      const sp = Math.hypot(this.vel.x, this.vel.z);
+      const cands: { x: number; z: number; L: number }[] = [];
+      if (sp > 0.5) cands.push({ x: this.vel.x / sp, z: this.vel.z / sp, L: 1 });
+      for (const k of [0, 1, -1, 2, -2, 3, -3, 4]) cands.push({ x: Math.sin(base + (k * Math.PI) / 4), z: Math.cos(base + (k * Math.PI) / 4), L: 1 });
+      for (let ring = 0.5; ring <= 2 + 1e-9; ring += 0.25) for (let k = 0; k < 16; k++) cands.push({ x: Math.sin(base + (k * Math.PI) / 8), z: Math.cos(base + (k * Math.PI) / 8), L: ring });
+      // (the committed bearing is kept while its way stays clear and, if it had footing, still has it)
+      if (keep0 && this.time - this.topExitAt < LOCAL.topExitCommit && fits(this.pos.x + keep0.x * this.topExitL, this.pos.z + keep0.z * this.topExitL)) {
+        this.slideTopBlockedT = 0;
+        return keep0;
+      }
+      let fallback: { x: number; z: number; L: number } | null = null;
+      for (const c of cands) {
+        const x = this.pos.x + c.x * c.L, z = this.pos.z + c.z * c.L;
+        if (!fits(x, z)) continue;
+        if (footing(x, z)) { this.slideTopBlockedT = 0; return pick0({ x: c.x, z: c.z }, c.L); }
+        fallback ??= c;
+      }
+      if (fallback) { this.slideTopBlockedT = 0; return pick0({ x: fallback.x, z: fallback.z }, fallback.L); }
+      this.slideTopBlockedT += this.ctx.dt;
+      return { x: ox / od, z: oz / od };
+    }
+    // (a bearing chosen within topExitCommit s is kept while its swept path stays clear — a body between symmetric
+    //  obstacles does not flip each tick)
+    const keep = keep0;
+    if (keep && this.time - this.topExitAt < LOCAL.topExitCommit && pathFree(this.pos.x + keep.x * this.topExitL, this.pos.z + keep.z * this.topExitL))
+      return keep;
+    const pick = pick0;
     const sp = Math.hypot(this.vel.x, this.vel.z);
     if (sp > 0.5 && clear(this.vel.x / sp, this.vel.z / sp)) return pick({ x: this.vel.x / sp, z: this.vel.z / sp });
     const b = top.box;
@@ -3849,7 +3911,7 @@ export class Motor implements MotorView {
     const edgeCap = this.kickBaseY + LOCAL.liftCap + STAND_HEIGHT + MOVE.ledgeReachUp + 0.05;
     const cands = ph
       .querySolids(probe)
-      .filter((o) => !this.thinStem(o) && !isWard(o) && o.box.max.y >= top - reachDown - EPS && o.box.max.y <= top + reachUp + EPS && (o.climbable || this.mode === 'climb' || o.box.max.y <= edgeCap));
+      .filter((o) => !this.thinStem(o) && !isWard(o) && !isSlideTop(o) && o.box.max.y >= top - reachDown - EPS && o.box.max.y <= top + reachUp + EPS && (o.climbable || this.mode === 'climb' || o.box.max.y <= edgeCap));
     cands.sort((a, c) => c.box.max.y - a.box.max.y);
     for (const o of cands) {
       const T = o.box.max.y;
@@ -3906,7 +3968,7 @@ export class Motor implements MotorView {
     const climbing = this.mode === 'climb';
     for (const o of ph.querySolids(probe)) {
       const b = o.box;
-      if (this.thinStem(o) || o.shape === 'cylinder' || isWard(o)) continue;
+      if (this.thinStem(o) || o.shape === 'cylinder' || isWard(o) || isSlideTop(o)) continue; // (SLIDE-TOP: never an eave to grab)
       if (b.min.y < this.pos.y + STAND_HEIGHT * 0.5 || b.min.y > top + 0.6) continue; // a slab above the chest, near the head
       const T = b.max.y;
       if (T < top - MOVE.ledgeReachDown || T > top + MOVE.overhangReach + EPS) continue;
@@ -4224,6 +4286,7 @@ export class Motor implements MotorView {
         return !(burning(land) || burning(p) || burning({ x: p.x, y: this.footLandY(ph, p), z: p.z }));
       }
       if (!this.standable(land)) return false;
+      if (onCap(ph, land, BODY_R, STAND_HEIGHT)) return false; // (#470: the shared full-footprint cap probe)
       if (this.inHazard(this.bounds(STAND_HEIGHT, land)) || this.endInHazard(ph, h, p)) return false;
       // (pick 2 / v4.8: never onto hostile burning ground — as placed, and as it would settle)
       if (burning(land) || burning(p) || burning({ x: p.x, y: this.footLandY(ph, p), z: p.z })) return false;
@@ -4509,6 +4572,8 @@ export class Motor implements MotorView {
   /** One idle physics step from `p` (standing body, zero velocity, grounded) leaves it within the rest epsilon. */
   settles(p: Vec3, ph: SimContext['physics']): boolean {
     const body = { pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, radius: BODY_R, height: STAND_HEIGHT };
+    // (#470: a slideTop cap ANYWHERE under the full footprint — the shared downward probe: never a place to put him)
+    if (onCap(ph, p, BODY_R, STAND_HEIGHT)) return false;
     ph.moveAndCollide(body, FIXED_DT, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     return Math.abs(body.pos.y - p.y) <= LOCAL.restEps + 0.002 && Math.hypot(body.pos.x - p.x, body.pos.z - p.z) <= 0.002;
   }
@@ -4566,6 +4631,7 @@ export class Motor implements MotorView {
     const settled = { x: pos.x, y: top.y + LOCAL.restEps, z: pos.z };
     const b = this.bounds(STAND_HEIGHT, settled);
     if (!ph.isFree(b)) return null;
+    if (onCap(ph, settled, BODY_R, STAND_HEIGHT)) return null; // (#470: the shared full-footprint cap probe)
     const lb = ph.level.bounds;
     if (b.min.x < lb.min.x || b.max.x > lb.max.x || b.min.z < lb.min.z || b.max.z > lb.max.z || b.min.y < lb.min.y || b.max.y > lb.max.y) return null;
     const m = MOVE.hazardMarginXZ;
@@ -4579,6 +4645,12 @@ export class Motor implements MotorView {
   }
 
   /** Ground support right now (spawn, respawn, teleport): grounded state without waiting for a physics step. */
+  /** #470: does the idle physics step from where he is stop his full footprint on a slideTop cap (core's `capStop`)?
+   *  Placements only (a reset, a return): never per step. */
+  private capUnderFootprint(ph: SimContext['physics']): boolean {
+    return onCap(ph, this.pos, BODY_R, this.height); // (#470: the shared full-footprint cap probe)
+  }
+
   private resolveSupport(ph: SimContext['physics']): void {
     // the same footprint physics stands on (centre + corners at 0.9 R), not just the centre height (slopes)
     const r = BODY_R * 0.9;
@@ -4591,9 +4663,10 @@ export class Motor implements MotorView {
         solid = g.solid;
       }
     }
-    if (noParkour(solid) && top >= this.pos.y - 0.05) {
+    if ((noParkour(solid) && top >= this.pos.y - 0.05) || this.capUnderFootprint(ph)) {
       // NOTREE: a placement (teleport, respawn, resume, a return) onto a trunk top is no support — not grounded, no jumps
-      // restored from it; the next step sheds him off
+      // restored from it; the next step sheds him off. (#470: the same for a slideTop cap anywhere under his FULL
+      // footprint, between the five samples too — the idle physics step's `capStop`)
       this.airJumpAvailable = false;
       this.airDashAvailable = false;
       return;
@@ -5135,7 +5208,11 @@ export class Motor implements MotorView {
         this.steepN = { ...c.groundNormal };
       } else c.grounded = true;
     }
-    if (c.grounded && noParkour(c.groundSolid)) {
+    // SLIDE-TOP (contract #470): core reports a flagged cap that holds him up as `capStop` (vertical collision, never
+    // footing: not grounded, no ground solid); a trunk's or a ward's top still arrives as ground and is rejected here
+    const capStop = (c as { capStop?: Solid | null }).capStop ?? null;
+    const shedTop: Solid | null = c.grounded && noParkour(c.groundSolid) ? c.groundSolid : capStop;
+    if (shedTop) {
       // NOTREE / WARD: a tree trunk's or a boss ward's TOP is not a standing place and never a source of height, air time or distance: he is not
       // grounded on it; the contact does not arrest his fall for free — the fall speed carries through it (gravity keeps
       // accumulating) and the height it held him up is a DEBT paid back in the air after it; and he is shed off along an
@@ -5157,7 +5234,7 @@ export class Motor implements MotorView {
         this.attachSolid = null;
         this.setMode('air');
       }
-      const dir = this.topExit(c.groundSolid!);
+      const dir = this.topExit(shedTop);
       const sp = Math.hypot(this.vel.x, this.vel.z);
       const along = sp > 1e-6 ? (this.vel.x * dir.x + this.vel.z * dir.z) / sp : 0;
       if (!(sp >= LOCAL.treeTopShove && along > 0.999)) {
@@ -5178,6 +5255,7 @@ export class Motor implements MotorView {
       this.topExitActive = false;
       this.topExitDir = null;
     }
+    if (!this.topExitActive) this.slideTopBlockedT = 0;
     this.grounded = c.grounded;
     this.groundSolid = c.grounded ? c.groundSolid : null;
     this.walls = c.walls;

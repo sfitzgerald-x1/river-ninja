@@ -196,6 +196,10 @@ export interface Contacts {
   walls: WallContact[];
   /** Velocity components cancelled by collisions (m/s), e.g. landing impact = -impact.y. */
   impact: Vec3;
+  /** SLIDE-OFF CAP (contract #470): the flagged solid (`slideTop`) whose top stopped the body's descent or holds it up
+   *  at the end of this move — vertical COLLISION only, never footing: when it is set, `grounded` is false and
+   *  `groundSolid` is null. The caller sheds the body off it. Null (or absent) otherwise. */
+  capStop?: Solid | null;
 }
 
 export interface MoveOptions {
@@ -523,7 +527,7 @@ export class PhysicsWorld {
   moveAndCollide(body: Body, dt: number, opts: MoveOptions = {}): Contacts {
     const stepH = opts.stepHeight ?? 0.4;
     const snap = opts.snapDown ?? 0.3;
-    const c: Contacts = { grounded: false, groundNormal: { x: 0, y: 1, z: 0 }, groundSolid: null, ceiling: null, walls: [], impact: { x: 0, y: 0, z: 0 } };
+    const c: Contacts = { grounded: false, groundNormal: { x: 0, y: 1, z: 0 }, groundSolid: null, ceiling: null, walls: [], impact: { x: 0, y: 0, z: 0 }, capStop: null };
     const dx = body.vel.x * dt;
     const dy = body.vel.y * dt;
     const dz = body.vel.z * dt;
@@ -542,7 +546,8 @@ export class PhysicsWorld {
     // snap down slopes / stairs
     if (!c.grounded && opts.wasGrounded && body.vel.y <= 0) {
       const g = this.groundUnder(body, body.pos.y + EPS);
-      if (g && body.pos.y - g.y <= snap && this.isFree(fillBodyBox(this.bFree, body, g.y + EPS))) {
+      // (a slide-off cap is never snapped onto — and the snap does not look through it to the floor beneath: contract #470)
+      if (g && !g.solid?.slideTop && body.pos.y - g.y <= snap && this.isFree(fillBodyBox(this.bFree, body, g.y + EPS))) {
         const normal = this.groundNormal(body, g.solid);
         body.pos.y = g.y + EPS;
         c.grounded = true;
@@ -671,14 +676,15 @@ export class PhysicsWorld {
       for (let i = 0; i < nc; i++) {
         const s = cands[i];
         if (s.box.max.y <= body.pos.y + EPS) continue;
-        if (s.box.max.y - body.pos.y > stepH) {
+        // (a slide-off cap is never stepped onto: contract #470 — it stays a plain obstacle)
+        if (s.box.max.y - body.pos.y > stepH || s.slideTop) {
           allLow = false;
           break;
         }
         top = Math.max(top, s.box.max.y);
       }
       // (falls through: the solid loop below skips tops now under the feet, and the terrain checks still apply)
-      if (allLow && top > -Infinity && this.isFree(fillBodyBox(this.bFree, body, top + EPS))) body.pos.y = top + EPS;
+      if (allLow && top > -Infinity && this.isFree(fillBodyBox(this.bFree, body, top + EPS)) && !this.capSupports(body, top + EPS)) body.pos.y = top + EPS;
     }
     if (nc > 1) {
       // distance of each solid's ACTUAL blocking face along the move (round stems: the circle's face at this footprint)
@@ -725,9 +731,10 @@ export class PhysicsWorld {
         return;
       }
       hit = s;
-      // try step-up
-      if (stepH > 0 && s.box.max.y - body.pos.y <= stepH) {
-        if (this.isFree(fillBodyBox(this.bFree, body, s.box.max.y + EPS))) {
+      // try step-up (never onto a slide-off cap: contract #470 — it stays a plain obstacle)
+      if (stepH > 0 && !s.slideTop && s.box.max.y - body.pos.y <= stepH) {
+        // (and the footprint stepped up is not held by a neighbouring slide-off cap: contract #470)
+        if (this.isFree(fillBodyBox(this.bFree, body, s.box.max.y + EPS)) && !this.capSupports(body, s.box.max.y + EPS)) {
           body.pos.y = s.box.max.y + EPS;
           hit = null;
           continue;
@@ -857,7 +864,22 @@ export class PhysicsWorld {
     }
     // falling / resting: find ground under the footprint between prev and new feet
     const g = this.groundUnder(body, prev + EPS);
+    if (g && body.pos.y <= g.y + EPS && g.solid?.slideTop) {
+      // SLIDE-OFF CAP (contract #470): the collision stands (the body stops on it), but it is no footing — not grounded,
+      // no ground solid (including support carried from an earlier substep); the cap is reported in `capStop`
+      body.pos.y = g.y + EPS;
+      c.grounded = false;
+      c.groundSolid = null;
+      c.groundNormal = { x: 0, y: 1, z: 0 };
+      c.capStop = g.solid;
+      if (body.vel.y < 0) {
+        c.impact.y = body.vel.y;
+        body.vel.y = 0;
+      }
+      return;
+    }
     if (g && body.pos.y <= g.y + EPS) {
+      c.capStop = null;
       const normal = this.groundNormal(body, g.solid);
       body.pos.y = g.y + EPS;
       c.grounded = c.grounded || (g.solid !== null || normal.y >= WALK_NORMAL_Y);
@@ -868,6 +890,15 @@ export class PhysicsWorld {
         body.vel.y = 0;
       }
     }
+  }
+
+  /** Would a body with its feet at `y` rest on a slide-off cap (the highest support under its footprint a cap)? */
+  private capSupports(body: Body, y: number): boolean {
+    const y0 = body.pos.y;
+    body.pos.y = y;
+    const g = this.groundUnder(body, y + EPS);
+    body.pos.y = y0;
+    return !!g && !!g.solid?.slideTop && g.y >= y - 2 * EPS;
   }
 
   private probeWalls(body: Body, c: Contacts): void {
