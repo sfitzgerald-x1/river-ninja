@@ -19,8 +19,9 @@ import { Sim } from '../core/sim';
 import { createPlayer } from '../mechanics/player';
 import { inp } from '../mechanics/player/testkit';
 import { buildJourney } from './ascent/journey';
-import { addBrokenBridge, BROKEN_BRIDGE, BROKEN_BRIDGE_OF } from './forestBridges';
+import { addBrokenBridge, BROKEN_BRIDGE, BROKEN_BRIDGE_OF, FOREST_BRIDGES_OF } from './forestBridges';
 import { longForm } from './journey/mode';
+import { STRETCH_OF } from './stretch';
 import { gorgeEast } from './valleyGorge';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
@@ -41,6 +42,8 @@ describe('the broken bridge', () => {
       if (Math.max(b.steps.west, b.steps.east) > 0.3) say(`steps of ${b.steps.west.toFixed(2)} / ${b.steps.east.toFixed(2)} m onto the halves`);
       if (mine.length !== 4 || mine.some((s) => s.box.max.y !== b.top)) say(`${mine.length} pieces, not all level`);
       const others = L.solids.filter((s) => !mine.includes(s) && s.box.max.x > b.rims.west + 0.1 && s.box.min.x < EAST - 0.1 && s.box.max.z > 686 && s.box.min.z < 698);
+      const listed = STRETCH_OF.get(L)!.replaced!.filter((q) => q.kind === 'solid' && q.added && q.by === 'the bridges').map((q) => q.id);
+      if (b.solids.some((id) => !listed.includes(id)) || !FOREST_BRIDGES_OF.get(L)!.every((q) => listed.includes(q.solid))) say(`not all pieces are in the stretch's list: ${listed.join(', ')}`);
       if (others.length) say(`beside it stands ${others.map((s) => `${s.tag} #${s.id}`).join(', ')}`);
       {
         const M = { ...L, zones: [...L.zones], decor: [...L.decor], solids: L.solids.filter((s) => !b.solids.includes(s.id)) };
