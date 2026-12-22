@@ -1021,13 +1021,13 @@ export class BerserkerActor implements EnemyActor {
    * hand's breadth into whatever stops him) and its rectangle, his body and the player's included. ONE function for the lane
    * he will be held to and for the one shown while he still turns (view().rushAim), so the two never disagree.
    */
-  private laneAlong(ctx: SimContext, yaw: number, from: Vec3 = this.pos): { a: Vec3; b: Vec3; halfWidth: number; run: number } {
+  private laneAlong(ctx: SimContext, yaw: number): { a: Vec3; b: Vec3; halfWidth: number; run: number } {
     const f = forwardFromYaw(yaw);
     let len = 0;
-    const at = { ...from };
+    const at = { ...this.pos };
     while (len < B.rush.maxDistance - 1e-9) {
-      const x = from.x + f.x * (len + 0.1);
-      const z = from.z + f.z * (len + 0.1);
+      const x = this.pos.x + f.x * (len + 0.1);
+      const z = this.pos.z + f.z * (len + 0.1);
       if (!this.supported(ctx, at, x, z, AI.rushDrop) || this.inGrowth(ctx, x, at.y, z)) break;
       const y = Math.max(ctx.physics.groundHeight(x, z, at.y + MOVE.stepHeight + 0.05).y, at.y - AI.rushDrop);
       if (!ctx.physics.isFree(bodyBox({ pos: { x, y: y + 0.05, z }, radius: R * 0.98, height: H - 0.1 }))) {
@@ -1042,8 +1042,8 @@ export class BerserkerActor implements EnemyActor {
     const run = Math.min(len, B.rush.maxDistance);
     const halfWidth = R + B.rush.contactMargin + BODY_SIZE.player.radius;
     return {
-      a: { x: from.x - f.x * halfWidth, y: from.y, z: from.z - f.z * halfWidth },
-      b: { x: from.x + f.x * (run + halfWidth), y: at.y, z: from.z + f.z * (run + halfWidth) },
+      a: { x: this.pos.x - f.x * halfWidth, y: this.pos.y, z: this.pos.z - f.z * halfWidth },
+      b: { x: this.pos.x + f.x * (run + halfWidth), y: at.y, z: this.pos.z + f.z * (run + halfWidth) },
       halfWidth,
       run,
     };
@@ -1222,10 +1222,6 @@ export class BerserkerActor implements EnemyActor {
       if (!spot || Math.abs(spot.y - this.pos.y) > AI.sameLevel || !this.arcClear(ctx, spot, AI.hopApex, AI.hopFlight)) continue;
       if (ctx.actors.some((o) => o !== this && o.alive() && distXZ(o.pos, spot) < R + 0.6 && Math.abs(o.pos.y - spot.y) < H)) continue;
       if (this.barredGround(ctx, spot) || this.atShrine(ctx, spot)) continue;
-      if (B.rush.springToo) {
-        const lane = this.laneAlong(ctx, yawToward(spot, at), spot);
-        if (lane.run + lane.halfWidth < distXZ(spot, at) - 1e-6) continue;
-      }
       // he likes the side from which something hard stands behind the player: who steps aside sees him run into it
       const stun = this.runsIntoWall(ctx, spot, at);
       if (!to || stun) to = spot;

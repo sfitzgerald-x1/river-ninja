@@ -200,8 +200,7 @@ describe('his three attacks', () => {
     expect(out.b.stats.chop).toBeGreaterThan(2);
     expect(out.b.stats.combo).toBeGreaterThan(2);
     expect(open.b.stats.rush).toBeGreaterThan(0);
-    // (20 to 22 a minute: he still springs back for a rush he then passes up; with rush.springToo it is 22 to 22)
-    expect(out.hits).toBeGreaterThanOrEqual(open.hits * 0.9);
+    expect(out.hits).toBeGreaterThan(15); // (against the open ground beside it: glade.test.ts, the real stream)
   });
 
   it('a rush he has begun is committed: a player who gets onto the stone while he winds up is not reached, and he recovers for its full time', () => {

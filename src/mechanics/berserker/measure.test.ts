@@ -183,13 +183,11 @@ function measure(spec: string): string {
   );
 }
 
-/** `trace duel n=60 flag=mustReach`: each fight without and with that rush switch, compared step by step (every body's place and health). */
+/** `trace duel n=60`: each fight without and with rush.mustReach, compared step by step (every body's place and health). */
 function traces(spec: string): string {
   const [name, ...rest] = spec.trim().split(/\s+/);
   const o = Object.fromEntries(rest.map((x) => x.split('='))) as Record<string, string | undefined>;
-  const flag = o.flag === 'springToo' ? 'springToo' : 'mustReach';
-  const table = BERSERKER.rush as unknown as Record<string, boolean>;
-  const set = table[flag];
+  const table = BERSERKER.rush as unknown as { mustReach: boolean };
   const row = { ...ROWS[name], ...(o.hearts ? { hearts: Number(o.hearts) } : {}) };
   const n = Number(o.n ?? 60);
   let same = 0;
@@ -197,16 +195,15 @@ function traces(spec: string): string {
   let far = 0;
   const odd: number[] = [];
   for (let k = 1; k <= n; k++) {
-    table[flag] = false;
+    table.mustReach = false;
     const was = fight(row, (o.bot ?? 'fighter') as BotKind, k);
-    table[flag] = true;
+    table.mustReach = true;
     const now = fight(row, (o.bot ?? 'fighter') as BotKind, k);
     ground += now.shortGround;
     far += now.shortFar;
     if (was.trace === now.trace) same++;
     else if (now.shortGround + now.shortFar === 0) odd.push(k);
   }
-  table[flag] = set;
   return `[trace] ${spec} | identical ${same}/${n} | rushes passed up: ${ground} for the ground, ${far} at a player just past a full lane's end | differ with none passed up: ${odd.length ? odd.join(',') : 'none'}`;
 }
 
