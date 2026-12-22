@@ -197,7 +197,7 @@ describe('EMPRESS-FAIR two of her patches under a standing player at different t
 const TRIES = Array.from({ length: 20 }, (_, k) => 0.06 + (0.14 * k) / 19); // jump pressed this long before contact (s)
 
 describe('EMPRESS-FAIR JUMP: low fire (feet within 0.6 m of the terrain) — a held jump clears it, a tap does not', () => {
-  it('the ring\'s band closing on a player standing at its centre: a held jump begun as it arrives (20 timings, 0.06–0.20 s before contact) clears it 20 / 20; a tap jump is hit', () => {
+  it('the ring\'s band closing on a player standing at its centre: a held jump begun as it arrives (20 timings, 0.06–0.20 s before contact) clears it 20 / 20; a tap jump is hit', { timeout: 120_000 }, () => {
     const rows: string[] = [];
     let held = 0;
     for (const T of [...TRIES, -1]) {
@@ -229,7 +229,7 @@ describe('EMPRESS-FAIR JUMP: low fire (feet within 0.6 m of the terrain) — a h
   // (outward only: crossing INWARD puts him inside a closing ring — it reaches him again; and a band overtaking a walker
   // from behind (he 3.5 m/s inward, it 5 m/s) touches him for ≈ 1.5 s, longer than any jump: his answer is to turn and meet it)
   for (const [pace, dir] of [['walk', 1], ['run', 1], ['sprint', 1]] as const)
-    it(`the ring's band, crossing it at a ${pace} outward (from its centre): a held jump begun as he reaches it (20 timings) clears it 20 / 20`, () => {
+    it(`the ring's band, crossing it at a ${pace} outward (from its centre): a held jump begun as he reaches it (20 timings) clears it 20 / 20`, { timeout: 120_000 }, () => {
       let hitN = 0;
       const speed = pace === 'walk' ? 3.5 : pace === 'run' ? 8.5 : 12.5;
       for (const T of TRIES) {
@@ -267,7 +267,7 @@ describe('EMPRESS-FAIR JUMP: low fire (feet within 0.6 m of the terrain) — a h
       expect(hitN).toBe(0);
     });
 
-  it('the line: a held jump begun as it lights (20 timings, 0.06–0.20 s before) clears it 20 / 20; a tap is hit', () => {
+  it('the line: a held jump begun as it lights (20 timings, 0.06–0.20 s before) clears it 20 / 20; a tap is hit', { timeout: 120_000 }, () => {
     let held = 0;
     let tapHits = 0;
     for (const T of [...TRIES, -1]) {

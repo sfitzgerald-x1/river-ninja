@@ -14,6 +14,7 @@ import { LEG3_SLOT, slotFaces } from '../relief';
 import { SHRINE, VISION } from '../shrines';
 import { Parts, fallenSpan } from './kit';
 import { crossingDeck, feet, fightGround, fence, shrine, torii } from './leg2';
+import { STREAM_DECK_OF, STREAM_DECK_ON, streamDeck } from './streamDeck';
 import type { JourneyCtx, LegStructures } from './types';
 
 type XZ = [number, number];
@@ -55,6 +56,16 @@ export const LEG3 = {
     pine: { d: [12, 28] as [number, number], scale: [0.9, 1.3] as [number, number] },
     /** the understory: shrubs ('grass' tag 'bush'), autumn scrub ('maple' tag 'shrub'), ferns ('grass' tag 'fern'), mossy stones */
     under: { d: [3.4, 16] as [number, number], cell: 1.8 },
+    /** the trunks' clearances (the lead's play-side rules for #482): ≥ `gap` m from every solid (no 0.5–1.4 m slot), ≥ `post`
+     *  m from a gate's post, ≥ `rim` m (+ its radius) from a containment line, ≥ `wash` m off every route's half-width, and
+     *  off every sight line between a leg-3 enemy within `sight` m and the gates' road. A drawn tree that breaks one steps to
+     *  the nearest spot within `step` m that keeps them all */
+    gap: 1.41,
+    step: 4,
+    post: 2.0,
+    rim: 2.0,
+    wash: 1.5,
+    sight: 40,
     /** tall autumn scrub (decor 'maple' tag 'shrub', no collider) where a tree is refused by the perch or slope rule */
     scrub: [1.0, 1.4] as [number, number],
     /** kept clear: the slope a trunk stands on (°), water (m), the seals (the Empress's back gate), every stop's pad and annex
@@ -433,7 +444,7 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
     P.out.checks.court = { box: box3(pad.x0, a3.y - 1, pad.z0, pad.x1, a3.y + 12, pad.z0 + 32.4), gate: { x: pad.x0 + 11, z: pad.z0 }, posts };
   }
   // no tree against anything we built
-  // (the gates' wood's trunk columns are trees themselves, kept ≥ TREE.minGap from every solid: they clear nothing round them)
+  // (the gates' wood's trunk columns are trees themselves, kept ≥ LEG3.wood.gap from every solid: they clear nothing round them)
   for (const q of P.out.solids) if (q.tag !== 'torii-post' && q.tag !== 'trunk') P.clear(q.box.min.x - 2, q.box.min.z - 2, q.box.max.x + 2, q.box.max.z + 2, { trees: true, undergrowth: false, zones: false });
   for (const [x, z, name] of [[27, 300, 'the gates'], [40, 352, 'the crossing'], [18, 428, 'the gorge deck']] as [number, number, string][]) P.out.checkpoints.push({ pos: feet(th, x, z), name });
   for (const [id, name, x, z, yaw] of [
@@ -443,6 +454,8 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
     ['leg3-gorge', 'Leg 3: the gorge deck', 16, 430, 0],
   ] as [string, string, number, number, number][])
     P.out.sections.push({ id, name, pos: feet(th, x, z), yaw, skip: 2 });
+  // (its enemy posts, for the gates' wood's sight rule: the late structure keeps every sight line over the road as it was)
+  GATES_WATCHERS.set(ctx.layout, [...P.out.squads, ...(P.out.also ?? []).flatMap((a) => a.structures.squads)].flatMap((q) => q.members.map((m) => ({ ...m.pos }))));
   return P.out;
 }
 
@@ -486,138 +499,31 @@ export function gatePathCentred(route: Vec3[], seals: readonly { min: Vec3; max:
 
 /** THE GATES' WOOD (`LEG3.wood`): trees and undergrowth round the thousand gates, so the tunnel reads as cut through a forest.
  *  Trees as the finished level shapes every tree — decor plus its trunk column (wood / trunk / cylinder, `TRUNK_COLUMN_HEIGHT`
- *  over the ground, never climbable) — each ≥ `TREE.minGap` from every solid of the leg and of the ground (the assembly's trunks
+ *  over the ground, never climbable) — each ≥ `LEG3.wood.gap` from every solid of the leg and of the ground (the assembly's trunks
  *  and rocks: its trees and scrub all stay; only its later rock pass is cleared round a new trunk);
  *  none where its column's top would be a standing place within reach of a containment line (the gates' own rule for their
  *  post tops); none on ground steeper than `slope`, by water, by the seals, in the clearing or near K1's ambusher. The
  *  understory is decor only. Seeded from the journey's seed: every seed its own wood, each stable. */
 /** THE GATES' WOOD as its own structure, applied at the very END of the build (leg 4's late list, as the Ronin's cemetery):
  *  no solid, decor or zone id anywhere moves — main's rule (journeyA3 pins them). Built from the leg-4 context: its ground
- *  carries every solid of legs 1–3 (the trunks keep TREE.minGap from all of it; the assembly's trees and scrub stay). */
-/** THE STREAM DECK, ORIENTED: one plank deck along the road's heading where it crosses the stream (`route`: the layout's
- *  stream-bridge), from 1.75 m before its wet stretch to 1.75 m past it, `width` wide, its ends square to the heading, one
- *  flat top (the higher bank + 0.05, as every crossing deck). Collision is a run of axis-aligned SLICES — z bands `slice` m
- *  deep, each the largest box INSIDE the rotated deck over its band: their union never leaves the drawn deck (no edge pokes
- *  out over the stream or a bank), and leaves at most `slice` × tan(heading) of jag inside its edges; every slice shares the
- *  top (no lip). `mid` is the slice under the deck's centre (leg 3 keeps it where the axis-aligned deck was: no id moves). */
-export const STREAM_DECK = { width: 2.8, overhang: 1.75, bearing: 1.5, slice: 0.25, depth: 0.32, flush: 0.02 };
-export const STREAM_DECK_ON = { on: true };
-export function streamDeck(route: Vec3[], phys: PhysicsWorld, hf: { height(x: number, z: number): number }) {
-  const D = STREAM_DECK;
-  const smp: { x: number; z: number; s: number; k: number; wet: boolean }[] = [];
-  let acc = 0;
-  for (let k = 0; k + 1 < route.length; k++) {
-    const a = route[k];
-    const b = route[k + 1];
-    const L = Math.hypot(b.x - a.x, b.z - a.z);
-    for (let t = 0; t < L; t += 0.25) {
-      const x = a.x + ((b.x - a.x) * t) / L;
-      const z = a.z + ((b.z - a.z) * t) / L;
-      smp.push({ x, z, s: acc + t, k, wet: !!phys.waterAt(x, z) });
-    }
-    acc += L;
-  }
-  const i0 = smp.findIndex((q) => q.wet);
-  if (i0 < 0) return null;
-  let i1 = i0;
-  while (i1 + 1 < smp.length && smp.slice(i1 + 1, i1 + 9).some((q) => q.wet)) i1++;
-  // (the heading: the route's segment under the wet stretch's middle; the deck's axis is that segment's line)
-  const mid = smp[Math.round((i0 + i1) / 2)];
-  const a = route[mid.k];
-  const b = route[mid.k + 1];
-  const Lk = Math.hypot(b.x - a.x, b.z - a.z);
-  const f = { x: (b.x - a.x) / Lk, z: (b.z - a.z) / Lk };
-  const r = { x: f.z, z: -f.x };
-  const segStart = smp.find((q) => q.k === mid.k)!.s;
-  const at = (s: number) => ({ x: a.x + f.x * (s - segStart), z: a.z + f.z * (s - segStart) });
-  // (each end overhangs the wet stretch until its first `bearing` m is dry ACROSS THE WHOLE WIDTH — the banks run skew to
-  // the deck, so its corners meet the water before its centreline does; the validator's dry bearing)
-  const rr = { x: f.z, z: -f.x };
-  const dryFrom = (s: number, dir: number) => {
-    for (let k = 0; k * 0.25 <= D.bearing + 1e-9; k++)
-      for (const v of [-D.width / 2 + 0.2, 0, D.width / 2 - 0.2]) {
-        const p = at(s + dir * k * 0.25);
-        if (phys.waterAt(p.x + rr.x * v, p.z + rr.z * v)) return false;
-      }
-    return true;
-  };
-  let s0 = smp[i0].s - D.overhang;
-  let s1 = smp[i1].s + D.overhang;
-  while (!dryFrom(s0, 1) && smp[i0].s - s0 < 6) s0 -= 0.25;
-  while (!dryFrom(s1, -1) && s1 - smp[i1].s < 6) s1 += 0.25;
-  const c = at((s0 + s1) / 2);
-  const length = s1 - s0;
-  const ends = [at(s0), at(s1)];
-  // (FLUSH ENDS — the captain and World Art 2: the deck RISES from bank to bank. Each end's top is its bank — sampled 0.1 m
-  // in from the end, on the axis, as the validator does — plus `STREAM_DECK.flush`; between them the top is linear along
-  // the deck. Each slice takes the top at its own centre, so neighbouring slices differ by about a centimetre: no lip.)
-  const bank = [at(s0 + 0.1), at(s1 - 0.1)].map((q) => hf.height(q.x, q.z));
-  const tops: [number, number] = [Math.round((bank[0] + D.flush) * 1000) / 1000, Math.round((bank[1] + D.flush) * 1000) / 1000];
-  const topAtU = (u: number) => tops[0] + ((tops[1] - tops[0]) * Math.max(0, Math.min(1, (u + (s1 - s0) / 2) / (s1 - s0))));
-  const top = Math.max(tops[0], tops[1]);
-  const hl = length / 2;
-  const hw = D.width / 2;
-  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => ({ x: c.x + f.x * u * hl + r.x * v * hw, z: c.z + f.z * u * hl + r.z * v * hw }));
-  // the deck's x-range at a given z (its cross-section: the polygon's edges crossing the line)
-  const xsAt = (z: number): [number, number] | null => {
-    const xs: number[] = [];
-    for (let i = 0; i < 4; i++) {
-      const p = corners[i];
-      const q = corners[(i + 1) % 4];
-      if ((p.z - z) * (q.z - z) <= 0 && Math.abs(q.z - p.z) > 1e-9) xs.push(p.x + ((z - p.z) * (q.x - p.x)) / (q.z - p.z));
-    }
-    return xs.length >= 2 ? [Math.min(...xs), Math.max(...xs)] : null;
-  };
-  const zMin = Math.min(...corners.map((q) => q.z));
-  const zMax = Math.max(...corners.map((q) => q.z));
-  const r3 = (v: number) => Math.round(v * 1000) / 1000;
-  const bands: Box3[] = [];
-  for (let z = zMin; z < zMax - 1e-6; z += D.slice) {
-    const za = z;
-    const zb = Math.min(zMax, z + D.slice);
-    const A = xsAt(za + 1e-6);
-    const B = xsAt(zb - 1e-6);
-    if (!A || !B) continue;
-    const lo = Math.max(A[0], B[0]);
-    const hi = Math.min(A[1], B[1]);
-    if (hi - lo < 0.3) continue;
-    // (this slice's top: the deck's at the slice's centre, measured along the deck from its centre)
-    const ux = (lo + hi) / 2 - c.x;
-    const uz = (za + zb) / 2 - c.z;
-    const tb = r3(topAtU(ux * f.x + uz * f.z));
-    bands.push(box3(r3(lo), r3(tb - D.depth), r3(za), r3(hi), tb, r3(zb)));
-  }
-  const bz = (q: Box3) => (q.min.z + q.max.z) / 2;
-  const midIdx = bands.reduce((m, q, i) => (Math.abs(bz(q) - c.z) < Math.abs(bz(bands[m]) - c.z) ? i : m), 0);
-  const aabb = box3(r3(Math.min(...corners.map((q) => q.x))), r3(Math.min(...tops) - D.depth), r3(zMin), r3(Math.max(...corners.map((q) => q.x))), top, r3(zMax));
-  // (the stepping stones' line, exactly where it was: from the box the old axis-aligned deck had — `crossingDeck`'s rule, the
-  // wet stretch's x-span + 1.2 m each side (≥ 3 m wide), its z-ends ± 1.75 m — never from this deck's bounding box)
-  const wetXs = smp.slice(i0, i1 + 1).map((q) => q.x);
-  const oldW = Math.max(3, Math.max(...wetXs) - Math.min(...wetXs) + 2.4);
-  const stones = { x: (Math.min(...wetXs) + Math.max(...wetXs)) / 2 + 4 + oldW / 2, z0: Math.min(smp[i0].z, smp[i1].z) - 1.75, z1: Math.max(smp[i0].z, smp[i1].z) + 1.75 };
-  return { cx: r3(c.x), cz: r3(c.z), yaw: Math.atan2(f.x, f.z), length: r3(length), width: D.width, top, tops, ends, corners, bands, mid: midIdx, aabb, stones };
-}
-/** the stream deck, once per terrain: leg 3 computes it, the late slices reuse it */
-const STREAM_DECK_OF = new WeakMap<object, ReturnType<typeof streamDeck>>();
-/** the stream deck's other slices, applied at the very end of the build (after the gates' wood): no id anywhere moves */
-export function journeyStreamDeck(ctx: JourneyCtx): LegStructures {
-  const P = new Parts(ctx.terrain, 3, 0);
-  const phys = new PhysicsWorld({ terrain: ctx.terrain, solids: [], zones: [], rivers: [...ctx.ground.rivers] } as unknown as Level);
-  const route = (ctx.layout.paths.find((q) => q.id === 'stream-bridge')?.points ?? []).map(([x, y, z]) => ({ x, y, z }));
-  const SD = STREAM_DECK_OF.get(ctx.terrain) ?? streamDeck(route, phys, P.hf);
-  if (SD) SD.bands.forEach((b, i) => { if (i !== SD.mid) P.solid(b, 'wood', { tag: 'bridge-slice', key: `stream-bridge-${i}` }); });
-  return P.out;
-}
+ *  carries every solid of legs 1–3 (the trunks keep LEG3.wood.gap from all of it; the assembly's trees and scrub stay). */
 export function journeyGatesWood(ctx: JourneyCtx): LegStructures {
   const P = new Parts(ctx.terrain, 3, 0);
   const phys = new PhysicsWorld({ terrain: ctx.terrain, solids: [], zones: [], rivers: [...ctx.ground.rivers] } as unknown as Level);
   const route = (ctx.layout.paths.find((q) => q.id === 'thousand-gates')?.points ?? []).map(([x, y, z]) => ({ x, y, z }));
+  // (the wood is laid out along the centred thousand-gates line; its KEEP-OUTS measure from every line the gates follow: the
+  // route the torii stand on — thousand-gates and on along stream-bridge — and the paving, centred on her back gate)
+  const bridgeRoute = (ctx.layout.paths.find((q) => q.id === 'stream-bridge')?.points ?? []).map(([x, y, z]) => ({ x, y, z }));
+  const toriiLine = [...route, ...bridgeRoute.slice(1)];
   const gi = ctx.info.grid;
   const containAt = (x: number, z: number) => ctx.info.containD[Math.max(0, Math.min(gi.rows - 1, Math.round((z - gi.originZ) / gi.cellSize))) * gi.cols + Math.max(0, Math.min(gi.cols - 1, Math.round((x - gi.originX) / gi.cellSize)))];
   const sealTop = (x: number, z: number) => ctx.seals.reduce((m, b) => (Math.hypot(Math.max(0, b.min.x - x, x - b.max.x), Math.max(0, b.min.z - z, z - b.max.z)) < 60 ? Math.max(m, b.max.y) : m), -Infinity);
-  gatesWood(P, ctx, gatePathCentred(route, ctx.seals), phys, containAt, sealTop);
+  const centred = gatePathCentred(route, ctx.seals);
+  gatesWood(P, ctx, centred, phys, containAt, sealTop, [toriiLine, [...centred, ...bridgeRoute.slice(1)]]);
   return P.out;
 }
+/** leg 3's enemy posts, for the gates' wood's sight rule (set by journeyLeg3, read by the late structure; keyed by the layout) */
+export const GATES_WATCHERS = new WeakMap<object, { x: number; y: number; z: number }[]>();
 /** the gates' wood on or off (one feature: off, the journey is as before it) */
 export const GATES_WOOD_ON: { on: boolean; debug?: [number, number, string][] } = { on: true };
 export function gatesWood(
@@ -627,29 +533,37 @@ export function gatesWood(
   phys: PhysicsWorld,
   containAt: (x: number, z: number) => number,
   sealTop: (x: number, z: number) => number,
-): { trees: number; maples: number; pines: number; under: number; scrub: number } {
+  keepLines: { x: number; z: number }[][] = [line],
+): { trees: number; maples: number; pines: number; under: number; scrub: number; stepped: number } {
   const W = LEG3.wood;
   const th = (x: number, z: number) => P.hf.height(x, z);
   // (the slope a plant stands on, from the FOUR vertices of its own terrain cell only — so no plant depends on a neighbouring
   // cell's ground: a late ground edit there leaves it as it was)
   const T = ctx.terrain;
-  const slopeAt = (x: number, z: number) => {
+  const cellRise = (x: number, z: number) => {
     const c = Math.max(0, Math.min(T.cols - 2, Math.floor((x - T.originX) / T.cellSize)));
     const r = Math.max(0, Math.min(T.rows - 2, Math.floor((z - T.originZ) / T.cellSize)));
     const h = (i: number, j: number) => T.heights[(r + j) * T.cols + c + i];
-    const g = Math.max(Math.abs(h(1, 0) - h(0, 0)), Math.abs(h(1, 1) - h(0, 1)), Math.abs(h(0, 1) - h(0, 0)), Math.abs(h(1, 1) - h(1, 0))) / T.cellSize;
-    return (Math.atan(g) * 180) / Math.PI;
+    return {
+      x: Math.max(Math.abs(h(1, 0) - h(0, 0)), Math.abs(h(1, 1) - h(0, 1))) / T.cellSize,
+      z: Math.max(Math.abs(h(0, 1) - h(0, 0)), Math.abs(h(1, 1) - h(1, 0))) / T.cellSize,
+    };
   };
+  const deg = (g: number) => (Math.atan(g) * 180) / Math.PI;
+  // (a TREE's ground: the steepest true gradient in its cell, both axes combined)
+  const slopeAt = (x: number, z: number) => (({ x: a, z: b }) => deg(Math.hypot(a, b)))(cellRise(x, z));
+  // (the undergrowth's bank limit, decor only, as the approved wood drew it: the steeper of the cell's two axes)
+  const bankAt = (x: number, z: number) => (({ x: a, z: b }) => deg(Math.max(a, b)))(cellRise(x, z));
   // (a seed per grid cell — the journey's seed and the cell — so a spot's draw never depends on another spot's outcome: a
   // late ground edit that changes one spot changes that spot alone, nothing downstream)
   let rng = new Rng(1);
   const cellRng = (pass: number, gx: number, gz: number) =>
     (rng = new Rng(((Math.imul(ctx.seed, 73856093) ^ Math.imul(Math.round(gx * 10) + pass * 7919, 19349663) ^ Math.imul(Math.round(gz * 10), 83492791)) >>> 0) || 1));
-  const dLine = (x: number, z: number) => {
+  const segDist = (x: number, z: number, pts: readonly { x: number; z: number }[]) => {
     let d = Infinity;
-    for (let i = 1; i < line.length; i++) {
-      const a = line[i - 1];
-      const b = line[i];
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)));
@@ -657,19 +571,26 @@ export function gatesWood(
     }
     return d;
   };
+  // (the layout distance — what grows where — and the keep-out distance: the nearest of the lines the gates follow)
+  const dLine = (x: number, z: number) => segDist(x, z, line);
+  const dKeep = (x: number, z: number) => Math.min(...keepLines.map((ln) => segDist(x, z, ln)));
   const C = LEG3.clearing;
   const reject: Record<string, number> = {};
   let at: [number, number] = [0, 0];
   const no = (why: string) => ((reject[why] = (reject[why] ?? 0) + 1), GATES_WOOD_ON.debug?.push([at[0], at[1], why]), false);
-  const kept = (x: number, z: number, tall: boolean) => {
-    if (x > C.x0 - W.clearing && x < C.x1 + W.clearing && z > C.z0 - W.clearing && z < C.z1 + W.clearing) return no('clearing');
-    if (tall && Math.hypot(x - LEG3.K1[0], z - LEG3.K1[1]) < W.k1) return no('K1');
-    if (ctx.seals.some((b) => Math.hypot(Math.max(0, b.min.x - x, x - b.max.x), Math.max(0, b.min.z - z, z - b.max.z)) < W.seal)) return no('seal');
+  const barred = (x: number, z: number, tall: boolean): string | null => {
+    if (x > C.x0 - W.clearing && x < C.x1 + W.clearing && z > C.z0 - W.clearing && z < C.z1 + W.clearing) return 'clearing';
+    if (tall && Math.hypot(x - LEG3.K1[0], z - LEG3.K1[1]) < W.k1) return 'K1';
+    if (ctx.seals.some((b) => Math.hypot(Math.max(0, b.min.x - x, x - b.max.x), Math.max(0, b.min.z - z, z - b.max.z)) < W.seal)) return 'seal';
     for (const st of ctx.layout.stops)
       for (const q of [st.pad, ...(st.annex ?? [])])
-        if (q && x > q.x0 - W.stop && x < q.x1 + W.stop && z > q.z0 - W.stop && z < q.z1 + W.stop) return no('stop');
-    for (const [dx, dz] of [[0, 0], [W.water, 0], [-W.water, 0], [0, W.water], [0, -W.water]]) if (phys.waterAt(x + dx, z + dz)) return no('water');
-    return true;
+        if (q && x > q.x0 - W.stop && x < q.x1 + W.stop && z > q.z0 - W.stop && z < q.z1 + W.stop) return 'stop';
+    for (const [dx, dz] of [[0, 0], [W.water, 0], [-W.water, 0], [0, W.water], [0, -W.water]]) if (phys.waterAt(x + dx, z + dz)) return 'water';
+    return null;
+  };
+  const kept = (x: number, z: number, tall: boolean) => {
+    const why = barred(x, z, tall);
+    return why ? no(why) : true;
   };
   const xs = line.map((p) => p.x);
   const zs = line.map((p) => p.z);
@@ -678,13 +599,58 @@ export function gatesWood(
   const x1 = Math.max(...xs) + far;
   const z0 = Math.min(...zs) - far;
   const z1 = Math.max(...zs) + far;
-  // (trunks: kept clear of every solid the leg has placed so far and of each other by TREE.minGap)
-  // (the relief's rocks and the ground's own solids count too; the assembly's later rock pass is cleared round each trunk)
-  const solids: Box3[] = [...P.out.solids.map((q) => q.box), ...ctx.ground.solids.map((q) => q.box)];
-  const gapOk = (b: Box3) =>
-    solids.every((o) => Math.max(o.min.x - b.max.x, b.min.x - o.max.x, o.min.z - b.max.z, b.min.z - o.max.z) >= TREE.minGap);
-  const out = { trees: 0, maples: 0, pines: 0, under: 0, scrub: 0 };
+  // (the solids the trunks keep clear of: the leg's, the relief's rocks and the ground's own; the assembly's later rock pass is
+  // cleared round each trunk)
+  const solids: { box: Box3; tag?: string }[] = [...P.out.solids, ...ctx.ground.solids].map((q) => ({ box: q.box, tag: q.tag }));
+  const boxGap = (a: Box3, b: Box3) => Math.max(a.min.x - b.max.x, b.min.x - a.max.x, a.min.z - b.max.z, b.min.z - a.max.z);
+  // (a route's wash: its half-width + W.wash)
+  const routes = ctx.layout.paths.map((p) => ({ pts: p.points.map(([x, , z]) => ({ x, z })), half: (p.width ?? 0) / 2 }));
+  const onWash = (x: number, z: number, r: number) => routes.some((p) => segDist(x, z, p.pts) < p.half + W.wash + r);
+  // (no trunk on a sight line between a leg-3 enemy within W.sight m and the gates' road: eye → shin / chest / head every 2 m,
+  // and the road's eye → its chest — the archers' and ambushers' sight over the road as it was)
+  const watchers = (GATES_WATCHERS.get(ctx.layout) ?? []).filter((w) => keepLines[0].some((q) => Math.hypot(q.x - w.x, q.z - w.z) <= W.sight));
+  const sights: { ax: number; ay: number; az: number; bx: number; by: number; bz: number }[] = [];
+  for (const w of watchers) {
+    const ln = keepLines[0];
+    for (let i = 1; i < ln.length; i++) {
+      const a = ln[i - 1];
+      const b = ln[i];
+      const L = Math.hypot(b.x - a.x, b.z - a.z);
+      for (let u = 0; u < L; u += 2) {
+        const x = a.x + ((b.x - a.x) * u) / L;
+        const z = a.z + ((b.z - a.z) * u) / L;
+        if (Math.hypot(x - w.x, z - w.z) > W.sight) continue;
+        const gy = th(x, z);
+        for (const hgt of [0.3, 1.2, 1.7]) sights.push({ ax: w.x, ay: w.y + 1.6, az: w.z, bx: x, by: gy + hgt, bz: z });
+        sights.push({ ax: x, ay: gy + 1.7, az: z, bx: w.x, by: w.y + 1.2, bz: w.z });
+      }
+    }
+  }
+  const blocksSight = (x: number, z: number, r: number, top: number) =>
+    sights.some((q) => {
+      const dx = q.bx - q.ax;
+      const dz = q.bz - q.az;
+      const t = Math.max(0, Math.min(1, ((x - q.ax) * dx + (z - q.az) * dz) / (dx * dx + dz * dz || 1)));
+      return Math.hypot(x - q.ax - t * dx, z - q.az - t * dz) < r + 0.1 && q.ay + (q.by - q.ay) * t < top + 0.05;
+    });
+  const out = { trees: 0, maples: 0, pines: 0, under: 0, scrub: 0, stepped: 0 };
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const trunkBox = (x: number, z: number, r: number) => {
+    const y = th(x, z);
+    return box3(x - r, y - 0.6, z - r, x + r, y + TRUNK_COLUMN_HEIGHT, z + r);
+  };
+  // (the gates' rule for a standing top: none within 30 m of a containment line whose top is < 8.2 m over it)
+  const perch = (x: number, z: number) => containAt(x, z) <= 30 + 3 && sealTop(x, z) - (th(x, z) + TRUNK_COLUMN_HEIGHT) < 8.2 + 0.3;
+  // 1. THE WOOD AS DRAWN (the user's approved v3): one jittered spot per grid cell; a bank that refuses a tree by the perch or
+  // slope rule gets TALL SCRUB instead — decor, no collider, no perch — so the tunnel's near banks read as wood where a trunk
+  // may not stand (the captain's (b), World Art 2's open near bank)
+  type Tree = { x: number; z: number; r: number; kind: 'maple' | 'pine'; scale: number; seed: number; yaw: number };
+  type Scrub = { x: number; z: number; yaw: number; scale: number };
+  const drawn: ({ tree: Tree } | { scrub: Scrub })[] = [];
+  const boxes: Box3[] = [];
+  const drawScrub = (x: number, z: number) => {
+    if (bankAt(x, z) <= 45 && dKeep(x, z) >= W.maple.d[0]) drawn.push({ scrub: { x, z, yaw: r3(rng.range(0, Math.PI * 2)), scale: r3(rng.range(W.scrub[0], W.scrub[1])) } });
+  };
   for (let gz = z0; gz <= z1; gz += W.cell)
     for (let gx = x0; gx <= x1; gx += W.cell) {
       cellRng(1, gx, gz);
@@ -697,34 +663,73 @@ export function gatesWood(
       const pine = !maple && d >= W.pine.d[0] && d <= W.pine.d[1];
       if (!maple && !pine) continue;
       if (!kept(x, z, true)) continue;
-      // (a bank refused a tree by the perch or slope rule gets TALL SCRUB instead — decor, no collider, no perch — so the
-      // tunnel's near banks read as wood where a trunk may not stand: the captain's (b), World Art 2's open near bank)
-      const scrub = () => {
-        if (slopeAt(x, z) > 45) return;
-        P.decor('maple', x, z, { y: th(x, z), yaw: r3(rng.range(0, Math.PI * 2)), scale: r3(rng.range(W.scrub[0], W.scrub[1])), tag: 'shrub' });
-        out.scrub++;
-      };
-      if (slopeAt(x, z) > W.slope) { no('slope'); scrub(); continue; }
+      if (slopeAt(x, z) > W.slope) { no('slope'); drawScrub(x, z); continue; }
       const kind = maple ? 'maple' : 'pine';
       const R = maple ? W.maple.scale : W.pine.scale;
       const scale = r3(rng.range(R[0], R[1]));
       const seed = rng.int(1, 1 << 30);
       const r = trunkBaseRadius(kind, scale, seed) as number;
-      const y = th(x, z);
-      // (the gates' rule for a standing top: none within 30 m of a containment line whose top is < 8.2 m over it)
-      if (containAt(x, z) <= 30 + 3 && sealTop(x, z) - (y + TRUNK_COLUMN_HEIGHT) < 8.2 + 0.3) { no('containment'); scrub(); continue; }
-      const box = box3(x - r, y - 0.6, z - r, x + r, y + TRUNK_COLUMN_HEIGHT, z + r);
-      if (!gapOk(box)) { no('gap'); continue; }
-      P.decor(kind, x, z, { y, scale, seed, yaw: r3(rng.range(0, Math.PI * 2)), tag: 'gates-wood' });
-      P.solid(box, 'wood', { tag: 'trunk', shape: 'cylinder' });
-      solids.push(box);
-      // (the assembly's trees and scrub stay — the gap is kept to their trunks above; only its later rock pass is cleared round it)
-      const c = r + TREE.minGap + 0.5;
-      P.clear(x - c, z - c, x + c, z + c, { trees: false, undergrowth: false, zones: false, rocks: true });
-      out.trees++;
-      if (maple) out.maples++;
-      else out.pines++;
+      if (perch(x, z)) { no('containment'); drawScrub(x, z); continue; }
+      const box = trunkBox(x, z, r);
+      if (![...solids.map((q) => q.box), ...boxes].every((o) => boxGap(box, o) >= TREE.minGap)) { no('gap'); continue; }
+      boxes.push(box);
+      drawn.push({ tree: { x, z, r, kind, scale, seed, yaw: r3(rng.range(0, Math.PI * 2)) } });
     }
+  // 2. THE CLEARANCES (Sol's and the lead's, #482): a drawn tree that keeps them all stands where it was drawn. One that breaks
+  // one steps to the nearest spot within W.step m that keeps them — the same tree, never into another's clearance — and is
+  // dropped where there is none, so the approved wood changes by those trees alone
+  const trees = drawn.flatMap((q) => ('tree' in q ? [q.tree] : []));
+  const stands: (Box3 | null)[] = [...boxes];
+  const breaks = (i: number, x: number, z: number): string | null => {
+    const { r } = trees[i];
+    const box = trunkBox(x, z, r);
+    if (dKeep(x, z) < W.maple.d[0]) return 'line';
+    if (containAt(x, z) < W.rim + r) return 'rim';
+    if (onWash(x, z, r)) return 'wash';
+    if (solids.some((o) => boxGap(box, o.box) < (o.tag === 'torii-post' ? W.post : W.gap)) || stands.some((o, j) => j !== i && o && boxGap(box, o) < W.gap)) return 'gap';
+    return blocksSight(x, z, r, box.max.y) ? 'sight' : null;
+  };
+  const stepTo = (i: number): { x: number; z: number } | null => {
+    const t = trees[i];
+    const band = W[t.kind].d;
+    for (let m = 0.25; m <= W.step + 1e-9; m += 0.25)
+      for (let k = 0; k < 24; k++) {
+        const x = r3(t.x + m * Math.cos((k * Math.PI) / 12));
+        const z = r3(t.z + m * Math.sin((k * Math.PI) / 12));
+        const d = dLine(x, z);
+        if (d >= band[0] && d <= band[1] && !barred(x, z, true) && slopeAt(x, z) <= W.slope && !perch(x, z) && !breaks(i, x, z)) return { x, z };
+      }
+    return null;
+  };
+  trees.forEach((t, i) => {
+    at = [t.x, t.z];
+    const why = breaks(i, t.x, t.z);
+    if (!why) return;
+    no(why);
+    const to = stepTo(i);
+    stands[i] = to && trunkBox(to.x, to.z, t.r);
+    if (to) Object.assign(t, to), out.stepped++;
+  });
+  let n = 0;
+  for (const q of drawn) {
+    if ('scrub' in q) {
+      const { x, z, yaw, scale } = q.scrub;
+      P.decor('maple', x, z, { y: th(x, z), yaw, scale, tag: 'shrub' });
+      out.scrub++;
+      continue;
+    }
+    const box = stands[n++];
+    if (!box) continue;
+    const { x, z, r, kind, scale, seed, yaw } = q.tree;
+    P.decor(kind, x, z, { y: th(x, z), scale, seed, yaw, tag: 'gates-wood' });
+    P.solid(box, 'wood', { tag: 'trunk', shape: 'cylinder' }).climbable = false;
+    // (the assembly's trees and scrub stay — the gap is kept to their trunks above; only its later rock pass is cleared round it)
+    const c = r + W.gap + 0.5;
+    P.clear(x - c, z - c, x + c, z + c, { trees: false, undergrowth: false, zones: false, rocks: true });
+    out.trees++;
+    if (kind === 'maple') out.maples++;
+    else out.pines++;
+  }
   // the understory (decor only): shrubs, autumn scrub, ferns, mossy stones
   for (let gz = z0; gz <= z1; gz += W.under.cell)
     for (let gx = x0; gx <= x1; gx += W.under.cell) {
@@ -733,7 +738,7 @@ export function gatesWood(
       const z = r3(gz + rng.range(0, W.under.cell));
       const d = dLine(x, z);
       const pick = rng.next();
-      if (d < W.under.d[0] || d > W.under.d[1] || !kept(x, z, pick < 0.55) || slopeAt(x, z) > 45) continue;
+      if (d < W.under.d[0] || d > W.under.d[1] || dKeep(x, z) < W.under.d[0] || !kept(x, z, pick < 0.55) || bankAt(x, z) > 45) continue;
       const y = th(x, z);
       const yaw = r3(rng.range(0, Math.PI * 2));
       if (pick < 0.3) P.decor('grass', x, z, { y, yaw, scale: r3(rng.range(0.9, 1.5)), tag: 'bush' });
