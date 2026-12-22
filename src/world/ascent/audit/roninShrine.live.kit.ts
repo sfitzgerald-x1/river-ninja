@@ -1,7 +1,7 @@
 // PROBE KIT (arena audit, fact-finding): the Hollow Ronin's fight LIVE on the journey as the game runs it — the whole level,
 // every spawn, activation on, the swinging GateController with the camera check, the real player, the game's own camera rig
 // (ThirdPersonCamera following him, its yaw / position / forward fed back as the input's, as core/input.ts samples it).
-// The player starts outside the gate, WALKS in (analog stick input only), walks to the cell during the fight and stands.
+// The player starts at the debug start 'A3-entry' (just INSIDE the gate, z 490.45) and WALKS (analog stick input only), walks to the cell during the fight and stands.
 import type { HitInfo, InputState, Level } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
 import { ThirdPersonCamera } from '../../../core/camera';
@@ -138,7 +138,7 @@ export function runCell(level: Level, cell: Cell, cfg: Cfg) {
   const T = cfg.seconds ?? 30;
   type Ev = { t: number; who: string; kind: string; d: number; dmg?: number };
   const tells: Ev[] = [], hits: Ev[] = [];
-  const who = (id: number) => (id === ronin.id ? 'ronin' : phantoms.some((p) => p.id === id) ? 'phantom' : (sim.actors.find((a) => a.id === id) as B)?.summonedBy === ronin.id ? 'wisp' : `other:${id}`);
+  const who = (id: number) => (id === ronin.id ? 'ronin' : phantoms.some((p) => p.id === id) ? 'phantom' : (sim.actors.find((a) => a.id === id) as B)?.host === ronin ? 'wisp' : `other:${id}`);
   const off = [
     sim.events.on('enemyTelegraph', (e) => tells.push({ t: sim.time - t0, who: who(e.enemyId), kind: e.kind, d: dist(e.pos, player.pos) })),
     sim.events.on('groundTell', (e) => { if (e.kind === 'wispStrike') tells.push({ t: sim.time - t0, who: who(e.ownerId), kind: e.kind, d: dist(e.b!, player.pos) }); }),
@@ -155,7 +155,7 @@ export function runCell(level: Level, cell: Cell, cfg: Cfg) {
     if (gates.isClosed(3)) sealed++;
     if (gates.isWarded(3)) warded++;
     if (ronin.debug().unreachable) unreachable++;
-    wispsMax = Math.max(wispsMax, sim.actors.filter((a) => (a as B).summonedBy === ronin.id && a.alive()).length);
+    wispsMax = Math.max(wispsMax, sim.actors.filter((a) => (a as B).host === ronin && a.alive()).length);
   }
   for (const u of off) (u as unknown as (() => void) | undefined)?.();
   // the longest stretch with no NEW telegraph and no hit from anyone (from t0 to T), and the same for the Ronin alone

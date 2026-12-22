@@ -1,0 +1,106 @@
+--- a/src/world/ascent/arena3.ts	2026-12-21 22:43:43
++++ b/src/world/ascent/arena3.ts	2026-12-21 22:43:43
+@@ -26,6 +26,7 @@
+   const R = (x0: number, z0: number, x1: number, z1: number) => rectXZ(X(x0), Z(z0), X(x1), Z(z1));
+   const line: ArenaInfo['perimeter'] = [];
+   const decks: number[] = [];
++  const tops: number[] = []; // (raised pieces too small for a boss deck: ArenaInfo.tops)
+   const low: { r: { x0: number; z0: number; x1: number; z1: number }; h: number }[] = []; // (the low walls, for his ward's strips on the journey)
+   const w = (r: { x0: number; z0: number; x1: number; z1: number }, h = 3) => (low.push({ r, h }), softWall(b, r, y, h, 'stone', 'temple-wall', g, line));
+   // broken walls: the entrance at pad x +9 … +13 (south, the shrine stairs' mouth) in its GATEHOUSE (posts pad x +7 … +9
+@@ -63,7 +64,7 @@
+   // solid on main changes its id on either layout; its deck id is recorded when it is appended.
+   if (frame.layout !== ASCENT) {
+     const lift = (r: ReturnType<typeof R>, h: number, tag: string) =>
+-      LATE_SOLIDS.push({ box: box3(r.x0, Math.min(b.terrainRange(r).min, y + h) - 0.6, r.z0, r.x1, y + h, r.z1), material: 'stone', tag, group: g, rank: 2, onId: (id) => decks.push(id) });
++      LATE_SOLIDS.push({ box: box3(r.x0, Math.min(b.terrainRange(r).min, y + h) - 0.6, r.z0, r.x1, y + h, r.z1), material: 'stone', tag, group: g, rank: 2, onId: (id) => { if (r.x1 - r.x0 >= 2 && r.z1 - r.z0 >= 2) decks.push(id); else if (h > 0.6) tops.push(id); } });
+     // the NW terrace (1.2 m; 9.06 m from his spawn), its two-step stair on the north face
+     lift(R(33, 138.5, 37, 145.5), 1.2, 'ronin-terrace');
+     lift(R(33.5, 145.5, 36.5, 146.1), 0.8, 'ronin-stair');
+@@ -116,6 +117,7 @@
+     seal,
+     perimeter: line,
+     decks,
++    tops,
+     roofed: false,
+   });
+   const fort: FortWithLeaves = fortRecord(b, 3, "The Hollow Ronin's sunken shrine", court, y, [gate, box3(X(31), y, Z(148.4), X(61), y + 3, Z(149))], boss.id, gate, [box3(X(30), y - 1, Z(117), X(62), y + DECK_H + 1, Z(149))], seal ? [seal] : [], { x: X(46.5), z: Z(144.5) });
+--- a/src/world/ascent/arenaKit.ts	2026-12-21 22:43:43
++++ b/src/world/ascent/arenaKit.ts	2026-12-21 22:43:43
+@@ -50,6 +50,9 @@
+   perimeter: { x0: number; z0: number; x1: number; z1: number }[];
+   /** The decks (raised boss-usable tops 2.6–4.5 m, ≥ 2 × 2 m; the kick pairs' blocks are decks too). */
+   decks: number[];
++  /** Raised tops the player may reach that are NOT boss decks (stair treads, low narrow terraces, rocks: under 2 x 2 m). The
++   *  closure rule allows them up to 4.5 m, as it does a deck; the deck rule (size, headroom) does not apply to them. */
++  tops?: number[];
+   /** A roofed arena (the hall): its pillar rows run to the ceiling. */
+   roofed: boolean;
+   /** The OPEN fort (A1, the King's ruined fort; the user: "you leave only by winning" does NOT apply here — he chases):
+--- a/src/world/ascent/journeyA3.test.ts	2026-12-21 22:43:43
++++ b/src/world/ascent/journeyA3.test.ts	2026-12-21 22:43:43
+@@ -70,7 +70,7 @@
+ 
+ describe("the journey, HEAD 2: the Ronin's court live", () => {
+   for (const seed of [1, 2, 3])
+-    it(`seed ${seed}: layout 2's five pieces (eleven solids, no beam), exactly as measured, appended after every other solid, every one a deck of his`, T, () => {
++    it(`seed ${seed}: layout 2's five pieces (eleven solids, no beam), exactly as measured, appended after every other solid, each listed as a deck, a top or cover`, T, () => {
+       const level = buildJourney(seed);
+       const got = level.solids.filter((s) => /^ronin-(terrace|stair|rock)$|^torii-beam$/.test(s.tag ?? ''));
+       expect(got.map((s) => [s.tag, r3(s.box.min.x), r3(s.box.min.y), r3(s.box.min.z), r3(s.box.max.x), r3(s.box.max.y), r3(s.box.max.z)])).toEqual(PIECES);
+@@ -88,7 +88,11 @@
+       const after = level.solids.filter((s) => s.id > ids[ids.length - 1]);
+       expect(after.filter((s) => !LATER.has(s.tag ?? '') && !isLate(s.id)).map((s) => `${s.id}:${s.tag}`)).toEqual([]);
+       const a3 = arenasOf(level).find((a) => a.stop === 'A3')!;
+-      expect(got.every((s) => a3.decks.includes(s.id))).toBe(true);
++      // the two terraces of 2 x 2 m or more are decks; the smaller raised pieces are `tops`; the three 0.4 m steps are neither (cover)
++      const F = level.forts.find((q) => q.id === 3)!.gate!.min.y;
++      const small = (s: (typeof got)[number]) => Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) < 2 - 1e-6;
++      expect(got.filter((s) => a3.decks.includes(s.id)).map((s) => s.id)).toEqual(got.filter((s) => !small(s)).map((s) => s.id));
++      expect(a3.tops).toEqual(got.filter((s) => small(s) && s.box.max.y - F > 0.6 + 1e-6).map((s) => s.id));
+     });
+ 
+   for (const seed of [1, 2, 3])
+--- a/src/world/ascent/validate.ts	2026-12-21 22:43:43
++++ b/src/world/ascent/validate.ts	2026-12-21 22:43:43
+@@ -356,6 +356,21 @@
+     }
+     // --- the Ronin's graveyard: no dead-end corner — no standable cell whose open ways (8 directions, 4 m) all lie within one 90° sector
+     if (A.boss === 'hollowRonin') {
++      // the floor AS HE FIGHTS ON IT: his wards and his gate stand (a way is shut by what a body meets, not by the courtyard's edge)
++      const shut = [...(f.wards ?? []), ...(f.gate ? [f.gate] : [])];
++      const fight = new PhysicsWorld({ ...level, solids: [...level.solids, ...shut.map((b, i) => ({ id: 91000 + i, box: b, material: 'stone' as const }))] });
++      // a way a body WALKS for 4 m (up a stair onto a terrace too), step by step
++      const walks = (x: number, z: number, ax: number, az: number): boolean => {
++        let g = fight.groundHeight(x, z, y + 0.45).y;
++        for (let t = 0.25; t <= 4 + 1e-9; t += 0.25) {
++          const px = x + ax * t;
++          const pz = z + az * t;
++          const ny = fight.groundHeight(px, pz, g + 0.45).y;
++          if (Math.abs(ny - g) > 0.45 + 1e-6 || !fight.isFree(box3(px - 0.35, ny + 0.45, pz - 0.35, px + 0.35, ny + 1.7, pz + 0.35))) return false;
++          g = ny;
++        }
++        return true;
++      };
+       let dead = 0;
+       let first = '';
+       for (let x = c.min.x + 0.5; x <= c.max.x - 0.5; x += 1)
+@@ -367,8 +382,7 @@
+             const az = Math.cos((k * Math.PI) / 4);
+             const tx = x + ax * 4;
+             const tz = z + az * 4;
+-            if (!boxContainsXZ(c, tx, tz) && !f.entrances.some((e) => boxContainsXZ(e, tx, tz))) continue;
+-            if (!phys.raycast({ x, y: y + 1, z }, { x: tx, y: y + 1, z: tz })) dirs.push(k);
++            if (!fight.raycast({ x, y: y + 1, z }, { x: tx, y: y + 1, z: tz }) || walks(x, z, ax, az)) dirs.push(k);
+           }
+           // a dead end: the open ways all lie within one 90° sector (a pocket you can only back out of)
+           const pocket = dirs.length === 0 || (dirs.length === 1) || (dirs.length === 2 && ((dirs[1] - dirs[0]) % 8 === 1 || (dirs[0] - dirs[1] + 8) % 8 === 1));
+@@ -1133,7 +1147,7 @@
+       if (A.open) { if (onPad(n)) highestOnPad = Math.max(highestOnPad, h); continue; } // the open fort: its perches are ruled (fortProblems), the HARD line is proven above
+       if (onPad(n)) {
+         highestOnPad = Math.max(highestOnPad, h);
+-        const ok = h <= 0.6 + 1e-6 || (A.decks.includes(n.solid.id) && h <= 4.5 + 1e-6) || (isPerim(n.solid) && h <= 4 + 1e-6) || (n.solid.tag === 'door' && h <= 4 + 1e-6);
++        const ok = h <= 0.6 + 1e-6 || ((A.decks.includes(n.solid.id) || !!A.tops?.includes(n.solid.id)) && h <= 4.5 + 1e-6) || (isPerim(n.solid) && h <= 4 + 1e-6) || (n.solid.tag === 'door' && h <= 4 + 1e-6);
+         if (!ok && !flagged.has(n.solid.id)) {
+           flagged.add(n.solid.id);
+           problems.push(`${at}: solid ${n.solid.id} (${n.solid.tag}) — a reachable top ${h.toFixed(1)} m over the floor on the pad (cover ≤ 0.6, a deck ≤ 4.5, a perimeter wall ≤ 4)`);
