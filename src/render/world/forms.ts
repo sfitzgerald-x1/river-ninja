@@ -641,6 +641,14 @@ export class Forms extends TollKit {
         }
       }
       for(const side of [-1,1]) this.box(timber,side*(width*.5-.071),h*.38,0,.145,h*.71,span-.062);
+      // What still stands in the gorge's gap (narrower than the decks):
+      // raked posts down into the river and two braces. Drawn only.
+      if(gorgeSpan && width<3.6) for(const end of [-1,1]) {
+        const at=end*(span*.5-.32);
+        for(const side of [-1,1]) this.box(timber,side*(width*.5-.02),-6.95,at,.29,14.1,.29,side*.04);
+        this.box(timber,0,-.16,at,width-.3,.24,.26);
+        this.box(ink,0,-3.1,at+end*.17,.17,5.1,.1,end*.62);
+      }
       this.yaw=0;
       return;
     }
