@@ -1085,8 +1085,8 @@ export interface CharacterView {
    *  trial fails if he lands, returns or dies before the press, or if his feet are below `lipY` at the press. The press must
    *  commit at once under the ordinary combat and movement rules. With a `curtain`, that step itself must cross it from the
    *  approach side to the far side and end with his body box at least 0.3 m clear of it in XZ. Then, the same input held,
-   *  his first ground contact must be inside `landing`, before any return or death. True if any trial succeeds. Published by
-   *  the simulation; absent = no flare. */
+   *  his first ground contact must be inside `landing`, before any return or death. True if any trial succeeds. Absent
+   *  while an attack, throw or cast is active. Published by the simulation; absent = no flare. */
   crossingReady?: number;
   /** True while the actor cannot be targeted (a phantom phased out with no possible strike: alive and counted; it
    *  re-enters the fight only by an ordinary marked arrival, though it may rematerialize unmarked when its fight ends
@@ -1165,6 +1165,10 @@ export interface CharacterView {
    *  bolt shows as cover). 'fan': one entry per bolt, left to right (to its floor contact, or its range); 'line': one
    *  entry, the line's length to the first wall. Absent = renderers draw a short direction tell only. */
   castReach?: number[];
+  /** A charger winding up, his aim still turning: the ground he would cover if he ran on this step, as `rushLane` publishes
+   *  it (XZ rectangle a → b, square ends, the body included); while he has lost sight of the player it points at where he
+   *  last saw him. Absent once the line is fixed (`rushLane` takes over) or the wind-up is broken off. */
+  rushAim?: { a: Vec3; b: Vec3; halfWidth: number };
   /** An actor another one summoned (the Shogun master's phantom echoes, the Hollow Ronin's power): the summoner's id.
    *  Renderers draw the echo look. Never fodder: never a kill, never counted by streaks, spill or finishers. */
   summonedBy?: number;
