@@ -1036,7 +1036,10 @@ export class InkVfx implements VfxSystem {
   private aloft = new Set<number>();
   /** One sorcerer: the fire over his palm, what holds him up, his cast broken by a shuriken, and his fall. */
   private drawSorcerer(v: CharacterView, time: number) {
-    if (!v.grounded) this.aloft.add(v.id); else if (this.aloft.delete(v.id) && v.presence !== 0) this.dust(v.pos, 1.05);
+    if (!v.grounded) this.aloft.add(v.id); else if (this.aloft.delete(v.id) && v.presence !== 0) {
+      // Come down over water, he lies on its surface (his own rule: deeper than 0.3 m): a splash, not dust.
+      const w = (this.physics ?? this.levelPhysics())?.waterAt(v.pos.x, v.pos.z), wet = !!w && w.depth > 0.3 && Math.abs(v.pos.y - w.surfaceY) < 0.2; this.dust(v.pos, wet ? 1.3 : 1.05, wet);
+    }
     const tumbles = isTumbling(v) && v.presence !== 0;
     if (!tumbles) this.tumbling.delete(v.id);
     if (v.hp <= 0 || v.presence === 0) return;
