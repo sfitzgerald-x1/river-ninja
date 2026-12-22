@@ -28,6 +28,11 @@ export const NORTH_LIFT = {
   rim: { z0: 598, lo: 82, hi: 96 },
   /** THE EAST BANK's FOOT: from x0 the bank's own 27–50° slope is a face, so the highest ground beside the cliff is the floor */
   eastFoot: { x0: 112, z0: 544, k: 3, over: 10 },
+  /** THE WEST END, closed twice (the hop flood on 60fac2dd: from the ledges south of the forest up the natural hillside at the
+   *  stair's south-west corner, onto the west wall's flat top at 80 m, north along it and over the line with Phase).
+   *  corner: the hillside is a face from x0 west, over rows z0 … z1 (the west foot's own face begins at 562);
+   *  rib: across the wall's top, a knife `over` m above it, from z0 to the line */
+  westEnd: { corner: { x0: -34, x1: -76, z0: 536, z1: 560, k: 3, top: 88 }, rib: { x0: -52, x1: -84, z0: 638, k: 3, over: 11 } },
   /** THE CLIMB: the broad slope, x0 … x1, from the floor at z0 to the raised ground at z1 — cut INTO the cliff, not built up
    *  before it: a slope rising south of the line stood at 69.7 m 16 m from the river's lip at 73 (the movement audit), a way
    *  past the cliff from its side; now nothing south of the line stands over 64.5, and the cutting's walls close the rest */
@@ -41,7 +46,8 @@ export const NORTH_LIFT = {
 } as const as {
   on: boolean; z: number; dy: number; sill: number;
   edge: { over: number; reach: number; back: number }; rim: { z0: number; lo: number; hi: number };
-  eastFoot: { x0: number; z0: number; k: number; over: number }; climb: { x0: number; x1: number; z0: number; z1: number; flank: { within: number; over: number; x0: number }; wall: { x0: number; z1: number; z2: number } }; river: { x0: number; x1: number };
+  eastFoot: { x0: number; z0: number; k: number; over: number };
+  westEnd: { corner: { x0: number; x1: number; z0: number; z1: number; k: number; top: number }; rib: { x0: number; x1: number; z0: number; k: number; over: number } }; climb: { x0: number; x1: number; z0: number; z1: number; flank: { within: number; over: number; x0: number }; wall: { x0: number; z1: number; z2: number } }; river: { x0: number; x1: number };
   banks: { y: number; x: number[]; z: number[][] };
 };
 
@@ -127,6 +133,29 @@ export function northLift(level: Level, parts?: { legs: unknown[] } | null, rec?
         const h = Math.min(foot + E.k * (X(c) - E.x0), foot + E.over + 2);
         if (h > H[r * C + c]) H[r * C + c] = h;
       }
+    }
+  }
+  // (2b) THE WEST END: the corner's face, and the rib across the wall's top
+  {
+    const E = N.westEnd.corner;
+    for (let r = row(E.z0); r <= row(E.z1); r++) {
+      const foot = H[r * C + col(E.x0)];
+      for (let c = col(E.x0) - 1; X(c) >= E.x1 - 1e-6; c--) {
+        const h = Math.min(foot + E.k * (E.x0 - X(c)), E.top);
+        if (h > H[r * C + c]) H[r * C + c] = h;
+      }
+    }
+    const V = N.westEnd.rib;
+    for (let c = col(V.x1); X(c) <= V.x0 + 1e-6; c++) {
+      // (the wall's top on this column, south of the rib)
+      let top = -Infinity;
+      for (let r = row(V.z0 - 14); r < row(V.z0); r++) top = Math.max(top, H[r * C + c]);
+      for (let r = row(V.z0); r < rL; r++) {
+        const h = Math.min(top + V.k * (Z(r) - V.z0 + cs), top + V.over);
+        if (h > H[r * C + c]) H[r * C + c] = h;
+      }
+      // (and on over the line, so the raised ground beside it is no lower landing)
+      for (let r = rL; r < rL + 4; r++) H[r * C + c] = Math.max(H[r * C + c], top + V.over);
     }
   }
   // (3) THE CLIFF's EDGE: over the highest ground walked to within reach of its foot
@@ -291,7 +320,7 @@ export function northLift(level: Level, parts?: { legs: unknown[] } | null, rec?
   level.bounds.max.y += D;
 
   // (8) WHAT STOOD ON GROUND THIS STEP SHAPED (the face, the edge, the climb): trunks, rocks and decor go; nothing on the face
-  const shaped = new Set(edited.filter((i) => X(i % C) > -62 && X(i % C) < 132));
+  const shaped = new Set(edited.filter((i) => X(i % C) > N.westEnd.rib.x1 - 2 && X(i % C) < 138));
   const on = (x: number, z: number) => {
     const c = Math.floor((x - t.originX) / cs);
     const r = Math.floor((z - t.originZ) / cs);

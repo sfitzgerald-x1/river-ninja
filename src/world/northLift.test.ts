@@ -157,7 +157,7 @@ describe('the new valley', () => {
         for (const g of gone) {
           const o = g as unknown as { pos?: { x: number; z: number }; box?: { min: { x: number; z: number }; max: { x: number; z: number } } };
           const [x, zz] = o.pos ? [o.pos.x, o.pos.z] : [(o.box!.min.x + o.box!.max.x) / 2, (o.box!.min.z + o.box!.max.z) / 2];
-          if (zz < NORTH_LIFT.eastFoot.z0 - 2 || zz > L + NORTH_LIFT.edge.back + 2 || x < -64 || x > 138) note(`${k} ${g.id} at (${x.toFixed(0)}, ${zz.toFixed(0)}) gone`);
+          if (zz < NORTH_LIFT.westEnd.corner.z0 - 2 || zz > NORTH_LIFT.climb.z1 + 2 || x < NORTH_LIFT.westEnd.rib.x1 - 2 || x > 138) note(`${k} ${g.id} at (${x.toFixed(0)}, ${zz.toFixed(0)}) gone`);
         }
         for (const x of xs) if (m.has(x.id)) cmp(x, m.get(x.id), `${k} ${x.id}`, k === 'enemy' ? (x as unknown as { pos: { z: number } }).pos.z : null);
         return gone.length;
@@ -175,7 +175,10 @@ describe('the new valley', () => {
       a.terrain.heights.forEach((h, i) => {
         const z = a.terrain.originZ + Math.floor(i / a.terrain.cols) * a.terrain.cellSize;
         if (!shaped.has(i) && !near(b.terrain.heights[i], h + (z >= L - 1e-6 ? D : 0))) note(`ground (${a.terrain.originX + (i % a.terrain.cols) * a.terrain.cellSize}, ${z}): ${h} → ${b.terrain.heights[i]}`);
-        if (shaped.has(i) && z > L + NORTH_LIFT.edge.back + 1e-6) note(`ground shaped at z ${z}`);
+        // (north of the line only the edge's ease, the cutting and its wall)
+        const x = a.terrain.originX + (i % a.terrain.cols) * a.terrain.cellSize;
+        const cut = x >= NORTH_LIFT.climb.wall.x0 - 1e-6 && x <= NORTH_LIFT.climb.x1 + 1e-6 && z <= NORTH_LIFT.climb.z1 + 1e-6;
+        if (shaped.has(i) && z > L + NORTH_LIFT.edge.back + 1e-6 && !cut) note(`ground shaped at (${x}, ${z})`);
       });
       const levelAt = (lv: Level, x: number, z: number) => {
         for (const rv of lv.rivers) for (let i = 0; i < rv.points.length; i++) if (near(rv.points[i].x, x) && near(rv.points[i].y, z)) return rv.surfaceY[i];
