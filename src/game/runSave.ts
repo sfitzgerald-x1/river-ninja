@@ -107,6 +107,33 @@ const nums = (v: unknown): number[] | null => (Array.isArray(v) && v.every((n) =
 const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 /** Parse and validate a stored save; null when absent, corrupt, from another version, or for another level / seed. */
+/** The boss count its beaten forts prove (RunTracker's rule: the leading bosses of BOSS_ORDER, in order). */
+function provenBosses(beaten: readonly BeatenFort[]): number {
+  const won = new Set(beaten.map((b) => b.boss));
+  let n = 0;
+  while (n < BOSS_ORDER.length && won.has(BOSS_ORDER[n])) n++;
+  return n;
+}
+
+/**
+ * A beaten fort saved without its boss's name (an old save, or a name nobody knows) gets it from the level: its boss's spawn,
+ * or, where that spawn is gone, the fort's place in the level's order. Without it a run whose way is open would lack that
+ * boss's ability for good, and his place in the count. Call before `applySaveToLevel`, which removes the spawns. A boss with
+ * no name in the level (the greybox's shogun) stays without one.
+ */
+export function nameBosses(save: RunSave, level: Pick<Level, 'forts' | 'spawns'>): RunSave {
+  if (save.beaten.every((b) => b.boss)) return save;
+  const beaten = save.beaten.map((b) => {
+    if (b.boss) return b;
+    const i = level.forts.findIndex((f) => f.id === b.fortId);
+    if (i < 0) return b;
+    const spawn = level.spawns.enemies.find((e) => e.id === level.forts[i].bossSpawnId);
+    const boss = spawn ? spawn.boss : BOSS_ORDER[i];
+    return boss ? { fortId: b.fortId, boss } : b;
+  });
+  return { ...save, beaten, bosses: provenBosses(beaten) };
+}
+
 export function parseSave(raw: string | null, key: { level: string; seed: number }): RunSave | null {
   if (!raw) return null;
   let o: Record<string, unknown>;
@@ -118,21 +145,20 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
   if (!o || typeof o !== 'object' || o.v !== SAVE_VERSION || o.level !== key.level || o.seed !== key.seed) return null;
   if (!fin(o.time) || !fin(o.kills) || !fin(o.deaths) || !fin(o.bosses)) return null;
   const shrines = nums(o.shrines);
-  const rung = nums(o.rung);
+  const rung = nums(o.rung) ?? []; // unused (see RunSave.rung): never a reason to lose the run
   const killed = nums(o.killed);
   const counted = nums(o.counted);
   const spent = nums(o.spent);
-  if (!shrines || !rung || !killed || !counted || !spent) return null;
+  if (!shrines || !killed || !counted || !spent) return null;
   if (o.shrine !== null && !fin(o.shrine)) return null;
   if (!Array.isArray(o.beaten) || !o.beaten.every((b) => b && typeof b === 'object' && fin((b as BeatenFort).fortId))) return null;
   if (!Array.isArray(o.abilities)) return null;
   const abilities = (o.abilities as unknown[]).filter((a): a is AbilityId => (ABILITY_ORDER as readonly unknown[]).includes(a));
   // consistency: the boss count is what the beaten forts prove (RunTracker's rule: the leading bosses of BOSS_ORDER, in
   // order), whatever the stored number says; only beaten forts can have a rung bell
-  const beaten = (o.beaten as BeatenFort[]).map((b) => (b.boss ? { fortId: b.fortId, boss: b.boss } : { fortId: b.fortId }));
-  const beatenBosses = new Set(beaten.map((b) => b.boss).filter(Boolean));
-  let bosses = 0;
-  while (bosses < BOSS_ORDER.length && beatenBosses.has(BOSS_ORDER[bosses])) bosses++;
+  // (a boss name nobody knows is dropped: `nameBosses` finds the right one)
+  const beaten = (o.beaten as BeatenFort[]).map((b) => (b.boss && BOSS_ORDER.includes(b.boss) ? { fortId: b.fortId, boss: b.boss } : { fortId: b.fortId }));
+  const bosses = provenBosses(beaten);
   const beatenForts = new Set(beaten.map((b) => b.fortId));
   const p = o.pose as SavedPose | null;
   const pose = p && typeof p === 'object' && fin(p.x) && fin(p.y) && fin(p.z) && fin(p.yaw) ? { x: p.x, y: p.y, z: p.z, yaw: p.yaw } : null;

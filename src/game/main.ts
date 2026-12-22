@@ -35,7 +35,7 @@ import { Pickups } from './pickups';
 import { BossPowers } from './bossPowers';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
-import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
+import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, nameBosses, persistableKilled, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
@@ -88,7 +88,8 @@ if (NEW_RUN) {
   q.delete('newrun');
   history.replaceState(null, '', `${location.pathname}${q.toString() ? `?${q}` : ''}${location.hash}`);
 }
-const saved: RunSave | null = NEW_RUN ? null : store.load();
+const loaded: RunSave | null = NEW_RUN ? null : store.load();
+const saved = loaded && nameBosses(loaded, level);
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
 const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
 const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));

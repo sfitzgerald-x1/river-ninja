@@ -10,6 +10,7 @@ import {
   isPractice,
   levelKey,
   levelShape,
+  nameBosses,
   parseSave,
   resumePoseOf,
   persistableKilled,
@@ -508,6 +509,31 @@ describe('run save', () => {
     const gap = parseSave(serializeSave(sample({ bosses: 1, beaten: [{ fortId: 2, boss: 'dragonEmpress' }], rung: [1, 2] })), KEY)!;
     expect(gap.bosses).toBe(0);
     expect(gap.rung).toEqual([2]); // a bell can only be rung at a beaten fort
+  });
+
+  it('a beaten fort without its boss’s name, or with one nobody knows, gets it from the level: ability and count come back', () => {
+    const forts = [1, 2, 3, 4].map((id) => ({ id, bossSpawnId: 900 + id }));
+    const names = ['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun'];
+    const level = { forts, spawns: { enemies: names.map((boss, i) => ({ id: 901 + i, kind: 'shogun', boss })) } } as unknown as Level;
+    const read = (beaten: unknown[]) => parseSave(JSON.stringify({ ...sample(), beaten, abilities: [] }), KEY)!;
+    for (let n = 1; n <= 3; n++) {
+      const bare = nameBosses(read(forts.slice(0, n).map((f) => ({ fortId: f.id }))), level);
+      expect(bare.beaten).toEqual(names.slice(0, n).map((boss, i) => ({ fortId: i + 1, boss })));
+      expect(bare.bosses).toBe(n);
+    }
+    expect(nameBosses(read([{ fortId: 1, boss: 'bandit king' }]), level)).toMatchObject({ beaten: [{ fortId: 1, boss: 'banditKing' }], bosses: 1 });
+    // his spawn is gone from the level: by the fort's place in it; no such fort: left alone
+    const gone = { ...level, spawns: { enemies: [] } } as unknown as Level;
+    expect(nameBosses(read([{ fortId: 2 }]), gone).beaten).toEqual([{ fortId: 2, boss: 'dragonEmpress' }]);
+    expect(nameBosses(read([{ fortId: 77 }]), level).beaten).toEqual([{ fortId: 77 }]);
+    const whole = read([{ fortId: 1, boss: 'banditKing' }]);
+    expect(nameBosses(whole, level)).toBe(whole);
+  });
+
+  it('a save without `rung`, or with a damaged one, still loads', () => {
+    const { rung: _gone, ...without } = sample();
+    expect(parseSave(JSON.stringify(without), KEY)).toMatchObject({ rung: [], time: sample().time });
+    expect(parseSave(JSON.stringify({ ...sample(), rung: 'x' }), KEY)?.rung).toEqual([]);
   });
 
   it('killed spawn ids are filtered on restore; a beaten fort loses its whole group and its seal', () => {
