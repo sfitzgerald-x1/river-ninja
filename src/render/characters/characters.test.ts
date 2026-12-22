@@ -27,6 +27,7 @@ import { model, joints, shellInk, shellGold, type Joint } from './model';
 import { masterPointZ, masterSwordScale } from './dimensions';
 import { steel, stroke, iron, laced } from './shogun';
 import { Scarf } from './scarf';
+import { windAt } from '../vfx/wind';
 import { Pelt } from './pelt';
 import { Traces } from './traces';
 import { ToeInk } from './toes';
@@ -4131,13 +4132,44 @@ describe('3D character renderer', () => {
         scarf.update(v, neck, 0, 1 / hz, i / hz);
         if (i < hz) continue;
         const tip = scarf.points.at(-1)!;
-        expect(tip.x).toBeLessThan(-1);
+        // The opening wind blows to +X, not the old fixed -X shoulder.
+        expect(tip.x).toBeGreaterThan(1);
         expect(tip.z).toBeLessThan(neck.z - 1);
         const fold = scarf.points[13].y - (neck.y + tip.y) / 2;
         low = Math.min(low, fold);
         high = Math.max(high, fold);
       }
       expect(high - low).toBeGreaterThan(0.24);
+    }
+    scarf.dispose();
+    brush.dispose();
+  });
+  it.each(['player', 'ninja'] as const)('follows the world wind and gusts on the %s scarf', (kind) => {
+    const brush = brushTexture(), scarf = new Scarf(washes(brush), kind === 'player', false);
+    const v: CharacterView = { ...hero(), kind };
+    const neck = new T.Vector3(0, 1.42, 0);
+    const sample = (t: number, yaw: number) => {
+      for (let i = 90; i >= 0; i--) scarf.update(v, neck, yaw, FIXED_DT, t - i * FIXED_DT);
+      return scarf.points.at(-1)!.clone().sub(neck);
+    };
+    for (const [time, yaw] of [[4, 0], [64, -0.5], [124, 0], [480, 0], [960, 2.8]]) {
+      const air = windAt(time);
+      const tip = sample(time, yaw);
+      const agreement = (air.x * tip.x + air.z * tip.z) / (air.speed * Math.hypot(tip.x, tip.z));
+      expect(agreement).toBeGreaterThan(0.999);
+    }
+    const calm = sample(64, 0), gust = sample(6, 0);
+    expect(Math.hypot(gust.x, gust.z)).toBeGreaterThan(Math.hypot(calm.x, calm.z) + 0.12);
+    // Direct tailwind spills behind the shoulder. A sudden turn to attack
+    // must not draw the standing fold across the weapon even for one tick.
+    const air = windAt(6), yaw = Math.atan2(air.x, air.z);
+    const front = new T.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    expect(sample(6, yaw).dot(front)).toBeLessThan(-0.3);
+    if (kind === 'ninja') {
+      sample(6, yaw + Math.PI);
+      v.telegraph = 'shoot';
+      scarf.update(v, neck, yaw, FIXED_DT, 6 + FIXED_DT);
+      expect(Math.max(...scarf.points.map((p) => p.dot(front)))).toBeLessThan(0.001);
     }
     scarf.dispose();
     brush.dispose();
