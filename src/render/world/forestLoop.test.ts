@@ -1,72 +1,62 @@
-import * as T from 'three';
 import { expect, it } from 'vitest';
 import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../../world';
-import { LEG4_LOOP_SHELF } from '../../world/relief';
-import { Grove } from './grove';
-import { caneBarrier, loopGrove } from './forestLoop';
+import { huntFloor, plantFloor } from './forestFloor';
 import { WalkingPaths, trail } from './paths';
 
-it('packs every forest lip and both faces in bamboo and leaves the new road clear',()=>{
-  const level=buildJourney(1), hf=new Heightfield(level.terrain);
-  const palisade=level.solids.filter(s=>s.tag==='forest-palisade');
-  expect(palisade).toHaveLength(3);
-  const ray=new T.Raycaster(), material=new T.MeshBasicMaterial({side:T.DoubleSide});
-  let triangles=0, probes=0;
-  for(const s of palisade) {
-    const {min,max}=s.box, g=caneBarrier(s), m=new T.Mesh(g,material);
-    triangles+=g.index!.count/3;
-    for(let i=0;i<=24;i++) {
-      const x=T.MathUtils.lerp(min.x,max.x,i/24);
-      for(const z of [min.z,(min.z+max.z)/2,max.z]) {
-        ray.set(new T.Vector3(x,max.y+8,z),new T.Vector3(0,-1,0));
-        const hit=ray.intersectObject(m)[0];
-        if(!hit || hit.point.y<max.y) throw Error(`Uncovered lip at ${x} ${z}`);
-        probes++;
-      }
-      for(const dir of [-1,1]) for(const y of [hf.height(x,min.z),max.y-.01]) {
-        ray.set(new T.Vector3(x,y,dir<0?max.z+2:min.z-2),new T.Vector3(0,0,dir));
-        const hit=ray.intersectObject(m)[0];
-        if(!hit || hit.distance>2.05) throw Error(`Open cane wall at ${x} ${y}`);
-        probes++;
-      }
+// Landing dependency: main + the 100 m Journey stretch (world/stretch.ts)
+// + the hunters’ forest (2339afac, including terrain 9f9650a0), not main alone.
+// The stretched hunt has no palisade, no static cane wall and no old shelf
+// screen. Exercise the actual level supplied to the renderer, not a diagram.
+it('plants the Journey floor and junction islands without obscuring the walk or rest',()=>{
+  const level=buildJourney(1), terrain=new Heightfield(level.terrain), hunt=huntFloor(level)!;
+  expect(hunt).toBeDefined();
+  expect(level.solids.some(s=>s.tag==='forest-palisade')).toBe(false);
+  const paths=new WalkingPaths(level.paths,level.solids,hunt);
+  const {area,roots}=plantFloor(level,hunt,terrain,paths);
+  expect(area).toBeGreaterThan(7000);
+  expect(roots.length/4).toBe(Math.round(area));
+  const hides=level.zones.filter(s=>s.tag==='hunter-hide');
+  expect(hides).toHaveLength(48);
+  const discs:NonNullable<typeof hunt.clearings>=[...hunt.clearings!,...hunt.glades!];
+  const islands=hunt.clearings!.filter(d=>d.island);
+  expect(islands).toHaveLength(20);
+  const counts=new Map(islands.map(d=>[d,0])), cover=hides.map(()=>0);
+  const occupied=new Set<number>();
+  const pad=paths.localMask(.1499);
+  for(let i=0;i<roots.length;i+=4) {
+    const x=roots[i],y=roots[i+1],z=roots[i+2];
+    if(Math.abs(y-terrain.height(x,z))>.001 || terrain.slopeDeg(x,z)>35.01) throw Error(`ungrounded at ${x} ${z}`);
+    occupied.add(Math.floor(z)*2048+Math.floor(x));
+    let island=false;
+    for(const d of discs) {
+      const r=Math.hypot(x-d.pos.x,z-d.pos.z);
+      if(r>=d.radius) continue;
+      if(!d.island || r>d.island+.0001) throw Error(`occupied clearing ${x} ${z}`);
+      counts.set(d,counts.get(d)!+1);
+      island=true;
     }
-    g.dispose();
+    if(!island && pad(x,z)) throw Error(`occupied path ${x} ${z}`);
+    for(let j=0;j<hides.length;j++) {
+      const {min,max}=hides[j].box;
+      if(x>=min.x && x<=max.x && z>=min.z && z<=max.z) cover[j]++;
+    }
   }
-  material.dispose();
-  expect(triangles).toBeLessThan(32_000);
-  const paths=new WalkingPaths(level.paths,level.solids);
-  const loop=level.paths!.find(p=>p.id==='snow-road-3')!;
-  const map=paths.texture(level.terrain,level.solids,level.rivers)!;
+  expect(occupied.size).toBe(roots.length/4);
+  expect(Math.min(...counts.values())).toBeGreaterThanOrEqual(3);
+
+  const map=paths.texture(level.terrain,level.solids,level.rivers,roots)!;
   const {width,height,data}=map.image, t=level.terrain;
   function pigment(x:number,z:number) {
     const col=Math.floor((x-t.originX)*width/((t.cols-1)*t.cellSize));
     const row=Math.floor((z-t.originZ)*height/((t.rows-1)*t.cellSize));
-    return data![2*(col+row*width)];
+    return data![4*(col+row*width)+2];
   }
-  const route=trail(loop).slice(2,-3);
-  expect(Math.min(...route.map(p=>pigment(p.x,p.z)))).toBeGreaterThan(110);
-  for(const s of palisade) expect(pigment(s.box.min.x+.5,s.box.min.z+.3)).toBe(0);
+  for(const id of hunt.trails) {
+    const path=level.paths!.find(p=>p.id===id)!;
+    if(path.surface==='earth') expect(trail(path).some(p=>pigment(p.x,p.z)>180),id).toBe(true);
+  }
+  for(const d of islands) expect(pigment(d.pos.x,d.pos.z)).toBe(0);
   map.dispose();
-  const screens:T.Vector3[]=[];
-  loopGrove(level,hf,paths,(kind,p)=>{
-    if(kind==='bamboo') expect(paths.overlaps(p.x,p.z,1)).toBe(false);
-    if(kind==='thicket') screens.push(new T.Vector3().copy(p));
-  });
-  // F4 brings its own canes. Count the resulting grove, not just gap
-  // fillers. Preserve the original 41 stems and check for bare patches.
-  const {x0,x1,z0,z1}=LEG4_LOOP_SHELF;
-  const grove=new Grove(level,paths);
-  const shelf=grove.stems.filter(s=>s.bamboo).map(s=>s.box.getCenter(new T.Vector3()))
-    .filter(p=>p.x>=x0 && p.x<=x1 && p.z>=z0 && p.z<=z1);
-  for(const m of grove.meshes) {m.dispose();m.geometry.dispose();(m.material as T.Material).dispose();}
-  expect(shelf.length).toBeGreaterThanOrEqual(41);
-  for(let x=x0;x<=x1;x++) for(let z=z0;z<=z1;z++) {
-    if(hf.normal(x,z).y<.88 || paths.overlaps(x,z,1.15)) continue;
-    expect(shelf.some(p=>Math.hypot(p.x-x,p.z-z)<3),`bare shelf at ${x},${z}`).toBe(true);
-  }
-  const hides=level.spawns.enemies.filter(e=>e.leg===4 && e.ambush && e.ambush.at.x<0 && e.ambush.at.z>607);
-  expect(hides.length).toBeGreaterThanOrEqual(9);
-  for(const e of hides) expect(screens.some(p=>p.distanceTo(e.pos)<1.2)).toBe(true);
-  console.log({triangles,probes,route:route.length,shelf:shelf.length,screens:screens.length});
-},30_000);
+  expect(hides.filter((_,i)=>cover[i]<3).map(z=>z.id),'hides with fewer than three canes').toEqual([]);
+},45_000);

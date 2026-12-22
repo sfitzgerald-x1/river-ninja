@@ -19,6 +19,7 @@ import { COVER_FAR, COVER_NEAR, FADE_START, FoliageFade, HORIZON, TREE_FAR, TREE
 import { fanBrush } from './foliage';
 import { screenPlant } from './thicket';
 import { loopGrove } from './forestLoop';
+import { huntFloor } from './forestFloor';
 import { frost, snowBand } from './snow';
 
 export const treeKey = (x: number, z: number) => `${Math.round(x * 1000)}:${Math.round(z * 1000)}`;
@@ -384,7 +385,7 @@ export class Grove {
         this.trees.push({ kind, seed, stem, matrix:anchor, scenery: !rigid, glade: p===gladeTree });
       }
     };
-    const loop=level.solids.some(s=>s.tag==='forest-palisade');
+    const loop=!huntFloor(level) && level.solids.some(s=>s.tag==='forest-palisade');
     if(loop) loopGrove(level,terrain,paths,(kind,p,scale,yaw,seed)=>plant(kind,p,scale,yaw,seed,undefined,false,winter && kind==='bamboo'));
     const coverZones = level.zones.filter(z => z.kind === 'grass');
     for (const d of level.decor) {
