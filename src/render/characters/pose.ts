@@ -30,7 +30,7 @@ import { Motion } from './motion';
 import { Heavy } from './heavy';
 import { Contacts } from './contacts';
 import { strafing } from './steps';
-import { Bow, drawingBow } from './bow';
+import { Bow, downClip, drawingBow } from './bow';
 
 const actions: Partial<Record<AnimState, string>> = {
   walk: 'Walk_Loop',
@@ -686,7 +686,7 @@ export class Rig {
         this.secondary.paused = true;
       }
       const w =
-        a === 'launched' ? this.landing : clamp(Math.abs(pitch) / 0.55, 0, 1) * (a === 'bowRelease' ? 1 - p : 1);
+        a === 'launched' ? this.landing : clamp(Math.abs(pitch) / downClip, 0, 1) * (a === 'bowRelease' ? 1 - p : 1);
       act.weight = 1 - w;
       this.secondary.weight = w;
     } else if (this.secondary) {
@@ -1413,6 +1413,13 @@ export class Rig {
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);
       this.bow ??= new Bow();
+      if (v.aim && v.aim.y < -downClip && (drawingBow(v) || a === 'bowRelease')) {
+        const spine = this.nodes.spine_01;
+        this.chestRest.copy(spine.quaternion);
+        this.headRest.copy(this.nodes.Head.quaternion);
+        this.restoreTorso = true;
+        this.bow.highDraw(v, this, spine, this.contacts);
+      }
       if (!fitting || !this.ground) this.bow.pose(v, this.parts);
     }
     if (this.berserker) {

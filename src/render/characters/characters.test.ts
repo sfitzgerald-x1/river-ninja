@@ -4538,6 +4538,107 @@ describe('3D character renderer', () => {
     }
     r.dispose();
   });
+  it('tracks the tower shot with the drawn shaft and both limbs, not the boots', () => {
+    const rig = new Rig(library, 'ninja', 'archer');
+    const v: CharacterView = {
+      ...hero(),
+      kind: 'ninja',
+      ninjaClass: 'archer',
+      anim: 'bowDraw',
+      animProgress: 0.93,
+      aim: { x: 0, y: -0.55, z: Math.sqrt(1 - 0.55 ** 2) },
+    };
+    const { bow, arrow, topString, bottomString, handL, handR, hood, footL, footR } = rig.parts;
+    const at = (joint: T.Object3D, y = 0, z = 0) => new T.Vector3(0, y, z).applyMatrix4(joint.matrixWorld);
+    rig.pose(v, 0);
+    const plant = [at(footL), at(footR)];
+    let last = at(hood);
+    // Upper deck 13.5 m high, player at 18, 14 and 10 m; then the limit.
+    for (const degrees of [35.5, 43.4, 53.4, 60]) {
+      const pitch = (degrees * Math.PI) / 180;
+      v.aim = { x: Math.sin(0.8) * Math.cos(pitch), y: -Math.sin(pitch), z: Math.cos(0.8) * Math.cos(pitch) };
+      rig.pose(v, FIXED_DT);
+      expect(rig.yaw).toBeCloseTo(0.8, 5);
+      const ray = new T.Vector3(0, -Math.sin(pitch), Math.cos(pitch));
+      expect(at(arrow, 0, 1).sub(at(arrow)).normalize().distanceTo(ray)).toBeLessThan(0.001);
+      expect(at(bow).distanceTo(at(handL, 0.069))).toBeLessThan(1e-5);
+      expect(at(arrow).distanceTo(at(handR, 0.064))).toBeLessThan(1e-5);
+      expect(at(arrow, 0, 1).y).toBeGreaterThan(0.7);
+      expect(at(hood).z).toBeGreaterThan(last.z);
+      last = at(hood);
+      expect(at(footL).distanceTo(plant[0])).toBeLessThan(0.001);
+      expect(at(footR).distanceTo(plant[1])).toBeLessThan(0.001);
+      for (const sign of [-1, 1]) {
+        const string = sign > 0 ? topString : bottomString;
+        expect(at(string, 0, 1).distanceTo(at(bow, sign * 0.685, -0.194))).toBeLessThan(1e-5);
+      }
+    }
+    const grip = at(bow);
+    v.anim = 'bowRelease';
+    v.animProgress = 0;
+    rig.pose(v, FIXED_DT);
+    expect(at(bow).distanceTo(grip)).toBeLessThan(0.001);
+    expect(arrow.matrixWorld.determinant()).toBe(0);
+    rig.dispose();
+  });
+  it('carries the steep bow clear of both knees and the tower opening through nock, draw and release', () => {
+    const rig = new Rig(library, 'ninja', 'archer');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'archer' };
+    const { shinL, shinR, bow } = rig.parts;
+    const from = new T.Vector3(), to = new T.Vector3(), q = new T.Vector3();
+    // Recurved limb centres from model.ts; the thickest winding is 3 cm.
+    const path = [[0.19, 0.026], [0.38, -0.016], [0.61, -0.167], [0.685, -0.194], [0.76, -0.145]];
+    for (const degrees of [35.5, 43.4, 53.4, 60]) {
+      const angle = (degrees * Math.PI) / 180;
+      v.aim = { x: 0, y: -Math.sin(angle), z: Math.cos(angle) };
+      let knee = Infinity, wall = Infinity;
+      for (let i = 0; i <= 67; i++) {
+        v.anim = i < 55 ? 'bowDraw' : 'bowRelease';
+        v.animProgress = i < 55 ? i / 54 : (i - 55) / 12;
+        v.animTime = (i < 55 ? i : i - 55) * FIXED_DT;
+        rig.pose(v, FIXED_DT);
+        const left = new T.Vector3().setFromMatrixPosition(shinL.matrixWorld);
+        const right = new T.Vector3().setFromMatrixPosition(shinR.matrixWorld);
+        for (const sign of [-1, 1]) {
+          from.setFromMatrixPosition(bow.matrixWorld);
+          for (const [y, z] of path) {
+            to.set(0, y * sign, z).applyMatrix4(bow.matrixWorld);
+            for (let j = 0; j <= 12; j++) {
+              q.lerpVectors(from, to, j / 12);
+              knee = Math.min(knee, q.distanceTo(left), q.distanceTo(right));
+              // Inner edge 35 cm out; the sill rises 70 cm between two 1.1 m merlons.
+              wall = Math.min(wall, Math.max(0.35 - q.z, q.y - (Math.abs(q.x) < 0.525 ? 0.7 : 1.1)));
+            }
+            from.copy(to);
+          }
+        }
+      }
+      expect(wall).toBeGreaterThan(0.03);
+      expect(knee).toBeGreaterThan(0.14);
+    }
+    rig.dispose();
+  });
+  it('restores the original low-tower draw after tracking a steep target', () => {
+    const rig = new Rig(library, 'ninja', 'archer');
+    const shot = (deg: number) => {
+      const a = (deg * Math.PI) / 180;
+      rig.pose(
+        { ...hero(), kind: 'ninja', ninjaClass: 'archer', anim: 'bowDraw', animProgress: 1,
+          aim: { x: 0, y: -Math.sin(a), z: Math.cos(a) } },
+        FIXED_DT,
+      );
+      const joints = ['bow', 'arrow', 'hood', 'chest', 'handL', 'handR', 'shinL', 'shinR'] as const;
+      return joints.flatMap((k) => rig.parts[k].matrixWorld.toArray());
+    };
+    for (const degrees of [-15, 0, 14, 19, 26.6]) {
+      const old = shot(degrees);
+      shot(53.4);
+      shot(60);
+      const restored = shot(degrees);
+      expect(Math.max(...old.map((value, i) => Math.abs(value - restored[i])))).toBeLessThan(1e-6);
+    }
+    rig.dispose();
+  });
   it('caches a front-only cuirass separately from the legacy heavy on reused IDs', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
