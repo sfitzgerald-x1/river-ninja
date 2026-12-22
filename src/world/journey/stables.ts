@@ -54,8 +54,9 @@ export const STABLES = {
     ['stable-cart', -5.55, 671.1, -4.05, 674.1, 1.3, false], // blue 3, (8, 669.9)
     ['stable-hay', -42.25, 675, -40.75, 678, 1.6, false], // camp 4's two reds, (-35, 677) and (-35, 671)
   ] as [string, number, number, number, number, number, boolean][],
-  /** the snow reeds that stood before the teahouse: the stalls open there */
-  reeds: { x0: 35, x1: 37.5, z0: 703.5, z1: 720.5 },
+  /** the village's snow reeds, both strips, drawn and hiding alike: before the teahouse, where the stalls open, and along the bank
+   *  between the barn and the well, a sneaking line past a square nobody watched (the captain: out of place on trampled ground) */
+  reeds: [{ x0: 35, x1: 37.5, z0: 703.5, z1: 720.5 }, { x0: 9, x1: 11.5, z0: 695.5, z1: 712.5 }],
   /** where the road's torii stands (its two posts) */
   torii: { x0: -5, x1: 5, z0: 680, z1: 692 },
   /** the stone lantern that stood 0.7 m from the middle of the road: to the road's east edge */
@@ -122,8 +123,8 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
   const cleared = (p: { x: number; z: number }, m: number) => within(p, S.yard, m) || within(p, shedRect, m) || onRails(p, m) || S.cover.some(([, x0, z0, x1, z1]) => within(p, { x0, x1, z0, z1 }, m));
   const natural = (s: Solid) => s.tag === 'trunk' || (s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'));
   removed.push(...drop(level.solids.filter((s) => natural(s) && cleared(mid(s.box), 1.5))));
-  dropDecor((d) => ['pine', 'bamboo', 'grass', 'reeds', 'rock', 'maple', 'blossom'].includes(d.kind) && (cleared(d.pos, 0.6) || within(d.pos, S.reeds)));
-  level.zones = level.zones.filter((z) => !(z.kind === 'grass' && within(mid(z.box), S.reeds)) || !replaced.push({ kind: 'zone', id: z.id, by: BY, removed: true }));
+  dropDecor((d) => ['pine', 'bamboo', 'grass', 'reeds', 'rock', 'maple', 'blossom'].includes(d.kind) && (cleared(d.pos, 0.6) || S.reeds.some((r) => within(d.pos, r))));
+  level.zones = level.zones.filter((z) => !(z.kind === 'grass' && S.reeds.some((r) => within(mid(z.box), r))) || !replaced.push({ kind: 'zone', id: z.id, by: BY, removed: true }));
 
   for (const d of level.decor)
     if (d.kind === 'stoneLantern' && Math.hypot(d.pos.x - S.lantern.from[0], d.pos.z - S.lantern.from[1]) < 0.3) {

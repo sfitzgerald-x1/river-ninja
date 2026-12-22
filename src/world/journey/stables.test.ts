@@ -213,6 +213,13 @@ for (const seed of SEEDS)
       });
     }, T);
 
+    it('no reeds stand in the yard, and no growth hides a player where none is drawn', () => {
+      const yard = (p: { x: number; z: number }) => p.x > 5 && p.x < 40 && p.z > 694 && p.z < 730;
+      expect(now.decor.filter((d) => d.kind === 'reeds' && yard(d.pos)).map((d) => d.id)).toEqual([]);
+      expect(now.zones.filter((z) => z.tag === 'snow-reeds').map((z) => z.id)).toEqual([]);
+      expect(now.decor.filter((d) => d.kind === 'reeds' && d.tag === 'snow' && d.leg === 4).map((d) => d.id)).toEqual([]);
+    });
+
     it('the archer switched off: he is gone and nothing else has changed', () => {
       const L = make(seed, true, false);
       expect(L.spawns.enemies).toEqual(now.spawns.enemies.filter((e) => e.id !== STABLES.archer));
