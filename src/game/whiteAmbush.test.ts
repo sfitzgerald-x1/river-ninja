@@ -20,17 +20,17 @@ describe('the white ninjas\' true ambush', () => {
   it('nothing else in the game sets either switch', () => {
     expect(shipped().filter(([, s]) => SETS.test(s)).map(([f]) => f)).toEqual(['./whiteAmbush.ts']);
   });
-  it('the game turns it on once, before its loop starts; with that call both are on', () => {
+  it('the game sets it once, before its loop starts; in an ordinary run both halves are off until the hunters come', () => {
     const main = SOURCES['./main.ts'];
     const calls = [...main.matchAll(/\bsetTrueAmbush\(([^;]*)\);/g)];
     expect(calls.map((c) => c[1])).toEqual(['trueAmbushFor(PRACTICE, params)']);
     expect(main.indexOf('loop.start();')).toBeGreaterThan(calls[0].index!);
     setTrueAmbush(trueAmbushFor(false, new URLSearchParams('')));
-    expect([WHITE_ARRIVAL.inView, WHITE_AMBUSH.on]).toEqual([true, true]);
+    expect([WHITE_ARRIVAL.inView, WHITE_AMBUSH.on]).toEqual([false, false]);
   });
-  it('?marks=1 brings the drawn marks back in a practice start only', () => {
-    const q = (s: string) => new URLSearchParams(s);
-    expect([trueAmbushFor(true, q('marks=1')), trueAmbushFor(false, q('marks=1')), trueAmbushFor(true, q('')), trueAmbushFor(true, q('marks=0'))])
-      .toEqual([false, true, true, true]);
+  it('?ambush=1 turns it on in a practice start only', () => {
+    const q = (v: string) => new URLSearchParams(v);
+    expect([trueAmbushFor(true, q('ambush=1')), trueAmbushFor(false, q('ambush=1')), trueAmbushFor(true, q('')), trueAmbushFor(true, q('ambush=0'))])
+      .toEqual([true, false, false, false]);
   });
 });
