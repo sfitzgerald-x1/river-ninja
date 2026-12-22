@@ -92,6 +92,9 @@ describe('the palace’s white courts: no safe corner', () => {
       w.step();
       hold();
       if (g !== 514) for (const q of w.phantoms) expect(q.awareness() !== 'unaware' || q.view().presence === 0).toBe(true);
+      // (the `ambush` cue plays once as the group rises, and again before each return of a member withdrawn for want of a place)
+      let rises = 0, returns = 0;
+      w.sim.events.on('ambush', () => ((w.phantoms as B[]).some((q) => q.withdrawn()) ? returns++ : rises++));
       (w.phantoms[0] as B).notice(w.ctx(), { ...spot }, 'group');
       const ids = new Set(whites.map((e) => e.id));
       const cuts = () => w.events('hit', (p) => p.targetId === w.player.id && ids.has(p.attackerId as number) && (p.damage as number) > 0);
@@ -104,9 +107,9 @@ describe('the palace’s white courts: no safe corner', () => {
       }
       const c = cuts();
       const warn = c.map((h) => h.time - Math.max(-Infinity, ...w.events('enemyTelegraph', (p) => p.enemyId === h.p.attackerId).filter((t) => t.time < h.time).map((t) => t.time)));
-      const line = `${g} ${nm} at (${spot.x.toFixed(1)}, ${spot.y.toFixed(1)}, ${spot.z.toFixed(1)}): first cut ${c[0] ? (c[0].time - t0).toFixed(1) : '-'} s, third ${c[2] ? (c[2].time - t0).toFixed(1) : '-'} s, shortest warning ${warn.length ? Math.min(...warn).toFixed(2) : '-'} s, steps all hidden ${hidden}, cues ${w.events('ambush').length}`;
+      const line = `${g} ${nm} at (${spot.x.toFixed(1)}, ${spot.y.toFixed(1)}, ${spot.z.toFixed(1)}): first cut ${c[0] ? (c[0].time - t0).toFixed(1) : '-'} s, third ${c[2] ? (c[2].time - t0).toFixed(1) : '-'} s, shortest warning ${warn.length ? Math.min(...warn).toFixed(2) : '-'} s, steps all hidden ${hidden}, rises ${rises}, returns ${returns}`;
       console.log(`[corners] ${line}`);
-      if (c.length < 3 || Math.min(...warn) < 0.8 - 1e-6 || hidden || w.events('ambush').length !== 1) bad.push(line);
+      if (c.length < 3 || Math.min(...warn) < 0.8 - 1e-6 || hidden || rises !== 1) bad.push(line);
     }
     expect(bad).toEqual([]);
   });
