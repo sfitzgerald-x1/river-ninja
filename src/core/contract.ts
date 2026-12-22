@@ -1394,11 +1394,28 @@ export interface GameEvents {
    *  application on that same tick, even if no target is hit. If called off before execution, emit
    *  `groundTellCancel` instead of either event. Renderers light only on `groundTellLit` and keep the disc lit
    *  through the frame carrying `groundTellEnd`, then drop it (see `groundTellEnd`).
+   *  'chain' is a hunter's snare. At cast, fix and publish both world-space ground endpoints: `a` is the owner's
+   *  anchor, `b` is the far end. Neither follows an actor. Publish `halfWidth` (metres on either side of the XZ
+   *  segment; full width is 2 × `halfWidth`) and `hurtHeight` (metres above the local ground surface).
+   *  Publish `dangerStart` (seconds from cast to scheduled activation), `tellId` and `litEvent: true`. On the
+   *  simulation tick the chain goes taut, emit `groundTellLit` before any trip check. If called off before
+   *  activation, including on the scheduled tick, emit only `groundTellCancel`. Once lit, emit `groundTellEnd`
+   *  after any checks and damage on the retirement tick, normally at `duration` seconds from cast, or earlier
+   *  if retired early. Never cancel a lit chain.
+   *  While taut, the player can trip if his feet-centre path this step crosses the finite XZ segment `a` → `b`
+   *  OR his current feet centre is within `halfWidth` of that segment in XZ, without extra body padding.
+   *  Either case also requires Hunt sprint pace, grounded, not rolling, and feet strictly less than `hurtHeight`
+   *  above the local ground under them. Apply the owner's hit (its size is the Hunt's tuning); only if that hit is
+   *  applied, knock the player down. A chain trips the player at most once. The Hunt's existing hit restrictions
+   *  still apply.
+   *  Renderers must draw a low chain, no higher than `hurtHeight` above the ground, not fire. Keep it readable
+   *  through foliage from the first warning through the frame carrying `groundTellEnd` if lit. Light and retire
+   *  it on the matching events, not a render clock. Visibility is presentation only; gameplay never reads it.
    *  FIRE FOOTPRINTS (fireLine / fireRing / meteor only): test the centre of the feet against the published XZ hurt
    *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
    *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
    *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
