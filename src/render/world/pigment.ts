@@ -190,7 +190,12 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               if(abs(finish-7.)<.5 && instanceColor.b>.5) finish=7.25;
             #endif
           #endif
-          if(finish>31.5) finish=31.-floor(finish+.5); // bank stone: mineral wash, dry nib, no roof rim
+          // Keep the near lamp colour. Far away, let the amber recede into
+          // cool glass on the actual pane, still occluded by cane and stone.
+          if(abs(finish-64.)<.5) {
+            tint=mix(tint,vec3(.16,.18,.19),smoothstep(24.,68.,distance(p,cameraPosition)));
+            finish=5.;
+          } else if(finish>31.5) finish=31.-floor(finish+.5); // bank stone: mineral wash, dry nib, no roof rim
         #elif defined(WALKING_PATHS)
           finish=damp;
         #else

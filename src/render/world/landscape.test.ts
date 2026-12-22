@@ -215,22 +215,37 @@ it('recesses only the distant peaks behind the marked drop and keeps the mist ou
   clouds.dispose();field.dispose();
 });
 
-it('adds one distant lantern haze per hunt glade without moving other mist',()=>{
-  const level=makeTestLevel(), field=new T.Texture(), m=new T.Matrix4();
+it('marks only the lit forest glass for distance fading',()=>{
+  for(const tag of ['forest-lantern-lit','forest-lantern-dark','ronin','ordinary']) {
+    const f=new Forms();
+    f.decor({id:1,kind:'stoneLantern',tag,pos:{x:0,y:0,z:0},scale:1,seed:3,yaw:0});
+    const g=f.geometry(), {position,color}=g.attributes;
+    let panes=0, lamps=0;
+    for(let i=0;i<position.count;i++) {
+      const finish=Math.round(color.getW(i)*255);
+      if(finish===5) lamps++;
+      if(finish!==64) continue;
+      panes++;
+      expect(Math.abs(position.getY(i)-1.59)).toBeCloseTo(.265);
+      expect(Math.abs(position.getX(i))).toBeCloseTo(.205);
+      expect(Math.abs(position.getZ(i))).toBeCloseTo(.205);
+    }
+    // Eight welded corners per pane.
+    expect(panes).toBe(tag==='forest-lantern-lit'?8:0);
+    expect(lamps).toBe(tag==='ronin'||tag==='ordinary'?8:0);
+    g.dispose();
+  }
+});
+
+it('keeps lantern light on actual panes, never floating a glow above an empty clearing',()=>{
+  const level=makeTestLevel(), field=new T.Texture();
   const pos={x:-13,y:17,z:52}, radius=6;
   const before=mist(level,field);
   level.hunts=[{id:1,bounds:[pos,{...pos,x:3},{...pos,z:20}],trails:[],glades:[{pos,radius}]}];
   const after=mist(level,field);
-  expect(after.count).toBe(before.count+1);
-  const matrices=[];
-  for(let i=0;i<after.count;i++) {
-    after.getMatrixAt(i,m);
-    if(after.instanceColor!.getZ(i)===0) { matrices.push(...m.elements); continue; }
-    expect(m.elements[12]).toBe(pos.x);
-    expect(m.elements[14]).toBe(pos.z);
-    expect(m.elements[13]-m.elements[5]).toBeGreaterThan(pos.y+radius);
-  }
-  expect(matrices).toEqual(Array.from(before.instanceMatrix.array));
+  expect(after.count).toBe(before.count);
+  expect(after.instanceMatrix.array).toEqual(before.instanceMatrix.array);
+  expect(after.instanceColor!.array).toEqual(before.instanceColor!.array);
   expect(after.material.depthTest).toBe(true);
   expect(after.material.depthWrite).toBe(false);
   for(const cloud of [before,after]) { cloud.geometry.dispose();cloud.material.dispose();cloud.dispose(); }
