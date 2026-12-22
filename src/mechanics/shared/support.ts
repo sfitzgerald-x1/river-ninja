@@ -17,18 +17,24 @@
 //               band that meets the square, or any dynamic solid within TOUCH of its body), or feet off their ground.
 // `restSupport` is true for 'solids' and 'terrain'. The class adds its own "grounded and still for its settle time".
 //
-// RULE 2, WorldStamp: the world's collision state is (PhysicsWorld.dynamicVersion, the level's solid count). The stamp
-// is GLOBAL: ANY collision change (a gate or seal set, a solid added) reaches every sleeping or held body. A body that
-// is still SUPPORTED with its body box free of solids in the changed world re-marks its stamp without an update (the
-// change did not touch it, so nothing of it is visible); one that is not takes ONE full update, at any distance, before
-// it may sleep or hold again. Cost: one exact support check per sleeper per change (cached: see SupportCache), and a full
-// update only for the bodies the change reached.
+// RULE 2, WorldStamp: the world's COLLISION state is (PhysicsWorld.dynamicVersion, the level's solid count). The stamp
+// is GLOBAL: any collision change reaches every sleeping or held body.
+//   - A change of the DYNAMIC solids only, that does not touch the body — still exactly supported, which refuses any
+//     dynamic solid within TOUCH of its body, so no moving solid can push it — is not visible in it: it re-marks the
+//     stamp without an update.
+//   - A solid ADDED to (or removed from) the level, or a change that touches it, takes ONE full update, at any distance,
+//     before it may sleep or hold again (a gate event costs about nine updates on the journey; measured).
+// STATED LIMIT: the stamp covers COLLISION only. Water and zone records are static today; if either ever becomes dynamic
+// the stamp must include it (a surface change under a held body changes its full-rate classification).
+// ONE RULE (the Lead's): no update of a body, living or dead, is ever skipped — squad hold, corpse hold or distance
+// sleep — unless restSupport is true for it.
 //
 // Allocation: none per check — the solid query uses a scratch list and the rectangle subtraction a fixed pool. A verdict
 // is cached on (position, radius, world stamp): a refused, stationary body does not query again until it moves or the
 // world changes.
 import type { SimContext, Solid } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
+import { isUnstandableTop } from './kinematics';
 
 /** m: a solid top within this of the feet carries them. */
 export const BAND = 0.02;
@@ -46,12 +52,12 @@ const POOL = 64;
 let bufA = new Float64Array(POOL * 4);
 let bufB = new Float64Array(POOL * 4);
 
-type Counted = { queryInto?: (b: Box3, out: Solid[]) => number; querySolids(b: Box3): Solid[] };
-/** All solids overlapping `b` into `scratch`; returns how many. (PhysicsWorld's counted query when it is reachable;
- *  the allocating public query otherwise.) */
+type Counted = { querySolidsInto?: (b: Box3, out: Solid[]) => number; querySolids(b: Box3): Solid[] };
+/** All solids overlapping `b` into `scratch`; returns how many. PhysicsWorld's public counted query when core has it
+ *  (`querySolidsInto`: same solids, same order, dynamic included; allocation-free); the allocating `querySolids` before. */
 function query(ctx: SimContext, b: Box3): number {
   const ph = ctx.physics as unknown as Counted;
-  if (typeof ph.queryInto === 'function') return ph.queryInto.call(ph, b, scratch);
+  if (typeof ph.querySolidsInto === 'function') return ph.querySolidsInto(b, scratch);
   const list = ph.querySolids(b);
   for (let i = 0; i < list.length; i++) scratch[i] = list[i];
   return list.length;
@@ -106,22 +112,21 @@ function subtractRect(src: Float64Array, n: number, dst: Float64Array, c0: numbe
   return outN;
 }
 
-/** Drop every rectangle that lies wholly inside the disc (cx, cz, rad); returns the new count. */
-function subtractDisc(src: Float64Array, n: number, dst: Float64Array, cx: number, cz: number, rad: number): number {
-  let m = 0;
-  const r2 = rad * rad;
-  for (let i = 0; i < n; i++) {
-    const a0 = src[i * 4], a1 = src[i * 4 + 1], b0 = src[i * 4 + 2], b1 = src[i * 4 + 3];
-    const fx = Math.max(Math.abs(a0 - cx), Math.abs(a1 - cx));
-    const fz = Math.max(Math.abs(b0 - cz), Math.abs(b1 - cz));
-    if (fx * fx + fz * fz <= r2 + 1e-9) continue; // its farthest corner is inside: covered
-    dst[m * 4] = a0;
-    dst[m * 4 + 1] = a1;
-    dst[m * 4 + 2] = b0;
-    dst[m * 4 + 3] = b1;
-    m++;
-  }
-  return m;
+/** A cylinder's radius as physics uses it: the smaller half-width of its box (solidOverlaps). */
+function discR(q: Box3): number {
+  return Math.min(q.max.x - q.min.x, q.max.z - q.min.z) / 2;
+}
+
+/** Does the disc (cx, cz, r) meet the square's interior? (physics' own test: the closest point strictly inside) */
+function discMeets(cx: number, cz: number, r: number, x0: number, x1: number, z0: number, z1: number): boolean {
+  const px = Math.max(x0, Math.min(cx, x1));
+  const pz = Math.max(z0, Math.min(cz, z1));
+  return (px - cx) ** 2 + (pz - cz) ** 2 < r * r;
+}
+
+/** A top no actor may stand on (shared kinematics' trunk / ward tags, and core's `slideTop` flag, read structurally). */
+function unstandable(s: Solid): boolean {
+  return isUnstandableTop(s) || (s as { slideTop?: boolean }).slideTop === true;
 }
 
 /** RULE 1: what carries a body with its feet at `feet`, of this radius, body box `body` (its world bounds)? */
@@ -152,13 +157,29 @@ export function supportKind(ctx: SimContext, feet: Vec3, radius: number, body: B
       continue;
     }
     if (Math.abs(q.max.y - feet.y) > BAND) continue; // not a top at its feet
-    if (q.max.x - TOL <= sx0 || q.min.x + TOL >= sx1 || q.max.z - TOL <= sz0 || q.min.z + TOL >= sz1) continue; // does not meet the square
+    // does its top meet the square? (a cylinder: physics' disc against the square; a box: a positive-area overlap)
+    let c0: number, c1: number, d0: number, d1: number;
+    if (s.shape === 'cylinder') {
+      const cx = (q.min.x + q.max.x) / 2, cz = (q.min.z + q.max.z) / 2, r = discR(q);
+      if (!discMeets(cx, cz, r, sx0, sx1, sz0, sz1)) continue;
+      // it covers only its INSCRIBED square (side r√2): every cover is a rectangle, the subtraction exact and
+      // order-independent, never claiming more than the disc holds
+      const h = r / Math.SQRT2;
+      c0 = cx - h;
+      c1 = cx + h;
+      d0 = cz - h;
+      d1 = cz + h;
+    } else {
+      if (q.max.x - TOL <= sx0 || q.min.x + TOL >= sx1 || q.max.z - TOL <= sz0 || q.min.z + TOL >= sz1) continue;
+      c0 = q.min.x;
+      c1 = q.max.x;
+      d0 = q.min.z;
+      d1 = q.max.z;
+    }
+    if (unstandable(s)) return 'none'; // a trunk, a ward, a slideTop cap under the square: never support
     tops++;
     if (rem === 0) continue;
-    const m =
-      s.shape === 'cylinder'
-        ? subtractDisc(src, rem, dst, (q.min.x + q.max.x) / 2, (q.min.z + q.max.z) / 2, (q.max.x - q.min.x) / 2)
-        : subtractRect(src, rem, dst, q.min.x, q.max.x, q.min.z, q.max.z);
+    const m = subtractRect(src, rem, dst, c0, c1, d0, d1);
     if (m < 0) return 'none';
     rem = m;
     const t = src;
@@ -199,6 +220,10 @@ export class WorldStamp {
   mark(ctx: SimContext): void {
     this.version = ctx.physics.dynamicVersion();
     this.count = ctx.level.solids.length;
+  }
+  /** Has the LEVEL's solid list changed since the mark (a solid added or removed: never re-marked without an update)? */
+  solidsChanged(ctx: SimContext): boolean {
+    return ctx.level.solids.length !== this.count;
   }
   /** Has the world changed since the mark (or was it never marked)? */
   changed(ctx: SimContext): boolean {

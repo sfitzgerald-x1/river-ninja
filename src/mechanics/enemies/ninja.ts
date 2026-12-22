@@ -22,7 +22,7 @@ import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from '
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
 import { CorpseHold } from '../shared/corpse';
-import { bodyFree, SupportCache, WorldStamp } from '../shared/support';
+import { SupportCache, WorldStamp } from '../shared/support';
 import { slashReach, swipeReach, TACTICS } from './tactics';
 import { groundTopY, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel } from './steer';
 
@@ -1304,9 +1304,10 @@ export class NinjaActor implements EnemyActor {
     // grounded in the world as it is now
     const wc = ctx ?? (this.squad.lastContext as SimContext | null);
     if (wc && this.world.changed(wc)) {
-      // a change the body is untouched by (still exactly supported, its box free) is not visible in it: re-mark, no update;
-      // one it is touched by takes one full update at any distance
-      if (this.grounded && this.staticSupport(wc) && bodyFree(wc, this.bounds())) this.world.mark(wc);
+      // a DYNAMIC-only change that does not touch the body (still exactly supported — which refuses any dynamic solid
+      // within TOUCH of it — so no moving solid can push it) is not visible in it: re-mark, no update. A solid ADDED to
+      // the level, or a change that touches it, takes one full update at any distance.
+      if (!this.world.solidsChanged(wc) && this.grounded && this.staticSupport(wc)) this.world.mark(wc);
       else return false;
     }
     if (ctx) this.squad.observe(ctx); // (core passes the step's context: ONE group read per step for the squad)
@@ -1326,6 +1327,11 @@ export class NinjaActor implements EnemyActor {
       this.heldTick(ctx);
       return 'hold';
     }
+    // a cell RELEASED this step (held at its last decision, not now): every member updates this step — the release is
+    // never a frame its untouched mates skip
+    if (ctx && this.squad.releasedNow(ctx)) return false;
+    // ONE RULE for every skipped update (the Lead's): no distance sleep either unless it is exactly supported
+    if (!c || !this.grounded || !this.staticSupport(c)) return false;
     return true;
   }
   /** SQUAD HOLD (HoldMember): at rest with an empty detection meter and no other body close enough to touch it. */

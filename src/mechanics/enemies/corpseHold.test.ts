@@ -226,3 +226,15 @@ describe('RULE 1 for a CORPSE: settled only when wholly carried by static ground
     expectSame(r);
   });
 });
+
+describe('the reviewer\'s read of 94fe7cf8: a corpse on a 0.60 / 0.36 cylinder', () => {
+  it('is never held (physics\' radius is 0.36), identical in all three modes', () => {
+    const cyl = { id: 9974, box: box3(-0.6, 0, -0.36, 0.6, 4, 0.36), material: 'wood', shape: 'cylinder' } as unknown as Solid;
+    const make = () => ({ spawns: [spawn(4777, at(0, 4, 0), PI, { groupId: 394 })], level: wideFlat([cyl]), player: at(0, 0, 30) });
+    const r = runThree(make, 300, (i, w) => {
+      if (i === 5) kill(w, 4777, 'swipe');
+    });
+    expect(r.held).toBe(0);
+    expectSame(r, false);
+  });
+});

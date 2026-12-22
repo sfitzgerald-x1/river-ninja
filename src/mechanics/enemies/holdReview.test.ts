@@ -12,7 +12,7 @@ import { box3 } from '../../core/math';
 import { Shuriken } from '../combat/shuriken';
 import { NinjaActor } from './index';
 import type { World } from './testkit';
-import { at, flatLevel, setup, setupActivated, spawn, wideFlat } from './testkit';
+import { at, flatLevel, setup, setupActivated, spawn, trackUpdates, wideFlat } from './testkit';
 import { buildJourney } from '../../world/ascent/journey';
 import { Sim } from '../../core/sim';
 import { components } from '../../game/registry';
@@ -365,5 +365,61 @@ describe('RULE 2: a member does not sleep by distance across a change of the wor
     expect(ys.full[300], 'it fell (full rate)').toBeLessThan(0.5);
     expect(ys.thin, 'activation, hold off: the same height every tick').toEqual(ys.full);
     expect(ys.held, 'activation, hold on: the same height every tick').toEqual(ys.full);
+  });
+});
+
+describe('the reviewer\'s read of 94fe7cf8 (five points)', () => {
+  it('a 0.60 / 0.36 cylinder (physics\' radius 0.36): a blade on it is never held, identical to both controls', () => {
+    const cyl = [{ id: 9970, box: box3(-0.6, 0, -0.36, 0.6, 4, 0.36), material: 'wood', shape: 'cylinder' }] as unknown as Solid[];
+    const make = () => ({ spawns: [spawn(4771, at(0, 4, 0), PI, { groupId: 390 })], level: wideFlat(cyl), player: at(0, 0, 40) });
+    const r = runThree(make, 240, () => {}, 390);
+    expect(r.heldSteps).toBe(0);
+    expectSame(r);
+  });
+  it('an 8 mm STATIC slab added under a held blade: it is moved on the same tick in all three modes', () => {
+    const make = () => ({ spawns: [spawn(4772, at(0, 0, 0), PI, { groupId: 391 }), spawn(4773, at(4, 0, 0), PI, { groupId: 391 })], level: wideFlat(), player: at(0, 0, 40) });
+    const r = runThree(make, 300, (i, w) => {
+      if (i === 235) w.sim.physics.addSolid({ id: 9971, box: box3(-1, 0, -1, 1, 0.008, 1), material: 'stone' } as Solid); // (a top within the band under the whole square)
+    }, 391);
+    expect(r.heldBy[234], 'held before the addition').toBeGreaterThan(0);
+    expectSame(r);
+  });
+  it('the half-over-lip blade at 130 m: no distance sleep either (not supported) — its position every tick equals full rate', () => {
+    const slab = [{ id: 9972, box: box3(-3, 0, -3, 3, 4, 3), material: 'stone' }] as unknown as Solid[];
+    const ys: Record<string, string[]> = {};
+    const upd: Record<string, number> = {};
+    for (const mode of ['full', 'on'] as const) {
+      const sp = [spawn(4774, at(3.0, 4, 0), PI, { groupId: 392 })];
+      const w = mode === 'full' ? setup(sp, at(0, 0, 130), wideFlat(slab)) : setupActivated(sp, at(0, 0, 130), wideFlat(slab));
+      const tr = trackUpdates(w);
+      const out: string[] = [];
+      for (let i = 0; i < 400; i++) {
+        w.player.health.invuln = 5;
+        w.step(emptyInput());
+        out.push(JSON.stringify([w.ninjas[0].pos, w.ninjas[0].view().animTime]));
+      }
+      ys[mode] = out;
+      upd[mode] = tr.get(4774)!.updated.filter(Boolean).length;
+    }
+    expect(upd.on, 'updated every step (never asleep by distance)').toBe(400);
+    expect(ys.on).toEqual(ys.full);
+  });
+  it('a dynamic push breaks a held squad at 130 m: its UNTOUCHED mate\'s published clock on the change frame equals full rate', () => {
+    const rows: Record<string, string[]> = {};
+    for (const mode of ['full', 'held'] as const) {
+      const sp = [spawn(4775, at(0, 0, 0), PI, { groupId: 393 }), spawn(4776, at(6, 0, 0), PI, { groupId: 393 })];
+      const w = mode === 'full' ? setup(sp, at(0, 0, 130), wideFlat()) : setupActivated(sp, at(0, 0, 130), wideFlat());
+      const out: string[] = [];
+      for (let i = 0; i < 300; i++) {
+        w.player.health.invuln = 5;
+        if (i === 235) w.sim.physics.setDynamicSolids([{ id: 9973, box: box3(-1, 0, 0.3, 1, 2, 0.6), material: 'wood' } as Solid]); // pushes 4775 only
+        w.step(emptyInput());
+        const m = w.ninjas.find((n) => n.id === 4776)!;
+        out.push(JSON.stringify([m.pos, m.view().animTime, m.debug().awareness]));
+      }
+      rows[mode] = out;
+    }
+    expect(rows.held[234], 'the frame before').toBe(rows.full[234]);
+    expect(rows.held[235], 'the change frame').toBe(rows.full[235]);
   });
 });

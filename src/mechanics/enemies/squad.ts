@@ -66,16 +66,29 @@ export class Squad {
    */
   holdNow(ctx: SimContext): boolean {
     if (ctx.time === this.heldAt) return this.heldVal;
+    this.prevDecision = this.decision;
     this.heldAt = ctx.time;
     // the step's context for every member's holdReady / heldTick (whichever class asks first): `lastContext` is THIS step's
     this.observe(ctx);
     this.heldVal = this.computeHeld(ctx);
+    this.decision = this.heldVal;
     if (!this.heldVal) this.wakeBox = null;
     else this.heldSteps++;
     // (the decision advances nobody's clocks: each member that the Sim skips runs its OWN held tick, from its own
     // canSleep, once per step — never a mate's)
     return this.heldVal;
   }
+  /** Was the cell held at its previous step's decision and is it not held now (released this step)? Members asked
+   *  after a mate's wake() in this step see it too. */
+  releasedNow(ctx: SimContext): boolean {
+    if (ctx.time !== this.heldAt) {
+      // not decided yet this step (no member was ready to ask): the last decision is the previous step's
+      return false;
+    }
+    return this.prevDecision && !this.heldVal;
+  }
+  private decision = false;
+  private prevDecision = false;
   /** Wake the cell now (a member was hit or touched, an alarm): no member is held again before the next step's test. */
   wake(): void {
     this.wakeBox = null;
