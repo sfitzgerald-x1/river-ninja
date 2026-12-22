@@ -17,7 +17,8 @@
 //     `notice`, again every REALERT_S so hiding doesn't help. Only if a further STALL_OPEN_S passes in which no member
 //     starts an attack or is hit, AND no counted member stands on floor connected to his, does the gate open. (A heavy
 //     that returns to his post, or an ambusher that never rises, can be walked up to and killed: he keeps it shut.)
-//     The clocks pause while he is dead or outside the court, and restart when he respawns.
+//     The clocks pause while he is dead or outside the court, and restart when he respawns. The last one also pauses while a
+//     counted member is WITHDRAWN for want of a place to reach him: resting where they can't come never opens a gate.
 //
 // Bars are `slideTop` (nobody stands on one; a drawbridge's `bar` boxes are its raised deck, so it carries the flag exactly
 // while raised) and tagged 'gate' with no `group`: the player's stuck-recovery never crosses one, and no fort claims it.
@@ -387,7 +388,7 @@ export class BarredGates {
       if (g.stall < STALL_ALERT_S - EPS) return false;
       g.idle = 0;
       g.sinceAlert = Infinity;
-    } else g.idle += dt;
+    } else if (!holders.some((a) => (a as Alertable).withdrawn?.())) g.idle += dt; // (withdrawn for want of a place: he steps out, they rise)
     g.sinceAlert += dt;
     if (g.sinceAlert >= REALERT_S - EPS) {
       g.sinceAlert = 0;
@@ -416,7 +417,11 @@ export class BarredGates {
 }
 
 /** The mechanics' EnemyActor.notice (every enemy class has it): 'group' = a squadmate's shout, alert at once. */
-type Alertable = Actor & { notice?(ctx: SimContext, at: Vec3, reason: 'group'): void };
+type Alertable = Actor & {
+  notice?(ctx: SimContext, at: Vec3, reason: 'group'): void;
+  /** A white assassin of a court that has withdrawn only because no place lets it reach the player (src/mechanics/phantom). */
+  withdrawn?(): boolean;
+};
 
 /** A 10 cm cube at the middle of the body: inside a solid only when the body is well into it, never from brushing a wall. */
 function midBody(a: Actor): Box3 {
