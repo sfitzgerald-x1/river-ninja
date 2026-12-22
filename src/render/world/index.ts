@@ -24,6 +24,7 @@ import { isPortalPost } from './portal';
 import { SwingGate } from './gate';
 import { CourtBars } from './palaceGates';
 import { forecourt, paving } from './forecourt';
+import { drillYard } from './drillYard';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
@@ -357,6 +358,12 @@ export class InkWorldRenderer implements WorldRenderer {
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events, () => plainInstances ??= instanceWash());
     if (this.rites) for (const bell of this.rites.bells.values()) this.cover.push(...bell.roofs);
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
+    const yard = drillYard(level.solids, terrain);
+    if (yard) {
+      this.root.add(yard.mesh);
+      this.rubble.push(yard.mesh);
+      this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
+    }
     if(patio) {
       const fittings=patio.art.mesh(formMaterial!);
       fittings.receiveShadow=fittings.castShadow=true;
