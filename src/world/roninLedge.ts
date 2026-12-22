@@ -14,6 +14,7 @@
 // NOTHING ELSE CHANGES, no id either: the stones take ids nobody uses (cleared rocks' and trees'), and stand in the list before
 // the legs' late pieces, which are last (`LegStructures.late`). The fort, its court, the seal and the waterfall are not touched.
 // Placed in `buildJourney` right before those (and so before the stretch).
+import { RONIN_ROOF } from './ascent/roninRoof';
 import type { Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
 import { RELIEF_OF } from './ascent/build';
@@ -115,6 +116,9 @@ export function closeRoninLedge(level: Level): void {
 
   // THE STONES, over the ground under them, their feet buried; where two meet their tops differ (no two faces in one plane)
   const caps: number[] = [];
+  // (the gatehouse roof's two stones, `ascent/roninRoof.ts`, take the first two unused ids before this step: where they are not built, those two stay
+  // free, so that no stone here is numbered by the other step's switch)
+  let kept = level.solids.some((s) => s.tag === RONIN_ROOF.tag) ? 0 : 2;
   let free = 0;
   const most = Math.max(...used);
   const w = R.stone.half;
@@ -128,7 +132,7 @@ export function closeRoninLedge(level: Level): void {
         hi = Math.max(hi, y);
       }
     do free++;
-    while (used.has(free));
+    while (used.has(free) || kept-- > 0);
     if (free >= most) throw new Error('the Ronin ledge: no unused solid id left for a stone');
     level.solids.push({ leg: 3, id: free, box: { min: { x: x0, y: lo - 1.5, z: z0 }, max: { x: x1, y: hi + R.stone.over + 0.03 * (caps.length % 3), z: z1 } }, material: 'rock', tag: R.stone.tag, slideTop: true });
     caps.push(free);

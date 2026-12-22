@@ -36,6 +36,24 @@ const PINNED = [1, 2, 3].filter((q) => !ASKED.length || ASKED.includes(q));
 const R = RONIN_LEDGE;
 /** the motor's walk limit (`forestGround.ts` on the stretch: `realStandable`) */
 const WALK = 50.74;
+/** THE RIDGE's 53 STONES by their footprints [x0, z0, x1, z1], written down here and not read from the build (Sol on #503): the falls come from the built
+ *  stones, so one that moved or vanished would only be one fewer to try. South to north along the ridge, then the rock west of the fall */
+const STONES: [number, number, number, number][] = [
+  [69.28, 469.27, 70.72, 472], [69.28, 472, 70.72, 474], [69.28, 474, 70.72, 476], [69.28, 476, 70.72, 478], [69.28, 478, 70.72, 480],
+  [69.68, 479.67, 71.12, 481.12], [70.28, 480.27, 71.72, 481.73], [70.88, 480.88, 72.32, 482.33], [71.28, 482, 72.72, 484], [71.28, 484, 72.72, 486],
+  [71.28, 486, 72.72, 488], [71.28, 488, 72.72, 490], [71.28, 490, 72.72, 492], [71.28, 492, 72.72, 494], [70.88, 493.67, 72.32, 495.12],
+  [70.28, 494.27, 71.72, 495.73], [68.28, 494.77, 69.72, 496.23], [69.68, 494.88, 71.12, 496.33], [69.28, 496, 70.72, 498], [69.28, 498, 70.72, 500],
+  [69.28, 500, 70.72, 502], [69.28, 502, 70.72, 504], [68.88, 503.67, 70.32, 505.12], [68.28, 504.27, 69.72, 505.73], [67.68, 504.88, 69.12, 506.33],
+  [67.28, 506, 68.72, 508], [67.28, 508, 68.72, 510], [67.28, 510, 68.72, 512], [67.28, 512, 68.72, 514], [67.68, 513.67, 69.12, 515.12],
+  [68.28, 514.27, 69.72, 515.73], [68.88, 514.88, 70.32, 516.33], [69.28, 516, 70.72, 518], [69.28, 518, 70.72, 520], [69.28, 520, 70.72, 522],
+  [69.28, 522, 70.72, 524], [69.28, 524, 70.72, 526], [69.28, 526, 70.72, 528], [69.28, 528, 70.72, 530], [69.28, 530, 70.72, 532],
+  [69.28, 532, 70.72, 534], [69.28, 534, 70.72, 536], [69.28, 536, 70.72, 538], [69.28, 538, 70.72, 540], [53.27, 539.27, 56, 540.73],
+  [56, 539.27, 58, 540.73], [58, 539.27, 60, 540.73], [60, 539.27, 62, 540.73], [62, 539.27, 64, 540.73], [64, 539.27, 66, 540.73],
+  [66, 539.27, 68, 540.73], [68, 539.27, 70, 540.73], [70, 539.27, 72.72, 540.73],
+];
+/** seeds 6, 7 and 12 have a natural hill against the rock, and one stone more, in the hollow it makes */
+const HILL_STONE: [number, number, number, number] = [54.52, 536.27, 55.98, 537.73];
+const HILL_SEEDS = [6, 7, 12];
 const BODY = 0.35;
 /** what the step takes away: [rocks and trees that are solids, plants and stones that are only drawn] */
 const REMOVED: Record<number, [number, number]> = { 1: [1, 160], 2: [0, 143], 3: [0, 141], 100: [1, 122] };
@@ -99,6 +117,13 @@ describe("the ledge outside the Ronin's fort is closed", () => {
       const K = R.rock;
       const mine = new Set(rec.caps);
       const caps = on.solids.filter((s) => mine.has(s.id)).map((s) => s.box);
+      const feet = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => [b.min.x, b.min.z, b.max.x, b.max.z].map((v) => v.toFixed(2)).join(' ');
+      const listed = [...STONES, ...(HILL_SEEDS.includes(seed) ? [HILL_STONE] : [])];
+      // (to the centimetre: some edges lie on a half one)
+      const same = (q: readonly number[], b: { min: { x: number; z: number }; max: { x: number; z: number } }) => [b.min.x, b.min.z, b.max.x, b.max.z].every((v, k) => Math.abs(v - q[k]) < 0.0101);
+      expect(listed.filter((q) => caps.filter((b) => same(q, b)).length !== 1), 'listed, but no stone stands there').toEqual([]);
+      expect(caps.filter((b) => listed.filter((q) => same(q, b)).length !== 1).map(feet), 'a stone that is not listed').toEqual([]);
+      expect(rec.caps.length, 'the stones the step laid').toBe(listed.length);
       const top = Math.max(...caps.map((c) => c.max.y));
       // (1) NOWHERE TO STAND, every 6 cm: the ridge from half a metre in (its first row rises out of the open hillside, 63 m), and the
       // rock west of the fall to its north foot (natural ground from there on)
@@ -176,21 +201,42 @@ describe("the ledge outside the Ronin's fort is closed", () => {
       // body stuck 3 m and more from every stone of the ridge is not theirs: each is printed with its place. Seed 1 has one, beside the west
       // post of the Ronin's seal, (33, 61.5, 541), 20 m from the ridge, put back onto its lintel: with a solid beside him it is not bare ground to the kit)
       const from = on.checkpoints.map((c) => c.pos).filter((q) => q.z < 480).sort((a, b) => b.z - a.z)[0];
-      const others = new Set<string>();
+      // WHICH STONE HE HIT, by the physics' own record: the solid that stopped him first after each start, itself (`capStop`), not one that lies beside it
+      const first = new Map<number, number>();
+      let fresh = false;
+      const respawn = p.respawn.bind(p);
+      p.respawn = ((...a: Parameters<typeof respawn>) => ((fresh = true), respawn(...a))) as typeof p.respawn;
+      const move = sim.physics.moveAndCollide.bind(sim.physics);
+      sim.physics.moveAndCollide = (body, dt, opts) => {
+        const c = move(body, dt, opts);
+        if (fresh && c.capStop && body.pos === p.pos) (fresh = false), first.set(c.capStop.id, (first.get(c.capStop.id) ?? 0) + 1);
+        return c;
+      };
+      const others: string[] = [];
+      // (a zone's return, over water, is no return of a stone's: the kit asks `ok` about it at once)
+      let zone = false;
+      sim.events.on('playerReturned', (e) => void (zone = e.reason !== 'unstuck'));
       const byTheRidge = (q: { x: number; y: number; z: number }) => {
         const near = caps.some((c) => Math.hypot(Math.max(c.min.x - q.x, q.x - c.max.x, 0), Math.max(c.min.z - q.z, q.z - c.max.z, 0)) < 3);
-        if (!near) others.add(`(${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`);
+        if (!near && !zone) others.push(`(${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`);
+        zone = false;
         return near;
       };
-      const on4 = capDrops(sim, p, caps, seed === 1 ? 5 : 2, inside, { grid: 1.2, back: { from, ok: (q, stuck) => (q.z < 500 && q.y < 60) || !byTheRidge(stuck) } });
+      const on4 = capDrops(sim, p, caps, seed === 1 ? 5 : 2, inside, { grid: 1.2, back: { from, ok: (q, stuck) => { const own = byTheRidge(stuck); return !own || (q.z < 500 && q.y < 60); } } });
       for (const f of on4.faults) note(f);
-      for (const e of [...on4.elsewhere, ...[...others].map((q) => `${q}, 3 m and more from the ridge, put back`)]) console.log(`RONIN ELSEWHERE seed ${seed}: ${e}`);
+      for (const e of [...on4.elsewhere, ...others.map((q) => `${q}, 3 m and more from the ridge, put back`)]) console.log(`RONIN ELSEWHERE seed ${seed}: ${e}`);
       // (Sol on #503: every single stone hit itself, not a neighbour for it: `capDrops` fails the row and names a stone that is not)
-      const least = on4.pieces.reduce((m, q) => (q.hits < m.hits ? q : m));
+      const stones = on.solids.filter((q) => mine.has(q.id)).map((q) => ({ box: q.box, hits: first.get(q.id) ?? 0 }));
+      const least = stones.reduce((m, q) => (q.hits < m.hits ? q : m));
+      expect(stones.filter((q) => !q.hits).map((q) => feet(q.box)), 'stones nothing hit').toEqual([]);
       expect(on4.pieces.length, 'stones in the row').toBe(caps.length);
+      // (Sol on #503: a return is sorted by its distance from the ridge first; 3 m and more from every stone it is printed, and nothing else. What is left
+      // belongs to the ridge's own stones: none, so they get no allowance)
+      const own = on4.pieces.reduce((n, q) => n + q.returns, 0) - others.length;
+      expect(own, "returns that belong to the ridge's own stones").toBe(0);
       expect(least.hits, 'the stone hit least').toBeGreaterThan(0);
       expect(on4.covered, 'no stone of the ridge is out of reach from above').toEqual([]);
-      console.log(`RONIN HITS seed ${seed}: ${on4.pieces.length} stones, each hit itself; the least ${least.hits} times, the one at (${((least.box.min.x + least.box.max.x) / 2).toFixed(1)}, ${least.box.max.y.toFixed(1)}, ${((least.box.min.z + least.box.max.z) / 2).toFixed(1)})`);
+      console.log(`RONIN HITS seed ${seed}: ${stones.length} stones as listed, each hit itself (the solid that stopped him first); the least ${least.hits} times, the one at (${((least.box.min.x + least.box.max.x) / 2).toFixed(1)}, ${least.box.max.y.toFixed(1)}, ${((least.box.min.z + least.box.max.z) / 2).toFixed(1)})`);
       console.log(`RONIN STONES seed ${seed}: ${on4.drops} drops, ${on4.touched} touched, ${on4.moves} moves after it, ${on4.doubles} double jumps, put back ${on4.rescued} times (after ${on4.longest} ticks at most), ${on4.footholds.length} footholds, ${on4.unplaced} with no clear start, never less than ${on4.clearance.toFixed(2)} m over a stone; highest ${on4.highest.toFixed(1)}; the highest place he came to rest (${on4.rest.x.toFixed(1)}, ${on4.rest.y.toFixed(1)}, ${on4.rest.z.toFixed(1)}); ${on4.faults.length} faults`);
       // (5) THE HILLTOPS he could stand on beside the rock, east of the river and south of the ridge, up to 0.9 m under the crest's end (seed 7:
       // (52, 72.9, 536)): named by the lead, NOT REACHED
