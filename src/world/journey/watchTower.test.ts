@@ -6,6 +6,7 @@ import { Sim } from '../../core/sim';
 import { prepareNav } from '../../mechanics/enemies';
 import { setupReal, spawn } from '../../mechanics/enemies/testkit';
 import { createPlayer } from '../../mechanics/player';
+import { phaseKit } from '../../mechanics/player/jumpkit';
 import { inp } from '../../mechanics/player/testkit';
 import { deliverHit, makeHit } from '../../mechanics/shared/damage';
 import { NINJA } from '../../mechanics/shared/tuning';
@@ -44,9 +45,9 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
     const ground = (x: number, z: number) => world.groundHeight(x, z).y;
 
     /** a player standing at a spot, everything he may suffer counted */
-    const stand = (p0: Vec3, yaw: number) => {
+    const stand = (p0: Vec3, yaw: number, combat?: Parameters<typeof createPlayer>[0]['combat']) => {
       const sim = new Sim(on);
-      const p = createPlayer({ spawn: p0, yaw, autoRespawn: false });
+      const p = createPlayer({ spawn: p0, yaw, autoRespawn: false, combat });
       sim.add(p);
       const seen = { back: 0, died: false };
       sim.events.on('playerReturned', () => { seen.back++; });
@@ -71,7 +72,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       const lost = missing(without.solids, on.solids);
       const gained = missing(on.solids, without.solids).filter((q) => !isWatch(q));
       console.log(`WATCH 1 seed ${seed}: adds ${own.length} solids ${count(own.map((q) => q.tag))}; else gone ${count(lost.map((q) => q.tag))}, new ${count(gained.map((q) => q.tag))}`);
-      expect(own.length).toBeLessThanOrEqual(215);
+      expect(own.length).toBeLessThanOrEqual(220);
       const stone = (q: Solid) => q.tag === 'stepping-stone';
       expect(lost.filter((q) => q.tag !== 'trunk' && !(stone(q) && Math.abs(mid(q)[1] - 296) < 0.01))).toEqual([]);
       expect(gained.filter((q) => q.tag !== 'trunk' && !(stone(q) && Math.abs(mid(q)[1] - WATCH.stones.z) < 1.3))).toEqual([]);
@@ -113,7 +114,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       // (where the stair arrives: the room between the high pieces on either side)
       const high = caps.filter((q) => q.box.max.y > Y + F.top + 0.1 && off({ x: mid(q)[0], z: mid(q)[1] }) < F.r + 0.2);
       const side = (from: number, to: number) => high.filter((q) => { const a = (Math.atan2(mid(q)[0] - C.x, mid(q)[1] - C.z) * 180) / Math.PI; return (a + 360) % 360 > from && (a + 360) % 360 < to; });
-      const door = Math.min(...side(140, 160).flatMap((p) => side(170, 190).map((q) => Math.hypot(mid(p)[0] - mid(q)[0], mid(p)[1] - mid(q)[1]) - wide(p) / 2 - wide(q) / 2)));
+      const door = Math.min(...side(80, 98).flatMap((p) => side(116, 130).map((q) => Math.hypot(mid(p)[0] - mid(q)[0], mid(p)[1] - mid(q)[1]) - wide(p) / 2 - wide(q) / 2)));
       const [fx, fz] = watchAt(57.5, 5.8);
       console.log(`WATCH 2 seed ${seed}: ${caps.length} caps, the widest ${widest.toFixed(2)} m; the highest step ${rise.toFixed(3)} m; the first tread ${(Y + tops[1] - world.terrainHeight(fx, fz)).toFixed(2)} m over the ground; the way in on top ${door.toFixed(2)} m`);
       expect(rise).toBeLessThanOrEqual(0.27);
@@ -122,8 +123,8 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
 
     // ---------------------------------------------------------------------------------------------- 3
     // up: past the foot, round the stair, in through the wall's gap, to the middle of the top floor
-    const round = watchRing(66, -194, 5.8, 0.8).map((a) => watchAt(a, 5.8));
-    const up: XZ[] = [...round, watchAt(164.5, 4.4), watchAt(166, 3), [C.x, C.z]];
+    const round = watchRing(66, -257, 5.8, 0.8).map((a) => watchAt(a, 5.8));
+    const up: XZ[] = [...round, watchAt(103.2, 4.4), watchAt(104.7, 3), [C.x, C.z]];
     const climb = (way: readonly XZ[], from: Vec3, sprint: boolean, rng: Rng, arrived: (p: Vec3) => boolean) => {
       const s = stand(from, yawTo(from, way[0]));
       let i = 0;
@@ -143,7 +144,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
           let hurt = 0;
           const where: string[] = [];
           for (let k = 0; k < 60; k++) {
-            const [x, z] = dir === 'up' ? watchAt(rng.range(76, 82), rng.range(5.3, 6.3)) : [C.x + rng.range(-1.5, 1.5), C.z + rng.range(-1.5, 1.5)];
+            const [x, z] = dir === 'up' ? watchAt(rng.range(72, 78), rng.range(5.3, 6.3)) : [C.x + rng.range(-1.5, 1.5), C.z + rng.range(-1.5, 1.5)];
             const r = dir === 'up'
               ? climb(up, { x, y: ground(x, z) + 0.02, z }, sprint, rng, (p) => p.y > Y + F.top - 0.1 && off(p) < 1.2)
               : climb([...up].reverse().slice(1), { x, y: Y + F.top + 0.02, z }, sprint, rng, (p) => Math.hypot(p.x - round[0][0], p.z - round[0][1]) < 1.4 && p.y < world.terrainHeight(p.x, p.z) + 0.6);
@@ -187,13 +188,13 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
     };
     it('a body has room: the stair at least 2.2 m clear, each floor at least 8 m', () => {
       const T = watchTreads();
-      // (where the measure is exact: near an axis or a diagonal. Counted from the ground: treads 12, 19 and 36;
-      // and halfway from 3 to 4, 12 to 13, 35 to 36)
-      const middles = [11, 18, 35].map((i) => T[i].a);
-      const between = [2, 11, 34].map((i) => (T[i].a + T[i + 1].a) / 2);
+      // (where the measure is exact: near an axis or a diagonal. Counted from the ground: treads 12, 19, 36 and 44;
+      // and halfway from 3 to 4, 12 to 13, 35 to 36, 44 to 45)
+      const middles = [11, 18, 35, 43].map((i) => T[i].a);
+      const between = [2, 11, 34, 43].map((i) => (T[i].a + T[i + 1].a) / 2);
       const stair = [...middles, ...between].map(clearWidth);
       const floors = [F.low, F.top].flatMap((h) => [[1, 0], [0, 1]].map(([dx, dz]) => push(C.x, Y + h, C.z, dx, dz) + push(C.x, Y + h, C.z, -dx, -dz) + 2 * R));
-      console.log(`WATCH 3 seed ${seed}: clear width of the stair ${[...middles, ...between].map((a, i) => `${stair[i].toFixed(2)} at ${a.toFixed(1)}°`).join(', ')} (the first three at a tread's middle, the others between two); of the floors ${floors.map((w) => w.toFixed(2)).join(', ')} m`);
+      console.log(`WATCH 3 seed ${seed}: clear width of the stair ${[...middles, ...between].map((a, i) => `${stair[i].toFixed(2)} at ${a.toFixed(1)}°`).join(', ')} (the first ${middles.length} at a tread's middle, the others between two); of the floors ${floors.map((w) => w.toFixed(2)).join(', ')} m`);
       expect(Math.min(...stair)).toBeGreaterThanOrEqual(2.2);
       expect(Math.min(...floors)).toBeGreaterThanOrEqual(8);
     });
@@ -306,9 +307,9 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       const rows: [string, number, readonly number[]][] = [
         ['the low parapet', WATCH.wall.at, [-86, -75, -70, -55, -13.5]],
         ['the battlements', WATCH.wall.at, [-88, -76, -64, -50, -36, -22, -12]],
-        ['the wall', WATCH.wall.at, [0, 20, 36, 140, 190, 220, 250]],
-        ['the stump', WATCH.wall.at, [46, 60, 75, 90, 105, 120]],
-        ['the rail', WATCH.rail.at, [50, 20, -10, -45, -75, -110, -150, -190]],
+        ['the wall', WATCH.wall.at, [0, 20, 36, 60, 80, 220, 250]],
+        ['the stump', WATCH.wall.at, [126, 140, 155, 170, 185, 200]],
+        ['the rail', WATCH.rail.at, [50, 20, -10, -45, -75, -110, -150, -190, -235]],
       ];
       const bad: string[] = [];
       for (const [name, at, headings] of rows) {
@@ -323,7 +324,8 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
               tries++;
               const [x, z] = watchAt(a, at);
               // (the highest piece here, or on the low parapet the highest under the top floor)
-              const near = posts.filter((q) => Math.hypot(mid(q)[0] - x, mid(q)[1] - z) < 0.5 && (name !== 'the low parapet' || q.box.max.y < Y + F.top - 1));
+              // (the outer wall's pieces stand further apart than the others: up to 0.71 m from the middle of one)
+              const near = posts.filter((q) => Math.hypot(mid(q)[0] - x, mid(q)[1] - z) < Math.max(0.5, wide(q) / 2) && (name !== 'the low parapet' || q.box.max.y < Y + F.top - 1));
               const top = Math.max(...near.map((q) => q.box.max.y));
               const s = onFloor(1, 0, 0, 0);
               const yaw = () => Math.atan2(s.p.pos.x - C.x, s.p.pos.z - C.z) + (way * Math.PI) / 2;
@@ -471,7 +473,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       const left = on.paths!.find((p) => p.id === 'gates-fork-left')!.points.map((p) => spot([p.x, p.z]));
       const crossing = on.solids.filter((q) => q.tag === 'stepping-stone' && Math.abs(mid(q)[1] - WATCH.stones.z) < 1.3 && mid(q)[0] > 58 && mid(q)[0] < 84).map((q) => spot(mid(q)));
       const rows: string[] = [];
-      for (const [name, h] of [['the low floor', 6.2], ['the top floor', 12]] as const)
+      for (const [name, h] of [['the low floor', F.low + 1.5], ['the top floor', F.top + 1.5]] as const)
         for (const [what, list] of [['the den', den], ['the left path', left], ['the crossing', crossing]] as const) {
           let seen = 0;
           let first = '';
@@ -480,7 +482,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
         }
       const spots: Vec3[] = [];
       for (let x = 75; x <= 95; x += 2) for (let z = 285; z <= 295; z += 2) spots.push(spot([x, z]));
-      const meadow = spots.filter((q) => eyes(12).some((e) => world.lineOfSight(e, q))).length;
+      const meadow = spots.filter((q) => eyes(F.top + 1.5).some((e) => world.lineOfSight(e, q))).length;
       console.log(`WATCH 7 seed ${seed}: ${rows.length ? rows.join('; ') : 'no line to the den, the left path or the crossing'}; the meadow from the top ${meadow} of ${spots.length}`);
       expect(spots.length).toBe(66);
       expect(rows).toEqual([]);
@@ -516,7 +518,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
     });
 
     // ---------------------------------------------------------------------------------------------- 9
-    /** the heading of `p` as the stair counts it: +60 at its foot down to −205 at its top; from there to −300 there is no stair */
+    /** the heading of `p` as the stair counts it: +60 at its foot down to −268 at its top; from there to −300 there is no stair */
     const heading = (p: { x: number; z: number }) => { const a = (Math.atan2(p.x - C.x, p.z - C.z) * 180) / Math.PI; return a > WATCH.stair.one.from ? a - 360 : a; };
     /** the same for a body between the stair's two walls, else null (the stair is solid to the ground: whoever is there is on it) */
     const stairAt = (p: Vec3) => (off(p) > F.r && off(p) < OUT && heading(p) >= WATCH.stair.two.to ? heading(p) : null);
@@ -572,7 +574,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       prepareNav(world);
       const rng = new Rng(9);
       const near = ([x, z]: XZ): XZ => { const [a, r] = [rng.range(0, 2 * Math.PI), 0.8 * Math.sqrt(rng.next())]; return [x + r * Math.sin(a), z + r * Math.cos(a)]; };
-      const foot = (): Vec3 => { const [x, z] = near(watchAt(79, 5.8)); return { x, y: ground(x, z) + 0.02, z }; };
+      const foot = (): Vec3 => { const [x, z] = near(watchAt(74, 5.8)); return { x, y: ground(x, z) + 0.02, z }; };
       const top = (): Vec3 => { const [x, z] = near([C.x, C.z]); return { x, y: Y + F.top + 0.02, z }; };
       const onTop = (p: Vec3) => p.y > Y + F.top - 0.1 && off(p) < F.r;
       const reached = (red: Vec3, him: Vec3) => Math.hypot(red.x - him.x, red.z - him.z) < 2.5 && Math.abs(red.y - him.y) < 1;
@@ -658,7 +660,7 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       const bad: string[] = [];
       let tries = 0;
       let worst = { part: Infinity, at: '' };
-      for (const i of [1, 4, 7, 10, 13, 16, one + 2, one + 5, one + 8, one + 11, one + 14, one + 17])
+      for (const i of [1, 4, 7, 10, 13, 16, one + 2, one + 5, one + 8, one + 11, one + 14, one + 17, one + 20, one + 23, one + 26, one + 29])
         for (const way of [-1, 1] as const)
           for (const sprint of [false, true]) {
             // (up from the last of these he meets the wall across the stair's end)
@@ -678,10 +680,14 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
             const yaw = yawTo(s.p.pos, watchAt(heading(s.p.pos) + way * 0.5, off(s.p.pos)));
             const start = heading(s.p.pos);
             let left = '';
+            let out = false;
             const look = () => {
               const p = s.p.pos;
               const h = heading(p);
-              const over = h >= WATCH.stair.two.to ? off(p) > WATCH.rail.at || (off(p) > F.r && p.y < Y + watchStairTop(h) - 0.6) : h > -255 && h < -210 && off(p) > F.r; // (the last: beyond the wall at its upper end)
+              // (down past the first tread he is on the ground before the stair, its upper end high beside him: that is no way off it)
+              if (h < WATCH.stair.two.to && p.y < Y + F.low) out = true;
+              if (out) return;
+              const over = h >= WATCH.stair.two.to ? off(p) > WATCH.rail.at || (off(p) > F.r && p.y < Y + watchStairTop(h) - 0.6) : h < WATCH.rail.end.a - 362 && off(p) > F.r; // (the last: beyond the wall at its upper end)
               if (over) left ||= spotOf(p);
             };
             const far = roll(s, yaw, look);
@@ -732,6 +738,195 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       expect(bad).toEqual([]);
     });
 
+    // ---------------------------------------------------------------------------------------------- 12
+    /** a body can stand here: on the meadow's side of the fence, dry, in no solid */
+    const roomAt = (x: number, z: number) => {
+      const y = world.terrainHeight(x, z);
+      return !world.waterAt(x, z) && !past({ x: 90, z: 290 }, { x, y, z }) && !world.querySolids({ min: { x: x - R, y: y + 0.1, z: z - R }, max: { x: x + R, y: y + BODY_SIZE.player.height, z: z + R } }).length;
+    };
+    it("THE FOOT: at least 2.2 m clear before the first tread, and THE REAL PLAYER gets onto it from the meadow, from the hillside and from behind the tower", () => {
+      const at = (q: Solid) => (Math.atan2(mid(q)[0] - C.x, mid(q)[1] - C.z) * 180) / Math.PI;
+      const beside = own.filter((q) => ['watch-rail', 'watch-step'].includes(q.tag!));
+      // THE WAY IN: from the outer wall's first piece to the nearest piece of the second flight's end
+      const first = beside.filter((q) => q.tag === 'watch-rail' && at(q) > 45 && at(q) < 60);
+      const upper = beside.filter((q) => at(q) > 80 && at(q) < 110);
+      expect(first.length).toBe(1);
+      const mouth = Math.min(...upper.map((q) => Math.hypot(mid(q)[0] - mid(first[0])[0], mid(q)[1] - mid(first[0])[1]) - wide(q) / 2 - wide(first[0]) / 2));
+      // THE GROUND BEFORE THE TREAD: along the stair, from the first tread's front back to what stands behind it, at every radius a body's
+      // middle can have between the tower and the outer wall. (Both fronts are round, so it is shorter close to the tower)
+      const depth = (r: number) => {
+        const on1 = (a: number) => { const [x, z] = watchAt(a, r); return upper.some((q) => Math.hypot(mid(q)[0] - x, mid(q)[1] - z) < wide(q) / 2) ? 'end' : beside.some((q) => Math.hypot(mid(q)[0] - x, mid(q)[1] - z) < wide(q) / 2) ? 'tread' : ''; };
+        let front = WATCH.stair.one.from - 2.5;
+        let a = front;
+        for (; a < 110 && on1(a) !== 'end'; a += 0.05) if (on1(a) === 'tread') front = a;
+        return ((a - front) * Math.PI * r) / 180;
+      };
+      const middle = depth(5.8);
+      const depths = Array.from({ length: 18 }, (_, i) => F.r + R + i * 0.1).map((r) => ({ r, d: depth(r) }));
+      const least = depths.reduce((m, q) => (q.d < m.d ? q : m));
+
+      const rng = new Rng(12);
+      const spot = (pick: () => XZ): XZ => {
+        for (let k = 0; k < 400; k++) { const q = pick(); if (roomAt(q[0], q[1])) return q; }
+        throw new Error('no free place to start from');
+      };
+      const headingOf = ([x, z]: XZ) => (Math.atan2(x - C.x, z - C.z) * 180) / Math.PI;
+      // (round the tower 0.9 m outside its outer wall, in at the way in, up the first flight and in from the landing)
+      const RING = OUT + 0.92;
+      const inside: XZ[] = [watchAt(74, 7.9), watchAt(71, 6.2), ...watchRing(66, -34, 5.8, 0.8).map((a) => watchAt(a, 5.8)), watchAt(-34, 4.4), watchAt(-34, 3), [C.x, C.z]];
+      const rows: string[] = [];
+      const bad: string[] = [];
+      for (const [name, pick] of [
+        ['the meadow', () => [rng.range(84, 94), rng.range(286, 298)] as const],
+        ['the +x side', () => watchAt(rng.range(82, 104), rng.range(9, 9.7))],
+        ['behind the tower', () => watchAt(rng.range(165, 200), rng.range(9, 9.5))],
+      ] as [string, () => XZ][]) {
+        let done = 0;
+        for (let k = 0; k < 10; k++) {
+          const p0 = spot(pick);
+          // (from behind, every other one goes round by the river, the rest by the hillside)
+          const byRiver = name === 'behind the tower' && k % 2 === 0;
+          const a0 = byRiver ? ((headingOf(p0) + 360) % 360) - 360 : name === 'the meadow' ? headingOf(p0) : (headingOf(p0) + 360) % 360;
+          const way = [...watchRing(a0, 74, RING, 0.8).map((a) => watchAt(a, RING)), ...inside];
+          const sprint = k % 4 > 1;
+          const r = climb(way, { x: p0[0], y: ground(...p0) + 0.02, z: p0[1] }, sprint, rng, (p) => Math.abs(p.y - Y - F.low) < 0.1 && off(p) < F.r - 0.6);
+          if (r.ok && !r.hurt) done++;
+          else bad.push(`${name}${name === 'behind the tower' ? (byRiver ? ' by the river' : ' by the hillside') : ''}, ${sprint ? 'sprinting' : 'running'} from (${p0[0].toFixed(1)}, ${p0[1].toFixed(1)}): ${r.hurt ? 'hurt ' : ''}${r.at}`);
+        }
+        rows.push(`from ${name} ${done} of 10`);
+      }
+      console.log(`WATCH 12 seed ${seed}: the foot: the way in ${mouth.toFixed(2)} m wide; before the first tread ${middle.toFixed(2)} m on the stair's middle line, the least ${least.d.toFixed(2)} m at ${least.r.toFixed(2)} m from C; onto the low floor ${rows.join(', ')}${bad.length ? `; not there: ${bad.slice(0, 4).join('; ')}` : ''}`);
+      expect(mouth).toBeGreaterThanOrEqual(2.2);
+      expect(middle).toBeGreaterThanOrEqual(2.2);
+      expect(bad).toEqual([]);
+    });
+
+    // ---------------------------------------------------------------------------------------------- 13
+    it('LEAVING THE TOP: 60 jumps off its open side, with a second jump, a dash and Phase at random: no heart lost, no rest on a gate, never held', () => {
+      const rng = new Rng(13);
+      const G = [WATCH.field, WATCH.foot];
+      const got = { meadow: 0, cliff: 0, water: 0, elsewhere: 0 };
+      const used = { second: 0, dash: 0, phase: 0 };
+      const where: string[] = [];
+      const bad: string[] = [];
+      let farthest = { d: 0, at: '' };
+      let longest = 0;
+      for (let k = 0; k < 60; k++) {
+        const a = rng.range(-84, -16);
+        const yaw = (a * Math.PI) / 180 + rng.range(-0.2, 0.2);
+        const [x, z] = watchAt(a + 180, 3);
+        const s = stand({ x, y: Y + F.top + 0.02, z }, yaw, phaseKit());
+        const from = rng.range(1, 2.6);
+        // (steps after the first jump; −1: not this time)
+        const second = rng.chance(0.5) ? rng.int(8, 45) : -1;
+        const dash = rng.chance(0.7) ? rng.int(8, 80) : -1;
+        const phase = rng.chance(0.6) ? rng.int(8, 80) : -1;
+        let returned = '';
+        s.sim.events.on('playerReturned', (e) => { returned = e.reason; });
+        let phased = false;
+        s.sim.events.on('abilityUsed', (e) => { if (e.id === 'phase') phased = true; });
+        const start = { ...s.p.pos };
+        let since = -1; // (steps since the first jump)
+        let still = 0;
+        let rest = 0;
+        let swims = false;
+        let hold: Vec3 = { ...s.p.pos };
+        let beside = 0;
+        let held = 0;
+        for (let t = 0; t < 60 * 15 && rest < 30 && !swims && !returned; t++) {
+          const p = s.p.pos;
+          const gone = (p.x - C.x) * Math.sin(yaw) + (p.z - C.z) * Math.cos(yaw);
+          const pressed: Action[] = [];
+          if (since < 0 && gone > from) { pressed.push('jump'); since = 0; }
+          else if (since >= 0) {
+            since++;
+            if (since === second) pressed.push('jump');
+            if (since === dash) pressed.push('dodge');
+            if (since === phase) pressed.push('ability3');
+          }
+          // (once he has come down he lets go of everything)
+          s.step(rest ? {} : { yaw, down: ['forward', 'sprint', ...(since >= 0 && since < 30 ? ['jump' as const] : [])], pressed });
+          if (since === second && second > 0) used.second++;
+          if (since === dash && dash > 0) used.dash++;
+          if (since < 1) continue;
+          rest = s.p.motor.grounded ? rest + 1 : 0;
+          swims = s.p.motor.mode === 'swim';
+          // HELD: off his feet, and within 0.5 m of one spot, or against the tower's side
+          if (s.p.motor.grounded || Math.hypot(p.x - hold.x, p.y - hold.y, p.z - hold.z) > 0.5) { hold = { ...p }; still = 0; } else still++;
+          beside = !s.p.motor.grounded && off(p) < OUT + R + 0.15 ? beside + 1 : 0;
+          held = Math.max(held, still, beside);
+        }
+        if (phased) used.phase++;
+        longest = Math.max(longest, held);
+        const p = s.p.pos;
+        const tag = s.p.body.groundSolid?.tag ?? (s.p.body.groundSolid ? 'a solid' : 'the ground');
+        const place = `(${p.x.toFixed(1)}, Y+${(p.y - Y).toFixed(1)}, ${p.z.toFixed(1)}) on ${tag}`;
+        const name = `jump ${k} (heading ${a.toFixed(0)}°, second ${second}, dash ${dash}, Phase ${phase})`;
+        const wet = swims || !!world.waterAt(p.x, p.z);
+        if (off(p) > farthest.d && !returned) farthest = { d: off(p), at: `(${p.x.toFixed(1)}, ${p.z.toFixed(1)})` };
+        if (returned) { got.elsewhere++; where.push(`${name}: put back (${returned})`); }
+        else if (wet && s.p.body.groundSolid === null) got.water++;
+        else if (past({ x: 90, z: 290 }, p) || p.y < Y - 6) got.cliff++;
+        else if (s.p.motor.grounded && s.p.body.groundSolid === null && off(p) > OUT && G.some((b) => p.x >= b.x0 && p.x <= b.x1 && p.z >= b.z0 && p.z <= b.z1)) got.meadow++;
+        else { got.elsewhere++; where.push(`${name}: ${place}`); }
+        if (since < 0) bad.push(`${name}: never jumped, from (${start.x.toFixed(1)}, ${start.z.toFixed(1)})`);
+        // (his hearts, not `hurt()`: being put back by the water costs none)
+        if (s.p.health.hp < s.p.health.max) bad.push(`${name}: a heart lost, ${place}`);
+        if (/^torii-(post|top)$/.test(tag)) bad.push(`${name}: at rest on a gate, ${place}`);
+        if (held * FIXED_DT > 3) bad.push(`${name}: held for ${(held * FIXED_DT).toFixed(1)} s, ${place}`);
+        if (rest < 30 && !swims && !returned) bad.push(`${name}: not down after 15 s, ${place}`);
+      }
+      console.log(`WATCH 13 seed ${seed}: 60 jumps off the top (second jumps ${used.second}, dashes pressed ${used.dash}, Phase ${used.phase}): the farthest ${farthest.d.toFixed(1)} m from C at ${farthest.at}; on the meadow ${got.meadow}, over the cliff ${got.cliff}, in the river ${got.water}, elsewhere ${got.elsewhere} ${where.slice(0, 8).join('; ')}; the longest held ${(longest * FIXED_DT).toFixed(2)} s; ${bad.length} bad ${bad.slice(0, 4).join('; ')}`);
+      expect(bad).toEqual([]);
+    });
+
+    // ---------------------------------------------------------------------------------------------- 14
+    // (a report for a person to judge: it asserts nothing)
+    it('BLIND GROUND AT THE FOOT: where archers on the two floors see him, and where he can throw at them', () => {
+      const M = WATCH.battlement;
+      const battle = watchRing(WATCH.wall.to - 360, WATCH.wall.from, WATCH.wall.at, M.every);
+      // (the battlements' low pieces stand in pairs: a gap is a pair)
+      const gaps = M.gaps.flatMap((g, i) => (i % 2 ? [] : [(battle[g] + battle[M.gaps[i + 1]]) / 2]));
+      const [run, side] = WATCH.parapet.runs;
+      const [p0, p1] = WATCH.pillar.at;
+      // (the low floor: behind the parapet on either side of the pillar that stands in it, and in the middle of the way in)
+      const posts = [
+        { name: 'the low floor', h: F.low, at: [(run[0] + p0) / 2, (p0 + p1) / 2, (run[1] + side[0]) / 2] },
+        { name: 'the upper floor', h: F.top, at: gaps },
+      ];
+      const lift = ([x, z]: XZ, y: number): Vec3 => ({ x, y, z });
+      const dist = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+      const spots: XZ[] = [];
+      for (let x = Math.ceil(C.x - OUT - 15); x <= C.x + OUT + 15; x++)
+        for (let z = Math.ceil(C.z - OUT - 15); z <= C.z + OUT + 15; z++)
+          if (off({ x, z }) > OUT && off({ x, z }) <= OUT + 15 && [WATCH.field, WATCH.foot].some((b) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) && roomAt(x, z)) spots.push([x, z]);
+      const looks = spots.map(([x, z]) => {
+        const g = world.terrainHeight(x, z);
+        const chest = { x, y: g + 1.1, z };
+        const hand = { x, y: g + 1.3, z };
+        const seen = posts.map((f) => f.at.some((a) => { const bow = lift(watchAt(a, 3.75 + 0.45), Y + f.h + 1.35); return dist(bow, chest) <= 30 && world.lineOfSight(bow, chest); }));
+        const hits = posts.map((f) => f.at.some((a) => { const him = lift(watchAt(a, 3.75), Y + f.h + 1.1); return dist(hand, him) <= 26 && world.lineOfSight(hand, him); }));
+        return { at: `(${x}, ${z})`, seen, hits };
+      });
+      const floors = posts.map((f, i) => `${f.name} (posts at ${f.at.map((a) => a.toFixed(0)).join('°, ')}°) sees ${looks.filter((q) => q.seen[i]).length}, can be thrown at from ${looks.filter((q) => q.hits[i]).length}`);
+      const free = looks.filter((q) => !q.seen.some(Boolean) && q.hits.some(Boolean));
+      const list = posts.map((f, i) => { const l = free.filter((q) => q.hits[i]); return `at ${f.name} from ${l.length}${l.length ? `: ${l.map((q) => q.at).join(' ')}` : ''}`; });
+      console.log(`WATCH 14 seed ${seed}: ${spots.length} spots of the meadow within 15 m of the outer wall: ${floors.join('; ')}; seen from neither floor ${looks.filter((q) => !q.seen.some(Boolean)).length}, and of these he can throw from ${free.length}: ${list.join('; ')}`);
+    });
+
+    // ---------------------------------------------------------------------------------------------- 15
+    it('the reeds near the crossing are low: he looks over them to the tower', () => {
+      const N = WATCH.reeds;
+      // (the first two beds are the Watch's own; compared with the journey without it, no reed of the other beds is among them)
+      const beds = N.beds.slice(0, 2);
+      const reeds = missing(on.decor, without.decor).filter((d) => d.kind === 'reeds' && beds.some(([z, half]) => Math.abs(d.pos.z - z) <= half + 1.2));
+      const near = reeds.filter((d) => Math.abs(d.pos.z - WATCH.stones.z) < 9);
+      const tall = near.filter((d) => d.scale > 0.55);
+      console.log(`WATCH 15 seed ${seed}: ${reeds.length} reeds in the new beds, ${near.length} within 9 m of z ${WATCH.stones.z}, the tallest of these at scale ${near.length ? Math.max(...near.map((d) => d.scale)).toFixed(2) : '-'}; ${tall.length} over 0.55`);
+      expect(near.length).toBeGreaterThan(0);
+      expect(tall.map((d) => `(${d.pos.x}, ${d.pos.z}) ${d.scale}`)).toEqual([]);
+    });
+
     // ---------------------------------------------------------------------------------------------- the left path (section 2 of the brief)
     it('the left path: its stones are plain hops, no reed stands on it, and THE REAL PLAYER sprints it and the side path both ways', () => {
       const stones = on.solids.filter((q) => q.tag === 'stepping-stone' && Math.abs(mid(q)[1] - WATCH.stones.z) < 1.3 && mid(q)[0] > 50 && mid(q)[0] < 90).sort((a, b) => mid(a)[0] - mid(b)[0]);
@@ -762,3 +957,28 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       expect(failed).toEqual([]);
     });
   }, 900_000);
+
+// ------------------------------------------------------------------------------------------------ 16
+describe('the Watch and the budget of leg 3', () => {
+  it('on seeds 1, 2 and 3 leg 3 holds at most 1,600 solids; and how much scenery stands round any point of a path', () => {
+    const over: string[] = [];
+    for (const seed of [1, 2, 3]) {
+      const level = buildJourney(seed);
+      const solids = level.solids.filter((s) => s.leg === 3).length;
+      const most = [60, 140].map((r) => ({ r, n: 0, at: '' }));
+      for (const path of level.paths ?? [])
+        // (`evenly` rounds the number of steps: asked for 5 m it never gives over 10)
+        for (const [x, z] of evenly(path.points.map((p): XZ => [p.x, p.z]), 5)) {
+          const n = most.map(() => 0);
+          for (const d of level.decor) {
+            const d2 = (d.pos.x - x) ** 2 + (d.pos.z - z) ** 2;
+            most.forEach((m, i) => { if (d2 <= m.r * m.r) n[i]++; });
+          }
+          most.forEach((m, i) => { if (n[i] > m.n) Object.assign(m, { n: n[i], at: `${path.id} (${x.toFixed(0)}, ${z.toFixed(0)})` }); });
+        }
+      console.log(`WATCH 16 seed ${seed}: leg 3 has ${solids} solids of 1600; the most scenery ${most.map((m) => `within ${m.r} m ${m.n}, at ${m.at}`).join('; ')}`);
+      if (solids > 1600) over.push(`seed ${seed}: ${solids}`);
+    }
+    expect(over).toEqual([]);
+  }, 1_200_000);
+});

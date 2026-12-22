@@ -7,7 +7,7 @@
 // bank's trail (farBank.ts) starts beyond the meadow. Those two files read the numbers here.
 //
 // HEADING a (degrees) round the tower's middle C: x = C.x + r sin a, z = C.z + r cos a. 0 = upstream (+z), +90 = the hillside (+x),
-// −90 = the river. The stair climbs toward SMALLER headings: +60 down to −205 (= +155). Heights are over Y, the terrain at C.
+// −90 = the river. The stair climbs toward SMALLER headings: +60 down to −268 (= +92). Heights are over Y, the terrain at C.
 import type { Level } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -26,36 +26,39 @@ export const WATCH = {
   c: { x: 97, z: 273 },
   /** how far a solid that stands on the ground reaches under the lowest ground beneath it */
   sink: 0.8,
-  /** the two floors: one radius; `low` is the body's own top, `top` a slab `slab` thick */
-  floor: { r: 4.6, low: 4.7, top: 10.5, slab: 0.4 },
+  /** the two floors: one radius; `low` is the body's own top, `top` a slab `slab` thick (a stone lintel over the lower storey's opening) */
+  floor: { r: 4.6, low: 4.7, top: 13.5, slab: 1.05 },
   /** THE CLOSED WALL: round pieces this far apart at most, for all headings from `from` to `to` (268 = −92), to `top` */
-  wall: { r: 0.35, at: 4.4, every: 0.6, from: -8, to: 268, top: 12.7 },
-  /** where the stair arrives, the wall's pieces end under the top floor. (Three pieces, +160.7 to +176: two alone would leave 1.05 m
+  wall: { r: 0.35, at: 4.4, every: 0.6, from: -8, to: 268, top: 15.7 },
+  /** where the stair arrives, the wall's pieces end under the top floor. (Three pieces, +99.3 to +114.7: two alone would leave 1.05 m
    *  between the pieces beside them, three leave 1.6 m) */
-  arrival: { from: 157, to: 179 },
-  /** THE BROKEN STUMP: what the wall's pieces from `from` to `to` rise over the wall's top, one number each, in their order */
-  stump: { from: 40, to: 130, rise: [0, 0.65, 1.25, 1.1, 1.9, 1.6, 1.85, 1.4, 1.7, 1.1, 0.65, 0] },
+  arrival: { from: 94, to: 116 },
+  /** THE BROKEN STUMP: what the wall's pieces from `from` to `to` rise over the wall's top, one number each, in their order
+   *  (+122.3 to +206.7). The highest stands at 18.0; 17.7 and more behind the lamp at 134 */
+  stump: { from: 120, to: 210, rise: [1.2, 2.0, 2.1, 1.7, 2.3, 2.0, 2.25, 1.7, 2.0, 1.3, 0.7, 0] },
   /** the low floor's open side: parapets [from, to]. Nothing from −50 to −20: the way in from the landing */
   parapet: { top: 5.8, runs: [[-84.4, -54.8], [-13, -13]] as XZ[] },
   pillar: { r: 0.2, at: [-72, -52] },
   /** the top floor's open side: pieces to `top`, those numbered in `gaps` (from −92 on) only to `gap`. Never lower: 0.4 m over the floor
    *  is a step he always takes. Two low ones leave 1.05 m, every 1.75 m */
-  battlement: { every: 0.6, top: 11.6, gap: 11.2, gaps: [2, 3, 5, 6, 8, 9] },
+  battlement: { every: 0.6, top: 14.6, gap: 14.2, gaps: [2, 3, 5, 6, 8, 9] },
   /** THE STAIR, radius 4.6 to 7.0: two flights and the landing between them. Each tread is two round pieces, wide enough to meet
    *  each other and the treads beside them: no hole between the two walls */
   stair: {
     r: 0.75,
     at: [5.25, 6.35],
     one: { n: 18, from: 60, to: -30 },
-    two: { n: 22, from: -90, to: -205 },
+    two: { n: 34, from: -90, to: -268 },
     /** the landing's pieces. The first stands at −34.4, not −30: nearer, its edge would lie before the last tread's, a step of 0.52 m. The
      *  last still meets the first tread of flight two. At most 0.76 m apart: further, there are holes along both walls */
     landing: { r: 1.2, at: 5.88, every: 0.76, from: -34.4, to: -86 },
   },
-  /** the stair's outer wall: one piece beside each tread, `over` it, and along the landing at most `every` m apart; its end on top: `end.n`
-   *  thinner pieces across the stair at `end.a`, from radius `end.r0` to `end.r1` */
-  rail: { r: 0.45, at: 7.45, every: 0.66, over: 1, end: { a: 152, r: 0.3, r0: 5.02, r1: 7.3, n: 5, top: 12.7 } },
-  pier: { r: 0.3, at: 7.5, over: 2, a: [-30, -90, -148] },
+  /** the stair's outer wall, its inner face at 7.0 m: one piece for every two treads (each flight has an even number), `over` the higher of
+   *  them, and along the landing at most `every` m apart, so that all of them meet; its end on top: `end.n` thinner pieces across the stair
+   *  at `end.a`, from radius `end.r0` to `end.r1`. (They are also what stands behind the stair's foot) */
+  rail: { r: 0.74, at: 7.74, every: 1.4, over: 1, end: { a: 89, r: 0.3, r0: 5.02, r1: 7.3, n: 5, top: 15.7 } },
+  /** on the outer wall's middle line, `over` the stair beside them */
+  pier: { r: 0.3, at: 7.74, over: 2, a: [-30, -90, -148, -205] },
   /** THE CLIFF FENCE's LINE, 1.3 m inside the cliff's edge and on behind the tower (farBank.ts plants nothing near it) */
   fence: [[68, 275], [69.5, 274.5], [71, 272.8], [72.5, 268.8], [74, 266.8], [75.5, 265.3], [77, 264.8], [83, 264.6], [84.5, 262.9], [101, 262.9]] as XZ[],
   /** THE FENCE's BOXES along that line, from west to east: middle lines [x, z, x, z], along x or z. The openings between them are under 0.6 m
@@ -68,7 +71,7 @@ export const WATCH = {
    *  than `step` m between its lowest and highest ground is split, those over `long` m first, while there are fewer than `most` */
   stake: { thick: 0.24, h: 0.9, beside: 1, step: 0.4, long: 6, most: 10, offRail: 0.8, bare: 2 },
   /** hanging lamps [heading, height of the bulb's middle]: under the top floor, and on the stump's inner face */
-  lamps: { at: 3.9, hung: [[-78, 9.7], [-50, 9.7], [-22, 9.7], [85, 13]] as XZ[] },
+  lamps: { at: 3.9, hung: [[-78, 12.05], [-50, 12.05], [-22, 12.05], [134, 17.2]] as XZ[] },
   /** the side path from the crossing to the meadow, and its lanterns in pairs at these z */
   side: { width: 2.6, line: [[76.5, 314], [78, 308], [78, FIELD_Z1]] as XZ[], lanterns: [311, 305], off: 2, trees: 2.2, under: 1.6 },
   /** the meadow, and the tower's foot: no tree, no undergrowth */
@@ -83,8 +86,9 @@ export const WATCH = {
   /** the far bank's trail starts at its point nearest to this one, the left path's end */
   trailFrom: [81, 319] as XZ,
   /** the reed beds [middle z, half]. None below z 304.5: reeds are a wall to the sorcerer, who fights over the water beside the meadow.
-   *  None within `offPath` m of the crossing */
-  reeds: { beds: [[308.5, 4], [327.5, 10.5], [369, 7], [388, 7]] as XZ[], offPath: 2.1 },
+   *  None within `offPath` m of the crossing, and only low ones within `low` m of it: the camera stands 6.5 m behind him, and looks over
+   *  them to the tower. (They must be seen there: they are why the water beside the path slows him) */
+  reeds: { beds: [[308.5, 4], [327.5, 10.5], [369, 7], [388, 7]] as XZ[], offPath: 2.1, low: 9, lowScale: [0.4, 0.55] as XZ },
 } as const;
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -108,7 +112,7 @@ export function watchTreads(): { a: number; top: number }[] {
   return [...flight(one, 0, low), ...flight(two, low, top)];
 }
 
-/** the stair's height over Y at heading `a` (+60 to −205); between two treads, the upper one's */
+/** the stair's height over Y at heading `a` (+60 to −268); between two treads, the upper one's */
 export function watchStairTop(a: number): number {
   const { one, two } = WATCH.stair;
   const { low, top } = WATCH.floor;
@@ -155,9 +159,11 @@ export function journeyWatchTower(ctx: JourneyCtx): LegStructures {
   for (const t of treads) for (const r of S.at) piece('watch-step', watchAt(t.a, r), S.r, null, t.top);
   for (const a of watchRing(S.landing.from, S.landing.to, S.landing.at, S.landing.every)) piece('watch-step', watchAt(a, S.landing.at), S.landing.r, null, F.low);
   const R = W.rail;
-  for (const t of treads) piece('watch-rail', watchAt(t.a, R.at), R.r, null, t.top + R.over, true);
-  // (along the landing: between the last tread's piece and the next flight's first)
-  for (const a of watchRing(treads[S.one.n - 1].a, treads[S.one.n].a, R.at, R.every).slice(1, -1)) piece('watch-rail', watchAt(a, R.at), R.r, null, F.low + R.over, true);
+  /** the heading between tread `i` and the next one */
+  const pair = (i: number) => (treads[i].a + treads[i + 1].a) / 2;
+  for (let i = 0; i < treads.length; i += 2) piece('watch-rail', watchAt(pair(i), R.at), R.r, null, treads[i + 1].top + R.over, true);
+  // (along the landing: between the first flight's last piece and the next one's first)
+  for (const a of watchRing(pair(S.one.n - 2), pair(S.one.n), R.at, R.every).slice(1, -1)) piece('watch-rail', watchAt(a, R.at), R.r, null, F.low + R.over, true);
   const E = R.end;
   for (let i = 0; i < E.n; i++) piece('watch-rail', watchAt(E.a, E.r0 + ((E.r1 - E.r0) * i) / (E.n - 1)), E.r, null, E.top, true);
   for (const a of W.pier.a) piece('watch-pier', watchAt(a, W.pier.at), W.pier.r, null, watchStairTop(a) + W.pier.over, true);
@@ -237,33 +243,33 @@ export function journeyWatchTower(ctx: JourneyCtx): LegStructures {
 }
 
 /** THE FAR BANK's DENSE BOXES with the Watch (in place of `FAR_BANK_DENSE`; the same rules): the meadow, the tower's foot, the water
- *  beside the meadow, the left path, the side path and the trail stay clear. (Three have a corner cut by 0.2 m: 0.7 m clear of the stair's
- *  outer wall) */
+ *  beside the meadow, the left path, the side path and the trail stay clear. (Six have a side or a corner cut by 0.2 to 0.7 m:
+ *  0.7 m clear of the stair's outer wall) */
 export const WATCH_DENSE: readonly (readonly [number, number, number, number])[] = [
   [-44, 317, 4, 377], [-44, 290, 8, 334], [100, 285, 126, 345], [-40, 352, 20, 389], [110, 375, 126, 427], [96, 305, 126, 355],
-  [106, 264, 126, 324], [46, 317, 64, 340], [75, 351, 89, 376], [85, 305, 126, 327], [87, 398, 105, 414], [66, 320, 80, 338],
+  [106.2, 264, 126, 324], [46, 317, 64, 340], [75, 351, 89, 376], [85, 305, 126, 327], [87, 398, 105, 414], [66, 320, 80, 338],
   [73, 381, 90, 395], [40, 309, 55, 327], [62, 362, 104, 369], [110, 304, 126, 364], [-44, 345, 13, 389], [-44, 303, 13, 326],
   [94, 373, 116, 381], [89, 420, 126, 427], [-44, 288, 5, 337], [95, 390, 107, 409], [39, 302, 49, 322], [50, 315, 61, 346],
   [36, 284, 51, 291], [75, 329, 84, 341], [120, 360, 126, 420], [85, 382, 91, 409], [80, 305, 126, 316], [69, 362, 89, 376],
   [75, 359, 103, 369], [65, 383, 72, 394], [11, 352, 20, 395], [65, 305, 75, 312], [90, 305, 126, 333], [73, 348, 84, 357],
-  [57, 356, 64, 365], [105, 371, 115, 384], [63, 372, 68, 386], [42, 314, 60, 332], [82, 351, 88, 395], [100, 281.2, 126, 341],
+  [57, 356, 64, 365], [105, 371, 115, 384], [63, 372, 68, 386], [42, 314, 60, 332], [82, 351, 88, 395], [100, 281.7, 126, 341],
   [66, 317, 76, 338], [45, 286, 53, 294], [75, 354, 92, 371], [66, 387, 91, 395], [117, 310, 126, 370], [-44, 302, 11, 331],
   [91, 398, 102, 416], [-44, 304, 14, 323], [-44, 341, 8, 389], [106, 416, 126, 427], [49, 317, 64, 344], [65, 326, 82, 338],
   [39, 298, 45, 322], [62, 362, 92, 371], [108, 369, 114, 387], [64, 380, 71, 390], [99, 388, 106, 412], [107, 299, 126, 359],
   [-44, 348, 16, 389], [39, 306, 53, 322], [51, 312, 58, 347], [102, 372, 116, 383], [83, 305, 126, 321], [35, 283, 45, 288],
   [8, 352, 20, 392], [75, 357, 95, 370], [92, 374, 117, 380], [44, 317, 64, 336], [12, 351, 19, 396], [99, 419, 126, 427],
   [74, 351, 90, 361], [75, 328, 83, 342], [75, 347, 84, 376], [114, 306, 126, 366], [101, 296, 126, 356], [39, 286, 53, 292],
-  [63, 377, 70, 386], [88, 305, 126, 330], [104, 278, 126, 338], [109, 410, 126, 427], [75, 361, 105, 368], [73, 383, 92, 391],
+  [63, 377, 70, 386], [88, 305, 126, 330], [104.4, 278.5, 126, 338], [109, 410, 126, 427], [75, 361, 105, 368], [73, 383, 92, 391],
   [66, 387, 74, 396], [48, 286, 53, 296], [58, 354, 63, 365], [45, 334, 84, 338], [95, 389, 106, 412], [86, 398, 105, 413],
   [84, 305, 126, 325], [-44, 339, 6, 389], [39, 304, 51, 322], [-44, 301, 10, 332], [89, 398, 104, 415], [84, 382, 91, 399],
   [100, 375, 126, 383], [-44, 343, 10, 389], [41, 313, 59, 330], [109, 303, 126, 363], [39, 300, 47, 322], [38, 296, 42, 300],
-  [105, 264, 126, 269.8], [64, 305, 75, 311], [63, 362, 67, 386], [88, 419, 92, 424], [48, 317, 64, 343], [66, 323, 81, 338],
+  [105.7, 264, 126, 269.8], [64, 305, 75, 311], [63, 362, 67, 386], [88, 419, 92, 424], [48, 317, 64, 343], [66, 323, 81, 338],
   [49, 317, 63, 345], [75, 353, 91, 372], [103, 418, 126, 427], [82, 378, 89, 395], [-44, 302, 12, 328], [107, 370, 114, 386],
   [81, 351, 88, 379], [43, 316, 62, 334], [43, 285, 52, 293], [75, 358, 98, 369], [68, 362, 89, 374], [108, 413, 126, 427],
   [-44, 289, 6, 336], [109, 368, 113, 389], [100, 387, 105, 414], [62, 362, 106, 367], [74, 339, 78, 343], [93, 398, 98, 417],
   [80, 346, 84, 377], [56, 361, 65, 365], [39, 311, 57, 322], [118, 311, 126, 371], [115, 307, 126, 367], [66, 319, 78, 338],
-  [12, 349, 17, 396], [9, 352, 20, 393], [105, 276.2, 126, 336], [63, 375, 69, 386], [6, 352, 20, 390], [89, 305, 126, 332],
-  [105, 297, 126, 357], [86, 305, 126, 328], [-44, 346, 14, 389], [-44, 300, 9, 333], [102, 280, 126, 340], [108, 301, 126, 361],
+  [12, 349, 17, 396], [9, 352, 20, 393], [105.7, 276.2, 126, 336], [63, 375, 69, 386], [6, 352, 20, 390], [89, 305, 126, 332],
+  [105, 297, 126, 357], [86, 305, 126, 328], [-44, 346, 14, 389], [-44, 300, 9, 333], [102.5, 280.4, 126, 340], [108, 301, 126, 361],
   [81, 305, 126, 317],
   // (behind the waystation, as before)
   [9, 348, 24.5, 394], [9, 358, 29.5, 395], [9, 362.5, 34, 376], [9, 372.5, 36.5, 384], [9, 375, 35, 391.5],

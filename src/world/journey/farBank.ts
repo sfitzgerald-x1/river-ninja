@@ -264,7 +264,8 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
         const z = r3(c - half + (j + q.next()) * F.reeds.cell);
         const x = r3(mid(z) - 7 + (i + q.next()) * F.reeds.cell);
         if (!phys.waterAt(x, z) || (WATCH_ON.on && Math.abs(z - WATCH.stones.z) < WATCH.reeds.offPath)) continue;
-        P.decor('reeds', x, z, { yaw: r3(q.range(0, Math.PI * 2)), scale: r3(q.range(1.4, 2)) });
+        const lowly = WATCH_ON.on && Math.abs(z - WATCH.stones.z) < WATCH.reeds.low;
+        P.decor('reeds', x, z, { yaw: r3(q.range(0, Math.PI * 2)), scale: r3(lowly ? q.range(...WATCH.reeds.lowScale) : q.range(1.4, 2)) });
         count.reeds++;
       }
   // ------------------------------------------------------------------------------------------------ the slow ground
