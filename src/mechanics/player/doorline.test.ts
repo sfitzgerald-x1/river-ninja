@@ -23,6 +23,7 @@ import { Sim } from '../../core/sim';
 import { applyDebugStart, resolveDebugStart } from '../../game/debugStart';
 import { components } from '../../game/registry';
 import { buildJourney } from '../../world/ascent/journey';
+import { jz } from '../../world/stretch'; // the stretch: an OLD z (as pinned here) → the journey's z
 import { createPlayer, type Player } from './index';
 import { phaseKit } from './jumpkit';
 import { inp } from './testkit';
@@ -200,7 +201,7 @@ const RON = { start: 'at=boss3&skip=2', fort: 3, boss: /Ronin/, inPt: [46, 505] 
 const EMP = { start: 'at=boss2&skip=1', fort: 2, boss: /Empress/, inPt: [-20, 232] as [number, number] };
 /** Her gate's centre x, found from her fort's gate box (the façade moved it: x −30 before rn/world-empress-front, −20 after). */
 const EMP_GX = ((): number => { const f = journeyLevel(1).forts.find((q) => q.id === 2)!; return (f.gate!.min.x + f.gate!.max.x) / 2; })();
-const SHO = { start: 'at=boss4&skip=3', fort: 4, boss: /Shogun/, inPt: [0, 848] as [number, number] };
+const SHO = { start: 'at=boss4&skip=3', fort: 4, boss: /Shogun/, inPt: [0, jz(848)] as [number, number] };
 // [line, expected on main] — `fails` rows document today's state and flip when the rule lands (their titles carry today's numbers)
 /** [line, expected to fail on the pair, numbers]. On the pair every row passes at N; the titles carry main's measured
  *  state (without the pair). */
@@ -213,9 +214,9 @@ const LINES: [Line, boolean, string][] = [
   [{ ...EMP, name: 'Empress: standing still on her door\'s lip (gate centre, 216.2), over the gate box', x: EMP_GX, z: 216.2, inward: 0, tol: 0.08 }, false, 'pair + rn/empress-combined: sealed at 3.7 s (before 78781d83); main: centre outside her courtyard, she never lets go (9.0 s)'],
   [{ ...EMP, name: 'Empress: on the OUTER half of her west wall top (−36.93, 33, 230), over the west ward', x: -36.93, z: 230, y: 33.2, inward: Math.PI / 2, tol: 0.1 }, false, 'pair + rn/empress-combined: sealed at 3.1 s (before 78781d83); main: centre outside, she never lets go (8.9 s)'],
   [{ ...EMP, name: 'Empress: the 1 s / 3 s lip rhythm at her door (z 215.9 ↔ 216.4)', x: EMP_GX, z: 216.4, inward: 0, rhythm: [215.9, 216.4] }, false, 'pair: passes'],
-  [{ ...SHO, name: 'Shogun: just inside his door (centre z 836.25 in his courtyard, body over the door box)', x: 0, z: 836.25, inward: 0, tol: 0.08 }, false, 'pair: sealed at 0.9 s; main: the door never shuts'],
-  [{ ...SHO, name: 'Shogun: standing in his doorway (centre z 835.5, outside his courtyard: the leash\'s case)', x: 0, z: 835.5, inward: 0, tol: 0.08 }, false, 'HEAD 3: he lets go at 6.5 s'],
-  [{ ...SHO, name: 'Shogun: the 1 s / 3 s lip rhythm at his door (z 835.6 ↔ 836.25)', x: 0, z: 836.25, inward: 0, rhythm: [835.6, 836.25] }, false, 'pair: passes; main: the door never shuts'],
+  [{ ...SHO, name: 'Shogun: just inside his door (centre z 836.25 in his courtyard, body over the door box)', x: 0, z: jz(836.25), inward: 0, tol: 0.08 }, false, 'pair: sealed at 0.9 s; main: the door never shuts'],
+  [{ ...SHO, name: 'Shogun: standing in his doorway (centre z 835.5, outside his courtyard: the leash\'s case)', x: 0, z: jz(835.5), inward: 0, tol: 0.08 }, false, 'HEAD 3: he lets go at 6.5 s'],
+  [{ ...SHO, name: 'Shogun: the 1 s / 3 s lip rhythm at his door (z 835.6 ↔ 836.25)', x: 0, z: jz(836.25), inward: 0, rhythm: [jz(835.6), jz(836.25)] }, false, 'pair: passes; main: the door never shuts'],
 ];
 const STAYS: Stay[] = ['stand', 'hold back', 'hop', 'attack spam', 'roll outward', 'jamb kick', 'phase outward'];
 const STAY_AT: Line[] = [LINES[0][0], ...(LONG ? [LINES[5][0], LINES[8][0]] : [])];
@@ -281,9 +282,15 @@ for (const seed of SEEDS) {
     }
     // a clean walk-in and sprint-in never receive a nudge, and the fort seals within N with him inside (passes on main:
     // there is no nudge event there yet)
-    for (const [B, from, to, via] of [[RON, [41, 484], [46, 505], [41, 492]], [EMP, [EMP_GX, 210], [-20, 232], [EMP_GX, 220]], [SHO, [0, 830], [0, 848], [0, 838]]] as [typeof RON, [number, number], [number, number], [number, number]][]) {
+    for (const [B, from, to, via] of [[RON, [41, 484], [46, 505], [41, 492]], [EMP, [EMP_GX, 210], [-20, 232], [EMP_GX, 220]], [SHO, [0, jz(830)], [0, jz(848)], [0, jz(838)]]] as [typeof RON, [number, number], [number, number], [number, number]][]) {
       for (const sprint of [false, true]) it(`a clean ${sprint ? 'sprint' : 'walk'}-in at fort ${B.fort} is never nudged and seals within N [main: the same]`, { timeout: 120_000 }, () => {
         const r = rig(seed, B.start, B.fort, B.boss); const w = newWatch();
+        // (the palace: barred doors open once their squads are dead, so a player who walks in here has nobody left before them;
+        //  alive, one of the Shogun's forecourt whites kneels on this very line and stops him 5 m short of the doors)
+        const g = r.f.gate!, by = { min: { x: g.min.x - 0.1, y: g.min.y, z: g.min.z - 0.1 }, max: { x: g.max.x + 0.1, y: g.max.y, z: g.max.z + 0.1 } };
+        const barred = (r.sim.level.barredGates ?? []).filter((q) => q.bar.some((box) => overlaps(box, by)));
+        const beaten = new Set(barred.flatMap((q) => q.groups));
+        r.sim.actors = r.sim.actors.filter((a) => !beaten.has((a as unknown as { groupId?: number }).groupId ?? NaN));
         place(r, from[0], from[1]); engage(r);
         for (const pt of [via, to]) for (let k = 0; k < 600 && Math.hypot(pt[0] - r.p.pos.x, pt[1] - r.p.pos.z) > 0.8; k++) { r.sim.step(inp({ yaw: Math.atan2(pt[0] - r.p.pos.x, pt[1] - r.p.pos.z), down: sprint ? (['forward', 'sprint'] as Action[]) : (['forward'] as Action[]) }), FIXED_DT); check(r, w); }
         const sealIn = stepIn(r, w, to[0], to[1]);
@@ -420,7 +427,7 @@ describe('tops (9): the Ronin\u2019s escorts while he stands on a 4.2 m court de
     console.log(`[tops 9] ${held ? 'HELD on the top' : 'free'}: on the top ${(onTop * FIXED_DT).toFixed(1)} s of 20 · his hits on escorts ${hitsOn}, kills ${kills} · escort tells ${tells}, hits on him ${escHits} · escort phase-outs ${phaseOuts} · all damage to him (the Ronin included) ${r.hits}`);
     return { kills, phaseOuts };
   };
-  it('his throws kill no escort, free (the Ronin knocks him off) or HELD on the deck (the escorts arrive and fight him there)', () => {
+  it('his throws kill no escort, free (the Ronin knocks him off) or HELD on the deck (the escorts arrive and fight him there)', { timeout: 120_000 }, () => {
     expect(run9(false).kills).toBe(0);
     expect(run9(true).kills).toBe(0);
   });

@@ -1,11 +1,12 @@
 // KILL-EARNED HEART PIPS (the Lead's pick; the user: start with 4, +1 at 10 / 25 / 60 kills, up to 7): the player's maximum
 // health comes from the `maxHp` option (default PLAYER.maxHp, unchanged for every existing test, bench and bot) and then
 // follows GameEvents.maxHealthUp — the event's value is the truth; `gained` heals the new pip (not when dead).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import type { Level, Zone } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { PLAYER, REWARD } from '../shared/tuning';
+import { HEALTH_RULES } from './player';
 import { inp, rig } from './testkit';
 
 /** A long flat road (y 0) along +z with nobody on it (regen is not suppressed), a kill volume from z 82.6 to 90. */
@@ -20,7 +21,7 @@ const road = (l: Level) => {
   l.forts = [];
   l.decor = [];
 };
-const up = (r: ReturnType<typeof rig>, maxHp: number, gained: boolean) => r.sim.events.emit('maxHealthUp', { maxHp, kills: 0, nextAt: null, gained });
+const up = (r: ReturnType<typeof rig>, maxHp: number, gained: boolean) => r.sim.events.emit('maxHealthUp', { maxHp, kills: 0, nextAt: null, prevAt: 0, gained });
 
 describe('max health follows the maxHp option and GameEvents.maxHealthUp', () => {
   it('default construction is PLAYER.maxHp, as on main', () => {
@@ -73,6 +74,8 @@ describe('max health follows the maxHp option and GameEvents.maxHealthUp', () =>
   });
   for (const max of [4, 7]) {
     it(`hazard damage and regen at max ${max}`, () => {
+      HEALTH_RULES.regenByWaiting = true; // (off in the game: REWARD.regenByWaiting)
+      onTestFinished(() => { HEALTH_RULES.regenByWaiting = false; });
       const r = rig({ x: 0, y: 0, z: 10 }, { level: road, maxHp: max });
       r.run(10);
       // a kill volume: a pip and a return to safe ground

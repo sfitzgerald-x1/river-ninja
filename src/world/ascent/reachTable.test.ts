@@ -33,7 +33,7 @@ describe('the reach table', () => {
         const j = reachedPins(buildJourney(seed));
         console.log(`REACHED seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         expect(a).toEqual(PARENT.today[seed]);
-        expect(j).toEqual({ ...PARENT.journey[seed], 2: WOOD_PINS[seed] });
+        expect(j).toEqual({ ...PARENT.journey[seed], 1: CAMP_PINS.standing[seed], 2: WOOD_PINS[seed] });
       }
       // WITH THE CROUCHED BODY (the default): the same domains; every difference from the parent is a crouch-only place
       CLOSURE_OPTS.crouch = true;
@@ -43,7 +43,7 @@ describe('the reach table', () => {
         console.log(`REACHED (crouch) seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         if (CROUCH_PINS) {
           expect(a).toEqual(CROUCH_PINS.today[seed]);
-          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 2: WOOD_PINS[seed] });
+          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 1: CAMP_PINS.crouched[seed], 2: WOOD_PINS[seed] });
         }
       }
     } finally {
@@ -156,16 +156,24 @@ describe('the reach table', () => {
 /** The parent's reached sets (main ce2f6b65's closure.ts on its FRESH builds, the same domains / starts / gates and seals: `reachedPins`). */
 // (the journey's fort 3 re-pinned on seeds 1–3, both tables, 2026-12-22: leg 3's LESSON was taken out at the user's request and its
 // dip levelled (journey/lesson.ts). 79 surfaces lost, 71 new on every seed, all at x 21.5 … 33.5, z 430 … 435.5: the two faces'
-// tops, the dip, and the level ground now there. Forts 1 and 2 and today's layout did not move)
-const PARENT: { today: Record<number, Record<number, string>>; journey: Record<number, Record<number, string>> } = {"today":{"1":{"1":"e0bcb8f3618c9765:18279","2":"93f34c7c63ef41a6:19155","3":"34b48d26d3da1f98:20127"},"2":{"1":"d40762b0a3b457fa:18277","2":"ca186d0cb8c9d3f2:19040","3":"b0338b963a7577c8:19779"},"3":{"1":"5e4aa4a3e4ed7e81:18252","2":"6302e9db1d0549fd:19099","3":"67953813153db6cd:20134"}},"journey":{"1":{"1":"21d37df13083302f:18685","2":"2c42f7a41918e5e6:15151","3":"7ed44e23af5b7e59:9432"},"2":{"1":"e1a00d6809593126:18748","2":"3fd2718ccbcf12a6:15202","3":"13f4ac6adb8f6870:9508"},"3":{"1":"92f0d772e8d005c8:18704","2":"17c1a0403ad09f46:15202","3":"55ea9c7df5406637:9573"}}};
+// tops, the dip, and the level ground now there. Forts 1 and 2 and today's layout did not move.
+// Measured again on main 68b72591, whose ledge outside the Ronin's fort had moved fort 3 too: with the lesson back in, main's own pins come out)
+const PARENT: { today: Record<number, Record<number, string>>; journey: Record<number, Record<number, string>> } = {"today":{"1":{"1":"e0bcb8f3618c9765:18279","2":"93f34c7c63ef41a6:19155","3":"34b48d26d3da1f98:20127"},"2":{"1":"d40762b0a3b457fa:18277","2":"ca186d0cb8c9d3f2:19040","3":"b0338b963a7577c8:19779"},"3":{"1":"5e4aa4a3e4ed7e81:18252","2":"6302e9db1d0549fd:19099","3":"67953813153db6cd:20134"}},"journey":{"1":{"1":"21d37df13083302f:18685","2":"2c42f7a41918e5e6:15151","3":"6feba6b5256eef4f:9428"},"2":{"1":"e1a00d6809593126:18748","2":"3fd2718ccbcf12a6:15202","3":"3d3c1ebd042058ef:9432"},"3":{"1":"92f0d772e8d005c8:18704","2":"17c1a0403ad09f46:15202","3":"399f0934ea125f7e:9557"}}};
 /** THE GATES' WOOD (#482) round the journey's fort 2, in place of both tables' value there (standing and crouched are the same
  *  set): its trunks stand on 43 / 45 / 47 of the parent's 1 m surfaces on seeds 1 / 2 / 3. Nothing new is reached, and no surface
  *  is cut off: every lost one is a cell whose footing a trunk blocks, with at least 4 of its 8 neighbours still reached. (By exact
  *  sample point 30 / 25 / 19 are new: where a trunk covers a cell's centre the closure samples that cell 0.35 m to one side.) */
 const WOOD_PINS: Record<number, string> = { 1: '04d9444e9d2c1fc4:15108', 2: '6bbed35e06002c4c:15157', 3: 'a94a7b9fdd41b815:15155' };
+/** THE WOODS BEHIND THE BANDIT CAMP (#502) round the journey's fort 1, in place of both tables' value there: its trunks stand on 32 /
+ *  32 / 33 of the parent's surfaces on seeds 1 / 2 / 3. `journey/campWoods.reach.test.ts` proves it cell by cell: nothing new is
+ *  reached, nothing is cut off, every lost one is a cell whose footing a trunk blocks. (Counts under the reach model of 2026-12-22.) */
+const CAMP_PINS: Record<'standing' | 'crouched', Record<number, string>> = {
+  standing: { 1: '7b67626af9555f34:18653', 2: '3f225b5dabb9c44b:18716', 3: '594c267122c818a3:18671' },
+  crouched: { 1: '3853cc391fbf4e17:18657', 2: '4508eff0b6514bc6:18720', 3: '0ebc69089dc9311a:18675' },
+};
 /** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
  *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six
  *  the parent reached there are the same cells' nodes moved to the cell's centre (the crouched body now fits there) — net + 4;
  *  round fort 2 (today) the ground under the bridges at (− 30, − 57) (#342 … #346; 1.10 … 1.35 m of headroom): + 30; fort 3
  *  and the journey's forts 2–3: unchanged. Nothing the parent reached is lost. */
-const CROUCH_PINS: { today: Record<number, Record<number, string>>; journey: Record<number, Record<number, string>> } | null = {"today":{"1":{"1":"cee4c0285d282bce:18283","2":"9fb1082e24366104:19185","3":"34b48d26d3da1f98:20127"},"2":{"1":"4498319b8335fb59:18281","2":"9a0e495e05ff8400:19070","3":"b0338b963a7577c8:19779"},"3":{"1":"5233bb08936269fa:18256","2":"faf2a7658ec43313:19129","3":"67953813153db6cd:20134"}},"journey":{"1":{"1":"239d5b82103dd43c:18689","2":"2c42f7a41918e5e6:15151","3":"7ed44e23af5b7e59:9432"},"2":{"1":"5777bac17140175f:18752","2":"3fd2718ccbcf12a6:15202","3":"13f4ac6adb8f6870:9508"},"3":{"1":"5a3c49a76cea0e75:18708","2":"17c1a0403ad09f46:15202","3":"55ea9c7df5406637:9573"}}};
+const CROUCH_PINS: { today: Record<number, Record<number, string>>; journey: Record<number, Record<number, string>> } | null = {"today":{"1":{"1":"cee4c0285d282bce:18283","2":"9fb1082e24366104:19185","3":"34b48d26d3da1f98:20127"},"2":{"1":"4498319b8335fb59:18281","2":"9a0e495e05ff8400:19070","3":"b0338b963a7577c8:19779"},"3":{"1":"5233bb08936269fa:18256","2":"faf2a7658ec43313:19129","3":"67953813153db6cd:20134"}},"journey":{"1":{"1":"239d5b82103dd43c:18689","2":"2c42f7a41918e5e6:15151","3":"6feba6b5256eef4f:9428"},"2":{"1":"5777bac17140175f:18752","2":"3fd2718ccbcf12a6:15202","3":"3d3c1ebd042058ef:9432"},"3":{"1":"5a3c49a76cea0e75:18708","2":"17c1a0403ad09f46:15202","3":"399f0934ea125f7e:9557"}}};

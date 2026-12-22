@@ -30,7 +30,7 @@ import { bodyNearby, memberAtRest } from '../shared/rest';
 import { bossHoldsAlliesAt, classVariance, isBossActor, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
-import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
+import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
@@ -45,8 +45,9 @@ import { maySlot, noteArrow, stampEligible, type PressureArcher, type PressureFa
  * BEFORE anything prunes its spawns; the archers then read the authored triggers from here. A level never remembered
  * (tests, POC pages: nothing prunes them) falls back to its spawns as they are.
  */
-const AUTHORED_TRIGGERS = new WeakMap<Level, readonly { groupId: number; x: number; y: number; z: number; r: number }[]>();
-const triggersOf = (L: Level) => L.spawns.enemies.filter((e) => e.ambush).map((e) => ({ groupId: e.groupId, ...e.ambush!.at, r: e.ambush!.radius }));
+const AUTHORED_TRIGGERS = new WeakMap<Level, readonly { groupId: number; x: number; y: number; z: number; r: number; leash?: Box3 }[]>();
+/** (`leash`: a COURT's group — its trigger covers its whole court; see zonesOf for the archers it holds) */
+const triggersOf = (L: Level) => L.spawns.enemies.filter((e) => e.ambush).map((e) => ({ groupId: e.groupId, ...e.ambush!.at, r: e.ambush!.radius, ...(e.ambush!.leash ? { leash: e.ambush!.leash } : {}) }));
 /** Snapshot `level`'s authored ambush triggers (idempotent: a second call keeps the first snapshot). */
 export function rememberAuthoredZones(level: Level): void {
   if (!AUTHORED_TRIGGERS.has(level)) AUTHORED_TRIGGERS.set(level, triggersOf(level));
@@ -230,7 +231,9 @@ export const ARCHER_AI = {
    *  part of it. Every archer, fort posts included. (2) AN ARCHER's FIELD ENDS AT ITS OWN GROUP's GROUND: every archer that
    *  is not a fort's post, POSTED OR PATROLLING, does not draw at a target inside ANOTHER group's ambush ground — its trigger `at` ± (radius +
    *  ambushMargin) XZ, within 3 + ambushMargin m vertically (the trigger's own 3 m rule widened by the margin: its fight is
-   *  fought over the ground round the trigger, not only in the disc). THE ANSWER: a zone-standing player who has damaged
+   *  fought over the ground round the trigger, not only in the disc). A group with an `ambush.leash` (a fortress court's) keeps
+   *  this ground only from an archer posted INSIDE its leash box (XZ): its trigger covers its whole court, far past its walls,
+   *  and the leash keeps its fight there, so an archer posted over another court is not held by it. THE ANSWER: a zone-standing player who has damaged
    *  THIS archer within answerFor s may be drawn on, once per hit, with the full draw tell (ARCHER.drawTelegraph). */
   noDraw: { shrineR: 15, shrineDy: 6, ambushMargin: 13, answerFor: 3 }, // (ambushMargin sized on leg 3's terrace: at 10 m K2's archer 2101 still hit a player fighting K3 13.1–14.0 m from its trigger (33 pips in 20 fights); at 13 m and above, nothing (0 arrows in 20); 13 m covers K3's whole fight square (± 6 m round its 3 m trigger) and stops 5 m short of K2's ground)
   bowHeight: 1.35, // m above the feet: where the arrow leaves
@@ -400,6 +403,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private topExit = false;
   /** FORT: the fort this archer is posted at (its boss's hold applies); undefined = no fort. */
   readonly fortId: number | undefined;
+  /** Where the level posted it (never moved, unlike `post`): which courts' ambush ground holds it (zonesOf). */
+  private readonly authoredPost: Vec3;
   readonly health = new Health(ARCHER.hp);
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
@@ -579,6 +584,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     this.fortId = spawn.fortId;
+    this.authoredPost = { ...spawn.pos };
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.topHome = { ...spawn.pos };
@@ -1442,6 +1448,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
 
   // ---------------------------------------------------------------- unaware / suspicious / searching (on foot)
   private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number, face = true): SteerResult {
+    speed = walkerSpeed(ctx, this.pos, speed); // (dense growth slows every walk it chooses as it slows the player; elsewhere the same number)
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt);
     this.wish = { ...this.steer.wish };
     if (this.keepsPost() && (this.wish.x || this.wish.z)) {
@@ -1932,7 +1939,13 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const ambush: { x: number; y: number; z: number; r: number }[] = [];
     // the AUTHORED triggers (a save reload's pruning does not remove a living group's ground), else the spawns as they are
     if (this.fortId === undefined)
-      for (const t of AUTHORED_TRIGGERS.get(ctx.level) ?? triggersOf(ctx.level)) if (t.groupId !== this.groupId) ambush.push({ x: t.x, y: t.y, z: t.z, r: t.r });
+      for (const t of AUTHORED_TRIGGERS.get(ctx.level) ?? triggersOf(ctx.level)) {
+        if (t.groupId === this.groupId) continue;
+        // (a court's group holds only the archers posted in its own court: inside its leash box, seen from above)
+        const l = t.leash, p = this.authoredPost;
+        if (l && (p.x < l.min.x || p.x > l.max.x || p.z < l.min.z || p.z > l.max.z)) continue;
+        ambush.push({ x: t.x, y: t.y, z: t.z, r: t.r });
+      }
     return (this.zones = { shrines, ambush });
   }
   /** Is a target standing at `feet` inside one of this archer's no-draw zones? */

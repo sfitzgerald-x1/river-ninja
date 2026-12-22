@@ -1,13 +1,16 @@
 // Resume points (Checkpoint.shrine) and the resume pose. Owned by the captain. Pure (physics in, poses out).
 // Rules (Mechanics Lead):
-//   - REACHED: a living, grounded player within SHRINE_RADIUS m (horizontal) of a `shrine: true` checkpoint, or with his
-//     feet inside one of its `activateZones`, outside any boss fight. Each shrine is reached once; the most recent one
-//     is the resume point.
+//   - REACHED: a living, grounded player within SHRINE_RADIUS m (horizontal) of a `shrine: true` checkpoint, less than
+//     SHRINE_DY m above or below it and with a clear way of sight to it (`shrineInReach`: never through a wall, a shut
+//     gate, a floor or a cliff, since a death would put him past it; a tree, a prop or a rise in the ground is no barrier);
+//     or with his feet inside one of its `activateZones` (no line needed); outside any boss fight. Each shrine is reached
+//     once; the most recent one is the resume point.
 //   - A death (after the death beat) or a page reload resumes at the last shrine reached — its pos, facing its `yaw` or
 //     toward the next main-path point — or at the run's spawn when none was reached.
 //   - The pose is validated like a hazard return (shared RETURN_POSE); a failed stored pose falls back to the shrine's own
 //     position (searched around, then as authored: the player's respawn snaps it to the ground).
-import type { Checkpoint, Level, ProjectileLike, SimContext, Solid, ZoneKind } from '../core/contract';
+import type { Checkpoint, GameEvents, Level, ProjectileLike, SimContext, Solid, ZoneKind } from '../core/contract';
+import { MAX_WALK_SLOPE_DEG } from '../core/contract';
 import { isCuttable } from '../mechanics/combat/shuriken';
 import type { PlayerActor } from '../mechanics/shared/player';
 import type { Box3, Vec3 } from '../core/math';
@@ -16,6 +19,15 @@ import { onCap } from '../mechanics/shared/kinematics';
 import { RETURN_POSE } from '../mechanics/shared/tuning';
 
 export const SHRINE_RADIUS = 4;
+/** By distance, a shrine counts only from less than this far (m) above or below it. */
+export const SHRINE_DY = 2;
+/** The reach's sight lines run at these heights (m) over his feet and over the shrine's pos: his chest, his head. */
+export const SHRINE_CHEST = 1.1;
+export const SHRINE_HEAD = 1.6;
+/** … each straight at the shrine, or along a lane this far (m) to a side: a trunk between them never hides it. */
+const SHRINE_LANES = [0, 0.5, -0.5, 1, -1] as const;
+/** Ground he can walk: its steepest grade. A lane may rise over a crest of it, never over a cliff. */
+const WALK_GRADE = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 /** A stored resume pose more than this far (m, horizontal) from its shrine's current position is stale and ignored. */
 export const STORED_POSE_DRIFT = 6;
 
@@ -33,12 +45,74 @@ export interface PoseProbe {
 export interface ResumePoint {
   pos: Vec3;
   yaw: number;
-  /** The shrine (Checkpoint.id), or null for the run's spawn. */
+  /** The shrine or exit (Checkpoint.id), or null for the run's spawn. */
   shrineId: number | null;
   name?: string;
 }
 
 export const shrinesOf = (level: Pick<Level, 'checkpoints'>): Checkpoint[] => level.checkpoints.filter((c) => c.shrine);
+/** Every resume point in the level's route order: the shrines, and the mini-bosses' exits (Checkpoint.bossExit). */
+export const resumePointsOf = (level: Pick<Level, 'checkpoints'>): Checkpoint[] => level.checkpoints.filter((c) => c.shrine || c.bossExit !== undefined);
+
+/** What stands today for the resume point `id` of an earlier map: itself while the level has it, else where
+ *  `Level.retiredShrines` sends it, through a chain too: null = the run's start, because the table says so; undefined = nobody
+ *  knows (no entry, or a circle). */
+export function retiredTo(level: Pick<Level, 'checkpoints' | 'retiredShrines'>, id: number): number | null | undefined {
+  const points = resumePointsOf(level);
+  const table = level.retiredShrines ?? [];
+  for (let n = 0; n <= table.length; n++) {
+    if (points.some((c) => c.id === id)) return id;
+    const to = table.find((r) => r.id === id)?.to;
+    if (to === undefined || to === null) return to;
+    id = to;
+  }
+  return undefined;
+}
+
+/** The points a saved run has reached, as they count today: its own, and what stands for a retired one (neither heals again). */
+export const reachedToday = (level: Pick<Level, 'checkpoints' | 'retiredShrines'>, reached: readonly number[]): number[] =>
+  [...new Set(reached.flatMap((id) => { const to = retiredTo(level, id); return typeof to === 'number' ? [id, to] : [id]; }))];
+
+/** May a run with these bosses beaten resume here? An exit is earned only by its own boss's fall, however he came to it. */
+export const earned = (c: Checkpoint, beaten: readonly { fortId: number }[]): boolean => c.bossExit === undefined || beaten.some((b) => b.fortId === c.bossExit);
+
+/** What the choice of a resume point needs to know of today's level. */
+export interface RouteFacts {
+  /** Can a player be put down at this resume point (a safe standing place at it or beside it)? */
+  standable(id: number): boolean;
+  /** Is it beyond the arena of a boss that is not in `beaten`? */
+  pastBoss(id: number, beaten: readonly { fortId: number }[]): boolean;
+}
+/** The real ones. Ask them while the level still has the run's own spawn. */
+export const routeFacts = (level: Pick<Level, 'checkpoints' | 'paths' | 'spawns' | 'forts'>, ph: PoseProbe): RouteFacts => {
+  const at = (id: number): Vec3 => resumePoint(level, id, { pos: level.spawns.player, yaw: 0 }).pos;
+  return { standable: (id) => searchReturnPose(ph, at(id)) !== null, pastBoss: (id, beaten) => pastUnbeatenBoss(level, at(id), beaten) };
+};
+
+/**
+ * Where a saved run resumes on today's level: THE ONE CHOICE, for every load, and nothing after it decides anew (null = the run's
+ * start). His last point, or what the table puts in its place; where that is unknown, unearned, unsafe to stand at or past a
+ * living boss, the latest of the points he reached that is none of these. Then, if the exit of a boss who fell before exits
+ * existed (earned, but not among the reached) lies beyond it and has no such fault either, that one. Where the table says the
+ * start, it is the start. Asked again of its own result (after `carryOver`) it gives the same.
+ */
+export function resumeAt(
+  level: Pick<Level, 'checkpoints' | 'retiredShrines'>,
+  save: { readonly shrine: number | null; readonly shrines: readonly number[]; readonly beaten: readonly { fortId: number }[] },
+  route: RouteFacts,
+): number | null {
+  const points = resumePointsOf(level);
+  const good = (id: number | null | undefined): id is number =>
+    typeof id === 'number' && points.some((c) => c.id === id && earned(c, save.beaten)) && route.standable(id) && !route.pastBoss(id, save.beaten);
+  let at: number | null = null;
+  if (save.shrine !== null) {
+    const own = retiredTo(level, save.shrine);
+    if (own === null) return null;
+    at = good(own) ? own : ([...save.shrines].reverse().map((id) => retiredTo(level, id)).find(good) ?? null);
+  }
+  const from = points.findIndex((c) => c.id === at);
+  return points.filter((c, i) => i > from && c.bossExit !== undefined && !save.shrines.includes(c.id) && good(c.id)).pop()?.id ?? at;
+}
 
 /** Facing on resume: the shrine's `yaw`, else toward the next point of the main path (Level.paths `main`), else the
  *  level's spawn yaw. */
@@ -65,9 +139,9 @@ export function resumeYaw(level: Pick<Level, 'paths' | 'spawns'>, cp: Pick<Check
   return level.spawns.playerYaw;
 }
 
-/** Where a resume puts the player: the shrine `shrineId` (when it is a shrine of this level) or the run's spawn. */
+/** Where a resume puts the player: the resume point `shrineId` (when this level has it) or the run's spawn. */
 export function resumePoint(level: Pick<Level, 'checkpoints' | 'paths' | 'spawns'>, shrineId: number | null, runSpawn: { pos: Vec3; yaw: number }): ResumePoint {
-  const cp = shrineId === null ? undefined : shrinesOf(level).find((c) => c.id === shrineId);
+  const cp = shrineId === null ? undefined : resumePointsOf(level).find((c) => c.id === shrineId);
   if (!cp) return { pos: { ...runSpawn.pos }, yaw: runSpawn.yaw, shrineId: null };
   return { pos: { ...cp.pos }, yaw: resumeYaw(level, cp), shrineId: cp.id, ...(cp.name ? { name: cp.name } : {}) };
 }
@@ -132,10 +206,17 @@ export function searchReturnPose(ph: PoseProbe, c: Vec3, radius = 3): Vec3 | nul
   return null;
 }
 
+/** Is `pos` beyond the arena of a boss who is not in `beaten`? The valley runs north (+z), arena after arena, and each arena
+ *  closes it from side to side, so beyond = north of its courtyard. (Not by the main path: a level does not list its paths in
+ *  walking order.) */
+export function pastUnbeatenBoss(level: Pick<Level, 'forts'>, pos: Vec3, beaten: readonly { fortId: number }[]): boolean {
+  return level.forts.some((f) => pos.z > f.courtyard.max.z && !beaten.some((b) => b.fortId === f.id));
+}
+
 /** The shrine before `shrineId` in the level's route order (its authored position), or null. */
 export function previousShrinePos(level: Pick<Level, 'checkpoints'>, shrineId: number | null): Vec3 | null {
   if (shrineId === null) return null;
-  const list = shrinesOf(level);
+  const list = resumePointsOf(level);
   const i = list.findIndex((c) => c.id === shrineId);
   return i > 0 ? { ...list[i - 1].pos } : null;
 }
@@ -185,37 +266,119 @@ function inAnyZone(p: Vec3, zones: readonly Box3[] | undefined): boolean {
   return false;
 }
 
-/** Tracks the shrines reached; `step` returns a shrine the moment it is first reached. */
+/** The sight the reach rule needs (PhysicsWorld satisfies it; its dynamic solids are the shut gates). */
+export interface SightProbe {
+  lineOfSight(a: Vec3, b: Vec3): boolean;
+  terrainHeight(x: number, z: number): number;
+}
+
+/**
+ * One lane from the feet `p` to the shrine `s`, `up` m over both and `side` m to a side: a step sideways, along, and back.
+ * EVERY piece must be clear, the sideways steps too, so a lane never starts or ends on the other side of a wall he leans
+ * on: whatever wholly parts the two blocks every lane. Where only the ground is in the way, the lane rises with it, as he
+ * would walk it (no steeper than he can walk).
+ */
+function laneClear(sight: SightProbe, p: Vec3, s: Vec3, side: number, up: number): boolean {
+  const dx = s.x - p.x, dz = s.z - p.z, d = Math.hypot(dx, dz);
+  const nx = d > 1e-6 ? -dz / d : 1, nz = d > 1e-6 ? dx / d : 0;
+  const n = Math.max(1, Math.ceil(d / 0.25));
+  /** the lane's point k of n, on its straight line or raised with the ground */
+  const at = (k: number, raise: boolean) => {
+    const f = k / n, x = p.x + dx * f + nx * side, z = p.z + dz * f + nz * side, y = p.y + (s.y - p.y) * f + up;
+    const ground = raise ? sight.terrainHeight(x, z) : -Infinity;
+    return { x, y: Math.max(y, ground + up), z, ground, raised: ground + up > y };
+  };
+  const from = { x: p.x, y: p.y + up, z: p.z }, to = { x: s.x, y: s.y + up, z: s.z };
+  /** the lane's own ends are reached from him and from the shrine */
+  const joined = (a: Vec3, b: Vec3) => (a.x === from.x && a.y === from.y && a.z === from.z || sight.lineOfSight(from, a)) && (b.x === to.x && b.y === to.y && b.z === to.z || sight.lineOfSight(b, to));
+  const a0 = at(0, false), b0 = at(n, false);
+  if (sight.lineOfSight(a0, b0)) return joined(a0, b0);
+  const first = at(0, true);
+  let q = first, rises = first.raised;
+  for (let k = 1; k <= n; k++) {
+    const r = at(k, true);
+    if ((q.raised || r.raised) && Math.abs(r.ground - q.ground) > (WALK_GRADE * d) / n + 1e-6) return false; // a cliff
+    if (!sight.lineOfSight(q, r)) return false;
+    rises ||= r.raised;
+    q = r;
+  }
+  return rises && joined(first, q);
+}
+
+/** Does the shrine count from `feet` BY DISTANCE: near enough, about level with it, and with one clear lane to it?
+ *  Without `sight` (a test on bare ground) the lanes are not judged. */
+export function shrineInReach(feet: Vec3, shrine: Pick<Checkpoint, 'pos'>, sight?: SightProbe): boolean {
+  const s = shrine.pos;
+  if ((s.x - feet.x) ** 2 + (s.z - feet.z) ** 2 > SHRINE_RADIUS * SHRINE_RADIUS || Math.abs(s.y - feet.y) >= SHRINE_DY) return false;
+  return !sight || SHRINE_LANES.some((side) => laneClear(sight, feet, s, side, SHRINE_CHEST) || laneClear(sight, feet, s, side, SHRINE_HEAD));
+}
+
+/** Tracks the resume points reached: `step` returns a shrine the moment it is first reached, `fell` a mini-boss's exit. */
 export class ShrineTracker {
   private readonly seen = new Set<number>();
-  /** The resume point: the most recently reached shrine (Checkpoint.id), or null. */
+  /** The resume point: the most recently reached one (Checkpoint.id), or null. Of several reached in ONE step, the last on the
+   *  route, whatever the order of events. Settled once `step` has run. */
   last: number | null = null;
+  /** The point taken in the step under way. */
+  private taken: number | null = null;
 
-  constructor(private readonly shrines: readonly Checkpoint[]) {}
+  /** `shrines`: the level's resume points in route order (the exits are never reached by walking).
+   *  `sight`: the game passes its physics, so a shrine never counts through a wall or a shut gate. */
+  constructor(
+    private readonly shrines: readonly Checkpoint[],
+    private readonly sight?: SightProbe,
+  ) {}
 
-  restore(last: number | null, seen: readonly number[]): void {
-    for (const id of seen) this.seen.add(id);
-    this.last = last !== null && this.shrines.some((s) => s.id === last) ? last : null;
+  private at(id: number | null): number {
+    return this.shrines.findIndex((s) => s.id === id);
+  }
+  private take(id: number): void {
+    this.seen.add(id);
+    if (this.taken !== null && this.at(id) < this.at(this.taken)) return;
+    this.last = this.taken = id;
+  }
+
+  /** A saved run: `last` as `resumeAt` chose it, kept as it is. An exit counts as reached exactly when its boss is in `beaten`,
+   *  also that of one who fell before exits existed. */
+  restore(last: number | null, seen: readonly number[], beaten: readonly { fortId: number }[] = []): void {
+    const own = this.shrines.find((s) => s.id === last);
+    for (const id of seen) if (this.shrines.every((s) => s.id !== id || earned(s, beaten))) this.seen.add(id);
+    for (const s of this.shrines) if (s.bossExit !== undefined && earned(s, beaten)) this.seen.add(s.id);
+    this.last = own && earned(own, beaten) ? own.id : null;
     if (this.last !== null) this.seen.add(this.last);
+  }
+
+  /** This fort's boss fell: his arena's exit is reached (null: the level has none, or it was before). Before `step`. */
+  fell(fortId: number): Checkpoint | null {
+    const exit = this.shrines.find((s) => s.bossExit === fortId);
+    if (!exit || this.seen.has(exit.id)) return null;
+    this.take(exit.id);
+    return exit;
   }
 
   reached(): number[] {
     return [...this.seen];
   }
 
+  /** Once per step, after every event of it: the shrine he has just reached, or null. It ends the step (`last` is settled). */
   step(p: ReachProbe, inBossFight: boolean): Checkpoint | null {
-    if (!p.alive || !p.grounded || inBossFight) return null;
-    for (const s of this.shrines) {
-      if (this.seen.has(s.id)) continue;
-      const dx = s.pos.x - p.pos.x;
-      const dz = s.pos.z - p.pos.z;
-      if (dx * dx + dz * dz > SHRINE_RADIUS * SHRINE_RADIUS && !inAnyZone(p.pos, s.activateZones)) continue;
-      this.seen.add(s.id);
-      this.last = s.id;
-      return s;
-    }
-    return null;
+    const s = !p.alive || !p.grounded || inBossFight ? undefined
+      : this.shrines.find((q) => q.shrine && !this.seen.has(q.id) && (inAnyZone(p.pos, q.activateZones) || shrineInReach(p.pos, q, this.sight)));
+    if (s) this.take(s.id);
+    this.taken = null;
+    return s ?? null;
   }
+}
+
+/** The user: "we should make shrines heal you to full once. This way you always save at full health". Call it when a shrine is
+ *  REACHED (`ShrineTracker.step` returns each one once per run; the save's `shrines` remember it), after the sim step, so a hit
+ *  landing in that step is healed too. Hearts only: no refill of shurikens or abilities. Returns the pips healed (0: he was
+ *  whole; the shrine is used all the same). */
+export function healAtShrine(player: { alive(): boolean; hp(): number; maxHp(): number; heal?(pips: number): number }, bus: { emit(type: 'heal', e: GameEvents['heal']): void }): number {
+  if (!player.alive()) return 0;
+  const amount = player.heal?.(Math.ceil(player.maxHp() - player.hp())) ?? 0;
+  if (amount > 0) bus.emit('heal', { amount, source: 'shrine' });
+  return amount;
 }
 
 /** The boss-fight state the game knows: forts whose boss is engaged (bossEngaged … bossDisengaged / bossDefeated). */
@@ -296,6 +459,22 @@ export function replaceGroups<C, A extends RetiringActor<C>>(
   host.actors = host.actors.filter((a) => !gone.has(a.id));
   hooks.spawnFresh();
   return gone;
+}
+
+/** He comes back after a death: whoever is left of a BEATEN boss's group goes (retired first, then removed), exactly as a load
+ *  leaves them out (`applySaveToLevel`): a death and a reload lead to the same world. Returns the ids removed. */
+export function removeBeatenGroups<C, A extends RetiringActor<C>>(
+  host: { actors: A[] },
+  groups: readonly { fortId: number; groupId: number | null; ids: ReadonlySet<number> }[],
+  beaten: ReadonlySet<number>,
+  ctx: C,
+  release: (id: number) => void,
+): Set<number> {
+  const gone = groups.filter((g) => beaten.has(g.fortId));
+  if (!gone.length) return new Set();
+  const spawnIds = new Set(gone.flatMap((g) => [...g.ids]));
+  const groupIds = new Set(gone.flatMap((g) => (g.groupId === null ? [] : [g.groupId])));
+  return replaceGroups<C, A>(host, spawnIds, groupIds, [], ctx, { release, emitDisengage: () => undefined, spawnFresh: () => undefined });
 }
 
 /** The actors a group respawn removes: the group's spawn ids, and runtime actors (ids ≥ 10000, e.g. the Bandit King's

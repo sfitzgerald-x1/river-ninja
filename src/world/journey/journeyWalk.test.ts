@@ -13,6 +13,7 @@ import { emptyInput } from '../../core/input';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { applyDebugStart, resolveDebugStart } from '../../game/debugStart';
+import { PALACE_SHRINES } from './palace/shrines';
 import { ShrineTracker, shrinesOf } from '../../game/resume';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { longJump, slotChain } from '../../mechanics/player/jumpkit';
@@ -23,6 +24,8 @@ import { buildJourney, JOURNEY_CUT, JOURNEY_PARTS } from '../ascent/journey';
 import { ASCENT_ROUTE } from '../ascent/route';
 import { LEG3_SLOT, LEG4_JOURNEY } from '../relief';
 import { LEG3_GORGE } from './leg3';
+import { STRETCH_OF } from '../stretch';
+import { ozDeep } from './stretch.testkit';
 
 const T = { timeout: 3_600_000 };
 const ARENAS = ['A2', 'A3', 'A4'] as const;
@@ -44,6 +47,8 @@ function journeyLevel(arenas: readonly string[]): Level {
   if (!L) builtCache.set(k, (L = buildJourney(1, { arenas: [...arenas] })));
   const c = structuredClone(L);
   JOURNEY_PARTS.set(c, JOURNEY_PARTS.get(L)!);
+  const sr = STRETCH_OF.get(L);
+  if (sr) STRETCH_OF.set(c, sr);
   return c;
 }
 
@@ -160,7 +165,7 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     const stair = P.ctx.layout.paths.find((p) => p.id === 'great-stair');
     stage('the Ronin\'s court and the great stair', [{ x: g3.x, z: g3.z + 1.5 }, xz(c3m), ...(stair ? stair.points.map(([x, , z]) => ({ x, z })) : []), xz(road4[0])], 40);
     // 6. leg 4: the forest, the village, the climb, the forecourt, the gorge stair to the run-up; the chain (three kicks)
-    const GJ = LEG4_JOURNEY.gorge;
+    const GJ = ozDeep(LEG4_JOURNEY.gorge, L); // (the layout in OLD coordinates, read on the stretched level)
     const runX = GJ.faces.west.x1;
     const start4 = { x: runX + 3.5, z: GJ.entry.z0 - 5.5 };
     stage('leg 4 to the temple gorge', [...road4.slice(1).filter((p) => p.z < GJ.entry.z0 - 5.5).map(xz), start4], 40);
@@ -180,8 +185,11 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     const door = road4[road4.length - 1];
     stage('the far deck to the Shogun\'s hall', [...road4.filter((p) => p.z >= GJ.far.z0).map(xz), { x: door.x - 8, z: door.z }, { x: g4.x, z: g4.z - 4 }, { x: g4.x, z: g4.z + 1 }, xz(hall)], 40);
     expect(A4.courtyard.min.x <= player.pos.x && player.pos.x <= A4.courtyard.max.x && A4.courtyard.min.z <= player.pos.z && player.pos.z <= A4.courtyard.max.z, "on the hall's floor").toBe(true);
-    // every shrine passed, in the level's route order
-    const want = L.checkpoints.filter((c) => c.shrine).map((c) => c.id);
+    // every shrine passed, in the level's route order (this walk takes the temple gorge to his door: the palace's TERRACE and
+    // FORECOURT shrines stand on the way round by its west wing, walked by `palace/shrines.test.ts`)
+    const westWing = new Set(PALACE_SHRINES.filter((s) => s.key === 'TERRACE' || s.key === 'FORECOURT').map((s) => s.name));
+    expect(L.checkpoints.filter((c) => c.shrine && westWing.has(c.name ?? '')).length, 'exactly the two west-wing shrines are exempt').toBe(2);
+    const want = L.checkpoints.filter((c) => c.shrine && !westWing.has(c.name ?? '')).map((c) => c.id);
     console.log(`WALK shrines passed ${J.shrines.map((id) => L.checkpoints.find((c) => c.id === id)!.name).join(' → ')} (of ${want.length})`);
     expect(J.shrines).toEqual(want);
   });
@@ -210,7 +218,7 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     const { L, sim, player } = J;
     const P = JOURNEY_PARTS.get(L)!;
     const road4 = P.legs[2].checks.road;
-    const GJ = LEG4_JOURNEY.gorge;
+    const GJ = ozDeep(LEG4_JOURNEY.gorge, L); // (the layout in OLD coordinates, read on the stretched level)
     const runX = GJ.faces.west.x1;
     const r1 = driveRoute(sim, player, [xz(player.pos), ...road4.filter((p) => p.z > player.pos.z + 1 && p.z < GJ.entry.z0 - 5.5).map(xz), { x: runX + 3.5, z: GJ.entry.z0 - 5.5 }], { legTimeout: 40 });
     console.log(`WALK leg 4 (from leg4-forest) to the temple gorge: ${r1.legs} legs, failure ${r1.failure}`);

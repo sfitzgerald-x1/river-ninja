@@ -10,6 +10,7 @@ import { removeLesson } from './lesson';
 import { journeyLeg4 } from './leg4';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { finishedMode } from './mode';
+import { STRETCH_OF } from '../stretch';
 import type { GapSpec, JourneyCtx, LegStructures } from './types';
 
 export interface ComposedLeg {
@@ -49,7 +50,11 @@ function finishedLeg(seed: number, k: 0 | 1 | 2, opts: { gap?: GapSpec } = {}): 
   const z0 = Math.min(...zs) - 60,
     z1 = Math.max(...zs) + 60;
   const inZ = (a: number, b: number) => b >= z0 && a <= z1;
+  const whole = level;
   level = { ...level, solids: level.solids.filter((q) => inZ(q.box.min.z, q.box.max.z)), decor: level.decor.filter((d) => inZ(d.pos.z, d.pos.z)), zones: level.zones.filter((q) => inZ(q.box.min.z, q.box.max.z)) };
+  // (the view is the stretched level's: it reads OLD coordinates through the same cuts)
+  const sr = STRETCH_OF.get(whole);
+  if (sr) STRETCH_OF.set(level, sr);
   const counts = legCounts(level, k + 2);
   const applied: Applied = { solidIds: new Map(), groupIds: new Map(Object.entries(structures.applied?.groups ?? {})), removed: { trunks: 0, decor: 0, zones: 0 } };
   return { level, preview: undefined as unknown as AscentPreview, ctx: P.ctx, structures, applied, counts: { before: counts, after: counts }, leg2: P.legs[0], leg3: P.legs[1] };

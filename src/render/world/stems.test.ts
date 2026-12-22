@@ -11,6 +11,7 @@ import type { CharacterView } from '../../core/contract';
 import { Grove } from './grove';
 import { FoliageFade, HORIZON } from './foliageFade';
 import { forestReach } from './range';
+import { stubForestAssets } from './forestTestKit';
 import { stemSurface } from '../../poc/world-art/stemSurface';
 import { scaffoldHeight } from './trees';
 import { bole, SHADOW_LAYER, Stem, StemBatches } from './stems';
@@ -87,15 +88,8 @@ it.each([.06,.09,.125])('keeps a single cane within 1 cm of the entire %s m radi
   g.dispose(); release(batches.meshes);
 });
 
-// Parse the real quantized meshes; only the browser transport and image decode are stubbed.
 async function valleyKit(fade?:FoliageFade) {
-  const fs=await import('node:'+'fs/promises');
-  const bytes=new Uint8Array(await fs.readFile('public/nature/forest.glb'));
-  vi.stubGlobal('self',globalThis);
-  vi.stubGlobal('createImageBitmap',async()=>({width:1,height:1}));
-  const fetch=globalThis.fetch;
-  vi.stubGlobal('fetch',(url:string,init?:RequestInit)=>String(url).endsWith('forest.glb') ?
-    Promise.resolve(new Response(bytes)) : fetch(url,init));
+  await stubForestAssets();
   try { return await readForest(undefined,undefined,false,fade); } finally { vi.unstubAllGlobals(); }
 }
 
@@ -164,10 +158,120 @@ it.each([true,false])('keeps all three seeded silhouettes inside short columns t
   batches.update(new T.Vector3(0,0,28));
   const poses=near.instanceColor!.array.slice();
   expect(near.count).toBe(3);
-  batches.update(new T.Vector3(0,0,29));
-  expect(far.count).toBe(3);expect(far.geometry).toBe(near.geometry);
+  // At 180 m these full-width columns now retain their near profile.
+  batches.update(new T.Vector3(0,0,180));
+  expect(near.count).toBe(3);
+  const releaseZ=Math.max(...stems.map(s=>s.box.max.z+Math.sqrt(s.releaseDistanceSq)));
+  batches.update(new T.Vector3(0,0,releaseZ+.01));
+  expect(far.count).toBe(3);
   expect(far.instanceColor!.array).toEqual(poses);
+  expect(far.instanceMatrix.array).toEqual(near.instanceMatrix.array);
+  for(const name of ['position','straight','forks','color'])
+    expect(far.geometry.attributes[name]).toBe(near.geometry.attributes[name]);
+  expect(near.geometry.index!.count/3).toBe(forked ? 624 : 816);
+  const index=far.geometry.index!;
+  expect(index.count/3).toBe(forked ? 176 : 192);
+  // Closed, consistently wound, and still seated on the same soil,
+  // shoulder and crown rings (including the narrow pine tip).
+  const edges=new Set<string>(), heights=new Set<number>();
+  for(let i=0;i<index.count;i++) {
+    const a=index.getX(i), b=index.getX(i%3===2 ? i-2 : i+1);
+    expect(a).not.toBe(b);
+    heights.add(Math.round(position.getY(a)*1000));
+    if(!edges.delete(`${b}:${a}`)) edges.add(`${a}:${b}`);
+  }
+  expect(edges.size).toBe(0);
+  expect(heights).toEqual(new Set([0,85,200,350,460,570,680,790,880,950,1000,...(forked ? [] : [1140])]));
   release(batches.meshes);g.dispose();
+});
+
+// Slice the actual indexed triangles after the bark shader's bend, including
+// the diagonal of each tapered quad. The support in each direction is one
+// visible edge; sweeping a full turn checks both sides and off-axis bends.
+function outline(g:T.BufferGeometry, levels:number[], distance:number) {
+  const p=g.attributes.position, index=g.index!, result:number[]=[];
+  for(const y of levels) {
+    const slice:T.Vector2[]=[];
+    for(let i=0;i<index.count;i++) {
+      const a=index.getX(i), b=index.getX(i%3===2 ? i-2 : i+1);
+      const lo=p.getY(a), hi=p.getY(b);
+      if(hi<=lo || y<lo || y>hi) continue;
+      const t=(y-lo)/(hi-lo);
+      slice.push(new T.Vector2(T.MathUtils.lerp(p.getX(a),p.getX(b),t),T.MathUtils.lerp(p.getZ(a),p.getZ(b),t)));
+    }
+    expect(slice.length).toBeGreaterThan(0);
+    for(let k=0;k<96;k++) {
+      const a=k*Math.PI/48, c=Math.cos(a), s=Math.sin(a);
+      // Camera-space x/depth. Put the axis itself at the box distance,
+      // conservatively omitting the extra radius to the centre. Yaw maps
+      // this ratio monotonically, so the same point stays outermost.
+      let edge=-Infinity;
+      for(const {x,y:z} of slice) edge=Math.max(edge,(c*x+s*z)/(distance-s*x+c*z));
+      result.push(edge);
+    }
+  }
+  g.dispose();
+  return result;
+}
+
+it('limits bent bark outline changes to 1 px at 28 m and each size-dependent handoff (1080p, 60°)',()=>{
+  const focal=540/Math.tan(Math.PI/6), side=960/focal;
+  // Perspective divide after yaw, in 1920×1080 screen coordinates.
+  const screenX=(ratio:number,tan:number)=>960+focal*(ratio+tan)/(1-ratio*tan);
+  const views=[-side,-Math.tan(Math.PI/6),0,Math.tan(Math.PI/6),side];
+  const worst=views.map(()=>0);
+  let at28=0;
+  for(const forked of [false,true]) for(const diameter of [.125,.236,.50,.84,1.38]) {
+    const r=diameter/2;
+    const stem=new Stem({...tree(0,0),shape:'cylinder',box:box3(-r,-.63,-r,r,1.8,r)},true);
+    if(forked) stem.fork(.71);
+    stem.grow(0,0,.71,diameter/.6);
+    const batch=new StemBatches([stem],new T.MeshBasicMaterial(),new T.Vector3(0,1,0));
+    const [near,far]=batch.meshes;
+    const distance=Math.sqrt(stem.detailDistanceSq);
+    const shown=(d:number)=>{
+      batch.update(new T.Vector3(0,1,d+r));
+      expect(near.count+far.count).toBe(1);
+      return near.count ? near.geometry : far.geometry;
+    };
+    expect(shown(distance+1.01)).toBe(far.geometry);
+    expect(shown(distance-.01)).toBe(near.geometry);
+    expect(shown(distance+.99)).toBe(near.geometry);
+    expect(shown(distance+1.01)).toBe(far.geometry);
+    if(diameter>.125) expect(shown(28.01)).toBe(near.geometry);
+    expect(shown(27.99)).toBe(near.geometry);
+    for(const profile of [0,1,2,3]) {
+      stem.profile=profile;
+      const painted=stemSurface(near.geometry,stem);
+      const heights=[...new Set(Array.from(painted.attributes.position.array).filter((_,i)=>i%3===1))].sort((a,b)=>a-b);
+      const levels=heights.flatMap((h,i)=>i ? [(h+heights[i-1])/2,h] : [h]);
+      const a=outline(painted,levels,distance), b=outline(stemSurface(far.geometry,stem),levels,distance);
+      for(let i=0;i<a.length;i++) for(let j=0;j<views.length;j++) {
+        const delta=Math.abs(screenX(a[i],views[j])-screenX(b[i],views[j]));
+        if(distance===28) at28=Math.max(at28,delta);
+        worst[j]=Math.max(worst[j],delta);
+      }
+    }
+    release(batch.meshes);
+  }
+  const report=`Largest outline shifts (px): ${at28.toFixed(3)} at 28 m; left / -30° / centre / +30° / right: ${worst.map(x=>x.toFixed(3)).join(' / ')}`;
+  console.info(report);
+  expect(at28).toBeGreaterThan(0);
+  expect(Math.max(...worst),report).toBeLessThan(1);
+});
+
+it('keeps bark shading stable through jitter at either switch until the eye clears the band',()=>{
+  const stem=new Stem(tree(0,0));
+  const batch=new StemBatches([stem],new T.MeshBasicMaterial(),new T.Vector3(0,1,0));
+  const eye=new T.Vector3(0,1,0), limit=Math.sqrt(stem.detailDistanceSq);
+  const row=(offsets:number[])=>offsets.map(offset=>{
+    eye.z=stem.box.max.z+limit+offset;
+    batch.update(eye);
+    return batch.meshes[0].count;
+  });
+  expect(row([2,.2,-.1,.1,-.2,.3,.9])).toEqual([0,0,1,1,1,1,1]);
+  expect(row([1.1,.9,1.2,.8,.2,-.1])).toEqual([0,0,0,0,0,1]);
+  release(batch.meshes);
 });
 
 it('seats near and far fallback branches on the visible fork without shifting the stream anchor',()=>{
@@ -425,7 +529,8 @@ it('reuses bark and shadow buffers while matching box distance and sun-cylinder 
       s.active=(i+frame)%7!==0; s.visible=(i+frame)%4!==0;
       if(!s.active) continue;
       if(s.visible) {
-        const name=(s.bamboo?'canes':'bark')+(s.box.distanceToPoint(eye)<=28?'-near':'-far');
+        const threshold=s.detailed?s.releaseDistanceSq:s.detailDistanceSq;
+        const name=(s.bamboo?'canes':'bark')+(s.box.distanceToPoint(eye)**2<=threshold?'-near':'-far');
         counts.set(name,1+(counts.get(name)??0));
       }
       offset.subVectors(s.bounds.center,eye);
@@ -457,7 +562,20 @@ it('retains the same off-camera cane caster across the 28 m threshold', () => {
   expect(proxy.count).toBe(1);
   expect(proxy.layers.isEnabled(0)).toBe(false);
   expect(proxy.layers.isEnabled(SHADOW_LAYER)).toBe(true);
-  expect(proxy.geometry).toBe(find('canes-near').geometry);
+  const near=find('canes-near').geometry, far=find('canes-far').geometry;
+  expect(proxy.geometry).toBe(far);
+  expect(far.index!.count).toBeLessThan(near.index!.count*.24);
+  // Every visible facet of the octagon is within 8% of a radius of the
+  // original outline, even on bevelled legacy shafts and at grazing angles.
+  const p=near.attributes.position;
+  expect(far.attributes.position).toBe(p);
+  const rim=Array.from(new Set(far.index!.array)).filter(i=>p.getY(i)===0);
+  expect(rim).toHaveLength(8);
+  for(let i=0;i<64;i++) {
+    const a=i*Math.PI/32, project=(j:number)=>p.getX(j)*Math.cos(a)+p.getZ(j)*Math.sin(a);
+    const full=Math.max(...Array.from({length:16},(_,j)=>project(j)));
+    expect(Math.max(...rim.map(project))).toBeGreaterThanOrEqual(.92*full);
+  }
   const original = proxy.instanceMatrix.array.slice(0, 16);
   for (const z of [4.619, 4.621]) {
     batches.update(new T.Vector3(0, 0, z));

@@ -25,6 +25,9 @@ export class Stem {
   soil=0;    // height of the ground in normalized instance space
   seed=0;
   readonly climbable:boolean;
+  readonly detailDistanceSq: number;
+  readonly releaseDistanceSq: number;
+  detailed=false;
   // A short collision column no longer dictates the height of the crown.
   get top() { return this.transform.elements[13]+this.transform.elements[5]; }
   readonly elbow=new T.Vector3();
@@ -76,6 +79,13 @@ export class Stem {
     if (s.shape === 'cylinder') size.x = size.z = Math.min(size.x, size.z);
     this.transform = new T.Matrix4().makeScale(size.x, size.y, size.z).setPosition(p.x, s.box.min.y, p.z);
     this.silhouette=this.transform;
+    // At 1920×1080 / 60° vertical FOV a horizontal shift at the edge
+    // (45.75°) projects to 2.05× its size in the middle. Both thresholds
+    // keep the silhouette within a pixel. Only bark needs the extra metre
+    // on retreat to keep a shaking camera from flipping its face normals.
+    const detail=this.bamboo ? 28 : Math.max(28,224*Math.max(size.x,size.z));
+    this.detailDistanceSq=detail*detail;
+    this.releaseDistanceSq=this.bamboo ? this.detailDistanceSq : (detail+1)**2;
     // Always draw the actual diameter, never an undersized decorative
     // cluster. Only pre-cylinder maps need a bevelled square footprint.
     this.legacyBox=this.bamboo && s.shape!=='cylinder' && Math.max(size.x,size.z)>.251;
@@ -85,6 +95,14 @@ export class Stem {
 // Three's shadow renderer uses shadow.camera.layers when non-default. The
 // main camera sees only the detailed stems; the proxy never writes scene depth.
 export const SHADOW_LAYER = 30;
+
+// Enclose the 68 m sun square and texel snapping in light space.
+export function inSun(bounds:T.Sphere,eye:T.Vector3,sun:T.Vector3,slack=0) {
+  const c=bounds.center,r=bounds.radius+slack;
+  const x=c.x-eye.x,y=c.y-eye.y,z=c.z-eye.z;
+  const along=x*sun.x+y*sun.y+z*sun.z;
+  return Math.abs(along)<=105+r && x*x+y*y+z*z-along*along<=(49+r)*(49+r);
+}
 
 // Horizontal displacement in local diameters. Grafts start at this exact
 // offset and keep the old leader's rotation, not the tree's collider axis.
@@ -112,11 +130,13 @@ function section(shape:number,h:number,a:number,pine:boolean) {
   return [x+.5*radius*Math.cos(a),.5*radius*Math.sin(a)+bow*(pine ? .05 : .12)*Math.cos(6*t)];
 }
 
+const boleSides = 24;
+
 // The original near-full-width sleeve doubles as a contact envelope for
 // climbable perches. Bake the three alternatives once per batch, not per tree.
 export function bole(forked=false) {
   const xyz: number[] = [], tint: number[] = [], indices: number[] = [];
-  const n = 24;
+  const n = boleSides;
   const straight:number[]=[], forks:number[]=[];
   const rings = [0,.085,.14,.2,.27,.35,.46,.57,.68,.79,.88,.95,1];
   const heights=[0,0,.19,.48,.94,1.5,TRUNK_COLUMN_HEIGHT,-.16,-.34,-.52,-.72,-.88,-1];
@@ -167,6 +187,27 @@ export function bole(forked=false) {
   return geometry.setIndex(indices);
 }
 
+// Retain the root flare, full-width ring at 1.5 m and shoulder at 1.8 m.
+// Follow the bends above it, including the return stroke of the S-curve.
+// Reuse the same profile attributes and both cap centres on all three poses.
+function distantBole(near: T.BufferGeometry, forked: boolean) {
+  const g = new T.BufferGeometry(), indices: number[] = [];
+  for (const name in near.attributes) g.setAttribute(name, near.attributes[name]);
+  const rings = [0,1,3,5,6,7,8,9,10,11,12];
+  if (!forked) rings.push(16);
+  const bottom = near.attributes.position.count - 2, top = bottom + 1, rim = bottom - boleSides;
+  const step = boleSides / 8;
+  for (let i = 0; i < boleSides; i += step) {
+    const next = (i + step) % boleSides;
+    for (let j = 1; j < rings.length; j++) {
+      const lo = rings[j-1] * boleSides, hi = rings[j] * boleSides;
+      indices.push(lo+i, hi+i, lo+next, lo+next, hi+i, hi+next);
+    }
+    indices.push(bottom, i, next, top, rim+next, rim+i);
+  }
+  return g.setIndex(indices);
+}
+
 function caneTemplate(legacyBox: boolean) {
   const forms = new Forms(), width = .2, half = width / 2;
   forms.solid({ id: 73, material: 'bamboo', tag: 'trunk',
@@ -184,6 +225,28 @@ function caneTemplate(legacyBox: boolean) {
   return geometry;
 }
 
+// Reuse the exact bark colours, UV bend weights and node heights of the full
+// 16-sided shaft. Keep the buried foot, soil, shoulder, tangent, fork and
+// tip. Above the fork the leader is straight. No camera-facing geometry.
+function distantCane(near:T.BufferGeometry) {
+  const g=new T.BufferGeometry(), indices:number[]=[];
+  for(const name in near.attributes) g.setAttribute(name,near.attributes[name]);
+  const p=g.attributes.position, rings:number[]=[];
+  for(let i=0;i<p.count;i+=16) {
+    if([0,10,25,45,51,100].includes(Math.round(p.getY(i)*100))) rings.push(i);
+  }
+  const tip=rings.at(-1)!;
+  for(let i=0;i<16;i+=2) {
+    const next=(i+2)%16;
+    for(let j=1;j<rings.length;j++) {
+      const lo=rings[j-1],hi=rings[j];
+      indices.push(lo+i,hi+i,lo+next,lo+next,hi+i,hi+next);
+    }
+    if(i>0 && next>0) indices.push(tip,tip+next,tip+i,0,i,next);
+  }
+  return g.setIndex(indices);
+}
+
 export class StemBatches {
   private readonly range=new Range<Stem>(forestReach);
   readonly meshes: T.InstancedMesh[] = [];
@@ -199,9 +262,10 @@ export class StemBatches {
       const capacity=stems.filter(s => s.batch===slot).length;
       if (!capacity) continue;
       const geometry = bamboo ? caneTemplate(slot===2) : bole(slot===3);
+      const far = bamboo ? distantCane(geometry) : distantBole(geometry, slot===3);
       const frosted = bamboo && stems.some(s => s.batch === slot && s.frost);
       for (const near of [true, false]) {
-        const mesh = new T.InstancedMesh(geometry, material, capacity);
+        const mesh = new T.InstancedMesh(near ? geometry : far, material, capacity);
         mesh.name = `${bamboo ? 'canes' : slot===3 ? 'hardwood' : 'bark'}-${near ? 'near' : 'far'}`;
         if(!bamboo || frosted) mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(T.DynamicDrawUsage);
         if(near&&bamboo) sight?.instances(mesh,stems.filter(s=>s.batch===slot&&!s.collidable).map(s=>s.transform));
@@ -213,7 +277,7 @@ export class StemBatches {
       }
       // Use one silhouette per species at every distance. Even a distant clump
       // can cast across the player's feet when the sun is low.
-      const caster = bamboo ? geometry : new T.CylinderGeometry(.47, .5, 1, 8).translate(0, .5, 0);
+      const caster = bamboo ? far : new T.CylinderGeometry(.47, .5, 1, 8).translate(0, .5, 0);
       const proxy = new T.InstancedMesh(caster, new T.MeshBasicMaterial(), capacity);
       proxy.name = bamboo ? 'canes-shadow' : 'stem-shadow';
       if (bamboo) proxy.customDepthMaterial = caneDepth();
@@ -248,19 +312,16 @@ export class StemBatches {
         const dx = Math.max(0, min.x-ex, ex-max.x);
         const dy = Math.max(0, min.y-ey, ey-max.y);
         const dz = Math.max(0, min.z-ez, ez-max.z);
-        const near = dx*dx + dy*dy + dz*dz <= 28*28;
-        const target = this.bark[slot * 2 + (near ? 0 : 1)];
+        const limit=stem.detailed ? stem.releaseDistanceSq : stem.detailDistanceSq;
+        stem.detailed=dx*dx + dy*dy + dz*dz <= limit;
+        const target = this.bark[slot * 2 + (stem.detailed ? 0 : 1)];
         // Green > 0 is a Sight fade. Keep trunk profiles negative so an
         // unrelated fading cane cannot send solid bark to the ghost pass.
         target.instanceColor?.setXYZ(target.count,stem.bark,0-stem.profile,stem.frost ? 1 : stem.soil);
         pack(target,stem.transform);
       }
-      // Enclose the 68 m sun square, including texel snapping, in a cylinder.
       // Do not use the view frustum for shadows; light can enter from behind.
-      const c = stem.bounds.center, r = stem.bounds.radius;
-      const x = c.x-ex, y = c.y-ey, z = c.z-ez;
-      const along = x*sun.x + y*sun.y + z*sun.z;
-      if (Math.abs(along) <= 105+r && x*x + y*y + z*z - along*along <= (49+r)*(49+r)) {
+      if (inSun(stem.bounds,eye,sun)) {
         const proxy = this.proxies[slot];
         proxy.setMatrixAt(proxy.count++, stem.silhouette);
       }

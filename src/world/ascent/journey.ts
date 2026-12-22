@@ -5,6 +5,7 @@
 // (`applyLeg`). Arenas 2–4 are not built yet (their conversion is in flight): the Empress's court stands CLOSED — walled,
 // its gate shut under a gatehouse — so the road ends visibly at a closed door; nothing spawns beyond it. The level is
 // marked a PREVIEW (name and `preview: true`) so the shell can label the run and keep it out of best times.
+import { copeRoninRoof } from './roninRoof';
 import type { Level } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
 import { applyLeg, idsAbove } from '../journey/apply';
@@ -17,8 +18,15 @@ import type { JourneyCtx, LegStructures } from '../journey/types';
 import { FOREST_LOOP_ON, journeyOf, sealBoxes } from '../relief';
 import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD, LEG4_ROAD_LOOPED } from '../relief.draft';
 import { ascentMainLine, buildAscent } from './build';
+import { dzOf, STRETCH_OF, stretchJourney, type StretchRecord } from '../stretch';
+import { moveArenas } from './arenaKit';
+import { moveChain } from './closure';
+/** a leg's post-stretch job: the stretched level, its structure records (moved with it; `ctx.terrain` the stretched ground) and
+ *  the stretch's record (its cuts) — absent with the stretch off */
+export type PostStretchJob = (level: Level, parts: { ctx: JourneyCtx; legs: LegStructures[] }, stretch: StretchRecord | undefined) => void;
 import { chainArc } from '../shrines';
 import { ASCENT } from './layout';
+import { closeRoninLedge } from '../roninLedge';
 
 export const JOURNEY_NAME = 'The Journey (preview)';
 /** Where my authored content stops: the pond crossing's end (−30, −15.5), where the journey coder's leg 2 begins. */
@@ -164,10 +172,27 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
     const g = (P?.legs.find((s) => s.leg === 3)?.checks as { gorge?: { west: Box3; east: Box3 } } | undefined)?.gorge;
     if (g) { g.west.min.x -= GORGE_OUTER; g.east.max.x += GORGE_OUTER; }
   }
+  // THE HOLLOW RONIN's GATEHOUSE ROOF: a slide-off coping, so nobody stands on it (`roninRoof.ts`). Before the legs' late pieces,
+  // which stay the last solids of all; its stones take ids nobody uses, so no id moves
+  copeRoninRoof(level);
+  // (the ledge outside the Hollow Ronin's fort, closed: the terrain coder's; its stones take unused ids, before the late pieces)
+  closeRoninLedge(level);
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
   // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
   if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
-  if (P) removeLesson(level, P.legs); // (leg 3's lesson taken off last, its dip filled: no other record moves, its ids stay unused)
+  if (P) removeLesson(level, P.legs); // (leg 3's lesson taken off after them, its dip filled: no other record moves, its ids stay unused. South of every cut)
+  // THE STRETCH (the user's + 100 m; the terrain coder's `stretch.ts`): the finished level, moved north of three cuts
+  stretchJourney(level, P ?? undefined);
+  // (the arenas' side records and the walked chain moved with it, by their own block: Sol on #481)
+  const moved = STRETCH_OF.get(level);
+  if (moved) {
+    moveArenas(level, (z) => dzOf(moved.cuts, z));
+    moveChain(level, (z) => dzOf(moved.cuts, z));
+  }
+  // THE POST-STRETCH PHASE (the lead's ruling 1a): whatever lives IN a strip or straddles a cut is placed here, in the NEW
+  // coordinates, on the stretched ground — each leg's `postStretch` jobs, in leg order (the journey coder's and the world
+  // coder's to fill; `jz` maps their old numbers). LAST.
+  if (P) for (const s of P.legs) for (const job of (s as LegStructures & { postStretch?: PostStretchJob[] }).postStretch ?? []) job(level, P, STRETCH_OF.get(level));
   return level;
 }
 

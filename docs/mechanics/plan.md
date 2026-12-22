@@ -264,7 +264,7 @@ doubleJump / fall / wallJump; `wallRun` (along; `wallNormal` set), `wallRunUp`, 
 | Slide | C / Ctrl at ≥ 6 m/s on the ground: speed × 1.15 (cap 15), friction 7, ≤ 0.8 s, body 1.05 m. Space = long jump (speed kept, 11 m/s up). Under a low ceiling it becomes a 3.5 m/s crawl until there is headroom. |
 | Dodge | fires on the Shift press: roll 0.45 s, 12 → 5 m/s (≈ 3.8 m), i-frames 0.03–0.30 s, body 1.05 m; from 0.32 s a jump or an attack may cut its tail (`canStartAttack`: combat starts the action, the motor ends the roll when it sees the directive's `anim`); cooldown 0.6 s from start. Air dash 0.2 s at 16 m/s, gravity off, i-frames 0.02–0.17 s, one per airtime, exits at 60 % speed. |
 | Water | `physics.waterAt`: depth < 0.8 m → wade (speed × 0.6, no slide, `splash`, noise × 2 even when sneaking). Reaching the surface at ≥ 10.5 m/s → run on the water: ONE 1.6 s budget per departure from dry ground (it keeps counting across surface jumps and re-landings; restored only by dry support or a finished mantle); the skim follows the surface only on gentle slopes (over a waterfall lip you fall; a bank ends it); Shift while skimming = air dash (ends the skim); combat drives are ignored while skimming. Deeper → swim 3.5 m/s at the surface (anim `swim`, Space jumps × 0.8, banks / rocks / ledges / climbable faces get you out; no dodge while swimming; attacks are the ground swipe chain without a step, no pogo). Water never restores the double jump or the air dash by contact: only dry ground, a finished mantle, a climb / ledge hang, or 0.5 s of continuous swimming do. A submerged body swims up, it never pops to the surface. `deepWater` ZONES are the hazard (one pip, return to the nearest safe shoreline within 3 m); plain deep water outside them is swimmable. |
-| Health | 5 pips. Hitstun 0.25 s (heavy 0.4 s), mercy 0.8 s. Regen 1 pip per 4 s after 8 s without damage. Checkpoints (within 3 m) heal fully and set the respawn. |
+| Health | 5 pips. Hitstun 0.25 s (heavy 0.4 s), mercy 0.8 s. Hearts never come back by waiting (the user, 2026-12-22). He is healed by a shrine the first time he reaches it in a run, a stealth kill, a finisher, an ink cache or bead, a boss's fall, the new heart at a kill threshold, and a resume after a death. Plain checkpoints set the respawn and never heal. |
 | Stealth out | sneak on the ground: 2.2 m/s, body 1.05 m, noise 0. Noise radii: walk 3, run 7, sprint 10, hard landing 8 m (one step). |
 
 Derived envelope (`REACH`, used by the world; measured values asserted in `shared.test.ts`): auto step 0.4, vault 1.25,
@@ -599,7 +599,7 @@ fixed; the lead sends the captain `READY`.
 - Slide and sneak share C / Ctrl: fast = slide, slow = sneak.
 - Parkour is automatic on contact — no "parkour key".
 - Lock-on is optional; soft targeting and aim assist make the mouse a loose pointer, not a precision tool.
-- Double jump: yes. Shogun assassination: a one-time 30 % ambush. Health: slow regen out of combat + checkpoint heal.
+- Double jump: yes. Shogun assassination: a one-time 30 % ambush. Health: hearts never come back by waiting (the user, 2026-12-22); see the Health row.
 
 ## 9. Design pass 3 — lean into parkour, a believable valley, enemy classes
 
@@ -817,12 +817,13 @@ river, a pond with an island and a large tree would be cool."
   everything reset (abilities too). A completed run shows its time and kills on the end screen with a Share-on-X
   action (the game owns it); there is no stored ranking.
 - No checkpoints in a run. Hazards (deep water, kill plane) still cost one pip and return the player to safe ground.
-- After each of the three mini-bosses a SHRINE BELL appears at that arena's `Fort.shrine`: interacting (E) grants that boss's
-  ability and restores HP and shurikens to full. That is the only heal besides the existing out-of-combat regen.
+- The moment each of the three mini-bosses falls, the player has that boss's ability, with HP and shurikens restored to
+  full. There is no bell: a power that had to be fetched afterwards could be missed, and every later fight is tuned for a
+  player who has it. If he dies in the same step he keeps the ability and isn't healed. The Shogun gives nothing.
 - Bosses are fought in order; each arena's torii gate seals while its boss is engaged and opens on its defeat (the
   fort-gate mechanism). The path beyond an arena is sealed until that boss is dead. Bosses reset if the player leaves
   alive (leash) — but the sealed gate makes that rare.
-- PRACTICE mode (pause menu): shrine bells are checkpoints, death respawns at the last one; never ranked.
+- PRACTICE mode (pause menu): resume shrines are checkpoints, death respawns at the last one; never ranked.
 - Targets for a full run: a skilled player 9–12 min; pure travel at a sprint ≈ 1 min; no single boss over 3 min.
 
 ### 11.2 The ascent (layout; structures owns `src/world/ascent/layout.ts`, terrain builds the relief to it)
@@ -1346,7 +1347,9 @@ starts from a steep bank. A sprint that meets water too deep to sprint in become
 (open: five of ten crossings below arena 2's falls wade on seeds 2, 3, 7 and 42).
 
 **Death resumes; it does not end the run.** The player resumes at the last RESUME SHRINE with deaths counted. A shrine
-is not a checkpoint: no heal, no `checkpoint` event, never a return anchor. `respawn(pos, ctx)` and
+heals him to full the first time he reaches it in a run, once per shrine, and that is kept through death and reload. It is
+still not a checkpoint: no `checkpoint` event, never a return anchor. Shrines are sparse: one at the start of the run, one
+before each boss, and one where a major section begins without a boss before it. `respawn(pos, ctx)` and
 `resetHazardReturnAnchors()` move every hazard-return anchor to the resume pose (called once, after placement, alive).
 On a resume every unbeaten boss's whole group is re-spawned: the shell calls `retire(ctx)` on each member, removes
 them and adds fresh actors with the same spawn ids. Kills are credited once per spawn id.
@@ -1379,7 +1382,7 @@ ended by any attack or by damage. A step adds distance, never height (35.0 m lev
 launch + 6.7 m, holding farther out: `MOTOR_REACH.airPhase` / `lipPhase`), is REFUSED while the player is attached to
 or lifted by geometry (mantle, ledge, climb, wall run, cling, vault — an interrupted mantle crossed an 8.2 m gate in
 review), never changes which jumps he has, and never ends in boundary water or over fire. Phase exists only on leg 4
-(the Ronin's bell): only leg 4's containment uses the Phase tables. Fire: a tap is one bolt; holding 1 s charges up to
+(the Ronin's fall): only leg 4's containment uses the Phase tables. Fire: a tap is one bolt; holding 1 s charges up to
 three levels for a larger burst. Berserk: 5 s invincible, attack rate doubled (throws and Fire's charge included).
 
 **Kills pay; waiting does not.** User: "partial pips sound confusing … make this healing more worth the risk" · "I
@@ -1399,10 +1402,13 @@ health". Whole pips only.
    kill speeds Berserk only from streak tier 2).
  - *Bleeding boss.* A boss holds one ink bead below 2/3 and one below 1/3 of his health; a sword hit inside a break
    the player caused takes one (`takeInkBead(): boolean`) for 1 pip.
- - *Regeneration.* One pip per 60 s after 15 s both unhurt and unengaged (255 s from one pip to full). Engaged = a boss
+ - *Regeneration: OFF* (`REWARD.regenByWaiting` false; the user, 2026-12-22: "No, only shrines, stealth kills,
+   finishers and finds heal"). Hearts never come back by waiting, in a fight or out of one, boss fights included.
+   Behind the switch the old rule is kept for measurement: one pip per 60 s after 15 s both unhurt and unengaged, and
+   during boss fights. "Engaged" keeps its meaning for the rules that still read it: a boss
    whose own fight is active (`bossInfo().engaged`; bosses report 'alert' while merely waiting at their post), or any
    other hostile within 60 m that reports an awareness other than 'unaware'. Plain checkpoints never heal. Full
-   restores: a shrine bell after a boss, and a resume.
+   restores: a shrine the first time he reaches it in a run, the moment a mini-boss falls, and a resume.
 
 **Enemies sleep only invisibly.** Core stops updating a distant actor whose `canSleep(ctx)` is true. A class may sleep
 only when (1) it is itself at rest — unaware, motionless at its post, nothing in flight, no timer whose expiry acts on

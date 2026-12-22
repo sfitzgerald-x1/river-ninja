@@ -27,7 +27,7 @@ import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyA
 import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
-import { canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
+import { canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting, walkerSpeed } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { planCovers, RunLedger, RUN_LEDGER_STATS } from '../boss/shared/runledger';
 import { yawToward } from '../shared/targeting';
@@ -49,6 +49,8 @@ export const HEAVY_AI = {
   lookSweep: 1.1,
   lookSweepDeg: 60,
   respawnJump: 6,
+  waitFound: 6, // m: a heavy lying in wait rises when the player comes this near him…
+  waitBand: 3, // m: …within this height of him (his trigger's too, as for every ambush)
   hitRevealRange: 4,
   engageDistance: 2.1, // m (centre to centre) it walks in to before a close strike
   holdDistance: 3.4, // m it waits at while the squad's melee tokens are taken
@@ -406,6 +408,12 @@ export class HeavyActor implements EnemyActor {
   /** One reaction per dive (owner + origin), and none again until rearmAt after an evasion ends. */
   private lastDive = '';
   private ambushUsed = false;
+  /** LYING IN WAIT (`EnemySpawn.ambush`, heavies too; the Mechanics Lead's ruling for the palace's drawbridge hall): he stands at
+   *  his post in plain sight, blind to sight and noise, until he RISES (`rises`), a hit reaches him, or an alarm does (the
+   *  barred gate's stall alert). Null: every other heavy, for whom nothing here runs. */
+  private readonly wait: { at: Vec3; radius: number; after: readonly number[] } | null;
+  private waiting: boolean;
+  private waitAgain = false;
   /** A leg-sweep buckle (a short stagger without the stagger damage multiplier), and the immunity after it. */
   private buckled = false;
   private buckleImmuneUntil = -Infinity;
@@ -431,6 +439,8 @@ export class HeavyActor implements EnemyActor {
     this.rng = new Rng((Math.imul(spawn.id, 3266489917) ^ 0x51a3) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
     this.variance = classVariance(spawn.id);
+    this.wait = spawn.ambush ? { at: { ...spawn.ambush.at }, radius: spawn.ambush.radius, after: spawn.ambush.armAfter ?? [] } : null;
+    this.waiting = !!this.wait;
     void this.deps;
   }
 
@@ -508,6 +518,7 @@ export class HeavyActor implements EnemyActor {
   }
   private becomeAlert(ctx: SimContext, reason: AlertReason, at: Vec3 | null, time = ctx.time): void {
     if (at) this.know(at, time);
+    this.waiting = false;
     this.meter = 1;
     this.sinceSeen = Math.min(this.sinceSeen, 0);
     if (this.aware === 'alert') return;
@@ -545,6 +556,7 @@ export class HeavyActor implements EnemyActor {
       this.becomeAlert(ctx, reason, at);
       return;
     }
+    if (this.waiting) return; // (lying in wait: deaf to noise)
     if (this.aware === 'alert') return;
     if (this.aware === 'searching') {
       this.know(at, ctx.time);
@@ -1104,6 +1116,7 @@ export class HeavyActor implements EnemyActor {
     if (!this.dead && !this.unlisten) this.unlisten = ctx.events.on('playerRespawn', () => {
       this.respawned = true;
       this.respawns++;
+      this.waitAgain = !!this.wait;
     });
     if (!this.dead && !this.unlistenDrop)
       this.unlistenDrop = ctx.events.on('dropStart', (e) => {
@@ -1154,6 +1167,14 @@ export class HeavyActor implements EnemyActor {
     if (this.groupBossId === null) this.groupBossId = this.findGroupBossId(ctx);
     if (this.groupBossId !== null && this.groupBoss?.id !== this.groupBossId) this.groupBoss = ctx.actors.find((a) => a.id === this.groupBossId) ?? null;
     if (this.resetDue) this.resetPost(ctx);
+    if (this.waitAgain) {
+      // the player's resume: home, and he lies in wait again, with the health he had
+      const hp = this.health.hp;
+      this.resetPost(ctx);
+      this.health.hp = hp;
+      this.waitAgain = false;
+      this.waiting = true;
+    }
     this.modeCheck(ctx); // (a reset may have changed his mode)
     if (this.stoodDown) {
       // stood down: weapon lowered, it walks back to its post and waits there (no perception, no attack). Held at a
@@ -1281,6 +1302,10 @@ export class HeavyActor implements EnemyActor {
       this.respawned = false;
       if (this.aware === 'alert') this.becomeSearching(ctx);
     }
+    if (this.waiting) {
+      if (this.rises(ctx, p)) this.becomeAlert(ctx, 'sight', p.pos);
+      return;
+    }
     const alertish = this.aware === 'alert' || this.aware === 'searching';
     const s: Sighting = canSee(ctx, this, p, {
       range: alertish ? HEAVY.visionRangeAlert : HEAVY.visionRange,
@@ -1323,6 +1348,14 @@ export class HeavyActor implements EnemyActor {
     }
   }
 
+  /** Lying in wait: does the player raise him now? Within HEAVY_AI.waitFound of him; or inside his trigger with every member of the
+   *  groups he waits for (`armAfter`) dead or gone from the level (judged afresh each step: nothing is kept over a resume). */
+  private rises(ctx: SimContext, p: Actor): boolean {
+    const near = (q: Vec3, r: number) => distXZ(p.pos, q) <= r && Math.abs(p.pos.y - q.y) <= HEAVY_AI.waitBand;
+    if (near(this.pos, HEAVY_AI.waitFound)) return true;
+    const w = this.wait!;
+    return near(w.at, w.radius) && !ctx.actors.some((a) => isEnemyActor(a) && w.after.includes(a.groupId) && a.hp() > 0 && !(a as { retired?: boolean }).retired && !a.gone?.());
+  }
   private shout(ctx: SimContext): void {
     this.shoutIn = null;
     const at = this.lastKnown ?? this.pos;
@@ -1339,7 +1372,7 @@ export class HeavyActor implements EnemyActor {
   // ---------------------------------------------------------------- on foot (guard / investigate / search / return)
   private moveTo(ctx: SimContext, goal: Vec3, arrive: number): SteerResult {
     this.moveGoal = { x: goal.x, z: goal.z, t: ctx.time };
-    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, (this.fightPace ? HEAVY_V2.walkSpeed : HEAVY.walkSpeed) * this.variance.speed, arrive, ctx.dt);
+    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, walkerSpeed(ctx, this.pos, (this.fightPace ? HEAVY_V2.walkSpeed : HEAVY.walkSpeed) * this.variance.speed), arrive, ctx.dt);
     this.fightPace = false;
     this.wish = { ...this.steer.wish };
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
@@ -2110,7 +2143,7 @@ export class HeavyActor implements EnemyActor {
       if (this.holdTight) {
         // a short retreat whose straight ROUTE is already validated (routeOk): walk straight at it — the steering's
         // look-ahead would shy away from the wall just behind the point
-        const sp = Math.min(HEAVY.walkSpeed * this.variance.speed, gd / 0.25);
+        const sp = Math.min(walkerSpeed(ctx, this.pos, HEAVY.walkSpeed * this.variance.speed), gd / 0.25);
         this.wish = { x: ((this.holdGoal.x - this.pos.x) / gd) * sp, z: ((this.holdGoal.z - this.pos.z) / gd) * sp };
       } else this.moveTo(ctx, this.holdGoal, 0.4);
     }

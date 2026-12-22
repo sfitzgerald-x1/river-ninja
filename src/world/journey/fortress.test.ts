@@ -14,10 +14,14 @@ import { driveRoute } from '../../poc/world/routeDriver';
 import { buildJourney } from '../ascent/journey';
 import { bodySurvey } from '../bodySurvey';
 import { loopRecords } from './forestLoop.testkit';
+import { FORTRESS_CAPS_OF } from '../fortressCap';
+import { COPINGS_OF } from './palace/copings';
 import { FORTRESS } from './fortress';
 import { lateBlockProblems } from './lateOrder';
 import { LEG4 } from './leg4';
 import { longForm } from './mode';
+import { oz, ozDeep } from './stretch.testkit';
+import { STRETCH_OF } from '../stretch';
 
 // (JOURNEY_SEEDS=… runs those seeds — the lead's rule: the shell is proven on the 12-seed build subset before each of its SHAs)
 const PICK = ((globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}).JOURNEY_SEEDS;
@@ -33,20 +37,39 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
     const hf = new Heightfield(L.terrain);
     const shell = L.solids.filter((s) => TAGS.test(s.tag ?? ''));
     const tag = (t: string) => shell.filter((s) => s.tag === t);
+    // (a wall under a coping — `palace/copings.ts`, and the outer wall's, `fortressCap.ts` — is as high as before: its own box ends 0.3 m lower and the coping carries its top)
+    // (only a coping that slides him off: without its flag he could stand on it)
+    const caps = new Map([...(COPINGS_OF.get(L) ?? []), ...(FORTRESS_CAPS_OF.get(L) ?? [])].flatMap(([cap, wall]) => {
+      const c = L.solids.find((q) => q.id === cap);
+      return c?.slideTop ? [[wall, c.box.max.y] as const] : [];
+    }));
+    const topOf = (s: Solid) => caps.get(s.id) ?? s.box.max.y;
     const above = (s: Solid) => s.box.max.y - hf.height((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2);
+    // THE PALACE's records (the world coder's post-stretch job, `palace/`): its additions come after every late block, and its
+    // pieces — the reshaped north line and sanmon among them — are judged by the palace's own validator (its slots and chimneys
+    // measured from what each piece stands on): skipped here, as agreed with the world coder
+    const palaceRecs = (STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.by === 'the palace' && r.kind === 'solid' && !r.removed);
+    const palace = new Set(palaceRecs.map((r) => r.id as number));
+    const palaceAdded = new Set(palaceRecs.filter((r) => r.added).map((r) => r.id as number));
 
     it(`seed ${seed}: its 21 pieces, one contiguous block of late ids (nothing on main renumbers)`, () => {
       expect([tag('curtain').length, tag('curtain-tower').length, tag('g0-gatehouse').length, tag('g0-gatehouse-lintel').length, tag('water-gate').length, tag('barbican-wall').length, tag('yard-wall').length]).toEqual([3, 5, 2, 1, 1, 4, 5]);
-      expect(lateBlockProblems(L, shell)).toEqual([]);
+      const all = L.solids;
+      L.solids = all.filter((q) => !palaceAdded.has(q.id)); // (the palace's post-stretch additions follow every late block)
+      try {
+        expect(lateBlockProblems(L, shell)).toEqual([]);
+      } finally {
+        L.solids = all;
+      }
       console.log(`FORTRESS 2a seed ${seed}: ${shell.length} pieces, ids ${Math.min(...shell.map((s) => s.id))} … ${Math.max(...shell.map((s) => s.id))}`);
     });
 
     it(`seed ${seed}: THE SEAL — the curtain's pieces meet with no strip, its ends meet the rims at its top, and nothing standable within ${REACH} m on either side comes within the lip rule of its top`, () => {
-      const C = FORTRESS.curtain;
+      const C = ozDeep(FORTRESS.curtain, L); // (authored in OLD coordinates: read on the stretched level)
       const runs = tag('curtain').sort((a, b) => a.box.min.x - b.box.min.x);
       const posts = tag('g0-gatehouse').sort((a, b) => a.box.min.x - b.box.min.x);
       const wg = tag('water-gate')[0];
-      for (const s of [...runs, ...posts, wg, ...tag('g0-gatehouse-lintel')]) expect(s.box.max.y).toBe(C.top);
+      for (const s of [...runs, ...posts, wg, ...tag('g0-gatehouse-lintel')]) expect(topOf(s)).toBe(C.top);
       // the line: run 0 | G0's post | (the door) | G0's post | run 1 | the water gate | run 2 — each butting the next
       expect(runs[0].box.max.x).toBeCloseTo(posts[0].box.min.x, 6);
       expect(posts[1].box.max.x).toBeCloseTo(runs[1].box.min.x, 6);
@@ -73,12 +96,12 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
     });
 
     it(`seed ${seed}: EVERY NEW TOP IS A STANDING PLACE — each below the curtain keeps ≥ 1.5 m of lip slack to every protected top within ${REACH} m; every existing standing top near the curtain and G0 reported`, () => {
-      const prot = shell.filter((s) => s.box.max.y >= FORTRESS.curtain.top);
+      const prot = shell.filter((s) => topOf(s) >= FORTRESS.curtain.top);
       const rows: string[] = [];
-      for (const s of shell.filter((s) => s.box.max.y < FORTRESS.curtain.top)) {
+      for (const s of shell.filter((s) => topOf(s) < FORTRESS.curtain.top)) {
         const near = prot.filter((p) => plan(p.box, s.box) <= REACH);
         if (!near.length) continue;
-        const slack = Math.min(...near.map((p) => p.box.max.y)) - (s.box.max.y + KIT_LIP);
+        const slack = Math.min(...near.map(topOf)) - (topOf(s) + KIT_LIP);
         rows.push(`${s.id} ${s.tag} top ${s.box.max.y} → slack ${slack.toFixed(2)}`);
         expect(slack).toBeGreaterThanOrEqual(1.5);
       }
@@ -123,6 +146,7 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
         return false;
       };
       for (const a of shell) for (const b of L.solids) {
+        if (palace.has(a.id) || palace.has(b.id)) continue; // (the palace's validator judges these)
         if (a === b || above(b) <= 1.2 || b.box.max.y < a.box.min.y || b.box.min.y > a.box.max.y) continue;
         const ox = Math.min(a.box.max.x, b.box.max.x) - Math.max(a.box.min.x, b.box.min.x);
         const oz = Math.min(a.box.max.z, b.box.max.z) - Math.max(a.box.min.z, b.box.min.z);
@@ -157,7 +181,7 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
     it(`seed ${seed}: THE CLIMB's CHECKPOINT (a named move, id kept) — ≥ 3 m clear of every solid, ≥ 10 m from every post, its zone over flight 2 on the walker's line, facing up through the sanmon, a body resumed there stands free`, () => {
       const F = LEG4.climbCheckpoint;
       const cp = L.checkpoints.find((c) => c.name === 'the climb')!;
-      expect(Math.hypot(cp.pos.x - F.at[0], cp.pos.z - F.at[1])).toBeLessThan(1e-6);
+      expect(Math.hypot(cp.pos.x - F.at[0], cp.pos.z - oz(F.at[1], L))).toBeLessThan(1e-6);
       const clear = Math.min(...L.solids.filter((s) => s.box.max.y > cp.pos.y + 0.2 && s.box.min.y < cp.pos.y + 2.5).map((s) => plan(s.box, { min: cp.pos, max: cp.pos })));
       expect(clear).toBeGreaterThanOrEqual(3);
       const post = Math.min(...L.spawns.enemies.map((e) => Math.hypot(e.pos.x - cp.pos.x, e.pos.z - cp.pos.z)));
@@ -165,7 +189,7 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
       const zone = cp.activateZones![0];
       const flight = (L.paths ?? []).find((p) => p.id === 'climb-flight-2')!;
       expect(flight.points.some((q) => q.x >= zone.min.x && q.x <= zone.max.x && q.z >= zone.min.z && q.z <= zone.max.z) || [0.25, 0.5, 0.75].some((t) => { const a = flight.points[0], b = flight.points[flight.points.length - 1]; const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t; return x >= zone.min.x && x <= zone.max.x && z >= zone.min.z && z <= zone.max.z; })).toBe(true);
-      expect(cp.yaw).toBeCloseTo(Math.atan2(F.toward[0] - F.at[0], F.toward[1] - F.at[1]), 2);
+      expect(cp.yaw).toBeCloseTo(Math.atan2(F.toward[0] - F.at[0], oz(F.toward[1], L) - oz(F.at[1], L)), 2);
       // a hazard return: a body resumed at the checkpoint stands there, free, after a second
       const sim = new Sim(structuredClone(L));
       const p = createPlayer({ spawn: { x: cp.pos.x, y: sim.physics.groundHeight(cp.pos.x, cp.pos.z).y, z: cp.pos.z }, yaw: cp.yaw ?? 0 });
@@ -188,7 +212,7 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
         { x0: 63, z0: 674, x1: 84, z1: 688 }, // the water gate's banks
         { x0: xw, z0: 675, x1: xw + 6, z1: 686 }, // the curtain's west end
         { x0: xe - 6, z0: 675, x1: xe, z1: 686 }, // its east end
-      ];
+      ].map((a) => ozDeep(a, L)); // (OLD coordinates, read on the stretched level)
       let drops = 0;
       const stuck: string[] = [];
       for (const a of areas) { const r = bodySurvey(L, a, step); drops += r.drops; stuck.push(...r.stuck); }
@@ -205,10 +229,11 @@ describe('the late structures\' exemptions are exactly what they add and remove 
     // (the shell's clears carry `zones: false`: they remove no zone; the loop's clears remove only grass / thicket)
     const bad = L.zones.filter((z) => z.kind !== 'grass' && z.kind !== 'thicket' && rec.zone(z));
     expect(bad.map((z) => `${z.kind} (${((z.box.min.x + z.box.max.x) / 2).toFixed(1)}, ${((z.box.min.z + z.box.max.z) / 2).toFixed(1)})`)).toEqual([]);
-    const near = L.zones.filter((z) => z.box.min.x <= 6 && z.box.max.x >= 6 && z.box.min.z <= 680 && z.box.max.z >= 680);
+    const z680 = oz(680, L); // (OLD coordinates, read on the stretched level)
+    const near = L.zones.filter((z) => z.box.min.x <= 6 && z.box.max.x >= 6 && z.box.min.z <= z680 && z.box.max.z >= z680);
     for (const z of near) expect(rec.zone(z), `${z.kind} at (6, 680) exempted`).toBe(false);
     // (and no point is exempted by position alone)
-    for (const [x, z] of [[6, 680], [26, 684], [50, 700]] as const) expect(rec.cleared(x, z)).toBe(false);
+    for (const [x, z] of [[6, 680], [26, 684], [50, 700]] as const) expect(rec.cleared(x, oz(z, L))).toBe(false);
     console.log(`FORTRESS exemptions seed 1: ${near.length} zone(s) at (6, 680) — none exempted; ${L.zones.filter((z) => rec.zone(z)).length} zones exempted, all grass / thicket`);
   });
 });
@@ -222,19 +247,20 @@ describe("checkpoint 19 'the climb' arms by its zone over flight 2's top — thr
         const cp = L.checkpoints.find((c) => c.name === 'the climb')!;
         expect(cp.shrine ?? false).toBe(false);
         expect(cp.activateZones?.length).toBe(1);
+        const Z = (z: number) => oz(z, L); // (OLD coordinates, read on the stretched level)
         const lv: Level = structuredClone(L);
         lv.spawns.enemies = [];
         // (a small kill volume on W0's landing, off every walking line (x 15…18, z 694…698) — for part (c) only)
-        const kvY = new Sim(structuredClone(L)).physics.groundHeight(16.5, 696).y;
-        lv.zones.push({ id: 99_999, kind: 'killVolume', box: { min: { x: 15, y: kvY - 1, z: 694 }, max: { x: 18, y: kvY + 3, z: 698 } } } as Level['zones'][number]);
+        const kvY = new Sim(structuredClone(L)).physics.groundHeight(16.5, Z(696)).y;
+        lv.zones.push({ id: 99_999, kind: 'killVolume', box: { min: { x: 15, y: kvY - 1, z: Z(694) }, max: { x: 18, y: kvY + 3, z: Z(698) } } } as Level['zones'][number]);
         const sim = new Sim(lv);
-        const start = { x, y: sim.physics.groundHeight(x, 702).y, z: 702 };
+        const start = { x, y: sim.physics.groundHeight(x, Z(702)).y, z: Z(702) };
         const p = createPlayer({ spawn: start, yaw: 0 });
         sim.add(p);
         const events: number[] = [];
         sim.events.on('checkpoint', (e) => events.push(e.id));
         for (let t = 0; t < 30; t++) sim.step(emptyInput(), FIXED_DT);
-        const r = driveRoute(sim, p, [{ x, z: 702 }, { x, z: 709 }, { x, z: 714.5 }], { legTimeout: 20 });
+        const r = driveRoute(sim, p, [{ x, z: Z(702) }, { x, z: Z(709) }, { x, z: Z(714.5) }], { legTimeout: 20 });
         for (let t = 0; t < 30; t++) sim.step(emptyInput(), FIXED_DT);
         console.log(`FORTRESS cp19 seed ${seed} x ${x}: ${r.legs} legs (failure ${r.failure}); checkpoint events ${events.join(', ') || 'none'}; at (${p.body.pos.x.toFixed(2)}, ${p.body.pos.y.toFixed(2)}, ${p.body.pos.z.toFixed(2)})`);
         // (a) armed once, by the zone — the walker never comes within the 3 m radius of its pose (33.5, 713)
@@ -250,7 +276,7 @@ describe("checkpoint 19 'the climb' arms by its zone over flight 2's top — thr
         const body = p.body as unknown as { pos: { x: number; y: number; z: number }; shore: unknown; lastSafe: unknown };
         const off = { x: 1e5, y: 0, z: 1e5 };
         body.pos.x = 16.5;
-        body.pos.z = 696;
+        body.pos.z = Z(696);
         body.pos.y = kvY;
         body.shore = { ...off };
         body.lastSafe = { ...off };

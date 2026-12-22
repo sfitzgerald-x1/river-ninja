@@ -16,6 +16,11 @@ export const MOVE = {
   sneakSpeed: 2.2,
   walkSpeed: 3.5, // analog stick < 0.5
   runSpeed: 8.5,
+  /** DENSE GROWTH (shared/growth.ts: thick bamboo, choked trees): every gait's speed (m/s) inside it. No sprint: its keys give
+   *  the run. Nothing he does there moves him along the ground faster than the run while it lasts (a roll, an air dash, a
+   *  sword's drive); timings and protection are whole. The one exception, the Phase step: `phaseStep` m, once every
+   *  `phaseEvery` s. */
+  dense: { sneak: 2.0, walk: 2.6, run: 4.7, phaseStep: 3.3, phaseEvery: 4 },
   sprintSpeed: 12.5,
   /**
    * Sprint lasts only while its key is held: `sprint` (X) down, or `dodge` (Shift) held at least this long — the Shift
@@ -262,7 +267,7 @@ export const COMBAT = {
   chargeFull: 1.0, // s held for charge = 1
   chargeMoveSpeed: 1.0, // m/s (was 1.4: "a bit too fast … cartoonish"): the slow, deliberate step while holding the charge pose — from the first charge frame until release, at any charge level (≈ 30 % of walkSpeed: a weighty, deliberate step); stick-driven only, any direction, facing the camera / lock target
   chargeStepAccel: 30, // m/s²: reach / leave that step speed crisply (a step, not a drift); entering a charge at speed brakes at combat's chargeBrake
-  spin: { active: 0.25, recovery: 0.3, cancelFrom: 0.12, radiusMin: 3.0, radiusMax: 3.8, halfHeight: 1.1, damageMin: 22, damageMax: 40, poiseMin: 30, poiseMax: 55, knockback: 11, heavyFrom: 0.5, speedMin: 4.5, speedMax: 8, gravityScale: 0.2 },
+  spin: { active: 0.25, recovery: 0.3, cancelFrom: 0.12, radiusMin: 3.0, radiusMax: 3.8, halfHeight: 1.1, damageMin: 20, damageMax: 30 /* two light swings, three at full charge (user: "make it the damage of 2 attacks, and can charge to 3x"; was 22 … 40): its stagger is its worth */, poiseMin: 30, poiseMax: 55, knockback: 11, heavyFrom: 0.5, speedMin: 4.5, speedMax: 8, gravityScale: 0.2 },
   // --- soft targeting (no lock needed): swipes turn toward and step up to the best nearby enemy ---
   softRange: 3.6, // = how far the first swipe's step can actually reach from rest (a swipe never turns toward a target it cannot hit)
   softHalfAngle: 45 * D, // around the attack bearing = the CAMERA's look direction at the press (user: "You should attack in the direction you are looking/clicking"); was 60° around the move input. A live lock still wins.
@@ -411,10 +416,15 @@ export const STEALTH = {
   thicketRevealTime: 1.5,
   noiseThicketSprint: 13, // sprinting through a thicket rustles: louder than an open sprint (noiseSprint)
   noiseThicketRun: 7, // running rustles like an open run; walking and sneaking stay as quiet as in the open
+  // DENSE growth (shared/growth.ts denseDepth > 0; user: "slow walking movement too through thick bamboo, but you can use
+  // stealth effectively in it"): how far off he is seen (in the viewer's cone, with a clear line) by his gait, and how far
+  // a run or a roll is heard. Walking and sneaking keep noiseWalk / noiseSneak; an attack, a throw or a hit taken reveals
+  // him for thicketRevealTime, as in a thicket.
+  dense: { seenSneak: 2.5, seenWalk: 6, seenRun: 12, noiseRun: 12 },
 } as const;
 
 export const NINJA = {
-  hp: 40, // a 3-hit combo (34) leaves a sliver and the finisher knocks the ninja away; a full-charge spin (40) kills outright; five shurikens; assassinations always kill
+  hp: 40, // a 3-hit combo (34) leaves a sliver and the finisher knocks the ninja away; a full-charge spin (30) leaves one light swing (10); five shurikens; assassinations always kill
   patrolSpeed: 2.2,
   investigateSpeed: 3.5,
   chaseSpeed: 7.5, // slower than the player's run (8.5): you can always disengage
@@ -582,9 +592,9 @@ export const HEAVY = {
   radius: 0.5, // body (BODY_SIZE has no entry for it: the heavy's bounds() uses these)
   height: 2.05,
   hp: 180,
-  damageTaken: 0.6, // armour: a 3-hit combo deals 20, a full spin 24
+  damageTaken: 0.6, // armour: a 3-hit combo deals 20, a full spin 18
   shurikenTaken: 0.3, // shurikens are chip damage only
-  staggeredTaken: 1.5, // while poise-broken: × 1.5 on top of the armour (a combo deals 30.6, a full spin 36)
+  staggeredTaken: 1.5, // while poise-broken: × 1.5 on top of the armour (a combo deals 30.6, a full spin 27)
   poise: 60, // swipes 8 / 8 / 16, a full spin 55 (a spin after one combo breaks it), assassination 55
   poiseRegen: 10, // per s after poiseRegenDelay
   poiseRegenDelay: 2.5,
@@ -851,6 +861,11 @@ export const REWARD = {
   // assassination (isMajorEnemy). Once per spawn id per run (a re-spawned group never heals twice). No overheal.
   // A sneak-damage shuriken kill is an ordinary kill: no heal.
   stealth: { heal: [1, 2, 2, 2] },
+  // HEARTS BY WAITING: OFF (the user, 2026-12-22: "No, only shrines, stealth kills, finishers and finds heal").
+  // false = no heart ever comes back by time, in a fight or out of one, BOSS FIGHTS INCLUDED: this ends his earlier
+  // "Let slow regeneration run during boss fights" too. `regenOnlyUnengaged`, `regenInBossFights` and `regen` below are
+  // read only while this is true; they are kept so the old behaviour can still be measured against.
+  regenByWaiting: false as boolean,
   // REGENERATION runs only while NO enemy is engaged with the player: none suspicious, searching, alert or fighting,
   // and no boss fight active (a boss that has LOST an invisible player is still engaged) — and it is VERY SLOW:
   // `regen.delay` s unhurt AND unengaged, then one pip per `regen.interval` s (was PLAYER.regenDelay 8 / regenInterval 4,
@@ -862,8 +877,9 @@ export const REWARD = {
   // (shared `regenSuppressed`). Ordinary squad fights still stop it. The two ink beads per boss stay as built.
   regenInBossFights: true,
   regen: { delay: 15, interval: 60, engageRadius: 60 }, // engageRadius (m, in plan): an ordinary hostile that has noticed something counts as engaged only within this distance of the player — a squad alerted by a body 300 m away is not his fight (measured: it delayed his next pip by 75 s). Bosses count by their own fight state at any distance.
-  // PLAIN CHECKPOINTS NEVER HEAL (they healed to full within PLAYER.checkpointRadius on every tick): they stay the
-  // hazard-return fallback and debug anchors. Full restores: a shrine bell after a boss, and a resume after a death.
+  // PLAIN CHECKPOINTS NEVER HEAL: they stay the hazard-return fallback and debug anchors. Full restores: each SHRINE the
+  // first time he reaches it in a run (the game shell; once per shrine per run, kept through death and reload), a boss's
+  // fall, and a resume after a death.
   checkpointHeals: false,
 } as const;
 

@@ -20,6 +20,7 @@ import { composeLeg2, composeLeg3, composeLeg4 } from './compose';
 import { LEG3_GORGE } from './leg3';
 import { setFinishedMode } from './mode';
 import { journeyProblems } from './validate';
+import { ozDeep } from './stretch.testkit';
 
 setFinishedMode(true, 1);
 const T = { timeout: 300_000 };
@@ -46,7 +47,7 @@ describe('the finished level (seed 1, by default): journeyProblems, the margins,
 
   it('the margins: the watchtower archer (> 0.8 m beyond Phase\'s lip from every ground within 38 m); the pit → the far deck; the entry deck → the annex and court', T, () => {
     const C = composeLeg4(1);
-    const J = LEG4_JOURNEY;
+    const J = ozDeep(LEG4_JOURNEY, C.level); // (the layout in OLD coordinates, read on the stretched level)
     const G = J.gorge;
     const archer = C.structures.squads.find((s) => s.key === 'tower')!.members[0];
     const phys = new Sim(structuredClone(C.level)).physics;
@@ -80,7 +81,7 @@ describe('the finished level (seed 1, by default): journeyProblems, the margins,
     const on3 = !!r3.firstGround && r3.firstGround.z >= G3.farDeck.z0 - 0.1 && r3.firstGround.y >= G3.farDeck.y - 0.3;
     // leg 4
     const C4 = composeLeg4(1);
-    const G4 = LEG4_JOURNEY.gorge;
+    const G4 = ozDeep(LEG4_JOURNEY.gorge, C4.level); // (the layout is in OLD coordinates: read on the stretched level)
     const runX = G4.faces.west.x1;
     const b = rig(C4.level, { x: runX + 3.5, z: G4.entry.z0 - 5.5 });
     const r4 = slotChain(b.sim, b.p, { wall: { from: { x: runX, z: G4.entry.z0 + 0.5 }, to: { x: runX, z: G4.faces.west.z1 } }, exchanges: 2, jitter: { ticks: 3, yaw: 0.1, seed: 1 } });

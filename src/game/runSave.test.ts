@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, GameEvents, Level } from '../core/contract';
 import { EventBus } from '../core/events';
+import { BossPowers, type PowerPlayer } from './bossPowers';
 import { RunTracker } from './run';
 import {
   RunStore,
@@ -13,6 +14,7 @@ import {
   parseSave,
   resumePoseOf,
   persistableKilled,
+  provenWins,
   saveKey,
   serializeSave,
   type LockManagerLike,
@@ -248,6 +250,200 @@ describe('run save', () => {
     expect(resumeOf(mem)).toBeNull();
   });
 
+  describe('Start fresh on the map-update card is for the save it showed, and no other', () => {
+    /** The card's page read 500 s while tab A held the lock; `ask` is what its Start fresh carries. */
+    const cardAt500 = async () => {
+      const mem = new MemStorage();
+      const locks = new FakeLocks();
+      const a = await page(mem, locks);
+      a.store.write(sample({ time: 500 }));
+      const card = await page(mem, locks);
+      expect([card.role, card.saved?.time]).toEqual(['reader', 500]);
+      const ask = card.store.freshRequest();
+      card.store.release();
+      return { mem, locks, a: a.store, ask };
+    };
+
+    it('another tab saved 901 s and closed since: the new page deletes nothing and loads 901 s', async () => {
+      const { mem, locks, a, ask } = await cardAt500();
+      a.write(sample({ time: 901 }));
+      a.release();
+      await flush();
+      const n = new RunStore(mem, KEY, false, locks);
+      expect(n.openNewRun(ask)).toBe(false);
+      expect(n.load()?.time).toBe(901);
+      expect(await n.acquire()).toBe('writer');
+      expect(resumeOf(mem)?.time).toBe(901);
+    });
+
+    it('it saves between the new page opening and getting the lock: nothing deleted, and the page is told to reload', async () => {
+      const { mem, locks, a, ask } = await cardAt500();
+      const n = new RunStore(mem, KEY, false, locks);
+      let conflicts = 0;
+      n.onConflict = () => conflicts++;
+      expect(n.openNewRun(ask)).toBe(true); // still 500 s
+      a.write(sample({ time: 901 }));
+      a.release();
+      await flush();
+      expect(await n.acquire()).toBe('reader');
+      expect([conflicts, n.write(fresh0()), resumeOf(mem)?.time]).toEqual([1, false, 901]);
+    });
+
+    it('nothing saved since: that save goes and the fresh run is kept; a plain ?newrun takes whatever is there', async () => {
+      const { mem, locks, a, ask } = await cardAt500();
+      a.release();
+      await flush();
+      const n = new RunStore(mem, KEY, false, locks);
+      expect(n.openNewRun(ask)).toBe(true);
+      expect(await n.acquire()).toBe('writer');
+      expect(resumeOf(mem)).toBeNull();
+      expect(n.write(fresh0({ time: 3 }))).toBe(true);
+      n.release();
+      await flush();
+      const plain = new RunStore(mem, KEY, false, locks);
+      expect([plain.openNewRun(null), plain.openNewRun('1')]).toEqual([false, true]);
+      await plain.acquire();
+      expect(resumeOf(mem)).toBeNull();
+    });
+  });
+
+  describe('read-only unless writing is proven safe', () => {
+    const [AT, ASIDE] = [saveKey(KEY), `${saveKey(KEY)}.unread`];
+    const stored = (time = 500) => {
+      const mem = new MemStorage();
+      mem.map.set(AT, serializeSave(sample({ time })));
+      return mem;
+    };
+    /** A whole session that tries everything that writes; what storage holds after it, and why it was read-only. */
+    const session = async (mem: MemStorage, ask: string | null = null) => {
+      const before = new Map(mem.map);
+      const store = new RunStore(mem, KEY, false, new FakeLocks());
+      const why: string[] = [];
+      store.onReader = (r) => void why.push(r);
+      const fresh = store.openNewRun(ask);
+      const saved = fresh ? null : store.load();
+      const card = store.canKeep();
+      const role = await store.acquire();
+      const did = [store.write(sample({ time: 1, edition: 2, killed: [] })), store.clear(false), store.finish()];
+      return { fresh, saved, card, role, did, why, same: JSON.stringify([...mem.map]) === JSON.stringify([...before]) };
+    };
+    const readOnly = { card: false, role: 'reader', did: [false, false, false], why: ['unsupported'], same: true };
+
+    it('1. the test write failed, though later writes would work: no card, no edition written, nothing cleared', async () => {
+      const mem = stored();
+      const set = mem.setItem.bind(mem);
+      let failed = false;
+      mem.setItem = (k, v) => {
+        if (!failed) {
+          failed = true;
+          throw new Error('quota');
+        }
+        set(k, v);
+      };
+      expect(await session(mem)).toMatchObject({ ...readOnly, saved: { time: 500 } }); // (the run itself goes on)
+    });
+
+    it('2. the slot could not be read, at startup or under the lock: never taken for an empty one', async () => {
+      const mem = stored(901);
+      const get = mem.getItem.bind(mem);
+      mem.getItem = () => { throw new Error('blocked'); };
+      expect(await session(mem)).toMatchObject({ ...readOnly, saved: null });
+      expect(await session(mem, 's1abc-9')).toMatchObject({ ...readOnly, fresh: false, saved: null }); // the card's Start fresh
+      // it fails only once the page asks for the lock
+      mem.getItem = get;
+      const n = new RunStore(mem, KEY, false, new FakeLocks());
+      expect(n.openNewRun('1')).toBe(true);
+      mem.getItem = () => { throw new Error('blocked'); };
+      expect(await n.acquire()).toBe('reader');
+      mem.getItem = get;
+      expect([n.clear(false), resumeOf(mem)?.time]).toEqual([false, 901]);
+    });
+
+    it('3. a second unreadable record when the backup holds the first: both are kept, and nothing is written', async () => {
+      const mem = new MemStorage();
+      mem.map.set(AT, 'second');
+      mem.map.set(ASIDE, 'first');
+      expect(await session(mem)).toMatchObject({ ...readOnly, saved: null });
+      expect(await session(mem, '1')).toMatchObject({ ...readOnly, fresh: true });
+      // it turns up while this page is the writer
+      mem.map.delete(AT);
+      const { store } = await page(mem, new FakeLocks());
+      expect(store.write(fresh0())).toBe(true);
+      mem.map.set(AT, 'second');
+      expect([store.write(fresh0({ time: 12 })), store.clear(false), store.finish()]).toEqual([false, false, false]);
+      expect([mem.map.get(AT), mem.map.get(ASIDE)]).toEqual(['second', 'first']);
+    });
+
+    it('any single read failing, each in turn: the newer save another tab wrote keeps every byte', async () => {
+      /** Another tab saves 901 s after this page read 500 s and before it has the lock; its `fail`-th read fails. */
+      const race = async (kind: 'card' | 'resume', fail: number) => {
+        const mem = stored();
+        const card = new RunStore(mem, KEY, false, new FakeLocks());
+        card.load();
+        let reads = 0;
+        const flaky: SaveStorage = {
+          getItem: (k) => {
+            if (++reads === fail) throw new Error('blocked');
+            return mem.getItem(k);
+          },
+          setItem: (k, v) => mem.setItem(k, v),
+          removeItem: (k) => mem.removeItem(k),
+        };
+        const n = new RunStore(flaky, KEY, false, new FakeLocks());
+        if (kind === 'resume' || !n.openNewRun(card.freshRequest())) n.load();
+        const newer = serializeSave(sample({ time: 901, rev: 7 }));
+        mem.map.set(AT, newer);
+        await n.acquire();
+        n.write(fresh0());
+        n.clear(false);
+        n.finish();
+        expect(mem.map.get(AT), `${kind}, read ${fail} of ${reads} failing`).toBe(newer);
+        return reads;
+      };
+      for (const kind of ['card', 'resume'] as const) {
+        const reads = await race(kind, 0); // (none fails)
+        expect(reads).toBeGreaterThanOrEqual(2);
+        for (let fail = 1; fail <= reads + 3; fail++) await race(kind, fail);
+      }
+    });
+
+    it('one unreadable record is backed up, once, before the first write or clear; then the page saves as usual', async () => {
+      for (const act of ['write', 'clear'] as const) {
+        const mem = new MemStorage();
+        mem.map.set(AT, '{"v":1,"time":735,"kil');
+        const { store, saved, role } = await page(mem, new FakeLocks());
+        expect([saved, role, mem.map.has(ASIDE)]).toEqual([null, 'writer', false]); // (looking changes nothing)
+        expect(act === 'write' ? store.write(fresh0()) : store.clear(false)).toBe(true);
+        expect(mem.map.get(ASIDE)).toBe('{"v":1,"time":735,"kil');
+        expect(store.write(fresh0({ time: 12 }))).toBe(true);
+        expect(resumeOf(mem)?.time).toBe(12);
+      }
+    });
+
+    it('healthy storage: the card may be shown, the writer saves, clears and wins, and no other key is left behind', async () => {
+      const mem = stored();
+      const { store, saved, role } = await page(mem, new FakeLocks());
+      expect([saved?.time, role]).toEqual([500, 'writer']);
+      const asked = new RunStore(mem, KEY, false, new FakeLocks());
+      asked.load();
+      expect(asked.canKeep()).toBe(true);
+      expect(new RunStore(mem, KEY, false, null).canKeep()).toBe(false); // no Web Locks: never written, never asked
+      expect(store.write(sample({ time: 501, edition: 2 }))).toBe(true);
+      expect(resumeOf(mem)).toMatchObject({ time: 501, edition: 2 });
+      expect([...mem.map.keys()]).toEqual([AT]);
+      expect(store.clear(false)).toBe(true);
+      expect(mem.map.size).toBe(0);
+      expect([store.write(fresh0()), store.finish(), mem.map.size]).toEqual([true, true, 0]);
+    });
+
+    it('a removal that fails is not reported as done', async () => {
+      const mem = stored();
+      const { store } = await page(mem, new FakeLocks());
+      mem.removeItem = () => { throw new Error('blocked'); };
+      expect([store.clear(false), store.finish(), resumeOf(mem)?.time]).toEqual([false, false, 500]);
+    });
+  });
+
   it('no navigator.locks fails closed: the save still loads (resume works) but is never written or cleared', async () => {
     // the reviewer repro: A at 100 s, B loads, A at 140 s, B would save 101 s; then A's victory clear and B resurrecting
     const mem = new MemStorage();
@@ -393,7 +589,7 @@ describe('run save', () => {
   it('private mode / quota failures never crash: the run just goes unsaved', async () => {
     const s = new RunStore(brokenStorage, KEY, false, new FakeLocks());
     expect(s.load()).toBeNull();
-    expect(await s.acquire()).toBe('writer');
+    expect(await s.acquire()).toBe('reader'); // nothing proves that writing is safe
     expect(s.write(sample())).toBe(false);
     expect(() => s.clear(false)).not.toThrow();
     expect(() => s.finish()).not.toThrow();
@@ -499,6 +695,16 @@ describe('run save', () => {
     for (const [k, v] of others) expect(mem.map.get(k)).toBe(v);
   });
 
+  it('opened barred gates round-trip; an older save without the field (or with a broken one) still loads', () => {
+    expect(parseSave(serializeSave(sample({ opened: [7, 12] })), KEY)?.opened).toEqual([7, 12]);
+    const old = parseSave(serializeSave(sample()), KEY);
+    expect(old?.time).toBe(734.5);
+    expect(old && 'opened' in old).toBe(false);
+    const broken = parseSave(JSON.stringify({ ...sample(), opened: 'x' }), KEY);
+    expect(broken?.time).toBe(734.5);
+    expect(broken?.opened).toBeUndefined();
+  });
+
   it('a save whose boss count disagrees with its beaten forts is normalised (bosses = what the beaten forts prove)', () => {
     const over = parseSave(serializeSave(sample({ bosses: 3 })), KEY)!; // claims 3, beat 2
     expect(over.bosses).toBe(2);
@@ -508,6 +714,53 @@ describe('run save', () => {
     const gap = parseSave(serializeSave(sample({ bosses: 1, beaten: [{ fortId: 2, boss: 'dragonEmpress' }], rung: [1, 2] })), KEY)!;
     expect(gap.bosses).toBe(0);
     expect(gap.rung).toEqual([2]); // a bell can only be rung at a beaten fort
+  });
+
+  describe('what a loaded save has really won', () => {
+    const forts = [1, 2, 3, 4].map((id) => ({ id, bossSpawnId: 900 + id }));
+    const names = ['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun'];
+    const level = { forts, spawns: { enemies: names.map((boss, i) => ({ id: 901 + i, kind: 'shogun', boss })) } } as unknown as Level;
+    /** Loaded from storage as the game does it, and the abilities the player then has. */
+    const load = (beaten: unknown[], abilities: unknown = [], lv = level) => {
+      const save = provenWins(parseSave(JSON.stringify({ ...sample(), beaten, abilities }), KEY)!, lv);
+      const powers = new BossPowers(new EventBus<GameEvents>(), () => []);
+      powers.resume(save, {} as PowerPlayer);
+      return { beaten: save.beaten, bosses: save.bosses, abilities: powers.abilities() };
+    };
+
+    it('an old save with only the fort’s id, or a boss name nobody knows: the win, the count and the ability are his', () => {
+      const all = ['berserk', 'fire', 'phase'];
+      for (let n = 1; n <= 3; n++)
+        expect(load(forts.slice(0, n).map((f) => ({ fortId: f.id })))).toEqual({ beaten: names.slice(0, n).map((boss, i) => ({ fortId: i + 1, boss })), bosses: n, abilities: all.slice(0, n) });
+      expect(load([{ fortId: 1, boss: 'bandit king' }])).toEqual({ beaten: [{ fortId: 1, boss: 'banditKing' }], bosses: 1, abilities: ['berserk'] });
+    });
+
+    it('a name that disagrees with its fort loses to the fort', () => {
+      expect(load([{ fortId: 1, boss: 'hollowRonin' }], ['phase'])).toEqual({ beaten: [{ fortId: 1, boss: 'banditKing' }], bosses: 1, abilities: ['berserk'] });
+    });
+
+    it('a stored ability without its boss beaten gives nothing; a damaged list loses nothing', () => {
+      expect(load([], ['phase'])).toEqual({ beaten: [], bosses: 0, abilities: [] });
+      expect(load([{ fortId: 1, boss: 'banditKing' }], 'x')).toEqual({ beaten: [{ fortId: 1, boss: 'banditKing' }], bosses: 1, abilities: ['berserk'] });
+    });
+
+    it('a closed arena, an unknown fort and a fort listed twice win nothing', () => {
+      const closed = { ...level, forts: [forts[0], { id: 2, bossSpawnId: -1 }], spawns: { enemies: level.spawns.enemies.slice(0, 1) } } as unknown as Level;
+      expect(load([{ fortId: 2 }, { fortId: 2, boss: 'dragonEmpress' }, { fortId: 77, boss: 'hollowRonin' }], ['fire'], closed)).toEqual({ beaten: [], bosses: 0, abilities: [] });
+      expect(load([{ fortId: 1 }, { fortId: 1 }]).beaten).toHaveLength(1);
+    });
+  });
+
+  it('crossed crossings survive a reload; a save without them, or with a damaged list, loads with none', () => {
+    expect(parseSave(serializeSave(sample({ crossed: [7] })), KEY)?.crossed).toEqual([7]);
+    expect(parseSave(serializeSave(sample()), KEY)?.crossed).toBeUndefined();
+    expect(parseSave(JSON.stringify({ ...sample(), crossed: 'x' }), KEY)).toMatchObject({ time: sample().time });
+  });
+
+  it('a save without `rung`, or with a damaged one, still loads', () => {
+    const { rung: _gone, ...without } = sample();
+    expect(parseSave(JSON.stringify(without), KEY)).toMatchObject({ rung: [], time: sample().time });
+    expect(parseSave(JSON.stringify({ ...sample(), rung: 'x' }), KEY)?.rung).toEqual([]);
   });
 
   it('killed spawn ids are filtered on restore; a beaten fort loses its whole group and its seal', () => {

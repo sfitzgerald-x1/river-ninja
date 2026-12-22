@@ -81,6 +81,8 @@ it.each([1, 42])('walks the player to every garden pagoda screen on Journey %i',
   forms.decor(landmark, physics.terrain);
   const facade = new T.Mesh(forms.geometry(), new T.MeshBasicMaterial({ side: T.DoubleSide }));
   const { min, max } = tower.box;
+  const bridge = level.solids.find(s => s.tag === 'bridge' && s.box.min.x < min.x &&
+    s.box.max.x > min.x && s.box.min.z > max.z && s.box.min.z < max.z + 4);
   try {
     for (const axis of ['z', 'x'] as const) for (const sign of [1, -1]) {
       const along = axis === 'x' ? 'z' : 'x', face = sign > 0 ? min[axis] : max[axis];
@@ -90,6 +92,17 @@ it.each([1, 42])('walks the player to every garden pagoda screen on Journey %i',
         pos[axis] = face - sign * 4;
         pos[along] = min[along] + f * (max[along] - min[along]);
         pos.y = physics.terrainHeight(pos.x, pos.z);
+        // The west face now overhangs the moat. Probe at garden height
+        // on first contact, before the body falls below the screen.
+        const west = bridge && axis === 'x' && sign === 1;
+        if (west) {
+          pos.x = face - .8;
+          pos.y = bridge.box.max.y;
+        } else if (bridge && axis === 'z' && f === .005) {
+          // Keep off the stair and drawbridge at the two west corners.
+          pos.x = bridge.box.max.x + BODY_SIZE.player.radius + .05;
+          pos.y = physics.terrainHeight(pos.x, pos.z);
+        }
         const body = { pos, vel, ...BODY_SIZE.player };
         const ray = new T.Raycaster();
         ray.ray.direction.set(0, 0, 0)[axis] = sign;
@@ -97,7 +110,8 @@ it.each([1, 42])('walks the player to every garden pagoda screen on Journey %i',
         for (let tick = 0; tick < 120; tick++) {
           vel[axis] = sign * 4;
           vel.y = -1;
-          physics.moveAndCollide(body, 1 / 60);
+          const contact = physics.moveAndCollide(body, 1 / 60);
+          if (west && contact.walls.some(w => w.solid === tower)) break;
         }
         const stop = pos[axis] + sign * body.radius;
         // Physics leaves a 1 mm skin between the body and its blocker.

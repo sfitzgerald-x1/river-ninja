@@ -8,11 +8,14 @@ import { crescent, streak } from '../render/vfx/brush';
 
 type Ctx = CanvasRenderingContext2D;
 const type = '"Iowan Old Style", Georgia, serif';
-/** Heal tints by source: a finisher in his scarf's red, a boss's reward in gold, a stealth kill in deep indigo. */
-const healTint: Record<GameEvents['heal']['source'], string> = { finisher: P.scarfRed, boss: P.gold, assassination: '#2b3f7a' };
+/** Heal tints by source: a finisher in his scarf's red, a boss's reward in gold, a stealth kill in deep indigo, a shrine in moss green. */
+const healTint: Record<GameEvents['heal']['source'], string> = { finisher: P.scarfRed, boss: P.gold, assassination: '#2b3f7a', shrine: '#3f6b4f' };
 /** Labels, made once (no string per frame). */
 const counts = Array.from({ length: 100 }, (_, i) => String(i));
 const weights: Record<string, string> = { '1.5': '×1.5', '2': '×2', '3': '×3' };
+
+/** A full heal's hearts: seconds between one and the next, and each one's glow. */
+const HEART = 0.14, GLOW = 0.5;
 
 export class Rewards {
   /** The streak as last shown (kept through its fade when it ends). */
@@ -31,10 +34,13 @@ export class Rewards {
   private healTo = 0;
   private healTint: string = P.scarfRed;
   private healAge = 9;
+  /** The full heal at the Shogun's doors (`gateHeal`): the first slot it refills, and its age. */
+  private fillFrom = 0;
+  private fillAge = 9;
 
   clear() {
     this.count = this.tier = this.rise = this.ending = 0; this.live = false;
-    this.weight = ''; this.weightAge = this.healAge = 9;
+    this.weight = ''; this.weightAge = this.healAge = this.fillAge = 9;
   }
   streak(e: GameEvents['streak']) {
     if (e.count <= 0) return;
@@ -58,10 +64,17 @@ export class Rewards {
     this.healFrom = clamp(to - Math.max(1, Math.round(e.amount * per)), 0, this.healTo);
     this.healTint = healTint[e.source]; this.healAge = 0;
   }
+  /** The full heal at the Shogun's doors: his whole row is full; its last `amount` pips refill one after another. */
+  gateHeal(e: GameEvents['gateHeal'], view: HudView | null) {
+    const slots = view ? pipLayout(view.maxHp).slots : 5, per = view && view.maxHp > 0 ? slots / view.maxHp : 1;
+    this.fillFrom = clamp(slots - Math.max(1, Math.round(e.amount * per)), 0, slots - 1); this.fillAge = 0;
+  }
+  /** The filled slots to DRAW: a full heal's hearts come in one by one (HEART s each) — never more than he has. */
+  shown(filled: number) { return Math.min(filled, this.fillFrom + this.fillAge / HEART); }
   update(dt: number, view: HudView) {
     this.rise = Math.max(0, this.rise - dt / 0.7);
     this.ending = Math.max(0, this.ending - dt / 0.9);
-    this.weightAge += dt; this.healAge += dt;
+    this.weightAge += dt; this.healAge += dt; this.fillAge += dt;
     // The view is the truth (a run reset, a resumed run).
     const s = view.streak;
     if (s && s.count > 0) { this.count = s.count; this.tier = Math.max(this.tier, s.tier); this.live = true; this.ending = 0; }
@@ -112,6 +125,12 @@ export class Rewards {
   /** Inside the health bar's transform (vitality's): the healed pips brushed in, source-tinted, over 0.8 s — only those
    *  still filled now (`filled` slots of five): a hit right after the heal empties them and the brush stops there. */
   drawHeal(c: Ctx, filled: number, w = 24) {
+    // A full heal: each heart glows in the lamps' gold as it comes in, and settles.
+    for (let i = this.fillFrom; i < Math.ceil(filled); i++) {
+      const age = this.fillAge - i * HEART + this.fillFrom * HEART;
+      if (age < 0 || age >= GLOW) continue;
+      c.save(); c.globalAlpha = 0.85 * (1 - age / GLOW); c.fillStyle = P.gold; c.fillRect(i * w - 1, -8, w + 1, 16 - 0.45 * i); c.restore();
+    }
     if (this.healAge >= 0.8) return;
     const k = this.healAge / 0.8, fill = Math.min(1, k * 3), glow = 1 - k;
     c.save();

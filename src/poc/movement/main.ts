@@ -19,6 +19,8 @@ import { buildHudView } from '../../mechanics/shared/enemy';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
+import { DENSE_FULL_DEPTH, denseDepth } from '../../mechanics/shared/growth';
+import { denseLevel, plantCanes } from './denseDemo';
 import { deliverHit, makeHit } from '../../mechanics/shared/damage';
 import { TrainingDummy } from '../../mechanics/shared/testing/stubs';
 import { FLOW_START, flowLevel, flowScript } from '../../mechanics/player/flowline';
@@ -33,8 +35,12 @@ if (flowDemo) flowLevel(level);
 // ?demo=kick: a 3 m alley of 6 m walls and a 4 m-walled courtyard (wall kicks: two close walls make a ladder)
 const kickDemo = new URLSearchParams(location.search).get('demo') === 'kick';
 if (kickDemo) kickDemoLevel(level);
+// ?demo=dense: a grove of thick canes (dense growth) with a trail through it; Phase is granted
+const denseDemo = new URLSearchParams(location.search).get('demo') === 'dense';
+if (denseDemo) denseLevel(level);
 const sim = new Sim(level);
 const kit = createCombatKit();
+if (denseDemo) kit.combat.ab.grant('phase');
 const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
 sim.add(player);
 
@@ -44,6 +50,7 @@ const dummies = [
   new TrainingDummy({ id: 51, pos: { x: -12, y: 0, z: 9 }, yaw: Math.PI, reviveAfter: 3 }),
   new TrainingDummy({ id: 52, pos: { x: 12, y: 0, z: 14 }, yaw: Math.PI, reviveAfter: 3 }),
 ];
+if (denseDemo) dummies.length = 0;
 for (const d of dummies) sim.add(d);
 const spar = new Map<number, { cd: number; wind: number }>(dummies.map((d) => [d.id, { cd: 1 + (d.id - 50) * 0.3, wind: -1 }]));
 const REACH = 2.2;
@@ -56,6 +63,7 @@ cam.snap(player.pos, level.spawns.playerYaw);
 
 const world = new GreyboxWorld();
 world.init(level, stage.scene, stage.renderer);
+if (denseDemo) plantCanes(stage.scene, sim);
 // characters: the ink rig (default) or greybox capsules (B); VFX + HUD only in ink mode
 let ink = true;
 let chars: CharacterRenderer = new InkCharacterRenderer();
@@ -148,6 +156,7 @@ pocOverlay('Movement & Parkour', [
   'Flow: vault fences and low walls at speed without slowing · run at a ledge with W held to pull straight over it · jump head-on into a plain wall to run up it · vines climb faster · chained moves keep their speed',
   'Jump into a wall and press Space again to kick off it — two close walls make a ladder; tall sheer walls need a vine',
   'Scripted demos: add ?demo=flow, kick, sprint, wallrun, climb, cliffstop, vault, slide, water or swim to the URL (&amp;at=&lt;s&gt; freezes at a sim time); &amp;pause=&lt;anim&gt;[:seconds] (e.g. &amp;pause=wallRun:0.4) freezes once that anim has played that long',
+  'Thick canes: ?demo=dense — a trail through growth that slows every gait; try a sprint, a roll and Phase (F) off the trail',
   'The red dummies near the start swing at you (watch for the red ring): dodge through for a perfect dodge',
 ]);
 
@@ -377,6 +386,22 @@ const loop = new Loop({
       hud.draw(ctx, stage.width, stage.height, t, stage.project);
     }
     drawOverlay(ctx, pv);
+    if (denseDemo) {
+      // (bottom left: the ink HUD has the top)
+      const depth = denseDepth(sim, player.pos);
+      const line = (text: string, y: number, font: string) => {
+        ctx.font = font;
+        ctx.textAlign = 'left';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = 'rgba(244,239,226,0.95)';
+        ctx.strokeText(text, 32, y);
+        ctx.fillStyle = '#17150f';
+        ctx.fillText(text, 32, y);
+      };
+      line(`${player.body.speedXZ().toFixed(1)} m/s`, stage.height - 62, '700 34px system-ui, sans-serif');
+      line(depth > 0 ? `${depth.toFixed(1)} m into the canes${depth >= DENSE_FULL_DEPTH ? ': full effect' : ''}` : 'Clear ground', stage.height - 32, '600 18px system-ui, sans-serif');
+    }
   },
 });
 loop.start();

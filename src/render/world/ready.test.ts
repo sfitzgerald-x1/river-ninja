@@ -5,6 +5,10 @@ import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { InkWorldRenderer } from './index';
 import * as nature from './nature';
+import { buildJourney } from '../../world';
+import type { CharacterView } from '../../core/contract';
+import { stubForestAssets } from './forestTestKit';
+import { sakuraCamp } from './campfire';
 
 // Node has no canvas. Keep the real renderer init, installation and disposal.
 vi.mock('./contact', () => ({contact:()=>({})}));
@@ -81,6 +85,68 @@ it('shares wash uniforms but keeps ordinary, instanced and instance-coloured pro
   for(const m of [plain,instances,coloured]) m.addEventListener('dispose',dispose);
   world.dispose();
   expect(dispose).toHaveBeenCalledTimes(3);
+});
+
+it('opens both great cherries from bole through every streamed branch and blossom between the lens and player',async()=>{
+  const journey=buildJourney(1), level=makeTestLevel(), scene=new T.Scene();
+  // Keep the two actual placements, their columns and the camp fire (it selects
+  // a fourth low spray). Isolate the draws from ordinary cherries of the same cultivar.
+  const trees=journey.decor.filter(d=>d.kind==='blossom' && d.tag==='great-tree');
+  expect(trees).toHaveLength(2);
+  const camp=sakuraCamp(journey.decor)!;
+  expect(trees).toContain(camp.tree);
+  level.terrain=journey.terrain;
+  level.zones=[]; level.forts=[]; level.rivers=[]; level.paths=[];
+  level.decor=[...trees,camp.fire];
+  level.solids=journey.solids.filter(s=>s.tag==='trunk' && trees.some(({pos})=>
+    Math.hypot((s.box.min.x+s.box.max.x)/2-pos.x,(s.box.min.z+s.box.max.z)/2-pos.z)<.002));
+  expect(level.solids).toHaveLength(2);
+  await stubForestAssets();
+  world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
+  await world.ready;
+  for(const tree of trees) {
+    const {x,y,z}=tree.pos;
+    const camera=new T.PerspectiveCamera(60,1.6,.1,500);
+    const player={kind:'player',height:1.8,pos:{x:x+.45,y,z:z+1.75}} as CharacterView;
+    camera.position.set(x,y+1.8,z-4.75);
+    camera.lookAt(x,y+1.5,player.pos.z);
+    world.update(camera,1,1/60,[player]);
+    const seen={bole:0,branch:0,blossom:0};
+    // Wide trunks can retain detailed bark even when their crowns are far.
+    // Count each placement once across both live LODs, not the whole near batch.
+    const boles=new Set<typeof tree>(), matrix=new T.Matrix4();
+    scene.traverseVisible(mesh=>{
+      if(!(mesh instanceof T.InstancedMesh) || !mesh.count) return;
+      const bole=mesh.name==='bark-near' || mesh.name==='bark-far';
+      const material=mesh.material as T.Material;
+      if(bole) {
+        for(let i=0;i<mesh.count;i++) {
+          mesh.getMatrixAt(i,matrix);
+          const m=matrix.elements;
+          const owner=trees.find(({pos})=>Math.hypot(m[12]-pos.x,m[14]-pos.z)<.002);
+          expect(owner,mesh.name).toBeDefined();
+          expect(boles.has(owner!),`duplicate bark at ${m[12]}, ${m[14]}`).toBe(false);
+          boles.add(owner!);
+          if(owner===tree) {
+            expect(mesh.name).toBe('bark-near');
+            seen.bole++;
+          }
+        }
+        if(mesh.name==='bark-far') return;
+      } else {
+        if(!mesh.name.startsWith('CherryBlossom_') || !mesh.name.endsWith('-near')) return;
+        seen[material.alphaTest?'blossom':'branch']+=mesh.count;
+      }
+      expect(material.defines?.INK_TREE_DOOR,mesh.name).toBe(1);
+      const source=bole ? material as T.ShaderMaterial : T.ShaderLib.lambert;
+      const shader={vertexShader:source.vertexShader,fragmentShader:source.fragmentShader,uniforms:{...source.uniforms}};
+      material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
+      expect(shader.uniforms.groveChest.value).toEqual(new T.Vector4(player.pos.x,y+.6*player.height,player.pos.z,1));
+      expect(shader.fragmentShader).toContain(bole?'treeCoverage(p-cameraPosition)':'treeCoverage(-vViewPosition');
+    });
+    const sprays=tree===camp.tree ? 4 : 3;
+    expect(seen,`great cherry at ${x}, ${z}`).toEqual({bole:1,branch:sprays,blossom:sprays});
+  }
 });
 
 function stalledForest(fetchOnly = false) {

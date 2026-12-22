@@ -3,7 +3,7 @@
 // charge lanes, the Empress's water refuge, no dead-end corners in the Ronin's graveyard, level posts for the heavies,
 // archers' watch points in range and in sight, a hidden spawn, budgets. `ascentSealProblems` (tests) floods the walkable
 // ground with the arena gates closed: nothing beyond an arena is reachable but through it.
-import type { EnemySpawn, Level, Solid } from '../../core/contract';
+import type { EnemySpawn, Fort, Level, Solid } from '../../core/contract';
 import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { box3, boxContainsXZ, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -17,11 +17,12 @@ let VL: AscentLayout = ASCENT;
 import { inCorridor } from './relief';
 import { legBudgetProblems, reliefFeatures, sheerFaces } from '../relief';
 import { AIR_REACH_PHASE_MAX, LINE_TOP_MARGIN, lipContain } from '../airReach';
-import { AIR_REACH_MAX, beyondSeal, edgeSlack, pathChain, reachClosure, type Closure, type CNode } from './closure';
+import { AIR_REACH_MAX, beyondSeal, CLOSURE_OPTS, probesAtSeal, edgeSlack, pathChain, reachClosure, type Closure, type CNode } from './closure';
 import { arenaStartOf, chainOf, quietStartProblem, shrineProblems } from '../shrines';
 import { lineProblems } from './lines';
 import { curtainProblems, validateWater, waterRunProblems, withFalls } from '../water';
 import { validateRocks } from '../landforms';
+import { gateJointProblems, shapeProblems } from '../gateJoints';
 
 /** Archer lookouts (src/mechanics/shared/tuning.ts ARCHER.maxRange; ≤ 8 points by ruling); chest = 0.6 × body height. */
 export const WATCH = { maxRange: 30, maxPoints: 8, chest: 1.02 } as const;
@@ -210,7 +211,29 @@ export function fortProblems(level: Level, phys: PhysicsWorld): string[] {
   return out;
 }
 
-function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
+/** A court's DEAD ENDS: every standable 1 m cell whose open ways (8 directions, 4 m, inside the court or into an entrance) all lie
+ *  within one 90° sector — a pocket you can only back out of — and how many cells were tested. */
+export function deadEndCells(f: Fort, y: number, phys: PhysicsWorld): { cells: { x: number; z: number }[]; tested: number } {
+  const c = f.courtyard;
+  const cells: { x: number; z: number }[] = [];
+  let tested = 0;
+  for (let x = c.min.x + 0.5; x <= c.max.x - 0.5; x += 1)
+    for (let z = c.min.z + 0.5; z <= c.max.z - 0.5; z += 1) {
+      if (!phys.isFree(box3(x - 0.35, y + 0.4, z - 0.35, x + 0.35, y + 1.7, z + 0.35))) continue;
+      tested++;
+      const dirs: number[] = [];
+      for (let k = 0; k < 8; k++) {
+        const tx = x + Math.sin((k * Math.PI) / 4) * 4;
+        const tz = z + Math.cos((k * Math.PI) / 4) * 4;
+        if (!boxContainsXZ(c, tx, tz) && !f.entrances.some((e) => boxContainsXZ(e, tx, tz))) continue;
+        if (!phys.raycast({ x, y: y + 1, z }, { x: tx, y: y + 1, z: tz })) dirs.push(k);
+      }
+      if (dirs.length <= 1 || (dirs.length === 2 && ((dirs[1] - dirs[0]) % 8 === 1 || (dirs[0] - dirs[1] + 8) % 8 === 1))) cells.push({ x, z });
+    }
+  return { cells, tested };
+}
+
+export function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
   const out: string[] = [];
   for (const A of arenas(level)) {
     const f = level.forts.find((ff) => ff.id === A.fortId);
@@ -233,6 +256,20 @@ function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
         for (const s of blockers) r = Math.min(r, Math.hypot(Math.max(s.box.min.x - x, 0, x - s.box.max.x), Math.max(s.box.min.z - z, 0, z - s.box.max.z)));
         best = Math.max(best, r);
       }
+    // THE RECORD STANDS IN ITS OWN FORT (Sol on #481: A4's stayed 100 m south of his hall): its entry at the fort's gate, its lanes,
+    // walls and exit inside the fort's box — a check aimed by a record that left its fort measures empty ground
+    {
+      const B = f.bounds;
+      const inFort = (r: { x0: number; z0: number; x1: number; z1: number }) => r.x0 >= B.min.x - 1 && r.x1 <= B.max.x + 1 && r.z0 >= B.min.z - 1 && r.z1 <= B.max.z + 1;
+      const pt = ([x, z]: [number, number]) => ({ x0: x, z0: z, x1: x, z1: z });
+      const [ex, ez] = A.entry;
+      if (f.gate && !(ex >= f.gate.min.x - 1 && ex <= f.gate.max.x + 1 && ez >= f.gate.min.z - 1 && ez <= f.gate.max.z + 1)) out.push(`${at}: its record's entry (${ex}, ${ez}) is not at its gate (z ${f.gate.min.z}…${f.gate.max.z})`);
+      const named: [string, { x0: number; z0: number; x1: number; z1: number }][] = [['entry', pt(A.entry)], ...A.kickPairs.map((k, i): [string, typeof k.lane] => [`kick lane ${i}`, k.lane]), ...A.chargeLanes.map((l, i): [string, typeof l.rect] => [`charge lane ${i}`, l.rect]), ...A.perimeter.map((r, i): [string, typeof r] => [`perimeter wall ${i}`, r])];
+      for (const [what, r] of named) if (!inFort(r)) out.push(`${at}: its record's ${what} (x ${r.x0}…${r.x1}, z ${r.z0}…${r.z1}) lies outside its fort (z ${B.min.z}…${B.max.z})`);
+      const g = phys.groundHeight((c.min.x + c.max.x) / 2, (c.min.z + c.max.z) / 2, y + 0.5).y;
+      if (Math.abs(g - y) > 0.5) out.push(`${at}: no floor at y ${y} under its court's centre (the ground reads ${g.toFixed(2)})`);
+      for (const id of A.decks) if (!level.solids.some((s) => s.id === id)) out.push(`${at}: deck ${id} is not in the level`);
+    }
     if (best < A.clearRadius) out.push(`${at}: the largest clear circle is ${best.toFixed(1)} m (needs ${A.clearRadius})`);
     // --- decks: ≥ 1 raised boss-usable deck (top 2.6–4.5 m, ≥ 2 × 2 m, 3 m headroom; the hall's beams to 5 m), none
     // within 18 m of the HARD line (the way-on seal)
@@ -257,7 +294,10 @@ function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
     for (const r of A.perimeter) {
       const cx = (r.x0 + r.x1) / 2;
       const cz = (r.z0 + r.z1) / 2;
-      const top = Math.max(...phys.querySolids(box3(cx - 0.05, y - 5, cz - 0.05, cx + 0.05, y + 40, cz + 0.05)).map((s) => s.box.max.y), y);
+      const met = phys.querySolids(box3(cx - 0.05, y - 5, cz - 0.05, cx + 0.05, y + 40, cz + 0.05));
+      // (nothing met is not "0 m tall": the wall the record names is not there, and the row would pass on empty air)
+      if (!met.length) out.push(`${at}: no wall stands on the perimeter at (${cx.toFixed(1)}, ${cz.toFixed(1)})`);
+      const top = Math.max(...met.map((s) => s.box.max.y), y);
       if (top - y > 4 + 1e-6) out.push(`${at}: the perimeter at (${cx.toFixed(1)}, ${cz.toFixed(1)}) stands ${(top - y).toFixed(1)} m (a soft line ≤ 4 m)`);
     }
     // --- the entrance door (Fort.gate): ≥ 3 m wide, 3.2–4 m tall
@@ -311,7 +351,8 @@ function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
       const a = phys.raycast({ x: cx, y: yy, z: cz }, { x: cx - d.x * half, y: yy, z: cz - d.z * half });
       const b = phys.raycast({ x: cx, y: yy, z: cz }, { x: cx + d.x * half, y: yy, z: cz + d.z * half });
       const why = (() => {
-        if (!a?.solid || !b?.solid) return 'a side has no face';
+        const met = [a, b].filter((h) => h?.solid).length;
+        if (!a?.solid || !b?.solid) return `a side has no face (${met} of its 2 rays meet a solid)`;
         const w = Math.hypot(b.point.x - a.point.x, b.point.z - a.point.z);
         if (w < 2.5 - 1e-6 || w > 4 + 1e-6) return `faces ${w.toFixed(2)} m apart (2.5–4)`;
         for (const s of [a.solid, b.solid]) {
@@ -356,28 +397,9 @@ function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
     }
     // --- the Ronin's graveyard: no dead-end corner — no standable cell whose open ways (8 directions, 4 m) all lie within one 90° sector
     if (A.boss === 'hollowRonin') {
-      let dead = 0;
-      let first = '';
-      for (let x = c.min.x + 0.5; x <= c.max.x - 0.5; x += 1)
-        for (let z = c.min.z + 0.5; z <= c.max.z - 0.5; z += 1) {
-          if (!phys.isFree(box3(x - 0.35, y + 0.4, z - 0.35, x + 0.35, y + 1.7, z + 0.35))) continue;
-          const dirs: number[] = [];
-          for (let k = 0; k < 8; k++) {
-            const ax = Math.sin((k * Math.PI) / 4);
-            const az = Math.cos((k * Math.PI) / 4);
-            const tx = x + ax * 4;
-            const tz = z + az * 4;
-            if (!boxContainsXZ(c, tx, tz) && !f.entrances.some((e) => boxContainsXZ(e, tx, tz))) continue;
-            if (!phys.raycast({ x, y: y + 1, z }, { x: tx, y: y + 1, z: tz })) dirs.push(k);
-          }
-          // a dead end: the open ways all lie within one 90° sector (a pocket you can only back out of)
-          const pocket = dirs.length === 0 || (dirs.length === 1) || (dirs.length === 2 && ((dirs[1] - dirs[0]) % 8 === 1 || (dirs[0] - dirs[1] + 8) % 8 === 1));
-          if (pocket) {
-            dead++;
-            first ||= `(${x.toFixed(1)}, ${z.toFixed(1)})`;
-          }
-        }
-      if (dead) out.push(`${at}: ${dead} dead-end cell(s), first at ${first}`);
+      const { cells, tested } = deadEndCells(f, y, phys);
+      if (cells.length) out.push(`${at}: ${cells.length} dead-end cell(s), first at (${cells[0].x.toFixed(1)}, ${cells[0].z.toFixed(1)})`);
+      if (!tested) out.push(`${at}: the dead-end check found no cell to test`);
     }
   }
   return out;
@@ -1096,8 +1118,9 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
     if (!f || A.roofed || !f.seal?.length) continue;
     const seal = f.seal[f.seal.length - 1];
     const at = `arena ${A.stop}`;
-    const pad = stop(A.stop, VL).pad!;
-    const probes = beyondSeal(seal);
+    const pad = A.pad ?? stop(A.stop, VL).pad!;
+    const probes = beyondSeal(seal, level);
+    if (!probesAtSeal(seal, probes)) problems.push(`${at}: the probes past its seal do not start at it (${probes.length} probes): the hard line is not tested`);
     const xs = [pad.x0, pad.x1, seal.min.x, seal.max.x, ...probes.map((p) => p.x)];
     const zs = [pad.z0, pad.z1, seal.min.z, seal.max.z, ...probes.map((p) => p.z)];
     const dom = { x0: Math.min(...xs) - 22, z0: Math.min(...zs) - 22, x1: Math.max(...xs) + 22, z1: Math.max(...zs) + 22 };
@@ -1215,41 +1238,163 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
 }
 
 /** Every ascent rule (empty = valid). */
-/** One stage of the whole-map order check: from `from`, with every seal closed, is anything past seal `past` reached? */
-export interface OrderStage { from: string; past: number; reached: string | null; seconds: number; surfaces: number }
+/** THE POWERS, each granted when its boss falls (the fort's id): the player holds one only once that boss's seal is open. */
+export type Power = 'berserk' | 'fire' | 'phase';
+export const POWER_OF_FORT: Record<number, Power> = { 1: 'berserk', 2: 'fire', 3: 'phase' };
+export type OrderPoint = { x: number; y: number; z: number; on: string | null };
+export interface WayPatch { n: number; x: [number, number]; z: [number, number]; y: [number, number] }
+/** touching places (≤ 1 m apart in x and z, ≤ 1.5 m in height) gathered into patches, south to north */
+export function wayPatches(ways: OrderPoint[]): WayPatch[] {
+  const at = new Map<string, number[]>();
+  const key = (x: number, z: number) => `${Math.floor(x)},${Math.floor(z)}`;
+  ways.forEach((w, i) => at.set(key(w.x, w.z), [...(at.get(key(w.x, w.z)) ?? []), i]));
+  const seen = new Set<number>();
+  const out: WayPatch[] = [];
+  const r1 = (v: number) => Math.round(v * 10) / 10;
+  ways.forEach((_, i) => {
+    if (seen.has(i)) return;
+    seen.add(i);
+    const q = [i];
+    for (let k = 0; k < q.length; k++) {
+      const w = ways[q[k]];
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (const j of at.get(key(w.x + dx, w.z + dz)) ?? []) if (!seen.has(j) && Math.abs(ways[j].y - w.y) <= 1.5) seen.add(j), q.push(j);
+    }
+    const p = q.map((k) => ways[k]);
+    const span = (f: (w: OrderPoint) => number): [number, number] => [r1(p.reduce((m, w) => Math.min(m, f(w)), Infinity)), r1(p.reduce((m, w) => Math.max(m, f(w)), -Infinity))];
+    out.push({ n: p.length, x: span((w) => w.x), z: span((w) => w.z), y: span((w) => w.y) });
+  });
+  return out.sort((a, b) => a.z[0] - b.z[0] || a.x[0] - b.x[0] || a.y[0] - b.y[0]);
+}
+/** One stage of the whole-map order check: from `from`, in the state `state` and with the powers of the bosses already beaten
+ *  (`kit`), is anything past seal `past` reached? `route`: the whole way there; `crosses`: the index in it of the hop's end
+ *  that first passes the seal's line (or its last hop, where it ends on the seal itself); `ways`: EVERY place on the
+ *  near side, reached without ever leaving it, with a legal hop over the seal's line, whatever the search found first; `patches`: the
+ *  same, as patches of touching places. */
+export interface OrderStage { from: string; past: number; /** which seals stand open and which shut */ state: string; kit: Power[]; reached: string | null; route: OrderPoint[]; crosses: number; ways: OrderPoint[]; patches: WayPatch[]; seconds: number; surfaces: number }
+/** Does his BODY, 0.70 m wide, pass straight from a to b (at most a few metres), knee to shoulder over the higher of the two? His line may lie up to half
+ *  a metre to either side of theirs: the places are a metre apart, a doorway between them need not stand on their grid. */
+export function bodyPasses(ph: PhysicsWorld, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): boolean {
+  const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz), y = Math.max(a.y, b.y) + 0.5, R = 0.349;
+  if (d < 1e-6) return true;
+  const n = Math.max(2, Math.ceil(d / 0.1)), px = -dz / d, pz = dx / d;
+  for (let k = 0; k <= 20; k++) {
+    const o = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.05;
+    let free = true;
+    for (let i = 1; i < n && free; i++) {
+      // (in the first and last 0.3 m he is still turning in or out)
+      const t = i / n;
+      if (t * d < 0.3 || (1 - t) * d < 0.3) continue;
+      const x = a.x + dx * t + px * o, z = a.z + dz * t + pz * o;
+      free = ph.isFree(box3(x - R, y, z - R, x + R, y + 1, z + R));
+    }
+    if (free) return true;
+  }
+  return false;
+}
+/** Where he comes ON FOOT from the points `from`: steps to a neighbouring place at most 0.45 m up or 1.2 m down, his body free of every solid on the way
+ *  (`Closure.walkFrom` looks at the heights only, and walks through a thin wall). By index. */
+export function footFrom(cl: Closure, ph: PhysicsWorld, from: readonly { x: number; y: number; z: number }[]): number[] {
+  const at = new Map<string, number[]>(), key = (x: number, z: number) => `${Math.floor(x)},${Math.floor(z)}`;
+  cl.nodes.forEach((n, i) => { const k = key(n.x, n.z), l = at.get(k); if (l) l.push(i); else at.set(k, [i]); });
+  const seen = new Set<number>(), q: number[] = [];
+  for (const f of from) for (const i of at.get(key(f.x, f.z)) ?? []) if (Math.abs(cl.nodes[i].y - f.y) < 1.5 && !seen.has(i)) (seen.add(i), q.push(i));
+  while (q.length) {
+    const u = cl.nodes[q.pop()!];
+    // (two metres too: in a doorway hardly wider than he is there may be no place on the grid at all)
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (const j of at.get(key(u.x + dx, u.z + dz)) ?? []) {
+      const v = cl.nodes[j], dy = v.y - u.y;
+      if (seen.has(j) || dy > 0.45 || dy < -1.2) continue;
+      if (!bodyPasses(ph, u, v)) continue;
+      seen.add(j);
+      q.push(j);
+    }
+  }
+  return [...seen];
+}
+
 const ORDER_CACHE = new WeakMap<Level, { problems: string[]; stages: OrderStage[] }>();
 /**
- * THE WHOLE-MAP ORDER CHECK (containment re-review, CONTAIN 2): the reach closure over the WHOLE level, every seal
- * closed, from the spawn and from just past each seal in turn (`beyondSeal`'s points 2…11 on the path); nothing past the
- * NEXT seal may be reached. Cached per level (it takes seconds; never on the page-load path).
+ * THE WHOLE-MAP ORDER CHECK (containment re-review, CONTAIN 2): the reach closure over the WHOLE level, the seals
+ * of the fallen bosses open and the others shut, from the spawn and from just past each seal in turn (`beyondSeal`'s points 2…11 on the path); nothing past the
+ * NEXT seal may be reached. EACH STAGE HAS ITS OWN KIT (the lead): the powers of the bosses whose seals lie behind it — of
+ * them only Phase changes how far he gets, so no stage up to the Ronin's seal uses the Phase rows, wherever he stands.
+ * `grant`: powers added to every stage's kit (a test's: what the same level does for a player who holds them).
+ * Cached per level (it takes seconds; never on the page-load path).
  */
-export function ascentOrder(level: Level): { problems: string[]; stages: OrderStage[] } {
-  const hit = ORDER_CACHE.get(level);
+export function ascentOrder(level: Level, grant?: Power[]): { problems: string[]; stages: OrderStage[] } {
+  const hit = grant ? undefined : ORDER_CACHE.get(level);
   if (hit) return hit;
   const sealed = level.forts.filter((f) => f.seal?.length);
-  const seals = sealed.flatMap((f) => f.seal!);
-  const B = VL.bounds;
-  const dom = { x0: B.x0, z0: B.z0, x1: B.x1, z1: B.z1 };
+  const list = (from: number, to: number, what: string) => (to <= from ? '' : `seal${to - from > 1 ? 's' : ''} ${Array.from({ length: to - from }, (_, i) => from + i + 1).join(', ').replace(/, (\d+)$/, ' and $1')} ${what}`);
+  // (THE LEVEL's OWN BOUNDS, not a layout's: on the journey today's box ended at z 305, 233 m short of the Ronin's seal, and the
+  // stage from past the Empress's to his flooded 0 surfaces and "reached nothing")
+  const B = level.bounds;
+  const dom = { x0: B.min.x, z0: B.min.z, x1: B.max.x, z1: B.max.z };
   const problems: string[] = [];
   const stages: OrderStage[] = [];
+  const point = (n: { x: number; y: number; z: number; solid: Solid | null }): OrderPoint => ({ x: n.x, y: Math.round(n.y * 100) / 100, z: n.z, on: n.solid ? `${n.solid.tag ?? 'solid'} ${n.solid.id}` : null });
+  const say = (p: OrderPoint) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})${p.on ? ` ${p.on}` : ''}`;
   for (let k = 0; k < sealed.length; k++) {
     const t0 = performance.now();
     const from = k === 0 ? 'the spawn' : `past seal ${k}`;
-    const starts = k === 0 ? [level.spawns.player] : beyondSeal(sealed[k - 1].seal![sealed[k - 1].seal!.length - 1]).slice(2, 12);
-    const cl = reachClosure(level, dom, starts.map((p) => ({ x: p.x, z: p.z, y: p.y })), seals);
+    // THE STATE HE FINDS (the lead's rule; the arena audit's find): a fallen boss's seal is gone for good (`core/gates.ts`), so the seals
+    // before this stage stand OPEN, and a way back through one and round the outside is looked for; this one and those after it are shut
+    const seals = sealed.slice(k).flatMap((f) => f.seal!);
+    const state = [list(0, k, 'open'), list(k, sealed.length, 'shut')].filter(Boolean).join(', ');
+    const kit = [...sealed.slice(0, k).map((f) => POWER_OF_FORT[f.id]).filter((q): q is Power => !!q), ...(grant ?? [])];
+    const starts = k === 0 ? [level.spawns.player] : beyondSeal(sealed[k - 1].seal![sealed[k - 1].seal!.length - 1], level).slice(2, 12);
+    const search = (within?: (n: { x: number; z: number }) => boolean) => {
+      const was = CLOSURE_OPTS.phase;
+      CLOSURE_OPTS.phase = kit.includes('phase') ? 'always' : 'never';
+      try {
+        return reachClosure(level, dom, starts.map((p) => ({ x: p.x, z: p.z, y: p.y })), seals, within);
+      } finally {
+        CLOSURE_OPTS.phase = was;
+      }
+    };
+    const cl = search();
+    const S = sealed[k].seal![sealed[k].seal!.length - 1];
+    // (THE WHOLE WAY ON, to the next seal or the road's end: a way round may come back to the road far beyond the seal, and the first 40 m
+    //  alone passed one that did so 46.5 m on (Sol on #527))
+    const following = sealed[k + 1]?.seal;
+    const past = beyondSeal(S, level, following ? following[following.length - 1] : null);
+    if (!probesAtSeal(S, past)) problems.push(`the whole-map order: the probes past seal ${k + 1} do not start at it (${past.length} probes): the stage tests nothing`);
+    // THE SEAL's LINE: its far face, right across the level, on the side its probes lie
+    const c = { x: (S.min.x + S.max.x) / 2, z: (S.min.z + S.max.z) / 2 };
+    const d = past.length ? { x: past[Math.min(3, past.length - 1)].x - c.x, z: past[Math.min(3, past.length - 1)].z - c.z } : { x: 0, z: 1 };
+    const short = (n: { x: number; z: number }) => (Math.abs(d.x) > Math.abs(d.z) ? (d.x > 0 ? n.x <= S.max.x : n.x >= S.min.x) : d.z > 0 ? n.z <= S.max.z : n.z >= S.min.z);
     let reached: string | null = null;
-    for (const p of beyondSeal(sealed[k].seal![sealed[k].seal!.length - 1])) {
-      const n = cl.reachedIn({ x0: p.x - 1.5, z0: p.z - 1.5, x1: p.x + 1.5, z1: p.z + 1.5 }).find((q) => q.y >= p.y - 2);
+    let route: OrderPoint[] = [];
+    let crosses = -1;
+    let ways: OrderPoint[] = [];
+    let patches: WayPatch[] = [];
+    // (a place beside the road counts only where he can step over to it: not one behind a wall that runs along it (Sol on #527))
+    // … and off the road whatever he walks to from it, beyond the seal's line: judged after the road itself
+    const shut = new PhysicsWorld({ ...level, solids: [...level.solids, ...seals.map((box, i): Solid => ({ id: 97000 + i, box, material: 'wood', tag: 'seal' }))] });
+    const beyond = footFrom(cl, shut, past).filter((i) => cl.reached[i] && !short(cl.nodes[i])).map((i) => cl.nodes[i]);
+    for (const [p, on] of [...past.map((q) => [q, true] as const), ...beyond.slice(0, 1).map((q) => [q, false] as const)]) {
+      const n = on ? cl.reachedIn({ x0: p.x - 1.5, z0: p.z - 1.5, x1: p.x + 1.5, z1: p.z + 1.5 }).find((q) => q.y >= p.y - 2 && bodyPasses(shut, q, p)) : (p as CNode);
       if (n) {
-        reached = `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}) via ${cl.chain(cl.nodes.indexOf(n)).slice(-10).join(' → ')}`;
+        route = cl.route(cl.nodes.indexOf(n)).map(point);
+        const over = route.findIndex((q, i) => i > 0 && !short(q) && short(route[i - 1]));
+        crosses = over > 0 ? over : route.length - 1;
+        // (the second look: only once a seal is got past)
+        const side = search(short);
+        ways = side.crossings.map((q) => point(side.nodes[q])).sort((a, b) => a.z - b.z || a.x - b.x || a.y - b.y);
+        patches = wayPatches(ways);
+        const hop = crosses > 0 ? `; ${over > 0 ? "it first passes the seal's line" : 'it ends on the seal itself'} at hop ${crosses}, ${say(route[crosses - 1])} → ${say(route[crosses])}` : '';
+        reached = `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})${hop}; ${ways.length} near places have a hop over that line, in ${patches.length} patch(es): ${patches.map((w) => `${w.n} at x ${w.x.join('…')}, z ${w.z.join('…')}, y ${w.y.join('…')}`).join('; ')}; the whole way, ${route.length - 1} hops: ${route.map(say).join(' → ')}`;
         break;
       }
     }
-    stages.push({ from, past: k + 1, reached, seconds: (performance.now() - t0) / 1000, surfaces: cl.reached.reduce((a, v) => a + v, 0) });
-    if (reached) problems.push(`the whole-map order: from ${from}, every seal closed, the reach closure reaches past seal ${k + 1} at ${reached}`);
+    stages.push({ from, past: k + 1, state, kit, reached, route, crosses, ways, patches, seconds: (performance.now() - t0) / 1000, surfaces: cl.reached.reduce((a, v) => a + v, 0) });
+    // A STAGE THAT NEVER COMES TO ITS OWN SEAL PROVES NOTHING: some surface reached within 8 m of the seal it is held by
+    if (!cl.nodes.some((n, i) => cl.reached[i] && Math.hypot(Math.max(S.min.x - n.x, 0, n.x - S.max.x), Math.max(S.min.z - n.z, 0, n.z - S.max.z)) <= 8))
+      problems.push(`the whole-map order: from ${from} the reach closure never comes within 8 m of seal ${k + 1} (${stages[stages.length - 1].surfaces} surfaces reached): the stage tests nothing`);
+    if (reached) problems.push(`the whole-map order: from ${from}, ${state}, with ${kit.length ? kit.join(' and ') : 'no power'}, the reach closure reaches past seal ${k + 1} at ${reached}`);
   }
   const out = { problems, stages };
-  ORDER_CACHE.set(level, out);
+  if (!grant) ORDER_CACHE.set(level, out);
   return out;
 }
 
@@ -1512,6 +1657,12 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
  *  fort's box and ward ring; (3) on the approach side of its activation zones: walkable from each zone WITHOUT entering
  *  any fort (the forts' boxes are walls to the walk). */
 export const SHRINE_OPEN = 3;
+/** Shrines allowed less open ground BY NAME: the palace's last, in his forecourt's south-west corner (its sheet's row: 1.5 m clear of
+ *  every solid; 3 m would bring it nearer the five's posts). */
+export const SHRINE_OPEN_BY_NAME: Readonly<Record<string, number>> = { 'Forecourt shrine': 1.5 };
+/** Activation zones whose way down is looked for to 70 m, BY SHRINE NAME AND ZONE: wall-walk W1 behind its tower door, over the palace's
+ *  drill yard (its stairs down stand over 20 m from the zone). Any other zone must be walkable from within 20 m. */
+export const SHRINE_ZONE_FAR: Readonly<Record<string, readonly number[]>> = { 'Sanmon shrine': [1] };
 /**
  * NO VERTICAL FACE IN A STEEP BAND BESIDE A STAIR (the user's stuck spot at the pond stair's foot; the lead's rule): a
  * solid standing beside a stair's tread run — in its outer metre or up to 0.6 m outside its edge — whose face stands
@@ -1606,25 +1757,29 @@ export function shrineResumeProblems(level: Level): string[] {
       const d = Math.hypot(dx, dz);
       if (d < clear) { clear = d; by = s; }
     }
-    if (clear < SHRINE_OPEN) out.push(`${at}: not on open ground — solid ${by!.id} ('${by!.tag ?? ''}') ${clear.toFixed(2)} m away (≥ ${SHRINE_OPEN})`);
+    const open = SHRINE_OPEN_BY_NAME[c.name ?? ''] ?? SHRINE_OPEN;
+    if (clear < open) out.push(`${at}: not on open ground — solid ${by!.id} ('${by!.tag ?? ''}') ${clear.toFixed(2)} m away (≥ ${open})`);
     for (const f of forts) if (ringOf(f).some((b) => c.pos.x >= b.min.x && c.pos.x <= b.max.x && c.pos.z >= b.min.z && c.pos.z <= b.max.z)) out.push(`${at}: inside fort ${f.id}'s box or ward ring`);
     const zones = c.activateZones ?? [];
     if (!zones.length) continue;
     const xs = [c.pos.x, ...zones.flatMap((b) => [b.min.x, b.max.x])];
     const zs = [c.pos.z, ...zones.flatMap((b) => [b.min.z, b.max.z])];
-    const dom = { x0: Math.min(...xs) - 20, z0: Math.min(...zs) - 20, x1: Math.max(...xs) + 20, z1: Math.max(...zs) + 20 };
     const walls = forts.map((f) => box3(f.bounds.min.x, -1e3, f.bounds.min.z, f.bounds.max.x, 1e4, f.bounds.max.z));
-    const cl = reachClosure(level, dom, [], walls);
-    const home = cl.near(c.pos.x, c.pos.z, 1.5);
-    for (const zb of zones) {
+    const ground = (m: number) => {
+      const cl = reachClosure(level, { x0: Math.min(...xs) - m, z0: Math.min(...zs) - m, x1: Math.max(...xs) + m, z1: Math.max(...zs) + m }, [], walls);
+      return { cl, home: cl.near(c.pos.x, c.pos.z, 1.5) };
+    };
+    const near = ground(20);
+    let wide: ReturnType<typeof ground> | null = null;
+    for (const [k, zb] of zones.entries()) {
       const zc = { x: (zb.min.x + zb.max.x) / 2, z: (zb.min.z + zb.max.z) / 2 };
       // (the zone's WHOLE footprint, not its centre: the reviewer widened the deck zone's west edge 18.5 → 17 and armed the
       // shrine from inside the fort at (17.5, −145) with no error)
       const into = forts.find((f) => zb.min.x < f.bounds.max.x && zb.max.x > f.bounds.min.x && zb.min.z < f.bounds.max.z && zb.max.z > f.bounds.min.z);
       if (into) { out.push(`${at}: an activation zone (x ${zb.min.x}…${zb.max.x}, z ${zb.min.z}…${zb.max.z}) reaches into fort ${into.id}'s box (x ${into.bounds.min.x}…${into.bounds.max.x}, z ${into.bounds.min.z}…${into.bounds.max.z})`); continue; }
       const g = level.terrain ? zb.min.y + 1 : zb.min.y;
-      const walked = new Set(cl.walkFrom([{ x: zc.x, z: zc.z, y: g }]));
-      if (!home.some((i) => walked.has(i))) out.push(`${at}: not walkable from its activation zone at (${zc.x.toFixed(1)}, ${zc.z.toFixed(1)}) without entering a fort`);
+      const walks = ({ cl, home }: ReturnType<typeof ground>) => { const w = new Set(cl.walkFrom([{ x: zc.x, z: zc.z, y: g }])); return home.some((i) => w.has(i)); };
+      if (!walks(near) && !(SHRINE_ZONE_FAR[c.name ?? '']?.includes(k) && walks((wide ??= ground(70))))) out.push(`${at}: not walkable from its activation zone at (${zc.x.toFixed(1)}, ${zc.z.toFixed(1)}) without entering a fort`);
     }
   }
   return out;
@@ -1638,7 +1793,7 @@ function validateOn(level: Level, options: ValidateOptions & { order?: boolean; 
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys, VL), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain(VL)), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...teachingHeavyProblems(level, phys), ...wetRockProblems(level, phys), ...curtainThrough(level, phys), ...fortProblems(level, phys), ...legBudgetProblems(level));
+  out.push(...lineProblems(level, phys, VL), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...gateJointProblems(level, phys), ...shapeProblems(level), ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain(VL)), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...teachingHeavyProblems(level, phys), ...wetRockProblems(level, phys), ...curtainThrough(level, phys), ...fortProblems(level, phys), ...legBudgetProblems(level));
   out.push(...shrineResumeProblems(level));
   out.push(...stairWedgeProblems(level));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
@@ -1692,7 +1847,8 @@ export function grovePathProblems(level: Level): string[] {
 export function floodWalk(level: Level, extra: Box3[], start: { x: number; z: number }): (x: number, z: number) => boolean {
   const phys = new PhysicsWorld({ ...level, solids: [...level.solids, ...extra.map((b, i) => ({ id: 90000 + i, box: b, material: 'wood' as const }))] });
   const hazards = level.zones.filter((z) => z.kind === 'deepWater' || z.kind === 'killVolume');
-  const B = VL.bounds;
+  const lb = level.bounds; // (the level's own: a layout's box may not hold it)
+  const B = { x0: lb.min.x, z0: lb.min.z, x1: lb.max.x, z1: lb.max.z };
   const W = B.x1 - B.x0 + 1;
   const key = (x: number, z: number) => (z - B.z0) * W + (x - B.x0);
   const seen = new Map<number, number>(); // key → support y
@@ -1747,7 +1903,7 @@ export function ascentSealProblems(level: Level): string[] {
     // out of reach on foot
     // the way on: a point on the path 14 m past the seal (the next stretch)
     const sealBox = f.seal?.[f.seal.length - 1];
-    const probe = sealBox ? beyondSeal(sealBox)[6] : null;
+    const probe = sealBox ? beyondSeal(sealBox, level)[6] : null;
     const beyond = probe ? { x: probe.x, z: probe.z } : nextAt(next[f.id]);
     for (const open of [false, true]) {
       const reach = floodWalk(level, [...(open ? [] : [f.gate]), ...(f.seal ?? [])], inside);
