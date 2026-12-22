@@ -343,6 +343,18 @@ function writeLabels({ mesh, name, faces, copies }: Item, labels: Labels, labelO
 
 /** m²: smaller overlaps of two triangles are specks. */
 const MIN_PAIR_AREA = 4e-4;
+/** m²: a larger overlap whose middle is hidden is also looked at in other points (findViewOfAny). What this still misses:
+ *  an overlap smaller than this is judged by its middle alone, and on a larger one a gap in the cover can lie between
+ *  the points when it is smaller than their grid (GRID_STEP, wider where GRID_POINTS would not be enough). */
+const LARGE = 0.05;
+/** m: how far the corners are pulled toward the middle (at most half the way), so that no ray starts on an edge. */
+const PULL = 0.05;
+/** m: the grid's points are at most this far apart, while GRID_POINTS are enough for that. */
+const GRID_STEP = 0.5;
+/** Most grid points tried on one overlap. */
+const GRID_POINTS = 60;
+/** m: corners closer together than this are one, and a grid point closer to an edge lies on it. */
+const ON_EDGE = 0.001;
 /** m²: smaller places are not worth a look. */
 const MIN_PLACE_AREA = 0.01;
 /** m: overlaps of the same two routines within a block of this size are one place. Blocks only group overlaps for the
@@ -386,9 +398,8 @@ interface OpenPlace extends Place {
 /**
  * Find the surfaces that lie in the same plane where a player can see them, and join neighbouring overlaps of the same
  * two names into places. Every overlap is looked at by itself and dropped when it is hidden, BEFORE anything is summed:
- * what is buried in a wall neither adds to a visible place nor hides it. The result does not depend on the order in which
- * the overlaps are found. (One trace of the triangles' order is left: coplanar measures a pair on its first triangle, so a
- * pair d apart may be placed d away.)
+ * what is buried in a wall neither adds to a visible place nor hides it. An overlap counts whole as soon as one point of it
+ * is in view. The result does not depend on the order in which the triangles are listed (but for the last digits of a sum).
  */
 export function findPlaces(faces: DrawnFaces, sight: Sight): FoundPlaces {
   const { labels, labelOf, both } = faces;
@@ -398,8 +409,8 @@ export function findPlaces(faces: DrawnFaces, sight: Sight): FoundPlaces {
   const open = new Map<string, OpenPlace>();
   let overlaps = 0;
   let overlapsInView = 0;
-  // (about 700 000 overlaps on the journey: none of them is kept)
-  coplanar(faces, MIN_PAIR_AREA, (overlap: Overlap) => {
+  // (about 383 000 overlaps on the journey: none of them is kept)
+  const lookAt = (overlap: Overlap): void => {
     overlaps++;
     settleSide(overlap, both);
     const p = rankOf[labelOf[overlap.a]];
@@ -409,7 +420,7 @@ export function findPlaces(faces: DrawnFaces, sight: Sight): FoundPlaces {
     const key = `${first}|${second}|${spotOf(overlap)}`;
     const place = open.get(key);
     const normal = { x: overlap.nx, y: overlap.ny, z: overlap.nz };
-    const view = findView(overlap, normal, sight, place?.view);
+    const view = findViewOfAny(overlap, normal, sight, place?.view);
     if (!view) return;
     overlapsInView++;
     const { area, tight, x, y, z } = overlap;
@@ -422,15 +433,17 @@ export function findPlaces(faces: DrawnFaces, sight: Sight): FoundPlaces {
     place.tight += tight;
     place.view = view;
     if (comesFirst(weight, overlap, place.weight, place.at)) Object.assign(place, { at: { x, y, z }, normal, weight });
-  });
+  };
+  coplanar(faces, MIN_PAIR_AREA, lookAt, LARGE);
   const places = [...open]
     .sort(([p], [q]) => (p < q ? -1 : 1))
     .map(([, { a, b, area, tight, at, normal }]): Place => ({ a, b, area, tight, at, normal }));
   return { places, overlaps, overlapsInView };
 }
 
-/** Two steep surfaces drawn from both sides have no front: coplanar gives them the side of the one that comes first in
- *  the list. Turn the normal (in place: the overlap is ours) to a side that does not depend on that. */
+/** Two steep surfaces drawn from both sides have no front: coplanar gives them the side of the one it measures on, and the
+ *  triangles of one wall can be wound either way. Turn the normal (in place: the overlap is ours) to a side that depends on
+ *  the wall's direction only, or one wall would fall into two places. */
 function settleSide(overlap: Overlap, both: Uint8Array): void {
   if (!both[overlap.a] || !both[overlap.b] || Math.abs(overlap.ny) > 0.5) return;
   // (0.123: an odd slant, so that no common wall direction lies on the border between the two sides)
@@ -490,6 +503,85 @@ export function canBeSeen({ at, normal }: Pick<Place, 'at' | 'normal'>, sight: S
 function findView(at: Vec3, normal: Vec3, sight: Sight, hint?: View): View | undefined {
   if (hint && isSeenFrom(hint, at, normal, sight)) return hint;
   return VIEWS.find((view) => view !== hint && isSeenFrom(view, at, normal, sight));
+}
+
+/** A view of an overlap: of its middle or, when that is hidden and the overlap is LARGE (then it has an outline), of any
+ *  other point tried on it. The first one in view settles it. */
+function findViewOfAny(overlap: Overlap, normal: Vec3, sight: Sight, hint?: View): View | undefined {
+  const view = findView(overlap, normal, sight, hint);
+  if (view || !overlap.outline) return view;
+  const corners = distinctCorners(overlap.outline);
+  const viewAmong = (points: readonly Vec3[]): View | undefined => findViewAmong(points, normal, sight, hint);
+  return viewAmong(pulledIn(corners, overlap)) ?? viewAmong(gridOn(corners, overlap, normal));
+}
+
+function findViewAmong(points: readonly Vec3[], normal: Vec3, sight: Sight, hint?: View): View | undefined {
+  for (const point of points) {
+    const view = findView(point, normal, sight, hint);
+    if (view) return view;
+  }
+  return undefined;
+}
+
+const distance = (p: Vec3, q: Vec3): number => Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z);
+
+/** The outline's corners without repetitions: clipping can leave the same corner twice. */
+function distinctCorners(outline: readonly number[]): Vec3[] {
+  const corners: Vec3[] = [];
+  for (let k = 0; k < outline.length; k += 3) {
+    const corner = { x: outline[k], y: outline[k + 1], z: outline[k + 2] };
+    if (corners.every((other) => distance(other, corner) > ON_EDGE)) corners.push(corner);
+  }
+  return corners;
+}
+
+/** The corners, each moved PULL toward the middle. */
+function pulledIn(corners: readonly Vec3[], middle: Vec3): Vec3[] {
+  return corners.map((corner) => {
+    const t = Math.min(0.5, PULL / distance(corner, middle));
+    return { x: corner.x + (middle.x - corner.x) * t, y: corner.y + (middle.y - corner.y) * t, z: corner.z + (middle.z - corner.z) * t };
+  });
+}
+
+/** Points in even rows along the longest edge of a convex outline, at most GRID_POINTS: the step widens until they are. */
+function gridOn(corners: readonly Vec3[], { x, y, z, area }: Overlap, normal: Vec3): Vec3[] {
+  const nextTo = (i: number): Vec3 => corners[(i + 1) % corners.length];
+  const lengths = corners.map((corner, i) => distance(corner, nextTo(i)));
+  const longest = lengths.indexOf(Math.max(...lengths));
+  const from = corners[longest];
+  const to = nextTo(longest);
+  // 2D coordinates around the middle: s along the longest edge, t across it
+  const s = { x: (to.x - from.x) / lengths[longest], y: (to.y - from.y) / lengths[longest], z: (to.z - from.z) / lengths[longest] };
+  const t = { x: normal.y * s.z - normal.z * s.y, y: normal.z * s.x - normal.x * s.z, z: normal.x * s.y - normal.y * s.x };
+  const along = (axis: Vec3, p: Vec3): number => (p.x - x) * axis.x + (p.y - y) * axis.y + (p.z - z) * axis.z;
+  const flat = corners.map((corner): [number, number] => [along(s, corner), along(t, corner)]);
+  for (let step = Math.max(GRID_STEP, Math.sqrt(area / GRID_POINTS)); ; step *= 1.1) {
+    const points: Vec3[] = [];
+    for (const v of evenly(flat.map(([, across]) => across), step))
+      for (const u of evenly(flat.map(([lengthwise]) => lengthwise), step))
+        if (isInside(flat, u, v)) points.push({ x: x + s.x * u + t.x * v, y: y + s.y * u + t.y * v, z: z + s.z * u + t.z * v });
+    if (points.length <= GRID_POINTS) return points;
+  }
+}
+
+/** The middles of equal parts, each at most `step` long, of the range the values span. */
+function evenly(values: readonly number[], step: number): number[] {
+  const low = Math.min(...values);
+  const span = Math.max(...values) - low;
+  const parts = Math.max(1, Math.ceil(span / step));
+  return Array.from({ length: parts }, (_, i) => low + ((i + 0.5) / parts) * span);
+}
+
+/** Does (u, v) lie inside the convex polygon, off its edges? Inside is, for every edge, the side of the middle (0, 0). */
+function isInside(polygon: readonly [number, number][], u: number, v: number): boolean {
+  return polygon.every(([pu, pv], i) => {
+    const [qu, qv] = polygon[(i + 1) % polygon.length];
+    const du = qu - pu;
+    const dv = qv - pv;
+    const middle = dv * pu - du * pv;
+    const point = du * (v - pv) - dv * (u - pu);
+    return point * Math.sign(middle) > ON_EDGE * Math.hypot(du, dv);
+  });
 }
 
 function isSeenFrom({ side, dx, dz, above }: View, at: Vec3, normal: Vec3, sight: Sight): boolean {

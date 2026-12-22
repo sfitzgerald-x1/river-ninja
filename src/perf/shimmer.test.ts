@@ -6,7 +6,7 @@
 // It counts two areas per kind, both only where a player can see them: under 1 mm apart (`tight`: flickers from close by)
 // and under 15 mm apart (`area`: the part that is not `tight` flickers only from far away). It REPORTS kinds that are new
 // or have outgrown their entry in either, and FAILS only for kinds marked `"flickers": true` in shimmer.known.json, when
-// their `tight` outgrows its entry.
+// their `tight` is above its entry at all.
 // Geometry alone cannot tell: of 337 kinds in the first search 4 flickered visibly (2026-12-22); the others are covered,
 // look alike or are too thin. The mark is set by hand, after pictures of a moving camera showed the flicker.
 //   Fail on every new pair too:  RN_SHIMMER_STRICT=1 npx vitest run src/perf/shimmer.test.ts
@@ -20,7 +20,7 @@ import { Forms } from '../render/world/forms';
 import { Hamlet } from '../render/world/hamlet';
 import { buildJourney } from '../world';
 import { serveShippedAssets, stubCanvas } from './headless';
-import { findPlaces, gatherFaces, kindOf, LIES_ON, nameRoutines, sumKinds, type DrawnFaces, type Kind, type Sight } from './shimmerScene';
+import { findPlaces, gatherFaces, kindOf, LIES_ON, nameRoutines, sumKinds, type DrawnFaces, type Kind, type Place, type Sight } from './shimmerScene';
 
 // (no Node types in this project: the few file calls it needs)
 type FS = { readFileSync(p: URL, e: string): string; writeFileSync(p: URL, s: string): void };
@@ -31,9 +31,13 @@ const KNOWN_FILE = new URL('./shimmer.known.json', import.meta.url);
 
 /** m²: a kind with less than this under 15 mm apart, over the whole journey, is not worth anyone's time. */
 const MIN_AREA = 0.05;
-/** Either area of a known kind may grow by this factor plus this many m² before it counts: other work moves things a little. */
+/** Either area of a known kind may grow by this factor plus this many m² before it counts: other work moves things a little.
+ *  (Not the `tight` of a kind that flickers: see ROUNDING.) */
 const GROWTH = 1.1;
 const GROWTH_M2 = 0.1;
+/** m²: `tight` of a kind that flickers may be above its entry by this much only. The file rounds to 0.01 m², so an entry can
+ *  be half a cent below what was measured; the hair on top is for floating point (0.125 is stored as 0.13, 1.005 as 1). */
+const ROUNDING = 0.005 + 1e-9;
 
 /** An accepted kind, as shimmer.known.json lists it. */
 interface KnownKind {
@@ -57,19 +61,28 @@ interface Failure {
 
 const outgrew = (now: number, before: number): boolean => now > before * GROWTH + GROWTH_M2;
 
+/** Is there more of it under 1 mm apart than its entry allows? A kind that flickers has no slack. */
+const isTighter = (now: Kind, before: KnownKind): boolean =>
+  before.flickers ? now.tight > before.tight + ROUNDING : outgrew(now.tight, before.tight);
+
+/** The kinds to compare with the list: those worth anyone's time, and what is known to flicker however little there is. */
+function kindsToJudge(places: readonly Place[], known: KnownKinds): Map<string, Kind> {
+  return new Map([...sumKinds(places, 0)].filter(([name, { area }]) => area >= MIN_AREA || known[name]?.flickers));
+}
+
 /** The kinds that are not on the list, or have outgrown their entry in either area; the largest first. Vanished kinds
  *  are fine. */
 export function newShimmer(kinds: ReadonlyMap<string, Kind>, known: KnownKinds): Failure[] {
   const failures: Failure[] = [];
   for (const [name, now] of kinds) {
     const before: KnownKind | undefined = known[name];
-    if (!before || outgrew(now.tight, before.tight) || outgrew(now.area, before.area)) failures.push({ name, now, before });
+    if (!before || isTighter(now, before) || outgrew(now.area, before.area)) failures.push({ name, now, before });
   }
   return failures.sort((p, q) => q.now.tight - p.now.tight || q.now.area - p.now.area);
 }
 
 /** Is it a kind known to flicker, with more of it under 1 mm apart? (More between 1 and 15 mm was not what flickered.) */
-const flickersMore = ({ now, before }: Failure): boolean => before?.flickers === true && outgrew(now.tight, before.tight);
+const flickersMore = ({ now, before }: Failure): boolean => before?.flickers === true && isTighter(now, before);
 
 /** Only more of what is known to flicker fails the test; the rest is reported. */
 const mustFail = (failure: Failure): boolean => flickersMore(failure) || env.RN_SHIMMER_STRICT === '1';
@@ -234,14 +247,14 @@ describe('shimmer: surfaces in the same plane', () => {
 
     const physics = new PhysicsWorld(level);
     const { places, overlaps, overlapsInView } = findPlaces(faces, physics);
-    const kinds = sumKinds(places, MIN_AREA);
+    const known = parseKnown(readFileSync(KNOWN_FILE, 'utf8'));
+    const kinds = kindsToJudge(places, known);
     console.log(
       `[shimmer] ${total} triangles; ${overlaps} overlaps in the same plane, ${overlapsInView} in view: ` +
         `${places.length} places (with the smallest), ${kinds.size} kinds listed\n` +
         `    searched ${JSON.stringify(faces.kept)}\n    left out ${JSON.stringify(faces.leftOut)}`,
     );
 
-    const known = parseKnown(readFileSync(KNOWN_FILE, 'utf8'));
     if (env.RN_SHIMMER_UPDATE === '1') {
       const list = listOf(kinds, known);
       writeFileSync(KNOWN_FILE, fileText(list));
@@ -314,6 +327,47 @@ describe('shimmer: surfaces in the same plane', () => {
     expect(found.map(({ name }) => name)).toEqual(['post <> lintel']);
     expect(found.filter(flickersMore)).toEqual([]);
     expect(newShimmer(wider, listOf(wider, known))).toEqual([]);
+  });
+
+  it('fails for any growth of what is known to flicker, and lets the rest grow a little', () => {
+    const kind = (tight: number): Kind => ({ places: 1, area: tight, tight, at: { x: 0, y: 0, z: 0 } });
+    const entry = (tight: number, flickers?: true): KnownKinds => ({ 'deck <> stone': { places: 1, area: tight, tight, flickers } });
+    const found = (now: number, known: KnownKinds) => newShimmer(new Map([['deck <> stone', kind(now)]]), known);
+    expect(found(0.09, entry(0, true)).filter(flickersMore)).toHaveLength(1);
+    expect(found(0.34, entry(0.32, true)).filter(flickersMore)).toHaveLength(1);
+    expect(found(0.33, entry(0.32, true)).filter(flickersMore)).toHaveLength(1);
+    expect(found(0.32, entry(0.32, true))).toEqual([]);
+    expect(found(0.41, entry(0.32))).toEqual([]);
+  });
+
+  it('fails when a repaired kind returns with a 0.3 m square, or with less than is worth listing', () => {
+    const known = (flickers?: true): KnownKinds => ({ 'deck <> stone': { places: 0, area: 0, tight: 0, flickers } });
+    for (const size of [0.3, 0.15])
+      for (const { places } of inBothOrders([...floor('stone', 2, 1, 2, size), ...floor('deck', 2, 1, 2, size)], ALL_IN_VIEW)) {
+        const failing = newShimmer(kindsToJudge(places, known(true)), known(true)).filter(flickersMore);
+        expect(failing.map(({ name }) => name)).toEqual(['deck <> stone']);
+        expect(failing[0].now.tight).toBeCloseTo(size * size, 6);
+        // not marked: neither failed nor reported
+        expect(newShimmer(kindsToJudge(places, known()), known())).toEqual([]);
+      }
+  });
+
+  it('does not fail straight after an update because the file rounds', () => {
+    // [measured, entry before, entry after]: rounded up, rounded down, and an older entry that is just below
+    const cases = [
+      [0.125, 1, 0.13],
+      [0.005, 1, 0.01],
+      [0.004, 1, 0],
+      [1.005, 2, 1],
+      [0.125, 0.12, 0.12],
+      [0.005, 0, 0],
+    ];
+    for (const [tight, before, after] of cases) {
+      const now = new Map([['deck <> stone', { places: 1, area: tight, tight, at: { x: 0, y: 0, z: 0 } }]]);
+      const updated = parseKnown(fileText(listOf(now, { 'deck <> stone': { places: 1, area: before, tight: before, flickers: true } })));
+      expect(updated['deck <> stone'].tight).toBe(after);
+      expect(newShimmer(now, updated)).toEqual([]);
+    }
   });
 
   it('reports a new pair 5 mm apart, and one that grows, without failing', () => {
@@ -392,6 +446,71 @@ describe('shimmer: surfaces in the same plane', () => {
     // a kind of slivers only still has a place
     const { places } = findPlaces(facesOf([...sliver, ...floor('stone', 16, 1, 2, 0.08)]), ALL_IN_VIEW);
     expect(sumKinds(places, 0).get('deck <> stone')?.places).toBe(1);
+  });
+
+  it('counts a large overlap whole when only its middle is covered, and not when all of it is', () => {
+    const tris = [...floor('stone', 2, 1, 2, 6), ...floor('deck', 2, 1, 2, 6)];
+    // a 1 m cover over the middle of each half
+    const covers = [[4, 6], [6, 4]];
+    const aroundCovers: Sight = { lineOfSight: (from) => !covers.some(([x, z]) => Math.abs(from.x - x) < 0.5 && Math.abs(from.z - z) < 0.5) };
+    for (const { places, overlaps, overlapsInView } of inBothOrders(tris, aroundCovers)) {
+      expect({ overlaps, overlapsInView }).toEqual({ overlaps: 2, overlapsInView: 2 });
+      expect(places).toHaveLength(1);
+      expect(places[0].area).toBeCloseTo(36, 5);
+      expect(places[0].tight).toBeCloseTo(36, 5);
+      expect(places[0].at.x).toBeCloseTo(4, 5); // still the middle
+      expect(places[0].at.z).toBeCloseTo(6, 5);
+    }
+    for (const { places, overlaps } of inBothOrders(tris, { lineOfSight: () => false })) {
+      expect(overlaps).toBe(2);
+      expect(places).toEqual([]);
+    }
+  });
+
+  it('finds a large overlap of which only a strip along one edge is in view', () => {
+    const tris = [...floor('stone', 2, 1, 2, 6), ...floor('deck', 2, 1, 2, 6)];
+    // the whole edge: its corners, pulled in a little, are in view, also the one where the other half ends
+    for (const { places } of inBothOrders(tris, { lineOfSight: (from) => from.x < 2.2 })) {
+      expect(places).toHaveLength(1);
+      expect(places[0].area).toBeCloseTo(36, 5);
+    }
+    // the edge without its corners: only the grid finds it, on the one half that lies there
+    for (const { places } of inBothOrders(tris, { lineOfSight: (from) => from.x < 2.5 && from.z > 3 && from.z < 7 })) {
+      expect(places).toHaveLength(1);
+      expect(places[0].area).toBeCloseTo(18, 5);
+    }
+  });
+
+  it('tries only so many points on a huge overlap, and only the middle of a small one', () => {
+    const pointsTried = (size: number): number => {
+      const tried = new Set<string>();
+      const nothing: Sight = { lineOfSight: (from) => (tried.add(`${from.x},${from.z}`), false) };
+      findPlaces(facesOf([...floor('stone', 2, 1, 2, size), ...floor('deck', 2, 1, 2, size)]), nothing);
+      return tried.size;
+    };
+    // per half: the middle, three corners and at most 60 of the grid
+    expect(pointsTried(60)).toBeLessThanOrEqual(2 * 64);
+    expect(pointsTried(60)).toBeGreaterThan(2 * 34);
+    expect(pointsTried(0.3)).toBe(2);
+  });
+
+  it('measures two surfaces 10 mm apart on the same one, whichever is listed first', () => {
+    const [stone] = floor('stone', 2, 1, 2, 3);
+    const [smaller] = floor('deck', 2.2, 1.01, 2.4, 1);
+    const [equal] = floor('deck', 2, 1.01, 2, 3);
+    for (const deck of [smaller, equal]) {
+      const [first, second] = inBothOrders([stone, deck], ALL_IN_VIEW).map(({ places }) => places);
+      expect(first).toHaveLength(1);
+      expect(second).toEqual(first);
+      expect(first[0].tight).toBe(0);
+      expect(first[0].at.y).toBeCloseTo(deck === smaller ? 1.01 : 1, 6); // on the smaller one, else on the one with the lower corners
+      // nor does it matter which corner a triangle starts with
+      const turned = { ...deck, corners: [...deck.corners.slice(3), ...deck.corners.slice(0, 3)] };
+      for (const { places } of inBothOrders([stone, turned], ALL_IN_VIEW)) {
+        expect(places[0].area).toBeCloseTo(first[0].area, 6);
+        for (const axis of ['x', 'y', 'z'] as const) expect(places[0].at[axis]).toBeCloseTo(first[0].at[axis], 6);
+      }
+    }
   });
 
   it('picks the same position among equal overlaps, in whatever order they come', () => {

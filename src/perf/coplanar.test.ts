@@ -1,6 +1,6 @@
 // The search for surfaces in the same plane (coplanar.ts), on small quads whose answer is known by hand.
 import { describe, expect, it } from 'vitest';
-import { coplanar, type Overlap } from './coplanar';
+import { coplanar, type Overlap, type Soup } from './coplanar';
 
 type V3 = [number, number, number];
 interface Quad {
@@ -16,11 +16,22 @@ function quad(o: V3, u: V3, v: V3, twoSided = false): Quad {
 const up = (x: number, y: number, z: number, size: number, twoSided = false) => quad([x, y, z], [0, 0, size], [size, 0, 0], twoSided);
 const down = (x: number, y: number, z: number, size: number, twoSided = false) => quad([x, y, z], [size, 0, 0], [0, 0, size], twoSided);
 
-function search(...quads: Quad[]): Overlap[] {
-  return coplanar({
-    xyz: new Float32Array(quads.flatMap((q) => q.corners.flat())),
-    both: Uint8Array.from(quads.flatMap((q) => [Number(q.twoSided), Number(q.twoSided)])),
-  });
+const soupOf = (quads: Quad[]): Soup => ({
+  xyz: new Float32Array(quads.flatMap((q) => q.corners.flat())),
+  both: Uint8Array.from(quads.flatMap((q) => [Number(q.twoSided), Number(q.twoSided)])),
+});
+const search = (...quads: Quad[]): Overlap[] => coplanar(soupOf(quads));
+
+/** Area of a flat polygon in space: the triangles from its first corner, added as vectors. */
+function areaOf(corners: number[][]): number {
+  const total = [0, 0, 0];
+  const [o] = corners;
+  for (let i = 1; i + 1 < corners.length; i++) {
+    const p = corners[i].map((value, axis) => value - o[axis]);
+    const q = corners[i + 1].map((value, axis) => value - o[axis]);
+    for (let axis = 0; axis < 3; axis++) total[axis] += p[(axis + 1) % 3] * q[(axis + 2) % 3] - p[(axis + 2) % 3] * q[(axis + 1) % 3];
+  }
+  return Math.hypot(...total) / 2;
 }
 const sum = (pairs: Overlap[], key: 'area' | 'tight') => pairs.reduce((total, pair) => total + pair[key], 0);
 
@@ -102,6 +113,28 @@ describe('coplanar', () => {
       expect(pair.x).toBeLessThan(13.5);
       expect(pair.z).toBeGreaterThan(-21);
       expect(pair.z).toBeLessThan(-20.5);
+    }
+  });
+
+  it('gives the outline of overlaps from the asked size on', () => {
+    // a slope that rises 1 in 4, and two smaller patches 1 cm above it: 2.06 and 0.13 m² per half
+    const patch = (at: number, size: number) => quad([at, 5.01 + at / 4, at], [0, 0, size], [size, size / 4, 0]);
+    const quads = [quad([0, 5, 0], [0, 0, 4], [4, 1, 0]), patch(1, 2), patch(3.2, 0.5)];
+    const plain = search(...quads);
+    expect(plain).toHaveLength(4);
+    for (const pair of plain) expect(pair.outline).toBeUndefined();
+
+    const size = Math.min(...plain.map(({ area }) => area).filter((area) => area > 1)); // exactly one of the areas
+    const pairs = coplanar(soupOf(quads), undefined, undefined, size);
+    expect(pairs.map(({ outline, ...pair }) => pair)).toEqual(plain);
+    expect(pairs.filter(({ outline }) => outline)).toHaveLength(2);
+    for (const { area, outline } of pairs) {
+      expect(outline !== undefined).toBe(area >= size);
+      if (!outline) continue;
+      const corners = Array.from({ length: outline.length / 3 }, (_, i) => outline.slice(i * 3, i * 3 + 3));
+      expect(corners.length).toBeGreaterThanOrEqual(3);
+      for (const [x, y] of corners) expect(y).toBeCloseTo(5.01 + x / 4, 5); // (measured on the smaller one: the patch)
+      expect(areaOf(corners)).toBeCloseTo(area, 6);
     }
   });
 

@@ -11,7 +11,8 @@ export interface Soup {
   both: Uint8Array;
 }
 
-/** Two triangles (`a` < `b`) that lie in nearly the same plane and face the same way. */
+/** Two triangles that lie in nearly the same plane and face the same way. `a` is the one the pair is measured on: chosen by
+ *  size and position (isMeasuredOn), so everything here but the two indices is the same in whatever order they are listed. */
 export interface Overlap {
   a: number;
   b: number;
@@ -27,6 +28,8 @@ export interface Overlap {
   nx: number;
   ny: number;
   nz: number;
+  /** corners of the shared area, on `a`: x, y, z, x, y, z, … Only when `area` is at least the size asked for */
+  outline?: number[];
 }
 
 /** m: surfaces closer than this can flicker at the distances a player sees them from. */
@@ -43,10 +46,14 @@ const CELL_REACH = CELL * 0.8661 + GAP;
 /** A normal between two axes is listed under both, so that two planes 5 degrees apart always share one list. */
 const NEARLY_DOMINANT = 0.85;
 const BUCKETS = 1 << 22;
+/** Areas that differ by less than this part are equal: the same triangle computed from another corner differs that little. */
+const SAME_SIZE = 1e-9;
 
 /** The triangles with their planes: normal x, y, z and distance from the origin, 4 numbers each. */
 interface Faces extends Soup {
   planes: Float64Array;
+  /** twice the area, m² */
+  sizes: Float64Array;
   /** 0: too small to share the minimum area with anything */
   usable: Uint8Array;
 }
@@ -59,17 +66,19 @@ interface Buckets {
 
 /**
  * Every pair of triangles that lies less than GAP apart over at least `minArea` m², each pair once. The pairs go to
- * `onPair` when it is given (a whole level has too many to keep), otherwise into the returned list.
+ * `onPair` when it is given (a whole level has too many to keep), otherwise into the returned list. Pairs that share at
+ * least `outlineFrom` m² also carry their outline.
  */
-export function coplanar(soup: Soup, minArea = 1e-4, onPair?: (overlap: Overlap) => void): Overlap[] {
+export function coplanar(soup: Soup, minArea = 1e-4, onPair?: (overlap: Overlap) => void, outlineFrom = Infinity): Overlap[] {
   const found: Overlap[] = [];
   const report = onPair ?? ((overlap: Overlap) => void found.push(overlap));
   const faces = withPlanes(soup, minArea);
   const { starts, items } = fillBuckets(faces);
   const reported = new Set<number>(); // large triangles meet in several cells
   const compare = (i: number, j: number): void => {
-    const overlap = overlapOf(faces, Math.min(i, j), Math.max(i, j), minArea);
+    const overlap = overlapOf(faces, i, j, minArea, outlineFrom);
     if (!overlap) return;
+    // (which of the two is `a` never changes, so one key is enough)
     const key = overlap.a * soup.both.length + overlap.b;
     if (reported.has(key)) return;
     reported.add(key);
@@ -101,6 +110,7 @@ function sweep(xyz: Float32Array, bucket: Int32Array, axis: number, compare: (i:
 function withPlanes(soup: Soup, minArea: number): Faces {
   const { xyz, both } = soup;
   const planes = new Float64Array(both.length * 4);
+  const sizes = new Float64Array(both.length);
   const usable = new Uint8Array(both.length);
   for (let i = 0; i < both.length; i++) {
     const k = i * 9;
@@ -123,9 +133,10 @@ function withPlanes(soup: Soup, minArea: number): Faces {
     planes[p + 1] = ny / twiceArea;
     planes[p + 2] = nz / twiceArea;
     planes[p + 3] = planes[p] * ax + planes[p + 1] * ay + planes[p + 2] * az;
+    sizes[i] = twiceArea;
     usable[i] = 1;
   }
-  return { xyz, both, planes, usable };
+  return { xyz, both, planes, sizes, usable };
 }
 
 /** Counting sort: count each bucket's triangles, then place them, so the lists need two flat arrays only. */
@@ -197,13 +208,51 @@ function dominantAxis(planes: Float64Array, p: number): number {
   return y >= z ? 1 : 2;
 }
 
-/** What triangles `a` and `b` share, or null. Works in `a`'s plane seen along its dominant axis: 2D coordinates (u, v). */
-function overlapOf(faces: Faces, a: number, b: number, minArea: number): Overlap | null {
+/** Is the pair measured on triangle `i`, not on `j`? The smaller one is taken; of two equal ones the one with the smaller
+ *  corners, whichever corner each starts with. Called for every candidate pair: no allocation. */
+function isMeasuredOn({ xyz, sizes }: Faces, i: number, j: number): boolean {
+  const difference = sizes[i] - sizes[j];
+  if (Math.abs(difference) > SAME_SIZE * (sizes[i] + sizes[j])) return difference < 0;
+  for (let rank = 0; rank < 3; rank++) {
+    const order = compareCorners(xyz, cornerOfRank(xyz, i, rank), cornerOfRank(xyz, j, rank));
+    if (order !== 0) return order < 0;
+  }
+  // the same three corners: compare them as they are listed, which also tells the two windings apart
+  for (let k = 0; k < 9; k += 3) {
+    const order = compareCorners(xyz, i * 9 + k, j * 9 + k);
+    if (order !== 0) return order < 0;
+  }
+  return i < j; // (identical: both give the same result)
+}
+
+/** Below 0 when the corner at `p` comes before the one at `q`: by x, then y, then z. */
+function compareCorners(xyz: Float32Array, p: number, q: number): number {
+  return xyz[p] - xyz[q] || xyz[p + 1] - xyz[q + 1] || xyz[p + 2] - xyz[q + 2];
+}
+
+/** Where the first (rank 0), second or last corner of triangle `i` stands in `xyz`, in the order of compareCorners. */
+function cornerOfRank(xyz: Float32Array, i: number, rank: number): number {
+  const p = i * 9;
+  const q = p + 3;
+  const r = p + 6;
+  const lower = compareCorners(xyz, p, q) < 0 ? p : q;
+  const upper = p + q - lower;
+  const first = compareCorners(xyz, r, lower) < 0 ? r : lower;
+  if (rank === 0) return first;
+  const last = compareCorners(xyz, r, upper) < 0 ? upper : r;
+  return rank === 2 ? last : p + q + r - first - last;
+}
+
+/** What triangles `i` and `j` share, or null. Works in the plane of one of them, `a`, seen along its dominant axis: 2D
+ *  coordinates (u, v). */
+function overlapOf(faces: Faces, i: number, j: number, minArea: number, outlineFrom: number): Overlap | null {
   const { xyz, both, planes } = faces;
+  const cos = planes[i * 4] * planes[j * 4] + planes[i * 4 + 1] * planes[j * 4 + 1] + planes[i * 4 + 2] * planes[j * 4 + 2];
+  if (Math.abs(cos) < MIN_COS || (cos < 0 && !both[i] && !both[j])) return null;
+  const a = isMeasuredOn(faces, i, j) ? i : j;
+  const b = a === i ? j : i;
   const pa = a * 4;
   const pb = b * 4;
-  const cos = planes[pa] * planes[pb] + planes[pa + 1] * planes[pb + 1] + planes[pa + 2] * planes[pb + 2];
-  if (Math.abs(cos) < MIN_COS || (cos < 0 && !both[a] && !both[b])) return null;
   const axis = dominantAxis(planes, pa);
   const u = (axis + 1) % 3;
   const v = (axis + 2) % 3;
@@ -225,13 +274,9 @@ function overlapOf(faces: Faces, a: number, b: number, minArea: number): Overlap
   if (area < minArea) return null;
   const same = clipToBand(shared, hu, hv, h0, TIGHT);
 
-  const [cu, cv] = middleOf(near);
-  const centre = [0, 0, 0];
-  centre[u] = cu;
-  centre[v] = cv;
-  centre[axis] = (planes[pa + 3] - planes[pa + u] * cu - planes[pa + v] * cv) / na;
+  const centre = ontoPlane(middleOf(near), planes, pa, axis);
   const side = seenFrom(both[a] === 1, both[b] === 1, cos < 0, planes[pa + 1]);
-  return {
+  const overlap: Overlap = {
     a,
     b,
     area,
@@ -243,10 +288,25 @@ function overlapOf(faces: Faces, a: number, b: number, minArea: number): Overlap
     ny: planes[pa + 1] * side,
     nz: planes[pa + 2] * side,
   };
+  if (area >= outlineFrom) overlap.outline = ontoPlane(near, planes, pa, axis);
+  return overlap;
+}
+
+/** The world coordinates (x, y, z, x, y, z, …) of 2D points on the plane at `p`, seen along `axis`. */
+function ontoPlane(points: number[], planes: Float64Array, p: number, axis: number): number[] {
+  const u = (axis + 1) % 3;
+  const v = (axis + 2) % 3;
+  const world = new Array<number>((points.length / 2) * 3);
+  for (let i = 0, k = 0; i < points.length; i += 2, k += 3) {
+    world[k + u] = points[i];
+    world[k + v] = points[i + 1];
+    world[k + axis] = (planes[p + 3] - planes[p + u] * points[i] - planes[p + v] * points[i + 1]) / planes[p + axis];
+  }
+  return world;
 }
 
 /** 1 when the pair is seen from the side `a`'s normal points to, -1 from the other. A one-sided surface decides it; two
- *  two-sided ones are seen from above (a steep pair has no clear above and keeps `a`'s side). */
+ *  two-sided ones are seen from above (a steep pair has no clear above and gets the side of `a`, however that is wound). */
 function seenFrom(bothA: boolean, bothB: boolean, opposed: boolean, ny: number): 1 | -1 {
   if (!bothA) return 1;
   if (!bothB) return opposed ? -1 : 1;
