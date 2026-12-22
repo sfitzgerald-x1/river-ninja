@@ -151,6 +151,10 @@ export class HuntController {
     this.snareWave = this.stats.waves;
     this.stats.snares++;
   }
+  /** (THE CHAIN) he is down from a trip, or back on his feet for less than HUNT_SNARE.rise s: nothing of the hunt hits him */
+  downProtected(t: number): boolean {
+    return t < this.tripAt + HUNT_SNARE.stun + HUNT_SNARE.rise - 1e-9;
+  }
   noteTrip(t: number): void {
     this.tripAt = t;
     this.stats.trips++;
