@@ -51,9 +51,11 @@ export const VALLEY_GORGE = {
   /** the upper river's lip: under the water gate, on the first row behind the wall's face */
   lip: 750,
   /** THE CREVICE between the west face and the fortress tower at x 60 narrows to a body's width: one that fell in hung there over
-   *  the water for 30 s (the movement audit). A rib of the gorge's rock fills it, flush with the tower's front and as high as the
-   *  tower, from x0 (the rock face's crest: `valleyRock.ts`), so no gap and no ledge is left on either side */
-  rib: { x0: 54.7, tag: 'gorge-rib' },
+   *  the water for 30 s (the movement audit). A rib of the gorge's rock fills it, flush with the tower's front, from x0 (the rock
+   *  face's crest: `valleyRock.ts`), so no gap and no ledge is left on either side. Its top is no step up to the wall's (92): two slide-off
+   *  stones, front to back, each at most 1.5 m deep: the back one as high as the crest's stones, the front one lower, so he comes off it
+   *  into the gorge (the lead, 2026-12-22: nothing to stand on or hang from less than 8.2 m under the wall's top) */
+  rib: { x0: 54.7, tops: [88.2, 89.7], tag: 'gorge-rib' },
   /** THE RIVER's MOUTH, before the cut: the return begins here, in a box of its own. A body touches it (0.35 m) on the last row that is waded (z 656:
    *  `valleyRiver.ts`), so between the two there is no water only he can stand in. Its top is the water's surface, so nobody on either bank
    *  touches it (one who runs over the water there meets the gorge's own a step further on) */
@@ -210,9 +212,18 @@ export function valleyGorge(level: Level, rec?: StretchRecord): void {
     replaced.push({ kind: 'solid', id: s.id, by: step });
   }
   for (const s of level.solids.filter((q) => footed.includes(q.id) && q.tag === 'curtain-tower' && q.box.min.x > G.west && q.box.min.x < G.west + cs + 0.5)) {
-    const sid = level.solids.reduce((m, q) => Math.max(m, q.id), 0) + 1;
-    level.solids.push({ leg: 4, id: sid, box: { min: { x: G.rib.x0, y: G.footing.y, z: s.box.min.z }, max: { x: s.box.min.x, y: s.box.max.y, z: G.z1 + 1 } }, material: 'rock', tag: G.rib.tag });
-    replaced.push({ kind: 'solid', id: sid, by: step, added: true });
+    // (the back stone takes the next id, as the one rib did; the front one an unused id, so nothing built after it is renumbered)
+    const used = new Set(level.solids.map((q) => q.id));
+    let spare = 1;
+    while (used.has(spare)) spare++;
+    const [z0, z1] = [s.box.min.z, G.z1 + 1];
+    const n = G.rib.tops.length;
+    // (each runs 20 cm on under the next: no seam between them)
+    G.rib.tops.forEach((y, k) => {
+      const sid = k === n - 1 ? Math.max(...used) + 1 : spare;
+      level.solids.push({ leg: 4, id: sid, box: { min: { x: G.rib.x0, y: G.footing.y, z: z0 + ((z1 - z0) * k) / n }, max: { x: s.box.min.x, y, z: Math.min(z1, z0 + ((z1 - z0) * (k + 1)) / n + 0.2) } }, material: 'rock', tag: G.rib.tag, slideTop: true });
+      replaced.push({ kind: 'solid', id: sid, by: step, added: true });
+    });
   }
 
   // (4) WHAT STOOD THERE: trunks, rocks and decor go; what is built is reported, never moved (the wall and its towers stand)

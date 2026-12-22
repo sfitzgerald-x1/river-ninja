@@ -48,7 +48,7 @@ describe("the valley's bridges", () => {
       L.spawns = { ...L.spawns, enemies: [] };
       const phys = new PhysicsWorld(L);
       const built = FOREST_BRIDGES_OF.get(L)!;
-      // (with the gorge, the upper crossing is the broken bridge: `brokenBridge.test.ts`)
+      // (with the gorge, the upper crossing is the stone bridge: `stoneBridge.test.ts`)
       expect(built.map((b) => b.id)).toEqual(FOREST_BRIDGES.filter((b) => !VALLEY_GORGE.on || b.z < VALLEY_GORGE.z0).map((b) => b.id));
       const bad: string[] = [];
       const rule = bridgeProblems(L, phys).filter((m) => built.some((b) => m.startsWith(`bridge deck ${b.solid} `)));
