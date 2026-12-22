@@ -162,6 +162,43 @@ it('turns matching snapped ends across the gorge and only splinters the two gap 
   material.dispose();
 });
 
+it('keeps all four gorge landings clear and breaks the timber below the leap',()=>{
+  const level=journeyStudy(true), material=new T.ShaderMaterial({side:T.DoubleSide});
+  level.decor=[];
+  const span=(id:number,x:number,end:number,down=0,tag='bridge-span')=>{
+    const r=down ? 1.6 : 2;
+    return {id,leg:4,group:9640,material:'wood' as const,tag,box:box3(x,-down-(down ? .5 : .47),-r,end,-down,r)};
+  };
+  level.solids=[span(1,62,77.6),span(2,77.6,80,0,'broken-bridge'),span(3,94,96.4,0,'broken-bridge'),
+    span(4,96.4,103.5),span(5,88,91.2,.3),span(6,82.6,85.8,.6)];
+  const kit=new Village(level,material,[]),eye=new T.PerspectiveCamera(90,1,.01,250);
+  eye.position.set(87,32,0); eye.lookAt(87,0,0); kit.update(eye,0);
+  const ends=kit.meshes.find(m=>m.name==='village-gorge-break')!;
+  expect(ends.count).toBe(2);
+  const pieces=new Forms();
+  for(const s of level.solids.slice(4)) pieces.solid(s);
+  const middle=new T.Mesh(pieces.geometry(),material);
+  const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+  for(const z of [-1.25,0,1.25]) {
+    for(const [x,top] of [[79.86,0],[84.04,-.6],[89.44,-.3],[94.14,0]]) {
+      ray.ray.origin.set(x,3,z);
+      expect(ray.intersectObjects([ends,middle],false)[0].point.y).toBeCloseTo(top,2);
+    }
+    for(const x of [81.3,86.9,92.6]) {
+      ray.ray.origin.set(x,3,z);
+      expect(ray.intersectObjects([ends,middle],false)).toHaveLength(0);
+    }
+  }
+  const p=ends.geometry.attributes.position;
+  for(let i=0;i<p.count;i++) {
+    if(p.getY(i)>1.03) expect(Math.abs(p.getX(i))*4).toBeGreaterThan(1.65);
+    if(p.getZ(i)>.5) expect(p.getY(i)).toBeLessThan(1);
+  }
+  middle.geometry.dispose();
+  for(const mesh of kit.meshes) { mesh.geometry.dispose(); mesh.dispose(); }
+  material.dispose();
+});
+
 function study(snow=false) {
   const level=journeyStudy(snow);
   const material=new T.ShaderMaterial({side:T.DoubleSide,defines:snow?{FROST:1}:{}});

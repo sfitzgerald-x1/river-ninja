@@ -41,12 +41,14 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker';
 // 'wisp' — a ghost ninja of the Hollow Ronin's fight (user, 2026-12-20: "wisp enemies, that are ghost ninjas - give them a
 //          bit of a unique design … They will spawn in the ronin fight and assist"). A runtime actor (never a level spawn,
 //          never counted as a kill): it RISES (marked on the ground first, AnimState 'rise') and drifts rather than walks;
 //          light and fragile; its one attack is a marked strike ('wispStrike'); it fades out ('dissolve') when killed or
 //          when the fight ends. Characters draws a look distinct from the phantom and the Ronin.
+// 'berserker' — a lean brute with two cleavers (user, 2026-12-22: "to prep you for bandit king"): the King's rush, leaping
+//               chop and cleaver combo in a smaller form, each ending in an opening. Alone or in a turn-taking pair.
 // 'heavy' — blue-armoured samurai foot soldier (user, 2026-12-18): heavy samurai armour, large two-handed katana (nōdachi),
 //           slow, heavy telegraphed attacks that cost 2 hearts (pips); guards fort fronts / gates. Not stealthy, not a climber.
 
@@ -788,6 +790,8 @@ export interface Checkpoint {
    *  anything wider clear of the shrine's reach. `shrineInReach` in src/game/resume.ts is the test, and the level check in
    *  shrineBarriers.ts holds every shipped level to it), a death or a page reload resumes the run here, with the timer still
    *  running and deaths counted.
+   *  THE FIRST TIME IN A RUN that he reaches a shrine it heals him to full (`heal`, source 'shrine'); never again at the same
+   *  one, through deaths and reloads (`RunSave.shrines` remembers it).
    *  Plain checkpoints (absent / false) are hazard-return and debug anchors only.
    *  Level rule: no shrine stands within 5 m of the far side of a barrier. */
   shrine?: boolean;
@@ -1082,8 +1086,8 @@ export interface CharacterView {
    *  trial fails if he lands, returns or dies before the press, or if his feet are below `lipY` at the press. The press must
    *  commit at once under the ordinary combat and movement rules. With a `curtain`, that step itself must cross it from the
    *  approach side to the far side and end with his body box at least 0.3 m clear of it in XZ. Then, the same input held,
-   *  his first ground contact must be inside `landing`, before any return or death. True if any trial succeeds. Published by
-   *  the simulation; absent = no flare. */
+   *  his first ground contact must be inside `landing`, before any return or death. True if any trial succeeds. Absent
+   *  while an attack, throw or cast is active. Published by the simulation; absent = no flare. */
   crossingReady?: number;
   /** True while the actor cannot be targeted (a phantom phased out with no possible strike: alive and counted; it
    *  re-enters the fight only by an ordinary marked arrival, though it may rematerialize unmarked when its fight ends
@@ -1162,6 +1166,10 @@ export interface CharacterView {
    *  bolt shows as cover). 'fan': one entry per bolt, left to right (to its floor contact, or its range); 'line': one
    *  entry, the line's length to the first wall. Absent = renderers draw a short direction tell only. */
   castReach?: number[];
+  /** A charger winding up, his aim still turning: the ground he would cover if he ran on this step, as `rushLane` publishes
+   *  it (XZ rectangle a → b, square ends, the body included); while he has lost sight of the player it points at where he
+   *  last saw him. Absent once the line is fixed (`rushLane` takes over) or the wind-up is broken off. */
+  rushAim?: { a: Vec3; b: Vec3; halfWidth: number };
   /** An actor another one summoned (the Shogun master's phantom echoes, the Hollow Ronin's power): the summoner's id.
    *  Renderers draw the echo look. Never fodder: never a kill, never counted by streaks, spill or finishers. */
   summonedBy?: number;
@@ -1775,9 +1783,10 @@ export interface GameEvents {
    *    0  otherwise.
    *  0 is emitted on every change from visible to hidden, death included; a respawn clears a visible hint; a load starts
    *  hidden.
-   *  A FALL is one `playerReturned` ('water' or 'hazard') during a jump launched from `near`, before he lands or dies; it
-   *  uses that jump up, and the curtain's return is one. Standing grounded inside `landing` or a `beyond` box resets the
-   *  count, crossed before or not; a death keeps it; a load resets it: falls are not saved.
+   *  A FALL is one `playerReturned` ('water' or 'hazard') during a flight that began from `near`, by a jump or by stepping
+   *  off, before he lands or dies; it uses that flight up, and the curtain's return is one. Standing grounded inside
+   *  `landing` or a `beyond` box resets the count, crossed before or not; a death keeps it; a load resets it: falls are
+   *  not saved.
    *  `firstFall`: a one-shot notice on the first such return since the run was loaded (so it can repeat after a reload),
    *  emitted even when `stage` did not change; never kept as display state. Its words suit both kinds of return.
    *  `lacksPower`: only on a visible hint, when he has not won the power (a practice start): the line says whose it is. */
@@ -1802,7 +1811,7 @@ export interface GameEvents {
   /** The player executed a finishable enemy (emitted only when the receiver accepted the execution). */
   finisher: { attackerId: number; targetId: number; pos: Vec3 };
   /** The player's health rose by `amount` whole pips (never emitted when nothing was healed). */
-  heal: { amount: number; source: 'finisher' | 'boss' | 'assassination' };
+  heal: { amount: number; source: 'finisher' | 'boss' | 'assassination' | 'shrine' };
   /** A kill's ink spill: the seconds of recharge actually granted to each ability, at the streak tier before the kill. */
   inkSpill: { pos: Vec3; tier: 0 | 1 | 2 | 3; fire: number; phase: number; berserk: number };
   /** The kill streak changed (count 0 / tier 0 after it ended). */

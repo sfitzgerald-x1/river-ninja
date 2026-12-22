@@ -54,6 +54,10 @@ export const VALLEY_GORGE = {
    *  the water for 30 s (the movement audit). A rib of the gorge's rock fills it, flush with the tower's front and as high as the
    *  tower, from x0 (the rock face's crest: `valleyRock.ts`), so no gap and no ledge is left on either side */
   rib: { x0: 54.7, tag: 'gorge-rib' },
+  /** THE RIVER's MOUTH, before the cut: the return begins here, in a box of its own. A body touches it (0.35 m) on the last row that is waded (z 656:
+   *  `valleyRiver.ts`), so between the two there is no water only he can stand in. Its top is the water's surface, so nobody on either bank
+   *  touches it (one who runs over the water there meets the gorge's own a step further on) */
+  mouth: { z: 656.35, tag: 'valley gorge mouth' },
   /** the zone's top, m OVER the water: a sprinter runs on the surface and never touches a zone under it (`boundaryZoneProblems`,
    *  `water.ts`: ≥ 0.5) */
   over: 0.55,
@@ -192,6 +196,9 @@ export function valleyGorge(level: Level, rec?: StretchRecord): void {
     zones.push(id);
     replaced.push({ kind: 'zone', id, by: step, added: true });
   }
+  level.zones.push({ leg: 4, id: ++id, kind: 'deepWater', box: { min: { x: G.west + 1, y: G.bed - 3, z: G.mouth.z }, max: { x: gorgeEast(G.z0) - 1, y: water, z: G.z0 + 1 } }, tag: G.mouth.tag });
+  zones.push(id);
+  replaced.push({ kind: 'zone', id, by: step, added: true });
 
   // (3b) THE FORTRESS WALL's FEET, down into the water: the same solids, only their undersides
   const footed: number[] = [];

@@ -623,24 +623,35 @@ export class Forms extends TollKit {
     }
     // The bridge at the forest gorge (group 9640) runs along X, even
     // where only a plank or two survive between the bank and the break.
-    const gorgeSpan=s.tag==='bridge-span' && s.group===9640;
+    const gorgeSpan=s.leg===4 && s.tag==='bridge-span' && s.group===9640;
     if((gorgeSpan || s.leg===2 && s.tag==='bridge') && s.material==='wood') {
       // Warm replacement timbers on the brook and court crossings. Sink
       // the pitch bed, but leave each board flush with the walking plane.
       const alongX=gorgeSpan || w>d;
       if(alongX) this.yaw=Math.PI/2;
       const span=alongX?w:d,width=alongX?d:w,n=Math.ceil(span/.35),step=span/n;
-      const bed=h-.012;
-      this.box(ink,0,bed/2,0,width-.026,bed,span-.018);
+      const bed=h-.012, pier=gorgeSpan && width<3.6;
+      // Cool, deeply shadowed wet timber under each pale landing. From
+      // the east the front faces are the only part visible in the gap.
+      this.box(pier?'#162834':ink,0,bed/2,0,width-.026,bed,span-.018);
       for(let i=0;i<n;i++) {
         const z=step*(i+.5)-span/2;
-        this.box(r.pick(boards),0,h-.041,z,width,.082,step-.015);
+        const depth=pier && (i===0 || i===n-1) ? step-.084 : step-.015;
+        this.box(r.pick(boards),0,h-.041,z,width,.082,depth);
         for(const side of [-1,1]) {
           const pin=side*(width*.5-.153+r.range(-.016,.016));
           this.add(log,ink,pin,h-.005,z,.032,.023,.032);
         }
       }
       for(const side of [-1,1]) this.box(timber,side*(width*.5-.071),h*.38,0,.145,h*.71,span-.062);
+      // What still stands in the gorge's gap (narrower than the decks):
+      // raked posts down into the river and two braces. Drawn only.
+      if(pier) for(const end of [-1,1]) {
+        const at=end*(span*.5-.32);
+        for(const side of [-1,1]) this.box(timber,side*(width*.5-.02),-6.95,at,.29,14.1,.29,side*.04);
+        this.box(timber,0,-.16,at,width-.3,.24,.26);
+        this.box(ink,0,-3.1,at+end*.17,.17,5.1,.1,end*.62);
+      }
       this.yaw=0;
       return;
     }
