@@ -339,6 +339,11 @@ export interface EnemySpawn {
    *  so a tester can finish the fight in one blow and check what follows (the power card, the shrine, the next leg).
    *  The game sets it from `?bosshp=N` (see src/game/registry.ts); boss modules honour it when present. */
   debugHp?: number;
+  /** The Shogun only (`kind: 'shogun'` with `boss` 'shogun' or absent): his armoured first stage has this many times its usual hit points, rounded to a
+   *  whole number (the user: "10% more health in his first half"; the palace sets 1.1, so 340 becomes 374). His second
+   *  stage, and every rule that is a fraction of a stage's pool, are untouched. `debugHp` stays the TOTAL of both stages.
+   *  Finite and > 0. Absent = 1. */
+  stage1HpMul?: number;
   /** For ninjas: their class (default 'blade'). Never 'wisp' in level data: wisps are runtime actors of the Hollow
    *  Ronin's fight (the game rejects an authored wisp spawn). */
   class?: NinjaClass;
@@ -394,6 +399,11 @@ export interface EnemySpawn {
      *  group woken by a hit: the hit-wake exemption from the distance leash does not apply when `leash` is set. Other
      *  release and reset rules, and movement, appear-point, collision, and gate restrictions, still apply. Absent
      *  means the existing class rules apply.
+     *
+     *  RE-ARMING IN A COURT. A road trigger that re-arms only after the player leaves its circle (a respawn inside it,
+     *  or a group that let go) also re-arms, for a group with `leash`, once his feet have left the rectangle or he is
+     *  4 m from where he resumed, so a shrine inside the circle never leaves the group hidden and holding its court's
+     *  gate shut. The road trigger springs such a group only while his feet are inside the rectangle.
      *
      *  Validate that the rectangle lies within one authored court's XZ footprint (use `BarredGate.court` for a barred
      *  court) and does not touch or overlap the XZ footprint of any fort's `sealInside ?? courtyard`. This does not
