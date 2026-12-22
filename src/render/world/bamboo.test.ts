@@ -7,7 +7,8 @@ import {buildJourney} from '../../world';
 import {jz} from '../../world/stretch';
 import {Sight} from '../ink/sight';
 import {Grove} from './grove';
-import {CaneSpring} from './bamboo';
+import {CaneField, CaneSpring} from './bamboo';
+import {Range} from './range';
 import {Stem, StemBatches} from './stems';
 
 function body(x:number,z:number,speed:number):CharacterView {
@@ -15,10 +16,10 @@ function body(x:number,z:number,speed:number):CharacterView {
     animProgress:0,comboIndex:0,charge:0,grounded:true,wallNormal:null,climbDir:null,height:1.7,
     hp:50,maxHp:50,invulnerable:false,hitFlash:0,awareness:'alert',hidden:false,aim:null,targetId:null };
 }
-function cane(x=0) {
-  const stem = new Stem({id:1,tag:'trunk',material:'bamboo',shape:'cylinder',box:box3(x-.09,-.6,-.09,x+.09,5.78,.09)});
-  const crown = new T.Matrix4().setPosition(x,0,0);
-  return {stem,crown, spring:new CaneSpring(stem,crown)};
+function cane(x=0,z=0,field?:CaneField) {
+  const stem = new Stem({id:1,tag:'trunk',material:'bamboo',shape:'cylinder',box:box3(x-.09,-.6,z-.09,x+.09,5.78,z+.09)});
+  const crown = new T.Matrix4().setPosition(x,0,z);
+  return {stem,crown, spring:field ? field.add(stem,crown,x,z) : new CaneSpring(stem,crown)};
 }
 
 it.each([30,60,120])('lags a passing body at %i Hz and settles without crossing rest', hz => {
@@ -218,6 +219,66 @@ it.each(['dead','absent','vanished','distant'])('forgets the side immediately wh
   runner.pos.x = .02;
   for (let i=0; i<8; i++) spring.update([runner],1/60);
   expect(stem.transform.elements[4]).toBeLessThan(-.15);
+});
+
+it('matches exhaustive shaft and crown transforms through driver changes, rustle, pause and range exit',()=>{
+  const field=new CaneField(), reference=new Range<CaneSpring>(130), eye=new T.Vector3();
+  const rows=[-64.01,-4,-.02,0,.02,1.479,3.99,4,64,320].map(x=>{
+    const ref=cane(x);
+    reference.add(ref.spring,x,0);
+    return {ref,...cane(x,0,field)};
+  });
+  const a=body(-.03,-4,6.5), b={...body(.03,4,-6.5),id:2};
+  for (let i=0; i<300; i++) {
+    // Cross on a cell seam, hold still, vanish and re-enter from the other side.
+    a.pos.z=i<74 ? (i-37)*6.5/60 : 0;
+    b.pos.z=-a.pos.z;
+    if (i===74) a.vel.z=b.vel.z=0;
+    if (i===120) a.hp=0;
+    if (i===123) b.presence=0;
+    if (i===125) { a.hp=5; a.pos.x=4; a.vel.z=7; }
+    if (i===128) a.pos.y=10;
+    if (i===131) { a.pos.y=0; a.pos.x=-64.03; }
+    if (i===145) { eye.x=320; a.pos.x=320.1; }
+    if (i===153) eye.x=0;
+    if (i===165) eye.x=320;
+    if (i===220) eye.x=0;
+    if (i===129 || i===149 || i===157) for (const row of rows) {
+      row.ref.spring.rustle(eye,.45); row.spring.rustle(eye,.45);
+    }
+    const actors=i>=160 ? [] : i%2 ? [{...a},{...b}] : [{...b},{...a}];
+    const dt=i===152 ? 0 : 1/60, simDt=i>=130 && i<138 ? 0 : dt;
+    reference.pick(eye);
+    let changed=false;
+    if (dt>0) for (let j=0; j<reference.count; j++) {
+      if (reference.nearby[j].update(actors,dt,simDt)) changed=true;
+    }
+    expect(field.update(eye,actors,dt,simDt)).toBe(changed);
+    for (const {ref,stem,crown} of rows) {
+      expect(stem.transform.equals(ref.stem.transform) && crown.equals(ref.crown),`frame ${i}, x=${ref.spring.x}`).toBe(true);
+    }
+  }
+  expect(rows.every(({spring})=>!spring.queued)).toBe(true);
+});
+
+it('visits only local candidates for 74 views and sleeps once the last load settles',()=>{
+  const field=new CaneField(), eye=new T.Vector3();
+  let checks=0,steps=0;
+  for (let i=0; i<1560; i++) {
+    const x=(i%40-20)*2, z=(Math.floor(i/40)-19)*2;
+    const {spring}=cane(x,z,field);
+    const offer=spring.offer, step=spring.step;
+    spring.offer=function(a){checks++;offer.call(this,a);};
+    spring.step=function(dt,simDt){steps++;return step.call(this,dt,simDt);};
+  }
+  const actors=Array.from({length:74},(_,i)=>({...body(i*5+.1,0,6.5),id:i}));
+  expect(field.update(eye,actors,1/60)).toBe(true);
+  expect(checks).toBeLessThan(200); // originally 1,560 × 74 = 115,440
+  expect(steps).toBe(12);
+  for (let i=0;i<60;i++) field.update(eye,[],1/60);
+  checks=steps=0;
+  expect(field.update(eye,[],1/60)).toBe(false);
+  expect([checks,steps]).toEqual([0,0]);
 });
 
 it('keeps a snow-loaded tip visible when the dry crown misses the frustum',()=>{
