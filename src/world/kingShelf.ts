@@ -28,13 +28,14 @@ export const KING_SHELF_ON = { on: true };
 export const KING_SHELF = {
   /** each side: its switch and where its crest may stand; `pad`: the rim is looked for so far past the box; `heads`: rock heads [x, z, up, r], `up` m
    *  over what the rule needs, gone `r` m from their middle (a z of null: a head on that column of the crest) */
-  // (OFF, on the captain's hold: the wall across the valley, `(8, -180) … (20, -60)`, is to take its place)
-  west: { on: false, x0: -104, x1: -44, z0: -130, z1: -98, pad: [2, 0], heads: [[-100, null, 3, 6], [-82, null, 5, 6], [-66, null, 4, 5], [-51, null, 2, 3]] },
+  // (ON since 2026-12-22 19:48: the wall across the valley keeps people from the maze out, but the first heart in the camp woods, (-53, -134), brings those
+  // who came through the gate right under this stretch of the shelf)
+  west: { on: true, x0: -104, x1: -44, z0: -130, z1: -98, pad: [2, 0], heads: [[-100, null, 3, 6], [-82, null, 5, 6], [-66, null, 4, 5], [-51, null, 2, 3]] },
   east: { on: true, x0: -34, x1: -8, z0: -108, z1: -78, pad: [0, 2], heads: [[-32, -100, 4.2, 5], [-17, -80, 2.5, 5]] },
-  /** where the wall across the valley runs into the shelf (the sakura coder's: x 24, z -84 … -58, top 16.1). A body that touches its slide-off top keeps its
+  /** where the wall across the valley runs into the shelf (the sakura coder's: x 24, z -84 … -58, top 16.25). A body that touches its slide-off top keeps its
    *  double jump (3.83 m), so the shelf's edge within 10 m of it stands 5 m over it (the lead): `lip`, a hand higher ground on the shelf itself,
    *  no rock. `crest`: a crest there instead, `least` high, only if somebody gets up from the wall after all */
-  north: { on: true, crest: false, x0: 2, x1: 38, z0: -70, z1: -50, pad: [2, 2], least: 23.65, heads: [[8, null, 1.8, 5], [27, null, 1.4, 4]], lip: { x: 24, z: -58, r: 12, y: 21.25 } },
+  north: { on: true, crest: false, x0: 2, x1: 38, z0: -70, z1: -50, pad: [2, 2], least: 23.65, heads: [[8, null, 1.8, 5], [27, null, 1.4, 4]], lip: { x: 24, z: -58, r: 12, y: 21.4 } },
   /** THE OUTLINE (the captain: from inside the fort one long straight lip stood over the red sun, "like a second wall"): the shelf's edge is broken before
    *  the crest is laid. East: its corner towards the fort goes, everything on the fort's side of the line a – b: the sun stands over that gap from
    *  the breach (-14, 11, -126), and the crest is out of the tower's reach. West: three steps back, [x0, x1, rows] behind the rim */

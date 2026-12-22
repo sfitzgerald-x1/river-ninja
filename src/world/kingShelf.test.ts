@@ -33,7 +33,7 @@ const SIDES = (['west', 'east'] as const).filter((q) => KING_SHELF[q].on);
 const [OVER, NEAR, BODY] = [9.5, 40, 0.35];
 const LIP = KING_SHELF.north.lip;
 /** the top of the wall across the valley where it runs into the shelf (the sakura coder's line, x 24, z -84 … -58) */
-const WALL_TOP = 16.1;
+const WALL_TOP = 16.25;
 /** where the REAL player stands (`motor.ts`; `realStandable` in `forestGround.ts`) */
 function stands(hf: Heightfield, x: number, z: number): boolean {
   if (hf.slopeDeg(x, z) <= 50.74) return true;
