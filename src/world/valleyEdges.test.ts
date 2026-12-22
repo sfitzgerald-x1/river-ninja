@@ -16,6 +16,7 @@ import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { RELIEF_OF } from './ascent/build';
 import { longForm } from './journey/mode';
+import { STRETCH_OF } from './stretch';
 import { FAR_SIDES, inValleyEdgeMask, lipReachPhaseMirror, VALLEY_EDGES, VALLEY_EDGES_ON, valleyEdgesFootprint } from './relief';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
@@ -48,9 +49,11 @@ describe("the valley's edges over legs 1–3", () => {
       const hf = new Heightfield(t);
       const hOff = new Heightfield(off.terrain);
       const W = new PhysicsWorld(lv);
-      const E = VALLEY_EDGES;
+      // (on the STRETCHED journey the crest is carried on over the strips to its end moved north by the stretch's total:
+      // `stretch.ts`; its footprint and its runs run to that end)
+      const E = { ...VALLEY_EDGES, z1: VALLEY_EDGES.z1 + (STRETCH_OF.get(lv)?.total ?? 0) };
       // (1) raise only, inside the footprint
-      const fp = valleyEdgesFootprint();
+      const fp = valleyEdgesFootprint().map((r) => ({ ...r, z1: E.z1 }));
       let lowered = 0;
       const outside: string[] = [];
       let changed = 0;
