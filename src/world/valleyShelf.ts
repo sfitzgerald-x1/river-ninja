@@ -1,13 +1,17 @@
-// THE BROKEN SHELVES IN THE WEST: the valley's west side was raised to keep him inside the hunters' area (`westFoot` in `forestGround.ts`), and
+// THE BROKEN SHELVES: the valley's west side was raised to keep him inside the hunters' area (`westFoot` in `forestGround.ts`), and
 // in two places that rise ends flat: between x -62 and -48, z 562 and 592 at about y 79.5, 13 m over the valley's floor, and further north,
 // between x -64 and -52, z 622 and 636, at about y 80.7. From the lookout the first is a white terrace with a few old bamboo stems on it, and
 // nothing in this valley looks like that; the second is one of the same kind. Their tops are broken into slabs of rock: they dip to the
 // south-west, climb about 3 m a cell twice and then drop; beside the rock in the south of the first they stay low. UPWARDS ONLY, by 1 to 6 m:
-// FROM BELOW he does not get onto either shelf, and a slab lower than the old top would be a step for him. Only what lies in a shelf's height
+// FROM BELOW he gets onto none of these shelves, and a slab lower than the old top would be a step for him. Only what lies in a shelf's height
 // band is the shelf: the face below it and the rock above it stay as they are.
 //
 // FROM ABOVE it is another matter with the second: it lies about 25 m from the upper valley (y 78.5, north of z 656), and from there he can come
 // over onto it, today as before. The slabs open nothing new there (checked on paper, seeds 1 to 3).
+//
+// Two more flat tops showed as light lines from the lookout, to the south: the rock shoulder at the old fall in the east (x 90 to 128, z 532 to 540,
+// y 88 to 90), and a small one over the south-west corner (x -54 to -42, z 550 to 560). They get the same slabs; nobody gets onto the shoulder
+// from the valley or from the Ronin's side, before or after (the step rule on paper, seeds 1 to 3).
 //
 // ORDER: after the lift, whose west end closes the valley beside them, and after the hollow behind the graves (`newValley.ts`); before all that is
 // built on the finished ground, and before the hunters are laid. Like the hollow it does not ask for the gorge.
@@ -29,6 +33,11 @@ const SHELVES: Shelf[] = [
   { box: { x0: -62, x1: -48, z0: 562, z1: 592 }, band: { y0: 79.0, y1: 80.1 }, south: { z1: 566, up: 1, rough: 0.8 } },
   // the second: 30 m north of it, the last flat ground before the rib that closes the west end (z 638)
   { box: { x0: -64, x1: -52, z0: 622, z1: 636 }, band: { y0: 80.0, y1: 81.6 } },
+  // the third, ON THE EAST SIDE: the top of the rock shoulder at the old fall (`forestGround.ts` (2)), which keeps him from coming up the river
+  // round the Ronin; it stands 14 m and more over all he can stand on beside it, on both sides of it, and only grows
+  { box: { x0: 90, x1: 128, z0: 532, z1: 540 }, band: { y0: 88.0, y1: 90.7 } },
+  // the fourth: a small one south of the first, on the rock over the valley's south-west corner
+  { box: { x0: -54, x1: -42, z0: 550, z1: 560 }, band: { y0: 87.4, y1: 88.6 } },
 ];
 export const VALLEY_SHELF = {
   on: true,
@@ -57,7 +66,7 @@ export function valleyShelf(level: Level, rec?: StretchRecord): void {
   const H = t.heights;
   const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
   const edited = new Set<number>();
-  // (every height, of both shelves, is read before the first vertex moves)
+  // (every height, of all shelves, is read before the first vertex moves)
   const up: [number, number][] = [];
   for (const shelf of S.shelves) {
     const { box, band } = shelf;
