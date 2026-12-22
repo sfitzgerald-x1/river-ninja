@@ -13,6 +13,11 @@ import { longForm } from './journey/mode';
 import { FORTRESS_GROUND_ON, fortressFootprint, LATE_EDITS } from './relief';
 import { RELIEF_OF } from './ascent/build';
 import { RONIN_LEDGE } from './roninLedge';
+import { JOURNEY_STRETCH } from './stretch';
+
+// (the late edits are proven in the OLD coordinates, on the unstretched build: the stretch moves each block rigidly —
+// `stretch.test.ts` proves it record by record — and checks the stretched level's own far fields, sight lines and edges)
+JOURNEY_STRETCH.on = false;
 
 // (the forest loop's own records — its structure exists only with the loop's grading on: the journey coder's
 // `forestLoop.testkit.ts`, on its loop branch; until that lands here the glob finds nothing and no record is excluded)

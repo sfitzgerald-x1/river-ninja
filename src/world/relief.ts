@@ -65,6 +65,11 @@ export interface ReliefInfo {
   /** Rock features declared AFTER the build, by a step on the finished level (the generator reads `reliefFeatures` while it shapes
    *  the ground, so a feature of its own list moves ground): the validators see them. */
   declared?: ReliefFeature[];
+  /** On a STRETCHED journey (`stretch.ts`): a stretched z → the old z the record's own shapes are in (a strip's z → its cut
+   *  row). The declared features are then queried in the stretched level's coordinates. */
+  zOld?: (z: number) => number;
+  /** Faces a post-stretch edit declares (the forest's ground: its spur, wall, ridge and tarn), in the stretched coordinates. */
+  extraFeature?: (x: number, z: number) => boolean;
   /** Vertices `gradeWalk` brought down to a forest walk's grade (the far side of a line at its path's height, not its
    *  shelf's): the containment flood and the air caps count them as the far side all the same. */
   graded?: Uint8Array;
@@ -7714,7 +7719,21 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
   const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim|^the valley's head|^the east ward's west rock|^the valley's edges/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
-  return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) || inSlotG(x, z) };
+  // (on a stretched journey the query is in the stretched coordinates: the shapes are read at the old z; a post-stretch edit's
+  // own faces are declared by it)
+  const zo = info.zOld ?? ((z: number) => z);
+  const extra = info.extraFeature;
+  return {
+    list,
+    inFeature: (x, z) => {
+      const q = zo(z);
+      return inRect(x, q) || onLine(x, q) || inStair(x, q) || (extra ? extra(x, z) : false);
+    },
+    ribExempt: (x, z) => {
+      const q = zo(z);
+      return inFall(x, q) || onLine(x, q) || inSlotG(x, q);
+    },
+  };
 }
 
 /** The road bench's numbers: the bench reaches 0.6 m beyond the path's edge each side; the uphill cut bank rises at 60°,
@@ -8914,6 +8933,30 @@ export function farSides(): { z0: number | null; cell: 2 | 4 } {
   const cell = cs === undefined ? FAR_SIDES.cell : cs === '4' ? 4 : 2;
   return { z0: z0 !== null && Number.isFinite(z0) ? z0 : null, cell };
 }
+/** ONE ROW of a side far field at z: its heights at 0, `scs`, 2 `scs` … m out from the grid's edge (the ridge's crest over the
+ *  highest near ground within 30 m of the edge, its noise, the valley edges' pointed peaks to `end`; not its seam vertex, which
+ *  is the grid's own edge). `farFields` builds the fields from it; the stretch builds the ground of its inserted strips. */
+export function farSideRow(main: Heightfield, sgn: 1 | -1, z: number, scs: number, end: number = VALLEY_EDGES.z1): number[] {
+  const S = FAR.side;
+  const t = main.data;
+  const xe = sgn > 0 ? t.originX + (t.cols - 1) * t.cellSize : t.originX;
+  const zc = Math.max(t.originZ, z);
+  const s0 = main.height(xe, zc);
+  let hc = s0;
+  for (let k = 0; k <= 30; k += 2) hc = Math.max(hc, main.height(xe - sgn * k, zc));
+  const crest = hc + S.over + 10 * (valueNoise(sgn * 4.1, z / 45, 9911) * 0.5 + 0.5) + 6 * (1 - Math.abs(valueNoise(sgn * 7.3, z / 17, 9913)));
+  const out: number[] = [];
+  for (let j = 0; j < Math.round(S.width / scs) + 1; j++) {
+    const off = j * scs;
+    let y = off <= S.crestAt ? s0 + (crest - s0) * smoothstep(0, S.crestAt, off) : crest - S.fall * smoothstep(S.crestAt, S.width, off);
+    y += 4 * (1 - Math.abs(valueNoise((xe + sgn * off) / 13, z / 11, 9915))) * smoothstep(0, 12, off);
+    // (legs 1–3, the valley's edges: POINTED PEAKS at |x| ≈ 185 … 207, tallest behind the near crest's gaps — fading out
+    // by z 560, so leg 4's far ground is as the valley head built it)
+    y += valleyEdgePeak(sgn, z, off, end);
+    out.push(y);
+  }
+  return out;
+}
 export function farFields(t: TerrainData): TerrainData[] {
   const SW = farSides();
   const cs = FAR.cell;
@@ -8959,16 +9002,9 @@ export function farFields(t: TerrainData): TerrainData[] {
       const zc = Math.max(mz0, z);
       const xe = sgn > 0 ? mx1 : mx0;
       const s0 = main.height(xe, zc);
-      let hc = s0;
-      for (let k = 0; k <= 30; k += 2) hc = Math.max(hc, main.height(xe - sgn * k, zc));
-      const crest = hc + S.over + 10 * (valueNoise(sgn * 4.1, z / 45, 9911) * 0.5 + 0.5) + 6 * (1 - Math.abs(valueNoise(sgn * 7.3, z / 17, 9913)));
+      const row = farSideRow(main, sgn, z, scs);
       for (let j = 0; j < sideCols; j++) {
-        const off = j * scs;
-        let y = off <= S.crestAt ? s0 + (crest - s0) * smoothstep(0, S.crestAt, off) : crest - S.fall * smoothstep(S.crestAt, S.width, off);
-        y += 4 * (1 - Math.abs(valueNoise((xe + sgn * off) / 13, z / 11, 9915))) * smoothstep(0, 12, off);
-        // (legs 1–3, the valley's edges: POINTED PEAKS at |x| ≈ 185 … 207, tallest behind the near crest's gaps — fading out
-        // by z 560, so leg 4's far ground is as the valley head built it)
-        y += valleyEdgePeak(sgn, z, off);
+        let y = row[j];
         if (j === 0) y = s0;
         // (a row south of the grid's edge: its seam vertex carries the edge's line on, so the field's first segment passes
         //  through the grid's own edge vertex — no step at z −460)
@@ -9338,9 +9374,9 @@ const valleyEdgeFade = (z: number) => {
 /** the far side fields' pointed peaks (draw only): at `off` m past the grid's edge, ≈ 35 … 57 m (|x| ≈ 185 … 207), up to
  *  ≈ 34 m — tallest where the near crest is low (behind its gaps); along the crest's stretch, faded out over 25 m past
  *  its end (z 675: north of it the far ground is the valley head's) */
-export function valleyEdgePeak(sgn: 1 | -1, z: number, off: number): number {
+export function valleyEdgePeak(sgn: 1 | -1, z: number, off: number, end: number = VALLEY_EDGES.z1): number {
   if (!VALLEY_EDGES_ON.on) return 0;
-  const leg = smoothstep(-460, -436, z) * (1 - smoothstep(VALLEY_EDGES.z1, VALLEY_EDGES.z1 + 25, z));
+  const leg = smoothstep(-460, -436, z) * (1 - smoothstep(end, end + 25, z));
   if (leg <= 0) return 0;
   const behind = 1 - valleyEdgeFraction(sgn, z);
   // (the tip line on one of the side fields' 4 m columns — 44 m out on the west, 48 on the east — so the fields draw the
@@ -9584,8 +9620,8 @@ export function applyValleyHead(b: LevelBuilder, info: ReliefInfo): number {
       }
     }
   }
-  // the seams for the far fields: the main grid's edge vertices between the 4 m grid's on their neighbours' average (the
-  // last row: odd columns; the side columns: the rows the sides' 4 m rows (from the last row down) skip; inside rock)
+  // the seams for the far fields: the main grid's LAST ROW's odd columns on their neighbours' average (inside the summit's
+  // rock; the north field is 4 m). The side columns are never averaged (below; Sol's review of #437)
   {
     const r = t.rows - 1;
     for (let c = 1; c < t.cols - 1; c += 2) set(r * t.cols + c, (H[r * t.cols + c - 1] + H[r * t.cols + c + 1]) / 2);

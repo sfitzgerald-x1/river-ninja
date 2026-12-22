@@ -23,6 +23,8 @@ import { buildJourney, JOURNEY_CUT, JOURNEY_PARTS } from '../ascent/journey';
 import { ASCENT_ROUTE } from '../ascent/route';
 import { LEG3_SLOT, LEG4_JOURNEY } from '../relief';
 import { LEG3_GORGE } from './leg3';
+import { STRETCH_OF } from '../stretch';
+import { ozDeep } from './stretch.testkit';
 
 const T = { timeout: 3_600_000 };
 const ARENAS = ['A2', 'A3', 'A4'] as const;
@@ -44,6 +46,8 @@ function journeyLevel(arenas: readonly string[]): Level {
   if (!L) builtCache.set(k, (L = buildJourney(1, { arenas: [...arenas] })));
   const c = structuredClone(L);
   JOURNEY_PARTS.set(c, JOURNEY_PARTS.get(L)!);
+  const sr = STRETCH_OF.get(L);
+  if (sr) STRETCH_OF.set(c, sr);
   return c;
 }
 
@@ -160,7 +164,7 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     const stair = P.ctx.layout.paths.find((p) => p.id === 'great-stair');
     stage('the Ronin\'s court and the great stair', [{ x: g3.x, z: g3.z + 1.5 }, xz(c3m), ...(stair ? stair.points.map(([x, , z]) => ({ x, z })) : []), xz(road4[0])], 40);
     // 6. leg 4: the forest, the village, the climb, the forecourt, the gorge stair to the run-up; the chain (three kicks)
-    const GJ = LEG4_JOURNEY.gorge;
+    const GJ = ozDeep(LEG4_JOURNEY.gorge, L); // (the layout in OLD coordinates, read on the stretched level)
     const runX = GJ.faces.west.x1;
     const start4 = { x: runX + 3.5, z: GJ.entry.z0 - 5.5 };
     stage('leg 4 to the temple gorge', [...road4.slice(1).filter((p) => p.z < GJ.entry.z0 - 5.5).map(xz), start4], 40);
@@ -210,7 +214,7 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     const { L, sim, player } = J;
     const P = JOURNEY_PARTS.get(L)!;
     const road4 = P.legs[2].checks.road;
-    const GJ = LEG4_JOURNEY.gorge;
+    const GJ = ozDeep(LEG4_JOURNEY.gorge, L); // (the layout in OLD coordinates, read on the stretched level)
     const runX = GJ.faces.west.x1;
     const r1 = driveRoute(sim, player, [xz(player.pos), ...road4.filter((p) => p.z > player.pos.z + 1 && p.z < GJ.entry.z0 - 5.5).map(xz), { x: runX + 3.5, z: GJ.entry.z0 - 5.5 }], { legTimeout: 40 });
     console.log(`WALK leg 4 (from leg4-forest) to the temple gorge: ${r1.legs} legs, failure ${r1.failure}`);

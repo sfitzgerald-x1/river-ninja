@@ -8,7 +8,7 @@ import type { Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { StubPlayer, TrainingDummy } from './testing/stubs';
-import { bodyNearby, memberAtRest, SLEEP_BODY_CLEARANCE, SLEEP_OVERLAP } from './rest';
+import { bodyNearby, memberAtRest, SLEEP_BODY_CLEARANCE, SLEEP_OVERLAP, SLEEP_OVERLAP_MARGIN } from './rest';
 
 const AT = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
 
@@ -88,5 +88,79 @@ describe('memberAtRest (the group check of every canSleep)', () => {
     walker.pos.y -= 3.5;
     walker.receiveHit({ attackerId: p.id, kind: 'swipe', damage: 9_999, heavy: true, pos: walker.pos, dir: { x: 0, y: 0, z: 1 }, knockback: { x: 0, y: 0, z: 0 } } as never, ctx());
     expect(bodyNearby(ctx(), sleeper)).toBe(false); // a corpse does not push (a class's own body-discovery rule is separate)
+  });
+});
+
+// THE COST OF ASKING: every sleeper calls bodyNearby on every step, and it reads every actor in the sim. Whatever it asks
+// of an actor far away is therefore paid (sleepers x actors) times a step: `alive()` first cost ~15 000 calls a step at the
+// Ronin's court with the palace's enemies in the level.
+// The first two rows fail if `alive()` (or any other question) is put back in front of the distance test; the third passes
+// with either order: it holds the ANSWER, which must not depend on it.
+describe('bodyNearby asks nothing of a far actor', () => {
+  /** `n` dummies `gap` m apart in a row, each counting the questions it is asked */
+  function row(n: number, gap: number) {
+    const { sim, ctx } = world();
+    const asked = { n: 0 };
+    const all = Array.from({ length: n }, (_, i) => {
+      const d = new TrainingDummy({ id: 100 + i, pos: AT(i * gap, 40), awareness: 'unaware' });
+      const o = d as unknown as Record<string, (...x: unknown[]) => unknown>;
+      for (const m of ['alive', 'bounds', 'awareness', 'view', 'hp']) {
+        const f = o[m]?.bind(d);
+        if (f) o[m] = (...x) => (asked.n++, f(...x));
+      }
+      sim.add(d);
+      return d;
+    });
+    return { all, asked, ctx };
+  }
+  it('no call at all on an actor beyond SLEEP_BODY_CLEARANCE, however many there are', () => {
+    const { all, asked, ctx } = row(120, SLEEP_BODY_CLEARANCE + 0.01);
+    const c = ctx();
+    asked.n = 0;
+    for (const a of all) expect(bodyNearby(c, a)).toBe(false);
+    expect(asked.n).toBe(0);
+  });
+  it('with neighbours in reach, the questions grow with the number of sleepers, not with its square', () => {
+    const cost = (n: number) => {
+      const { all, asked, ctx } = row(n, 2);
+      const c = ctx();
+      asked.n = 0;
+      for (const a of all) bodyNearby(c, a);
+      return asked.n;
+    };
+    const a = cost(40);
+    const b = cost(160);
+    expect(a).toBeGreaterThan(0);
+    expect(b).toBeLessThan(a * 4.5); // four times the sleepers (the square would be sixteen times)
+  });
+  it('the same answer as asking alive() first, for every order of the tests: dead, far, high and non-finite actors included', () => {
+    const { sim, ctx } = world();
+    const self = new TrainingDummy({ id: 90, pos: AT(0, 40), awareness: 'unaware' });
+    const other = new TrainingDummy({ id: 91, pos: AT(1, 40), awareness: 'unaware' });
+    sim.add(self);
+    sim.add(other);
+    const o = other as unknown as { alive: () => boolean; atRest?: () => boolean };
+    const span = (d: TrainingDummy) => (d.bounds().max.x - d.bounds().min.x) / 2;
+    const aliveFirst = (alive: boolean, rest: boolean): boolean => {
+      if (!alive) return false;
+      const dx = other.pos.x - self.pos.x, dz = other.pos.z - self.pos.z, dy = other.pos.y - self.pos.y, d2 = dx * dx + dz * dz;
+      if (d2 > SLEEP_BODY_CLEARANCE * SLEEP_BODY_CLEARANCE || dy > 3 || dy < -3) return false;
+      const reach = span(self) + span(other) + SLEEP_OVERLAP_MARGIN;
+      return !(d2 > SLEEP_OVERLAP * SLEEP_OVERLAP && rest && d2 > reach * reach);
+    };
+    const xs = [0, 0.7, 0.75, 0.79, 0.81, 1.5, SLEEP_BODY_CLEARANCE, SLEEP_BODY_CLEARANCE + 1e-9, 60, NaN, Infinity, -Infinity];
+    const ys = [0, 3, 3.0001, -3, -3.0001, NaN, Infinity];
+    let yes = 0;
+    for (const x of xs) for (const y of ys) for (const alive of [true, false]) for (const rest of [true, false]) {
+      other.pos.x = x;
+      other.pos.y = y;
+      o.alive = () => alive;
+      o.atRest = () => rest;
+      const want = aliveFirst(alive, rest);
+      expect(bodyNearby(ctx(), self), `x ${x} y ${y} alive ${alive} rest ${rest}`).toBe(want);
+      if (!alive) expect(want).toBe(false); // a dead or removed actor never keeps a sleeper awake, wherever its body was left
+      yes += Number(want);
+    }
+    expect(yes).toBeGreaterThan(20);
   });
 });
