@@ -401,6 +401,10 @@ const TELEGRAPH_REACH: Record<NonNullable<CharacterView['telegraph']>, number> =
   rush: 10, // a charging dash-strike
   fire: 20, // a thrown fire pot
 };
+/** The farthest any hostile can matter to the cue scan (lock range, the 25 m throw / fight radius, the longest telegraph
+ *  reach): a body beyond it is skipped before its view is built (perf: the per-step view of every hostile was the
+ *  scan's largest allocation). */
+export const CUE_SCAN_RANGE = Math.max(COMBAT.lockRange, 25, ...Object.values(TELEGRAPH_REACH));
 /** A dive that has not met the ground / water / its target after this long ends (never stuck). */
 const DIVE_MAX_TIME = 3;
 /** D3: how far a moving dive target may pull the landing point away from the ring frozen at the commit (m). */
@@ -1054,6 +1058,10 @@ export class PlayerCombat implements PlayerCombatModule {
       const c = chestOf(o);
       const dx = c.x - me.x;
       const dz = c.z - me.z;
+      // beyond every range below (squared, with a 1e-6 margin): skipped without its view or Math.hypot (both allocate);
+      // anything nearer is judged exactly as before
+      const dy = c.y - me.y;
+      if (dx * dx + dy * dy + dz * dz > CUE_SCAN_RANGE * CUE_SCAN_RANGE * (1 + 1e-6)) continue;
       const h = Math.hypot(dx, dz);
       const d3 = Math.hypot(dx, c.y - me.y, dz);
       const tel = o.view().telegraph;
@@ -3088,7 +3096,7 @@ export class PlayerCombat implements PlayerCombatModule {
       burstRadius: L.burstRadius,
     };
     const shadow = !!c.shadow;
-    const bolt: Shuriken = new Shuriken(ctx.nextId(), spec as never, (cx, at, contact) => this.fireBurst(cx, self, at, shadow, contact, bolt.passedIds(), level));
+    const bolt: Shuriken = new Shuriken(ctx.nextId(), spec as never, (cx, at, contact) => this.fireBurst(cx, self, at, shadow, contact, bolt.passedIds(), level, bolt.id));
     ctx.spawnProjectile(bolt);
     this.deps.track?.(bolt); // in the kit's projectile registry like every other projectile (cuts, clean-up)
     ctx.events.emit('throw', { ownerId: self.id, projectileId: bolt.id, pos: { ...chest }, vel: { ...spec.vel }, kind: 'fireBolt' });
@@ -3352,7 +3360,7 @@ export class PlayerCombat implements PlayerCombatModule {
    * evaded → the bolt flies on ('evaded'); REFUSED (a receiver that rejects thrown hits) → the bolt is cut — one
    * `deflect`, no burst ('refused'); applied → the burst hits the others.
    */
-  private fireBurst(ctx: SimContext, self: PlayerActor, at: Vec3, shadow: boolean, contact?: Actor, passed: ReadonlySet<number> = new Set(), level: 1 | 2 | 3 = 1): 'ok' | 'evaded' | 'refused' {
+  private fireBurst(ctx: SimContext, self: PlayerActor, at: Vec3, shadow: boolean, contact?: Actor, passed: ReadonlySet<number> = new Set(), level: 1 | 2 | 3 = 1, sourceId?: number): 'ok' | 'evaded' | 'refused' {
     const F = { ...ABILITY.fire, ...ABILITY.fire.levels[level - 1] };
     const mul = shadow ? ABILITY.phase.strikeDamageMul : 1;
     // the bolt's DIRECT target takes `damage` / `poise`; everyone else in the burst the SPLASH values (`splash: true`)
@@ -3361,6 +3369,7 @@ export class PlayerCombat implements PlayerCombatModule {
         ...makeHit(self, t, { kind: 'fire', damage: (direct ? F.damage : F.splashDamage) * mul, poiseDamage: direct ? F.poise : F.splashPoise, knockback: F.knockback, from: at, lift: F.lift, heavy: shadow && ABILITY.phase.strikeHeavy }),
         thrown: true,
         level, // A9: the cast's level on the direct hit AND the splash (receivers weigh a cast break with castBreakOf)
+        ...(sourceId !== undefined ? { sourceId } : {}), // the bolt (its `throw` event's projectileId), on the direct hit AND every splash
         ...(direct ? {} : { splash: true }),
       }) as HitInfo;
     // (ordinary hit delivery: deliverHit is the sole `deflect` emitter, and Fire never takes the sword's downed bonus)

@@ -10,6 +10,7 @@ import { EMPRESS, FIRE } from '../shared/tuning';
 import { COURT, empressCourt } from './court';
 import type { Pattern } from './empress';
 import { court, type Court } from './testkit';
+import { EMPRESS_AI } from './empress';
 
 const P = { x: 0, y: 0, z: -1 };
 const moved = (w: Court, p: Vec3) => {
@@ -72,29 +73,29 @@ describe('E8 1: the release is STAGED — decided on one step, committed at the 
     console.log(`E8 1 fan (commit on step ${R}): ${rows.join(' · ')}`);
   });
 
-  it('the ring with him 7.6 m from its centre: the 4th shuriken on the decision step → break, 0 enemyFire, no ground tell; on the commit step → it is cast (its flame hits him), no break', () => {
-    const R = commitStep('ring');
+  it('(restated for EMPRESS-FAIR R1) the ring with him 7.6 m from its centre: its warning is drawn at the windup; the 4th shuriken on the last windup step → break, 0 enemyFire, nothing lights, 0 ring casts; on the step it lights → it is cast (its flame hits him), no break', () => {
+    const R = commitStep('ring'); // the windup's first step: the warning tell, the centre fixed at P
+    const L = R + Math.round(EMPRESS_AI.ringWindup * 60); // the step it lights (the staged release's commit)
     const rows: string[] = [];
-    for (const k of [R - 1, R]) {
+    for (const k of [L - 1, L]) {
       const w = start('ring');
       for (let i = 1; i <= k + 20; i++) {
-        if (i === R - 30 || i === R - 25 || i === R - 20 || i === k) shuriken(w);
+        if (i === L - 30 || i === L - 25 || i === L - 20 || i === k) shuriken(w);
         w.step();
         heal(w);
-        if (i === R - 1) moved(w, { x: P.x + 7.6, y: 0, z: P.z }); // after the decision (centre fixed at P): 7.6 m out
-        if (i >= R) moved(w, { x: P.x + 7.6, y: 0, z: P.z });
+        if (i === L - 1) moved(w, { x: P.x + 7.6, y: 0, z: P.z }); // in the band's warning, 7.6 m out
+        if (i >= L) moved(w, { x: P.x + 7.6, y: 0, z: P.z });
       }
       const fire = w.events('hit', (p) => p.targetId === w.player.id && p.kind === 'enemyFire').length;
       const tells = w.events('groundTell', mine(w)).length;
-      rows.push(`4th on ${k === R ? 'commit' : 'decision'} step: breaks ${w.empress.stats.breaks}, enemyFire on him ${fire}, ground tells ${tells}, ring casts ${w.empress.stats.casts.ring}`);
-      if (k === R - 1) {
+      rows.push(`4th on ${k === L ? 'light' : 'last windup'} step: breaks ${w.empress.stats.breaks}, enemyFire on him ${fire}, ground tells ${tells}, ring casts ${w.empress.stats.casts.ring}`);
+      expect(tells, 'the warning is drawn at the windup either way').toBe(1);
+      if (k === L - 1) {
         expect(w.empress.stats.breaks).toBe(1);
         expect(fire).toBe(0);
-        expect(tells).toBe(0);
         expect(w.empress.stats.casts.ring).toBe(0);
       } else {
         expect(w.empress.stats.breaks).toBe(0);
-        expect(tells).toBe(1);
         expect(fire).toBeGreaterThanOrEqual(1);
       }
     }

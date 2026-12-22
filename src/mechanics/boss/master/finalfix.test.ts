@@ -115,7 +115,7 @@ describe('the review of the final Shogun', () => {
       }
       const tell = w.events('groundTell').find((e) => e.p.ownerId === MASTER_ID)!.p as { a: { z: number }; b: { z: number }; duration: number };
       console.log(`[finalfix] line (${where}): tell ${tell.a.z.toFixed(2)} → ${tell.b.z.toFixed(2)}, player ${hp0} → ${w.player.hp()}, ticks tell → hit ${hitTick < 0 ? '–' : hitTick - tellTick}`);
-      expect(tell.duration).toBe(EMPRESS.line.telegraph);
+      expect((tell as { dangerStart?: number }).dangerStart).toBe(EMPRESS.line.telegraph); // (announced: its warning; `duration` adds the lit flare)
       if (where === 'beyond the wall') {
         expect(tell.b.z).toBeGreaterThan(3.0 - 1e-6);
         expect(w.player.hp()).toBe(hp0);

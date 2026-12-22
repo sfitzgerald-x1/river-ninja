@@ -194,6 +194,12 @@ function sweepGeometry() {
 
 type Kind = 'ribbons' | 'stamps' | 'decals' | 'drops';
 // Instance transforms carry the event's world basis; no CPU vertex regeneration during a sweep.
+/** Added to a clip's start to mark it exact (no pixel margin at its rays); the stamp shader decodes it. */
+export const EXACT_CLIP = 1000;
+/** Added to a ribbon's width to draw it EVEN: no end taper, no wave — its outer edge exactly on its radius end to end
+ *  (a ring drawn in sections whose joins must not narrow it). The ribbon shader decodes it. */
+export const EVEN_RIBBON = 10;
+
 export class Batch {
   readonly mesh: T.InstancedMesh<T.BufferGeometry, T.ShaderMaterial | T.ShaderMaterial[]>;
   private params: T.InstancedBufferAttribute;
@@ -223,11 +229,11 @@ export class Batch {
         varying vec4 dye;
         varying vec2 st;
         varying vec3 world, rest;
-        ${ribbon ? 'varying float wetPull;' : ''}
+        ${ribbon ? 'varying float wetPull, even;' : ''}
         ${volume ? '' : 'attribute vec4 clip; varying vec4 vClip, vRays;'}
         void main() {
           dye = vec4(instanceColor, params.x);
-          ${volume ? '' : 'vClip = clip; vRays = vec4(cos(clip.z), sin(clip.z), cos(clip.z + clip.w), sin(clip.z + clip.w));'}
+          ${volume ? '' : 'vClip = clip; float s0 = clip.z > 500. ? clip.z - 1000. : clip.z; vRays = vec4(cos(s0), sin(s0), cos(s0 + clip.w), sin(s0 + clip.w));'}
           ${drop ? `
           st = vec2(position.x+.5, uv.x);
           vec3 p = position;
@@ -244,10 +250,15 @@ export class Batch {
           // The sign bit selects the wet sword pull without a second instance buffer.
           wetPull = params.w < 0. ? 1. : 0.;
           float width = abs(params.w);
-          float r = 1. - (.5 - position.y) * width;
+          // An EVEN ribbon (its width coded + EVEN_RIBBON: a held ring drawn in sections) has no end taper and no wave
+          // across it: its outer edge stays exactly on its radius from end to end, so sections joined end to end read
+          // as one unbroken edge (a tapered section narrows to its middle radius at each join).
+          even = width > ${EVEN_RIBBON / 2}. ? 1. : 0.;
+          if (even > .5) width -= ${EVEN_RIBBON}.;
+          float r = 1. - (.5 - (even > .5 ? uv.y - .5 : position.y)) * width;
           float load = sin(uv.x*3.14159265);
           float wave = sin(uv.x*22.+width) + .44*sin(uv.x*58.);
-          r += load * width * wave * .038;
+          if (even < .5) r += load * width * wave * .038;
           // On the wet pull curl the belly away from the blade tips. This keeps
           // the crescent legible even when seen along the attack plane.
           float curl = wetPull * load * (load * .33 - .13);
@@ -265,15 +276,17 @@ export class Batch {
         varying vec4 dye;
         varying vec2 st;
         varying vec3 world, rest;
-        ${ribbon ? 'varying float wetPull;' : ''}
+        ${ribbon ? 'varying float wetPull, even;' : ''}
         ${volume ? '' : 'varying vec4 vClip, vRays;'}
         void main() {
           ${volume ? '' : `
           // Keep only the wedge [start, start + span] about the clip centre, in XZ. Signed distances
           // to the two bounding rays (no atan), with a margin of about a pixel: a fragment that
-          // touches a boundary ray counts as outside, so nothing paints past a wall.
+          // touches a boundary ray counts as outside, so nothing paints past a wall. An EXACT clip
+          // (start encoded + 1000: wedges that tile, each side's neighbour another of them) has no
+          // margin: every pixel centre falls in exactly one wedge, so their joins leave no seam.
           vec2 rel = world.xz - vClip.xy;
-          float margin = max(fwidth(world.x), fwidth(world.z));
+          float margin = vClip.z > 500. ? 0. : max(fwidth(world.x), fwidth(world.z));
           float fromStart = vRays.x * rel.y - vRays.y * rel.x, toEnd = vRays.z * rel.y - vRays.w * rel.x;
           bool inside = vClip.w <= 3.14159265
             ? fromStart >= margin && toEnd <= -margin
@@ -290,9 +303,11 @@ export class Batch {
           float light = .62+.26*dot(n,vec3(-.58,.75,-.31));
           col = loadInk(rest.yxz*vec3(.73,.87,.41), col, col*vec3(.41,.32,.38),light,1.-facing);
           ${ribbon ? `
-          vec2 coord = st + vec2(0.,(load-.5)*.23);
+          // (an even ribbon samples the brush's full-bodied middle along its whole length: no thinning at its joins)
+          float sx = even > .5 ? mix(.3,.7,st.x) : st.x;
+          vec2 coord = vec2(sx, st.y) + vec2(0.,(load-.5)*.23);
           float pressure = texture2D(brush,coord).a;
-          float bleed = texture2D(brush,vec2(st.x,.5+(st.y-.5)*.62)).a;
+          float bleed = texture2D(brush,vec2(sx,.5+(st.y-.5)*.62)).a;
           float pigment = max(pressure*smoothstep(.16,.44,load),.17*bleed);
           if (wetPull > .5) {
             // At grazing angles the camera sees mainly the rim of the swept lens.
@@ -349,9 +364,15 @@ export class Batch {
   }
   /** A flat stamp drawn only within [start, start + span] (radians, XZ, from +X towards +Z)
    * about (cx, cz). The clip is per fragment, so width and tilt never cross the bound. */
-  addClipped(m: T.Matrix4, color: T.Color, alpha: number, tile: number, cx: number, cz: number, start: number, span: number) {
+  /** `exact`: no pixel margin at the wedge's rays — for wedges that tile (each neighbour another such wedge), whose joins
+   *  must leave no seam. Encoded in the clip's start (+ EXACT_CLIP); the shader decodes it. */
+  addClipped(m: T.Matrix4, color: T.Color, alpha: number, tile: number, cx: number, cz: number, start: number, span: number, exact = false) {
     const i = this.add(m, color, alpha, tile);
-    if (i >= 0 && span > 0 && span < Math.PI * 2) this.clip?.setXYZW(i, cx, cz, start, span);
+    if (i >= 0 && span > 0 && span < Math.PI * 2) {
+      // (start normalised into [-2π, 2π] first, so the +1000 code never collides with a raw angle)
+      const s = start - Math.floor(start / (Math.PI * 2)) * Math.PI * 2;
+      this.clip?.setXYZW(i, cx, cz, exact ? s + EXACT_CLIP : start, span);
+    }
     return i;
   }
   flush() {
