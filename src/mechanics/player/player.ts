@@ -24,8 +24,10 @@ import { openHeadings as openHeadingsAt, UNSTUCK_OPEN_MAX } from './enclosure';
  * engagement rule is shared `regenSuppressed` (user: "Let slow regeneration run during boss fights": while a boss is in
  * its fight with him the trickle runs, escorts included; otherwise `anyEngaged` — a boss by its fight state at any
  * distance, any other hostile aware within REWARD.regen.engageRadius). Tests may override these (the regression against main's numbers).
+ * All of this only while `regenByWaiting` is on; it is off in the game (the user, 2026-12-22).
  */
 export const HEALTH_RULES = {
+  regenByWaiting: REWARD.regenByWaiting,
   regenOnlyUnengaged: REWARD.regenOnlyUnengaged,
   regenDelay: REWARD.regen.delay,
   regenInterval: REWARD.regen.interval,
@@ -1298,7 +1300,7 @@ export class Player implements PlayerActor {
   private regen(ctx: SimContext): void {
     const h = this.health;
     const R = HEALTH_RULES;
-    if (h.hp >= h.max) {
+    if (h.hp >= h.max || !R.regenByWaiting) {
       this.regenT = 0;
       return;
     }
