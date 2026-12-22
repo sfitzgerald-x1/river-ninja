@@ -191,9 +191,11 @@ document.body.appendChild(againBtn);
 // (RunTracker's counted spawn ids: a respawned enemy re-killed or a runtime actor never counts). The RunTracker's own
 // `hit` listener runs first (it subscribed first), so `uniqueKills` already includes this kill.
 const hearts = new HeartTracker(PLAYER.hearts);
+// ?kills=N, a practice start only: he arrives with the heart pips N earlier kills would have earned, all of them full
+const priorKills = debugStart ? Math.max(0, Math.floor(Number(params.get('kills'))) || 0) : 0;
 sim.events.on('hit', (e) => {
   if (!e.killed || e.attackerId !== player.id) return;
-  const up = hearts.onKills(run.uniqueKills);
+  const up = hearts.onKills(run.uniqueKills + priorKills);
   if (up) sim.events.emit('maxHealthUp', up);
 });
 const shareLink = document.createElement('a');
@@ -405,7 +407,8 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
   sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: spawnYaw, reason, duration: SPAWN_DURATION });
   // the heart max for this (re)spawn / resume / restore: set, nothing healed, no message (a restored run's counted kills
   // came back with run.restore above)
-  sim.events.emit('maxHealthUp', hearts.sync(run.uniqueKills));
+  sim.events.emit('maxHealthUp', hearts.sync(run.uniqueKills + priorKills));
+  if (reason === 'start' && priorKills) player.heal?.(hearts.maxHp); // the event raises the maximum and heals nothing
 }
 sim.events.on('playerRespawn', () => playerSpawn('respawn'));
 
