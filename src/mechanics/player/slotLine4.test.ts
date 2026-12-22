@@ -17,6 +17,7 @@ import { Sim } from '../../core/sim';
 import { LEG4_JOURNEY } from '../../world/relief';
 import { buildJourney } from '../../world/ascent/journey';
 import { composeLeg4 } from '../../world/journey/compose';
+import { jz } from '../../world/stretch';
 import { createCombatKit } from '../combat/kit';
 import { createPlayer } from './index';
 import type { Player } from './player';
@@ -25,16 +26,23 @@ import { inp } from './testkit';
 const env = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const MEASURE = !!env.MEASURE;
 const DT = FIXED_DT;
-const G = LEG4_JOURNEY.gorge;
+const G0 = LEG4_JOURNEY.gorge;
+/** The level's z for an OLD z (the build record's, or a number pinned here): the stretch's `jz` on a stretched level
+ *  (`buildJourney`), the identity on the composed leg. Every claim below is stated in the OLD coordinates. */
+let J = (z: number): number => z;
+const shiftZ = <T>(o: T): T => JSON.parse(JSON.stringify(o), (k, v) => (typeof v === 'number' && /^z\d?$/.test(k) ? J(v) : v));
+let G = G0;
 const WEST_X = G.faces.west.x1; // 53 (the entry face's running side)
 const EAST_X = G.faces.east.x0; // 57
 const CX = (WEST_X + EAST_X) / 2;
-const LIP = G.entry.z1; // 770
-const FAR_Z = G.far.z0; // 816
+let LIP = G.entry.z1; // 770 (old)
+let FAR_Z = G.far.z0; // 816 (old)
 const TOP = G.top; // 86.5
 
 const C = composeLeg4(1);
 const L: Level = C.level;
+/** The level the pinned cases run on now (its solids are in ITS coordinates: the finished level's are stretched). */
+let ACTIVE: Level = L;
 let sim = new Sim(structuredClone(L));
 const phasePlayer = (): Player => {
   const kit = createCombatKit();
@@ -46,6 +54,9 @@ sim.add(p);
 /** Re-point the module's Sim and player at another level: the pinned cases run on the composed leg AND on the FINISHED
  *  level (`buildJourney`, seeds 1–3 — the lead's and the captain's rule: a traversal proof runs on the finished level). */
 function useLevel(level: Level): void {
+  J = (z: number) => jz(z, level);
+  ACTIVE = level;
+  derive();
   sim = new Sim(structuredClone(level));
   p = phasePlayer();
   sim.add(p);
@@ -150,14 +161,15 @@ function search(base: Omit<Script, 'dj' | 'dash' | 'steps'>, tally: { flights: n
           }
   return all.sort((a, b) => b.f.farAtTop - a.f.farAtTop)[0];
 }
-const FAR_C = { x: CX, z: FAR_Z + 2 };
-const LAUNCHES: { name: string; base: Omit<Script, 'dj' | 'dash' | 'steps'> }[] = [
+let FAR_C = { x: CX, z: FAR_Z + 2 };
+let LAUNCHES: { name: string; base: Omit<Script, 'dj' | 'dash' | 'steps'> }[] = [];
+const launches = (): { name: string; base: Omit<Script, 'dj' | 'dash' | 'steps'> }[] => [
   ...[CX - 1.2, CX, CX + 1.2].flatMap((x) => [2, 6].map((ru) => ({ name: `entry deck x ${x.toFixed(1)}, run-up ${ru} m`, base: { from: { x, z: LIP - ru }, runYaw: 0, airYaw: 0, runUp: ru } }))),
   { name: "the stair's top (78) at z 764, run along the deck", base: { from: { x: CX, z: G.stair.z1 - 3 }, runYaw: 0, airYaw: 0, runUp: 9 } },
-  { name: 'the bay (70) toward the far deck', base: { from: { x: 61, z: 771 }, runYaw: toward({ x: 61, z: 771 }, FAR_C), airYaw: toward({ x: 61, z: 771 }, FAR_C), runUp: 3 } },
-  { name: "the ramp's top (70) toward the far deck", base: { from: { x: 63, z: 773 }, runYaw: toward({ x: 63, z: 773 }, FAR_C), airYaw: toward({ x: 63, z: 773 }, FAR_C), runUp: 3 } },
-  { name: "the garden's east strip (68) under the far deck's edge, north", base: { from: { x: 40, z: 808 }, runYaw: 0, airYaw: 0, runUp: 4 } },
-  { name: 'the forecourt (68) toward the entry deck', base: { from: { x: 50, z: 740 }, runYaw: toward({ x: 50, z: 740 }, { x: CX, z: 766 }), airYaw: toward({ x: 50, z: 740 }, { x: CX, z: 766 }), runUp: 6 } },
+  { name: 'the bay (70) toward the far deck', base: { from: { x: 61, z: J(771) }, runYaw: toward({ x: 61, z: J(771) }, FAR_C), airYaw: toward({ x: 61, z: J(771) }, FAR_C), runUp: 3 } },
+  { name: "the ramp's top (70) toward the far deck", base: { from: { x: 63, z: J(773) }, runYaw: toward({ x: 63, z: J(773) }, FAR_C), airYaw: toward({ x: 63, z: J(773) }, FAR_C), runUp: 3 } },
+  { name: "the garden's east strip (68) under the far deck's edge, north", base: { from: { x: 40, z: J(808) }, runYaw: 0, airYaw: 0, runUp: 4 } },
+  { name: 'the forecourt (68) toward the entry deck', base: { from: { x: 50, z: J(740) }, runYaw: toward({ x: 50, z: J(740) }, { x: CX, z: J(766) }), airYaw: toward({ x: 50, z: J(740) }, { x: CX, z: J(766) }), runUp: 6 } },
 ];
 
 // ---------------------------------------------------------------------------------------------------- chains
@@ -242,8 +254,19 @@ function chain(start: { x: number; z: number }, entry: 'sprint' | 'jump', mode: 
 // grab — he must never stand on the far side.
 // (the far bridge abutment where the level has one — a95d9db; else, since 278a3df, the far deck's lip under the stub,
 //  sampled across the slot's width: its middle runs under the stub)
-const FAR_ABUT = L.solids.find((s) => s.tag === 'bridge-abutment' && s.box.min.z > FAR_Z - 2)?.box ?? { min: { x: WEST_X, y: G.pit.y, z: FAR_Z }, max: { x: EAST_X, y: G.far.y } };
+let FAR_ABUT = L.solids.find((s) => s.tag === 'bridge-abutment' && s.box.min.z > FAR_Z - 2)?.box ?? { min: { x: WEST_X, y: G.pit.y, z: FAR_Z }, max: { x: EAST_X, y: G.far.y } };
 const FAR_TOP = Math.max(G.far.y, ...L.solids.filter((s) => (s.tag === 'bridge-span' || s.tag === 'broken-bridge') && s.box.max.z > FAR_Z - 2).map((s) => s.box.max.y));
+/** Re-derive every z this file uses for the current level (`J`): the gorge record, the lip, the far deck, the launches. */
+function derive(): void {
+  G = shiftZ(G0);
+  LIP = G.entry.z1;
+  FAR_Z = G.far.z0;
+  FAR_C = { x: CX, z: FAR_Z + 2 };
+  LAUNCHES = launches();
+  // the far abutment as the ACTIVE level has it (already in its coordinates), else the far deck's lip (an old z: shifted)
+  FAR_ABUT = ACTIVE.solids.find((s) => s.tag === 'bridge-abutment' && s.box.min.z > J(G0.far.z0) - 2)?.box ?? shiftZ({ min: { x: WEST_X, y: G0.pit.y, z: G0.far.z0 }, max: { x: EAST_X, y: G0.far.y } });
+}
+derive();
 interface WallTry {
   top: boolean;
   maxY: number;
@@ -287,7 +310,7 @@ for (const [label, level] of PIN_LEVELS) describe(`LEG 4 SLOT GORGE (with Phase)
   beforeAll(() => useLevel(level()), 120_000);
   it('the gorge stands where the measurement assumes; the chain crosses; the jump kit + two steps from the deck does not', () => {
     expect(sim.physics.groundHeight(CX, LIP - 1, 95).y).toBeCloseTo(G.entry.y, 1);
-    expect(sim.physics.groundHeight(CX, 790, 95).y).toBeCloseTo(G.pit.y, 1);
+    expect(sim.physics.groundHeight(CX, J(790), 95).y).toBeCloseTo(G.pit.y, 1);
     expect(sim.physics.groundHeight(CX, FAR_Z + 3, 95).y).toBeCloseTo(G.far.y, 1);
     const c = chain({ x: WEST_X + 3.5, z: G.entry.z0 - 5.5 }, 'sprint', 'kick', null);
     expect(c.crossed, JSON.stringify(c)).toBe(true);
@@ -346,11 +369,11 @@ describe.skipIf(!MEASURE)('LEG 4 SLOT GORGE (with Phase): the searches (MEASURE=
     let top = 0;
     let where = '';
     const spots = [
-      { name: "the west face's south end (z 764) from the stair", at: { x: 52.4, z: 764 } },
-      { name: "the east face's south end (z 776) from the bay", at: { x: 57.6, z: 776 } },
-      { name: 'the gap between the east face and the deck (z 770–776)', at: { x: 57.2, z: 772 } },
-      { name: "the far deck's south edge from the garden strip", at: { x: 40, z: 816 } },
-      { name: "the court's annex from the garden", at: { x: 26, z: 806 } },
+      { name: "the west face's south end (z 764) from the stair", at: { x: 52.4, z: J(764) } },
+      { name: "the east face's south end (z 776) from the bay", at: { x: 57.6, z: J(776) } },
+      { name: 'the gap between the east face and the deck (z 770–776)', at: { x: 57.2, z: J(772) } },
+      { name: "the far deck's south edge from the garden strip", at: { x: 40, z: J(816) } },
+      { name: "the court's annex from the garden", at: { x: 26, z: J(806) } },
     ];
     for (const s of spots)
       for (let d = 0; d < 8; d++)
@@ -387,7 +410,7 @@ describe.skipIf(!MEASURE)('LEG 4 SLOT GORGE (with Phase): the searches (MEASURE=
 
   it('(3) from the pit (70) and the bay: the far deck by the kit + two air steps — never', { timeout: 7_200_000 }, () => {
     const tally = { flights: 0, crossed: 0, wallTouch: 0, maxY: 0 };
-    for (const z of [776, 790, 805, 812]) {
+    for (const z of [776, 790, 805, 812].map(J)) {
       const b = search({ from: { x: CX, z }, runYaw: 0, airYaw: 0, runUp: 1.5 }, tally);
       console.log(`SL4-3 pit at z ${z}: far-at-top ${b.f.farAtTop.toFixed(2)}, highest ${b.f.maxY.toFixed(2)}, ended on ${b.f.endOn}`);
     }

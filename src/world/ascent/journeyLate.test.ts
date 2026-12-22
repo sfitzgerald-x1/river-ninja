@@ -7,6 +7,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Level } from '../../core/contract';
 import type { LegStructures } from '../journey/types';
+import { STRETCH_OF } from '../stretch';
 
 const INJECT = vi.hoisted(() => ({ on: false }));
 vi.mock('../journey/leg4', async (orig) => {
@@ -29,6 +30,7 @@ vi.mock('../journey/leg4', async (orig) => {
         late: undefined,
         also: undefined,
         applied: undefined,
+        postStretch: undefined, // (the leg's post-stretch jobs stay the leg's: a late structure carries none)
       };
       // (appended AFTER any late structure the leg already carries — the cemetery — so the test's come last of all)
       return { ...s, late: [...(s.late ?? []), { structures: late, ninja: 1, group: 990 }] };
@@ -39,12 +41,21 @@ vi.mock('../journey/leg4', async (orig) => {
 const { buildJourney } = await import('./journey');
 const { buildAscent } = await import('./build');
 const T = { timeout: 1_200_000 };
-const idsOf = (l: Level) => ({
-  solids: l.solids.map((s) => `${s.id}:${s.tag}:${JSON.stringify(s.box)}`),
-  zones: l.zones.map((z) => `${z.id}:${z.kind}:${JSON.stringify(z.box)}`),
-  decor: l.decor.map((d) => `${d.id}:${d.kind}`),
-  enemies: l.spawns.enemies.map((e) => `${e.id}:${e.groupId}:${e.pos.x},${e.pos.z}`),
-});
+// THE RULE ON THE STRETCHED JOURNEY: the late structures' records come last EXCEPT what a POST-STRETCH job adds after them
+// (the stretch's `replaced` record lists each by its job: the forest's slit boxes, shrine stone, fallen lantern; F5's
+// re-placed enemies) — those are left out of both builds' lists before they are compared
+const post = (l: Level, kind: 'solid' | 'zone' | 'decor' | 'enemy') => new Set((STRETCH_OF.get(l)?.replaced ?? []).filter((r) => r.kind === kind && !r.removed).map((r) => r.id));
+const solidsOf = (l: Level) => { const p = post(l, 'solid'); return l.solids.filter((s) => !p.has(s.id)); };
+const enemiesOf = (l: Level) => { const p = post(l, 'enemy'); return l.spawns.enemies.filter((e) => !p.has(e.id)); };
+const idsOf = (l: Level) => {
+  const pz = post(l, 'zone'), pd = post(l, 'decor');
+  return {
+    solids: solidsOf(l).map((s) => `${s.id}:${s.tag}:${JSON.stringify(s.box)}`),
+    zones: l.zones.filter((z) => !pz.has(z.id)).map((z) => `${z.id}:${z.kind}:${JSON.stringify(z.box)}`),
+    decor: l.decor.filter((d) => !pd.has(d.id)).map((d) => `${d.id}:${d.kind}`),
+    enemies: enemiesOf(l).map((e) => `${e.id}:${e.groupId}:${e.pos.x},${e.pos.z}`),
+  };
+};
 
 describe('a leg\'s late structures are applied last: nothing built before them renumbers', () => {
   for (const seed of [1, 2, 3])
@@ -59,13 +70,13 @@ describe('a leg\'s late structures are applied last: nothing built before them r
       expect(b.zones).toEqual(a.zones);
       expect(b.decor).toEqual(a.decor);
       expect(b.enemies.slice(0, a.enemies.length)).toEqual(a.enemies);
-      const newSolids = withLate.solids.slice(base.solids.length);
+      const newSolids = solidsOf(withLate).slice(solidsOf(base).length);
       expect(newSolids.map((s) => s.tag)).toEqual(['late-test', 'late-test']);
-      const top = Math.max(...base.solids.map((s) => s.id));
+      const top = Math.max(...solidsOf(base).map((s) => s.id));
       expect(newSolids.every((s) => s.id > top)).toBe(true);
-      const newEnemies = withLate.spawns.enemies.slice(base.spawns.enemies.length);
+      const newEnemies = enemiesOf(withLate).slice(enemiesOf(base).length);
       expect(newEnemies.length).toBe(1);
-      expect(newEnemies[0].id).toBeGreaterThan(Math.max(...base.spawns.enemies.map((e) => e.id)));
+      expect(newEnemies[0].id).toBeGreaterThan(Math.max(...enemiesOf(base).map((e) => e.id)));
       console.log(`seed ${seed}: late solids ${newSolids.map((s) => s.id).join(', ')} (main's top ${top}); late enemy ${newEnemies[0].id} group ${newEnemies[0].groupId}`);
     });
 
