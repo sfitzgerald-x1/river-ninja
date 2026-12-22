@@ -1,0 +1,182 @@
+// THE WALLED VILLAGE (leg 2; the user, 2026-12-22: "a town wall that you cannot climb … it could even have a grate over the
+// river", "a proper cobble stone wall, with sentry towers … When you enter, the gate can close behind you and you have to
+// clear the village before the second gate lifts on the path out … the wall can turn up, rather than down, and rest against
+// the cliff, making the village a proper, walled village"). THE ROUGH VERSION: the ring wall, its towers, the river's grate,
+// the new bridge and both gateways as plain shapes, for the Movement Audit's real player and the user's first walk. No enemy,
+// shrine or trail moves here. Frame: +Y up, −X is EAST (the player's right as he walks north).
+//
+//  - one line, in order: from the valley rock on the right bank west to the river (z 147); over the river as THE GRATE; up
+//    from the grate to the EXIT GATE on the road out (x −22); along the foot of the bank behind the village (z 161) to the
+//    tall rock; and from the grate down the village's side of the river, its foot in the water, to the south wall (z 84) and
+//    the valley rock there;
+//  - THE MAIN GATE stands in the river side at the new bridge's end; both gateways are open here unless `SUMMER_TOWN.shut`
+//    names them (then a plain bar stands in them). The barred gates' controller comes with the next step;
+//  - every top is `SLIDE`: nobody stands on, grabs or runs along it (each box ≤ 1.5 m across its short side, the contract's
+//    rule for `slideTop`). It is no second lock: only the height keeps him out;
+//  - HEIGHT (the Mechanics Lead: 8.2 m over the highest place he can stand within 35 m): `top`, which waits for the footholds
+//    on the hillsides beside the ring to be cut back;
+//  - applied as a LATE structure of leg 4 (the journey coder's say-so), behind `SUMMER_TOWN_ON`, off by default: with the
+//    switch off nothing is built and no id moves.
+import { box3, type Box3 } from '../../core/math';
+import type { SolidMaterial } from '../../core/contract';
+import { Parts } from './kit';
+import type { JourneyCtx, LegStructures, SolidSpec } from './types';
+
+/** Off: the village as on main. */
+export const SUMMER_TOWN_ON = { on: false };
+
+/** THE HILLSIDE by the falls camp as a plain slab, a stand-in for the terrain coder's rock: up there he reaches the high ground
+ *  (60 m and up) and comes down over the wall. Off by default: it stands across the falls. The audit switches it on. */
+export const TOWN_HILLSIDE_ON = { on: false };
+
+export type TownGate = 'main' | 'exit';
+export const SUMMER_TOWN = {
+  /** the gateways that stand SHUT (a plain bar in each): the closed ring the audit tries */
+  shut: new Set<TownGate>(),
+  /** the plain slab on the hillside by the falls camp (`TOWN_HILLSIDE_ON`) */
+  hillside: { x: -89, z0: -108, z1: 14, top: 62 },
+  thick: 1,
+  /** the wall's top (world y): ONE level top, 8.2 m over a highest foothold of 24.5 m (the Mechanics Lead's rule for a built wall;
+   *  about 9 m over the village's ground). NOT TRUE YET: the hillsides beside it have footholds up to 29.3 m, which the terrain
+   *  coder is to cut back; with them the rule asks for 33 … 38 m by stretch */
+  top: 32.7,
+  /** how far a tower stands over its wall */
+  towerOver: 2.5,
+  towerSide: 3.6,
+  /** the wall's foot under the lowest ground below it */
+  foot: 0.8,
+  river: { east: -49.4, west: -38.4, z: 147 },
+  /** the bridge: its deck and the main gate's sill */
+  bridge: { x0: -52, x1: -33, z: 137.5, width: 4, top: 23.9 },
+  main: { x: -38.4, z0: 135.5, z1: 139.5, head: 28.5 },
+  exit: { x: -22, z0: 147.6, z1: 151.6, head: 29 },
+  /** ground cleared of trunks, rocks and outcrops this far each side of the wall (a rock beside it would be a step up it) */
+  clear: 6,
+} as const;
+
+/** The ring as wall runs [x0, z0, x1, z1, top] (axis-aligned; the river side steps with the bank). */
+export function townRuns(): { key: string; run: [number, number, number, number]; top: number }[] {
+  const top = SUMMER_TOWN.top;
+  const R = SUMMER_TOWN.river;
+  const M = SUMMER_TOWN.main;
+  const E = SUMMER_TOWN.exit;
+  return [
+    { key: 'right-bank', run: [-88, R.z, R.east, R.z], top },
+    { key: 'river-corner', run: [M.x, M.z1, M.x, R.z], top },
+    { key: 'river-1', run: [M.x, 126, M.x, M.z0], top },
+    { key: 'river-1b', run: [M.x, 126, -34.4, 126], top },
+    { key: 'river-2', run: [-34.4, 108, -34.4, 126], top },
+    { key: 'river-2b', run: [-34.4, 108, -31, 108], top },
+    { key: 'river-3', run: [-31, 94, -31, 108], top },
+    { key: 'river-3b', run: [-31, 94, -27.6, 94], top },
+    { key: 'river-4', run: [-27.6, 84, -27.6, 94], top },
+    { key: 'south-west', run: [-27.6, 84, 0, 84], top },
+    { key: 'south-east', run: [0, 84, 84, 84], top },
+    { key: 'exit-south', run: [R.west, R.z, E.x, R.z], top },
+    { key: 'exit-north', run: [E.x, E.z1, E.x, 161], top },
+    { key: 'north', run: [E.x, 161, 14, 161], top },
+    { key: 'north-end', run: [14, 161, 36, 161], top },
+  ];
+}
+
+/** The towers' centres (corners and gates). */
+export const TOWN_TOWERS: { key: string; x: number; z: number; top: number }[] = [
+  { key: 'grate-east', x: -51.2, z: 147, top: SUMMER_TOWN.top },
+  { key: 'grate-west', x: -38.4, z: 147, top: SUMMER_TOWN.top },
+  { key: 'main-south', x: -38.4, z: 133.7, top: SUMMER_TOWN.top },
+  { key: 'south-corner', x: -27.6, z: 84, top: SUMMER_TOWN.top },
+  { key: 'south-mid', x: 24, z: 84, top: SUMMER_TOWN.top },
+  { key: 'exit-north', x: -22, z: 153.4, top: SUMMER_TOWN.top },
+  { key: 'north-corner', x: -22, z: 161, top: SUMMER_TOWN.top },
+];
+
+export function journeySummerTown(ctx: JourneyCtx): LegStructures {
+  const S = SUMMER_TOWN;
+  const P = new Parts(ctx.terrain, 2, 0);
+  const g = 590; // one group for the whole ring, so the renderers can treat it as one structure
+  const h = S.thick / 2;
+  /** the lowest ground under a footprint, every 0.25 m (the wall's foot goes under it: no gap at a dip) */
+  const low = (x0: number, z0: number, x1: number, z1: number): number => {
+    let m = Infinity;
+    const nx = Math.max(1, Math.ceil((x1 - x0) / 0.25));
+    const nz = Math.max(1, Math.ceil((z1 - z0) / 0.25));
+    for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) m = Math.min(m, P.hf.height(x0 + ((x1 - x0) * i) / nx, z0 + ((z1 - z0) * j) / nz));
+    return m;
+  };
+  const slide = (b: Box3, material: SolidMaterial, tag: string, key: string): SolidSpec => {
+    const s = P.solid(b, material, { tag, group: g, key });
+    s.slideTop = true;
+    return s;
+  };
+  const clearRound = (x0: number, z0: number, x1: number, z1: number, m: number = S.clear) =>
+    P.clear(x0 - m, z0 - m, x1 + m, z1 + m, { trees: true, undergrowth: false, zones: true, rocks: true, outcrops: true });
+
+  // ------------------------------------------------------------------------------------------------ the wall
+  for (const { key, run: [x0, z0, x1, z1], top } of townRuns()) {
+    const [a, b, c, d] = [Math.min(x0, x1) - h, Math.min(z0, z1) - h, Math.max(x0, x1) + h, Math.max(z0, z1) + h];
+    // (a gateway's side ends flush at its opening, not half a wall's thickness into it)
+    const b1 = key === 'river-corner' ? S.main.z1 : key === 'exit-north' ? S.exit.z1 : b;
+    const d1 = key === 'river-1' ? S.main.z0 : d;
+    slide(box3(a, low(a, b1, c, d1) - S.foot, b1, c, top, d1), 'stone', 'town-wall', `town-${key}`);
+    clearRound(a, b1, c, d1);
+  }
+  // the exit gate's south jamb: from the wall along z 147 up to the opening
+  slide(box3(S.exit.x - h, low(S.exit.x - h, S.river.z, S.exit.x + h, S.exit.z0) - S.foot, S.river.z + h, S.exit.x + h, S.top, S.exit.z0), 'stone', 'town-wall', 'town-exit-south-jamb');
+
+  // ------------------------------------------------------------------------------------------------ the grate
+  // ONE slab from under the river's bed to the wall's top (its bars and arch are drawing): nobody swims, dives, jumps or
+  // Phases through a single solid
+  {
+    const R = S.river;
+    slide(box3(R.east - h, low(R.east - h, R.z - h, R.west + h, R.z + h) - S.foot, R.z - h, R.west + h, S.top, R.z + h), 'stone', 'town-grate', 'town-grate');
+  }
+
+  // ------------------------------------------------------------------------------------------------ the towers
+  // (three slabs side by side, so each cap keeps the slide-off rule's 1.5 m; sheer from the ground to over the wall)
+  for (const t of TOWN_TOWERS) {
+    const r = S.towerSide / 2;
+    const w = S.towerSide / 3;
+    const y0 = low(t.x - r, t.z - r, t.x + r, t.z + r) - S.foot;
+    for (let k = 0; k < 3; k++) slide(box3(t.x - r + w * k, y0, t.z - r, t.x - r + w * (k + 1), t.top + S.towerOver, t.z + r), 'stone', 'town-tower', `town-tower-${t.key}-${k}`);
+    clearRound(t.x - r, t.z - r, t.x + r, t.z + r);
+  }
+
+  if (TOWN_HILLSIDE_ON.on) {
+    const q = S.hillside;
+    slide(box3(q.x - h, low(q.x - h, q.z0, q.x + h, q.z1) - S.foot, q.z0, q.x + h, q.top, q.z1), 'rock', 'town-hillside', 'town-hillside');
+  }
+
+  // ------------------------------------------------------------------------------------------------ the bridge
+  {
+    const B = S.bridge;
+    const z0 = B.z - B.width / 2;
+    const z1 = B.z + B.width / 2;
+    P.solid(box3(B.x0, B.top - 0.45, z0, B.x1, B.top, z1), 'wood', { tag: 'bridge', key: 'town-bridge' });
+    // steps down to the ground at both ends, each no higher than the walker's step
+    for (const [x, dir] of [[B.x0, -1], [B.x1, 1]] as const) {
+      let top = B.top;
+      let at = x;
+      for (let k = 0; k < 10 && top - P.range(Math.min(at, at + dir), z0, Math.max(at, at + dir), z1).min > 0.35; k++) {
+        top -= 0.32;
+        const xa = Math.min(at, at + dir * 0.9);
+        const xb = Math.max(at, at + dir * 0.9);
+        P.solid(box3(xa, low(xa, z0, xb, z1) - 0.4, z0, xb, top, z1), 'wood', { tag: 'bridge-step', key: `town-bridge-step-${dir > 0 ? 'in' : 'out'}-${k}` });
+        at += dir * 0.9;
+      }
+    }
+    P.clear(B.x0 - 4, z0 - 2, B.x1 + 5, z1 + 2, { trees: true, undergrowth: true, zones: true, rocks: true });
+  }
+
+  // ------------------------------------------------------------------------------------------------ the gateways
+  {
+    const M = S.main;
+    const E = S.exit;
+    // the sill under the bridge's deck, down through the river's bed: no way in under the main gate
+    slide(box3(M.x - h, low(M.x - h, M.z0, M.x + h, M.z1) - S.foot, M.z0, M.x + h, S.bridge.top - 0.45, M.z1), 'stone', 'town-wall', 'town-main-sill');
+    slide(box3(M.x - h, M.head, M.z0, M.x + h, S.top, M.z1), 'stone', 'town-gate-head', 'town-main-head');
+    slide(box3(E.x - h, E.head, E.z0, E.x + h, S.top, E.z1), 'stone', 'town-gate-head', 'town-exit-head');
+    if (S.shut.has('main')) slide(box3(M.x - 0.25, S.bridge.top, M.z0, M.x + 0.25, M.head, M.z1), 'wood', 'town-gate-bar', 'town-main-bar');
+    if (S.shut.has('exit')) slide(box3(E.x - 0.25, low(E.x - 0.25, E.z0, E.x + 0.25, E.z1) - 0.2, E.z0, E.x + 0.25, E.head, E.z1), 'wood', 'town-gate-bar', 'town-exit-bar');
+  }
+  return P.out;
+}
