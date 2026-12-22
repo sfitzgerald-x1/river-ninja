@@ -1431,6 +1431,9 @@ export interface HudView {
   abilities?: AbilityView[];
   /** The current run (the game fills it). Absent = free play (POC pages). */
   run?: RunView;
+  /** Pause menu only: how many secrets of each kind this run has found, and how many the finished journey holds. Never where they
+   *  are. A kind the build does not have yet is left out. Absent = no counters. */
+  secrets?: readonly { kind: 'wellspring' | 'shuriken'; found: number; total: number }[];
   /** The kill streak: kills in hand without taking damage, its tier (0 below 3 kills, 1 at 3, 2 at 6, 3 at 10) and the
    *  best this run. Absent = no reward system. */
   streak?: { count: number; tier: 0 | 1 | 2 | 3; best: number };
