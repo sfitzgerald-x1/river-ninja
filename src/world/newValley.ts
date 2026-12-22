@@ -1,7 +1,7 @@
 // THE NEW VALLEY's ORDER — the one place that says what runs when (the forest owner's rule), after the leg's other post-stretch
 // jobs and before the hunters' forest:
 //   the ground (`forestGround.ts`, already run by the stretch) → the bridges → THE LIFT → THE GORGE → the hillside by the climb → the lower
-//   river's bed → the stone bridge → THE ROCK FACE by the landing → OUR ROCKS (the lookout, beside the climb, the cover) → THE STABLES before the gate → the hunt.
+//   river's bed → the stone bridge → THE ROCK FACE by the landing → OUR ROCKS (the lookout, beside the climb, the cover) → THE STABLES before the gate → THE GATEKEEPERS → the hunt.
 // What is placed at the old heights comes before the lift and rises with it (the palace too, when it joins); what is placed on
 // the finished ground comes after.
 import type { PostStretchJob } from './ascent/journey';
@@ -9,6 +9,7 @@ import { addForestBridges, FOREST_BRIDGES, FOREST_BRIDGES_OF } from './forestBri
 import { climbRocks } from './climbRocks';
 import { openForestBrook } from './forestBrook';
 import { joinGorgeRiver } from './gorgeRiver';
+import { addGatekeepers } from './journey/gatekeepers';
 import { addStables } from './journey/stables';
 import { NORTH_LIFT, northLift, valleyBanks } from './northLift';
 import { snowRocks } from './snowRocks';
@@ -41,4 +42,5 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   snowRocks(level, stretch); // (the lookout at the cliff's edge)
   climbRocks(level, stretch); // (the quick line beside the climb)
   addStables(level, parts, stretch);
+  addGatekeepers(level, stretch); // (the four and the shut main gate, in the finished yard; switched off: nothing)
 };
