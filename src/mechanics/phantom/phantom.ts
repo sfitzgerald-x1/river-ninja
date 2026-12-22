@@ -62,6 +62,8 @@ const AMBUSH_FAR = new WeakMap<Squad, number>();
 const AMBUSH_BY_HIT = new WeakSet<Squad>();
 /** (`ambush.leash`) where he stood when a court's group re-armed with him inside its trigger (see courtRearmed). */
 const COURT_REARM_FROM = new WeakMap<Squad, Vec3>();
+/** (`ambush.leash`) the groups judged at least once: the first time, he may have been put there by a reload. */
+const COURT_BEGUN = new WeakSet<Squad>();
 /** (`ambush.armAfter`) per listed member: since when its mid-body has been inside a solid or the ground / its feet out of
  *  the barred gate's court, and when it was last seen so (see lasting). */
 type Clock = WeakMap<Actor, { since: number; last: number }>;
@@ -408,7 +410,7 @@ export class PhantomActor implements EnemyActor {
   private respawned = false;
   private unlisten: (() => void) | null = null;
   /** EnemySpawn.ambush: lies in wait (contract). Null = an ordinary phantom (no change). */
-  readonly ambush: { at: Vec3; radius: number; pursue?: boolean; pursuePath?: string | string[]; armAfter?: number[]; leash?: Box3 } | null;
+  readonly ambush: { at: Vec3; radius: number; pursue?: boolean; pursuePath?: string | string[]; armAfter?: number[]; leash?: Box3; unseen?: boolean } | null;
   /** (ambush) the player FOUND it while hidden (within ambushFound; kept within ambushKeep): passive and assassinable */
   private found = false;
   /** (ambush) the player hit something else after finding it: it joins the sprung ambush */
@@ -490,7 +492,7 @@ export class PhantomActor implements EnemyActor {
     this.groupId = spawn.groupId;
     // (pursuit: the contract's `pursue` / `pursuePath` kept when the spawn carries them)
     const amb = spawn.ambush;
-    this.ambush = amb ? { at: { ...amb.at }, radius: amb.radius, ...(amb.pursue !== undefined ? { pursue: amb.pursue } : {}), ...(amb.pursuePath !== undefined ? { pursuePath: amb.pursuePath } : {}), ...(amb.armAfter ? { armAfter: [...amb.armAfter] } : {}), ...(amb.leash ? { leash: { min: { ...amb.leash.min }, max: { ...amb.leash.max } } } : {}) } : null;
+    this.ambush = amb ? { at: { ...amb.at }, radius: amb.radius, ...(amb.pursue !== undefined ? { pursue: amb.pursue } : {}), ...(amb.pursuePath !== undefined ? { pursuePath: amb.pursuePath } : {}), ...(amb.armAfter ? { armAfter: [...amb.armAfter] } : {}), ...(amb.leash ? { leash: { min: { ...amb.leash.min }, max: { ...amb.leash.max } } } : {}), ...(amb.unseen ? { unseen: true } : {}) } : null;
     // the snow assassin (the Lead's ruling, PHANTOM.snow): TOUGHER (and, in endSequence, MORE OFTEN); everything else
     // — strikeDamage, appearTell, the leap, recover, firstVanishDelay, the spacing, the leash, the found-first kill — is
     // the plain phantom's
@@ -509,6 +511,7 @@ export class PhantomActor implements EnemyActor {
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
     this.variance = classVariance(spawn.id);
     void this.deps;
+    if (this.ambush?.unseen) this.goUnseen();
   }
 
   // ---------------------------------------------------------------- Actor basics
@@ -671,7 +674,50 @@ export class PhantomActor implements EnemyActor {
   }
   /** The flagged, living members of this phantom's ambush group. */
   private ambushGroup(ctx: SimContext): PhantomActor[] {
-    return ctx.actors.filter((a): a is PhantomActor => a instanceof PhantomActor && a.groupId === this.groupId && !!a.ambush && a.alive() && !a.retired);
+    return ctx.actors.filter((a): a is PhantomActor => a instanceof PhantomActor && a.groupId === this.groupId && !!a.ambush && (a.alive() || a.unseenNow) && !a.retired);
+  }
+  // ---- `ambush.unseen`: NOT THERE until its group rises. It waits exactly as a phased-out phantom holds — 'gone', presence
+  // 0, no body, untargetable, every hit refused — with its HP and its place kept (its gate counts it), and it never runs its
+  // sequence while it lies in wait. It rises by the MARKED, NON-ATTACK return at its post; its strikes follow as any phantom's.
+  /** It lies in wait unseen now. */
+  private get unseenNow(): boolean {
+    return !!this.ambush?.unseen && !this.dead && this.aware === 'unaware' && this.seq === 'gone';
+  }
+  private goUnseen(): void {
+    this.seq = 'gone';
+    this.seqT = 0;
+    this.presence = 0;
+    this.phaseOut = true;
+    this.seqFrom = { ...this.pos };
+  }
+  /** Its arrival has begun: once it stands there, its first vanish comes as after any spring (not a full cooldown later). */
+  private rising = false;
+  /** The rise: its portal's mark opens now at its post or, when he stands within an ordinary arrival's distance of that or
+   *  it is not free, at the nearest point that is valid (the arrival's own checks, inside its box, clear of its mates'
+   *  marks). None: it holds out of sight until an ordinary marked arrival exists. */
+  private rise(ctx: SimContext, group: PhantomActor[]): void {
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    const filter = this.appearFilter(this.post);
+    const ok = (q: Vec3) =>
+      Math.abs(q.y - this.post.y) <= 1.5 &&
+      (!p || distXZ(q, p.pos) >= PHANTOM.appearDistMin - 1e-6) &&
+      group.every((m) => m === this || m.unseenNow || distXZ(q, m.appearAt ?? m.pos) >= 2 * R + 0.5) &&
+      this.spotOk(ctx, q, filter) &&
+      landingOk(ctx, q);
+    let at: Vec3 | null = null;
+    for (let r = 0; r <= 12 && !at; r++)
+      for (let i = 0; i < (r ? 16 : 1) && !at; i++) {
+        const a = this.postYaw + (i * Math.PI) / 8;
+        const g = groundAtLanding(ctx, this.post.x + Math.sin(a) * r, this.post.z + Math.cos(a) * r, this.post.y + 1.5);
+        if (g && ok(g)) at = g;
+      }
+    this.rising = true;
+    if (!at) return this.backToHold(ctx);
+    this.seqFrom = { ...at };
+    this.appearAt = at;
+    this.perchReturn = true; // (its mark blocked before it turns physical: back out of sight, never an unmarked body)
+    this.returnPlain = true;
+    this.startTell(ctx, p ? { ...p.pos } : null);
   }
   /** Discovery for EVERY hidden member at the player's pose now (found within ambushFound, kept within ambushKeep). */
   private discoverAll(ctx: SimContext, group: PhantomActor[]): void {
@@ -679,7 +725,7 @@ export class PhantomActor implements EnemyActor {
     if (!p) return;
     const near = (q: Vec3, r: number) => distXZ(p.pos, q) <= r && Math.abs(p.pos.y - q.y) <= PHANTOM_AI.ambushDy;
     for (const a of group) {
-      if (a.aware !== 'unaware') continue;
+      if (a.aware !== 'unaware' || a.unseenNow) continue; // (nothing there to find)
       if (near(a.pos, PHANTOM_AI.ambushFound)) a.found = true;
       else if (a.found && !near(a.pos, PHANTOM_AI.ambushKeep)) a.found = false;
     }
@@ -696,6 +742,11 @@ export class PhantomActor implements EnemyActor {
     if (!p || sq.ambushAt !== null) return;
     const within = (pad: number) => group.some((a) => a.ambush && distXZ(p.pos, a.ambush.at) <= a.ambush.radius + pad && Math.abs(p.pos.y - a.ambush.at.y) <= PHANTOM_AI.ambushDy);
     const court = this.ambush!.leash;
+    if (court && !COURT_BEGUN.has(sq)) {
+      // (a page reload at a shrine sends no `playerRespawn`: where he is on the group's first step is where he resumed)
+      COURT_BEGUN.add(sq);
+      AMBUSH_REARM.set(sq, 'check');
+    }
     if (court && this.courtRearmed(sq, p.pos, court)) AMBUSH_REARM.delete(sq);
     const rearm = AMBUSH_REARM.get(sq);
     // re-armed inside: he walks out first — for a PURSUE group inside the padded region (#406's text), for any other
@@ -749,6 +800,7 @@ export class PhantomActor implements EnemyActor {
   private rehide(ctx: SimContext): void {
     this.rehideDue = false;
     this.respawned = false;
+    if (this.unseenNow) this.seq = 'none'; // (already out of sight: no portal to call off)
     this.abortSequence(ctx);
     this.releaseSquad();
     this.react = 'none';
@@ -764,6 +816,8 @@ export class PhantomActor implements EnemyActor {
     this.yaw = this.wantYaw = this.postYaw;
     this.presence = 1;
     this.setAwareness(ctx, 'unaware', this.alertReason);
+    this.rising = false;
+    if (this.ambush?.unseen) this.goUnseen();
   }
   /** The group springs (once): discovery is evaluated for the WHOLE group at this pose first; ONE 'ambush' event for the
    *  cover patch; every hidden member not FOUND rises. Every wake of a flagged member goes through here (the cue). */
@@ -1123,8 +1177,10 @@ export class PhantomActor implements EnemyActor {
   private springNow(ctx: SimContext): void {
     if (this.aware === 'alert') return;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    const unseen = this.unseenNow;
     this.becomeAlert(ctx, 'group', p ? { ...p.pos } : this.ambush ? { ...this.ambush.at } : null);
     this.untilVanish = Math.max(this.untilVanish, PHANTOM_AI.ambushTell);
+    if (unseen) this.rise(ctx, this.livingMembers(ctx));
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
@@ -1468,6 +1524,16 @@ export class PhantomActor implements EnemyActor {
       return;
     }
     this.flourish = Math.max(0, this.flourish - dt);
+    if (this.rising && this.seq === 'none') {
+      // (it stands there now: it knows of him what a member that was there all along knew at the spring — he may be across a
+      //  100 m court, out of its sight)
+      this.rising = false;
+      this.untilVanish = PHANTOM.firstVanishDelay;
+      if (this.aware === 'alert' && ctx.player && ctx.player.alive()) {
+        this.sinceSeen = -PHANTOM.maxTries * PHANTOM_AI.tryGap; // (for as long as its first searches take: trackGrace alone ends with that delay)
+        this.know({ ...ctx.player.pos }, ctx.player.vel, ctx.time);
+      }
+    }
     if (this.aware === 'alert' && this.seq === 'none') {
       // the first-vanish delay / cooldown and the search retry run from the moment it is alert (flourish included)
       this.untilVanish = Math.max(0, this.untilVanish - dt);
@@ -3170,11 +3236,13 @@ export class PhantomActor implements EnemyActor {
     if (this.retired || this.dead) return true;
     if (!this.placed || !this.squad || !this.ambush) return false;
     if (this.aware !== 'unaware' || this.meter !== 0 || this.found || this.hitOther || this.rehideDue) return false;
-    if (this.health.flash !== 0 || this.health.invuln !== 0 || this.presence !== 1) return false;
+    const unseen = this.unseenNow; // (out of sight, bodyless, still: at rest)
+    if (this.health.flash !== 0 || this.health.invuln !== 0 || (this.presence !== 1 && !unseen)) return false;
     // (Sol, #448 r4) its PUBLISHED clip matches its state: a member re-hidden by a later-updating squad's spring (after its
     // own update) still shows its last clip ('alerted') until one full update resets it — it does not sleep before that
     if (this.anim !== this.currentAnim()) return false;
-    if (this.seq !== 'none' || this.react !== 'none' || !this.grounded) return false;
+    if (!unseen && (this.seq !== 'none' || !this.grounded)) return false;
+    if (this.react !== 'none') return false;
     if (this.vel.x !== 0 || this.vel.z !== 0 || this.steer.wish.x !== 0 || this.steer.wish.z !== 0) return false;
     return this.shoutIn === null;
   }
@@ -3210,7 +3278,7 @@ export class PhantomActor implements EnemyActor {
     // (Sol r3) every LIVE member's own trigger — the same roster resolveGroup judges (a member just added counts at once)
     let live = LIVE_TRIGGERS.get(sq);
     if (!live || live.t !== c.time) {
-      const list = c.actors.filter((a): a is PhantomActor => a instanceof PhantomActor && a.groupId === this.groupId && !!a.ambush && a.alive() && !a.retired).map((a) => ({ x: a.ambush!.at.x, z: a.ambush!.at.z, r: a.ambush!.radius }));
+      const list = c.actors.filter((a): a is PhantomActor => a instanceof PhantomActor && a.groupId === this.groupId && !!a.ambush && (a.alive() || a.unseenNow) && !a.retired).map((a) => ({ x: a.ambush!.at.x, z: a.ambush!.at.z, r: a.ambush!.radius }));
       LIVE_TRIGGERS.set(sq, (live = { t: c.time, list }));
     }
     const pp = c.player.pos;
