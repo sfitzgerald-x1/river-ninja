@@ -2,9 +2,11 @@
 // because my view is the wrong direction, I want attacking to feel fluid"). Real Player and kit.
 import { afterEach, describe, expect, it } from 'vitest';
 import { BODY_SIZE, type Action, type Actor, type InputState, type Level, type SimContext } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
 import { box3, Rng, type Vec3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { createPlayer } from '../player';
+import { at as point, roninSpawns, setupReal } from '../ronin/testkit';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
@@ -493,6 +495,73 @@ describe('AUTO TARGET: the old cone keeps the new rules', () => {
   });
 });
 
+describe('AUTO TARGET: a vanished enemy is never chosen (the real Hollow Ronin)', () => {
+  useDepth(ALL_ON);
+  type Button = 'attack' | 'heavy';
+  const rad = (d: number) => (d * Math.PI) / 180;
+  /** Him in his graveyard. His own will is switched off, and what the rules read is set before every step (`hold`). */
+  const meet = () => {
+    const w = setupReal(roninSpawns(0, point(0, 0, -12)), point(0, 0.01, 2));
+    w.run(0.3);
+    Object.assign(w.ronin as object, { update: () => {} });
+    const p = w.player, eye = { setCamera: () => 0, p } as unknown as Arena;
+    const from = (a: number, r: number): Vec3 => ({ x: p.pos.x + Math.sin(rad(a)) * r, y: p.pos.y, z: p.pos.z + Math.cos(rad(a)) * r });
+    /** 1.70 m from the player at `a`° (0° = the look). Half faded he is in his vanish: visible, his collision already off. */
+    const hold = (a: number, presence: number) => void Object.assign(w.ronin as object, { pos: from(a, 1.7), vel: { x: 0, y: 0, z: 0 }, presence, state: presence < 1 ? 'stepVanish' : 'idle' });
+    const step = (held: Action[] = [], pressed: Action[] = []) => void w.step(look(eye, scriptedInput(held, pressed)));
+    /** The press, up to its swing: where it went (° off the look), and the turns told to the camera. */
+    const swing = (button: Button, a: number, presence: number) => {
+      w.log.length = 0;
+      const mine = () => w.events('swipe', (e) => e.ownerId === p.id);
+      for (let k = 0; k < stepAt(0.7) && !mine().length; k++) {
+        hold(a, presence);
+        step([], k ? [] : [button]);
+      }
+      expect(mine()).toHaveLength(1);
+      const s = mine()[0].p as unknown as { dir: Vec3; rhythm?: string };
+      return { to: deg(Math.atan2(s.dir.x, s.dir.z)), rhythm: s.rhythm, turns: w.events('attackTurn').length };
+    };
+    return { w, from, hold, step, swing };
+  };
+  const off = (to: number, a: number) => Math.abs(deg(wrap(rad(to - a))));
+
+  for (const kind of ['light', 'heavy', 'counter'] as const)
+    for (const a of [180, 30])
+      it(`${kind}, he is at ${a}° off the look: at him while at least half visible, else where the camera looks`, () => {
+        for (const presence of [1, 0.5, 0.49, 0.3, 0]) {
+          const m = meet(), what = `presence ${presence}`;
+          if (kind === 'counter') {
+            // a perfect dodge forward, then the click
+            m.hold(a, presence);
+            m.step(['forward'], ['dodge']);
+            for (let k = 0; k < 3; k++) { m.hold(a, presence); m.step(); }
+            deliverHit(m.w.ctx(), m.w.player, makeHit(m.w.ronin as unknown as Actor, m.w.player, { kind: 'enemySlash', damage: 1, knockback: 1 }));
+            expect(m.w.events('perfectDodge')).toHaveLength(1);
+            for (let k = 0; k < 2; k++) { m.hold(a, presence); m.step(); }
+          }
+          const s = m.swing(kind === 'heavy' ? 'heavy' : 'attack', a, presence);
+          if (kind === 'counter') expect(s.rhythm, what).toBe('riposte');
+          expect(off(s.to, presence >= 0.5 ? a : 0), what).toBeLessThan(0.5);
+          if (presence < 0.5) expect(s.turns, what).toBe(0);
+          else if (a === 180) expect(s.turns, what).toBe(1);
+        }
+      });
+
+  it('he vanishes in the middle of the combo: light two goes where the camera looks, or at a visible one in reach', () => {
+    for (const [presence, second] of [[1, false], [0, false], [1, true], [0, true]] as [number, boolean][]) {
+      const m = meet(), what = `presence ${presence}, ${second ? 'a second enemy' : 'alone'}`;
+      let other: TrainingDummy | null = null;
+      if (second) m.w.sim.add((other = new TrainingDummy(dummy(50, m.from(90, 2.8), { hp: 999, awareness: 'alert' }))));
+      expect(off(m.swing('attack', 180, 1).to, 180), what).toBeLessThan(0.5);
+      for (let k = 0; k < stepAt(0.2); k++) { m.hold(180, presence); m.step(); }
+      const p = m.w.player.pos, to = other ? deg(Math.atan2(other.pos.x - p.x, other.pos.z - p.z)) : 0;
+      const s = m.swing('attack', 180, presence);
+      expect(off(s.to, presence ? 180 : to), what).toBeLessThan(0.5);
+      if (!presence && !second) expect(s.turns, what).toBe(0);
+    }
+  });
+});
+
 describe('AUTO TARGET: slopes', () => {
   useDepth(ALL_ON);
   const rad = (d: number) => (d * Math.PI) / 180;
@@ -630,6 +699,98 @@ describe('AUTO TARGET: slopes', () => {
     expect(missed).toEqual([]);
     expect(total).toBeGreaterThanOrEqual(20);
     expect(counters).toBeGreaterThan(0);
+  }, 120_000);
+
+  /** A wall across the way toward `a`° (0, 90, 180, 270), its near face `near` m from him, `h` m above the lower ground at its two faces. */
+  const across = (w: Arena, a: number, near: number, thick: number, h: number) => {
+    const fx = Math.round(Math.sin(rad(a))), fz = Math.round(Math.cos(rad(a))), p = w.p.pos, ph = w.sim.physics;
+    const x0 = p.x + fx * near, x1 = p.x + fx * (near + thick), z0 = p.z + fz * near, z1 = p.z + fz * (near + thick);
+    const top = Math.min(ph.terrainHeight(x0, z0), ph.terrainHeight(x1, z1)) + h, sx = fx ? 0 : 2, sz = fz ? 0 : 2;
+    ph.addSolid({ id: 9040, box: box3(Math.min(x0, x1) - sx, top - 4, Math.min(z0, z1) - sz, Math.max(x0, x1) + sx, top, Math.max(z0, z1) + sz), material: 'stone' });
+  };
+  const inView = (w: Arena, d: TrainingDummy) => w.sim.physics.lineOfSight(chestOf(w.p), chestOf(d));
+
+  it('a low wall or a kerb between them: not turned to; open slope: turned to and hit', () => {
+    // [distance, feet above his, the wall: near face, thickness, height]
+    const rows: [string, number, number, [number, number, number] | null, boolean][] = [
+      ['uphill, open', 3.1, 1.75, null, true],
+      ['uphill, wall', 3.1, 1.75, [0.9, 0.3, 1.15], false],
+      ['uphill, kerb', 3.1, 1.75, [0.45, 0.3, 0.35], false], // (he would climb it, and brake at its far edge)
+      ['downhill, open', 2.6, -1.7, null, true],
+      ['downhill, wall', 2.6, -1.7, [0.6, 0.2, 1.15], false],
+    ];
+    for (const [name, r, up, wall, goes] of rows)
+      for (const kind of ['light', 'heavy', 'launcher'] as const)
+        for (const yaw of [2, 0.4]) { // (beside and behind the look; inside the old cone)
+          const w = arena([], plane(up / r)), what = `${name}, ${kind}, look ${yaw}`;
+          ready(w, kind, yaw);
+          if (wall) across(w, 0, ...wall);
+          const d = stand(w, 0, r, up);
+          expect(inView(w, d), what).toBe(true); // (it is not the sight line that refuses him)
+          const s = swing(w, kind, d, yaw);
+          expect(s.turned, what).toBe(goes);
+          if (goes) expect(s.hit, what).toBe(true);
+        }
+  });
+
+  it('a wall beyond the end of the step, below the sight line: not turned to either (the rule is simple: nothing solid between them)', () => {
+    for (const kind of ['light', 'heavy', 'launcher'] as const)
+      for (const yaw of [2, 0.4]) {
+        const w = arena([], plane(1.75 / 3.1));
+        ready(w, kind, yaw);
+        across(w, 0, 1.9, 0.3, 1.15);
+        const d = stand(w, 0, 3.1, 1.75);
+        expect(inView(w, d)).toBe(true);
+        expect(swing(w, kind, d, yaw).turned, `${kind}, look ${yaw}`).toBe(false);
+      }
+  });
+
+  it('within 1.6 m a low wall changes nothing: he is turned to as before', () => {
+    for (const yaw of [2, 0.4]) {
+      const w = arena([], plane(1.4 / 3.1));
+      across(w, 0, 0.9, 0.3, 1.0);
+      const d = stand(w, 0, 3.1, 1.4);
+      expect(inView(w, d)).toBe(true);
+      expect(swing(w, 'light', d, yaw).turned).toBe(true);
+    }
+  });
+
+  it('the wide arc: a wall in the way of its SIDESTEP, not between the two, refuses him as well', () => {
+    for (const wall of [false, true]) {
+      const w = arena([], plane(1.7 / 2)), blow = { radius: STROKES.wideArc.radius, halfHeight: STROKES.wideArc.halfHeight, lunge: STROKES.wideArc.sidestep, skip: 0, along: { x: 1, y: 0, z: 0 } };
+      if (wall) across(w, 90, 0.7, 0.2, 1.15);
+      const d = stand(w, 0, 2, 1.7);
+      expect(inView(w, d)).toBe(true);
+      expect(pickAutoTarget(w.sim.context(look(w, w.input()), 1 / 60), w.p, blow, 0, null)?.id ?? null).toBe(wall ? null : 50);
+    }
+  });
+
+  it('THE PRINCIPLE, with a low wall somewhere between them: who is turned to is hit', () => {
+    const rng = new Rng(79), kinds = ['light', 'heavy', 'launcher', 'sprint', 'thrust', 'counter'] as const;
+    const missed: string[] = [], swings: Partial<Record<Attack, number>> = {};
+    let total = 0, refused = 0;
+    for (let k = 0; k < 480; k++) {
+      const kind = kinds[k % kinds.length], height = rng.range(AUTO.height + 0.02, AUTO.heightNear - 0.01), up = rng.chance(0.5) ? height : -height;
+      const r = rng.range(height, kind === 'thrust' || kind === 'counter' ? 4.6 : 3.6), a = rng.pick([0, 90, 180, 270]);
+      const yaw = rad(a) + (kind === 'thrust' || rng.chance(0.5) ? 0.4 : 2); // (never along the way to him: a turn is told from none)
+      const h = rng.range(0.5, 1.3), thick = rng.range(0.2, 0.6), near = rng.range(0.4, r - 0.4 - thick);
+      const go = (wall: boolean) => {
+        const w = arena([], plane(up / r, a));
+        ready(w, kind, yaw);
+        if (wall) across(w, a, near, thick, h);
+        const d = stand(w, a, r, up), seen = inView(w, d);
+        return { ...swing(w, kind, d, yaw), seen };
+      };
+      const s = go(true);
+      if (s.turned) {
+        total++;
+        swings[kind] = (swings[kind] ?? 0) + 1;
+        if (!s.hit) missed.push(`#${k} ${kind} (${s.name}), ${r.toFixed(2)} m away at ${a}°, ${s.up.toFixed(2)} m up, wall ${h.toFixed(2)} m high from ${near.toFixed(2)} to ${(near + thick).toFixed(2)} m`);
+      } else if (s.seen && go(false).turned) refused++; // (the sight line is free: it is the wall in the way that refuses him)
+    }
+    console.log(`[slopes, low wall] ${total} swings turned to him: ${JSON.stringify(swings)}, ${missed.length} missed; ${refused} refused for the wall alone`);
+    expect(missed).toEqual([]);
+    expect(refused).toBeGreaterThanOrEqual(20); // (who is still turned to stands so close that the attack plants)
   }, 120_000);
 
   it('1.8 m up on a block: not turned to; the running combo\'s target who gets up there: the next light goes at him and hits', () => {

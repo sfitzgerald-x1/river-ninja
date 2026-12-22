@@ -3,11 +3,11 @@
 // CLOSEST enemy the blow and its step can reach — beside him, behind him, off the screen. Nobody there: the attack goes
 // where the camera looks, as before. This file only CHOOSES; PlayerCombat turns him and steps.
 import { MAX_WALK_SLOPE_DEG, type Actor, type InputState, type SimContext } from '../../core/contract';
-import { norm3, type Vec3 } from '../../core/math';
+import { norm3, type Box3, type Vec3 } from '../../core/math';
 import { isPlayerActor } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { COMBAT } from '../shared/tuning';
-import { untargetableNow } from './lockOn';
+import { hiddenButAlive, untargetableNow } from './lockOn';
 
 export const AUTO = {
   /** false: the pick as it was, inside the camera's cone only (for comparing, and for the benches). */
@@ -26,6 +26,8 @@ export const AUTO = {
    *  fallback picks only if he cannot walk through it either: a hollow is not a gap). */
   probe: 0.4,
   hole: 1.0,
+  /** In the range above `height` nothing solid may stand between them: his body's way there is probed every `way` m. */
+  way: 0.15,
   /** A lurking phantom this near has been found (PHANTOM_AI.ambushFound): he may be struck. */
   found: 2,
 };
@@ -123,10 +125,40 @@ function feetAfter(ctx: SimContext, self: Actor, selfR: number, fx: number, fz: 
   return top + 0.001; // (the skin physics keeps under a resting body)
 }
 
+/** (reused by every body probe) */
+const BODY: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+/** Nothing solid stands on his way of `dist` m along the unit (fx, fz): the ground under the centre and the four corners stays
+ *  the piece he stands on (the terrain, or that one solid) and his body passes above it. Kerbs and stairs count as solid. */
+function open(ctx: SimContext, self: Actor, selfR: number, fx: number, fz: number, dist: number): boolean {
+  const r = selfR * 0.9, b = self.bounds(), tall = b.max.y - b.min.y;
+  const floor = ctx.physics.groundHeight(self.pos.x, self.pos.z, self.pos.y + 0.5, GROUND).solid;
+  let g = GROUND.y;
+  for (let at = 0; ; at = Math.min(dist, at + AUTO.way)) {
+    const x = self.pos.x + fx * at, z = self.pos.z + fz * at;
+    let top = -Infinity, mid = g;
+    for (let k = 0; k < 5; k++) {
+      const h = ctx.physics.groundHeight(k === 4 ? x : x + (k & 1 ? r : -r), k === 4 ? z : z + (k & 2 ? r : -r), g + 0.5, GROUND);
+      if (h.solid !== floor) return false;
+      top = Math.max(top, h.y);
+      if (k === 4) mid = h.y;
+    }
+    g = mid;
+    BODY.min.x = x - selfR;
+    BODY.min.y = top + 0.02;
+    BODY.min.z = z - selfR;
+    BODY.max.x = x + selfR;
+    BODY.max.y = top + tall;
+    BODY.max.z = z + selfR;
+    if (!ctx.physics.isFree(BODY)) return false;
+    if (at >= dist - 1e-6) return true;
+  }
+}
+
 /**
  * The height rule. Within AUTO.height: yes. Up to AUTO.heightNear: only the running combo's target (`keep`), or one who
  * stands where he can walk to — and only if the blow REALLY reaches him at the end of its step, by the measures of the hit
- * test (playerCombat wedgeOf / thrustLine): the body within the blade's radius, and inside its band round his chest there.
+ * test (playerCombat wedgeOf / thrustLine): the body within the blade's radius, and inside its band round his chest there —
+ * and if nothing solid stands between them that could stop the step (`open`, asked last; a planted attack needs no way).
  */
 function level(ctx: SimContext, self: Actor, from: Vec3, selfR: number, a: Actor, flat: number, gap: number, blow: Blow, keep: Actor | null): boolean {
   if (Math.abs(a.pos.y - self.pos.y) <= AUTO.height) return true;
@@ -134,24 +166,30 @@ function level(ctx: SimContext, self: Actor, from: Vec3, selfR: number, a: Actor
   const stands = onGround(ctx, self);
   // (NaN — no walkable way — fails the comparison)
   if (a !== keep && !(stands && Math.abs(a.pos.y - follow(ctx, self, fx, fz, flat, true)) <= AUTO.stand)) return false;
-  let left = gap, feet = self.pos.y; // (in the air: from where he is now, no step)
+  let left = gap, feet = self.pos.y, sx = fx, sz = fz, steps = 0; // (in the air: from where he is now, no step)
   if (stands && blow.along) {
     const s = blow.along;
     left = Math.hypot(a.pos.x - self.pos.x - s.x * blow.lunge, a.pos.z - self.pos.z - s.z * blow.lunge) - halfWidth(a);
-    feet = feetAfter(ctx, self, selfR, s.x, s.z, blow.lunge);
+    sx = s.x;
+    sz = s.z;
+    steps = blow.lunge;
   } else if (stands) {
     const need = Math.max(0, gap - selfR - COMBAT.strikeDistance), step = Math.min(blow.lunge, need);
     left = gap - step;
     // (an attack this close plants instead of stepping: on a slope he then stays as high as he is)
-    if (step > 0 && need > blow.skip + 1e-6) feet = feetAfter(ctx, self, selfR, fx, fz, step);
+    if (step > 0 && need > blow.skip + 1e-6) steps = step;
   }
+  if (steps > 0) feet = feetAfter(ctx, self, selfR, sx, sz, steps);
   if (left > blow.radius - AUTO.margin + 1e-9) return false;
   const b = a.bounds(), chest = feet + from.y - self.pos.y;
-  return b.max.y >= chest - blow.halfHeight && b.min.y <= chest + blow.halfHeight;
+  if (!(b.max.y >= chest - blow.halfHeight && b.min.y <= chest + blow.halfHeight)) return false;
+  // (the whole way to his body; the wide arc's sidestep goes elsewhere: that step, and the line to him from its end is the sight line's)
+  return steps <= 0 || open(ctx, self, selfR, sx, sz, blow.along ? steps : Math.max(steps, gap - selfR));
 }
 
-/** The rules that cost nothing to ask: not too far above or below, there to be struck, not lying in wait. */
-const fair = (self: Actor, a: Actor, flat: number) => Math.abs(a.pos.y - self.pos.y) <= AUTO.heightNear && !untargetableNow(a) && !lurking(a, flat);
+/** The cheap rules: not too far above or below, there to be struck, not lying in wait — and not vanished: at least half
+ *  visible, by the lock's own rule (it asks his view(), so it comes last). A visible one without a body stays fair. */
+const fair = (ctx: SimContext, self: Actor, a: Actor, flat: number) => Math.abs(a.pos.y - self.pos.y) <= AUTO.heightNear && !untargetableNow(a) && !lurking(a, flat) && !hiddenButAlive(ctx, a);
 /** …and those that do: on his level, in sight, with ground under the step the attack takes toward him (`gap`: to his body).
  *  `fallback`: a way he can walk is ground too, however deep the hollow. */
 function clear(ctx: SimContext, self: Actor, from: Vec3, selfR: number, a: Actor, flat: number, gap: number, blow: Blow, keep: Actor | null, fallback: boolean): boolean {
@@ -165,7 +203,7 @@ function clear(ctx: SimContext, self: Actor, from: Vec3, selfR: number, a: Actor
  *  through is no gap for them. `keep`: the target of the running combo. */
 export function mayTurnTo(ctx: SimContext, self: Actor, a: Actor, blow: Blow, keep: Actor | null): boolean {
   const flat = flatDist(self, a);
-  return fair(self, a, flat) && clear(ctx, self, chestOf(self), halfWidth(self), a, flat, flat - halfWidth(a), blow, keep, true);
+  return fair(ctx, self, a, flat) && clear(ctx, self, chestOf(self), halfWidth(self), a, flat, flat - halfWidth(a), blow, keep, true);
 }
 
 /**
@@ -180,7 +218,7 @@ export function pickAutoTarget(ctx: SimContext, self: Actor, blow: Blow, prefYaw
     if (a === self || a.faction === self.faction || !a.alive()) continue;
     if (Math.abs(a.pos.x - self.pos.x) > 9 || Math.abs(a.pos.z - self.pos.z) > 9) continue;
     const flat = flatDist(self, a), gap = flat - halfWidth(a);
-    if (gap > blow.radius + blow.lunge - AUTO.margin + 1e-9 || !fair(self, a, flat)) continue;
+    if (gap > blow.radius + blow.lunge - AUTO.margin + 1e-9 || !fair(ctx, self, a, flat)) continue;
     (near ??= []).push({ a, flat, gap, off: 0, tied: false });
   }
   if (!near) return null;
@@ -224,14 +262,14 @@ export function pickConeTarget(ctx: SimContext, self: Actor, wantDir: Vec3, blow
     if (a === self || a.faction === self.faction || !a.alive()) continue;
     // (rough, by the feet, with room for a chest that is not over them; the range itself is measured below)
     if (Math.abs(a.pos.x - self.pos.x) > range + 3 || Math.abs(a.pos.z - self.pos.z) > range + 3) continue;
-    const flat = flatDist(self, a);
-    if (!fair(self, a, flat)) continue;
     from ??= chestOf(self);
     w ??= norm3({ x: wantDir.x, y: 0, z: wantDir.z });
     const c = chestOf(a), dx = c.x - from.x, dz = c.z - from.z, d = Math.hypot(dx, dz);
     if (d > range + 1e-9 || Math.abs(c.y - from.y) > 2.5) continue;
     const ang = d < 1e-6 ? 0 : Math.acos(Math.max(-1, Math.min(1, (dx * w.x + dz * w.z) / d)));
     if (ang > halfAngle) continue;
+    const flat = flatDist(self, a);
+    if (!fair(ctx, self, a, flat)) continue;
     (near ??= []).push({ a, flat, score: ang / halfAngle + d / range });
   }
   if (!near || !from) return null;
