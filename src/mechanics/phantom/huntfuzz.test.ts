@@ -86,10 +86,17 @@ function fuzz(seed: number, named?: (n: number, c: SimContext, p: B, H: B[], t3:
       if (!clearedThisStep) {
         const holderGone = !prevBy.huntLiving() || prevBy.huntRole() === 'asleep';
         const anyAwake = H.some((h) => h.huntLiving() && h.huntRole() !== 'asleep');
+        const told = prevTold || prevOwed.told, end = prevBy.huntStrikeEnd();
         if (owed) {
-          if (!holderGone) v(`debt moved from #${prevBy.id} (alive, awake) at ${t.toFixed(3)}`);
+          // (the stricter rule) a debt moves when its holder died or slept untold, or its TOLD strike ended without its cut
+          // and without his hit ('other': a third party's hit, a blocked landing, …)
+          if (!holderGone && !(told && end === 'other')) v(`debt moved from #${prevBy.id} (alive, awake, strike end ${end}) at ${t.toFixed(3)}`);
           counts.transferred = (counts.transferred ?? 0) + 1;
-        } else if (prevTold || prevOwed.told) counts.discharged = (counts.discharged ?? 0) + 1;
+          if (told) counts.toldPassed = (counts.toldPassed ?? 0) + 1;
+        } else if (told) {
+          if (end !== 'cut' && end !== 'his' && anyAwake) v(`a told debt dropped at ${t.toFixed(3)} (its strike ended '${end}') with a member awake to answer`);
+          counts.discharged = (counts.discharged ?? 0) + 1;
+        }
         else if (anyAwake && holderGone) v(`debt dropped at ${t.toFixed(3)} with a member still awake to answer`);
         else if (!holderGone) v(`debt dropped untold at ${t.toFixed(3)}, its holder #${prevBy.id} still awake`);
         else counts.droppedNoneLeft = (counts.droppedNoneLeft ?? 0) + 1;
@@ -142,7 +149,7 @@ function fuzz(seed: number, named?: (n: number, c: SimContext, p: B, H: B[], t3:
     else if (r === 6) blow(c, pick(living), 'enemyArrow', rng.int(4, 40), third);
     else if (r === 7) blow(c, pick(living.filter((h) => h.huntStandingAt(c.time))), 'swipe', rng.int(8, 40));
     else if (r === 8 && ctl?.owed && !ctl.owed.told) blow(c, ctl.owed.by, 'swipe', 999); // (the answerer, by him)
-    else if (r === 9 && ctl?.owed && !ctl.owed.told) blow(c, ctl.owed.by, 'enemyArrow', 999, third); // (by a third party)
+    else if (r === 9 && ctl?.owed) blow(c, ctl.owed.by, 'enemyArrow', rng.next() < 0.5 ? 999 : 6, third); // (a third party, on the answerer told or untold: killing it, or a light hit that cancels its tell)
     else if (r === 10 && rng.next() < 0.3) {
       // HIS LEAVING (the hunt ends LEFT after 1 s outside), or a WAKE FROM OUTSIDE the bounds
       Object.assign(p.pos, { x: 0, y: p.pos.y, z: 95 });

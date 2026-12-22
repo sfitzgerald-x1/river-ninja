@@ -84,6 +84,9 @@ export function tripPlayer(p: Actor, seconds: number): boolean {
  *  returns: no NEW mark opens; a cut telegraphed while it was broken plays out and may land. A REFUSED hit of his breaks
  *  nothing. Signalled by the `huntTruce` event (broken / restored; not yet in the contract — proposed). */
 export const HUNT_TRUCE = { breakFor: 4.0 };
+/** `strikeAim` (CharacterView, view only): published by every hunt member's open strike. `publish` false only in the
+ *  identity test that proves publishing it changes no gameplay state. */
+export const HUNT_AIM = { publish: true };
 export const HUNT_STAND = { after: 3 }; // (the Lead's provisional ruling f2702cad: S = 3 s — fighting back pays in kills; nobody else's row moves)
 /** HOLD WHILE PUNISHED (the Lead's e68b6657): while he is PUNISHING a striker that stands its recovery or its stand, no
  *  OTHER hunter's telegraph may START (one already open plays out). Punishing = a sword swing of his whose wedge reaches

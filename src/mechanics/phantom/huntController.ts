@@ -64,6 +64,8 @@ export interface Hunter extends Actor {
   huntStandingAt(t: number): boolean;
   /** (R3) its strike on him has not yet resolved (its tell or its leap) */
   huntTelling(): boolean;
+  /** how its last marked strike ended: 'cut' (its cut resolved), 'his' (his applied hit ended it), 'other'; null while open */
+  huntStrikeEnd(): 'cut' | 'his' | 'other' | null;
 }
 export const isHunter = (a: Actor): a is Hunter => typeof (a as Partial<Hunter>).hunterOf === 'function';
 
@@ -264,6 +266,9 @@ export class HuntController {
   tellGapOk(h: Hunter, t: number): boolean {
     const answering = !!this.owed && this.owed.by === h && !this.owed.told; // (R3: the owed answer starts despite the lull)
     if (this.phase === 'lull' && !answering) return false; // (no telegraph starts in a lull)
+    // (the reviewer's read of cc05be4b, blocker 2) NO TELL OPENS ON HIM WHILE THE GLADE SHELTERS HIM — checked on the step it
+    // would open, for every hunter whatever its role (a demoted shadow's held return opened fresh marks on him there)
+    if (this.pRef && this.pRef.alive() && this.sheltered(this.pRef, t)) return false;
     const l = this.lastTell;
     // (THE SNARE) the first start after a landed trip may open `cutAfter` s after it (it lands ≥ 1.4 s after the trip)
     if (HUNT_SNARE.on && l && l.by !== h && l.t <= this.tripAt + 1e-9 && t >= this.tripAt + HUNT_SNARE.cutAfter - 1e-9) return true;
@@ -342,7 +347,7 @@ export class HuntController {
   /** Is the truce broken at `t` (a hit of his damaged or woke a member within HUNT_TRUCE.breakFor s)? */
   truceBroken(t: number): boolean {
     // (R4) broken until 4 s after his last qualifying hit AND no owed answer is outstanding
-    return t < this.truceUntil - 1e-9 || this.owed !== null;
+    return t < this.truceUntil - 1e-9 || this.owed !== null || this.handOff;
   }
   /** (R3) A WAKE IS ANSWERED: a hit of his that woke a member owes him ONE answer — a strike by `by` (the one he woke, else
    *  the nearest awake member) that may start despite the lull and the wave's count; `told` once its telegraph opened;
@@ -373,12 +378,36 @@ export class HuntController {
   }
   private pendingBroken: { huntId: number; state: string; until: number }[] = [];
   /** the hunt's END and his death clear a broken truce WITHOUT a 'restored' (nothing is saved: a resume starts steady) */
+  /** THE DEBT's HAND-OFF (the contract's #474 wording): it passes to the awake living member nearest HIM, judged AFTER this
+   *  step's wakes are applied (the reviewer's read of cc05be4b, blocker 3); none awake then → DROPPED. Until then it is in
+   *  hand-off: still outstanding (no 'restored' over it). With no living member at all it is dropped at once. */
+  private handOff = false;
+  private beginHandOff(living: readonly Hunter[]): void {
+    this.owed = null;
+    this.handOff = living.some((h) => h.huntLiving());
+  }
+  private finishHandOff(ctx: SimContext, living: readonly Hunter[], c: Vec3 | null): void {
+    if (!this.handOff) return;
+    this.handOff = false;
+    const next = living.filter((h) => h.huntLiving() && h.huntRole() !== 'asleep').sort((a, b) => (c ? dXZ(a.pos, c) - dXZ(b.pos, c) : 0) || a.id - b.id)[0];
+    this.owed = next ? { by: next, told: false } : null;
+    // dropped (nobody awake to answer): the interval closes on this very step if its `until` has passed — after the
+    // wakes that decided it, still before any strike (the one case 'restored' follows the step's notices)
+    if (!this.owed) this.restoreIfDue(ctx);
+  }
+  private restoreIfDue(ctx: SimContext): void {
+    if (this.truceSignalled && !this.handOff && !this.truceBroken(ctx.time)) {
+      this.truceSignalled = false;
+      ctx.events.emit('huntTruce' as never, { huntId: this.hunt.id, state: 'restored' } as never);
+    }
+  }
   private clearTruce(): void {
     this.truceUntil = -Infinity;
     this.truceSignalled = false;
     this.wakeBreaks.clear();
     this.pendingBroken = [];
     this.owed = null;
+    this.handOff = false;
   }
   /** Is he (his bounds' centre) inside a glade now? */
   inGlade(p: Actor | null): boolean {
@@ -407,6 +436,10 @@ export class HuntController {
       ctx.events.on('playerDied', () => {
         this.died = true;
         this.clearTruce();
+      });
+      ctx.events.on('playerRespawn' as never, () => {
+        this.owed = null; // (the stricter rule (iii): a respawn clears the debt — NOT the truce: a hazard return that is not a
+        this.handOff = false; //  death leaves the broken interval running to its `until`, closed by 'restored' as usual)
       });
     }
     if (!this.keeper) {
@@ -454,20 +487,25 @@ export class HuntController {
     // awake member), dropped if nobody awake is left
     if (this.owed) {
       const o = this.owed;
+      // (the Lead's stricter rule) a TOLD answer is discharged ONLY by its cut resolving (hit or miss) or HIS applied hit
+      // ending it (or killing the answerer in it); a told strike that ends any other way (a third party's hit, a blocked
+      // landing, …) passes the debt to the nearest awake living member, as an untold one does when its holder dies
       if (o.told) {
-        if (!o.by.huntLiving() || !o.by.huntTelling()) this.owed = null;
-      } else if (!o.by.huntLiving() || o.by.huntRole() === 'asleep') {
-        const next = living.filter((h) => h.huntRole() !== 'asleep' && h.huntLiving()).sort((a, b) => (c ? dXZ(a.pos, c) - dXZ(b.pos, c) : 0) || a.id - b.id)[0];
-        this.owed = next ? { by: next, told: false } : null;
-      }
+        if (!o.by.huntLiving() || !o.by.huntTelling()) {
+          const end = o.by.huntStrikeEnd();
+          if (end === 'cut' || end === 'his') this.owed = null;
+          else {
+            this.beginHandOff(living);
+          }
+        }
+      } else if (!o.by.huntLiving() || o.by.huntRole() === 'asleep') this.beginHandOff(living);
     }
     // BREAKING THE TRUCE: 'restored' on the first step at or past `until` — after the END checks, before notice and strikes
-    if (this.truceSignalled && !this.truceBroken(ctx.time)) {
-      this.truceSignalled = false;
-      ctx.events.emit('huntTruce' as never, { huntId: this.hunt.id, state: 'restored' } as never);
-    }
+    this.restoreIfDue(ctx);
     if (!living.length) {
-      if (!answering.length) this.done = true; // nobody left to hunt with (every member dead): the keeper leaves
+      // nobody left to hunt with (every member dead): the keeper leaves — but never with a 'broken' unclosed (the reviewer's
+      // read of cc05be4b, blocker 1): it steps on until its 'restored' (the check above, at its ordinary place in the step)
+      if (!answering.length && !this.truceSignalled) this.done = true;
       return;
     }
 
@@ -526,6 +564,7 @@ export class HuntController {
       for (const h of asleep) if (overlaps(pb, h.bounds())) direct(h);
     }
     this.wake(ctx, living, asleep, wakeGroups, wakeOnly);
+    this.finishHandOff(ctx, living, c);
     // (R3) A WAKE IS ANSWERED: at most one outstanding; the one he woke answers (the nearest to him if several)
     if (!this.owed && c) {
       const fromDead = asleep.filter((m) => deadVictimGroups.has(m.groupId) && m.huntRole() !== 'asleep');
