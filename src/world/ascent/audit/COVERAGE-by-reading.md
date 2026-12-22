@@ -15,47 +15,60 @@ Also 0 reached of the whole path up to the next seal (218, 223, 213 standing poi
 0 routes, 0 moves, 0 seal tests on the journey AND on `buildAscent`: NOT CHECKED on either. On the journey the legs' routes are added by
 `opts.extend` (build.ts L1996) and overwritten by `attachLines` (L2005) with the ascent's own list, which is empty (`buildLines` builds none).
 
-## The `validateAscent` rules on the journey (rules.journey.probe.test.ts, seed 1): 37 s, build included
-| Rule | Looked at | Findings |
+## The `validateAscent` rules on the journey (rules.journey.probe.test.ts, seeds 1, 2, 3): 37–47 s a seed, build included
+| Rule | Looked at (seed 1) | Findings, seeds 1 / 2 / 3 |
 |---|---|---|
-| `arenaProblems` | 4 arenas | 10 |
-| `ascentClosure` | 3 sealed arenas | 4 |
-| `sectionQuietProblems` | 28 debug starts | 1 |
-| `heavyProblems` | 5 heavies | 0 |
-| `watchProblems` | 8 archers, 8 with watch points | 6 |
-| `gateLeafProblems` | 3 gates | 0 |
-| `roofProblems` | 2 roofed solids | 1 |
-| `coplanarProblems` | 2073 solids | 71 |
-| `validateLevel` | 2073 solids, 73 enemies, 21 checkpoints | 153 |
-| `ascentSealProblems` | 2 of 3 seals (it skips a fort with no gate) | 1 |
-| `shrineProblems` | 8 shrines, 2 approaches | 9 |
-| `shrineResumeProblems` | 8 shrines | 0 |
-| `lineProblems` | 0 routes | 0 |
-| `spawnProblems` | 1 spawn | 1 |
-| `grovePathProblems` | 1 groves | 0 |
-| `campfireProblems` | 9 campfires | 0 |
-| `restingProblems` | 19061 decor | 8 |
-| `validateWater` | 22 rivers, 11 falls | 0 |
-| `validateRocks` | 1297 rocks | 7 |
-| `reliefShapeProblems` | relief info true | 0 |
-| `legProblems` | 19061 decor | 9 |
-| `pathShapeProblems` | today's paths only (takes no level) | 0 |
-| `sectionProblems` | 28 sections | 18 |
-| `pathWaterProblems` | 54 paths | 5 |
-| `bridgeProblems` | 7 bridge decks | 0 |
-| `crossingProblems` | 54 paths | 0 |
-| `waterZoneProblems` | 285 zones | 2 |
-| `pathCoverProblems` | 54 paths | 8 |
-| `structureProblems` | 2073 solids | 8 |
-| `boundaryZoneProblems` | 285 zones | 0 |
-| `ascentWaterRunProblems` | 22 rivers | 1 |
-| `pondMouthProblems` | the pond | 0 |
-| `wetRockProblems` | 2073 solids | 0 |
-| `curtainThrough` | 11 falls | 0 |
-| `teachingHeavyProblems` | 1 lone heavy | 0 |
-| `fortProblems` | 4 forts | 0 |
-| `legBudgetProblems` | 2073 solids | 0 |
-| `stairWedgeProblems` | 230 treads | 0 |
+| `arenaProblems` | 4 arenas | 10 / 10 / 10 |
+| `ascentClosure` | 3 sealed arenas | 4 / 4 / 4 |
+| `sectionQuietProblems` | 28 debug starts | 1 / 1 / 1 |
+| `heavyProblems` | 5 heavies | 0 / 0 / 0 |
+| `watchProblems` | 8 archers, 8 with watch points | 6 / 6 / 6 |
+| `gateLeafProblems` | 3 gates | 0 / 0 / 0 |
+| `roofProblems` | 2 roofed solids | 1 / 1 / 1 |
+| `coplanarProblems` | 2073 solids | 71 / 62 / 69 |
+| `validateLevel` | 2073 solids, 73 enemies, 21 checkpoints | 153 / 148 / 148 |
+| `ascentSealProblems` | 2 of 3 seals (it skips a fort with no gate) | 1 / 1 / 1 |
+| `shrineProblems` | 8 shrines, 2 approaches | 9 / 9 / 9 |
+| `shrineResumeProblems` | 8 shrines | 0 / 0 / 0 |
+| `lineProblems` | 0 routes | 0 / 0 / 0 |
+| `spawnProblems` | 1 spawn | 1 / 1 / 1 |
+| `grovePathProblems` | 1 groves | 0 / 0 / 0 |
+| `campfireProblems` | 9 campfires | 0 / 0 / 0 |
+| `restingProblems` | 19061 decor | 8 / 8 / 8 |
+| `validateWater` | 22 rivers, 11 falls | 0 / 0 / 0 |
+| `validateRocks` | 1297 rocks | 7 / 9 / 9 |
+| `reliefShapeProblems` | relief info true | 0 / 0 / 0 |
+| `legProblems` | 19061 decor | 9 / 9 / 9 |
+| `pathShapeProblems` | today's paths only (takes no level) | 0 / 0 / 0 |
+| `sectionProblems` | 28 sections | 18 / 18 / 18 |
+| `pathWaterProblems` | 54 paths | 5 / 5 / 5 |
+| `bridgeProblems` | 7 bridge decks | 0 / 0 / 0 |
+| `crossingProblems` | 54 paths | 0 / 1 / 0 |
+| `waterZoneProblems` | 285 zones | 2 / 2 / 2 |
+| `pathCoverProblems` | 54 paths | 8 / 8 / 8 |
+| `structureProblems` | 2073 solids | 8 / 8 / 8 |
+| `boundaryZoneProblems` | 285 zones | 0 / 0 / 0 |
+| `ascentWaterRunProblems` | 22 rivers | 1 / 1 / 1 |
+| `pondMouthProblems` | the pond | 0 / 0 / 0 |
+| `wetRockProblems` | 2073 solids | 0 / 0 / 0 |
+| `curtainThrough` | 11 falls | 0 / 0 / 0 |
+| `teachingHeavyProblems` | 1 lone heavy | 0 / 0 / 0 |
+| `fortProblems` | 4 forts | 0 / 0 / 0 |
+| `legBudgetProblems` | 2073 solids | 0 / 0 / 0 |
+| `stairWedgeProblems` | 230 treads | 0 / 0 / 0 |
+
+## The climb that gets past each seal (climb.journey.probe.test.ts, seed 1): the reach model plus ONE wall-free lift per flight
+Heights tried: 5, 5.5, 6, 6.34, 6.7, 7.5, 8.5, 10 m; the figure is the first that gets past, by how far the lift may carry.
+
+| Seal | Case | ≤ 4 m across | ≤ 8 m across | ≤ 12 m across | ≤ 16 m across | ≤ 20.9 m across |
+|---|---|---|---|---|---|---|
+| 1 | open | 10 | 10 | 10 | 6 | 5.5 |
+| 2 | open | 10 | 8.5 | 8.5 | 8.5 | 8.5 |
+| 2 | round the court | 10 | 8.5 | 8.5 | 8.5 | 8.5 |
+| 2 | inside the fight | 10 | 10 | 10 | 10 | 10 |
+| 3 | open | 8.5 | 7.5 | 7.5 | 7.5 | 7.5 |
+| 3 | round the court | 8.5 | 7.5 | 7.5 | 7.5 | 7.5 |
+| 3 | inside the fight | > 10 | > 10 | 10 | 8.5 | 8.5 |
 
 # First pass, by reading (base 903d627d)
 

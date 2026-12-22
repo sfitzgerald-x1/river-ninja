@@ -1,0 +1,32 @@
+--- a/src/world/ascent/journey.test.ts	2026-12-21 23:40:55
++++ b/src/world/ascent/journey.test.ts	2026-12-21 23:40:55
+@@ -50,6 +50,11 @@
+       expect(o.stages.every((q) => q.reached === null)).toBe(true);
+       const P = JOURNEY_PARTS.get(l)!;
+       expect(journeyProblems(l, P.legs[0], P.ctx)).toEqual([]);
++      // the legs' own lines are ON the finished level (attachLines used to drop them all: `lineProblems` then judged nothing)
++      const legRoutes = P.legs.flatMap((s) => [s, ...(s.also ?? []).map((q) => q.structures), ...(s.late ?? []).map((q) => q.structures)]).flatMap((s) => s.routes);
++      expect(legRoutes.length).toBeGreaterThan(0);
++      expect((l.routes ?? []).map((r) => r.kind).sort()).toEqual(legRoutes.map((r) => r.kind).sort());
++      expect(new Set((l.routes ?? []).map((r) => r.id)).size).toBe(legRoutes.length);
+       // legs 3 and 4 stand built and LIVE
+       expect(journeyProblems(l, P.legs[1], P.ctx)).toEqual([]);
+       expect(journeyProblems(l, P.legs[2], P.ctx)).toEqual([]);
+--- a/src/world/ascent/lines.ts	2026-12-21 23:40:55
++++ b/src/world/ascent/lines.ts	2026-12-21 23:40:55
+@@ -196,9 +196,13 @@
+   void entryA1;
+ }
+ 
+-/** Attach the lines built last to the level (routes, pickups, LINES info). */
++/** Attach the lines built last to the level (routes, pickups, LINES info). The routes ALREADY on the level stay, after these and
++ *  numbered on from them: the journey's legs add theirs in `opts.extend` (`applyLeg`), before this runs, and this used to replace
++ *  them with the ascent's own list — empty since cut 1A — so the finished journey had no route and `lineProblems` judged nothing. */
+ export function attachLines(level: Level): void {
+-  level.routes = LAST.map((l) => l.route);
++  const own = LAST.map((l) => l.route);
++  const top = own.reduce((m, r) => Math.max(m, r.id), 0);
++  level.routes = [...own, ...(level.routes ?? []).map((r, i) => ({ ...r, id: top + 1 + i }))];
+   level.pickups = PICKUPS.slice();
+   LINES.set(level, LAST.slice());
+   LINES_BY_KEY.set(`${level.name}#${level.backdrop.seed}`, LAST.slice());
