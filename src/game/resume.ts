@@ -54,16 +54,44 @@ export const shrinesOf = (level: Pick<Level, 'checkpoints'>): Checkpoint[] => le
 /** Every resume point in the level's route order: the shrines, and the mini-bosses' exits (Checkpoint.bossExit). */
 export const resumePointsOf = (level: Pick<Level, 'checkpoints'>): Checkpoint[] => level.checkpoints.filter((c) => c.shrine || c.bossExit !== undefined);
 
-/** The resume point a run saved at `id` has today: itself while the level has it, else where `Level.retiredShrines` sends it
- *  (null: the run's start, also for an id nobody retired). */
-export function standsFor(level: Pick<Level, 'checkpoints' | 'retiredShrines'>, id: number | null): number | null {
+/** What stands today for the resume point `id` of an earlier map: itself while the level has it, else where
+ *  `Level.retiredShrines` sends it, through a chain too: null = the run's start, because the table says so; undefined = nobody
+ *  knows (no entry, or a circle). */
+export function retiredTo(level: Pick<Level, 'checkpoints' | 'retiredShrines'>, id: number): number | null | undefined {
   const points = resumePointsOf(level);
   const table = level.retiredShrines ?? [];
-  for (let n = 0; id !== null && n <= table.length; n++) {
+  for (let n = 0; n <= table.length; n++) {
     if (points.some((c) => c.id === id)) return id;
-    id = table.find((r) => r.id === id)?.to ?? null;
+    const to = table.find((r) => r.id === id)?.to;
+    if (to === undefined || to === null) return to;
+    id = to;
   }
-  return null;
+  return undefined;
+}
+
+/** The points a saved run has reached, as they count today: its own, and what stands for a retired one (neither heals again). */
+export const reachedToday = (level: Pick<Level, 'checkpoints' | 'retiredShrines'>, reached: readonly number[]): number[] =>
+  [...new Set(reached.flatMap((id) => { const to = retiredTo(level, id); return typeof to === 'number' ? [id, to] : [id]; }))];
+
+/** May a run with these bosses beaten resume here? An exit is earned only by its own boss's fall, however he came to it. */
+const earned = (c: Checkpoint, beaten: readonly { fortId: number }[]): boolean => c.bossExit === undefined || beaten.some((b) => b.fortId === c.bossExit);
+
+/**
+ * Where a saved run resumes on today's level: THE ONE CHOICE, for every load (null = the run's start). His last point, or what the
+ * table puts in its place; where that is unknown, unearned or not `fit`, the latest of the points he reached that is none of these.
+ */
+export function resumeAt(
+  level: Pick<Level, 'checkpoints' | 'retiredShrines'>,
+  save: { readonly shrine: number | null; readonly shrines: readonly number[]; readonly beaten: readonly { fortId: number }[] },
+  fit: (id: number) => boolean = () => true,
+): number | null {
+  if (save.shrine === null) return null;
+  const own = retiredTo(level, save.shrine);
+  if (own === null) return null;
+  const points = resumePointsOf(level);
+  const good = (id: number | null | undefined): id is number => typeof id === 'number' && points.some((c) => c.id === id && earned(c, save.beaten)) && fit(id);
+  if (good(own)) return own;
+  return [...save.shrines].reverse().map((id) => retiredTo(level, id)).find(good) ?? null;
 }
 
 /** Facing on resume: the shrine's `yaw`, else toward the next point of the main path (Level.paths `main`), else the
@@ -268,8 +296,11 @@ export function shrineInReach(feet: Vec3, shrine: Pick<Checkpoint, 'pos'>, sight
 /** Tracks the resume points reached: `step` returns a shrine the moment it is first reached, `fell` a mini-boss's exit. */
 export class ShrineTracker {
   private readonly seen = new Set<number>();
-  /** The resume point: the most recently reached shrine (Checkpoint.id), or null. */
+  /** The resume point: the most recently reached one (Checkpoint.id), or null. Of several reached in ONE step, the last on the
+   *  route, whatever the order of events. Settled once `step` has run. */
   last: number | null = null;
+  /** The point taken in the step under way. */
+  private taken: number | null = null;
 
   /** `shrines`: the level's resume points in route order (the exits are never reached by walking).
    *  `sight`: the game passes its physics, so a shrine never counts through a wall or a shut gate. */
@@ -278,25 +309,34 @@ export class ShrineTracker {
     private readonly sight?: SightProbe,
   ) {}
 
-  /** A saved run: `last` as it stands today (`standsFor`). With `beaten` (the save's beaten forts): the exit of a boss who fell
-   *  before exits existed counts as reached, and he continues there when it lies beyond his last shrine. */
+  private at(id: number | null): number {
+    return this.shrines.findIndex((s) => s.id === id);
+  }
+  private take(id: number): void {
+    this.seen.add(id);
+    if (this.taken !== null && this.at(id) < this.at(this.taken)) return;
+    this.last = this.taken = id;
+  }
+
+  /** A saved run: `last` as it stands today (`resumeAt`). An exit counts as reached exactly when its boss is in `beaten`: also
+   *  that of one who fell before exits existed, and he continues there when it lies beyond his last shrine. */
   restore(last: number | null, seen: readonly number[], beaten: readonly { fortId: number }[] = []): void {
-    for (const id of seen) this.seen.add(id);
-    this.last = last !== null && this.shrines.some((s) => s.id === last) ? last : null;
+    const own = this.shrines.find((s) => s.id === last);
+    for (const id of seen) if (this.shrines.every((s) => s.id !== id || earned(s, beaten))) this.seen.add(id);
+    this.last = own && earned(own, beaten) ? own.id : null;
     if (this.last !== null) this.seen.add(this.last);
     this.shrines.forEach((s, i) => {
-      if (s.bossExit === undefined || this.seen.has(s.id) || !beaten.some((b) => b.fortId === s.bossExit)) return;
+      if (s.bossExit === undefined || this.seen.has(s.id) || !earned(s, beaten)) return;
       this.seen.add(s.id);
-      if (this.last === null || i > this.shrines.findIndex((q) => q.id === this.last)) this.last = s.id;
+      if (i > this.at(this.last)) this.last = s.id;
     });
   }
 
-  /** This fort's boss fell: his arena's exit is the resume point from now on (null: the level has none, or it was before). */
+  /** This fort's boss fell: his arena's exit is reached (null: the level has none, or it was before). Before `step`. */
   fell(fortId: number): Checkpoint | null {
     const exit = this.shrines.find((s) => s.bossExit === fortId);
     if (!exit || this.seen.has(exit.id)) return null;
-    this.seen.add(exit.id);
-    this.last = exit.id;
+    this.take(exit.id);
     return exit;
   }
 
@@ -304,16 +344,13 @@ export class ShrineTracker {
     return [...this.seen];
   }
 
+  /** Once per step, after every event of it: the shrine he has just reached, or null. It ends the step (`last` is settled). */
   step(p: ReachProbe, inBossFight: boolean): Checkpoint | null {
-    if (!p.alive || !p.grounded || inBossFight) return null;
-    for (const s of this.shrines) {
-      if (this.seen.has(s.id) || !s.shrine) continue;
-      if (!inAnyZone(p.pos, s.activateZones) && !shrineInReach(p.pos, s, this.sight)) continue;
-      this.seen.add(s.id);
-      this.last = s.id;
-      return s;
-    }
-    return null;
+    const s = !p.alive || !p.grounded || inBossFight ? undefined
+      : this.shrines.find((q) => q.shrine && !this.seen.has(q.id) && (inAnyZone(p.pos, q.activateZones) || shrineInReach(p.pos, q, this.sight)));
+    if (s) this.take(s.id);
+    this.taken = null;
+    return s ?? null;
   }
 }
 

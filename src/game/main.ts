@@ -35,7 +35,7 @@ import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart'
 import { Pickups } from './pickups';
 import { BossPowers } from './bossPowers';
 import { CrossingHints, footing, pursued } from './crossingHints';
-import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, healAtShrine, removeBeatenGroups, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, standsFor } from './resume';
+import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, healAtShrine, reachedToday, removeBeatenGroups, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, resumeAt } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
@@ -120,6 +120,7 @@ const fights = new BossFights();
 const beaten: BeatenFort[] = [];
 const killedIds = new Set<number>();
 const spentIds = new Set<number>();
+let resumedAt: number | null = null; // the resume point `resumePose` belongs to
 let resumePose: SavedPose | null = null; // the validated pose of the current resume shrine
 let spawnYaw = level.spawns.playerYaw; // facing of the next playerSpawn (start / resume)
 if (saved) {
@@ -130,11 +131,12 @@ if (saved) {
   }
   for (const id of saved.killed) killedIds.add(id);
   for (const id of saved.spent) spentIds.add(id);
-  shrineTracker.restore(standsFor(level, saved.shrine), saved.shrines, saved.beaten);
+  shrineTracker.restore(resumeAt(level, saved), reachedToday(level, saved.shrines), saved.beaten);
   const pt = resumePoint(level, shrineTracker.last, runSpawn);
   // a pose saved on a level of another shape (a reshaped / stretched journey) is not trusted: the shrine's own position
   const pose = resolveResumePose(sim.physics, pt, shrineTracker.last !== null && shrineTracker.last === saved.shrine ? resumePoseOf(saved, level) : null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
   resumePose = shrineTracker.last !== null ? { ...pose.pos, yaw: pt.yaw } : null;
+  resumedAt = shrineTracker.last;
   level.spawns.player = pose.pos;
   level.spawns.playerYaw = spawnYaw = pt.yaw;
 }
@@ -425,11 +427,7 @@ sim.events.on('bossDefeated', (e) => {
   fights.defeat(e.fortId);
   beaten.push(e.boss ? { fortId: e.fortId, boss: e.boss } : { fortId: e.fortId });
   // his arena's exit is the resume point from this step on, whether or not the player outlives him (Checkpoint.bossExit)
-  const exit = shrineTracker.fell(e.fortId);
-  if (exit) {
-    resumeFrom(exit.id);
-    savedNoteT = SAVED_NOTE_S;
-  }
+  if (shrineTracker.fell(e.fortId)) savedNoteT = SAVED_NOTE_S;
   saveDue = true;
 });
 sim.events.on('hit', (e) => {
@@ -494,6 +492,7 @@ store.acquire().catch(() => undefined); // (never rejects: every lock failure tu
 
 /** A resume point was reached: its validated pose goes into the save. */
 function resumeFrom(id: number): void {
+  resumedAt = id;
   const pt = resumePoint(level, id, runSpawn);
   const pose = resolveResumePose(sim.physics, pt, null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
   resumePose = { ...pose.pos, yaw: pt.yaw };
@@ -514,9 +513,11 @@ function stepShrines(): void {
   const v = player.view();
   const hasBoss = (fortId: number) => groups.some((g) => g.fortId === fortId && loadSpawns.some((s) => s.id === g.bossSpawnId));
   const inFight = fights.inFight(player.pos, level.forts, hasBoss);
+  const before = resumedAt;
   const cp = shrineTracker.step({ pos: player.pos, alive: player.alive(), grounded: v.grounded }, inFight);
+  // the step's one choice: a shrine reached and any boss's exit alike, the last of them on the route
+  if (shrineTracker.last !== null && shrineTracker.last !== before) resumeFrom(shrineTracker.last);
   if (!cp) return;
-  resumeFrom(cp.id);
   const healed = healAtShrine(player, sim.events) > 0; // the first reach of each shrine in a run
   toast(`${cp.name ?? 'Shrine reached'}${healed ? ' · hearts restored' : ''}`);
   saveDue = true;

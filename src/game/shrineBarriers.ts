@@ -16,7 +16,7 @@ import { CROUCH_HEIGHT, MAX_WALK_SLOPE_DEG } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { SHRINE, visionOf } from '../world/shrines';
-import { SHRINE_CHEST, resumePointsOf, shrineInReach, shrinesOf, standsFor, validReturnPose } from './resume';
+import { SHRINE_CHEST, resumePointsOf, retiredTo, shrineInReach, shrinesOf, validReturnPose } from './resume';
 import { fortGroups } from './runSave';
 
 /** No standing place on the far side of a barrier within this of a shrine (m, horizontal). */
@@ -309,7 +309,8 @@ const EXIT_QUIET_FAR = 36;
 const FAR_SIGHT = 16;
 
 /** THE EXITS' RULE (Checkpoint.bossExit): each belongs to a fort whose boss is a mini-boss, one per fort; it lies inside that
- *  boss's own arena or past it, never in another's; a body can stand on it, out of every door's swing; and nobody but the
+ *  boss's own arena or past it, never in another's nor beyond a later one (its boss may still live), and is listed where it comes
+ *  on the route (of points reached in one step the last on the route counts); a body can stand on it, out of every door's swing; and nobody but the
  *  beaten boss's own men, who are gone when he comes back, is near enough with a clear line, nor any ambush. (No barrier rule:
  *  an exit is never reached by coming near.) A retired id is gone from the level, and its line ends at a resume point or at the
  *  start. */
@@ -330,8 +331,12 @@ export function bossExitProblems(level: Level): string[] {
     if (!inside(p, f.courtyard) && z <= f.courtyard.max.z) out.push(`${at}: neither in fort ${f.id}'s arena nor past it`);
     for (const g of level.forts) {
       if (g.id !== f.id && inside(p, g.courtyard)) out.push(`${at}: in fort ${g.id}'s arena`);
+      if (g.courtyard.max.z > f.courtyard.max.z && p.z > g.courtyard.max.z) out.push(`${at}: beyond fort ${g.id}'s arena, whose boss may still live`);
       for (const l of g.gateLeaves ?? []) if (Math.abs(p.y - l.hinge.y) < l.height + 2 && Math.hypot(x - l.hinge.x, z - l.hinge.z) < l.width + LEAF_CLEAR) out.push(`${at}: in the swing of fort ${g.id}'s door`);
     }
+    const route = resumePointsOf(level), n = route.indexOf(c);
+    const wrong = route.find((q, k) => (q.pos.z < f.courtyard.min.z && k > n) || (q.pos.z > Math.max(f.courtyard.max.z, p.z) && k < n));
+    if (wrong) out.push(`${at}: listed on the wrong side of resume point ${wrong.id}`);
     const gone = fortGroups(level).find((g) => g.fortId === f.id)!.ids;
     const chest = { x: p.x, y: p.y + SHRINE.chest, z: p.z };
     for (const e of level.spawns.enemies) {
@@ -347,7 +352,7 @@ export function bossExitProblems(level: Level): string[] {
   }
   for (const r of level.retiredShrines ?? []) {
     if (level.checkpoints.some((c) => c.id === r.id)) out.push(`retired resume point ${r.id} is still in the level`);
-    if (r.to !== null && standsFor(level, r.id) === null) out.push(`retired resume point ${r.id}: its line ends at no resume point`);
+    if (retiredTo(level, r.id) === undefined) out.push(`retired resume point ${r.id}: its line ends at no resume point`);
   }
   return out;
 }
@@ -369,7 +374,9 @@ export function retiredShrineProblems(level: Level, former: readonly FormerPoint
   for (const w of former) {
     if (points.some((c) => c.id === w.id)) continue;
     if (!(level.retiredShrines ?? []).some((r) => r.id === w.id)) { out.push(`resume point ${w.id} is gone without an entry in retiredShrines`); continue; }
-    const to = points.find((c) => c.id === standsFor(level, w.id));
+    const to = points.find((c) => c.id === retiredTo(level, w.id));
+    const his = level.forts.find((f) => f.id === to?.bossExit);
+    if (his && w.pos.z <= his.courtyard.max.z) out.push(`retired resume point ${w.id} leads to exit ${to!.id}, which a run saved there need not have earned`);
     const same = points.filter((c) => !between(w.pos, c.pos));
     const by = to && between(w.pos, to.pos);
     if (same.length && (!to || by)) out.push(`retired resume point ${w.id} leads ${to ? `to ${to.id}, across ${by}` : "to the run's start"}, though ${same.map((c) => c.id).join(', ')} stands in its own compartment`);
