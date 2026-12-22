@@ -45,6 +45,10 @@ describe('a crossing that needs Phase', () => {
     const { scene, frame } = rig(undefined, [{ kind: 'stoneLantern', pos: v3(20, 75, 691) }, { kind: 'stoneLantern', pos: v3(96, 75, 691) }]); frame(); // (too far off; on his own side)
     expect((scene.getObjectByName('Crossing far bank') as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms.lit.value).toBe(0);
   });
+  it('its rocks and foam write their depth too: the water\'s straight edge is not drawn through them', () => {
+    const { scene, frame } = rig(); frame(); const foot: T.Mesh[] = []; scene.getObjectByName('Crossing spray')!.traverse(o => { if (o instanceof T.Mesh && o.renderOrder === 4.43) foot.push(o); });
+    expect(foot).toHaveLength(2); for (const m of foot) { expect((m.material as T.Material).depthWrite).toBe(true); expect((m.geometry as T.InstancedBufferGeometry).instanceCount).toBeGreaterThan(30); }
+  });
   it('its solid sheet writes its depth, which the ink pass traces: the far bank is not outlined through it', () => {
     const { scene, frame } = rig(); frame(); expect(((scene.getObjectByName('Crossing sheet') as T.Mesh).material as T.Material).depthWrite).toBe(true);
   });
