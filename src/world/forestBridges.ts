@@ -1,6 +1,7 @@
 // THE NEW BAMBOO VALLEY's BRIDGES (the user's map: "1. Cross the river", "3. Cross back to the village"): plank decks along x
-// over the main river, wide enough to fight on, flush with both banks.
-// A bridge is ONE LINE of `FOREST_BRIDGES`: the row it crosses on, its two ends and its width. Its TOP is read from the finished
+// over the main river, wide enough to fight on, flush with both banks; and a narrow one along z over the brook, for the maze's short
+// way from the start.
+// A bridge is ONE LINE of `FOREST_BRIDGES`: the row it crosses on, its two ends (along z: its column, middle and length) and its width. Its TOP is read from the finished
 // ground when it is built (2 cm over the highest ground under it), so it stands right on every seed, before the lift or after.
 // The banks are the terrain coder's: flat for 3 m beyond each end, at the deck's height. A deck that does not span the water with
 // `BEARING` m on dry ground at each end is an error, not a short bridge.
@@ -11,18 +12,19 @@ import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
 import type { StretchRecord } from './stretch';
 
-export interface ForestBridge {
+export type ForestBridge = {
   id: string;
+  /** along x: the row it crosses on; along z: its middle */
   z: number;
-  /** its west and east ends */
-  x0: number;
-  x1: number;
   width: number;
-}
+  /** of the planks (0.32) */
+  thick?: number;
+} & ({ along?: 'x'; /** its west and east ends */ x0: number; x1: number } | { along: 'z'; x: number; length: number });
 
 export const FOREST_BRIDGES: readonly ForestBridge[] = [
   { id: 'forest-bridge-lower', z: 630, x0: 68, x1: 86, width: 4 },
   { id: 'forest-bridge-upper', z: 691, x0: 68, x1: 86, width: 4 },
+  { id: 'forest-bridge-brook', along: 'z', x: 58, z: 620.8, length: 8, width: 2.5, thick: 0.2 }, // (its landings: `FOREST_BROOK.landing`)
 ];
 
 /** of deck on dry ground at each end (the shared rule, `bridgeProblems`: 0.75 m of bearing + 0.5 m clear of the water) */
@@ -36,7 +38,7 @@ export interface BuiltBridge {
   id: string;
   solid: number;
   box: Solid['box'];
-  /** the bank's height just beyond each end: west (low x), east */
+  /** the bank's height just beyond each end: west, east (along z: the low z end, the high one) */
   banks: [number, number];
 }
 export const FOREST_BRIDGES_OF = new WeakMap<Level, BuiltBridge[]>();
@@ -59,30 +61,33 @@ export function addForestBridges(level: Level, bridges: readonly ForestBridge[] 
   const built: BuiltBridge[] = [];
   let solidId = level.solids.reduce((m, s) => Math.max(m, s.id), 0) + 1;
   bridges.forEach((b, k) => {
-    const z0 = b.z - b.width / 2;
-    const z1 = b.z + b.width / 2;
+    // (u: along the deck; v: across it)
+    const turned = b.along === 'z';
+    const [u0, u1, mid] = b.along === 'z' ? [b.z - b.length / 2, b.z + b.length / 2, b.x] : [b.x0, b.x1, b.z];
+    const [v0, v1] = [mid - b.width / 2, mid + b.width / 2];
+    const at = (u: number, v: number): [number, number] => (turned ? [v, u] : [u, v]);
     const rows: number[] = [];
-    for (let z = z0; z <= z1 + 1e-6; z += 0.5) rows.push(z);
-    const wet = (x: number) => rows.some((z) => !!phys.waterAt(x, z));
-    const west = b.x0;
-    const east = b.x1;
-    for (let d = 0; d < BEARING; d += 0.1) if (wet(west + d) || wet(east - d)) throw new Error(`${b.id}: water ${d.toFixed(1)} m from an end`);
+    for (let v = v0; v <= v1 + 1e-6; v += 0.5) rows.push(v);
+    const wet = (u: number) => rows.some((v) => !!phys.waterAt(...at(u, v)));
+    for (let d = 0; d < BEARING; d += 0.1) if (wet(u0 + d) || wet(u1 - d)) throw new Error(`${b.id}: water ${d.toFixed(1)} m from an end`);
     let crosses = false;
-    for (let x = west; x <= east && !crosses; x += 0.5) crosses = wet(x);
-    if (!crosses) throw new Error(`${b.id}: no water between x ${west} and ${east} at z ${b.z}`);
-    const high = (x: number) => Math.max(...rows.map((z) => t.height(x, z)));
+    for (let u = u0; u <= u1 && !crosses; u += 0.5) crosses = wet(u);
+    if (!crosses) throw new Error(`${b.id}: no water between ${turned ? 'z' : 'x'} ${u0} and ${u1} at ${turned ? 'x' : 'z'} ${mid}`);
+    const high = (u: number) => Math.max(...rows.map((v) => t.height(...at(u, v))));
     // (no ground through the boards: over the highest ground under the deck too)
     let ground = -Infinity;
-    for (let x = west; x <= east + 1e-6; x += 0.5) ground = Math.max(ground, high(Math.min(x, east)));
+    for (let u = u0; u <= u1 + 1e-6; u += 0.5) ground = Math.max(ground, high(Math.min(u, u1)));
     const top = Math.round((ground + 0.02) * 1000) / 1000;
-    const box = { min: { x: west, y: Math.round((top - THICK) * 1000) / 1000, z: z0 }, max: { x: east, y: top, z: z1 } };
+    const [x0, z0] = at(u0, v0);
+    const [x1, z1] = at(u1, v1);
+    const box = { min: { x: x0, y: Math.round((top - (b.thick ?? THICK)) * 1000) / 1000, z: z0 }, max: { x: x1, y: top, z: z1 } };
     const solid: Solid = { leg: 4, id: solidId++, box, material: 'wood', tag: 'bridge', group: GROUP + k };
     level.solids.push(solid);
     listAdded(rec, solid.id);
     // (what grew where the deck stands goes: plants and loose rocks on it and a metre round it)
-    const on = (p: { x: number; z: number }) => p.x > west - 1 && p.x < east + 1 && p.z > z0 - 1 && p.z < z1 + 1;
+    const on = (p: { x: number; z: number }) => p.x > x0 - 1 && p.x < x1 + 1 && p.z > z0 - 1 && p.z < z1 + 1;
     clearUnder(level, on, rec);
-    built.push({ id: b.id, solid: solid.id, box, banks: [t.height(west - 0.3, b.z), t.height(east + 0.3, b.z)] });
+    built.push({ id: b.id, solid: solid.id, box, banks: [t.height(...at(u0 - 0.3, mid)), t.height(...at(u1 + 0.3, mid))] });
   });
   FOREST_BRIDGES_OF.set(level, built);
   return built;
