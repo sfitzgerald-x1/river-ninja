@@ -380,3 +380,104 @@ describe('SLIDE-TOP: a top no body stands on', () => {
     }, 60_000);
   }
 });
+
+describe('NO GLIDE ALONG A TOP: whatever he presses, a slideTop he touches lets him go', () => {
+  // (World Construction's find: 3 cm of him over the edge, his own way ALONG the top passed for a way off: 54 m in 7 s)
+  /** Counts the steps in which a top held him up (each asks `topExit` once), also one he is off again within. */
+  const watch = (r: Rig): { n: number } => {
+    const b = r.p.body as unknown as { topExit(t: Solid): { x: number; z: number } }, was = b.topExit.bind(b), c = { n: 0 };
+    b.topExit = (t) => { c.n++; return was(t); };
+    return c;
+  };
+  /** What a stretch held up may carry him along: 2 m and the step or two in which he turns off at a sprint; in an air dash the
+   *  dash's own 3.2 m and the step before it. */
+  const most = (act: string): number => (act === 'dodge' ? 3.8 : 2.5);
+  /** … and last: 0.6 s; from the middle of a top 3 m deep the way to its edge alone takes a little longer. */
+  const longest = (w: number): number => (w >= 3 ? 0.7 : 0.6);
+  /** He is dropped at `z0` on a cap 60 m long along x (`w` wide, `h` high), and `after` ticks after his first touch jumps or
+   *  dashes along it (`dir` ±1), forward and sprint held from then on. Per unbroken stretch held up by the cap: s and m along. */
+  const glide = (w: number, h: number, z0: number, act: 'jump' | 'dodge' | 'run', after: number, dir: number, extra: Solid[] = [], kind: Partial<Solid> = { slideTop: true }) => {
+    const cap = { id: 7201, box: box3(-30, 0, -w / 2, 30, h, w / 2), material: 'stone', ...kind } as Solid;
+    const r = rig({ x: -20 * dir, y: h + 1.2, z: z0 }, { yaw: (dir * Math.PI) / 2, settle: 0, level: flatLevel([cap, ...extra]) });
+    const c = watch(r);
+    let touch = -1, run = 0, from = 0, held = 0, along = 0;
+    for (let k = 0; k < 480; k++) {
+      const on = touch >= 0 && k > touch + after, now = touch >= 0 && k === touch + after + 1;
+      r.step(on ? { yaw: (dir * Math.PI) / 2, down: ['forward', 'sprint', ...(act === 'jump' && k < touch + 40 ? ['jump' as const] : [])], pressed: now && act !== 'run' ? [act] : [] } : { yaw: (dir * Math.PI) / 2 });
+      const p = r.p.pos, up = c.n > 0;
+      c.n = 0;
+      expect(r.p.body.grounded && p.y > h - 0.1).toBe(false);
+      if (up && run === 0) from = p.x;
+      run = up ? run + 1 : 0;
+      if (up && touch < 0) touch = k;
+      if (up) { held = Math.max(held, run * FIXED_DT); along = Math.max(along, Math.abs(p.x - from)); }
+      if (r.p.body.grounded) break;
+    }
+    return { touch, held, along };
+  };
+  for (const h of [8, 3]) it(`caps 0.1 to 3 m wide, ${h} m high: touched, then jumped, dashed or run along either way: held for 0.6 s and 2 m at most`, () => {
+    let n = 0;
+    const seen: Record<string, [number, number]> = {}, bad: string[] = [];
+    for (const w of [0.1, 0.3, 0.6, 1.5, 3]) for (const z0 of [0, 0.2, w / 2, w / 2 + 0.3, w / 2 + 0.33, -w / 2 - 0.32]) for (const act of ['jump', 'dodge', 'run'] as const) for (const after of [0, 1, 2, 4, 8]) for (const dir of [1, -1]) {
+      const g = glide(w, h, z0, act, after, dir);
+      expect(g.touch).toBeGreaterThanOrEqual(0);
+      n++;
+      const q = (seen[`${w} m ${act}`] ??= [0, 0]);
+      q[0] = Math.max(q[0], g.held);
+      q[1] = Math.max(q[1], g.along);
+      if (g.held > longest(w) || g.along > most(act)) bad.push(`${w} m wide, from z ${z0.toFixed(2)}, ${act} after ${after} ticks, ${dir > 0 ? '+x' : '-x'}: ${g.held.toFixed(2)} s, ${g.along.toFixed(2)} m`);
+    }
+    console.log(`GLIDE ${h} m high, ${n} tries, longest held and farthest along: ${Object.entries(seen).map(([k, v]) => `${k} ${v[0].toFixed(2)} s ${v[1].toFixed(2)} m`).join(', ')}`);
+    expect(bad).toEqual([]);
+  }, 300_000);
+  it("nor along a boss ward's top", () => {
+    let held = 0, along = 0;
+    for (const w of [0.3, 0.6, 1]) for (const z0 of [0, w / 2, w / 2 + 0.3, w / 2 + 0.33, -w / 2 - 0.32]) for (const act of ['jump', 'dodge', 'run'] as const) for (const after of [0, 2, 8]) for (const dir of [1, -1]) {
+      const g = glide(w, 8, z0, act, after, dir, [], { tag: 'ward' });
+      expect(g.touch).toBeGreaterThanOrEqual(0);
+      held = Math.max(held, g.held);
+      if (act !== 'dodge') along = Math.max(along, g.along);
+      expect(g.along).toBeLessThanOrEqual(most(act));
+    }
+    console.log(`GLIDE ward: held at most ${held.toFixed(2)} s, ${along.toFixed(2)} m along but for the dash`);
+    expect(held).toBeLessThanOrEqual(0.6);
+  }, 120_000);
+  it('A CAP IS NOT A ROAD: from his first touch, with double jump and dash unspent, only what those two carry him', () => {
+    // a 3 m cap 120 m long, arriving at a sprint along it: jump and dash in either order at any of these ticks, steering
+    // along it or a little inward / outward; m along from the first touch to the last one
+    const cap = { id: 7203, box: box3(-40, 0, -1.5, 80, 8, 1.5), material: 'stone', slideTop: true } as Solid;
+    let far = 0, at = '', n = 0;
+    for (const z0 of [0, 1.2, 1.8]) for (const jump of [1, 5, 15, 30]) for (const dash of [2, 10, 25, 45, 60]) for (const turn of [-12, -4, 0, 4, 12]) {
+      const r = rig({ x: -30, y: 8.8, z: z0 }, { yaw: Math.PI / 2, settle: 0, level: flatLevel([cap]) });
+      (r.p.body.vel as { x: number }).x = 12.5;
+      const c = watch(r);
+      let touch = -1, x0 = 0, last = 0;
+      for (let k = 0; k < 600; k++) {
+        const a = touch < 0 ? -1 : k - touch;
+        r.step({ yaw: Math.PI / 2 + (turn * Math.PI) / 180, down: ['forward', 'sprint', ...(a >= jump && a < jump + 40 ? ['jump' as const] : [])], pressed: a === jump ? ['jump'] : a === dash ? ['dodge'] : [] });
+        const p = r.p.pos;
+        if (c.n > 0) {
+          c.n = 0;
+          if (touch < 0) [touch, x0] = [k, p.x];
+          last = p.x - x0;
+        }
+        if (r.p.body.grounded) break;
+      }
+      if (touch < 0) continue; // (steered past it before he came down)
+      n++;
+      if (last > far) { far = last; at = `from z ${z0}, jump at ${jump}, dash at ${dash}, ${turn} deg off`; }
+    }
+    console.log(`TRAVEL ${n} tries: at most ${far.toFixed(1)} m along from the first touch to the last (${at})`);
+    expect(n).toBeGreaterThan(200);
+    expect(far).toBeLessThan(12);
+  }, 300_000);
+  it('nor with a wall 0.75 m beside the top: he drops into the gap', () => {
+    const wall = { id: 7202, box: box3(-30, 0, 0.75 + 0.75, 30, 12, 2.5), material: 'stone' } as Solid;
+    for (const act of ['jump', 'dodge', 'run'] as const) for (const z0 of [0.75, 1.05, 1.08]) for (const dir of [1, -1]) {
+      const g = glide(1.5, 8, z0, act, 2, dir, [wall]);
+      expect(g.touch).toBeGreaterThanOrEqual(0);
+      expect(g.held, `${act} from ${z0}`).toBeLessThanOrEqual(0.6);
+      expect(g.along, `${act} from ${z0}`).toBeLessThanOrEqual(most(act));
+    }
+  }, 120_000);
+});

@@ -30,7 +30,7 @@ import type { Box3, Vec2, Vec3 } from '../../core/math';
 import { angleDiff, box3, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
 import { fireField } from '../shared/fire';
-import { applyGravity, arriveOnCap, isSlideTop, nearestOffCap, onCap, placeOnGround, UNSTANDABLE_EXIT_MAX_DROP } from '../shared/kinematics';
+import { applyGravity, arriveOnCap, isSlideTop, nearestOffCap, onCap, onCapAt, placeOnGround, UNSTANDABLE_EXIT_MAX_DROP } from '../shared/kinematics';
 import { denseDepth, denseShare } from '../shared/growth';
 import { FREE, type MotorDirective, type MotorMode, type MotorView } from '../shared/player';
 import { ABILITY, COMBAT, FIRE, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
@@ -213,6 +213,8 @@ export const LOCAL = {
   /** NOTREE: seconds a chosen top-exit bearing is kept while its path stays clear (no flipping between symmetric
    *  obstacles). */
   topExitCommit: 0.25,
+  /** m carried along by a slideTop's or a ward's top without coming off it: its way off was none (see `topExit`). */
+  topExitPromise: 1,
   stemDeadCentre: 0.08,
   stemKeep: 0.97,
   /** …a dead-centre hit slips past at this share of speed (a bump, not a stop). */
@@ -510,6 +512,10 @@ export class Motor implements MotorView {
   /** NOTREE: the committed exit bearing (kept ≥ topExitCommit s while its swept path stays clear), its reach, its time. */
   private topExitDir: { x: number; z: number } | null = null;
   private topExitL = 1;
+  /** Where the top first held him up (it has done so since). */
+  private topHeldFrom: { x: number; z: number } | null = null;
+  /** The bearing he is on was chosen without regard to his own motion (`topExit`). */
+  private topExitFirm = false;
   private topExitAt = -Infinity;
   /** SLIDE-TOP (contract #470): seconds his footprint has been on a flagged cap with EVERY exit blocked (no collision-free
    *  sideways path off it). The player turns this into its validated safe return (an unstuck return: no damage). */
@@ -826,6 +832,7 @@ export class Motor implements MotorView {
     this.touchedTop = false;
     this.topExitActive = false;
     this.topExitDir = null;
+    this.topHeldFrom = null;
     this.slideTopBlockedT = 0;
     this.clearQueued();
     this.skimming = false;
@@ -3392,11 +3399,11 @@ export class Motor implements MotorView {
     return this.topExitActive;
   }
 
-  /** NOTREE: is his (square) footprint over a trunk / ward top whose surface is within 0.5 m under his feet? Exact: a
+  /** NOTREE: is his (square) footprint (there, or at x, z) over a trunk / ward top whose surface is within 0.5 m under his feet? Exact: a
    *  round trunk by the square-to-circle distance, a box by overlap. */
-  private overAnyTop(): boolean {
+  private overAnyTop(x = this.pos.x, z = this.pos.z): boolean {
     const R = BODY_R;
-    const p = this.pos;
+    const p = { x, y: this.pos.y, z };
     const fp: Box3 = { min: { x: p.x - R, y: p.y - 0.5, z: p.z - R }, max: { x: p.x + R, y: p.y + 0.05, z: p.z + R } };
     for (const s of this.ctx.physics.querySolids(fp)) {
       if (!noParkour(s)) continue;
@@ -3455,7 +3462,16 @@ export class Motor implements MotorView {
       return true;
     };
     const fits = (x: number, z: number) => pathFree(x, z) && !onTop(x, z);
-    const clear = (dx: number, dz: number) => fits(this.pos.x + dx, this.pos.z + dz);
+    // NO GLIDE ALONG A TOP. Core rests him on it by any sliver of his full width; `fits` asks five points of 90 % of that. Hanging
+    // over an edge by the last 3 cm, each spot a metre further ALONG the top passes for off it, his own motion first, and he glided
+    // on for as long as it went (54 m in 7 s). So a way off is believed for the metre it promises; if the top still holds him then,
+    // only an end wholly clear of it counts; after a second one no longer his own motion (his keys bend it back along the top).
+    // Whoever comes off within that metre does so exactly as ever, on the same side
+    const from = this.topHeldFrom;
+    const carried = from ? Math.hypot(this.pos.x - from.x, this.pos.z - from.z) : 0;
+    const broken = carried >= LOCAL.topExitPromise, firm = carried >= 2 * LOCAL.topExitPromise;
+    const whole = (x: number, z: number) => (isSlideTop(top) ? !onCapAt(ph, x, y, z, BODY_R, STAND_HEIGHT) : !this.overAnyTop(x, z));
+    const clear = (dx: number, dz: number) => fits(this.pos.x + dx, this.pos.z + dz) && !(broken && isWard(top) && !whole(this.pos.x + dx, this.pos.z + dz));
     const keep0 = this.topExitDir;
     const pick0 = (d: { x: number; z: number }, L = 1) => {
       if (!keep0 || keep0.x * d.x + keep0.z * d.z < 0.999) this.topExitAt = this.time;
@@ -3493,16 +3509,27 @@ export class Motor implements MotorView {
       for (const k of [0, 1, -1, 2, -2, 3, -3, 4]) cands.push({ x: Math.sin(base + (k * Math.PI) / 4), z: Math.cos(base + (k * Math.PI) / 4), L: 1 });
       for (let ring = 0.5; ring <= 2 + 1e-9; ring += 0.25) for (let k = 0; k < 16; k++) cands.push({ x: Math.sin(base + (k * Math.PI) / 8), z: Math.cos(base + (k * Math.PI) / 8), L: ring });
       // (the committed bearing is kept while its way stays clear and, if it had footing, still has it)
-      if (keep0 && this.time - this.topExitAt < LOCAL.topExitCommit && fits(this.pos.x + keep0.x * this.topExitL, this.pos.z + keep0.z * this.topExitL)) {
+      if (keep0 && this.time - this.topExitAt < LOCAL.topExitCommit && fits(this.pos.x + keep0.x * this.topExitL, this.pos.z + keep0.z * this.topExitL) && (!broken || whole(this.pos.x + keep0.x * this.topExitL, this.pos.z + keep0.z * this.topExitL)) && (!firm || this.topExitFirm)) {
         this.slideTopBlockedT = 0;
         return keep0;
       }
-      let fallback: { x: number; z: number; L: number } | null = null;
-      for (const c of cands) {
-        const x = this.pos.x + c.x * c.L, z = this.pos.z + c.z * c.L;
-        if (!fits(x, z)) continue;
-        if (footing(x, z)) { this.slideTopBlockedT = 0; return pick0({ x: c.x, z: c.z }, c.L); }
-        fallback ??= c;
+      const search = (among: typeof cands, wholly: boolean) => {
+        let fall: (typeof cands)[number] | null = null;
+        for (const c of among) {
+          const x = this.pos.x + c.x * c.L, z = this.pos.z + c.z * c.L;
+          if (!fits(x, z) || (wholly && !whole(x, z))) continue;
+          if (footing(x, z)) return c;
+          fall ??= c;
+        }
+        return fall;
+      };
+      let fallback = search(cands, false);
+      this.topExitFirm = firm;
+      if (firm || (broken && fallback && !whole(this.pos.x + fallback.x * fallback.L, this.pos.z + fallback.z * fallback.L))) {
+        // (the short ways last: a gap beside the top no wider than he is)
+        const short: typeof cands = [];
+        for (let ring = 0.05; ring < 0.5; ring += 0.05) for (let k = 0; k < 16; k++) short.push({ x: Math.sin(base + (k * Math.PI) / 8), z: Math.cos(base + (k * Math.PI) / 8), L: ring });
+        fallback = search(firm && sp > 0.5 ? cands.slice(1) : cands, true) ?? search(short, true) ?? fallback;
       }
       if (fallback) { this.slideTopBlockedT = 0; return pick0({ x: fallback.x, z: fallback.z }, fallback.L); }
       this.slideTopBlockedT += this.ctx.dt;
@@ -5356,6 +5383,7 @@ export class Motor implements MotorView {
       //  fall speed, never the payback, so it does not compound)
       if (debtV) this.topDebt += debtV * dt;
       this.touchedTop = true;
+      if (!this.topExitActive) this.topHeldFrom = { x: this.pos.x, z: this.pos.z };
       this.topExitActive = true;
       const realVy = this.vPre.y + debtV;
       if (realVy < 0) {
@@ -5387,6 +5415,7 @@ export class Motor implements MotorView {
     if (this.topExitActive && (c.grounded || !this.overAnyTop())) {
       this.topExitActive = false;
       this.topExitDir = null;
+      this.topHeldFrom = null;
     }
     if (!this.topExitActive) this.slideTopBlockedT = 0;
     this.grounded = c.grounded;
