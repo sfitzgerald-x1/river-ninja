@@ -1,4 +1,4 @@
-// THE SNARE (trial, HUNT_SNARE.on; the Mechanics Lead's design for the user's "punish simply running through the bamboo"):
+// THE SNARE (on as shipped, HUNT_SNARE.on; the Mechanics Lead's design for the user's "punish simply running through the bamboo"):
 // against a sprinter OFF the trails a striker due a telegraph strings a chain across his committed line; crossing it taut
 // at sprint pace on the ground, not rolling, feet below knee height, trips him (no damage); a jump, a roll, a stop or a
 // slower pace answers it; never on a trail; one a wave; the cut after a landed trip lands no sooner than 1.4 s after it.
@@ -9,7 +9,7 @@ import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import type { Action } from '../../core/contract';
 import { HUNT_SNARE, HuntGround } from './hunt';
-import { at, huntField, huntWorldReal } from './huntkit';
+import { at, huntField, huntWorldReal, traceOf } from './huntkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const BACKSTOP = 300_000;
@@ -180,7 +180,39 @@ describe('THE SNARE (trial): strung only against a sprinter off the trails; trip
     console.log(`[snare trail] snares ${o.snares}, trips ${o.trips}`);
     expect(o.snares).toBe(0);
   }, BACKSTOP);
-  it('the flag off: no chain, no trip (the hunt as before)', () => {
+  it('AS SHIPPED, nothing set: on, at 1 pip, one a wave — a sprinter off the trails meets a chain', () => {
+    expect({ on: HUNT_SNARE.on, damage: HUNT_SNARE.damage, rearm: HUNT_SNARE.rearm }).toEqual({ on: true, damage: 1, rearm: 0 });
+    const o = sprint('nododge', 20, 2);
+    console.log(`[snare shipped] snares ${o.snares}, trips ${o.trips}, pips ${o.pips}`);
+    expect(o.snares).toBeGreaterThan(0);
+  }, BACKSTOP);
+
+  it('A LEVEL WITH NO HUNT is unchanged by it: the same assassins as ordinary ambushers, every view and event identical with it on and off, no chain', () => {
+    const run = (on: boolean) => {
+      HUNT_SNARE.on = on;
+      const f = huntField();
+      delete f.level.hunts;
+      const w = huntWorldReal(f.level, at(20, 0, -95), 0, { activation: true }) as B;
+      w.player.health.hp = w.player.health.max = 1e6;
+      const frames: string[] = [];
+      for (let n = 0; n < 1200; n++) {
+        w.step(scriptedInput(['forward', 'sprint'], [], [], w.player.pos.z > 90 ? Math.PI : w.player.pos.z < -90 ? 0 : w.player.vel.z < 0 ? Math.PI : 0));
+        frames.push(traceOf(w.hunters));
+      }
+      const count = (t: string, q: (e: B) => boolean = () => true) => w.log.filter((e: B) => e.type === t && q(e.p)).length;
+      return { frames, log: JSON.stringify(w.log), chains: count('groundTell', (e) => e.kind === 'chain'), tells: count('enemyTelegraph'), hunts: count('hunt') };
+    };
+    const on = run(true), off = run(false);
+    console.log(`[snare no hunt] tells ${on.tells}, chains ${on.chains}, hunt events ${on.hunts}`);
+    expect(on.tells).toBeGreaterThan(0); // (the assassins did act)
+    expect(on.hunts).toBe(0);
+    expect(on.chains).toBe(0);
+    expect(on.frames).toEqual(off.frames);
+    expect(on.log).toBe(off.log);
+  }, BACKSTOP);
+
+  it('switched off (`&trip=0`): no chain, no trip (the hunt without it)', () => {
+    HUNT_SNARE.on = false;
     const o = sprint('nododge', 20, 2);
     console.log(`[snare off] snares ${o.snares}, trips ${o.trips}, pips ${o.pips}`);
     expect(o.snares).toBe(0);
