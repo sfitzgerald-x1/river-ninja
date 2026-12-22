@@ -6,15 +6,19 @@
 // Anything else (another seed, ?test, the dev server, a missing / bad asset, ?nocache) builds the level in place exactly
 // as before: the fallback is today's path, so the worst case is today's load time.
 import type { Level } from '../core/contract';
+import { STRETCH_OF, type StretchRecord } from '../world/stretch';
 import { levelOf } from './runSave';
 
 /** Asset format version: bump when the wrapper changes. */
-export const PREBUILT_FORMAT = 1;
+export const PREBUILT_FORMAT = 2;
 
-/** The wrapper written by the build: a header of counts checked after parsing, and the level. */
+/** The wrapper written by the build: a header of counts checked after parsing, the level, and its stretch record (null on a
+ *  level the stretch did not touch). The record lives beside the level in a WeakMap (`STRETCH_OF`), so JSON of the level
+ *  alone would drop it, and what maps old coordinates at run time (the crest pines) would read the level as unstretched. */
 export interface PrebuiltFile {
   format: number;
   counts: PrebuiltCounts;
+  stretch: StretchRecord | null;
   level: Level;
 }
 export interface PrebuiltCounts {
@@ -37,9 +41,10 @@ export function countsOf(level: Level): PrebuiltCounts {
   };
 }
 
-/** The file the build writes for `level` (the wrapper, as JSON). */
+/** The file the build writes for `level` (the wrapper, as JSON). `level` must come from the same module graph as this
+ *  file (`prebuiltBuild.ts`): another copy of `world/stretch` has its own `STRETCH_OF`, and its record is not found here. */
 export function prebuiltJson(level: Level): string {
-  const file: PrebuiltFile = { format: PREBUILT_FORMAT, counts: countsOf(level), level };
+  const file: PrebuiltFile = { format: PREBUILT_FORMAT, counts: countsOf(level), stretch: STRETCH_OF.get(level) ?? null, level };
   return JSON.stringify(file);
 }
 
@@ -89,8 +94,12 @@ export function parsePrebuilt(text: string): Level {
   for (const z of L.zones) if (!z || !isBox(z.box)) throw new Error('zone shape');
   for (const e of L.spawns.enemies) if (!e || !isNum(e.id) || !isVec(e.pos)) throw new Error('spawn shape');
   for (const fo of L.forts) if (!fo || !isBox(fo.bounds) || !isBox(fo.courtyard)) throw new Error('fort shape');
+  const sr = f.stretch;
+  if (sr === undefined) throw new Error('no stretch record');
+  if (sr !== null && (typeof sr !== 'object' || !isNum(sr.total) || !Array.isArray(sr.cuts) || !sr.cuts.length || !sr.cuts.every((c) => !!c && isNum(c.z) && isNum(c.dz)))) throw new Error('stretch record');
   const got = countsOf(L);
   for (const k of COUNT_KEYS) if (got[k] !== f.counts[k]) throw new Error(`${k}: ${got[k]} ≠ ${String(f.counts[k])}`);
+  if (sr) STRETCH_OF.set(L, sr);
   return L;
 }
 

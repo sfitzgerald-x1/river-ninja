@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, GameEvents, Level } from '../core/contract';
 import { EventBus } from '../core/events';
+import { BossPowers, type PowerPlayer } from './bossPowers';
 import { RunTracker } from './run';
 import {
   RunStore,
@@ -13,6 +14,7 @@ import {
   parseSave,
   resumePoseOf,
   persistableKilled,
+  provenWins,
   saveKey,
   serializeSave,
   type LockManagerLike,
@@ -508,6 +510,47 @@ describe('run save', () => {
     const gap = parseSave(serializeSave(sample({ bosses: 1, beaten: [{ fortId: 2, boss: 'dragonEmpress' }], rung: [1, 2] })), KEY)!;
     expect(gap.bosses).toBe(0);
     expect(gap.rung).toEqual([2]); // a bell can only be rung at a beaten fort
+  });
+
+  describe('what a loaded save has really won', () => {
+    const forts = [1, 2, 3, 4].map((id) => ({ id, bossSpawnId: 900 + id }));
+    const names = ['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun'];
+    const level = { forts, spawns: { enemies: names.map((boss, i) => ({ id: 901 + i, kind: 'shogun', boss })) } } as unknown as Level;
+    /** Loaded from storage as the game does it, and the abilities the player then has. */
+    const load = (beaten: unknown[], abilities: unknown = [], lv = level) => {
+      const save = provenWins(parseSave(JSON.stringify({ ...sample(), beaten, abilities }), KEY)!, lv);
+      const powers = new BossPowers(new EventBus<GameEvents>(), () => []);
+      powers.resume(save, {} as PowerPlayer);
+      return { beaten: save.beaten, bosses: save.bosses, abilities: powers.abilities() };
+    };
+
+    it('an old save with only the fort’s id, or a boss name nobody knows: the win, the count and the ability are his', () => {
+      const all = ['berserk', 'fire', 'phase'];
+      for (let n = 1; n <= 3; n++)
+        expect(load(forts.slice(0, n).map((f) => ({ fortId: f.id })))).toEqual({ beaten: names.slice(0, n).map((boss, i) => ({ fortId: i + 1, boss })), bosses: n, abilities: all.slice(0, n) });
+      expect(load([{ fortId: 1, boss: 'bandit king' }])).toEqual({ beaten: [{ fortId: 1, boss: 'banditKing' }], bosses: 1, abilities: ['berserk'] });
+    });
+
+    it('a name that disagrees with its fort loses to the fort', () => {
+      expect(load([{ fortId: 1, boss: 'hollowRonin' }], ['phase'])).toEqual({ beaten: [{ fortId: 1, boss: 'banditKing' }], bosses: 1, abilities: ['berserk'] });
+    });
+
+    it('a stored ability without its boss beaten gives nothing; a damaged list loses nothing', () => {
+      expect(load([], ['phase'])).toEqual({ beaten: [], bosses: 0, abilities: [] });
+      expect(load([{ fortId: 1, boss: 'banditKing' }], 'x')).toEqual({ beaten: [{ fortId: 1, boss: 'banditKing' }], bosses: 1, abilities: ['berserk'] });
+    });
+
+    it('a closed arena, an unknown fort and a fort listed twice win nothing', () => {
+      const closed = { ...level, forts: [forts[0], { id: 2, bossSpawnId: -1 }], spawns: { enemies: level.spawns.enemies.slice(0, 1) } } as unknown as Level;
+      expect(load([{ fortId: 2 }, { fortId: 2, boss: 'dragonEmpress' }, { fortId: 77, boss: 'hollowRonin' }], ['fire'], closed)).toEqual({ beaten: [], bosses: 0, abilities: [] });
+      expect(load([{ fortId: 1 }, { fortId: 1 }]).beaten).toHaveLength(1);
+    });
+  });
+
+  it('a save without `rung`, or with a damaged one, still loads', () => {
+    const { rung: _gone, ...without } = sample();
+    expect(parseSave(JSON.stringify(without), KEY)).toMatchObject({ rung: [], time: sample().time });
+    expect(parseSave(JSON.stringify({ ...sample(), rung: 'x' }), KEY)?.rung).toEqual([]);
   });
 
   it('killed spawn ids are filtered on restore; a beaten fort loses its whole group and its seal', () => {
