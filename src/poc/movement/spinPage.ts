@@ -21,7 +21,7 @@ import { AirPeak, BANK, BANKS, BEST, PICTURE, RULES, scriptInput, scriptStart, s
 const params = new URLSearchParams(location.search);
 const picture = params.get('picture') === '1';
 const stage = createStage();
-const level = spinLevel();
+const level = spinLevel(!picture);
 const ground = new GreyboxWorld();
 ground.init(level, stage.scene, stage.renderer);
 const chars = new InkCharacterRenderer();
@@ -213,10 +213,12 @@ function drawPicture(): void {
   const eye = { x: 0, y: 2.35, z: -27 };
   stage.camera.fov = 28.5;
   let settle = 0;
+  // (several steps a frame: a headless renderer draws about one frame a second)
+  const STEPS = 5;
   const frame = () => {
     const ready = modelsReady();
     let running = false;
-    if (ready) for (const c of cols) if (c.t <= c.topAt) {
+    if (ready) for (let n = 0; n < STEPS; n++) for (const c of cols) if (c.t <= c.topAt) {
       c.sim.step(scriptInput(c.script, c.t, c.player, Math.PI), FIXED_DT);
       c.t++;
       c.path.push(c.player.pos.y);
@@ -281,7 +283,7 @@ function drawPicture(): void {
       c.keys.forEach((k, n) => ctx.fillText(`${n + 1}. ${k}`, left, panelY + 106 + n * 25));
     }
     label(ctx, 'How high the sword spin lifts him, as the game is today', 24, 40, '700 26px system-ui, sans-serif');
-    if (settle === 40) document.title = 'picture ready';
+    if (settle === 4) console.log(`picture ready: ${cols.map((c) => c.player.pos.y.toFixed(2)).join(', ')}`);
     requestAnimationFrame(frame);
   };
   frame();
