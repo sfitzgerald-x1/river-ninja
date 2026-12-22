@@ -80,7 +80,7 @@ class Stroke {
 
 export class WalkingPaths {
   private readonly strokes: Stroke[]=[];
-  constructor(paths?: readonly LevelPath[],solids:readonly Solid[]=[],private readonly hunt?:Hunt) {
+  constructor(paths?: readonly LevelPath[],solids:readonly Solid[]=[],private readonly hunt?:Pick<Hunt,'trails'|'clearings'>) {
     if (!paths) return;
     // A forest crossing is 'boards' from node to node, far past its deck.
     // Tread the ground up to the planks; texture() clips the built deck.

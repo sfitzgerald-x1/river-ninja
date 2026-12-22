@@ -1,8 +1,8 @@
 import * as T from 'three';
-import type { CharacterView, Hunt, Level } from '../../core/contract';
+import type { CharacterView, Level } from '../../core/contract';
 import { Rng, type Box3 } from '../../core/math';
 import { forestScarf, forestWeather } from '../ink/forest';
-import { huntWeather } from './forestFloor';
+import { type ForestFloor, huntWeather } from './forestFloor';
 import { CaneMotion } from './caneMotion';
 
 // A hooked brush and a second, dry stroke of snow deposited on top.
@@ -122,7 +122,7 @@ void main(){
   #include <colorspace_fragment>
 }`;
 
-export function forestCanes(level:Level, hunt:Hunt, roots:Float32Array,
+export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
   scene:T.Scene, group:T.Group, cover:readonly Box3[]) {
   const motion=new CaneMotion(roots);
   const rows=new T.InstancedBufferAttribute(roots,4), chest=new T.Vector3(), silk=new T.Vector4();

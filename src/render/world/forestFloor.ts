@@ -7,8 +7,13 @@ import type { WalkingPaths } from './paths';
 
 // All records, including prebuilt levels, are already stretched.
 type Disc = { pos: Vec3; radius: number; island?: number };
-export function huntFloor(level: Level) {
-  return level.hunts?.find(h => h.bounds.length >= 3 && h.trails.length);
+// Share one snow texture and one instanced stand, but never join polygons:
+// a cutting between two hunts is open ground, not part of their union.
+export type ForestFloor = Hunt | (Pick<Hunt,'trails'|'clearings'|'glades'> & {plots:Hunt[]});
+export function huntFloor(level: Level):ForestFloor|undefined {
+  const plots=level.hunts?.filter(h => h.bounds.length >= 3 && h.trails.length);
+  if(!plots || plots.length<2) return plots?.[0];
+  return {plots,trails:plots.flatMap(h=>h.trails),clearings:plots.flatMap(h=>h.clearings??[]),glades:plots.flatMap(h=>h.glades??[])};
 }
 
 function inside(poly:Hunt['bounds'], x:number, z:number) {
@@ -28,7 +33,15 @@ function limits({bounds}:Hunt) {
 
 /** Near eaves and bridges hand the whole flake volume back to the stock
  * roof-masked snow before it reaches cover. Keep the exchange gradual. */
-export function huntWeather(hunt:Hunt, cover:readonly Box3[], level:Level) {
+export function huntWeather(hunt:ForestFloor, cover:readonly Box3[], level:Level):{weight:number;sample(player:Vec3|undefined,camera:T.Camera):number} {
+  if('plots' in hunt) {
+    const regions=hunt.plots.map(h=>huntWeather(h,cover,level));
+    return {weight:0,sample(player,camera) {
+      let weight=0;
+      for(const region of regions) weight=Math.max(weight,region.sample(player,camera));
+      return weight;
+    }};
+  }
   const {x0,x1,z0,z1}=limits(hunt), poly=hunt.bounds;
   const near=({min,max}:Box3)=>max.x>=x0-24 && min.x<=x1+24 && max.z>=z0-24 && min.z<=z1+24;
   const roofs=cover.filter(near);
@@ -96,8 +109,17 @@ function trailDensity(level:Level,hunt:Hunt) {
  * the same cells. A running fractional remainder crosses plot boundaries,
  * so a ragged verge isn't rounded down on every row. The most two adjacent
  * candidates can approach each other is 1 - 2*.33 = .34 m. */
-export function plantFloor(level:Level, hunt:Hunt, terrain:Heightfield, paths:WalkingPaths) {
-  const {x0,x1,z0,z1}=limits(hunt), rng=new Rng(30517);
+export function plantFloor(level:Level, hunt:ForestFloor, terrain:Heightfield, paths:WalkingPaths):{area:number;roots:Float32Array} {
+  if('plots' in hunt) {
+    const stands=hunt.plots.map(h=>plantFloor(level,h,terrain,paths));
+    const roots=new Float32Array(stands.reduce((n,s)=>n+s.roots.length,0));
+    let area=0,offset=0;
+    for(const stand of stands) {
+      roots.set(stand.roots,offset); offset+=stand.roots.length; area+=stand.area;
+    }
+    return {area,roots};
+  }
+  const {x0,x1,z0,z1}=limits(hunt), bounds=hunt.bounds, rng=new Rng(30517);
   const rows:number[]=[], trail=paths.localMask(.15);
   // No shaft (half width .115) leans over the way. Keep the root, and turn
   // the few that would: density and every other cane are untouched.
@@ -132,7 +154,7 @@ export function plantFloor(level:Level, hunt:Hunt, terrain:Heightfield, paths:Wa
     const rivers=water.filter(b=>b.right>=px && b.left<=endX && b.north>=pz && b.south<=endZ);
     const density=densityAt(px,pz,endX,endZ);
     function weight(x:number,z:number) {
-      if(!inside(hunt.bounds,x,z) || !terrain.inside(x,z)) return 0;
+      if(!inside(bounds,x,z) || !terrain.inside(x,z)) return 0;
       let island=false;
       for(const {pos,radius,island:r} of clear) {
         const d=(pos.x-x)**2+(pos.z-z)**2;
