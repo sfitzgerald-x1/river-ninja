@@ -1,4 +1,4 @@
-import { MeshDepthMaterial, Vector3, type Material, type Object3D } from 'three';
+import { MeshDepthMaterial, Vector3, Vector4, type Material, type Object3D } from 'three';
 import { forestReach } from './range';
 
 // Metres from the camera, not from the player or the centre of a tile.
@@ -18,17 +18,47 @@ const screenDoor = `
     return (ranks[pixel.x][pixel.y]+.5)/16.;
   }`;
 
+// The fragment position is after the trunk's fluting / branch morph. Open
+// just that part of the tree, not its whole height or neighbouring forks.
+// Reuse the colour shader's position; no new varyings or instance streams.
+const treeDoor = `
+  uniform vec4 groveChest;
+  float treeCoverage(vec3 ray) {
+    vec3 toBody=groveChest.xyz-cameraPosition;
+    float reach2=dot(toBody,toBody);
+    float forward=dot(ray,toBody);
+    if (forward>=reach2 || reach2<.001) return 1.;
+    float t=clamp(forward/reach2,0.,1.);
+    vec3 gap=ray-t*toBody;
+    // Open from the lens towards shoulders and a fighter at arm's length.
+    // Stop at the player's ground plane, even looking steeply downhill.
+    float side=length(toBody.xz);
+    float left=(reach2-forward)*inversesqrt(reach2);
+    if (side>.1) left=min(left,side-dot(ray.xz,toBody.xz)/side);
+    float width=mix(.44,1.22,t);
+    gap.y*=.77;
+    float cut=1.-smoothstep(width,width+.48,length(gap));
+    float lens=1.-smoothstep(.72,1.35,length(ray));
+    return 1.-max(lens,cut)*smoothstep(0.,min(.32,.38*sqrt(reach2)),left);
+  }`;
+
 /** Attach once at build time. No instance uploads for the fade.
  * Detail uses the stand's 3D radius; the outer forest uses the CPU's XZ cylinder.
  * Survey cameras keep the full forest, but still transition to silhouette cards. */
 export class FoliageFade {
   readonly survey = { value: false };
+  readonly chest = { value: new Vector4(0,0,0,0) };
   // cameraPosition in the depth pass is the light, not the viewer.
   private readonly brushEye = { value: new Vector3() };
   readonly beforeBrushShadow: Object3D['onBeforeShadow'] = (_renderer, _scene, view) => {
     this.brushEye.value.setFromMatrixPosition(view.matrixWorld);
   };
   constructor(readonly horizon: number = HORIZON.ascent) {}
+
+  bindTree(material: Material, far = forestReach) {
+    material.defines = { ...material.defines, INK_TREE_DOOR: 1 };
+    this.bind(material,far);
+  }
 
   bind(material: Material, far = forestReach, card = false, brush = false) {
     const compile = material.onBeforeCompile;
@@ -75,7 +105,18 @@ export class FoliageFade {
           transformed=mix(brushDetail.xyz,transformed,span*vGroveBand.x);`);
         return;
       }
-      shader.fragmentShader = screenDoor + '\n' + shader.fragmentShader.replace(shaderMain, `$&
+      const tree=material.defines?.INK_TREE_DOOR;
+      if(tree) shader.uniforms.groveChest=this.chest;
+      shader.fragmentShader = screenDoor + (tree ? treeDoor : '') + '\n' + shader.fragmentShader.replace(shaderMain, `$&
+        #ifdef INK_TREE_DOOR
+          // Finish 6 is hardwood/conifer; 7 is bamboo. The welded wash
+          // also shades props, so never punch through the rest of it.
+          #ifdef WELDED
+            if (groveChest.w>0. && abs(finish-6.)<.5 && treeCoverage(p-cameraPosition)<groveThreshold()) discard;
+          #else
+            if (groveChest.w>0. && treeCoverage(-vViewPosition*mat3(viewMatrix))<groveThreshold()) discard;
+          #endif
+        #endif
         #ifdef INK_HORIZON_CARD
           float rank = groveThreshold();
           if (rank <= vGroveBand.x || rank > vGroveBand.y) discard;

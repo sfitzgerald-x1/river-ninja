@@ -480,7 +480,7 @@ export class Grove {
     if (!this.stands.size) return;
     // Fallback pines and cedars share a brush with grass, but not its shader
     // in a snow level. One owner per stamp; the whole grove retires together.
-    const surface=(kind:Plant)=>kind==='bamboo' ? 'bamboo' :
+    const surface=(kind:Plant)=>kind==='bamboo'||kind==='thicket' ? kind :
       small(kind) ? winter&&kind==='sasa' ? 'frostedCover' : 'cover' :
       winter && (kind==='pine'||kind==='cedar') ? 'needles' :
       kind==='blossom'||maple(kind) ? 'blossom' : 'green';
@@ -513,7 +513,8 @@ export class Grove {
         }
         material.alphaTest = .15;
         material.shadowSide = T.DoubleSide;
-        this.fade.bind(material, stand.farRadius,false,brush(stand.kind));
+        if(key==='green'||key==='blossom'||key==='needles') this.fade.bindTree(material,stand.farRadius);
+        else this.fade.bind(material, stand.farRadius,false,brush(stand.kind));
         materials.set(materialKey, material);
       }
       const meshes=stand.build(materials.get(materialKey)!, templates, terrain,occlusion);
@@ -584,6 +585,17 @@ export class Grove {
       if (this.springs.nearby[i].update(actors,dt,simDt)) bending = true;
     }
     const survey=surveyView(eye,camera?.userData.overview);
+    // Track the runner even on frames which reuse the last visibility list.
+    const chest=this.fade.chest.value;
+    chest.w=0;
+    if(!survey && camera) for(let i=0;i<actors.length;i++) {
+      const actor=actors[i];
+      if(actor.kind!=='player') continue;
+      const p=actor.pos;
+      chest.set(p.x,p.y+actor.height*.60,p.z,1); // same target as Sight
+      if((chest.x-eye.x)**2+(chest.y-eye.y)**2+(chest.z-eye.z)**2>256) chest.w=0;
+      break;
+    }
     const moved = survey!==this.fade.survey.value || this.eye.distanceToSquared(eye) >= 1;
     this.fade.survey.value=survey;
     // A motionless camera can still see a runner or a recovering stalk.

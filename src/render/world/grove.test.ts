@@ -25,6 +25,13 @@ it.each(['cedar','pine','maple','summer','blossom','bamboo'])('pairs all %s stud
   const grove=new Grove(level);
   expect(grove.stems.length).toBe(solids.length);
   expect(grove.trees.some(tree=>tree.scenery)).toBe(false);
+  const crowns=grove.meshes.filter(m=>m.name.startsWith(`${kind}-`) && m.name.endsWith('-near'));
+  expect(crowns.length).toBeGreaterThan(0);
+  for(const m of crowns) {
+    const material=m.material as T.Material;
+    expect(!!material.defines?.INK_TREE_DOOR).toBe(kind!=='bamboo');
+    expect(m.customDepthMaterial?.defines?.INK_TREE_DOOR).toBeUndefined();
+  }
   if(kind==='blossom') expect(level.decor.filter(d=>d.kind==='maple')).toHaveLength(0);
   if(kind==='summer') {
     expect(grove.trees.filter(t=>t.kind==='summer' && t.stem.forked).length).toBeGreaterThan(50);
@@ -191,6 +198,29 @@ it.each(['5 m relief', 'raised solid', 'broken slope'])('roots each stealth blad
   release(grove);
 });
 
+it('tracks a moving player without re-packing trees and clears survey / absent actors',()=>{
+  const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
+  level.decor=[{kind:'pine',id:1,yaw:0,scale:1,pos:{x:0,y:0,z:2},seed:1}];
+  const grove=new Grove(level),camera=new T.PerspectiveCamera(60,16/9,.1,150);
+  const player={kind:'player',height:1.8,pos:{x:0,y:0,z:0}} as import('../../core/contract').CharacterView;
+  camera.position.set(0,2,5);
+  grove.update(camera,0,[player]);
+  const versions=()=>grove.meshes.map(m=>m.instanceMatrix.version),before=versions();
+  const chest=grove.fade.chest.value;
+  expect(chest.toArray()).toEqual([0,1.08,0,1]);
+  player.pos.x=.45;
+  expect(grove.update(camera,0,[player])).toBe(false);
+  expect(chest.x).toBe(.45);
+  expect(versions()).toEqual(before);
+  grove.update(camera);
+  expect(chest.w).toBe(0);
+  camera.userData.overview=true;grove.update(camera,0,[player]);
+  expect(chest.w).toBe(0);
+  camera.userData.overview=false;player.pos.z=40;grove.update(camera,0,[player]);
+  expect(chest.w).toBe(0);
+  release(grove);
+});
+
 it('folds the last 105 bush shadow triangles from the portrait eye before the 96 m cutoff',()=>{
   const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
   level.decor=[{kind:'grass',tag:'bush',id:1,yaw:0,scale:1,pos:{x:0,y:0,z:0},seed:1}];
@@ -223,7 +253,14 @@ it('folds the last 105 bush shadow triangles from the portrait eye before the 96
     shadow();
     expect(eye.value.z).toBe(distance);
   }
-  // A second view need not run simulation or re-pack instances.
+  // Keep the caster live in both views. The second eye doesn't need to
+  // rerun simulation or re-pack instances to move the shadow fold.
+  camera.position.z=87;
+  grove.update(camera);
+  expect(base.count).toBe(1);
+  camera.updateMatrixWorld();
+  shadow();
+  expect(eye.value.z).toBe(87);
   camera.position.z=12;
   camera.updateMatrixWorld();
   shadow();
