@@ -1,8 +1,9 @@
 name: CI
 # Every PR and every main commit: types, build and the fast tests. A PR also runs the slow tests (scripts/slow-tests.tsv, read by
-# scripts/test-suites.mjs) that it changes or whose watched files it changes, critical ones first, as far as they fit on three
-# machines. The plan step names those that don't fit (DEFERRED): they are not run here, and don't fail the check. The whole slow
-# roster runs in nightly.yml.
+# scripts/test-suites.mjs) that it changes or whose watched files it changes. The critical ones ("pr", "pr-long") all run, on up
+# to six machines; if they can't fit, the plan step fails and so does the check. The "nightly" ones get the room that is left on
+# three machines: the plan step names those that don't fit (DEFERRED), they are not run here, and don't fail the check. The whole
+# slow roster runs in nightly.yml.
 on:
   pull_request:
   push:
@@ -59,7 +60,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run test:fast -- --shard=${{ matrix.shard }}/3 --budget
+      - run: npm run test:fast -- --shard=${{ matrix.shard }}/3 --budget # shard 1 also checks the critical rows' watched paths
   slow:
     name: slow tests ${{ matrix.shard }}
     needs: [types-build]
@@ -68,6 +69,7 @@ jobs:
     timeout-minutes: ${{ matrix.extended && 50 || 15 }}
     strategy:
       fail-fast: false
+      max-parallel: 6
       matrix:
         include: ${{ fromJSON(needs.types-build.outputs.slow-plan) }} # [{ shard, normal, extended }]
     steps:
@@ -108,11 +110,11 @@ jobs:
             '[]') expected=skipped ;;
             *)
               expected=success
-              # exactly one JSON value: 1 to 3 jobs, shards 1, 2, 3, every one with work, at most one extended, and as many
+              # exactly one JSON value: 1 to 6 jobs, shards 1, 2, 3..., every one with work, at most one extended, and as many
               # regular jobs as their denominator says
               jq -es '
                 length == 1 and (.[0] |
-                  type == "array" and length >= 1 and length <= 3
+                  type == "array" and length >= 1 and length <= 6
                   and [.[].shard] == [range(1; length + 1)]
                   and all(.[]; (.extended | type) == "boolean" and (.normal != 0 or .extended))
                   and ([.[] | select(.extended)] | length) <= 1

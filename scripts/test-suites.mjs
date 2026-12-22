@@ -4,22 +4,26 @@
 //   node scripts/test-suites.mjs fast [--shard=N/M] [--budget] [exact test paths]
 //   node scripts/test-suites.mjs slow [--shard=N/M] [exact test paths]     the whole roster, whatever changed
 //   node scripts/test-suites.mjs pr   [--shard=N/M]                        the "pr" and "nightly" rows this pull request touches,
-//                                                                          as far as they fit (see packPr)
+//                                                                          every "pr" one, "nightly" as far as they fit (packPr)
 //   node scripts/test-suites.mjs pr-long                                   the "pr-long" row, if this pull request touches it
 //   node scripts/test-suites.mjs plan-pr                                   prints the CI jobs for both as JSON (see planPr), and
-//                                                                          on stderr the rows that don't fit
-//   all but plan-pr also take --list (print the paths, run nothing) and --maxWorkers=N
+//                                                                          on stderr the "nightly" rows that don't fit; fails
+//                                                                          if a "pr" row doesn't
+//   node scripts/test-suites.mjs guards                                    checks that the "pr" and "pr-long" rows watch what their
+//                                                                          tests import (fast does it too, on its first shard)
+//   all but plan-pr and guards also take --list (print the paths, run nothing) and --maxWorkers=N
 //
 // The pr commands need HEAD to be GitHub's merge commit of the pull request, fetched with its parents (fetch-depth: 2).
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, lstatSync, readFileSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const MANIFEST = 'scripts/slow-tests.tsv';
 const BUDGET_MS = 30_000; // per fast test file, with --budget
-const MAX_PR_SHARDS = 3;
+const MAX_PR_JOBS = 3; // the slow machines of a pull request...
+const MAX_CRITICAL_JOBS = 6; // ...and as many as this when its "pr" and "pr-long" tests need them
 // What a regular PR shard is filled to, in the roster's seconds. A machine gets through about 2.7 of them per second, so this
 // is about 12 of the 15 minutes that ci.yml allows.
 const PR_SHARD_SECONDS = 1900;
@@ -67,17 +71,77 @@ function loadManifest() {
   return entries;
 }
 
+/** Whether this watched path is a folder that covers the file. Tests and Markdown below a folder count only by their exact path. */
+const folderCovers = (guard, file) =>
+  guard.endsWith('/') && file.startsWith(guard) && !file.endsWith('.test.ts') && !file.endsWith('.md');
+
 /**
  * How strongly a pull request asks for a slow test, 0 first; undefined = not at all. A watched file that changed itself counts
- * before a watched folder with a change somewhere below it, and every critical test before the nightly ones.
+ * before a watched folder with a change somewhere below it. Only the nightly tests compete by it: the critical ones all run.
  */
-function priorityOf({ test, guards, tier }, changed) {
+function priorityOf({ test, guards }, changed) {
   if (changed.includes(test)) return 0;
-  const nightly = tier === 'nightly' ? 2 : 0;
-  if (guards.some((guard) => changed.includes(guard))) return 1 + nightly;
-  if (guards.some((guard) => guard.endsWith('/') && changed.some((file) =>
-    file.startsWith(guard) && !file.endsWith('.test.ts') && !file.endsWith('.md')))) return 2 + nightly;
+  if (guards.some((guard) => changed.includes(guard))) return 1;
+  if (guards.some((guard) => changed.some((file) => folderCovers(guard, file)))) return 2;
   return undefined;
+}
+
+/**
+ * Fails when a critical test ("pr", "pr-long") imports a file below src/ that its row doesn't watch: a change to that file
+ * wouldn't run the test on the pull request. Only the test's own imports count, of any form with a literal path: import, export
+ * from, import(), type imports and Vite's import.meta.glob, where a wildcard stands for its whole folder.
+ */
+async function checkGuards(manifest) {
+  const { default: ts } = await import('typescript');
+  const { config, error } = ts.readConfigFile(resolve(ROOT, 'tsconfig.json'), ts.sys.readFile);
+  if (error) throw new Error(`tsconfig.json: ${ts.flattenDiagnosticMessageText(error.messageText, ' ')}`);
+  const { options } = ts.convertCompilerOptionsFromJson(config.compilerOptions, ROOT);
+
+  const importsOf = (test) => {
+    const source = ts.createSourceFile(test, readFileSync(resolve(ROOT, test), 'utf8'), ts.ScriptTarget.Latest);
+    const found = [];
+    const visit = (node) => {
+      if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) found.push(node.moduleSpecifier);
+      else if (ts.isImportTypeNode(node)) found.push(node.argument.literal);
+      else if (ts.isExternalModuleReference(node)) found.push(node.expression);
+      else if (ts.isCallExpression(node)) {
+        const [first] = node.arguments;
+        if (node.expression.kind === ts.SyntaxKind.ImportKeyword) found.push(first);
+        else if (first && node.expression.getText(source) === 'import.meta.glob') {
+          found.push(...(ts.isArrayLiteralExpression(first) ? first.elements : [first]));
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    return new Set(found.filter((node) => node && ts.isStringLiteralLike(node)).map(({ text }) => text));
+  };
+  /** The repository path an import names (a folder, with its "/", for a wildcard), or undefined if it finds nothing. */
+  const pathOfImport = (name, test) => {
+    const local = /^\.{0,2}\//.test(name); // ./ and ../, or / for Vite's root
+    const [plain] = name.split('?'); // without ?raw and the like
+    const path = name.startsWith('/') ? plain.slice(1) : relative(ROOT, resolve(ROOT, dirname(test), plain));
+    if (local && path.includes('*')) return path.replace(/[^/]*\*.*$/, '');
+    if (local && stat(path)?.isFile()) return path; // spelled in full, such as a .json file
+    const { resolvedModule } = ts.resolveModuleName(plain, resolve(ROOT, test), options, ts.sys);
+    return resolvedModule && relative(ROOT, resolvedModule.resolvedFileName);
+  };
+
+  const problems = [];
+  const critical = manifest.filter(({ tier }) => tier !== 'nightly');
+  for (const { test, guards } of critical) {
+    for (const name of importsOf(test)) {
+      if (name.startsWith('!')) continue; // what a glob leaves out
+      const path = pathOfImport(name, test)?.replaceAll('\\', '/');
+      if (path === undefined && /^[./]/.test(name)) problems.push(`${test} imports ${name}, which can't be found`);
+      if (!path?.startsWith('src/') || path === test) continue; // a package, or not game code
+      if (!guards.some((guard) => guard === path || folderCovers(guard, path))) {
+        problems.push(`${test} imports ${path}, which its row in ${MANIFEST} doesn't watch`);
+      }
+    }
+  }
+  if (problems.length) throw new Error(problems.join('\n'));
+  log(`the ${critical.length} critical slow tests watch every src/ file they import`);
 }
 
 /** The candidates: every entry whose own file or watched paths differ between the target branch and the pull request's merge. */
@@ -95,57 +159,88 @@ function selectForPr(entries) {
   return selected;
 }
 
+const emptyShards = (count) => Array.from({ length: count }, () => ({ seconds: 0, tests: [] }));
+
+/** Deals the entries out, in their order, to shards of PR_SHARD_SECONDS (over that only alone). Returns those that fit nowhere. */
+function fillShards(shards, entries) {
+  return entries.filter((entry) => {
+    const open = shards.filter(({ seconds }) => !seconds || seconds + entry.seconds <= PR_SHARD_SECONDS);
+    if (open.length) addToLightest(open, entry);
+    return !open.length;
+  });
+}
+
 /**
- * The regular (not pr-long) candidates packed into shards of PR_SHARD_SECONDS: { shards: [{ seconds, tests }], deferred }.
- * Both plan-pr and pr call this, so they agree. It takes as few shards as the total needs, and more, up to MAX_PR_SHARDS,
- * only while something doesn't fit. No shard is empty. `deferred` holds the entries that fit nowhere.
+ * The regular (not pr-long) candidates packed into shards: { shards: [{ seconds, tests }], deferred }. Both plan-pr and pr call
+ * this, so they agree. No shard is empty.
+ * The critical tests are packed first and by themselves, into as few shards as hold them all. If MAX_CRITICAL_JOBS don't, it
+ * throws. The nightly ones then get the room that is left, and more shards only while the pull request, with its pr-long test,
+ * stays within MAX_PR_JOBS. `deferred` holds those that fit nowhere: never a critical one.
  */
 function packPr(selected) {
-  const queue = selected
-    .filter(({ tier }) => tier !== 'pr-long')
-    .sort((a, b) => a.priority - b.priority || b.seconds - a.seconds || byName(a.test, b.test));
+  const bySize = (a, b) => b.seconds - a.seconds || byName(a.test, b.test);
+  const critical = selected.filter(({ tier }) => tier === 'pr').sort(bySize);
+  const optional = selected.filter(({ tier }) => tier === 'nightly').sort((a, b) => a.priority - b.priority || bySize(a, b));
   // a test over the budget only fits an empty shard: seat the first such test before the others, or it could never run
-  const big = queue.findIndex(({ seconds }) => seconds > PR_SHARD_SECONDS);
-  if (big > 0) queue.unshift(...queue.splice(big, 1));
+  const big = optional.findIndex(({ seconds }) => seconds > PR_SHARD_SECONDS);
+  if (big > 0) optional.unshift(...optional.splice(big, 1));
 
-  const most = Math.min(MAX_PR_SHARDS, queue.length);
-  const total = queue.reduce((sum, { seconds }) => sum + seconds, 0);
-  for (let count = Math.min(most, Math.ceil(total / PR_SHARD_SECONDS)); ; count++) {
-    const shards = Array.from({ length: count }, () => ({ seconds: 0, tests: [] }));
-    const deferred = [];
-    for (const entry of queue) {
-      const open = shards.filter(({ seconds }) => !seconds || seconds + entry.seconds <= PR_SHARD_SECONDS);
-      if (open.length) addToLightest(open, entry);
-      else deferred.push(entry);
+  let base = [];
+  for (let left = fillShards(base, critical); left.length; left = fillShards(base, critical)) {
+    if (base.length === MAX_CRITICAL_JOBS) {
+      throw new Error([
+        `${left.length} critical slow test file(s) don't fit on ${MAX_CRITICAL_JOBS} machines of ${PR_SHARD_SECONDS} s: split the pull request, or make them faster`,
+        ...left.map(({ test, seconds }) => `NOT PLANNED ${test} (${seconds} s)`),
+      ].join('\n'));
     }
+    base = emptyShards(base.length + 1);
+  }
+
+  const long = selected.some(({ tier }) => tier === 'pr-long') ? 1 : 0;
+  const most = Math.max(base.length, MAX_PR_JOBS - long);
+  for (let count = base.length; ; count++) {
+    const shards = [...structuredClone(base), ...emptyShards(count - base.length)];
+    const deferred = fillShards(shards, optional);
     if (!deferred.length || count === most) return { shards, deferred };
   }
 }
 
 /**
  * The CI jobs of a pull request: [{ shard, normal, extended }]. A job runs `pr --shard=<shard>/<normal>` unless normal is 0,
- * and `pr-long` if extended. The pr-long test gets a machine of its own only while that keeps within MAX_PR_SHARDS.
+ * and `pr-long` if extended. The pr-long test gets a machine of its own, or follows the last shard if all are taken.
  */
 function planPr(normal, extended) {
   const jobs = Array.from({ length: normal }, (_, i) => ({ shard: i + 1, normal, extended: false }));
   if (extended) {
-    if (normal < MAX_PR_SHARDS) jobs.push({ shard: normal + 1, normal: 0, extended: true });
+    if (normal < MAX_CRITICAL_JOBS) jobs.push({ shard: normal + 1, normal: 0, extended: true });
     else jobs[normal - 1].extended = true;
   }
   return jobs;
 }
 
-/** Names every candidate that this pull request won't run: in the log, and on the run's summary page. Never on stdout. */
+/** Lists test files on the run's summary page, if there is one. */
+function summarize(heading, intro, items) {
+  if (!process.env.GITHUB_STEP_SUMMARY) return;
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${heading}\n\n${intro}:\n\n${items.map((item) => `- ${item}\n`).join('')}\n`);
+}
+
+/** Names every nightly candidate that this pull request won't run: in the log, and on the run's summary page. Never on stdout. */
 function reportDeferred(deferred) {
   if (!deferred.length) return;
   const title = `${deferred.length} slow test file(s) match this pull request but don't fit its machines; run them on demand`;
   log(`DEFERRED ${title}:`);
   for (const { test, seconds } of deferred) log(`DEFERRED ${test} (${seconds} s)`);
   if (process.env.GITHUB_ACTIONS === 'true') console.error(`::warning title=Slow tests deferred::${title} (listed in the log)`);
-  if (process.env.GITHUB_STEP_SUMMARY) {
-    const rows = deferred.map(({ test, seconds }) => `- \`${test}\` (${seconds} s)\n`).join('');
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Slow tests deferred\n\n${title}:\n\n${rows}`);
-  }
+  summarize('Slow tests deferred', title, deferred.map(({ test, seconds }) => `\`${test}\` (${seconds} s)`));
+}
+
+/** Names every file that passed without running a test. That isn't a failure (long-form tests skip themselves), nor a proof. */
+function reportIdle(idle) {
+  if (!idle.length) return;
+  const title = `${idle.length} test file(s) ran no test, as all of theirs are skipped: they prove nothing here`;
+  log(`NOTHING RAN ${title}:`);
+  for (const path of idle) log(`NOTHING RAN in ${path}`);
+  summarize('Test files in which nothing ran', title, idle.map((path) => `\`${path}\``));
 }
 
 /** Fast files: sorted, dealt out in turn. */
@@ -159,7 +254,7 @@ function addToLightest(shards, { test, seconds }) {
 
 /** Slow files: largest first, each to the shard with the least work so far. */
 function balanceShard(entries, { index, count }) {
-  const shards = Array.from({ length: count }, () => ({ seconds: 0, tests: [] }));
+  const shards = emptyShards(count);
   for (const entry of [...entries].sort((a, b) => b.seconds - a.seconds || byName(a.test, b.test))) addToLightest(shards, entry);
   return shards[index - 1].tests;
 }
@@ -176,6 +271,7 @@ async function run(vitest, specs, budget) {
   await vitest.standalone(); // initializes the reporters
   const { unhandledErrors } = await vitest.runTestSpecifications(specs);
   const problems = [];
+  const idle = [];
   if (unhandledErrors.length) problems.push(`${unhandledErrors.length} unhandled error(s), printed above`);
   for (const spec of specs) {
     const path = pathOf(vitest, spec);
@@ -186,13 +282,18 @@ async function run(vitest, specs, budget) {
     }
     const state = module.state();
     if (!module.ok() || (state !== 'passed' && state !== 'skipped')) problems.push(`${path}: ${state}`);
+    // not `state`: a file whose tests skip themselves while running counts as passed
+    else if (![...module.children.allTests()].some((test) => test.result().state === 'passed')) idle.push(path);
     // `duration` starts after the import, so the three don't overlap; collect holds the level builds done at import
     const { setupDuration, collectDuration, duration } = module.diagnostic();
     const ms = setupDuration + collectDuration + duration;
     if (budget && ms > BUDGET_MS) {
       problems.push(`${path}: took ${Math.ceil(ms)} ms, over the ${BUDGET_MS} ms budget of a fast test file`);
+    } else if (budget && ms >= 20_000) {
+      log(`NEAR BUDGET ${path}: took ${Math.ceil(ms)} ms out of ${BUDGET_MS} ms`);
     }
   }
+  reportIdle(idle);
   if (problems.length) throw new Error(problems.join('\n'));
 }
 
@@ -209,10 +310,10 @@ async function main() {
     },
   });
   const [command, ...only] = positionals;
-  if (!['fast', 'slow', 'pr', 'pr-long', 'plan-pr'].includes(command)) {
-    throw new Error(`expected fast, slow, pr, pr-long or plan-pr, not "${command ?? ''}"`);
+  if (!['fast', 'slow', 'pr', 'pr-long', 'plan-pr', 'guards'].includes(command)) {
+    throw new Error(`expected fast, slow, pr, pr-long, plan-pr or guards, not "${command ?? ''}"`);
   }
-  if (command === 'plan-pr' && Object.keys(values).length) throw new Error('plan-pr takes no options');
+  if ((command === 'plan-pr' || command === 'guards') && Object.keys(values).length) throw new Error(`${command} takes no options`);
   if (command === 'pr-long' && values.shard !== undefined) throw new Error('pr-long is one test file: it takes no --shard');
   if (only.length && command !== 'fast' && command !== 'slow') throw new Error(`${command} takes no paths`);
   if (values.budget && command !== 'fast') throw new Error('--budget is only for fast');
@@ -221,6 +322,8 @@ async function main() {
 
   process.chdir(ROOT); // vite.config.ts resolves its paths from the current folder
   const manifest = loadManifest();
+  if (command === 'guards' || (command === 'fast' && (shard?.index ?? 1) === 1)) await checkGuards(manifest); // once per CI run
+  if (command === 'guards') return;
   let roster = manifest;
   let planned; // the shards of pr
   if (command === 'plan-pr' || command === 'pr' || command === 'pr-long') {
