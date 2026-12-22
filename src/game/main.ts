@@ -22,7 +22,7 @@ import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
-import { HeartTracker } from './hearts';
+import { HeartTracker, enterWithHearts } from './hearts';
 import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
@@ -409,9 +409,8 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
   sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: spawnYaw, reason, duration: SPAWN_DURATION });
-  // the heart max for this (re)spawn / resume / restore: set, nothing healed, no message (a restored run's counted kills
-  // came back with run.restore above)
-  sim.events.emit('maxHealthUp', hearts.sync(run.uniqueKills));
+  // the hearts he has earned (a restored run's counted kills came back with run.restore above): full at a page's start
+  enterWithHearts(hearts, run.uniqueKills, reason, player, sim.events);
 }
 sim.events.on('playerRespawn', () => playerSpawn('respawn'));
 
