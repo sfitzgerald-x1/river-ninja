@@ -158,10 +158,10 @@ describe('a red with a guard box', () => {
     expect(inside(n.pos, box)).toBe(true);
     expect(distXZ(n.pos, n.spawnPos)).toBeLessThan(0.6);
   });
-  /** One at the edge x 0 of its box (post 0.06 m inside), he on open ground beyond it; `wall` pushes it out. */
-  const atTheEdge = (playerX: number) => {
+  /** One at the edge x 0 of its box (its post `postX`, just inside), he on open ground beyond it; `wall` pushes it out. */
+  const atTheEdge = (playerX: number, postX = -0.06) => {
     const box = box3(-5, 0, -5, 0, 0, 5);
-    const w = setupReal([spawn(6225, at(-0.06, 0, 0), PI / 2, { groupId: 61, guardBox: box })], at(playerX, 0, 0), flatLevel([]), -PI / 2) as unknown as World;
+    const w = setupReal([spawn(6225, at(postX, 0, 0), PI / 2, { groupId: 61, guardBox: box })], at(playerX, 0, 0), flatLevel([]), -PI / 2) as unknown as World;
     const keep = () => { w.player.health.hp = w.player.health.max; w.step(scriptedInput()); };
     const wall = () => w.sim.physics.setDynamicSolids([{ id: 9, box: box3(-2, 0, -5, 0.09, 4, 5), material: 'stone' } as Solid]);
     return { w, n: w.ninjas[0], keep, wall };
@@ -178,13 +178,40 @@ describe('a red with a guard box', () => {
     expect(cuts, 'it did wind one up').toBe(1);
     expect(n.pos.x, 'and it was pushed out').toBeGreaterThan(0);
   });
+  it('held outside by a wall it cannot walk round: hurt, it throws back within 3 s; left alone, it throws nothing; it cuts at nobody', () => {
+    for (const hurt of [true, false]) {
+      const { w, n, keep } = atTheEdge(6);
+      keep();
+      w.sim.physics.setDynamicSolids([{ id: 9, box: box3(-2, 0, -40, 0.09, 6, 40), material: 'stone' } as Solid]);
+      const blows: { kind: string; since: number; x: number }[] = [];
+      let hurtAt = -Infinity;
+      w.sim.events.on('enemyTelegraph', (e) => void blows.push({ kind: e.kind, since: w.sim.time - hurtAt, x: n.pos.x }));
+      for (let i = 0; i < 12 * 60; i++) {
+        if (hurt && i % 150 === 30 && i < 500) {
+          deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'shuriken', damage: 8, knockback: 0 }));
+          hurtAt = w.sim.time;
+        }
+        keep();
+        expect(n.pos.x, `t ${w.sim.time.toFixed(2)}: it is outside`).toBeGreaterThan(0);
+      }
+      expect(blows.filter((b) => b.kind !== 'throw'), 'no cut').toEqual([]);
+      expect(blows.filter((b) => b.since > 3.05), 'no throw but at one who just hurt it').toEqual([]);
+      if (hurt) expect(blows.length, 'it does throw back').toBeGreaterThan(0);
+      else expect(blows.length).toBe(0);
+    }
+  });
   it('just outside, with its post just inside: it comes all the way back in (near its post is not home)', () => {
-    const { w, n, keep } = atTheEdge(-30);
-    keep();
-    n.pos.x = 0.1;
-    for (let i = 0; i < 5 * 60; i++) keep();
-    expect(n.pos.x, 'inside').toBeLessThanOrEqual(0);
-    expect(w.events('enemyTelegraph').length).toBe(0);
+    for (const postX of [0, -0.001, -0.004, -0.02, -0.06, -0.3])
+      for (const x of [0.001, 0.004, 0.02, 0.1, 0.4])
+        for (const z of [0, 0.003, 0.15]) {
+          const { w, n, keep } = atTheEdge(-30, postX);
+          keep();
+          n.pos.x = x;
+          n.pos.z = z;
+          for (let i = 0; i < 5 * 60; i++) keep();
+          expect(n.pos.x, `post x ${postX}, from ${x}, ${z}`).toBeLessThanOrEqual(0);
+          expect(w.events('enemyTelegraph').length).toBe(0);
+        }
   });
   it('outside its box it walks back in, never in one step, and neither cuts nor throws on the way', () => {
     for (const z of [-1.8, -5]) {
