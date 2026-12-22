@@ -28,6 +28,9 @@ export const NORTH_LIFT = {
   /** THE LOOKOUT's SHELF (x 42 … 58): level from the edge to `flat`, so nothing stands up in front of him; it runs out west to `x`, and
    *  north before the lit trail to the stables, whose ground stays (`end`: 2.5 m south of its line) */
   shelf: { x: 36, x0: 42, x1: 58, flat: 676, y: 76.5, end: (x: number): number => (x < 42 ? 682.6 - (42 - x) * 0.95 : Math.min(687, 683.5 + 0.44 * (x - 44))) },
+  /** THE SNOW BANK behind the lookout (world construction's heights): the ledge grows out of it instead of standing on a level floor.
+   *  Over the shelf, per 2 m vertex; rows from `z0`, columns from `x0`. The edge's row and the gorge's rim stay at the shelf's height */
+  bank: { x0: 50, z0: 660, over: [[1.2, 2.0, 2.0, 1.2], [1.0, 2.0, 2.0, 1.2], [0.4, 1.1, 1.4, 1.0], [0, 0.4, 0.7, 0.6]] },
   /** THE RISE in the maze's floor that alone would push that shelf up by as much as 2.6 m (most on seeds 3, 9 and 11): pressed to `keep`
    *  of what it stands over `from`, on the seeds where ground he stands on within reach of the shelf's edge is over `when` */
   rise: { x0: 16, x1: 42, z0: 592, z1: 620, ease: 4, when: 67, from: 65.3, keep: 0.35 },
@@ -59,6 +62,7 @@ export const NORTH_LIFT = {
 } as const as {
   on: boolean; z: number; dy: number; sill: number;
   edge: { over: number; reach: number; back: number };
+  bank: { x0: number; z0: number; over: number[][] };
   shelf: { x: number; x0: number; x1: number; flat: number; y: number; end: (x: number) => number };
   rise: { x0: number; x1: number; z0: number; z1: number; ease: number; when: number; from: number; keep: number };
   rim: { z0: number; lo: number; hi: number };
@@ -231,6 +235,8 @@ export function northLift(level: Level, parts?: { legs: unknown[] } | null, rec?
         const w = Math.min(1, (x - S.x) / (S.x0 - S.x)) * (z <= S.flat ? 1 : end > S.flat ? Math.max(0, (end - z) / (end - S.flat)) : 0);
         H[i] += w * Math.max(0, S.y - H[i]);
       }
+    const B = N.bank;
+    B.over.forEach((line, j) => line.forEach((over, i) => (H[row(B.z0 + j * cs) * C + col(B.x0 + i * cs)] += over)));
     for (const e of edge) e.y = H[rL * C + col(e.x)];
   }
   // (3b) THE CUTTING's WEST WALL (the rock line runs beside it): full height from the line to wall.z1, down to the raised ground by

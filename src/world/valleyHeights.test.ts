@@ -86,9 +86,13 @@ describe('the new valley: its crests over every place he can stand', () => {
       for (const [x, y, z] of rock) for (const n of landing) if (torii(n) && Math.hypot(n.x - x, n.z - z) <= NEAR && y - n.y < gate) (gate = y - n.y), (gateAt = `(${x}, ${y.toFixed(1)}, ${z}) over ${p(n)}`);
       if (gate < Infinity) out.push(`from the torii ${gate.toFixed(2)} m [${gateAt}]`);
 
-      // THE SHELF: level, no lip before the lookout
+      // THE SHELF: level, no lip before the lookout; behind it the snow bank, to the figures, no steeper than he walks (50°;
+      // from 1.25 m inside the cliff's edge and the gorge's rim: nearer, the slope is read across their faces)
       const F = NORTH_LIFT.shelf;
-      for (let x = F.x0; x <= F.x1; x += 1) for (let z = L; z <= F.flat; z += 1) if (Math.abs(hf.height(x, z) - F.y) > 0.02) note(`the lookout's shelf stands at ${hf.height(x, z).toFixed(2)} at (${x}, ${z})`);
+      const B = NORTH_LIFT.bank;
+      const over = (x: number, z: number): number => B.over[(z - B.z0) / 2]?.[(x - B.x0) / 2] ?? 0;
+      for (let x = B.x0 - 1; x <= F.x1 - 1.25; x += 0.25) for (let z = L + 1.25; z <= B.z0 + 8; z += 0.25) if (hf.slopeDeg(x, z) > 48) note(`the snow bank is ${hf.slopeDeg(x, z).toFixed(0)}° steep at (${x}, ${z})`);
+      for (let x = F.x0; x <= F.x1; x += 2) for (let z = L; z <= F.flat; z += 2) if (Math.abs(hf.height(x, z) - F.y - over(x, z)) > 0.02) note(`the lookout's shelf stands at ${hf.height(x, z).toFixed(2)} at (${x}, ${z})`);
 
       // THE HILLSIDE
       const V = VALLEY_HILLSIDE;
