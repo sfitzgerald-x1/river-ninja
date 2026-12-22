@@ -143,4 +143,58 @@ describe('THE huntTruce CONTRACT (#474)', () => {
     expect(sheltered.hp).toBe(36);
     expect(broken.hp).toBeLessThan(36);
   }, BACKSTOP);
+
+  it('BLOCKER 2: a release while he is sheltered by ONE hunt\'s truce is stamped for EVERY hunt\'s members (two hunts, disjoint bounds)', () => {
+    const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(0, 0, 68)] });
+    const base = f.hunt as B;
+    const box = (lo: number, hi: number) => [{ x: -90, z: lo }, { x: 90, z: lo }, { x: 90, z: hi }, { x: -90, z: hi }];
+    const two = { ...base, id: 2, trails: [], glades: [{ pos: at(26, 0, 73), radius: 6 }] };
+    base.bounds = box(-90, 60);
+    two.bounds = box(60, 90);
+    (f.level as B).hunts = [base, two];
+    (f.spawns.at(-1)!.ambush as B).hunt = 2;
+    const w = huntWorldReal(f.level, at(0, 0, 52.82), 0, { activation: true }) as B;
+    const p = w.player as B, h = w.hunters[0] as B;
+    p.health.hp = p.health.max = 120;
+    let k = 0;
+    const aim = () => {
+      const i = scriptedInput([], k++ === 18 ? ['throw'] : [], [], 0);
+      i.cameraPos = at(p.pos.x, p.pos.y + 1.02, p.pos.z);
+      i.aimDir = at(0, 0, 1);
+      return i;
+    };
+    let ambush = 0;
+    w.sim.events.on('ambush', () => ambush++);
+    for (let n = 0; n < 150; n++) w.step(aim());
+    console.log(`[truce two hunts] hunt 2's hunter hp ${h.hp()} (36: refused) · role ${h.huntRole()} · ambush cues ${ambush}`);
+    expect(h.hp()).toBe(36);
+    expect(h.huntRole()).toBe('asleep');
+  }, BACKSTOP);
+
+  it("THE EVENT: an `onAny` observer sees the hit's `hit` BEFORE its 'broken', and a projectile hit's `until` is its own time + 4 s exactly", () => {
+    const { w, p, h } = world(EDGE + 1, [75]);
+    const seen: { type: string; t: number; d: B }[] = [];
+    w.sim.events.onAny((type: B, d: B) => (type === 'hit' || type === 'huntTruce') && seen.push({ type: type === 'huntTruce' ? `truce:${d.state}` : 'hit', t: w.sim.time, d }));
+    let hitAt = -1;
+    const keep = h[0].receiveHit.bind(h[0]);
+    h[0].receiveHit = (q: B, c: B) => {
+      const r = keep(q, c);
+      if (r.applied && hitAt < 0) hitAt = c.time;
+      return r;
+    };
+    let k = 0;
+    const aim = () => {
+      const i = scriptedInput([], k++ === 12 ? ['throw'] : [], [], 0);
+      i.cameraPos = at(p.pos.x, p.pos.y + 1.02, p.pos.z);
+      i.aimDir = at(0, 0, 1);
+      return i;
+    };
+    for (let n = 0; n < 150; n++) w.step(aim());
+    const hit = seen.findIndex((e) => e.type === 'hit' && e.d.targetId === h[0].id), br = seen.findIndex((e) => e.type === 'truce:broken');
+    console.log(`[truce event] order ${seen.slice(0, 3).map((e) => e.type).join(' > ')} · hit at ${hitAt.toFixed(4)} · until ${seen[br]?.d.until.toFixed(4)}`);
+    expect(hit).toBeGreaterThanOrEqual(0);
+    expect(br).toBeGreaterThan(hit);
+    expect(seen[br].d.until).toBeCloseTo(hitAt + HUNT_TRUCE.breakFor, 9);
+  }, BACKSTOP);
 });
+

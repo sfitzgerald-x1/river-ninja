@@ -1207,7 +1207,9 @@ export class PhantomActor implements EnemyActor, Hunter {
       // blow, with no source, by where he stands (the glade; the answer range outside the bounds)
       const bySource = !!hc?.bySource(hit as { sourceId?: number });
       if (bySource ? hc!.gladeThrown(hit as { sourceId?: number }) || hc!.untouchable(this, ctx.player, true) : this.huntUntouchable || hc?.untouchable(this, ctx.player)) return NO_HIT;
+      if (this.huntStalkingAt(ctx.time)) return NO_HIT; // (R1) a stalking hunter cannot be hurt: the blow passes it
       this.huntHitAt = ctx.time;
+      hc?.noteHitTime(ctx.time); // (its `hit` follows: the truce's `until` from this hit's own time)
       // FROM OUTSIDE: a hunter he hurts while he stands outside the bounds starts no hunt — it and its group answer him
       // as main's ordinary leashed ambush (main's hit-sprung spring below, with its cue)
       if (!silent && this.hunter && this.hRole === 'asleep' && hc && !hc.isInside(ctx.player)) hc.answer(ctx, this.groupId);
@@ -2041,7 +2043,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** (the contract's CharacterView.untargetable) phased out for want of a strike: from its first tick (the vanish) to the
    *  tick its marked return opens (endSequence / its appear clear `phaseOut`); never once dead. */
   untargetableNow(): boolean {
-    return !this.dead && ((this.phaseOut && (this.seq === 'vanish' || this.seq === 'gone')) || this.huntUntouchable);
+    return !this.dead && ((this.phaseOut && (this.seq === 'vanish' || this.seq === 'gone')) || this.huntUntouchable || (!!this.hc && this.huntStalkingAt(this.hc.now())));
   }
   /** (no free kills) a return that cannot be made as chosen (no slot, its strike or its spot gone): back to holding —
    *  never an unmarked restore. */
@@ -2374,7 +2376,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
     if (this.hunter) {
       this.hc?.stampTell(this, ctx.time);
-      this.huntTellBroken = !!this.hc?.truceBroken(ctx.time); // (its tell opened while the truce was broken: it plays out)
+      this.huntTellBroken = !!this.hc && (this.hc.truceBroken(ctx.time) || !this.hc.sheltered(ctx.player ?? null, ctx.time)); // (R2: its tell opened while he was unsheltered — or the truce broken — plays out)
       this.huntCommitAim(ctx);
     }
     this.noteStrike(ctx); // (its tell is published: the strike has started)
@@ -2771,7 +2773,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...at }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
       if (this.hunter) {
         this.hc?.stampTell(this, ctx.time);
-        this.huntTellBroken = !!this.hc?.truceBroken(ctx.time); // (its tell opened while the truce was broken: it plays out)
+        this.huntTellBroken = !!this.hc && (this.hc.truceBroken(ctx.time) || !this.hc.sheltered(ctx.player ?? null, ctx.time)); // (R2: its tell opened while he was unsheltered — or the truce broken — plays out)
         this.huntCommitAim(ctx);
       }
       this.noteStrike(ctx); // (its tell is published: the strike has started)
@@ -3395,7 +3397,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
   /** Would a leap from `from` at `target` land inside a glade? (its own final landing) */
   private huntLandsInGlade(ctx: SimContext, from: Vec3, target: Vec3): boolean {
-    if (!this.hunter || !this.hc || !(this.hc.hunt.glades ?? []).length || this.hc.truceBroken(ctx.time)) return false;
+    if (!this.hunter || !this.hc || !(this.hc.hunt.glades ?? []).length || this.hc.truceBroken(ctx.time) || ((this.seq === 'tell' || this.seq === 'leap') && this.huntTellBroken)) return false;
     const to = this.finalLanding(ctx, from, target, [this], from);
     return this.hc.ground.glade(to.x, to.z) !== null;
   }
@@ -3420,6 +3422,20 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  no phasing (no re-arrival, no fall back to a shadow) and no new strike from it; a lull's start does not cut it short */
   private huntStanding(ctx: SimContext): boolean {
     return this.huntStandingAt(ctx.time);
+  }
+  /** (R1, the Mechanics Lead's f66d3c38) IN ITS OWN STRIKE on him: from its mark's cue (the tell) through its leap, cut,
+   *  recovery and stand */
+  huntInStrikeAt(t: number): boolean {
+    return this.hunter && !this.dead && (this.seq === 'tell' || this.seq === 'leap' || this.seq === 'recover' || this.huntStandingAt(t));
+  }
+  /** its strike on him has not yet resolved (its tell or its leap) */
+  huntTelling(): boolean {
+    return this.seq === 'tell' || this.seq === 'leap';
+  }
+  /** (R1) A STALKING HUNTER CANNOT BE HURT: awake, NOT in its own strike on him (waiting, pacing, travelling — drawn or
+   *  phased), past its wake cue: his blows pass it (no `hit`), and its view is `untargetable` */
+  huntStalkingAt(t: number): boolean {
+    return this.hunter && !!this.hc?.active && this.hRole !== 'asleep' && this.huntLiving() && !this.huntAnswer && t >= this.huntWakeT + HUNT.coverTell - 1e-9 && !this.huntInStrikeAt(t);
   }
   huntStandingAt(t: number): boolean {
     // (and its body present: a phased one stands nothing — the hold ends the moment it phases)
