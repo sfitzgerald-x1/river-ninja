@@ -188,14 +188,40 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       if (far && far.secs <= byRoad.secs) bad.push(rows[rows.length - 1]);
       console.log(`FAR BANK quickest ways on the map, seed ${seed}:\n  ${rows.join('\n  ')}`);
       expect(bad).toEqual([]);
-      // the check itself: a slit a metre wide, up the hillside or up the far bank and across the trail, makes a quicker way
+      // the check itself: a slit half a metre wide, up the hillside or up the far bank and across the trail, makes a quicker way
       const cut = (inSlit: (x: number, z: number) => boolean) => quickMap(sim, area, { depth: (x, z) => (inSlit(x, z) ? 0 : depth(x, z)) });
-      const hill = quickWay(cut((x, z) => Math.abs(x - 6) < 0.8 && z > 286 && z < 400), start, [14, 402], { blocked: onRoad([14, 402]) });
+      const hill = quickWay(cut((x, z) => Math.abs(x - 6.07) < 0.25 && z > 286 && z < 400), start, [14, 402], { blocked: onRoad([14, 402]) });
       expect(hill!.secs, `a slit up the hillside: ${wayText(hill)}`).toBeLessThan(road.get('past the crossing')!);
       const whole = quickWay(map, [70, 290], [92, 418])!;
-      const slit = quickWay(cut((x, z) => Math.abs(x - (76 + (z - 290) * 0.12)) < 0.8), [70, 290], [92, 418])!;
+      // (east of the old rocks at x 88-92, z 392-403, which would stop it)
+      const slit = quickWay(cut((x, z) => Math.abs(x - (74.07 + (z - 290) * 0.2)) < 0.25), [70, 290], [92, 418])!;
       expect(slit.secs, `a slit up the far bank: ${wayText(slit)}; without it ${wayText(whole)}`).toBeLessThan(whole.secs - 0.5);
     }, T);
+
+    it("no slow ground on a porch or before a door at the waystation (Sol's review of #513: it reached cottage B's porch)", () => {
+      const at = (b: Level['solids'][number]['box']) => ({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 });
+      const here = (b: Level['solids'][number]['box']) => at(b).x > 25 && at(b).x < 66 && at(b).z > 340 && at(b).z < 400;
+      const houses = on.solids.filter((s) => /^(teahouse|storehouse|farm-thatch|farm-tile)$/.test(s.tag ?? '') && here(s.box));
+      expect(houses.length).toBe(4);
+      const bad: string[] = [];
+      for (const h of houses) {
+        const c = at(h.box);
+        // (the door's side: the porch's, or the way the front marker of a house without one looks)
+        const porch = on.solids.find((s) => s.tag === 'porch' && s.group === h.group);
+        const front = on.decor.find((d) => d.tag === 'village-front' && Math.hypot(d.pos.x - c.x, d.pos.z - c.z) < 1);
+        expect(porch ?? front, `${h.tag}: its door`).toBeDefined();
+        const to = porch ? { x: at(porch.box).x - c.x, z: at(porch.box).z - c.z } : { x: Math.sin(front!.yaw ?? 0), z: Math.cos(front!.yaw ?? 0) };
+        const alongX = Math.abs(to.x) > Math.abs(to.z);
+        const sign = Math.sign(alongX ? to.x : to.z);
+        const wall = alongX ? (sign > 0 ? h.box.max.x : h.box.min.x) : sign > 0 ? h.box.max.z : h.box.min.z;
+        const [lo, hi] = alongX ? [h.box.min.z, h.box.max.z] : [h.box.min.x, h.box.max.x];
+        // (its whole front, from the wall to 3 m before it)
+        let worst = 0;
+        for (let out = 0.05; out <= 3; out += 0.1) for (let q = lo; q <= hi; q += 0.1) worst = Math.max(worst, alongX ? depth(wall + sign * out, q) : depth(q, wall + sign * out));
+        if (worst > 0) bad.push(`${h.tag} (${c.x.toFixed(1)}, ${c.z.toFixed(1)}): ${worst.toFixed(2)} m of growth before its door`);
+      }
+      expect(bad).toEqual([]);
+    });
 
     it('nobody is held at the old rocks in the far bank (x 88-92, z 392-403): pressed into them, he can always move off', () => {
       const held: string[] = [];

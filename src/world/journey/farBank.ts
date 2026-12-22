@@ -86,8 +86,9 @@ export const FAR_BANK_DENSE: readonly (readonly [number, number, number, number]
   [66, 387, 74, 396], [100, 387, 105, 414], [99, 388, 106, 412], [95, 389, 106, 412], [95, 390, 107, 409], [86, 398, 105, 413], [87, 398, 105, 414], [89, 398, 104, 415],
   [91, 398, 102, 416], [93, 398, 98, 417], [109, 410, 126, 427], [108, 413, 126, 427], [106, 416, 126, 427], [103, 418, 126, 427], [88, 419, 92, 424], [99, 419, 126, 427],
   [89, 420, 126, 427],
-  // (behind the waystation: the last three run in under the houses, so the growth is whole at their walls)
-  [9, 348, 24.5, 394], [9, 358, 29.5, 395], [9, 362.5, 34, 376], [9, 367, 36.5, 384], [9, 375, 35, 391.5],
+  // (behind the waystation: the last three run in under the houses, so the growth is whole at their back walls, and end inside them:
+  // none reaches a porch or a door)
+  [9, 348, 24.5, 394], [9, 358, 29.5, 395], [9, 362.5, 34, 376], [9, 372.5, 36.5, 384], [9, 375, 35, 391.5],
 ];
 
 /** the trail's lines, smoothed: the main way, then its blind ends (each from the nearest point of the main way) */

@@ -9,6 +9,10 @@
 // Compare its times only with its own: it runs at full sprint wherever the ground is clear, water included, and turns at no cost.
 // Block the trail only if a way ALONG the trail is allowed to be quick; left open, a slit from one bend to the next is found too.
 //
+// HOW NARROW A GAP IT FINDS: it looks at the middle of each cell, so a clear strip narrower than a cell can fall between two of them. With
+// the default cell (0.25 m) it finds every strip 0.5 m wide or wider, wherever it lies and at any angle: quickWay.test.ts holds that.
+// Narrower ones it may miss (nobody sprints along a strip that is narrower than he is). A larger `cell` is faster and gives that up.
+//
 // WHAT IT DOES NOT KNOW: jumps, climbs, wall-runs, ledges and Phase. A way it finds is a CANDIDATE: send the real player along it
 // before you call it open. A pass says only that no gap at ground level is quicker.
 import { MAX_WALK_SLOPE_DEG, type Level } from '../../core/contract';
@@ -52,7 +56,7 @@ const isDeck = (s: Level['solids'][number]) => /bridge|deck/.test(s.tag ?? '');
 
 /** @param depth in place of the level's own: to show that a slit cut through the growth would be caught */
 export function quickMap(sim: Sim, bounds: Bounds, o: { cell?: number; depth?: (x: number, z: number) => number } = {}): QuickMap {
-  const cell = o.cell ?? 0.5;
+  const cell = o.cell ?? 0.25;
   const cols = Math.ceil((bounds.x1 - bounds.x0) / cell);
   const rows = Math.ceil((bounds.z1 - bounds.z0) / cell);
   const m: QuickMap = { bounds, cell, cols, rows, height: new Float64Array(cols * rows), solid: new Uint8Array(cols * rows), steep: new Uint8Array(cols * rows), depth: new Float64Array(cols * rows) };
