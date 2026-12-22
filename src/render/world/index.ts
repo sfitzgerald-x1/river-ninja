@@ -428,7 +428,8 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const mesh of this.grove.meshes) this.root.add(mesh);
     if(snow && stand) this.canes=forestCanes(level,snow,stand.roots,scene,this.root,this.cover);
     const falls=level.falls??[];
-    const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003));
+    const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003)||
+      (s.tag==='broken-bridge' && s.leg===4 && s.group===9640));
     const joins=tributaries(level);
     const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
       this.ponds.find(p=>p.mouth?.streams.includes(r))?.mouth, joins.get(r)));
