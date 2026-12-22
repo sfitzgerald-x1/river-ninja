@@ -21,6 +21,7 @@ import { placeGarrison } from './garrison';
 import { placeShrines } from './shrines';
 import { capGate1, closeHallRoof, copeWalls, returnFromPocket } from './copings';
 import { returnFromHillside } from './hillsideReturn';
+import { fillGorge } from './gorgeFill';
 
 export { PALACE_BY };
 
@@ -175,10 +176,11 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     }
     if (PALACE_STAGES.torii) splinterTorii(level); // (after all that was there before it: no id of theirs moves)
     if (PALACE_STAGES.copings && PALACE_STAGES.gate1Tops) capGate1(level);
+    if (PALACE_STAGES.gorgeFill) fillGorge(level); // (after every other solid: no built id moves)
     // (outside the west walls: the ground there gives him back; its boxes begin at the walls' outer faces)
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.hillside) returnFromHillside(level);
   }
 };
 
 /** The I-1 stages built (tests switch a stage off to compare). */
-export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true, pagoda: true, gates: true, garrison: true, shrines: true, copings: true, torii: true, hallRoof: true, hillside: true, gate1Tops: true };
+export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true, pagoda: true, gates: true, garrison: true, shrines: true, copings: true, torii: true, hallRoof: true, hillside: true, gate1Tops: true, gorgeFill: true };
