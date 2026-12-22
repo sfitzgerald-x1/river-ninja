@@ -29,7 +29,7 @@ import { bodyBox, solidOverlaps } from '../../core/physics';
 import { groundTop, hazardAt, safeFooting } from '../enemies';
 import { inPlayerView, type PlayerCamera } from '../shared/perception';
 import { boxInWedge, clearPath, facingWedge } from '../shared/hitbox';
-import { PHANTOM } from '../shared/tuning';
+import { MOVE, PHANTOM } from '../shared/tuning';
 
 export const R = BODY_SIZE.ninja.radius;
 export const H = BODY_SIZE.ninja.height;
@@ -99,10 +99,39 @@ export function landingFor(ctx: SimContext, from: Vec3, target: Vec3): Vec3 {
   return near;
 }
 
-/** The landing surface under (x, z) at or below `fromY` (feet + 1 mm), or null when there is none. */
+/** The landing under (x, z) from the ground at or below `fromY`: the feet where physics rests the body there (restedY,
+ *  + 1 mm), or null when there is none. */
 export function groundAtLanding(ctx: SimContext, x: number, z: number, fromY: number): Vec3 | null {
   const g = ctx.physics.groundHeight(x, z, fromY);
-  return Number.isFinite(g.y) ? { x, y: g.y + 0.001, z } : null;
+  return Number.isFinite(g.y) ? { x, y: restedY(ctx, x, z, g.y) + 0.001, z } : null;
+}
+
+/**
+ * THE RESTED POSE (the Mechanics Lead's ruling): the height physics stands a body's feet at over (x, z), where the ground
+ * under its centre is `gy` — the highest support under its whole footprint: the terrain at the centre and the corners at 0.9
+ * of the half-width (as PhysicsWorld.groundUnder), and every standable solid top a WALKER CAN STEP UP to (at most
+ * MOVE.stepHeight over the ground under the centre). An arrival and a strike's landing are both judged there: judged at the
+ * height of the ground under its centre, on a slope over ~5° or on a flight of steps the body's uphill part was "inside" the
+ * hill or the next step, and nobody could arrive or land there. Anything taller stays a solid the body may not overlap; how far
+ * the footprint may slope or hang over an edge is standable's rule, unchanged.
+ */
+export function restedY(ctx: SimContext, x: number, z: number, gy: number): number {
+  const ph = ctx.physics, q = R * 0.9, cap = gy + MOVE.stepHeight + 1e-6;
+  let y = gy;
+  for (let i = 0; i < 4; i++) y = Math.max(y, ph.terrain.height(x + (i & 1 ? q : -q), z + (i & 2 ? q : -q)));
+  for (const s of ph.querySolids({ min: { x: x - R, y: gy, z: z - R }, max: { x: x + R, y: cap, z: z + R } })) {
+    const top = s.box.max.y;
+    if (top > y && top <= cap && !isUnstandableTop(s)) y = top;
+  }
+  return y;
+}
+
+/** `p` moved to the rested pose over the ground under its centre — unless it stands higher than that (nothing under it). */
+export function restedAt(ctx: SimContext, p: Vec3): Vec3 {
+  const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
+  if (!Number.isFinite(g.y) || p.y < g.y - 0.05) return p;
+  const y = restedY(ctx, p.x, p.z, g.y);
+  return p.y - y > 0.15 ? p : { x: p.x, y: y + 0.001, z: p.z };
 }
 
 /** The footprint at `p` inside level.bounds. */
@@ -399,7 +428,8 @@ export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' 
   // the ground UNDER THE CENTRE (never the highest footprint sample: a corner on a ledge must not hold a body whose
   // centre hangs over a drop or sits on a cliff)
   const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
-  if (!Number.isFinite(g.y) || p.y - g.y > 0.15 || p.y < g.y - 0.05) return 'floor';
+  // (the feet on that ground — or at the body's rested pose over it: restedY)
+  if (!Number.isFinite(g.y) || p.y < g.y - 0.05 || (p.y - g.y > 0.15 && p.y - restedY(ctx, p.x, p.z, g.y) > 0.002)) return 'floor';
   if (isUnstandableTop(g.solid)) return 'floor'; // (a tree trunk's or a boss ward's top: never an appear spot)
   if (onCapAt(ctx.physics, p.x, g.y, p.z, R, BODY_SIZE.ninja.height)) return 'floor'; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
   const tol = APPEAR.edgeTolerance;
@@ -409,7 +439,7 @@ export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' 
     [-R, R],
     [R, R],
   ]) {
-    if (Math.abs(ctx.physics.groundHeight(p.x + sx, p.z + sz, p.y + 0.2).y - g.y) > tol) return 'edge';
+    if (Math.abs(ctx.physics.groundHeight(p.x + sx, p.z + sz, Math.min(p.y, g.y + 0.15) + 0.2).y - g.y) > tol) return 'edge';
   }
   if (!g.solid && ctx.physics.terrain.normal(p.x, p.z).y < WALK_NORMAL_Y) return 'slope';
   return null;
@@ -521,7 +551,7 @@ export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: A
         const key = `${i}:${r}:${g.y.toFixed(2)}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        const pos = { x, y: g.y + 0.001, z };
+        const pos = restedAt(ctx, { x, y: g.y + 0.001, z });
         const reason = checkAppear(ctx, self, player, perceived, pos, count, accept);
         candidates.push({ pos, ok: reason === null, reason, category: categoryOf(pos, perceived, view) });
       }
