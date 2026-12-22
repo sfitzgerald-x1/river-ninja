@@ -210,6 +210,10 @@ export function plantFloor(level:Level, hunt:ForestFloor, terrain:Heightfield, p
       const u=x+rng.range(.17,.83), v=z+rng.range(.17,.83);
       if(weight(u,v)) { bestX=u; bestZ=v; }
       const y=terrain.height(bestX,bestZ), seed=rng.next();
+      // The one-metre pocket between the rock and the mouth of J19-D10
+      // puts a lone shaft across the chase camera. Consume its sample so
+      // removing it doesn't shift the density accumulator or reseed the wood.
+      if(elder && x===109 && z===580) {quarters-=4;continue;}
       // Spend the same seed and whole-root quota even on a ledge, so
       // neither the fractional remainder nor any later cane moves.
       if(y>ceiling) { omitted++; continue; }

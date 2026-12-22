@@ -5,6 +5,7 @@ import { terrainFromFn,Heightfield } from '../../core/terrain';
 import type { GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { winterTree } from './cemetery/winterTree';
+import { drinkingWell, type PipWell } from './drinkingWell';
 import { shrineFog } from './cemetery/fog';
 import { plantFloor } from './forestFloor';
 import { WalkingPaths } from './paths';
@@ -86,6 +87,42 @@ it('keeps the white canopy above the bamboo and its old bole on the measured cyl
   mesh.geometry.dispose();mesh.material.dispose();field.dispose();
 });
 
+it('keeps a weathered, unbroken rock face behind the last grave without covering the fighting floor',()=>{
+  const level=makeTestLevel(),field=new T.Texture(),mat=new T.MeshBasicMaterial();
+  const ground=new Heightfield(terrainFromFn(65,518,1,90,100,x=>63+Math.max(0,x-122)*12));
+  level.decor=[{tag:'mourners-tree',pos:tree,kind:'blossom',seed:71,id:1,yaw:0,scale:1},
+    {tag:'heart-well',pos:{x:95.5,y:63,z:562.9},kind:'routeMarker',id:2,seed:0,yaw:0,scale:1}];
+  const {root}=mourners(level,ground,field,mat)!;
+  const face=root.getObjectByName('Hollow and memorials') as T.Mesh;
+  const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(1,0,0));
+  for(const z of [555.1,558.9,560.3,562.6,567.2]) {
+    const profile=[];
+    for(let h=.1;h<5;h+=.23) {
+      ray.ray.origin.set(120.4,63+h,z);
+      const hit=ray.intersectObject(face)[0];
+      expect(hit).toBeDefined();
+      if(h<1.3)expect(hit.distance).toBeGreaterThan(1.1);
+      profile.push(hit.point.x);
+    }
+    expect(Math.max(...profile)-Math.min(...profile)).toBeGreaterThan(.2);
+  }
+  root.traverse(obj=>{if(obj instanceof T.Mesh){obj.geometry.dispose();obj.material.dispose();}});
+  field.dispose();mat.dispose();
+});
+
+it('lights the water only between opening the seal and drinking, and resets it',()=>{
+  const state:PipWell={pos:{x:95.5,y:63,z:562.9}},field=new T.Texture();
+  const well=drinkingWell(state,0,new T.MeshBasicMaterial(),field);
+  const spring=well.root.getObjectByName('Spring light')!;
+  expect(spring.visible).toBe(false);
+  state.litAt=12;well.update(11);expect(spring.visible).toBe(false);
+  well.update(13);expect(spring.visible).toBe(true);
+  state.drunkAt=14;well.update(14);expect(spring.visible).toBe(false);
+  state.litAt=state.drunkAt=undefined;well.update(0);expect(spring.visible).toBe(false);
+  well.root.traverse(obj=>{if(obj instanceof T.Mesh){obj.geometry.dispose();obj.material.dispose();}});
+  field.dispose();
+});
+
 it('switches the mist geometry without drawing the other region or changing the Ronin’s bank count',()=>{
   const level=makeTestLevel(),field=new T.Texture();
   const ground=new Heightfield(terrainFromFn(-40,440,2,96,90,(_x,z)=>z>536?63:52));
@@ -98,7 +135,11 @@ it('switches the mist geometry without drawing the other region or changing the 
   expect(old.mesh.material.defines.TOPS).toBe(0);
   expect(old.mesh.material.vertexShader).not.toContain('uniform float snowBank;');
   level.decor=[{tag:'mourners-tree',pos:tree,kind:'blossom',seed:71,id:1,yaw:0,scale:1}];
+  const well={x:tree.x-2,y:tree.y,z:tree.z+3};
+  level.decor.push({tag:'heart-well',pos:well,kind:'routeMarker',id:2,seed:0,yaw:0,scale:1});
   const fog=shrineFog(level,ground,field)!,courtBanks=fog.mesh.geometry;
+  const windows:T.Vector4[]=fog.mesh.material.uniforms.tops.value;
+  for(const p of [tree,well]) expect(windows.some(v=>v.x===p.x && v.z===p.z && v.y<p.y+.6 && v.w>1.3)).toBe(true);
   expect(courtBanks.instanceCount).toBe(old.mesh.geometry.instanceCount);
   fog.update({x:101,y:65,z:568},1);
   const snow=fog.mesh.geometry;
