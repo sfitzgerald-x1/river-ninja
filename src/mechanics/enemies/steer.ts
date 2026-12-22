@@ -177,6 +177,43 @@ export function safeFooting(phys: PhysicsWorld, from: Vec3, x: number, z: number
   return !hazardAtXYZ(phys, x, top, z);
 }
 
+/** One line of canWalk: every WALK_LINE.step of it is footing a walker may take from the last (a step up, a drop it takes, no
+ *  hazard) with room for its body over a step's height. Returns where its feet come out, or null. */
+function walkLine(phys: PhysicsWorld, a: Vec3, bx: number, bz: number): Vec3 | null {
+  const len = Math.hypot(bx - a.x, bz - a.z), n = Math.max(1, Math.ceil(len / WALK_LINE.step));
+  const r = BODY_SIZE.ninja.radius, at = { ...a };
+  for (let i = 1; i <= n; i++) {
+    const x = a.x + ((bx - a.x) * i) / n, z = a.z + ((bz - a.z) * i) / n;
+    if (!safeFooting(phys, at, x, z)) return null;
+    const y = groundTop(phys, x, z, at.y + MOVE.stepHeight + 0.05, GT_FOOTING).y;
+    if (y > at.y + MOVE.stepHeight + 0.05) return null;
+    if (!phys.isFree({ min: { x: x - r, y: y + MOVE.stepHeight + 0.05, z: z - r }, max: { x: x + r, y: y + BODY_SIZE.ninja.height, z: z + r } })) return null;
+    at.x = x;
+    at.y = y;
+    at.z = z;
+  }
+  return at;
+}
+/** The bounds of canWalk: its sample step, the longest way it judges, how far its bent lines swing out. */
+export const WALK_LINE = { step: 0.4, max: 30, bow: 4 } as const;
+/**
+ * Is there a way ON FOOT from `from` to `to` (feet)? Bounded, no search: the straight line, else one bent to either side round
+ * what stands in it, half way or right in front of it; never more than 5 lines. False means "not confirmed", not "none".
+ */
+export function canWalk(phys: PhysicsWorld, from: Vec3, to: Vec3): boolean {
+  const dx = to.x - from.x, dz = to.z - from.z, len = Math.hypot(dx, dz);
+  if (len > WALK_LINE.max) return false;
+  const there = (p: Vec3 | null) => !!p && Math.abs(p.y - to.y) <= MOVE.stepHeight + 0.05;
+  if (there(walkLine(phys, from, to.x, to.z))) return true;
+  if (len < 1) return false;
+  const bow = Math.min(WALK_LINE.bow, len / 2);
+  for (const k of [0.5, 0.05]) for (const s of [1, -1]) {
+    const m = walkLine(phys, from, from.x + dx * k - (dz / len) * bow * s, from.z + dz * k + (dx / len) * bow * s);
+    if (m && there(walkLine(phys, m, to.x, to.z))) return true;
+  }
+  return false;
+}
+
 /** Farthest distance (≤ `want`) a ninja can travel from `from` along `dir` without entering a hazard or a deep drop. */
 export function safeTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: number, stepLen = 0.1): number {
   let ok = 0;

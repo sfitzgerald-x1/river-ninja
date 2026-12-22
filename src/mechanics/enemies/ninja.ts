@@ -6,7 +6,7 @@ import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, L
 import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf } from '../../core/math';
-import { bodyBox, type Body } from '../../core/physics';
+import { type PhysicsWorld, bodyBox, type Body } from '../../core/physics';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { bodyNearby } from '../shared/rest';
 import { hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type CorpseActor, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -23,7 +23,7 @@ import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from '
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
 import { slashReach, swipeReach, TACTICS } from './tactics';
-import { groundTopY, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel } from './steer';
+import { groundTopY, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel, canWalk } from './steer';
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
@@ -428,6 +428,8 @@ export class NinjaActor implements EnemyActor {
   private brakeNext = false;
   private noRouteTo = GROUND - 2;
   private noRouteUntil = -Infinity;
+  /** Where he stood when a way to him on foot was last confirmed (pursue: on foot first). */
+  private footAim: Vec3 | null = null;
   private kickIdx = 0;
   private pincerNoSpot = 0;
   private pincerSpot = false; // this step's movement heads for a pincer flank point (a defensive move)
@@ -2155,6 +2157,15 @@ export class NinjaActor implements EnemyActor {
     if (this.moveTo(ctx, slot, NINJA.chaseSpeed, 0.35) !== 'moving') this.wantYaw = yawToward(this.pos, target);
   }
 
+  /** A way on foot to `aim` is confirmed: now, or before and he has not moved from there since (so it does not turn back to climb
+   *  while it rounds what stands between them; walking that fails makes him `unreachable`, which ends it). */
+  private onFootTo(phys: PhysicsWorld, aim: Vec3): boolean {
+    if (this.footAim && dist3(this.footAim, aim) <= 1.5) return true;
+    const ok = canWalk(phys, this.pos, { x: aim.x, y: groundTopY(phys, aim.x, aim.z, aim.y + MOVE.stepHeight), z: aim.z });
+    this.footAim = ok ? { ...aim } : null;
+    return ok;
+  }
+
   /**
    * PURSUIT (v3, plan §4): follow toward `aim` (the last PERCEIVED player position — or, going home, the post) onto a
    * surface that walking does not reach, by a route of nav links (navFor: walk / hop / ledge / climb / drop). The ninja
@@ -2165,6 +2176,7 @@ export class NinjaActor implements EnemyActor {
    * Returns true while it pursues (this step's behaviour is decided).
    */
   private pursue(ctx: SimContext, aim: Vec3, home = false): boolean {
+    if (this.unreachable) this.footAim = null;
     if (!PURSUIT.enabled) return false;
     // far away (beyond PURSUIT.planRadius): plain chase on the ground first — no route search across the valley
     if (!home && distXZ(this.pos, aim) > PURSUIT.planRadius) {
@@ -2213,11 +2225,13 @@ export class NinjaActor implements EnemyActor {
       }
       const r = navFor(phys).route(this.pos, mine, aim, theirs, avoid, new Set(this.rejectedLinks.keys()), occupied);
       // ON FOOT FIRST: a route that begins by climbing back UP to a player who is not above it — from a start below both of
-      // them (a deck level with the ground beside it, whose only link is the ledge on its low side) — is no route while
-      // walking has not failed: it would send the blade past him, down and round, and leave it covering at a terrace edge.
-      const roundabout = !!r && r.length > 0 && !home && !this.unreachable && r[0].kind !== 'walk' && r[0].kind !== 'drop' && aim.y <= this.pos.y + MOVE.stepHeight && r[0].start.y < aim.y - MOVE.stepHeight;
+      // them (a deck level with the ground beside it, whose only link is the ledge on its low side) — is not taken when it can
+      // simply walk to him: it would send the blade past him, down and round, and leave it covering at a terrace edge. Only
+      // when a way on foot is CONFIRMED (onFootTo: a bounded look, no search); otherwise the climb stands. The route found is
+      // not forgotten either: it is asked for again at the next replan.
+      const roundabout = !!r && r.length > 0 && !home && !this.unreachable && r[0].kind !== 'walk' && r[0].kind !== 'drop' && aim.y <= this.pos.y + MOVE.stepHeight && r[0].start.y < aim.y - MOVE.stepHeight && this.onFootTo(phys, aim);
       this.route = r && r.length && !roundabout ? r : null;
-      if (!r || roundabout) {
+      if (!r) {
         this.noRouteTo = theirs;
         this.noRouteUntil = ctx.time + PURSUIT.noRouteRetry;
       }
