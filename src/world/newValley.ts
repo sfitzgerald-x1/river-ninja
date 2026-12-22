@@ -1,7 +1,7 @@
 // THE NEW VALLEY's ORDER — the one place that says what runs when (the forest owner's rule), after the leg's other post-stretch
 // jobs and before the hunters' forest:
 //   the ground (`forestGround.ts`, already run by the stretch) → the bridges → THE LIFT → THE GORGE → the hillside by the climb → the lower
-//   river's bed → THE HOLLOW behind the graves → THE BROKEN SHELF in the west → the stone bridge → THE ROCK FACE by the landing → OUR ROCKS (the lookout, beside the climb, the cover) → THE STABLES before the gate → the hunt.
+//   river's bed → THE HOLLOW behind the graves → THE BROKEN SHELVES in the west → the stone bridge → THE ROCK FACE by the landing → OUR ROCKS (the lookout, beside the climb, the cover) → THE STABLES before the gate → the hunt.
 // What is placed at the old heights comes before the lift and rises with it (the palace too, when it joins); what is placed on
 // the finished ground comes after.
 import { liftArenas } from './ascent/arenaKit';
@@ -40,7 +40,7 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   // (its bed, waded: no place in it that a hunter cannot reach)
   wadeRiver(level);
   valleyRecess(level, stretch); // (the hollow in the rock face behind the graves: on the lift's finished ground, before the hunters are laid)
-  valleyShelf(level, stretch); // (the flat ledge in the west, broken into slabs of rock: upwards only)
+  valleyShelf(level, stretch); // (the two flat ledges in the west, broken into slabs of rock: upwards only)
   // (the stone bridge, on the finished rims)
   if (VALLEY_GORGE.on) addStoneBridge(level, { east: gorgeEast(VALLEY_GORGE.bridge.z) }, STONE_BRIDGE, stretch);
   valleyRock(level, stretch);

@@ -1,10 +1,12 @@
-// THE BROKEN SHELF IN THE WEST (`valleyShelf.ts`) on the finished journey, against the same level without it:
-//  a. HEIGHTS: every vertex of the box that lay in the height band, and no other, 1 to 6 m up, and painted as rock;
+// THE BROKEN SHELVES IN THE WEST (`valleyShelf.ts`) on the finished journey, against the same level without them, each part for BOTH shelves:
+//  a. HEIGHTS: every vertex of the two boxes that lay in its shelf's height band, and no other, 1 to 6 m up, and painted as rock;
 //  b. NOTHING ELSE: what does not stand on an edited cell is identical, ids included; nothing built stands there; the same enemies;
-//  c. THE LOOK: most of it is steeper than 45°, where it was flat;
+//  c. THE LOOK: most of each is steeper than 45°, where it was flat;
 //  d. THE STEP UP: the lowest place to stand on it is at least 1 m higher than it was, and 8.5 m over all he can stand on in front of it;
-//  e. THE REAL PLAYER, 3,000 aimed leaps from the best places in front of it, every second one with Phase: never on his feet on it, never hanging
-//     from it. The same on the level without it is only printed: that is a question about the build as it was;
+//  e. THE REAL PLAYER, FROM BELOW: 3,000 aimed leaps per shelf from the best places in front of it (y < 78), every second one with Phase: never on
+//     his feet on it, never hanging from it. The same on the level without the slabs is only printed: that is a question about the build as it was.
+//     From above is no part of this: from the upper valley (north of z 656) he can come over onto the second shelf, with the slabs or without,
+//     so a try that takes him up there ends, and is no way onto the shelf from below: it is printed how many did;
 //  f. THE CONTROL: with the old heights put back the measure of (c) says flat.
 // Always seeds 1, 2 and 3.
 import { describe, expect, it } from 'vitest';
@@ -20,18 +22,44 @@ import { VALLEY_SHELF, VALLEY_SHELF_OF } from './valleyShelf';
 
 const SEEDS = [1, 2, 3];
 const T = 2_400_000;
-/** the box, the band and the limits as they were ordered, on purpose not read from the step's own data */
-const BOX = { x0: -62, x1: -48, z0: 562, z1: 592 };
-const BAND = { y0: 79.0, y1: 80.1 };
+type Rect = { x0: number; x1: number; z0: number; z1: number };
+interface Shelf {
+  name: string;
+  /** what may be raised: the vertices of the box that lay in the band */
+  BOX: Rect;
+  BAND: { y0: number; y1: number };
+  /** the shelf as he sees it: here he must not be on his feet over `y` */
+  W: Rect & { y: number };
+  /** the ground in front of it, searched for the highest place he can stand on under `W.y` */
+  FRONT: Rect & { reach: number };
+  /** a take-off that is always one of them, where one was seen, and the place on the shelf that one try in four is aimed at */
+  NAMED?: { x: number; z: number };
+  AIM: { x: number; z: number };
+  /** (c) under this share of steep ground it is flat, and whether the share is of the whole window or only of its places over `W.y` */
+  FLAT: number;
+  WHOLE: boolean;
+  /** (e) there must be more take-offs than this; and what the seed is multiplied with for the choices */
+  STARTS: number;
+  RNG: number;
+}
+/** the boxes, the bands and the limits as they were ordered, on purpose not read from the step's own data */
+const SHELVES: Shelf[] = [
+  {
+    name: 'the first', BOX: { x0: -62, x1: -48, z0: 562, z1: 592 }, BAND: { y0: 79.0, y1: 80.1 },
+    W: { x0: -63, x1: -48, z0: 563, z1: 592, y: 78 }, FRONT: { x0: -74, x1: 10, z0: 538, z1: 656, reach: 55 }, NAMED: { x: -33, z: 552 }, AIM: { x: -51, z: 584 },
+    FLAT: 0.4, WHOLE: true, STARTS: 12, RNG: 7001, // (measure and choices as they were when it was the only one: its numbers can be compared)
+  },
+  {
+    name: 'the second', BOX: { x0: -64, x1: -52, z0: 622, z1: 636 }, BAND: { y0: 80.0, y1: 81.6 },
+    W: { x0: -65, x1: -51, z0: 623, z1: 637, y: 78 }, FRONT: { x0: -74, x1: 10, z0: 568, z1: 656, reach: 55 }, AIM: { x: -55, z: 630 },
+    FLAT: 0.45, WHOLE: false, STARTS: 6, RNG: 9001, // (its window's corners reach over the edge: the face below is no part of the measure)
+  },
+];
 const RISE = { least: 1, most: 6 };
-/** the shelf as he sees it: here he must not be on his feet over `y` */
-const W = { x0: -63, x1: -48, z0: 563, z1: 592, y: 78 };
-/** the ground in front of it, searched for the highest place he can stand on under `W.y` */
-const FRONT = { x0: -74, x1: 10, z0: 538, z1: 656, reach: 55 };
-/** tries per seed and build; the take-off that is always one of them, and the place on the shelf it was seen from */
+/** the upper valley, reached by the proper climb: on the ground north of `z` and over `y` a try is over */
+const UPPER = { z: 656, y: 77 };
+/** tries per seed, build and shelf */
 const TRIES = 3000;
-const NAMED = { x: -33, z: 552 };
-const AIM = { x: -51, z: 584 };
 /** m/s, the sprint he leaves the ground with */
 const SPRINT = 12.5;
 
@@ -64,21 +92,22 @@ const levels = (seed: number) => {
   return l;
 };
 
-/** (c) the share of the shelf that is steeper than 45°, every 0.125 m, from the heights 0.25 m to either side */
-function steepShare(t: TerrainData): number {
+/** (c) the share of a shelf that is steeper than 45°, every 0.125 m, from the heights 0.25 m to either side */
+function steepShare(t: TerrainData, { W, WHOLE }: Shelf): number {
   const hf = new Heightfield(t);
   let [n, steep] = [0, 0];
   for (let i = 0; i <= (W.x1 - W.x0) * 8; i++)
     for (let j = 0; j <= (W.z1 - W.z0) * 8; j++) {
       const [x, z] = [W.x0 + i / 8, W.z0 + j / 8];
+      if (!WHOLE && hf.height(x, z) <= W.y) continue;
       n++;
       if (Math.hypot(hf.height(x + 0.25, z) - hf.height(x - 0.25, z), hf.height(x, z + 0.25) - hf.height(x, z - 0.25)) / 0.5 > 1) steep++;
     }
   return steep / n;
 }
 
-/** every place on the shelf where he stands, every 0.125 m */
-function shelfPlaces(hf: Heightfield): At[] {
+/** every place on a shelf where he stands, every 0.125 m */
+function shelfPlaces(hf: Heightfield, { W }: Shelf): At[] {
   const out: At[] = [];
   for (let i = 0; i <= (W.x1 - W.x0) * 8; i++)
     for (let j = 0; j <= (W.z1 - W.z0) * 8; j++) {
@@ -89,7 +118,7 @@ function shelfPlaces(hf: Heightfield): At[] {
   return out;
 }
 /** every place in front of it, under `W.y`, where he stands, every 0.5 m */
-function frontPlaces(hf: Heightfield): At[] {
+function frontPlaces(hf: Heightfield, { W, FRONT }: Shelf): At[] {
   const out: At[] = [];
   for (let x = FRONT.x0; x <= FRONT.x1; x += 0.5)
     for (let z = FRONT.z0; z <= FRONT.z1; z += 0.5) {
@@ -99,13 +128,13 @@ function frontPlaces(hf: Heightfield): At[] {
   return out;
 }
 /** (d) the lowest place on the shelf, and the highest one in front of it within reach of that */
-function stepUp(t: TerrainData): { low: At; below: At; places: number } {
+function stepUp(t: TerrainData, shelf: Shelf): { low: At; below: At; places: number } {
   const hf = new Heightfield(t);
-  const on = shelfPlaces(hf);
+  const on = shelfPlaces(hf, shelf);
   let low: At = { x: NaN, y: Infinity, z: NaN };
   for (const q of on) if (q.y < low.y) low = q;
   let below: At = { x: NaN, y: -Infinity, z: NaN };
-  for (const q of frontPlaces(hf)) if (q.y > below.y && Math.hypot(q.x - low.x, q.z - low.z) <= FRONT.reach) below = q;
+  for (const q of frontPlaces(hf, shelf)) if (q.y > below.y && Math.hypot(q.x - low.x, q.z - low.z) <= shelf.FRONT.reach) below = q;
   return { low, below, places: on.length };
 }
 
@@ -121,9 +150,10 @@ function simOf(level: Level) {
   return { sim, p, ev, airSpins };
 }
 
-interface Tries { tries: number; got: number; feet: string[]; highest: number; phased: number; spins: number; starts: At[]; named: boolean; unplaced: number }
-/** (e) aimed leaps at the shelf from the places in front of it */
-function tries(level: Level, seed: number): Tries {
+interface Tries { tries: number; got: number; feet: string[]; highest: number; phased: number; spins: number; starts: At[]; named: boolean; unplaced: number; upper: number }
+/** (e) aimed leaps at a shelf from the places in front of it, all of them under `W.y`. `upper`: how many ended in the upper valley */
+function tries(level: Level, seed: number, shelf: Shelf): Tries {
+  const { W, NAMED, AIM } = shelf;
   const { sim, p, ev, airSpins } = simOf(level);
   const hf = sim.physics.terrain;
   /** HE STARTS ON HIS FEET ON REAL GROUND, so the height he may grab an edge at counts from there: put down, he stands for 12 ticks. False: no such place */
@@ -137,26 +167,29 @@ function tries(level: Level, seed: number): Tries {
   /** the bare ground: no solid over it, no water on it */
   const bare = (q: At) => !sim.physics.groundHeight(q.x, q.z).solid && !sim.physics.waterAt(q.x, q.z);
   const usable = (q: At) => q.y < W.y && realStandable(hf, q.x, q.z) && bare(q) && stand(q);
-  // THE TAKE-OFFS: the named one and what lies within 2 m of it, every metre …
+  // THE TAKE-OFFS: the named one, where there is one, and what lies within 2 m of it, every metre …
   const starts: At[] = [];
   const ground = (x: number, z: number): At => ({ x, y: hf.height(x, z), z });
-  const named = usable(ground(NAMED.x, NAMED.z));
-  if (named) starts.push(ground(NAMED.x, NAMED.z));
-  for (let a = -2; a <= 2; a++)
-    for (let b = -2; b <= 2; b++) {
-      const q = ground(NAMED.x + a, NAMED.z + b);
-      if ((a || b) && Math.hypot(a, b) <= 2 && usable(q)) starts.push(q);
-    }
+  let named = false;
+  if (NAMED) {
+    named = usable(ground(NAMED.x, NAMED.z));
+    if (named) starts.push(ground(NAMED.x, NAMED.z));
+    for (let a = -2; a <= 2; a++)
+      for (let b = -2; b <= 2; b++) {
+        const q = ground(NAMED.x + a, NAMED.z + b);
+        if ((a || b) && Math.hypot(a, b) <= 2 && usable(q)) starts.push(q);
+      }
+  }
   // … and the 12 with least to climb for their distance to a place on the shelf (of those the lowest on each square metre), east of it: behind it is no way
   const squares = new Map<string, At>();
-  for (const q of shelfPlaces(hf)) {
+  for (const q of shelfPlaces(hf, shelf)) {
     const k = `${Math.floor(q.x)} ${Math.floor(q.z)}`;
     const was = squares.get(k);
     if (!was || q.y < was.y) squares.set(k, q);
   }
   const goals = [...squares.values()];
   const costs: { q: At; cost: number }[] = [];
-  for (const q of frontPlaces(hf)) {
+  for (const q of frontPlaces(hf, shelf)) {
     if (q.x <= W.x1) continue;
     let cost = Infinity;
     for (const g of goals) {
@@ -176,14 +209,14 @@ function tries(level: Level, seed: number): Tries {
   // (Phase exactly as in `palaceRim.test.ts`: the key is pressed for one tick on top of what the chain does)
   let ask = false;
   const through = { step: (input: InputState, dt: number) => sim.step(ask ? { ...input, pressed: { ...input.pressed, ability3: true }, down: { ...input.down, ability3: true } } : input, dt) } as unknown as Sim;
-  const out: Tries = { tries: 0, got: 0, feet: [], highest: -Infinity, phased: 0, spins: 0, starts, named, unplaced: 0 };
+  const out: Tries = { tries: 0, got: 0, feet: [], highest: -Infinity, phased: 0, spins: 0, starts, named, unplaced: 0, upper: 0 };
   const spins0 = airSpins();
-  const rng = new Rng(7001 * seed); // (the same choices on both builds and in every run)
+  const rng = new Rng(shelf.RNG * seed); // (the same choices on both builds and in every run)
   for (let n = 0; n < TRIES && starts.length; n++) {
-    // (every take-off in turn, once without and once with Phase; one try in four at the named place, the others along the east edge)
+    // (every take-off in turn, once without and once with Phase; one try in four at `AIM`, the others along the east edge)
     const phase = n % 2 === 1;
     const from = starts[Math.floor(n / 2) % starts.length];
-    const aim = rng.chance(0.25) ? AIM : { x: rng.range(-50, -48), z: rng.range(W.z0, W.z1) };
+    const aim = rng.chance(0.25) ? AIM : { x: rng.range(W.x1 - 2, W.x1), z: rng.range(W.z0, W.z1) };
     const spread = (rng.range(-14, 14) * Math.PI) / 180;
     const c = rng.int(0, CHAINS.length - 1);
     const at = rng.int(8, 67);
@@ -212,6 +245,11 @@ function tries(level: Level, seed: number): Tries {
         if (out.feet.length < 30) out.feet.push(`from ${show(from)} at (${aim.x.toFixed(1)}, ${aim.z.toFixed(1)}), ${((yaw * 180) / Math.PI).toFixed(0)}°, chain ${c}${phase ? `, Phase at tick ${at}${stepped ? '' : ' (no step made)'}` : ''}: ${ev.what ? `put there by the game (${ev.what})` : hangs ? 'hanging' : 'on his feet'} at ${show(q)} after ${k + 1} ticks`);
         break;
       }
+      // (on his feet in the upper valley, where the proper climb takes him anyway: what he reaches from there he does not reach from below. Over, and not counted as a way up)
+      if (!ev.what && p.body.grounded && q.z > UPPER.z && q.y > UPPER.y) {
+        out.upper++;
+        break;
+      }
       // (put back by the game, or down again after his moves: this try is over)
       if (ev.what || (k > 60 && p.body.grounded)) break;
     }
@@ -222,36 +260,42 @@ function tries(level: Level, seed: number): Tries {
   return out;
 }
 
-describe('the broken shelf in the west', () => {
+describe('the broken shelves in the west', () => {
   for (const seed of SEEDS) {
-    it(`seed ${seed}: a. the flat top's vertices, 1 to 6 m up, and no other`, () => {
+    it(`seed ${seed}: a. the vertices of the two flat tops, 1 to 6 m up, and no other`, () => {
       const { off, on } = levels(seed);
       const [a, b] = [off.terrain, on.terrain];
       expect([b.originX, b.originZ, b.cellSize, b.cols, b.rows, b.heights.length]).toEqual([a.originX, a.originZ, a.cellSize, a.cols, a.rows, a.heights.length]);
       const bad = collector();
       const changed: number[] = [];
-      let [want, least, most] = [0, Infinity, -Infinity];
+      const sums = SHELVES.map(({ name }) => ({ name, want: 0, raised: 0, least: Infinity, most: -Infinity }));
       for (let i = 0; i < a.heights.length; i++) {
         const [was, is] = [a.heights[i], b.heights[i]];
         const [x, z] = [a.originX + (i % a.cols) * a.cellSize, a.originZ + Math.floor(i / a.cols) * a.cellSize];
-        const listed = x >= BOX.x0 && x <= BOX.x1 && z >= BOX.z0 && z <= BOX.z1 && was >= BAND.y0 && was <= BAND.y1;
-        if (listed) want++;
+        // (the shelf it is of, if any: the boxes do not meet)
+        const listed = sums[SHELVES.findIndex(({ BOX, BAND }) => x >= BOX.x0 && x <= BOX.x1 && z >= BOX.z0 && z <= BOX.z1 && was >= BAND.y0 && was <= BAND.y1)] as (typeof sums)[number] | undefined;
+        if (listed) listed.want++;
         if (is === was) {
           if (listed) bad.note(`not raised: (${x}, ${z}), ${was}`);
           continue;
         }
         changed.push(i);
-        least = Math.min(least, is - was);
-        most = Math.max(most, is - was);
-        if (!listed) bad.note(`changed, but not of the shelf: (${x}, ${z}), ${was} → ${is}`);
+        if (listed) {
+          listed.raised++;
+          listed.least = Math.min(listed.least, is - was);
+          listed.most = Math.max(listed.most, is - was);
+        } else bad.note(`changed, but of neither shelf: (${x}, ${z}), ${was} → ${is}`);
         // (the difference of two heights near 80 is exact to about 1e-14)
         if (is - was < RISE.least - 1e-9 || is - was > RISE.most + 1e-9) bad.note(`raised by ${is - was} at (${x}, ${z})`);
         if (b.paint?.[i] !== 2) bad.note(`not painted as rock: (${x}, ${z}) is ${b.paint?.[i]}`);
       }
-      console.log(`SHELF seed ${seed} a: ${changed.length} of ${want} vertices raised, by ${least.toFixed(2)} to ${most.toFixed(2)} m; ${bad.n} faults`);
+      for (const s of sums) console.log(`SHELF seed ${seed} a: ${s.name}: ${s.raised} of ${s.want} vertices raised, by ${s.least.toFixed(2)} to ${s.most.toFixed(2)} m; ${bad.n} faults on both`);
       expect(bad.texts).toEqual([]);
-      expect(want).toBeGreaterThan(0);
-      expect(changed.length).toBe(want);
+      for (const s of sums) {
+        expect(s.want, s.name).toBeGreaterThan(0);
+        expect(s.raised, s.name).toBe(s.want);
+      }
+      expect(changed.length).toBe(sums.reduce((n, s) => n + s.want, 0));
       expect([...VALLEY_SHELF_OF.get(on)!.edited].sort((p, q) => p - q)).toEqual(changed);
       expect(VALLEY_SHELF_OF.has(off), 'built without it').toBe(false);
     }, T);
@@ -292,54 +336,58 @@ describe('the broken shelf in the west', () => {
       expect(JSON.stringify(on.spawns.enemies)).toBe(JSON.stringify(off.spawns.enemies)); // (in the same order too)
     }, T);
 
-    it(`seed ${seed}: c. no terrace any more: most of it is steep`, () => {
-      const { off, on } = levels(seed);
-      const [before, after] = [steepShare(off.terrain), steepShare(on.terrain)];
-      console.log(`SHELF seed ${seed} c: steeper than 45°: ${(before * 100).toFixed(1)} % before, ${(after * 100).toFixed(1)} % after`);
-      expect(before).toBeLessThan(0.4);
-      expect(after).toBeGreaterThanOrEqual(0.6);
-    }, T);
+    for (const shelf of SHELVES) {
+      it(`seed ${seed}: c. ${shelf.name}: no terrace any more: most of it is steep`, () => {
+        const { off, on } = levels(seed);
+        const [before, after] = [steepShare(off.terrain, shelf), steepShare(on.terrain, shelf)];
+        console.log(`SHELF seed ${seed} c: ${shelf.name}: steeper than 45°: ${(before * 100).toFixed(1)} % before, ${(after * 100).toFixed(1)} % after`);
+        expect(before).toBeLessThan(shelf.FLAT);
+        expect(after).toBeGreaterThanOrEqual(0.6);
+      }, T);
 
-    it(`seed ${seed}: d. the step up to it is higher than it was`, () => {
-      const { off, on } = levels(seed);
-      const [before, after] = [stepUp(off.terrain), stepUp(on.terrain)];
-      const line = (s: ReturnType<typeof stepUp>) => `the lowest of ${s.places} places on it ${show(s.low)}, the highest in front of it ${show(s.below)}, ${(s.low.y - s.below.y).toFixed(2)} m between them`;
-      console.log(`SHELF seed ${seed} d: before: ${line(before)}; after: ${line(after)}`);
-      for (const s of [before, after]) {
-        expect(s.places).toBeGreaterThan(0);
-        expect(Number.isFinite(s.below.y), 'a place in front of it').toBe(true);
-      }
-      expect(after.low.y - before.low.y).toBeGreaterThanOrEqual(1);
-      expect(after.low.y - after.below.y).toBeGreaterThanOrEqual(8.5);
-    }, T);
+      it(`seed ${seed}: d. ${shelf.name}: the step up to it is higher than it was`, () => {
+        const { off, on } = levels(seed);
+        const [before, after] = [stepUp(off.terrain, shelf), stepUp(on.terrain, shelf)];
+        const line = (s: ReturnType<typeof stepUp>) => `the lowest of ${s.places} places on it ${show(s.low)}, the highest in front of it ${show(s.below)}, ${(s.low.y - s.below.y).toFixed(2)} m between them`;
+        console.log(`SHELF seed ${seed} d: ${shelf.name}: before: ${line(before)}; after: ${line(after)}`);
+        for (const s of [before, after]) {
+          expect(s.places).toBeGreaterThan(0);
+          expect(Number.isFinite(s.below.y), 'a place in front of it').toBe(true);
+        }
+        expect(after.low.y - before.low.y).toBeGreaterThanOrEqual(1);
+        expect(after.low.y - after.below.y).toBeGreaterThanOrEqual(8.5);
+      }, T);
 
-    it(`seed ${seed}: e. the real player does not get up`, () => {
-      const { off, on } = levels(seed);
-      const [before, after] = [tries(off, seed), tries(on, seed)];
-      const line = (r: Tries) => `${r.got} of ${r.tries} tries on it, his feet up to ${r.highest.toFixed(2)} beside it, ${r.phased} tries with a Phase step, ${r.spins} spins in the air, ${r.starts.length} take-offs${r.unplaced ? `, ${r.unplaced} tries without a stand` : ''}`;
-      console.log(`SHELF seed ${seed} e: before: ${line(before)}; after: ${line(after)}`);
-      console.log(`SHELF seed ${seed} e: the take-offs before: ${before.starts.map(show).join(' ')}; after: ${after.starts.map(show).join(' ')}`);
-      console.log(`SHELF seed ${seed} e: how he got up before: ${before.feet.slice(0, 5).join(' | ') || 'he did not'}`);
-      for (const [name, r] of [['before', before], ['after', after]] as const) {
-        expect(r.named, `${name}: he stands at the named take-off`).toBe(true);
-        expect(r.starts.length, `${name}: take-offs`).toBeGreaterThan(12);
-        expect(r.tries, `${name}: tries`).toBe(TRIES);
-        expect(r.phased, `${name}: Phase really stepped`).toBeGreaterThan(300);
-        expect(r.spins, `${name}: spins really fired`).toBeGreaterThan(300);
-      }
-      expect(after.feet).toEqual([]);
-      expect(after.got).toBe(0);
-    }, T);
+      it(`seed ${seed}: e. ${shelf.name}: the real player does not get up from below`, () => {
+        const { off, on } = levels(seed);
+        const [before, after] = [tries(off, seed, shelf), tries(on, seed, shelf)];
+        const line = (r: Tries) => `${r.got} of ${r.tries} tries on it, his feet up to ${r.highest.toFixed(2)} beside it, ${r.phased} tries with a Phase step, ${r.spins} spins in the air, ${r.starts.length} take-offs, ${r.upper} tries ended in the upper valley${r.unplaced ? `, ${r.unplaced} tries without a stand` : ''}`;
+        console.log(`SHELF seed ${seed} e: ${shelf.name}: before: ${line(before)}; after: ${line(after)}`);
+        console.log(`SHELF seed ${seed} e: ${shelf.name}: the take-offs before: ${before.starts.map(show).join(' ')}; after: ${after.starts.map(show).join(' ')}`);
+        console.log(`SHELF seed ${seed} e: ${shelf.name}: how he got up before: ${before.feet.slice(0, 5).join(' | ') || 'he did not'}`);
+        for (const [name, r] of [['before', before], ['after', after]] as const) {
+          if (shelf.NAMED) expect(r.named, `${name}: he stands at the named take-off`).toBe(true);
+          expect(r.starts.length, `${name}: take-offs`).toBeGreaterThan(shelf.STARTS);
+          expect(r.tries, `${name}: tries`).toBe(TRIES);
+          expect(r.phased, `${name}: Phase really stepped`).toBeGreaterThan(300);
+          expect(r.spins, `${name}: spins really fired`).toBeGreaterThan(300);
+        }
+        expect(after.feet).toEqual([]);
+        expect(after.got).toBe(0);
+      }, T);
+    }
   }
 
-  it('seed 1: f. the control: with the old heights put back it is flat', () => {
+  it('seed 1: f. the control: with the old heights put back both are flat', () => {
     const { off, on } = levels(1);
     const t: TerrainData = { ...on.terrain, heights: [...on.terrain.heights] };
     const { edited } = VALLEY_SHELF_OF.get(on)!;
     for (const i of edited) t.heights[i] = off.terrain.heights[i];
-    const share = steepShare(t);
-    console.log(`SHELF seed 1 f: ${edited.length} vertices lowered again: ${(share * 100).toFixed(1)} % steeper than 45°, under 40 % as it must be`);
     expect(edited.length).toBeGreaterThan(0);
-    expect(share).toBeLessThan(0.4);
+    for (const shelf of SHELVES) {
+      const share = steepShare(t, shelf);
+      console.log(`SHELF seed 1 f: ${shelf.name}: with all ${edited.length} vertices of both lowered again ${(share * 100).toFixed(1)} % steeper than 45°, under ${(shelf.FLAT * 100).toFixed(0)} % as it must be`);
+      expect(share, shelf.name).toBeLessThan(shelf.FLAT);
+    }
   }, T);
 });
