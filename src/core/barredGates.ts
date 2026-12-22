@@ -26,7 +26,8 @@
 //     `notice`, again every REALERT_S so hiding doesn't help. Only if a further STALL_OPEN_S passes without a fight, AND no
 //     counted member stands on floor connected to his, does the gate open. (A heavy that returns to his post, or an
 //     ambusher that never rises, can be walked up to and killed: he keeps it shut.) A fight is a hit a member took or dealt,
-//     or an attack begun by one he can walk to: one up on a roof that shoots and misses for ever holds nothing. And
+//     or an attack begun by one he can walk to, moat and walks included: one up on a roof that shoots and misses for ever holds
+//     nothing. And
 //     STALL_MAX_S after the first call the gate opens on those he can't walk to, whatever they have hit.
 //     The clocks pause while he is dead or outside the court, and restart when he respawns. The last one also pauses while a
 //     counted member is WITHDRAWN for want of a place to reach him: resting where they can't come never opens a gate.
@@ -83,6 +84,8 @@ const HOP = 1.25;
 const FLOOR_SLACK = 0.6;
 /** `court.min.y` lies this far under the floor (contract). */
 const COURT_BELOW = 0.5;
+/** m under and over the floor band in which ways on foot are followed: down into a moat, up onto a wall-walk. */
+const WAYS_M = 12;
 
 export interface BarredGatesOptions {
   /** A saved run is being resumed: its lifted gates, open from construction. Unknown ids are ignored. Absent = a fresh run. */
@@ -102,6 +105,8 @@ interface Gate {
   /** Sim time since which nobody has been counted, or null while somebody is. */
   clearSince: number | null;
   floor: CourtFloor;
+  /** The same over everything its members count on (see `ways`). */
+  ways?: CourtFloor;
   /** Stalled: seconds without progress before the alert, seconds since it without an attack or a hit, seconds since the
    *  last alert, and the members' lowest total hp so far. */
   stall: number;
@@ -164,7 +169,7 @@ export type CourtFloor = (p: Vec3) => ReadonlySet<number>;
  * inside the court's footprint and height band. A closed-off pocket at floor height is its own area: a member in it still
  * counts (the gate is held rather than given away), and the stalled rule opens the gate.
  */
-export function courtFloor(ph: PhysicsWorld, court: Box3): CourtFloor {
+export function courtFloor(ph: PhysicsWorld, court: Box3, floorY = court.min.y + COURT_BELOW): CourtFloor {
   const nx = Math.max(1, Math.ceil((court.max.x - court.min.x) / CELL));
   const nz = Math.max(1, Math.ceil((court.max.z - court.min.z) / CELL));
   const X = (i: number) => court.min.x + (i + 0.5) * CELL;
@@ -194,7 +199,6 @@ export function courtFloor(ph: PhysicsWorld, court: Box3): CourtFloor {
     r.set(y, area);
     queue.push([i, j, y]);
   };
-  const floorY = court.min.y + COURT_BELOW;
   const flood = () => {
     for (let q = queue.pop(); q; q = queue.pop()) {
       const [i, j, y] = q;
@@ -338,7 +342,8 @@ export class BarredGates {
     sim.events.on('enemyTelegraph', (e) => {
       this.attacked.set(e.enemyId, sim.time);
       const a = sim.actors.find((x) => x.id === e.enemyId);
-      if (a) for (const g of this.gates) if (!g.open && g.ids.has(a.id) && this.onHisFloor(g, a)) g.idle = 0;
+      // (before the first alert the last clock isn't running: nothing to hold back, and nothing to work out mid-fight)
+      if (a) for (const g of this.gates) if (!g.open && g.stall >= STALL_ALERT_S - EPS && g.ids.has(a.id) && this.onHisFloor(g, a)) g.idle = 0;
     });
     sim.events.on('hit', (e) => {
       for (const id of [e.targetId, e.attackerId]) {
@@ -496,14 +501,26 @@ export class BarredGates {
     }
     if (g.idle < STALL_OPEN_S - EPS && g.called < STALL_MAX_S - EPS) return false;
     // (up on a prop: wait until he is back on the floor)
-    return g.floor(p.pos).size > 0 && !holders.some((a) => this.onHisFloor(g, a));
+    return g.floor(p.pos).size > 0 && this.ways(g)(p.pos).size > 0 && !holders.some((a) => this.onHisFloor(g, a));
   }
 
-  /** Does this member stand on court floor the player can walk to it on? With him up on a prop: on any court floor. */
+  /** Is there a way on foot between the player and this member: over the court's floor, down into its moat, up onto its walks,
+   *  through its doorways? With him up on a prop: does the member stand on ground that has such a way at all? */
   private onHisFloor(g: Gate, a: Actor): boolean {
-    const its = g.floor(a.pos);
-    const his = this.sim.player ? g.floor(this.sim.player.pos) : its;
+    const ways = this.ways(g);
+    const its = ways(a.pos);
+    const his = this.sim.player ? ways(this.sim.player.pos) : its;
     return its.size > 0 && (!his.size || [...its].some((k) => his.has(k)));
+  }
+
+  /** The court's ways on foot, made once, the first time a court has stalled (≈ 0.1 s: never in the middle of a fight). */
+  private ways(g: Gate): CourtFloor {
+    const { min, max } = g.def.court;
+    return (g.ways ??= courtFloor(
+      this.sim.physics,
+      { min: { x: min.x - EDGE_M, y: min.y - WAYS_M, z: min.z - EDGE_M }, max: { x: max.x + EDGE_M, y: max.y + WAYS_M, z: max.z + EDGE_M } },
+      min.y + COURT_BELOW,
+    ));
   }
 
   private lift(g: Gate): void {

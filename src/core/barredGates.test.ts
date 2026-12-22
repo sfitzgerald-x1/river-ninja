@@ -596,6 +596,34 @@ describe('never free for waiting', () => {
     expect(r.shut()).toBe(false);
   });
 
+  // (the palace's garden: whites searching the dry moat, 3 m down and outside the floor band, for as long as he rests above)
+  it('down in a moat or up on a walk: with a way on foot it holds the gate however long he rests, without one 90 + 60 s', () => {
+    const moat = (way: boolean) => {
+      const lv = level();
+      // a trench x -9..-3, z -8..8: a ramp down from its south end, or sheer all round
+      (lv as { terrain: Level['terrain'] }).terrain = terrainFromFn(-100, -100, 1, 201, 201, (x, z) => (x < -8 || x > -4 || z < -8 || z > 8 ? 0 : way ? -3 * Math.min(1, (z + 8) / 8) : -3));
+      return { lv, at: { x: -6, y: -3, z: 5 } };
+    };
+    const walk = (way: boolean) => {
+      const lv = level();
+      lv.solids.push({ id: 70, box: box3(-9, 0, -4, -7, 4.5, 8), material: 'stone' });
+      if (way) for (let i = 0; i < 15; i++) lv.solids.push({ id: 71 + i, box: box3(-9, 0, -10 + i * 0.4, -7, 0.3 * (i + 1), -9.6 + i * 0.4), material: 'stone' });
+      return { lv, at: { x: -8, y: 4.5, z: 5 } };
+    };
+    for (const [name, make] of [['moat', moat], ['walk', walk]] as const)
+      for (const way of [true, false]) {
+        const { lv, at } = make(way);
+        const r = rig(lv);
+        r.a.life = 0;
+        r.b.pos = { ...at };
+        r.player.pos = { x: 4, y: 0, z: -5 };
+        r.run(STALL_ALERT_S + STALL_OPEN_S - 1);
+        expect(r.shut(), `${name} ${way}`).toBe(true);
+        r.run(way ? STALL_MAX_S * 2 : 1.2);
+        expect(r.shut(), `${name} ${way}`).toBe(way);
+      }
+  });
+
   it('one on his own floor holds it however long: its attacks are a fight, and he can walk up to it', () => {
     const r = rig();
     r.a.life = 0;
