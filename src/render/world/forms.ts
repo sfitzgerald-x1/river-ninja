@@ -1,13 +1,14 @@
 import * as T from 'three';
 import { Occluder } from '../ink/sight';
-import type { Decor, Fall, LevelPath, Solid, Zone } from '../../core/contract';
+import type { Decor, Fall, Level, LevelPath, Solid, Zone } from '../../core/contract';
 import { WalkingPaths } from './paths';
-import { boxesOverlap, Rng, type Box3 } from '../../core/math';
+import { boxesOverlap, distXZ, Rng, sub3, yawOf, type Box3 } from '../../core/math';
 import { boulder, cutRock, forestRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
 import { crestRock } from './crestRock';
 import { shrineStage, stele } from './sunken';
 import { boards, TollKit } from './toll';
+import { stoneCrossing } from './gateBridge';
 import { portalPosts } from './portal';
 import { scarpRock, type Scarp } from './escarpment';
 import { Strokes } from './trees';
@@ -24,6 +25,19 @@ export function ghostProp(d:Decor,walls:readonly Solid[],bounds:T.Box3) {
   const {min:a,max:b}=bounds;
   return !walls.some(({box:{min,max}})=>a.x<=max.x&&b.x>=min.x&&a.z<=max.z&&b.z>=min.z&&
     max.y>Math.max(a.y,d.pos.y+.12)&&min.y<b.y);
+}
+
+/** Keep the collision staircase out of both the wood batch and the baked
+ * ground washes. A legacy single-box crossing still uses the ordinary kit. */
+export function gateBridge({paths,solids}: Pick<Level,'paths'|'solids'>) {
+  const deck=paths?.find(p=>p.id==='stream-bridge' && p.surface==='boards' && p.leg===3);
+  if(!deck || deck.points.length!==2) return;
+  const isSlice=(s:Solid)=>s.leg===3 && s.tag==='bridge-slice';
+  const slice=solids.find(isSlice);
+  if(!slice) return;
+  const sill=solids.some(s=>s.leg===3 && s.tag==='bridge-sill');
+  return {deck,slice,sill,solids:solids.filter(s=>s.leg!==3 ||
+    (s.tag!=='bridge-slice' && s.tag!=='bridge-rail' && s.tag!=='bridge-sill'))};
 }
 
 /** Overhangs per side, in metres. The trim straddles the cap's lower seam. */
@@ -507,6 +521,38 @@ export class Forms extends TollKit {
     const y=this.origin.y;
     const bottom=this.footing(.49*this.scale,y-.21*this.scale,ground);
     this.toro(seed,(bottom-y)/this.scale);
+  }
+
+  /** Bake one crossing along the road, not the stepped collision proxies. */
+  streamBridge(deck: LevelPath, slice: Solid, terrain?: Heightfield, sill=false) {
+    const [a,b]=deck.points, span=distXZ(a,b), width=deck.width;
+    const {min,max}=slice.box, h=max.y-min.y;
+    const first=this.points.length;
+    this.origin.set((a.x+b.x)/2,(a.y+b.y)/2-h,(a.z+b.z)/2);
+    this.scale=1;
+    this.yaw=yawOf(sub3(b,a));
+    stoneCrossing(width,span,(g,c,x,y,z,w,t,d)=>this.add(g,c,x,h+y,z,w,t,d),sill);
+    // Shear only the new vertices along the road grade. A pitched box
+    // would move the bottom corners past the ends of the footprint.
+    const grade=(b.y-a.y)/span, dx=Math.sin(this.yaw), dz=Math.cos(this.yaw);
+    for(let i=first;i<this.points.length;i+=3) {
+      const along=(this.points[i]-this.origin.x)*dx+(this.points[i+2]-this.origin.z)*dz;
+      // The stone continues beyond the level span, dropping 17 cm over
+      // the last metre. The hinge is a shared edge, not a rounded step.
+      this.points[i+1]+=along*grade-(sill ? .17*Math.max(0,Math.abs(along)-span/2) : 0);
+    }
+    // A high corner still carries the player's feet at the original bank
+    // height. Return the footing alongside the edging there, never across
+    // the threshold. Keep its cap level rather than shearing it with the span.
+    if(terrain) for(const end of [-1,1]) for(const side of [-1,1]) {
+      const p=end<0?a:b, x=side*width/2;
+      const bank=terrain.height(p.x+x*dz,p.z-x*dx);
+      if(bank-p.y<=.055) continue;
+      const y=bank-this.origin.y+.02, z=end*span/2;
+      this.box(weatheredBank,x+side*.206,y-.092,z,.408,.184,.96);
+      this.box(basalt,x+side*.19,y-.45,z,.374,.56,.91);
+    }
+    this.yaw=0;
   }
 
   solid(s: Solid, ground?:Heightfield) {
