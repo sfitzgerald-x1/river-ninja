@@ -16,6 +16,11 @@ export const MOVE = {
   sneakSpeed: 2.2,
   walkSpeed: 3.5, // analog stick < 0.5
   runSpeed: 8.5,
+  /** DENSE GROWTH (shared/growth.ts: thick bamboo, choked trees): every gait's speed (m/s) inside it. No sprint: its keys give
+   *  the run. Nothing he does there moves him along the ground faster than the run while it lasts (a roll, an air dash, a
+   *  sword's drive); timings and protection are whole. The one exception, the Phase step: `phaseStep` m, once every
+   *  `phaseEvery` s. */
+  dense: { sneak: 2.0, walk: 2.6, run: 4.7, phaseStep: 3.3, phaseEvery: 4 },
   sprintSpeed: 12.5,
   /**
    * Sprint lasts only while its key is held: `sprint` (X) down, or `dodge` (Shift) held at least this long — the Shift
@@ -411,6 +416,11 @@ export const STEALTH = {
   thicketRevealTime: 1.5,
   noiseThicketSprint: 13, // sprinting through a thicket rustles: louder than an open sprint (noiseSprint)
   noiseThicketRun: 7, // running rustles like an open run; walking and sneaking stay as quiet as in the open
+  // DENSE growth (shared/growth.ts denseDepth > 0; user: "slow walking movement too through thick bamboo, but you can use
+  // stealth effectively in it"): how far off he is seen (in the viewer's cone, with a clear line) by his gait, and how far
+  // a run or a roll is heard. Walking and sneaking keep noiseWalk / noiseSneak; an attack, a throw or a hit taken reveals
+  // him for thicketRevealTime, as in a thicket.
+  dense: { seenSneak: 2.5, seenWalk: 6, seenRun: 12, noiseRun: 12 },
 } as const;
 
 export const NINJA = {
