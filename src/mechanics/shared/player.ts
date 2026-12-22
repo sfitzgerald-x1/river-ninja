@@ -357,17 +357,20 @@ export interface PlayerActor extends Actor {
   /** Stealth state for enemy perception (see perception.ts). */
   stealth(): StealthProfile;
   hud(): PlayerHud;
-  /** Teleport, restore HP, clear states; emits `playerRespawn`. Also resets the hazard-return anchors (below). */
-  respawn(pos: Vec3, ctx: SimContext): void;
+  /** Teleport, restore HP, clear states; emits `playerRespawn`. Also resets the hazard-return anchors (below), with the
+   *  `checkpoint` given. */
+  respawn(pos: Vec3, ctx: SimContext, checkpoint?: Vec3): void;
   /**
    * Move every hazard-return anchor (shore, last safe ground, checkpoint / respawn point) to the nearest valid return
-   * pose to the player's current position (RETURN_POSE; within MOVE.safeReturnRadius); when none validates nothing
-   * changes. It also clears the current plain checkpoint (the next one reached takes over and emits its id once, also
+   * pose to the player's current position (RETURN_POSE; within MOVE.safeReturnRadius, on his own side of every wall
+   * and gate). When none validates they still leave wherever he was before: the shore and the last safe ground become this
+   * placement, and the checkpoint the `checkpoint` given (the game shell's last shrine; WITHOUT one it is the level's
+   * spawn, the start of the journey, so a caller that knows a shrine passes it). It also clears the current plain checkpoint (the next one reached takes over and emits its id once, also
    * if it is the one held before). No event, heal, velocity or health change; idempotent. `respawn` already does this. The game shell calls
    * it after placing the player at a resume pose, so a hazard soon afterwards returns him there and not to the last
    * plain checkpoint of his previous life.
    */
-  resetHazardReturnAnchors(): void;
+  resetHazardReturnAnchors(checkpoint?: Vec3): void;
   /** Optional: the third-person camera of the last input (InputState.cameraPos / cameraYaw), for perception.inPlayerView(). */
   camera?(): PlayerCamera | null;
   /**

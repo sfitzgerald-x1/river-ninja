@@ -199,9 +199,11 @@ export function supportOnCap(ph: CapProbe, x: number, y: number, z: number, radi
 export function isSlideTop(s: object | null | undefined): boolean {
   return (s as { slideTop?: boolean } | null | undefined)?.slideTop === true;
 }
-/** The nearest pose off any cap on rings 0.5–3 m round `pos` (at the ground there, within `reach` of its height), or null.
+/** The nearest pose off any cap on rings 0.5–3 m round `pos` (on the ground there, within `reach` of its height) where the
+ *  whole body fits, from that ground up to where it is now, or null (it is left on the cap, and shed). The height returned is
+ *  the one tested: the highest ground under the footprint, as placeOnGround sets it. `ok`: a caller's further condition.
  *  Used by every relocation (placeOnGround, Motor.reset). */
-export function nearestOffCap(physics: PhysicsWorld, pos: Vec3, radius: number, height: number, reach = 1.5): Vec3 | null {
+export function nearestOffCap(physics: PhysicsWorld, pos: Vec3, radius: number, height: number, reach = 1.5, ok?: (q: Vec3) => boolean): Vec3 | null {
   for (let r = 0.5; r <= 3 + 1e-9; r += 0.5) {
     const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
     for (let i = 0; i < n; i++) {
@@ -210,7 +212,13 @@ export function nearestOffCap(physics: PhysicsWorld, pos: Vec3, radius: number, 
       if (capAtSettle(physics, qx, pos.y, qz, radius, reach, height)) continue;
       const g = physics.groundHeight(qx, qz, pos.y + reach);
       if (!Number.isFinite(g.y)) continue;
-      return { x: qx, y: g.y, z: qz };
+      let y = g.y;
+      for (const sx of [-radius, radius]) for (const sz of [-radius, radius]) y = Math.max(y, physics.terrainHeight(qx + sx, qz + sz));
+      const body = { min: { x: qx - radius, y: y + 0.01, z: qz - radius }, max: { x: qx + radius, y: Math.max(y + 0.01, pos.y) + height, z: qz + radius } };
+      if (!physics.isFree(body)) continue;
+      const q = { x: qx, y, z: qz };
+      if (ok && !ok(q)) continue;
+      return q;
     }
   }
   return null;

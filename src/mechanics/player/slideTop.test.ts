@@ -183,6 +183,8 @@ describe('SLIDE-TOP: a top no body stands on', () => {
     expect(touched).toBe(true);
     expect(r.p.pos.y).toBeLessThan(0.05); // (and on the real floor they come back)
     expect(m.airJumpAvailable).toBe(true);
+    for (let k = 0; k < 3; k++) r.step({});
+    expect(m.airDashAvailable).toBe(true);
   });
   it('(2) THE EXIT ORDER: footing on one side only — he leaves by that side, even facing the other', () => {
     const r = rig({ x: 8, y: 0, z: 8 }, { level: pitLevel([PIER(-30)], (x) => (x < 0.5 ? -30 : 0)) });
@@ -287,7 +289,11 @@ describe('SLIDE-TOP: a top no body stands on', () => {
       const kit = createCombatKit();
       const e = make({ id: 50, kind: 'ninja', class: cls, pos: { x: 0, y: 4, z: 0 }, yaw: 0, groupId: 9 } as EnemySpawn, r.sim.level, { shuriken: kit.shuriken } as never);
       r.sim.add(e);
+      // (its first step PLACES it, off the cap where its whole body fits; then it is dropped onto the cap)
+      r.sim.step(emptyInput(), FIXED_DT);
       e.pos.x = 0; e.pos.y = 4; e.pos.z = 0;
+      Object.assign((e as unknown as { vel: { x: number; y: number; z: number } }).vel, { x: 0, y: 0, z: 0 });
+      Object.assign(e, { grounded: false });
       let jumps = 0, landed = -1, px = e.pos.x, pz = e.pos.z, insideWall = 0;
       for (let k = 0; k < 600; k++) {
         r.sim.step(emptyInput(), FIXED_DT);
