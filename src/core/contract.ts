@@ -329,6 +329,38 @@ export interface EnemySpawn {
   ambush?: {
     at: Vec3;
     radius: number;
+    /** ROAD-TRIGGER PREREQUISITES (a fortress court's second beat: "the white assassins rise once the squad is down").
+     *  If present, every ambush-marked spawn of this `groupId` must specify the same nonempty set of other authored
+     *  enemy `groupId`s; order does not matter. On the unpruned level, validation rejects unknown IDs,
+     *  self-dependencies, dependency cycles, and any use in a group marked `hunt`.
+     *
+     *  At each road-trigger check, the prerequisites are clear if no actor corresponding to an authored spawn in any
+     *  listed group is still in the sim with HP above zero and neither retired nor gone. Hidden, sleeping, and
+     *  phased-out actors with HP count; runtime reinforcements do not. A listed group with no such actor is clear,
+     *  including when all its spawns were removed by save restoration. This is not the barred gate's counted-floor
+     *  test: a living member outside its court still blocks arming.
+     *
+     *  On the first check that sees the prerequisites clear, test the player's current feet against the normal road
+     *  triggers; a player already inside needs no new crossing. A death, retirement, or removal after that check is
+     *  seen on the next step. This gates only the road trigger: discovery, hit wakes, re-arm restrictions, and
+     *  pursuit-slot rules still apply. On shrine respawn or reload, recompute from the restored roster; no arming
+     *  state is saved and the normal resume rules still apply. Absent means no prerequisite. */
+    armAfter?: number[];
+    /** COURT DISTANCE LEASH. If present, every ambush-marked spawn of this `groupId` must specify the same closed XZ
+     *  rectangle. Y is ignored; edges count as inside. Validation rejects the field if any member sets `pursue: true`
+     *  or is marked `hunt`. With neither mode active, the box replaces both the ordinary group-distance test and the
+     *  individual post-distance limits for the sprung encounter. A group subject to the distance timeout lets go after
+     *  the living player's feet have been continuously outside the rectangle for at least 1 simulation second;
+     *  re-entry resets the timer. Its members' arrival points are confined to the rectangle too (a point outside it is
+     *  never chosen), so a court's group never appears beyond its walls or inside a fort. Existing hit-wake
+     *  exemptions, other release and reset rules, and movement, appear-point, collision, and gate restrictions still
+     *  apply. Absent means the existing class rules apply.
+     *
+     *  Validate that the rectangle lies within one authored court's XZ footprint (use `BarredGate.court` for a barred
+     *  court) and does not touch or overlap the XZ footprint of any fort's `sealInside ?? courtyard`. This does not
+     *  change any gate, seal, or ward rule. A standing point inside the rectangle is not excluded by the leash; the
+     *  field does not guarantee a legal approach, appear point, or strike. */
+    leash?: Box3;
     /** PURSUIT (the white assassins). A group whose ROAD trigger springs it while no other group is pursuing takes the
      *  one pursuit slot: its living members then have no distance leash from `at` or their posts and follow the player
      *  by their own portal sequences, each arrival and strike with its normal tell. A pursuit's arrivals at a fast-moving
