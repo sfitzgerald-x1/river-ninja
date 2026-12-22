@@ -1,12 +1,13 @@
 // THE NEW VALLEY's ORDER — the one place that says what runs when (the forest owner's rule), after the leg's other post-stretch
 // jobs and before the hunters' forest:
 //   the ground (`forestGround.ts`, already run by the stretch) → the bridges → THE LIFT → THE GORGE → the broken bridge → THE ROCK FACE
-//   by the landing → the stables → the rocks beside the climb → the hunt.
+//   by the landing → THE STABLES before the gate → the rocks beside the climb → the hunt.
 // What is placed at the old heights comes before the lift and rises with it (the palace too, when it joins); what is placed on
 // the finished ground comes after.
 import type { PostStretchJob } from './ascent/journey';
 import { addBrokenBridge, addForestBridges, FOREST_BRIDGES, FOREST_BRIDGES_OF } from './forestBridges';
 import { openForestBrook } from './forestBrook';
+import { addStables } from './journey/stables';
 import { NORTH_LIFT, northLift, valleyBanks } from './northLift';
 import { gorgeEast, VALLEY_GORGE, valleyGorge } from './valleyGorge';
 import { valleyRock } from './valleyRock';
@@ -25,4 +26,5 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   // (the broken bridge, on the finished rims)
   if (VALLEY_GORGE.on) addBrokenBridge(level, { east: gorgeEast(VALLEY_GORGE.bridge.z) });
   valleyRock(level, stretch);
+  addStables(level, parts, stretch);
 };
