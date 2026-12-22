@@ -557,9 +557,10 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       if (q.group !== undefined && lineGroups.has(q.group)) continue;
       // (the post he stands on is his, not a perch over him)
       if (e.pos.x >= q.box.min.x - 0.1 && e.pos.x <= q.box.max.x + 0.1 && e.pos.z >= q.box.min.z - 0.1 && e.pos.z <= q.box.max.z + 0.1 && Math.abs(q.box.max.y - e.pos.y) < 0.15) continue;
-      // (the pagoda, by archer id: above its ring nothing can be stood on, `pagodaCap.test`. The ring is 3014's own post; over 3012 it stays checked until the Lead rules)
-      const ring = legEnemies.find((a) => a.id === 3014)?.pos.y;
-      if (q.tag === 'pagoda' && (e.id === 3014 || (e.id === 3012 && ring !== undefined && Math.abs(q.box.max.y - ring) > 0.15))) continue;
+      // (the pagoda over the palace's 3012 and 3014, by id: the Lead's ruling. Over 3014 nothing above his ring can be stood on, `pagodaCap.test`.
+      // The ring is no perch over 3012: the garden's south wall screens it, both ways, from sight, shuriken and Ink Fire: `garrison.test.ts` ›
+      // "the pagoda's ring is no perch over the gallery's archers …" and "the garden's south wall screens the gallery …")
+      if (q.tag === 'pagoda' && (e.id === 3012 || e.id === 3014)) continue;
       const d = boxD(q.box, e.pos.x, e.pos.z);
       if (d < R.archerPerch && q.box.max.y > e.pos.y - 1) out.push(`${q.tag ?? q.material} ${q.id}: a perch ${f1(d)} m from archer ${e.id}, ${f2(q.box.max.y - e.pos.y)} m relative to its feet (none within ${R.archerPerch} m higher than its feet − 1)`);
     }
