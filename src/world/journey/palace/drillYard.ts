@@ -91,8 +91,10 @@ export function buildDrillYard(level: Level): Solid[] {
 
   // THE LANE's SOUTH WALL (z 822 … 823.5): west of G-D to the rim, G-D to x 29 at 80, x 29 to the x 62 wall at 86.2
   let wx = D.gd.x0;
-  while (wx > D.lane.x0 && !ends(b, wx - 1, D.lane.z0, D.lane.z1, W)) wx -= 1;
-  b.block(wx, D.lane.z0, D.gd.x0, D.lane.z1, W, 'stone', 'court-wall');
+  // (its west run as high as the west wall and the gatehouse it stands between: 1 m lower, whoever came down on it at x -40 had no way off)
+  const lane = W + D.westWall.over;
+  while (wx > D.lane.x0 && !ends(b, wx - 1, D.lane.z0, D.lane.z1, lane)) wx -= 1;
+  b.block(wx, D.lane.z0, D.gd.x0, D.lane.z1, lane, 'stone', 'court-wall');
   b.block(D.gd.x1, D.lane.z0, D.lane.spineFrom, D.lane.z1, W, 'stone', 'court-wall');
   b.block(D.lane.spineFrom, D.lane.z0, E.x0, D.lane.z1, S, 'stone', 'court-wall');
   // G-D's GATEHOUSE: a closed tower to 80 over its passage (open; its portcullis is I-2's)
