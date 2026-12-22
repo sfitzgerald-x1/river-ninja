@@ -1,0 +1,132 @@
+The probe's closure.ts against the world coder's (switches, the enemy tier). Kept as text.
+--- a/closure.ts
++++ b/closure.ts
+@@ -23,7 +23,9 @@
+  *    can grab, from a run-up as far as he lands 5.5 m up (`highGrab`: the lead; the measured rows above it are under-searched), or a
+  *    kick ladder from ≤ 4 m (beside the face); nothing higher;
+  *  - no hazard cap (air does not care what is below); thin stems (faces < 1.2 m) are only landed on (≤ 4 m up). */
+-export const REACH = { up: 6.7, upPhase: 6.7, airRise: 4, grab: 5.98, wallAcross: 4, stem: 1.2, slack: 1.05, runMin: 0.5 } as const;
++/** PROBE ONLY: today's model */
++const OLD = (): boolean => !!(globalThis as { REAL_HOPS_OFF?: boolean }).REAL_HOPS_OFF;
++export const REACH = { get up() { return OLD() ? 6.61 : 6.7; }, get upPhase() { return OLD() ? 6.69 : 6.7; }, airRise: 4, grab: 5.98, wallAcross: 4, stem: 1.2, slack: 1.05, runMin: 0.5 } as const;
+ 
+ /** THE MARGIN on a measured hop (the lead): × the slack without Phase; WITH Phase the distance + 4.5 m, because movement's two searches
+  *  differed by as much. It stays until two searches running agree within 1 m at every height. A way found only inside that extra margin
+@@ -31,30 +33,18 @@
+ export const PHASE_MARGIN = 4.5;
+ export function realLimit(rise: number, onto: 'solid' | 'terrain', phase: boolean): number {
+   const d = realReach(rise, onto, phase);
+-  return d <= 0 ? 0 : phase ? d + PHASE_MARGIN : d * REACH.slack;
++  return d <= 0 ? 0 : (phase ? d + PHASE_MARGIN : d * REACH.slack) + ((globalThis as { PLUS?: number }).PLUS ?? 0); // PROBE ONLY: PLUS
+ }
+ /** `realLimit` (over src/world/realHops.ts, whose rules these are) as steps, built once: the search asks it hundreds of millions of times.
+  *  Per landing and Phase: [rise, the limit from that rise up to the next one], lowest first — between two measured heights the
+  *  LOWER landing's longer distance (the lead: the model is an upper bound on the player). Over the last one: nothing on bare earth. */
+-const REAL_STEPS = (() => {
+-  const rises = [...new Set([...flatHops().map((h) => h.rise), 0, REACH.airRise, realEarthRise()])].sort((a, b) => a - b);
+-  const of = (onto: 'solid' | 'terrain', phase: boolean) => rises.map((r) => [r, realLimit(r, onto, phase)] as const); // (a 0 is a step too: no flight from there up)
+-  return { solid: [of('solid', false), of('solid', true)], terrain: [of('terrain', false), of('terrain', true)] };
+-})();
+ /** How far he crosses to an edge over `REACH.grab`: the +5.5 m row's distance. */
+-const HIGH = [realLimit(5.5, 'solid', false), realLimit(5.5, 'solid', true)];
+ /** A CLIMB FROM THE FOOT (the lead): from ground that runs up to a face of bare earth he gets on top of any face under 5.5 m (5 m at 85°:
+  *  230 to 280 in 6,000; 5.5 m: never in 9,000), whatever the rows for a flight across a gap say. `EARTH_FOOT`: as wide as a face that high
+  *  is where it is just too steep to walk (50°), edge to edge. */
+ export const EARTH_FOOT = 4.6;
+-export const highGrab = (run: number, phase: boolean): number => (run >= REACH.runMin ? HIGH[phase ? 1 : 0] : 0);
+-function realSteps(rise: number, onto: 'solid' | 'terrain', phase: boolean): number {
+-  const T = REAL_STEPS[onto][phase ? 1 : 0];
+-  if (!T.length || (onto === 'terrain' && rise > T[T.length - 1][0] + 1e-9)) return 0;
+-  let d = T[0][1];
+-  for (const [h, q] of T) if (h <= rise + 1e-9) d = q; else break;
+-  return d;
+-}
++export const highGrab = (run: number, phase: boolean): number => (run >= REACH.runMin ? realLimit(5.5, 'solid', phase) : 0); // PROBE ONLY: asked live
++const realSteps = realLimit; // PROBE ONLY: asked live, for the switches
+ 
+ /** The closure's across-distance for an air edge (m): MOTOR_REACH.air 'max' × 1.05. `run` ≥ 0.5 m counts as the full
+  *  run-up (the table's rows from 2 m on differ by ≤ 0.1 m; the 14 m row is the largest). */
+@@ -138,22 +128,29 @@
+   runUpAt(i: number, dx: number, dz: number): number;
+   /** The arc from node i to node j clears every obstacle (the closure's own test). */
+   arcClear(i: number, j: number): boolean;
++  /** the places within 3 m of where an enemy can stand (its post, its patrol's points) */
++  nearEnemy?: Uint8Array;
+ }
+ 
+ /** The air edge's slack for a launch from S toward a landing T (m; ≤ 0 = within the motor's reach): horizontal
+  *  (distance minus the air reach for S's run-up, the rise and T's surface) and rise (the rise minus what the kit gains
+  *  onto T: 4 m onto terrain, 6.61 m onto a solid). A crossing needs both ≤ 0. */
++/** A BOUNCE OFF AN ENEMY (the lead): near where one can stand his jump rises this much higher (m): 4.28 m of feet against 3.83 in the open. Only what
++ *  the tables read moves; the edge he can grab (6.70 m over his last ground) is the code's. PROBE: set by the probe, 0 without. */
++const lift = (): number => (globalThis as { ENEMY_LIFT?: number }).ENEMY_LIFT ?? 0;
++const lifted = (dy: number, near: boolean): number => (near && dy > 0 ? Math.max(0, dy - lift()) : dy);
+ export function edgeSlack(cl: Closure, si: number, ti: number): { h: number; rise: number } {
+   const S = cl.nodes[si];
+   const T = cl.nodes[ti];
+   const d = gapEdge(S, T);
+-  const rise = T.y - S.y;
++  const real = T.y - S.y;
++  const rise = lifted(real, !!cl.nearEnemy?.[si]);
+   const onto = T.solid ? 'solid' : 'terrain';
+   const ph = S.z > cl.phaseZ;
+   const budget = T.solid ? (ph ? REACH.upPhase : REACH.up) : Math.max(REACH.airRise, realEarthRise());
+   const run = cl.runUpAt(si, (T.x - S.x) / (d || 1), (T.z - S.z) / (d || 1));
+   const across = rise > REACH.airRise && T.solid ? Math.max(rise <= REACH.grab ? airAcross(run, REACH.airRise, 'solid', ph) : highGrab(run, ph), REACH.wallAcross) : airAcross(run, rise, onto, ph);
+-  return { h: d - across, rise: rise - budget };
++  return { h: d - across, rise: T.solid ? real - budget : rise - budget };
+ }
+ 
+ /** The air gap from S to T measured EDGE TO EDGE (the Opus containment review, S2): from the launch cell's far edge (S − 0.5 m
+@@ -203,6 +200,7 @@
+   const add = (n: CNode) => {
+     const k = idx(n.x, n.z);
+     if (k < 0) return;
++    if ((globalThis as { BLOCKED?: (n: CNode) => boolean }).BLOCKED?.(n)) return; // PROBE ONLY
+     if (cell[k].some((i) => Math.abs(nodes[i].y - n.y) < 0.1)) return;
+     cell[k].push(nodes.length);
+     nodes.push(n);
+@@ -607,6 +605,10 @@
+     for (let k = 1; k < n; k++) if (phys.terrainHeight(u.x + ((v.x - u.x) * k) / n, u.z + ((v.z - u.z) * k) / n) < u.y - 0.5) return false;
+     return true;
+   };
++  // (posts and patrol points: 3 m round them, on about their own ground)
++  const nearEnemy = new Uint8Array(nodes.length);
++  const stands = (level.spawns?.enemies ?? []).flatMap((e) => [e.pos, ...(e.patrol ?? [])]);
++  nodes.forEach((n, i) => { if (stands.some((q) => Math.hypot(q.x - n.x, q.z - n.z) <= 3 && Math.abs(q.y - n.y) <= 3)) nearEnemy[i] = 1; });
+   const airHop = (ui: number, vi: number): boolean => {
+     const u = nodes[ui];
+     const v = nodes[vi];
+@@ -614,12 +616,13 @@
+     const up = ph ? REACH.upPhase : REACH.up;
+     const search = ph ? SEARCH_PHASE : SEARCH;
+     const h = Math.hypot(v.x - u.x, v.z - u.z);
+-    const dy = v.y - u.y;
++    const real = v.y - u.y;
++    const dy = lifted(real, !!nearEnemy[ui]);
+     const he = gapEdge(u, v); // (edge to edge: S2)
+     // a climbable face is climbed from its foot, whatever its height (vines, climbable trunks)
+     const climb = !!v.solid?.climbable && h <= 3 && u.y >= v.solid.box.min.y - 1 && u.y <= v.solid.box.max.y;
+     if (!climb) {
+-      if (dy > up) return false;
++      if (real > up) return false;
+       if (h > search) return false;
+       const stem = !!v.solid && Math.min(v.solid.box.max.x - v.solid.box.min.x, v.solid.box.max.z - v.solid.box.min.z) < REACH.stem;
+       if (dy <= REACH.airRise) {
+@@ -640,7 +643,7 @@
+           if (!grab && !(he <= REACH.wallAcross)) return false;
+         }
+       }
+-      if (!clear(u, v, Math.max(3.5, dy) + 1)) return false;
++      if (!clear(u, v, Math.max(3.5, real) + 1)) return false;
+     }
+     return true;
+   };
+@@ -676,6 +679,7 @@
+     reached,
+     parent,
+     wall,
++    nearEnemy,
+     runLines: lines.map((L) => ({ axis: L.axis, n: L.n, p: L.p, a0: Math.min(...L.pieces.map((q) => q.a0)), a1: Math.max(...L.pieces.map((q) => q.a1)), top: Math.max(...L.pieces.map((q) => q.s.box.max.y)), ids: L.pieces.map((q) => q.s.id) })),
+     route(i: number) {
+       const out: CNode[] = [];

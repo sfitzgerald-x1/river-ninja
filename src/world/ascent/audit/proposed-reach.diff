@@ -1,10 +1,10 @@
-FOR THE WORLD CODER (arena audit): the hops the real player has made, and the test that the reach model accepts every one.
-Two new files; closure.ts is his. Run against his closure.ts of 11:02 UTC (rn/world-order-check-2 @ 1e393d2f + uncommitted): 5 of 5, tsc clean.
+FOR THE WORLD CODER (arena audit), v5: the hops the real player has made, and the test that the reach model accepts every one.
+Two new files; closure.ts is his (rn/world-order-check-2). Run against it: tsc clean, 5 of 5, crossings.test.ts 6 of 6.
 
 diff -ruN a/src/world/ascent/realHops.test.ts b/src/world/ascent/realHops.test.ts
 --- a/src/world/ascent/realHops.test.ts	1969-12-31 18:00:00
-+++ b/src/world/ascent/realHops.test.ts	2026-12-22 05:09:24
-@@ -0,0 +1,81 @@
++++ b/src/world/ascent/realHops.test.ts	2026-12-22 06:58:16
+@@ -0,0 +1,88 @@
 +// THE MODEL ACCEPTS EVERY HOP THE REAL PLAYER HAS MADE (src/world/realHops.ts): were it shorter than him, a level he can break out
 +// of would pass. Each hop is asked as ONE jump (the closure's own edge test), never through a relay.
 +import { afterEach, describe, expect, it } from 'vitest';
@@ -12,7 +12,7 @@ diff -ruN a/src/world/ascent/realHops.test.ts b/src/world/ascent/realHops.test.t
 +import { box3 } from '../../core/math';
 +import { terrainFromFn } from '../../core/terrain';
 +import { airReach, airReachContain } from '../airReach';
-+import { flatHops, levelHops, realEarthRise, realReach } from '../realHops';
++import { EARTH_FLIGHT_NEVER, flatHops, levelHops, ONCE_MARGIN, realEarthRise, realReach } from '../realHops';
 +import { airAcross, CLOSURE_OPTS, REACH, edgeSlack, reachClosure, realLimit } from './closure';
 +import { buildJourney } from './journey';
 +
@@ -43,7 +43,9 @@ diff -ruN a/src/world/ascent/realHops.test.ts b/src/world/ascent/realHops.test.t
 +      expect(heights.length).toBeGreaterThan(2);
 +      for (let k = -400; k < 109; k++) {
 +        const rise = k / 20, at = heights.filter((h) => h <= rise + 1e-9).pop(), what = `${onto}, ${phase ? 'with' : 'without'} Phase, ${rise} m up`;
-+        if (at !== undefined) expect(realReach(rise, onto, phase), what).toBeGreaterThanOrEqual(Math.max(...own.filter((h) => h.rise >= at).map((h) => h.gap)));
++        // (bare earth from EARTH_FLIGHT_NEVER up: no flight at all)
++        if (onto === 'terrain' && rise >= EARTH_FLIGHT_NEVER) expect(realReach(rise, onto, phase), what).toBe(0);
++        else if (at !== undefined) expect(realReach(rise, onto, phase), what).toBeGreaterThanOrEqual(Math.max(...own.filter((h) => h.rise >= at).map((h) => h.gap)));
 +        expect(realReach((k + 1) / 20, onto, phase), what).toBeLessThanOrEqual(realReach(rise, onto, phase));
 +      }
 +    }
@@ -51,8 +53,13 @@ diff -ruN a/src/world/ascent/realHops.test.ts b/src/world/ascent/realHops.test.t
 +      for (const phase of [false, true]) expect(realReach(k / 20, 'solid', phase)).toBeGreaterThanOrEqual(realReach(k / 20, 'terrain', phase));
 +      for (const onto of ['solid', 'terrain'] as const) expect(realReach(k / 20, onto, true)).toBeGreaterThanOrEqual(realReach(k / 20, onto, false));
 +    }
-+    // (bare earth under its first row: the level gap, though that was onto a built edge)
-+    expect(realReach(0, 'terrain', false)).toBe(realReach(0, 'solid', false));
++    // (a raised row searched once carries 2 m more, but bare earth never more than the long-searched row under it)
++    for (const h of flatHops()) if (h.long) expect(realReach(h.rise, h.onto, h.phase), h.what).toBe(h.gap);
++    expect(realReach(2.25, 'terrain', false)).toBe(realReach(2, 'terrain', false));
++    expect(realReach(4, 'solid', false)).toBe(22.5 + ONCE_MARGIN);
++    // (bare earth LOWER than its first row: the built edge's)
++    expect(realReach(-1, 'terrain', false)).toBe(realReach(-1, 'solid', false));
++    expect(realReach(0, 'terrain', false)).toBeLessThan(realReach(0, 'solid', false));
 +  });
 +
 +  it('THE SEARCH ITSELF looks as far as the limits allow: from one deck to another at the longest gap, level to 20 m down', () => {
@@ -88,8 +95,8 @@ diff -ruN a/src/world/ascent/realHops.test.ts b/src/world/ascent/realHops.test.t
 +});
 diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
 --- a/src/world/realHops.ts	1969-12-31 18:00:00
-+++ b/src/world/realHops.ts	2026-12-22 05:09:24
-@@ -0,0 +1,147 @@
++++ b/src/world/realHops.ts	2026-12-22 06:58:16
+@@ -0,0 +1,170 @@
 +// HOPS THE REAL PLAYER HAS MADE. The reach model (ascent/closure.ts) must accept every one of them: a model shorter than the
 +// player passes a level he can break out of. `airAcross` takes its limits from here where the measured tables fall short, and
 +// ascent/realHops.test.ts asks the model each hop. A NEW HOP IS A NEW ROW; a row leaves only when the player can no longer make it.
@@ -100,15 +107,18 @@ diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
 +
 +/** The air spin lifted him until #493 (on main since ef7c06b4): a hop on the level made with that lift is no longer asked. */
 +export const SPIN_LIFTS: boolean = false;
-+/** The FLAT gaps made with it are all landings 2.5 to 4.5 m UP. They still set the limits until movement has re-measured those heights
-+ *  under #493 (the lead: too long a limit is safe, too short is not); then true, with the new rows in the table. */
-+export const RAISED_REMEASURED: boolean = false;
++/** The FLAT gaps made with it are all landings 2.5 to 4.5 m UP. Movement has measured those heights again under #493 (raised-landings-*.txt), so
++ *  they set no limit any more; the rows stay as a record of the old spin. */
++export const RAISED_REMEASURED: boolean = true;
 +
-+/** BARE EARTH: the one height he is known never to have topped (a 5.5 m bank of 85° earth: 0 of 9,000; his feet reached 5.17 m, a 4.5 m bank
-+ *  he topped, 5 m nobody tried). Anything under it he may land on (the lead, until those are measured). */
++/** BARE EARTH: the one height he is known never to have topped (a 5.5 m bank of 85° earth: 0 of 9,000; one of 5 m he climbs, 230 to 280 times in
++ *  6,000). Under it he may climb a face from its own foot (closure.ts). */
 +export const EARTH_NEVER = 5.5;
++/** ... and across a gap: no landing on bare earth 4 m up or higher, with Phase or without (movement, 4,600 tries a row). It holds once the rows
++ *  made with the old spin go: he did land higher with that. */
++export const EARTH_FLIGHT_NEVER = 4;
 +
-+export interface FlatHop { gap: number; rise: number; onto: 'solid' | 'terrain'; phase: boolean; spin: 'today' | 'any'; what: string; log: string }
++export interface FlatHop { gap: number; rise: number; onto: 'solid' | 'terrain'; phase: boolean; spin: 'today' | 'any'; what: string; log: string; /** the best of a long search (36,000 tries or more) */ long?: boolean }
 +export interface LevelHop { seed: number; from: readonly number[]; to: readonly number[]; within: number; phase: boolean; spin: 'today' | 'any'; what: string; log: string }
 +
 +export const FLAT_HOPS: readonly FlatHop[] = [
@@ -163,7 +173,6 @@ diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
 +  { gap: 17.3, rise: 3, onto: 'terrain', phase: false, spin: 'any', what: 'rock lip +3 m, two jumps and dash, no sword', log: 'raised-lip-ordinary.txt' },
 +  { gap: 18.3, rise: 2.5, onto: 'terrain', phase: false, spin: 'any', what: 'rock lip +2.5 m, two jumps and dash, no sword', log: 'raised-lip-ordinary.txt' },
 +  { gap: 22.6, rise: 3, onto: 'terrain', phase: true, spin: 'any', what: 'rock lip +3 m, two jumps, dash and one Phase step', log: 'raised-lip-ordinary.txt' },
-+  { gap: 0.5, rise: 4.5, onto: 'terrain', phase: false, spin: 'any', what: 'onto the top of a bank of 85° earth 4.5 m high, from its foot (5.5 m: never in 9,000)', log: 'steep-earth-main-e47c7953.txt' },
 +  { gap: 21, rise: 2.5, onto: 'terrain', phase: false, spin: 'any', what: 'from a full sprint onto bare earth 2.5 m up (11 landings)', log: 'movement 9fff2215, main e47c7953' },
 +  { gap: 17.5, rise: 3.5, onto: 'terrain', phase: false, spin: 'any', what: 'from a full sprint onto bare earth 3.5 m up (8)', log: 'movement 9fff2215, main e47c7953' },
 +  { gap: 26, rise: 2.5, onto: 'solid', phase: false, spin: 'any', what: 'from a full sprint onto a built edge 2.5 m up (1)', log: 'movement 9fff2215, main e47c7953' },
@@ -188,10 +197,21 @@ diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
 +  { gap: 39.5, rise: -20, onto: 'solid', phase: false, spin: 'any', what: 'from a full sprint, 20 m lower', log: 'level-and-lower-main-e47c7953.txt' },
 +  { gap: 48.5, rise: -20, onto: 'solid', phase: true, spin: 'any', what: 'from a full sprint, 20 m lower (under-searched)', log: 'level-and-lower-main-e47c7953.txt' },
 +  { gap: 30, rise: 4.5, onto: 'solid', phase: true, spin: 'any', what: 'from a full sprint, a built edge 4.5 m up', log: 'raised-landings-main-e47c7953.txt' },
-+  { gap: 22.5, rise: 2, onto: 'terrain', phase: false, spin: 'any', what: 'from a full sprint onto bare earth 2 m up (10,200 tries)', log: 'movement 39f68bd5, main e47c7953' },
++  { gap: 22.5, rise: 2, onto: 'terrain', phase: false, spin: 'any', what: 'from a full sprint onto bare earth 2 m up (three searches, 61,500 tries)', log: 'raised-landings-long-main-e47c7953.txt', long: true },
 +  { gap: 17.5, rise: 5, onto: 'solid', phase: false, spin: 'any', what: 'from a full sprint onto a built edge 5 m up (10,200 tries)', log: 'movement 39f68bd5, main e47c7953' },
 +  { gap: 23.5, rise: 1, onto: 'terrain', phase: false, spin: 'any', what: 'from a full sprint onto bare earth 1 m up (8,200 tries)', log: 'movement c8924e77, main e47c7953' },
 +  { gap: 16.5, rise: 5.5, onto: 'solid', phase: false, spin: 'any', what: 'from a full sprint onto a built edge 5.5 m up', log: 'movement c8924e77, main e47c7953' },
++  { gap: 33, rise: 1, onto: 'terrain', phase: true, spin: 'any', what: 'from a full sprint onto bare earth 1 m up', log: 'raised-landings-2-main-e47c7953.txt' },
++  { gap: 31, rise: 2, onto: 'terrain', phase: true, spin: 'any', what: 'from a full sprint onto bare earth 2 m up', log: 'raised-landings-2-main-e47c7953.txt' },
++  { gap: 29, rise: 5, onto: 'solid', phase: true, spin: 'any', what: 'from a full sprint onto a built edge 5 m up', log: 'raised-landings-2-main-e47c7953.txt' },
++  { gap: 28, rise: 5.5, onto: 'solid', phase: true, spin: 'any', what: 'from a full sprint onto a built edge 5.5 m up', log: 'raised-landings-2-main-e47c7953.txt' },
++  { gap: 25.5, rise: 1, onto: 'terrain', phase: false, spin: 'any', what: 'from a full sprint onto bare earth 1 m up (36,700 tries, one landing)', log: 'raised-landings-long-main-e47c7953.txt', long: true },
++  { gap: 21.5, rise: 2.25, onto: 'terrain', phase: false, spin: 'any', what: 'from a full sprint onto bare earth 2.25 m up (18,200 tries)', log: 'raised-landings-long-main-e47c7953.txt' },
++  { gap: 25.5, rise: 0, onto: 'terrain', phase: false, spin: 'any', what: 'from a full sprint onto bare earth at level (two searches, 38,000 tries)', log: 'earth-at-level-main-e47c7953.txt', long: true },
++  { gap: 34.5, rise: 0, onto: 'terrain', phase: true, spin: 'any', what: 'from a full sprint onto bare earth at level', log: 'earth-at-level-main-e47c7953.txt' },
++  { gap: 26.5, rise: 2.5, onto: 'solid', phase: false, spin: 'any', what: 'from a full sprint onto a built edge 2.5 m up', log: 'earth-at-level-main-e47c7953.txt' },
++  { gap: 15, rise: 6, onto: 'solid', phase: false, spin: 'any', what: 'from a full sprint onto a built edge 6 m up', log: 'earth-at-level-main-e47c7953.txt' },
++  { gap: 7, rise: 6.5, onto: 'solid', phase: false, spin: 'any', what: 'from a full sprint onto a built edge 6.5 m up (19,800 tries)', log: 'earth-at-level-main-e47c7953.txt' },
 +];
 +
 +export const LEVEL_HOPS: readonly LevelHop[] = [
@@ -214,12 +234,22 @@ diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
 +export const flatHops = (): FlatHop[] => FLAT_HOPS.filter(binds);
 +export const levelHops = (): LevelHop[] => LEVEL_HOPS.filter((h) => SPIN_LIFTS || h.spin === 'any');
 +
++/** A row searched only ONCE may be this much too short (movement: + 1 m of earth grew by 2 m in its long search). */
++export const ONCE_MARGIN = 2;
++/** A row as the model reads it (the lead): from a LONG search (36,000 tries or more) as measured; a raised row searched once + ONCE_MARGIN, but never
++ *  over the nearest long-searched row below it, and never under what he did. With Phase as measured: its own margin is larger (closure.ts). */
++function allowed(h: FlatHop): number {
++  if (h.long || h.phase || h.rise <= 0) return h.gap;
++  let under = -Infinity, cap = Infinity;
++  for (const q of FLAT_HOPS) if (q.long && binds(q) && q.onto === h.onto && !q.phase && q.rise <= h.rise && q.rise > under) { under = q.rise; cap = q.gap; }
++  return Math.max(h.gap, Math.min(h.gap + ONCE_MARGIN, cap));
++}
 +/** One kind of flight by its OWN rows (this landing, with Phase or without): at a measured height the longest of that row and every higher one,
 + *  between two rows the LOWER landing's (the longer), over the last row that row's. null under its first row. */
 +function ownReach(rise: number, onto: 'solid' | 'terrain', phase: boolean): number | null {
 +  let at = -Infinity, best = 0;
 +  for (const h of FLAT_HOPS) if (binds(h) && h.onto === onto && h.phase === phase && h.rise <= rise + 1e-9 && h.rise > at) at = h.rise;
-+  for (const h of FLAT_HOPS) if (binds(h) && h.onto === onto && h.phase === phase && h.rise >= at - 1e-9) best = Math.max(best, h.gap);
++  for (const h of FLAT_HOPS) if (binds(h) && h.onto === onto && h.phase === phase && h.rise >= at - 1e-9) best = Math.max(best, allowed(h));
 +  return at === -Infinity && onto === 'terrain' ? null : best;
 +}
 +
@@ -228,12 +258,12 @@ diff -ruN a/src/world/realHops.ts b/src/world/realHops.ts
 + *  of ANOTHER kind never shortens it. Bare earth under its first row: the built edge's; at EARTH_NEVER and over: none. What he lands on
 + *  without a hold (bare earth) he lands on with one, and what he does without Phase he does with it. */
 +export function realReach(rise: number, onto: 'solid' | 'terrain', phase: boolean): number {
-+  if (onto === 'terrain' && rise >= EARTH_NEVER) return 0;
++  if (onto === 'terrain' && rise >= (RAISED_REMEASURED ? EARTH_FLIGHT_NEVER : EARTH_NEVER)) return 0;
 +  const of = (o: 'solid' | 'terrain', p: boolean): number => ownReach(rise, o, p) ?? ownReach(rise, 'solid', p) ?? 0;
 +  let best = of(onto, phase);
 +  if (onto === 'solid') best = Math.max(best, of('terrain', phase));
 +  if (phase) best = Math.max(best, of(onto, false), onto === 'solid' ? of('terrain', false) : 0);
 +  return best;
 +}
-+/** The highest bare earth (m over the take-off) the model lets him land on: anything under EARTH_NEVER. */
++/** The highest bare earth (m over the take-off) the model lets him get onto at all: anything under EARTH_NEVER. */
 +export const realEarthRise = (): number => EARTH_NEVER - 1e-3;
