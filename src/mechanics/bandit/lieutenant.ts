@@ -9,6 +9,18 @@
 //   THE CLEAVER SWING  the bandit's own.
 // His men start no swing while he guards, winds the reaping swing up or recovers from it, and the three never show two
 // warnings at once (bandit.ts LEADER_OF_SQUAD). After an attack he steps back and leaves them their turn.
+//   A PLAYER ON A PERCH he cannot reach: his guard stays up toward him for as long as it lasts, his men line up behind him or
+//                      behind something solid a few steps away, and nothing begins until the player has landed.
+//
+// FOR LEVEL AUTHORS (the Mechanics Lead's rules):
+//   - placed with two ordinary bandits of his own group;
+//   - no place within 26 m of his ground that a player can stand on and he cannot walk to (a shuriken finds its target up to
+//     24 m away, COMBAT.throwAutoRange; it flies on farther, with nobody aimed at);
+//   - a stair steeper than about 31 degrees, or with odd treads, counts as NO way up for him (groundPath.ts GRID.maxRise: 0.9 m
+//     between cells 1.5 m apart): he holds his guard at its foot instead of climbing;
+//   - no wall within a step of where his men line up, 1.5 m behind him, seen from any height a player can stand on: in 20
+//     one-minute stands a man lost up to 32 health there, elsewhere at most 24;
+//   - 1.90 m of headroom wherever he is to walk.
 import type { Actor, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import { angleDiff, clamp, distXZ, forwardFromYaw, type Vec3 } from '../../core/math';
 
