@@ -595,9 +595,12 @@ export class PhysicsWorld {
     for (let i = 0, n = this.queryInto(probe, q); i < n; i++) {
       const s = q[i];
       const top = s.box.max.y;
-      if (top <= fromY + EPS && top > best) {
+      if (top > fromY + EPS) continue;
+      if (top > best) {
         best = top;
         solid = s;
+      } else if (s.slideTop === true && solid && solid.slideTop !== true && top >= best - EPS) {
+        solid = s; // (level with the deck beside it: the footprint is on the cap, whichever the level lists first)
       }
     }
     if (best === -Infinity) return null;
