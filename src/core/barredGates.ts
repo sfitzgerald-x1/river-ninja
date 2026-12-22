@@ -190,7 +190,7 @@ interface Gate {
 export type GateFacts = Readonly<Pick<Gate, 'def' | 'ids' | 'open' | 'shut' | 'holders'>> & { readonly released: ReadonlySet<number> };
 
 /** The authored spawns a gate waits for: its `groups`, minus every boss, boss group and escort. */
-export function memberIds(level: Pick<Level, 'forts' | 'spawns'>, gate: Pick<BarredGate, 'groups'>): Set<number> {
+export function memberIds(level: Pick<Level, 'forts' | 'spawns'>, gate: Pick<BarredGate, 'groups' | 'only'>): Set<number> {
   const spawns = level.spawns.enemies;
   const bossIds = new Set(level.forts.map((f) => f.bossSpawnId));
   const fortIds = new Set(level.forts.map((f) => f.id));
@@ -199,6 +199,7 @@ export function memberIds(level: Pick<Level, 'forts' | 'spawns'>, gate: Pick<Bar
   const out = new Set<number>();
   for (const s of spawns) {
     if (!gate.groups.includes(s.groupId) || s.id >= RUNTIME_ID) continue;
+    if (gate.only && !gate.only.includes(s.id)) continue;
     if (isBoss(s) || bossGroups.has(s.groupId) || (s.fortId !== undefined && fortIds.has(s.fortId))) continue;
     out.add(s.id);
   }
@@ -218,6 +219,8 @@ export function barredGateProblems(level: Pick<Level, 'forts' | 'spawns' | 'barr
   const out: string[] = [];
   for (const g of level.barredGates ?? []) {
     const ids = memberIds(level, g);
+    // (an id with no spawn is left to the level's own test: a practice start takes earlier enemies out before this runs)
+    for (const id of g.only ?? []) if (!ids.has(id) && level.spawns.enemies.some((e) => e.id === id)) out.push(`[barred gate ${g.id}] names #${id}, who is not counted in groups ${g.groups.join(', ')}`);
     if (!ids.size) out.push(`[barred gate ${g.id}] waits for nobody: no counted spawn in groups ${g.groups.join(', ')}`);
     const deaf = level.spawns.enemies.filter((e) => ids.has(e.id) && e.ambush && (e.class === undefined || e.class === 'blade' || e.class === 'bandit'));
     if (g.keepers)
@@ -562,7 +565,7 @@ export class BarredGates {
    * in that has not lifted emits `barredGateShut` 'open', `restored`, however it stood before; on a load there is none.
    */
   restore(): void {
-    for (const g of this.gates) if (!g.open && !(g.def.keepers ? this.keepers(g) : this.counted(g)).length) {
+    for (const g of this.gates) if (!g.open && g.def.only?.length !== 0 && !(g.def.keepers ? this.keepers(g) : this.counted(g)).length) {
       g.open = true;
       g.shut = false;
     }
@@ -594,7 +597,7 @@ export class BarredGates {
       for (const q of g.mates) due.add(q);
     };
     for (const g of this.gates) {
-      if (g.open) continue;
+      if (g.open || g.def.only?.length === 0) continue; // (an empty list is a fault, reported at load: it stays shut)
       const holders = g.def.keepers ? this.keepers(g) : this.counted(g);
       g.holders = holders;
       const stalled = !g.def.keepers && this.stalled(g, dt, holders); // (also while nobody counts: a member hopping over the edge can't slow it)

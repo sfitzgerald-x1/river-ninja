@@ -157,6 +157,32 @@ describe('barred gates: the rule', () => {
     expect(r.shut()).toBe(false);
   });
 
+  it('`only`: of its groups, just the named ones count; the others may live on', () => {
+    const def: BarredGate = { id: 7, bar: [BAR], court: COURT, groups: [40], only: [101] }, lv = level([def]);
+    expect([...memberIds(lv, def)]).toEqual([101]);
+    expect(barredGateProblems(lv)).toEqual([]);
+    const r = rig(lv);
+    r.b.life = 0;
+    r.run(3);
+    expect(r.shut()).toBe(true);
+    r.b.life = 30;
+    r.a.life = 0;
+    r.run(LIFT_CLEAR_S + 0.1);
+    expect(r.shut()).toBe(false);
+  });
+
+  it('`only`: a wrong id is reported; an empty list is reported and never opens the gate', () => {
+    const def: BarredGate = { id: 7, bar: [BAR], court: COURT, groups: [40], only: [101, 103] };
+    expect(barredGateProblems(level([def]))).toEqual([expect.stringContaining('#103')]);
+    const lv = level([{ ...def, only: [] }]);
+    expect(barredGateProblems(lv)).toEqual([expect.stringContaining('waits for nobody')]);
+    const r = rig(lv);
+    r.a.life = r.b.life = 0;
+    r.barred.restore();
+    r.run(5);
+    expect(r.shut()).toBe(true);
+  });
+
   it('a member with no body (unseen, unhittable, hp full) holds the gate the whole time, and the 90 s alert reaches it', () => {
     const r = rig();
     r.a.life = 0;
