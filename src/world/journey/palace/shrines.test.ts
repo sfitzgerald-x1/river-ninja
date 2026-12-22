@@ -1,6 +1,6 @@
 // THE PALACE's FOUR SHRINES: the built ids kept and the array in route order; each pose a valid standing one on open, level ground;
 // each armed by the REAL player walking the main way (the game's own tracker); none armed from ground before the gate that leads to
-// it; and the enemy posts near them (`POSTS`: the garrison's, stretched coordinates).
+// it; and the enemy posts near them, as the level has them.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Checkpoint, type Level } from '../../../core/contract';
 import { emptyInput } from '../../../core/input';
@@ -22,17 +22,8 @@ const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 
 const T = { timeout: 3_600_000 };
 const NEW = PALACE_SHRINES.map((s) => s.name);
 
-/** every garrison post within 40 m of a shrine (`garrison.ts` as posted at af12488d): id, space, x, z */
-const POSTS: [number, string, number, number][] = [
-  [2212, 'K0', 24.8, 781.8], [3000, 'K0', 22, 760], [3001, 'K0', 30, 766], [3002, 'K0', 26, 772],
-  [3004, 'KD', 6, 803], [3005, 'KD', 11, 807], [3006, 'KD', 9, 812], [3010, 'K3', -4, 825],
-  [3011, 'K3', 12, 826], [3013, 'W3', 23.1, 830.5], [3015, 'K5', -10, 871], [3016, 'K5', -4, 871],
-  [3017, 'K5', -7, 874], [3018, 'K5', -9.5, 876.5], [3019, 'K5', -4.5, 876.5], [3023, 'S3', -35.5, 871],
-  [3024, 'K6', -52, 882], [3025, 'K6', -52, 890], [3026, 'K6', -53, 897], [3027, 'K6', -48, 916.8],
-  [3028, 'K6', -42, 916.8], [3029, 'K6', -37.5, 916.8], [3030, 'K7', -27.3, 926], [3031, 'K7', -30.1, 921.5],
-  [3032, 'K7', -24.8, 921.5], [3033, 'K8', -6, 918], [3034, 'K8', 6, 918], [3035, 'K8', -4, 932],
-  [3036, 'K8', 0, 931], [3037, 'K8', 4, 932], [3046, 'NW', -51, 925], [3047, 'NW', -47, 928],
-];
+/** the palace's garrison as the level has it: groups 500 and up, the re-posted landing blade among them */
+const postsOf = (L: Level) => L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId < 600);
 
 /** the journey with the shrines, whether or not the palace's job places them yet */
 const cache = new Map<number, Level>();
@@ -162,14 +153,14 @@ describe("the palace's shrines", () => {
         ['FORECOURT', 3033, [[-8, 911], [-6.5, 915]]], // (the west red at the ruined gate)
       ];
       for (const [key, id, way] of rows) {
-        const s = PALACE_SHRINES.find((q) => q.key === key)!, post = POSTS.find((q) => q[0] === id)!;
+        const s = PALACE_SHRINES.find((q) => q.key === key)!, post = postsOf(L).find((q) => q.id === id)!;
         const sim = new Sim(L), c = at(L, s.name);
         const p = createPlayer({ spawn: { ...c.pos }, yaw: c.yaw ?? 0 });
         sim.add(p);
         let len = 0, last = { ...p.pos };
         const r = driveRoute(sim, p, [{ x: s.x, z: s.z }, ...way.map(([x, z]) => ({ x, z }))], { legTimeout: 25, onStep: () => { len += Math.hypot(p.pos.x - last.x, p.pos.z - last.z); last = { ...p.pos }; } });
-        const rest = Math.hypot(p.pos.x - post[2], p.pos.z - post[3]);
-        console.log(`PALACE SHRINES seed ${seed} ${key} → post ${id} (${post[1]}): walked ${len.toFixed(1)} m + ${rest.toFixed(1)} m left = ${(len + rest).toFixed(1)} m; failure ${r.failure ?? 'none'}`);
+        const rest = Math.hypot(p.pos.x - post.pos.x, p.pos.z - post.pos.z);
+        console.log(`PALACE SHRINES seed ${seed} ${key} → post ${id} (group ${post.groupId}): walked ${len.toFixed(1)} m + ${rest.toFixed(1)} m left = ${(len + rest).toFixed(1)} m; failure ${r.failure ?? 'none'}`);
         expect(r.failure, key).toBeNull();
         expect(rest, `${key}: the walk ends by the post`).toBeLessThan(9);
         expect(len + rest, key).toBeLessThanOrEqual(175);
@@ -218,16 +209,39 @@ describe("the palace's shrines", () => {
     });
   }
 
-  it("the enemy posts nearest each shrine: ≥ 16 m (the lead's limit) but the two on S4's flights, behind his court's west wall", () => {
+  it("the enemy posts nearest each shrine: ≥ 16 m (the lead's limit) but the one on S4's second flight, behind his court's west wall", T, () => {
+    const L = journey(1);
     const near: string[] = [];
     for (const s of PALACE_SHRINES) {
-      const d = POSTS.map(([id, sp, x, z]) => ({ id, sp, d: Math.hypot(x - s.x, z - s.z) })).sort((a, b) => a.d - b.d);
-      console.log(`PALACE SHRINES posts nearest ${s.key}: ${d.slice(0, 5).map((q) => `${q.id} (${q.sp}) ${q.d.toFixed(2)} m`).join(', ')}`);
-      for (const q of d) if (q.d < 16) near.push(`${s.key} ${q.id} ${q.d.toFixed(2)} m`);
+      const d = postsOf(L).map((e) => ({ id: e.id, g: e.groupId, d: Math.hypot(e.pos.x - s.x, e.pos.z - s.z) })).sort((a, b) => a.d - b.d);
+      console.log(`PALACE SHRINES posts nearest ${s.key}: ${d.slice(0, 5).map((q) => `${q.id} (group ${q.g}) ${q.d.toFixed(2)} m`).join(', ')}`);
+      for (const q of d) if (q.d < 16) near.push(`${s.key} ${q.id}`);
     }
-    // (both hidden from it by the measured lines; `garrison.test.ts` holds the lead's rules for them — unseen, and ≥ 16 m on foot)
-    expect(near).toEqual(['FORECOURT 3032 12.69 m', 'FORECOURT 3031 15.49 m']);
+    // (15.49 m, accepted by name in `garrison.test.ts`, which proves it has no line to him anywhere on the shrine's open ground)
+    expect(near).toEqual(['FORECOURT 3031']);
   });
+
+  // THE FORECOURT SHRINE's PROOF (the lead's ruling: the level's 3 m of open ground is 1.5 m for this one shrine, by name, in
+  // `shrineResumeProblems`; it stands in the west gap's lee, where the wall is part of what hides him). What the 3 m is FOR is held by:
+  //  - A REST: he stands there and nobody comes — `courtcorners.test.ts`, "A RELOAD at each of the four shrines, every red dead: no cue
+  //    and no hit in 89 s of standing still" and "A RELOAD with the reds alive: the whites stay down as before";
+  //  - HIDDEN from both reds at the ruined gate, every line shifted up to 0.5 m either way — `forecourt.test.ts`, "seed N";
+  //  - A DEATH in his court brings him back to it and the gate is still winnable — `gateDeath.test.ts`, the forecourt's two rows;
+  //  - A VALID POSE, open floor ahead of him, and the real player lighting it — the rows above.
+  // (still to come, with the boss coder's rule: no white arrives within 3 m of it)
+  for (const seed of SEEDS)
+    it(`seed ${seed}: the Forecourt shrine stands 1.59 m from his court's west wall, nothing nearer, and ≥ 16 m from every one of the five`, T, () => {
+      const L = journey(seed), c = at(L, 'Forecourt shrine').pos;
+      const gap = (q: Level['solids'][number]) => Math.hypot(Math.max(q.box.min.x - c.x, c.x - q.box.max.x, 0), Math.max(q.box.min.z - c.z, c.z - q.box.max.z, 0));
+      const near = L.solids.filter((q) => q.box.max.y > c.y + 0.3 && q.box.min.y < c.y + 2.5).sort((a, b) => gap(a) - gap(b))[0];
+      expect(near.tag).toBe('temple-wall');
+      expect(near.box.max.x, "the west wall's inner face").toBeCloseTo(-21.4, 3);
+      expect(gap(near)).toBeCloseTo(1.59, 2);
+      const five = L.spawns.enemies.filter((e) => e.groupId === 513 || e.groupId === 514).map((e) => ({ id: e.id, d: Math.hypot(e.pos.x - c.x, e.pos.z - c.z) }));
+      console.log(`PALACE SHRINES seed ${seed} FORECOURT: ${gap(near).toFixed(3)} m from the west wall; the five at ${five.map((q) => `${q.id} ${q.d.toFixed(2)}`).join(', ')} m`);
+      expect(five.length).toBe(5);
+      expect(five.filter((q) => q.d < 16)).toEqual([]);
+    });
 
   it('nothing is placed where the palace is not built', T, () => {
     const was = PALACE_STAGES.drillYard;
