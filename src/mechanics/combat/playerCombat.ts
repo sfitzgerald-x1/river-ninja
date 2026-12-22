@@ -3485,6 +3485,9 @@ export class PlayerCombat implements PlayerCombatModule {
       if (this.throwing) d.anim = this.throwOverride();
       return d;
     }
+    // user: "Remove the height gain from the spin and the air swipe, keep the float": in the air their low gravity holds
+    // only while he falls
+    const floats = motor.grounded || motor.vel.y <= 0;
     switch (a.kind) {
       case 'swipe': {
         const s = a.spec;
@@ -3494,7 +3497,7 @@ export class PlayerCombat implements PlayerCombatModule {
           ...FREE,
           ...lock,
           moveScale: a.air ? 1 : COMBAT.swipeMoveScale,
-          gravityScale: a.air && active ? COMBAT.airSwipe.gravityScale : 1,
+          gravityScale: a.air && active && floats ? COMBAT.airSwipe.gravityScale : 1,
           allowTurn: false,
           // (the absolute whiff lock is applied to every directive in update()); a slide attack is committed through its
           // active frames
@@ -3540,7 +3543,7 @@ export class PlayerCombat implements PlayerCombatModule {
           ...FREE,
           targetId: lock.targetId,
           moveScale: 0, // committed: the drive is the step (footwork), the recovery planted
-          gravityScale: active ? s.gravityScale : 1,
+          gravityScale: active && floats ? s.gravityScale : 1,
           allowTurn: false,
           allowJump: canCancel,
           allowDodge: canCancel,
