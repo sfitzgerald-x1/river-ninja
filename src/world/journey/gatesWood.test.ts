@@ -1,7 +1,8 @@
 // THE GATES' WOOD (leg 3's late structure, `journeyGatesWood`): Sol's findings on #482 and the Mechanics Lead's play-side rules,
 // a row each. The limits are written out here, not read from `LEG3.wood`, so the file runs on 097d81ea and fails there for the
 // reason each row names. Seeds 1–3 and 7 (Sol's repros are on 1, 3 and 7); 1–12 in the long form. Each seed is built with the
-// wood off and on: the wood is what the second build adds.
+// wood off and on: the wood is what the second build adds, wherever it stands in the lists — other jobs (the stream bridge's deck,
+// the palace, the forest) build after it, so their pieces keep everything but their ids, which all move up by the wood's count.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, type Action, type Level } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -42,12 +43,12 @@ const at = (p: P2) => `(${p.x.toFixed(3)}, ${p.z.toFixed(3)})`;
 
 /** the closure's reached surfaces round fort `id` (Phase off, the reach table's domain, starts and shut doors), each by its 1 m
  *  cell, its height and the solid stood on: a trunk over a cell's centre moves the closure's sample 0.35 m aside in that cell */
-function reachedCells(L: Level, id: number): Set<string> {
+function reachedCells(L: Level, id: number, idOf = (s: Solid) => s.id): Set<string> {
   const f = L.forts.find((q) => q.id === id)!;
   const dom = { x0: f.bounds.min.x - 60, z0: f.bounds.min.z - 60, x1: f.bounds.max.x + 60, z1: f.bounds.max.z + 60 };
   const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((p) => p.x >= dom.x0 && p.x <= dom.x1 && p.z >= dom.z0 && p.z <= dom.z1).map((p) => ({ x: p.x, y: p.y, z: p.z }));
   const cl = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
-  return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${n.solid?.id ?? -1}`));
+  return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${n.solid ? idOf(n.solid as Solid) : -1}`));
 }
 
 /** THE REAL PLAYER at a trunk: from 5 m back he sprints along `yaw` through it, jumps 2.2 m before it and spends the rest of the
@@ -86,6 +87,24 @@ function tryTrunk(L: Level, trunk: Solid, yaw: number, kit: Kit) {
   return { stood, held, jumped: jt >= 0, near };
 }
 
+/** what `on` has that `off` has not, both lists read in order and an item known by everything but its id: the items added, each
+ *  kept item's id without them, and whatever of `off` was not found in its place (nothing, if `on` only adds) */
+function added<I extends { id: number }>(off: readonly I[], on: readonly I[]) {
+  const bare = (q: I) => JSON.stringify({ ...q, id: 0 });
+  const extra: I[] = [];
+  const was = new Map<number, number>();
+  let j = 0;
+  let next = off.length ? bare(off[0]) : '';
+  for (const q of on) {
+    if (j < off.length && bare(q) === next) {
+      was.set(q.id, off[j].id);
+      j++;
+      next = j < off.length ? bare(off[j]) : '';
+    } else extra.push(q);
+  }
+  return { extra, was, missing: off.slice(j) };
+}
+
 function build(seed: number) {
   let off: Level;
   GATES_WOOD_ON.on = false;
@@ -99,7 +118,10 @@ function build(seed: number) {
   const layout = (id: string): P2[] => (parts.ctx.layout.paths.find((p) => p.id === id)?.points ?? []).map(([x, , z]) => ({ x, z }));
   // every line the gates follow: the torii's route, on along stream-bridge, and the drawn paving
   const lines = [[...layout('thousand-gates'), ...layout('stream-bridge').slice(1)], (on.paths ?? []).find((p) => p.id === 'thousand-gates-paving')!.points];
-  return { off, on, parts, lines, trunks: on.solids.slice(off.solids.length), plants: on.decor.slice(off.decor.length) };
+  const solids = added(off.solids, on.solids);
+  const decor = added(off.decor, on.decor);
+  const idWas = (q: Solid) => solids.was.get(q.id) ?? q.id;
+  return { off, on, parts, lines, solids, decor, idWas, trunks: solids.extra, plants: decor.extra };
 }
 
 for (const seed of SEEDS)
@@ -108,9 +130,14 @@ for (const seed of SEEDS)
     beforeAll(() => void (b = build(seed)), T);
     const lineD = (p: P2) => Math.min(...b.lines.map((l) => segD(p.x, p.z, l)));
 
-    it('only adds: every solid and decor item of the journey without it stays, in its place, and each tree has its column', () => {
-      expect(b.on.solids.slice(0, b.off.solids.length)).toEqual(b.off.solids);
-      expect(b.on.decor.slice(0, b.off.decor.length)).toEqual(b.off.decor);
+    it('only adds: every solid and decor item of the journey without it stays, in its order, and each tree has its column', () => {
+      for (const [what, q] of [['solid', b.solids], ['decor item', b.decor]] as const) {
+        expect(q.missing.slice(0, 5), `a ${what} changed, moved in the list or gone`).toEqual([]);
+        // (the ids: the same before the wood; after it, all moved up by exactly what the wood added)
+        const first = Math.min(...q.extra.map((e) => e.id));
+        const wrong = [...q.was].filter(([now, then]) => now - then !== (now < first ? 0 : q.extra.length));
+        expect(wrong.slice(0, 5), `a ${what}'s id [now, without the wood]`).toEqual([]);
+      }
       const trees = b.plants.filter((d) => d.tag === 'gates-wood');
       expect(trees.length).toBeGreaterThan(100);
       expect(b.trunks.map((s) => at(mid(s)))).toEqual(trees.map((d) => at(d.pos)));
@@ -234,7 +261,7 @@ for (const seed of SEEDS)
       const stand = cl.nodes.filter((_, i) => cl.reached[i]);
       // (its own reached node, or — the closure keeps one node per cell within 0.1 m of height — a reached place beside it that
       // is level with it to a step: the stepping stones, a hand over the water)
-      const inReach = (o: Solid) => stand.some((n) => n.solid?.id === o.id || (Math.abs(n.y - o.box.max.y) <= 0.3 && ax(o.box, n.x, n.z) < 1));
+      const inReach = (o: Solid) => stand.some((n) => n.solid?.id === b.idWas(o) || (Math.abs(n.y - o.box.max.y) <= 0.3 && ax(o.box, n.x, n.z) < 1));
       const stoodOn = new Set<string>();
       for (const s of picked)
         for (let k = 0; k < 8; k++)
@@ -263,7 +290,7 @@ for (const seed of SEEDS)
           CLOSURE_OPTS.crouch = crouch;
           for (const id of [1, 2, 3]) {
             const off = reachedCells(b.off, id);
-            const on = reachedCells(b.on, id);
+            const on = reachedCells(b.on, id, b.idWas);
             const what = `fort ${id}, ${crouch ? 'crouched' : 'standing'}`;
             expect([...on].filter((k) => !off.has(k)), `${what}: newly reached`).toEqual([]);
             const lost = [...off].filter((k) => !on.has(k));
