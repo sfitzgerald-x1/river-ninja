@@ -2,7 +2,7 @@ import * as T from 'three';
 import type { Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
-import { NORTH_LIFT_OF } from '../../world/northLift';
+import { STRETCH_OF } from '../../world/stretch';
 
 // The six paintings from the approved Ash and Gold sheet. Pixel rectangles
 // exclude the gutter. Plain timber samples the white chip in the corner.
@@ -209,7 +209,8 @@ export function audienceHall(level: Level, field: Heightfield, ground: T.BufferG
     art.box(soot, cx, b.y - .15, dry ? b.z : a.z, width, .30, .056);
     if (dry) art.box(ochre, cx, b.y - .025, b.z + .033, width, .036, .011);
   }
-  art.wallArt(min.x, max.x, NORTH_LIFT_OF.get(level)?.dy ?? 0);
+  // The shipped level restores the stretch record, not the build-only lift map.
+  art.wallArt(min.x, max.x, STRETCH_OF.get(level)?.lift?.dy ?? 0);
   art.splinters(field);
   // RoofMask blends four neighbouring half-metre samples. Start the fade
   // outside the eave, so even the last centimetre of cedar stays sheltered.
