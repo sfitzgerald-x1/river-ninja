@@ -50,18 +50,19 @@ export const HUNT_WAVES = { wave: 2, lull: 22, lullTravel: 45 }; // (the Lead's 
  *  phase or strike again — the punish window the game's loop needs (the Lead's lever; sized by the bench). Mutable for
  *  the bench; default as before (0) until it is ruled. */
 /** THE SNARE (the user, 2026-12-21: "punish simply running through the bamboo and not fighting"; the Mechanics Lead's
- *  design; TRIAL ONLY behind `&trip=1` until the user rules). In an awake hunt, against a player at SPRINT pace OFF the
+ *  design). ON as shipped, at 1 pip (the Lead's ruling): only a hunt's controller reads it, so a level with no
+ *  `Level.hunts` never strings one. `&trip=0` turns it off. In an awake hunt, against a player at SPRINT pace OFF the
  *  trails and outside every glade, a striker due a telegraph may instead string a CHAIN across his committed line (the
  *  led cut's commit: where he will be when it is taut if he keeps his velocity): the snarer materialises crouched at one
  *  end, `side` m beside his line; the chain is a LINE ground tell `length` m long, `depth` m deep, knee height
  *  (`clearHeight`), with the cut's own warning (the arrival's tell + leap time to taut) and announced lighting. Crossing
  *  it TAUT at sprint pace, on the ground, not rolling and with the feet below `clearHeight`: he is TRIPPED — `stun` s
- *  down, no input, no i-frames, no damage. A jump, a roll, a stop, a turn or a slower pace answers it. At most one snare
+ *  down, no input, by an applied hit of `damage` pips. A jump, a roll, a stop, a turn or a slower pace answers it. At most one snare
  *  a wave; it counts as one of the wave's starts; the wave's other start, a cut, may open its telegraph `cutAfter` s
  *  after a landed trip (the start gap waived for it) so it lands no sooner than 1.4 s after the trip. Off: nothing of it
  *  runs (bit-identical). */
 export const HUNT_SNARE = {
-  on: false,
+  on: true,
   stun: 1.0,
   length: 5,
   depth: 0.6,
