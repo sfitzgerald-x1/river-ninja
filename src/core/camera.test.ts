@@ -192,7 +192,7 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
 
   it('nor does the edge of a wall: he turns past it in small steps, and only the distance jumps', () => {
     let jumps = 0, worst = 0, where = '';
-    for (const headroom of [gateAt(0), room]) for (const up of [true, false]) for (const pitch of up ? [0, 0.2, 0.41, 0.6] : [-0.25, -0.6, -1]) for (const zoom of [6.5, 12]) {
+    for (const headroom of [gateAt(0), room]) for (const up of [true, false]) for (const pitch of up ? [-0.5, -0.25, -0.1, 0, 0.2, 0.41, 0.6] : [-0.25, -0.6, -1]) for (const zoom of [6.5, 12]) {
       const z0 = headroom === room ? 20 : 0, foot = headroom === room ? rise(z0) : 0;
       const physics = world({ box: box3(-9, 0, z0 - 1.5, 0.2, 20, z0 - 0.3), material: 'stone' });
       const cam = new ThirdPersonCamera(), f = { x: 0, y: (headroom === room ? rise(z0 + 3) : 0) + (up ? 4.76 : 0), z: z0 + 3 };
@@ -212,8 +212,10 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
         dist = at;
       }
     }
+    // (on top, looking up, the beams mostly hold the lens nearer than the wall would: the jumps up there come from the level looks and
+    // the looks down)
     expect(jumps).toBeGreaterThan(20);
-    // (a step here is 0.57 degrees of yaw; the view's tilt follows the beams by 1.7 at most)
+    // (a step here is 0.57 degrees of yaw; on the road the view's tilt follows the beams by 1.7 at most)
     expect((worst * 180) / Math.PI, where).toBeLessThan(1.72);
   });
 
@@ -226,17 +228,24 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
       cam.distance = zoom;
       cam.snap(f, 0);
       cam.follow(f, 1 / 60, open, { headroom: one });
-      const full = dist(); // (lifted over the beams, its line is a little shorter than the zoom)
+      const full = dist(); // (the zoom, or as far out as that line is over the beams)
       for (let i = 0; i < 30; i++) cam.follow(f, 1 / 60, wall, { headroom: one });
       let was = dist();
       if (was < 2.9 / Math.cos(pitch)) nearer++;
-      for (let i = 0; i < 240; i++) {
-        cam.follow(f, 1 / 60, open, { headroom: one });
-        // (main's own easing: 6.5 % of what is left in a frame)
-        expect(dist() - was, `pitch ${pitch}, zoom ${zoom}, frame ${i}`).toBeLessThan(0.07 * (full - was) + 0.03);
-        was = dist();
-      }
+      const ease = (look: string): void => {
+        for (let i = 0; i < 240; i++) {
+          cam.follow(f, 1 / 60, open, { headroom: one });
+          // (main's own easing: 6.5 % of what is left to the zoom in a frame; where the beams are in the way it ends at them)
+          expect(dist() - was, `pitch ${pitch}, zoom ${zoom}, ${look}, frame ${i}`).toBeLessThan(0.07 * (zoom - was) + 0.03);
+          was = dist();
+        }
+      };
+      ease('the wall gone');
       expect(was).toBeCloseTo(full, 1);
+      // he looks down again: the beams that held it nearer no longer do, and it eases out past them, all the way
+      cam.pitch = -0.25;
+      ease('looking down again');
+      expect(was).toBeCloseTo(zoom, 1);
     }
     expect(nearer).toBeGreaterThan(3);
   });
@@ -313,7 +322,7 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
       const headroom = tunnelHeadroom(row)!;
       expect(pieces.filter((s) => !headroom.covers(s)), `turned ${turn}: pieces it does not look past`).toEqual([]);
       const physics = new PhysicsWorld({ terrain: terrainFromFn(-50, -50, 2, 51, 51, (_, z) => steep(z)), solids: pieces, zones: [], rivers: [], bounds: box3(-50, -40, -50, 50, 60, 50) } as unknown as Level);
-      for (const n of [0, 2, 3, 8, 9, 10, 11]) for (const up of [true, false]) for (const yaw of [0, Math.PI, Math.PI / 2]) for (const pitch of [-1.2, -0.5, -0.25, 0, 0.4, 0.5, 0.6, 0.75]) for (const zoom of [4, 6.5, 9, 12]) {
+      for (const n of [0, 2, 3, 8, 9, 10, 11]) for (const up of [true, false]) for (const yaw of [0, Math.PI, Math.PI / 2]) for (const pitch of [-1.2, -0.5, -0.25, 0, 0.4, 0.5, 0.6, 0.75, ...(up ? [] : [-0.6, -0.58, -0.56, -0.54, -0.24, -0.22])]) for (const zoom of [4, 6.5, 9, 12]) {
         const cam = new ThirdPersonCamera(), foot = row[n].pos, f = { x: 0, y: foot.y + (up ? 5.08 : 0), z: foot.z };
         cam.pitch = pitch;
         cam.distance = zoom;
@@ -330,12 +339,13 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
     }
     expect(left).toBeLessThan(tries / 2);
     // (few by nature: along the row the lens is on his own side of the beams, and so is the line to it. It crosses them only where
-    // the lens hangs out past the row's end, hence the gates near both ends above)
+    // the lens hangs out past the row's end, hence the gates near both ends above. From on top none does, for the beams are the
+    // lens' floor there: they all come from the road, hence its extra looks, at which the line meets the thin solid piece)
     expect(passed, `lines through a solid beam, of ${tries} tries`).toBeGreaterThan(20);
   });
 
   it('turning on top of a gate does not tilt the view', () => {
-    let tries = 0, lifted = 0, worst = 0, where = '', stuck = '';
+    let tries = 0, nearer = 0, worst = 0, where = '', jump = 0, thrown = '', stuck = '';
     for (const slope of [0.12, 0.5]) for (const turn of [0.47, 0]) {
       const row = Array.from({ length: 12 }, (_, i): Decor => ({ ...gates[0], id: i + 1, pos: { x: 0, y: i * 1.6 * slope, z: i * 1.6 }, yaw: turn }));
       const pieces = row.flatMap((g) => Array.from({ length: 18 }, (_, i) => piece(g, -3.4 + i * 0.4))).map((s, i) => ({ ...s, id: i + 1 }));
@@ -345,6 +355,7 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
         // (his feet on the beam as it is drawn there: at the top of a piece of it at that place)
         const cam = new ThirdPersonCamera(), foot = row[n].pos, f = { x: foot.x + v * Math.cos(turn), y: piece(row[n], v).box.max.y, z: foot.z - v * Math.sin(turn) };
         const tilt = (): number => Math.atan2(cam.position.y - cam.target.y, Math.hypot(cam.position.x - cam.target.x, cam.position.z - cam.target.z));
+        const dist = (): number => Math.hypot(cam.position.x - cam.target.x, cam.position.y - cam.target.y, cam.position.z - cam.target.z);
         const say = (): string => `road ${slope}, turned ${turn}, gate ${n}, ${v} m out, pitch ${pitch}, zoom ${zoom}, yaw ${cam.yaw.toFixed(2)}`;
         const frame = (): void => {
           cam.follow(f, 1 / 60, physics, { headroom, passes: cameraPasses });
@@ -356,22 +367,118 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
         cam.snap(f, 0);
         for (let i = 0; i < 40; i++) frame();
         tries++;
-        let was = tilt();
-        // (not lifted, the lens hangs right on the line he looks along: its tilt is the pitch, the other way round)
-        if (Math.abs(was + pitch) > (2 * Math.PI) / 180) lifted++;
+        let was = tilt(), far = dist(), least = far;
         for (const step of [0.05, -0.05, 0.1, -0.1]) for (let i = 0; i < (2 * Math.PI) / Math.abs(step); i++) {
           cam.yaw += step;
           frame();
           const now = tilt();
           if (Math.abs(now - was) > worst) [worst, where] = [Math.abs(now - was), `${say()}, step ${step}`];
           was = now;
+          const at = dist();
+          if (Math.abs(at - far) > jump) [jump, thrown] = [Math.abs(at - far), `${say()}, step ${step}`];
+          far = at;
+          least = Math.min(least, at);
         }
+        if (least <= zoom - 0.5) nearer++;
       }
     }
     expect((worst * 180) / Math.PI, where).toBeLessThanOrEqual(1);
+    expect(jump, `the most the lens came in or went out in one frame: ${thrown}`).toBeLessThanOrEqual(0.05);
     expect(stuck, 'where the eye was inside a solid piece').toBe('');
-    // (half of them look up, and all of those have beams round them to be lifted over)
-    expect(lifted, `lenses lifted, of ${tries} tries`).toBeGreaterThan(tries / 3);
+    // (half of them look up, and all of those have beams round them that bring the lens nearer, whichever way they turn)
+    expect(nearer, `lenses brought nearer somewhere in their turn, of ${tries} tries`).toBeGreaterThan(tries / 3);
+  }, 60_000);
+
+  it('knows how far out a lens is over all the beams, whichever way it goes, and is not needlessly short', () => {
+    let tries = 0, limited = 0;
+    const low: string[] = [], short: string[] = [];
+    for (const slope of [0.12, 0.5]) for (const turn of [0.47, 0]) {
+      const row = Array.from({ length: 12 }, (_, i): Decor => ({ ...gates[0], id: i + 1, pos: { x: 0, y: i * 1.6 * slope, z: i * 1.6 }, yaw: turn }));
+      const headroom = tunnelHeadroom(row)!;
+      /** How far (x, y, z) is over the drawn crest of the gates whose timber it is over or under, the least of them; Infinity: of none. */
+      const over = (x: number, y: number, z: number): number => Math.min(...row.map((g) => {
+        const dx = x - g.pos.x, dz = z - g.pos.z, u = Math.abs(dx * Math.cos(turn) - dz * Math.sin(turn)), along = Math.abs(dx * Math.sin(turn) + dz * Math.cos(turn));
+        return along < 0.345 + 0.25 && u < 3.62 + 0.3 ? y - g.pos.y - 5.08 - 0.48 * Math.min(1, u / 3.62) ** 4 : Infinity;
+      }));
+      for (const n of [0, 5, 11]) for (const v of [0, 3]) for (const fall of [-0.3, 0, 0.15, 0.25, 0.45, 0.9]) {
+        // (his shoulders, 1.5 m over the beam he stands on)
+        const foot = row[n].pos, x = foot.x + v * Math.cos(turn), y = piece(row[n], v).box.max.y + 1.5, z = foot.z - v * Math.sin(turn);
+        const rho = headroom.reach(x, y, z, fall), say = `road ${slope}, turned ${turn}, gate ${n}, ${v} m out, fall ${fall}: ${rho.toFixed(2)} m`;
+        tries++;
+        if (rho === -1) continue;
+        const far = rho === Infinity ? 12 : 0.98 * rho, past = 1.15 * rho + 0.7;
+        let sunk = false, met = false;
+        for (let i = 0; i < 72; i++) {
+          const sx = Math.sin((i * Math.PI) / 36), sz = Math.cos((i * Math.PI) / 36);
+          // (in 60 steps: where a beam only just limits it, the strip in which the lens is too low over it is 0.3 m wide)
+          for (let t = 1; t <= 60; t++) {
+            const m = (far * t) / 60, qx = x + sx * m, qy = y - fall * m, qz = z + sz * m;
+            // (0.25: where the timber of a gate begins for the lens)
+            if (over(qx, qy, qz) <= 0.25) sunk = true;
+            // sinking, it has one height for the whole circle: a beam nearer in counts as if the lens were over it. Rising, its own
+            const px = x + (sx * past * t) / 60, pz = z + (sz * past * t) / 60;
+            if (rho !== Infinity && over(px, y - fall * (fall > 0 ? past : (past * t) / 60), pz) < 0.55) met = true;
+          }
+        }
+        if (sunk) low.push(say);
+        if (rho === Infinity) continue;
+        limited++;
+        if (!met) short.push(say);
+      }
+    }
+    expect(limited, `places with a limit, of ${tries}`).toBeGreaterThan(tries / 2);
+    // (soft: each of the two is told, also when the other one fails)
+    expect.soft(low, 'not 0.25 m over the drawn crest on the way out').toEqual([]);
+    expect.soft(short, 'no beam met by 1.15 times that distance and 0.7 m').toEqual([]);
+  });
+
+  it('on top of a gate he looks up as freely as anywhere', () => {
+    let tries = 0, nearer = 0, worst = Infinity, where = '', stuck = '', close = '', hidden = '';
+    for (const slope of [0.12, 0.5]) for (const turn of [0.47, 0]) {
+      const row = Array.from({ length: 12 }, (_, i): Decor => ({ ...gates[0], id: i + 1, pos: { x: 0, y: i * 1.6 * slope, z: i * 1.6 }, yaw: turn }));
+      const pieces = row.flatMap((g) => Array.from({ length: 18 }, (_, i) => piece(g, -3.4 + i * 0.4))).map((s, i) => ({ ...s, id: i + 1 }));
+      const headroom = tunnelHeadroom(row)!;
+      const physics = new PhysicsWorld({ terrain: terrainFromFn(-50, -50, 2, 51, 51, (_, z) => z * slope), solids: pieces, zones: [], rivers: [], bounds: box3(-50, -40, -50, 50, 60, 50) } as unknown as Level);
+      for (const n of [0, 5, 11]) for (const v of [0, 3]) for (const yaw of [0, Math.PI / 2, Math.PI]) for (const zoom of [4, 6.5, 12]) {
+        const cam = new ThirdPersonCamera(), foot = row[n].pos, f = { x: foot.x + v * Math.cos(turn), y: piece(row[n], v).box.max.y, z: foot.z - v * Math.sin(turn) }, chest = { x: f.x, y: f.y + 1.1, z: f.z };
+        const dist = (): number => Math.hypot(cam.position.x - cam.target.x, cam.position.y - cam.target.y, cam.position.z - cam.target.z);
+        const tilt = (): number => Math.atan2(cam.position.y - cam.target.y, Math.hypot(cam.position.x - cam.target.x, cam.position.z - cam.target.z));
+        const say = (): string => `road ${slope}, turned ${turn}, gate ${n}, ${v} m out, yaw ${yaw.toFixed(2)}, zoom ${zoom}, pitch ${cam.pitch.toFixed(2)}`;
+        const frame = (): void => {
+          cam.follow(f, 1 / 60, physics, { headroom, passes: cameraPasses });
+          const q = cam.position;
+          if (!stuck && pieces.some(({ box: { min, max } }) => q.y > min.y && q.y < max.y && Math.hypot(q.x - (min.x + max.x) / 2, q.z - (min.z + max.z) / 2) < 0.345)) stuck = say();
+          // (a hair less than 0.6: the distance is worked out again from two rounded places)
+          if (!close && dist() < 0.6 - 1e-6) close = `${say()}: ${dist().toFixed(3)} m`;
+          if (!hidden && physics.raycast(chest, q)?.solid?.tag === 'torii-top') hidden = say();
+        };
+        cam.pitch = -0.25;
+        cam.distance = zoom;
+        cam.snap(f, yaw);
+        for (let i = 0; i < 40; i++) frame();
+        let was = tilt();
+        // 23 steps up, to 0.9, and 23 back
+        for (let i = 1; i <= 46; i++) {
+          const step = i <= 23 ? 0.05 : -0.05;
+          cam.pitch = -0.25 + 0.05 * (i <= 23 ? i : 46 - i);
+          frame();
+          // (he looks up: the lens sinks, so its tilt changes the other way round)
+          const now = tilt(), reached = (was - now) / step;
+          if (reached < worst) [worst, where] = [reached, `${say()}, on the way ${step > 0 ? 'up' : 'back'}`];
+          was = now;
+          // (pitch 0.5, on the way up)
+          if (i === 15 && zoom === 6.5) {
+            tries++;
+            if (dist() <= zoom - 2) nearer++;
+          }
+        }
+      }
+    }
+    expect(worst, `the least part of a step that reached the view: ${where}`).toBeGreaterThanOrEqual(0.8);
+    expect(stuck, 'where the eye was inside a solid piece').toBe('');
+    expect(close, 'where the eye was nearer than 0.6 m').toBe('');
+    expect(hidden, 'where a beam stood between the eye and his chest').toBe('');
+    expect(nearer, `lenses at least 2 m nearer than the zoom at pitch 0.5, of ${tries} set-ups`).toBeGreaterThan(tries / 2);
   }, 60_000);
 
   it('passes a piece only up to the height of the beam as it is drawn there', () => {
