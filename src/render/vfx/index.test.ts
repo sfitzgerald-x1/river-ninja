@@ -2219,7 +2219,7 @@ describe('InkVfx', () => {
     bus.emit('shake', { trauma: 5 }); vfx.update(0.01, [], 0.24);
     expect(vfx.shakeOffset().x).not.toBe(0); bus.emit('playerRespawn', { pos });
     expect(vfx.shakeOffset()).toMatchObject(v3()); expect(stamps.count).toBe(0);
-    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(7); // four ink batches, the cut-mark batch, snow and pollen
+    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(8); // four ink batches, the cut-mark batch, snow, pollen and the low fire
     vfx.dispose(); expect(scene.children).toHaveLength(0);
   });
 
@@ -2426,7 +2426,7 @@ describe('InkVfx', () => {
   it('caps burst workloads and removes only the impacted trail', () => {
     const { bus, vfx, scene, stamps } = harness();
     for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
-    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(7);
+    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(8);
     expect(stamps.count).toBeLessThanOrEqual(stamps.instanceMatrix.count);
     bus.emit('playerRespawn', { pos });
     for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });
