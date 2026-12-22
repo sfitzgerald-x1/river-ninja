@@ -282,6 +282,8 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
   for (const sq of s.squads) {
     const es = groupOf(sq.key);
     if (opts.held && es.length === 0) continue;
+    // (leg 4's landing squad where the palace's garrison is posted: its blade 2212 holds the gate box in group 500, 2210 and 2211 are retired)
+    if (s.leg === 4 && sq.key === 'L2' && es.length === 0 && level.spawns.enemies.some((e) => e.id === 2212 && e.groupId === 500) && !level.spawns.enemies.some((e) => e.id === 2210 || e.id === 2211)) continue;
     if (es.length !== sq.members.length) out.push(`squad ${sq.key}: ${es.length} of its ${sq.members.length} members on the level`);
     if (new Set(es.map((e) => e.groupId)).size > 1) out.push(`squad ${sq.key}: split over groups`);
     for (const e of es) {
@@ -362,11 +364,14 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
   const withPhantom = spans.map((sp) => ({ sp, es: groupOf(sp.key) })).filter((q) => q.es.some((e) => e.class === 'phantom'));
   if (s.leg === 3 && withPhantom.length && !(withPhantom[0].es.length === 1)) out.push(`squad ${withPhantom[0].sp.key}: the first phantom is met in a group of ${withPhantom[0].es.length} (it is met alone first)`);
   // EVERY ARCHER IS REACHABLE: on a declared roof line, or a declared route ends within 15 m of him at his level
+  // (the palace fortress's three, by id, are reached by its own ways, held by its own tests: the gallery's two by the lane's stairs,
+  // `graph.test`; the pagoda's by the real player's jump from W4's deck, `garrison.test`)
+  const PALACE_ARCHERS = new Set([3012, 3013, 3014]);
   for (const e of legEnemies.filter((q) => q.class === 'archer')) {
     const onLine = C.roofLines.some((rl) => rl.archerOn && C.buildings.some((b) => b.name === rl.archerOn && e.pos.x >= b.body.min.x - 1 && e.pos.x <= b.body.max.x + 1 && e.pos.z >= b.body.min.z - 1 && e.pos.z <= b.body.max.z + 1));
     const byRoute = s.routes.some((r) => Math.hypot(r.end.x - e.pos.x, r.end.z - e.pos.z) <= 15 && Math.abs(r.end.y - e.pos.y) <= 0.8);
     const onGround = Math.abs(hf.height(e.pos.x, e.pos.z) - e.pos.y) < 0.3;
-    if (!onLine && !byRoute && !onGround) out.push(`archer ${e.id}: on a perch no roof line or route of ours reaches`);
+    if (!onLine && !byRoute && !onGround && !PALACE_ARCHERS.has(e.id)) out.push(`archer ${e.id}: on a perch no roof line or route of ours reaches`);
     if (onGround && !onLine && !byRoute && s.leg === 3 && C.fights.find((f) => f.key === [...Object.entries(s.applied!.groups)].find(([, g]) => g === e.groupId)?.[0])?.ambush) out.push(`archer ${e.id}: the ambush's bait is reached by no route of ours (the slab's shortcut)`);
   }
   for (let i = 1; i < spans.length; i++) {
@@ -552,6 +557,9 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       if (q.group !== undefined && lineGroups.has(q.group)) continue;
       // (the post he stands on is his, not a perch over him)
       if (e.pos.x >= q.box.min.x - 0.1 && e.pos.x <= q.box.max.x + 0.1 && e.pos.z >= q.box.min.z - 0.1 && e.pos.z <= q.box.max.z + 0.1 && Math.abs(q.box.max.y - e.pos.y) < 0.15) continue;
+      // (the pagoda, by archer id: above its ring nothing can be stood on, `pagodaCap.test`. The ring is 3014's own post; over 3012 it stays checked until the Lead rules)
+      const ring = legEnemies.find((a) => a.id === 3014)?.pos.y;
+      if (q.tag === 'pagoda' && (e.id === 3014 || (e.id === 3012 && ring !== undefined && Math.abs(q.box.max.y - ring) > 0.15))) continue;
       const d = boxD(q.box, e.pos.x, e.pos.z);
       if (d < R.archerPerch && q.box.max.y > e.pos.y - 1) out.push(`${q.tag ?? q.material} ${q.id}: a perch ${f1(d)} m from archer ${e.id}, ${f2(q.box.max.y - e.pos.y)} m relative to its feet (none within ${R.archerPerch} m higher than its feet − 1)`);
     }
