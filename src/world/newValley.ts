@@ -6,6 +6,7 @@
 import type { PostStretchJob } from './ascent/journey';
 import { addForestBridges, FOREST_BRIDGES_OF } from './forestBridges';
 import { NORTH_LIFT, northLift, valleyBanks } from './northLift';
+import { snowRocks } from './snowRocks';
 
 export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => {
   if (!NORTH_LIFT.on) return;
@@ -14,4 +15,5 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   northLift(level, parts, stretch);
   // (the bridges' record keeps its banks as plain numbers: the lifted one's go up with it)
   for (const b of FOREST_BRIDGES_OF.get(level) ?? []) if (b.box.min.z >= NORTH_LIFT.z) b.banks = [b.banks[0] + NORTH_LIFT.dy, b.banks[1] + NORTH_LIFT.dy];
+  snowRocks(level, stretch); // (the lookout at the cliff's edge, on the finished ground)
 };
