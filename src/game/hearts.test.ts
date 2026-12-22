@@ -30,8 +30,8 @@ describe('heart pips from unique kills (user: start 4, +1 at 10 / 25 / 60, 7 at 
 
   it('sync reports the current values without a gain (start, resume, restore)', () => {
     const h = new HeartTracker(CFG);
-    expect(h.sync(0)).toEqual({ maxHp: 4, kills: 0, nextAt: 10, gained: false });
-    expect(h.sync(30)).toEqual({ maxHp: 6, kills: 30, nextAt: 60, gained: false });
+    expect(h.sync(0)).toEqual({ maxHp: 4, kills: 0, nextAt: 10, prevAt: 0, gained: false });
+    expect(h.sync(30)).toEqual({ maxHp: 6, kills: 30, nextAt: 60, prevAt: 25, gained: false });
     expect(h.onKills(31)).toBeNull(); // already at 6 after the restore: no message replayed
     expect(h.onKills(60)?.maxHp).toBe(7);
   });
@@ -55,6 +55,6 @@ describe('heart pips from unique kills (user: start 4, +1 at 10 / 25 / 60, 7 at 
     expect(run.uniqueKills).toBe(9);
     expect(seen).toEqual([]);
     kill(200); // the 10th unique kill
-    expect(seen).toEqual([{ maxHp: 5, kills: 10, nextAt: 25, gained: true }]);
+    expect(seen).toEqual([{ maxHp: 5, kills: 10, nextAt: 25, prevAt: 10, gained: true }]);
   });
 });
