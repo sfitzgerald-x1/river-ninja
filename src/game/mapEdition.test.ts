@@ -1,0 +1,163 @@
+import { describe, expect, it } from 'vitest';
+import type { Checkpoint, EnemySpawn, Level } from '../core/contract';
+import { applySaveToLevel, levelShape, parseSave, serializeSave, RunStore, saveKey, type LockManagerLike, type RunSave, type SaveStorage } from './runSave';
+import { MAP_EDITIONS, carryOver, currentEdition, editionsOf, unseenEditions, type MapEdition, type RouteFacts } from './mapEdition';
+import { buildJourney } from '../world';
+import { pastUnbeatenBoss, resumePoint, shrinesOf } from './resume';
+import { RunTracker } from './run';
+import { EventBus } from '../core/events';
+import type { GameEvents } from '../core/contract';
+import { cardKey } from './updateCard';
+
+const KEY = { level: 'journey', seed: 1 };
+const EDITIONS: MapEdition[] = [
+  { edition: 1, news: '', changed: {} },
+  { edition: 2, news: 'The sakura wood is a maze now.', changed: { groups: [20] } },
+  { edition: 3, news: 'A bamboo valley.', changed: { ids: [[300, 399]] } },
+];
+const at = (z: number) => ({ x: 0, y: 0, z });
+const enemy = (id: number, groupId: number) => ({ id, kind: 'ninja', groupId, pos: at(id), yaw: 0 }) as EnemySpawn;
+const shrine = (id: number, z: number): Checkpoint => ({ id, shrine: true, pos: at(z), name: `s${id}` });
+const court = (z: number) => ({ min: { x: -5, y: 0, z }, max: { x: 5, y: 5, z: z + 20 } });
+const level = (o: Partial<Level> = {}) =>
+  ({
+    spawns: { player: at(0), playerYaw: 0, enemies: [enemy(100, 10), enemy(200, 20), enemy(201, 20), enemy(300, 30)] },
+    checkpoints: [shrine(1, 10), shrine(2, 50), shrine(3, 150)],
+    paths: [{ id: 'road', main: true, points: [at(0), at(300)] }],
+    forts: [{ id: 1, bossSpawnId: 901, courtyard: court(100), bounds: court(100), entrances: [] }],
+    ...o,
+  }) as unknown as Level;
+const save = (o: Partial<RunSave> = {}): RunSave => ({
+  v: 1, ...KEY, shrine: 3, shrines: [1, 2, 3], pose: { x: 1, y: 0, z: 150, yaw: 0 }, time: 500, kills: 7.5, deaths: 2, bosses: 1,
+  beaten: [{ fortId: 1, boss: 'banditKing' }], rung: [], abilities: ['berserk'], killed: [100, 200, 300, 999], counted: [100, 200, 300, 999], spent: [], savedAt: 0, ...o,
+});
+const facts = (l: Level, bad: number[] = []): RouteFacts => ({
+  standable: (id) => !bad.includes(id),
+  pastBoss: (id, b) => pastUnbeatenBoss(l, resumePoint(l, id, { pos: at(0), yaw: 0 }).pos, b),
+});
+const carried = (s: RunSave, l = level(), bad: number[] = []) => carryOver(s, unseenEditions(s, EDITIONS), l, facts(l, bad));
+
+describe('which runs are asked', () => {
+  it('an older edition or none at all is asked; today’s edition, no run, or a single edition is not', () => {
+    expect(unseenEditions(save(), EDITIONS).map((e) => e.edition)).toEqual([2, 3]); // (no edition = the first)
+    expect(unseenEditions(save({ edition: 2 }), EDITIONS).map((e) => e.news)).toEqual(['A bamboo valley.']);
+    expect(unseenEditions(save({ edition: 3 }), EDITIONS)).toEqual([]);
+    expect(unseenEditions(null, EDITIONS)).toEqual([]); // no run, a practice start, after a victory: the store loads none
+    expect(unseenEditions(save(), MAP_EDITIONS)).toEqual([]); // nobody is asked until the captain adds an edition
+  });
+  it('the editions are numbered 1, 2, 3 …, and each after the first says what is new', () => {
+    MAP_EDITIONS.forEach((e, i) => expect([e.edition, !!e.news]).toEqual([i + 1, i > 0]));
+    expect(currentEdition(editionsOf('ascent'))).toBe(1);
+  });
+});
+
+describe('Continue', () => {
+  it('keeps the shrine, powers, clock, score, deaths and bosses, and is on today’s edition', () => {
+    const s = save();
+    const c = carried(s);
+    expect(c).toMatchObject({ shrine: 3, shrines: [1, 2, 3], pose: s.pose, time: 500, kills: 7.5, deaths: 2, bosses: 1, beaten: s.beaten, abilities: ['berserk'], edition: 3 });
+    expect(unseenEditions(parseSave(serializeSave(c), KEY), EDITIONS)).toEqual([]);
+  });
+  it('in the changed parts the enemies stand again, and a reused id removes nobody', () => {
+    const l = level();
+    const c = carried(save(), l);
+    expect(c.killed).toEqual([100]); // 200: a changed group; 300: a changed range; 999: nobody has it today
+    applySaveToLevel(l, c);
+    expect(l.spawns.enemies.map((e) => e.id)).toEqual([200, 201, 300]);
+    expect(carried(save({ edition: 2 })).killed).toEqual([100, 200]); // edition 2 was already seen
+  });
+  it('the old kills stay counted and are not counted twice', () => {
+    const bus = new EventBus<GameEvents>();
+    const run = new RunTracker(bus, () => 1);
+    run.start();
+    run.restore(carried(save()));
+    const kill = (targetId: number) => bus.emit('hit', { targetId, attackerId: 1, killed: true, kind: 'swipe', damage: 9, pos: at(0) } as unknown as GameEvents['hit']);
+    const before = run.snapshot().kills;
+    kill(200);
+    expect(run.snapshot().kills).toBe(before);
+    kill(201);
+    expect(run.snapshot().kills).toBeGreaterThan(before);
+  });
+  it('a moved shrine is still his, where it stands now', () => {
+    const l = level({ checkpoints: [shrine(1, 10), shrine(2, 50), shrine(3, 260)] });
+    const c = carried(save(), l);
+    expect(c.shrine).toBe(3);
+    expect(resumePoint(l, c.shrine, { pos: at(0), yaw: 0 }).pos.z).toBe(260);
+  });
+  it('a shrine that is gone, unsafe or past an unbeaten boss: the latest reached one without a fault, else the start', () => {
+    const gone = level({ checkpoints: [shrine(1, 10), shrine(2, 50)] });
+    expect(carried(save(), gone)).toMatchObject({ shrine: 2, shrines: [1, 2], pose: null });
+    expect(carried(save(), level(), [3, 2]).shrine).toBe(1);
+    expect(carried(save({ beaten: [], bosses: 0 }))).toMatchObject({ shrine: 2, shrines: [1, 2] });
+    expect(carried(save(), level(), [1, 2, 3]).shrine).toBeNull();
+    expect(carried(save({ shrine: null, shrines: [] })).shrine).toBeNull();
+  });
+});
+
+describe('the real journey', () => {
+  it('no shrine a player can have reached counts as past a boss he has not beaten, and every later one does', () => {
+    const l = buildJourney(1);
+    const past = (beaten: number) => shrinesOf(l).filter((c) => pastUnbeatenBoss(l, c.pos, l.forts.slice(0, beaten).map((f) => ({ fortId: f.id })))).map((c) => c.name);
+    expect(past(0)).toEqual(['Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine', 'Village shrine', 'Temple walk shrine']); // the King
+    expect(past(1)).toEqual(['Waystation shrine', 'Gorge shrine', 'Village shrine', 'Temple walk shrine']); // the Empress
+    expect(past(2)).toEqual(['Village shrine', 'Temple walk shrine']); // the Ronin
+    expect([past(3), past(4)]).toEqual([[], []]); // (no shrine stands past the Shogun)
+  }, 120_000);
+});
+
+describe('levelShape', () => {
+  it('changes when the ground rises on the same grid', () => {
+    const t = (h: number) => ({ terrain: { originX: 0, originZ: 0, cellSize: 1, cols: 2, rows: 2, heights: [0, 0, h, h] } }) as unknown as Level;
+    expect(levelShape(t(12))).not.toBe(levelShape(t(0)));
+    expect(levelShape(t(0))).toBe(levelShape(t(0)));
+  });
+});
+
+describe('two tabs and the store', () => {
+  const memory = (): SaveStorage & { map: Map<string, string> } => {
+    const map = new Map<string, string>();
+    return { map, getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v), removeItem: (k) => void map.delete(k) };
+  };
+  const oneLock = (): LockManagerLike => {
+    let held = false;
+    return {
+      request: async (_n: string, _o: unknown, cb: (l: unknown) => unknown) => {
+        if (held) return cb(null);
+        held = true;
+        try {
+          return await cb({});
+        } finally {
+          held = false;
+        }
+      },
+    } as unknown as LockManagerLike;
+  };
+  it('the first tab’s answer moves the save on; the second tab’s answer changes nothing stored', async () => {
+    const mem = memory();
+    mem.map.set(saveKey(KEY), serializeSave(save()));
+    const locks = oneLock();
+    const [a, b] = [new RunStore(mem, KEY, false, locks), new RunStore(mem, KEY, false, locks)];
+    const [inA, inB] = [a.load()!, b.load()!];
+    expect(unseenEditions(inA, EDITIONS)).toHaveLength(2);
+    expect(unseenEditions(inB, EDITIONS)).toHaveLength(2);
+    await a.acquire();
+    await b.acquire();
+    b.write(carried(inB)); // Continue in the tab without the lock
+    b.clear(false); // Start fresh there
+    expect(unseenEditions(parseSave(mem.map.get(saveKey(KEY))!, KEY), EDITIONS)).toHaveLength(2);
+    a.write(carried(inA)); // Continue
+    expect(unseenEditions(new RunStore(mem, KEY, false, locks).load(), EDITIONS)).toEqual([]);
+    a.clear(false); // Start fresh
+    expect(new RunStore(mem, KEY, false, locks).load()).toBeNull();
+  });
+});
+
+describe('the card’s keys', () => {
+  it('Enter takes the highlighted choice; the left hand can move and choose', () => {
+    expect(cardKey('Enter', 'fresh')).toEqual({ take: 'fresh' });
+    expect(cardKey('KeyD', 'fresh')).toEqual({ focus: 'continue' });
+    expect(cardKey('Tab', 'continue')).toEqual({ focus: 'fresh' });
+    expect(cardKey('Space', 'continue')).toEqual({ take: 'continue' });
+    expect(cardKey('KeyW', 'fresh')).toBeNull();
+  });
+});
