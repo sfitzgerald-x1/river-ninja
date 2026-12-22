@@ -232,7 +232,7 @@ describe('the save', () => {
   it('whatever it says, never above the ceiling; an id twice counts once', () => {
     expect(Finds.of({}, { startShurikens: 99 }).max).toBe(COMBAT.shurikenCeiling);
     const twice = Finds.of({}, { startShurikens: 3, finds: [2, 1, 2] });
-    expect([twice.max, twice.takenIds()]).toEqual([4, [1, 2]]);
+    expect([twice.max, twice.takenIds()]).toEqual([3 + 2, [1, 2]]); // (two finds, not three)
   });
 
   it('an id the map does not have: it counts, and it is still in the next save', () => {
