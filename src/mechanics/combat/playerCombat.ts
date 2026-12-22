@@ -584,8 +584,9 @@ export class PlayerCombat implements PlayerCombatModule {
   private finishTarget: Actor | null = null;
   /** A10 STEALTH HEAL: whether each assassination's victim was AWARE at the strike (anything but 'unaware'), by id. */
   private readonly assassinAware = new Map<number, boolean>();
-  /** Actors already counted as kills, for the whole run (a body that reports `killed` twice, or a group the game
-   *  re-spawns under the same ids, scores — and heals — once). */
+  /** Spawn ids whose CURRENT life already paid (heal, ink spill, streak step): a body that reports `killed` twice pays
+   *  once. An enemy that comes back when the world goes back to the last save is taken out again (`forgetKills`): its
+   *  next kill pays again. What counts for the run (score, kill-earned hearts) is the game's own unique count. */
   private readonly killed = new Set<number>();
   /** A10 OPENERS: targets whose current finishable state one of HIS openers opened (id → when, and its window's end). */
   private readonly openedBy = new Map<number, { at: number; until: number }>();
@@ -3114,6 +3115,23 @@ export class PlayerCombat implements PlayerCombatModule {
   /** The game passes the best streak saved with a run (a resume): the HUD's best is never below it. */
   setStreakBest(n: number): void {
     this.streak.best = Math.max(this.streak.best, Math.floor(n));
+  }
+
+  /**
+   * The world was taken back to the last save (a death or a reload; user rule): the enemies with these spawn ids live
+   * again, so each one's next kill pays again — heal, ink spill, streak step, `playerKill`. Called by the game at the
+   * rewind, with exactly the ids that came back. Everything kept about the life that ended goes with it: a hit on one of
+   * them still waiting to be counted (it could otherwise use up the new life's kill), whether it was aware when
+   * assassinated, and the opening made on it.
+   */
+  forgetKills(ids: Iterable<number>): void {
+    const back = new Set(ids);
+    for (const id of back) {
+      this.killed.delete(id);
+      this.assassinAware.delete(id);
+      this.openedBy.delete(id);
+    }
+    for (let i = this.hitQueue.length - 1; i >= 0; i--) if (back.has(this.hitQueue[i].targetId)) this.hitQueue.splice(i, 1);
   }
 
   /** A10: may the current action's RECOVERY be cancelled into a finisher (a ground swipe-family move that hit an enemy,
