@@ -168,6 +168,11 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
           vec3 gold = mix(vec3(.27,.033,.003),vec3(1.,.447,.054),i);
           float tip = smoothstep(.22,.79,wet.b+diffuse.g-.18);
           outgoingLight = mix(mix(red,gold,tip),outgoingLight,.2);
+          #ifdef INK_WINTER_VEIL
+            float veil=(1.-smoothstep(26.,44.,distance(cameraPosition,vec3(98.,63.,563.))))
+              *smoothstep(16.,28.,length(vViewPosition));
+            outgoingLight=mix(outgoingLight,vec3(.53,.57,.6)*(.82+.18*i),veil);
+          #endif
         #elif defined(INK_BLOOM)
           vec3 rose=mix(vec3(.31,.052,.096),vec3(1.,.48,.47),smoothstep(.02,.68,i));
           vec3 petals=mix(rose,vec3(1.,.917,.826),smoothstep(.54,.97,i));

@@ -11,6 +11,8 @@ import { contact } from './contact';
 import { courtCourses } from './courtCoping';
 import { cemetery, cemeterySolids } from './cemetery';
 import { stoneCrossing } from './collapsedBridge';
+import { isMemorial, mourners } from './cemetery/mourners';
+import { MOURNERS } from '../../world/journey/mourners';
 import { shrineFog } from './cemetery/fog';
 import { WalkingPaths } from './paths';
 import { bridgeBorders } from './gateBridge';
@@ -59,6 +61,7 @@ import { clearElevation, wetWash } from './wetWash';
 
 export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
+  private memorial?:ReturnType<typeof mourners>;
   private forest?: { meshes: T.InstancedMesh[]; dispose(): void };
   private readonly sight=new Sight();
   private canes?:ReturnType<typeof forestCanes>;
@@ -94,6 +97,18 @@ export class InkWorldRenderer implements WorldRenderer {
 
   init(level: Level, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number) {
     this.dispose();
+    const full=level;
+    const elder=MOURNERS.on ? level.decor.find(d=>d.tag==='mourners-tree') : undefined;
+    const spring=elder && level.decor.find(d=>d.tag==='heart-well' && Math.hypot(d.pos.x-elder.pos.x,d.pos.z-elder.pos.z)<6);
+    // Remove only the props replaced here. Keep the other wells and their
+    // solids in the shared level, and never change the simulation's copy.
+    if(elder && spring) level={...level,decor:level.decor.filter(d=>d!==elder),solids:level.solids.filter(s=>{
+      if(isMemorial(s))return false;
+      const at=s.tag==='trunk'?elder.pos:s.tag==='heart-well'||s.tag==='heart-well-roof'?spring.pos:null;
+      if(!at)return true;
+      const {min,max}=s.box;
+      return Math.hypot((min.x+max.x)*.5-at.x,(min.z+max.z)*.5-at.z)>.01;
+    })};
     const b = level.backdrop, prevFog = scene.fog, prevBackground = scene.background;
     const shadows = renderer.shadowMap, enabled = shadows.enabled, type = shadows.type;
     this.restore = () => {
@@ -138,6 +153,15 @@ export class InkWorldRenderer implements WorldRenderer {
     const camp = sakuraCamp(level.decor);
     const spill=this.ponds.find(pond=>pond.mouth?.spill)?.mouth?.spill;
     const wash = washMaterial(field, b, true, spill);
+    if(spring) {
+      // The fight outline is an ellipse joined to the cliff's survey rows.
+      // Interpolate the same rows; no extra texture or polygon loop per pixel.
+      const {oval:{x,z,rx,rz},hollow}=MOURNERS;
+      wash.defines.MOURNERS=hollow.length;
+      wash.uniforms.wornOval={value:new T.Vector4(x,z,rx,rz)};
+      wash.uniforms.cliffRows={value:new T.Vector2(hollow[0][0],hollow[1][0]-hollow[0][0])};
+      wash.uniforms.cliffEdge={value:new Float32Array(hollow.map(row=>row[1]))};
+    }
     // Both layouts have a snow band. Only Journey tags the mountain leg.
     const mountainLeg = level.solids.some(s => s.leg === 4);
     if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
@@ -164,7 +188,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const hunt=huntFloor(level);
     const snow=hunt && snowFloor(level,hunt);
     const paths = new WalkingPaths(level.paths,level.solids,snow);
-    const stand=hunt && plantFloor(level,hunt,terrain,paths);
+    const stand=hunt && plantFloor(full,hunt,terrain,paths,spring?elder?.pos:undefined);
     const pathMap = paths.texture(level.terrain, solids, level.rivers,stand?.roots);
     if(stand) {
       wash.defines.CANE_FLOOR=1;
@@ -262,9 +286,9 @@ export class InkWorldRenderer implements WorldRenderer {
       lamps.geometry.computeBoundingSphere();
       this.rubble.push(lamps);
       this.root.add(lamps);
-      this.mistBed=shrineFog(level,terrain,field,events,eventTime);
-      if(this.mistBed) this.root.add(this.mistBed.mesh);
     }
+    if(memorials||spring)this.mistBed=shrineFog(full,terrain,field,events,eventTime,elder?.pos??null);
+    if(this.mistBed) this.root.add(this.mistBed.mesh);
     const crags=new Map<number,Solid[]>();
     for(const s of walls) if(isCrag(s)) {
       if(s.group===undefined) { batch(s.box.min,f=>f.snowOutcrop([s])); continue; }
@@ -362,7 +386,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(this.leaves.mesh);
     }
     const hasRites = level.forts.some(f => f.seal?.length);
-    const formMaterial = this.formMaterial = hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
+    const formMaterial = this.formMaterial = spring || hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     if(formMaterial) {
       forms.hallEaves = courtFloor(level, wash, formMaterial);
@@ -467,6 +491,8 @@ export class InkWorldRenderer implements WorldRenderer {
       }
       this.root.add(mesh);
     }
+    if(spring)this.memorial=mourners(full,terrain,field,formMaterial!);
+    if(this.memorial)this.root.add(this.memorial.root);
     if (this.grove.stems.length) {
       this.stems = new StemBatches(this.grove.stems, formMaterial!, this.sunOffset,this.sight);
       for (const mesh of this.stems.meshes) if (mesh.material === formMaterial) {
@@ -500,6 +526,9 @@ export class InkWorldRenderer implements WorldRenderer {
     // attach it to the fallback scene or to a subsequent level.
     const installed = readForest(signal,b,!!cherry,grove.fade).then(kit => {
       if (signal.aborted) { kit.dispose(); throw signal.reason; }
+      // Let only the distant autumn crowns recede behind the winter veil.
+      if(elder) for(const parts of kit.variants.values()) for(const {material} of parts)
+        if(material.defines?.INK_MAPLE) material.defines.INK_WINTER_VEIL=1;
       const meshes = grove.install(kit);
       if (grove.crestMesh) this.root.add(grove.crestMesh);
       this.forest = { meshes, dispose: kit.dispose };
@@ -541,6 +570,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.bars?.update(time);
     this.patio?.update(time);
     this.rites?.update(dt);
+    this.memorial?.update(time,actors??[]);
     this.mistBed?.update(camera.position,time,actors);
     for (const gate of this.gates.values()) gate.update(time);
     this.sky?.position.copy(camera.position);
@@ -598,7 +628,8 @@ export class InkWorldRenderer implements WorldRenderer {
     // The original owns the inkMap lease even if only its clones were drawn.
     if (this.formMaterial) resources.add(this.formMaterial);
     this.formMaterial = null;
-    for (const mesh of this.root.children) if (mesh instanceof T.Mesh) {
+    const collect=(mesh:T.Object3D)=>{
+      if(!(mesh instanceof T.Mesh))return;
       resources.add(mesh.geometry); resources.add(mesh.material);
       if (mesh.customDepthMaterial) resources.add(mesh.customDepthMaterial);
       if (mesh instanceof T.InstancedMesh) mesh.dispose();
@@ -607,7 +638,10 @@ export class InkWorldRenderer implements WorldRenderer {
         // Ink materials reference-count the shared pressure texture separately.
         if (name !== 'inkMap' && u.value instanceof T.Texture && !u.value.isRenderTargetTexture) resources.add(u.value);
       }
-    }
+    };
+    this.root.children.forEach(collect);
+    this.memorial?.root.traverse(collect);
+    this.memorial=undefined;
     for (const item of resources) item.dispose();
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
     this.cover = [];
