@@ -41,6 +41,8 @@ export const LEG3_GORGE = {
 const LS = LEG3_SLOT.lesson;
 export const LEG3_LESSON = { x0: 21, x1: 32, south: LS.z0 - 0.3, north: LS.z1 - 1.1, thick: 1.2, top: LS.bench.y + 3.9, deck: LS.bench.y, kickX: 26.5, landX: 19.8, dip: { x0: LS.x0, x1: LS.x1, z0: LS.z0, z1: LS.z1, floor: LS.floor } } as const;
 
+/** THE POSTS NEAR THE KNIGHT shed him (`LEG3.knight`). Off: every post as it was */
+export const KNIGHT_POSTS_ON = { on: true };
 export const LEG3 = {
   groupBase: 230,
   clearing: { x0: 20, z0: 304, x1: 34, z1: 318 },
@@ -161,7 +163,7 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
           const post = P.solid(box3(px - r, g.min - 0.6, pz - r, px + r, g.max + TORII.postH * sc, pz + r), 'wood', { tag: 'torii-post', shape: 'cylinder' });
           // (nobody rests on a post within a throw of the knight's ground)
           const K = LEG3.knight;
-          if (Math.hypot(Math.max(K.x0 - px, 0, px - K.x1), Math.max(K.z0 - pz, 0, pz - K.z1)) <= K.sheds) Object.assign(post, { climbable: false, slideTop: true });
+          if (KNIGHT_POSTS_ON.on && Math.hypot(Math.max(K.x0 - px, 0, px - K.x1), Math.max(K.z0 - pz, 0, pz - K.z1)) <= K.sheds) Object.assign(post, { climbable: false, slideTop: true });
         }
         gates++;
         const here = k * 1000 + s;

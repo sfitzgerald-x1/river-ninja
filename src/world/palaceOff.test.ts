@@ -22,6 +22,8 @@ import type { Level } from '../core/contract';
 import { buildAscent } from './ascent/build';
 import { buildJourney } from './ascent/journey';
 import { FAR_BANK_ON } from './journey/farBank';
+import { GATE_TOPS_ON } from './journey/gateTops';
+import { KNIGHT_POSTS_ON } from './journey/leg3';
 import { PALACE_STAGES } from './journey/palace/palace';
 import { PALACE_GROUND_ON } from './relief';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
@@ -35,7 +37,8 @@ const STRETCHED = ['f371385b55e4a240 cfcc189c05e891c7', 'e75281176821b755 7b1f90
 
 /** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
  *  compared, so a pin still says what it said; a feature without such a switch re-pins. The last row holds that each of them changes the level */
-const LATER: Record<string, { on: boolean }> = { FAR_BANK_ON };
+// (the fork in the thousand gates, GATES_FORK_ON, is built only with the far bank: off with it)
+const LATER: Record<string, { on: boolean }> = { FAR_BANK_ON, GATE_TOPS_ON, KNIGHT_POSTS_ON };
 
 const f = (v: number) => v.toFixed(5);
 /** SHA-256 of the parts one after another, its first 16 hex digits */
