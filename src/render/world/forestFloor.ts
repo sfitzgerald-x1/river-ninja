@@ -60,7 +60,39 @@ export function restLean(r:number) {
   return {x:(fract(97.1*r)-.5)*1.55, z:(fract(43.2*r)-.5)*1.55};
 }
 
-/** One root per eligible square metre in plan. Quadrature and quota use
+// Mirrored from the motor, checked against growth.ts as text in the test.
+export const TRAIL_HALF=2.5, DENSE_FULL_DEPTH=2.5;
+
+/** The motor measures the authored segments, not the curved pigment stroke.
+ * Clip once per 8 m plot, then take the shallowest depth (never multiply
+ * overlapping feathers at bends, junctions or the edge of a glade). */
+function trailDensity(level:Level,hunt:Hunt) {
+  const half=hunt.trailHalf??TRAIL_HALF, pad=half+DENSE_FULL_DEPTH;
+  const segments=[];
+  for(const path of level.paths??[]) if(hunt.trails.includes(path.id)) {
+    for(let i=1;i<path.points.length;i++) {
+      const a=path.points[i-1], b=path.points[i], dx=b.x-a.x,dz=b.z-a.z;
+      segments.push({a,b,dx,dz,len2:dx*dx+dz*dz||1});
+    }
+  }
+  const discs=[...hunt.clearings??[],...hunt.glades??[]];
+  return (x0:number,z0:number,x1:number,z1:number)=>{
+    const near=segments.filter(({a,b})=>Math.min(a.x,b.x)<=x1+pad && Math.max(a.x,b.x)>=x0-pad &&
+      Math.min(a.z,b.z)<=z1+pad && Math.max(a.z,b.z)>=z0-pad);
+    const rims=discs.filter(({pos,radius})=>Math.max(x0-pos.x,pos.x-x1,z0-pos.z,pos.z-z1)<=radius+DENSE_FULL_DEPTH);
+    return (x:number,z:number)=>{
+      let depth=DENSE_FULL_DEPTH;
+      for(const {a,dx,dz,len2} of near) {
+        const u=x-a.x,v=z-a.z,t=T.MathUtils.clamp((u*dx+v*dz)/len2,0,1);
+        depth=Math.min(depth,Math.hypot(u-t*dx,v-t*dz)-half);
+      }
+      for(const {pos,radius} of rims) depth=Math.min(depth,Math.hypot(x-pos.x,z-pos.z)-radius);
+      return Math.max(0,depth/DENSE_FULL_DEPTH);
+    };
+  };
+}
+
+/** One root per density-weighted square metre in plan. Quadrature and quota use
  * the same cells. A running fractional remainder crosses plot boundaries,
  * so a ragged verge isn't rounded down on every row. The most two adjacent
  * candidates can approach each other is 1 - 2*.33 = .34 m. */
@@ -91,40 +123,45 @@ export function plantFloor(level:Level, hunt:Hunt, terrain:Heightfield, paths:Wa
   });
   const sample={dist:0,halfWidth:0,surfaceY:0,along:0}, normal={x:0,y:0,z:0};
   const minNormal=Math.cos(35*Math.PI/180);
+  const densityAt=trailDensity(level,hunt);
   let quarters=0;
   for(let pz=z0;pz<z1;pz+=8) for(let px=x0;px<x1;px+=8) {
     const endX=Math.min(px+8,x1), endZ=Math.min(pz+8,z1);
     const solid=level.solids.filter(({box:{min,max}})=>min.x<=endX+.15 && max.x>=px-.15 && min.z<=endZ+.15 && max.z>=pz-.15);
     const clear=discs.filter(({pos,radius})=>pos.x+radius>=px && pos.x-radius<=endX && pos.z+radius>=pz && pos.z-radius<=endZ);
     const rivers=water.filter(b=>b.right>=px && b.left<=endX && b.north>=pz && b.south<=endZ);
-    function free(x:number,z:number) {
-      if(!inside(hunt.bounds,x,z) || !terrain.inside(x,z)) return false;
+    const density=densityAt(px,pz,endX,endZ);
+    function weight(x:number,z:number) {
+      if(!inside(hunt.bounds,x,z) || !terrain.inside(x,z)) return 0;
       let island=false;
       for(const {pos,radius,island:r} of clear) {
         const d=(pos.x-x)**2+(pos.z-z)**2;
         if(d>radius*radius) continue;
-        if(!r || d>r*r) return false;
+        if(!r || d>r*r) return 0;
         island=true;
       }
-      if(!island && trail(x,z)) return false;
-      for(const {box:{min,max}} of solid) if(x>=min.x-.15 && x<=max.x+.15 && z>=min.z-.15 && z<=max.z+.15) return false;
+      if(!island && trail(x,z)) return 0;
+      for(const {box:{min,max}} of solid) if(x>=min.x-.15 && x<=max.x+.15 && z>=min.z-.15 && z<=max.z+.15) return 0;
       for(const {r} of rivers) {
         const hit=riverSampleInto(r,x,z,sample);
-        if(hit && hit.dist<=hit.halfWidth+.15 && terrain.height(x,z)<hit.surfaceY+.08) return false;
+        if(hit && hit.dist<=hit.halfWidth+.15 && terrain.height(x,z)<hit.surfaceY+.08) return 0;
       }
-      return terrain.normalInto(x,z,normal).y>=minNormal;
+      if(terrain.normalInto(x,z,normal).y<minNormal) return 0;
+      return island?1:density(Math.fround(x),Math.fround(z));
     }
     for(let z=pz;z<endZ;z++) for(let x=px;x<endX;x++) {
       let bestX=0,bestZ=0, count=0;
       for(let j=0;j<4;j++) {
         const u=x+.25+(j&1)*.5, v=z+.25+(j>>1)*.5;
-        if(!free(u,v)) continue;
-        if(rng.next()*++count<1) { bestX=u; bestZ=v; }
+        const w=weight(u,v);
+        if(!w) continue;
+        count+=w;
+        if(rng.next()*count<w) { bestX=u; bestZ=v; }
       }
       quarters+=count;
       if(Math.round(quarters/4)<=rows.length/4) continue;
       const u=x+rng.range(.17,.83), v=z+rng.range(.17,.83);
-      if(free(u,v)) { bestX=u; bestZ=v; }
+      if(weight(u,v)) { bestX=u; bestZ=v; }
       rows.push(bestX,terrain.height(bestX,bestZ),bestZ,upright(bestX,bestZ,rng.next()));
     }
   }

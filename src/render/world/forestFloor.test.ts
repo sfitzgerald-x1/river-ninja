@@ -5,7 +5,7 @@ import {box3} from '../../core/math';
 import {Heightfield,terrainFromFn} from '../../core/terrain';
 import type {Hunt} from '../../core/contract';
 import {forestWeather,forestWeight} from '../ink/forest';
-import {huntFloor, huntWeather, plantFloor} from './forestFloor';
+import {DENSE_FULL_DEPTH, TRAIL_HALF, huntFloor, huntWeather, plantFloor} from './forestFloor';
 import {WalkingPaths} from './paths';
 
 const p=(x:number,z:number)=>({x,y:65,z});
@@ -25,7 +25,50 @@ function fixture() {
   return {level,paths,hunt};
 }
 
-it('allocates one cane per measured square metre without occupying trail, lamp, water, glade or rock',()=>{
+// The growth branch can land on either side of the landscape. Once present,
+// compare the actual source without importing mechanics into the renderer.
+const growth=Object.values(import.meta.glob('../../mechanics/shared/growth.ts',{query:'?raw',import:'default',eager:true}))[0] as string|undefined;
+it.skipIf(!growth)('matches the player’s clear radius and linear easing depth',()=>{
+  expect(Number(growth!.match(/const TRAIL_HALF\s*=\s*([\d.]+)/)?.[1])).toBe(TRAIL_HALF);
+  expect(Number(growth!.match(/const DENSE_FULL_DEPTH\s*=\s*([\d.]+)/)?.[1])).toBe(DENSE_FULL_DEPTH);
+});
+
+it('plants the actual tread at zero, the next 2.5 m at linear density and the deep stand in full',()=>{
+  const level=makeTestLevel();
+  level.solids=[]; level.rivers=[]; level.decor=[]; level.pickups=[];
+  level.paths=[{id:'way',points:[p(0,0),p(0,128)],width:3.5,surface:'earth'}];
+  const hunt:Hunt={id:1,bounds:[p(-10,0),p(10,0),p(10,128),p(-10,128)],trails:['way']};
+  const terrain=new Heightfield(terrainFromFn(-11,-1,1,23,131,()=>65));
+  const paths=new WalkingPaths(level.paths,[],hunt);
+  for(const half of [2.5,3.5]) {
+    if(half!==2.5) hunt.trailHalf=half;
+    const {area,roots}=plantFloor(level,hunt,terrain,paths);
+    expect(area).toBeCloseTo(256*(10-half-1.25));
+    let outer=0;
+    for(let i=0;i<roots.length;i+=4) {
+      if(Math.abs(roots[i])<=half) throw Error(`cane on way at ${roots[i]}`);
+      if(Math.abs(roots[i])>=half+2.5) outer++;
+    }
+    expect(outer).toBe(256*(10-half-2.5));
+  }
+});
+
+it('feathers both clearings and glades once, even where they overlap',()=>{
+  const {level,hunt}=fixture(), terrain=new Heightfield(level.terrain);
+  level.paths=[]; level.decor=[]; level.solids=[]; level.rivers=[]; level.pickups=[];
+  const paths=new WalkingPaths(), disc={pos:p(0,0),radius:5};
+  const area=()=>plantFloor(level,hunt,terrain,paths).area;
+  hunt.clearings=[]; hunt.glades=[];
+  const full=area();
+  hunt.clearings=[disc];
+  const one=area();
+  // Integral of the excluded fraction over the disc and its linear fringe.
+  expect(full-one).toBeCloseTo(Math.PI*(25+5*2.5+2.5**2/3),0);
+  hunt.glades=[disc]; expect(area()).toBe(one);
+  hunt.clearings=[]; expect(area()).toBe(one);
+});
+
+it('allocates one cane per weighted square metre without occupying trail, lamp, water, glade or rock',()=>{
   const {level,hunt,paths}=fixture(), terrain=new Heightfield(level.terrain), before=JSON.stringify(level);
   const {roots,area}=plantFloor(level,hunt,terrain,paths);
   expect(area).toBeGreaterThan(1100);
