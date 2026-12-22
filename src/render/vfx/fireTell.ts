@@ -31,10 +31,11 @@ export const LIT_FLARE = 0.2;
 export const FIRE_GRACE = 0;
 /** STUDY (the user: "remove this from all enemies, I dont like it aesthetically"): with `on`, a warning paints nothing on the floor.
  *  Where the fire will break out, embers rise off the ground to chest height in a shimmer of heat, denser until it burns. */
-export const FIRE_AIR = { on: false };
+export const FIRE_AIR = { on: false, /** The user on the first study: "I like something in between these two, but yes this is better than lines": the embers also light the
+ *  stone under them, and stand closer. */ glow: true };
 /** Embers per metre (at the start of the warning, and at its end), and how high they rise (m). */
 const EMBERS: [number, number] = [9, 11], EMBER_RISE = 1.5;
-const spark = new T.Color('#ffb340'), glow = new T.Color('#ff7a2a'), haze = new T.Color('#e08a4a');
+const spark = new T.Color('#ffb340'), glow = new T.Color('#ff7a2a'), haze = new T.Color('#e08a4a'), light = new T.Color('#ff8a1c'), lightDeep = new T.Color('#e8480a');
 /** A fixed hash in [0, 1) (stroke lengths and flick heights; no allocation, no Rng). */
 const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const up = new T.Vector3(0, 1, 0);
@@ -407,7 +408,7 @@ export class FireTell {
     }
     // A ring's warning also covers the ground it will SWEEP as it closes: its whole interior, inside each way's wall.
     if (warning && this.diameter && !FIRE_AIR.on) this.interior(stamps, ringRadius, this.diameter / 2, warnK);
-    if (warning && FIRE_AIR.on) { if (this.diameter) this.coming(stamps, camera, time, warnK * this.warnFor); else this.rushing(stamps, camera, time, warnK * this.warnFor); }
+    if (warning && FIRE_AIR.on) { if (FIRE_AIR.glow) this.aglow(stamps, time, warnK); if (this.diameter) this.coming(stamps, camera, time, warnK * this.warnFor); else if (FIRE_AIR.glow) this.rushing(stamps, camera, time, warnK * this.warnFor); }
     for (let i = 0; i < this.edges; i++) {
       const runs = this.edgeRuns[i];
       if (!runs) continue;
@@ -769,6 +770,30 @@ export class FireTell {
   }
   /** The warning's embers, gathering as it builds: a lane's drift in from its edges toward the axis; a ring's toward the
    *  centre where it ignites; brightening just before. Camera-facing beads just above the ground. */
+  /** One soft patch of warm light on the ground at `p` (its normal in `normal`), `w` m across, flickering on its own. */
+  private patch(stamps: Batch, time: number, s: number, w: number, alpha: number) {
+    const live = 0.7 + 0.3 * Math.sin(time * (6 + 5 * hash(s + 40)) + s * 1.9) * Math.sin(time * 2.7 + s * 0.7), turn = 6.2832 * hash(s + 41);
+    this.across.set(Math.cos(turn), 0, Math.sin(turn)).projectOnPlane(this.normal).normalize(); this.along.crossVectors(this.normal, this.across);
+    this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(w, w * (0.65 + 0.3 * hash(s + 42)), 1)).setPosition(this.p);
+    this.add(stamps, hash(s + 43) < 0.55 ? light : lightDeep, alpha * live * this.fade, Stamp.Mist, w * 0.35);
+  }
+  /** The light the embers throw on the stone: patches of every size, laid unevenly along the edges of the danger and thinning out inward. No
+   *  outline and no fill; it gathers as the fire comes nearer. */
+  private aglow(stamps: Batch, time: number, warnK: number) {
+    const ring = this.diameter > 0, hb = this.diameter / 2, inner = ring ? 2 * hb : this.laneHalf, power = 0.42 + 0.5 * warnK; this.clipStart = 0; this.clipSpan = 0;
+    for (let i = 0; i < this.edges; i++) {
+      if (!this.edgeRuns[i] || this.quench[i]) continue;
+      const next = (i + 1) % this.edges, a = this.points[i], b = this.points[next], len = a.distanceTo(b); if (len < 1e-6) continue;
+      const room = ring ? this.edgeLim[i] - this.radius : 0, n = Math.max(1, Math.round(len / 0.34));
+      for (let k = 0; k < n; k++) {
+        const s = i * 23 + k * 5 + 700; if (hash(s) < 0.12) continue; // (a gap here and there)
+        const deep = hash(s + 1) < 0.62 ? 0.05 + 0.3 * hash(s + 2) : (0.3 + 0.7 * hash(s + 2)) * inner, w = (1.1 + 1.2 * hash(s + 3)) * (0.85 + 0.3 * warnK);
+        this.p.lerpVectors(a, b, (k + hash(s + 4)) / n); this.normal.addVectors(this.normals[i], this.normals[next]).normalize(); this.outward(this.p);
+        const d = Math.min(hb, room) - deep; this.p.x += this.out.x * d; this.p.z += this.out.z * d; this.p.y += 0.004 + 0.003 * hash(s + 5);
+        this.patch(stamps, time, s, w, power * (deep < 0.4 ? 1 : 0.6 * (1 - deep / (inner + 0.4)) + 0.2));
+      }
+    }
+  }
   /** What a ring's fire is going to do, shown before it does: every quarter of a second a thin row of sparks sets out from its edge and runs
    *  in, low over the ground, at the very speed the fire will have. `elapsed`: s into the warning. */
   private coming(stamps: Batch, camera: T.PerspectiveCamera, time: number, elapsed: number) {
@@ -777,6 +802,12 @@ export class FireTell {
     for (let row = 0; row < 3; row++) {
       const gone = elapsed - 0.08 - row * 0.25; if (gone <= 0) continue;
       const front = this.radius - this.diameter / 2 - speed * gone; if (front < 0.4) continue;
+      // The light under a row, and the trail of it behind her fire's front, thinning out toward where it came from.
+      if (FIRE_AIR.glow) for (let i = 0; i < this.edges; i++) for (let k = 0; k < 3; k++) {
+        const s = i * 11 + k * 5 + row * 173 + 1900, back = k ? 1.5 * hash(s) : 0.25 * hash(s), reach = Math.min(this.radius, front + back); if (!this.edgeRuns[i] || hash(s + 1) < 0.12 || !this.ground(i, reach)) continue;
+        const y = this.p.y, f = reach / this.radius, u = hash(s + 2); this.p.copy(this.centre).addScaledVector(this.spoke[i], f * (1 - u)).addScaledVector(this.spoke[(i + 1) % this.edges], f * u); this.p.y = y - 0.02;
+        this.patch(stamps, time, s, (1.2 + 1.1 * hash(s + 3)) * Math.min(1, 0.5 + front / this.radius), (0.95 - 0.12 * row) * (1 - 0.5 * back) * Math.min(1, gone * 8));
+      }
       for (let i = 0; i < this.edges; i++) {
         if (!this.edgeRuns[i]) continue; // (behind a wall it does not burn)
         const next = (i + 1) % this.edges;
@@ -794,6 +825,10 @@ export class FireTell {
     const speed = this.lineLength / Math.max(0.2, this.warnFor * 0.85), across = Math.max(4, Math.round(this.laneHalf * 5)); this.clipStart = 0; this.clipSpan = 0;
     for (let row = 0; row < 3; row++) for (let trail = 0; trail < 2; trail++) {
       const at = speed * (elapsed - row * 0.1) - 0.45 * trail; if (at <= 0 || at >= this.lineLength) continue;
+      for (let k = 0; k < 4; k++) {
+        const s = row * 41 + trail * 17 + k * 3 + 2600, off = this.laneHalf * 0.8 * (2 * hash(s) - 1), u = Math.min(this.lineLength, Math.max(0, at - 0.5 * hash(s + 1))), step = Math.min(this.laneSteps, Math.round(u / this.lineLength * this.laneSteps)), idx = off > 0 ? quarterCap + step : (this.edges - quarterCap - step) % this.edges; if (this.deep[idx]) continue;
+        this.normal.copy(this.normals[idx]); this.p.set(this.endA.x + this.lineDir.x * u - this.lineDir.z * off, this.points[idx].y + 0.005, this.endA.z + this.lineDir.z * u + this.lineDir.x * off); this.patch(stamps, time, s, 1.3 + 0.9 * hash(s + 2), 0.9 - 0.15 * row);
+      }
       for (let k = 0; k < across; k++) {
         const s = row * 97 + trail * 31 + k * 7, off = this.laneHalf * 0.94 * (2 * (k + 0.5) / across - 1), u = Math.min(this.lineLength, Math.max(0, at + 0.25 * (hash(s) - 0.5) - 0.35 * (off / this.laneHalf) ** 2));
         const step = Math.min(this.laneSteps, Math.round(u / this.lineLength * this.laneSteps)), idx = off > 0 ? quarterCap + step : (this.edges - quarterCap - step) % this.edges; if (this.deep[idx]) continue;
@@ -806,10 +841,10 @@ export class FireTell {
   /** The warning in the air over edge `i` (its middle in `base`, `along` and `across` its axes): a ring's over the whole width of its
    *  band, drifting the way it will close; a lane's from its edge in to its middle. Nothing past a wall's reach (`room`). */
   private rising(stamps: Batch, camera: T.PerspectiveCamera, time: number, i: number, len: number, warnK: number, hb: number, room: number) {
-    const ring = this.diameter > 0, ox = this.out.x, oz = this.out.z, ax = this.along.x, az = this.along.z, dense = ring ? 1 : 2, n = Math.max(1, Math.round(len * EMBERS[1] * dense)), some = (EMBERS[0] + (EMBERS[1] - EMBERS[0]) * warnK) / EMBERS[1];
+    const ring = this.diameter > 0, ox = this.out.x, oz = this.out.z, ax = this.along.x, az = this.along.z, lit = FIRE_AIR.glow, dense = lit ? (ring ? 1.6 : 2) : 1, n = Math.max(1, Math.round(len * EMBERS[1] * dense)), some = (EMBERS[0] + (EMBERS[1] - EMBERS[0]) * warnK) / EMBERS[1];
     const outer = ring ? Math.min(hb, room) : 0, inner = ring ? -hb : -this.laneHalf; if (ring && outer <= -hb) return;
     // A breath of heat over it.
-    for (let k = 0; k < Math.max(1, Math.round(len / (ring ? 0.6 : 1.1))); k++) {
+    for (let k = 0; k < Math.max(1, Math.round(len / (ring || !lit ? 0.6 : 1.1))); k++) {
       const s = i * 7 + k * 3, u = (hash(s) - 0.5) * len, d = inner + (outer - inner) * hash(s + 5), wave = 0.75 + 0.25 * Math.sin(time * 5 + s * 1.7), tall = (0.6 + 0.8 * warnK) * wave;
       this.p.set(this.base.x + ax * u + ox * d, this.base.y + tall * 0.45, this.base.z + az * u + oz * d);
       this.m.compose(this.p, camera.quaternion, this.scale.set(0.7, tall, 1)); this.add(stamps, haze, (0.05 + 0.1 * warnK) * wave * this.fade, Stamp.Mist, 0.35);
@@ -819,9 +854,9 @@ export class FireTell {
     for (let k = 0; k < n; k++) {
       const s = i * 61 + k * 13; if (hash(s + 1) > some) continue;
       const rate = 0.9 + 0.7 * hash(s + 2), life = time * rate + hash(s + 3), cycle = Math.floor(life), a = life - cycle, q = s + 0.37 * (cycle % 97), u = (hash(q + 4) - 0.5) * len, side = hash(q + 6), near = 0.16 * hash(q + 7);
-      let d = side < (ring ? 0.45 : 0.93) ? outer - near * (ring ? 1 : 0.7) : ring && side < 0.9 ? inner + near : inner + (outer - inner) * hash(q + 5); if (ring) d -= 0.4 * a * a; // (the way it will close)
-      const high = a ** 1.5 * EMBER_RISE * (0.6 + 0.4 * warnK) * (0.55 + 0.45 * hash(q + 8)), sway = 0.06 * Math.sin(time * 6 + s) * a, alpha = Math.min(1, a * 14) * (1 - a) ** 0.8 * this.fade, size = (0.1 + 0.07 * hash(q + 9)) * (1 - 0.6 * a) * (0.8 + 0.35 * warnK) * (ring ? 1 : side < 0.93 ? 1.3 : 0.8);
-      this.p.set(this.base.x + ax * (u + sway) + ox * d, this.base.y + 0.07 + high, this.base.z + az * (u + sway) + oz * d); this.tint.copy(a < (ring ? 0.3 : 0.45) ? spark : glow);
+      let d = side < (ring ? (lit ? 0.6 : 0.45) : lit ? 0.93 : 0.75) ? outer - near * (ring || !lit ? 1 : 0.7) : ring && side < 0.9 ? inner + near : inner + (outer - inner) * hash(q + 5); if (ring) d -= 0.4 * a * a; // (the way it will close)
+      const high = a ** 1.5 * EMBER_RISE * (0.6 + 0.4 * warnK) * (0.55 + 0.45 * hash(q + 8)), sway = 0.06 * Math.sin(time * 6 + s) * a, alpha = Math.min(1, a * 14) * (1 - a) ** 0.8 * this.fade, size = (0.1 + 0.07 * hash(q + 9)) * (1 - 0.6 * a) * (0.8 + 0.35 * warnK) * (!lit ? 1 : side < (ring ? 0.6 : 0.93) ? 1.3 : 0.85);
+      this.p.set(this.base.x + ax * (u + sway) + ox * d, this.base.y + 0.07 + high, this.base.z + az * (u + sway) + oz * d); this.tint.copy(a < (lit ? 0.45 : 0.3) ? spark : glow);
       this.m.compose(this.p, camera.quaternion, this.scale.set(size * 1.5, size * (1.7 + 2 * a), 1)); this.add(stamps, this.tint, alpha, Stamp.Bead, size);
     }
   }
