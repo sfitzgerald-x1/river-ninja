@@ -7,6 +7,7 @@ import { CLOSURE_OPTS, reachClosure } from '../ascent/closure';
 import { buildJourney } from '../ascent/journey';
 import { farBankTrail } from './farBank';
 import { GATES_FORK, GATES_FORK_ON } from './gatesFork';
+import { KEEPERS_GATE_ON } from './gatesForkGate';
 import { GATE_TOPS_ON } from './gateTops';
 
 type XZ = readonly [number, number];
@@ -40,7 +41,7 @@ const long = (p: readonly XZ[]) => p.slice(1).reduce((s, q, i) => s + Math.hypot
 
 describe('the fork in the thousand gates', () => {
   // (without the run on the gate tops, which is built after it: gateTops.test.ts)
-  const build = (on: boolean) => { GATES_FORK_ON.on = on; GATE_TOPS_ON.on = false; try { return buildJourney(1); } finally { GATES_FORK_ON.on = GATE_TOPS_ON.on = true; } };
+  const build = (on: boolean) => { GATES_FORK_ON.on = on; GATE_TOPS_ON.on = KEEPERS_GATE_ON.on = false; try { return buildJourney(1); } finally { GATES_FORK_ON.on = GATE_TOPS_ON.on = KEEPERS_GATE_ON.on = true; } };
   const [on, off] = [build(true), build(false)];
   const missing = <Q extends { id: number }>(a: readonly Q[], b: readonly Q[]) => { const ids = new Set(b.map((q) => q.id)); return a.filter((q) => !ids.has(q.id)); };
   it('takes exactly three gates out of the tunnel, each with its two posts; whatever else stays is as it was, ids included', () => {
