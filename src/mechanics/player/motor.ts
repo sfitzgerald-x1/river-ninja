@@ -213,6 +213,11 @@ export const LOCAL = {
   /** NOTREE: seconds a chosen top-exit bearing is kept while its path stays clear (no flipping between symmetric
    *  obstacles). */
   topExitCommit: 0.25,
+  /** s on a slideTop with no way off within 2 m (pushed outward meanwhile) before he is sent back to safe ground … */
+  slideTopBlockHold: 0.25,
+  /** … unless there is one within this many m (a wide tower's top; where a tower joins a wall), kept for as long as its way is clear. */
+  topExitFar: 3,
+  topExitFarCommit: 1,
   stemDeadCentre: 0.08,
   stemKeep: 0.97,
   /** …a dead-centre hit slips past at this share of speed (a bump, not a stop). */
@@ -3493,7 +3498,7 @@ export class Motor implements MotorView {
       for (const k of [0, 1, -1, 2, -2, 3, -3, 4]) cands.push({ x: Math.sin(base + (k * Math.PI) / 4), z: Math.cos(base + (k * Math.PI) / 4), L: 1 });
       for (let ring = 0.5; ring <= 2 + 1e-9; ring += 0.25) for (let k = 0; k < 16; k++) cands.push({ x: Math.sin(base + (k * Math.PI) / 8), z: Math.cos(base + (k * Math.PI) / 8), L: ring });
       // (the committed bearing is kept while its way stays clear and, if it had footing, still has it)
-      if (keep0 && this.time - this.topExitAt < LOCAL.topExitCommit && fits(this.pos.x + keep0.x * this.topExitL, this.pos.z + keep0.z * this.topExitL)) {
+      if (keep0 && this.time - this.topExitAt < (this.topExitL > 2 ? LOCAL.topExitFarCommit : LOCAL.topExitCommit) && fits(this.pos.x + keep0.x * this.topExitL, this.pos.z + keep0.z * this.topExitL)) {
         this.slideTopBlockedT = 0;
         return keep0;
       }
@@ -3503,6 +3508,16 @@ export class Motor implements MotorView {
         if (!fits(x, z)) continue;
         if (footing(x, z)) { this.slideTopBlockedT = 0; return pick0({ x: c.x, z: c.z }, c.L); }
         fallback ??= c;
+      }
+      if (!fallback && this.slideTopBlockedT + this.ctx.dt >= LOCAL.slideTopBlockHold - 1e-9) {
+        // NO WAY OFF WITHIN 2 m, and he is about to be sent back (so nothing changes wherever he found one before): further
+        // out, the nearest first, footing or a fall; never onto another top he cannot stand on
+        for (let ring = 2.25; ring <= LOCAL.topExitFar + 1e-9 && !fallback; ring += 0.25)
+          for (let k = 0; k < 16 && !fallback; k++) {
+            const c = { x: Math.sin(base + (k * Math.PI) / 8), z: Math.cos(base + (k * Math.PI) / 8), L: ring };
+            const x = this.pos.x + c.x * ring, z = this.pos.z + c.z * ring;
+            if (fits(x, z) && !noParkour(ph.groundHeight(x, z, y + 0.05).solid)) fallback = c;
+          }
       }
       if (fallback) { this.slideTopBlockedT = 0; return pick0({ x: fallback.x, z: fallback.z }, fallback.L); }
       this.slideTopBlockedT += this.ctx.dt;

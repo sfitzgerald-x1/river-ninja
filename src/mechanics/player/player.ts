@@ -15,7 +15,7 @@ import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type 
 import { regenSuppressed } from '../shared/engagement';
 import { MOVE, PLAYER, PLAYER_ID, REWARD, STEALTH, STEEP } from '../shared/tuning';
 import { CrossingForecast } from './crossing';
-import { Motor } from './motor';
+import { LOCAL, Motor } from './motor';
 import { openHeadings as openHeadingsAt, UNSTUCK_OPEN_MAX } from './enclosure';
 
 /**
@@ -53,7 +53,7 @@ const UNSTUCK_S = 2.0, UNSTUCK_MOVE = 0.3, UNSTUCK_PUSH_S = 0.15, UNSTUCK_GAIN =
 const UNSTUCK_TRY_S = 3.0, UNSTUCK_TRY_PRESSES = 2;
 /** SLIDE-TOP (contract #470): on a flagged cap with EVERY exit blocked for this long (s), the validated safe return — an
  *  unstuck return (no damage, no hurt; it does not touch any enemy or hunt state). */
-const SLIDE_TOP_BLOCK_S = 0.25;
+const SLIDE_TOP_BLOCK_S = LOCAL.slideTopBlockHold;
 /** The net's THIRD test, CONFINED (the Lead, d98b8f4a): over UNSTUCK_CONF_S he pushed in ALL FOUR stick quadrants
  *  (UNSTUCK_CONF_PUSH_S each in total) and pressed jump / dodge / let-go ≥ UNSTUCK_CONF_PRESSES times, and his PLAN position
  *  never left a disc of radius UNSTUCK_CONF_R (height ignored: a wall run up and a slide back down stay in it). */

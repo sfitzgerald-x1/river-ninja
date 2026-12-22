@@ -227,6 +227,36 @@ describe('SLIDE-TOP: a top no body stands on', () => {
     expect(r.p.pos.y).toBeLessThan(0.05);
     expect(r.events('playerReturned').some((e) => (e as { reason: string }).reason === 'unstuck')).toBe(true);
   });
+  it('THE OUTER WALL: a 3 m curtain in two level strips and a tower 3.5 m wide on it: off from every spot, the seam and the joins included, by a way off (never sent back)', () => {
+    const TOPY = 20, strip = (id: number, x0: number, z0: number, x1: number, z1: number): Solid => ({ id, box: box3(x0, -30, z0, x1, TOPY, z1), material: 'stone', slideTop: true }) as Solid;
+    const r = rig({ x: 40, y: 0, z: 40 }, { level: pitLevel([strip(7131, -20, 0, 20, 1.5), strip(7132, -20, 1.5, 20, 3), strip(7133, -1.75, -2.5, 1.75, 0)], (_x, z) => (z > 30 ? 0 : -30)) });
+    r.run(20);
+    const before = r.p.unstuckReturns;
+    let n = 0, worst = 0, at = '', far = 0, wide = 0;
+    const spots: [number, number][] = [[0, 1.5], [10, 1.5], [10, 1.4], [10, 1.6], [-19.9, 1.5], [19.9, 1.5]];
+    for (let x = -3; x <= 0; x += 0.25) for (let z = -2.4; z <= 2.95; z += 0.25) if (z > 0 || x > -1.75) spots.push([x, z]);
+    for (const [x, z] of spots) for (const v of [0, 12.5]) {
+      putOn(r, x, TOPY, z, v ? Math.PI / 2 : 0); // (still; or arriving at a sprint along the wall)
+      (r.p.body.vel as { x: number }).x = v;
+      let k = 0, L = 0;
+      for (; k < 120 && r.p.pos.y > TOPY - 0.1; k++) { L = Math.max(L, (r.p.body as unknown as { topExitL: number }).topExitL); r.step({ yaw: Math.PI / 2, down: v ? ['forward', 'sprint'] : [] }); expect(r.p.body.grounded && r.p.pos.y > TOPY - 0.5, `(${x}, ${z}) at ${v} m/s, tick ${k}`).toBe(false); }
+      n++;
+      if (k > worst) { worst = k; at = `(${x}, ${z}) at ${v} m/s`; }
+      far = Math.max(far, L);
+      if (L > 2) wide++;
+      expect(r.p.unstuckReturns, `(${x}, ${z}) at ${v} m/s: slid off, not sent back`).toBe(before);
+      expect(k * FIXED_DT, `(${x}, ${z}) at ${v} m/s: s on the top`).toBeLessThan(1.1);
+    }
+    console.log(`WALL ${n} drops: longest on the top ${(worst * FIXED_DT).toFixed(2)} s from ${at}; farthest way off chosen ${far.toFixed(2)} m; ${wide} drops needed one past 2 m`);
+  }, 120_000);
+  it('… and a slideTop with no way off within 3 m still sends him back to safe ground (an authoring mistake stays one)', () => {
+    const r = rig({ x: 40, y: 0, z: 40 }, { level: pitLevel([{ id: 7134, box: box3(-6, -30, -6, 6, 20, 6), material: 'stone', slideTop: true } as Solid], (_x, z) => (z > 30 ? 0 : -30)) });
+    r.run(20);
+    const before = r.p.unstuckReturns;
+    putOn(r, 0, 20, 0);
+    for (let k = 0; k < 60 && r.p.unstuckReturns === before; k++) r.step({});
+    expect(r.p.unstuckReturns).toBe(before + 1);
+  });
   it('(3) COLLISION ONLY: a flagged face — climbable or not, 6 m wide — is never climbed, grabbed, mantled, run, clung to or slid down', () => {
     const ATT = new Set(['wallRun', 'wallSlide', 'ledgeHang', 'mantle', 'climb']);
     for (const climbable of [false, true]) {
