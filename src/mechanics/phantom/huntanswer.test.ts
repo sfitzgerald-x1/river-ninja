@@ -222,4 +222,157 @@ describe('THE RULING f66d3c38: no free kill at the rim or in a lull', () => {
     console.log(`[answer on/off] #${on.hash.toString(16)} / #${off.hash.toString(16)}`);
     expect(on.hash).toBe(off.hash);
   }, BACKSTOP);
+
+  it("(the reviewer's 6a717ce8 (1)) a THIRD PARTY's hit on a sleeper owes him nothing and breaks nothing; his own hit in the same step owes exactly one", () => {
+    const go = (activation: boolean, his: boolean) => {
+      const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(0, 0, 66), at(8, 0, 66)] });
+      // (the arrow alone: he idle INSIDE the glade, the reviewer's case; with his own hit: he outside it — a blow from inside
+      // the glade's shelter is refused)
+      const w = huntWorldReal(f.level, at(0, 0, his ? 30 : 45), 0, { activation }) as B;
+      const p = w.player as B;
+      p.health.hp = p.health.max = 120;
+      const H = w.hunters as B[];
+      const archer = { id: 99999, pos: at(20, 0, 80) } as B;
+      let n = 0, owedAt: B = 'unset';
+      const keep = p.update.bind(p);
+      p.update = (c: SimContext) => {
+        keep(c);
+        if (n === 53) {
+          deliverHit(c, H[0], makeHit(archer, H[0], { kind: 'enemyArrow' as never, damage: 4, knockback: 0 }));
+          if (his) deliverHit(c, H[1], makeHit(p, H[1], { kind: 'swipe' as never, damage: 4, knockback: 0 }));
+        }
+      };
+      const truce: string[] = [];
+      let cutsOnHim = 0;
+      w.sim.events.on('huntTruce' as never, (e: B) => truce.push(e.state));
+      w.sim.events.on('hit', (e: B) => e.targetId === p.id && e.damage > 0 && cutsOnHim++);
+      for (; n < 60 * 12; n++) {
+        w.step(scriptedInput());
+        if (n === 56) owedAt = (w.ctl() as B)?.owed ?? null;
+      }
+      return { owed: owedAt ? owedAt.by.id : null, truce, cutsOnHim, h0: H[0].id, h1: H[1].id };
+    };
+    for (const activation of [true, false]) {
+      const third = go(activation, false), both = go(activation, true);
+      console.log(`[answer third party] activation ${activation} · the arrow alone: owed ${third.owed ?? 'none'}, truce events ${third.truce.join(',') || 'none'}, cuts on him in the glade ${third.cutsOnHim} · his hit in the same step: owed #${both.owed} (he hit #${both.h1}), truce ${both.truce.join(',')}`);
+      expect(third.owed).toBeNull();
+      expect(third.truce.length).toBe(0);
+      expect(third.cutsOnHim).toBe(0);
+      expect(both.owed).toBe(both.h1);
+    }
+  }, BACKSTOP);
+
+  it("(the reviewer's 6a717ce8 (2)) the view's `untargetable` agrees with what his next blow does on EVERY step of a strike (main's presence gate included)", () => {
+    const build = () => {
+      const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(0, 0, 30)] });
+      const w = huntWorldReal(f.level, at(0, 0, 22), 0, { activation: true }) as B;
+      (w.player as B).health.hp = (w.player as B).health.max = 999;
+      return w;
+    };
+    // the reference run: his one blow wakes it at step 5; the strike's steps follow
+    const ref = build(), h0 = ref.hunters[0] as B, rp = ref.player as B;
+    let n0 = 0;
+    const k0 = rp.update.bind(rp);
+    rp.update = (c: SimContext) => {
+      k0(c);
+      if (n0 === 5) deliverHit(c, h0, makeHit(rp, h0, { kind: 'swipe' as never, damage: 1, knockback: 0 }));
+    };
+    let first = -1, last = -1;
+    for (; n0 < 60 * 12; n0++) {
+      ref.step(scriptedInput());
+      const s = h0.seq;
+      if (first < 0 && s === 'tell') first = n0;
+      if (first >= 0 && last < 0 && n0 > first + 30 && !h0.huntInStrikeAt(ref.sim.time) && s !== 'tell') last = n0 + 30;
+    }
+    expect(first).toBeGreaterThan(0);
+    const mism: string[] = [];
+    let checked = 0, refusedSteps = 0;
+    for (let k = first - 3; k <= last; k++) {
+      const w = build(), h = w.hunters[0] as B, p = w.player as B;
+      let n = 0, res: B = null;
+      const keep = p.update.bind(p);
+      p.update = (c: SimContext) => {
+        keep(c);
+        if (n === 5) deliverHit(c, h, makeHit(p, h, { kind: 'swipe' as never, damage: 1, knockback: 0 }));
+        if (n === k + 1) res = deliverHit(c, h, makeHit(p, h, { kind: 'swipe' as never, damage: 1, knockback: 0 }));
+      };
+      let flag = false, seq = '';
+      for (; n <= k + 1; n++) {
+        if (n === k + 1) {
+          flag = !!h.view().untargetable;
+          seq = `${h.huntRole()}/${h.seq}`;
+        }
+        w.step(scriptedInput());
+      }
+      checked++;
+      if (!res.applied) refusedSteps++;
+      if (flag !== !res.applied) mism.push(`step ${k} (${seq}): flag ${flag}, blow ${res.applied ? 'landed' : 'refused'}`);
+    }
+    console.log(`[answer flag] strike steps ${first}..${last}: ${checked} probes, blows refused on ${refusedSteps}, mismatches ${mism.length}${mism.length ? ': ' + mism.slice(0, 6).join(' · ') : ''}`);
+    expect(mism).toEqual([]);
+  }, BACKSTOP);
+
+  it("(the reviewer's 6a717ce8 (3)) a hit from OUTSIDE the bounds goes to the ordinary leashed answer: no hunt debt, no `held`; (4) a projectile of his landing after he died is refused", () => {
+    {
+      const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(0, 0, 76)] });
+      const w = huntWorldReal(f.level, at(0, 0, 95), Math.PI, { activation: true }) as B;
+      const p = w.player as B, h = w.hunters[0] as B;
+      p.health.hp = p.health.max = 999;
+      let n = 0;
+      const keep = p.update.bind(p);
+      p.update = (c: SimContext) => {
+        keep(c);
+        if (n === 5) deliverHit(c, h, makeHit(p, h, { kind: 'swipe' as never, damage: 4, knockback: 0 }));
+      };
+      const ev: B[] = [];
+      w.sim.events.on('huntTruce' as never, (e: B) => ev.push(e));
+      let started = 0, amb = 0, owed: B = 'unset';
+      w.sim.events.on('hunt' as never, (e: B) => e.state === 'started' && started++);
+      w.sim.events.on('ambush', () => amb++);
+      for (; n < 120; n++) {
+        w.step(scriptedInput());
+        if (n === 8) owed = (w.ctl() as B)?.owed ?? null;
+      }
+      console.log(`[answer outside] hunter hp ${h.hp()} · answering ${h.huntAnswering()} · ambush ${amb} · hunt started ${started} · owed ${owed ? '#' + owed.by.id : 'none'} · truce ${ev.map((e) => `${e.state}${e.held ? '(held)' : ''}`).join(',') || 'none'}`);
+      expect(started).toBe(0);
+      expect(owed).toBeNull();
+      expect(ev.some((e) => e.held)).toBe(false);
+    }
+    const dead = (kill: boolean) => {
+      const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(0, 0, 75)] });
+      const w = huntWorldReal(f.level, at(0, 0, 55), 0, { activation: true }) as B;
+      const p = w.player as B, h = w.hunters[0] as B;
+      p.health.hp = p.health.max = 6;
+      let n = 0, released = -1, died = -1, landed = -1;
+      w.sim.events.on('throw', () => released < 0 && (released = n));
+      w.sim.events.on('playerDied' as never, () => died < 0 && (died = n));
+      const keepH = h.receiveHit.bind(h);
+      h.receiveHit = (q: B, c: B) => {
+        if (landed < 0 && typeof q.sourceId === 'number') landed = n;
+        return keepH(q, c);
+      };
+      const keep = p.update.bind(p);
+      p.update = (c: SimContext) => {
+        keep(c);
+        if (kill && released >= 0 && n === released + 2) deliverHit(c, p, makeHit({ id: 99999, pos: at(0, 0, 60) } as B, p, { kind: 'enemySlash' as never, damage: 999, knockback: 0 }));
+      };
+      const ev: string[] = [];
+      for (const e of ['huntTruce', 'hunt', 'ambush']) w.sim.events.on(e as never, () => ev.push(e));
+      for (; n < 150; n++) {
+        const i = scriptedInput([], n === 12 ? ['throw'] : [], [], 0);
+        i.cameraPos = at(p.pos.x, p.pos.y + 1.02, p.pos.z);
+        i.aimDir = at(0, 0, 1);
+        w.step(i);
+      }
+      return { released, died, landed, hp: h.hp(), ev };
+    };
+    const d = dead(true), alive = dead(false);
+    console.log(`[answer dead] released step ${d.released}, he died step ${d.died}, it reached the hunter step ${d.landed}: hunter hp ${d.hp}, events ${d.ev.join(',') || 'none'} · the same throw, he alive: hp ${alive.hp}, events ${alive.ev.join(',')}`);
+    expect(d.died).toBeGreaterThan(d.released);
+    expect(d.landed).toBeGreaterThan(d.died);
+    expect(d.hp).toBe(36);
+    expect(d.ev.length).toBe(0);
+    expect(alive.hp).toBeLessThan(36);
+  }, BACKSTOP);
 });
+

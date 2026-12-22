@@ -194,7 +194,9 @@ export class HuntController {
       // (the hit's own time: a projectile updates after this controller's step, so `eventNow` would be a tick late)
       // (R4) `held`: this hit will owe an answer (it wakes a sleeper: not a silent kill), or one is outstanding
       const v = this.byId.get(e.targetId);
-      const willOwe = !!v && v.huntRole() === 'asleep' && e.kind !== 'assassination' && !e.killed;
+      // (a non-silent kill of a sleeper wakes its group: then a groupmate owes the answer)
+      const mates = !!v && [...this.byId.values()].some((m) => m !== v && m.groupId === v.groupId && m.huntLiving() && m.huntRole() === 'asleep');
+      const willOwe = !!v && v.huntRole() === 'asleep' && !v.huntAnswering() && !!this.pRef && this.isInside(this.pRef) && e.kind !== 'assassination' && (!e.killed || mates);
       if (e.damage > 0 || e.killed) this.breakTruce(ctx, this.hitTime ?? this.eventNow, false, willOwe);
       else this.wakeBreaks.add(e.targetId);
     });
@@ -255,9 +257,13 @@ export class HuntController {
   }
 
   /** A hunter's direct wake (a non-assassination hit): counted at the next step's wakes. */
-  queueHit(h: Hunter): void {
+  queueHit(h: Hunter, byHim = false): void {
     this.queued.add(h);
+    if (byHim) this.queuedByHim.add(h);
   }
+  /** (R3, the reviewer's read of 6a717ce8 blocker 1) the queued wakes HE caused: only his hits owe him an answer — an
+   *  archer's arrow, an enemy's fire, a boss or the world wakes a hunter by the ordinary rules and owes him nothing */
+  private readonly queuedByHim = new Set<Hunter>();
   /** May hunter `h` open a telegraph at `t`? Starts by DIFFERENT hunters ≥ startGap apart — measured from the START,
    *  whatever became of its hunter since (killed in its tell, it still counts: the reviewer's read of d83693bd). */
   tellGapOk(h: Hunter, t: number): boolean {
@@ -349,9 +355,10 @@ export class HuntController {
   private owed: { by: Hunter; told: boolean } | null = null;
   /** (R3) the members by id (his hits name their target) */
   private readonly byId = new Map<number, Hunter>();
-  /** the controller's clock (the last step it ran): a member's view reads it */
+  /** when his NEXT blow is judged (the next step's time): a member's view (`untargetable`) reads it, so the flag says
+   *  whether that blow would land */
   now(): number {
-    return this.clock;
+    return this.eventNow;
   }
   /** Does the glade shelter him now: inside one, the truce unbroken? */
   sheltered(p: Actor | null, t: number): boolean {
@@ -495,10 +502,11 @@ export class HuntController {
     for (const h of this.queued)
       if (h.huntLiving() && h.huntRole() === 'asleep') {
         direct(h);
-        hitWokenAll.push(h);
+        if (this.queuedByHim.has(h)) hitWokenAll.push(h);
         if (this.wakeBreaks.has(h.id)) hitWoken.add(h.id);
       }
     this.queued.clear();
+    this.queuedByHim.clear();
     this.wakeBreaks.clear();
     if (p && !gladeNow) {
       const pb = p.bounds();

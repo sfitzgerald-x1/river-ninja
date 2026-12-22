@@ -1201,6 +1201,9 @@ export class PhantomActor implements EnemyActor, Hunter {
     // (Sol r4: a hit before its first update — for a member of a group authored to PURSUE only; an unmarked ambush as before)
     if (this.ambush?.pursue && !silent && !this.squad) this.squad = squadFor(ctx.physics, this.groupId);
     if (this.huntAuthored && ctx.player && hit.attackerId === ctx.player.id) {
+      // (the reviewer's read of 6a717ce8 (4)) a projectile of his landing after he died: no damage, no wake, no hunt, no
+      // truce event
+      if (!ctx.player.alive()) return NO_HIT;
       const hc = this.huntCtlAuthored(ctx);
       // the GLADE's truce, and a sleeper beyond its answer leash of him while he stands outside: no damage, no wake
       // (the truce) a projectile's hit is judged ONLY by where it was released (stamped inside a glade: refused); his own
@@ -1216,7 +1219,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     }
     if (this.hunter) {
       // (THE HUNT) a non-assassination hit on an asleep hunter: its wake is judged at the controller's next step
-      if (!silent && this.hRole === 'asleep') this.huntCtl(ctx)?.queueHit(this);
+      if (!silent && this.hRole === 'asleep') this.huntCtl(ctx)?.queueHit(this, !!ctx.player && hit.attackerId === ctx.player.id);
     } else if (this.ambush && !silent && this.squad && this.squad.ambushAt === null && ctx.player && hit.attackerId === ctx.player.id) this.wakeGroup(ctx, true);
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     // (no free kills) struck by him while it has no strike of any kind against him: it phases out as soon as it can act
@@ -2043,7 +2046,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** (the contract's CharacterView.untargetable) phased out for want of a strike: from its first tick (the vanish) to the
    *  tick its marked return opens (endSequence / its appear clear `phaseOut`); never once dead. */
   untargetableNow(): boolean {
-    return !this.dead && ((this.phaseOut && (this.seq === 'vanish' || this.seq === 'gone')) || this.huntUntouchable || (!!this.hc && this.huntStalkingAt(this.hc.now())));
+    return !this.dead && ((this.phaseOut && (this.seq === 'vanish' || this.seq === 'gone')) || this.huntUntouchable || (!!this.hc && this.huntStalkingAt(this.hc.now())) || (this.hunter && this.hRole !== 'asleep' && !this.bodyPresent()));
   }
   /** (no free kills) a return that cannot be made as chosen (no slot, its strike or its spot gone): back to holding —
    *  never an unmarked restore. */
@@ -3647,6 +3650,39 @@ export class PhantomActor implements EnemyActor, Hunter {
     return this.post;
   }
   /** (huntArrivalExists) its arrival search for him at `p`, as an AWAKE hunter (no lead: he is still); nothing of it kept */
+  /** (the arrival predicate) does ANY point of the hunt's own bands accept an arrival against `p` standing still: the
+   *  ordinary rings (appearDistMin–appearDistMax, in view allowed: the in-view fallback) and the close ring, every 0.1 m
+   *  of radius and every 1° of bearing (in the canes, legal points come in pockets a few decimetres wide: seed 7's
+   *  (60, 587) has 20 in 11,160), every ground level from +6.5 m to −2.5 m — every appear check (`checkAppear`) as a live
+   *  search applies it. Run only when the hunt's own randomised pass found none. */
+  arrivalSweep(ctx: SimContext, p: Actor): boolean {
+    return edgeToleranceFor(HUNT_EDGE_TOLERANCE, () => {
+      const role = this.hRole;
+      this.hc ??= huntControllerFor(ctx, this.huntNamed!);
+      this.hRole = 'striker';
+      try {
+        const T = p.pos, filter = this.appearFilter();
+        const rings: [number, boolean][] = [];
+        const cr = HUNT.closeRing;
+        for (let r = cr[0]; r <= cr[cr.length - 1] + 1e-9; r += 0.1) rings.push([r, true]);
+        for (let r = PHANTOM.appearDistMin; r <= PHANTOM.appearDistMax + 1e-9; r += 0.1) rings.push([r, false]);
+        for (const [r, atMark] of rings)
+          for (let k = 0; k < 360; k++) {
+            const a = (k * Math.PI) / 180, x = T.x + Math.sin(a) * r, z = T.z + Math.cos(a) * r;
+            let last = Infinity;
+            for (const top of [T.y + 6.5, T.y + 4, T.y + 2, T.y + 0.5, T.y - 1, T.y - 2.5]) {
+              const g = ctx.physics.groundHeight(x, z, top + 0.05).y;
+              if (!Number.isFinite(g) || Math.abs(g - last) < 0.05) continue;
+              last = g;
+              if (checkAppear(ctx, this, p, T, { x, y: g + 0.001, z }, undefined, filter, { allowView: true, atMark }) === null) return true;
+            }
+          }
+        return false;
+      } finally {
+        this.hRole = role;
+      }
+    });
+  }
   arrivalProbe(ctx: SimContext, p: Actor): boolean {
     return edgeToleranceFor(HUNT_EDGE_TOLERANCE, () => this.arrivalProbeBody(ctx, p));
   }
@@ -3831,8 +3867,20 @@ export function huntArrivalExists(level: Level, at: Vec3): boolean {
     ARRIVAL_PROBES.set(level, probe);
   }
   if (!probe) return true;
-  Object.assign(probe.body.pos, at);
-  return probe.ph.arrivalProbe(probe.sim.context(emptyInput(), FIXED_DT), probe.body);
+  // (the Lead's ruling on the survivors probe) HE STANDS WHERE PHYSICS RESTS HIM: on a slope or a rock's edge his feet are
+  // on the highest ground under his footprint, not at the terrain height of its centre (up to 0.66 m higher measured)
+  const ph0 = probe.sim.physics, r = BODY_SIZE.player.radius;
+  let y = at.y;
+  for (const [dx, dz] of [[0, 0], [r, r], [r, -r], [-r, r], [-r, -r]]) {
+    const g = ph0.groundHeight(at.x + dx, at.z + dz, at.y + 1).y;
+    if (Number.isFinite(g) && g > y && g <= at.y + 1 + 1e-9) y = g;
+  }
+  Object.assign(probe.body.pos, { x: at.x, y, z: at.z });
+  const ctx = probe.sim.context(emptyInput(), FIXED_DT);
+  // the hunt's own searches (one randomised pass each, as a live hunter's single attempt) — else EVERY point of the hunt's
+  // own bands, deterministically: a live hunter searches again and again with new seeds until one is found (the
+  // survivors: their live arrivals came 6.5–7.5 m off, from points a single pass had missed)
+  return probe.ph.arrivalProbe(ctx, probe.body) || probe.ph.arrivalSweep(ctx, probe.body);
 }
 const ARRIVAL_PROBES = new WeakMap<Level, { sim: Sim; ph: PhantomActor; body: Actor } | null>();
 /** (THE SNARE) does the feet's path this step (`p0` → `p1`, XZ) cross the chain `a` → `b`, or end within `half` of it? */
