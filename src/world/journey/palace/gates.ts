@@ -1,4 +1,4 @@
-// I-2: THE BARRED GATES of the palace (contract: BarredGate). The seven main gates (ids 1 … 7, in the order he meets them) and the
+// I-2: THE BARRED GATES of the palace (contract: BarredGate). The six main gates (ids 1 … 6, in the order he meets them) and the
 // side doors that lift with them (ids from 11). His doors' beam, gate 8, is the forecourt's (`forecourt.ts`). Data only: the one
 // controller (`src/core/barredGates.ts`) makes the bars solid and lifts them.
 //
