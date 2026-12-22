@@ -152,11 +152,18 @@ function feet(ph: PhysicsWorld, p: GarrisonPost): { x: number; y: number; z: num
   return { x, y: top, z };
 }
 
+/** Squads that hold some back (`EnemySpawn.reserve`), by group: of the upper ward's four, the two farthest from him at the alarm wait,
+ *  whichever of its two entrances he came by. */
+export const RESERVES: Readonly<Record<number, { hold: number; joinAfter: number }>> = {
+  516: { hold: 2, joinAfter: 25 },
+};
+
 function spawnOf(ph: PhysicsWorld, p: GarrisonPost): EnemySpawn {
   const a: { at: [number, number, number]; radius: number; armAfter?: number[]; leash: Box3; unseen?: true } | undefined = WAITERS[p.id] ?? RISERS[p.group], g = p.class === 'blade' ? GUARD_BOXES[p.group] : undefined;
   return {
     id: p.id, leg: 4, kind: 'ninja', class: p.class, groupId: p.group, pos: feet(ph, p), yaw: p.yaw,
     ...(p.rest ? { rest: p.rest } : {}),
+    ...(p.class === 'blade' && RESERVES[p.group] ? { reserve: { ...RESERVES[p.group] } } : {}),
     ...(g ? { guardBox: { min: { ...g.min }, max: { ...g.max } } } : {}),
     // (a fresh copy for every member: no two spawns share a record)
     ...(a ? { ambush: { at: { x: a.at[0], y: a.at[1], z: a.at[2] }, radius: a.radius, ...(a.armAfter ? { armAfter: [...a.armAfter] } : {}), leash: { min: { ...a.leash.min }, max: { ...a.leash.max } }, ...(a.unseen ? { unseen: true } : {}) } } : {}),

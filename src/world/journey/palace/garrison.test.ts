@@ -344,6 +344,15 @@ describe("the palace fortress's garrison (seed 1)", () => {
     expect(bad).toEqual([]);
   });
 
+  it("the reserve: the upper ward's four blades and nobody else, all with one value, and no two of their posts near each other", T, () => {
+    const with_ = L.spawns.enemies.filter((e) => e.reserve);
+    expect(with_.map((e) => e.id).sort()).toEqual([3038, 3039, 3040, 3041]);
+    for (const e of with_) expect([e.groupId, e.class, e.reserve]).toEqual([516, 'blade', { hold: 2, joinAfter: 25 }]);
+    // which two wait is chosen where he stands at the alarm; they join when he is within 4 m of one, so a fight at any post must be well away
+    // from every other (at 4.1 m between two of them, until 65a3d877, it woke the pair in 12 fights of 20)
+    for (const a of with_) for (const b of with_) if (a.id < b.id) expect(Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z), `${a.id} and ${b.id}`).toBeGreaterThan(6);
+  });
+
   it('a level with no palace is left alone', T, () => {
     const A = buildAscent(1), was = structuredClone(A.spawns.enemies);
     placeGarrison(A);
