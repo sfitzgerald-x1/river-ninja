@@ -1,8 +1,8 @@
 import * as T from 'three';
 import { Occluder } from '../ink/sight';
-import type { Decor, Fall, LevelPath, Solid, Zone } from '../../core/contract';
+import type { Decor, Fall, Level, LevelPath, Solid, Zone } from '../../core/contract';
 import { WalkingPaths } from './paths';
-import { boxesOverlap, Rng, type Box3 } from '../../core/math';
+import { boxesOverlap, distXZ, Rng, sub3, yawOf, type Box3 } from '../../core/math';
 import { boulder, cutRock, forestRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
 import { shrineStage, stele } from './sunken';
@@ -23,6 +23,16 @@ export function ghostProp(d:Decor,walls:readonly Solid[],bounds:T.Box3) {
   const {min:a,max:b}=bounds;
   return !walls.some(({box:{min,max}})=>a.x<=max.x&&b.x>=min.x&&a.z<=max.z&&b.z>=min.z&&
     max.y>Math.max(a.y,d.pos.y+.12)&&min.y<b.y);
+}
+
+/** Keep the collision staircase out of both the wood batch and the baked
+ * ground washes. A legacy single-box crossing still uses the ordinary kit. */
+export function gateBridge({paths,solids}: Pick<Level,'paths'|'solids'>) {
+  const deck=paths?.find(p=>p.id==='stream-bridge' && p.surface==='boards' && p.leg===3);
+  if(!deck || deck.points.length!==2) return;
+  const isSlice=(s:Solid)=>s.leg===3 && s.tag==='bridge-slice';
+  const slice=solids.find(isSlice);
+  if(slice) return {deck,slice,solids:solids.filter(s=>!isSlice(s))};
 }
 
 /** Overhangs per side, in metres. The trim straddles the cap's lower seam. */
@@ -506,6 +516,62 @@ export class Forms extends TollKit {
     const y=this.origin.y;
     const bottom=this.footing(.49*this.scale,y-.21*this.scale,ground);
     this.toro(seed,(bottom-y)/this.scale);
+  }
+
+  /** A single deck along the road, not a set of stepped collision boxes.
+   * Cut joints only BETWEEN planks. The end boards and both edge strips
+   * meet the paving at the exact ends of the authored boards path. */
+  streamBridge(deck: LevelPath, slice: Solid, terrain?: Heightfield) {
+    const [a,b]=deck.points, span=distXZ(a,b), width=deck.width;
+    const {min,max}=slice.box, h=max.y-min.y, edge=.07;
+    const first=this.points.length;
+    this.origin.set((a.x+b.x)/2,(a.y+b.y)/2-h,(a.z+b.z)/2);
+    this.scale=1;
+    this.yaw=yawOf(sub3(b,a));
+    const r=new Rng(slice.id), n=Math.ceil(span/.32), step=span/n, bed=h-.008;
+    // Shallow timber sill over the bearings; don't expose a triangular
+    // wooden fascia where the bank falls away across the road.
+    const bearing=1.2, sill=.135;
+    this.box(wood,0,bed-sill/2,0,width-.004,sill,span-.004);
+    this.box(timber,0,(bed-sill)/2,0,width-.008,bed-sill,span-2*bearing+.06);
+    for(const end of [-1,1]) {
+      // Stagger four courses over a recessed mortar core. Bury the foot
+      // below even the low corner of the far bank (1.14 m down).
+      const z=end*(span-bearing)/2, course=.36;
+      this.box(ink,0,h-.13-2*course,z,width-.044,4*course,bearing-.042);
+      for(let row=0;row<4;row++) {
+        const count=4+row%2, w=width/count;
+        for(let j=0;j<count;j++) {
+          const left=j===0?0:.009, right=j===count-1?0:.009;
+          this.box(weatheredBank,(j+.5)*w-width/2+(left-right)/2,h-.13-(row+.5)*course,z,
+            w-left-right,course-.012,bearing-r.range(.003,.021));
+        }
+      }
+    }
+    for(let i=0;i<n;i++) {
+      const start=i*step+(i===0?0:.009), end=(i+1)*step-(i===n-1?0:.009);
+      this.box(r.pick(planking),0,h-.03,(start+end-span)/2,width-2*edge,.06,end-start);
+    }
+    for(const side of [-1,1]) this.box(ink,side*(width-edge)/2,h-.075,0,edge,.15,span);
+    // Shear only the new vertices along the road grade. A pitched box
+    // would move the bottom corners past the ends of the footprint.
+    const grade=(b.y-a.y)/span, dx=Math.sin(this.yaw), dz=Math.cos(this.yaw);
+    for(let i=first;i<this.points.length;i+=3) {
+      const along=(this.points[i]-this.origin.x)*dx+(this.points[i+2]-this.origin.z)*dz;
+      this.points[i+1]+=along*grade;
+    }
+    // A high corner still carries the player's feet at the original bank
+    // height. Return the footing alongside the edging there, never across
+    // the first board. Keep its cap level rather than shearing it with the span.
+    if(terrain) for(const end of [-1,1]) for(const side of [-1,1]) {
+      const p=end<0?a:b, x=side*width/2;
+      const bank=terrain.height(p.x+x*dz,p.z-x*dx);
+      if(bank-p.y<=.055) continue;
+      const y=bank-this.origin.y+.02, z=end*span/2;
+      this.box(weatheredBank,x+side*.206,y-.092,z,.408,.184,.96);
+      this.box(basalt,x+side*.19,y-.45,z,.374,.56,.91);
+    }
+    this.yaw=0;
   }
 
   solid(s: Solid, ground?:Heightfield) {

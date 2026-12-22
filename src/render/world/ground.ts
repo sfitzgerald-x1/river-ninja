@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { Level, River, Solid, TerrainData } from '../../core/contract';
+import type { Level, LevelPath, River, Solid, TerrainData } from '../../core/contract';
 
 // A 4 m side skips every other post of the playable 2 m rim. Split only
 // the triangles touching that rim, never flatten the collision heightfield.
@@ -124,7 +124,7 @@ function shore(data:TerrainData,rivers:readonly River[]) {
  * non-planar term is twist*u*v. On an n×n grid the maximum vertical error is
  * |twist|/(4*n²), also for triangles in a stitched subcell (bounded covariance).
  * Use dyadic steps so the coarse side of a seam can reuse every finer vertex. */
-export function ground(data: TerrainData, material: T.Material, solids: readonly Solid[] = [], rivers?:readonly River[], scarp?:Uint8Array, garden?:{x:number;z:number}) {
+export function ground(data: TerrainData, material: T.Material, solids: readonly Solid[] = [], rivers?:readonly River[], scarp?:Uint8Array, garden?:{x:number;z:number}, deck?:LevelPath) {
   const damp=rivers ? Array.from(shore(data,rivers)) : undefined;
   const { cols, rows, heights, cellSize, paint } = data;
   const positions: number[] = [], colors: number[] = [], index: number[] = [];
@@ -203,6 +203,23 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
     }
   }
 
+  // Fit only the drawn paving to the two stone sills. Refine locally
+  // before stitching, never edit the 2 m heightfield or the river bed.
+  const bearings = new Set<number>();
+  if (deck) for (const p of deck.points) {
+    const pad = deck.width / 2 + 1;
+    const x0 = Math.max(0, Math.floor((p.x - pad - data.originX) / cellSize));
+    const x1 = Math.min(cols - 2, Math.floor((p.x + pad - data.originX) / cellSize));
+    const z0 = Math.max(0, Math.floor((p.z - pad - data.originZ) / cellSize));
+    const z1 = Math.min(rows - 2, Math.floor((p.z + pad - data.originZ) / cellSize));
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+      const i = z * cols + x;
+      let n = steps[i];
+      while (cellSize / n > .125) n *= 2;
+      steps[i] = n; finest = Math.max(finest, n);
+      bearings.add(i);
+    }
+  }
   // The original row-major grid stays at the start of both arrays. Key only
   // added vertices, at half the finest pitch to include transition centres.
   const extra = new Map<number, number>(), scale = 2 * finest;
@@ -237,6 +254,7 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
       prev = next;
     }
   }
+  const paving = new Set<number>();
   for (let i = 0; i < steps.length; i++) {
     const n = steps[i];
     if (!n) continue;
@@ -259,6 +277,7 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
         fan(i, center, u + s, v, -s, 0, top);
       }
     }
+    if (bearings.has(i)) for (let k = start; k < index.length; k++) paving.add(index[k] * 3);
     const caps = contacts.get(i);
     if (!caps) continue;
     // Include the vertices of any triangle spanning the footprint even if no
@@ -267,6 +286,20 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
       const j = index[k] * 3, x = positions[j], z = positions[j+2], y = positions[j+1];
       if (x < min.x-cellSize*s || x > max.x+cellSize*s || z < min.z-cellSize*s || z > max.z+cellSize*s) continue;
       if (y > max.y - .024 && y <= max.y + .024) positions[j+1] = max.y - .024;
+    }
+  }
+  if (deck) {
+    const [a,b] = deck.points, span = Math.hypot(b.x-a.x,b.z-a.z);
+    const dx = (b.x-a.x)/span, dz = (b.z-a.z)/span;
+    for (const j of paving) {
+      const x = positions[j]-a.x, z = positions[j+2]-a.z;
+      const along = x*dx+z*dz, side = Math.abs(x*dz-z*dx)-deck.width/2;
+      const inward = Math.min(along,span-along);
+      // Cover every triangle touching the seam (.125 m pitch diagonal).
+      // Beyond the first board only cut high spots; keep the low bank.
+      const sill = a.y + (b.y-a.y)*along/span - .014;
+      const offset = Math.max(side, -inward, inward > 0 && positions[j+1] < sill ? inward : 0);
+      positions[j+1] = T.MathUtils.lerp(sill,positions[j+1],T.MathUtils.smoothstep(offset,.18,.75));
     }
   }
   const g = new T.BufferGeometry();
