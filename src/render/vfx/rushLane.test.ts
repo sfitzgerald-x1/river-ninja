@@ -66,8 +66,8 @@ describe('rushLane: the drawn ground is the ground that hurts', () => {
     }
     expect({ bare, sunk, worst }).toEqual({ bare: 0, sunk: 0, worst: 0 });
   }, 60000);
-  /** The game's own physics over flat ground, with these boxes on it: [centre x, centre z, size x, size z, top]. */
-  const world = (boxes: number[][]) => new PhysicsWorld({ ...makeTestLevel(), terrain: terrainFromFn(-30, -30, 2, 40, 40, () => 0), zones: [], solids: boxes.map(([x, z, w, d, top], i) => ({ id: i + 1, material: 'wood', box: { min: v3(x - w / 2, 0, z - d / 2), max: v3(x + w / 2, top, z + d / 2) } }) as Solid) } as Level);
+  /** The game's own physics over flat ground, with these boxes on it: [centre x, centre z, size x, size z, top, foot]. */
+  const world = (boxes: number[][]) => new PhysicsWorld({ ...makeTestLevel(), terrain: terrainFromFn(-30, -30, 2, 40, 40, () => 0), zones: [], solids: boxes.map(([x, z, w, d, top, foot = 0], i) => ({ id: i + 1, material: 'wood', box: { min: v3(x - w / 2, foot, z - d / 2), max: v3(x + w / 2, top, z + d / 2) } }) as Solid) } as Level);
   it.each([
     ['a plank 0.3 m high and 6 cm wide', [[4.3, 6.4, 8, 0.06, 0.3]]], ['the same, the other way', [[4.3, 6.4, 0.06, 8, 0.3]]],
     ['a door sill 10 cm wide', [[6.1, 8.8, 5, 0.1, 0.2]]], ['two kerbs and a plank', [[3, 5, 0.12, 9, 0.15], [5.5, 7, 9, 0.15, 0.25], [6.3, 9.1, 3, 0.2, 0.4]]], ['a stub no wider than the plank', [[4.3, 6.4, 0.06, 0.06, 0.3]]],
@@ -79,12 +79,31 @@ describe('rushLane: the drawn ground is the ground that hurts', () => {
     for (const [x, z, w, d] of boxes) for (let i = 0; i <= 60; i++) for (let j = 0; j <= 6; j++) look(x + (w - 0.004) * (w > d ? i / 60 - 0.5 : j / 6 - 0.5), z + (d - 0.004) * (w > d ? j / 6 - 0.5 : i / 60 - 0.5));
     expect({ bare, sunk, high }).toEqual({ bare: 0, sunk: 0, high: 0 });
   }, 60000);
-  it('a post or a wall is no step: the lane is not drawn up over it', () => {
-    const { bus, frame, tris } = rig(undefined, world([[4.33, 6.44, 0.05, 0.05, 1.4]])); bus.emit('groundTell', tell()); frame(); expect(Math.max(...tris().flat().map(p => p.y))).toBeLessThan(0.1);
-  });
-  it('a crate wide enough to stand on is still covered, however high', () => {
-    const { bus, frame, tris } = rig(undefined, world([[4.33, 6.44, 0.7, 0.7, 1]])); bus.emit('groundTell', tell()); frame(); const all = tris();
-    for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) expect(height(all, 4.33 + 0.68 * (i / 8 - 0.5), 6.44 + 0.68 * (j / 8 - 0.5))).toBeGreaterThan(1);
+  /** The lane drawn over these boxes from `y` m up: the points of it that are bare, that lie under the footing `ground` says, or over it by more than a step. */
+  const over = (boxes: number[][], ground: (p: PhysicsWorld, x: number, z: number) => number, y = 0) => {
+    const physics = world(boxes), { bus, frame, tris } = rig(undefined, physics); bus.emit('groundTell', tell({ a: v3(1, y, 2), b: v3(8.8, 0, 12.4) })); frame(); const all = tris(); let bare = 0, sunk = 0, high = 0;
+    for (let i = 0; i <= 260; i++) for (let j = 0; j <= 16; j++) { const u = 0.005 + 12.99 * i / 260, v = 1.195 * (j / 8 - 1), x = 1 + U.x * u + U.z * v, z = 2 + U.z * u - U.x * v, h = height(all, x, z), g = ground(physics, x, z); if (h === -Infinity) bare++; else if (h < g - 0.002) sunk++; else if (h > g + 0.46) high++; }
+    return { bare, sunk, high, top: Math.max(...all.flat().map(p => p.y)) };
+  };
+  it.each([
+    ['a crate 1 m high', [[4.33, 6.44, 0.7, 0.7, 1]]], ['one just too high to step on', [[4.33, 6.44, 0.7, 0.7, 0.5]]], ['a thin post', [[4.33, 6.44, 0.05, 0.05, 1.4]]], ['a wall across it', [[5, 7, 12, 0.2, 1.4]]], ['a wall along its edge', [[2.6, 7, 0.2, 9, 1.4]]],
+    ['a gate\'s raised bar', [[5, 7, 12, 0.15, 1.2, 1]]], ['a bar at knee height', [[5, 7, 12, 0.15, 0.6, 0.45]]], ['a crate where he starts', [[1.3, 2.6, 0.5, 0.5, 1]]],
+  ])('%s stands on the lane: it is not lifted, and goes on at ground level behind it', (_, boxes) => {
+    const r = over(boxes, () => 0); expect(r.top).toBeLessThan(0.1); expect(r).toMatchObject({ bare: 0, sunk: 0, high: 0 });
+  }, 60000);
+  const flight = (n: number, rise: number, tread: number, z0: number, up: boolean) => Array.from({ length: n }, (_, i) => [5, z0 + tread * (i + 0.5), 24, tread, rise * (up ? i + 1 : n - i)]);
+  it.each([
+    ['up 2 m and down again, in 0.4 m steps', [...flight(5, 0.4, 0.5, 4, true), [5, 7.25, 24, 1.5, 2], ...flight(5, 0.4, 0.5, 8, false)], 0], ['the same in low, narrow ones', [...flight(8, 0.2, 0.28, 4, true), [5, 7.24, 24, 2, 1.6], ...flight(8, 0.2, 0.28, 8.24, false)], 0],
+    ['down from where he stands, 2 m up', [[5, 1.5, 24, 6, 2], ...flight(5, 0.4, 0.5, 4.5, false)], 2],
+  ])('stairs, %s: it never loses them', (_, boxes, y) => {
+    expect(over(boxes, (p, x, z) => p.groundHeight(x, z, 4).y, y)).toMatchObject({ bare: 0, sunk: 0, high: 0 });
+  }, 60000);
+  it('a crate at the top of the stairs is not climbed', () => {
+    const stairs = flight(5, 0.4, 0.5, 4, true), r = over([...stairs, [5, 10, 24, 7, 2], [6, 8.6, 0.7, 0.7, 3]], (p, x, z) => Math.min(2, p.groundHeight(x, z, 4).y)); expect(r.top).toBeLessThan(2.1); expect(r).toMatchObject({ bare: 0, sunk: 0, high: 0 });
+  }, 60000);
+  it('a crack between two boards of a bridge does not drop it into the gorge', () => {
+    const boards = Array.from({ length: 12 }, (_, i) => [5, 1 + i * 1.2 + 0.5, 24, 1.1, 5, 4.8]), { bus, frame, tris } = rig(undefined, world(boards)); bus.emit('groundTell', tell({ a: v3(1, 5, 2), b: v3(8.8, 5, 12.4) })); frame();
+    const all = tris(); for (let i = 0; i <= 100; i++) for (const v of [-1.1, 0, 1.1]) { const u = 0.05 + 12.9 * i / 100, x = 1 + U.x * u + U.z * v, z = 2 + U.z * u - U.x * v; expect(height(all, x, z)).toBeGreaterThan(5); }
   });
   it('it reads over every other mark on the ground, and under the ribbons', () => {
     const { bus, frame, lanes, scene } = rig(); bus.emit('groundTell', tell()); frame(); const order = (n: string) => scene.getObjectByName(n)!.renderOrder;

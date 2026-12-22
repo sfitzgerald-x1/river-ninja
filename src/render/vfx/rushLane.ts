@@ -10,7 +10,7 @@
 // bare: its fill has the same opacity at every point.
 // Its events end it. If they never come it goes with its owner: gone, dead, knocked out of it, or no longer charging.
 import * as T from 'three';
-import type { CharacterView, GameEvents, GroundSampler } from '../../core/contract';
+import type { CharacterView, GameEvents } from '../../core/contract';
 import type { Box3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 
@@ -24,9 +24,13 @@ const IN = 0.05, OUT = 0.12, FLASH = 0.12;
 /** A warning that neither its events nor its owner's state ends: how long past `duration` it may stand. (A lit lane never
  *  ages out: while he charges, it may hurt.) */
 const FAILSAFE = 1.5;
-/** A solid standing no more than a step over the ground beside it (the movement's 0.4 m, and a little) is ground to run over:
- *  the lane goes over it, however thin it is. */
-const STEP = 0.45;
+/** The highest a charge steps up (the movement's 0.4 m, and a hair): what stands higher over the footing before it is not ground
+ *  to him. It stands ON the lane and covers it. */
+const STEP = 0.41;
+/** The rows a footing is remembered for (his body spans a crack between two boards). */
+const SPAN = 3;
+/** The highest ground at (x, z) that is not over `fromY` (the live physics' `groundHeight`). */
+export type Footing = (x: number, z: number, fromY: number) => number;
 /** The solids that touch a box: the live physics' own. */
 export type SolidsIn = (b: Box3) => readonly { box: Box3 }[];
 /** How long its owner may be seen not charging before it is taken for over (s): his pose may change a step before its event. */
@@ -91,7 +95,7 @@ export class RushLanes {
   dispose() { for (const k of this.lanes) { k.mesh.removeFromParent(); k.mesh.geometry.dispose(); k.mesh.material.dispose(); } this.lanes = []; }
 
   /** Take a 'rushLane' tell; false for any other kind. A live lane is never overwritten: the pool grows. */
-  start(e: GameEvents['groundTell'], now: number, sample?: GroundSampler, solids?: SolidsIn): boolean {
+  start(e: GameEvents['groundTell'], now: number, footing?: Footing, solids?: SolidsIn): boolean {
     if (e.kind !== 'rushLane') return false;
     const { a, b, halfWidth = 0 } = e;
     if (!b || !(halfWidth > 0) || !(e.duration > 0)) return true;
@@ -104,31 +108,27 @@ export class RushLanes {
     k.live = true; k.owner = e.ownerId; k.tellId = e.tellId ?? -1;
     k.born = e.startTime ?? now; k.danger = Math.max(0, e.dangerStart ?? 0); k.duration = e.duration;
     k.litAt = k.dropAt = k.idleAt = NaN; k.endSeen = k.endDone = k.last = false;
-    this.lay(k, a, dx / len, dz / len, b.y - a.y, len, halfWidth, sample, solids);
+    this.lay(k, a, dx / len, dz / len, b.y - a.y, len, halfWidth, footing, solids);
     return true;
   }
-  /** Lay its surface: each point takes the highest ground of its own and its neighbours' samples, so between two of them it
-   *  stands on the higher one and no step, plank or edge between them comes through it. */
-  private lay(k: Lane, a: { x: number; y: number; z: number }, ux: number, uz: number, climb: number, len: number, half: number, sample?: GroundSampler, solids?: SolidsIn) {
+  /** Lay its surface along the footing the charge can reach: row by row from his feet, each sample is the ground no higher than a
+   *  step over the footing before it. So it climbs stairs and never a crate, a wall or a raised bar, and goes on behind them at the
+   *  height he does. Each point then takes the highest of its own and its neighbours' samples: no step, plank or edge between two
+   *  of them comes through it. */
+  private lay(k: Lane, a: { x: number; y: number; z: number }, ux: number, uz: number, climb: number, len: number, half: number, footing?: Footing, solids?: SolidsIn) {
     const rows = Math.min(MAX_ROWS, Math.max(2, Math.ceil(len / ROW))), s = COLS + 1, raw = this.raw;
     for (let i = 0; i <= rows; i++) for (let j = 0; j < s; j++) {
-      const u = len * i / rows, v = half * (2 * j / COLS - 1), y = a.y + climb * i / rows, o = i * s + j;
+      const u = len * i / rows, v = half * (2 * j / COLS - 1), o = i * s + j; let before = i ? -Infinity : a.y;
+      for (let di = Math.max(0, i - SPAN); di < i; di++) for (let dj = Math.max(0, j - 1); dj <= Math.min(COLS, j + 1); dj++) before = Math.max(before, raw[di * s + dj]);
       k.way[2 * o] = u; k.way[2 * o + 1] = v; k.pos[3 * o] = ux * u + uz * v; k.pos[3 * o + 2] = uz * u - ux * v;
-      raw[o] = k.pos[3 * o + 1] = sample?.(a.x + k.pos[3 * o], a.z + k.pos[3 * o + 2], y + 1.2)?.y ?? y;
-    }
-    // A lone sample more than a step over all those round it hit a post: nobody stands there, and the lane would rise into a spike.
-    // (Read from the untouched copy in `pos`. A crate's corner has the crate beside it, and stays.)
-    for (let i = 0; i <= rows; i++) for (let j = 0; j < s; j++) {
-      const o = i * s + j; let next = -Infinity; const beside = (q: number) => { next = Math.max(next, k.pos[3 * q + 1]); };
-      if (i > 0) beside(o - s); if (i < rows) beside(o + s); if (j > 0) beside(o - 1); if (j < COLS) beside(o + 1);
-      if (raw[o] > next + STEP) raw[o] = next;
+      const y = footing ? footing(a.x + k.pos[3 * o], a.z + k.pos[3 * o + 2], before + STEP) : NaN; raw[o] = y === y ? y : a.y + climb * i / rows;
     }
     for (let i = 0; i <= rows; i++) for (let j = 0; j < s; j++) {
       let top = -Infinity;
       for (let di = Math.max(0, i - 1); di <= Math.min(rows, i + 1); di++) for (let dj = Math.max(0, j - 1); dj <= Math.min(COLS, j + 1); dj++) top = Math.max(top, raw[di * s + dj]);
       k.pos[3 * (i * s + j) + 1] = top - a.y + LIFT;
     }
-    // (Compared with the surface as raised so far, not the bare samples: a crate's corner can poke out between two of them.)
+    // (Compared with the surface as raised so far, not the bare samples: a step's corner can poke out between two of them.)
     if (solids) { for (let o = (rows + 1) * s - 1; o >= 0; o--) raw[o] = k.pos[3 * o + 1] + a.y - LIFT; this.solidsInto(k, a, ux, uz, len, half, rows, solids); }
     const g = k.mesh.geometry, u = k.mesh.material.uniforms; k.mesh.position.set(a.x, a.y, a.z); g.setDrawRange(0, rows * COLS * 6);
     for (const name of ['position', 'way']) { const t = g.getAttribute(name) as T.BufferAttribute; t.clearUpdateRanges(); t.addUpdateRange(0, (rows + 1) * s * t.itemSize); t.needsUpdate = true; }
