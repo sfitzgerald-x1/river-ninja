@@ -4,18 +4,20 @@ import { Rng, type Vec3 } from '../../core/math';
 import { riverSample } from '../../core/physics';
 import type { Heightfield } from '../../core/terrain';
 import type { WalkingPaths } from './paths';
+import { forestCliff } from './forestCliff';
 
 export interface Scarp extends Vec3 {
   // Origin is the foot. Local +Z points out into the valley.
   nx:number; nz:number; rise:number; seed:number;
 }
 
-/** Only authored arena exits. Wash both sides of a turn, but place at
+/** Authored arena exits and the hunters’ valley. Wash both sides of a turn, but place at
  * most one cluster per lip, on the steeper of its tagged faces. */
 export function escarpments(level:Level, paths:WalkingPaths) {
   const {cols,originX,originZ,cellSize:c,heights:h,arenaEdges}=level.terrain;
   const faces:Scarp[]=[],falls=level.falls;
-  if(!arenaEdges?.length || !falls?.length) return {faces};
+  const forest=forestCliff(level);
+  if((!arenaEdges?.length && !forest.length) || !falls?.length) return {faces};
   const mask=new Uint8Array(h.length);
   const openings=level.solids.filter(s=>s.climbable || s.tag?.startsWith('gate') ||
     s.tag==='stairs' || s.tag==='seal' || s.tag==='runnable').map(s=>s.box);
@@ -26,14 +28,22 @@ export function escarpments(level:Level, paths:WalkingPaths) {
   }
   const threshold=Math.max(3,c*Math.tan(70*Math.PI/180));
   const steps=new Map<number,number>();
-  for(let k=0;k<arenaEdges.length;k+=2) {
-    const i=arenaEdges[k],low=arenaEdges[k+1];
+  const edges=arenaEdges??[];
+  for(let k=0;k<edges.length;k+=2) {
+    const i=edges[k],low=edges[k+1];
     if(h[i]-h[low]<threshold) continue;
     const x=originX+(low%cols)*c,z=originZ+Math.floor(low/cols)*c;
     // Stay on the waterfall tiers, not their continuation up the mountains.
     if(!falls.some(f=>Math.abs(h[low]-f.foot.y)<5 && Math.abs(h[i]-f.lip.y)<8 &&
       Math.hypot(x-f.foot.x,z-f.foot.z)<145)) continue;
     // The wash spans the whole face, including the gaps between stones.
+    mask[i]=mask[low]=255;
+    if(h[low]<h[steps.get(i)??i]) steps.set(i,low);
+  }
+  // The cutting rises well above the waterfall and bends away from its
+  // level. Keep both faces on the same wash, including gaps in the talus.
+  for(let k=0;k<forest.length;k+=2) {
+    const i=forest[k],low=forest[k+1];
     mask[i]=mask[low]=255;
     if(h[low]<h[steps.get(i)??i]) steps.set(i,low);
   }

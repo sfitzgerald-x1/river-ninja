@@ -6,9 +6,7 @@
 //   (a) no warning (`enemyTelegraph`, or a first `strikeAim`) opens on him while the glade's truce shelters him;
 //   (b) every hit he takes comes from a hunter whose warning opened ≥ 48 ticks before and whose published `strikeAim` is
 //       the cut's own pose, with his body (as it stood when the hit was judged) inside its unpadded wedge; `strikeAim` is
-//       published exactly while a strike is open; none while he is down from a trip or within 0.4 s of getting up. THE CHAIN's
-//       hit is warned by its drawn line instead (`groundTell` 'chain'): up ≥ 48 ticks before it is taut (`groundTellLit`),
-//       crossed while taut, at a sprint, on the ground, its hit its own pips; every chain closes by the contract's events;
+//       published exactly while a strike is open; none while he is still reeling from the last;
 //   (c) every 'broken' truce interval closes exactly once, 'restored' on the first clear tick — and by name when the last
 //       sleepers die;
 //   (d) an owed strike is never dropped while a hunter is awake to answer it;
@@ -35,7 +33,7 @@ import { FOREST_HUNT } from '../../world/journey/forestHunt';
 import { createArcher } from '../archer';
 import { boxInWedge, facingWedge } from '../shared/hitbox';
 import { MOVE, PHANTOM } from '../shared/tuning';
-import { HUNT_SNARE, insidePolygon } from './hunt';
+import { insidePolygon } from './hunt';
 import { huntWorldReal, traceOf } from './huntkit';
 import { stubShuriken } from '../shared/testing/stubs';
 
@@ -49,12 +47,8 @@ const ACTS = (seed: number) => (ENV.HF_ACT === 'on' || (!FULL && ENV.HF_ACT !== 
 const LANES = Number(ENV.HF_LANES ?? (FULL ? 60 : 3));
 /** what his body shows while he is only moving (or trying to) */
 const FREE_ANIMS = new Set(['idle', 'walk', 'run', 'sprint', 'sneak', 'jump', 'doubleJump', 'fall', 'land', 'skid']);
-// THE CHAIN ships on (the hunt code's own default may still be off)
-const SNARE_ON = HUNT_SNARE.on;
-HUNT_SNARE.on = true;
 const CHEST = BODY_SIZE.ninja.height * 0.6;
 const WARN = 48; // (ticks)
-const GETUP = Math.round(0.4 / FIXED_DT);
 const CAM_MAX = 9.5; // (m from his feet: the rig's 6.5 + its shoulder height + the follow's lag at a sprint)
 
 // ============================================ THE MAP: everything this file knows of the level is in this one block =====
@@ -62,8 +56,13 @@ const CAM_MAX = 9.5; // (m from his feet: the rig's 6.5 + its shoulder height + 
 const MAP = (() => {
   const level = buildJourney(1) as Level;
   const hunt = level.hunts!.find((h) => h.id === FOREST_HUNT.id)!;
-  const node = (id: string) => FOREST_DESIGN.nodes.find((n) => n.id === id)!;
   const hunters = level.spawns.enemies.filter((e) => (e.ambush as B)?.hunt === FOREST_HUNT.id);
+  // (a place this block names must be on the map — unless the forest has no hunters yet: then nothing below is run)
+  const node = (id: string) => {
+    const n = FOREST_DESIGN.nodes.find((q) => q.id === id) ?? (hunters.length ? undefined : FOREST_DESIGN.nodes[0]);
+    if (!n) throw new Error(`huntforestlive: the forest has ${hunters.length} hunters but no node ${id}: this file's MAP block must be redrawn for it`);
+    return n;
+  };
   const glade = hunt.glades![0];
   // the lit trail, entry to exit, along its drawn lines
   const trail: { x: number; z: number }[] = [];
@@ -155,13 +154,8 @@ class Watched {
   private readonly cutsNow: { id: number; pos: Vec3; yaw: number }[] = [];
   private readonly hitsNow: { by: number; bounds: B; mode: string; pos: Vec3; speed: number; grounded: boolean; damage: number }[] = [];
   private damageNow = 0;
-  /** each hunter's chain: strung at / taut at (ticks; −1 not yet) */
-  private readonly chains = new Map<number, { tellId: number; a: Vec3; b: Vec3; half: number; high: number; at: number; lit: number; hit: boolean; endedAt: number }>();
-  private lastPos: Vec3 = { x: 0, y: 0, z: 0 };
   private prevBroken = false;
   private prevOwed: B = null;
-  private tripped = false;
-  private upAt = -Infinity;
   private prevPressed: Action[] = [];
   private stallFrom: { x: number; z: number; tick: number; path: number; want: number; at: { x: number; z: number }; why: string | null } | null = null;
   private readonly control: boolean;
@@ -235,37 +229,6 @@ class Watched {
       const c = this.ctl();
       if (c && this.p.alive() && c.sheltered(this.p, this.w.sim.time)) this.v(`(a) a warning opened by #${e.enemyId} while he is sheltered`);
     });
-    ev.on('groundTell', (e: B) => {
-      if (e.kind !== 'chain' || !this.ids.has(e.ownerId)) return;
-      const c = this.chains.get(e.ownerId);
-      if (c && c.endedAt < 0) this.v(`(b) #${e.ownerId} strung a chain with its last still open`);
-      this.count('chains strung');
-      this.chains.set(e.ownerId, { tellId: e.tellId, a: e.a, b: e.b, half: e.halfWidth, high: e.hurtHeight, at: this.tick, lit: -1, hit: false, endedAt: -1 });
-    });
-    const chain = (what: string, f: (c: NonNullable<ReturnType<typeof this.chains.get>>) => string | null) => (e: B) => {
-      const c = this.chains.get(e.ownerId);
-      if (!c || c.tellId !== e.tellId) return;
-      const bad = f(c);
-      if (bad) this.v(`(b) #${e.ownerId}'s chain ${what}: ${bad}`);
-    };
-    ev.on('groundTellLit', chain('went taut', (c) => {
-      this.count('chains taut');
-      const late = c.lit >= 0 || c.endedAt >= 0;
-      c.lit = this.tick;
-      this.minLead = Math.min(this.minLead, c.lit - c.at);
-      return late ? 'twice, or after it closed' : c.lit - c.at < WARN ? `only ${c.lit - c.at} ticks after its warning` : null;
-    }));
-    ev.on('groundTellEnd', chain('ended', (c) => {
-      const bad = c.lit < 0 || c.endedAt >= 0;
-      c.endedAt = this.tick;
-      return bad ? 'without going taut, or twice' : null;
-    }));
-    ev.on('groundTellCancel', chain('was called off', (c) => {
-      this.count('chains called off');
-      const bad = c.lit >= 0 || c.endedAt >= 0;
-      c.endedAt = this.tick;
-      return bad ? 'after going taut, or twice' : null;
-    }));
     ev.on('swipe', (e: B) => {
       if (!this.ids.has(e.ownerId)) return;
       const h = this.H.find((x) => x.id === e.ownerId);
@@ -364,29 +327,6 @@ class Watched {
     q.longest = Math.max(q.longest, ++q.row);
     q.why.add(`${h.huntUntouchable ? 'the truce / out of its answer range' : h.phaseOut ? 'phasing out' : 'stalking'}, ${h.huntRole()}, seq ${h.seq}, presence ${(h.presence as number).toFixed(1)}`);
   }
-  /** Is a hit by hunter `id` on this step its taut chain's (it cut nothing on this step)? */
-  private isChainHit(id: number): boolean {
-    const c = this.chains.get(id);
-    return !!c && c.lit >= 0 && (c.endedAt < 0 || c.endedAt === this.tick) && !this.cutsNow.some((q) => q.id === id);
-  }
-  /** The chain's own rule on a hit of it: null, or what is wrong with it. */
-  private chainFault(x: { by: number; pos: Vec3; speed: number; grounded: boolean; damage: number }): string | null {
-    const c = this.chains.get(x.by)!, was = c.hit;
-    c.hit = true;
-    if (was) return 'a second hit from one chain';
-    if (x.damage !== HUNT_SNARE.damage) return `${x.damage} pips, not ${HUNT_SNARE.damage}`;
-    if (x.speed <= MOVE.runSpeed) return `at ${x.speed.toFixed(1)} m/s, no sprint`;
-    if (!x.grounded) return 'in the air';
-    // his feet's path this step comes within the chain's half depth of its line
-    let least = Infinity;
-    for (let k = 0; k <= 8; k++) {
-      const q = { x: this.lastPos.x + ((x.pos.x - this.lastPos.x) * k) / 8, z: this.lastPos.z + ((x.pos.z - this.lastPos.z) * k) / 8 };
-      const ex = c.b.x - c.a.x, ez = c.b.z - c.a.z, t = Math.max(0, Math.min(1, ((q.x - c.a.x) * ex + (q.z - c.a.z) * ez) / (ex * ex + ez * ez || 1)));
-      least = Math.min(least, Math.hypot(c.a.x + ex * t - q.x, c.a.z + ez * t - q.z));
-    }
-    return least > c.half + 0.05 ? `${least.toFixed(2)} m from its line` : null;
-  }
-
   /** What stands in his way toward `to` within 1.3 m (null: nothing real). */
   private inTheWay(to: { x: number; z: number }): string | null {
     const p = this.p, ph = this.w.sim.physics;
@@ -414,7 +354,6 @@ class Watched {
     this.closedNow = this.respawnNow = false;
     this.damageNow = 0;
     this.cutsNow.length = this.hitsNow.length = 0;
-    this.lastPos = { ...p.pos };
     this.w.step(inp);
     if (this.snapDue) (this.cam.snap(p.pos, this.cam.yaw), (this.snapDue = false));
     else this.cam.follow(p.pos, FIXED_DT, this.w.sim.physics);
@@ -426,16 +365,11 @@ class Watched {
     if (![p.pos.x, p.pos.y, p.pos.z].every(Number.isFinite)) this.v(`(player) a position that is no number`);
     if (inHunt(p.pos)) this.inside++;
     if (C?.inGlade(p)) this.inGlade++;
-    // ---- down from a chain's trip, and getting up
-    const hurt = p.body.mode === 'hurt';
-    const chainHit = this.hitsNow.find((x) => this.isChainHit(x.by));
-    if (chainHit) (this.tripped = true), this.count('trips');
-    if (!hurt && this.tripped) (this.tripped = false), (this.upAt = this.tick);
     // ---- (b) strikeAim published exactly while a strike is open; first published when; (a) never first on a sheltered man
     for (const h of this.H) {
       // (huntlive.test.ts's rule: an executed cut keeps its pose through its step; a leap committed to no cut — `noLand` at
       // its launch, or its landing taken — is no warning. One that cut after all would fail the cut's own checks below)
-      const open = this.cutsNow.some((c) => c.id === h.id) || (!h.dead && ((h.seq === 'tell' && !h.returnPlain && !h.snare) || (h.seq === 'leap' && !h.noLand && !h.landBlocked)));
+      const open = this.cutsNow.some((c) => c.id === h.id) || (!h.dead && ((h.seq === 'tell' && !h.returnPlain) || (h.seq === 'leap' && !h.noLand && !h.landBlocked)));
       const pub = !!h.view().strikeAim, was = !!this.pub.get(h.id);
       if (pub !== open) this.v(`(b) #${h.id} strikeAim ${pub ? 'published' : 'absent'} but its strike is ${open ? 'open' : 'not open'} (seq ${h.seq})`);
       if (pub && !was) {
@@ -455,7 +389,6 @@ class Watched {
         this.minLead = Math.min(this.minLead, lead);
         if (lead < WARN) this.v(`(b) #${cut.id}'s cut warned only ${lead} ticks ahead`);
       }
-      if (this.tripped || this.tick - this.upAt < GETUP) this.count('cuts while down or just up (landed ones are faults)');
     }
     for (const x of this.hitsNow) {
       if (!this.ids.has(x.by)) {
@@ -466,12 +399,6 @@ class Watched {
       }
       this.hits++;
       if (x.mode === 'hurt') this.v(`(b) hit by #${x.by} while he is down`);
-      if (this.isChainHit(x.by)) {
-        const bad = this.chainFault(x);
-        if (bad) this.v(`(b) tripped by #${x.by}'s chain: ${bad}`);
-        continue;
-      }
-      if (this.tick - this.upAt < GETUP) this.v(`(b) hit by #${x.by} ${this.tick - this.upAt} ticks after he got up from a trip`);
       const h = this.H.find((q) => q.id === x.by), sa = h.view().strikeAim;
       if (!this.cutsNow.some((c) => c.id === x.by)) this.v(`(b) hit by #${x.by} with no cut of its on this step`);
       if (!sa) continue; // (said above)
@@ -650,11 +577,14 @@ function fuzz(seed: number, activation: boolean): Watched {
 }
 
 afterAll(() => {
-  HUNT_SNARE.on = SNARE_ON;
   console.log(`[forest TOTAL] ${total.runs} runs, ${total.ticks} ticks, ${total.cuts} cuts, ${total.hits} hits on him, least warning ${total.minLead} ticks · longest untargetable hold ${longestTail} ticks (0 is the rule) · ${JSON.stringify(total.counts)} · violations ${all.length} ${JSON.stringify(Object.fromEntries('abcdefg'.split('').map((k) => [k, all.filter((s) => s.includes(`(${k})`)).length])))}`);
 });
 
-describe("THE FOREST LIVE DRIVER: the real player on the real hunters' forest", () => {
+if (!HUNTERS.length)
+  it('NOTHING TO PLAY YET: this forest places no hunters (FOREST_DESIGN.posts is empty), so the live driver is skipped; it runs again as soon as there are some', () => {
+    expect(FOREST_DESIGN.posts.length).toBe(0);
+  });
+describe.skipIf(!HUNTERS.length)("THE FOREST LIVE DRIVER: the real player on the real hunters' forest", () => {
   it('the ground: the south entry stands inside the hunt, every hunter is here, and nothing in its bounds is bamboo a body can touch', () => {
     const g = GROUND.groundHeight(S0.x, S0.z);
     expect(inHunt(S0)).toBe(true);
@@ -712,7 +642,7 @@ describe("THE FOREST LIVE DRIVER: the real player on the real hunters' forest", 
       expect(r.violations).toEqual([]);
     }, 600_000);
 
-  // straight lines through the canes, trails only crossed: the sprint the chain is there to punish
+  // straight lines through the canes, trails only crossed
   for (const { name, from, to } of MAP.sprints.filter((q) => FULL || !q.long))
     it(`PLAIN: he sprints straight through the bamboo, ${name}`, () => {
       const r = new Watched(`straight sprint, ${name}`, from, Math.atan2(to.x - from.x, to.z - from.z));
@@ -730,19 +660,15 @@ describe("THE FOREST LIVE DRIVER: the real player on the real hunters' forest", 
       expect(r.violations).toEqual([]);
     }, 600_000);
 
-  it(`PLAIN: ${LANES} random straight sprints from the forest's south to its north (the chain's ground): every check`, () => {
+  it(`PLAIN: ${LANES} random straight sprints from the forest's south to its north: every check`, () => {
     const { south, north } = MAP;
-    const rng = new Rng(4242), bad: string[] = [], sum = { arrived: 0, strung: 0, taut: 0, off: 0, trips: 0, cuts: 0, hits: 0 };
+    const rng = new Rng(4242), bad: string[] = [], sum = { arrived: 0, cuts: 0, hits: 0 };
     for (let k = 0; k < LANES; k++) {
       const from = south[Math.floor(rng.next() * south.length)], to = north[Math.floor(rng.next() * north.length)];
       const r = new Watched(`lane ${k + 1} ${from.id} → ${to.id}`, from, Math.atan2(to.x - from.x, to.z - from.z));
       while (r.tick < 1200 && dist(to, r.p.pos) >= 2) r.step({ to: { x: to.x, z: to.z }, sprint: true });
       if (dist(to, r.p.pos) < 2) sum.arrived++;
       r.finish();
-      sum.strung += r.counts['chains strung'] ?? 0;
-      sum.taut += r.counts['chains taut'] ?? 0;
-      sum.off += r.counts['chains called off'] ?? 0;
-      sum.trips += r.counts.trips ?? 0;
       sum.cuts += r.cuts;
       sum.hits += r.hits;
       if (r.violations.length) (console.log(r.line()), bad.push(...r.violations));

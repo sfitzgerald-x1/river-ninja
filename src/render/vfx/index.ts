@@ -13,6 +13,7 @@ import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { HuntMarks } from './huntMarks';
+import { clearWhites, noteBodies, noteWhite, silent, WHITE_AMBUSH } from './whiteAmbush';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
@@ -331,6 +332,8 @@ export class InkVfx implements VfxSystem {
       this.squads.set(e.id, e.groupId);
       if (e.boss === 'hollowRonin') this.roninSquads.add(e.groupId);
     }
+    clearWhites();
+    for (const e of level.spawns?.enemies ?? []) if (e.class === 'phantom' && !this.roninSquads.has(e.groupId)) noteWhite(e.id, true);
     this.wards?.setLevel(level.forts ?? [], level.spawns?.enemies ?? [], (level.solids ?? []).map(o => o.box), this.wardGround);
   }
   /** Boss wards along the arena edges (fire for the Empress, an ink veil for the Ronin), raised with the gate. */
@@ -403,7 +406,7 @@ export class InkVfx implements VfxSystem {
   /** Edge marks for enemy wind-ups whose source is off screen (see offscreen.ts). */
   readonly offscreen = (() => {
     const o = new OffscreenTells();
-    o.hidden = id => this.portals.multiple(id);
+    o.hidden = id => this.portals.multiple(id) || silent(id);
     return o;
   })();
   private frameDt = 0;
@@ -1126,8 +1129,6 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('hunt', e => this.huntMarks.hunt(e)),
       bus.on('groundTell', e => {
-        // A hunter's line during a hunt is also drawn over the canes (its ground outline on the 2D overlay).
-        this.huntMarks.tell(e, this.actor(e.ownerId)?.ninjaClass === 'phantom', this.sample);
         // A leaper's announced landing (the Bandit King's chop leap).
         if (e.kind === 'landing') { this.landingTell(e); return; }
         if (e.kind === 'meteor') {
@@ -1154,7 +1155,6 @@ export class InkVfx implements VfxSystem {
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.drop(t, true);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.active = false;
         this.cutMarks.cancel(e.ownerId, e.tellId); // (the Ronin's decoys at his cut, an aborted portal: gone, never lit)
-        this.huntMarks.cancel(e.ownerId, e.tellId); // (withdrawn on the step the hunt withdraws it)
         const ring = this.landing(e.ownerId, e.tellId);
         if (ring) { ring.life = 0; if (ring.litAt === ring.litAt) this.cancel('slam', e.ownerId); }
         this.wispTells.cancel(e.ownerId, e.tellId, t);
@@ -1167,7 +1167,7 @@ export class InkVfx implements VfxSystem {
       bus.on('groundTellEnd', e => {
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.ended();
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.ended();
-        this.cutMarks.ended(e.ownerId, e.tellId); this.wispTells.ended(e.ownerId, e.tellId); this.huntMarks.ended(e.ownerId, e.tellId);
+        this.cutMarks.ended(e.ownerId, e.tellId); this.wispTells.ended(e.ownerId, e.tellId);
         const ring = this.landing(e.ownerId, e.tellId);
         if (ring) this.strokesAfter.add(ring); // (drawn on the frame carrying its last step; gone from the next)
       }),
@@ -1176,7 +1176,7 @@ export class InkVfx implements VfxSystem {
         const t = this.eventTime?.() ?? this.previousTime ?? 0;
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.lit(t);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.lit(t);
-        this.cutMarks.light(e.ownerId, e.tellId, t); this.wispTells.light(e.ownerId, e.tellId, t); this.huntMarks.lit(e.ownerId, e.tellId);
+        this.cutMarks.light(e.ownerId, e.tellId, t); this.wispTells.light(e.ownerId, e.tellId, t);
         const ring = this.landing(e.ownerId, e.tellId);
         if (ring && ring.litAt !== ring.litAt) {
           // His landing: its ring lit at his true reach on this frame, and his ink shock starting (harmless aftermath).
@@ -1585,6 +1585,7 @@ export class InkVfx implements VfxSystem {
   }
   private portal(s: Stroke, t: number) {
     const opening = s.type === 'appear';
+    if (opening && silent(s.id)) return; // (no rift: only its puff of ink as it arrives, portalBurst)
     if (s.color === spectral || s.color === roninInk || s.color === masterGold) {
       this.p.copy(s.pos); this.p.y -= 1.05;
       const strength = opening ? 0.45 + 0.55 * t : 1 - t * t;
@@ -1648,7 +1649,7 @@ export class InkVfx implements VfxSystem {
       if (this.player) dir.subVectors(this.player.pos, s.pos).setY(0).normalize();
       const cold = s.color === frost;
       this.scatter(s.pos, dir, 39, 5.16, 0.19, cold ? coldInk : ink, Stamp.Brush, true);
-      this.scatter(s.pos, dir, 16, 4.8, 0.085, cold ? spectral : red, Stamp.Bead, true);
+      if (!silent(s.id)) this.scatter(s.pos, dir, 16, 4.8, 0.085, cold ? spectral : red, Stamp.Bead, true);
       this.scatter(s.pos, dir, 11, 1.45, 0.96, cold ? coldInk : ink, Stamp.Mist, true);
     }
   }
@@ -2280,7 +2281,7 @@ export class InkVfx implements VfxSystem {
     for (const w of this.warnings) if (w.remaining && w.owner === owner && !w.dropped) return true;
     for (const m of this.meteors) if (m.active && m.owner === owner) return true;
     if (this.landing(owner)) return true; // (the King's held landing ring)
-    return this.cutMarks.pending(owner) || this.wispTells.pending(owner) || this.huntMarks.pending(owner);
+    return this.cutMarks.pending(owner) || this.wispTells.pending(owner);
   }
   /** The tells of `owner` whose strike has resolved (a contact, its swipe, its release). */
   private resolveTells(owner: number) {
@@ -2605,6 +2606,8 @@ export class InkVfx implements VfxSystem {
     // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again.
     if (this.ended) projectiles = undefined;
     this.views = views; this.projectiles = projectiles;
+    noteBodies(views);
+    if (WHITE_AMBUSH.on) for (const v of views) noteWhite(v.id, v.ninjaClass === 'phantom' && v.summonedBy === undefined && !this.spirit(v.id));
     this.huntMarks.follow(this.actorFn);
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
@@ -2643,7 +2646,7 @@ export class InkVfx implements VfxSystem {
     const enc = this.encounters!; enc.tellCount = 0;
     for (const v of this.views) {
       if (enc.tellCount >= enc.tells.length) break;
-      if (v.kind === 'player' || v.hp <= 0 || !v.telegraph) continue;
+      if (v.kind === 'player' || v.hp <= 0 || !v.telegraph || silent(v.id)) continue;
       enc.tells[enc.tellCount].set(v.pos.x, v.pos.y + v.height * 0.6, v.pos.z); enc.tellSize[enc.tellCount++] = v.height * 0.6;
     }
     for (const w of this.warnings) {
@@ -2795,6 +2798,7 @@ export class InkVfx implements VfxSystem {
           }
         }
       }
+      if ((s.type === 'tell' || s.type === 'mark') && silent(s.id)) continue;
       this.drawStroke(s, time, dt, actor);
     }
     this.enemySwipes!.end();
@@ -2857,7 +2861,7 @@ export class InkVfx implements VfxSystem {
       this.offscreen.draw(c, w, h, _time, this.camera, player, this.frameDt);
     }
     // The hunt's ground warnings, over the canes (and over every scene pass and post: this overlay is drawn last).
-    if (this.huntMarks.drawing) this.huntMarks.draw(c, project, this.actorFn, this.player, this.camera?.position, this.views); // (he draws in front of a mark beyond him)
+    if (this.huntMarks.active) this.huntMarks.draw(c, project, this.actorFn, this.player, this.camera?.position, this.views); // (he draws in front of a mark beyond him)
     // A hunt arrival's screen cue (its eye in frame, its edge arrow off it) for its WHOLE warning (0.8 s): its portal's
     // stroke draws it for the portal's 0.5 s; after that, while the arrival is live, it is drawn here.
     if (this.huntMarks.active && this.camera) { this.cueCtx = c; this.cueW = w; this.cueH = h; this.huntMarks.eachArrival(this.arrivalCueFn); }
@@ -2868,6 +2872,7 @@ export class InkVfx implements VfxSystem {
     }
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i]; if (!s.life) continue;
+      if ((s.type === 'appear' || s.type === 'mark') && silent(s.id)) continue;
       if (s.type === 'appear' && this.camera && (s.id !== this.bossActor || this.exposedAt === undefined)) {
         this.portalCue(c, w, h, s.pos, s.age / s.life, s.color === masterGold ? 'master' : s.color === spectral || s.color === frost || s.color === roninInk ? 'spectral' : 'portal');
       }

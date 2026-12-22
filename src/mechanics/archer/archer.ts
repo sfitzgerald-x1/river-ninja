@@ -29,7 +29,7 @@ import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from 
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { bossHoldsAlliesAt, classVariance, isBossActor, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, offTrunkTop, placeOnGround } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
@@ -211,7 +211,7 @@ function volleyOf(phys: object, fortId: number): FortVolley {
 function trunkUnder(phys: PhysicsWorld, x: number, z: number, fromY: number): boolean {
   for (let i = 0; i < TRUNK_FOOT.length; i += 2) {
     const g = phys.groundHeight(x + TRUNK_FOOT[i], z + TRUNK_FOOT[i + 1], fromY);
-    if (g.solid !== null && g.solid.tag === 'trunk') return true;
+    if (g.solid !== null && (g.solid.tag === 'trunk' || g.solid.slideTop === true)) return true;
   }
   return false;
 }
@@ -443,6 +443,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private readonly steer: Steering;
   readonly variance: { speed: number; cooldown: number };
   private post: Vec3;
+  /** #470: where it goes if every exit off an un-standable top is blocked (its validated spawn). */
+  private readonly topHome: Vec3;
   private readonly postYaw: number;
   private readonly route: Vec3[] | null;
   private routeIdx = 0;
@@ -613,6 +615,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.fortId = spawn.fortId;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
+    this.topHome = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     const route = spawn.patrol?.map((p) => ({ ...p })) ?? [];
     if (route.length === 1) {
@@ -2660,6 +2663,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private footingOk(phys: PhysicsWorld, x: number, z: number): boolean {
     const top = innerSupport(phys, x, z, this.supportY + MOVE.stepHeight + 0.05);
     if (this.supportY - top > ARCHER_AI.stepDown) return false;
+    if (onCapAt(phys, x, top, z, R, H)) return false; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
     return !hazardAt(phys, { x, y: top, z });
   }
 
@@ -2718,7 +2722,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     // NO-TREE: a trunk / ward TOP is no support — the shared exit slides it off (swept and judged there: its own footing
     // guard does not veto that slide until it stands on real ground again)
-    if (offTrunkTop(c, body, ctx)) this.topExit = true;
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { home: this.topHome })) this.topExit = true;
     else if (c.grounded) this.topExit = false;
     this.grounded = c.grounded;
     if (this.grounded) {

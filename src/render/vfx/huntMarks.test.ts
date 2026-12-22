@@ -19,98 +19,8 @@ const recorder = () => {
 /** Straight down: screen x = world x, screen y = world z (metres), every point in front. */
 const topDown: ScreenProjector = p => ({ x: p.x, y: p.z, visible: true });
 
-// The boss coder's chain (the trial's stand-in 'fireLine'): a → b on the ground, half-width 0.3, lit at 0.8 s, ended
-// at 1.05 s; cancelled if called off before it is taut.
-const chain = (tellId = 1, ownerId = 7) => ({ ownerId, kind: 'fireLine', a: { x: 0, y: 0, z: 0 }, b: { x: 6, y: 0, z: 0 }, halfWidth: 0.3,
-  hurtHeight: 0.7, duration: 1.05, dangerStart: 0.8, tellId, litEvent: true, startTime: 0 }) as GameEvents['groundTell'];
 const started = { huntId: 1, state: 'started', awake: 3 } as GameEvents['hunt'];
 
-describe('the hunt\'s chain line drawn over the canes (the 2D overlay)', () => {
-  it('is drawn at its true place and reach: the outline spans a → b and ± its half-width, both ends included', () => {
-    const m = new HuntMarks(); m.hunt(started);
-    expect(m.tell(chain(), true)).toBe(true);
-    const r = recorder(); m.draw(r.c, topDown);
-    expect(r.painted()).toBeGreaterThan(0);
-    const band = r.pts.filter(p => Math.abs(p.y + 16) > 1e-9); // (top-down, a stake projects to a point: its 16 px floor stands up the screen)
-    const xs = band.map(p => p.x), ys = band.map(p => p.y);
-    expect(Math.min(...xs)).toBeCloseTo(0, 6); expect(Math.max(...xs)).toBeCloseTo(6, 6); // its two ends
-    expect(Math.min(...ys)).toBeCloseTo(-0.3, 6); expect(Math.max(...ys)).toBeCloseTo(0.3, 6); // its width
-  });
-  it('follows the floor under it (sampled once, when it opens), just above it', () => {
-    const m = new HuntMarks(); m.hunt(started);
-    m.tell(chain(), true, (x) => ({ y: 0.5 * x, normal: { x: 0, y: 1, z: 0 } }));
-    const ys: number[] = [], xs: number[] = [];
-    const side: ScreenProjector = p => { xs.push(p.x); ys.push(p.y); return { x: p.x, y: -p.y, visible: true }; };
-    m.draw(recorder().c, side);
-    // nothing under the floor; its band's corners just above it (the chain and its stakes stand over it)
-    let onFloor = 0;
-    for (let i = 0; i < xs.length; i++) { const d = ys[i] - 0.5 * xs[i]; expect(d).toBeGreaterThan(0.03 - 1e-6); if (Math.abs(d - 0.03) < 1e-6) onFloor++; }
-    expect(onFloor).toBeGreaterThan(40);
-  });
-  it('its two ends are staked upright, at its true ends (readable from a low camera, where the band is edge-on)', () => {
-    const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
-    const tops: { x: number; y: number; z: number }[] = [];
-    m.draw(recorder().c, p => { if (Math.abs(p.y - 0.58) < 1e-6) tops.push({ ...p }); return { x: p.x, y: -p.y, visible: true }; });
-    expect(tops).toHaveLength(2);
-    expect(tops.map(t => [t.x, t.z])).toEqual([[0, 0], [6, 0]]);
-  });
-  it('from its tell until its end: stronger once lit; on its end drawn on that frame, gone from the next', () => {
-    const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
-    const drawn = () => { const r = recorder(); m.draw(r.c, topDown); return r.painted() > 0; };
-    m.update(); expect(drawn()).toBe(true); m.drawn();
-    m.lit(7, 1); m.update(); expect(drawn()).toBe(true); m.drawn();
-    m.ended(7, 1); m.update(); expect(drawn(), 'the frame carrying its end').toBe(true); m.drawn();
-    m.update(); expect(drawn()).toBe(false); expect(m.count).toBe(0);
-  });
-  it('a CANCEL withdraws it on that very frame (the step the hunt withdraws it)', () => {
-    const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
-    m.update(); m.drawn();
-    m.cancel(7, 1); m.update();
-    const r = recorder(); m.draw(r.c, topDown); expect(r.painted()).toBe(0);
-    m.cancel(7, 99); // (another tell's cancel changes nothing)
-  });
-  it('only a hunter\'s line during a hunt; the hunt ending clears it; one tell id never confused with another', () => {
-    const m = new HuntMarks();
-    expect(m.tell(chain(), true), 'no hunt running').toBe(false);
-    m.hunt(started);
-    expect(m.tell(chain(2, 9), false), 'not a phantom').toBe(false);
-    expect(m.tell({ ...chain(3), kind: 'fireRing' } as GameEvents['groundTell'], true), 'not a line').toBe(false);
-    m.tell(chain(1), true); m.tell(chain(4), true); expect(m.count).toBe(2);
-    m.cancel(7, 4); expect(m.count).toBe(1);
-    m.hunt({ huntId: 1, state: 'ended', reason: 'left', awake: 0 } as GameEvents['hunt']);
-    expect(m.active).toBe(false); expect(m.count).toBe(0);
-  });
-  it('the \'chain\' kind (#479): kept whoever\'s view is known and with no hunt event seen; nothing of it over its hurtHeight', () => {
-    const m = new HuntMarks();
-    expect(m.tell({ ...chain(), kind: 'chain', hurtHeight: 0.3 } as GameEvents['groundTell'], false)).toBe(true);
-    expect(m.drawing).toBe(true); expect(m.pending(7)).toBe(true); expect(m.pending(8)).toBe(false);
-    for (const lit of [false, true]) {
-      if (lit) m.lit(7, 1);
-      let top = 0;
-      m.draw(recorder().c, p => { top = Math.max(top, p.y); return { x: p.x, y: -p.y, visible: true }; });
-      expect(top).toBeGreaterThan(0.2); expect(top).toBeLessThanOrEqual(0.3 + 1e-9);
-    }
-  });
-  it.each(['before', 'after'] as const)('a LIT chain whose hunt ends on its last step (its end %s the hunt\'s): still drawn on that frame, gone from the next; an unlit one goes with the hunt', order => {
-    const m = new HuntMarks(); m.hunt(started);
-    m.tell({ ...chain(1), kind: 'chain' } as GameEvents['groundTell'], true); m.tell({ ...chain(2), kind: 'chain' } as GameEvents['groundTell'], true);
-    m.lit(7, 1); m.update(); m.drawn();
-    const over = () => m.hunt({ huntId: 1, state: 'ended', reason: 'died', awake: 0 } as GameEvents['hunt']);
-    if (order === 'before') { m.ended(7, 1); over(); } else { over(); m.ended(7, 1); }
-    m.update(); expect(m.count).toBe(1); expect(m.drawing).toBe(true);
-    const r = recorder(); m.draw(r.c, topDown); expect(r.painted()).toBeGreaterThan(0); m.drawn();
-    m.update(); expect(m.count).toBe(0); expect(m.drawing).toBe(false);
-  });
-  it('a section behind the camera is not drawn (never a stripe flipped through the screen)', () => {
-    const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
-    const r = recorder(); m.draw(r.c, p => ({ x: p.x, y: p.z, visible: p.x < 3 }));
-    expect(r.pts.length).toBeGreaterThan(0);
-    for (const p of r.pts) expect(p.x).toBeLessThan(3);
-  });
-});
-
-// A hunter's marked arrival (the boss coder): `teleport` 'appear' (to = its feet) and the 'leap' enemyTelegraph; the cut
-// lands 0.8 s on at its aim (to be published as `aim`; in the leap `leapTo`), a 2 m strike radius round it.
 describe('a hunter\'s arrival drawn over the canes: its spot and its cut', () => {
   const appear = (actorId = 5) => ({ actorId, phase: 'appear', from: { x: 9, y: 0, z: 9 }, to: { x: 2, y: 0, z: 3 }, duration: 0.5 }) as GameEvents['teleport'];
   const view = (extra: Record<string, unknown> = {}) => ({ id: 5, kind: 'ninja', ninjaClass: 'phantom', hp: 1, telegraph: 'leap', pos: { x: 2, y: 0, z: 3 }, ...extra }) as unknown as CharacterView;
@@ -201,7 +111,7 @@ describe('a hunter\'s arrival drawn over the canes: its spot and its cut', () =>
 });
 
 // The Lead's read of the first proof: louder, low on the ground, strung / taut at a glance, and the player in front.
-describe('the chain reads: its weight, its height, strung against taut, and the player in front of it', () => {
+describe('a cut reads: its weight at any distance, and the player in front of it', () => {
   /** Every stroke drawn, with its dash, width and colour at the time, and any clip. */
   const strokes = () => {
     const out: { dash: number; width: number; color: string; alpha: number }[] = [], clips: string[] = [], arcs: number[][] = [];
@@ -218,55 +128,6 @@ describe('the chain reads: its weight, its height, strung against taut, and the 
     }) as unknown as CanvasRenderingContext2D;
     return { c, out, clips, arcs };
   };
-  it('strung (its warning) and taut (lit: it trips) differ at a glance: dashed and lighter, against solid with a heavy bright core', () => {
-    const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
-    const strung = strokes(); m.draw(strung.c, topDown);
-    m.lit(7, 1);
-    const taut = strokes(); m.draw(taut.c, topDown);
-    expect(strung.out.some(s => s.dash > 0), 'strung: dashed').toBe(true);
-    expect(taut.out.some(s => s.dash > 0), 'taut: never dashed').toBe(false);
-    const core = (r: typeof taut) => Math.max(...r.out.filter(s => s.color === '#d11a14').map(s => s.width), 0);
-    expect(core(taut), 'taut: a heavy bright red core').toBeGreaterThanOrEqual(3.5);
-    expect(core(strung)).toBe(0);
-  });
-  it('never a hairline: its band carries a ground stroke of at least 9 px, and the chain is at least 4.5 px of ink', () => {
-    const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
-    const r = strokes(); m.draw(r.c, topDown);
-    expect(Math.max(...r.out.map(s => s.width))).toBeGreaterThanOrEqual(9);
-    expect(r.out.filter(s => s.width >= 4.5 && s.color === '#151515').length).toBeGreaterThan(0);
-  });
-  it('STRUNG has its weight from its first frame at ANY distance (the Lead: he decides ten metres off): an amber band ≥ 10 px over its ink, stakes ≥ 16 px', () => {
-    const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
-    const far: ScreenProjector = p => ({ x: 500 + p.x * 4, y: 300 - p.y * 4 + p.z * 1, visible: true }); // (the whole chain a few px)
-    const r = strokes(); const segs: number[][] = [];
-    const c = new Proxy(r.c as unknown as Record<string, unknown>, {
-      get(t, k) {
-        if (k === 'moveTo') return (x: number, y: number) => { segs.push([x, y]); };
-        if (k === 'lineTo') return (x: number, y: number) => { segs[segs.length - 1]?.push(x, y); };
-        return Reflect.get(t, k);
-      },
-    }) as unknown as CanvasRenderingContext2D;
-    m.draw(c, far);
-    const gold = r.out.filter(s => s.color === '#e3b21c');
-    expect(Math.max(...gold.map(s => s.width)), 'its amber band').toBeGreaterThanOrEqual(10);
-    expect(gold.some(s => s.dash > 0), 'strung: dashed').toBe(true);
-    expect(r.out.some(s => s.color === '#151515' && s.width >= 14), 'over its ink').toBe(true);
-    const stakes = segs.filter(s => s.length === 4 && Math.abs(s[0] - s[2]) < 1e-6 && s[3] < s[1]).map(s => s[1] - s[3]);
-    expect(stakes.length, 'both stakes').toBeGreaterThanOrEqual(2);
-    for (const h of stakes.slice(-2)) expect(h, 'a stake on screen').toBeGreaterThanOrEqual(16 - 1e-6);
-    m.lit(7, 1);
-    const t = strokes(); m.draw(t.c, far);
-    expect(t.out.some(s => s.color === '#e3b21c'), 'taut: no amber').toBe(false);
-    expect(Math.max(...t.out.filter(s => s.color === '#d11a14').map(s => s.width)), 'taut: its red band').toBeGreaterThanOrEqual(10);
-  });
-  it('low on the ground: the chain hangs at shin height over its line, with ticks down to the snow', () => {
-    const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true); m.lit(7, 1);
-    const seen: { x: number; y: number }[] = [];
-    m.draw(recorder().c, p => { seen.push({ x: p.x, y: p.y }); return { x: p.x, y: -p.y, visible: true }; });
-    const chainPts = seen.filter(q => Math.abs(q.y - 0.38) < 1e-6); // taut: 0.35 m over its 0.03 m-lifted line
-    expect(chainPts.length).toBeGreaterThan(10);
-    expect(Math.max(...seen.map(q => q.y)), 'nothing above its stakes').toBeLessThanOrEqual(0.58 + 1e-6);
-  });
   it('an arrival\'s CUT has the same weight at any distance: amber ≥ 6 px over ≥ 10 px of ink while it can still move, red once committed to the leap', () => {
     const m = new HuntMarks(); m.hunt(started);
     const hunter = (telegraphCommitted?: boolean) => ({ id: 6, kind: 'ninja', ninjaClass: 'phantom', hp: 1, telegraph: 'leap', telegraphCommitted,
@@ -279,15 +140,16 @@ describe('the chain reads: its weight, its height, strung against taut, and the 
     expect(widest(hunter(true), '#d11a14'), 'committed: red').toBeGreaterThanOrEqual(6);
     expect(widest(hunter(true), '#e3b21c')).toBe(0);
   });
-  it('the player draws IN FRONT of a chain beyond him (his silhouette cut out), not of one nearer the camera', () => {
-    const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
+  it('the player draws IN FRONT of a cut beyond him (his silhouette cut out), not of one nearer the camera', () => {
+    const m = new HuntMarks(); m.hunt(started);
+    const hunter = { id: 6, kind: 'ninja', ninjaClass: 'phantom', hp: 1, telegraph: 'leap', strikeAim: { pos: { x: 3, y: 0, z: 0 }, yaw: 0 } } as unknown as CharacterView;
     const eye = { x: 3, y: 2, z: -8 }, project: ScreenProjector = p => ({ x: p.x * 100, y: -p.y * 100, visible: true });
-    const near = { pos: { x: 3, y: 0, z: -4 }, height: 1.8 }; // between the camera and the chain
-    let r = strokes(); m.draw(r.c, project, undefined, near, eye);
+    const near = { pos: { x: 3, y: 0, z: -4 }, height: 1.8 }; // between the camera and the cut
+    let r = strokes(); m.draw(r.c, project, undefined, near, eye, [hunter]);
     expect(r.clips, 'beyond him: clipped').toEqual(['evenodd']);
     expect(r.arcs.slice(0, 2).map(a => [a[0], a[1] + 0]), 'round his head, then his feet').toEqual([[300, -180], [300, 0]]);
-    const far = { pos: { x: 3, y: 0, z: 6 }, height: 1.8 }; // the chain between him and the camera
-    r = strokes(); m.draw(r.c, project, undefined, far, eye);
+    const far = { pos: { x: 3, y: 0, z: 6 }, height: 1.8 }; // the cut between him and the camera
+    r = strokes(); m.draw(r.c, project, undefined, far, eye, [hunter]);
     expect(r.clips).toEqual([]);
   });
 });

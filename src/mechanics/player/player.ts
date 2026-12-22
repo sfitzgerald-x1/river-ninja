@@ -8,6 +8,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
 import { EVADED, Health, NO_HIT, WITHHELD, type EvadeReason, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
+import { arriveOnCap } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
 import { regenSuppressed } from '../shared/engagement';
@@ -48,6 +49,9 @@ const UNSTUCK_S = 2.0, UNSTUCK_MOVE = 0.3, UNSTUCK_PUSH_S = 0.15, UNSTUCK_GAIN =
  *  ≥ 3 heading quadrants (UNSTUCK_PUSH_S each) and pressed jump / dodge / let-go (sneak) ≥ UNSTUCK_TRY_PRESSES times, and
  *  moved under UNSTUCK_MOVE — in ANY mode (a hang, mantle, climb, wall state, swim …). */
 const UNSTUCK_TRY_S = 3.0, UNSTUCK_TRY_PRESSES = 2;
+/** SLIDE-TOP (contract #470): on a flagged cap with EVERY exit blocked for this long (s), the validated safe return — an
+ *  unstuck return (no damage, no hurt; it does not touch any enemy or hunt state). */
+const SLIDE_TOP_BLOCK_S = 0.25;
 /** The net's THIRD test, CONFINED (the Lead, d98b8f4a): over UNSTUCK_CONF_S he pushed in ALL FOUR stick quadrants
  *  (UNSTUCK_CONF_PUSH_S each in total) and pressed jump / dodge / let-go ≥ UNSTUCK_CONF_PRESSES times, and his PLAN position
  *  never left a disc of radius UNSTUCK_CONF_R (height ignored: a wall run up and a slide back down stay in it). */
@@ -834,6 +838,7 @@ export class Player implements PlayerActor {
     if (!over) return;
     const t = m.revealPose(near);
     if (!t) return; // (no valid pose: the v4.1 unwedge timer and separation take it from here)
+    if (arriveOnCap(ctx.physics, t.x, t.y, t.z, BODY_SIZE.player.radius, BODY_SIZE.player.height)) return; // (#470 gate B: never revealed onto a slideTop cap)
     this.revealLast = Math.hypot(t.x - m.pos.x, t.z - m.pos.z);
     m.pos.x = t.x;
     m.pos.y = t.y;
@@ -892,6 +897,7 @@ export class Player implements PlayerActor {
     // (review #408, finding 3) the step the gate carries him — the first one included — runs no test and restarts every
     // window: a nudge is the gate moving him, never a wedge
     if (this.nudgedNow) { this.ring.clear(); W.on = false; return false; }
+    if (m.slideTopBlocked >= SLIDE_TOP_BLOCK_S - 1e-9 && this.alive() && this.unstuckReturn(ctx, 'on a slide-off top, every exit blocked', m.slideTopBlocked)) return true;
     if (this.tryingAndHeld(ctx, mode)) return this.unstuckReturn(ctx, 'trying to leave, nothing moves him', UNSTUCK_TRY_S);
     if (this.confined(ctx)) return this.unstuckReturn(ctx, 'confined (bouncing in place / off the ground, enclosed)', UNSTUCK_CONF_S);
     const exempt = !this.alive() || this.spawning || this.phased || this.vanish ||

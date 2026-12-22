@@ -4583,29 +4583,11 @@ describe('the hunt\'s warnings over the canes, through the bus', () => {
     }
     expect(Math.min(n.frame, n.fan, n.none), JSON.stringify(n)).toBeGreaterThan(50); // (every case met)
   });
-  it('the \'chain\' kind (#479) goes to the overlay and never takes a fire tell (it is not fire)', () => {
-    const { bus, vfx } = harness();
-    vfx.update(0, [phantom(5)], 0);
+  it('the hunt\'s dropped chain (#479 groundTell \'chain\'): should one still be sent, nothing draws it, and it never takes a fire tell', () => {
+    const { bus, vfx } = harness(); start(bus); vfx.update(0, [phantom(5)], 0);
     bus.emit('groundTell', { ownerId: 5, kind: 'chain', a: v3(0, 0, 0), b: v3(6, 0, 0), halfWidth: 0.3, hurtHeight: 0.7,
       duration: 1.05, dangerStart: 0.8, tellId: 1, litEvent: true, startTime: 0 } as GameEvents['groundTell']);
-    expect(vfx.huntMarks.count).toBe(1);
+    bus.emit('groundTellLit', { ownerId: 5, tellId: 1 });
     expect((vfx as unknown as { warnings: { remaining: number }[] }).warnings.every(w => !w.remaining)).toBe(true);
-  });
-  it('its chain line: kept from its tell, drawn through its end\'s frame, gone on a cancel; only a hunter\'s, only in a hunt', () => {
-    const { bus, vfx } = harness();
-    const line = (tellId: number, ownerId = 5) => ({ ownerId, kind: 'fireLine', a: v3(0, 0, 0), b: v3(6, 0, 0), halfWidth: 0.3, hurtHeight: 0.7,
-      duration: 1.05, dangerStart: 0.8, tellId, litEvent: true, startTime: 0 }) as GameEvents['groundTell'];
-    vfx.update(0, [phantom(5), { ...windup(), id: 6 } as CharacterView], 0);
-    bus.emit('groundTell', line(1)); expect(vfx.huntMarks.count, 'no hunt running').toBe(0);
-    start(bus);
-    bus.emit('groundTell', line(2, 6)); expect(vfx.huntMarks.count, 'not a phantom').toBe(0);
-    bus.emit('groundTell', line(3)); bus.emit('groundTell', line(4)); expect(vfx.huntMarks.count).toBe(2);
-    bus.emit('groundTellCancel', { ownerId: 5, tellId: 4 }); expect(vfx.huntMarks.count, 'cancelled: gone at once').toBe(1);
-    bus.emit('groundTellLit', { ownerId: 5, tellId: 3 }); bus.emit('groundTellEnd', { ownerId: 5, tellId: 3 });
-    vfx.update(1 / 60, [phantom(5)], 1); expect(vfx.huntMarks.count, 'its end\'s frame').toBe(1);
-    vfx.update(1 / 60, [phantom(5)], 1.0167); expect(vfx.huntMarks.count).toBe(0);
-    bus.emit('groundTell', line(7));
-    bus.emit('hunt', { huntId: 1, state: 'ended', reason: 'left', awake: 0 } as GameEvents['hunt']);
-    expect(vfx.huntMarks.count, 'the hunt ended').toBe(0);
   });
 });

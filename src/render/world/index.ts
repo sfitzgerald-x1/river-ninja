@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { GHOST_LAYER, Sight } from '../ink/sight';
-import { gorgeBanks } from '../ink/nib';
+import { gorgeBanks, withNib } from '../ink/nib';
 import { reedBeds } from './confluence';
 import { tributaries } from './tributary';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
@@ -150,7 +150,13 @@ export class InkWorldRenderer implements WorldRenderer {
     const paths = new WalkingPaths(level.paths,level.solids,hunt);
     const stand=hunt && plantFloor(level,hunt,terrain,paths);
     const pathMap = paths.texture(level.terrain, level.solids, level.rivers,stand?.roots);
-    if(stand) wash.defines.CANE_FLOOR=1;
+    if(stand) {
+      wash.defines.CANE_FLOOR=1;
+      const apron=new T.Box2();
+      for(const h of level.hunts!) for(const {x,z} of h.bounds) apron.expandByPoint(new T.Vector2(x,z));
+      wash.uniforms.caneBounds={value:new T.Vector4(apron.min.x,apron.min.y,apron.max.x,apron.max.y)};
+      if(!spill) withNib(wash);
+    }
     if (pathMap) {
       wash.defines.WALKING_PATHS = 1;
       wash.uniforms.pathMap = { value: pathMap };

@@ -33,6 +33,7 @@ import type { Actor, EnemySpawn, Hunt, Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { PhysicsWorld } from '../../core/physics';
+import { HUNT_GROUND, insidePolygon } from '../shared/huntGround';
 import { isUnstandableTop } from '../shared/kinematics';
 import { stealthOf } from '../shared/perception';
 import { MOVE, NINJA } from '../shared/tuning';
@@ -46,62 +47,6 @@ export type { Hunt };
  *  Mutable for the sizing bench; the chosen cell is the shipped default. */
 export const HUNT_WAVES = { wave: 2, lull: 22, lullTravel: 45 }; // (the user's pick, 2026-12-22: option A)
 
-/** THE CHAIN (the user, 2026-12-21: "punish simply running through the bamboo and not fighting"; the Mechanics Lead's
- *  design and rulings). ON as shipped, at 1 pip: only a hunt's controller reads it, so a level with no `Level.hunts` never
- *  strings one. In an awake hunt, against a player who has SPRINTED for `offTrailFor` s without following a trail, outside
- *  every clearing and glade, a striker due a telegraph may instead string a CHAIN across his committed line (the led cut's
- *  commit: where he will be when it is taut if he keeps his velocity): the snarer materialises crouched at whichever end is
- *  standable; the chain is a LINE ground tell of one of `lengths` m, `depth` m deep, knee height (`clearHeight`), with the
- *  cut's own warning (the arrival's tell + leap time to taut) and announced lighting. Crossing it TAUT at sprint pace, on
- *  the ground, not rolling and with the feet below `clearHeight`: it HITS for `damage` pips and, if that hit is applied,
- *  he is TRIPPED — `stun` s down, no input; at most once a chain. A jump, a roll, a stop, a turn or a slower pace answers
- *  it. At most one a wave; it counts as one of the wave's starts; the wave's other start, a cut, may open its telegraph
- *  `cutAfter` s after a landed trip (the start gap waived for it) so it lands no sooner than 1.4 s after the trip.
- *  `on: false`: nothing of it runs (bit-identical). */
-export const HUNT_SNARE = {
-  on: true,
-  stun: 1.0,
-  depth: 0.6,
-  side: 1.5,
-  clearHeight: 0.7,
-  litFor: 0.25,
-  cutAfter: 0.6,
-  /** (the Lead's ruling on the reviewer's read of 3a535d80) no hunt member's hit and no chain applies to him from the trip until
-   *  this long (s) after he is back on his feet: `stun` + `rise` = 1.4 s, the earliest a follow-up cut lands */
-  rise: 0.4,
-  /** (the Lead's second ruling (b)) he has sprinted continuously, and followed no trail, for at least this long (s);
-   *  FOLLOWING = on a trail's width with his direction within `crossDeg` of the trail's */
-  offTrailFor: 1.0,
-  /** (b) the chain may lie across a trail only where his line crosses it at ≥ this (degrees) */
-  crossDeg: 30,
-  /** (the Lead's second ruling (a)) the warning is the DRAWN line where he will cross it: at the tell's opening a sample
-   *  (every `sample` m) within `seenNear` m of his crossing in his ±60° cone with a clear line from his eyes to it */
-  sample: 0.5,
-  seenNear: 1.0,
-  /** (the second ruling) the chain is 4–8 m long, centred on his line or offset so that one end — either — is standable
-   *  for its snarer (tried in this order) */
-  lengths: [5, 4, 6, 7, 8],
-  /** (the Lead's ruling C1) the trip is a warned, answerable HIT costing this many pips (with its mercy i-frames) */
-  damage: 1,
-  /** (the Lead's harsh setting) > 0: at most one chain every `rearm` s, in place of one per wave. `damage: 2` is allowed
-   *  ONLY with `rearm: 30` (uncapped, two 2-pip trips in one crossing killed 20 of 20 on seed 3) */
-  rearm: 0,
-};
-/** Knock the player down for `seconds` — of itself no damage, no mercy i-frames, no `playerDamaged` (the chain's hit is dealt
- *  before it) — by his own `trip(seconds)` where the player has one, else through his body's hitstun (`hurt`, then its length). */
-export function tripPlayer(p: Actor, seconds: number): boolean {
-  const own = (p as { trip?: (s: number) => void }).trip;
-  if (own) {
-    own.call(p, seconds);
-    return true;
-  }
-  const body = (p as unknown as { body?: { hurt?: (k: Vec3, heavy: boolean) => void; hurtFor?: number } }).body;
-  if (!body?.hurt) return false;
-  body.hurt({ x: 0, y: 0, z: 0 }, false);
-  body.hurtFor = seconds;
-  (p as unknown as { combat?: { interrupt?: (why: string) => void } }).combat?.interrupt?.('hurt');
-  return true;
-}
 /** BREAKING THE TRUCE COSTS ITS SHELTER (the Mechanics Lead's ruling on the rim dance, be38b68a): for `breakFor` s after
  *  any hit of his DAMAGES or WAKES a hunt member (blade, shuriken, Ink Fire and its splash, an assassination; wherever he
  *  stands, wherever it was released), the glade gives him NO shelter — the hunt treats him as on ordinary hunt ground
@@ -151,7 +96,7 @@ export const HUNT = {
   stillBelow: 0.5,
   walkUpTo: MOVE.walkSpeed + 0.25,
   runUpTo: MOVE.runSpeed + 0.25,
-  trailHalf: 2.5,
+  trailHalf: HUNT_GROUND.trailHalf,
   /** THE CALL: a sleeping hunter within callRadius (m) of him; ahead of his travel = within ± callAheadDeg of his XZ
    *  velocity (when he moves faster than stillBelow) */
   callRadius: 30,
@@ -183,7 +128,7 @@ export const HUNT = {
   /** THE END: his bounds' centre outside the hunt's bounds continuously this long (s) */
   endOutside: 1,
   /** the trail index's bucket (m) */
-  cell: 4,
+  cell: HUNT_GROUND.cell,
 } as const;
 
 /** The hunts of a level (`Level.hunts`). */
@@ -196,139 +141,7 @@ export function huntOfSpawn(ambush: unknown): number | null {
   return typeof h === 'number' ? h : null;
 }
 
-/** Is (x, z) inside the closed polygon `poly` (either winding; edges and vertices count as inside)? Even-odd rule. */
-export function insidePolygon(poly: readonly { x: number; z: number }[], x: number, z: number): boolean {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[i], b = poly[j];
-    if (segDist(x, z, a, b) < 1e-9) return true; // on an edge or a vertex
-    if (a.z > z !== b.z > z && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) inside = !inside;
-  }
-  return inside;
-}
-
-/** The distance in XZ between the segments a → b and c → d (0 where they cross). */
-export function segSegDist(a: Vec3, b: Vec3, c: Vec3, d: Vec3): number {
-  const cr = (o: Vec3, p: Vec3, q: Vec3) => (p.x - o.x) * (q.z - o.z) - (p.z - o.z) * (q.x - o.x);
-  if (cr(a, b, c) * cr(a, b, d) < 0 && cr(c, d, a) * cr(c, d, b) < 0) return 0;
-  return Math.min(segDist(a.x, a.z, c, d), segDist(b.x, b.z, c, d), segDist(c.x, c.z, a, b), segDist(d.x, d.z, a, b));
-}
-
-/** Distance in plan from (x, z) to the segment a–b. */
-export function segDist(x: number, z: number, a: { x: number; z: number }, b: { x: number; z: number }): number {
-  const ex = b.x - a.x, ez = b.z - a.z;
-  const len2 = ex * ex + ez * ez;
-  const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.z) * ez) / len2)) : 0;
-  return Math.hypot(a.x + t * ex - x, a.z + t * ez - z);
-}
-
-/** Inside a closed XZ disk (distance ≤ radius). */
-export function inDisk(d: { pos: Vec3; radius: number }, x: number, z: number): boolean {
-  return Math.hypot(x - d.pos.x, z - d.pos.z) <= d.radius;
-}
-
-/**
- * The hunt's ground, prepared once: "ON A TRAIL" = XZ distance ≤ `trailHalf` to the nearest segment of any named path
- * (each path's own consecutive points; paths are not joined to one another), or inside a clearing — EXACT, with the
- * segments bucketed by a coarse grid so a test reads a handful of them.
- */
-export class HuntGround {
-  readonly hunt: Hunt;
-  private readonly level: Level;
-  private readonly half: number;
-  private readonly segs: { a: Vec3; b: Vec3 }[] = [];
-  private readonly buckets = new Map<string, number[]>();
-  constructor(level: Level, hunt: Hunt) {
-    this.hunt = hunt;
-    this.level = level;
-    this.half = hunt.trailHalf ?? HUNT.trailHalf;
-    for (const id of hunt.trails) {
-      const p = (level.paths ?? []).find((q) => q.id === id);
-      if (!p) continue;
-      for (let k = 1; k < p.points.length; k++) this.segs.push({ a: p.points[k - 1], b: p.points[k] });
-    }
-    const c = HUNT.cell;
-    this.segs.forEach((s, i) => {
-      const x0 = Math.floor((Math.min(s.a.x, s.b.x) - this.half) / c), x1 = Math.floor((Math.max(s.a.x, s.b.x) + this.half) / c);
-      const z0 = Math.floor((Math.min(s.a.z, s.b.z) - this.half) / c), z1 = Math.floor((Math.max(s.a.z, s.b.z) + this.half) / c);
-      for (let ix = x0; ix <= x1; ix++)
-        for (let iz = z0; iz <= z1; iz++) {
-          const k = `${ix},${iz}`;
-          const l = this.buckets.get(k);
-          if (l) l.push(i);
-          else this.buckets.set(k, [i]);
-        }
-    });
-  }
-  /** Is (x, z) inside the hunt's bounds (edges inside)? */
-  inside(x: number, z: number): boolean {
-    return insidePolygon(this.hunt.bounds, x, z);
-  }
-  /** Is (x, z) on a trail (exact)? */
-  onTrail(x: number, z: number): boolean {
-    if ((this.hunt.clearings ?? []).some((cl) => inDisk(cl, x, z))) return true;
-    const l = this.buckets.get(`${Math.floor(x / HUNT.cell)},${Math.floor(z / HUNT.cell)}`);
-    if (!l) return false;
-    for (const i of l) if (segDist(x, z, this.segs[i].a, this.segs[i].b) <= this.half + 1e-9) return true;
-    return false;
-  }
-  /** (THE SNARE, the Lead's ruling (b)) may a chain lie at (x, z) for a man running along (ux, uz)? Off every trail and
-   *  clearing: yes. In a clearing: no. On a trail: only where his line CROSSES every trail segment there at ≥ `minDeg`. */
-  crossingOk(x: number, z: number, ux: number, uz: number, minDeg: number): boolean {
-    if ((this.hunt.clearings ?? []).some((cl) => inDisk(cl, x, z))) return false;
-    const l = this.buckets.get(`${Math.floor(x / HUNT.cell)},${Math.floor(z / HUNT.cell)}`);
-    if (!l) return true;
-    const cosMax = Math.cos((minDeg * Math.PI) / 180);
-    for (const i of l) {
-      const s = this.segs[i];
-      if (segDist(x, z, s.a, s.b) > this.half + 1e-9) continue;
-      const dx = s.b.x - s.a.x, dz = s.b.z - s.a.z, L = Math.hypot(dx, dz) || 1;
-      if (Math.abs((dx * ux + dz * uz) / L) > cosMax + 1e-9) return false; // (within minDeg of running along it)
-    }
-    return true;
-  }
-  /** (THE CHAIN) why its band — everything within `half` m of a → b — may not lie here for a man running along (ux, uz), or
-   *  null. EXACT distances, no samples: never touching any glade of any hunt, nor a clearing, nor a trail he would be
-   *  running along (within `minDeg` of its direction). */
-  chainRefusal(a: Vec3, b: Vec3, half: number, ux: number, uz: number, minDeg: number): string | null {
-    const touches = (d: { pos: Vec3; radius: number }) => segDist(d.pos.x, d.pos.z, a, b) <= d.radius + half + 1e-9;
-    for (const h of this.level.hunts ?? []) if ((h.glades ?? []).some(touches)) return 'chain in a glade';
-    if ((this.hunt.glades ?? []).some(touches)) return 'chain in a glade';
-    if ((this.hunt.clearings ?? []).some(touches)) return 'chain along a trail (< 30°) or in a clearing';
-    const cosMax = Math.cos((minDeg * Math.PI) / 180);
-    for (const s of this.segs) {
-      const dx = s.b.x - s.a.x, dz = s.b.z - s.a.z, L = Math.hypot(dx, dz) || 1;
-      if (Math.abs((dx * ux + dz * uz) / L) > cosMax + 1e-9 && segSegDist(a, b, s.a, s.b) <= this.half + half + 1e-9) return 'chain along a trail (< 30°) or in a clearing';
-    }
-    return null;
-  }
-  /** (THE SNARE, the Lead's second ruling (b)) is a man at (x, z) running along (ux, uz) FOLLOWING a trail: on a trail's
-   *  width with his direction within `maxDeg` of that trail's there? (Crossing it at a wider angle is not following.) */
-  follows(x: number, z: number, ux: number, uz: number, maxDeg: number): boolean {
-    const l = this.buckets.get(`${Math.floor(x / HUNT.cell)},${Math.floor(z / HUNT.cell)}`);
-    if (!l) return false;
-    const cosMin = Math.cos((maxDeg * Math.PI) / 180);
-    for (const i of l) {
-      const s = this.segs[i];
-      if (segDist(x, z, s.a, s.b) > this.half + 1e-9) continue;
-      const dx = s.b.x - s.a.x, dz = s.b.z - s.a.z, L = Math.hypot(dx, dz) || 1;
-      if (Math.abs((dx * ux + dz * uz) / L) >= cosMin - 1e-9) return true;
-    }
-    return false;
-  }
-  /** Is (x, z) inside one of the hunt's clearings? */
-  inClearing(x: number, z: number): boolean {
-    return (this.hunt.clearings ?? []).some((cl) => inDisk(cl, x, z));
-  }
-  /** The glade (x, z) is inside, or null. */
-  glade(x: number, z: number): { pos: Vec3; radius: number } | null {
-    return (this.hunt.glades ?? []).find((g) => inDisk(g, x, z)) ?? null;
-  }
-  /** At least `clear` metres beyond every glade's edge. */
-  clearOfGlades(x: number, z: number, clear: number): boolean {
-    return (this.hunt.glades ?? []).every((g) => Math.hypot(x - g.pos.x, z - g.pos.z) >= g.radius + clear - 1e-9);
-  }
-}
+export { HuntGround, inDisk, insidePolygon, segDist } from '../shared/huntGround';
 
 export type Pace = 'still' | 'sneak' | 'walk' | 'run' | 'sprint';
 /** His pace from his horizontal speed and whether he crouch-walks (the player's own bands: walk ≤ walkSpeed, run ≤

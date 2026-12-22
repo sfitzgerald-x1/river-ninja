@@ -573,11 +573,6 @@ export class Rig {
       const dash = 0.11 + 0.1 * smoothstep(0.035, 0.25, p);
       seconds = (dash + 0.79 * smoothstep(0.26, 1, p)) * clip.duration;
     } else if (a === 'launched') seconds = this.flight * clip.duration;
-    else if (v.kind === 'player' && a === 'knockdown') {
-      // A caught foot cannot fly up as in the enemy launch. Take the
-      // landing and settle from Knockback, then KipUp's planted recovery.
-      seconds = (0.84 + 0.16 * smoothstep(0.16, 0.75, p)) * clip.duration;
-    } else if (v.kind === 'player' && a === 'getUp') seconds = (0.42 + 0.58 * p) * clip.duration;
     else if (a === 'knockdown') {
       // The opening tumble has both boots above the hips. Cut the secondary
       // bounce short and hold the final supine pose until mechanics says rise.
@@ -661,7 +656,6 @@ export class Rig {
     }
     // A delayed render may sample the action for the first time at impact.
     if (a === 'swipe' || a === 'airSwipe' || a === 'dropAttack') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
-    if (v.kind === 'player' && (a === 'knockdown' || a === 'getUp')) this.fade = smoothstep(0, 0.44, p);
     if (this.fall?.active) this.fade = this.fall.weight;
     if (this.executed) {
       this.fade =
@@ -1176,8 +1170,7 @@ export class Rig {
     this.ambushRise = a === 'standUp' && !!this.seat && !this.seat.active;
     const seated = a === 'sit' || (a === 'standUp' && !this.ambushRise);
     this.contacts.update(v, this.yaw);
-    if (this.ground || this.guard || this.fall?.tripping) this.scene.quaternion.identity();
-    if (this.fall) this.fall.tripping = false;
+    if (this.ground || this.guard) this.scene.quaternion.identity();
     // Scale armour, IK and hurt envelope, not the length of the sword.
     if (this.variant === 'shogun') this.scale = 0.975 * masterScale(v);
     this.guard?.update(v, dt, this.scale, time);

@@ -225,11 +225,11 @@ function live(seed: number, activation: boolean, ticks = TICKS, hp = seed % 4 ==
     // (the Lead's ruling) a hazard return that is not a death changes NOTHING in the hunt: the debt stays owed
     if (returnedNow && owedBefore && C?.owed !== owedBefore && !closedNow && owedBefore.by.huntLiving() && !(owedBefore.told && !owedBefore.by.huntTelling())) v(`tick ${tick}: a hazard return (playerReturned) cleared or moved the debt`);
     // strikeAim IS PUBLISHED IF AND ONLY IF the hunter is in an OPEN STRIKE that can still cut (its mark open — not a plain
-    // return, not a chain — its leap, or the step its cut executes), on EVERY tick
+    // return — its leap, or the step its cut executes), on EVERY tick
     for (const h of H) {
       // (an executed cut keeps its pose through its step whatever else happens in it; a leap committed to no cut — noLand at
       // launch, or its landing taken — is no warning)
-      const open = cutsNow.some((c) => c.id === h.id) || (!h.dead && ((h.seq === 'tell' && !h.returnPlain && !h.snare) || (h.seq === 'leap' && !h.noLand && !h.landBlocked)));
+      const open = cutsNow.some((c) => c.id === h.id) || (!h.dead && ((h.seq === 'tell' && !h.returnPlain) || (h.seq === 'leap' && !h.noLand && !h.landBlocked)));
       const pub = !!h.view().strikeAim;
       if (pub !== open && !ENV.LIVE_NOAIM) v(`tick ${tick}: #${h.id} strikeAim ${pub ? 'published' : 'absent'} but its strike is ${open ? 'open' : 'not open'} (seq ${h.seq})`);
       if (prevPub.get(h.id) && !pub) count(cutsPrev.has(h.id) ? 'aims ended by their cut' : 'aims ended by a cancellation');

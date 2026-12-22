@@ -15,9 +15,10 @@ it('plants the Journey floor without obscuring the walk, a junction or the rest'
   const paths=new WalkingPaths(level.paths,level.solids,hunt);
   const {area,roots}=plantFloor(level,hunt,terrain,paths);
   expect(area).toBeGreaterThan(7000);
-  expect(roots.length/4).toBe(Math.round(area));
+  const hunts='plots' in hunt?hunt.plots:[hunt];
+  expect(Math.abs(roots.length/4-area)).toBeLessThanOrEqual(.5*hunts.length);
   const hides=level.zones.filter(s=>s.tag==='hunter-hide');
-  expect(hides).toHaveLength(48);
+  expect(hides).toHaveLength(level.spawns.enemies.filter(e=>hunts.some(h=>e.ambush?.hunt===h.id)).length);
   const discs:NonNullable<typeof hunt.clearings>=[...hunt.clearings!,...hunt.glades!];
   expect(hunt.clearings!.filter(d=>d.island)).toEqual([]);
   const cover=hides.map(()=>0);

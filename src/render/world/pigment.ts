@@ -268,8 +268,13 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           }
         #endif
         ${iceWash}
-        #ifdef GORGE
+        #if defined(GORGE) || defined(CANE_FLOOR)
           uniform bool inkPass;
+        #endif
+        #ifdef CANE_FLOOR
+          uniform vec4 caneBounds;
+        #endif
+        #ifdef GORGE
           uniform vec3 gorge;
         #endif
         #ifdef TOLL
@@ -1118,6 +1123,12 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           paperInk=mix(paperInk,powder,depth);
           #if defined(CANE_FLOOR) && defined(WALKING_PATHS) && defined(TERRAIN)
             paperInk*=1.-vec3(.53,.43,.31)*track.a*(.94+.35*grain);
+            // At grazing angles a shallow fold in the snow can outline the
+            // whole bank. Lift the nib on level powder, not rock or actors.
+            if(inkPass) {
+              vec2 inset=min(p.xz-caneBounds.xy,caneBounds.zw-p.xz);
+              nib*=1.-snow*smoothstep(.90,.97,plane.y)*smoothstep(0.,3.,min(inset.x,inset.y));
+            }
           #endif
           #if defined(DRIFT_LEDGE) && !defined(TERRAIN)
             if (finish < -3.5) {

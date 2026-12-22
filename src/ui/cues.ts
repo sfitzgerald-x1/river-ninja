@@ -1,5 +1,6 @@
 import type { AbilityId, AnimState, ControlCue as CoreCue, GameEvents, HudView } from '../core/contract';
 import type { EventBus } from '../core/events';
+import { onlySilentTells, silent } from '../render/vfx/whiteAmbush';
 
 // Remain exhaustive on both sides of the staged core affordance rollout.
 export type ControlCue = CoreCue | AbilityId | 'shrine' | 'heavy' | 'launcher';
@@ -118,8 +119,9 @@ export class CueQueue {
         if (e.attackerId === this.player && this.arrows.delete(e.targetId)) this.used('cutArrow');
       }),
       bus.on('assassinate', e => { if (e.attackerId === this.player) this.used(this.plunge > 0 ? 'plunge' : 'assassinate'); }),
-      bus.on('enemyTelegraph', () => { this.encounter = 7; }),
-      bus.on('awareness', e => { if (e.level === 'alert') this.encounter = 7; }),
+      // (a white ninja's ambush sets off no hint, with WHITE_AMBUSH on: "tap to dodge" would warn of it)
+      bus.on('enemyTelegraph', e => { if (!silent(e.enemyId)) this.encounter = 7; }),
+      bus.on('awareness', e => { if (e.level === 'alert' && !silent(e.enemyId)) this.encounter = 7; }),
       bus.on('lockOn', e => {
         // A non-null → non-null change can also be an automatic retarget on
         // death or despawn. Do not award switch mastery without an input signal.
@@ -142,6 +144,7 @@ export class CueQueue {
     const a = v.player;
     if (v.affordances) {
       for (const id of v.affordances) now.add(id);
+      if (now.has('dodge') && onlySilentTells()) now.delete('dodge'); // (combat offers it for any wind-up in reach)
     } else {
       // Older clients have no proximity queries. Don't suggest an enemy or a
       // climbable wall just because a player can swing a sword or jump.
