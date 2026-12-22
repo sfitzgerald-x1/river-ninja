@@ -115,6 +115,22 @@ for (const seed of SEEDS)
       expect(slots).toEqual([]);
     });
 
+    it("the finished rock face keeps clear of the houses: level ground 1.4 m round each roof", () => {
+      const near: string[] = [];
+      let least = Infinity;
+      for (const r of now.solids.filter((q) => q.leg === 4 && q.tag === 'village-roof' && q.box.min.z > 690 && q.box.max.z < 745)) {
+        const base = h((r.box.min.x + r.box.max.x) / 2, (r.box.min.z + r.box.max.z) / 2);
+        for (let x = r.box.min.x - 6; x <= r.box.max.x + 6; x += 0.5) for (let z = r.box.min.z - 6; z <= r.box.max.z + 6; z += 0.5) {
+          if (h(x, z) < base + 1.6) continue;
+          const d = Math.hypot(Math.max(r.box.min.x - x, 0, x - r.box.max.x), Math.max(r.box.min.z - z, 0, z - r.box.max.z));
+          least = Math.min(least, d);
+          if (d < 1.4) near.push(`#${r.id} ${d.toFixed(2)} m from ground at ${h(x, z).toFixed(1)} (${x.toFixed(1)}, ${z.toFixed(1)})`);
+        }
+      }
+      console.log(`STABLES seed ${seed}: the nearest rising ground to a roof is ${Number.isFinite(least) ? least.toFixed(1) : 'over 6'} m away`);
+      expect(near.slice(0, 6)).toEqual([]);
+    });
+
     it("no roof, fence or cart brings the fortress wall's top within his reach", () => {
       const wall = now.solids.filter((s) => s.tag === 'curtain' || s.tag === 'curtain-tower');
       expect(wall.length).toBeGreaterThan(0);

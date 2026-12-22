@@ -17,17 +17,24 @@ export const NORTH_LIFT = {
   /** the first raised row: the cliff's face is the one 2 m cell south of it */
   z: 658,
   /** the lift, m: one number for everything north of the line (12: in the river the edge is the lip's own bed, which must stand
-   *  8.5 m over the forest floor within 35 m of it — 64.4 m — on every seed; 10 left 6.7) */
+   *  9.5 m over the highest place he reaches within 35 m of it — up to 63.9 m — on every seed; 10 left 6.7) */
   dy: 12,
-  /** the river's sill under the lip: its bed at most this far under the water on the cliff's row */
-  sill: 0.3,
+  /** the river's sill under the lip: its bed at most this far under the water on the cliff's row (0.3 left the edge 9.41 m over
+   *  the climb's foot on seed 1; the lead's floor is 9.5: on earth, with every ability, a real player's feet got to 7.95) */
+  sill: 0.15,
   /** the cliff's EDGE (the lead's rule): at each point `over` m above the highest place a player reaches within `reach` m of its
    *  foot — higher than the raised ground where it must be, eased back to it over `back` m */
   edge: { over: 10, reach: 35, back: 16 },
   /** the rims rise ahead of the line, over `z0` … the line, wherever they stand well over the floor: no step on the skyline */
   rim: { z0: 598, lo: 82, hi: 96 },
-  /** THE EAST BANK's FOOT: from x0 the bank's own 27–50° slope is a face, so the highest ground beside the cliff is the floor */
-  eastFoot: { x0: 112, z0: 544, k: 3, over: 10 },
+  /** THE EAST BANK's FOOT: from x0 the bank's own 27–50° slope is a face, so the highest ground beside the cliff is the floor.
+   *  Sheer (k) for `over` m, then on up at `on` (54°, past the 50.7° he stands on) until the hillside itself is higher: NO SHELF.
+   *  (It ended in a flat one, 10 m wide, up to z 656: seed 6's natural hill at (106, 71, 544) led onto it and over the cliff, and
+   *  a player who fell in there took 38 s to leave) */
+  eastFoot: { x0: 112, z0: 542, k: 3, over: 12, on: 1.4, x1: 144 },
+  /** THE HILL AT ITS SOUTH END: seed 6 has a natural one, 71 m at (106, 544), right against that face: he scrambled 13 m up beside
+   *  it (the movement audit; it led nowhere). Cut down to the forest's floor on any seed that has one */
+  hill: { x0: 86, x1: 112, z0: 542, z1: 556, y: 64.5 },
   /** THE WEST END, closed twice (the hop flood on 60fac2dd: from the ledges south of the forest up the natural hillside at the
    *  stair's south-west corner, onto the west wall's flat top at 80 m, north along it and over the line with Phase).
    *  corner: the hillside is a face from x0 west, over rows z0 … z1 (the west foot's own face begins at 562);
@@ -46,7 +53,8 @@ export const NORTH_LIFT = {
 } as const as {
   on: boolean; z: number; dy: number; sill: number;
   edge: { over: number; reach: number; back: number }; rim: { z0: number; lo: number; hi: number };
-  eastFoot: { x0: number; z0: number; k: number; over: number };
+  eastFoot: { x0: number; z0: number; k: number; over: number; on: number; x1: number };
+  hill: { x0: number; x1: number; z0: number; z1: number; y: number };
   westEnd: { corner: { x0: number; x1: number; z0: number; z1: number; k: number; top: number }; rib: { x0: number; x1: number; z0: number; k: number; over: number } }; climb: { x0: number; x1: number; z0: number; z1: number; flank: { within: number; over: number; x0: number }; wall: { x0: number; z1: number; z2: number } }; river: { x0: number; x1: number };
   banks: { y: number; x: number[]; z: number[][] };
 };
@@ -125,12 +133,14 @@ export function northLift(level: Level, parts?: { legs: unknown[] } | null, rec?
     for (let c = 0; c < C; c++) H[r * C + c] += z >= L - 1e-6 ? D : rimLift(z, H[r * C + c]);
   }
   // (2) THE EAST BANK's FOOT, south of the line
+  for (let r = row(N.hill.z0); r <= row(N.hill.z1); r++) for (let c = col(N.hill.x0); c <= col(N.hill.x1); c++) H[r * C + c] = Math.min(H[r * C + c], N.hill.y);
   {
     const E = N.eastFoot;
     for (let r = row(E.z0); r < rL; r++) {
       const foot = H[r * C + col(E.x0)];
-      for (let c = col(E.x0) + 1; X(c) <= 136; c++) {
-        const h = Math.min(foot + E.k * (X(c) - E.x0), foot + E.over + 2);
+      for (let c = col(E.x0) + 1; X(c) <= E.x1; c++) {
+        const d = X(c) - E.x0;
+        const h = foot + Math.min(E.k * d, E.over + E.on * (d - E.over / E.k));
         if (h > H[r * C + c]) H[r * C + c] = h;
       }
     }
@@ -320,7 +330,7 @@ export function northLift(level: Level, parts?: { legs: unknown[] } | null, rec?
   level.bounds.max.y += D;
 
   // (8) WHAT STOOD ON GROUND THIS STEP SHAPED (the face, the edge, the climb): trunks, rocks and decor go; nothing on the face
-  const shaped = new Set(edited.filter((i) => X(i % C) > N.westEnd.rib.x1 - 2 && X(i % C) < 138));
+  const shaped = new Set(edited.filter((i) => X(i % C) > N.westEnd.rib.x1 - 2 && X(i % C) < N.eastFoot.x1 + 2));
   const on = (x: number, z: number) => {
     const c = Math.floor((x - t.originX) / cs);
     const r = Math.floor((z - t.originZ) / cs);
