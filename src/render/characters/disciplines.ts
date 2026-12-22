@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { CharacterView, GameEvents } from '../../core/contract';
 import { smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
+import { Cleaver } from './cleaver';
 import type { Rig } from './pose';
 import { masterPointZ, masterScale } from './dimensions';
 import { stroke, sweepBearing, swing } from './strikes';
@@ -25,6 +26,7 @@ export const masterBlade = masterPointZ * masterGripScale;
 // bosses' pose language. Only move bones and props here: never the motor,
 // actor root, portal position or levitation height.
 export class Disciplines {
+  private cleaver?: Cleaver;
   // Last displayed draw coordinates, frozen at recovery entry. A wall
   // can end a dash anywhere along its arc, including before contact.
   private stowed = 0;
@@ -343,7 +345,10 @@ export class Disciplines {
     this.point.set(0.25 + 0.46 * Math.sin(Math.PI * s), 1.18 - 0.34 * s, 0.28 - 0.59 * s + relax * 0.54);
     contacts.solve(handL, this.point, false, this.pole.set(1, -0.45, -0.4));
   }
-  pose(v: CharacterView, rig: Rig, contacts: Contacts, k: number, twoHanded = false) {
+  resetCleaver() {
+    this.cleaver?.reset();
+  }
+  pose(v: CharacterView, rig: Rig, contacts: Contacts, k: number, twoHanded = false, dt = 0, time?: number) {
     if (stroke(v.anim)) return this.technique(v, rig, contacts);
     const { handR, handL, sword, offhand, footL, footR } = rig.parts;
     const a = v.anim,
@@ -555,6 +560,7 @@ export class Disciplines {
         const take = smoothstep(0.39, 0.93, p);
         this.hold(handR, sword, 0.645 + 0.075 * take, -0.717, -0.418 * take, 0.74 - 0.1 * take, 0.56 * take, grip);
       }
+      (this.cleaver ??= new Cleaver()).pose(v, sword.matrixWorld, dt, time);
     } else if (a === 'levitate' || a === 'cast') {
       // New casts publish a phase clock, independent of velocity, bolt
       // count and even whether a slow display saw the start of the move.
