@@ -5355,6 +5355,85 @@ describe('3D character renderer', () => {
     expect(scene.children).toHaveLength(0);
   });
 
+  it('paints only the Hidden player and keeps the five existing layers through Phase and cover changes', async () => {
+    const scene = new T.Scene(), renderer = new InkCharacterRenderer();
+    renderer.init(scene);
+    await renderer.ready;
+    const v = { ...hero(), hidden: true };
+    const enemy: CharacterView = { ...v, kind: 'ninja', id: 9, ninjaClass: 'phantom', snowAssassin: true };
+    let t = 0;
+    const sample = (change: Partial<CharacterView>, dt = FIXED_DT, advance = dt) => {
+      renderer.sync([{ ...v, ...change }, enemy], dt, (t += advance));
+      const player = renderer['actors'].get(v.id)!;
+      const snow = renderer['actors'].get(enemy.id)!;
+      expect(snow.scarf!.mesh.material.uniforms.stealth.value).toBe(0);
+      return player.scarf!.mesh.material.uniforms;
+    };
+    try {
+      const { stealth: ink, fade, ghost } = sample({}, 0.15);
+      expect(ink.value).toBe(1);
+      const layers: T.Mesh[] = [];
+      scene.traverseVisible((o) => {
+        if (o instanceof T.Mesh && o.material.uniforms?.stealth === ink) layers.push(o);
+      });
+      expect(layers).toHaveLength(5);
+      // The scarf's effective pixel coverage is ordered coverage times
+      // source alpha. It must not dip towards 48% as Phase wears off.
+      sample({ phased: true, presence: 0.25 });
+      expect(ink.value).toBe(0);
+      let covered = 0.34;
+      for (let i = 1; i <= 12; i++) {
+        sample({});
+        expect(ink.value).toBeCloseTo(Math.min(1, i / 9));
+        const next = fade.value * (1 - 0.66 * ghost.value);
+        expect(next).toBeGreaterThanOrEqual(covered - 1e-6);
+        expect(next - covered).toBeLessThan(0.09);
+        covered = next;
+      }
+      expect(covered).toBeCloseTo(1);
+      sample({ hidden: false }, 0.075);
+      expect(ink.value).toBeCloseTo(0.5);
+      sample({});
+      expect(ink.value).toBeCloseTo(0.5 + 1 / 9);
+
+      // The terminal spawn step omits presence. Even a second render of
+      // that step must stay unpainted, whether or not cover follows.
+      for (const hidden of [false, true]) {
+        // On respawn the previous body was solid. A double sim step can
+        // skip zero entirely, so the renderer sees an apparent blink.
+        sample({ anim: 'dead', hidden: false });
+        for (const presence of [hidden ? 0 : 0.045, 0.45, 0.95, undefined]) {
+          sample({ presence });
+          expect(ink.value).toBe(0);
+          expect(scene.getObjectByName('player')!.visible).toBe(presence !== 0);
+        }
+        sample({}, FIXED_DT / 2, 0);
+        expect(ink.value).toBe(0);
+        for (let i = 1; i <= 9; i++) {
+          sample({ hidden });
+          expect(ink.value).toBeCloseTo(hidden ? i / 9 : 0);
+          expect(fade.value).toBeCloseTo(hidden ? 0.48 + 0.52 * i / 9 : 1);
+        }
+      }
+
+      // Berserk wins immediately, including main's normal Hidden mask.
+      for (const hidden of [true, false, true]) {
+        sample({ hidden, berserk: true, invulnerable: true });
+        expect(ink.value).toBe(0);
+        expect(fade.value).toBe(hidden ? 0.48 : 1);
+      }
+      // Leave two frames into the handover. Dye reverses to zero in two
+      // more frames, but pixel recovery must continue for all nine.
+      for (let i = 1; i <= 10; i++) {
+        expect(sample({ hidden: i <= 2 }).stealth).toBe(ink);
+        expect(ink.value).toBeCloseTo(Math.max(0, Math.min(i, 4 - i)) / 9);
+        expect(fade.value).toBeCloseTo(Math.min(1, 0.48 + 0.52 * i / 9));
+      }
+      for (const mesh of layers) expect(mesh.visible && mesh.parent !== null).toBe(true);
+    } finally {
+      renderer.dispose();
+    }
+  });
   it.each(['first frame', 'from full presence'])(
     'holds Phase without a portal (%s), then fades back in 200 ms',
     async (entry) => {
@@ -5397,7 +5476,7 @@ describe('3D character renderer', () => {
       expect(fade.value).toBeCloseTo(0.83);
       v.hidden = true;
       renderer.sync([v], 0.1, 0.3);
-      expect(fade.value).toBe(0.48);
+      expect(fade.value).toBe(1); // recover the dodge stipple while entering cover
       expect(ghost.value).toBe(0);
       expect(ribbons.visible).toBe(false);
       for (const m of layers) expect(!m.transparent && m.depthWrite).toBe(true);
