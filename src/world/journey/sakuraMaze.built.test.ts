@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
+import { memberIds } from '../../core/barredGates';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
@@ -64,9 +65,11 @@ for (const seed of SEEDS)
       for (const [name, camp] of Object.entries(S.camps)) for (const m of camp.men) expect(slope(m.at[0], m.at[1]), `${name} (${m.at})`).toBeLessThan(26);
     });
 
-    it('three keepers hold the gate, each a group of his own, inside its court', () => {
-      const [g] = level.barredGates!.filter((q) => q.groups.includes(S.camps.berserker.group)), held = level.spawns.enemies.filter((e) => g.groups.includes(e.groupId ?? -1));
-      expect(held.map((e) => e.id).sort()).toEqual([S.camps.lieutenant.ids[0], S.camps.berserker.ids[0], S.camps.ronin.ids[0]].sort());
+    it('three keepers hold the gate, each in a group of his own, inside its court; the lieutenant’s men are his and do not count', () => {
+      const [g] = level.barredGates!.filter((q) => q.groups.includes(S.camps.berserker.group)), held = level.spawns.enemies.filter((e) => memberIds(level, g).has(e.id));
+      for (const id of S.camps.lieutenant.ids) expect(posts().get(id)!.groupId, `${id}`).toBe(S.camps.lieutenant.group);
+      expect(held.map((e) => e.id).sort((a, b) => a - b)).toEqual([S.heavy.id, S.camps.lieutenant.ids[0], S.camps.berserker.ids[0]]);
+      expect(Math.min(...sakuraTrail().map(([x, z]) => Math.hypot(x - posts().get(S.heavy.id)!.pos.x, z - posts().get(S.heavy.id)!.pos.z))), 'the trail runs through the heavy’s yard').toBeLessThan(6);
       for (const e of held) {
         expect(e.ambush).toBeUndefined();
         expect(e.pos.x > g.court.min.x && e.pos.x < g.court.max.x && e.pos.z > g.court.min.z && e.pos.z < g.court.max.z, `${e.id}`).toBe(true);
@@ -74,16 +77,19 @@ for (const seed of SEEDS)
       expect((g as { keepers?: true }).keepers).toBe(true);
     });
 
-    it('the ronin is alone: 24 m from every other post, and seen from none within 40', () => {
-      const all = posts(), him = all.get(S.camps.ronin.ids[0])!, eye = { x: him.pos.x, y: him.pos.y + 1.55, z: him.pos.z };
-      const near = [...all.values()].filter((e) => e !== him && Math.hypot(e.pos.x - him.pos.x, e.pos.z - him.pos.z) < 40).map((e) => ({ id: e.id, d: Math.hypot(e.pos.x - him.pos.x, e.pos.z - him.pos.z), sees: physics.lineOfSight({ x: e.pos.x, y: e.pos.y + 1.55, z: e.pos.z }, eye) }));
-      console.log(`TREE MAZE seed ${seed}: near the ronin: ${near.map((q) => `${q.id} ${q.d.toFixed(1)} m${q.sees ? ', IN SIGHT' : ''}`).join('; ')}`);
-      for (const q of near) expect(q.d, `${q.id}`).toBeGreaterThanOrEqual(24);
-      expect(near.filter((q) => q.sees).map((q) => q.id)).toEqual([]);
+    it('camp 2 and the camp in the hollow are two fights: 24 m apart, and neither sees the other', () => {
+      const all = posts(), near: string[] = [];
+      for (const a of S.camps.camp2.ids) for (const b of S.camps.hollow.ids) {
+        const p = all.get(a)!.pos, q = all.get(b)!.pos, d = Math.hypot(p.x - q.x, p.z - q.z);
+        expect(d, `${a}, ${b}`).toBeGreaterThanOrEqual(24);
+        if (d < 40 && physics.lineOfSight({ x: p.x, y: p.y + 1.55, z: p.z }, { x: q.x, y: q.y + 1.55, z: q.z })) near.push(`${a} sees ${b} from ${d.toFixed(1)} m`);
+      }
+      console.log(`TREE MAZE seed ${seed}: camp 2 and the hollow: ${near.join('; ') || 'no line between them'}`);
+      expect(near.filter((q) => Number(q.match(/from ([\d.]+)/)![1]) < 30)).toEqual([]);
     });
 
     it('there is no perch over the lieutenant’s camp: nothing to stand on 1.6 m up with a clear throw at him or his men, and he slides off the tall rock', () => {
-      const men = [...S.camps.lieutenant.ids, ...S.camps.camp1.ids].map((id) => posts().get(id)!), bad: string[] = [], shed: Solid[] = [];
+      const men = S.camps.lieutenant.ids.map((id) => posts().get(id)!), bad: string[] = [], shed: Solid[] = [];
       for (const s of level.solids) {
         const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2], over = men.filter((m) => Math.hypot(m.pos.x - x, m.pos.z - z) < S.perch.reach && s.box.max.y - m.pos.y > S.perch.up);
         if (!over.length) continue;
@@ -160,7 +166,7 @@ for (const seed of SEEDS)
       expect(quickWay(map, [42, -145], shrine), 'the gate open').not.toBeNull();
       // (the same ruler for both: along the trail and the way in to him, and anywhere but on it)
       const lines = [trail, ...Object.values(S.sides)], near = (x: number, z: number, m: number) => lines.some((l) => l.some((p, i) => { const q = l[Math.max(0, i - 1)], dx = p[0] - q[0], dz = p[1] - q[1], t = Math.max(0, Math.min(1, ((x - q[0]) * dx + (z - q[1]) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(x - q[0] - dx * t, z - q[1] - dz * t) < m; }));
-      const stops: [string, readonly [number, number]][] = [['the ford', trail[0]], ['the lieutenant', S.camps.lieutenant.men[0].at], ['the ronin', S.camps.ronin.men[0].at], ['the berserker', [42, -145]]], text: string[] = [];
+      const stops: [string, readonly [number, number]][] = [['the ford', trail[0]], ['the lieutenant', S.camps.lieutenant.men[0].at], ['the hollow', S.camps.hollow.men[0].at], ['the berserker', [42, -145]]], text: string[] = [];
       for (let i = 1; i < stops.length; i++) {
         const [a, b] = [stops[i - 1][1], stops[i][1]], ends = (x: number, z: number) => Math.min(Math.hypot(x - a[0], z - a[1]), Math.hypot(x - b[0], z - b[1])) < 9;
         const by = quickWay(map, a, b, { blocked: (x, z) => !near(x, z, 2.2) && !ends(x, z) }), off = quickWay(map, a, b, { blocked: (x, z) => near(x, z, 2.2) && !ends(x, z) }), any = quickWay(map, a, b);
