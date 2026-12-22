@@ -994,7 +994,9 @@ export class WandererActor implements EnemyActor {
       return;
     }
     // his next attack is not due, or he waits for the player to have him in sight: on guard, on light feet
-    if (level && !this.answer && d < W.draw.maxRange && (this.decideIn > 0 || holdForDraw)) {
+    // (or he is close, and the player looks elsewhere: he works round into his sight instead of cutting him in the back)
+    const unseen = d <= W.draw.minRange && !this.wholeInView(ctx, false);
+    if (level && d < W.draw.maxRange && ((!this.answer && (this.decideIn > 0 || holdForDraw)) || unseen)) {
       this.lightFeet(ctx, at, d);
       return;
     }
@@ -1320,7 +1322,7 @@ export class WandererActor implements EnemyActor {
   }
   /** THE WARNING MUST BE SEEN (the lead's rule: a blade cannot be read from behind the camera, as a lane could): his whole figure is
    *  on the player's screen, nothing solid before it. The game's own camera, as published with this step's input. */
-  private wholeInView(ctx: SimContext): boolean {
+  private wholeInView(ctx: SimContext, feet = true): boolean {
     const p = ctx.player;
     if (!p) return false;
     const i = ctx.input as typeof ctx.input & { fovY?: number };
@@ -1334,7 +1336,9 @@ export class WandererActor implements EnemyActor {
     const u = { x: -f.x * (f.y / flat), y: flat, z: -f.z * (f.y / flat) };
     const tanY = Math.tan((i.fovY ?? Math.PI / 3) / 2) * 0.97;
     const tanX = Math.tan((i.fovY ?? Math.PI / 3) / 2) * (16 / 9) * 0.97;
+    // (`feet` false, for the close cut: with his back to a wall the player's camera is pushed in and never shows them)
     for (const [side, h] of [[0, 0.15], [0, CHEST], [0, H], [R, CHEST], [-R, CHEST]]) {
+      if (!feet && h === 0.15) continue;
       const q = { x: this.pos.x + r.x * side, y: this.pos.y + h, z: this.pos.z + r.z * side };
       const dx = q.x - eye.x;
       const dy = q.y - eye.y;
@@ -1529,7 +1533,8 @@ export class WandererActor implements EnemyActor {
   }
   private choose(ctx: SimContext, at: Vec3, d: number, partners: WandererActor[]): 'draw' | 'cut' | null {
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: at.x, y: at.y + 1, z: at.z })) return null;
-    if (d <= W.cut.start) return 'cut';
+    // NO ATTACK BEGINS UNSEEN (the captain's rule, the user: his sword is the warning), the close cut included
+    if (d <= W.cut.start) return this.wholeInView(ctx, false) ? 'cut' : null;
     if (this.answer || !this.seen || d < W.draw.minRange || d > W.draw.maxRange || this.drawsInARow >= 3) return null;
     const lane = this.laneTo(ctx, at);
     if (!lane || !this.wholeInView(ctx)) return null;

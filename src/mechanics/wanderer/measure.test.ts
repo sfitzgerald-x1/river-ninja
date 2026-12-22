@@ -190,3 +190,47 @@ describe.runIf(!!env.RONIN_FURY)('the player is berserk', () => {
     expect(over).toEqual([]);
   }, 3_600_000);
 });
+
+/** A player who runs away (the lead's rows): RONIN_RUN=<fights a row>. */
+describe.runIf(!!env.RONIN_RUN)('a player who runs away', () => {
+  it('running does not pay: not both quicker and cheaper than reading him, with no powers and with both', () => {
+    const n = Number(env.RONIN_RUN);
+    const med = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+    const row = (name: string, o: Partial<FightOptions>) => {
+      const r = rows({ scene: 'alone', hearts: 6, who: 'reader', hp: 110, slash: 1, ...o }, n);
+      const won = r.filter((x) => x.won).map((x) => x.time);
+      console.log(`RUN ${name.padEnd(46)} won ${won.length} (${won.length ? med(won).toFixed(1) : '-'} s) died ${r.filter((x) => x.died).length} of ${n} · lost ${med(r.map((x) => x.lost))} (mean ${(r.reduce((a, x) => a + x.lost, 0) / n).toFixed(1)}, worst ${Math.max(...r.map((x) => x.lost))}) · by draw ${(r.reduce((a, x) => a + x.drawHits, 0) / n).toFixed(1)} shuriken ${(r.reduce((a, x) => a + x.thrownHits, 0) / n).toFixed(1)}`);
+      return { time: won.length ? med(won) : Infinity, lost: med(r.map((x) => x.lost)) };
+    };
+    row('keeps running, 7 s', { who: 'runner', seconds: 7 });
+    row('keeps sprinting, 5 s', { who: 'sprinter', seconds: 5 });
+    for (const powers of [[], TWO] as AbilityId[][]) {
+      const use = powers.length ? { powers, berserk: 'opening' as const, fire: 'opening' as const } : {};
+      const t = powers.length ? 'both powers' : 'no powers';
+      const ref = row(`reads him, ${t}`, use);
+      const run = row(`runs, turns, punishes his arrival, ${t}`, { ...use, who: 'turner' });
+      expect(run.time < ref.time && run.lost < ref.lost, t).toBe(false);
+    }
+  }, 3_600_000);
+});
+
+/** The sakura maze: 4 hearts, 3 shurikens, no power. RONIN_SAKURA=<fights a row>. */
+describe.runIf(!!env.RONIN_SAKURA)('the keeper of the sakura gate', () => {
+  it('4 hearts, 3 shurikens, no power: a reader never dies, one who only cuts and dodges at most 3 times in 60', () => {
+    const n = Number(env.RONIN_SAKURA);
+    const med = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+    const mean = (xs: number[]) => (xs.reduce((a, x) => a + x, 0) / xs.length).toFixed(1);
+    const died: Partial<Record<FightOptions['who'], number>> = {};
+    for (const who of ['reader', 'lights', 'heavies', 'never', 'masher'] as const) {
+      const r = rows({ scene: 'alone', hearts: 4, shurikens: 3, who, hp: 110, slash: 1, seconds: who === 'masher' ? 30 : 90 }, n);
+      const won = r.filter((x) => x.won).map((x) => x.time);
+      const lost = r.map((x) => x.lost);
+      const left = r.map((x) => x.left);
+      died[who] = r.filter((x) => x.died).length;
+      console.log(`SAKURA ${who.padEnd(8)} won ${won.length} of ${n} (median ${won.length ? med(won).toFixed(1) : '-'} s) · deaths ${died[who]} · hearts lost median ${med(lost)}, mean ${mean(lost)}, worst ${Math.max(...lost)} · hearts left median ${med(left)}, mean ${mean(left)}, least ${Math.min(...left)}`);
+    }
+    Object.assign(WANDERER_ROW, restore);
+    expect.soft(died.reader, 'reader').toBe(0);
+    expect.soft(died.lights, 'lights').toBeLessThanOrEqual(Math.floor((3 * n) / 60));
+  }, 3_600_000);
+});
