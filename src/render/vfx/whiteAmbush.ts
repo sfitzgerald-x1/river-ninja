@@ -1,7 +1,7 @@
 // THE WHITE NINJAS ARE A TRUE AMBUSH (the user: "the white ninjas should not show their line of sight/attacking region. I
 // want it to be a true ambush"; everywhere: the forest, the road ambushes and the palace). A SWITCH, OFF BY DEFAULT until he
 // has seen what it costs him. ON: no drawn warning of theirs: no cut outline, edge fan, arrival spot, rift, eye or arrow, no
-// glint or alert mark over them, no edge chevron, no chain, no throw mark, and no fight hint set off by them.
+// glint or alert mark over them, no edge chevron, no throw mark, and no fight hint set off by them.
 // What belongs to the ninja stays: its puff of ink as it arrives, its body, its wind-up, its blade. Every other enemy keeps its warnings; so do the
 // ghosts of the Hollow Ronin's fight and any echo a boss summons, although they share the class.
 import type { CharacterView } from '../../core/contract';

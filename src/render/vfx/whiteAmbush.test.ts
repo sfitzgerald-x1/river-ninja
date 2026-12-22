@@ -43,7 +43,7 @@ function strike(kind: Kind, z: number, on: boolean | ((frame: number) => boolean
       bus.emit('awareness', { enemyId: 5, level: 'alert', pos: at } as GameEvents['awareness']);
       bus.emit('teleport', { actorId: 5, phase: 'appear', from: at, to: at, duration: 0.5 });
       bus.emit('enemyTelegraph', { enemyId: 5, pos: at, kind: 'leap', duration: 0.8 });
-      bus.emit('groundTell', { ownerId: 5, kind: 'fireLine', a: v3(-3, 0, -8), b: v3(3, 0, -8), halfWidth: 0.3, hurtHeight: 0.7, duration: 1.05, dangerStart: 0.8, tellId: 1, litEvent: true, startTime: t } as GameEvents['groundTell']);
+      bus.emit('groundTell', { ownerId: 5, kind: 'chain', a: v3(-3, 0, -8), b: v3(3, 0, -8), halfWidth: 0.3, hurtHeight: 0.7, duration: 1.05, dangerStart: 0.8, tellId: 1, litEvent: true, startTime: t } as GameEvents['groundTell']);
     }
     vfx.update(1 / 60, [him, it], t);
     calls = 0; vfx.drawScreen(ctx, 960, 540, t, project);
