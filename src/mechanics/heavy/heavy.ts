@@ -27,7 +27,7 @@ import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyA
 import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
-import { canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
+import { canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting, walkerSpeed } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { planCovers, RunLedger, RUN_LEDGER_STATS } from '../boss/shared/runledger';
 import { yawToward } from '../shared/targeting';
@@ -1372,7 +1372,7 @@ export class HeavyActor implements EnemyActor {
   // ---------------------------------------------------------------- on foot (guard / investigate / search / return)
   private moveTo(ctx: SimContext, goal: Vec3, arrive: number): SteerResult {
     this.moveGoal = { x: goal.x, z: goal.z, t: ctx.time };
-    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, (this.fightPace ? HEAVY_V2.walkSpeed : HEAVY.walkSpeed) * this.variance.speed, arrive, ctx.dt);
+    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, walkerSpeed(ctx, this.pos, (this.fightPace ? HEAVY_V2.walkSpeed : HEAVY.walkSpeed) * this.variance.speed), arrive, ctx.dt);
     this.fightPace = false;
     this.wish = { ...this.steer.wish };
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
@@ -2143,7 +2143,7 @@ export class HeavyActor implements EnemyActor {
       if (this.holdTight) {
         // a short retreat whose straight ROUTE is already validated (routeOk): walk straight at it — the steering's
         // look-ahead would shy away from the wall just behind the point
-        const sp = Math.min(HEAVY.walkSpeed * this.variance.speed, gd / 0.25);
+        const sp = Math.min(walkerSpeed(ctx, this.pos, HEAVY.walkSpeed * this.variance.speed), gd / 0.25);
         this.wish = { x: ((this.holdGoal.x - this.pos.x) / gd) * sp, z: ((this.holdGoal.z - this.pos.z) / gd) * sp };
       } else this.moveTo(ctx, this.holdGoal, 0.4);
     }

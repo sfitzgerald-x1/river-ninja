@@ -270,8 +270,8 @@ export interface Zone {
    *  launch for their whole length, without changing timing or protection. A Phase step begun at
    *  positive depth uses the depth-blended distance and the dense cooldown. Vertical motion, knockback,
    *  and mantles, vaults, ledge moves and climbs are unchanged.
-   *  A stealth assassination's snap to its victim is also exempt: it may move the player up to its
-   *  normal reach (1.3 m) in one step at any depth, because it requires a living, unaware enemy within
+   *  A stealth assassination's snap to its victim is also exempt: it may move the player its
+   *  normal assassination reach in one step at any depth, because it requires a living, unaware enemy within
    *  that reach; on the same terms so are a drop assassination's plunge onto an unaware enemy and a
    *  finisher's lunge to an enemy opened for it; his speed after the kill is limited as before.
    *  Every other rule that keys on dense growth (walking enemies' speed, perception) uses this same depth. */
