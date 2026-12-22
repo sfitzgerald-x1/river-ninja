@@ -76,6 +76,12 @@ export interface Closure {
   runLines: { axis: 'x' | 'z'; n: 1 | -1; p: number; a0: number; a1: number; top: number; ids: number[] }[];
   /** The relay chain that reached node i (start first): "(x, y, z) tag" strings. */
   chain(i: number): string[];
+  /** The same way, whole, as nodes: from its start to node i. */
+  route(i: number): CNode[];
+  /** With `within` only: EVERY reached place on the near side with a legal hop — by air, or off a wall run — to a place that is not
+   *  on it (by index, ascending). The search never leaves the near side, and each place is judged for itself: neither which
+   *  place was found first nor how many share a landing changes the list (Sol on #481). Empty without `within`. */
+  crossings: number[];
   /** Reached nodes within a rect (x/z). */
   reachedIn(r: Rect): CNode[];
   /** Nodes (reached or not) within r m of (x, z), by index. */
@@ -131,7 +137,9 @@ export function gapEdge(S: { x: number; z: number }, T: { x: number; z: number; 
 export const CLOSURE_OPTS: { trunkTopsStandable: boolean; phase: 'auto' | 'never' | 'always'; crouch: boolean } = { trunkTopsStandable: false, phase: 'auto', crouch: true };
 /** the body's height ON THE GROUND (m over the feet): crouched, or the parent's standing allowance with `crouch` off */
 const groundBody = (standing: number) => (CLOSURE_OPTS.crouch ? CROUCH_HEIGHT : standing);
-export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: number; y: number }[], extra: Box3[] = []): Closure {
+/** `within` (the order check's second look): the near side of a line — the search stays on it and lists every hop over it
+ *  (`Closure.crossings`). Absent: the search as it always was. */
+export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: number; y: number }[], extra: Box3[] = [], within?: (n: { x: number; y: number; z: number }) => boolean): Closure {
   const solids: Solid[] = [...level.solids, ...extra.map((b, i) => ({ id: 96000 + i, box: b, material: 'wood' as const, tag: 'door' }))];
   const phys = new PhysicsWorld({ ...level, solids });
   const nx = Math.ceil((dom.x1 - dom.x0) / C);
@@ -200,12 +208,29 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
   }
   const reached = new Uint8Array(nodes.length);
   const parent = new Int32Array(nodes.length).fill(-1);
+  // (`within`: the places past the line, how many stand in each cell's south-west rectangle — any box counted at once)
+  const past = within ? Uint8Array.from(nodes, (n) => (within(n) ? 0 : 1)) : null;
+  const crossed = new Set<number>();
+  const pastIn = past ? new Int32Array((nx + 1) * (nz + 1)) : null;
+  if (past && pastIn)
+    for (let r = 0; r < nz; r++) for (let c = 0; c < nx; c++) {
+      let q = 0;
+      for (const j of cell[r * nx + c]) q += past[j];
+      pastIn[(r + 1) * (nx + 1) + c + 1] = q + pastIn[r * (nx + 1) + c + 1] + pastIn[(r + 1) * (nx + 1) + c] - pastIn[r * (nx + 1) + c];
+    }
+  const pastNear = (x: number, z: number, r: number): boolean => {
+    if (!pastIn) return false;
+    const cl = (v: number, m: number) => Math.max(0, Math.min(m, v));
+    const [c0, c1] = [cl(Math.floor((x - r - dom.x0) / C), nx), cl(Math.ceil((x + r - dom.x0) / C), nx)];
+    const [r0, r1] = [cl(Math.floor((z - r - dom.z0) / C), nz), cl(Math.ceil((z + r - dom.z0) / C), nz)];
+    return pastIn[r1 * (nx + 1) + c1] - pastIn[r0 * (nx + 1) + c1] - pastIn[r1 * (nx + 1) + c0] + pastIn[r0 * (nx + 1) + c0] > 0;
+  };
   const queue: number[] = [];
   for (const st of starts) {
     const k = idx(st.x, st.z);
     if (k < 0 || !cell[k].length) continue;
     const i = cell[k].reduce((b, j) => (Math.abs(nodes[j].y - st.y) < Math.abs(nodes[b].y - st.y) ? j : b));
-    if (!reached[i]) {
+    if (!reached[i] && !past?.[i]) {
       reached[i] = 1;
       queue.push(i);
     }
@@ -466,7 +491,9 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     if (!phys.isFree(box3(P0.x - 0.25, u.y + 0.1, P0.z - 0.25, P0.x + 0.25, u.y + 1.6, P0.z + 0.25))) return;
     if (!clear(u, { x: P0.x, z: P0.z, y: u.y, solid: null } as CNode, 1.5)) return;
     const key = `${li}|${Math.round(u.y * 2)}|${Math.round(start)}`;
-    if (wallSeen.has(key)) return;
+    // (one run is looked at once, from the first place that makes it; near the line each place is judged for its own hops over it)
+    const again = wallSeen.has(key);
+    if (again && (crossed.has(ui) || !pastNear(P0.x, P0.z, WR.run.sprint.length.max + WRAD + 2))) return;
     wallSeen.add(key);
     // (the arc from the run is tested against EVERY solid, the face's own included: a jump off a door's end must not pass
     // through the door)
@@ -498,6 +525,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
         for (let cc = c0; cc <= c1; cc++)
           for (const vi of cell[rr * nx + cc]) {
             if (reached[vi]) continue;
+            if (past && (past[vi] ? crossed.has(ui) : again)) continue;
             const v = nodes[vi];
             if (v.y - u.y > REACH.up) continue;
             if (!v.solid && v.y > feet + 1) continue;
@@ -523,6 +551,10 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
               }
             }
             if (!ok) continue;
+            if (past?.[vi]) {
+              crossed.add(ui);
+              continue;
+            }
             reached[vi] = 1;
             parent[vi] = ui;
             wall[vi] = li + 1;
@@ -548,6 +580,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
         if (dc * dc + dr * dr > R * R) continue;
         for (const vi of cell[rr * nx + cc]) {
           if (reached[vi]) continue;
+          if (past?.[vi] && crossed.has(ui)) continue;
           const v = nodes[vi];
           const h = Math.hypot(v.x - u.x, v.z - u.z);
           const dy = v.y - u.y;
@@ -572,6 +605,10 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
             }
             if (!clear(u, v, Math.max(3.5, dy) + 1)) continue;
           }
+          if (past?.[vi]) {
+            crossed.add(ui);
+            continue;
+          }
           reached[vi] = 1;
           parent[vi] = ui;
           queue.push(vi);
@@ -587,7 +624,13 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     reached,
     parent,
     wall,
+    crossings: [...crossed].sort((a, b) => a - b),
     runLines: lines.map((L) => ({ axis: L.axis, n: L.n, p: L.p, a0: Math.min(...L.pieces.map((q) => q.a0)), a1: Math.max(...L.pieces.map((q) => q.a1)), top: Math.max(...L.pieces.map((q) => q.s.box.max.y)), ids: L.pieces.map((q) => q.s.id) })),
+    route(i: number) {
+      const out: CNode[] = [];
+      for (let k = i; k >= 0; k = parent[k]) out.unshift(nodes[k]);
+      return out;
+    },
     chain(i: number) {
       const out: string[] = [];
       for (let k = i; k >= 0 && out.length < 60; k = parent[k]) {
@@ -663,6 +706,15 @@ export function pathChain(layout: AscentLayout = ASCENT): { x: number; y: number
   return out;
 }
 
+/** Whether seal probes start AT their seal (the first within 8 m of its box, in height too: today's chain passed over the journey's
+ *  Empress's seal 31 m up): probes elsewhere judge nothing. */
+export function probesAtSeal(seal: Box3, probes: { x: number; y: number; z: number }[]): boolean {
+  const p = probes[0];
+  if (!p) return false;
+  const off = (v: number, lo: number, hi: number) => Math.max(lo - v, 0, v - hi);
+  return Math.hypot(off(p.x, seal.min.x, seal.max.x), off(p.y, seal.min.y, seal.max.y), off(p.z, seal.min.z, seal.max.z)) <= 8;
+}
+
 /** Arc length along the chain of the point nearest (x, z). */
 export function chainArc(chain: { x: number; z: number; s: number }[], x: number, z: number): { s: number; d: number } {
   let best = { s: 0, d: Infinity };
@@ -679,9 +731,32 @@ export function chainArc(chain: { x: number; z: number; s: number }[], x: number
   return best;
 }
 
-/** Probe points on the way on past a seal: the chain from 2 m to 40 m beyond it (x, y, z). */
-export function beyondSeal(seal: Box3): { x: number; y: number; z: number }[] {
-  const chain = pathChain();
+/**
+ * THE WALKED CHAIN OF A BUILT LEVEL: its own layout's (`buildAscent` keeps it), moved with the level where it is stretched. The seal
+ * probes read today's chain on every level: on the journey, 3 of them in the air past the Empress's seal and none at all past the
+ * Ronin's (Sol on #481, the sweep) — the order check judged only the King's seal there. A level built by nobody we know of: today's.
+ */
+type Chain = ReturnType<typeof pathChain>;
+const CHAIN_OF = new WeakMap<Level, Chain>();
+export const keepChain = (l: Level, chain: Chain): void => void CHAIN_OF.set(l, chain);
+export const chainOfLevel = (l?: Level): Chain => (l ? CHAIN_OF.get(l) : undefined) ?? pathChain();
+/** the chain moved with its level (the stretch): each point by its own z, the arc measured again */
+export function moveChain(l: Level, dz: (z: number) => number): void {
+  let s = 0;
+  const from = chainOfLevel(l);
+  const out: Chain = [];
+  for (const q of from) {
+    const p = { ...q, z: q.z + dz(q.z) };
+    const last = out[out.length - 1];
+    if (last) s += Math.hypot(p.x - last.x, p.z - last.z);
+    out.push({ ...p, s });
+  }
+  keepChain(l, out);
+}
+
+/** Probe points on the way on past a seal of `level`: its chain from 2 m to 40 m beyond it (x, y, z). */
+export function beyondSeal(seal: Box3, level?: Level): { x: number; y: number; z: number }[] {
+  const chain = chainOfLevel(level);
   const s0 = chainArc(chain, (seal.min.x + seal.max.x) / 2, (seal.min.z + seal.max.z) / 2).s;
   const out: { x: number; y: number; z: number }[] = [];
   for (let s = s0 + 2; s <= s0 + 40; s += 2)

@@ -4,6 +4,7 @@
 import type { Checkpoint, Decor, EnemySpawn, Fall, Level, LegId, LevelPath, ParkourRoute, ParkourStep, River, Solid, TerrainData, Zone } from '../../core/contract';
 import type { Box3 } from '../../core/math';
 import type { AscentLayout } from '../ascent/layout';
+import type { PostStretchJob } from '../ascent/journey';
 
 /** What a leg builder reads: the layout in the level's frame, the final terrain, the relief's lines, the ground built. */
 export interface JourneyCtx {
@@ -58,6 +59,10 @@ export interface LegStructures {
    *  every surviving enemy keeps the id and group it has when nothing is omitted (Sol's review of #428: a save's kill ids and
    *  its heart-pip credit stay on the right enemies) */
   omittedSquads?: { at: number; size: number; key: string }[];
+  /** THE STRETCH's POST PHASE (the terrain coder's hook, the lead's ruling f455a486): jobs `buildJourney` runs after
+   *  `stretchJourney`, in leg order, on the stretched level, its parts (whose `ctx.terrain` is the stretched ground) and the
+   *  stretch's record (undefined with the stretch off) — whatever lives in a strip or straddles a cut is placed there */
+  postStretch?: PostStretchJob[];
   checkpoints: Omit<Checkpoint, 'id' | 'leg'>[];
   paths: Omit<LevelPath, 'leg'>[];
   sections: NonNullable<Level['sections']>;
@@ -116,6 +121,9 @@ export interface JourneyChecks {
   /** a forest ambush OMITTED on this seed (its placement found no place under the rules, either pass): which, and why — the
    *  builder never throws for a placement; the journey's enemy count is per seed (the lead's rule) */
   forestOmitted?: { key: string; why: string }[];
+  /** F5's hides the stretch's first cut carried north of their trigger, re-placed beside it on the stretched ground (a
+   *  named move, ids kept): the carried posts → the new ones */
+  f5Stretched?: { from: { x: number; z: number }[]; to: { x: number; z: number; yaw: number }[] };
   /** which pass of the two-pass search placed each forest-loop ambush (1: the rules as built; 2: the widened fight-square test) */
   forestPlaced?: { key: string; pass: number }[];
   f3Moved?: { from: { x: number; z: number }[]; to: { x: number; z: number; yaw: number }[] };
@@ -123,6 +131,8 @@ export interface JourneyChecks {
   f3FightMoved?: { from: { x: number; z: number }; to: { x: number; z: number } };
   /** a frozen lake: walkable ice (ground), its outline (x, z), the island, the garden's and the ice's heights, the island's
    *  rise over the ice (min, max), and boxes it keeps `d` m from */
+  /** leg 3's gates' wood (LEG3.wood): what it planted round the thousand gates (trees with trunk columns; understory decor) */
+  gatesWood?: { trees: number; maples: number; pines: number; under: number; scrub: number; stepped: number; reject?: Record<string, number> };
   lake?: { outline: [number, number][]; island: { x: number; z: number; r: number; top?: number; gentle?: number }; groundY: number; iceY: number; rise: [number, number]; keepOut: { name: string; box: Box3; d: number }[] };
   /** the leg's tree species: every tree decor of ours is `kind` but the named exceptions (by tag, one tree each) */
   species?: { kind: string; exceptions: string[] };

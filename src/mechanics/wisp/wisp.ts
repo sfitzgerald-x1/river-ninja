@@ -30,7 +30,7 @@ import { TACTICS } from '../enemies/tactics';
 import { intervalAllows } from '../phantom';
 import { deliverHit, makeHit } from '../shared/damage';
 import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { isUnstandableTop } from '../shared/kinematics';
+import { isUnstandableTop, onCapAt } from '../shared/kinematics';
 import { stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
 import { emitGroundTellEnd, LIT_FLARE, padField, WEDGE_PAD } from '../boss/groundTells';
@@ -126,6 +126,7 @@ export function ghostSpotOk(ctx: SimContext, host: WispHost, p: Vec3): boolean {
   const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
   if (!Number.isFinite(g.y) || Math.abs(g.y - p.y) > 0.15) return false;
   if (isUnstandableTop(g.solid)) return false;
+  if (onCapAt(ctx.physics, p.x, g.y, p.z, WISP.radius, WISP.height)) return false; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
   const R = WISP.radius;
   // (it hovers: anything up to overStep under any part of it is passed over — only its body above that must be clear)
   const box: Box3 = { min: { x: p.x - R, y: p.y + WISP.overStep, z: p.z - R }, max: { x: p.x + R, y: p.y + WISP.height - 0.05, z: p.z + R } };

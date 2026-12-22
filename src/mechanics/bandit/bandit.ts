@@ -21,7 +21,7 @@ import { GroundPlanner, isPartial, PENDING } from './groundPath';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
+import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
 import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
@@ -181,6 +181,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   private readonly steer: Steering;
   private readonly variance: { speed: number; cooldown: number };
   private post: Vec3;
+  /** #470: where it goes if every exit off an un-standable top is blocked (its validated spawn). */
+  private readonly topHome: Vec3;
   private postYaw: number;
   private rests: boolean;
   private readonly route: Vec3[] | null;
@@ -312,6 +314,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.groupId = spawn.groupId;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
+    this.topHome = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.rests = spawn.rest === 'sit';
     this.seated = this.rests;
@@ -1056,6 +1059,8 @@ export class BanditActor implements EnemyActor, HoldMember {
    */
   private holdSupport(ctx: SimContext): boolean {
     const p = this.pos;
+    // (#470 gate C, in front of the cache — checked on every call; the cache and its key exactly as on main)
+    if (supportOnCap(ctx.physics, p.x, p.y, p.z, R, H)) return false;
     const v = ctx.physics.dynamicVersion();
     const n = ctx.level.solids.length;
     const c = this.holdAt;
@@ -1164,6 +1169,9 @@ export class BanditActor implements EnemyActor, HoldMember {
   private supportStatic = false;
   private staticSupport(ctx: SimContext): boolean {
     const p = this.pos;
+    // (#470 gate C, IN FRONT of the cache — checked on every call, the cache and its key exactly as on main: a slideTop cap
+    //  under the footprint is no support; with nothing flagged near, a broad-phase compare and on to the cached answer)
+    if (supportOnCap(ctx.physics, p.x, p.y, p.z, R, H)) return false;
     const c = this.supportAt;
     if (c && c.x === p.x && c.y === p.y && c.z === p.z) return this.supportStatic;
     const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.05, this.groundOut);
@@ -2046,9 +2054,12 @@ export class BanditActor implements EnemyActor, HoldMember {
         if (this.vaultT >= this.vaultLen - 1e-9) {
           this.pos = { ...this.vaultTo! };
           this.vaultFrom = this.vaultTo = this.vaultOrig = null;
-          this.grounded = true;
+          // (#470 gate B) landing on a slideTop cap (moved under the landing after take-off): handed off — not grounded,
+          // no `land`; the vault ends and his NOTREE shed (the shared exit, home if boxed in) takes him from the air
+          const capped = arriveOnCap(ctx.physics, this.pos.x, this.pos.y, this.pos.z, R, H);
+          this.grounded = !capped;
           this.endAction();
-          ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: 6 });
+          if (!capped) ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: 6 });
         }
         break;
       }
@@ -2198,7 +2209,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     // NOTREE (shared rule, the blade's and the player's too): a tree trunk's (or a ward's) TOP is no support — a grunt
     // that comes to rest on one (knocked, shoved, fallen) is not grounded there and slides off by the shared helper's
     // clear, safe exit; its own footing guards stand aside until it is on real ground again (topExit)
-    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) this.topExit = true;
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.topHome })) this.topExit = true;
     else if (c.grounded) this.topExit = false;
     this.grounded = c.grounded;
     if (c.grounded) this.onSolid = !!c.groundSolid;
