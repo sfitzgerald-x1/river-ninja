@@ -49,3 +49,15 @@ it('three tops within a millimetre: the player never rests over the flagged one,
     expect(capUnder(level, r.p.pos, BODY_R), `${solids.map((s) => s.id)} → ${JSON.stringify(r.p.pos)}`).toBeNull();
   }
 });
+
+it('ground level with the cap at one corner of the footprint does not make it footing (Sol: terrain 1.625 beside a cap at 1.625)', () => {
+  const level = flatLevel([{ id: 1, box: box3(0, 0, -2, 1.2, 1.625, 2), material: 'stone', slideTop: true }], [{ id: 1, kind: 'killVolume', box: box3(-60, -29, -60, 60, -15, 60) }], (x: number) => (x <= 0 ? 1.625 : 1.375));
+  level.spawns.player = { x: 0.15, y: 1.626, z: -3.5 };
+  expect(validateLevel(level)).toEqual([]);
+  const r = rig(level.spawns.player, { level: (l) => { Object.assign(l, level); } });
+  r.step({ down: ['forward', 'jump'], pressed: ['jump'] });
+  r.run(20, { down: ['forward', 'jump'] });
+  r.run(30, { down: ['jump'] });
+  r.run(240);
+  expect(capUnder(level, r.p.pos, BODY_R), JSON.stringify(r.p.pos)).toBeNull();
+});
