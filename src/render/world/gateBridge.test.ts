@@ -26,6 +26,36 @@ it('batches the stream crossing once and leaves other bridges and legacy maps al
   expect(gateBridge({ solids })).toBeUndefined();
 });
 
+it.each(['fork-rail','bridge-rail'])('draws the far-bank crossing once with %s without taking the stream rails or any other deck', tag => {
+  const deck: LevelPath = { ...path, id:'fork-footbridge', points:[90.4,74.2].map(x=>({x,y:56,z:416.5})) };
+  const plank: Solid = { ...slice, id:31, tag:'bridge', box:box3(74.2,55.68,414.9,90.4,56,418.1) };
+  const rails = [-1,1].map(side=>{
+    const z=416.5+side*1.61;
+    return { ...slice,id:33+side,tag,box:box3(74.32,55.68,z-.15,90.28,56.933,z+.15) };
+  });
+  const oldRail={ ...slice, id:20, tag:'bridge-rail' }, unrelated={ ...slice, id:21, tag:'bridge' };
+  const paths=[deck,path], solids=[plank,...rails,oldRail,slice,unrelated];
+  const stream=gateBridge({paths,solids})!;
+  expect(stream.solids).toEqual([plank,...rails,unrelated]);
+  const fork=gateBridge({paths,solids:stream.solids},'fork-footbridge')!;
+  expect(fork).toMatchObject({deck,slice:plank,sill:false,solids:[unrelated]});
+  expect(gateBridge({paths:[deck],solids},'fork-footbridge')?.solids).toEqual([oldRail,slice,unrelated]);
+  expect(gateBridge({paths,solids:rails},'fork-footbridge')).toBeUndefined();
+  const forms=new Forms();
+  forms.streamBridge(fork.deck,fork.slice);
+  const mesh=forms.mesh(new T.MeshBasicMaterial());
+  const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+  const height=(x:number,z:number)=>{
+    ray.ray.origin.set(x,58,416.5+z);
+    return ray.intersectObject(mesh)[0].point.y-56;
+  };
+  for(const side of [-1,1]) {
+    for(const x of [74.201,74.6,83.3,89.95,90.399]) expect(height(x,side*1.399)).toBeCloseTo(0,4);
+    for(let j=0;j<10;j++) expect(height(74.44+(j+.5)*1.572,side*1.61)).toBeCloseTo(.933,4);
+  }
+  mesh.geometry.dispose(); mesh.material.dispose();
+});
+
 it('replaces the step proxies on this crossing only, without mutating collision', () => {
   const sill: Solid = { ...slice, id: 21, tag: 'bridge-sill', material: 'stone' };
   const other: Solid = { ...sill, id: 22, leg: 2 };
