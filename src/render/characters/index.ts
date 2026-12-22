@@ -27,6 +27,8 @@ import { spectralPaint, vapor } from './paperVow';
 
 /** Horizontal metres from the player. At 300 m a ninja is only ~5 px tall at 1080p. */
 export const CHARACTER_DRAW_DISTANCE = 300;
+// Wake before the first visible metre: 15 m is 1.2 s at a full sprint.
+const restDistance = CHARACTER_DRAW_DISTANCE + 15;
 const fadeStart = CHARACTER_DRAW_DISTANCE - 30;
 const coverSeconds = 0.15;
 const hiddenFade = 0.48;
@@ -74,6 +76,10 @@ class ActorInk {
   seen = 0;
   private pending = 0;
   private clothDebt = 0;
+  private outOfSight = false;
+  private resting = false;
+  private distant = false;
+  private unengaged = false;
   private lastAnim?: CharacterView['anim'];
   private lastYaw = 0;
   private coverage = 1;
@@ -82,21 +88,24 @@ class ActorInk {
   cadence(v: CharacterView, player: CharacterView | undefined) {
     const d2 = player ? (v.pos.x - player.pos.x) ** 2 + (v.pos.z - player.pos.z) ** 2 : 0;
     // A searching enemy (including the blind master) can have no target.
+    // Both sides of a lock need a live pose, even before the first tell.
+    this.unengaged =
+      v.awareness === 'unaware' && v.targetId == null && player?.targetId !== v.id && !hasAttackCue(v);
     const canFade =
       d2 > fadeStart ** 2 &&
-      v.awareness === 'unaware' &&
-      v.targetId == null &&
-      !hasAttackCue(v) &&
+      this.unengaged &&
       (this.kind === 'shogun' ? v.anim === 'idle' : !attackPoses.has(v.anim));
     this.coverage = canFade ? 1 - smoothstep(fadeStart ** 2, CHARACTER_DRAW_DISTANCE ** 2, d2) : 1;
+    this.outOfSight = canFade && d2 > restDistance ** 2;
     if (this.kind !== 'ninja') return d2 > 90 * 90 ? 4 : d2 > 45 * 45 ? 2 : 1;
+    this.distant = d2 > 45 * 45;
     // Change the stroke even on a held pose. At the cut both hulls have
     // already contracted onto the unchanged fill, including the weapons.
     const detail = 1 - smoothstep(30 * 30, 42 * 42, d2);
     this.wash.lineWeight.value = detail;
     this.costumeLine.visible = detail > 0;
     if (this.bodyLine) this.bodyLine.visible = detail > 0;
-    return d2 > 45 * 45 ? 4 : d2 > 35 * 35 ? 2 : 1;
+    return this.distant ? 4 : d2 > 35 * 35 ? 2 : 1;
   }
   // Only quiet, grounded poses are eligible. Forget eligibility while a
   // cue is active so its last frame can't linger when the cue clears.
@@ -135,11 +144,26 @@ class ActorInk {
     const quiet =
       (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'sit') &&
       v.grounded &&
-      v.awareness === 'unaware' &&
+      this.unengaged &&
       !v.exposed &&
-      !hasAttackCue(v) &&
       !v.enragedT &&
       !v.phased;
+    const fullyPresent = (v.presence ?? 1) === 1 && this.previousPresence === 1;
+    // Always pose once for warm-up. Forget the held clip and elapsed time
+    // while resting so even an off-beat teleport gets a fresh pose at once.
+    if (this.outOfSight && quiet && fullyPresent) {
+      this.root.visible = this.scarf.mesh.visible = false;
+      this.resting = true;
+      this.lastAnim = undefined;
+      this.pending = this.clothDebt = 0;
+      return;
+    }
+    if (this.resting) {
+      // A short unseen walk can still be within the old planted toe's reach.
+      // Drop that world-space constraint, not the clip's stride clock.
+      this.rig.releaseFootLocks();
+      this.resting = false;
+    }
     // A held pose can translate, but a turn needs the live neck socket
     // and scarf history. Even straight movement can drag planted feet.
     const straight = v.yaw === this.lastYaw;
@@ -152,9 +176,8 @@ class ActorInk {
       (!this.omen || !!v.armourCracked === this.rig.guard!.cracked) &&
       straight &&
       (!planted || this.root.position.equals(v.pos)) &&
-      this.pending + this.clothDebt + dt <= 0.067 &&
-      (v.presence ?? 1) === 1 &&
-      this.previousPresence === 1 &&
+      this.pending + this.clothDebt + dt <= (this.distant ? 0.22 : 0.067) &&
+      fullyPresent &&
       this.root.position.distanceToSquared(v.pos) <= 0.36
     ) {
       // The scarf is a scene sibling, unlike the pelt. Translate the drawn
@@ -174,6 +197,9 @@ class ActorInk {
     this.clothDebt += elapsed;
     const clothDt = dt > 0 ? Math.min(0.067, this.clothDebt) : 0;
     this.clothDebt -= clothDt;
+    // Only distant quiet ninjas may drop old cloth substeps. Otherwise a
+    // slow frame leaves enough debt to defeat the next four-frame cadence.
+    if (this.distant && quiet) this.clothDebt = Math.min(this.clothDebt, FIXED_DT);
     this.update(v, elapsed, time, clothDt);
   }
   constructor(
