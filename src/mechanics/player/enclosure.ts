@@ -18,8 +18,9 @@ export const UNSTUCK_WALK = 1.2;
 export const UNSTUCK_WALK_OPEN = 1.0;
 export const UNSTUCK_OPEN_MAX = 5;
 
-/** Of 8 headings (0°, 45°, … from +z), how many short walks from `start` (the feet) leave him ≥ 1.0 m away. */
-export function openHeadings(physics: PhysicsWorld, start: Vec3): number {
+/** Of 8 headings (0°, 45°, … from +z), how many short walks from `start` (the feet) leave him ≥ 1.0 m away. `anywhere`: a
+ *  deep fall, deep water and a kill volume count as away too (is he HELD here, not: is it wise to leave). */
+export function openHeadings(physics: PhysicsWorld, start: Vec3, anywhere = false): number {
   const r = BODY_SIZE.player.radius, h = BODY_SIZE.player.height, dt = 1 / 60, speed = 3;
   let open = 0;
   for (let i = 0; i < 8; i++) {
@@ -40,7 +41,7 @@ export function openHeadings(physics: PhysicsWorld, start: Vec3): number {
     for (let k = 0; k < 30; k++) step(0, 0); // 0.5 s with no input: does he stay away?
     const d = Math.hypot(b.pos.x - start.x, b.pos.z - start.z);
     const bb = { min: { x: b.pos.x - r, y: b.pos.y, z: b.pos.z - r }, max: { x: b.pos.x + r, y: b.pos.y + h, z: b.pos.z + r } };
-    if (d >= UNSTUCK_WALK_OPEN - 1e-9 && b.pos.y >= start.y - 2 && !physics.inZone(bb, 'deepWater') && !physics.inZone(bb, 'killVolume')) open++;
+    if (d >= UNSTUCK_WALK_OPEN - 1e-9 && (anywhere || (b.pos.y >= start.y - 2 && !physics.inZone(bb, 'deepWater') && !physics.inZone(bb, 'killVolume')))) open++;
   }
   return open;
 }

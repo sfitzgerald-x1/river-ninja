@@ -73,6 +73,10 @@ const UNSTUCK_FALLBACK_RISE = 0.4;
 /** The net's return TRAIL (the Lead, 8789395e): a safe pose every UNSTUCK_TRAIL_STEP (m) of grounded travel, the last
  *  UNSTUCK_TRAIL_N kept; a return goes at least UNSTUCK_RETURN_MIN (m, plan) from where he is stuck, or not at all. */
 const UNSTUCK_TRAIL_STEP = 0.75, UNSTUCK_TRAIL_N = 12, UNSTUCK_RETURN_MIN = 1.0;
+/** The net's FOURTH test, HELD IN THE AIR: every position of the newest HELD_S (s) within HELD_R (m, 3D) of where he is now,
+ *  on the ground in at most HELD_TOUCH of those steps (a tenth of them: a body jittering in a crack touches ground for a tick
+ *  now and then) — and if he touched it at all, only where no heading is open to him (see `heldInAir`). */
+const HELD_S = 2.0, HELD_R = 0.5, HELD_TOUCH = 12;
 
 /** A refused hit: `EVADED` (no deflect spark) with its reason (shared HitResultEx.evadedBy). */
 const refused = (by: EvadeReason): HitResultEx => ({ ...EVADED, evadedBy: by });
@@ -168,6 +172,9 @@ export class Player implements PlayerActor {
    *  swimming): a preallocated ring — the mode-independent test reads its newest UNSTUCK_TRY_S, CONFINED its newest
    *  UNSTUCK_CONF_S. Nothing is allocated per step (review #408, finding 6). */
   private ring = new NetRing(1024);
+  /** The fourth test's own samples (position, dt, grounded; the other fields unused): `ring` is cleared by the other tests'
+   *  exemptions — an attack, a stagger — and this window must run on through them. 256 steps hold 2 s at 60 Hz twice over. */
+  private heldRing = new NetRing(256);
   /** Scratch: per-quadrant push time, and a start pose for the enclosure probe (reused, never allocated per step). */
   private qtScratch = new Float64Array(4);
   private probeStart: Vec3 = { x: 0, y: 0, z: 0 };
@@ -409,6 +416,7 @@ export class Player implements PlayerActor {
     this.body.reset(pos, ctx.physics);
     this.trail.length = 0;
     this.ring.clear();
+    this.heldRing.clear();
     this.health.reset();
     // P-ANCHORS: a respawn at an explicit pose moves every hazard-return anchor there (a hazard soon after must return
     // him near where he respawned, never back to an older shoreline / checkpoint) — once he is alive again
@@ -477,6 +485,7 @@ export class Player implements PlayerActor {
     this.body.reset(pos, ctx.physics, yaw);
     this.trail.length = 0;
     this.ring.clear();
+    this.heldRing.clear();
     this.clearCombatState();
   }
 
@@ -802,6 +811,7 @@ export class Player implements PlayerActor {
 
   private spawnStep(ctx: SimContext): void {
     const m = this.body;
+    this.heldRing.clear(); // (the net does not run while he spawns in: no sample from before it may count after it)
     if (this.pendingSpawn) {
       const e = this.pendingSpawn;
       this.pendingSpawn = null;
@@ -923,6 +933,11 @@ export class Player implements PlayerActor {
    * checkpoint / spawn, never rising more than a step above its base), NO damage, no hurt; in a sealed fort with him in
    * its box the pose stays inside that box. Never a gain: only ground he stood on (or the fort's own floor). Standing
    * still by choice, pushing a wall on flat ground (he can turn), a legitimate wall slide (it moves him) never trigger.
+   * That window is measured from its START, so it can restart for ever: one that began while he still slid is used up by the
+   * last of the slide, and a body creeping a centimetre at a time leaves each new one before its UNSTUCK_S are over; and it
+   * does not run at all while an attack holds him. The FOURTH test (`heldInAir`) closes both gaps: a body held in the air is
+   * freed within HELD_S of first being held, whatever it does meanwhile and whatever he presses, attacks included (one that
+   * touches ground now and then: only where he cannot walk away in any direction).
    * Every return is counted (`unstuckReturns`) and logged in dev builds: each is a level bug to fix.
    */
   private unstuck(ctx: SimContext): boolean {
@@ -932,8 +947,9 @@ export class Player implements PlayerActor {
     this.updateTrail(ctx);
     // (review #408, finding 3) the step the gate carries him — the first one included — runs no test and restarts every
     // window: a nudge is the gate moving him, never a wedge
-    if (this.nudgedNow) { this.ring.clear(); W.on = false; return false; }
+    if (this.nudgedNow) { this.ring.clear(); this.heldRing.clear(); W.on = false; return false; }
     if (m.slideTopBlocked >= SLIDE_TOP_BLOCK_S - 1e-9 && this.alive() && this.unstuckReturn(ctx, 'on a slide-off top, every exit blocked', m.slideTopBlocked)) return true;
+    if (this.heldInAir(ctx, mode)) return this.unstuckReturn(ctx, 'held in the air', HELD_S);
     if (this.tryingAndHeld(ctx, mode)) return this.unstuckReturn(ctx, 'trying to leave, nothing moves him', UNSTUCK_TRY_S);
     if (this.confined(ctx)) return this.unstuckReturn(ctx, 'confined (bouncing in place / off the ground, enclosed)', UNSTUCK_CONF_S);
     const exempt = !this.alive() || this.spawning || this.phased || this.vanish ||
@@ -988,6 +1004,44 @@ export class Player implements PlayerActor {
       if (span >= secs - 1e-9) return k;
     }
     return -1;
+  }
+
+  /**
+   * THE NET's FOURTH TEST, HELD IN THE AIR: a TRAILING window — the newest samples that together span HELD_S. True when each
+   * lies within HELD_R (3D) of the newest and either none of them is grounded, or at most HELD_TOUCH are and he cannot walk
+   * away in ANY direction. Why the probe: short hops on open ground look just like a jitter in a crack (a tapped hop stays
+   * within HELD_R of its middle and touches down for a tick or two); only the place tells them apart. One open heading is
+   * enough to let him be: he can leave an alley, a pocket with a mouth, or (a drop or water counts here) the top of a post. It walks from the newest grounded sample, a place
+   * he really stood. Looking back from now, not forward from a start, a slide that dies out or a slow creep never restarts
+   * the window. A dodge, an air dash, a stagger and every attack in the air are sampled like any other step: pressing keys
+   * must not postpone it. It restarts only where something holds or places him on purpose: dead, spawning, phased /
+   * vanished, a mantle, hang, climb, wall run or swim, a snap, and a combat hold ON THE GROUND (a gate nudge clears it in
+   * `unstuck`) — and where the probe finds a way out.
+   */
+  private heldInAir(ctx: SimContext, mode: string): boolean {
+    const m = this.body, d = this.directive, R = this.heldRing;
+    const exempt = !this.alive() || this.spawning || this.phased || this.vanish ||
+      mode === 'mantle' || mode === 'ledgeHang' || mode === 'climb' || mode === 'wallRun' || mode === 'swim' || mode === 'dead' ||
+      !!d.snapTo || (m.grounded && (d.moveScale < 0.5 || d.gravityScale !== 1));
+    if (exempt) { R.clear(); return false; }
+    const { x, y, z } = m.pos;
+    R.push(x, y, z, -1, false, ctx.dt, m.grounded, false);
+    let span = 0, touched = 0, ground = -1; // (ground: which sample, counted back from the newest, is the newest grounded one)
+    for (let k = 0; k < R.n && span < HELD_S - 1e-9; k++) {
+      const j = R.at(k);
+      if (Math.hypot(R.x[j] - x, R.y[j] - y, R.z[j] - z) > HELD_R) return false;
+      if (R.g[j]) {
+        if (++touched > HELD_TOUCH) return false;
+        if (ground < 0) ground = k;
+      }
+      span += R.dt[j];
+    }
+    if (span < HELD_S - 1e-9) return false; // (the ring does not span the window yet)
+    if (ground < 0) return true;
+    const j = R.at(ground);
+    if (this.openHeadings(ctx, this.startAt(R.x[j], R.y[j], R.z[j]), true) === 0) return true;
+    R.n = ground; // (he could leave from there: the window restarts at that touch — not probed again every step, and no later than 2 s after it if he is wedged now)
+    return false;
   }
 
   /**
@@ -1081,16 +1135,16 @@ export class Player implements PlayerActor {
 
   /** ENCLOSURE PROBE: of 8 headings, how many short walks from `start` leave him ≥ 1.0 m away — the standalone
    *  `openHeadings` in enclosure.ts (one predicate for the net and the level's measures; the Lead, ad15ff7d). */
-  openHeadings(ctx: SimContext, start: Vec3): number {
-    return openHeadingsAt(ctx.physics, start);
+  openHeadings(ctx: SimContext, start: Vec3, anywhere = false): number {
+    return openHeadingsAt(ctx.physics, start, anywhere);
   }
 
-  /** The net's return (all three tests): the deep-water return's path, no damage; false when no valid pose exists. */
+  /** The net's return (all its tests): the deep-water return's path, no damage; false when no valid pose exists. */
   private unstuckReturn(ctx: SimContext, why: string, secs: number): boolean {
     const m = this.body, W = this.stuckWin;
     if (!this.alive()) return false; // (never on a death in progress)
     const safe = this.unstuckPose(ctx);
-    if (!safe) { this.ring.clear(); return false; }
+    if (!safe) { this.ring.clear(); this.heldRing.clear(); return false; } // (cleared: no new search on every step)
     const from = { ...m.pos };
     m.reset(safe, ctx.physics, m.yaw, true); // (the validated pose as is — as the deep-water return does)
     this.unstuckReturns++;
@@ -1102,6 +1156,7 @@ export class Player implements PlayerActor {
     this.clearCombatState();
     W.on = false;
     this.ring.clear();
+    this.heldRing.clear();
     return true;
   }
 
@@ -1219,7 +1274,7 @@ export class Player implements PlayerActor {
    */
   private updateTrail(ctx: SimContext): void {
     const m = this.body, T = this.trail, p = m.pos, q = this.trailPrev;
-    if (this.trailPrevSet && Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) > 3) { T.length = 0; this.ring.clear(); }
+    if (this.trailPrevSet && Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) > 3) { T.length = 0; this.ring.clear(); this.heldRing.clear(); }
     q.x = p.x; q.y = p.y; q.z = p.z; this.trailPrevSet = true;
     if (T.length) {
       // kept consistent with the seals and the barriers, in place (nothing allocated): sealed in a box, only poses inside
