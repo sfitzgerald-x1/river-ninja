@@ -26,6 +26,8 @@ export class Stem {
   seed=0;
   readonly climbable:boolean;
   readonly detailDistanceSq: number;
+  readonly releaseDistanceSq: number;
+  detailed=false;
   // A short collision column no longer dictates the height of the crown.
   get top() { return this.transform.elements[13]+this.transform.elements[5]; }
   readonly elbow=new T.Vector3();
@@ -77,10 +79,13 @@ export class Stem {
     if (s.shape === 'cylinder') size.x = size.z = Math.min(size.x, size.z);
     this.transform = new T.Matrix4().makeScale(size.x, size.y, size.z).setPosition(p.x, s.box.min.y, p.z);
     this.silhouette=this.transform;
-    // At 1080p / 60° vertical FOV the focal length is 935 px. Keep the
-    // full bark (including its face normals) until a trunk is about 8 px
-    // across. Precompute once so picking stays a squared box-distance test.
-    this.detailDistanceSq = this.bamboo ? 28 ** 2 : Math.max(28, 118 * Math.max(size.x, size.z)) ** 2;
+    // At 1920×1080 / 60° vertical FOV a horizontal shift at the edge
+    // (45.75°) projects to 2.05× its size in the middle. Both thresholds
+    // keep the silhouette within a pixel. Only bark needs the extra metre
+    // on retreat to keep a shaking camera from flipping its face normals.
+    const detail=this.bamboo ? 28 : Math.max(28,224*Math.max(size.x,size.z));
+    this.detailDistanceSq=detail*detail;
+    this.releaseDistanceSq=this.bamboo ? this.detailDistanceSq : (detail+1)**2;
     // Always draw the actual diameter, never an undersized decorative
     // cluster. Only pre-cylinder maps need a bevelled square footprint.
     this.legacyBox=this.bamboo && s.shape!=='cylinder' && Math.max(size.x,size.z)>.251;
@@ -307,8 +312,9 @@ export class StemBatches {
         const dx = Math.max(0, min.x-ex, ex-max.x);
         const dy = Math.max(0, min.y-ey, ey-max.y);
         const dz = Math.max(0, min.z-ez, ez-max.z);
-        const near = dx*dx + dy*dy + dz*dz <= stem.detailDistanceSq;
-        const target = this.bark[slot * 2 + (near ? 0 : 1)];
+        const limit=stem.detailed ? stem.releaseDistanceSq : stem.detailDistanceSq;
+        stem.detailed=dx*dx + dy*dy + dz*dz <= limit;
+        const target = this.bark[slot * 2 + (stem.detailed ? 0 : 1)];
         // Green > 0 is a Sight fade. Keep trunk profiles negative so an
         // unrelated fading cane cannot send solid bark to the ghost pass.
         target.instanceColor?.setXYZ(target.count,stem.bark,0-stem.profile,stem.frost ? 1 : stem.soil);
