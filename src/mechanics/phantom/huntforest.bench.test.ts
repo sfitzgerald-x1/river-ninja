@@ -52,7 +52,7 @@ import { Heightfield as HeightfieldR } from '../../core/terrain';
 import { caneBlocks as caneBlocksK, caneGrid, stemRadius, type CaneGrid } from './caneSight.testkit';
 import { describe, expect, it } from 'vitest';
 import type { Action, Level } from '../../core/contract';
-import { FIXED_DT } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { ThirdPersonCamera } from '../../core/camera';
 import { Rng, type Vec3 } from '../../core/math';
@@ -143,6 +143,8 @@ const CHAINSIGHT = { n: 0, head: 0, cam: 0 };
 /** a chain's ground tell: its own kind since #479 (it was a 'fireLine' before: a runner listening for that alone hears none) */
 /** he is AT a junction within this of its centre (m): its clearing is 4.5 m in radius */
 const JUNCTION_NEAR = 8;
+/** m: the hunter's chest over its feet, as the arrival's own rule takes it (appear.ts `CHEST`) */
+const CHEST_UP = (APPEARMOD as B).CHEST as number;
 const isChain = (e: { kind: string }) => e.kind === 'chain' || e.kind === 'fireLine';
 const TUMBLES = { n: 0, hitsInHold: 0 };
 if (SNARE && env.P_STUN) SNARE.stun = Number(env.P_STUN);
@@ -204,7 +206,7 @@ interface Out {
   offTrail: { steps: number; off: number };
   /** (P_SEE) strikes he was dealt: seen by b's rule; first seen after his roll was due; chest in clear view ≥ 0.1 s; never in
    *  the frame; in the frame but never clear; and his pips by strikes seen / unseen */
-  see: { strikes: number; seen: number; late: number; chest: number; outOfFrame: number; hidden: number; pipsSeen: number; pipsUnseen: number; looks: number; himOff: number; beforeLaunch: number; hitBy: Record<'early' | 'late' | 'noTime' | 'dice' | 'refused' | 'never' | 'covered', number>; chestIn: number; chestSolid: number; chestCane: number; chestStem: number; hitLeads: number[]; openShown: number; openCaned: number; openCanedUnseen: number; diced: number; tiers: Record<string, { n: number; caned: number; unseenAtLaunch: number; hits: number; never: number; noTime: number }>; offHits: { n: number; never: number; noTime: number } };
+  see: { strikes: number; seen: number; late: number; chest: number; outOfFrame: number; hidden: number; pipsSeen: number; pipsUnseen: number; looks: number; himOff: number; beforeLaunch: number; hitBy: Record<'early' | 'late' | 'noTime' | 'dice' | 'refused' | 'never' | 'covered', number>; chestIn: number; chestSolid: number; chestCane: number; chestStem: number; hitLeads: number[]; shows: number[][]; spots: { k: number; deg: number; m: number; f: number }[]; openShown: number; openCaned: number; openCanedUnseen: number; diced: number; tiers: Record<string, { n: number; caned: number; unseenAtLaunch: number; hits: number; never: number; noTime: number }>; offHits: { n: number; never: number; noTime: number }; fell: string[] };
   start: { x: number; z: number };
   /** (THE CAMERA GUARD) steps whose camera stood more than CAM_GUARD m from his shoulder point; the farthest (m) */
   camFar: number;
@@ -338,6 +340,34 @@ function drawnCanes(L: Level): CaneGrid {
 /** Is the line eye → q cut by a cane AS THE GAME DRAWS IT: the kit's stem, narrowed (to nothing) within 17 m of the camera
  *  where it stands on the camera's line to his chest (forestCanes' vertex shader: `opening`, `sight`, the brush-stroke cull;
  *  the scarf's own two openings are left out: a stem more, never one less). */
+/** (P_WINDOW=slope,base,feather; the narrower cone the Lead asked for: 0.26,0.07,0.13; P_LEAN=1: its 08:35 UTC version, where
+ *  the stems in the cone LEAN out to its edge and thin by up to 42 % instead of narrowing to nothing — the push is whole at the
+ *  stem's knee, 0.32 of its height, and less below it, so a stem may still cross him low down) THE CANES AS WORLD ART'S 2026-12-22 VARIANT DRAWS THEM (its caneMotion.ts `hunterSight` + forestCanes.ts vertex shader): while a
+ *  strike is open, canes on the camera's line to that hunter's BODY narrow to nothing: at a share u of the way, all within
+ *  slope·u + base m of the line, feathered over `feather` m more; the camera within 17 m of him; opening over the first fifth of
+ *  the tell (0.1 s), open through the leap; none while he has no body. Stems stand upright here (the drawing leans them). */
+const CONE = env.P_WINDOW ? env.P_WINDOW.split(',').map(Number) : null;
+if (CONE && (CONE.length !== 3 || CONE.some((n) => !(n > 0)))) throw new Error('P_WINDOW: slope,base,feather');
+const WINDOW = !!CONE, LEAN = env.P_LEAN === '1';
+if (LEAN && !CONE) throw new Error('P_LEAN needs P_WINDOW');
+interface Ray { x: number; z: number; d: number; w: number }
+function hunterRay(eye: Vec3, v: { pos: Vec3; presence?: number; anim: string; animProgress: number }): Ray | null {
+  const x = v.pos.x - eye.x, z = v.pos.z - eye.z, d = Math.hypot(x, z);
+  if (!WINDOW || (v.presence ?? 1) === 0 || d < 0.01 || d > 17) return null;
+  return { x: x / d, z: z / d, d, w: v.anim === 'portal' || v.anim === 'windup' ? smooth(0, 0.2, v.animProgress) : 1 };
+}
+let RAYS: Ray[] = [];
+/** (P_LEAN) the room the drawing keeps for the runner (caneMotion.ts: a capsule from his feet a step ahead, his body + 0.38 m, 0.58
+ *  in a roll; his scarf's room is left out): a stem inside it stands aside, square to his travel; one near it is pushed out
+ *  of the window only as far as it has room. Stems within 1.5 m of an open strike's hunter are bent 1.1 m clear of him: use
+ *  P_PART=1.5 beside it. */
+interface Runner { x: number; z: number; ax: number; az: number; r: number; nx: number; nz: number }
+let RUNNER: Runner | null = null;
+function roomOf(h: Runner, x: number, z: number): number {
+  const l2 = h.ax * h.ax + h.az * h.az, ex = x - h.x, ez = z - h.z;
+  const t = l2 > 0 ? Math.max(0, Math.min(1, (ex * h.ax + ez * h.az) / l2)) : 0;
+  return Math.hypot(ex - h.ax * t, ez - h.az * t) - h.r;
+}
 function drawnCaneBlocks(g: CaneGrid, eye: Vec3, q: Vec3, chest: Vec3, body: Vec3 | null = null): boolean {
   const dx = q.x - eye.x, dz = q.z - eye.z, L2 = dx * dx + dz * dz || 1e-9, len = Math.sqrt(L2);
   const cx = chest.x - eye.x, cz = chest.z - eye.z, C2 = Math.max(0.001, cx * cx + cz * cz);
@@ -349,7 +379,40 @@ function drawnCaneBlocks(g: CaneGrid, eye: Vec3, q: Vec3, chest: Vec3, body: Vec
         for (const i of g.cells.get(`${gx},${gz}`) ?? []) {
           if (tried.has(i)) continue;
           tried.add(i);
-          const ox = g.roots[i] - eye.x, oz = g.roots[i + 2] - eye.z;
+          let sx = g.roots[i], sz = g.roots[i + 2], room = 6;
+          if (LEAN && RUNNER) {
+            room = roomOf(RUNNER, sx, sz);
+            const aside = (sx - RUNNER.x) * RUNNER.nx + (sz - RUNNER.z) * RUNNER.nz >= 0 ? 1 : -1;
+            for (let k = 0; k < 40 && room < 0.236; k++) {
+              const step = Math.max(0.04, 0.246 - room);
+              sx += RUNNER.nx * aside * step;
+              sz += RUNNER.nz * aside * step;
+              room = roomOf(RUNNER, sx, sz);
+            }
+          }
+          const rx = sx - eye.x, rz = sz - eye.z; // (as it stands before the window's push: what the thinning goes by)
+          let ox = rx, oz = rz, slim = 1;
+          if (LEAN && RAYS.length && Math.hypot(ox, oz) < 17) {
+            let push = 0, ax = 0, az = 0;
+            for (const h of RAYS) {
+              const hu = (ox * h.x + oz * h.z) / h.d, sideOf = ox * h.z - oz * h.x;
+              if (hu <= 0 || hu >= 1) continue;
+              const half = CONE![0] * hu + CONE![1], gap = Math.abs(sideOf);
+              const want = h.w * Math.max(0, half + CONE![2] - gap) * (1 - smooth(half, half + CONE![2], gap));
+              if (want > push) (push = want), (ax = sideOf < 0 ? -h.z : h.z), (az = sideOf < 0 ? h.x : -h.x);
+            }
+            const width = Math.min(1.9, room - 0.12 - 1.1 * smooth(2.02, 3.12, room)); // (the drawing's cap: `bend.z`)
+            const thinBy = 0.42 * smooth(0, 0.22, push);
+            push = Math.min(push, Math.max(0, width - 0.116));
+            if (thinBy > 0) {
+              // (how far up the stem the line passes it: the push grows to the knee)
+              const t0 = Math.max(0, Math.min(1, (ox * dx + oz * dz) / L2)), up = Math.max(0, eye.y + (q.y - eye.y) * t0 - g.roots[i + 1]);
+              const tall = 6.6 + 5.8 * ((g.roots[i + 3] * 17.3) % 1), part = Math.min(1, (up + 1.3) / (0.32 * tall + 1.3));
+              ox += ax * push * part;
+              oz += az * push * part;
+              slim = 1 - thinBy;
+            }
+          }
           const t = Math.max(0, Math.min(1, (ox * dx + oz * dz) / L2));
           if (t <= 1e-6 || t >= 1 - 1e-6) continue;
           const miss = Math.hypot(ox - dx * t, oz - dz * t);
@@ -357,14 +420,20 @@ function drawnCaneBlocks(g: CaneGrid, eye: Vec3, q: Vec3, chest: Vec3, body: Vec
           if (PART > 0 && body && Math.hypot(g.roots[i] - body.x, g.roots[i + 2] - body.z) <= PART) continue; // (it has parted round him)
           let rad = stemRadius(g.roots[i + 3], eye.y + (q.y - eye.y) * t - g.roots[i + 1]);
           if (rad === null) continue;
-          const d = Math.hypot(ox, oz);
+          const d = Math.hypot(rx, rz);
           if (d < 17) {
-            const u = Math.max(0, Math.min(1, (ox * cx + oz * cz) / C2));
-            const sight = smooth(0.39, 0.94, Math.hypot(ox - u * cx, oz - u * cz) + smooth(0.9, 1, u));
+            const u = Math.max(0, Math.min(1, (rx * cx + rz * cz) / C2));
+            let sight = smooth(0.39, 0.94, Math.hypot(rx - u * cx, rz - u * cz) + smooth(0.9, 1, u));
+            if (!LEAN) for (const h of RAYS) {
+              const hu = (ox * h.x + oz * h.z) / h.d;
+              if (hu <= 0 || hu >= 1) continue;
+              const half = CONE![0] * hu + CONE![1];
+              sight = Math.min(sight, 1 - h.w * (1 - smooth(half, half + CONE![2], Math.abs(ox * h.z - oz * h.x))));
+            }
             if (sight < 1 && ((0.054 + (0.115 - 0.054) * g.roots[i + 3]) * sight) / TAN_Y < 0.009 * Math.max(0.1, d)) continue;
             rad *= sight;
           }
-          if (miss < rad) return true;
+          if (miss < rad * slim) return true;
         }
   }
   return false;
@@ -480,10 +549,12 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
   const tellAt = new Map<number, number>();
   const cuts = new Map<number, number>();
   const rolls: number[] = [];
-  const o: Out = { chainPips: 0, cutPips: 0, chainLit: 0, chainCrossed: 0, chainRefused: 0, chainsHeard: 0, cutTellsOpened: 0, cutTellsHeard: 0, far: [], killedAs: [], offTrail: { steps: 0, off: 0 }, see: { strikes: 0, seen: 0, late: 0, chest: 0, outOfFrame: 0, hidden: 0, pipsSeen: 0, pipsUnseen: 0, looks: 0, himOff: 0, beforeLaunch: 0, hitBy: { early: 0, late: 0, noTime: 0, dice: 0, refused: 0, never: 0, covered: 0 }, chestIn: 0, chestSolid: 0, chestCane: 0, chestStem: 0, hitLeads: [], openShown: 0, openCaned: 0, openCanedUnseen: 0, diced: 0, tiers: {}, offHits: { n: 0, never: 0, noTime: 0 } }, start: { x: 0, z: 0 }, shelteredTells: 0, camFar: 0, camMax: 0, snareCount: null, hitsWhileDown: 0, snares: 0, trips: 0, cutsAfterTrip: 0, tripViolations: 0, pips: 0, died: false, arrived: false, t: 0, woken: 0, firstCut: '-', unwarned: 0, multiCut: 0, maxUpdating: 0, asleepUpdating: 0, tells: 0, assassinated: false, trace: 2166136261, killed: 0, waves: 0, longestLull: 0, stillTell: -1, stillDeath: -1, glade: false, walked: 0, overCap: '', maxCorpses: 0, startPips: 0, hearts: 0, windows: [], windowKills: 0, pipFrom: { target: 0, sameWave: 0, nextWave: 0, off: 0 } };
+  const o: Out = { chainPips: 0, cutPips: 0, chainLit: 0, chainCrossed: 0, chainRefused: 0, chainsHeard: 0, cutTellsOpened: 0, cutTellsHeard: 0, far: [], killedAs: [], offTrail: { steps: 0, off: 0 }, see: { strikes: 0, seen: 0, late: 0, chest: 0, outOfFrame: 0, hidden: 0, pipsSeen: 0, pipsUnseen: 0, looks: 0, himOff: 0, beforeLaunch: 0, hitBy: { early: 0, late: 0, noTime: 0, dice: 0, refused: 0, never: 0, covered: 0 }, chestIn: 0, chestSolid: 0, chestCane: 0, chestStem: 0, hitLeads: [], shows: [[], [], []], spots: [], openShown: 0, openCaned: 0, openCanedUnseen: 0, diced: 0, tiers: {}, offHits: { n: 0, never: 0, noTime: 0 }, fell: [] }, start: { x: 0, z: 0 }, shelteredTells: 0, camFar: 0, camMax: 0, snareCount: null, hitsWhileDown: 0, snares: 0, trips: 0, cutsAfterTrip: 0, tripViolations: 0, pips: 0, died: false, arrived: false, t: 0, woken: 0, firstCut: '-', unwarned: 0, multiCut: 0, maxUpdating: 0, asleepUpdating: 0, tells: 0, assassinated: false, trace: 2166136261, killed: 0, waves: 0, longestLull: 0, stillTell: -1, stillDeath: -1, glade: false, walked: 0, overCap: '', maxCorpses: 0, startPips: 0, hearts: 0, windows: [], windowKills: 0, pipFrom: { target: 0, sameWave: 0, nextWave: 0, off: 0 } };
   const glade = hunt?.glades?.[0] ?? null;
   let restFrom = -1, rested = false;
   // (P_SEE) the strikes open on him, and what of each he has seen
+  RAYS = [];
+  RUNNER = null;
   const seeing = !!SEE && !LOOP && (bot === 'litwalk' || bot === 'litrun' || bot === 'punisher' || bot === 'lost' || bot === 'cutrun' || bot === 'caner');
   if (SEE && !seeing) throw new Error(`P_SEE is for litwalk, litrun, punisher, lost, cutrun and caner, not ${bot}`);
   const canes = seeing ? drawnCanes(L) : null;
@@ -521,8 +592,41 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
     if (s.plan < 0) return 'never';
     return s.plan > t - FIXED_DT ? 'noTime' : 'refused';
   };
+  /** (the switch on) WHY an arrival found no spot in view: the in-view search's own ring round him (its bearings and radii) walked
+   *  again as the strike opened — none of it in the camera's frame; the ones in it hidden by a solid or the terrain (or his own
+   *  body); or those left refused by the arrival's rules (`checkAppear`'s reasons, the commonest first) */
+  let lastInput: B = null;
+  const whyFell = (h: B): string => {
+    const A = APPEARMOD as B, ctx = w.sim.context(lastInput, FIXED_DT), yaw = A.playerView(p).yaw, count = { n: 0 }, accept = h.appearFilter();
+    const eye: SightEye = { pos: { ...cam.position }, forward: cam.forward(), yaw: cam.yaw, fov: cam.fov, aspect: 16 / 9 };
+    let framed = 0, clearN = 0, ok = 0;
+    const no: Record<string, number> = {};
+    for (let i = 0; i < 2 * A.APPEAR.bearings; i++)
+      for (const d of A.APPEAR.radii) {
+        const a = yaw + (i * Math.PI) / A.APPEAR.bearings, x = p.pos.x + Math.sin(a) * d, z = p.pos.z + Math.cos(a) * d;
+        const g = w.sim.physics.groundHeight(x, z, p.pos.y + 1.5).y;
+        if (!Number.isFinite(g)) continue;
+        const pos = A.restedAt(ctx, { x, y: g + 0.001, z }), chest = { x, y: pos.y + CHEST_UP, z };
+        if (!inFrame(eye, chest)) continue;
+        framed++;
+        if (A.inCameraFrame(ctx, p, chest) === null) continue;
+        clearN++;
+        const why2 = A.checkAppear(ctx, h, p, { ...p.pos }, pos, count, accept, { allowView: true });
+        if (why2 === null) ok++;
+        else no[why2] = (no[why2] ?? 0) + 1;
+      }
+    if (!framed) return 'no spot of the ring in the frame';
+    if (!clearN) return 'every spot in the frame hidden by a solid or the ground';
+    if (ok) return 'a spot was free as it opened (taken too late, or by its filter)';
+    return `refused: ${Object.entries(no).sort((a, b) => b[1] - a[1])[0][0]}`;
+  };
   /** after each step: each open strike, looked at from the game's camera; closed once its cut is made or it is called off */
   const look = () => {
+    if (LEAN) {
+      const sp = Math.hypot(p.vel.x, p.vel.z), on = sp > 0.25, ahead = on ? Math.min(0.078, 1.4 / sp) : 0;
+      RUNNER = { x: p.pos.x, z: p.pos.z, ax: p.vel.x * ahead, az: p.vel.z * ahead, r: BODY_SIZE.player.radius + (p.view().anim === 'dodge' ? 0.58 : 0.38), nx: on ? p.vel.z / sp : (RUNNER?.nx ?? 1), nz: on ? -p.vel.x / sp : (RUNNER?.nz ?? 0) };
+    }
+    RAYS = WINDOW ? [...strikes.values()].map((s) => (w.hunters as B[]).find((q) => q.id === s.id)).filter((h) => h && !h.isDead() && (h.seq === 'tell' || h.seq === 'leap')).map((h) => hunterRay(cam.position, h.view())).filter((h): h is Ray => !!h).slice(0, 3) : [];
     for (const s of [...strikes.values()]) {
       const h = (w.hunters as B[]).find((q) => q.id === s.id);
       if (!h || h.isDead() || (h.seq !== 'tell' && h.seq !== 'leap')) {
@@ -540,6 +644,26 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
       // (the frame's own check: the chase camera always holds HIM in it)
       o.see.looks++;
       if (!inFrame(eye, chest)) o.see.himOff++;
+      // HOW MUCH OF HIM SHOWS 0.2, 0.4 and 0.6 s after he arrives: of 35 points over his outline (0.5 m wide, 0.1–1.7 m up, square to
+      // the camera), those in the frame with nothing drawn or solid before them
+      for (const [k, at] of [0.2, 0.4, 0.6].entries()) {
+        if (Math.abs(w.sim.time - s.t0 - at) > FIXED_DT / 2) continue;
+        const dx = v.pos.x - eye.pos.x, dz = v.pos.z - eye.pos.z, dl = Math.hypot(dx, dz) || 1;
+        let n = 0, inF = 0;
+        for (let a = -2; a <= 2; a++)
+          for (let b = 0; b < 7; b++) {
+            const pt = { x: v.pos.x + (dz / dl) * a * 0.125, y: v.pos.y + 0.1 + b * (1.6 / 6), z: v.pos.z - (dx / dl) * a * 0.125 };
+            if (!inFrame(eye, pt)) continue;
+            inF++;
+            if (!w.sim.physics.raycast(eye.pos, pt) && !drawnCaneBlocks(canes!, eye.pos, pt, chest, v.pos)) n++;
+          }
+        if (inF) {
+          o.see.shows[k].push(+(n / 35).toFixed(3));
+          // (where he stands from the runner: the angle off the camera's heading, the distance)
+          const hx = v.pos.x - p.pos.x, hz = v.pos.z - p.pos.z, turn = Math.atan2(hx, hz) - cam.yaw;
+          o.see.spots.push({ k, deg: Math.round((Math.atan2(Math.sin(turn), Math.cos(turn)) * 180) / Math.PI), m: +Math.hypot(hx, hz).toFixed(1), f: +(n / 35).toFixed(3) });
+        }
+      }
       const presence = v.presence ?? 1, q = { x: v.pos.x, y: v.pos.y + 1.3, z: v.pos.z };
       // (as it OPENS: is its chest on screen by the game's own rule, which knows no canes; and is a drawn cane before it?)
       if (!s.open) {
@@ -552,6 +676,7 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
         if (s.open === 'caned') o.see.openCaned++;
         // (the ground it opened on, by the game's own record of this very strike)
         const rec = ARRIVAL?.strikes?.get(s.id);
+        if (ARRIVAL?.inView && rec && !rec.inView && Math.abs(rec.time - s.t0) <= 1.5 * FIXED_DT) o.see.fell.push(`${rec.led ? 'led, ' : ''}ground ${rec.tier}: ${rec.led ? 'a led mark' : (APPEARMOD as B).edgeToleranceFor((APPEARMOD as B).HUNT_EDGE_TOLERANCE, () => whyFell(h))}`);
         s.tier = !ARRIVAL?.strikes ? '-' : !rec || Math.abs(rec.time - s.t0) > 1.5 * FIXED_DT ? 'no record' : `${rec.led ? 'led, ' : ''}${rec.tier}`;
         const T = (o.see.tiers[s.tier] ??= { n: 0, caned: 0, unseenAtLaunch: 0, hits: 0, never: 0, noTime: 0 });
         T.n++;
@@ -1023,6 +1148,7 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
       }
     }
     const cpx = p.pos.x, cpz = p.pos.z;
+    lastInput = inp;
     if (!LOOP) for (const h of w.hunters as B[]) if (!h.isDead()) lastState.set(h.id, stateOf(h));
     const wasTelling = new Set((w.hunters as B[]).filter((h) => h.seq === 'tell').map((h) => h.id));
     w.step(inp);
@@ -1231,7 +1357,17 @@ describe.runIf(RUN)('THE HUNT on the real forest (journey seed 1, 48 hunters, th
             }
             console.log(`[forest ground] ${bot} · seed ${SEED} · off every trail on ${pc2(sum((q) => q.offTrail.off), sum((q) => q.offTrail.steps))} of his steps · by the ground each strike opened on (0 trail or clearing, 1 within 2.5 m of one, 2 elsewhere): ${Object.entries(all).sort().map(([k, t]) => `${k}: ${t.n} strikes, a cane before the chest ${pc2(t.caned, t.n)}, unseen at the launch ${pc2(t.unseenAtLaunch, t.n)}, hit him ${t.hits} (never seen ${t.never}, no time ${t.noTime})`).join(' · ')}`);
             const oh = { n: sum((q) => q.see.offHits.n), never: sum((q) => q.see.offHits.never), noTime: sum((q) => q.see.offHits.noTime) };
-            console.log(`[forest OFF TRAIL] ${bot} · seed ${SEED} · pace ${bot === 'caner' ? env.P_PACE ?? 4.7 : env.P_PACE ?? 'its own'} m/s · canes ${PART > 0 ? `parting ${PART} m round it` : 'standing'}, ${DRAWN?.count} of the ${PLANTED} planted | strikes opened on him off the trail that HIT him ${oh.n}: never seen ${oh.never}, seen too late to roll ${oh.noTime} = ${pc2(oh.never + oh.noTime, oh.n)} (the valley's bar: at most 10%) | his speed, median of the runs ${median(outs.map((q) => q.walked / q.t)).toFixed(2)} m/s`);
+            console.log(`[forest OFF TRAIL] ${bot} · seed ${SEED} · pace ${bot === 'caner' ? env.P_PACE ?? 4.7 : env.P_PACE ?? 'its own'} m/s · canes ${CONE ? `${LEAN ? 'leaning out of' : 'narrowed in'} World Art's window (${CONE.join(', ')})` : PART > 0 ? `parting ${PART} m round it` : 'standing'}, ${DRAWN?.count} of the ${PLANTED} planted | strikes opened on him off the trail that HIT him ${oh.n}: never seen ${oh.never}, seen too late to roll ${oh.noTime} = ${pc2(oh.never + oh.noTime, oh.n)} (the valley's bar: at most 10%) | his speed, median of the runs ${median(outs.map((q) => q.walked / q.t)).toFixed(2)} m/s`);
+            const n2 = sum((q) => q.see.strikes), un = sum((q) => q.see.hitBy.never + q.see.hitBy.noTime);
+            console.log(`[forest BARS] ${bot} · seed ${SEED} | (1) of the strikes that hit him off the trail, unfair (never seen, or no time to roll) ${pc2(oh.never + oh.noTime, oh.n)}: at most 10%, ${MISS ? (oh.n ? (oh.never + oh.noTime <= oh.n * 0.1 ? 'MET' : 'NOT met') : 'no hit to judge') : 'judged on the player who misses 1 in 5'} | (2) unfair hits of all strikes dealt ${un} of ${n2} (${((100 * un) / Math.max(1, n2)).toFixed(1)}%): at most 1%, ${un <= n2 * 0.01 ? 'MET' : 'NOT met'}`);
+            const fell: Record<string, number> = {};
+            for (const q of outs) for (const k of q.see.fell) fell[k] = (fell[k] ?? 0) + 1;
+            if (ARRIVAL?.inView) console.log(`[forest fell back] ${bot} · seed ${SEED}: ${sum((q) => q.see.fell.length)} of ${n2} arrivals not in view | ${Object.entries(fell).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(' · ') || '-'}`);
+            console.log(`[forest outline] ${bot} · seed ${SEED} · how much of an arriving hunter in the frame shows: ${[0.2, 0.4, 0.6].map((at, k) => { const d = outs.flatMap((q) => q.see.shows[k]); return `${at} s: ${d.length} hunters, median ${(100 * median(d)).toFixed(0)}%, under half ${pc2(d.filter((x) => x < 0.5).length, d.length)}, nothing ${pc2(d.filter((x) => x === 0).length, d.length)}`; }).join(' · ')}`);
+            {
+              const bands: [number, number][] = [[0, 10], [10, 20], [20, 30], [30, 45], [45, 180]], at4 = outs.flatMap((q) => q.see.spots).filter((x) => x.k === 1);
+              console.log(`[forest outline by angle] ${bot} · seed ${SEED} · 0.4 s after he arrives, off the camera's heading: ${bands.map(([a, b]) => { const d = at4.filter((x) => Math.abs(x.deg) >= a && Math.abs(x.deg) < b); return `${a}–${b}°: ${d.length}, median ${d.length ? (100 * median(d.map((x) => x.f))).toFixed(0) : '-'}%, under half ${pc2(d.filter((x) => x.f < 0.5).length, d.length)}`; }).join(' · ')}`);
+            }
             if (bot === 'caner') expect(sum((q) => q.offTrail.off) / Math.max(1, sum((q) => q.offTrail.steps)), 'off the trails for half his steps').toBeGreaterThan(0.5);
           }
           expect(sum((q) => q.see.hitBy.covered), 'no hit lands inside his roll\'s cover').toBe(0);
