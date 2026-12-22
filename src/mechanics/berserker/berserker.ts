@@ -583,7 +583,7 @@ export class BerserkerActor implements EnemyActor {
     }
     // after this step's turn, so it is where he aims NOW
     this.rushAim = null;
-    if (this.action === 'tell' && this.attack === 'rush' && !this.locked && !this.dead) {
+    if (this.aiming()) {
       const { a, b, halfWidth } = this.laneAlong(ctx, this.yaw);
       this.rushAim = { a, b, halfWidth };
     }
@@ -1456,6 +1456,10 @@ export class BerserkerActor implements EnemyActor {
     this.animStep = time;
     this.animTime += dt;
   }
+  /** Winding up a rush, his line not fixed yet. */
+  private aiming(): boolean {
+    return this.action === 'tell' && this.attack === 'rush' && !this.locked && !this.dead;
+  }
   view(): CharacterView {
     const tell = this.action === 'tell' || this.action === 'retell';
     const phase = tell ? 'startup' : this.striking() ? 'active' : this.action === 'recover' ? 'recovery' : null;
@@ -1490,7 +1494,8 @@ export class BerserkerActor implements EnemyActor {
       ...(this.left ? { presence: 0 } : {}),
       ...(tell ? { telegraph: this.tellKind(), ...(committed ? { telegraphCommitted: true } : {}) } : {}),
       ...(phase ? { attackPhase: phase } : {}),
-      ...(this.rushAim ? { rushAim: { ...this.rushAim } } : {}),
+      // (asked again here: a hit after this step's update may have broken the wind-up off)
+      ...(this.rushAim && this.aiming() ? { rushAim: { ...this.rushAim } } : {}),
     };
   }
 

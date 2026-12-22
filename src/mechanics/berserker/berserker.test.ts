@@ -140,6 +140,30 @@ describe('his three attacks', () => {
     }
   });
 
+  it('a hit that breaks the warning off AFTER his update takes the shown lane away at once, before his next one; one that does not leaves it', () => {
+    const lethal = { damage: 9999 };
+    const rows: [string, number, Partial<HitInfo>, boolean][] = [
+      ['a heavy stroke', 0.2, { heavy: true }, false],
+      ['a heavy Phase shuriken', 0.2, { kind: 'shuriken', heavy: true }, false],
+      ['a leg sweep', 0.2, { kind: 'legSweep', heavy: true }, false],
+      ['his death', 0.2, lethal, false],
+      ['his death, late', 0.6, lethal, false],
+      ['a light cut', 0.2, {}, true],
+      ['a heavy stroke once he is committed', 0.55, { heavy: true }, true],
+    ];
+    for (const [what, when, hit, stays] of rows) {
+      const { w, b } = startAt('rush', 7);
+      w.run(when, immortal(w));
+      expect(b.view().rushAim, what).toBeDefined();
+      b.receiveHit(hitOf(w, hit), w.ctx());
+      const v = b.view(); // (what is drawn this frame)
+      expect(v.rushAim !== undefined, what).toBe(stays);
+      expect(v.telegraph === 'rush', what).toBe(stays);
+      w.step();
+      expect(b.view().rushAim !== undefined, `${what}, a step on`).toBe(stays);
+    }
+  });
+
   it('losing sight of the player mid-warning: the lane stays, he runs at the last place he saw him, and only who stands there is hit', () => {
     for (const stepsAside of [false, true]) {
       const { w, b } = startAt('rush', 7, flat(stepsAside ? [solid(1, 0, 1.5, 5, 4, 2)] : []));
