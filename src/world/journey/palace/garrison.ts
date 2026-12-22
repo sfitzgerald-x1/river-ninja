@@ -1,12 +1,14 @@
 // THE PALACE FORTRESS's GARRISON: its 50 enemies, court by court (the enemies coder's pin, garrison v2; stretched coordinates).
 // 49 new spawns (ids 3000 … 3049; 3003 is unused) in groups 500 … 520, and main's landing blade 2212, re-posted at the sanmon as
 // the gate box's fourth. The landing's other two (2210, 2211) are retired: their ids are never reused, and an old save that lists
-// them as killed removes nothing. No other spawn is touched.
+// them as killed removes nothing. The Shogun himself takes `STAGE1_HP_MUL`; no other spawn is touched.
 import type { EnemySpawn, Level, NinjaClass } from '../../../core/contract';
 import type { Box3 } from '../../../core/math';
 import { box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
+import { STRETCH_OF } from '../../stretch';
 import { fortGraph } from './graph';
+import { PALACE_BY } from './kit';
 
 const N = 0, E = Math.PI / 2, S = Math.PI, W = -Math.PI / 2;
 
@@ -25,12 +27,15 @@ export interface GarrisonPost {
 }
 
 /** Main's leg-4 landing squad (group 264): its blade moves to the gate box, its heavy and its white assassin are retired. */
-export const REPOSTED: GarrisonPost = { id: 2212, space: 'K0', group: 500, class: 'blade', at: [24.8, 66.6, 781.8], yaw: S };
+export const REPOSTED: GarrisonPost = { id: 2212, space: 'K0', group: 500, class: 'blade', at: [24.75, 65.5, 777.75], yaw: S };
 export const RETIRED: readonly number[] = [2210, 2211];
+
+/** the Shogun's first-stage health on the palace's level (× his usual) */
+export const STAGE1_HP_MUL = 1.1;
 
 export const GARRISON: readonly GarrisonPost[] = [
   // 500 — the gate box's squad, before the sanmon (its fourth is main's blade 2212, re-posted: `REPOSTED`)
-  { id: 3000, space: 'K0', group: 500, class: 'blade', at: [22, 64.6, 760], yaw: 2.678 },
+  { id: 3000, space: 'K0', group: 500, class: 'blade', at: [22.5, 64.5, 760], yaw: 2.678 },
   { id: 3001, space: 'K0', group: 500, class: 'blade', at: [30, 65, 766], yaw: -2.863 },
   { id: 3002, space: 'K0', group: 500, class: 'blade', at: [26, 65, 772], yaw: S },
   // 501 — two drill on the dais (69), one stands by it
@@ -81,17 +86,18 @@ export const GARRISON: readonly GarrisonPost[] = [
   { id: 3035, space: 'K8', group: 514, class: 'phantom', at: [-4, 78, 932], yaw: S },
   { id: 3036, space: 'K8', group: 514, class: 'phantom', at: [0, 78, 931], yaw: S },
   { id: 3037, space: 'K8', group: 514, class: 'phantom', at: [4, 78, 932], yaw: S },
-  // 516 — the doorway, the south-west corner, the plateau, the centre
-  { id: 3038, space: 'K9', group: 516, class: 'blade', at: [30, 78, 921], yaw: S },
-  { id: 3039, space: 'K9', group: 516, class: 'blade', at: [27, 78, 917], yaw: S },
+  // 516 — about the ward's middle, out of the forecourt's fight: no line to its patio through the east entry (x 21.4 … 22, z 917.5 …
+  // 922.5), no cell of it in sight within 16.5 m, and beyond hearing (the pin's doorway and south-west corner looked straight in)
+  { id: 3038, space: 'K9', group: 516, class: 'blade', at: [41.5, 78, 928.5], yaw: S },
+  { id: 3039, space: 'K9', group: 516, class: 'blade', at: [35.5, 78, 934.5], yaw: S },
   { id: 3040, space: 'K9', group: 516, class: 'blade', at: [40, 78, 940], yaw: S },
-  { id: 3041, space: 'K9', group: 516, class: 'blade', at: [35, 78, 930], yaw: S },
+  { id: 3041, space: 'K9', group: 516, class: 'blade', at: [36.5, 78, 930.5], yaw: S },
   // 517 — whites: rise once 516 is dead
   { id: 3042, space: 'K9', group: 517, class: 'phantom', at: [44, 78, 925], yaw: W },
   { id: 3043, space: 'K9', group: 517, class: 'phantom', at: [38, 78, 946], yaw: -2.863 },
   // 518 — optional: facing the side gate from the gate box
   { id: 3044, space: 'K1', group: 518, class: 'heavy', at: [-14, 65.5, 770], yaw: E },
-  { id: 3045, space: 'K1', group: 518, class: 'blade', at: [-6, 65.6, 778], yaw: E },
+  { id: 3045, space: 'K1', group: 518, class: 'blade', at: [-6.5, 65.5, 778], yaw: E },
   // 519 — optional: the yard off the alleys
   { id: 3046, space: 'NW', group: 519, class: 'heavy', at: [-51, 72.5, 925], yaw: S },
   { id: 3047, space: 'NW', group: 519, class: 'blade', at: [-47, 72.5, 928], yaw: S },
@@ -101,10 +107,11 @@ export const GARRISON: readonly GarrisonPost[] = [
 ];
 
 /** The white assassins' four groups: each rises the step its court's first squad is dead (`armAfter`), wherever he stands on the
- *  court's floor (`radius` covers it), and is held to that floor (`leash`). */
+ *  court's floor (`radius` covers it; 514's covers his doors' half), and is held to that floor (`leash`; 507's runs on west over the
+ *  drawbridge's approach, so a last red killed from there still raises them). */
 export const RISERS: Readonly<Record<number, { at: [number, number, number]; radius: number; armAfter: number[]; leash: Box3 }>> = {
   502: { at: [11, 68, 805.25], radius: 53, armAfter: [501], leash: box3(-39.5, 67.5, 792, 61.5, 71, 818.5) },
-  507: { at: [8, 68, 868.25], radius: 44, armAfter: [506], leash: box3(-22, 67.5, 836.5, 38, 71, 900) },
+  507: { at: [8, 68, 868.25], radius: 44, armAfter: [506], leash: box3(-28, 67.5, 836.5, 38, 71, 900) },
   514: { at: [0, 78, 928], radius: 14, armAfter: [513], leash: box3(-22, 77.5, 906, 22, 81, 934.5) },
   517: { at: [41, 78, 935], radius: 27, armAfter: [516], leash: box3(22, 77.5, 916, 60, 81, 954) },
 };
@@ -136,9 +143,15 @@ export function placeGarrison(level: Level): void {
   const es = level.spawns.enemies;
   if (es.some((e) => e.groupId === GARRISON[0].group)) return;
   const ph = new PhysicsWorld(level);
-  for (const id of RETIRED) { const i = es.findIndex((e) => e.id === id); if (i >= 0) es.splice(i, 1); }
+  // (every spawn added, retired or re-posted is listed in the stretch's record, like the palace's other pieces)
+  const stretch = STRETCH_OF.get(level);
+  const record = (id: number, how: { added?: true; removed?: true } = {}) => { if (stretch) (stretch.replaced ??= []).push({ kind: 'enemy', id, by: PALACE_BY, ...how }); };
+  for (const id of RETIRED) { const i = es.findIndex((e) => e.id === id); if (i >= 0) { es.splice(i, 1); record(id, { removed: true }); } }
   // (in place in the list; its old patrol on the landing goes with its old post)
   const blade = spawnOf(ph, REPOSTED), i = es.findIndex((e) => e.id === REPOSTED.id);
-  if (i >= 0) es[i] = blade; else es.push(blade);
-  for (const p of GARRISON) es.push(spawnOf(ph, p));
+  if (i >= 0) { es[i] = blade; record(blade.id); } else { es.push(blade); record(blade.id, { added: true }); }
+  for (const p of GARRISON) { es.push(spawnOf(ph, p)); record(p.id, { added: true }); }
+  // THE SHOGUN: a tenth more health in his armoured first stage, on the palace's level only (the user's); nothing else of his moves
+  const boss = es.find((e) => e.kind === 'shogun' && (e.boss ?? 'shogun') === 'shogun' && level.forts.some((f) => f.bossSpawnId === e.id));
+  if (boss) { boss.stage1HpMul = STAGE1_HP_MUL; record(boss.id); }
 }
