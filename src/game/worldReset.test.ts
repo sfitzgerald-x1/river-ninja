@@ -13,12 +13,12 @@ import type { Player } from '../mechanics/player';
 import { fireField } from '../mechanics/shared/fire';
 import { REWARD } from '../mechanics/shared/tuning';
 import { buildJourney } from '../world';
-import { GateKeepers } from './gateKeepers';
+import { GateKeepers, HIDDEN_S } from './gateKeepers';
 import { Pickups } from './pickups';
 import { components } from './registry';
 import { ShrineTracker, dropInFlightProjectiles, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose } from './resume';
 import { applySaveToLevel, fortGroups, parseSave, serializeSave, type RunSave } from './runSave';
-import { pointOf, resetWorld, takeWorldPoint, type WorldPoint } from './worldReset';
+import { comeBack, pointOf, resetWorld, takeWorldPoint, type WorldPoint } from './worldReset';
 
 const v = (x: number, z: number): Vec3 => ({ x, y: 0, z });
 const SPAWN = v(0, -100), SHRINE = v(0, -80), CACHE = v(12, -80), ROAD = v(-60, -60);
@@ -69,14 +69,18 @@ function page(saved: RunSave | null = null, level = makeLevel()) {
   sim.events.on('hit', (e) => void (e.killed && e.targetId !== player.id && killed.add(e.targetId)));
   sim.events.on('pickup', (e) => spent.add(e.id));
   const ctx = (): SimContext => sim.context(emptyInput(), FIXED_DT);
+  const take = () => { point = takeWorldPoint(sim.actors, [...killed, ...keepers.fallenIds()], groups, beaten, barred.openedIds(), spent); };
+  let fallen: number[] = []; // (held under the world, alive)
+  const hold = () => { for (const id of fallen) Object.assign(enemy(id)!.pos, { x: 0, y: -15, z: 80 }); };
   const run = (seconds = FIXED_DT) => {
     for (let i = 0; i < Math.round(seconds / FIXED_DT); i++) {
       sim.step(emptyInput(), FIXED_DT);
+      hold();
       pickups.step(player, sim.events);
       if (shrines.step({ pos: player.pos, alive: player.alive(), grounded: player.view().grounded }, false)) due = true;
       barred.step();
       keepers.step({ pos: player.pos, alive: player.alive() }, FIXED_DT);
-      if (due) point = takeWorldPoint(sim.actors, [...killed, ...keepers.fallenIds()], groups, beaten, barred.openedIds(), spent);
+      if (due) take();
       due = false;
     }
   };
@@ -85,8 +89,9 @@ function page(saved: RunSave | null = null, level = makeLevel()) {
   const enemy = (id: number) => sim.actors.find((a) => a.id === id) as Lurker | undefined;
   const kill = (...ids: number[]) => { for (const id of ids) strike(enemy(id)!, 9999); };
   const rewind = () => {
+    fallen = [];
     const back = resetWorld<SimContext, Actor>(sim, point, spawns, groups, beaten, [], ctx(), {
-      forget: () => { forgetSquads(sim.physics); dropInFlightProjectiles(sim); fireField(sim.physics).clear(ctx()); },
+      forget: () => { forgetSquads(sim.physics); dropInFlightProjectiles(sim); fireField(sim.physics).clear(ctx()); keepers.forget(); },
       shut: (o) => barred.reset(o),
       refill: (s) => pickups.reset(s),
       spawn: (s) => components.spawnSome(sim, level, s),
@@ -109,6 +114,15 @@ function page(saved: RunSave | null = null, level = makeLevel()) {
     took = performance.now() - t;
     return back;
   };
+  /** One step in which a save point is reached (a boss falls): he plays on, or it is the step in which he comes back. */
+  const pointStep = (back: boolean) => {
+    due = true;
+    if (!back) return run();
+    sim.step(emptyInput(), FIXED_DT);
+    hold();
+    comeBack({ due, gates: () => barred.step(), point: take, rewind });
+    due = false;
+  };
   const save = (): RunSave =>
     parseSave(serializeSave({ v: 1, level: 'ascent', seed: 3, shrine: shrines.last, shrines: shrines.reached(), pose: null, time: 10, kills: 0, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [],
       killed: [...point.killed], counted: [], spent: [...point.spent], opened: [...point.opened], ...(keepers.reachedIds().length ? { reached: keepers.reachedIds() } : {}), savedAt: 0 }), { level: 'ascent', seed: 3 })!;
@@ -121,7 +135,7 @@ function page(saved: RunSave | null = null, level = makeLevel()) {
     him: [player.pos.x.toFixed(1), player.pos.z.toFixed(1), player.hp()],
   });
   const living = () => sim.actors.filter((a) => a.faction === 'enemy' && a.hp() > 0).map((a) => a.id).sort((a, b) => a - b);
-  return { sim, level, barred, player, pickups, keepers, run, go, kill, strike, enemy, die, rewind, save, world, living, took: () => took };
+  return { pointStep, drop: (...ids: number[]) => { fallen = ids; }, sim, level, barred, player, pickups, keepers, run, go, kill, strike, enemy, die, rewind, save, world, living, took: () => took };
 }
 type Page = ReturnType<typeof page>;
 const ALL = [101, 102, 103, 201, 202, 301, 302, 401, 402];
@@ -194,6 +208,58 @@ describe('a death takes the world back to the last save point, exactly as a relo
     expect(line()).toBeNull(); // (before anybody has been counted, and he is at the shrine)
     p.go(v(0, 90));
     expect(line()).toEqual([8, { kind: 'all', left: 2 }, false]);
+  });
+
+  it('a boss falls in the very step in which he comes back, and a gate’s lift is due in it: it lifts first, as for a reload (Sol)', { timeout: 120_000 }, () => {
+    // (the court's two have fallen through the world, alive: only the gate itself knows that it is open)
+    const start = () => {
+      const p = page();
+      p.go(SHRINE);
+      for (let i = 0; i < 300 && p.player.alive(); i++) { p.strike(p.player, 9999); p.run(); }
+      p.drop(301, 302);
+      return p;
+    };
+    const probe = start();
+    let steps = 0;
+    while (!probe.barred.isOpen(8) && steps < 900) { probe.run(); steps++; }
+    expect(steps).toBeGreaterThan(30);
+    expect(steps).toBeLessThan(900);
+    expect([301, 302].map((id) => probe.enemy(id)!.hp() > 0)).toEqual([true, true]);
+    const upTo = () => { const p = start(); for (let i = 0; i < steps - 1; i++) p.run(); expect(p.barred.isOpen(8)).toBe(false); return p; };
+    const died = upTo(), lived = upTo();
+    died.pointStep(true);
+    lived.pointStep(false);
+    const reloaded = page(lived.save());
+    expect(reloaded.barred.openedIds()).toEqual([8]);
+    expect(died.world()).toEqual(reloaded.world());
+    for (const p of [died, reloaded]) p.run(3);
+    expect(died.world().open).toEqual(reloaded.world().open);
+  });
+
+  it('a court’s last one, in hiding: after a death he has his ten seconds again, as after a reload; the gate stays known (Sol)', { timeout: 120_000 }, () => {
+    const hidden = () => {
+      const l = makeLevel();
+      Object.assign(l.spawns.enemies.find((e) => e.id === 302)!, { pos: v(-15, 65), ambush: { at: v(-15, 62), radius: 2 } });
+      return l;
+    };
+    const p = page(null, hidden());
+    const marks = (q: Page) => { const l = q.keepers.view([]); return l && [l.says, l.living.map((m) => m.id), q.enemy(302)!.inAmbush!()]; };
+    const ONE = { kind: 'all', left: 1 };
+    p.kill(301);
+    p.go(SHRINE);
+    p.go(v(0, 90));
+    p.run(HIDDEN_S - 1.5);
+    expect(marks(p)).toEqual([ONE, [], true]);
+    p.die();
+    expect(p.keepers.reachedIds()).toEqual([8]);
+    const reloaded = page(p.save(), hidden());
+    for (const q of [p, reloaded]) {
+      q.go(v(0, 90));
+      q.run(HIDDEN_S - 1.5);
+      expect(marks(q)).toEqual([ONE, [], true]);
+      q.run(2);
+      expect(marks(q)).toEqual([ONE, [302], true]);
+    }
   });
 
   it('an ink cache used since is back; one used before is not', { timeout: 120_000 }, () => {

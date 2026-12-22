@@ -36,6 +36,19 @@ export function takeWorldPoint(
 /** The world as a save has it. An older one, written between two points, counts as its last point: nothing it had returns. */
 export const pointOf = (s: Pick<RunSave, 'killed' | 'spent' | 'opened'> | null): WorldPoint => ({ killed: s?.killed ?? [], opened: s?.opened ?? [], spent: s?.spent ?? [] });
 
+/**
+ * The step in which he comes back. If a save point was reached in this very step (a boss fell as the death's beat ended), the
+ * world he left finishes the step first: a gate whose lift is due now lifts, then the point is taken, then the world goes back to
+ * it. So he finds what a reload of that point finds.
+ */
+export function comeBack(o: { due: boolean; gates(): void; point(): void; rewind(): void }): void {
+  if (o.due) {
+    o.gates();
+    o.point();
+  }
+  o.rewind();
+}
+
 export interface ResetHost<A> {
   actors: A[];
   events: { emit<K extends keyof GameEvents>(type: K, payload: GameEvents[K]): void };

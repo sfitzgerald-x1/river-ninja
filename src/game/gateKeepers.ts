@@ -104,6 +104,14 @@ export class GateKeepers {
     return [...this.reached].sort((a, b) => a - b);
   }
 
+  /** The world went back to its last save point (`worldReset`): what the line knew of the enemies of before is gone, as after a
+   *  load. The gates he has reached stay reached. */
+  forget(): void {
+    this.alone.clear();
+    this.shown = null;
+    this.opened = null;
+  }
+
   /** Whom the gate still waits for: every keeper with HP left; in a court exactly those the controller counted. */
   private living(g: GateFacts): Actor[] {
     if (g.open) return [];

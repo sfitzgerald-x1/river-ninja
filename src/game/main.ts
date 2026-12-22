@@ -40,7 +40,7 @@ import { GateKeepers, sealsOf } from './gateKeepers';
 import { BossPowers } from './bossPowers';
 import { CrossingHints, footing, pursued } from './crossingHints';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, healAtShrine, reachedToday, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, resumeAt, routeFacts } from './resume';
-import { pointOf, resetWorld, takeWorldPoint } from './worldReset';
+import { comeBack, pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
@@ -564,6 +564,7 @@ function rewind(si: SimContext['input']): void {
       dropInFlightProjectiles(sim); // nothing released in the previous life lands in this one
       fire.clear(sim.context(si, FIXED_DT)); // nor does its burning ground
       prevPos.clear(); // (drawn at their posts at once, not sliding there)
+      keepers.forget(); // (a court's last one, hidden again, has his ten seconds again)
     },
     shut: (opened) => barred?.reset(opened) ?? [],
     refill: (spent) => pickups.reset(spent),
@@ -784,10 +785,8 @@ const loop = new Loop({
     if (chapter && run.running && !run.falling && run.view().bosses >= chapter.fortIndex && atDoor(player.pos, chapter.door)) run.completeChapter();
     stepShrines(); // village shrines: the resume point
     stepSavedNote(FIXED_DT);
-    if (run.takeResume()) {
-      takePoint(); // (a boss who fell in this very step)
-      resumeAfterDeath(si);
-    }
+    // (a boss who fell in this very step: the gates' step and the save point come before the world goes back)
+    if (run.takeResume()) comeBack({ due: pointDue, gates: () => barred?.step(), point: takePoint, rewind: () => resumeAfterDeath(si) });
     if (level.crossings?.length && crossings.step({ pos: player.pos, alive: player.alive(), ...footing(player.motor), pursued: () => pursued(sim.actors), has: (p) => powers.abilities().includes(p) })) saveDue = true;
     gates.step();
     barred?.step(); // after the resume, so it judges the roster as it now stands
