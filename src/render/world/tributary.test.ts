@@ -2,10 +2,6 @@ import * as T from 'three';
 import { expect, it } from 'vitest';
 import { buildJourney, buildRiverValley } from '../../world';
 import { Heightfield } from '../../core/terrain';
-import { FOREST_GROUND, FOREST_GROUND_ON } from '../../world/forestGround';
-import { JOURNEY_STRETCH } from '../../world/stretch';
-import { stillWater } from './pond';
-import { confluence } from './confluence';
 import { tributaries } from './tributary';
 import { riverMeshes } from './pigment';
 
@@ -72,19 +68,6 @@ it.each([1,42])('meets each Journey bank once and grounds both shoulders (seed %
     for(const m of meshes) {m.geometry.dispose();m.material.dispose();}
   }
   field.dispose();
-  // The forest spur replaces the last flowing junction with a tarn.
-  // Its brook and still water have to share a mouth wash, not a river jet.
-  const forest=FOREST_GROUND_ON.on && JOURNEY_STRETCH.on;
-  expect(sites.sort((a,b)=>a-b)).toEqual(forest ? [120,351] : [120,351,621]);
-  if(forest) {
-    const {x,z}=FOREST_GROUND.tarn;
-    const tarn=level.rivers.find(r=>stillWater(r) && r.points.some(p=>Math.hypot(p.x-x,p.y-z)<.2))!;
-    const mouth=confluence(tarn,level.rivers,terrain,level.falls);
-    expect(mouth?.streams).toHaveLength(1);
-    const brook=mouth!.streams[0];
-    expect(brook.points.at(-1)!.x).toBeLessThan(x);
-    expect(brook.surfaceY.at(-1)).toBeCloseTo(tarn.surfaceY[0],2);
-    expect(joins.has(brook)).toBe(false);
-    mouth!.uniforms.wetMap.value.dispose();
-  }
+  // The forest brook runs into the river in the open, like the other two.
+  expect(sites.sort((a,b)=>a-b)).toEqual([120,351,621]);
 });
