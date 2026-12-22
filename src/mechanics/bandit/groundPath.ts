@@ -21,7 +21,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { isUnstandableTop } from '../shared/kinematics';
 import { MOVE } from '../shared/tuning';
-import { hazardFor, waterAtNear } from './common';
+import { hazardFor, supportedAt, waterAtNear } from './common';
 
 export const GRID = {
   cell: 1.5, // m
@@ -116,6 +116,8 @@ class Store {
   }
 }
 const stores = new WeakMap<PhysicsWorld, Map<string, Store>>();
+/** How many home-route planners use each motor store (released at 0). */
+const homeUsers = new WeakMap<Store, number>();
 /** The shared per-step sampling budget of a PhysicsWorld: [time of the step, units spent]. */
 const budgets = new WeakMap<PhysicsWorld, { t: number; spent: number }>();
 const key = (i: number, j: number) => i * 1_000_003 + j;
@@ -191,13 +193,21 @@ export class GroundPlanner {
     private readonly maxDrop: number,
     /** Water deeper than this over a cell's floor is no way (Infinity: any river the hazards allow). */
     private readonly maxWade: number = Infinity,
+    /** A HOME-route planner (a bandit walking back to its post, the lead's ruling): a descent is refused exactly as the
+     *  motor refuses it (shared supportedAt: a steep descent measured in full), so its route never leads down ground the
+     *  body cannot walk. The cell store is shared with the ordinary planner of the same shape (the cells are the same);
+     *  only the search's step rule differs. The chase planners never set it. */
+    private readonly motorDescent = false,
   ) {
     let byShape = stores.get(phys);
     if (!byShape) stores.set(phys, (byShape = new Map()));
-    const k = `${radius}:${height}:${maxDrop}:${maxWade}`;
+    // (a home-route planner has its OWN store: its legs are judged by the motor's rules, cached one direction at a time)
+    const k = `${radius}:${height}:${maxDrop}:${maxWade}${motorDescent ? ':motor' : ''}`;
+    this.storeKey = k;
     let st = byShape.get(k);
     if (!st) byShape.set(k, (st = new Store(phys)));
     this.store = st;
+    if (motorDescent) homeUsers.set(st, (homeUsers.get(st) ?? 0) + 1);
   }
   /**
    * Keep the grid valid for the solids it stands on: when the physics' DYNAMIC solids change (core bumps
@@ -370,6 +380,51 @@ export class GroundPlanner {
     if (dy > MOVE.stepHeight && (a.top || b.top) && !this.climbs(a, b)) return false;
     return dy <= GRID.maxRise && -dy <= this.maxDrop;
   }
+  /**
+   * A HOME route's leg as the bandit's MOTOR walks it (its own two rules, the same functions): its feet advance from `a`
+   * to `b` 0.25 m at a time; each advance must be supportedAt from where the feet are (the drop rule, a steep descent
+   * measured in full), and the body raised one step 0.5 m ahead must be free (bodyFreeAhead: a slope too steep to climb).
+   * Directional: a leg it can climb it may not descend, and the other way round.
+   */
+  private motorWalks(a: Cell, b: Cell): boolean {
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    if (len < 1e-6) return true;
+    const ux = (b.x - a.x) / len;
+    const uz = (b.z - a.z) / len;
+    let cx = a.x;
+    let cy = a.y;
+    let cz = a.z;
+    const n = Math.max(1, Math.ceil(len / 0.25));
+    for (let s = 1; s <= n; s++) {
+      const t = Math.min(len, s * 0.25);
+      const x = a.x + ux * t;
+      const z = a.z + uz * t;
+      const ahead = Math.min(0.5, len - (t - 0.25));
+      if (ahead > 1e-3 && !this.phys.isFree(bodyBox({ pos: { x: cx + ux * ahead, y: cy + MOVE.stepHeight + 0.02, z: cz + uz * ahead }, radius: this.radius * 0.9, height: this.height - MOVE.stepHeight - 0.05 })))
+        return false;
+      if (!supportedAt(this.phys, { x: cx, y: cy, z: cz }, x, z, this.radius, this.height, this.maxDrop)) return false;
+      const g = this.phys.groundHeight(x, z, cy + MOVE.stepHeight + 0.05);
+      if (!Number.isFinite(g.y)) return false;
+      cx = x;
+      cz = z;
+      cy = g.y;
+    }
+    return true;
+  }
+  /** A home-route planner gives its store back (the last one out releases it: the grid exists only while bandits walk
+   *  home). */
+  release(): void {
+    if (!this.motorDescent || this.released) return;
+    this.released = true;
+    const byShape = stores.get(this.phys);
+    const k = this.storeKey;
+    const left = (homeUsers.get(this.store) ?? 1) - 1;
+    if (left <= 0) {
+      homeUsers.delete(this.store);
+      if (byShape && byShape.get(k) === this.store) byShape.delete(k);
+    } else homeUsers.set(this.store, left);
+  }
+  private released = false;
   /** His feet climb from `a`'s floor to `b`'s along the straight line between them: every 0.25 m the floor within a
    *  step above his feet is found, and the last one is `b`'s (no riser on the way taller than his step). */
   private climbs(a: Cell, b: Cell): boolean {
@@ -398,6 +453,7 @@ export class GroundPlanner {
     const n = this.store.index(ai, aj);
     return n < 0 || (this.store.eKnown[n] & (1 << d)) !== 0;
   }
+  private readonly storeKey: string;
   private passable(a: Cell, b: Cell, ai: number | null, aj: number, d: number): boolean {
     const S = this.store;
     const na = ai === null ? -1 : S.index(ai, aj);
@@ -415,6 +471,15 @@ export class GroundPlanner {
       // solids only: the terrain between the points (a bank, a bump) is the cells' and the step rule's business
       const fy = Math.max(y, this.phys.terrainHeight(x, z));
       ok = this.phys.isFree(bodyBox({ pos: { x, y: fy + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 }));
+    }
+    if (this.motorDescent) {
+      ok = ok && this.motorWalks(a, b);
+      // (directional: only this direction is known)
+      if (na >= 0 && ai !== null) {
+        S.eKnown[na] |= 1 << d;
+        if (ok) S.eOk[na] |= 1 << d;
+      }
+      return ok;
     }
     if (na >= 0 && ai !== null) {
       const [di, dj] = DIRS[d];
