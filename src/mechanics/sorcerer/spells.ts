@@ -22,6 +22,7 @@ export const SORCERER = {
   // --- in the air for the whole fight ---
   calmAloft: false as boolean, // THE FLAG: false = calm, he stands at his post and can be assassinated there; true = he hovers there too (then only a throw from hiding, at double damage, rewards stealth)
   height: 4.7, // m from the ground under him to his feet. The user, having fought him at 6.6: "keep him at about 2/3rds the height". Not 4.4: an ordinary jump with a swipe at its top reaches 4.55, and only a skilled one is to reach him (a double jump, a wall jump, a bounce: reach.test)
+  near: { within: 8 as number, over: 5.0 as number, clear: 3.0 }, // while the player is nearer than `within` (m, over the ground) his feet are at most `over` m above where the player last stood, however high the ground under him, but never less than `clear` m above that ground. (Over ground 1.7 m higher he hung 6.4 m above the player, and from about 5 m away no throw reached him)
   takeOff: 7, // m/s up: about 1 s to his height
   keepMin: 15, // m (over the ground) he keeps from the player: from here the game's camera, as it stands, holds him whole in the frame at his height …
   keepMax: 18, // … and well inside the throw's auto-target (24 m) and lock-on (30 m)

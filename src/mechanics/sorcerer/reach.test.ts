@@ -46,18 +46,24 @@ function randomFor(way: Way, r: Rng): Try {
   if (way === 'wall') return { ...s, run: true, wall: true, jumps: [...s.jumps, 20 + Math.floor(r.next() * 90)] };
   return s;
 }
-/** Play it against him, `height` over the ground or the player's footing, as he keeps it: which stroke met him, if any, and how. */
+/** The same try, but he is 2 to 6 m away: far enough for the ground to rise between them, near enough for SORCERER.near. */
+const fromBelow = (s: Try): Try => ({ ...s, ahead: s.run ? (s.ahead * 2) / 3 : 2 + (s.ahead * 4) / 3 });
+/** Play it against him, `height` over the ground or the player's footing, as he keeps it: which stroke met him, if any, and how.
+ *  `rise`: m the ground under him is higher than the player's; he then hangs where his own rule puts him (SORCERER.near). */
 let how = '';
 let track: string[] = [];
 let peak = 0;
-function play(s: Try, height: number, prop: number, alone = false): string | null {
+function play(s: Try, height: number, prop: number, alone = false, rise = 0): string | null {
   track = [];
   peak = 0;
   const from = 0;
   const wallZ = (s.run ? 2 + s.ahead : 0) + s.ahead + 1.2; // (he keeps a metre from a wall)
   const wall = s.wall ? [solid(box3(-5, 0, wallZ, 5, 12, wallZ + 0.6))] : [];
   const ground = prop > 0 ? [solid(box3(-1.5, 0, from - 1.5, 1.5, prop, from + 1.5))] : [];
-  const w = arena([spawn(301, at(0, 0, 6)), ...(s.mate === null ? [] : [spawn(302, at(0, 0, 3 + s.mate), Math.PI, {}, 'blade')])], at(0, prop, from), { level: flat({ solids: [...ground, ...wall] }), maxHp: 500 });
+  // (heights lie on a 1 m grid: the high ground begins at the last whole metre before him)
+  const edge = Math.floor((s.run ? 2 + s.ahead : 0) + s.ahead);
+  const terrain = rise > 0 ? { height: (_: number, z: number) => (z >= edge ? rise : 0) } : {};
+  const w = arena([spawn(301, at(0, 0, 6)), ...(s.mate === null ? [] : [spawn(302, at(0, 0, 3 + s.mate), Math.PI, {}, 'blade')])], at(0, prop, from), { level: flat({ solids: [...ground, ...wall], ...terrain }), maxHp: 500 });
   const combat = w.kit.combat as unknown as { ab: { grant(id: string): void } };
   for (const id of ['berserk', 'fire', 'phase']) combat.ab.grant(id);
   w.step(); // (he sets himself up on his own first step: were that left to the first hit on him, it would put him back on the ground)
@@ -74,7 +80,8 @@ function play(s: Try, height: number, prop: number, alone = false): string | nul
       e.health.hp = e.health.max;
       return out;
     };
-    Object.assign(e.pos, e.id === 301 ? { x: 0, y: height, z: from + run + s.ahead } : { x: 0, y: s.mateY ?? 0, z: from + run + (s.mate ?? 0) });
+    const z = from + run + (e.id === 301 ? s.ahead : (s.mate ?? 0));
+    Object.assign(e.pos, { x: 0, y: w.sim.physics.terrainHeight(0, z) + (e.id === 301 ? height : (s.mateY ?? 0)), z });
   }
   if (alone) for (const e of w.enemies) { w.sim.actors.splice(w.sim.actors.indexOf(e), 1); }
   w.rig.pitch = s.pitch;
@@ -144,5 +151,18 @@ it(`an ordinary jump does not bring a sword to him at ${SORCERER.height} m, from
   };
   const all = WAYS.map((w) => [w, met(w)] as const);
   console.log(`[sorcerer] at ${SORCERER.height} m, held still, ${N} random tries each, a sword met him: ${all.map(([w, c]) => `${w} ${c}`).join(', ')}`);
+  expect(all[0][1]).toBe(0);
+});
+
+it('an ordinary jump does not bring a sword to him over ground 1.7 m higher either, where he hangs lower over it; what does', () => {
+  const N = env.MEASURE === '1' ? 4000 : 600;
+  const met = (way: Way) => {
+    const r = new Rng(99);
+    let c = 0;
+    for (let n = 0; n < N; n++) if (play(fromBelow(randomFor(way, r)), SORCERER.height, 0, false, 1.7)) c++;
+    return c;
+  };
+  const all = WAYS.map((w) => [w, met(w)] as const);
+  console.log(`[sorcerer] over ground 1.7 m higher: held still, ${N} random tries each, a sword met him: ${all.map(([w, c]) => `${w} ${c}`).join(', ')}`);
   expect(all[0][1]).toBe(0);
 });

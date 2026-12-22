@@ -73,6 +73,7 @@ export const SORCERER_AI = {
   crossFrom: 3, // m he rises, when he waits on the ground, before he sets off across
   crumb: 1.5, // m between the points of the way he came, kept so that he can always fly home
   answerFor: 3, // s: a player who struck him from a shrine may be answered once
+  settled: 0.5, // s: the last of a charge, in which his height over the ground is kept: the place a spell comes from must not shift
 } as const;
 
 type Act = 'none' | 'charge' | 'cast';
@@ -757,7 +758,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (!this.seen) return no('sight');
     if (this.lift < (SORCERER.early && Number.isNaN(this.stats.chargeAt) ? 0.3 : SORCERER.height - 1)) return no('taking off');
     // (come across, he settles at his fighting height first)
-    if ((this.way || this.perched) && Math.abs(this.pos.y - this.floor(ctx, this.pos.x, this.pos.z) - this.raised - SORCERER.height) > 1) return no('height');
+    if ((this.way || this.perched) && Math.abs(this.pos.y - this.floor(ctx, this.pos.x, this.pos.z) - this.raised + this.dip - SORCERER.height) > 1) return no('height');
     if (distXZ(this.pos, P) > SORCERER.castRange) return no('range');
     if (this.fortId !== undefined && bossHoldsAlliesAt(ctx, this.fortId)) return no('the boss holds');
     if (inGlade(ctx.level, P)) return no('glade');
@@ -882,6 +883,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.crossed = true;
       this.lift = SORCERER.height;
       this.raised = 0;
+      this.dip = 0;
       this.trail = [{ ...W.end }];
     }
     this.turn(dt);
@@ -1117,16 +1119,30 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** Where the player last stood: a fighter on a rock is out of his reach as one on the ground is. */
   private footing = -Infinity;
   private raised = 0;
-  /** To his height over the ground under him, or over the player's footing when that is a little higher (FLIGHT.follow). */
+  /** m he hangs lower than that, near a player who stands well below the ground under him (SORCERER.near); 0 on level ground */
+  private dip = 0;
+  /** To his height over the ground under him, or over the player's footing when that is a little higher (FLIGHT.follow); lower when
+   *  the player is near and stands so far below that no throw would reach him (SORCERER.near). */
   private level(ctx: SimContext): void {
     const dt = ctx.dt;
     const p = ctx.player;
     if (this.aware !== 'alert') this.footing = -Infinity;
     else if (p?.alive() && p.view().grounded) this.footing = p.pos.y;
     const g = this.floor(ctx, this.pos.x, this.pos.z);
-    // (the player's footing, never his feet in a jump; eased over about half a second)
-    this.raised = damp(this.raised, this.lift > 1 ? clamp(this.footing - g, 0, FLIGHT.follow) : 0, 8, dt);
-    const y = g + this.raised + this.lift;
+    // (in the last of a charge neither changes: he only follows the ground)
+    if (this.act !== 'charge' || SORCERER.charge - this.actT > SORCERER_AI.settled) {
+      // (the player's footing, never his feet in a jump; eased over about half a second)
+      this.raised = damp(this.raised, this.lift > 1 ? clamp(this.footing - g, 0, FLIGHT.follow) : 0, 8, dt);
+      const N = SORCERER.near;
+      const near = this.aware === 'alert' && p?.alive() && Number.isFinite(this.footing) && distXZ(p.pos, this.pos) < N.within;
+      const aim = near ? clamp(g + this.lift - this.footing - N.over, 0, this.lift - Math.min(this.lift, N.clear)) : 0;
+      const eased = damp(this.dip, aim, 8, dt);
+      // (never ahead of him: he sinks and climbs only so fast, and what he still had to go would shift him in the last of a charge)
+      const off = g + this.raised + this.lift - this.pos.y;
+      if (eased > this.dip) this.dip = Math.max(this.dip, Math.min(eased, off + SORCERER_AI.climb * dt));
+      else this.dip = Math.min(this.dip, Math.max(eased, off - SORCERER.takeOff * dt));
+    }
+    const y = g + this.raised + this.lift - this.dip;
     const rise = clamp(y - this.pos.y, -SORCERER_AI.climb * dt, SORCERER.takeOff * dt);
     this.pos.y += rise;
     this.vel.y = Math.abs(rise) < 1e-9 ? 0 : rise / dt;
