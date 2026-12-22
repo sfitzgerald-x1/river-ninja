@@ -21,6 +21,7 @@ import { buriedShare, createLandforms, deferLateTerrain, deferRockDrop, runLateT
 import { fbm, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
 import { siteTouching } from './sites';
+import { applyKingShelf, KING_SHELF, KING_SHELF_ON } from './kingShelf';
 import { rectXZ, TerrainComposer, type CarveSample } from './terrain';
 import { curtainFrame, curtainTest, deepWaterBoxes, trimAtLips, RIVER_MAX_SLOPE, RiverIndex, WATER_MAX_DEPTH, withFalls, type Fall } from './water';
 
@@ -65,6 +66,9 @@ export interface ReliefInfo {
   /** On a STRETCHED journey (`stretch.ts`): a stretched z → the old z the record's own shapes are in (a strip's z → its cut
    *  row). The declared features are then queried in the stretched level's coordinates. */
   zOld?: (z: number) => number;
+  /** Rock features declared AFTER the build, by a step on the finished level (the generator reads `reliefFeatures` while it shapes
+   *  the ground, so a feature of its own list moves ground): the validators see them. */
+  declared?: ReliefFeature[];
   /** Faces a post-stretch edit declares (the forest's ground: its spur, wall, ridge and tarn), in the stretched coordinates. */
   extraFeature?: (x: number, z: number) => boolean;
   /** Vertices `gradeWalk` brought down to a forest walk's grade (the far side of a line at its path's height, not its
@@ -4453,6 +4457,12 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       deferLateTerrain(b, (bb) => applyForestLoop(bb, info));
       // (and the Shogun's fortress ground, variant B r3.1 step 1 — late, after every scatter: see `applyFortressGround`)
       deferLateTerrain(b, (bb) => applyFortressGround(bb, info));
+      // (and the edge of the shelf by the Bandit King's seal: see `kingShelf.ts`)
+      deferLateTerrain(b, (bb) => {
+        const n = applyKingShelf(bb, !!journeyOf(info.layout), clearEditedCells);
+        if (n) for (const [side, E] of [['west of the temple stairs', KING_SHELF.west], ["behind the Bandit King's fort", KING_SHELF.east]] as const) (info.declared ??= []).push({ kind: 'cliff', name: `the crest of the shelf ${side}`, rect: { x0: E.x0 - 2, z0: E.z0 - 2, x1: E.x1 + 2, z1: E.z1 + 2 } });
+        return n;
+      });
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
@@ -7626,6 +7636,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
     list.push({ kind: 'cliff', name: "the temple hill (the annex's and the far deck's edges)", rect: { x0: J.a4.pad.x1 - 2, z0: J.a4.pad.z0 - 3, x1: G.far.x1 + 3, z1: G.far.z1 + 3 } });
     list.push({ kind: 'cliff', name: "the temple hill (the far deck's walk)", rect: { x0: G.farExt.x0 - 3, z0: G.farExt.z0 - 3, x1: G.farExt.x1 + 3, z1: G.farExt.z1 + 4 } });
   }
+  list.push(...(info.declared ?? []));
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x0 + 20, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x1 - 20, z0: B.z0, x1: B.x1, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z1 - 20, x1: B.x1, z1: B.z1 } });
@@ -9440,7 +9451,7 @@ export const VALLEY_HEAD_ON = { on: true };
 export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. A new late edit adds its switch here. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON, KING_SHELF_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay

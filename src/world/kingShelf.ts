@@ -1,0 +1,185 @@
+// THE SHELF BY THE BANDIT KING's SEAL, CLOSED AT ITS EDGE (the captain and the lead, 2026-12-22; journey only). North of his fort and west of
+// the temple stairs one shelf, 14 – 27 m high, runs from the valley's side to behind the fort, and the road past his seal comes up onto
+// it at its own level: whoever gets up there anywhere has walked round the first boss. Its edge stood 0.4 – 5.9 m over the highest
+// place he gets to within 40 m, on every seed; by the fort's parapet the movement audit's real player was 0.69 m short.
+//
+// A CREST OF ROCK one grid step BEHIND the shelf's own rim, on both sides of the temple stairs. The rim and the ground at its foot stay; the
+// step up from it is 60° and more, so whoever lands there comes off OUTWARDS, never onto the shelf. It finds the rim itself: that
+// wanders by up to 4 m from seed to seed. A crest is level on its very line: slide-off STONES (`Solid.slideTop`) lie along it, and
+// one in each hollow before it where he could still stand.
+//  THE WEST SIDE is the only lock on seeds 4 and 5 (the arena audit: up from (-76.5, 14.8, -148.5), 26.5 m across and 2 m up, and then on foot
+//  round the seal). ≥ 9.5 m over everything he reaches within 40 m (Phase comes with the third boss: the 40 m rule binds). ITS ENDS: in the west
+//  it runs into the hillside, 26 m and rising to 50; in the east it goes on along the rock beside the temple stairs to z -98 (that stood 8.0 m
+//  over the fort's merlons, the shelf right behind it). NO SECOND LOCK stands behind it (the lead): whoever stood on top with his jump and
+//  dash left would be over. If this shelf is ever shaped again for another reason: THE NECK, x -48, z -96 … -84, 12 m wide at 14 – 15 m,
+//  is where one wall would part it from the ground past the seal.
+//  THE EAST SIDE, from the stairs' east pillar round behind the fort: ≥ 9.5 m over the fort's tops, in its south over the TOWER (16.0; he gets up
+//  there), further north over a stair block (14.0).
+//
+// THE GROUND is a LATE edit (`deferLateTerrain`): after every scatter, before anything of the journey's is built, so all that is placed
+// later stands on the finished ground. THE STONES come after everything (`ascent/afterLate.ts`): fresh ids, so none moves.
+import { type Level, MAX_WALK_SLOPE_DEG, type Solid } from '../core/contract';
+import { Heightfield } from '../core/terrain';
+import { addAfterLate } from './ascent/afterLate';
+import type { LevelBuilder } from './builder';
+
+export const KING_SHELF_ON = { on: true };
+export const KING_SHELF = {
+  /** each side: its switch, where its crest may stand, its least height and how much its top varies over that; `pad`: the rim is looked for so far past the
+   *  box; `by`: a part of it that must stand higher */
+  west: { on: false, x0: -104, x1: -44, z0: -130, z1: -98, pad: [2, 0], least: 25.6, vary: 2.2, by: { x: -46, z: -Infinity, least: 26 } },
+  east: { on: true, x0: -34, x1: -8, z0: -108, z1: -78, pad: [0, 2], least: 23.95, vary: 2.6, by: { x: -Infinity, z: -90, least: 25.6 } },
+  /** its least rise over the rim before it (60° in one 2 m step) */
+  step: 3.4,
+  /** what is shelf, what is low ground */
+  shelf: 15,
+  low: 12.5,
+  /** the temple stairs: low ground too, but walled in by the pillars: on the east side no rim over them is counted */
+  stairs: { x0: -44, x1: -35 },
+  stone: { half: 0.725, over: 0.4, tag: 'king-shelf-cap' },
+};
+// (the west: 9.5 over 16.0, the highest place before it, on the hillside at about (-78, -160))
+export type KingSide = 'west' | 'east';
+export type KingShelfRecord = { crest: [number, number][]; rim: [number, number][]; edited: number[] };
+type Sides<T> = Record<KingSide, T>;
+/** by the terrain's heights while the level is built, by the level once its stones are laid */
+const BY_GROUND = new WeakMap<ArrayLike<number>, Sides<KingShelfRecord>>();
+export const KING_SHELF_OF = new WeakMap<Level, Sides<KingShelfRecord & { caps: number[]; hollows: number }>>();
+type Grid = { heights: { [i: number]: number; length: number }; originX: number; originZ: number; cellSize: number; cols: number; rows: number };
+
+export function shapeKingShelf(t: Grid, side: KingSide): KingShelfRecord {
+  const K = KING_SHELF;
+  const E = K[side];
+  const cs = t.cellSize;
+  const H = t.heights;
+  const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
+  const was = (x: number, z: number) => base[at(x, z)];
+  const base = Float64Array.from(H as ArrayLike<number>);
+  const outside = (x: number, z: number) => was(x, z) < K.low && !(side === 'east' && x >= K.stairs.x0 && x <= K.stairs.x1);
+  const N: [number, number][] = [[-cs, -cs], [0, -cs], [cs, -cs], [-cs, 0], [cs, 0], [-cs, cs], [0, cs], [cs, cs]];
+  const rim: [number, number][] = [];
+  const isRim = (x: number, z: number) => was(x, z) >= K.shelf && N.some(([a, b]) => !(a && b) && outside(x + a, z + b));
+  const inside: [number, number][] = [];
+  for (let z = E.z0; z <= E.z1 + E.pad[1]; z += cs) for (let x = E.x0; x <= E.x1 + E.pad[0]; x += cs) if (was(x, z) >= K.shelf) (isRim(x, z) ? rim : inside).push([x, z]);
+  const crest: [number, number][] = [];
+  const edited: number[] = [];
+  if (!E.on) return { crest, rim: [], edited };
+  for (const [x, z] of inside) {
+    if (z > E.z1 || x > E.x1) continue;
+    const near = rim.filter(([a, b]) => Math.max(Math.abs(a - x), Math.abs(b - z)) === cs);
+    // (a corner of the shelf, low ground only across the diagonal, is crest too: left as rim it was a flat step)
+    if (!near.length && !N.some(([a, b]) => outside(x + a, z + b))) continue;
+    const rough = 0.5 + 0.5 * Math.sin(x * 0.71 + z * 0.37 + 1.3) * Math.sin(z * 0.53 - x * 0.29 + 0.4);
+    const least = x >= E.by.x && z <= (side === 'east' ? E.by.z : Infinity) ? E.by.least : 0;
+    const y = Math.max(least, E.least + E.vary * rough, Math.max(-Infinity, ...near.map(([a, b]) => was(a, b))) + K.step);
+    crest.push([x, z]);
+    const i = at(x, z);
+    if (H[i] < y - 0.01) (H[i] = y), edited.push(i);
+  }
+  return { crest, rim, edited };
+}
+
+type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before?: ArrayLike<number>) => unknown;
+/** the late ground edit; returns the vertices it changed */
+export function applyKingShelf(b: LevelBuilder, journey: boolean, clear: ClearEdited): number {
+  if (!KING_SHELF_ON.on || !journey) return 0;
+  const t = b.terrain;
+  const before = Float64Array.from(t.heights);
+  const rec: Sides<KingShelfRecord> = { west: shapeKingShelf(t, 'west'), east: shapeKingShelf(t, 'east') };
+  const edited = [...rec.west.edited, ...rec.east.edited];
+  const changed = new Uint8Array(t.heights.length);
+  for (const i of edited) changed[i] = 1;
+  clear(b, changed, before);
+  if (t.paint) {
+    const hf = new Heightfield(t);
+    for (const i of edited) for (const j of [i, i - 1, i + 1, i - t.cols, i + t.cols]) if (hf.slopeDeg(t.originX + (j % t.cols) * t.cellSize, t.originZ + Math.floor(j / t.cols) * t.cellSize) > 35) t.paint[j] = 2;
+  }
+  BY_GROUND.set(t.heights, rec);
+  return edited.length;
+}
+
+/** where the REAL player stands (`motor.ts`; `realStandable` in `forestGround.ts`) */
+function stands(hf: Heightfield, x: number, z: number): boolean {
+  if (hf.slopeDeg(x, z) <= 50.74) return true;
+  const n = hf.normal(x, z);
+  const l = Math.hypot(n.x, n.z) || 1;
+  const [qx, qz] = [x - (BODY * n.x) / l, z - (BODY * n.z) / l];
+  if (hf.slopeDeg(qx, qz) > MAX_WALK_SLOPE_DEG) return false;
+  let sup = hf.height(x, z);
+  for (const [a, b] of [[0.315, 0.315], [0.315, -0.315], [-0.315, 0.315], [-0.315, -0.315]]) sup = Math.max(sup, hf.height(x + a, z + b));
+  return Math.abs(hf.height(qx, qz) - sup) <= 0.1;
+}
+const BODY = 0.35;
+
+/** the stones along both crests, the west's first: `buildJourney`, in the block after the legs' late pieces */
+export function capKingShelf(level: Level): void {
+  const rec = BY_GROUND.get(level.terrain.heights);
+  if (!KING_SHELF_ON.on || !rec) return;
+  const west = capSide(level, rec.west, "the King's west crest");
+  KING_SHELF_OF.set(level, { west, east: capSide(level, rec.east, "the King's east crest") });
+}
+function capSide(level: Level, rec: KingShelfRecord, name: string): KingShelfRecord & { caps: number[]; hollows: number } {
+  const K = KING_SHELF;
+  const S = K.stone;
+  const w = S.half;
+  const cs = level.terrain.cellSize;
+  const hf = new Heightfield(level.terrain);
+  const has = new Set(rec.crest.map(([x, z]) => `${x},${z}`));
+  const is = (x: number, z: number) => has.has(`${x},${z}`);
+  const stones: Omit<Solid, 'id'>[] = [];
+  const stone = (x0: number, z0: number, x1: number, z1: number) => {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i <= 8; i++)
+      for (let j = 0; j <= 8; j++) {
+        const y = hf.height(x0 + ((x1 - x0) * i) / 8, z0 + ((z1 - z0) * j) / 8);
+        lo = Math.min(lo, y);
+        hi = Math.max(hi, y);
+      }
+    // (tops differ by 3 cm from one to the next: no two faces in one plane)
+    stones.push({ leg: 1, box: { min: { x: x0, y: Math.min(lo, hi - 1.6) - 0.4, z: z0 }, max: { x: x1, y: hi + S.over + 0.03 * (stones.length % 3), z: z1 } }, material: 'rock', tag: S.tag, slideTop: true });
+  };
+  for (const [x, z] of rec.crest) {
+    stone(x - w, z - w, x + w, z + w);
+    if (is(x + cs, z)) stone(x + w, z - w, x + cs - w, z + w);
+    if (is(x, z + cs)) stone(x - w, z + w, x + w, z + cs - w);
+    for (const a of [-cs, cs])
+      if (is(x + a, z + cs) && !is(x + a, z) && !is(x, z + cs)) for (const f of [0.3, 0.5, 0.7]) stone(x + a * f - w, z + cs * f - w, x + a * f + w, z + cs * f + w);
+  }
+  // THE HOLLOWS before the crest: over its own cells and the rim's, on the side of the low ground, any place he could still stand gets a stone
+  const rim = new Set(rec.rim.map(([x, z]) => `${x},${z}`));
+  const beside = ([x, z]: [number, number]) => rec.crest.some(([a, b]) => Math.max(Math.abs(a - x), Math.abs(b - z)) === cs);
+  const cells = new Set<string>();
+  const [front, back]: [number, number][][] = [[], []];
+  for (const [x, z] of [...rec.crest, ...rec.rim.filter(beside)]) for (const a of [-cs, 0]) for (const b of [-cs, 0]) cells.add(`${x + a},${z + b}`);
+  const seen = new Set<string>();
+  for (const [x, z] of rec.crest)
+    for (let a = -2 * cs; a <= 2 * cs; a += cs)
+      for (let b = -2 * cs; b <= 2 * cs; b += cs) {
+        const k = `${x + a},${z + b}`;
+        if (seen.has(k) || has.has(k)) continue;
+        seen.add(k);
+        const y = hf.height(x + a, z + b);
+        if (rim.has(k) || y < K.low) front.push([x + a, z + b]);
+        else if (y >= 13 && beside([x + a, z + b])) back.push([x + a, z + b]);
+      }
+  const nearest = (L: [number, number][], x: number, z: number) => L.reduce((m, [a, b]) => Math.min(m, Math.hypot(a - x, b - z)), 9);
+  let open: [number, number, number][] = [];
+  for (const c of cells) {
+    const [a, b] = c.split(',').map(Number);
+    for (let i = 0; i < 24; i++)
+      for (let j = 0; j < 24; j++) {
+        const [x, z] = [a + i / 12, b + j / 12];
+        const y = hf.height(x, z);
+        if (y < 14 || !stands(hf, x, z) || stones.some(({ box: q }) => x > q.min.x - BODY && x < q.max.x + BODY && z > q.min.z - BODY && z < q.max.z + BODY)) continue;
+        if (nearest(front, x, z) < nearest(back, x, z)) open.push([x, y, z]);
+      }
+  }
+  let hollows = 0;
+  for (; open.length && hollows < 8; hollows++) {
+    const [x, , z] = open.reduce((m, q) => (q[1] > m[1] ? q : m));
+    stone(x - 0.6, z - 0.6, x + 0.6, z + 0.6);
+    open = open.filter(([a, , b]) => !(Math.abs(a - x) < 0.6 + BODY && Math.abs(b - z) < 0.6 + BODY));
+  }
+  return { ...rec, caps: addAfterLate(level, name, stones), hollows };
+}
