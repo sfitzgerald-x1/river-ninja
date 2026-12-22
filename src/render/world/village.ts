@@ -147,7 +147,7 @@ export class Village {
           Math.abs(max.y-b.y)<.01 && Math.abs(min.z-a.z)<.01 && Math.abs(max.z-b.z)<.01 &&
           (Math.abs(max.x-a.x)<.01 || Math.abs(min.x-b.x)<.01));
         if(span) {
-          key='snapped-end';
+          key=s.leg===4 && s.group===9640 ? 'gorge-break' : 'snapped-end';
           yaw=span.box.min.x<a.x?Math.PI/2:-Math.PI/2;
         }
       }
