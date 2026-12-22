@@ -6,7 +6,7 @@
 //
 // - Live: the tell lasts while the attacker's view still shows it (`telegraph`), so an attack a hit cancels clears at
 //   once (even between updates: no mark is ever raised), and a committed one (mechanics keep `telegraph` set) stays to
-//   its blow; a charge's (`rush`) stays through the run. Only an attacker with no view at all falls back to the event's duration. The source is the attacker's live position (it follows a teleport).
+//   its blow; a charge's (`rush`) stays through the run, a leaper's through his leap (from his `landing` tell until it settles). Only an attacker with no view at all falls back to the event's duration. The source is the attacker's live position (it follows a teleport).
 // - Bearing: on the ground, relative to the camera's heading, so pitching the camera never turns "behind" into
 //   "above". Behind is the bottom edge, ahead the top, left and right the sides.
 // - Feints: no mark for an attacker with several exits open (it would single out the real one), like its tell.
@@ -31,10 +31,12 @@ const FADE_IN = 0.08;
 /** Fade after the attacker's view drops the tell (the blow, or a cancel), and after a timed tell runs out. */
 export const END_FADE = 0.16;
 export const EXPIRE_FADE = 0.3;
+/** How long past its published landing (s) a leap's mark waits for the landing's own event, which hit-stop can hold back. */
+const AIR_SPARE = 0.5;
 const CHEST = 1.2;
 const RECTS = 24;
 
-interface Tell { live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean }
+interface Tell { live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number }
 
 /** The mark's chevron size (px) for a screen. */
 export const markSize = (w: number, h: number) => clamp(Math.min(w, h) * 0.036, 13, 22);
@@ -71,7 +73,7 @@ const outward = (a: number) => { const c = Math.cos(a), s = Math.sin(a); return 
 const colour = (k: Kind) => (k === 'sweep' || k === 'slam' || k === 'thrust' ? P.gold : k === 'fire' ? '#e8481c' : P.enemyRed);
 
 export class OffscreenTells {
-  private tells: Tell[] = Array.from({ length: TELLS }, () => ({ live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash' as Kind, age: 0, duration: 0, seen: false, ended: -1, checked: false }));
+  private tells: Tell[] = Array.from({ length: TELLS }, () => ({ live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash' as Kind, age: 0, duration: 0, seen: false, ended: -1, checked: false, air: 0, landing: -1 }));
   /** This frame's marks; read by tests. */
   readonly marks = Array.from({ length: MAX_MARKS }, () => ({ x: 0, y: 0, angle: 0, alpha: 0, urgency: 0, count: 0, color: P.enemyRed as string }));
   shown = 0;
@@ -88,15 +90,26 @@ export class OffscreenTells {
 
   attach(bus: EventBus<GameEvents>) {
     const drop = (id: number) => { for (const t of this.tells) if (t.live && t.id === id) t.live = false; };
+    const open = (id: number, kind: Kind, pos: { x: number; y: number; z: number }, duration: number) => {
+      let slot = this.tells.find(t => t.live && t.id === id);
+      if (!slot) slot = this.tells.find(t => !t.live);
+      if (!slot) { slot = this.tells[0]; for (const t of this.tells) if (t.age > slot.age) slot = t; }
+      slot.live = true; slot.id = id; slot.kind = kind; slot.age = 0; slot.duration = Math.max(0.05, duration);
+      slot.seen = false; slot.ended = -1; slot.checked = false; slot.air = 0; slot.landing = -1;
+      slot.x = pos.x; slot.y = pos.y; slot.z = pos.z;
+      return slot;
+    };
+    // (he is down, or his leap was called off)
+    const down = (id: number, landing: number) => { for (const t of this.tells) if (t.live && t.id === id && t.air > 0 && t.landing === landing) { t.air = 0; t.ended = 0; } };
     return [
-      bus.on('enemyTelegraph', e => {
-        let slot = this.tells.find(t => t.live && t.id === e.enemyId);
-        if (!slot) slot = this.tells.find(t => !t.live);
-        if (!slot) { slot = this.tells[0]; for (const t of this.tells) if (t.age > slot.age) slot = t; }
-        slot.live = true; slot.id = e.enemyId; slot.kind = e.kind; slot.age = 0; slot.duration = Math.max(0.05, e.duration);
-        slot.seen = false; slot.ended = -1; slot.checked = false;
-        slot.x = e.pos.x; slot.y = e.pos.y; slot.z = e.pos.z;
+      bus.on('enemyTelegraph', e => { open(e.enemyId, e.kind, e.pos, e.duration); }),
+      // He has leapt (his `telegraph` clears as he takes off): the mark holds from his announced landing until that settles.
+      bus.on('groundTell', e => {
+        if (e.kind !== 'landing') return;
+        const t = this.tells.find(q => q.live && q.id === e.ownerId) ?? open(e.ownerId, 'slam', e.a, e.dangerStart ?? e.duration);
+        t.air = (e.dangerStart ?? e.duration) + AIR_SPARE; t.landing = e.tellId ?? -1; t.seen = true; t.ended = -1;
       }),
+      bus.on('groundTellLit', e => down(e.ownerId, e.tellId)), bus.on('groundTellEnd', e => down(e.ownerId, e.tellId)), bus.on('groundTellCancel', e => down(e.ownerId, e.tellId)),
       bus.on('hit', e => { if (e.killed) drop(e.targetId); }),
       bus.on('assassinate', e => drop(e.targetId)),
       bus.on('playerDied', () => this.clear()),
@@ -123,13 +136,14 @@ export class OffscreenTells {
         continue;
       }
       t.age += simDt;
+      if (t.air > 0) { if ((t.air -= simDt) <= 0) t.ended = simDt; t.checked = true; continue; } // (in the air)
       if (a && publishes(a)) {
         if (a.telegraph) t.seen = true;
         // Cancelled before any frame showed it (a hit between updates): it never gets a mark.
         else if (!t.seen) { t.live = false; continue; }
         // The view shows the tell's end (its blow, or a hit that cancelled it); a committed tell keeps `telegraph`. A charge is not over
-        // as it starts: its mark stays for as long as he runs (no lane on the ground says that he comes).
-        else if (t.kind !== 'rush' || a.anim !== 'rush') t.ended = simDt;
+        // as it starts: its mark stays for as long as he runs, or thrusts (the Hollow Ronin's dash): no lane on the ground says that he comes.
+        else if (t.kind !== 'rush' || (a.anim !== 'rush' && a.anim !== 'thrust')) t.ended = simDt;
       } else if (t.age >= t.duration) {
         // A view that never publishes its wind-up (or no view): the event's own duration, fading from when it ran out.
         t.ended = t.age - t.duration;
