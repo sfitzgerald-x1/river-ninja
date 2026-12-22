@@ -97,6 +97,16 @@ describe('the hint at a crossing', () => {
     r.put(-5);
     r.put(-4);
     expect(r.take()).toEqual([]);
+    // crossed before: two new falls bring the ghost, and landing there again sets the count back to zero
+    r.fall();
+    r.fall();
+    expect(r.take()).toEqual(['7:2']);
+    r.p.pos = { x: 12, y: 0, z: 21 };
+    r.step();
+    r.fall();
+    expect(r.take()).toEqual(['7:0']); // one fall is not two
+    r.fall();
+    expect(r.take()).toEqual(['7:2']);
   });
 
   it('without the power the line says so, and there is no ghost', () => {
