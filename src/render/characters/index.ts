@@ -89,6 +89,11 @@ class ActorInk {
     // Change the stroke even on a held pose. At the cut both hulls have
     // already contracted onto the unchanged fill, including the weapons.
     const detail = 1 - smoothstep(30 * 30, 42 * 42, d2);
+    if (this.rig.sorcerer) {
+      // This rig has its own pose path before the regular scarf cadence.
+      if (player?.targetId === v.id || v.castPhase || v.anim === 'cast' || v.anim === 'dead') this.coverage = 1;
+      this.rig.sorcerer.resting = this.coverage === 0 && d2 > (CHARACTER_DRAW_DISTANCE + 15) ** 2;
+    }
     this.wash.lineWeight.value = detail;
     this.costumeLine.visible = detail > 0;
     if (this.bodyLine) this.bodyLine.visible = detail > 0;
@@ -118,8 +123,9 @@ class ActorInk {
       this.root.visible = this.coverage > 0 && (v.anim !== 'dead' || v.animTime <= 3);
       this.wash.fade.value = this.coverage;
       this.root.position.copy(v.pos);
-      if (this.root.visible) this.rig.pose(v, dt, dt, time);
-      this.wash.updraft.value.set(this.rig.sorcerer.lift, time + (v.id % 17));
+      // Settle through the 15 m wake band before the first ink appears.
+      if (this.rig.sorcerer.resting || (v.anim === 'dead' && v.animTime > 3)) this.rig.sorcerer.robe.reset();
+      else this.rig.pose(v, dt, dt, time);
       this.root.rotation.y = this.rig.yaw;
       return;
     }
@@ -195,7 +201,11 @@ class ActorInk {
     this.costumeLine = new T.Mesh(g, this.coats[1]);
     this.root.add(new T.Mesh(g, this.coats[0]), this.costumeLine);
     if (this.rig.sorcerer) {
-      for (const m of this.coats) m.defines.SORCERER = 1;
+      for (const m of this.coats) {
+        m.defines.SORCERER = 1;
+        m.uniforms.pleat = { value: this.rig.sorcerer.robe.offsets };
+        m.uniforms.staffPlane = { value: this.rig.sorcerer.robe.staffPlane };
+      }
       scene.add(this.root);
       return;
     }
@@ -619,6 +629,15 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offStep = events.on('teleport', (e) => {
       if (e.phase === 'vanish') this.actors.get(e.actorId)?.rig.abilities?.vanish(e);
     });
+    this.offSorcererReset?.();
+    this.offSorcererReset = events.on('playerRespawn', () => {
+      this.palms.clear();
+      for (const [id, actor] of this.actors) {
+        if (!actor.rig.sorcerer) continue;
+        actor.dispose();
+        this.actors.delete(id);
+      }
+    });
   }
   // Borrowed by swipe VFX for this sync only. Rig matrices are actor-local
   // even after IK; the scene graph won't update the root until render.
@@ -632,6 +651,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private clearBlade() {
     if (this.scene?.userData.masterBlade === this.masterBlade) this.scene.userData.masterBlade = undefined;
   }
+  private offSorcererReset?: () => void;
   private readonly palms = new Map<number, T.Vector3>();
   private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
@@ -795,6 +815,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offHit?.();
     this.offSwipe?.();
     this.palms.clear();
+    this.offSorcererReset?.();
     if (this.scene?.userData.sorcererPalms === this.palms) {
       delete this.scene.userData.sorcererPalms;
       delete this.scene.userData.sorcererPalette;

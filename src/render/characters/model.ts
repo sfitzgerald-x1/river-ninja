@@ -5,6 +5,7 @@ import { bandit, empress, ronin } from './regalia';
 import { warlord } from './brute';
 import { paperVow } from './paperVow';
 import { conjurer } from './conjurer';
+import { bindRobe } from './robe';
 import { masterSwordScale } from './dimensions';
 import { lining, scored } from './fracture';
 import { templeArmour, templeBlade, templeGreaves, templeStroke } from './shogun';
@@ -658,7 +659,7 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
     scarf = kind === 'player' ? red : ink;
   if (variant === 'sorcerer') {
     conjurer(b);
-    return b.geometry();
+    return bindRobe(b.geometry(), joints.indexOf('topString'), joints.indexOf('armR'), joints.indexOf('armL'));
   }
   if (variant === 'wisp') {
     paperVow(b);
