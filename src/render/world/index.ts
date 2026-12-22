@@ -25,6 +25,7 @@ import { SwingGate } from './gate';
 import { CourtBars } from './palaceGates';
 import { forecourt, paving } from './forecourt';
 import { drillYard } from './drillYard';
+import { audienceHall } from './audienceHall';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
@@ -173,6 +174,7 @@ export class InkWorldRenderer implements WorldRenderer {
       paint?.forEach((id,i)=>{if(id===5) line=Math.min(line,heights[i]);});
       wash.uniforms.islandY={value:new T.Vector2(line,Math.max(.1,(cherry?.pos.y??line)-line))};
     }
+    const audience = audienceHall(level, terrain, floor.geometry);
     const underpaint=courtWash(level,floor.geometry);
     for (const tile of terrainTiles(floor, 80)) {
       tile.receiveShadow = true;
@@ -363,6 +365,12 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(yard.mesh);
       this.rubble.push(yard.mesh);
       this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
+    }
+    if (audience) {
+      this.root.add(audience.mesh);
+      this.rubble.push(audience.mesh);
+      this.cover.push(audience.cover);
+      this.ready = Promise.all([this.ready, audience.ready]).then(() => {});
     }
     if(patio) {
       const fittings=patio.art.mesh(formMaterial!);
