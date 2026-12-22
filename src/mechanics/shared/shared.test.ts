@@ -88,13 +88,16 @@ describe('tuning envelope (discrete 60 Hz integration, see kinematics.ts)', () =
     expect(COMBAT.comboChainFrom).toBeGreaterThanOrEqual(COMBAT.swipes[0].startup + COMBAT.swipes[0].active - 1e-9);
     expect(MOVE.dodgeCancelFrom).toBeGreaterThanOrEqual(MOVE.dodgeIFrameEnd);
   });
-  it('a full combo (34) nearly kills a ninja and a full-charge spin does; a ninja needs maxHp hits; spin poise outweighs swipes', () => {
+  it('a full combo (34) nearly kills a ninja, a full-charge spin (three light swings) leaves one more; a ninja needs maxHp hits; spin poise outweighs swipes', () => {
     const combo = COMBAT.swipes.reduce((s, w) => s + w.damage, 0);
     expect(combo).toBe(34);
-    // the combo alone leaves at most one light swipe of health; combo + one swipe, or one full-charge spin, kills
+    // the combo alone leaves at most one light swipe of health; combo + one swipe, or a full-charge spin + one swipe, kills
     expect(NINJA.hp).toBeGreaterThan(combo);
     expect(NINJA.hp).toBeLessThanOrEqual(combo + COMBAT.swipes[0].damage);
-    expect(COMBAT.spin.damageMax).toBeGreaterThanOrEqual(NINJA.hp);
+    // (user: "make it the damage of 2 attacks, and can charge to 3x if held long enough")
+    expect([COMBAT.spin.damageMin, COMBAT.spin.damageMax]).toEqual([2 * COMBAT.swipes[0].damage, 3 * COMBAT.swipes[0].damage]);
+    expect(COMBAT.spin.damageMax).toBeLessThan(NINJA.hp);
+    expect(COMBAT.spin.damageMax + COMBAT.swipes[0].damage).toBeGreaterThanOrEqual(NINJA.hp);
     expect(Math.ceil(NINJA.hp / COMBAT.shurikenDamage)).toBe(COMBAT.shurikenMax);
     expect(PLAYER.maxHp / NINJA.slashDamage).toBe(5);
     expect(COMBAT.spin.poiseMax).toBeGreaterThan(3 * COMBAT.swipes[0].poise);
