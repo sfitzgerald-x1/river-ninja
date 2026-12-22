@@ -96,6 +96,7 @@ describe('dense growth slows him', () => {
     it(`${set.name}: no faster than ${set.phase ? PHASED : CAP} m/s over ${STRIP} m`, () => {
       const b = fastest(set, N);
       console.log(`DENSE ${set.name}: best ${b.t.toFixed(2)} s (${(STRIP / b.t).toFixed(1)} m/s), the bar ${(STRIP / (set.phase ? PHASED : CAP)).toFixed(2)} s | ${Object.entries(b.taps).map(([a, q]) => `${a} every ${q!.every} held ${q!.hold}`).join(', ')}`);
+      expect(b.t, 'he does cross').toBeLessThan(Infinity);
       expect(b.t).toBeGreaterThanOrEqual(STRIP / (set.phase ? PHASED : CAP) - 0.15);
     }, 300_000);
 
@@ -189,6 +190,144 @@ describe('dense growth slows him', () => {
     for (let k = 0; k < 4; k++) w.sim.step(inp({ yaw: Math.PI / 2 }), FIXED_DT);
     w.sim.step(inp({ yaw: Math.PI / 2, down: ['forward', 'ability3'], pressed: ['ability3'] }), FIXED_DT);
     expect(Math.abs(w.p.pos.x - x - (6 + (3.3 - 6) * (1 / DENSE_FULL_DEPTH)))).toBeLessThan(0.2);
+  });
+  const PH = 'ability3' as Action;
+  const at = (w: ReturnType<typeof world>, x: number, z: number, yaw = 0, y = 0) => { w.p.respawn({ x, y, z }, w.sim.context(emptyInput(), FIXED_DT)); (w.p.body as unknown as { yaw: number }).yaw = yaw; };
+  const limit = (p: Player) => (p.body as unknown as { denseV: number }).denseV;
+  it('PHASE is judged where it is launched: the very first tick at full depth, and the first tick over the edge', () => {
+    let w = world('dense', true);
+    /** Presses Phase every tick; each step's length and time. */
+    const press = (ticks: number) => { const out: { d: number; t: number }[] = []; for (let k = 0; k < ticks; k++) { const x = w.p.pos.x, z = w.p.pos.z; w.sim.step(inp({ yaw: Math.PI / 2, down: ['forward', PH], pressed: [PH] }), FIXED_DT); const d = Math.hypot(w.p.pos.x - x, w.p.pos.z - z); if (d > 1) out.push({ d, t: k * FIXED_DT }); } return out; };
+    at(w, -12, 30, Math.PI / 2); // (8 m from the nearest side; no step before the press: he has just been placed there)
+    const deep = press(260);
+    // walking in over the edge: the press comes on the first tick after his feet are inside
+    w = world('dense', true); // (a new player: the half second between two steps is not running)
+    at(w, -10, -0.6);
+    let n = 0;
+    while (w.p.pos.z <= 0 && n++ < 120) w.sim.step(inp({ down: ['forward'] }), FIXED_DT);
+    const depth = w.p.pos.z, z0 = w.p.pos.z;
+    w.sim.step(inp({ down: ['forward', PH], pressed: [PH] }), FIXED_DT);
+    const first = w.p.pos.z - z0;
+    let again = -1;
+    for (let k = 1; k < 300 && again < 0; k++) { const x = w.p.pos.x; w.sim.step(inp({ yaw: Math.PI / 2, down: ['forward', PH], pressed: [PH] }), FIXED_DT); if (Math.abs(w.p.pos.x - x) > 1) again = k * FIXED_DT; }
+    console.log(`DENSE Phase on the first tick at full depth: ${deep.map((q) => `${q.d.toFixed(2)} m at ${q.t.toFixed(2)} s`).join(', ')}; on the first tick inside (${depth.toFixed(2)} m deep): ${first.toFixed(2)} m, the next after ${again.toFixed(2)} s`);
+    expect(deep[0].t).toBe(0);
+    expect(deep[0].d).toBeLessThan(3.45);
+    expect(deep[1].t).toBeGreaterThan(3.95);
+    expect(depth).toBeGreaterThan(0);
+    expect(Math.abs(first - (6 - (2.7 * depth) / DENSE_FULL_DEPTH))).toBeLessThan(0.25);
+    expect(again).toBeGreaterThan(3.95);
+  });
+  it('a SPRINT is one he was sprinting outside: dashing in and then pressing sprint is worth nothing', () => {
+    const go = (sprint: boolean) => { const w = world('dense'); at(w, 0, -9); const v: number[] = []; let dashed = false, jumped = false; for (let k = 0; k < 140; k++) { const z = w.p.pos.z, pressed: Action[] = []; if (!jumped && z > -4.5) { jumped = true; pressed.push('jump'); } else if (jumped && !dashed && z > -2.2) { dashed = true; pressed.push('dodge'); } const inside = z > 0; w.sim.step(inp({ down: ['forward', ...(jumped && !dashed ? ['jump' as Action] : []), ...(sprint && inside ? ['sprint' as Action] : [])], pressed }), FIXED_DT); if (inside) v.push(speed(w.p)); } expect(dashed).toBe(true); return v; };
+    const a = go(true), b = go(false);
+    console.log(`DENSE dashed in, sprint pressed inside: ${[0, 12, 24, 48].map((k) => a[k].toFixed(1)).join(', ')} m/s after 0, 0.2, 0.4, 0.8 s; not pressed: ${[0, 12, 24, 48].map((k) => b[k].toFixed(1)).join(', ')}`);
+    for (let k = 0; k < 60; k++) expect(a[k]).toBeLessThanOrEqual(b[k] + 0.02);
+  });
+  it('… and weaving over the edge does not renew one: after the first stay he is always being slowed as hard as the ease allows', () => {
+    const w = world('dense');
+    at(w, -19, -8);
+    let yaw = 0.95, stays = 0, wasIn = false, soft = 0, sum = 0, n = 0;
+    const each: number[] = [];
+    for (let k = 0; k < 600 && w.p.pos.x < 19 && stays < 8; k++) {
+      const z = w.p.pos.z;
+      if (z > 0.7) yaw = Math.PI / 2 + 0.6; else if (z < -0.5 && stays) yaw = Math.PI / 2 - 0.6;
+      const v0 = speed(w.p);
+      w.sim.step(inp({ yaw, down: ['forward', 'sprint'] }), FIXED_DT);
+      const inside = w.p.pos.z > 0, v = speed(w.p);
+      if (inside && !wasIn) { stays++; each.push(0); }
+      if (inside && wasIn && stays > 1) { sum += v; n++; each[stays - 1] = v; if (v0 > MOVE.runSpeed + 0.2 && v > v0 - 0.8 * 9.8 * FIXED_DT) soft++; }
+      if (inside) expect(v0 - v).toBeLessThanOrEqual(9.8 * FIXED_DT + 0.35);
+      wasIn = inside;
+    }
+    console.log(`DENSE weaving: ${stays} stays, ${(sum / Math.max(1, n)).toFixed(2)} m/s on the inside ticks after the first; leaving each at ${each.map((q) => q.toFixed(1)).join(', ')}; ticks not slowed hard ${soft}`);
+    expect(stays).toBeGreaterThan(3);
+    expect(soft).toBe(0);
+  });
+  it('the step up a low bank out of a water run keeps the growth\'s limit', () => {
+    const w = world('dense', false, (L) => {
+      L.terrain = terrainFromFn(-30, -40, 1, 61, 121, (_x, z) => (z <= -4 ? 0.05 : -3));
+      (L as unknown as { rivers: unknown[] }).rivers = [{ points: [{ x: 0, y: -5 }, { x: 0, y: 78 }], widths: [58, 58], surfaceY: [0, 0], flow: 0 }];
+      L.zones[0].box.min.y = -3;
+      L.solids.push({ id: 9, box: box3(-10, -3, 2.2, 10, 0.2, 40), material: 'stone' } as Solid);
+    });
+    at(w, 0, -20, 0, 0.05);
+    const body = w.p.body as unknown as { skimming: boolean };
+    let up = -1, over = 0;
+    for (let k = 0; k < 200 && w.p.pos.z < 6; k++) { const wet = body.skimming; w.sim.step(inp({ down: ['forward', 'sprint'] }), FIXED_DT); if (w.p.pos.z > 0) over = Math.max(over, speed(w.p) - limit(w.p)); if (wet && !body.skimming && w.p.pos.y > 0.15 && up < 0) up = speed(w.p); }
+    console.log(`DENSE up a 0.2 m bank out of a water run: ${up.toFixed(2)} m/s as he steps up; most he is ever over the limit ${over.toFixed(3)}`);
+    expect(up).toBeGreaterThan(5);
+    expect(over).toBeLessThanOrEqual(1e-6);
+  });
+  it('on SLOPING ground, up and down: the same limits along the ground plane, Phase included', () => {
+    const w = world('dense', true, (L) => { L.terrain = terrainFromFn(-30, -40, 2, 31, 101, (_x, z) => 0.3 * z); L.zones[0].box.min.y = -20; L.zones[0].box.max.y = 60; });
+    const v = (yaw: number, down: Action[], ticks = 120) => { at(w, 0, 40, yaw, 12); for (let k = 0; k < ticks; k++) { w.sim.step(inp({ yaw, down }), FIXED_DT); expect(speed(w.p)).toBeLessThanOrEqual(CAP + 1e-6); } return speed(w.p); };
+    // (the sneak's own limit eases in with a time constant of 0.4 s: 7 s leaves nothing of it)
+    const up = v(0, ['forward', 'sprint']), dn = v(Math.PI, ['forward', 'sprint']), sneak = v(0, ['forward', 'sneak'], 420);
+    at(w, 0, 40, 0, 12);
+    const z0 = w.p.pos.z;
+    w.sim.step(inp({ down: ['forward', PH], pressed: [PH] }), FIXED_DT);
+    console.log(`DENSE on a slope of 0.3: up ${up.toFixed(2)}, down ${dn.toFixed(2)}, sneaking up ${sneak.toFixed(2)} m/s; a Phase step ${(w.p.pos.z - z0).toFixed(2)} m`);
+    expect(dn).toBeGreaterThan(CAP - 0.3);
+    expect(up).toBeGreaterThan(3.5);
+    expect(sneak).toBeLessThanOrEqual(MOVE.dense.sneak + 1e-6);
+    expect(w.p.pos.z - z0).toBeGreaterThan(2.9);
+    expect(w.p.pos.z - z0).toBeLessThan(3.45);
+  });
+  it('an AIR DASH is held by the depth it is launched at, for its whole length, with the same protection', () => {
+    const dash = (kind: 'dense' | null, z: number, yaw: number) => { const w = world(kind); at(w, -10, z, yaw); for (let k = 0; k < 4; k++) w.sim.step(inp({ yaw }), FIXED_DT); w.sim.step(inp({ yaw, down: ['jump'], pressed: ['jump'] }), FIXED_DT); for (let k = 0; k < 8; k++) w.sim.step(inp({ yaw, down: ['jump'] }), FIXED_DT); const a = { ...w.p.pos }; const safe: number[] = []; let n = 0; w.sim.step(inp({ yaw, down: ['forward'], pressed: ['dodge'] }), FIXED_DT); expect(w.p.motor.mode).toBe('airDash'); for (; w.p.motor.mode === 'airDash' && n < 40; n++) { if (w.p.motor.dodgeInvulnerable) safe.push(n); w.sim.step(inp({ yaw, down: ['forward'] }), FIXED_DT); } return { d: Math.hypot(w.p.pos.x - a.x, w.p.pos.z - a.z), safe, n }; };
+    const side = Math.PI / 2, deep = dash('dense', 30, side), half = dash('dense', DENSE_FULL_DEPTH / 2, side), into = dash('dense', -0.4, 0), out = dash(null, 30, side);
+    console.log(`DENSE air dash: full depth ${deep.d.toFixed(2)} m, half ${half.d.toFixed(2)}, launched outside into it ${into.d.toFixed(2)}, none about ${out.d.toFixed(2)}; ticks ${deep.n} / ${out.n}, protected ${deep.safe.length} / ${out.safe.length}`);
+    expect(out.safe.length).toBeGreaterThan(0);
+    for (const q of [deep, half, into]) { expect(q.n).toBe(out.n); expect(q.safe).toEqual(out.safe); }
+    expect(Math.abs(into.d - out.d)).toBeLessThan(0.1);
+    expect(deep.d).toBeLessThan(out.d * 0.4);
+    expect(Math.abs(half.d - (deep.d + out.d) / 2)).toBeLessThan(0.15);
+  });
+  it('a STEALTH KILL is exempt: its snap covers its normal distance at full depth, and the next step is back under the limit', () => {
+    const kill = (kind: 'dense' | null) => {
+      const w = world(kind);
+      at(w, 0, 30);
+      const foe = new TrainingDummy({ id: 50, pos: { x: 0, y: 0, z: 32.1 }, yaw: 0, hp: 30, awareness: 'unaware' } as ConstructorParameters<typeof TrainingDummy>[0]);
+      w.sim.add(foe);
+      let snap = 0, after = 0;
+      for (let k = 0; k < 90; k++) {
+        const z = w.p.pos.z, hit = foe.pos.z - z < 1.9 && foe.alive() && k > 10;
+        w.sim.step(inp({ down: ['forward', 'sneak'], pressed: k === 0 ? ['sneak'] : hit ? ['attack'] : [] }), FIXED_DT);
+        const d = Math.abs(w.p.pos.z - z);
+        if (snap) { after = speed(w.p); break; }
+        if (d > 0.2) snap = d;
+      }
+      return { snap, after, dead: !foe.alive() };
+    };
+    const a = kill('dense'), b = kill(null);
+    console.log(`DENSE stealth kill: snaps ${a.snap.toFixed(2)} m inside, ${b.snap.toFixed(2)} outside; next step ${a.after.toFixed(2)} m/s`);
+    expect(a.dead && b.dead).toBe(true);
+    expect(b.snap).toBeGreaterThan(0.2);
+    expect(Math.abs(a.snap - b.snap)).toBeLessThan(0.12);
+    expect(a.after).toBeLessThanOrEqual(CAP + 1e-6);
+  });
+  it('a drop assassination\'s plunge and a finisher\'s lunge are exempt too; every other attack\'s drive is limited', () => {
+    const drive = (kind: 'dense' | null, anim: string) => {
+      const w = world(kind);
+      put(w, 30);
+      const c = (w.p as unknown as { combat: { update: (...a: unknown[]) => object } }).combat, update = c.update.bind(c);
+      let on = true;
+      c.update = (...a) => ({ ...update(...a), ...(on ? { setVelXZ: { x: 0, z: 11 }, moveScale: 0, anim: { anim, time: 0, progress: 0 } } : {}) });
+      const z = w.p.pos.z;
+      for (let k = 0; k < 6; k++) w.sim.step(inp({}), FIXED_DT);
+      const d = w.p.pos.z - z;
+      on = false;
+      w.sim.step(inp({ down: ['forward'] }), FIXED_DT);
+      return { d, after: speed(w.p) };
+    };
+    for (const [anim, exempt] of [['assassinate', true], ['finisher', true], ['swipe', false], ['chargeSpin', false], ['lunge', false]] as const) {
+      const a = drive('dense', anim), b = drive(null, anim);
+      expect(b.d).toBeGreaterThan(1);
+      if (exempt) expect(a.d, anim).toBeCloseTo(b.d, 3);
+      else expect(a.d, anim).toBeLessThanOrEqual(CAP * 6 * FIXED_DT + 1e-3);
+      expect(a.after, `${anim}: the step after`).toBeLessThanOrEqual(CAP + 1e-6);
+    }
   });
   it('Phase in the growth: a 3.3 m step, the next one not before 4 s', () => {
     const w = world('dense', true);
