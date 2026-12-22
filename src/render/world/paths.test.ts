@@ -142,6 +142,18 @@ it('meets built ends without painting over decks, ignores degenerate input and g
   main.dispose();side.dispose();
 });
 
+it('cuts worn trail paint exactly at a partial span without a boards path',()=>{
+  const span:Solid={id:1,tag:'bridge-span',material:'wood',box:box3(-3,-.47,-2,3,0,2)};
+  const paths=new WalkingPaths([{...earth,points:[p(-8,0),p(8,0)]}],[span]);
+  const map=paths.texture(terrain,[span])!, {width,data}=map.image;
+  const read=(x:number)=>data![2*(Math.floor((x+18)*6)+60*width)];
+  for(const side of [-1,1]) {
+    expect(read(side*2.95)).toBe(0);
+    expect(read(side*3.05)).toBeGreaterThan(140);
+  }
+  map.dispose();
+});
+
 it('clips the whole bent approach at the deck and the reversed exit at the wider stair',()=>{
   const approach:LevelPath={...earth,points:[p(-8,0),p(0,0),p(0,.6)]};
   const deck:LevelPath={...earth,id:'deck',surface:'boards',points:[p(0,.6),p(0,6)]};

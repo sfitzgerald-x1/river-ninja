@@ -12,7 +12,7 @@ import { cemetery, cemeterySolids } from './cemetery';
 import { shrineFog } from './cemetery/fog';
 import { WalkingPaths } from './paths';
 import { caneBarrier } from './forestLoop';
-import { huntFloor, plantFloor } from './forestFloor';
+import { huntFloor, plantFloor, snowFloor } from './forestFloor';
 import { forestCanes } from './forestCanes';
 import { naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
@@ -147,13 +147,15 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     Object.assign(wash.uniforms, contact(level, field));
     const hunt=huntFloor(level);
-    const paths = new WalkingPaths(level.paths,level.solids,hunt);
+    const snow=hunt && snowFloor(level,hunt);
+    const paths = new WalkingPaths(level.paths,level.solids,snow);
     const stand=hunt && plantFloor(level,hunt,terrain,paths);
     const pathMap = paths.texture(level.terrain, level.solids, level.rivers,stand?.roots);
     if(stand) {
       wash.defines.CANE_FLOOR=1;
       const apron=new T.Box2();
-      for(const h of level.hunts!) for(const {x,z} of h.bounds) apron.expandByPoint(new T.Vector2(x,z));
+      for(const h of snow && 'plots' in snow ? snow.plots : level.hunts!)
+        for(const {x,z} of h.bounds) apron.expandByPoint(new T.Vector2(x,z));
       wash.uniforms.caneBounds={value:new T.Vector4(apron.min.x,apron.min.y,apron.max.x,apron.max.y)};
       if(!spill) withNib(wash);
     }
@@ -406,7 +408,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(...this.stems.meshes);
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
-    if(hunt && stand) this.canes=forestCanes(level,hunt,stand.roots,scene,this.root,this.cover);
+    if(snow && stand) this.canes=forestCanes(level,snow,stand.roots,scene,this.root,this.cover);
     const falls=level.falls??[];
     const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003));
     const joins=tributaries(level);
