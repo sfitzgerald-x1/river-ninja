@@ -84,7 +84,7 @@ describe.each(GATES.map((g) => ({ id: g.id, g })))('gate $id', ({ id, g }: { id:
   const met = (p: Vec3) => [...ways(p)].some((k) => his.has(k));
   const only = (m: number) => (L: Level) => garrison(L).filter((e) => e.id === m);
 
-  it('every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (by the gate's call at the latest), or it lifts after 30 s out there without a hit, 90 s at most', T, () => {
+  it('every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (when the gate calls it after 90 s at the latest), or it lifts after 30 s out there without a hit, 90 s at most', T, () => {
     const out: string[] = [];
     for (const m of members) {
       const r = start(inside, only(m));
