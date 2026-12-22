@@ -86,6 +86,8 @@ const FLOOR_SLACK = 0.6;
 const COURT_BELOW = 0.5;
 /** m under and over the floor band in which ways on foot are followed: down into a moat, up onto a wall-walk. */
 const WAYS_M = 12;
+/** m: one plain jump of the player's, on those ways (a low roof above a walk, a weapon rack). */
+const WAYS_HOP = 1.6;
 
 export interface BarredGatesOptions {
   /** A saved run is being resumed: its lifted gates, open from construction. Unknown ids are ignored. Absent = a fresh run. */
@@ -169,7 +171,7 @@ export type CourtFloor = (p: Vec3) => ReadonlySet<number>;
  * inside the court's footprint and height band. A closed-off pocket at floor height is its own area: a member in it still
  * counts (the gate is held rather than given away), and the stalled rule opens the gate.
  */
-export function courtFloor(ph: PhysicsWorld, court: Box3, floorY = court.min.y + COURT_BELOW): CourtFloor {
+export function courtFloor(ph: PhysicsWorld, court: Box3, floorY = court.min.y + COURT_BELOW, hop = HOP): CourtFloor {
   const nx = Math.max(1, Math.ceil((court.max.x - court.min.x) / CELL));
   const nz = Math.max(1, Math.ceil((court.max.z - court.min.z) / CELL));
   const X = (i: number) => court.min.x + (i + 0.5) * CELL;
@@ -206,14 +208,14 @@ export function courtFloor(ph: PhysicsWorld, court: Box3, floorY = court.min.y +
         const a = i + di;
         const b = j + dj;
         if (a < 0 || b < 0 || a >= nx || b >= nz) continue;
-        for (const y2 of tops[b * nx + a]) if (Math.abs(y2 - y) <= HOP) visit(a, b, y2);
+        for (const y2 of tops[b * nx + a]) if (Math.abs(y2 - y) <= hop) visit(a, b, y2);
         // right beside a block nobody has room to stand, so that cell is empty: the hop goes over it, to the next one, where a
         // body at the higher of the two heights fits through (a wall between them stops it)
         if (tops[b * nx + a].length) continue;
         const c = a + di;
         const d = b + dj;
         if (c < 0 || d < 0 || c >= nx || d >= nz) continue;
-        for (const y2 of tops[d * nx + c]) if (Math.abs(y2 - y) <= HOP && room(X(a), Math.max(y, y2), Z(b))) visit(c, d, y2);
+        for (const y2 of tops[d * nx + c]) if (Math.abs(y2 - y) <= hop && room(X(a), Math.max(y, y2), Z(b))) visit(c, d, y2);
       }
     }
   };
@@ -449,7 +451,7 @@ export class BarredGates {
       if (!struck && away) why = 'outside the court';
       need = AWAY_S;
     } else if (!fighting && !this.sim.physics.isFree(midBody(a))) why = 'stuck inside a wall';
-    else if (!fighting && inBox(a.pos, g.def.court) && !g.floor(a.pos).size) why = 'off the reachable floor';
+    else if (!fighting && inBox(a.pos, g.def.court) && !g.floor(a.pos).size && !this.ways(g)(a.pos).size) why = 'off the reachable floor';
     if (!why) {
       g.lost.delete(a.id);
       return null;
@@ -514,13 +516,15 @@ export class BarredGates {
     return its.size > 0 && (!his.size || [...its].some((k) => his.has(k)));
   }
 
-  /** The court's ways on foot, made once, the first time a court has stalled (≈ 0.1 s: never in the middle of a fight). */
+  /** The court's ways on foot, made once, the first time they are asked for (≈ 0.1 s): when a court has
+   *  stalled, or a member off its floor has not fought for FIGHT_S. Never in the middle of a fight. */
   private ways(g: Gate): CourtFloor {
     const { min, max } = g.def.court;
     return (g.ways ??= courtFloor(
       this.sim.physics,
       { min: { x: min.x - EDGE_M, y: min.y - WAYS_M, z: min.z - EDGE_M }, max: { x: max.x + EDGE_M, y: max.y + WAYS_M, z: max.z + EDGE_M } },
       min.y + COURT_BELOW,
+      WAYS_HOP,
     ));
   }
 
