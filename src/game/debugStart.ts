@@ -14,6 +14,7 @@
 import type { Level } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { yawOf } from '../core/math';
+import { onCap, type CapProbe } from '../mechanics/shared/kinematics';
 import { RETURN_POSE } from '../mechanics/shared/tuning';
 
 export interface DebugSection {
@@ -33,13 +34,11 @@ export interface GroundProbe {
   moveAndCollide?(body: { pos: Vec3; vel: Vec3; radius: number; height: number }, dt: number, opts?: { wasGrounded?: boolean; stepHeight?: number; snapDown?: number }): unknown;
 }
 
-/** #470: does one idle physics step of a standing body with its feet at `p` stop on a slideTop cap anywhere under its
- *  full footprint (core's `capStop`)? False when the probe cannot step bodies. */
+/** #470: is a standing body with its feet at `p` on a slideTop cap anywhere under its full footprint? The shared
+ *  predicate (core's downward probe); false when the probe cannot step bodies. */
 function capUnder(probe: GroundProbe, p: Vec3): boolean {
   if (!probe.moveAndCollide) return false;
-  const body = { pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, radius: RETURN_POSE.radius, height: RETURN_POSE.height };
-  const c = probe.moveAndCollide(body, 1 / 60, { wasGrounded: true, stepHeight: RETURN_POSE.maxLift, snapDown: 0.3 }) as { capStop?: unknown } | undefined;
-  return !!c?.capStop;
+  return onCap(probe as CapProbe, p, RETURN_POSE.radius, RETURN_POSE.height);
 }
 
 const center = (b: { min: Vec3; max: Vec3 }): Vec3 => ({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 });
@@ -56,7 +55,7 @@ export function groundAt(probe: GroundProbe, x: number, z: number, hintY?: numbe
     const y = Number.isFinite(g.y) ? g.y : probe.terrainHeight(px, pz);
     const p = { x: px, y: y + 0.05, z: pz };
     // (the full footprint, not the centre sample: a cap between samples is no footing either)
-    if (capUnder(probe, { x: px, y: y + 0.001, z: pz }) || capUnder(probe, p)) return null;
+    if (capUnder(probe, p)) return null;
     return p;
   };
   const here = at(x, z);

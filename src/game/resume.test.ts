@@ -269,6 +269,23 @@ describe('fort group respawn', () => {
     expect(onCapColumn).toBe(false);
     expect(pose.pos.y).toBeLessThan(0.05);
   });
+
+  it('#470 round 6: validReturnPose refuses a pose over a flagged chip under the footprint\'s corner, edge or centre (25 mm and 0.5 mm); the unflagged level never probes', async () => {
+    const { onCap } = await import('../mechanics/shared/kinematics');
+    const bad: string[] = [];
+    for (const [where, cx, cz] of [['corner', 0.22, 0.22], ['edge', 0.28, 0], ['centre', 0, 0]] as [string, number, number][])
+      for (const [h, y0, y1] of [['25 mm', 0, 0.025], ['0.5 mm', -0.01, 0.0005]] as [string, number, number][]) {
+        for (const flag of [true, false]) {
+          const level = flatLevel();
+          level.solids.push({ id: 9, box: box3(cx - 0.04, y0, cz - 0.04, cx + 0.04, y1, cz + 0.04), material: 'stone', ...(flag ? { slideTop: true } : {}) } as Level['solids'][number]);
+          const ph = new PhysicsWorld(level);
+          const gy = ph.groundHeight(0, 0, 1).y;
+          if (flag && validReturnPose(ph, { x: 0, y: gy, z: 0 })) bad.push(`${h} under the ${where}: accepted`);
+          if (!flag && onCap(ph, { x: 0, y: gy, z: 0 }, 0.35, 1.7)) bad.push(`${h} under the ${where}, unflagged: the predicate fired`);
+        }
+      }
+    expect(bad).toEqual([]);
+  });
 });
 
 describe('a resume drops every projectile in flight', () => {

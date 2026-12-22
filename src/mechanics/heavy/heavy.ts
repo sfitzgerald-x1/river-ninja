@@ -26,7 +26,7 @@ import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResu
 import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { planCovers, RunLedger, RUN_LEDGER_STATS } from '../boss/shared/runledger';
@@ -2379,6 +2379,7 @@ export class HeavyActor implements EnemyActor {
     if (!Number.isFinite(g.y)) return false;
     if (from.y - g.y > STEP_DOWN && !this.downSlope(ctx, from, x, z, g.y)) return false;
     if (hazardAt(ctx.physics, { x, y: g.y, z })) return false;
+    if (onCapAt(ctx.physics, x, g.y, z, R, H)) return false; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
     // its FOOTPRINT, not only its centre: never into a hazard zone its body was not already in
     const next = bodyBox({ pos: { x, y: g.y, z }, radius: R, height: H });
     const now = bodyBox({ pos: from, radius: R, height: H });

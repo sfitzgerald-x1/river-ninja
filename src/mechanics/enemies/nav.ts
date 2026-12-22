@@ -20,6 +20,7 @@ import type { Solid } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { boxesOverlap, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
+import { onCapAt } from '../shared/kinematics';
 import { MOVE, NINJA } from '../shared/tuning';
 import { climbBody, CLIMB, JUMP_APEX, validateClimb, type ClimbPlan } from './climb';
 import { hazardAt, JUMP_CLEARANCE, STEER } from './steer';
@@ -120,6 +121,7 @@ export function supportAt(phys: PhysicsWorld, x: number, z: number, fromY: numbe
     }
   }
   if (solid && (solid.tag === 'trunk' || solid.slideTop)) return { y, id: null }; // (#470: a slideTop cap is no support)
+  if (Number.isFinite(y) && onCapAt(phys, x, y, z, R, H)) return { y, id: null }; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
   return { y, id: solid ? solid.id : GROUND };
 }
 
