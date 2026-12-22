@@ -12,7 +12,7 @@ afterEach(() => void (WHITE_ARRIVAL.inView = false));
 const TOP = 3.5;
 
 /** 25 s of a fight round a pillar, 45 s out of reach on it, 15 s down again; his camera behind him, turning with him */
-function fight(inView: boolean, court: boolean, activation: boolean) {
+function fight(inView: boolean, court: boolean, activation: boolean, plain = false) {
   WHITE_ARRIVAL.inView = inView;
   const f = huntField({ spacing: 0, nest: false, pair: false, glade: false, lone: [at(-4, 0, 7), at(0, 0, 7.5), at(4, 0, 7)] } as B) as B;
   delete f.level.hunts;
@@ -22,6 +22,7 @@ function fight(inView: boolean, court: boolean, activation: boolean) {
     e.groupId = 14;
     Object.assign(e.ambush, { at: at(0, 0, 0), radius: 14 }, court ? { leash: box3(-20, -1, -12, 20, 8, 12) } : {});
   }
+  if (plain) for (const e of f.level.spawns.enemies) delete e.ambush;
   const w = huntWorldReal(f.level, at(0, 0, -4), 0, { activation }) as B, p = w.player, frames: string[] = [];
   let away = 0, opens = 0;
   w.sim.events.on('teleport', (e: B) => void (e.phase === 'appear' && opens++));
@@ -51,4 +52,10 @@ describe('the switch does not reach a court’s whites', () => {
       expect(off.opens).toBeGreaterThan(3);
       expect(road).toBeGreaterThan(0);
     }, 600_000);
+
+  it('nor an ordinary phantom (no `ambush`: the Hollow Ronin\u2019s escorts, a squad\u2019s own): identical on and off', () => {
+    const off = fight(false, false, true, true), on = fight(true, false, true, true);
+    expect(off.opens).toBeGreaterThan(3);
+    expect(on.frames.findIndex((x, i) => x !== off.frames[i])).toBe(-1);
+  }, 600_000);
 });
