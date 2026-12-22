@@ -214,6 +214,11 @@ describe('a chop from outside the picture (Sol on #541: its sign clears as he ta
     let { bus, see } = chop(0.55); see(at(18, undefined, 1)); bus.emit('groundTellCancel', { ownerId: 5, tellId: 8 }); bus.emit('groundTellEnd', { ownerId: 6, tellId }); for (let i = 0; i < 14; i++) expect(see(at(17, undefined, 1))).toBe(1);
     bus.emit('groundTellCancel', { ownerId: 5, tellId }); expect(fades(see, at(17))).toBeLessThan(END_FADE + 0.05); ({ bus, see } = chop(0.55)); see(at(18)); expect(see({ ...at(17), hp: 0 } as CharacterView)).toBe(0);
   });
+  it('a player set back by water or a hazard while the leap is in the air leaves the mark behind; the next attack has its own', () => {
+    const { bus, see } = chop(0.55); for (let i = 0; i < 12; i++) expect(see(at(18, undefined, 1))).toBe(1);
+    bus.emit('playerReturned', { from: v3(0, -2, 1), to: v3(0, 0, 0), reason: 'water' } as unknown as GameEvents['playerReturned']); for (let i = 0; i < 30; i++) expect(see(at(16, undefined, 1)), `frame ${i} after his return`).toBe(0);
+    land(bus); expect(see(at(13))).toBe(0); bus.emit('enemyTelegraph', { enemyId: 5, pos: v3(0, 0, 20), kind: 'slam', duration: 0.7 }); expect(see(at(20, 'slam'))).toBe(1);
+  });
   it('as he leaps into view it steps aside for the man himself', () => { const { see } = chop(0.55); expect(see(at(18, undefined, 1))).toBe(1); expect(see(at(-8, undefined, 1))).toBe(0); });
   it('the Hollow Ronin\'s dash (told as a rush, run as a thrust) keeps its mark to its end as well', () => {
     const { tells, tell } = setup(), see = (anim: string, telegraph?: CharacterView['telegraph']) => { tells.update(1 / 60, [player, { ...enemy(5, v3(0, 0, 20), telegraph), anim } as CharacterView]); tells.layout(W, H, cam, player); return tells.shown; };
