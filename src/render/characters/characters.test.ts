@@ -5355,6 +5355,42 @@ describe('3D character renderer', () => {
     expect(scene.children).toHaveLength(0);
   });
 
+  it('paints only the Hidden player and keeps the five existing layers through Phase and cover changes', async () => {
+    const scene = new T.Scene(), renderer = new InkCharacterRenderer();
+    renderer.init(scene);
+    await renderer.ready;
+    const v = { ...hero(), hidden: true };
+    const enemy: CharacterView = { ...v, kind: 'ninja', id: 9, ninjaClass: 'phantom', snowAssassin: true };
+    let t = 0;
+    const sample = (change: Partial<CharacterView>, dt = FIXED_DT) => {
+      renderer.sync([{ ...v, ...change }, enemy], dt, (t += dt));
+      const player = renderer['actors'].get(v.id)!;
+      const snow = renderer['actors'].get(enemy.id)!;
+      expect(snow.scarf!.mesh.material.uniforms.stealth.value).toBe(0);
+      return player.scarf!.mesh.material.uniforms.stealth;
+    };
+    try {
+      const ink = sample({});
+      expect(ink.value).toBe(1);
+      const layers: T.Mesh[] = [];
+      scene.traverseVisible((o) => {
+        if (o instanceof T.Mesh && o.material.uniforms?.stealth === ink) layers.push(o);
+      });
+      expect(layers).toHaveLength(5);
+      expect(sample({ phased: true, presence: 0.25 }).value).toBe(0);
+      expect(sample({}, 0.1).value).toBe(0); // Phase is still fading
+      expect(sample({}, 0.1).value).toBe(1);
+      expect(sample({ presence: 0 }).value).toBe(0);
+      expect(scene.getObjectByName('player')!.visible).toBe(false);
+      expect(sample({ presence: 0.9 }).value).toBe(0);
+      expect(sample({ hidden: false }).value).toBe(0);
+      expect(sample({})).toBe(ink);
+      expect(ink.value).toBe(1);
+      for (const mesh of layers) expect(mesh.visible && mesh.parent !== null).toBe(true);
+    } finally {
+      renderer.dispose();
+    }
+  });
   it.each(['first frame', 'from full presence'])(
     'holds Phase without a portal (%s), then fades back in 200 ms',
     async (entry) => {

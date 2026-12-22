@@ -349,6 +349,9 @@ class ActorInk {
     if (this.kind === 'player') {
       this.ghost = entering || v.anim === 'dead' ? 0 : heldPhase ? 1 : Math.max(0, this.ghost - dt / 0.2);
       this.wash.ghost.value = smoothstep(0, 1, this.ghost);
+      // Phase also reports Hidden. Don't repaint its ghost, fade-out or blink.
+      this.wash.stealth.value =
+        v.hidden && !this.ghost && presence === 1 && !fallen && v.anim !== 'finisher' && v.anim !== 'shadowStep' ? 1 : 0;
       // Depth stipple becomes a field of black edges under the ink pass.
       // Keep depth testing against scenery, but let the paper show through
       // without writing any ghost fragments into the contour depth buffer.

@@ -60,6 +60,7 @@ export function washes(map: T.Texture) {
     brush: { value: map },
     lineWeight: new StrokeWeight(),
     fade: { value: 1 },
+    stealth: { value: 0 },
     ghost: { value: 0 },
     impact: new Impact(),
     charge: { value: 0 },
@@ -126,11 +127,11 @@ export const peel = `
 export const orderedFade = `if (fade<1.0 && fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))>fade) discard;`;
 
 // Paint in display values; convert to linear for the shared compositor. Ordered
-// coverage keeps hidden characters translucent without exposing the inside hull.
+// coverage keeps fading characters translucent without exposing the inside hull.
 export const common = `
   #include <fog_pars_fragment>
   uniform sampler2D brush;
-  uniform float impact,fade,charge,presence,phantom,spectral,ghost,echo,snowAssassin;
+  uniform float impact,fade,stealth,charge,presence,phantom,spectral,ghost,echo,snowAssassin;
   #ifndef SILK
     varying float grazing;
   #endif
@@ -152,7 +153,22 @@ export const common = `
       if(cut>formed) discard;
       pigment=mix(pigment,mix(vec3(.033,.012,.017),vec3(.455,.867,.965),spectral),smoothstep(0.,.36,1.-formed));
     }
-    ${orderedFade}
+    if (stealth>0.) {
+      // Holes in the depth buffer get their own black outlines in the ink
+      // pass. Thin the pigment instead, keeping one unbroken silhouette.
+      #ifdef SILK
+        pigment=max(pigment*.90,vec3(.80,.044,.024)*(1.-smoothstep(.52,.88,abs(st.y))));
+      #elif !defined(HULL)
+        float rim=1.-smoothstep(.16,.62,grazing);
+        float tooth=texture2D(brush,strip.xy*vec2(.92,2.7),-.4).b;
+        // Neutral soot, with a sliver of paper inside the dark outline so
+        // both edges read against bamboo without borrowing Phase's blue.
+        float wash=.11+.08*tooth+.60*dot(pigment,vec3(.30,.59,.11));
+        pigment=mix(vec3(wash),vec3(.82,.81,.77),rim*(.76+.24*tooth));
+      #endif
+    } else {
+      ${orderedFade}
+    }
     // Phase washes the layered body into cool ink, not the vermilion brush
     // stroke behind it. Keep the red tail distinct from the blue VFX wisp.
     #ifndef SILK
