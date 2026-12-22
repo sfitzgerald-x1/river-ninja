@@ -343,26 +343,39 @@ for (const seed of [1, 2, 3])
       expect(alert).toEqual([]);
     }, T);
 
-    it('the way back: all four awake, he sprints to the shrine, and nothing of theirs hurts him there for 20 s', () => {
-      const r = start(on, 20, 704);
-      r.wait(0.5);
-      r.wake();
-      r.wait(1);
-      expect(r.living().every((a) => a.awareness() === 'alert'), 'all four awake').toBe(true);
-      const t0 = r.sim.time, way = [...[...G.comesIn].reverse().map(([x, z]) => ({ x, z })), shrine];
-      let i = 0;
-      while (flat(r.player.pos, shrine) > SHRINE_RADIUS && r.sim.time - t0 < 25) {
-        if (i < way.length - 1 && flat(r.player.pos, { ...way[i], y: 0 }) < 2) i++;
-        r.runTo(way[i], true);
+    it('the way back, 20 of 20: all four awake, he sprints to the shrine from anywhere on the floor; nobody is drawn there, and nothing of theirs hurts him there', () => {
+      const F = G.floor, bad: string[] = [], runs: number[] = [];
+      const near = new Map<number, number>(IDS.map((id) => [id, Infinity])), onTheWay = new Map<number, number>();
+      for (let n = 0; n < 20; n++) {
+        const from = { x: F.x0 + 1 + ((F.x1 - F.x0 - 2) * (n % 5)) / 4, z: F.z0 + 0.8 + ((F.z1 - F.z0 - 1.6) * Math.floor(n / 5)) / 3 }, what = `from (${r1(from.x)}, ${r1(from.z)})`;
+        const r = start(on, from.x, from.z);
+        r.wait(0.5);
+        r.wake();
+        r.wait(1);
+        if (!r.living().every((a) => a.awareness() === 'alert')) bad.push(`${what}: not all four awake`);
+        const t0 = r.sim.time, way = [...[...G.comesIn].reverse().map(([x, z]) => ({ x, z })), shrine];
+        let i = 0;
+        while (flat(r.player.pos, shrine) > SHRINE_RADIUS && r.sim.time - t0 < 25) {
+          if (i < way.length - 1 && flat(r.player.pos, { ...way[i], y: 0 }) < 2) i++;
+          r.runTo(way[i], true);
+        }
+        if (flat(r.player.pos, shrine) > SHRINE_RADIUS) { bad.push(`${what}: he did not reach the shrine`); continue; }
+        runs.push(r.sim.time - t0);
+        for (const [id, k] of r.struck) onTheWay.set(id, (onTheWay.get(id) ?? 0) + k);
+        r.struck.clear();
+        const nearest = new Map<number, number>(IDS.map((id) => [id, Infinity]));
+        // (from half a second after he is there: a blow already in the air may still land)
+        r.wait(0.5);
+        r.struck.clear();
+        r.wait(n ? 8 : 20, () => { for (const a of r.living()) nearest.set(a.id, Math.min(nearest.get(a.id)!, flat(a.pos, shrine))); return false; }, () => yawOf({ x: 24 - r.player.pos.x, y: 0, z: 712 - r.player.pos.z }));
+        for (const id of IDS) {
+          near.set(id, Math.min(near.get(id)!, nearest.get(id)!));
+          if (nearest.get(id)! < G.shrine.quiet) bad.push(`${what}: ${NAME.get(id)} came within ${r1(nearest.get(id)!)} m of the shrine`);
+          if (r.struck.get(id)) bad.push(`${what}: ${NAME.get(id)} struck him at the shrine ${r.struck.get(id)} times`);
+        }
       }
-      const ran = r.sim.time - t0;
-      expect(flat(r.player.pos, shrine), 'he reached the shrine').toBeLessThanOrEqual(SHRINE_RADIUS);
-      const onTheWay = named(r.struck);
-      r.struck.clear();
-      const near = new Map<number, number>(IDS.map((id) => [id, Infinity]));
-      r.wait(20, () => { for (const a of r.living()) near.set(a.id, Math.min(near.get(a.id)!, flat(a.pos, r.player.pos))); return false; }, () => yawOf({ x: 24 - r.player.pos.x, y: 0, z: 712 - r.player.pos.z }));
-      console.log(`GATEKEEPERS seed ${seed} way back: ${ran.toFixed(1)} s to the shrine, hits on the way: ${onTheWay}; hits in 20 s there: ${named(r.struck)}; nearest to him there: ${IDS.map((id) => `${NAME.get(id)} ${r1(near.get(id)!)} m`).join(', ')}; the gate ${r.open() ? 'OPEN' : 'shut'}`);
-      expect(named(r.struck), 'hits on him at the shrine').toBe(named(new Map()));
+      console.log(`GATEKEEPERS seed ${seed} way back: ${runs.length} of 20 at the shrine in ${r1(Math.min(...runs))} to ${r1(Math.max(...runs))} s; hits on the way, all 20: ${named(onTheWay)}; nearest to the shrine: ${IDS.map((id) => `${NAME.get(id)} ${r1(near.get(id)!)} m`).join(', ')}`);
+      expect(bad).toEqual([]);
     }, T);
 
     it('the south edge of the sunlit floor, 60 s on three places with all four awake: who strikes him there', () => {

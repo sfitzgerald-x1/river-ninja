@@ -102,6 +102,9 @@ export function addGatekeepers(level: Level, stretch?: StretchRecord): void {
     const { id, at: [x, z] } = G.posts[who];
     const spawn: EnemySpawn = { id, leg: 4, kind: 'ninja', class: CLASS[who], groupId: G.group, pos: { x, y: ground(x, z), z }, yaw: yawOf({ x: fx - x, y: 0, z: fz - z }) };
     if (who === 'ronin') spawn.ground = G.roninGround.map((b) => box3(b.x0, lowest(yard) - 1, b.z0, b.x1, highest(yard) + 4, b.z1));
+    // (THE REDS stay in the yard too, or they follow him to the shrine: the ronin's ground by the lead's ruling, for now its larger box alone —
+    //  `guardBox` holds one)
+    if (CLASS[who] === 'blade') { const b = G.roninGround[0]; spawn.guardBox = box3(b.x0, lowest(yard) - 1, b.z0, b.x1, highest(yard) + 4, b.z1); }
     level.spawns.enemies.push(spawn);
     if (stretch) (stretch.replaced ??= []).push({ kind: 'enemy', id, by: BY, added: true });
   }
