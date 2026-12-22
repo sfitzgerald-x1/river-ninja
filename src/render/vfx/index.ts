@@ -12,7 +12,7 @@ import { PortalWarnings } from './portals';
 import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
-import { LANE_STAMPS, RushLanes } from './rushLane';
+import { RushLanes } from './rushLane';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
@@ -227,6 +227,7 @@ export class InkVfx implements VfxSystem {
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
   readonly gateNudge = new GateNudge();
   /** Bound once: a mark whose caster has fallen lifts off. */
+  private readonly viewOf = (id: number) => this.actor(id);
   private readonly casterDown = (id: number) => { const a = this.actor(id); return !!a && a.hp <= 0; };
   private drops?: Batch;
   private sample?: GroundSampler;
@@ -341,7 +342,7 @@ export class InkVfx implements VfxSystem {
   }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
-    this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
+    this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.rushLanes.init(scene); this.snow.roof?.setCover(this.weatherCover);
     this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
     this.wards?.dispose(); this.wards = new Wards(scene);
@@ -351,7 +352,7 @@ export class InkVfx implements VfxSystem {
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
     this.decals = new Batch(scene, 3 * this.strokes.length, 'decals', this.stamps);
-    this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS + LANE_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
+    this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
     // The top support surface for ground marks: the game's ground sampler, or a river's surface
@@ -367,7 +368,7 @@ export class InkVfx implements VfxSystem {
   }
   dispose() {
     for (const unsub of this.off) unsub();
-    this.off.length = 0; this.clear(); this.lines.dispose();
+    this.off.length = 0; this.clear(); this.lines.dispose(); this.rushLanes.dispose();
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
@@ -2642,7 +2643,7 @@ export class InkVfx implements VfxSystem {
       if (m.endSeen) m.active = false; // (its end's own frame was drawn; the next is not)
     }
     if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
-    if (this.cutDecals) this.rushLanes.draw(time, this.cutDecals, this.casterDown);
+    this.rushLanes.draw(time, this.viewOf);
     if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);
     if (this.decals) this.gateNudge.draw(time, this.views, this.decals);
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.

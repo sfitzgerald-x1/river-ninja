@@ -5,40 +5,80 @@
 //    grass), and pale arrowheads pointing where he will go, lighting one after another as the moment nears;
 //  - lit (only on `groundTellLit`): the red that means "it hurts now", with a white flash; drawn through the frame that
 //    carries `groundTellEnd`, then gone. Called off (`groundTellCancel`): it fades at once, never lit.
-// The floor is sampled ONCE, on a grid, when the tell is cast. Every piece keeps its true size in XZ on a slope, and is
-// lifted clear of a crease under it.
+// ONE continuous surface, laid over the ground on a fine grid when the tell is cast: over steps, planks and trail edges, never
+// under them. The border and the arrowheads are painted IN it, so nothing can lie past the rectangle and no part of it is
+// bare: its fill has the same opacity at every point.
+// Its events end it. If they never come it goes with its owner: gone, dead, knocked out of it, or no longer charging.
 import * as T from 'three';
-import type { GameEvents, GroundSampler } from '../../core/contract';
+import type { CharacterView, GameEvents, GroundSampler } from '../../core/contract';
 import { PALETTE as P } from '../../core/palette';
-import { type Batch, Stamp } from './ink';
 
-const ink = new T.Color(P.ink), pale = new T.Color('#fff4dc'), white = new T.Color('#ffffff');
 /** The warning's crimson (a fire ring's warning's own) and the lit red. */
 export const LANE_WARN = new T.Color('#a3241a'), LANE_LIT = new T.Color('#e3310b');
-
-const COLS = 4, MAX_ROWS = 32, ROW = 0.55, ARROW_GAP = 1.5, MAX_ARROWS = 12;
-/** Height above the floor (m), a border's width, its pale line's width. */
-const LIFT = 0.05, BORDER = 0.17, HAIR = 0.055;
+/** The grid: this many cells across, a row every ROW m along (up to MAX_ROWS; a longer lane's rows are longer). */
+const COLS = 16, MAX_ROWS = 110, ROW = 0.15;
+/** Height over the ground (m), and how far toward the eye its depth is taken, so a ridge between two samples cannot cut it. */
+const LIFT = 0.035, BIAS = 0.07;
 const IN = 0.05, OUT = 0.12, FLASH = 0.12;
-/** If its events never come (they always do): how long past `duration` it may stand, warning or lit. */
+/** If neither its events nor its owner's state ends it: how long past `duration` it may stand. */
 const FAILSAFE = 1.5;
-const PER_LANE = MAX_ROWS * COLS + 2 * (2 * MAX_ROWS + 2 * COLS) + 4 * MAX_ARROWS;
-/** Room for six lanes at once. */
-export const LANE_STAMPS = 6 * PER_LANE;
+/** How long its owner may be seen not charging before it is taken for over (s): his pose may change a step before its event. */
+export const OWNER_GRACE = 0.1;
+const CHARGING = new Set<string>(['windup', 'rush', 'thrust', 'attack', 'sweep', 'slam']);
+const KNOCKED = new Set<string>(['hurt', 'stagger', 'knockdown', 'getUp', 'launched', 'dead']);
+
+const VERTEX = `attribute vec2 way; varying vec2 w; void main(){ w = way; vec4 v = modelViewMatrix*vec4(position,1.); gl_Position = projectionMatrix*v;
+  vec4 n = projectionMatrix*vec4(v.xyz*(1.-${BIAS.toFixed(2)}/max(.2,length(v.xyz))),1.); gl_Position.z = n.z/n.w*gl_Position.w; }`;
+/** `w`: metres along the lane and across it from its middle. `fill`: its least opacity, everywhere in it. */
+const FRAGMENT = `uniform float len,half_,fill,fade,ripe,lit; uniform vec3 tint,ink,pale; varying vec2 w;
+  float h2(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+  float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y);}
+  void main(){
+    float dry = n2(vec2(w.x*1.1, w.y*17.))*.6 + n2(vec2(w.x*3.7, w.y*43.))*.4; // a loaded brush drawn along it
+    vec3 c = mix(tint, mix(tint, ink, .30), smoothstep(.56,.72,dry)); c = mix(c, mix(tint, pale, .30), smoothstep(.36,.20,dry)); float a = fill;
+    // Arrowheads: where he will go. In the warning they light one after another, from him to the end.
+    float wing = .52*half_, deep = min(min(.6,.55*half_),len*.3), n = clamp(floor((len-.5)/1.5),1.,12.), gap = (len-deep)/n;
+    float i = clamp(floor((w.x + deep*abs(w.y)/wing - deep)/gap),0.,n-1.), tip = (i+.5)*gap + deep, on = max(lit, step(tip/len, ripe*1.1));
+    float off = abs(w.x - tip + deep*abs(w.y)/wing)*wing/length(vec2(wing,deep)) + .012*(dry-.5), thick = min(mix(.055,.09,on), .16*half_), inside = step(abs(w.y), wing);
+    float dark = inside*smoothstep(thick+.055,thick+.03,off), head = inside*smoothstep(thick,thick-.02,off);
+    c = mix(c, ink, dark*mix(.5,.85,on)); c = mix(c, pale, head*mix(.6,1.,on)); a = max(a, max(dark*.8, head)*mix(.75,1.,on));
+    // The border, on the inside of its true edges: dark ink with a pale line down it.
+    float e = min(half_-abs(w.y), min(w.x, len-w.x)), wide = min(.17, min(half_,len*.5)*.4), b = smoothstep(wide+.012, wide-.012, e + .025*(dry-.5)), hair = smoothstep(.2,.15,abs(e/wide-.52)*mix(1.,.7,lit));
+    c = mix(c, mix(ink, pale, hair), b); a = max(a, b*.96);
+    gl_FragColor = vec4(c, a*fade);
+    #include <colorspace_fragment>
+  }`;
 
 class Lane {
   live = false; owner = -1; tellId = -1;
-  ax = 0; az = 0; ux = 0; uz = 1; len = 1; half = 1; rows = 2;
   born = 0; danger = 0; duration = 1; litAt = NaN; dropAt = NaN; endSeen = false; endDone = false;
-  readonly h = new Float32Array((MAX_ROWS + 1) * (COLS + 1));
+  /** Since when its owner has not been seen charging (NaN: he is); a lit lane's last frame, once he is known to be out of it. */
+  idleAt = NaN; last = false;
+  readonly mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+  readonly pos = new Float32Array((MAX_ROWS + 1) * (COLS + 1) * 3); readonly way = new Float32Array((MAX_ROWS + 1) * (COLS + 1) * 2);
+  constructor(index: T.BufferAttribute, scene?: T.Scene) {
+    const g = new T.BufferGeometry(); g.setIndex(index);
+    g.setAttribute('position', new T.BufferAttribute(this.pos, 3)); g.setAttribute('way', new T.BufferAttribute(this.way, 2));
+    const u = { len: { value: 1 }, half_: { value: 1 }, fill: { value: 1 }, fade: { value: 1 }, ripe: { value: 0 }, lit: { value: 0 }, tint: { value: new T.Color() }, ink: { value: new T.Color(P.ink) }, pale: { value: new T.Color('#fff4dc') } };
+    this.mesh = new T.Mesh(g, new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false, vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: u }));
+    this.mesh.name = 'Rush lane'; this.mesh.visible = false; this.mesh.frustumCulled = false; this.mesh.renderOrder = 5; scene?.add(this.mesh);
+  }
 }
-const ageAt = (time: number, born: number) => Math.max(0, time - born);
 
 export class RushLanes {
-  private readonly lanes = [new Lane(), new Lane()];
-  private readonly m = new T.Matrix4(); private readonly x = new T.Vector3(); private readonly y = new T.Vector3(); private readonly z = new T.Vector3(0, 1, 0);
-  private readonly tint = new T.Color();
-  private decals?: Batch;
+  private lanes: Lane[] = [];
+  private scene?: T.Scene;
+  private readonly index = (() => {
+    const s = COLS + 1, i = new Uint16Array(MAX_ROWS * COLS * 6); let k = 0;
+    for (let r = 0; r < MAX_ROWS; r++) for (let c = 0; c < COLS; c++) { const a = r * s + c; i.set([a, a + 1, a + s, a + 1, a + s + 1, a + s], k); k += 6; }
+    return new T.BufferAttribute(i, 1);
+  })();
+  private readonly raw = new Float32Array((MAX_ROWS + 1) * (COLS + 1));
+  private static readonly white = new T.Color('#ffffff');
+
+  /** Two are made with the scene, so their program is compiled at load, never in the frame of a first charge. */
+  init(scene: T.Scene) { this.dispose(); this.scene = scene; for (let i = 0; i < 2; i++) this.lanes.push(new Lane(this.index, scene)); }
+  dispose() { for (const k of this.lanes) { k.mesh.removeFromParent(); k.mesh.geometry.dispose(); k.mesh.material.dispose(); } this.lanes = []; }
 
   /** Take a 'rushLane' tell; false for any other kind. A live lane is never overwritten: the pool grows. */
   start(e: GameEvents['groundTell'], now: number, sample?: GroundSampler): boolean {
@@ -48,93 +88,65 @@ export class RushLanes {
     const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
     if (len < 1e-3) return true;
     let k = this.lanes.find(l => l.live && l.owner === e.ownerId && l.tellId === (e.tellId ?? -1)) ?? this.lanes.find(l => !l.live);
-    if (!k) this.lanes.push(k = new Lane());
+    if (!k) this.lanes.push(k = new Lane(this.index, this.scene));
     k.live = true; k.owner = e.ownerId; k.tellId = e.tellId ?? -1;
-    k.ax = a.x; k.az = a.z; k.ux = dx / len; k.uz = dz / len; k.len = len; k.half = halfWidth;
-    k.rows = Math.min(MAX_ROWS, Math.max(2, Math.ceil(len / ROW)));
     k.born = e.startTime ?? now; k.danger = Math.max(0, e.dangerStart ?? 0); k.duration = e.duration;
-    k.litAt = NaN; k.dropAt = NaN; k.endSeen = k.endDone = false;
-    for (let i = 0; i <= k.rows; i++) for (let j = 0; j <= COLS; j++) {
-      const u = len * i / k.rows, v = halfWidth * (2 * j / COLS - 1), y = a.y + (b.y - a.y) * i / k.rows;
-      const g = sample?.(k.ax + k.ux * u + k.uz * v, k.az + k.uz * u - k.ux * v, y + 1.2);
-      k.h[i * (COLS + 1) + j] = g?.y ?? y;
-    }
+    k.litAt = k.dropAt = k.idleAt = NaN; k.endSeen = k.endDone = k.last = false;
+    this.lay(k, a, dx / len, dz / len, b.y - a.y, len, halfWidth, sample);
     return true;
+  }
+  /** Lay its surface: each point takes the highest ground of its own and its neighbours' samples, so between two of them it
+   *  stands on the higher one and no step, plank or edge between them comes through it. */
+  private lay(k: Lane, a: { x: number; y: number; z: number }, ux: number, uz: number, climb: number, len: number, half: number, sample?: GroundSampler) {
+    const rows = Math.min(MAX_ROWS, Math.max(2, Math.ceil(len / ROW))), s = COLS + 1, raw = this.raw;
+    for (let i = 0; i <= rows; i++) for (let j = 0; j < s; j++) {
+      const u = len * i / rows, v = half * (2 * j / COLS - 1), y = a.y + climb * i / rows, o = i * s + j;
+      k.way[2 * o] = u; k.way[2 * o + 1] = v; k.pos[3 * o] = ux * u + uz * v; k.pos[3 * o + 2] = uz * u - ux * v;
+      raw[o] = sample?.(a.x + k.pos[3 * o], a.z + k.pos[3 * o + 2], y + 1.2)?.y ?? y;
+    }
+    for (let i = 0; i <= rows; i++) for (let j = 0; j < s; j++) {
+      let top = -Infinity;
+      for (let di = Math.max(0, i - 1); di <= Math.min(rows, i + 1); di++) for (let dj = Math.max(0, j - 1); dj <= Math.min(COLS, j + 1); dj++) top = Math.max(top, raw[di * s + dj]);
+      k.pos[3 * (i * s + j) + 1] = top - a.y + LIFT;
+    }
+    const g = k.mesh.geometry, u = k.mesh.material.uniforms; k.mesh.position.set(a.x, a.y, a.z); g.setDrawRange(0, rows * COLS * 6);
+    for (const name of ['position', 'way']) { const t = g.getAttribute(name) as T.BufferAttribute; t.clearUpdateRanges(); t.addUpdateRange(0, (rows + 1) * s * t.itemSize); t.needsUpdate = true; }
+    u.len.value = len; u.half_.value = half;
   }
   private each(owner: number, tellId: number | undefined, f: (k: Lane) => void) {
     for (const k of this.lanes) if (k.live && k.owner === owner && k.tellId === (tellId ?? -1)) f(k);
   }
-  light(owner: number, tellId: number | undefined, now: number) { this.each(owner, tellId, k => { if (k.dropAt !== k.dropAt && k.litAt !== k.litAt) k.litAt = now; }); }
+  light(owner: number, tellId: number | undefined, now: number) { this.each(owner, tellId, k => { if (k.dropAt !== k.dropAt && k.litAt !== k.litAt) { k.litAt = now; k.idleAt = NaN; } }); }
   ended(owner: number, tellId: number | undefined) { this.each(owner, tellId, k => { k.endSeen = true; }); }
   /** Called off. A lit lane is never cancelled (the contract): it stands until its end. */
   cancel(owner: number, tellId: number | undefined, now: number) { this.each(owner, tellId, k => { if (k.litAt !== k.litAt && k.dropAt !== k.dropAt) k.dropAt = now; }); }
   /** Whether `owner` has a lane on the ground (warning or lit): his charge's true shape is showing. */
   pending(owner: number) { for (const k of this.lanes) if (k.live && k.owner === owner && k.dropAt !== k.dropAt) return true; return false; }
-  clear(owner?: number) { for (const k of this.lanes) if (owner === undefined || k.owner === owner) k.live = false; }
+  clear(owner?: number) { for (const k of this.lanes) if (owner === undefined || k.owner === owner) { k.live = false; k.mesh.visible = false; } }
 
-  draw(time: number, decals: Batch, dead?: (owner: number) => boolean) {
-    this.decals = decals;
+  /** Whether its owner is out of his charge: at once if he is gone, dead or knocked out of it; else once he has not been
+   *  seen charging for OWNER_GRACE. Only a fallback: his events come first. */
+  private over(k: Lane, time: number, him?: CharacterView) {
+    if (!him || him.hp <= 0 || KNOCKED.has(him.anim)) return true;
+    if (CHARGING.has(him.anim) || (k.litAt !== k.litAt && him.telegraph === 'rush')) { k.idleAt = NaN; return false; }
+    if (k.idleAt !== k.idleAt) k.idleAt = time;
+    return time - k.idleAt >= OWNER_GRACE - 1e-9;
+  }
+  /** `owner`: his view this frame, undefined once he is gone. */
+  draw(time: number, owner: (id: number) => CharacterView | undefined) {
     for (const k of this.lanes) {
+      k.mesh.visible = false;
       if (!k.live) continue;
-      if (k.endDone) { k.live = false; continue; } // (its end's own frame was drawn)
-      const lit = k.litAt === k.litAt, age = ageAt(time, k.born);
-      if (!lit && k.dropAt !== k.dropAt && dead?.(k.owner)) k.dropAt = time;
-      const gone = k.dropAt === k.dropAt ? (time - k.dropAt) / OUT : 0;
-      if (gone >= 1 || age > k.duration + FAILSAFE) { k.live = false; continue; }
-      const fade = (lit ? 1 : Math.min(1, 0.4 + 0.6 * age / IN)) * (1 - Math.max(0, gone));
-      const ripe = k.danger > 0 ? Math.min(1, age / k.danger) : 1, flash = lit ? Math.max(0, 1 - (time - k.litAt) / FLASH) : 0;
-      const du = k.len / k.rows, dv = 2 * k.half / COLS;
-      // The fill: overlapping strokes along the lane, none past its true edges.
-      this.tint.copy(lit ? LANE_LIT : LANE_WARN); if (flash > 0) this.tint.lerp(white, 0.45 * flash);
-      for (let i = 0; i < k.rows; i++) for (let j = 0; j < COLS; j++) {
-        const u0 = Math.max(0, (i - 0.2) * du), u1 = Math.min(k.len, (i + 1.2) * du);
-        const v0 = Math.max(-k.half, (j - 0.12) * dv - k.half), v1 = Math.min(k.half, (j + 1.12) * dv - k.half), v = (v0 + v1) / 2;
-        this.strip(k, u0, v, u1, v, v1 - v0, this.tint, (lit ? 0.92 : 0.62 + 0.16 * ripe) * fade, Stamp.Stroke, 0);
+      if (k.endDone || k.last) { k.live = false; continue; } // (its last frame was drawn)
+      const lit = k.litAt === k.litAt, age = Math.max(0, time - k.born);
+      if (!k.endSeen) { // (its end, whenever it comes, is drawn: no clock takes it first)
+        if (k.dropAt !== k.dropAt && this.over(k, time, owner(k.owner))) { if (lit) k.last = true; else k.dropAt = time; } // (lit: it may have hurt on a step of this very frame)
+        if (time - k.dropAt >= OUT || age > k.duration + FAILSAFE) { k.live = false; continue; }
       }
-      // The arrowheads: where he will go. In the warning they light one after another, from him to the end.
-      const arrows = Math.min(MAX_ARROWS, Math.max(1, Math.floor((k.len - 0.5) / ARROW_GAP))), wing = 0.52 * k.half, deep = Math.min(0.6, 0.55 * k.half, k.len * 0.3);
-      for (let n = 0; n < arrows; n++) {
-        const tip = (n + 0.5) / arrows * (k.len - deep) + deep, on = lit || ripe * 1.1 >= tip / k.len;
-        for (let s = -1; s <= 1; s += 2) {
-          this.strip(k, tip - deep, s * wing, tip, 0, on ? 0.3 : 0.24, ink, (on ? 0.9 : 0.55) * fade, Stamp.Stroke, 0.012);
-          this.strip(k, tip - deep, s * wing, tip, 0, on ? 0.17 : 0.1, pale, (on ? 1 : 0.6) * fade, Stamp.Stroke, 0.018);
-        }
-      }
-      // The border, inside the true edges: dark ink with a pale line down its middle.
-      const at = k.half - BORDER / 2, hair = lit ? HAIR * 1.5 : HAIR;
-      for (let i = 0; i < k.rows; i++) for (let s = -1; s <= 1; s += 2) {
-        const u0 = Math.max(0, (i - 0.1) * du), u1 = Math.min(k.len, (i + 1.1) * du);
-        this.strip(k, u0, s * at, u1, s * at, BORDER, ink, 0.95 * fade, Stamp.Stroke, 0.012);
-        this.strip(k, u0, s * at, u1, s * at, hair, pale, 0.95 * fade, Stamp.Stroke, 0.018);
-      }
-      for (let j = 0; j < COLS; j++) for (let e = 0; e < 2; e++) {
-        const u = e ? k.len - BORDER / 2 : BORDER / 2, v0 = Math.max(-k.half, (j - 0.1) * dv - k.half), v1 = Math.min(k.half, (j + 1.1) * dv - k.half);
-        this.strip(k, u, v0, u, v1, BORDER, ink, 0.95 * fade, Stamp.Stroke, 0.012);
-        this.strip(k, u, v0, u, v1, hair, pale, 0.95 * fade, Stamp.Stroke, 0.018);
-      }
-      if (k.endSeen) k.endDone = true;
+      const gone = k.dropAt === k.dropAt ? Math.max(0, (time - k.dropAt) / OUT) : 0, u = k.mesh.material.uniforms, ripe = k.danger > 0 ? Math.min(1, age / k.danger) : 1;
+      u.lit.value = lit ? 1 : 0; u.ripe.value = ripe; u.fill.value = lit ? 0.92 : 0.64 + 0.16 * ripe; u.fade.value = (lit ? 1 : Math.min(1, 0.4 + 0.6 * age / IN)) * Math.max(0, 1 - gone);
+      u.tint.value.copy(lit ? LANE_LIT : LANE_WARN); if (lit) u.tint.value.lerp(RushLanes.white, 0.45 * Math.max(0, 1 - (time - k.litAt) / FLASH));
+      k.mesh.visible = true; if (k.endSeen) k.endDone = true;
     }
-  }
-
-  /** The sampled floor at `u` m along the lane and `v` m across it. */
-  private height(k: Lane, u: number, v: number) {
-    const fu = Math.min(k.rows, Math.max(0, u / k.len * k.rows)), fv = Math.min(COLS, Math.max(0, (v / k.half + 1) / 2 * COLS));
-    const i = Math.min(k.rows - 1, Math.floor(fu)), j = Math.min(COLS - 1, Math.floor(fv)), s = fu - i, t = fv - j, w = COLS + 1;
-    return (k.h[i * w + j] * (1 - t) + k.h[i * w + j + 1] * t) * (1 - s) + (k.h[(i + 1) * w + j] * (1 - t) + k.h[(i + 1) * w + j + 1] * t) * s;
-  }
-  /** One stroke from (u0, v0) to (u1, v1), `width` m wide, on the floor's slope under it: exact in XZ, and lifted until
-   *  no part of it (its corners, sides, ends and middle) is under the floor. */
-  private strip(k: Lane, u0: number, v0: number, u1: number, v1: number, width: number, color: T.Color, alpha: number, tile: Stamp, lift: number) {
-    const du = u1 - u0, dv = v1 - v0, l = Math.hypot(du, dv);
-    if (l < 1e-4 || width < 1e-4 || alpha <= 0.01) return;
-    const pu = -dv / l * width, pv = du / l * width, cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
-    const hl = (this.height(k, u1, v1) - this.height(k, u0, v0)), hw = (this.height(k, cu + pu / 2, cv + pv / 2) - this.height(k, cu - pu / 2, cv - pv / 2)), hc = this.height(k, cu, cv);
-    let up = 0;
-    for (let i = -2; i <= 2; i++) for (let j = -1; j <= 1; j++) {
-      const s = i / 4, t = j / 2; up = Math.max(up, this.height(k, cu + du * s + pu * t, cv + dv * s + pv * t) - (hc + hl * s + hw * t));
-    }
-    this.x.set(k.ux * du + k.uz * dv, hl, k.uz * du - k.ux * dv); this.y.set(k.ux * pu + k.uz * pv, hw, k.uz * pu - k.ux * pv);
-    this.m.makeBasis(this.x, this.y, this.z).setPosition(k.ax + k.ux * cu + k.uz * cv, hc + up + LIFT + lift, k.az + k.uz * cu - k.ux * cv);
-    this.decals!.add(this.m, color, alpha, tile);
   }
 }

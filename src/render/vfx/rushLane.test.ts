@@ -4,81 +4,117 @@ import type { CharacterView, GameEvents, GroundSampler } from '../../core/contra
 import { EventBus } from '../../core/events';
 import { v3 } from '../../core/math';
 import { InkVfx } from './index';
-import { LANE_LIT, LANE_WARN } from './rushLane';
+import { LANE_WARN } from './rushLane';
 
 afterEach(() => vi.unstubAllGlobals());
 type Land = (x: number, z: number) => number;
-/** The real InkVfx over `land`; every stamp of the lane batch as its own parallelogram, with its colour. */
+type Tri = [T.Vector3, T.Vector3, T.Vector3];
+/** The real InkVfx over `land`. `tris()`: every triangle of the lane drawn this frame, wherever it is drawn from. (The mask the
+ *  shader leaves on the screen is measured from its pixels: pages/vfx.html?lane=check.) */
 function rig(land: Land = () => 0) {
   const ctx = new Proxy({ canvas: {}, globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) } as Record<string, unknown>, { get: (t, k) => Reflect.get(t, k) ?? (() => {}) }) as unknown as CanvasRenderingContext2D;
   vi.stubGlobal('Path2D', class {}); vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
   const bus = new EventBus<GameEvents>(), vfx = new InkVfx(), scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 400);
   camera.position.set(0, 3, -6); camera.lookAt(0, 0, 6); camera.updateMatrixWorld(true);
   vfx.attach(bus); vfx.init(scene, camera); vfx.setGroundSampler(((x: number, z: number) => ({ y: land(x, z), normal: v3(0, 1, 0) })) as unknown as GroundSampler);
-  const mesh = () => scene.getObjectByName('Ink cut marks') as T.InstancedMesh, m = new T.Matrix4(), c = new T.Color();
-  const stamps = () => Array.from({ length: mesh().count }, (_, i) => { mesh().getMatrixAt(i, m); mesh().getColorAt(i, c); return { e: [...m.elements], color: c.getHex() }; });
-  const is = (want: T.Color) => { mesh().setColorAt(0, want); mesh().getColorAt(0, c); return c.getHex(); };
-  let t = 0;
-  const frame = (views: CharacterView[] = [], steps = 1) => { t += steps / 60; vfx.update(steps / 60, views, t); return stamps(); };
-  return { bus, vfx, frame, count: () => mesh().count, now: () => t, is };
+  const lanes = () => scene.children.filter((o): o is T.Mesh<T.BufferGeometry, T.ShaderMaterial> => o.name === 'Rush lane' && o.visible);
+  const stamps = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
+  const tris = () => { const out: Tri[] = [], m = new T.Matrix4(), v = (x: number, y: number, z: number) => new T.Vector3(x, y, z);
+    for (const l of lanes()) { l.updateMatrixWorld(true); const p = l.geometry.getAttribute('position'), i = l.geometry.index!; for (let k = 0; k < l.geometry.drawRange.count; k += 3) out.push([0, 1, 2].map(n => { const a = i.getX(k + n); return v(p.getX(a), p.getY(a), p.getZ(a)).applyMatrix4(l.matrixWorld); }) as Tri); }
+    for (let k = 0; k < stamps.count; k++) { stamps.getMatrixAt(k, m); const c = [v(-.5, -.5, 0), v(.5, -.5, 0), v(.5, .5, 0), v(-.5, .5, 0)].map(q => q.applyMatrix4(m)); out.push([c[0], c[1], c[2]], [c[0], c[2], c[3]]); }
+    return out; };
+  const lit = () => (stamps.count ? !Array.from({ length: stamps.count }, (_, i) => { stamps.getColorAt(i, tint); return tint.getHex(); }).includes(LANE_WARN.getHex()) : lanes().some(l => l.material.uniforms.lit.value === 1)), tint = new T.Color(), drawn = () => lanes().length + (stamps.count ? 1 : 0);
+  let t = 0; const him = { id: 7, kind: 'ninja', ninjaClass: 'blade', pos: v3(1, 0, 2), vel: v3(), yaw: 0, anim: 'rush', telegraph: 'rush', height: 1.8, hp: 3, maxHp: 3 } as unknown as CharacterView;
+  /** One render of `steps` steps; `views`: the roster (he alone, unless given). */
+  const frame = (steps = 1, views: CharacterView[] = [him]) => { t += steps / 60; vfx.update(steps / 60, views, t); return drawn(); };
+  return { bus, frame, tris, lit, lanes, him, drawn };
 }
-const lane = (o: Partial<GameEvents['groundTell']> = {}) => ({ ownerId: 7, kind: 'rushLane', a: v3(1, 0, 2), b: v3(7, 0, 10), halfWidth: 1.2, duration: 0.65, dangerStart: 0.25, startTime: 0, tellId: 3, litEvent: true, ...o }) as GameEvents['groundTell'];
-const L = 10, U = { x: 0.6, z: 0.8 };
-/** A world point in the lane's own frame: along it, and across it. */
-const local = (x: number, z: number) => ({ u: (x - 1) * U.x + (z - 2) * U.z, v: (x - 1) * U.z - (z - 2) * U.x });
-type S = ReturnType<ReturnType<typeof rig>['frame']>[number];
-const at = (s: S, a: number, b: number) => ({ x: s.e[12] + s.e[0] * a + s.e[4] * b, y: s.e[13] + s.e[1] * a + s.e[5] * b, z: s.e[14] + s.e[2] * a + s.e[6] * b });
+const tell = (o: Partial<GameEvents['groundTell']> = {}) => ({ ownerId: 7, kind: 'rushLane', a: v3(1, 0, 2), b: v3(8.8, 0, 12.4), halfWidth: 1.2, duration: 0.65, dangerStart: 0.25, startTime: 0, tellId: 3, litEvent: true, ...o }) as GameEvents['groundTell'];
+const U = { x: 0.6, z: 0.8 }, id = { ownerId: 7, tellId: 3 };
+/** A world point in the lane's own frame: metres along it, and across it. */
+const along = (x: number, z: number) => (x - 1) * U.x + (z - 2) * U.z, across = (x: number, z: number) => (x - 1) * U.z - (z - 2) * U.x;
+/** The highest the drawing stands over (x, z), or −∞ where nothing is drawn. */
+function height(tris: Tri[], x: number, z: number) {
+  let y = -Infinity;
+  for (const [a, b, c] of tris) {
+    const d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z); if (Math.abs(d) < 1e-12) continue;
+    const s = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / d, t = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / d;
+    if (s >= -1e-6 && t >= -1e-6 && s + t <= 1 + 1e-6) y = Math.max(y, s * a.y + t * b.y + (1 - s - t) * c.y);
+  }
+  return y;
+}
+const plank = (from: number, wide: number, tall: number): Land => (x, z) => (along(x, z) >= from && along(x, z) <= from + wide ? tall : 0);
 
-describe('rushLane: the ground a straight charge can hurt', () => {
-  const slope: Land = (x, z) => 0.45 * Math.max(0, local(x, z).u - 4.1), roll: Land = (x, z) => 0.35 * Math.sin(x * 0.9) * Math.cos(z * 0.7);
-  it.each([['flat', () => 0], ['a crease into a slope', slope], ['rolling ground', roll]] as [string, Land][])('%s: fills exactly the published rectangle, square ends and all, and never sinks', (_, land) => {
-    for (const lit of [false, true]) {
-      const { bus, frame } = rig(land); bus.emit('groundTell', lane()); if (lit) bus.emit('groundTellLit', { ownerId: 7, tellId: 3 });
-      const s = frame(); expect(s.length).toBeGreaterThan(50);
-      let deepest = Infinity;
-      for (const q of s) for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
-        const p = at(q, i / 4 - 0.5, j / 4 - 0.5), l = local(p.x, p.z);
-        expect(l.u).toBeGreaterThan(-1e-3); expect(l.u).toBeLessThan(L + 1e-3); expect(Math.abs(l.v)).toBeLessThan(1.2 + 1e-3);
-        deepest = Math.min(deepest, p.y - land(p.x, p.z));
-      }
-      expect(deepest).toBeGreaterThan(-0.002);
-      // Every point of it, to within a centimetre of its edges and corners, lies under some stroke.
-      for (let i = 0; i <= 60; i++) for (let j = 0; j <= 24; j++) {
-        const u = 0.01 + (L - 0.02) * i / 60, v = (1.19) * (j / 12 - 1), x = 1 + U.x * u + U.z * v, z = 2 + U.z * u - U.x * v;
-        const hit = s.some(q => { const dx = x - q.e[12], dz = z - q.e[14], det = q.e[0] * q.e[6] - q.e[4] * q.e[2]; return Math.abs((dx * q.e[6] - dz * q.e[4]) / det) <= 0.5 && Math.abs((q.e[0] * dz - q.e[2] * dx) / det) <= 0.5; });
-        if (!hit) expect.fail(`bare at ${u.toFixed(2)} along, ${v.toFixed(2)} across`);
-      }
+describe('rushLane: the drawn ground is the ground that hurts', () => {
+  const lands: [string, Land, number, number][] = [
+    ['flat ground', () => 0, 13, 1.2], ['the berserker\'s size', () => 0, 11.74, 0.87],
+    ['a plank 0.3 m high and 0.25 m wide between two samples', plank(5.02, 0.25, 0.3), 13, 1.2], ['the same a little further on', plank(5.33, 0.25, 0.3), 13, 1.2],
+    ['a flight of steps', (x, z) => 0.25 * Math.floor(Math.max(0, along(x, z) - 3) / 1.1), 11.74, 0.87], ['a trail edge along it', (x, z) => (across(x, z) > 0.31 ? 0.28 : 0), 11.74, 0.87],
+    ['a crease into a slope', (x, z) => 0.45 * Math.max(0, along(x, z) - 4.13), 13, 1.2],
+  ];
+  it.each(lands)('%s: every point of the rectangle is drawn, over the ground, out to its edges and corners', (_, land, len, half) => {
+    const { bus, frame, tris } = rig(land), b = v3(1 + U.x * len, 0, 2 + U.z * len); bus.emit('groundTell', tell({ b, halfWidth: half })); frame();
+    const all = tris(); let bare = 0, sunk = 0, worst = 0;
+    for (let i = 0; i <= 260; i++) for (let j = 0; j <= 16; j++) {
+      const u = 0.005 + (len - 0.01) * i / 260, v = (half - 0.005) * (j / 8 - 1), x = 1 + U.x * u + U.z * v, z = 2 + U.z * u - U.x * v, y = height(all, x, z);
+      if (y === -Infinity) bare++; else if (y < land(x, z) - 0.002) { sunk++; worst = Math.min(worst, y - land(x, z)); }
     }
+    expect({ bare, sunk, worst }).toEqual({ bare: 0, sunk: 0, worst: 0 });
+  }, 60000);
+  it.each([[4, 0.2], [4, 0.08], [0.5, 1.2], [0.3, 0.3], [0.1, 0.05]])('%f m long, %f m to a side: nothing at all is drawn past its rectangle', (len, half) => {
+    const { bus, frame, tris } = rig(); bus.emit('groundTell', tell({ b: v3(1 + U.x * len, 0, 2 + U.z * len), halfWidth: half })); let past = 0;
+    for (const p of (frame(), tris()).flat()) past = Math.max(past, -along(p.x, p.z), along(p.x, p.z) - len, Math.abs(across(p.x, p.z)) - half);
+    expect(past).toBeLessThan(1e-4);
+  });
+  it('its opacity is one number over the whole of it: no brush leaves a corner or an edge bare', () => {
+    const { bus, frame, lanes } = rig(); bus.emit('groundTell', tell()); frame(20); const m = lanes()[0]?.material; expect(m).toBeDefined();
+    expect(m.uniforms.fill.value).toBeGreaterThan(0.6); expect(m.uniforms.fade.value).toBe(1);
+    const f = m.fragmentShader; expect(f).not.toMatch(/discard|texture2D/); expect(f).toContain('float a = fill;');
+    for (const set of f.match(/\ba = [^;]+;/g)!.filter(s => s !== 'a = fill;')) expect(set).toMatch(/^a = max\(a, /); // (what is painted in it only ever adds)
+    expect(f).toContain('gl_FragColor = vec4(c, a*fade);');
   });
   it('the same for every enemy that sends it', () => {
-    const one = rig(), two = rig(); one.bus.emit('groundTell', lane()); two.bus.emit('groundTell', lane({ ownerId: 99, tellId: 1 }));
-    const view = (id: number, ninjaClass: string) => ({ id, kind: 'ninja', ninjaClass, pos: v3(1, 0, 2), vel: v3(0, 0, 0), yaw: 0, anim: 'windup', height: 1.8, hp: 3, maxHp: 3 }) as unknown as CharacterView;
-    expect(one.frame([view(7, 'blade')])).toEqual(two.frame([view(99, 'heavy')]));
+    const one = rig(), two = rig(); one.bus.emit('groundTell', tell()); two.bus.emit('groundTell', tell({ ownerId: 99, tellId: 1 }));
+    one.frame(); two.frame(1, [{ ...two.him, id: 99, ninjaClass: 'heavy' } as CharacterView]); expect(two.tris()).toEqual(one.tris());
+    const u = (r: typeof one) => Object.fromEntries(Object.entries(r.lanes()[0].material.uniforms).map(([k, x]) => [k, JSON.stringify(x.value)])); expect(u(two)).toEqual(u(one));
   });
+});
+
+describe('rushLane: no lane outlives its charge', () => {
   it.each([1, 2])('at %i step(s) a frame: lit only by its event, however late; drawn through the frame of its end; then gone', steps => {
-    const { bus, frame, is } = rig(), red = is(LANE_LIT), warn = is(LANE_WARN), has = (s: S[], c: number) => s.some(q => q.color === c);
-    bus.emit('groundTell', lane());
-    for (let i = 0; i < 40 / steps; i++) { const s = frame([], steps); expect(has(s, warn)).toBe(true); expect(has(s, red)).toBe(false); } // (0.67 s: past its schedule, held in hit-stop)
-    bus.emit('groundTellLit', { ownerId: 7, tellId: 3 }); frame([], steps);
-    for (let i = 0; i < 12 / steps; i++) { const s = frame([], steps); expect(has(s, warn)).toBe(false); expect(s.length).toBeGreaterThan(50); }
-    expect(has(frame([], steps), red)).toBe(true);
-    bus.emit('groundTellEnd', { ownerId: 7, tellId: 3 }); expect(has(frame([], steps), red)).toBe(true); expect(frame([], steps)).toHaveLength(0);
+    const { bus, frame, lit, drawn } = rig(); bus.emit('groundTell', tell());
+    for (let i = 0; i < 40 / steps; i++) { expect(frame(steps)).toBe(1); expect(lit()).toBe(false); } // (0.67 s: past its schedule, held in hit-stop)
+    bus.emit('groundTellLit', id); for (let i = 0; i < 12 / steps; i++) { frame(steps); expect(lit()).toBe(true); }
+    bus.emit('groundTellEnd', id); frame(steps); expect(lit()).toBe(true); expect(frame(steps)).toBe(0); expect(drawn()).toBe(0);
   });
-  it('lit and ended in one frame: still drawn lit on it', () => {
-    const { bus, frame, is } = rig(), warn = is(LANE_WARN); bus.emit('groundTell', lane()); frame();
-    bus.emit('groundTellLit', { ownerId: 7, tellId: 3 }); bus.emit('groundTellEnd', { ownerId: 7, tellId: 3 });
-    const s = frame([], 2); expect(s.length).toBeGreaterThan(50); expect(s.some(q => q.color === warn)).toBe(false); expect(frame()).toHaveLength(0);
+  it('lit and ended in one frame: drawn lit on it', () => {
+    const { bus, frame, lit } = rig(); bus.emit('groundTell', tell()); frame(); bus.emit('groundTellLit', id); bus.emit('groundTellEnd', id); frame(2); expect(lit()).toBe(true); expect(frame()).toBe(0);
   });
-  it('called off: fades, never lit, even by a late light; another lane of his is untouched', () => {
-    const { bus, frame, is } = rig(), red = is(LANE_LIT); bus.emit('groundTell', lane()); frame(); bus.emit('groundTellCancel', { ownerId: 7, tellId: 3 });
-    bus.emit('groundTellLit', { ownerId: 7, tellId: 3 });
-    for (let i = 0; i < 9; i++) expect(frame().some(q => q.color === red)).toBe(false);
-    expect(frame()).toHaveLength(0);
-    bus.emit('groundTell', lane({ tellId: 4, startTime: undefined })); const n = frame().length; bus.emit('groundTellCancel', { ownerId: 7, tellId: 3 }); expect(frame()).toHaveLength(n);
+  it('an end that comes past every limit still has its frame', () => {
+    const { bus, frame } = rig(); bus.emit('groundTell', tell()); frame(); bus.emit('groundTellLit', id); for (let i = 0; i < 120; i++) frame();
+    bus.emit('groundTellEnd', id); expect(frame(20)).toBe(1); expect(frame()).toBe(0); // (2.37 s after a 0.65 s lane)
+  });
+  it.each([['removed', undefined], ['dead', { hp: 0 }], ['staggered', { anim: 'stagger' }], ['knocked down', { anim: 'knockdown' }]] as [string, Partial<CharacterView> | undefined][])(
+    'its owner is %s and no end comes: lit, it has that frame and no other; a warning fades and never lights', (_, change) => {
+      for (const isLit of [true, false]) {
+        const { bus, frame, lit, him } = rig(), views = change ? [{ ...him, ...change } as CharacterView] : []; bus.emit('groundTell', tell({ duration: 5 })); frame(); if (isLit) bus.emit('groundTellLit', id); frame();
+        expect(frame(1, views)).toBe(1); expect(lit()).toBe(isLit);
+        if (isLit) expect(frame(1, views)).toBe(0); else { for (let i = 0; i < 9; i++) { frame(1, views); expect(lit()).toBe(false); } expect(frame(1, views)).toBe(0); }
+      }
+    });
+  it('its owner has stopped charging and no end comes: gone within a tenth of a second; a pose one step early does not take it', () => {
+    const { bus, frame, him } = rig(), idle = [{ ...him, anim: 'recover', telegraph: undefined } as CharacterView]; bus.emit('groundTell', tell({ duration: 5 })); bus.emit('groundTellLit', id); frame();
+    for (let i = 0; i < 3; i++) expect(frame(1, idle)).toBe(1); expect(frame()).toBe(1); // (charging again)
+    for (let i = 0; i < 6; i++) expect(frame(1, idle)).toBe(1); for (let i = 0; i < 2; i++) frame(1, idle); expect(frame(1, idle)).toBe(0);
+  });
+  it('called off before it lights: fades, never lit, even by a late light; another lane of his is untouched', () => {
+    const { bus, frame, lit } = rig(); bus.emit('groundTell', tell()); frame(); bus.emit('groundTellCancel', id); bus.emit('groundTellLit', id);
+    for (let i = 0; i < 9; i++) { frame(); expect(lit()).toBe(false); } expect(frame()).toBe(0);
+    bus.emit('groundTell', tell({ tellId: 4, startTime: undefined })); expect(frame()).toBe(1); bus.emit('groundTellCancel', id); for (let i = 0; i < 12; i++) expect(frame()).toBe(1);
   });
   it('six at once, the longest a charge runs: every one whole', () => {
-    const { bus, frame } = rig(); bus.emit('groundTell', lane({ b: v3(10.6, 0, 14.8) })); const one = frame().length;
-    for (let i = 1; i < 6; i++) bus.emit('groundTell', lane({ ownerId: 7 + i, a: v3(1 + 9 * i, 0, 2), b: v3(10.6 + 9 * i, 0, 14.8) }));
-    expect(frame()).toHaveLength(6 * one);
+    const { bus, frame, tris, him } = rig(), all = Array.from({ length: 6 }, (_, i) => ({ ...him, id: 7 + i }) as CharacterView);
+    bus.emit('groundTell', tell({ b: v3(10.6, 0, 14.8) })); frame(1, all); const one = tris().length;
+    for (let i = 1; i < 6; i++) bus.emit('groundTell', tell({ ownerId: 7 + i, a: v3(1 + 9 * i, 0, 2), b: v3(10.6 + 9 * i, 0, 14.8) })); frame(1, all); expect(tris()).toHaveLength(6 * one);
   });
 });
