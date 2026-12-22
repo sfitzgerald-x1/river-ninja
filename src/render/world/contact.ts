@@ -15,8 +15,8 @@ function packedTexture(bytes: Uint8Array, width: number, height: number) {
   return map;
 }
 
-export function contact(level: Level, field: T.CanvasTexture) {
-  const { terrain, decor, solids, backdrop } = level;
+export function contact(level: Level, field: T.CanvasTexture, solids = level.solids) {
+  const { terrain, decor, backdrop } = level;
   const { cols, rows, originX, originZ, cellSize } = terrain;
   const w = (cols - 1) * cellSize, h = (rows - 1) * cellSize;
   const width = Math.ceil(Math.min(2048, w * 8)), height = Math.ceil(Math.min(2048, h * 8));
@@ -59,7 +59,7 @@ export function contact(level: Level, field: T.CanvasTexture) {
       };
       const job = input();
       worker.postMessage(job, [job.pool.buffer]);
-      paint(c, level, true);
+      paint(c, { terrain, decor, solids, backdrop }, true);
     } catch {
       fallback();
     }
