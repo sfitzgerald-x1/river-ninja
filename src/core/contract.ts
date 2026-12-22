@@ -763,7 +763,10 @@ export interface Crossing {
   step: { from: Vec3; to: Vec3 };
   /** The height of `landing`'s floor. */
   lipY: number;
-  /** Ground past the crossing: standing there counts as crossed, however he got there. Absent = `landing` alone. */
+  /** Ground past the crossing: standing there counts as crossed, however he got there. Absent = `landing` alone. Each box
+   *  lies strictly on the far side of the dividing plane and is disjoint from `near`, edges included. Its Y range admits
+   *  only grounded poses on dry, walkable far-side support, never a pose whose hazard box overlaps `deepWater`.
+   *  (`CharacterView.crossingReady` goes by `landing` alone: it forecasts the jump the trail teaches.) */
   beyond?: Box3[];
   /** A sheet of ordinary boundary water across the gap that only the power's step gets past. It exactly matches a separately
    *  authored `deepWater` zone and adds no collision rule: the existing overlap and safe-return rules apply (no swept touch
@@ -1773,8 +1776,8 @@ export interface GameEvents {
    *  0 is emitted on every change from visible to hidden, death included; a respawn clears a visible hint; a load starts
    *  hidden.
    *  A FALL is one `playerReturned` ('water' or 'hazard') during a jump launched from `near`, before he lands or dies; it
-   *  uses that jump up, and the curtain's return is one. A successful crossing resets the count, a death keeps it, a load
-   *  resets it: falls are not saved.
+   *  uses that jump up, and the curtain's return is one. Standing grounded inside `landing` or a `beyond` box resets the
+   *  count, crossed before or not; a death keeps it; a load resets it: falls are not saved.
    *  `firstFall`: a one-shot notice on the first such return since the run was loaded (so it can repeat after a reload),
    *  emitted even when `stage` did not change; never kept as display state. Its words suit both kinds of return.
    *  `lacksPower`: only on a visible hint, when he has not won the power (a practice start): the line says whose it is. */
