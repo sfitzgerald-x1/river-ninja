@@ -139,15 +139,32 @@ describe('the full heal at a barred gate (BarredGate.heal)', () => {
     expect(steps).toBeLessThan(240);
   });
 
-  it('a boss engaged: not healed; the fight over, healed', () => {
+  /** a fight as main.ts hears it: the event reaches the heal, and the fights' own book */
+  const engage = (r: ReturnType<typeof rig>, fortId: number) => { r.sim.events.emit('bossEngaged', { enemyId: 900 + fortId, fortId, name: 'boss' }); r.fights.engage(fortId, 900 + fortId); };
+  const letGo = (r: ReturnType<typeof rig>, fortId: number) => { r.sim.events.emit('bossDisengaged', { enemyId: 900 + fortId, fortId }); r.fights.disengage(fortId); };
+
+  it('another boss engaged: not healed; that fight over, healed', () => {
     const r = rig();
     r.lift();
     r.hurt(2);
-    r.fights.engage(4, 900);
+    engage(r, 1);
     expect(r.step([], 30)).toBe(0);
     expect(r.player.hp()).toBe(2);
-    r.fights.disengage(4);
+    letGo(r, 1);
     expect(r.step()).toBe(5);
+  });
+
+  it('the Shogun engaged: not healed, his feet in the box; let go again (he is whole then: palace/shogunFight.test.ts), healed', () => {
+    const r = rig();
+    r.lift();
+    for (let k = 0; k < 3; k++) {
+      engage(r, 4);
+      r.hurt(2);
+      expect(r.step([], 60)).toBe(0);
+      expect(r.player.hp()).toBe(2);
+      letGo(r, 4);
+      expect(r.step()).toBe(5);
+    }
   });
 
   it('only at the Shogun\'s doors: a heal box on a level whose bosses are others never heals', () => {

@@ -166,6 +166,34 @@ describe('the Shogun on the palace level', () => {
     expect(r.fights.engaged.size).toBe(0);
     expect([r.master.hp(), r.master.maxHp()], 'whole again').toEqual([374, 374]);
     expect(Math.hypot(r.master.pos.x - r.spawn.pos.x, r.master.pos.z - r.spawn.pos.z), 'metres from his post').toBeLessThan(1);
+    // and the player who comes back hurt is healed at the doors again
+    r.player.respawn({ ...r.L.spawns.player }, r.sim.context(emptyInput(), FIXED_DT)); // (as the game does, here at the basin)
+    r.w.run(0.5);
+    expect(r.player.alive(), 'he is back, at the basin').toBe(true);
+    r.player.health.hp = 2;
+    r.w.run(0.5);
+    expect(r.player.hp(), 'hearts after the basin, a second time').toBe(7);
+  });
+
+  // (the review, 2026-12-22: his doors must not be a way to wear him down heart by heart. They are none, because he keeps no wound: whoever
+  // he lets go meets him whole. The player is PUT outside: whether he can get out by himself is another question.)
+  it('wounded, with the player outside: no heal while he is engaged; he lets him go and is whole again, and only then do his doors heal', { timeout: 900_000 }, () => {
+    const r = walkIn(3, 7), heals = () => r.w.log.filter((e) => e.type === 'gateHeal'), H = r.L.barredGates.find((g: B) => g.heal).heal;
+    begins(r);
+    r.master.health.hp = 200;
+    const x = (H.min.x + H.max.x) / 2, z = (H.min.z + H.max.z) / 2;
+    Object.assign(r.player.pos, { x, y: r.sim.physics.groundHeight(x, z, H.max.y).y, z });
+    r.player.health.hp = 2;
+    let n = 0;
+    for (; r.fights.engaged.size && n < 60 / FIXED_DT; n++) {
+      expect([heals().length, r.player.hp() <= 2], 'engaged: no heal').toEqual([1, true]);
+      r.w.step();
+    }
+    expect(r.fights.engaged.size, 'he has let him go').toBe(0);
+    expect(n * FIXED_DT, 'seconds outside before he does').toBeGreaterThan(3);
+    expect([r.master.hp(), r.master.maxHp()], 'whole again').toEqual([374, 374]);
+    r.w.run(1);
+    expect([heals().length, r.player.hp()], 'then the doors heal').toEqual([2, 7]);
   });
 
   // THE STAIR'S SQUAD NEVER GETS IN WITH HIM (the lead): `guardBox` keeps its two reds (3031, 3032) on their stair; its heavy (3030) has no

@@ -728,7 +728,7 @@ const loop = new Loop({
     gates.step();
     barred?.step(); // after the resume, so it judges the roster as it now stands
     // after the gates' lifts (`barredGate` is emitted before `gateHeal`); never in a spawn-in or the death beat
-    thresholdHeal.step(player, { grounded: player.view().grounded, spawning: spawnT > 0 || run.falling, inFight: inBossFight(), beaten: fights.beaten });
+    if (barred) thresholdHeal.step(player, { grounded: player.view().grounded, spawning: spawnT > 0 || run.falling, inFight: inBossFight(), beaten: fights.beaten });
     if (saveDue) {
       saveDue = false;
       writeSave();
