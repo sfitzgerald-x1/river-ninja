@@ -265,8 +265,8 @@ describe('the journey: leg 2', () => {
         }
         // LEG 4's FROZEN LAKE (the journey structures coder's `LEG4.lake`, the lead's ruling): the ice flat at the garden −
         // 0.3 (± 0.05) from 1 m inside its outline (outside the island + 1.5 m), dry ground (no water); the shore walked
-        // without a step (no 0.5 m stretch across the outline ± 3 m steeper than 35°); the island's top flat over 1.5 m at
-        // the ice + 1.3 (± 0.15), its south side walked up at ≤ 30° in every 0.5 m from 5 m out; paint 5 on the ice only
+        // without a step (no 0.5 m stretch across the outline ± 3 m steeper than 35°); the island's square top flat at the
+        // ice + 1.3 (± 0.15), every side walked up at ≤ 30° in every 0.5 m across its 4 m bank; paint 5 on the ice only
         {
           const K = LEG4_LAKE;
           const iceY = LEG4_JOURNEY.garden.y - K.under;
@@ -278,23 +278,30 @@ describe('the journey: leg 2', () => {
           for (let x = Math.min(...xs) - 3; x <= Math.max(...xs) + 3; x += 0.5)
             for (let z = Math.min(...zs) - 3; z <= Math.max(...zs) + 3; z += 0.5) {
               const sd = lakeDistance(x, z);
-              const r = Math.hypot(x - I.x, z - I.z);
-              // (the island's gentle south side runs out to ≈ 7 m: its walk up from the ice)
-              const southSide = z < I.z && r < 7.5 && Math.abs(x - I.x) < 4.5;
-              // (and its steep bank's cells: its 3.2 m ring of top vertices reaches into the cells to ≈ 6 m)
-              if (sd >= 1 && r >= I.r + 2.5 && !southSide) {
+              // (the island's square and its bank all round)
+              const nearIsland = x > I.x0 - I.bank - 1e-6 && x < I.x1 + I.bank + 1e-6 && z > I.z0 - I.bank - 1e-6 && z < I.z1 + I.bank + 1e-6;
+              if (sd >= 1 && !nearIsland) {
                 iceWorst = Math.max(iceWorst, Math.abs(hf.height(x, z) - iceY));
                 expect(W.waterAt(x, z), `the ice is ground at (${x}, ${z})`).toBeNull();
               }
-              if (Math.abs(sd) <= 3 && r > I.r + 2)
+              if (Math.abs(sd) <= 3 && !nearIsland)
                 for (const [dx, dz] of [[0.5, 0], [0, 0.5]]) shoreWorst = Math.max(shoreWorst, (Math.atan(Math.abs(hf.height(x + dx, z + dz) - hf.height(x, z)) / 0.5) * 180) / Math.PI);
             }
           let topWorst = 0;
-          for (let a = 0; a < Math.PI * 2; a += Math.PI / 12)
-            for (let rr = 0; rr <= I.flat + 1e-9; rr += 0.25) topWorst = Math.max(topWorst, Math.abs(hf.height(I.x + rr * Math.cos(a), I.z + rr * Math.sin(a)) - (iceY + I.top)));
+          for (let x = I.x0; x <= I.x1 + 1e-9; x += 0.5) for (let z = I.z0; z <= I.z1 + 1e-9; z += 0.5) topWorst = Math.max(topWorst, Math.abs(hf.height(x, z) - (iceY + I.top)));
+          // (every side: lines across its bank, from 1 m out on the ice to its edge, every 0.5 m along it)
           let southWorst = 0;
-          for (let xo = -1; xo <= 1; xo += 0.5)
-            for (let zz = I.z - 5; zz < I.z - I.flat; zz += 0.5) southWorst = Math.max(southWorst, (Math.atan(Math.abs(hf.height(I.x + xo, zz + 0.5) - hf.height(I.x + xo, zz)) / 0.5) * 180) / Math.PI);
+          const across = (x0: number, z0: number, dx: number, dz: number) => {
+            for (let s = 0; s < I.bank + 1; s += 0.5) southWorst = Math.max(southWorst, (Math.atan(Math.abs(hf.height(x0 + dx * (s + 0.5), z0 + dz * (s + 0.5)) - hf.height(x0 + dx * s, z0 + dz * s)) / 0.5) * 180) / Math.PI);
+          };
+          for (let x = I.x0; x <= I.x1 + 1e-9; x += 0.5) {
+            across(x, I.z0 - I.bank - 1, 0, 1);
+            across(x, I.z1 + I.bank + 1, 0, -1);
+          }
+          for (let z = I.z0; z <= I.z1 + 1e-9; z += 0.5) {
+            across(I.x0 - I.bank - 1, z, 1, 0);
+            across(I.x1 + I.bank + 1, z, -1, 0);
+          }
           const t = lv.terrain;
           let paintBad = 0;
           let paintIce = 0;
@@ -303,17 +310,19 @@ describe('the journey: leg 2', () => {
               const x = t.originX + c * t.cellSize;
               const z = t.originZ + r * t.cellSize;
               const i = r * t.cols + c;
-              const ice = lakeDistance(x, z) >= 1 && Math.hypot(x - I.x, z - I.z) >= I.r + 1 && Math.abs(t.heights[i] - iceY) < 0.01;
+              // (the island's footprint + 1 m carries no ice paint: the journey coder's rule)
+              const onIsland = Math.max(I.x0 - x, x - I.x1, I.z0 - z, z - I.z1, 0) <= I.bank + 1 + 1e-6;
+              const ice = lakeDistance(x, z) >= 1 && !onIsland && Math.abs(t.heights[i] - iceY) < 0.01;
               if (t.paint![i] === K.paint) {
                 paintIce++;
                 if (!ice) paintBad++;
               }
             }
-          console.log(`JOURNEY seed ${seed} the frozen lake: ice ± ${iceWorst.toFixed(3)} m, shore ≤ ${shoreWorst.toFixed(1)}°, island top ± ${topWorst.toFixed(3)} m, south side ≤ ${southWorst.toFixed(1)}°, ${paintIce} ice vertices painted`);
+          console.log(`JOURNEY seed ${seed} the frozen lake: ice ± ${iceWorst.toFixed(3)} m, shore ≤ ${shoreWorst.toFixed(1)}°, island top ± ${topWorst.toFixed(3)} m, its sides ≤ ${southWorst.toFixed(1)}°, ${paintIce} ice vertices painted`);
           expect(iceWorst, 'the ice flat').toBeLessThanOrEqual(0.05);
           expect(shoreWorst, 'the shore walked').toBeLessThanOrEqual(35);
           expect(topWorst, "the island's top flat").toBeLessThanOrEqual(0.15);
-          expect(southWorst, "the island's south side walked").toBeLessThanOrEqual(30);
+          expect(southWorst, "the island's sides walked").toBeLessThanOrEqual(30);
           expect(paintBad, 'paint 5 off the ice').toBe(0);
           expect(paintIce).toBeGreaterThan(150);
         }

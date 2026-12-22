@@ -13,6 +13,7 @@ import { longForm } from './journey/mode';
 import { RONIN_ROOF } from './ascent/roninRoof';
 import { FORTRESS_GROUND_ON, fortressFootprint, LATE_EDITS } from './relief';
 import { RELIEF_OF } from './ascent/build';
+import { RONIN_LEDGE } from './roninLedge';
 import { JOURNEY_STRETCH } from './stretch';
 
 // (the late edits are proven in the OLD coordinates, on the unstretched build: the stretch moves each block rigidly —
@@ -82,7 +83,8 @@ function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = ne
   const woodAt = (lv: Level) => new Set(lv.decor.filter((d) => LATE_WOODS.includes(d.tag ?? '')).map((d) => `${d.pos.x.toFixed(3)},${d.pos.z.toFixed(3)}`));
   const woodOn = woodAt(on);
   const woodOff = woodAt(off);
-  const isWood = (lv: Level, so: Level['solids'][number]) => so.tag === 'trunk' && (lv === on ? woodOn : woodOff).has(`${((so.box.min.x + so.box.max.x) / 2).toFixed(3)},${((so.box.min.z + so.box.max.z) / 2).toFixed(3)}`);
+  // (and the stones on the ridge outside the Ronin's fort, `roninLedge.ts`: they take unused ids, and which are free depends on the edits)
+  const isWood = (lv: Level, so: Level['solids'][number]) => so.tag === RONIN_LEDGE.stone.tag || so.tag === 'trunk' && (lv === on ? woodOn : woodOff).has(`${((so.box.min.x + so.box.max.x) / 2).toFixed(3)},${((so.box.min.z + so.box.max.z) / 2).toFixed(3)}`);
   // (… compared by everything BUT the id: geometry, material, tag, shape, climbability, leg and group — a wood trunk deleted, moved or
   // raised is still caught; Sol's review of #482. The fortress's recorded removals are ids of the edited build: with the edits
   // off the wood's shifted ids can coincide with them — and with the forest loop's ids — so neither exemption applies to a wood trunk)
