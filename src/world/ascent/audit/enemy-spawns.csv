@@ -1,0 +1,300 @@
+level,id,class,boss,group,leg,x,y,z,stretch,nearest_road,m_from_road,route_m,split,ambush,counts_as_kill
+main 11b54c71,100,bandit,,14,,60.5,6.9,-401,1 start to the Bandit King,grove,0.4,32,"on route, avoidable",,yes
+main 11b54c71,2300,blade,,300,1,52,4,-378,1 start to the Bandit King,grove,7.1,55,"on route, avoidable",yes,yes
+main 11b54c71,2301,blade,,300,1,54,3.7,-376,1 start to the Bandit King,grove,5,57,"on route, avoidable",yes,yes
+main 11b54c71,101,bandit,,15,,66,3.2,-349.4,1 start to the Bandit King,grove,5.8,87,"on route, avoidable",yes,yes
+main 11b54c71,102,bandit,,15,,67,3.2,-346.5,1 start to the Bandit King,grove,5.4,89,"on route, avoidable",yes,yes
+main 11b54c71,103,bandit,,16,,45.2,3.3,-299,1 start to the Bandit King,grove,0.4,140,"on route, avoidable",,yes
+main 11b54c71,104,bandit,,16,,46.4,3.3,-299.2,1 start to the Bandit King,grove,0.6,140,"on route, avoidable",,yes
+main 11b54c71,108,bandit,,1,,51.3,3.9,-264,1 start to the Bandit King,grove,6.5,175,"on route, avoidable",,yes
+main 11b54c71,107,bandit,,1,,49.9,3.9,-262.4,1 start to the Bandit King,grove,8.1,177,"on route, avoidable",,yes
+main 11b54c71,105,bandit,,1,,53.1,3.9,-260.2,1 start to the Bandit King,grove,5.3,180,"on route, avoidable",,yes
+main 11b54c71,106,bandit,,1,,50.8,3.9,-260.3,1 start to the Bandit King,grove,7.5,180,"on route, avoidable",,yes
+main 11b54c71,109,bandit,,17,,55.5,4,-228.9,1 start to the Bandit King,grove,6.5,211,"on route, avoidable",yes,yes
+main 11b54c71,110,bandit,,17,,56.7,4.1,-224.6,1 start to the Bandit King,grove,6,216,"on route, avoidable",yes,yes
+main 11b54c71,111,bandit,,17,,57.6,4.1,-221.7,1 start to the Bandit King,grove,5.3,219,"on route, avoidable",yes,yes
+main 11b54c71,112,heavy,,18,,45.1,4.7,-173.7,1 start to the Bandit King,grove,0.6,272,"on route, avoidable",,yes
+main 11b54c71,115,archer,,2,,15,13.5,-148.4,1 start to the Bandit King,A1-floor,3.5,324,"on route, avoidable",,yes
+main 11b54c71,116,bandit,,91,,-1.1,6,-144.3,1 start to the Bandit King,fort-shrine,9.6,353,boss escort,,yes
+main 11b54c71,117,bandit,,91,,-1,6,-147.6,1 start to the Bandit King,fort-shrine,6.7,354,boss escort,,yes
+main 11b54c71,118,bandit,,91,,-3.9,6,-146,1 start to the Bandit King,fort-shrine,9.4,356,boss escort,,yes
+main 11b54c71,900,boss,banditKing,91,,4,6,-134,1 start to the Bandit King,A1-court,5.5,411,boss,,yes
+main 11b54c71,113,archer,,2,,13.5,16,-120.5,1 start to the Bandit King,A1-court,10.2,417,off route,,yes
+main 11b54c71,114,archer,,2,,-22,12,-134,1 start to the Bandit King,A1-court,21.2,426,"on route, avoidable",,yes
+main 11b54c71,119,bandit,,13,,-22,6,-110.3,2 King to the Dragon Empress,gate-stairs,0.7,466,"on route, avoidable",,yes
+main 11b54c71,120,bandit,,13,,-28,6,-110,2 King to the Dragon Empress,gate-stairs,0.3,472,"on route, avoidable",,yes
+main 11b54c71,124,archer,,4,,-40.3,19.4,-90.8,2 King to the Dragon Empress,alley,2.4,516,"on route, avoidable",,yes
+main 11b54c71,121,bandit,,3,,-38,14,-88.5,2 King to the Dragon Empress,alley,0.5,519,"on route, avoidable",,yes
+main 11b54c71,122,bandit,,3,,-37.6,14,-84,2 King to the Dragon Empress,alley,0.4,523,"on route, avoidable",,yes
+main 11b54c71,123,bandit,,3,,-38.2,14,-81.5,2 King to the Dragon Empress,alley,0.5,526,"on route, avoidable",,yes
+main 11b54c71,125,archer,,4,,-35.7,19.4,-79.2,2 King to the Dragon Empress,alley,2.4,528,"on route, avoidable",,yes
+main 11b54c71,2000,blade,,200,2,-65.3,21.5,-51.3,2 King to the Dragon Empress,pond-stairs,29.3,545,off route,,yes
+main 11b54c71,2001,blade,,200,2,-65.3,21.5,-53.7,2 King to the Dragon Empress,pond-stairs,28.5,545,off route,,yes
+main 11b54c71,2002,blade,,201,2,-5.5,21,55.5,2 King to the Dragon Empress,forest-road-2,0.7,676,"on route, avoidable",,yes
+main 11b54c71,2003,blade,,201,2,6.5,22,64,2 King to the Dragon Empress,forest-road-3,3.7,690,"on route, avoidable",yes,yes
+main 11b54c71,2005,blade,,202,2,28,23.5,106,2 King to the Dragon Empress,village-road,1.9,737,"on route, avoidable",,yes
+main 11b54c71,2007,blade,,202,2,37.8,23.5,101.8,2 King to the Dragon Empress,village-road,8.9,738,"on route, avoidable",,yes
+main 11b54c71,2008,archer,,202,2,22.5,29.2,113.5,2 King to the Dragon Empress,village-road,10.1,741,"on route, avoidable",,yes
+main 11b54c71,2006,blade,,202,2,35,23.5,116.2,2 King to the Dragon Empress,village-road,0.2,749,"on route, avoidable",,yes
+main 11b54c71,2009,heavy,,203,2,-8,24.2,144.5,2 King to the Dragon Empress,north-road,0.3,807,"on route, avoidable",,yes
+main 11b54c71,2010,blade,,203,2,-11,24.2,146.5,2 King to the Dragon Empress,north-road,1.1,811,"on route, avoidable",,yes
+main 11b54c71,901,boss,dragonEmpress,92,,-20,30,238,2 King to the Dragon Empress,chain,5.4,928,boss,,yes
+main 11b54c71,126,heavy,,92,,-24,30,241.5,2 King to the Dragon Empress,chain,10.4,930,boss escort,,yes
+main 11b54c71,127,heavy,,92,,-16,30,241.5,2 King to the Dragon Empress,chain,3,933,boss escort,,yes
+main 11b54c71,2100,phantom,,230,3,27,41.5,311,3 Empress to the Hollow Ronin,thousand-gates-paving,1,1018,"on route, avoidable",,yes
+main 11b54c71,2102,blade,,231,3,50,43.5,392,3 Empress to the Hollow Ronin,switchback-1,0.7,1103,"on route, avoidable",,yes
+main 11b54c71,2103,blade,,231,3,44,44,394.5,3 Empress to the Hollow Ronin,switchback-1,6.2,1130,"on route, avoidable",,yes
+main 11b54c71,2101,archer,,231,3,38,50,390.5,3 Empress to the Hollow Ronin,switchback-1,10.4,1136,"on route, avoidable",,yes
+main 11b54c71,2107,phantom,,233,3,-3,45.8,401.5,3 Empress to the Hollow Ronin,hairpin-1,10.2,1170,"on route, avoidable",,yes
+main 11b54c71,2106,blade,,232,3,48,51,430.5,3 Empress to the Hollow Ronin,switchback-3,4.1,1263,"on route, avoidable",yes,yes
+main 11b54c71,2105,blade,,232,3,40,51,430.5,3 Empress to the Hollow Ronin,switchback-3,3.7,1271,"on route, avoidable",yes,yes
+main 11b54c71,129,phantom,,93,,58,52,502,3 Empress to the Hollow Ronin,chain,12.1,1392,boss escort,,yes
+main 11b54c71,128,phantom,,93,,40,52,507,3 Empress to the Hollow Ronin,chain,5.7,1397,boss escort,,yes
+main 11b54c71,902,boss,hollowRonin,93,,46,52,510,3 Empress to the Hollow Ronin,chain,0.5,1400,boss,,yes
+main 11b54c71,130,phantom,,93,,53,52,516.5,3 Empress to the Hollow Ronin,chain,6.6,1406,boss escort,,yes
+main 11b54c71,2201,phantom,,260,4,-18.4,66,565.5,4 Ronin to the Shogun,snow-road-narrows-1,10.5,1497,"on route, avoidable",yes,yes
+main 11b54c71,2310,phantom,,301,4,-54.5,66.8,603,4 Ronin to the Shogun,snow-road-3,10.1,1513,"on route, avoidable",yes,yes
+main 11b54c71,2207,phantom,,262,4,-17.4,66.7,598.7,4 Ronin to the Shogun,snow-road-3,10.5,1517,"on route, avoidable",yes,yes
+main 11b54c71,2200,phantom,,260,4,-5.9,67.1,582.3,4 Ronin to the Shogun,snow-road-2,8.9,1521,"on route, avoidable",yes,yes
+main 11b54c71,2202,phantom,,260,4,-5.1,67.1,585.5,4 Ronin to the Shogun,snow-road-2,6.4,1523,"on route, avoidable",yes,yes
+main 11b54c71,2203,phantom,,261,4,17,66.4,615.3,4 Ronin to the Shogun,snow-road-2,10.5,1548,"on route, avoidable",yes,yes
+main 11b54c71,2204,phantom,,261,4,18.1,66,618.1,4 Ronin to the Shogun,snow-road-narrows-2,13.5,1549,"on route, avoidable",yes,yes
+main 11b54c71,2205,phantom,,261,4,19.1,64.9,621,4 Ronin to the Shogun,snow-road-narrows-2,16.5,1549,"on route, avoidable",yes,yes
+main 11b54c71,2208,phantom,,262,4,-20.4,66.7,598.9,4 Ronin to the Shogun,snow-road-3,10.5,1575,"on route, avoidable",yes,yes
+main 11b54c71,2311,phantom,,301,4,-57,66.8,604,4 Ronin to the Shogun,snow-road-3,10.3,1575,"on route, avoidable",yes,yes
+main 11b54c71,2312,phantom,,301,4,-59,66.8,605.5,4 Ronin to the Shogun,snow-road-3,9.9,1575,"on route, avoidable",yes,yes
+main 11b54c71,2206,phantom,,262,4,-13.1,65.4,629,4 Ronin to the Shogun,snow-road-3,10.6,1582,"on route, avoidable",yes,yes
+main 11b54c71,2313,phantom,,302,4,-42.5,66,638.5,4 Ronin to the Shogun,snow-road-3,12,1582,"on route, avoidable",yes,yes
+main 11b54c71,2314,phantom,,302,4,-41.6,65.5,641.1,4 Ronin to the Shogun,snow-road-3,14.5,1582,"on route, avoidable",yes,yes
+main 11b54c71,2315,phantom,,302,4,-39.5,65.8,638.8,4 Ronin to the Shogun,snow-road-3,12,1582,"on route, avoidable",yes,yes
+main 11b54c71,2209,archer,,263,4,53.3,71.6,653.3,4 Ronin to the Shogun,village-road,32,1658,off route,,yes
+main 11b54c71,2211,phantom,,264,4,20.5,65,697.5,4 Ronin to the Shogun,climb-landing,3.5,1686,"on route, avoidable",,yes
+main 11b54c71,2212,blade,,264,4,27.5,65,697.5,4 Ronin to the Shogun,climb-landing,3.5,1686,"on route, avoidable",,yes
+main 11b54c71,2210,heavy,,264,4,24,65,703,4 Ronin to the Shogun,climb-landing,1,1692,"on route, avoidable",,yes
+main 11b54c71,903,boss,shogun,94,,0,78,853,4 Ronin to the Shogun,A4-floor,1,1899,boss,,yes
+palace 48240da7,100,bandit,,14,,60.5,6.9,-401,1 start to the Bandit King,grove,0.4,32,"on route, avoidable",,yes
+palace 48240da7,2300,blade,,300,1,52,4,-378,1 start to the Bandit King,grove,7.1,55,"on route, avoidable",yes,yes
+palace 48240da7,2301,blade,,300,1,54,3.7,-376,1 start to the Bandit King,grove,5,57,"on route, avoidable",yes,yes
+palace 48240da7,101,bandit,,15,,66,3.2,-349.4,1 start to the Bandit King,grove,5.8,87,"on route, avoidable",yes,yes
+palace 48240da7,102,bandit,,15,,67,3.2,-346.5,1 start to the Bandit King,grove,5.4,89,"on route, avoidable",yes,yes
+palace 48240da7,103,bandit,,16,,45.2,3.3,-299,1 start to the Bandit King,grove,0.4,140,"on route, avoidable",,yes
+palace 48240da7,104,bandit,,16,,46.4,3.3,-299.2,1 start to the Bandit King,grove,0.6,140,"on route, avoidable",,yes
+palace 48240da7,108,bandit,,1,,51.3,3.9,-264,1 start to the Bandit King,grove,6.5,175,"on route, avoidable",,yes
+palace 48240da7,107,bandit,,1,,49.9,3.9,-262.4,1 start to the Bandit King,grove,8.1,177,"on route, avoidable",,yes
+palace 48240da7,105,bandit,,1,,53.1,3.9,-260.2,1 start to the Bandit King,grove,5.3,180,"on route, avoidable",,yes
+palace 48240da7,106,bandit,,1,,50.8,3.9,-260.3,1 start to the Bandit King,grove,7.5,180,"on route, avoidable",,yes
+palace 48240da7,109,bandit,,17,,55.5,4,-228.9,1 start to the Bandit King,grove,6.5,211,"on route, avoidable",yes,yes
+palace 48240da7,110,bandit,,17,,56.7,4.1,-224.6,1 start to the Bandit King,grove,6,216,"on route, avoidable",yes,yes
+palace 48240da7,111,bandit,,17,,57.6,4.1,-221.7,1 start to the Bandit King,grove,5.3,219,"on route, avoidable",yes,yes
+palace 48240da7,112,heavy,,18,,45.1,4.7,-173.7,1 start to the Bandit King,grove,0.6,272,"on route, avoidable",,yes
+palace 48240da7,115,archer,,2,,15,13.5,-148.4,1 start to the Bandit King,A1-floor,3.5,324,"on route, avoidable",,yes
+palace 48240da7,116,bandit,,91,,-1.1,6,-144.3,1 start to the Bandit King,fort-shrine,9.6,353,boss escort,,yes
+palace 48240da7,117,bandit,,91,,-1,6,-147.6,1 start to the Bandit King,fort-shrine,6.7,354,boss escort,,yes
+palace 48240da7,118,bandit,,91,,-3.9,6,-146,1 start to the Bandit King,fort-shrine,9.4,356,boss escort,,yes
+palace 48240da7,900,boss,banditKing,91,,4,6,-134,1 start to the Bandit King,A1-court,5.5,411,boss,,yes
+palace 48240da7,113,archer,,2,,13.5,16,-120.5,1 start to the Bandit King,A1-court,10.2,417,off route,,yes
+palace 48240da7,114,archer,,2,,-22,12,-134,1 start to the Bandit King,A1-court,21.2,426,"on route, avoidable",,yes
+palace 48240da7,119,bandit,,13,,-22,6,-110.3,2 King to the Dragon Empress,gate-stairs,0.7,466,"on route, avoidable",,yes
+palace 48240da7,120,bandit,,13,,-28,6,-110,2 King to the Dragon Empress,gate-stairs,0.3,472,"on route, avoidable",,yes
+palace 48240da7,124,archer,,4,,-40.3,19.4,-90.8,2 King to the Dragon Empress,alley,2.4,516,"on route, avoidable",,yes
+palace 48240da7,121,bandit,,3,,-38,14,-88.5,2 King to the Dragon Empress,alley,0.5,519,"on route, avoidable",,yes
+palace 48240da7,122,bandit,,3,,-37.6,14,-84,2 King to the Dragon Empress,alley,0.4,523,"on route, avoidable",,yes
+palace 48240da7,123,bandit,,3,,-38.2,14,-81.5,2 King to the Dragon Empress,alley,0.5,526,"on route, avoidable",,yes
+palace 48240da7,125,archer,,4,,-35.7,19.4,-79.2,2 King to the Dragon Empress,alley,2.4,528,"on route, avoidable",,yes
+palace 48240da7,2000,blade,,200,2,-65.3,21.5,-51.3,2 King to the Dragon Empress,pond-stairs,29.3,545,off route,,yes
+palace 48240da7,2001,blade,,200,2,-65.3,21.5,-53.7,2 King to the Dragon Empress,pond-stairs,28.5,545,off route,,yes
+palace 48240da7,2002,blade,,201,2,-5.5,21,55.5,2 King to the Dragon Empress,forest-road-2,0.7,676,"on route, avoidable",,yes
+palace 48240da7,2003,blade,,201,2,6.5,22,64,2 King to the Dragon Empress,forest-road-3,3.7,690,"on route, avoidable",yes,yes
+palace 48240da7,2005,blade,,202,2,28,23.5,106,2 King to the Dragon Empress,village-road,1.9,737,"on route, avoidable",,yes
+palace 48240da7,2007,blade,,202,2,37.8,23.5,101.8,2 King to the Dragon Empress,village-road,8.9,738,"on route, avoidable",,yes
+palace 48240da7,2008,archer,,202,2,22.5,29.2,113.5,2 King to the Dragon Empress,village-road,10.1,741,"on route, avoidable",,yes
+palace 48240da7,2006,blade,,202,2,35,23.5,116.2,2 King to the Dragon Empress,village-road,0.2,749,"on route, avoidable",,yes
+palace 48240da7,2009,heavy,,203,2,-8,24.2,144.5,2 King to the Dragon Empress,north-road,0.3,807,"on route, avoidable",,yes
+palace 48240da7,2010,blade,,203,2,-11,24.2,146.5,2 King to the Dragon Empress,north-road,1.1,811,"on route, avoidable",,yes
+palace 48240da7,901,boss,dragonEmpress,92,,-20,30,238,2 King to the Dragon Empress,chain,5.4,928,boss,,yes
+palace 48240da7,126,heavy,,92,,-24,30,241.5,2 King to the Dragon Empress,chain,10.4,930,boss escort,,yes
+palace 48240da7,127,heavy,,92,,-16,30,241.5,2 King to the Dragon Empress,chain,3,933,boss escort,,yes
+palace 48240da7,2100,phantom,,230,3,27,41.5,311,3 Empress to the Hollow Ronin,thousand-gates-paving,1,1018,"on route, avoidable",,yes
+palace 48240da7,2102,blade,,231,3,50,43.5,392,3 Empress to the Hollow Ronin,switchback-1,0.7,1103,"on route, avoidable",,yes
+palace 48240da7,2103,blade,,231,3,44,44,394.5,3 Empress to the Hollow Ronin,switchback-1,6.2,1130,"on route, avoidable",,yes
+palace 48240da7,2101,archer,,231,3,38,50,390.5,3 Empress to the Hollow Ronin,switchback-1,10.4,1136,"on route, avoidable",,yes
+palace 48240da7,2107,phantom,,233,3,-3,45.8,401.5,3 Empress to the Hollow Ronin,hairpin-1,10.2,1170,"on route, avoidable",,yes
+palace 48240da7,2106,blade,,232,3,48,51,430.5,3 Empress to the Hollow Ronin,switchback-3,4.1,1263,"on route, avoidable",yes,yes
+palace 48240da7,2105,blade,,232,3,40,51,430.5,3 Empress to the Hollow Ronin,switchback-3,3.7,1271,"on route, avoidable",yes,yes
+palace 48240da7,129,phantom,,93,,58,52,502,3 Empress to the Hollow Ronin,chain,12.1,1392,boss escort,,yes
+palace 48240da7,128,phantom,,93,,40,52,507,3 Empress to the Hollow Ronin,chain,5.7,1397,boss escort,,yes
+palace 48240da7,902,boss,hollowRonin,93,,46,52,510,3 Empress to the Hollow Ronin,chain,0.5,1400,boss,,yes
+palace 48240da7,130,phantom,,93,,53,52,516.5,3 Empress to the Hollow Ronin,chain,6.6,1406,boss escort,,yes
+palace 48240da7,2201,phantom,,260,4,-18.4,66,565.5,4 Ronin to the Shogun,snow-road-narrows-1,10.5,1497,"on route, avoidable",yes,yes
+palace 48240da7,2310,phantom,,301,4,-54.5,66.8,603,4 Ronin to the Shogun,snow-road-3,10.1,1513,"on route, avoidable",yes,yes
+palace 48240da7,2207,phantom,,262,4,-17.4,66.7,598.7,4 Ronin to the Shogun,snow-road-3,10.5,1517,"on route, avoidable",yes,yes
+palace 48240da7,2200,phantom,,260,4,-5.9,67.1,582.3,4 Ronin to the Shogun,snow-road-2,8.9,1521,"on route, avoidable",yes,yes
+palace 48240da7,2202,phantom,,260,4,-5.1,67.1,585.5,4 Ronin to the Shogun,snow-road-2,6.4,1523,"on route, avoidable",yes,yes
+palace 48240da7,2203,phantom,,261,4,17,66.4,615.3,4 Ronin to the Shogun,snow-road-2,10.5,1548,"on route, avoidable",yes,yes
+palace 48240da7,2204,phantom,,261,4,18.1,66,618.1,4 Ronin to the Shogun,snow-road-narrows-2,13.5,1549,"on route, avoidable",yes,yes
+palace 48240da7,2205,phantom,,261,4,19.1,64.9,621,4 Ronin to the Shogun,snow-road-narrows-2,16.5,1549,"on route, avoidable",yes,yes
+palace 48240da7,2208,phantom,,262,4,-20.4,66.7,598.9,4 Ronin to the Shogun,snow-road-3,10.5,1575,"on route, avoidable",yes,yes
+palace 48240da7,2311,phantom,,301,4,-57,66.8,604,4 Ronin to the Shogun,snow-road-3,10.3,1575,"on route, avoidable",yes,yes
+palace 48240da7,2312,phantom,,301,4,-59,66.8,605.5,4 Ronin to the Shogun,snow-road-3,9.9,1575,"on route, avoidable",yes,yes
+palace 48240da7,2206,phantom,,262,4,-13.1,65.4,629,4 Ronin to the Shogun,snow-road-3,10.6,1582,"on route, avoidable",yes,yes
+palace 48240da7,2313,phantom,,302,4,-42.5,66.5,651.5,4 Ronin to the Shogun,snow-road-3,25,1630,off route,yes,yes
+palace 48240da7,2314,phantom,,302,4,-45,66.5,651.5,4 Ronin to the Shogun,snow-road-3,25.2,1630,off route,yes,yes
+palace 48240da7,2315,phantom,,302,4,-40,66.5,652,4 Ronin to the Shogun,snow-road-3,25.2,1630,off route,yes,yes
+palace 48240da7,2209,archer,,263,4,53.3,71.6,697.3,4 Ronin to the Shogun,village-road,32,1702,off route,,yes
+palace 48240da7,3000,blade,,500,4,22.5,64.5,760,4 Ronin to the Shogun,climb-flight-1,2.1,1749,barred gate (every way),,yes
+palace 48240da7,3001,blade,,500,4,30,65,766,4 Ronin to the Shogun,climb-landing,6,1755,barred gate (every way),,yes
+palace 48240da7,3044,heavy,,518,4,-14,65.5,770,4 Ronin to the Shogun,temple-forecourt,29.5,1759,off route,,yes
+palace 48240da7,3002,blade,,500,4,26,65,772,4 Ronin to the Shogun,climb-landing,2,1761,barred gate (every way),,yes
+palace 48240da7,3045,blade,,518,4,-6.5,65.5,778,4 Ronin to the Shogun,temple-forecourt,21.5,1765,off route,,yes
+palace 48240da7,2212,blade,,500,4,24.8,65.5,777.8,4 Ronin to the Shogun,climb-flight-2,0.2,1767,barred gate (every way),,yes
+palace 48240da7,3007,phantom,,502,4,-26,68,803,4 Ronin to the Shogun,temple-forecourt,3.6,1782,barred gate (every way),yes,yes
+palace 48240da7,3004,blade,,501,4,6,69,803,4 Ronin to the Shogun,temple-forecourt,3.5,1788,barred gate (every way),,yes
+palace 48240da7,3008,phantom,,502,4,-20,68,810,4 Ronin to the Shogun,temple-forecourt,10.5,1790,barred gate (every way),yes,yes
+palace 48240da7,3005,blade,,501,4,11,69,807,4 Ronin to the Shogun,temple-forecourt,7.6,1793,barred gate (every way),,yes
+palace 48240da7,3006,blade,,501,4,9,68,812,4 Ronin to the Shogun,temple-forecourt,12.5,1797,barred gate (every way),,yes
+palace 48240da7,3009,blade,,503,4,-20,68,825.5,4 Ronin to the Shogun,temple-forecourt,0.3,1805,barred gate (every way),,yes
+palace 48240da7,3010,blade,,503,4,-4,68,825,4 Ronin to the Shogun,temple-forecourt,0.8,1807,barred gate (every way),,yes
+palace 48240da7,3012,archer,,504,4,-12,70.5,830.5,4 Ronin to the Shogun,temple-forecourt,4.7,1811,"on route, avoidable",,yes
+palace 48240da7,3011,blade,,503,4,12,68,826,4 Ronin to the Shogun,temple-forecourt,0.2,1812,barred gate (every way),,yes
+palace 48240da7,3022,blade,,508,4,-34,68,839,4 Ronin to the Shogun,temple-forecourt,13.2,1815,barred gate (main way only),,yes
+palace 48240da7,3013,archer,,504,4,23.1,70.5,830.5,4 Ronin to the Shogun,temple-forecourt,4.8,1818,"on route, avoidable",,yes
+palace 48240da7,3014,archer,,505,4,-17,72.8,854,4 Ronin to the Shogun,palace-island-loop,4.5,1818,"on route, avoidable",,yes
+palace 48240da7,3020,heavy,,508,4,-34,68,843,4 Ronin to the Shogun,palace-west,13,1818,barred gate (main way only),,yes
+palace 48240da7,3021,blade,,508,4,-38,68,845,4 Ronin to the Shogun,palace-west,11.1,1818,barred gate (main way only),,yes
+palace 48240da7,3048,blade,,520,4,86,69.7,826,4 Ronin to the Shogun,gorge-stair,35.8,1843,off route,,yes
+palace 48240da7,3049,blade,,520,4,90,69.4,829,4 Ronin to the Shogun,gorge-stair,38.1,1843,off route,,yes
+palace 48240da7,3042,phantom,,517,4,44,78,925,4 Ronin to the Shogun,gorge-far,5.7,1929,off route,yes,yes
+palace 48240da7,3038,blade,,516,4,41.5,78,928.5,4 Ronin to the Shogun,gorge-far,8.9,1932,off route,,yes
+palace 48240da7,3040,blade,,516,4,40,78,940,4 Ronin to the Shogun,gorge-far,20.1,1934,off route,,yes
+palace 48240da7,3043,phantom,,517,4,38,78,946,4 Ronin to the Shogun,gorge-far,26,1934,off route,yes,yes
+palace 48240da7,3041,blade,,516,4,36.5,78,930.5,4 Ronin to the Shogun,gorge-far,10.5,1936,off route,,yes
+palace 48240da7,3039,blade,,516,4,35.5,78,934.5,4 Ronin to the Shogun,gorge-far,14.5,1937,off route,,yes
+palace 48240da7,3015,blade,,506,4,-10,69,871,4 Ronin to the Shogun,palace-island-loop,3.2,1962,barred gate (every way),,yes
+palace 48240da7,3016,blade,,506,4,-4,69,871,4 Ronin to the Shogun,palace-island-loop,3.2,1962,barred gate (every way),,yes
+palace 48240da7,3017,blade,,506,4,-7,69,874,4 Ronin to the Shogun,palace-island-loop,0,1962,barred gate (every way),,yes
+palace 48240da7,3018,phantom,,507,4,-9.5,69,876.5,4 Ronin to the Shogun,palace-island-loop,2.5,1962,barred gate (every way),yes,yes
+palace 48240da7,3019,phantom,,507,4,-4.5,69,876.5,4 Ronin to the Shogun,palace-island-loop,2.5,1962,barred gate (every way),yes,yes
+palace 48240da7,3023,heavy,,509,4,-35.5,72.5,871,4 Ronin to the Shogun,palace-west,0.3,1962,"on route, avoidable",,yes
+palace 48240da7,3034,blade,,513,4,6,78,918,4 Ronin to the Shogun,A4-floor,5.7,1962,barred gate (every way),,yes
+palace 48240da7,3033,blade,,513,4,-6,78,918,4 Ronin to the Shogun,palace-west,5.9,1970,barred gate (every way),,yes
+palace 48240da7,3024,blade,,510,4,-52,72.5,882,4 Ronin to the Shogun,palace-west,2,1971,barred gate (main way only),,yes
+palace 48240da7,3037,phantom,,514,4,4,78,932,4 Ronin to the Shogun,A4-floor,1.8,1974,barred gate (every way),yes,yes
+palace 48240da7,3036,phantom,,514,4,0,78,931,4 Ronin to the Shogun,palace-west,1,1976,barred gate (every way),yes,yes
+palace 48240da7,3025,blade,,510,4,-52,72.5,890,4 Ronin to the Shogun,palace-west,2,1977,barred gate (main way only),,yes
+palace 48240da7,3026,blade,,510,4,-53,72.5,897,4 Ronin to the Shogun,palace-west,5.1,1978,barred gate (main way only),,yes
+palace 48240da7,3027,blade,,511,4,-48,72.5,916.8,4 Ronin to the Shogun,palace-west,0.6,1978,barred gate (main way only),,yes
+palace 48240da7,3028,blade,,511,4,-42,72.5,916.8,4 Ronin to the Shogun,palace-west,0.3,1978,barred gate (main way only),,yes
+palace 48240da7,3029,blade,,511,4,-37.5,72.5,916.8,4 Ronin to the Shogun,palace-west,0.4,1978,barred gate (main way only),,yes
+palace 48240da7,3030,heavy,,512,4,-27.3,75.3,926,4 Ronin to the Shogun,palace-west,0.3,1978,"on route, avoidable",,yes
+palace 48240da7,3031,blade,,512,4,-30.1,74.2,921.5,4 Ronin to the Shogun,palace-west,0.1,1978,"on route, avoidable",,yes
+palace 48240da7,3032,blade,,512,4,-23.6,75.3,926,4 Ronin to the Shogun,palace-west,1.4,1978,"on route, avoidable",,yes
+palace 48240da7,3035,phantom,,514,4,-4,78,932,4 Ronin to the Shogun,palace-west,4,1978,barred gate (every way),yes,yes
+palace 48240da7,3046,heavy,,519,4,-51,72.5,925,4 Ronin to the Shogun,palace-west,8.2,1978,off route,,yes
+palace 48240da7,3047,blade,,519,4,-47,72.5,928,4 Ronin to the Shogun,palace-west,11.2,1978,off route,,yes
+palace 48240da7,903,boss,shogun,94,,0,78,953,4 Ronin to the Shogun,A4-floor,1,1997,boss,,yes
+forest fff140bc,100,bandit,,14,,60.5,6.9,-401,1 start to the Bandit King,grove,0.4,32,"on route, avoidable",,yes
+forest fff140bc,2300,blade,,300,1,52,4,-378,1 start to the Bandit King,grove,7.1,55,"on route, avoidable",yes,yes
+forest fff140bc,2301,blade,,300,1,54,3.7,-376,1 start to the Bandit King,grove,5,57,"on route, avoidable",yes,yes
+forest fff140bc,101,bandit,,15,,66,3.2,-349.4,1 start to the Bandit King,grove,5.8,87,"on route, avoidable",yes,yes
+forest fff140bc,102,bandit,,15,,67,3.2,-346.5,1 start to the Bandit King,grove,5.4,89,"on route, avoidable",yes,yes
+forest fff140bc,103,bandit,,16,,45.2,3.3,-299,1 start to the Bandit King,grove,0.4,140,"on route, avoidable",,yes
+forest fff140bc,104,bandit,,16,,46.4,3.3,-299.2,1 start to the Bandit King,grove,0.6,140,"on route, avoidable",,yes
+forest fff140bc,108,bandit,,1,,51.3,3.9,-264,1 start to the Bandit King,grove,6.5,175,"on route, avoidable",,yes
+forest fff140bc,107,bandit,,1,,49.9,3.9,-262.4,1 start to the Bandit King,grove,8.1,177,"on route, avoidable",,yes
+forest fff140bc,105,bandit,,1,,53.1,3.9,-260.2,1 start to the Bandit King,grove,5.3,180,"on route, avoidable",,yes
+forest fff140bc,106,bandit,,1,,50.8,3.9,-260.3,1 start to the Bandit King,grove,7.5,180,"on route, avoidable",,yes
+forest fff140bc,109,bandit,,17,,55.5,4,-228.9,1 start to the Bandit King,grove,6.5,211,"on route, avoidable",yes,yes
+forest fff140bc,110,bandit,,17,,56.7,4.1,-224.6,1 start to the Bandit King,grove,6,216,"on route, avoidable",yes,yes
+forest fff140bc,111,bandit,,17,,57.6,4.1,-221.7,1 start to the Bandit King,grove,5.3,219,"on route, avoidable",yes,yes
+forest fff140bc,112,heavy,,18,,45.1,4.7,-173.7,1 start to the Bandit King,grove,0.6,272,"on route, avoidable",,yes
+forest fff140bc,115,archer,,2,,15,13.5,-148.4,1 start to the Bandit King,A1-floor,3.5,324,"on route, avoidable",,yes
+forest fff140bc,116,bandit,,91,,-1.1,6,-144.3,1 start to the Bandit King,fort-shrine,9.6,353,boss escort,,yes
+forest fff140bc,117,bandit,,91,,-1,6,-147.6,1 start to the Bandit King,fort-shrine,6.7,354,boss escort,,yes
+forest fff140bc,118,bandit,,91,,-3.9,6,-146,1 start to the Bandit King,fort-shrine,9.4,356,boss escort,,yes
+forest fff140bc,900,boss,banditKing,91,,4,6,-134,1 start to the Bandit King,A1-court,5.5,411,boss,,yes
+forest fff140bc,113,archer,,2,,13.5,16,-120.5,1 start to the Bandit King,A1-court,10.2,417,off route,,yes
+forest fff140bc,114,archer,,2,,-22,12,-134,1 start to the Bandit King,A1-court,21.2,426,"on route, avoidable",,yes
+forest fff140bc,119,bandit,,13,,-22,6,-110.3,2 King to the Dragon Empress,gate-stairs,0.7,466,"on route, avoidable",,yes
+forest fff140bc,120,bandit,,13,,-28,6,-110,2 King to the Dragon Empress,gate-stairs,0.3,472,"on route, avoidable",,yes
+forest fff140bc,124,archer,,4,,-40.3,19.4,-90.8,2 King to the Dragon Empress,alley,2.4,516,"on route, avoidable",,yes
+forest fff140bc,121,bandit,,3,,-38,14,-88.5,2 King to the Dragon Empress,alley,0.5,519,"on route, avoidable",,yes
+forest fff140bc,122,bandit,,3,,-37.6,14,-84,2 King to the Dragon Empress,alley,0.4,523,"on route, avoidable",,yes
+forest fff140bc,123,bandit,,3,,-38.2,14,-81.5,2 King to the Dragon Empress,alley,0.5,526,"on route, avoidable",,yes
+forest fff140bc,125,archer,,4,,-35.7,19.4,-79.2,2 King to the Dragon Empress,alley,2.4,528,"on route, avoidable",,yes
+forest fff140bc,2000,blade,,200,2,-65.3,21.5,-51.3,2 King to the Dragon Empress,pond-stairs,29.3,545,off route,,yes
+forest fff140bc,2001,blade,,200,2,-65.3,21.5,-53.7,2 King to the Dragon Empress,pond-stairs,28.5,545,off route,,yes
+forest fff140bc,2002,blade,,201,2,-5.5,21,55.5,2 King to the Dragon Empress,forest-road-2,0.7,676,"on route, avoidable",,yes
+forest fff140bc,2003,blade,,201,2,6.5,22,64,2 King to the Dragon Empress,forest-road-3,3.7,690,"on route, avoidable",yes,yes
+forest fff140bc,2005,blade,,202,2,28,23.5,106,2 King to the Dragon Empress,village-road,1.9,737,"on route, avoidable",,yes
+forest fff140bc,2007,blade,,202,2,37.8,23.5,101.8,2 King to the Dragon Empress,village-road,8.9,738,"on route, avoidable",,yes
+forest fff140bc,2008,archer,,202,2,22.5,29.2,113.5,2 King to the Dragon Empress,village-road,10.1,741,"on route, avoidable",,yes
+forest fff140bc,2006,blade,,202,2,35,23.5,116.2,2 King to the Dragon Empress,village-road,0.2,749,"on route, avoidable",,yes
+forest fff140bc,2009,heavy,,203,2,-8,24.2,144.5,2 King to the Dragon Empress,north-road,0.3,807,"on route, avoidable",,yes
+forest fff140bc,2010,blade,,203,2,-11,24.2,146.5,2 King to the Dragon Empress,north-road,1.1,811,"on route, avoidable",,yes
+forest fff140bc,901,boss,dragonEmpress,92,,-20,30,238,2 King to the Dragon Empress,chain,5.4,928,boss,,yes
+forest fff140bc,126,heavy,,92,,-24,30,241.5,2 King to the Dragon Empress,chain,10.4,930,boss escort,,yes
+forest fff140bc,127,heavy,,92,,-16,30,241.5,2 King to the Dragon Empress,chain,3,933,boss escort,,yes
+forest fff140bc,2100,phantom,,230,3,27,41.5,311,3 Empress to the Hollow Ronin,thousand-gates-paving,1,1018,"on route, avoidable",,yes
+forest fff140bc,2102,blade,,231,3,50,43.5,392,3 Empress to the Hollow Ronin,switchback-1,0.7,1103,"on route, avoidable",,yes
+forest fff140bc,2103,blade,,231,3,44,44,394.5,3 Empress to the Hollow Ronin,switchback-1,6.2,1130,"on route, avoidable",,yes
+forest fff140bc,2101,archer,,231,3,38,50,390.5,3 Empress to the Hollow Ronin,switchback-1,10.4,1136,"on route, avoidable",,yes
+forest fff140bc,2107,phantom,,233,3,-3,45.8,401.5,3 Empress to the Hollow Ronin,hairpin-1,10.2,1170,"on route, avoidable",,yes
+forest fff140bc,2106,blade,,232,3,48,51,430.5,3 Empress to the Hollow Ronin,switchback-3,4.1,1263,"on route, avoidable",yes,yes
+forest fff140bc,2105,blade,,232,3,40,51,430.5,3 Empress to the Hollow Ronin,switchback-3,3.7,1271,"on route, avoidable",yes,yes
+forest fff140bc,129,phantom,,93,,58,52,502,3 Empress to the Hollow Ronin,chain,12.1,1392,boss escort,,yes
+forest fff140bc,128,phantom,,93,,40,52,507,3 Empress to the Hollow Ronin,chain,5.7,1397,boss escort,,yes
+forest fff140bc,902,boss,hollowRonin,93,,46,52,510,3 Empress to the Hollow Ronin,chain,0.5,1400,boss,,yes
+forest fff140bc,130,phantom,,93,,53,52,516.5,3 Empress to the Hollow Ronin,chain,6.6,1406,boss escort,,yes
+forest fff140bc,2403,phantom,,406,4,51.9,62.9,562,4 Ronin to the Shogun,chain,23.9,1442,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2404,phantom,,405,4,34.5,64.6,562.1,4 Ronin to the Shogun,chain,10.1,1452,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2407,phantom,,411,4,40.9,66.7,577.8,4 Ronin to the Shogun,chain,24.7,1460,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2410,phantom,,416,4,53.2,63.5,591.7,4 Ronin to the Shogun,chain,43.1,1460,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2406,phantom,,410,4,23.6,67.9,577.2,4 Ronin to the Shogun,chain,14.6,1464,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2402,phantom,,404,4,9.7,67.9,562.2,4 Ronin to the Shogun,chain,4.6,1471,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2405,phantom,,409,4,7.4,67.6,575.6,4 Ronin to the Shogun,chain,7.9,1477,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2400,phantom,,403,4,-6.9,65,562.2,4 Ronin to the Shogun,chain,8.4,1488,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2200,phantom,,408,4,-12,67.7,577.5,4 Ronin to the Shogun,chain,3.1,1498,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2201,phantom,,402,4,-24.9,67.1,563.6,4 Ronin to the Shogun,chain,15.8,1501,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2312,phantom,,407,4,-23.5,67.6,576.6,4 Ronin to the Shogun,chain,5.7,1503,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2401,phantom,,401,4,-38.2,67.9,562.4,4 Ronin to the Shogun,chain,25.5,1503,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2207,phantom,,412,4,-21.7,67.3,592.1,4 Ronin to the Shogun,chain,6.9,1513,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2202,phantom,,413,4,-6.8,67.2,595.5,4 Ronin to the Shogun,chain,3.4,1525,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2408,phantom,,414,4,13.6,67.3,591.3,4 Ronin to the Shogun,chain,12.7,1540,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2203,phantom,,420,4,21.4,66.4,612.1,4 Ronin to the Shogun,chain,11.2,1547,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2409,phantom,,415,4,33,67.8,591.6,4 Ronin to the Shogun,chain,25.4,1547,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2411,phantom,,421,4,41.5,64,610.4,4 Ronin to the Shogun,chain,29.9,1547,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2413,phantom,,424,4,34.1,62.6,628,4 Ronin to the Shogun,chain,31.2,1547,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2204,phantom,,419,4,3.9,66.9,606.6,4 Ronin to the Shogun,chain,3.8,1555,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2412,phantom,,418,4,-11.5,66.6,610.4,4 Ronin to the Shogun,chain,1,1572,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2208,phantom,,443,4,-22,66.6,604.5,4 Ronin to the Shogun,chain,9.2,1575,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2310,phantom,,417,4,-29.4,66.4,615.9,4 Ronin to the Shogun,chain,16.7,1577,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2311,phantom,,422,4,-33.8,66.5,627.6,4 Ronin to the Shogun,chain,24.7,1582,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2313,phantom,,427,4,-30,66.5,638.7,4 Ronin to the Shogun,chain,29,1582,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2314,phantom,,426,4,-45.9,66.5,641.7,4 Ronin to the Shogun,chain,42.5,1582,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2205,phantom,,423,4,11.1,64.9,629,4 Ronin to the Shogun,brook-bridge,10.8,1607,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2415,phantom,,429,4,2.5,65.6,638.7,4 Ronin to the Shogun,chain,2.5,1617,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2206,phantom,,428,4,-12.1,64.8,639.6,4 Ronin to the Shogun,chain,12.1,1618,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2315,phantom,,432,4,-42.8,66.5,660,4 Ronin to the Shogun,chain,46.9,1619,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2421,phantom,,433,4,-20.5,65.2,656.5,4 Ronin to the Shogun,chain,25.7,1619,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2427,phantom,,437,4,-45.7,66.5,673.4,4 Ronin to the Shogun,village-road,46.1,1619,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2429,phantom,,438,4,-31.3,66.5,674.5,4 Ronin to the Shogun,village-road,31.8,1624,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2420,phantom,,400,4,-2.3,65.6,655.5,4 Ronin to the Shogun,chain,11.4,1629,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2423,phantom,,400,4,0.3,65.6,659,4 Ronin to the Shogun,chain,11.8,1631,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2425,phantom,,400,4,-4,65.6,659.5,4 Ronin to the Shogun,chain,15.3,1631,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2430,phantom,,439,4,-13.4,64.8,674.5,4 Ronin to the Shogun,village-road,14.3,1631,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2416,phantom,,430,4,22.1,63.4,642.6,4 Ronin to the Shogun,chain,14.7,1638,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2419,phantom,,434,4,15.4,64,654.8,4 Ronin to the Shogun,chain,1.4,1640,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2428,phantom,,440,4,2.8,65.6,674.1,4 Ronin to the Shogun,village-road,6.1,1643,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2414,phantom,,425,4,54.1,62.5,627.4,4 Ronin to the Shogun,chain,47.2,1647,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2417,phantom,,431,4,41.7,62.2,643.3,4 Ronin to the Shogun,chain,27.4,1647,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2422,phantom,,435,4,30.1,62.7,656.9,4 Ronin to the Shogun,chain,10.3,1650,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2418,phantom,,444,4,57.5,62.1,645.5,4 Ronin to the Shogun,chain,39.6,1654,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2424,phantom,,436,4,49.6,62,659.3,4 Ronin to the Shogun,chain,25.9,1659,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2426,phantom,,441,4,21.3,63.4,673.1,4 Ronin to the Shogun,chain,4.8,1662,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2431,phantom,,442,4,43.3,62.1,675.6,4 Ronin to the Shogun,chain,17.3,1664,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2432,phantom,,445,4,57.5,62.2,679.5,4 Ronin to the Shogun,chain,31.5,1668,"on route, avoidable (hunt)",yes,yes
+forest fff140bc,2209,archer,,263,4,53.3,71.6,697.3,4 Ronin to the Shogun,chain,29.3,1686,off route,,yes
+forest fff140bc,2211,phantom,,264,4,20.5,65,767.5,4 Ronin to the Shogun,climb-landing,3.5,1769,"on route, avoidable",,yes
+forest fff140bc,2212,blade,,264,4,27.5,65,767.5,4 Ronin to the Shogun,climb-landing,3.5,1769,"on route, avoidable",,yes
+forest fff140bc,2210,heavy,,264,4,24,65,773,4 Ronin to the Shogun,climb-landing,1,1774,"on route, avoidable",,yes
+forest fff140bc,903,boss,shogun,94,,0,78,953,4 Ronin to the Shogun,A4-floor,1,1902,boss,,yes
