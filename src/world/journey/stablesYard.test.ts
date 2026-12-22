@@ -124,7 +124,7 @@ for (const seed of SEEDS)
           if (q.y - b.max.y - Math.max(0, KIT_PHASE.lip(d)) < 0.8 && !reached.some(([x, z]) => x === q.x && z === q.z)) reached.push([q.x, q.z]);
         }
       }
-      console.log(`STABLES YARD seed ${seed}: beyond his highest reach from the barn: the wall's top by ${wall.toFixed(2)} m, the rock's crest by ${rock.toFixed(2)} m (the crest ${crest.toFixed(1)} m at its lowest; ${ledges.length} places to stop on its flank)`);
+      console.log(`STABLES YARD seed ${seed}: beyond his highest reach from the barn: the wall's top by ${wall.toFixed(2)} m, the rock's crest by ${rock.toFixed(2)} m (the crest ${crest.toFixed(1)} m at its lowest, at ${rockTops.filter((q) => q.y === crest).map((q) => `(${q.x}, ${q.z.toFixed(0)})`)[0]}; ${ledges.length} places to stop on its flank)`);
       // (a level half metre in the flank is not yet a place to stop: the real player is set down on each one within reach, still,
       // and it counts only if he is still there, on his feet, three seconds later)
       const holds: string[] = [];
@@ -139,6 +139,43 @@ for (const seed of SEEDS)
       }
       expect(holds, 'ledges on the rock within his reach that hold him').toEqual([]);
       expect(Math.min(wall, rock)).toBeGreaterThan(0.8);
+    }, T);
+
+    it('2b. the crest stands 9.5 m over every place he can stand in the stables (the lead\'s reach rules, 09:50)', () => {
+      const tops = L.solids.filter((s) => s.leg === 4 && !s.slideTop && s.box.min.x > -14 && s.box.max.x < 48 && s.box.min.z > 690 && s.box.max.z < 745 && (/^stable/.test(s.tag ?? '') || s.tag === 'village-roof'));
+      expect(tops.length).toBeGreaterThan(15);
+      const best = tops.reduce((m, s) => (s.box.max.y > m.box.max.y ? s : m));
+      console.log(`STABLES YARD seed ${seed}: the highest standing place is ${best.tag} #${best.id} at y ${best.box.max.y.toFixed(2)}`);
+      expect(89.3 - best.box.max.y).toBeGreaterThanOrEqual(9.5);
+    });
+
+    it('5. the archer can be reached without Phase: up the eave from the yard and over the roof\'s steps to his board', () => {
+      // the real player with no power: a run at the eave, one jump, the ledge, then on up the courses
+      const tries: string[] = [];
+      let up = 0;
+      for (const [x, z, yaw] of [[8.5, 716, Math.PI / 2], [8.5, 714.5, Math.PI / 2], [8.5, 717.5, Math.PI / 2], [16, 724, Math.PI], [17, 724, Math.PI]] as const) {
+        const sim = new Sim({ ...L, spawns: { ...L.spawns, enemies: [] } });
+        const p = createPlayer({ spawn: { x, y: h(x, z) + 0.02, z }, yaw, autoRespawn: false });
+        sim.add(p);
+        const near = () => Math.hypot(Math.max(0, Math.abs(p.pos.x - post.x) - 3.8), Math.max(0, Math.abs(p.pos.z - post.z) - 3.85));
+        let jumped = -1;
+        let there = false;
+        let k = 0;
+        for (; k < 600 && !there; k++) {
+          const hang = p.motor.mode === 'ledgeHang';
+          // (a jump at the eave; up from the ledge; and one on the roof wherever a step stops him: his board stands half a metre over the last)
+          const stopped = p.motor.grounded && p.pos.y > post.y - 2.4 && Math.hypot(p.vel.x, p.vel.z) < 0.5 && k % 20 === 0;
+          const jump = (jumped < 0 && p.motor.grounded && near() < 1.1) || (hang && k % 10 === 0) || stopped;
+          if (jump && jumped < 0) jumped = k;
+          const flat = Math.hypot(p.pos.x - post.x, p.pos.z - post.z);
+          sim.step(scriptedInput([...(flat > 0.6 ? (['forward'] as const) : []), ...(jumped >= 0 && k - jumped < 14 ? (['jump'] as const) : [])], jump ? ['jump'] : [], [], p.pos.y > post.y - 2.4 ? yawOf({ x: post.x - p.pos.x, y: 0, z: post.z - p.pos.z }) : yaw), FIXED_DT);
+          there = p.motor.grounded && flat < 1.2 && p.pos.y > post.y - 0.05;
+        }
+        up += there ? 1 : 0;
+        tries.push(`(${x}, ${z}) ${there ? `up in ${(k * FIXED_DT).toFixed(1)} s` : `ends (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) ${p.motor.mode}`}`);
+      }
+      console.log(`STABLES YARD seed ${seed}: to the archer's board without Phase: ${up} of ${tries.length}: ${tries.join('; ')}`);
+      expect(up).toBeGreaterThan(0);
     }, T);
 
     it('4a. at most two archers can shoot into the yard, and no heavy stands in the same fight', () => {

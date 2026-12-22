@@ -336,6 +336,7 @@ export function northLift(level: Level, parts?: { legs: unknown[] } | null, rec?
     const r = Math.floor((z - t.originZ) / cs);
     return (z > L - 3 && z < L + 1 && x > -62 && x < 132) || [0, 1, C, C + 1].some((o) => shaped.has(r * C + c + o));
   };
+  if (rec) rec.lift = { z: NORTH_LIFT.z, dy: NORTH_LIFT.dy }; // (read by the journey's validator and tests)
   const replaced = rec ? (rec.replaced ??= []) : [];
   const natural = (s: Level['solids'][number]) => s.tag === 'trunk' || (s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'));
   level.solids = level.solids.filter((s) => {
