@@ -26,6 +26,8 @@ const NO_LOOP: LoopRecords = { decor: () => false, zone: () => false, solid: () 
 const loopRecords = (lv: Level): LoopRecords => LOOP_KIT?.loopRecords?.(lv) ?? NO_LOOP;
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
+/** the late woods, by the decor tag of their trees: their trunks' ids may shift, nothing else about them */
+const LATE_WOODS: readonly string[] = ['gates-wood', 'camp-woods'];
 const withEdits = <T>(on: boolean, f: () => T): T => {
   const was = LATE_EDITS.map((q) => q.on);
   LATE_EDITS.forEach((q) => (q.on = on));
@@ -72,8 +74,9 @@ function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = ne
   // (a solid on an edited cell may be removed — natural pieces only; a solid off them must be identical, id and all)
   // (the fortress's openings: ONLY the solids it recorded removing from the original build are exempt — Sol's review of #426)
   // (the gates' wood — leg 3's late structure, appended LAST so no id on main moves — is identical with the edits on and off;
-  // only its trunk columns' ids shift when the fortress's late block is not built: each keyed by its `gates-wood` decor partner)
-  const woodAt = (lv: Level) => new Set(lv.decor.filter((d) => d.tag === 'gates-wood').map((d) => `${d.pos.x.toFixed(3)},${d.pos.z.toFixed(3)}`));
+  // only its trunk columns' ids shift when the fortress's late block is not built: each keyed by its `gates-wood` decor partner.
+  // The woods behind the bandit camp — campWoods.ts, late too — the same way: a trunk only with its `camp-woods` partner at its centre)
+  const woodAt = (lv: Level) => new Set(lv.decor.filter((d) => LATE_WOODS.includes(d.tag ?? '')).map((d) => `${d.pos.x.toFixed(3)},${d.pos.z.toFixed(3)}`));
   const woodOn = woodAt(on);
   const woodOff = woodAt(off);
   const isWood = (lv: Level, so: Level['solids'][number]) => so.tag === 'trunk' && (lv === on ? woodOn : woodOff).has(`${((so.box.min.x + so.box.max.x) / 2).toFixed(3)},${((so.box.min.z + so.box.max.z) / 2).toFixed(3)}`);
@@ -83,7 +86,7 @@ function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = ne
   // (THE STREAM BRIDGE's late pieces — leg 3's slices, sills and rail posts, after the wood — the same way: by everything but the id)
   const isLast = (lv: Level, so: Level['solids'][number]) => isWood(lv, so) || (so.leg === 3 && /^bridge-(slice|sill|rail)$/.test(so.tag ?? ''));
   const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !(lv === off && removedIds.has(so.id) && !isLast(lv, so)) && !(loopOn.solid(so) && !isLast(lv, so))).map((so) => `${isLast(lv, so) ? `wood|${so.shape ?? ''}|${so.climbable ?? ''}|${so.leg ?? ''}|${so.group ?? ''}` : `#${so.id}`}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
-  const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z));
+  const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z.tag === 'camp woods' ? { ...z, id: 0 } : z)); // (the camp's dense growth is late too: all but its ids)
   // (the world coder's condition: every solid on an edited cell stays as grounded as it was — its bottom no further over the
   // lowest ground under its footprint than before the edit, and no edit raises ground further through its top; sampled every
   // 0.25 m. A lintel spanning its posts, a wall buried in the rim behind it: as they were, not worse)
@@ -208,11 +211,11 @@ describe("the removal exemption is exactly the recorded set: a solid deleted in 
   }, 2_400_000);
 });
 
-describe("the gates' wood's trunk columns are compared by geometry, only their ids exempt (Sol's review of #482)", () => {
-  it('buildJourney, seed 1: a wood trunk deleted, or its top raised 4 m, is caught', () => {
+describe("the late woods' trunk columns are compared by geometry, only their ids exempt (Sol's review of #482)", () => {
+  it.each(LATE_WOODS)('buildJourney, seed 1, %s: a wood trunk deleted, or its top raised 4 m, is caught', (tag) => {
     const off = withEdits(false, () => buildJourney(1));
     const on = withEdits(true, () => PATHS[0][1](1));
-    const woodKeys = new Set(on.level.decor.filter((d) => d.tag === 'gates-wood').map((d) => `${d.pos.x.toFixed(3)},${d.pos.z.toFixed(3)}`));
+    const woodKeys = new Set(on.level.decor.filter((d) => d.tag === tag).map((d) => `${d.pos.x.toFixed(3)},${d.pos.z.toFixed(3)}`));
     const trunk = on.level.solids.find((so) => so.tag === 'trunk' && woodKeys.has(`${((so.box.min.x + so.box.max.x) / 2).toFixed(3)},${((so.box.min.z + so.box.max.z) / 2).toFixed(3)}`));
     expect(trunk, 'a wood trunk').toBeDefined();
     const parts = JOURNEY_PARTS.get(on.level);

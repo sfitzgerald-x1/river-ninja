@@ -77,8 +77,11 @@ describe('B2: steering and the motor share one drop rule; refusals are fed back'
     expect(minY).toBeGreaterThan(1.9);
   }, 60000);
 
-  it('an alerted bandit whose target stands below a 2 m deck edge (no way down) never freezes: it tries round, then HOLDS AND TAUNTS at range and tries again', () => {
-    const lvl = flatLevel([solid(box3(-6, 0, -6, 6, 2, 0), 'wood', 'deck')]);
+  // (the deck stands in deep water on every side: since bandits come down after him — comeDown.test.ts — a 2 m edge over dry
+  // ground IS a way down)
+  it('an alerted bandit whose target stands below a 2 m deck edge (no way down: deep water all round it) never freezes: it tries round, then HOLDS AND TAUNTS at range and tries again', () => {
+    const moat = [box3(-8, -3, 0, 8, 0.3, 2), box3(-8, -3, -8, 8, 0.3, -6), box3(-8, -3, -6, -6, 0.3, 0), box3(6, -3, -6, 8, 0.3, 0)].map((b) => zone('deepWater', b));
+    const lvl = flatLevel([solid(box3(-6, 0, -6, 6, 2, 0), 'wood', 'deck')], moat);
     const w = setup([spawn(301, at(0, 2, -3), 0)], at(0, 0, 3), lvl, Math.PI);
     w.run(0.05);
     const b = w.bandits()[0];

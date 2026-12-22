@@ -17,6 +17,7 @@ import { chainArc, chainAt, chainOf } from '../shrines';
 import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
 import { CEMETERY, journeyCemetery } from './cemetery';
 import { GATES_WOOD_ON, journeyGatesWood } from './leg3';
+import { CAMP_WOODS_ON, journeyCampWoods } from './campWoods';
 import { journeyStreamDeck, STREAM_DECK_ON } from './streamDeck';
 import { journeyLeg1Ambush, LEG1_AMBUSH } from './leg1Ambush';
 import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF3 } from './forestLoop';
@@ -600,6 +601,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   if (FORTRESS_GROUND_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFortress(ctx), ninja: FORTRESS.ninja, group: FORTRESS.group }];
   // THE GATES' WOOD (leg 3's: the user's "more trees and foliage" round the thousand gates), LAST of all: no id moves (leg3.ts)
   if (GATES_WOOD_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGatesWood(ctx), ninja: 0, group: 0 }];
+  // THE WOODS BEHIND THE BANDIT CAMP (leg 1's; campWoods.ts): planting only, last, so nothing already built renumbers
+  if (CAMP_WOODS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyCampWoods(ctx), ninja: 0, group: 0 }];
   // THE STREAM DECK's other slices (leg 3's oriented deck: the user's "keep with the path"), after the wood: no id moves
   if (STREAM_DECK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyStreamDeck(ctx), ninja: 0, group: 0 }];
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
