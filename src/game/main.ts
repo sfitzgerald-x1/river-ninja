@@ -585,6 +585,7 @@ function resumeAfterDeath(si: SimContext['input']): void {
   const pose = resolveResumePose(sim.physics, pt, stored, runSpawn.pos, previousShrinePos(level, pt.shrineId));
   if (shrineTracker.last !== null) resumePose = { ...pose.pos, yaw: pt.yaw };
   respawnUnbeatenGroups(si);
+  keepers.forget(); // (a court's last one, hidden again, has his ten seconds again, as after a load)
   dropInFlightProjectiles(sim); // nothing released in the previous life lands in this one
   spawnYaw = pt.yaw;
   const ctx = sim.context(si, FIXED_DT);

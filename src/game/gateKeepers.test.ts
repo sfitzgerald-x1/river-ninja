@@ -263,6 +263,33 @@ describe('a court without keepers', () => {
     expect(k.line()).toBe('0/3 [101,102,103]');
   });
 
+  it('back from a death (`forget`): the same as after a load; the number holds for those in hiding as well', () => {
+    const start = (saved: RunSave | null = null) => {
+      const r = rig(saved, court());
+      const last = r.sim.actors.find((a) => a.id === 102) as Man & { inAmbush?: () => boolean };
+      last.inAmbush = () => true;
+      return r;
+    };
+    const r = start();
+    r.at(0, 40);
+    r.kill(101);
+    r.run();
+    expect(says(r)).toEqual([{ kind: 'all', left: 2 }, [], false]); // (one of the two hides: he counts, nobody is marked)
+    r.kill(103);
+    r.run(HIDDEN_S + 0.1);
+    expect(says(r)).toEqual([{ kind: 'all', left: 1 }, [102], false]);
+    r.keepers.forget();
+    expect([says(r), r.keepers.reachedIds()]).toEqual([null, [7]]);
+    const b = start({ ...r.save(), killed: [101, 103] });
+    b.at(0, 40);
+    for (const after of [r, b]) {
+      after.run(HIDDEN_S - 0.2);
+      expect(says(after)).toEqual([{ kind: 'all', left: 1 }, [], false]);
+      after.run(0.3);
+      expect(says(after)).toEqual([{ kind: 'all', left: 1 }, [102], false]);
+    }
+  });
+
   it('never "0 left": not in the moment before the lift, nor when a gate is shut that has not counted yet', () => {
     const r = rig(null, court());
     r.at(0, 40);
@@ -365,6 +392,10 @@ describe('the palace’s own gates', () => {
     };
     const ONE = { kind: 'all', left: 1 };
     expect(run(0.1)).toEqual([8, ONE, [], true]);
+    expect(run(HIDDEN_S - 0.5)).toEqual([8, ONE, [], true]);
+    expect(run(1)).toEqual([8, ONE, [3035], true]);
+    // back from a death he hides as before, and has his ten seconds again; the gate stays discovered
+    keepers.forget();
     expect(run(HIDDEN_S - 0.5)).toEqual([8, ONE, [], true]);
     expect(run(1)).toEqual([8, ONE, [3035], true]);
   });

@@ -104,6 +104,14 @@ export class GateKeepers {
     return [...this.reached].sort((a, b) => a - b);
   }
 
+  /** The world went back to its last save point (`worldReset`): what the line knew of the enemies of before is gone, as after a
+   *  load. The gates he has reached stay reached. */
+  forget(): void {
+    this.alone.clear();
+    this.shown = null;
+    this.opened = null;
+  }
+
   /** Whom the gate still waits for: every keeper with HP left; in a court exactly those the controller counted. */
   private living(g: GateFacts): Actor[] {
     if (g.open) return [];
@@ -166,6 +174,8 @@ export class GateKeepers {
     if (!('def' in g)) return { gateId: -g.fortId, says: { kind: 'boss', name: g.name }, total: 1, fallen: 0, living: [], open: false };
     const held = this.living(g);
     if (!g.def.keepers && !g.open && !held.length) return null; // (the moment before it lifts, or before it has counted)
+    // THE NUMBER IS THE GATE'S OWN, those still in hiding included ("2 left" with one in sight): the user wants to be told that all of
+    // them must fall, and it says that somebody is left, not where. Only the mark gives a place away, so only the mark waits.
     const patient = (this.alone.get(g.def.id)?.for ?? 0) >= HIDDEN_S - 1e-6;
     const marked = g.def.keepers ? held : held.length === 1 ? held.filter((a) => bodily(a) && (patient || !hiding(a))) : [];
     const living = marked.map((a) => {
