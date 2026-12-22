@@ -82,14 +82,15 @@ export function buildDrillYard(level: Level): Solid[] {
   b.block(D.lane.spineFrom, D.lane.z0, E.x0, D.lane.z1, S, 'stone', 'court-wall');
   // G-D's GATEHOUSE: a closed tower to 80 over its passage (open; its portcullis is I-2's)
   const G = D.gd;
-  b.block(G.x0, G.z0, G.passage[0], G.z1, W, 'stone', 'gatehouse');
+  // (its thick west jamb and the lintel over the passage stand 1 m higher: too wide for a coping)
+  b.block(G.x0, G.z0, G.passage[0], G.z1, LADDER.thickGd, 'stone', 'gatehouse');
   // (its east jamb carries W2's DOOR: a 2 m opening at the deck's height, z 819 … 821, onto the passage — open; barred in I-2)
   const dz = G.w2Door;
   b.block(G.passage[1], G.z0, G.x1, dz[0], W, 'stone', 'gatehouse');
   b.block(G.passage[1], dz[1], G.x1, G.z1, W, 'stone', 'gatehouse');
   b.block(G.passage[1], dz[0], G.x1, dz[1], deck, 'stone', 'door-sill'); // (the door's sill: W2's deck carried through)
   b.slab(G.passage[1], G.doorHead, dz[0], G.x1, W, dz[1], 'stone', 'lintel');
-  b.slab(G.passage[0], G.head, G.z0, G.passage[1], W, G.z1, 'stone', 'lintel');
+  b.slab(G.passage[0], G.head, G.z0, G.passage[1], LADDER.thickGd, G.z1, 'stone', 'lintel');
 
   // W1, THE GATE GALLERY (70.5): west of the sanmon (its rubble ramp at x −37, its stair at x 6) and east of it (stair x 50)
   const w1 = D.w1;
