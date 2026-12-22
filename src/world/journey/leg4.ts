@@ -18,6 +18,7 @@ import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
 import { CEMETERY, journeyCemetery } from './cemetery';
 import { FAR_BANK, FAR_BANK_ON, journeyFarBank } from './farBank';
 import { GATES_WOOD_ON, journeyGatesWood } from './leg3';
+import { CAMP_WOODS_ON, journeyCampWoods } from './campWoods';
 import { journeyLeg1Ambush, LEG1_AMBUSH } from './leg1Ambush';
 import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF3 } from './forestLoop';
 import { FORTRESS, journeyFortress } from './fortress';
@@ -601,7 +602,9 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // THE GATES' WOOD (leg 3's: the user's "more trees and foliage" round the thousand gates), after everything built before it: no id moves (leg3.ts)
   const wood = journeyGatesWood(ctx);
   if (GATES_WOOD_ON.on) P.out.late = [...(P.out.late ?? []), { structures: wood, ninja: 0, group: 0 }];
-  // THE FAR BANK (leg 3's: every way round the gates' road is thick growth), after the gates' wood: no id moves (farBank.ts)
+  // THE WOODS BEHIND THE BANDIT CAMP (leg 1's; campWoods.ts): planting only, after the gates' wood, so nothing already built renumbers
+  if (CAMP_WOODS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyCampWoods(ctx), ninja: 0, group: 0 }];
+  // THE FAR BANK (leg 3's: every way round the gates' road is thick growth), LAST of all: no id moves (farBank.ts)
   // (its trees keep off the wood's whether the wood is switched on or not: neither planting depends on the other's switch)
   if (FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFarBank(ctx, [...(P.out.late ?? []).map((a) => a.structures), wood]), ninja: FAR_BANK.ninja, group: FAR_BANK.group }];
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
