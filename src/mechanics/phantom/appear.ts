@@ -49,7 +49,7 @@ export const APPEAR = {
   behindDeg: 120, // |bearing from view yaw| beyond this counts as "behind"
 } as const;
 
-export type AppearReject = 'dist' | 'leash' | 'bounds' | 'floor' | 'edge' | 'slope' | 'hazard' | 'solid' | 'body' | 'los' | 'view' | 'leap';
+export type AppearReject = 'dist' | 'leash' | 'shrine' | 'bounds' | 'floor' | 'edge' | 'slope' | 'hazard' | 'solid' | 'body' | 'los' | 'view' | 'leap';
 /** A caller's extra acceptance rule for appear points (true = allowed). */
 export type AppearFilter = (p: Vec3) => boolean;
 export interface AppearCandidate {
@@ -479,6 +479,7 @@ export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor &
   const d = Math.hypot(p.x - perceived.x, p.z - perceived.z);
   if ((!opts?.atMark && (d < PHANTOM.appearDistMin - 1e-6 || d > PHANTOM.appearDistMax + 1e-6)) || p.y - perceived.y > APPEAR.topReach + 1e-6 || perceived.y - p.y > APPEAR.dropMax + 1e-6) return 'dist';
   if (accept && !accept(p)) return 'leash';
+  if (nearShrine(ctx, p)) return 'shrine';
   if (!inBounds(ctx, p)) return 'bounds';
   bump();
   const st = standable(ctx, p);
@@ -529,6 +530,18 @@ export function strikeLands(ctx: SimContext, feet: Vec3, target: Vec3): boolean 
   const w = { ...facingWedge(c, yaw, PHANTOM.strikeRadius, PHANTOM.strikeArcDeg, 0), yMin: c.y - PHANTOM.strikeHalfHeight, yMax: c.y + PHANTOM.strikeHalfHeight };
   const b = bodyBox({ pos: target, radius: R, height: H });
   return boxInWedge(b, w) && clearPath(ctx, c, b);
+}
+
+/** NO ARRIVAL ON A SHRINE (the Mechanics Lead's ruling): no white assassin appears within `clear` m (XZ) of a RESUME shrine
+ *  (`Checkpoint.shrine`), nor over or under one within `dy` m (a roof over a shrine is still the shrine), whoever it is: a hunter,
+ *  a road or a court ambusher. Plain checkpoints do not count. */
+export const SHRINE_CLEAR = { clear: 3, dy: 6 };
+const SHRINES = new WeakMap<object, readonly Vec3[]>();
+function nearShrine(ctx: SimContext, p: Vec3): boolean {
+  let l = SHRINES.get(ctx.level);
+  if (!l) SHRINES.set(ctx.level, (l = (ctx.level.checkpoints ?? []).filter((c) => c.shrine).map((c) => ({ ...c.pos }))));
+  for (const q of l) if (Math.hypot(p.x - q.x, p.z - q.z) < SHRINE_CLEAR.clear && Math.abs(p.y - q.y) <= SHRINE_CLEAR.dy) return true;
+  return false;
 }
 
 /** THE STRIKE's STRUCTURE from `feet` at `target` — its HEIGHT (his feet ≤ APPEAR.strikeUp above) and, where he is
