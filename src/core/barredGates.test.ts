@@ -7,7 +7,7 @@ import { createHeavy } from '../mechanics/heavy';
 import { createPhantom } from '../mechanics/phantom';
 import { createPlayer } from '../mechanics/player';
 import type { EnemyFactory } from '../mechanics/shared/enemy';
-import { AWAY_MAX_S, AWAY_S, BarredGates, FALLEN_M, FIGHT_S, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_OPEN_S, barredGateProblems, courtFloor, holdsCourt, memberIds } from './barredGates';
+import { AWAY_MAX_S, AWAY_S, BarredGates, EDGE_M, FALLEN_M, FIGHT_S, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_MAX_S, STALL_OPEN_S, barredGateProblems, courtFloor, holdsCourt, memberIds } from './barredGates';
 import type { Actor, BarredGate, EnemySpawn, GameEvents, Level } from './contract';
 import { FIXED_DT } from './contract';
 import { GateController } from './gates';
@@ -266,7 +266,7 @@ describe('never softlocked: a gate cannot stay shut with nobody reachable holdin
 
   it('an enemy that stays outside the court: let go after 30 s; one that walks home in time still holds it', () => {
     const r = last();
-    r.b.pos.x = 10.01;
+    r.b.pos.x = 10 + EDGE_M + 0.01;
     r.run(AWAY_S - 0.1);
     expect(r.shut()).toBe(true);
     r.run(LIFT_CLEAR_S + 0.3);
@@ -457,6 +457,30 @@ describe('counted by identity: stepping up on a wall never opens a gate', () => 
       }
   });
 
+  it("a deck that overhangs the footprint (the drill yard's W2, 2.8 m) belongs to the court, hits or not", () => {
+    for (const at of [{ x: 10 + EDGE_M - 0.2, y: 3.5, z: 0 }, { x: 0, y: 0, z: -10 - EDGE_M + 0.2 }]) {
+      const r = rig();
+      r.a.life = 0;
+      r.b.pos = { ...at };
+      r.run(AWAY_MAX_S - 5);
+      expect(r.shut()).toBe(true);
+    }
+  });
+
+  it('behind a wall or behind the bars, one step outside is outside: let go after 30 s', () => {
+    const walled = level();
+    walled.solids.push({ id: 60, box: box3(10, 0, -10, 10.5, 6, 10), material: 'stone' });
+    for (const [lv, at] of [[walled, { x: 11, y: 0, z: 0 }], [level(), { x: 0, y: 0, z: 11 }]] as const) {
+      const r = rig(lv);
+      r.a.life = 0;
+      r.b.pos = { ...at };
+      r.run(AWAY_S - 0.1);
+      expect(r.shut()).toBe(true);
+      r.run(LIFT_CLEAR_S + 0.3);
+      expect(r.shut()).toBe(false);
+    }
+  });
+
   it('one left up there where nobody can get to him opens it by the stalled rule alone, never sooner', () => {
     const r = rig();
     r.a.life = 0;
@@ -540,11 +564,43 @@ describe('never free for waiting', () => {
     r.sim.events.emit('playerRespawn', { pos: { x: 0, y: 0, z: 0 } });
     r.run(total - 1);
     expect(r.shut()).toBe(true);
-    r.sim.events.emit('enemyTelegraph', { enemyId: 102, pos: { ...r.b.pos }, kind: 'throw', duration: 0.5 });
+    r.sim.events.emit('hit', { attackerId: 102, targetId: 1, damage: 1, killed: false } as GameEvents['hit']);
     r.run(STALL_OPEN_S - 1);
     expect(r.shut()).toBe(true);
     r.run(1.2);
     expect(r.shut()).toBe(false);
+  });
+
+  // (the reviewer's staged case, 2026-12-22: a member up over the court with no way to it, a tell every 5 s that hits nobody,
+  // held the gate for 240 s and would have for ever; archers on roofs behind gates are coming)
+  const roof = (each: (r: ReturnType<typeof rig>) => void, every: number) => {
+    const r = rig();
+    r.a.life = 0;
+    r.b.pos = { x: 9, y: 6, z: -9 };
+    return { r, beat: (t: number) => void (Math.abs(t % every) < FIXED_DT / 2 && each(r)) };
+  };
+  const tell = (r: ReturnType<typeof rig>) => r.sim.events.emit('enemyTelegraph', { enemyId: 102, pos: { ...r.b.pos }, kind: 'throw', duration: 0.5 });
+  it('one he cannot walk to that shoots and misses for ever does not hold it: the usual 90 + 60 s', () => {
+    const { r, beat } = roof(tell, 5);
+    r.run(STALL_ALERT_S + STALL_OPEN_S - 1, beat);
+    expect(r.shut()).toBe(true);
+    r.run(1.2, beat);
+    expect(r.shut()).toBe(false);
+  });
+
+  it('one he cannot walk to that keeps hitting him holds it 150 s from the first call, and no longer', () => {
+    const { r, beat } = roof((q) => q.sim.events.emit('hit', { attackerId: 102, targetId: 1, damage: 1, killed: false } as GameEvents['hit']), 20);
+    r.run(STALL_ALERT_S + STALL_MAX_S - 1, beat);
+    expect(r.shut()).toBe(true);
+    r.run(1.2, beat);
+    expect(r.shut()).toBe(false);
+  });
+
+  it('one on his own floor holds it however long: its attacks are a fight, and he can walk up to it', () => {
+    const r = rig();
+    r.a.life = 0;
+    r.run((STALL_ALERT_S + STALL_MAX_S) * 2, (t) => void (Math.abs(t % 30) < FIXED_DT / 2 && tell(r)));
+    expect(r.shut()).toBe(true);
   });
 });
 

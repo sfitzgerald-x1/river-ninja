@@ -673,7 +673,9 @@ export interface Hunt {
  *  lift once and for good after 1 continuous simulation second with no counted member; any counted member resets that
  *  clock. Resume and watchdog lifts are exceptions. MEMBERS COUNT BY IDENTITY: an authored `Level.spawns.enemies` spawn
  *  of one of `groups` that has hp remaining and is not gone from the sim counts wherever it is over the court's XZ
- *  footprint: on the floor, on a wall-walk or roof above the floor band, in the air, or between two portals. Runtime
+ *  footprint: on the floor, on a wall-walk or roof above the floor band, in the air, or between two portals. For members
+ *  only, a place up to 3 m outside it belongs to it when nothing solid stands between (an overhanging deck, a doorway);
+ *  behind a wall or a bar is outside. Runtime
  *  actors (ids ≥ 10000) never count, nor does a boss's group or his escorts.
  *  A LIVING MEMBER STOPS COUNTING only after one of these has held without a break, and counts again when it ends:
  *  fallen through the world (more than 3 m beneath the terrain at its own spot, or a broken position) for 5 simulation
@@ -684,11 +686,12 @@ export interface Hunt {
  *  the player go, and one of the two always happens in bounded time.
  *  After 90 simulation seconds without a new low in the court groups' total remaining HP while the player is alive in
  *  the court, the watchdog alerts counted members, repeating every 10 simulation seconds and respecting
- *  `ambush.armAfter`. It may lift with members still counted only after a further 60 simulation seconds with no court
- *  member starting an attack or being hit, and only when the player stands on reachable court floor with no counted
- *  member on the same connected floor. New HP progress resets the stall and idle clocks; death or leaving the court
- *  pauses them, and respawn resets them. The watchdog's final 60 seconds do not run while a counted member is
- *  withdrawn only because it has no valid place to reach the player; such a member still counts for its gate.
+ *  `ambush.armAfter`. It may lift with members still counted only when the player stands on reachable court floor with no
+ *  counted member on the same connected floor, and only after a further 60 simulation seconds in which no court member took
+ *  or dealt a hit and none on floor connected to his began an attack, or after 150 whatever they hit. New HP progress
+ *  resets these clocks; death or leaving the court pauses them, and respawn resets them. The 60 and the 150 seconds do not
+ *  run while a counted member is withdrawn only because it has no valid place to reach the player; such a member still
+ *  counts for its gate.
  *  ON A LIFT its collision is removed BEFORE `barredGate` is emitted, with `pos` = the centre of the union of its
  *  `bar` boxes and `liftIn` = `liftTime` ?? 1.2. Lifted ids are saved with shrine saves.
  *  ON A RESUME the saved lifts are applied first; then, after the actor roster is restored and before player

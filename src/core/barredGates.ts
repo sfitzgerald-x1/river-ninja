@@ -13,7 +13,7 @@
 // time WITHOUT A BREAK in one of these (`lost`; every case logs a warning naming gate and member):
 //   - FALLEN, for OUT_S: no ground under it (more than FALLEN_M beneath the terrain at its own spot, or no position at all).
 //     A member standing at the bottom of a moat or a pit has not fallen: whites follow him down there;
-//   - AWAY, for AWAY_S: outside the footprint WHILE THE PLAYER IS ALIVE INSIDE IT, at any height. He can't lead the last one
+//   - AWAY, for AWAY_S: outside the footprint (a deck or a doorway up to EDGE_M out, open to the court, still belongs) WHILE THE PLAYER IS ALIVE INSIDE IT, at any height. He can't lead the last one
 //     out and have the gate lift behind him: the clock starts afresh when he leaves. A real hit it took or dealt holds it
 //     back for FIGHT_S; an attack that reaches nobody doesn't (an archer knocked over the wall would shoot at him for ever).
 //     After AWAY_MAX_S out there without a break, with him inside, it is let go whatever it has hit;
@@ -23,9 +23,11 @@
 // For one that counts and that the player still can't get to (Mechanics Lead's rulings):
 //   - STALLED: after STALL_ALERT_S of the player being alive in the court without progress (the members' total remaining hp
 //     reaching a new low), THE COURT TURNS ON HIM: every counted member is alerted to his position through its own
-//     `notice`, again every REALERT_S so hiding doesn't help. Only if a further STALL_OPEN_S passes in which no member
-//     starts an attack or is hit, AND no counted member stands on floor connected to his, does the gate open. (A heavy
-//     that returns to his post, or an ambusher that never rises, can be walked up to and killed: he keeps it shut.)
+//     `notice`, again every REALERT_S so hiding doesn't help. Only if a further STALL_OPEN_S passes without a fight, AND no
+//     counted member stands on floor connected to his, does the gate open. (A heavy that returns to his post, or an
+//     ambusher that never rises, can be walked up to and killed: he keeps it shut.) A fight is a hit a member took or dealt,
+//     or an attack begun by one he can walk to: one up on a roof that shoots and misses for ever holds nothing. And
+//     STALL_MAX_S after the first call the gate opens on those he can't walk to, whatever they have hit.
 //     The clocks pause while he is dead or outside the court, and restart when he respawns. The last one also pauses while a
 //     counted member is WITHDRAWN for want of a place to reach him: resting where they can't come never opens a gate.
 //
@@ -42,6 +44,9 @@ import type { Sim } from './sim';
 export const LIFT_CLEAR_S = 1;
 /** Seconds in a row a member must be off the reachable floor, or stuck inside a solid, before it stops counting. */
 export const OUT_S = 5;
+/** m outside the court's footprint where a member still counts as in it, if nothing solid stands between him and its edge: a
+ *  wall-walk's deck, a doorway, a stair's foot. One thrown over the wall and pressed against its far side is outside. */
+export const EDGE_M = 3;
 /** Seconds in a row a living member must be outside the court's footprint before it stops counting. */
 export const AWAY_S = 30;
 /** The same, whatever it has hit from out there. */
@@ -56,6 +61,8 @@ export const EMBEDDED_S = OUT_S;
 export const STALL_ALERT_S = 90;
 /** Further seconds without progress, an attack or a hit before the gate opens. */
 export const STALL_OPEN_S = 60;
+/** The same, counted from the first alert, whatever the members he can't walk to have hit. */
+export const STALL_MAX_S = 150;
 /** How often the members are alerted again during those. */
 export const REALERT_S = 10;
 /** Default `BarredGate.liftTime`. */
@@ -99,6 +106,8 @@ interface Gate {
    *  last alert, and the members' lowest total hp so far. */
   stall: number;
   idle: number;
+  /** Seconds since the first alert, attacks and hits or not. */
+  called: number;
   sinceAlert: number;
   lowHp: number;
   /** Per living member: since when, and how, it has been lost to the court (see `lost`). */
@@ -314,6 +323,7 @@ export class BarredGates {
       clearSince: null,
       stall: 0,
       idle: 0,
+      called: 0,
       sinceAlert: 0,
       lowHp: Infinity,
       lost: new Map(),
@@ -325,20 +335,20 @@ export class BarredGates {
     this.rebuild();
     // (a resumed level has its dead removed, so an empty court there is no fault)
     if (!opts.opened) for (const p of barredGateProblems(sim.level)) (opts.error ?? ((m: string) => console.error(m)))(p);
-    const acted = (id: number) => {
-      for (const g of this.gates) if (g.ids.has(id)) g.idle = 0;
-    };
     sim.events.on('enemyTelegraph', (e) => {
-      acted(e.enemyId);
       this.attacked.set(e.enemyId, sim.time);
+      const a = sim.actors.find((x) => x.id === e.enemyId);
+      if (a) for (const g of this.gates) if (!g.open && g.ids.has(a.id) && this.onHisFloor(g, a)) g.idle = 0;
     });
     sim.events.on('hit', (e) => {
-      acted(e.targetId);
-      for (const id of [e.targetId, e.attackerId]) this.struck.set(id, sim.time);
+      for (const id of [e.targetId, e.attackerId]) {
+        this.struck.set(id, sim.time);
+        for (const g of this.gates) if (g.ids.has(id)) g.idle = 0;
+      }
     });
     sim.events.on('playerRespawn', () => {
       for (const g of this.gates) {
-        g.stall = g.idle = 0;
+        g.stall = g.idle = g.called = 0;
         g.lowHp = Infinity;
       }
     });
@@ -415,13 +425,14 @@ export class BarredGates {
     const now = this.sim.time;
     const { x, y, z } = a.pos;
     const { min, max } = g.def.court;
-    const over = (p: Vec3) => p.x >= min.x && p.x <= max.x && p.z >= min.z && p.z <= max.z;
+    const over = (p: Vec3, m = 0) => p.x >= min.x - m && p.x <= max.x + m && p.z >= min.z - m && p.z <= max.z + m;
+    const inside = over(a.pos) || (over(a.pos, EDGE_M) && this.openToCourt(g, a));
     const him = this.sim.player;
     const since = (m: Map<number, number>) => now - (m.get(a.id) ?? -Infinity);
     const struck = since(this.struck) < FIGHT_S - EPS;
     const fighting = struck || since(this.attacked) < FIGHT_S - EPS;
     const withdrawn = !!(a as Alertable).withdrawn?.(); // (no body, only the place it is kept at)
-    const away = !withdrawn && Number.isFinite(x + y + z) && !over(a.pos) && !!him?.alive() && over(him.pos);
+    const away = !withdrawn && Number.isFinite(x + y + z) && !inside && !!him?.alive() && over(him.pos);
     if (!away) g.away.delete(a.id);
     else if (!g.away.has(a.id)) g.away.set(a.id, now);
     else if (now - g.away.get(a.id)! >= AWAY_MAX_S - EPS) return `outside the court for ${AWAY_MAX_S} s`;
@@ -429,7 +440,7 @@ export class BarredGates {
     let need = OUT_S;
     if (!Number.isFinite(x + y + z) || y < this.sim.physics.terrainHeight(x, z) - FALLEN_M) why = 'fallen out of the world';
     else if (withdrawn) why = null;
-    else if (!over(a.pos)) {
+    else if (!inside) {
       if (!struck && away) why = 'outside the court';
       need = AWAY_S;
     } else if (!fighting && !this.sim.physics.isFree(midBody(a))) why = 'stuck inside a wall';
@@ -447,13 +458,22 @@ export class BarredGates {
     return now - o.since >= need - EPS ? `${why} for ${need} s` : null;
   }
 
+  /** Is there nothing solid (a wall, the gate's own bars) between this body and the nearest edge of its court, at its height? */
+  private openToCourt(g: Gate, a: Actor): boolean {
+    const { min, max } = g.def.court;
+    const b = a.bounds();
+    const y = (b.min.y + b.max.y) / 2;
+    const { x, z } = a.pos;
+    return this.sim.physics.lineOfSight({ x, y, z }, { x: Math.min(Math.max(x, min.x), max.x), y, z: Math.min(Math.max(z, min.z), max.z) });
+  }
+
   /** Advance the stalled clocks (alerting the court when the first runs out); true when the gate must open. */
   private stalled(g: Gate, dt: number, holders: readonly Actor[]): boolean {
     let hp = 0;
     for (const a of this.sim.actors) if (g.ids.has(a.id) && a.hp() > 0) hp += a.hp();
     if (hp < g.lowHp - EPS) {
       g.lowHp = hp;
-      g.stall = g.idle = 0;
+      g.stall = g.idle = g.called = 0;
       return false;
     }
     const p = this.sim.player;
@@ -461,18 +481,29 @@ export class BarredGates {
     if (g.stall < STALL_ALERT_S - EPS) {
       g.stall += dt;
       if (g.stall < STALL_ALERT_S - EPS) return false;
-      g.idle = 0;
+      g.idle = g.called = 0;
       g.sinceAlert = Infinity;
-    } else if (!holders.some((a) => (a as Alertable).withdrawn?.())) g.idle += dt; // (withdrawn for want of a place: he steps out, they rise)
+    } else if (!holders.some((a) => (a as Alertable).withdrawn?.())) {
+      // (withdrawn for want of a place: he steps out, they rise)
+      g.idle += dt;
+      g.called += dt;
+    }
     g.sinceAlert += dt;
     if (g.sinceAlert >= REALERT_S - EPS) {
       g.sinceAlert = 0;
       const ctx = this.sim.context(emptyInput(), FIXED_DT);
       for (const a of holders) (a as Alertable).notice?.(ctx, { ...p.pos }, 'group');
     }
-    if (g.idle < STALL_OPEN_S - EPS) return false;
-    const his = g.floor(p.pos); // (up on a prop: wait until he is back on the floor)
-    return his.size > 0 && !holders.some((a) => [...g.floor(a.pos)].some((k) => his.has(k)));
+    if (g.idle < STALL_OPEN_S - EPS && g.called < STALL_MAX_S - EPS) return false;
+    // (up on a prop: wait until he is back on the floor)
+    return g.floor(p.pos).size > 0 && !holders.some((a) => this.onHisFloor(g, a));
+  }
+
+  /** Does this member stand on court floor the player can walk to it on? With him up on a prop: on any court floor. */
+  private onHisFloor(g: Gate, a: Actor): boolean {
+    const its = g.floor(a.pos);
+    const his = this.sim.player ? g.floor(this.sim.player.pos) : its;
+    return its.size > 0 && (!his.size || [...its].some((k) => his.has(k)));
   }
 
   private lift(g: Gate): void {
