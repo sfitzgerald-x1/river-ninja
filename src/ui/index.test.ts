@@ -157,7 +157,7 @@ it.each(['dead', 'won'] as const)('switches desktop hints to touch even on a hyb
   view.paused = true;
   expect(draw(view)).toContain('Phase · defeat the Hollow Ronin');
   expect(text).toContain('Drag right side');
-  expect(text).toContain('Beat a boss'); expect(text.join('|')).not.toMatch(/bell/i);
+  expect(text).toContain('Beat a mini-boss'); expect(text.join('|')).not.toMatch(/bell/i);
   expect(text).toContain('Tap the play button at top right to resume');
   expect(text.join('|')).not.toMatch(/click|mouse|space|shift|tab|\b[XRFEQZ]\b/i);
   // Results receive a fresh view without the now-disposed touch controls.
