@@ -44,7 +44,7 @@ import { pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
-import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, provenWins, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
+import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, provenWins, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
