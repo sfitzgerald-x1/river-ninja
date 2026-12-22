@@ -683,7 +683,9 @@ export interface Fort {
   gateLeaves?: { hinge: Vec3; width: number; height: number; openYaw: number; shutYaw: number }[];
   /** Seconds the leaves take to swing shut (the gate controller's swing phase). Absent = 0.9 s. */
   gateCloseTime?: number;
-  /** Run arenas: where the shrine bell appears when this arena's mini-boss falls (ability unlock + full heal). */
+  /** Run arenas: UNUSED IN PLAY. The spot of the shrine bell a mini-boss's ability used to wait at; the ability now comes
+   *  the moment he falls (GameEvents.abilityUnlocked). Levels still author it and their validators still check it; no
+   *  mechanic, renderer or HUD reads it. Nothing to do with the resume shrines (Checkpoint.shrine). */
   shrine?: Vec3;
   /** Run arenas: boxes that block the WAY ONWARD from level load until this fort's boss is defeated, then open for good.
    *  The gate controller adds them as dynamic solids at load and removes them on `bossDefeated` (emitting `gate` with
@@ -747,13 +749,20 @@ export interface Checkpoint {
   /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
    *  gameplay validators. */
   leg?: LegId;
-  /** A RESUME POINT (a village shrine, or the shrine at an arena's approach): once the player has reached it (within
-   *  4 m, alive, on the ground, not in a boss fight), a death or a page reload resumes the run here, with the timer still
-   *  running and deaths counted. Plain checkpoints (absent / false) are hazard-return and debug anchors only. */
+  /** A RESUME POINT (a village shrine, or the shrine at an arena's approach): once the player has reached it (alive, on
+   *  the ground, not in a boss fight, and either inside one of its `activateZones`, or within 4 m horizontally, less than
+   *  2 m above or below it, with no barrier between them: never through a wall, a shut gate, a floor or a cliff. It looks
+   *  along several lanes at two heights, so a single tree, a low prop or a rise in the ground does not hide it; levels keep
+   *  anything wider clear of the shrine's reach. `shrineInReach` in src/game/resume.ts is the test, and the level check in
+   *  shrineBarriers.ts holds every shipped level to it), a death or a page reload resumes the run here, with the timer still
+   *  running and deaths counted.
+   *  Plain checkpoints (absent / false) are hazard-return and debug anchors only.
+   *  Level rule: no shrine stands within 5 m of the far side of a barrier. */
   shrine?: boolean;
   /** Extra boxes that also count as reaching it, besides its radius. A SHRINE: the player's feet inside any box, alive,
-   *  grounded, not in a boss fight, besides the 4 m radius; e.g. the Fort shrine at the bridge's near end, whose only
-   *  activation zone covers the bridge deck, so crossing toward the fort arms it (its 4 m radius still applies too).
+   *  grounded, not in a boss fight, besides its reach by distance (see `shrine`); a zone needs no line of sight, so it must lie
+   *  wholly on the shrine's side of every barrier; e.g. the Fort shrine at the bridge's near end, whose only
+   *  activation zone covers the bridge deck, so crossing toward the fort arms it (its reach by distance still applies too).
    *  A PLAIN checkpoint: the player's feet inside any box (alive) arm it as his hazard-return anchor, exactly as his
    *  checkpoint radius does, a zone hit winning over proximity; it is never saved and never a resume point. */
   activateZones?: Box3[];
@@ -1747,7 +1756,9 @@ export interface GameEvents {
    *  Emitted once, for HUD / VFX. At full HP nothing happens: no heal, no event, the pickup stays available. */
   pickup: { id: number; pos: Vec3; kind: 'pip' };
   lockOn: { targetId: number | null };
-  /** A mini-boss's shrine bell was rung: the ability unlocks (and the player is fully healed). */
+  /** A mini-boss fell: his ability is the player's from this step on, with full hearts if the player is alive. Emitted
+   *  once per ability per run, at the end of the step that `bossDefeated` came in; `pos` = the boss's position as he fell
+   *  (he may have been in the air). Not emitted for abilities a practice start or a saved run already has. */
   abilityUnlocked: { id: AbilityId; pos: Vec3 };
   /** An ability was used by the player (Berserk / Fire / Phase). Berserk: `pos` only (the aura follows
    *  CharacterView.berserk). Fire: the shot also emits `throw` with kind 'fireBolt'. Phase: DIRECTIONAL when `to` is set
@@ -1776,8 +1787,9 @@ export interface GameEvents {
    *  is passed (`gained: true`: the player mechanics raise their max to `maxHp` and fill the new pip; the HUD shows the
    *  new pip and its message), and once after every (re)spawn, resume or restore with the current values
    *  (`gained: false`: the max is set, nothing is healed, no message). `nextAt`: the kill count of the next pip, null at
-   *  the maximum. */
-  maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; gained: boolean };
+   *  the maximum. `prevAt`: the kill count of the last pip earned, 0 before the first (the HUD's stroke fills from it to
+   *  `nextAt`). */
+  maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; prevAt: number; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
     /** As in FireZoneView: scheduled activation in seconds after this event (the warning is included in `duration`),
@@ -1830,11 +1842,14 @@ export interface Actor {
   readonly id: number;
   readonly kind: CharacterKind;
   readonly faction: Faction;
+  /** Feet. Readable at any time, also once the actor is dead or gone. Reading it, like `alive()`, changes nothing: callers
+   *  ask these in any order, any number of times a step, and may skip a question another answer already settles. */
   readonly pos: Vec3;
   readonly vel: Vec3;
   readonly yaw: number;
   /** Current body box (world). */
   bounds(): Box3;
+  /** A pure question (see `pos`): it moves nobody and changes no state. */
   alive(): boolean;
   hp(): number;
   maxHp(): number;
@@ -1924,7 +1939,7 @@ import type * as THREE from 'three';
 /** Ink-wash world (src/render/world/**): terrain, cliffs/solids, river, foliage, sky, mountains, mist, lights. */
 export interface WorldRenderer {
   /** Build meshes for the level and add them to the scene (also lights, fog, sky). Called once per level. */
-  /** `events` (optional): the sim's event bus, for world reactions to play (shrine bells on bossDefeated, …).
+  /** `events` (optional): the sim's event bus, for world reactions to play.
    *  `eventTime` (optional): the sim time an in-step event belongs to (the end of that step), the same clock the
    *  characters and VFX get from `attach`, so a world reaction to an event (e.g. the Ronin fog clearing under a
    *  warning and releasing it on cancel) runs on exactly the clock VFX draws that warning on. Absent: use the
@@ -1950,10 +1965,6 @@ export interface WorldRenderer {
    *  gate swinging open on victory) on wall time from here on. Before this call, a zero frame `dt` means an ordinary
    *  pause: keep sim-driven animations on the sim clock. */
   endRun?(victory: boolean): void;
-  /** Optional: restore a fort's shrine bell from a saved run, with no events and no effects. The game calls it once
-   *  after `init` when resuming a run: `rung: false` = the boss is beaten and the bell waits (visible, glowing);
-   *  `rung: true` = its ability was already claimed (visible, no glow). Live play keeps using the events. */
-  restoreBell?(fortId: number, rung: boolean): void;
   /** Optional: world-space boxes of everything this renderer DRAWS as overhead cover (roofs and their eaves, canopies,
    *  covered walkways), which may reach past the collision solids. The game passes them to `VfxSystem.setWeatherCover`
    *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */

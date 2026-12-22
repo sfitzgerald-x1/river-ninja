@@ -23,13 +23,13 @@ Recommended dimensions are **width × height × depth in metres**. A solid's ful
 
 Eaves, finials, lanterns and the porch are visual dressing **above head height**, not a playable roof. Leave room for overhang on all sides (up to ~3 m). Do not mark these background hall masses as parkour landings; use separate playable `roof` solids where a landing is needed. Reserve the courtyard for the duel. The example has 24 × 27 m free inside its walls.
 
-## Fort seals and shrine bells
+## Fort seals and boss powers
 
 `Fort.gate` is the reversible entrance. Supply each **exit** barrier separately in `Fort.seal` (4–6 m across, 0.6 m thick; 4.5 m tall under a lintel, 8 m across an open stair). Do not add a second static solid. Both visible faces have a plum crest, straw binding and white paper streamers. Each seal disappears on `setSealOpen(fortId)` in the same step that removes its collider. The paper fragments disperse over 0.85 s. Disengaging only opens the entrance.
 
-Place a `stoneLantern` tagged `shrine-bell` at `Fort.shrine`, the **floor** point. Use scale 1, yaw toward the fight, on level ground with 3 m clearance. This marker has no collision. The empty frame gains its bronze bell and a warm light on `bossDefeated`. Emit `abilityUnlocked` at the same `Fort.shrine` position (not the player): VFX owns the ceremony, and the bell stays while its light goes out. Pass `sim.events` to `world.init` to receive both events.
+A mini-boss grants his power as soon as he falls. Emit `abilityUnlocked` at the defeated boss’s position, not at the player or a separate shrine. VFX draws the ceremony.
 
-In `pages/world-art.html?kit=binding`, use **Tab** to engage/disengage, **F** to defeat the boss, **B** to ring the available bell, and reload to reseal. `?kit=seal` and `?kit=bell` give closer views; **G/V** change views without resetting the fight. **T** shows the dynamic colliders.
+In `pages/world-art.html?kit=binding`, use **Tab** to engage or disengage and **F** to defeat the boss and gain his power. Reload to reseal. `?kit=seal` gives a closer view; **G/V** change views without resetting the fight. **T** shows the dynamic colliders.
 
 ## Field dressing
 

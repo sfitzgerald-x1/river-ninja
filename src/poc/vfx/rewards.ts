@@ -16,6 +16,8 @@ import { v3 } from '../../core/math';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
+import { HeartTracker } from '../../game/hearts';
+import { PLAYER } from '../../mechanics/shared/tuning';
 
 const q = new URLSearchParams(location.search);
 const mode = q.get('rewards') ?? 'streak', after = Number(q.get('after') ?? 0.15);
@@ -65,14 +67,15 @@ const step = (dt: number) => {
     bus.emit('playerKill', { targetId: 9, weight: 1.5, tier: 2, streak: 6, how: 'hit' });
     bus.emit('streak', { count: 6, tier: 2 }); hv.streak = { count: 6, tier: 2, best: 6 };
   } else if (mode.startsWith('hearts')) {
-    const n = Number(mode.slice(6)) || 4, at = [0, 10, 25, 60] as const;
-    const kills = n === 4 ? 7 : n === 5 ? 10 : n === 6 ? 41 : 64, next = n < 7 ? at[n - 3] : null;
+    // The game's own rule says it all (HeartTracker with PLAYER.hearts): no threshold is written here.
+    const n = Number(mode.slice(6)) || 4, rule = PLAYER.hearts, tracker = new HeartTracker(rule), last = rule.kills[n - rule.start - 1] ?? 0;
+    const kills = n === 4 ? Math.round(rule.kills[0] * 0.7) : n === 5 ? last : n === 6 ? last + 16 : last + 4;
     if (n === 5) {
-      bus.emit('maxHealthUp', { maxHp: 4, kills: 9, nextAt: 10, gained: false }); hv.maxHp = 4; hv.hp = 4; step(0.3);
+      bus.emit('maxHealthUp', tracker.sync(kills - 1)); hv.maxHp = 4; hv.hp = 4; step(0.3);
       bus.emit('playerKill', { targetId: 40, weight: 1, tier: 0, streak: 1, how: 'hit' });
-      bus.emit('maxHealthUp', { maxHp: 5, kills: 10, nextAt: 25, gained: true }); hv.maxHp = 5; hv.hp = 5;
+      bus.emit('maxHealthUp', tracker.onKills(kills)!); hv.maxHp = 5; hv.hp = 5;
     } else {
-      bus.emit('maxHealthUp', { maxHp: n, kills, nextAt: next, gained: false }); hv.maxHp = n; hv.hp = n === 4 ? 4 : n - 1;
+      bus.emit('maxHealthUp', tracker.sync(kills)); hv.maxHp = n; hv.hp = n === 4 ? 4 : n - 1;
     }
     if (hv.run) hv.run.kills = kills;
     if (n === 7) hv.boss = { name: 'The Dragon Empress', hp: 70, maxHp: 120, id: 'dragonEmpress' } as HudView['boss'];
