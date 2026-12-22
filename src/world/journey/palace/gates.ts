@@ -13,6 +13,8 @@ import type { BarredGate, Level, Solid } from '../../../core/contract';
 import type { Box3 } from '../../../core/math';
 import { box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
+import { DRILL_YARD } from './drillYard';
+import { GARDEN } from './garden';
 import { fortGraph } from './graph';
 
 type Axis = 'x' | 'z';
@@ -37,7 +39,8 @@ export const PALACE_GATES: PalaceGateSpec[] = [
   // the pairs, 0.5 m of daylight would show beside it)
   { id: 1, gate: 'G-SANMON', look: 'portcullis', way: '+z', thick: 0.5, set: 0.2 },
   { id: 2, gate: 'G-D', look: 'portcullis', way: '+z', thick: 0.5, set: 0 },
-  { id: 3, gate: 'G3', look: 'doors', way: '+z', thick: 0.5, set: 0.5 },
+  // (flush with the lane's face: the lane's court runs to it and must stop short of the hall's, which begins at z 833)
+  { id: 3, gate: 'G3', look: 'doors', way: '+z', thick: 0.5, set: 0 },
   // (the raised leaf: flush with the wall's OUTER face, so there is no ledge at the sill over the moat)
   { id: 4, gate: 'G5', look: 'drawbridge', way: '-x', thick: 0.5, set: 0 },
   // (across S3's mouth at the stair tower's face; it stands on the flight's treads)
@@ -138,6 +141,10 @@ export function placeGates(level: Level): void {
       if (main.way[0] === '+') box.max[n] = mainBar.min[n];
       else box.min[n] = mainBar.max[n];
     }
+    // ... AND TAKES IN THE GROUND UNDER ITS OWN SOUTH WALK (the footprint only: the box's top stays 0.1 m below the decks, so nobody up
+    // there is counted): the whites' leash has the same footprint, so they rise while he stands on W1 or W4.
+    if (court.id === 'KD') box.min.z = DRILL_YARD.w1.z0;
+    if (court.id === 'K5') box.min.z = GARDEN.w4.z0;
     gates.push({ id: spec.id, bar: [bar], court: box, groups: [...groups], look: spec.look });
   }
 }
