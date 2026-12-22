@@ -140,6 +140,7 @@ function zonesAnnounced(w: World): number {
     expect(d.i).toBeLessThan(i);
     expect(distXZ(d.a, e.p.pos as Vec3)).toBeLessThanOrEqual(0.35);
     expect(e.p.radius).toBe(d.radius);
+    expect(e.time, 'never before the announced time').toBeGreaterThanOrEqual(d.t + d.due - 1e-6);
   });
   return n;
 }
@@ -391,6 +392,30 @@ describe('the Shogun\'s thrown fire is announced where it will burn', () => {
       expect(w.log[i + 1].type).toBe('fireZone');
       expect(distXZ(w.log[i + 1].p.pos as Vec3, first.a), name).toBeLessThan(1e-6);
       zonesAnnounced(w);
+    }
+  }, 60_000);
+  it('8. a bolt that hits him on its way: its ground waits for the announced time; his stand-down or death in that wait calls it off', () => {
+    for (const end of ['nothing', 'stand-down', 'his death'] as const) {
+      const w = phase2(at(0, 0, -1));
+      let met = false;
+      (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => ((met = true), { applied: true, damage: 1, killed: false });
+      cast(w, 'bolts');
+      expect(until(w, () => met, 3)).toBe(true);
+      const first = discs(w.log)[0], hitAt = w.sim.time, due = first.t + first.due;
+      put(w, at(0, 0, -10.5));
+      w.step();
+      expect(due - w.sim.time, 'it hit him before its time').toBeGreaterThan(FIXED_DT);
+      expect([lit(w.log, first.id).length, cancelled(w.log, first.id).length]).toEqual([0, 0]);
+      if (end === 'stand-down') priv(w).disengage(w.ctx());
+      if (end === 'his death') priv(w).die(w.ctx());
+      if (end !== 'nothing') expect(cancelled(w.log, first.id).map((e) => e.time)).toEqual([w.sim.time]);
+      w.run(1.5);
+      const l = lit(w.log, first.id);
+      console.log(`[disc] hit on its way ${(due - hitAt).toFixed(3)} s early, then ${end}: ${l.length ? `lit ${(l[0].time - due).toFixed(3)} s after its time` : 'never lit'}`);
+      expect(l.length).toBe(end === 'nothing' ? 1 : 0);
+      if (end !== 'nothing') expect(zones(w).length).toBe(0);
+      zonesAnnounced(w);
+      settledOnce(w);
     }
   }, 60_000);
   it('8. (onlyAnnounced off: the bolt that hits him cancels its tell and burns, unannounced, where it stopped)', () => {

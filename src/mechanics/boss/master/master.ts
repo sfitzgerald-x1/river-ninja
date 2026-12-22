@@ -87,11 +87,13 @@ export type DashStop = 'none' | 'solid' | 'body' | 'hazard' | 'drop';
 /** P2: the pattern of his levitated cast (contract `CharacterView.castPattern`) */
 export type CastPattern = 'bolts' | 'line' | 'fan';
 /** A thrown fire's announced disc (`groundTell` 'fireDisc'): `a` its published centre, `end` where its bolt comes down
- *  (what `ignite` is given, so it finds the same ground), `open` until it is lit or cancelled — once, whoever asks. */
+ *  (what `ignite` is given, so it finds the same ground), `due` the sim time it was announced for, `open` until it is lit
+ *  or cancelled — once, whoever asks. */
 interface FireDisc {
   tellId: number;
   a: Vec3;
   end: Vec3;
+  due: number;
   open: boolean;
 }
 /** A bolt of his in the air. `spent`: its own flight ended it (a body, or its life) — a bolt gone without it was cut. */
@@ -563,6 +565,8 @@ export class ShogunMaster implements BossActor {
   /** (announced fire) the blind ring's discs, by place in the volley, published as its cast starts: null = its bolt lights
    *  nothing (never announced), or its bolt is thrown and carries the disc itself */
   private ringDiscs: (FireDisc | null)[] = [];
+  /** (announced fire) discs whose bolt has ended early, on a body: their ground waits for the announced time */
+  private waitingDiscs: { disc: FireDisc; radius: number }[] = [];
   /** P2: the current cast's pattern, and how many casts this fight (the cycle's index) */
   private castPattern: CastPattern = 'bolts';
   private casts = 0;
@@ -3221,6 +3225,14 @@ export class ShogunMaster implements BossActor {
   }
   /** Each bolt lights the ground where it ends (stuck, hit, or expired). */
   private trackBolts(ctx: SimContext): void {
+    if (this.waitingDiscs.length) {
+      const due = this.waitingDiscs.filter((q) => ctx.time >= q.disc.due - 1e-9);
+      this.waitingDiscs = this.waitingDiscs.filter((q) => !due.includes(q));
+      for (const q of due) {
+        this.ignite(ctx, q.disc.end, q.radius, q.disc);
+        this.cancelDisc(ctx, q.disc); // (refused; nothing if it lit)
+      }
+    }
     if (!this.bolts.length) return;
     const keep: typeof this.bolts = [];
     for (const b of this.bolts) {
@@ -3240,6 +3252,10 @@ export class ShogunMaster implements BossActor {
     const disc = b.disc && b.disc.open ? b.disc : null;
     if (MASTER_AI.fireDiscs.onlyAnnounced) {
       // (the Lead's ruling) at the announced point or nowhere, wherever a body stopped the bolt; a cut one burns nothing
+      if (disc && flown && ctx.time < disc.due - 1e-9) {
+        this.waitingDiscs.push({ disc, radius: b.radius }); // (it hit him on its way: never lit before the warning says so)
+        return;
+      }
       if (disc && flown) this.ignite(ctx, disc.end, b.radius, disc);
       this.cancelDisc(ctx, disc); // (cut, or refused as it landed; nothing if it lit)
       return;
@@ -3286,7 +3302,7 @@ export class ShogunMaster implements BossActor {
     const due = wait + time;
     const tellId = nextTellId(ctx, this.id);
     ctx.events.emit('groundTell', { ownerId: this.id, kind: 'fireDisc', a: { ...a }, radius, duration: due, dangerStart: due, startTime: ctx.time, tellId, litEvent: true });
-    return { tellId, a, end, open: true };
+    return { tellId, a, end, due: ctx.time + due, open: true };
   }
   /** The blind ring: every disc as its cast starts, each due after the rest of the charge, the step that opens the
    *  volley, its bolt's place in it and its flight from the hover height. */
@@ -3309,6 +3325,8 @@ export class ShogunMaster implements BossActor {
   /** Every disc still pending, thrown or not: the fight, the phase or the player is over. */
   private settleDiscs(ctx: SimContext): void {
     for (const b of this.bolts) this.cancelDisc(ctx, b.disc);
+    for (const q of this.waitingDiscs) this.cancelDisc(ctx, q.disc);
+    this.waitingDiscs = [];
     this.settleRing(ctx);
   }
   /** Burning ground at `at` — unless it would burn more than the cap, lands on water, or cuts the last unburnt path.
@@ -3543,7 +3561,7 @@ export class ShogunMaster implements BossActor {
     // Berserk player (his own answer to the rage wins), never without two valid spots (then a plain step)
     if (this.stage === 2 && !this.lost && this.echoesOn) {
       const pl = this.seenPlayer(ctx);
-      if (!this.liveFire(ctx) && !this.bolts.length && pl && !berserkLive(pl)) this.spawnEchoes(ctx, target, portal, pl);
+      if (!this.liveFire(ctx) && !this.bolts.length && !this.waitingDiscs.length && pl && !berserkLive(pl)) this.spawnEchoes(ctx, target, portal, pl);
     }
     this.setState('stepVanish');
     ctx.events.emit('teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...portal }, duration: MASTER_AI.stepVanish + this.vanishHold });
