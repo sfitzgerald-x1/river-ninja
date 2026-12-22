@@ -81,3 +81,26 @@ describe('a level is a function of its seed and options only', () => {
       expect(d).toEqual([]);
     });
 });
+
+// AN EDITED LAYOUT (Sol on #475): the same layout object, edited in place between two builds, must build what a fresh build of
+// the edited layout builds — whatever was built before it. Sol's repro: the camp stop moved 8 m up between two builds with the
+// same options object; the build after the edit, and a rebuild after an unrelated build, must be equal (bamboo decor #94's scale
+// was 1.145 against 1.229 while the sight-line memo outlived its build).
+describe('an edited layout builds the same in any order (Sol on #475)', () => {
+  it('the camp stop raised 8 m between two builds with one options object', { timeout: 1_800_000 }, async () => {
+    vi.resetModules();
+    const { buildAscent } = await import('./ascent/build');
+    const { ASCENT } = await import('./ascent/layout');
+    const layout = structuredClone(ASCENT);
+    const opts = { layout };
+    buildAscent(1, opts);
+    layout.stops.find((s) => s.id === 'camp')!.y += 8;
+    const stale = buildAscent(1, opts);
+    buildAscent(1);
+    const rebuilt = buildAscent(1, opts);
+    const key = (L: Level) => [L.solids.map((s) => `${s.id}:${s.tag}:${bx(s.box)}`).join('|'), L.decor.map((d) => `${d.id}:${d.kind}:${f3(d.pos.x)},${f3(d.pos.z)}:${f3(d.scale)}`).join('|')];
+    const a = key(stale), b = key(rebuilt);
+    expect(a[0] === b[0]).toBe(true);
+    expect(a[1] === b[1]).toBe(true);
+  });
+});
