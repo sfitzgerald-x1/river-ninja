@@ -17,7 +17,7 @@
 //
 // While its presence is below PHANTOM.hittablePresence (late vanish, gone, early tell) alive() is FALSE: hits, separation,
 // soft / lock targeting and squad pruning all skip it; bounds() stays where its body is (or will be).
-import { OUT_S } from '../../core/barredGates';
+import { LIFT_CLEAR_S, OUT_S } from '../../core/barredGates';
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, SimContext } from '../../core/contract';
 import { ACTIVATION, FIXED_DT } from '../../core/contract';
@@ -62,8 +62,11 @@ const AMBUSH_FAR = new WeakMap<Squad, number>();
 const AMBUSH_BY_HIT = new WeakSet<Squad>();
 /** (`ambush.leash`) where he stood when a court's group re-armed with him inside its trigger (see courtRearmed). */
 const COURT_REARM_FROM = new WeakMap<Squad, Vec3>();
-/** (`ambush.armAfter`) a listed member whose mid-body is inside a solid or the ground: since when, and last seen so. */
-const ARM_EMBEDDED = new WeakMap<Actor, { since: number; last: number }>();
+/** (`ambush.armAfter`) per listed member: since when its mid-body has been inside a solid or the ground / its feet out of
+ *  the barred gate's court, and when it was last seen so (see lasting). */
+type Clock = WeakMap<Actor, { since: number; last: number }>;
+const ARM_EMBEDDED: Clock = new WeakMap();
+const ARM_OUT: Clock = new WeakMap();
 /** (the door line) s an escort may try to walk clear of a gate / ward box before it vanishes and waits out the close. */
 const DOOR_WALK_MAX = 1.0;
 /** (pursuit) per group: the step times he was outside the corridor (pruned to the trailing pursueWindow s). */
@@ -702,7 +705,8 @@ export class PhantomActor implements EnemyActor {
     if (rearm) AMBUSH_REARM.delete(sq);
     // (a court's group: from inside its box only — sprung from outside it would let go a second later; `armAfter`: judged on
     //  this check, nothing kept)
-    const inTrigger = within(0) && (!court || inBoxXZ(court, p.pos)) && !group.some((a) => a.prerequisiteLives(ctx));
+    const held = this.prerequisiteLives(ctx); // (every step, wherever he is: its clocks run)
+    const inTrigger = within(0) && (!court || inBoxXZ(court, p.pos)) && !held;
     if (inTrigger && this.pursuitCfg(ctx)) {
       // (pursuit) ONE PURSUIT: the slot is resolved for ALL pursuing groups at once (lowest groupId); while a group holds
       // it this ROAD trigger is suppressed (not queued: it is judged again every step)
@@ -712,18 +716,22 @@ export class PhantomActor implements EnemyActor {
     if (inTrigger) this.wakeGroup(ctx, false);
   }
   /** (`ambush.armAfter`) THE ONE RULE of what holds the road trigger back: an authored spawn of one of the listed groups
-   *  that is still in the sim with HP, neither retired nor gone — hidden, asleep or phased out alike (so hp(), never
-   *  alive()) — and, when this group has a `leash`, has its feet inside that box: one knocked out of the court alive does
-   *  not count. A runtime reinforcement has no authored spawn. One stuck inside a wall for OUT_S stops counting, as
-   *  for the barred gate: it can neither die nor leave, and a hidden group must never be left unable to rise. */
+   *  (a runtime reinforcement has none) that is still in the sim with HP, neither retired nor gone — hidden, asleep or
+   *  phased out alike, so hp(), never alive(). With a `leash` it counts only while its feet are inside the court: the full
+   *  `court` box, floor band and all, of the barred gate that waits for this group too (a red knocked up onto a gallery no
+   *  longer holds that gate, so he may not hold the whites hidden behind it), else the flat rectangle. It stops counting
+   *  after LIFT_CLEAR_S in a row outside, as for the gate: one in the air for a moment still counts. One stuck inside a
+   *  wall for OUT_S stops counting, again as for the gate: a hidden group must never be left unable to rise. */
   private prerequisiteLives(ctx: SimContext): boolean {
     const after = this.ambush?.armAfter;
     if (!after) return false;
-    const court = this.ambush!.leash;
+    const box = this.ambush!.leash;
+    const gate = box && ctx.level.barredGates?.find((g) => g.groups.includes(this.groupId) && inBoxXZ(g.court, box.min) && inBoxXZ(g.court, box.max))?.court;
+    const outside = (a: Actor) => (gate ? !inBoxXZ(gate, a.pos) || a.pos.y < gate.min.y || a.pos.y > gate.max.y : !!box && !inBoxXZ(box, a.pos));
     const listed = new Set<number>();
     for (const e of ctx.level.spawns.enemies) if (e.groupId !== undefined && after.includes(e.groupId)) listed.add(e.id);
     const holding = ctx.actors.filter(
-      (a) => listed.has(a.id) && a.faction === 'enemy' && a.hp() > 0 && !(a as { retired?: boolean }).retired && !a.gone?.() && (!court || inBoxXZ(court, a.pos)) && !embeddedFor(ctx, a, OUT_S), // (filter: every member's clock runs)
+      (a) => listed.has(a.id) && a.faction === 'enemy' && a.hp() > 0 && !(a as { retired?: boolean }).retired && !a.gone?.() && !lasting(ARM_OUT, ctx, a, outside(a), LIFT_CLEAR_S) && !lasting(ARM_EMBEDDED, ctx, a, embedded(ctx, a), OUT_S), // (filter: every member's clocks run)
     );
     return holding.length > 0;
   }
@@ -1127,6 +1135,9 @@ export class PhantomActor implements EnemyActor {
       // hit or its boss springs the group; ordinary noise and anything else it is blind to while it lies in wait
       if (reason === 'group' || reason === 'hit' || reason === 'boss') {
         if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+        // (the barred gate's stall alert: whatever his place in the trigger and the re-arm say, it raises the group — but
+        //  never while the squad before it still holds it down)
+        if (reason === 'group' && this.prerequisiteLives(ctx)) return;
         this.wakeGroup(ctx, reason === 'hit');
       }
       return;
@@ -3272,18 +3283,21 @@ function inBoxXZ(b: Box3, p: Vec3): boolean {
   return p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
 }
 
-/** Its mid-body (a 10 cm cube, the barred gate's test) has been inside a solid or the ground for `secs` in a row, by checks
- *  no more than half a second apart. */
-function embeddedFor(ctx: SimContext, a: Actor, secs: number): boolean {
+/** Is its mid-body (a 10 cm cube, the barred gate's test) inside a solid or the ground now? */
+function embedded(ctx: SimContext, a: Actor): boolean {
   const b = a.bounds();
   const y = (b.min.y + b.max.y) / 2;
-  if (ctx.physics.isFree({ min: { x: a.pos.x - 0.05, y: y - 0.05, z: a.pos.z - 0.05 }, max: { x: a.pos.x + 0.05, y: y + 0.05, z: a.pos.z + 0.05 } })) {
-    ARM_EMBEDDED.delete(a);
+  return !ctx.physics.isFree({ min: { x: a.pos.x - 0.05, y: y - 0.05, z: a.pos.z - 0.05 }, max: { x: a.pos.x + 0.05, y: y + 0.05, z: a.pos.z + 0.05 } });
+}
+/** Has `now` held for `a` for `secs` in a row, by checks no more than half a second apart? */
+function lasting(clock: Clock, ctx: SimContext, a: Actor, now: boolean, secs: number): boolean {
+  if (!now) {
+    clock.delete(a);
     return false;
   }
-  const was = ARM_EMBEDDED.get(a);
+  const was = clock.get(a);
   const since = was && ctx.time - was.last <= 0.5 ? was.since : ctx.time;
-  ARM_EMBEDDED.set(a, { since, last: ctx.time });
+  clock.set(a, { since, last: ctx.time });
   return ctx.time - since >= secs - 1e-9;
 }
 
