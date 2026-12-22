@@ -257,8 +257,9 @@ export interface Zone {
   tag?: string;
   /** True on a 'thicket' opts it into DENSE GROWTH. Measure from the actor's feet (`Actor.pos`):
    *  positive depth requires feet strictly inside the XZ footprint and `box.min.y <= y < box.max.y`.
-   *  Depth is the shortest horizontal distance to one of the four side faces, capped at 4 m. Where
-   *  sources overlap, use the greatest depth, never add them. False or absent adds no dense-growth
+   *  Depth is the shortest horizontal distance to one of the four side faces, capped at 4 m. The
+   *  effects below apply to the greatest depth from any `Zone.dense`, `Hunt.denseOffTrail`, or
+   *  `Level.growths` source; never add them. False or absent adds no dense-growth
    *  effect and leaves existing thicket concealment, rustle and reveal rules unchanged.
    *
    *  Dense growth limits the player's sneak, walk and run, and all his horizontal travel below its top:
@@ -511,8 +512,11 @@ export interface EnemySpawn {
  *  in XZ; growth is everything inside `bounds`, outside the closed trail corridors (nearest named path segment at
  *  distance <= `trailHalf`) and outside the closed clearing disks. Feet at or above terrain height + 8 m are clear of
  *  it, measured from the terrain and not from a solid. Depth is the least of the horizontal distances to the polygon
- *  boundary, the corridor edges and the clearing edges, capped at 4 m; zero means no effect. Where it overlaps another
- *  source, the greatest depth counts, never the sum.
+ *  boundary, the corridor edges and the clearing edges, capped at 4 m; zero means no effect.
+ *  Use only consecutive XZ segments of each named path; do not join separate paths or use `LevelPath.width`. Empty
+ *  `trails` means no corridor exclusion. A clearing may straddle `bounds`, even if its centre is outside; it clears only
+ *  the part of this source inside the disk. Compute each source independently: a trail or clearing in `Growth` does not
+ *  clear an overlapping dense thicket or any other source. Where sources overlap, the greatest depth counts, never the sum.
  *  It starts no encounter, emits no event, shelters nobody and draws nothing: the level plants what the player sees.
  *  Ground that is hunted uses `Hunt.denseOffTrail` instead; never author the same ground as both. */
 export interface Growth {
