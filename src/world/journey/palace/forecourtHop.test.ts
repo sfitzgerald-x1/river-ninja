@@ -1,8 +1,8 @@
 // OVER THE FORECOURT's SOUTH WALL, AND INTO THE HALL FROM ABOVE (the Mechanics Lead's conditions for leaving that wall as it is): the wall
 // at z 906 (#370 on seed 1, a slide-off top at 81) stands 3 m over the Shogun's court and 13 m over the garden, so a double jump takes
 // him over it and down into the garden: a way back, never a way on. It may stay while these hold, with the real player on the built level:
-//   (1) in the middle of the forecourt's fight he goes over: nobody follows, the five let him go by their ordinary rules, his hearts
-//       come back only after that, and no gate opens or shuts for it;
+//   (1) in the middle of the forecourt's fight he goes over: nobody follows, the five let him go by their ordinary rules, no heart
+//       comes back to him by waiting (#534), and no gate opens or shuts for it;
 //   (2) from W5's deck into the audience hall with its gate (5) shut and its fight not begun: the red and the waiting heavy keep their
 //       rules, the gate opens when both are dead, and he is never shut in with nobody left to kill.
 //   (3) he dies in the garden: he comes back at the shrine he last took, not at one he skipped.
@@ -45,7 +45,7 @@ function world(at: Vec3, yaw: number, groups: number[] | 'all', opened: number[]
   // (a restored run: judged with its enemies in place, as the game does; a fresh one is never restored)
   if (opened.length) gates.restore();
   sim.events.on('barredGate', (e) => void moved.push(`gate ${e.gateId} at ${sim.time.toFixed(1)} s`));
-  // (room to be hit in: what is measured is who comes and when a heart comes back, not how he fares)
+  // (room to be hit in: what is measured is who comes and that no heart comes back by itself, not how he fares)
   Object.assign(player.health, { max: 99, hp: 97 });
   const raw = sim.step.bind(sim);
   sim.step = (input, dt) => { const c = raw(input, dt); gates.step(); return c; };
@@ -88,8 +88,8 @@ const BEFORE = (BUILT.barredGates ?? []).filter((g) => g.id !== 8).map((g) => g.
 
 describe('(1) over the forecourt’s south wall in the middle of its fight', () => {
   for (const whites of [false, true])
-    it(`all five alive, ${whites ? 'the whites up too' : 'the reds on him, the whites still standing by'}: nobody follows, they let him go, and only then do his hearts come back`, T, () => {
-      const bad: string[] = [], let_: number[] = [], heart: number[] = [], took: number[] = [], after: number[] = [];
+    it(`all five alive, ${whites ? 'the whites up too' : 'the reds on him, the whites still standing by'}: nobody follows, they let him go, and no heart comes back by waiting`, T, () => {
+      const bad: string[] = [], let_: number[] = [], took: number[] = [];
       for (let n = 0; n < RUNS; n++) {
         const x = -16 + (n % 5) * 1.5 + (n >= 10 ? 27 : 0); // (west and east of the dry garden)
         const w = world({ x, y: 78, z: 912.5 }, 0, [REDS, WHITES], BEFORE), five = w.of(REDS, WHITES);
@@ -107,29 +107,24 @@ describe('(1) over the forecourt’s south wall in the middle of its fight', () 
         took.push(s);
         const t0 = w.sim.time;
         w.player.health.hp = 97;
-        let gone = -1, first = -1, hp = 97, hits = 0;
-        w.wait(REWARD.regen.delay + REWARD.regen.interval + 45, () => {
+        let gone = -1, hp = 97;
+        w.wait(45, () => {
           for (const a of five) if (a.pos.z < WALL_Z - 0.4 || a.pos.y < 77) bad.push(`run ${n}: ${a.id} follows, at ${show(a.pos)}`);
           const on = five.some((a) => a.awareness() !== 'unaware' || (a as { withdrawn?(): boolean }).withdrawn?.() === true);
           if (on) { if (gone >= 0) bad.push(`run ${n}: on him again`); gone = -1; } else if (gone < 0) gone = w.sim.time - t0;
           const h = w.player.health.hp;
-          if (h < hp) hits++;
-          if (h > hp && first < 0) first = w.sim.time - t0;
+          if (h > hp) bad.push(`run ${n}: a heart came back by itself after ${(w.sim.time - t0).toFixed(1)} s`); // (#534: hearts never come back by waiting)
           hp = h;
-          return first >= 0 || bad.length > 8;
+          // (longer than a heart took to come back when they still did)
+          return (gone >= 0 && w.sim.time - t0 - gone > REWARD.regen.delay + REWARD.regen.interval + 1) || bad.length > 8;
         });
         if (five.some((a) => a.hp() <= 0)) bad.push(`run ${n}: one of the five died`);
-        if (first >= 0 && w.player.pos.y > 70) bad.push(`run ${n}: he is not in the garden but at ${show(w.player.pos)}`);
-        if (gone < 0 || first < 0) bad.push(`run ${n}: let go ${gone.toFixed(1)} s, first heart ${first.toFixed(1)} s`);
-        else {
-          let_.push(gone); heart.push(first); after.push(first - gone);
-          if (!hits && Math.abs(first - gone - REWARD.regen.delay - REWARD.regen.interval) > 0.2) bad.push(`run ${n}: a heart ${(first - gone).toFixed(1)} s after they let go`);
-        }
-        if (first >= 0 && first < gone) bad.push(`run ${n}: a heart before they let go`);
+        if (gone >= 0 && w.player.pos.y > 70) bad.push(`run ${n}: he is not in the garden but at ${show(w.player.pos)}`);
+        if (gone < 0) bad.push(`run ${n}: they never let go`); else let_.push(gone);
         if (w.moved.length !== moved0 || w.gates.isOpen(8) || w.warnings.length) bad.push(`run ${n}: gates ${w.moved.slice(moved0).join(', ')}; warnings ${w.warnings.join(', ')}`);
       }
       const r = (v: number[]) => (v.length ? `${Math.min(...v).toFixed(1)}…${Math.max(...v).toFixed(1)}` : '—');
-      console.log(`HOP ROW whites ${whites ? 'up' : 'down'}: ${took.length} of ${RUNS} over in ${r(took)} s; let go ${r(let_)} s after he is over; first heart ${r(heart)} s after (${r(after)} s after they let go)`);
+      console.log(`HOP ROW whites ${whites ? 'up' : 'down'}: ${took.length} of ${RUNS} over in ${r(took)} s; let go ${r(let_)} s after he is over`);
       expect([...new Set(bad)].slice(0, 10)).toEqual([]);
     });
 

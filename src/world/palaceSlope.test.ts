@@ -18,6 +18,7 @@ import { Heightfield } from '../core/terrain';
 import { CLOSURE_OPTS, reachClosure } from './ascent/closure';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
+import { HILLSIDE } from './journey/palace/hillsideReturn';
 import { PALACE_SLOPE as S, PALACE_SLOPE_OF, PALACE_SLOPE_ON, slopeLimit } from './palaceSlope';
 import { CHAINS, chainStep, realPlayer } from './realTries.testkit';
 
@@ -151,7 +152,10 @@ const FLIGHTS: [string, number, number, number][] = [['the audience hall', -29.8
 describe('the two flights over the west walls', () => {
   for (const seed of longForm() ? [1, 2, 3] : [1])
     it(`seed ${seed}`, () => {
-      const on = built(seed, true);
+      const whole = built(seed, true);
+      // (the zone that gives him back out there is the second lock, `hillsideReturn.test.ts`: here the walls have to hold without it)
+      const on = { ...whole, zones: whole.zones.filter((z) => z.tag !== HILLSIDE.tag) };
+      expect(on.zones.length).toBeLessThan(whole.zones.length);
       const hf = new Heightfield(on.terrain);
       const P: { x: number; y: number; z: number }[] = [];
       for (let z = 790; z <= 934; z += 1) for (let x = -80; x <= -41.5; x += 0.5) if (outside(x + BODY + 0.05, z) && hf.height(x, z) <= 76 && stands(hf, x, z) && !S.walls.some((w) => x > w.x0 - 0.5 && x < w.x1 + 0.5 && z > w.z0 - 0.5 && z < w.z1 + 0.5)) P.push({ x, y: hf.height(x, z), z });
