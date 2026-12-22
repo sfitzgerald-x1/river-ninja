@@ -196,6 +196,9 @@ type Kind = 'ribbons' | 'stamps' | 'decals' | 'drops';
 // Instance transforms carry the event's world basis; no CPU vertex regeneration during a sweep.
 /** Added to a clip's start to mark it exact (no pixel margin at its rays); the stamp shader decodes it. */
 export const EXACT_CLIP = 1000;
+/** Added to a ribbon's width to draw it EVEN: no end taper, no wave — its outer edge exactly on its radius end to end
+ *  (a ring drawn in sections whose joins must not narrow it). The ribbon shader decodes it. */
+export const EVEN_RIBBON = 10;
 
 export class Batch {
   readonly mesh: T.InstancedMesh<T.BufferGeometry, T.ShaderMaterial | T.ShaderMaterial[]>;
@@ -226,7 +229,7 @@ export class Batch {
         varying vec4 dye;
         varying vec2 st;
         varying vec3 world, rest;
-        ${ribbon ? 'varying float wetPull;' : ''}
+        ${ribbon ? 'varying float wetPull, even;' : ''}
         ${volume ? '' : 'attribute vec4 clip; varying vec4 vClip, vRays;'}
         void main() {
           dye = vec4(instanceColor, params.x);
@@ -247,10 +250,15 @@ export class Batch {
           // The sign bit selects the wet sword pull without a second instance buffer.
           wetPull = params.w < 0. ? 1. : 0.;
           float width = abs(params.w);
-          float r = 1. - (.5 - position.y) * width;
+          // An EVEN ribbon (its width coded + EVEN_RIBBON: a held ring drawn in sections) has no end taper and no wave
+          // across it: its outer edge stays exactly on its radius from end to end, so sections joined end to end read
+          // as one unbroken edge (a tapered section narrows to its middle radius at each join).
+          even = width > ${EVEN_RIBBON / 2}. ? 1. : 0.;
+          if (even > .5) width -= ${EVEN_RIBBON}.;
+          float r = 1. - (.5 - (even > .5 ? uv.y - .5 : position.y)) * width;
           float load = sin(uv.x*3.14159265);
           float wave = sin(uv.x*22.+width) + .44*sin(uv.x*58.);
-          r += load * width * wave * .038;
+          if (even < .5) r += load * width * wave * .038;
           // On the wet pull curl the belly away from the blade tips. This keeps
           // the crescent legible even when seen along the attack plane.
           float curl = wetPull * load * (load * .33 - .13);
@@ -268,7 +276,7 @@ export class Batch {
         varying vec4 dye;
         varying vec2 st;
         varying vec3 world, rest;
-        ${ribbon ? 'varying float wetPull;' : ''}
+        ${ribbon ? 'varying float wetPull, even;' : ''}
         ${volume ? '' : 'varying vec4 vClip, vRays;'}
         void main() {
           ${volume ? '' : `
@@ -295,9 +303,11 @@ export class Batch {
           float light = .62+.26*dot(n,vec3(-.58,.75,-.31));
           col = loadInk(rest.yxz*vec3(.73,.87,.41), col, col*vec3(.41,.32,.38),light,1.-facing);
           ${ribbon ? `
-          vec2 coord = st + vec2(0.,(load-.5)*.23);
+          // (an even ribbon samples the brush's full-bodied middle along its whole length: no thinning at its joins)
+          float sx = even > .5 ? mix(.3,.7,st.x) : st.x;
+          vec2 coord = vec2(sx, st.y) + vec2(0.,(load-.5)*.23);
           float pressure = texture2D(brush,coord).a;
-          float bleed = texture2D(brush,vec2(st.x,.5+(st.y-.5)*.62)).a;
+          float bleed = texture2D(brush,vec2(sx,.5+(st.y-.5)*.62)).a;
           float pigment = max(pressure*smoothstep(.16,.44,load),.17*bleed);
           if (wetPull > .5) {
             // At grazing angles the camera sees mainly the rim of the swept lens.
