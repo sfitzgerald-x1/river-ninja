@@ -176,6 +176,7 @@ describe('a rest in the garden is no way out of its court', () => {
     expect(heart - free).toBeGreaterThan(74.9);
     expect(heart - free).toBeLessThan(75.2);
     // (today's rule: none comes back by itself, however long he waits out there)
+    expect(WAITING.regenByWaiting, 'the rule the game ships with, read before this file switches it on').toBe(false);
     const hp = w.player.health.hp;
     Object.assign(HEALTH_RULES, { regenByWaiting: false });
     for (let k = 0; k < 90 * 60; k++) (Object.assign(w.player.pos, at(0, 70.501, 829)), w.step());
