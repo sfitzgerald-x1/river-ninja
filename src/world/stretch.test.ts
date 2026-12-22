@@ -21,9 +21,13 @@ import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { dzOf, jz, JOURNEY_STRETCH, STRETCH_OF } from './stretch';
+import { PALACE_GROUND_ON } from './palaceGround';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 2_400_000;
+
+// (the stretch alone: the palace fortress's ground — the post-stretch edit — is off here; `palaceGround.test.ts` checks it)
+PALACE_GROUND_ON.on = false;
 
 function both(seed: number): { a: Level; b: Level } {
   JOURNEY_STRETCH.on = false;
@@ -54,9 +58,10 @@ describe('the stretch', () => {
       for (const c of cuts) if (c.across?.length) note(`cut ${c.z} crossed by ${c.across.join(', ')}`);
       for (const c of cuts) for (const s of b.solids) if (s.box.min.z < c.z + dzOf(cuts, c.z) - E && s.box.max.z > c.z + dzOf(cuts, c.z) + c.dz + E) note(`#${s.id} spans the strip at ${c.z}`);
       // (counts and ids)
-      for (const k of ['checkpoints', 'forts'] as const) if (a[k].length !== b[k].length) note(`${k}: ${a[k].length} → ${b[k].length}`);
+      if (a.forts.length !== b.forts.length) note(`forts: ${a.forts.length} → ${b.forts.length}`);
       const removedBy = (kind: string) => (rec.replaced ?? []).filter((q) => q.kind === kind && q.removed).length;
       const addedBy = (kind: string) => (rec.replaced ?? []).filter((q) => q.kind === kind && q.added).length;
+      if (a.checkpoints.length - removedBy('checkpoint') + addedBy('checkpoint') !== b.checkpoints.length) note(`checkpoints: ${a.checkpoints.length} → ${b.checkpoints.length}`);
       if (a.decor.length - removedBy('decor') + addedBy('decor') !== b.decor.length) note(`decor: ${a.decor.length} → ${b.decor.length}`);
       if (a.zones.length - removedBy('zone') + addedBy('zone') !== b.zones.length) note(`zones: ${a.zones.length} → ${b.zones.length}`);
       if (a.solids.length - rec.natural.filter((n) => n.removed).length - removedBy('solid') + addedBy('solid') !== b.solids.length) note(`solids: ${a.solids.length} → ${b.solids.length}`);
@@ -142,10 +147,10 @@ describe('the stretch', () => {
         if (!q || q.id !== e.id || !v(e.pos, q.pos)) note(`enemy #${e.id}`);
       });
       if (!v(a.spawns.player, b.spawns.player)) note('the player spawn');
-      a.checkpoints.forEach((c, i) => {
+      a.checkpoints.forEach((c) => {
         if (re.has(`checkpoint:${c.id}`)) return;
-        const q = b.checkpoints[i];
-        if (!q || q.id !== c.id || !v(c.pos, q.pos)) note(`checkpoint #${c.id}`);
+        const q = b.checkpoints.find((k) => k.id === c.id);
+        if (!q || !v(c.pos, q.pos)) note(`checkpoint #${c.id}`);
       });
       (a.falls ?? []).forEach((f, i) => {
         const q = (b.falls ?? [])[i];
@@ -350,12 +355,14 @@ import { parsePrebuilt, prebuiltJson } from '../game/prebuiltLevel';
 const SEEDS12 = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 const SEEDS3 = longForm() ? [1, 2, 3] : [1];
 /** every field of `Level`, classified: a key not listed here FAILS the invariant (a field added later is never forgotten) */
-const LEVEL_FIELDS: Record<string, 'same' | 'records' | 'spawns' | 'lines' | 'rivers' | 'bounds' | 'ground' | 'far'> = {
+const LEVEL_FIELDS: Record<string, 'same' | 'records' | 'spawns' | 'lines' | 'rivers' | 'bounds' | 'ground' | 'far' | 'post'> = {
   name: 'same', preview: 'same', backdrop: 'same',
   solids: 'records', zones: 'records', decor: 'records', checkpoints: 'records', forts: 'records', falls: 'records', sections: 'records', routes: 'records', pickups: 'records', hunts: 'records',
   spawns: 'spawns', paths: 'lines', rivers: 'rivers', bounds: 'bounds',
   // (the grid's rows and the far fields: the rows above, and the terrain coder's far-field rows)
   terrain: 'ground', farTerrain: 'far',
+  // (the palace's own, authored in stretched coordinates by its post-stretch job: main's level has none to compare)
+  drawn: 'post', barredGates: 'post',
 };
 const isDirKey = (k: string) => /dir|normal|facing|forward|heading/i.test(k);
 /** a deep copy with every point's z and every box's z moved by `d` (directions never move) */
@@ -411,7 +418,9 @@ describe("the stretch's one rule: every field of the level classified; every rec
         const A = (a as unknown as Record<string, unknown>)[k];
         const B = (b as unknown as Record<string, unknown>)[k];
         if (A === undefined && B === undefined) continue;
-        if (cls === 'same') {
+        if (cls === 'post') {
+          if (A !== undefined) note(`Level.${k}: on the unstretched level too, so it needs a rule of its own`);
+        } else if (cls === 'same') {
           if (canon(A) !== canon(B)) note(`Level.${k} changed`);
         } else if (cls === 'bounds') {
           const t = cuts.reduce((s, c) => s + c.dz, 0);
@@ -475,6 +484,7 @@ describe("the stretch's one rule: every field of the level classified; every rec
           const As = A as { id?: string; points: { x: number; y: number; z?: number }[] }[];
           const Bs = B as typeof As;
           for (let i = 0; i < As.length; i++) {
+            if (cls === 'lines' && re.has(`path:${As[i].id}`)) continue; // (a path a post-stretch job re-drew: named in `replaced`)
             const zOf = (p: { y: number; z?: number }) => (cls === 'rivers' ? p.y : (p.z as number));
             const old = As[i].points.map((p) => (cls === 'rivers' ? { ...p, y: p.y + D(p.y) } : { ...p, z: (p.z as number) + D(p.z as number) }));
             const kept = Bs[i].points.filter((p) => !onCut(zOf(p)) || old.some((o) => Math.abs(zOf(o) - zOf(p)) < 1e-6 && Math.abs(o.x - p.x) < 1e-6));

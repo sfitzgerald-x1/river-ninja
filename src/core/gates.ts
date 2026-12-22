@@ -55,6 +55,8 @@ const AXES: readonly (readonly [number, number])[] = [
 const STRAIGHT = 4;
 
 export interface GateControllerOptions {
+  /** Dynamic solids of another owner, composed into the one list (the barred gates' bars, src/core/barredGates.ts). */
+  extraSolids?: () => readonly Solid[];
   /** The swing behaviour above. The game turns it on. Off (default: tests and POC pages): the legacy close: solid as
    *  soon as nobody overlaps the gate box, one `gate { closed: true }` event, no swing. */
   swing?: boolean;
@@ -99,7 +101,7 @@ export class GateController {
     for (const f of sim.level.forts)
       if (f.seal?.length)
         this.sealed.set(f.id, f.seal.map((box) => ({ id: this.nextSolidId++, box, material: 'stone', tag: 'seal', group: f.id })));
-    if (this.sealed.size) this.apply();
+    if (this.sealed.size || opts.extraSolids?.().length) this.apply();
     ev.on('bossEngaged', (e) => {
       const f = this.fort(e.fortId);
       if (f?.gate && !this.closed.has(f.id) && !this.phases.has(f.id)) this.phases.set(f.id, { kind: 'wait', since: this.sim.time });
@@ -371,10 +373,16 @@ export class GateController {
     return null;
   }
 
+  /** Recompose the dynamic-solid list (call when `extraSolids` changed). */
+  refresh(): void {
+    this.apply();
+  }
+
   private apply(): void {
     const list: Solid[] = [];
     for (const s of this.sealed.values()) list.push(...s);
     for (const c of this.closed.values()) list.push(...c);
+    if (this.opts.extraSolids) list.push(...this.opts.extraSolids());
     this.sim.physics.setDynamicSolids(list);
   }
 
