@@ -277,6 +277,31 @@ describe('a player on a perch out of their reach', () => {
 });
 
 describe('his men', () => {
+  for (const first of ['he', 'his men'] as const)
+    it(`behind his raised guard nobody strikes: no man is in a swing while it is up (${first} updated first), not even one begun in the step it goes up`, () => {
+      let struck = 0;
+      for (let seed = 0; seed < 12; seed++) {
+        const he = spawn(900, at(0, 0, 0), 0, {}, 'lieutenant');
+        const men = [spawn(901 + seed * 10, at(-1.2 - seed * 0.1, 0, 0.4), 0), spawn(902 + seed * 10, at(1.2 + seed * 0.1, 0, 0.4), 0)];
+        const w = setup(first === 'he' ? [he, ...men] : [...men, he], at(0, 0, 1.6), flatLevel(), Math.PI);
+        w.step();
+        for (const a of w.sim.actors) (a as unknown as { notice?(c: unknown, p: Vec3, r: string): void }).notice?.(w.ctx(), { ...w.player.pos }, 'group');
+        const l = him(w);
+        for (let i = 0; i < 20 * 60; i++) {
+          Object.assign(w.player.pos, at(0, 0, 1.6));
+          Object.assign(w.player.vel, at(0, 0, 0));
+          (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 5;
+          w.step();
+          for (const a of w.sim.actors) {
+            const p = a as unknown as { id: number; action?: string };
+            if (a.faction !== 'enemy' || p.id === 900 || (p.action !== 'windup' && p.action !== 'active')) continue;
+            struck++;
+            expect(l.view().guard, `seed ${seed}, t ${w.sim.time.toFixed(2)}, man ${p.id} ${p.action}`).toBe('open');
+          }
+        }
+      }
+      expect(struck).toBeGreaterThan(100); // (they do take their turns)
+    });
   it('open the fight: he hangs back for its first 4 s, and a player who comes close meets the guard at once', () => {
     const far = stage(4.5, 2);
     let n = 0;
