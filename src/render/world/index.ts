@@ -41,6 +41,7 @@ import { campfires, sakuraCamp } from './campfire';
 import { shogunCourt } from './shogunCourt';
 import { courtFloor } from './courtFloor';
 import { ambushRustle } from './rustle';
+import { snowAt } from '../../core/snow';
 import { createInkMaterial } from '../ink/material';
 import { vineRoutes, vines } from './vines';
 import { mountains, rearValley, skydome, mist, surveyFog } from './sky';
@@ -304,8 +305,10 @@ export class InkWorldRenderer implements WorldRenderer {
       batch(center,f=>f.roots(center.x,center.z,radius,stem.seed,terrain),true);
     }
     if (events && this.grove.canes.length) {
-      this.rustle=ambushRustle(events,this.grove.canes);
-      this.root.add(this.rustle.mesh);
+      // Only a court's group carries a `leash`: the forest and every other ambush keep their leaves.
+      const courts=new Set(level.spawns.enemies.filter(e=>e.ambush?.leash).map(e=>e.groupId));
+      this.rustle=ambushRustle(events,this.grove.canes,(id,pos)=>courts.has(id) && snowAt(level,pos.y)>=.5);
+      this.root.add(this.rustle.mesh,this.rustle.flecks);
     }
     if (level.decor.some(d => d.kind==='pine'||d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')) {
       this.leaves = mapleLeaves(level, paths, camp);
