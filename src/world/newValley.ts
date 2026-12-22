@@ -18,6 +18,7 @@ import { gorgeEast, VALLEY_GORGE, valleyGorge } from './valleyGorge';
 import { valleyHillside } from './valleyHillside';
 import { wadeRiver } from './valleyRiver';
 import { valleyRock } from './valleyRock';
+import { valleyShelf } from './valleyShelf';
 
 export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => {
   // (without the stretch there is no such valley: every step here is placed on the stretched ground — the one gate for them all)
@@ -35,6 +36,7 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   joinGorgeRiver(level);
   // (its bed, waded: no place in it that a hunter cannot reach)
   wadeRiver(level);
+  valleyShelf(level, stretch); // (the flat ledge in the west, broken into slabs of rock: upwards only)
   // (the stone bridge, on the finished rims)
   if (VALLEY_GORGE.on) addStoneBridge(level, { east: gorgeEast(VALLEY_GORGE.bridge.z) }, STONE_BRIDGE, stretch);
   valleyRock(level, stretch);

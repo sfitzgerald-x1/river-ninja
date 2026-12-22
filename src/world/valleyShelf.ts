@@ -1,0 +1,88 @@
+// THE BROKEN SHELF IN THE WEST: the valley's west side was raised to keep him inside the hunters' area (`westFoot` in `forestGround.ts`), and
+// between x -62 and -48, z 562 and 592 that rise ends flat, at about y 79.5, 13 m over the valley's floor. From the lookout it is a white
+// terrace with a few old bamboo stems on it, and nothing in this valley looks like that. Its top is broken into slabs of rock: they dip to the
+// south-west, climb about 3 m a cell twice and then drop; beside the rock in the south they stay low. UPWARDS ONLY, by 1 to 6 m: the shelf
+// is there so that he does not get up, and a slab lower than the old top would be a step for him. Only what lies in the height band is the
+// shelf: the face below it and the rock above it stay as they are.
+//
+// ORDER: after the lift, whose west end closes the valley beside it, and after the hollow behind the graves (`newValley.ts`); before all that is
+// built on the finished ground, and before the hunters are laid. Like the hollow it does not ask for the gorge.
+import type { Level } from '../core/contract';
+import { Heightfield } from '../core/terrain';
+import { NORTH_LIFT_OF } from './northLift';
+import type { StretchRecord } from './stretch';
+
+export const VALLEY_SHELF = {
+  on: true,
+  /** the vertices it may raise, edges included */
+  box: { x0: -62, x1: -48, z0: 562, z1: 592 },
+  /** … and of those the ones that lie this high before the step (m): the flat top */
+  band: { y0: 79.0, y1: 80.1 },
+  /** beside the rock in the south, up to this z: this much up, and up to `rough` more */
+  south: { z1: 566, up: 1, rough: 0.8 },
+  /** the slabs: the three steps of one (m up), the roughness on them (half of it up, half down), and the least and the most in all */
+  slabs: { up: [1, 3.6, 5.6], rough: 0.8, least: 1, most: 6 },
+};
+export type ValleyShelfRecord = { edited: number[]; removed: number[]; standing: string[] };
+export const VALLEY_SHELF_OF = new WeakMap<Level, ValleyShelfRecord>();
+
+/** 0 … 1, uneven from vertex to vertex, the same on every seed */
+const rough = (x: number, z: number) => 0.5 + 0.5 * Math.sin(x * 1.7 + z * 0.43) * Math.sin(z * 1.13 - x * 0.37 + 0.9);
+/** slabs that dip to the south-west: up about 3 m a cell twice, then a drop; low beside the rock in the south (z 562 … 566) */
+const rise = (x: number, z: number) => {
+  const { south, slabs } = VALLEY_SHELF;
+  if (z <= south.z1) return south.up + south.rough * rough(x, z);
+  const k = (((Math.floor(x / 2) + 2 * Math.floor(z / 2) + Math.trunc(2 * Math.sin(z * 0.31))) % 3) + 3) % 3;
+  return Math.max(slabs.least, Math.min(slabs.most, slabs.up[k] + slabs.rough * (rough(x, z) - 0.5)));
+};
+
+export function valleyShelf(level: Level, rec?: StretchRecord): void {
+  const S = VALLEY_SHELF;
+  if (!S.on || !NORTH_LIFT_OF.has(level) || VALLEY_SHELF_OF.has(level)) return;
+  const t = level.terrain;
+  const cs = t.cellSize;
+  const H = t.heights;
+  const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
+  const edited = new Set<number>();
+  // (every height is read before the first vertex moves)
+  const up: [number, number][] = [];
+  for (let z = S.box.z0; z <= S.box.z1; z += cs)
+    for (let x = S.box.x0; x <= S.box.x1; x += cs) {
+      const i = at(x, z);
+      if (H[i] >= S.band.y0 && H[i] <= S.band.y1) up.push([i, H[i] + rise(x, z)]);
+    }
+  for (const [i, y] of up) {
+    H[i] = y;
+    edited.add(i);
+  }
+  // (all of it is rock, the few level places too; round it what has become steep)
+  if (t.paint) {
+    const hf = new Heightfield(t);
+    for (const i of edited) t.paint[i] = 2;
+    for (const i of edited) for (const j of [i - 1, i + 1, i - t.cols, i + t.cols]) if (hf.slopeDeg(t.originX + (j % t.cols) * cs, t.originZ + Math.floor(j / t.cols) * cs) > 35) t.paint[j] = 2;
+  }
+
+  // what stood there: trunks, rocks and decor go (the old stems); anything built, and any enemy, is reported
+  const replaced = rec ? (rec.replaced ??= []) : [];
+  const by = 'the broken shelf in the west';
+  const on = (x: number, z: number) => {
+    const k = Math.floor((z - t.originZ) / cs) * t.cols + Math.floor((x - t.originX) / cs);
+    return [0, 1, t.cols, t.cols + 1].some((o) => edited.has(k + o));
+  };
+  const removed: number[] = [];
+  const standing: string[] = [];
+  level.solids = level.solids.filter((s) => {
+    const { min, max } = s.box;
+    const nx = Math.max(1, Math.ceil(max.x - min.x));
+    const nz = Math.max(1, Math.ceil(max.z - min.z));
+    let hit = false;
+    for (let i = 0; !hit && i <= nx; i++) for (let j = 0; !hit && j <= nz; j++) hit = on(min.x + ((max.x - min.x) * i) / nx, min.z + ((max.z - min.z) * j) / nz);
+    if (!hit) return true;
+    if (s.tag === 'trunk' || (s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'))) return removed.push(s.id), replaced.push({ kind: 'solid', id: s.id, by, removed: true }), false;
+    standing.push(`${s.tag ?? s.material} #${s.id}`);
+    return true;
+  });
+  level.decor = level.decor.filter((d) => !on(d.pos.x, d.pos.z) || (replaced.push({ kind: 'decor', id: d.id, by, removed: true }), false));
+  for (const e of level.spawns.enemies) if (on(e.pos.x, e.pos.z)) standing.push(`enemy at (${e.pos.x.toFixed(0)}, ${e.pos.z.toFixed(0)})`);
+  VALLEY_SHELF_OF.set(level, { edited: [...edited], removed, standing });
+}
