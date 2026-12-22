@@ -17,6 +17,9 @@
 //       through the spur at z 672 … 676 down to the strip's floor, sheer both sides.
 // RAISE ONLY, except the tarn's bowl, the notch and the channel's bed (deepened past the swim depth). What stands on the cells it changes goes (decor, natural rocks and
 // trunks, thickets), recorded in the stretch's `replaced` list; a structure there is reported, never moved. Nothing else moves.
+// TODAY (`NEW_VALLEY.on`, below) of all this only the south row of (2), the rock shoulder at the old fall, is built, with that fall's deep pool
+// and the west foot: the spur, the ridge, the river's channel, the tarn and the notch never run. Only the older tests, which switch the new valley
+// off, still build them.
 import type { Level, River, TerrainData } from '../core/contract';
 import { MAX_WALK_SLOPE_DEG } from '../core/contract';
 import { PhysicsWorld } from '../core/physics';
