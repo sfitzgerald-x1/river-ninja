@@ -15,6 +15,7 @@ import { Sim } from '../../../core/sim';
 import { components } from '../../../game/registry';
 import { BossFights } from '../../../game/resume';
 import { ThresholdHeal } from '../../../game/threshold';
+import { makeHit } from '../../../mechanics/shared/damage';
 import { buildJourney } from '../../ascent/journey';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -30,12 +31,13 @@ const ENV = ((globalThis as B).process?.env ?? {}) as Record<string, string | un
 const ROWS = ENV.SHOGUN_ROWS === '1';
 const ALL = { berserk: true, fire: true, phase: true }, NONE = { berserk: false, fire: false, phase: false };
 const BUILT = buildJourney(1);
+const GUARDS_SRC = Object.values(import.meta.glob(['../../../mechanics/enemies/*.ts', '../../../mechanics/heavy/*.ts', '../../../mechanics/shared/*.ts', '!../../../**/*.test.ts'], { query: '?raw', import: 'default', eager: true })).map(String);
 /** the squads he had to beat to stand at the doors; everyone else on the palace's ground is alive */
 const BEATEN = new Set([500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 513, 514, 521]);
 const at = (p: B) => `(${p.x.toFixed(1)}, ${p.y.toFixed(2)}, ${p.z.toFixed(1)})`;
 
 /** the built journey, wired as the game wires it, every gate lifted, with the player at `from` */
-function wired(from: (ph: PhysicsWorld) => { x: number; y: number; z: number }, hearts: number, hp: number, edit?: (L: B) => void) {
+function wired(from: (ph: PhysicsWorld) => { x: number; y: number; z: number }, hearts: number, hp: number, edit?: (L: B) => void, alive: number[] = []) {
   const L = structuredClone(BUILT) as B, fort = L.forts.find((f: B) => L.spawns.enemies.some((e: B) => e.id === f.bossSpawnId && (e.boss ?? 'shogun') === 'shogun'));
   const spawn = L.spawns.enemies.find((e: B) => e.id === fort.bossSpawnId), notes: string[] = [];
   edit?.(L);
@@ -56,7 +58,7 @@ function wired(from: (ph: PhysicsWorld) => { x: number; y: number; z: number }, 
   sim.events.on('bossDisengaged', (e: B) => fights.disengage(e.fortId));
   sim.events.on('bossDefeated', (e: B) => fights.defeat(e.fortId));
   barred.restore();
-  components.spawnSome(sim, L, L.spawns.enemies.filter((e: B) => e.id === spawn.id || e.groupId === spawn.groupId || (e.groupId >= 500 && e.groupId <= 522 && !BEATEN.has(e.groupId))));
+  components.spawnSome(sim, L, L.spawns.enemies.filter((e: B) => e.id === spawn.id || e.groupId === spawn.groupId || (e.groupId >= 500 && e.groupId <= 522 && (!BEATEN.has(e.groupId) || alive.includes(e.groupId)))));
   const master = sim.actors.find((a: B) => a.id === spawn.id) as B;
   const others = sim.actors.filter((a: B) => a !== player && a !== master) as B[];
   const joined = new Set<string>();
@@ -166,24 +168,24 @@ describe('the Shogun on the palace level', () => {
     expect(Math.hypot(r.master.pos.x - r.spawn.pos.x, r.master.pos.z - r.spawn.pos.z), 'metres from his post').toBeLessThan(1);
   });
 
-  // THE STAIR'S SQUAD (512) NEVER GETS IN WITH HIM (the lead): `guardBox` keeps its heavy and two blades on their stair. From the stair, all
-  // three awake and told where he is twice a second, he makes for the doors, walking or sprinting, and LEADS them: at every turn he waits
-  // up to 3 s for one of them to come within 3 m (run off at once and they lose him: nothing is tested). None of them is in the hall
-  // when the doors shut, none in the doors' sweep while they are open (a leaf's length to each side of the bar), none off its ground.
-  // (Measured on 99cd8b2c, before the boxes: led like this they stick at the stair's top, 17 m from the doors, so the hall and the sweep
-  //  stay clear with or without them; what shows the boxes at work is `off its ground`. CHASE_FREE=1 takes them away and still measures
-  //  against them: it must fail.)
-  const FREE = ENV.CHASE_FREE === '1', stair = (L: B) => L.spawns.enemies.filter((e: B) => e.groupId === 512 || e.groupId === 522), GUARDED = [512, 519, 522].every((g) => { const m = BUILT.spawns.enemies.filter((e) => e.groupId === g); return m.length > 0 && m.every((e: B) => !!e.guardBox); });
-  const CHASES = 'from the stair with its squad after him, straight to the doors, 20 times: none of them in with him, none in the doors’ sweep';
-  if (!GUARDED && !FREE) it.todo(`${CHASES} — WAITS FOR guardBox on 512 and 519`);
+  // THE STAIR'S SQUAD NEVER GETS IN WITH HIM (the lead): `guardBox` keeps its two reds (3031, 3032) on their stair; its heavy (3030) has no
+  // box, only his own 14 m. From beside the heavy, so that he has risen, with all three awake and told where he is twice a second, he makes
+  // for the doors, walking or sprinting, and LEADS them: at every turn he waits up to 3 s for one of them to come within 3 m. None of the
+  // three is in the hall when the doors shut (or at any time), none in the doors' sweep while they are open (a leaf's length to each side of
+  // the bar), and no red is ever off its ground. (CHASE_FREE=1 takes the boxes away and still measures against them: it must fail. On
+  // 909d5fe8, before the code that keeps them, the reds came right into the hall with him.)
+  const REDS = [3031, 3032], HEAVY = 3030, FREE = ENV.CHASE_FREE === '1', stair = (L: B) => L.spawns.enemies.filter((e: B) => e.groupId === 512 || e.groupId === 522);
+  const GUARDED = [...REDS, 3047].every((id) => BUILT.spawns.enemies.some((e: B) => e.id === id && !!e.guardBox)) && GUARDS_SRC.some((t) => /\bguardBox\b/.test(t));
+  const CHASES = 'from the stair with its squad after him, straight to the doors, 20 times: none of them in with him, none in the doors’ sweep, no red off its ground';
+  if (!GUARDED && !FREE) it.todo(`${CHASES} — WAITS FOR the code that keeps guardBox`);
   else it(CHASES, { timeout: 900_000 }, () => {
-    const bad: string[] = [], said: string[] = [], N = Number(ENV.CHASES ?? 20);
+    const reach: { x: number; y: number; z: number }[] = [], bad: string[] = [], said: string[] = [], N = Number(ENV.CHASES ?? 20);
     for (let seed = 1; seed <= N; seed++) {
-      const rng = new Rng(0x51a1 + seed * 7717), x0 = rng.range(-26.4, -23.6), z0 = rng.range(920.5, 923.5), sprint = seed % 2 === 0;
+      const rng = new Rng(0x51a1 + seed * 7717), x0 = rng.range(-26.8, -25.2), z0 = rng.range(926.4, 927.8), sprint = seed % 2 === 0;
       const r = wired((ph) => ({ x: x0, y: ph.groundHeight(x0, z0, 78).y, z: z0 }), 7, 7, (L) => { if (FREE) for (const e of stair(L)) delete e.guardBox; });
       const squad = r.others.filter((a) => a.groupId === 512 || a.groupId === 522), box = new Map<number, B>(stair(BUILT).map((e: B) => [e.id, e.guardBox])), g = r.fort.gate, leaf = Math.max(g.max.x - g.min.x, g.max.z - g.min.z) / 2, hall = r.fort.courtyard;
       expect(squad.length, 'the stair’s squad').toBe(3);
-      let n = 0, shut = -1, awake = 0, nearest = Infinity, led = -Infinity;
+      let n = 0, shut = -1, awake = 0, heavyUp = 0, nearest = Infinity, led = -Infinity, deep = { x: -Infinity, y: 0, z: 0 };
       const inside = (a: B) => a.pos.x > hall.min.x && a.pos.x < hall.max.x && a.pos.z > hall.min.z && a.pos.z < hall.max.z, name = (a: B) => `run ${seed}: ${a.id} (${a.class ?? a.constructor.name})`;
       r.sim.events.on('gate', (e: B) => { if (e.fortId === r.fort.id && e.closed && shut < 0) shut = r.sim.time; });
       const tick = (i: InputState) => {
@@ -191,18 +193,19 @@ describe('the Shogun on the palace level', () => {
         if (n++ % 30 === 0 && shut < 0) for (const a of squad) a.notice?.(r.sim.context(emptyInput(), FIXED_DT), { ...r.player.pos }, 'group');
         r.step(i);
         for (const a of squad) if (a.alive()) {
-          const b = a.bounds(), was = bad.length, d = Math.max(g.min.z - b.max.z, b.min.z - g.max.z, g.min.x - b.max.x, b.min.x - g.max.x);
-          if (a.awareness() === 'alert') awake++;
+          const b = a.bounds(), d = Math.max(g.min.z - b.max.z, b.min.z - g.max.z, g.min.x - b.max.x, b.min.x - g.max.x);
+          if (a.awareness() === 'alert') { awake++; if (a.id === HEAVY) heavyUp++; }
+          if (a.id === HEAVY && a.pos.x > deep.x) deep = { ...a.pos };
           nearest = Math.min(nearest, d);
-          if (bad.some((t) => t.startsWith(name(a)))) continue;
-          if (inside(a)) bad.push(`${name(a)} is in the hall at ${at(a.pos)}, the doors ${shut < 0 ? 'open' : 'shut'}`);
-          else if (d < leaf && shut < 0) bad.push(`${name(a)} is in the doors' sweep at ${at(a.pos)}`);
+          const once = (t: string) => { if (!bad.some((q) => q.startsWith(t.split(' at (')[0]))) bad.push(t); }; // (the first of each kind, each enemy, each run)
+          if (inside(a)) once(`${name(a)} is in the hall at ${at(a.pos)}, the doors ${shut < 0 ? 'open' : 'shut'}`);
+          else if (d < leaf && shut < 0) once(`${name(a)} is in the doors' sweep at ${at(a.pos)}`);
           const q = box.get(a.id);
-          if (was === bad.length && q && (a.pos.x < q.min.x - 1e-6 || a.pos.x > q.max.x + 1e-6 || a.pos.z < q.min.z - 1e-6 || a.pos.z > q.max.z + 1e-6)) bad.push(`${name(a)} is off its ground at ${at(a.pos)}`);
+          if (q && (a.pos.x < q.min.x - 1e-6 || a.pos.x > q.max.x + 1e-6 || a.pos.z < q.min.z - 1e-6 || a.pos.z > q.max.z + 1e-6)) once(`${name(a)} is off its ground at ${at(a.pos)}`);
         }
       };
       for (let k = 0; k < 20 + (seed % 5) * 12; k++) tick(emptyInput());
-      for (const [tx, tz] of [[-25, 912.6], [-20.6, 910.5], [-8, 922], [0, 931], [0, 938], [0, 945]])
+      for (const [tx, tz] of [[-25, 922], [-25, 912.6], [-20.6, 910.5], [-8, 922], [0, 931], [0, 938], [0, 945]])
         for (let k = 0; k < 8 / FIXED_DT; k++) {
           const p = r.player.pos, i = emptyInput(), yaw = yawOf({ x: tx - p.x, y: 0, z: tz - p.z });
           if (Math.hypot(tx - p.x, tz - p.z) < 0.7) break;
@@ -226,9 +229,70 @@ describe('the Shogun on the palace level', () => {
       if (t0 < 0) bad.push(`run ${seed}: the Shogun never woke, with him at ${there}`);
       else if (shut < 0) bad.push(`run ${seed}: the doors never shut, with him at ${there}`);
       if (!awake) bad.push(`run ${seed}: the squad never woke`);
+      if (!heavyUp) bad.push(`run ${seed}: the heavy never rose`);
+      reach.push(deep);
       said.push(`${shut < 0 ? '-' : (shut - t0).toFixed(2)}/${nearest.toFixed(1)}${FREE ? ` (with him as far as z ${led.toFixed(0)}; at the end ${squad.map((a) => `${a.id} ${at(a.pos)} ${a.awareness()}`).join(', ')})` : ''}`);
     }
-    console.log(`SHOGUN CHASE${FREE ? ' [no guard boxes]' : ''}: ${N} runs, seconds from his waking to the doors shut / the squad's nearest to the doors in metres: ${said.join(' ')}; ${bad.length} faults${bad.length ? `: ${bad.slice(0, 12).join(' | ')}` : ''}`);
+    console.log(`SHOGUN CHASE${FREE ? ' [no guard boxes]' : ''}: ${N} runs, seconds from his waking to the doors shut / the squad's nearest to the doors in metres: ${said.join(' ')}; the heavy came farthest east to ${at(reach.reduce((a, c) => (c.x > a.x ? c : a)))}, into the forecourt (x over -21.4) in ${reach.filter((c) => c.x > -21.4).length}; ${bad.length} faults${bad.length ? `: ${bad.slice(0, 16).join(' | ')}` : ''}`);
+    expect(bad).toEqual([]);
+  });
+
+  // …NOR DOES THE RISEN HEAVY JOIN THE FORECOURT'S FIGHT (the lead): its five are alive (two reds, then the three whites), he has raised 3030 and
+  // comes up the stair with the squad after him, and stands and is fought at places all over the court: the heavy comes to him only where
+  // that is within 14 m of his post, and never more than five are up and on the court's floor with him at once
+  const FIGHTS: [string, number, number][] = [['by the west gap', -17, 912.5], ['before the ruined gate', 0, 915], ['the middle', 0, 924], ['before the doors, west', -12.5, 929.5], ['the east side', 14, 922], ['the north-west corner', -19.5, 931.5]];
+  const JOINS = 'the risen heavy of the last stair leaves the forecourt’s five to their fight, unless it is within 14 m of his post; never more than five at once';
+  if (!GUARDED && !FREE) it.todo(`${JOINS} — WAITS FOR the code that keeps guardBox`);
+  else it(JOINS, { timeout: 900_000 }, () => {
+    const post = BUILT.spawns.enemies.find((e: B) => e.id === HEAVY)!.pos, bad: string[] = [], said: string[] = [];
+    for (const [where, fx, fz] of FIGHTS) for (const seed of [1, 2]) {
+      const r = wired((ph) => ({ x: -26 + seed * 0.3, y: ph.groundHeight(-26, 927, 76).y, z: 927 }), 7, 7, undefined, [513, 514]);
+      const squad = r.others.filter((a) => a.groupId === 512 || a.groupId === 522), five = r.others.filter((a) => a.groupId === 513 || a.groupId === 514), heavy = squad.find((a) => a.id === HEAVY) as B;
+      expect([squad.length, five.length]).toEqual([3, 5]);
+      const near = Math.hypot(fx - post.x, fz - post.z) <= 14, onFloor = (a: B) => a.pos.x > -21.4 && a.pos.x < 22 && a.pos.z > 905 && a.pos.z < 935 && a.pos.y > 77;
+      let up = 0, most = 0, who = '', closest = Infinity, struck = 0, n = 0;
+      r.sim.events.on('hit', (e: B) => { if (e.targetId === r.player.id && e.attackerId === HEAVY && e.damage > 0 && onFloor(r.player)) struck++; });
+      const tick = (i: InputState) => {
+        r.player.health.hp = 7;
+        r.step(i);
+        n++;
+        if (heavy.awareness() === 'alert') up++;
+        const on = [...squad, ...five].filter((a) => a.alive() && a.awareness() !== 'unaware' && onFloor(a));
+        if (on.length > most) { most = on.length; who = on.map((a) => a.id).join(' '); }
+      };
+      const to = (tx: number, tz: number, s: number, near_ = 0.7) => {
+        for (let k = 0; k < s / FIXED_DT; k++) {
+          const p = r.player.pos, i = emptyInput(), yaw = yawOf({ x: tx - p.x, y: 0, z: tz - p.z });
+          if (Math.hypot(tx - p.x, tz - p.z) < near_) return;
+          i.down.forward = true;
+          i.move = { x: 0, y: 1 };
+          i.cameraYaw = yaw;
+          i.cameraPos = { x: p.x - 5 * Math.sin(yaw), y: p.y + 2.2, z: p.z - 5 * Math.cos(yaw) };
+          i.aimDir = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
+          tick(i);
+        }
+      };
+      for (let k = 0; k < 40; k++) tick(emptyInput());
+      const raised = up > 0;
+      for (const a of squad) a.notice?.(r.sim.context(emptyInput(), FIXED_DT), { ...r.player.pos }, 'group');
+      for (const [x, z] of [[-25, 922], [-25, 912.6], [-20.6, 910.5]]) to(x, z, 6);
+      to(fx, fz, 8);
+      // 12 s among the two reds, then they fall and 12 s among the whites; a blow moves him: he comes back to his place
+      for (const half of [0, 1]) {
+        if (half) for (const a of five.filter((q) => q.groupId === 513)) a.receiveHit(makeHit(r.player, a, { kind: 'swipe', heavy: true, damage: 9999, knockback: 0 }), r.sim.context(emptyInput(), FIXED_DT));
+        for (let t = 0; t < 12 / FIXED_DT; t += 30) {
+          to(fx, fz, 0.5, 1.2);
+          for (let k = 0; k < 30; k++) tick(emptyInput());
+          if (onFloor(heavy)) closest = Math.min(closest, Math.hypot(heavy.pos.x - r.player.pos.x, heavy.pos.z - r.player.pos.z));
+        }
+      }
+      const name = `${where}, run ${seed}`;
+      if (!raised) bad.push(`${name}: the heavy never rose`);
+      if (!near && (closest < 6 || struck)) bad.push(`${name}: the heavy joined: ${closest.toFixed(1)} m from him, ${struck} blows`);
+      if (most > 5) bad.push(`${name}: ${most} at once: ${who}`);
+      said.push(`${name} (${Math.hypot(fx - post.x, fz - post.z).toFixed(0)} m from his post): heavy ${closest < Infinity ? `within ${closest.toFixed(1)} m` : 'not on the floor'}, ${struck} blows; most at once ${most}`);
+    }
+    console.log(`SHOGUN FORECOURT with the stair's heavy risen: ${said.join(' | ')}`);
     expect(bad).toEqual([]);
   });
 
