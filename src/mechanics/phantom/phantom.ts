@@ -30,7 +30,7 @@ import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from 
 import { classVariance, fortOf, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { clearPath, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop } from '../shared/kinematics';
-import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting } from '../shared/perception';
+import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting, stealthOf } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
@@ -628,6 +628,7 @@ export class PhantomActor implements EnemyActor {
   }
   private becomeSearching(ctx: SimContext): void {
     this.abortSequence(ctx);
+    this.blind.length = 0;
     this.meter = 0.5;
     this.searchT = 0;
     this.arrived = false;
@@ -639,11 +640,15 @@ export class PhantomActor implements EnemyActor {
   private giveUp(ctx: SimContext): void {
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     if (!this.courtBox || !p || !this.nearHome(p.pos) || this.squad?.ambushAt == null || this.seq !== 'none') return this.becomeUnaware(ctx);
+    this.withdrawSearching(ctx);
+  }
+  private withdrawSearching(ctx: SimContext): void {
     this.searchT = this.suspTime = 0; // (back again, it has a whole search before it gives up once more)
     this.arrived = false;
     this.stim = null;
     if (this.aware !== 'searching') this.setAwareness(ctx, 'searching', this.alertReason);
     this.hasPlace();
+    this.blind.length = 0;
     this.perchOut(ctx);
   }
   private becomeUnaware(ctx: SimContext): void {
@@ -2131,6 +2136,7 @@ export class PhantomActor implements EnemyActor {
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     if (!p || this.aware === 'unaware' || this.seq !== 'none' || !this.nearHome(p.pos)) {
       this.hasPlace();
+      this.blind.length = 0;
       return false;
     }
     if (ctx.time >= this.placeAskAt - 1e-9 && takeSearch(ctx, this.id)) {
@@ -2139,11 +2145,25 @@ export class PhantomActor implements EnemyActor {
       else this.noPlace++;
     }
     const inLine = this.alive() && clearPath(ctx, { x: p.pos.x, y: p.pos.y + CHEST, z: p.pos.z }, this.bounds());
+    if (this.aware !== 'searching') this.blind.length = 0; // (each search is counted for itself)
     // (back at its post after withdrawnMax: it closes on foot — `fallback`: its strikes from the ground — and is given the time)
     if (inLine && this.closeLeft > 0 && this.inTime(p.pos) && (this.groundStrikeExists(ctx, p.pos) || this.approachLeapExists(ctx, p.pos) || this.footStrike(ctx, p.pos))) {
       this.closeLeft -= ctx.dt;
       this.fallback = true;
+      this.blind.length = 0; // (its time to close in comes first, and nothing is saved up meanwhile)
       return false;
+    }
+    // (it SEARCHES, he in its clear line and not hidden: it has only lost its facing — a place to strike him from does not count, for it
+    // will not use one. Hidden — cover, dense growth, Phase — he is searched for on foot as ever; an unaware white never comes here.
+    // The step that sends it away is itself such a step: never while it is hurt, or he is hidden, or it has just seen him)
+    while (this.blind.length && this.blind[0].t < ctx.time - PHANTOM_AI.exposeWindow - 1e-9) this.blind.shift();
+    if (inLine && this.aware === 'searching' && this.react === 'none' && !stealthOf(p).hidden) {
+      this.blind.push({ t: ctx.time, dt: ctx.dt });
+      if (this.blind.reduce((s, q) => s + q.dt, 0) >= PHANTOM_AI.exposeMax - 1e-9) {
+        this.blindOuts++;
+        this.withdrawSearching(ctx);
+        return true;
+      }
     }
     if (inLine) this.exposed.push({ t: ctx.time, dt: ctx.dt });
     while (this.exposed.length && this.exposed[0].t < ctx.time - PHANTOM_AI.exposeWindow - 1e-9) this.exposed.shift();
@@ -2155,6 +2175,9 @@ export class PhantomActor implements EnemyActor {
   }
   /** (courtClock) the steps it was in his clear line since it last had a place; searches in a row that found none; a jump refused. */
   private exposed: { t: number; dt: number }[] = []; // (each with its own length: a hit-stop's steps are shorter)
+  private blind: { t: number; dt: number }[] = []; // (the same, while it searched for him in its own clear line)
+  /** (tests) how often that sent it away */
+  blindOuts = 0;
   private noPlace = 0;
   private futileJump = false;
   /** (courtClock) it has a place, or a strike under way, or its fight is over: nothing is counted against it. */
