@@ -6,12 +6,13 @@
 // keeps shrines away from barriers in the first place, so nothing hangs on one sight line.
 //
 // THE FAR SIDE is judged by walking, not by sight: a flood of the places a body can stand, run backwards from the shrine.
-// Each link is a step, an easy hop up (HOP), any drop, or a slide down a steep bank; a body fits all along it. So the top of a
+// Each link is a step, an easy hop up (HOP), any drop, or a slide down a steep bank; THE WHOLE BODY fits all
+// along it, 0.7 m wide: upright, or crouched where he keeps to the ground (never through a slot he only sees through). So the top of a
 // cliff over the shrine is not its far side (he drops to it), and the foot of one under it is. A place whose walk to the shrine is more
 // than DETOUR longer than the straight line, or that has none, is on the far side of whatever stands between. Every gate
 // counts as SHUT: the forts' gates, their seals and the barred gates' bars.
 import type { Level, Solid } from '../core/contract';
-import { MAX_WALK_SLOPE_DEG } from '../core/contract';
+import { CROUCH_HEIGHT, MAX_WALK_SLOPE_DEG } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { SHRINE_CHEST, shrineInReach, shrinesOf } from './resume';
@@ -21,8 +22,8 @@ export const BARRIER_CLEAR = 5;
 /** The ground looked at around the shrine (m each way), its grid (m), an easy hop up (m) and across (cells),
  *  and how far out a fall may carry him (cells: 2.5 m). */
 const FLOOD_R = 14, CELL = 0.25, HOP = 1.25, STRIDE = 4, FALL = 10;
-/** The body (the player's), lifted by one step so a stair's next tread doesn't block it. */
-const BODY = { r: 0.35, h: 1.7, step: 0.45 };
+/** The body (the player's), upright and crouched, lifted by one step so a stair's next tread doesn't block it. */
+const BODY = { r: 0.35, h: 1.7, low: CROUCH_HEIGHT, step: 0.45 };
 /** Half the width looked at on a slide (m): slim, or a sheer bank's own ground would count as in the way. */
 const SLIM = 0.015;
 /** A far patch smaller than this (m²) is a post's or a boulder's top, not the other side of anything. */
@@ -33,6 +34,8 @@ const BAND = 12;
 const DETOUR = 15;
 /** The ground a zone's way to its shrine may use, about the two of them (m). */
 const ZONE_ROUND = 10;
+/** How far apart the places looked at in a zone are (m). */
+const ZONE_FINE = 0.1;
 
 export type BarrierKind = 'gate' | 'wall' | 'floor' | 'cliff';
 export interface FarPatch {
@@ -60,8 +63,9 @@ export function shutGates(level: Level): Solid[] {
   return boxes.map((box, i): Solid => ({ id: 980_000 + i, box, material: 'wood', tag: 'gate', slideTop: true }));
 }
 
-/** `slide`: ground too steep to stand on, that a body only slides down: a way to the shrine may pass it, nobody is ever AT it. */
-interface Place { x: number; y: number; z: number; ix: number; iz: number; slide?: true }
+/** `slide`: ground too steep to stand on, that a body only slides down: a way to the shrine may pass it, nobody is ever AT it.
+ *  `low`: he only fits there crouched. */
+interface Place { x: number; y: number; z: number; ix: number; iz: number; slide?: true; low?: true }
 type Cells = Map<string, Place[]>;
 /** The ground looked at, in plan. */
 interface Area { x0: number; x1: number; z0: number; z1: number }
@@ -69,12 +73,26 @@ interface Area { x0: number; x1: number; z0: number; z1: number }
 const MIN_NORMAL = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 
 type Ground = { y: number; solid: Solid | null };
-/** Is there room for a body at (x, z) on the surface `g`? */
-const fits = (ph: PhysicsWorld, x: number, z: number, g: Ground): boolean =>
-  ph.isFree({ min: { x: x - BODY.r, y: g.y + BODY.step, z: z - BODY.r }, max: { x: x + BODY.r, y: g.y + BODY.h, z: z + BODY.r } });
+/** The body's box with its feet at `y`, `h` tall. */
+const body = (x: number, y: number, z: number, h: number): Box3 => ({ min: { x: x - BODY.r, y: y + BODY.step, z: z - BODY.r }, max: { x: x + BODY.r, y: y + h, z: z + BODY.r } });
 const steep = (ph: PhysicsWorld, x: number, z: number, g: Ground): boolean => !g.solid && ph.terrain.normal(x, z).y < MIN_NORMAL;
-/** Can a body stand there? */
-const stands = (ph: PhysicsWorld, x: number, z: number, g: Ground): boolean => !g.solid?.slideTop && !steep(ph, x, z, g) && fits(ph, x, z, g);
+/** Can he stand there: upright (his full height), only crouched, or not at all (0)? */
+const stands = (ph: PhysicsWorld, x: number, z: number, g: Ground): number =>
+  g.solid?.slideTop || steep(ph, x, z, g) ? 0 : ph.isFree(body(x, g.y, z, BODY.h)) ? BODY.h : ph.isFree(body(x, g.y, z, BODY.low)) ? BODY.low : 0;
+
+/** The surfaces at (x, z), from the top down, between the heights `y0` and `y1`. */
+function surfaces(ph: PhysicsWorld, x: number, z: number, y0: number, y1: number): Ground[] {
+  const out: Ground[] = [];
+  let from = y1;
+  for (let k = 0; k < 12; k++) {
+    const g = ph.groundHeight(x, z, from);
+    if (!Number.isFinite(g.y) || g.y < y0) break;
+    out.push({ y: g.y, solid: g.solid });
+    if (!g.solid) break; // the terrain: nothing under it
+    from = Math.min(g.y, g.solid.box.min.y) - 0.01;
+  }
+  return out;
+}
 
 /** Every place a body can stand (or slides down) on the grid (its origin at `c`) over `area`, by cell, within BAND of the heights `y0` … `y1`. */
 function places(ph: PhysicsWorld, c: Vec3, area: Area, y0: number, y1: number): Cells {
@@ -82,14 +100,10 @@ function places(ph: PhysicsWorld, c: Vec3, area: Area, y0: number, y1: number): 
   for (let ix = Math.ceil((area.x0 - c.x) / CELL); c.x + ix * CELL <= area.x1; ix++)
     for (let iz = Math.ceil((area.z0 - c.z) / CELL); c.z + iz * CELL <= area.z1; iz++) {
       const x = c.x + ix * CELL, z = c.z + iz * CELL, here: Place[] = [];
-      let from = y1 + BAND;
-      for (let k = 0; k < 12; k++) {
-        const g = ph.groundHeight(x, z, from);
-        if (!Number.isFinite(g.y) || g.y < y0 - BAND) break;
-        if (stands(ph, x, z, g)) here.push({ x, y: g.y, z, ix, iz });
+      for (const g of surfaces(ph, x, z, y0 - BAND, y1 + BAND)) {
+        const h = stands(ph, x, z, g);
+        if (h) here.push({ x, y: g.y, z, ix, iz, ...(h === BODY.low ? { low: true as const } : {}) });
         else if (steep(ph, x, z, g) && ph.isFree({ min: { x: x - SLIM, y: g.y + BODY.step, z: z - SLIM }, max: { x: x + SLIM, y: g.y + BODY.h, z: z + SLIM } })) here.push({ x, y: g.y, z, ix, iz, slide: true });
-        if (!g.solid) break; // the terrain: nothing under it
-        from = Math.min(g.y, g.solid.box.min.y) - 0.01;
       }
       if (here.length) out.set(`${ix},${iz}`, here);
     }
@@ -98,12 +112,27 @@ function places(ph: PhysicsWorld, c: Vec3, area: Area, y0: number, y1: number): 
 
 const chest = (p: Vec3): Vec3 => ({ x: p.x, y: p.y + SHRINE_CHEST, z: p.z });
 
-/** May a body go from `a` to `b` (a step, an easy hop up, or a drop), with nothing between them? */
+/** No solid in the box (the ground is judged apart: a bank he slides down is always in his body's way). */
+const noSolid = (ph: PhysicsWorld, b: Box3): boolean => ph.querySolids(b).length === 0;
+
+/** May a body go from `a` to `b` (a step, an easy hop up, a drop or a slide) with room for ALL of it the whole way? */
 function links(ph: PhysicsWorld, a: Place, b: Place): boolean {
-  if (b.y - a.y > (a.slide || b.slide ? 0 : HOP)) return false; // (onto a slide, and off it, only downhill)
-  // the hop's line runs at the higher end's height, so a drop's edge or a hop's lip is cleared and a wall is not
-  const y = Math.max(a.y, b.y) + SHRINE_CHEST;
-  return ph.lineOfSight({ x: a.x, y, z: a.z }, { x: b.x, y, z: b.z }) && ph.lineOfSight({ x: b.x, y, z: b.z }, { x: b.x, y: b.y + 0.6, z: b.z });
+  const slide = !!(a.slide || b.slide), up = b.y - a.y, d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.max(1, Math.ceil(d / CELL));
+  if (up > (slide ? 0 : HOP)) return false; // (onto a slide, and off it, only downhill)
+  const at = (k: number, y: number, h: number): Box3 => body(a.x + ((b.x - a.x) * k) / n, y, a.z + ((b.z - a.z) * k) / n, h);
+  const all = (f: (k: number) => boolean): boolean => { for (let k = 0; k <= n; k++) if (!f(k)) return false; return true; };
+  // ON THE GROUND: he keeps to it, upright or, the whole way, crouched
+  if (!slide && Math.abs(up) <= Math.max(BODY.step, (d * Math.sqrt(1 - MIN_NORMAL * MIN_NORMAL)) / MIN_NORMAL)) {
+    const along = (h: number) => all((k) => ph.isFree(at(k, a.y + (up * k) / n, h)));
+    if ((!a.low && !b.low && along(BODY.h)) || along(BODY.low)) return true;
+  }
+  if (a.low || b.low) return false;
+  // IN THE AIR, upright: across at the higher end's height, and up or down beside the lower one
+  const y = Math.max(a.y, b.y), low = Math.min(a.y, b.y), foot = up > 0 ? 0 : n;
+  const column: Box3 = { min: at(foot, low, BODY.h).min, max: at(foot, y, BODY.h).max };
+  if (!slide) return ph.isFree(column) && all((k) => ph.isFree(at(k, y, BODY.h)));
+  const eye = y + SHRINE_CHEST;
+  return noSolid(ph, column) && all((k) => noSolid(ph, at(k, y, BODY.h))) && ph.lineOfSight({ x: a.x, y: eye, z: a.z }, { x: b.x, y: eye, z: b.z }) && ph.lineOfSight({ x: b.x, y: eye, z: b.z }, { x: b.x, y: b.y + 0.6, z: b.z });
 }
 
 /** The places within `reach` cells of `p` and farther than `beyond`. */
@@ -184,8 +213,18 @@ const FINE = 0.05, FINE_N = Math.round(CELL / FINE);
 /** What stands between a far place and the shrine. */
 function barrier(ph: PhysicsWorld, p: Vec3, c: Vec3): { kind: BarrierKind; by: string } {
   const hit = ph.raycast(chest(p), chest(c));
-  if (!hit?.solid) return { kind: 'cliff', by: 'terrain' }; // the ground itself, or in plain sight with no way up or across
-  const s = hit.solid, by = s.tag ?? `solid ${s.id}`;
+  // (in plain sight: then what stops his body on the straight way, a slot's or a doorway's edge?)
+  const narrow = (): Solid | undefined => {
+    const n = Math.max(1, Math.ceil(Math.hypot(c.x - p.x, c.z - p.z) / 0.05));
+    for (let k = 0; k <= n; k++) {
+      const box = body(p.x + ((c.x - p.x) * k) / n, p.y + ((c.y - p.y) * k) / n, p.z + ((c.z - p.z) * k) / n, BODY.h), s = ph.querySolids(box)[0];
+      if (s) return s;
+    }
+    return undefined;
+  };
+  const s = hit ? hit.solid : narrow();
+  if (!s) return { kind: 'cliff', by: 'terrain' }; // the ground itself, or in plain sight with no way up or across
+  const by = s.tag ?? `solid ${s.id}`;
   if (s.tag === 'gate') return { kind: 'gate', by };
   // (a slab one of them stands on, with the other under it)
   const over = Math.max(p.y, c.y), under = Math.min(p.y, c.y);
@@ -220,8 +259,8 @@ export function farPatches(level: Level, radius = BARRIER_CLEAR): FarPatch[] {
 export const farPatchProblem = (p: FarPatch): string =>
   `shrine ${p.shrineId} '${p.shrine}': the far side of a ${p.kind} (${p.by}) is ${p.dist.toFixed(1)} m away at (${p.at.x.toFixed(1)}, ${p.at.y.toFixed(1)}, ${p.at.z.toFixed(1)}), ${p.dy >= 0 ? '+' : ''}${p.dy.toFixed(1)} m (≥ ${BARRIER_CLEAR})`;
 
-/** THE ZONES' RULE: a zone arms its shrine with no line of sight, so every place in it a body can stand at has a local way to
- *  the shrine (gates shut; at most DETOUR longer than the straight line), and it holds at least one. */
+/** THE ZONES' RULE: a zone arms its shrine with no line of sight, so EVERY place in it a body can stand at, however small, has a
+ *  local way to the shrine (gates shut; at most DETOUR longer than the straight line), and it holds at least one. */
 export function shrineZoneProblems(level: Level): string[] {
   const ph = shut(level), out: string[] = [];
   for (const s of shrinesOf(level))
@@ -229,16 +268,27 @@ export function shrineZoneProblems(level: Level): string[] {
       const c = s.pos, name = `shrine ${s.id} '${s.name ?? ''}': activation zone ${k}`;
       const area = { x0: Math.min(c.x, z.min.x) - ZONE_ROUND, x1: Math.max(c.x, z.max.x) + ZONE_ROUND, z0: Math.min(c.z, z.min.z) - ZONE_ROUND, z1: Math.max(c.z, z.max.z) + ZONE_ROUND };
       const cells = places(ph, c, area, Math.min(c.y, z.min.y), Math.max(c.y, z.max.y)), home = homeSide(ph, cells, c);
-      /** how far outside the zone a place is, in plan (0 = in it); a place over or under it never counts */
-      const off = (p: Vec3) => (p.y < z.min.y || p.y > z.max.y ? Infinity : Math.hypot(Math.max(z.min.x - p.x, 0, p.x - z.max.x), Math.max(z.min.z - p.z, 0, p.z - z.max.z)));
-      const about = [...cells.values()].flat().filter((p) => off(p) <= 2 * CELL);
-      if (!about.some((p) => !p.slide && off(p) === 0)) out.push(`${name} holds no place to stand`);
-      for (const patch of wholePatches(cells, home, about)) {
-        const near = nearest(ph, patch, off);
-        if (near.d > 0) continue;
-        const b = barrier(ph, near.at, c);
-        out.push(`${name} arms it from the far side of a ${b.kind} (${b.by}), at (${near.at.x.toFixed(1)}, ${near.at.y.toFixed(1)}, ${near.at.z.toFixed(1)})`);
+      // every place in the zone, ZONE_FINE apart and on its very edges, whether or not the grid has one there
+      const steps = (a: number, b: number): number[] => { const n = Math.max(1, Math.ceil((b - a) / ZONE_FINE)); return Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n); };
+      const all: Place[] = [];
+      for (const x of steps(z.min.x, z.max.x))
+        for (const zz of steps(z.min.z, z.max.z))
+          for (const g of surfaces(ph, x, zz, z.min.y, z.max.y)) {
+            const h = stands(ph, x, zz, g);
+            if (h) all.push({ x, y: g.y, z: zz, ix: Math.round((x - c.x) / CELL), iz: Math.round((zz - c.z) / CELL), ...(h === BODY.low ? { low: true as const } : {}) });
+          }
+      if (!all.length) out.push(`${name} holds no place to stand`);
+      // at home: one that goes straight to a place of the home side, or by way of others in the zone
+      let far = all.filter((p) => ![...(cells.get(`${p.ix},${p.iz}`) ?? []), ...around(cells, p, STRIDE)].some((q) => home.has(q) && links(ph, p, q)));
+      let fresh = far.length ? all.filter((p) => !far.includes(p)) : [];
+      while (far.length && fresh.length) {
+        const by = fresh;
+        fresh = far.filter((p) => by.some((q) => Math.hypot(p.x - q.x, p.z - q.z) <= 2 * ZONE_FINE && links(ph, p, q)));
+        far = far.filter((p) => !fresh.includes(p));
       }
+      if (!far.length) continue;
+      const d = (p: Vec3) => Math.hypot(p.x - c.x, p.z - c.z), near = far.reduce((a, b) => (d(b) < d(a) ? b : a)), b = barrier(ph, near, c);
+      out.push(`${name} arms it from the far side of a ${b.kind} (${b.by}), at (${near.x.toFixed(1)}, ${near.y.toFixed(1)}, ${near.z.toFixed(1)}): ${far.length} of its ${all.length} places, ${ZONE_FINE} m apart`);
     }
   return out;
 }

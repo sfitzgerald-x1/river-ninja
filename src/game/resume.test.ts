@@ -203,6 +203,31 @@ describe('shrine reach', () => {
       expect(got).toBe(1);
     });
 
+  it('the REAL player who jumps into its reach takes it the moment he lands there', () => {
+    let landed = 0;
+    for (let from = -16; from <= -4; from += 0.5) {
+      const level = { ...flatLevel(shrines), solids: [], zones: [] } as Level, sim = new Sim(level), p = createPlayer({ spawn: { x: 1.5, y: 0, z: -24 }, yaw: 0 });
+      sim.add(p);
+      const t = new ShrineTracker(shrines, sim.physics);
+      let jumped = false, entered: boolean | null = null, first = -1, got = -1;
+      for (let i = 0; i < 260; i++) {
+        const jump: boolean = !jumped && p.pos.z >= from;
+        const input = scriptedInput(['forward', 'sprint'], [...(i === 0 ? (['sprint'] as const) : []), ...(jump ? (['jump'] as const) : [])]);
+        input.held.sprint = 1;
+        jumped ||= jump;
+        sim.step(input, FIXED_DT);
+        const on = p.view().grounded, near = Math.hypot(p.pos.x, p.pos.z) <= SHRINE_RADIUS;
+        if (near && entered === null) entered = on;
+        if (near && on && first < 0) first = i;
+        if (t.step({ pos: p.pos, alive: p.alive(), grounded: on }, false)) got = i;
+      }
+      if (entered !== false || first < 0) continue; // (he ran in, or flew right over it)
+      landed++;
+      expect(got, `jump from z ${from}`).toBe(first);
+    }
+    expect(landed).toBeGreaterThan(3);
+  });
+
   it('never through a shut gate (a dynamic solid); the same step after it opens, it counts', () => {
     const ph = world();
     const t = new ShrineTracker(shrines, ph);

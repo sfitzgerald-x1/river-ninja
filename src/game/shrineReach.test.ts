@@ -1,19 +1,19 @@
 // The resume shrines of today's journey against the reach rule (`shrineInReach`) and the barrier rule (`shrineBarrierProblems`):
 //   - the REAL player who simply walks up to a shrine reaches it, from every side with a straight way in;
-//   - the road takes every shrine it took before: the sight line costs a passer-by nothing;
+//   - so does the real player who only sprints past on the road, for every shrine, by its reach or by a zone across the road;
 //   - no shrine stands within 5 m of the far side of a wall, a gate, a floor or a cliff, and the finder finds planted ones.
 import { describe, expect, it } from 'vitest';
 import type { Checkpoint, Level, Solid } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
-import { emptyInput } from '../core/input';
+import { emptyInput, scriptedInput } from '../core/input';
 import { box3, type Vec3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { Sim } from '../core/sim';
 import { createPlayer } from '../mechanics/player';
 import { driveRoute } from '../poc/world/routeDriver';
 import { buildJourney } from '../world/ascent/journey';
-import { SHRINE_RADIUS, ShrineTracker, shrineInReach, shrinesOf, validReturnPose } from './resume';
-import { farPatchProblem, farPatches, shrineBarrierProblems } from './shrineBarriers';
+import { SHRINE_RADIUS, ShrineTracker, shrinesOf, validReturnPose } from './resume';
+import { farPatches, shrineBarrierProblems } from './shrineBarriers';
 
 const SEEDS = [1, 2, 3];
 const T = { timeout: 600_000 };
@@ -60,30 +60,49 @@ describe('the journey: every resume shrine', () => {
       for (const [name, n] of Object.entries(sides)) expect(n, `${name}: sides walked`).toBeGreaterThanOrEqual(4);
     });
 
-    it(`seed ${seed}: the main road takes every shrine it took by distance alone`, T, () => {
-      const L = journey(seed), ph = new PhysicsWorld(L), lost: string[] = [];
-      let passed = 0;
+    it(`seed ${seed}: the REAL player who sprints past on the road, either way, gets every shrine he passes, by its reach or by its zones`, T, () => {
+      const L = journey(seed), missed: string[] = [];
+      const ran: Record<string, { reach: number; zone: number; short: string[] }> = {};
       for (const s of shrinesOf(L)) {
-        const road = (L.paths ?? []).filter((p) => p.main).flatMap((p) => p.points.slice(1).flatMap((b, i) => {
-          const a = p.points[i], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.25));
-          return Array.from({ length: n + 1 }, (_, k) => ({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n, z: a.z + ((b.z - a.z) * k) / n }));
-        }));
-        const near = road.filter((q) => Math.hypot(q.x - s.pos.x, q.z - s.pos.z) <= SHRINE_RADIUS).map((q) => ({ ...q, y: ph.groundHeight(q.x, q.z, q.y + 1.5).y }));
-        if (!near.length) continue;
-        passed++;
-        if (!near.some((q) => shrineInReach(q, s, ph))) lost.push(s.name!);
+        ran[s.name!] = { reach: 0, zone: 0, short: [] };
+        const R = ran[s.name!];
+        const inZone = (q: Vec3, up = 0) => (s.activateZones ?? []).some((b) => q.x >= b.min.x && q.x <= b.max.x && q.z >= b.min.z && q.z <= b.max.z && q.y >= b.min.y - up && q.y <= b.max.y + up);
+        for (const road of (L.paths ?? []).filter((p) => p.main))
+          for (const pts of [road.points, [...road.points].reverse()]) {
+            // the road by metres, and the stretch of it 15 m before to 10 m past his nearest point
+            const line: Vec3[] = [];
+            pts.slice(1).forEach((b, i) => { const a = pts[i], n = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.z - a.z) / 0.5)); for (let k = i ? 1 : 0; k <= n; k++) line.push({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n, z: a.z + ((b.z - a.z) * k) / n }); });
+            const d = (q: Vec3) => Math.hypot(q.x - s.pos.x, q.z - s.pos.z), nearest = line.reduce((b, q, i) => (d(q) < d(line[b]) ? i : b), 0);
+            const reach = d(line[nearest]) <= SHRINE_RADIUS - 0.25 && Math.abs(line[nearest].y - s.pos.y) <= 1.5;
+            // (a road that passes farther off takes it by a zone laid across it)
+            const at = reach ? nearest : line.findIndex((q) => inZone(q, 0.5));
+            if (at < 0) continue;
+            const from = Math.max(0, at - 30), to = Math.min(line.length - 1, at + 20), sim = new Sim(L);
+            const p = createPlayer({ spawn: { ...line[from], y: sim.physics.groundHeight(line[from].x, line[from].z, line[from].y + 1.5).y }, yaw: 0 });
+            sim.add(p);
+            const t = new ShrineTracker([reach ? { ...s, activateZones: undefined } : s], sim.physics); // (its zones off: the reach itself)
+            let i = from, near = 0, got = false;
+            for (let step = 0; step < 420 && i < to; step++) {
+              while (i < to && Math.hypot(line[i].x - p.pos.x, line[i].z - p.pos.z) < 2) i++;
+              const input = scriptedInput(['forward', 'sprint'], step === 0 ? ['sprint'] : [], [], Math.atan2(line[i].x - p.pos.x, line[i].z - p.pos.z));
+              input.held.sprint = 1;
+              sim.step(input, FIXED_DT);
+              const on = p.view().grounded;
+              if (on && (reach ? d(p.pos) <= SHRINE_RADIUS && Math.abs(p.pos.y - s.pos.y) < 2 : inZone(p.pos))) near++;
+              if (t.step({ pos: p.pos, alive: p.alive(), grounded: on }, false)) got = true;
+            }
+            if (near) R[reach ? 'reach' : 'zone']++;
+            else R.short.push(`${road.id}: stopped at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}), ${d(p.pos).toFixed(1)} m off`);
+            if (near && !got) missed.push(`${s.name} on ${road.id}: ${near} steps in its ${reach ? 'reach' : 'zone'}`);
+          }
       }
-      expect(lost).toEqual([]);
-      expect(passed).toBeGreaterThan(0);
+      console.log(`SHRINE ROADS seed ${seed}: ${Object.entries(ran).map(([n, k]) => `${n}: ${k.reach} by reach, ${k.zone} by zone${k.short.length ? `, NOT RUN ${k.short.join('; ')}` : ''}`).join(' | ')}`);
+      expect(missed).toEqual([]);
+      for (const [name, r] of Object.entries(ran)) expect(r.reach + r.zone, `${name}: runs past it`).toBeGreaterThan(0);
     });
 
     it(`seed ${seed}: none within 5 m of the far side of a barrier`, T, () => {
-      // KNOWN: the palace's Forecourt shrine over the foot of the last stairwell, 5.5 m below it, until the shrine moves. ONE patch,
-      // at that place and only while the reach rule refuses all of it: any other fault of that shrine is reported.
-      const L = journey(seed), all = shrineBarrierProblems(L);
-      const known = farPatches(L).filter((p) => p.shrine === 'Forecourt shrine' && p.counts === null && Math.hypot(p.at.x + 23.5, p.at.y - 72.5, p.at.z - 908.5) < 1.5).map(farPatchProblem);
-      expect(known.length).toBeLessThanOrEqual(1);
-      expect(all.filter((m) => !known.includes(m))).toEqual([]);
+      expect(shrineBarrierProblems(journey(seed))).toEqual([]);
     });
   }
 

@@ -2,7 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../core/contract';
 import { box3, type Box3 } from '../core/math';
+import { PhysicsWorld } from '../core/physics';
 import { terrainFromFn } from '../core/terrain';
+import { shrineInReach } from './resume';
 import { farPatches, shrineBarrierProblems, shrineZoneProblems } from './shrineBarriers';
 
 const stone = (id: number, box: Box3, tag = 'wall'): Solid => ({ id, box, material: 'stone', tag });
@@ -59,6 +61,40 @@ describe('no shrine within 5 m of the far side of a barrier', () => {
     expect(farPatches(world(ledge))).toEqual([]);
   });
 
+  it('a wide steep bank (3.5 m across, too wide to fall over): he slides down it from the top, and never climbs it', () => {
+    const bank = (rise: number): Level => ({ ...world(), terrain: terrainFromFn(-40, -40, 0.5, 161, 161, (x) => rise * Math.max(0, Math.min(1, (x - 1.5) / 3.5))) }) as Level;
+    const at = (L: Level): Level => ({ ...L, checkpoints: [{ ...L.checkpoints[0], pos: { x: 0.8, y: 0, z: 0 } }] });
+    expect(farPatches(at(bank(6)))).toEqual([]);
+    expect(farPatches(at(bank(-6))).map((p) => [p.kind, Math.round(p.dy)])).toEqual([['cliff', -6]]);
+  });
+
+  it('a doorway is a way only if his whole body fits through it, upright or crouched', () => {
+    // a wall 2 cm thick at x 3 with one doorway, `wide` across and `high` up to its lintel
+    const door = (wide: number, high = 5): Solid[] => [
+      stone(1, box3(3, -1, -40, 3.02, 5, -wide / 2)), stone(2, box3(3, -1, wide / 2, 3.02, 5, 40)),
+      ...(high < 5 ? [stone(3, box3(3, high, -wide / 2, 3.02, 5, wide / 2), 'lintel')] : []),
+    ];
+    expect(farPatches(world(door(0.4))).map((p) => p.kind)).toEqual(['wall']); // (a look goes through it, he doesn't)
+    expect(farPatches(world(door(0.9)))).toEqual([]);
+    expect(farPatches(world(door(0.9, 1.2)))).toEqual([]); // crouched
+    expect(farPatches(world(door(0.9, 0.9)))).toHaveLength(1);
+  });
+
+  it('a slot in the floor he can see through but not fall through: reported from under the shrine and from over it', () => {
+    // a deck 1.95 m up over the whole ground, with a slot 40 cm wide, 0.5 m to the side of the line between the two
+    const H = 1.95, slab = (id: number, x0: number, x1: number, z0: number, z1: number) => stone(id, box3(x0, H - 0.2, z0, x1, H, z1), 'deck');
+    const deck = [slab(1, -40, 40, -40, 0.3), slab(2, -40, 40, 0.7, 40), slab(3, -40, -2, 0.3, 0.7), slab(4, 5, 40, 0.3, 0.7)];
+    for (const [shrineY, heY] of [[H, 0], [0, H]]) {
+      const L = world(deck);
+      L.checkpoints[0].pos.y = shrineY;
+      const sees = shrineInReach({ x: 3, y: heY, z: 0 }, L.checkpoints[0], new PhysicsWorld(L));
+      expect(sees, 'the look through the slot').toBe(true);
+      const p = farPatches(L);
+      expect(p.map((q) => [q.kind, Math.round((q.dy - (heY - shrineY)) * 10)])).toEqual([['floor', 0]]);
+      expect(p[0].counts).not.toBeNull();
+    }
+  });
+
   it('open ground, a post, a boulder\u2019s top and a wall with a way round it are no barrier', () => {
     expect(shrineBarrierProblems(world())).toEqual([]);
     expect(shrineBarrierProblems(world([stone(1, box3(3.2, -1, -0.4, 4, 3, 0.4))]))).toEqual([]);
@@ -85,6 +121,16 @@ describe('activation zones lie on the shrine\u2019s side of every barrier', () =
     // he fits beyond the wall from x 15.77 on: 23 cm of the zone, and then none of it
     expect(shrineZoneProblems(world([across(15.4, 15.42)], [zone]))).toHaveLength(1);
     expect(shrineZoneProblems(world([across(15.7, 15.72)], [zone]))).toEqual([]);
+  });
+  it('however small the place: the foot of a pit 1.2 m square in the zone, too deep to hop out of', () => {
+    const deck = (id: number, x0: number, x1: number, z0: number, z1: number) => stone(id, box3(x0, -1, z0, x1, 3, z1), 'deck');
+    const pit = (depth: number) => {
+      const L = world([deck(1, -40, 13, -40, 40), deck(2, 14.2, 40, -40, 40), deck(3, 13, 14.2, -40, -0.6), deck(4, 13, 14.2, 0.6, 40), stone(5, box3(13, -1, -0.6, 14.2, 3 - depth, 0.6), 'pit')], [box3(12, -0.5, -2, 16, 6, 2)]);
+      L.checkpoints[0].pos.y = 3;
+      return L;
+    };
+    expect(shrineZoneProblems(pit(2.9))).toEqual([expect.stringMatching(/activation zone 0 arms it from the far side/)]);
+    expect(shrineZoneProblems(pit(1))).toEqual([]);
   });
   it('the second zone is checked as well as the first; a zone nobody can stand in is reported', () => {
     expect(shrineZoneProblems(world([across(8, 8.4)], [box3(-3, -1, -1, -1, 3, 1), zone]))).toEqual([expect.stringMatching(/activation zone 1 arms/)]);
