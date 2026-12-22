@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { CharacterView, GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { v3, type Vec3 } from '../../core/math';
@@ -190,4 +190,33 @@ it('sits out by the edge in the lower corners, never past it, on a desktop and o
     const m = tells.marks[0]; expect(m.x - r).toBeGreaterThanOrEqual(0); expect(m.x + r).toBeLessThanOrEqual(w); expect(m.y - r).toBeGreaterThanOrEqual(0); expect(m.y + r).toBeLessThanOrEqual(h);
     const e = markEllipse(w, h); if (deg >= 30 && deg <= 60) expect(Math.hypot((m.x - e.cx) / e.rx, (m.y - e.cy) / e.ry), `${w}x${h} at ${deg}`).toBeGreaterThan(1.1); // (out past the ellipse, towards the corner)
   }
+});
+
+describe('a chop from outside the picture (Sol on #541: its sign clears as he takes off, and no ring marks his landing any more)', () => {
+  // As the berserker and the Bandit King publish it: 'slam' while they wind up; on the take-off step the sign clears, `dropStart` and the
+  // 'landing' tell go out; on the landing step it is lit, and ended.
+  const tellId = 9, at = (z: number, telegraph?: CharacterView['telegraph'], y = 0) => ({ ...enemy(5, v3(0, y, z), telegraph), anim: telegraph ? 'windup' : 'fall' }) as CharacterView, cam = chase();
+  const chop = (flight: number, dt = 1 / 60) => {
+    const { bus, tells, tell } = setup(), see = (a: CharacterView, d = dt) => { tells.update(d, [player, a]); tells.layout(W, H, cam, player); return tells.shown; };
+    tell(5, v3(0, 0, 20), 'slam', 0.7); for (let t = 0; t < 0.7; t += dt) expect(see(at(20, 'slam'))).toBe(1);
+    bus.emit('dropStart', { ownerId: 5, from: v3(0, 0, 20), to: v3(0, 0, 13), duration: flight, radius: 3 });
+    bus.emit('groundTell', { ownerId: 5, kind: 'landing', a: v3(0, 0, 13), radius: 3.5, duration: flight + 0.15, dangerStart: flight, startTime: 0.7, tellId, litEvent: true });
+    return { bus, see };
+  };
+  const land = (bus: EventBus<GameEvents>) => { bus.emit('groundTellLit', { ownerId: 5, tellId }); bus.emit('groundTellEnd', { ownerId: 5, tellId }); };
+  const fades = (see: (a: CharacterView) => number, a: CharacterView) => { let n = 0; while (see(a) && n < 180) n++; return n / 60; };
+  for (const [who, flight] of [['the berserker', 0.55], ['the Bandit King', 0.6]] as const) for (const fps of [60, 30]) it(`${who} at ${fps} frames a second: the mark is there on every frame of his leap, and gone soon after he is down`, () => {
+    const { bus, see } = chop(flight, 1 / fps); let n = 0; for (let t = 0; t < flight; t += 1 / fps) { expect(see(at(20 - 7 * t / flight, undefined, 2)), `${t.toFixed(2)} s in the air`).toBe(1); n++; } expect(n / fps).toBeGreaterThanOrEqual(flight - 1e-6);
+    land(bus); expect(fades(see, at(13))).toBeLessThan(END_FADE + 0.05);
+  });
+  it('held back by hit-stop it waits for the landing itself, not for a clock; but never for ever', () => { let { bus, see } = chop(0.55); for (let i = 0; i < 54; i++) expect(see(at(14, undefined, 1))).toBe(1); land(bus); expect(fades(see, at(13))).toBeLessThan(END_FADE + 0.05); ({ bus, see } = chop(0.55)); const n = fades(see, at(14, undefined, 1)); expect(n).toBeGreaterThan(1); expect(n).toBeLessThan(0.55 + 0.5 + END_FADE + 0.05); }); // (its landing never comes: half a second past its time)
+  it('called off in the air it goes at once; another leap of his, or another man\'s, does not end it; his death does', () => {
+    let { bus, see } = chop(0.55); see(at(18, undefined, 1)); bus.emit('groundTellCancel', { ownerId: 5, tellId: 8 }); bus.emit('groundTellEnd', { ownerId: 6, tellId }); for (let i = 0; i < 14; i++) expect(see(at(17, undefined, 1))).toBe(1);
+    bus.emit('groundTellCancel', { ownerId: 5, tellId }); expect(fades(see, at(17))).toBeLessThan(END_FADE + 0.05); ({ bus, see } = chop(0.55)); see(at(18)); expect(see({ ...at(17), hp: 0 } as CharacterView)).toBe(0);
+  });
+  it('as he leaps into view it steps aside for the man himself', () => { const { see } = chop(0.55); expect(see(at(18, undefined, 1))).toBe(1); expect(see(at(-8, undefined, 1))).toBe(0); });
+  it('the Hollow Ronin\'s dash (told as a rush, run as a thrust) keeps its mark to its end as well', () => {
+    const { tells, tell } = setup(), see = (anim: string, telegraph?: CharacterView['telegraph']) => { tells.update(1 / 60, [player, { ...enemy(5, v3(0, 0, 20), telegraph), anim } as CharacterView]); tells.layout(W, H, cam, player); return tells.shown; };
+    tell(5, v3(0, 0, 20), 'rush', 0.5); for (let i = 0; i < 30; i++) see('windup', 'rush'); for (let i = 0; i < 14; i++) expect(see('thrust')).toBe(1); let n = 0; while (see('recover') && n < 60) n++; expect(n / 60).toBeLessThan(END_FADE + 0.05);
+  });
 });
