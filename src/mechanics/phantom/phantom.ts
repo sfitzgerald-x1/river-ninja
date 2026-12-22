@@ -17,7 +17,7 @@
 //
 // While its presence is below PHANTOM.hittablePresence (late vanish, gone, early tell) alive() is FALSE: hits, separation,
 // soft / lock targeting and squad pruning all skip it; bounds() stays where its body is (or will be).
-import { EMBEDDED_S } from '../../core/barredGates';
+import { OUT_S } from '../../core/barredGates';
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, SimContext } from '../../core/contract';
 import { ACTIVATION, FIXED_DT } from '../../core/contract';
@@ -714,7 +714,7 @@ export class PhantomActor implements EnemyActor {
   /** (`ambush.armAfter`) THE ONE RULE of what holds the road trigger back: an authored spawn of one of the listed groups
    *  that is still in the sim with HP, neither retired nor gone — hidden, asleep or phased out alike (so hp(), never
    *  alive()) — and, when this group has a `leash`, has its feet inside that box: one knocked out of the court alive does
-   *  not count. A runtime reinforcement has no authored spawn. One stuck inside a wall for EMBEDDED_S stops counting, as
+   *  not count. A runtime reinforcement has no authored spawn. One stuck inside a wall for OUT_S stops counting, as
    *  for the barred gate: it can neither die nor leave, and a hidden group must never be left unable to rise. */
   private prerequisiteLives(ctx: SimContext): boolean {
     const after = this.ambush?.armAfter;
@@ -723,7 +723,7 @@ export class PhantomActor implements EnemyActor {
     const listed = new Set<number>();
     for (const e of ctx.level.spawns.enemies) if (e.groupId !== undefined && after.includes(e.groupId)) listed.add(e.id);
     const holding = ctx.actors.filter(
-      (a) => listed.has(a.id) && a.faction === 'enemy' && a.hp() > 0 && !(a as { retired?: boolean }).retired && !a.gone?.() && (!court || inBoxXZ(court, a.pos)) && !embeddedFor(ctx, a, EMBEDDED_S), // (filter: every member's clock runs)
+      (a) => listed.has(a.id) && a.faction === 'enemy' && a.hp() > 0 && !(a as { retired?: boolean }).retired && !a.gone?.() && (!court || inBoxXZ(court, a.pos)) && !embeddedFor(ctx, a, OUT_S), // (filter: every member's clock runs)
     );
     return holding.length > 0;
   }

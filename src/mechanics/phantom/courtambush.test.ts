@@ -2,7 +2,7 @@
 // the white assassins' road trigger is dead while any authored member of the listed groups lives, and the group is tied to
 // its court's rectangle instead of to distances from its trigger and its posts.
 import { afterEach, describe, expect, it } from 'vitest';
-import { BarredGates, EMBEDDED_S } from '../../core/barredGates';
+import { BarredGates, OUT_S } from '../../core/barredGates';
 import type { EnemySpawn, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
@@ -420,7 +420,7 @@ describe('armAfter with a leash: a red counts only while its feet are in the cou
     expect(cues(w)).toBe(1);
   });
 
-  it(`a red stuck inside a wall of the court stops holding them after ${EMBEDDED_S} s`, () => {
+  it(`a red stuck inside a wall of the court stops holding them after ${OUT_S} s`, () => {
     const s = [...trio(both), red(131, 30, 0)];
     const w = setup(s, at(0, 0, -5), court(s, s, { solids: [solid(box3(28, 0, -2, 32, 5, 2))] }));
     const r = by(w, 131);
@@ -433,8 +433,8 @@ describe('armAfter with a leash: a red counts only while its feet are in the cou
     }
     console.log(`[court] a walled-in red: they rose ${t.toFixed(2)} s after he stood in the trigger`);
     expect(r.hp()).toBeGreaterThan(0);
-    expect(t).toBeGreaterThanOrEqual(EMBEDDED_S);
-    expect(t).toBeLessThan(EMBEDDED_S + 0.1);
+    expect(t).toBeGreaterThanOrEqual(OUT_S);
+    expect(t).toBeLessThan(OUT_S + 0.1);
   });
 
   it('THE GATE: a red knocked over the wall alive — the whites rise within a second, the gate stays shut until they are down, then opens', () => {
