@@ -9,6 +9,7 @@ import type { Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
 import { Input, emptyInput } from '../core/input';
+import { BarredGates } from '../core/barredGates';
 import { GateController } from '../core/gates';
 import { Loop } from '../core/loop';
 import { Sim } from '../core/sim';
@@ -89,6 +90,9 @@ if (NEW_RUN) {
   history.replaceState(null, '', `${location.pathname}${q.toString() ? `?${q}` : ''}${location.hash}`);
 }
 const saved: RunSave | null = NEW_RUN ? null : store.load();
+// barred gates (Level.barredGates): bars solid from here, so a resume pose is never validated inside one; the saved run's
+// lifted gates start open. Null on a level without any: nothing below runs.
+const barred = level.barredGates?.length ? new BarredGates(sim, { opened: saved?.opened }) : null;
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
 const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
 const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
@@ -122,12 +126,14 @@ if (saved) {
 const camSeg = { from: cam.target, to: { x: 0, y: 0, z: 0 } };
 const gates = new GateController(sim, {
   swing: true,
+  ...(barred ? { extraSolids: () => barred.solids() } : {}),
   camera: () => {
     camSeg.from = cam.target;
     cam.idealEye(camSeg.to);
     return camSeg;
   },
 });
+barred?.composeWith(() => gates.refresh()); // one owner of the dynamic-solid list
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
@@ -386,6 +392,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
       const pt = resumePoint(level, shrineTracker.last, runSpawn);
       if (pt.name) toast(pt.name);
     }
+    if (saved) barred?.restore(); // behind the boot veil: gates opened at this load are drawn already open
     runLive = true;
     if (store.role === 'reader') readerNotice(store.readerReason);
     hideBootVeil();
@@ -418,6 +425,7 @@ sim.events.on('abilityUnlocked', (e) => {
   granted.add(e.id);
   saveDue = true;
 });
+sim.events.on('barredGate', () => (saveDue = true)); // a lifted gate stays open after a death or a reload
 sim.events.on('playerDied', () => (saveDue = true)); // after the RunTracker counted it (it subscribed first)
 
 function buildSave(): RunSave {
@@ -440,6 +448,7 @@ function buildSave(): RunSave {
     killed: persistableKilled(killedIds, groups, fights.beaten),
     counted: r.counted,
     spent: [...spentIds].sort((a, b) => a - b),
+    ...(barred ? { opened: barred.openedIds() } : {}),
     savedAt: 0,
     shape: levelShape(level),
   };
@@ -702,6 +711,7 @@ const loop = new Loop({
     stepShrines(); // village shrines: the resume point
     if (run.takeResume()) resumeAfterDeath(si);
     gates.step();
+    barred?.step(); // after the resume, so it judges the roster as it now stands
     if (saveDue) {
       saveDue = false;
       writeSave();
