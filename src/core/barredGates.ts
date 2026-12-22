@@ -13,10 +13,12 @@
 // time WITHOUT A BREAK in one of these (`lost`; every case logs a warning naming gate and member):
 //   - FALLEN, for OUT_S: no ground under it (more than FALLEN_M beneath the terrain at its own spot, or no position at all).
 //     A member standing at the bottom of a moat or a pit has not fallen: whites follow him down there;
-//   - AWAY, for AWAY_S: outside the footprint (a deck or a doorway up to EDGE_M out, open to the court, still belongs) WHILE THE PLAYER IS ALIVE INSIDE IT, at any height. He can't lead the last one
-//     out and have the gate lift behind him: the clock starts afresh when he leaves. A real hit it took or dealt holds it
-//     back for FIGHT_S; an attack that reaches nobody doesn't (an archer knocked over the wall would shoot at him for ever).
-//     After AWAY_MAX_S out there without a break, with him inside, it is let go whatever it has hit;
+//   - AWAY, for AWAY_S: outside the footprint (a deck or a doorway up to EDGE_M out, open to the court, still belongs), WITH NO
+//     WAY BACK IN (`canWalkIn`), while the player is alive inside it, at any height. WHOEVER IS ALIVE AND CAN WALK TO THE
+//     COURT'S OWN FLOOR HOLDS ITS GATES, however far away he is, however still he stands and however long: luring them out and
+//     slipping back in wins nothing. The clock starts afresh when the player leaves. An attack it began, or a hit it took or
+//     dealt, holds it back for FIGHT_S; after AWAY_MAX_S out there without a break it is let go, fighting or not (an archer
+//     nobody can reach would shoot at him for ever);
 //   - OUT OF REACH, for OUT_S: in the floor band but off the court's reachable floor (`courtFloor`, a flood fill of slopes,
 //     steps and easy hops, made once at load), or stuck with its mid-body inside a solid; never within FIGHT_S of an attack
 //     it began or a hit it took or dealt.
@@ -31,13 +33,19 @@
 //     STALL_MAX_S after the first call the gate opens on those he can't walk to, whatever they have hit.
 //     The clocks pause while he is dead or outside the court, and restart when he respawns. The last one also pauses while a
 //     counted member is WITHDRAWN for want of a place to reach him: resting where they can't come never opens a gate.
+//     Nor does it open while one outside can walk in, or one inside can walk to him.
+//
+// WHO CAN WALK IN: the ground WALK_M around the courts is searched ONCE, at the load, with every bar down (`WalkAreas`). In play
+// the areas on the two sides of each gate that is not barred just now are joined, whichever court it belongs to, and nothing is
+// searched. One in the air flies back; one stuck in a solid can't; one beyond the searched ground simply counts.
+// (The doors and seals of the boss arenas, `gates.ts`, are left out on purpose: the joining knows nothing of them.)
+//
+// THE GATES OF ONE COURT (the same box and groups: `mates`) LIFT ON THE SAME STEP: as soon as one is due, all are.
 //
 // A WAY IN THAT SHUTS BEHIND HIM (`shutsBehind`) stands open at first: `shut` says whether its bars are solid, `open` still
 // means lifted for good. It shuts once he is well inside with every counted member in the court, opens again when he is shut
-// out or comes back from a death, and lifts on the same step as the other gates of its court (`mates`). Who counts is the
-// rule above with one thing added, because its members can walk out through it: while it stands open, one outside who has a way
-// on foot back to it (`canWalkIn`) is not AWAY, however long he takes, and the watchdog doesn't open on him either. Luring them
-// out and slipping back in wins nothing; only one who can't get back is let go after AWAY_S.
+// out or comes back from a death, and lifts with the other gates of its court. Who counts is the rule above: while it stands open
+// it is one more gate that is not barred.
 //
 // Bars are `slideTop` (nobody stands on one; a drawbridge's `bar` boxes are its raised deck, so it carries the flag exactly
 // while raised) and tagged 'gate' with no `group`: the player's stuck-recovery never crosses one, and no fort claims it.
@@ -47,6 +55,7 @@ import { emptyInput } from './input';
 import type { Box3, Vec3 } from './math';
 import type { PhysicsWorld } from './physics';
 import type { Sim } from './sim';
+import { FLOOR_SLACK, Joined, STEP, WALK_M, WalkAreas, WAYS_HOP } from './walkAreas';
 
 /** Seconds in a row without a counted member before a gate lifts. */
 export const LIFT_CLEAR_S = 1;
@@ -55,9 +64,9 @@ export const OUT_S = 5;
 /** m outside the court's footprint where a member still counts as in it, if nothing solid stands between him and its edge: a
  *  wall-walk's deck, a doorway, a stair's foot. One thrown over the wall and pressed against its far side is outside. */
 export const EDGE_M = 3;
-/** Seconds in a row a living member must be outside the court's footprint before it stops counting. */
+/** Seconds in a row a living member who can't walk in must be outside the court's footprint before it stops counting. */
 export const AWAY_S = 30;
-/** The same, whatever it has hit from out there. */
+/** The same, fighting or not. */
 export const AWAY_MAX_S = 90;
 /** m beneath the terrain at its own spot: it has fallen through the world. */
 export const FALLEN_M = 3;
@@ -91,8 +100,6 @@ export const SHUT_TIME_S = 0.9;
 export const OUTSIDE_S = 1;
 /** A `quiet` court is alerted after this long without a kill, however he moves. */
 export const QUIET_KILL_S = 240;
-/** m around a way in, in which the ways on foot back to it are known (farther out: `canWalkIn`). */
-const WAY_IN_M = 40;
 /** Feet this close to the floor (m) are on the ground, for a gate that shuts behind him. */
 const GROUNDED = 0.15;
 /** Actor ids from here up are runtime actors (Sim.nextId): never counted. */
@@ -104,17 +111,18 @@ const EPS = 1e-9;
 const STUCK_MOVE = 0.5;
 /** A member's clock starts afresh when nobody has looked at it for this long (s). */
 const LOOK_GAP_S = 0.5;
-/** Reachable floor: grid (m), a walker's step, one easy hop (a dais, a crate), and the slack for a body between cells. */
+/** Reachable floor: grid (m), and one easy hop (a dais, a crate). */
 const CELL = 0.3;
-const STEP = 0.4;
 const HOP = 1.25;
-const FLOOR_SLACK = 0.6;
 /** `court.min.y` lies this far under the floor (contract). */
 const COURT_BELOW = 0.5;
 /** m under and over the floor band in which ways on foot are followed: down into a moat, up onto a wall-walk. */
 const WAYS_M = 12;
-/** m: one plain jump of the player's, on those ways (a low roof above a walk, a weapon rack). */
-const WAYS_HOP = 1.6;
+/** The two sides of a bar: where across its width, m from its face (a body fits there), and how much farther out for the first
+ *  footing (over the moat before a raised drawbridge). */
+const ACROSS = [1 / 6, 1 / 3, 1 / 2, 2 / 3, 5 / 6];
+const BESIDE_M = 0.35;
+const FOOTING_M = 8;
 
 export interface BarredGatesOptions {
   /** A saved run is being resumed: its lifted gates, open from construction. Unknown ids are ignored. Absent = a fresh run. */
@@ -143,11 +151,10 @@ interface Gate {
   outside: number | null;
   /** A way in, after a `reset`: `restore` tells the renderers that it stands open, however it was drawn before. */
   redraw: boolean;
-  /** A way in: the ways on foot around it while it stands open (`survey`). */
-  around?: CourtFloor;
-  /** Per member outside with the player inside: since when he has been on one spot. */
-  stood: Map<number, { at: Vec3; since: number }>;
-  /** Every gate of its court, itself included, if one of them is a way in: they lift together. Else empty. */
+  /** Areas of `walks`: those on the court's own floor, and those on either side of the bars. */
+  home: readonly number[];
+  sides: readonly number[];
+  /** Every gate of its court, itself included: they lift together. Empty for an ordinary gate that is its court's only one. */
   mates: readonly Gate[];
   /** A `quiet` court: seconds he has been alive in it since the last kill, and the members then living. */
   sinceKill: number;
@@ -402,6 +409,9 @@ export class BarredGates {
   private last: number;
   private readonly warn: (message: string) => void;
   private readonly putBack: (enemyId: number, woken: boolean) => boolean;
+  /** The ground around the courts, every bar down (absent: only keepers' gates), and its areas joined through the open gates. */
+  private walks?: WalkAreas;
+  private joined = new Joined(0);
 
   constructor(
     private readonly sim: Sim,
@@ -423,7 +433,8 @@ export class BarredGates {
       swing: null,
       outside: null,
       redraw: false,
-      stood: new Map(),
+      home: [],
+      sides: [],
       mates: [],
       sinceKill: 0,
       living: Infinity,
@@ -443,14 +454,15 @@ export class BarredGates {
     }));
     for (const g of this.gates) {
       g.shut = startsShut(g);
-      const court = this.gates.filter((q) => sameCourt(q.def, g.def));
-      if (court.some((q) => q.def.shutsBehind)) g.mates = court;
+      // (keepers count by a rule of their own: their gate never lifts with one that lets its members go)
+      const court = this.gates.filter((q) => sameCourt(q.def, g.def) && !q.def.keepers === !g.def.keepers);
+      if (court.length > 1 || g.def.shutsBehind) g.mates = court;
     }
     // until composeWith(): the bars are the whole dynamic list (a resume pose is validated against them at boot)
     this.recompose = () => sim.physics.setDynamicSolids(this.bars.slice());
     if (!this.gates.length) return;
+    this.search();
     this.rebuild();
-    this.survey();
     // (a resumed level has its dead removed, so an empty court there is no fault)
     if (!opts.opened) for (const p of barredGateProblems(sim.level)) (opts.error ?? ((m: string) => console.error(m)))(p);
     sim.events.on('enemyTelegraph', (e) => {
@@ -529,17 +541,16 @@ export class BarredGates {
       g.redraw = !!g.def.shutsBehind;
       g.shut = startsShut(g);
       g.swing = g.outside = null;
-      if (g.mates.length) g.ways = undefined;
+      if (g.mates.some((q) => q.def.shutsBehind)) g.ways = undefined; // (an ordinary court's bars stand as they did)
       g.clearSince = null;
       g.holders = null; // (nobody has been counted yet)
       g.stall = g.idle = g.called = g.sinceAlert = g.sinceKill = 0;
       g.lowHp = g.living = Infinity;
-      for (const m of [g.lost, g.away, g.stood, g.still, g.back, g.released]) m.clear();
+      for (const m of [g.lost, g.away, g.still, g.back, g.released]) m.clear();
     }
     this.struck.clear();
     this.attacked.clear();
     this.rebuild();
-    this.survey();
     return shut.sort((a, b) => a - b);
   }
 
@@ -575,8 +586,8 @@ export class BarredGates {
       if (g.shut) this.lockedOut(g, now);
       else this.shutting(g, now);
     }
-    // a court with a way in lifts as one, after all its gates have counted: with the first one's bars gone, a member behind
-    // them would be open to the court again and hold the second
+    // a court lifts as one, after all its gates have counted: with the first one's bars gone, a member behind them could walk in
+    // again and hold the second
     const due = new Set<Gate>();
     const lift = (g: Gate) => {
       if (!g.mates.length) this.lift(g);
@@ -682,18 +693,12 @@ export class BarredGates {
   private lost(g: Gate, a: Actor): string | null {
     const now = this.sim.time;
     const { x, y, z } = a.pos;
-    const { min, max } = g.def.court;
-    const over = (p: Vec3, m = 0) => p.x >= min.x - m && p.x <= max.x + m && p.z >= min.z - m && p.z <= max.z + m;
-    const inside = over(a.pos) || (over(a.pos, EDGE_M) && this.openToCourt(g, a));
+    const inside = this.inCourt(g, a);
     const him = this.sim.player;
     const since = (m: Map<number, number>) => now - (m.get(a.id) ?? -Infinity);
-    const struck = since(this.struck) < FIGHT_S - EPS;
-    const fighting = struck || since(this.attacked) < FIGHT_S - EPS;
+    const fighting = since(this.struck) < FIGHT_S - EPS || since(this.attacked) < FIGHT_S - EPS;
     const withdrawn = !!(a as Alertable).withdrawn?.(); // (no body, only the place it is kept at)
-    const away = !withdrawn && Number.isFinite(x + y + z) && !inside && !!him?.alive() && over(him.pos);
-    const spot = g.stood.get(a.id);
-    if (!away) g.stood.delete(a.id);
-    else if (!spot || Math.hypot(x - spot.at.x, z - spot.at.z) > STUCK_MOVE) g.stood.set(a.id, { at: { x, y, z }, since: now });
+    const away = !withdrawn && Number.isFinite(x + y + z) && !inside && !!him?.alive() && inXZ(him.pos, g.def.court);
     if (!away) g.away.delete(a.id);
     else if (!g.away.has(a.id)) g.away.set(a.id, now);
     else if (now - g.away.get(a.id)! >= AWAY_S - EPS && this.canWalkIn(g, a)) {
@@ -705,7 +710,7 @@ export class BarredGates {
     if (!Number.isFinite(x + y + z) || y < this.sim.physics.terrainHeight(x, z) - FALLEN_M) why = 'fallen out of the world';
     else if (withdrawn) why = null;
     else if (!inside) {
-      if (!struck && away) why = 'outside the court';
+      if (!fighting && away) why = 'outside the court';
       need = AWAY_S;
     } else if (!fighting && !this.sim.physics.isFree(midBody(a))) why = 'stuck inside a wall';
     else if (!fighting && inBox(a.pos, g.def.court) && !g.floor(a.pos).size && !this.ways(g)(a.pos).size) why = 'off the reachable floor';
@@ -788,6 +793,13 @@ export class BarredGates {
     return this.sim.physics.isFree({ min: { x: b.min.x, y: a.pos.y - HOVER_M, z: b.min.z }, max: { x: b.max.x, y: a.pos.y - 0.02, z: b.max.z } });
   }
 
+  /** Over the court's footprint, or just past its edge and open to it. */
+  private inCourt(g: Gate, a: Actor): boolean {
+    const { min, max } = g.def.court;
+    const { x, z } = a.pos;
+    return inXZ(a.pos, g.def.court) || (x >= min.x - EDGE_M && x <= max.x + EDGE_M && z >= min.z - EDGE_M && z <= max.z + EDGE_M && this.openToCourt(g, a));
+  }
+
   /** Is there nothing solid (a wall, the gate's own bars) between this body and the nearest edge of its court? One free line, at
    *  the middle of the body or at its head, is enough: a battlement he looks over is no wall. */
   private openToCourt(g: Gate, a: Actor): boolean {
@@ -836,7 +848,7 @@ export class BarredGates {
     }
     if (g.idle < STALL_OPEN_S - EPS && g.called < STALL_MAX_S - EPS) return false;
     // (up on a prop: wait until he is back on the floor)
-    return g.floor(p.pos).size > 0 && this.ways(g)(p.pos).size > 0 && !holders.some((a) => this.onHisFloor(g, a) || this.canWalkIn(g, a));
+    return g.floor(p.pos).size > 0 && this.ways(g)(p.pos).size > 0 && !holders.some((a) => this.onHisFloor(g, a) || (this.inCourt(g, a) ? this.canWalkToHim(a, p) : this.canWalkIn(g, a)));
   }
 
   /** Is there a way on foot between the player and this member: over the court's floor, down into its moat, up onto its walks,
@@ -860,32 +872,66 @@ export class BarredGates {
     ));
   }
 
-  /** While the way in of this gate's court stands open: can a member outside walk back to it (one in the air can fly)? Farther out
-   *  than WAY_IN_M nothing is searched: he counts as long as he has moved within AWAY_S. */
+  /** Can a member outside the court get back to its own floor, through the gates that are not barred now? One in the air flies;
+   *  beyond the searched ground nobody asks how. */
   private canWalkIn(g: Gate, a: Actor): boolean {
-    const way = g.mates.find((q) => q.def.shutsBehind);
-    if (!way?.around || way.open || way.shut) return false;
-    if (!this.sim.physics.isFree(midBody(a))) return false; // (stuck in a wall)
-    if (this.hovers(a)) return true;
-    if (Math.max(Math.abs(a.pos.x - way.pos.x), Math.abs(a.pos.z - way.pos.z)) > WAY_IN_M - 1) return this.sim.time - (g.stood.get(a.id)?.since ?? -Infinity) < AWAY_S - EPS;
-    const home = way.around(this.doorstep(way));
-    return [...way.around(a.pos)].some((k) => home.has(k));
+    if (!this.walks || !this.sim.physics.isFree(midBody(a))) return false; // (stuck in a wall)
+    return this.hovers(a) || !this.walks.covers(a.pos) || this.connected(this.walks.at(a.pos), g.home);
   }
 
-  /** The floor in the middle of a gateway. */
-  private doorstep(g: Gate): Vec3 {
-    const { x, y, z } = g.pos;
-    return { x, y: this.sim.physics.groundHeight(x, z, y).y, z };
+  /** The same for a member inside: to the player. (Asked for the court's floor, a closed-off cell at floor height would do, and so
+   *  would hanging in the air over the court: neither may hold off the watchdog.) */
+  private canWalkToHim(a: Actor, him: Actor): boolean {
+    return !!this.walks && this.connected(this.walks.at(a.pos), this.walks.at(him.pos));
   }
 
-  /** The ways on foot around every way in, with it open and the other gates barred: at a load and after a death, never in play
-   *  (≈ 0.1 s each). They are only asked while it stands open, so they hold for the whole run. */
-  private survey(): void {
-    for (const g of this.gates) {
-      if (!g.def.shutsBehind || g.open || g.around) continue;
-      const { x, y, z } = this.doorstep(g);
-      g.around = courtFloor(this.sim.physics, { min: { x: x - WAY_IN_M, y: y - WAYS_M, z: z - WAY_IN_M }, max: { x: x + WAY_IN_M, y: y + WAYS_M, z: z + WAY_IN_M } }, y, WAYS_HOP);
+  private connected(from: readonly number[], to: readonly number[]): boolean {
+    return from.some((k) => to.some((q) => this.joined.of(k) === this.joined.of(q)));
+  }
+
+  /** The one search of the ground (`WalkAreas`), with every bar down, a way in's too. `rebuild` then sets the bars as they are. */
+  private search(): void {
+    const courts = this.gates.filter((g) => !g.def.keepers);
+    if (!courts.length) return;
+    this.sim.physics.setDynamicSolids(this.gates.flatMap((g) => g.solids));
+    const walks = new WalkAreas(this.sim.physics, courts.map(({ def: { court: { min, max } } }) => ({
+      min: { x: min.x - WALK_M, y: min.y - WAYS_M, z: min.z - WALK_M },
+      max: { x: max.x + WALK_M, y: max.y + WAYS_M, z: max.z + WALK_M },
+    })));
+    this.walks = walks;
+    for (const g of courts) {
+      const { min, max } = g.def.court;
+      const floorY = min.y + COURT_BELOW;
+      g.home = walks.inside({ min: { ...min, y: floorY - STEP }, max: { ...max, y: floorY + STEP } });
     }
+    for (const g of this.gates) g.sides = this.besideBars(g, walks); // (a keepers' gate is a way through as well)
+  }
+
+  /** The areas on either side of a gate's bars: right beside them, or at the first footing farther out with
+   *  nothing solid before it. */
+  private besideBars(g: Gate, walks: WalkAreas): number[] {
+    const ph = this.sim.physics;
+    const out = new Set<number>();
+    for (const { min, max } of g.def.bar) {
+      const through = max.x - min.x < max.z - min.z ? 'x' : 'z';
+      const across = through === 'x' ? 'z' : 'x';
+      for (const side of [-1, 1])
+        for (const f of ACROSS) {
+          const from = { x: 0, y: min.y + 1, z: 0 };
+          from[across] = min[across] + (max[across] - min[across]) * f;
+          from[through] = side < 0 ? min[through] - BESIDE_M : max[through] + BESIDE_M;
+          for (let d = 0; d <= FOOTING_M; d += CELL) {
+            const p = { ...from };
+            p[through] += side * d;
+            if (d > 0 && !ph.lineOfSight(from, p)) break; // (a wall: what lies behind it is not this gate's)
+            p.y = ph.groundHeight(p.x, p.z, min.y + WAYS_HOP).y;
+            const at = Math.abs(p.y - min.y) <= WAYS_HOP ? walks.at(p) : []; // (a moat's floor is no footing)
+            for (const k of at) out.add(k);
+            if (at.length) break;
+          }
+        }
+    }
+    return [...out];
   }
 
   private lift(g: Gate): void {
@@ -908,6 +954,8 @@ export class BarredGates {
 
   private rebuild(): void {
     this.bars = this.gates.filter((g) => g.shut).flatMap((g) => g.solids);
+    this.joined = new Joined(this.walks?.count ?? 0);
+    for (const g of this.gates) if (!g.shut) for (const k of g.sides) this.joined.join(k, g.sides[0]);
     this.recompose();
   }
 }

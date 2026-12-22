@@ -75,3 +75,54 @@ describe('two gates of one court (palace, seed 1)', () => {
     expect([...when.values()].every((x) => x < 40) && when.size === court.length, times).toBe(true);
   });
 });
+
+describe('a red of the garden who has lost his way (the lead\u2019s bench: 19 of 60 runs)', () => {
+  it('alive at the west end of the Arrow Walk, behind the garden\u2019s wall, with the way back open: he holds the gate until he is dead', { timeout: 1_800_000 }, () => {
+    const L = structuredClone(BUILT) as Level;
+    const garden = ALL.find((g) => g.id === 4)!, [m, other] = [...memberIds(L, garden)];
+    L.spawns.player = { ...L.spawns.enemies.find((e) => e.id === other)!.pos };
+    const sim = new Sim(L, { activation: true });
+    const player = components.createPlayer(sim, L), home = { ...player.pos };
+    const said: string[] = [];
+    const gates = new BarredGates(sim, { opened: [1, 2, 3, 11, 12, 13], warn: (t) => said.push(t), error: () => undefined }); // (the way he came)
+    components.spawnSome(sim, L, L.spawns.enemies.filter((e) => e.id === m));
+    const at = { x: -27.5, y: sim.physics.groundHeight(-27.5, 827.6, 72).y + 0.01, z: 827.6 };
+    const a = sim.actors.find((q) => q.id === m) as Actor;
+    const run = (seconds: number, pin: boolean) => {
+      for (let i = 0; i < Math.round(seconds / FIXED_DT); i++) {
+        player.restore?.(sim.step(emptyInput(), FIXED_DT));
+        Object.assign(player.pos, home);
+        if (pin) { Object.assign(a.pos, at); Object.assign(a.vel, { x: 0, y: 0, z: 0 }); }
+        gates.step();
+      }
+    };
+    run(100, true);
+    console.log(`[lost] enemy ${m} at ${show(at)}, outside the box: ${at.x < garden.court.min.x || at.x > garden.court.max.x || at.z < garden.court.min.z || at.z > garden.court.max.z}; gate 4 ${gates.isOpen(4) ? 'OPEN' : 'shut'} after 100 s; said: ${said.join(' / ').slice(0, 300)}`);
+    expect([gates.isOpen(4), gates.isOpen(14)]).toEqual([false, false]);
+    a.receiveHit({ attackerId: player.id, kind: 'heavy', damage: 9999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...a.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT));
+    expect(a.hp()).toBe(0);
+    run(2, false);
+    expect([gates.isOpen(4), gates.isOpen(14)]).toEqual([true, true]);
+  });
+});
+
+describe('the ways on foot between the palace\u2019s courts, searched once at the load', () => {
+  type Inside = { gates: { def: BarredGate; home: readonly number[]; sides: readonly number[]; open: boolean; shut: boolean }[]; joined: { of(k: number): number }; rebuild(): void; search(): void };
+  it('with every bar down no court is open to another; with all lifted each is joined to the next; and how long the search takes', { timeout: 1_800_000 }, () => {
+    const sim = new Sim(structuredClone(BUILT) as Level);
+    const b = new BarredGates(sim, { warn: () => undefined, error: () => undefined }) as unknown as Inside;
+    const took = [0, 1, 2].map(() => { const t = performance.now(); b.search(); return performance.now() - t; });
+    b.rebuild();
+    const courts = b.gates.filter((g, i) => !g.def.keepers && b.gates.findIndex((o) => same(o.def, g.def)) === i);
+    const meet = (x: readonly number[], y: readonly number[]) => x.some((k) => y.some((q) => b.joined.of(k) === b.joined.of(q)));
+    const pairs = () => courts.flatMap((x, i) => courts.slice(i + 1).filter((y) => meet(x.home, y.home)).map((y) => `${x.def.id}-${y.def.id}`));
+    const shut = pairs();
+    const both = b.gates.map((g) => `${g.def.id}: ${new Set(g.sides.map((k) => b.joined.of(k))).size}`);
+    for (const g of b.gates) { g.open = true; g.shut = false; }
+    b.rebuild();
+    const open = pairs();
+    console.log(`[ways] search ${took.map((t) => t.toFixed(0)).join(', ')} ms; courts ${courts.map((g) => `${g.def.id} (${g.home.length} areas)`).join(', ')}; joined with every bar down: ${shut.join(', ') || 'none'}; areas beside each gate: ${both.join(', ')}; joined with all lifted: ${open.join(', ')}`);
+    expect(b.gates.filter((g) => new Set(g.sides).size < 2).map((g) => g.def.id), 'a gate that joins nothing').toEqual([]);
+    expect(open.length, 'every pair of courts').toBe((courts.length * (courts.length - 1)) / 2);
+  });
+});

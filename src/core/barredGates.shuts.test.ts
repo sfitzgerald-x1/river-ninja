@@ -308,7 +308,7 @@ describe('members outside the court', () => {
     expect(r.moves).toEqual(['21 shutting', '21 shut']);
   });
 
-  it('one in the air holds it just the same; so does one farther out than 40 m, as long as he keeps moving', { timeout: 60_000 }, () => {
+  it('one in the air holds it just the same; so does one far out, whether he moves or stands still', { timeout: 60_000 }, () => {
     const up = rig();
     up.a.life = 0;
     up.b.pos = { x: -3, y: 4, z: -26 };
@@ -324,22 +324,19 @@ describe('members outside the court', () => {
       far.b.pos.x = k % 2 ? 0 : 3;
     }
     expect([far.lifts, far.moves]).toEqual([[], []]);
-    far.run(2 * AWAY_S + LIFT_CLEAR_S + 0.3); // (and one who stands still out there is let go)
-    expect(far.lifts).toHaveLength(2);
+    far.run(2 * AWAY_S + LIFT_CLEAR_S + 0.3); // (standing still)
+    expect([far.lifts, far.moves]).toEqual([[], []]);
   });
 
-  it('the ways on foot are worked out at the load and after a death, never in play', () => {
+  it('the ways on foot are worked out at the load only, never in play nor after a death', () => {
     const r = rig();
     const asked = vi.spyOn(r.sim.physics, 'querySolids');
     r.a.pos = { x: -3, y: 0, z: -26 };
     r.b.pos = { ...FAR_OUT };
     r.player.pos = { ...INSIDE };
-    let most = 0;
-    r.run(AWAY_S + 3, () => {
-      most = Math.max(most, asked.mock.calls.length);
-      asked.mockClear();
-    });
-    expect(most).toBeLessThan(500); // (one flood asks tens of thousands of times)
+    r.run(AWAY_S + 3);
+    die(r);
+    expect(asked).not.toHaveBeenCalled();
   });
 
   it('one stuck in the wall outside is no trap either', () => {
