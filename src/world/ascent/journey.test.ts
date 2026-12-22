@@ -3,6 +3,8 @@
 // CLOSED court, the court walled with its gate shut, the level marked a preview, the checkpoints in route order; and the
 // REAL player driven from the start to A2's shut gate (my route to the pond crossing's end, the journey coder's leg 2
 // route with its long jump over the cliff road's gap).
+import { SAKURA_MAZE_ON } from '../journey/sakuraMaze';
+import { throughSakura } from '../journey/sakuraRoute.testkit';
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -62,7 +64,7 @@ describe('the thin journey (preview)', () => {
       expect(l.checkpoints.map((c) => c.id)).toEqual(l.checkpoints.map((_, i) => i + 1));
       const k = l.checkpoints.findIndex((c) => c.pos.z >= JOURNEY_CUT);
       expect(l.checkpoints.slice(0, k).every((c) => c.pos.z < JOURNEY_CUT)).toBe(true);
-      expect(l.checkpoints.filter((c) => c.shrine).map((c) => c.name)).toEqual(['Sakura shrine', 'Fort shrine', 'Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine', 'Village shrine', 'Temple walk shrine']);
+      expect(l.checkpoints.filter((c) => c.shrine).map((c) => c.name)).toEqual(['Sakura shrine', ...(SAKURA_MAZE_ON.on ? ['Half-way shrine'] : []), 'Fort shrine', 'Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine', 'Village shrine', 'Temple walk shrine']);
       console.log(`journey seed ${seed}: ${l.solids.length} solids, ${l.decor.length} decor, ${l.spawns.enemies.length} enemies; checkpoints ${l.checkpoints.map((c) => `${c.id}${c.shrine ? `:${c.name}` : ''}`).join(' ')}`);
     });
 
@@ -75,7 +77,7 @@ describe('the thin journey (preview)', () => {
     sim.add(player);
     // my route to the pond crossing's end (the ascent's, which the journey keeps exactly there)
     const end = ASCENT_ROUTE.findIndex((q) => q.z >= JOURNEY_CUT - 0.6);
-    const mine = ASCENT_ROUTE.slice(0, end < 0 ? ASCENT_ROUTE.length : end);
+    const mine = throughSakura(ASCENT_ROUTE.slice(0, end < 0 ? ASCENT_ROUTE.length : end)); // (with the sakura maze on: along its trail)
     const r0 = driveRoute(sim, player, mine, { legTimeout: 30 });
     console.log(`journey drive, mine: ${r0.legs}/${mine.length - 1} legs, ${(r0.steps * FIXED_DT).toFixed(0)} s, failure ${r0.failure}`);
     expect(r0.failure).toBeNull();

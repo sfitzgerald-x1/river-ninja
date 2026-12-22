@@ -3,6 +3,7 @@
 // its solids numbered by `applyLeg` from above every solid built before it — so a later late structure may follow it, but
 // nothing built BEFORE the late phase may hold a greater id.
 import type { Level, Solid } from '../../core/contract';
+import { afterLate } from '../ascent/afterLate';
 import { JOURNEY_PARTS } from '../ascent/journey';
 
 type LateOf = { late?: { structures: { applied?: { solids: [number, number] } } }[] };
@@ -28,7 +29,8 @@ export function lateBlockProblems(level: Level, mine: readonly Solid[]): string[
     }
   const ranges = lateRanges(level);
   if (!ranges.some(([a, b]) => ids[0] >= a && ids[ids.length - 1] < b)) out.push(`ids ${ids[0]} … ${ids[ids.length - 1]} lie in no recorded late range (${ranges.map(([a, b]) => `${a} … ${b - 1}`).join(', ') || 'none'})`);
-  const before = level.solids.filter((s) => !ranges.some(([a, b]) => s.id >= a && s.id < b) && s.id > ids[0]);
+  // (the stones that come after everything are listed by id: ascent/afterLate.ts)
+  const before = level.solids.filter((s) => !ranges.some(([a, b]) => s.id >= a && s.id < b) && s.id > ids[0] && !afterLate(level).has(s.id));
   if (before.length) out.push(`${before.length} solid(s) built before the late phase hold a greater id than ${ids[0]}: ${before.slice(0, 5).map((s) => `${s.id} ${s.tag ?? s.material}`).join(', ')}`);
   return out;
 }

@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { buildJourney } from '../ascent/journey';
+import { expectCaught, lateOwn, within, type LateOwn } from './latePieces.testkit';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail } from './sakuraMaze';
 
 const d2 = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -11,21 +12,30 @@ const mid = (s: Level['solids'][number]) => [(s.box.min.x + s.box.max.x) / 2, (s
 
 describe('the sakura maze', () => {
   const was = SAKURA_MAZE_ON.on;
-  let off: Level, on: Level;
+  let off: Level, on: Level, own: LateOwn;
   beforeAll(() => {
     SAKURA_MAZE_ON.on = false; off = buildJourney(1);
     SAKURA_MAZE_ON.on = true; on = buildJourney(1);
+    // (its own pieces by the ids it was given: the stretch, the palace, the village are built after it — latePieces.testkit.ts)
+    own = lateOwn(on, (q) => !!q.checks.fights?.some((f) => f.key.startsWith('SM-')), 'sakura-maze');
   }, 600_000);
   afterAll(() => { SAKURA_MAZE_ON.on = was; });
 
-  it('takes no id from anything already built', () => {
-    const now = new Map(on.solids.map((s) => [s.id, s]));
-    const gone = off.solids.filter((s) => !now.has(s.id));
+  it('takes no id from anything already built, moves nothing, and removes only what it says', () => {
+    // (it does not only add: old trees and loose rocks give way, so what is left must be the build without it, less those)
+    const back = (q: { id: number }) => (q.id >= own.solids[1] ? q.id - (own.solids[1] - own.solids[0]) : q.id);
+    const now = new Map(on.solids.filter((s) => !within(s, own.solids)).map((s) => [back(s), s]));
+    expect(now.size, 'an id used twice').toBe(on.solids.length - (own.solids[1] - own.solids[0]));
+    const gone = off.solids.filter((s) => !now.has(s.id)), had = new Set(off.solids.map((s) => s.id));
+    console.log(`SAKURA MAZE seed 1 removes: ${JSON.stringify(gone.reduce((m: Record<string, number>, s) => ({ ...m, [s.tag ?? s.material]: (m[s.tag ?? s.material] ?? 0) + 1 }), {}))}`);
     expect(gone.filter((s) => s.tag !== 'trunk')).toEqual([]);
+    expect([...now.keys()].filter((id) => !had.has(id)), 'a piece nobody planted').toEqual([]);
     for (const s of off.solids) if (now.has(s.id)) expect(now.get(s.id)!.box).toEqual(s.box);
     const foes = new Map(on.spawns.enemies.map((e) => [e.id, e]));
     for (const e of off.spawns.enemies) expect(foes.get(e.id)).toEqual(e);
   });
+
+  it('stands as planted: one of its trunks deleted, moved or made lower is caught', () => expectCaught(on, own));
 
   it('adds seven bandits in three groups, the keeper alone in the gate’s court', () => {
     const had = new Set(off.spawns.enemies.map((e) => e.id));
@@ -39,8 +49,7 @@ describe('the sakura maze', () => {
 
   it('keeps every trunk off the trail, and big ones off the insides of its bends', () => {
     const trail = sakuraTrail();
-    const had = new Set(off.solids.map((s) => s.id));
-    const trunks = on.solids.filter((s) => s.tag === 'trunk' && !had.has(s.id));
+    const trunks = on.solids.filter((s) => s.tag === 'trunk' && within(s, own.solids));
     const canes = on.decor.filter((d) => d.kind === 'bamboo').length - off.decor.filter((d) => d.kind === 'bamboo').length;
     console.log(`SAKURA MAZE seed 1: ${trunks.length} cherries, canes ${canes}, decor ${off.decor.length} -> ${on.decor.length}`);
     expect(trunks.length).toBeGreaterThan(150);

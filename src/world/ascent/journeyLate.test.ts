@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Level } from '../../core/contract';
 import type { LegStructures } from '../journey/types';
 import { STRETCH_OF } from '../stretch';
+import { afterLate } from './afterLate';
 
 const INJECT = vi.hoisted(() => ({ on: false }));
 vi.mock('../journey/leg4', async (orig) => {
@@ -45,7 +46,8 @@ const T = { timeout: 1_200_000 };
 // (the stretch's `replaced` record lists each by its job: the forest's slit boxes, shrine stone, fallen lantern; F5's
 // re-placed enemies) — those are left out of both builds' lists before they are compared
 const post = (l: Level, kind: 'solid' | 'zone' | 'decor' | 'enemy') => new Set((STRETCH_OF.get(l)?.replaced ?? []).filter((r) => r.kind === kind && !r.removed).map((r) => r.id));
-const solidsOf = (l: Level) => { const p = post(l, 'solid'); return l.solids.filter((s) => !p.has(s.id)); };
+// (and the stones that come after everything, by the ids they are listed under: afterLate.ts)
+const solidsOf = (l: Level) => { const p = post(l, 'solid'), a = afterLate(l); return l.solids.filter((s) => !p.has(s.id) && !a.has(s.id)); };
 const enemiesOf = (l: Level) => { const p = post(l, 'enemy'); return l.spawns.enemies.filter((e) => !p.has(e.id)); };
 const idsOf = (l: Level) => {
   const pz = post(l, 'zone'), pd = post(l, 'decor');

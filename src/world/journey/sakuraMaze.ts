@@ -7,6 +7,8 @@
 // This file is the planting, the camps, the shrines, the lanterns and the two stone gates. The GROUND (the cut, the ridges, the
 // filled gully) is the falls hillside coder's `sakuraGround.ts`; the two are one feature and are switched on together.
 import type { BarredGate, Growth, Level } from '../../core/contract';
+import { addAfterLate } from '../ascent/afterLate';
+import { sakuraCrestStones } from '../sakuraGround';
 import { box3, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { trunkBaseRadius } from '../trunks';
@@ -50,18 +52,18 @@ export const SAKURA_MAZE = {
   screenTop: 10.3,
   shrines: { half: [77, -173] as P2, fort: [56, -130.5] as P2 },
   /** the stream's gate (a fixed grate) and the toll bridge's (barred until the keeper falls). `wall`: the masonry's ends along its
-   *  length and its top (the gates' artist); rock stands over it to `cliff`, and
+   *  length and its top (the gates' artist); rock stands over it to `cliff`, a crag nobody can stand on from there to `crag` and up, and
    *  beside it out to `into`, inside the ground's own rock (its faces end up to 2 m short of the masonry: no slit may be left) */
-  water: { z0: -171, z1: -168, y0: 1.5, wall: [25.75, 33.75] as P2, top: 8.25, open: [27, 32.5] as P2, arch: 6.4, cliff: 20.4, into: [21.8, 36] as P2 },
-  toll: { x0: 30.5, x1: 33.5, y0: 3, wall: [-149.5, -140.5] as P2, top: 12.4, open: [-146.8, -143.2] as P2, arch: 10.5, cliff: 20.4, into: [-152.2, -137.8] as P2 },
+  water: { z0: -171, z1: -168, y0: 1.5, wall: [25.75, 33.75] as P2, top: 8.25, open: [27, 32.5] as P2, arch: 6.4, cliff: 20.4, crag: 24.3, into: [21.8, 36] as P2 },
+  toll: { x0: 30.5, x1: 33.5, y0: 3, wall: [-149.5, -140.5] as P2, top: 12.4, open: [-146.8, -143.2] as P2, arch: 10.5, cliff: 20.4, crag: 24.4, into: [-152.2, -137.8] as P2 },
   group: 901,
   /** the lanterns, on the outside of the bends */
   lanterns: [[58.2, -244.1], [52.1, -230.9], [66.1, -222.2], [66.6, -198.8], [51.3, -190.0], [51.7, -173.3], [76.9, -173.3], [93.6, -164.7], [85.2, -152.0], [87.5, -136.1], [70.4, -116.9], [64.3, -92.2], [47.3, -93.3], [44.2, -117.8], [56.5, -132.4], [52.4, -149.5]] as P2[],
   /** blossom on every side of the trail; bamboo only at the outer edge (the Captain, from the pictures the user liked) */
-  cherry: { near: 0.35, far: 10.5, space: [2.8, 3.2] as P2, slope: 46, clear: 1.9, scale: [0.78, 1.35] as P2, inside: 2.5, bend: 26 },
+  cherry: { near: 0.35, far: 10.5, space: [2.8, 3.2] as P2, slope: 46, clear: 1.9, scale: [0.78, 1.35] as P2, inside: 2.5, bend: 26, crest: 3.5, face: 1.5 },
   /** the way into the pocket, past the blue heavy: the maze at its most inviting. Larger cherries on both sides whose crowns meet over
    *  the path; `sight` stays free of trunks, so the blossom at the far end shows through the cleft. x, z, scale */
-  entrance: [[55.5, -171.2, 1.55], [61.5, -170.6, 1.65], [57.5, -179.8, 1.6], [63.5, -179.6, 1.65], [69.5, -178.8, 1.5]] as (readonly [number, number, number])[],
+  entrance: [[55.5, -171.2, 1.55], [61.5, -170.6, 1.65], [57.5, -179.8, 1.6], [63.4, -178.9, 1.65], [69.5, -178.8, 1.5]] as (readonly [number, number, number])[],
   sight: { from: [48.6, -180.4] as P2, to: [80, -165] as P2, half: 1.6 },
   /** THE GROWTH (contract: `Level.growths`): off the trail it is thick and slow, so the path is the way. Its outline runs inside the
    *  ridges and the hill's face, so no clear strip is left along their feet, and keeps off the stream, but for the ford. Clear
@@ -77,11 +79,11 @@ export const SAKURA_MAZE = {
   cane: { near: 10.5, far: 20, space: 2.1 },
   under: { near: 0.55, far: 11.5, step: 1.45 },
   /** the chase camera hangs this far behind a player on the trail: no trunk within `clear` of its way */
-  camera: { back: 5.6, clear: 2 },
+  camera: { back: 5.6, clear: 2, ahead: 12, across: 1.5 },
   /** where he is sure to stop and fight, a trunk close behind him would hide him from the camera (its column is only 1.8 m high, so
    *  the camera's pull-in does not see the tree over it): none stands within `back` metres behind the place he comes in by (`entries`), in a strip
    *  `half` wide each way that opens by `open` a metre. The keeper's four bait trunks stand all the same. */
-  behind: { fights: ['yard', 'camp1', 'camp2', 'court'], back: 8, half: 3.2, open: 0.3 },
+  behind: { fights: ['yard', 'camp1', 'camp2', 'court'], back: 8, half: 3.2, open: 0.3, turn: 0.5 },
 } as const;
 
 const segD = (x: number, z: number, a: P2, b: P2): number => {
@@ -98,6 +100,16 @@ const lineD = (line: readonly P2[], x: number, z: number): number => {
 let walked: P2[] | null = null;
 /** the trail as it is walked: one flowing line, smoothed whole */
 export const sakuraTrail = (): readonly P2[] => (walked ??= smoothWay(SAKURA_MAZE.trail).map(([x, z]) => [mm(x), mm(z)] as const));
+
+/** the stones on the ridges' crests, worked out once a ground (it takes a quarter of a second): the planting keeps clear of them, the last step lays them */
+const CRESTS = new WeakMap<Level['terrain'], Box3[]>();
+const crestStones = (t: Level['terrain']): Box3[] => {
+  const was = CRESTS.get(t);
+  if (was) return was;
+  const now = sakuraCrestStones(t);
+  CRESTS.set(t, now);
+  return now;
+};
 
 export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   const S = SAKURA_MAZE;
@@ -132,6 +144,11 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   // (the valley's scattered boulders too, where they stand on the trail, a shrine or a fight: they differ from seed to seed. The two
   // round rocks by the bridge, which the user knows, are off all of these and stay)
   for (const [x, z] of trail) clear(x, z, 2.6, true);
+  for (const { tag, shape, box: b } of ctx.ground.solids) {
+    if (tag !== 'rock' || shape !== 'cylinder' || b.max.x < 0 || b.min.x > 130 || b.max.z < S.from || b.min.z > -60) continue;
+    const x = (b.min.x + b.max.x) / 2, z = (b.min.z + b.max.z) / 2; // (a big one by its edge: it leans in from farther off)
+    if (lineD(trail, x, z) - (b.max.x - b.min.x) / 2 < 2.4) P.clear(x - 0.01, z - 0.01, x + 0.01, z + 0.01, { trees: false, undergrowth: false, zones: false, rocks: true });
+  }
   for (const name of ['camp1', 'camp2', 'court', 'half', 'fort'] as const) { const [x, z, r] = S.clearings[name]; clear(x, z, r, true); }
 
   for (const d of ctx.ground.decor) {
@@ -152,6 +169,17 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     s.climbable = false;
     standing.push(s.box);
   };
+  // (the crag on the rock over a gate. The King's battlements stand at 15.8 and his towers at 16, and once the toll gate is open he can jump
+  // from them: from that rock the ridges lead past the seal. So its top is 8.2 m and more over them, and nobody can stand on it: two rows of
+  // slide-off stones, 1.5 m thick, that cover the rock whole; no two that touch are level)
+  const crag = (along: P2, box: (a: number, b: number, row: number, y: number) => Box3, low: number) => {
+    const n = Math.round((along[1] - along[0]) / 2.4), step = (along[1] - along[0]) / n;
+    for (const row of [0, 1]) for (let i = 0; i < n; i++) {
+      const s = P.solid(box(mm(along[0] + i * step), mm(along[0] + (i + 1) * step), row, mm(low + [0, 0.7, 0.25, 1, 0.55, 0.2][i % 6] + row * 1.3)), 'rock', { tag: 'ledge-cap', group: S.group });
+      Object.assign(s, { climbable: false, slideTop: true });
+      standing.push(s.box);
+    }
+  };
   {
     const w = S.water, m = (w.z0 + w.z1) / 2;
     wall(w.wall[0], w.open[0], w.z0, w.z1, w.y0, w.top, 'sakura-water-wall');
@@ -161,6 +189,7 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     wall(w.wall[0], w.wall[1], w.z0, w.z1, w.top, w.cliff, 'sakura-gate-rock');
     wall(w.into[0], w.wall[0], w.z0, w.z1, w.y0, w.cliff, 'sakura-gate-rock');
     wall(w.wall[1], w.into[1], w.z0, w.z1, w.y0, w.cliff, 'sakura-gate-rock');
+    crag(w.into, (a, b, k, y) => box3(a, w.cliff, k ? m : w.z0, b, y, k ? w.z1 : m), w.crag);
     const t = S.toll;
     wall(t.x0, t.x1, t.wall[0], t.open[0], t.y0, t.top, 'sakura-toll-wall');
     wall(t.x0, t.x1, t.open[1], t.wall[1], t.y0, t.top, 'sakura-toll-wall');
@@ -168,6 +197,8 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     wall(t.x0, t.x1, t.wall[0], t.wall[1], t.top, t.cliff, 'sakura-gate-rock');
     wall(t.x0, t.x1, t.into[0], t.wall[0], t.y0, t.cliff, 'sakura-gate-rock');
     wall(t.x0, t.x1, t.wall[1], t.into[1], t.y0, t.cliff, 'sakura-gate-rock');
+    const mid = (t.x0 + t.x1) / 2;
+    crag(t.into, (a, b, k, y) => box3(k ? mid : t.x0, t.cliff, a, k ? t.x1 : mid, y, b), t.crag);
   }
   for (const [x, z, r, up] of S.screen) {
     const s = P.solid(box3(x - r, h(x, z) - 0.6, z - r, x + r, Math.min(h(x, z) + up, S.screenTop), z + r), 'rock', { tag: 'rock', shape: 'cylinder', group: S.group }); // (the group: World Art draws these seven as one fall)
@@ -182,6 +213,11 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     }
 
   // --- the cherries: packed along both sides, round solid trunks nobody can stand on
+  const crests = crestStones(ctx.terrain);
+  /** (a trunk beside a ridge is something to kick off: none within 3 m plus its radius of a crest) */
+  const byCrest = (x: number, z: number) => crests.some((b) => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z)) < S.cherry.crest);
+  /** (between a trunk and a rock face he slides down, he would jam: none within a metre and its radius of ground too steep to stand on) */
+  const byFace = (x: number, z: number) => [0.75, 1.15, S.cherry.face].some((m) => Array.from({ length: 16 }, (_, k) => (k * Math.PI) / 8).some((a) => slope(x + Math.cos(a) * m, z + Math.sin(a) * m) > 52));
   const cherries: P2[] = [];
   const cherry = (px: number, pz: number, scale: number) => {
     const [x, z] = [mm(px), mm(pz)];
@@ -191,15 +227,23 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     cherries.push([x, z]);
     P.decor('blossom', x, z, { y, scale, seed, yaw: rng.range(0, Math.PI * 2), tag: 'sakura-maze' });
     const s = P.solid(box3(x - r, y - 0.6, z - r, x + r, y + 1.8, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' });
-    s.climbable = false;
+    Object.assign(s, { climbable: false, slideTop: true }); // (its top is inside the drawn tree: never a place to stand or a hold)
     standing.push(s.box);
   };
   for (const [x, z] of S.bait) cherry(x, z, 1.05);
   const views = trail.flatMap((p, i) => {
     const a = trail[Math.max(0, i - 3)], b = trail[Math.min(trail.length - 1, i + 3)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-    return [-1, 1].map((s) => [p, [p[0] + (s * (b[0] - a[0]) * S.camera.back) / l, p[1] + (s * (b[1] - a[1]) * S.camera.back) / l]] as const);
+    const along = [-1, 1].map((s) => [p, [p[0] + (s * (b[0] - a[0]) * S.camera.back) / l, p[1] + (s * (b[1] - a[1]) * S.camera.back) / l]] as const);
+    return along;
   });
-  const inView = (x: number, z: number) => views.some(([a, b]) => segD(x, z, a, b) < S.camera.clear);
+  // (in a bend he looks across it, to where the path goes next: the camera then hangs off the trail's line)
+  const across = trail.flatMap((p, i) => {
+    const q = trail[i + S.camera.ahead];
+    if (!q) return [];
+    const d = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+    return [[p, [p[0] - ((q[0] - p[0]) * S.camera.back) / d, p[1] - ((q[1] - p[1]) * S.camera.back) / d]] as const];
+  });
+  const inView = (x: number, z: number) => views.some(([a, b]) => segD(x, z, a, b) < S.camera.clear) || across.some(([a, b]) => segD(x, z, a, b) < S.camera.across);
   const entries = S.behind.fights.map((name) => {
     const [a, b, radius] = S.clearings[name];
     // (the trail runs into the yard and the court: he comes in along it. It passes beside the two camps: he turns off it at its
@@ -212,12 +256,13 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   });
   const behindFight = (x: number, z: number) => entries.some(({ at: p, to }) => {
     const along = (x - p[0]) * to[0] + (z - p[1]) * to[1];
+    if (along > 0 && Math.hypot(x - p[0], z - p[1]) < S.behind.back && along > S.behind.turn * Math.hypot(x - p[0], z - p[1])) return true; // (he turns to his foe: a wide fan, not only the strip)
     return along > -2 && along < S.behind.back && Math.abs((x - p[0]) * to[1] - (z - p[1]) * to[0]) < S.behind.half + S.behind.open * Math.max(0, along);
   });
   /** (the ridges and the bank carry no tree: nothing there to climb by; their ground is over y 7 and steep) */
-  const plantable = (x: number, z: number) => z > S.from + 1 && z < -68 && x > (z > -150 ? 27 : z > -170 ? 19.5 : 12) && x < 116 && S.open.every(([a, b, r]) => Math.hypot(a - x, b - z) > r) && !(h(x, z) > 7.6 && z > -200) && slope(x, z) < S.cherry.slope;
+  const plantable = (x: number, z: number) => z > S.from + 1 && z < -68 && x > (z > -150 ? 27 : z > -170 ? 19.5 : 12) && x < 116 && !byCrest(x, z) && S.open.every(([a, b, r]) => Math.hypot(a - x, b - z) > r) && !(h(x, z) > 7.6 && z > -200) && slope(x, z) < S.cherry.slope;
   // (the set trees at the way in: none where the broken rock steps out to it)
-  for (const [x, z, scale] of S.entrance) if (plantable(x, z)) cherry(x, z, scale);
+  for (const [x, z, scale] of S.entrance) if (plantable(x, z) && !byFace(x, z)) cherry(x, z, scale);
   const points = (step: number): P2[] => {
     const out: [number, number, number][] = [];
     for (let z = S.from; z < -68; z += step) for (let x = 12; x < 116; x += step) out.push([x + rng.range(0, step), z + rng.range(0, step), rng.next()]);
@@ -236,7 +281,7 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   const crowdsBend = (x: number, z: number) => bends.some(({ p, to }) => (x - p[0]) * to[0] + (z - p[1]) * to[1] > 0 && Math.hypot(x - p[0], z - p[1]) < S.width / 2 + S.cherry.inside);
   for (const [x, z] of points(0.9)) {
     const e = edge(x, z);
-    if (e < S.cherry.near || e > S.cherry.far || !givesWay(z) || !plantable(x, z) || wet(x, z, 1.1) || inView(x, z) || crowdsBend(x, z) || behindFight(x, z) || segD(x, z, S.sight.from, S.sight.to) < S.sight.half || !clearOf(x, z, S.cherry.clear)) continue;
+    if (e < S.cherry.near || e > S.cherry.far || !givesWay(z) || !plantable(x, z) || wet(x, z, 1.1) || inView(x, z) || crowdsBend(x, z) || behindFight(x, z) || segD(x, z, S.sight.from, S.sight.to) < S.sight.half || !clearOf(x, z, S.cherry.clear) || byFace(x, z)) continue;
     const space = S.cherry.space[e < 4 ? 0 : 1];
     if (cherries.some(([a, b]) => Math.hypot(a - x, b - z) < space)) continue;
     cherry(x, z, e < 1.6 ? rng.range(S.cherry.scale[0], 1) : rng.range(0.9, S.cherry.scale[1]));
@@ -315,4 +360,7 @@ export function finishSakuraMaze(level: Level): void {
     clearings: S.growth.clear.map(([x, z, radius]) => ({ pos: at([x, z]), radius })),
   };
   level.growths = [...(level.growths ?? []), growth];
+  // the stones on the ridges' crests (sakuraGround.ts): nobody can stand there, so from the King's fort no ridge leads past his seal. They
+  // come after everything, with fresh ids (afterLate.ts); none where the maze's own ground is off
+  addAfterLate(level, 'the sakura maze', crestStones(level.terrain).map((box) => ({ box, material: 'rock' as const, tag: 'ledge-cap', group: S.group, climbable: false, slideTop: true })));
 }
