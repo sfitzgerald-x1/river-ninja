@@ -29,18 +29,18 @@ export const SAKURA_MAZE = {
   sideWidth: 2.2,
   /** open rounds in the wood: centre x, z, radius */
   clearings: {
-    rocks: [59.5, -149.5, 2.6], yard: [45.8, -175, 4.6], camp1: [72, -160, 5.4], camp2: [52.8, -106.6, 4.4], ronin: [50, -72.6, 6], court: [43, -145, 6.4], half: [83.3, -131.6, 2.8], gateCache: [37, -109, 2.2],
+    rocks: [59.5, -149.5, 2.6], yard: [45.8, -175, 4.6], camp1: [72, -160, 5.4], camp2: [52.8, -106.6, 4.4], ronin: [50, -72.6, 6], court: [43, -145, 6.4], half: [80, -128.2, 2.8], gateCache: [35.8, -110.8, 2.2],
   } as Record<string, readonly [number, number, number]>,
   /** The camps, by place (fixed enemy ids; a group each, so nothing already built renumbers). THE GATE COUNTS WHOLE GROUPS: a keeper has one of his
-   *  own, and the lieutenant's two men another that the gate does not name. `class`: a bandit stands in for each keeper until his own is on main. */
+   *  own, and the lieutenant's two men another that the gate does not name. `class`: a bandit stands in for the lieutenant and for the ronin until their own are on main. */
   camps: {
     lieutenant: { keeper: true, group: 340, ids: [2500], class: 'bandit', men: [{ at: [69.8, -158.9], face: [65, -159.5] }] },
     // (12 m off the trail on both sides, the wood between: a sitting bandit sees 10.8 m, so whoever keeps to the path passes them)
     camp2: { keeper: false, group: 341, ids: [2503, 2504, 2505], class: 'bandit', fire: [52.8, -106.6], men: [{ at: [54.2, -105.4], face: [52.8, -106.6], rest: 'sit' }, { at: [51.6, -105.4], face: [52.8, -106.6], rest: 'sit' }, { at: [53, -108.4], face: [52.8, -106.6], rest: 'sit' }] },
-    berserker: { keeper: true, group: 342, ids: [2506], class: 'bandit', fire: [45.6, -150.2], men: [{ at: [39, -145], face: [51, -142] }] },
+    berserker: { keeper: true, group: 342, ids: [2506], class: 'berserker', fire: [45.6, -150.2], men: [{ at: [39, -145], face: [51, -142] }] },
     camp1: { keeper: false, group: 343, ids: [2501, 2502], class: 'bandit', fire: [72.6, -160.4], tent: [75.6, -157.6], men: [{ at: [74.4, -159.8], face: [72.6, -160.4], rest: 'sit' }, { at: [73.4, -162.2], face: [72.6, -160.4], rest: 'sit' }] },
     ronin: { keeper: true, group: 344, ids: [2507], class: 'bandit', fire: [46.6, -70.4], men: [{ at: [50.6, -71.8], face: [54, -79.5] }] },
-  } as Record<string, { keeper: boolean; group: number; ids: number[]; class: 'bandit'; fire?: P2; tent?: P2; men: { at: P2; face: P2; rest?: 'sit' }[] }>,
+  } as Record<string, { keeper: boolean; group: number; ids: number[]; class: 'bandit' | 'berserker'; fire?: P2; tent?: P2; men: { at: P2; face: P2; rest?: 'sit' }[] }>,
   /** the trunks that bait the berserker's rush (with his coder) */
   bait: [[48.4, -139.6], [48.8, -150.2], [40.6, -151], [39.4, -138.6]] as P2[],
   /** the gate's own ground: all of the maze he may have to search for its keepers */
@@ -49,13 +49,13 @@ export const SAKURA_MAZE = {
    *  between). A death takes everything back to the last save, the keepers too, so the stretch is one life long: two ink caches help him through it,
    *  half-way between the lieutenant and the ronin, and before the last bend to the gate */
   shrines: { fort: [29, -148.6] as P2 },
-  caches: { half: [83.3, -131.6], gate: [37, -109] } as Record<string, P2>,
+  caches: { half: [80, -128.2], gate: [35.4, -111] } as Record<string, P2>,
   /** the stream's gate (a fixed grate) and the toll gate (barred until its keepers fall), as their artist built them */
   water: { z0: -171, z1: -168, y0: 1.5, wall: [25.75, 33.75] as P2, top: 8.25, open: [27, 32.5] as P2, arch: 6.4 },
   toll: { x0: 30.5, x1: 33.5, y0: 3, wall: [-149.5, -140.5] as P2, top: 12.4, open: [-146.8, -143.2] as P2, arch: 10.5 },
   group: 901,
   /** the lanterns, on the outside of the bends */
-  lanterns: [[66.6, -198.8], [51.3, -190.0], [51.7, -178.6], [60.2, -169.4], [70.6, -149.6], [87.2, -142.4], [77.6, -129.8], [66.2, -118.8], [61.0, -92.2], [57.2, -77.4], [38.2, -86.6], [44.2, -106.4], [41.4, -118.2], [53.8, -141.4], [48.6, -148.4]] as P2[],
+  lanterns: [[66.6, -198.8], [51.3, -190.0], [51.7, -178.6], [60.2, -169.4], [70.6, -149.6], [87.2, -142.4], [84.6, -133.6], [66.2, -118.8], [61.0, -92.2], [57.2, -77.4], [38.2, -86.6], [44.2, -106.4], [41.4, -118.2], [53.8, -141.4], [48.6, -148.4]] as P2[],
   /** THE CHERRIES (World Art 2): the fuller tree beside the trail and round the fights (`sakura-trail`), the fullest behind it (`sakura-wall`) */
   cherry: { near: 1.1, first: 4.2, far: 17, space: 3.15, slope: 45, clear: 1.7, scale: [0.88, 1.25] as P2, inside: 2.2, bend: 26, face: 1.5, wall: 4 },
   /** the bamboo gives way to blossom over these metres (the user: "extend the bamboo to here, then transition shortly after") */
@@ -64,7 +64,7 @@ export const SAKURA_MAZE = {
   growth: {
     trailHalf: 1.9,
     bounds: [[58, -203.5], [80, -207], [80, -190], [72, -180], [78, -168], [108, -166], [112, -150], [104, -132], [84, -118], [76, -104], [74, -84], [72, -64], [25.5, -64], [25.5, -82], [29.5, -86], [29.5, -102], [33.5, -106], [33.5, -170], [34.8, -176.5], [37.5, -181], [46, -189.5], [50.5, -194.5], [55, -199]] as P2[],
-    clear: [[45.8, -175, 6.5], [72, -160, 6.4], [52.8, -106.6, 5], [50, -72.6, 7], [43, -145, 7.4], [83.3, -131.6, 3.4], [37, -109, 2.8], [59.5, -149.5, 2.8]] as (readonly [number, number, number])[],
+    clear: [[45.8, -175, 6.5], [72, -160, 6.4], [52.8, -106.6, 5], [50, -72.6, 7], [43, -145, 7.4], [80, -128.2, 3.4], [35.8, -110.8, 2.8], [59.5, -149.5, 2.8]] as (readonly [number, number, number])[],
   },
   /** ground kept open whatever the wood does: the heavy's yard, both gates, the round rocks, the ford, its shrine and its three men. x, z, radius */
   open: [[45.1, -173.7, 5.5], [29.5, -169.5, 7], [31, -145, 6], [62.4, -210, 5], [60.8, -156.2, 3.2], [62, -230, 2.6], [56.6, -225, 5.5]] as (readonly [number, number, number])[],

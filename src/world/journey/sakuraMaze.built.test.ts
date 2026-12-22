@@ -78,6 +78,22 @@ for (const seed of SEEDS)
       expect(near.filter((q) => q.sees).map((q) => q.id)).toEqual([]);
     });
 
+    it('both ink caches can be taken in peace: 16 m from every post, and in nobody’s sight within 30', () => {
+      const near: string[] = [];
+      for (const [name, at] of Object.entries(S.caches)) {
+        const c = level.pickups!.find((q) => Math.hypot(q.pos.x - at[0], q.pos.z - at[1]) < 0.1)!, chest = { x: c.pos.x, y: c.pos.y + 1.2, z: c.pos.z };
+        const lines = [sakuraTrail()];
+        expect(Math.min(...lines.flatMap((l) => l.map((q) => Math.hypot(q[0] - at[0], q[1] - at[1])))), `${name} off the trail`).toBeLessThan(5);
+        for (const e of level.spawns.enemies) {
+          const d = Math.hypot(e.pos.x - c.pos.x, e.pos.z - c.pos.z), sees = d < 30 && physics.lineOfSight({ x: e.pos.x, y: e.pos.y + 1.55, z: e.pos.z }, chest);
+          if (d < 34) near.push(`${name}: ${e.id} ${d.toFixed(1)} m${sees ? ', SEES IT' : ''}`);
+          expect(d, `${name}, ${e.id}`).toBeGreaterThanOrEqual(16);
+        }
+      }
+      console.log(`TREE MAZE seed ${seed}: round the caches: ${near.join('; ') || 'nobody within 34 m'}`);
+      expect(near.filter((q) => q.includes('SEES'))).toEqual([]);
+    });
+
     it('the wall closes the valley: no slit in it from the hillside to the cliff', () => {
       const walls = [...level.solids.filter((s) => s.tag === 'king-wall' || s.tag?.startsWith('sakura-toll') || s.tag?.startsWith('sakura-water')).map((s) => s.box), ...level.barredGates!.flatMap((g) => g.bar)];
       const shut = (x: number, z: number) => { const g = h(x, z), here = walls.filter((b) => x >= b.min.x - 0.01 && x <= b.max.x + 0.01 && z >= b.min.z - 0.01 && z <= b.max.z + 0.01); return g >= 14.5 || [0.3, 0.6, 1.2, 1.8, 2.4, 3, 3.6, 4].every((u) => here.some((b) => g + u >= b.min.y && g + u <= b.max.y)); };
