@@ -4196,10 +4196,16 @@ export class Motor implements MotorView {
       return placed && placed.y > floor && placed.y <= Math.min(maxY, capY) + 1e-9 && !(bodies && this.occupied(placed, STAND_HEIGHT)) ? placed : null;
     };
     const search = (list: Vec3[]): Vec3 | null => {
-      for (const base of list) {
-        const maxY = base.y + LOCAL.returnMaxRise;
-        const hit = tryAt({ ...base }, maxY);
+      for (const own of list) {
+        const maxY = own.y + LOCAL.returnMaxRise;
+        const hit = tryAt({ ...own }, maxY);
         if (hit) return hit;
+        // (a door or a seal has shut over it since he stood there: from just beside it, on the side HE is on now)
+        const base = this.besideShut(ph, own);
+        if (base !== own) {
+          const at = tryAt({ ...base }, maxY);
+          if (at) return at;
+        }
         // (THE SAME SIDE: a spot round the base only where he could have walked to it from there. Wider than safeReturnRadius
         //  when nothing nearer will do, before giving up this base for one further back)
         for (let r = 0.5; r <= LOCAL.returnWiden + 1e-9; r += 0.5) {
@@ -4222,6 +4228,24 @@ export class Motor implements MotorView {
     // his hurt-invulnerability window). Lethal only when no pose is valid ignoring bodies.
     bodies = false;
     return search(anchors);
+  }
+
+  /**
+   * A return's base a solid has shut on (a fort's door, a seal, a barred gate: his body no longer fits there): moved out of
+   * it across its THIN side, to the side his body is on now, so the search round it never begins on the other side. The
+   * same object when nothing stands in it, or it cannot be freed.
+   */
+  private besideShut(ph: SimContext['physics'], base: Vec3): Vec3 {
+    let q = base;
+    for (let i = 0; i < 3; i++) {
+      const body = this.bounds(STAND_HEIGHT, { x: q.x, y: q.y + 0.05, z: q.z });
+      const shut = ph.querySolids(body).find((o) => o.shape !== 'cylinder' && o.box.max.y > q.y + MOVE.stepHeight && o.box.min.y < body.max.y && o.box.min.x < body.max.x && o.box.max.x > body.min.x && o.box.min.z < body.max.z && o.box.max.z > body.min.z);
+      if (!shut) return q;
+      const b = shut.box, k = b.max.x - b.min.x <= b.max.z - b.min.z ? 'x' : 'z';
+      const his = this.pos[k] >= (b.min[k] + b.max[k]) / 2;
+      q = { ...q, [k]: his ? b.max[k] + BODY_R + 0.02 : b.min[k] - BODY_R - 0.02 };
+    }
+    return base;
   }
 
   /**

@@ -5,6 +5,12 @@ import { describe, expect, it } from 'vitest';
 import type { Level, Solid, Zone } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
+import { Sim } from '../../core/sim';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import { buildJourney } from '../../world/ascent/journey';
+import { resolveResumePose, resumePoint, shrinesOf, previousShrinePos } from '../../game/resume';
+import { createPlayer } from './index';
 import { TrainingDummy } from '../shared/testing/stubs';
 import { flatLevel } from './kickkit';
 import { inp, rig } from './testkit';
@@ -167,4 +173,91 @@ describe('put on a slide-off top (a respawn): the spot beside it is one his body
     expect(r.p.pos.y, `ends at ${r.p.pos.x.toFixed(2)}, ${r.p.pos.y.toFixed(2)}, ${r.p.pos.z.toFixed(2)}`).toBeLessThan(0.05);
     expect(r.p.body.grounded).toBe(true);
   });
+});
+
+describe('a door that has shut over his last safe ground: he goes back on HIS side of it', () => {
+  // the bar stands at x 4 … 4 + thick; water 2 m wide lies 2 m from it on either side; he fell into the one on his own side
+  for (const thick of [0.5, 1])
+    for (const his of [-1, 1] as const)
+      it(`a bar ${thick} m thick, he on the ${his < 0 ? 'west' : 'east'}: every 5 cm across it`, () => {
+        const mid = 4 + thick / 2, bad: string[] = [];
+        for (let x = 4 - 0.4; x <= 4 + thick + 0.4 + 1e-9; x += 0.05) {
+          const r = rig({ ...SHRINE }, { yaw: 0, level: (l: Level) => {
+            flatLevel([])(l);
+            l.zones = [water(0, 2), { ...water(6 + thick, 8 + thick), id: 992 } as Zone];
+            l.spawns.player = { ...SHRINE };
+            l.bounds = { min: { x: -40, y: -20, z: -40 }, max: { x: 40, y: 40, z: 40 } };
+          } });
+          const m = r.p.body as unknown as { shore: Vec3; lastSafe: Vec3 };
+          m.shore = { x, y: 0.001, z: 0 };
+          m.lastSafe = { x, y: 0.001, z: 0 };
+          r.sim.physics.setDynamicSolids([block(9000, 4, -30, 4 + thick, 30, 'gate')]);
+          Object.assign(r.p.body.pos, { x: his < 0 ? 1 : 7 + thick, y: 0.05, z: 0 });
+          Object.assign(r.p.body.vel, { x: 0, y: 0, z: 0 });
+          const n0 = r.p.hazardReturns;
+          for (let i = 0; i < 30 && r.p.hazardReturns === n0; i++) r.step({});
+          // (his own bank: between the water and the bar on his side)
+          const q = r.p.pos, ok = r.p.hazardReturns === n0 + 1 && (his < 0 ? q.x > 2 && q.x < 4 : q.x > 4 + thick && q.x < 6 + thick);
+          if (!ok) bad.push(`base ${(x - mid).toFixed(2)} from the bar's middle: ${q.x.toFixed(2)}, ${q.z.toFixed(2)}`);
+        }
+        expect(bad).toEqual([]);
+      });
+  it("in each boss arena, doors shut, his last safe ground anywhere in the doorway: every return's search puts him inside", () => {
+    const L = structuredClone(buildJourney(1)) as Level;
+    L.spawns.enemies = [];
+    const sim = new Sim(L), p = createPlayer({ spawn: { ...L.spawns.player }, yaw: 0 });
+    sim.add(p);
+    sim.step(emptyInput(), FIXED_DT);
+    const ph = sim.physics, m = p.body as unknown as { pos: Vec3; shore: Vec3; lastSafe: Vec3 }, out: string[] = [];
+    const find = (p as unknown as { findReturn(c: unknown): Vec3 | null }).findReturn.bind(p); // (the one search behind a hazard's, the stuck net's and a slide-off top's return)
+    let arenas = 0, n = 0;
+    for (const f of L.forts) {
+      if (!f.gate) continue;
+      arenas++;
+      const g = f.gate, c = f.sealInside ?? f.courtyard, k = g.max.x - g.min.x <= g.max.z - g.min.z ? 'x' : 'z', o = k === 'x' ? 'z' : 'x';
+      const at = { x: (c.min.x + c.max.x) / 2, y: 0, z: (c.min.z + c.max.z) / 2 };
+      at.y = ph.groundHeight(at.x, at.z, c.max.y).y;
+      ph.setDynamicSolids([g, ...(f.wards ?? [])].map((box, i) => ({ id: 980_000 + i, box, material: 'wood', tag: i ? 'ward' : 'gate' }) as Solid));
+      const mid = (g.min[k] + g.max[k]) / 2, inside = Math.sign(at[k] - mid);
+      for (let d = g.min[k] - 0.4; d <= g.max[k] + 0.4 + 1e-9; d += 0.05)
+        for (const w of [0.2, 0.5, 0.8]) {
+          const q = { x: 0, y: 0, z: 0 };
+          q[k] = d;
+          q[o] = g.min[o] + (g.max[o] - g.min[o]) * w;
+          q.y = ph.groundHeight(q.x, q.z, g.min.y + 0.6).y + 0.001;
+          Object.assign(m.pos, at);
+          m.shore = { ...q };
+          m.lastSafe = { ...q };
+          const back = find(sim.context(emptyInput(), FIXED_DT));
+          n++;
+          if (!back || Math.sign(back[k] - mid) !== inside || Math.abs(back[k] - mid) > 8) out.push(`${f.name}: from ${d.toFixed(2)} to ${back ? `${back.x.toFixed(1)}, ${back.z.toFixed(1)}` : 'nowhere'}`);
+        }
+      ph.setDynamicSolids([]);
+    }
+    console.log(`DOORWAYS ${arenas} arenas, ${n} spots, ${out.length} not inside`);
+    expect(arenas).toBeGreaterThanOrEqual(3);
+    expect(out).toEqual([]);
+  }, 120_000);
+  it('the fallback to the start of the journey is never needed: every resume pose of the level gives valid anchors (seeds 1 to 3)', () => {
+    const bad: string[] = [];
+    let n = 0;
+    for (const seed of [1, 2, 3]) {
+      const L = structuredClone(buildJourney(seed)) as Level;
+      L.spawns.enemies = [];
+      const sim = new Sim(L), p = createPlayer({ spawn: { ...L.spawns.player }, yaw: 0 });
+      sim.add(p);
+      sim.step(emptyInput(), FIXED_DT);
+      const run = { pos: { ...L.spawns.player }, yaw: L.spawns.playerYaw };
+      for (const id of [null, ...shrinesOf(L).map((c) => c.id)]) {
+        const pt = resumePoint(L, id, run), pose = resolveResumePose(sim.physics, pt, null, run.pos, previousShrinePos(L, pt.shrineId));
+        p.respawn(pose.pos, sim.context(emptyInput(), FIXED_DT));
+        n++;
+        const cp = p.respawnPoint, m = p.body as unknown as { anchorsUnproven: boolean };
+        if (m.anchorsUnproven || Math.hypot(cp.x - pose.pos.x, cp.z - pose.pos.z) > 3) bad.push(`seed ${seed}, shrine ${id}: ${pose.source}`);
+      }
+    }
+    console.log(`RESUMES ${n}, ${bad.length} without valid ground near`);
+    expect(n).toBeGreaterThan(20);
+    expect(bad).toEqual([]);
+  }, 120_000);
 });
