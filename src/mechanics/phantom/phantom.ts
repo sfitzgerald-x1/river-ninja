@@ -571,6 +571,11 @@ export class PhantomActor implements EnemyActor, Hunter {
   get noBodyContact(): boolean {
     return !this.dead && !this.bodyPresent();
   }
+  /** (THE HUNT; the Mechanics Lead's ruling) a member's body blocks HIM only while he can hit it: none for him from the step it
+   *  turns untargetable (into a shadow, its body still fading) until it is targetable again. Hunt members only. */
+  get noPlayerContact(): boolean {
+    return this.hunter && this.untargetableNow();
+  }
   hp(): number {
     return this.health.hp;
   }
