@@ -339,10 +339,10 @@ export interface EnemySpawn {
    *  so a tester can finish the fight in one blow and check what follows (the power card, the shrine, the next leg).
    *  The game sets it from `?bosshp=N` (see src/game/registry.ts); boss modules honour it when present. */
   debugHp?: number;
-  /** The Shogun only (`kind: 'shogun'` with `boss` 'shogun' or absent): his armoured first stage has this many times its usual hit points, rounded to a
-   *  whole number (the user: "10% more health in his first half"; the palace sets 1.1, so 340 becomes 374). His second
-   *  stage, and every rule that is a fraction of a stage's pool, are untouched. `debugHp` stays the TOTAL of both stages.
-   *  Finite and > 0. Absent = 1. */
+  /** The Shogun only (`kind: 'shogun'` with `boss` 'shogun' or absent): his armoured first stage has this many times its
+   *  usual hit points, rounded to a whole number (the user: "10% more health in his first half"; the palace sets 1.1, so
+   *  340 becomes 374). His second stage, and every rule that is a fraction of a stage's pool, are untouched. `debugHp`
+   *  stays the TOTAL of both stages. Finite and > 0. Absent = 1. */
   stage1HpMul?: number;
   /** For ninjas: their class (default 'blade'). Never 'wisp' in level data: wisps are runtime actors of the Hollow
    *  Ronin's fight (the game rejects an authored wisp spawn). */
@@ -378,10 +378,14 @@ export interface EnemySpawn {
      *  At each road-trigger check, the prerequisites are clear if no actor corresponding to an authored spawn in any
      *  listed group is still in the sim with HP above zero and neither retired nor gone. Hidden, sleeping, and
      *  phased-out actors with HP count; runtime reinforcements do not. A listed group with no such actor is clear,
-     *  including when all its spawns were removed by save restoration. When this group also sets `leash`, a
-     *  listed member counts only while its feet are inside that rectangle, so one knocked out of the court alive does not
-     *  block arming (else the group would never rise, and would hold its court's barred gate shut). Without `leash`, a
-     *  living member blocks arming wherever it is.
+     *  including when all its spawns were removed by save restoration. When this group sets `leash` and is named in the
+     *  `groups` of a `BarredGate` whose court footprint contains that leash, a listed member counts only while its feet
+     *  are inside that gate's full closed `court` box, floor band included, so one knocked over a wall or up onto a
+     *  gallery does not leave this group hidden and holding the gate shut. Gates with identical `court` boxes are one
+     *  match; validation rejects several distinct ones. For any other group with `leash`, a listed member counts only
+     *  while its feet are inside the closed XZ rectangle. In both cases it stops counting only after 1 simulation
+     *  second in a row outside, as for the gate itself, so one knocked into the air still blocks arming. Without
+     *  `leash`, a living member blocks arming wherever it is.
      *
      *  On the first check that sees the prerequisites clear, test the player's current feet against the normal road
      *  triggers; a player already inside needs no new crossing. A death, retirement, or removal after that check is
@@ -582,12 +586,13 @@ export interface Hunt {
 /** A barred gate inside a fortress: solid until its court is cleared. ONE controller (src/core/barredGates.ts, game
  *  only) owns the `bar` boxes of the level's barred gates and nothing else; physics receives one composed
  *  dynamic-solid list. A lift never emits `gate` and never changes a boss's door, ward or seal.
- *  THE RULE. Solid from load, for the player and enemies alike. After the step's actor and projectile updates, a
- *  gate lifts ONCE, and stays lifted, on the first step where it has no COUNTED member: an authored `Level.spawns.enemies`
- *  spawn of one of `groups` that has hp remaining, is not gone from the sim, and has its feet inside the closed
- *  `court` box (its faces inclusive). Runtime actors (ids ≥ 10000) never count, nor does a boss's group or his
- *  escorts. So a member that is dead, fell, fled, was knocked out of the court or stands on a wall top, roof or
- *  gallery above the floor band does not hold it, and the player is never locked out by a member he cannot reach.
+ *  THE RULE. Solid from load, for the player and enemies alike. After the step's actor and projectile updates, a gate
+ *  lifts ONCE, and stays lifted, once it has had no COUNTED member for 1 simulation second in a row (so an enemy in
+ *  mid-leap over the floor band cannot open it early). A counted member is an authored `Level.spawns.enemies` spawn of
+ *  one of `groups` that has hp remaining, is not gone from the sim, and has its feet inside the closed `court` box (its
+ *  faces inclusive). Runtime actors (ids ≥ 10000) never count, nor does a boss's group or his escorts. So a member that
+ *  is dead, fell, fled, was knocked out of the court or stands on a wall top, roof or gallery above the floor band does
+ *  not hold it, and the player is never locked out by a member he cannot reach.
  *  ON A LIFT its collision is removed BEFORE `barredGate` is emitted, with `pos` = the centre of the union of its
  *  `bar` boxes and `liftIn` = `liftTime` ?? 1.2. Lifted ids are saved with shrine saves.
  *  ON A RESUME the saved lifts are applied first; then, after the actor roster is restored and before player
