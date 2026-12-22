@@ -21,6 +21,10 @@ import { beforeRunGapCrease } from '../relief';
 import { Parts } from './kit';
 import { feet, fightGround } from './leg2';
 import type { JourneyCtx, LegStructures, SquadSpec } from './types';
+import type { PostStretchJob } from '../ascent/journey';
+import { addPostStretch } from './postStretch';
+import type { StretchRecord } from '../stretch';
+import { ARCHER } from '../../mechanics/shared/tuning';
 
 /** TEST-ONLY: force a forest ambush's OMISSION ('F3', 'F4', 'F5') — to pin that an omitted squad's ids and group are reserved
  *  (Sol's review of #428). Empty in the game. F3 is omitted where its re-placement is decided (leg 4); F4 / F5 after their
@@ -67,6 +71,8 @@ export const FOREST_LOOP = {
 export const LOOP_LINE: [number, number, number][] = LEG4_ROAD_LOOP.points.map(([x, y, z]) => [x, y, z]);
 
 type Hide = { x: number; z: number; yaw: number };
+/** a hide's grove: its eight canes round the hide (offsets in m) */
+const GROVE_CANES: readonly (readonly [number, number])[] = [[-1.6, -1.2], [1.5, -1.5], [-1.3, 1.6], [1.4, 1.2], [0, -2.1], [-2.1, 0.2], [2.1, -0.1], [0.2, 2.1]];
 const lat = (yaw: number) => ({ x: Math.cos(yaw), z: -Math.sin(yaw) });
 
 /**
@@ -185,6 +191,8 @@ export function journeyForestLoop(
   S: { shrine: { x: number; z: number }; along: readonly number[]; lateral: readonly number[]; spacing: number; shrineClear: number; fightGrade: number; cane: { along: number; across: number; depth: number } },
 ): LegStructures {
   const C = FOREST_LOOP;
+  // (THE STRETCH: F5's hides that its first cut carries north are re-placed after it — the post-stretch phase)
+  addPostStretch(leg4, forestLoopAfterStretch);
   // (the run gap's crease fix — six vertices at z 606, seed 1 — is invisible to the search: F4 / F5 as on main)
   const P = new Parts(beforeRunGapCrease(ctx.terrain), 4, C.group);
   const th = (x: number, z: number) => P.hf.height(x, z);
@@ -360,7 +368,7 @@ export function journeyForestLoop(
   for (const h of groves) {
     const g = P.range(h.x - 2.5, h.z - 2.5, h.x + 2.5, h.z + 2.5);
     P.out.zones.push({ kind: 'thicket', box: box3(h.x - 2.5, g.min - 0.05, h.z - 2.5, h.x + 2.5, g.max + 3, h.z + 2.5), tag: 'assassin-thicket' });
-    for (const [dx, dz] of [[-1.6, -1.2], [1.5, -1.5], [-1.3, 1.6], [1.4, 1.2], [0, -2.1], [-2.1, 0.2], [2.1, -0.1], [0.2, 2.1]]) P.decor('bamboo', h.x + dx, h.z + dz, { tag: 'cane forest' });
+    for (const [dx, dz] of GROVE_CANES) P.decor('bamboo', h.x + dx, h.z + dz, { tag: 'cane forest' });
   }
 
   // THE CORRIDOR: leg 4's old canes and thickets on the loop's road (to its edge + 0.8) go — a clear every metre along the
@@ -498,4 +506,163 @@ export function journeyForestLoop(
       }
   }
   return P.out;
+}
+
+/** THE STRETCH's POST PHASE (the lead's ruling f455a486: the first cut stays at 632): F5's trigger stands south of the cut
+ *  and its hides north of it, so the stretch carries the hides 44 m from their trigger. Each carried hide is RE-PLACED on the
+ *  stretched ground beside its trigger, under the rules it was placed by: 6.2 … `hideBeyond` m beyond the trigger's edge,
+ *  ≥ `hideOther` m from every piece of leg 4's road and outside the loop, flat, dry, no drop over `drop.depth` within
+ *  `drop.reach`, ≥ `shrineClear` from every shrine, ≥ `otherPosts` from every other group's trigger and post, ≥ 2.5 m from its
+ *  own group's other hides, never inside a solid — the nearest such point to where it stood before the stretch. Ids, group and
+ *  trigger kept; each carried hide's grove (its thicket and eight canes) moves with it. A hide with no lawful place OMITS the
+ *  group on that seed (recorded in `checks.forestOmitted`, never thrown). An unstretched level, or a seed whose F5 does not
+ *  straddle the cut, is untouched. */
+export const forestLoopAfterStretch: PostStretchJob = (level, parts, stretch) => {
+  if (!stretch?.cuts.length) return;
+  towerWatchAfterStretch(level, stretch);
+  const C = FOREST_LOOP;
+  const leg4 = parts.legs.find((l) => l?.leg === 4);
+  if (!leg4) return;
+  const homes = [leg4, ...(leg4.late ?? []).map((l) => l.structures)];
+  const home = homes.find((h) => h.squads.some((q) => q.key === 'F5'));
+  const sq = home?.squads.find((q) => q.key === 'F5');
+  const at = sq?.members[0].ambush?.at;
+  if (!home || !sq || !at) return;
+  const c0 = stretch.cuts[0];
+  const north = c0.z + c0.dz;
+  const same = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.z - b.z) < 1e-6;
+  const ours = level.spawns.enemies.filter((e) => e.ambush?.at && same(e.ambush.at, at));
+  const carried = ours.filter((e) => e.pos.z >= north - 1e-6);
+  if (!carried.length) return;
+  const hf = new Heightfield(level.terrain);
+  const th = (x: number, z: number) => hf.height(x, z);
+  const phys = new PhysicsWorld({ terrain: level.terrain, solids: [], zones: [], rivers: [...level.rivers] } as unknown as Level);
+  const flat = (x: number, z: number) => Math.max(...[[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].map(([dx, dz]) => Math.abs(th(x + dx, z + dz) - th(x, z)))) <= 0.35;
+  // leg 4's road on the stretched level, and the loop's own line closed into a polygon
+  const roads = (level.paths ?? []).filter((q) => q.leg === 4 && q.id.startsWith('snow-road'));
+  const segD = (x: number, z: number) => {
+    let d = Infinity;
+    for (const r of roads)
+      for (let i = 0; i + 1 < r.points.length; i++) {
+        const a = r.points[i];
+        const b = r.points[i + 1];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+        d = Math.min(d, Math.hypot(x - a.x - t * dx, z - a.z - t * dz));
+      }
+    return d;
+  };
+  const loop = roads.find((q) => q.id === 'snow-road-3')?.points ?? [];
+  const insideLoop = (x: number, z: number) => {
+    let c = false;
+    for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+      const a = loop[i];
+      const b = loop[j];
+      if (a.z > z !== b.z > z && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) c = !c;
+    }
+    return c;
+  };
+  const others = level.spawns.enemies.filter((e) => !ours.includes(e));
+  const otherTriggers = others.map((e) => e.ambush?.at).filter((v): v is Vec3 => !!v);
+  const shrines = level.checkpoints.filter((c) => c.shrine);
+  const tall = level.solids.filter((q) => q.box.max.y - q.box.min.y > 0.3);
+  const inSolid = (x: number, z: number, y: number) => tall.some((q) => x > q.box.min.x - 0.4 && x < q.box.max.x + 0.4 && z > q.box.min.z - 0.4 && z < q.box.max.z + 0.4 && q.box.max.y > y + 0.2 && q.box.min.y < y + 1.8);
+  const lawful = (x: number, z: number) => {
+    const d = Math.hypot(x - at.x, z - at.z) - C.radius;
+    if (d < 6.2 || d > C.hideBeyond) return false;
+    if (segD(x, z) < C.hideOther || insideLoop(x, z) || !flat(x, z) || phys.waterAt(x, z)) return false;
+    if (shrines.some((c) => Math.hypot(c.pos.x - x, c.pos.z - z) < C.shrineClear)) return false;
+    if (otherTriggers.some((v) => Math.hypot(v.x - x, v.z - z) < C.otherPosts) || others.some((e) => Math.hypot(e.pos.x - x, e.pos.z - z) < C.otherPosts)) return false;
+    if (dropWithin(hf, x, z, 0, C.drop.reach, th(x, z)).drop > C.drop.depth - C.drop.margin) return false;
+    return !inSolid(x, z, th(x, z));
+  };
+  const kept = ours.filter((e) => !carried.includes(e)).map((e) => ({ x: e.pos.x, z: e.pos.z }));
+  const R = C.radius + C.hideBeyond + 0.5;
+  const cands: { x: number; z: number }[] = [];
+  for (let x = Math.round(at.x - R); x <= at.x + R; x += 0.5) for (let z = Math.round(at.z - R); z <= at.z + R; z += 0.5) if (lawful(x, z)) cands.push({ x, z });
+  const to: { x: number; z: number; yaw: number }[] = [];
+  for (const e of carried) {
+    const was = { x: e.pos.x, z: e.pos.z - c0.dz };
+    // (its own spot first — where it stood before the stretch — so a seed keeps main's post wherever that is lawful)
+    const best = [...(lawful(was.x, was.z) ? [was] : []), ...cands]
+      .filter((c) => [...kept, ...to].every((h) => Math.hypot(h.x - c.x, h.z - c.z) >= 2.5))
+      .sort((p, q) => Math.hypot(p.x - was.x, p.z - was.z) - Math.hypot(q.x - was.x, q.z - was.z))[0];
+    if (!best) {
+      // no lawful place: the group is omitted on this seed (its ids and group stay reserved: nothing else renumbers)
+      level.spawns.enemies = level.spawns.enemies.filter((q) => !ours.includes(q));
+      for (const q of ours) (stretch.replaced ??= []).push({ kind: 'enemy', id: q.id, by: BY, removed: true });
+      (home.checks.forestOmitted ??= []).push({ key: 'F5', why: `after the stretch: no lawful place within ${C.hideBeyond} m beyond its trigger's edge for the hide carried from (${e.pos.x.toFixed(1)}, ${e.pos.z.toFixed(1)})` });
+      unsplit(stretch, ours[0].groupId);
+      return;
+    }
+    to.push({ x: best.x, z: best.z, yaw: yawOf({ x: at.x - best.x, y: 0, z: at.z - best.z }) });
+  }
+  const from = carried.map((e) => ({ x: e.pos.x, z: e.pos.z }));
+  carried.forEach((e, i) => {
+    const o = from[i];
+    const n = to[i];
+    const member = sq.members.find((m) => same(m.pos, o));
+    for (const p of [e.pos, ...(member ? [member.pos] : [])]) Object.assign(p, feet(th, n.x, n.z));
+    e.yaw = n.yaw;
+    if (member) member.yaw = n.yaw;
+    (stretch.replaced ??= []).push({ kind: 'enemy', id: e.id, by: BY });
+    // its grove: the 5 × 5 m thicket centred on it and the eight canes round it
+    for (const zn of level.zones)
+      if (zn.tag === 'assassin-thicket' && Math.abs((zn.box.min.x + zn.box.max.x) / 2 - o.x) < 1e-6 && Math.abs((zn.box.min.z + zn.box.max.z) / 2 - o.z) < 1e-6) {
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let x = n.x - 2.5; x <= n.x + 2.5 + 1e-9; x += 0.5) for (let z = n.z - 2.5; z <= n.z + 2.5 + 1e-9; z += 0.5) { const h = th(x, z); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+        zn.box = box3(n.x - 2.5, lo - 0.05, n.z - 2.5, n.x + 2.5, hi + 3, n.z + 2.5);
+        (stretch.replaced ??= []).push({ kind: 'zone', id: zn.id, by: BY });
+      }
+    for (const [dx, dz] of GROVE_CANES)
+      for (const d of level.decor)
+        // (a cane's position is rounded to the millimetre where it is made: matched within 2 mm, rounded the same way)
+        if (d.kind === 'bamboo' && d.tag === 'cane forest' && Math.abs(d.pos.x - (o.x + dx)) < 2e-3 && Math.abs(d.pos.z - (o.z + dz)) < 2e-3)
+          Object.assign(d.pos, { x: mm(n.x + dx), y: mm(th(n.x + dx, n.z + dz)), z: mm(n.z + dz) }), (stretch.replaced ??= []).push({ kind: 'decor', id: d.id, by: BY });
+  });
+  home.checks.f5Stretched = { from, to };
+  // (whole again: its hides beside its trigger — the stretch's guard no longer names it)
+  unsplit(stretch, ours[0].groupId);
+};
+
+/** the stretch's guard: a group this phase made whole again comes off its list */
+const mm = (v: number) => Math.round(v * 1000) / 1000;
+/** (the stretch's record of what this phase re-placed: `stretch.test` compares everything else with the unstretched build) */
+const BY = 'F5 (forest loop)';
+
+function unsplit(stretch: StretchRecord, group: number): void {
+  stretch.split = stretch.split.filter((q) => !(q.kind === 'group' && q.id === group));
+}
+
+/** THE VILLAGE WATCHTOWER's ARCHER (group 263): its second watch point marks the climb and moves with it, a block further
+ *  north than its post. Its watch points are routes it scans while unaware, a player seen within `watchRadius` of one and
+ *  `watchRange` of the archer: a point farther than `watchRange + watchRadius` from the post, before the stretch and after
+ *  it, is one the archer could never see a player at — so the stretch changes nothing of the archer, and the guard comes off
+ *  it. A point that was within reach before, or is after, keeps the guard on (a re-aim is then the lead's to rule). */
+function towerWatchAfterStretch(level: Level, stretch: StretchRecord): void {
+  const reach = ARCHER.watchRange + ARCHER.watchRadius;
+  for (const q of stretch.split) {
+    if (q.kind !== 'group') continue;
+    const members = level.spawns.enemies.filter((e) => e.groupId === q.id);
+    if (!members.length || members.some((e) => e.ambush || e.patrol?.length || e.class !== 'archer')) continue;
+    // (new z → the old z it was carried from: by the cuts the stretched level's z lies past)
+    const back = (z: number) => {
+      let shift = 0;
+      for (const c of stretch.cuts) if (z - shift > c.z + c.dz + 1e-9) shift += c.dz;
+      return z - shift;
+    };
+    const harmless = members.every((e) => {
+      const b0 = back(e.pos.z);
+      return (e.watch ?? []).every((w) => {
+        const moved = back(w.z) - b0 !== w.z - e.pos.z; // (a point carried by a cut its post was not)
+        if (!moved) return true;
+        const before = Math.hypot(w.x - e.pos.x, back(w.z) - b0);
+        const after = Math.hypot(w.x - e.pos.x, w.z - e.pos.z);
+        return before > reach && after > reach;
+      });
+    });
+    if (harmless) unsplit(stretch, q.id);
+  }
 }
