@@ -8,7 +8,7 @@ export const crownCut = (crownEnd+2)**2;
 // The shipped kit has independent two-triangle blossom/leaf cards. Keep one
 // actual dab per clump, with the same UV, wash, orientation and depth. Fold
 // the others to their own centres; no pixels are blended, dithered or sorted.
-function petals(g:T.BufferGeometry, target:T.BufferAttribute) {
+function petals(g:T.BufferGeometry, target:T.BufferAttribute, resolution:number) {
   const p=g.attributes.position, index=g.index!;
   const clusters=new Map<number,number[]>();
   const centre=new T.Vector3(),v=new T.Vector3(),origin=new T.Vector3();
@@ -16,7 +16,7 @@ function petals(g:T.BufferGeometry, target:T.BufferAttribute) {
     centre.set(0,0,0);
     for(let j=i;j<i+6;j++) centre.add(v.fromBufferAttribute(p,index.getX(j)));
     centre.multiplyScalar(1/6);
-    const key=cell(centre,17);
+    const key=cell(centre,resolution);
     const cards=clusters.get(key)??[];
     cards.push(i);clusters.set(key,cards);
     for(let j=i;j<i+6;j++) target.setXYZ(index.getX(j),centre.x,centre.y,centre.z);
@@ -51,14 +51,14 @@ function cell(v:T.Vector3,res:number) {
 // Six vertices per ring; each authored span has three interpolated steps.
 // Collapse intermediate rings onto the nearer knot and pair adjacent facets.
 // UV.y starts at zero on each stroke: never cross a fork or lose its tip.
-function twigs(g:T.BufferGeometry,target:T.BufferAttribute) {
+function twigs(g:T.BufferGeometry,target:T.BufferAttribute, collar:number) {
   const {position:p,uv}=g.attributes;
   let step=0;
   for(let i=0;i<p.count;i+=6) {
     step=!uv || uv.getY(i)===0 ? 0 : step+1;
     const offset=p.count%6===0 ? (Math.round(step/3)*3-step)*6 : 0;
     for(let j=i;j<Math.min(i+6,p.count);j++) {
-      const k=p.getY(j)<.44 || j+offset>=p.count ? j : j-(j%2)+offset;
+      const k=p.getY(j)<collar || j+offset>=p.count ? j : j-(j%2)+offset;
       target.setXYZ(j,p.getX(k),p.getY(k),p.getZ(k));
     }
   }
@@ -66,10 +66,12 @@ function twigs(g:T.BufferGeometry,target:T.BufferAttribute) {
 
 /** Same vertex buffers on both sides of the handoff. The distant index
  * omits only triangles whose endpoints have already met in the vertex shader. */
-export function reduceCrown(g:T.BufferGeometry,leaf:boolean) {
+export function reduceCrown(g:T.BufferGeometry,leaf:boolean, fullCherry=false) {
   const p=g.attributes.position, index=g.index!;
   const target=new T.BufferAttribute(new Float32Array(p.count*3),3);
-  if(leaf) petals(g,target);else twigs(g,target);
+  // The low cherry is a whole tree per instance, not a single scion.
+  // Collapse even the low limbs, retaining their ends at the original fork.
+  if(leaf) petals(g,target,fullCherry ? 10 : 17);else twigs(g,target,fullCherry ? 0 : .44);
   g.setAttribute('crownTarget',target);
   // The shared frustum bound must contain the expanded outer cards too.
   if(leaf) {

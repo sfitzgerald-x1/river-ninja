@@ -7,6 +7,7 @@ import { inSun, SHADOW_LAYER, type Stem } from './stems';
 import type { Backdrop } from '../../core/contract';
 import { frost } from './snow';
 import { sprig } from './sprig';
+import { sakura, sakuraFork } from './sakura';
 import { Range, forestReach, surveyView } from './range';
 import { FoliageFade, TREE_NEAR } from './foliageFade';
 import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown } from './crown';
@@ -24,7 +25,12 @@ export interface Sapling {
 
 export function cultivar(kind: Sapling['kind'], seed: number, height: number, tag?: string) {
   const h = Math.imul(seed ^ (seed >>> 16), 0x45d9f3b) >>> 0;
-  if (kind === 'blossom') return `CherryBlossom_${1 + ((h >>> 6) % 5)}`;
+  if (kind === 'blossom') {
+    // The multiplier is divisible by three. Skip low bits so a row of
+    // sequential planting seeds won't all grow the same fork.
+    if (tag==='sakura-trail' || tag==='sakura-wall') return `${tag}_${1+((h >>> 6)%3)}`;
+    return `CherryBlossom_${1 + ((h >>> 6) % 5)}`;
+  }
   if (kind === 'maple' || kind === 'summer') return `${kind==='summer'?'Summer':'Maple'}_${1 + ((h >>> 7) % 6)}`;
   // The gate banks are a stand of two pines, not the valley's entire kit.
   // Reuse those near/mid draws, retaining the recorded height, turn and bark.
@@ -36,6 +42,36 @@ export function cultivar(kind: Sapling['kind'], seed: number, height: number, ta
 }
 
 type Part = { geometry: T.BufferGeometry; material: T.Material; reduced?: T.BufferGeometry; shadow?: T.BufferGeometry };
+interface ForestKit {
+  variants:Map<string,Part[]>;
+  fullCherry?(key:string):void;
+  dispose():void;
+}
+
+// The normal sight opening clears a ray, leaving petals at the corners
+// of the screen. Inside a low crown, retire the entire fork as one unit.
+// Use the existing coverage band; the light's proxy stays untouched.
+function cherryInk(source:T.MeshLambertMaterial,fade:FoliageFade) {
+  const ink=createInkMaterial({color:source.color,side:T.DoubleSide,scale:9,strength:1.24,
+    nature:source.alphaTest?'bloom':'bark'});
+  ink.map=source.map; ink.alphaTest=source.alphaTest; ink.shadowSide=T.DoubleSide;
+  ink.defines={...ink.defines,INK_CROWN_END:crownEnd,INK_CROWN_WIDTH:crownWidth,INK_SAKURA:1};
+  fade.bindTree(ink);
+  const compile=ink.onBeforeCompile;
+  ink.onBeforeCompile=(shader,renderer)=>{
+    compile.call(ink,shader,renderer);
+    shader.vertexShader='uniform vec4 groveChest;\n'+shader.vertexShader.replace('#include <project_vertex>',`$&
+      #ifdef USE_INSTANCING
+        if(groveChest.w>0.) {
+          vec3 fork=instanceMatrix[3].xyz+${sakuraFork}*instanceMatrix[1].xyz;
+          float span=length(instanceMatrix[0].xyz);
+          vGroveBand.x*=smoothstep(.26*span,.37*span,distance(cameraPosition,fork));
+        }
+      #endif`);
+  };
+  return ink;
+}
+
 type Row = { matrix: T.Matrix4; anchor: T.Matrix4; stem: Stem; kind:Sapling['kind'] };
 type Batch = { rows: Row[]; near: Tier; mid: Tier; far?: Tier; shadow?: Tier };
 
@@ -89,7 +125,7 @@ class Tier {
 /** One file shares the bark and cutout textures across all variants.
  * Quantization inserts an offset and a scale at the parent node. Bake that once,
  * in float space, so all daughter meshes can use one decor transform. */
-export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, winterBloom=false, fade=new FoliageFade()) {
+export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, winterBloom=false, fade=new FoliageFade()):Promise<ForestKit> {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   // Relative production builds share this chunk under dist/assets/ between
   // game.html and pages/*.html. Their document-relative roots differ.
@@ -200,7 +236,24 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
   for (const material of surfaces.values()) fade.bindTree(material, material.defines?.INK_CROWN_END ? forestReach : fade.horizon);
   for (const material of seasonal) fade.bindTree(material);
   for (const m of surfaces.keys()) m.dispose();
-  return { variants, dispose() {
+  // Allocate only the tagged shapes in this level. All six share one
+  // pair of washes and the original kit's bark and blossom textures.
+  let inks:T.Material[]|undefined;
+  return { variants, fullCherry(key:string) {
+    inks??=variants.get('CherryBlossom_1')!.map(({material})=>{
+      const ink=cherryInk(material as T.MeshLambertMaterial,fade);
+      seasonal.add(ink);
+      return ink;
+    });
+    const {leaf,branch}=sakura(791+Number(key.at(-1)),key.startsWith('sakura-wall'));
+    variants.set(key,inks.map(material=>{
+      const geometry=material.alphaTest ? leaf : branch;
+      const reduced=reduceCrown(geometry,!!material.alphaTest,true);
+      const shadow=crownShadow(reduced);
+      geometry.addEventListener('dispose',()=>{ reduced.dispose();shadow.dispose(); });
+      return {material,geometry,reduced,shadow};
+    }));
+  }, dispose() {
     for (const [name, parts] of variants) if (!name.startsWith('Summer_')) {
       for (const part of parts) part.geometry.dispose();
     }
@@ -262,7 +315,7 @@ export class Forest {
   private batches: Batch[] = [];
   private tiers:Tier[]=[];
   private entries=new Range<{row:Row;batch:Batch}>(forestReach);
-  constructor(trees: Sapling[], kit: Awaited<ReturnType<typeof readForest>>, terrain?:Heightfield,sight?:Sight,private readonly sun?:T.Vector3) {
+  constructor(trees: Sapling[], kit: ForestKit, terrain?:Heightfield,sight?:Sight,private readonly sun?:T.Vector3) {
     const groups = new Map<string, Row[]>();
     const profiles=new Map<string,ReturnType<typeof canopyProfile>>();
     const leaders:Row[]=[];
@@ -270,6 +323,17 @@ export class Forest {
       const height = 8.6 * matrix.getMaxScaleOnAxis();
       const key = cultivar(kind, seed, height, tag);
       if (!groups.has(key)) groups.set(key, []);
+      if(key.startsWith('sakura-')) {
+        if(!kit.variants.has(key)) kit.fullCherry?.(key);
+        // Seat the graft just inside the fluted fork. Limit shear so a
+        // twisted trunk doesn't throw the entire leader out of the row.
+        const scale=matrix.elements[5], rise=(stem.top-matrix.elements[13]-.08)/sakuraFork;
+        const m=matrix.clone().scale(new T.Vector3(10,rise/scale,10));
+        m.elements[4]=stem.elbow.x*.35/sakuraFork; m.elements[6]=stem.elbow.z*.35/sakuraFork;
+        m.elements[12]+=.65*stem.elbow.x; m.elements[14]+=.65*stem.elbow.z;
+        groups.get(key)!.push({matrix:m,anchor:matrix,stem,kind});
+        continue;
+      }
       if(stem.forked) {
         // Pivot at the graft ring, preserving the anchor for culling and
         // reflections. Two unequal low grafts share the leader's draws.
