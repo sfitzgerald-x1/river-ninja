@@ -4,6 +4,7 @@ import { Rng, type Box3, type Vec3 } from '../../core/math';
 import { riverSampleInto } from '../../core/physics';
 import type { Heightfield } from '../../core/terrain';
 import type { WalkingPaths } from './paths';
+import { forestStep } from './forestCliff';
 
 // All records, including prebuilt levels, are already stretched.
 type Disc = { pos: Vec3; radius: number; island?: number };
@@ -16,7 +17,23 @@ export function huntFloor(level: Level):ForestFloor|undefined {
   return {plots,trails:plots.flatMap(h=>h.trails),clearings:plots.flatMap(h=>h.clearings??[]),glades:plots.flatMap(h=>h.glades??[])};
 }
 
-function inside(poly:Hunt['bounds'], x:number, z:number) {
+/** Snow continues into the open stable yard, even if the hunters turn
+ * back at the cliff. This extra polygon is NEVER used to plant canes. */
+export function snowFloor(level:Level,hunt:ForestFloor):ForestFloor {
+  const step=forestStep(level);
+  if(!step?.gorge.length)return hunt;
+  const plots='plots' in hunt?hunt.plots:[hunt];
+  const west=Math.min(...plots.flatMap(h=>h.bounds.map(p=>p.x)));
+  const east=Math.min(...step.gorge.map(box=>box.min.x));
+  const z=step.z, end=749;
+  const bounds=[{x:west,z},{x:east,z},{x:east,z:end},{x:west,z:end}];
+  const upper=level.paths?.filter(p=>p.surface==='earth' && p.points.some(q=>
+    q.z>=z && q.z<=end && q.x>=west && q.x<=east)).map(p=>p.id)??[];
+  const trails=[...new Set([...hunt.trails,...upper])];
+  return {plots:[...plots,{id:-1,bounds,trails:upper}],trails,clearings:hunt.clearings,glades:hunt.glades};
+}
+
+export function insideHunt(poly:Hunt['bounds'], x:number, z:number) {
   let hit = false;
   for (let i=0, j=poly.length-1; i<poly.length; j=i++) {
     const a=poly[i], b=poly[j];
@@ -48,7 +65,7 @@ export function huntWeather(hunt:ForestFloor, cover:readonly Box3[], level:Level
   for(const s of level.solids) if(near(s.box)) roofs.push({min:s.box.min,max:{...s.box.max,y:s.box.min.y}});
   return {weight:0, sample(player:Vec3|undefined, camera:T.Camera) {
     const eye=camera.position, {x,z}=player ?? eye;
-    if(x<x0 || x>x1 || z<z0 || z>z1 || !inside(poly,x,z)) return 0;
+    if(x<x0 || x>x1 || z<z0 || z>z1 || !insideHunt(poly,x,z)) return 0;
     let margin=64;
     for(let i=0,j=poly.length-1;i<poly.length;j=i++) {
       const a=poly[i], b=poly[j], dx=b.x-a.x, dz=b.z-a.z;
@@ -154,7 +171,7 @@ export function plantFloor(level:Level, hunt:ForestFloor, terrain:Heightfield, p
     const rivers=water.filter(b=>b.right>=px && b.left<=endX && b.north>=pz && b.south<=endZ);
     const density=densityAt(px,pz,endX,endZ);
     function weight(x:number,z:number) {
-      if(!inside(bounds,x,z) || !terrain.inside(x,z)) return 0;
+      if(!insideHunt(bounds,x,z) || !terrain.inside(x,z)) return 0;
       let island=false;
       for(const {pos,radius,island:r} of clear) {
         const d=(pos.x-x)**2+(pos.z-z)**2;
