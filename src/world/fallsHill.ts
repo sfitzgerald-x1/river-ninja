@@ -17,6 +17,7 @@
 // edited cell is removed, its id stays used).
 import type { LevelBuilder } from './builder';
 import { valueNoise } from './noise';
+import { closeNotches, crowded } from './rockNotch';
 
 export const FALLS_HILL_ON = { on: false };
 
@@ -55,6 +56,8 @@ export function fallsHillFoot(z: number): number {
   return Math.round(x / 2) * 2;
 }
 
+/** where the notches may be filled */
+export const mayRaise = (x: number, z: number): boolean => x >= FALLS_HILL.stream.x0 - 6 && !(z >= FALLS_HILL.stream.z0 && z <= FALLS_HILL.stream.z1);
 /** The edit on a height grid, in place. Returns the vertices it changed (1) or not (0). */
 export function shapeFallsHill(H: { [i: number]: number; length: number }, g: HillGrid): Uint8Array {
   const S = FALLS_HILL;
@@ -116,6 +119,8 @@ export function shapeFallsHill(H: { [i: number]: number; length: number }, g: Hi
       if (H[i] < top) set(i, top);
     }
   }
+  // (not in the stream's rows; up to three columns further out than the cliff, where its end met the hill beyond in a trench)
+  closeNotches(H, g, changed, mayRaise);
   return changed;
 }
 
@@ -129,7 +134,31 @@ export function applyFallsHill(b: LevelBuilder, journey: boolean, clear: ClearEd
   if (!FALLS_HILL_ON.on || !journey) return 0;
   const before = Float64Array.from(b.terrain.heights);
   const changed = shapeFallsHill(b.terrain.heights, b.terrain);
+  crowded(b.solids, b.terrain.heights, b.terrain, changed, mayRaise);
   FALLS_HILL_LAST.cells = changed.reduce((n, v) => n + v, 0);
   FALLS_HILL_LAST.cleared = clear(b, changed, before);
   return FALLS_HILL_LAST.cells;
+}
+
+type RockBox = { x0: number; z0: number; x1: number; z1: number };
+/** THE ROCK, declared: relief.ts skips its face and blade rules there (the Mechanics Lead's yes, 2026-12-22). Strips along the
+ *  cliff's face, the gorge's banks, the cliff's ends and the rib; the hillside behind the rim stays under the rules. */
+export function fallsHillRock(): RockBox[] {
+  const S = FALLS_HILL;
+  const m = 6;
+  const W = S.stream.x0;
+  const strip = (x0: number, z0: number, x1: number, z1: number): RockBox => ({ x0: x0 - m, z0: z0 - m, x1: x1 + m, z1: z1 + m });
+  return [
+    ...S.foot.slice(1).map(([z, x], k) => strip(Math.min(S.foot[k][1], x) - 2, S.foot[k][0], Math.max(S.foot[k][1], x), z)),
+    strip(W, S.stream.z0, S.foot[0][1], S.stream.z0),
+    strip(W, S.stream.z1, S.foot[0][1], S.stream.z1),
+    strip(W, S.z0, S.foot[0][1], S.z0),
+    strip(W, S.z1, S.foot[S.foot.length - 1][1], S.z1),
+    strip(W, S.z0, W, S.z1),
+    strip(S.toe.x0, S.toe.z0, S.toe.x1, S.toe.z1),
+    strip(S.rib.x0, S.rib.z, S.rib.x1, S.rib.z),
+    strip(S.rib.x0, S.rib.backTo, S.rib.x1, S.rib.backTo),
+    strip(S.rib.x0, S.rib.z, S.rib.x0, S.rib.backTo),
+    strip(S.rib.x1, S.rib.z, S.rib.x1, S.rib.backTo),
+  ];
 }
