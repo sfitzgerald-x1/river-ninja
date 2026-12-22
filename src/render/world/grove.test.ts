@@ -202,22 +202,56 @@ it('folds the last 105 bush shadow triangles from the portrait eye before the 96
   function compile(material:T.Material,lib:typeof T.ShaderLib.depth) {
     const shader={...lib,uniforms:{...lib.uniforms}} as T.WebGLProgramParametersWithUniforms;
     material.onBeforeCompile(shader,{} as T.WebGLRenderer);
-    expect(shader.vertexShader).toContain('vec3 groveDelta = instanceMatrix[3].xyz-brushEye;');
+    const view=material===depth?'brushEye':'cameraPosition';
+    expect(shader.vertexShader).toContain(`vec3 groveDelta = instanceMatrix[3].xyz-${view};`);
     expect(shader.vertexShader).toContain('groveCoverage(length(groveDelta),groveFar)');
-    expect(shader.vertexShader).toContain('transformed=mix(brushDetail.xyz,transformed,span*vGroveBand.x)');
+    expect(shader.vertexShader).toContain('transformed=mix(brushDetail.xyz,transformed,');
     expect(shader.uniforms.groveFar.value).toBe(96);
     return shader.uniforms.brushEye;
   }
   const eye=compile(depth,T.ShaderLib.depth);
-  expect(eye).toBe(compile(base.material as T.Material,T.ShaderLib.lambert));
+  expect(compile(base.material as T.Material,T.ShaderLib.lambert)).toBeUndefined();
+  const scene=new T.Scene(),sun=new T.OrthographicCamera(),group=new T.Group();
+  const shadow=()=>base.onBeforeShadow({} as T.WebGLRenderer,scene,camera,sun,base.geometry,depth,group);
   // The CPU keeps this instance for another metre. The light must already
   // see zero-area triangles at 96 m, even before the next compaction.
   for(const [distance,count] of [[95.9,1],[96.1,1],[97.2,0]]) {
     camera.position.z=distance;
     grove.update(camera);
     expect(base.count).toBe(count);
+    camera.updateMatrixWorld();
+    shadow();
     expect(eye.value.z).toBe(distance);
   }
+  // A second view need not run simulation or re-pack instances.
+  camera.position.z=12;
+  camera.updateMatrixWorld();
+  shadow();
+  expect(eye.value.z).toBe(12);
+  release(grove);
+});
+
+it('retains the full fern caster footprint near the player, not just the coloured quills',()=>{
+  const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
+  level.decor=[{kind:'grass',tag:'fern',id:1,yaw:0,scale:1,pos:{x:0,y:0,z:0},seed:1}];
+  const grove=new Grove(level), [detail,base]=grove.meshes;
+  grove.update(new T.Vector3(0,0,6));
+  expect(detail.castShadow).toBe(false);
+  expect(base.castShadow && base.count).toBe(1);
+  const shader={...T.ShaderLib.depth,uniforms:{...T.ShaderLib.depth.uniforms}} as T.WebGLProgramParametersWithUniforms;
+  base.customDepthMaterial!.onBeforeCompile(shader,{} as T.WebGLRenderer);
+  expect(shader.vertexShader).not.toContain('brushDetail.w');
+  expect(shader.vertexShader).toContain('transformed=mix(brushDetail.xyz,transformed,vGroveBand.x)');
+  // The outer band is fully open at 6 m. Sum the nine unscaled fronds'
+  // plan areas (overlap included) before the alpha stamp.
+  const {index,attributes:{position}}=base.geometry;
+  const point=(i:number)=>new T.Vector3().fromBufferAttribute(position,index!.getX(i));
+  let area=0;
+  for(let i=0;i<index!.count;i+=3) {
+    const a=point(i);
+    area+=Math.abs(point(i+1).sub(a).cross(point(i+2).sub(a)).y)/2;
+  }
+  expect(area).toBeCloseTo(.582,2);
   release(grove);
 });
 

@@ -526,6 +526,7 @@ export class Grove {
           this.fade.bind(brushDepth,BRUSH.far,false,true);
         }
         meshes[1].customDepthMaterial=brushDepth;
+        meshes[1].onBeforeShadow=this.fade.beforeBrushShadow;
       }
       (stand.kind==='bamboo'?this.bambooStands:small(stand.kind)?this.undergrowth:this.activeStands).register(stand);
     }
@@ -575,8 +576,6 @@ export class Grove {
   update(view: T.Vector3 | T.PerspectiveCamera, dt = 0, actors = noActors, simDt = dt) {
     const camera = view instanceof T.PerspectiveCamera ? view : undefined;
     const eye = view instanceof T.PerspectiveCamera ? view.position : view;
-    // Update even below the one-metre instance refresh threshold.
-    this.fade.brushEye.value.copy(eye);
     const horizonDistance=this.fade.horizon;
     let bending = false;
     this.cover?.update(eye,dt,actors);
