@@ -1,5 +1,6 @@
 // Third-person orbit camera (pure math — no three.js). Owned by the captain.
 // The game copies `position` / `target` / `fov` into a THREE.PerspectiveCamera each frame (core/three.ts `applyCamera`).
+import type { Solid } from './contract';
 import { clamp, damp, dampAngle, dirFromYawPitch, type Vec3 } from './math';
 import type { PhysicsWorld } from './physics';
 
@@ -26,6 +27,23 @@ export interface FollowOptions {
   k?: number;
   /** Auto-rotate yaw toward the target's velocity when the player hasn't moved the mouse recently. */
   autoYaw?: { yaw: number; weight: number } | null;
+  /** Solids the camera looks past instead of pulling in on them. Only for a renderer that melts them (see `cameraPasses`);
+   *  left out, everything stops it. Pass one function that lives as long as the camera: it runs in every frame. */
+  passes?: (s: Solid) => boolean;
+}
+
+/** Widest tree trunk (m, across) the camera looks past. */
+export const SLIM_TRUNK_M = 2;
+
+/**
+ * May the camera pass this solid where the renderer melts trees (`FollowOptions.passes`)? Slim tree trunks only: in a
+ * dense wood one always stands between the lens and the player, and stopping at it jams the lens at his back. The renderer melts the trunks in that line
+ * (src/render/world/foliageFade.ts). Everything else, a bole over 2 m across included, still stops the camera.
+ */
+export function cameraPasses(s: Solid): boolean {
+  if (s.tag !== 'trunk' || s.material !== 'wood') return false;
+  const { min, max } = s.box;
+  return max.x - min.x <= SLIM_TRUNK_M && max.z - min.z <= SLIM_TRUNK_M;
 }
 
 export class ThirdPersonCamera implements CameraRig {
@@ -56,7 +74,7 @@ export class ThirdPersonCamera implements CameraRig {
     this.distance = clamp(this.distance * Math.exp(delta * 0.001), this.minDistance, this.maxDistance);
   }
 
-  /** Follow a feet position; pulls in when terrain/solids block the line to the target. */
+  /** Follow a feet position; pulls in when terrain or a solid blocks the line to the target (`opts.passes` lets some through). */
   follow(feet: Vec3, dt: number, physics: PhysicsWorld | null, opts: FollowOptions = {}): void {
     const sh = opts.shoulderHeight ?? 1.5;
     const k = opts.k ?? 14;
@@ -76,7 +94,7 @@ export class ThirdPersonCamera implements CameraRig {
     let dist = this.distance;
     if (physics) {
       const ideal = { x: target.x - fwd.x * dist, y: target.y - fwd.y * dist, z: target.z - fwd.z * dist };
-      const hit = physics.raycast(target, ideal);
+      const hit = physics.raycast(target, ideal, opts.passes);
       if (hit) dist = Math.max(this.minDistance * 0.5, hit.t * dist - 0.3);
     }
     // pull in fast, ease out slow

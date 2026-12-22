@@ -29,10 +29,11 @@ export function buildArrowWalk(level: Level): Solid[] {
   b.block(wx, G.z0, G.spineFrom, G.z1, P, 'stone', 'court-wall');
   b.block(G.spineFrom, G.z0, g3.x0, G.z1, S, 'stone', 'court-wall');
   b.block(g3.x1, G.z0, G.x1, G.z1, S, 'stone', 'court-wall');
-  // G3's GATEHOUSE: a closed tower to 86.2 over its passage (open; its barred doors are I-2's)
-  b.block(g3.x0, g3.z0, g3.passage[0], g3.z1, S, 'stone', 'gatehouse');
-  b.block(g3.passage[1], g3.z0, g3.x1, g3.z1, S, 'stone', 'gatehouse');
-  b.slab(g3.passage[0], g3.head, g3.z0, g3.passage[1], S, g3.z1, 'stone', 'lintel');
+  // G3's GATEHOUSE: a closed tower to 86.8 over its passage, 0.6 m over the walls beside it: too wide for a coping (open; its barred
+  // doors are I-2's)
+  b.block(g3.x0, g3.z0, g3.passage[0], g3.z1, LADDER.thickG3, 'stone', 'gatehouse');
+  b.block(g3.passage[1], g3.z0, g3.x1, g3.z1, LADDER.thickG3, 'stone', 'gatehouse');
+  b.slab(g3.passage[0], g3.head, g3.z0, g3.passage[1], LADDER.thickG3, g3.z1, 'stone', 'lintel');
   // THE LANE's END WALLS: west (80) from the lane's south wall to the garden's; east (86.2, under the spine)
   b.block(A.ends.west[0], A.lane.z0, A.ends.west[1], G.z0, W, 'stone', 'court-wall');
   b.block(A.ends.east[0], A.lane.z0, A.ends.east[1], G.z0, S, 'stone', 'court-wall');

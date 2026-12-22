@@ -29,6 +29,8 @@ export interface PalaceGateSpec {
   /** the bar's thickness, metres, and where it stands in the opening's depth: 0 = flush with the approach's face, 1 = with the far one */
   thick: number;
   set: number;
+  /** m: how far its two sides reach into the jambs, where those are round (0 = to their faces) */
+  lap?: number;
 }
 
 /** The floor groups of each court (the garrison pin); never a gallery's, never his. */
@@ -36,8 +38,9 @@ export const COURT_GROUPS: Record<string, number[]> = { K0: [500], KD: [501, 502
 
 export const PALACE_GATES: PalaceGateSpec[] = [
   // (its jambs are the sanmon's ROUND posts, two a side: the bar stands across the front pair's middle, where they are widest; between
-  // the pairs, 0.5 m of daylight would show beside it)
-  { id: 1, gate: 'G-SANMON', look: 'portcullis', way: '+z', thick: 0.5, set: 0.2 },
+  // the pairs, 0.5 m of daylight would show beside it. A flat side touches a round post along a line only: it runs 0.15 m into them, 7 cm
+  // or more at its two faces, all of it inside the posts)
+  { id: 1, gate: 'G-SANMON', look: 'portcullis', way: '+z', thick: 0.5, set: 0.2, lap: 0.15 },
   { id: 2, gate: 'G-D', look: 'portcullis', way: '+z', thick: 0.5, set: 0 },
   // (flush with the lane's face: the lane's court runs to it and must stop short of the hall's, which begins at z 833)
   { id: 3, gate: 'G3', look: 'doors', way: '+z', thick: 0.5, set: 0 },
@@ -114,6 +117,8 @@ export function fitBar(level: Level, ph: PhysicsWorld, at: Box3, spec: PalaceGat
   }
   // THE SILL: the lowest floor under it, wall to wall
   for (const a of mids) for (let b = w0 + 0.02; b <= w1 - 0.02 + EPS; b += 0.1) floor = Math.min(floor, floorAt(a, b));
+  w0 -= spec.lap ?? 0;
+  w1 += spec.lap ?? 0;
   return n === 'x' ? box3(n0, floor, w0, n1, L.min.y, w1) : box3(w0, floor, n0, w1, L.min.y, n1);
 }
 

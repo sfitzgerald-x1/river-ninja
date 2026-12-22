@@ -68,6 +68,8 @@ export interface RunSave {
    *  field existed) the resume falls back to the shrine's own position (`resumePoseOf`). Ids (shrines, spawns, pickups)
    *  are stable across reshapes, so everything else in the save still applies. */
   shape?: string;
+  /** Crossings (Crossing.id) he has crossed: their hint is not shown again (crossingHints.ts). Absent = none. */
+  crossed?: number[];
   /** The map's edition the run was last played on (mapEdition.ts). Absent = the first. */
   edition?: number;
 }
@@ -166,6 +168,7 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
   const spent = nums(o.spent);
   const reached = nums(o.reached); // (optional, as `opened`)
   const opened = nums(o.opened); // optional: a missing or malformed list means none (never a reason to lose the run)
+  const crossed = nums(o.crossed); // optional: missing or damaged = none, never a reason to lose the run
   if (!shrines || !killed || !counted || !spent) return null;
   if (o.shrine !== null && !fin(o.shrine)) return null;
   if (!Array.isArray(o.beaten) || !o.beaten.every((b) => b && typeof b === 'object' && fin((b as BeatenFort).fortId))) return null;
@@ -200,6 +203,7 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
     savedAt: fin(o.savedAt) ? o.savedAt : 0,
     rev: fin(o.rev) ? o.rev : 0,
     ...(typeof o.shape === 'string' ? { shape: o.shape } : {}),
+    ...(crossed ? { crossed } : {}),
     ...(fin(o.edition) ? { edition: o.edition } : {}),
   };
 }

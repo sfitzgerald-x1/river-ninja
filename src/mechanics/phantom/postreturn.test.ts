@@ -19,6 +19,8 @@ type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const COURTS = [502, 507, 514, 517], T = { timeout: 600_000 };
 const L = buildJourney(1), ph = new PhysicsWorld(L);
 afterEach(() => void (NO_ARRIVAL.on = false));
+/** on its feet in its court: he can meet it */
+const back = (h: B) => h.alive() && !h.withdrawn() && h.seq === 'none' && !h.view().untargetable;
 
 describe('a court’s white back at its post on foot', () => {
   // HE WAITS FOR IT AT ITS POST: the easiest target it will ever have (the Mechanics Lead). Every white of the four courts, alone, he
@@ -163,5 +165,45 @@ describe('a court’s white back at its post on foot', () => {
       expect(cut - tell, out[out.length - 1]).toBeGreaterThanOrEqual(0.8 - 1e-6);
       expect(cut, out[out.length - 1]).toBeLessThanOrEqual(9);
     }
+  });
+
+  // TWO OF THEM, ONE HIDING PLACE (the combat coder's rest, 1 of 162 in the drill yard on a4e3aa8d): both withdrew 0.4 s apart, both
+  // announced (−31.0, 68, 816.6), the second was turned away as its portal should have opened and was gone for 60.8 s.
+  // The garden's one late rest of 323 (the palace owner, a4e3aa8d): the same 60.8 s, on the moat's bank; his facing not given: all eight.
+  for (const [group, spot, yaw] of [
+    [502, { x: 46.75, y: 69.52, z: 814.75 }, 2.514204],
+    ...Array.from({ length: 8 }, (_, k) => [507, { x: -22.9, y: 67.12, z: 858.4 }, (k * Math.PI) / 4] as const),
+  ] as const)
+  it(`the whites of ${group} withdraw while he rests at (${spot.x}, ${spot.y}, ${spot.z}) facing ${yaw.toFixed(2)}: no two returns announced at one place; none is away for over 34.6 s (30, one retry of 3, the 1.6 of its warning), and one of them is back within 40 s; never more than two cues in a row without an arrival`, T, () => {
+    const es = L.spawns.enemies.filter((q) => q.groupId === group);
+    const w = setupReal(es, spot, L, yaw) as B, p = w.player, W = w.phantoms as B[], cam = new ThirdPersonCamera(), cues: B[] = [], since = new Map<number, number>();
+    Object.assign(p.health, { max: 999, hp: 999 });
+    let most = 0, clash = 0, none = 0, alone = 0, row = 0;
+    const empty = new Map<number, number>();
+    w.sim.events.on('ambush', (e: B) => {
+      if (cues.some((c) => w.sim.time - c.t < 2 && Math.hypot(c.x - e.pos.x, c.z - e.pos.z) < 0.7)) clash++;
+      cues.push({ t: w.sim.time, ...e.pos });
+    });
+    cam.snap(p.pos, yaw);
+    for (let k = 0; k < 215 * 60; k++) {
+      const i = scriptedInput([], [], [], yaw);
+      if (Math.hypot(p.pos.x - spot.x, p.pos.z - spot.z) > 0.5 || Math.abs(p.pos.y - spot.y) > 0.8) (Object.assign(p.pos, spot), Object.assign(p.vel, { x: 0, y: 0, z: 0 }));
+      cam.yaw = yaw;
+      cam.follow(p.pos, FIXED_DT, w.sim.physics);
+      Object.assign(i, { cameraPos: { ...cam.position }, cameraPitch: cam.pitch, aimDir: cam.forward() });
+      w.step(i);
+      if (k === 5) W[0].notice(w.ctx(), { ...p.pos }, 'group');
+      none = W.some((h) => back(h)) ? 0 : none + FIXED_DT;
+      alone = Math.max(alone, none);
+      for (const h of W) (back(h) && empty.set(h.id, h.emptyCues), (row = Math.max(row, h.emptyCues - (empty.get(h.id) ?? 0))));
+      for (const h of W)
+        if (!h.withdrawn()) since.delete(h.id);
+        else {
+          if (!since.has(h.id)) since.set(h.id, w.sim.time);
+          most = Math.max(most, w.sim.time - since.get(h.id)!);
+        }
+    }
+    console.log(`[two] ${group} facing ${yaw.toFixed(2)}: ${cues.length} cues, ${clash} at a place a mate had just announced; the longest one was away ${most.toFixed(1)} s, both at once ${alone.toFixed(1)} s; cues without an arrival ${W.map((h) => h.emptyCues).join(' + ')}, ${row} in a row`);
+    expect([clash, most <= 34.6, alone <= 40, row <= 2]).toEqual([0, true, true, true]);
   });
 });

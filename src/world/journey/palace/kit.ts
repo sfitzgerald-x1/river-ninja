@@ -21,6 +21,10 @@ export const LADDER = {
   barrierPagoda: 81,
   barrierSpine: 86.2,
   barrierCourt: 89.2,
+  /** the THICK gatehouse tops (over 1.5 m: too wide for a slide-off coping, so he could stand on them) stand higher than the walls
+   *  beside them: G-D's by 1 m, G3's by 0.6 m (the lead's heights) */
+  thickGd: 81,
+  thickG3: 86.8,
   /** a barrier stands at least this far over the highest standable top of the court before it */
   margin: 8.2,
   /** a stair's or ramp's risers (the motor's step) and its least width */

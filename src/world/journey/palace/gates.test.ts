@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, type BarredGate, type Level, type Solid } from '../../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
+import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
 import { buildAscent } from '../../ascent/build';
 import { buildJourney } from '../../ascent/journey';
 import { BODY } from '../../metrics';
@@ -143,6 +144,74 @@ describe('the barred gates (I-2)', () => {
     expect(out.slice(0, 30)).toEqual([]);
   });
 
+  it('(1d) no bar meets its frame at an edge only: each side and the head touch it over 0.25 m of depth, or the bar laps it by 5 cm', T, () => {
+    // (the Mechanics Lead, 2026-12-22: two boxes that share an edge and no face are where a thin line, or a push out of a solid, may slip by)
+    // (by its SHAPE, not its box: gate 1's side posts were round until 65a3d877, and their boxes hid it)
+    const round = (s: Solid, p: Vec3) => { const r = Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2; return Math.hypot(p.x - (s.box.min.x + s.box.max.x) / 2, p.z - (s.box.min.z + s.box.max.z) / 2) < r; };
+    const solid = (p: Vec3) => L.solids.some((s) => p.x > s.box.min.x && p.x < s.box.max.x && p.y > s.box.min.y && p.y < s.box.max.y && p.z > s.box.min.z && p.z < s.box.max.z && (s.shape !== 'cylinder' || round(s, p)));
+    const loose = (b: Box3, n: 'x' | 'z'): string[] => {
+      const w = n === 'x' ? 'z' : 'x', out: string[] = [], at = (a: number, y: number, d: number) => (n === 'x' ? { x: d, y, z: a } : { x: a, y, z: d });
+      // (`out` and `in`: a point just outside the bar's edge, and one 5 cm inside it)
+      const check = (what: string, outside: (d: number) => Vec3, inside: (d: number) => Vec3) => {
+        let deep = 0;
+        for (let d = b.min[n] + 0.005; d < b.max[n]; d += 0.01) if (solid(outside(d))) deep += 0.01;
+        if (deep >= 0.25 - E) return;
+        if (solid(inside(b.max[n] + 0.02)) || solid(inside(b.min[n] - 0.02))) return; // (it lies before the frame, 5 cm over its edge)
+        out.push(`${what}: ${deep.toFixed(2)} m of depth against the frame, no lap`);
+      };
+      for (let y = b.min.y + 0.6; y < b.max.y; y += 0.25) {
+        check(`its low side at y ${y.toFixed(2)}`, (d) => at(b.min[w] - 0.01, y, d), (d) => at(b.min[w] + 0.05, y, d));
+        check(`its high side at y ${y.toFixed(2)}`, (d) => at(b.max[w] + 0.01, y, d), (d) => at(b.max[w] - 0.05, y, d));
+      }
+      for (let a = b.min[w] + 0.1; a < b.max[w]; a += 0.25) check(`its head at ${w} ${a.toFixed(2)}`, (d) => at(a, b.max.y + 0.01, d), (d) => at(a, b.max.y - 0.05, d));
+      return out;
+    };
+    const found = gates.flatMap((g) => g.bar.flatMap((b) => loose(b, (specOf(g.id)?.way ?? '+z')[1] as 'x' | 'z').map((q) => `${nameOf(g.id)}: ${q}`)));
+    expect(found.slice(0, 20)).toEqual([]);
+    expect(gates.length).toBe(12);
+    // THE CONTROL: gate 8's bar as it was until 65a3d877, exactly as large as the doorway behind it
+    const was = loose(box3(-5, 78, 934, 5, 84, 935), 'z');
+    expect([was.some((q) => q.startsWith('its low side')), was.some((q) => q.startsWith('its high side')), was.some((q) => q.startsWith('its head'))]).toEqual([true, true, true]);
+    // ... and gate 1's between its ROUND posts (drawn round, so solid round), without the 0.15 m it runs into them
+    const posts = L.solids.filter((s) => s.tag === 'temple-gate-post' && s.box.min.z > 787 && s.box.max.z < 791), g1 = gates.find((g) => g.id === 1)!.bar[0];
+    expect(posts.map((s) => s.shape)).toEqual(['cylinder', 'cylinder', 'cylinder', 'cylinder']);
+    const between = loose(box3(g1.min.x + 0.15, g1.min.y, g1.min.z, g1.max.x - 0.15, g1.max.y, g1.max.z), 'z');
+    expect([between.some((q) => q.startsWith('its low side')), between.some((q) => q.startsWith('its high side'))]).toEqual([true, true]);
+    // ... and the yard wall's two ends stand 0.1 m in the front pair
+    const ends = L.solids.filter((s) => Math.abs(s.box.min.z - 787.8) < 0.05 && Math.abs(s.box.max.z - 788.6) < 0.05 && s.box.max.y > 79 && s.box.max.y - s.box.min.y > 3);
+    expect([ends.some((s) => Math.abs(s.box.max.x - 24.23) < 0.02), ends.some((s) => Math.abs(s.box.min.x - 31.78) < 0.02)]).toEqual([true, true]);
+  });
+
+  it('(1e) nothing before the first gate stands high enough to open it: no footing over 71.8 m within 40 m in front of it, none over 70.5 m within 8 m', T, () => {
+    // (the Mechanics Lead, 2026-12-22: gate 1's tops at 80 stand 8.2 m over the highest place he has before it, the yard wall 30 m off; a roof, a
+    // deck or a crate built there later must not quietly make that less. The tops of the walls themselves, 79.5 and over, are what it guards)
+    const bar = gates.find((g) => g.id === 1)!.bar[0], ph = new PhysicsWorld(L);
+    const high = (solids: readonly Solid[]): string[] => {
+      const w = new PhysicsWorld({ ...L, solids: [...solids] }), out: string[] = [];
+      const off = (x0: number, z0: number, x1: number, z1: number) => Math.hypot(Math.max(x0 - bar.max.x, bar.min.x - x1, 0), Math.max(bar.min.z - z1, 0));
+      const over = (d: number) => (d <= 8 ? 70.5 : d <= 40 ? 71.8 : Infinity);
+      for (const s of solids) {
+        const B = s.box;
+        if (B.max.y >= 79.5 || B.min.z >= bar.min.z || isUnstandableTop(s) || B.max.y <= over(off(B.min.x, B.min.z, B.max.x, B.max.z)) + 1e-6) continue;
+        // (a top with room for him somewhere on it, before the gate)
+        let room = false;
+        for (let x = B.min.x; x <= B.max.x && !room; x += Math.max(0.25, (B.max.x - B.min.x) / 40)) for (let z = B.min.z; z <= Math.min(B.max.z, bar.min.z) && !room; z += Math.max(0.25, (B.max.z - B.min.z) / 40)) room = B.max.y > over(off(x, z, x, z)) + 1e-6 && w.terrainHeight(x, z) < B.max.y + 0.05 && w.isFree(bodyAt({ x, y: B.max.y + 0.02, z }));
+        if (room) out.push(`#${s.id} ${s.tag}, top ${B.max.y.toFixed(2)}, ${off(B.min.x, B.min.z, B.max.x, B.max.z).toFixed(1)} m off`);
+      }
+      return out;
+    };
+    expect(high(L.solids)).toEqual([]);
+    const ground: string[] = [];
+    for (let x = bar.min.x - 40; x <= bar.max.x + 40; x += 0.5) for (let z = bar.min.z - 40; z < bar.min.z; z += 0.5) {
+      const d = Math.hypot(Math.max(x - bar.max.x, bar.min.x - x, 0), bar.min.z - z), y = ph.terrainHeight(x, z);
+      if (d <= 40 && y < 79.5 && y > (d <= 8 ? 70.5 : 71.8) && ph.terrain.normal(x, z).y > 0.65 && ph.isFree(bodyAt({ x, y: y + 0.12, z }))) ground.push(show({ x, y, z }));
+    }
+    expect(ground.slice(0, 12)).toEqual([]);
+    // THE CONTROL: a crate 3 m high on the gate's own steps, and a hut's roof 20 m off
+    const crate = { id: 999_001, box: box3(27, 68, 784, 28.5, 71, 785.5), material: 'wood', tag: 'test' } as Solid, roof = { id: 999_002, box: box3(24, 65, 764, 28, 72.5, 768), material: 'wood', tag: 'test' } as Solid;
+    expect(high([...L.solids, crate, roof]).length).toBe(2);
+  });
+
   it('(1b) and round it: with a gate shut, walking and dropping never leads from its approach to its far side', T, () => {
     const out: string[] = [];
     for (const m of MAIN) {
@@ -239,7 +308,7 @@ describe('the barred gates (I-2)', () => {
   it('(3) no bar overlaps a spawn post, and every group a gate names has its posts on the counted floor', T, () => {
     const out: string[] = [];
     for (const p of POSTS) for (const g of gates) for (const b of g.bar) if (touches(b, bodyAt(p, SIZE[p.kind].radius, SIZE[p.kind].height))) out.push(`${nameOf(g.id)}'s bar overlaps post ${p.id} ${show(p)}`);
-    expect(POSTS.length).toBe(49);
+    expect(POSTS.length).toBe(48);
     for (const g of gates) {
       // THE CONTROLLER's OWN COUNT: every post of the gate's groups (none lost as a boss's group or escort), each group with some
       const ids = memberIds(L, g), mine = POSTS.filter((p) => g.groups.includes(p.group));
@@ -413,6 +482,9 @@ describe('the barred gates (I-2)', () => {
   });
 
   it('(8) the gorge way: it still walks from the garden to the upper ward, and one who falls walks back with every gate shut', T, () => {
+    // (also one who rolls off the upper ward's south edge, the gorge's rim, in its fight: 9 m down, back to the garden on foot and up again by
+    // the kicks; never past a shut gate. The ward's reds climb down after him, its whites wait for his return: nobody is left standing over a
+    // player who cannot answer. The Mechanics Lead, 2026-12-22: no parapet)
     const all = bars(gates), GJ = ozDeep(LEG4_JOURNEY.gorge, L), out: string[] = [];
     // THE FALLER (the Lead's condition): from every place of the pit's floor, every gate shut, the postern too, back to the garden
     const from = new Set<number>();

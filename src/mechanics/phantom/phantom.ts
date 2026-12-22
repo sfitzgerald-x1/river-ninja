@@ -30,7 +30,7 @@ import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from 
 import { classVariance, fortOf, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { clearPath, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop } from '../shared/kinematics';
-import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting } from '../shared/perception';
+import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting, stealthOf } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
@@ -628,10 +628,28 @@ export class PhantomActor implements EnemyActor {
   }
   private becomeSearching(ctx: SimContext): void {
     this.abortSequence(ctx);
+    this.blind.length = 0;
     this.meter = 0.5;
     this.searchT = 0;
     this.arrived = false;
     this.setAwareness(ctx, 'searching', this.alertReason);
+  }
+  /** Its search (or its look at a noise) has found nothing: it turns unaware and goes home. A COURT's risen white does not while he is
+   *  alive inside its court (the Mechanics Lead: one of them lost him 0.7 m behind its back and stood there for good): it WITHDRAWS, and
+   *  comes back by the withdrawn whites' own rules. */
+  private giveUp(ctx: SimContext): void {
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    if (!this.courtBox || !p || !this.nearHome(p.pos) || this.squad?.ambushAt == null || this.seq !== 'none') return this.becomeUnaware(ctx);
+    this.withdrawSearching(ctx);
+  }
+  private withdrawSearching(ctx: SimContext): void {
+    this.searchT = this.suspTime = 0; // (back again, it has a whole search before it gives up once more)
+    this.arrived = false;
+    this.stim = null;
+    if (this.aware !== 'searching') this.setAwareness(ctx, 'searching', this.alertReason);
+    this.hasPlace();
+    this.blind.length = 0;
+    this.perchOut(ctx);
   }
   private becomeUnaware(ctx: SimContext): void {
     this.releaseSquad();
@@ -725,6 +743,7 @@ export class PhantomActor implements EnemyActor {
         if (g && ok(g)) at = g;
       }
     this.rising = true;
+    (this.postAt = ctx.time + PHANTOM_AI.withdrawnMax), (this.refused = 0); // (blocked, or nowhere to rise: it is away from now, never for ever)
     if (!at) return this.backToHold(ctx);
     this.seqFrom = { ...at };
     this.appearAt = at;
@@ -819,7 +838,8 @@ export class PhantomActor implements EnemyActor {
   /** A shrine resume: back to hidden at its post, its group's latch cleared — the ambush springs again with its tell.
    *  Dead members stay dead (a group of three with one dead re-springs with two). */
   private rehide(ctx: SimContext): void {
-    this.holding = false;
+    this.holding = this.footReturn = false;
+    this.closeLeft = 0; // (its closing time ends with its group's fight: a fresh rise has none)
     this.rehideDue = false;
     this.respawned = false;
     if (this.unseenNow) this.seq = 'none'; // (already out of sight: no portal to call off)
@@ -1814,7 +1834,7 @@ export class PhantomActor implements EnemyActor {
     } else {
       this.suspTime += ctx.dt;
       this.lookAround(ctx.dt);
-      if (this.suspTime >= NINJA.suspiciousTime) this.becomeUnaware(ctx);
+      if (this.suspTime >= NINJA.suspiciousTime) this.giveUp(ctx);
     }
   }
 
@@ -1829,7 +1849,7 @@ export class PhantomActor implements EnemyActor {
         this.startLook();
       }
     } else this.lookAround(ctx.dt);
-    if (this.searchT >= NINJA.searchTime) this.becomeUnaware(ctx);
+    if (this.searchT >= NINJA.searchTime) this.giveUp(ctx);
   }
 
   // ---------------------------------------------------------------- alert: ring + the teleport sequence
@@ -2116,6 +2136,7 @@ export class PhantomActor implements EnemyActor {
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     if (!p || this.aware === 'unaware' || this.seq !== 'none' || !this.nearHome(p.pos)) {
       this.hasPlace();
+      this.blind.length = 0;
       return false;
     }
     if (ctx.time >= this.placeAskAt - 1e-9 && takeSearch(ctx, this.id)) {
@@ -2124,11 +2145,25 @@ export class PhantomActor implements EnemyActor {
       else this.noPlace++;
     }
     const inLine = this.alive() && clearPath(ctx, { x: p.pos.x, y: p.pos.y + CHEST, z: p.pos.z }, this.bounds());
+    if (this.aware !== 'searching') this.blind.length = 0; // (each search is counted for itself)
     // (back at its post after withdrawnMax: it closes on foot — `fallback`: its strikes from the ground — and is given the time)
     if (inLine && this.closeLeft > 0 && this.inTime(p.pos) && (this.groundStrikeExists(ctx, p.pos) || this.approachLeapExists(ctx, p.pos) || this.footStrike(ctx, p.pos))) {
       this.closeLeft -= ctx.dt;
       this.fallback = true;
+      this.blind.length = 0; // (its time to close in comes first, and nothing is saved up meanwhile)
       return false;
+    }
+    // (it SEARCHES, he in its clear line and not hidden: it has only lost its facing — a place to strike him from does not count, for it
+    // will not use one. Hidden — cover, dense growth, Phase — he is searched for on foot as ever; an unaware white never comes here.
+    // The step that sends it away is itself such a step: never while it is hurt, or he is hidden, or it has just seen him)
+    while (this.blind.length && this.blind[0].t < ctx.time - PHANTOM_AI.exposeWindow - 1e-9) this.blind.shift();
+    if (inLine && this.aware === 'searching' && this.react === 'none' && !stealthOf(p).hidden) {
+      this.blind.push({ t: ctx.time, dt: ctx.dt });
+      if (this.blind.reduce((s, q) => s + q.dt, 0) >= PHANTOM_AI.exposeMax - 1e-9) {
+        this.blindOuts++;
+        this.withdrawSearching(ctx);
+        return true;
+      }
     }
     if (inLine) this.exposed.push({ t: ctx.time, dt: ctx.dt });
     while (this.exposed.length && this.exposed[0].t < ctx.time - PHANTOM_AI.exposeWindow - 1e-9) this.exposed.shift();
@@ -2140,6 +2175,9 @@ export class PhantomActor implements EnemyActor {
   }
   /** (courtClock) the steps it was in his clear line since it last had a place; searches in a row that found none; a jump refused. */
   private exposed: { t: number; dt: number }[] = []; // (each with its own length: a hit-stop's steps are shorter)
+  private blind: { t: number; dt: number }[] = []; // (the same, while it searched for him in its own clear line)
+  /** (tests) how often that sent it away */
+  blindOuts = 0;
   private noPlace = 0;
   private futileJump = false;
   /** (courtClock) it has a place, or a strike under way, or its fight is over: nothing is counted against it. */
@@ -2153,6 +2191,8 @@ export class PhantomActor implements EnemyActor {
   private cueUntil = -Infinity;
   /** when, still with no place, it comes back at its post */
   private postAt = Infinity; // (its own clock, from the withdrawal: a cancelled return does not start it again)
+  /** (tests) its cues that no arrival followed: a rise or a return announced and then called off */
+  emptyCues = 0;
   /** returns to strike cancelled since it withdrew */
   private refused = 0;
   /** Its court's group has risen for him and has not let him go (he is still inside the box): his hearts do not come back, though it
@@ -2243,7 +2283,9 @@ export class PhantomActor implements EnemyActor {
    *  whole court has none its post in his line (it comes back whole there), so that the wait is bounded wherever he stands. Null: none
    *  of them is free now. */
   private postReturn(ctx: SimContext, him: Vec3): Vec3 | null {
-    const eye = { x: him.x, y: him.y + CHEST, z: him.z }, ok = (q: Vec3) => this.postOk(ctx, q, him);
+    // (never where a mate has announced its own: only one of the two portals could open there)
+    const taken = this.livingMembers(ctx).filter((m) => m !== this && m.appearAt && m.seq !== 'none').map((m) => m.appearAt!);
+    const eye = { x: him.x, y: him.y + CHEST, z: him.z }, ok = (q: Vec3) => taken.every((c) => distXZ(q, c) >= 2 * R + 0.5) && this.postOk(ctx, q, him);
     const hidden = (q: Vec3) => !clearPath(ctx, eye, { min: { x: q.x - R, y: q.y, z: q.z - R }, max: { x: q.x + R, y: q.y + H, z: q.z + R } });
     const from = (step: typeof this.returnStep, q: Vec3) => ((this.returnStep = step), { ...q });
     this.returnStep = null;
@@ -2279,6 +2321,7 @@ export class PhantomActor implements EnemyActor {
   private backToHold(ctx: SimContext): void {
     this.squad?.cancelSlash(this.id);
     if (this.perchReturn && !this.returnPlain) this.refused++;
+    if (this.courtBox && this.perchReturn) this.emptyCues++;
     this.footReturn = false;
     this.perchReturn = false;
     this.returnPlain = false;
@@ -2763,7 +2806,7 @@ export class PhantomActor implements EnemyActor {
               this.seqT = PHANTOM.unseenTime;
             } else if (postDue) {
               // (a court's white: withdrawnMax without a place: back at its post by the same plain marked return, its cue first)
-              this.postAt = ctx.time + PHANTOM_AI.withdrawnMax; // (the post taken or blocked now: tried again then)
+              this.postAt = ctx.time + PHANTOM_AI.withdrawnMin; // (nothing free now, or called off at its portal: tried again then)
               const at = this.postReturn(ctx, him);
               if (at) {
                 this.footReturn = true;

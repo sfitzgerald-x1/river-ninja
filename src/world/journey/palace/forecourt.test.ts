@@ -64,7 +64,10 @@ describe('the forecourt (I-1 (v))', () => {
       expect(g).toBeDefined();
       expect(g.look).toBe('doors');
       expect(g.groups).toEqual([513, 514]);
-      expect([g.bar[0].min.x, g.bar[0].max.x, g.bar[0].min.z, g.bar[0].max.z]).toEqual([-5, 5, 934, 935]);
+      expect([g.bar[0].min.x, g.bar[0].max.x, g.bar[0].max.y, g.bar[0].min.z, g.bar[0].max.z]).toEqual([-5.08, 5.08, 84.08, 934, 935]);
+      // it meets no wall at an edge only: beside the doorway and over it something solid lies against its back
+      for (const [x, y] of [[-5.04, 80], [5.04, 80], [0, 84.04]]) expect(L.solids.some((s) => x > s.box.min.x && x < s.box.max.x && y > s.box.min.y && y < s.box.max.y && s.box.min.z <= 935 && s.box.max.z > 935), `behind the beam at (${x}, ${y})`).toBe(true);
+      expect(L.solids.filter((s) => s.tag === 'wall-post' && s.box.min.x < 5.08 && s.box.max.x > -5.08 && s.box.min.z < 935 && s.box.max.z > 934).length, 'posts it runs into').toBe(2);
       // THE FULL HEAL: on this gate, and a player touching the basin (his radius, 0.35 m) from any side stands inside its box
       const h = g.heal!, bs = F.basin, r = 0.36, mx = (bs.x0 + bs.x1) / 2, mz = (bs.z0 + bs.z1) / 2;
       expect(h).toBeDefined();

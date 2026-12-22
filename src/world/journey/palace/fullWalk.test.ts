@@ -385,9 +385,9 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     expect(run.player.pos.z).toBeGreaterThan(FORECOURT.gate.bar.z1);
   });
 
-  step('the pieces agree: 49 enemies, and every gate is still shut 2 s after the start', [GARRISON, GATES], () => {
+  step('the pieces agree: 48 enemies, and every gate is still shut 2 s after the start', [GARRISON, GATES], () => {
     const L = copy(), run = start(L, atTheGateBox(L), 0);
-    expect(palaceSpawns(L).length).toBe(49);
+    expect(palaceSpawns(L).length).toBe(48);
     wait(run, 2);
     expect((L.barredGates ?? []).filter((g) => run.gates.isOpen(g.id)).map((g) => `gate ${g.id} (groups ${g.groups})`)).toEqual([]);
   });

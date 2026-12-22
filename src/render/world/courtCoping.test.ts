@@ -20,6 +20,20 @@ it('preserves the uncut wall drawing, including the lower tag, origin and seed',
   }
 });
 
+it('restores the six hall posts in place without treating adjacent masonry as a post',()=>{
+  const posts=Array.from({length:6},(_,i)=>({...base,id:455+i,tag:'wall-post',group:42,
+    box:box3(19,77.34,935+i*5,19.6,86.36,935.6+i*5)}));
+  const caps=posts.map((p,i)=>({...cap,id:3000+i,tag:'hall-eave',group:p.group,
+    box:box3(19,86.36,p.box.min.z,19.6,86.66,p.box.max.z)}));
+  const full=posts.map(p=>({...p,box:{min:p.box.min,max:{...p.box.max,y:86.66}}}));
+  const split=[...caps.reverse(),...posts],original=structuredClone(split);
+  expect(courtCourses(split)).toEqual(full);expect(split).toEqual(original);
+  for(const wrong of [{tag:'temple-wall'},{group:43},{material:'rock' as const}]) {
+    const pair=[{...posts[0],...wrong},caps[5]];
+    expect(courtCourses(pair)).toEqual(pair);
+  }
+});
+
 it('retains unmatched, offset and ambiguous pieces and skips ordinary levels',()=>{
   const ordinary=[base];expect(courtCourses(ordinary)).toBe(ordinary);
   for(const solids of [[cap],[base,cap,{...base,id:202}],

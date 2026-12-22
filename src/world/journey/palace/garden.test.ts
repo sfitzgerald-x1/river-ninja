@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level } from '../../../core/contract';
 import { emptyInput } from '../../../core/input';
+import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { createPlayer } from '../../../mechanics/player';
 import { driveRoute } from '../../../poc/world/routeDriver';
@@ -69,5 +70,19 @@ describe('the garden, the moat and the hall (I-1 (iii))', () => {
       // THE ASSASSINS' ARRIVAL in the garden (rule (3), listed: the hunt's predicate becomes the test at I-3)
       const arr = arrivalList(L, garden, pagoda);
       console.log(`GARDEN seed ${seed} ARRIVAL: tops over 1.0 m ${arr.high.length}: ${arr.high.slice(0, 20).join(', ')} | floor cells walled on 3+ sides ${arr.boxed.length}: ${arr.boxed.slice(0, 30).join(' ')}`);
+    });
+
+  for (const seed of [1, 2, 3])
+    it(`the moat's north stair ends on a landing: no slot behind its top tread (seed ${seed})`, T, () => {
+      const L = buildJourney(seed), landing = L.solids.filter((s) => s.tag === 'moat-landing');
+      expect(landing.length).toBe(1);
+      const holes = (ph: PhysicsWorld) => {
+        const out: string[] = [];
+        for (let x = -27.6; x <= -22.4; x += 0.2) for (let z = 868.05; z <= 869.95; z += 0.1) { const y = ph.groundHeight(x, z, 70).y; if (y < 67.5) out.push(`(${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(2)})`); }
+        return out;
+      };
+      expect(holes(new PhysicsWorld(L))).toEqual([]);
+      // THE CONTROL: without it, the slot
+      expect(holes(new PhysicsWorld({ ...L, solids: L.solids.filter((s) => s !== landing[0]) })).length).toBeGreaterThan(10);
     });
 });

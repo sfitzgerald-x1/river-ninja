@@ -50,3 +50,52 @@ export function copeWalls(level: Level, which: (s: Solid) => boolean = () => tru
   }
   COPINGS_OF.set(level, of);
 }
+
+// THE SHOGUN'S HALL's ROOF IS NO PLACE TO STAND (the palace owner; the lead's rulings dcd7ea96 and a08bcac0): from the forecourt the real
+// player got his hands within 0.4 m of the roof's edge near the west corner, and bounced off a guard his feet come within half a metre of
+// the corner fill, on paper. So the whole roof and the whole top of the fill beside it slide him off, by their flag alone: no edge to pull
+// himself up by, no footing, nothing cut, nothing drawn differently. Both are wider than the slide-off fence, allowed by name
+// (`slideTop.ts`); from the roof's middle no way off is near enough, and the game puts him back on his last safe ground.
+//  THE SIX WALL POSTS that end in the roof stand 6 cm proud of the wall and of its top (`wallEndPosts`): each left a ledge 6 cm deep at
+//  86.66 under the roof's edge, four of them over the forecourt, and he came to rest on one. Their last 0.3 m is a slide-off piece of its
+//  own, like the copings', so their faces stay runnable.
+export const HALL_CAP = { tag: 'hall-eave' };
+/** each post cap's id → its post's; a post and its cap are exactly the old box */
+export const HALL_CAPS_OF = new WeakMap<Level, Map<number, number>>();
+export function hallRoof(level: Level): Solid | undefined {
+  return level.solids.find((s) => s.tag === 'temple-hall' && s.material === 'roof' && s.box.min.z > 900);
+}
+export function cornerFill(level: Level): Solid | undefined {
+  return level.solids.find((s) => s.tag === 'temple-wall' && s.box.min.x === -22 && s.box.max.x === -19 && s.box.max.z > 960);
+}
+export function hallPosts(level: Level): Solid[] {
+  const roof = hallRoof(level);
+  return roof ? level.solids.filter((s) => s.tag === 'wall-post' && s.group === roof.group && s.box.max.y > roof.box.min.y && s.box.max.y < roof.box.max.y) : [];
+}
+export function closeHallRoof(level: Level): void {
+  const roof = hallRoof(level), fill = cornerFill(level), posts = hallPosts(level);
+  if (!roof || !fill) throw new Error("the hall's roof: no roof or no corner fill");
+  const b = new PalaceBuilder(level), rec = STRETCH_OF.get(level);
+  b.flag(roof);
+  b.flag(fill);
+  const known = new Set((rec?.replaced ?? []).filter((q) => q.kind === 'solid' && q.by === PALACE_BY).map((q) => q.id));
+  const of = new Map<number, number>();
+  for (const p of posts) {
+    const { min, max } = p.box, y = Math.round((max.y - COPING.high) * 1000) / 1000;
+    const cap = b.solid(box3(min.x, y, min.z, max.x, max.y, max.z), p.material, HALL_CAP.tag, { slideTop: true, ...(p.group !== undefined ? { group: p.group } : {}), ...(p.leg !== undefined ? { leg: p.leg } : {}) });
+    p.box = box3(min.x, min.y, min.z, max.x, y, max.z);
+    if (!known.has(p.id)) (rec!.replaced ??= []).push({ kind: 'solid', id: p.id, by: PALACE_BY });
+    of.set(cap.id, p.id);
+  }
+  HALL_CAPS_OF.set(level, of);
+}
+
+/** THE CLOSED POCKET west of the corner fill (the hall, S4's north wall and the rim round it): no one comes there, and no one could leave.
+ *  Its floor returns him, unhurt, to his last safe ground, like the gorge's water (the lead: no place he cannot leave, reachable or not). */
+export const POCKET = { tag: 'closed pocket', x0: -36, x1: -22, z0: 935, z1: 968, y0: 55, y1: 84 };
+export function returnFromPocket(level: Level): void {
+  const id = Math.max(0, ...level.zones.map((z) => z.id)) + 1;
+  level.zones.push({ id, kind: 'deepWater', box: box3(POCKET.x0, POCKET.y0, POCKET.z0, POCKET.x1, POCKET.y1, POCKET.z1), tag: POCKET.tag });
+  const rec = STRETCH_OF.get(level);
+  if (rec) (rec.replaced ??= []).push({ kind: 'zone', id, by: PALACE_BY, added: true });
+}

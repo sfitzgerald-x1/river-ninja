@@ -26,6 +26,16 @@ export const FORECOURT = {
     { x0: -4.2, x1: -3, z0: 916, z1: 917.5, top: 84, tag: 'forecourt-gate-pier' },
     { x0: 3, x1: 4.2, z0: 916, z1: 917.5, top: 84, tag: 'forecourt-gate-pier' },
   ],
+  /** THE BROKEN TORII AS IT IS DRAWN (the captain's choice: the user approved the picture, so the solids follow it; the numbers are
+   *  `render/world/forecourt.ts`, `torii`, over its foot, the floor). The west post snapped at `post`; the crossbeam and what is left of
+   *  the cap hang from the east post. The cap's line curves up to the east: six pieces, [x0, x1, underside, top], within 0.1 m of it.
+   *  `half`: half its depth, the slide-off fence's widest (drawn 0.6 at the underside, 0.85 at the snow) */
+  torii: {
+    z: 916.75,
+    post: 83.4, // (its splinters stand as wide as the post up to here; their tips, to 83.75, are air)
+    beam: { x0: -1.155, x1: 5.435, half: 0.42, y0: 82.165, y1: 82.68 },
+    cap: { half: 0.75, pieces: [[-1.235, 0.73, 84, 84.98], [0.73, 2.3, 84.05, 85.06], [2.3, 3.48, 84.11, 85.15], [3.48, 4.265, 84.24, 85.28], [4.265, 5.05, 84.4, 85.45], [5.05, 5.445, 84.67, 85.64]] as [number, number, number, number][] },
+  },
   // (the fallen lintel where the sheet drew it — the lead's ruling: at z 915 … 916 it lay at the east red's feet and changed the
   // fight; the pinch it made against the garden's stones, 3.7 m, is fixed on the garden's side: three stones moved south)
   lintel: { x0: 4.5, x1: 9.5, z0: 913.5, z1: 914.5, top: 78.9 },
@@ -56,6 +66,23 @@ export const FORECOURT = {
   /** the full heal at the doors once the five are down (the gate's `heal`, when the contract carries it) */
   heal: { x0: -12, x1: 12, z0: 929, z1: 934.5, y0: 77.5, y1: 81 }, // (the patio's width: a player at the basin, from any side, is in it)
 };
+
+/** The tag of the torii's hanging pieces: solid, slide-off, and drawn by the torii itself (the renderer skips them). */
+export const TORII_TAG = 'forecourt-gate-beam';
+
+/** The torii's solids as drawn, after everything else of the palace, so no id moves: the west post cut down in place, the crossbeam and
+ *  the cap's pieces new. All of it slides off: nobody stands on it, and no edge of it gives a hold. The EAST post keeps its full height
+ *  (the picture is measured from its top). Nothing hangs lower than 4.1 m over
+ *  the floor, and the post's foot is where it was, so the floor he and the five fight on is unchanged. */
+export function breakTorii(level: Level): Solid[] {
+  const T = FORECOURT.torii, w = FORECOURT.piers[0];
+  const post = level.solids.find((s) => s.tag === w.tag && Math.abs(s.box.min.x - w.x0) < 1e-6 && Math.abs(s.box.min.z - w.z0) < 1e-6);
+  if (!post) return [];
+  const b = new PalaceBuilder(level), B = post.box;
+  b.reshape(post, box3(B.min.x, B.min.y, B.min.z, B.max.x, T.post, B.max.z));
+  const hang = (x0: number, x1: number, y0: number, y1: number, half: number) => b.solid(box3(x0, y0, T.z - half, x1, y1, T.z + half), 'wood', TORII_TAG, { slideTop: true });
+  return [hang(T.beam.x0, T.beam.x1, T.beam.y0, T.beam.y1, T.beam.half), ...T.cap.pieces.map(([x0, x1, y0, y1]) => hang(x0, x1, y0, y1, T.cap.half))];
+}
 
 const BELL_TAG = 'forecourt-bell-dome';
 /** the bell's dome, by its authored identity (the validator's allowlist entry): the palace's bell record at its own spot */
@@ -112,7 +139,10 @@ export function buildForecourt(level: Level): Solid[] {
   drawn.push({ id: Math.max(0, ...drawn.map((d) => d.id)) + 1, kind: 'paving', box: box3(P.x0, F.floor - 0.02, P.z0, P.x1, F.floor + 0.02, P.z1), tag: 'forecourt-patio' });
   // THE EIGHTH BARRED GATE (his doors' beam)
   const g = F.gate;
-  const gate: BarredGate = { id: g.id, bar: [box3(g.bar.x0, g.bar.y0, g.bar.z0, g.bar.x1, g.bar.y1, g.bar.z1)], court: box3(g.court.x0, g.court.y0, g.court.z0, g.court.x1, g.court.y1, g.court.z1), groups: [...g.groups], look: 'doors', heal: box3(F.heal.x0, F.heal.y0, F.heal.z0, F.heal.x1, F.heal.y1, F.heal.z1) };
+  // (a beam against the FACE of his hall's wall, z 935, as large as the doorway behind it: 8 cm more to each side and on top, so that it lies
+  // before the walls and the lintel and into the two wall posts instead of meeting them at an edge only; never nearer to his own doors)
+  const lap = 0.08;
+  const gate: BarredGate = { id: g.id, bar: [box3(g.bar.x0 - lap, g.bar.y0, g.bar.z0, g.bar.x1 + lap, g.bar.y1 + lap, g.bar.z1)], court: box3(g.court.x0, g.court.y0, g.court.z0, g.court.x1, g.court.y1, g.court.z1), groups: [...g.groups], look: 'doors', heal: box3(F.heal.x0, F.heal.y0, F.heal.z0, F.heal.x1, F.heal.y1, F.heal.z1) };
   (level.barredGates ??= []).push(gate);
   return b.added;
 }
