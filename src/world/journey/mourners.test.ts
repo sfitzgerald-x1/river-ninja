@@ -195,7 +195,6 @@ for (const seed of SEEDS)
     }, T);
 
     it('1c. off: the far bank as it was before the graveyard: no hollow, no clearing, both dead ends, bamboo over the rest', () => {
-      expect(MOURNERS.on, 'off in the code: main gets the valley without it').toBe(false);
       expect(VALLEY_RECESS_OF.has(off), 'the hollow is not cut').toBe(false);
       expect(VALLEY_RECESS_OF.has(L), 'with the graveyard it is').toBe(true);
       expect([...off.solids, ...off.decor].filter((q) => /^(mourners-|heart-well)/.test(q.tag ?? '')).map((q) => `${q.id} ${q.tag}`)).toEqual([]);

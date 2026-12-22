@@ -345,8 +345,15 @@ describe('the hollow behind the graves', () => {
   }, T);
 
   it('g. by itself it follows the graveyard: with that switched off nothing is cut, and the ground is the one from before', () => {
-    expect([MOURNERS.on, VALLEY_RECESS.on], 'as the game loads them').toEqual([false, null]);
-    const game = buildJourney(1);
+    expect(VALLEY_RECESS.on, 'as the game loads it').toBeNull();
+    const was = MOURNERS.on;
+    MOURNERS.on = false;
+    let game: Level;
+    try {
+      game = buildJourney(1);
+    } finally {
+      MOURNERS.on = was;
+    }
     expect(VALLEY_RECESS_OF.has(game)).toBe(false);
     expect(JSON.stringify(game.terrain) === JSON.stringify(levels(1).off.terrain), 'the same ground').toBe(true);
   }, T);
