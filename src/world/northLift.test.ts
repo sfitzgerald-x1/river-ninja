@@ -1,7 +1,7 @@
 // THE NEW VALLEY's CLIFF AND HIGHER GROUND (`northLift.ts`), on the finished level:
 //  - THE WAY, by a real player walking (forward held, steered from point to point, never jumping): the forest's start → across
 //    the river → up the climb → back across → the village (with the gorge: to the broken bridge's end, where walking ends);
-//  - THE CLIFF: at every point of it but the climb, its edge stands over the highest ground walked to within 35 m of its foot
+//  - THE CLIFF: at every point of it but the climb, its edge stands over the highest ground walked to within 55 m of its foot
 //    (the lead's rule: 9.5 m at the least), and nothing south of it that a body stands on rises toward it;
 //  - THE LIFT: against the same journey with only this step off, every record north of the line differs by exactly the lift.
 import { describe, expect, it } from 'vitest';
@@ -75,18 +75,18 @@ describe('the new valley', () => {
       const part = (x: number) => (x < G.x0 + 8 ? 'west' : x > G.x1 - 6 ? 'east bank' : 'river');
       const worst: Record<string, { m: number; x: number; face: number }> = {};
       // (everything he walks on south of the line on the FINISHED ground, the climb's foot included: the movement audit's find)
-      const stand = walked(new Heightfield(L.terrain), L.terrain, NORTH_LIFT.z - 2).filter((p) => p.z > NORTH_LIFT.z - 40);
+      const stand = walked(new Heightfield(L.terrain), L.terrain, NORTH_LIFT.z - 2).filter((p) => p.z > NORTH_LIFT.z - NORTH_LIFT.edge.reach - 4);
       const t = L.terrain;
       const H = (x: number, z: number) => t.heights[Math.round((z - t.originZ) / t.cellSize) * t.cols + Math.round((x - t.originX) / t.cellSize)];
       for (const q of R.edge) {
         if (inGorge(q.x, NORTH_LIFT.z)) continue; // (no edge there: `valleyGorge.test`)
-        const e = { ...q, y: H(q.x, NORTH_LIFT.z), top: Math.max(...stand.filter((p) => Math.hypot(p.x - q.x, p.z - (NORTH_LIFT.z - 2)) <= 35).map((p) => p.y)) };
+        const e = { ...q, y: H(q.x, NORTH_LIFT.z), top: Math.max(...stand.filter((p) => Math.hypot(p.x - q.x, p.z - (NORTH_LIFT.z - 2)) <= NORTH_LIFT.edge.reach).map((p) => p.y)) };
         // (only where the foot is floor: beyond it the valley's own walls stand)
         if (e.foot > e.top + 4) continue;
         const k = part(e.x);
         if (!worst[k] || e.y - e.top < worst[k].m) worst[k] = { m: e.y - e.top, x: e.x, face: e.y - e.foot };
       }
-      console.log(`CLIFF seed ${seed}: ${Object.entries(worst).map(([k, v]) => `${k} ≥ ${v.m.toFixed(2)} m over the highest within 35 m (x ${v.x}, its face ${v.face.toFixed(1)} m)`).join('; ')}; zones and boxes across the line: ${R.spanning.join(', ') || 'none'}`);
+      console.log(`CLIFF seed ${seed}: ${Object.entries(worst).map(([k, v]) => `${k} ≥ ${v.m.toFixed(2)} m over the highest within ${NORTH_LIFT.edge.reach} m (x ${v.x}, its face ${v.face.toFixed(1)} m)`).join('; ')}; zones and boxes across the line: ${R.spanning.join(', ') || 'none'}`);
       for (const [k, v] of Object.entries(worst)) expect(v.m, `${k}, x ${v.x}`).toBeGreaterThanOrEqual(9.5);
     }, T);
 
@@ -164,7 +164,8 @@ describe('the new valley', () => {
         for (const g of gone) {
           const o = g as unknown as { pos?: { x: number; z: number }; box?: { min: { x: number; z: number }; max: { x: number; z: number } } };
           const [x, zz] = o.pos ? [o.pos.x, o.pos.z] : [(o.box!.min.x + o.box!.max.x) / 2, (o.box!.min.z + o.box!.max.z) / 2];
-          if (zz < NORTH_LIFT.westEnd.corner.z0 - 2 || zz > NORTH_LIFT.climb.z1 + 2 || x < NORTH_LIFT.westEnd.rib.x1 - 2 || x > NORTH_LIFT.eastFoot.x1 + 2) note(`${k} ${g.id} at (${x.toFixed(0)}, ${zz.toFixed(0)}) gone`);
+          const north = x > NORTH_LIFT.shelf.x - 2 && x < NORTH_LIFT.shelf.x1 + 2 ? 689 : NORTH_LIFT.climb.z1 + 2;
+          if (zz < NORTH_LIFT.westEnd.corner.z0 - 2 || zz > north || x < NORTH_LIFT.westEnd.rib.x1 - 2 || x > NORTH_LIFT.eastFoot.x1 + 2) note(`${k} ${g.id} at (${x.toFixed(0)}, ${zz.toFixed(0)}) gone`);
         }
         for (const x of xs) if (m.has(x.id)) cmp(x, m.get(x.id), `${k} ${x.id}`, k === 'enemy' ? (x as unknown as { pos: { z: number } }).pos.z : null);
         return gone.length;
@@ -185,7 +186,9 @@ describe('the new valley', () => {
         // (north of the line only the edge's ease, the cutting and its wall)
         const x = a.terrain.originX + (i % a.terrain.cols) * a.terrain.cellSize;
         const cut = x >= NORTH_LIFT.climb.wall.x0 - 1e-6 && x <= NORTH_LIFT.climb.x1 + 1e-6 && z <= NORTH_LIFT.climb.z1 + 1e-6;
-        if (shaped.has(i) && z > L + NORTH_LIFT.edge.back + 1e-6 && !cut) note(`ground shaped at (${x}, ${z})`);
+        // (and the lookout's shelf with its run-out)
+        const shelf = x > NORTH_LIFT.shelf.x && x <= NORTH_LIFT.shelf.x1 + 1e-6 && z < 687;
+        if (shaped.has(i) && z > L + NORTH_LIFT.edge.back + 1e-6 && !cut && !shelf) note(`ground shaped at (${x}, ${z})`);
       });
       const levelAt = (lv: Level, x: number, z: number) => {
         for (const rv of lv.rivers) for (let i = 0; i < rv.points.length; i++) if (near(rv.points[i].x, x) && near(rv.points[i].y, z)) return rv.surfaceY[i];

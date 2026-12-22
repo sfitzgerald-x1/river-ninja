@@ -17,14 +17,20 @@ export const NORTH_LIFT = {
   /** the first raised row: the cliff's face is the one 2 m cell south of it */
   z: 658,
   /** the lift, m: one number for everything north of the line (12: in the river the edge is the lip's own bed, which must stand
-   *  9.5 m over the highest place he reaches within 35 m of it — up to 63.9 m — on every seed; 10 left 6.7) */
+   *  9.5 m over the highest place he reaches near it — up to 63.9 m — on every seed; 10 left 6.7) */
   dy: 12,
   /** the river's sill under the lip: its bed at most this far under the water on the cliff's row (0.3 left the edge 9.41 m over
    *  the climb's foot on seed 1; the lead's floor is 9.5: on earth, with every ability, a real player's feet got to 7.95) */
   sill: 0.15,
-  /** the cliff's EDGE (the lead's rule): at each point `over` m above the highest place a player reaches within `reach` m of its
-   *  foot — higher than the raised ground where it must be, eased back to it over `back` m */
-  edge: { over: 10, reach: 35, back: 16 },
+  /** the cliff's EDGE (the lead's rule: 9.5 m; 55 m, from the real player's longest jumps with Phase, 2026-12-22): at each
+   *  point `over` m above the highest place a player reaches within `reach` m of its foot — higher than the raised ground where it must be, eased back to it over `back` m */
+  edge: { over: 9.6, reach: 55, back: 10 },
+  /** THE LOOKOUT's SHELF (x 42 … 58): level from the edge to `flat`, so nothing stands up in front of him; it runs out west to `x`, and
+   *  north before the lit trail to the stables, whose ground stays (`end`: 2.5 m south of its line) */
+  shelf: { x: 36, x0: 42, x1: 58, flat: 676, y: 76.5, end: (x: number): number => (x < 42 ? 682.6 - (42 - x) * 0.95 : Math.min(687, 683.5 + 0.44 * (x - 44))) },
+  /** THE RISE in the maze's floor that alone would push that shelf up by as much as 2.6 m (most on seeds 3, 9 and 11): pressed to `keep`
+   *  of what it stands over `from`, on the seeds where ground he stands on within reach of the shelf's edge is over `when` */
+  rise: { x0: 16, x1: 42, z0: 592, z1: 620, ease: 4, when: 67, from: 65.3, keep: 0.35 },
   /** the rims rise ahead of the line, over `z0` … the line, wherever they stand well over the floor: no step on the skyline */
   rim: { z0: 598, lo: 82, hi: 96 },
   /** THE EAST BANK's FOOT: from x0 the bank's own 27–50° slope is a face, so the highest ground beside the cliff is the floor.
@@ -52,7 +58,10 @@ export const NORTH_LIFT = {
   banks: { y: 62.8, x: [66, 68, 86, 88], z: [[628, 632], [688, 694]] },
 } as const as {
   on: boolean; z: number; dy: number; sill: number;
-  edge: { over: number; reach: number; back: number }; rim: { z0: number; lo: number; hi: number };
+  edge: { over: number; reach: number; back: number };
+  shelf: { x: number; x0: number; x1: number; flat: number; y: number; end: (x: number) => number };
+  rise: { x0: number; x1: number; z0: number; z1: number; ease: number; when: number; from: number; keep: number };
+  rim: { z0: number; lo: number; hi: number };
   eastFoot: { x0: number; z0: number; k: number; over: number; on: number; x1: number };
   hill: { x0: number; x1: number; z0: number; z1: number; y: number };
   westEnd: { corner: { x0: number; x1: number; z0: number; z1: number; k: number; top: number }; rib: { x0: number; x1: number; z0: number; k: number; over: number } }; climb: { x0: number; x1: number; z0: number; z1: number; flank: { within: number; over: number; x0: number }; wall: { x0: number; z1: number; z2: number } }; river: { x0: number; x1: number };
@@ -168,6 +177,22 @@ export function northLift(level: Level, parts?: { legs: unknown[] } | null, rec?
       for (let r = rL; r < rL + 4; r++) H[r * C + c] = Math.max(H[r * C + c], top + V.over);
     }
   }
+  // (2c) THE RISE in the maze's floor
+  {
+    const R = N.rise;
+    const S = N.shelf;
+    const hf = new Heightfield(t);
+    const seen = (x: number, z: number) => Math.hypot(Math.max(S.x0 - x, 0, x - S.x1), z - (L - cs)) <= N.edge.reach;
+    let high = -Infinity;
+    for (let z = R.z0; z <= R.z1; z += cs) for (let x = R.x0; x <= R.x1; x += cs) if (seen(x, z) && realStandable(hf, x, z)) high = Math.max(high, H[row(z) * C + col(x)]);
+    if (high > R.when)
+      for (let z = R.z0; z <= R.z1; z += cs)
+        for (let x = R.x0; x <= R.x1; x += cs) {
+          const i = row(z) * C + col(x);
+          const w = Math.min(1, Math.min(x - R.x0 + cs, R.x1 + cs - x, z - R.z0 + cs, R.z1 + cs - z) / R.ease);
+          if (H[i] > R.from) H[i] -= w * (1 - R.keep) * (H[i] - R.from);
+        }
+  }
   // (3) THE CLIFF's EDGE: over the highest ground walked to within reach of its foot
   const floor = walked(new Heightfield(t), t, L - cs).filter((p) => p.z >= L - N.edge.reach - cs);
   const K = N.climb;
@@ -195,6 +220,18 @@ export function northLift(level: Level, parts?: { legs: unknown[] } | null, rec?
         H[i] += w * Math.max(0, Math.max(top + N.edge.over, by) - H[i]);
       }
     edge.push({ x, foot, y: H[rL * C + c], top });
+  }
+  // (3a) THE LOOKOUT's SHELF, the edge there included
+  {
+    const S = N.shelf;
+    for (let z = L; z <= 687; z += cs)
+      for (let x = S.x; x <= S.x1; x += cs) {
+        const i = row(z) * C + col(x);
+        const end = S.end(x);
+        const w = Math.min(1, (x - S.x) / (S.x0 - S.x)) * (z <= S.flat ? 1 : end > S.flat ? Math.max(0, (end - z) / (end - S.flat)) : 0);
+        H[i] += w * Math.max(0, S.y - H[i]);
+      }
+    for (const e of edge) e.y = H[rL * C + col(e.x)];
   }
   // (3b) THE CUTTING's WEST WALL (the rock line runs beside it): full height from the line to wall.z1, down to the raised ground by
   // wall.z2; a rib that falls away to the west
