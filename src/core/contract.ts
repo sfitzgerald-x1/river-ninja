@@ -390,9 +390,10 @@ export interface EnemySpawn {
      *  individual post-distance limits for the sprung encounter. A group subject to the distance timeout lets go after
      *  the living player's feet have been continuously outside the rectangle for at least 1 simulation second;
      *  re-entry resets the timer. Its members' arrival points are confined to the rectangle too (a point outside it is
-     *  never chosen), so a court's group never appears beyond its walls or inside a fort. Existing hit-wake
-     *  exemptions, other release and reset rules, and movement, appear-point, collision, and gate restrictions still
-     *  apply. Absent means the existing class rules apply.
+     *  never chosen), so a court's group never appears beyond its walls or inside a fort. The box also holds for a
+     *  group woken by a hit: the hit-wake exemption from the distance leash does not apply when `leash` is set. Other
+     *  release and reset rules, and movement, appear-point, collision, and gate restrictions, still apply. Absent
+     *  means the existing class rules apply.
      *
      *  Validate that the rectangle lies within one authored court's XZ footprint (use `BarredGate.court` for a barred
      *  court) and does not touch or overlap the XZ footprint of any fort's `sealInside ?? courtyard`. This does not
