@@ -41,7 +41,17 @@ describe('the hunt\'s chain line drawn over the canes (the 2D overlay)', () => {
     const ys: number[] = [], xs: number[] = [];
     const side: ScreenProjector = p => { xs.push(p.x); ys.push(p.y); return { x: p.x, y: -p.y, visible: true }; };
     m.draw(recorder().c, side);
-    for (let i = 0; i < xs.length; i++) expect(ys[i] - 0.5 * xs[i]).toBeCloseTo(0.03, 6);
+    // nothing under the floor; its band's corners just above it (the chain and its stakes stand over it)
+    let onFloor = 0;
+    for (let i = 0; i < xs.length; i++) { const d = ys[i] - 0.5 * xs[i]; expect(d).toBeGreaterThan(0.03 - 1e-6); if (Math.abs(d - 0.03) < 1e-6) onFloor++; }
+    expect(onFloor).toBeGreaterThan(40);
+  });
+  it('its two ends are staked upright, at its true ends (readable from a low camera, where the band is edge-on)', () => {
+    const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
+    const tops: { x: number; y: number; z: number }[] = [];
+    m.draw(recorder().c, p => { if (Math.abs(p.y - 0.58) < 1e-6) tops.push({ ...p }); return { x: p.x, y: -p.y, visible: true }; });
+    expect(tops).toHaveLength(2);
+    expect(tops.map(t => [t.x, t.z])).toEqual([[0, 0], [6, 0]]);
   });
   it('from its tell until its end: stronger once lit; on its end drawn on that frame, gone from the next', () => {
     const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
@@ -125,5 +135,61 @@ describe('a hunter\'s arrival drawn over the canes: its spot and its cut', () =>
     m.hunt(started);
     expect(m.appear(appear(), false), 'not a phantom').toBe(false);
     m.appear(appear(), true); m.follow(() => view({ telegraph: undefined })); expect(m.arriving, 'its view not yet telegraphing').toBe(1);
+  });
+});
+
+// The Lead's read of the first proof: louder, low on the ground, strung / taut at a glance, and the player in front.
+describe('the chain reads: its weight, its height, strung against taut, and the player in front of it', () => {
+  /** Every stroke drawn, with its dash, width and colour at the time, and any clip. */
+  const strokes = () => {
+    const out: { dash: number; width: number; color: string; alpha: number }[] = [], clips: string[] = [], arcs: number[][] = [];
+    let dash: number[] = [];
+    const c = new Proxy({ globalAlpha: 1, lineWidth: 1, strokeStyle: '' } as Record<string, unknown>, {
+      get(t, k) {
+        if (k === 'setLineDash') return (d: number[]) => { dash = d; };
+        if (k === 'stroke') return () => out.push({ dash: dash.length, width: t.lineWidth as number, color: t.strokeStyle as string, alpha: t.globalAlpha as number });
+        if (k === 'clip') return (rule?: string) => clips.push(rule ?? 'nonzero');
+        if (k === 'arc') return (x: number, y: number, r: number) => arcs.push([x, y, r]);
+        return Reflect.get(t, k) ?? (() => {});
+      },
+      set(t, k, v) { return Reflect.set(t, k, v); },
+    }) as unknown as CanvasRenderingContext2D;
+    return { c, out, clips, arcs };
+  };
+  it('strung (its warning) and taut (lit: it trips) differ at a glance: dashed and lighter, against solid with a heavy bright core', () => {
+    const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
+    const strung = strokes(); m.draw(strung.c, topDown);
+    m.lit(7, 1);
+    const taut = strokes(); m.draw(taut.c, topDown);
+    expect(strung.out.some(s => s.dash > 0), 'strung: dashed').toBe(true);
+    expect(taut.out.some(s => s.dash > 0), 'taut: never dashed').toBe(false);
+    const core = (r: typeof taut) => Math.max(...r.out.filter(s => s.color === '#d11a14').map(s => s.width), 0);
+    expect(core(taut), 'taut: a heavy bright red core').toBeGreaterThanOrEqual(3.5);
+    expect(core(strung)).toBe(0);
+  });
+  it('never a hairline: its band carries a ground stroke of at least 9 px, and the chain is at least 4.5 px of ink', () => {
+    const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
+    const r = strokes(); m.draw(r.c, topDown);
+    expect(Math.max(...r.out.map(s => s.width))).toBeGreaterThanOrEqual(9);
+    expect(r.out.filter(s => s.width >= 4.5 && s.color === '#151515').length).toBeGreaterThan(0);
+  });
+  it('low on the ground: the chain hangs at shin height over its line, with ticks down to the snow', () => {
+    const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true); m.lit(7, 1);
+    const seen: { x: number; y: number }[] = [];
+    m.draw(recorder().c, p => { seen.push({ x: p.x, y: p.y }); return { x: p.x, y: -p.y, visible: true }; });
+    const chainPts = seen.filter(q => Math.abs(q.y - 0.38) < 1e-6); // taut: 0.35 m over its 0.03 m-lifted line
+    expect(chainPts.length).toBeGreaterThan(10);
+    expect(Math.max(...seen.map(q => q.y)), 'nothing above its stakes').toBeLessThanOrEqual(0.58 + 1e-6);
+  });
+  it('the player draws IN FRONT of a chain beyond him (his silhouette cut out), not of one nearer the camera', () => {
+    const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
+    const eye = { x: 3, y: 2, z: -8 }, project: ScreenProjector = p => ({ x: p.x * 100, y: -p.y * 100, visible: true });
+    const near = { pos: { x: 3, y: 0, z: -4 }, height: 1.8 }; // between the camera and the chain
+    let r = strokes(); m.draw(r.c, project, undefined, near, eye);
+    expect(r.clips, 'beyond him: clipped').toEqual(['evenodd']);
+    expect(r.arcs.slice(0, 2).map(a => [a[0], a[1] + 0]), 'round his head, then his feet').toEqual([[300, -180], [300, 0]]);
+    const far = { pos: { x: 3, y: 0, z: 6 }, height: 1.8 }; // the chain between him and the camera
+    r = strokes(); m.draw(r.c, project, undefined, far, eye);
+    expect(r.clips).toEqual([]);
   });
 });

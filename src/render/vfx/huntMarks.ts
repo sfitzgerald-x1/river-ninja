@@ -10,6 +10,15 @@ const STEPS = 12;
 const SLOTS = 6;
 /** Lift above the sampled ground (m): the outline lies on the floor, not in it. */
 const LIFT = 0.03;
+/** Its end stakes' height (m): seen from a low chase camera the band is almost edge-on, so each end is marked upright. */
+const STAKE = 0.55;
+/** The chain's height over its line (m): shin-high, below its hurt height — something low to jump or roll. */
+const CHAIN_H = 0.35;
+/** Its band's least width on screen (px): seen edge-on from a low camera it never thins to a hairline. */
+const BAND_PX = 9;
+/** His silhouette's half-width as a share of his height (the capsule cut from marks behind him). */
+const BODY_R = 0.2;
+const DASH = [9, 6], NO_DASH: number[] = [];
 
 /** An arrival's spot: a small ring on the floor round where the hunter appears (m). */
 const SPOT_R = 0.6;
@@ -156,10 +165,14 @@ export class HuntMarks {
 
   /** Draw every live line over the scene: a translucent band, an ink rim and red edges (stronger lit), section by section
    *  wherever all four corners are in front of the camera. */
-  draw(c: CanvasRenderingContext2D, project: ScreenProjector, actor?: (id: number) => CharacterView | undefined) {
+  /** Draw every live mark over the scene. `player` (his feet and height) and `eye` (the camera): a mark farther from the
+   *  camera than he is has his silhouette (a capsule, feet to head) cut out of it, so he reads in front of it. */
+  draw(c: CanvasRenderingContext2D, project: ScreenProjector, actor?: (id: number) => CharacterView | undefined,
+    player?: { pos: Vec3; height: number }, eye?: Vec3) {
     for (const a of this.arrivals) {
       if (!a.live) continue;
       c.save(); c.lineJoin = 'round';
+      if (player && eye) this.behind(c, project, player, eye, a.x, a.y, a.z);
       // its spot: a small ink ring with a red heart
       this.ringPath(c, a.ring, project, 0.3, P.enemyRed, true);
       // the cut: its outline round where it will land, from the hunter's current view, and a thin line to it
@@ -173,27 +186,102 @@ export class HuntMarks {
     }
     for (const l of this.lines) {
       if (!l.live) continue;
-      c.save();
-      c.lineJoin = 'round';
-      for (let pass = 0; pass < 2; pass++) {
-        for (let i = 0; i < STEPS; i++) {
-          if (!this.at(l.left, i, project, 0) || !this.at(l.left, i + 1, project, 1) || !this.at(l.right, i + 1, project, 2) || !this.at(l.right, i, project, 3)) continue;
-          const qx = this.qx, qy = this.qy;
-          c.beginPath(); c.moveTo(qx[0], qy[0]); for (let k = 1; k < 4; k++) c.lineTo(qx[k], qy[k]); c.closePath();
-          if (pass === 0) { c.globalAlpha = l.lit ? 0.42 : 0.24; c.fillStyle = l.lit ? P.scarfRed : P.enemyRed; c.fill(); }
-          else {
-            // its two long edges (and its ends), not the section joins
-            c.globalAlpha = l.lit ? 0.95 : 0.8; c.strokeStyle = P.ink; c.lineWidth = 3.2;
-            c.beginPath(); c.moveTo(qx[0], qy[0]); c.lineTo(qx[1], qy[1]); c.moveTo(qx[3], qy[3]); c.lineTo(qx[2], qy[2]);
-            if (i === 0) { c.moveTo(qx[0], qy[0]); c.lineTo(qx[3], qy[3]); }
-            if (i === STEPS - 1) { c.moveTo(qx[1], qy[1]); c.lineTo(qx[2], qy[2]); }
-            c.stroke();
-            c.globalAlpha = l.lit ? 1 : 0.85; c.strokeStyle = l.lit ? P.scarfRed : P.enemyRed; c.lineWidth = 1.4; c.stroke();
-          }
-        }
-      }
+      c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
+      if (player && eye) { const m = STEPS / 2; this.behind(c, project, player, eye, this.mid(l, m, 0), this.mid(l, m, 1), this.mid(l, m, 2)); }
+      this.chain(c, l, project);
       c.restore();
     }
+  }
+  /** One chain (the Lead's read of the proof): LOUD for its whole tell, low on the ground, and strung / taut at a glance.
+   *  - on the ground: its real band (2 × halfWidth) as a dark contact wash with ink edges, a centre stroke of at least
+   *    BAND_PX so it never thins to a hairline edge-on; lit, it turns red;
+   *  - the chain itself at CHAIN_H (shin height) over its centre line, with ticks down to the snow every other sample:
+   *    strung (its warning) it sags and is dashed ink with a faint red; taut (lit: it trips) it is straight, heavy, a
+   *    bright red core;
+   *  - its two ends staked: the anchor (a, the hunter's end) with a knot, the far end plain. */
+  private chain(c: CanvasRenderingContext2D, l: Line, project: ScreenProjector) {
+    const p = this.p, red = l.lit ? P.scarfRed : P.enemyRed;
+    // 1. the band on the ground: its true footprint
+    for (let i = 0; i < STEPS; i++) {
+      if (!this.at(l.left, i, project, 0) || !this.at(l.left, i + 1, project, 1) || !this.at(l.right, i + 1, project, 2) || !this.at(l.right, i, project, 3)) continue;
+      const qx = this.qx, qy = this.qy;
+      c.beginPath(); c.moveTo(qx[0], qy[0]); for (let k = 1; k < 4; k++) c.lineTo(qx[k], qy[k]); c.closePath();
+      c.globalAlpha = l.lit ? 0.5 : 0.34; c.fillStyle = l.lit ? P.scarfRed : P.ink; c.fill();
+      c.beginPath(); c.moveTo(qx[0], qy[0]); c.lineTo(qx[1], qy[1]); c.moveTo(qx[3], qy[3]); c.lineTo(qx[2], qy[2]);
+      if (i === 0) { c.moveTo(qx[0], qy[0]); c.lineTo(qx[3], qy[3]); }
+      if (i === STEPS - 1) { c.moveTo(qx[1], qy[1]); c.lineTo(qx[2], qy[2]); }
+      c.globalAlpha = 0.9; c.strokeStyle = P.ink; c.lineWidth = 2.4; c.stroke();
+    }
+    this.centre(c, l, project, () => 0, BAND_PX, l.lit ? P.scarfRed : P.ink, l.lit ? 0.55 : 0.42, false);
+    // 2. the chain at shin height: strung (sagging, dashed) or taut (straight, heavy)
+    const sag = (t: number) => l.lit ? CHAIN_H : CHAIN_H * (0.3 + 0.7 * Math.abs(2 * t - 1));
+    this.centre(c, l, project, sag, l.lit ? 7 : 4.5, P.ink, 0.95, !l.lit);
+    this.centre(c, l, project, sag, l.lit ? 3.6 : 1.8, red, l.lit ? 1 : 0.8, !l.lit);
+    // 3. ticks from the chain down to the snow (its height reads against the ground)
+    c.beginPath();
+    for (let i = 1; i < STEPS; i += 2) {
+      this.midInto(l, i); const gy = p.y;
+      const lo = project(p); const lx = lo.x, ly = lo.y, lv = lo.visible;
+      p.y = gy + sag(i / STEPS); const hi = project(p);
+      if (lv && hi.visible) { c.moveTo(hi.x, hi.y); c.lineTo(lx, ly); }
+    }
+    c.globalAlpha = 0.85; c.strokeStyle = P.ink; c.lineWidth = 1.6; c.setLineDash([]); c.stroke();
+    // 4. its ends staked: the anchor (the hunter's end) knotted, the far end plain
+    for (const i of [0, STEPS]) {
+      this.midInto(l, i);
+      const lo = project(p); const lx = lo.x, ly = lo.y, lv = lo.visible;
+      p.y += STAKE; const hi = project(p);
+      if (!lv || !hi.visible) continue;
+      c.beginPath(); c.moveTo(lx, ly); c.lineTo(hi.x, hi.y);
+      c.globalAlpha = 0.95; c.strokeStyle = P.ink; c.lineWidth = 5; c.stroke();
+      c.globalAlpha = 1; c.strokeStyle = red; c.lineWidth = 2.2; c.stroke();
+      if (i === 0) { // the anchor's knot
+        c.beginPath(); c.arc(hi.x, hi.y, 5, 0, Math.PI * 2);
+        c.globalAlpha = 1; c.fillStyle = P.ink; c.fill(); c.lineWidth = 2; c.strokeStyle = red; c.stroke();
+      }
+    }
+  }
+  /** Stroke a polyline along the line's centre, `h(t)` m above the floor at t ∈ [0, 1]. */
+  private centre(c: CanvasRenderingContext2D, l: Line, project: ScreenProjector, h: (t: number) => number, width: number, color: string, alpha: number, dashed: boolean) {
+    const p = this.p;
+    c.beginPath();
+    let prev = false;
+    for (let i = 0; i <= STEPS; i++) {
+      this.midInto(l, i); p.y += h(i / STEPS);
+      const s = project(p);
+      if (s.visible) { if (prev) c.lineTo(s.x, s.y); else c.moveTo(s.x, s.y); }
+      prev = s.visible;
+    }
+    c.setLineDash(dashed ? DASH : NO_DASH);
+    c.globalAlpha = alpha; c.strokeStyle = color; c.lineWidth = width; c.stroke();
+    c.setLineDash(NO_DASH);
+  }
+  /** Its centre's ground point `i` into this.p. */
+  private midInto(l: Line, i: number) {
+    const p = this.p;
+    p.x = (l.left[i * 3] + l.right[i * 3]) / 2; p.y = (l.left[i * 3 + 1] + l.right[i * 3 + 1]) / 2; p.z = (l.left[i * 3 + 2] + l.right[i * 3 + 2]) / 2;
+  }
+  private mid(l: Line, i: number, axis: number) { return (l.left[i * 3 + axis] + l.right[i * 3 + axis]) / 2; }
+  /** A mark at (x, y, z) farther from the camera than the player: clip his silhouette (a capsule round his body, feet to
+   *  head, projected) out of what follows, so he draws in front of it. */
+  private behind(c: CanvasRenderingContext2D, project: ScreenProjector, player: { pos: Vec3; height: number }, eye: Vec3, x: number, y: number, z: number) {
+    const dm = Math.hypot(x - eye.x, y - eye.y, z - eye.z), dp = Math.hypot(player.pos.x - eye.x, player.pos.y - eye.y, player.pos.z - eye.z);
+    if (!(dm > dp)) return;
+    const p = this.p;
+    p.x = player.pos.x; p.y = player.pos.y; p.z = player.pos.z;
+    const f = project(p); const fx = f.x, fy = f.y, fv = f.visible;
+    p.y += player.height; const h = project(p);
+    if (!fv || !h.visible) return;
+    const len = Math.hypot(h.x - fx, h.y - fy);
+    if (!(len > 1)) return;
+    const r = len * BODY_R / player.height, ang = Math.atan2(h.y - fy, h.x - fx) + Math.PI / 2;
+    c.beginPath();
+    c.rect(-1e5, -1e5, 2e5, 2e5);
+    c.moveTo(h.x + r * Math.cos(ang), h.y + r * Math.sin(ang));
+    c.arc(h.x, h.y, r, ang, ang + Math.PI); // round his head
+    c.arc(fx, fy, r, ang + Math.PI, ang + 2 * Math.PI); // round his feet
+    c.closePath();
+    c.clip('evenodd');
   }
   /** A ring of RING ground points round (x, z) at radius r, each on the floor under it. */
   private ringOn(out: Float64Array, x: number, y: number, z: number, r: number) {

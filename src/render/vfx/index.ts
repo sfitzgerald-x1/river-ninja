@@ -2829,7 +2829,7 @@ export class InkVfx implements VfxSystem {
       this.offscreen.draw(c, w, h, _time, this.camera, player, this.frameDt);
     }
     // The hunt's ground warnings, over the canes (and over every scene pass and post: this overlay is drawn last).
-    if (this.huntMarks.active) this.huntMarks.draw(c, project, this.actorFn);
+    if (this.huntMarks.active) this.huntMarks.draw(c, project, this.actorFn, this.player, this.camera?.position); // (he draws in front of a mark beyond him)
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i]; if (!s.life) continue;
       if (s.type === 'appear' && this.camera && (s.id !== this.bossActor || this.exposedAt === undefined)) {
