@@ -99,17 +99,21 @@ describe('a hunter\'s arrival drawn over the canes: its spot and its cut', () =>
     const r = recorder(); m.draw(r.c, topDown, () => view());
     expect(near(r.pts, 2, 3, 0.6)).toBeGreaterThan(20);
   });
-  it('its cut: round where it lands, from the CURRENT view — `aim` with its reach, else `leapTo` at 2 m — and a line to it', () => {
+  it('its cut: round where it lands, from the CURRENT view — `strikeAim` (at its stated reach, else 2 m), else `leapTo` at 2 m — and a line to it', () => {
     const m = new HuntMarks(); m.hunt(started); m.appear(appear(), true);
     let r = recorder(); m.draw(r.c, topDown, () => view());
     expect(near(r.pts, 8, 3, 2), 'nothing published: no cut drawn').toBe(0);
     r = recorder(); m.draw(r.c, topDown, () => view({ leapTo: { x: 8, y: 0, z: 3 } }));
     expect(near(r.pts, 8, 3, 2), 'its leap: round leapTo, 2 m').toBeGreaterThan(20);
-    r = recorder(); m.draw(r.c, topDown, () => view({ aim: { x: 7, y: 0, z: 5 }, aimReach: 1.5 }));
-    expect(near(r.pts, 7, 5, 1.5), 'aim, at its published reach').toBeGreaterThan(20);
-    r = recorder(); m.draw(r.c, topDown, () => view({ aim: { x: 9, y: 0, z: 1 }, aimReach: 1.5 }));
-    expect(near(r.pts, 9, 1, 1.5), 're-aimed: drawn where it is NOW').toBeGreaterThan(20);
-    expect(near(r.pts, 7, 5, 1.5)).toBe(0);
+    r = recorder(); m.draw(r.c, topDown, () => view({ strikeAim: { pos: { x: 7, y: 0, z: 5 }, yaw: 0 } }));
+    expect(near(r.pts, 7, 5, 2), 'strikeAim: its 2 m strike radius').toBeGreaterThan(20);
+    r = recorder(); m.draw(r.c, topDown, () => view({ strikeAim: { pos: { x: 7, y: 0, z: 5 }, yaw: 0, reach: 1.5 } }));
+    expect(near(r.pts, 7, 5, 1.5), 'strikeAim at a stated reach').toBeGreaterThan(20);
+    r = recorder(); m.draw(r.c, topDown, () => view({ strikeAim: { pos: { x: 9, y: 0, z: 1 }, yaw: 0 } }));
+    expect(near(r.pts, 9, 1, 2), 're-aimed: drawn where it is NOW').toBeGreaterThan(20);
+    expect(near(r.pts, 7, 5, 2)).toBe(0);
+    r = recorder(); m.draw(r.c, topDown, () => view({ aim: { x: 4, y: 0, z: 4 }, strikeAim: null }));
+    expect(near(r.pts, 4, 4, 2), 'never `aim` (the player\'s throw direction)').toBe(0);
   });
   it('until its strike resolves: drawn on the frame of its strike, gone from the next', () => {
     const m = new HuntMarks(); m.hunt(started); m.appear(appear(), true);

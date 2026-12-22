@@ -27,14 +27,19 @@ const CUT_R = 2;
 /** Points round a ring (the spot's, the cut's). */
 const RING = 32;
 
-/** Where a hunter's cut will land and how far it reaches, from its CURRENT view (the strike may re-aim until its leap):
- *  `aim` (to be published on hunt members while their tell is open: its point and reach, read untyped until the contract
- *  has it), else `leapTo` in the leap. Null when the view says neither. */
+/** Where a hunter's cut will land and how far it reaches, from its CURRENT view (redrawn every step: during the tell it
+ *  follows where the cut would land if launched now; fixed at launch; exact on the cut's step): `strikeAim` (the boss
+ *  coder's field, its contract diff with the Lead — read untyped until it lands; NOT `aim`, the player's throw direction)
+ *  at its stated reach (`reach` / `radius` if it carries one, else the 2 m strike radius), else `leapTo` in the leap.
+ *  Null when the view says neither. */
 export function cutOf(v: CharacterView | undefined): { x: number; y: number; z: number; r: number } | null {
-  const view = v as (CharacterView & { aim?: { x: number; y: number; z: number }; aimReach?: number; leapTo?: { x: number; y: number; z: number } }) | undefined;
-  const p = view?.aim ?? view?.leapTo;
+  type Aim = { pos?: { x: number; y: number; z: number }; reach?: number; radius?: number };
+  const view = v as (CharacterView & { strikeAim?: Aim | null; leapTo?: { x: number; y: number; z: number } }) | undefined;
+  const aim = view?.strikeAim?.pos;
+  const p = aim ?? view?.leapTo;
   if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) return null;
-  const r = view?.aim && Number.isFinite(view.aimReach) && view.aimReach! > 0 ? view.aimReach! : CUT_R;
+  const stated = aim ? view!.strikeAim!.reach ?? view!.strikeAim!.radius : undefined;
+  const r = Number.isFinite(stated) && stated! > 0 ? stated! : CUT_R;
   return { x: p.x, y: p.y, z: p.z, r };
 }
 
