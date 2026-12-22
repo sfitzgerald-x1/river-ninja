@@ -235,7 +235,7 @@ describe('the Shogun is hurt only in his hall', () => {
     console.log(`[hall] 3 a shuriken let go outside, landing with him inside: ${cameIn}; let go inside, landing with him outside: ${wentOut} (Fire and its burst alike)`);
   });
 
-  it('3b. the record of throws stays small: forgotten after 5 s and on a reset', () => {
+  it('3b. the record of throws stays small (5 s), and is kept through a living disengage: his throws fly on', () => {
     const w = fresh();
     const size = () => (w.master as B).throwsFrom.size as number;
     for (let i = 0; i < 3; i++) letGo(w, 'shuriken');
@@ -246,10 +246,28 @@ describe('the Shogun is hurt only in his hall', () => {
     expect(size()).toBe(0);
     engage(w);
     letGo(w, 'shuriken');
-    expect(size()).toBe(1);
     (w.master as B).disengage(w.ctx());
-    expect(size()).toBe(0);
-    console.log('[hall] 3b throws remembered at 4.5 s, forgotten by 5.2 s and at once on a reset');
+    expect(size()).toBe(1);
+    console.log('[hall] 3b throws remembered at 4.5 s, forgotten by 5.2 s; kept through a reset');
+  });
+
+  it('3b2. a real shuriken in flight while he lets go of the fight: still judged where it was let go', () => {
+    const across = (from: number, to: number) => {
+      const w = fresh(at(0, 0, from));
+      engage(w);
+      throwShuriken(w.ctx(), createShuriken, { ownerId: w.player.id, faction: 'player', pos: w.player.center(), vel: { x: 0, y: 0, z: COMBAT.shurikenSpeed }, damage: COMBAT.shurikenDamage, hitKind: 'shuriken', poiseDamage: COMBAT.shurikenPoise });
+      w.step();
+      const landed = () => w.events('hit', (p) => p.targetId === MASTER_ID).length + deflects(w).length;
+      expect(landed()).toBe(0); // (in the air)
+      (w.master as B).disengage(w.ctx());
+      moveTo(w, to);
+      for (let i = 0; i < 60 && !landed(); i++) w.step();
+      expect(landed()).toBe(1);
+      return w.events('hit', (p) => p.targetId === MASTER_ID).length;
+    };
+    const cameIn = across(LINE - 1, LINE + 4), wentOut = across(LINE + 1, LINE - 1.5);
+    console.log(`[hall] 3b2 across his reset: let go outside, landing with him inside: ${cameIn} hits; let go inside, landing with him outside: ${wentOut}`);
+    expect([cameIn, wentOut]).toEqual([0, 1]);
   });
 
   it('3c. a burn tick is judged where he stands at the tick (nothing links it to its throw)', () => {

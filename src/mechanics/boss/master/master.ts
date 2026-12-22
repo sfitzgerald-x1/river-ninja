@@ -623,7 +623,8 @@ export class ShogunMaster implements BossActor {
   private vaultFrom: Vec3 | null = null; // (vault) where his last steering vault took off
   private vaultBlockUntil = -Infinity; // (vault) no steering vault before this (one just failed to carry him over)
   private boltNotices: { pos: Vec3; vel: Vec3 }[] = [];
-  /** (hallOnly) the player's throws in flight, by projectile id: was he inside when he let go, and when that was */
+  /** (hallOnly) the player's throws in flight, by projectile id: was he inside when he let go, and when that was. HIS throws outlive
+   *  this encounter (a leash-out cuts only the Shogun's own bolts), so a reset keeps them; each is forgotten once it hits, or by age. */
   private throwsFrom = new Map<number, { inside: boolean; at: number }>();
   private unreachableT = 0;
   private unreachable = false;
@@ -949,7 +950,6 @@ export class ShogunMaster implements BossActor {
     this.whiffHit = false;
     this.breakShurikens = 0;
     this.boltNotices = [];
-    this.throwsFrom.clear();
     this.boltDodgeReady = 0;
   }
   private quenchFire(ctx: SimContext): void {
