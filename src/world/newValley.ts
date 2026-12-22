@@ -4,6 +4,8 @@
 //   river's bed → the broken bridge → THE ROCK FACE by the landing → OUR ROCKS (the lookout, beside the climb, the cover) → THE STABLES before the gate → the hunt.
 // What is placed at the old heights comes before the lift and rises with it (the palace too, when it joins); what is placed on
 // the finished ground comes after.
+import type { Level } from '../core/contract';
+import { RELIEF_OF } from './ascent/build';
 import type { PostStretchJob } from './ascent/journey';
 import { addBrokenBridge, addForestBridges, BROKEN_BRIDGE, FOREST_BRIDGES, FOREST_BRIDGES_OF } from './forestBridges';
 import { climbRocks } from './climbRocks';
@@ -24,6 +26,7 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   valleyBanks(level);
   // (with the gorge, the upper crossing is the broken bridge: its halves are built on the finished rims)
   addForestBridges(level, VALLEY_GORGE.on ? FOREST_BRIDGES.filter((b) => b.z < NORTH_LIFT.z) : FOREST_BRIDGES, stretch);
+  const before = Float64Array.from(level.terrain.heights);
   northLift(level, parts, stretch);
   // (the bridges' record keeps its banks as plain numbers: the lifted one's go up with it)
   for (const b of FOREST_BRIDGES_OF.get(level) ?? []) if (b.box.min.z >= NORTH_LIFT.z) b.banks = [b.banks[0] + NORTH_LIFT.dy, b.banks[1] + NORTH_LIFT.dy];
@@ -40,4 +43,30 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   snowRocks(level, stretch); // (the lookout at the cliff's edge)
   climbRocks(level, stretch); // (the quick line beside the climb)
   addStables(level, parts, stretch);
+  declareShaped(level, before);
 };
+
+/** ITS ROCK, DECLARED for the validators (`reliefFeatures`), as the palace's ground is: a cell beside a point where this valley changed the SLOPE by 0.25 m and
+ *  more to a neighbour, and nowhere else: ground that only went up with the lift is judged as before */
+function declareShaped(level: Level, before: Float64Array): void {
+  const info = RELIEF_OF.get(level);
+  if (!info) return;
+  const t = level.terrain;
+  const C = t.cols;
+  const up = (i: number) => t.heights[i] - before[i];
+  const shaped = new Uint8Array(t.heights.length);
+  for (let r = 0; r < t.rows; r++)
+    for (let c = 0; c < C; c++) {
+      const i = r * C + c;
+      if (c + 1 < C && Math.abs(up(i) - up(i + 1)) > 0.25) shaped[i] = shaped[i + 1] = 1;
+      if (r + 1 < t.rows && Math.abs(up(i) - up(i + C)) > 0.25) shaped[i] = shaped[i + C] = 1;
+    }
+  const prev = info.extraFeature;
+  info.extraFeature = (x, z) => {
+    if (prev?.(x, z)) return true;
+    const c = Math.floor((x - t.originX) / t.cellSize);
+    const r = Math.floor((z - t.originZ) / t.cellSize);
+    for (let b = -1; b <= 2; b++) for (let a = -1; a <= 2; a++) if (c + a >= 0 && c + a < C && r + b >= 0 && r + b < t.rows && shaped[(r + b) * C + c + a]) return true;
+    return false;
+  };
+}
