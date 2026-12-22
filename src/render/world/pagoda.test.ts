@@ -8,7 +8,32 @@ import { Waymarks } from './waymarks';
 it.each([1, 42])('walks the player to every garden pagoda screen on Journey %i', seed => {
   const level = buildJourney(seed), physics = new PhysicsWorld(level);
   const pieces = level.solids.filter(s => s.tag === 'pagoda');
-  const tower = pieces.find(s => s.material === 'wood')!;
+  const walls = pieces.filter(s => s.material === 'wood').sort((a, b) => a.box.min.y - b.box.min.y);
+  const tower = walls[0];
+  // Torn paper and gaps must tile the four original planes exactly once.
+  // A second layer of dark cards would double-count area and flicker.
+  const screens = new Waymarks(true), triangle = new T.Triangle();
+  let added = 0;
+  for (const [tier, wall] of walls.entries()) {
+    screens.solid(wall, physics.terrain);
+    const g = screens.geometry(), index = g.index!, p = g.attributes.position;
+    const { min, max } = wall.box;
+    const w = max.x - min.x, h = max.y - min.y, d = max.z - min.z;
+    let area = 0;
+    for (let i = 0; i < index.count; i += 3) {
+      triangle.setFromAttributeAndIndices(p, index.getX(i), index.getX(i + 1), index.getX(i + 2));
+      area += triangle.getArea();
+    }
+    expect(area).toBeCloseTo(2 * (w + d) * h, 2);
+    // Original: two bands per face and 14 panels per bay. The lowest
+    // storey has six bays on its wide sides and four on its ends.
+    const extra = index.count / 3 - 2 * (8 + 14 * (tier === 0 ? 20 : 16));
+    if (tier === 0) expect(extra).toBe(0);
+    else expect(extra).toBeGreaterThan(0);
+    added += extra;
+    g.dispose();
+  }
+  expect(added).toBeLessThanOrEqual(5500);
   const landmark = level.decor.find(d => d.kind === 'pagoda' && d.tag === 'landmark')!;
   // Include both emitters: the old axis-aligned box was hidden inside a
   // second, rotated facade that the player could walk straight through.
