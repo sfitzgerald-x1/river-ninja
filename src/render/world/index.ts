@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { GHOST_LAYER, Sight } from '../ink/sight';
+import { LooseCover } from './looseCover';
 import { gorgeBanks } from '../ink/nib';
 import { reedBeds } from './confluence';
 import { FindStones } from './hiddenStar';
@@ -59,6 +60,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
   private forest?: { meshes: T.InstancedMesh[]; dispose(): void };
   private readonly sight=new Sight();
+  private readonly loose=new LooseCover();
   private sky?: T.Mesh;
   private clouds?: ReturnType<typeof wetWash>;
   private updateFog?: ReturnType<typeof surveyFog>;
@@ -430,9 +432,19 @@ export class InkWorldRenderer implements WorldRenderer {
       this.gates.set(fort.id, door);
       this.root.add(...door.leaves, door.impact);
     }
+    let looseWash:T.ShaderMaterial|undefined;
     for (const [key, draws] of batches) {
       for (const draw of draws) draw(forms);
       const mesh = forms.mesh(formMaterial!);
+      if(mesh.geometry.hasAttribute('loose')) {
+        if(!looseWash) {
+          looseWash=formMaterial!.clone();
+          looseWash.uniforms={...formMaterial!.uniforms};
+          Object.assign(looseWash.defaultAttributeValues,{sightFade:[0]});
+          this.loose.bind(looseWash);
+        }
+        mesh.material=looseWash;
+      }
       finds.bind(mesh.geometry);
       this.sight.staticBatch(mesh,forms.props);
       forms.props=[];
@@ -542,6 +554,8 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     if (this.grove?.update(camera, dt, actors, simDt, this.root.parent?.userData.pressed)) this.stems?.update(camera.position,camera.userData.overview);
     this.sight.update(camera,dt,actors);
+    if(camera.userData.overview) this.loose.reset();
+    else this.loose.update(camera.position,actors,dt,this.root.parent?.userData.hiddenMark);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
       const shadow = this.sun.shadow.camera, target = this.sun.target.position;
@@ -558,6 +572,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   dispose() {
     this.sight.dispose();
+    this.loose.reset();
     this.forestLoad?.abort();
     this.forestLoad = undefined;
     this.ready = Promise.resolve();
