@@ -74,6 +74,10 @@ describe('the watchtower camp in the sakura maze', () => {
     return { good: all(), t, stuck, home: home.every(Boolean), ice, cost, asks, hits: hit.size };
   };
   it('SIX', () => {
+    // the work itself, countable on any machine: units of the shared step budget (GRID.stepWork 100), new cells (1 each), the planner's own ms
+    let units = 0, cells = 0, plan = 0; const P = GroundPlanner.prototype as any, spend0 = P.spend, path0 = P.path;
+    P.spend = function (u: number) { const ok = spend0.call(this, u); if (ok) { units += u; if (u === 1) cells++; } return ok; };
+    P.path = function (...a: any[]) { const t0 = performance.now(); try { return path0.apply(this, a); } finally { plan += performance.now() - t0; } };
     const base = level.spawns.enemies.find((e) => e.id === 2508)!, [cx, cz] = S.clearings.hollow;
     for (let n = 0; n < 10; n++) {
       const rng = new Rng(9001 + n), sim = new Sim(level), p = createPlayer({ spawn: { ...mid, y: mid.y + 0.01 }, yaw: 0 }) as unknown as Held;
@@ -86,14 +90,15 @@ describe('the watchtower camp in the sakura maze', () => {
       components.spawnSome(sim, level, list);
       const ms = list.map((q) => foe(sim, q.id) as any); let step = 0; const idle: number[] = []; const per: { t: number; ms: number; who: string }[] = [];
       for (const m of ms) for (const f of ['takeWayUp', 'goHome']) { const g = m[f].bind(m); m[f] = (...a: any[]) => { const t0 = performance.now(), r = g(...a); step += performance.now() - t0; return r; }; }
-      const go = (at: Vec3, soft: boolean, tag: string) => { hold(p, at); if (soft) p.health.invuln = 0; step = 0; sim.step(emptyInput(), FIXED_DT); per.push({ t: sim.time, ms: step, who: tag }); const c0 = performance.now(); let x = 0; for (let q = 0; q < 200000; q++) x += Math.sqrt(q); idle.push(performance.now() - c0 + (x < 0 ? 1 : 0)); };
+      const go = (at: Vec3, soft: boolean, tag: string) => { hold(p, at); if (soft) p.health.invuln = 0; step = units = cells = plan = 0; sim.step(emptyInput(), FIXED_DT); per.push({ t: sim.time, ms: step, who: tag, n: idle.length, units, cells, plan } as any); const c0 = performance.now(); let x = 0; for (let q = 0; q < 200000; q++) x += Math.sqrt(q); idle.push(performance.now() - c0 + (x < 0 ? 1 : 0)); };
       go(mid, false, 'start'); for (const m of ms) m.notice(sim.context(emptyInput(), FIXED_DT), { ...p.pos }, 'group');
       const up = new Set<number>(); for (let k = 0; k < 25 * 60; k++) { go(mid, true, 'up'); for (const m of ms) if (m.view().grounded && mid.y - m.pos.y <= BANDIT_AI.swingDy) up.add(m.id); }
       const away = ground(mid.x + 70, mid.z); away.y += 0.01; for (let k = 0; k < 90 * 60; k++) go(away, false, 'home');
       const home = ms.filter((m, i) => Math.hypot(m.pos.x - list[i].pos.x, m.pos.z - list[i].pos.z) < 1).length, top = [...per].sort((a, b) => b.ms - a.ms);
       ms.forEach((m, i) => { const d = Math.hypot(m.pos.x - list[i].pos.x, m.pos.z - list[i].pos.z); if (d >= 1) console.log(`[six]   ${m.id} ${d.toFixed(1)} m from its post (${list[i].pos.x.toFixed(1)}, ${list[i].pos.z.toFixed(1)}) at (${m.pos.x.toFixed(2)}, ${m.pos.y.toFixed(2)}, ${m.pos.z.toFixed(2)}) seated ${m.seated} ${m.awareness()} home ${JSON.stringify(m.home && { stage: m.home.stage, none: m.home.none, i: m.home.way?.i })}`); });
-      console.log(`[six] run ${n}: ${ms.length} awake, ever up ${up.size}, home ${home} | worst steps ${top.slice(0, 6).map((q) => `${q.ms.toFixed(1)} ms at ${q.t.toFixed(1)} s (${q.who})`).join(', ')} | steps over 3 ms ${per.filter((q) => q.ms > 3).length} of ${per.length} | the same fixed work every step: median ${[...idle].sort((a, b) => a - b)[idle.length >> 1].toFixed(2)} ms, worst ${Math.max(...idle).toFixed(2)} ms`);
+      console.log(`[six] run ${n}: ${ms.length} awake, ever up ${up.size}, home ${home} | worst steps ${top.slice(0, 8).map((q: any) => `${q.ms.toFixed(1)} ms at ${q.t.toFixed(1)} s (${q.who}; planner ${q.plan.toFixed(1)} ms, ${q.units.toFixed(0)} units, ${q.cells} cells; fixed work after it ${idle[q.n].toFixed(2)})`).join(', ')} | most units in a step ${Math.max(...per.map((q: any) => q.units)).toFixed(0)}, most cells ${Math.max(...per.map((q: any) => q.cells))} | steps over 3 ms ${per.filter((q) => q.ms > 3).length} of ${per.length} | the same fixed work every step: median ${[...idle].sort((a, b) => a - b)[idle.length >> 1].toFixed(2)} ms, worst ${Math.max(...idle).toFixed(2)} ms`);
     }
+    P.spend = spend0; P.path = path0;
   }, 900_000);
   it('HOME', () => {
     // every bandit who asks for ways himself (no King's man, no lieutenant): places within 24 m he can walk to from his post and not back from
