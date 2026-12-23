@@ -21,6 +21,7 @@ import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
 import { Pond, stillWater } from './pond';
+import { pondBridge, pondStone } from './pondBridge';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
@@ -136,6 +137,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // Both layouts have a snow band. Only Journey tags the mountain leg.
     const mountainLeg = level.solids.some(s => s.leg === 4);
     if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
+    if (level.paths?.some(p => p.id === 'thousand-gates-paving')) wash.defines.AUTUMN_BANK = 1;
     if (level.farTerrain?.length) wash.defines.VALLEY_RIM = 1;
     const court=level.solids.some(s=>s.tag==='palace-tower') && level.forts.find(f=>f.id===2)?.bounds;
     if(court) {
@@ -247,8 +249,13 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
+    const pondPart=pondBridge(level);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!patio?.handled.has(s)) {
       if(s.tag==='find-stone') continue;
+      if(pondPart?.(s)) {
+        batch(s.box.min,f=>f.litter(pondStone(s)));
+        continue;
+      }
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
@@ -439,7 +446,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(mesh);
     }
     if (this.grove.stems.length) {
-      this.stems = new StemBatches(this.grove.stems, formMaterial!, this.sunOffset,this.sight);
+      this.stems = new StemBatches(this.grove.stems, formMaterial!, this.sunOffset);
       for (const mesh of this.stems.meshes) if (mesh.material === formMaterial) {
         mesh.material = mesh.instanceColor ? (tintedInstances ??= instanceWash()) : (plainInstances ??= instanceWash());
       }

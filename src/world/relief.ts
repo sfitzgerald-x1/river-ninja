@@ -11053,7 +11053,11 @@ export const LEG_BUDGET = {
   leg: { decor: 7500, canes: 3000, trees: 1500, solids: 1300, zones: 160 },
   /** a leg's own limit where it differs */
   legs: { 3: { solids: 1600 } } as Record<number, { solids?: number }>,
-  map: { decor: 30000, canes: 6000, solids: 3500, zones: 600 },
+  // (decor: 30,000 and zones: 600, were 22,000 and 500 — the captain, 2026-12-22, for the woods and mazes to come. Scenery protects
+  // LOAD TIME and memory, not frame time)
+  // (solids: 4,200, was 3,500 — Performance, 2026-12-22, with the palace and leg 3's far bank in. It protects loading, not frame time:
+  // crowding in one spot is what costs during play. Need more? Bring a load measurement)
+  map: { decor: 30000, canes: 6000, solids: 4200, zones: 600 },
   /**
    * How many pieces may stand within `r` metres of a path, a SAMPLED check (a point every 10 m or less along each path, `densestNearPaths`):
    * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The numbers are the densest place that was measured and passed (the
@@ -11061,7 +11065,9 @@ export const LEG_BUDGET = {
    */
   near: [
     { r: 60, decor: 4000 },
-    { r: 140, decor: 10000 },
+    // (10,250 until leg 3's fork lands, then 10,000 again — performance and the captain, 2026-12-22: the Empress's woods and the far bank meet at
+    // the thousand gates, and the fork's paths take about 300 pieces away there. The fork's own pull request puts it back)
+    { r: 140, decor: 10250 },
   ],
 } as const;
 

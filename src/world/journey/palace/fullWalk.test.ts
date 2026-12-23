@@ -20,6 +20,7 @@ import { resumePoint, ShrineTracker, shrinesOf } from '../../../game/resume';
 import { applySaveToLevel } from '../../../game/runSave';
 import type { Player } from '../../../mechanics/player';
 import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
+import { classOf } from '../../../mechanics/shared/enemy';
 import { PHANTOM } from '../../../mechanics/shared/tuning';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { reachClosure } from '../../ascent/closure';
@@ -174,6 +175,9 @@ function start(L: Level, at: Vec3, yaw: number, o: { spawns?: EnemySpawn[]; open
   run.gates = new BarredGates(sim, { opened: o.opened, warn: (m) => warnings.push(m) });
   const spawns = o.spawns ?? palaceSpawns(L), onLevel = new Set(L.spawns.enemies.map((e) => e.id));
   components.spawnSome(sim, L, spawns);
+  const unexpected = spawns.filter((s) => s.kind !== 'ninja' || !['blade', 'phantom', 'heavy', 'archer'].includes(classOf(s)));
+  expect(unexpected.map((s) => `${s.id} (group ${s.groupId}): ${s.kind}/${s.boss ?? classOf(s)}`),
+    'Full Walk spawned an unwatched enemy class; widen the slow-test watch list for its mechanics folder').toEqual([]);
   if (o.opened) run.gates.restore();
   // (the save's dead are those `applySaveToLevel` took off the level)
   run.world = worldRewind({ sim, level: L, player, gates: run.gates, spawns, runSpawn: { pos: at, yaw }, killed: BUILT.spawns.enemies.filter((e) => !onLevel.has(e.id)).map((e) => e.id) });

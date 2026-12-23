@@ -80,6 +80,9 @@ export interface LegStructures {
   late?: { structures: LegStructures; ninja: number; group: number }[];
   /** Set by `applyLeg`: the solid ids it gave (from ≤ id < to) and each squad's group id. */
   applied?: { solids: [number, number]; decor: [number, number]; groups: Record<string, number> };
+  /** Pieces of this leg that every pass of the build still sees but the finished level does not have (each is also in `solids` /
+   *  `decor` / `routes`): taken off LAST, their ids left unused, so removing them moves nothing else (leg 3's lesson: ./lesson.ts). */
+  gone?: { solids: SolidSpec[]; decor: LegStructures['decor']; routes: LegStructures['routes'] };
   /** Structures of ANOTHER leg applied right after this one, each with an EXPLICIT ninja id and group base (so no id or group
    *  number of anything already built moves): leg 1's two ambushers before the Bandit King (ninjas 2300 / 2301, group 300),
    *  carried by leg 4 because only `buildJourney` applies it (today's layout cannot change). */
@@ -133,6 +136,8 @@ export interface JourneyChecks {
   /** a frozen lake: walkable ice (ground), its outline (x, z), the island, the garden's and the ice's heights, the island's
    *  rise over the ice (min, max), and boxes it keeps `d` m from */
   /** leg 3's gates' wood (LEG3.wood): what it planted round the thousand gates (trees with trunk columns; understory decor) */
+  /** the far bank's planting (farBank.ts), for its test and the report */
+  farBank?: { maples: number; pines: number; scrub: number; under: number; reeds: number; refused: Record<string, number> };
   gatesWood?: { trees: number; maples: number; pines: number; under: number; scrub: number; stepped: number; reject?: Record<string, number> };
   lake?: { outline: [number, number][]; island: { x: number; z: number; r: number; top?: number; gentle?: number }; /** the island's flat square top and its footprint (sides included) */ islandTop?: Box3; islandFoot?: Box3; /** the crossings: the only corridors where a path may near or cross the ice, and the only `lake-bridge`s */ crossings?: { name: string; boxes: Box3[] }[]; groundY: number; iceY: number; rise: [number, number]; keepOut: { name: string; box: Box3; d: number }[] };
   /** the leg's tree species: every tree decor of ours is `kind` but the named exceptions (by tag, one tree each) */

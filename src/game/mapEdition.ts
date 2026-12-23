@@ -35,6 +35,11 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // the palace's garrison, and the old forecourt's squad (264) it replaced
     changed: { groups: [264, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 514, 516, 517, 518, 519, 520, 521, 522] },
   },
+  {
+    edition: 3,
+    news: 'The autumn woods across the river have grown thick, and more ninjas wait at the thousand gates.',
+    changed: { groups: [234, 236, 237, 238] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */
