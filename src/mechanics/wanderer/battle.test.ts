@@ -571,6 +571,37 @@ describe('THE WAITING RONIN', () => {
       expect(f.begun[0], `run ${k}`).toMatchObject({ shown: true });
     }
   });
+  /** He stands at (0, 0) between low walls: his chest is hidden from the camera, he sees over them; every step of his light feet is closed, and
+   *  one way out is open, straight along +z, 30 degrees off the way back from the player. (3.2 m from him: from 3.5 m on he would walk out
+   *  through it and round to the player by himself; and 0.88 m wide: his light hop, 35 degrees off, goes out through a wider one.) */
+  const stall = (k: number, more: Solid[] = []) => {
+    const low = (x0: number, z0: number, x1: number, z1: number) => solid(box3(x0, 0, z0, x1, 1.5, z1));
+    const f = build([sp(7801 + k * 10, 0, 0, 'wanderer')], {}, P(-1.6, -1.6 * Math.sqrt(3)), [low(-0.84, -1.2, -0.44, 0.9), low(0.44, -1.2, 0.84, 0.9), low(-0.84, -1.2, 0.84, -0.6), ...more]), r = f.r[0];
+    f.w.alertAll();
+    return { f, r, jumped: () => f.w.events('jump', (p) => p.id === r.id).length > 0 };
+  };
+  it('walled in and hidden from the player, one way out: after 3 s of that he leaps through it, and neither blade nor shuriken begins for 0.5 s after he has landed, 3 runs', () => {
+    // (nothing is set by hand but that he would throw at once. Fails without the leap in notForGood; without quietTo the shuriken comes at once: Sol on 6c32463a)
+    for (let k = 0; k < 3; k++) {
+      const { f, r, jumped } = stall(k), t0 = f.w.sim.time;
+      expect(f.run(8, jumped), `run ${k}: he leaps`).toBe(true);
+      expect(f.w.sim.time - t0, `run ${k}: not before 3 s`).toBeGreaterThanOrEqual(W.first.still - 0.05);
+      expect(f.begun, `run ${k}`).toEqual([]);
+      (r as unknown as { mayThrow: () => boolean }).mayThrow = () => true;
+      expect(f.run(1, () => r.debug().action !== 'leap' && r.pos.y < 0.01), `run ${k}: he lands`).toBe(true);
+      const landed = f.w.sim.time;
+      expect(r.pos.z, `run ${k}: through the way out`).toBeGreaterThan(2);
+      expect(distXZ(r.pos, f.he), `run ${k}`).toBeGreaterThanOrEqual(W.first.clear - 0.05);
+      expect(f.run(3, () => f.begun.length > 0), `run ${k}: he throws`).toBe(true);
+      expect(f.begun[0].t - landed, `run ${k}: s after he landed`).toBeGreaterThanOrEqual(W.first.calm - 0.02);
+    }
+  });
+  it('a beam over the way out, high enough to walk under and too low to leap under: he does not take off, 8 s', () => {
+    // (Sol on 6c32463a. Fails without leapLands: the way was judged on foot, and he hung under the beam)
+    const { f, r, jumped } = stall(0, [solid(box3(-3, 1.95, 1.6, 3, 2.3, 2.6))]);
+    expect(f.run(8, jumped)).toBe(false);
+    expect(Math.hypot(r.pos.x, r.pos.z), 'he stood there').toBeLessThan(1.5);
+  });
   it('the player is berserk: at the well it moves him not at all; woken 3.5 m from him he gives ground and starts nothing', () => {
     // (at the well: keepPost comes before `combat` in `step`. Woken: fails without giveGround in `combat`, he fights as ever)
     const f = den(0, P(0, 4.5)), r = f.r[0], v = f.w.player.view.bind(f.w.player);
