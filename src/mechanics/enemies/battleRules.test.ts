@@ -262,6 +262,7 @@ describe('the opening', () => {
   });
   it('the first one dead as it begins: another begins after the quiet', () => {
     const f = build([red(7801, 0, 8), red(7802, -3, 9), red(7803, 3, 9)], { opening: { quiet: 1, first: 7801, alone: 6 } });
+    f.b.step(f.w.ctx()); // (as in the game, the runner has seen all of them alive before: only so can he fall)
     hit(f, f.w.ninjas[0], 'swipe', { damage: 999 });
     wake(f);
     f.b.step(f.w.ctx());
