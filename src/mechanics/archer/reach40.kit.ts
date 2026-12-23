@@ -1,7 +1,7 @@
 // The bench of the 40 m bows' recorded fights: one encounter played with the old reach (30 / 34 m), the new one (40 / 44) and the new turn.
 // Used by reach40.replay.test.ts (does a fight change?) and reach40.seeds.test.ts (does it get harder?). Tests only.
 import { expect } from 'vitest';
-import type { Actor, HitInfo, SimContext } from '../../core/contract';
+import type { Actor, HitInfo, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, moveDirWorld } from '../../core/contract';
 import { GateController } from '../../core/gates';
 import { emptyInput, scriptedInput } from '../../core/input';
@@ -15,8 +15,19 @@ import { fight } from '../bandit/bots';
 import { decentBot, hintFor, skilledBot, type BenchEvent, type BotSense } from '../combat/bench';
 import { chestOf } from '../shared/targeting';
 import { ARCHER } from '../shared/tuning';
-import { ARCHER_AI, ArcherActor, onGround, otherGrounds } from './archer';
+import { ARCHER_AI, ArcherActor } from './archer';
 import { flightClear, solveShot } from './ballistics';
+
+// (THE COUNTER-CHECK's BRANCH, never merged: archer.ts is main's own, which knows no other group's ground; the starting places still have to be
+//  the package's, so its two functions stand here)
+interface Ground { groupId: number; x: number; y: number; z: number; r: number }
+const hunter = (L: Level, e: Level['spawns']['enemies'][number]): boolean => e.ambush?.hunt !== undefined && (L.hunts ?? []).some((h) => h.id === e.ambush!.hunt);
+const otherGrounds = (L: Level, groupId: number): readonly Ground[] =>
+  L.spawns.enemies.flatMap((e) => [
+    ...[e.pos, ...(e.patrol ?? [])].map((q) => ({ groupId: e.groupId, x: q.x, y: q.y, z: q.z, r: 10 })),
+    ...(e.ambush && !hunter(L, e) ? [{ groupId: e.groupId, ...e.ambush.at, r: Math.max(10, e.ambush.radius) }] : []),
+  ]).filter((g) => g.groupId !== groupId);
+const onGround = (list: readonly Ground[], q: { x: number; y: number; z: number }): boolean => list.some((g) => Math.abs(q.y - g.y) <= 16 && Math.hypot(q.x - g.x, q.z - g.z) <= g.r);
 
 export type Variant = 'old' | 'reach' | 'both';
 const VARIANTS: Variant[] = ['old', 'reach', 'both'];
@@ -73,7 +84,7 @@ type Shot = { shot: string; seen: boolean };
 const span = (l: { x: number; z: number }[]) => (l.length ? Math.hypot(Math.max(...l.map((p) => p.x)) - Math.min(...l.map((p) => p.x)), Math.max(...l.map((p) => p.z)) - Math.min(...l.map((p) => p.z))) : 0);
 function record(run: Run, actors: readonly Actor[], player: Actor): void {
   run.each?.();
-  run.refused = actors.reduce((n, a) => n + (a instanceof ArcherActor ? a.otherGroundRefused : 0), 0);
+  run.refused = actors.reduce((n, a) => n + 0 * a.id, 0);
   let h = 2166136261;
   for (const a of actors) {
     h = mix(h, a.id);
@@ -358,7 +369,7 @@ const parts = (a: Run, b: Run): number => {
   for (let i = 0; i < Math.max(a.steps.length, b.steps.length); i++) if (a.steps[i] !== b.steps[i]) return i;
   return -1;
 };
-const whole = (r: Run): string => (r.steps.reduce((h, s) => mix(h, s), 2166136261) >>> 0).toString(16);
+export const whole = (r: Run): string => (r.steps.reduce((h, s) => mix(h, s), 2166136261) >>> 0).toString(16);
 /** The same encounters with the old reach and with the new one (and its turn), printed run by run. THE KING's FORT (group 2) KEEPS ITS SHORT BOWS
  *  (Fort.shortBows; the lead, f827d2bd): there every fight is the same, step for step. (Its first 20 with the 40 m bow missed his bar, at most 2
  *  more deaths and half a heart at the median: 6 to 9, 10 to 17 and 2 to 4 of 20 died. The bar stays for the day the fort learns it.) */
