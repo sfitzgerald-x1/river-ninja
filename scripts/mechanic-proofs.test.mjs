@@ -172,6 +172,21 @@ test('the three fast timing outliers run on roster migration and when their mech
   }
 });
 
+test('the first-bridge rails run on roster migration and for bridge, bank, and collision changes', () => {
+  const file = 'src/world/ascent/firstRails.test.ts';
+  assert.equal(roster.find(({ test }) => test === file)?.mechanic, 'first-bridge-rails');
+  const previous = roster.filter(({ test }) => test !== file);
+  const migration = makePrPlan(roster, ['scripts/slow-tests.tsv'], { previous });
+  assert.deepEqual(tests(migration), [file]);
+  for (const source of ['src/world/ascent/build.ts', 'src/world/ascent/layout.ts', 'src/world/relief.ts',
+    'src/core/physics.ts', 'src/mechanics/player/enclosure.ts', file]) {
+    assert.ok(tests(makePrPlan(roster, [source])).includes(file), source);
+  }
+  assert.ok(makePrPlan(roster, ['src/game/menuWiring.ts']).notSelected.includes(file));
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.equal(fileCasePolicies(contract)[file].required.length, 3);
+});
+
 test('new and promoted required rows run on the roster-only PR that makes them required', () => {
   const file = 'src/poc/vfx/fireWall.test.ts';
   const walls = roster.find(({ test }) => test === file);
