@@ -6,13 +6,15 @@ import { buildJourney } from '../ascent/journey';
 import { inShort, levelDiff } from '../featureOnly.testkit';
 import { FAR_BANK_ON } from './farBank';
 import { GATES_FORK_ON } from './gatesFork';
+import { KEEPERS_GATE_ON } from './gatesForkGate';
 import { GATE_TOPS_ON } from './gateTops';
 import { lateOwn, within, without } from './latePieces.testkit';
 
 const T = { timeout: 1_800_000 };
 const NINJAS = [2108, 2110, 2111, 2112, 2113, 2114, 2115];
-/** what is built on the far bank or after it, off in both levels: the fork vanishes with the far bank, and would be taken for its own */
-const LATER = [GATES_FORK_ON, GATE_TOPS_ON];
+/** what is built on the far bank or after it, off in both levels: the fork vanishes with the far bank, and would be taken for its own; the keepers'
+ *  gate moves one of its ninjas and clears two of its spots */
+const LATER = [GATES_FORK_ON, GATE_TOPS_ON, KEEPERS_GATE_ON];
 const make = (seed: number, on: boolean): Level => {
   const all = [FAR_BANK_ON, ...LATER];
   const was = all.map((s) => s.on);

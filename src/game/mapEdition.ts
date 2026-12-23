@@ -49,6 +49,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // the four gatekeepers (270), and the old forest's squads that are gone; the palace only stands 12 m higher and keeps its dead
     changed: { groups: [260, 261, 262, 263, 270, 301, 302] },
   },
+  {
+    edition: 5,
+    news: 'Two gatekeepers — a blue knight and a ronin — hold a barred gate where the autumn paths meet.',
+    // the two keepers (239, 240) and the two ninjas who moved to make room (2100 in 230, 2108 in 234)
+    changed: { groups: [230, 234, 239, 240] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

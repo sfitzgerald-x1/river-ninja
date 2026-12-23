@@ -15,6 +15,7 @@ import { inShort, levelDiff, same } from '../featureOnly.testkit';
 import { FAR_BANK_ON } from './farBank';
 import { GATE_TOPS, GATE_TOPS_ON } from './gateTops';
 import { GATES_FORK, GATES_FORK_ON } from './gatesFork';
+import { KEEPERS_GATE_ON } from './gatesForkGate';
 import { lateFaults, lateOwn, within, type LateOwn } from './latePieces.testkit';
 import { KNIGHT_POSTS_ON, LEG3 } from './leg3';
 import type { LegStructures } from './types';
@@ -26,10 +27,11 @@ type Clear = LegStructures['clear'][number];
 type Lists = { solids: readonly Solid[]; decor: readonly Decor[] };
 
 // ------------------------------------------------------------------------------------------------ the builds
-const SWITCHES = { bank: FAR_BANK_ON, fork: GATES_FORK_ON, tops: GATE_TOPS_ON, posts: KNIGHT_POSTS_ON };
+const SWITCHES = { bank: FAR_BANK_ON, fork: GATES_FORK_ON, tops: GATE_TOPS_ON, posts: KNIGHT_POSTS_ON, keepers: KEEPERS_GATE_ON };
 type Name = keyof typeof SWITCHES;
 const NAMES = Object.keys(SWITCHES) as Name[];
-/** what is ON in each build; every switch not named is off. (The posts are on, as shipped, wherever they are not the question) */
+/** what is ON in each build; every switch not named is off. (The posts are on, as shipped, wherever they are not the question;
+ *  the keepers' gate, built after them all, is off everywhere: gatesForkGate.test.ts) */
 const STATES = {
   bank: ['bank', 'posts'],
   fork: ['bank', 'fork', 'posts'],
