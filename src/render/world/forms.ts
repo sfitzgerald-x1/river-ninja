@@ -764,6 +764,9 @@ export class Forms extends TollKit {
       for (let j = .5; j < h - cap; j += .65) {
         this.box('#505a65', 0, j, 0, width + .03, .036, depth + .04);
         for (let i = -width / 2 + r.range(.35, 1.4); i < width / 2; i += r.range(1.2, 2.3)) {
+          // A vertical mortar joint spans the full depth. Omit the last one if
+          // its 17 mm half-width would land on the end face (also after yaw).
+          if ((s.tag === 'lintel' || s.tag === 'granary') && i + .017 > width / 2 - .01) continue;
           const seam = Math.min(.62, j - .022);
           this.box('#535962', i, j - .01 - seam / 2, 0, .034, seam, depth + .045);
         }

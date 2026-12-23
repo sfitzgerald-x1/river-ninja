@@ -124,6 +124,9 @@ export function closeRoninLedge(level: Level): void {
   let kept = level.solids.some((s) => s.tag === RONIN_ROOF.tag) ? 0 : 2;
   let free = 0;
   const most = Math.max(...used);
+  // (AND WHEN THEY RUN OUT: numbers far below 0, unused too and under the highest, so nothing is renumbered. No level the game builds needs one
+  // (17 and more are left on seeds 1 to 12); with the late ground edits off, as `lateEdits.test` builds it, seed 3 clears too few rocks and trees)
+  let under = -1000;
   const w = R.stone.half;
   const stone = (x0: number, z0: number, x1: number, z1: number) => {
     let lo = Infinity;
@@ -136,9 +139,13 @@ export function closeRoninLedge(level: Level): void {
       }
     do free++;
     while (used.has(free) || kept-- > 0);
-    if (free >= most) throw new Error('the Ronin ledge: no unused solid id left for a stone');
-    level.solids.push({ leg: 3, id: free, box: { min: { x: x0, y: lo - 1.5, z: z0 }, max: { x: x1, y: hi + R.stone.over + 0.03 * (caps.length % 3), z: z1 } }, material: 'rock', tag: R.stone.tag, slideTop: true });
-    caps.push(free);
+    let id = free;
+    if (free >= most) {
+      while (used.has(under)) under--;
+      id = under--;
+    }
+    level.solids.push({ leg: 3, id, box: { min: { x: x0, y: lo - 1.5, z: z0 }, max: { x: x1, y: hi + R.stone.over + 0.03 * (caps.length % 3), z: z1 } }, material: 'rock', tag: R.stone.tag, slideTop: true });
+    caps.push(id);
   };
   for (let z = R.z0; z <= R.z1; z += cs) {
     const a = R.crestX(z);

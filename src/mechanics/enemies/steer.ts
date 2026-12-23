@@ -39,6 +39,9 @@ const HAZARDS: readonly ZoneKind[] = ['deepWater', 'killVolume'];
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
 const WALK_NORMAL_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+const WALK_GRADE = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+/** m: half the baseline over which the physics takes the ground's gradient (core/physics.ts SLOPE_BASE; footFirst.test.ts holds the two together). */
+const SLOPE_BASE = 0.35;
 
 export type SteerResult = 'arrived' | 'moving' | 'blocked';
 
@@ -67,8 +70,9 @@ function bodyBoxAt(x: number, y: number, z: number, radius: number, height: numb
 export function hazardAt(phys: PhysicsWorld, feet: Vec3, margin = 0): boolean {
   return hazardAtXYZ(phys, feet.x, feet.y, feet.z, margin);
 }
-/** hazardAt with the feet as numbers (no point object). */
-export function hazardAtXYZ(phys: PhysicsWorld, x: number, y: number, z: number, margin = 0): boolean {
+/** hazardAt with the feet as numbers (no point object). `ahead`: asked by one who looks AHEAD, through walls too, not for a place where a body
+ *  stands or arrives: a zone that only gives back whoever comes down behind a wall (Zone.returnOnly) is passed over. */
+export function hazardAtXYZ(phys: PhysicsWorld, x: number, y: number, z: number, margin = 0, ahead = false): boolean {
   // = bodyBox({ pos: { x, y: y - 0.5, z }, radius: R + margin, height: H + 0.5 }), into a scratch box
   const r = R + margin;
   const fy = y - 0.5;
@@ -78,7 +82,7 @@ export function hazardAtXYZ(phys: PhysicsWorld, x: number, y: number, z: number,
   HAZARD_BOX.max.x = x + r;
   HAZARD_BOX.max.y = fy + (H + 0.5);
   HAZARD_BOX.max.z = z + r;
-  for (let i = 0; i < HAZARDS.length; i++) if (phys.inZone(HAZARD_BOX, HAZARDS[i])) return true;
+  for (let i = 0; i < HAZARDS.length; i++) if (phys.inZone(HAZARD_BOX, HAZARDS[i], ahead)) return true;
   return false;
 }
 
@@ -165,7 +169,7 @@ export function steepDescentBottom(phys: PhysicsWorld, x: number, z: number, dir
  * Is it safe for a ninja to stand with its feet over x/z when it now stands at `from`? False over a hazard zone or past a
  * drop deeper than STEER.maxDrop. Used for lunges and as the final check on every voluntary move.
  */
-export function safeFooting(phys: PhysicsWorld, from: Vec3, x: number, z: number): boolean {
+export function safeFooting(phys: PhysicsWorld, from: Vec3, x: number, z: number, ahead = false): boolean {
   const top = groundTop(phys, x, z, from.y + MOVE.stepHeight + 0.05, GT_FOOTING).y;
   if (from.y - top > STEER.maxDrop) return false;
   if (supportOnCap(phys, x, top, z, BODY_SIZE.ninja.radius, BODY_SIZE.ninja.height)) return false; // (#470 gate C)
@@ -174,17 +178,73 @@ export function safeFooting(phys: PhysicsWorld, from: Vec3, x: number, z: number
     const bottom = steepDescentBottom(phys, x, z, { x: (x - from.x) / l, y: 0, z: (z - from.z) / l }, from.y + MOVE.stepHeight + 0.05);
     if (from.y - bottom > STEER.maxDrop) return false;
   }
-  return !hazardAtXYZ(phys, x, top, z);
+  return !hazardAtXYZ(phys, x, top, z, 0, ahead);
+}
+
+/** Would the physics stop a body at x/z, feet at `y`, that walks along `dir` (unit, XZ) — terrain that lifts it, steeper than the walk limit, uphill
+ *  along either axis it moves on? (PhysicsWorld's own test: the gradient under the leading edge, its middle and both corners.) A
+ *  height gained per step does not show it: a 53° bank crossed at 45° rises 0.375 m in 0.4 m. */
+function bankStops(phys: PhysicsWorld, ax0: number, az0: number, y: number, dx: number, dz: number): boolean {
+  const t = phys.terrain, r = BODY_SIZE.ninja.radius, here = t.height(ax0, az0);
+  for (const ax of [0, 1]) {
+    const s = Math.sign(ax ? dz : dx);
+    if (Math.abs(ax ? dz : dx) < 1e-3) continue;
+    for (let k = -1; k <= 1; k++) {
+      const px = ax0 + (ax ? k * r * 0.9 : s * r), pz = az0 + (ax ? s * r : k * r * 0.9), h = t.height(px, pz);
+      if (h <= here || h < y - MOVE.stepHeight) continue; // (ground that does not rise; or it walks on a solid over that ground: `y` is the HIGHEST point under it)
+      const gx = (t.height(px + SLOPE_BASE, pz) - t.height(px - SLOPE_BASE, pz)) / (2 * SLOPE_BASE);
+      const gz = (t.height(px, pz + SLOPE_BASE) - t.height(px, pz - SLOPE_BASE)) / (2 * SLOPE_BASE);
+      if ((ax ? gz : gx) * s > 0 && gx * gx + gz * gz > WALK_GRADE * WALK_GRADE) return true;
+    }
+  }
+  return false;
+}
+/** One line of canWalk: every WALK_LINE.step of it is footing a walker may take from the last (a step up, a drop it takes, no
+ *  bank the physics stops it on, no hazard) with room for its body over a step's height. Returns where its feet come out, or null. */
+function walkLine(phys: PhysicsWorld, a: Vec3, bx: number, bz: number): Vec3 | null {
+  const len = Math.hypot(bx - a.x, bz - a.z), n = Math.max(1, Math.ceil(len / WALK_LINE.step));
+  const r = BODY_SIZE.ninja.radius, at = { ...a }, ux = (bx - a.x) / (len || 1), uz = (bz - a.z) / (len || 1);
+  for (let i = 1; i <= n; i++) {
+    const x = a.x + ((bx - a.x) * i) / n, z = a.z + ((bz - a.z) * i) / n;
+    if (bankStops(phys, at.x, at.z, at.y, ux, uz)) return null;
+    if (!safeFooting(phys, at, x, z)) return null;
+    const y = groundTop(phys, x, z, at.y + MOVE.stepHeight + 0.05, GT_FOOTING).y;
+    if (y > at.y + MOVE.stepHeight + 0.05) return null;
+    if (!phys.isFree({ min: { x: x - r, y: y + MOVE.stepHeight + 0.05, z: z - r }, max: { x: x + r, y: y + BODY_SIZE.ninja.height, z: z + r } })) return null;
+    at.x = x;
+    at.y = y;
+    at.z = z;
+  }
+  return at;
+}
+/** The bounds of canWalk: its sample step (at 0.4 a body's width jumps a gap of 1.1 m), the longest way it judges, how far its bent lines swing out. */
+export const WALK_LINE = { step: 0.2, max: 30, bow: 4 } as const;
+/**
+ * Is there a way ON FOOT from `from` to `to` (feet)? Bounded, no search: the straight line, else one bent to either side round
+ * what stands in it, half way or right in front of it; never more than 5 lines. False means "not confirmed", not "none".
+ */
+export function canWalk(phys: PhysicsWorld, from: Vec3, to: Vec3): boolean {
+  const dx = to.x - from.x, dz = to.z - from.z, len = Math.hypot(dx, dz);
+  if (len > WALK_LINE.max) return false;
+  const there = (p: Vec3 | null) => !!p && Math.abs(p.y - to.y) <= MOVE.stepHeight + 0.05;
+  if (there(walkLine(phys, from, to.x, to.z))) return true;
+  if (len < 1) return false;
+  const bow = Math.min(WALK_LINE.bow, len / 2);
+  for (const k of [0.5, 0.05]) for (const s of [1, -1]) {
+    const m = walkLine(phys, from, from.x + dx * k - (dz / len) * bow * s, from.z + dz * k + (dx / len) * bow * s);
+    if (m && there(walkLine(phys, m, to.x, to.z))) return true;
+  }
+  return false;
 }
 
 /** Farthest distance (≤ `want`) a ninja can travel from `from` along `dir` without entering a hazard or a deep drop. */
 export function safeTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: number, stepLen = 0.1): number {
   let ok = 0;
   for (let s = stepLen; s < want; s += stepLen) {
-    if (!safeFooting(phys, from, from.x + dir.x * s, from.z + dir.z * s)) return ok;
+    if (!safeFooting(phys, from, from.x + dir.x * s, from.z + dir.z * s, true)) return ok;
     ok = s;
   }
-  return want > 0 && safeFooting(phys, from, from.x + dir.x * want, from.z + dir.z * want) ? want : ok;
+  return want > 0 && safeFooting(phys, from, from.x + dir.x * want, from.z + dir.z * want, true) ? want : ok;
 }
 
 interface Probe {
@@ -275,7 +335,7 @@ export class Steering {
       if (rise < -STEER.maxDrop) return probeResult(false, jump);
       // a steep downhill terrain slope: measure the WHOLE drop from where the body stands (S16)
       if (rise < -MOVE.stepHeight * 0.25 && !gSolid && pos.y - steepDescentBottom(phys, x, z, dir, pos.y + JUMP_CLEARANCE) > STEER.maxDrop) return probeResult(false, jump);
-      if (hazardAtXYZ(phys, x, gy, z, STEER.hazardMargin)) return probeResult(false, jump);
+      if (hazardAtXYZ(phys, x, gy, z, STEER.hazardMargin, true)) return probeResult(false, jump);
       const step = rise > MOVE.stepHeight;
       if (step && !gSolid && phys.terrain.normal(x, z).y < WALK_NORMAL_Y) return probeResult(false, jump); // steep terrain = wall
       const obstacle = step && gSolid; // a discontinuous rise: must be jumped
@@ -448,7 +508,7 @@ export function surfaceTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: n
       const back = hs[Math.max(0, hs.length - win)];
       if (prev - gy > maxDrop || back - gy > Math.min(1, s) + maxDrop) break;
     }
-    if (hazards && hazardAtXYZ(phys, x, gy, z)) break;
+    if (hazards && hazardAtXYZ(phys, x, gy, z, 0, true)) break;
     hs.push(gy);
     ok = s;
   }

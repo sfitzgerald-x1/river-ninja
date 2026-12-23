@@ -135,8 +135,8 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   pause.setAttribute('aria-label', menuLabel);
   pause.innerHTML = `<svg aria-hidden="true" viewBox="0 0 64 64">
     <circle cx="32" cy="32" r="28" fill="currentColor" fill-opacity=".8" stroke="#fff9e8" stroke-width="3"/>
-    ${ring}
-    <path class="bars" fill="#fff9e8" d="M20 18h8v28h-8zM36 18h8v28h-8z"/>
+    <g class="play">${ring}</g>
+    <path class="bars" stroke="#fff9e8" stroke-width="5" stroke-linecap="round" d="M20 21H44M20 31H44M20 41H44"/>
     <path class="play" fill="#fff9e8" d="M23 16l25 16-25 16z"/>
   </svg><span>Menu</span>`;
   // A secondary finger must work while a thumb holds the stick. Suppress the compatibility click.
