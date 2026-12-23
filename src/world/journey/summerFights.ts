@@ -25,7 +25,9 @@ export const SUMMER_KEEPERS = {
      *  home: the user wants the two keepers as two fights, and he came along to within 3 m of the knight (the Mechanics Lead, 2026-12-23) */
     // (the first camp's three have the same, the Mechanics Lead 2026-12-23: a player who kept them close brought them 130 m to the village's gate. Each of them
     // goes by his own distance, one by one)
-    letGo: { post: 20, gap: 8 } },
+    // (`gap` 6, was 8: a runner gets hardly 7 m ahead of him, so straight across the river he came to within 20 m of the knight in 7 of 20 passes on seed 1 and
+    // 13 on seed 8; at 6 m in 0 and 2, and two are allowed. The fights are the same. Never 4: a man who waits for his turn stands 4.6 m off, and would walk home in the middle of a fight)
+    letGo: { post: 20, gap: 6 } },
   /** THE BLUE KNIGHT across the find's trail, facing the fork, alone (group 217). `clear`: m round him with no trunk and no slow growth */
   knight: { id: 2055, at: [20, 64], faces: [5, 59], clear: 4 },
   /** THE SORCERER's PLACE at the back of the clearing. HE IS NOT BUILT: his class is not on this base. summerWood.ts says where his one line goes
