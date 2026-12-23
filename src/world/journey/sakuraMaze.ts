@@ -6,7 +6,6 @@
 import type { BarredGate, Growth, Level } from '../../core/contract';
 import { box3, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
-import { CAVE_GROUND_ON } from '../caveGround';
 import { finishHidden, plantHidden, SAKURA_HIDDEN_ON } from './sakuraHidden';
 import { Parts } from './kit';
 import { smoothWay } from './smoothWay';
@@ -14,7 +13,6 @@ import type { JourneyCtx, LegStructures } from './types';
 
 type P2 = readonly [number, number];
 /** x0, z0, x1, z1, y0, y1 */
-type B6 = readonly [number, number, number, number, number, number];
 const mm = (v: number) => Math.round(v * 1000) / 1000;
 
 /** the maze on or off */
@@ -81,33 +79,6 @@ export const SAKURA_MAZE = {
     views: [[57.5, -83.6], [60.5, -87.4]] as P2[],
     view: 2.5,
     // (for World Art: a banner hangs from the tower's west side at (59.5, -68). Drawn only, no solid: not placed here)
-  },
-  /** THE CAVE BEHIND THE WATCHTOWER, with the first hidden shuriken (the user: "we can hide the first shuriken upgrade in a small clearing behind
-   *  this camp (or carve a small cave into the valley side that can stash it)"). From the camp he sees only the trodden trail; from the tower's
-   *  floor, where the archer stood, a candle over some boulders. It stands only with its floor dug (`CAVE_GROUND_ON`, caveGround.ts). Heights are
-   *  absolute: the ground there differs by at most 0.4 m from seed to seed */
-  cave: {
-    /** strips side by side, each narrow enough for the slide-off rule (1.5 m), rising with the slope behind by a clear step each:
-     *  with the last two all but level (3 cm) the slope held a body on the last one (sakuraCave.test.ts) */
-    roof: [[70.0, -74, 71.4, -66, 9.0, 9.5], [71.4, -74, 72.8, -66, 9.0, 10.6], [72.8, -74, 74.2, -66, 9.0, 11.6], [74.2, -74, 75.6, -66, 9.0, 12.4]] as B6[],
-    /** … the north one's inner strip stands only at the mouth: behind it is a niche, and there lies the find, out of the archer's sight */
-    sides: [[70.0, -74.0, 75.6, -72.6, 5.6, 9.0], [70.0, -72.6, 75.6, -71.7, 5.6, 9.0], [70.0, -69.4, 71.5, -67.4, 5.6, 9.0], [70.0, -67.4, 75.6, -66.0, 5.6, 9.0]] as B6[],
-    /** they hide the mouth from the clearing; the way in is round their north end. (Their south faces flush with the cave's: the short one standing out 0.6 m
-     *  made a pocket with the side and the slope) */
-    boulders: [[66.4, -74.0, 67.6, -67.6, 5.8, 8.7], [67.6, -74.0, 70.2, -73.0, 5.8, 8.7]] as B6[],
-    /** the find, spring's of the four hidden shurikens (701 to 704, fixed for good: runs save them), on a stone of its own: its middle, the stone's side, and its height over the ground under it */
-    find: { id: 701, at: [73.0, -68.2] as P2, side: 0.5, high: 0.5 },
-    /** drawn only (an artist's, by its tag), `up` over the floor */
-    candle: { at: [70.7, -71.3] as P2, up: 1.1 },
-    /** (its bends are tight: between boulder and cave there are 2.4 m, and it keeps to their middle) */
-    way: [[60.6, -71.5], [63.7, -70.5], [64.8, -67.9], [66.4, -65.9], [68.3, -66], [68.8, -67.4], [68.7, -69.9], [69.3, -70.6], [71.2, -70.55]] as P2[],
-    bend: 0.8,
-    wayWidth: 1.1,
-    /** kept free round the stones and the trail: of plants, and of a trunk's bark (`trunk`: the thickest one's radius) */
-    free: 1.6,
-    trunk: 0.6,
-    /** … and beside the line from the tower's floor to the candle */
-    view: 2.5,
   },
   /** THE GATE'S THREE KEEPERS (the user: "the 3 required fights are the blue knight, the bandit lieutenant, and the berserker"): the first of each
    *  camp marked `keeper`, and the toll-road's heavy, who has stood in his yard since before the maze (layout.ts) */
@@ -282,24 +253,6 @@ function watchPieces(P: Parts): { floor: number; pieces: { box: Box3; tag: strin
 
 /** the middle of the watchtower's floor, in plan */
 const towerMiddle = (): P2 => { const t = SAKURA_MAZE.watch.tower; return [(t.x0 + t.x1) / 2, (t.z0 + t.z1) / 2]; };
-/** the line from there to the cave's candle, in steps of at most 2 m */
-const candleLine = (): P2[] => inSteps([towerMiddle(), SAKURA_MAZE.cave.candle.at], 2);
-
-/** the cave's solids on this ground, its trail as it is walked, and `off`: metres from all of it (within `cave.free` nothing may stand; the line to
- *  the candle counts so that this means its own `view`) */
-function cavePieces(P: Parts): { pieces: { box: Box3; tag: string }[]; way: P2[]; off: (x: number, z: number) => number } {
-  const K = SAKURA_MAZE.cave, pieces: { box: Box3; tag: string }[] = [];
-  const put = (tag: string, list: readonly B6[]) => { for (const [x0, z0, x1, z1, y0, y1] of list) pieces.push({ box: box3(x0, y0, z0, x1, y1, z1), tag }); };
-  put('cave-roof', K.roof);
-  put('cave-side', K.sides);
-  put('cave-boulder', K.boulders);
-  const [x, z] = K.find.at, r = K.find.side / 2, g = P.range(x - r, z - r, x + r, z + r);
-  put('cave-stone', [[x - r, z - r, x + r, z + r, g.min - SAKURA_MAZE.watch.foot, g.max + K.find.high]]);
-  const way: P2[] = smoothWay(K.way, { radius: K.bend }), from = towerMiddle();
-  const off = (a: number, b: number) => Math.min(...pieces.map((q) => boxD(q.box, a, b)), lineD(way, a, b) - K.wayWidth / 2, segD(a, b, from, K.candle.at) - (K.view - K.free));
-  return { pieces, way, off };
-}
-
 export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   const S = SAKURA_MAZE;
   const P = new Parts(ctx.terrain, 1, S.group);
@@ -358,20 +311,6 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     if (tag !== 'rock' || shape !== 'cylinder') continue;
     const x = (b.min.x + b.max.x) / 2, z = (b.min.z + b.max.z) / 2;
     if (watch.pieces.some((q) => boxD(q.box, x, z) - (b.max.x - b.min.x) / 2 < S.watch.free)) P.clear(x - 0.01, z - 0.01, x + 0.01, z + 0.01, { trees: false, undergrowth: false, zones: false, rocks: true });
-  }
-
-  // (the same round the cave behind it, its trail and the line to its candle)
-  const cave = CAVE_GROUND_ON.on ? cavePieces(P) : null;
-  if (cave) {
-    const K = S.cave, bare = (x0: number, z0: number, x1: number, z1: number, m: number) => P.clear(x0 - m, z0 - m, x1 + m, z1 + m, { trees: true, undergrowth: true, zones: true, rocks: true, outcrops: true });
-    for (const { box: b } of cave.pieces) bare(b.min.x, b.min.z, b.max.x, b.max.z, K.free + K.trunk);
-    for (const [x, z] of cave.way) bare(x, z, x, z, K.wayWidth / 2 + K.free + K.trunk);
-    for (const [x, z] of candleLine()) bare(x, z, x, z, K.view + K.trunk);
-    for (const { tag, shape, box: b } of ctx.ground.solids) {
-      if (tag !== 'rock' || shape !== 'cylinder') continue;
-      const x = (b.min.x + b.max.x) / 2, z = (b.min.z + b.max.z) / 2;
-      if (cave.off(x, z) - (b.max.x - b.min.x) / 2 < K.free) P.clear(x - 0.01, z - 0.01, x + 0.01, z + 0.01, { trees: false, undergrowth: false, zones: false, rocks: true });
-    }
   }
 
   for (const d of ctx.ground.decor) {
@@ -443,21 +382,9 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     standing.push(s.box);
   }
   const offWatch = (x: number, z: number, m: number) => watch.pieces.every((q) => boxD(q.box, x, z) > m);
-  // --- the cave behind it, likewise
-  if (cave) {
-    const K = S.cave, [x, z] = K.candle.at;
-    for (const { box, tag } of cave.pieces) {
-      const s = P.solid(box, 'rock', { tag, group: S.group });
-      Object.assign(s, { climbable: false, slideTop: true });
-      standing.push(s.box);
-    }
-    P.out.paths.push({ id: 'sakura-cave-way', width: K.wayWidth, surface: 'earth', points: cave.way.map(at) });
-    P.decor('routeMarker', x, z, { y: h(x, z) + K.candle.up, tag: 'cave-candle' });
-  }
-  const offCave = (x: number, z: number, m: number) => !cave || cave.off(x, z) > m;
   const tower = towerMiddle();
-  /** no trunk here: it would crowd the camp's or the cave's solids, or its crown would hide the tower from the path or the candle from the tower */
-  const spoilsWatch = (x: number, z: number) => !offWatch(x, z, S.watch.trunk) || !offCave(x, z, S.cave.free + S.cave.trunk) || S.watch.views.some((p) => segD(x, z, p, tower) < S.watch.view);
+  /** no trunk here: it would crowd the camp's solids, or its crown would hide the tower from the path */
+  const spoilsWatch = (x: number, z: number) => !offWatch(x, z, S.watch.trunk) || S.watch.views.some((p) => segD(x, z, p, tower) < S.watch.view);
 
   // --- the ford's three wait in the canes themselves: the leafy screens before them made no sense from the trail (the user)
   const waiting: P2[] = [[55.536, -228.86], [56.722, -224.632], [57.591, -221.688]];
@@ -572,7 +499,7 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   // --- the undergrowth: dark and thick beside the path
   for (const [x, z] of points(S.under.step)) {
     const e = edge(x, z);
-    if (z < S.from || e < S.under.near || e > S.under.far || !plantable(x, z) || wet(x, z, 0.4) || !clearOf(x, z, 0.4) || !offWatch(x, z, S.watch.free) || !offCave(x, z, S.cave.free)) continue;
+    if (z < S.from || e < S.under.near || e > S.under.far || !plantable(x, z) || wet(x, z, 0.4) || !clearOf(x, z, 0.4) || !offWatch(x, z, S.watch.free)) continue;
     const shrub = rng.chance(0.55);
     P.decor('grass', x, z, { scale: shrub ? rng.range(1.5, 2.5) : rng.range(0.9, 1.4), seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag: shrub ? 'shrub' : 'fern' });
   }
@@ -661,14 +588,4 @@ export function finishSakuraMaze(level: Level): void {
   };
   level.growths = [...(level.growths ?? []), growth];
   if (SAKURA_HIDDEN_ON.on) finishHidden(level, growth);
-  // --- the cave's part: no growth on its ground (one round over all its stones, and a row of them along the line to the candle), and its find
-  if (CAVE_GROUND_ON.on) {
-    const K = S.cave, stones = [...K.roof, ...K.sides, ...K.boulders];
-    const [x0, z0, x1, z1] = [Math.min(...stones.map((q) => q[0])), Math.min(...stones.map((q) => q[1])), Math.max(...stones.map((q) => q[2])), Math.max(...stones.map((q) => q[3]))];
-    growth.trails.push('sakura-cave-way');
-    growth.clearings!.push({ pos: at([(x0 + x1) / 2, (z0 + z1) / 2]), radius: Math.hypot(x1 - x0, z1 - z0) / 2 + K.free }, ...candleLine().map((q) => ({ pos: at(q), radius: Math.hypot(K.view, 1) })));
-    const stone = level.solids.find((q) => q.tag === 'cave-stone');
-    if (!stone) throw new Error('the cave behind the watchtower: the stone its find lies on is not there');
-    level.finds = [...(level.finds ?? []), { id: K.find.id, kind: 'shuriken', pos: { x: K.find.at[0], y: stone.box.max.y, z: K.find.at[1] } }];
-  }
 }

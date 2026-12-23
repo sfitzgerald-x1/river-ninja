@@ -70,7 +70,7 @@ for (const seed of [1, 2, 3])
     /** the solid a report names */
     const named = (l: Level, report: string) => l.solids.find((s) => s.id === Number(report.match(/solid (\d+)/)?.[1]));
     /** what the maze itself has built */
-    const ofMaze = (s?: Solid) => !!s && (/^(king-wall|sakura-|camp-watch-|cave-)/.test(s.tag ?? '') || (s.tag === 'trunk' && s.slideTop === true));
+    const ofMaze = (s?: Solid) => !!s && (/^(king-wall|sakura-|camp-watch-)/.test(s.tag ?? '') || (s.tag === 'trunk' && s.slideTop === true));
 
     it('the toll gate’s entry is for three pieces, the water gate’s for one; the rules for slide-off tops name nothing the maze has built', () => {
       const [toll, water] = ["the sakura maze's toll gate", "the sakura maze's water gate"].map((n) => level.solids.filter((s) => entry(n).is(s, level)));

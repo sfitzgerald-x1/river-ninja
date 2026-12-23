@@ -16,7 +16,6 @@ import { isUnstandableTop, onCapAt } from '../mechanics/shared/kinematics';
 import { chestOf } from '../mechanics/shared/targeting';
 import { HEAVY, MOVE } from '../mechanics/shared/tuning';
 import { buildJourney } from '../world/ascent/journey';
-import { CAVE_GROUND_ON } from '../world/caveGround';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail } from '../world/journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { components } from './registry';
@@ -53,12 +52,11 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the Mechanics Lead's rows"
   const trail = sakuraTrail();
   // (not at collection: whoever leaves MEASURE off does not pay for a level)
   beforeAll(() => {
-    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, CAVE_GROUND_ON.on];
+    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
     try {
       SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = true;
-      CAVE_GROUND_ON.on = false;
       level = buildJourney(1);
-    } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, CAVE_GROUND_ON.on] = was; }
+    } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was; }
     physics = new PhysicsWorld(level);
   }, 300_000);
   const spawnOf = (id: number) => level.spawns.enemies.find((e) => e.id === id)!, post = (id: number) => spawnOf(id).pos;

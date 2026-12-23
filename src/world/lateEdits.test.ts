@@ -8,10 +8,8 @@ import { describe, expect, it } from 'vitest';
 import { MAX_WALK_SLOPE_DEG, type Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
 import { buildJourney, JOURNEY_PARTS } from './ascent/journey';
-import { CAVE_GROUND_ON } from './caveGround';
 import { composeLeg4 } from './journey/compose';
 import { longForm } from './journey/mode';
-import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 import { RONIN_ROOF } from './ascent/roninRoof';
 import { FORTRESS_GROUND_ON, fortressFootprint, LATE_EDITS } from './relief';
 import { RELIEF_OF } from './ascent/build';
@@ -35,9 +33,7 @@ const loopRecords = (lv: Level): LoopRecords => LOOP_KIT?.loopRecords?.(lv) ?? N
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 /** the late woods, by the decor tag of their trees: their trunks' ids may shift, nothing else about them */
 const LATE_WOODS: readonly string[] = ['gates-wood', 'camp-woods'];
-// (THE CAVE's switch is left as it is: with the sakura maze on it also stands the cave's stones and the wood grows round them, so a
-// level with it and one without differ by design. Its ground edit alone, without the maze, has a row of its own, the last one)
-const EDITS = LATE_EDITS.filter((q) => q !== CAVE_GROUND_ON);
+const EDITS = LATE_EDITS;
 const withEdits = <T>(on: boolean, f: () => T): T => {
   const was = EDITS.map((q) => q.on);
   // (the campfire's ring only with its clearing: otherwise the camp woods, whose place that takes, would be planted on it. By itself: the last row)
@@ -46,16 +42,6 @@ const withEdits = <T>(on: boolean, f: () => T): T => {
     return f();
   } finally {
     EDITS.forEach((q, i) => (q.on = was[i]));
-  }
-};
-/** the sakura maze off, every other late edit on, the cave's floor dug or not */
-const withCave = <T>(on: boolean, f: () => T): T => {
-  const was = [SAKURA_MAZE_ON.on, CAVE_GROUND_ON.on];
-  [SAKURA_MAZE_ON.on, CAVE_GROUND_ON.on] = [false, on];
-  try {
-    return withEdits(true, f);
-  } finally {
-    [SAKURA_MAZE_ON.on, CAVE_GROUND_ON.on] = was;
   }
 };
 function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = new Set()): { cells: number; decor: string[]; solids: string[]; zones: string[]; grounded: string[] } {
@@ -290,22 +276,6 @@ describe('the late ground edits change nothing outside their own cells', () => {
         const d = outsideDiff(off, on, onB.removed);
         console.log(`LATE EDITS ${path} seed ${seed}: ${d.cells} cells edited; the fortress's recorded removals ${onB.removed.size}; outside them: decor ${d.decor.length}, solids ${d.solids.length}, zones ${d.zones.length}; solids on the edited cells not grounded: ${d.grounded.length}${[...d.decor, ...d.solids, ...d.zones, ...d.grounded].length ? '\n  ' + [...d.grounded, ...d.decor, ...d.solids, ...d.zones].slice(0, 12).join('\n  ') : ''}`);
         expect(d.cells, 'the edits ran').toBeGreaterThan(0);
-        expect(d.decor, 'decor outside the edited cells').toEqual([]);
-        expect(d.solids, 'solids outside the edited cells').toEqual([]);
-        expect(d.zones, 'zones outside the edited cells').toEqual([]);
-        expect(d.grounded, 'a solid on the edited cells not grounded on them').toEqual([]);
-      }, 2_400_000);
-});
-
-describe("the cave's floor changes nothing outside its own cells (its ground edit alone: the sakura maze, which stands its stones, is off)", () => {
-  it('is one of the late edits', () => expect(LATE_EDITS).toContain(CAVE_GROUND_ON));
-  for (const seed of SEEDS)
-    for (const [path, build] of PATHS)
-      it(`${path}, seed ${seed}`, () => {
-        // (nothing is exempt: the fortress and its removals are in both)
-        const d = outsideDiff(withCave(false, () => build(seed).level), withCave(true, () => build(seed).level));
-        console.log(`THE CAVE'S FLOOR ${path} seed ${seed}: ${d.cells} vertices; outside its cells: decor ${d.decor.length}, solids ${d.solids.length}, zones ${d.zones.length}; not grounded: ${d.grounded.length}`);
-        expect(d.cells, 'its nine vertices').toBe(9);
         expect(d.decor, 'decor outside the edited cells').toEqual([]);
         expect(d.solids, 'solids outside the edited cells').toEqual([]);
         expect(d.zones, 'zones outside the edited cells').toEqual([]);

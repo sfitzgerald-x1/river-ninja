@@ -15,7 +15,6 @@ import { isUnstandableTop, onCapAt } from '../mechanics/shared/kinematics';
 import { chestOf } from '../mechanics/shared/targeting';
 import { BANDIT, COMBAT, MOVE, NINJA } from '../mechanics/shared/tuning';
 import { buildJourney } from '../world/ascent/journey';
-import { CAVE_GROUND_ON } from '../world/caveGround';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail } from '../world/journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { components } from './registry';
@@ -77,13 +76,12 @@ describe.runIf(env.MEASURE === '1')('the sakura maze: a bandit who lets a runnin
   const worldOf = (seed: number): World => {
     const had = built.get(seed);
     if (had) return had;
-    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, CAVE_GROUND_ON.on], trail = sakuraTrail();
+    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on], trail = sakuraTrail();
     let level: Level;
     try {
       SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = true;
-      CAVE_GROUND_ON.on = false;
       level = buildJourney(seed);
-    } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, CAVE_GROUND_ON.on] = was; }
+    } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was; }
     const w: World = { seed, level, physics: new PhysicsWorld(level), ways: new Map() };
     for (const g of GROUNDS) {
       // (the maze's own trail begins on the ford's far bank: to the ford he comes down the bamboo road, as in the game)

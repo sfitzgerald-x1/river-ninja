@@ -16,7 +16,6 @@ import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
-import { applyCaveGround, CAVE_GROUND_ON } from './caveGround';
 import { type TreeKind } from './forest';
 import { applySakuraGround, SAKURA_GROUND_ON } from './sakuraGround';
 import { applyCampfireGround, CAMPFIRE_GROUND_ON } from './campfireGround';
@@ -4461,8 +4460,6 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       deferLateTerrain(b, (bb) => applyFortressGround(bb, info));
       // (and the gully under the sakura maze's trail filled, off until the maze is on: see `sakuraGround.ts`)
       deferLateTerrain(b, (bb) => applySakuraGround(bb, !!journeyOf(info.layout), clearEditedCells));
-      // (and the floor of the cave behind the maze's watchtower, off until the cave is on: see `caveGround.ts`)
-      deferLateTerrain(b, (bb) => applyCaveGround(bb, !!journeyOf(info.layout), clearEditedCells));
       // (and the level ring of the campfire's clearing, off until the clearing is on: see `campfireGround.ts`)
       deferLateTerrain(b, (bb) => applyCampfireGround(bb, !!journeyOf(info.layout), clearEditedCells));
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
@@ -9476,7 +9473,7 @@ export const VALLEY_HEAD_ON = { on: true };
 export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. A new late edit adds its switch here. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON, SAKURA_GROUND_ON, CAVE_GROUND_ON, CAMPFIRE_GROUND_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON, SAKURA_GROUND_ON, CAMPFIRE_GROUND_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay

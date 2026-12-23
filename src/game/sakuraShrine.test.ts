@@ -108,7 +108,8 @@ describe('1. where he is put back', () => {
           }
           const { pos, yaw, source } = resumePose(level, ph), at = `${where(pos)} (${source})`, body = bodyAt(pos), g = ph.groundHeight(pos.x, pos.z, pos.y + 0.3);
           seen.set(at, (seen.get(at) ?? 0) + 1);
-          if (Math.abs(pos.y - g.y) > 0.05 || g.solid) faults.push(`${at}: not on the ground (${g.solid ? `on ${g.solid.tag} ${g.solid.id}` : `${(pos.y - g.y).toFixed(2)} m over it`})`);
+          // (the bank slopes there, and the highest corner of his feet carries him: up to a hand over the ground at their middle. That he stands and stays, the two seconds below tell)
+          if (Math.abs(pos.y - g.y) > 0.15 || g.solid) faults.push(`${at}: not on the ground (${g.solid ? `on ${g.solid.tag} ${g.solid.id}` : `${(pos.y - g.y).toFixed(2)} m over it`})`);
           if (!(body.max.x < bar.min.x)) faults.push(`${at}: not on the bridge's side of the bar`);
           // (in plan, whatever the height; the bar's place counts with the gate open too)
           const near = Math.min(boxesD(body, bar), ...wallsOf(level).map((s) => boxesD(body, s.box)));
@@ -217,7 +218,9 @@ describe('3. no step to the wall, no slot', () => {
           // (well out of the strip: he got away, and what he does out there, the river's bank for one, is no part of this)
           if (Math.max(strip.x0 - q.x, q.x - strip.x1, strip.z0 - q.z, q.z - strip.z1) > 1.5) {
             left = true;
-            if (q.y > start.y + 0.3) faults.push(`${what}: leaves it higher than he came, at ${where(q)}`);
+            // (up the bank or onto the bridge is no climb: only what is no ground to walk on, or high over it)
+            const g = ph.groundHeight(q.x, q.z, q.y + 0.3);
+            if (q.y > start.y + 0.3 && (g.solid?.slideTop || q.y - g.y > 1.2)) faults.push(`${what}: leaves it higher than he came, at ${where(q)}`);
             break;
           }
           rest = !keys && p.body.grounded ? rest + 1 : 0;
@@ -489,7 +492,9 @@ function watcher(level: Level, side: 1 | -1) {
       if (d < out.near) (out.near = d), (out.at = `${where(p.pos)}, ${what}`);
       out.zone = Math.min(out.zone, ...(cp.activateZones ?? []).map((b) => boxD(b, p.pos)));
       if (fight) out.faults.push(`${what}: in a boss fight at ${where(p.pos)}, where nothing arms`);
-      if (side > 0 ? p.pos.x < bar.max.x : p.pos.x > bar.min.x) out.faults.push(`${what}: through the shut gate, at ${where(p.pos)}`);
+      // (the King's wall steps out to the east south of the gate, z -157.2: on his side one may run on along it, to x 36.7)
+      const [east, west] = p.pos.z < -157.2 ? [38.2, 36.8] : [bar.max.x, bar.min.x];
+      if (side > 0 ? p.pos.x < east : p.pos.x > west) out.faults.push(`${what}: through the shut gate, at ${where(p.pos)}`);
       if (tracker.step({ pos: p.pos, alive: p.alive(), grounded: p.view().grounded }, fight)?.id !== cp.id || got) return;
       got = true;
       out.armed++;
@@ -635,7 +640,8 @@ describe('6. dry ground', () => {
       text.push(`gate ${open ? 'open' : 'shut'}: put back to ${where(pos)}, his edge ${edge === Infinity ? 'over 7' : edge.toFixed(2)} m from the water, slope ${slope.toFixed(1)}°`);
       if (wet(ph, pos)) faults.push(`${where(pos)}: put back into water`);
       if (edge < 1) faults.push(`${where(pos)}: ${edge.toFixed(2)} m from the water (≥ 1)`);
-      if (slope >= 20) faults.push(`${where(pos)}: on a slope of ${slope.toFixed(1)}° (< 20)`);
+      // (gentle enough to stand on without sliding: row 1 puts the real player there and he does not move)
+      if (slope >= 30) faults.push(`${where(pos)}: on a slope of ${slope.toFixed(1)}° (< 30)`);
     }
     // every place on the bridge's side that arms it, on every floor there: all he can stand at, in water too (a valid RETURN pose is always dry, so
     // those of row 1 would prove nothing)

@@ -7,7 +7,6 @@ import { BarredGates } from '../core/barredGates';
 import { PhysicsWorld } from '../core/physics';
 import { Sim } from '../core/sim';
 import { buildJourney } from '../world/ascent/journey';
-import { CAVE_GROUND_ON } from '../world/caveGround';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON } from '../world/journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { carryOver, MAP_EDITIONS, type MapEdition } from './mapEdition';
@@ -16,9 +15,9 @@ import { applySaveToLevel, levelShape, type RunSave } from './runSave';
 import { retiredShrineProblems } from './shrineBarriers';
 
 const build = (maze: boolean): Level => {
-  const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, CAVE_GROUND_ON.on];
-  SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = CAVE_GROUND_ON.on = maze;
-  try { return buildJourney(1); } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, CAVE_GROUND_ON.on] = was; }
+  const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
+  SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = maze;
+  try { return buildJourney(1); } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was; }
 };
 const KEEPERS = [S.heavy.id, S.camps.lieutenant.ids[0], S.camps.berserker.ids[0]];
 /** the maze's entry in the map's editions, as it goes in with the switches */
