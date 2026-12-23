@@ -87,15 +87,10 @@ export const SUMMER_WOOD = {
   /** clearings [x, z, radius]: the three camps, the River shrine, the way from the split to the footbridge, the path beside the archer's log pile, the find */
   clear: [[-41.5, 11.5, 5.5], [-44, 54, 5.5], [-60, 131.5, 5], [-61.3, 110.7, 4], [-24.5, -4, 4], [6.8, 40, 4.2], [38, 71, 3]],
   /** THE CAMPS on the road's long lanes, one fight each, out of each other's sight: bandits, bandits, and three reds before the bridge.
-   *  Groups 210, 211, 212 (`late` in leg4.ts); an id is never used again.
-   *  `ground` [x0, z0, x1, z1] (the design lead, 2026-12-22): the camp's own (`guardBox`), so that who runs through never has all six behind
-   *  him; none for the bridge guard. 17 m lie between the two. The trail and the left path cross their edges, neither runs along one.
-   *  Camp 1: south to -4, or 9 m of the left path would run just outside along the edge; north to 23, so that it has let a sprinter go
-   *  before camp 2 can see him; east to the footbridge's foot, west to the hill.
-   *  Camp 2: north to 59.5 only, 12 m short of the stones up the river; east to -24, past the trail, which ran 7 m just outside -28 */
+   *  Groups 210, 211, 212 (`late` in leg4.ts); an id is never used again */
   camps: [
-    { key: 'wood camp 1', of: 'bandit', fire: [-37.4, 8.4], ground: [-56, -4, -18, 23], who: [[2043, -44.6, 9], [2044, -38.2, 13.6], [2045, -44.4, 14.4]] },
-    { key: 'wood camp 2', of: 'bandit', fire: [-44.3, 50.3], ground: [-62, 40, -24, 59.5], who: [[2040, -47, 51], [2041, -41.6, 50.6], [2042, -44, 57.4]] },
+    { key: 'wood camp 1', of: 'bandit', fire: [-37.4, 8.4], who: [[2043, -44.6, 9], [2044, -38.2, 13.6], [2045, -44.4, 14.4]] },
+    { key: 'wood camp 2', of: 'bandit', fire: [-44.3, 50.3], who: [[2040, -47, 51], [2041, -41.6, 50.6], [2042, -44, 57.4]] },
     { key: 'bridge guard', of: 'blade', fire: [-61.9, 127.9], who: [[2046, -63.5, 131], [2047, -62.7, 134], [2048, -55, 132.8]] },
   ],
   /** from the split he sees the footbridge: no trunk in this wedge of the near bank [from, bearings in degrees from +z toward +x], low growth only */
@@ -423,16 +418,9 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   for (const c of W.camps) {
     const [fx, fz] = c.fire;
     P.decor('campfire', fx, fz, { scale: 0.9 });
-    // (a fresh box for each man: no two spawns share a record; the rule reads x and z alone)
-    const own = (): { guardBox?: Box3 } => {
-      if (!('ground' in c)) return {};
-      const [x0, z0, x1, z1] = c.ground;
-      const h = P.range(x0, z0, x1, z1);
-      return { guardBox: box3(x0, r3(h.min - 1), z0, x1, r3(h.max + 4), z1) };
-    };
     P.out.squads.push({
       key: c.key,
-      members: c.who.map(([id, x, z], k) => ({ id, kind: 'ninja' as const, class: c.of, pos: feet(th, x, z), yaw: k < 2 ? Math.atan2(fx - x, fz - z) : Math.PI, ...own() })),
+      members: c.who.map(([id, x, z], k) => ({ id, kind: 'ninja' as const, class: c.of, pos: feet(th, x, z), yaw: k < 2 ? Math.atan2(fx - x, fz - z) : Math.PI })),
     });
   }
 
