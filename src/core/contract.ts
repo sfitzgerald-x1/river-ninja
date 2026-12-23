@@ -1426,6 +1426,10 @@ export interface CharacterView {
   /** BOSSES. Ink beads still to bleed this fight (each heals the player one pip when his sword lands in an opening
    *  while he is below full health). Draw whatever count is published; absent on bosses that have none yet. */
   inkBeads?: number;
+  /** Seconds until this actor's own fire can hurt again, while its opening holds it back (the Dragon Empress's 1.4 s
+   *  openings). Covers every fire of its: the `fireZone`s it owns and a meteor's burning top. Draw them sunk to embers
+   *  while it is above 0.5, flaring up from 0.5 to 0. Absent = not held. */
+  fireHeldFor?: number;
   /** THE PLAYER. Seconds until the next Phase step is allowed (0.5 s after each step); 0 or absent = ready. */
   phaseLock?: number;
   /** THE PLAYER. Air Phase steps left in this airborne period (2 after leaving the ground); present only while airborne. */
