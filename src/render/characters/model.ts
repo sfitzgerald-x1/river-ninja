@@ -1,15 +1,17 @@
 import * as T from 'three';
+import { wanderer } from './wanderer';
 import { gripL, gripR } from './heavy';
 import type { CharacterKind, NinjaClass } from '../../core/contract';
 import { bandit, empress, ronin } from './regalia';
 import { warlord } from './brute';
 import { berserker } from './berserker';
+import { lieutenant } from './lieutenant';
 import { paperVow } from './paperVow';
 import { masterSwordScale } from './dimensions';
 import { lining, scored } from './fracture';
 import { templeArmour, templeBlade, templeGreaves, templeStroke } from './shogun';
 
-export type Costume = NinjaClass | 'bandit' | 'banditKing' | 'dragonEmpress' | 'hollowRonin' | 'shogun';
+export type Costume = NinjaClass | 'wanderer' | 'bandit' | 'banditKing' | 'dragonEmpress' | 'hollowRonin' | 'shogun';
 
 // The costume is an indexed mesh. The named sockets are children of UAL
 // bones, sampled together for two batched draws (wash and broken outline).
@@ -660,12 +662,14 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
     paperVow(b);
     return b.geometry();
   }
+  if (variant === 'wanderer') return wanderer(b);
   if (variant === 'heavy') {
     sentry(b, armoured);
     return b.geometry();
   }
-  if (variant === 'berserker') {
-    berserker(b);
+  if (variant === 'berserker' || variant === 'lieutenant') {
+    if (variant === 'lieutenant') lieutenant(b);
+    else berserker(b);
     return b.geometry();
   }
   if (variant === 'banditKing' || variant === 'bandit') {

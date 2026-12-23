@@ -1,5 +1,6 @@
 // V2.3 — the confirmation review of 9a54f72: regressions from the reviewer's repros (real player + kit).
-import { describe, expect, it } from 'vitest';
+import { AUTO } from './autoTarget';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { Action, InputState } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
@@ -23,6 +24,8 @@ const look = (w: Arena, i: InputState, yaw: number): InputState => {
 const HEAVY = 'heavy' as Action;
 const deg = (d: number) => (d * Math.PI) / 180;
 
+afterEach(() => { AUTO.on = true; });
+
 describe('V2.3 B1: no queued attack survives an interruption', () => {
   useDepth(ALL_ON);
   for (const reason of ['hurt', 'respawn', 'dodge', 'parkour', 'hazard'] as const) {
@@ -42,6 +45,7 @@ describe('V2.3 B1: no queued attack survives an interruption', () => {
 describe('V2.3 B2: the winning press uses ITS snapshot; a snapshot expires with its buffer', () => {
   useDepth(ALL_ON);
   it('a heavy that hit: right click at −90° in its recovery, then left click at +90° → the LIGHT link wins and swings at +90°', () => {
+    AUTO.on = false; // (which click's look counts: seen only where nobody near takes the swing)
     const d = new TrainingDummy(dummy(50, AT(-20, 1.6), { hp: 9999 }));
     const up = d.update.bind(d);
     d.update = (ctx) => {
