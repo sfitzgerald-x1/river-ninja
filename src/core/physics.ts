@@ -182,25 +182,26 @@ function sweptOver(s: Solid, x0: number, z0: number, dx: number, dz: number, r: 
     t1 = Math.min(t1, Math.max(u, v));
   }
   if (t0 >= t1) return false;
-  if (s.shape !== 'cylinder') return true;
-  const cx = (b.min.x + b.max.x) / 2 - x0, cz = (b.min.z + b.max.z) / 2 - z0, R = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
-  let lo = t0, hi = t1;
-  for (let k = 0; k < 24; k++) {
+  return s.shape !== 'cylinder' || leastGap(s, x0, z0, dx, dz, r) < Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+}
+
+/** The smallest `gapTo` on the straight way from (x0, z0) by (dx, dz): the gap is convex along it. */
+function leastGap(s: Solid, x0: number, z0: number, dx: number, dz: number, r: number): number {
+  let lo = 0, hi = 1;
+  for (let k = 0; k < 40; k++) {
     const a = lo + (hi - lo) / 3, c = hi - (hi - lo) / 3;
-    if (squareGap(cx - dx * a, cz - dz * a, r) <= squareGap(cx - dx * c, cz - dz * c, r)) hi = c; else lo = a;
+    if (gapTo(s, x0 + dx * a, z0 + dz * a, r) <= gapTo(s, x0 + dx * c, z0 + dz * c, r)) hi = c; else lo = a;
   }
   const t = (lo + hi) / 2;
-  return squareGap(cx - dx * t, cz - dz * t, r) < R;
+  return Math.min(gapTo(s, x0, z0, r), gapTo(s, x0 + dx, z0 + dz, r), gapTo(s, x0 + dx * t, z0 + dz * t, r));
 }
 
-/** From the axis of a round stem to a square footprint of half width `r` at (x, z): the smaller, the deeper it is in the stem. */
-function stemGap(s: Solid, x: number, z: number, r: number): number {
-  return squareGap((s.box.min.x + s.box.max.x) / 2 - x, (s.box.min.z + s.box.max.z) / 2 - z, r);
-}
-
-/** From a point (x, z) off the middle of a square of half width `r` to the square. */
-function squareGap(x: number, z: number, r: number): number {
-  return hypot2(Math.max(0, Math.abs(x) - r), Math.max(0, Math.abs(z) - r));
+/** How far a square footprint of half width `r` at (x, z) is from being deepest in the solid's plan: the smaller, the deeper. From a stem's axis to
+ *  the square; for a box, off its middle on the axis where it is least deep. */
+function gapTo(s: Solid, x: number, z: number, r: number): number {
+  const b = s.box, dx = Math.abs((b.min.x + b.max.x) / 2 - x), dz = Math.abs((b.min.z + b.max.z) / 2 - z);
+  if (s.shape === 'cylinder') return hypot2(Math.max(0, dx - r), Math.max(0, dz - r));
+  return Math.max(dx - (b.max.x - b.min.x) / 2, dz - (b.max.z - b.min.z) / 2);
 }
 
 /** bodyBox into `out` (feet at `y`): the same arithmetic, no allocation. */
@@ -870,7 +871,7 @@ export class PhysicsWorld {
   /**
    * A push out of a round stem, from where the step began to where the body stands now, however short: is its REAL way clear? The footprint it
    * sweeps on that straight line (not the box round it: a clean slide round a corner stays one) may touch nothing but the stem and what it
-   * was in already; it crosses the middle of no box it was in, and gets no deeper into another stem. (Sol: out of a thick trunk past a thin ward; then past a ward's free end,
+   * was in already; it crosses the middle of no box it was in, and is nowhere on the way deeper in anything it was in than when it began. (Sol: out of a thick trunk past a thin ward; then past a ward's free end,
    * on a diagonal shorter than the body is wide, both ends of the way free.)
    */
   private clearRound(body: Body, x0: number, z0: number, stem: Solid): boolean {
@@ -882,7 +883,7 @@ export class PhysicsWorld {
     for (let i = 0, n = this.queryInto(way, q); i < n && clear; i++) {
       const s = q[i];
       if (s === stem) continue;
-      if (solidOverlaps(s, from)) clear = s.shape === 'cylinder' ? stemGap(s, x, z, body.radius) >= stemGap(s, x0, z0, body.radius) - 1e-9 : !(this.crosses(body, 'x', x, s) || this.crosses(body, 'z', z, s));
+      if (solidOverlaps(s, from)) clear = leastGap(s, x0, z0, x - x0, z - z0, body.radius) >= gapTo(s, x0, z0, body.radius) - 1e-9 && (s.shape === 'cylinder' || !(this.crosses(body, 'x', x, s) || this.crosses(body, 'z', z, s)));
       else clear = !sweptOver(s, x0, z0, x - x0, z - z0, body.radius - EPS);
     }
     body.pos.x = x;
@@ -929,7 +930,7 @@ export class PhysicsWorld {
       if (s !== stem && !solidOverlaps(s, from)) return false;
       if (s.shape === 'cylinder') {
         const { x, z } = body.pos;
-        if (stemGap(s, x, z, body.radius) < stemGap(s, ax === 'x' ? at : x, ax === 'z' ? at : z, body.radius) - 1e-9) return false;
+        if (gapTo(s, x, z, body.radius) < gapTo(s, ax === 'x' ? at : x, ax === 'z' ? at : z, body.radius) - 1e-9) return false;
       } else if ((at - (s.box.min[ax] + s.box.max[ax]) / 2) * d < 0) return false;
     }
     return true;

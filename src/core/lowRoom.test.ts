@@ -514,6 +514,48 @@ describe('a body trapped between the middles of overlapping solids gets out', ()
     // (ONE start has the thin trunk exactly where outward is: every other way leads deeper in first. That one is for the player's safe return)
     expect(held).toBeLessThanOrEqual(1);
   });
+  /** How deep the body is in a solid's plan (m; a box: on the axis where it is least deep). */
+  const into = (s: Solid, x: number, z: number): number => {
+    const b = s.box, dx = Math.abs((b.min.x + b.max.x) / 2 - x), dz = Math.abs((b.min.z + b.max.z) / 2 - z), hx = (b.max.x - b.min.x) / 2, hz = (b.max.z - b.min.z) / 2;
+    return Math.max(0, s.shape === 'cylinder' ? hx - Math.hypot(Math.max(0, dx - 0.35), Math.max(0, dz - 0.35)) : Math.min(hx + 0.35 - dx, hz + 0.35 - dz));
+  };
+  it('in two trunks at once: a push out of the one is nowhere on its way deeper in the other (Sol: 10 mm, 60 mm, 0 mm)', () => {
+    const thin: Solid = { ...S(2, 0.94, -1, 0.71, 1.06, 4, 0.83), shape: 'cylinder' }, w = world(0, [{ ...S(1, -1.05, -1, -1.05, 1.05, 4, 1.05), shape: 'cylinder' }, thin]), b = body(0.6, 0.75);
+    Object.assign(b.vel, { x: 3, y: -1, z: 0 });
+    w.moveAndCollide(b, DT, { wasGrounded: true });
+    for (let q = 0; q <= 40; q++) expect(into(thin, 0.6 + ((b.pos.x - 0.6) * q) / 40, 0.75 + ((b.pos.z - 0.75) * q) / 40), `${q} of 40 of the way to ${b.pos.x.toFixed(3)}, ${b.pos.z.toFixed(3)}`).toBeLessThanOrEqual(0.0111);
+  });
+  it('at random in a trunk and in a trunk or a ward beside it: no step takes the body deeper into either, at its end or on its way', () => {
+    let seed = 31, tried = 0, long = 0, most = 0;
+    const rnd = (a: number, b: number): number => a + (b - a) * ((seed = (seed * 48271) % 2147483647) / 2147483647), bad: string[] = [];
+    for (let n = 0; n < 6000; n++) {
+      const R = rnd(0.4, 1.4), a = rnd(0, 2 * Math.PI), d = R + rnd(-0.3, 0.6), cx = Math.cos(a) * d, cz = Math.sin(a) * d, hx = rnd(0.03, 0.4), hz = rnd(0.03, 0.4), round = n % 2 === 0;
+      const big: Solid = { ...S(1, -R, -1, -R, R, 4, R), shape: 'cylinder' }, other: Solid = round ? { ...S(2, cx - hx, -1, cz - hx, cx + hx, 4, cz + hx), shape: 'cylinder' } : { ...S(2, cx - hx, -1, cz - hz, cx + hx, 4, cz + hz), tag: 'ward' };
+      const g = a + rnd(-0.6, 0.6), e = rnd(0.1, R + 0.3), x0 = Math.cos(g) * e, z0 = Math.sin(g) * e;
+      if (into(big, x0, z0) < 0.01 || into(other, x0, z0) < 0.002) continue;
+      const w = world(0, [big]), b = body(x0, z0), h = rnd(0, 2 * Math.PI);
+      w.setDynamicSolids([other]);
+      tried++;
+      for (let k = 0; k < 20; k++) {
+        const { x, z } = b.pos;
+        Object.assign(b.vel, { x: 3 * Math.cos(h), y: -1, z: 3 * Math.sin(h) });
+        w.moveAndCollide(b, DT, { wasGrounded: true });
+        const dx = b.pos.x - x, dz = b.pos.z - z;
+        if (Math.hypot(dx, dz) < 0.06) continue; // (its own step, or the box rule's way out: this row is about pushes)
+        long++;
+        for (const s of [big, other]) {
+          let worst = 0;
+          for (let q = 1; q <= 20; q++) worst = Math.max(worst, into(s, x + (dx * q) / 20, z + (dz * q) / 20) - into(s, x, z));
+          most = Math.max(most, worst);
+          // (6 cm of grace: a step goes along x, then z, and the push starts after the first)
+          if (worst > 0.06) bad.push(`trunk ${R.toFixed(2)}, ${round ? 'stem' : 'ward'} ${cx.toFixed(2)}, ${cz.toFixed(2)} (${hx.toFixed(2)}, ${hz.toFixed(2)}): ${x.toFixed(3)}, ${z.toFixed(3)} to ${b.pos.x.toFixed(3)}, ${b.pos.z.toFixed(3)}: ${(worst * 1000).toFixed(0)} mm deeper in ${s === big ? 'the trunk' : 'the other'}`);
+        }
+      }
+    }
+    console.log(`IN BOTH: ${tried} starts, ${long} pushes over 6 cm, at most ${(most * 1000).toFixed(1)} mm deeper on the way; ${bad.length} over 60 mm${bad.length ? `: ${bad.slice(0, 5).join(' | ')}` : ''}`);
+    expect(tried).toBeGreaterThan(300);
+    expect(bad).toEqual([]);
+  });
   it('leaning on a trunk asks for no new list (Sol: one more allocating lookup in every step)', () => {
     const w = world(0, [{ ...S(1, -1.05, -1, -1.05, 1.05, 4, 1.05), shape: 'cylinder' }]), b = body(-1.5, 0.2), ask = w.querySolids.bind(w);
     let asked = 0, contacts = 0;
