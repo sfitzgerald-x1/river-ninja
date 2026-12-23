@@ -404,6 +404,39 @@ describe('the well through a run', () => {
     expect([q.said('wellDrunk'), q.line(), q.hp(), q.battles.wellsFound]).toEqual([[], null, [START + 1, START + 1], 1]);
   });
 
+  it('one battle won, the other half won, then he dies, or reloads: the other is whole and its well locked; what he won stays, drunk or not', { timeout: 120_000 }, () => {
+    const G2 = 79, IN2 = v(90, 5), BY_WELL2 = v(90, 28);
+    const two = (): Level => {
+      const l = makeLevel();
+      l.battles!.push({ ...HEART, groupId: G2, ground: [box3(60, 0, 0, 120, 0, 40)], well: v(90, 30) });
+      l.spawns.enemies.push(foe(791, G2, v(90, 12)), foe(792, G2, v(80, 14)));
+      return l;
+    };
+    for (const drank of [true, false]) {
+      const has = drank ? START + 1 : START;
+      const check = (q: Page, how: string) => {
+        expect([q.living(), q.battles.list().map((b) => [b.groupId, b.state, !!b.drunk]), q.hp()], how).toEqual([[201, 791, 792], [[G, 'won', drank], [G2, 'waiting', false]], [has, has]]);
+        expect(JSON.parse(q.snapshot()), how).toMatchObject({ battles: [G], killed: [], ...(drank ? { wells: [G] } : {}) });
+        q.go(BY_WELL);
+        expect(q.line()?.says ?? null, how).toEqual(drank ? null : { kind: 'wellOpen', drinking: 0 });
+        q.go(BY_WELL2);
+        expect(q.line()?.says, how).toEqual({ kind: 'well', left: 2 });
+      };
+      const p = page(null, two());
+      winIt(p);
+      p.go(BY_WELL);
+      if (drank) p.wait(DRINK_S + 0.1, holdV());
+      p.go(IN2);
+      p.kill(791);
+      p.wait(0.2);
+      expect(p.battles.list()[1].state).toBe('fighting');
+      const saved = p.snapshot();
+      p.die();
+      check(p, 'after a death');
+      check(page(saved, two()), 'after a reload');
+    }
+  });
+
   it('at full health: one heart more and no `heal`', { timeout: 60_000 }, () => {
     const p = page(stored({ battles: [G] }));
     p.go(BY_WELL);

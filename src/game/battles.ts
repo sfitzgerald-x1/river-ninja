@@ -116,12 +116,11 @@ export class HeartBattles {
     for (const s of members) this.host.placed?.(s.id);
   }
 
-  /** The world goes back after his death (worldReset.ts puts the members back, as `held` says): every battle not won starts anew. One
-   *  asleep has done so as it fell asleep, and only the runner may wake it: called back to 'waiting' in the step in which the boss's
-   *  fight runs out, its ground would sleep on for good. */
+  /** The world goes back after his death (worldReset.ts puts the members back, as `held` says): every battle not won starts anew.
+   *  (`restart` does nothing to one that is won.) */
   rewind(): void {
     this.sip = null;
-    for (const r of this.runner?.reports() ?? []) if (r.state !== 'won' && r.state !== 'asleep') this.runner!.restart(r.groupId);
+    for (const groupId of this.held.groups.keys()) this.runner?.restart(groupId);
   }
 
   // ---------------------------------------------------------------- the well
