@@ -12,7 +12,7 @@ import { isBossActor } from '../shared/enemy';
 import { memberAtRest } from '../shared/rest';
 import { COMBAT, NINJA } from '../shared/tuning';
 import { PURSUIT } from './nav';
-import { hazardAt, innerSupport, STEER } from './steer';
+import { hazardAtXYZ, innerSupport, STEER } from './steer';
 import { ringRadius, TACTICS } from './tactics';
 
 /** What a squad needs to know about a member. */
@@ -689,7 +689,7 @@ export class Squad {
     if (Math.abs(gy - c.y) > 1) return null;
     const feet = { x: q.x, y: gy, z: q.z };
     if (!phys.isFree(bodyBox({ pos: { ...feet, y: feet.y + 0.02 }, radius: R, height: H - 0.05 }))) return null;
-    if (hazardAt(phys, feet, STEER.hazardMargin)) return null;
+    if (hazardAtXYZ(phys, feet.x, feet.y, feet.z, STEER.hazardMargin, true)) return null; // (a slot beyond a wall is no place it stands on: Zone.returnOnly)
     return feet;
   }
 
