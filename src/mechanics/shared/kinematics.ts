@@ -301,7 +301,9 @@ export const UNSTANDABLE_EXIT_MARGIN = 0.5;
 const EXIT_BOX: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
 const EXIT_ZONES: Zone[] = [];
 const EXIT_GROUND = { y: 0, solid: null as Solid | null };
-/** What the last probes found: `shut`, a way was refused for `TopExitOptions.shut`; `clear`, m along the last one to where the body is off the top. */
+/** What the last probes found: `shut`, a way was refused for `TopExitOptions.shut`; `clear`, m along the last one to where the body is off the top.
+ *  One object for the module: offTrunkTop resets it before its first probe, and nothing may read it outside that same call, nor after anything
+ *  that could run another actor's (the Lead, d5cb6196). */
 const EXIT_WAY = { shut: false, clear: Infinity };
 /** Badness of an exit: 0 clear and safe; larger is worse; hazards are worst of all. */
 const EXIT_SAFE = 0;
