@@ -10,6 +10,7 @@ import { buildJourney } from '../world/ascent/journey';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON } from '../world/journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { carryOver, MAP_EDITIONS, type MapEdition } from './mapEdition';
+import { components } from './registry';
 import { resumeAt, resumePoint, resumePointsOf, routeFacts } from './resume';
 import { applySaveToLevel, levelShape, type RunSave } from './runSave';
 import { retiredShrineProblems } from './shrineBarriers';
@@ -36,7 +37,11 @@ describe('a run saved before the sakura maze', () => {
     const level = build(true), route = routeFacts(level, new PhysicsWorld(level));
     const run = card ? carryOver(s, [MAZE], level, route) : s, at = resumeAt(level, run, route), { pos } = resumePoint(level, at, { pos: level.spawns.player, yaw: 0 });
     applySaveToLevel(level, run);
-    return { level, at, pos, open: new BarredGates(new Sim(level), { opened: run.opened, warn: () => undefined, error: () => undefined }).openedIds(), living: KEEPERS.filter((id) => level.spawns.enemies.some((e) => e.id === id)) };
+    // (as main.ts does it: everyone alive is in, then `restore()`, which alone opens a gate held by keepers)
+    const sim = new Sim(level), gates = new BarredGates(sim, { opened: run.opened ?? [], warn: () => undefined, error: () => undefined });
+    components.spawnSome(sim, level, level.spawns.enemies.filter((e) => KEEPERS.includes(e.id)));
+    gates.restore();
+    return { level, at, pos, open: gates.openedIds(), living: KEEPERS.filter((id) => level.spawns.enemies.some((e) => e.id === id)) };
   };
 
   it('the two shrines: the old map’s Fort shrine has the number that leads back now, the new one its own', () => {
@@ -64,6 +69,15 @@ describe('a run saved before the sakura maze', () => {
     expect(exit).toBeDefined();
     expect(r.at).toBe(exit!.id);
   }, 300_000);
+
+  it('saved with one keeper alive: the gate stays shut, whoever it is and whatever the save says of it', () => {
+    const shape = levelShape(build(true));
+    for (const alive of KEEPERS) {
+      const r = load({ ...save({ shrine: to, shrines: [to], opened: [S.gateId], pose: null, edition: MAZE.edition }), killed: KEEPERS.filter((id) => id !== alive), shape }, false);
+      expect(r.living).toEqual([alive]);
+      expect(r.open, `${alive} lives`).not.toContain(S.gateId);
+    }
+  }, 600_000);
 
   it('saved at the new Fort shrine: there again, the keepers dead and the gate open', () => {
     const level = build(true), r = load({ ...save({ shrine: fort, shrines: [to, fort], opened: [S.gateId], pose: null, edition: MAZE.edition }), killed: KEEPERS, shape: levelShape(level) }, false);

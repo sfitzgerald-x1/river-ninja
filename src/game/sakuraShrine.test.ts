@@ -226,7 +226,8 @@ describe('3. no step to the wall, no slot', () => {
           rest = !keys && p.body.grounded ? rest + 1 : 0;
         }
         if (left) { gone++; return; }
-        const over = p.pos.y - ph.terrainHeight(p.pos.x, p.pos.z);
+        // (on the bridge's deck or its railing he is on the bridge, whatever the river's bed lies under it)
+        const on = ph.groundHeight(p.pos.x, p.pos.z, p.pos.y + 0.1).solid, over = on?.tag === 'bridge' || on?.tag === 'beam' ? 0 : p.pos.y - ph.terrainHeight(p.pos.x, p.pos.z);
         highest = Math.max(highest, over);
         if (over > 1.2) faults.push(`${what}: ends ${over.toFixed(2)} m over the ground at ${where(p.pos)}, ${p.body.mode}`);
       });

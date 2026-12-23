@@ -347,11 +347,12 @@ describe('the watchtower camp in the sakura maze', () => {
     expect(top - r.high, r.near).toBeGreaterThanOrEqual(4);
     expect(r.steps, 'steps in the air').toBeGreaterThan(r.phase);
     // (the control: the same flights at the same wall, lower and lower, until somebody is over)
+    // (down to the ground, y 6.2 to 7.4 there, and at last the wall gone: he arrives so low that 220 tries got nobody over a top at y 8)
     let gets = 0;
     const text: string[] = [];
-    for (const low of [13, 12, 11, 10, 9, 8]) {
+    for (const low of [9, 8, 7.5, 7, 6.5, 6, 1]) {
       const c = at({ ...level, solids: level.solids.map((q) => (q.tag === 'king-wall' && q.box.max.x < 30 && q.box.min.z > -106 ? { ...q, box: { min: q.box.min, max: { ...q.box.max, y: Math.max(q.box.min.y + 0.2, low) } } } : q)) }, 220);
-      text.push(`${low}: ${c.over} of 220`);
+      text.push(`${low === 1 ? 'gone' : low}: ${c.over} of 220 (feet at most ${c.high.toFixed(2)} there, farthest west x ${c.west.toFixed(1)})`);
       if (c.over) { gets = low; break; }
     }
     console.log(`WATCH the wall lowered in the test, over it at a top of y ${text.join(', ')}`);
