@@ -89,6 +89,17 @@ const PURSUE_CFG = new WeakMap<Squad, Vec3[] | null>();
  *  woke the second) never land within PHANTOM_AI.strikeSpacing of each other — the squad's own spacing, shared. */
 const AMBUSH_SLASHES = new WeakMap<object, Map<number, number>>();
 
+/**
+ * THE WORLD GOES BACK TO THE LAST SAVE POINT (the game, after a death): every enemy has left the simulation and fresh ones follow. Forget
+ * what outlives the whites in it: which group holds the one pursuit, and the strikes they had reserved. What they keep per
+ * squad goes with the squads (enemies: forgetSquads); the rest hangs on the level and stays true.
+ */
+export function forgetWhites(world: object): void {
+  PURSUE_SLOT.delete(world);
+  AMBUSH_SLASHES.delete(world);
+  searchBudget.delete(world);
+}
+
 /** A court white's return to its post (withdrawnMax). `hidden`: where he has no clear line to it (at its post he
  *  could aim at it before it comes: a hit at every return, for nothing). `close`: s in his clear line it then has to close on him on
  *  foot, its clock not running, while its approach really ends in a strike. `hold`: it stays at the place it came back to and leaves it
@@ -2123,6 +2134,12 @@ export class PhantomActor implements EnemyActor {
    *  group lets him go. (The barred gate's last count and shared/engagement read this.) Never true outside a court's group. */
   withdrawn(): boolean {
     return !!this.courtBox && this.aware !== 'unaware' && !this.waitingClose && this.untargetableNow();
+  }
+  /** Lying in wait for its group's ambush, nothing noticed and not found: hidden at its post, with a body or `unseen`. (The game's gate mark
+   *  asks, as of the red blades.) Not once its group has sprung: one that has lost him walks home `unaware`, but in the open; back in hiding
+   *  — let go, a resume — it is again. */
+  inAmbush(): boolean {
+    return !this.dead && !!this.ambush && this.aware === 'unaware' && !this.found && (this.squad?.ambushAt ?? null) === null;
   }
   private placeAskAt = -Infinity;
   /** THE COURT's CLOCK (the Mechanics Lead's rule, on the combat coder's stand on the drill yard's wall-walk, where two whites leapt

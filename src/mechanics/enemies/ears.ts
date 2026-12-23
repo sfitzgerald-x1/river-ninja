@@ -76,3 +76,9 @@ export function earsFor(ctx: SimContext): Ears {
   if (!e) registry.set(ctx.physics, (e = new Ears(ctx.events)));
   return e;
 }
+
+/** Nothing heard before now counts. The listeners stay (they never unsubscribe: a second pair would hear all twice). */
+export function forgetNoises(world: PhysicsWorld): void {
+  const e = registry.get(world);
+  if (e) e.impacts.length = e.flights.length = 0;
+}

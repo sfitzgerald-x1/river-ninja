@@ -4,5 +4,5 @@ import type { EnemyFactory } from '../shared/enemy';
 import { createPhantom as create } from './phantom';
 
 export const createPhantom: EnemyFactory = create;
-export { PhantomActor, PHANTOM_AI, wardClearOf, isPhantom, purgePredecessor, releaseClaimsOf, claimTeleportLock, releaseTeleportLock, teleportLockFree, teleportLockHolder, teleportLockRecord, wantTeleportLock, reserveInterval, cancelInterval, intervalAllows, intervalOf, type PhantomDebug, type PhantomRole, type TeleportSequencer } from './phantom';
+export { PhantomActor, forgetWhites, PHANTOM_AI, wardClearOf, isPhantom, purgePredecessor, releaseClaimsOf, claimTeleportLock, releaseTeleportLock, teleportLockFree, teleportLockHolder, teleportLockRecord, wantTeleportLock, reserveInterval, cancelInterval, intervalAllows, intervalOf, type PhantomDebug, type PhantomRole, type TeleportSequencer } from './phantom';
 export { APPEAR, checkAppear, landingFor, leapClear, leapPoint, playerView, searchAppearPoint, standable, type AppearCandidate, type AppearReject, type AppearSearch } from './appear';

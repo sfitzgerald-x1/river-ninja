@@ -7,7 +7,7 @@ import { createHeavy } from '../mechanics/heavy';
 import { createPhantom } from '../mechanics/phantom';
 import { createPlayer } from '../mechanics/player';
 import type { EnemyFactory } from '../mechanics/shared/enemy';
-import { AWAY_MAX_S, AWAY_S, BarredGates, EDGE_M, FALLEN_M, FIGHT_S, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_MAX_S, STALL_OPEN_S, barredGateProblems, courtFloor, holdsCourt, memberIds } from './barredGates';
+import { AWAY_MAX_S, AWAY_S, BarredGates, PUT_BACK_TRIES, SETTLED_S, STRANDED_S, canWalkToPost, EDGE_M, FALLEN_M, FIGHT_S, LIFT_CLEAR_S, OUT_S, STALL_ALERT_S, STALL_MAX_S, STALL_OPEN_S, barredGateProblems, courtFloor, holdsCourt, memberIds } from './barredGates';
 import type { Actor, BarredGate, EnemySpawn, GameEvents, Level } from './contract';
 import { FIXED_DT } from './contract';
 import { GateController } from './gates';
@@ -74,6 +74,7 @@ function body(id: number, pos: Vec3, faction: 'player' | 'enemy' = 'enemy'): Bod
     alive: () => b.up && b.life > 0,
     hp: () => b.life,
     maxHp: () => 30,
+    awareness: () => 'unaware',
     gone: () => b.left,
     update: () => undefined,
   };
@@ -704,6 +705,246 @@ describe("the court's reachable floor", () => {
 });
 
 // The same rig with the real player, combat and enemy classes, in a walled court whose only way north is the bar.
+describe('a gate with keepers who stand far apart', () => {
+  // one wide court over three terraces with sheer sides: the gate's own (0 m), one 2 m up (x > 20), one 8 m up (x < -20)
+  const WIDE = box3(-50, -0.5, -50, 50, 3, 50);
+  const POSTS: Vec3[] = [{ x: 0, y: 0, z: 0 }, { x: 45, y: 2, z: -45 }, { x: -45, y: 8, z: -45 }];
+  const GATE: BarredGate = { id: 7, bar: [BAR], court: WIDE, groups: [40, 41, 42], keepers: true };
+  /** `room`: is there room at a keeper's post when he is put back? */
+  function wide(gate: BarredGate = GATE, opened?: number[], alive = [101, 102, 103], room = () => true) {
+    const lv = level([gate]);
+    lv.terrain = terrainFromFn(-100, -100, 1, 201, 201, (x) => (x > 20 ? 2 : x < -20 ? 8 : 0));
+    lv.solids = [{ id: 1, box: box3(8, 0, 20, 11, 6, 23), material: 'stone' }];
+    lv.forts = [];
+    lv.spawns.enemies = POSTS.map((pos, i) => spawn(101 + i, 40 + i, { pos }));
+    const sim = new Sim(lv);
+    const warnings: string[] = [];
+    const backs: number[] = [];
+    const woken: boolean[] = [];
+    const putBack = (id: number, woke: boolean) => {
+      backs.push(id);
+      woken.push(woke);
+      if (!room()) return false;
+      sim.actors = sim.actors.filter((x) => x.id !== id);
+      sim.add(body(id, POSTS[id - 101]));
+      return true;
+    };
+    const barred = new BarredGates(sim, { ...(opened ? { opened } : {}), putBack, warn: (m) => warnings.push(m) });
+    const player = body(1, { x: 0, y: 0, z: 7 }, 'player');
+    sim.add(player);
+    const calls: number[] = [];
+    const men = POSTS.map((pos, i) => Object.assign(body(101 + i, pos), { notice: () => void calls.push(101 + i) }));
+    for (const m of men) if (alive.includes(m.id)) sim.add(m);
+    let lifts = 0;
+    const released: number[] = [];
+    sim.events.on('barredGate', (e) => { lifts++; released.push(...(e.released ?? [])); });
+    const man = (id: number) => sim.actors.find((x) => x.id === id) as Body;
+    const run = (seconds: number) => {
+      for (let i = 0; i < Math.round(seconds / FIXED_DT); i++) {
+        sim.step(emptyInput(), FIXED_DT);
+        barred.step();
+      }
+    };
+    return { sim, barred, player, men, man, calls, warnings, backs, woken, released, run, lifts: () => lifts, shut: () => !sim.physics.isFree(BAR_SPOT) };
+  }
+
+  it('never lifts for time or distance: ten minutes at the gate, then beside each camp; nobody is woken', { timeout: 60_000 }, () => {
+    const r = wide();
+    r.run(600);
+    for (const m of r.men) {
+      Object.assign(r.player.pos, { x: m.pos.x + 3, y: m.pos.y, z: m.pos.z + 3 });
+      r.run(200);
+    }
+    expect([r.shut(), r.lifts(), r.calls, r.warnings]).toEqual([true, 0, [], []]);
+    // (the same court without `keepers` would have woken them all, and let the far ones go)
+    const plain = wide({ ...GATE, keepers: undefined });
+    plain.run(200);
+    expect(plain.calls.length + plain.warnings.length).toBeGreaterThan(0);
+  });
+
+  it('lifts one second after the last has fallen, in any order and however they died', () => {
+    const r = wide();
+    r.men[2].life = 0;
+    r.run(5);
+    r.men[0].left = true;
+    r.run(5);
+    expect(r.shut()).toBe(true);
+    r.men[1].life = 0;
+    r.run(LIFT_CLEAR_S - 0.1);
+    expect(r.shut()).toBe(true);
+    r.run(0.2);
+    expect([r.shut(), r.lifts()]).toEqual([false, 1]);
+  });
+
+  it('stranded he comes back to his post and holds the gate again; with a way home he is left alone, wherever the player waits', { timeout: 60_000 }, () => {
+    const r = wide();
+    r.men[1].life = r.men[2].life = 0;
+    Object.assign(r.men[0].pos, { x: 14, y: 0, z: 14 }); // on his own ground
+    Object.assign(r.player.pos, { x: 9.5, y: 6, z: 21.5 }); // the player up on a 6 m block beside him
+    r.run(STRANDED_S * 3);
+    expect([r.shut(), r.backs]).toEqual([true, []]);
+    Object.assign(r.player.pos, { x: 0, y: 0, z: 7 });
+    Object.assign(r.men[0].pos, { x: 9.5, y: 6, z: 21.5 }); // now the keeper is up there
+    r.run(STRANDED_S - 1);
+    r.sim.events.emit('hit', { targetId: 101, attackerId: 1 } as unknown as GameEvents['hit']);
+    r.run(STRANDED_S - 1);
+    expect(r.backs).toEqual([]); // a hit starts the clock afresh
+    r.run(2);
+    expect([r.backs, r.woken, r.man(101).pos, r.shut()]).toEqual([[101], [true], POSTS[0], true]); // (he had been hit: he comes back alert)
+    r.run(STRANDED_S * 2);
+    expect([r.shut(), r.backs.length, r.lifts()]).toEqual([true, 1, 0]);
+    r.man(101).life = 0;
+    r.run(LIFT_CLEAR_S + 0.1);
+    expect([r.shut(), r.released]).toEqual([false, []]);
+  });
+
+  it('one who flies is never stranded: hovering far from his post, over the ground, a pond or a sheer drop, he holds the gate', { timeout: 60_000 }, () => {
+    const r = wide();
+    r.men[1].life = r.men[2].life = 0;
+    for (const at of [{ x: 15, y: 6, z: -15 }, { x: 19.5, y: 5, z: 30 }, { x: 9.5, y: 9, z: 21.5 }]) {
+      Object.assign(r.men[0].pos, at);
+      r.run(STRANDED_S * 2);
+    }
+    expect([r.shut(), r.backs, r.warnings]).toEqual([true, [], []]);
+    // (his body half over the edge of a block, he stands on it and does not fly)
+    Object.assign(r.men[0].pos, { x: 11.3, y: 6, z: 21.5 });
+    r.run(STRANDED_S + 1);
+    expect(r.backs).toEqual([101]);
+  });
+
+  it('fallen through the world, or stuck in a wall: back on his post after OUT_S, as often as it happens', () => {
+    for (const at of [{ x: 0, y: -20, z: 0 }, { x: 9.5, y: 2, z: 21.5 }]) {
+      const r = wide();
+      r.men[1].life = r.men[2].life = 0;
+      for (let k = 1; k <= PUT_BACK_TRIES + 2; k++) {
+        Object.assign(r.man(101).pos, at);
+        r.run(OUT_S + 0.2);
+        expect([r.backs.length, r.man(101).pos, r.shut()]).toEqual([k, POSTS[0], true]);
+        r.run(SETTLED_S + 0.2);
+      }
+      expect([r.lifts(), r.woken.includes(true)]).toEqual([0, false]); // (never woken: asleep)
+    }
+  });
+
+  it('let go only after two failed tries running, and the event names him: nobody is ever locked in', () => {
+    const none = wide(GATE, undefined, [101], () => false); // no room at his post
+    Object.assign(none.men[0].pos, { x: 0, y: -20, z: 0 });
+    none.run(OUT_S + 1);
+    expect([none.backs.length, none.shut()]).toEqual([1, true]);
+    none.run(OUT_S + LIFT_CLEAR_S + 0.5);
+    expect([none.backs.length, none.shut(), none.released]).toEqual([PUT_BACK_TRIES, false, [101]]);
+    expect([...none.barred.facts()[0].released]).toEqual([101]);
+    const again = wide(GATE, undefined, [101]); // lost again at once, each time
+    for (let k = 0; k < PUT_BACK_TRIES + 1; k++) {
+      expect(again.shut()).toBe(true);
+      Object.assign(again.man(101).pos, { x: 0, y: -20, z: 0 });
+      again.run(OUT_S + 0.2);
+    }
+    again.run(LIFT_CLEAR_S + 0.2);
+    expect([again.backs.length, again.shut(), again.released]).toEqual([PUT_BACK_TRIES, false, [101]]);
+  });
+
+  it('stranded alive on a block, with no room at his post: the first failed try still counts at the second, and he is let go (Sol)', () => {
+    const UP = { x: 9.5, y: 6, z: 21.5 };
+    const r = wide(GATE, undefined, [101], () => false);
+    Object.assign(r.man(101).pos, UP);
+    r.run(STRANDED_S + 0.5);
+    expect([r.backs.length, r.shut()]).toEqual([1, true]);
+    r.run(STRANDED_S - 1); // (far longer than SETTLED_S)
+    expect([r.backs.length, r.shut()]).toEqual([1, true]);
+    r.run(LIFT_CLEAR_S + 1.5);
+    expect([r.backs.length, r.shut(), r.released]).toEqual([PUT_BACK_TRIES, false, [101]]);
+  });
+
+  it('home again after a failed try, or with a way home: that try no longer counts', () => {
+    const UP = { x: 9.5, y: 6, z: 21.5 };
+    for (const [free, seconds] of [[POSTS[0], 1], [{ x: 14, y: 0, z: -30 }, STRANDED_S + 1]] as const) {
+      const r = wide(GATE, undefined, [101], () => false);
+      Object.assign(r.man(101).pos, UP);
+      r.run(STRANDED_S + 0.5);
+      expect(r.backs.length).toBe(1);
+      Object.assign(r.man(101).pos, free);
+      r.run(seconds);
+      Object.assign(r.man(101).pos, UP);
+      r.run(STRANDED_S + LIFT_CLEAR_S + 1);
+      expect([r.backs.length, r.shut()]).toEqual([2, true]); // (the first of two again)
+      r.run(STRANDED_S + LIFT_CLEAR_S + 1);
+      expect([r.backs.length, r.shut(), r.released]).toEqual([3, false, [101]]);
+    }
+  });
+
+  it('the way home: over a step, a slope and one jump; not down from a block, nor up a sheer terrace', () => {
+    const ph = wide().sim.physics;
+    expect(canWalkToPost(ph, { x: 14, y: 0, z: -30 }, POSTS[0])).toBe(true);
+    expect(canWalkToPost(ph, { x: 9.5, y: 6, z: 21.5 }, POSTS[0])).toBe(false);
+    expect(canWalkToPost(ph, { x: -30, y: 8, z: 0 }, POSTS[0])).toBe(false);
+    expect(canWalkToPost(ph, { x: -30, y: 8, z: 0 }, POSTS[2])).toBe(true);
+  });
+
+  it('at a load it is open exactly when no keeper lives, whatever the save says of the gate', () => {
+    const lives = wide(GATE, [7], [102]);
+    lives.barred.restore();
+    lives.run(3);
+    expect([lives.shut(), lives.lifts()]).toEqual([true, 0]);
+    const dead = wide(GATE, [], []);
+    dead.barred.restore();
+    expect([dead.shut(), dead.lifts()]).toEqual([false, 1]);
+    expect(dead.barred.facts().map((g) => [g.def.id, g.ids.size, g.open])).toEqual([[7, 3, true]]);
+  });
+
+  it('level faults: a hidden keeper, a white assassin, one posted outside the court', () => {
+    const lv = level([GATE]);
+    lv.spawns.enemies = [spawn(101, 40, { ambush: { at: { x: 0, y: 0, z: 0 }, radius: 3 }, class: 'heavy' }), spawn(102, 41, { class: 'phantom' }), spawn(103, 42, { pos: { x: 60, y: 0, z: 0 } })];
+    expect(barredGateProblems(lv).map((p) => p.match(/enemy \d+/)?.[0])).toEqual(['enemy 101', 'enemy 102', 'enemy 103']);
+    lv.spawns.enemies = POSTS.map((pos, i) => spawn(101 + i, 40 + i, { pos }));
+    expect(barredGateProblems(lv)).toEqual([]);
+  });
+
+  for (const [name, make] of [['blade', createNinja], ['bandit', createBandit], ['heavy', createHeavy]] as [string, EnemyFactory][])
+    it(`${name}, 80 m away: asleep in his camp, or woken and back at his post, and with the player on a perch beside him, he keeps the gate`, { timeout: 240_000 }, () => {
+      const lv = level([GATE]);
+      lv.solids = [{ id: 1, box: box3(43, 0, -25, 47, 7, -21), material: 'stone' }];
+      lv.forts = [];
+      const s = spawn(101, 40, { pos: { x: 45, y: 0, z: -35 } });
+      lv.spawns.enemies = [s];
+      lv.spawns.player = { x: -20, y: 0, z: 9 };
+      const sim = new Sim(lv);
+      const warnings: string[] = [];
+      const backs: number[] = [];
+      const barred = new BarredGates(sim, { warn: (m) => warnings.push(m), putBack: (id) => { backs.push(id); return false; } });
+      const kit = createCombatKit();
+      const player = createPlayer({ spawn: lv.spawns.player, yaw: 0, combat: kit.combat, autoRespawn: false });
+      sim.add(player);
+      const enemy = make(s, lv, { shuriken: kit.shuriken });
+      sim.add(enemy);
+      prepareNav(sim.physics);
+      const run = (seconds: number) => {
+        for (let i = 0; i < Math.round(seconds / FIXED_DT); i++) {
+          player.restore?.(sim.step(emptyInput(), FIXED_DT));
+          barred.step();
+        }
+      };
+      run(170);
+      expect([enemy.awareness(), !sim.physics.isFree(BAR_SPOT)]).toEqual(['unaware', true]);
+      const go = (p: Vec3) => player.teleport?.(p, sim.context(emptyInput(), FIXED_DT));
+      go({ x: 45, y: 0, z: -20 });
+      enemy.notice(sim.context(emptyInput(), FIXED_DT), { ...player.pos }, 'group');
+      run(3);
+      expect(enemy.awareness()).not.toBe('unaware');
+      go({ x: -20, y: 0, z: 9 });
+      run(170);
+      expect([!sim.physics.isFree(BAR_SPOT), warnings]).toEqual([true, []]);
+      // the player up on a perch he cannot reach, 12 m from his post, for five minutes: once from asleep, once woken
+      for (const wake of [false, true]) {
+        go({ x: 45, y: 7, z: -23 });
+        if (wake) enemy.notice(sim.context(emptyInput(), FIXED_DT), { ...player.pos }, 'group');
+        run(300);
+        expect(player.pos.y).toBeGreaterThan(5);
+        expect([!sim.physics.isFree(BAR_SPOT), warnings, backs]).toEqual([true, [], []]);
+      }
+    });
+});
+
 describe('with the real enemies', () => {
   const CLASSES: [string, EnemyFactory][] = [['blade', createNinja], ['bandit', createBandit], ['heavy', createHeavy], ['archer', createArcher], ['phantom', createPhantom]];
   const WALLS = [box3(-10.5, 0, 10, -2, 12, 10.5), box3(2, 0, 10, 10.5, 12, 10.5), box3(-10.5, 0, -10.5, -10, 12, 10.5), box3(10, 0, -10.5, 10.5, 12, 10.5), box3(-10.5, 0, -10.5, 10.5, 12, -10)];

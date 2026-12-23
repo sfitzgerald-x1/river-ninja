@@ -46,6 +46,9 @@ export interface MechanicsHitInfo extends HitInfo {
    * latched reset — test `isThrownHit`, never `kind === 'shuriken'` alone.
    */
   thrown?: boolean;
+  /** Where the thing was thrown from (the player's shuriken: its start). Who is hit by a player he does not see learns the place
+   *  from it. Absent: receivers take the attacker's place at the hit. */
+  thrownFrom?: Vec3;
   /** The CHARGE LEVEL of the player's Fire bolt that made this hit (direct or splash): 1 a tap, 2 / 3 held
    *  (ABILITY.fire.levels). Absent = 1. Damage, poise and knockback already arrive as values on the hit; receivers read
    *  the level only through `castBreakOf`. */
