@@ -16,11 +16,12 @@ import { terrainFromFn } from '../core/terrain';
 import { makeTestLevel } from '../core/testLevel';
 import { forgetSquads, prepareNav } from '../mechanics/enemies';
 import { forgetWhites } from '../mechanics/phantom';
-import type { Player } from '../mechanics/player';
+import { createPlayer, type Player } from '../mechanics/player';
 import { phaseKit } from '../mechanics/player/jumpkit';
 import { inp, rig, type InputSpec, type Rig } from '../mechanics/player/testkit';
 import { fireField } from '../mechanics/shared/fire';
 import { buildJourney } from '../world';
+import mainText from './main.ts?raw';
 import { components } from './registry';
 import { BossFights, dropInFlightProjectiles, previousShrinePos, resolveResumePose, resumePlayer, resumePoint, searchReturnPose } from './resume';
 import { fortGroups, type FortGroup } from './runSave';
@@ -303,16 +304,31 @@ describe('a warning on the ground in the very step he is brought back', () => {
   for (const { id, name } of FORTS)
     it(`${name}: it is settled there and then, and never lights`, T, () => {
       // Breaks if: the way back leaves a boss's open mark to a boss who is gone (some of them clear theirs on `playerDied` alone, and nobody dies here).
-      const f = inFight(id), { r, him, strike, tells } = f, { player, sim } = r;
+      const f = inFight(id), { r, fort, him, strike, tells } = f, { player, sim } = r;
       let back = false, was: string[] = [], late = 0, k = 0;
       const settled = new Set<string>(), key = (e: { ownerId: number; tellId: number }): string => `${e.ownerId}:${e.tellId}`;
       sim.events.on('groundTellCancel', (e) => void (back && settled.add(key(e))));
       sim.events.on('groundTellEnd', (e) => void (back && settled.add(key(e))));
       sim.events.on('groundTellLit', (e) => { if (back && was.includes(key(e))) late++; });
-      // the fight goes on, he stands there with full hearts, until the boss opens one; every 10 s the boss is hurt some more (some open none before)
+      // (the Bandit King marks only the landing of his leap, and he leaps only at a player 4 to 11 m away: before him the player keeps his
+      //  distance, running where the court leaves him the most room. Before the others he stands still)
+      const keepAway = (): InputSpec => {
+        const q = player.pos, b = him().pos, c = fort.courtyard;
+        if (Math.hypot(q.x - b.x, q.z - b.z) > 8) return {};
+        let yaw = 0, best = -Infinity;
+        for (let i = 0; i < 16; i++) {
+          const a = (i * Math.PI) / 8, x = q.x + 4 * Math.sin(a), z = q.z + 4 * Math.cos(a);
+          const inside = x > c.min.x + 1.5 && x < c.max.x - 1.5 && z > c.min.z + 1.5 && z < c.max.z - 1.5;
+          const d = Math.hypot(x - b.x, z - b.z) - (inside ? 0 : 100);
+          if (d > best) [best, yaw] = [d, a];
+        }
+        return { yaw, down: ['forward'] };
+      };
+      const king = name.startsWith('The Bandit King');
+      // the fight goes on, he is there with full hearts, until the boss opens one; every 10 s the boss is hurt some more (some open none before)
       for (; k < 180 / FIXED_DT && !tells.size; k++) {
         if (k % 600 === 599 && him().hp() > 0.4 * him().maxHp()) strike(0.2 * him().maxHp());
-        step(r, { whole: true });
+        step(r, { whole: true, ...(king ? { input: keepAway() } : {}) });
       }
       const old = him(), hp = `${old.hp().toFixed(0)}/${old.maxHp()}`;
       expect(tells.size, `${name}: a mark opens within 180 s (he has ${hp})`).toBeGreaterThan(0);
@@ -374,6 +390,12 @@ function standAt(sim: Sim, p: Player, x: number, z: number): string | null {
   return null;
 }
 
+/** The game's own player, alone in this level, put at `v`. */
+function rigPlayer(sim: Sim, v: Vec3): Player {
+  const p = createPlayer({ spawn: { ...v }, yaw: 0 });
+  sim.add(p);
+  return p;
+}
 const START: Vec3 = { x: 0, y: 0, z: -20 };
 /**
  * The game's own player on flat ground, walked 20 m from START to (0, 0), into a court that is then sealed: one ward of it stands 45 m away.
@@ -687,6 +709,51 @@ describe('the wedges the net leaves in the stone', () => {
 });
 
 // ------------------------------------------------------------------------------------------------ 6. with ground he walked
+describe('he drinks at a well', () => {
+  it('every well of the level, from every side he can stand at: he stands there with V held for 3 s, and neither the net nor the count moves', T, () => {
+    // Breaks if: his body stands more than 2 cm in a well or its curb while he drinks. (Drinking itself moves him nowhere: `HeartBattles.drink` asks him to stand still.)
+    const level = structuredClone(BUILT) as Level;
+    level.spawns.enemies = [];
+    const wells = level.solids.filter((q) => q.tag === 'well');
+    let sides = 0, top = 0, nearest = Infinity;
+    for (const w of wells) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const b = w.box, m = { x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 }, d = Math.max(b.max.x - b.min.x, b.max.z - b.min.z) / 2 + 1.5;
+      const sim = new Sim(level), v = { x: m.x + dx * d, y: 0, z: m.z + dz * d };
+      v.y = sim.physics.groundHeight(v.x, v.z, b.min.y + 2).y + 0.01;
+      if (!sim.physics.isFree(box3(v.x - 0.35, v.y, v.z - 0.35, v.x + 0.35, v.y + 1.7, v.z + 0.35))) continue;
+      const p = rigPlayer(sim, v);
+      for (let k = 0; k < 300; k++) {
+        const yaw = Math.atan2(m.x - p.pos.x, m.z - p.pos.z);
+        sim.step(inp(k < 120 ? { yaw, down: ['forward'] } : { yaw, down: ['drink'], pressed: k === 120 ? ['drink'] : [] }), FIXED_DT);
+        top = Math.max(top, hid(p).stoneT);
+      }
+      sides++;
+      nearest = Math.min(nearest, Math.hypot(Math.max(b.min.x - p.pos.x, 0, p.pos.x - b.max.x), Math.max(b.min.z - p.pos.z, 0, p.pos.z - b.max.z)));
+      expect([p.unstuckReturns, p.stuckInStone], `the well at ${m.x.toFixed(1)}, ${m.z.toFixed(1)} from ${dx}, ${dz}: he is at ${at(p.pos)}`).toEqual([0, false]);
+    }
+    console.log(`LAST wells: ${wells.length} wells, ${sides} sides, V held 3 s at each; the count reached ${top.toFixed(3)} s; he stood as near as ${nearest.toFixed(2)} m`);
+    expect(sides).toBeGreaterThan(wells.length);
+    expect(top).toBe(0);
+  });
+});
+
+describe('main.ts, as it is written (it starts the whole game, so no row can run it)', () => {
+  it('the last resort takes the very way back a death takes, in the same place of the step, and only the hearts are put back', () => {
+    // Breaks if: someone gives the last resort a way back of its own, forgets the hearts, or asks for it before the step or after the gates.
+    const only = (what: string): number => { expect(mainText.split(what).length - 1, what).toBe(1); return mainText.indexOf(what); };
+    const way = 'comeBack({ due: pointDue, gates: () => barred?.step(), point: takePoint, rewind: () => resumeAfterDeath(si) })';
+    expect(mainText.split(way).length - 1, 'one for a death, one for the last resort, word for word').toBe(2);
+    const from = only('function freeFromStone('), body = mainText.slice(from, mainText.indexOf('\n}', from));
+    const order = ['const hp = player.hp();', way, 'player.keepHearts?.(hp);', 'toast('].map((q) => body.indexOf(q));
+    expect(order.every((q) => q > 0), `all four steps: ${order}`).toBe(true);
+    expect([...order].sort((a, b) => a - b), 'hearts read, the way back, hearts put back, the line').toEqual(order);
+    const death = only(`if (run.takeResume()) ${way};`), ask = only('else if (!runEnded && player.stuckInStone) freeFromStone(si);');
+    expect(mainText.slice(death, ask).split('\n').length, 'the line right after the death\'s').toBe(2);
+    expect(only('sim.step(si, stepDt)')).toBeLessThan(death);
+    expect(mainText.slice(ask).indexOf('gates.step();'), 'before the gates').toBeGreaterThan(0);
+  });
+});
+
 describe('with walked ground behind him it is the net that fetches him', () => {
   const KEYS: [string, (k: number) => InputSpec][] = [
     ['no key', () => ({})],
