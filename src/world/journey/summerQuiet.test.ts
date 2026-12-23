@@ -38,8 +38,8 @@ function build(seed: number): Level {
 
 /** how many of THE FOUR are awake at once (as `up` below: anything but unaware), who, and how many of them were `alert`; who was awake
  *  as he set foot on the stones; and how many of them are ENGAGED at once (the Mechanics Lead's ruling, 2026-12-23: the limit of two counts these):
- *  who is COMING FOR HIM, alert and by his OWN steps a metre or more nearer to him than a second before (the archer on her stand comes for nobody when
- *  he rolls toward her, nor does a sentry who stands at the edge of his box), or ATTACKING HIM, from the first sign of a blow, a leap, a throw or a
+ *  who is COMING FOR HIM, alert and by his OWN steps a metre or more nearer to him than a second before (the archer never does: she stays on her
+ *  stand, leaning about on it, and counts when she draws or shoots; nor does a sentry who stands at the edge of his box), or ATTACKING HIM, from the first sign of a blow, a leap, a throw or a
  *  shot until the time its warning gives (a throw out of a sentry's box is one like any other) */
 class Together {
   most = 0;
@@ -74,7 +74,7 @@ class Together {
       const before = ds[ds.length - 1 - SECOND];
       // (both measured to where he is NOW: what his own running does to the distance is not theirs)
       const to = (q: Vec3) => Math.hypot(q.x - him.x, q.z - him.z);
-      return a.awareness() === 'alert' && before !== undefined && to(before) - to(a.pos) >= 1 ? [`${a.id} coming`] : [];
+      return a.id !== Q.archer.id && a.awareness() === 'alert' && before !== undefined && to(before) - to(a.pos) >= 1 ? [`${a.id} coming`] : [];
     });
   }
   see(him: Vec3): void {
