@@ -1,5 +1,5 @@
 // THE FLAT ROCK NORTH OF THE BANDIT KING's ROAD (`kingRock.ts`), cut back from his fort: whoever stood on it was one step from past his shut seal.
-//  - THE GROUND (seeds 1 to 3; the long form 1 to 12): only its own points, only lower; the road and the pillar beside the temple stairs keep their heights;
+//  - THE GROUND (seeds 1 to 3; the long form 1 to 12): only its own points, by name: lower at the front and behind it, higher on the ridge beside the pillar; the road and the pillar keep their heights;
 //    the nearest place to stand is 20 m and more from the fort's parapet, and no ground of the cut lies at the walk limit;
 //  - THE SEARCH, the King's seal shut, from before the toll bridge, from behind the fort AND from the freshly cut ground: nobody on the rock or past the seal;
 //  - THE REAL PLAYER (seed 1; long 1 to 3), without powers, from the parapet, the walls and every standing place round it: never on the rock, his feet at
@@ -10,10 +10,11 @@ import { FIXED_DT, type Level } from '../core/contract';
 import { emptyInput } from '../core/input';
 import { Sim } from '../core/sim';
 import { Heightfield } from '../core/terrain';
+import { buildAscent } from './ascent/build';
 import { CLOSURE_OPTS, reachClosure } from './ascent/closure';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
-import { KING_ROCK, KING_ROCK_ON } from './kingRock';
+import { KING_ROCK, KING_ROCK_LAST, KING_ROCK_ON } from './kingRock';
 import { CHAINS, chainStep, realPlayer } from './realTries.testkit';
 
 type At = { x: number; y: number; z: number };
@@ -38,11 +39,11 @@ const crestOf = (level: Level): At[] => {
   return KING_ROCK.crest.map(([x, z]) => ({ x, y: hf.height(x, z), z }));
 };
 
-function built(seed: number, on: boolean): Level {
+function built(seed: number, on: boolean, build: (seed: number) => Level = buildJourney): Level {
   const was = KING_ROCK_ON.on;
   KING_ROCK_ON.on = on;
   try {
-    return buildJourney(seed);
+    return build(seed);
   } finally {
     KING_ROCK_ON.on = was;
   }
@@ -136,6 +137,16 @@ function tries(level: Level, rock: At[], from: At[], total: number, places: numb
 const told = (r: Tries) => `${r.places} take-offs, ${r.tries} tries, ${r.off} really off the ground, ${r.got} on the rock; his feet ${r.under === Infinity ? 'never near it' : `at best ${r.under.toFixed(2)} m under it, ${r.at}`}${r.crest.length ? `; under the ridge's points ${r.crest.map((u) => (u === Infinity ? 'never near' : u.toFixed(2))).join(', ')}` : ''}`;
 
 describe('the rock north of the Bandit King’s road', () => {
+  it('the one-stage level, built right after a journey, has neither the cut nor its faces', () => {
+    built(1, true);
+    expect(KING_ROCK_LAST.points.length, 'the journey has the cut').toBeGreaterThan(10);
+    const on = built(1, true, buildAscent);
+    expect(KING_ROCK_LAST.points).toEqual([]);
+    const off = built(1, false, buildAscent);
+    expect(on.terrain.heights).toEqual(off.terrain.heights);
+    expect(on.terrain.arenaEdges).toEqual(off.terrain.arenaEdges);
+  }, 600_000);
+
   for (const seed of longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3])
     it(`seed ${seed}: its front is gone, and nobody gets onto it or past the seal`, () => {
       const [off, on] = [built(seed, false), built(seed, true)];
@@ -155,6 +166,20 @@ describe('the rock north of the Bandit King’s road', () => {
         if (!right) note(`(${x}, ${z}) changed by ${d.toFixed(2)}`);
       });
       if (cut < 10) note(`only ${cut} points cut`);
+      // THE FACES: every step of 5.5 m and more beside a point it moved is in the renderer's list, lip first, once: only there does it set the stones
+      const edges = t.arenaEdges ?? [], pairs = new Map<string, number>();
+      for (let k = 0; k < edges.length; k += 2) pairs.set(`${edges[k]} ${edges[k + 1]}`, (pairs.get(`${edges[k]} ${edges[k + 1]}`) ?? 0) + 1);
+      let faces = 0;
+      t.heights.forEach((h, i) => {
+        if (Math.abs(h - off.terrain.heights[i]) < 1e-9) return;
+        for (const j of [i - 1, i + 1, i - t.cols, i + t.cols]) {
+          const [lip, foot] = h > t.heights[j] ? [i, j] : [j, i];
+          if (t.heights[lip] - t.heights[foot] < 5.5) continue;
+          faces++;
+          if (pairs.get(`${lip} ${foot}`) !== 1) note(`the face ${lip} over ${foot} is in the renderer's list ${pairs.get(`${lip} ${foot}`) ?? 0} times`);
+        }
+      });
+      if (faces < 8) note(`only ${faces} faces beside the cut`);
       let [nearest, limit] = [Infinity, 0];
       for (let z = ROCK.z0; z <= ROCK.z1; z += 0.25)
         for (let x = ROCK.x0 + 0.1; x <= ROCK.x1; x += 0.25) {

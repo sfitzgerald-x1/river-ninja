@@ -33,21 +33,21 @@ const rough = (x: number, z: number) => 0.5 + 0.5 * Math.sin(x * 0.71 + z * 0.37
 /** What `clearEditedCells` (relief.ts) does: passed in, so this file reads nothing of the relief's. */
 type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before: ArrayLike<number>) => { decor: number; solids: { id: number; tag: string; at: [number, number, number] }[]; structures: number[] };
 /** The last build's edit (for the tests). */
-export const KING_ROCK_LAST: { cells: number; cleared: ReturnType<ClearEdited> | null } = { cells: 0, cleared: null };
+export const KING_ROCK_LAST: { cells: number; points: number[]; cleared: ReturnType<ClearEdited> | null } = { cells: 0, points: [], cleared: null };
 
 export function applyKingRock(b: LevelBuilder, king: boolean, clear: ClearEdited): number {
-  Object.assign(KING_ROCK_LAST, { cells: 0, cleared: null });
+  Object.assign(KING_ROCK_LAST, { cells: 0, points: [], cleared: null });
   if (!KING_ROCK_ON.on || !king) return 0;
   const { box, rock, floor, rise } = KING_ROCK;
   const t = b.terrain, cs = t.cellSize, before = Float64Array.from(t.heights), changed = new Uint8Array(t.cols * t.rows);
   const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
-  let cells = 0;
+  const points: number[] = [];
   const dig = (x: number, z: number) => {
     const i = at(x, z);
     if (before[i] <= rock) return;
     t.heights[i] = floor + rise * Math.max(0, z - box.z0 - 4) + KING_ROCK.rough * rough(x, z);
     changed[i] = 1;
-    cells++;
+    points.push(i);
     // (the ground in front of it, as the road's shoulder is painted; the faces behind keep the old cliff's)
     if (t.paint) t.paint[i] = t.paint[at(x, box.z0 - cs)];
   };
@@ -60,8 +60,25 @@ export function applyKingRock(b: LevelBuilder, king: boolean, clear: ClearEdited
     if (before[i] <= rock || before[i] >= y) continue;
     t.heights[i] = y;
     changed[i] = 1;
-    cells++;
+    points.push(i);
   }
-  Object.assign(KING_ROCK_LAST, { cells, cleared: clear(b, changed, before) });
-  return cells;
+  Object.assign(KING_ROCK_LAST, { cells: points.length, points, cleared: clear(b, changed, before) });
+  return points.length;
+}
+
+/** The least step the renderer sets stones on (`escarpments`: 70 degrees over a cell of 2 m). */
+const SCARP = 5.5;
+/** THE NEW FACES FOR THE RENDERER: `terrain.arenaEdges` is the only place it sets the mossy stones, and the relief lists the old front there. Every step
+ *  between a vertex this edit moved and a neighbour, lip first, that `listed` does not have yet. Drawing only. For the level built last. */
+export function kingRockEdges(t: { cols: number; heights: ArrayLike<number> }, listed: number[]): number[] {
+  const have = new Set<string>(), out: number[] = [];
+  for (let k = 0; k < listed.length; k += 2) have.add(`${listed[k]} ${listed[k + 1]}`);
+  for (const i of KING_ROCK_LAST.points)
+    for (const j of [i - 1, i + 1, i - t.cols, i + t.cols]) {
+      const [lip, foot] = t.heights[i] > t.heights[j] ? [i, j] : [j, i];
+      if (t.heights[lip] - t.heights[foot] < SCARP || have.has(`${lip} ${foot}`)) continue;
+      have.add(`${lip} ${foot}`);
+      out.push(lip, foot);
+    }
+  return out;
 }
