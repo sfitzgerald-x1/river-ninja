@@ -2317,7 +2317,8 @@ export class InkVfx implements VfxSystem {
       case 'flash':
         if (s.power === 2) { // (an evaded star, from afar)
           const long = 1.12 * s.radius, wide = s.arc * Math.min(1, 1.6 * fade);
-          this.billboard(s.pos, Stamp.Brush, 1.12 * long, 0.19 * long * wide, 0.42, ink, 0.9 * wide); this.billboard(s.pos, Stamp.Brush, long, 0.085 * long * wide, 0.42, paper, wide);
+          // (its ink is a full stroke of its own, along its lower side: on snow and before a pale sky that is what is seen, on dark ground the light)
+          const q = this.p.copy(s.pos); q.y -= 0.055 * long; this.billboard(q, Stamp.Brush, 1.12 * long, 0.16 * long * wide, 0.42, ink, wide); this.billboard(s.pos, Stamp.Brush, long, 0.095 * long * wide, 0.42, paper, wide);
         } else if (s.power) {
           this.billboard(s.pos, Stamp.Brush, 1.84 - fade, 0.26 * fade, 0.91, ink, fade);
           this.billboard(s.pos, Stamp.Brush, 1.62 - fade, 0.08 * fade, 0.78, paper, fade);
