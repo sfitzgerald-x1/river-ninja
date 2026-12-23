@@ -13,8 +13,9 @@ export interface TouchControls {
   readonly active: boolean;
   /** Call alongside HUD updates. Unchanged frames do no DOM work. */
   update(hud: TouchHud, views?: readonly CharacterView[]): void;
-  /** True once per tap on the well's button. Call each fixed step; the game times and breaks off the draught. */
-  takeDrinkTap(): boolean;
+  /** The `gateId` of the well whose button was tapped (0 is one), once per tap; else null. Call each fixed step; the game
+   *  times and breaks off the draught. */
+  takeDrinkTap(): number | null;
   dispose(): void;
 }
 
@@ -191,7 +192,9 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     if (e.type === 'touchend' || e.type === 'touchcancel') {
       for (let i = 0; i < changed.length; i++) {
         const t = changed[i];
-        gestures.end(t.identifier, t.clientX, t.clientY, e.type === 'touchcancel');
+        const cancelled = e.type === 'touchcancel';
+        gestures.end(t.identifier, t.clientX, t.clientY, cancelled);
+        drink.end(t.identifier, cancelled);
       }
       gestures.reconcile(e.touches);
       paint();
@@ -217,7 +220,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         // the dial and the button say "no" as the desktop key does.
         if (button?.hidden) continue;
         // The well's button counts on touch-down and owns no gesture: this finger never strikes, looks or steers.
-        if (button === drinkKey) { drink.tap(); continue; }
+        if (button === drinkKey) { drink.tap(id); continue; }
         if (button?.getAttribute('aria-disabled') === 'true' && !button.classList.contains('ability')) continue;
         const role = button?.dataset.action as Button | undefined;
         if (role === 'throw' || role === 'heavy') hints.used(role);
