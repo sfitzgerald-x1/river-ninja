@@ -255,6 +255,21 @@ describe('the watchtower camp in the sakura maze', () => {
     expect(off).toEqual([]);
   }, 120_000);
 
+  it('and he walks up there without a jump: her stair, the landing, the second flight, the place to turn, the roof; and down again', () => {
+    const q = K.steps, side = (floor.max.z + q.z1) / 2, way: [number, number][] = [[K.stair.x0 - 1, mid.z], [59.2, mid.z], [59, side], [62.9, side], [63.2, -67.4], [mid.x, -67.4]];
+    for (const line of [way, [...way].reverse()]) {
+      const [x, z] = line[0], from = ground(x, z), sim = new Sim(level), p = createPlayer({ spawn: { x, y: line === way ? from.y : up + 0.01, z }, yaw: 0 });
+      sim.add(p);
+      let k = 1;
+      for (let t = 0; t < 25 && k < line.length; t += FIXED_DT) {
+        sim.step(inp({ yaw: Math.atan2(line[k][0] - p.pos.x, line[k][1] - p.pos.z), down: ['forward'] }), FIXED_DT);
+        if (Math.hypot(line[k][0] - p.pos.x, line[k][1] - p.pos.z) < 0.3) k++;
+      }
+      expect(k, `stuck at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}), on his way to ${line[Math.min(k, line.length - 1)]}`).toBe(line.length);
+      expect(p.pos.y).toBeCloseTo(line === way ? up : h(p.pos.x, p.pos.z), 1);
+    }
+  }, 120_000);
+
   it('he gets up there by himself, from her stair', () => {
     const z = (K.stair.z0 + K.stair.z1) / 2, ways: string[] = [];
     let tries = 0;
@@ -277,11 +292,13 @@ describe('the watchtower camp in the sakura maze', () => {
    *  it, two Phase steps in the air. `each` sees him after every step */
   const flight = (n: number, yaw: number, each: (p: Held, how: string) => void, archer = true, o: { level?: Level; how?: string; stepped?: () => void } = {}) => {
     const HOWS = ['jump', 'double jump', 'double jump and dash', 'dash, then double jump', 'wall kicks', 'wall kicks and dash', 'drop attack', 'spin', 'off her head', 'Phase', 'Phase and everything'] as const;
-    const rng = new Rng(7001 + n), how: string = o.how ?? HOWS[n % HOWS.length], fromRoof = !!o.how || Math.floor(n / HOWS.length) % 4 !== 3, on = o.level ?? level, sim = new Sim(on), phase = how.startsWith('Phase');
+    const rng = new Rng(7001 + n), how: string = o.how ?? HOWS[n % HOWS.length], spot = o.how ? (n % 4 === 2 ? 'steps' : 'roof') : (['roof', 'roof', 'steps', 'floor'] as const)[Math.floor(n / HOWS.length) % 4], on = o.level ?? level, sim = new Sim(on), phase = how.startsWith('Phase');
     const back = rng.range(0.3, 2.6), side = rng.range(-1.2, 1.2), dir = { x: Math.sin(yaw), z: Math.cos(yaw) };
     // (as far back on the roof as there is room, so that he leaves its edge at speed)
     const x = Math.max(deck.min.x + 0.2, Math.min(deck.max.x - 0.2, mid.x - dir.x * (back - 1.4) + dir.z * side)), z = Math.max(deck.min.z + 0.2, Math.min(deck.max.z - 0.2, mid.z - dir.z * (back - 1.4) - dir.x * side));
-    const at: Vec3 = fromRoof ? { x, y: up + 0.01, z } : { x: rng.range(floor.min.x + 0.4, floor.max.x - 0.4), y: mid.y + 0.01, z: rng.range(floor.min.z + 0.4, floor.min.z + 0.9) };
+    // (from the place to turn at the head of the second flight, or a tread or two under it)
+    const sx = rng.range(61.2, K.steps.x1 - 0.35), sz = rng.range(floor.max.z + 0.35, K.steps.z1 - 0.35);
+    const at: Vec3 = spot === 'roof' ? { x, y: up + 0.01, z } : spot === 'steps' ? { x: sx, y: Math.max(...level.solids.filter((q) => q.tag === 'camp-watch-steps' && sx >= q.box.min.x && sx <= q.box.max.x && sz >= q.box.min.z && sz <= q.box.max.z).map((q) => q.box.max.y)) + 0.01, z: sz } : { x: rng.range(floor.min.x + 0.4, floor.max.x - 0.4), y: mid.y + 0.01, z: rng.range(floor.min.z + 0.4, floor.min.z + 0.9) };
     const p = components.createPlayer(sim, { ...on, spawns: { ...on.spawns, player: at, playerYaw: yaw } }) as unknown as Held & { grantAbility(a: string): void; view(): { grounded?: boolean } };
     // (a real step: the game says it took it, `to` with it, and he was in the air)
     sim.events.on('abilityUsed', (e) => { if (e.id === 'phase' && (e as { to?: Vec3 }).to && !p.view().grounded) o.stepped?.(); });
@@ -301,7 +318,7 @@ describe('the watchtower camp in the sakura maze', () => {
         pressed: [...(jump ? ['jump' as Action] : []), ...(dashes && i === dash ? ['dodge' as Action] : []), ...(how === 'drop attack' && i === two + 12 ? ['attack' as Action] : []), ...(spins && i === spin[0] ? ['attack' as Action] : []), ...(steps.includes(i) ? ['ability3' as Action] : [])],
         released: spins && i === spin[1] ? ['attack'] : [],
       }), FIXED_DT);
-      each(p, `${how}${fromRoof ? ' off the roof' : ' from the floor'}, try ${n}, at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
+      each(p, `${how}${spot === 'roof' ? ' off the roof' : ` from the ${spot}`}, try ${n}, at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
     }
   };
 

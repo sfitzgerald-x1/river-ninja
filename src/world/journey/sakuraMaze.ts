@@ -60,6 +60,11 @@ export const SAKURA_MAZE = {
     /** foot to floor, rising east, as wide as the tower: a bandit steers straight at his man, so every line from the fire must lead up it (and the
      *  base is boarded up: nobody gets in under her). The last riser is the floor's own edge */
     stair: { x0: 53.4, x1: 59.5, z0: -69.5, z1: -66.5, riser: 0.3 },
+    /** a second flight, from the stair's top round the tower to its roof (the user, of the two bandits: "They should be able to climb up and chase you"). A landing level with the floor beside the
+     *  stair's last tread, from x `x0`; treads up along the tower's north side to z `z1`; and at the roof's north-east corner a place to turn, to x `x1` and back to z `z0`, one riser under the roof.
+     *  All of it under the open sky and solid down into the ground, for the bandits' map knows one floor to a spot. It asks every 1.5 m (here at z -66, x 58.5 and 63), and there each piece must lie
+     *  0.4 m in from its open edge; no tread under 0.46 m deep (the bandit coder 28f5261a). No broader: on seed 5 the hillside begins at z -65.7 */
+    steps: { x0: 57.4, x1: 63.9, z0: -68.5, z1: -65.2, tread: 0.46, risers: 8 },
     /** along the outside of the bend, `off` from the path's middle, from z `from` on the way down to z `to` on the way on, in short pieces
      *  that overlap (`step`: none leans in nearer than 1.9 m) */
     palisade: { off: 2.6, high: 3.4, thick: 0.3, from: -98, to: -93, step: 0.5 },
@@ -237,6 +242,14 @@ function watchPieces(P: Parts): { floor: number; pieces: { box: Box3; tag: strin
     const [x0, x1] = [s.x0 + tread * i, s.x0 + tread * (i + 1)], top = y0 + ((floor - y0) * (i + 1)) / risers;
     put('camp-watch-stair', false, x0, Math.min(P.range(x0, s.z0, x1, s.z1).min, top) - K.foot, s.z0, x1, top, s.z1);
   }
+
+  // (the second flight: landing, treads, and the place to turn, which is two boxes round the tower's corner at one height)
+  const q = K.steps, rise = K.roof.top / q.risers;
+  const solid = (up: number, x0: number, z0: number, x1: number, z1: number) => put('camp-watch-steps', false, x0, Math.min(P.range(x0, z0, x1, z1).min, floor) - K.foot, z0, x1, mm(floor + rise * up), z1);
+  solid(0, q.x0, t.z1, t.x0, q.z1);
+  for (let i = 1; i < q.risers - 1; i++) solid(i, t.x0 + q.tread * (i - 1), t.z1, t.x0 + q.tread * i, q.z1);
+  solid(q.risers - 1, t.x0 + q.tread * (q.risers - 2), t.z1, q.x1, q.z1);
+  solid(q.risers - 1, t.x1, q.z0, q.x1, t.z1);
 
   // (a piece is the box round two neighbouring points of the line, so each shares a whole post's width with the next)
   const half = K.palisade.thick / 2, [ox, oz, clear] = K.opening;
