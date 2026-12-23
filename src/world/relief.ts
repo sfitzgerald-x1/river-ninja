@@ -16,6 +16,8 @@ import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
+import { applyFallsHill, fallsHillRock, FALLS_HILL_ON } from './fallsHill';
+import { applyRingGround, RING_GROUND_LAST, RING_GROUND_ON } from './ringGround';
 import { applyEmpressDen, EMPRESS_DEN_ON } from './empressDen';
 import { type TreeKind } from './forest';
 import { applyKingRock, KING_ROCK_FACES, KING_ROCK_ON } from './kingRock';
@@ -4448,6 +4450,13 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       applySpawnValley(b, info);
       // (and the ground at the Empress's back gate and her west rim, reshaped last: see `applyEmpressGround`)
       deferLateTerrain(b, (bb) => applyEmpressGround(bb, info));
+      // (and the hillside by the falls camp, off by default: see `fallsHill.ts` — before the valley's edges, whose crest its west end meets:
+      // it must come out the same with them on or off)
+      deferLateTerrain(b, (bb) => {
+        const n = applyFallsHill(bb, !!journeyOf(info.layout), clearEditedCells);
+        if (n) (info.declared ??= []).push(...fallsHillRock().map((rect): ReliefFeature => ({ kind: 'cliff', name: 'the cliff by the falls camp', rect })));
+        return n;
+      });
       // (and the valley's head at the top of the map, variant B: after the rocks' rounding — its cluster and gap passes read
       // the ground — see `applyValleyHead`)
       // (and the valley's edges over legs 1–3, the user's study: a raise-only crest at the playable rim — BEFORE the valley
@@ -4458,6 +4467,12 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       deferLateTerrain(b, (bb) => applyForestLoop(bb, info));
       // (and the Shogun's fortress ground, variant B r3.1 step 1 — late, after every scatter: see `applyFortressGround`)
       deferLateTerrain(b, (bb) => applyFortressGround(bb, info));
+      // (and the ground round the summer village's ring, off by default: see `ringGround.ts`; its faces declared, as the falls' are)
+      deferLateTerrain(b, (bb) => {
+        const n = applyRingGround(bb, !!journeyOf(info.layout), clearEditedCells);
+        if (n) (info.declared ??= []).push(...RING_GROUND_LAST.rock.map((rect): ReliefFeature => ({ kind: 'cliff', name: 'the rock round the summer ring', rect })));
+        return n;
+      });
       // (and the rock north of the Bandit King's road, cut back from his fort's parapet: see `kingRock.ts`)
       // (on the journey only: the older one-stage level stays as it is)
       deferLateTerrain(b, (bb) => {
@@ -7751,7 +7766,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   }
   // (the Ronin's exit rim on the journey: the cheek west of seal 3's west post, raised to A3's floor + 15 — `roninExitRim`)
   if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
-  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim|^the valley's head|^the east ward's west rock|^the valley's edges/.test(f.name));
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim|^the valley's head|^the east ward's west rock|^the valley's edges|^the cliff by the falls camp/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   // (on a stretched journey the query is in the stretched coordinates: the shapes are read at the old z; a post-stretch edit's
   // own faces are declared by it)
@@ -9478,7 +9493,7 @@ export const VALLEY_HEAD_ON = { on: true };
 export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. A new late edit adds its switch here. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON, KING_ROCK_ON, EMPRESS_DEN_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON, FALLS_HILL_ON, RING_GROUND_ON, KING_ROCK_ON, EMPRESS_DEN_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay
@@ -11059,22 +11074,31 @@ export function undergrowthFalloff(info: ReliefInfo): (x: number, z: number) => 
 export const LEG_BUDGET = {
   leg: { decor: 7500, canes: 3000, trees: 1500, solids: 1300, zones: 160 },
   /** a leg's own limit where it differs */
-  legs: { 3: { solids: 1600 } } as Record<number, { solids?: number }>,
+  // (leg 2: 1,600, was 1,300 — the captain, 2026-12-23, Performance agrees: the summer maze, the walled village and the wood inside it)
+  legs: { 2: { solids: 1600, zones: 320 }, 3: { solids: 1600 } } as Record<number, { solids?: number; zones?: number }>,
+  // Zones: leg 2 raised from 160, the map from 600 (the captain, on the performance worker's measurement, 2026-12-23). The old limits bounded a lookup
+  // that walked every dense zone of the map with each question: 0.8 µs with 160 zones, 2.4 to 3.1 µs with 481. Since the lookup by squares
+  // (growth.ts) a question asks only the zones near him: 0.07 µs with 481, whatever stands elsewhere.
   // (decor: 30,000 and zones: 600, were 22,000 and 500 — the captain, 2026-12-22, for the woods and mazes to come. Scenery protects
   // LOAD TIME and memory, not frame time)
   // (solids: 4,200, was 3,500 — Performance, 2026-12-22, with the palace and leg 3's far bank in. It protects loading, not frame time:
   // crowding in one spot is what costs during play. Need more? Bring a load measurement)
-  map: { decor: 30000, canes: 6000, solids: 4200, zones: 600 },
+  // (decor: 34,000, was 30,000 — the captain on Performance's proposal, 2026-12-23, for the summer woods and the village)
+  // 5,600 solids, was 4,200 (the captain, on the performance worker's measurement, 2026-12-23). The total protects loading, not the step: with 1,632 tree
+  // trunks instead of 44, the footing check over trunks cost no more. The loading is timed again when all the woods are joined.
+  map: { decor: 34000, canes: 6000, solids: 5600, zones: 800 },
   /**
    * How many pieces may stand within `r` metres of a path, a SAMPLED check (a point every 10 m or less along each path, `densestNearPaths`):
-   * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The numbers are the densest place that was measured and passed (the
-   * thousand gates: 3,736 and 9,629), not the point where it breaks. Need more? Bring the performance worker a timing.
+   * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The first numbers were the densest place that had been measured and passed
+   * (the thousand gates: 3,736 and 9,629). Need more? Bring the performance worker a timing.
    */
   near: [
-    { r: 60, decor: 4000 },
-    // (10,250 until leg 3's fork lands, then 10,000 again — performance and the captain, 2026-12-22: the Empress's woods and the far bank meet at
-    // the thousand gates, and the fork's paths take about 300 pieces away there. The fork's own pull request puts it back)
-    { r: 140, decor: 10250 },
+    // 7,000 within 60 m, was 4,000 (Performance, 2026-12-23, measured in the summer maze at (-23, 31), sprinting): 8,407 plants cost
+    // 0.3 to 0.5 ms a frame more than 4,235. The triangles set the limit: the view passes 5 M at about 7,300.
+    { r: 60, decor: 7000 },
+    // (12,000 within 140 m, was 10,250 — the captain on Performance's proposal, 2026-12-23. It replaces the 10,250 that was to go back to
+    // 10,000 with leg 3's fork)
+    { r: 140, decor: 12000 },
   ],
 } as const;
 
@@ -11134,7 +11158,7 @@ export function legBudgetProblems(level: Level): string[] {
   for (const z of level.zones) { const e = g(z.leg); if (e) e.zones++; }
   for (const [leg, e] of [...per].sort((a, c) => a[0] - c[0]))
     for (const k of ['decor', 'canes', 'trees', 'solids', 'zones'] as const) {
-      const most = (k === 'solids' ? LEG_BUDGET.legs[leg]?.solids : undefined) ?? LEG_BUDGET.leg[k];
+      const most = (k === 'solids' || k === 'zones' ? LEG_BUDGET.legs[leg]?.[k] : undefined) ?? LEG_BUDGET.leg[k];
       if (e[k] > most) out.push(`leg ${leg}: ${e[k]} ${k} (≤ ${most})`);
     }
   const mapN = { decor: level.decor.length, canes: level.decor.filter((d) => d.kind === 'bamboo').length, solids: level.solids.length, zones: level.zones.length };

@@ -92,6 +92,7 @@ function set(stretch: boolean, palace: boolean, later = true): void {
   for (const s of Object.values(LATER)) s.on = later;
   JOURNEY_STRETCH.on = stretch;
   PALACE_GROUND_ON.on = palace;
+  POND_CROSSING_ON.on = palace; // (the pond's stone bridge is newer than the pins too)
   for (const k of Object.keys(stages)) stages[k] = palace;
 }
 
