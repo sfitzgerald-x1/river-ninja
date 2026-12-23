@@ -1,5 +1,8 @@
 // THE MAZE'S FIGHTS HE NEED NOT TAKE (the Mechanics Lead's rows): a player who does not fight goes by the lit trail past the ford's three, the
 // blue heavy and camp 2; and camp 2 and the watchtower camp never join each other's fight. MEASURE=1 (RUNS=20) npx vitest run <this file>
+// AT THE FORD HIDING IS NOT AN ANSWER, and that is no fault (the Mechanics Lead 6cf34adb): its ambush springs at 8 m whoever crouches there, he is noticed
+// sneaking north along the path in 20 of 20, and whoever ducks in beside the path with the three behind him is not given up (0 of 20, on version 8's
+// planting as on version 9's). That fight is fought or outrun.
 import { describe, expect, it } from 'vitest';
 import type { Actor, InputState } from '../core/contract';
 import { FIXED_DT } from '../core/contract';

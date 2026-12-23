@@ -139,17 +139,6 @@ describe.each(SEEDS)('where the bamboo ends and the cherries begin, seed %i', (s
     expect(gaps).toEqual([]);
   }, T);
 
-  it('beside the path past the ford’s three there is tall grass to crouch in, where the canes that hid him stood', () => {
-    // (the Mechanics Lead 2a6af405: 'grass' hides him only while he sneaks)
-    const { at: [hx, hz], within, half } = B.hide, near = on.zones.filter((q) => q.kind === 'grass' && Math.hypot((q.box.min.x + q.box.max.x) / 2 - hx, (q.box.min.z + q.box.max.z) / 2 - hz) <= within + 0.01);
-    expect(near.length).toBe(1);
-    const b = near[0].box, x = (b.min.x + b.max.x) / 2, z = (b.min.z + b.max.z) / 2;
-    console.log(`BLEND seed ${seed}: tall grass at ${at(x, z)}, ${Math.hypot(x - hx, z - hz).toFixed(1)} m from the old place, its middle ${edge(x, z).toFixed(1)} m from the path's edge`);
-    expect(edge(x, z)).toBeLessThan(3.5);
-    expect(edge(x, z)).toBeGreaterThan(half);
-    expect(on.solids.filter((s) => s.box.min.x < b.max.x && s.box.max.x > b.min.x && s.box.min.z < b.max.z && s.box.max.z > b.min.z && s.box.max.y > b.min.y + 0.4).map((s) => `${s.tag} ${s.id}`)).toEqual([]);
-  });
-
   it('the groups are groups, the young canes stand apart and low', () => {
     const line = blendLines(seed), all = on.decor.filter(isCane), others = (d: Decor, m: number) => all.filter((q) => q !== d && apart(q, d) < m).length;
     const between = ({ pos: { x, z } }: Decor) => inStrip(x, z) && z > line(x).closed && z < line(x).young;

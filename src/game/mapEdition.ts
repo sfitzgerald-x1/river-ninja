@@ -12,6 +12,9 @@
 //            again adds nothing. A beaten boss stays beaten, with his whole group.
 //   roster   record this edition's enemies: `MAP_ROSTER=1 npx vitest run src/game/mapRoster.test.ts` writes
 //            mapRosters/edition<N>.json. That test then fails if a later map gives an old id to another enemy.
+//   TOGETHER the entry, its recorded roster and the switch that puts it into the built map reach main in ONE merge. An entry alone
+//            asks players about a map that is not there; a map alone leaves the dead of older saves lying in its new parts.
+//            mapRoster.test.ts compares the newest roster with the map as built, both ways.
 import type { Level } from '../core/contract';
 import { earned, reachedToday, resumeAt, resumePointsOf, type RouteFacts } from './resume';
 import type { RunSave } from './runSave';
@@ -43,7 +46,7 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
   {
     edition: 4,
     news: 'The sakura wood is a maze now, with three gatekeepers before its gate. A run saved at the Fort shrine goes on at its entrance.',
-    // the ford's three, the lieutenant's camp, the berserker, the watchtower's camp, the white in the hidden clearing; and the heavy in the yard, a keeper now
+    // the lieutenant's camp, the camp on the loop, the berserker, the watchtower's camp, the white in the hidden clearing; and the heavy in the yard, a keeper now
     changed: { groups: [340, 341, 342, 343, 344], ids: [[112, 112]] },
   },
 ];

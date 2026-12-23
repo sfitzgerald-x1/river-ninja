@@ -1,6 +1,7 @@
 // EDITION 2, THE PALACE, for a run saved on edition 1 (the captain's row for #508): whichever of the old map's shrines he had last reached,
 // "Continue" puts him at a shrine he can stand at, with every gate of the palace shut, its whole garrison alive, and the dead of the
-// unchanged parts still dead.
+// unchanged parts still dead. What has changed for him is what ALL the editions he has not seen name, so later ones may change other parts.
+// (That each edition names every group that came or went with it: mapRoster.test.ts.)
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
@@ -13,33 +14,31 @@ import { MAP_EDITIONS, carryOver, unseenEditions } from './mapEdition';
 import old from './mapRosters/edition1.json';
 import second from './mapRosters/edition2.json';
 import third from './mapRosters/edition3.json';
+import fourth from './mapRosters/edition4.json';
+import { names, type Row } from './mapRosters.testkit';
 import { pastUnbeatenBoss, previousShrinePos, resolveResumePose, resumePoint, searchReturnPose, shrinesOf } from './resume';
-import { applySaveToLevel, type RunSave } from './runSave';
+import { applySaveToLevel, fortGroups, type RunSave } from './runSave';
 
 const T = { timeout: 600_000 };
 const BUILT: Level = buildJourney(1);
 /** the shrines edition 1 had, in the order he reached them */
 const OLD_SHRINES = [1, 3, 8, 10, 13, 15, 18, 21];
-const was = old as unknown as [number, string, number, number, number, number][];
-const EDITION = MAP_EDITIONS.find((e) => e.edition === 2)!;
+const was = old as unknown as Row[];
+const inGarrison = (group: number): boolean => group >= 500 && group <= 522;
+/** the gates its courts hold (a later edition's gates elsewhere are not this file's business) */
+const PALACE_GATES = (BUILT.barredGates ?? []).filter((g) => g.groups.some(inGarrison)).map((g) => g.id);
 const bosses = [{ fortId: 1, boss: 'banditKing' }, { fortId: 2, boss: 'dragonEmpress' }, { fortId: 3, boss: 'hollowRonin' }] as RunSave['beaten'];
 /** a run of edition 1 past the Hollow Ronin, everybody on the way killed */
 const save = (shrine: number): RunSave =>
   ({ v: 1, level: 'journey', seed: 1, shrine, shrines: OLD_SHRINES.slice(0, OLD_SHRINES.indexOf(shrine) + 1), pose: null, time: 900, kills: 40, deaths: 3, bosses: 3, beaten: bosses, rung: [], abilities: ['berserk', 'fire', 'phase'], killed: was.map((r) => r[0]).filter((id) => id !== 903), counted: [], spent: [], savedAt: 0 }) as RunSave;
 
 describe('a run of edition 1 continues in the palace', () => {
-  it('the edition names every enemy group edition 1 did not have, and the one it lost', () => {
-    const before = new Set(was.map((r) => r[2])), now = new Set(BUILT.spawns.enemies.map((e) => e.groupId));
-    const news = [...now].filter((g) => !before.has(g)), gone = [...before].filter((g) => !now.has(g));
-    // (a later edition names its own)
-    const later = new Set(MAP_EDITIONS.filter((e) => e.edition > EDITION.edition).flatMap((e) => e.changed.groups ?? []));
-    expect([...news, ...gone].filter((g) => !EDITION.changed.groups!.includes(g) && !later.has(g))).toEqual([]);
-  });
   it.each([18, 21])('last shrine %i: he stands at it, no gate is open, the garrison lives', T, (id) => {
     const L = structuredClone(BUILT), sim = new Sim(L, { activation: true }), s0 = save(id);
     const barred = new BarredGates(sim, { opened: s0.opened ?? [], warn: () => {}, error: () => {} }); // (as the page: the bars are solid before he is placed)
     const start = { pos: { ...L.spawns.player }, yaw: 0 };
-    const s = carryOver(s0, unseenEditions(s0, MAP_EDITIONS), L, {
+    const unseen = unseenEditions(s0, MAP_EDITIONS);
+    const s = carryOver(s0, unseen, L, {
       standable: (q) => searchReturnPose(sim.physics, resumePoint(L, q, start).pos) !== null,
       pastBoss: (q, b) => pastUnbeatenBoss(L, resumePoint(L, q, start).pos, b),
     });
@@ -53,29 +52,34 @@ describe('a run of edition 1 continues in the palace', () => {
     const player = components.createPlayer(sim, L);
     components.spawnEnemies(sim, L);
     barred.restore();
-    expect(barred.openedIds(), 'gates open at load').toEqual([]);
+    const open = () => barred.openedIds().filter((g) => PALACE_GATES.includes(g));
+    expect(PALACE_GATES.length).toBeGreaterThan(0);
+    expect(open(), 'gates open at load').toEqual([]);
     for (let k = 0; k < 5 / FIXED_DT; k++) {
       player.restore?.(sim.step(emptyInput(), FIXED_DT));
       barred.step();
     }
-    expect(barred.openedIds(), 'gates open after 5 s').toEqual([]);
+    expect(open(), 'gates open after 5 s').toEqual([]);
     const alive = new Set(sim.actors.filter((a) => a.hp() > 0).map((a) => a.id));
-    const garrison = BUILT.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522);
+    const garrison = BUILT.spawns.enemies.filter((e) => inGarrison(e.groupId));
     expect(garrison.length).toBe(48);
     expect(garrison.filter((e) => !alive.has(e.id)).map((e) => e.id), 'dead who should be alive').toEqual([]);
-    // (and nobody he killed on the unchanged road stands again)
-    const road = BUILT.spawns.enemies.filter((e) => !EDITION.changed.groups!.includes(e.groupId) && s0.killed.includes(e.id));
-    expect(road.filter((e) => alive.has(e.id)).map((e) => e.id), 'alive who should be dead').toEqual([]);
+    // (of those he killed, whoever an unseen edition names stands again, but for a beaten boss's people; nobody else does)
+    const killed = BUILT.spawns.enemies.filter((e) => s0.killed.includes(e.id));
+    const again = (e: (typeof killed)[number]) => unseen.some(({ changed }) => names(changed, e.id, e.groupId));
+    const beaten = new Set(fortGroups(BUILT).filter((f) => bosses.some((b) => b.fortId === f.fortId)).flatMap((f) => [...f.ids]));
+    expect(killed.filter((e) => again(e) && !beaten.has(e.id) && !alive.has(e.id)).map((e) => e.id), 'dead who should stand again').toEqual([]);
+    expect(killed.filter((e) => !again(e) && alive.has(e.id)).map((e) => e.id), 'alive who should be dead').toEqual([]);
   });
 });
 
 // (Sol on #513: with two editions checked together, a group named by the wrong one went unseen)
 describe('a run of edition 2, some of the palace behind it, continues with the autumn woods', () => {
   type Rows = [number, string, number, number, number, number][];
-  const rosters = [old, second, third] as unknown as Rows[];
+  const rosters = [old, second, third, fourth] as unknown as Rows[];
   const named = (edition: number) => MAP_EDITIONS.find((e) => e.edition === edition)!.changed.groups!;
 
-  it.each([2, 3])('edition %i names exactly the groups that came or went with it', (edition) => {
+  it.each([2, 3, 4])('edition %i names exactly the groups that came or went with it', (edition) => {
     const [before, now] = [rosters[edition - 2], rosters[edition - 1]].map((r) => new Set(r.map((q) => q[2])));
     const moved = [...now].filter((g) => !before.has(g)).concat([...before].filter((g) => !now.has(g)));
     expect(moved.sort((a, b) => a - b)).toEqual([...named(edition)].sort((a, b) => a - b));
@@ -84,12 +88,13 @@ describe('a run of edition 2, some of the palace behind it, continues with the a
   it('a dead palace guard stays dead, an open gate stays open; every ninja of the autumn woods stands', T, () => {
     const L = structuredClone(BUILT);
     const guard = BUILT.spawns.enemies.find((e) => e.groupId === 500)!;
-    const gate = BUILT.barredGates![0].id;
+    const gate = PALACE_GATES[0]; // (the palace's: another edition's gate may come first in the level)
     const woods = BUILT.spawns.enemies.filter((e) => named(3).includes(e.groupId)).map((e) => e.id);
     expect(woods.length).toBe(7);
     // (an id of the woods among his dead: not possible on edition 2, and forgotten all the same)
     const s0: RunSave = { ...save(21), edition: 2, killed: [...save(21).killed.filter((id) => !woods.includes(id)), guard.id, woods[0]], opened: [gate] };
-    const s = carryOver(s0, unseenEditions(s0, MAP_EDITIONS), L, { standable: () => true, pastBoss: () => false });
+    // (as on the page of edition 3: a later one names its own people)
+    const s = carryOver(s0, unseenEditions(s0, MAP_EDITIONS.filter((e) => e.edition <= 3)), L, { standable: () => true, pastBoss: () => false });
     expect(s.edition).toBe(3);
     expect(s.killed, 'the dead guard').toContain(guard.id);
     expect(s.killed.filter((id) => woods.includes(id)), 'dead of the autumn woods').toEqual([]);

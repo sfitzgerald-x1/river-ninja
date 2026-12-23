@@ -30,8 +30,9 @@ export const CAMPFIRE = {
    *  `step`: how finely places are tried; fine, so that no gap that would hold a tree is left */
   cherry: { space: 3.15, scale: [0.88, 1.25], near: 4.2, ring: 12.4, lane: 1.1, clear: 1.3, step: 0.5, foot: 0.6, top: 1.8 },
   /** One cherry is set first, in the straight line from the lane's start (an eye `eye` m up) to the great trunk at height `at`: the wood's own
-   *  chance does not close that line on every seed. Tried `from` to `to` m along it, at most `off` m beside it */
-  screen: { eye: 1.6, at: 7.2, from: 3, to: 11, off: 0.4, scale: 1.25 },
+   *  chance does not close that line on every seed. Tried `from` to `to` m along it, at most `off` m beside it. `top`: its trunk is solid a little higher
+   *  than the others' 1.8 m, for on seeds 1 and 12 the line passes 2 to 14 cm over what those would close (drawn, it is far taller) */
+  screen: { eye: 1.6, at: 7.2, from: 3, to: 11, off: 0.4, scale: 1.25, top: 2.2 },
   /** … `tall`: nearer to the ring's centre only low ferns grow. He fights with his back to the wood, and the camera then hung inside the shrubs */
   under: { step: 1.5, clear: 0.4, ring: 12.3, tall: 15, lane: 1.4 },
   /** the dense growth keeps this far from the ring's centre and from the lane's middle; its boxes are the camp woods', but more of them may be
@@ -114,11 +115,11 @@ export function journeyCampfire(ctx: JourneyCtx): LegStructures {
     }
     return Math.atan2(to[0] - x, to[1] - z);
   };
-  const cherry = (x: number, z: number, scale: number, seed: number): void => {
+  const cherry = (x: number, z: number, scale: number, seed: number, top: number = C.cherry.top): void => {
     const y = h(x, z);
     trunks.push([x, z]);
     P.decor('blossom', x, z, { y, scale, seed, yaw: faces(x, z), tag: edge(x, z) < C.cherry.near ? 'sakura-trail' : 'sakura-wall' });
-    trunk(x, z, radius(x, z, scale, seed), y - C.cherry.foot, y + C.cherry.top);
+    trunk(x, z, radius(x, z, scale, seed), y - C.cherry.foot, y + top);
   };
   // the first one closes the line from the lane's start to the great trunk (as near that line as the lane's own room lets it stand)
   {
@@ -130,10 +131,10 @@ export function journeyCampfire(ctx: JourneyCtx): LegStructures {
         const x = mm(ax + ux * s - uz * off), z = mm(az + uz * s + ux * off), r = radius(x, z, S.scale, seed);
         if (Math.abs(off) > r - 0.1 || (best && Math.abs(off) >= best.off)) continue;
         const over = eye + ((S.at - eye) * s) / l - h(x, z); // (the line's height over the tree's foot: it must meet the trunk)
-        if (over < -C.cherry.foot + 0.1 || over > C.cherry.top - 0.1 || !fits(x, z, r)) continue;
+        if (over < -C.cherry.foot + 0.1 || over > S.top - 0.1 || !fits(x, z, r)) continue;
         best = { x, z, off: Math.abs(off) };
       }
-    if (best) cherry(best.x, best.z, S.scale, seed);
+    if (best) cherry(best.x, best.z, S.scale, seed, S.top);
   }
   for (const [px, pz] of woodPoints(rng, C.cherry.step)) {
     // (to the millimetre, as the level stores them: a trunk's centre is its tree's exactly)

@@ -112,7 +112,7 @@ const OWN_BOX = new WeakMap<Actor, boolean>();
  *  not before, and only when its SEEING, its HEARING and its BEGINNING OF AN ATTACK all ask edgeBetween, its STEPS ask closedGround, and the same
  *  closedGround goes as `shut` into every offTrunkTop it calls (else one of them stays on a wall's top at the edge, and the battle hangs on him). The level check
  *  lets only these be members, and only these are spared the player's hits across an edge (keepsToEdge). */
-const BATTLE_READY: ReadonlySet<string> = new Set(['blade']);
+const BATTLE_READY: ReadonlySet<string> = new Set(['blade', 'wanderer']);
 
 /** m a wisp rises from the player (wisp.ts coven.minFromPlayer, 3), and a little room. */
 const WISP_ROOM = 3.5;
