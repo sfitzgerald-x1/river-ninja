@@ -228,7 +228,7 @@ describe('THE DANCER: he strikes from just outside the box and steps back, 4 hea
     for (const d of ROWS) {
       const { rs, from } = await fights(id, d);
       const r = row(rs);
-      console.log(`GUARDS ${what} ${id}, the dancer ${d.toFixed(1)} m outside, ${LONG ? 'judged' : 'printed only'}: ${r.text}; ${from} (asked: at most ${inside.won} won, at least ${num(inside.lost)} hearts lost)`);
+      console.log(`GUARDS ${what} ${id}, the dancer ${d.toFixed(1)} m outside, ${LONG ? 'judged' : 'printed only'}: ${r.text}; ${from} (asked: at most ${inside.won} won, at least ${num(inside.lost)} hearts lost); within the sentry's own reach, and the dancer never throws: his three stars stay in his hand`);
       if (!r.decided) console.log(`GUARDS ${what} ${id}, the dancer ${d.toFixed(1)} m outside: EVERY fight was stuck; he wins nothing out there, and there are no hearts to compare`);
       if (r.won > inside.won) bad.push(`${d} m outside he wins ${r.won}, inside ${inside.won}`);
       if (r.decided && !(r.lost >= inside.lost)) bad.push(`${d} m outside he loses ${r.lost} hearts at the median, inside ${inside.lost}`);
@@ -249,6 +249,43 @@ describe('THE DANCER: he strikes from just outside the box and steps back, 4 hea
     if (!LONG) return;
     expect(inside.decided, 'fights decided inside the box, or there is nothing to compare with').toBeGreaterThan(0);
     expect(bad).toEqual([]);
+  }, T);
+});
+
+// ---------------------------------------------------------------------------------------------------------------- out of both blades' reach
+describe('3.5 m OUTSIDE THE BOX, where neither blade reaches: does the sentry answer at all?', () => {
+  // (the Mechanics Lead, 2026-12-23: who can stand there for a minute without a throw or a step toward him has found a place to rest beside an enemy.
+  //  The dancer's three rows are all within the sentry's reach, 2.98 m, and so flatter him)
+  for (const [id, what] of SENTRIES) it(`${what}, ${id}`, async () => {
+    const box = boxOf(id);
+    const from = places(ringOf(box, 3.5), roundOf(id));
+    let [threw, stepped, none, calm] = [0, 0, 0, 0];
+    const nearest: number[] = [];
+    for (let seed = 1; seed <= N; seed++) {
+      const at = new Rng(0x4a7d + seed * 131).pick(from.at);
+      const post = spawnOf(BOXED, id).pos;
+      const w = world(BOXED, [id], at, Math.atan2(post.x - at.x, post.z - at.z), 99);
+      const one = w.by(id);
+      w.step(emptyInput());
+      w.wake(id);
+      const start = far(one.pos, w.player.pos);
+      let near = start;
+      while (w.sim.time < 60) {
+        w.step(emptyInput());
+        near = Math.min(near, far(one.pos, w.player.pos));
+      }
+      const t = w.log.some((e) => e.type === 'throw' && e.p.ownerId === id);
+      const s = start - near > 0.5;
+      if (t) threw++;
+      if (s) stepped++;
+      if (!t && !s) none++;
+      if (one.awareness() === 'unaware') calm++;
+      nearest.push(near);
+      await breathe();
+    }
+    console.log(`GUARDS ${what} ${id}, he stands 3.5 m outside for a minute and does nothing, the sentry awake as it begins: a throw in ${threw} of ${N}, a step toward him in ${stepped}, NEITHER in ${none} (asked: none); `
+      + `the nearest at the median ${num(med(nearest))} m; at the end the sentry has let him go in ${calm}; ${said(from)}`);
+    if (LONG) expect(none).toBe(0);
   }, T);
 });
 

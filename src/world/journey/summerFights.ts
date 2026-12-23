@@ -42,6 +42,10 @@ export const SUMMER_KEEPERS = {
   /** THE RICE CAMP's ARCHER steps back 7.6 m south, still over her fire: from where she stood she saw whoever rests at the shrine (nowhere behind the
    *  gate was out of her sight). 44.5 m from every place within 3 m of it: out of her reach (the Mechanics Lead's 44 m) */
   archer: { id: 2023, at: [-15.5, 96] },
+  /** THE THREE REDS before the gate (2046 to 2048) keep to their own bank (`EnemySpawn.guardBox` [x0, z0, x1, z1]): it ends at the foot of the gate's
+   *  bridge, 22 m from the shrine, so that neither they nor their blades come within its 15 m (the Mechanics Lead, 2026-12-23). They have
+   *  something to throw, so a box is allowed for them */
+  reds: { camp: 'bridge guard', box: [-69, 118, -54, 142] },
   /** AN INK CACHE where the two paths meet, in the open beside the road; `cache` is its own switch (measured with it and without) */
   cache: true as boolean,
   cacheAt: { id: 2057, at: [-55.4, 98.6], clear: 1.5 },

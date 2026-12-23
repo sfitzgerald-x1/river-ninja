@@ -94,6 +94,9 @@ const problems = (l: Level): string[] => {
   return [...journeyProblems(l, P.legs.find((q) => q.leg === 2)!, P.ctx), ...barredGateProblems(l), ...shrineBarrierProblems(l)];
 };
 
+/** the three reds before the gate */
+const REDS: readonly number[] = SUMMER_WOOD.camps.find((c) => c.key === K.reds.camp)!.who.map(([id]) => id);
+
 describe('the switch', () => {
   it('off: the level without the change, whole, whatever was built before it; the cache switch alone does nothing', () => {
     const before = structuredClone(build(1, { on: false }));
@@ -150,8 +153,18 @@ for (const seed of SEEDS)
         decor: l.decor.map((d) => d.id), pickups: l.pickups!.map((p) => p.id), finds: l.finds!.map((f) => f.id), gates: l.barredGates!.map((g) => g.id),
       })) expect(new Set(ids).size, what).toBe(ids.length);
       // (whoever was there before and is no part of this stands where he stood)
-      const rest = (q: Level) => q.spawns.enemies.filter((e) => ![2041, 2054, 2055, K.archer.id].includes(e.id));
+      const rest = (q: Level) => q.spawns.enemies.filter((e) => ![2041, 2054, 2055, K.archer.id, ...REDS].includes(e.id));
       expect(rest(l)).toEqual(rest(was));
+      // (the three reds before the gate: the same men at the same posts, each now with the ground he keeps to; its edge and a blade's reach stay out of the shrine's 15 m)
+      expect(REDS.length).toBe(3);
+      for (const id of REDS) {
+        const { guardBox: b, ...man } = him(l, id);
+        expect(man).toEqual(him(was, id));
+        expect([b!.min.x, b!.min.z, b!.max.x, b!.max.z]).toEqual([...K.reds.box]);
+        expect(man.pos.x > b!.min.x + 0.5 && man.pos.x < b!.max.x - 0.5 && man.pos.z > b!.min.z + 0.5 && man.pos.z < b!.max.z - 0.5, `${id} inside his ground`).toBe(true);
+        const [sx, sz] = K.shrine.at;
+        expect(Math.hypot(Math.max(b!.min.x - sx, sx - b!.max.x, 0), Math.max(b!.min.z - sz, sz - b!.max.z, 0))).toBeGreaterThan(15 + 3);
+      }
       // (but the rice camp's archer: a few metres back, out of reach of the shrine, on her stand as before, with her camp's fire in sight)
       const [now, then] = [him(l, K.archer.id), him(was, K.archer.id)];
       expect([now.pos.x, now.pos.z, now.groupId, now.class]).toEqual([...K.archer.at, then.groupId, then.class]);

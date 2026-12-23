@@ -576,12 +576,15 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   for (const c of W.camps) {
     const [fx, fz] = c.fire;
     P.decor('campfire', fx, fz, { scale: 0.9 });
+    const [bx0, bz0, bx1, bz1] = K.reds.box;
+    const own = P.range(bx0, bz0, bx1, bz1); // (the rule reads x and z alone)
+    const boxed = keepers && c.key === K.reds.camp ? { guardBox: box3(bx0, r3(own.min - 1), bz0, bx1, r3(own.max + 4), bz1) } : {};
     P.out.squads.push({
       key: c.key,
       members: c.who.map((man, k) => {
         const he = keepers && man[0] === K.lieutenant.takesThePlaceOf ? K.lieutenant : null;
         const [id, x, z] = he ? ([he.id, he.at[0], he.at[1]] as const) : man;
-        return { id, kind: 'ninja' as const, class: he ? ('lieutenant' as const) : c.of, pos: feet(th, x, z), yaw: k < 2 ? Math.atan2(fx - x, fz - z) : Math.PI };
+        return { id, kind: 'ninja' as const, class: he ? ('lieutenant' as const) : c.of, pos: feet(th, x, z), yaw: k < 2 ? Math.atan2(fx - x, fz - z) : Math.PI, ...structuredClone(boxed) };
       }),
     });
   }
