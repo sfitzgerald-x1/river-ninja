@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { GameEvents } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import type { Action, Level } from '../../core/contract';
+import { EventBus } from '../../core/events';
 import { scriptedInput } from '../../core/input';
 import { SORCERER } from '../../mechanics/sorcerer/spells';
 import { box3, distXZ, Rng, type Vec3 } from '../../core/math';
@@ -432,12 +433,16 @@ it('where a small flame stands who stands there is harmed, and who is hit has a 
   }
 });
 
+const chunks = (q: readonly number[]): string[] => Array.from({ length: q.length / 3 }, (_, i) => q.slice(3 * i, 3 * i + 3).map((v) => v.toFixed(3)).join());
 it('a gate that opens in the throw adds no place, one that shuts shelters who is behind it, and with none he is hit in the flames of that very bolt', { timeout: 600_000 }, () => {
   const all = Number((globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env.MARKS_TRIES ?? 24);
-  for (const gate of ['none', 'opens', 'shuts'] as const) {
+  // (the two controls: the drawing is not given the list of places, or not told that it has become shorter. The row must see flames behind the leaf there)
+  for (const [gate, kept] of [['none', ''], ['opens', ''], ['shuts', ''], ['opens', 'the list'], ['shuts', 'the news']] as const) {
     let [n, hits, out, lit, soonest] = [0, 0, 0, 0, Infinity];
+    let [lied, told] = [0, 0]; // fans with a live flame of that bolt behind the leaf more than a step after it stood so; and with a shorter list
     const wrong: string[] = [];
-    for (let k = 0; n < all && k < all * 40; k++) {
+    const tries = kept ? Math.ceil(all / 4) : all;
+    for (let k = 0; n < tries && k < tries * 40; k++) {
       const w = arena([spawn(301, at(0, 0, 0), Math.PI)], at(0, 0, -8 - (k % 9) / 2), { level: flat(), yaw: 0, maxHp: 500 });
       const ph = w.sim.physics;
       // (it stands along the way of the middle bolt, before him, 0.1 m to its side)
@@ -448,7 +453,18 @@ it('a gate that opens in the throw adds no place, one that shuts shelters who is
       w.sim.events.on('throw', (e) => void (e.kind === 'fireBolt' && (last = e.projectileId)));
       w.sim.events.on('groundTell', (e) => void (e.kind === 'fireDisc' && own.set(last, e as unknown as Mark)));
       const fx = effects();
-      fx.vfx.attach(w.sim.events);
+      // (the drawing sees ONE bolt: the tells of his fire are held back, and only that of the bolt this is about is passed on)
+      const bus = new EventBus<GameEvents>();
+      fx.vfx.attach(bus);
+      let its: number | null = null;
+      const held = new Map<number, GameEvents['groundTell']>();
+      w.sim.events.onAny((type, p) => {
+        const e = p as { ownerId?: number; tellId?: number; kind?: string };
+        if (type === 'groundTell' && e.ownerId === 301 && e.kind === 'fireDisc') return void held.set(e.tellId!, p as GameEvents['groundTell']);
+        if (String(type).startsWith('groundTell') && e.ownerId === 301 && held.has(e.tellId!) && e.tellId !== its) return;
+        if (type === 'groundTellPlaces' && kept === 'the news') return;
+        bus.emit(type, p as never);
+      });
       fx.vfx.init(fx.scene, fx.camera);
       fx.vfx.setLevel(w.level);
       fx.vfx.setPhysics(ph);
@@ -458,7 +474,7 @@ it('a gate that opens in the throw adds no place, one that shuts shelters who is
         fx.camera.position.set(c.x, c.y, c.z);
         fx.camera.lookAt(c.x + f.x, c.y + f.y, c.z + f.z);
         fx.camera.updateMatrixWorld(true);
-        fx.vfx.update(FIXED_DT, w.sim.actors.map((q) => q.view()), w.sim.time, w.sim.projectiles.map((p) => p.view()), fireField(ph).views());
+        fx.vfx.update(FIXED_DT, w.sim.actors.map((q) => q.view()), w.sim.time, w.sim.projectiles.map((p) => p.view()), []);
       };
       const face = () => scriptedInput([], [], [], Math.atan2(s.pos.x - w.player.pos.x, s.pos.z - w.player.pos.z));
       w.step();
@@ -483,6 +499,18 @@ it('a gate that opens in the throw adds no place, one that shuts shelters who is
       }).find((q) => q);
       if (!spot) continue;
       n++;
+      its = (spot.m as unknown as { tellId: number }).tellId;
+      const tell = { ...held.get(its)! };
+      if (kept === 'the list') delete tell.places;
+      bus.emit('groundTell', tell);
+      let live = true;
+      for (const type of ['groundTellLit', 'groundTellCancel', 'groundTellEnd'] as const) w.sim.events.on(type, (e) => void (e.ownerId === 301 && e.tellId === its && (live = false)));
+      const first = new Set(chunks(spot.m.places!));
+      w.sim.events.on('groundTellPlaces', (e) => {
+        if (e.ownerId !== 301 || e.tellId !== its) return;
+        told++;
+        if (e.places.length >= spot.m.places!.length || chunks(e.places).some((c) => !first.has(c))) wrong.push('a list that is no shorter, or has a new place in it');
+      });
       Object.assign(w.player.pos, { x: 0.51, y: 0, z: spot.z });
       Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
       const left = w.sim.time;
@@ -497,21 +525,28 @@ it('a gate that opens in the throw adds no place, one that shuts shelters who is
       });
       const [acts, then] = [left + (gate === 'opens' ? 0.2 : 0.3), gate === 'opens' ? [] : [leaf]];
       let done = gate === 'none';
+      let [stands, burnt] = [gate === 'opens' ? 0 : -1, 0]; // steps since the leaf stood or was away for good; and with a flame behind it
       w.run(2, face, () => {
-        if (!done && w.sim.time >= acts) (done = true), ph.setDynamicSolids(then);
         draw();
+        if (stands >= 0) stands++;
         const beside = fx.beads().some((b) => outside(spot.m, b) < 0.1 && b.x > 0.15 && distXZ(b, w.player.pos) < 0.6);
         since = beside ? (Number.isNaN(since) ? w.sim.time : since) : NaN;
         // (right behind the leaf: past its ends he is hit, and flames belong there)
-        if (gate === 'opens' && fx.beads().some((b) => outside(spot.m, b) < 0.1 && b.x > 0.15 && b.z > leaf.box.min.z && b.z < leaf.box.max.z)) lit++;
+        if (stands > 0 && live && fx.beads().some((b) => outside(spot.m, b) < 0.1 && b.x > 0.15 && b.z > leaf.box.min.z && b.z < leaf.box.max.z)) burnt++;
+        // (what moves now is seen by him on the next step, and drawn at its end: that is the one step)
+        if (!done && w.sim.time >= acts) (done = true), ph.setDynamicSolids(then), (stands = Math.max(stands, 0));
         return flying(w) === 0;
       });
+      if (burnt) lied++, (lit += burnt);
     }
-    console.log(`[gate] ${gate === 'none' ? 'no gate' : `it ${gate}`}: ${n} stood behind its place beside a bolt's way: hit ${hits}, ${out} bolts went out on him${Number.isFinite(soonest) ? `; the flame of that very bolt had stood beside him for ${soonest.toFixed(2)} s at least` : ''}${gate === 'opens' ? `; steps with a flame beside him ${lit}` : ''}`);
-    expect.soft(n).toBeGreaterThan(0.5 * all);
+    console.log(`[gate] ${gate === 'none' ? 'no gate' : `it ${gate}`}${kept ? `, ${kept} kept from the drawing` : ''}: ${n} stood behind its place beside a bolt's way: hit ${hits}, ${out} bolts went out on him; a live flame of that very bolt behind it in ${lied} fans (${lit} steps), a shorter list in ${told}`
+      + `${Number.isFinite(soonest) ? `; its flame had stood beside him for ${soonest.toFixed(2)} s at least` : ''}${wrong.length ? '; WRONG ' + wrong.slice(0, 4).join('; ') : ''}`);
+    expect.soft(n).toBeGreaterThan(0.5 * tries);
     expect.soft(wrong).toEqual([]);
     if (gate === 'none') expect.soft(hits).toBeGreaterThan(0.8 * n);
     else expect.soft(hits).toBe(0);
-    if (gate === 'opens') expect.soft(lit).toBe(0);
+    if (kept) expect.soft(lied).toBeGreaterThan(0.8 * n);
+    else expect.soft(lied).toBe(0);
+    expect.soft(told).toBe(gate === 'shuts' ? n : 0);
   }
 });

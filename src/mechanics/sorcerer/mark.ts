@@ -35,7 +35,7 @@ export interface Mark {
   b?: Vec3;
   halfWidth?: number;
   since: number;
-  /** x, y, z one after the other */
+  /** x, y, z one after the other. While it flies they may become fewer (`fewer`), never more */
   places: number[];
 }
 
@@ -106,4 +106,21 @@ export function harms(world: PhysicsWorld, m: Mark, p: Vec3, now: number): boole
   const q = m.places;
   for (let i = 0; i < q.length; i += 3) if (Math.abs(q[i + 1] - floor) < MARK.storey && Math.hypot(q[i] - p.x, q[i + 2] - p.z) <= MARK.beside) return !walled(world, m) || clear(world, way(m, p.x, p.z), p.x, p.z, floor);
   return false;
+}
+
+/** Something solid has moved while it flies (a gate has shut): the places that are left, always out of those it had. `stops`: where its way ends by now, if
+ *  that is short of its landing place. What has gone does not come back: its flames would have to stand their half second again. */
+export function fewer(world: PhysicsWorld, m: Mark, stops: Vec3 | null): number[] {
+  if (stops && !m.b) return [];
+  const b = m.b ?? m.a;
+  const l = distXZ(m.a, b) || 1;
+  const along = (x: number, z: number) => ((x - b.x) * (m.a.x - b.x) + (z - b.z) * (m.a.z - b.z)) / l;
+  const end = stops ? along(stops.x, stops.z) : Infinity;
+  const walls = walled(world, m);
+  const out: number[] = [];
+  for (let i = 0; i < m.places.length; i += 3) {
+    const [x, y, z] = [m.places[i], m.places[i + 1], m.places[i + 2]];
+    if (along(x, z) <= end && (!walls || clear(world, way(m, x, z), x, z, y))) out.push(x, y, z);
+  }
+  return out;
 }

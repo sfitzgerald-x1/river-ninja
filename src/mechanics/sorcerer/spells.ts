@@ -6,7 +6,7 @@ import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { dist3, distXZ, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
-import { harms, MARK, placesOf, type Mark } from './mark';
+import { fewer, harms, MARK, placesOf, type Mark } from './mark';
 import { nextTellId } from '../boss/groundTells';
 import { flightPath, solveShot } from '../archer';
 import { hazardAt } from '../enemies';
@@ -207,6 +207,8 @@ interface Spot {
   past: boolean;
   /** where the bolt itself was to come down (the foot of a wall burns when its face is hit) */
   lands: Vec3;
+  /** its way there from the throw, step by step */
+  path: Vec3[];
   /** sim time of its landing */
   due: number;
   /** its bolt is down before its time (it met a body, or something put in its way right at the place): the ground burns all the same, when it is due */
@@ -226,6 +228,8 @@ interface Way {
    *  stretch on which it flies low enough for that, a standing body and its own radius over the ground (or over the surface, for one who swims):
    *  where it begins, where it ends (on the ground under it), and when it is there. null: it flies over the head of anybody who stands. */
   low: { from: Vec3; to: Vec3; after: number } | null;
+  /** its way, step by step, to `at` */
+  path: Vec3[];
 }
 /** The way of a bolt thrown from `from` with `vel` if nobody is in it: its real path, step by step (flightPath), against terrain, solids and the
  *  surface of any water deeper than FIRE.waterDepth, where it goes out. It flies in the very step it leaves him, so the first stretch of it is
@@ -233,7 +237,7 @@ interface Way {
 function wayOf(ctx: SimContext, from: Vec3, vel: Vec3): Way {
   const path = flightPath(from, vel, BOLT.life, BOLT);
   let end = path.length - 1;
-  let way: Omit<Way, 'low'> = { at: { ...path[end] }, after: (end - 1) * FIXED_DT, surface: null, down: false };
+  let way: Omit<Way, 'low' | 'path'> = { at: { ...path[end] }, after: (end - 1) * FIXED_DT, surface: null, down: false };
   for (let i = 1; i < path.length && !way.down; i++) {
     const [a, b] = [path[i - 1], path[i]];
     const h = ctx.physics.raycast(a, b);
@@ -271,7 +275,7 @@ function wayOf(ctx: SimContext, from: Vec3, vel: Vec3): Way {
     const y = Math.max(ctx.physics.groundHeight(c.x, c.z, c.y).y, w?.surfaceY ?? -Infinity);
     if (Math.abs(y - low.from.y) < MARK.ledge) low = { ...low, from: { x: c.x, y, z: c.z } };
   }
-  return { ...way, low };
+  return { ...way, low, path: [...path.slice(0, end), way.at] };
 }
 function floorAt(ctx: SimContext, at: Vec3): Vec3 | null {
   const y = ctx.physics.groundHeight(at.x, at.z, at.y + 0.5).y;
@@ -300,6 +304,8 @@ export class Fire {
   private readonly spots = new Map<number, Spot>();
   /** for as long as a bolt flies: the mark that told of it, its disc's middle and where its streak begins (kept past the step that settles the tell) */
   private readonly marks = new Map<number, Mark>();
+  /** the state of gates and doors his marks were last asked against (PhysicsWorld.dynamicVersion) */
+  private solids = -1;
   /** the time of his last step (a bolt asks while it flies, without a context of its own) */
   private now = 0;
   private readonly patches = new Set<number>();
@@ -462,7 +468,7 @@ export class Fire {
     mark.places = placesOf(ctx.physics, mark);
     if (!mark.places.length) return;
     const tellId = nextTellId(ctx, this.ownerId);
-    this.spots.set(bolt, { tellId, centre, burns: fire !== null, surface: l.surface, past, lands: l.at, due: ctx.time + after, met: false });
+    this.spots.set(bolt, { tellId, centre, burns: fire !== null, surface: l.surface, past, lands: l.at, path: l.path, due: ctx.time + after, met: false });
     this.marks.set(bolt, mark);
     ctx.events.emit('groundTell', {
       ownerId: this.ownerId,
@@ -508,6 +514,10 @@ export class Fire {
       this.marks.delete(id);
       this.callOff(ctx, id);
     }
+    // (a gate has shut, or opened: told at once, on the step on which it stands so)
+    const v = ctx.physics.dynamicVersion();
+    if (v !== this.solids) for (const id of this.spots.keys()) this.lessen(ctx, id);
+    this.solids = v;
     for (const [id, s] of [...this.spots]) if ((s.met || s.surface !== null || s.past) && ctx.time >= s.due - SAME) this.lightSpot(ctx, id);
     // (over water it goes out on the surface, and never flies on down to the bed)
     for (const [id, b] of [...this.bolts]) {
@@ -519,6 +529,22 @@ export class Fire {
       b.cut?.();
       this.callOff(ctx, id); // (not where it was to come down: its own place is lit by now)
     }
+  }
+  /** The places on which `bolt` can still harm somebody have become fewer: they are published anew, and his hit reads the same list. */
+  private lessen(ctx: SimContext, bolt: number): void {
+    const [s, m, b] = [this.spots.get(bolt)!, this.marks.get(bolt), this.bolts.get(bolt)];
+    if (!m?.places.length || !b) return; // (spent already: a place that burns is lit when it is due)
+    // where does its way end now? (what stands right at its landing place does not stop it short: onImpact)
+    let stops: Vec3 | null = null;
+    let from = b.view().pos;
+    for (let i = Math.max(1, Math.floor((ctx.time - m.since) / FIXED_DT + 1e-3) + 1); i < s.path.length && !stops; from = s.path[i++]) {
+      const h = ctx.physics.raycast(from, s.path[i]);
+      if (h && dist3(h.point, s.lands) > SORCERER.patch.astray) stops = { ...h.point };
+    }
+    const places = fewer(ctx.physics, m, stops);
+    if (places.length === m.places.length) return;
+    m.places = places;
+    ctx.events.emit('groundTellPlaces', { ownerId: this.ownerId, tellId: s.tellId, places });
   }
   /** A projectile came to rest: one of his bolts lights the place it announced, and no other. */
   onImpact(ctx: SimContext, id: number, at: Vec3, onEntity: boolean): void {

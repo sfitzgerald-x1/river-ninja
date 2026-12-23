@@ -243,6 +243,42 @@ it('a bolt spent on somebody before it lands: where nothing would burn its mark 
   }
 });
 
+it('a leaf that shuts right across the way of a bolt: on the next step only the places before it are left, and its mark goes as it is stopped; one far off changes nothing', () => {
+  const w = arena([spawn(HIM, at(0, 0, 0), Math.PI)], at(0, 0, -10), { level: PLANKS(), yaw: 0, maxHp: 500 });
+  w.step();
+  w.alertAll();
+  w.run(20, () => facing(w), () => w.sorcerers[0].stats.casts.fan === 1);
+  const tell = discs(w)[1];
+  const [a, b, first] = [centre(tell), tell.p.b as Vec3, tell.p.places as number[]];
+  expect(a.z).toBeLessThan(b.z - 1); // (it flies toward -z)
+  const told = () => w.events('groundTellPlaces', (p) => p.ownerId === HIM && p.tellId === tell.p.tellId);
+  Object.assign(w.player.pos, { x: 40, y: 0, z: 40 });
+  w.run(0.2, () => facing(w));
+  const far = solid(box3(30, 0, -20, 30.1, 4, -10));
+  w.sim.physics.setDynamicSolids([far]);
+  w.run(0.05, () => facing(w));
+  expect(told()).toHaveLength(0);
+  const z = (a.z + b.z) / 2;
+  w.sim.physics.setDynamicSolids([far, solid(box3(-4, 0, z - 0.05, 4, 4, z + 0.05))]);
+  const shut = w.sim.time;
+  w.step(facing(w));
+  expect(told()).toHaveLength(1);
+  const left = told()[0].p.places as number[];
+  const key = (q: number[], i: number) => q.slice(i, i + 3).join();
+  const was = new Set(first.map((_, i) => (i % 3 ? '' : key(first, i))));
+  console.log(`[leaf] right across the way: ${left.length / 3} of ${first.length / 3} places left`);
+  expect(left.length).toBeGreaterThan(0);
+  expect(left.length).toBeLessThan(0.8 * first.length);
+  for (let i = 0; i < left.length; i += 3) {
+    expect(was.has(key(left, i))).toBe(true);
+    expect(left[i + 2]).toBeGreaterThan(z - 0.05);
+  }
+  w.run(1.5, () => facing(w));
+  const ends = w.log.filter((e) => ['groundTellLit', 'groundTellCancel'].includes(e.type) && e.p.ownerId === HIM && e.p.tellId === tell.p.tellId);
+  expect(ends.map((e) => e.type)).toEqual(['groundTellCancel']);
+  expect(ends[0].time - shut).toBeLessThan(tell.p.dangerStart as number);
+});
+
 it('the places of a mark are the same whether every river of the level is asked or only those near it', () => {
   const bend = (): Level => flat({
     height: (x, z) => (Math.abs(z - 6 * Math.sin(x / 9)) < 4 ? -0.9 : 0),
