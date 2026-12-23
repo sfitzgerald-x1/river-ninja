@@ -160,6 +160,25 @@ it('a blow in his opening hurts and shows, but does not move him or end it', () 
   expect(s.inOpening()).toBe(true);
 });
 
+it('nor does a blow with weight or Ink Fire: they empty his staff, but his opening lasts as long as it would have and nothing pushes him', () => {
+  const len = CLOSE.staff.still;
+  for (const [kind, heavy] of [['swipe', false], ['drop', true], ['heavy', true], ['fire', false]] as const) for (const knockback of [0, 6]) for (const at of [0.5, 1.2]) {
+    const w = meet(10);
+    const s = w.sorcerers[0];
+    w.run(20, () => facing(w), () => casts(w) === 1);
+    const t0 = w.sim.time;
+    w.run(at, () => facing(w));
+    const place = { ...s.pos };
+    s.receiveHit(makeHit(w.player, s, { kind, damage: 0.01, knockback, heavy }), w.ctx());
+    let off = 0;
+    w.run(5, () => facing(w), () => (s.inOpening() ? ((off = Math.max(off, distXZ(place, s.pos))), false) : true));
+    const lasted = w.sim.time - t0;
+    console.log(`[staff] ${kind}, knockback ${knockback}, ${at} s into his opening: it lasted ${lasted.toFixed(2)} s, he moved ${off.toFixed(2)} m`);
+    expect(Math.abs(lasted - len)).toBeLessThan(0.06);
+    expect(off).toBeLessThan(0.02);
+  }
+});
+
 it('at his feet: who stands there and does nothing is hit by 8 fans in 10; who rolls 0.33 s after the throw gets out of it in 4 of 5', () => {
   const row = (rolls: boolean) => {
     let [n, hits, seen] = [0, 0, 0];
@@ -327,5 +346,35 @@ it('a ring or a fan set back by a light blow takes its booked time with his mate
     w.run(3, look, () => casts(w) > n);
     expect(casts(w)).toBe(n + 1);
     expect(Math.abs(w.sim.time - now)).toBeLessThan(0.05);
+  }
+});
+
+it('set back, and waiting for a mate who then does not strike: a second light blow does not bring the spell sooner than he has told it anew', () => {
+  const HER = 999;
+  type Sq = { reserveInterval(key: string, id: number, from: number, to: number, now?: number): void; releaseInterval(key: string): void };
+  for (const spell of ['ring', 'fan'] as const) for (const kind of ['swipe', 'shuriken'] as const) {
+    const w = meet(10, 0.7, 301);
+    const s = w.sorcerers[0];
+    const { squad } = s as unknown as { squad: Sq };
+    const look = () => (spell === 'fan' ? facing(w) : scriptedInput([], [], [], Math.atan2(w.player.pos.x - s.pos.x, w.player.pos.z - s.pos.z)));
+    const early = spell === 'ring' ? 0.8 : 0.5; // (a fan set back by 0.6 s from 0.5 is at its beginning again, and waits from there)
+    expect(w.run(30, look, () => s.debug().act === 'charge' && s.debug().spell === spell && s.debug().actT > early)).toBe(true);
+    const back = spell === 'ring' ? s.debug().actT : Math.min(CLOSE.staff.light, s.debug().actT);
+    const lands = w.sim.time + SORCERER.charge - s.debug().actT + back + (spell === 'ring' ? SORCERER.ring.closeTime / 2 : CLOSE.flight);
+    squad.reserveInterval('hers', HER, lands, lands, w.sim.time);
+    const blow = (k: 'swipe' | 'shuriken') => s.receiveHit(makeHit(w.player, s, { kind: k, damage: 0.01, knockback: 0, heavy: false }), w.ctx());
+    blow('swipe');
+    expect(s.debug().actT).toBeLessThan(-0.2); // (he waits for her)
+    squad.releaseInterval('hers'); // (she has broken off)
+    w.run(0.1, look);
+    const told = w.sim.time + SORCERER.charge - s.debug().actT;
+    const n = casts(w);
+    blow(kind);
+    blow(kind);
+    w.run(4, look, () => casts(w) > n);
+    console.log(`[staff] a ${spell} that waits, struck twice more by a ${kind}: it comes ${(w.sim.time - told).toFixed(2)} s after the time he had told`);
+    expect(casts(w)).toBe(n + 1);
+    expect(w.sim.time - told).toBeGreaterThan(-0.05);
+    expect(w.sim.time - told).toBeLessThan(0.05);
   }
 });

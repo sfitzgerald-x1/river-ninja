@@ -163,6 +163,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private stillLeft = 0;
   /** s this charge has been set back by light blows and shurikens */
   private setBack = 0;
+  /** the other sorcerers near enough to matter to where he goes in this step (`crowd` is asked for every bearing) */
+  private others: SorcererActor[] = [];
   /** when the spell he charges is booked to land, with his mates */
   private booked: { from: number; to: number } | null = null;
   /** what `restLeft` began at: the staff's charge is what is gone of it, and then the warning */
@@ -631,8 +633,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const k = hit.knockback;
     const l = Math.hypot(k.x, k.z);
     const surprised = his && this.aware !== 'alert';
-    // (where he waits in the air, on his way across and at his staff, unless the blow broke it, nothing pushes him aside)
-    if (l > 1e-3 && !this.onWay() && !this.hangs() && (breaks || (this.stillLeft <= 0 && this.act !== 'charge'))) {
+    // (where he waits in the air, on his way across, in his opening, and at his staff unless the blow broke it, nothing pushes him aside)
+    if (l > 1e-3 && !this.onWay() && !this.hangs() && this.stillLeft <= 0 && (breaks || this.act !== 'charge')) {
       this.vel.x = (k.x / l) * SORCERER.shove;
       this.vel.z = (k.z / l) * SORCERER.shove;
     }
@@ -644,10 +646,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (surprised && SORCERER.close) this.rest(Math.max(this.restLeft, SORCERER.shaken));
     return { applied: true, damage: r.damage, killed: false, ...(this.struck !== 'hurt' ? { staggered: true } : {}) };
   }
-  /** The staff is empty and he is free to go: his dash out is ready, if the player is still near him when he has caught himself. */
+  /** The staff is empty. In his opening that is all: its clock runs on, he stays where he is, and it lasts as long as it would have. Else he is
+   *  free to go: his dash out is ready, if the player is still near him when he has caught himself. */
   private fromNothing(ctx: SimContext): void {
     this.rest(this.restTime());
-    this.stillLeft = this.setBack = 0;
+    this.setBack = 0;
+    if (this.stillLeft > 0) return;
     this.dartAt = Math.min(this.dartAt, ctx.time);
   }
   /** A light blow or a shuriken: the charge goes back, never by more than CLOSE.staff.most in all. */
@@ -659,6 +663,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.restLeft += back;
       return;
     }
+    // (his spell still waits for a mate's blow, after the last one that set it back: its time was told anew, and it does not come a moment sooner)
+    if (this.actT <= 0) return;
     const ring = this.fire.ring;
     if (ring) {
       // (a ring is warned anew for its full time, or its time is not touched at all: none burns on less)
@@ -784,6 +790,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.updateAnim(dt);
       return;
     }
+    this.others = ctx.actors.filter((a): a is SorcererActor => a !== this && a instanceof SorcererActor && distXZ(a.pos, this.pos) < 2 * SORCERER.leash + SORCERER.apart);
     this.flourish = Math.max(0, this.flourish - dt);
     this.stateT += dt;
     // (dashing, or flying to a better place, he does not charge: the staff keeps what it holds)
@@ -1098,7 +1105,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** TWO OF HIM KEEP APART: how much too near x / z is to another living sorcerer (m; 0 = far enough, or he is alone). */
   private crowd(ctx: SimContext, x: number, z: number): number {
     let most = 0;
-    if (SORCERER.apart > 0) for (const a of ctx.actors) if (a !== this && a instanceof SorcererActor && a.alive() && !a.retired) most = Math.max(most, SORCERER.apart - Math.hypot(x - a.pos.x, z - a.pos.z));
+    if (SORCERER.apart > 0) for (const a of this.others) if (a.alive() && !a.retired) most = Math.max(most, SORCERER.apart - Math.hypot(x - a.pos.x, z - a.pos.z));
     return most;
   }
   // ---- close (SORCERER.close)
