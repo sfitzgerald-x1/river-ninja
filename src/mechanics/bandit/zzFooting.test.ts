@@ -25,6 +25,7 @@ function patches(cells) {
 const box = (p) => { const r = (g) => [Math.min(...p.map(g)), Math.max(...p.map(g))], x = r((c) => c.x), y = r((c) => c.y), z = r((c) => c.z); return `x ${f(x[0])}..${f(x[1])}, z ${f(z[0])}..${f(z[1])}, height ${f(y[0])}..${f(y[1])}`; };
 it('footing', async () => {
   const moat = await moatSwitch(); say(`moat in this version: ${moat ? 'yes' : 'no'}`);
+  const starts = [];
   for (const on of moat ? [false, true] : [false]) {
     const was = moat?.on; if (moat) moat.on = on; let level; try { level = buildJourney(1); } finally { if (moat) moat.on = was; }
     const ph = new PhysicsWorld(level), T = level.terrain, tag = moat ? `moat ${on ? 'on' : 'off'}` : 'main', en = level.spawns.enemies, king = en.find((e) => e.boss === 'banditKing');
@@ -65,6 +66,12 @@ it('footing', async () => {
     const top = { x: -2, y: ph.terrainHeight(-2, -112), z: -112 }, ans = (P, a, b) => { const r = P.path(a, b, 1.2); return r === null ? 'NONE' : isPartial(r) ? 'partial' : `${r.length}`; };
     const stand = (x, z) => { const h = K.r * 0.9; return Math.max(...[[0, 0], [-h, -h], [h, -h], [-h, h], [h, h]].map(([a, b]) => ph.terrainHeight(x + a, z + b))); };
     for (const [name, [x, z]] of Object.entries(PLACES)) { const him = { x, y: stand(x, z), z }, pl = { x, y: ph.terrainHeight(x, z), z }, w = ph.waterAt(x, z); say(`ask ${tag} ${name} (${x}, ${f(pl.y)}, ${z}), ${w ? (w.surfaceY - pl.y).toFixed(2) : 0} m under: to a player there ${ans(old, top, pl)} -> ${ans(neu, top, pl)} | back to the causeway ${ans(old, him, top)} -> ${ans(neu, him, top)} | home ${ans(old, him, king.pos)} -> ${ans(neu, him, king.pos)}`); }
+    { // A WAY THAT BEGINS WHERE HE STANDS: his feet are up to a metre over the ground a place is measured by. Wherever the way home exists from the ground, it must from his feet
+      const tell = (r) => r !== null && !isPartial(r); let two = 0, no = 0; const bad = [];
+      for (const [k, c] of nD) { if (!c.foot) continue; const near = Math.hypot(c.x - king.pos.x, c.z - king.pos.z) < 60, goal = near ? king.pos : (() => { let q = c; for (let n = 0; n < 6; n++) { let best = null; for (const [di, dj] of DIRS) { const b = nD.get(key(q.i + di, q.j + dj)); if (b && neu.step(q, b) && neu.passable(q, b, null, 0, 0) && Math.hypot(b.x - c.x, b.z - c.z) > (best ? Math.hypot(best.x - c.x, best.z - c.z) : Math.hypot(q.x - c.x, q.z - c.z))) best = b; } if (!best) break; q = best; } return q; })();
+        const g = tell(neu.path({ x: c.x, y: c.y, z: c.z }, goal, 1.2)), r = tell(neu.path({ x: c.x, y: stand(c.x, c.z), z: c.z }, goal, 1.2)); if (g && r) two++; else if (!g && !r) no++; else bad.push(`(${f(c.x)}, ${f(c.z)}) ground ${g} feet ${r}`); }
+      say(`KING ${tag} START: new places he reaches ${two + no + bad.length}: a way from the ground and from his feet ${two}, from neither ${no}, ONLY FROM ONE ${bad.length} ${bad.slice(0, 15).join(' | ')}`); starts.push([tag, bad.length]);
+    }
     // ---- the census
     if (on) continue;
     const isB = (e) => e.class === 'bandit', posts = (g) => en.filter(g);
@@ -77,4 +84,5 @@ it('footing', async () => {
       const close = p.map((q) => [q, near(q)]).filter(([, n]) => n && n.d < 25).sort((u, v) => u[1].d - v[1].d); say(`CENSUS ${tag} ${name}: patches within 25 m of a post: ${close.length}; ${close.slice(0, 15).map(([q, n]) => `${q.length} at (${f(q[0].x)}, ${f(q[0].z)}), ${f(n.d)} m from ${n.e.id}`).join(' | ')}`);
     }
   }
+  expect(starts.filter(([, n]) => n > 0), 'a way that exists from the ground but not from his feet').toEqual([]);
 }, 3_600_000);
