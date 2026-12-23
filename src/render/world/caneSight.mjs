@@ -89,7 +89,24 @@ async function probe() {
   const { buildJourney }=await import('/src/world/index.ts');
   const { NinjaActor }=await import('/src/mechanics/enemies/ninja.ts');
   const level=buildJourney(1), enemies=level.spawns.enemies;
-  const white=enemies.find(e=>e.class==='phantom' && e.ambush);
+  // Snowy valley, seed 1. The buried foot is 2.43 m away, the shaft only 1.83 m.
+  const {forestCanes}=await import('/src/render/world/forestCanes.ts');
+  const {huntFloor}=await import('/src/render/world/forestFloor.ts');
+  const root=new Float32Array([-4.646144,67.223076,590.499573,.4286407]), [x,y,z]=root;
+  const group=new T.Group(), lens=new T.PerspectiveCamera(65,16/9);
+  const field=forestCanes(level,huntFloor(level),root,scene,group,[]);
+  scene.add(group);
+  for(const near of [false,true]) {
+    lens.position.set(x-(near?1.12:2),y+1.6,z-(near?1.45:0));
+    lens.lookAt(near?x-1.12:x,y+1.6,near?z+5:z);
+    field.update(lens,0,[{kind:'player',pos:{x:x-1.12,y,z:z+5},vel:{x:0,z:0}}]);
+    renderer.render(scene,lens);
+    const pixels=new Uint8Array(128*128*4);
+    renderer.readRenderTargetPixels(target,0,0,128,128,pixels);
+    if(pixels.every(v=>v===255)!==near) throw Error('Wrong valley lens clearance: '+near);
+  }
+  scene.remove(group); field.dispose();
+  const white=enemies.find(e=>e.class==='phantom' && e.ambush && !e.ambush.unseen);
   const red=enemies.find(e=>e.class==='blade' && e.ambush && e.leg===3);
   if (!white || !red) throw Error('Missing Journey ambusher');
   const chars=new InkCharacterRenderer();
