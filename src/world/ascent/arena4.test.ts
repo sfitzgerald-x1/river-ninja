@@ -24,7 +24,7 @@ import { shiftLegs } from '../relief';
 import { A4_HALL_H, buildArena4 } from './arena4';
 import { ARENAS, type ArenaInfo } from './arenaKit';
 import { arenaFrames } from './arenas';
-import { buildAscent } from './build';
+import { buildAscent, KING_GATE_NEW } from './build';
 import { reachClosure } from './closure';
 import { ASCENT, type AscentLayout } from './layout';
 
@@ -266,6 +266,9 @@ describe('nothing on main is renumbered', () => {
   const DROPPED: Record<number, number[]> = { 1: [17, 18, 27, 28, 29, 30, 956, 958, 959, 962, 963], 2: [23, 24, 27, 28, 29, 946, 947, 948], 3: [27, 28, 29, 30, 31, 32, 943, 944, 951, 952, 953, 954] };
   for (const seed of [1, 2, 3])
     it(`seed ${seed}: main's solids with their ids, then the four braziers, then her gatehouse`, () => {
+      KING_GATE_NEW.on = true;
+      console.log(`GATE arena4 seed ${seed}, the new gate: '${withIds(buildAscent(seed).solids.filter((q) => !late(q)))}'`);
+      KING_GATE_NEW.on = false; // (the OLD value has to come out)
       const l = buildAscent(seed);
       const rest = l.solids.filter((q) => !late(q));
       const tail = l.solids.filter(late);
