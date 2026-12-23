@@ -27,6 +27,8 @@ src/mechanics/bandit/holdJourney.test.ts	72	src/mechanics/bandit/ src/mechanics/
 src/mechanics/bandit/kingtells.test.ts	35	src/mechanics/bandit/ src/mechanics/bandit/bots.ts src/mechanics/bandit/king.ts src/mechanics/bandit/kingkit.ts src/mechanics/shared/damage.ts src/mechanics/shared/tuning.ts	nightly
 src/mechanics/bandit/review31.test.ts	28	src/mechanics/bandit/ src/mechanics/bandit/arena.ts src/mechanics/bandit/ascent.ts src/mechanics/bandit/botkit.ts src/mechanics/bandit/groundPath.ts src/mechanics/bandit/king.ts src/mechanics/bandit/kingkit.ts src/mechanics/shared/damage.ts src/mechanics/shared/tuning.ts	nightly
 src/mechanics/bandit/review38.test.ts	161	src/mechanics/bandit/ src/mechanics/bandit/botkit.ts src/mechanics/bandit/bots.ts src/mechanics/bandit/king.ts src/mechanics/bandit/kingkit.ts	nightly
+# The live companion runs nightly and is eligible for PR slow CI only when its test changes.
+src/mechanics/bandit/warmRiver.live.test.ts	240	src/mechanics/bandit/warmRiver.live.test.ts	nightly
 src/mechanics/bandit/warmRiver.test.ts	671	src/core/physics.ts src/mechanics/bandit/ src/mechanics/bandit/bandit.ts src/mechanics/bandit/common.ts src/mechanics/bandit/groundPath.ts src/mechanics/bandit/king.ts src/mechanics/bandit/groundPath.ts src/world/water.ts	nightly
 src/mechanics/boss/groundTells.test.ts	160	src/mechanics/boss/ src/mechanics/boss/groundTells.testkit.ts src/mechanics/boss/groundTells.ts src/mechanics/ronin/ronin.ts src/mechanics/shared/damage.ts src/mechanics/shared/hitbox.ts src/mechanics/shared/tuning.ts src/mechanics/wisp/wisp.ts	nightly
 src/mechanics/boss/master/react.test.ts	31	src/core/ src/mechanics/boss/master/ src/mechanics/combat/ src/mechanics/player/ src/mechanics/shared/targeting.ts	nightly
@@ -226,6 +228,7 @@ src/world/palaceSlope.test.ts	620	src/core/ src/game/bossPowers.ts src/game/chap
 src/world/pursuitValidate.test.ts	41	src/world/validate.ts	nightly
 src/world/reach.kits.test.ts	32	src/world/relief.draft.ts src/world/relief.ts	nightly
 src/world/relief.journey.test.ts	268	src/world/ascent/relief.ts src/world/journey/leg2.ts src/world/relief.draft.ts src/world/relief.ts src/world/validate.ts src/world/water.ts	nightly
+src/world/relief.legs.test.ts	47	src/core/math.ts src/core/physics.ts src/core/terrain.ts src/world/ascent/layout.ts src/world/builder.ts src/world/forest.ts src/world/landforms.ts src/world/noise.ts src/world/relief.draft.ts src/world/relief.ts src/world/sites.ts src/world/terrain.ts src/world/water.ts	pr
 src/world/relief.test.ts	71	src/world/bench.ts src/world/builder.ts src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts src/world/sites.ts src/world/validate.ts src/world/water.ts	nightly
 src/world/relief1a.test.ts	36	src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts src/world/validate.ts src/world/water.ts	nightly
 src/world/riverValley.test.ts	34	src/core/ src/world/	pr
