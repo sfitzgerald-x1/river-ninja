@@ -38,11 +38,12 @@ export const DRILL_YARD = {
 /** the rim's ground stands over the wall's top here (a run ends there: nothing buried in the rock) */
 const ends = (b: PalaceBuilder, x: number, z0: number, z1: number, top: number) => b.low(x, z0, x + 1, z1) >= top - 0.5;
 
-/** W1's DECK ROUND THE WELL behind its door: the strip past the well and the run on to the sanmon. Laid after the palace's gates and garrison, which stand on none of it. */
+/** W1's DECK BESIDE THE WELL behind its door: its half along the wall, west and east of the well. (The half towards the yard is one piece, `buildDrillYard`:
+ *  the mortar is drawn piece by piece, and cut at the well its courses did not meet on the face the yard sees.) Laid after the palace's gates and garrison, which stand on none of it. */
 export function closeW1Well(level: Level): void {
   const D = DRILL_YARD, w1 = D.w1, b = new PalaceBuilder(level), deck = LADDER.deck;
-  b.block(D.w1Door.x0, wellEnd(), D.w1Door.x1, w1.z1, deck, 'stone', 'walk-deck');
-  b.block(D.w1Door.x1, w1.z0, w1.west[1], w1.z1, deck, 'stone', 'walk-deck');
+  b.block(w1.west[0], w1.z0, D.w1Door.x0, wellEnd(), deck, 'stone', 'walk-deck');
+  b.block(D.w1Door.x1, w1.z0, w1.west[1], wellEnd(), deck, 'stone', 'walk-deck');
 }
 
 /** the well behind W1's door: from the wall's inner face to the head of its treads */
@@ -127,8 +128,8 @@ export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
 
   // W1, THE GATE GALLERY (70.5): west of the sanmon (its rubble ramp at x −37, its stair at x 6) and east of it (stair x 50)
   const w1 = D.w1;
-  // (with the well behind its door the west run ends at it: `closeW1Well` lays the rest)
-  for (const [x0, x1] of [w1.west, w1.east]) b.block(x0, w1.z0, lowLanding && x0 === w1.west[0] ? D.w1Door.x0 : x1, w1.z1, deck, 'stone', 'walk-deck');
+  // (with the well behind its door the west run is only as deep as the way past it: `closeW1Well` lays the half along the wall)
+  for (const [x0, x1] of [w1.west, w1.east]) b.block(x0, lowLanding && x0 === w1.west[0] ? wellEnd() : w1.z0, x1, w1.z1, deck, 'stone', 'walk-deck');
   b.stair('-z', w1.z1, w1.z1 + 4.8, w1.ramp[0], w1.ramp[1], deck, 'rubble');
   // (the lead's ruling on the enemies coder's arrival check: the floor pocket between the yard's west wall, W1, the ramp's west
   // side and the stable front — x −40 … −37, z 792 … 797, walled on four sides — is filled to the deck: W1's deck carried south;
