@@ -574,4 +574,13 @@ describe('the barred gates (I-2)', () => {
   it('the groups are the pin’s', () => {
     expect(COURT_GROUPS).toEqual({ K0: [500], KD: [501, 502], K3: [503], K5: [506, 507], HALL: [508, 521], K6: [510, 511] });
   });
+
+  it('every gate names its court, and the gates of one court the same one', () => {
+    const names = gates.map((g) => [g.id, g.courtName] as const).sort((a, b) => a[0] - b[0]);
+    expect(names).toEqual([
+      [1, 'the outer court'], [2, 'the drill yard'], [3, 'the lane'], [4, 'the garden'], [5, 'the audience hall'], [6, 'the alleys'], [8, 'the forecourt'],
+      [11, 'the outer court'], [12, 'the outer court'], [13, 'the drill yard'], [14, 'the garden'], [15, 'the alleys'],
+    ]);
+    for (const a of gates) for (const b of gates) if (a.groups.join() === b.groups.join()) expect(a.courtName, `gates ${a.id} and ${b.id}`).toBe(b.courtName);
+  });
 });

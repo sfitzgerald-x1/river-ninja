@@ -129,8 +129,9 @@ function fixedLinks(): FortLink[] {
 const WAY_TAGS = new Set(['walk-stair', 'rubble']);
 
 /** Every built way up onto a wall-walk: the clusters of steps (`walk-stair`, `rubble`) that touch a deck in plan at its height and
- *  descend from it, each linked to the space its lowest step stands in. */
-function walkLinks(level: Level, all: FortSpace[]): FortLink[] {
+ *  descend from it, each linked to the space its lowest step stands in. `fixed`: a flight whose foot is a barred door's own sill is that door's way, not
+ *  one of its own that would lead past the bar (the bowl of steps behind W1's door). */
+function walkLinks(level: Level, all: FortSpace[], fixed: FortLink[]): FortLink[] {
   const deck = LADDER.deck, out: FortLink[] = [];
   // (a step reaches the deck at most; a broad rubble mass is a fill, not a step: the drill yard's pocket fill, 3 × 5 m at the deck)
   const area = (b: Box3) => (b.max.x - b.min.x) * (b.max.z - b.min.z);
@@ -157,6 +158,7 @@ function walkLinks(level: Level, all: FortSpace[]): FortLink[] {
     const fx = (lo.box.min.x + lo.box.max.x) / 2, fz = (lo.box.min.z + lo.box.max.z) / 2;
     const hx = (hi.box.min.x + hi.box.max.x) / 2, hz = (hi.box.min.z + hi.box.max.z) / 2;
     const d = Math.hypot(fx - hx, fz - hz) || 1, px = fx + ((fx - hx) / d) * 1.0, pz = fz + ((fz - hz) / d) * 1.0;
+    if (fixed.some((l) => l.barred && inside(l.at, px, lo.box.max.y, pz))) continue;
     const foot = all.find((s) => s.kind !== 'walk' && inside(s.box, px, lo.box.min.y + 0.7, pz)) ?? all.find((s) => s.kind !== 'walk' && inside(s.box, fx, lo.box.max.y, fz));
     if (!foot) continue;
     const at = band(Math.min(...c.map((s) => s.box.min.x)), Math.min(...c.map((s) => s.box.min.z)), Math.max(...c.map((s) => s.box.max.x)), Math.max(...c.map((s) => s.box.max.z)), Math.min(...c.map((s) => s.box.min.y)), deck);
@@ -168,10 +170,10 @@ function walkLinks(level: Level, all: FortSpace[]): FortLink[] {
 /** The palace as a graph, on the stretched journey. Empty where the palace is not built (today's layout). */
 export function fortGraph(level: Level): FortGraph {
   if (!level.solids.some((s) => s.tag === 'walk-deck')) return { spaces: [], links: [], ways: { main: [], walks: [], gorge: [], terrace: [] } };
-  const all = spaces();
+  const all = spaces(), fixed = fixedLinks();
   return {
     spaces: all,
-    links: [...fixedLinks(), ...walkLinks(level, all)],
+    links: [...fixed, ...walkLinks(level, all, fixed)],
     ways: {
       main: ['K0', 'KD', 'K3', 'K5', 'HALL', 'S3', 'K6', 'K7', 'K8'],
       walks: ['W1', 'W2', 'W3', 'W4', 'W5'],

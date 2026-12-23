@@ -65,16 +65,20 @@ for (const seed of SEEDS)
       expect([walls.length, northern.length]).toEqual([4, 2]);
       expect(L.solids.slice(-4).map((s) => s.id)).toEqual(walls.map((w) => w.cap.id));
       const rec = (STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.kind === 'solid' && r.by === PALACE_BY);
+      /** where a wall ends now: the northern two inside the yard's wall, 4 cm short of its inner face, or their copings lie beside the treads behind it */
+      const end = (s: Solid) => (s.box.max.z > NORTH ? BARBICAN_WALLS.end : s.box.max.z);
+      expect(northern.map((w) => [w.z1, end(w.old)]), 'inside the yard\'s wall, z 787.8 to 788.6').toEqual([[788.6, 788.56], [788.6, 788.56]]);
       for (const { name, old, wall, cap } of walls) {
         expect([cap.tag, cap.material, cap.slideTop, wall.slideTop], name).toEqual([COPING.tag, old.material, true, undefined]);
         expect({ ...wall, box: old.box }, name).toEqual(old);
-        expect(wall.box, name).toEqual(box3(old.box.min.x, old.box.min.y, old.box.min.z, old.box.max.x, TOP - COPING.high, old.box.max.z));
-        expect(cap.box, name).toEqual(box3(old.box.min.x, TOP - COPING.high, old.box.min.z, old.box.max.x, TOP, old.box.max.z));
+        expect(wall.box, name).toEqual(box3(old.box.min.x, old.box.min.y, old.box.min.z, old.box.max.x, TOP - COPING.high, end(old)));
+        expect(cap.box, name).toEqual(box3(old.box.min.x, TOP - COPING.high, old.box.min.z, old.box.max.x, TOP, end(old)));
         expect([rec.some((r) => r.id === cap.id && r.added), rec.some((r) => r.id === old.id)], name).toEqual([true, true]);
       }
       const cut = new Set(olds.map((s) => s.id));
       expect(L.solids.slice(0, -4).filter((s) => !cut.has(s.id))).toEqual(bare.solids.filter((s) => !cut.has(s.id)));
-      expect(courtCourses(L.solids)).toEqual(courtCourses(bare.solids));
+      const drawn = (s: Solid) => (cut.has(s.id) ? { ...s, box: box3(s.box.min.x, s.box.min.y, s.box.min.z, s.box.max.x, s.box.max.y, end(s)) } : s);
+      expect(courtCourses(L.solids)).toEqual(courtCourses(bare.solids).map(drawn));
       expect(slideTopProblems(L)).toEqual([]);
       const ph = new PhysicsWorld(shut(L));
       expect(capExitProblems(L, ph).filter((q) => walls.some((w) => q.includes(`${w.cap.id}`)))).toEqual([]);

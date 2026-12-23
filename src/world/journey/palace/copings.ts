@@ -72,7 +72,10 @@ export function copeLowWall(level: Level): void {
 // can stand on outside within a flight of it (from any footing his feet rise 6.4 m at most, and 3.5 m is the bar). The drill yard's south wall ends at
 // 79.7; these four, two of which run right up to it, end at 70: 0.2 m too high to stand on. So they shed him too, by the same cut. Round them he
 // walks by the side gates (z 768.5 to 771.5). Built last of all, so no id moves; `barbicanWall.test.ts`.
-export const BARBICAN_WALLS = { xs: [[13.5, 14.5], [37.5, 38.5]], zs: [[752, 768.5], [771.5, 788.6]], top: 70 } as const;
+// THE TWO THAT RUN UP TO THE YARD's WALL END INSIDE IT, at `end`, 4 cm short of its inner face, wall and coping alike (the drawing joins a pair by its outline).
+// Flush with that face the coping's end, 70, lay beside the second tread behind gate 11's door, 69.97: a white brushing along the wall there counted as
+// standing on a top that sheds, and every further step was refused him (`landingHop.test.ts`, 6).
+export const BARBICAN_WALLS = { xs: [[13.5, 14.5], [37.5, 38.5]], zs: [[752, 768.5], [771.5, 788.6]], top: 70, end: 788.56 } as const;
 /** is this one of the four, whole or cut (its coping has the same plan) */
 export function onBarbican(s: Solid): boolean {
   const W = BARBICAN_WALLS, near = (a: number, b: number) => Math.abs(a - b) < 0.05;
@@ -82,7 +85,9 @@ export function barbicanWalls(level: Level): Solid[] {
   return level.solids.filter((s) => s.tag === 'barbican-wall' && !s.slideTop && Math.abs(s.box.max.y - BARBICAN_WALLS.top) < 0.05 && onBarbican(s));
 }
 export function copeBarbicanWalls(level: Level): void {
-  cope(level, barbicanWalls(level));
+  const W = BARBICAN_WALLS, walls = barbicanWalls(level), inner = W.zs[1][1];
+  for (const w of walls) if (Math.abs(w.box.max.z - inner) < 0.01) w.box = box3(w.box.min.x, w.box.min.y, w.box.min.z, w.box.max.x, w.box.max.y, W.end);
+  cope(level, walls);
 }
 
 // GATE 1's TOP (the lead, f45be53b; the palace owner's yes): the sanmon's lintel, wall end to wall end, and its four round posts end in a slide-off
