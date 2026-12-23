@@ -494,13 +494,13 @@ export const CLASS_VARIANCE = { speed: 0.08, aggression: 0.15 } as const;
 export const ARCHER = {
   hp: 20, // two swipes (10 + 10), or three shurikens: reach it and it is yours
   hurtImmunity: 0, // every light hit flinches an archer: get to it and it is yours
-  visionRangeAlert: 34,
+  visionRangeAlert: 44, // once ALERT (was 34 for a bow of 30): she sees a little past her reach. Unalerted she notices what she always did (NINJA.visionRange, watchRange)
   visionDownDeg: 70, // perches look down
   chaseSpeed: 6.5, // slower than the player's run (8.5): a runner catches it
   // --- positioning ---
   preferMin: 12, // shoots from inside [preferMin, preferMax]; closer → backs away, further → closes in
   preferMax: 26,
-  maxRange: 30, // never draws beyond this
+  maxRange: 40, // never draws beyond this. USER: "Reduce to 40 m and increase archer range equally" (the player's shuriken reaches 40 m too; was 30). She still walks in to her band [preferMin, preferMax]
   retreatWithin: 7, // a perceived player this close → break off and reposition (back into the band, or to another perch)
   perchHeight: 2, // standing this far above the player's feet it HOLDS its perch instead of retreating…
   perchBreak: 3.5, // …until the player is on its surface within this distance
