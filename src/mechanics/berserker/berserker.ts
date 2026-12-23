@@ -19,6 +19,9 @@
 // a combo's next one too, stop at the edge of unwon ground. A warning already given commits its ONE strike: he aims at where he last had the
 // player on his own side, never leaves it, and hits across the edge only as far as he reaches from there. THE ONE INTENDED EXCEPTION to an
 // ordinary fight, and it holds as well for an ordinary outsider beside somebody else's unwon ground. The player's own hit is turned out there.
+// THE PLAYER'S BERSERK (shared/berserkRespect.ts; `giveGround`): while it runs he opens no warning. WARY he backs off and circles, slower than
+// the player; once it has cost him more than half his health he is AWAY: he leaps off and keeps his distance. Always on his own ground, his face to
+// the player, in the player's view where he can; cornered he stands and takes it. It draws no dice, and off the rule's list nothing differs.
 // Not supported (nothing asks for it): EnemySpawn.ambush, Squad 'hold' dormancy, climbing, throwing.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
@@ -31,13 +34,14 @@ import { admitId, BoundsMemo, clearContact, contactAllowed, GONE_BOX, hazardFor,
 import { GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
 import { shotBookFor } from '../archer/shots';
 import { isAmbushHit } from '../heavy/ambush';
+import { BERSERK_RESPECT, BerserkRespect, inBerserk, type Respect } from '../shared/berserkRespect';
 import { battleOf, closedGround, edgeBetween, onGround, standsBy, wrongSide } from '../shared/battle';
 import { armourMul, deliverHit, Health, isThrownHit, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { denseDepth } from '../shared/growth';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
-import { assassinationOpening, canSee, detectionRate, inPlayerView, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed, type Sighting } from '../shared/perception';
+import { assassinationOpening, canSee, detectionRate, inPlayerView, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed, type PlayerCamera, type Sighting } from '../shared/perception';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
@@ -212,6 +216,20 @@ export class BerserkerActor implements EnemyActor {
   /** Standing in deep water: his way out (none: null), where he was when he looked for it, how far it still was at the last check, and when the
    *  next check is due: the only time he may search again. Else null. */
   private dry: { goal: Vec3 | null; from: Vec3; left: number; retry: number } | null = null;
+
+  // ---- THE PLAYER'S BERSERK (each stays as it is here while his class is not on the list)
+  private readonly respect = new BerserkRespect(B.hp, 'berserker');
+  private lastRespect: Respect = 'none';
+  /** No warning opens before this: the Berserk has only just ended. */
+  private respectCoolUntil = -Infinity;
+  /** s he has been out of the player's view under it. */
+  private unseenFor = 0;
+  /** He has made his first leap away from this Berserk; when he may look for the next one. */
+  private brokeAway = false;
+  private breakAt = -Infinity;
+  /** The way he gives ground (a yaw), and until when he keeps it. */
+  private giveYaw: number | null = null;
+  private giveUntil = -Infinity;
 
   private dead = false;
   private assassinated = false;
@@ -579,6 +597,7 @@ export class BerserkerActor implements EnemyActor {
       }
     }
     const r = this.health.damage(amount);
+    this.respect.took(r.damage);
     if (far) this.unseenThrow.took(r.damage);
     if (byPlayer && r.damage > 0 && p.alive()) this.squad?.noteHurt(ctx.time);
     if (r.killed) {
@@ -688,8 +707,8 @@ export class BerserkerActor implements EnemyActor {
   /** At most so many press the player on foot: may he? Asked while he is near or would come near (not from his cover). */
   private askPlace(ctx: SimContext): void {
     const t = this.squad?.turn, p = ctx.player;
-    this.mayClose = !this.dry; // (in deep water he takes nobody's place)
-    if (!t || this.dry || this.dead || !p?.alive() || this.aware !== 'alert' || standsBy(ctx.physics, this) || edgeBetween(ctx, this, p)) return;
+    this.mayClose = !this.dry && this.lastRespect === 'none'; // (in deep water, or giving ground to a Berserk, he takes nobody's place)
+    if (!t || !this.mayClose || this.dead || !p?.alive() || this.aware !== 'alert' || standsBy(ctx.physics, this) || edgeBetween(ctx, this, p)) return;
     const d = distXZ(this.pos, p.pos), near = t.limit(ctx.time)?.within;
     this.mayClose = (near === undefined || d < near + TURN.clear || !this.cover) && t.mayPress(this.id, ctx.time, d);
   }
@@ -865,6 +884,7 @@ export class BerserkerActor implements EnemyActor {
     this.kdImmune = Math.max(0, this.kdImmune - dt);
     this.flinchImmune = Math.max(0, this.flinchImmune - dt);
     this.perceive(ctx);
+    const respect = this.feelBerserk(ctx);
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
     if (this.action !== 'none') this.runAction(ctx);
     else if (this.comeOut(ctx)) this.cover = null;
@@ -875,6 +895,7 @@ export class BerserkerActor implements EnemyActor {
     } else if (this.aware === 'unaware') this.idle(ctx);
     else if (this.aware === 'suspicious') this.investigate(ctx);
     else if (this.aware === 'searching') this.search(ctx);
+    else if (respect !== 'none') this.giveGround(ctx, respect);
     else this.combat(ctx);
     this.wantYaw = this.farYaw(ctx) ?? this.wantYaw; // (whatever the above looked at; his legs go on as they were)
     if (this.action !== 'rush' && this.action !== 'leap' && this.action !== 'hop') this.integrate(ctx);
@@ -999,7 +1020,7 @@ export class BerserkerActor implements EnemyActor {
     const turn = this.squad?.turn;
     // (without a place near the player: only a combo, at one who has come up to him and leaves him no way back)
     const cornered = !this.mayClose && d <= B.combo.start && !this.roomBehind(ctx, at);
-    if (myTurn && (this.mayClose || cornered) && this.decideIn <= 0 && this.grounded && !this.topExit && !edgeBetween(ctx, this, ctx.player)) {
+    if (myTurn && !this.holdsBack(ctx) && (this.mayClose || cornered) && this.decideIn <= 0 && this.grounded && !this.topExit && !edgeBetween(ctx, this, ctx.player)) {
       if (!cornered && B.springBack > 0 && ctx.time >= this.springAt && d < 4 && Math.abs(dy) <= AI.sameLevel && this.history.length >= 2 && !this.history.includes('rush') && this.spring(ctx, at)) return;
       // the rush after a spring back starts only while he is on the player's screen, and in a battle every rush does: out of view he
       // stands and waits for it outside one; in one he goes on below, to another attack or toward the player
@@ -1118,8 +1139,184 @@ export class BerserkerActor implements EnemyActor {
     if (d < 9) this.wantYaw = yawToward(this.pos, at);
   }
 
-  private onScreen(ctx: SimContext): boolean {
-    return !!ctx.player && inPlayerView(ctx, ctx.player as Actor & { yaw?: number }, { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, 42);
+  private onScreen(ctx: SimContext, p: Vec3 = this.pos): boolean {
+    return !!ctx.player && inPlayerView(ctx, ctx.player as Actor & { yaw?: number }, { x: p.x, y: p.y + CHEST, z: p.z }, 42);
+  }
+
+  // ---------------------------------------------------------------- THE PLAYER'S BERSERK (shared/berserkRespect.ts)
+  /** Once a step, before he decides anything: what the rule asks of him now. */
+  private feelBerserk(ctx: SimContext): Respect {
+    const rage = inBerserk(ctx.player);
+    const r = this.respect.step(rage, rage && this.aware === 'alert' && !edgeBetween(ctx, this, ctx.player));
+    if (r === 'none') {
+      if (this.lastRespect !== 'none') this.respectCoolUntil = Math.max(this.respectCoolUntil, ctx.time + AI.respect.cool);
+      this.unseenFor = 0;
+      this.giveYaw = null;
+    } else this.unseenFor = this.onScreen(ctx) ? 0 : this.unseenFor + ctx.dt;
+    if (r !== 'away') this.brokeAway = false;
+    // (one who breaks away does not stop to be startled: a player lost and found again within a step, by a long dash, would hold him `alertFlourish` s)
+    else this.flourish = 0;
+    return (this.lastRespect = r);
+  }
+  /** He opens no warning: the player is in Berserk, or was until a moment ago. */
+  private holdsBack(ctx: SimContext): boolean {
+    return this.lastRespect !== 'none' || ctx.time < this.respectCoolUntil - 1e-9;
+  }
+  /** WARY or AWAY, between two actions: back from the player, his face to him. Nowhere to go: he stands there and takes what comes. */
+  private giveGround(ctx: SimContext, r: Respect): void {
+    const K = AI.respect, keep = BERSERK_RESPECT.keep;
+    this.waiting = true;
+    this.wanted = this.rushOwed = null;
+    this.prog = this.cover = this.noReachSince = null; // (giving ground is no failure to reach the player)
+    const own = this.mine();
+    own?.releaseMelee(this.id);
+    own?.turn?.drop(this.id, ctx.time);
+    const at = this.target(ctx) ?? this.lastKnown;
+    if (!at) return;
+    this.wantYaw = yawToward(this.pos, at);
+    if (!this.grounded || this.topExit) return;
+    const d = distXZ(this.pos, at);
+    const lost = this.unseenFor > K.lostAfter;
+    if (r === 'away') {
+      if (ctx.time >= this.breakAt && d < (this.brokeAway ? K.leapWithin : keep) && this.breakAway(ctx, at, d)) return;
+      if (d < keep + K.slack || lost) this.giveStep(ctx, at, d < keep + K.slack ? 0 : deg(90), B.chaseSpeed, lost);
+      return;
+    }
+    if (d >= keep && !lost) return;
+    // the farther off he is, the more he circles; from `ring` out he does nothing else
+    const drift = K.drift + (90 - K.drift) * clamp((d - K.ring + 1.5) / 1.5, 0, 1);
+    this.giveStep(ctx, at, deg(drift), d < K.ring || lost ? BERSERK_RESPECT.giveGround : B.ringSpeed, lost);
+  }
+  /** Walk away from `at`, about `drift` (radians) to either side of straight away, over ground that stays open ahead. With an edge or a wall close
+   *  behind him he goes along it to where there is room, a little toward the player if need be. `lost`: he is out of the player's view, and back into
+   *  it comes first, sideways past the player too if that keeps out of his sword's reach. */
+  private giveStep(ctx: SimContext, at: Vec3, drift: number, speed: number, lost: boolean): void {
+    const K = AI.respect;
+    const away = yawToward(at, this.pos);
+    const cornered = this.openRun(ctx, away, K.cornered, true) < K.cornered;
+    const look = cornered ? K.roomAhead : K.lookAhead;
+    const back = (yaw: number) => {
+      const c = Math.cos(angleDiff(away, yaw));
+      if (c >= -0.2) return true;
+      const f = forwardFromYaw(yaw);
+      const past = segmentDistXZ(this.pos, { x: this.pos.x + f.x * K.lookAhead, y: this.pos.y, z: this.pos.z + f.z * K.lookAhead }, at);
+      return ((cornered || lost) && c >= Math.cos(deg(K.flank)) && past >= K.clearOfPlayer) || (lost && c >= Math.cos(deg(K.lostFlank)) && past >= K.lostClear);
+    };
+    if (this.giveYaw === null || ctx.time >= this.giveUntil || !back(this.giveYaw) || this.openRun(ctx, this.giveYaw, 0.5, true) <= 0) {
+      const last = this.giveYaw ?? away + (this.id % 2 ? drift : -drift);
+      const off = this.offView(ctx, this.pos);
+      let best: number | null = null;
+      let bestScore = -Infinity;
+      for (let k = 0; k < 16; k++) {
+        const yaw = away + (k / 16) * Math.PI * 2;
+        const run = back(yaw) ? this.openRun(ctx, yaw, look, true) : 0;
+        if (run <= 0) continue;
+        const f = forwardFromYaw(yaw);
+        const near = Math.min(run, K.lookAhead); // (where he is in the player's view soon, not at the end of a long way)
+        const p = { x: this.pos.x + f.x * near, y: this.pos.y, z: this.pos.z + f.z * near };
+        const off0 = Math.abs(angleDiff(away, yaw)), on = Math.cos(angleDiff(last, yaw));
+        let score = cornered ? 0.4 * Math.cos(off0) + (1.5 * run) / look + 0.6 * on : Math.cos(off0 - drift) + (0.6 * run) / look + 0.3 * on;
+        if (this.onScreen(ctx, p)) score += lost ? 3 : 1.5;
+        if (lost) score += 2 * (off - this.offView(ctx, p));
+        if (score > bestScore) {
+          bestScore = score;
+          best = yaw;
+        }
+      }
+      this.giveYaw = best;
+      this.giveUntil = ctx.time + K.rethink;
+    }
+    if (this.giveYaw === null) return;
+    // (from his full speed he needs three quarters of a metre to stop: with less than one open ahead he slows, so he never slides onto what is `keptOff`)
+    const top = this.openRun(ctx, this.giveYaw, 1, true) < 1 ? Math.min(speed, BERSERK_RESPECT.giveGround) : speed;
+    const f = forwardFromYaw(this.giveYaw), v = Math.min(top, walkerSpeed(ctx, this.pos, top) * this.variance.speed);
+    this.wish = { x: f.x * v, z: f.z * v };
+  }
+  /** How far (radians, level) `p` lies off the middle of the player's view. */
+  private offView(ctx: SimContext, p: Vec3): number {
+    const he = ctx.player as (Actor & Partial<{ yaw: number; camera(): PlayerCamera | null }>) | null;
+    if (!he) return 0;
+    const cam = he.camera?.() ?? null;
+    return Math.abs(angleDiff(cam ? cam.yaw : (he.yaw ?? 0), yawToward(cam ? cam.pos : he.pos, p)));
+  }
+  /** m (in half metres, up to `max`) along `yaw` that he may give ground over: footing all the way, no deep water, on his own side and nothing `keptOff`;
+   *  `onFoot`: with room for his body too (a leap has its own look at that, arcClear). */
+  private openRun(ctx: SimContext, yaw: number, max: number, onFoot: boolean): number {
+    const f = forwardFromYaw(yaw);
+    let from = this.pos;
+    let run = 0;
+    for (let s = 0.5; s <= max + 1e-9; s += 0.5) {
+      const x = this.pos.x + f.x * s, z = this.pos.z + f.z * s;
+      if (!this.supported(ctx, from, x, z, AI.maxDrop)) break;
+      const y = ctx.physics.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05).y;
+      if (this.keptOff(ctx, { x, y, z })) break;
+      if (onFoot && !ctx.physics.isFree(bodyBox({ pos: { x, y: Math.max(y, from.y) + 0.05, z }, radius: R * 0.95, height: H - 0.1 }))) break;
+      from = { x, y, z };
+      run = s;
+    }
+    return run;
+  }
+  /** Ground he does not give way onto: thick growth, a fort's gate, a shrine's (one he stands in already he may cross), and toward another group. */
+  private keptOff(ctx: SimContext, p: Vec3): boolean {
+    if (this.nearOtherGroup(ctx, p.x, p.z)) return true;
+    const gate = (q: Vec3) => (ctx.level.forts ?? []).some((f) => f.gate && boxesOverlap(bodyBox({ pos: q, radius: R, height: H }), f.gate));
+    return (this.inGrowth(ctx, p.x, p.y, p.z) && !this.inGrowth(ctx, this.pos.x, this.pos.y, this.pos.z)) || (gate(p) && !gate(this.pos)) || (this.atShrine(ctx, p) && !this.atShrine(ctx, this.pos));
+  }
+  /** Would x / z bring him within `posts` m of another group's post, or, where he is that near already, nearer to it? */
+  private nearOtherGroup(ctx: SimContext, x: number, z: number): boolean {
+    for (const e of ctx.level.spawns.enemies) {
+      if (e.groupId === undefined || e.groupId === this.groupId) continue;
+      const d = Math.hypot(e.pos.x - x, e.pos.z - z);
+      if (d < AI.respect.posts && d < distXZ(e.pos, this.pos) - 1e-6) return true;
+    }
+    return false;
+  }
+  /** AWAY: his own leap (no strike, no rush after it) to the farthest spot he may stand on, in the player's view and the full distance off (the first
+   *  one settles for less). Where there is none, as in a corner of his court: to the farthest there is, past the player and behind his camera too, if
+   *  nothing stands between the two there: the player has only to turn round to see him. So too where the view has only a spot short of the full
+   *  distance and there is one out of it at that distance, or `leapBetter` m farther off than the one in view. */
+  private breakAway(ctx: SimContext, at: Vec3, d: number): boolean {
+    const K = AI.respect, keep = BERSERK_RESPECT.keep;
+    const away = yawToward(at, this.pos);
+    const eye = { x: at.x, y: at.y + AI.eyeHeight, z: at.z };
+    this.breakAt = ctx.time + K.leapRetry;
+    let to: Vec3 | null = null;
+    let best = -Infinity;
+    for (const shown of [true, false]) {
+      const least = shown ? Math.max(d + 0.5, this.brokeAway ? keep : K.leapLeast) : to ? Math.min(keep, best + K.leapBetter) : Math.max(d + K.leapGain, K.leapCorner);
+      const ways = shown ? 24 : 48, less = shown ? 1 : 0.5; // (a corner leaves few spots: a finer look)
+      for (let k = 0; k < ways; k++) {
+        const yaw = away + ((k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI * 2) / ways;
+        const f = forwardFromYaw(yaw);
+        let open = -1; // (looked at only for a spot worth it)
+        for (let len: number = K.leapMax; len >= K.leapMin; len -= less) {
+          const x = this.pos.x + f.x * len, z = this.pos.z + f.z * len;
+          const far = Math.hypot(x - at.x, z - at.z);
+          if (far <= best || far < least) continue;
+          if (segmentDistXZ(this.pos, { x, y: 0, z }, at) < Math.min(d - 1e-3, K.clearOfPlayer)) continue; // (not through him)
+          if (open < 0) open = this.openRun(ctx, yaw, K.leapMax, false);
+          if (open < len) continue;
+          const spot = this.landable(ctx, x, z, this.pos.y);
+          if (!spot || Math.abs(spot.y - this.pos.y) > AI.sameLevel) continue;
+          if (shown ? !this.onScreen(ctx, spot) : !ctx.physics.lineOfSight(eye, { x: spot.x, y: spot.y + CHEST, z: spot.z })) continue;
+          if (ctx.actors.some((o) => o !== this && o.alive() && distXZ(o.pos, spot) < R + 0.6 && Math.abs(o.pos.y - spot.y) < H)) continue;
+          if (this.barredGround(ctx, spot) || this.atShrine(ctx, spot) || !this.arcClear(ctx, spot, AI.hopApex, AI.hopFlight)) continue;
+          to = spot;
+          best = far;
+        }
+      }
+      if (to && best >= keep) break; // (a short one in view: is there a much better one out of it?)
+    }
+    if (!to) return false;
+    this.brokeAway = true;
+    this.breakAt = ctx.time + AI.hopFlight + (best >= keep ? K.leapAgain : K.leapOn);
+    this.giveYaw = null;
+    this.leapFrom = { ...this.pos };
+    this.leapTo = to;
+    this.yaw = this.wantYaw = yawToward(to, at);
+    this.setAction('hop', AI.hopFlight);
+    ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'ground' });
+    return true;
   }
   private spent(a: BerserkerAttack): boolean {
     return this.history[0] === a && (B.neverTwice || this.history[1] === a);
@@ -1185,7 +1382,7 @@ export class BerserkerActor implements EnemyActor {
 
   /** Squad admission (a slot clear of every mate's strike, a melee token; in a battle his turn, asked last), then the tell. */
   private start(ctx: SimContext, a: BerserkerAttack, at: Vec3): boolean {
-    if (!this.allowed(ctx, a, at)) return false;
+    if (this.holdsBack(ctx) || !this.allowed(ctx, a, at)) return false;
     const sq = this.squad!;
     purgeStale(sq, ctx.actors);
     // each state lasts whole steps: the landing times are quantized per state
@@ -1268,7 +1465,8 @@ export class BerserkerActor implements EnemyActor {
         this.swing(ctx, false);
         if (!done) break;
         // (the player across the edge, or himself off his own ground: the next swing gets no warning, and so is none)
-        if (++this.swingIdx >= B.combo.swings || edgeBetween(ctx, this, ctx.player) || wrongSide(ctx.physics, this, this.pos.x, this.pos.z)) this.endStrike(ctx, 'recover', B.combo.recover);
+        // (nor does he give one to a player in Berserk)
+        if (++this.swingIdx >= B.combo.swings || this.holdsBack(ctx) || edgeBetween(ctx, this, ctx.player) || wrongSide(ctx.physics, this, this.pos.x, this.pos.z)) this.endStrike(ctx, 'recover', B.combo.recover);
         else {
           const len = B.combo.gap - B.combo.active;
           if (ctx.level.battles && at) this.aimAt = { ...at }; // (as this warning begins: the player may be across by the very next step)
