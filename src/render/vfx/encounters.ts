@@ -337,21 +337,26 @@ export class Encounters {
   clearTo?: (from: Vec3, to: Vec3) => number;
   water?: (x: number, z: number) => number;
   /** Where an enemy's patch burns, found once as it is lit: a row of places along its rim and a field of them within, each on its own ground.
-   *  None beyond a wall as seen from its middle, none on water, none where the ground lies out of its reach (0.6 m below … 1.8 m above it).
+   *  None beyond a wall as seen from its middle, none on water, none where the ground lies out of its reach.
    *  Its small flames stand there first, then its fire: no flame, no harm. */
   private lay(zone: (typeof this.zones)[number], sample?: GroundSampler) {
     zone.count = 0; if (zone.friendly) return;
-    const c = zone.pos, r = zone.radius, seed = c.x * 3.1 + c.z * 7.7, rim = Math.ceil(tau * r * 3.4), field = Math.ceil(Math.PI * r * r * 3.2), rays = this.rays, n = rays.length;
-    for (let q = 0; q < n; q++) { const th = tau * q / n; rays[q] = this.clearTo ? r * this.clearTo({ x: c.x, y: c.y + 0.5, z: c.z }, { x: c.x + r * Math.cos(th), y: c.y + 0.5, z: c.z + r * Math.sin(th) }) : r; }
+    const c = zone.pos, r = zone.radius, seed = c.x * 3.1 + c.z * 7.7, rim = Math.ceil(tau * r * 3.4), field = Math.ceil(Math.PI * r * r * 4.2), rays = this.rays, n = rays.length;
+    // (cover as his fire asks it, from its middle to his feet, 0.5 m over both: for one who stands there and for one as high over it as it still
+    // burns, in a jump or on something low; and level up there, for close behind a low wall he is seen over it the steeper)
+    const top = 0.5 + Math.min(zone.hurt, 1.8), way = (x: number, z: number, from: number, to: number) => this.clearTo!({ x: c.x, y: c.y + from, z: c.z }, { x, y: c.y + to, z });
+    for (let q = 0; q < n; q++) { const th = tau * q / n, x = c.x + r * Math.cos(th), z = c.z + r * Math.sin(th); let t = 1; if (this.clearTo && (t = way(x, z, 0.5, 0.5)) < 1) t = Math.max(t, way(x, z, 0.5, top), way(x, z, top, top)); rays[q] = r * t; }
+    // (one that lies on something burns whoever jumps up beside it, too: its flames stand on the ground there. Her low fire lies on the ground itself)
+    const under = zone.hurt < 1.8 ? 0.6 : 1.9;
     for (let i = 0; i < rim + field && zone.count < SPOTS; i++) {
       const s = i * 13 + seed, edge = i < rim, th = (edge ? tau * (i + 0.15 + 0.7 * fixed(s)) / rim : i * 2.39996 + fixed(s)) % tau, d = edge ? r : Math.max(0, r - 0.25) * Math.sqrt((i - rim + 0.5) / field), q = Math.floor(th / tau * n) % n;
-      if (d > Math.min(rays[q], rays[(q + 1) % n]) + 1e-6) continue;
+      if (d > Math.max(rays[q], rays[(q + 1) % n]) + 1e-6) continue;
       const px = c.x + d * Math.cos(th), pz = c.z + d * Math.sin(th), g = sample?.(px, pz, c.y), py = g?.y ?? c.y; if (this.water && this.water(px, pz) > py + 0.05) continue;
-      if (py < c.y - 0.6 || py > c.y + 1.8) continue;
+      if (py < c.y - under || py > c.y + 1.8) continue;
       const k = 4 * zone.count++; zone.spots[k] = px; zone.spots[k + 1] = py; zone.spots[k + 2] = pz; zone.spots[k + 3] = edge ? i : -1 - i;
     }
   }
-  private rays = new Float64Array(24);
+  private rays = new Float64Array(48);
   /** The stone under an enemy's patch: scorched, and `hot` (0..1) with what burns on it. */
   private scorched(zone: (typeof this.zones)[number], hot: number) {
     const n = this.axis.copy(zone.normal).normalize(), a = this.side.copy(x).projectOnPlane(n).normalize(), b = this.cross.crossVectors(n, a), r = zone.radius, center = this.center.copy(zone.pos).addScaledVector(n, 0.067);
@@ -364,7 +369,7 @@ export class Encounters {
     this.scorched(zone, 1);
     const tall = Math.min(1.05, zone.hurt * 0.95), c = zone.pos;
     for (let k = 0; k < zone.count; k++) {
-      const o = 4 * k, i = zone.spots[o + 3], edge = i >= 0, s = (edge ? i : -1 - i) * 13 + c.x * 3.1 + c.z * 7.7; if (!edge && sparse && k % 3 === 0) continue;
+      const o = 4 * k, i = zone.spots[o + 3], edge = i >= 0, s = (edge ? i : -1 - i) * 13 + c.x * 3.1 + c.z * 7.7;
       const w = 0.3 + 0.34 * fixed(s + 4); let px = zone.spots[o], pz = zone.spots[o + 2];
       if (edge) { // (in by as much of its own half width as reaches over the rim from here)
         const dx = (px - c.x) / zone.radius, dz = (pz - c.z) / zone.radius, d = Math.min(zone.radius, 0.04 + 0.47 * w * Math.abs(dx * this.right.x + dz * this.right.z) + 0.14 * fixed(s + 1)); px -= dx * d; pz -= dz * d;

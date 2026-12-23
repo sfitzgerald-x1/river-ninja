@@ -121,6 +121,9 @@ describe('the sorcerer\'s fire', () => {
     frame([hurt]); expect(count(f.spark)).toBeLessThanOrEqual(burst); // (one burst, not one a frame)
     frame([him()]); expect(ribbons()).toBe(calm); expect(count(f.heart)).toBeGreaterThan(0);
     expect(isTumbling(him({ anim: 'hurt', grounded: true }))).toBe(false); expect(isTumbling(him({ anim: 'hurt', grounded: false, hp: 0 }))).toBe(false);
+    // A light blow while he charges only sets him back: no whirl, and his fire stays; a heavy one throws him out of it.
+    const light = him({ anim: 'hurt', grounded: false, castPhase: 'charge', castT: 0.6 }); expect(isTumbling(light)).toBe(false); expect(handFlame(light)).toBe(handFlame(him({ castPhase: 'charge', castT: 0.6 }))); expect(handFlame(light)).toBeGreaterThan(0);
+    const heavy = him({ anim: 'stagger', grounded: false, castPhase: undefined }); expect(isTumbling(heavy)).toBe(true); expect(handFlame(heavy)).toBe(0);
   });
   it('killed in the air: his fire goes out, and he lands in one puff of dust', () => {
     const { scene, count, frame } = rig(), all = () => ['Ink stamps', 'Ink drops', 'Ink ribbons'].reduce((n, m) => n + (scene.getObjectByName(m) as T.InstancedMesh).count, 0);

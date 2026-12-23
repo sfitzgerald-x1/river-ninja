@@ -507,11 +507,11 @@ describe('combat variety', () => {
       const f = round(Array.from({ length: 96 }, () => 3.2)), way = (q: { x: number; z: number }) => Math.floor(((Math.atan2(q.z - point.z, q.x - point.x) + 2 * Math.PI) % (2 * Math.PI)) / (Math.PI / 12));
       expect(round().length).toBeGreaterThan(50); expect(new Set(f.map(way)).size).toBe(24); for (const q of f) expect(Math.hypot(q.x - point.x, q.z - point.z)).toBeLessThanOrEqual(3.2);
     });
-    it('lights a blocked arc exactly when the ring reaches it, not a hair before', () => {
+    it('lights a blocked arc as the ring reaches it, at most a step or so before (never a hit without a flame, the captain\'s rule on #587), and no sooner', () => {
       // Radius 8 closing over 1.6 s: 4 m at exactly 0.8 s. Wall at 4 m everywhere.
       const wall = Array.from({ length: 96 }, () => 4);
       expect(burnt(wall, 0.8).length).toBeGreaterThan(20);
-      expect(burnt(wall, 0.8 - 1e-7)).toHaveLength(0); // r = 4.0000005 m: no tolerance band
+      expect(burnt(wall, 0.8 - 0.018).length).toBeGreaterThan(20); expect(burnt(wall, 0.8 - 0.022)).toHaveLength(0); // r = 4.09 and 4.11 m: it turns over 0.1 m early
     });
   });
   it('a lit ring is flames on scorched, lit stone: no stroke, no band and no outline drawn', () => {
