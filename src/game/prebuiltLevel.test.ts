@@ -35,6 +35,8 @@ describe('prebuilt default level', () => {
     const back = parsePrebuilt(text);
     expect(back).toStrictEqual(JSON.parse(JSON.stringify(a)));
     expect(back).toEqual(a);
+    // (the King's fort, and no other, keeps its short bows in the shipped file)
+    expect(back.forts.filter((f) => f.shortBows).map((f) => f.id)).toEqual([1]);
     expect(prebuiltJson(build(1))).toBe(text);
     // the stretch record travels with it, so the crest pines (which map old coordinates by its cuts) are the build's own
     expect(STRETCH_OF.get(back)).toEqual(STRETCH_OF.get(a));
