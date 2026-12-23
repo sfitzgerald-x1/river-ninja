@@ -100,6 +100,9 @@ const stand = (pos: Vec3, alive = true, height = BODY_SIZE.player.height) => {
 const FREE = { lineOfSight: () => true, groundHeight: () => ({ y: 0 }) };
 const quiet = { emit: () => undefined };
 
+/** What a new run on a level that hides finds begins with. */
+const START = COMBAT.shurikenStart;
+
 /** `Finds` alone, with a stand-in for him and nothing in the way. */
 function touch(list: Find[], pos: Vec3, alive = true, start = 5) {
   const said: unknown[] = [];
@@ -114,7 +117,7 @@ describe('taking a find', () => {
     expect(p.player.hp()).toBe(p.player.maxHp());
     p.go(PLACES[1]);
     p.run(1);
-    expect(p.said).toEqual([['set', 5], ['findTaken', 1], ['gained', 6]]);
+    expect(p.said).toEqual([['set', START], ['findTaken', 1], ['gained', START + 1]]);
     const { said } = touch([find(1, PLACES[1])], PLACES[1]);
     expect(said).toEqual([['findTaken', { id: 1, kind: 'shuriken', pos: PLACES[1] }], ['maxShurikenUp', { shurikenMax: 6, gained: true }]]);
   });
@@ -144,12 +147,12 @@ describe('taking a find', () => {
 
   it('he has thrown two: one more fits in his hand, and only that one came back', () => {
     const p = page();
-    expect(p.hand()).toEqual([5, 5]);
+    expect(p.hand()).toEqual([START, START]);
     p.throwOne();
     p.throwOne();
-    expect(p.hand()).toEqual([3, 5]);
+    expect(p.hand()).toEqual([START - 2, START]);
     p.go(PLACES[1]);
-    expect(p.hand()).toEqual([4, 6]);
+    expect(p.hand()).toEqual([START - 1, START + 1]);
   });
 
   it('a level without finds: `step` emits nothing', () => {
@@ -174,9 +177,9 @@ describe('never through a wall or a floor', () => {
     const p = page(null, makeLevel([find(1, PLACES[1])], { solids: [solid(box3(10.3, 0, -2, 10.4, 3, 2))] }));
     p.go(v(10.8, 0));
     p.run(0.5);
-    expect([p.said, p.finds.takenIds()]).toEqual([[['set', 5]], []]);
+    expect([p.said, p.finds.takenIds()]).toEqual([[['set', START]], []]);
     p.go(v(9.2, 0));
-    expect(p.said).toEqual([['set', 5], ['findTaken', 1], ['gained', 6]]);
+    expect(p.said).toEqual([['set', START], ['findTaken', 1], ['gained', START + 1]]);
   });
 
   it('on a deck over his head: nothing, also crouched under a low one; on the deck: his', () => {
@@ -236,10 +239,11 @@ describe('it is his for the rest of the run', () => {
     p.go(PLACES[1]);
     p.throwOne();
     p.die(PLACES[1]); // (he comes back on the very spot)
-    expect(p.hand()).toEqual([6, 6]);
+    const now = START + 1;
+    expect(p.hand()).toEqual([now, now]);
     p.run(2);
-    expect(p.said).toEqual([['set', 5], ['findTaken', 1], ['gained', 6], ['set', 6]]);
-    expect([p.finds.takenIds(), p.hand()]).toEqual([[1], [6, 6]]);
+    expect(p.said).toEqual([['set', START], ['findTaken', 1], ['gained', now], ['set', now]]);
+    expect([p.finds.takenIds(), p.hand()]).toEqual([[1], [now, now]]);
   });
 
   it('a reload in the step after it: the same maximum, and the level no longer holds it', () => {
@@ -247,9 +251,10 @@ describe('it is his for the rest of the run', () => {
     expect(p.disk()).toBeNull();
     p.go(PLACES[1]); // (one step)
     const q = page(p.disk());
-    expect([ids(q.level), q.finds.max, q.hand()]).toEqual([[2, 3, 4], 6, [6, 6]]);
+    const now = START + 1;
+    expect([ids(q.level), q.finds.max, q.hand()]).toEqual([[2, 3, 4], now, [now, now]]);
     q.go(PLACES[1]);
-    expect(q.said).toEqual([['set', 6]]);
+    expect(q.said).toEqual([['set', now]]);
   });
 
   it('an old save, with neither field: 5; the first two finds make it 6 and 7, the others fill his hand; never 8, and "one more" twice', () => {
@@ -286,9 +291,9 @@ describe('it is his for the rest of the run', () => {
   it('a new run: no finds, everything in its place, and it writes down what it began with', () => {
     page(save({ finds: [1, 2, 3, 4], startShurikens: 3 }));
     const p = page();
-    expect([ids(p.level), p.finds.takenIds(), p.hand()]).toEqual([[1, 2, 3, 4], [], [COMBAT.shurikenMax, COMBAT.shurikenMax]]);
+    expect([ids(p.level), p.finds.takenIds(), p.hand()]).toEqual([[1, 2, 3, 4], [], [START, START]]);
     const s = parseSave(p.snapshot(), KEY)!;
-    expect([s.finds, s.startShurikens]).toEqual([undefined, COMBAT.shurikenMax]);
+    expect([s.finds, s.startShurikens]).toEqual([undefined, START]);
   });
 });
 
@@ -306,8 +311,9 @@ describe('the save', () => {
     }
   });
 
-  it('a save that does not say what he began with: the old 5 where the level hides finds, else what every run begins with', () => {
-    expect([Finds.of({}, {}, 1).start, Finds.of({}, {}, 0).start]).toEqual([OLD_RUN_SHURIKENS, COMBAT.shurikenMax]);
+  it('what a run begins with: 3 where the level hides finds; 5 where it hides none, and in a save that does not say', () => {
+    expect([Finds.of({}, null, 1).start, Finds.of({}, null, 0).start]).toEqual([3, 5]);
+    expect([Finds.of({}, {}, 1).start, Finds.of({}, {}, 0).start]).toEqual([5, 5]);
   });
 
   it('whatever it says, never above the ceiling; an id twice counts once', () => {
