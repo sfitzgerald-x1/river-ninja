@@ -855,6 +855,7 @@ export class WandererActor implements EnemyActor {
     // either, as with every attack he takes back: braced and wary until he strikes again; no leap, he may have to set off after him)
     if (this.unseenDraw && this.running()) {
       this.dropAttack();
+      if (!this.wary) this.hiddenRow = 0; // (running is not hiding him)
       this.wary = true;
       this.braced = W.guard.bracedMax;
     }
@@ -1405,7 +1406,7 @@ export class WandererActor implements EnemyActor {
   }
   /** THE WARNING IS HIS SWORD: every point of it (view.cue) is on the player's screen. A rail across his hip hides the scabbard's
    *  light while feet, chest and head are clear. Only in a tell: before it the sword is not in that pose. */
-  private cueInView(ctx: SimContext, a: 'draw' | 'cut'): boolean {
+  private cueInView(ctx: SimContext, a: 'draw' | 'cut', onlyCovered = a === 'cut'): boolean {
     const c = this.lens(ctx);
     if (!c) return false;
     const f = forwardFromYaw(this.yaw);
@@ -1430,7 +1431,7 @@ export class WandererActor implements EnemyActor {
       }
       // (the cut: his figure must be in the picture, see watchTell, and the hilt not COVERED. Close up on an upright phone it swings a hand's
       // breadth past the edge of the picture beside him: asked for there, he took back every cut)
-      if (a === 'cut' ? !ctx.physics.lineOfSight(c.eye, { x, y, z }) : !this.shows(ctx, c, { x, y, z })) return false;
+      if (onlyCovered ? !ctx.physics.lineOfSight(c.eye, { x, y, z }) : !this.shows(ctx, c, { x, y, z })) return false;
     }
     return true;
   }
@@ -1849,7 +1850,7 @@ export class WandererActor implements EnemyActor {
     this.once = new HitOnce();
     this.prog = null;
     this.locked = false;
-    this.viewed = 0;
+    this.viewed = this.figureT = this.coverT = 0;
     this.startSeen = true;
     this.struck = false;
     // (nothing but `guard` reads it: a WARY cut is the same cut, only a light blow into its warning glances off)
@@ -1870,6 +1871,26 @@ export class WandererActor implements EnemyActor {
   private strikeTimes(a: 'draw' | 'cut', t0: number): number[] {
     return a === 'cut' ? [t0] : [t0 + 0.2, t0 + 0.4];
   }
+  /** Is his warning there to see on this very step? His arrow stands, or he is in the picture (chest and head: at the launch a foot past its edge
+   *  does not matter) and nothing COVERS him or his sword. Less than `watchTell` asks, or a watched duel would change. */
+  private warnedNow(ctx: SimContext, a: 'draw' | 'cut'): boolean {
+    const figure = this.wholeInView(ctx, false, false) && this.cueInView(ctx, a, true);
+    if (figure) this.figureT += ctx.dt;
+    return figure || this.struckAt(ctx) || (this.offPicture(ctx) && this.markSure(ctx));
+  }
+  /** In this tell: s his figure and his sword were in the picture; s, up to this step, that nothing of the warning was to be seen. */
+  private figureT = 0;
+  private coverT = 0;
+  /** Warnings he took back one after the other because they were hidden (only while WARY: a strike ends that). */
+  private hiddenRow = 0;
+  /** May he strike on this step, by what the player has had of the warning? */
+  private wasTold(a: 'draw' | 'cut'): boolean {
+    const before = this.actionT - this.coverT;
+    if (!this.signSeen(a)) return false;
+    if (this.coverT <= W.view.brief + 1e-6 || this.figureT >= W.view.figure * before - 1e-6) return true;
+    // (who has hidden him at the launch twice running does so on purpose, and has seen what is coming)
+    return this.wary && this.hiddenRow >= W.view.row && this.viewed >= W.view.figure * before - 1e-6;
+  }
   /** One step of a tell. It counts if the warning is SEEN (his figure and his sword). It counts too if he is OUT OF THE PICTURE with
    *  his arrow up, for a player who saw it begin or a draw begun unseen: that one is his to watch or not. HIDDEN (in the picture, but covered or cut
    *  off by its edge) it does not count: there is no arrow then. */
@@ -1878,6 +1899,7 @@ export class WandererActor implements EnemyActor {
     const seen = ((a === 'draw' ? this.inView : this.wholeInView(ctx, false, false)) && this.cueInView(ctx, a)) || this.struckAt(ctx);
     if (!seen && this.actionT <= W.view.start + 1e-9) this.startSeen = false;
     if (seen || this.carried(ctx)) this.viewed += ctx.dt;
+    this.coverT = this.warnedNow(ctx, a) ? 0 : this.coverT + ctx.dt;
   }
   /** WHO IS STRIKING AT HIM IS NOT SURPRISED BY HIM (the lead's rule): while a stroke of the player's own that is aimed at him runs, from
    *  its start to the end of its recovery, his warning counts, seen or not. It began in view, and the player answered it. Aimed: he
@@ -1895,11 +1917,12 @@ export class WandererActor implements EnemyActor {
   private signSeen(a: 'draw' | 'cut'): boolean {
     return this.viewed >= W.view[a] - 1e-6;
   }
-  /** The tell has run its time: does he strike on this step? If too little of it counted he HOLDS it, line and feet still, until it
-   *  is enough; after view.hold s of that he takes the attack back. */
+  /** The tell has run its time: does he strike on this step? NO SLASH IS LAUNCHED UNLESS ITS WARNING IS THERE TO SEE ON THIS VERY STEP, the blade
+   *  or the arrow (the captain), and enough of it was. Else he HOLDS it, line and feet still, until both are so; after view.hold s of that he
+   *  takes the attack back. */
   private strikesNow(ctx: SimContext, a: 'draw' | 'cut'): boolean {
     const held = this.actionT - ctx.dt >= this.actionLen - 1e-9; // (not the tell's own last step)
-    if (this.signSeen(a) && (!held || this.rebook(ctx, a))) {
+    if (this.wasTold(a) && (!held || this.rebook(ctx, a))) {
       this.wary = false;
       return true;
     }
@@ -1911,6 +1934,7 @@ export class WandererActor implements EnemyActor {
   private takeBack(ctx: SimContext): void {
     this.dropAttack();
     this.decideIn = 0.3;
+    this.hiddenRow = this.wary ? this.hiddenRow + 1 : 1;
     this.wary = true;
     this.braced = W.guard.bracedMax; // (until he strikes again: see `update`. The same moment is never his twice, for a heavy either)
     if (ctx.player?.alive()) this.startLeap(ctx, ctx.player.pos);

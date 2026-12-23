@@ -36,6 +36,13 @@ export const WANDERER = {
     draw: 0.75,
     cut: 0.45,
     hold: 0.4,
+    // covered as the launch is due (a trunk crosses the camera): it holds him back only if it lasted longer than `brief` s and his FIGURE was in
+    // the picture for less than `figure` of the warning before it
+    brief: 2 / 60,
+    figure: 0.95,
+    // hidden from the player at `row` launches one after the other: from then on the end of a warning may be hidden, if all before it was seen or
+    // marked at the edge (and that for `draw` or `cut` s, as ever)
+    row: 2,
     // once the warning has been in view for its whole first `start` s, time he is out of the picture counts too: the HUD's arrow is up
     start: 0.15,
     // that arrow is certain only while at most this many OTHER enemies can have one: the HUD paints four at most (MAX_MARKS,
