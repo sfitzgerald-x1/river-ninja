@@ -111,6 +111,20 @@ describe('stars from afar', () => {
     expect(near.he.view().guard).not.toBe('deflect');
   });
 
+  it('the very first star lands on him, aware of the player or not, and costs him health (the shared rule once met a method of his by the name of its own optional question)', () => {
+    for (const z of [6, 14, 30]) {
+      const s = stage(at(0, 0, z), 0), hp = s.he.hp();
+      s.step();
+      expect(s.star(), `from ${z} m`).toMatchObject({ applied: true, damage: 8 });
+      expect(s.he.hp()).toBe(hp - 8);
+    }
+    const w = setup([spawn(900, at(0, 0, 0), Math.PI, {}, 'lieutenant')], at(0, 0, 14), field(), 0, { check: false }), he = w.bandits()[0], hp = he.hp();
+    w.step();
+    expect(he.awareness()).toBe('unaware');
+    expect(deliverHit(w.ctx(), he, { ...makeHit(w.player, he, { kind: 'shuriken', damage: 8, knockback: 2.5 }), thrownFrom: at(0, 1.4, 14) } as never).applied).toBe(true);
+    expect(he.hp()).toBeLessThan(hp);
+  });
+
   it('nobody is killed by stars alone: 32 health, then they glance off his guard, until the player\'s sword has cut him; a blow of his on the player frees nothing', () => {
     for (const by of ['nothing', 'his blow', 'the sword', 'whole again'] as const) {
       const q = at(0, 0, 14), s = stage(q, 1);

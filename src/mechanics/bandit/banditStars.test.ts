@@ -11,7 +11,9 @@ import { throwShuriken } from '../shared/enemy';
 import { onStarGuard, STAR_RULE_OFF, underStarRule } from '../shared/starGuard';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, COMBAT, STAR } from '../shared/tuning';
-import { BANDIT_AI, type BanditActor } from './bandit';
+import { BANDIT_AI, BanditActor } from './bandit';
+import { BanditKing } from './king';
+import { LieutenantActor } from './lieutenant';
 import { alertOn, at, flatLevel, setup, setupReal, solid, spawn, zone } from './testkit';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -56,6 +58,14 @@ function foe(id: number, p: Vec3, level: Level = flatLevel(), pos: Vec3 = at(0, 
 }
 const tells = (w: W, b: BanditActor) => w.events('enemyTelegraph', (e) => e.enemyId === b.id);
 const blows = (w: W, b: BanditActor) => w.events('swipe', (e) => e.ownerId === b.id);
+
+describe('the shared rule\'s optional question', () => {
+  // (`turnsStar`, shared/enemy.ts, asked before anything else: a yes means that no star ever lands. The lieutenant once had a method of his own by that name. The types refuse a
+  //  private one; this row is for a public one that happens to fit)
+  it('no class of the bandits\' answers `turnsStar`', () => {
+    for (const c of [BanditActor, LieutenantActor, BanditKing]) expect('turnsStar' in c.prototype, c.name).toBe(false);
+  });
+});
 
 describe('the bandit and the stars of the player', () => {
   for (const d of [10, 20, 30])

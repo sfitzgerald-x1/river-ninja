@@ -279,6 +279,50 @@ it('a leaf that shuts right across the way of a bolt: on the next step only the 
   expect(ends[0].time - shut).toBeLessThan(tell.p.dangerStart as number);
 });
 
+// (Sol's case: 6 of 480 spared on a stair. The streak begins half a body sooner, there on the step below, and the bolt's height was counted from that step)
+it('up a stair a place keeps its word too, above all where a streak begins: who stands on it is harmed', { timeout: 300_000 }, () => {
+  for (const rise of [0.15, 0.3]) {
+    const r = { n: 0, spared: [] as string[] };
+    const level = flat({ solids: Array.from({ length: 12 }, (_, k) => solid(box3(-40, 0, k === 11 ? -40 : -7 - k, 40, rise * (k + 1), -6 - k))) });
+    const rng = new Rng(80);
+    for (let k = 0; r.n < 4 * TRIES && k < 12 * TRIES; k++) {
+      const z = -8 - rng.next() * 6;
+      const w = arena([spawn(HIM, at(0, 0, 0), Math.PI)], at((rng.next() - 0.5) * 4, 0, z), { level, yaw: 0, maxHp: 500 });
+      w.player.pos.y = w.sim.physics.groundHeight(w.player.pos.x, z, 10).y;
+      w.step();
+      w.alertAll();
+      const s = w.sorcerers[0];
+      if (!w.run(20, () => facing(w), () => s.stats.casts.fan === 1)) continue;
+      const t = discs(w)[k % 3];
+      const q = t?.p.places as number[] | undefined;
+      if (!q || !t.p.b) continue;
+      const [a, b] = [centre(t), t.p.b as Vec3];
+      const l = distXZ(a, b);
+      const along = (i: number) => ((q[i] - b.x) * (a.x - b.x) + (q[i + 2] - b.z) * (a.z - b.z)) / l;
+      // every other one within the first metre of the streak, the others anywhere
+      const of = Array.from({ length: q.length / 3 }, (_, i) => 3 * i).filter((i) => k % 2 === 0 || along(i) < 1);
+      const i = of[Math.floor(rng.next() * of.length)];
+      if (i === undefined) continue;
+      const p = { x: q[i], y: q[i + 1], z: q[i + 2] };
+      Object.assign(w.player.pos, p);
+      Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+      let harmed = false;
+      w.sim.events.on('hit', (e) => void (e.targetId === w.player.id && e.attackerId === HIM && (harmed = true)));
+      w.run(3, () => facing(w), () => harmed);
+      r.n++;
+      if (!harmed) {
+        const e = w.player.pos;
+        let [d, y] = [Infinity, 0];
+        for (let j = 0; j < q.length; j += 3) if (Math.abs(q[j + 1] - e.y) < 0.35 && Math.hypot(q[j] - e.x, q[j + 2] - e.z) < d) [d, y] = [Math.hypot(q[j] - e.x, q[j + 2] - e.z), q[j + 1]];
+        r.spared.push(`${along(i).toFixed(2)} of ${l.toFixed(2)} m along, ${(1 + (p.z % 1)).toFixed(2)} m before the next step; he ended ${Math.hypot(e.x - p.x, e.z - p.z).toFixed(2)} m from it, ${(e.y - p.y).toFixed(2)} m higher, ${(1 + (e.z % 1)).toFixed(2)} m before the next step, ${d.toFixed(2)} m from the nearest place on his floor (${(y - e.y).toFixed(2)})`);
+      }
+    }
+    console.log(`[stair] steps of ${rise} m: ${r.n} stood at a place, spared ${r.spared.length}${r.spared.length ? ': ' + r.spared.slice(0, 10).join('; ') : ''}`);
+    expect.soft(r.n).toBeGreaterThan(3 * TRIES);
+    expect.soft(r.spared.length).toBeLessThanOrEqual(0.005 * r.n);
+  }
+});
+
 it('the places of a mark are the same whether every river of the level is asked or only those near it', () => {
   const bend = (): Level => flat({
     height: (x, z) => (Math.abs(z - 6 * Math.sin(x / 9)) < 4 ? -0.9 : 0),

@@ -6,9 +6,10 @@ import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { dist3, distXZ, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
-import { fewer, harms, MARK, placesOf, type Mark } from './mark';
+import { fewer, harms, MARK, placesOf, riversNear, type Mark } from './mark';
 import { nextTellId } from '../boss/groundTells';
 import { flightPath, solveShot } from '../archer';
+import { waterAtNear } from '../shared/water';
 import { hazardAt } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken, type EnemyDeps } from '../shared/enemy';
@@ -227,7 +228,7 @@ interface Way {
   /** THE SLANT: a bolt does not fall from above, it comes in flat, and touches who stands under its last metres before it is down. The last
    *  stretch on which it flies low enough for that, a standing body and its own radius over the ground (or over the surface, for one who swims):
    *  where it begins, where it ends (on the ground under it), and when it is there. null: it flies over the head of anybody who stands. */
-  low: { from: Vec3; to: Vec3; after: number } | null;
+  low: { from: Vec3; to: Vec3; after: number; /** its real way from over `from` on */ flown: Vec3[] } | null;
   /** its way, step by step, to `at` */
   path: Vec3[];
 }
@@ -236,12 +237,13 @@ interface Way {
  *  flown 0 s after the throw. */
 function wayOf(ctx: SimContext, from: Vec3, vel: Vec3): Way {
   const path = flightPath(from, vel, BOLT.life, BOLT);
+  const near = riversNear(ctx.physics, path[0], path[path.length - 1], 0.5); // (seen from above its way is a straight line)
   let end = path.length - 1;
   let way: Omit<Way, 'low' | 'path'> = { at: { ...path[end] }, after: (end - 1) * FIXED_DT, surface: null, down: false };
   for (let i = 1; i < path.length && !way.down; i++) {
     const [a, b] = [path[i - 1], path[i]];
     const h = ctx.physics.raycast(a, b);
-    const w = ctx.physics.waterAt(b.x, b.z);
+    const w = waterAtNear(ctx.physics, b.x, b.z, near);
     const after = (i - 1) * FIXED_DT;
     if (w && w.depth > FIRE.waterDepth && b.y <= w.surfaceY && a.y > w.surfaceY) {
       const t = (a.y - w.surfaceY) / (a.y - b.y);
@@ -251,7 +253,7 @@ function wayOf(ctx: SimContext, from: Vec3, vel: Vec3): Way {
     if (way.down) end = i;
   }
   const under = (p: Vec3): Vec3 | null => {
-    const w = ctx.physics.waterAt(p.x, p.z);
+    const w = waterAtNear(ctx.physics, p.x, p.z, near);
     const y = Math.max(ctx.physics.groundHeight(p.x, p.z, p.y).y, w ? w.surfaceY - MOVE.shallowDepth : -Infinity);
     return p.y - y <= REACHES ? { x: p.x, y: w ? Math.max(y, w.surfaceY) : y, z: p.z } : null;
   };
@@ -259,7 +261,7 @@ function wayOf(ctx: SimContext, from: Vec3, vel: Vec3): Way {
   let first = 0;
   for (let i = end - 1; i >= 0; i--) {
     const g = under(path[i]);
-    if (g) (low = low ? { ...low, from: g } : { from: g, to: g, after: i * FIXED_DT }), (first = i);
+    if (g) (low = low ? { ...low, from: g } : { from: g, to: g, after: i * FIXED_DT, flown: [] }), (first = i);
     else if (low) break;
   }
   // (it meets a body before its middle is over his feet: the flames begin half a body sooner, on the same floor; with the 0.25 m of `body` that is all)
@@ -271,9 +273,10 @@ function wayOf(ctx: SimContext, from: Vec3, vel: Vec3): Way {
     const t = i < first ? Math.min(1, (BODY_SIZE.player.radius - off(i + 1)) / (off(i) - off(i + 1) || 1)) : 0;
     const n = path[Math.min(i + 1, first)];
     const c = { x: n.x + (path[i].x - n.x) * t, y: n.y + (path[i].y - n.y) * t, z: n.z + (path[i].z - n.z) * t };
-    const w = ctx.physics.waterAt(c.x, c.z);
+    const w = waterAtNear(ctx.physics, c.x, c.z, near);
     const y = Math.max(ctx.physics.groundHeight(c.x, c.z, c.y).y, w?.surfaceY ?? -Infinity);
-    if (Math.abs(y - low.from.y) < MARK.ledge) low = { ...low, from: { x: c.x, y, z: c.z } };
+    low.flown = [...path.slice(first, end), way.at];
+    if (Math.abs(y - low.from.y) < MARK.ledge) low = { ...low, from: { x: c.x, y, z: c.z }, flown: [c, ...path.slice(Math.min(i + 1, first), end), way.at] };
   }
   return { ...way, low, path: [...path.slice(0, end), way.at] };
 }
@@ -464,7 +467,7 @@ export class Fire {
     const centre = fire ?? floor ?? (l.surface !== null ? l.at : past ? l.low!.to : { ...l.at, y: ctx.physics.groundHeight(l.at.x, l.at.z, l.at.y).y });
     const after = past ? l.low!.after : l.after;
     const streak = l.low !== null && distXZ(l.low.from, centre) > P.touch / 2;
-    const mark: Mark = { a: centre, radius: fire ? P.radius : P.wide, ...(streak ? { b: l.low!.from, halfWidth: P.wide } : {}), since: ctx.time, places: [] };
+    const mark: Mark = { a: centre, radius: fire ? P.radius : P.wide, ...(streak ? { b: l.low!.from, halfWidth: P.wide, flown: l.low!.flown } : {}), since: ctx.time, places: [] };
     mark.places = placesOf(ctx.physics, mark);
     if (!mark.places.length) return;
     const tellId = nextTellId(ctx, this.ownerId);
