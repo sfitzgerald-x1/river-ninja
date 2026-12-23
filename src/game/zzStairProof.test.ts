@@ -76,7 +76,7 @@ describe('the watchtower camp in the sakura maze', () => {
   it('SIX', () => {
     // the work itself, countable on any machine: units of the shared step budget (GRID.stepWork 100), new cells (1 each), the planner's own ms
     let units = 0, cells = 0, plan = 0; const P = GroundPlanner.prototype as any, spend0 = P.spend, path0 = P.path;
-    P.spend = function (u: number) { const ok = spend0.call(this, u); if (ok) { units += u; if (u === 1) cells++; } return ok; };
+    P.spend = function (u: number, cell?: boolean) { const ok = spend0.call(this, u, cell); if (ok) { units += u; if (u === 1) cells++; } return ok; };
     P.path = function (...a: any[]) { const t0 = performance.now(); try { return path0.apply(this, a); } finally { plan += performance.now() - t0; } };
     const base = level.spawns.enemies.find((e) => e.id === 2508)!, [cx, cz] = S.clearings.hollow;
     for (let n = 0; n < 10; n++) {
@@ -96,6 +96,8 @@ describe('the watchtower camp in the sakura maze', () => {
       const away = ground(mid.x + 70, mid.z); away.y += 0.01; for (let k = 0; k < 90 * 60; k++) go(away, false, 'home');
       const home = ms.filter((m, i) => Math.hypot(m.pos.x - list[i].pos.x, m.pos.z - list[i].pos.z) < 1).length, top = [...per].sort((a, b) => b.ms - a.ms);
       ms.forEach((m, i) => { const d = Math.hypot(m.pos.x - list[i].pos.x, m.pos.z - list[i].pos.z); if (d >= 1) console.log(`[six]   ${m.id} ${d.toFixed(1)} m from its post (${list[i].pos.x.toFixed(1)}, ${list[i].pos.z.toFixed(1)}) at (${m.pos.x.toFixed(2)}, ${m.pos.y.toFixed(2)}, ${m.pos.z.toFixed(2)}) seated ${m.seated} ${m.awareness()} home ${JSON.stringify(m.home && { stage: m.home.stage, none: m.home.none, i: m.home.way?.i })}`); });
+      { const q = per as any[], most = q.reduce((a, b) => (b.cells > a.cells ? b : a)), med = [...idle].sort((a, b) => a - b)[idle.length >> 1], first = q.find((r) => r.cells > 0), bad = q.filter((r) => r.ms > 8 && idle[r.n] <= 2 * med);
+        console.log(`[six] LIMITS run ${n}: most new cells in a step ${most.cells} | steps over 3 ms: ${q.filter((r) => r.ms > 3).length} of ${q.length} | first question ${first ? first.ms.toFixed(1) : '-'} ms | fixed work median ${med.toFixed(2)} ms | over 8 ms with the fixed work at its usual speed: ${bad.length ? bad.map((r) => `${r.ms.toFixed(1)} ms at ${r.t.toFixed(1)} s (planner ${r.plan.toFixed(1)} ms, ${r.cells} cells, fixed work ${idle[r.n].toFixed(2)})`).join(', ') : 'none'}`); }
       console.log(`[six] run ${n}: ${ms.length} awake, ever up ${up.size}, home ${home} | worst steps ${top.slice(0, 8).map((q: any) => `${q.ms.toFixed(1)} ms at ${q.t.toFixed(1)} s (${q.who}; planner ${q.plan.toFixed(1)} ms, ${q.units.toFixed(0)} units, ${q.cells} cells; fixed work after it ${idle[q.n].toFixed(2)})`).join(', ')} | most units in a step ${Math.max(...per.map((q: any) => q.units)).toFixed(0)}, most cells ${Math.max(...per.map((q: any) => q.cells))} | steps over 3 ms ${per.filter((q) => q.ms > 3).length} of ${per.length} | the same fixed work every step: median ${[...idle].sort((a, b) => a - b)[idle.length >> 1].toFixed(2)} ms, worst ${Math.max(...idle).toFixed(2)} ms`);
     }
     P.spend = spend0; P.path = path0;
