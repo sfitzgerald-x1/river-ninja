@@ -1233,18 +1233,45 @@ describe('whoever is alive and can walk back into the court holds its gate', () 
     }
   });
 
-  it('beyond the searched ground he simply counts, standing still and with walls between', () => {
-    const r = alone(walled(), { x: 10 + WALK_M + 20, y: 0, z: 0 });
+  /** One of whom nobody knows a way back holds the gate until the watchdog has called him and he has not come. */
+  const untilTheWatchdog = (r: ReturnType<typeof alone>) => {
+    r.run(STALL_ALERT_S + STALL_OPEN_S - 0.5);
+    expect([r.shut(), r.warnings]).toEqual([true, []]);
+    r.run(LIFT_CLEAR_S + 1);
+    expect(r.shut()).toBe(false);
+  };
+
+  it('beyond the searched ground, standing still with walls between: he does not hold it for ever', () => {
+    untilTheWatchdog(alone(walled(), { x: 10 + WALK_M + 20, y: 0, z: 0 }));
+  });
+
+  it('beyond it, and back on known ground when he is called: he holds it for good', () => {
+    const r = alone(level(), { x: 10 + WALK_M + 20, y: 0, z: 0 });
+    r.run(STALL_ALERT_S + 10);
+    r.b.pos = { x: 20, y: 0, z: 0 };
     r.run(200);
     expect([r.shut(), r.warnings]).toEqual([true, []]);
+  });
+
+  it('cut off, then with a way back, then cut off again: his 30 s begin at zero', () => {
+    const lv = level();
+    lv.terrain = terrainFromFn(-100, -100, 1, 201, 201, (x) => (x > 14 ? -3 : 0));
+    const ledge = { x: 20, y: -3, z: 0 }; // (3 m down, no way up)
+    const r = alone(lv, ledge);
+    r.run(10);
+    r.b.pos = { x: -43, y: 0, z: -43 };
+    r.run(15);
+    r.b.pos = { ...ledge };
+    r.run(AWAY_S - 0.1);
+    expect([r.shut(), r.warnings]).toEqual([true, []]);
+    r.run(LIFT_CLEAR_S + 0.3);
+    expect(r.shut()).toBe(false);
   });
 
   it('the same beside a far keeper\u2019s post: the ground searched for the keeper tells nothing of a way into this court', () => {
     const lv = walled([MAIN, { id: 9, bar: [box3(74, 0, 10, 76, 4, 10.5)], court: box3(65, -0.5, -10, 85, 3, 10), groups: [41], keepers: true }]);
     lv.spawns.enemies.find((e) => e.id === 103)!.pos = { x: 75, y: 0, z: 0 };
-    const r = alone(lv, { x: 10 + WALK_M + 20, y: 0, z: 0 });
-    r.run(200);
-    expect([r.shut(), r.warnings]).toEqual([true, []]);
+    untilTheWatchdog(alone(lv, { x: 10 + WALK_M + 20, y: 0, z: 0 }));
   });
 
   it('in and out of the doorway of a gate that has lifted, only announcing attacks: no other gate that counts him lifts while he lives', () => {
