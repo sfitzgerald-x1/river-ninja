@@ -162,7 +162,9 @@ export const BANDIT_AI = {
   cutOffNear: 8, // m round the place where he found no way home: cut off still
   // STARS (shared/starGuard.ts): the ORDINARY bandits have taken the rule (the user has tried it: "Feels right, carry on"); the lieutenant has it anyway
   starRule: true as boolean,
-  starRuleKingsMen: true as boolean, // …a Bandit King's men too? false = in his fort they take stars as they did when the user approved his fight
+  // …a Bandit King's men too? NO, BY THE LEAD'S BAR: with it a decent player who throws won 64 of 120 instead of 73 (at most 6 fewer; 160 fights on the journey's fort, 91bf5312). In his
+  // fort they take stars as they did when the user approved his fight
+  starRuleKingsMen: false as boolean,
   // …and his ways of evading one
   duckTime: 0.35, // s, thrown from afar: he ducks and comes on
   slipTime: 0.3, // s, thrown from near by: he slips it where he stands…
