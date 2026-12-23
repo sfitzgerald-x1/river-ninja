@@ -14,6 +14,8 @@ const soot = new T.Color('#240f17'), steam = new T.Color('#e9e4da');
 
 /** Water deeper than this (m) puts the Empress's fire out (`empress.ts`: no fire damage there). */
 const WET_VETO = 0.05;
+/** Her fire lies on ground from this far below its own base to this far above it (m; `lowFire` in empress.ts): nothing off that slab burns. */
+const SLAB_BELOW = 0.6, SLAB_ABOVE = 1.8;
 /** Seconds a dropped warning (its cast broken in its windup: it never lights) takes to fade out, harmless. */
 export const WARN_FADE = 0.3;
 /** Seconds an armed tell is drawn lit at the least (her lane's tell ends the instant it lights). */
@@ -30,8 +32,9 @@ const huesOf = (f: Flame): typeof WARM => ({ spark: f.small, glow: f.spark, haze
 /** A fixed hash in [0, 1) (no allocation, no Rng). */
 const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const up = new T.Vector3(0, 1, 0);
-const WET_CELLS = 128;
-const maxEdges = 48, radialSteps = 8, quarterCap = 5;
+const maxEdges = 48, radialSteps = 16, quarterCap = 5;
+/** The most samples along a lane, and those across it. */
+const GRID_U = 97, GRID_V = 9;
 // A straight chord's midpoint sits inside its circle. Centre each brush on the actual damage radius.
 const radialCorrection = 1 / Math.cos(Math.PI / maxEdges);
 type GroundTell = GameEvents['groundTell'];
@@ -83,7 +86,7 @@ export class FireTell {
   private deep = new Uint8Array(maxEdges);
   private points = vectors(maxEdges);
   private normals = vectors(maxEdges);
-  private diameter = 0;
+  private diameter = 0; /** How far out a ring's ground is sampled: to the outer edge of its band (m). */ private wide = 1;
   private radius = 0;
   // The boundary as pieces in angular order, split where the wall limit changes: piece j covers
   // t ∈ [t0, t1] of edge `edge` and is live while the ring's radius <= limit. Built at release;
@@ -120,12 +123,33 @@ export class FireTell {
   private laneHalf = 0; private laneSteps = 0;
   // A flat-ended line's two end planes (XZ): its ends, its direction and length. Every stamp that could paint past
   // one is clipped to it per pixel, so nothing lies beyond either end.
-  /** Whether deep water crosses a lane, and where (along it, at its two edges and its middle). */
-  private channels = false; private wetCells = new Uint8Array(3 * (WET_CELLS + 1));
-  private drowned(x: number, z: number) {
-    if (!this.channels) return false;
-    const dx = x - this.endA.x, dz = z - this.endA.z, u = Math.min(1, Math.max(0, (dx * this.lineDir.x + dz * this.lineDir.z) / this.lineLength)), off = (dz * this.lineDir.x - dx * this.lineDir.z) / this.laneHalf;
-    return this.wetCells[3 * Math.round(u * WET_CELLS) + Math.min(2, Math.max(0, Math.round(off) + 1))] === 1;
+  // THE GROUND IT STANDS ON, sampled once as the warning starts (a lane again if a wall has clipped it as it lights): a lane as a grid, a ring
+  // along its spokes. Every flame takes its own height from here, and whether that spot burns at all.
+  private sampler?: GroundSampler; private surface?: (x: number, z: number) => number; private clearTo?: (from: Vec3, to: Vec3) => number;
+  private baseY = 0; private laneY = new Float32Array(GRID_U * GRID_V); private laneCode = new Uint8Array(GRID_U * GRID_V); private gridSteps = 1; private gridLen = 1; private gridFrom = 0;
+  /** What the last `probe` or `floor` found: the height it would stand at, and (after a probe) the normal there. */
+  private fy = 0; private fn = new T.Vector3(0, 1, 0);
+  /** This very spot: 0 it burns; 2 deep water; 3 off her fire's slab. (The Shogun's fire knows neither limit.) */
+  private probe(x: number, z: number) {
+    const g = this.sampler?.(x, z, this.baseY), ground = g?.y ?? this.baseY, s = this.surface ? this.surface(x, z) : NaN, wet = s > ground;
+    this.fy = wet ? s : ground; this.fn.copy(wet ? up : g?.normal ?? up);
+    return this.flatEnds ? 0 : s - ground > WET_VETO ? 2 : ground < this.baseY - SLAB_BELOW || ground > this.baseY + SLAB_ABOVE ? 3 : 0;
+  }
+  /** Whether it burns at this spot; its height into `fy`. Between samples that agree it is the plane through them; where they do not (a bank, a
+   *  step, a kerb) the spot itself is asked. */
+  private floor(x: number, z: number) {
+    let h00: number, h10: number, h01: number, h11: number, c0: number, same: boolean, wet: boolean, fu: number, fv: number, du: number, dv: number;
+    if (this.diameter) {
+      const dx = x - this.centre.x, dz = z - this.centre.z, r = Math.hypot(dx, dz), wedge = Math.PI * 2 / this.edges, turn = (Math.atan2(dz, dx) + Math.PI * 2) % (Math.PI * 2) / wedge, f = Math.min(r / this.wide, 1) * radialSteps;
+      const e = Math.floor(turn) % this.edges, n = (e + 1) % this.edges, i = Math.min(radialSteps - 1, Math.floor(f)), a = e * (radialSteps + 1) + i, b = n * (radialSteps + 1) + i, y = this.profiles, c = this.wetSteps;
+      fu = f - i; fv = turn - Math.floor(turn); du = this.wide / radialSteps; dv = Math.max(0.05, r * wedge); h00 = y[4 * a]; h10 = y[4 * a + 4]; h01 = y[4 * b]; h11 = y[4 * b + 4]; c0 = c[a]; same = c0 === c[a + 1] && c0 === c[b] && c0 === c[b + 1]; wet = c0 === 2 || c[a + 1] === 2 || c[b] === 2 || c[b + 1] === 2;
+    } else {
+      const dx = x - this.endA.x, dz = z - this.endA.z, u = T.MathUtils.clamp((dx * this.lineDir.x + dz * this.lineDir.z - this.gridFrom) / this.gridLen, 0, 1) * this.gridSteps, v = T.MathUtils.clamp((dz * this.lineDir.x - dx * this.lineDir.z) / this.laneHalf * 0.5 + 0.5, 0, 1) * (GRID_V - 1);
+      const i = Math.min(this.gridSteps - 1, Math.floor(u)), j = Math.min(GRID_V - 2, Math.floor(v)), a = i * GRID_V + j, y = this.laneY, c = this.laneCode;
+      fu = u - i; fv = v - j; du = this.gridLen / this.gridSteps; dv = 2 * this.laneHalf / (GRID_V - 1); h00 = y[a]; h10 = y[a + GRID_V]; h01 = y[a + 1]; h11 = y[a + GRID_V + 1]; c0 = c[a]; same = c0 === c[a + GRID_V] && c0 === c[a + 1] && c0 === c[a + GRID_V + 1]; wet = c0 === 2 || c[a + GRID_V] === 2 || c[a + 1] === 2 || c[a + GRID_V + 1] === 2;
+    }
+    if ((!same && wet) || Math.abs(h00 + h11 - h10 - h01) > 0.1 || Math.max(Math.abs(h10 - h00), Math.abs(h11 - h01)) > 0.9 * du + 0.04 || Math.max(Math.abs(h01 - h00), Math.abs(h11 - h10)) > 0.9 * dv + 0.04) return this.probe(x, z) === 0;
+    this.fy = (h00 * (1 - fu) + h10 * fu) * (1 - fv) + (h01 * (1 - fu) + h11 * fu) * fv; return same ? c0 === 0 : this.fy >= this.baseY - SLAB_BELOW && this.fy <= this.baseY + SLAB_ABOVE;
   }
   private flatEnds = false; private endA = new T.Vector3(); private lineDir = new T.Vector3(); private lineLength = 0;
 
@@ -135,78 +159,28 @@ export class FireTell {
   start(e: GroundTell, sample?: GroundSampler, flat = false, water?: (x: number, z: number) => number, clearTo?: (from: Vec3, to: Vec3) => number, tint?: Flame) {
     const { a, b, radius = 0, halfWidth = 0 } = e;
     if (!(e.duration > 0)) return;
-    this.flatEnds = this.channels = false; if (this.flameTint !== tint) { this.flameTint = tint; this.hue = tint ? huesOf(tint) : WARM; }
+    this.sampler = sample; this.surface = water; this.clearTo = clearTo; this.baseY = a.y; this.flatEnds = false; if (this.flameTint !== tint) { this.flameTint = tint; this.hue = tint ? huesOf(tint) : WARM; }
     if (e.kind === 'fireRing') {
       if (!(radius > 0)) return;
       this.edges = maxEdges; this.centre.copy(a); this.radius = radius;
-      this.diameter = halfWidth > 0 ? 2 * (halfWidth + FIRE_GRACE) : 0.36;
+      this.diameter = halfWidth > 0 ? 2 * (halfWidth + FIRE_GRACE) : 0.36; this.wide = radius + this.diameter / 2;
       this.clip(e.reach);
-      // Copy the centre's sample now: a sampler may reuse ONE result object, overwritten by the next call.
-      const centre = sample?.(a.x, a.z, a.y);
-      const centreY = centre?.y ?? a.y;
-      this.centreNormal.copy(centre?.normal ?? up);
+      const middle = this.probe(a.x, a.z), centreY = this.fy; this.centreNormal.copy(this.fn);
       for (let i = 0; i < this.edges; i++) {
         const angle = i * Math.PI * 2 / this.edges;
         const spoke = this.spoke[i].set(radius * Math.cos(angle), 0, radius * Math.sin(angle));
         for (let step = 0; step <= radialSteps; step++) {
-          const p = this.p.copy(a).addScaledVector(spoke, step / radialSteps);
+          const p = this.p.copy(a).addScaledVector(spoke, step / radialSteps * this.wide / radius);
           const j = (i * (radialSteps + 1) + step) * 4;
           const k = i * (radialSteps + 1) + step;
-          if (!step) { this.profiles[j] = centreY; this.centreNormal.toArray(this.profiles, j + 1); this.wetSteps[k] = 0; continue; }
-          const support = sample?.(p.x, p.z, a.y);
-          const ground = support?.y ?? a.y, surface = water ? water(p.x, p.z) : NaN, wet = surface > ground;
-          this.profiles[j] = wet ? surface : ground; this.wetSteps[k] = surface - ground > WET_VETO ? 2 : wet ? 1 : 0;
-          this.normal.copy(wet ? up : support?.normal ?? up).toArray(this.profiles, j + 1);
+          if (!step) { this.profiles[j] = centreY; this.centreNormal.toArray(this.profiles, j + 1); this.wetSteps[k] = middle; continue; }
+          this.wetSteps[k] = this.probe(p.x, p.z); this.profiles[j] = this.fy; this.fn.toArray(this.profiles, j + 1);
         }
       }
     } else {
       if (!b || !(halfWidth > 0)) return;
-      const dir = this.along.subVectors(b, a).setY(0), length = dir.length();
-      if (length < 0.001) return;
       // Her lane is drawn to where it hurts (halfWidth + 0.3, ends included); the Shogun's to exactly its half-width.
-      const edgeHalf = halfWidth + (flat ? 0 : FIRE_GRACE);
-      this.diameter = 0; this.laneHalf = edgeHalf;
-      dir.normalize();
-      this.flatEnds = flat; this.endA.copy(a); this.lineDir.copy(dir); this.lineLength = length;
-      const side = this.across.crossVectors(dir, up);
-      const n = Math.min(maxEdges / 2 - 2 * quarterCap, Math.max(2, Math.ceil(length / 1.15)));
-      const half = n + 2 * quarterCap;
-      this.laneSteps = n;
-      this.edges = 2 * half;
-      // Each path starts at a cap tip, turns through 90°, follows the lane
-      // and turns another 90°. The return path is its reflection.
-      for (let i = 0; i < quarterCap; i++) {
-        const angle = i * Math.PI / (2 * quarterCap);
-        const x = flat ? 0 : edgeHalf * Math.cos(angle), z = edgeHalf * Math.sin(angle);
-        this.points[i].copy(a).addScaledVector(dir, -x).addScaledVector(side, z);
-        this.points[(this.edges - i) % this.edges].copy(a).addScaledVector(dir, -x).addScaledVector(side, -z);
-        this.points[half - i].copy(b).addScaledVector(dir, x).addScaledVector(side, z);
-        this.points[half + i].copy(b).addScaledVector(dir, x).addScaledVector(side, -z);
-      }
-      for (let i = 0; i <= n; i++) {
-        const j = quarterCap + i;
-        this.points[j].lerpVectors(a, b, i / n).addScaledVector(side, edgeHalf);
-        this.points[this.edges - j].lerpVectors(a, b, i / n).addScaledVector(side, -edgeHalf);
-      }
-      for (let i = 0; i < this.edges; i++) {
-        const p = this.points[i], support = sample?.(p.x, p.z, p.y);
-        const ground = support?.y ?? p.y, surface = water ? water(p.x, p.z) : NaN, wet = surface > ground;
-        p.y = (wet ? surface : ground) + 0.064; this.deep[i] = surface - ground > WET_VETO ? 1 : 0;
-        this.normals[i].copy(wet ? up : support?.normal ?? up);
-      }
-      this.clip();
-      // How far from its middle it burns towards each edge (0..1): a wall alongside shelters what is behind it.
-      for (let i = 0; i < this.edges; i++) {
-        const p = this.points[i], u = Math.min(length, Math.max(0, (p.x - a.x) * dir.x + (p.z - a.z) * dir.z)), y = p.y + 0.5;
-        this.open[i] = clearTo ? clearTo({ x: a.x + dir.x * u, y, z: a.z + dir.z * u }, { x: p.x, y, z: p.z }) : 1;
-      }
-      // Her lane does not burn over deep water (the Shogun's pulse, flat-ended, has no wet veto: it stays burning).
-      for (let i = 0; i < this.edges; i++) this.quench[i] = !flat && this.deep[i] && this.deep[(i + 1) % this.edges] ? 1 : 0;
-      // Nor over a channel narrower than its edges are long: found once, every 0.2 m or so, at both edges and its middle.
-      if (water && !flat) for (let i = 0; i <= WET_CELLS; i++) for (let k = -1; k <= 1; k++) {
-        const x = a.x + dir.x * length * i / WET_CELLS + side.x * edgeHalf * k, zz = a.z + dir.z * length * i / WET_CELLS + side.z * edgeHalf * k, surface = water(x, zz);
-        const wet = surface > -Infinity && surface - (sample?.(x, zz, a.y)?.y ?? a.y) > WET_VETO; this.wetCells[3 * i + k + 1] = wet ? 1 : 0; if (wet) this.channels = true;
-      }
+      this.laneHalf = halfWidth + (flat ? 0 : FIRE_GRACE); this.flatEnds = flat; if (!this.lane(a, b)) return;
     }
     // Its warning phase (the ruled `dangerStart`): the first part of `duration`, before it can hurt.
     const ds = Math.min(Math.max(0, e.dangerStart ?? 0), e.duration); // lit at dangerStart exactly ("what is drawn lit is what hurts")
@@ -222,6 +196,48 @@ export class FireTell {
     this.tellId = e.dangerStart !== undefined && e.tellId !== undefined ? e.tellId : -1;
     // Announced lighting keys on litEvent + tellId alone (startTime optional): never lit by a clock.
     this.announced = !!e.litEvent && this.tellId >= 0; this.litSeen = false; this.endSeen = this.endDone = false;
+  }
+
+  /** Lay a lane from `a` to `b` (`again`: clipped by a wall as it lights; however short, it still burns round its start). */
+  private lane(a: Vec3, b: Vec3, again = false) {
+    const dir = this.along.subVectors(b, a).setY(0), flat = this.flatEnds, edgeHalf = this.laneHalf; let length = dir.length();
+    if (length < (again ? 0.05 : 0.001)) { if (!again) return false; dir.copy(this.lineDir); length = 0.05; } else dir.normalize();
+    this.diameter = 0; const from = this.endA.set(a.x, a.y, a.z), to = this.base.copy(from).addScaledVector(dir, length); to.y = again ? a.y : b.y; this.lineDir.copy(dir); this.lineLength = length;
+    const side = this.across.crossVectors(dir, up);
+    const n = Math.min(maxEdges / 2 - 2 * quarterCap, Math.max(2, Math.ceil(length / 1.15))), half = n + 2 * quarterCap;
+    this.laneSteps = n; this.edges = 2 * half;
+    // Each path starts at a cap tip, turns through 90°, follows the lane and turns another 90°. The return path is its reflection.
+    for (let i = 0; i < quarterCap; i++) {
+      const angle = i * Math.PI / (2 * quarterCap), x = flat ? 0 : edgeHalf * Math.cos(angle), z = edgeHalf * Math.sin(angle);
+      this.points[i].copy(from).addScaledVector(dir, -x).addScaledVector(side, z);
+      this.points[(this.edges - i) % this.edges].copy(from).addScaledVector(dir, -x).addScaledVector(side, -z);
+      this.points[half - i].copy(to).addScaledVector(dir, x).addScaledVector(side, z);
+      this.points[half + i].copy(to).addScaledVector(dir, x).addScaledVector(side, -z);
+    }
+    for (let i = 0; i <= n; i++) {
+      const j = quarterCap + i;
+      this.points[j].lerpVectors(from, to, i / n).addScaledVector(side, edgeHalf);
+      this.points[this.edges - j].lerpVectors(from, to, i / n).addScaledVector(side, -edgeHalf);
+    }
+    for (let i = 0; i < this.edges; i++) { const p = this.points[i]; this.deep[i] = this.probe(p.x, p.z) === 2 ? 1 : 0; p.y = this.fy + 0.064; this.normals[i].copy(this.fn); }
+    // Steam rises along an edge only where deep water puts it out end to end. (The Shogun's pulse has no wet veto: it stays burning.)
+    for (let i = 0; i < this.edges; i++) this.quench[i] = this.deep[i] && this.deep[(i + 1) % this.edges] ? 1 : 0;
+    this.clip();
+    const cap = flat ? 0 : edgeHalf; this.gridFrom = -cap; this.gridLen = length + 2 * cap; this.gridSteps = Math.min(GRID_U - 1, Math.max(2, Math.ceil(this.gridLen / 0.35)));
+    for (let i = 0; i <= this.gridSteps; i++) for (let j = 0; j < GRID_V; j++) {
+      const u = this.gridFrom + this.gridLen * i / this.gridSteps, v = edgeHalf * (2 * j / (GRID_V - 1) - 1), k = i * GRID_V + j;
+      this.laneCode[k] = this.probe(from.x + dir.x * u - dir.z * v, from.z + dir.z * u + dir.x * v); this.laneY[k] = this.fy;
+    }
+    this.shelters(); return true;
+  }
+  /** How far from its middle it burns towards each edge (0..1): a wall alongside shelters what is behind it, by the very line of sight that
+   *  spares him (chest height over the ground at both ends, `lightLine` in empress.ts). */
+  private shelters() {
+    const { endA: a, lineDir: dir } = this;
+    for (let i = 0; i < this.edges; i++) {
+      const p = this.points[i], u = Math.min(this.lineLength, Math.max(0, (p.x - a.x) * dir.x + (p.z - a.z) * dir.z)), x = a.x + dir.x * u, z = a.z + dir.z * u; if (!this.clearTo) { this.open[i] = 1; continue; }
+      this.probe(x, z); this.open[i] = this.clearTo({ x, y: this.fy + 1, z }, { x: p.x, y: p.y + 0.936, z: p.z });
+    }
   }
 
   /** Split the ring at the mechanics' rays (#131): strictly between rays k and k + 1 the ring is
@@ -253,6 +269,7 @@ export class FireTell {
     }
     this.edgeMin.fill(Infinity, 0, this.edges);
     for (let j = 0; j < this.pieces; j++) this.edgeMin[this.pieceEdge[j]] = Math.min(this.edgeMin[this.pieceEdge[j]], this.pieceLimit[j]);
+    this.pieceFirst.fill(-1); for (let j = 0; j < this.pieces; j++) if (this.pieceFirst[this.pieceEdge[j]] < 0) this.pieceFirst[this.pieceEdge[j]] = j;
   }
   private piece(edge: number, t0: number, t1: number, limit: number, a0: number, a1: number) {
     const j = this.pieces - 1;
@@ -282,8 +299,7 @@ export class FireTell {
   }
 
   private contract(fraction: number) {
-    const step = Math.min(radialSteps - 1, Math.floor(fraction * radialSteps));
-    const mix = fraction * radialSteps - step, data = this.profiles;
+    const at = fraction * radialSteps * this.radius / this.wide, step = Math.min(radialSteps - 1, Math.floor(at)), mix = at - step, data = this.profiles;
     for (let i = 0; i < this.edges; i++) {
       const j = (i * (radialSteps + 1) + step) * 4;
       const p = this.points[i].copy(this.centre).addScaledVector(this.spoke[i], fraction * radialCorrection);
@@ -308,9 +324,13 @@ export class FireTell {
    *  burn start from this event (until it, its whole warning footprint holds). Ignored once dropped. */
   /** Its owner's `groundTellEnd`: it can no longer hurt. Drawn on this frame (the one carrying that last step), gone after. */
   ended() { if (this.announced && this.litSeen) this.endSeen = true; }
-  lit(time: number) {
+  /** `a`, `b`: a line's ends as it really lights, clipped again on that tick; walls beside it are measured again in any case. */
+  lit(time: number, a?: Vec3, b?: Vec3) {
     if (!this.announced || this.litSeen || this.dropAt === this.dropAt) return;
     this.litSeen = true;
+    if (!this.diameter) {
+      const far = this.lineLength; if (a && b && (Math.hypot(a.x - this.endA.x, a.z - this.endA.z) > 0.01 || Math.hypot(b.x - this.endA.x - this.lineDir.x * far, b.z - this.endA.z - this.lineDir.z * far) > 0.01)) this.lane(a, b, true); else this.shelters();
+    }
     // Its lit life is anchored to the event's own time (with or without a startTime): however long the render frame
     // that carries it, the frame after shows it lit for what is left of its flare.
     this.endTime = time + this.duration;
@@ -401,7 +421,6 @@ export class FireTell {
     this.aglow(stamps, time, k);
     if (this.diameter) { this.coming(stamps, camera, time, k * this.warnFor); this.inside(stamps, camera, time, k); } else this.rushing(stamps, camera, time, k * this.warnFor);
     for (let i = 0; i < this.edges; i++) {
-      if (this.quench[i]) continue;
       const next = (i + 1) % this.edges, a = this.points[i], b = this.points[next], len = this.along.subVectors(b, a).length(); if (len < 1e-6) continue;
       this.along.divideScalar(len); this.base.lerpVectors(a, b, 0.5); this.outward(this.base);
       for (let r = 0; r < this.edgeRuns[i]; r++) {
@@ -414,29 +433,75 @@ export class FireTell {
   /** Small flames over the ground a ring will sweep as it closes: all of it burns in its turn. Densest towards the edge it starts from; none
    *  behind a wall, none over deep water. */
   private inside(stamps: Batch, camera: T.PerspectiveCamera, time: number, k: number) {
-    const R = this.radius - this.diameter / 2; if (R < 0.3) return;
+    this.behind(stamps, camera, time, k); const R = this.radius - this.diameter / 2; if (R < 0.3) return;
     const n = Math.round(Math.PI * R * R * 2.6), wedge = Math.PI * 2 / this.edges; this.clipStart = 0; this.clipSpan = 0;
-    this.pieceFirst.fill(-1); for (let j = 0; j < this.pieces; j++) if (this.pieceFirst[this.pieceEdge[j]] < 0) this.pieceFirst[this.pieceEdge[j]] = j;
     for (let q = 0; q < n; q++) {
       const s = q * 7 + 9100, far = R * ((q + 0.5) / n) ** 0.43, turn = (q * 2.39996 + 0.5 * hash(s)) % (Math.PI * 2), e = Math.min(this.edges - 1, Math.floor(turn / wedge));
       let j = this.pieceFirst[e]; while (j + 1 < this.pieces && this.pieceEdge[j + 1] === e && this.pieceA1[j] <= turn) j++;
-      if (j < 0 || far > this.pieceLimit[j] - 0.05 || !this.ground(turn / wedge - e < 0.5 ? e : (e + 1) % this.edges, far)) continue;
-      this.p.x = this.centre.x + Math.cos(turn) * far; this.p.z = this.centre.z + Math.sin(turn) * far; this.small(stamps, camera, time, s, k);
+      if (j < 0 || far > this.pieceLimit[j] - 0.05) continue;
+      this.p.x = this.centre.x + Math.cos(turn) * far; this.p.z = this.centre.z + Math.sin(turn) * far; if (!this.floor(this.p.x, this.p.z)) continue;
+      this.p.y = this.fy + 0.045; this.small(stamps, camera, time, s, k);
+    }
+  }
+  /** Where a wall cuts into the width of its outer band, the band's own small flames are dark that way until it has closed inside the wall. But
+   *  the ground up to that wall burns in its turn, so small flames stand there too (the sorcerer's reader). */
+  private behind(stamps: Batch, camera: T.PerspectiveCamera, time: number, k: number) {
+    const from = Math.max(0, this.radius - this.diameter / 2), wide = this.radius * this.radius - from * from, n = Math.round(Math.PI * wide * 5), wedge = Math.PI * 2 / this.edges; this.clipStart = 0; this.clipSpan = 0;
+    for (let q = 0; q < n; q++) {
+      const s = q * 7 + 14300, turn = (q * 2.39996 + 0.5 * hash(s)) % (Math.PI * 2), e = Math.min(this.edges - 1, Math.floor(turn / wedge));
+      let j = this.pieceFirst[e]; while (j + 1 < this.pieces && this.pieceEdge[j + 1] === e && this.pieceA1[j] <= turn) j++;
+      if (j < 0 || this.pieceLimit[j] >= this.radius) continue; const to = this.pieceLimit[j] - 0.05; if (to <= from) continue;
+      const far = Math.sqrt(from * from + (to * to - from * from) * ((q * 0.7548777) % 1)); // (spread evenly over what the wall leaves of it)
+      this.p.x = this.centre.x + Math.cos(turn) * far; this.p.z = this.centre.z + Math.sin(turn) * far; if (!this.floor(this.p.x, this.p.z)) continue;
+      this.p.y = this.fy + 0.045; this.small(stamps, camera, time, s, k);
     }
   }
   private pieceFirst = new Int32Array(maxEdges);
   /** Closed in under its own half-width a ring hurts a whole disc, `R` m round its middle, to its last tick: flames all over it, each way as
    *  far as it reaches there. */
   private closed(R: number, tall: number) {
-    const n = Math.round(Math.PI * R * R * 7), wedge = Math.PI * 2 / this.edges; this.clipStart = 0; this.clipSpan = 0;
-    this.pieceFirst.fill(-1); for (let j = 0; j < this.pieces; j++) if (this.pieceFirst[this.pieceEdge[j]] < 0) this.pieceFirst[this.pieceEdge[j]] = j;
+    const n = Math.round(Math.PI * R * R * 7), radius = R - this.diameter / 2; this.clipStart = 0; this.clipSpan = 0;
     for (let q = 0; q < n; q++) {
-      const s = q * 11 + 7700, w = 0.3 + 0.34 * hash(s + 4), turn = (q * 2.39996) % (Math.PI * 2), e = Math.min(this.edges - 1, Math.floor(turn / wedge)), c = Math.cos(turn), sn = Math.sin(turn);
+      const s = q * 11 + 7700, w = 0.3 + 0.34 * hash(s + 4), turn = (q * 2.39996) % (Math.PI * 2), c = Math.cos(turn), sn = Math.sin(turn);
       const far = Math.max(0, (R - 0.04 - 0.47 * w * Math.abs(c * this.right.x + sn * this.right.z)) * Math.sqrt((q + 0.5) / n));
-      let j = this.pieceFirst[e]; while (j + 1 < this.pieces && this.pieceEdge[j + 1] === e && this.pieceA1[j] <= turn) j++;
-      if (j < 0 || far > this.pieceLimit[j] || !this.ground(turn / wedge - e < 0.5 ? e : (e + 1) % this.edges, far)) continue;
-      const h = 1.08 * tall * (0.45 + 0.55 * hash(s + 3)); this.low?.add(this.centre.x + c * far, this.p.y, this.centre.z + sn * far, s, w, h, h * 0.6 * (hash(s + 5) - 0.5), this.flameTint);
+      const x = this.centre.x + c * far, z = this.centre.z + sn * far; if (!this.sector(x, z, radius) || !this.floor(x, z)) continue;
+      this.round(c * far, sn * far, R); const h = 1.08 * tall * (0.45 + 0.55 * hash(s + 3)); this.stand(x, z, s, w, h, h * 0.6 * (hash(s + 5) - 0.5));
     }
+  }
+  // THE REAL FLAME, as lowFire.ts draws it, is wider than its foot and leans as it rises. How far each may be drawn to the camera's left and
+  // right before it would leave what burns (m); the shader cuts it there.
+  private roomL = 99; private roomR = 99;
+  /** It ends `dist` m from here in the (unit, XZ) direction `nx, nz`. */
+  private bound(nx: number, nz: number, dist: number) { const k = nx * this.right.x + nz * this.right.z, d = Math.max(0, dist); if (k > 1e-3) this.roomR = Math.min(this.roomR, d / k); else if (k < -1e-3) this.roomL = Math.min(this.roomL, d / -k); }
+  /** It ends on a circle of `R` m; the spot lies `dx, dz` from its middle. */
+  private round(dx: number, dz: number, R: number) { if (R > 1e6) return; const b = dx * this.right.x + dz * this.right.z, c = b * b - dx * dx - dz * dz + R * R, s = c > 0 ? Math.sqrt(c) : 0; this.roomR = Math.min(this.roomR, Math.max(0, s - b)); this.roomL = Math.min(this.roomL, Math.max(0, s + b)); }
+  private stand(x: number, z: number, seed: number, w: number, h: number, lean: number) { if (this.roomL + this.roomR > 0.1) this.low?.add(x, this.fy + 0.05, z, seed, w, h, lean, this.roomL, this.roomR, false, this.flameTint); }
+  /** A lane's room to its two sides (as far as a wall leaves it open there), or round its end. */
+  private beside(x: number, z: number) {
+    const dx = x - this.endA.x, dz = z - this.endA.z, d = this.lineDir, u = dx * d.x + dz * d.z, v = dz * d.x - dx * d.z, n = this.edges, f = T.MathUtils.clamp(u / this.lineLength, 0, 1) * this.laneSteps, lo = quarterCap + Math.floor(f), hi = Math.min(quarterCap + this.laneSteps, lo + 1);
+    this.bound(-d.z, d.x, this.laneHalf * Math.min(this.open[lo], this.open[hi]) - v); this.bound(d.z, -d.x, this.laneHalf * Math.min(this.open[(n - lo) % n], this.open[(n - hi) % n]) + v);
+    if (this.flatEnds || (u >= 0 && u <= this.lineLength)) return;
+    // Round its end; where a wall cuts into that, along what the wall leaves of it (its corners as far out as each stays open).
+    const e = u < 0 ? 0 : this.lineLength, ex = this.endA.x + d.x * e, ez = this.endA.z + d.z * e, mid = u < 0 ? 0 : n / 2; this.round(x - ex, z - ez, this.laneHalf);
+    for (let k = -quarterCap; k < quarterCap; k++) {
+      const i = (mid + k + n) % n, j = (i + 1) % n, oi = this.open[i], oj = this.open[j]; if (oi >= 1 && oj >= 1) continue; const p = this.points[i], q = this.points[j];
+      const ax = (p.x - ex) * oi, az = (p.z - ez) * oi, bx = (q.x - ex) * oj, bz = (q.z - ez) * oj; let nx = bz - az, nz = ax - bx; const l = Math.hypot(nx, nz); if (l < 1e-6) continue; if (nx * (ax + bx) + nz * (az + bz) < 0) { nx = -nx; nz = -nz; }
+      this.bound(nx / l, nz / l, (nx * (ax + ex - x) + nz * (az + ez - z)) / l);
+    }
+  }
+  /** Whether a ring at `ringRadius` burns at this spot, by the walls round it (rays, `clip`); and its room up to the nearest of them. Starts a
+   *  flame's room afresh. */
+  private sector(x: number, z: number, ringRadius: number) {
+    this.roomL = this.roomR = 99; const dx = x - this.centre.x, dz = z - this.centre.z, r = Math.hypot(dx, dz), turn = (Math.atan2(dz, dx) + Math.PI * 2) % (Math.PI * 2), e = Math.min(this.edges - 1, Math.floor(turn * this.edges / (Math.PI * 2)));
+    let j = this.pieceFirst[e]; while (j + 1 < this.pieces && this.pieceEdge[j + 1] === e && this.pieceA1[j] <= turn) j++;
+    const free = (q: number) => ringRadius <= this.pieceLimit[q] && r <= this.pieceLimit[q] + 1e-6; if (j < 0 || !free(j)) return false;
+    this.round(dx, dz, this.pieceLimit[j]);
+    for (let way = -1; way <= 1; way += 2) for (let k = j, n = 0; n < this.pieces; n++) {
+      const edge = way > 0 ? this.pieceA1[k] : this.pieceA0[k], off = ((edge - turn) * way + Math.PI * 4) % (Math.PI * 2); if (off * r > 1.3 || off > 1.5) break;
+      k = (k + way + this.pieces) % this.pieces; if (!free(k)) { this.bound(-way * Math.sin(edge), way * Math.cos(edge), r * Math.sin(off)); break; }
+      this.round(dx, dz, this.pieceLimit[k]); // (drawn sideways it lies further out: never past a nearer wall beside it)
+    }
+    return true;
   }
   /** One small flame at `p`: it stands where it will burn, flares and dies down again, never the same twice. */
   private small(stamps: Batch, camera: T.PerspectiveCamera, time: number, s: number, k: number) {
@@ -484,14 +549,14 @@ export class FireTell {
   private aglow(stamps: Batch, time: number, warnK: number) {
     const ring = this.diameter > 0, hb = this.diameter / 2, inner = ring ? 2 * hb : this.laneHalf, power = 0.42 + 0.26 * warnK; this.clipStart = 0; this.clipSpan = 0;
     for (let i = 0; i < this.edges; i++) {
-      if (!this.edgeRuns[i] || this.quench[i]) continue;
+      if (!this.edgeRuns[i]) continue;
       const next = (i + 1) % this.edges, a = this.points[i], b = this.points[next], len = a.distanceTo(b); if (len < 1e-6) continue;
       const room = ring ? this.edgeLim[i] - this.radius : this.shelter(i), n = Math.max(1, Math.round(len / 0.34));
       for (let k = 0; k < n; k++) {
         const s = i * 23 + k * 5 + 700; if (hash(s) < 0.12) continue; // (a gap here and there)
         const deep = hash(s + 1) < 0.62 ? 0.05 + 0.3 * hash(s + 2) : (0.3 + 0.7 * hash(s + 2)) * inner, w = (1.1 + 1.2 * hash(s + 3)) * (0.85 + 0.3 * warnK);
         this.p.lerpVectors(a, b, (k + hash(s + 4)) / n); this.normal.addVectors(this.normals[i], this.normals[next]).normalize(); this.outward(this.p);
-        const d = Math.min(hb, room) - deep; this.p.x += this.out.x * d; this.p.z += this.out.z * d; this.p.y += 0.004 + 0.003 * hash(s + 5);
+        const d = Math.min(hb, room) - deep; this.p.x += this.out.x * d; this.p.z += this.out.z * d; if (!this.floor(this.p.x, this.p.z)) continue; this.p.y = this.fy + 0.068 + 0.003 * hash(s + 5);
         this.patch(stamps, time, s, w, power * (deep < 0.4 ? 1 : 0.6 * (1 - deep / (inner + 0.4)) + 0.2));
       }
     }
@@ -505,7 +570,7 @@ export class FireTell {
     const ring = this.diameter > 0, hb = this.diameter / 2, flare = Math.max(0, 1 - age / 0.22), tall = Math.min(1.25, this.hurtHeight * 0.95), sink = 0.25 + 0.75 * left;
     if (ring && ringRadius < hb) { this.closed(ringRadius + hb, tall * sink); return; }
     for (let i = 0; i < this.edges; i++) {
-      if (!this.edgeRuns[i] || this.quench[i]) continue; // (a film of water burns; the Shogun's fire burns on any: only deep water puts hers out)
+      if (!this.edgeRuns[i]) continue; // (where water or a slope puts it out is asked of each flame's own spot)
       const next = (i + 1) % this.edges, a = this.points[i], b = this.points[next], len = a.distanceTo(b); if (len < 0.02) continue;
       this.clipStart = this.runA0[i]; this.clipSpan = this.runA1[i];
       const outer = ring ? Math.min(hb, this.edgeLim[i] - ringRadius - 0.05) : this.shelter(i), inner = ring ? -hb : -this.laneHalf, wide = outer - inner, lo = this.edgeLo[i], hi = this.edgeHi[i]; if (wide <= 0) continue;
@@ -513,7 +578,7 @@ export class FireTell {
         this.normal.addVectors(this.normals[i], this.normals[next]).normalize(); const nx = this.normal.x, ny = this.normal.y, nz = this.normal.z;
         for (let k = 0; k < Math.max(1, Math.round(len * 2.4)); k++) {
           const s = i * 19 + k * 7 + 4100, w = Math.min(1.1 + 0.8 * hash(s + 2), wide * 0.95), d = inner + 0.47 * w + (wide - 0.94 * w) * hash(s);
-          this.p.lerpVectors(a, b, lo + (hi - lo) * hash(s + 1)); this.outward(this.p); this.p.x += this.out.x * d; this.p.z += this.out.z * d; this.normal.set(nx, ny, nz);
+          this.p.lerpVectors(a, b, lo + (hi - lo) * hash(s + 1)); this.outward(this.p); this.p.x += this.out.x * d; this.p.z += this.out.z * d; if (!this.floor(this.p.x, this.p.z)) continue; this.p.y = this.fy + 0.064; this.normal.set(nx, ny, nz);
           if (k % 2) this.patch(stamps, time, s, w, 0.4 + 0.6 * left);
           else { this.across.crossVectors(this.normal, this.right).normalize(); this.along.crossVectors(this.across, this.normal); this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(w, w * 0.8, 1)).setPosition(this.p); this.add(stamps, soot, 0.8 * left, Stamp.Mist, w * 0.35); }
         }
@@ -526,11 +591,14 @@ export class FireTell {
         this.p.lerpVectors(a, b, lo + (hi - lo) * at); this.outward(this.p); const across = this.out.x * this.right.x + this.out.z * this.right.z, drift = ring ? -across : 0;
         // (in by as much of its own half width as reaches over the edge from here: what is seen is what hurts)
         const stray = 0.04 + 0.47 * w * Math.abs(across) + 0.14 * hash(s + 1), d = row === 0 ? outer - stray : row === 1 ? inner + stray : inner + wide * (0.2 + 0.6 * hash(s + 1));
-        let x = this.p.x + this.out.x * d, z = this.p.z + this.out.z * d; if (this.drowned(x, z)) continue;
+        let x = this.p.x + this.out.x * d, z = this.p.z + this.out.z * d; this.roomL = this.roomR = 99; if (ring && !this.sector(x, z, ringRadius)) continue;
+        if (ring) { this.round(x - this.centre.x, z - this.centre.z, ringRadius + Math.min(hb, this.edgeLim[i] - ringRadius)); this.bound(-this.out.x, -this.out.z, d - inner); }
         if (this.flatEnds) { // (a wall stops it there: no flame's width past either end)
           const u = (x - this.endA.x) * this.lineDir.x + (z - this.endA.z) * this.lineDir.z, half = Math.min(this.lineLength / 2, 0.04 + 0.47 * w * Math.abs(this.right.x * this.lineDir.x + this.right.z * this.lineDir.z)), by = Math.min(this.lineLength - half, Math.max(half, u)) - u; x += this.lineDir.x * by; z += this.lineDir.z * by;
+          this.bound(-this.lineDir.x, -this.lineDir.z, u + by); this.bound(this.lineDir.x, this.lineDir.z, this.lineLength - u - by);
         }
-        this.low?.add(x, this.p.y, z, s, w, h, h * (0.35 * drift + 0.5 * (hash(s + 5) - 0.5)), this.flameTint);
+        if (!ring) this.beside(x, z);
+        if (this.floor(x, z)) this.stand(x, z, s, w, h, h * (0.35 * drift + 0.5 * (hash(s + 5) - 0.5)));
       }
     }
     this.clipStart = 0; this.clipSpan = 0;
@@ -546,9 +614,9 @@ export class FireTell {
       // The light under a row, and the trail of it behind her fire's front, thinning out toward where it came from.
       const every = Math.max(1, Math.round(4 / this.radius)); // (a small ring: fewer of its short edges)
       for (let i = row % every; i < this.edges; i += every) for (let k = 0; k < 3; k++) {
-        const s = i * 11 + k * 5 + row * 173 + 1900, back = k ? 1.5 * hash(s) : 0.25 * hash(s), reach = Math.min(this.radius, front + back); if (!this.edgeRuns[i] || hash(s + 1) < 0.12 || !this.ground(i, reach)) continue;
+        const s = i * 11 + k * 5 + row * 173 + 1900, back = k ? 1.5 * hash(s) : 0.25 * hash(s), reach = Math.min(this.radius, front + back); if (!this.edgeRuns[i] || hash(s + 1) < 0.12) continue;
         this.clipStart = this.runA0[i]; this.clipSpan = this.runA1[i];
-        const y = this.p.y, f = reach / this.radius, u = hash(s + 2); this.p.copy(this.centre).addScaledVector(this.spoke[i], f * (1 - u)).addScaledVector(this.spoke[(i + 1) % this.edges], f * u); this.p.y = y - 0.02;
+        const f = reach / this.radius, u = hash(s + 2); this.p.copy(this.centre).addScaledVector(this.spoke[i], f * (1 - u)).addScaledVector(this.spoke[(i + 1) % this.edges], f * u); if (!this.floor(this.p.x, this.p.z)) continue; this.p.y = this.fy + 0.025; this.normal.copy(this.normals[i]);
         this.patch(stamps, time, s, (1.2 + 1.1 * hash(s + 3)) * Math.min(1, 0.5 + front / this.radius), (0.72 - 0.1 * row) * (1 - 0.5 * back) * Math.min(1, gone * 8));
       }
       for (let i = row % every; i < this.edges; i += every) {
@@ -556,9 +624,9 @@ export class FireTell {
         this.clipStart = this.runA0[i]; this.clipSpan = this.runA1[i];
         const next = (i + 1) % this.edges;
         for (let k = 0; k < 2; k++) {
-          const s = i * 5 + k + row * 311, u = (k + 0.2 + 0.6 * hash(s)) / 2, reach = front + 0.22 * (hash(s + 1) - 0.5); if (!this.ground(i, reach)) continue;
-          const y = this.p.y, f = reach / this.radius; this.p.copy(this.centre).addScaledVector(this.spoke[i], f * (1 - u)).addScaledVector(this.spoke[next], f * u);
-          this.p.y = y + 0.1 + 0.14 * Math.abs(Math.sin(time * 9 + s)); const size = 0.085 + 0.05 * hash(s + 2);
+          const s = i * 5 + k + row * 311, u = (k + 0.2 + 0.6 * hash(s)) / 2, reach = front + 0.22 * (hash(s + 1) - 0.5);
+          const f = reach / this.radius; this.p.copy(this.centre).addScaledVector(this.spoke[i], f * (1 - u)).addScaledVector(this.spoke[next], f * u);
+          if (!this.floor(this.p.x, this.p.z)) continue; this.p.y = this.fy + 0.145 + 0.14 * Math.abs(Math.sin(time * 9 + s)); const size = 0.085 + 0.05 * hash(s + 2);
           this.m.compose(this.p, camera.quaternion, this.scale.set(size, size * 1.7, 1)); this.add(stamps, hash(s + 3) < 0.5 ? this.hue.spark : this.hue.glow, Math.min(1, gone * 12) * (1 - 0.18 * row) * this.fade, Stamp.Bead, size);
         }
       }
@@ -571,13 +639,13 @@ export class FireTell {
     for (let row = 0; row < 3; row++) for (let trail = 0; trail < 2; trail++) {
       const at = speed * (elapsed - row * 0.1) - 0.45 * trail; if (at <= 0 || at >= this.lineLength) continue;
       for (let k = 0; k < 4; k++) {
-        const s = row * 41 + trail * 17 + k * 3 + 2600, off = this.laneHalf * 0.8 * (2 * hash(s) - 1), u = Math.min(this.lineLength, Math.max(0, at - 0.5 * hash(s + 1))), step = Math.min(this.laneSteps, Math.round(u / this.lineLength * this.laneSteps)), idx = off > 0 ? quarterCap + step : (this.edges - quarterCap - step) % this.edges; if (this.deep[idx]) continue;
-        this.normal.copy(this.normals[idx]); this.p.set(this.endA.x + this.lineDir.x * u - this.lineDir.z * off, this.points[idx].y + 0.005, this.endA.z + this.lineDir.z * u + this.lineDir.x * off); this.patch(stamps, time, s, 1.3 + 0.9 * hash(s + 2), 0.7 - 0.12 * row);
+        const s = row * 41 + trail * 17 + k * 3 + 2600, off = this.laneHalf * 0.8 * (2 * hash(s) - 1), u = Math.min(this.lineLength, Math.max(0, at - 0.5 * hash(s + 1))), step = Math.min(this.laneSteps, Math.round(u / this.lineLength * this.laneSteps)), idx = off > 0 ? quarterCap + step : (this.edges - quarterCap - step) % this.edges;
+        this.normal.copy(this.normals[idx]); this.p.set(this.endA.x + this.lineDir.x * u - this.lineDir.z * off, 0, this.endA.z + this.lineDir.z * u + this.lineDir.x * off); if (!this.floor(this.p.x, this.p.z)) continue; this.p.y = this.fy + 0.069; this.patch(stamps, time, s, 1.3 + 0.9 * hash(s + 2), 0.7 - 0.12 * row);
       }
       for (let k = 0; k < across; k++) {
         const s = row * 97 + trail * 31 + k * 7, off = this.laneHalf * 0.94 * (2 * (k + 0.5) / across - 1), u = Math.min(this.lineLength, Math.max(0, at + 0.25 * (hash(s) - 0.5) - 0.35 * (off / this.laneHalf) ** 2));
-        const step = Math.min(this.laneSteps, Math.round(u / this.lineLength * this.laneSteps)), idx = off > 0 ? quarterCap + step : (this.edges - quarterCap - step) % this.edges; if ((!this.flatEnds && this.deep[idx]) || Math.abs(off) > this.laneHalf * this.open[idx]) continue;
-        this.p.set(this.endA.x + this.lineDir.x * u - this.lineDir.z * off, this.points[idx].y + 0.1 + 0.16 * Math.abs(Math.sin(time * 11 + s)), this.endA.z + this.lineDir.z * u + this.lineDir.x * off);
+        const step = Math.min(this.laneSteps, Math.round(u / this.lineLength * this.laneSteps)), idx = off > 0 ? quarterCap + step : (this.edges - quarterCap - step) % this.edges; if (Math.abs(off) > this.laneHalf * this.open[idx]) continue;
+        this.p.set(this.endA.x + this.lineDir.x * u - this.lineDir.z * off, 0, this.endA.z + this.lineDir.z * u + this.lineDir.x * off); if (!this.floor(this.p.x, this.p.z)) continue; this.p.y = this.fy + 0.164 + 0.16 * Math.abs(Math.sin(time * 11 + s));
         const size = (0.12 + 0.05 * hash(s + 2)) * (trail ? 0.75 : 1);
         this.m.compose(this.p, camera.quaternion, this.scale.set(size, size * 1.7, 1)); this.add(stamps, trail ? this.hue.glow : this.hue.spark, (trail ? 0.7 : 1) * this.fade, Stamp.Bead, size);
       }
@@ -591,7 +659,7 @@ export class FireTell {
     // A breath of heat over it.
     for (let k = 0; k < Math.max(1, Math.round(len / (ring ? 0.6 : 1.1))); k++) {
       const s = i * 7 + k * 3, u = (hash(s) - 0.5) * len, d = inner + (outer - inner) * hash(s + 5), wave = 0.75 + 0.25 * Math.sin(time * 5 + s * 1.7), tall = (0.6 + 0.8 * warnK) * wave;
-      this.p.set(this.base.x + ax * u + ox * d, this.base.y + tall * 0.45, this.base.z + az * u + oz * d);
+      this.p.set(this.base.x + ax * u + ox * d, 0, this.base.z + az * u + oz * d); if (!this.floor(this.p.x, this.p.z)) continue; this.p.y = this.fy + 0.064 + tall * 0.45;
       this.m.compose(this.p, camera.quaternion, this.scale.set(0.7, tall, 1)); this.add(stamps, this.hue.haze, (0.05 + 0.1 * warnK) * wave * this.fade, Stamp.Mist, 0.35);
     }
     // The embers break out of the ground wherever it will burn, a third of them along its edge; large and bright where they start, smaller
@@ -601,20 +669,12 @@ export class FireTell {
       const rate = 0.9 + 0.7 * hash(s + 2), life = time * rate + hash(s + 3), cycle = Math.floor(life), a = life - cycle, q = s + 0.37 * (cycle % 97), u = (hash(q + 4) - 0.5) * len, side = hash(q + 6), near = 0.16 * hash(q + 7);
       let d = side < 0.34 ? outer - near : ring && side < 0.5 ? inner + near : inner + (outer - inner) * hash(q + 5); if (ring) d -= 0.4 * a * a; // (the way it will close)
       const high = a ** 1.5 * EMBER_RISE * (0.6 + 0.4 * warnK) * (0.55 + 0.45 * hash(q + 8)), sway = 0.06 * Math.sin(time * 6 + s) * a, alpha = Math.min(1, a * 14) * (1 - a) ** 0.8 * this.fade, size = this.hue.large * (0.1 + 0.07 * hash(q + 9)) * (1 - 0.6 * a) * (0.8 + 0.35 * warnK) * (side < 0.34 ? 1.25 : 0.95);
-      this.p.set(this.base.x + ax * (u + sway) + ox * d, this.base.y + 0.07 + high, this.base.z + az * (u + sway) + oz * d); this.tint.copy(a < 0.45 ? this.hue.spark : this.hue.glow);
+      this.p.set(this.base.x + ax * (u + sway) + ox * d, 0, this.base.z + az * (u + sway) + oz * d); if (!this.floor(this.p.x, this.p.z)) continue; this.p.y = this.fy + 0.134 + high; this.tint.copy(a < 0.45 ? this.hue.spark : this.hue.glow);
       this.m.compose(this.p, camera.quaternion, this.scale.set(size * 1.5, size * (1.7 + 2 * a), 1)); this.add(stamps, this.tint, alpha, Stamp.Bead, size);
     }
   }
-  /** The ground `r` out along edge `e`'s spoke: its height (in p.y) and normal; false over deep water (never burns). */
-  private ground(e: number, r: number) {
-    const step = Math.min(radialSteps, Math.max(0, Math.round((r / this.radius) * radialSteps))), k4 = e * (radialSteps + 1) + step;
-    if (this.wetSteps[k4] === 2) return false;
-    this.normal.set(this.profiles[k4 * 4 + 1], this.profiles[k4 * 4 + 2], this.profiles[k4 * 4 + 3]);
-    this.p.y = this.profiles[k4 * 4] + 0.045;
-    return true;
-  }
   private add(stamps: Batch, color: T.Color, alpha: number, tile: number, reach: number) {
-    if (color !== steam && this.drowned(this.p.x, this.p.z)) return;
+    if (color !== steam && !this.floor(this.p.x, this.p.z)) return;
     let x = this.centre.x, z = this.centre.z, start = this.clipStart, span = this.clipSpan;
     if (this.flatEnds) {
       const u = (this.p.x - this.endA.x) * this.lineDir.x + (this.p.z - this.endA.z) * this.lineDir.z;

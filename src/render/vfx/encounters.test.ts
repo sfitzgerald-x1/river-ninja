@@ -203,3 +203,15 @@ it('in her opening her patches hurt nobody: embers and smoke, no flame; small fl
   for (const held of [0.5, 0.2, 0.01]) { const v = at(held); expect(v.burning).toBe(0); expect(v.widest).toBeGreaterThan(0.12); }
   expect(at(0).burning).toBeGreaterThan(20);
 });
+
+// Sol on ce785934: a patch that is only catching, or held back, hid the rim of the one burning beside it.
+it('only a patch that burns hides another\'s rim: not one still catching, nor one that is held back', () => {
+  const beside = new T.Vector3(1.3, 0, 0), first = () => { fx.clear(); flames.length = 0; fx.ignite(1, center, 1.4, 4, false, undefined, 0, 0.6, 7); };
+  first(); fx.hazards(0); const alone = flames.length; expect(alone).toBeGreaterThan(20);
+  first(); fx.ignite(2, beside, 1.4, 4, false, undefined, 0.5, 0.6, 8); fx.hazards(0); expect(flames).toHaveLength(alone);
+  first(); fx.ignite(2, beside, 1.4, 4, false, undefined, 0, 0.6, 8); fx.hazards(0, undefined, undefined, owner => (owner === 8 ? 1 : 0)); expect(flames).toHaveLength(alone);
+  first(); fx.ignite(2, beside, 1.4, 4, false, undefined, 0, 0.6, 8); fx.hazards(0); expect(flames.length).toBeLessThan(2 * alone); // (both burn: one rim round the two)
+});
+it('cleared, nothing is left of a burnt-out patch, not even its grey scorch', () => {
+  fx.ignite(1, center, 1.4, 4, false); fx.extinguish(1); fx.hazards(0.01); expect(decals.list.length).toBeGreaterThan(0); decals.list.length = stamps.list.length = 0; fx.clear(); fx.hazards(0.01); expect(decals.list).toHaveLength(0); expect(stamps.list).toHaveLength(0);
+});

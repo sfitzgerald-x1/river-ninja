@@ -407,7 +407,7 @@ describe('combat variety', () => {
   });
   it('her lane on its slope: small flames along the whole of it, then fire on the same ground; frozen in hit stop, gone on simulation time', () => {
     const { bus, vfx, stamps } = harness(); const sample = vi.fn((x: number) => ({ y: x * 0.2, normal: up })); vfx.setGroundSampler(sample);
-    bus.emit('groundTell', { ownerId: 2, kind: 'fireLine', a: point, b: v3(8, 0, -6), halfWidth: 1.1, duration: 1, dangerStart: 0.8 });
+    bus.emit('groundTell', { ownerId: 2, kind: 'fireLine', a: v3(0, 0, -6), b: v3(8, 0, -6), halfWidth: 1.1, duration: 1, dangerStart: 0.8 });
     const count = sample.mock.calls.length, off = (x: number, z: number) => Math.hypot(x - T.MathUtils.clamp(x, 0, 8), z + 6), m = new T.Matrix4(), params = stamps.geometry.getAttribute('params'); vfx.update(0, [], 0);
     let small = 0, from = 99, to = -99; for (let i = 0; i < stamps.count; i++) { if (params.getY(i) !== Stamp.Bead) continue; stamps.getMatrixAt(i, m); const [x, y, z] = [m.elements[12], m.elements[13], m.elements[14]]; small++; from = Math.min(from, x); to = Math.max(to, x); expect(off(x, z)).toBeLessThan(1.13); expect(y - 0.2 * x).toBeGreaterThan(-0.3); expect(y - 0.2 * x).toBeLessThan(1.4); }
     expect(small).toBeGreaterThan(100); expect(from).toBeLessThan(-0.7); expect(to).toBeGreaterThan(8.7); expect(flamesOf(vfx)).toHaveLength(0);
@@ -417,7 +417,7 @@ describe('combat variety', () => {
   });
   it('her ring burns across its 1.6 m band as it closes from 8 to 4 m halfway through the cast, without resampling the ground', () => {
     const { vfx, stamps, bus } = harness(); const sample = vi.fn(() => ({ y: 0, normal: up })); vfx.setGroundSampler(sample);
-    bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6, dangerStart: 0 }); const calls = sample.mock.calls.length;
+    bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: v3(0, 0, -6), duration: 1.6, dangerStart: 0 }); const calls = sample.mock.calls.length;
     for (const [dt, time, r] of [[0, 0, 8], [0.8, 0.8, 4], [0.16, 0.8, 4], [0.72, 1.52, 0.4]]) {
       vfx.update(dt, [], time); const at = flamesOf(vfx).map(f => Math.hypot(f.x, f.z + 6)); expect(at.length, `r ${r}`).toBeGreaterThan(15);
       expect(Math.max(...at)).toBeLessThan(r + 0.8); expect(Math.max(...at)).toBeGreaterThan(r + 0.35); if (r > 0.8) { expect(Math.min(...at)).toBeGreaterThan(r - 0.8); expect(Math.min(...at)).toBeLessThan(r - 0.5); }
@@ -430,6 +430,17 @@ describe('combat variety', () => {
     const within = (lo: number, hi: number) => flamesOf(vfx).filter(f => { const a = ((Math.atan2(f.z - point.z, f.x - point.x) + 2 * Math.PI) % (2 * Math.PI)) * 180 / Math.PI; return a > lo && a < hi; });
     vfx.update(0, [], 0); expect(within(2, 43)).toHaveLength(0); expect(within(50, 360).length).toBeGreaterThan(100);
     vfx.update(0.8, [], 0.8); expect(within(2, 43)).toHaveLength(0); vfx.update(0.4, [], 1.2); expect(within(2, 43).length).toBeGreaterThan(3); // (4 m: still behind it; 2 m: inside)
+  });
+  it('her ring, her line and 24 patches at once: not one flame of the ring or the line is missing, nor one small flame of a warning; the patches give way', () => {
+    const frame = (patches: number, warning: boolean) => {
+      const { vfx, bus, stamps } = harness(), start = warning ? { dangerStart: 1, startTime: 0 } : { dangerStart: 0, startTime: 0 }, m = new T.Matrix4(), params = stamps.geometry.getAttribute('params'); vfx.update(0, [], 0);
+      for (let i = 0; i < patches; i++) bus.emit('fireZone', { id: 50 + i, ownerId: 2, faction: 'enemy', pos: v3(-12 + 3.5 * (i % 8), 0, -30 + 3.5 * Math.floor(i / 8)), radius: 1.7, duration: 9, dangerStart: 0, hurtHeight: 0.6 });
+      bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', a: point, radius: 8, halfWidth: 1.1, duration: 2.6, hurtHeight: 0.6, ...start }); bus.emit('groundTell', { ownerId: 3, kind: 'fireLine', a: v3(0, 0, -4), b: v3(26, 0, -4), halfWidth: 1.7, duration: 1.5, hurtHeight: 0.6, ...start });
+      vfx.update(0.05, [], 0.05); const small: string[] = []; for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Bead) { stamps.getMatrixAt(i, m); small.push([12, 13, 14].map(k => m.elements[k].toFixed(3)).join()); }
+      return { flames: flamesOf(vfx).map(f => [f.x, f.y, f.z].map(n => n.toFixed(3)).join()), small };
+    };
+    const alone = frame(0, false).flames, all = frame(24, false).flames, there = new Set(all); expect(alone.length).toBeGreaterThan(600); expect(all).toHaveLength(1500); expect(alone.filter(f => !there.has(f))).toHaveLength(0);
+    const warned = frame(0, true).small, beads = new Set(frame(24, true).small); expect(warned.length).toBeGreaterThan(300); expect(warned.filter(f => !beads.has(f))).toHaveLength(0);
   });
   describe('fire ring reach', () => {
     const ring = (reach: number[], time = 0) => {
@@ -536,7 +547,7 @@ describe('combat variety', () => {
   });
   it('lays the light of a lane on its slope, not level', () => {
     const { bus, vfx, stamps } = harness(), normal = new T.Vector3(0, 1, -0.6).normalize(); vfx.setGroundSampler((_x, z) => ({ y: z * 0.6, normal }));
-    bus.emit('groundTell', { kind: 'fireLine', ownerId: 2, a: point, b: v3(8, 0, -6), halfWidth: 1, duration: 1 }); vfx.update(0, [], 0);
+    bus.emit('groundTell', { kind: 'fireLine', ownerId: 2, a: v3(0, -3.6, -6), b: v3(8, -3.6, -6), halfWidth: 1, duration: 1 }); vfx.update(0, [], 0);
     const m = new T.Matrix4(), axis = new T.Vector3(); let along = 0, level = 0;
     for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); axis.setFromMatrixColumn(m, 2).normalize(); if (Math.abs(axis.dot(normal)) > 0.999) along++; if (Math.abs(axis.y) > 0.999) level++; }
     expect(along).toBeGreaterThan(20); expect(level).toBe(0);
@@ -2219,7 +2230,7 @@ describe('ground sampler reuse', () => {
     const profiles = (tell as unknown as { profiles: Float32Array | number[] }).profiles;
     // Every ray's first profile point is the CENTRE's sample (x = 5 → y 0.5, normal x −0.5), not the last spoke's.
     for (let i = 0; i < 48; i++) {
-      const j = i * 9 * 4; // eight radial steps (1 m on an 8 m ring) plus the centre
+      const j = i * 17 * 4; // sixteen radial steps out to the band's edge, plus the centre
       expect(profiles[j]).toBeCloseTo(0.5, 6);
       expect(profiles[j + 1]).toBeCloseTo(-0.5, 6);
     }

@@ -3448,7 +3448,7 @@ export class EmpressActor implements BossActor {
       return false;
     }
     // ADMITTED: delivered now, before any damage it causes (a re-entrant silence / reset / death finds it settled)
-    this.litTell(ctx, e.tellId);
+    this.litTell(ctx, e.tellId, e.a, e.b);
     // 1 pip to anyone on it at this instant (not in water, not jumping over it); E10: a snapshot, and nothing more of it
     // once a delivery silences her (his death)
     for (const a of [...ctx.actors]) {
@@ -3723,7 +3723,7 @@ export class EmpressActor implements BossActor {
    * death or disengage, his death, a called-off meteor). A cancel on (or after) the ignition tick is legal when nothing
    * was delivered (the contract, #409). A second settlement of the same tell is a fault, counted (stats.tellsDouble).
    */
-  private litTell(ctx: SimContext, id: number | undefined): void {
+  private litTell(ctx: SimContext, id: number | undefined, a?: Vec3, b?: Vec3): void {
     if (id === undefined) return;
     if (!this.liveTells.delete(id)) {
       this.stats.tellsDouble++;
@@ -3734,7 +3734,8 @@ export class EmpressActor implements BossActor {
     this.litTells.add(id);
     this.tellLog.push({ id, how: 'lit' });
     // SOL #440 (3): the renderer lights it on THIS event (published with litEvent), never on its clock
-    ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: id });
+    // (a line says where it really burns: it may have been clipped again on this tick)
+    ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: id, ...(a && b ? { a: { ...a }, b: { ...b } } : null) });
   }
   private cancelTell(ctx: SimContext, id: number | undefined): void {
     if (id === undefined) return;
