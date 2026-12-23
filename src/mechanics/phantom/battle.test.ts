@@ -630,4 +630,24 @@ describe('g. it rises, and strikes for the first time, in his view', () => {
     expect(battleProblems(mk([white(9001, 0, 8), guard(9002, 4, 8)], battle({ ground: [GROUND], up: { max: 1 }, standBy: [{ id: 9002, fallen: 1 }] })))).toEqual([]);
     expect(battleProblems(mk([white(9001, 0, 8), white(9002, 4, 8, true)], battle({ ground: [GROUND], standBy: [{ id: 9002, fallen: 1 }] })))).toEqual([]);
   });
+
+  it('per-battle search budget (Lead 5a1519e7): two battle whites never run an appear search on the same sim step', () => {
+    const f = build([white(1, -6, 8), white(2, 6, 8)], at(0, 0, 8), battle({ ground: [GROUND] }));
+    const [a, b] = f.a;
+    let prevA = a.debug().searches, prevB = b.debug().searches, sameStep = 0;
+    for (let k = 0; k < 30 * 60; k++) {
+      // walk in a circle inside GROUND so both whites vanish and repeatedly refresh appear points
+      const ang = k * 0.04;
+      f.w.player.pos = at(Math.sin(ang) * 6, 0, 8 + Math.cos(ang) * 6);
+      f.w.step();
+      const curA = a.debug().searches, curB = b.debug().searches;
+      if (curA > prevA && curB > prevB) sameStep++;
+      prevA = curA;
+      prevB = curB;
+    }
+    expect(a.debug().searches, 'first white searched').toBeGreaterThan(2);
+    expect(b.debug().searches, 'second white searched').toBeGreaterThan(2);
+    expect(sameStep, 'two battle whites searched on the same step').toBe(0);
+    clean(f);
+  });
 });

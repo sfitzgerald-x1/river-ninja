@@ -327,24 +327,34 @@ export interface PhantomDebug {
  * second waits for the next; nobody behind it in the queue goes first.
  */
 export const SEARCHES_PER_STEP = 2;
-const searchBudget = new WeakMap<object, { time: number; used: number; queue: { id: number; lastAsk: number; whole: boolean }[] }>();
-function takeSearch(ctx: SimContext, id: number, whole = false): boolean {
+const searchBudget = new WeakMap<
+  object,
+  { time: number; used: number; battles: Set<number>; queue: { id: number; lastAsk: number; whole: boolean }[] }
+>();
+function battleSearchTaken(ctx: SimContext, battle: number): boolean {
+  const b = searchBudget.get(ctx.physics);
+  return !!b && b.time === ctx.time && b.battles.has(battle);
+}
+function takeSearch(ctx: SimContext, id: number, whole = false, battle: number | null = null): boolean {
   let b = searchBudget.get(ctx.physics);
-  if (!b) searchBudget.set(ctx.physics, (b = { time: NaN, used: 0, queue: [] }));
+  if (!b) searchBudget.set(ctx.physics, (b = { time: NaN, used: 0, battles: new Set(), queue: [] }));
   if (b.time !== ctx.time) {
     b.time = ctx.time;
     b.used = 0;
+    b.battles.clear();
     b.queue = b.queue.filter((q) => q.lastAsk >= ctx.time - 1.5 * ctx.dt); // drop those that stopped asking
   }
   let me = b.queue.find((q) => q.id === id);
   if (!me) b.queue.push((me = { id, lastAsk: ctx.time, whole }));
   me.lastAsk = ctx.time;
   me.whole = whole;
+  if (battle !== null && b.battles.has(battle)) return false; // 1 search/step per battle (Lead 5a1519e7)
   const ahead = b.queue.indexOf(me);
   if (b.used >= SEARCHES_PER_STEP || ahead >= SEARCHES_PER_STEP - b.used) return false;
   if (whole ? b.used > 0 || ahead > 0 : b.queue.slice(0, ahead).some((q) => q.whole)) return false;
   b.queue.splice(ahead, 1);
   b.used += whole ? SEARCHES_PER_STEP : 1;
+  if (battle !== null) b.battles.add(battle);
   return true;
 }
 
@@ -920,7 +930,7 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  a free place. The squad counts them one after another, so two never take the last place in one step. True: it rises in this step. */
   private comesUp(ctx: SimContext, p: Actor): boolean {
     const b = battleOf(ctx.level, this.groupId), sq = this.squad!;
-    if (!b || standsByNow(ctx.physics, this) || this.edge(ctx, p) || this.prerequisiteLives(ctx)) return false;
+    if (!b || standsByNow(ctx.physics, this) || this.edge(ctx, p) || this.prerequisiteLives(ctx) || battleSearchTaken(ctx, this.groupId)) return false;
     const mates = ctx.actors.filter((a): a is EnemyActor => a !== this && isEnemyActor(a) && a.groupId === this.groupId);
     const up = mates.filter((a) => a.hp() > 0 && !(a instanceof PhantomActor && (a.unseenNow || a.retired)));
     const awake = (a: EnemyActor) => a.awareness() === 'alert' || a.awareness() === 'searching';
@@ -955,6 +965,13 @@ export class PhantomActor implements EnemyActor, Hunter {
     let at: Vec3 | null = null;
     // (a member of a battle rises where the player sees its portal, if there is such a place)
     if (p && this.bound(ctx) && battleOf(ctx.level, this.groupId)) {
+      if (!takeSearch(ctx, this.id, false, this.groupId)) {
+        this.rising = true;
+        (this.postAt = ctx.time + PHANTOM_AI.withdrawnMax), (this.refused = 0);
+        this.backToHold(ctx);
+        this.perchRetryAt = ctx.time + ctx.dt;
+        return;
+      }
       const okInView = (q: Vec3) => free(q) && this.shownAt(ctx, p, q);
       at = (searchInFrame(ctx, this, p, { ...p.pos }, okInView) ?? searchAppearPoint(ctx, this, p, { ...p.pos }, this.id * 1000 + this.searchCount++, okInView, true, { allowView: true })).chosen?.pos ?? null;
     }
@@ -2249,6 +2266,10 @@ export class PhantomActor implements EnemyActor, Hunter {
     const cam = !!(p as Partial<{ camera(): unknown }>).camera?.();
     return (!cam || arrivalRank(ctx, p, q) !== null) && inPicture(ctx, { x: q.x, y: q.y + H / 2, z: q.z });
   }
+  /** Non-null when this phantom belongs to a heart battle: at most one member of that battle runs an appear search per step. */
+  private battleTicket(ctx: SimContext): number | null {
+    return battleOf(ctx.level, this.groupId) ? this.groupId : null;
+  }
   /** Gone, a place chosen for its strike: may its portal open now? While it waits the place is kept good: near where he is, free, and in his
    *  view for a first strike and as the battle opens. Its position is that place, so that the runner can tell whether he sees it. */
   private turnWhileGone(ctx: SimContext): boolean {
@@ -2258,7 +2279,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     const filter = this.appearFilter(this.seqFrom ?? this.pos), d = distXZ(this.appearAt, p.pos);
     const unseen = show && !this.shownAt(ctx, p, this.appearAt);
     const stale = unseen || d < PHANTOM.appearDistMin - 0.5 || d > PHANTOM.appearDistMax + 0.5 || !this.spotOk(ctx, this.appearAt, filter);
-    if (stale && ctx.time >= this.placeAgain - 1e-9 && takeSearch(ctx, this.id)) {
+    if (stale && ctx.time >= this.placeAgain - 1e-9 && takeSearch(ctx, this.id, false, this.battleTicket(ctx))) {
       this.placeAgain = ctx.time + PLACE_AGAIN;
       this.searches++;
       const okInView = (q: Vec3) => filter(q) && this.shownAt(ctx, p, q);
@@ -3049,7 +3070,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       }
       const ph = ctx.player!;
       if (this.nextTry <= 0 && this.lockFree() && this.startGapOk(ctx)) {
-        if (!takeSearch(ctx, this.id, this.barsWay(ctx))) return; // a throttled search neither starts nor resets the clock
+        if (!takeSearch(ctx, this.id, this.barsWay(ctx), this.battleTicket(ctx))) return; // a throttled search neither starts nor resets the clock
         this.claimStrikeWindow(ctx);
         this.searches++;
         const blind = this.areaSees && (this.blindStrike || this.blindDue(ctx));
@@ -3134,7 +3155,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (!this.inReach(target)) return;
     const p = ctx.player!;
     if (this.nextTry <= 0 && this.lockFree() && this.startGapOk(ctx)) {
-      if (!takeSearch(ctx, this.id, this.barsWay(ctx))) return; // S4: deferred to a later step (no seed / counter / cooldown / lock change)
+      if (!takeSearch(ctx, this.id, this.barsWay(ctx), this.battleTicket(ctx))) return; // S4: deferred to a later step (no seed / counter / cooldown / lock change)
       this.claimStrikeWindow(ctx);
       this.searches++;
       // (pursuit) EVERY arrival at a fast-moving player is led ahead of him along its path (the Lead's ruling)
@@ -3227,6 +3248,8 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (this.approachLeapExists(ctx, him)) return true;
     // a portal: an ordinary appear search around him (a probe: its own counters and seed untouched)
     const p = ctx.player;
+    const bt = this.battleTicket(ctx);
+    if (bt !== null && !takeSearch(ctx, this.id, false, bt)) return false;
     return !!p && !!searchAppearPoint(ctx, this, p, him, this.id * 1000 + 900_000 + this.probes++, this.placeFilter(him), true).chosen;
   }
   private probes = 0;
@@ -3288,7 +3311,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       this.withdrawSearching(ctx);
       return true;
     }
-    if (ctx.time >= this.placeAskAt - 1e-9 && takeSearch(ctx, this.id)) {
+    if (ctx.time >= this.placeAskAt - 1e-9 && takeSearch(ctx, this.id, false, this.battleTicket(ctx))) {
       this.placeAskAt = ctx.time + PHANTOM_AI.placeAsk;
       // (the question its strike would ask: a place in his picture counts, one behind his camera only once the blind clock is due)
       if (this.placeSearch(ctx, p, { ...p.pos }, this.id * 1000 + 900_000 + this.probes++, this.appearFilter(), this.blindStrike || this.blindDue(ctx)).chosen) this.hasPlace();
@@ -3378,7 +3401,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       this.fallback = true;
       return;
     }
-    if (this.nextTry > 0 || !this.lockFree() || !this.startGapOk(ctx) || !takeSearch(ctx, this.id)) return;
+    if (this.nextTry > 0 || !this.lockFree() || !this.startGapOk(ctx) || !takeSearch(ctx, this.id, false, this.battleTicket(ctx))) return;
     this.claimStrikeWindow(ctx);
     this.searches++;
     const blind = this.blindStrike || this.blindDue(ctx);
@@ -4006,7 +4029,7 @@ export class PhantomActor implements EnemyActor, Hunter {
             WHITE_ARRIVAL.kept.lost++;
             break;
           }
-          if (!takeSearch(ctx, this.id, this.barsWay(ctx))) break;
+          if (!takeSearch(ctx, this.id, this.barsWay(ctx), this.battleTicket(ctx))) break;
           this.strikeNoticed = true;
           this.perchRetryAt = ctx.time + PHANTOM_AI.fallbackRetry;
           this.searches++;
@@ -4296,7 +4319,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       // (a LED place, ahead of a runner: kept if it is in view now — he is on his way to it; he has turned: chosen again as any)
       const led = this.hunter && this.huntLed;
       if (!led || arrivalRank(ctx, p, at) === null) {
-        if (!takeSearch(ctx, this.id, this.barsWay(ctx))) {
+        if (!takeSearch(ctx, this.id, this.barsWay(ctx), this.battleTicket(ctx))) {
           WHITE_ARRIVAL.kept.waited++;
           this.squad?.cancelSlash(this.id); // (S4, as below: stay gone, the reservation released and tried again; maxHold bounds it)
           return;
@@ -4382,7 +4405,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       this.backToHold(ctx); // (a withdrawn white's return: where its cue played or nowhere — away again, at least withdrawnMin)
       return;
     } else if (!this.spotOk(ctx, at, this.appearFilter())) {
-      if (p && target && !takeSearch(ctx, this.id, this.barsWay(ctx))) {
+      if (p && target && !takeSearch(ctx, this.id, this.barsWay(ctx), this.battleTicket(ctx))) {
         // S4: no search allowance this step — stay gone (the reservation is released and retried; maxHold bounds it)
         this.squad?.cancelSlash(this.id);
         return;
