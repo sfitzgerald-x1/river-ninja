@@ -7,7 +7,7 @@
 //     CLEAVE  'windup' (telegraph 'slam')   → 'slam'   (narrow overhead line)     → 'recover' (the big punish window)
 //     SWEEP   'windup' (telegraph 'sweep')  → 'sweep'  (wide arc at waist height) → 'recover'
 //     THRUST  'windup' (telegraph 'thrust') → 'thrust' (lunge down a line)        → 'recover'
-//     SHOVE   'windup' (telegraph 'slash')  → 'shove'  (0 damage, knockback)      → 'recover' (short) → thrust if in range
+//     SHOVE   'windup' (telegraph 'slash')  → 'shove'  (1 pip, knockback)         → 'recover'
 //   Every attack (the shove too) is admitted by the squad first: a slash slot clear of every squad-mate's, then a melee
 //   token (held until its strike ends). The thrust is a kinematic lunge in ≤ 0.2 m sub-steps that stops at the first
 //   body, wall, unsupported drop, hazard or the leash; no velocity survives it.
@@ -92,7 +92,7 @@ export const HEAVY_GUARD = {
   riposteWindow: 1.2,
   // the POMMEL (the lead's ruling: honest steel): reach 1.37 m from his centre (Characters' measured pommel point: 1.3737 m) (+ the target's radius), a narrow 60° arc, and a
   // step-in of up to stepIn m during the tell so a player at sword range is still reached
-  riposte: { telegraph: 0.4, active: 0.1, recover: 0.6, radius: 1.37, arcDeg: 60, damage: 1, knockback: 10, stepIn: 1.0 },
+  riposte: HEAVY.shove, // (its numbers stand in the shared table, once)
   turnRate: 2.8, // rad/s in neutral (HEAVY.turnRate 3.5 today): a run around him at 2 m radius clearly beats it
 } as const;
 /**
@@ -275,7 +275,6 @@ export interface HeavyDebug {
   actionT: number;
   attack: HeavyAttack | null;
   poise: number;
-  spam: number;
   cooldown: number;
   history: HeavyAttack[];
   post: Vec3;
@@ -391,7 +390,6 @@ export class HeavyActor implements EnemyActor {
   private cooldown = 0;
   private history: HeavyAttack[] = [];
   private poiseIdle = Infinity;
-  private lightHits: number[] = [];
   /** A shove earned by spam, valid until this sim time (held through a committed strike). */
   private shoveUntil = -Infinity;
   private now = 0;
@@ -482,7 +480,6 @@ export class HeavyActor implements EnemyActor {
       actionT: this.actionT,
       attack: this.attack?.id ?? null,
       poise: this.poise,
-      spam: this.lightHits.length,
       cooldown: this.cooldown,
       history: [...this.history],
       post: { ...this.post },
@@ -659,7 +656,6 @@ export class HeavyActor implements EnemyActor {
       this.plant();
       this.actionT = 0;
       this.buckled = false;
-      this.lightHits = [];
       this.clearRiposte();
       return { applied: true, damage: r.damage, killed: false, staggered: true };
     }
@@ -693,7 +689,6 @@ export class HeavyActor implements EnemyActor {
         this.plant();
       this.plant();
         this.actionT = 0;
-        this.lightHits = [];
         this.clearRiposte();
         staggered = true;
       }
@@ -746,7 +741,6 @@ export class HeavyActor implements EnemyActor {
     this.plant();
     this.actionT = 0;
     this.buckled = buckle;
-    this.lightHits = [];
     this.deflects = [];
     this.clearRiposte();
   }
@@ -1213,7 +1207,6 @@ export class HeavyActor implements EnemyActor {
       }
     }
     this.flourish = Math.max(0, this.flourish - dt);
-    this.lightHits = this.lightHits.filter((t) => ctx.time - t <= HEAVY.spamWindow + 1e-9);
     // a shove earned during a committed strike stays queued through it (it fires from the recovery)
     if ((this.action === 'windup' || this.action === 'active') && this.shoveUntil >= ctx.time) this.shoveUntil = Math.max(this.shoveUntil, ctx.time + ctx.dt * 2);
     if (this.pendingDrop) {
@@ -2207,7 +2200,6 @@ export class HeavyActor implements EnemyActor {
     this.endAction();
     if (id === 'shove') {
       this.clearRiposte();
-      this.lightHits = [];
       this.riposteStepped = 0;
     }
     if (id === 'sweep' || id === 'cleave') {
