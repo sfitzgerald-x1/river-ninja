@@ -145,7 +145,10 @@ export const SUMMER_WOOD = {
      *  the short pile and on to the SOUTH side of her stand, which hides him from the sentry; up from there at its south-east corner, the one side
      *  she never looks to. Crouching in it he is seen from 2.5 m, running he is slow, and heard from 12 m. The boxes overlap, so that no seam is
      *  bare; each keeps 1.2 m off the path and out of both sentries' boxes, and ends at the foot of her stand: it hides no enemy */
-    archer: { id: 2051, at: [11.4, 40.6], stand: { half: 1.1, h: 2, lean: 0.7, air: 2 }, cover: [7.5, 38.7, 8.3, 41.3, 2.6], screen: [4.6, 28.6, 11, 29.4, 2.6], watch: [[1.3, 32.3], [4.3, 43.3]],
+    /** `box` (`guardBox`): off her stand she keeps to the ground round it. A player who never struck her drove her 100 m to the village's bridge, 3 of 10, and
+     *  launched beside him there she would lift him to 3.15 m under the wall's top (the Movement Audit and the Mechanics Lead, 2026-12-23). It ends short of
+     *  both sentries' boxes */
+    archer: { id: 2051, box: [-1, 29.5, 16, 50], at: [11.4, 40.6], stand: { half: 1.1, h: 2, lean: 0.7, air: 2 }, cover: [7.5, 38.7, 8.3, 41.3, 2.6], screen: [4.6, 28.6, 11, 29.4, 2.6], watch: [[1.3, 32.3], [4.3, 43.3]],
       strip: [[4.7, 27.5, 8, 29.6], [4.45, 27.9, 6, 29.6], [4.05, 28.6, 7.4, 33.4], [5, 32.6, 8.4, 36.4], [6.9, 34.9, 11.6, 38.7], [9.2, 36.6, 13.2, 39.5]] },
     /** on the path, stopping on the way north as the first does. He turns 5 m short of the white one's trigger: who takes him, or fights
      *  him there, does not wake the next. `box`: up to where the path turns to the river, far short of the stones */
@@ -731,6 +734,8 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     const [ax, az] = Q4.archer.at;
     const s = Q4.archer.stand;
     const g = P.range(ax - s.half, az - s.half, ax + s.half, az + s.half);
+    const [ox0, oz0, ox1, oz1] = Q4.archer.box;
+    const own = P.range(ox0, oz0, ox1, oz1); // (the rule reads x and z alone)
     P.solid(box3(ax - s.half, g.min - 0.4, az - s.half, ax + s.half, g.max + s.h, az + s.half), 'wood', { tag: 'lookout-deck', key: 'fork-lookout' });
     const [cx0, cz0, cx1, cz1, tall] = Q4.archer.cover;
     const c = P.range(cx0, cz0, cx1, cz1);
@@ -755,7 +760,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     const [wx, wz] = Q4.white.at;
     const [tx, tz] = Q4.white.trigger;
     P.out.squads.push({ key: 'left path, first sentry', members: [walk(Q4.first)] });
-    P.out.squads.push({ key: 'left path, archer', members: [{ id: Q4.archer.id, kind: 'ninja', class: 'archer', pos: { x: ax, y: r3(g.max + s.h), z: az }, yaw: -Math.PI / 2, watch: Q4.archer.watch.map(([x, z]) => feet(th, x, z)) }] });
+    P.out.squads.push({ key: 'left path, archer', members: [{ id: Q4.archer.id, kind: 'ninja', class: 'archer', pos: { x: ax, y: r3(g.max + s.h), z: az }, yaw: -Math.PI / 2, watch: Q4.archer.watch.map(([x, z]) => feet(th, x, z)), guardBox: box3(ox0, r3(own.min - 1), oz0, ox1, r3(own.max + 6), oz1) }] });
     P.out.squads.push({ key: 'left path, second sentry', members: [walk(Q4.second)] });
     P.out.squads.push({ key: 'left path, white', members: [{ id: Q4.white.id, kind: 'ninja', class: 'phantom', pos: feet(th, wx, wz), yaw: Math.atan2(tx - wx, tz - wz), ambush: { at: feet(th, tx, tz), radius: Q4.white.radius } }] });
   }

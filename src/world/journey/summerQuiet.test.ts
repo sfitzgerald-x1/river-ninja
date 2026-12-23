@@ -17,6 +17,7 @@ import { components } from '../../game/registry';
 import { denseDepth, denseTouched } from '../../mechanics/shared/growth';
 import { buildJourney } from '../ascent/journey';
 import { TOWN_ROAD } from './summerRoad';
+import { SUMMER_TOWN } from './summerTown';
 import { LEFT_PATH, SUMMER_WOOD, summerSwitches } from './summerWood';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -564,6 +565,23 @@ for (const seed of [1, 8])
       }
       expect(Math.min(...toStones)).toBeGreaterThanOrEqual(12);
       expect(first.guardBox!.max.z).toBeLessThan(33);
+      // THE ARCHER'S (the Movement Audit, 2026-12-23: driven to the village's bridge without a blow): room on every side of her stand and open ground to step
+      // on, neither sentry's box in it, and nowhere near that bridge
+      const hold = archer.guardBox!;
+      expect(hold, 'she has her box').toBeDefined();
+      expect(Math.min(archer.pos.x - hold.min.x, hold.max.x - archer.pos.x, archer.pos.z - hold.min.z, hold.max.z - archer.pos.z)).toBeGreaterThanOrEqual(4);
+      expect(hold.max.y - archer.pos.y).toBeGreaterThan(2);
+      for (const e of [first, second]) expect(Math.max(hold.min.z - e.guardBox!.max.z, e.guardBox!.min.z - hold.max.z), `clear of ${e.id}'s box`).toBeGreaterThanOrEqual(0.5);
+      const bridge = SUMMER_TOWN.bridge;
+      expect(Math.hypot(hold.min.x - bridge.x1, bridge.z - hold.max.z)).toBeGreaterThan(70);
+      let [free, all] = [0, 0];
+      for (let x = hold.min.x + 0.5; x < hold.max.x; x++) for (let z = hold.min.z + 0.5; z < hold.max.z; z++) {
+        const y = ph.terrainHeight(x, z);
+        all++;
+        if (ph.isFree(box3(x - 0.35, y + 0.3, z - 0.35, x + 0.35, y + 1.8, z + 0.35))) free++;
+      }
+      console.log(`QUIET seed ${seed}, the archer's box: ${free} of ${all} m² free to stand on`);
+      expect(free).toBeGreaterThan(150);
       // the first sentry BESIDE the path: east of it, 2.5 to 4 m off, 8 m or more on the way north
       const path = along(LEFT_PATH, 8);
       const off = along(Q.first.round).map(([x, z]) => { const [px, pz] = path.reduce((a, b) => (Math.hypot(b[0] - x, b[1] - z) < Math.hypot(a[0] - x, a[1] - z) ? b : a)); return { x, px, z, d: Math.hypot(px - x, pz - z) }; });
