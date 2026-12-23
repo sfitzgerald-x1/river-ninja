@@ -1,3 +1,4 @@
+// @ts-nocheck
 // PROBE ONLY: beside the Hollow Ronin's exit seal, at about (33.3, 61.5, 540.6), he was still in the air 5 s after a fall. Does he get out, how, and after
 // how long: with no key, with each direction held, and jumping? And is there a place beside it he falls in from on foot?
 import { expect, it } from 'vitest';
@@ -17,16 +18,30 @@ it('the crevice beside the Ronin’s exit, 15 s each', { timeout: 3_600_000 }, (
   sim.add(p);
   let back = '';
   sim.events.on('playerReturned', (e) => { back = e.reason; });
+  // THE NET PUTS HIM BACK ON GROUND HE WALKED ON: so before each fall he walks 2 m on firm ground (`respawn` clears his trail), and then his feet are put into the
+  // air as they are (`teleport` would clear it too). `net` off: the same without the net, so that the place alone answers.
+  const natural = (p as unknown as { unstuck: (c: unknown) => boolean }).unstuck;
+  const setNet = (on: boolean) => { (p as unknown as { unstuck: (c: unknown) => boolean }).unstuck = on ? natural : () => false; };
+  const firm = L.checkpoints.map((c) => c.pos).sort((a, b) => Math.hypot(a.x - 34, a.z - 540) - Math.hypot(b.x - 34, b.z - 540))[0];
+  console.log(`CV2 he walks first at the checkpoint ${at(firm)}`);
+  const place = (s: P3, onFoot: boolean) => {
+    p.respawn(onFoot ? s : { ...firm, y: firm.y + 0.02 }, sim.context(emptyInput(), FIXED_DT));
+    if (onFoot) return;
+    for (let k = 0; k < 120; k++) { const i = emptyInput(); i.cameraYaw = k < 60 ? 0 : Math.PI; i.move = { x: 0, y: 1 }; sim.step(i, FIXED_DT); }
+    Object.assign(p.body.pos, s);
+    Object.assign(p.body.vel, { x: 0, y: 0, z: 0 });
+  };
   const starts: P3[] = [{ x: 34.25, y: 64.02, z: 538.75 }];
   for (let x = 31.3; x <= 35.4; x += 0.5) for (let z = 538.6; z <= 542.7; z += 1) starts.push({ x, y: ph.terrainHeight(x, z) + 1.5, z }, { x, y: ph.terrainHeight(x, z) + 6, z });
   const keys: [string, number | null, boolean][] = [['no key', null, false], ...Array.from({ length: 8 }, (_, d): [string, number, boolean] => [`${d * 45}° held`, d, false]), ...Array.from({ length: 8 }, (_, d): [string, number, boolean] => [`${d * 45}° held and jumping`, d, true])];
   let tries = 0;
-  for (const [name, d, jump] of keys) {
+  for (const net of [true, false]) for (const [name, d, jump] of keys) {
+    setNet(net);
     const out: Record<string, number[]> = { ground: [], returned: [], 'still held': [] }, worst: string[] = [];
     starts.forEach((s, n) => {
       tries++;
+      place(s, n === 0);
       back = '';
-      p.respawn(s, sim.context(emptyInput(), FIXED_DT));
       // (the first start is a place on foot: he walks off it to the west, as the sweep did)
       let k = 0, on = 0, lo = { ...s }, hi = { ...s }, reason = 'still held';
       for (; k < 900; k++) {
@@ -45,7 +60,41 @@ it('the crevice beside the Ronin’s exit, 15 s each', { timeout: 3_600_000 }, (
       if (reason === 'still held' && worst.length < 5) worst.push(`${at(s)}: in the last 5 s between ${at(lo)} and ${at(hi)}, ${p.body.mode}`);
     });
     const say = (l: number[]) => (l.length ? `${l.length} (${Math.min(...l).toFixed(1)} … ${Math.max(...l).toFixed(1)} s)` : '0');
-    console.log(`CV2 ${name}: of ${starts.length}: on his feet ${say(out.ground)}, returned by the game ${say(out.returned)}, STILL HELD after 15 s ${out['still held'].length}${worst.length ? `: ${worst.join(' | ')}` : ''}`);
+    console.log(`CV2 net ${net ? 'on' : 'off'}, ${name}: of ${starts.length}: on his feet ${say(out.ground)}, returned by the game ${say(out.returned)}, STILL HELD after 15 s ${out['still held'].length}${worst.length ? `: ${worst.join(' | ')}` : ''}`);
   }
-  expect(tries).toBe(keys.length * starts.length);
+  expect(tries).toBe(2 * keys.length * starts.length);
+
+  // THE TOP OF GATE 3's GATEHOUSE (the Palace owner's question): off it on to the coping of wall #2847, and how long until he stands or is given back?
+  let off = 0;
+  for (const net of [true, false]) for (const sprint of [false, true]) {
+    setNet(net);
+    const res = { ground: [] as number[], returned: [] as number[], held: [] as string[] };
+    let onCoping = 0, most = 0, slow = '';
+    for (let x = 28.25; x <= 35.8; x += 0.5) for (let z = 831.75; z <= 836.3; z += 0.5) for (let d = 0; d < 16; d++) {
+      const s = { x, y: 86.82, z };
+      p.respawn(s, sim.context(emptyInput(), FIXED_DT));
+      back = '';
+      let left = false, t = 0, on = 0, cop = 0, copMost = 0, done = '';
+      for (let k = 0; k < 700 && !done; k++) {
+        const input = emptyInput();
+        if (k < 42) { input.cameraYaw = (d * Math.PI) / 8; input.move = { x: 0, y: 1 }; if (sprint) input.down.sprint = true; }
+        sim.step(input, FIXED_DT);
+        if (p.pos.y < 86) left = true;
+        if (left) t += FIXED_DT;
+        if (Math.abs(p.pos.y - 81) < 0.12 && p.pos.z > 831.1 && p.pos.z < 833.4) (cop += FIXED_DT), (copMost = Math.max(copMost, cop)); else cop = 0;
+        if (back) done = 'returned';
+        on = left && (p.body.grounded || p.body.mode === 'swim') ? on + 1 : 0;
+        if (on >= 20) done = 'ground';
+        if (!left && k > 120) break;
+      }
+      if (!left) continue;
+      off++;
+      if (copMost > 0) onCoping++;
+      if (copMost > most) (most = copMost), (slow = `from ${at(s)} towards ${(d * 22.5).toFixed(0)}°, last at ${at(p.pos)}, ${done || 'still there'}`);
+      if (done === 'ground') res.ground.push(t); else if (done === 'returned') res.returned.push(t); else if (res.held.length < 6) res.held.push(`${at(s)} towards ${(d * 22.5).toFixed(0)}° at ${at(p.pos)} ${p.body.mode}`);
+    }
+    const say = (l: number[]) => (l.length ? `${l.length} (${Math.min(...l).toFixed(1)} … ${Math.max(...l).toFixed(1)} s)` : '0');
+    console.log(`CV2 gatehouse, net ${net ? 'on' : 'off'}, ${sprint ? 'sprinting' : 'running'}: on his feet ${say(res.ground)}, returned ${say(res.returned)}, still held ${res.held.length}${res.held.length ? `: ${res.held.join(' | ')}` : ''}; on the coping ${onCoping} times, at most ${most.toFixed(2)} s in one go${slow ? ` (${slow})` : ''}`);
+  }
+  expect(off).toBeGreaterThan(100);
 });
