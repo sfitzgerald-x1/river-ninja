@@ -79,6 +79,21 @@ describe('the gatekeepers', () => {
       }
     } finally { vi.unstubAllGlobals(); }
   });
+  it('frame by frame, as the card comes and as it goes (Sol, 390 × 844): the line lies under it for as long as any of it shows, then glides back', () => {
+    const el = (left: number, top: number, q = 48) => ({ getBoundingClientRect: () => ({ left, top, width: q, height: q, right: left + q, bottom: top + q }) });
+    try {
+      for (const [w, h] of [[390, 844], [360, 640], [844, 390]] as const) {
+        const up = w < h; vi.stubGlobal('document', { querySelectorAll: (q: string) => (q.includes('pause') ? (up ? [el(w - 107, 90), el(w - 57, 90)] : [el(580, 4), el(630, 4)]) : up ? [el(w - 194, h - 205), el(w - 140, h - 205)] : [el(650, 148), el(704, 186)]), createElement: () => ({ getContext: () => null }) });
+        const o = { touchControls: true } as Partial<HudView>, k = keepers({ total: 3 }), { show, hud } = rig(), card = (hud as unknown as { card: { force(id: string): void; out: number; standing(w: number, h: number): { there: number; foot: number } } }).card;
+        const alone = show(k, view(), 0.5, o, w, h).rows.map(q => q.y); card.force('phase'); let drawn = 0, full = false;
+        for (let f = 0; f < 90; f++) {
+          if (f === 40) card.out = 0; const rows = show(k, view(), 1 / 60, o, w, h).rows, { there, foot } = card.standing(w, h); if (there <= 0) continue;
+          drawn++; full ||= there === 1; for (const q of rows) expect(q.y - q.size, `${w}x${h}, frame ${f}, ${there.toFixed(2)} of the card there`).toBeGreaterThanOrEqual(foot - 1);
+        }
+        expect(full).toBe(true); expect(drawn).toBeGreaterThan(50); expect(card.standing(w, h).there).toBe(0); expect(show(k, view(), 1 / 60, o, w, h).rows.map(q => q.y)).toEqual(alone);
+      }
+    } finally { vi.unstubAllGlobals(); }
+  });
   it('a power won right before a shut gate (Sol): the line stands clear of its card on every screen, and is back in its place as the card goes', () => {
     const el = (left: number, top: number, s = 48) => ({ getBoundingClientRect: () => ({ left, top, width: s, height: s, right: left + s, bottom: top + s }) }); let shared = 0;
     const screens: [number, number, ReturnType<typeof el>[] | null, ReturnType<typeof el>[]][] = [[1280, 720, null, []], [1920, 1080, null, []], [844, 390, [el(650, 148), el(704, 186)], [el(580, 4), el(630, 4)]], [740, 360, [el(546, 118), el(600, 156)], [el(476, 4), el(526, 4)]], [568, 320, [el(385, 137), el(440, 137)], [el(304, 4), el(354, 4)]], [390, 844, [el(196, 639), el(250, 639)], [el(283, 90), el(333, 90)]], [360, 640, [el(170, 440), el(225, 440)], [el(253, 90), el(303, 90)]]];
@@ -91,7 +106,7 @@ describe('the gatekeepers', () => {
           const up = q.y - q.size, down = q.y + 0.4 * q.size; expect(up >= foot - 1 || down <= top + 1, `${at} "${q.t}" ${up.toFixed(0)}..${down.toFixed(0)} on the card ${top.toFixed(0)}..${foot.toFixed(0)}`).toBe(true); expect(down, at).toBeLessThan(h);
           const x0 = q.x - 38 * q.size / 23; for (const b of [...menu, ...(buttons ?? [])]) { const c = b.getBoundingClientRect(); expect(q.end > c.left && x0 < c.right && down > c.top && up < c.bottom, `${at} on a button`).toBe(false); }
         }
-        if (Math.abs(rows[0].y - alone[0]) > 1) shared++; card.close(); rows = show(k, view(), 0.1, o, w, h).rows; expect(rows.map(q => q.y), at).toEqual(alone);
+        if (Math.abs(rows[0].y - alone[0]) > 1) shared++; card.close(); show(k, view(), 0.5, o, w, h); show(k, view(), 0.5, o, w, h); rows = show(k, view(), 0.5, o, w, h).rows; expect(rows.map(q => q.y), at).toEqual(alone);
       }
     } finally { vi.unstubAllGlobals(); }
     expect(shared).toBeGreaterThan(5); // (it did have to move: on the phones)

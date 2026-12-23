@@ -70,16 +70,20 @@ function reach(dx: number, dy: number, l: number, t: number) {
   return k < 1 && dx * k >= l - 1e-6 && dy * k >= t - 1e-6 ? k : 1;
 }
 
+/** The gate line's way back up once the power card has gone (s). */
+const RISE = 0.18;
 export class KeeperMarks {
   /** This view's clock, and when each enemy last noticed him. */
   private clock = 0; private notices = new Map<number, number>();
   private room = FREE; private measured = -Infinity; private size = '';
   /** The last ones seen: they fade out, they do not blink off. */
   private last?: Keepers; private alpha = 0; private count = Infinity;
-  clear() { this.notices.clear(); this.last = undefined; this.alpha = 0; this.count = Infinity; }
+  /** 1 while the power card is drawn (the line stands under it), then back up to its own place in RISE s. */
+  private low = 0;
+  clear() { this.notices.clear(); this.last = undefined; this.alpha = 0; this.count = Infinity; this.low = 0; }
   notice(e: GameEvents['awareness']) { if (e.level === 'unaware') this.notices.delete(e.enemyId); else this.notices.set(e.enemyId, this.clock); }
   update(dt: number, k: Keepers | null | undefined) {
-    const d = Math.max(0, dt); this.clock += d; this.count += d;
+    const d = Math.max(0, dt); this.clock += d; this.count += d; this.low = Math.max(0, this.low - d / RISE);
     if (k) {
       if (this.last?.gateId === k.gateId && (fewer(k, this.last) || (k.open && !this.last.open))) this.count = 0;
       this.last = { ...k };
@@ -117,13 +121,14 @@ export class KeeperMarks {
       apart(edge, (a, b) => { const p = place(a.at), q = place(b.at), d = Math.hypot(q.x - p.x, q.y - p.y); return d < EDGE * s - 0.05 ? (EDGE * s - d) / Math.min(speed(a.at), speed(b.at)) : 0; }, wrap, a => a);
       for (const m of edge) { const p = place(m.at); c.save(); c.translate(p.x, p.y); c.scale(s, s); pointed(c, 9, m.hx); c.restore(); }
     }
+    if (card && card.there > 0) this.low = 1; // (for as long as any of it shows, however faint)
     const k = this.last; if (!k || this.alpha <= 0) return;
     const parts = gateLine(k), long = parts.length > 1, size = 23; c.save(); c.font = `italic bold ${size}px ${type}`; c.textAlign = 'left';
     const measure = (t: string) => c.measureText(t)?.width ?? 11 * t.length; let rows = [parts.join(' ')], wide = measure(rows[0]), all = wide + 38;
     // At the top between his health and the clock (on touch, the menu buttons); if it does not fit there, on a row of its own
     // beneath them, left of touch's action buttons. The longer lines shrink a little first; there, they may break in two.
     const from = 17 + 262 * top, to = Math.min(w - from, room.bar - 8), full = Math.min(top, (w - 24) / (all * 1.25)), strip = (to - from) / all;
-    const first = strip > full * (long ? LEAST : 1), row = 214 * top, y = first ? 40 * top : row + Math.max(0, (card?.foot ?? 0) + 30 * top - row) * (card?.there ?? 0);
+    const first = strip > full * (long ? LEAST : 1), row = 214 * top, y = first ? 40 * top : row + Math.max(0, (card?.foot ?? 0) + 30 * top - row) * this.low * this.low * (3 - 2 * this.low);
     const end = first || room.top > y + 30 * top ? w : Math.min(w, room.left - 6), fits = (n: number) => Math.min(top, (end - 24) / (n * 1.25));
     if (long && !first && fits(all) < top * LEAST) { rows = parts as string[]; wide = Math.max(...rows.map(measure)); all = wide + 38; }
     const fit = first ? Math.min(full, strip) : fits(all), two = rows.length > 1;
