@@ -91,10 +91,12 @@ it('measure: from the river beside the bridge, how long to the far bank or onto 
   const B = GATES_FORK.bridge, R = GATES_FORK.rail;
   for (const seed of [1, 2, 3]) {
     const L = buildJourney(seed);
-    for (const side of [-1, 1]) for (const to of ['the far bank', 'the deck, back round the end'] as const) {
+    // (hops: he jumps when he makes no headway; on foot: never. `landed`: 20 tries round the place where he came down beside the bridge)
+    for (const side of [-1, 1]) for (const to of ['the far bank', 'the deck, back round the end'] as const) for (const legs of ['on foot', 'hops'] as const) for (const where of ['landed', 'all along'] as const) {
       let [tries, never, longest, from] = [0, 0, 0, ''];
-      for (let x = B.x0 + 1; x < B.x1; x += 1) for (const off of [2.1, 3.2]) for (const lag of [0, 7]) {
-        const z = B.z + side * off, sim = new Sim(L), y = sim.physics.groundHeight(x, z, 50.4).y, w = sim.physics.waterAt(x, z);
+      const rng = new Rng(seed * 100 + 7), spots: XZ[] = where === 'landed' ? Array.from({ length: 20 }, (): XZ => [82 + rng.range(-1.5, 1.5), side * (2.1 + rng.range(0, 0.9))]) : Array.from({ length: 30 }, (_, i): XZ => [B.x0 + 1 + (i >> 1), side * (i % 2 ? 2.1 : 3.2)]);
+      for (const [x, off] of spots) {
+        const lag = 4, z = B.z + off, sim = new Sim(L), y = sim.physics.groundHeight(x, z, 50.4).y, w = sim.physics.waterAt(x, z);
         if (!w || y > w.surfaceY - 0.2) continue; // (dry ground: he did not land in the river)
         const west = to === 'the far bank';
         const p = createPlayer({ spawn: { x, y, z }, yaw: west ? -Math.PI / 2 : Math.PI / 2, autoRespawn: false });
@@ -106,8 +108,8 @@ it('measure: from the river beside the bridge, how long to the far bank or onto 
           if (west ? q.x < B.x0 - 0.3 && dry : p.motor.grounded && q.y > 50.9 && q.x > B.x0 && q.x < B.x1 && Math.abs(dz) < R.v - R.r) { done = t; break; }
           round ||= q.x > B.x1 + 0.6;
           const [tx, tz] = west ? [B.x0 - 4, q.z] : !round ? [B.x1 + 1.4, q.z] : Math.abs(dz) > 1 ? [B.x1 + 0.7, B.z] : [B.x1 - 3, B.z];
-          const press = slow > 9 + lag && p.motor.grounded, was = { x: q.x, z: q.z };
-          sim.step(inp({ yaw: Math.atan2(tx - q.x, tz - q.z), down: press || (!p.motor.grounded && p.vel.y > 0) ? ['forward', 'sprint', 'jump'] : ['forward', 'sprint'], pressed: press ? ['jump'] : [] }), FIXED_DT);
+          const press = legs === 'hops' && slow > 9 + lag && p.motor.grounded, was = { x: q.x, z: q.z };
+          sim.step(inp({ yaw: Math.atan2(tx - q.x, tz - q.z), down: legs === 'hops' && (press || (!p.motor.grounded && p.vel.y > 0)) ? ['forward', 'sprint', 'jump'] : ['forward', 'sprint'], pressed: press ? ['jump'] : [] }), FIXED_DT);
           slow = Math.hypot(p.pos.x - was.x, p.pos.z - was.z) / FIXED_DT < 2 ? slow + 1 : 0;
         }
         tries++;
@@ -115,7 +117,7 @@ it('measure: from the river beside the bridge, how long to the far bank or onto 
         const secs = (done < 0 ? 60 * 20 : done) * FIXED_DT;
         if (secs > longest) [longest, from] = [secs, `(${x.toFixed(1)}, ${z.toFixed(1)})${done < 0 ? ` still at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})` : ''}`];
       }
-      console.log(`RIVER seed ${seed} ${side < 0 ? 'south' : 'north'} of the bridge -> ${to}: ${tries} tries, never ${never}, longest ${longest.toFixed(2)} s from ${from || 'nowhere: no water there'}`);
+      console.log(`RIVER seed ${seed} ${side < 0 ? 'south' : 'north'} of the bridge -> ${to}, ${legs}, ${where}: ${tries} tries, never ${never}, longest ${longest.toFixed(2)} s from ${from || 'nowhere: no water there'}`);
     }
   }
   expect(true).toBe(true);
