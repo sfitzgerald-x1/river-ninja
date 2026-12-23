@@ -905,7 +905,7 @@ describe('the palace’s own gates', () => {
       const v = keepers.view([]);
       return [v?.gateId, v?.says, v?.living.map((l) => l.id), white.inAmbush()];
     };
-    const ONE = { kind: 'all', left: 1 };
+    const ONE = { kind: 'all', left: 1, court: 'the forecourt' };
     expect(run(0.1)).toEqual([8, ONE, [], true]);
     expect(run(HIDDEN_S - 0.5)).toEqual([8, ONE, [], true]);
     expect(run(1)).toEqual([8, ONE, [3035], true]);
@@ -930,7 +930,7 @@ describe('the palace’s own gates', () => {
       keepers.step({ pos: him, alive: true }, FIXED_DT);
       const v = keepers.view([])!;
       const members = memberIds(level, g.def);
-      expect([v.gateId, v.says, v.living.length], `gate ${g.def.id}`).toEqual([g.def.id, { kind: 'all', left: members.size }, members.size === 1 ? expect.any(Number) : 0]);
+      expect([v.gateId, v.says, v.living.length], `gate ${g.def.id}`).toEqual([g.def.id, { kind: 'all', left: members.size, court: g.def.courtName }, members.size === 1 ? expect.any(Number) : 0]);
       const besides = sim.actors.filter((a) => a.faction === 'enemy' && !members.has(a.id) && a.pos.x > c.min.x && a.pos.x < c.max.x && a.pos.z > c.min.z && a.pos.z < c.max.z).length;
       others += besides;
       tell.push(`${g.def.id}: ${members.size} (+${besides} who don't count)`);

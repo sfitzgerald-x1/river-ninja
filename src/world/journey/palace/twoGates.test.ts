@@ -105,11 +105,11 @@ describe('a red of the garden who has lost his way (the lead\u2019s bench: 19 of
     run(100, true);
     console.log(`[lost] enemy ${m} at ${show(at)}, outside the box: ${at.x < garden.court.min.x || at.x > garden.court.max.x || at.z < garden.court.min.z || at.z > garden.court.max.z}; gate 4 ${gates.isOpen(4) ? 'OPEN' : 'shut'} after 100 s; said: ${said.join(' / ').slice(0, 300)}`);
     expect([gates.isOpen(4), gates.isOpen(14)]).toEqual([false, false]);
-    expect([over(player.pos), marks()]).toEqual([true, [4, { kind: 'all', left: 1 }, [m]]]);
+    expect([over(player.pos), marks()]).toEqual([true, [4, { kind: 'all', left: 1, court: 'the garden' }, [m]]]);
     const inside = { ...home };
     Object.assign(home, BUILT.spawns.player); // (far from the garden and out of sight of its gate)
     run(1, true);
-    expect([over(player.pos), marks()]).toEqual([false, [4, { kind: 'all', left: 1 }, [m]]]);
+    expect([over(player.pos), marks()]).toEqual([false, [4, { kind: 'all', left: 1, court: 'the garden' }, [m]]]);
     Object.assign(home, inside);
     a.receiveHit({ attackerId: player.id, kind: 'heavy', damage: 9999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...a.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT));
     expect(a.hp()).toBe(0);
