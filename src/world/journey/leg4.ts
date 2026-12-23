@@ -43,6 +43,7 @@ import { newValleyAfterStretch } from '../newValley';
 import { yardGroveAfterStretch } from './yardGrove';
 import { palaceAfterStretch } from './palace/palace';
 import { pondCrossingAfterStretch } from './pondCrossing';
+import { woodBridgesAfterStretch } from './woodBridge';
 import { bridgePostsAfterStretch } from './bridgePosts';
 import { Heightfield } from '../../core/terrain';
 
@@ -698,6 +699,9 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   addPostStretch(P.out, yardGroveAfterStretch);
   // THE POND'S STONE BRIDGE (pondCrossing.ts), after the palace and the valley; its pieces bring ids of their own, so no other id moves
   addPostStretch(P.out, pondCrossingAfterStretch);
+  // THE WOODEN BRIDGES (woodBridge.ts): the hamlet's, the one to the King's fort and the one to the Empress's court. Their pieces bring ids of their
+  // own too and lie beside the old deck in the list, so no other id moves
+  addPostStretch(P.out, woodBridgesAfterStretch);
   // THE LANTERN POSTS of the valley's two plank bridges (bridgePosts.ts), after the valley that builds the decks: solids only, beside their deck
   // in the list and with ids of their own, so no other id moves
   addPostStretch(P.out, bridgePostsAfterStretch);
