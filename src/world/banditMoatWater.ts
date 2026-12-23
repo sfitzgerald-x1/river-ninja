@@ -44,8 +44,8 @@ export const BANDIT_MOAT_CULVERT = {
   height: 1.9,
   top: 6.02,
   mouths: [
-    { x: BANDIT_MOAT.fronts[0][0], z: -115.85, face: -1 },
-    { x: BANDIT_MOAT.fronts[1][2], z: -115.85, face: 1 },
+    { x: BANDIT_MOAT.fronts[0][0], z: -115.9, face: -1 },
+    { x: BANDIT_MOAT.fronts[1][2], z: -115.9, face: 1 },
   ],
 } as const;
 
