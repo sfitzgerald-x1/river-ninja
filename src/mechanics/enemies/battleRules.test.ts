@@ -361,6 +361,8 @@ describe('the level check', () => {
     { name: 'nobody need fall', rules: { standBy: [{ id: 7802, fallen: 0 }] }, says: /0 fallen/ },
     { name: 'more must fall than there are others', rules: { standBy: [{ id: 7802, fallen: 2 }] }, says: /2 fallen/ },
     { name: 'a member of a class without its part', rules: {}, says: /7802 \(archer\)/ },
+    { name: 'wisps from a point off the ground', rules: { ground, wisps: { from: at(0, 0, 30) } }, says: /outside its ground/ },
+    { name: 'a ground too small for wisps', rules: { ground: [box3(-0.5, 0, 7.5, 3.5, 0, 9.5)], wisps: { from: at(1, 0, 8) } }, says: /too small/ },
     { name: 'wisps without a ground', rules: { wisps: { from: at(0, 0, 0) } }, says: /wisps/ },
     { name: 'a well without a ground', rules: { well: at(0, 0, 0) }, says: /well/ },
     { name: 'a post off the ground', rules: { ground: [box3(-2, 0, 0, 2, 0, 20)] }, says: /7802/ },

@@ -94,6 +94,18 @@ const OWN_BOX = new WeakMap<Actor, boolean>();
  *  part, not before: the others obey it only for sight and for the player's hits. */
 const BATTLE_READY: ReadonlySet<string> = new Set(['blade']);
 
+/** m a wisp rises from the player (wisp.ts coven.minFromPlayer, 3), and a little room. */
+const WISP_ROOM = 3.5;
+/** Is there a spot on this ground (a 1 m grid and its corners) from which nothing of it is WISP_ROOM away? */
+function cramped(ground: readonly Box3[]): boolean {
+  const corners = ground.flatMap((b) => [b.min.x, b.max.x].flatMap((x) => [b.min.z, b.max.z].map((z) => [x, z])));
+  const reach = (x: number, z: number) => Math.max(...corners.map(([cx, cz]) => Math.hypot(cx - x, cz - z)));
+  return ground.some((b) => {
+    for (let x = b.min.x; x <= b.max.x; x++) for (let z = b.min.z; z <= b.max.z; z++) if (reach(x, z) < WISP_ROOM) return true;
+    return false;
+  });
+}
+
 /** What is wrong with a level's battles, a plain sentence each; empty: nothing, or it has none. */
 export function battleProblems(level: Level): string[] {
   const out: string[] = [], seen = new Set<number>();
@@ -112,6 +124,8 @@ export function battleProblems(level: Level): string[] {
       else if (!(s.fallen >= 1 && s.fallen <= others)) out.push(`${name}: standBy ${s.id} waits for ${s.fallen} fallen, but it must be 1 to ${others}.`);
     }
     if (b.wisps && !b.ground) out.push(`${name} has wisps but no ground.`);
+    if (b.wisps && b.ground && !onGround(b.ground, b.wisps.from.x, b.wisps.from.z)) out.push(`${name}: the point its wisps rise from is outside its ground.`);
+    if (b.wisps && b.ground && cramped(b.ground)) out.push(`${name}: its ground is too small for wisps; from somewhere on it no place to rise is ${WISP_ROOM} m from him.`);
     if (b.well && !b.ground) out.push(`${name} has a well but no ground.`);
     if (b.ground) for (const e of members) if (!onGround(b.ground, e.pos.x, e.pos.z)) out.push(`${name}: the post of ${e.id} is outside its ground.`);
   }

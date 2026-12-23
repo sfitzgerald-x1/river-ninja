@@ -1051,10 +1051,28 @@ export class NinjaActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
-    if (this.guardBox === null) return this.step(ctx);
+    if (this.guardBox === null && !ctx.level.battles) return this.step(ctx);
     const from = { ...this.pos };
     this.step(ctx);
-    this.keepInBox(ctx, this.guardBox, from);
+    if (this.guardBox !== null) this.keepInBox(ctx, this.guardBox, from);
+    this.keepOnSide(ctx, from);
+  }
+  /** THE EDGE OF AN UNWON BATTLE'S GROUND (shared/battle.ts), whatever moved it this step (a walk, a knockback, a launch, a shove): it stops
+   *  there as at a wall, a member inside, anyone else outside, and slides along it where it can. So nobody is knocked out of his own fight,
+   *  to where he could be cut without a word or could not be reached. One that is on the wrong side all the same is not moved: it is hit,
+   *  sees and answers as ever, and walks back. */
+  private keepOnSide(ctx: SimContext, from: Vec3): void {
+    const closed = this.steer.closed;
+    if (!closed?.(from, this.pos.x, this.pos.z)) return;
+    const free = (q: Vec3) => !closed(from, q.x, q.z) && ctx.physics.isFree(bodyBox({ pos: { x: q.x, y: q.y + 0.02, z: q.z }, radius: R, height: H }));
+    const at = [{ ...this.pos, z: from.z }, { ...this.pos, x: from.x }, { ...from, y: this.pos.y }, from].find(free);
+    if (!at) return;
+    if (at.x !== this.pos.x) this.vel.x = 0;
+    if (at.z !== this.pos.z) this.vel.z = 0;
+    this.lungeLeft = 0;
+    this.pos.x = at.x;
+    this.pos.y = at.y;
+    this.pos.z = at.z;
   }
   /** GUARD BOX, the edge: a step that began inside and would end outside (a walk, a lunge, a push, a knockback, a launch,
    *  a climb) is stopped there as by a wall. It never overrides physics: with no free place at the edge or where the step
