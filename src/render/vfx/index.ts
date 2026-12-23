@@ -21,7 +21,7 @@ import { GateDust, GatePuff } from './barredGate';
 import { GateHeal, HealPuff } from './gateHeal';
 import { Wards } from './ward';
 import { snowAt } from '../../core/snow';
-import { PhysicsWorld, riverSampleInto } from '../../core/physics';
+import { PhysicsWorld } from '../../core/physics';
 import { BurstMask, CoverReach } from './cover';
 import { EnemySwipes, enemyCutLife } from './enemySwipes';
 
@@ -238,7 +238,6 @@ export class InkVfx implements VfxSystem {
   private pollenOverride?: number;
   private scene?: T.Scene;
   private level?: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>;
-  private riverHit = { dist: 0, halfWidth: 0, surfaceY: 0, along: 0 };
   private snowOverride?: number;
   private previousTime?: number;
   private lines = new SpeedLines();
@@ -411,16 +410,6 @@ export class InkVfx implements VfxSystem {
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
     this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface;
     this.lowFire?.dispose(); this.lowFire = this.encounters.low = new LowFire(scene); for (const w of this.warnings) w.low = this.lowFire;
-    // The top support surface for ground marks: the game's ground sampler, or a river's surface
-    // where water covers it (a depth-writing water mesh would hide a mark on the bed).
-    this.encounters.support = (x, z, nearY, out) => {
-      const g = this.sample?.(x, z, nearY);
-      out.y = g?.y ?? nearY; out.nx = g?.normal.x ?? 0; out.ny = g?.normal.y ?? 1; out.nz = g?.normal.z ?? 0;
-      for (const river of this.level?.rivers ?? []) {
-        const s = riverSampleInto(river, x, z, this.riverHit);
-        if (s && s.dist <= s.halfWidth && s.surfaceY > out.y && s.surfaceY <= nearY + 0.5) { out.y = s.surfaceY; out.nx = 0; out.ny = 1; out.nz = 0; }
-      }
-    };
   }
   dispose() {
     for (const unsub of this.off) unsub();

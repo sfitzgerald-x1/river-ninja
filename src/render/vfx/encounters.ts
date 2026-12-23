@@ -28,11 +28,7 @@ export function empressPalm(pos: Vec3, yaw: number, out: T.Vector3) {
   out.set(pos.x - 0.407 * c + 0.368 * s, pos.y + 1.549, pos.z + 0.407 * s + 0.368 * c);
   return out;
 }
-const crimson = new T.Color('#8e0f1c'), vermilion = new T.Color('#ff3d12');
-export interface Support { y: number; nx: number; ny: number; nz: number }
-const MARK_INNER = 0.9, MARK_OUTER = 2.5, MARK_SPOKES = 24, MARK_RADII = [MARK_INNER, 1.7, MARK_OUTER];
-// The charge clock's brush layers: width (m), lift along the normal (m), colour.
-const RING_LAYERS = [[0.46, 0.05, new T.Color('#1b1315')], [0.28, 0.055, new T.Color('#d21e0a')], [0.1, 0.06, new T.Color('#ffce59')]] as const;
+const vermilion = new T.Color('#ff3d12');
 const blue = new T.Color('#285cbc'), ice = new T.Color('#62e4ff'), steel = new T.Color('#19304c');
 /** The Hollow Ronin's spirit body: slate-grey ink with a cold indigo depth, under his blue wisps. */
 const slate = new T.Color('#4a5a70'), wraith = new T.Color('#1a2233'), frost = new T.Color('#b8e6f2');
@@ -41,7 +37,7 @@ const bronze = new T.Color('#e48b40');
 const lacquer = new T.Color('#0b0a0c'), leaf = new T.Color('#e2b24c'), paleLeaf = new T.Color('#fff0c2');
 /** The hot heart of his fire, and the bright gold of his countdowns. */
 const heart = new T.Color('#ffc23d'), brightLeaf = new T.Color('#ffc94a');
-const x = new T.Vector3(1, 0, 0), y = new T.Vector3(0, 1, 0), z = new T.Vector3(0, 0, 1), x_axis = x;
+const x = new T.Vector3(1, 0, 0), y = new T.Vector3(0, 1, 0), z = new T.Vector3(0, 0, 1);
 /** Berserk's eruption: its spray count, its gravity, and the half-width (radians) of the wedge kept clear toward the foe. */
 export const rageSpray = 64;
 const rageGravity = 14, rageGap = 0.5;
@@ -98,10 +94,6 @@ export class Encounters {
   private scale = new T.Vector3(); private m = new T.Matrix4(); private t = 0;
   private q = new T.Quaternion(); private rot = new T.Quaternion();
   private spine = Array.from({ length: 16 }, () => new T.Vector3());
-  /** Optional: the support surface (top of terrain, solids or water) at (x, z) below nearY. */
-  support?: (x: number, z: number, nearY: number, out: Support) => void;
-  private supportSample: Support = { y: 0, nx: 0, ny: 1, nz: 0 };
-  private ground = { x: NaN, y: NaN, z: NaN, nx: 0, ny: 1, nz: 0, heights: new Float32Array(1 + MARK_SPOKES * MARK_RADII.length) };
   /** Live patches; `catching`: seconds left of its grace (`dangerStart`: it cannot hurt yet); `hurt`: how high it hurts
    *  (low fire is drawn no taller); `cool`: seconds left of a burnt-out patch's harmless grey scorch. */
   private zones = Array.from({ length: 24 }, () => Encounters.zone());
