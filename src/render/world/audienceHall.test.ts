@@ -38,6 +38,14 @@ it('dresses the real hall in one opaque draw, with sheltered boards clear of the
   expect(g.index!.count).toBeGreaterThan(0);
   expect(g.attributes.uv.array.every(Number.isFinite)).toBe(true);
   const roof = level.drawn!.find(d => d.tag === 'palace-hall-roof')!.box;
+  // Through a hoop and bare paper on each wall, the front facet must
+  // stand clear of the next layer rather than flicker down the middle.
+  for (const side of [-1, 1]) for (const y of [73.05, 73.22]) {
+    const origin = new T.Vector3((side < 0 ? roof.min.x : roof.max.x) - side, y, 838.69);
+    const hits = new T.Raycaster(origin, new T.Vector3(side, 0, 0)).intersectObject(mesh);
+    expect(hits[0].distance).toBeCloseTo(1 - .203 - (y === 73.05 ? .045 : .033), 2);
+    expect(hits[1].distance - hits[0].distance).toBeGreaterThan(.01);
+  }
   // Only snow under the drawing is recessed; not the physics or the open court.
   let recessed = 0;
   for (let i = 0; i < pos.count; ++i) {

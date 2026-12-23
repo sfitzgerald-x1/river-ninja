@@ -67,6 +67,27 @@ function indexedWater(level: Level, phys: PhysicsWorld): WaterAt {
   };
 }
 
+/** Two records of a kind with one number. A barred gate's is what a saved run knows it by, and of two with the same one only the last would count.
+ *  A rule of its own: the finished journey, where the gates stand, never goes through the whole of `validateLevel`; its test asks this one. */
+export function duplicateIds(level: Level): string[] {
+  const out: string[] = [];
+  const uniq = (kind: string, ids: number[]) => {
+    const seen = new Set<number>();
+    for (const id of ids) {
+      if (seen.has(id)) out.push(`${kind}: duplicate id ${id}`);
+      seen.add(id);
+    }
+  };
+  uniq('solid', level.solids.map((s) => s.id));
+  uniq('zone', level.zones.map((z) => z.id));
+  uniq('decor', level.decor.map((d) => d.id));
+  uniq('enemy spawn', level.spawns.enemies.map((e) => e.id));
+  uniq('fort', level.forts.map((f) => f.id));
+  uniq('checkpoint', level.checkpoints.map((c) => c.id));
+  uniq('barred gate', (level.barredGates ?? []).map((g) => g.id));
+  return out;
+}
+
 export function validateLevel(level: Level, opts: ValidateOptions = {}): string[] {
   const out: string[] = [];
   const t = level.terrain;
@@ -87,19 +108,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   for (const h of t.heights) tMin = Math.min(tMin, h);
 
   // ------------------------------------------------------------------ ids
-  const uniq = (kind: string, ids: number[]) => {
-    const seen = new Set<number>();
-    for (const id of ids) {
-      if (seen.has(id)) out.push(`${kind}: duplicate id ${id}`);
-      seen.add(id);
-    }
-  };
-  uniq('solid', level.solids.map((s) => s.id));
-  uniq('zone', level.zones.map((z) => z.id));
-  uniq('decor', level.decor.map((d) => d.id));
-  uniq('enemy spawn', level.spawns.enemies.map((e) => e.id));
-  uniq('fort', level.forts.map((f) => f.id));
-  uniq('checkpoint', level.checkpoints.map((c) => c.id));
+  out.push(...duplicateIds(level));
 
   // ------------------------------------------------------------------ boxes
   for (const s of level.solids) if (!sizeOk(s.box)) out.push(`solid ${s.id}: empty or non-finite box`);

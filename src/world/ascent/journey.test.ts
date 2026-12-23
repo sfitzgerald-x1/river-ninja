@@ -14,6 +14,7 @@ import { longJump } from '../../mechanics/player/jumpkit';
 import { roninPostProblems } from '../../mechanics/wanderer/placement';
 import { driveRoute } from '../../poc/world/routeDriver';
 import { journeyProblems } from '../journey/validate';
+import { duplicateIds } from '../validate';
 import { buildJourney, JOURNEY_CUT, JOURNEY_NAME, JOURNEY_PARTS } from './journey';
 import { ASCENT_ROUTE } from './route';
 import { ascentOrder, fortProblems, teachingHeavyProblems } from './validate';
@@ -48,6 +49,7 @@ describe('the thin journey (preview)', () => {
       expect(teachingHeavyProblems(l, phys)).toEqual([]);
       // (the ronin's posts: asked here too, the finished journey never goes through the whole of `validateLevel`)
       expect(roninPostProblems(l, phys)).toEqual([]);
+      expect(duplicateIds(l)).toEqual([]); // (the barred gates' numbers too: a saved run knows its open gates by them)
       // the order check (seals 1, 2 and 3: the King's fort's, the Empress's back gate, the Ronin's exit): nothing past one without passing it
       const o = ascentOrder(l);
       expect(o.problems).toEqual([]);
