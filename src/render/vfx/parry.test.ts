@@ -77,6 +77,10 @@ describe('a star he has evaded (`starEvade`): his own move is the sign, a small 
     const across = (m: number) => { const r = star('duck', v3(0, 0, -6 + m)), g = r.glints[0]; return { size: g.radius, angle: g.radius / g.pos.distanceTo(new T.Vector3(0, 3, -6)) }; };
     const near = across(5), ten = across(10); expect(near.size).toBeCloseTo(1.15, 5); let was = 1.05; for (const m of [15, 20, 30, 33]) { const part = across(m).angle / ten.angle; expect(part).toBeGreaterThan(0.55); expect(part).toBeLessThan(was); was = part; }
   });
+  it('near by a gold glint; from 22 m on a white stroke edged in ink, that stays twice as long: no camp fire looks like that', () => {
+    const at = (m: number) => star('duck', v3(0, 0, -6 + m)).glints[0] as unknown as { life: number; power: number; color: T.Color }; const near = at(8), far = at(30);
+    expect(near.power).toBe(0); expect(near.color.r - near.color.b).toBeGreaterThan(0.4); expect(far.power).toBe(2); expect(far.color.r - far.color.b).toBeLessThan(0.25); expect(far.life).toBeGreaterThan(1.9 * near.life);
+  });
   it('two stars on one frame are two accents; the next frame adds none', () => {
     const r = rig(0); r.him.ninjaClass = 'bandit'; r.frame(); for (const y of [1, 1.3]) r.bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(2, y, 4), dir: v3(0, 0, 1), guard: true, kind: 'shuriken' }); const o = { starEvade: { n: 2, kind: 'duck', fromYaw: 0, t: 0 } } as Partial<CharacterView>; r.frame(undefined, 1, o); const n = r.flecks().length; expect(n).toBe(26); r.frame(undefined, 1, o); expect(r.flecks().length).toBe(n);
   });
