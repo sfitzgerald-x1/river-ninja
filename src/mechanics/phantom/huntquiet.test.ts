@@ -112,34 +112,40 @@ describe('QUIET PLACES OF A HUNT', () => {
     expect(r.tells.some((e) => e.t > gone)).toBe(true); // (a shadow outside, it hunts on)
   }, T);
 
-  // (the Mechanics Lead) No exact edge: a strike he was warned of outside, landing outside, may still reach him one step in. Were every cut
-  // to miss in there, none would; were the rule off, some would have opened or landed with him inside.
-  it('a3. he steps in under an open strike, 12 moments, 5 cm, 20 cm and 60 cm deep: a cut reaches him in there only if its warning opened with him outside and it lands outside', () => {
+  // (the Mechanics Lead) An open strike is no switch he can flip at the rim: one that would have hit him outside hits him up to 0.6 m inside too.
+  // (The hunter lands about 1.1 m short of him, so still outside.) From 9 s on: the strikes before were laid for his run up and reach him nowhere.
+  // Were it void in there, or called off as he steps in, none would hit.
+  it('a3. he steps in under an open strike, 12 moments, 5 cm, 20 cm and 60 cm deep: it hits him in there as it does outside, and lands outside', () => {
     endless();
-    let stepped = 0;
-    const reached = [0, 0, 0], DEEP = [0.05, 0.2, 0.6];
-    for (const [d, deep] of DEEP.entries()) for (let k = 0; k < 12; k++) {
-      let told = NaN;
+    const go = (deep: number | null, k: number) => {
+      let told = NaN, by = 0;
       const wait = 0.3 + k * 0.04; // (after the warning: in its tell or its leap, 0.8 s in all)
-      const plan = (t: number): Where => (Number.isNaN(told) || t < told + wait ? come(t, -10.2) : { pos: at(0, 0, Math.min(-10 + deep, -10.2 + 8 * (t - told - wait))) });
+      const plan = (t: number): Where => (deep === null || Number.isNaN(told) || t < told + wait ? come(t, -10.2) : { pos: at(0, 0, Math.min(-10 + deep, -10.2 + 8 * (t - told - wait))) });
       const r = hunted({
-        quiet: PLACE, posts: TWO, plan, seconds: 14, activation: k % 2 === 0,
-        each: (w) => void (Number.isNaN(told) && w.sim.time > 2.1 && w.hunters.some((h: B) => h.huntTelling()) && (told = w.sim.time)),
+        quiet: PLACE, posts: TWO, plan, seconds: 13, activation: k % 2 === 0,
+        each: (w) => {
+          if (!Number.isNaN(told)) return;
+          const e = w.ev('enemyTelegraph').find((q: B) => q.step / 60 > 9 && Math.hypot(q.p.pos.x, q.p.pos.z + 10.2) <= 8.5); // (its leap and its reach cover that)
+          if (e) [told, by] = [w.sim.time, e.p.enemyId];
+        },
       });
-      if (!Number.isNaN(told)) stepped++;
-      for (const e of r.w.ev('hit').filter((q: B) => q.p.targetId === r.pl.id)) {
-        const t = e.step / 60;
-        if (Number.isNaN(told) || t < told + wait + 0.1) continue; // (he was still outside)
-        const tell = r.tells.filter((q) => q.by === e.p.attackerId && q.t <= t + 0.02).pop(), cut = r.cuts.filter((q) => q.by === e.p.attackerId && q.t <= t + 0.02).pop();
-        reached[d]++;
-        expect(tell!.heIn).toBe(false);
-        expect(within(cut!.pos)).toBe(false);
-      }
-      expect(r.tells.filter((e) => e.heIn).length).toBe(0);
+      const now = (t: number) => t > told - 0.02 && t < told + 1.3;
+      const cut = r.cuts.find((q) => q.by === by && now(q.t));
+      return {
+        told, tell: r.tells.filter((q) => q.by === by && q.t <= told + 0.02).pop(), cut, heIn: !!cut && within(plan(cut.t).pos), opened: r.tells.filter((q) => q.heIn).length,
+        hits: r.w.ev('hit').filter((q: B) => q.p.targetId === r.pl.id && q.p.attackerId === by && now(q.step / 60)).length,
+      };
+    };
+    for (const k of [0, 1]) expect(go(null, k).hits).toBe(1); // (he stays outside: else the rest says nothing)
+    const DEEP = [0.05, 0.2, 0.6], reached = DEEP.map(() => 0);
+    for (const [d, deep] of DEEP.entries()) for (let k = 0; k < 12; k++) {
+      const r = go(deep, k);
+      expect(r.told).toBeGreaterThan(9);
+      expect([r.tell!.heIn, r.heIn, within(r.cut!.pos), r.opened]).toEqual([false, true, false, 0]);
+      reached[d] += r.hits;
     }
-    console.log(`[quiet] a3: he stepped in under ${stepped} of 36 open strikes; cuts that reached him inside, by depth ${DEEP.join(' / ')} m: ${reached.join(' / ')}`);
-    expect(stepped).toBe(36);
-    expect(reached[0] + reached[1] + reached[2]).toBeGreaterThan(0);
+    console.log(`[quiet] a3: 12 strikes each that open with him outside, he inside as they cut: hits ${DEEP.join(' / ')} m deep: ${reached.join(' / ')}`);
+    expect(reached).toEqual([12, 12, 12]);
   }, T);
 
   // Without the rule: they come, strike and stand there for him, and some lose far more than one hit's worth.
