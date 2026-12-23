@@ -121,7 +121,8 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
     it("nothing of it stands or reaches below the bank: the foot of its south cliff is the Empress's side", () => {
       expect(added('solids').filter((s) => sim.physics.terrainHeight((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2) < FAR_BANK.floor).map((s) => s.id)).toEqual([]);
       expect(added('zones').filter((z) => z.box.min.y < FAR_BANK.floor).map((z) => z.id)).toEqual([]);
-      for (let x = 60; x <= 76; x++) for (let z = 262; z <= 270; z++) if (sim.physics.terrainHeight(x, z) < 35) expect(depth(x, z), `(${x}, ${z})`).toBe(0);
+      // (its own growth only: at the cliff's foot stands the Empress's summer wood)
+      for (let x = 60; x <= 76; x++) for (let z = 262; z <= 270; z++) if (sim.physics.terrainHeight(x, z) < 35) expect(added('zones').filter(({ box: b }) => x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z).map((q) => q.id), `(${x}, ${z})`).toEqual([]);
     });
 
     it('the growth: at most 150 boxes; none within 11 m of the gates\' road, on the trail, in the clearings or within 3 m of a shrine', () => {
