@@ -49,7 +49,7 @@ it('footing', async () => {
     }
     { // ONLY ADDS: whatever stands today stands the same
       let same = 0, moved = 0, gone = 0, more = 0; const ex = [];
-      for (let i = I0; i <= I1; i++) for (let j = J0; j <= J1; j++) { const a = old.cell(i, j), b = neu.cell(i, j); if (!a.ok) { if (b.ok) more++; continue; } if (!b.ok) gone++; else if (a.x === b.x && a.y === b.y && a.z === b.z) same++; else moved++; if ((!b.ok || a.y !== b.y) && ex.length < 5) ex.push(`(${f(a.x)}, ${f(a.y)}, ${f(a.z)}) > ${b.ok ? f(b.y) : 'none'}`); }
+      for (let i = I0; i <= I1; i++) for (let j = J0; j <= J1; j++) { old.cell(i, j); neu.cell(i, j); /* (its first answer is unrounded, every later one is from the store) */ const a = old.cell(i, j), b = neu.cell(i, j); if (!a.ok) { if (b.ok) more++; continue; } if (!b.ok) gone++; else if (a.x === b.x && a.y === b.y && a.z === b.z) same++; else moved++; if ((!b.ok || a.y !== b.y) && ex.length < 5) ex.push(`(${f(a.x)}, ${f(a.y)}, ${f(a.z)}) > ${b.ok ? f(b.y) : 'none'}`); }
       say(`KING ${tag} ONLY ADDS: ${same} places the same, ${moved} moved, ${gone} gone, ${more} new ${ex.join(' ')}`); expect([moved, gone], 'today\'s places').toEqual([0, 0]);
       const behind = [...nD.values()].filter((c) => c.x > -60 && c.x < -10 && c.z > -100 && c.z < 0 && c.y > 11), today = [...oD.values()].filter((c) => c.x > -60 && c.x < -10 && c.z > -100 && c.z < 0 && c.y > 11);
       say(`KING ${tag} BEHIND HIS SEAL (x -60..-10, z -100..0, over 11 m): today ${today.length}, with it ${behind.length} ${behind.slice(0, 6).map((c) => `(${f(c.x)}, ${f(c.y)}, ${f(c.z)})`).join(' ')}; the farthest north he reaches: today z ${f(Math.max(...[...oD.values()].map((c) => c.z)))}, with it z ${f(Math.max(...[...nD.values()].map((c) => c.z)))}`);
