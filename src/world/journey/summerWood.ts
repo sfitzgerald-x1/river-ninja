@@ -72,8 +72,8 @@ export const SUMMER_WOOD = {
    *  (701 spring, 702 summer, 703 autumn, 704 winter: the game shell) */
   findId: 702,
   /** what stands behind it, so that a man who comes up the trail knows the spot is meant: an old garden pagoda of five tiers, `back` m past
-   *  the find. No lantern: those are the village's lamps and the shrines that save. `scale`: 1.67 m to its tip, less than a man */
-  findMark: { back: 1.6, scale: 0.085 },
+   *  the find and `side` m to the left of it, so that the blade and its glint stand against the dark growth. No lantern: those are the village's lamps and the shrines that save. `scale`: 1.67 m to its tip, less than a man */
+  findMark: { back: 1.4, side: 1.3, scale: 0.085 },
   /** the stone it lies on: half its width, and its top over the ground (he steps up 0.4 m) */
   findStone: { half: 0.4, h: 0.35 },
   /** THE FOOTBRIDGE (the user: "make sure the bridge aligns with both sides of the path and looks stylish"): along z 3, the path dead
@@ -398,9 +398,10 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   const top = r3(th(fx, fz) + rise);
   P.solid(box3(fx - half, P.range(fx - half, fz - half, fx + half, fz + half).min - 0.4, fz - half, fx + half, top, fz + half), 'rock', { tag: 'find-stone', key: 'summer-find-stone' });
   P.out.finds = [{ id: W.findId, kind: 'shuriken', pos: { x: fx, y: top, z: fz } }];
-  const [mx, mz] = [fx + Math.sin(toFind) * W.findMark.back, fz + Math.cos(toFind) * W.findMark.back];
+  const [ux, uz] = [Math.sin(toFind), Math.cos(toFind)]; // (ahead; to his left: (uz, -ux), as in `rightFromYaw`)
+  const [mx, mz] = [fx + ux * W.findMark.back + uz * W.findMark.side, fz + uz * W.findMark.back - ux * W.findMark.side];
   // (its foot on the lowest ground under it: on a slope no corner hangs)
-  P.decor('pagoda', mx, mz, { y: P.range(mx - 0.35, mz - 0.35, mx + 0.35, mz + 0.35).min - 0.03, yaw: toFind + Math.PI, scale: W.findMark.scale });
+  P.decor('pagoda', mx, mz, { y: P.range(mx - 0.35, mz - 0.35, mx + 0.35, mz + 0.35).min - 0.03, yaw: toFind + Math.PI, scale: W.findMark.scale, tag: 'garden-pagoda' });
   for (const [x, z, k] of [[39.8, 71.9, 0.8], [38.6, 73, 0.6], [36.4, 72.6, 0.5]]) P.decor('rock', x, z, { scale: k });
   // (the older trees, shrubs and boulders of the ground go from the clearing, and from nowhere else: boxes that fill its circle)
   const open = W.clear.find(([x, z]) => x === fx && z === fz)![2];
