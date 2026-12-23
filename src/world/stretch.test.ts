@@ -457,6 +457,8 @@ describe("the stretch's one rule: every field of the level classified; every rec
           const oldKeys = new Set(As.map((x, i) => x.id ?? `#${i}`));
           Bs.forEach((r, i) => {
             const id = r.id ?? `#${i}`;
+            // (barred gates: the sakura maze's stands before the stretch and moves like any record; the palace's are authored after it, in stretched coordinates, so they are new, and only beyond the first cut)
+            if (k === 'barredGates' && !oldKeys.has(id) && (r as unknown as NonNullable<Level['barredGates']>[number]).bar.every((b) => b.min.z > cuts[0].z)) return;
             if (!oldKeys.has(id) && !addedIds.has(r.id as number) && !re.has(`${kind}:${id}`)) note(`${k} ${id}: new, and no job names it`);
           });
         } else if (cls === 'spawns') {
