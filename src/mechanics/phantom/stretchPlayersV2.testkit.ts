@@ -11,6 +11,7 @@ import { FIXED_DT, type Action, type CharacterView, type InputState } from '../.
 import { scriptedInput } from '../../core/input';
 import { angleDiff, rightFromYaw, Rng, yawOf, type Vec3 } from '../../core/math';
 import { withAbilities, type BotSense } from '../combat/bench';
+import { ARCHER } from '../shared/tuning';
 import { fighterBot } from '../combat/fighter';
 import { lagFrames, type StandardOptions } from './standardPlayers.copy.testkit';
 
@@ -91,6 +92,8 @@ export interface Answer {
  *  sets off this is start + (d − reach) / speed; after that the ground still to cover counts from NOW.) */
 const run = (start: number, reach: number, speed: number) => (m: Moment) => Math.max(start, m.t) + Math.max(0, m.d - reach) / speed;
 
+/** what the game's own dodge cue adds to her reach, m */
+const CUE_REACH = 2;
 /** THE TABLE, from each class's own coder: `class/telegraph` (a sorcerer's fire: and its castPattern). Seconds after the first sign. */
 export const ANSWERS: Readonly<Record<string, Answer | undefined>> = {
   'blade/slash': { lands: () => 0.433, way: 'toward', within: 3.2 },
@@ -99,8 +102,9 @@ export const ANSWERS: Readonly<Record<string, Answer | undefined>> = {
   'bandit/slash': { lands: () => 0.55, way: 'toward', within: 3.2 },
   'lieutenant/slash': { lands: () => 0.55, way: 'toward', within: 4 },
   'lieutenant/sweep': { lands: () => 0.8, way: 'toward', within: 4 },
+  // (AMENDED 2026-12-23 03:50, the Mechanics Lead's ruling: how far off he answers her draw follows her bow; it was 30, her reach that day)
   // the coder gives the ROLL's start, 0.75 s, and no landing: it is put AIM after that
-  'archer/shoot': { lands: () => 0.75 + AIM, rollAt: 0.75, way: 'sideways', within: 30, flies: true },
+  'archer/shoot': { lands: () => 0.75 + AIM, rollAt: 0.75, way: 'sideways', within: ARCHER.maxRange + CUE_REACH, flies: true },
   'archer/slash': { lands: () => 0.6, lead: 0.15, way: 'away', within: 2.5 },
   'berserker/slam': { lands: () => 1.3, lead: 0.15, way: 'aside', within: 12 },
   // (the second swing, comboIndex >= 1, is NO warning of its own: see `decide`)
