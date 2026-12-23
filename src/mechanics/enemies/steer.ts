@@ -48,6 +48,17 @@ export interface SteerBody {
   readonly grounded: boolean;
 }
 
+/**
+ * WHO WALKS, for a class that is not built like a ninja (the blue knight stood for good against gravestones 0.7 m high: the feeler took his
+ * way for free, being narrower than he is, and the stone for something he would jump). A given body is felt at nearly its full width;
+ * `jumps: false`: whatever he would have to jump is a wall, and he goes round it. Not given: the ninja's, exactly as ever.
+ */
+export interface Walker {
+  readonly radius: number;
+  readonly height: number;
+  readonly jumps: boolean;
+}
+
 // ALLOCATIONS (perf budget): the hot probes below fill module scratch boxes / ground results that the physics queries
 // read synchronously and keep no reference to; every value a caller can hold is still its own.
 const HAZARD_BOX: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
@@ -225,8 +236,16 @@ export class Steering {
   private walls: WallContact[] = [];
   private jumpCd = 0;
 
-  constructor(side: 1 | -1 = 1) {
+  /** half width and height of the feeler, and whether what must be jumped is passable */
+  private readonly feelR: number;
+  private readonly feelH: number;
+  private readonly jumps: boolean;
+
+  constructor(side: 1 | -1 = 1, walker?: Walker) {
     this.side = side;
+    this.feelR = walker ? walker.radius * 0.98 : R * 0.85;
+    this.feelH = (walker ? walker.height : H) - 0.05;
+    this.jumps = walker?.jumps ?? true;
   }
 
   /** Clear this step's outputs (call once per update before seeking). */
@@ -279,8 +298,9 @@ export class Steering {
       const step = rise > MOVE.stepHeight;
       if (step && !gSolid && phys.terrain.normal(x, z).y < WALK_NORMAL_Y) return probeResult(false, jump); // steep terrain = wall
       const obstacle = step && gSolid; // a discontinuous rise: must be jumped
+      if (obstacle && !this.jumps) return probeResult(false, jump, tTrunk);
       const feetY = Math.max(step ? gy + 0.02 : Math.max(gy, pos.y) + MOVE.stepHeight + 0.02, carry);
-      if (!phys.isFree(bodyBoxAt(x, feetY, z, R * 0.85, H - 0.05))) return probeResult(false, jump, tTrunk);
+      if (!phys.isFree(bodyBoxAt(x, feetY, z, this.feelR, this.feelH))) return probeResult(false, jump, tTrunk);
       if (obstacle) {
         carry = gy + 0.02;
         if (d <= STEER.probeNear) jump = true;

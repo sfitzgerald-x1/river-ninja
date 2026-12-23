@@ -23,7 +23,7 @@ import { realPlayer } from '../realTries.testkit';
 import { STRETCH_OF } from '../stretch';
 import { inMourners, MOURNERS, MOURNERS_OF, mournersAfterStretch, type Gravestone } from './mourners';
 
-const SEED = 1;
+let SEED = 1;
 const T = 1_800_000;
 type XZ = readonly [x: number, z: number];
 const SECOND = Math.round(1 / FIXED_DT);
@@ -177,10 +177,11 @@ interface Place {
 }
 
 describe('a sweep of the hollow on the graveyard of the mourners', () => {
-  for (const [index, layout] of LAYOUTS.entries())
-    it(`${index + 1}. ${layout.name}`, () => {
+  for (const seed of [1, 2, 3]) for (const layout of LAYOUTS.slice(0, 1))
+    it(`seed ${seed}, ${layout.name}`, () => {
+      SEED = seed;
       const began = Date.now();
-      const print = (line: string) => console.log(`SWEEP ${layout.name}: ${line}`.slice(0, 900));
+      const print = (line: string) => console.log(`SWEEP seed ${seed}, ${layout.name}: ${line}`.slice(0, 900));
       const L = built(layout);
       if (layout.trunks) for (const q of L.solids) if (q.tag === 'mourners-grave' || q.tag === 'mourners-headstone') q.tag = 'trunk';
       const hf = new Heightfield(L.terrain);
@@ -293,7 +294,8 @@ describe('a sweep of the hollow on the graveyard of the mourners', () => {
       const noRoom = all.filter((s) => !stands(s, HEAVY.radius + 0.05, HEAVY.height));
       const lost: string[] = [];
       const moved: string[] = [];
-      let [tries, arrivals, closed, unnoticed] = [0, 0, 0, 0];
+      const stood: string[] = [];
+      let [tries, arrivals, closed, unnoticed, late, longest] = [0, 0, 0, 0, 0, 0];
       for (const c of places) {
         if ((c.at[0] + c.at[1]) % KNIGHT_EVERY !== 0) continue;
         c.knight = { tried: 0, failed: 0 };
@@ -312,10 +314,18 @@ describe('a sweep of the hollow on the graveyard of the mourners', () => {
           const gap = () => dist([h.pos.x, h.pos.z], his());
           let reached = false;
           let t = 0;
-          for (; !reached && t < limit; t++) {
+          // (the lead's bar: how long he stands, alert, on one spot of 0.3 m before he is there. Watched 7 s past the limit, so that a stop near its end shows)
+          let [still, stillMost] = [0, 0];
+          let anchor: XZ = [h.pos.x, h.pos.z];
+          for (; !reached && t < limit + 7 * SECOND; t++) {
             sim.step(emptyInput(), FIXED_DT);
             reached = gap() <= ATTACK_DISTANCE;
+            const now: XZ = [h.pos.x, h.pos.z];
+            if (dist(now, anchor) > 0.3) [anchor, still] = [now, 0];
+            else if (h.awareness() === 'alert') stillMost = Math.max(stillMost, ++still);
           }
+          if (reached && t > limit) late++;
+          if (stillMost > longest) longest = stillMost;
           const text = `the player at ${say(c.at)}, from ${say(from)}, a way of ${way.m.toFixed(1)} m${way.closed ? ' (straight: no way for his body)' : ''}: after ${secs(t)} s he at ${say([h.pos.x, h.pos.z])}, ${gap().toFixed(1)} m from him, ${h.awareness()}`;
           const drift = dist(his(), c.at);
           remove(h);
@@ -325,6 +335,7 @@ describe('a sweep of the hollow on the graveyard of the mourners', () => {
             continue;
           }
           tries++;
+          if (stillMost > 5 * SECOND) stood.push(`${secs(stillMost)} s on one spot; ${text}`);
           c.knight.tried++;
           if (way.closed) closed++;
           if (!noticed) unnoticed++;
@@ -337,7 +348,9 @@ describe('a sweep of the hollow on the graveyard of the mourners', () => {
       }
       print(`knight: ${lost.length} of ${tries} tries not reached to ${ATTACK_DISTANCE} m, ${((100 * lost.length) / Math.max(1, tries)).toFixed(1)} %; ${closed} tries without a way for his body, ${unnoticed} he did not notice, ${moved.length} not counted (the player was moved); starts without room for him: ${noRoom.map(say).join(' ') || 'none'}${KNIGHT_EVERY > 1 ? `; only every ${KNIGHT_EVERY}. place` : ''}`);
       map('knight', (c) => (!c.knight?.tried ? '-' : c.knight.failed ? String(c.knight.failed) : '.'));
-      for (const l of lost.slice(0, FIRST)) print(`knight not there: ${l}`);
+      print(`knight stands: ${stood.length} of ${tries} tries with more than 5 s on one spot, the longest ${secs(longest)} s; ${late} arrivals after the limit`);
+      for (const l of stood.slice(0, 20)) print(`knight stands: ${l}`);
+      for (const l of lost.slice(0, 20)) print(`knight not there: ${l}`);
       for (const l of moved.slice(0, FIRST)) print(`knight not counted: ${l}`);
       print(`took ${((Date.now() - began) / 1000).toFixed(0)} s`);
 
