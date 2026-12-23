@@ -57,10 +57,17 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     changed: { groups: [340, 341, 342, 343, 344], ids: [[112, 112]] },
   },
   {
+<<<<<<< HEAD
     edition: 7,
     news: "The palace's audience hall now stands before the Arrow Walk, with a new door from the drill yard.",
     // heavy 3020 moved 10.8 m to face the new door; red 3021 only turned in place
     changed: { ids: [[3020, 3020]] },
+=======
+    edition: 6,
+    news: 'The glade beneath the great red maple beside the Empress’s castle is open, guarded by three keepers round a heart well.',
+    // the den's three keepers (271) and the two trail scouts (272, 273)
+    changed: { groups: [271, 272, 273] },
+>>>>>>> origin/main
   },
 ];
 

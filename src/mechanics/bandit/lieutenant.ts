@@ -11,6 +11,8 @@
 // warnings at once (bandit.ts LEADER_OF_SQUAD). After an attack he steps back and leaves them their turn.
 //   A PLAYER ON A PERCH he cannot reach: his guard stays up toward him for as long as it lasts, his men line up behind him or
 //                      behind something solid a few steps away, and nothing begins until the player has landed.
+//   THE PLAYER IN BERSERK (shared/berserkRespect.ts): he begins nothing and gives ground, guard down; once it has cost him more
+//                      than half his health he leaps away and keeps his distance until it ends. With no way left: his guard.
 //
 // FOR LEVEL AUTHORS (the Mechanics Lead's rules):
 //   - placed with two ordinary bandits of his own group, and never with the Bandit King's group id: the King's rules for his
@@ -22,20 +24,23 @@
 //   - no wall within a step of where his men line up, 1.5 m behind him, seen from any height a player can stand on: in 20
 //     one-minute stands a man lost up to 32 health there, elsewhere at most 24;
 //   - 1.90 m of headroom wherever he is to walk.
-import { MAX_WALK_SLOPE_DEG, type Actor, type CharacterView, type EnemySpawn, type HitInfo, type Level, type SimContext } from '../../core/contract';
+import { FIXED_DT, MAX_WALK_SLOPE_DEG, type Actor, type CharacterView, type EnemySpawn, type HitInfo, type Level, type SimContext } from '../../core/contract';
 import { angleDiff, clamp, distXZ, forwardFromYaw, type Vec3 } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { groundTopY, JUMP_CLEARANCE, type SteerResult } from '../enemies/steer';
 
+import { BERSERK_RESPECT, BerserkRespect, inBerserk } from '../shared/berserkRespect';
 import { Health, isThrownHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import type { EnemyDeps } from '../shared/enemy';
 import { facingWedge, type Wedge } from '../shared/hitbox';
+import { applyGravity } from '../shared/kinematics';
 import { yawToward } from '../shared/targeting';
 import { onStarGuard, SWORD, underStarRule, type StarEvasion, type StarThrow } from '../shared/starGuard';
-import { BANDIT, MOVE, STAR } from '../shared/tuning';
+import { BANDIT, BANDIT_KING, MOVE, NINJA, STAR } from '../shared/tuning';
 import { newWayAsker, wayOnFoot, type WayPlanner } from '../shared/wayOnFoot';
 import { GRID, GroundPlanner, isPartial, PENDING } from './groundPath';
 import { BANDIT_AI, BanditActor, LEADER_OF_SQUAD, R, type SquadLeader } from './bandit';
+import { supportedAt, waterAtNear } from './common';
 import { wadeSpeed } from './water';
 
 export const LIEUTENANT = {
@@ -104,6 +109,32 @@ export const LIEUTENANT = {
     stepDrop: 0.8, // m: a player no higher than this, once he walks on, is within his swing again (it goes up at BANDIT_AI.swingDy)
     hop: 1.5, // s up there without standing (a jump is no perch, a wall he hangs on is)
   },
+  /** THE PLAYER IN BERSERK. How fast he gives ground, how far he keeps and how long he may be out of the picture are everybody's: BERSERK_RESPECT. */
+  berserk: {
+    calm: 0.5, // s after it has ended before he begins an attack: the player sees that it is over
+    ask: 0.25, // s from one look round for a way to the next: it is the dear part
+    keepWay: 0.5, // s he holds to a way he has chosen, unless it is blocked: he does not dither
+    look: 6, // m he looks along each way
+    stride: 0.35, // m between two looks at the ground on it: half his body
+    ahead: 0.5, // m of it looked at again on every step: he stops from 5 m/s in 0.3
+    straight: 0.1, // m of free ground that one turn of 22.5 degrees off the straight way back must be worth
+    gain: 0.5, // m farther from the player a way must bring him, or it is none
+    leaps: [6.7, 4.5], // m, a leap's two lengths (at most 7, and he may come down a step late)
+    leapSpeed: 11, // m/s over the ground at most
+    leapGain: 2.5, // m farther from the player a leap must bring him, or it is none
+    leapOn: 5, // m of free ground that must lead on from where he lands: he does not leap into a dead end while there is another way
+    leapFrom: 7, // m: a player nearer than this makes him leap…
+    onGround: 0.5, // s on his feet between two leaps (at least 0.45): there he can be caught
+    rise: 1, // m a leap may end higher or lower
+    fall: 4, // m of drop the motor lets pass in the air: the top of his leap (2), `rise`, and a slope under it
+    post: 20, // m from his post at most, for one without a border (`letGo`)
+    margin: 0.3, // m he stays inside his border
+    others: 24, // m from the post of a living enemy of another group: the player's Berserk is not to be led to them
+    chest: 1.2, // m over his feet: the point the player must see
+    eyes: 0.15, // m under the top of the player's head
+    hidden: 0.2, // s out of the picture after which he comes back into it (BERSERK_RESPECT.unseen is the most)
+    dark: 1.5, // m of a way that may lie out of the picture, a trunk's width and more, if he is seen again behind it
+  },
   // the order of his attacks (the lead's choice from lieutenant.measure.test.ts's rows)
   opensWithReap: false,
   reapChance: 0.5, // that the reaping swing follows ONE ordinary swing (after two it always does)
@@ -117,6 +148,10 @@ export const LIEUTENANT = {
  *  this half-length at the body's leading edge. */
 const WALK_GRADE = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 const GRADE_BASE = 0.35;
+/** The ways off from the player, in turns of 22.5 degrees from the straight way back; all the ways round. */
+const TURN = Math.PI / 8;
+const BACK = [0, 1, -1, 2, -2, 3, -3, 4, -4] as const;
+const ROUND = [...BACK, 5, -5, 6, -6, 7, -7, 8] as const;
 
 /** What breaks a raised guard: what breaks the Ronin's PLAIN guard (wanderer.ts breaks()), so that the one teaches the other.
  *  Any `heavy` blow: the heavy stroke, the launcher, a counter after a perfect dodge (light or heavy) — and, not to be told
@@ -188,6 +223,31 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   /** s the player has kept out of his reach before the raised guard; he runs in until then. */
   private outT = 0;
   private runUntil = -Infinity;
+  /** THE PLAYER IN BERSERK: what he does about it now, and what it has cost him. */
+  private readonly respect = new BerserkRespect(LIEUTENANT.hp, 'lieutenant');
+  /** No attack begins before this. */
+  private calmUntil = -Infinity;
+  /** The way he gives ground along (unit), since when; when he may look round again; the posts of others near by, as of the last look. */
+  private giveDir: { x: number; z: number } | null = null;
+  private giveAt = -Infinity;
+  private lookAt = -Infinity;
+  private others: Vec3[] = [];
+  /** The way he has taken is one back into the picture. */
+  private giveSeen = false;
+  /** His last look found neither a way nor a leap. */
+  private cornered = false;
+  /** Nearer than `leapFrom`, and not yet BERSERK_RESPECT.keep away again. */
+  private breaksAway = false;
+  /** The leap he is in: its speed over the ground, m/s. */
+  private leap: { x: number; z: number } | null = null;
+  /** He has torn himself out of a stagger in this Berserk. */
+  private torn = false;
+  /** When he was last in the air. */
+  private airAt = -Infinity;
+  /** Where he last took the player to be; s out of the player's picture, and where he was last in it. */
+  private shunAt: Vec3 | null = null;
+  private hiddenT = 0;
+  private seenAt: Vec3 | null = null;
   /** Bench counters. */
   readonly stats = { guards: 0, breaks: 0, bounces: 0, reaps: 0, swings: 0, sieges: 0 };
 
@@ -431,6 +491,12 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   /** NOBODY IS KILLED BY SHURIKENS ALONE (the user; the Mechanics Lead's limit, in the captain's strict form): one who backs away and throws just as his
    *  guard comes down would wear him down for nothing. LIEUTENANT.stars.most in a row, then only a cut of the player's sword that lands frees the next. */
   override receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    const before = this.health.hp;
+    const r = this.starLimit(hit, ctx);
+    this.respect.took(before - this.health.hp); // (measured here, once: he loses health in more than one place)
+    return r;
+  }
+  private starLimit(hit: HitInfo, ctx: SimContext): HitResultEx {
     const p = ctx.player;
     if (!p || hit.attackerId !== p.id || !underStarRule(this)) return this.takeHit(hit, ctx);
     if (hit.kind !== 'shuriken') {
@@ -511,7 +577,23 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   override update(ctx: SimContext): void {
     const reeling = this.action === 'stagger' || this.action === 'down' || this.action === 'getUp';
     this.heldHere(ctx);
+    const was = this.respect.state();
+    const rages = inBerserk(ctx.player);
+    if (this.respect.step(rages, this.aware === 'alert' && this.alive()) === 'none' && was !== 'none') {
+      this.forgetBerserk();
+      if (!rages) this.calmUntil = ctx.time + LIEUTENANT.berserk.calm;
+    }
+    // BREAKING AWAY tears him out of the stagger he is in, once in a Berserk (cut after cut lands before he is up), and he may leap at once
+    if (this.respect.state() === 'away' && !this.torn && this.grounded && this.alive() && (this.action === 'stagger' || this.action === 'hurt')) {
+      this.torn = true;
+      this.endAction();
+      this.pushing = false;
+      this.airAt = this.lookAt = -Infinity;
+      this.vel.x = this.vel.y = this.vel.z = 0; // (a jump takes off only from rest)
+    }
     super.update(ctx);
+    if (!this.grounded) this.airAt = ctx.time;
+    if (this.action !== 'none') this.leap = null; // (struck in the air: the blow carries him now)
     if (!reeling && this.answer > 0) this.answer = Math.max(0, this.answer - ctx.dt);
     if (this.squad && LEADER_OF_SQUAD.get(this.squad) !== this) LEADER_OF_SQUAD.set(this.squad, this);
     if (this.aware !== 'alert' || this.dead) this.siege = null;
@@ -520,6 +602,9 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       this.stepSpot = this.thrownFromUp = null;
       this.useless = 0;
       this.leftBelow();
+      this.forgetBerserk();
+      this.leap = null;
+      this.calmUntil = -Infinity;
     }
     if (this.action !== 'none' || this.aware !== 'alert' || this.dead) this.lower(ctx);
     if (this.action !== 'stagger') this.broken = false;
@@ -541,6 +626,9 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     this.leftBelow();
     this.stepSpot = null;
     this.perchAsk.held = null;
+    this.forgetBerserk();
+    this.leap = null;
+    this.calmUntil = -Infinity;
     for (const m of this.squad!.members.values()) if (m instanceof BanditActor && m !== this) m.letGoWithLeader(ctx);
   }
   private menAlive(): boolean {
@@ -559,10 +647,20 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     }
     this.watchPerch(ctx, t);
     this.starWalk = false;
+    if (this.leap) {
+      if (!this.grounded) {
+        this.fliesOn(this.leap);
+        if (t) this.wantYaw = yawToward(this.pos, t.at);
+        return;
+      }
+      this.leap = null;
+      this.vel.x = this.vel.z = 0; // (he lands on the spot he has looked at, and does not slide on from it)
+    }
     if (this.siege) {
       this.holdPerch(ctx, this.siege);
       return;
     }
+    if (this.shuns(ctx, t)) return;
     // HIS ANSWER to a broken guard: the next attack, before any new guard
     if (this.answer > 0 && t && level && !this.guardUp) {
       this.wantYaw = yawToward(this.pos, t.at);
@@ -646,8 +744,289 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (d > BANDIT_AI.engageDistance + 0.2) this.moveTo(ctx, t.at, G.walkIn, BANDIT_AI.engageDistance);
     this.wantYaw = face;
   }
+
+  // ---------------------------------------------------------------- the player in Berserk (shared/berserkRespect.ts)
+  private forgetBerserk(): void {
+    this.giveDir = this.shunAt = this.seenAt = null;
+    this.giveAt = this.lookAt = -Infinity;
+    this.others = [];
+    this.giveSeen = this.cornered = this.breaksAway = this.torn = false;
+    this.hiddenT = 0;
+  }
+  /** One step of it, in place of his fight. False: the rule does not hold. */
+  private shuns(ctx: SimContext, t: { actor: Actor; at: Vec3 } | null): boolean {
+    const now = this.respect.state();
+    const p = ctx.player;
+    if (now === 'none' || !p) return false;
+    const B = LIEUTENANT.berserk;
+    const away = now === 'away';
+    // whatever would lead to an attack, or toward him
+    this.releaseMelee();
+    this.answer = this.outT = 0;
+    this.runUntil = -Infinity;
+    this.starFar = false;
+    this.bounced = [];
+    if (t) this.shunAt = { ...t.at };
+    const foe = this.shunAt ?? p.pos;
+    const d = distXZ(this.pos, foe);
+    this.wantYaw = yawToward(this.pos, foe);
+    if (d < B.leapFrom) this.breaksAway = true;
+    else if (d >= BERSERK_RESPECT.keep) this.breaksAway = false;
+    if (!this.grounded) {
+      this.lower(ctx);
+      return true;
+    }
+    const eyes = { x: p.pos.x, y: p.bounds().max.y - B.eyes, z: p.pos.z };
+    if (this.inPicture(ctx, eyes, this.pos.x, this.pos.y, this.pos.z)) {
+      this.hiddenT = 0;
+      this.seenAt = { ...this.pos };
+    } else this.hiddenT += ctx.dt;
+    const hidden = this.hiddenT > B.hidden;
+    if (!hidden && d >= BERSERK_RESPECT.keep) {
+      // far enough: he stands and faces him
+      this.giveDir = null;
+      this.cornered = false;
+      this.lower(ctx);
+      return true;
+    }
+    this.looksRound(ctx, foe, eyes, d, hidden, away);
+    if (this.leap) {
+      this.lower(ctx);
+      this.vel.x = this.leap.x;
+      this.vel.z = this.leap.z;
+      this.jumpWish = true;
+      this.fliesOn(this.leap);
+    } else if (this.giveDir) {
+      this.lower(ctx);
+      const v = Math.min(BERSERK_RESPECT.giveGround, this.pace(ctx, BERSERK_RESPECT.giveGround));
+      this.wish = { x: this.giveDir.x * v, z: this.giveDir.z * v };
+      this.dropLimit = MOVE.stepHeight;
+    } else if (away && this.cornered) this.guardsCornered(ctx);
+    else this.lower(ctx);
+    return true;
+  }
+  /** One step of the leap, in the air or off the ground: its speed held. */
+  private fliesOn(leap: { readonly x: number; readonly z: number }): void {
+    this.wish = { x: leap.x, z: leap.z };
+    this.dropLimit = LIEUTENANT.berserk.fall;
+  }
+  /** CORNERED: his ordinary guard, up for its longest (guard.max) and down for guard.again; no attack comes out of it. */
+  private guardsCornered(ctx: SimContext): void {
+    if (this.guardUp) {
+      this.guardT += ctx.dt;
+      if (this.guardT >= LIEUTENANT.guard.max - 1e-9) this.lower(ctx);
+    } else if (ctx.time >= this.guardAgain && !this.mateStriking()) {
+      this.guardUp = true;
+      this.guardT = 0;
+      this.guardLen = LIEUTENANT.guard.max;
+      this.stats.guards++;
+    }
+  }
+  /** Looks for his way, and for a leap when one is due: at most once every `ask` s, and only when there is something to look for. */
+  private looksRound(ctx: SimContext, foe: Readonly<Vec3>, eyes: Readonly<Vec3>, d: number, hidden: boolean, away: boolean): void {
+    const B = LIEUTENANT.berserk;
+    if (this.giveDir && !this.freeAhead(ctx, this.giveDir)) this.giveDir = null;
+    const stale = !this.giveDir || ctx.time - this.giveAt >= B.keepWay - 1e-9 || hidden !== this.giveSeen;
+    const due = away && this.breaksAway && !hidden && !this.pushing && ctx.time - this.airAt >= B.onGround + ctx.dt - 1e-9;
+    if ((!stale && !due) || ctx.time < this.lookAt - 1e-9) return;
+    this.lookAt = ctx.time + B.ask;
+    this.others = ctx.level.spawns.enemies
+      .filter((s) => s.groupId !== this.groupId && distXZ(s.pos, this.pos) < B.others + B.look + 1 && ctx.actors.some((a) => a.id === s.id && a.faction === 'enemy' && a.alive()))
+      .map((s) => s.pos);
+    if (stale) {
+      this.giveDir = hidden ? this.wayIntoPicture(ctx, eyes) : this.wayBack(ctx, foe, eyes, d);
+      this.giveAt = ctx.time;
+      this.giveSeen = hidden;
+    }
+    if (due) this.leap = this.leapBack(ctx, foe, eyes, d);
+    if (this.leap) this.giveDir = null;
+    // (on his feet between two leaps he does not know yet: the next look tells)
+    this.cornered = !this.leap && !this.giveDir && (due || !this.breaksAway);
+  }
+  /** Of the ways off from the player, the one with the most free ground that he is seen on. */
+  private wayBack(ctx: SimContext, foe: Readonly<Vec3>, eyes: Readonly<Vec3>, d: number): { x: number; z: number } | null {
+    const B = LIEUTENANT.berserk;
+    const back = yawToward(foe, this.pos);
+    let best: { x: number; z: number } | null = null;
+    let most = -Infinity;
+    for (const k of BACK) {
+      const yaw = back + k * TURN;
+      let free = 0;
+      let dark = 0;
+      this.along(ctx, this.pos, yaw, B.look, true, (l, x, y, z) => {
+        if (this.inPicture(ctx, eyes, x, y, z)) {
+          free = l;
+          dark = 0;
+        } else dark += B.stride;
+        return dark > B.dark;
+      });
+      if (Math.sqrt(d * d + free * free + 2 * d * free * Math.cos(k * TURN)) < d + B.gain) continue;
+      const score = free - Math.abs(k) * B.straight;
+      if (score <= most + 1e-9) continue;
+      most = score;
+      best = { x: Math.sin(yaw), z: Math.cos(yaw) };
+    }
+    return best;
+  }
+  /** OUT OF THE PICTURE: the shortest way back into it, toward the player too; none: toward where he was last seen. */
+  private wayIntoPicture(ctx: SimContext, eyes: Readonly<Vec3>): { x: number; z: number } | null {
+    const B = LIEUTENANT.berserk;
+    const back = yawToward(eyes, this.pos);
+    let best: { x: number; z: number } | null = null;
+    let least = Infinity;
+    for (const k of ROUND) {
+      const yaw = back + k * TURN;
+      let seen = Infinity;
+      this.along(ctx, this.pos, yaw, B.look, true, (l, x, y, z) => {
+        if (this.inPicture(ctx, eyes, x, y, z)) seen = l;
+        return seen < Infinity;
+      });
+      if (seen >= least) continue;
+      least = seen;
+      best = { x: Math.sin(yaw), z: Math.cos(yaw) };
+    }
+    if (best || !this.seenAt || distXZ(this.pos, this.seenAt) < B.ahead) return best;
+    const yaw = yawToward(this.pos, this.seenAt);
+    const d = { x: Math.sin(yaw), z: Math.cos(yaw) };
+    return this.freeAhead(ctx, d) ? d : null;
+  }
+  /** THE LEAP: the longest that ends well, first along the way he has just found to be the most open, then back from the player, last past him; where a way
+   *  leads on from. None such: the one with the most ground behind it. Its speed; null: none. */
+  private leapBack(ctx: SimContext, foe: Readonly<Vec3>, eyes: Readonly<Vec3>, d: number): { x: number; z: number } | null {
+    const B = LIEUTENANT.berserk;
+    const back = yawToward(foe, this.pos);
+    const yaws = ROUND.map((k) => back + k * TURN);
+    let best: { x: number; z: number } | null = null;
+    let most = -1;
+    if (this.giveDir) yaws.unshift(Math.atan2(this.giveDir.x, this.giveDir.z));
+    for (const far of B.leaps)
+      for (const yaw of yaws) {
+        const ux = Math.sin(yaw);
+        const uz = Math.cos(yaw);
+        const x = this.pos.x + ux * far;
+        const z = this.pos.z + uz * far;
+        if (Math.hypot(x - foe.x, z - foe.z) < d + B.leapGain || !this.mayBeAt(ctx, x, z)) continue;
+        const y = this.footing(ctx, x, z, this.pos.y, B.rise);
+        if (y === null || !this.inPicture(ctx, eyes, x, y, z)) continue;
+        const v = this.flight(ctx, ux, uz, far, y);
+        if (v === null) continue;
+        const spot = { x, y, z };
+        if (!this.walk(ctx, spot) && !this.levelBetween(ctx, foe, spot)) continue;
+        const on = this.wayOn(ctx, foe, spot);
+        if (on <= most) continue;
+        most = on;
+        best = { x: ux * v, z: uz * v };
+        if (on >= B.leapOn) return best;
+      }
+    return best;
+  }
+  /** m of free ground that lead on from `spot`, off from the player: the longest way, looked at no farther than it takes. */
+  private wayOn(ctx: SimContext, foe: Readonly<Vec3>, spot: Readonly<Vec3>): number {
+    const B = LIEUTENANT.berserk;
+    const back = yawToward(foe, spot);
+    let most = 0;
+    for (const k of BACK) {
+      this.along(ctx, spot, back + k * TURN, B.look, true, (l) => {
+        most = Math.max(most, l);
+        return false;
+      });
+      if (most >= B.leapOn) break;
+    }
+    return most;
+  }
+  /** The speed that brings him down `far` m along (ux, uz) on a floor at `y`, by the motor's own jump; null: too fast, no room for his
+   *  body on the arc, or something under it he may not come down on (a blow can stop him anywhere). */
+  private flight(ctx: SimContext, ux: number, uz: number, far: number, y: number): number | null {
+    const B = LIEUTENANT.berserk;
+    const ys: number[] = [];
+    let vy: number = NINJA.jumpSpeed;
+    let h = this.pos.y;
+    while ((vy > 0 || h > y) && ys.length < 120) {
+      vy = applyGravity(vy, FIXED_DT);
+      h += vy * FIXED_DT;
+      ys.push(h);
+    }
+    const v = far / (ys.length * FIXED_DT);
+    if (v > B.leapSpeed) return null;
+    for (let i = 1; i < ys.length - 1; i += 2) {
+      const l = (far * (i + 1)) / ys.length;
+      const x = this.pos.x + ux * l;
+      const z = this.pos.z + uz * l;
+      if (!ctx.physics.isFree(bodyBox({ pos: { x, y: ys[i] + 0.02, z }, radius: R, height: this.stand }))) return null;
+      if (!this.mayBeAt(ctx, x, z) || this.footing(ctx, x, z, this.pos.y, B.rise, false) === null) return null;
+    }
+    return v;
+  }
+  /** Level open ground all the way from the player to `q`? (so that he can come after him) */
+  private levelBetween(ctx: SimContext, foe: Readonly<Vec3>, q: Readonly<Vec3>): boolean {
+    const far = distXZ(foe, q);
+    let end = Infinity;
+    this.along(ctx, { x: foe.x, y: groundTopY(ctx.physics, foe.x, foe.z, foe.y + 0.05), z: foe.z }, yawToward(foe, q), far, false, (l, _x, y) => {
+      if (l >= far - 1e-6) end = y;
+      return false;
+    });
+    return Math.abs(end - q.y) <= MOVE.stepHeight;
+  }
+
+  // WHERE HE MAY GO: along() for a way on foot, mayBeAt() and footing() for the spot a leap ends on and what lies under it
+  /** Walks `far` m along `yaw` in his mind, from `from`: `each` is told of every stride he may make (m so far, his feet) and ends it with
+   *  true. `his`: his own bounds count too (off: only the ground does). */
+  private along(ctx: SimContext, from: Readonly<Vec3>, yaw: number, far: number, his: boolean, each: (l: number, x: number, y: number, z: number) => boolean): void {
+    const ux = Math.sin(yaw);
+    const uz = Math.cos(yaw);
+    let y = from.y;
+    for (let l = 0; l < far - 1e-6; ) {
+      l = Math.min(far, l + LIEUTENANT.berserk.stride);
+      const x = from.x + ux * l;
+      const z = from.z + uz * l;
+      if (his && !this.mayBeAt(ctx, x, z)) return;
+      if (this.tooSteep(ctx, x + ux * R, z + uz * R, y, ux, uz)) return;
+      const g = this.footing(ctx, x, z, y, MOVE.stepHeight);
+      if (g === null || each(l, x, g, z)) return;
+      y = g;
+    }
+  }
+  /** The next `ahead` m of the way he is on, asked on every step. */
+  private freeAhead(ctx: SimContext, dir: { readonly x: number; readonly z: number }): boolean {
+    let free = 0;
+    this.along(ctx, this.pos, Math.atan2(dir.x, dir.z), LIEUTENANT.berserk.ahead, true, (l) => {
+      free = l;
+      return false;
+    });
+    return free >= LIEUTENANT.berserk.ahead - 1e-6;
+  }
+  /** Inside the world and his border, and not at the post of others. Out there already: no farther out, no nearer to them. */
+  private mayBeAt(ctx: SimContext, x: number, z: number): boolean {
+    const B = LIEUTENANT.berserk;
+    const w = ctx.level.bounds;
+    if (x < w.min.x + R || x > w.max.x - R || z < w.min.z + R || z > w.max.z - R) return false;
+    const q = { x, y: 0, z };
+    const post = this.postOf();
+    const off = distXZ(q, post);
+    if (off > (this.letGo?.post ?? B.post) - B.margin && off >= distXZ(this.pos, post)) return false;
+    return this.others.every((o) => distXZ(q, o) >= Math.min(B.others, distXZ(this.pos, o)));
+  }
+  /** The height of his feet at (x, z), coming from a floor at `y` at most `by` m higher or lower; null: no footing, no room, a hazard, or
+   *  water deeper than he wades. `stands`: with his whole body on it and room to stand there (off: only what lies under a leap). */
+  private footing(ctx: SimContext, x: number, z: number, y: number, by: number, stands = true): number | null {
+    const phys = ctx.physics;
+    const g = groundTopY(phys, x, z, y + by + 0.05);
+    if (!Number.isFinite(g) || Math.abs(g - y) > by + 0.05) return null;
+    if (!supportedAt(phys, { x, y: g, z }, x, z, R, this.stand, stands ? MOVE.stepHeight : 2 * by)) return null;
+    const w = waterAtNear(phys, x, z);
+    if (w && w.surfaceY - phys.groundHeight(x, z, g + 0.05).y > BANDIT_KING.pursuit.wadeDepth) return null;
+    if (!stands) return g;
+    for (const sx of [-R, R]) for (const sz of [-R, R]) if (g - phys.groundHeight(x + sx * 0.8, z + sz * 0.8, g + 0.05).y > MOVE.stepHeight) return null;
+    return this.fits(ctx, x, g, z) ? g : null;
+  }
+  /** Do the player's eyes see his chest, with his feet there? */
+  private inPicture(ctx: SimContext, eyes: Readonly<Vec3>, x: number, y: number, z: number): boolean {
+    return ctx.physics.lineOfSight(eyes, { x, y: y + LIEUTENANT.berserk.chest, z });
+  }
+
   /** One attack out of the guard: `riposte` = the ordinary swing two bounces drew. */
   private attack(ctx: SimContext, foe: Actor, at: Vec3, d: number, riposte: boolean): boolean {
+    if (this.respect.state() !== 'none' || ctx.time < this.calmUntil - 1e-9) return false; // THE PLAYER IN BERSERK
     if (this.evading()) return false; // (a star glances off him just now)
     this.rearmAt = -Infinity;
     // (no attack started that he knows cannot arrive: nothing solid between them, for either swing)
