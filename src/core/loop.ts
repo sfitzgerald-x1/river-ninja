@@ -39,10 +39,10 @@ export class Loop {
       const frameDt = Math.max(0, Math.min(0.1, (now - this.last) / 1000));
       this.last = now;
       let ok = false;
+      let n = 0;
       try {
         if (!this.paused) {
           this.acc += frameDt;
-          let n = 0;
           while (this.acc >= FIXED_DT && n < 8) {
             this.acc -= FIXED_DT; // (before the step: one that throws is not run again)
             n++;
@@ -55,7 +55,9 @@ export class Loop {
       } finally {
         // an error is reported, but it costs this frame only, not the game
         if (this.turn === turn) {
-          this.failed = ok ? 0 : this.failed + 1;
+          // (a frame that only draws, as every other one at 120 Hz, says nothing about the steps: it does not clear the count)
+          if (!ok) this.failed++;
+          else if (n > 0) this.failed = 0;
           if (this.failed < MAX_FAILED) this.raf = requestAnimationFrame(tick);
           else this.stop();
         }

@@ -124,4 +124,29 @@ describe('Loop: a frame that throws', () => {
     expect(frames).toHaveLength(0);
     expect(loop.running).toBe(false);
   });
+
+  it('at 120 Hz too: a frame that only draws does not clear the count', () => {
+    let steps = 0;
+    let renders = 0;
+    const loop = new Loop({
+      step: () => {
+        steps++;
+        throw new Error('lasting');
+      },
+      render: () => void renders++,
+    });
+    loop.start();
+    let errors = 0;
+    for (let i = 0; i < 60 && frames.length; i++) {
+      try {
+        frame(i % 2); // a frame without a step, then one with
+      } catch {
+        errors++;
+      }
+    }
+    expect(errors).toBe(10);
+    expect(steps).toBe(10);
+    expect(renders).toBeGreaterThanOrEqual(9);
+    expect(frames).toHaveLength(0);
+  });
 });
