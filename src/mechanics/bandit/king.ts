@@ -42,7 +42,7 @@ import { addActor, searchSpot, admitId, clearContact, duplicateFound, eligibleOw
 
 const K = BANDIT_KING;
 /** PROOF ONLY: the change (the second look, and the end of a detour he is caught on); off = as on main. */
-export const KING_FOOTING = { on: true };
+export const KING_FOOTING = { on: true, caught: [] as string[] };
 export const KING_R = K.radius;
 export const KING_H = K.height;
 const CHEST = 1.6;
@@ -1274,13 +1274,14 @@ export class BanditKing implements BossActor {
   /** CAUGHT ON HIS DETOUR: a route the search found but his body cannot walk (a corner he catches by a few cm) would hold him there for as long as the player stands
    *  still. Not half a metre in KING_AI.stallTime s of walking it: the leg he stands at is closed to his replanning for a while, as in a pursuit's stall. */
   private detourCaught(ctx: SimContext): void {
-    if (!KING_FOOTING.on) return;
     const f = this.detourFrom;
     if (!f || ctx.time - f.seen > 2.5 * ctx.dt || distXZ(f.at, this.pos) >= 0.5) this.detourFrom = { at: { ...this.pos }, t: ctx.time, seen: ctx.time };
     else {
       f.seen = ctx.time;
       if (ctx.time - f.t < KING_AI.stallTime) return;
       this.detourFrom = null;
+      KING_FOOTING.caught.push(`${ctx.time.toFixed(1)} s at (${this.pos.x.toFixed(2)}, ${this.pos.z.toFixed(2)})`);
+      if (!KING_FOOTING.on) return; // (as on main: he stays there; only counted)
       this.excludeStalledLeg(ctx);
     }
   }
