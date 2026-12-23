@@ -5,6 +5,7 @@
 // (`applyLeg`). Arenas 2–4 are not built yet (their conversion is in flight): the Empress's court stands CLOSED — walled,
 // its gate shut under a gatehouse — so the road ends visibly at a closed door; nothing spawns beyond it. The level is
 // marked a PREVIEW (name and `preview: true`) so the shell can label the run and keep it out of best times.
+import { addMoatFronts } from './moatFronts';
 import { copeRoninRoof } from './roninRoof';
 import type { Level } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
@@ -174,6 +175,8 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // THE HOLLOW RONIN's GATEHOUSE ROOF: a slide-off coping, so nobody stands on it (`roninRoof.ts`). Before the legs' late pieces,
   // which stay the last solids of all; its stones take ids nobody uses, so no id moves
   copeRoninRoof(level);
+  // THE CULVERT's TWO STONE FRONTS at the road over the Bandit King's moat, only where the moat is dug (`moatFronts.ts`): ids nobody uses
+  addMoatFronts(level);
   // (the ledge outside the Hollow Ronin's fort, closed: the terrain coder's; its stones take unused ids, before the late pieces)
   closeRoninLedge(level);
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
