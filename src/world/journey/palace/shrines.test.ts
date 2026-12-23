@@ -17,12 +17,8 @@ import { longForm } from '../mode';
 import { fortGraph, palaceLift } from './graph';
 import { hallIsFirst } from './hallIsFirst';
 import { PALACE_BY } from './kit';
-<<<<<<< HEAD
-import { mainWay, PALACE_STAGES, WEST_WAY } from './palace';
-=======
 import { SAKURA_MAZE, SAKURA_MAZE_ON } from '../sakuraMaze';
-import { MAIN_WAY, PALACE_STAGES, WEST_WAY } from './palace';
->>>>>>> origin/main
+import { mainWay, PALACE_STAGES, WEST_WAY } from './palace';
 import { PALACE_SHRINES, placeShrines } from './shrines';
 import { WEST } from './westWing';
 
