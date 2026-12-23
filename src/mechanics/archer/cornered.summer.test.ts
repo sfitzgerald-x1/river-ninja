@@ -7,6 +7,7 @@ import { buildJourney } from '../../world/ascent/journey';
 import { SUMMER_WOOD, summerSwitches } from '../../world/journey/summerWood';
 import { yawToward } from '../shared/targeting';
 import { ARCHER } from '../shared/tuning';
+import { stealthOf } from '../shared/perception';
 import { arena } from './testkit';
 
 describe('archer 2051 on her own ground', () => {
@@ -35,6 +36,9 @@ describe('archer 2051 on her own ground', () => {
       a.vel.x = a.vel.y = a.vel.z = 0;
       w.alertAll();
       let out = 0, gap = 0, longest = 0, seen = 0, far = 0, near = Infinity;
+      // (printed: what she did in the longest stretch without an attack)
+      type Step = { saw: boolean; hid: boolean; line: boolean; role: string; reach: boolean; reel: boolean };
+      let now: Step[] = [], worst: Step[] = [];
       w.run(60, (t) => {
         const r = 4 + 2 * Math.sin(t * 0.7 + k);
         const goal: Vec3 = { x: a.pos.x + s.x * r, y: 0, z: a.pos.z + s.z * r };
@@ -45,9 +49,13 @@ describe('archer 2051 on her own ground', () => {
         out = Math.max(out, Math.hypot(Math.max(box.min.x - a.pos.x, 0, a.pos.x - box.max.x), Math.max(box.min.z - a.pos.z, 0, a.pos.z - box.max.z)));
         const n = w.events('enemyTelegraph', (p) => p.enemyId === a.id).length;
         gap = n > seen ? 0 : gap + FIXED_DT;
+        if (n > seen) now = [];
         seen = n;
-        longest = Math.max(longest, gap);
         const d = distXZ(a.pos, w.player.pos);
+        const chest = { x: w.player.pos.x, y: w.player.pos.y + 1, z: w.player.pos.z };
+        now.push({ saw: (a as unknown as { seen: boolean }).seen, hid: stealthOf(w.player).hidden, line: w.sim.physics.lineOfSight({ x: a.pos.x, y: a.pos.y + 1.35, z: a.pos.z }, chest), role: `${a.awareness()}/${a.debug().role}`, reach: d < ARCHER.retreatWithin, reel: a.debug().react !== 'none' });
+        if (gap > longest) worst = [...now];
+        longest = Math.max(longest, gap);
         far = Math.max(far, d);
         near = Math.min(near, d);
         (w.player as unknown as { health: { heal(n: number): void } }).health.heal(9);
@@ -57,6 +65,10 @@ describe('archer 2051 on her own ground', () => {
       const least = Math.min(...w.releases(a.id).map((e) => e.time - Math.max(...begun.filter((t) => t <= e.time))));
       rows.push({ k, out, longest, attacks: seen, least });
       console.log(`[cornered-summer] side ${Math.round((yaw * 180) / Math.PI)}°: at most ${out.toFixed(3)} m out of her box; ${seen} draws and jabs in 60 s, longest without one ${longest.toFixed(1)} s; he ${near.toFixed(1)} to ${far.toFixed(1)} m from her; she ends at (${a.pos.x.toFixed(1)}, ${a.pos.z.toFixed(1)})`);
+      const part = (f: (q: Step) => boolean) => `${Math.round((100 * worst.filter(f).length) / Math.max(1, worst.length))} %`;
+      const roles = new Map<string, number>();
+      for (const q of worst) roles.set(q.role, (roles.get(q.role) ?? 0) + 1);
+      console.log(`[cornered-summer]   in that stretch: she sees him ${part((q) => q.saw)}, he is hidden by the growth ${part((q) => q.hid)}, a clear line from her bow ${part((q) => q.line)}, he within ${ARCHER.retreatWithin} m ${part((q) => q.reach)}, she reels ${part((q) => q.reel)}; ${[...roles].sort((p, q) => q[1] - p[1]).slice(0, 5).map(([k, n]) => `${k} ${(n / 60).toFixed(1)} s`).join(', ')}`);
     }
     for (const r of rows) {
       expect.soft(r.out, `side ${r.k}: in her box`).toBeLessThanOrEqual(1e-3);
