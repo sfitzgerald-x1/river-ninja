@@ -33,7 +33,7 @@ import type { Actor, EnemySpawn, Hunt, Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { PhysicsWorld } from '../../core/physics';
-import { HUNT_GROUND, insidePolygon } from '../shared/huntGround';
+import { HUNT_GROUND, inDisk, insidePolygon } from '../shared/huntGround';
 import { isUnstandableTop } from '../shared/kinematics';
 import { stealthOf } from '../shared/perception';
 import { MOVE, NINJA } from '../shared/tuning';
@@ -71,6 +71,11 @@ export const HUNT_PAUSE = { on: true, near: 30, rest: 8, onHim: 5, resume: 8 };
  *  returns: no NEW mark opens; a cut telegraphed while it was broken plays out and may land. A REFUSED hit of his breaks
  *  nothing. Signalled by the `huntTruce` event (broken / restored; not yet in the contract — proposed). */
 export const HUNT_TRUCE = { breakFor: 4.0 };
+/** QUIET PLACES (the contract's `Hunt.quiet`; the Mechanics Lead): disks that bind the hunters only. While he is inside one, and
+ *  until he has been out of all of them for `back` s on end, no strike opens and no shadow takes a slot; a member that survives a
+ *  hit of his made from inside vanishes and stays away as long. One that stands inside for `leave` s (pushed, or on its way) vanishes
+ *  and is a shadow outside: a strike it has open then still ends first (0.8 s), so it is gone within 5 s. */
+export const HUNT_QUIET = { back: 4, leave: 3.5 };
 /** `strikeAim` (CharacterView, view only): published by every hunt member's open strike. `publish` false only in the
  *  identity test that proves publishing it changes no gameplay state. */
 export const HUNT_AIM = { publish: true };
@@ -158,6 +163,8 @@ export function huntOfSpawn(ambush: unknown): number | null {
 }
 
 export { HuntGround, inDisk, insidePolygon, segDist } from '../shared/huntGround';
+/** Is (x, z) inside one of a hunt's quiet places (closed disks, as the glades)? */
+export const inQuiet = (quiet: NonNullable<Hunt['quiet']>, x: number, z: number): boolean => quiet.some((q) => inDisk(q, x, z));
 
 export type Pace = 'still' | 'sneak' | 'walk' | 'run' | 'sprint';
 /** His pace from his horizontal speed and whether he crouch-walks (the player's own bands: walk ≤ walkSpeed, run ≤
@@ -224,6 +231,11 @@ export function huntMembership(level: Level, opts: { grid?: number; arrival?: Hu
       const ps = (level.paths ?? []).filter((p) => p.id === t);
       if (ps.length !== 1 || ps[0].points.length < 2) errors.push(`hunt ${h.id}: trail '${t}' must resolve to exactly one path with ≥ 2 points`);
     }
+    // (QUIET PLACES) each a real disk, clear of every glade: the two rules never hold at one place
+    (h.quiet ?? []).forEach((q, i) => {
+      if (!(q.radius > 0)) errors.push(`hunt ${h.id}: quiet place ${i} needs a radius > 0`);
+      if ((h.glades ?? []).some((g) => Math.hypot(q.pos.x - g.pos.x, q.pos.z - g.pos.z) <= q.radius + g.radius)) errors.push(`hunt ${h.id}: quiet place ${i} overlaps a glade`);
+    });
   }
   const all = level.spawns.enemies;
   const bossGroups = new Set(all.filter(bossSpawn).map((e) => e.groupId));
@@ -280,6 +292,7 @@ export function huntMembership(level: Level, opts: { grid?: number; arrival?: Hu
         for (let z = Math.ceil(Math.min(...zs) / g) * g; z <= Math.max(...zs); z += g) {
           if (!insidePolygon(h.bounds, x, z)) continue;
           if ((h.glades ?? []).some((gl) => Math.hypot(x - gl.pos.x, z - gl.pos.z) <= gl.radius)) continue;
+          if (h.quiet && inQuiet(h.quiet, x, z)) continue; // (nobody is to arrive for him there)
           const top = phys.groundHeight(x, z);
           if (!Number.isFinite(top.y) || isUnstandableTop(top.solid as { tag?: string } | null)) continue;
           if (!opts.arrival(level, { x, y: top.y, z })) unanswerable.push(`hunt ${h.id}: no hunter can arrive for a player standing at (${x.toFixed(1)}, ${top.y.toFixed(2)}, ${z.toFixed(1)})`);

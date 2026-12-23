@@ -552,6 +552,11 @@ export interface EnemySpawn {
      *  nearest valid point (inside `leash` when set). Its strikes follow with their ordinary tells. Let go or re-armed after a
      *  respawn, it is absent again. Absent field = visible while it waits, as for any ambush. */
     unseen?: boolean;
+    /** HE GUARDS, HE DOES NOT WATCH. If set, every ambush-marked spawn of this `groupId` must set it. While the group lies
+     *  in wait it notices nobody by itself, however near or loud: only its circle, a hit or its other authored cues wake
+     *  it. For the white who guards the sakura maze's hidden shuriken (the user knows and likes him so). Absent: it looks
+     *  and listens as every waiting white does. */
+    guardOnly?: boolean;
     /** PURSUIT (the white assassins). A group whose ROAD trigger springs it while no other group is pursuing takes the
      *  one pursuit slot: its living members then have no distance leash from `at` or their posts and follow the player
      *  by their own portal sequences, each arrival and strike with its normal tell. A pursuit's arrivals at a fast-moving
@@ -609,6 +614,19 @@ export interface EnemySpawn {
      *  `Level.paths` entry with at least 2 points. Pursuit validation reports any violation, and at run time a
      *  violation makes the WHOLE group a leashed ambush. Ignored when no member of the group sets `pursue`. */
     pursuePath?: string | string[];
+    /** THE PURSUIT'S AREA: closed boxes, judged in XZ (their union; Y is ignored). If present, every ambush-marked spawn of the
+     *  `groupId` must set `pursue: true` and name the same boxes; any other use is reported by pursuit validation and ignored.
+     *  It changes a pursuit in these points and in nothing else:
+     *   - it replaces end (c), the 25 m corridor: the pursuit ends when the player's feet have been outside every box for at
+     *     least 3 sim seconds within the trailing 10 s of this pursuit;
+     *   - no member appears, lands or walks outside it;
+     *   - a hit by the player on a waiting member starts the PURSUIT too, not a leashed ambush, if his feet are inside the
+     *     area (for a throw: where it was let go) and the slot is free;
+     *   - a hit by the player from outside the area counts once and wakes nobody: a member that survives it vanishes and stays
+     *     away, untargetable, while he is outside;
+     *   - on every end but his death (e) the living members go home with full health.
+     *  `pursuePath` is still required: it places arrivals ahead of a runner. Absent = the 25 m corridor, exactly as today. */
+    pursueArea?: Box3[];
     /** HUNTER: belongs to the `Level.hunts` entry with this id (see Hunt, MEMBERSHIP). In a valid hunt group `at`,
      *  `radius`, `pursue` and `pursuePath` are ignored: only the hunt's controller springs it. Absent = not a hunter. */
     hunt?: number;
