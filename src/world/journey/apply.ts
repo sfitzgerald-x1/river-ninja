@@ -119,6 +119,16 @@ export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
   s.applied = { solids: [ids.solid, sid], decor: [ids.decor, did], groups: Object.fromEntries(groupIds) };
   let cid = ids.checkpoint;
   for (const c of s.checkpoints) level.checkpoints.push({ ...c, id: cid++, leg: s.leg });
+  for (const q of s.pickups ?? []) {
+    if ((level.pickups ?? []).some((p) => p.id === q.id)) throw new Error(`pickup ${q.id}: the id is taken`);
+    // (a copy: later steps move points in place)
+    (level.pickups ??= []).push({ id: q.id, leg: s.leg, kind: 'pip', pos: { ...q.pos } });
+  }
+  for (const f of s.finds ?? []) {
+    if ((level.finds ?? []).some((p) => p.id === f.id)) throw new Error(`find ${f.id}: the id is taken`);
+    // (a copy, as above; a `Find` carries no leg)
+    (level.finds ??= []).push({ id: f.id, kind: f.kind, pos: { ...f.pos } });
+  }
   level.paths = [...(level.paths ?? []), ...s.paths.map((p) => ({ ...p, leg: s.leg }))];
   level.sections = [...(level.sections ?? []), ...s.sections];
   let rid = (level.routes ?? []).reduce((m, r) => Math.max(m, r.id), 0) + 1;
