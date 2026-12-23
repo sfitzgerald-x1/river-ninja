@@ -4,10 +4,10 @@ import { MAX_WALK_SLOPE_DEG, type Solid } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
 import { isUnstandableTop } from './kinematics';
-import { MOVE } from './tuning';
+import { ENEMY_WADE_DEPTH, MOVE } from './tuning';
 
-/** m of water over the floor that an enemy on foot still wades (the Mechanics Lead's rule). THE one number: a class that differs passes its own. */
-export const WADES = 0.9;
+/** m of water over the floor that an enemy on foot still wades: the default everywhere here. A class that differs passes its own. */
+export const WADES = ENEMY_WADE_DEPTH;
 
 /** The river segments that can reach an area (pairs: river index, segment index, in the first `n` entries of `segs`).
  *  `segs` is sized ONCE (two entries per segment of the level) and never grows. */

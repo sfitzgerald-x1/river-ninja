@@ -129,20 +129,21 @@ describe('on the banks of the journey, as built', () => {
     const phys = new PhysicsWorld(buildJourney(1));
     const depth = (x: number, z: number) => { const w = phys.waterAt(x, z); return w ? w.surfaceY - phys.terrainHeight(x, z) : 0; };
     let deep = 0, out = 0, far = 0;
+    const none: string[] = [];
     for (const r of phys.level.rivers) for (let i = 0; i + 1 < r.points.length; i++) for (const s of [-0.35, 0, 0.35]) {
       const a = r.points[i], b = r.points[i + 1], l = Math.hypot(b.x - a.x, b.y - a.y) || 1, half = (r.widths[i] + r.widths[i + 1]) / 2;
       const x = (a.x + b.x) / 2 - ((b.y - a.y) / l) * half * s, z = (a.y + b.y) / 2 + ((b.x - a.x) / l) * half * s;
       if (!phys.terrain.inside(x, z) || depth(x, z) <= WADES + 0.1 || depth(x, z) > 6) continue;
       deep++;
       const from = at(x, phys.terrainHeight(x, z), z), q = nearestDry(phys, from, BODY);
-      if (!q) continue;
+      if (!q) { none.push(`(${x.toFixed(1)}, ${from.y.toFixed(1)}, ${z.toFixed(1)}) ${depth(x, z).toFixed(1)} m deep`); continue; }
       out++;
       const d = Math.hypot(q.x - x, q.z - z), n = Math.ceil(d / 0.1);
       far = Math.max(far, d);
       expect(tooDeep(phys, q.x, q.y + 0.05, q.z)).toBe(false);
       for (let k = 1; k <= n; k++) expect(depth(x + ((q.x - x) * k) / n, z + ((q.z - z) * k) / n), `(${x.toFixed(1)}, ${z.toFixed(1)}) to (${q.x.toFixed(1)}, ${q.z.toFixed(1)})`).toBeLessThan(depth(x, z) + 0.25);
     }
-    console.log(`[water] the journey, seed 1: ${deep} deep places, a way out of ${out}, the farthest ${far.toFixed(1)} m`);
+    console.log(`[water] the journey, seed 1: ${deep} deep places, a way out of ${out}, the farthest ${far.toFixed(1)} m | none from ${none.join(' ')}`);
     expect(deep).toBeGreaterThan(3);
     expect(out).toBeGreaterThan(0);
   });
