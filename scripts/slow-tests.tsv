@@ -26,6 +26,8 @@ src/mechanics/archer/pressure.test.ts	97	src/mechanics/archer/ src/mechanics/arc
 src/mechanics/archer/reach40.fair.test.ts	74	src/mechanics/archer/archer.ts src/mechanics/archer/ballistics.ts src/mechanics/player/motor.ts src/mechanics/shared/tuning.ts	pr	archer-fair-shot
 src/mechanics/archer/roster.test.ts	44	src/mechanics/archer/ src/mechanics/archer/archer.ts src/mechanics/bandit/bandit.ts src/mechanics/heavy/heavy.ts src/mechanics/phantom/phantom.ts src/mechanics/shared/enemy.ts	nightly
 src/mechanics/archer/shrineLines.test.ts	29	src/mechanics/archer/archer.ts src/mechanics/archer/shrineLines.ts src/world/ascent/build.ts src/world/ascent/journey.ts src/world/shrines.ts	pr	archer-shrine-lines
+src/mechanics/archer/starguard.test.ts	340	src/mechanics/archer/archer.ts src/mechanics/shared/damage.ts src/mechanics/shared/starGuard.ts src/mechanics/shared/tuning.ts src/world/ascent/arena1.ts src/world/ascent/build.ts src/world/ascent/journey.ts	pr	archer-star-guard
+src/mechanics/archer/starhidden.test.ts	90	src/mechanics/archer/archer.ts src/mechanics/shared/damage.ts src/mechanics/shared/starGuard.ts src/mechanics/shared/tuning.ts src/world/ascent/arena1.ts src/world/ascent/build.ts src/world/ascent/journey.ts	pr	archer-hidden-thrower
 src/mechanics/bandit/comeDown.test.ts	20	src/mechanics/bandit/ src/mechanics/bandit/bandit.ts	nightly
 src/mechanics/bandit/holdJourney.test.ts	72	src/mechanics/bandit/ src/mechanics/bandit/bandit.ts src/mechanics/enemies/squad.ts	nightly
 src/mechanics/bandit/kingtells.test.ts	35	src/mechanics/bandit/ src/mechanics/bandit/bots.ts src/mechanics/bandit/king.ts src/mechanics/bandit/kingkit.ts src/mechanics/shared/damage.ts src/mechanics/shared/tuning.ts	nightly
