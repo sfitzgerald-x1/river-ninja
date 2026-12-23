@@ -284,7 +284,14 @@ it('who is hit had seen the mark of that bolt for half a second: on open ground,
 
 // FLAME AND HIT ARE ONE (the user: "no flame means it is safe", both ways round; the lead: one rule for what is drawn and what harms). The drawing and
 // the mechanics each ask it with their own code, so they are held against each other here, on every kind of ground.
-type Mark = { a: Vec3; radius: number; b?: Vec3; halfWidth?: number };
+type Mark = { a: Vec3; radius: number; b?: Vec3; halfWidth?: number; places?: readonly number[] };
+/** m from `p` to the nearest place of this mark on his floor `y`. */
+const toPlace = (t: Mark, p: Vec3, y: number): number => {
+  let d = Infinity;
+  const q = t.places ?? [];
+  for (let i = 0; i < q.length; i += 3) if (Math.abs(q[i + 1] - y) < 0.4) d = Math.min(d, Math.hypot(q[i] - p.x, q[i + 2] - p.z));
+  return d;
+};
 /** m from `p` to the edge of what is drawn of this mark, its disc or its streak with square ends (below 0: within it). */
 const outside = (t: Mark, p: Vec3): number => {
   const disc = distXZ(t.a, p) - t.radius;
@@ -295,6 +302,7 @@ const outside = (t: Mark, p: Vec3): number => {
   const [ahead, aside] = [Math.max(-along, along - l), Math.abs((p.x - t.b.x) * uz - (p.z - t.b.z) * ux) - t.halfWidth!];
   return Math.min(disc, ahead <= 0 && aside <= 0 ? Math.max(ahead, aside) : Math.hypot(Math.max(0, ahead), Math.max(0, aside)));
 };
+const flying = (w: ReturnType<typeof arena>): number => w.sim.projectiles.filter((p) => p.view().kind === 'fireBolt' && !p.view().stuck).length;
 const WOOD = { material: 'wood' } as const;
 const GROUNDS: [string, () => Level][] = [
   ['open ground', () => flat()],
@@ -340,7 +348,11 @@ it('where a small flame stands who stands there is harmed, and who is hit has a 
       const marks = () => w.events('groundTell', (e) => e.ownerId === 301 && e.kind === 'fireDisc').map((e) => e.p as unknown as Mark);
       let beads: Vec3[] = [];
       let [harmed, fresh] = [false, true];
-      w.sim.events.on('throw', (e) => void (e.kind === 'fireBolt' && mine.add(e.projectileId)));
+      // (each bolt's own mark: its tell follows its throw at once)
+      const own = new Map<number, Mark>();
+      let last = -1;
+      w.sim.events.on('throw', (e) => void (e.kind === 'fireBolt' && mine.add((last = e.projectileId))));
+      w.sim.events.on('groundTell', (e) => void (e.kind === 'fireDisc' && own.set(last, e as unknown as Mark)));
       w.sim.events.on('hit', (e) => void (e.targetId === w.player.id && e.attackerId === 301 && (harmed = true)));
       const stands = k % 2 === 0;
       w.sim.events.on('projectileImpact', (e) => {
@@ -349,9 +361,11 @@ it('where a small flame stands who stands there is harmed, and who is hit has a 
         hits++;
         const p = w.player.pos;
         const y = ground(p.x, p.z, p.y + 0.1);
-        // (to the edge of what is drawn; and a flame does stand there, on his own ground: they are strewn, not laid side by side)
-        const near = Math.min(...beads.filter((b) => Math.abs(b.y - y) < 0.6).map((b) => distXZ(b, p)));
-        const edge = Math.min(...marks().map((q) => outside(q, p)));
+        // (to the edge of what is drawn of THIS bolt's mark, and to a flame of its own on his floor: they are strewn, not laid side by side)
+        const its = own.get(e.projectileId);
+        const near = its ? Math.min(...beads.filter((b) => Math.abs(b.y - y) < 0.6 && outside(its, b) < 0.1).map((b) => distXZ(b, p))) : Infinity;
+        const edge = its ? outside(its, p) : Infinity;
+        if (its && toPlace(its, p, y) > 0.251) bare.push(`no place of its mark within ${toPlace(its, p, y).toFixed(2)} m`);
         far = Math.max(far, edge);
         if (edge > 0.251 || near > 1) bare.push(`${edge.toFixed(2)} m outside, the nearest flame ${near.toFixed(2)} m off, he at ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}`);
       });
@@ -408,5 +422,88 @@ it('where a small flame stands who stands there is harmed, and who is hit has a 
     }
     expect.soft(stood).toBeGreaterThan(0.6 * all);
     expect.soft(moved).toBeGreaterThan(0.6 * all);
+  }
+});
+
+it('a gate that opens in the throw adds no place, one that shuts shelters who is behind it, and with none he is hit in the flames of that very bolt', { timeout: 600_000 }, () => {
+  const all = Number((globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env.MARKS_TRIES ?? 24);
+  for (const gate of ['none', 'opens', 'shuts'] as const) {
+    let [n, hits, out, lit, soonest] = [0, 0, 0, 0, Infinity];
+    const wrong: string[] = [];
+    for (let k = 0; n < all && k < all * 40; k++) {
+      const w = arena([spawn(301, at(0, 0, 0), Math.PI)], at(0, 0, -8 - (k % 9) / 2), { level: flat(), yaw: 0, maxHp: 500 });
+      const ph = w.sim.physics;
+      // (it stands along the way of the middle bolt, before him, 0.1 m to its side)
+      const leaf = solid(box3(0.1, 0, w.player.pos.z + 0.7, 0.15, 4, w.player.pos.z + 2.6));
+      const s = w.sorcerers[0];
+      const own = new Map<number, Mark>();
+      let last = -1;
+      w.sim.events.on('throw', (e) => void (e.kind === 'fireBolt' && (last = e.projectileId)));
+      w.sim.events.on('groundTell', (e) => void (e.kind === 'fireDisc' && own.set(last, e as unknown as Mark)));
+      const fx = effects();
+      fx.vfx.attach(w.sim.events);
+      fx.vfx.init(fx.scene, fx.camera);
+      fx.vfx.setLevel(w.level);
+      fx.vfx.setPhysics(ph);
+      fx.vfx.setGroundSampler(((x: number, z: number, y: number) => ({ y: ph.groundHeight(x, z, y + 0.5).y, normal: { x: 0, y: 1, z: 0 } })) as never);
+      const draw = () => {
+        const [c, f] = [w.rig.position, w.rig.forward()];
+        fx.camera.position.set(c.x, c.y, c.z);
+        fx.camera.lookAt(c.x + f.x, c.y + f.y, c.z + f.z);
+        fx.camera.updateMatrixWorld(true);
+        fx.vfx.update(FIXED_DT, w.sim.actors.map((q) => q.view()), w.sim.time, w.sim.projectiles.map((p) => p.view()), fireField(ph).views());
+      };
+      const face = () => scriptedInput([], [], [], Math.atan2(s.pos.x - w.player.pos.x, s.pos.z - w.player.pos.z));
+      w.step();
+      w.alertAll();
+      if (!w.run(20, face, () => {
+        // (straight before him as it leaves, so that its way runs along the leaf)
+        const q = s.debug();
+        if (q.act === 'charge' && q.spell === 'fan' && q.actT > SORCERER.charge - 0.06) {
+          s.pos.x = 0;
+          if (gate === 'opens' && !ph.dynamicSolids().length) ph.setDynamicSolids([leaf]);
+        }
+        if (q.act === 'charge') draw(); // (the effects must know him before his tells come: his flames have his colour)
+        return s.stats.casts.fan === 1;
+      })) continue;
+      // behind the leaf, beside the way of one of the bolts, near enough for it to touch him
+      const spot = [...own].map(([id, m]) => {
+        const z = w.player.pos.z + 1.1 + 0.8 * ((k * 0.618) % 1);
+        if (!m.b || Math.abs(m.a.z - m.b.z) < 1) return null;
+        const u = (z - m.b.z) / (m.a.z - m.b.z);
+        const x = m.b.x + (m.a.x - m.b.x) * u;
+        return u > 0.05 && u < 0.95 && Math.abs(x) < 0.08 ? { id, m, z } : null;
+      }).find((q) => q);
+      if (!spot) continue;
+      n++;
+      Object.assign(w.player.pos, { x: 0.51, y: 0, z: spot.z });
+      Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+      const left = w.sim.time;
+      let since = NaN; // (a flame of that very mark stands beside him since)
+      w.sim.events.on('projectileImpact', (e) => {
+        if (!e.onEntity || !own.has(e.projectileId)) return;
+        if (e.harmless) return void out++;
+        hits++;
+        if (e.projectileId !== spot.id) return;
+        soonest = Math.min(soonest, w.sim.time - since);
+        if (!(w.sim.time - since >= 0.5 - 2 * FIXED_DT)) wrong.push(`${(w.sim.time - since).toFixed(2)} s of its flame`);
+      });
+      const [acts, then] = [left + (gate === 'opens' ? 0.2 : 0.3), gate === 'opens' ? [] : [leaf]];
+      let done = gate === 'none';
+      w.run(2, face, () => {
+        if (!done && w.sim.time >= acts) (done = true), ph.setDynamicSolids(then);
+        draw();
+        const beside = fx.beads().some((b) => outside(spot.m, b) < 0.1 && b.x > 0.15 && distXZ(b, w.player.pos) < 0.6);
+        since = beside ? (Number.isNaN(since) ? w.sim.time : since) : NaN;
+        if (beside && gate === 'opens') lit++;
+        return flying(w) === 0;
+      });
+    }
+    console.log(`[gate] ${gate === 'none' ? 'no gate' : `it ${gate}`}: ${n} stood behind its place beside a bolt's way: hit ${hits}, ${out} bolts went out on him${Number.isFinite(soonest) ? `; the flame of that very bolt had stood beside him for ${soonest.toFixed(2)} s at least` : ''}${gate === 'opens' ? `; steps with a flame beside him ${lit}` : ''}`);
+    expect.soft(n).toBeGreaterThan(0.5 * all);
+    expect.soft(wrong).toEqual([]);
+    if (gate === 'none') expect.soft(hits).toBeGreaterThan(0.8 * n);
+    else expect.soft(hits).toBe(0);
+    if (gate === 'opens') expect.soft(lit).toBe(0);
   }
 });

@@ -42,6 +42,12 @@ function way(m: Mark, x: number, z: number): Vec3 {
 }
 /** What one stands on at x / z, the highest at or under `from`: ground, a floor, or water's surface. */
 const floorAt = (world: PhysicsWorld, x: number, z: number, from: number): number => Math.max(world.groundHeight(x, z, from).y, world.waterAt(x, z)?.surfaceY ?? -Infinity);
+/** Does anything solid stand by the mark? If not, nobody on it needs a line of sight: that is most marks, and nearly all the time this takes. */
+function walled(world: PhysicsWorld, m: Mark): boolean {
+  const b = m.b ?? m.a;
+  const [low, high] = [Math.min(m.a.y, b.y), Math.max(m.a.y, b.y)];
+  return world.querySolids({ min: { x: Math.min(m.a.x, b.x) - 1.1, y: low - 0.5, z: Math.min(m.a.z, b.z) - 1.1 }, max: { x: Math.max(m.a.x, b.x) + 1.1, y: high + MARK.reach + 1, z: Math.max(m.a.z, b.z) + 1.1 } }).length > 0;
+}
 /** Nothing solid between its way and who stands at x / z on `floor`, on the level. */
 function clear(world: PhysicsWorld, w: Vec3, x: number, z: number, floor: number): boolean {
   if (Math.hypot(x - w.x, z - w.z) < 1e-3) return true;
@@ -52,10 +58,11 @@ function clear(world: PhysicsWorld, w: Vec3, x: number, z: number, floor: number
 /** Every place of the mark on which it harms who stands there. */
 export function placesOf(world: PhysicsWorld, m: Mark): number[] {
   const out: number[] = [];
+  const walls = walled(world, m);
   const add = (x: number, z: number) => {
     const w = way(m, x, z);
     const y = floorAt(world, x, z, w.y + MARK.ledge);
-    if (w.y - y > MARK.reach + MARK.slack || y > w.y + MARK.ledge || !clear(world, w, x, z, y)) return;
+    if (w.y - y > MARK.reach + MARK.slack || y > w.y + MARK.ledge || (walls && !clear(world, w, x, z, y))) return;
     out.push(x, y, z);
   };
   add(m.a.x, m.a.z);
@@ -82,6 +89,6 @@ export function harms(world: PhysicsWorld, m: Mark, p: Vec3, now: number): boole
   if (now < m.since + MARK.stood - 1e-6) return false;
   const floor = floorAt(world, p.x, p.z, p.y);
   const q = m.places;
-  for (let i = 0; i < q.length; i += 3) if (Math.abs(q[i + 1] - floor) < MARK.storey && Math.hypot(q[i] - p.x, q[i + 2] - p.z) <= MARK.beside) return clear(world, way(m, p.x, p.z), p.x, p.z, floor);
+  for (let i = 0; i < q.length; i += 3) if (Math.abs(q[i + 1] - floor) < MARK.storey && Math.hypot(q[i] - p.x, q[i + 2] - p.z) <= MARK.beside) return !walled(world, m) || clear(world, way(m, p.x, p.z), p.x, p.z, floor);
   return false;
 }

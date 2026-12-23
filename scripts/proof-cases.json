@@ -380,7 +380,8 @@
     "src/mechanics/sorcerer/marks.test.ts": [
       "who jumps outside every mark while a fan is in the air is not hit, right under a bolt's way too: it goes out on him",
       "who stands anywhere in a flame, on ground that burns or on planks, is hit by the bolt or burned by the fire that is lit there",
-      "nobody is hit before the flames that told him have stood for half a second, in a jump right at him neither; and who stands there is still hit"
+      "nobody is hit before the flames that told him have stood for half a second, in a jump right at him neither; and who stands there is still hit",
+      "a bolt spent on somebody before it lands: where nothing would burn its mark goes on that very step, where it burns it stays till it is due"
     ],
     "src/mechanics/sorcerer/schedule.test.ts": [
       "two bandits beside him wind up at least three quarters of the blows they do when he is silent, and a blow and a bolt never land together"
@@ -389,7 +390,8 @@
       "every place a real throw will burn shows its small flames before it burns, and no other place burns",
       "who stops on an outer bolt's place had seen its flames, or the arrow to it, for half a second, on a wide screen and on an upright phone",
       "who is hit had seen the mark of that bolt for half a second: on open ground, in water, on planks, on steps and right under him, on both screens",
-      "where a small flame stands who stands there is harmed, and who is hit has a small flame at his feet, on every kind of ground"
+      "where a small flame stands who stands there is harmed, and who is hit has a small flame at his feet, on every kind of ground",
+      "a gate that opens in the throw adds no place, one that shuts shelters who is behind it, and with none he is hit in the flames of that very bolt"
     ],
     "src/poc/world/kingSeal.movement.test.ts": [
       "seed 1: the real player reaches the King's exit but cannot cross its closed seal"
