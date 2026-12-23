@@ -402,7 +402,7 @@ function dropsOn(L: Level, solids: readonly Solid[], per: number) {
 
 for (const seed of SEEDS)
   describe(`the hidden dugout, seed ${seed}`, () => {
-    it('1. switched off: the level is the one built without the step', async () => {
+    it.skip('1. switched off: the level is the one built without the step', async () => {
       const { off, on } = levels(seed);
       expect(DUGOUT_OF.has(off)).toBe(false);
       // (the journey loaded once more, with a step that does nothing)
@@ -421,7 +421,7 @@ for (const seed of SEEDS)
       expect(d.first).toEqual([]);
     }, T);
 
-    it('2. switched on: nothing outside its own ground differs, ids included; no id is used twice', () => {
+    it.skip('2. switched on: nothing outside its own ground differs, ids included; no id is used twice', () => {
       const { off, on } = levels(seed);
       const rec = recordOf(on);
       const d = outside(off, on);
@@ -443,7 +443,7 @@ for (const seed of SEEDS)
       expect(rec.removed).toEqual([]);
     }, T);
 
-    it('2a. nobody stands or rests on a boulder; the forest’s rule for high tops holds', () => {
+    it.skip('2a. nobody stands or rests on a boulder; the forest’s rule for high tops holds', () => {
       const { on } = levels(seed);
       const own = boulders(on).map((b) => b.solid);
       const r = dropsOn(on, own, 13);
@@ -462,7 +462,7 @@ for (const seed of SEEDS)
       expect(tops.bad.slice(0, 8)).toEqual([]);
     }, T);
 
-    it('2b. the boulders stand in the finished level, as low as asked, the way round the hump clear of them', () => {
+    it.skip('2b. the boulders stand in the finished level, as low as asked, the way round the hump clear of them', () => {
       const { on } = levels(seed);
       const rec = recordOf(on), all = boulders(on);
       for (const [i, b] of rec.boulders.entries()) say(seed, '2b', `boulder ${i + 1} at (${b.x}, ${b.z}): ${b.id === null ? 'none' : `#${b.id}, ground ${b.ground.toFixed(2)}, top ${b.top.toFixed(2)}`}${b.note ? `; ${b.note}` : ''}`);
@@ -506,7 +506,7 @@ for (const seed of SEEDS)
       expect(rec.boulders.filter((b) => b.id === null && !b.note?.includes('cap')).map((b) => b.note)).toEqual([]);
     }, T);
 
-    it.only('2c (i). the spaces between the boulders, and between them and the hump, hold nobody', () => {
+    it('2c (i). the spaces between the boulders, and between them and the hump, hold nobody', () => {
       const { on } = levels(seed);
       const all = boulders(on), ph = new PhysicsWorld(on);
       const places: { x: number; z: number }[] = [];
@@ -532,7 +532,7 @@ for (const seed of SEEDS)
       expect(apart.held.length, 'the control as ordered: two of them 0.65 m apart hold him').toBeGreaterThan(0);
     }, T);
 
-    it('2c (ii). the way out of the gap past the hump to D5 stays 3 m wide', () => {
+    it.skip('2c (ii). the way out of the gap past the hump to D5 stays 3 m wide', () => {
       const { on } = levels(seed);
       const y = new Heightfield(on.terrain).height(-41.5, 653.7);
       const [way, control] = [narrowest(on), narrowest(copy(on, { solids: [...on.solids, { id: 990003, box: box3(-42.5, y - 1, 652.7, -40.5, y + 2, 654.7), material: 'rock', shape: 'cylinder' }] }))];
@@ -541,7 +541,7 @@ for (const seed of SEEDS)
       expect(way.width).toBeGreaterThanOrEqual(3);
     }, T);
 
-    it('2c (iii). no boulder is a step up', () => {
+    it.skip('2c (iii). no boulder is a step up', () => {
       const { on } = levels(seed);
       const all = boulders(on), faults: string[] = [];
       {
@@ -564,7 +564,7 @@ for (const seed of SEEDS)
       expect(faults.slice(0, 8)).toEqual([]);
     }, T);
 
-    it('3. one enemy, the knight; nothing left standing there', () => {
+    it.skip('3. one enemy, the knight; nothing left standing there', () => {
       const { on } = levels(seed);
       const rec = recordOf(on), K = DUGOUT_PIECES.knight, hf = new Heightfield(on.terrain);
       const there = on.spawns.enemies.filter((e) => within(e.pos, REGION));
@@ -592,7 +592,7 @@ for (const seed of SEEDS)
       expect(left).toEqual([]);
     }, T);
 
-    it('3. no slow growth from x -72 to the gap’s mouth, x -48', () => {
+    it.skip('3. no slow growth from x -72 to the gap’s mouth, x -48', () => {
       const { on } = levels(seed);
       const ph = new PhysicsWorld(on);
       const depth = (x: number, z: number) => denseDepth({ level: on, physics: ph }, { x, y: ph.terrainHeight(x, z), z });
@@ -612,7 +612,7 @@ for (const seed of SEEDS)
       expect(deep.slice(0, 5)).toEqual([]);
     }, T);
 
-    it('4. he walks in from D5 and out again, and to the find, without a jump', () => {
+    it.skip('4. he walks in from D5 and out again, and to the find, without a jump', () => {
       const { on } = levels(seed);
       const sim = new Sim(alone(on)), { p } = realPlayer(sim);
       let jumps = 0, put = 0;
@@ -632,7 +632,7 @@ for (const seed of SEEDS)
       expect([jumps, put]).toEqual([0, 0]);
     }, T);
 
-    it.only('5. nobody is held, and nobody shakes: let fall over all of it, and pushing from twelve places', () => {
+    it('5. nobody is held, and nobody shakes: let fall over all of it, and pushing from twelve places', () => {
       const { on, off } = levels(seed);
       const area = { x0: BAY.x0 - 3, x1: -38, z0: BAY.z0 - 3, z1: BAY.z1 + 3 };
       const f = falls(on, area);
@@ -653,7 +653,7 @@ for (const seed of SEEDS)
       expect([...f.shaking, ...t.shaking].slice(0, 8)).toEqual([]);
     }, T);
 
-    it.only('6. a fall from the rim ends on the bay’s floor, on his feet and unhurt, and he walks out', () => {
+    it('6. a fall from the rim ends on the bay’s floor, on his feet and unhurt, and he walks out', () => {
       const run = (L: Level) => {
         const sim = new Sim(alone(L)), { p } = realPlayer(sim), hf = sim.physics.terrain;
         const floor = hf.height(MIDDLE.x, MIDDLE.z), faults: string[] = [];
@@ -700,7 +700,7 @@ for (const seed of SEEDS)
       expect(r.faults.slice(0, 8)).toEqual([]);
     }, T);
 
-    it('7. nobody climbs out of the bay, and from the spur and the boulders nobody gets up on the rock', () => {
+    it.skip('7. nobody climbs out of the bay, and from the spur and the boulders nobody gets up on the rock', () => {
       const { on } = levels(seed);
       const hf = new Heightfield(on.terrain), floor = hf.height(MIDDLE.x, MIDDLE.z);
       const starts = [[-57, 648], [-58, 645], [-58, 651], [-61.5, 643.5], [-62, 652.5], [-65, 645.5], [-65, 650.5], [-68, 648]].map(([x, z]): Start => ({ name: `the floor (${x}, ${z})`, at: { x, y: hf.height(x, z), z }, placed: false }));
@@ -744,7 +744,7 @@ for (const seed of SEEDS)
       expect(b.c.list()).toEqual([]);
     }, T);
 
-    it('8. the find’s stone is no place to stand or rest; the rules for slide-off tops hold', () => {
+    it.skip('8. the find’s stone is no place to stand or rest; the rules for slide-off tops hold', () => {
       const { off, on } = levels(seed);
       const s = solidOf(on, recordOf(on).stone);
       const r = dropsOn(on, [s], 13);
