@@ -186,25 +186,36 @@ export class CourtBars {
   readonly mesh;
   private readonly unbind?:()=>void;
   constructor(gates:readonly BarredGate[],field:T.Texture,events?:EventBus<GameEvents>,eventTime?:()=>number) {
-    const kit=new Bars(), spans=new Map<number,{start:number; end:number; opened:boolean}>();
+    const kit=new Bars(), spans=new Map<number,{start:number; end:number}>();
     for(const gate of gates) {
       const start=kit.count;
       kit.add(gate);
-      spans.set(gate.id,{start,end:kit.count,opened:false});
+      if(kit.count>start) spans.set(gate.id,{start,end:kit.count});
     }
     // (0,0) locked; (start,duration) lifting; (0,-1) restored.
     const clock=new T.InstancedBufferAttribute(new Float32Array(2*kit.count),2).setUsage(T.DynamicDrawUsage);
     this.mesh=kit.mesh(clock,field);
-    this.unbind=events?.on('barredGate',({gateId,liftIn,restored})=>{
-      const span=spans.get(gateId);
-      if(!span || (span.opened&&!restored)) return;
-      span.opened=true;
-      const live=!restored&&liftIn>0;
-      const start=live?(eventTime?.()??this.mesh.material.uniforms.now.value):0;
-      for(let i=span.start;i<span.end;i++) clock.setXY(i,start,live?liftIn:-1);
+    if(!events) return;
+    // Every instance of a gate (including both seals) shares the same clock.
+    // A reset writes the initial state, not a reverse animation. A restored
+    // lift later in the same step can then settle an already-cleared court.
+    const setClock=(id:number,duration:number)=>{
+      const span=spans.get(id);
+      if(!span) return;
+      const previous=clock.getY(span.start);
+      if(duration>0 ? previous!==0 : previous===duration) return;
+      const start=duration>0?(eventTime?.()??this.mesh.material.uniforms.now.value):0;
+      for(let i=span.start;i<span.end;i++) clock.setXY(i,start,duration);
       clock.addUpdateRange(span.start*2,2*(span.end-span.start));
       clock.needsUpdate=true;
+    };
+    const offLift=events.on('barredGate',({gateId,liftIn,restored})=>{
+      setClock(gateId,!restored&&liftIn>0?liftIn:-1);
     });
+    const offReset=events.on('worldReset',({shut})=>{
+      for(const id of shut) setClock(id,0);
+    });
+    this.unbind=()=>{ offLift(); offReset(); };
   }
   update(time:number) { this.mesh.material.uniforms.now.value=time; }
   // InkWorldRenderer releases the shared batch along with the other opaque meshes.
