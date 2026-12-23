@@ -20,6 +20,10 @@
 //  - outside this file: `battles` in `LEVEL_FIELDS` (../stretch.test.ts names every field of a level).
 // OWED ROWS, about the fighting, which can't be written before that: the ronin draws when one of the others falls, and at once at any blow
 // that reaches him; the player who drops in from the cliff under the thousand gates; the wait outside, and the battle as it was after it.
+// FROM THE CLIFF'S FENCE, (75, 266.4) and (73.2, 269.4), about 12 m over them, he looks down on all three (the far bank coder; the path round his
+// tower leads past). The lead's row: (1) three shurikens and all of Ink Fire thrown at each of the three from there: nobody loses health, each throw
+// is visibly turned; (2) written down: whether a throw from outside wakes the waiting ronin; none of the three leaves the ground or stands helpless
+// at its edge under the fence; (3) nothing of theirs reaches him up there unwarned, the sorcerer's cast above all. The drop-in starts there too.
 import type { Battle, EnemySpawn, Level, NinjaClass } from '../../core/contract';
 import { box3, yawOf, type Box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';

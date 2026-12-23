@@ -2,8 +2,13 @@
 // more enemies and one battle; the posts, the ground, the sight lines and the berserker's lanes are what the lead ordered; and what the
 // level check says of it today is only that the classes are not ready. No fighting here yet: the rows owed are listed in denFight.ts.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { EnemySpawn, Level } from '../../core/contract';
+import { FIXED_DT, type EnemySpawn, type Level } from '../../core/contract';
+import { yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
+import { Sim } from '../../core/sim';
+import { components } from '../../game/registry';
+import type { Player } from '../../mechanics/player';
+import { inp } from '../../mechanics/player/testkit';
 import { battleProblems, onGround } from '../../mechanics/shared/battle';
 import { buildJourney } from '../ascent/journey';
 import { EMPRESS_DEN_ON } from '../empressDen';
@@ -239,6 +244,41 @@ for (const seed of [1, 2, 3])
       }
       expect(seen).toEqual([]);
     });
+
+    // (the lead, since the two moved: only they are in the sim, real ones; the three's classes are not ready)
+    it('g. walking the trail he sees each red before that red notices him, running and sprinting', () => {
+      const line = EMPRESS_WOODS.trail.line, bad: string[] = [];
+      for (const sprint of [false, true]) for (const red of REDS) {
+        const L: Level = structuredClone({ ...on, battles: undefined });
+        L.spawns.enemies = L.spawns.enemies.filter((e) => e.id === red.id);
+        const sim = new Sim(L, { activation: true });
+        L.spawns.player = { x: line[0][0], y: h(...line[0]), z: line[0][1] };
+        const player = components.createPlayer(sim, L) as unknown as Player;
+        components.spawnSome(sim, L, L.spawns.enemies);
+        const how = `${red.id}, ${sprint ? 'sprinting' : 'running'}`;
+        let saw: { t: number; m: number } | undefined, noticed: { t: number; m: number; level: string } | undefined, yaw = 0;
+        const foe = () => sim.actors.find((q) => q.id === red.id)!;
+        const far = () => apart([player.pos.x, player.pos.z], [foe().pos.x, foe().pos.z]);
+        sim.events.on('awareness', (e) => { if (!noticed && e.enemyId === red.id && e.level !== 'unaware') noticed = { t: sim.time, m: far(), level: e.level }; });
+        for (const to of line.slice(1)) {
+          for (let n = 0; n < 1200 && !noticed && apart([player.pos.x, player.pos.z], to) > 1.2; n++) {
+            yaw = yawOf({ x: to[0] - player.pos.x, y: 0, z: to[1] - player.pos.z });
+            const i = inp({ yaw, down: ['forward', ...(sprint ? ['sprint' as const] : [])] }), p = player.pos;
+            i.cameraPos = { x: p.x - 5 * Math.sin(yaw), y: p.y + 2.2, z: p.z - 5 * Math.cos(yaw) };
+            sim.step(i, FIXED_DT);
+            // (seen: a clear line from his eyes to the red's chest, and the red within 40 degrees of where he looks: well inside the picture)
+            const f = foe().pos, turn = Math.abs(Math.atan2(Math.sin(yawOf({ x: f.x - p.x, y: 0, z: f.z - p.z }) - yaw), Math.cos(yawOf({ x: f.x - p.x, y: 0, z: f.z - p.z }) - yaw)));
+            if (!saw && turn < (40 * Math.PI) / 180 && sim.physics.lineOfSight({ x: p.x, y: p.y + 1.6, z: p.z }, { x: f.x, y: f.y + 1.2, z: f.z })) saw = { t: sim.time, m: far() };
+          }
+          if (noticed) break;
+        }
+        console.log(`DEN FIGHT seed ${seed} the trail, ${how}: he sees him ${saw ? `${saw.m.toFixed(1)} m off at ${saw.t.toFixed(1)} s` : 'never'}; noticed ${noticed ? `${noticed.m.toFixed(1)} m off at ${noticed.t.toFixed(1)} s (${noticed.level})` : 'never'}`);
+        if (!saw || (noticed && noticed.t <= saw.t)) bad.push(how);
+        // (a walk that got stuck proves nothing)
+        else if (!noticed && apart([player.pos.x, player.pos.z], line[line.length - 1]) > 1.5) bad.push(`${how}: stuck at ${at([player.pos.x, player.pos.z])}`);
+      }
+      expect(bad).toEqual([]);
+    }, T);
 
     // (h) TURNS RED THE DAY A CLASS JOINS `BATTLE_READY`, on purpose: then its sentence goes from this list, and the rows owed about the
     // fighting (denFight.ts) can be written. When the list is empty, so is the check's
