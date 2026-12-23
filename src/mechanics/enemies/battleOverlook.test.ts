@@ -193,6 +193,37 @@ describe('a battle on a hunt\'s ground', () => {
     expect(hunter('phantom', two(0.3))).toHaveLength(1);
     expect(hunter('phantom', two(-0.3)), 'they overlap').toEqual([]);
   });
+  describe('once they read them: circles that only just touch', () => {
+    // GUARDS bareSpot(): the middles of the edges' pieces, not round their corners (Sol on d3c301a1)
+    const triangle = [{ x: 0, z: 5 }, { x: 2, z: 5 }, { x: 1, z: 5 + Math.sqrt(3) }];
+    const three = (radius: number) => ({ hunts: [{ id: 5, bounds: triangle, trails: [], quiet: triangle.map((q) => ({ pos: at(q.x, 0, q.z), radius })) }] }) as Partial<Level>;
+    const on = () => {
+      QUIET_PLACES.read = true;
+      onTestFinished(() => void (QUIET_PLACES.read = false));
+    };
+    it('three of 1 m round the corners of a triangle of 2 m: the hole between them is found, and its spot lies in it', () => {
+      on();
+      expect(hunter('phantom', three(1))).toEqual([expect.stringMatching(/at \((0\.[5-9]|1\.[0-5]), 5\.[0-9]\)/)]);
+      expect(hunter('phantom', three(1.15)), 'the hole 5 mm round').toHaveLength(1);
+    });
+    it('the same three meeting in the middle: covered, and it passes', () => {
+      on();
+      expect(hunter('phantom', three(2 / Math.sqrt(3) + 1e-6))).toEqual([]);
+      expect(hunter('phantom', three(1.2))).toEqual([]);
+    });
+    it('one circle through the four corners of the ground: covered; a hand\'s breadth smaller: a corner is bare', () => {
+      on();
+      const round = (radius: number) => hunt([{ pos: at(0, 0, 10), radius }]);
+      expect(hunter('phantom', round(10 * Math.SQRT2 + 1e-6))).toEqual([]);
+      expect(hunter('phantom', round(10 * Math.SQRT2 - 0.1))).toHaveLength(1);
+    });
+    it('two that touch each other on the way across the ground, a third over the place where they do: covered', () => {
+      on();
+      const R = 1000, z = 10, far = [{ pos: at(0, 0, z - R), radius: R }, { pos: at(0, 0, z + R), radius: R }];
+      expect(hunter('phantom', hunt(far)), 'they touch in one point, and gape beside it').toHaveLength(1);
+      expect(hunter('phantom', hunt([...far, { pos: at(0, 0, z), radius: 10.5 }]))).toEqual([]);
+    });
+  });
   it('once they do: refused unless its quiet places together cover the ground; the message names a spot outside', () => {
     QUIET_PLACES.read = true;
     onTestFinished(() => void (QUIET_PLACES.read = false));

@@ -28,8 +28,7 @@ export const WATCH_POST = 2.5;
 export const FOLLOWS = 40;
 const SHIFTS = 5;
 /** Does any hunter's code on main read `Hunt.quiet`? NOT YET (the captain 26216210): until it does, a battle on a hunt's ground is refused whatever the level declares. The change that
- *  brings the quiet places turns this on, with a row that a hunter really keeps out of a battle inside one. FIRST IT CURES bareSpot(): three quiet places that only just touch each
- *  other leave a hole between them that it does not find (Sol on d3c301a1). */
+ *  brings the quiet places turns this on, with a row that a hunter really keeps out of a battle inside one. */
 export const QUIET_PLACES = { read: false };
 /** m between the places tried: where he may stand, where on the ground the player may stand, along a route. */
 const STEP = { his: 3, player: 2, route: 2 } as const;
@@ -142,8 +141,11 @@ export function overlooking(level: Level, groupId: number, ground: readonly Box3
   return out;
 }
 
-/** A spot of this box inside the polygon and in none of the disks, or null. Without disks (as long as QUIET_PLACES.read is false) exact but for 1 cm, no grid a narrow strip could slip through: whatever is left uncovered has a corner, and that
- *  is a corner of the box or the polygon, or a place where two of their sides or the disks' rims cross. So round each of those it is looked whether anything is left. */
+/** m beside an edge at which it is looked whether anything is left there. */
+const BESIDE = 1e-4;
+/** A spot of this box inside the polygon and in none of the disks, or null. EXACT but for a hole narrower than BESIDE, no grid it could slip through: whatever is left uncovered is bounded
+ *  by pieces of the box's sides, the polygon's sides and the disks' rims. So all of them are cut wherever two of them meet; along one piece everything beside it is then the same, and the
+ *  middle of each is asked: a side's on both hands, a rim's outside it. (Not its corners: between disks that only touch they are pointed like needles, Sol on d3c301a1.) */
 function bareSpot(poly: readonly Flat[], box: Box3, disks: readonly { pos: Vec3; radius: number }[]): Flat | null {
   const inside = (x: number, z: number): boolean => {
     let yes = false;
@@ -153,29 +155,51 @@ function bareSpot(poly: readonly Flat[], box: Box3, disks: readonly { pos: Vec3;
     }
     return yes;
   };
-  const sides = (q: readonly Flat[]) => q.map((a, i) => [a, q[(i + 1) % q.length]] as const);
-  const his = sides(poly), its = sides(corners(box)), at: Flat[] = [...poly, ...corners(box)];
-  for (const [a, b] of his) for (const [c, d] of its) {
-    const ux = b.x - a.x, uz = b.z - a.z, vx = d.x - c.x, vz = d.z - c.z, n = ux * vz - uz * vx;
-    if (Math.abs(n) < 1e-12) continue;
-    const t = ((c.x - a.x) * vz - (c.z - a.z) * vx) / n, r = ((c.x - a.x) * uz - (c.z - a.z) * ux) / n;
-    if (t >= -1e-9 && t <= 1 + 1e-9 && r >= -1e-9 && r <= 1 + 1e-9) at.push({ x: a.x + ux * t, z: a.z + uz * t });
-  }
-  disks.forEach((q, i) => {
-    for (const [a, b] of [...his, ...its]) {
-      const ux = b.x - a.x, uz = b.z - a.z, wx = a.x - q.pos.x, wz = a.z - q.pos.z, A = ux * ux + uz * uz, B = wx * ux + wz * uz, D = B * B - A * (wx * wx + wz * wz - q.radius * q.radius);
-      if (A > 0 && D >= 0) for (const t of [(-B - Math.sqrt(D)) / A, (-B + Math.sqrt(D)) / A]) if (t >= 0 && t <= 1) at.push({ x: a.x + ux * t, z: a.z + uz * t });
+  const bare = (x: number, z: number): boolean => x > box.min.x && x < box.max.x && z > box.min.z && z < box.max.z && inside(x, z) && !disks.some((q) => Math.hypot(x - q.pos.x, z - q.pos.z) <= q.radius);
+  /** `cuts`: where another one meets it, 0 … 1 along a side, an angle on a rim */
+  const sides = [poly, corners(box)].flatMap((q) => q.map((a, i) => ({ a, b: q[(i + 1) % q.length], cuts: [0, 1] })));
+  const rims = disks.map((q) => ({ x: q.pos.x, z: q.pos.z, r: q.radius, cuts: [0, 1, 2, 3].map((k) => (k * Math.PI) / 2 - Math.PI) }));
+  sides.forEach((s, i) => {
+    const ux = s.b.x - s.a.x, uz = s.b.z - s.a.z;
+    for (const o of sides.slice(i + 1)) {
+      const vx = o.b.x - o.a.x, vz = o.b.z - o.a.z, wx = o.a.x - s.a.x, wz = o.a.z - s.a.z, n = ux * vz - uz * vx;
+      if (Math.abs(n) < 1e-12) continue;
+      s.cuts.push((wx * vz - wz * vx) / n);
+      o.cuts.push((wx * uz - wz * ux) / n);
     }
-    for (const o of disks.slice(i + 1)) {
-      const dx = o.pos.x - q.pos.x, dz = o.pos.z - q.pos.z, d = Math.hypot(dx, dz);
-      if (d < 1e-9 || d > q.radius + o.radius || d < Math.abs(q.radius - o.radius)) continue;
-      const m = (d * d + q.radius * q.radius - o.radius * o.radius) / (2 * d), h = Math.sqrt(Math.max(0, q.radius * q.radius - m * m));
-      for (const k of [-1, 1]) at.push({ x: q.pos.x + (dx * m - k * dz * h) / d, z: q.pos.z + (dz * m + k * dx * h) / d });
+    for (const q of rims) {
+      const wx = s.a.x - q.x, wz = s.a.z - q.z, A = ux * ux + uz * uz, B = wx * ux + wz * uz, D = B * B - A * (wx * wx + wz * wz - q.r * q.r);
+      if (A > 0 && D >= 0) for (const t of [(-B - Math.sqrt(D)) / A, (-B + Math.sqrt(D)) / A]) {
+        s.cuts.push(t);
+        q.cuts.push(Math.atan2(wx + ux * t, wz + uz * t));
+      }
     }
   });
-  for (const p of at) for (let k = 0; k < 32; k++) {
-    const x = p.x + 0.01 * Math.sin(((k + 0.5) * Math.PI) / 16), z = p.z + 0.01 * Math.cos(((k + 0.5) * Math.PI) / 16);
-    if (x > box.min.x && x < box.max.x && z > box.min.z && z < box.max.z && inside(x, z) && !disks.some((q) => Math.hypot(x - q.pos.x, z - q.pos.z) <= q.radius)) return { x, z };
+  rims.forEach((q, i) => {
+    for (const o of rims.slice(i + 1)) {
+      const dx = o.x - q.x, dz = o.z - q.z, d = Math.hypot(dx, dz);
+      if (d < 1e-9 || d > q.r + o.r + 1e-9 || d < Math.abs(q.r - o.r) - 1e-9) continue;
+      const m = (d * d + q.r * q.r - o.r * o.r) / (2 * d), h = Math.sqrt(Math.max(0, q.r * q.r - m * m));
+      for (const k of [-1, 1]) {
+        const x = (dx * m - k * dz * h) / d, z = (dz * m + k * dx * h) / d;
+        q.cuts.push(Math.atan2(x, z));
+        o.cuts.push(Math.atan2(x - dx, z - dz));
+      }
+    }
+  });
+  for (const { a, b, cuts } of sides) {
+    const ux = b.x - a.x, uz = b.z - a.z, long = Math.hypot(ux, uz), at = cuts.filter((t) => t >= 0 && t <= 1).sort((p, q) => p - q);
+    for (let n = 1; n < at.length; n++) for (const k of [-BESIDE, BESIDE]) {
+      const t = (at[n - 1] + at[n]) / 2, x = a.x + ux * t - (uz / long) * k, z = a.z + uz * t + (ux / long) * k;
+      if (bare(x, z)) return { x, z };
+    }
+  }
+  for (const { x: cx, z: cz, r, cuts } of rims) {
+    const at = [...cuts].sort((p, q) => p - q);
+    for (let n = 0; n < at.length; n++) {
+      const t = (at[n] + (at[n + 1] ?? at[0] + 2 * Math.PI)) / 2, x = cx + (r + BESIDE) * Math.sin(t), z = cz + (r + BESIDE) * Math.cos(t);
+      if (bare(x, z)) return { x, z };
+    }
   }
   return null;
 }
