@@ -16,6 +16,7 @@ import { PhysicsWorld } from '../../../core/physics';
 import { DRILL_YARD } from './drillYard';
 import { GARDEN } from './garden';
 import { fortGraph, type FortGraph, type FortLink } from './graph';
+import { hallIsFirst } from './hallIsFirst';
 import { gateStands, LADDER } from './kit';
 
 type Axis = 'x' | 'z';
@@ -60,6 +61,15 @@ export const PALACE_GATES: PalaceGateSpec[] = [
   // deaths in 20 at 5 hearts), so it opens with G6, once the alleys are clear. The graph has it as a plain door: named here (`linkOf`)
   { id: 15, gate: 'NW-DOOR', look: 'doors', way: '+z', thick: 0.5, set: 0 },
 ];
+
+/** GATE 5 WITH THE HALL BEFORE THE LANE: still the hall's own (the same number and groups, so a saved game keeps its meaning), but in the door over
+ *  its landing. Flush with the hall's face: the court ends there, and nobody can stand in the doorway before the shut leaves. */
+const HALL_WAY_OUT: PalaceGateSpec = { id: 5, gate: 'G-H', look: 'doors', way: '-z', thick: 0.5, set: 0 };
+/** The gates of THIS level: with the hall before the lane, gate 5 stands elsewhere and W4's door (14) is walled up. */
+export function palaceGates(level: Level): readonly PalaceGateSpec[] {
+  if (!hallIsFirst(level)) return PALACE_GATES;
+  return PALACE_GATES.filter((q) => q.gate !== 'W4-DOOR').map((q) => (q.id === HALL_WAY_OUT.id ? HALL_WAY_OUT : q));
+}
 
 /** A gate's link in the graph and the court that opens it. */
 function linkOf(g: FortGraph, gate: string): { link: FortLink; opensWith: string } | undefined {
@@ -143,8 +153,8 @@ export function placeGates(level: Level): void {
   const g = fortGraph(level);
   if (!g.spaces.length) return;
   const ph = new PhysicsWorld(level);
-  const gates = (level.barredGates ??= []);
-  for (const spec of PALACE_GATES) {
+  const gates = (level.barredGates ??= []), specs = palaceGates(level);
+  for (const spec of specs) {
     const found = linkOf(g, spec.gate), link = found?.link;
     const court = found && g.spaces.find((s) => s.id === found.opensWith);
     const groups = court && COURT_GROUPS[court.id];
@@ -153,7 +163,7 @@ export function placeGates(level: Level): void {
     // THE COURT RUNS EXACTLY TO ITS MAIN GATE's BAR: no further (the hall's band ran 3 m on, up S3's flight behind the barricade) and
     // no less (the garden's stopped at the moat's bank, 6 m short of the drawbridge: whoever stood at the shut leaf was outside it)
     const box = courtBox(level, court.box);
-    const main = PALACE_GATES.find((q) => q.id < 10 && g.links.some((l) => l.barred?.gate === q.gate && l.barred.opensWith === court.id));
+    const main = specs.find((q) => q.id < 10 && g.links.some((l) => l.barred?.gate === q.gate && l.barred.opensWith === court.id));
     const mainLink = main && g.links.find((l) => l.barred?.gate === main.gate);
     const mainBar = main && mainLink && fitBar(level, ph, mainLink.at, main);
     if (main && mainBar) {
