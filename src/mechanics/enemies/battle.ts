@@ -19,9 +19,13 @@ export const BATTLE = {
   joinAfter: 0.5,
   /** s a member may be gone without having fallen before the attempt starts over (the game then brings all of them back). */
   missing: 3,
+  /** One from outside who fights on its ground keeps it from waking after a boss's fight: `s` at the longest, and only within `dy` m of the player's height. */
+  visitor: { s: 60, dy: 4 },
 } as const;
 
-type Member = Actor & { hp?(): number; maxHp?(): number; awareness?(): string; notice?(ctx: SimContext, at: Vec3, reason: 'group'): void };
+type Member = Actor & { hp?(): number; maxHp?(): number; awareness?(): string; notice?(ctx: SimContext, at: Vec3, reason: 'group'): void; rouse?(ctx: SimContext, at: Vec3): void };
+/** He knows of the player now, also if he lies in wait (rouse: the red; the whites' `notice` springs their group itself). */
+const tell = (ctx: SimContext, a: Member, at: Vec3): void => void (a.rouse ? a.rouse(ctx, at) : a.notice?.(ctx, at, 'group'));
 interface Run {
   spec: Battle;
   ids: ReadonlySet<number>;
@@ -34,6 +38,8 @@ interface Run {
   began: number;
   /** who still stands by in it (Battle.standBy) */
   standing: Set<number>;
+  /** s one from outside has kept it from waking (BATTLE.visitor) */
+  visited: number;
   /** who has really FALLEN in this attempt: SEEN DEAD here, hp 0, by whatever it was: the player's hand or throw, his fire, a kill zone, a
    *  fall out of the world. All of them leave a body, and the sim keeps the dead. Never concluded from a member's not being there. */
   fallen: Set<number>;
@@ -76,7 +82,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), gone: 0, away: new Set<number>(), everGone: 0 }];
+      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), visited: 0, gone: 0, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -100,7 +106,11 @@ export class Battles {
       if (!spec.ground || report.state === 'won' || asleep === (report.state === 'asleep')) continue;
       // (it does not wake under somebody from outside who fights on its ground: he followed the player there while it slept, and from that step on he would
       // stand beside him blind and not to be hurt, until he goes home. The ronin coder, f7e88f27)
-      if (!asleep && this.visited(ctx, run)) continue;
+      if (!asleep && run.visited < BATTLE.visitor.s && this.visited(ctx, run)) {
+        run.visited += ctx.dt; // (never without end: Sol on 1f1c00bf)
+        continue;
+      }
+      run.visited = 0;
       if (this.over(ctx, run)) continue; // (the last one fell in this very step: it is won below, not put to sleep)
       // (also one not begun yet of which somebody has fallen or is hurt in this step: restart() forgets who has fallen, and nobody would bring
       // him back. The battle would then miss him as one who left alive; the game shell's reader, bb528631)
@@ -156,7 +166,7 @@ export class Battles {
         // looks away. They know of him, also of one who threw and has stepped out; nobody warns for a moment. (Without a ground they may stand far apart.)
         if (struck && spec.ground && ctx.player) for (const a of left) {
           squadFor(ctx.physics, spec.groupId).turn?.hold(a.id, ctx.time + BATTLE.joinAfter);
-          if (a.awareness?.() !== 'alert') a.notice?.(ctx, { ...ctx.player.pos }, 'group');
+          if (a.awareness?.() !== 'alert') tell(ctx, a, { ...ctx.player.pos });
         }
         this.begin(ctx, run, left);
       }
@@ -192,7 +202,7 @@ export class Battles {
   /** Is one who is no member, and not at rest, on its ground? */
   private visited(ctx: SimContext, run: Run): boolean {
     return ctx.actors.some((a) => a !== ctx.player && a.faction === 'enemy' && a.alive() && !run.ids.has(a.id) && ((a as Member).awareness?.() ?? 'unaware') !== 'unaware'
-      && onGround(run.spec.ground!, a.pos.x, a.pos.z));
+      && onGround(run.spec.ground!, a.pos.x, a.pos.z) && Math.abs(a.pos.y - (ctx.player ?? a).pos.y) <= BATTLE.visitor.dy);
   }
   /** Is it won with this step: he lives, all of them have fallen in this attempt, and no wisp is here or still to rise for one of them? */
   private over(ctx: SimContext, run: Run): boolean {
@@ -232,7 +242,7 @@ export class Battles {
       turn?.hold(id, at + BATTLE.joinAfter);
       // (he may not have noticed the player yet: whoever joins knows of him)
       const he = left.find((a) => a.id === id);
-      if (he && ctx.player && he.awareness?.() !== 'alert' && !edgeBetween(ctx, he, ctx.player)) he.notice?.(ctx, { ...ctx.player.pos }, 'group');
+      if (he && ctx.player && he.awareness?.() !== 'alert' && !edgeBetween(ctx, he, ctx.player)) tell(ctx, he, { ...ctx.player.pos });
     };
     for (const { id, fallen } of standBy ?? []) {
       if (!run.standing.has(id)) continue;
