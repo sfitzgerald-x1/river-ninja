@@ -96,8 +96,8 @@ function pass(seed: number, w: Way, delay: number) {
   const eye = new GameEye(sim.physics, player, L.spawns.playerYaw);
   const off = (a: Actor) => Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z);
   // HOMEWARD, seen from outside: awake, and for the last second nearer to his post and farther from the player with every half second
-  const men = foes.map((a) => ({ a, camp: (CAMPS[0] as readonly number[]).includes(a.id) ? 0 : 1, post: { ...(a.pos as Vec3) }, up: false, home: false, turns: 0, again: 0, was: [] as { post: number; him: number }[], says: [] as string[], passed: NaN }));
-  const r = { there: false, secs: 0, hitsOnWay: 0, most: 0, who: '', both: 0, bothNear: 0, blows: [] as string[], late: [] as string[] };
+  const men = foes.map((a) => ({ a, camp: (CAMPS[0] as readonly number[]).includes(a.id) ? 0 : 1, post: { ...(a.pos as Vec3) }, up: false, since: 0, home: false, turns: 0, again: 0, was: [] as { post: number; him: number }[], says: [] as string[], passed: NaN }));
+  const r = { there: false, secs: 0, hitsOnWay: 0, most: 0, who: '', both: 0, bothNear: 0, six: 0, sixUp: 0, sixth: '', blows: [] as string[], late: [] as string[] };
   let [gone, arrived] = [0, NaN];
   let was = { ...(player.pos as Vec3) };
   sim.events.on('hit', (e) => {
@@ -118,7 +118,7 @@ function pass(seed: number, w: Way, delay: number) {
       const near = Math.hypot(player.pos.x - m.post.x, player.pos.z - m.post.z);
       if (Number.isNaN(m.passed) || near < (m as B).nearest) [(m as B).nearest, m.passed] = [near, gone];
       const up = m.a.alive() && m.a.awareness() !== 'unaware';
-      if (up !== m.up) { m.up = up; m.says.push(`${up ? 'up' : 'down'} at ${gone.toFixed(0)} m (${off(m.a).toFixed(0)} m off)`); }
+      if (up !== m.up) { m.up = up; m.since = n; m.says.push(`${up ? 'up' : 'down'} at ${gone.toFixed(0)} m (${off(m.a).toFixed(0)} m off)`); }
       if (n % 30) continue;
       m.was = [...m.was.slice(-2), { post: Math.hypot(m.a.pos.x - m.post.x, m.a.pos.z - m.post.z), him: off(m.a) }];
       const back = up && m.was.length === 3 && m.was.every((q, k) => !k || (q.post < m.was[k - 1].post - 0.3 && q.post > 1.5));
@@ -128,6 +128,10 @@ function pass(seed: number, w: Way, delay: number) {
     }
     const coming = men.filter((m) => m.up && !m.home);
     if (coming.length > r.most) [r.most, r.who] = [coming.length, coming.map((m) => m.a.id).join('+')];
+    // (all six: awake at all, on their way home or not; and all six after him. Who came last)
+    const up = men.filter((m) => m.up);
+    if (up.length === 6) r.sixUp += FIXED_DT;
+    if (coming.length === 6) { r.six += FIXED_DT; r.sixth ||= `${coming.reduce((a, m) => (m.since > a.since ? m : a)).a.id}`; }
     if ([0, 1].every((c) => coming.some((m) => m.camp === c))) {
       r.both += FIXED_DT;
       if ([0, 1].every((c) => coming.some((m) => m.camp === c && off(m.a) < 8))) r.bothNear += FIXED_DT;
@@ -168,6 +172,7 @@ for (const seed of [1, 8])
         const span = (f: (q: (typeof rows)[number]) => number) => { const v = rows.map(f).sort((a, b) => a - b); return `${v[0].toFixed(1)} / ${v[10].toFixed(1)} / ${v[19].toFixed(1)}`; };
         console.log(`SIX seed ${seed}, ${name}: there ${rows.filter((q) => q.there).length}/20, alive after 20 s at the shrine ${rows.filter((q) => q.alive).length}/20; least / middle / most: secs ${span((q) => q.secs)}, coming at once ${span((q) => q.most)}, both camps coming s ${span((q) => q.both)}, both within 8 m s ${span((q) => q.bothNear)}, hits on the way ${span((q) => q.hitsOnWay)}`);
         console.log(`SIX seed ${seed}, ${name}: turned for home, per man over 20 passes: ${SIX.map((id, k) => `${id} ${rows.reduce((a, q) => a + q.turns[k], 0)} (came round again ${rows.reduce((a, q) => a + q.again[k], 0)})`).join(', ')}; blows at the shrine by one passed over 20 m before: ${rows.flatMap((q) => q.late).slice(0, 6).join('; ') || 'none'}`);
+        console.log(`SIX seed ${seed}, ${name}: all six awake ${span((q) => q.sixUp)} s, all six AFTER HIM ${span((q) => q.six)} s, in ${rows.filter((q) => q.six > 0).length} of 20, over 2 s in ${rows.filter((q) => q.six > 2).length}; the sixth: ${[...new Set(rows.map((q) => q.sixth).filter(Boolean))].join(', ') || 'nobody'}`);
         for (const q of rows.slice(0, 2)) console.log(`SIX seed ${seed}, ${name}, one pass: ${q.story}; blows: ${q.blows.join(', ') || 'none'}`);
         expect(new Set(rows.map((q) => q.story)).size, 'the passes differ').toBeGreaterThan(10);
         expect(rows.every((q) => q.there), 'he gets there').toBe(true);
