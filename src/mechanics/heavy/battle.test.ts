@@ -7,7 +7,7 @@ import { emptyInput, scriptedInput } from '../../core/input';
 import { angleDiff, box3, clamp, distXZ, type Vec3 } from '../../core/math';
 import { NinjaActor, squadFor } from '../enemies';
 import { Battles } from '../enemies/battle';
-import { onGround, setBattleWon, standsBy } from '../shared/battle';
+import { onGround, setBattleAsleep, setBattleWon, standsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { EnemyActor } from '../shared/enemy';
 import { findAssassinationTarget, inPicture } from '../shared/perception';
@@ -124,8 +124,9 @@ describe('a. without a battle of his own', () => {
     const waiting = beside(true), guard = beside(false);
     line('a2', `beside another's edge: lying in wait ${waiting.hash}, on guard ${guard.hash}; alert after ${waiting.woke.toFixed(2)} / ${guard.woke.toFixed(2)} s, first warning after ${waiting.warned.toFixed(2)} / ${guard.warned.toFixed(2)} s, ${waiting.tells} / ${guard.tells} attacks`);
     expect(waiting.woke, 'he rises as the player stands in his circle').toBeLessThanOrEqual(0.1);
+    expect(waiting.warned).toBeLessThan(3);
+    expect(guard.warned - 5, 'on guard he answers the star of the 5th second at the latest').toBeLessThan(3);
     for (const r of [waiting, guard]) {
-      expect(r.warned).toBeLessThan(3);
       expect(r.tells).toBeGreaterThan(1);
       expect(r.hurt).toBe(true);
     }
@@ -249,7 +250,7 @@ describe('d. lured to the edge', () => {
 
 // ------------------------------------------------------------------------------------------------------------------ e
 describe('e. two heavies and a red in one battle', () => {
-  it.each([['the turn alone', {}], ['two places within 6 m', { pressing: { max: 2, within: 6 } }]] as [string, Rules][])('%s: one attack at a time, and each of the three begins at least one in 60 s', (name, more) => {
+  it.each([['the turn alone', {}], ['two places within 6 m', { pressing: { max: 2, within: 6 } }], ['a battle without a ground', { ground: undefined }]] as [string, Rules][])('%s: one attack at a time, and each of the three begins at least one in 60 s', (name, more) => {
     // (fails without myTurn: two at once; without settleTurn: `overran`; if a refused ask cost him something: one of them never begins)
     const f = build([heavy(8001, -4, 11), heavy(8002, 4, 11), blade(7801, 0, 13)], at(0, 0, 5), battle({ ground: [GROUND], ...more }), true);
     const thrownBy = new Map<number, number>();
@@ -277,8 +278,8 @@ describe('e. two heavies and a red in one battle', () => {
 // ------------------------------------------------------------------------------------------------------------------ f
 describe('f. standing by', () => {
   const S = 8003, post = at(0, 0, 16);
-  const den = () => {
-    const f = build([blade(7801, -2, 9), blade(7802, 3, 10), heavy(S, post.x, post.z)], at(0, 0, 4), battle({ ground: [GROUND], standBy: [{ id: S, fallen: 1 }] }), true);
+  const den = (rules: Rules = { ground: [GROUND] }) => {
+    const f = build([blade(7801, -2, 9), blade(7802, 3, 10), heavy(S, post.x, post.z)], at(0, 0, 4), battle({ ...rules, standBy: [{ id: S, fallen: 1 }] }), true);
     f.wake();
     f.run(0.5);
     expect(standsBy(f.w.sim.physics, f.h[0])).toBe(true);
@@ -290,9 +291,9 @@ describe('f. standing by', () => {
     f.run(3, () => distXZ(f.h[0].pos, post) > 0.6 || f.tells(S).length > 0);
     return f.w.sim.time - t0;
   };
-  it('20 s: at his post, guard up, turned to the player, nothing begun, no assassination', () => {
+  it.each([['on its ground', { ground: [GROUND] }], ['in a battle without one', {}]] as [string, Rules][])('%s, 20 s: at his post, guard up, turned to the player, nothing begun, no assassination', (where, rules) => {
     // (fails without keepPost: he walks up and asks for turns. The last line of it cannot fail for him: a major is never assassinated)
-    const f = den(), h = f.h[0], t0 = f.w.sim.time;
+    const f = den(rules), h = f.h[0], t0 = f.w.sim.time;
     let away = 0, turned = 0, target = 0;
     f.run(20, () => {
       f.he.x = Math.sin((f.w.sim.time - t0) * 0.4) * 7;
@@ -302,7 +303,7 @@ describe('f. standing by', () => {
       expect(h.awareness()).toBe('alert');
       if (h.canBeAssassinatedBy(f.w.player) || findAssassinationTarget(f.w.ctx(), f.w.player)?.target === h) target++;
     });
-    line('f', `20 s: ${away.toFixed(2)} m from his post, at most ${((turned * 180) / PI).toFixed(1)}° off the player, ${f.tells(S).length} attacks (the others ${f.tells().length})`);
+    line('f', `${where}, 20 s: ${away.toFixed(2)} m from his post, at most ${((turned * 180) / PI).toFixed(1)}° off the player, ${f.tells(S).length} attacks (the others ${f.tells().length})`);
     expect(away).toBeLessThanOrEqual(0.4);
     expect(turned).toBeLessThan(0.2);
     expect(target).toBe(0);
@@ -396,6 +397,18 @@ describe('i. lying in wait', () => {
     f.he = at(0, 0, 0.3);
     const rose = f.run(5 * FIXED_DT, () => h.awareness() === 'alert');
     line('i', `outside the edge he lies still (won: ${control ? 'he wakes' : 'he does not'}); inside he ${rose ? 'rises' : 'does not rise'}`);
+    expect(rose).toBe(true);
+  });
+  it('his battle has no ground and is asleep: he lies still with the player in his circle; awake again, he rises', () => {
+    // (fails if only an edge binds him: a battle without a ground sleeps too)
+    const f = build([heavy(8001, 0, 4.5, { ambush: { at: at(0, 0, 2), radius: 3 } })], at(0, 0, -30), battle({})), h = f.h[0];
+    setBattleAsleep(f.w.sim.physics, G, true);
+    f.he = at(0, 0, 1);
+    const early = f.run(4, () => h.awareness() !== 'unaware');
+    setBattleAsleep(f.w.sim.physics, G, false);
+    const rose = f.run(5 * FIXED_DT, () => h.awareness() === 'alert');
+    line('i', `no ground, asleep: he ${early ? 'rises' : 'lies still'}; awake: he ${rose ? 'rises' : 'does not rise'}`);
+    expect(early).toBe(false);
     expect(rose).toBe(true);
   });
 });
