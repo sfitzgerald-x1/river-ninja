@@ -356,6 +356,15 @@ const isWard = (s: Solid | null | undefined): boolean => s?.tag === 'ward';
  *  grabbed, mantled, climbed, vaulted or wall-run; otherwise an ordinary solid: it stops him like a wall (no stem
  *  deflection, which stays a trunk's). Read through a structural type so this merges cleanly before and after the field. */
 const noParkour = (s: Solid | null | undefined): boolean => isTree(s) || isWard(s) || isSlideTop(s);
+type WallFaceLabel = '+x' | '-x' | '+z' | '-z';
+const faceLabel = (n: Vec3): WallFaceLabel => (Math.abs(n.x) >= Math.abs(n.z) ? (n.x >= 0 ? '+x' : '-x') : n.z >= 0 ? '+z' : '-z');
+/** Explicit opt-in wall-run permission on a `slideTop` solid:
+ *  `true` = all upright faces ≥ wallRunMinWidth, or a list of outward face labels (`'+x' | '-x' | '+z' | '-z'`).
+ *  Standing on top, ledge grabs, mantles, vaults, climbs, clings and vertical run-ups stay forbidden. */
+export const hasRunSide = (s: Solid | null | undefined, n: Vec3): boolean => {
+  const r = s?.runSide;
+  return r === true || (Array.isArray(r) && r.includes(faceLabel(n)));
+};
 
 export interface Ledge {
   top: number;
@@ -2312,7 +2321,7 @@ export class Motor implements MotorView {
       this.setMode('ground');
       return;
     }
-    if (this.runUp || movingUp) {
+    if ((this.runUp || movingUp) && !(this.attachSolid && isSlideTop(this.attachSolid))) {
       const L = this.ledgeAhead(n);
       // gate on the ledge actually found: it may belong to an ADJACENT (climbable) solid, not the wall being run
       if (L && !this.noGrabFromGroundRun(L.solid) && this.tryHang(L, k)) return;
@@ -2847,7 +2856,8 @@ export class Motor implements MotorView {
   }
   /** May this wall still grant a wall run this airtime? */
   canRunOn(s: Solid, n: Vec3): boolean {
-    if (s.tag === 'trunk' || isWard(s) || isSlideTop(s)) return false; // never wall-run on a tree (or a slide-top) (bamboo clumps can be wider than wallRunMinWidth)
+    if (s.tag === 'trunk' || isWard(s) || s.shape === 'cylinder') return false; // never wall-run on a tree, boss ward, or round post
+    if (isSlideTop(s) && !hasRunSide(s, n)) return false; // slideTop solids stay closed unless explicitly permitted via runSide
     const width = Math.abs(n.x) > Math.abs(n.z) ? s.box.max.z - s.box.min.z : s.box.max.x - s.box.min.x;
     if (width < MOVE.wallRunMinWidth) return false; // tree trunks / posts: no wall run, sprinting in just stops you
     return !this.sameWall(s, n) || (!this.usedRan && !this.usedJumped);
@@ -3070,7 +3080,7 @@ export class Motor implements MotorView {
   }
 
   private touching(n: Vec3): boolean {
-    return this.walls.some((w) => w.solid !== null && !isWard(w.solid) && !isSlideTop(w.solid) && w.normal.x * n.x + w.normal.z * n.z > 0.9);
+    return this.walls.some((w) => w.solid !== null && !isWard(w.solid) && (!isSlideTop(w.solid) || (this.mode === 'wallRun' && hasRunSide(w.solid, w.normal))) && w.normal.x * n.x + w.normal.z * n.z > 0.9);
   }
 
   /**
@@ -3123,7 +3133,34 @@ export class Motor implements MotorView {
         }
       }
     }
-    if (this.attachCd <= 0 && this.tryRunLine(k, true)) return true;
+    if (this.attachCd <= 0 && (this.tryRunLine(k, true) || this.tryRunSide(k, true))) return true;
+    return false;
+  }
+
+  /** Enter an along-only wall run on a `slideTop` solid that explicitly permits it via `runSide`.
+   *  Never vaults, climbs, clings, grabs a ledge, or runs vertically up the face. */
+  private tryRunSide(k: Ctl, fromGround: boolean): boolean {
+    const vin = this.vPre;
+    const speed = lenXZ(vin);
+    if (speed < MOVE.wallRunMinSpeed) return false;
+    const recent = !fromGround && this.kicks > 0 && this.sinceWallKick <= LOCAL.kickRestickWindow + EPS;
+    for (const w of this.walls) {
+      if (!w.solid || !isSlideTop(w.solid) || !hasRunSide(w.solid, w.normal)) continue;
+      const n = w.normal;
+      const faceH = w.solid.box.max.y - this.pos.y;
+      if (faceH < MOVE.wallMinHeight || !this.canRunOn(w.solid, n) || this.recentlyKicked(w.solid, n)) continue;
+      const into = -dotXZ(vin, n);
+      const toward = -dotXZ(k.wish, n);
+      if (toward < LOCAL.towardDot && into < 0.5) continue;
+      if (fromGround && into <= 0.5) continue;
+      if (!fromGround && into <= 0.5 && !recent) continue;
+      const angle = Math.atan2(Math.max(0, into), Math.sqrt(Math.max(0, speed * speed - into * into))) / DEG;
+      if (angle > MOVE.wallRunAlongMaxAngleDeg) continue;
+      if (fromGround && angle < MOVE.wallRunMinApproachDeg) continue;
+      this.startWallRun(n, w.solid, vin, 'along');
+      if (!fromGround) this.kickIfBuffered(k);
+      return true;
+    }
     return false;
   }
 
@@ -3291,7 +3328,7 @@ export class Motor implements MotorView {
       // (holding toward the wall is about the stick's DIRECTION: a walk-in on a diagonal slides too)
       if (this.vel.y < 0 && towardDir >= LOCAL.towardDot) return this.enterWallSlide(n, w.solid);
     }
-    if (this.tryRunLine(k, false)) return;
+    if (this.tryRunLine(k, false) || this.tryRunSide(k, false)) return;
     if (k.stick.y > 0.5 && this.climbAllowed() && this.inClimbZone()) this.enterClimbZone();
   }
 
@@ -3382,8 +3419,8 @@ export class Motor implements MotorView {
    * maxKicks, rearmed), else the double jump if it is unspent (pushing off a little) — exactly what the cue advertises.
    */
   private wallSpace(n: Vec3, k: Ctl): boolean {
-    // (off a run line he kicks as off any wall, though its pieces shed him)
-    if (k.d.allowParkour && this.attachSolid && (this.activeRunLine !== null || this.stickable(this.attachSolid, n)) && this.kickReady()) {
+    // (off a run line or runSide wall he kicks as off any wall, though its pieces shed him)
+    if (k.d.allowParkour && this.attachSolid && (this.activeRunLine !== null || this.stickable(this.attachSolid, n) || hasRunSide(this.attachSolid, n)) && this.kickReady()) {
       this.kick(n, this.attachSolid, k);
       return true;
     }
@@ -5937,7 +5974,7 @@ export class Motor implements MotorView {
     // wallJump only when Space would really kick (or leap off a climb); otherwise the double jump, if that is what Space does
     if (m === 'climb') out.push('wallJump');
     else if (m === 'wallRun' || m === 'wallSlide') {
-      if (this.kickReady() && this.attachSolid && (this.activeRunLine !== null || this.stickable(this.attachSolid, this.attachN))) out.push('wallJump');
+      if (this.kickReady() && this.attachSolid && (this.activeRunLine !== null || this.stickable(this.attachSolid, this.attachN) || hasRunSide(this.attachSolid, this.attachN))) out.push('wallJump');
       else if (this.airJumpAvailable) out.push('doubleJump');
     }
     if (m === 'ledgeHang') out.push('ledge', 'mantle');
