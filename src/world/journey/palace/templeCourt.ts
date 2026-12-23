@@ -109,8 +109,8 @@ export const COURT = {
   },
   railThick: 0.2,
 
-  /** closed ground that gives him back to the court. All end below every floor beside them (78), and half a metre or more, through the wall, from
-   *  any place he can stand on this side */
+  /** closed ground that gives him back to the court. All but the stairwell's end below every floor beside them (78), and all half a metre or more,
+   *  through the wall, from any place he can stand on this side */
   pockets: [
     // west of the great stair, between the inner wall and the last stairwell / the forecourt's south wall
     box3(-28, 55, 898, -21.3, 77, 903),
@@ -118,6 +118,8 @@ export const COURT = {
     // east of it; and on north of that, the low ground between the forecourt's annex (x 30) and the rock, before the upper ward's edge
     box3(10, 55, 898, 44, 77, 906),
     box3(30, 55, 906, 44, 77, 916),
+    // the last stairwell over its filling (78), its walls 89.2, the forecourt's 81.5 and 0.6 m thick
+    box3(-32.6, 77.5, 903.6, -22.3, 81.2, 934.4),
     // the wall walk's shut stretch behind the covered way, from the end wall to gate 3's gatehouse
     box3(20.7, 69.9, 833, 28, 76, 836.2),
   ],
@@ -387,12 +389,15 @@ function storehouse(S: Site): void {
 }
 
 /** THE LAST STAIRWELL, FILLED: from its landing (78.1) the forecourt's west wall is 3 m high, so shutting the gap alone would not hold. Its stairs, landings
- *  and partition go, and one block as high as its own walls stands in their place, over the floor on the terrace's level. */
+ *  and partition go, and one block stands in their place, over the floor on the terrace's level: over the head of the opening at its foot (77.5) and flush
+ *  with that wall's inside, so it seals the foot by itself, under stone up to 89.2. No higher: from the entrance the temple stands free beside it (the
+ *  captain), and a wide top up there would be a new place to stand beside his hall's roof. Over it a pocket (`COURT.pockets`) gives back whoever comes over
+ *  the forecourt's west wall (81.5) from behind the gate. */
 const WELL = { x0: WEST.s4.x0 + WEST.s4.wall, z0: WEST.s4.z0 + 0.6, x1: WEST.s4.x1, z1: WEST.s4.z1 - 0.6 };
 function stairwellFilling(S: Site): void {
   const Q = WELL, gone = new Set(['walk-stair', 'stair-landing', 'stair-partition', 'door-sill']);
   removeSolids(S, (s) => gone.has(s.tag ?? '') && s.box.min.x >= Q.x0 - 0.5 && s.box.max.x <= WEST.s4.x1 + 1.3 && s.box.min.z >= Q.z0 && s.box.max.z <= Q.z1 + 1e-6 && s.box.max.y > WEST.terrace);
-  S.b.solid(box3(r3(Q.x0), WEST.terrace, r3(Q.z0), Q.x1, WEST.top, r3(Q.z1)), 'stone', 'court-wall');
+  S.b.solid(box3(r3(Q.x0), WEST.terrace, r3(Q.z0), Q.x1, 78, r3(Q.z1)), 'stone', 'court-wall');
 }
 /** ... and its foot, where gate 6's portcullis hung (that gate goes with the court): under a lintel that is stone up to the walls' tops, so it holds alone */
 function stairwellFoot(S: Site): void {

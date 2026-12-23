@@ -5,16 +5,20 @@ import type { Level } from '../../../core/contract';
 import { PhysicsWorld } from '../../../core/physics';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
+import { GARRISON } from './garrison';
 import { fortGraph, type FortGraph } from './graph';
+import { HALL_FIRST_ON } from './hallIsFirst';
 import { COURT_WAY } from './palace';
 import { COURT, COURT_HEAD_SHRINE, COURT_POSTS, COURT_SPACE, ENTRANCE_SHRINE, TEMPLE_COURT_ON } from './templeCourt';
 
 const T = 3_600_000;
-describe("what is placed in the temple's court (seed 1)", () => {
+// (twice: with the audience hall where it is, and with the hall before the lane, `HALL_FIRST_ON`: the two go live together)
+for (const hall of [false, true]) describe(`what is placed in the temple's court (seed 1), ${hall ? 'the hall before the lane' : 'the hall where it was'}`, () => {
   let L: Level, ph: PhysicsWorld, g: FortGraph;
   beforeAll(() => {
     TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = true;
-    try { L = buildJourney(1); } finally { TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = false; }
+    HALL_FIRST_ON.on = hall;
+    try { L = buildJourney(1); } finally { TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = HALL_FIRST_ON.on = false; }
     ph = new PhysicsWorld(L);
     g = fortGraph(L);
   }, T);
@@ -35,7 +39,9 @@ describe("what is placed in the temple's court (seed 1)", () => {
   it('the gates on his way are the sanmon, G-D, gate 3, the grille and his doors; those of what the court shuts off are gone', () => {
     const ids = (L.barredGates ?? []).filter((b) => inPalace(b.bar[0].min.z)).map((b) => b.id).sort((a, b) => a - b);
     for (const id of [1, 2, 3, 4, 8]) expect(ids, `gate ${id}`).toContain(id);
-    for (const id of [5, 6, 14, 15]) expect(ids, `gate ${id}`).not.toContain(id);
+    // (gate 5 is the hall's way out: on his way with the hall first, shut off with it otherwise)
+    expect(ids.includes(5), 'gate 5').toBe(hall);
+    for (const id of [6, 14, 15]) expect(ids, `gate ${id}`).not.toContain(id);
   });
   it('its eight stand at their posts, and nobody is posted where he cannot come', () => {
     const E = L.spawns.enemies;
@@ -44,8 +50,10 @@ describe("what is placed in the temple's court (seed 1)", () => {
       expect([e.class, e.groupId], `${p.id}`).toEqual([p.class, p.group]);
       expect(Math.hypot(e.pos.x - p.at[0], e.pos.y - p.at[1], e.pos.z - p.at[2]), `${p.id}: off his post`).toBeLessThan(0.15);
     }
-    const shut = E.filter((s) => s.groupId !== undefined && [505, 506, 507, 508, 509, 510, 511, 512, 516, 517, 519, 521, 522].includes(s.groupId));
+    const inHall = new Set(GARRISON.filter((p) => p.space === 'HALL' || p.space === 'W5').map((p) => p.group));
+    const shut = E.filter((s) => s.groupId !== undefined && [505, 506, 507, 508, 509, 510, 511, 512, 516, 517, 519, 521, 522].includes(s.groupId) && !(hall && inHall.has(s.groupId)));
     expect(shut.map((s) => s.id)).toEqual([]);
+    expect(E.filter((s) => inHall.has(s.groupId)).length > 0, "the hall's own people").toBe(hall);
     expect(new Set(E.map((s) => s.id)).size, 'every id once').toBe(E.length);
     // (the forecourt's two reds stand back, 16 m from the shrine)
     for (const id of [3033, 3034]) expect(Math.hypot(E.find((s) => s.id === id)!.pos.x - COURT_HEAD_SHRINE.x, E.find((s) => s.id === id)!.pos.z - COURT_HEAD_SHRINE.z)).toBeGreaterThan(16);
@@ -67,7 +75,7 @@ describe("what is placed in the temple's court (seed 1)", () => {
     for (const e of near) { const c = S(23)!, up = (q: { x: number; y: number; z: number }) => ({ x: q.x, y: q.y + 1.5, z: q.z }); expect(ph.lineOfSight(up(e.pos), up(c.pos)), `${e.id} sees the shrine`).toBe(false); }
   });
   it('the plan of ways: from the lane into the court and through the grille into his court, and no space that is shut', () => {
-    expect(g.ways.main).toEqual(['K0', 'KD', 'K3', 'K5', 'K8']);
+    expect(g.ways.main).toEqual(hall ? ['K0', 'KD', 'HALL', 'K3', 'K5', 'K8'] : ['K0', 'KD', 'K3', 'K5', 'K8']);
     const ids = new Set(g.spaces.map((s) => s.id));
     for (const l of g.links) expect([ids.has(l.a), ids.has(l.b)], `${l.a} – ${l.b}`).toEqual([true, true]);
     const court = g.spaces.find((s) => s.id === 'K5')!;

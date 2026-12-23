@@ -311,11 +311,12 @@ describe("the temple's court (seed 1)", () => {
     floor('the court', COURT_SPACE.x0, COURT.inner.z0 - 8, COURT_SPACE.x1, COURT.inner.z0, 68);
     floor('the great stair', COURT.great.x0, COURT.great.z0, COURT.great.x1, COURT.great.head, 70);
     floor('the forecourt and the annex', -21.4, 906.6, 30, 916, 78);
+    floor('the forecourt along its west wall', -21.4, 906.6, -10, 934, 78);
     floor('the platform', COURT.platform.x0, COURT.platform.z0, COURT.platform.x1, COURT.platform.z1, 73);
     floor('the covered way', COURT.way.x0, COURT.way.z0 + COURT.way.wall, COURT.way.x1, COURT.way.z1 - COURT.way.wall, 70);
     floor('its corridor', COURT.corridor.x0, COURT.corridor.z0, COURT.way.stair[0], COURT.corridor.z1, 72);
     expect(bad).toEqual([]);
-    for (const [x, y, z] of [[-24, 68, 900], [-16, 68, 902], [16, 68, 902], [34, 68, 902], [34, 68, 911], [22, 70.5, 834.5], [26, 70.5, 834.5]]) expect(touched(x, y, z), `(${x}, ${z})`).toBe(true);
+    for (const [x, y, z] of [[-24, 68, 900], [-16, 68, 902], [16, 68, 902], [34, 68, 902], [34, 68, 911], [22, 70.5, 834.5], [26, 70.5, 834.5], [-27, 78, 918], [-23, 78, 910.5], [-31.5, 78, 933]]) expect(touched(x, y, z), `(${x}, ${z})`).toBe(true);
   });
 
   describe('every post has a floor and room for a body', () => {
@@ -347,14 +348,15 @@ describe("the temple's court (seed 1)", () => {
     const { x0, wall: t, g6 } = WEST.s4, foot: string[] = [];
     for (let y = WEST.terrace + 0.1; y < g6.head; y += 0.2) for (let z = g6.z0 + 0.1; z < g6.z1; z += 0.2) if (!shut(L, x0 + t / 2, y, z)) foot.push(`(${y.toFixed(1)}, ${z.toFixed(1)})`);
     expect(foot).toEqual([]);
-    // (and between them the well is stone up to its walls' tops, 16.7 m over the strip outside: the wall at the gap ends 3 m over the old landing)
+    // (and between them the well is stone from its floor to over the head of that opening, so each of the two shuts it alone; over it the pocket)
+    expect(78).toBeGreaterThan(g6.head);
     const well: string[] = [];
-    for (let x = x0 + t + 0.2; x < WEST.s4.x1; x += 0.7) for (let z = WEST.s4.z0 + 0.8; z < WEST.s4.z1 - 0.6; z += 0.7) for (let y = WEST.terrace + 0.1; y < WEST.top; y += 0.9) if (!shut(L, x, y, z)) well.push(`(${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)})`);
+    for (let x = x0 + t + 0.2; x < WEST.s4.x1; x += 0.7) for (let z = WEST.s4.z0 + 0.8; z < WEST.s4.z1 - 0.6; z += 0.7) for (let y = WEST.terrace + 0.1; y < 78; y += 0.6) if (!shut(L, x, y, z)) well.push(`(${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)})`);
     expect(well.slice(0, 5)).toEqual([]);
     for (const s of beside) expect([gap.box.max.y, gap.slideTop, gap.material], show(s)).toEqual([s.box.max.y, s.slideTop, s.material]);
   });
 
-  // THE CEILING OF HIS JUMPS BESIDE A PLAIN WALL: 6.33 m over where he last stood, 7.16 beside a blade he launches (highest found, no proven limit): the
+  // THE CEILING OF HIS JUMPS BESIDE A PLAIN WALL: 6.33 m over where he last stood, 7.21 beside a blade he launches (highest found, no proven limit): the
   // Movement Audit's rows, commit 252299ed on rn/movement-audit-ceiling (ceiling.test.ts WORLD=wall, bounceWall.test.ts ROW=flat FOE=launch); the Lead plans with 7.3
   // and asks 3.5 m of air beside something shut. ONLY FROM A FLOOR HE STANDS ON: what a glide along a shedding roof adds is the audit's to measure
   it('no floor within 10 m of the inner wall is high enough to bring him near its top', () => {

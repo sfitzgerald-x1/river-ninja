@@ -185,7 +185,9 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing) partitionStair(level);
     // (a stage that moves walls at the very end has these placed after it; nothing built in between reads a gate, an enemy, a shrine or a path)
     const hallFirst = HALL_FIRST_ON.on && PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.copings;
-    const placeLast = hallFirst || TEMPLE_COURT_ON.on;
+    // (the temple's court stands on all of these: without one of them it is not built)
+    const court = TEMPLE_COURT_ON.on && PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.forecourt && PALACE_STAGES.torii && PALACE_STAGES.pagoda && PALACE_STAGES.copings;
+    const placeLast = hallFirst || court;
     if (!placeLast) placeOnWalls(level, parts.legs);
     if (PALACE_STAGES.westWing && PALACE_STAGES.forecourt && PALACE_STAGES.torii) breakTorii(level);
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden) landMoatStair(level);
@@ -206,7 +208,7 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     // (outside the west walls: the ground there gives him back; its boxes begin at the walls' outer faces)
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.hillside) returnFromHillside(level);
     if (hallFirst) moveHall(level);
-    if (TEMPLE_COURT_ON.on) buildTempleCourt(level);
+    if (court) buildTempleCourt(level);
     if (placeLast) placeOnWalls(level, parts.legs);
   }
 };

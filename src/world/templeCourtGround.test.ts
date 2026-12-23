@@ -27,7 +27,9 @@ describe("the temple court's ground", () => {
       t.heights.forEach((h, i) => {
         const [x, z] = [t.originX + (i % t.cols) * t.cellSize, t.originZ + Math.floor(i / t.cols) * t.cellSize];
         const y = templeCourtHeight(x, z, a.heights[i]);
-        if (Math.abs(h - (y ?? a.heights[i])) > 1e-6) bad.push(`(${x}, ${z}) at ${h.toFixed(2)}, wanted ${(y ?? a.heights[i]).toFixed(2)}`);
+        // (the rock in the east is set to its least height; the gorge's rim, `palaceRim.ts`, runs after it and may raise it further)
+        const rock = x === G.rock.x && y === G.rock.least;
+        if (rock ? h < y - 1e-6 || h > 100 : Math.abs(h - (y ?? a.heights[i])) > 1e-6) bad.push(`(${x}, ${z}) at ${h.toFixed(2)}, wanted ${rock ? `${y} to 100` : (y ?? a.heights[i]).toFixed(2)}`);
         if (Math.abs(h - a.heights[i]) > 1e-6) n++;
       });
       // the forecourt with its shrine, the terrace strip, the audience hall's ground
