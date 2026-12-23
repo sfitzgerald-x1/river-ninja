@@ -23,7 +23,7 @@ export const BATTLE = {
   visitor: { s: 60, dy: 4 },
 } as const;
 
-type Member = Actor & { hp?(): number; maxHp?(): number; awareness?(): string; notice?(ctx: SimContext, at: Vec3, reason: 'group'): void; rouse?(ctx: SimContext, at: Vec3): void };
+type Member = Actor & { hp?(): number; maxHp?(): number; awareness?(): string; notice?(ctx: SimContext, at: Vec3, reason: 'group'): void; rouse?(ctx: SimContext, at: Vec3): void; callOff?(ctx: SimContext): void };
 /** He knows of the player now, also if he lies in wait (rouse: the red; the whites' `notice` springs their group itself). */
 const tell = (ctx: SimContext, a: Member, at: Vec3): void => void (a.rouse ? a.rouse(ctx, at) : a.notice?.(ctx, at, 'group'));
 interface Run {
@@ -46,6 +46,8 @@ interface Run {
   /** Who has STOOD ALIVE in this attempt, the actor himself and not his id (old and fresh may be there together for a step): only he can fall in it. (A dead one still lying there from the attempt before, because the game has not
    *  brought him back yet, is no fallen of this one: Sol, e441bd46. So this runner needs nothing done between two of its steps.) */
   stood: Set<Actor>;
+  /** (without a ground) his health as this attempt first saw him: nobody is brought back for it, so an old wound is no new blow */
+  had: Map<number, number>;
   /** s one has been GONE ALIVE: not in the sim, and not seen dead before */
   gone: number;
   /** those of them for whom it has started over already, until they are back; and how many there have ever been. A FAULT of the game wherever
@@ -82,7 +84,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), visited: 0, gone: 0, away: new Set<number>(), everGone: 0 }];
+      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), visited: 0, gone: 0, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -103,10 +105,10 @@ export class Battles {
     const asleep = ctx.time < this.bossUntil - 1e-9;
     for (const run of this.runs) {
       const { spec, report, coven } = run;
-      if (!spec.ground || report.state === 'won' || asleep === (report.state === 'asleep')) continue;
+      if (report.state === 'won' || asleep === (report.state === 'asleep')) continue;
       // (it does not wake under somebody from outside who fights on its ground: he followed the player there while it slept, and from that step on he would
       // stand beside him blind and not to be hurt, until he goes home. The ronin coder, f7e88f27)
-      if (!asleep && run.visited < BATTLE.visitor.s && this.visited(ctx, run)) {
+      if (!asleep && spec.ground && run.visited < BATTLE.visitor.s && this.visited(ctx, run)) {
         run.visited += ctx.dt; // (never without end: Sol on 1f1c00bf)
         continue;
       }
@@ -116,7 +118,12 @@ export class Battles {
       // him back. The battle would then miss him as one who left alive; the game shell's reader, bb528631)
       const touched = report.state === 'fighting' || ctx.actors.some((a) => run.ids.has(a.id) && ((m: Member) => (m.hp ? m.hp() <= 0 || (!!m.maxHp && m.hp() < m.maxHp()) : !m.alive()))(a as Member));
       if (report.state === 'fighting') coven?.end(ctx, true);
-      if (touched) out.reset.push(spec.groupId);
+      // (ONE WITHOUT A GROUND SLEEPS TOO, the Lead ed9a51b7: else its members would fight on in the middle of a boss's fight. But nobody is brought back for it: its fallen stay
+      // down, its wounded stay wounded, and whoever is left loses sight of him and goes home)
+      if (touched && spec.ground) out.reset.push(spec.groupId);
+      // (an open warning is over in this very step and the turn free, as where the game takes all of them out to put them back. A shuriken in
+      // the air still lands, as everywhere: with a ground it goes too, but only because its thrower is taken out, the Lead 4593d117)
+      if (asleep && !spec.ground) for (const a of ctx.actors) if (run.ids.has(a.id)) (a as Member).callOff?.(ctx);
       this.restart(spec.groupId);
       if (asleep) report.state = 'asleep';
       setBattleAsleep(ctx.physics, spec.groupId, asleep);
@@ -158,7 +165,8 @@ export class Battles {
       }
       if (report.state === 'waiting') {
         const fell = spec.ground ? left.length !== ids.size : here.some((a) => !left.includes(a) && run.stood.has(a));
-        const struck = fell || left.some((a) => a.hp && a.maxHp && a.hp() < a.maxHp());
+        if (!spec.ground) for (const a of left) if (a.hp && !run.had.has(a.id)) run.had.set(a.id, a.hp());
+        const struck = fell || left.some((a) => a.hp && a.maxHp && a.hp() < (run.had.get(a.id) ?? a.maxHp()));
         if (!struck && !left.some((a) => a.awareness?.() === 'alert')) continue;
         report.state = 'fighting';
         coven?.arm(ctx.time);
@@ -281,6 +289,7 @@ export class Battles {
       r.lost = false;
       r.fallen.clear();
       r.stood.clear();
+      r.had.clear();
       r.gone = 0;
       Object.assign(r.report, { state: 'waiting', outside: 0 });
       if (r.report.wisps) r.report.wisps.risen = 0;

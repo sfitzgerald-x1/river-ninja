@@ -298,6 +298,46 @@ describe('one fight on one ground', () => {
     expect(b.reports()[0].state).toBe('fighting');
     expect(resets).toEqual([78]);
   });
+  it('without a ground it sleeps in his fight too: nothing begins but what was warned of, nobody is hurt or brought back, and it wakes 3 s after with its quiet', () => {
+    // GUARDS enemies/battle.ts step(): no `!spec.ground` before the sleep, and `touched && spec.ground` (the Lead ed9a51b7)
+    const l = flatLevel([]);
+    l.battles = [{ groupId: 78, gap: 0.4, opening: { quiet: 1.5, alone: 5 } }];
+    const w = world([-3, 0, 3].map((x, k) => spawn(7801 + k, at(x, 0, 8), PI, { groupId: 78 })), at(0, 0, 3), l), b = new Battles(w.sim.level), resets: number[] = [], boss = { on: false }, king = kingOf(w, boss);
+    const run = (s: number, z = 3) => stand(w, z, s, () => { resets.push(...b.step({ ...w.ctx(), actors: [...w.ctx().actors, king] } as never).reset); });
+    const [down, hurt, whole] = w.ninjas, tells = () => w.events('enemyTelegraph').length;
+    run(2);
+    expect(b.reports()[0].state).toBe('fighting');
+    deliverHit(w.ctx(), down, makeHit(w.player, down, { kind: 'swipe', damage: 999, knockback: 0 }));
+    deliverHit(w.ctx(), hurt, makeHit(w.player, hurt, { kind: 'swipe', damage: 5, knockback: 0 }));
+    const left = hurt.hp();
+    run(0.1);
+
+    boss.on = true;
+    run(0.1);
+    expect(b.reports()[0].state).toBe('asleep');
+    for (const n of [hurt, whole]) for (const kind of ['swipe', 'shuriken'] as const) expect(deliverHit(w.ctx(), n, makeHit(w.player, n, { kind, damage: 5, knockback: 0 })).applied, `${n.id}, ${kind}`).toBe(false);
+    const before = tells();
+    run(12);
+    expect(tells() - before, 'only what was begun').toBeLessThanOrEqual(1);
+    expect([hurt, whole].every((n) => n.awareness() !== 'alert')).toBe(true);
+    expect(down.alive(), 'the fallen stays down').toBe(false);
+    expect(hurt.hp(), 'the wounded stays wounded').toBe(left);
+
+    boss.on = false;
+    run(2.8);
+    expect(b.reports()[0].state).toBe('asleep');
+    run(0.4);
+    expect(b.reports()[0].state).not.toBe('asleep');
+    for (let i = 0; i < 12 * 60 && b.reports()[0].state !== 'fighting'; i++) run(1 / 60);
+    expect(b.reports()[0].state, 'he is seen again, and it begins').toBe('fighting');
+    const quiet = tells();
+    run(1.4);
+    expect(tells() - quiet, 'its usual quiet start').toBe(0);
+    for (const n of [hurt, whole]) deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
+    run(0.1);
+    expect(b.reports()[0].state, 'the one who fell before counts').toBe('won');
+    expect(resets, 'nobody is ever asked back').toEqual([]);
+  });
   it('asleep, its ground is ordinary ground: an outsider follows him onto it', () => {
     const { w, out } = outsiders(-5);
     stand(w, -5, 1);
