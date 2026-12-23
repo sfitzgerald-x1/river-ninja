@@ -43,7 +43,7 @@ const drawers=(w:W)=>w.archers.filter(a=>a.debug().shot==='draw').map(a=>a.id);
 const draws=(w:W)=>w.events('enemyTelegraph',p=>p.kind==='shoot');
 const runTo=(fn:()=>boolean,step:()=>void,s=12)=>{for(let i=0;i<Math.round(s/FIXED_DT);i++){if(fn())return;step();}expect(fn()).toBe(true);};
 const waver=(i:number)=>at(Math.sin(i*.09)*1.3,0,Math.cos(i*.09)*.07);
-const rangePosts=[...defaults.slice(0,2),at(0,3,-43.1)];
+const rangePosts=[...defaults.slice(0,2),at(0,3,-33.1)];
 function untilExpiry(w:W,tick:()=>void,n=1){runTo(()=>w.releases().length===n,tick);const exp=w.releases().at(-1)!.time+4;runTo(()=>w.sim.time>=exp-1e-8,tick);expect(drawers(w)).toHaveLength(0);return exp;}
 
 

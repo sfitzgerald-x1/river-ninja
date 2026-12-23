@@ -209,6 +209,31 @@ describe("he runs onto another group's ground, far off", () => {
     expect(done).toBe(20);
     expect(dodged).toBeGreaterThanOrEqual(19);
   });
+  it('an alert man of theirs 12 m across and 20 m over his head is not at him: she finishes her draw, and begins the next', T, () => {
+    const w = arena([archerSpawn(10, at(0, 0, 36), PI, { watch: [at(0, 1.2, 0)] }), bladeSpawn(80, at(12, 0, 0), 0, { groupId: 7 })], at(0, 0, 0), { level: flatLevel(), player: 'stub' });
+    const foe = w.enemies.find((q) => q.id === 80)!;
+    const a = w.archers[0] as unknown as P;
+    let y = 60;
+    const step = (s: number, until?: () => boolean) =>
+      w.run(s, undefined, () => {
+        hold(w, 36);
+        Object.assign(foe.pos, { x: 12, y, z: 0 });
+        Object.assign(foe.vel, at(0, 0, 0));
+        Object.assign(w.player.pos, at(0, 0, 0));
+        (w.player as unknown as { health?: { heal(n: number): void } }).health?.heal(9);
+        w.alertAll();
+        return until?.();
+      });
+    w.run(0.05);
+    step(8, () => a.shot === 'draw');
+    expect(a.shot).toBe('draw');
+    y = 20;
+    step(8);
+    console.log(`[other-ground] their man 12 m across, 20 m up: ${w.releases(10).length} loosed in 8 s, ${a.aborts.zone ?? 0} called off`);
+    expect((foe as unknown as { awareness(): string }).awareness()).toBe('alert');
+    expect(a.aborts.zone ?? 0).toBe(0);
+    expect(w.releases(10).length).toBeGreaterThanOrEqual(2);
+  });
   it('an arrow already loosed flies on and lands', T, () => {
     const { w, step, me } = beside(36);
     step(8, () => w.releases(10).length > 0);
@@ -269,7 +294,7 @@ describe('a fight lasts a moment longer than its last step within 15 m', () => {
 });
 
 describe("on the journey: the King's own fort archers in his fight", () => {
-  it('113, 114 and 115 begin no draw at him from beyond 30 m while the King is at him; inside 30 m they draw', { timeout: 600_000 }, () => {
+  it('113, 114 and 115 begin no draw at him from beyond 30 m while his fight runs, the King 12 or 18 m from him, thrown at or not; inside 30 m they draw', { timeout: 600_000 }, () => {
     const L = buildJourney(1);
     const boss = L.spawns.enemies.find((e) => e.kind === 'shogun' && e.boss === 'banditKing')!;
     for (const id of [113, 114, 115]) {
@@ -288,15 +313,28 @@ describe("on the journey: the King's own fort archers in his fight", () => {
           if (d > 31.5 && d < ARCHER.maxRange - 1.5) far.push(p);
           else if (d > 14 && d < 28.5) near.push(p);
         }
-      const drew = (p: Vec3) => {
+      const drew = (p: Vec3, away = 12, hits = false) => {
         const w = arena([her], p, { level: L, player: 'stub' });
         const king = makeBanditKing(structuredClone(boss), L, { shuriken: w.kit.shuriken }, { henchmen: false });
         w.sim.add(king);
-        // (he is kept 12 m from the player, on the side away from her: outside his duel's 8 m and out of her line)
+        // (he is kept `away` m from the player, on the side away from her: outside his duel's 8 m and out of her line)
         const l = Math.hypot(p.x - her.pos.x, p.z - her.pos.z);
-        const there = { x: p.x + ((p.x - her.pos.x) / l) * 12, y: p.y, z: p.z + ((p.z - her.pos.z) / l) * 12 };
+        const there = { x: p.x + ((p.x - her.pos.x) / l) * away, y: p.y, z: p.z + ((p.z - her.pos.z) / l) * away };
+        // (from where she stands as she begins: out of reach she steps forward on her post, as on main, and may then shoot from inside 30 m)
+        let beyond = 0, inside = 0;
+        w.sim.events.on('enemyTelegraph', (t) => {
+          if (t.kind !== 'shoot' || t.enemyId !== id) return;
+          const a = w.archers[0].pos, m = w.player.pos;
+          if (Math.hypot(a.x - m.x, a.y + 1.35 - m.y - 1.02, a.z - m.z) > G.beyond + 0.5) beyond++; // (her bow is 0.45 m in front of her)
+          else inside++;
+        });
         w.run(0.05);
+        let threw = !hits;
         w.run(10, undefined, () => {
+          if (!threw && king.engaged) {
+            threw = true;
+            throwAt(w, w.archers[0], p);
+          }
           Object.assign(king.pos, there);
           Object.assign(king.vel, at(0, 0, 0));
           Object.assign(w.player.pos, p);
@@ -304,14 +342,16 @@ describe("on the journey: the King's own fort archers in his fight", () => {
           king.notice(w.ctx(), w.player.pos, 'boss');
           w.alertAll();
         });
-        return w.events('enemyTelegraph', (t) => t.kind === 'shoot' && t.enemyId === id).length;
+        expect(king.engaged && threw, 'his fight ran').toBe(true);
+        return { beyond, inside };
       };
       const pick = (l: Vec3[]) => l.filter((_, i) => i % Math.max(1, Math.floor(l.length / 4)) === 0).slice(0, 4);
-      const f = pick(far).map(drew), n = pick(near).map(drew);
-      console.log(`[other-ground] the King's fight, archer ${id}: ${far.length} places in her line beyond 30 m, draws at ${f.length} of them ${f.join(' ')}; ${near.length} inside, draws at ${n.length} of them ${n.join(' ')}`);
+      const f = [[12, false], [18, false], [12, true], [18, true]].flatMap(([away, hits]) => pick(far).map((p) => drew(p, away as number, hits as boolean)));
+      const n = pick(near).map((p) => drew(p));
+      console.log(`[other-ground] the King's fight, archer ${id}: ${far.length} places in her line beyond 30 m, draws in ${f.length} fights there (the King 12 and 18 m off, then the same with a throw that hit her): from beyond 30 m ${f.map((k) => k.beyond).join(' ')}, after a step forward ${f.map((k) => k.inside).join(' ')}; ${near.length} inside, draws at ${n.length} of them ${n.map((k) => k.inside).join(' ')}`);
       expect(far.length + near.length, `${id} sees his court at all`).toBeGreaterThan(0);
-      expect(f.every((k) => k === 0), `${id} from beyond 30 m`).toBe(true);
-      if (n.length) expect(n.some((k) => k > 0), `${id} inside 30 m`).toBe(true);
+      expect(f.every((k) => k.beyond === 0), `${id} from beyond 30 m`).toBe(true);
+      if (n.length) expect(n.some((k) => k.inside > 0), `${id} inside 30 m`).toBe(true);
     }
   });
 });
