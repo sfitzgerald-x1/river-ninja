@@ -104,7 +104,7 @@ function fixedLinks(): FortLink[] {
     L('K0', 'K1', 'door', band(13.5, 768.5, 14.6, 771.5, 62.5, 66.5), { note: "W0's west gate (optional yard)" }),
     L('K0', 'K2', 'door', band(37.4, 768.5, 38.5, 771.5, 62.5, 66.5), { note: "W0's east gate (optional yard)" }),
     L('K0', 'KD', 'gate', band(24.98, 787.8, 31.02, 790.6, 67.5, D.sanmon.lintel), { ...gate('G-SANMON', 'K0'), note: 'the sanmon: a portcullis' }),
-    L('K0', 'W1', 'door', band(D.w1Door.x0, 785.8, D.w1Door.x1, 788.6, deck - 0.2, D.w1Door.head), { ...gate('W1-DOOR', 'K0'), note: "W1's tower door, up the stair in K0 (x 17 … 22) to its landing; lifts with G-SANMON" }),
+    L('K0', 'W1', 'door', band(D.w1Door.x0, 785.8, D.w1Door.x1, 788.6, D.w1Door.landing - 0.2, D.w1Door.head), { ...gate('W1-DOOR', 'K0'), note: "W1's tower door, up the stair in K0 (x 17 … 22) to its landing; lifts with G-SANMON" }),
     L('KD', 'EW', 'door', band(D.eastWall.x0, D.eastWall.postern.z0, D.eastWall.x1, D.eastWall.postern.z1, 67.5, D.eastWall.postern.head), { ...gate('POSTERN', 'K0'), note: "the east ward's postern; lifts with G-SANMON" }),
     L('KD', 'K3', 'gate', band(D.gd.passage[0], D.gd.z0, D.gd.passage[1], D.gd.z1, 67.5, D.gd.head), { ...gate('G-D', 'KD'), note: "G-D, the drill gatehouse's portcullis" }),
     L('W2', 'K3', 'door', band(D.gd.passage[0], D.gd.w2Door[0], D.gd.x1, D.gd.z1, fl - 0.5, D.gd.doorHead), { ...gate('W2-DOOR', 'KD'), note: "W2's door through G-D's east jamb (x −32 … −31, z 819 … 821, at the deck) onto its passage, and the passage north to the lane; lifts with G-D" }),

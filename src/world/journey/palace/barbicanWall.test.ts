@@ -1,9 +1,9 @@
-// THE BARBICAN's WEST WALL, NORTH PIECE, IS NO PLATFORM (`copings.ts`, `copeBarbicanWall`; the Mechanics Lead's find, 2026-12-23): its top, 70, runs up
-// to the drill yard's south wall (80), the best take-off left before gate 1. Now its last 0.3 m sheds him, by the same cut as the low yard wall's.
-//  - NOTHING LOOKS DIFFERENT, no id moves, the rules for slide-off tops hold, and the top is nowhere level with ground or deck beside it (he would shake there);
-//  - NOBODY STANDS ON IT, let fall on it anywhere (the shared drop test); without the coping he does (the control);
-//  - WHOEVER SLIDES OFF is before gate 1; THE LANDING before gate 11's door, 0.5 m over it, stays a place to stand, and from it he is not caught;
-//  - NOBODY BESIDE IT IS HELD, and he gets round it on foot by the side gate, both ways.
+// THE BARBICAN's FOUR SIDE WALLS ARE NO PLATFORM (`copings.ts`, `copeBarbicanWalls`; the Mechanics Lead's rule, 2026-12-23): their top, 70, stood 9.7 m
+// under the drill yard's south wall (its body ends at 79.7), 0.1 m too high to stand on. Now their last 0.3 m sheds him, by the same cut as the low yard wall's.
+//  - NOTHING LOOKS DIFFERENT, no id moves, the rules for slide-off tops hold, and no top is level with ground or deck beside it (he would shake there);
+//  - NOBODY STANDS ON THEM, let fall on them anywhere (the shared drop test); without the copings he does (the control);
+//  - WHOEVER SLIDES OFF is before gate 1; FROM THE LANDING before gate 11's door, 0.5 m under the first one's top, he is not caught on it;
+//  - NOBODY BESIDE THEM IS HELD, and he gets round them on foot by the side gates, both ways.
 // How near he comes to the drill yard's walls from what is left to stand on is the Movement Audit's to measure. Seed 1; JOURNEY_LONG=1: seeds 1-3.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level, type Solid } from '../../../core/contract';
@@ -14,19 +14,20 @@ import { Sim } from '../../../core/sim';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { courtCourses } from '../../../render/world/courtCoping';
 import { buildJourney } from '../../ascent/journey';
-import { capDrops, type Chain, chainStep, type RealPlayer, realPlayer } from '../../realTries.testkit';
+import { capDrops, capStops, type Chain, chainStep, type RealPlayer, realPlayer } from '../../realTries.testkit';
 import { capExitProblems, slideTopProblems } from '../../slideTop';
 import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
-import { BARBICAN_WALL as W, barbicanWall, COPING, COPINGS_OF } from './copings';
+import { BARBICAN_WALLS, barbicanWalls, COPING, COPINGS_OF } from './copings';
+import { DRILL_YARD } from './drillYard';
 import { PALACE_BY } from './kit';
 import { PALACE_STAGES } from './palace';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 3_600_000;
 function built(seed: number, on: boolean): Level {
-  PALACE_STAGES.barbicanWall = on;
-  try { return buildJourney(seed); } finally { PALACE_STAGES.barbicanWall = true; }
+  Object.assign(PALACE_STAGES, { barbicanWall: on });
+  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { barbicanWall: true }); }
 }
 /** every bar down as the slide-off solid it is, nobody in the level */
 function shut(L: Level): Level {
@@ -36,193 +37,232 @@ function shut(L: Level): Level {
 }
 /** the drill yard's south wall begins here: north of it he is past gate 1 */
 const NORTH = 787.8;
-/** the landing before gate 11's door (`walk-deck`, x 14.5 to 17, z 785.8 to 788.6): its top */
-const DECK = W.top + 0.5;
+/** the four walls' top, and that of the landing before gate 11's door (`walk-deck`, x 14.5 to 17, z 785.8 to 788.6) */
+const TOP = BARBICAN_WALLS.top, DECK = DRILL_YARD.w1Door.landing;
 const R = 0.35, WEST = -Math.PI / 2, EAST = Math.PI / 2;
 /** holding on, no jump */
 const ON_FOOT: Chain = [999, null, null, false, null];
 const show = (p: { x: number; y: number; z: number }) => `(${p.x.toFixed(1)}, ${p.y.toFixed(2)}, ${p.z.toFixed(1)})`;
-const below = (p: RealPlayer) => p.body.grounded && p.pos.y < W.top - 0.4;
-const onLanding = (p: RealPlayer) => p.body.grounded && p.pos.x > W.x1 - R && p.pos.z > 785.4 && p.pos.y >= W.top + 0.4 && p.pos.y < DECK + 0.1;
+/** down: on his feet under the copings, the landing included */
+const below = (p: RealPlayer) => p.body.grounded && p.pos.y < TOP - 0.4;
 
 for (const seed of SEEDS)
-  describe(`the barbican's west wall before gate 1, seed ${seed}`, () => {
-    const L = built(seed, true), bare = built(seed, false), old = barbicanWall(bare)!;
-    const wall = L.solids.find((s) => s.id === old.id)!, cap = L.solids[L.solids.length - 1];
+  describe(`the barbican's four side walls before gate 1, seed ${seed}`, () => {
+    const L = built(seed, true), bare = built(seed, false), olds = barbicanWalls(bare);
+    /** each old wall with what became of it: the wall and its coping (`COPINGS_OF`) */
+    const walls = olds.map((old) => {
+      const id = [...COPINGS_OF.get(L)!].find(([, wallId]) => wallId === old.id)![0], { min, max } = old.box;
+      return { name: `x ${min.x}, z ${min.z} to ${max.z}`, old, wall: L.solids.find((s) => s.id === old.id)!, cap: L.solids.find((s) => s.id === id)!, x0: min.x, x1: max.x, z0: min.z, z1: max.z };
+    });
+    /** the two that run up to the yard's wall; the first of them has the landing beside it */
+    const northern = walls.filter((w) => w.z1 > NORTH), first = northern.find((w) => w.x1 < DRILL_YARD.w1Door.x0)!;
 
-    it('nothing looks different: the wall and its coping are its old outline, drawn as one; the coping is the last solid, no other piece changes; the rules hold; nothing beside it is level with it', () => {
-      expect(COPINGS_OF.get(L)!.get(cap.id)).toBe(old.id);
-      expect([cap.tag, cap.material, cap.slideTop, wall.slideTop]).toEqual([COPING.tag, old.material, true, undefined]);
-      expect({ ...wall, box: old.box }).toEqual(old);
-      expect(wall.box).toEqual(box3(old.box.min.x, old.box.min.y, old.box.min.z, old.box.max.x, W.top - COPING.high, old.box.max.z));
-      expect(cap.box).toEqual(box3(old.box.min.x, W.top - COPING.high, old.box.min.z, old.box.max.x, W.top, old.box.max.z));
-      expect(L.solids.slice(0, -1).filter((s) => s.id !== old.id)).toEqual(bare.solids.filter((s) => s.id !== old.id));
-      expect(courtCourses(L.solids)).toEqual(courtCourses(bare.solids));
+    it('nothing looks different: each wall and its coping are its old outline, drawn as one; the copings are the last four solids, no other piece changes; the rules hold; nothing beside them is level with them', () => {
+      expect([walls.length, northern.length]).toEqual([4, 2]);
+      expect(L.solids.slice(-4).map((s) => s.id)).toEqual(walls.map((w) => w.cap.id));
       const rec = (STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.kind === 'solid' && r.by === PALACE_BY);
-      expect([rec.some((r) => r.id === cap.id && r.added), rec.some((r) => r.id === old.id)]).toEqual([true, true]);
+      for (const { name, old, wall, cap } of walls) {
+        expect([cap.tag, cap.material, cap.slideTop, wall.slideTop], name).toEqual([COPING.tag, old.material, true, undefined]);
+        expect({ ...wall, box: old.box }, name).toEqual(old);
+        expect(wall.box, name).toEqual(box3(old.box.min.x, old.box.min.y, old.box.min.z, old.box.max.x, TOP - COPING.high, old.box.max.z));
+        expect(cap.box, name).toEqual(box3(old.box.min.x, TOP - COPING.high, old.box.min.z, old.box.max.x, TOP, old.box.max.z));
+        expect([rec.some((r) => r.id === cap.id && r.added), rec.some((r) => r.id === old.id)], name).toEqual([true, true]);
+      }
+      const cut = new Set(olds.map((s) => s.id));
+      expect(L.solids.slice(0, -4).filter((s) => !cut.has(s.id))).toEqual(bare.solids.filter((s) => !cut.has(s.id)));
+      expect(courtCourses(L.solids)).toEqual(courtCourses(bare.solids));
       expect(slideTopProblems(L)).toEqual([]);
       const ph = new PhysicsWorld(shut(L));
-      expect(capExitProblems(L, ph).filter((q) => q.includes(`${cap.id}`))).toEqual([]);
-      // (asked from 1 m over the top, or the landing, 0.5 m higher than it, would not be found; north of z 787.6 is the other wall)
-      const ground = { n: 0, gap: Infinity, at: '' }, landing = { n: 0, gap: Infinity, at: '' };
-      for (let z = W.z0 + 0.2; z < 787.6 + 1e-6; z += 0.2) for (const x of [W.x0 - 0.2, W.x0 - 0.4, W.x1 + 0.2, W.x1 + 0.4]) {
-        const g = ph.groundHeight(x, z, W.top + 1), d = Math.abs(W.top - g.y), q = g.solid?.tag === 'walk-deck' ? landing : ground;
-        q.n++;
-        if (d < q.gap) { q.gap = d; q.at = show({ x, y: g.y, z }); }
+      expect(capExitProblems(L, ph).filter((q) => walls.some((w) => q.includes(`${w.cap.id}`)))).toEqual([]);
+      // (asked from 1 m over the top, or anything a little higher than it would not be found; north of z 787.6 is the other wall)
+      for (const w of walls) {
+        const ground = { n: 0, gap: Infinity, at: '' }, landing = { n: 0, gap: Infinity, at: '' };
+        for (let z = w.z0 + 0.2; z < Math.min(w.z1, 787.6) + 1e-6; z += 0.2) for (const x of [w.x0 - 0.2, w.x0 - 0.4, w.x1 + 0.2, w.x1 + 0.4]) {
+          const g = ph.groundHeight(x, z, TOP + 1), d = Math.abs(TOP - g.y), q = g.solid?.tag === 'walk-deck' ? landing : ground;
+          q.n++;
+          if (d < q.gap) { q.gap = d; q.at = show({ x, y: g.y, z }); }
+        }
+        console.log(`BARBICAN WALL seed ${seed}, ${w.name}: nearest to its top in height: the ground ${ground.gap.toFixed(2)} m off, at ${ground.at} (${ground.n} places); the landing ${landing.n ? `${landing.gap.toFixed(2)} m off, at ${landing.at} (${landing.n} places)` : 'is not beside it'}`);
+        expect(ground.n, w.name).toBeGreaterThan(200);
+        if (w === first) expect(landing.n, w.name).toBeGreaterThan(10);
+        else expect(landing.n, w.name).toBe(0);
+        expect(Math.min(ground.gap, landing.gap), w.name).toBeGreaterThan(0.45);
       }
-      console.log(`BARBICAN WALL seed ${seed}: nearest to its top in height: the ground ${ground.gap.toFixed(2)} m off, at ${ground.at} (${ground.n} places); the landing ${landing.gap.toFixed(2)} m off, at ${landing.at} (${landing.n} places)`);
-      expect(ground.n).toBeGreaterThan(200);
-      expect(landing.n).toBeGreaterThan(10);
-      expect(Math.min(ground.gap, landing.gap)).toBeGreaterThan(0.45);
     }, T);
 
-    it('let go on it anywhere, still and moving, with every air move he has: no foothold, no rest, unhurt (`capDrops`); without the coping he stands there', () => {
-      // (on the landing beside it, at 70.5, he may stand; and on the landing's stair, from x 17 on, whose upper steps are as high as the coping:
-      //  so only what is within 1 m of the wall is meant)
-      const held = (q: { x: number; y: number }) => q.y > W.top - 0.4 && q.y < W.top + 0.3 && q.x > W.x0 - 1 && q.x < W.x1 + 1;
+    it('let go on them anywhere, still and moving, with every air move he has: no foothold, no rest, unhurt (`capDrops`); without the copings he stands there', () => {
       const run = (l: Level) => {
-        const sim = new Sim(shut(l)), from = { x: 5, y: 0, z: 775 };
-        from.y = sim.physics.groundHeight(from.x, from.z, W.top).y;
-        return capDrops(sim, realPlayer(sim).p, [cap.box], 17, held, { grid: 1, back: { from, ok: (q) => q.z < NORTH } });
+        const sim = new Sim(shut(l)), from = { x: 20, y: 0, z: 775 };
+        from.y = sim.physics.groundHeight(from.x, from.z, TOP).y;
+        return capDrops(sim, realPlayer(sim).p, walls.map((w) => w.cap.box), 17, (q) => q.y > TOP - 0.4, { grid: 1, back: { from, ok: (q) => q.z < NORTH } });
       };
       const r = run(L), c = run(bare);
-      console.log(`BARBICAN WALL seed ${seed}: ${r.drops} drops, ${r.touched} touch it, ${r.unplaced} without a clear start, ${r.footholds.length} footholds, ${r.rescued} put back; faults ${r.faults.length}: ${r.faults.slice(0, 3).join(' | ')}; without the coping ${c.footholds.length} footholds in ${c.drops}`);
-      expect(r.drops).toBeGreaterThan(100);
-      // (some arrivals over its north end meet the landing first)
+      console.log(`BARBICAN WALL seed ${seed}: ${r.drops} drops, ${r.touched} touch it, ${r.unplaced} without a clear start, ${r.footholds.length} footholds, ${r.rescued} put back; faults ${r.faults.length}: ${r.faults.slice(0, 3).join(' | ')}; without the copings ${c.footholds.length} footholds in ${c.drops}`);
+      for (const q of r.pieces) expect(q.drops, `x ${q.box.min.x}, z ${q.box.min.z}`).toBeGreaterThan(100);
+      // (some arrivals over an end meet the higher wall there first)
       expect(r.touched / r.drops).toBeGreaterThanOrEqual(0.85);
       expect(r.footholds).toEqual([]);
       expect(r.faults).toEqual([]);
-      expect(c.footholds.length).toBeGreaterThan(100);
-    }, T);
-
-    it('whoever slides off comes down before gate 1, on either side or on the landing', () => {
-      const sim = new Sim(shut(L)), { p } = realPlayer(sim), bad: string[] = [];
-      let west = 0, east = 0, landing = 0;
-      for (let z = W.z0 + 0.6; z < 787.2 + 1e-6; z += 0.5) for (const x of [W.x0 + 0.1, W.x0 + 0.4, W.x1 - 0.4, W.x1 - 0.1]) {
-        p.respawn({ x, y: W.top + 1.2, z }, sim.context(emptyInput(), FIXED_DT));
-        for (let k = 0; k < 600 && !below(p) && !onLanding(p); k++) sim.step(emptyInput(), FIXED_DT);
-        if (!(below(p) || onLanding(p)) || p.pos.z > NORTH) bad.push(`from (${x}, ${z.toFixed(1)}): ${show(p.pos)}`);
-        else if (onLanding(p)) landing++;
-        else if (p.pos.x < (W.x0 + W.x1) / 2) west++;
-        else east++;
+      for (const q of c.pieces) {
+        const n = c.footholds.filter((f) => f.at.x > q.box.min.x - R && f.at.x < q.box.max.x + R && f.at.z > q.box.min.z - R && f.at.z < q.box.max.z + R).length;
+        expect(n, `without its coping: x ${q.box.min.x}, z ${q.box.min.z}`).toBeGreaterThan(50);
       }
-      console.log(`BARBICAN WALL seed ${seed}: ${west} come down west of it, ${east} east of it, ${landing} on the landing`);
-      expect(bad).toEqual([]);
-      expect(Math.min(west, east)).toBeGreaterThan(20);
     }, T);
 
-    it('from the landing he is not caught: west over its edge, on foot and jumping, he is on the ground or back on the landing within 3 s', () => {
+    it('whoever slides off comes down before gate 1, on either side of each wall', () => {
+      const sim = new Sim(shut(L)), { p } = realPlayer(sim), bad: string[] = [], sides: { name: string; west: number; east: number }[] = [];
+      for (const w of walls) {
+        let west = 0, east = 0;
+        for (let z = w.z0 + 0.6; z < Math.min(w.z1 - 0.6, 787.2) + 1e-6; z += 0.5) for (const x of [w.x0 + 0.1, w.x0 + 0.4, w.x1 - 0.4, w.x1 - 0.1]) {
+          p.respawn({ x, y: TOP + 1.2, z }, sim.context(emptyInput(), FIXED_DT));
+          for (let k = 0; k < 600 && !below(p); k++) sim.step(emptyInput(), FIXED_DT);
+          if (!below(p) || p.pos.z > NORTH) bad.push(`from (${x}, ${z.toFixed(1)}): ${show(p.pos)}`);
+          else if (p.pos.x < (w.x0 + w.x1) / 2) west++;
+          else east++;
+        }
+        sides.push({ name: w.name, west, east });
+      }
+      console.log(`BARBICAN WALL seed ${seed}: they come down ${sides.map((q) => `${q.name}: ${q.west} west of it, ${q.east} east of it`).join('; ')}`);
+      expect(bad).toEqual([]);
+      expect(sides.length).toBe(4);
+      for (const q of sides) expect(Math.min(q.west, q.east), q.name).toBeGreaterThanOrEqual(10);
+    }, T);
+
+    it('from the landing he is not caught: west against the wall, 0.5 m higher, on foot and jumping onto it, he is on his feet under the coping within 3 s', () => {
       const sim = new Sim(shut(L)), { p } = realPlayer(sim), bad: string[] = [], line: string[] = [];
-      let freed = 0, longest = 0, longestAt = '';
+      const stops = capStops(sim, p), W = first;
+      let freed = 0, longest = 0, longestAt = '', touching = 0, tried = 0;
       sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') freed++; });
-      // [what, the tick he lets go of the stick, the chain]: on foot he holds on, or lets go (so he also stops on the very edge); jumping he holds on
+      // [what, the tick he lets go of the stick, the chain]: on foot he holds on, or lets go; jumping he holds on (that mostly carries him right over the
+      // coping), or lets go soon after the take-off, from the wall's foot and from 0.65 m before it: so he comes down on it
       const tries: [what: string, letGo: number, way: Chain][] = [
         ['on foot', Infinity, ON_FOOT],
         ...Array.from({ length: 24 }, (_, n): [string, number, Chain] => [`on foot for ${n + 6} ticks`, n + 6, ON_FOOT]),
         ...Array.from({ length: 24 }, (_, n): [string, number, Chain] => [`jump after ${n} ticks`, Infinity, [n, null, null, false, null]]),
+        ...Array.from({ length: 16 }, (_, n): [string, number, Chain] => [`jump from the wall's foot, let go after ${n + 2} ticks`, 20 + n + 2, [20, null, null, false, null]]),
+        ...Array.from({ length: 16 }, (_, n): [string, number, Chain] => [`jump at once, let go after ${2 * n + 2} ticks`, 2 * n + 2, [0, null, null, false, null]]),
       ];
       for (const z of [786.2, 786.8, 787.3]) {
-        let over = 0;
+        let higher = 0, onto = 0, across = 0;
         for (const [what, letGo, way] of tries) {
           p.respawn({ x: 15.5, y: DECK + 0.02, z }, sim.context(emptyInput(), FIXED_DT));
           for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
           const name = `z ${z}, ${what}`, freed0 = freed;
-          if (!onLanding(p)) { bad.push(`${name}: he does not stand on the landing: ${show(p.pos)}`); continue; }
-          // `left`: the tick his middle passes the edge; `down`: ticks from there until he is down, or stands on the landing for good (20 ticks on end:
-          // his feet are still on it when his middle passes its edge)
-          let left = -1, down = -1, stay = 0, beyond = false;
-          for (let k = 0; k < 300 && down < 0; k++) {
+          if (!below(p) || Math.abs(p.pos.y - DECK) > 0.1) { bad.push(`${name}: he does not stand on the landing: ${show(p.pos)}`); continue; }
+          tried++;
+          stops();
+          // `up`: the tick from which his feet have been higher than the landing + 0.2; -1 while he is down. He is watched for 5 s, or until he is
+          // down west of the wall; whoever is up just then until he is down
+          let up = -1, rose = false, touched = false, beyond = false, late = false;
+          for (let k = 0; k < 500 && (k < 300 || up >= 0) && !late; k++) {
             if (k < letGo) chainStep(sim, p, WEST, k, way);
             else sim.step(emptyInput(), FIXED_DT);
+            if (stops().includes(W.cap.box)) touched = true;
             if (p.pos.z > NORTH) beyond = true;
-            if (left < 0 && p.pos.x < W.x1) left = k;
-            if (left < 0) continue;
-            stay = onLanding(p) ? stay + 1 : 0;
-            if (below(p)) down = k - left;
-            else if (stay >= 20) down = k - left - 19;
+            if (up < 0 && p.pos.y > DECK + 0.2) { up = k; rose = true; }
+            if (up >= 0 && (k - up) * FIXED_DT > 3) late = true;
+            if (!below(p)) continue;
+            if (up >= 0 && k - up > longest) { longest = k - up; longestAt = name; }
+            up = -1;
+            if (p.pos.x < W.x0) break;
           }
+          // (caught in the middle of a step at the end: he lets go and settles)
+          for (let k = 0; k < 60 && !late && !below(p); k++) sim.step(emptyInput(), FIXED_DT);
+          if (rose) higher++;
+          if (touched) onto++;
+          if (p.pos.x < W.x0) across++;
           if (beyond) bad.push(`${name}: past the yard's wall, ${show(p.pos)}`);
           if (freed > freed0) bad.push(`${name}: the game had to free him, ${show(p.pos)}`);
-          if (left < 0) continue; // (he let go too soon: he never came over the edge)
-          over++;
-          if (down < 0 || down * FIXED_DT > 3) bad.push(`${name}: not down within 3 s, ${show(p.pos)}, ${p.body.mode}`);
-          else if (down > longest) { longest = down; longestAt = name; }
+          if (late) bad.push(`${name}: not down within 3 s, ${show(p.pos)}, ${p.body.mode}`);
+          else if (!below(p)) bad.push(`${name}: not on his feet under the coping at the end, ${show(p.pos)}, ${p.body.mode}`);
         }
-        line.push(`z ${z}: ${over} of ${tries.length} tries over the edge`);
-        if (over < 20) bad.push(`z ${z}: only ${over} tries came over the edge: the row tests too little`);
+        touching += onto;
+        line.push(`z ${z}: of ${tries.length} tries ${higher} higher than the landing, ${onto} touch the coping, ${across} end west of the wall`);
       }
-      console.log(`BARBICAN WALL seed ${seed}: from the landing ${line.join(', ')}; the longest until he is down ${(longest * FIXED_DT).toFixed(2)} s (${longestAt}); faults ${bad.length}: ${bad.slice(0, 4).join(' | ')}`);
+      console.log(`BARBICAN WALL seed ${seed}: from the landing ${line.join('; ')}; the longest until he is down ${(longest * FIXED_DT).toFixed(2)} s (${longestAt}); faults ${bad.length}: ${bad.slice(0, 4).join(' | ')}`);
       expect(bad).toEqual([]);
+      expect(tried).toBe(3 * tries.length);
+      expect(touching).toBeGreaterThanOrEqual(20);
     }, T);
 
-    it('nobody set down beside it is held: he comes to the ground and walks away along it', () => {
+    it('nobody set down beside any of the four is held: he comes to the ground and walks away along the wall', () => {
       const sim = new Sim(shut(L)), { p } = realPlayer(sim), ph = sim.physics, bad: string[] = [];
-      let tried = 0, skipped = 0, freed = 0, least = Infinity;
+      let freed = 0;
       sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') freed++; });
-      for (let z = 772; z < 787.4; z++) for (const x of [W.x0 - 0.5, W.x0 - 1.2, W.x1 + 0.5, W.x1 + 1.2]) {
-        // (the ground under his whole footprint, under the landing too: there he does not fit)
-        const y = Math.max(...[[0, 0], [R, R], [R, -R], [-R, R], [-R, -R]].map(([a, b]) => ph.groundHeight(x + a, z + b, W.top - 0.5).y));
-        if (!ph.isFree(box3(x - R, y + 0.02, z - R, x + R, y + 1.5 + 1.7, z + R))) { skipped++; continue; }
-        tried++;
-        const freed0 = freed, north = z < 775;
-        p.respawn({ x, y: y + 1.5, z }, sim.context(emptyInput(), FIXED_DT));
-        for (let k = 0; k < 180 && !p.body.grounded; k++) sim.step(emptyInput(), FIXED_DT);
-        if (!p.body.grounded) { bad.push(`from (${x}, ${z}): not on the ground after 3 s, ${show(p.pos)}`); continue; }
-        const z0 = p.pos.z, at = show(p.pos);
-        for (let k = 0; k < 60; k++) chainStep(sim, p, north ? 0 : Math.PI, k, ON_FOOT);
-        const got = north ? p.pos.z - z0 : z0 - p.pos.z;
-        least = Math.min(least, got);
-        if (got < 1.5 || freed > freed0) bad.push(`from ${at}: ${got.toFixed(2)} m ${north ? 'north' : 'south'} in 1 s${freed > freed0 ? ', the game had to free him' : ''}, ${show(p.pos)}`);
+      for (const w of walls) {
+        const bad0 = bad.length;
+        let tried = 0, skipped = 0, least = Infinity;
+        for (let z = w.z0 + 0.5; z < Math.min(w.z1, 787.4); z++) for (const x of [w.x0 - 0.5, w.x0 - 1.2, w.x1 + 0.5, w.x1 + 1.2]) {
+          // (the highest thing under his whole footprint, the landing too)
+          const y = Math.max(...[[0, 0], [R, R], [R, -R], [-R, R], [-R, -R]].map(([a, b]) => ph.groundHeight(x + a, z + b, TOP - 0.5).y));
+          if (!ph.isFree(box3(x - R, y + 0.02, z - R, x + R, y + 1.5 + 1.7, z + R))) { skipped++; continue; }
+          tried++;
+          const freed0 = freed, north = z < 775;
+          p.respawn({ x, y: y + 1.5, z }, sim.context(emptyInput(), FIXED_DT));
+          for (let k = 0; k < 180 && !p.body.grounded; k++) sim.step(emptyInput(), FIXED_DT);
+          if (!p.body.grounded) { bad.push(`from (${x}, ${z}): not on the ground after 3 s, ${show(p.pos)}`); continue; }
+          const z0 = p.pos.z, at = show(p.pos);
+          for (let k = 0; k < 60; k++) chainStep(sim, p, north ? 0 : Math.PI, k, ON_FOOT);
+          const got = north ? p.pos.z - z0 : z0 - p.pos.z;
+          least = Math.min(least, got);
+          if (got < 1.5 || freed > freed0) bad.push(`from ${at}: ${got.toFixed(2)} m ${north ? 'north' : 'south'} in 1 s${freed > freed0 ? ', the game had to free him' : ''}, ${show(p.pos)}`);
+        }
+        console.log(`BARBICAN WALL seed ${seed}, ${w.name}: set down beside it at ${tried} places (${skipped} skipped: he does not fit), ${bad.length - bad0} held; the shortest way in 1 s ${least.toFixed(2)} m`);
+        expect(tried, w.name).toBeGreaterThan(40);
       }
-      console.log(`BARBICAN WALL seed ${seed}: set down beside it at ${tried} places (${skipped} skipped: he does not fit), ${bad.length} held; the shortest way in 1 s ${least.toFixed(2)} m`);
-      expect(tried).toBeGreaterThan(40);
       expect(bad).toEqual([]);
     }, T);
 
-    it('he gets round it on foot by the side gate, both ways, 20 of 20', () => {
-      const sim = new Sim(shut(L)), { p } = realPlayer(sim), bad: string[] = [];
-      const there = [{ x: 9, z: 780 }, { x: 11, z: 770 }, { x: 17, z: 770 }, { x: 19, z: 776 }];
-      let runs = 0, longest = 0;
-      for (const [name, way] of [['eastward', there], ['westward', [...there].reverse()]] as const) for (let n = 0; n < 10; n++) {
-        // (ten starts round the first point, 0.15 to 0.6 m off it)
-        const off = 0.15 * (1 + (n % 4)), a = (n * 2 * Math.PI) / 10, from = { x: way[0].x + off * Math.sin(a), z: way[0].z + off * Math.cos(a) };
-        p.respawn({ ...from, y: sim.physics.groundHeight(from.x, from.z, W.top).y + 0.02 }, sim.context(emptyInput(), FIXED_DT));
-        for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
-        const r = driveRoute(sim, p, [from, ...way.slice(1)], { legTimeout: 10 });
-        runs++;
-        longest = Math.max(longest, r.steps);
-        if (r.failure !== null) bad.push(`${name} from (${from.x.toFixed(2)}, ${from.z.toFixed(2)}): ${r.failure}`);
+    it('he gets round the two northern ones on foot by the side gates, both ways, 20 of 20 each', () => {
+      const sim = new Sim(shut(L)), { p } = realPlayer(sim);
+      const ways: [which: string, there: { x: number; z: number }[]][] = [
+        ['the western one', [{ x: 9, z: 780 }, { x: 11, z: 770 }, { x: 17, z: 770 }, { x: 19, z: 776 }]],
+        ['the eastern one', [{ x: 33, z: 780 }, { x: 35.5, z: 770 }, { x: 40.5, z: 770 }, { x: 43, z: 776 }]],
+      ];
+      for (const [which, there] of ways) {
+        const bad: string[] = [];
+        let runs = 0, longest = 0;
+        for (const [name, way] of [['eastward', there], ['westward', [...there].reverse()]] as const) for (let n = 0; n < 10; n++) {
+          // (ten starts round the first point, 0.15 to 0.6 m off it)
+          const off = 0.15 * (1 + (n % 4)), a = (n * 2 * Math.PI) / 10, from = { x: way[0].x + off * Math.sin(a), z: way[0].z + off * Math.cos(a) };
+          p.respawn({ ...from, y: sim.physics.groundHeight(from.x, from.z, TOP).y + 0.02 }, sim.context(emptyInput(), FIXED_DT));
+          for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
+          const r = driveRoute(sim, p, [from, ...way.slice(1)], { legTimeout: 10 });
+          runs++;
+          longest = Math.max(longest, r.steps);
+          if (r.failure !== null) bad.push(`${name} from (${from.x.toFixed(2)}, ${from.z.toFixed(2)}): ${r.failure}`);
+        }
+        console.log(`BARBICAN WALL seed ${seed}: round ${which} on foot ${runs - bad.length} of ${runs}, the longest ${(longest * FIXED_DT).toFixed(1)} s${bad.length ? `; not: ${bad.slice(0, 4).join(' | ')}` : ''}`);
+        expect(runs, which).toBe(20);
+        expect(bad, which).toEqual([]);
       }
-      console.log(`BARBICAN WALL seed ${seed}: round it on foot ${runs - bad.length} of ${runs}, the longest ${(longest * FIXED_DT).toFixed(1)} s${bad.length ? `; not: ${bad.slice(0, 4).join(' | ')}` : ''}`);
-      expect(runs).toBe(20);
-      expect(bad).toEqual([]);
     }, T);
 
-    it('for information: a plain running jump straight across from 2.5 m beside it; nobody who jumps there ends past gate 1', () => {
+    it('for information: a plain running jump straight across the two northern ones from 2.5 m beside them; nobody who jumps there ends past gate 1', () => {
       const sim = new Sim(shut(L)), { p } = realPlayer(sim), beyond: string[] = [];
       let tries = 0;
-      for (const [name, x, yaw] of [['eastward', W.x0 - 2.5, EAST], ['westward', W.x1 + 2.5, WEST]] as const) {
+      for (const w of northern) for (const [name, x, yaw] of [['eastward', w.x0 - 2.5, EAST], ['westward', w.x1 + 2.5, WEST]] as const) {
         const line: string[] = [];
         let across = 0, n = 0;
         for (let z = 773; z <= 785; z += 2) {
-          const at = { x, y: sim.physics.groundHeight(x, z, W.top + 0.5).y, z }, way = yaw === EAST ? 1 : -1;
+          const at = { x, y: sim.physics.groundHeight(x, z, TOP + 0.5).y, z }, way = yaw === EAST ? 1 : -1;
           let over = 0;
           for (const run of [8, 14, 20, 26]) {
             p.respawn({ ...at, y: at.y + 0.02 }, sim.context(emptyInput(), FIXED_DT));
             for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
-            for (let k = 0; k < 150 && (way > 0 ? p.pos.x < W.x1 + 0.5 : p.pos.x > W.x0 - 0.5); k++) chainStep(sim, p, yaw, k, [run, null, null, false, null]);
+            for (let k = 0; k < 150 && (way > 0 ? p.pos.x < w.x1 + 0.5 : p.pos.x > w.x0 - 0.5); k++) chainStep(sim, p, yaw, k, [run, null, null, false, null]);
             for (let k = 0; k < 240 && !p.body.grounded; k++) sim.step(emptyInput(), FIXED_DT);
             n++;
-            if (p.body.grounded && (way > 0 ? p.pos.x > W.x1 : p.pos.x < W.x0)) over++;
-            if (p.pos.z > NORTH) beyond.push(`${name} from ${show(at)}, run-up of ${run} ticks: ${show(p.pos)}`);
+            if (p.body.grounded && (way > 0 ? p.pos.x > w.x1 : p.pos.x < w.x0)) over++;
+            if (p.pos.z > NORTH) beyond.push(`${w.name}, ${name} from ${show(at)}, run-up of ${run} ticks: ${show(p.pos)}`);
           }
           across += over;
           line.push(`${show(at)} ${over}/4`);
         }
         tries += n;
-        console.log(`BARBICAN WALL seed ${seed}: ${name} with a plain running jump ${across} of ${n} across: ${line.join(', ')}`);
+        console.log(`BARBICAN WALL seed ${seed}, ${w.name}: ${name} with a plain running jump ${across} of ${n} across: ${line.join(', ')}`);
       }
-      expect(tries).toBe(56);
+      expect(tries).toBe(112);
       expect(beyond).toEqual([]);
     }, T);
   });

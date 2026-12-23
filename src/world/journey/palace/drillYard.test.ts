@@ -7,7 +7,7 @@ import { buildJourney } from '../../ascent/journey';
 import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { DRILL_YARD } from './drillYard';
-import { BARBICAN_WALL, LOW_WALL } from './copings';
+import { LOW_WALL, onBarbican } from './copings';
 import { LADDER, PALACE_BY } from './kit';
 import { arrivalList, barrierTop } from './stage.testkit';
 
@@ -25,9 +25,9 @@ describe('the drill yard (I-1 (i))', () => {
       const lowWallHere = L.solids.filter((s) => (['x', 'z'] as const).every((a) => Math.abs(s.box.min[a] - LOW_WALL[`${a}0`]) < 0.05 && Math.abs(s.box.max[a] - LOW_WALL[`${a}1`]) < 0.05) && s.box.max.y < LOW_WALL.top + 0.05);
       expect(lowWallHere.length, 'the low wall and its coping').toBe(2);
       for (const s of lowWallHere) ours.delete(s.id);
-      // (nor is the barbican's west wall, 70 high, before gate 1: `barbicanWall.test.ts`)
-      const W0 = BARBICAN_WALL, barbican = L.solids.filter((s) => (['x', 'z'] as const).every((a) => Math.abs(s.box.min[a] - W0[`${a}0`]) < 0.05 && Math.abs(s.box.max[a] - W0[`${a}1`]) < 0.05) && s.box.max.y < W0.top + 0.05);
-      expect(barbican.length, 'the barbican wall and its coping').toBe(2);
+      // (nor are the barbican's four side walls, 70 high, before gate 1: `barbicanWall.test.ts`)
+      const barbican = L.solids.filter(onBarbican);
+      expect(barbican.length, 'the barbican walls and their copings').toBe(8);
       for (const s of barbican) ours.delete(s.id);
       const mine = L.solids.filter((s) => ours.has(s.id));
       expect(mine.length).toBeGreaterThan(40);
@@ -48,12 +48,24 @@ describe('the drill yard (I-1 (i))', () => {
       // of a deck more than 30 m along it from one
       const decks = mine.filter((s) => s.tag === 'walk-deck' && inYard(s));
       const flights = mine.filter((s) => s.tag === 'walk-stair' || s.tag === 'rubble');
+      // (decks at one height whose faces touch along 1.5 m or more are ONE deck: W1's west run is laid in three pieces round the well behind its door)
+      const joined = (a: Solid, b: Solid) => {
+        const ox = Math.min(a.box.max.x, b.box.max.x) - Math.max(a.box.min.x, b.box.min.x), oz = Math.min(a.box.max.z, b.box.max.z) - Math.max(a.box.min.z, b.box.min.z);
+        return Math.abs(a.box.max.y - b.box.max.y) < 0.01 && ((Math.abs(ox) < 0.01 && oz >= 1.5 - E) || (Math.abs(oz) < 0.01 && ox >= 1.5 - E));
+      };
+      const groups: Solid[][] = [];
       for (const d of decks) {
-        const meet = flights.filter((f) => Math.abs(f.box.max.y - d.box.max.y) < 0.01 && Math.min(f.box.max.x, d.box.max.x) - Math.max(f.box.min.x, d.box.min.x) >= 2.5 - E && (Math.abs(f.box.min.z - d.box.max.z) < 0.01 || Math.abs(f.box.max.z - d.box.min.z) < 0.01));
-        expect(meet.length, `deck #${d.id} has a way up`).toBeGreaterThan(0);
-        const xs = meet.map((f) => (f.box.min.x + f.box.max.x) / 2);
-        const far = Math.max(d.box.max.x - Math.max(...xs), Math.min(...xs) - d.box.min.x);
-        if (d.box.max.x - d.box.min.x > 30) expect(far, `deck #${d.id}: the farthest point from a way up`).toBeLessThanOrEqual(30);
+        const mates = groups.filter((g) => g.some((q) => joined(q, d)));
+        for (const g of mates) groups.splice(groups.indexOf(g), 1);
+        groups.push([...mates.flat(), d]);
+      }
+      for (const g of groups) {
+        const name = `deck ${g.map((d) => `#${d.id}`).join(' + ')}`;
+        const meet = flights.filter((f) => g.some((d) => Math.abs(f.box.max.y - d.box.max.y) < 0.01 && Math.min(f.box.max.x, d.box.max.x) - Math.max(f.box.min.x, d.box.min.x) >= 2.5 - E && (Math.abs(f.box.min.z - d.box.max.z) < 0.01 || Math.abs(f.box.max.z - d.box.min.z) < 0.01)));
+        expect(meet.length, `${name} has a way up`).toBeGreaterThan(0);
+        const xs = meet.map((f) => (f.box.min.x + f.box.max.x) / 2), x0 = Math.min(...g.map((d) => d.box.min.x)), x1 = Math.max(...g.map((d) => d.box.max.x));
+        const far = Math.max(x1 - Math.max(...xs), Math.min(...xs) - x0);
+        if (x1 - x0 > 30) expect(far, `${name}: the farthest point from a way up`).toBeLessThanOrEqual(30);
       }
       // the risers: each flight's steps rise ≤ 0.3 m, the first from the ground
       const byTag = new Map<string, Solid[]>();
@@ -75,11 +87,11 @@ describe('the drill yard (I-1 (i))', () => {
       const tall = (s: Solid) => s.box.max.y - support(s) > 1.2 + E;
       const inside = (x: number, y: number, z: number, not: Solid[]) => L.solids.some((c) => !not.includes(c) && x >= c.box.min.x - E && x <= c.box.max.x + E && z >= c.box.min.z - E && z <= c.box.max.z + E && y >= c.box.min.y - E && y <= c.box.max.y + E);
       /** the gap between a and b's facing faces, sampled across its middle, along the faces' overlap and up their common height */
-      const gapPoints = (a: Solid, b: Solid, alongX: boolean, ys: number[]) => {
+      const gapPoints = (a: Solid, b: Solid, alongX: boolean, ys: number[], ts: number[] = [0.15, 0.5, 0.85]) => {
         const [g0, g1] = alongX ? [Math.min(a.box.max.z, b.box.max.z), Math.max(a.box.min.z, b.box.min.z)] : [Math.min(a.box.max.x, b.box.max.x), Math.max(a.box.min.x, b.box.min.x)];
         const [o0, o1] = alongX ? [Math.max(a.box.min.x, b.box.min.x), Math.min(a.box.max.x, b.box.max.x)] : [Math.max(a.box.min.z, b.box.min.z), Math.min(a.box.max.z, b.box.max.z)];
         const pts: [number, number, number][] = [];
-        for (const t of [0.15, 0.5, 0.85]) for (const y of ys) { const m = (g0 + g1) / 2, o = o0 + (o1 - o0) * t; pts.push(alongX ? [o, y, m] : [m, y, o]); }
+        for (const t of ts) for (const y of ys) { const m = (g0 + g1) / 2, o = o0 + (o1 - o0) * t; pts.push(alongX ? [o, y, m] : [m, y, o]); }
         return pts;
       };
       /** filled: another solid stands in the whole gap (a pier, a post, a run between two pieces) */
@@ -94,6 +106,13 @@ describe('the drill yard (I-1 (i))', () => {
         const top = Math.min(a.box.max.y, b.box.max.y);
         return gapPoints(a, b, alongX, [top - 0.05]).every(([x, , z]) => L.solids.some((c) => c !== a && c !== b && c.box.min.y <= top && x >= c.box.min.x - E && x <= c.box.max.x + E && z >= c.box.min.z - E && z <= c.box.max.z + E && c.box.max.y >= top - 0.1));
       };
+      /** shallow: other solids fill the gap to within 1.2 m of the lower top all along it, every 0.2 m (the well behind gate 11: 2 m wide, at most 1 m deep) */
+      const shallow = (a: Solid, b: Solid, alongX: boolean, along: number) => {
+        const lo = Math.max(support(a), support(b)) + 0.1, hi = Math.min(a.box.max.y, b.box.max.y) - 1.2, n = Math.ceil(along / 0.2);
+        const ys = [hi];
+        for (let y = lo; y < hi; y += 0.5) ys.push(y);
+        return gapPoints(a, b, alongX, ys, Array.from({ length: n }, (_, i) => (i + 0.5) / n)).every(([x, y, z]) => inside(x, y, z, [a, b]));
+      };
       const slots: string[] = [];
       const near = L.solids.filter((s) => s.box.max.x > yard.x0 - 25 && s.box.min.x < yard.x1 + 5 && s.box.max.z > yard.z0 - 10 && s.box.min.z < yard.z1 + 8);
       for (const a of mine) {
@@ -107,6 +126,7 @@ describe('the drill yard (I-1 (i))', () => {
           for (const [o, gp, alongX] of [[ox, gz, true], [oz, gx, false]] as [number, number, boolean][]) {
             if (o <= 0.3 || gp <= 0 || filled(a, b, alongX)) continue;
             if (gp > 1.4 && capped(a, b, alongX)) continue;
+            if (gp >= 0.5 && gp <= 3.5 && shallow(a, b, alongX, o)) continue;
             if (gp >= 0.5 && gp <= 1.4) slots.push(`#${a.id} ${a.tag} — #${b.id} ${b.tag}: a ${gp.toFixed(2)} m slot over ${o.toFixed(2)} m`);
             // (a chimney: two faces 1.4–3.5 m apart, each over 3 m above what it stands on)
             else if (gp > 1.4 && gp <= 3.5 && a.box.max.y - support(a) > 3 && b.box.max.y - support(b) > 3) slots.push(`#${a.id} ${a.tag} — #${b.id} ${b.tag}: a ${gp.toFixed(2)} m chimney over ${o.toFixed(2)} m`);

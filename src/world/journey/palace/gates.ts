@@ -7,8 +7,8 @@
 // lintel's depth, and it spans that slice from jamb face to jamb face and from the lowest floor under it to the lintel's underside.
 // So a wall moved by a later stage moves its bar with it, and nothing stands open at the sides, the sill or the head.
 //
-// EACH COURT is its space's floor band in the graph, carried to (or ended at) the approach face of its main gate's bar, and cut 0.1 m below the lowest wall-walk deck standing in its footprint (the gate
-// box's band reaches 71.0, over the landing of W1's stair at 70.5).
+// EACH COURT is its space's floor band in the graph, carried to (or ended at) the approach face of its main gate's bar, and cut 0.1 m below the lowest wall-walk deck standing in its footprint, never lower than
+// under the walks' own height (the gate box's band reaches 71.0; the landing before W1's door, 1 m under the walk, is a part of that court).
 import type { BarredGate, Level, Solid } from '../../../core/contract';
 import type { Box3 } from '../../../core/math';
 import { box3 } from '../../../core/math';
@@ -16,7 +16,7 @@ import { PhysicsWorld } from '../../../core/physics';
 import { DRILL_YARD } from './drillYard';
 import { GARDEN } from './garden';
 import { fortGraph, type FortGraph, type FortLink } from './graph';
-import { gateStands } from './kit';
+import { gateStands, LADDER } from './kit';
 
 type Axis = 'x' | 'z';
 
@@ -130,7 +130,7 @@ export function courtBox(level: Level, space: Box3): Box3 {
   let top = space.max.y;
   for (const s of level.solids) {
     if (s.tag !== 'walk-deck' || s.box.max.y <= space.min.y || s.box.max.y > top) continue;
-    if (overlap(s.box.min.x, s.box.max.x, space.min.x, space.max.x) > EPS && overlap(s.box.min.z, s.box.max.z, space.min.z, space.max.z) > EPS) top = s.box.max.y - 0.1;
+    if (overlap(s.box.min.x, s.box.max.x, space.min.x, space.max.x) > EPS && overlap(s.box.min.z, s.box.max.z, space.min.z, space.max.z) > EPS) top = Math.min(top, Math.max(s.box.max.y, LADDER.deck) - 0.1);
   }
   return box3(space.min.x, space.min.y, space.min.z, space.max.x, top, space.max.z);
 }

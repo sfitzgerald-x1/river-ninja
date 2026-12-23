@@ -12,7 +12,7 @@ import type { LegStructures } from '../types';
 import { PALACE_BY, PalaceBuilder } from './kit';
 import { pagodaRoofs } from '../../slideTop';
 import { buildArrowWalk } from './arrowWalk';
-import { buildDrillYard } from './drillYard';
+import { buildDrillYard, closeW1Well } from './drillYard';
 import { buildGarden, landMoatStair } from './garden';
 import { buildWestWing, partitionStair } from './westWing';
 import { breakTorii, buildForecourt, splinterTorii } from './forecourt';
@@ -20,7 +20,7 @@ import { placeGates } from './gates';
 import { placeGarrison } from './garrison';
 import { placeShrines } from './shrines';
 import { fortressCap } from '../../fortressCap';
-import { capGate1, closeHallRoof, copeBarbicanWall, copeLowWall, copeWalls, returnFromPocket } from './copings';
+import { capGate1, closeHallRoof, copeBarbicanWalls, copeLowWall, copeWalls, returnFromPocket } from './copings';
 import { returnFromHillside } from './hillsideReturn';
 import { closeGorgeCorner, fillGorge } from './gorgeFill';
 
@@ -155,7 +155,7 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
   clearK9Rocks(level);
   if (PALACE_STAGES.pagoda) flagPagoda(level);
   if (PALACE_STAGES.drillYard) {
-    buildDrillYard(level);
+    buildDrillYard(level, PALACE_STAGES.lowLanding);
     if (PALACE_STAGES.arrowWalk) buildArrowWalk(level);
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden) buildGarden(level);
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing) buildWestWing(level);
@@ -169,6 +169,7 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.shrines) placeShrines(level);
     if (PALACE_STAGES.westWing && PALACE_STAGES.forecourt && PALACE_STAGES.torii) breakTorii(level);
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden) landMoatStair(level);
+    if (PALACE_STAGES.lowLanding) closeW1Well(level);
     // (last of all: no built id moves, and every wall stands as it will)
     if (PALACE_STAGES.copings) copeWalls(level);
     if (PALACE_STAGES.copings && PALACE_STAGES.hallRoof && PALACE_STAGES.westWing && PALACE_STAGES.forecourt) {
@@ -180,12 +181,12 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.gorgeFill) fillGorge(level); // (after every other solid: no built id moves)
     if (PALACE_STAGES.outerWall) fortressCap(level, stretch);
     if (PALACE_STAGES.gorgeFill) closeGorgeCorner(level); // (after the outer wall: no id moves)
-    if (PALACE_STAGES.copings && PALACE_STAGES.lowWall) copeLowWall(level); // (this one and the next are the last solids: no id moves)
-    if (PALACE_STAGES.copings && PALACE_STAGES.barbicanWall) copeBarbicanWall(level);
+    if (PALACE_STAGES.copings && PALACE_STAGES.lowWall) copeLowWall(level); // (this one's and the next one's are the last solids: no id moves)
+    if (PALACE_STAGES.copings && PALACE_STAGES.barbicanWall) copeBarbicanWalls(level);
     // (outside the west walls: the ground there gives him back; its boxes begin at the walls' outer faces)
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.hillside) returnFromHillside(level);
   }
 };
 
 /** The I-1 stages built (tests switch a stage off to compare). */
-export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true, pagoda: true, gates: true, garrison: true, shrines: true, copings: true, torii: true, hallRoof: true, hillside: true, gate1Tops: true, gorgeFill: true, outerWall: true, lowWall: true, barbicanWall: true };
+export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true, pagoda: true, gates: true, garrison: true, shrines: true, copings: true, torii: true, hallRoof: true, hillside: true, gate1Tops: true, gorgeFill: true, outerWall: true, lowWall: true, barbicanWall: true, lowLanding: true };

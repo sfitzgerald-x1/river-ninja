@@ -68,18 +68,21 @@ export function copeLowWall(level: Level): void {
   if (w) cope(level, [w]);
 }
 
-// THE BARBICAN's WEST WALL, NORTH PIECE (the Mechanics Lead, 2026-12-23): its top, 70, runs up to the drill yard's south wall (80), and from there
-// the real player's feet came within 3.2 m of that wall's top, the best take-off left before gate 1. So it sheds him too, by the same cut; the landing
-// before gate 11's door beside it (70.5) stays his to stand on. Round it he walks by the side gate (z 768.5 to 771.5). Built last of all, so no id
-// moves; `barbicanWall.test.ts`.
-export const BARBICAN_WALL = { x0: 13.5, x1: 14.5, z0: 771.5, z1: 788.6, top: 70 };
-export function barbicanWall(level: Level): Solid | undefined {
-  const W = BARBICAN_WALL, near = (a: number, b: number) => Math.abs(a - b) < 0.05;
-  return level.solids.find((s) => s.tag === 'barbican-wall' && !s.slideTop && near(s.box.min.x, W.x0) && near(s.box.max.x, W.x1) && near(s.box.min.z, W.z0) && near(s.box.max.z, W.z1) && near(s.box.max.y, W.top));
+// THE BARBICAN's FOUR SIDE WALLS (the Mechanics Lead, 2026-12-23): THE RULE: a wall that closes something shut stands 9.9 m or more over every place he
+// can stand on outside within a flight of it (from any footing his feet rise 6.4 m at most, and 3.5 m is the bar). The drill yard's south wall ends at
+// 79.7; these four, two of which run right up to it, end at 70: 0.2 m too high to stand on. So they shed him too, by the same cut. Round them he
+// walks by the side gates (z 768.5 to 771.5). Built last of all, so no id moves; `barbicanWall.test.ts`.
+export const BARBICAN_WALLS = { xs: [[13.5, 14.5], [37.5, 38.5]], zs: [[752, 768.5], [771.5, 788.6]], top: 70 } as const;
+/** is this one of the four, whole or cut (its coping has the same plan) */
+export function onBarbican(s: Solid): boolean {
+  const W = BARBICAN_WALLS, near = (a: number, b: number) => Math.abs(a - b) < 0.05;
+  return s.box.max.y < W.top + 0.05 && W.xs.some(([a, b]) => near(s.box.min.x, a) && near(s.box.max.x, b)) && W.zs.some(([a, b]) => near(s.box.min.z, a) && near(s.box.max.z, b));
 }
-export function copeBarbicanWall(level: Level): void {
-  const w = barbicanWall(level);
-  if (w) cope(level, [w]);
+export function barbicanWalls(level: Level): Solid[] {
+  return level.solids.filter((s) => s.tag === 'barbican-wall' && !s.slideTop && Math.abs(s.box.max.y - BARBICAN_WALLS.top) < 0.05 && onBarbican(s));
+}
+export function copeBarbicanWalls(level: Level): void {
+  cope(level, barbicanWalls(level));
 }
 
 // GATE 1's TOP (the lead, f45be53b; the palace owner's yes): the sanmon's lintel, wall end to wall end, and its four round posts end in a slide-off
