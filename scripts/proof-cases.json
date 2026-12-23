@@ -1,4 +1,54 @@
 {
+  "nightlySeedRepeats": {
+    "src/mechanics/enemies/battleLevels.test.ts": {
+      "the journey's battles > seed 1: nothing is wrong with them": [2, 3]
+    },
+    "src/mechanics/player/vineMap.test.ts": {
+      "every vine takes hold of a runner > seed 1": [2, 3]
+    },
+    "src/render/world/firstBridge.test.ts": {
+      "aligns both rails and all four lanterns in built and prebuilt Journey seed 1": [2, 3]
+    },
+    "src/world/ascent/arena4.test.ts": {
+      "nothing on main is renumbered > seed 1: main's solids with their ids, then the four braziers, then her gatehouse": [2, 3]
+    },
+    "src/world/ascent/journey.test.ts": {
+      "the thin journey (preview) > seed 1: every leg's own debug start survives the assembly (`?at=` on the journey)": [2, 3]
+    },
+    "src/world/ascent/journeyA3.test.ts": {
+      "the journey, HEAD 2: the Ronin's court live > seed 1: layout 2's five pieces (eleven solids, no beam), exactly as measured, appended after every other solid, every one a deck of his": [2, 3]
+    },
+    "src/world/ascent/opening.test.ts": {
+      "cut 1A: the opening stretch (spawn → the first fort) > seed 1: every structure is complete and belongs to a declared site (0 site-less solids)": [2, 3]
+    },
+    "src/world/empressRims.test.ts": {
+      "the Empress's rims > journey seed 1: behind her court the rock stands at 50": [2, 3]
+    },
+    "src/world/journey/gatekeepers.test.ts": {
+      "the gatekeepers' yard, seed 1 > the floor is clear, level and in the sun: a blade 1.2 m up catches the light everywhere on it": [2, 3]
+    },
+    "src/world/journey/stables.test.ts": {
+      "the stables, seed 1 > no reeds stand in the yard, and no growth hides a player where none is drawn": [2, 3],
+      "the stables, seed 1 > only what the step records has changed; removed ids stay unused": [2, 3],
+      "the stables, seed 1 > the cover beside the trail: no place to stand, and a crouching player behind it is hidden from the enemy it is for": [2, 3],
+      "the stables, seed 1 > the finished rock face keeps clear of the houses: level ground 1.4 m round each roof": [2, 3],
+      "the stables, seed 1 > the houses: three gone, two kept under new names, the shed whole and on level ground": [2, 3],
+      "the stables, seed 1 > the names the player sees": [2, 3]
+    },
+    "src/world/palaceSlope.test.ts": {
+      "the hillside outside the palace's west walls > seed 1": [2, 3]
+    },
+    "src/world/rocks.test.ts": {
+      "natural rock is not a box > the ascent preview, seed 1: every rock is round or a buried parkour face": [2, 3]
+    },
+    "src/world/roninLedge.test.ts": {
+      "the Hollow Ronin's reference fights are identical with the ledge closed > seed 1": [2, 3],
+      "the places the reach pins gained: he rests there as before, and gets nowhere new from them > seed 1": [2, 3]
+    },
+    "src/world/water.test.ts": {
+      "the water data rule > the ascent preview, seed 1: every record passes; one Fall record per fall": [2, 3]
+    }
+  },
   "required": {
     "src/world/journey/palace/fullWalk.test.ts": [
       "the palace, from the gate box to inside the Shogun’s doors > the way itself: nobody posted and every gate lifted, the real player walks it end to end",
@@ -453,6 +503,11 @@
       "her seal box: every standable place inside it is her floor, a wall top or a plinth top > the journey, seed 1",
       "her seal box: every standable place inside it is her floor, a wall top or a plinth top > the journey: her north-east corner has NO WEDGE (a body placed at the old wedge comes to rest on her floor, her walls down and up)"
     ],
+    "src/world/ascent/firstRails.test.ts": [
+      "the first bridge's rails > seed 1: no rail hangs over open air, and he is not put back from beside the deck",
+      "the first bridge's rails > seed 2: no rail hangs over open air, and he is not put back from beside the deck",
+      "the first bridge's rails > seed 3: no rail hangs over open air, and he is not put back from beside the deck"
+    ],
     "src/world/ascent/gateLeaves.test.ts": [
       "the arena gates' leaves > seed 1: two leaves per gate, shut = Fort.gate, the sweep on the arena side and clear",
       "the arena gates' leaves > the rule bites: a leaf swinging out of the arena, a crate in a sweep, a gate box wider than its leaves, no closing time"
@@ -720,6 +775,52 @@
       "no way out of a fight > without Phase: 36 tries of 20 s, never on the far side of a shut barrier",
       "no way out of a fight > STAGED, with Phase: shut on him in the middle of it, 36 tries of 20 s, he stays on the side his middle was on",
       "no way out of a fight > STAGED, without Phase: shut on him in the middle of it, 36 tries of 20 s, he stays on the side his middle was on"
+    ],
+    "src/world/journey/gatekeepers.test.ts": [
+      "the gatekeepers' yard, seed 1 > the finished level has all of them or none: the four in their court, the shut gate, the ink cache; the roofs shed him either way",
+      "the gatekeepers' yard, seed 1 > the leaves fill the gate: face to face with its posts over their whole depth, up to the lintel, let into the floor",
+      "the gatekeepers' yard, seed 1 > nothing he can stand on comes within 8.2 m of the wall's top, out to 55 m",
+      "the gatekeepers' yard, seed 1 > the yard leads nowhere, the four on: no wall top and no top of the rock face within Phase of a roof",
+      "the gatekeepers' yard, seed 1 > the yard leads nowhere, the four off: no wall top and no top of the rock face within Phase of a roof",
+      "the gatekeepers' yard, seed 1 > the crest stands 9.5 m over every place he can stand in the stables, the four on (the lead's reach rules)",
+      "the gatekeepers' yard, seed 1 > the crest stands 9.5 m over every place he can stand in the stables, the four off (the lead's reach rules)",
+      "the gatekeepers' yard, seed 1 > no roof of the yard holds him: put down anywhere on one he is on the ground within 4 s",
+      "the gatekeepers' yard, seed 2 > the finished level has all of them or none: the four in their court, the shut gate, the ink cache; the roofs shed him either way",
+      "the gatekeepers' yard, seed 2 > the leaves fill the gate: face to face with its posts over their whole depth, up to the lintel, let into the floor",
+      "the gatekeepers' yard, seed 2 > nothing he can stand on comes within 8.2 m of the wall's top, out to 55 m",
+      "the gatekeepers' yard, seed 2 > the yard leads nowhere, the four on: no wall top and no top of the rock face within Phase of a roof",
+      "the gatekeepers' yard, seed 2 > the yard leads nowhere, the four off: no wall top and no top of the rock face within Phase of a roof",
+      "the gatekeepers' yard, seed 2 > the crest stands 9.5 m over every place he can stand in the stables, the four on (the lead's reach rules)",
+      "the gatekeepers' yard, seed 2 > the crest stands 9.5 m over every place he can stand in the stables, the four off (the lead's reach rules)",
+      "the gatekeepers' yard, seed 2 > no roof of the yard holds him: put down anywhere on one he is on the ground within 4 s",
+      "the gatekeepers' yard, seed 3 > the finished level has all of them or none: the four in their court, the shut gate, the ink cache; the roofs shed him either way",
+      "the gatekeepers' yard, seed 3 > the leaves fill the gate: face to face with its posts over their whole depth, up to the lintel, let into the floor",
+      "the gatekeepers' yard, seed 3 > nothing he can stand on comes within 8.2 m of the wall's top, out to 55 m",
+      "the gatekeepers' yard, seed 3 > the yard leads nowhere, the four on: no wall top and no top of the rock face within Phase of a roof",
+      "the gatekeepers' yard, seed 3 > the yard leads nowhere, the four off: no wall top and no top of the rock face within Phase of a roof",
+      "the gatekeepers' yard, seed 3 > the crest stands 9.5 m over every place he can stand in the stables, the four on (the lead's reach rules)",
+      "the gatekeepers' yard, seed 3 > the crest stands 9.5 m over every place he can stand in the stables, the four off (the lead's reach rules)",
+      "the gatekeepers' yard, seed 3 > no roof of the yard holds him: put down anywhere on one he is on the ground within 4 s"
+    ],
+    "src/world/journey/stables.test.ts": [
+      "the stables, seed 1 > no roof, fence or cart brings the fortress wall's top within his reach",
+      "the stables, seed 1 > nothing of ours stands in the rock face's strip, or leaves a gap that holds a body",
+      "the stables, seed 1 > whoever runs or sprints up the road past the Stables shrine arms it, without a step aside",
+      "the stables, seed 1 > the real player walks from the torii to the gate, round the yard, and into the paddock and out",
+      "the stables, seed 2 > no roof, fence or cart brings the fortress wall's top within his reach",
+      "the stables, seed 2 > nothing of ours stands in the rock face's strip, or leaves a gap that holds a body",
+      "the stables, seed 2 > whoever runs or sprints up the road past the Stables shrine arms it, without a step aside",
+      "the stables, seed 2 > the real player walks from the torii to the gate, round the yard, and into the paddock and out",
+      "the stables, seed 3 > no roof, fence or cart brings the fortress wall's top within his reach",
+      "the stables, seed 3 > nothing of ours stands in the rock face's strip, or leaves a gap that holds a body",
+      "the stables, seed 3 > whoever runs or sprints up the road past the Stables shrine arms it, without a step aside",
+      "the stables, seed 3 > the real player walks from the torii to the gate, round the yard, and into the paddock and out"
+    ],
+    "src/world/northLift.reach.test.ts": [
+      "the new valley: no way past the cliff but the climb > seed 1"
+    ],
+    "src/world/journey/stablesWallEnds.test.ts": [
+      "the fortress wall has no way round it > seed 1: gate 20 shut, nobody gets behind the wall or onto the hills beside its ends"
     ]
   },
   "optional": {
@@ -737,6 +838,14 @@
       "the Shogun on the palace level > decent, all three powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests.",
       "the Shogun on the palace level > skilled, no powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests.",
       "the Shogun on the palace level > skilled, all three powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests."
+    },
+    "src/world/journey/stables.test.ts": {
+      "the stables, seed 1 > the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
+      "the stables, seed 1 > the archer switched off: he is gone and nothing else has changed": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
+      "the stables, seed 2 > the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
+      "the stables, seed 2 > the archer switched off: he is gone and nothing else has changed": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
+      "the stables, seed 3 > the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
+      "the stables, seed 3 > the archer switched off: he is gone and nothing else has changed": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him."
     }
   },
   "longSearch": {

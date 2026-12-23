@@ -67,7 +67,7 @@ it('keeps the shut Shogun gate opaque behind him and releases once on a slow orb
   const fort=level.forts.find(f=>f.gate && Math.abs(f.gate.max.z-936)<1)!;
   const sight=new Sight(),lens=new T.PerspectiveCamera(),dt=1/60;
   const door=new SwingGate(fort.gate!,fort,new T.MeshBasicMaterial({side:T.DoubleSide}),sight);
-  const actor={kind:'player',height:1.8,pos:{x:-2,y:78,z:936.45}} as CharacterView;
+  const actor={kind:'player',height:1.8,pos:{x:-2,y:fort.gate!.min.y,z:fort.gate!.max.z+.45}} as CharacterView;
   door.closed=true;
   cam.snap(actor.pos,Math.PI);
   const screens=[fort.gate!];
