@@ -17,7 +17,10 @@ import { FOREST_LOOP_ON } from '../relief';
 import { FOREST_PURSUIT_PATH, LEG4 } from './leg4';
 import { longForm } from './mode';
 import { FOREST_HUNT_ON } from './forestHunt';
+import { FOREST_BROOK_OF } from '../forestBrook';
 import { FOREST_GROUND_ON } from '../forestGround';
+import { STRETCH_OF } from '../stretch';
+import { YARD_GROVE_BY } from './yardGrove';
 // (the old forest loop's own checks: run with the hunters' forest OFF — the loop as built, before the forest replaces it —
 // and with the terrain coder's forest ground OFF too: that ground is the forest's, never the loop's (its west foot rises over
 // the loop's shelf groves; with the forest on, the forest retires them))
@@ -398,20 +401,46 @@ describe('the no-drop rule\'s waivers cannot be borrowed (Sol\'s round 2 on #416
 
 describe('every forest-loop height is grounded on the FINAL terrain (Sol\'s round 2 on #424: the run gap\'s crease fix)', () => {
   // (the placement search reads the ground before the crease fix to CHOOSE its spots; every emitted Y — canes, posts, triggers —
-  // stands on the final ground, ±1 cm, on seeds 1–3)
+  // stands on the final ground, ±1 cm, on seeds 1–3. Measured on what STANDS on the level: later steps — the open brook — take canes
+  // away with the ground they move, and the loop's plan still lists them. Each one missing is on the stretch's list of what was removed.)
   for (const seed of [1, 2, 3])
     it(`seed ${seed}: every loop decor item, post and trigger at the final ground's height (±1 cm)`, { timeout: 600000 }, () => {
       const L = buildJourney(seed);
       const { loop } = loopParts(L);
       const hf = new Heightfield(L.terrain);
       const off: string[] = [];
-      for (const d of loop.decor) if (Math.abs(d.pos.y - hf.height(d.pos.x, d.pos.z)) > 0.01) off.push(`${d.kind} (${d.pos.x}, ${d.pos.z}) at ${d.pos.y} — ground ${hf.height(d.pos.x, d.pos.z).toFixed(3)}`);
+      // (the ground before the brook: it leaves a cane standing where it moved the ground by 2 cm at most)
+      const heights = Array.from(L.terrain.heights);
+      for (const e of FOREST_BROOK_OF.get(L)?.edited ?? []) heights[e.i] = e.was;
+      const before = new Heightfield({ ...L.terrain, heights });
+      const byId = new Map(L.decor.map((d) => [d.id, d]));
+      const removed = new Map((STRETCH_OF.get(L)?.replaced ?? []).filter((q) => q.kind === 'decor' && q.removed).map((q) => [q.id, q.by]));
+      const taken: Record<string, number> = {};
+      loop.decor.forEach((d, i) => {
+        const id = loop.applied!.decor[0] + i;
+        const stands = byId.get(id);
+        const by = removed.get(id);
+        const name = `${d.kind} #${id} (${d.pos.x}, ${d.pos.z})`;
+        if (!stands) {
+          if (by) taken[by] = (taken[by] ?? 0) + 1;
+          else off.push(`${name} is not on the level, and no step says it removed it`);
+          return;
+        }
+        const { x, y, z } = stands.pos;
+        const ground = hf.height(x, z);
+        const was = before.height(x, z);
+        if (stands.kind !== d.kind || Math.hypot(x - d.pos.x, z - d.pos.z) > 1e-3) off.push(`${name}: #${id} is a ${stands.kind} at (${x}, ${z})`);
+        else if (Math.abs(y - ground) > 0.01 && !(Math.abs(y - was) <= 0.01 && Math.abs(ground - was) <= 0.02)) off.push(`${name} at ${y} — ground ${ground.toFixed(3)}`);
+      });
       for (const sq of loop.squads)
         for (const m of sq.members) {
           if (Math.abs(m.pos.y - hf.height(m.pos.x, m.pos.z)) > 0.01) off.push(`${sq.key} post (${m.pos.x.toFixed(2)}, ${m.pos.z.toFixed(2)}) at ${m.pos.y.toFixed(3)}`);
           if (m.ambush && Math.abs(m.ambush.at.y - hf.height(m.ambush.at.x, m.ambush.at.z)) > 0.01) off.push(`${sq.key} trigger at ${m.ambush.at.y.toFixed(3)}`);
         }
-      console.log(`FOREST LOOP seed ${seed}: ${loop.decor.length} decor, ${loop.squads.reduce((a, s) => a + s.members.length, 0)} posts on the final ground; off: ${off.length}`);
+      console.log(`FOREST LOOP seed ${seed}: ${loop.decor.length} decor, ${loop.squads.reduce((a, s) => a + s.members.length, 0)} posts on the final ground; taken off the level ${JSON.stringify(taken)}; off: ${off.length}`);
       expect(off).toEqual([]);
+      // (13 by the brook and 27 or 28 by the yard's grove, which stands where the old row was: anybody else, or many more, shows here)
+      const MAY_TAKE: Record<string, number> = { 'the open brook': 25, [YARD_GROVE_BY]: 35 };
+      expect(Object.entries(taken).filter(([by, n]) => n > (MAY_TAKE[by] ?? 0))).toEqual([]);
     });
 });
