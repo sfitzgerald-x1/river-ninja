@@ -44,6 +44,12 @@ describe('the camera in a dense wood', () => {
     expect(lens(trunk(-3, 0.4, { tag: 'post' }))).toBeLessThan(4);
   });
 
+  it('looks past a tagged duel tree, but not past other wide trunks or a tagged post', () => {
+    expect(lens(trunk(-3, 1.5, { cameraTag: 'duel-tree' }))).toBeCloseTo(6.5, 6);
+    expect(lens(trunk(-3, 1.5))).toBeLessThan(3);
+    expect(lens(trunk(-3, 1.5, { tag: 'post', cameraTag: 'duel-tree' }))).toBeLessThan(3);
+  });
+
   it('stops at a slim trunk the renderer cannot melt, and only at that one', () => {
     const grave = trunk(-3);
     const physics = new PhysicsWorld({ terrain: terrainFromFn(-50, -50, 2, 51, 51, () => 0), solids: [grave, trunk(-1.5, 0.4, { id: 2 })], zones: [], rivers: [], bounds: box3(-50, -10, -50, 50, 50, 50) } as unknown as Level);
