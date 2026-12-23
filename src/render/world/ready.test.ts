@@ -146,15 +146,17 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
     [[distant,{...distant,id:4,targetId:1}],1],
     [Array.from({length:27},(_,i)=>({...red,id:i+2,pos:{x:0,y:0,z:10+i}})),0],
   ];
+  // With the player behind the cane the whole plant clears. Step aside:
+  // now only the attacker's lane wants it open and waiting cover wins.
+  const bandit:CharacterView={...red,id:99,ninjaClass:'bandit',awareness:'alert',targetId:player.id,anim:'attack',attackPhase:'active',pos:player.pos};
+  const aside={...player,pos:{...player.pos,x:-3}};
   for(const [enemies,count] of states) {
-    world.update(camera,1,1/60,[player,...enemies]);
+    world.update(camera,1,1/60,[player,bandit,...enemies]);
+    for(const uniform of openings) expect(uniform.value).toBe(1);
+    world.update(camera,1,1/60,[aside,bandit,...enemies]);
     for(const uniform of openings) expect(uniform.value).toBe(count);
   }
-  // A crouching ambusher keeps his veto even during an active attack on his sightline.
-  const bandit:CharacterView={...red,id:4,ninjaClass:'bandit',awareness:'alert',targetId:player.id,anim:'attack',attackPhase:'active'};
-  world.update(camera,1,1/60,[player,red,bandit]);
-  for(const uniform of openings) expect(uniform.value).toBe(0);
-  world.update(camera,1,1/60,[player,bandit]);
+  world.update(camera,1,1/60,[aside,bandit]);
   for(const uniform of openings) expect(uniform.value).toBe(1);
   for(const uniform of canes) expect(uniform.value[0].w).toBe(0);
 });

@@ -64,15 +64,15 @@ async function probe() {
       if((label==='lens'||label==='guard') && name==='canes-near') {
         // A stamp above the path at the ford: a distant sitter protects
         // just the middle of a shaft. Scan for ink bounded by daylight both
-        // above and below. A nearby sitter holds the entire shaft even over
-        // a strike, except inside the camera's 2 m clear zone.
+        // above and below. A nearby sitter can veto a strike but not the
+        // player's sightline or the camera's 2 m clear zone.
         const far=pixels(mesh,1,false,84),near=pixels(mesh,1,false,35),both=pixels(mesh,1,true,35);
         for(let x=60;x<68;x++) {
           const column=image=>Array.from({length:128},(_,y)=>image[(y*128+x)*4]===0?'#':'.').join('');
           if(column(off)!=='#'.repeat(128)) throw Error('Missing full-height control');
           for(const image of [far,near,both]) if(/\.+#+\.+/.test(column(image))) throw Error(`Floating cane patch: ${column(image)}`);
           const expected=label==='lens'?'.'.repeat(128):column(off);
-          if(column(far).includes('#') || column(near)!==expected || column(both)!==expected) throw Error('Wrong whole-stalk guard');
+          if(column(far).includes('#') || column(near).includes('#') || column(both)!==expected) throw Error('Wrong whole-stalk guard');
         }
       }
       let covered=0,changed=0,struck=0;
@@ -171,7 +171,7 @@ try {
   console.table(hunters);
   for(const h of hunters) {
     assert(h.main>0 && h.sprung>0,`Missing rig or ineffective control at ${h.x}`);
-    assert.equal(h.extra,0,`Exposed a waiting hunter at ${h.x}`);
+    assert.equal(h.extra,h.sprung,`Waiting hunter blocked the player at ${h.x}`);
     assert(h.release>0 && h.overlap===0,`Strike guard ineffective at ${h.x}`);
   }
   console.table(rows);

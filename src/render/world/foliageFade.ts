@@ -199,8 +199,9 @@ export class CaneScreens {
     if(!chest || !chest.w) return;
     const canes=this.canes;
     canes.pick(eye);
-    // Spend the bounded uniform list on lens canes first, independent of
-    // cell order. Ordinary openings may use only the remaining slots.
+    // Keep lens and body openings ahead of strike-only slots so a full
+    // list of attackers' canes can never crowd the player out.
+    let protectedCount=0;
     for(const atLens of lensFirst) stalk: for(let i=0;i<canes.count;i++) {
       const {shaft,crown,snow}=canes.nearby[i], m=shaft.elements;
       const x=m[12]-eye.x,z=m[14]-eye.z;
@@ -211,30 +212,46 @@ export class CaneScreens {
       // Within 2 m of its vertical span it always clears, even over a post.
       const dy=Math.max(0,m[13]-eye.y,eye.y-m[13]-Math.max(m[5],3.725));
       const lens=range2+dy*dy<4;
-      if(lens!==atLens || (!lens && n<0)) continue;
-      let cut=lens ? 1 : this.cut(eye,chest,m,c,snow,.36);
-      for(let j=0;j<2;j++) {
+      if(lens!==atLens) continue;
+      const body=lens ? 1 : this.cut(eye,chest,m,c,snow,.36);
+      let cut=body;
+      // A saturated guard list suppresses strikes, never the player's view.
+      for(let j=0;n>=0 && j<2;j++) {
         const s=this.strikes.value[j];
         if(s.w>0 && cut<1) cut=Math.max(cut,MathUtils.smoothstep(s.w,0,1)*this.cut(eye,s,m,c,snow,.31));
       }
       if(!cut) continue;
-      for(let j=0;!lens && j<n;j++) {
+      // Protect an ambush against a strike opening, never against the
+      // player's own sightline. A striker must not widen its feather either.
+      for(let j=0;cut>body && j<n;j++) {
         const rig=this.rigs[j];
         // Enclose the full bent sleeve and the independently raked sprays,
         // including the lowest snow-loaded blades. Either veto holds both.
         const height=Math.max(m[5],3.725);
         const radius=.5*Math.hypot(m[0],m[10])+Math.hypot(m[4],m[6])*caneFlex(m[5],height-.6);
-        if(screensRig(rig,x,z,radius,m[13]-eye.y,m[13]+height-eye.y)) continue stalk;
-        if(c && screensRig(rig,c[12]+5.5*c[4]-eye.x,c[14]+5.5*c[6]-eye.z,
+        if(screensRig(rig,x,z,radius,m[13]-eye.y,m[13]+height-eye.y) ||
+          (c && screensRig(rig,c[12]+5.5*c[4]-eye.x,c[14]+5.5*c[6]-eye.z,
           2.1*Math.hypot(c[0],c[2])+3*Math.hypot(c[4],c[6]),c[13]+3*c[5]-eye.y,c[13]+8.5*c[5]-eye.y) &&
-          this.sprayCovers(rig,eye,c,snow)) continue stalk;
+          this.sprayCovers(rig,eye,c,snow))) {
+          if(!body) continue stalk;
+          cut=body;
+        }
       }
-      const k=this.openCount.value++;
+      const end=this.openCount.value;
+      if(!body && end===openings) continue;
+      const k=body ? protectedCount++ : end;
+      if(end<openings) {
+        if(k<end) {
+          this.roots.value[end].copy(this.roots.value[k]);
+          this.tips.value[end].copy(this.tips.value[k]);
+        }
+        this.openCount.value++;
+      }
       this.roots.value[k].set(m[12],m[13],m[14],1-cut);
       const tip=this.tips.value[k];
       if(c) tip.set(c[12],c[13],c[14],1-cut);
       else tip.set(0,0,0,1);
-      if(this.openCount.value===openings) return; // extra stalks stay solid
+      if(protectedCount===openings) return;
     }
   }
 }
