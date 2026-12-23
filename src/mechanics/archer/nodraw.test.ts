@@ -101,7 +101,20 @@ describe('NO-DRAW ZONES: the rule at each zone', () => {
 function oracle(L: Level, groupId: number, fortPost: boolean, p: { x: number; y: number; z: number }, post = { x: 0, z: 0 }): boolean {
   const outside = (l: { min: { x: number; z: number }; max: { x: number; z: number } } | undefined) => !!l && !(post.x >= l.min.x && post.x <= l.max.x && post.z >= l.min.z && post.z <= l.max.z);
   for (const c of L.checkpoints) if (c.shrine && Math.hypot(p.x - c.pos.x, p.z - c.pos.z) <= 15 && Math.abs(p.y - c.pos.y) <= 6) return true;
-  if (!fortPost) for (const e of L.spawns.enemies) if (e.ambush && !outside(e.ambush.leash) && e.groupId !== groupId && Math.hypot(p.x - e.ambush.at.x, p.z - e.ambush.at.z) <= e.ambush.radius + 13 && Math.abs(p.y - e.ambush.at.y) <= 16) return true;
+  const hunters = new Set((L.hunts ?? []).map((h) => h.id));
+  if (!fortPost) for (const e of L.spawns.enemies) if (e.ambush && !outside(e.ambush.leash) && !(e.ambush.hunt !== undefined && hunters.has(e.ambush.hunt)) && e.groupId !== groupId && Math.hypot(p.x - e.ambush.at.x, p.z - e.ambush.at.z) <= e.ambush.radius + 13 && Math.abs(p.y - e.ambush.at.y) <= 16) return true;
+  // a hunt's ground (a closed polygon, edges inside): crossings of a ray to +x, and the edges by distance
+  for (const h of L.hunts ?? []) {
+    const P = h.bounds;
+    let inside = false;
+    for (let i = 0; i < P.length; i++) {
+      const a = P[i], b = P[(i + 1) % P.length];
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.z - a.z) * (b.z - a.z)) / ((b.x - a.x) ** 2 + (b.z - a.z) ** 2 || 1)));
+      if (Math.hypot(p.x - (a.x + t * (b.x - a.x)), p.z - (a.z + t * (b.z - a.z))) <= 1e-6) return true;
+      if ((a.z > p.z) !== (b.z > p.z) && p.x < a.x + ((p.z - a.z) * (b.x - a.x)) / (b.z - a.z)) inside = !inside;
+    }
+    if (inside) return true;
+  }
   return false;
 }
 
@@ -279,10 +292,13 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
     console.log(`[nodraw] ${name}: ${rows.join(' · ')}`);
     return changed.sort((p, q) => p - q);
   };
-  it('the journey (seed 1): only 113, 115, 2008, 2101 and the palace\'s 3012, 3013 and 3014 have a zone within their range', () => {
+  it('the journey (seed 1): only 113, 115, 2008, 2101 and the palace\'s 3012, 3013 and 3014 have a zone within their range (+ 2209 once he stands by the forest hunt)', () => {
     // (3012 and 3013, over the Arrow Walk: the GARDEN GATE shrine's rest circle at the edge of their range; 3014, on the pagoda: the
     // garden's hidden whites, group 507, whose box he is posted in)
-    expect(table('journey', buildJourney(1))).toEqual([113, 115, 2008, 2101, 3012, 3013, 3014]);
+    const L = buildJourney(1);
+    // the hunters' forest: its hunt bounds come within the village archer 2209's range
+    const village = L.hunts?.length && L.spawns.enemies.some((e) => e.id === 2209) ? [2209] : [];
+    expect(table('journey', L)).toEqual([113, 115, 2008, 2101, ...village, 3012, 3013, 3014]);
   }, 300_000);
   it("today's layout (seed 1): only 113, 115, 125 and 143 (125 and 143: a shrine's disc edge just inside their range)", () => {
     expect(table('today', buildAscent(1))).toEqual([113, 115, 125, 143]);
