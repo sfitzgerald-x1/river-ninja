@@ -478,6 +478,28 @@ describe('one fight on one ground', () => {
     expect(n.pos.y).toBeLessThan(0.1);
     expect(Math.hypot(n.pos.x - post.x, n.pos.z - post.z), 'm from his post').toBeLessThan(1);
   });
+  it('far from any battle, on an ordinary trunk with a free way off: he comes down step for step as in a level without one', () => {
+    // GUARDS shared/kinematics.ts offTrunkTop(): that `shut` bites only at an edge or with every way blocked (the Lead, 850ff296: closedGround is
+    // given to every enemy as soon as a level has a battle)
+    const way = (battles: boolean, x: number) => {
+      const l = level();
+      if (!battles) delete l.battles;
+      l.solids = [{ ...solid(box3(-0.3, 0, 40, 0.3, 2, 40.6), 'wood'), tag: 'trunk' }];
+      const w = world([spawn(7901, at(5, 0, 45), PI, { groupId: 79 })], at(0, 0, -40), l), n = w.ninjas[0], out: number[][] = [];
+      w.run(0.1);
+      Object.assign(n.pos, at(x, 2.01, 40.3));
+      for (let i = 0; i < 180; i++) {
+        w.step(emptyInput());
+        out.push([n.pos.x, n.pos.y, n.pos.z]);
+      }
+      return out;
+    };
+    for (const x of [0, 0.2, -0.25]) {
+      const on = way(true, x);
+      expect(on, `x ${x}`).toEqual(way(false, x));
+      expect(on.at(-1)![1], 'and he is down').toBeLessThan(0.1);
+    }
+  });
   it('he dies with only wisps left, or together with the last member: not won', () => {
     for (const wisps of [true, false]) {
       const l = level();
