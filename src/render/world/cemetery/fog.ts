@@ -177,7 +177,9 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
       tops.push(new T.Vector4((min.x+max.x)/2,max.y-.044,(min.z+max.z)/2,.24));
     }
     const well=level.decor.find(d=>d.tag==='heart-well' && Math.hypot(d.pos.x-tree.x,d.pos.z-tree.z)<6);
-    if(well)tops.push(new T.Vector4(well.pos.x+1.185*Math.sin(well.yaw),well.pos.y+1.1,well.pos.z+1.185*Math.cos(well.yaw),.59));
+    // Clear the stone drum down to its foot. A window just around the red
+    // seal leaves a floating half-bowl in the mist once the seal falls.
+    if(well)tops.push(new T.Vector4(well.pos.x,well.pos.y+.56,well.pos.z,1.48));
   }
   const material=new T.ShaderMaterial({
     transparent:true, depthWrite:false,
