@@ -33,12 +33,7 @@ describe('the sakura maze', () => {
     expect([...now.keys()].filter((id) => !had.has(id)), 'a piece nobody planted').toEqual([]);
     for (const s of off.solids) if (now.has(s.id)) expect(now.get(s.id)!.box).toEqual(s.box);
     const foes = new Map(on.spawns.enemies.map((e) => [e.id, e]));
-    // (and the ford's three get ground of their own: `S.grounds`)
-    for (const e of off.spawns.enemies) {
-      const now = { ...foes.get(e.id)! };
-      if (S.grounds.some((q) => q.ids.includes(e.id))) { expect(now.guardBox, `${e.id}`).toBeDefined(); delete now.guardBox; }
-      expect(now).toEqual(e);
-    }
+    for (const e of off.spawns.enemies) expect(foes.get(e.id)).toEqual(e);
   });
 
   it('stands as planted: one of its trunks deleted, moved or made lower is caught', () => expectCaught(on, own));

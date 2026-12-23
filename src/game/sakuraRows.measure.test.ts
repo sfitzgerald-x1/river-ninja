@@ -1,6 +1,6 @@
 // THE SAKURA MAZE'S ROWS THE MECHANICS LEAD ASKED FOR: no fight follows him into the next one, the platform camp can be passed, and the
 // keepers' ground holds (no perch over them, headroom, room for the lieutenant's men behind him). One line a row, `ROWS …`.
-// MEASURE=1 (RUNS=20) (BOXES=1) npx vitest run <this file>
+// MEASURE=1 (RUNS=20) npx vitest run <this file>
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Actor, InputState, Level, Solid } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
@@ -20,6 +20,7 @@ import { CAVE_GROUND_ON } from '../world/caveGround';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail } from '../world/journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { components } from './registry';
+import { onStandoff } from './sakuraStandoff.testkit';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const RUNS = Number(env.RUNS ?? 20), DEAD = new Set(['dead', 'assassinated']);
@@ -110,9 +111,8 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the Mechanics Lead's rows"
   const count = (r: Past[], is: (q: Past) => boolean) => `${r.filter(is).length}/${r.length}`;
   const went = (r: Past[]) => `arrived ${count(r, (q) => q.there)}, died ${count(r, (q) => q.died)}`;
 
-  // THE ENEMIES READ `guardBox` ONLY ONCE THEIR CODERS' CHANGES ARE IN (bandits do not yet): until then they follow him and this row fails.
-  // BOXES=1 asks it.
-  it.runIf(env.BOXES === '1')("1: the ford's three do not follow him to the heavy", () => {
+  // (no ground of their own holds them: where they rise and what they can see of him must do it)
+  it("1: the ford's three do not follow him to the heavy", () => {
     // (the maze's own trail begins on the ford's far bank, past the three: he comes down the bamboo road, as he does in the game)
     const line: P2[] = [...level.paths!.find((q) => q.id === 'grove')!.points.filter((q) => q.z > -245 && q.z < trail[0][1] - 1).map((q) => [q.x, q.z] as const), ...trail];
     const heavy = post(S.heavy.id), to = shortOf(line, heavy, 12, line.length - trail.length), text: string[] = [], bad: string[] = [];
@@ -238,7 +238,7 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the Mechanics Lead's rows"
     const text: string[] = [], bad: string[] = [];
     for (const { name, id, plan } of keepers) {
       const from = post(id), way = walker(plan, from), places = perches(from), none: (Place & { limit: boolean })[] = [], end = Date.now() + ROW.secs * 1000;
-      let unasked = 0;
+      let unasked = 0, named = 0;
       // (a solid is asked at its middle first. The ground is no one piece: one good place on it would answer for a bank across the valley. It is
       // asked by the planner's own cells, half a metre of height each, and reported as one)
       for (const group of split(places, (q) => (q.piece === 'ground' ? `ground ${cellOf(q)},${Math.round(q.y * 2)}` : q.piece)).values()) {
@@ -247,7 +247,8 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the Mechanics Lead's rows"
         for (const q of [mid, ...rest]) {
           if (Date.now() > end) { unasked++; continue; }
           const a = way(q);
-          if (a !== 'way') none.push({ ...q, limit: a === 'limit' });
+          if (a !== 'way' && id === S.heavy.id && q.piece === 'ground' && onStandoff(q)) named++; // (a stand-off, accepted by name: sakuraStandoff.testkit.ts)
+          else if (a !== 'way') none.push({ ...q, limit: a === 'limit' });
           else if (q === mid) break;
         }
       }
@@ -255,7 +256,7 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the Mechanics Lead's rows"
         const q = l.reduce((a, b) => (b.y > a.y ? b : a)), limits = l.filter((p) => p.limit).length;
         return `${piece}: ${l.length} places, highest (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)}), ${(q.y - from.y).toFixed(1)} m over his post, ${(q.y - lowRound(q.x, q.z)).toFixed(1)} m over the ground round it${limits ? `, ${limits} not proven` : ''}`;
       });
-      text.push(`${name}: ${places.length} places on ${new Set(places.map((q) => q.piece)).size} pieces, no way to ${none.length}${unasked ? `, NOT ASKED ${unasked}` : ''}${found.length ? `: ${found.join('; ')}` : ''}`);
+      text.push(`${name}: ${places.length} places on ${new Set(places.map((q) => q.piece)).size} pieces, no way to ${none.length}${named ? ` and to ${named} of the accepted stand-off` : ''}${unasked ? `, NOT ASKED ${unasked}` : ''}${found.length ? `: ${found.join('; ')}` : ''}`);
       bad.push(...found.map((f) => `${name}: ${f}`));
       if (unasked) bad.push(`${name}: ${unasked} places not asked in ${ROW.secs} s`);
       if (!places.length) bad.push(`${name}: no place found at all`);

@@ -1,0 +1,20 @@
+// THE HEAVY'S STAND-OFF, accepted by name (the Mechanics Lead, 2026-12-23): on the steep foot of the hillside round his yard he cannot reach a player, and
+// neither can win from it: his armour turns the shurikens (at most 3 of 180 health lost in a minute, measured). These are the places tried on seed 1
+// (sakuraPerch.measure.test.ts); on the two marked `struck` he does reach him. If his armour or his leash changes, that test says so.
+import type { Vec3 } from '../core/math';
+
+export const HEAVY_STANDOFF = {
+  places: [
+    [66.8, 7.6, -179.7], [66.8, 7.6, -178.9], [21.1, 5.9, -178.9], [39.1, 3.8, -184.9], [29.4, 6.9, -193.9], [25.6, 6.3, -186.4],
+    [70.6, 6.1, -171.4], [68.3, 6.6, -184.9], [66.8, 6.0, -174.4], [23.4, 6.2, -182.7], [27.1, 7.0, -190.2], [36.9, 3.8, -182.7],
+  ] as const,
+  struck: [[39.1, 3.8, -184.9], [36.9, 3.8, -182.7]] as const,
+  /** health he may lose in a one-minute stand on any of them, whatever becomes of the player */
+  lost: 24,
+  /** m: the rest of the strip lies this near to a named place, and no higher over it */
+  near: 8, over: 0.1,
+};
+
+/** ground of the accepted strip: beside a named place, and no higher than the highest of them */
+export const onStandoff = (q: Vec3) => q.y <= Math.max(...HEAVY_STANDOFF.places.map((p) => p[1])) + HEAVY_STANDOFF.over
+  && HEAVY_STANDOFF.places.some((p) => Math.hypot(p[0] - q.x, p[2] - q.z) <= HEAVY_STANDOFF.near);
