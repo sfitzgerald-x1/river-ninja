@@ -18,7 +18,7 @@ import { inCorridor } from './relief';
 import { legBudgetProblems, reliefFeatures, sheerFaces } from '../relief';
 import { AIR_REACH_PHASE_MAX, LINE_TOP_MARGIN, lipContain } from '../airReach';
 import { AIR_REACH_MAX, beyondSeal, CLOSURE_OPTS, probesAtSeal, edgeSlack, pathChain, reachClosure, type Closure, type CNode } from './closure';
-import { arenaStartOf, chainOf, quietStartProblem, shrineProblems } from '../shrines';
+import { archerClear, arenaStartOf, chainOf, quietStartProblem, shrineProblems } from '../shrines';
 import { lineProblems } from './lines';
 import { curtainProblems, validateWater, waterRunProblems, withFalls } from '../water';
 import { validateRocks } from '../landforms';
@@ -1507,16 +1507,13 @@ export function coplanarProblems(level: Level): string[] {
   return coplanarFaces(level).map((q) => `solids ${q.a} and ${q.b} (${q.site}): coplanar ${q.axis}${q.side} faces at ${q.at.toFixed(3)} overlapping ${q.area.toFixed(2)} m² (z-fight; ≥ 5 cm proud)`);
 }
 
-/** An archer's alert vision + 5 m: no archer post comes this near the keeper (`ARCHER.visionRangeAlert`, 34 m, mirrored
- *  from src/mechanics/shared/tuning.ts — src/world never imports mechanics). */
-const KEEPER_ARCHER_CLEAR = 34 + 5;
 /**
  * THE TEACHING HEAVY — THE TOLL-ROAD KEEPER (the user: "there should be one along the path before fighting her to
  * familiarize the player"; the lead's ruling iv): leg 1 has exactly ONE group outside every fort that is a lone heavy (no
  * boss, no other member), and he stands ON leg 1's road (≤ its half width + 0.2 m from its line); on flat ground (every
  * sample 1–8 m out within 6° of his feet), clear of solids (top > feet + 0.3) and water for 8 m; ≥ 24 m (leash 14 + 10)
  * from every other group's spawn and patrol points and from arena 1's gate, with ≥ 30 m of road between him and that
- * gate (the King's chase does not start on top of him); ≥ an archer's alert vision + 5 m from every archer post (today's
+ * gate (the King's chase does not start on top of him); ≥ an archer's alert vision + 5 m (`archerClear`) from every archer post (today's
  * and the ruin plan's); VISIBLE from the road 20 m back (eye 1.55 → his chest 1.2, unobstructed) and facing it (± 45°).
  */
 export function teachingHeavyProblems(level: Level, phys: PhysicsWorld): string[] {
@@ -1596,10 +1593,10 @@ export function teachingHeavyProblems(level: Level, phys: PhysicsWorld): string[
     }
   }
   // the archer posts: today's archers and the ruin plan's
-  const posts = [...level.spawns.enemies.filter((e) => (e as { class?: string }).class === 'archer').map((e) => ({ x: e.pos.x, z: e.pos.z, n: `archer ${e.id}` }))]; // (the fort's three posts carry their archers)
+  const posts = [...level.spawns.enemies.filter((e) => (e as { class?: string }).class === 'archer').map((e) => ({ x: e.pos.x, z: e.pos.z, n: `archer ${e.id}`, clear: archerClear(level, e) }))]; // (the fort's three posts carry their archers)
   for (const q of posts) {
     const d = Math.hypot(q.x - h.pos.x, q.z - h.pos.z);
-    if (d < KEEPER_ARCHER_CLEAR) say(`${d.toFixed(1)} m from ${q.n} (≥ ${KEEPER_ARCHER_CLEAR}: an archer's alert vision + 5)`);
+    if (d < q.clear) say(`${d.toFixed(1)} m from ${q.n} (≥ ${q.clear}: an archer's alert vision + 5)`);
   }
   // seen from 20 m back down the road, and facing it
   const back = me.s - 20;

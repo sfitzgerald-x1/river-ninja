@@ -1,6 +1,7 @@
 // @ts-nocheck
 // MEASURING ONLY, NEVER MERGED: the third net (971dd173) against main (5a7c38ac), both players in one run: playerMain.ts is main's file, unchanged.
 // Every return round every water and pit, and round every top he cannot stand on: the same tries from a clean state. What differs is printed (CMP).
+import { report, reset } from '../../perf/stoneWatch';
 import { expect } from 'vitest';
 import type { Action, Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -27,6 +28,8 @@ export function locked(seed: number) {
 type V = { x: number; y: number; z: number };
 const f = (v: V) => [v.x, v.y, v.z].map((n) => n.toFixed(3)).join(' ');
 const VERSIONS = { main: (o) => new PlayerMain(o), third: (o) => new Player(o) };
+/** For a small try from end to end: only these tops. */
+export const LIMIT: { only: ((s: Solid, i: number) => boolean) | null } = { only: null };
 function net(seed, make): string[] {
   const lines = [], say = (s) => { lines.push(...s.split('\n').filter(Boolean)); };
   console.warn = () => {};
@@ -34,7 +37,7 @@ function net(seed, make): string[] {
     const L: Level = structuredClone(buildJourney(seed)); L.spawns.enemies = [];
     const flagged = (s: Solid) => (s as { slideTop?: boolean }).slideTop === true, haz = L.zones.filter((z) => z.kind === 'killVolume' || z.kind === 'deepWater');
     const nearHaz = (s: Solid) => haz.some((z) => z.box.min.x < s.box.max.x + 6 && z.box.max.x > s.box.min.x - 6 && z.box.min.z < s.box.max.z + 6 && z.box.max.z > s.box.min.z - 6 && z.box.min.y < s.box.max.y);
-    const tops = L.solids.filter((s) => flagged(s) || (isUnstandableTop(s) && nearHaz(s)));
+    const tops = L.solids.filter((s) => flagged(s) || (isUnstandableTop(s) && nearHaz(s))).filter((s, i) => !LIMIT.only || LIMIT.only(s, i));
     const sim = new Sim(L), p = make({ spawn: { ...L.spawns.player }, yaw: 0 }); sim.add(p);
     for (let k = 0; k < 20; k++) sim.step(inp({}), FIXED_DT);
     const q = p as unknown as { unstuckReturn(c: unknown, why: string, s: number): boolean; stood?: V | null; stuckWin: { on: boolean }; trail: unknown[] };
@@ -131,21 +134,38 @@ function keys(J: ReturnType<typeof judge>, a: string[], b: string[], pick: (l: s
   expect(deck.length, 'the control: the wall walk is known as locked').toBeGreaterThan(0);
   expect(J.seals.length, 'seals').toBeGreaterThan(2);
 }
-export function compareNet(seed: number): void {
-  const a = net(seed, VERSIONS.main), b = net(seed, VERSIONS.third), say = (s) => console.log(`CMP seed ${seed} ${s}`);
-  const sum = (l) => l.find((x) => x.startsWith('SUM')), rets = (l) => { const m = new Map(); for (const x of l) if (x.startsWith('RET ')) { const [k, ...v] = x.slice(4).split(' | '); m.set(k, [...(m.get(k) ?? []), v.join(' | ')]); } return m; };
-  const tops = (l) => new Map(l.filter((x) => x.startsWith('TOP ')).map((x) => [x.split(' at (')[0], x.split('hash ')[1]])), ta = tops(a), tb = tops(b), ra = rets(a), rb = rets(b);
-  const parted = [...ta].filter(([k, h]) => tb.get(k) !== h).map(([k]) => k), keys = [...new Set([...ra.keys(), ...rb.keys()])], dif = keys.filter((k) => JSON.stringify(ra.get(k)) !== JSON.stringify(rb.get(k)));
-  say(`NET main: ${sum(a)}`); say(`NET third net: ${sum(b)}`); say(`NET tops ${ta.size}, with another path ${parted.length}; tries with a return: main ${ra.size}, third net ${rb.size}, different ${dif.length} (only main ${dif.filter((k) => !rb.has(k)).length}, only clock ${dif.filter((k) => !ra.has(k)).length})`);
-  for (const k of dif.slice(0, 150)) say(`NET DIFFERENT ${k} || main ${(ra.get(k) ?? ['none']).join(' ; ')} || third net ${(rb.get(k) ?? ['none']).join(' ; ')}`);
-  for (const k of parted.slice(0, 60)) say(`NET PATH ${k}`);
+/** The three questions of the drops' returns (RET lines). */
+export function askNet(seed: number, a: string[], b: string[], say: (s: string) => void): void {
   const vec = (q: string) => { const [x, y, z] = q.trim().split(' ').map(Number); return { x, y, z }; };
   const J = judge(seed);
   keys(J, a, b, (l) => { if (!l.startsWith('RET ')) return null; const f5 = l.split(' | '); return { from: vec(f5[4]), to: vec(f5[5]), start: J.L.spawns.player }; }, (q) => say(`NET ${q}`));
-  expect(ta.size, 'tops').toBeGreaterThan(100); expect(tb.size).toBe(ta.size); expect(ra.size, 'main does return him somewhere').toBeGreaterThan(0);
+}
+export function compareNet(seed: number): void {
+  const a = net(seed, VERSIONS.main);
+  reset();
+  const b = net(seed, VERSIONS.third);
+  report(`drops onto tops, seed ${seed}`);
+  const say = (s) => console.log(`CMP seed ${seed} ${s}`);
+  const sum = (l) => l.find((x) => x.startsWith('SUM')), rets = (l) => { const m = new Map(); for (const x of l) if (x.startsWith('RET ')) { const [k, ...v] = x.slice(4).split(' | '); m.set(k, [...(m.get(k) ?? []), v.join(' | ')]); } return m; };
+  const tops = (l) => new Map(l.filter((x) => x.startsWith('TOP ')).map((x) => [x.split(' at (')[0], x.split('hash ')[1]])), ta = tops(a), tb = tops(b), ra = rets(a), rb = rets(b);
+  const parted = [...ta].filter(([k, h]) => tb.get(k) !== h).map(([k]) => k), names = [...new Set([...ra.keys(), ...rb.keys()])], dif = names.filter((k) => JSON.stringify(ra.get(k)) !== JSON.stringify(rb.get(k)));
+  say(`NET main: ${sum(a)}`); say(`NET third net: ${sum(b)}`); say(`NET tops ${ta.size}, with another path ${parted.length}; tries with a return: main ${ra.size}, third net ${rb.size}, different ${dif.length} (only main ${dif.filter((k) => !rb.has(k)).length}, only clock ${dif.filter((k) => !ra.has(k)).length})`);
+  for (const k of dif.slice(0, 150)) say(`NET DIFFERENT ${k} || main ${(ra.get(k) ?? ['none']).join(' ; ')} || third net ${(rb.get(k) ?? ['none']).join(' ; ')}`);
+  for (const k of parted.slice(0, 60)) say(`NET PATH ${k}`);
+  for (const [who, m] of [['main', ra], ['third net', rb]] as const) { // (every landing place, so that nothing has to be played again to ask something else)
+    const at = new Map<string, number>();
+    for (const v of m.values()) for (const x of v) { const q = x.split(' | ').at(-1)!; at.set(q, (at.get(q) ?? 0) + 1); }
+    say(`NET LANDINGS ${who}: ${[...at].sort((u, v) => v[1] - u[1]).map(([q, c]) => `${q} x${c}`).join(' ; ')}`);
+  }
+  askNet(seed, a, b, say);
+  if (!LIMIT.only) expect(ta.size, 'tops').toBeGreaterThan(100); expect(tb.size).toBe(ta.size); expect(ra.size, 'main does return him somewhere').toBeGreaterThan(0);
 }
 export function compareWater(seed: number): void {
-  const a = water(seed, VERSIONS.main), b = water(seed, VERSIONS.third), say = (s) => console.log(`CMP seed ${seed} ${s}`);
+  const a = water(seed, VERSIONS.main);
+  reset();
+  const b = water(seed, VERSIONS.third);
+  report(`water and pits, seed ${seed}`);
+  const say = (s) => console.log(`CMP seed ${seed} ${s}`);
   const by = (l) => new Map(l.filter((x) => x.includes(' try ')).map((x) => [x.split(' from ')[0], x])), ma = by(a), mb = by(b), dif = [...new Set([...ma.keys(), ...mb.keys()])].filter((k) => ma.get(k) !== mb.get(k));
   say(`WATER main: ${a.at(-1)}`); say(`WATER third net: ${b.at(-1)}`); say(`WATER returns main ${ma.size}, third net ${mb.size}, different ${dif.length}`);
   const vec = (q: string) => { const [x, y, z] = q.trim().split(' ').map(Number); return { x, y, z }; };

@@ -6,6 +6,7 @@
 // scripted fight is run with activation off and on, and every fixed step's trace is compared: the boss's and the
 // player's views, every actor within ACTIVATION.full of the player, and every event. Also: the step-time saving along
 // the journey's route. Heavy (builds the journey 8×): opt in with RN_ACTIVATION_TRACE=1.
+import { report, reset } from './stoneWatch';
 import { describe, expect, it } from 'vitest';
 import type { Actor, BossId, InputState, Level } from '../core/contract';
 import { ACTIVATION, FIXED_DT } from '../core/contract';
@@ -217,6 +218,6 @@ function walk(mode: 'before' | 'net' | 'muted'): string {
 }
 describe('the third net on the walk along the route', () => {
   it("with main's player", () => { hashes.before = walk('before'); }, 1_800_000);
-  it('with the net', () => { hashes.net = walk('net'); }, 1_800_000);
+  it('with the net', () => { reset(); hashes.net = walk('net'); report('the route walk'); }, 1_800_000);
   it('with the net, its fetches suppressed: the same as before at every step', () => { hashes.muted = walk('muted'); expect(hashes.muted).toBe(hashes.before); }, 1_800_000);
 });

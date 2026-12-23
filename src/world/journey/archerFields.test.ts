@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
-import { ARCHER_AI } from '../../mechanics/archer/archer';
+import { ARCHER_AI, onGround, otherGrounds } from '../../mechanics/archer/archer';
 import { ARCHER } from '../../mechanics/shared/tuning';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { longForm } from './mode';
@@ -15,6 +15,10 @@ import { longForm } from './mode';
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const POST_RADIUS = 2.5; // ARCHER_AI.postRadius: a posted lookout's roaming disc
 const RANGE: number = ARCHER.maxRange;
+/** THE 40 m BOW (the Mechanics Lead's ruling): beyond the 30 m she always had, she begins no draw at a player on another group's ground
+ *  who has not hit her. So a point farther off counts here only if the archer's OWN rule would let her shoot at it: the pairs and the
+ *  counts below are the ones measured at 30 m, and a fight square her rule does not cover shows up as a new one. */
+const NEAR: number = ARCHER_AI.otherGround.beyond;
 
 /** NAMED EXCEPTIONS — EXEMPT BY NAME (the Mechanics Lead's ruling): the Bandit King's rampart archers 113 / 114 / 115 (group 2)
  *  over group 91's posts in his fort — alive and shooting in the King's measured 120 fights (58 wins): 11 arrows released, 4 of
@@ -93,13 +97,15 @@ function fieldPairs(L: Level, parts = JOURNEY_PARTS.get(L)): Map<string, number>
       const y = ph.groundHeight(A.pos.x + dx, A.pos.z + dz, A.pos.y + 0.5).y;
       if (Math.abs(y - A.pos.y) <= 0.2) disc.push({ x: A.pos.x + dx, y: y + 1.5, z: A.pos.z + dz });
     }
+    const quiet = otherGrounds(L, A.groupId);
     for (const [gid, list] of grounds) {
       if (gid === A.groupId) continue;
       for (const G of list) {
         // (prefilter from the POST by RANGE + POST_RADIUS: the archer shoots from anywhere in its disc)
         const near = G.pts.filter((p) => Math.hypot(p.x - A.pos.x, p.z - A.pos.z) <= RANGE + POST_RADIUS);
         if (!near.length) continue;
-        const seen = near.filter((p) => disc.some((d) => Math.hypot(p.x - d.x, p.z - d.z) <= RANGE && ph.lineOfSight(d, { x: p.x, y: g(p.x, p.z) + 1.2, z: p.z }))).length;
+        const reach = (p: { x: number; z: number }) => (onGround(quiet, { x: p.x, y: g(p.x, p.z), z: p.z }) ? NEAR : RANGE);
+        const seen = near.filter((p) => disc.some((d) => Math.hypot(p.x - d.x, p.z - d.z) <= reach(p) && ph.lineOfSight(d, { x: p.x, y: g(p.x, p.z) + 1.2, z: p.z }))).length;
         if (seen) pairs.set(`${A.id}→${gid}`, (pairs.get(`${A.id}→${gid}`) ?? 0) + seen);
       }
     }
@@ -166,9 +172,9 @@ describe('the archer-field guard itself (the reviewer\'s two faults; the origina
   const archer = (id: number, groupId: number, x: number, z: number) => spawn(id, groupId, 'archer', x, z);
   const blade = (id: number, groupId: number, x: number, z: number, at?: { x: number; z: number }) => spawn(id, groupId, 'blade', x, z, at);
 
-  it('a point reachable only from the edge of the roaming disc is counted (every point of that ground is > RANGE from the post)', () => {
-    // group 2's posts square spans x RANGE+1 … RANGE+7: none within RANGE of the post, all within RANGE + POST_RADIUS
-    const L = flat([archer(1, 1, 0, 0), blade(2, 2, RANGE + 4, 0)]);
+  it('a point reachable only from the edge of the roaming disc is counted (every point of that ground is > NEAR, the distance that counts on it, from the post)', () => {
+    // group 2's posts square spans x NEAR+1 … NEAR+7: none within NEAR of the post, its near edge within NEAR + POST_RADIUS
+    const L = flat([archer(1, 1, 0, 0), blade(2, 2, NEAR + 4, 0)]);
     const pairs = fieldPairs(L);
     console.log(`ARCHER FIELDS fixture (disc edge): ${[...pairs].map(([k, n]) => `${k} ${n}`).join(', ') || 'none'}`);
     expect(pairs.get('1→2') ?? 0).toBeGreaterThan(0);

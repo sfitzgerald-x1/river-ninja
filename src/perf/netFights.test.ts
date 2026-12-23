@@ -7,6 +7,7 @@
 // player's views, every actor within ACTIVATION.full of the player, and every event. Also: the step-time saving along
 // the journey's route. Heavy (builds the journey 8×): opt in with RN_ACTIVATION_TRACE=1.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { report, reset } from './stoneWatch';
 import { Player as PlayerMain } from '../mechanics/player/playerMain';
 import type { Actor, BossId, InputState, Level } from '../core/contract';
 import { ACTIVATION, FIXED_DT } from '../core/contract';
@@ -189,8 +190,8 @@ const lines: Record<string, string[]> = { without: [], with: [] };
 for (const mode of ['without', 'with'] as const)
 describe(`${mode} the third net (without: main's player)`, () => {
   const log = console.log;
-  beforeAll(() => { old = mode === 'without'; console.log = (...a: unknown[]) => { const t = a.join(' '); if (t.includes('[identity]')) lines[mode].push(t); log(`NETID ${mode}: ${t}`); }; });
-  afterAll(() => { console.log = log; });
+  beforeAll(() => { reset(); old = mode === 'without'; console.log = (...a: unknown[]) => { const t = a.join(' '); if (t.includes('[identity]')) lines[mode].push(t); log(`NETID ${mode}: ${t}`); }; });
+  afterAll(() => { console.log = log; report(`recorded fights, ${mode} the net and the last resort`); });
   it('everyone awake', () => {
     const { sim, player } = world(true, null);
     (player as unknown as { receiveHit: unknown }).receiveHit = () => ({ applied: false, damage: 0, killed: false });

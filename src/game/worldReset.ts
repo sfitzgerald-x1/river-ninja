@@ -2,15 +2,16 @@
 // how it stood at the last SAVE POINT: a shrine reached for the first time, or a mini-boss's exit (Checkpoint.bossExit); before
 // the first, the start of the run. A reload builds the level from the same snapshot, so the two lead to the same world.
 //   goes back   every enemy (the survivors too: at their posts, unhurt), barred gates opened since, ink caches used since
-//   stays       what was dead, open or spent when the point was reached; beaten bosses and their courts; abilities, the clock,
-//               deaths, kills and hearts (a second kill of the same enemy adds nothing: RunTracker.counted)
+//   stays       what was dead, open or spent when the point was reached; beaten bosses and their courts; heart battles won and
+//               their wells (battles.ts: saved in their own step); abilities, the clock, deaths, kills and hearts (a second kill of
+//               the same enemy adds nothing: RunTracker.counted)
 import type { EnemySpawn, GameEvents } from '../core/contract';
 import { retireGroups, type RetiringActor } from './resume';
-import { persistableKilled, standing, type FortGroup, type RunSave } from './runSave';
+import { NO_BATTLES, persistableKilled, standing, type FortGroup, type HeldBattles, type RunSave } from './runSave';
 
 /** What a save point keeps of the world. The save's own fields are written from it (RunSave.killed / opened / spent). */
 export interface WorldPoint {
-  /** Spawn ids dead at the point, ascending (`persistableKilled`: never the escort of an unbeaten boss). */
+  /** Spawn ids dead at the point, ascending (`persistableKilled`: never the escort of an unbeaten boss, nor a member of a battle not won). */
   killed: readonly number[];
   /** Lifted barred gates, ascending. */
   opened: readonly number[];
@@ -27,14 +28,20 @@ export function takeWorldPoint(
   beaten: ReadonlySet<number>,
   opened: readonly number[],
   spent: Iterable<number>,
+  battles: HeldBattles = NO_BATTLES,
 ): WorldPoint {
   const dead = new Set(known);
   for (const a of actors) if (a.faction === 'enemy' && a.id < 10_000 && !(a.hp() > 0)) dead.add(a.id);
-  return { killed: persistableKilled(dead, groups, beaten), opened: [...opened], spent: [...spent].sort((a, b) => a - b) };
+  return { killed: persistableKilled(dead, groups, beaten, battles), opened: [...opened], spent: [...spent].sort((a, b) => a - b) };
 }
 
-/** The world as a save has it. An older one, written between two points, counts as its last point: nothing it had returns. */
-export const pointOf = (s: Pick<RunSave, 'killed' | 'spent' | 'opened'> | null): WorldPoint => ({ killed: s?.killed ?? [], opened: s?.opened ?? [], spent: s?.spent ?? [] });
+/** The world as a save has it. An older one, written between two points, counts as its last point: nothing it had returns. One from
+ *  before a battle was in the map may name its members as dead: they stand again, so the next save must not name them either. */
+export const pointOf = (s: Pick<RunSave, 'killed' | 'spent' | 'opened'> | null, battles: HeldBattles = NO_BATTLES): WorldPoint => ({
+  killed: s ? (battles.groups.size ? persistableKilled(s.killed, [], new Set(), battles) : s.killed) : [],
+  opened: s?.opened ?? [],
+  spent: s?.spent ?? [],
+});
 
 /**
  * The step in which he comes back. If a save point was reached in this very step (a boss fell as the death's beat ended), the
@@ -80,6 +87,7 @@ export function resetWorld<C, A extends RetiringActor<C>>(
   engaged: readonly { fortId: number; enemyId: number }[],
   ctx: C,
   hooks: ResetHooks,
+  battles: HeldBattles = NO_BATTLES,
 ): number[] {
   const before = new Set(host.actors.filter((a) => a.faction === 'enemy').map((a) => a.id));
   // (no squad release per id: all squads are forgotten below)
@@ -89,7 +97,7 @@ export function resetWorld<C, A extends RetiringActor<C>>(
   const shut = hooks.shut(point.opened);
   const refilled = hooks.refill(point.spent);
   host.events.emit('worldReset', { shut, refilled });
-  const back = standing(spawns, groups, beaten, point.killed).map((s) => ({ ...s, pos: { ...s.pos } }));
+  const back = standing(spawns, groups, beaten, point.killed, battles).map((s) => ({ ...s, pos: { ...s.pos } }));
   hooks.spawn(back);
   hooks.settle();
   return back.map((s) => s.id);
