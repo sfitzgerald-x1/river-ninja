@@ -563,6 +563,50 @@ describe('the others', () => {
     for (const r of rows) expect(r.after).toBeGreaterThan(r.before);
   });
 
+  /** Three reds, and once one of them waits his turn beside the player, a hand of seven at that one (or, `stars` false, nothing: the same moment, the same
+   *  2.2 s). Null: none of them ever waited there. */
+  const handOfSeven = (seed: number, stars: boolean) => {
+    const w = three(seed), t = turnOf(w), heal99 = (): void => w.blades.forEach((b) => b.health.heal(99));
+    const waiting = () => w.blades.find((b) => action(b) === 'none' && t.waited(b.id, w.sim.time) > 0.3 && distXZ(b.pos, w.player.pos) < 3);
+    if (!until(w, () => (heal99(), waiting() !== undefined), 20)) return null;
+    const a = waiting()!, t0 = w.sim.time, end = 6 * COMBAT.throwCooldown + TACTICS.starHold;
+    const begun = (mine: boolean): number => w.events('enemyTelegraph', (p) => (p.enemyId === a.id) === mine).filter((e) => e.time > t0).length;
+    let asked = t0, unasked = 0, was = t.waited(a.id, t0), lost = 0;
+    const real = t.ask.bind(t);
+    t.ask = (id, now, owed, warning) => {
+      if (id === a.id) asked = now;
+      return real(id, now, owed, warning);
+    };
+    for (let s = 0; s < Math.round(end / FIXED_DT); s++) {
+      if (stars && s % 18 === 0 && s <= 6 * 18) star(w, a);
+      step(w);
+      heal99();
+      const now = t.waited(a.id, w.sim.time);
+      if (now < was - 1e-6 && t.current() !== a.id) lost++;
+      if (now > 0) unasked = Math.max(unasked, w.sim.time - asked);
+      was = now;
+    }
+    const others = begun(false), mine = begun(true);
+    // (and then, with nobody throwing: how long until he attacks)
+    const from = w.sim.time, attacks = until(w, () => (heal99(), begun(true) > mine), 12) ? w.sim.time - from : Infinity;
+    t.ask = real;
+    return { lost, was, unasked, others, mine, attacks };
+  };
+  const SEEDS = Array.from({ length: 16 }, (_, k) => k);
+  // GUARDS: keep while he holds back (without it, or only where he would ask, his place is gone before the volley ends), and that it does not ask there (a red who asked would
+  // be the next, and hold the other two up); and that the hold has an end
+  it('a hand of seven at one of three who waits his turn: he keeps his place, the other two attack as often as with nobody throwing, and then he does', T, () => {
+    const pairs = SEEDS.map((k) => [handOfSeven(k, true), ruleOff(() => handOfSeven(k, false))] as const).filter(([on, off]) => on !== null && off !== null);
+    const on = pairs.map(([r]) => r!), off = pairs.map(([, r]) => r!), sum = (l: number[]): number => l.reduce((x, y) => x + y, 0);
+    say(`a hand of seven in the queue, ${on.length} times: places lost ${on.map((r) => r.lost).join(' ')} (nobody throwing ${off.map((r) => r.lost).join(' ')}); the longest without asking ${Math.max(...on.map((r) => r.unasked)).toFixed(2)} s; the other two began ${on.map((r) => r.others).join(' ')} = ${sum(on.map((r) => r.others))}, nobody throwing ${off.map((r) => r.others).join(' ')} = ${sum(off.map((r) => r.others))}; he attacks ${on.map((r) => r.attacks.toFixed(1)).join(' ')} s later`);
+    expect(on.length).toBeGreaterThanOrEqual(6);
+    expect(sum(on.map((r) => r.lost)), 'places lost').toBe(0);
+    expect(on.every((r) => r.mine === 0), 'he begins nothing in the volley').toBe(true);
+    expect(sum(on.map((r) => r.others)), 'the other two').toBeGreaterThanOrEqual(sum(off.map((r) => r.others)));
+    expect(Math.max(...on.map((r) => r.unasked)), 'the longest a place is kept without asking').toBeLessThanOrEqual(3);
+    expect(Math.max(...on.map((r) => r.attacks)), 'and then he attacks').toBeLessThan(12);
+  });
+
   // GUARDS: SharedTurn.keep: that it keeps his place, and that a place kept by one who cannot ask stops nobody (the Lead, 4332027a)
   it('a star every 0.6 s for 60 s: he never loses his place to one, the others attack as often as without, and when the stars stop he attacks', T, () => {
     const play = (seed: number, stars: boolean) => {

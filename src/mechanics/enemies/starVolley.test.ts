@@ -113,6 +113,49 @@ describe('what he goes on doing', () => {
       expect(w.events('hit', (p) => p.targetId === w.player.id).length, `${name}: and it hits`).toBeGreaterThan(0);
     }
   });
+  // GUARDS: the time of the move he chooses in evadeStar, not a parry's (without it 0.58 s: Sol on 6e6032f2)
+  it('the player steps back or comes up in the middle of a volley: parry and roll together last 0.5 s at most', T, () => {
+    const all: number[] = [];
+    for (const [first, then] of [[3, 7], [7, 3]]) for (let gap = 1; gap <= 30; gap++) {
+      const { w, a } = alerted(6750, first);
+      a.starGuard.until = w.sim.time + STAR.guard;
+      expect(star(w, a).deflected).toBe(true);
+      expect(action(a)).toBe(first < STAR.near ? 'starParry' : 'starRoll');
+      let on = 0, most = 0;
+      for (let s = 0; s < 60; s++) {
+        if (s === gap) Object.assign(w.player.pos, at(0, 0, a.pos.z - then));
+        if (s === gap || s === gap + 18) star(w, a);
+        w.step();
+        on = evades(a) ? on + 1 : 0;
+        most = Math.max(most, on);
+      }
+      all.push(most * FIXED_DT);
+      expect(most * FIXED_DT, `from ${first} to ${then} m after ${gap} steps`).toBeLessThanOrEqual(STAR.evade + FIXED_DT + 1e-9);
+    }
+    console.log(`[star volley] stepping back or up: the longest evasion ${Math.max(...all).toFixed(3)} s`);
+  });
+  // GUARDS: the clock of the last star in myTurn (by the evasion's end he waits 0.75 s; a star that only sparked off him as he reeled was not counted: 0.07 s)
+  it('he waits 0.4 s after the last star, evaded or only sparked off him, and always the same', T, () => {
+    const waits: number[] = [];
+    for (const heavy of [false, true]) for (const last of heavy ? [0.3, 0.4, 0.55] : [0.3, 0.6, 0.9, 1.5]) for (let k = 0; k < 5; k++) {
+      const { w, a } = alerted(6760 + k, 2.2);
+      pass(w, k * FIXED_DT);
+      star(w, a, undefined, { heavy });
+      expect(action(a)).toBe(heavy ? 'stagger' : 'hurt');
+      const t0 = w.sim.time;
+      for (let s = 1; s <= steps(last); s++) {
+        w.step();
+        if (s === steps(last) || s % 18 === 0) expect(star(w, a).deflected).toBe(true);
+      }
+      expect(w.sim.time - t0).toBeCloseTo(last, 6);
+      let s = 0;
+      while (action(a) !== 'windup' && s++ < 120) w.step();
+      waits.push(s * FIXED_DT);
+    }
+    console.log(`[star volley] his warning after the last star: ${waits.map((t) => t.toFixed(2)).join(' ')}`);
+    expect(Math.min(...waits)).toBeGreaterThanOrEqual(TACTICS.starHold - 1e-6);
+    expect(Math.max(...waits)).toBeLessThanOrEqual(TACTICS.starHold + 0.05);
+  });
   // GUARDS: starReply only out of a volley: rule 4 holds for every other attack
   it('in an attack that no volley came before, every star lands', T, () => {
     const { w, a } = alerted(6770, 2.2);

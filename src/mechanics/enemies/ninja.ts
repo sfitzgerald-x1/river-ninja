@@ -1044,24 +1044,30 @@ export class NinjaActor implements EnemyActor {
     const left = TACTICS.starRollTime - this.actionT;
     if (this.starRoll !== null && this.starRoll.len > 0 && !star.near && left >= TACTICS.starGoesOn) return { kind: 'roll', time: left };
     // A VOLLEY MAY NOT PIN HIM: what would hold him past STAR.evade since the chain began glances off as he goes on with what he does
-    if (this.starChained(ctx.time) && ctx.time + TACTICS.starParryTime - this.starSince > STAR.evade + 1e-9) {
+    // (by the time of the move he would make now: a parry that turns into a roll, because the player has stepped back, counts as a roll)
+    const way = this.starAnswer(ctx, star);
+    const time = way ? TACTICS.starRollTime : TACTICS.starParryTime;
+    if (this.starChained(ctx.time) && ctx.time + time - this.starSince > STAR.evade + 1e-9) {
       this.starLast = ctx.time;
       if (!this.evadingStar()) return null;
       return this.starRoll !== null ? { kind: 'roll', time: left } : { kind: 'parry', time: TACTICS.starParryTime - this.actionT };
     }
-    return this.beginEvasion(ctx, star);
+    return this.beginEvasion(ctx, star, way);
   }
   /** Is the chain still running: an evasion, or a star that glanced off him, less than STAR.evade ago? */
   private starChained(now: number): boolean {
     return now - this.starLast <= STAR.evade + 1e-9;
   }
-  private beginEvasion(ctx: SimContext, star: Pick<StarOwed, 'from' | 'fromYaw' | 'near'>): StarEvasion {
-    if (!this.starChained(ctx.time)) this.starSince = ctx.time;
-    this.starLast = ctx.time;
+  /** His way out of the throw's line, or null: he parries where he stands. */
+  private starAnswer(ctx: SimContext, star: Pick<StarOwed, 'from' | 'fromYaw' | 'near'>): ReturnType<typeof starWay> {
     // (thrown from afar by one he sees or hears beside him by now: he stays in the sword's reach all the same)
     const p = ctx.player;
     const near = star.near || (!!p && p.alive() && (this.seen || this.heard) && dist3(p.pos, this.pos) <= STAR.near);
-    const way = near ? null : starWay(ctx.physics, this.id, this.pos, this.vel, star, this.starBounds(ctx));
+    return near ? null : starWay(ctx.physics, this.id, this.pos, this.vel, star, this.starBounds(ctx));
+  }
+  private beginEvasion(ctx: SimContext, star: Pick<StarOwed, 'from' | 'fromYaw' | 'near'>, way: ReturnType<typeof starWay>): StarEvasion {
+    if (!this.starChained(ctx.time)) this.starSince = ctx.time;
+    this.starLast = ctx.time;
     if (this.evadingStar()) this.endEvasion(); // (from a roll into a parry he does not slide)
     if (way === null) this.vel.x = this.vel.z = 0; // (he parries where he stands: a run would carry him on, over a lip too)
     this.starFrom = star.fromYaw;
@@ -1084,7 +1090,7 @@ export class NinjaActor implements EnemyActor {
     if (ctx.time > owed.by + 1e-9) this.starOwed = null;
     else if (this.action === 'none' && !this.starBusy(ctx)) {
       this.starOwed = null;
-      this.beginEvasion(ctx, owed);
+      this.beginEvasion(ctx, owed, this.starAnswer(ctx, owed));
     }
   }
   /** One step of the roll, from rest to rest, judged again as he goes. At the end of his room he stays where he is for the rest of it. */
@@ -1441,7 +1447,12 @@ export class NinjaActor implements EnemyActor {
     this.applyPush(ctx);
     // GUARD BOX: pushed off its ground in the middle of an attack, it ends there (but the throw back it is owed)
     if (this.guardOff() && (this.action === 'windup' || this.action === 'strike' || (this.action === 'throwWindup' && !(ctx.player && this.guardMayThrow(ctx, ctx.player))))) this.interruptAction();
-    if (this.action === 'none') this.starMade = this.starReply = false; // (he is up and free again)
+    if (this.action === 'none') {
+      this.starMade = this.starReply = false; // (he is up and free again)
+      // (waiting a volley out he keeps the place in the queue he has, and asks for nothing. On every free step, not only where he would ask: a flanker asks
+      // only once he stands in his place and the moment is right (pincerMelee), and one who does not see the player not at all; traced over seven volleys)
+      if (this.starsComeIn(ctx.time)) this.squad?.turn?.keep(this.id, ctx.time);
+    }
     if (this.starOwed !== null) {
       this.squad?.turn?.keep(this.id, ctx.time); // (in the star's flinch he cannot ask)
       this.payStar(ctx, this.starOwed);
@@ -3650,9 +3661,14 @@ export class NinjaActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- actions
+  /** STARS STILL COME IN ('waits'): he closes in, and strikes after them. By the shared part's clock, which every star of the player's sets that lands on him,
+   *  that he evades or that sparks off him; not by his evasion. */
+  private starsComeIn(now: number): boolean {
+    return TACTICS.starChain === 'waits' && now - (this.starGuard.until - STAR.guard) < TACTICS.starHold - 1e-6;
+  }
   /** One warning at a time (squad.turn): may its own begin now? The last check before one. */
   private myTurn(ctx: SimContext, warning: number, owed = false): boolean {
-    if (TACTICS.starChain === 'waits' && ctx.time - this.starLast < TACTICS.starHold) return false; // (stars still come in: he closes in, and strikes after them)
+    if (this.starsComeIn(ctx.time)) return false;
     const t = this.squad?.turn;
     return !t || t.ask(this.id, ctx.time, owed, warning);
   }
