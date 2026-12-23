@@ -320,7 +320,14 @@ describe('the watchtower camp in the sakura maze', () => {
   it('nor over the King’s wall or the toll gate: off the roof to the west, with everything he has, he comes down on the maze’s side', () => {
     // (two thirds of the tries end at the foot of the wall, or well before it: its face is at x 24.8 there, and he is 0.35 m wide each way)
     let [west, worst] = [Infinity, ''];
-    for (let n = 0; n < 330; n++) flight(n, -Math.PI / 2 + new Rng(8901 + n).range(-0.8, 0.8), (p, how) => { if (p.pos.x < west) (west = p.pos.x), (worst = how); }, false);
+    // (`high`: how far under the lowest top of the wall before him he still is within 2.5 m of it: the low run at the cliff is 1.4 m short of the rule from this roof)
+    let [high, near] = [-Infinity, ''];
+    for (let n = 0; n < 660; n++) flight(n, -Math.PI / 2 + new Rng(8901 + n).range(-0.8, 0.8), (p, how) => {
+      if (p.pos.x < west) (west = p.pos.x), (worst = how);
+      if (p.pos.x < (p.pos.z < -84 ? 28 : 24) + 3.25 && p.pos.y > high) (high = p.pos.y), (near = how);
+    }, false);
+    console.log(`WATCH at the wall from the roof: his feet at most at y ${high.toFixed(1)} within 2.5 m of it (its lowest top there 16.25): ${near}`);
+    expect(high, near).toBeLessThan(16.25 - 4);
     console.log(`WATCH off the roof to the west: he gets to x ${west.toFixed(1)} at the farthest (the wall's face is at x 28.8 and 24.8): ${worst}`);
     expect(west, worst).toBeGreaterThan(24.8);
   }, 1_800_000);

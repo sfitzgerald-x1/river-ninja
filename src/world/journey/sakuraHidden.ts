@@ -1,0 +1,143 @@
+// THE HIDDEN PATH TO THE FIRST SHURIKEN (the user, 2026-12-23: "Make a path between the two trees over the fire, this will lead to a small clearing with a shuriken
+// upgrade that is guarded by a white ninja that chases you"; "he should chase me all the way into the camp"; "well masked from the wall, like dense trees on the
+// side to make sure this is the only way to see this"). Behind the fire of the watchtower camp a trodden path goes in between two cherries, bends once and opens into
+// a round clearing: the white stands before the find at its far end, in plain sight.
+//  It is planted AFTER the maze's own wood, with dice of its own: it takes away what stands on its ground and adds its trees, and no other tree of the maze moves.
+import type { Growth, Level, Solid } from '../../core/contract';
+import { box3, Rng } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import type { Parts } from './kit';
+import { smoothWay } from './smoothWay';
+
+export const SAKURA_HIDDEN_ON = { on: false };
+
+type P2 = readonly [number, number];
+export const SAKURA_HIDDEN = {
+  /** the two trees behind the fire, as the user photographed them: they stand on every seed, their crowns over the way in */
+  gate: [[45.9, -70.3], [46.1, -66.8]] as P2[],
+  way: [[48.6, -69], [46, -68.55], [43.2, -67.4], [40.2, -66.7], [37.6, -66.8], [36, -67.8], [35.5, -69.6], [35.5, -71.4]] as P2[],
+  /** the worn earth, and how far from its middle nothing stands */
+  width: 1.8,
+  bare: 1.5,
+  /** the clearing: x, z, radius (7.5: he appears 4.5 to 7.5 m from the player and lands before him, the boss coder) */
+  clearing: [35.5, -76.6, 7.5] as readonly [number, number, number],
+  /** the find on its stone at the far end, and the white before it, his face to the way in */
+  find: { id: 701, at: [35.5, -81.6] as P2, side: 0.5, high: 0.5 },
+  white: { id: 2510, group: 344, at: [35.5, -79.9] as P2, face: [35.5, -70] as P2 },
+  /** his circle reaches to the bend, where the player first sees him: he must wake before he can be struck from the path (the boss coder) */
+  trigger: { at: [35.5, -76.2] as P2, radius: 8.5 },
+  /** where he pursues, x0, z0, x1, z1: the path, the clearing and the camp round the tower, never past the palisade onto the maze's path (the captain). For the boss coder's `ambush.pursueArea` */
+  area: [[25, -84.4, 41, -60], [41, -81.4, 43.5, -60], [43.5, -78.5, 66, -60]] as readonly (readonly [number, number, number, number])[],
+  /** the wood round it: where it may stand, the cherries (closer than the maze's 3.15 m, and still 1.2 m from bark to bark), and two staggered rows of tall shrubs round the clearing, for at chest
+   *  height the crowns hide nothing. Near a marked path the shrubs are not drawn (1.8 x their scale from its edge: the woods artist), so they stand round the clearing and not along the way */
+  wood: { x0: 26, x1: 47.8, z0: -91, z1: -63.5, space: 2.2, bark: 1.2, scale: [1, 1.25] as P2, path: 1.45, ring: 0.7, foot: 8.5, slope: 35, trail: 2.6 },
+  hedge: { rows: [1.0, 2.3], step: 1.15, scale: [2.3, 2.6] as P2, mouth: 2.1 },
+  under: { step: 1.25, scale: [1.6, 2.5] as P2, ring: 0.5, path: 0.5 },
+} as const;
+const H = SAKURA_HIDDEN;
+
+const segD = (x: number, z: number, a: P2, b: P2): number => {
+  const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t);
+};
+/** the path as it is walked */
+export const hiddenWay = (): P2[] => smoothWay(H.way, { radius: 2.2 });
+const wayD = (way: readonly P2[], x: number, z: number) => way.reduce((m, p, i) => (i ? Math.min(m, segD(x, z, way[i - 1], p)) : m), Infinity);
+const ringD = (x: number, z: number) => Math.hypot(x - H.clearing[0], z - H.clearing[1]) - H.clearing[2];
+
+export interface HiddenGround {
+  seed: number;
+  /** degrees */
+  slope(x: number, z: number): number;
+  /** m from the maze's own trail, side paths and clearings (their edges) */
+  edge(x: number, z: number): number;
+  /** m to the nearest piece of the watchtower camp, and to the King's wall's middle line */
+  watch(x: number, z: number): number;
+  wall(x: number, z: number): number;
+  /** would its crown hide the tower from the path? */
+  hidesTower(x: number, z: number): boolean;
+  /** half a trunk */
+  trunk(trail: boolean, scale: number, seed: number): number;
+}
+
+/** Plants it: call once, after the last of the maze's own pieces */
+export function plantHidden(P: Parts, g: HiddenGround): void {
+  const way = hiddenWay(), rng = new Rng(g.seed * 6143 + 701), h = (x: number, z: number) => P.hf.height(x, z), mm = (v: number) => Math.round(v * 1000) / 1000;
+  const W = H.wood, mid = (b: { min: { x: number; z: number }; max: { x: number; z: number } }): P2 => [(b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2];
+  /** on the path or in the clearing, with `m` to spare */
+  const open = (x: number, z: number, m: number) => wayD(way, x, z) < H.bare + m || ringD(x, z) < m;
+
+  // --- its ground is cleared: of the maze's own trees and plants, and of whatever the valley had there
+  const own = (tag?: string) => tag === 'sakura-trail' || tag === 'sakura-wall';
+  const goes = new Set(P.out.decor.filter((d) => d.kind !== 'campfire' && d.kind !== 'stoneLantern' && (open(d.pos.x, d.pos.z, own(d.tag) ? W.path + 0.5 - H.bare : 0.3)
+    || (own(d.tag) && H.gate.some(([x, z]) => Math.hypot(d.pos.x - x, d.pos.z - z) < W.space)))));
+  P.out.decor = P.out.decor.filter((d) => !goes.has(d));
+  const bare = new Set([...goes].filter((d) => own(d.tag)).map((d) => `${d.pos.x},${d.pos.z}`));
+  P.out.solids = P.out.solids.filter((s) => { if (s.tag !== 'trunk') return true; const [x, z] = mid(s.box); return ![...bare].some((k) => { const [a, b] = k.split(',').map(Number); return Math.hypot(a - x, b - z) < 0.02; }); });
+  for (const [x, z] of way) P.clear(x - 2.4, z - 2.4, x + 2.4, z + 2.4, { trees: true, undergrowth: true, zones: true, rocks: true, outcrops: true });
+  for (let x = -8; x <= 8; x += 2) for (let z = -8; z <= 8; z += 2) if (Math.hypot(x, z) < H.clearing[2] + 1.6) P.clear(H.clearing[0] + x - 1.05, H.clearing[1] + z - 1.05, H.clearing[0] + x + 1.05, H.clearing[1] + z + 1.05, { trees: true, undergrowth: true, zones: true, rocks: true, outcrops: true });
+
+  // --- the cherries: first the two he goes in between, then the wood that closes it off
+  const stand: [number, number, number][] = P.out.solids.filter((s) => s.tag === 'trunk').map((s) => [...mid(s.box), (s.box.max.x - s.box.min.x) / 2]);
+  const faces = (x: number, z: number) => {
+    const near = way.reduce((p, q) => (Math.hypot(q[0] - x, q[1] - z) < Math.hypot(p[0] - x, p[1] - z) ? q : p));
+    return ringD(x, z) < Math.hypot(near[0] - x, near[1] - z) ? Math.atan2(H.clearing[0] - x, H.clearing[1] - z) : Math.atan2(near[0] - x, near[1] - z);
+  };
+  const cherry = (px: number, pz: number, scale: number, trail: boolean, seed = rng.int(1, 1 << 30)) => {
+    const [x, z] = [mm(px), mm(pz)], r = g.trunk(trail, scale, seed), y = h(x, z);
+    P.decor('blossom', x, z, { y, scale, seed, yaw: faces(x, z), tag: trail ? 'sakura-trail' : 'sakura-wall' });
+    Object.assign(P.solid(box3(x - r, y - 0.6, z - r, x + r, y + 1.8, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' }), { climbable: false, slideTop: true });
+    stand.push([x, z, r]);
+  };
+  for (const [x, z] of H.gate) cherry(x, z, 1.22, true);
+  /** room for a trunk: on gentle ground at the valley's floor, and no gap beside it that would hold a body (a metre and more, or none) */
+  const steep = (x: number, z: number, m: number) => Array.from({ length: 12 }, (_, k) => (k * Math.PI) / 6).some((a) => g.slope(x + Math.cos(a) * m, z + Math.sin(a) * m) > 50);
+  const fits = (x: number, z: number, r: number) => x > W.x0 && x < W.x1 && z > W.z0 && z < W.z1 && h(x, z) < W.foot && g.slope(x, z) < W.slope && !steep(x, z, r + 0.6) && !steep(x, z, r + W.bark)
+    && wayD(way, x, z) - r > W.path && ringD(x, z) - r > W.ring && g.edge(x, z) - r > W.trail && g.watch(x, z) - r > W.bark && g.wall(x, z) - r > 0.75 + W.bark && !g.hidesTower(x, z)
+    && stand.every(([a, b, q]) => { const d = Math.hypot(a - x, b - z); return d > W.space && d - q - r > W.bark; });
+  const spots: [number, number, number][] = [];
+  for (let x = W.x0; x < W.x1; x += 0.6) for (let z = W.z0; z < W.z1; z += 0.6) spots.push([x + rng.range(0, 0.6), z + rng.range(0, 0.6), rng.next()]);
+  // (the nearest to the clearing first, so the ring closes tight; the rest as the dice fall)
+  spots.sort((a, b) => (ringD(a[0], a[1]) < 2.6 ? 0 : 1) - (ringD(b[0], b[1]) < 2.6 ? 0 : 1) || a[2] - b[2]);
+  for (const [x, z] of spots) {
+    const scale = rng.range(...W.scale), seed = rng.int(1, 1 << 30), trail = wayD(way, x, z) < 3 && ringD(x, z) > 2;
+    if (fits(x, z, g.trunk(trail, scale, seed))) cherry(x, z, scale, trail, seed);
+  }
+
+  // --- the undergrowth: the two rows round the clearing, then thick everywhere between the trunks
+  const plant = (x: number, z: number, scale: number, tag: 'shrub' | 'fern') => { if (stand.every(([a, b, r]) => Math.hypot(a - x, b - z) > r + 0.15)) P.decor('grass', x, z, { scale, seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag }); };
+  const grows = (x: number, z: number) => h(x, z) < W.foot + 1 && g.slope(x, z) < 45 && g.wall(x, z) > 1.2 && g.edge(x, z) > 0.6 && g.watch(x, z) > 1.6;
+  const [cx, cz, cr] = H.clearing;
+  H.hedge.rows.forEach((out, row) => {
+    const r = cr + out, n = Math.round((2 * Math.PI * r) / H.hedge.step);
+    for (let k = 0; k < n; k++) {
+      const a = ((k + (row % 2) / 2) * 2 * Math.PI) / n, x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+      if (wayD(way, x, z) > H.hedge.mouth && grows(x, z)) plant(x, z, rng.range(...H.hedge.scale), 'shrub');
+    }
+  });
+  for (let x = W.x0; x < W.x1; x += H.under.step) for (let z = W.z0; z < W.z1; z += H.under.step) {
+    const px = x + rng.range(0, H.under.step), pz = z + rng.range(0, H.under.step), shrub = rng.chance(0.7);
+    if (wayD(way, px, pz) > H.width / 2 + H.under.path && ringD(px, pz) > H.under.ring && grows(px, pz)) plant(px, pz, shrub ? rng.range(...H.under.scale) : rng.range(0.9, 1.4), shrub ? 'shrub' : 'fern');
+  }
+
+  // --- the worn path, the find's stone, and the white before it
+  P.out.paths.push({ id: 'sakura-hidden', width: H.width, surface: 'earth', points: way.map(([x, z]) => ({ x, y: h(x, z), z })) });
+  const [fx, fz] = H.find.at, f = H.find.side / 2, under = P.range(fx - f, fz - f, fx + f, fz + f);
+  Object.assign(P.solid(box3(fx - f, under.min - 0.6, fz - f, fx + f, under.max + H.find.high, fz + f), 'rock', { tag: 'find-stone', group: H.white.group }), { climbable: false, slideTop: true });
+  const [wx, wz] = H.white.at, [tx, tz] = H.trigger.at;
+  P.out.squads.push({
+    key: 'SM-hidden',
+    members: [{ id: H.white.id, kind: 'ninja', class: 'phantom', pos: { x: wx, y: h(wx, wz), z: wz }, yaw: Math.atan2(H.white.face[0] - wx, H.white.face[1] - wz),
+      ambush: { at: { x: tx, y: h(tx, tz), z: tz }, radius: H.trigger.radius, pursue: true, pursuePath: ['sakura-hidden'] } }],
+  });
+}
+
+/** What only the finished level can hold: no growth on the path and in the clearing, and the find on its stone */
+export function finishHidden(level: Level, growth: Growth): void {
+  const y = (x: number, z: number) => new PhysicsWorld(level).terrainHeight(x, z), [cx, cz, r] = H.clearing;
+  growth.trails.push('sakura-hidden');
+  growth.clearings!.push({ pos: { x: cx, y: y(cx, cz), z: cz }, radius: r });
+  const stone: Solid | undefined = level.solids.find((s) => s.tag === 'find-stone' && Math.hypot((s.box.min.x + s.box.max.x) / 2 - H.find.at[0], (s.box.min.z + s.box.max.z) / 2 - H.find.at[1]) < 0.1);
+  if (!stone) throw new Error('the hidden path: the stone its find lies on is not there');
+  level.finds = [...(level.finds ?? []), { id: H.find.id, kind: 'shuriken', pos: { x: H.find.at[0], y: stone.box.max.y, z: H.find.at[1] } }];
+}

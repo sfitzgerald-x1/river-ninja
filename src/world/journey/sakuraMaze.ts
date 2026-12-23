@@ -7,6 +7,7 @@ import type { BarredGate, Growth, Level } from '../../core/contract';
 import { box3, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { CAVE_GROUND_ON } from '../caveGround';
+import { finishHidden, plantHidden, SAKURA_HIDDEN_ON } from './sakuraHidden';
 import { Parts } from './kit';
 import { smoothWay } from './smoothWay';
 import type { JourneyCtx, LegStructures } from './types';
@@ -187,10 +188,14 @@ export const KING_WALL = {
     // (as high as the pond's: he may stand on the watchtower's roof, y 12.3 to 12.5, 35 m off, and the rule holds from there too)
     { key: 'meadow', run: [28, -104, 28, -84], top: 18 },
     { key: 'meadow-step', run: [24, -84, 28, -84], top: 18 },
-    { key: 'cliff', run: [24, -84, 24, -58], top: 18 },
+    // (lower: it ends beside the high shelf, whose edge is at y 21, and may be no step onto it. World Terrain's real player: at 16.25 nobody in 8,200 tries, higher is not proven. From the
+    // watchtower's roof the rule is up to 1.4 m short here, `roofShort`: 35 m off, and he never gets that far, sakuraTower.test.ts)
+    { key: 'cliff', run: [24, -84, 24, -58], top: 16.25 },
   ] as { key: string; run: readonly [number, number, number, number]; top: number }[],
   /** over the gates' own masonry */
   overGate: 15.2,
+  /** the one exception to the rule, from the watchtower's roof alone: the run, and by how much at most */
+  roofShort: { key: 'cliff', by: 1.45 },
   towers: [[12, -169.5], [32, -128], [32, -104], [28, -84]] as P2[],
   tower: { side: 3.6, over: 1.8 },
   /** ground cleared of trees and rocks this far each side of it */
@@ -597,6 +602,12 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     P.out.checks.fights.push({ key: `SM-${key}`, x: c.men[0].at[0], z: c.men[0].at[1], ...(key === 'camp2' ? { stealth: true } : {}) });
   }
 
+  // --- the hidden path behind the watchtower camp's fire (after everything, with dice of its own: nothing above moves)
+  if (SAKURA_HIDDEN_ON.on) plantHidden(P, {
+    seed: ctx.seed, slope, edge, trunk: trunkRadius, wall: wallD, watch: (x, z) => Math.min(...watch.pieces.map((q) => boxD(q.box, x, z))),
+    hidesTower: (x, z) => S.watch.views.some((p) => segD(x, z, p, tower) < S.watch.view),
+  });
+
   P.out.checks.road = trail.map(at);
   P.out.checks.roadWidth = S.width;
   return P.out;
@@ -649,6 +660,7 @@ export function finishSakuraMaze(level: Level): void {
     clearings: S.growth.clear.map(([x, z, radius]) => ({ pos: at([x, z]), radius })),
   };
   level.growths = [...(level.growths ?? []), growth];
+  if (SAKURA_HIDDEN_ON.on) finishHidden(level, growth);
   // --- the cave's part: no growth on its ground (one round over all its stones, and a row of them along the line to the candle), and its find
   if (CAVE_GROUND_ON.on) {
     const K = S.cave, stones = [...K.roof, ...K.sides, ...K.boulders];

@@ -26,7 +26,7 @@ describe.runIf(env.MEASURE === '1')('the way to the campfire, the King alive', (
   const lane = CAMPFIRE.lane.line as readonly P2[], [cx, cz] = CAMPFIRE.ring.at;
   // (in the ring he goes on past the trunk to the fire)
   const last: P2[] = [...lane.slice(1), [cx + 5, cz - 6], [-57, -141.6]];
-  const ways: Record<string, P2[]> = { 'from the back corner': [lane[0], ...last], 'the whole way along the south wall': [[22, -165], [16, -163.6], [-20, -163.6], [-27.5, -163.4], [-30, -158], [-33, -154], lane[0], ...last] };
+  const ways: Record<string, P2[]> = { 'from the back corner': [lane[0], ...last], 'the whole way along the south wall': [[22, -168], [16, -165], [-20, -165], [-27.5, -164.6], [-30, -158], [-33, -154], lane[0], ...last] };
 
   for (const [what, line] of Object.entries(ways)) it(what, () => {
     console.log(`WAY posts: ${near.map((e) => `${name(e.id)} (${e.pos.x.toFixed(0)}, ${e.pos.z.toFixed(0)})`).join(' ')}`);
