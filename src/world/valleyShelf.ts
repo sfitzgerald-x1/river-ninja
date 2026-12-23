@@ -17,7 +17,7 @@
 // built on the finished ground, and before the hunters are laid. Like the hollow it does not ask for the gorge.
 import type { Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
-import { NORTH_LIFT_OF } from './northLift';
+import { NORTH_LIFT, NORTH_LIFT_OF } from './northLift';
 import type { StretchRecord } from './stretch';
 
 type Shelf = {
@@ -44,8 +44,13 @@ export const VALLEY_SHELF = {
   shelves: SHELVES,
   /** the slabs: the three steps of one (m up), the roughness on them (half of it up, half down), and the least and the most in all */
   slabs: { up: [1, 3.6, 5.6], rough: 0.8, least: 1, most: 6 },
+  /** THE RIB north of the second shelf (`NORTH_LIFT.westEnd.rib`: over the shelf and into the upper valley there is no way) was set 11 m over the shelf's flat
+   *  top, and the slabs took up to 6 m of that. So it is set again, over the slabs: its crest `over` m above the highest one within `near` m along it, from its
+   *  first row to the last before the line; `rough` on top. (Behind it the lifted rock stands at 94.8: it shows a metre or two over that) */
+  rib: { on: true, shelf: 1, x0: -66, x1: -52, z0: 638, over: 8.6, near: 4, rough: 0.8 },
 };
-export type ValleyShelfRecord = { edited: number[]; removed: number[]; standing: string[] };
+/** `edited`: every vertex it raised; `rib`: those of them that are the rib's */
+export type ValleyShelfRecord = { edited: number[]; rib: number[]; removed: number[]; standing: string[] };
 export const VALLEY_SHELF_OF = new WeakMap<Level, ValleyShelfRecord>();
 
 /** 0 … 1, uneven from vertex to vertex, the same on every seed */
@@ -80,6 +85,22 @@ export function valleyShelf(level: Level, rec?: StretchRecord): void {
     H[i] = y;
     edited.add(i);
   }
+  // THE RIB, over the slabs as they now stand
+  const rib: number[] = [];
+  const R = S.rib;
+  if (R.on) {
+    const { box } = S.shelves[R.shelf];
+    const slabs: [number, number][] = [];
+    for (let z = box.z0; z <= box.z1; z += cs) for (let x = box.x0; x <= box.x1; x += cs) if (edited.has(at(x, z))) slabs.push([x, H[at(x, z)]]);
+    for (let x = R.x0; x <= R.x1; x += cs) {
+      const top = Math.max(-Infinity, ...slabs.filter(([a]) => Math.abs(a - x) <= R.near).map(([, y]) => y));
+      for (let z = R.z0; z < NORTH_LIFT.z; z += cs) {
+        const i = at(x, z);
+        const y = top + R.over + R.rough * rough(x, z);
+        if (y > H[i] + 0.01) (H[i] = y), edited.add(i), rib.push(i);
+      }
+    }
+  }
   // (all of it is rock, the few level places too; round it what has become steep)
   if (t.paint) {
     const hf = new Heightfield(t);
@@ -109,5 +130,5 @@ export function valleyShelf(level: Level, rec?: StretchRecord): void {
   });
   level.decor = level.decor.filter((d) => !on(d.pos.x, d.pos.z) || (replaced.push({ kind: 'decor', id: d.id, by, removed: true }), false));
   for (const e of level.spawns.enemies) if (on(e.pos.x, e.pos.z)) standing.push(`enemy at (${e.pos.x.toFixed(0)}, ${e.pos.z.toFixed(0)})`);
-  VALLEY_SHELF_OF.set(level, { edited: [...edited], removed, standing });
+  VALLEY_SHELF_OF.set(level, { edited: [...edited], rib, removed, standing });
 }
