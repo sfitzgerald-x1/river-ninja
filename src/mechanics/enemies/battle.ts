@@ -37,9 +37,9 @@ interface Run {
   /** who has really FALLEN in this attempt: SEEN DEAD here, hp 0, by whatever it was: the player's hand or throw, his fire, a kill zone, a
    *  fall out of the world. All of them leave a body, and the sim keeps the dead. Never concluded from a member's not being there. */
   fallen: Set<number>;
-  /** Who has STOOD ALIVE in this attempt: only he can fall in it. (A dead one still lying there from the attempt before, because the game has not
+  /** Who has STOOD ALIVE in this attempt, the actor himself and not his id (old and fresh may be there together for a step): only he can fall in it. (A dead one still lying there from the attempt before, because the game has not
    *  brought him back yet, is no fallen of this one: Sol, e441bd46. So this runner needs nothing done between two of its steps.) */
-  stood: Set<number>;
+  stood: Set<Actor>;
   /** s one has been GONE ALIVE: not in the sim, and not seen dead before */
   gone: number;
   /** those of them for whom it has started over already, until they are back; and how many there have ever been. A FAULT of the game wherever
@@ -73,7 +73,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<number>(), gone: 0, away: new Set<number>(), everGone: 0 }];
+      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), gone: 0, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -108,13 +108,13 @@ export class Battles {
       const here = ctx.actors.filter((a): a is Member => ids.has(a.id));
       // (hp, not alive(): a white between two portals is there)
       const left = here.filter((a) => (a.hp ? a.hp() > 0 : a.alive()));
-      for (const a of left) {
-        run.stood.add(a.id);
-        run.fallen.delete(a.id); // (brought back)
+      for (const a of here) if (!left.includes(a) && run.stood.has(a)) {
+        run.fallen.add(a.id);
         run.away.delete(a.id);
       }
-      for (const a of here) if (!left.includes(a) && run.stood.has(a.id)) {
-        run.fallen.add(a.id);
+      for (const a of left) {
+        run.stood.add(a);
+        run.fallen.delete(a.id); // (brought back: one who lives has not fallen, whatever else lies there under his id)
         run.away.delete(a.id);
       }
       // ONE IS GONE WITHOUT HAVING FALLEN (or not in the sim yet): the battle neither begins nor is won for it; it starts over after a while, and

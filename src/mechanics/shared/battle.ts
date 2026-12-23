@@ -111,14 +111,21 @@ function cramped(ground: readonly Box3[]): boolean {
 
 /** m of water nobody of a battle may be knocked into, and how near its ground such water may not lie. */
 const DEEP = 0.9, BESIDE = 2;
-/** The first place with deep water (a river's, or a 'deepWater' zone) on this ground or beside it. */
+/** A place with deep water (a river's, or a 'deepWater' zone) on this ground or beside it. Zones exactly; rivers every half metre, the edges
+ *  included (a deep spot smaller than that is not found: nobody could stand in it). The land under
+ *  the water is the terrain alone: ground on a deck or a bridge over deep water is refused too, though nobody could fall in there. */
 function deepWater(level: Level, ground: readonly Box3[]): { x: number; z: number } | null {
-  const land = new Heightfield(level.terrain), zones = level.zones.filter((q) => q.kind === 'deepWater').map((q) => q.box);
-  for (const b of ground) for (let x = b.min.x - BESIDE; x <= b.max.x + BESIDE; x += 0.5) for (let z = b.min.z - BESIDE; z <= b.max.z + BESIDE; z += 0.5) {
-    if (zones.some((q) => x >= q.min.x && x <= q.max.x && z >= q.min.z && z <= q.max.z)) return { x, z };
-    for (const r of level.rivers) {
-      const s = riverSample(r, x, z);
-      if (s && s.dist <= s.halfWidth && s.surfaceY - land.height(x, z) > DEEP) return { x, z };
+  const land = new Heightfield(level.terrain);
+  for (const b of ground) {
+    const x0 = b.min.x - BESIDE, x1 = b.max.x + BESIDE, z0 = b.min.z - BESIDE, z1 = b.max.z + BESIDE;
+    for (const { kind, box: q } of level.zones) if (kind === 'deepWater' && q.min.x <= x1 && q.max.x >= x0 && q.min.z <= z1 && q.max.z >= z0) return { x: Math.max(q.min.x, x0), z: Math.max(q.min.z, z0) };
+    const nx = Math.ceil((x1 - x0) / 0.5), nz = Math.ceil((z1 - z0) / 0.5);
+    for (let i = 0; i <= nx; i++) for (let k = 0; k <= nz; k++) {
+      const x = Math.min(x0 + i * 0.5, x1), z = Math.min(z0 + k * 0.5, z1);
+      for (const r of level.rivers) {
+        const s = riverSample(r, x, z);
+        if (s && s.dist <= s.halfWidth && s.surfaceY - land.height(x, z) > DEEP) return { x, z };
+      }
     }
   }
   return null;
