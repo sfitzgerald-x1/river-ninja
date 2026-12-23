@@ -400,7 +400,7 @@ describe('a death takes the world back to the last save point, exactly as a relo
 });
 
 describe('the members of a battle at a save point', () => {
-  const level = { ...makeLevel(), battles: [{ groupId: 20, gap: 0.4 }] } as Level;
+  const level = { ...makeLevel(), battles: [{ groupId: 20, gap: 0.4, ground: [box3(-9, 0, -9, 9, 5, 9)] }] } as Level;
   const dead = [101, 201, 202].map((id) => ({ id, faction: 'enemy', hp: () => 0 }));
   const killed = (won: number[]) => takeWorldPoint(dead, [], [], new Set(), [], [], heldBattles(level, new Set(won))).killed;
   it('named as dead only once it is won; a save that names them all the same is put right as it loads', () => {

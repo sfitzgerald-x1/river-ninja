@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, GameEvents, Level } from '../core/contract';
 import { EventBus } from '../core/events';
+import { box3 } from '../core/math';
 import { BossPowers, type PowerPlayer } from './bossPowers';
 import { RunTracker } from './run';
 import {
@@ -798,7 +799,7 @@ describe('run save', () => {
     const make = (): Level => {
       const l = fortLevel();
       l.spawns.enemies.push(spawn(701, 70, { fortId: 1 }), spawn(702, 70, { fortId: 1 }));
-      l.battles = [{ groupId: 70, gap: 0.4 }];
+      l.battles = [{ groupId: 70, gap: 0.4, ground: [box3(-9, 0, -9, 9, 5, 9)] }]; // (without a ground its dead are anybody's)
       return l;
     };
     const level = make(), groups = fortGroups(level), killed = [101, 501, 701];
