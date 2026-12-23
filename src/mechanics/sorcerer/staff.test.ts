@@ -2,7 +2,7 @@
 // ordinary jump brings the sword to him; from one spell to the next he charges, the first CLOSE.staff.still of it without stirring; a
 // light blow or a shuriken sets the charge back, a heavy stroke or Ink Fire breaks it. The rows and their bars are the lead's.
 import { expect, it, vi } from 'vitest';
-import type { Action, InputState } from '../../core/contract';
+import type { Action, InputState, SimContext } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { distXZ, Rng } from '../../core/math';
@@ -248,4 +248,54 @@ it('alone against a player who throws all he has he gets a spell off in 9 of 10,
   } finally {
     C.shurikenMax = was;
   }
+});
+
+it('set back in his warning by one, two or five light blows, he tells it anew: the sign is lit without a break until the spell leaves him', () => {
+  for (const blows of [1, 2, 5]) for (let i = 0; i < 6; i++) {
+    const w = meet(10, i * 0.9, 301 + i);
+    const s = w.sorcerers[0];
+    let ends = -Infinity;
+    let hitAt = -Infinity;
+    w.sim.events.on('enemyTelegraph', (e) => {
+      if (e.enemyId === s.id) ends = w.sim.time + e.duration;
+    });
+    w.run(20, () => facing(w), () => s.debug().act === 'charge' && s.debug().actT > 0.4 + i * 0.1);
+    const n = casts(w);
+    let dark = 0;
+    let given = 0;
+    w.run(5, () => facing(w), () => {
+      if (given < blows && s.debug().act === 'charge' && (given === 0 || w.sim.time - hitAt > 0.2)) {
+        s.receiveHit(makeHit(w.player, s, { kind: 'swipe', damage: 2, knockback: 0, heavy: false }), w.ctx());
+        given++;
+        hitAt = w.sim.time;
+      }
+      if (casts(w) > n) return true;
+      if (s.view().telegraph !== 'fire' || w.sim.time > ends + 1e-6) dark++;
+      return false;
+    });
+    expect(given).toBe(blows);
+    expect(dark).toBe(0);
+    expect(casts(w)).toBe(n + 1);
+    expect(Math.abs(ends - w.sim.time)).toBeLessThan(0.05);
+    if (i === 0 && blows === 1) {
+      // (and a light blow as it leaves him does not hide the throw)
+      const w2 = meet(10, 0.4, 311);
+      const s2 = w2.sorcerers[0];
+      w2.run(20, () => facing(w2), () => casts(w2) === 1);
+      s2.receiveHit(makeHit(w2.player, s2, { kind: 'swipe', damage: 2, knockback: 0, heavy: false }), w2.ctx());
+      w2.step(facing(w2));
+      expect(s2.view().anim).toBe('cast');
+    }
+  }
+});
+
+it('a charge that is called off leaves nothing of what set it back: the next can be set back by the full 1.2 s again', () => {
+  const w = meet(10);
+  const s = w.sorcerers[0];
+  const q = s as unknown as { setBack: number; breakOff(c: SimContext): void };
+  w.run(20, () => facing(w), () => s.debug().act === 'charge' && s.debug().actT > 0.9);
+  for (let k = 0; k < 4; k++) s.receiveHit(makeHit(w.player, s, { kind: 'swipe', damage: 1, knockback: 0, heavy: false }), w.ctx());
+  expect(q.setBack).toBeGreaterThan(0.5);
+  q.breakOff(w.ctx());
+  expect(q.setBack).toBe(0);
 });

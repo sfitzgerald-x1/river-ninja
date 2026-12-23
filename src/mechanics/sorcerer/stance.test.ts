@@ -2,10 +2,12 @@
 // needs to change": a player who goes for him gets to him and can use the sword. One `it` for each rule, with its figures printed.
 // REAL player and REAL combat kit, through the game's camera at rest.
 import { afterEach, expect, it, vi } from 'vitest';
-import type { Action, InputState } from '../../core/contract';
+import type { Action, InputState, Level } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { distXZ, Rng } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { buildJourney } from '../../world';
 import { FLIGHT } from './flight';
 import { CLOSE, SORCERER } from './spells';
 import { arena, at, flat, spawn, type Arena } from './testkit';
@@ -423,3 +425,114 @@ it('from every distance between 4 and 9 m his fan can be dodged by who sees the 
   expect(worst).toBeLessThanOrEqual(0.1);
 });
 
+// ---------------------------------------------------------------- ON A SLOPE
+// The user: "He shouldnt sink down". On level ground he keeps one height (staff.test.ts); where the ground slopes, the height at which a jump reaches
+// him was only taken as the player came within 8 m, and he sank by up to 1.7 m before the player's eyes. (Found by the second reading of 75af5ecd)
+it('where the ground slopes, up, down or across, and on the ground of his own page, he does not sink in his opening, and a jump reaches him', () => {
+  const journey = buildJourney(1);
+  const SPOT = { x: -25, z: 10 };
+  const slope = (k: number) => (_x: number, z: number) => k * z;
+  type Row = { name: string; level: () => Level; o: { x: number; z: number }; dirs: number[] };
+  const all = [0, 0.7, Math.PI / 2, 2.4, Math.PI, 3.9, -Math.PI / 2, -0.8];
+  const rows: Row[] = [
+    { name: 'level', level: () => flat(), o: { x: 0, z: 0 }, dirs: all },
+    { name: 'a slope of 1 in 8', level: () => flat({ height: slope(1 / 8) }), o: { x: 0, z: 0 }, dirs: all },
+    { name: 'a slope of 1 in 4', level: () => flat({ height: slope(1 / 4) }), o: { x: 0, z: 0 }, dirs: all },
+    { name: 'the ground of his page', level: () => journey, o: SPOT, dirs: all },
+  ];
+  const bad: string[] = [];
+  for (const r of rows) {
+    let [n, struck, sank, rose, hearts, spells, fights, warned, blind, stood, fell] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    r.dirs.forEach((a, k) => {
+      const level = r.level();
+      const ph = new PhysicsWorld(level);
+      const y = (x: number, z: number) => ph.groundHeight(x, z, ph.terrainHeight(x, z) + 1).y;
+      const post = { x: r.o.x, y: y(r.o.x, r.o.z), z: r.o.z };
+      const p = { x: post.x + Math.sin(a) * 10, z: post.z + Math.cos(a) * 10 };
+      if (Math.abs(y(p.x, p.z) - post.y) > 4 || (ph.waterAt(p.x, p.z)?.depth ?? 0) > 0.3) return;
+      const w = arena([spawn(301 + k, post, a)], { x: p.x, y: y(p.x, p.z), z: p.z }, { level, yaw: a + Math.PI, maxHp: 500 });
+      w.step();
+      w.alertAll();
+      fights++;
+      const s = w.sorcerers[0];
+      const b = new Striker(w, 10, new Rng(7301 + k));
+      let from: number | null = null;
+      let over: number | null = null; // (m over the ground under him as his warning began)
+      let world = 0; // (and in the world)
+      w.run(40, () => b.input(), () => {
+        s.health.hp = s.health.max;
+        const up = s.pos.y - y(s.pos.x, s.pos.z);
+        if (s.debug().act !== 'charge') over = null;
+        else {
+          if (over === null) [over, world] = [up, s.pos.y];
+          warned = Math.max(warned, over - up);
+          fell = Math.max(fell, world - s.pos.y);
+        }
+        if (!s.inOpening()) from = null;
+        else if (b.since() > 0.5) {
+          from ??= s.pos.y;
+          sank = Math.max(sank, from - s.pos.y);
+          rose = Math.max(rose, s.pos.y - from);
+        }
+        return false;
+      });
+      n += b.openings;
+      struck += b.hits;
+      spells += casts(w);
+      hearts += w.events('playerDamaged').length;
+      // (a player who simply stands there, 10 m off: is he outside his sight, 30 degrees above him?)
+      const v = arena([spawn(301 + k, post, a)], { x: p.x, y: y(p.x, p.z), z: p.z }, { level, yaw: a + Math.PI, maxHp: 500 });
+      v.step();
+      v.alertAll();
+      v.run(3, () => facing(v));
+      v.run(17, () => facing(v), () => {
+        stood++;
+        if (!(v.sorcerers[0] as unknown as { seen: boolean }).seen) blind++;
+        return false;
+      });
+    });
+    console.log(`[slope] ${r.name}, ${fights} fights of 40 s, he above, below and beside the player: in his opening he sinks by ${sank.toFixed(2)} m at most and rises by ${rose.toFixed(2)}, in his warning he sinks by ${warned.toFixed(2)} over his ground (in the world by ${fell.toFixed(2)}: he may back off downhill); a player who stands is out of his sight ${pct(blind, stood)}; struck in ${struck} of ${n} openings, ${spells} spells, ${hearts} hearts lost`);
+    if (warned > 0.3) bad.push(`${r.name}: sinks ${warned.toFixed(2)} m in his warning`);
+    if (sank > 0.1) bad.push(`${r.name}: sinks ${sank.toFixed(2)} m`);
+    if (struck / n < 2 / 3) bad.push(`${r.name}: struck in ${struck} of ${n}`);
+  }
+  expect(bad).toEqual([]);
+});
+
+// (the staff does not charge while he flies after the player faster than he gives ground. The lead: who can keep him silent must not be able to
+// hurt him meanwhile)
+it('a player who sprints a wide circle round his post and throws: how often does he still cast?', () => {
+  for (const radius of [14, 18, 20, 22]) {
+    let [spells, hits, fell, secs, hearts] = [0, 0, 0, 0, 0];
+    for (let k = 0; k < 4; k++) {
+      const a = k * 1.6;
+      const w = arena([spawn(301 + k, at(0, 0, 0), a)], around(at(0, 0, 0), a, radius), { level: flat(), yaw: a + Math.PI, maxHp: 500 });
+      w.step();
+      w.alertAll();
+      const s = w.sorcerers[0];
+      let last = -9;
+      w.run(40, (t) => {
+        const p = w.player.pos;
+        const r = Math.hypot(p.x, p.z) || 1;
+        // (his course: round the post, drawn back on to the circle; the camera on the sorcerer)
+        const c = { x: p.z / r - (p.x / r) * (r - radius) * 0.3, z: -p.x / r - (p.z / r) * (r - radius) * 0.3 };
+        const look = Math.atan2(s.pos.x - p.x, s.pos.z - p.z);
+        const off = Math.atan2(c.x, c.z) - look;
+        const keys: Action[] = ['sprint'];
+        if (Math.cos(off) > 0.38) keys.push('forward');
+        if (Math.cos(off) < -0.38) keys.push('back');
+        if (Math.sin(off) > 0.38) keys.push('left');
+        if (Math.sin(off) < -0.38) keys.push('right');
+        const press = t - last > 0.5;
+        if (press) last = t;
+        return scriptedInput(keys, press ? ['throw'] : [], [], look);
+      }, () => !s.alive());
+      spells += casts(w);
+      hits += w.events('hit', (e) => e.targetId === s.id && e.kind === 'shuriken').length;
+      hearts += w.events('playerDamaged').length;
+      if (!s.alive()) fell++;
+      secs += w.sim.time;
+    }
+    console.log(`[circle] sprints round his post ${radius} m from it and throws, 4 fights of 40 s at most: ${spells} spells in ${secs.toFixed(0)} s, struck by ${hits} shurikens, he fell in ${fell}, ${hearts} hearts lost`);
+  }
+});

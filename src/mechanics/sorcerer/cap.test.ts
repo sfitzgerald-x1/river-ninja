@@ -77,10 +77,10 @@ function throwAt(rise: number, d: number, way: Way): { thrown: number; hits: num
 it('every throw reaches him, from 3 to 17 m, over level ground and over ground up to 1.7 m higher than the player stands on', () => {
   const missed: string[] = [];
   // (the higher ground begins 2 m before the player: from behind a bank of 1.7 m, higher than his eyes, he does not see one who hangs low
-  // over it 14 m off or more, and has no throw at him. That is cover, and it holds for both)
+  // over it 11 m off or more, and has no throw at him; nor has the sorcerer a line to him (bank.test.ts). That is cover, and it holds for both)
   for (const rise of [0, 1.0, 1.7])
     for (const way of WAYS) {
-      const rows = FAR.filter((d) => rise < 1.5 || d < 14).map((d) => ({ d, ...throwAt(rise, d, way) }));
+      const rows = FAR.filter((d) => rise < 1.5 || d < 11).map((d) => ({ d, ...throwAt(rise, d, way) }));
       console.log(`[sorcerer] ground ${rise.toFixed(1)} m higher, camera ${way}, hits / throws: ${rows.map((r) => `${r.d} m ${r.hits}/${r.thrown} (he at ${r.height.toFixed(2)} m)`).join(', ')}`);
       for (const r of rows) if (r.hits !== r.thrown) missed.push(`${rise} m higher, ${way}, ${r.d} m: ${r.hits}/${r.thrown}`);
     }

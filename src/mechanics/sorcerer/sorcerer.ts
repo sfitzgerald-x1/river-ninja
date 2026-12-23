@@ -497,7 +497,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private becomeUnaware(ctx: SimContext): void {
     this.meter = 0;
     this.stim = null;
-    this.stillLeft = 0;
+    this.stillLeft = this.setBack = 0;
     this.releaseClaims();
     this.setAwareness(ctx, 'unaware', this.alertReason);
   }
@@ -661,11 +661,18 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.fire.dropRing(ctx);
       this.fire.warnRing(ctx, ring.centre, SORCERER.charge);
       this.actT = 0;
+      this.warnAgain(ctx);
       return;
     }
     const back = Math.min(by, left, this.actT);
     this.setBack += back;
     this.actT -= back;
+    if (back > 0) this.warnAgain(ctx);
+  }
+  /** The warning lasts until the spell leaves him, set back or not: told anew with what is left of it (its sign went out up to 1.2 s early, and
+   *  who rolled at it rolled too soon). */
+  private warnAgain(ctx: SimContext): void {
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: SORCERER.charge - this.actT });
   }
   private rest(s: number): void {
     this.restLeft = this.restFrom = s;
@@ -710,6 +717,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.releaseLanding();
     this.act = 'none';
     this.actT = 0;
+    this.setBack = 0; // (the next charge is a new one)
     this.spell = null;
     this.slotTo = null;
     this.rest(this.restTime());
@@ -1276,7 +1284,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         const dir = { x: (to.x - this.pos.x) / d, z: (to.z - this.pos.z) / d };
         // (the last metre is closed to him, as when his place lies at the corner of a roof and the way there cuts it: he comes down here, and
         // waits here from now on. He hung beside it for good)
-        if (last && d < 1 && !this.way && !this.perched && this.ground!.reach(ctx, this.pos, dir, d) < d - 1e-6 && this.ground!.at(ctx, this.pos.x, this.pos.z) !== null) {
+        // (and wherever he has got no farther for a second)
+        const shut = last && d < 1 && this.ground!.reach(ctx, this.pos, dir, d) < d - 1e-6;
+        this.held = Math.hypot(this.vel.x, this.vel.z) < 0.05 ? this.held + ctx.dt : 0;
+        if ((shut || this.held > 1) && !this.way && !this.perched && this.ground!.at(ctx, this.pos.x, this.pos.z) !== null) {
+          this.held = 0;
           Object.assign(this.post, { x: this.pos.x, y: this.floor(ctx, this.pos.x, this.pos.z), z: this.pos.z });
           this.trail.length = 0;
           this.go(null, 0);
@@ -1355,6 +1367,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** Where the player last stood: a fighter on a rock is out of his reach as one on the ground is. */
   private footing = -Infinity;
   private raised = 0;
+  /** s he has made no headway on his way home */
+  private held = 0;
   /** m he hangs lower than that, near a player who stands well below the ground under him (SORCERER.near); 0 on level ground */
   private dip = 0;
   /** To his height over the ground under him, or over the player's footing when that is a little higher (FLIGHT.follow); lower when
@@ -1368,10 +1382,14 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     // (in the last of a charge neither changes: he only follows the ground)
     const settled = this.act === 'charge' && SORCERER.charge - this.actT <= SORCERER_AI.settled;
     // (the player's footing, never his feet in a jump; eased over about half a second. The way he moved before is left as it was)
-    if (!settled || !SORCERER.close) this.raised = damp(this.raised, this.lift > 1 ? clamp(this.footing - g, 0, FLIGHT.follow) : 0, 8, dt);
-    if (!settled) {
+    // (as he fights now he is to be reached, and a player who stands higher does not raise him: from up a slope he sank by as much again as
+    // that player came down to him)
+    if (!settled || !SORCERER.close) this.raised = damp(this.raised, this.lift > 1 && !SORCERER.close ? clamp(this.footing - g, 0, FLIGHT.follow) : 0, 8, dt);
+    // (nor does his height over the ground change in his opening or while his warning runs, the lead: what the player must never see again is him
+    // dropping while he charges or while he is open)
+    if (!SORCERER.close ? !settled : this.stillLeft <= 0 && this.act !== 'charge') {
       const N = SORCERER.near;
-      const near = this.aware === 'alert' && p?.alive() && Number.isFinite(this.footing) && distXZ(p.pos, this.pos) < N.within;
+      const near = this.aware === 'alert' && p?.alive() && Number.isFinite(this.footing) && distXZ(p.pos, this.pos) < (SORCERER.close ? N.within : N.before);
       const aim = near ? clamp(g + this.lift - this.footing - N.over, 0, this.lift - Math.min(this.lift, N.clear)) : 0;
       const eased = damp(this.dip, aim, 8, dt);
       // (never ahead of him: he sinks and climbs only so fast, and what he still had to go would shift him in the last of a charge)
@@ -1425,7 +1443,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private currentAnim(): AnimState {
     if (this.dead) return this.finished && this.deadTime < REWARD.finisher.duration ? 'finished' : this.assassinated ? 'assassinated' : 'dead';
     if (this.struck === 'down') return this.struckT < KNOCKDOWN.down ? 'knockdown' : 'getUp';
-    if (this.struck) return this.hard ? 'stagger' : 'hurt';
+    // (a light blow does not keep the spell from leaving him, and must not look as if it had)
+    if (this.struck && (this.hard || this.act !== 'cast')) return this.hard ? 'stagger' : 'hurt';
     if (this.act === 'cast') return 'cast';
     if (this.lift > 0) return 'levitate';
     if (this.aware === 'suspicious') return 'suspicious';
