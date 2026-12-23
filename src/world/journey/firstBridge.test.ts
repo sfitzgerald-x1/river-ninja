@@ -437,8 +437,9 @@ for (const seed of SEEDS)
       // (over each post and round it, every 0.2 m, 0.4 m out from it on each side: the gap to the board's end is in there)
       const spots = caps.flatMap(({ box: { min, max } }) => line(min.x - 0.4, max.x + 0.4, 0.2).flatMap((x) => line(min.z - 0.4, max.z + 0.4, 0.2).map((z) => ({ x, z }))));
       for (const { x, z } of spots) {
-        // (the highest top under his whole body carries him)
-        const y = Math.max(...tops.filter((s) => s.box.max.x > x - R && s.box.min.x < x + R && s.box.max.z > z - R && s.box.min.z < z + R).map((s) => s.box.max.y));
+        // (the highest top under his whole body carries him; beside them the deck or the ground, at its highest under him)
+        const floor = [-R, 0, R].flatMap((dx) => [-R, 0, R].map((dz) => ph.groundHeight(x + dx, z + dz, top + 0.5).y));
+        const y = Math.max(...floor, ...tops.filter((s) => s.box.max.x > x - R && s.box.min.x < x + R && s.box.max.z > z - R && s.box.min.z < z + R).map((s) => s.box.max.y));
         for (const drop of [0.01, 2]) {
           const q = { x, y: y + drop, z };
           if (!ph.isFree(box3(x - R, q.y, z - R, x + R, q.y + 1.8, z + R))) { blocked++; continue; }
@@ -449,7 +450,7 @@ for (const seed of SEEDS)
           }
         }
       }
-      if (blocked) bad.push(`${blocked} of ${2 * spots.length} places over a top are not free: not tested`);
+      if (blocked) bad.push(`${blocked} of ${2 * spots.length} places on and round the posts are not free: not tested`);
       // THE CONTROL: a pit 0.8 m wide, closed on all sides, round a post's top. Every try in it must be a fault
       const b = B.posts[1];
       const c = { x: (b.min.x + b.max.x) / 2, y: b.max.y, z: (b.min.z + b.max.z) / 2 };
@@ -458,7 +459,7 @@ for (const seed of SEEDS)
       const trap = walker({ ...on, solids: [...on.solids, ...pit] }, home);
       const free: string[] = [];
       for (const drop of [0.01, 2]) for (const yaw of [null, ...Array.from({ length: 16 }, (_, k) => (k * Math.PI) / 8)]) if (!heldAt(trap, { ...c, y: c.y + drop }, yaw)) free.push(`${drop} m, ${yaw}`);
-      console.log(`FIRST BRIDGE d seed ${seed}: ${tries} tries from ${spots.length} places on its tops, ${bad.length} faults; the control holds him in ${34 - free.length} of 34`);
+      console.log(`FIRST BRIDGE d seed ${seed}: ${tries} tries from ${spots.length} places on and round its posts, ${bad.length} faults; the control holds him in ${34 - free.length} of 34`);
       expect(free, 'the control: tries in the closed pit that found nothing').toEqual([]);
       expect(bad).toEqual([]);
     }, T);
@@ -482,7 +483,8 @@ for (const seed of SEEDS)
       };
       const dry = () => { const u = ph.waterAt(w.p.pos.x, w.p.pos.z); return w.p.body.grounded && w.p.body.mode === 'ground' && (!u || w.p.pos.y > u.surfaceY + 0.02); };
       for (const side of [1, -1]) for (const z of line(south + 0.6, north - 0.6, 0.5)) {
-        const x = x0 + side * (out + 0.5);
+        // (beside a lantern post as far out from it as from the side board elsewhere)
+        const x = x0 + side * (out + 0.5 + (B.posts.some((p) => z > p.min.z - R && z < p.max.z + R) ? FIRST_BRIDGE.postOut : 0));
         const u = ph.waterAt(x, z);
         const name = `the ${side > 0 ? '+x' : '-x'} side, z ${z.toFixed(1)}`;
         const start = { x, y: (u ? u.surfaceY : ph.terrainHeight(x, z)) + 3, z };
