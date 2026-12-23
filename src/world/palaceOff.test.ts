@@ -21,6 +21,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { buildAscent } from './ascent/build';
 import { buildJourney } from './ascent/journey';
+import { BOSS_EXITS_ON } from './journey/bossExits';
+import { EMPRESS_WOODS_ON } from './journey/empressWoods';
+import { FAR_BANK_ON } from './journey/farBank';
 import { LESSON_GONE } from './journey/lesson';
 import { PALACE_STAGES } from './journey/palace/palace';
 import { PALACE_GROUND_ON } from './relief';
@@ -35,19 +38,20 @@ const STRETCHED = ['f371385b55e4a240 cfcc189c05e891c7', 'e75281176821b755 7b1f90
 
 /** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
  *  compared, so a pin still says what it said; a feature without such a switch re-pins. The last row holds that each of them changes the level */
-const LATER: Record<string, { on: boolean }> = { LESSON_GONE };
+const LATER: Record<string, { on: boolean }> = { BOSS_EXITS_ON, EMPRESS_WOODS_ON, FAR_BANK_ON, LESSON_GONE };
 
 const f = (v: number) => v.toFixed(5);
 /** SHA-256 of the parts one after another, its first 16 hex digits */
 const short = async (parts: string[]): Promise<string> =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(parts.join(''))))].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
-/** the Gate Runner's digest, unchanged (its numbers are compared across threads) */
+/** the Gate Runner's digest (its numbers are compared across threads), but for one field: see the enemies' line */
 function digest(l: Level): Promise<string> {
   const h: string[] = [];
   for (const s of l.solids) h.push(JSON.stringify(s, (_k, v) => (typeof v === 'number' ? f(v) : v)));
   for (const d of l.decor) h.push(JSON.stringify(d));
   for (const z of l.zones) h.push(JSON.stringify(z));
-  for (const e of l.spawns.enemies) h.push(JSON.stringify(e));
+  // (since the pins the stair-foot watch, group 13, belongs to the King's fort: that one field, which has no switch, is left out; fort.test.ts holds it)
+  for (const e of l.spawns.enemies) h.push(JSON.stringify(e.groupId === 13 && e.fortId === 1 ? { ...e, fortId: undefined } : e));
   for (const c of l.checkpoints) h.push(JSON.stringify(c));
   for (const x of l.forts ?? []) h.push(JSON.stringify(x));
   h.push(Array.from(l.terrain.heights, f).join(','));

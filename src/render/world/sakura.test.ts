@@ -51,6 +51,19 @@ it('keeps one low, fading crown on each fork, clear on the trail side and cheap 
       close+=geometry.index!.count/3;far+=reduced!.index!.count/3;
       if(!material.alphaTest) continue;
       const p=geometry.attributes.position, b=new T.Box3().setFromBufferAttribute(p as T.BufferAttribute);
+      // Compare the lateral and vertical footprint of the surviving blossom
+      // cards above the root sprays, not the thousands of collapsed cards.
+      const target=geometry.attributes.crownTarget, index=reduced!.index!;
+      let width=0,height=0;
+      for(let j=0;j<index.count;j+=6) {
+        const a=index.getX(j);
+        if(target.getY(a)<.2) continue;
+        for(const b of [index.getX(j+1),index.getX(j+2)]) {
+          width+=Math.hypot(target.getX(b)-target.getX(a),target.getZ(b)-target.getZ(a));
+          height+=Math.abs(target.getY(b)-target.getY(a));
+        }
+      }
+      expect(width).toBeGreaterThan(1.55*height);
       expect(b.max.x-b.min.x).toBeGreaterThan(.45);
       expect(b.min.y).toBeLessThan(.015);
       expect(b.max.y).toBeGreaterThan(.6);
