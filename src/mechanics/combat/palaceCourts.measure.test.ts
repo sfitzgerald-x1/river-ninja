@@ -967,6 +967,8 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
       while (wp < c.way.length - 1 && Math.hypot(c.way[wp][0] - player.pos.x, c.way[wp][1] - player.pos.z) < 1.2) wp++;
       const g = c.detour?.(player.pos) ?? c.way[wp];
       inp = alongYaw(player, Math.atan2(g[0] - player.pos.x, g[1] - player.pos.z), null, ['forward']);
+      // (version 2 answers a gallery archer's draw on his way too; until 86da28e5 his roll was thrown away here, and nearly every arrow after the last death hit him)
+      if (stretch && his0?.pressed.dodge) inp = his0;
     }
     // (PC_STAND=3: once he presses a swing he keeps his place for that long, swinging and rolling as he would, and only then walks again)
     if (STAND > 0 && inp && o.alertAt >= 0 && clearAt < 0 && climb < 0) {
