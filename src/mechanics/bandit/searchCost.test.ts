@@ -1,5 +1,5 @@
-// WHAT A CAMP BANDIT'S QUESTION MAY COST A STEP: at most GRID.askCells new cells, all of a world together; the answer is the one a search
-// in one go gives, also when a gate shuts or the two move meanwhile; and the throwaway search while loading leaves no trace.
+// WHAT A CAMP BANDIT'S QUESTION MAY COST A STEP: at most GRID.askCells new cells, all of a world together; the answer is the one the same
+// search in one go gives (asked without the step's time it has no limit), also when a gate shuts or the two move meanwhile; and the throwaway search while loading leaves no trace.
 import { describe, expect, it, vi } from 'vitest';
 import type { Solid } from '../../core/contract';
 import { box3, Rng, type Vec3 } from '../../core/math';
@@ -43,11 +43,10 @@ describe("a camp bandit's question to his planner", () => {
     let spread = 0;
     for (let seed = 1; seed <= 12; seed++)
       for (const [a, b] of ENDS) {
-        const once = new GroundPlanner(world(seed), 0.35, 1.7, 1.5).path(a, b, 1);
+        const once = gentlePlanner(world(seed), 0.35, 1.7, 1.5).path(a, b, 1);
         const g = ask(gentlePlanner(world(seed), 0.35, 1.7, 1.5), a, b);
         expect(g.r, `seed ${seed}`).toEqual(once);
-        // (a search that proves there is none may look at the nine cells round the goal once more)
-        expect(g.most, `seed ${seed}`).toBeLessThanOrEqual(GRID.askCells + (g.r === null ? 9 : 0));
+        expect(g.most, `seed ${seed}`).toBeLessThanOrEqual(GRID.askCells);
         if (g.steps > 1) spread++;
       }
     expect(spread, 'questions that took more than one step').toBeGreaterThan(20);
@@ -59,7 +58,7 @@ describe("a camp bandit's question to his planner", () => {
       for (const q of six) if (q.r === PENDING) q.r = q.p.path(q.a, at(3, 20), 1, i / 60);
       expect(six[0].p.stats().sampled - before).toBeLessThanOrEqual(GRID.askCells);
     }
-    for (const q of six) expect(length(q.a, q.r)).toBe(length(q.a, new GroundPlanner(world(3), 0.35, 1.7, 1.5).path(q.a, at(3, 20), 1)));
+    for (const q of six) expect(length(q.a, q.r)).toBe(length(q.a, gentlePlanner(world(3), 0.35, 1.7, 1.5).path(q.a, at(3, 20), 1)));
   });
   it('a gate shuts while the question is open: the answer is that of the world with the gate shut', () => {
     const wall = (g: boolean): Solid[] => [
@@ -71,7 +70,7 @@ describe("a camp bandit's question to his planner", () => {
     const p = gentlePlanner(phys, 0.35, 1.7, 1.5);
     const g = ask(p, at(0, -15), at(0, 15), 0, (step) => { if (step === 1) phys.setDynamicSolids([wall(true)[2]]); });
     expect(g.steps).toBeGreaterThan(1);
-    const shut = new GroundPlanner(new PhysicsWorld(flatLevel(wall(true))), 0.35, 1.7, 1.5).path(at(0, -15), at(0, 15), 1);
+    const shut = gentlePlanner(new PhysicsWorld(flatLevel(wall(true))), 0.35, 1.7, 1.5).path(at(0, -15), at(0, 15), 1);
     expect(length(at(0, -15), g.r)).toBe(length(at(0, -15), shut));
     expect((g.r as Vec3[]).some((q) => q.x > 17), 'round the wall, not through the gate').toBe(true);
   });
@@ -81,7 +80,7 @@ describe("a camp bandit's question to his planner", () => {
     let r = wayOnFoot(asker, plan, a, b, 0, 1), steps = 1;
     for (; r === 'unknown' && steps < 600; steps++) r = wayOnFoot(asker, plan, at(a.x + steps, a.z), at(b.x - steps, b.z), steps / 60, 1);
     expect(steps).toBeGreaterThan(1);
-    expect(r).toEqual(new GroundPlanner(world(5), 0.35, 1.7, 1.5).path(a, b, 1));
+    expect(r).toEqual(gentlePlanner(world(5), 0.35, 1.7, 1.5).path(a, b, 1));
   });
   it('an ordinary planner (the Bandit King) is not held back', () => {
     const [a, b] = ENDS[0];

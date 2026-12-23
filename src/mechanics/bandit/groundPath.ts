@@ -480,12 +480,22 @@ export class GroundPlanner {
     if (!this.known(i, j) && !this.spend(1, true)) return null;
     return this.cell(i, j);
   }
+  /** A cell for its owner to look at, paid for like a search's own (`now`: the step's time); null: none left this step. */
+  look(i: number, j: number, now: number): Cell | null {
+    this.now = now;
+    try {
+      return this.paidCell(i, j);
+    } finally {
+      this.now = null;
+    }
+  }
   /** No cell of the 3 × 3 round the goal is a floor the body stands on within goalDy of the goal's height (sampled;
-   *  the search's own cells mostly — at most nine more). */
-  private goalUnfit(gi: number, gj: number, to: Vec3, goalDy: number): boolean {
+   *  the search's own cells mostly — at most nine more, which a gentle planner pays for: null = no budget left). */
+  private goalUnfit(gi: number, gj: number, to: Vec3, goalDy: number): boolean | null {
     for (let di = -1; di <= 1; di++)
       for (let dj = -1; dj <= 1; dj++) {
-        const c = this.cell(gi + di, gj + dj);
+        const c = this.gentle ? this.paidCell(gi + di, gj + dj) : this.cell(gi + di, gj + dj);
+        if (!c) return null;
         if (c.ok && Math.abs(c.y - to.y) <= goalDy) return false;
       }
     return true;
@@ -601,7 +611,8 @@ export class GroundPlanner {
       const self = this.paidCell(i, j);
       if (!self) return suspend(k, f);
       // (the start too must stand within goalDy of the goal's height: a body beside a roof has not reached the player on it)
-      if (Math.abs(i - gi) <= 1 && Math.abs(j - gj) <= 1 && Math.abs((k === start ? Math.min(self.y, from.y) : self.y) - to.y) <= goalDy) {
+      // (a gentle search's last leg, from this cell to the goal itself, is walked too: a gate shut between the two is no arrival)
+      if (Math.abs(i - gi) <= 1 && Math.abs(j - gj) <= 1 && Math.abs((k === start ? Math.min(self.y, from.y) : self.y) - to.y) <= goalDy && (!this.gentle || this.passable(self, { ...to, ok: true }, null, 0, 0))) {
         found = k;
         break;
       }
@@ -675,7 +686,12 @@ export class GroundPlanner {
     // high for him — wherever the search went), or every way out of the start was searched inside the window
     // exhausted inside the (fully grown) window: PROVEN none within the search radius
     if (S.expanded < GRID.maxNodes) return null;
-    if (this.goalUnfit(gi, gj, to, goalDy)) return null;
+    const unfit = this.goalUnfit(gi, gj, to, goalDy);
+    if (unfit === null) {
+      keep(); // (the search is at its end: the next step comes straight here again)
+      return PENDING;
+    }
+    if (unfit) return null;
     // the expansion cap, or a window that clipped a way: a LIMIT, not a proof — toward the searched cell nearest the goal
     return { partial: S.best === start ? [] : trace(S.best) };
   }
