@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Actor, EnemySpawn, HitKind, InputState, NinjaClass } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
-import { emptyInput } from '../../core/input';
+import { emptyInput, scriptedInput } from '../../core/input';
 import { Rng } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { components } from '../../game/registry';
@@ -126,7 +126,11 @@ if (env.DODGE_FROM) {
   if (!(near! > 0 && far! >= near! && far! <= 55)) throw new Error(`DODGE_FROM=${env.DODGE_FROM}: two distances on this 60 m field`);
   CLASSES[env.DODGE as Cls] = [near!, far!];
 }
-const BANDS = [[0, 20], [20, 30], [30, Infinity]] as const;
+/** DODGE_PASS=9: HE RUNS PAST HER at this distance, m (the archer's coder, 2026-12-23: a roll in his own direction). She stands at the field's edge, he runs to
+ *  and fro across her line and does nothing but his own rolls; he turns only while no draw is open, for a turn is a dodge of its own. */
+const PASS = env.DODGE_PASS ? Number(env.DODGE_PASS) : null;
+if (PASS !== null && !(PASS >= 3 && PASS <= 50 && env.DODGE === 'archer' && env.DODGE_V === '2')) throw new Error(`DODGE_PASS=${env.DODGE_PASS}: 3 to 50 m, DODGE=archer DODGE_V=2`);
+const BANDS = [[0, 20], [20, 30], [30, 38], [38, Infinity]] as const;
 const PLAYERS: Record<WhoV2, PlayerSettings> = { decent: DECENT, ordinary: ORDINARY, never: { ...DECENT, miss: 1 } };
 const NAMES = Object.keys(PLAYERS) as WhoV2[];
 const V2 = env.DODGE_V === '2';
@@ -167,6 +171,8 @@ interface Warning {
   inStroke: boolean;
   /** version 2: his roll for it against the way he was moving: 'along' (within 60 degrees), 'against', 'across', or he 'stood' */
   rollWay?: 'along' | 'against' | 'across' | 'stood';
+  /** the roll: s after the warning, his speed then, his way against the line to her (0: at her, 90: across, 180: away), and how far away she was */
+  rollInfo?: { after: number; speed: number; angle: number | null; away: number };
   // --- only for classes from outside: `rule.shots`; `rule.burns`, when the flame went out and the ground it lit; and what the ronin did
   // on the first step on which he was no longer winding this attack up, if he had not made it
   bolts: Bolt[];
@@ -204,7 +210,7 @@ interface Missing {
   blocked: Record<string, number>;
 }
 /** The player on one step: his motor as the step began, combat's word on that step, and his pose after it. */
-interface Pose { t: number; anim: string; stroke: boolean; pressed: boolean; allow: boolean; ground: boolean; dash: boolean; wait: number; mode: string; from: { x: number; z: number }; to: { x: number; z: number } }
+interface Pose { t: number; /** from him to her */ line: { x: number; z: number }; anim: string; stroke: boolean; pressed: boolean; allow: boolean; ground: boolean; dash: boolean; wait: number; mode: string; from: { x: number; z: number }; to: { x: number; z: number } }
 interface Run {
   warnings: Warning[];
   stray: number;
@@ -224,7 +230,7 @@ function attempt(cls: Cls, who: WhoV2, seed: number): Run {
   const L = flatArena();
   const place = new Rng(seed * 104729 + 11), [near, far] = CLASSES[cls]!;
   const bearing = place.next() * 2 * Math.PI, away = place.range(near, far);
-  const spawn: EnemySpawn = { id: FOE, kind: 'ninja', class: cls as NinjaClass, groupId: 1, pos: { x: Math.sin(bearing) * away, y: 0, z: Math.cos(bearing) * away }, yaw: bearing + Math.PI, ...OUTSIDE?.spawn };
+  const spawn: EnemySpawn = { id: FOE, kind: 'ninja', class: cls as NinjaClass, groupId: 1, pos: { x: Math.sin(bearing) * away, y: 0, z: Math.cos(bearing) * away }, yaw: bearing + Math.PI, ...OUTSIDE?.spawn, ...(PASS === null ? {} : { pos: { x: 0, y: 0, z: -27 }, yaw: 0 }) };
   L.spawns.enemies = [spawn];
   const sim = new Sim(L, { activation: false });
   const player = components.createPlayer(sim, L) as B;
@@ -384,21 +390,30 @@ function attempt(cls: Cls, who: WhoV2, seed: number): Run {
     }
   };
 
+  let way = seed % 2 ? 1 : -1;
+  const runPast = (): InputState => {
+    const x = player.pos.x as number;
+    if (Math.abs(x) > (open.length ? 26 : 14)) way = x > 0 ? -1 : 1;
+    const z = Math.max(-28, Math.min(28, foe.pos.z + PASS!));
+    return scriptedInput(['forward'], [], [], Math.atan2(way * 6, z - player.pos.z));
+  };
   // (past 60 s only until the last warning has its outcome; a new one is not counted then)
   while (sim.time < SECONDS || open.length) {
-    queue.push(him.decide(senseFor(sim, player, foes, events)));
+    const decided = him.decide(senseFor(sim, player, foes, events));
+    queue.push(PASS !== null && !decided?.pressed.dodge ? runPast() : decided);
     const t = sim.time;
     const input = queue.length > lag ? queue.shift()! : null, m = player.body;
     const was = { ground: m.grounded as boolean, dash: m.airDashAvailable as boolean, wait: m.dodgeCd as number, mode: m.mode as string, from: { x: player.vel.x as number, z: player.vel.z as number } };
     step(input);
     read(t);
-    if (v2) poses.push({ t, anim: player.view().anim, stroke: strokeFrom !== null && t - strokeFrom >= STROKES.heavy.dodgeCancelUntil - EPS, to: { x: player.vel.x, z: player.vel.z }, pressed: !!input?.pressed.dodge, allow: player.directive.allowDodge, ...was });
+    if (v2) poses.push({ t, line: { x: foe.pos.x - player.pos.x, z: foe.pos.z - player.pos.z }, anim: player.view().anim, stroke: strokeFrom !== null && t - strokeFrom >= STROKES.heavy.dodgeCancelUntil - EPS, to: { x: player.vel.x, z: player.vel.z }, pressed: !!input?.pressed.dodge, allow: player.directive.allowDodge, ...was });
   }
   for (const w of warnings) w.answer = v2 ? answerV2(v2.warnings, w, cls, who) : cls === 'heavy' ? answerOfHeavy(v1!.heavy[w.nth], w) : answerOf(v1!.strikes, w);
   if (v2) for (const w of warnings) {
     const q = w.rolledAt === null ? undefined : poses.find((o) => o.t >= w.rolledAt! - EPS);
     if (!q) continue;
     const a = Math.hypot(q.from.x, q.from.z), b = Math.hypot(q.to.x, q.to.z), cos = a * b ? (q.from.x * q.to.x + q.from.z * q.to.z) / (a * b) : 0;
+    w.rollInfo = { after: w.rolledAt! - w.at, speed: a, angle: a < 1 ? null : (Math.acos(Math.max(-1, Math.min(1, (q.from.x * q.line.x + q.from.z * q.line.z) / (a * Math.hypot(q.line.x, q.line.z) || 1)))) * 180) / Math.PI, away: Math.hypot(q.line.x, q.line.z) };
     w.rollWay = a < 1 ? 'stood' : cos > 0.5 ? 'along' : cos < -0.5 ? 'against' : 'across';
   }
   const missing: Missing[] = [];
@@ -506,11 +521,16 @@ describe('how many warnings each standard player dodges, measured', () => {
       say(`${cls} | ${name} | ${kind} | ${runs} runs, seeds 1 to ${runs} | warnings ${ws.length}: ${OUTCOMES.map((o) => `${o} ${count(o)}`).join(', ')} | as it opens, median: ${med(ws.map((w) => w.distance)).toFixed(1)} m away, ${med(ws.map((w) => w.duration)).toFixed(2)} s long`);
       say(`    judged ${judged.length} | dodged share ${share(count('covered') + count('missed him'), judged.length)} | hit share ${share(count('hit'), judged.length)}, the control's ${share(control.filter((w) => w.outcome === 'hit').length, control.length)}`);
       say(`    of the ${meant.length} judged he MEANT to answer, still hit ${struck.length}: rolled too early ${because('too early')}, too late or not in time ${because('too late') + because('no roll')} (no roll at all ${because('no roll')})`);
-      if (env.DODGE_FROM) say(`    by distance as it began: ${BANDS.map(([a, b]) => {
+      if (env.DODGE_FROM || PASS !== null) say(`    by distance as it began: ${BANDS.map(([a, b]) => {
         const at = (q: Warning[]) => q.filter((w) => w.distance >= a && w.distance < b), mine = at(judged), his = at(control);
         return `${a} to ${b === Infinity ? 'the farthest' : b} m: dodged ${share(mine.filter((w) => w.outcome !== 'hit').length, mine.length)}, meant to answer ${mine.filter((w) => w.answer === 'meant').length} and still hit ${mine.filter((w) => w.answer === 'meant' && w.outcome === 'hit').length}, the control hit ${share(his.filter((w) => w.outcome === 'hit').length, his.length)}`;
       }).join(' | ')} | farthest ${Math.max(0, ...ws.map((w) => w.distance)).toFixed(1)} m`);
-      if (env.DODGE_FROM && V2) say(`    his roll against the way he was moving, hit of all: ${(['along', 'across', 'against', 'stood'] as const).map((o) => { const q = judged.filter((w) => w.rollWay === o); return `${o} ${q.filter((w) => w.outcome === 'hit').length} of ${q.length} (from beyond 30 m ${q.filter((w) => w.distance >= 30 && w.outcome === 'hit').length} of ${q.filter((w) => w.distance >= 30).length})`; }).join(', ')}`);
+      if (PASS !== null) {
+        const gone = judged.filter((w) => w.rolledAt !== null && w.outcome === 'hit');
+        say(`    RUNS PAST HER at ${PASS} m: rolled ${judged.filter((w) => w.rolledAt !== null).length}, still hit ${gone.length}; did not roll ${judged.filter((w) => w.rolledAt === null).length}, hit ${judged.filter((w) => w.rolledAt === null && w.outcome === 'hit').length}`);
+        for (const w of gone.slice(0, 40)) say(`      HIT DESPITE A ROLL: began ${w.rollInfo!.after.toFixed(2)} s after the draw, speed ${w.rollInfo!.speed.toFixed(1)} m/s, ${w.rollInfo!.angle === null ? 'standing' : `${w.rollInfo!.angle.toFixed(0)} deg to the line to her`}, roll ${w.rollWay}, ${w.rollInfo!.away.toFixed(1)} m away, hit ${(w.hitAt! - w.rolledAt!).toFixed(2)} s after the roll began`);
+      }
+      if ((env.DODGE_FROM || PASS !== null) && V2) say(`    his roll against the way he was moving, hit of all: ${(['along', 'across', 'against', 'stood'] as const).map((o) => { const q = judged.filter((w) => w.rollWay === o); return `${o} ${q.filter((w) => w.outcome === 'hit').length} of ${q.length} (from beyond 30 m ${q.filter((w) => w.distance >= 30 && w.outcome === 'hit').length} of ${q.filter((w) => w.distance >= 30).length})`; }).join(', ')}`);
       const free = judged.filter((w) => !w.inStroke), caught = judged.filter((w) => w.inStroke), dodgedOf = (q: Warning[]) => q.filter((w) => w.outcome !== 'hit').length;
       say(`    began while he was inside a heavy stroke past its first ${STROKES.heavy.dodgeCancelUntil} s: ${share(caught.length, judged.length)}, dodged ${share(dodgedOf(caught), caught.length)} | THE REST: dodged ${share(dodgedOf(free), free.length)}`);
       say(`    of all ${ws.length}: never noticed ${ws.filter((w) => w.answer === 'never noticed').length}, the dice took ${ws.filter((w) => w.answer === 'dice').length}, too short for him ${ws.filter((w) => w.answer === 'too short').length} (of those judged, hit ${judged.filter((w) => w.answer === 'too short' && w.outcome === 'hit').length})${ws.some((w) => w.shot !== null) ? ` | shots his sword cut down (in 'missed him' if judged) ${ws.filter((w) => w.cutDown).length}` : ''}`);
