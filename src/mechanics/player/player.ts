@@ -11,6 +11,7 @@ import { denseDepth } from '../shared/growth';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
 import { arriveOnCap } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
+import { stepArrival, watchArrivals } from '../shared/arrival';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
 import { regenSuppressed } from '../shared/engagement';
 import { MOVE, PLAYER, PLAYER_ID, REWARD, STEALTH, STEEP } from '../shared/tuning';
@@ -190,6 +191,9 @@ export class Player implements PlayerActor {
   private unengagedT = Infinity;
   /** Respawn point: the last checkpoint touched (initially the spawn). */
   respawnPoint: Vec3;
+  /** Where a death would put him (PlayerActor.deathPoint; the net's limit). Reaching a shrine does not move `respawnPoint`, so without it the
+   *  net knows only plain checkpoints and the start. Not set (no game shell): the search as it was. Null: before the first shrine, the start. */
+  deathPoint: (() => Readonly<Vec3> | null) | null = null;
   checkpointId: number | null = null;
 
   /** Respawn by itself PLAYER.respawnDelay after death (default). False: the game owns the death beat — the dead body
@@ -501,6 +505,7 @@ export class Player implements PlayerActor {
   bindEvents(events: SimContext['events']): void {
     if (this.spawnBus === events) return;
     this.spawnBus = events;
+    watchArrivals(events); // (before the game announces its start: ranged enemies ask `justArrived`)
     events.on('playerSpawn', (e) => this.onSpawn(e));
     // the door-line rule (the captain's GateController): addressed to him, for the next step only
     events.on('gateNudge', (e) => {
@@ -595,6 +600,7 @@ export class Player implements PlayerActor {
     const m = this.body;
     this.cam = { pos: { ...ctx.input.cameraPos }, yaw: ctx.input.cameraYaw };
     this.bindEvents(ctx.events); // (fallback: idempotent — the game binds right after sim.add)
+    if (!this.pendingSpawn) stepArrival(ctx.events, this); // (he has just appeared: is he under way? shared/arrival.ts; not before he is placed)
     this.lastPhysics = ctx.physics;
     const nudge = this.nudgeNext;
     this.nudgeNext = null;
@@ -1131,13 +1137,23 @@ export class Player implements PlayerActor {
       if (ok(pose, t.y + 0.6)) return pose;
     }
     // (2) the shore, as it stands (no rings round it: a ring pose near the wedge could be through its wall — or a seal)
+    // (from here on THE LIMIT: no anchor farther from where he is stuck than the point a death would put him at. The net never costs more than
+    // dying: hours into a run, with no trail, it used to send him back to the start of the journey. Three things are meant that way: the trail
+    // above is exempt, it is ground he walked himself; the rings round an anchor may end up to 6 m beyond it; and SEALED IN there is no
+    // limit: every place there is in the same court, the death point is mostly outside it, and the limit would take his only way out)
+    const sp = ctx.level.spawns.player;
+    const dp = this.deathPoint ? this.deathPoint() ?? sp : null;
+    const most = dp && !box ? Math.hypot(dp.x - at.x, dp.y - at.y, dp.z - at.z) : Infinity;
+    const within = (v: Readonly<Vec3>) => Math.hypot(v.x - at.x, v.y - at.y, v.z - at.z) <= most + 1e-9;
     {
       const sh = m.shore;
-      if (far(sh) && inBox(sh)) { const pose = m.placedSafe({ ...sh }, ph); if (ok(pose, Math.min(sh.y + 0.6, at.y + UNSTUCK_FALLBACK_RISE)) && seen(pose)) return pose; }
+      if (far(sh) && within(sh) && inBox(sh)) { const pose = m.placedSafe({ ...sh }, ph); if (ok(pose, Math.min(sh.y + 0.6, at.y + UNSTUCK_FALLBACK_RISE)) && seen(pose)) return pose; }
     }
-    // (3) the checkpoint anchor, the spawn — and, sealed in, the box's centre — AUTHORED points, searched in rings
-    const sp = ctx.level.spawns.player;
-    const bases: Vec3[] = [this.respawnPoint, sp];
+    // (3) the checkpoint anchor and the point a death would put him at (no game shell: the spawn) — and, sealed in, the box's centre —
+    // AUTHORED points, searched in rings
+    const anchors: Vec3[] = within(this.respawnPoint) ? [this.respawnPoint] : [];
+    anchors.push(dp ? { x: dp.x, y: dp.y, z: dp.z } : sp);
+    const bases = anchors.slice();
     if (box) bases.push({ x: (box.min.x + box.max.x) / 2, y: at.y, z: (box.min.z + box.max.z) / 2 });
     for (const b0 of bases) {
       if (!inBox(b0)) continue;
@@ -1152,14 +1168,14 @@ export class Player implements PlayerActor {
         }
       }
     }
-    // (4) THE LAST RESORT (the Lead, d22fb395): the last-reached checkpoint's own pose, then the spawn's — where a death or a
+    // (4) THE LAST RESORT (the Lead, d22fb395): the last-reached checkpoint's own pose, then the death point's (no shell: the spawn's) — where a death or a
     // hazard return would put him anyway: ground he already earned, so NO height cap and NO sight rule (those exist so the
     // fallbacks above never GAIN him anything). Everything else holds (Sol, #408 round 2): the pose free and standable,
     // ≥ 1.0 m away, the seal rules (sealed in, only his box — in a boss fight never a checkpoint outside; outside every
     // sealed box, never inside one) and never through a closed gate or ward or a wall one closes against. Only if this
     // fails does he stay with no event: gate / ward solids stand only while a fort's close holds (him inside it), so that
     // is a body stuck in a boss fight, which the fight itself resolves.
-    for (const b0 of [this.respawnPoint, sp]) {
+    for (const b0 of anchors) {
       if (!inBox(b0)) continue;
       const pose = m.placedSafe({ x: b0.x, y: ph.groundHeight(b0.x, b0.z, b0.y + 1.5).y, z: b0.z }, ph);
       if (ok(pose)) return pose; // (Sol, #408 round 2: the seal AND closed-barrier rules hold — never through a shut gate or ward)

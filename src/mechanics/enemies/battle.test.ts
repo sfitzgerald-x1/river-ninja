@@ -1,0 +1,538 @@
+// A heart battle is one fight on one ground: real reds, the real player. The ground is x −10 … 10, z 0 … 20; he comes from z < 0.
+import { describe, expect, it } from 'vitest';
+import { emptyInput } from '../../core/input';
+import { box3, type Vec3 } from '../../core/math';
+import type { EnemySpawn, Level } from '../../core/contract';
+import { battleProblems, setBattleAsleep } from '../shared/battle';
+import { deliverHit, makeHit } from '../shared/damage';
+import { fireField } from '../shared/fire';
+import { LAUNCH } from '../shared/tuning';
+import { aimedAt } from '../ronin/bots';
+import { isWisp, WispCoven } from '../wisp';
+import { Battles, BATTLE } from './battle';
+import { forgetSquad, squadFor } from './squad';
+import { at, flatLevel, setupReal, spawn, type World } from './testkit';
+
+const PI = Math.PI;
+const level = (ground = true): Level => ({ ...flatLevel([]), battles: [{ groupId: 78, gap: 0.4, ...(ground ? { ground: [box3(-10, 0, 0, 10, 0, 12), box3(-4, 0, 12, 4, 0, 20)] } : {}) }] });
+/** A world of real reds whose level names them (the runner reads a battle's members from there). */
+const world = (sp: EnemySpawn[], he: Vec3, l: Level): World => {
+  l.spawns = { ...l.spawns, enemies: sp };
+  return setupReal(sp, he, l, 0) as unknown as World;
+};
+const build = (z: number, l = level()) => world([spawn(7801, at(0, 0, 6), PI, { groupId: 78 }), spawn(7802, at(3, 0, 8), PI, { groupId: 78 })], at(0, 0, z), l);
+const blow = (w: World, kind: 'shuriken' | 'swipe' | 'fire') => deliverHit(w.ctx(), w.ninjas[0], makeHit(w.player, w.ninjas[0], { kind, damage: 1, knockback: 0 }));
+const stand = (w: World, z: number, secs: number, each: () => void = () => {}) => {
+  for (let i = 0; i < Math.round(secs * 60); i++) {
+    w.player.health.hp = w.player.health.max;
+    Object.assign(w.player.pos, { x: 0, y: 0, z });
+    w.step(emptyInput());
+    each();
+  }
+};
+
+/** A boss as the runner sees one: only that he is, lives, and says whether he is in his fight. */
+const kingOf = (w: World, boss: { on: boolean }) => ({ id: 9001, kind: 'shogun', faction: 'enemy', groupId: 99, notice: () => {}, pos: at(0, 0, 60), alive: () => true, hp: () => 50, maxHp: () => 50, update: () => {}, bounds: () => box3(-1, 0, 59, 1, 2, 61), view: () => w.ninjas[0].view(), receiveHit: () => ({ applied: false, damage: 0, killed: false }), bossInfo: () => ({ name: 'K', fortId: 1, engaged: boss.on, phase: 1 }) });
+
+describe('one fight on one ground', () => {
+  it('from outside nothing of his hurts or wakes them, and it shows as a turned blow; a step inside, it lands', () => {
+    for (const kind of ['shuriken', 'swipe', 'fire'] as const) {
+      const w = build(-1);
+      w.run(0.1);
+      const hp = w.ninjas[0].hp();
+      const r = blow(w, kind);
+      expect(r.applied).toBe(false);
+      expect((r as { deflected?: boolean }).deflected, 'a spark, but no recoil for him').toBeUndefined();
+      stand(w, -1, 3);
+      expect(w.ninjas[0].hp(), kind).toBe(hp);
+      expect(w.ninjas.map((n) => n.awareness()), kind).toEqual(['unaware', 'unaware']);
+      expect(w.events('deflect').length).toBe(1);
+      expect(w.events('hit').length).toBe(0);
+      Object.assign(w.player.pos, { z: 0.5 });
+      expect(blow(w, kind).applied, `${kind} from inside`).toBe(true);
+    }
+  });
+  it('a throw belongs to the place he let it go from: a real shuriken let go inside lands though he has stepped out, one from outside is turned though he has stepped in', () => {
+    for (const [from, to, counts] of [[0.6, -1.5, true], [-1, 1.5, false]] as const) for (let k = 0; k < 5; k++) {
+      const w = build(from), n = w.ninjas[0], mine = () => w.events('throw', (e) => e.ownerId === w.player.id).length;
+      w.run(0.1);
+      let hp = n.hp(), left = -1;
+      for (let i = 0; i < 120 && left < 0; i++) {
+        Object.assign(n.pos, { x: k - 2, y: 0, z: 9 }); // (held in the line)
+        Object.assign(w.player.pos, { x: 0, y: 0, z: from });
+        hp = n.hp();
+        w.step(aimedAt(w.player, n, [], i === 5 ? ['throw'] : []));
+        if (mine()) left = i;
+      }
+      expect(left, 'he threw').toBeGreaterThan(0);
+      expect(n.hp(), 'it is still in the air').toBe(hp);
+      for (let i = 0; i < 60; i++) {
+        Object.assign(n.pos, { x: k - 2, y: 0, z: 9 });
+        Object.assign(w.player.pos, { x: 0, y: 0, z: to });
+        w.step(emptyInput());
+      }
+      expect(n.hp() < hp, `let go at ${from}, he at ${to} as it lands`).toBe(counts);
+      expect(w.events('deflect', (e) => e.targetId === n.id).length, 'turned: it sparks').toBe(counts ? 0 : 1);
+      expect(deliverHit(w.ctx(), n, { ...makeHit(w.player, n, { kind: 'fire', damage: 1, knockback: 0 }), thrownFrom: at(0, 1, from) } as never).applied, 'the same for whatever else says where it was thrown from').toBe(counts);
+    }
+  });
+  it('a real cast of Ink Fire, and its burst, belong to the place he cast it from, in both directions', () => {
+    for (const [from, to, counts] of [[0.6, -1.5, true], [-1, 1.5, false]] as const) for (let k = 0; k < 3; k++) {
+      const w = build(from), [n, m] = w.ninjas, bolts = () => w.events('throw', (e) => e.ownerId === w.player.id && e.kind === 'fireBolt').length;
+      (w.player as unknown as { combat: { grantAbility(a: string): void } }).combat.grantAbility('fire');
+      const hold = (z: number) => {
+        Object.assign(n.pos, { x: k - 1, y: 0, z: 9 }); // (held in the line, the other beside him for the burst)
+        Object.assign(m.pos, { x: k + 0.2, y: 0, z: 9.3 });
+        Object.assign(w.player.pos, { x: 0, y: 0, z });
+      };
+      w.run(0.1);
+      let hp = [0, 0];
+      for (let i = 0; i < 180 && !bolts(); i++) {
+        hold(from);
+        hp = [n.hp(), m.hp()];
+        w.step(aimedAt(w.player, n, [], i === 5 ? ['ability2'] : []));
+      }
+      expect(bolts(), 'he cast').toBe(1);
+      expect([n.hp(), m.hp()], 'it is still in the air').toEqual(hp);
+      for (let i = 0; i < 90; i++) {
+        hold(to);
+        w.step(emptyInput());
+      }
+      expect([n.hp() < hp[0], m.hp() < hp[1]], `cast at ${from}, he at ${to} as it bursts: direct and splash`).toEqual([counts, counts]);
+    }
+  });
+  it('ground he left burning under a member: from outside it neither hurts nor sparks; he steps in, it burns', () => {
+    const w = build(-1), fire = fireField(w.sim.physics);
+    w.run(0.1);
+    const n = w.ninjas[0], hp = n.hp();
+    fire.ignite(w.ctx(), { ownerId: w.player.id, faction: 'player', pos: { ...n.pos }, radius: 12, duration: 20, hitKind: 'fire' });
+    stand(w, -1, 3, () => fire.update(w.ctx()));
+    expect(n.hp()).toBe(hp);
+    expect(w.events('deflect').length).toBe(0);
+    stand(w, 1, 3, () => fire.update(w.ctx()));
+    expect(n.hp()).toBeLessThan(hp);
+  });
+  it('outside he is neither seen nor heard, 6 m before their eyes; without a ground they see him at once', () => {
+    const w = build(-1), v = build(-1, level(false));
+    stand(w, -1, 5);
+    stand(v, -1, 5);
+    expect(w.ninjas.every((n) => n.awareness() === 'unaware')).toBe(true);
+    expect(v.ninjas.some((n) => n.awareness() === 'alert')).toBe(true);
+  });
+  it('during the fight, once he has stepped out, they begin nothing against him', () => {
+    const w = build(3);
+    stand(w, 3, 2);
+    expect(w.ninjas.some((n) => n.awareness() === 'alert')).toBe(true);
+    stand(w, -3, 1.5); // (what was begun may land)
+    const n = w.events('enemyTelegraph').length;
+    stand(w, -3, 6);
+    expect(w.events('enemyTelegraph').length).toBe(n);
+  });
+  it('the seconds outside add up over the attempt; at ten it starts over, once, and a new attempt has all ten again', () => {
+    const w = build(3), b = new Battles(w.sim.level), resets: number[] = [];
+    const run = (z: number, s: number) => stand(w, z, s, () => resets.push(...b.step(w.ctx()).reset));
+    run(-3, 12);
+    expect(b.reports()[0], 'nothing has begun: no clock').toMatchObject({ state: 'waiting', outside: 0 });
+    run(3, 2);
+    for (let i = 0; i < 3; i++) { run(-3, 3); run(3, 1); }
+    expect(resets).toEqual([]);
+    expect(b.reports()[0].outside).toBeCloseTo(9, 1);
+    run(-3, 1.2);
+    expect(resets).toEqual([78]);
+    expect(BATTLE.outside).toBe(10);
+    expect(b.reports()[0].outside).toBeLessThan(0.3);
+  });
+  it('won when the last is down, said once; a squad forgotten is a new one', () => {
+    const w = build(3), b = new Battles(w.sim.level), won: number[] = [];
+    stand(w, 3, 1, () => won.push(...b.step(w.ctx()).won));
+    for (const n of w.ninjas) deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
+    stand(w, 3, 1, () => won.push(...b.step(w.ctx()).won));
+    expect(won).toEqual([78]);
+    expect(b.reports()[0].state).toBe('won');
+    const old = squadFor(w.sim.physics, 78);
+    forgetSquad(w.sim.physics, 78);
+    expect(squadFor(w.sim.physics, 78)).not.toBe(old);
+    expect(squadFor(w.sim.physics, 78).turn).not.toBeNull();
+  });
+  it('its wisps: one as it begins, one from the named point 3 s after each fall, two at a time; won only when the last is gone', () => {
+    const from = at(0, 0, 18), l = level();
+    l.battles![0].wisps = { from };
+    const w = build(6, l), b = new Battles(l), won: number[] = [];
+    const wisps = () => w.sim.actors.filter(isWisp).filter((q) => q.active());
+    let most = 0;
+    const run = (s: number) => stand(w, 6, s, () => { won.push(...b.step(w.ctx()).won); most = Math.max(most, wisps().length); });
+    run(0.2);
+    expect(wisps().length, 'nothing before it begins').toBe(0);
+    w.ninjas[0].notice(w.ctx(), w.player.pos, 'group');
+    run(1);
+    expect(wisps().length).toBe(1);
+    expect(Math.hypot(wisps()[0].pos.x - from.x, wisps()[0].pos.z - from.z)).toBeLessThan(2);
+    for (const n of w.ninjas) deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
+    run(6);
+    expect(most).toBe(2);
+    expect(won, 'the members are down, the wisps are not').toEqual([]);
+    let killed = 0;
+    for (let k = 0; k < 40 && !won.length; k++) {
+      for (const q of wisps()) if (deliverHit(w.ctx(), q, makeHit(w.player, q, { kind: 'swipe', damage: 1, knockback: 0 })).applied) killed++;
+      run(0.5);
+    }
+    expect(killed, 'one at the start and one for each of the two').toBe(3);
+    expect(b.reports()[0].wisps).toEqual({ risen: 3, of: 3 });
+    expect(won).toEqual([78]);
+  });
+  it('started over with its wisps taken out by the game: the next attempt has its first wisp again, and can be won', () => {
+    const l = level();
+    l.battles![0].wisps = { from: at(0, 0, 18) };
+    const w = build(6, l), b = new Battles(l), won: number[] = [], resets: number[] = [];
+    const run = (z: number, s: number) => stand(w, z, s, () => { const r = b.step(w.ctx()); won.push(...r.won); resets.push(...r.reset); });
+    w.ninjas[0].notice(w.ctx(), w.player.pos, 'group');
+    run(6, 1);
+    const first = w.sim.actors.filter(isWisp);
+    expect(first.map((q) => q.groupId)).toEqual([78]);
+    for (let i = 0; i < 700 && !resets.length; i++) run(-3, 1 / 60);
+    expect(resets).toEqual([78]);
+    expect(b.reports()[0].wisps).toEqual({ risen: 0, of: 3 });
+    const list = w.sim.actors as unknown[];
+    for (const q of first) if (list.includes(q)) list.splice(list.indexOf(q), 1); // (as the game takes a whole group out)
+    w.ninjas[0].notice(w.ctx(), at(0, 0, 6), 'group');
+    run(6, 1);
+    expect(w.sim.actors.filter(isWisp).filter((q) => q.active()).length).toBe(1);
+    for (const n of w.ninjas) deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
+    for (let k = 0; k < 40 && !won.length; k++) {
+      for (const q of w.sim.actors.filter(isWisp)) if (q.alive()) deliverHit(w.ctx(), q, makeHit(w.player, q, { kind: 'swipe', damage: 1, knockback: 0 }));
+      run(6, 0.5);
+    }
+    expect(won).toEqual([78]);
+  });
+  // ---- the same edge for everyone else
+  const outsiders = (z: number) => {
+    const w = world([spawn(7801, at(0, 0, 16), PI, { groupId: 78 }), spawn(7901, at(-3, 0, -9), 0, { groupId: 79 }), spawn(7902, at(3, 0, -9), 0, { groupId: 79 })], at(0, 0, z), level());
+    return { w, out: w.ninjas.filter((n) => n.id > 7900) };
+  };
+  it('chased by two onto the ground: they lose him, never set foot on it, begin nothing, and nothing of his reaches them, 20 of 20', () => {
+    for (let k = 0; k < 20; k++) {
+      const { w, out } = outsiders(-5);
+      stand(w, -5, 1 + k * 0.05);
+      expect(out.every((n) => n.awareness() === 'alert'), `run ${k}: they are after him`).toBe(true);
+      stand(w, 2 + (k % 5), 1.2);
+      const tells = w.events('enemyTelegraph', (e) => Number(e.enemyId) > 7900).length;
+      stand(w, 2 + (k % 5), 14, () => { for (const n of out) if (n.pos.z >= 0 && Math.abs(n.pos.x) <= 10) throw new Error(`run ${k}: ${n.id} on the ground at ${n.pos.x.toFixed(2)}, ${n.pos.z.toFixed(2)}`); });
+      expect(w.events('enemyTelegraph', (e) => Number(e.enemyId) > 7900).length, `run ${k}`).toBe(tells);
+      expect(out.some((n) => n.awareness() === 'alert'), `run ${k}`).toBe(false);
+      const hp = out[0].hp();
+      expect(deliverHit(w.ctx(), out[0], makeHit(w.player, out[0], { kind: 'shuriken', damage: 1, knockback: 0 }))).toEqual({ applied: false, damage: 0, killed: false });
+      expect(out[0].hp()).toBe(hp);
+    }
+  });
+  it('an ambush beside it is not sprung by a player on it; once the battle is won it is ordinary ground', () => {
+    const w = world([spawn(7801, at(0, 0, 18), PI, { groupId: 78 }), spawn(7911, at(-14, 0, 3), PI, { groupId: 80, ambush: { at: at(-8, 0, 3), radius: 4 } })], at(-8, 0, 3), level());
+    const here = (s: number) => { for (let i = 0; i < s * 60; i++) { w.player.health.hp = w.player.health.max; Object.assign(w.player.pos, { x: -8, y: 0, z: 3 }); w.step(emptyInput()); } };
+    here(2);
+    expect(w.events('ambush').length).toBe(0);
+    new Battles(w.sim.level).setWon(w.sim.physics, 78);
+    here(1);
+    expect(w.events('ambush').length).toBe(1);
+  });
+  it('the other direction: on the ground nothing new of an outsider reaches him; only what was warned of before he stepped on it lands', () => {
+    const { w } = outsiders(-5), theirShots = new Set<number>();
+    w.sim.events.on('throw', (e) => { if (e.ownerId > 7900) theirShots.add(e.projectileId); });
+    stand(w, -5, 6);
+    expect(w.events('hit', (e) => Number(e.attackerId) > 7900 && e.targetId === w.player.id).length, 'they do hit him outside').toBeGreaterThan(0);
+    stand(w, 5, 1.5); // (what was begun may land)
+    const theirs = () => w.events('hit', (e) => Number(e.attackerId) > 7900 && e.targetId === w.player.id).length, before = theirs();
+    stand(w, 5, 12);
+    expect(theirs()).toBe(before);
+    expect(w.sim.projectiles.filter((q) => theirShots.has(q.id) && q.alive() && !q.view().stuck)).toEqual([]);
+  });
+  it('a member who waits unseen counts as living: the battle is not won without it', () => {
+    const w = build(3), b = new Battles(w.sim.level), won: number[] = [];
+    stand(w, 3, 1, () => won.push(...b.step(w.ctx()).won));
+    const waiting = w.ninjas[1];
+    (waiting as unknown as { alive: () => boolean }).alive = () => false; // (as a white between, or before, its portals)
+    deliverHit(w.ctx(), w.ninjas[0], makeHit(w.player, w.ninjas[0], { kind: 'swipe', damage: 999, knockback: 0 }));
+    stand(w, 3, 3, () => won.push(...b.step(w.ctx()).won));
+    expect(waiting.hp()).toBeGreaterThan(0);
+    expect(won).toEqual([]);
+    expect(b.reports()[0].state).toBe('fighting');
+  });
+  it('up: two at once, the third waits, and comes when either of them falls', () => {
+    for (const falls of [0, 1]) {
+      const l = level();
+      l.battles![0].up = { max: 2 };
+      const w = world([0, 1, 2].map((k) => spawn(7801 + k, at(k * 3 - 3, 0, 8), PI, { groupId: 78 })), at(0, 0, -8), l);
+      w.run(0.1);
+      const sq = squadFor(w.sim.physics, 78), third = 7803;
+      for (let i = 0; i < 30; i++) expect(sq.mayRise(w.ctx(), third)).toBe(false);
+      const n = w.ninjas[falls];
+      Object.assign(w.player.pos, { z: 3 });
+      deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
+      expect(sq.mayRise(w.ctx(), third)).toBe(true);
+    }
+  });
+  it('a boss in his fight outranks it: it sleeps, starts over if it was begun, counts no time, and wakes 3 s after', () => {
+    const w = build(3), b = new Battles(w.sim.level), resets: number[] = [];
+    const boss = { on: true };
+    const king = kingOf(w, boss);
+    const run = (z: number, s: number) => stand(w, z, s, () => { resets.push(...b.step({ ...w.ctx(), actors: [...w.ctx().actors, king] } as never).reset); });
+    boss.on = false;
+    run(3, 2);
+    expect(b.reports()[0].state).toBe('fighting');
+    boss.on = true;
+    run(3, 0.1);
+    expect(resets, 'the game brings them back whole').toEqual([78]);
+    expect(b.reports()[0]).toMatchObject({ state: 'asleep', outside: 0 });
+    expect(blow(w, 'swipe'), 'nobody hurts a sleeper').toEqual({ applied: false, damage: 0, killed: false });
+    const tells = w.events('enemyTelegraph').length;
+    run(3, 12);
+    expect(w.events('enemyTelegraph').length - tells, 'only what was begun').toBeLessThanOrEqual(2);
+    expect(w.ninjas.every((n) => n.awareness() === 'unaware')).toBe(true);
+    run(-3, 12);
+    expect(b.reports()[0].outside).toBe(0);
+    boss.on = false;
+    run(-3, 2.9);
+    expect(b.reports()[0].state).toBe('asleep');
+    run(-3, 0.2);
+    expect(b.reports()[0].state).toBe('waiting');
+    run(3, 3);
+    expect(b.reports()[0].state).toBe('fighting');
+    expect(resets).toEqual([78]);
+  });
+  it('asleep, its ground is ordinary ground: an outsider follows him onto it', () => {
+    const { w, out } = outsiders(-5);
+    stand(w, -5, 1);
+    setBattleAsleep(w.sim.physics, 78, true);
+    let near = Infinity;
+    stand(w, 5, 6, () => { near = Math.min(near, ...out.map((n) => Math.abs(n.pos.z - 5) + Math.abs(n.pos.x))); });
+    expect(near).toBeLessThan(3);
+  });
+  it('a boss engaged and the player on the ground: the boss strikes him and his men see him, 20 of 20; his fight over, nothing of the battle acts for 3 s', () => {
+    for (let k = 0; k < 20; k++) {
+      const { w, out } = outsiders(-5), b = new Battles(w.sim.level), boss = { on: true }, king = kingOf(w, boss), z = 1 + (k % 8);
+      const turn = () => { b.step({ ...w.ctx(), actors: [...w.ctx().actors, king] } as never); };
+      stand(w, -5, 1 + k * 0.05, turn);
+      let seen = 0;
+      stand(w, z, 3, () => { turn(); if (out.some((n) => n.awareness() === 'alert')) seen++; });
+      expect(seen, `run ${k}: his men are after him on it`).toBeGreaterThan(170);
+      w.player.health.invuln = 0;
+      expect(deliverHit(w.ctx(), w.player, makeHit(king as never, w.player, { kind: 'enemySlash', damage: 1, knockback: 0 })).applied, `run ${k}: the boss's hit lands`).toBe(true);
+      boss.on = false;
+      const n = w.ninjas.find((q) => q.id === 7801)!, before = w.events('enemyTelegraph', (e) => e.enemyId === 7801).length;
+      stand(w, z, 2.9, () => { turn(); expect(n.awareness()).toBe('unaware'); });
+      expect(w.events('enemyTelegraph', (e) => e.enemyId === 7801).length).toBe(before);
+      stand(w, z, 4, turn);
+      expect(n.awareness(), `run ${k}: then it wakes by its ordinary rules`).toBe('alert');
+    }
+  });
+  it('a loaded run: the list is right before the first step', () => {
+    const l = level();
+    l.battles![0].wisps = { from: at(0, 0, 18) };
+    const w = build(-1, l), b = new Battles(l);
+    expect(b.reports()).toEqual([{ groupId: 78, state: 'waiting', outside: 0, wisps: { risen: 0, of: 3 } }]);
+    b.setWon(w.sim.physics, 78);
+    expect(b.reports()).toEqual([{ groupId: 78, state: 'won', outside: 0, wisps: { risen: 3, of: 3 } }]);
+  });
+  it('he dies with only wisps left, or together with the last member: not won', () => {
+    for (const wisps of [true, false]) {
+      const l = level();
+      if (wisps) l.battles![0].wisps = { from: at(0, 0, 18) };
+      const w = build(6, l), b = new Battles(l), won: number[] = [];
+      w.ninjas[0].notice(w.ctx(), w.player.pos, 'group');
+      stand(w, 6, 1, () => won.push(...b.step(w.ctx()).won));
+      for (const n of w.ninjas) deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
+      if (wisps) stand(w, 6, 4, () => won.push(...b.step(w.ctx()).won));
+      w.player.health.invuln = 0;
+      deliverHit(w.ctx(), w.player, makeHit(w.ninjas[0], w.player, { kind: 'enemySlash', damage: 999, knockback: 0 }));
+      expect(w.player.alive()).toBe(false);
+      for (let i = 0; i < 240; i++) { w.step(emptyInput()); won.push(...b.step(w.ctx()).won); }
+      expect(won, wisps ? 'wisps left' : 'with the last member').toEqual([]);
+      b.restart(78);
+      expect(b.reports()[0].state, 'the rewind').toBe('waiting');
+    }
+  });
+  it('a member who disappears without having fallen: never won for it, the attempt starts over after 3 s, and with him back it can be won', () => {
+    for (const alone of [true, false]) {
+      const l = level(), all = alone ? [spawn(7801, at(0, 0, 6), PI, { groupId: 78 })] : [spawn(7801, at(0, 0, 6), PI, { groupId: 78 }), spawn(7802, at(3, 0, 8), PI, { groupId: 78 })];
+      const w = world(all, at(0, 0, 5), l), b = new Battles(l), won: number[] = [], reset: number[] = [];
+      let hidden: number | null = null;
+      const turn = () => {
+        const c = w.ctx(), r = b.step({ ...c, actors: c.actors.filter((a) => a.id !== hidden) } as never);
+        won.push(...r.won);
+        reset.push(...r.reset);
+      };
+      stand(w, 5, 1.5, turn);
+      expect(b.reports()[0].state).toBe('fighting');
+      hidden = 7801; // (gone alive, as if somebody had taken him out)
+      stand(w, 5, 2.9, turn);
+      expect([won, reset], 'neither won nor over yet').toEqual([[], []]);
+      stand(w, 5, 0.2, turn);
+      expect([won, reset], 'it starts over').toEqual([[], [78]]);
+      expect(b.missing(), 'counted, and said').toEqual([{ groupId: 78, now: 1, ever: 1 }]);
+      stand(w, 5, 3.2, turn);
+      expect(won).toEqual([]);
+      expect(reset, 'still not back: the game is asked again').toEqual([78, 78]);
+      stand(w, -8, 6, turn);
+      expect(reset, 'he has walked off its ground: nothing holds him, nothing is asked').toEqual([78, 78]);
+      expect(b.missing(), 'the same one is counted once').toEqual([{ groupId: 78, now: 1, ever: 1 }]);
+      hidden = null;
+      stand(w, 5, 0.1, turn); // (he is back on the ground: from outside no blow counts)
+      for (const n of w.ninjas) if (n.hp() > 0) deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
+      stand(w, 5, 0.2, turn);
+      expect(won, 'all have really fallen').toEqual([78]);
+      expect(reset.length).toBe(2);
+      expect(b.missing()).toEqual([{ groupId: 78, now: 0, ever: 1 }]);
+    }
+  });
+  it('every real death counts as a fall: his blade, his fire, an assassination, and a kill zone', () => {
+    for (const how of ['swipe', 'fire', 'assassination', 'a kill zone'] as const) {
+      const l = level();
+      if (how === 'a kill zone') l.zones = [...l.zones, { id: 9100, kind: 'killVolume', box: box3(6, -3, 5, 9, 3, 9) }];
+      const w = world([spawn(7801, at(0, 0, 6), PI, { groupId: 78 })], at(0, 0, 4), l), b = new Battles(l), won: number[] = [], n = w.ninjas[0];
+      const turn = () => void won.push(...b.step(w.ctx()).won);
+      stand(w, 4, 1, turn);
+      if (how === 'a kill zone') Object.assign(n.pos, { x: 7.5, z: 7 });
+      else deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: how, damage: 999, knockback: 0 }));
+      stand(w, 4, 0.3, turn);
+      expect(n.hp(), how).toBe(0);
+      expect(won, how).toEqual([78]);
+      expect(b.missing()[0].ever, how).toBe(0);
+    }
+  });
+  it('the old dead, still lying there as a new attempt begins, are not its fallen: it is won only by those who fall in it', () => {
+    // GUARDS battle.ts step(): `run.stood.has(a.id)`, and `r.stood.clear()` in restart() (Sol on f356553b: won on the first step after a restart)
+    const kill = (w: World, i: number) => deliverHit(w.ctx(), w.ninjas[i], makeHit(w.player, w.ninjas[i], { kind: 'swipe', damage: 999, knockback: 0 }));
+    for (const how of ['the game restarts it', 'he stays outside'] as const) for (const one of [true, false]) {
+      const l = level(), sp = [spawn(7801, at(0, 0, 6), PI, { groupId: 78 }), ...(one ? [] : [spawn(7802, at(3, 0, 8), PI, { groupId: 78 })])];
+      const w = world(sp, at(0, 0, 5), l), b = new Battles(l), won: number[] = [], reset: number[] = [];
+      const turn = () => { const r = b.step(w.ctx()); won.push(...r.won); reset.push(...r.reset); };
+      stand(w, 5, 1.5, turn);
+      expect(b.reports()[0].state).toBe('fighting');
+      if (how === 'he stays outside') {
+        if (one) continue; // (the last one fallen has won it)
+        kill(w, 0);
+        stand(w, -1, BATTLE.outside + 0.2, turn);
+        expect(reset, how).toEqual([78]);
+      } else {
+        for (const n of w.ninjas) kill(w, w.ninjas.indexOf(n));
+        b.restart(78);
+      }
+      stand(w, 5, 1, turn); // (the game is late: the dead still lie there)
+      if (!one && how === 'he stays outside') kill(w, 1);
+      stand(w, 5, 1, turn);
+      expect(won, `${how}, ${one ? 'one' : 'two'}`).toEqual([]);
+      const before = reset.length;
+      stand(w, 5, 3, turn);
+      expect(reset.length, 'and the game is asked for them').toBeGreaterThan(before);
+      expect(won).toEqual([]);
+    }
+  });
+  it('the old dead and the fresh one under the same id, there together for a step: he who lives has not fallen', () => {
+    // GUARDS battle.ts step(): `run.stood` holds actors, not ids (Sol on f81fab23)
+    const sp = [spawn(7801, at(0, 0, 6), PI, { groupId: 78 })];
+    for (const order of [0, 1]) {
+      const l = level(), w = world(sp, at(0, 0, 5), l), b = new Battles(l), won: number[] = [], old = w.ninjas[0];
+      stand(w, 5, 1.5, () => void won.push(...b.step(w.ctx()).won));
+      deliverHit(w.ctx(), old, makeHit(w.player, old, { kind: 'swipe', damage: 999, knockback: 0 }));
+      b.restart(78);
+      // (the fresh one is after him: only a battle that has begun can be won at all. Sol on 87f138a7: unaware, he let this row pass without its guard)
+      const other = world(sp, at(0, 0, 5), level()), fresh = other.ninjas[0];
+      other.run(0.1);
+      fresh.notice(other.ctx(), other.player.pos, 'group');
+      expect(fresh.awareness()).toBe('alert');
+      for (let i = 0; i < 5; i++) {
+        won.push(...b.step({ ...w.ctx(), actors: [w.player, ...(order ? [fresh, old] : [old, fresh])] } as never).won);
+        expect(b.reports()[0].state, 'both are there').toBe('fighting');
+      }
+      for (let i = 0; i < 5; i++) won.push(...b.step({ ...w.ctx(), actors: [w.player, fresh] } as never).won);
+      expect(won, order ? 'the fresh one first' : 'the old one first').toEqual([]);
+      deliverHit(w.ctx(), fresh, makeHit(w.player, fresh, { kind: 'swipe', damage: 999, knockback: 0 }));
+      expect(fresh.hp()).toBe(0);
+      expect(b.step({ ...w.ctx(), actors: [w.player, fresh] } as never).won, 'and when he falls it is won').toEqual([78]);
+    }
+  });
+  it('the level check refuses a battle on or beside deep water, a river or a zone; shallow or farther off is fine', () => {
+    // GUARDS shared/battle.ts deepWater(). (A deck or a bridge over deep water is refused as well: it sees only the terrain under the water. That is the
+    // safe side, and wanted: the Lead a6bb6c66. Whoever is refused for that alone asks him.)
+    const wet = (change: Partial<Level>) => battleProblems({ ...level(), ...change, spawns: { ...level().spawns, enemies: [spawn(7801, at(0, 0, 6), PI, { groupId: 78 })] } }).filter((p) => p.includes('water'));
+    const bed = (deep: number, z: number): Partial<Level> => ({ ...flatLevel([], [], (_x, q) => (Math.abs(q - z) < 3 ? -deep : 0)), rivers: [{ points: [{ x: -50, y: z }, { x: 50, y: z }], widths: [5, 5], surfaceY: [0, 0], flow: 0 }], battles: level().battles });
+    expect(wet({})).toEqual([]);
+    expect(wet({ zones: [{ id: 9100, kind: 'deepWater', box: box3(4, -3, 5, 9, 3, 11) }] }).length, 'a zone on it').toBe(1);
+    expect(wet({ zones: [{ id: 9100, kind: 'deepWater', box: box3(11, -3, 5, 15, 3, 11) }] }).length, 'a zone 1 m from it').toBe(1);
+    expect(wet({ zones: [{ id: 9100, kind: 'deepWater', box: box3(14, -3, 5, 18, 3, 11) }] })).toEqual([]);
+    expect(wet({ battles: [{ groupId: 78, gap: 0.4, ground: [box3(-10, 0, 0, 10.2, 0, 12)] }], zones: [{ id: 9100, kind: 'deepWater', box: box3(12.1, -3, -5, 30, 3, 30) }] }).length, 'a zone 1.9 m from it, between two samples').toBe(1);
+    expect(wet(bed(1.5, 8)).length, 'a river across it').toBe(1);
+    expect(wet(bed(1.5, -4)).length, 'a river 1.5 m from it').toBe(1);
+    expect(wet(bed(1.5, -8)), 'a river 5.5 m from it').toEqual([]);
+    expect(wet(bed(0.7, 8)), 'shallow').toEqual([]);
+  });
+  it('members who are not in the sim yet: neither begun nor won', () => {
+    const w = build(-1), b = new Battles(w.sim.level);
+    expect(b.step({ ...w.ctx(), actors: [w.player] } as never)).toEqual({ reset: [], won: [] });
+    expect(b.reports()[0].state).toBe('waiting');
+  });
+  it('struck toward the edge from inside, by his hardest blows and into the air: he never leaves the ground, is hit, and answers, 20 of 20', () => {
+    for (let k = 0; k < 20; k++) {
+      const w = build(4), n = w.ninjas[0], blows = [{ knockback: 9 }, { knockback: 22, heavy: true }, { knockback: 9, heavy: true, launch: LAUNCH.vy }, { knockback: 30, heavy: true }];
+      Object.assign(n.pos, { x: (k % 5) * 0.4 - 0.8, y: 0, z: 0.3 + (k % 3) * 0.4 });
+      stand(w, 4, 0.5);
+      const told = w.events('enemyTelegraph', (e) => e.enemyId === n.id).length;
+      for (let hits = 0; hits < 3; hits++) {
+        n.health.hp = n.health.max;
+        // (away from where he really stands: from the blow it reads where he is)
+        const b = blows[(k + hits) % 4], d = Math.hypot(n.pos.x, n.pos.z - 4) || 1;
+        expect(deliverHit(w.ctx(), n, { ...makeHit(w.player, n, { kind: 'swipe', damage: 1, knockback: 0 }), ...b, knockback: { x: (n.pos.x / d) * b.knockback, y: 0, z: ((n.pos.z - 4) / d) * b.knockback } } as never).applied).toBe(true);
+        stand(w, 4, 1, () => expect(n.pos.z, `run ${k}, blow ${hits}`).toBeGreaterThanOrEqual(-1e-9));
+      }
+      stand(w, 4, 8);
+      expect(w.events('enemyTelegraph', (e) => e.enemyId === n.id).length, `run ${k}: he fights on`).toBeGreaterThan(told);
+    }
+  });
+  it('an outsider struck toward an unwon ground does not come to rest on it either', () => {
+    const l = level(), w = world([spawn(7801, at(0, 0, 10), 0, { groupId: 78 }), spawn(7901, at(0, 0, -0.5), PI, { groupId: 79 })], at(0, 0, -4), l), out = w.ninjas[1];
+    stand(w, -4, 0.2);
+    expect(deliverHit(w.ctx(), out, { ...makeHit(w.player, out, { kind: 'swipe', damage: 1, knockback: 0, heavy: true }), knockback: { x: 0, y: 0, z: 22 } } as never).applied).toBe(true);
+    stand(w, -4, 2, () => expect(out.pos.z).toBeLessThan(1e-9));
+  });
+  it('a member who is outside all the same (set there by hand) is hit, sees him, and is back on the ground within 3 s or strikes from where he is', () => {
+    for (const x of [-6, -2, 2, 6]) {
+      const w = build(3), n = w.ninjas[0];
+      stand(w, 3, 1.5);
+      Object.assign(n.pos, { x, y: 0, z: -2 });
+      const told = w.events('enemyTelegraph', (e) => e.enemyId === n.id).length;
+      expect(blow(w, 'shuriken').applied).toBe(true);
+      let back = false;
+      stand(w, 3, 3, () => { back ||= n.pos.z >= 0; });
+      expect(n.awareness()).toBe('alert');
+      expect(back || w.events('enemyTelegraph', (e) => e.enemyId === n.id).length > told, `from x ${x}`).toBe(true);
+    }
+  });
+  it('a ground too small for a wisp to rise 3 m from him: after 5 s it rises all the same, and the battle can be won', () => {
+    const l = level();
+    Object.assign(l.battles![0], { ground: [box3(-1, 0, 5, 1, 0, 7)], wisps: { from: at(0, 0, 6) } });
+    const w = world([spawn(7801, at(0, 0, 6.5), PI, { groupId: 78 })], at(0, 0, 5.5), l), b = new Battles(l), won: number[] = [];
+    const wisps = () => w.sim.actors.filter(isWisp).filter((q) => q.active());
+    const run = (s: number) => stand(w, 5.5, s, () => won.push(...b.step(w.ctx()).won));
+    w.run(0.1);
+    w.ninjas[0].notice(w.ctx(), w.player.pos, 'group');
+    run(0.1);
+    deliverHit(w.ctx(), w.ninjas[0], makeHit(w.player, w.ninjas[0], { kind: 'swipe', damage: 999, knockback: 0 }));
+    run(4);
+    expect(wisps().length, 'no room yet').toBe(0);
+    for (let i = 0; i < 40 && !won.length; i++) {
+      run(1);
+      for (const q of wisps()) deliverHit(w.ctx(), q, makeHit(w.player, q, { kind: 'swipe', damage: 1, knockback: 0 }));
+    }
+    expect(won).toEqual([78]);
+  });
+  it('no valid place anywhere: the wisp is struck off after 5 s, and nothing waits for it', () => {
+    const w = build(3), host = { id: 1, battleGroup: 78, alive: () => true, wispQuiet: () => false, plannedCuts: () => [], wispInCourt: () => false, wispSquad: () => null };
+    const coven = new WispCoven(host as never, at(0, 0, 6)), dead = [{ id: 7801, pos: at(0, 0, 6), isDead: () => true }];
+    w.run(0.1);
+    coven.arm(w.sim.time);
+    const run = (s: number) => stand(w, 3, s, () => coven.update(w.ctx(), dead as never, true));
+    run(4);
+    expect(coven.pending(dead as never)).toBe(true);
+    run(12);
+    expect(coven.pending(dead as never)).toBe(false);
+    expect(w.sim.actors.some(isWisp)).toBe(false);
+  });
+});
