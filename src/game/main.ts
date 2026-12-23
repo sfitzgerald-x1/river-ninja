@@ -31,6 +31,8 @@ import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
 import { loadLevel } from './prebuiltLevel';
 import { BOOT, fillTarget, type BootStep } from './bootProgress';
+import { AscendingCount, counterUrl, type CounterSocket } from './ascending';
+import { ascendingLine } from './ascendingLine';
 /** Prebuilt level assets by level id (vite.config.ts prebuiltLevels; absent in the dev server and tests). */
 declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
 const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
@@ -422,6 +424,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
     if (unseen.length) saveDue = true; // "Continue" was chosen: the save is on today's edition from here, so the card is not shown again
     if (store.role === 'reader') readerNotice(store.readerReason);
     hideBootVeil();
+    ascending?.start(); // the live count joins once the game is running, never during the load
   }
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
@@ -678,6 +681,27 @@ moreGamesLink.innerHTML = '<span class="rn-moregames-arrow" aria-hidden="true">â
 moreGamesLink.hidden = true;
 document.body.appendChild(moreGamesLink);
 
+// The live count (pause screen, top right): "12 ninjas ascending", the pages that have the game open and in view right
+// now, this one included (ascending.ts). Only a build told where a counter is (VITE_ASCENDING_URL, an address relative
+// to the page) asks for it; any other build opens no socket and shows no line. Plain ink text, not a pill: it is no button.
+const ascendingUrl = counterUrl(import.meta.env.VITE_ASCENDING_URL as string | undefined, location.href);
+const ascending = ascendingUrl && typeof WebSocket === 'function'
+  ? new AscendingCount(ascendingUrl, {
+      open: (url) => new WebSocket(url) as unknown as CounterSocket,
+      visible: () => document.visibilityState === 'visible',
+      now: () => performance.now(),
+      setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimeout: (h) => window.clearTimeout(h as number),
+      random: () => Math.random(),
+    })
+  : null;
+const ascendingWords = ascendingLine(document);
+document.body.appendChild(ascendingWords.el);
+if (ascending) {
+  document.addEventListener('visibilitychange', () => ascending.visibilityChanged());
+  window.addEventListener('pagehide', () => ascending.stop());
+}
+
 let paused = false;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
 
@@ -843,6 +867,9 @@ const loop = new Loop({
     if (menuCue.hidden === showMenuCue) menuCue.hidden = !showMenuCue;
     const showMoreGames = paused && !runEnded;
     if (moreGamesLink.hidden === showMoreGames) moreGamesLink.hidden = !showMoreGames;
+    // the live count, beside it on the same screen: shown only while a count is known; its words are written, and set
+    // level with the touch layer's resume button, only when it appears or the number changes (ascendingLine.ts)
+    ascendingWords.show(showMoreGames && ascending ? ascending.count : null, touch.active);
     const showNewRun = paused && store.active && !runEnded;
     if (newRunBtn.hidden === showNewRun) newRunBtn.hidden = !showNewRun;
     if (showNewRun) {
