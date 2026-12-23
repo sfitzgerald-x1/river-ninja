@@ -14,7 +14,7 @@ import { driveRoute } from '../../poc/world/routeDriver';
 import type { RoutePoint } from '../riverValley';
 import { baseSeed, cheapOnly, loopSeeds } from './mode';
 import { composeLeg3 } from './compose';
-import { LEG3_GORGE, LEG3_LESSON } from './leg3';
+import { LEG3_GORGE } from './leg3';
 import { LEG3_SLOT } from '../relief';
 const SLOT_X = LEG3_SLOT.x;
 import type { LegStructures } from './types';
@@ -121,25 +121,6 @@ describe('the journey, leg 3: the real player', () => {
     expect(chain).toBe(5);
     expect(jumps).toBe(0);
     expect(oneWall).toBe(0);
-  });
-
-  it('THE LESSON: one kick across the dip, 5 / 5 (in from the east bench, along the north face, onto the bench by the road)', T, () => {
-    const Ls = LEG3_LESSON;
-    expect(base.structures.solids.filter((q) => q.key === 'lesson-north' || q.key === 'lesson-south')).toHaveLength(2);
-    const start = { x: Ls.x1 + 5, z: Ls.south - 1.2 };
-    const aim = { x: Ls.x1 - 0.5, z: Ls.north - 0.5 };
-    const yaw = Math.atan2(aim.x - start.x, aim.z - start.z);
-    let ok = 0;
-    for (let seed = 1; seed <= 5; seed++) {
-      const { sim, p } = rig(base.level, start, yaw);
-      const res = slotChain(sim, p, { wall: { from: { x: Ls.x1, z: Ls.north }, to: { x: Ls.x0, z: Ls.north } }, exchanges: 1, entry: 'sprint', jitter: { ticks: 3, yaw: 0.1, seed } });
-      const g = res.firstGround;
-      // across: down west of the dip's floor and above it (its west rim slopes from the bench to the floor on the 2 m grid)
-      const across = !!g && g.x <= Ls.dip.x0 && g.y >= Ls.dip.floor + 0.8;
-      console.log(`JOURNEY lesson ${seed}: ${res.runs.length} runs (${res.runs.map((r) => r.length.toFixed(1)).join(' / ')} m), first ground ${g ? `(${g.x.toFixed(1)}, ${g.y.toFixed(2)}, ${g.z.toFixed(1)})` : 'none'} ${across ? 'ACROSS' : 'in the dip'}`);
-      if (across) ok++;
-    }
-    expect(ok).toBe(5);
   });
 
   it('the gorge faces are ONE pair of solids (the structures replace the terrain\'s stand-ins; no duplicate boxes)', () => {
