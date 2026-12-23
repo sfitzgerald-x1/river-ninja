@@ -48,7 +48,7 @@ describe('the drill yard (I-1 (i))', () => {
       // of a deck more than 30 m along it from one
       const decks = mine.filter((s) => s.tag === 'walk-deck' && inYard(s));
       const flights = mine.filter((s) => s.tag === 'walk-stair' || s.tag === 'rubble');
-      // (decks at one height whose faces touch along 1.5 m or more are ONE deck: W1's west run is laid in three pieces round the well behind its door)
+      // (decks at one height whose faces touch along 1.5 m or more are ONE deck: W1's west run is laid in three pieces round the bowl behind its door)
       const joined = (a: Solid, b: Solid) => {
         const ox = Math.min(a.box.max.x, b.box.max.x) - Math.max(a.box.min.x, b.box.min.x), oz = Math.min(a.box.max.z, b.box.max.z) - Math.max(a.box.min.z, b.box.min.z);
         return Math.abs(a.box.max.y - b.box.max.y) < 0.01 && ((Math.abs(ox) < 0.01 && oz >= 1.5 - E) || (Math.abs(oz) < 0.01 && ox >= 1.5 - E));
@@ -114,8 +114,10 @@ describe('the drill yard (I-1 (i))', () => {
         for (let y = lo; y < hi; y += 0.5) ys.push(y);
         return gapPoints(a, b, alongX, ys, Array.from({ length: n }, (_, i) => (i + 0.5) / n), [0.1, 0.5, 0.9]).every(([x, y, z]) => inside(x, y, z, [a, b, ...without]));
       };
-      const slots: string[] = [], letOff = new Set<string>(), open = new Set<string>();
-      const fill = L.solids.filter((s) => (s.tag === 'walk-deck' && s.box.max.y === DRILL_YARD.w1Door.landing) || (s.tag === 'walk-stair' && s.box.min.x === DRILL_YARD.w1Door.x0 && s.box.max.x === DRILL_YARD.w1Door.x1));
+      const slots: string[] = [], letOff = new Set<string>(), open = new Set<string>(), treads = new Set<string>();
+      // THE FILL, by where it lies: the landing with its sill (x 14.5 to 17, z 785.8 to 788.6) and the bowl's treads behind it (x 13.5 to 18.5, z 788.6 to 790.1)
+      const lies = (s: Solid, x0: number, x1: number, z0: number, z1: number) => s.box.min.x >= x0 - E && s.box.max.x <= x1 + E && s.box.min.z >= z0 - E && s.box.max.z <= z1 + E;
+      const fill = L.solids.filter((s) => (s.tag === 'walk-deck' && lies(s, 14.5, 17, 785.8, 788.6)) || (s.tag === 'walk-stair' && lies(s, 13.5, 18.5, 788.6, 790.1)));
       const near = L.solids.filter((s) => s.box.max.x > yard.x0 - 25 && s.box.min.x < yard.x1 + 5 && s.box.max.z > yard.z0 - 10 && s.box.min.z < yard.z1 + 8);
       for (const a of mine) {
         if (!tall(a)) continue;
@@ -133,6 +135,9 @@ describe('the drill yard (I-1 (i))', () => {
             if (!chimney && !(gp >= 0.5 && gp <= 1.4)) continue;
             if (shallow(a, b, alongX, o)) {
               const pair = [a.tag, b.tag].sort().join(' — ');
+              // (a tread of the bowl and what stands two to four treads further on: between them lie the treads between, no gap at all. Held to the same
+              //  rule, filled to within 1.2 m of the lower top, and printed; they are pieces of the fill themselves, so the control below is not for them)
+              if (fill.includes(a) || fill.includes(b)) { treads.add(pair); continue; }
               letOff.add(pair);
               // THE CONTROL: without the landing and the treads that fill it, the same gap is a way up again and would be listed
               if (!shallow(a, b, alongX, o, fill)) open.add(pair);
@@ -142,10 +147,12 @@ describe('the drill yard (I-1 (i))', () => {
           }
         }
       }
-      // (let off as shallow, exactly these: the well behind gate 11, and its doorway, whose floor lies 0.2 m under the barbican wall's stone beside it)
-      console.log(`DRILL YARD seed ${seed}: shallow, no way up: ${[...letOff].join(', ')}`);
-      expect([...letOff].sort()).toEqual(['barbican-wall — yard-wall', 'walk-deck — walk-deck']);
-      expect([fill.length, [...open].sort()], 'the control: the landing and three treads taken out').toEqual([4, [...letOff].sort()]);
+      // (let off as shallow, exactly this one: gate 11's doorway, whose floor lies 0.8 m under the barbican wall's stone beside it. The deck's faces across the bowl
+      //  behind it are 5 m apart: no chimney)
+      console.log(`DRILL YARD seed ${seed}: shallow, no way up: ${[...letOff].join(', ')}; between the bowl's own treads and what is beside them: ${[...treads].join(', ') || 'none'}`);
+      expect([...letOff].sort()).toEqual(['barbican-wall — yard-wall']);
+      // (the landing, the five treads' fronts and the two sides of each from the second on: 1 + 5 + 8)
+      expect([fill.length, [...open].sort()], 'the control: the landing and the bowl\'s treads taken out').toEqual([14, [...letOff].sort()]);
       // BY NAME, EXACTLY THESE (the Mechanics Lead, 2026-12-22): between the front and the rear post on each side of the first gate, 0.55 m at the
       // narrowest, behind its bar, both sides of it beyond gate 1; the user's approved gate with its four free round posts. (Until then the posts'
       // boxes were written 1.4 m deep and hid it.) Each pair is listed twice, from either post

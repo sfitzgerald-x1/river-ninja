@@ -1,12 +1,14 @@
 // ON THE LANDING BEFORE GATE 11's DOOR, AND WHAT IT DOES TO THE ENEMIES (the Mechanics Lead's condition for lowering it): the landing (x 14.5 to 17,
-// z 785.8 to 788.6, up a stair from the east) went from 70.5 to 69.5, and so from just above the gate box's court (its top 70.4) to inside it.
+// z 785.8 to 788.6, up a stair from the east) went from 70.5 to 68.9, and so from just above the gate box's court (its top 70.4) to inside it. Behind the
+// door five treads go up to the wall walk round it on three sides, a bowl in the walk's deck (x 13.5 to 18.5, z 788.6 to 790.1).
 // With the real player, the real enemies and the real gates, on the level as it is (NEW) and with the old landing (OLD, `PALACE_STAGES.lowLanding` off):
 //   (1) before a fight he stands on it, walks half down its stair and back, twice: nobody wakes who did not wake with the old one;
 //   (2) the same while he rests on it for 60 s;
 //   (3) in a fight he goes up onto it and down again: none of the four is dragged out of the court, healed or lost, and no gate moves;
 //   (4) he stands on it while the four die: the gates count them right, open after the last, and let him through onto the wall walk;
 //   (5) no white of the drill yard behind the door ever arrives on it;
-//   (6) no white that comes after him along the wall walk, close to the wall, is stopped at the door's jamb or in the well behind it.
+//   (6) no white that comes after him along the wall walk, close to the wall, is stopped at the door's jamb or in the bowl behind it;
+//   (7) he gets past the bowl everywhere, both ways: along the wall, through its middle, and beside it on the 1.5 m before the merlon; a heavy beside it.
 import { afterAll, describe, expect, it } from 'vitest';
 import { BarredGates, LIFT_CLEAR_S } from '../../../core/barredGates';
 import type { Actor, EnemySpawn, InputState, Level, Solid } from '../../../core/contract';
@@ -17,10 +19,11 @@ import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { components } from '../../../game/registry';
 import { STEER, type SteerResult } from '../../../mechanics/enemies';
+import { isHeavy } from '../../../mechanics/heavy';
 import { isPhantom, type PhantomActor } from '../../../mechanics/phantom';
 import type { Player } from '../../../mechanics/player';
 import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
-import { NINJA } from '../../../mechanics/shared/tuning';
+import { HEAVY, NINJA } from '../../../mechanics/shared/tuning';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { DRILL_YARD } from './drillYard';
@@ -126,7 +129,7 @@ function world(b: Built, at: Vec3, yaw: number, groups: number[], opened: number
 type World = ReturnType<typeof world>;
 
 const landingOf = (b: Built): Vec3 => ({ ...SPOT, y: b.landing });
-/** the court's floor at a place (from under the stair's and the walls' tops) */
+/** the court's floor at a place clear of the stair (from under the walls' tops) */
 const floorAt = (b: Built, p: { x: number; z: number }): Vec3 => ({ ...p, y: new PhysicsWorld(b.level).groundHeight(p.x, p.z, 69).y });
 /** who of these is not `unaware` at any step from here on, with where he first was then */
 function wakes(w: World, foes: Foe[]): Map<number, string> {
@@ -148,7 +151,8 @@ const squad = (w: World, bad: string[], run: string): Foe[] => {
 };
 
 describe('before a fight: on the landing he wakes nobody whom he did not wake on the old one', () => {
-  it('the two levels: the landing at 69.5 inside the court\'s height, the old one at 70.5 above it', () => {
+  it('the two levels: the landing at 68.9 inside the court\'s height, the old one at 70.5 above it', () => {
+    expect([NEW.landing, OLD.landing]).toEqual([68.9, 70.5]);
     for (const b of [NEW, OLD]) expect(new PhysicsWorld(b.level).groundHeight(SPOT.x, SPOT.z, 72).y, b.name).toBeCloseTo(b.landing, 2);
     expect(courtOf(NEW).max.y).toBeGreaterThan(NEW.landing);
     expect(courtOf(OLD).max.y).toBeLessThan(OLD.landing);
@@ -409,8 +413,8 @@ describe('the drill yard\'s whites behind the open door', () => {
 
 describe('the drill yard\'s whites on the wall walk, past the door in the wall beside it', () => {
   const W1 = DRILL_YARD.w1, DECK = LADDER.deck, BODY = 0.35;
-  /** the door with half a metre of wall either side: past it is from one end to the other; `NOOK`: where the jamb or the well would hold one */
-  const DOOR = { x0: 14.5, x1: 17.5 }, NOOK = { z0: 788.4, z1: 789.9 };
+  /** the door with the bowl behind it, 1.5 m either side: past it is from one end to the other; `NOOK`: where the jamb or the bowl would hold one */
+  const DOOR = { x0: 13.5, x1: 18.5 }, NOOK = { z0: 788.4, z1: 790.1 };
   /** a fault: less than `STILL` metres in `HELD` seconds */
   const STILL = 0.1, HELD = 1.5;
   /** the body driven by itself: a group of its own; its lanes, metres between its side and the wall (below 0 its goal lies in the wall: it leans on it) */
@@ -423,8 +427,8 @@ describe('the drill yard\'s whites on the wall walk, past the door in the wall b
   /** short of the door, or past it, for one who goes that way */
   const short = (x: number, way: Way) => (way > 0 ? x < DOOR.x0 : x > DOOR.x1), beyond = (x: number, way: Way) => (way > 0 ? x > DOOR.x1 : x < DOOR.x0);
   /** set down on the walk, as near the wall as `gap`, looking the way it is to go */
-  const setDown = (a: PhantomActor, x: number, gap: number, way: Way) => {
-    a.pos = { x, y: DECK + 0.002, z: W1.z0 + BODY + Math.max(gap, 0) + 0.002 };
+  const setDown = (a: { pos: Vec3; vel: Vec3; yaw: number }, x: number, gap: number, way: Way, body: number = BODY) => {
+    a.pos = { x, y: DECK + 0.002, z: W1.z0 + body + Math.max(gap, 0) + 0.002 };
     a.vel = { x: 0, y: 0, z: 0 };
     a.yaw = (way * Math.PI) / 2;
   };
@@ -519,7 +523,8 @@ describe('the drill yard\'s whites on the wall walk, past the door in the wall b
     w.wait(8, () => ready() >= 0);
     const k = ready();
     if (k >= 0) {
-      setDown(whites[k], way > 0 ? 13.5 - 1.5 * share(n) : 18.5 + 1.5 * share(n), 0, way);
+      // (on the deck, half a metre and more before the bowl's edge: `short` of the door, or no pass would be counted)
+      setDown(whites[k], way > 0 ? 13 - 1.5 * share(n) : 19 + 1.5 * share(n), 0, way);
       all.push(begins[k](way));
     }
     w.go([{ x: way > 0 ? 23.6 : 3, z: 789 }], 0.3);
@@ -538,7 +543,75 @@ describe('the drill yard\'s whites on the wall walk, past the door in the wall b
   };
   const told = (n: ReturnType<typeof ways>) => `on foot ${n.foot}, in a strike's leap ${n.leap}, by teleport ${n.teleport}, never ${n.never + n.round} (${n.round} of them round by the yard)`;
 
-  it('(6) a white that comes after him past the door, close to the wall, gate open and shut, both ways: never held at the jamb or in the well where the old walk did not hold it', T, () => {
+  /** A HEAVY's lanes, as a white's `LANES`: three along the wall, one through the middle of the bowl's depth (its own middle 0.75 m off the wall), and one
+   *  beside the bowl, in the middle of the 1.5 m of deck between it and the merlon. It walks at 3.2 m/s: 10 s are generous for 10 m */
+  const HEAVY_LANES = [-0.15, 0, 0.15, 0.25, 1.75], HEAVY_TIME = 10;
+  /** HE AND A HEAVY PAST THE BOWL. The heavy is a real one with no ambush, sent like the white in `drive`: by a noise at the far end, with its own `investigate`,
+   *  steering and motor, at its own speed; he stands 36 m off, more than twice as far as it sees. Then he himself walks the same lanes, with no heavy there.
+   *  A FAULT: not past in the time, or held as in (6), less than `STILL` metres in `HELD` seconds in the nook while it wants to go on.
+   *  A HEAVY IS JUDGED BESIDE THE BOWL ONLY: it takes no step that lies more than 0.45 m under its feet (`supported`, heavy.ts), and as broad as it is, that is every
+   *  flight whose treads are less than its half-width deep: the bowl like the walk's ordinary stairs. None is posted here. `down`: what it does there, printed only */
+  function pastBowl(open: boolean): { legs: number; heavy: number; him: number; still: number; bad: string[]; down: string[] } {
+    const out = { legs: 0, heavy: 0, him: 0, still: 0, bad: [] as string[], down: [] as string[] }, state = `gate ${open ? 'open' : 'shut'}`;
+    const lone: EnemySpawn = { id: 9991, kind: 'ninja', class: 'heavy', pos: { x: 11, y: DECK, z: 789.2 }, yaw: Math.PI / 2, groupId: LONE };
+    const with1: Built = { ...NEW, level: { ...NEW.level, spawns: { ...NEW.level.spawns, enemies: [...NEW.level.spawns.enemies, lone] } } };
+    const w = world(with1, { x: -25, y: DECK, z: 790.5 }, -Math.PI / 2, crew(open, LONE), open ? GATES : []), a = w.sim.actors.filter(isHeavy).find((q) => q.id === lone.id);
+    if (!a) { out.bad.push(`${state}: no heavy to drive`); return out; }
+    let goal: Vec3 = { ...lone.pos }, from: Vec3 | null = null, held = 0, still = 0, at = '';
+    w.watch(() => {
+      const p = a.pos;
+      // (it stops 0.8 m before the place of a noise)
+      const wants = a.awareness() !== 'unaware' && a.debug().action === 'none' && Math.abs(goal.x - p.x) > 0.9;
+      if (!wants || !inNook(p)) { from = null; return; }
+      if (!from || Math.hypot(p.x - from.x, p.y - from.y, p.z - from.z) >= STILL) { from = { ...p }; held = 0; return; }
+      held += FIXED_DT;
+      if (held > still) { still = held; at = show(p); }
+    });
+    w.wait(0.5);
+    const shutOrOpen = (v: World) => GATES.every((g) => v.gates.isOpen(g) === open);
+    for (const gap of HEAVY_LANES) for (const way of [1, -1] as const) {
+      const name = `${state}, a heavy ${gap} m off the wall, ${way > 0 ? 'east' : 'west'}`;
+      goal = { x: way > 0 ? 21 : 11, y: DECK, z: W1.z0 + HEAVY.radius + gap };
+      setDown(a, way > 0 ? 11 : 21, gap, way, HEAVY.radius);
+      from = null;
+      held = still = 0;
+      at = '';
+      a.notice(w.ctx(), goal, 'noise');
+      // (past: beyond the bowl and up on the walk again)
+      const there = () => beyond(a.pos.x, way) && Math.abs(a.pos.y - DECK) < 0.1 && a.pos.z < W1.z1;
+      w.wait(HEAVY_TIME, () => there() || a.awareness() === 'unaware');
+      out.legs++;
+      const beside = W1.z0 + gap > W1.z0 + DRILL_YARD.w1Door.treads * DRILL_YARD.w1Door.tread, told = beside ? out.bad : out.down;
+      if (beside) out.still = Math.max(out.still, still);
+      if (there()) out.heavy++;
+      else told.push(`${name}: not past in ${HEAVY_TIME} s, ${show(a.pos)}`);
+      if (still >= HELD - 1e-6) told.push(`${name}: held ${still.toFixed(1)} s at ${at}`);
+      if (a.awareness() === 'alert' || a.awareness() === 'searching') out.bad.push(`${name}: it has noticed him`);
+      if (!shutOrOpen(w)) out.bad.push(`${name}: the gates are not ${open ? 'open' : 'shut'}`);
+    }
+    // (and down the walk's ordinary stair at x 6, 2.5 m wide, from the deck to the yard's floor: printed only)
+    a.pos = { x: 6, y: DECK + 0.002, z: 790.5 };
+    a.vel = { x: 0, y: 0, z: 0 };
+    a.yaw = 0;
+    goal = { x: 6, y: 68, z: 798 };
+    a.notice(w.ctx(), goal, 'noise');
+    w.wait(HEAVY_TIME, () => a.pos.z > 796.5 || a.awareness() === 'unaware');
+    out.down.push(`${state}, a heavy down the walk's stair at x 6: ${a.pos.z > 796.5 ? 'down' : 'NOT down'}, at ${show(a.pos)}`);
+    const h = world(NEW, { x: 11, y: DECK, z: 790.5 }, Math.PI / 2, open ? [] : [BOX], open ? GATES : []);
+    for (const gap of HEAVY_LANES) for (const way of [1, -1] as const) {
+      // (his middle where the heavy's is, but never into the wall: pressed against it he stops at the shut door's jamb, `lowLanding.test.ts`)
+      const z = Math.max(W1.z0 + HEAVY.radius + gap, W1.z0 + BODY + 0.01), name = `${state}, he himself at z ${z.toFixed(2)}, ${way > 0 ? 'east' : 'west'}`;
+      h.player.respawn({ x: way > 0 ? 11 : 21, y: DECK + 0.02, z }, h.ctx());
+      h.wait(0.3);
+      const why = h.go([{ x: way > 0 ? 21 : 11, z }]);
+      if (why === null && beyond(h.player.pos.x, way) && Math.abs(h.player.pos.y - DECK) < 0.1) out.him++;
+      else out.bad.push(`${name}: not past, ${show(h.player.pos)}: ${why}`);
+      if (!shutOrOpen(h)) out.bad.push(`${name}: the gates are not ${open ? 'open' : 'shut'}`);
+    }
+    return out;
+  }
+
+  it('(6) a white that comes after him past the door, close to the wall, gate open and shut, both ways: never held at the jamb or in the bowl where the old walk did not hold it', T, () => {
     const bad: string[] = [], held: string[] = [];
     let foot = 0, awake = 0;
     for (const open of [true, false]) {
@@ -586,5 +659,16 @@ describe('the drill yard\'s whites on the wall walk, past the door in the wall b
     expect([stopped.foot, past.foot], 'past the wall on foot').toEqual([0, 0]);
     expect(runs.some((r) => r.first.awake), 'a white awake before the wall').toBe(true);
     expect(inside.length, 'faults of one shut in').toBeGreaterThan(0);
+  });
+
+  it('(7) gate shut and open, both ways: he gets past the bowl along the wall, through its middle and beside it; a heavy beside it', T, () => {
+    const bad: string[] = [];
+    for (const open of [false, true]) {
+      const r = pastBowl(open);
+      bad.push(...r.bad);
+      console.log(`LANDING HOP bowl, gate ${open ? 'open' : 'shut'}: a heavy past it in ${r.heavy} of ${r.legs} legs, he himself in ${r.him} of ${r.legs}; the longest a heavy stood still beside it ${r.still.toFixed(1)} s; faults ${r.bad.length} ${r.bad.slice(0, 4).join(' | ')}; NOT JUDGED: ${r.down.join(' | ')}`);
+      expect(r.legs).toBe(HEAVY_LANES.length * 2);
+    }
+    expect(bad).toEqual([]);
   });
 });
