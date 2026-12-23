@@ -494,8 +494,9 @@ function riverCrossings(b: LevelBuilder): void {
     const z1 = r3(c.z + 7);
     const deck = r3(Math.max(r.y + 1.0, b.th(c.x, z0), b.th(c.x, z1)));
     // the deck is 4.4 m wide (the 3.6 m road runs straight along it, x 59.0…59.6) with 0.3 m rails
+    // (the rails stand outside the deck and reach down to its underside: with open air under them he got in from the stream bed, and the rising bank left him no room there)
     b.solid(box3(c.x - 2.0, r3(deck - 0.35), z0, c.x + 2.4, deck, z1), 'wood', { tag: 'bridge', group: G });
-    for (const sx of [-1, 1]) b.solid(box3(sx < 0 ? c.x - 2.3 : c.x + 2.4, deck, z0 + 0.6, sx < 0 ? c.x - 2.0 : c.x + 2.7, r3(deck + 0.9), z1 - 0.6), 'wood', { tag: 'beam', group: G });
+    for (const sx of [-1, 1]) b.solid(box3(sx < 0 ? c.x - 2.3 : c.x + 2.4, r3(deck - 0.35), z0 + 0.6, sx < 0 ? c.x - 2.0 : c.x + 2.7, r3(deck + 0.9), z1 - 0.6), 'wood', { tag: 'beam', group: G });
     // two piers in the water under the deck's middle
     for (const sx of [-1, 1]) b.grounded(rectXZ(c.x + sx * 1.3 - 0.25, c.z - 0.25, c.x + sx * 1.3 + 0.25, c.z + 0.25), r3(deck - 0.35), 'wood', { tag: 'pillar', group: G, shape: 'cylinder' });
   }
