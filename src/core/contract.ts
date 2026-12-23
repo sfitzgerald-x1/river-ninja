@@ -416,6 +416,10 @@ export interface EnemySpawn {
   /** Archer posts: points on the routes this post covers (a guarded vine's foot / centre, stepping stones). An unaware
    *  archer scans them in turn and sees a player within ARCHER.watchRadius of one out to ARCHER.watchRange. Absent = none. */
   watch?: Vec3[];
+  /** An archer's SECOND SPOT (feet, on ground she can walk to from `pos`): when a player she is alert to stands above her and she has no
+   *  shot at him from her post, she walks here, shoots from here, and goes back once she has a shot from her post, he is no longer above
+   *  her, or she has lost him. Only an archer with `watch` uses it. Absent = she never leaves her post for him. */
+  secondSpot?: Vec3;
   /** A guard who stays on his own ground: the CENTRE of his body (`pos`) never leaves this box (XZ; Y ignored; edges
    *  inside), by ANY motion: walking, a lunge, a push or a knockback stops at its edge as at a wall, and never inside a
    *  solid. To keep his whole body out of a place, draw the box smaller by his radius. He fights a player inside it, or
