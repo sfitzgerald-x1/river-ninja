@@ -12,7 +12,7 @@ import type { LegStructures } from '../types';
 import { PALACE_BY, PalaceBuilder } from './kit';
 import { pagodaRoofs } from '../../slideTop';
 import { buildArrowWalk } from './arrowWalk';
-import { buildDrillYard, closeW1Well } from './drillYard';
+import { buildDrillYard, closeW1Bowl } from './drillYard';
 import { buildGarden, landMoatStair } from './garden';
 import { buildWestWing, partitionStair } from './westWing';
 import { breakTorii, buildForecourt, splinterTorii } from './forecourt';
@@ -169,7 +169,7 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.shrines) placeShrines(level);
     if (PALACE_STAGES.westWing && PALACE_STAGES.forecourt && PALACE_STAGES.torii) breakTorii(level);
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden) landMoatStair(level);
-    if (PALACE_STAGES.lowLanding) closeW1Well(level);
+    if (PALACE_STAGES.lowLanding) closeW1Bowl(level);
     // (last of all: no built id moves, and every wall stands as it will)
     if (PALACE_STAGES.copings) copeWalls(level);
     if (PALACE_STAGES.copings && PALACE_STAGES.hallRoof && PALACE_STAGES.westWing && PALACE_STAGES.forecourt) {

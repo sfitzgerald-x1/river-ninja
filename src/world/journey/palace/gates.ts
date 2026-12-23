@@ -8,7 +8,7 @@
 // So a wall moved by a later stage moves its bar with it, and nothing stands open at the sides, the sill or the head.
 //
 // EACH COURT is its space's floor band in the graph, carried to (or ended at) the approach face of its main gate's bar, and cut 0.1 m below the lowest wall-walk deck standing in its footprint, never lower than
-// under the walks' own height (the gate box's band reaches 71.0; the landing before W1's door, 1 m under the walk, is a part of that court).
+// under the walks' own height (the gate box's band reaches 71.0; the landing before W1's door, 1.6 m under the walk, is a part of that court).
 import type { BarredGate, Level, Solid } from '../../../core/contract';
 import type { Box3 } from '../../../core/math';
 import { box3 } from '../../../core/math';
