@@ -5,6 +5,7 @@ import { gorgeBanks, withNib } from '../ink/nib';
 import { reedBeds, riverMouths } from './confluence';
 import { FindStones } from './hiddenStar';
 import { tributaries } from './tributary';
+import { alarmPapers } from './alarmPapers';
 import { drinkingWells } from './drinkingWell';
 import type { BattleView, CharacterView, GameEvents, Level, Solid, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
@@ -70,6 +71,8 @@ import { ambushRustle } from './rustle';
 import { snowAt } from '../../core/snow';
 import { createInkMaterial } from '../ink/material';
 import { vineRoutes, vines } from './vines';
+import { townWall } from './townWall';
+import { forkBridge } from './forkBridge';
 import { mountains, rearValley, skydome, mist, surveyFog } from './sky';
 import { clearElevation, wetWash } from './wetWash';
 
@@ -89,6 +92,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private snowBanks?: ReturnType<typeof snowBanks>;
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
+  private papers?: ReturnType<typeof alarmPapers>;
   private mistBed?: ReturnType<typeof shrineFog>;
   private leaves?: ReturnType<typeof mapleLeaves>;
   private stems?: StemBatches;
@@ -277,7 +281,13 @@ export class InkWorldRenderer implements WorldRenderer {
       batch(span.deck.points[0], f=>f.streamBridge(span.deck,span.slice,terrain,span.sill));
     // The solid owns the complete contact surface. Paired decor contributes
     // branches only; changing its scale, yaw or LOD must never move the bark.
-    const { walls, hanging } = vineRoutes(courtCourses(fork?.solids ?? solids), level.zones);
+    const town=townWall(level.solids);
+    if(town) this.root.add(town.mesh);
+    const summerFork=forkBridge(level.solids);
+    if(summerFork) this.root.add(summerFork.mesh);
+    // (what the gates' footbridge draws itself is out already; now the village's wall and bridges)
+    const drawn=fork?.solids ?? solids, structures=town ? drawn.filter(s=>!town.parts.has(s)) : drawn;
+    const { walls, hanging } = vineRoutes(courtCourses(structures), level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     if(court) {
@@ -337,6 +347,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)) {
       // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
       if(s.tag==='torii-top') continue;
+      if(summerFork?.parts.has(s)) continue;
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
       if(pondPart?.(s)) {
         batch(s.box.min,f=>f.litter(pondStone(s)));
@@ -449,6 +460,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const wellMarks=level.decor.filter(d=>d.kind==='routeMarker' && d.tag==='heart-well');
     const formMaterial = this.formMaterial = wellMarks.length || hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
+    this.papers=events && alarmPapers(level,events);
+    forms.paperRanges=this.papers?.ranges;
     if(formMaterial) {
       forms.hallEaves = courtFloor(level, wash, formMaterial);
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
@@ -560,6 +573,7 @@ export class InkWorldRenderer implements WorldRenderer {
         mesh.material=looseWash;
       }
       finds.bind(mesh.geometry);
+      this.papers?.bind(mesh.geometry);
       this.sight.staticBatch(mesh,forms.props);
       forms.props=[];
       // Write the fort and village silhouettes before shading the ground behind them.
@@ -655,6 +669,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(this.finds?.any) this.finds.update(camera,time);
     this.patio?.update(time);
     this.rites?.update(dt);
+    this.papers?.update(dt);
     this.mistBed?.update(camera.position,time,actors);
     for (const gate of this.gates.values()) gate.update(time);
     this.sky?.position.copy(camera.position);
@@ -705,6 +720,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.patio?.off?.(); this.patio = undefined;
     this.rites = undefined;
     this.rustle?.off(); this.rustle = undefined;
+    this.papers?.dispose(); this.papers=undefined;
     this.mistBed?.off(); this.mistBed = undefined;
     this.unbindCaches?.(); this.unbindCaches = undefined;
     for(const pond of this.ponds) pond.dispose();

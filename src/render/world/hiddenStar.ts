@@ -134,7 +134,7 @@ function flashShape() {
 }
 
 type Placement={pos:Vec3; yaw:number};
-type Blade={find:Find; glint:T.Mesh; index?:T.BufferAttribute; start:number; count:number};
+type Blade={find:Find; glint:T.Mesh; hint?:T.Mesh; index?:T.BufferAttribute; start:number; count:number};
 type Batch=(p:Vec3, draw:(f:Forms)=>void)=>void;
 
 /** The level drops taken finds on reload. Read permanent cloth from the
@@ -149,7 +149,7 @@ export class FindStones {
   private readonly pending:Blade[]=[];
   private readonly off?:()=>void;
 
-  constructor(level:Pick<Level,'finds'|'solids'|'decor'>,events?:EventBus<GameEvents>) {
+  constructor(level:Pick<Level,'finds'|'solids'|'decor'|'paths'>,events?:EventBus<GameEvents>) {
     for(const s of level.solids) {
       if(s.tag==='find-stone') this.stones.push(s);
       if(s.tag==='find-stone'||s.tag==='cave-stone') this.rests.push(support(s));
@@ -164,6 +164,19 @@ export class FindStones {
       const glint=new T.Mesh(flash,white);
       glint.visible=false; glint.renderOrder=1;
       const item:Blade={find,glint,start:0,count:0};
+      // The bend hides the blade from the fork. Echo just its flash,
+      // never the blade, cloth, or a second pickup, on the inbound path.
+      if(find.id===702) {
+        const [a,b]=level.paths?.find(p=>p.id==='left-find')?.points??[];
+        const span=a&&b?Math.hypot(b.x-a.x,b.z-a.z):0;
+        if(span>0) {
+          const hint=item.hint=new T.Mesh(flash,new T.MeshBasicMaterial({
+            color:0xe5f7ff,transparent:true,opacity:.8,depthWrite:false,
+          }));
+          hint.visible=false; hint.renderOrder=1;
+          hint.position.lerpVectors(a,b,Math.min(1,3.7/span)).y+=1.1;
+        }
+      }
       this.live.set(find.id,item);
       this.glints.push(item);
     }
@@ -177,6 +190,7 @@ export class FindStones {
         index.needsUpdate=true;
       }
       item.glint.visible=false;
+      if(item.hint) item.hint.visible=false;
       this.live.delete(id);
       this.glints.splice(this.glints.indexOf(item),1);
     });
@@ -195,6 +209,7 @@ export class FindStones {
       const yaw=rest?.yaw??.65;
       glint.position.set(.052,.475,.018).applyAxisAngle(new T.Vector3(0,1,0),yaw).add(pos);
       root.add(glint);
+      if(item.hint) root.add(item.hint);
       batch(pos,f=>{
         const g=new FindForms().blade().rotateY(yaw).translate(pos.x,pos.y,pos.z);
         item.count=g.index!.count;
@@ -218,18 +233,23 @@ export class FindStones {
 
   update(camera:T.Camera,time:number) {
     for(let i=0;i<this.glints.length;i++) {
-      const {find:{id},glint}=this.glints[i];
-      const phase=(time+id*.37)%5.7, d2=camera.position.distanceToSquared(glint.position);
-      // The summer fork is 35 m from the blade, but the chase camera can
-      // sit another 12 m behind the player. Other finds stay close-range.
-      const summer=id===702, range=summer?48:38;
-      glint.visible=d2<range*range && phase<.32;
-      if(!glint.visible) continue;
-      const s=phase/.32, distance=Math.sqrt(d2);
-      const reach=summer?1+T.MathUtils.smoothstep(distance,15,35):1;
-      glint.scale.setScalar((.104+.006*distance)*4*s*(1-s)*reach);
-      glint.quaternion.copy(camera.quaternion);
+      const {find:{id},glint,hint}=this.glints[i];
+      const phase=(time+id*.37)%5.7;
+      this.flash(camera,glint,phase,id===702?48:38,id===702);
+      // The camera can be another 12 m back from the fork. Cull the two
+      // glints independently: the blade can be out of range at the split.
+      if(hint) this.flash(camera,hint,phase,22,false);
     }
+  }
+
+  private flash(camera:T.Camera,glint:T.Mesh,phase:number,range:number,enlarge:boolean) {
+    const d2=camera.position.distanceToSquared(glint.position);
+    glint.visible=phase<.32 && d2<range*range;
+    if(!glint.visible) return;
+    const s=phase/.32, distance=Math.sqrt(d2);
+    const reach=enlarge?1+T.MathUtils.smoothstep(distance,15,35):1;
+    glint.scale.setScalar((.104+.006*distance)*4*s*(1-s)*reach);
+    glint.quaternion.copy(camera.quaternion);
   }
 
   // The renderer disposes the glints with the rest of its root meshes.
