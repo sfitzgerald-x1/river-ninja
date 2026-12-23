@@ -17,6 +17,7 @@ import { addStables } from './journey/stables';
 import { NORTH_LIFT, northLift, valleyBanks } from './northLift';
 import { snowRocks } from './snowRocks';
 import { addStoneBridge, STONE_BRIDGE } from './stoneBridge';
+import { addDugout } from './dugout';
 import { valleyDugout } from './valleyDugout';
 import { gorgeEast, VALLEY_GORGE, valleyGorge } from './valleyGorge';
 import { valleyHillside } from './valleyHillside';
@@ -51,6 +52,7 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   // (OUR ROCKS, on the finished ground; before the stables, whose test counts what follows them)
   snowRocks(level, stretch); // (the lookout at the cliff's edge)
   climbRocks(level, stretch); // (the quick line beside the climb)
+  addDugout(level, stretch); // (the boulders before the hidden bay, the blue knight, and the find on its stone; switched off: nothing)
   addStables(level, parts, stretch);
   declareShaped(level, before);
   addGatekeepers(level, stretch); // (the four and the shut main gate, in the finished yard; switched off: nothing)
