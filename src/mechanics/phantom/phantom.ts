@@ -68,8 +68,11 @@ const NOTICE_GROUP = new WeakMap<Squad, boolean>();
 const NOTICE_HOLD = new WeakMap<Squad, number>();
 /** … it has just gone home, or he has just resumed: it notices nobody until he has been out of every member's sight and hearing for
  *  noticeRearm (what "he must leave the circle first" is for its circle). The time he was last seen or heard: a single quiet step is
- *  not enough, a roll makes one, and it rose again at a sprinter who was leaving. */
+ *  not enough, a roll makes one, and it rose again at a sprinter who was leaving. The pause also ends by NOTICE_FROM. */
 const NOTICE_REARM = new WeakMap<Squad, number>();
+/** … when that pause began, and how far (m, in plan) he then was from each member's post, by id (null after a respawn): it ends
+ *  noticeRearmMax later at the latest, and as soon as he has come nearer to one of them. */
+const NOTICE_FROM = new WeakMap<Squad, { t: number; far: Map<number, number> | null }>();
 /** … how long (s, at most noticeLoudFor) he has been LOUD, falling off half as fast while he is not. */
 const NOTICE_LOUD = new WeakMap<Squad, number>();
 /** The eyes of one that lies in wait: every unaware phantom's. */
@@ -139,6 +142,8 @@ export const PHANTOM_AI = {
   noticeLoudFor: 0.2, // s he must have been LOUD for one that lies in wait: a run, never the quick step of a sword stroke (0.08 s, measured)
   noticeHold: 4, // s: a group that noticed him beyond ambushLeash does not let go for that alone before this: time for its vanish, mark and first cut
   noticeRearm: 2, // s out of its sight and hearing before a group that has let go notices him again: longer than any gap in a sprinter's noise
+  noticeRearmMax: 4, // s after it let go it may notice him again, though he never left its sight
+  noticeNearer: 0.5, // m nearer to a member's post than when it let go: he is coming back, and it may notice him at once (less is a jitter)
   noticeHeard: 0.3, // s of hearing a LOUD player before one on patrol is alert, not only suspicious: a run past it, never one footfall
   noticeHeardGap: 0.25, // s of quiet that ends such a hearing: a hop or a turn in his run does not
   // THE LEASH (the Mechanics Lead's ruling: an ambush group is tied to its thicket). THE ROAD NEVER SETS MORE THAN ONE
@@ -466,6 +471,10 @@ export class PhantomActor implements EnemyActor {
   private readonly hunter: boolean;
   /** (lying in wait) it notices him on this step: it hears him run, or its meter is full and it sees him */
   private noticing = false;
+  /** (lying in wait) STANDING BY: it has noticed him, and another group's fight with him holds it back. It turns to him at its post, begins
+   *  nothing, and cannot be found or assassinated (but by a phased one) — and when it last saw or heard him. */
+  private standsBy = false;
+  private standsBySensed = 0;
   /** (on patrol) s it has heard him LOUD, and s since it last did (PHANTOM_AI.noticeHeard / noticeHeardGap) */
   private heardFor = 0;
   private heardGap = 0;
@@ -594,9 +603,9 @@ export class PhantomActor implements EnemyActor {
   awareness(): Awareness {
     return this.aware;
   }
-  /** Light enemy: unaware, or the attacker is PHASED (it cannot perceive him) — with the assassination geometry. */
+  /** Light enemy: unaware and not standing by, or the attacker is PHASED (it cannot perceive him) — with the assassination geometry. */
   canBeAssassinatedBy(attacker: Actor): boolean {
-    return this.alive() && (isUnawareForAssassination(this.awareness()) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
+    return this.alive() && ((isUnawareForAssassination(this.awareness()) && !this.standsBy) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
   }
   isDead(): boolean {
     return this.dead;
@@ -804,7 +813,8 @@ export class PhantomActor implements EnemyActor {
   }
   /** EVERY waiting member of the group looks and listens, once per step for all: a LOUD player inside his noise's radius is
    *  noticed at once (LOUD: for noticeLoudFor now); one in view fills its meter, twice as fast when LOUD, and a full one notices him while it sees him.
-   *  Hidden or phased he fills nothing. Judged anew every step (`noticing`): a spring held back is not queued. */
+   *  Hidden or phased he fills nothing. Judged anew every step (`noticing`). One that another group's fight holds back STANDS BY
+   *  (`standsBy`) until that is over, and then notices him wherever he is within its sight's range. */
   private lookAndListen(ctx: SimContext, p: Actor, group: PhantomActor[]): void {
     const sq = this.squad!;
     const last = NOTICE_AT.get(sq);
@@ -821,7 +831,10 @@ export class PhantomActor implements EnemyActor {
     let sensed = false;
     for (const a of group) {
       a.noticing = false;
-      if (a.aware !== 'unaware' || !a.noticesPassers(ctx, sq)) continue;
+      if (a.aware !== 'unaware' || !a.noticesPassers(ctx, sq)) {
+        a.standsBy = false;
+        continue;
+      }
       const s = !st.hidden && !st.phased && distXZ(a.pos, p.pos) <= WAITING_EYES.range ? canSee(ctx, a, p, WAITING_EYES) : null;
       const sees = !!s && s.seen;
       const hears = loud && canHear(a.pos, p);
@@ -829,15 +842,45 @@ export class PhantomActor implements EnemyActor {
       if (s && sees && !rearm) a.meter = Math.min(1, a.meter + detectionRate(s, p, NINJA) * (loud ? PHANTOM_AI.noticeLoudMul : 1) * dt);
       else a.meter = Math.max(0, a.meter - NINJA.detectDrain * dt);
       a.noticing = !rearm && (hears || (sees && a.meter >= 1 - 1e-9));
+      if (!a.standsBy) continue;
+      if (sees || hears) a.standsBySensed = ctx.time;
+      if (ctx.time - a.standsBySensed >= PHANTOM_AI.noticeRearm - 1e-9) {
+        // (he is gone: it turns back and waits as before)
+        a.standsBy = false;
+        a.wantYaw = a.postYaw;
+      } else if (distXZ(a.pos, p.pos) <= WAITING_EYES.range) a.noticing = true;
     }
-    if (rearm && sensed) NOTICE_REARM.set(sq, ctx.time);
-    else if (rearm && ctx.time - NOTICE_REARM.get(sq)! >= PHANTOM_AI.noticeRearm - 1e-9) NOTICE_REARM.delete(sq);
-    // (a pursuit would end on its next step where he is sheltered: none begins there. And while another group fights him this one keeps
-    //  still: it would call that one home in the middle of its fight. It notices him as soon as that is over)
-    if (group.some((a) => a.noticing) && ((this.pursuitCfg(ctx) && this.sheltered(ctx, p)) || this.otherAwake(ctx).length > 0)) for (const a of group) a.noticing = false;
+    if (rearm) {
+      if (sensed) NOTICE_REARM.set(sq, ctx.time);
+      const from = NOTICE_FROM.get(sq);
+      const late = !!from && ctx.time - from.t >= PHANTOM_AI.noticeRearmMax - 1e-9;
+      const nearer = !!from?.far && group.some((a) => distXZ(p.pos, a.post) < (from.far!.get(a.id) ?? 0) - PHANTOM_AI.noticeNearer);
+      if (late || nearer || ctx.time - NOTICE_REARM.get(sq)! >= PHANTOM_AI.noticeRearm - 1e-9) {
+        NOTICE_REARM.delete(sq);
+        NOTICE_FROM.delete(sq);
+      }
+    }
+    if (group.some((a) => a.noticing)) {
+      // (a pursuit would end on its next step where he is sheltered: none begins there. And while another group fights him, or holds the
+      //  one pursuit, this one begins nothing: it would call that one home in the middle of its fight. It stands by, unless its group
+      //  has sprung already (a found one stays passive) or still waits for others to die)
+      const cfg = this.pursuitCfg(ctx);
+      const sheltered = !!cfg && this.sheltered(ctx, p);
+      const busy = this.otherAwake(ctx).length > 0 || (!!cfg && sq.ambushAt === null && this.validSlot(ctx) !== null);
+      if (sheltered || busy)
+        for (const a of group) {
+          if (a.noticing && !a.standsBy && !sheltered && sq.ambushAt === null && !a.prerequisiteLives(ctx)) {
+            a.standsBy = true;
+            a.standsBySensed = ctx.time;
+          }
+          a.noticing = false;
+        }
+    }
+    // (it keeps facing him; one who is phased it cannot follow)
+    for (const a of group) if (a.standsBy && !st.phased && distXZ(a.pos, p.pos) > 0.3) a.wantYaw = yawToward(a.pos, p.pos);
   }
   /** Discovery for EVERY hidden member at the player's pose now (found within ambushFound, kept within ambushKeep). One that
-   *  notices him on this step is not found: he found it only by coming unnoticed (sneaking, or standing or walking behind it). */
+   *  notices him on this step, or stands by, is not found: he found it only by coming unnoticed (sneaking, or standing or walking behind it). */
   private discoverAll(ctx: SimContext, group: PhantomActor[]): void {
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     if (!p) return;
@@ -845,7 +888,7 @@ export class PhantomActor implements EnemyActor {
     const near = (q: Vec3, r: number) => distXZ(p.pos, q) <= r && Math.abs(p.pos.y - q.y) <= PHANTOM_AI.ambushDy;
     for (const a of group) {
       if (a.aware !== 'unaware' || a.unseenNow) continue; // (nothing there to find)
-      if (a.noticing) a.found = false;
+      if (a.noticing || a.standsBy) a.found = false;
       else if (near(a.pos, PHANTOM_AI.ambushFound)) a.found = true;
       else if (a.found && !near(a.pos, PHANTOM_AI.ambushKeep)) a.found = false;
     }
@@ -941,6 +984,7 @@ export class PhantomActor implements EnemyActor {
     this.stim = null;
     this.found = false;
     this.noticing = false;
+    this.standsBy = false;
     this.hitOther = false;
     this.returning = false;
     this.pos = { ...this.post };
@@ -960,6 +1004,8 @@ export class PhantomActor implements EnemyActor {
     this.discoverAll(ctx, group);
     sq.ambushAt = ctx.time;
     NOTICE_REARM.delete(sq);
+    NOTICE_FROM.delete(sq);
+    for (const a of group) a.standsBy = false;
     PURSUE_LED.delete(sq);
     const c = { x: 0, y: 0, z: 0 };
     for (const a of group) {
@@ -1045,6 +1091,8 @@ export class PhantomActor implements EnemyActor {
     sq.ambushAt = null;
     AMBUSH_REARM.set(sq, 'check');
     NOTICE_REARM.set(sq, ctx.time);
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    NOTICE_FROM.set(sq, { t: ctx.time, far: p ? new Map(group.map((a) => [a.id, distXZ(p.pos, a.post)] as const)) : null });
     NOTICE_HOLD.delete(sq);
     AMBUSH_FAR.delete(sq);
     AMBUSH_BY_HIT.delete(sq);
@@ -1505,6 +1553,7 @@ export class PhantomActor implements EnemyActor {
     }
     this.releaseSquad();
     this.dead = true;
+    this.standsBy = false;
     this.assassinated = silent;
     {
       // (pursuit) the death of the holder's last member frees the slot (re-arming nothing): the suppressed triggers are
@@ -1615,7 +1664,14 @@ export class PhantomActor implements EnemyActor {
           }
         }
       });
-    if (this.rehideDue && !this.dead) this.rehide(ctx);
+    if (this.rehideDue && !this.dead) {
+      this.rehide(ctx);
+      if (this.squad) {
+        // (the pause's clock starts here: the listener above holds the context of this one's first step, whose time is long past)
+        NOTICE_REARM.set(this.squad, ctx.time);
+        NOTICE_FROM.set(this.squad, { t: ctx.time, far: null });
+      }
+    }
     {
       // (B-RESUME.2) the player's death: re-seat (its group's boss is resetting too); while he is dead no alarm is raised
       const pAlive = !!ctx.player && ctx.player.alive();
@@ -1674,6 +1730,8 @@ export class PhantomActor implements EnemyActor {
     // EnemySpawn.ambush: hidden and passive until its group springs (it looks and listens there, in resolveGroup; no behaviour)
     this.ensureAmbushListeners(ctx);
     if (this.ambush && this.ambushTick(ctx)) {
+      // (turned back after standing by: exactly at its post's yaw, so that it can sleep again)
+      if (!this.standsBy && !this.turning()) this.yaw = this.wantYaw;
       this.integrate(ctx);
       this.updateAnim(dt);
       return;
@@ -3674,6 +3732,10 @@ export class PhantomActor implements EnemyActor {
     }
   }
 
+  /** Not yet facing the way it wants to. */
+  private turning(): boolean {
+    return Math.abs(wrapAngle(this.wantYaw - this.yaw)) > 1e-3;
+  }
   /**
    * E-SLEEP (RestingActor, shared/rest.ts): this white assassin is doing NOTHING — the class's own sleep conditions
    * without the group check (squad-mates of any class may ask it). Only a HIDDEN AMBUSH MEMBER lying in wait sleeps:
@@ -3683,13 +3745,14 @@ export class PhantomActor implements EnemyActor {
    * NOTHING DRAWN MAY BE RUNNING (the boss reviewer): what the player SEES of a sleeper is its view(), so every view
    * field must hold still or be derived from absolute time: `hitFlash` (health.flash: 0), the post-hit mercy (health.invuln:
    * 0), `presence` (exactly 1), `animProgress` (no reaction, no sequence; the flourish is not stepped while hidden),
-   * `anim` / `animTime` (absolute: see updateAnim), `pos` / `vel` / `yaw` (motionless, no turn: hidden members do not turn),
+   * `anim` / `animTime` (absolute: see updateAnim), `pos` / `vel` / `yaw` (motionless, no turn: one that stands by, or is still
+   * turning back from it, is not at rest),
    * `hp` (no regeneration on this class), `awareness` / `telegraph` / `untargetable` (unaware, no sequence).
    */
   atRest(): boolean {
     if (this.retired || this.dead) return true;
     if (!this.placed || !this.squad || !this.ambush) return false;
-    if (this.aware !== 'unaware' || this.meter !== 0 || this.found || this.hitOther || this.rehideDue) return false;
+    if (this.aware !== 'unaware' || this.meter !== 0 || this.found || this.hitOther || this.rehideDue || this.standsBy || this.turning()) return false;
     const unseen = this.unseenNow; // (out of sight, bodyless, still: at rest)
     if (this.health.flash !== 0 || this.health.invuln !== 0 || (this.presence !== 1 && !unseen)) return false;
     // (Sol, #448 r4) its PUBLISHED clip matches its state: a member re-hidden by a later-updating squad's spring (after its
