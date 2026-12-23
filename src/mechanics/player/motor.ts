@@ -30,7 +30,7 @@ import type { Box3, Vec2, Vec3 } from '../../core/math';
 import { angleDiff, box3, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
 import { fireField } from '../shared/fire';
-import { applyGravity, arriveOnCap, isSlideTop, nearestOffCap, onCap, placeOnGround, UNSTANDABLE_EXIT_MAX_DROP } from '../shared/kinematics';
+import { applyGravity, arriveOnCap, isSlideTop, onCap, placeOnGround, UNSTANDABLE_EXIT_MAX_DROP } from '../shared/kinematics';
 import { denseDepth, denseShare } from '../shared/growth';
 import { FREE, type MotorDirective, type MotorMode, type MotorView } from '../shared/player';
 import { ABILITY, COMBAT, FIRE, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
@@ -744,7 +744,7 @@ export class Motor implements MotorView {
     //  left at such a pose; none within 3 m where he fits, on his own side: put there ungrounded, and the shed takes him on
     //  the first step)
     if (physics && arriveOnCap(physics, pos.x, pos.y, pos.z, BODY_R, STAND_HEIGHT)) {
-      const q = nearestOffCap(physics, pos, BODY_R, STAND_HEIGHT, 1.5, (c) => this.offEdge(physics, pos, c));
+      const q = this.playerOffCap(physics, pos);
       if (q) pos = { x: q.x, y: q.y + LOCAL.restEps, z: q.z };
     }
     this.pos.x = pos.x;
@@ -4390,9 +4390,33 @@ export class Motor implements MotorView {
     return h;
   }
 
+  /** The nearest pose off any slideTop cap on rings 0.5–3 m round `pos` where the player's whole body fits and can reach
+   *  from `pos` on his own side (`offEdge`), or null (left on the cap ungrounded, and shed on the first step). */
+  private playerOffCap(ph: SimContext['physics'], pos: Vec3): Vec3 | null {
+    const reach = 1.5;
+    for (let r = 0.5; r <= 3 + 1e-9; r += 0.5) {
+      const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        const qx = pos.x + Math.cos(a) * r, qz = pos.z + Math.sin(a) * r;
+        const g = ph.groundHeight(qx, qz, pos.y + reach);
+        if (!Number.isFinite(g.y) || isSlideTop(g.solid)) continue;
+        let y = g.y;
+        for (const sx of [-BODY_R, BODY_R]) for (const sz of [-BODY_R, BODY_R]) y = Math.max(y, ph.terrainHeight(qx + sx, qz + sz));
+        if (arriveOnCap(ph, qx, y, qz, BODY_R, STAND_HEIGHT)) continue;
+        const body = { min: { x: qx - BODY_R, y: y + 0.01, z: qz - BODY_R }, max: { x: qx + BODY_R, y: Math.max(y + 0.01, pos.y) + STAND_HEIGHT, z: qz + BODY_R } };
+        if (!ph.isFree(body)) continue;
+        const q = { x: qx, y, z: qz };
+        if (!this.offEdge(ph, pos, q)) continue;
+        return q;
+      }
+    }
+    return null;
+  }
+
   /** Could he go straight over the edge of the top at `a` and come down at `b`? His whole body swept level between them, over
    *  the higher of the two, meets no solid (a wall, a shut gate, a boss seal) and no terrain. (The way down at `b` is
-   *  nearestOffCap's own test.) */
+   *  playerOffCap's own test.) */
   private offEdge(ph: SimContext['physics'], a: Vec3, b: Vec3): boolean {
     const top = ph.groundHeight(a.x, a.z, a.y + MOVE.stepHeight).y;
     return this.sweepClear(a.x, a.z, b.x, b.z, Math.max(a.y, b.y, Number.isFinite(top) ? top : a.y) + 0.01, STAND_HEIGHT, ph);
