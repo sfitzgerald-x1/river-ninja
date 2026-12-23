@@ -1,7 +1,7 @@
 // Kill-earned heart pips (the user: "you start with 4 heart pips. When you kill 10 enemies you get another, with a small
 // message which will encourage you to keep fighting … up to 3 additional (7 in total)"). The game counts the run's unique
 // kills (`HudView.run.uniqueKills`) and says so with `maxHealthUp` (gained: a new pip, filled; not gained: the current values after a (re)spawn,
-// resume or restore — no message). Here: the pip row's layout for 4–7 pips, the new pip's ink bloom, the short line by
+// resume or restore — no message). Here: the pip row's layout for 4–8 pips, the new pip's ink bloom, the short line by
 // the health bar, and a quiet "kills / next" brush stroke filling toward the next pip (hidden at the last).
 import type { EventBus } from '../core/events';
 import type { GameEvents } from '../core/contract';
@@ -15,13 +15,15 @@ type Ctx = CanvasRenderingContext2D;
 export const HEART_LINE = 'Your soul strengthens from the will of your fallen foes';
 /** Seconds the line shows (fading in and out); seconds the new pip's bloom takes. */
 export const LINE_TIME = 2.5, BLOOM_TIME = 0.9;
-/** A full row is at most this wide (px, before the HUD's scale): 4 and 5 pips keep their 24 px; 6 and 7 narrow, so the
+/** A full row is at most this wide (px, before the HUD's scale): 4 and 5 pips keep their 24 px; 6 to 8 narrow, so the
  *  row stays "a small health bar". */
 export const PIP_ROW = 136;
+/** 8 = the most he can have with every well. */
+export const MAX_PIPS = 8;
 
 /** The row for `maxHp` pips: how many slots, and each slot's pitch (px). */
 export function pipLayout(maxHp: number) {
-  const slots = clamp(Math.round(maxHp) || 1, 1, 7);
+  const slots = clamp(Math.round(maxHp) || 1, 1, MAX_PIPS);
   return { slots, w: Math.min(24, PIP_ROW / slots) };
 }
 

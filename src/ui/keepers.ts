@@ -201,7 +201,7 @@ export class KeeperMarks {
     c.lineJoin = 'round'; c.strokeStyle = P.paper; c.lineWidth = 4; c.fillStyle = P.ink; rows.forEach((t, i) => { c.strokeText(t, 38, 8 + 27 * i); c.fillText(t, 38, 8 + 27 * i); });
     // One more has fallen: a red stroke is pulled under the line, then stays thin.
     const beat = 1 - Math.min(1, this.count / COUNT); c.translate(34, 21 + 27 * more);
-    if (k.says?.kind === 'wellOpen') { // The stroke is his drinking: it fills while he holds on, and is empty as soon as he lets go.
+    if (k.says?.kind === 'wellOpen') { // The stroke is his drinking: it fills while he drinks, and is empty as soon as that is broken off.
       c.save(); c.globalAlpha = 0.35 * this.alpha; streak(c, wide + 8, 3.4, P.ink, 213); c.restore(); const full = clamp(k.says.drinking, 0, 1); if (full > 0) streak(c, (wide + 8) * full, 7.5, P.scarfRed, 213); c.restore(); return;
     }
     streak(c, (wide + 8) * (beat > 0 ? 1 - beat ** 3 : 1), 3.4 + 5 * beat, P.scarfRed, 213); c.restore();
