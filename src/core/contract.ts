@@ -953,11 +953,11 @@ export interface Checkpoint {
   leg?: LegId;
   /** A RESUME POINT (a village shrine, or the shrine at an arena's approach): once the player has reached it (alive, on
    *  the ground, not in a boss fight, and either inside one of its `activateZones`, or within 4 m horizontally, less than
-   *  2 m above or below it, with no barrier between them: never through a wall, a shut gate, a floor or a cliff. It looks
-   *  along several lanes at two heights, so a single tree, a low prop or a rise in the ground does not hide it; levels keep
-   *  anything wider clear of the shrine's reach. `shrineInReach` in src/game/resume.ts is the test, and the level check in
-   *  shrineBarriers.ts holds every shipped level to it), a death or a page reload resumes the run here, with the timer still
-   *  running and deaths counted.
+   *  2 m above or below it, with at least one continuous lane between him and the shrine clear. It looks along several
+   *  lanes at two heights, so a single tree, a low prop or a rise in the ground does not hide it; levels keep anything wider
+   *  clear of the shrine's reach. `shrineInReach` in src/game/resume.ts is the test. Keeping a shrine apart from the far side
+   *  of walls, gates, floors and cliffs is the job of the level check in shrineBarriers.ts, which holds every shipped level
+   *  to it), a death or a page reload resumes the run here, with the timer still running and deaths counted.
    *  THE FIRST TIME IN A RUN that he reaches a shrine it heals him to full (`heal`, source 'shrine'); never again at the same
    *  one, through deaths and reloads (`RunSave.shrines` remembers it).
    *  Plain checkpoints (absent / false) are hazard-return and debug anchors only.
@@ -1982,7 +1982,8 @@ export interface GameEvents {
     litEvent?: boolean };
   /** The announced tell `tellId` of `ownerId` (published with `litEvent: true`) is LIT on this tick: its danger starts
    *  now. Emitted once, before any damage from it, and never for a tell that is cancelled (see `groundTell.litEvent`). */
-  groundTellLit: { ownerId: number; tellId: number };
+  /** `a`, `b`: a fire line's ends as it really lights, if it was clipped again on that tick (a wall that shut during its warning). Absent: as announced. */
+  groundTellLit: { ownerId: number; tellId: number; a?: Vec3; b?: Vec3 };
   /** The announced tell `tellId` of `ownerId` (`litEvent: true`) can no longer hurt. Emit exactly once after
    *  `groundTellLit`, never for a cancelled tell. Emit on the step that retires the tell, after any damage
    *  checks and damage application for it on that step, even if it hit no target. Renderers must keep
