@@ -2238,51 +2238,129 @@ describe('the basics', () => {
         }
       }
     });
-    it('attacks given up because his WAY was blocked are no hidden ones: two of them, then the arrow for 0.8 s and a wall: still no slash with nothing to see', () => {
-      // (Sol on 52bc8c78: his feet out of the picture for 3 steps, a low barrier behind the player as the line is fixed. Every attack taken back counted
-      // as hidden, and the third struck though neither he nor his arrow was to be seen)
-      for (const id of [50, 57, 64]) {
+    // Draws given up one after the other, and then one with the arrow for 0.8 s and a wall. `feet`: his feet out of the picture for 3 steps, and a low
+    // barrier behind the player as the line is fixed. `seen`: that barrier alone. `slot`: covered as the launch is due, then the arrow again but a mate has
+    // the moment, and covered as his time runs out. `heavy`: a heavy blow stops him. `runs`: the player runs from an unseen one. `strikes`: he launches it.
+    // `berserk`: the player turns berserk. `lost`, `calm`, `down`, `dropped`: he loses him, forgets him, the player falls, any other call. `to X`: the tell ends in
+    // action X, for EVERY action there is (read from the source, so a new one is asked too). `hidden`: the arrow, then a wall until he gives it up: only these count
+    const SOURCE = Object.values(import.meta.glob('./wanderer.ts', { query: '?raw', import: 'default', eager: true }))[0] as string;
+    const union = SOURCE.slice(SOURCE.indexOf('export type WandererAction ='), SOURCE.indexOf(';', SOURCE.indexOf('export type WandererAction =')));
+    const ENDS = [...union.replace(/\/\/.*$/gm, '').matchAll(/'(\w+)'/g)].map((m) => m[1]).filter((a) => !a.endsWith('Tell') || a === 'throwTell');
+    it('every end of a tell goes through setAction, and only takeBack lets the count of hidden launches grow', () => {
+      expect(ENDS.length).toBeGreaterThan(10);
+      expect(ENDS).toEqual(expect.arrayContaining(['none', 'stagger', 'leap', 'block', 'lunge']));
+      expect(SOURCE.match(/this\.action = /g), 'places that set his action').toHaveLength(1);
+      expect(SOURCE.match(/this\.hiddenRow(?: = |\+\+| \+= )[^;]*/g)).toEqual(['this.hiddenRow = 0', 'this.hiddenRow = row + 1'].sort((a, b) => SOURCE.indexOf(a) - SOURCE.indexOf(b)));
+    });
+    /** WHO CAN END A TELL: every method that calls `dropAttack` or `takeBack`, read from the source, and the way below that asks it. */
+    const ENDERS: Record<string, string> = {
+      lockLane: 'feet, seen', strikesNow: 'slot, hidden, strikes', step: 'runs', react: 'heavy', becomeSearching: 'lost', becomeUnaware: 'calm', playerDown: 'down',
+      watchFury: 'berserk', receiveHit: 'dropped (struck out of hiding)', furyHit: 'dropped (a heavy blow while he is berserk)', takeBack: 'all who call it',
+      runAction: 'cut (its start hidden); a throw is no tell of a slash', die: 'dies', retire: 'retired',
+    };
+    it('each method that can end a tell has its way below', () => {
+      const found = new Set<string>();
+      let method = '';
+      for (const line of SOURCE.split('\n')) {
+        const m = /^  (?:private |readonly )?([a-zA-Z]+)\(.*\{\s*$/.exec(line);
+        if (m && !['if', 'for', 'while', 'switch'].includes(m[1])) method = m[1];
+        if (/this\.(?:dropAttack|takeBack)\(/.test(line)) found.add(method);
+      }
+      expect([...found].sort()).toEqual(Object.keys(ENDERS).sort());
+    });
+    it.each(['die', 'retire', 'cut'] as const)('he %s in a tell: the count of hidden launches is nought', (how) => {
+      const w = mk([ronin(50, P(0, how === 'cut' ? 2 : 6.5))], P(0, 0), undefined, false);
+      manyHearts(w);
+      const r = w.r[0];
+      const his = r as unknown as { hiddenRow: number; wary: boolean; startSeen: boolean; coverT: number; die: (silent: boolean, hit: null) => void; takeBack: (c: unknown) => void };
+      w.alertAll();
+      expect(until(w, () => act(r) === (how === 'cut' ? 'cutTell' : 'drawTell'), 12)).toBe(true);
+      Object.assign(his, { hiddenRow: 2, wary: true, coverT: 0.1 });
+      if (how === 'die') his.die(false, null);
+      else if (how === 'retire') r.retire!(w.ctx());
+      else his.takeBack(w.ctx()); // (as runAction calls it, the cut's start not seen)
+      expect(his.hiddenRow).toBe(0);
+    });
+    const CALLS: Record<string, string> = { lost: 'becomeSearching', calm: 'becomeUnaware', down: 'playerDown', dropped: 'dropAttack' };
+    const WAYS = ['feet', 'slot', 'seen', 'heavy', 'runs', 'strikes', 'berserk', ...Object.keys(CALLS)];
+    it.each<[string, string[], boolean]>([
+      ...WAYS.map((x): [string, string[], boolean] => [`${x}, twice`, [x, x], false]),
+      // (not `slot` here: it is covered as its launch is due, and after two hidden ones that is just when he may strike)
+      ...WAYS.filter((x) => x !== 'slot').map((x): [string, string[], boolean] => [`two hidden ones, then ${x}`, ['hidden', 'hidden', x], false]),
+      ...ENDS.map((x): [string, string[], boolean] => [`two hidden ones, then one that ends in ${x}`, ['hidden', 'hidden', `to ${x}`], false]),
+      ['CONTROL: two hidden ones: now he strikes, the player having had 0.8 s of the arrow', ['hidden', 'hidden'], true],
+    ])('NO SLASH WITH NOTHING TO SEE after attacks given up for another reason: %s', (_name, seq, strikes) => {
+      // (Sol on 52bc8c78 and 5b934be8. Fails if any of them counts as hidden, or leaves the count as it was)
+      for (const id of seq.at(-1)!.startsWith('to ') ? [50] : [50, 57, 64]) {
         const w = mk([ronin(id, P(0, 6.5))], P(0, 0), undefined, false);
         manyHearts(w);
         const r = w.r[0];
-        const his = r as unknown as { hiddenRow: number; coverT: number };
+        const his = r as unknown as { hiddenRow: number; rebook: (...q: unknown[]) => boolean; decideIn: number; drawsInARow: number; braced: number; setAction: (a: string, len: number) => void };
+        const free = his.rebook;
         w.alertAll();
-        let blocked = 0; // draws given up at the barrier, one after the other
+        const view = w.player.view.bind(w.player);
+        let fury = false;
+        w.player.view = () => ({ ...view(), berserk: fury });
+        let k = 0; // draws of `seq` given up
         let t = -1; // s into this draw
         let was = act(r);
         let last = w.input();
-        let ended = false;
+        let end = '';
+        const trail: string[] = []; // (for a failure)
         const look = () => {
           const p = w.player.pos;
           const a = yawToward(p, r.pos);
           const back = (m: number) => P(p.x - Math.sin(a) * m, p.z - Math.cos(a) * m);
           const block = (at: Vec3, half: number, top: number) => solid(box3(at.x - half, 0, at.z - half, at.x + half, top, at.z + half));
-          const solids: Solid[] = [];
-          if (blocked < 2) {
-            if (t >= 0.2 && t < 0.24) solids.push(block(back(6), 0.3, 1.43)); // before the camera: over his feet alone
-            if (t >= 0.3) solids.push(block(back(1.6), 0.8, 0.8));
-          } else if (t >= 0.8) solids.push(block(back(6), 0.8, 6));
+          const now = seq[k] ?? 'last';
+          const covered = now === 'slot' ? (t >= 0.84 && t < 0.95) || t >= 1.24 : (now === 'hidden' || now === 'last') && t >= 0.8;
+          const onHim = covered || !['slot', 'hidden', 'last', 'runs'].includes(now);
+          const solids: Solid[] = covered ? [block(back(6), 0.8, 6)] : [];
+          if (now === 'feet' && t >= 0.2 && t < 0.24) solids.push(block(back(6), 0.3, 1.43)); // before the camera: over his feet alone
+          if ((now === 'feet' || now === 'seen') && t >= 0.3) solids.push(block(back(1.6), 0.8, 0.8));
+          his.rebook = now === 'slot' ? () => false : free;
+          if (now === 'heavy') his.braced = 0; // (braced, a heavy blow from the front does not stop him)
+          if (now === 'heavy' && t >= 0.2 && act(r) === 'drawTell') strike(w, r, 'heavy', { heavy: true, pierce: true });
+          fury = now === 'berserk' && t >= 0.2;
+          if (r.awareness() !== 'alert') w.alertAll();
+          if (CALLS[now] && t >= 0.4 && act(r) === 'drawTell') {
+            (his as unknown as Record<string, (c: unknown) => void>)[CALLS[now]](w.ctx());
+            his.decideIn = 0.3;
+          }
+          if (now.startsWith('to ') && t >= 0.4 && act(r) === 'drawTell') {
+            his.setAction(now.slice(3), 0.1);
+            his.setAction('none', 0);
+            his.decideIn = 0.3;
+          }
           w.sim.physics.setDynamicSolids(solids);
-          w.setCamera(blocked === 2 && t < 0.8 ? a + Math.PI : a);
+          w.setCamera(onHim ? a : a + Math.PI);
           last = Object.assign(w.input(), { cameraPos: { ...back(8), y: 1.6 } });
+          if (now === 'runs' && t >= 0) last.move = { x: 0, y: 1 };
           return last;
         };
-        w.run(40, look, () => {
+        w.run(90, look, () => {
           const a = act(r);
+          if (a !== was) trail.push(`${w.sim.time.toFixed(1)} ${seq[k] ?? 'last'}: ${was} ${t < 0 ? '' : t.toFixed(2)} > ${a}, ${gapOf(w, r).toFixed(1)} m`);
           if (was === 'drawTell' && a !== 'drawTell') {
-            if (blocked === 2) {
-              if (a === 'lunge') expect(offScreen(w, r.pos, last) || onScreen(w, r.pos, last).upper, `${id}: launched ${t.toFixed(2)} s in, and to be seen`).toBe(true);
-              return (ended = true);
+            his.drawsInARow = 0; // (after three of them he would come up for a cut first, and there is none for eyes that look away)
+            if (a === 'lunge') expect.soft((his as unknown as { viewed: number }).viewed, `${id}: s of its warning he had`).toBeGreaterThanOrEqual(W.view.draw - 1e-6);
+            if (k === seq.length) {
+              end = a;
+              if (a === 'lunge' && !strikes) expect.soft(offScreen(w, r.pos, last) || onScreen(w, r.pos, last).upper, `${id}: launched ${t.toFixed(2)} s in, and to be seen`).toBe(true);
+              return true;
             }
-            blocked = a === 'lunge' ? 0 : blocked + 1;
-            if (a !== 'lunge') expect(his.hiddenRow, `${id}: nothing was hidden`).toBe(0);
+            const done = (a === 'lunge') === (seq[k] === 'strikes');
+            if (done) expect.soft(his.hiddenRow, `${id}: hidden launches after ${seq.slice(0, k + 1).join(', ')}`).toBe(seq[k] === 'hidden' ? k + 1 : 0);
+            k = done ? k + 1 : 0;
           }
-          if (a === 'cut') blocked = 0;
+          if (a === 'cut') k = 0;
           t = a === 'drawTell' ? (was === 'drawTell' ? t + 1 / 60 : 0) : -1;
           was = a;
           return false;
         });
-        expect(ended, `${id}: two given up at the barrier, and a third draw`).toBe(true);
+        expect(r.alive(), `${id}: he lives`).toBe(true);
+        expect(end, `${id}: all of them given up, and one more draw. ${trail.slice(-24).join(' | ')}`).not.toBe('');
+        expect(end === 'lunge', `${id}: he strikes`).toBe(strikes);
       }
     });
     /** HIDING HIM AT EVERY LAUNCH: a pillar stands 1.2 m beside the player, and before each launch he turns the camera to where it covers the ronin,

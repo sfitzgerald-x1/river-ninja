@@ -1093,7 +1093,6 @@ export class WandererActor implements EnemyActor {
     // either, as with every attack he takes back: braced and wary until he strikes again; no leap, he may have to set off after him)
     if (this.unseenDraw && this.running()) {
       this.dropAttack();
-      if (!this.wary) this.hiddenRow = 0; // (running is not hiding him)
       this.wary = true;
       this.braced = W.guard.bracedMax;
     }
@@ -2126,6 +2125,7 @@ export class WandererActor implements EnemyActor {
     this.prog = null;
     this.locked = false;
     this.viewed = this.figureT = this.coverT = 0;
+    this.denied = false;
     this.startSeen = true;
     this.struck = false;
     // (nothing but `guard` reads it: a WARY cut is the same cut, only a light blow into its warning glances off)
@@ -2156,9 +2156,11 @@ export class WandererActor implements EnemyActor {
   /** In this tell: s his figure and his sword were in the picture; s, up to this step, that nothing of the warning was to be seen. */
   private figureT = 0;
   private coverT = 0;
-  /** LAUNCHES he gave up one after the other because nothing of the warning was to be seen (only while WARY: a strike ends that). One given up
-   *  for another reason, the player having it in view, ends the row. */
+  /** LAUNCHES given up one after the other BECAUSE the warning was hidden. Every other end of a tell, whatever it is, sets it back to
+   *  nought (setAction, through which all of them go); only `takeBack` lets it grow. */
   private hiddenRow = 0;
+  /** In this tell he was let down by his mates' strikes alone (rebook): then it was not the cover that kept him from it. */
+  private denied = false;
   /** May he strike on this step, by what the player has had of the warning? */
   private wasTold(a: 'draw' | 'cut'): boolean {
     const before = this.actionT - this.coverT;
@@ -2198,21 +2200,25 @@ export class WandererActor implements EnemyActor {
    *  takes the attack back. */
   private strikesNow(ctx: SimContext, a: 'draw' | 'cut'): boolean {
     const held = this.actionT - ctx.dt >= this.actionLen - 1e-9; // (not the tell's own last step)
-    if (this.wasTold(a) && (!held || this.rebook(ctx, a))) {
+    const told = this.wasTold(a);
+    if (told && (!held || this.rebook(ctx, a))) {
       this.wary = false;
       return true;
     }
-    if (this.actionT >= this.actionLen + W.view.hold - 1e-9) this.takeBack(ctx, true);
+    if (told) this.denied = true;
+    if (this.actionT >= this.actionLen + W.view.hold - 1e-9) this.takeBack(ctx, a);
     return false;
   }
   /** A WARNING TAKEN BACK IS NEVER A FREE OPENING (the lead's rule): his guard is up from this step, he leaps to another place before he
    *  tries again (where he cannot he waits a moment on light feet), and he is WARY. */
-  private takeBack(ctx: SimContext, launch = false): void {
-    const hidden = this.coverT > 0;
-    this.dropAttack();
+  private takeBack(ctx: SimContext, launch?: 'draw' | 'cut'): void {
+    // (hidden: covered now, for longer than is forgiven. Because of it: without the cover the player would have been told)
+    const hidden = this.coverT > W.view.brief + 1e-6;
+    const because = !!launch && hidden && !this.denied && !this.wasTold(launch) && this.viewed + this.coverT >= W.view[launch] - 1e-6;
+    const row = this.wary ? this.hiddenRow : 0;
+    this.dropAttack(); // (sets it back)
+    if (because) this.hiddenRow = row + 1;
     this.decideIn = 0.3;
-    if (!this.wary || !hidden) this.hiddenRow = 0;
-    if (launch && hidden) this.hiddenRow++;
     this.wary = true;
     this.braced = W.guard.bracedMax; // (until he strikes again: see `update`. The same moment is never his twice, for a heavy either)
     if (ctx.player?.alive()) this.startLeap(ctx, ctx.player.pos);
@@ -2366,6 +2372,7 @@ export class WandererActor implements EnemyActor {
     this.broken = false;
   }
   private setAction(a: WandererAction, len: number): void {
+    if (this.action === 'drawTell' || this.action === 'cutTell') this.hiddenRow = 0; // (but see takeBack)
     if (a !== 'none') this.chase = null;
     this.openBlows = 0;
     this.unseenDraw = false; // (every way a warning can end comes through here)
