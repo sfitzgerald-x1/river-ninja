@@ -159,14 +159,16 @@ export function empressGround(ctx: JourneyCtx, late: readonly SolidSpec[] = []) 
 export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] = []): LegStructures {
   const W = EMPRESS_WOODS;
   const P = new Parts(ctx.terrain, 2, 0);
-  // Where the den's clearing (../empressDen.ts) has moved the ground, everything is DECIDED by the ground as it was and only stands on the new one: a tree
+  // Where the den's clearing (../empressDen.ts) has moved the ground, everything is DECIDED by the place as it was, its ground and the trunks and rocks
+  // the clearing took away (or a tree goes into their gap), and only stands on the new ground: a tree
   // more or fewer would move the ids of all that is built later, up to the palace, and the thickets are laid one by one, each by those before it
   // (empressDen.test.ts, lateEdits.test.ts). Without the clearing `moved` is empty, and this is the ground itself
   const T = ctx.terrain;
   const moved = EMPRESS_DEN_LAST.moved.every((m) => Math.abs(T.heights[m.i] - m.now) < 0.002) ? EMPRESS_DEN_LAST.moved : [];
   const heights = moved.length ? Array.from(T.heights) : T.heights;
   for (const m of moved) heights[m.i] = mm(m.was);
-  const { h, slope, whole, off, walls, toCastle, settled, clearOf, toWater, inside, treeAt, treeFits } = empressGround(moved.length ? { ...ctx, terrain: { ...T, heights } } : ctx, late);
+  const gone = EMPRESS_DEN_LAST.gone.map(({ box }): SolidSpec => ({ box, material: 'wood', tag: 'trunk' }));
+  const { h, slope, whole, off, walls, toCastle, settled, clearOf, toWater, inside, treeAt, treeFits } = empressGround(moved.length ? { ...ctx, terrain: { ...T, heights }, ground: { ...ctx.ground, solids: [...ctx.ground.solids, ...gone] } } : ctx, late);
   const rng = new Rng(ctx.seed * 7727 + 41);
   // (each with its own four numbers, 0 … 1)
   const points = (step: number): [number, number, number[]][] => {

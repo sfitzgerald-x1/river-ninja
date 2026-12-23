@@ -4,6 +4,7 @@
 //  - HIGH GROUND IS NEVER RAMPED: on most seeds the thousand gates' cliff (41.5, the ground beyond the Empress) comes right up to the circle. There the
 //    floor ends at one sheer face; a point left halfway up it, or standing out of it like a nose, would be a step and goes down to the floor too.
 //  - THE RIVER's BANK (x 48 and less) and the ground north of z 262 stay; from z 256 on nothing rises (the cliff's foot).
+import type { Box3 } from '../core/math';
 import type { LevelBuilder } from './builder';
 
 export const EMPRESS_DEN_ON = { on: false };
@@ -50,17 +51,19 @@ export function shapeEmpressDen(H: Heights, g: Grid): Uint8Array {
 
 /** What `clearEditedCells` (relief.ts) does: passed in, so this file reads nothing of the relief's. */
 type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before: ArrayLike<number>) => { decor: number; solids: { id: number }[]; structures: number[] };
-/** The last build's edit: for the tests, and `moved` for the Empress's woods, which lay their thickets by the ground as it was (each vertex the edit
- *  changed, its height before and after; journey/empressWoods.ts checks that they match the ground it is given). */
-export const EMPRESS_DEN_LAST: { cells: number; cleared: ReturnType<ClearEdited> | null; moved: { i: number; was: number; now: number }[] } = { cells: 0, cleared: null, moved: [] };
+/** The last build's edit: for the tests; and for the Empress's woods, which decide by the place as it was, `moved` (each vertex the edit changed, its
+ *  height before and after; journey/empressWoods.ts checks that they match the ground it is given) and `gone` (the trunks and rocks it took away). */
+export const EMPRESS_DEN_LAST: { cells: number; cleared: ReturnType<ClearEdited> | null; moved: { i: number; was: number; now: number }[]; gone: { box: Box3 }[] } = { cells: 0, cleared: null, moved: [], gone: [] };
 
 export function applyEmpressDen(b: LevelBuilder, journey: boolean, clear: ClearEdited): number {
-  Object.assign(EMPRESS_DEN_LAST, { cells: 0, cleared: null, moved: [] });
+  Object.assign(EMPRESS_DEN_LAST, { cells: 0, cleared: null, moved: [], gone: [] });
   if (!EMPRESS_DEN_ON.on || !journey) return 0;
   const before = Float64Array.from(b.terrain.heights);
   const changed = shapeEmpressDen(b.terrain.heights, b.terrain);
   EMPRESS_DEN_LAST.cells = changed.reduce((n, v) => n + v, 0);
   changed.forEach((c, i) => { if (c) EMPRESS_DEN_LAST.moved.push({ i, was: before[i], now: b.terrain.heights[i] }); });
+  const boxes = new Map(b.solids.map((s) => [s.id, structuredClone(s.box)]));
   EMPRESS_DEN_LAST.cleared = clear(b, changed, before);
+  EMPRESS_DEN_LAST.gone = EMPRESS_DEN_LAST.cleared.solids.map((s) => ({ box: boxes.get(s.id)! }));
   return EMPRESS_DEN_LAST.cells;
 }

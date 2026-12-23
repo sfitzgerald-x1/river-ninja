@@ -1,4 +1,4 @@
-// THE DEN's CLEARING beside the Empress's castle (`empressDen.ts`), on the built journey, twelve seeds (long form; 1 and 2 else): off, the level as it was;
+// THE DEN's CLEARING beside the Empress's castle (`empressDen.ts`), on the built journey, twelve seeds (long form; 1, 2 and 6 else): off, the level as it was;
 // on, only its own circle; level at 29.9 inside 13 m; the river's bank, the cliff's foot and every id as they were; nothing under water raised over it;
 // and NO WAY UP: no place to stand over 31.5 m within 28 m of its middle that was not one before (the ground beyond the Empress lies at 41.5).
 import { describe, expect, it } from 'vitest';
@@ -9,8 +9,9 @@ import { buildJourney } from './ascent/journey';
 import { EMPRESS_DEN as D, EMPRESS_DEN_LAST as LAST, EMPRESS_DEN_ON } from './empressDen';
 import { longForm } from './journey/mode';
 
-// (seed 2 in the short form as well: there the woods had found room for three more trees on the lowered ground, and 187 later ids moved)
-const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2];
+// (in the short form the players' seed, and two on which later ids once moved: 2, where the woods found room for more trees on the lowered ground, and 6,
+//  where they planted into the gap of a trunk the clearing had taken away)
+const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 6];
 const build = (seed: number, on: boolean): Level => {
   const was = EMPRESS_DEN_ON.on;
   EMPRESS_DEN_ON.on = on;
