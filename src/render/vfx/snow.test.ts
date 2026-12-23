@@ -56,10 +56,11 @@ describe('snow under a roof', () => {
   const world = { querySolids: (b: Box3) => solids.filter(s => s.box.min.x <= b.max.x && s.box.max.x >= b.min.x
     && s.box.min.y <= b.max.y && s.box.max.y >= b.min.y && s.box.min.z <= b.max.z && s.box.max.z >= b.min.z) };
   /** The vertex shader's own placement of flake `i` at `time` round the eye (snow's motion). */
-  const flake = (seeds: ArrayLike<number>, i: number, time: number, eye: T.Vector3, wind: T.Vector2, box: T.Vector3) => {
+  const share = (w: number) => { const f = w * 17.7; return 0.75 + 0.5 * (f - Math.floor(f)); }; // (each flake's own share of the wind)
+  const flake = (seeds: ArrayLike<number>, i: number, time: number, eye: T.Vector3, drift: T.Vector2, box: T.Vector3) => {
     const s = seeds[4 * i + 3], fall = 0.55 + 0.6 * ((s * 7.13) % 1);
-    const p = new T.Vector3(seeds[4 * i] * box.x + wind.x * time, seeds[4 * i + 1] * box.y - fall * time, seeds[4 * i + 2] * box.z + wind.y * time);
-    p.x += 0.34 * Math.sin(time * (0.7 + 0.5 * s) + s * 40); p.z += 0.26 * Math.cos(time * (0.6 + 0.4 * s) + s * 23);
+    const p = new T.Vector3(seeds[4 * i] * box.x + drift.x * share(seeds[4 * i + 3]), seeds[4 * i + 1] * box.y - fall * time, seeds[4 * i + 2] * box.z + drift.y * share(seeds[4 * i + 3]));
+    p.y += 0.1 * Math.sin(time * (0.7 + 0.5 * s) + s * 40);
     const mod = (a: number, n: number) => a - n * Math.floor(a / n);
     return new T.Vector3(mod(p.x - eye.x + box.x / 2, box.x) - box.x / 2, mod(p.y - eye.y + box.y / 2, box.y) - box.y / 2,
       mod(p.z - eye.z + box.z / 2, box.z) - box.z / 2).add(eye);
@@ -67,7 +68,7 @@ describe('snow under a roof', () => {
   it('never draws a flake inside the hall, leaves the open sky and the roof top alone, and fades at the eave', () => {
     const snow = new Snow(scene), mask = snow.roof!;
     const seeds = snow.mesh.geometry.getAttribute('seed').array;
-    const u = (snow as unknown as { uniforms: { wind: { value: T.Vector2 }; box: { value: T.Vector3 } } }).uniforms;
+    const u = (snow as unknown as { uniforms: { drift: { value: T.Vector2 }; box: { value: T.Vector3 } } }).uniforms;
     let inside = 0, outside = 0, above = 0;
     // The camera walks in from the open, through the hall and out; every flake every 0.2 s is checked.
     for (let step = 0; step <= 60; step++) {
@@ -76,7 +77,7 @@ describe('snow under a roof', () => {
       snow.update(1, time, camera, scene.fog, world);
       const eye = camera.position;
       for (let i = 0; i < SNOW_CAP; i++) {
-        const p = flake(seeds, i, time, eye, u.wind.value, u.box.value), cover = mask.covered(p.x, p.y, p.z);
+        const p = flake(seeds, i, time, eye, u.drift.value, u.box.value), cover = mask.covered(p.x, p.y, p.z);
         const inHall = Math.abs(p.x) < 5 && Math.abs(p.z) < 5 && p.y < 6;
         const clear = Math.abs(p.x) > 5.6 || Math.abs(p.z) > 5.6 || p.y > 6.4;
         if (inHall && Math.abs(p.x) < 4.5 && Math.abs(p.z) < 4.5) { inside++; expect(cover, `flake ${i} at ${time}`).toBe(1); }

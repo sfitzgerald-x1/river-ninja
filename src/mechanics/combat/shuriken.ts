@@ -248,6 +248,7 @@ export class Shuriken implements Cuttable {
         ...((this.spec as { heavy?: boolean }).heavy ? { heavy: true } : {}),
       });
       hit.sourceId = this.id; // (every projectile — the player's and the enemies' — names itself: its `throw` event's id)
+      hit.thrownFrom = { ...this.origin };
       // knocked back along the flight direction (horizontal), not away from where it was thrown
       const hl = Math.hypot(this.vel.x, this.vel.z);
       if (hl > 1e-6) hit.knockback = { x: (this.vel.x / hl) * SHURIKEN_KNOCKBACK, y: SHURIKEN_KNOCKBACK * 0.2, z: (this.vel.z / hl) * SHURIKEN_KNOCKBACK };

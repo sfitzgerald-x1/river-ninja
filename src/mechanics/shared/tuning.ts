@@ -294,6 +294,7 @@ export const COMBAT = {
   lockRetargetRange: 10, // when the locked target dies, jump to the best target within this range (else unlock)
   // --- shuriken (E): thrown from the chest toward the lock / auto-target, else the point under the screen centre ---
   shurikenMax: 5,
+  shurikenCeiling: 7, // with all four hidden finds
   shurikenRegen: 2.5, // s per shuriken while below max
   throwStartup: 0.1, // press → release of the shuriken
   throwCooldown: 0.3, // minimum time between throws
@@ -859,7 +860,8 @@ export const REWARD = {
   //  - victim aware in any way (suspicious, searching, alert — only possible out of the invisibility): the FINISHER's
   //    row (streak.finisherHeal): a kill out of the shadows in a fight is worth a finisher, not more.
   // Never from a hit that does not kill (an ambush opener on a major heals nothing); majors stay immune to
-  // assassination (isMajorEnemy). Once per spawn id per run (a re-spawned group never heals twice). No overheal.
+  // assassination (isMajorEnemy). Once per life of that enemy: one that comes back at a death gives its heal again,
+  // never a second kill toward score or hearts. No overheal.
   // A sneak-damage shuriken kill is an ordinary kill: no heal.
   stealth: { heal: [1, 2, 2, 2] },
   // HEARTS BY WAITING: OFF (the user, 2026-12-22: "No, only shrines, stealth kills, finishers and finds heal").
