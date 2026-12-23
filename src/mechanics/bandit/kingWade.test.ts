@@ -15,7 +15,8 @@ describe('the Bandit King at the limit of the water he wades', () => {
     const spawn = lv.spawns.enemies.find((e) => e.boss === 'banditKing')!;
     const wrong: string[] = [];
     for (const [name, from, to, near, time] of [
-      ['the stream, a player by the causeway', [18, -116.3], [-10, -115.7], 3.5, 30],
+      // (5 m: he may stop on the causeway, two metres above the player, and throw from there)
+      ['the stream, a player by the causeway', [18, -116.3], [-10, -115.7], 5, 30],
       ['the stream, a player in the west', [18.6, -116.9], [-28, -140], 3.5, 30],
       ['the old pool, a player in the west', [14, -110], [-28, -140], 3.5, 30],
       // (only his second look finds the way there, groundPath.ts `footing`; from the bank above the player he throws)
