@@ -228,7 +228,7 @@ function differences(was: Things, now: Things, cleared: Cleared, onDug: (b: Box3
   const named = new Set(cleared.solids.map((s) => s.id));
   for (const s of left(now.solids, was.solids) as Solid[]) {
     if (s.tag === MOAT_FRONTS.tag) { fronts++; continue; }
-    // (the fronts come last of everything (`addMoatFronts`), so no other piece may get another number, the stones on the ledge by the Hollow Ronin included)
+    // (the fronts have numbers of their own, far under zero (`addMoatFronts`), so no other piece may get another one, the stones on the ledge by the Hollow Ronin included)
     const twin = gone.findIndex((q) => sameBut(q, s, 'id'));
     if (twin >= 0) {
       const [q] = gone.splice(twin, 1);

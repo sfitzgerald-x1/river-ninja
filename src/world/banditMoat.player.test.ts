@@ -179,12 +179,14 @@ function walker(level: Level) {
       const r = ph.waterAt(p.pos.x, p.pos.z);
       return !!r && p.pos.y < r.surfaceY + 0.05;
     },
-    /** on dry ground at y 5 or higher outside the ring, or on the causeway */
+    /** on dry ground at y 5 or higher outside the ring, or on the causeway; in the south, where the ground beyond the bank lies at 4.5 to 5 and runs on, from
+     *  4.4 on, past the bank's own row */
     out(): boolean {
       const q = p.pos;
+      if (p.body.grounded && !w.wet() && q.z <= -169 && q.y >= 4.4) return true;
       if (!p.body.grounded || q.y < 5 - 0.02 || w.wet()) return false;
       if (q.x >= FRONT_W && q.x <= FRONT_E && q.z >= M.fronts[0][1]) return q.y >= M.floor - 0.1;
-      return q.x <= -33 || q.z >= -113.6 || q.z <= -167.6;
+      return q.x <= -33 || q.z >= -113.6;
     },
     seal,
   };
@@ -212,7 +214,8 @@ function waysOut(q: XZ): Way[] {
     { name: 'the south bank', foot: { x: southX, z: bedS }, top: { x: southX, z: -172 } },
   ];
 }
-const nearestWay = (q: XZ): Way => waysOut(q).reduce((a, b) => (Math.hypot(b.foot.x - q.x, b.foot.z - q.z) < Math.hypot(a.foot.x - q.x, a.foot.z - q.z) ? b : a));
+/** the ways out, the nearest first */
+const nearWays = (q: XZ): Way[] => waysOut(q).sort((a, b) => Math.hypot(a.foot.x - q.x, a.foot.z - q.z) - Math.hypot(b.foot.x - q.x, b.foot.z - q.z));
 /** ticks: 8 s, and 20 s in the south where the hill's rock stands behind the water */
 const timeFor = (q: XZ) => (q.x >= M.west.bed[0] && q.x <= 6 && q.z < -161.5 ? 1200 : 480);
 /** walking from point to point, no jump but the one asked for: 'out', 'no', or what the game did to him */
@@ -233,17 +236,18 @@ function walk(w: Walker, points: readonly XZ[], ticks: number, jump = false, don
   }
   return 'no';
 }
-const HOW = { already: 'out already', held: 'by one direction held', foot: 'to the foot of the way and up it', jump: 'with one jump' } as const;
+const HOW = { already: 'out already', held: 'by one direction held', foot: 'to the foot of the way and up it', next: 'up the next way but one or two' } as const;
 /** He gets out by himself. `again` puts him there, the same way every time, and lets him come to rest ('' when he has). In this order, each told
- *  apart: one direction held, straight at the nearest way out; to the foot of that way and up it; the same with one jump. `fault`: none of them */
+ *  apart: one direction held, straight at the nearest way out; to the foot of that way and up it; the same at the second and the third nearest. ON FOOT: a
+ *  place he only leaves with a jump is a fault (the captain, 2026-12-23), and told as one. `fault`: none of them */
 function getOut(w: Walker, again: () => string): { how: string; fault: string } {
   let why = '';
-  for (const kind of ['held', 'foot', 'jump'] as const) {
+  for (const [kind, nth] of [['held', 0], ['foot', 0], ['next', 1], ['next', 2], ['jump', 0]] as const) {
     const no = again();
     if (no) return { how: '', fault: no };
     if (w.out()) return { how: HOW.already, fault: '' };
     const at = { ...w.p.pos };
-    const way = nearestWay(at);
+    const way = nearWays(at)[nth];
     w.clear();
     let got: string;
     if (kind === 'held') {
@@ -255,8 +259,8 @@ function getOut(w: Walker, again: () => string): { how: string; fault: string } 
         if (w.ev.back) got = w.ev.back;
         else if (w.out()) got = 'out';
       }
-    } else got = walk(w, [way.foot, way.top], timeFor(at), kind === 'jump');
-    if (got === 'out') return { how: HOW[kind], fault: '' };
+    } else got = walk(w, [way.foot, way.top], nth ? 1200 : timeFor(at), kind === 'jump');
+    if (got === 'out') return kind === 'jump' ? { how: '', fault: `ONLY WITH A JUMP out from ${show(at)} by ${way.name}` } : { how: HOW[kind], fault: '' };
     // (put back by the game: never a success, whatever another try would do)
     if (got !== 'no') return { how: '', fault: `${got === 'unstuck' ? 'HELD' : `put back (${got})`} on the way from ${show(at)} to ${way.name}` };
     why = `not out from ${show(at)} by ${way.name}: he is at ${show(w.p.pos)}, ${w.p.body.mode}`;
@@ -507,11 +511,13 @@ describe("the moat round the Bandit King's fort: the real player", () => {
           if (!getOut(cw, again).fault) left++;
         }
         say('P2', seed, `${water}; ${did.text()}; out: ${hows.text()}; ${note.n} held; control, in a pit: ${left} of ${tried} out`);
+        expect(note.bad).toEqual([]);
         for (const { side } of WALLS) {
           for (const move of MOVES) {
             expect(did.of(`${side} ${move}: stood`), `${side} ${move}: stood`).toBeGreaterThanOrEqual(20);
-            expect(did.of(`${side} ${move}: on the steep side`), `${side} ${move}: on the steep side`).toBeGreaterThanOrEqual(15);
           }
+          // (walking he slides off it at once: only a jump sets him down on it)
+          expect(did.of(`${side} jumping: on the steep side`), `${side} jumping: on the steep side`).toBeGreaterThanOrEqual(15);
           expect(did.of(`${side}: really jumped`), `${side}: really jumped`).toBeGreaterThanOrEqual(15);
         }
         expect(tried).toBe(MOVES.length);
@@ -552,9 +558,10 @@ describe("the moat round the Bandit King's fort: the real player", () => {
           if (!j.stood) { did.add('before a jump: no stand'); continue; }
           if (j.jumped) did.add('really jumped');
           if (j.bank) did.add('down on the steep bank');
-          const got = !w.ev.back && w.rest() ? leave(w, e) : restless(w);
-          if (got === 'out') did.add(`after the jump out in the ${e.name}`);
-          else note.add(`seed ${seed}, after a jump at the wall from (${x}, -164.6) to the ${e.name} end: ${got === 'unstuck' ? 'HELD' : got === 'no' ? 'not out' : got} at ${show(w.p.pos)}`);
+          // (near the corner the jump may carry him round into the west arm: from there the far end is no way to ask for, the nearest one is)
+          const { how, fault } = getOut(w, () => (jump(w, { x, z: -164.6 }).stood && !w.ev.back && w.rest() ? '' : restless(w)));
+          if (fault) note.add(`seed ${seed}, after a jump at the wall from (${x}, -164.6): ${fault}`);
+          else did.add(`after the jump ${how}`);
         }
         // the control: a wall across the trench at x -11. From the one side of it the other end is out of reach
         const cw = walker(plus(on, box3(-11.3, 0, -174, -10.7, 40, -162)));
@@ -640,7 +647,8 @@ describe("the moat round the Bandit King's fort: the real player", () => {
         for (const move of Object.keys(MOVES) as Move[]) {
           expect(did.of(`${move}: stood`), `${move}: stood`).toBeGreaterThanOrEqual(25);
           // (on foot the game may stop him at the edge of ground he cannot walk on; over the edge of the way out and beside the blocks he walks)
-          expect(did.of(`${move}: into the water`), `${move}: into the water`).toBeGreaterThanOrEqual(move === 'jumping' ? 15 : 2);
+          // (the jumper mostly clears the three metres of water: his own minimum)
+          expect(did.of(`${move}: into the water`), `${move}: into the water`).toBeGreaterThanOrEqual(move === 'jumping' ? 3 : 15);
         }
         expect(did.of('jumping: really jumped')).toBeGreaterThanOrEqual(25);
         expect(caught).toBe(yaws.length);
