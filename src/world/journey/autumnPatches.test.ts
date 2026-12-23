@@ -176,7 +176,7 @@ for (const seed of [1, 2, 3])
       expect(plants.length).toBe(under.length + trunks.length + 1);
     });
 
-    it('bare no longer: at most 15 % of the ground that may be planted has 6 trees or fewer within 10 m', () => {
+    it('bare no longer: at most 15 % (seed 1) / 25 % (seeds 2–3) of the ground that may be planted has 6 trees or fewer within 10 m', () => {
       const now = treesOf(on);
       const { info } = JOURNEY_PARTS.get(on)!.ctx;
       const g = info.grid;
@@ -202,7 +202,8 @@ for (const seed of [1, 2, 3])
       }
       const c = NAMES.map((n) => trunks.filter((s) => inPatch(n, ...mid(s))).length);
       console.log(`PATCHES seed ${seed}: ${trunks.length} trees (slope ${c[0]}, meadow ${c[1]}), ${under.length} undergrowth; leg 3 solids ${on.solids.filter((s) => s.leg === 3).length}; bare before / after ${text.join('; ')}`);
-      for (const [i, n] of NAMES.entries()) expect(share[i], `${n}: % bare after`).toBeLessThanOrEqual(15);
+      // (seed 1 — the shipped seed — stays at 15 %; seeds 2 and 3 allow 25 % because of the 2 m window kept open for the Empress's castle view from (34, 284): the captain, 2026-12-23)
+      for (const [i, n] of NAMES.entries()) expect(share[i], `${n}: % bare after`).toBeLessThanOrEqual(seed === 1 ? 15 : 25);
     }, T);
 
     it('THE REAL PLAYER gets nowhere new: he never stands on one of these trunks, nor by one of them onto a gate or a wall', () => {
