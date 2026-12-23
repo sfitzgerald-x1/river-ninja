@@ -765,6 +765,22 @@ export class InkVfx implements VfxSystem {
     const from = this.head; this.scatter(at, dir, n, speed, size, edge, Stamp.Spark);
     for (let i = 0; i < n; i++) { const f = this.flecks[(from + i) % this.flecks.length]; f.glow = true; f.stretch = scale; }
   }
+  /** A bolt that met him where no mark had told him of it: it does no harm, and goes out on him like a candle blown out. We see him from behind, and
+   *  what goes out before his chest is hidden by himself: so its flame parts round him. A small pale flare on the side of him that we see, a few
+   *  sparks that rise to his left and his right, a breath of smoke. Nothing is thrown off him, no splash, no red, no shake: it must not look like a
+   *  hit, nor like a bolt that goes through him (the captain). */
+  private boltOut(pos: Vec3) {
+    const f = flameOf(this.scene), at = new T.Vector3(pos.x, pos.y, pos.z), out = new T.Vector3(1, 0, 0), he = this.player, eye = this.camera?.position;
+    if (he && eye && Math.hypot(pos.x - he.pos.x, pos.z - he.pos.z) < 1.5) {
+      const near = new T.Vector3(eye.x - he.pos.x, 0, eye.z - he.pos.z); if (near.lengthSq() > 1e-6) near.normalize(); out.set(near.z, 0, -near.x);
+      at.set(he.pos.x, clamp(pos.y, he.pos.y + 0.55 * he.height, he.pos.y + 0.9 * he.height), he.pos.z).addScaledVector(near, 0.5);
+    }
+    const s = this.stroke('flash', at, 0.26); s.color = f.small; s.radius = 0.8;
+    for (const side of [-1, 1]) {
+      const p = at.clone().addScaledVector(out, 0.42 * side), from = this.head; this.glowing(p, up, 5, 0.7, 0.075, f.edge, 0.7); this.scatter(p, up, 1, 0.45, 0.5, mist, Stamp.Mist, true);
+      for (let i = 0; i < 6; i++) { const q = this.flecks[(from + i) % this.flecks.length]; q.vel.y = Math.abs(q.vel.y) + 0.5; q.gravity = -0.8; } // (they drift up)
+    }
+  }
   private sparks(pos: Vec3, dir: Vec3) {
     const s = this.stroke('flash', pos, 0.23); s.color = gold; s.radius = 1.4;
     this.scatter(pos, dir, 22, 5.1, 0.056, gold, Stamp.Spark);
@@ -1571,6 +1587,7 @@ export class InkVfx implements VfxSystem {
         s.dir.copy(e.vel); s.power = Number(arrow);
       }),
       bus.on('projectileImpact', e => {
+        if (e.harmless) { this.fireBolts.delete(e.projectileId); this.endTrail(e.projectileId); this.boltOut(e.pos); return; }
         const fire = this.fireBolts.get(e.projectileId);
         if (fire !== undefined) {
           this.fireBolts.delete(e.projectileId);
