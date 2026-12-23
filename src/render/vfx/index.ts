@@ -700,8 +700,8 @@ export class InkVfx implements VfxSystem {
       let c = this.chargers.get(v.id); if (!c) this.chargers.set(v.id, c = { anim: v.anim, owed: 0, dirt: 0 });
       const was = c.anim, tips = v.hp > 0 && v.presence !== 0 ? map?.get(v.id) : undefined; c.anim = v.anim; if (!tips) { c.owed = c.dirt = 0; continue; }
       const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), p = v.animProgress ?? 0;
-      if (berserker && v.anim === 'windup' && v.telegraph === 'rush' && p >= 0.25 && p <= 0.75) {
-        const k = (p - 0.25) / 0.5; c.owed += simDt * (40 + 80 * k); const n = Math.floor(c.owed); c.owed -= n; c.dirt += simDt * (18 + 22 * k); const clods = Math.floor(c.dirt); c.dirt -= clods;
+      if (berserker && v.anim === 'windup' && v.telegraph === 'rush' && p <= 0.75) { // (from the moment a tip is down: the sooner the second sign, the better)
+        const k = clamp((p - 0.25) / 0.5, 0, 1); c.owed += simDt * (40 + 80 * k); const n = Math.floor(c.owed); c.owed -= n; c.dirt += simDt * (18 + 22 * k); const clods = Math.floor(c.dirt); c.dirt -= clods;
         if (n || clods) for (const tip of [tips.left, tips.right]) {
           const y = this.sample?.(tip.x, tip.z, tip.y)?.y; if (y === undefined || Math.abs(tip.y - y) > 0.09) continue;
           this.glowing(tip, new T.Vector3(-fx * 1.1, 0.55, -fz * 1.1), n, 3.4 + 1.6 * k, 0.085, ember);

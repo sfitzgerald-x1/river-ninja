@@ -72,9 +72,11 @@ export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: numb
 export function edgeBetween(ctx: SimContext, enemy: object, him: { id: number; pos: Vec3 } | null): boolean {
   return !!ctx.level.battles && !!him && him.id === ctx.player?.id && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z));
 }
-/** A hit of the player's across it: where he stands as it LANDS counts, for a blade, a shuriken in the air and ground he left burning alike. */
-export const hitCrossesEdge = (ctx: SimContext, target: Actor, attackerId: number): boolean =>
-  !!ctx.level.battles && attackerId === ctx.player?.id && target.faction === 'enemy' && edgeBetween(ctx, target, ctx.player);
+/** A hit of the player's across it. A THROW belongs to the place he let it go from (`from`: the hit's `thrownFrom`; the Lead, 427046ef, as in the
+ *  Shogun's hall): thrown on the ground it counts although he has stepped out, thrown from outside it is turned although he has stepped in.
+ *  Everything else, ground he left burning too, belongs to where he stands as it lands. */
+export const hitCrossesEdge = (ctx: SimContext, target: Actor, attackerId: number, from?: Vec3): boolean =>
+  !!ctx.level.battles && !!ctx.player && attackerId === ctx.player.id && target.faction === 'enemy' && edgeBetween(ctx, target, from ? { id: attackerId, pos: from } : ctx.player);
 /** For Steering.closed: a step that would take this enemy over to the wrong side (one that is there may walk back). Undefined: no battles. */
 export function closedGround(world: PhysicsWorld, enemy: object): ((from: Vec3, x: number, z: number) => boolean) | undefined {
   return world.level.battles && ((from, x, z) => wrongSide(world, enemy, x, z) && !wrongSide(world, enemy, from.x, from.z));
@@ -123,6 +125,10 @@ export function battleProblems(level: Level): string[] {
       if (!member(s.id)) out.push(`${name}: standBy ${s.id} is not one of its members.`);
       else if (!(s.fallen >= 1 && s.fallen <= others)) out.push(`${name}: standBy ${s.id} waits for ${s.fallen} fallen, but it must be 1 to ${others}.`);
     }
+    if (b.standBy?.some((s) => s.id === b.opening?.first)) out.push(`${name}: ${b.opening!.first} is to attack first, but he stands by.`);
+    if (members.length && members.every((e) => b.standBy?.some((s) => s.id === e.id))) out.push(`${name}: all its members stand by, so nobody fights.`);
+    for (const o of level.battles!) if (o.groupId > b.groupId && b.ground?.some((q) => o.ground?.some((r) => q.min.x < r.max.x && r.min.x < q.max.x && q.min.z < r.max.z && r.min.z < q.max.z)))
+      out.push(`${name}: its ground overlaps that of battle ${o.groupId}.`);
     if (b.wisps && !b.ground) out.push(`${name} has wisps but no ground.`);
     if (b.wisps && b.ground && !onGround(b.ground, b.wisps.from.x, b.wisps.from.z)) out.push(`${name}: the point its wisps rise from is outside its ground.`);
     if (b.wisps && b.ground && cramped(b.ground)) out.push(`${name}: its ground is too small for wisps; from somewhere on it no place to rise is ${WISP_ROOM} m from him.`);

@@ -28,6 +28,7 @@ import { clamp, distXZ, forwardFromYaw } from '../../core/math';
 import { hazardAt, type Squad } from '../enemies';
 import { TACTICS } from '../enemies/tactics';
 import { intervalAllows } from '../phantom';
+import { edgeBetween } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { isUnstandableTop, onCapAt } from '../shared/kinematics';
@@ -633,6 +634,7 @@ export class WispActor implements Actor {
     const st = stealthOf(p);
     if (st.untargetable || st.phased) return false;
     if (this.host.wispQuiet() || !this.coven.chargeFree(this)) return false;
+    if (edgeBetween(ctx, this, p)) return false; // (a battle's: nothing begins against him while he is off its ground)
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z }, { x: p.pos.x, y: p.pos.y + 1.0, z: p.pos.z })) return false;
     // the lead-aimed charge; a lead its lane cannot reach or whose wedge leaves free court floor is shortened toward
     // where he stands (4 steps); none of them → no charge
@@ -1039,7 +1041,7 @@ export class WispCoven {
       this.freeDue = this.from !== null || !escorts.some((e) => e.isDead());
     }
     if (this.freeDue && !this.freeUsed) {
-      const at = this.from ? ((this.shown ? this.shownSpot(ctx, this.from, p) : null) ?? this.placeFor(ctx, this.from, p.pos)) : this.farthestSpot(ctx, p.pos);
+      const at = this.from ? ((this.shown && ctx.time >= this.placeAskAt - 1e-9 ? this.shownSpot(ctx, this.from, p) : null) ?? this.placeFor(ctx, this.from, p.pos)) : this.farthestSpot(ctx, p.pos);
       if (at) {
         this.freeUsed = true;
         if (at !== 'struck') this.raise(ctx, at, null);

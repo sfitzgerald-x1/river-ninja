@@ -32,6 +32,8 @@ interface Run {
   began: number;
   /** who still stands by in it (Battle.standBy) */
   standing: Set<number>;
+  /** who has been in the sim since the last restart: it does not begin before all have (else one still missing counts as fallen) */
+  seen: Set<number>;
 }
 
 export class Battles {
@@ -59,7 +61,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>() }];
+      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), seen: new Set<number>() }];
     });
   }
 
@@ -94,7 +96,8 @@ export class Battles {
       const here = ctx.actors.filter((a): a is Member => ids.has(a.id));
       // (hp, not alive(): a white between two portals is there)
       const left = here.filter((a) => (a.hp ? a.hp() > 0 : a.alive()));
-      if (!here.length && report.state === 'waiting') continue; // (not in the sim yet)
+      for (const a of here) run.seen.add(a.id);
+      if (run.seen.size < ids.size && report.state === 'waiting') continue; // (not all in the sim yet)
       if (report.state === 'waiting') {
         if (left.length === ids.size && !left.some((a) => a.awareness?.() === 'alert' || (a.hp && a.maxHp && a.hp() < a.maxHp()))) continue;
         report.state = 'fighting';
@@ -183,10 +186,12 @@ export class Battles {
     const quiet = r.spec.opening!.quiet;
     return r.report.state === 'won' || quiet <= 0 ? 0 : Math.max(0, 1 - (this.now - r.began) / quiet);
   }
-  /** As before the first attempt (its reset; the game's own after a death). */
+  /** As before the first attempt (its reset; the game's own after a death). One that is won stays won: this does nothing to it. */
   restart(groupId: number): void {
-    for (const r of this.runs) if (r.spec.groupId === groupId) {
+    for (const r of this.runs) if (r.spec.groupId === groupId && r.report.state !== 'won') {
+      if (this.physics) setBattleAsleep(this.physics, groupId, false); // (a boss still in his fight puts it to sleep again on the next step)
       r.lost = false;
+      r.seen.clear();
       Object.assign(r.report, { state: 'waiting', outside: 0 });
       if (r.report.wisps) r.report.wisps.risen = 0;
       r.coven?.forget();
