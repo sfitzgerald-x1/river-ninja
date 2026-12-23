@@ -38,8 +38,13 @@ async function probe() {
     const batch=new StemBatches([stem],wash,new T.Vector3(0,1,0));
     batch.update(camera.position);
     camera.lookAt(x,1,z);
-    const pixels=(mesh,enabled)=>{
-      fade.chest.value.set(0,1,0,enabled);
+    // Keep the player well beside the stalk to isolate the smaller strike opening.
+    const player={kind:'player',id:1,pos:{x:-4,y:0,z:0}};
+    const bandit={kind:'ninja',ninjaClass:'bandit',id:2,hp:1,awareness:'alert',targetId:1,
+      attackPhase:'active',pos:{x:0,y:0,z:0},height:1.9};
+    const pixels=(mesh,enabled,attack=false)=>{
+      fade.chest.value.set(attack?-4:0,1,0,enabled);
+      fade.screens.update(camera,attack?[player,bandit]:[player],.2);
       camera.layers.mask=mesh.layers.mask;
       scene.add(mesh);
       renderer.render(scene,camera);
@@ -51,13 +56,14 @@ async function probe() {
     for (const name of ['canes-near','canes-shadow']) {
       const mesh=batch.meshes.find(m=>m.name===name);
       if(name==='canes-shadow') mesh.material=mesh.customDepthMaterial;
-      const off=pixels(mesh,0),on=pixels(mesh,1);
-      let covered=0,changed=0;
+      const off=pixels(mesh,0),on=pixels(mesh,1),strike=pixels(mesh,1,true);
+      let covered=0,changed=0,struck=0;
       for(let i=0;i<off.length;i++) {
         if(off[i]!==255) covered++;
         if(off[i]!==on[i]) changed++;
       }
-      rows.push({label,name,covered,changed});
+      for(let i=0;i<off.length;i++) if(off[i]!==strike[i]) struck++;
+      rows.push({label,name,covered,changed,struck});
     }
   }
   const { PhantomActor }=await import('/src/mechanics/phantom/phantom.ts');
@@ -97,9 +103,12 @@ async function probe() {
     scene.add(mesh);
     // Pixels where removing the actor actually changes the image. Reuse the
     // same pose and clear colour so a cane fading over empty ground is ignored.
-    function mask(enabled,actor) {
-      fade.chest.value.set(0,1,0,enabled);
-      fade.screens.update(camera,[actor]);
+    function mask(enabled,actor,strike=false) {
+      fade.chest.value.set(strike?-4:0,1,0,enabled);
+      const player={kind:'player',id:1,pos:{x:-4,y:0,z:0}};
+      const attacker={kind:'ninja',id:2,hp:1,awareness:'alert',targetId:1,attackPhase:'active',
+        pos:{x:x*1.5,y:0,z:0},height:1.9};
+      fade.screens.update(camera,strike?[player,attacker,actor]:[actor],.2);
       const out=[];
       for (const visible of [false,true]) {
         for (const root of rig) root.visible=visible;
@@ -114,7 +123,9 @@ async function probe() {
     // never ghosted. Also a conservative bound for decorative stalks.
     const main=mask(0,hunter), waiting=mask(1,hunter), sprung=mask(1,{...hunter,awareness:'alert'});
     const extra=m=>m.reduce((n,p,i)=>n+Number(p && !main[i]),0);
-    hunters.push({kind:spawn.class,x,main:main.reduce((a,b)=>a+b,0),extra:extra(waiting),sprung:extra(sprung)});
+    const overlap=mask(1,hunter,true),release=mask(1,{...hunter,awareness:'alert'},true);
+    hunters.push({kind:spawn.class,x,main:main.reduce((a,b)=>a+b,0),extra:extra(waiting),sprung:extra(sprung),
+      overlap:extra(overlap),release:extra(release)});
     scene.remove(mesh);
   }
   chars.dispose();
@@ -142,12 +153,13 @@ try {
   for(const h of hunters) {
     assert(h.main>0 && h.sprung>0,`Missing rig or ineffective control at ${h.x}`);
     assert.equal(h.extra,0,`Exposed a waiting hunter at ${h.x}`);
+    assert(h.release>0 && h.overlap===0,`Strike guard ineffective at ${h.x}`);
   }
   console.table(rows);
-  for(const {label,name,covered,changed} of rows) {
+  for(const {label,name,covered,changed,struck} of rows) {
     assert(covered>0,`${label} ${name} was missing`);
-    if(label==='between' && name==='canes-near') assert(changed>0);
-    else assert.equal(changed,0,`${label} ${name} changed`);
+    if(label==='between' && name==='canes-near') assert(struck>0 && struck<changed);
+    else assert.equal(changed+struck,0,`${label} ${name} changed`);
   }
 } finally {
   await browser?.close(); await server.close();
