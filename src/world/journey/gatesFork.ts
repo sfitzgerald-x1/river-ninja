@@ -5,7 +5,7 @@
 // Where the gates' road bends right, the LEFT PATH goes straight on: three gates open there, so the last one he walks through frames
 // it. It crosses the river on stepping stones and meets the far bank's own trail (farBank.ts). The RIGHT PATH is the road as it was.
 import type { Level } from '../../core/contract';
-import { box3 } from '../../core/math';
+import { box3, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TORII } from '../ascent/kit';
 import { Parts } from './kit';
@@ -20,7 +20,7 @@ export const GATES_FORK_ON = { on: true };
 export const GATES_FORK = {
   /** the left path, from the road's bend to the far bank's trail; straight on from the road's last stretch before the bend */
   left: { width: 3.2, line: [[20.6, 285], [27, 288.9], [34, 292.2], [44, 295], [58, 296], [70, 296], [75, 292.5], [80, 286.4]] as XZ[] },
-  /** THE LINK halfway: from the ronin's ground over the old stepping stones (z 346) into the red tunnel and to
+  /** THE LINK halfway: from the ronin's ground over the river's stones (z 346: `linkStones`) into the red tunnel and to
    *  its shrine, through the opening where the run on the gate tops leaves its sixth gate out (gateTops.ts) */
   link: { width: 2.6, line: [[90, 343.5], [84, 343.5], [79, 344.5], [73.4, 345.8], [64.5, 346], [57, 349.5], [50.5, 357], [46.16, 359.65], [44.3, 360.55]] as XZ[], lanterns: [7.5, 29, 41] },
   /** THE FOOTBRIDGE over the river 14 m above its fall, where the far bank's trail comes back; then up to the road, where both paths meet */
@@ -39,6 +39,12 @@ export const GATES_FORK = {
   clear: { trees: 3.4, under: 2 },
   /** (as close as the old lines' 1.5 m: at 2.4 m he dropped between two at a sprint and hung against the next) */
   stones: { z: 296, every: 1.5, r: 0.6 },
+  /** THE LINK's STONES. The terrain lays old ones there on some seeds only (seed 1: four, about 3 m apart): these fill what is missing, so
+   *  that he runs across without a jump on every seed. `r`, `top` (over the water): as the fork's others. Middle to middle: `every` is
+   *  aimed at, `most` never passed (the rule is 1.6 m; 1 cm kept for rounding), two new ones no nearer than `least`. `old`: clear of an old
+   *  stone's edge (the rule: 0.1 m). `side`: how far off the link's line a stone may stand, new or counted on. `past`: how far past the
+   *  water's edge an end stone's middle may stand. `lip`: an old stone ending this near the water's edge needs no other (he is 0.7 m wide) */
+  linkStones: { r: 0.6, top: 0.25, every: 1.4, most: 1.59, least: 1.25, old: 0.11, side: 0.8, past: 1.2, lip: 0.25 },
   /** lanterns in pairs, one on each side of a path: how far along, how far off the line */
   lanterns: { left: [7.5, 14.5, 22, 30], off: 2.6 },
   /** the road's stone paving runs this far into the left path, up to one red gate of its own: from inside the tunnel it reads as a second way in */
@@ -142,7 +148,74 @@ export function journeyGatesFork(ctx: JourneyCtx): LegStructures {
     for (const side of [-1, 1])
       Object.assign(P.solid(box3(B.x0 + R.end, top - 0.32, B.z + side * R.v - R.r, B.x1 - R.end, r3(top + R.top), B.z + side * R.v + R.r), 'wood', { tag: 'fork-rail' }), { climbable: false, slideTop: true });
   }
+  // ------------------------------------------------------------------------------------------------ the link's stones
+  // (last of the fork's solids: none of its others takes a new id)
+  /** the row from bank to bank, old stones and new, in order along the link; the new ones are built */
+  function linkStones(): Box3[] {
+    const K = F.linkStones;
+    const STEP = 0.1;
+    const at = (s: number, v: number) => { const q = along(s, link); return { x: q.x + q.ez * v, z: q.z - q.ex * v }; };
+    /** the water's surface across a stone's width at `s` m along the link (null: dry) */
+    const surface = (s: number) => {
+      const ys = [-1, -0.5, 0, 0.5, 1].flatMap((k) => { const q = at(s, k * K.r); const w = phys.waterAt(q.x, q.z); return w ? [w.surfaceY] : []; });
+      return ys.length ? Math.max(...ys) : null;
+    };
+    const length = link.slice(1).reduce((m, q, i) => m + Math.hypot(q[0] - link[i][0], q[1] - link[i][1]), 0);
+    const steps = Array.from({ length: Math.floor(length / STEP) + 1 }, (_, i) => i * STEP);
+    const water = steps.flatMap((s) => { const y = surface(s); return y === null ? [] : [{ s, y }]; });
+    if (!water.length) return [];
+    /** the first dry step on either side */
+    const [a, b] = [water[0].s - STEP, water[water.length - 1].s + STEP];
+    type Spot = { s: number; v: number; x: number; z: number; r: number; old?: Box3 };
+    const old: Spot[] = ctx.ground.solids.filter((q) => q.tag === 'stepping-stone').map((q) => {
+      const [x, z] = [(q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2];
+      let [s, v] = [0, Infinity];
+      for (const t of steps) { const p = at(t, 0); const d = Math.hypot(p.x - x, p.z - z); if (d < v) [s, v] = [t, d]; }
+      return { s, v, x, z, r: Math.max(q.box.max.x - q.box.min.x, q.box.max.z - q.box.min.z) / 2, old: q.box };
+    }).filter((q) => q.v < 3 && q.s > a - 2 && q.s < b + 2);
+    // every place a stone can stand (new ones on a 0.1 m lattice), then the cheapest row through them: few new stones, near the line, evenly
+    // apart. A gap over `most` costs more than any row without one, so it stands only where nothing fits (the test then says so)
+    const spots = old.filter((q) => q.v <= K.side);
+    const wide = Math.round(K.side / STEP);
+    for (let s = a - K.past; s <= b + K.past + 1e-6; s += STEP)
+      for (let k = -wide; k <= wide; k++) {
+        const q = at(s, k * STEP);
+        if (old.every((o) => Math.hypot(o.x - q.x, o.z - q.z) >= o.r + K.r + K.old)) spots.push({ s, v: k * STEP, ...q, r: K.r });
+      }
+    spots.sort((p, q) => p.s - q.s);
+    const own = (q: Spot) => (q.old ? 0 : 1 + 1.5 * q.v * q.v);
+    /** what it costs to end the row here, `past` m past the water's edge (+: on the bank) */
+    const end = (q: Spot, past: number) => (q.old ? (past + q.r >= -K.lip ? 0 : Infinity) : past >= -1e-6 ? 0.3 * past : Infinity);
+    const cost: number[] = [];
+    const from: number[] = [];
+    let last = -1;
+    let least = Infinity;
+    spots.forEach((q, i) => {
+      cost[i] = end(q, a - q.s) + own(q);
+      from[i] = -1;
+      for (let j = i - 1; j >= 0 && q.s - spots[j].s <= 3.6; j--) {
+        const p = spots[j];
+        // (0.7 m further along at least: the one after next can never touch this one)
+        if (q.s - p.s < 0.7) continue;
+        const d = Math.hypot(q.x - p.x, q.z - p.z);
+        if (!p.old && !q.old && d < K.least) continue;
+        const c = cost[j] + own(q) + (d <= K.most ? 0.2 * (d - K.every) ** 2 : 50 * d);
+        if (c < cost[i]) [cost[i], from[i]] = [c, j];
+      }
+      const whole = cost[i] + end(q, q.s - b);
+      if (whole < least) [least, last] = [whole, i];
+    });
+    const row: Spot[] = [];
+    for (let i = last; i >= 0; i = from[i]) row.unshift(spots[i]);
+    return row.map((q, i) => {
+      if (q.old) return box3(q.old.min.x, q.old.min.y, q.old.min.z, q.old.max.x, q.old.max.y, q.old.max.z);
+      const top = water.reduce((m, w) => (Math.abs(w.s - q.s) < Math.abs(m.s - q.s) ? w : m)).y + K.top;
+      const g = P.range(q.x - K.r, q.z - K.r, q.x + K.r, q.z + K.r);
+      return P.solid(box3(q.x - K.r, Math.min(g.min, top) - 0.4, q.z - K.r, q.x + K.r, top, q.z + K.r), 'rock', { tag: 'stepping-stone', shape: 'cylinder', key: `link-stone-${i}` }).box;
+    });
+  }
   // (none of these clears takes a zone: the far bank's slow ground is laid clear of them, farBank.ts)
   for (const c of P.out.clear) c.zones = false;
+  P.out.checks.stones.push({ name: "the link's stones", boxes: linkStones() });
   return P.out;
 }
