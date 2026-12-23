@@ -390,6 +390,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (this.reaping && (this.action === 'windup' || this.action === 'active') && this.alive() && hit.kind !== 'finisher') {
       const r = this.health.damage(hit.damage);
       if (r.killed) this.die(false, hit);
+      else if (his && r.damage > 0) this.keepAfter(ctx); // LETS GO
       return { applied: true, damage: r.damage, killed: r.killed };
     }
     return super.receiveHit(hit, ctx);
@@ -416,6 +417,23 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (this.action !== 'none' || this.aware !== 'alert' || this.dead) this.lower(ctx);
     if (this.action !== 'stagger') this.broken = false;
     if (this.action !== 'windup' && this.action !== 'active' && this.action !== 'recover') this.reaping = false;
+  }
+  /** LETS GO (bandit.ts): all he holds against this player is dropped, so that a new fight opens like the first, and his men turn
+   *  round with him. (`stats` are the bench's; `wayUp` is only the map.) */
+  protected override onLetGo(ctx: SimContext): void {
+    this.reaping = this.broken = this.opened = this.guardUp = false;
+    this.swings = LIEUTENANT.opensWithReap ? 2 : 0;
+    this.guardT = this.guardLen = 0;
+    this.guardAgain = this.yieldUntil = -Infinity;
+    this.bounced = [];
+    this.answer = 0;
+    this.siege = null;
+    this.siegeSeen = this.siegeAsk = this.wentAt = -Infinity;
+    this.upT = this.belowY = 0;
+    this.leftBelow();
+    this.stepSpot = null;
+    this.perchAsk.held = null;
+    for (const m of this.squad!.members.values()) if (m instanceof BanditActor && m !== this) m.letGoWithLeader(ctx);
   }
   private menAlive(): boolean {
     for (const m of this.squad!.members.values()) if ((m as unknown) !== this && m.alive()) return true;
