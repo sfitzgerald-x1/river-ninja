@@ -12,6 +12,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { distXZ, lerp } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { hazardAt } from '../enemies';
+import { supportOnCap } from '../shared/kinematics';
 import { FIRE } from '../shared/tuning';
 import { SORCERER } from './spells';
 
@@ -24,6 +25,7 @@ export const FLIGHT = {
   follow: 2.0, // m: a player who stands this much higher than the ground under him (a rock, a crate, up a slope) raises him by as much, so that he is as far out of a sword's reach and as well in view as from level ground; from higher up (a roof) he can be got at
   probe: 0.5, // m between probes along a way
   inside: 2.0, // m past the first open, dry point of his fighting ground: there a crossing ends
+  bank: 0.25 as number, // m: water deeper than this parts two banks. A flooded rice terrace of 0.15 m is no river: at 0.05 the strips of a rice camp shut him onto one terrace
   arch: 8.0, // m: the most a crossing is bent upward in its middle to clear what stands in its way
 } as const;
 
@@ -31,6 +33,8 @@ const inXZ = (b: Box3, x: number, z: number, g = 0): boolean => x >= b.min.x - g
 
 export class Ground {
   private readonly shut: Box3[] = [];
+  /** He walks (calm, on his feet) and does not hang: then a top nobody can stand on is closed to him, however low it is. (set by its owner) */
+  afoot = false;
   /** Per square metre: is it dry ground on the far side of water from his post? (asked once each) */
   private readonly far = new Map<number, boolean>();
   private readonly courts: { box: Box3; inside: boolean }[] = [];
@@ -63,7 +67,7 @@ export class Ground {
   }
   /** The same asked for the exact point, not for its square metre: a player at the water's edge stands on one side of it. */
   across(ctx: SimContext, x: number, z: number): boolean {
-    const deep = (px: number, pz: number) => (ctx.physics.waterAt(px, pz)?.depth ?? 0) > FIRE.waterDepth;
+    const deep = (px: number, pz: number) => (ctx.physics.waterAt(px, pz)?.depth ?? 0) > FLIGHT.bank;
     let far = false;
     if (!deep(x, z)) {
       const n = Math.ceil(Math.hypot(x - this.post.x, z - this.post.z));
@@ -105,6 +109,7 @@ export class Ground {
     const n = FLIGHT.tree;
     for (const q of ph.querySolids({ min: { x: x - n, y: t + FLIGHT.low, z: z - n }, max: { x: x + n, y: t + SORCERER.height + FLIGHT.follow + BODY_SIZE.ninja.height + 0.3, z: z + n } }))
       if (q.tag === 'trunk' || q.tag === 'cane' || inXZ(q.box, x, z, s)) return null;
+    if (this.afoot && supportOnCap(ph, x, ph.groundHeight(x, z, ph.terrainHeight(x, z) + FLIGHT.low).y, z, BODY_SIZE.ninja.radius, BODY_SIZE.ninja.height)) return null;
     return t;
   }
 

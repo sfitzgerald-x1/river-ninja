@@ -2,12 +2,12 @@
 // Empress's. Written from the contract's text (groundTell / fireZone) and the shared fire field; nothing of hers is used.
 // Where his fire may lie is decided here (`patchAllowed`), so a level author cannot make it unfair by placement alone.
 import type { Actor, Level, ProjectileLike, SimContext } from '../../core/contract';
-import { BODY_SIZE } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { distXZ, forwardFromYaw, yawOf } from '../../core/math';
+import { dist3, distXZ, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
 import { nextTellId } from '../boss/groundTells';
-import { solveShot } from '../archer';
+import { flightPath, solveShot } from '../archer';
 import { hazardAt } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken, type EnemyDeps } from '../shared/enemy';
@@ -50,7 +50,7 @@ export const SORCERER = {
   // --- spells ---
   fan: { bolts: 3, spreadDeg: 40, ahead: false as boolean, speed: 14, gravity: 9, radius: 0.25, life: 2.6, damage: 1, low: 0.4 }, // low: m under the chest it is aimed (the bolts come down steeply, so one a little long still meets the body). The middle bolt goes where the player's SEEN speed and turning take him: holding one course is hit, turning, stopping or rolling is not. (The archers' half share of the speed fell behind a runner: 1 heart lost to 7 fans)
   ring: { outer: 2.0, closeTime: 0.5, thickness: 0.8, damage: 1, knockback: 2 }, // 2.0 m (the Lead's ruling): from its centre, 0.35 s after the mark, moving or rolling straight out gets clear; sneaking out is not promised (he has been seen)
-  patch: { radius: 0.75, burn: 2.5, grace: 0.5, hurtHeight: 0.6 },
+  patch: { radius: 0.75, burn: 2.5, grace: 0.5, hurtHeight: 0.6, astray: 0.4 }, // astray: m: a bolt that comes down farther than this from where it was to land lights nothing
   // --- fairness ---
   shotSpacing: 0.8, // s between his fire's arrival and a squad-mate's shot (the squad's shot book)
   turnTail: 2.0, // s after a cast that he still holds his archer's turn
@@ -186,12 +186,45 @@ export interface Ring {
   hit: Set<number>;
 }
 type Bolt = ProjectileLike & { cut?(): void; isStuck?(): boolean };
+/** A place he has announced one of his bolts will set alight ('fireDisc'), until it is lit or called off. */
+interface Spot {
+  tellId: number;
+  /** the middle of the burning ground, as announced */
+  centre: Vec3;
+  /** where the bolt itself was to come down (the foot of a wall burns when its face is hit) */
+  lands: Vec3;
+  /** sim time of its landing */
+  due: number;
+  /** its bolt met a body on the way: the ground burns all the same, when it is due */
+  met: boolean;
+}
+/** Sim times are sums of steps: two that are this near (s) are the same step. */
+const SAME = 1e-6;
+
+/** Where a bolt thrown from `from` with `vel` comes down if nobody is in its way, and how many s later; null: nowhere in its life.
+ *  Its real path, step by step (flightPath), against terrain and solids. It flies in the very step it leaves him, so the first
+ *  stretch of it is flown 0 s after the throw. */
+function landing(ctx: SimContext, from: Vec3, vel: Vec3): { at: Vec3; after: number } | null {
+  const path = flightPath(from, vel, BOLT.life, BOLT);
+  for (let i = 1; i < path.length; i++) {
+    const h = ctx.physics.raycast(path[i - 1], path[i]);
+    if (h) return { at: { ...h.point }, after: (i - 1) * FIXED_DT };
+  }
+  return null;
+}
+/** The ground a bolt that came down at `at` would set alight, or null when it hit something high above the ground. */
+function floorAt(ctx: SimContext, at: Vec3): Vec3 | null {
+  const y = ctx.physics.groundHeight(at.x, at.z, at.y + 0.5).y;
+  return Math.abs(at.y - y) <= 1 ? { x: at.x, y, z: at.z } : null;
+}
 const RING_RAYS = 48;
 
 /** One sorcerer's fire: what is warned, in the air, closing or burning. He owns it; it outlives a cast, never him. */
 export class Fire {
   ring: Ring | null = null;
   private readonly bolts = new Map<number, Bolt>();
+  /** what his bolts have announced and not yet settled, by the bolt's id */
+  private readonly spots = new Map<number, Spot>();
   private readonly patches = new Set<number>();
 
   constructor(private readonly ownerId: number) {}
@@ -203,7 +236,7 @@ export class Fire {
   }
   /** Anything of his that can still act on the world (he does not sleep while it can). */
   live(): boolean {
-    return this.inAir() || this.patches.size > 0;
+    return this.inAir() || this.spots.size > 0 || this.patches.size > 0;
   }
 
   // ---- the fan
@@ -224,8 +257,8 @@ export class Fire {
     const t = solveShot(from, chest, BOLT).flight;
     return SORCERER.close ? Math.max(t, CLOSE.flight) : t;
   }
-  /** `glide`: m he himself will still be carried away from the player after they leave him. */
-  castFan(ctx: SimContext, from: Vec3, chest: Vec3, going: Vec3, turn: number, deps: EnemyDeps, glide = 0): Bolt[] {
+  /** `glide`: m he himself will still be carried away from the player after they leave him; `hangs`: the place where he then hangs still. */
+  castFan(ctx: SimContext, from: Vec3, chest: Vec3, going: Vec3, turn: number, deps: EnemyDeps, glide: number, hangs: Vec3): Bolt[] {
     const F = SORCERER.fan;
     const aim = { x: chest.x, y: chest.y - F.low, z: chest.z };
     let shot = solveShot(from, aim, BOLT);
@@ -256,12 +289,13 @@ export class Fire {
     const out: Bolt[] = [];
     for (let i = 0; i < F.bolts; i++) {
       const f = forwardFromYaw(mid + deg(F.spreadDeg) * (i / (F.bolts - 1) - 0.5));
+      const vel = { x: f.x * flat * speed, y: up * speed, z: f.z * flat * speed };
       const b = throwShuriken(ctx, deps.shuriken, {
         kind: 'fireBolt',
         ownerId: this.ownerId,
         faction: 'enemy',
         pos: { ...from },
-        vel: { x: f.x * flat * speed, y: up * speed, z: f.z * flat * speed },
+        vel,
         damage: F.damage,
         hitKind: 'enemyFire',
         radius: F.radius,
@@ -270,19 +304,77 @@ export class Fire {
         life: F.life,
       }) as Bolt;
       this.bolts.set(b.id, b);
+      this.announce(ctx, b.id, from, vel, hangs);
       out.push(b);
     }
     return out;
   }
-  /** A projectile came to rest: one of his bolts that met the floor leaves burning ground there (never one that met a body). */
+
+  // ---- where the fan will burn. (The user: a small flame means it will burn right there, no flame means it is safe)
+  /** As a bolt leaves him: if the ground where it will come down takes his fire, that place is announced. If not, nothing is,
+   *  and the bolt lights nothing. */
+  private announce(ctx: SimContext, bolt: number, from: Vec3, vel: Vec3, hangs: Vec3): void {
+    const P = SORCERER.patch;
+    const l = landing(ctx, from, vel);
+    const floor = l && floorAt(ctx, l.at);
+    if (!l || !floor || !this.mayBurn(floor, hangs)) return;
+    const centre = patchAllowed(ctx, floor);
+    if (!centre) return;
+    const tellId = nextTellId(ctx, this.ownerId);
+    this.spots.set(bolt, { tellId, centre, lands: l.at, due: ctx.time + l.after, met: false });
+    ctx.events.emit('groundTell', {
+      ownerId: this.ownerId,
+      kind: 'fireDisc',
+      a: { ...centre },
+      radius: P.radius,
+      duration: l.after,
+      dangerStart: l.after,
+      hurtHeight: P.hurtHeight,
+      startTime: ctx.time,
+      tellId,
+      litEvent: true,
+    });
+  }
+  /** The announced place of `bolt` burns now: lit, its patch, ended, in one step.
+   *  Called off if the ground refuses the fire by now, or he hangs too near. */
+  private lightSpot(ctx: SimContext, bolt: number): void {
+    const s = this.spots.get(bolt);
+    if (!s) return;
+    if (!this.mayBurn(s.centre) || !patchAllowed(ctx, s.centre)) return this.callOff(ctx, bolt);
+    this.spots.delete(bolt);
+    const tell = { ownerId: this.ownerId, tellId: s.tellId };
+    ctx.events.emit('groundTellLit', { ...tell });
+    this.burn(ctx, s.centre);
+    ctx.events.emit('groundTellEnd', { ...tell });
+  }
+  /** The announced place of `bolt`, if it has one, will not burn. */
+  private callOff(ctx: SimContext, bolt: number): void {
+    const s = this.spots.get(bolt);
+    if (!s) return;
+    this.spots.delete(bolt);
+    ctx.events.emit('groundTellCancel', { ownerId: this.ownerId, tellId: s.tellId });
+  }
+  /** Bolts that are gone without having come down (cut, or their life spent) light nothing;
+   *  those that met a body light their place when it is due. */
+  private stepSpots(ctx: SimContext): void {
+    for (const [id, b] of [...this.bolts]) {
+      if (b.alive()) continue;
+      this.bolts.delete(id);
+      this.callOff(ctx, id);
+    }
+    for (const [id, s] of [...this.spots]) if (s.met && ctx.time >= s.due - SAME) this.lightSpot(ctx, id);
+  }
+  /** A projectile came to rest: one of his bolts lights the place it announced, and no other. */
   onImpact(ctx: SimContext, id: number, at: Vec3, onEntity: boolean): void {
     const b = this.bolts.get(id);
     if (!b) return;
     this.bolts.delete(id);
     b.cut?.(); // (a flame does not stay stuck in the ground like an arrow)
-    if (onEntity) return;
-    const y = ctx.physics.groundHeight(at.x, at.z, at.y + 0.5).y;
-    if (Math.abs(at.y - y) <= 1) this.ignite(ctx, { x: at.x, y, z: at.z });
+    const s = this.spots.get(id);
+    if (!s) return;
+    if (onEntity && ctx.time < s.due - SAME) s.met = true; // (it would still be in the air: stepSpots lights the place in time)
+    else if (onEntity || dist3(at, s.lands) <= SORCERER.patch.astray) this.lightSpot(ctx, id);
+    else this.callOff(ctx, id);
   }
 
   // ---- the ring
@@ -352,13 +444,15 @@ export class Fire {
   // ---- burning ground
   /** (set by his owner) holds a burn tick back while a squad-mate's blow is about to land */
   admit: (ctx: SimContext, victim: Actor) => boolean = () => true;
-  /** (set by his owner) may the ground at `at` burn, as he hangs now? */
-  mayBurn: (at: Vec3) => boolean = () => true;
+  /** (set by his owner) may the ground at `at` burn while he hangs at `hangs` (absent: where he is now)? */
+  mayBurn: (at: Vec3, hangs?: Vec3) => boolean = () => true;
+  /** The middle of a closed ring: the ring itself announced that place. */
   private ignite(ctx: SimContext, at: Vec3): void {
+    const g = this.mayBurn(at) ? patchAllowed(ctx, at) : null;
+    if (g) this.burn(ctx, g);
+  }
+  private burn(ctx: SimContext, g: Vec3): void {
     const P = SORCERER.patch;
-    if (!this.mayBurn(at)) return;
-    const g = patchAllowed(ctx, at);
-    if (!g) return;
     const id = fireField(ctx.physics).ignite(ctx, { ownerId: this.ownerId, faction: 'enemy', pos: g, radius: P.radius, duration: P.burn, hitKind: 'enemyFire', grace: P.grace, hurtHeight: P.hurtHeight, wallBlocks: true, admit: (c, v) => this.admit(c, v) });
     if (id !== null) this.patches.add(id);
   }
@@ -368,18 +462,20 @@ export class Fire {
 
   /** Every step, alive or dead: the ring closes, the ground burns. */
   update(ctx: SimContext): void {
-    for (const [id, b] of this.bolts) if (!b.alive()) this.bolts.delete(id);
+    this.stepSpots(ctx);
     this.stepRing(ctx);
     if (this.patches.size) fireField(ctx.physics).update(ctx);
   }
-  cutBolts(): void {
+  /** His bolts are taken out of the air, and with them everything they announced. */
+  cutBolts(ctx: SimContext): void {
     for (const b of this.bolts.values()) if (b.alive()) b.cut?.();
     this.bolts.clear();
+    for (const id of [...this.spots.keys()]) this.callOff(ctx, id);
   }
   /** Everything of his out at once (he is removed, or the player fell). */
   clear(ctx: SimContext): void {
     this.dropRing(ctx);
-    this.cutBolts();
+    this.cutBolts(ctx);
     for (const id of [...this.patches]) fireField(ctx.physics).quench(ctx, id);
     this.patches.clear();
   }

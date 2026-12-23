@@ -56,7 +56,7 @@ export const sorcererBot =
   (rng) => {
     const T = TIERS[tier];
     const melee = (tier === 'skilled' ? skilledBot : decentBot)(hintFor())(rng);
-    let ring: { at: Vec3; from: number; until: number } | null = null;
+    let ring: { tell: number; at: Vec3; from: number; until: number } | null = null;
     let fan: { from: number; until: number; side: 1 | -1; rolled: boolean } | null = null;
     const zones = new Map<number, { pos: Vec3; r: number; from: number }>();
     let throwAt = -1;
@@ -70,8 +70,10 @@ export const sorcererBot =
         const p = e.p as Record<string, never>;
         if (e.type === 'groundTell' && p.kind === 'fireRing') {
           const r = T.tell(rng);
-          ring = r.miss ? null : { at: p.a, from: e.time + r.react, until: e.time + (p.duration as number) };
-        } else if (e.type === 'groundTellCancel') ring = null;
+          ring = r.miss ? null : { tell: p.tellId, at: p.a, from: e.time + r.react, until: e.time + (p.duration as number) };
+        } else if (e.type === 'groundTellCancel') {
+          if (ring?.tell === p.tellId) ring = null; // (not when a bolt's landing place is called off)
+        }
         else if (e.type === 'throw' && p.kind === 'fireBolt' && (!fan || e.time > fan.until)) {
           const r = T.tell(rng);
           fan = { from: o.react !== undefined ? e.time + o.react : r.miss ? Infinity : e.time + r.react, until: e.time + 1.5, side: rng.next() < 0.5 ? 1 : -1, rolled: false };

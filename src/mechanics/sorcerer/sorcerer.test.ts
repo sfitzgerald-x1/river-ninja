@@ -228,14 +228,13 @@ describe('flight', () => {
     expect(over).toBe(0);
   });
 
-  it('two of him keep apart; one alone flies exactly as he would without that rule', () => {
-    asBefore();
-    const S = SORCERER as { apart: number };
+  it('two of him keep apart, in the way he moves now and in the way he moved before; one alone flies exactly as he would without that rule', () => {
+    const S = SORCERER as { apart: number; close: boolean };
     const was = S.apart;
-    const fly = (apart: number, many: number) => {
+    const fly = (apart: number, many: number, from: number) => {
       S.apart = apart;
       try {
-        const w = arena(Array.from({ length: many }, (_, i) => spawn(301 + i, at(i, 0, 0))), at(0, 0, -14), { maxHp: 500 });
+        const w = arena(Array.from({ length: many }, (_, i) => spawn(301 + i, at(i, 0, 0))), at(-14 * Math.sin(from), 0, -14 * Math.cos(from)), { yaw: from, maxHp: 500 });
         w.step();
         w.alertAll();
         const track: number[] = [];
@@ -251,10 +250,19 @@ describe('flight', () => {
         S.apart = was;
       }
     };
-    expect(fly(8, 1).track).toEqual(fly(0, 1).track);
-    const [off, on] = [fly(0, 2).near, fly(8, 2).near];
-    console.log(`[sorcerer] two of him, posted 1 m from each other: within 3 m ${(100 * off).toFixed(0)} % of 30 s without the rule, ${(100 * on).toFixed(0)} % with it`);
-    expect(on).toBeLessThan(0.15);
+    // (one fight of 30 s says little: twelve, the player coming from another side each time)
+    const sides = Array.from({ length: 12 }, (_, k) => (k * Math.PI) / 6);
+    const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+    for (const close of [true, false]) {
+      if (!close) asBefore();
+      expect(S.close).toBe(close);
+      for (const a of sides.slice(0, 3)) expect(fly(8, 1, a).track).toEqual(fly(0, 1, a).track);
+      const [off, on] = [0, 8].map((apart) => sides.map((a) => fly(apart, 2, a).near));
+      console.log(`[sorcerer] two of him, posted 1 m from each other, ${close ? 'as he moves now' : 'as he moved before'}, 12 fights of 30 s: within 3 m `
+        + `${(100 * mean(off)).toFixed(1)} % of the time without the rule, ${(100 * mean(on)).toFixed(1)} % with it (worst fight ${(100 * Math.max(...on)).toFixed(0)} %)`);
+      expect(mean(on)).toBeLessThan(0.15);
+      expect(mean(on)).toBeLessThan(mean(off));
+    }
   });
 
   // THE LEAD'S QUESTION: how much open ground does he need? A round clearing walled by dense growth, a player who runs at him
