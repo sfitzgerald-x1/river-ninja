@@ -57,7 +57,8 @@ function survey(level: Level) {
       const x = p.x + Math.round(Math.sin((d * Math.PI) / 4)) * S, z = p.z + Math.round(Math.cos((d * Math.PI) / 4)) * S;
       if (!inside(x, z) || got.has(key(x, z))) continue;
       const q = { x, y: rest(x, z, p.y + MOVE.stepHeight + 0.02), z };
-      if (!Number.isFinite(q.y) || !free(q)) continue;
+      // (groundHeight limits stones by height, never the terrain: a sheer face is no step up)
+      if (!Number.isFinite(q.y) || q.y > p.y + MOVE.stepHeight + 0.02 || !free(q)) continue;
       if (!knight.supported(ctx, p, x, z)) {
         if (p.y - q.y > 0.05) refused.push({ from: p, to: q });
         continue;
@@ -74,7 +75,7 @@ function survey(level: Level) {
     const x = he.x + i * S, z = he.z + k * S;
     if (!inside(x, z)) continue;
     const y = ph.terrain.height(x, z), p = { x, y: rest(x, z, y + MOVE.stepHeight), z };
-    if (!Number.isFinite(p.y) || !free(p)) continue;
+    if (!Number.isFinite(p.y) || p.y > y + MOVE.stepHeight + 0.02 || !free(p)) continue; // (his edge over a sheer face: nobody stands there)
     places++;
     if (!got.has(`${i},${k}`)) missed.push(p);
   }
