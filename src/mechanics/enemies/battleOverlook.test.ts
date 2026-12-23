@@ -9,7 +9,7 @@ import { BANDIT_AI } from '../bandit/bandit';
 import { BERSERKER_AI } from '../berserker/tuning';
 import { PHANTOM_AI } from '../phantom/phantom';
 import { battleProblems, battleWarnings } from '../shared/battle';
-import { FOLLOWS, OUTSIDERS, QUIET_PLACES, WATCH_POST } from '../shared/battleOverlook';
+import { FOLLOWS, OUTSIDERS, overlooking, QUIET_PLACES, WATCH_POST } from '../shared/battleOverlook';
 import { ARCHER, HEAVY, NINJA } from '../shared/tuning';
 import { SORCERER } from '../sorcerer/spells';
 
@@ -21,7 +21,10 @@ const level = (cls: NinjaClass, pos: Vec3, extra: Partial<EnemySpawn> = {}, soli
   return l;
 };
 const WALL = [solid(box3(-60, 0, -3, 60, 8, -2))];
-const refused = (l: Level) => battleProblems(l).filter((p) => p.includes('7901'));
+/** What the level check itself says of him. */
+const problems = (l: Level) => battleProblems(l).filter((p) => p.includes('7901'));
+/** Does he see a player on the ground? Asked with only the reds keeping to an edge, whichever classes have learnt their part by now (BATTLE_READY grows: the sorcerer with #671). */
+const refused = (l: Level) => overlooking(l, l.battles![0].groupId, l.battles![0].ground!, (e) => e.class ?? 'blade', (cls) => cls === 'blade').filter((o) => o.how === 'sees' && o.spawn.id === 7901);
 
 it('the numbers are the classes\' own', () => {
   expect(OUTSIDERS.heavy).toEqual({ reach: HEAVY.visionRangeAlert, leash: HEAVY.guardLeash, eye: HEAVY.height - 0.15 });
@@ -36,6 +39,11 @@ it('the numbers are the classes\' own', () => {
 });
 
 describe('refused: he sees a player on the ground', () => {
+  it('the level check says so by name, of a class without a part in battles only', () => {
+    // GUARDS battleProblems(): the lines of `outsiders`, and BATTLE_READY asked there
+    expect(problems(level('archer', at(0, 0, -40), { watch: [at(0, 0, 0)] }))).toHaveLength(1);
+    for (const cls of ['blade', 'sorcerer'] as const) expect(problems(level(cls, at(0, 0, -15))), cls).toEqual([]);
+  });
   it('from his post, within his reach; not beyond it, not through a wall, not a red, who keeps to the edge', () => {
     const watch = { watch: [at(0, 0, 0)] };
     expect(refused(level('archer', at(0, 0, -40), watch))).toHaveLength(1);

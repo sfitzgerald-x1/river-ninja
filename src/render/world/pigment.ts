@@ -108,15 +108,20 @@ export function snowLip(field:T.Texture,b:Backdrop) {
       #include <fog_pars_vertex>
       ${shadowVertex}
       attribute float rise;
+      attribute vec4 coarse;
       varying float lip;
       varying vec3 p,n;
       void main() {
-        p=position;
-        n=normal;
-        // Fade the physical lip into its baked shadow before its sector leaves.
-        float fade=smoothstep(11.,15.,distance(p.xz,cameraPosition.xz));
-        lip=rise-(max(0.,rise)+.08)*fade;
-        p.y+=lip-rise;
+        float range=distance(coarse.xz,cameraPosition.xz);
+        float lod=smoothstep(25.,45.,range);
+        p=mix(position,coarse.xyz,lod);
+        n=mix(normal,vec3(0.,1.,0.),lod);
+        lip=mix(rise,coarse.w,lod);
+        // Round off the spiky crumbs first; keep the shoulder continuous.
+        float sink=.85*max(lip-.077,0.)*smoothstep(12.,23.,range);
+        sink+=max(lip-sink,0.)*smoothstep(35.,80.,range)+.08*smoothstep(64.,80.,range);
+        lip-=sink;
+        p.y-=sink;
         ${cast}
         vec4 mvPosition=modelViewMatrix*vec4(p,1.);
         gl_Position=projectionMatrix*mvPosition;

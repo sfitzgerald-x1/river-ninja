@@ -2,7 +2,7 @@ import * as T from 'three';
 import { expect, it, vi } from 'vitest';
 import type { LevelPath } from '../../core/contract';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
-import { furrow, forestWay, nearby } from './furrow';
+import { furrow, forestWay } from './furrow';
 import { snowBanks } from './snowBanks';
 import { trodden } from './trodden';
 import { WalkingPaths } from './paths';
@@ -16,8 +16,7 @@ function route(main=false) {
 }
 function draw(ways:LevelPath[]) {
   const map=trodden(ways,ways.map(w=>w.id),bounds);
-  const {geometry:banks,sectors,all}=furrow(ways,map,bounds,level)!;
-  nearby(banks,sectors,all)(0,0);
+  const {geometry:banks}=furrow(ways,map,bounds,level)!;
   return {map,banks};
 }
 
@@ -179,21 +178,19 @@ it('leaves a half-filled trace which vanishes before the last point',()=>{
   geometry.dispose();map.dispose();
 });
 
-it('reuses one nearby index buffer and avoids uploads on an unchanged set',async()=>{
-  const ways=route(),map=trodden(ways,ways.map(w=>w.id),bounds);
-  const {geometry,select,ready}=snowBanks(ways,map,bounds,level.data,{x:.12,y:.34,z:.93},{});
-  await ready;
-  const index=geometry.index!;
-  select(0,-17);
-  const version=index.version;
-  expect(geometry.drawRange.count).toBeGreaterThan(0);
-  expect(geometry.drawRange.count).toBeLessThan(index.count);
-  select(.1,-17);
-  expect(index.version).toBe(version);
-  select(0,17);
-  expect(index.version).toBeGreaterThan(version);
-  expect(geometry.index).toBe(index);
-  select(100,200);
-  expect(geometry.drawRange.count).toBe(0);
-  geometry.dispose();map.dispose();
+it('draws every bank through 60 m even when the trails exceed the old 40k buffer',async()=>{
+  const ways=Array.from({length:6},(_,i)=>({...route()[0],points:[0,80].map(z=>({x:i*3,y:0,z}))}));
+  const area=new T.Box2(new T.Vector2(-2,-2),new T.Vector2(17,82));
+  const map=trodden(ways,ways.map(w=>w.id),area);
+  const banks=snowBanks(ways,map,area,terrainFromFn(-2,-2,1,20,85,()=>64),{x:1,y:1,z:0},{});
+  await banks.ready;
+  const {index,drawRange,attributes:{position,coarse}}=banks.geometry;
+  const seen=new Set(index!.array.subarray(0,drawRange.count));
+  expect(seen.size).toBe(position.count);
+  expect(index!.count/3).toBeGreaterThan(40000);
+  expect(index!.usage).toBe(T.StaticDrawUsage);
+  const far=new Set<number>();
+  for(const i of seen) if(coarse.getW(i)>.02 && Math.abs(coarse.getZ(i)-60)<.5) far.add(Math.round(coarse.getX(i)/3));
+  expect(far.size).toBe(ways.length);
+  banks.geometry.dispose();map.dispose();
 });
