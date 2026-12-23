@@ -29,7 +29,7 @@ import { Health, isThrownHit, type HitResultEx, type MechanicsHitInfo } from '..
 import type { EnemyDeps } from '../shared/enemy';
 import { facingWedge, type Wedge } from '../shared/hitbox';
 import { yawToward } from '../shared/targeting';
-import { BANDIT } from '../shared/tuning';
+import { BANDIT, MOVE } from '../shared/tuning';
 import { GRID, GroundPlanner, isPartial, PENDING } from './groundPath';
 import { BANDIT_AI, BanditActor, LEADER_OF_SQUAD, R, type SquadLeader } from './bandit';
 
@@ -77,6 +77,9 @@ export const LIEUTENANT = {
     near: 7, // m, at least (nearer, a few steps sideways up there open the line past him)…
     far: 12, // …and at most
     lost: 4, // s without a sight of him: over
+    stepNear: 3.5, // m: he stands this close below him…
+    stepWait: 1.5, // …this long in vain: out of reach, though less than BANDIT_AI.overhead up
+    stepKeep: 3, // m round that place in which it stays so: up there again, the guard is up at once
     hop: 1.5, // s up there without standing (a jump is no perch, a wall he hangs on is)
   },
   // the order of his attacks (the lead's choice from lieutenant.measure.test.ts's rows)
@@ -117,6 +120,12 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   private siegeSeen = -Infinity;
   private siegeAsk = -Infinity;
   private upT = 0;
+  /** s he has stood close below a player too high for his swing. */
+  private belowT = 0;
+  private belowY = 0;
+  /** Where he stood below a player in vain: the player's place, and his own height. His legs' word counts there, not the grid's
+   *  (its cells are 1.5 m: a steep bank of 1.2 m looks like two easy steps to it). */
+  private stepSpot: { at: Vec3; y: number } | null = null;
   private wayUp: GroundPlanner | null = null;
   /** Seconds left in which he answers his broken guard. They run from the end of his stagger (or fall), whatever the player does. */
   private answer = 0;
@@ -164,6 +173,22 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     return false;
   }
   private ask: { at: Vec3; me: Vec3 } | null = null;
+  /** Walking on to where he halts to fight, does he come within his swing's height of `at`? (On a hill of 30 degrees he does; on
+   *  a hillside of 45 he halts 1.4 m off with the player still too high, and at the foot of a steeper bank he does not get there.) */
+  private walksInto(ctx: SimContext, at: Readonly<Vec3>): boolean {
+    const l = distXZ(this.pos, at);
+    const far = l - BANDIT_AI.engageDistance;
+    if (far <= 0) return false;
+    const n = Math.ceil(far / 0.25);
+    let y = this.pos.y;
+    for (let i = 1; i <= n; i++) {
+      const k = (far * i) / n / l;
+      const g = ctx.physics.groundHeight(this.pos.x + (at.x - this.pos.x) * k, this.pos.z + (at.z - this.pos.z) * k, y + MOVE.stepHeight + 0.05).y;
+      if (g - y > MOVE.stepHeight) return false; // (steeper than his legs go, over a quarter of a metre)
+      y = g;
+    }
+    return at.y - y <= BANDIT_AI.swingDy;
+  }
   /** The perch: begins once the player STANDS out of reach with no way up to him; ends when he has landed within reach, a way
    *  up is found, or he is lost. */
   private watchPerch(ctx: SimContext, t: { actor: Actor; at: Vec3 } | null): void {
@@ -172,7 +197,22 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       if (this.siege && ctx.time - this.siegeSeen > LIEUTENANT.perch.lost) this.siege = null;
       return;
     }
-    const up = t.at.y - this.pos.y > BANDIT_AI.overhead;
+    const dy = t.at.y - this.pos.y;
+    // A STEP UP, too high for his swing and not yet a perch: the same, once he has stood below him in vain for a moment (a block
+    // of that height he jumps onto; a steep bank he does not)
+    if (this.grounded) {
+      const below = dy > BANDIT_AI.swingDy && distXZ(this.pos, t.at) <= LIEUTENANT.perch.stepNear;
+      // (one who gains height is on his way up: the wait starts over)
+      if (!below || this.belowT === 0 || this.pos.y - this.belowY > 0.3) {
+        this.belowT = 0;
+        this.belowY = this.pos.y;
+      }
+      if (below) this.belowT += ctx.dt;
+      if (this.belowT >= LIEUTENANT.perch.stepWait) this.stepSpot = { at: { ...t.at }, y: this.belowY };
+    }
+    const S = this.stepSpot;
+    const stepUp = !!S && distXZ(S.at, t.at) <= LIEUTENANT.perch.stepKeep && t.at.y - S.y > BANDIT_AI.swingDy && dy > 0;
+    const up = dy > BANDIT_AI.overhead || stepUp;
     this.upT = up ? this.upT + ctx.dt : 0;
     if (!up && !this.siege) return;
     const stands = t.actor.view().grounded;
@@ -180,15 +220,15 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       this.siegeSeen = ctx.time;
       this.siege = { ...t.at };
       if (!up && stands) this.siege = null;
-      else if (up && stands && ctx.time >= this.siegeAsk) {
+      else if (up && !stepUp && stands && ctx.time >= this.siegeAsk) {
         const none = this.noWayTo(ctx, t.at);
         if (none !== null) this.siegeAsk = ctx.time + 2;
         if (none === false) this.siege = null;
       }
       return;
     }
-    if ((!stands && this.upT < LIEUTENANT.perch.hop) || ctx.time < this.siegeAsk) return;
-    const none = this.noWayTo(ctx, t.at);
+    if ((!stands && this.upT < LIEUTENANT.perch.hop) || (!stepUp && ctx.time < this.siegeAsk)) return;
+    const none = stepUp || this.noWayTo(ctx, t.at);
     if (none === null) return;
     this.siegeAsk = ctx.time + 1;
     if (!none) return;
@@ -209,6 +249,11 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     const d = distXZ(this.pos, at);
     const back = clamp((at.y - this.pos.y + 0.2) / S.slope, S.near, S.far);
     const l = Math.max(d, 1e-3);
+    // (a step up: he holds his place until the player has stayed there a while. Falling back at every hop would cost him his swings)
+    if (this.upT < S.stepWait && at.y - this.pos.y <= BANDIT_AI.overhead) {
+      this.wantYaw = yawToward(this.pos, at);
+      return;
+    }
     if (d < back - 0.3) this.moveTo(ctx, { x: this.pos.x + ((this.pos.x - at.x) / l) * 2, y: this.pos.y, z: this.pos.z + ((this.pos.z - at.z) / l) * 2 }, d < back - 1.5 ? LIEUTENANT.perch.hurry : BANDIT.walkSpeed, 0.2);
     else if (d > back + 4) this.moveTo(ctx, { x: at.x, y: this.pos.y, z: at.z }, LIEUTENANT.guard.walkIn, back);
     this.wantYaw = yawToward(this.pos, at);
@@ -221,6 +266,9 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   override receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     const p = ctx.player;
     const his = !!p && hit.attackerId === p.id;
+    // (he stands below a player his swing cannot reach, and is hit from up there: no more waiting whether he can climb it. Told by
+    // the hit itself: a player who hops up, throws and drops is gone by the next step, and is met by the guard the next time)
+    if (his && this.grounded && p.view().grounded && p.pos.y - this.pos.y > BANDIT_AI.swingDy && distXZ(this.pos, p.pos) <= LIEUTENANT.perch.stepNear && !this.walksInto(ctx, p.pos)) this.stepSpot = { at: { ...p.pos }, y: this.pos.y };
     if (his && this.guardLevel() === 'deflect' && this.inFront(p.pos) && hit.kind !== 'assassination' && (hit.kind !== 'fire' || breaksGuard(hit))) {
       if (!breaksGuard(hit) || (this.siege && hit.kind === 'fire')) {
         this.squad?.wake();
