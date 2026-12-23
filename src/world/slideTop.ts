@@ -112,6 +112,15 @@ export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, le
     why: 'the user wants a very large tree at every heart battle; solid to y 12 (the shelf behind: World Terrain); from its middle he is clear of the top after 1.6 to 1.8 m, inside the 2 m the game looks (World Construction, dc8df53e)',
     is: (s) => s.tag === 'trunk' && s.shape === 'cylinder' && [s.box.min.x + 54.35, s.box.max.x + 51.65, s.box.min.z + 135.35, s.box.max.z + 132.65, s.box.max.y - 12].every((d) => Math.abs(d) < 1e-3),
   },
+  {
+    name: "the round boulder by the bandit lieutenant's camp, seed 1",
+    why: "main's own stone, 1.71 m across; the sakura maze makes its top shed him, so that nobody throws at the camp from up there; a round top that size still sheds him from everywhere (World Construction, b9f21c1d). Bound to this one stone: another in such a place is reported, and looked at first",
+    is: (s) => {
+      const { min, max } = s.box, near = (v: number, at: number, by: number) => Math.abs(v - at) <= by;
+      return s.tag === 'rock' && s.shape === 'cylinder' && s.slideTop === true && s.climbable === false
+        && near((min.x + max.x) / 2, 58.622, 0.05) && near((min.z + max.z) / 2, -156.21, 0.05) && near(max.x - min.x, 1.706, 0.01) && near(max.z - min.z, 1.707, 0.01);
+    },
+  },
 ];
 
 const planWidth = (s: Solid): number => Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
