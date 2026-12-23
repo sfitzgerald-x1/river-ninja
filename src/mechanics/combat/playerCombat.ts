@@ -1663,8 +1663,20 @@ export class PlayerCombat implements PlayerCombatModule {
     if (!canStartAttack(motor)) return;
     // HEAVY / LAUNCHER (plan §11.10): the heavy button on the ground. In the air it does nothing in V1 (the drop above
     // takes it when its conditions hold).
-    if (this.heavyBuffer > 0 && !(motor.grounded || motor.mode === 'swim')) this.heavyBuffer = 0;
-    if (this.heavyBuffer > 0) {
+    const airborne = !(motor.grounded || motor.mode === 'swim');
+    if (this.heavyBuffer > 0 && airborne) {
+      // (after a stalled dive no second one can start in this airtime: the press is an air swing, as the light one is)
+      if (!this.dropSpent) this.heavyBuffer = 0;
+      else if (!a) {
+        this.heavyBuffer = 0;
+        if (this.airSwipes < COMBAT.airSwipe.perAirtime) {
+          this.startSwipe(hctx, self, motor, this.airSwipes, true);
+          this.airSwipes++;
+          return;
+        }
+      }
+    }
+    if (this.heavyBuffer > 0 && !airborne) {
       const H = STROKES.heavy;
       // the heavy executes with ITS press's look and stick (B1): its own local context
       if (!a) {

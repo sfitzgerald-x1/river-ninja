@@ -8,7 +8,7 @@ import { createPlayer } from '../player';
 import { poiseOf } from '../shared/damage';
 import type { PlayerOptions } from '../shared/player';
 import { TrainingDummy } from '../shared/testing/stubs';
-import { DROP } from '../shared/tuning';
+import { COMBAT, DROP } from '../shared/tuning';
 import { terrainFromFn } from '../../core/terrain';
 import { buildJourney } from '../../world/ascent/journey';
 import { DROP_ANIM, dropNumbers, LAND_GRAZE } from './drop';
@@ -539,28 +539,30 @@ describe('drop attack — B1 / B2: what it can land on', () => {
 
   it('MASHING attack beside a cliff never holds him there: one dive an airtime once it stalled, ≤ 0.5 s within 5 cm', () => {
     let stalls = 0;
-    for (const deg of [80, 83, 86, 88]) for (const every of [3, 6, 10]) {
+    for (const deg of [80, 83, 86, 88]) for (const every of [3, 6, 10]) for (const buttons of [['attack'], ['heavy'], ['heavy', 'attack']] as Action[][]) {
+      const name = `${deg}°, ${buttons.join(' / ')} every ${every} steps`;
       const w = besideCliff(deg, 9);
       let at = { ...w.p.pos };
       let still = 0;
       let longest = 0;
       let landed = false;
       for (let k = 0; k < 900 && !landed; k++) {
-        w.step(w.input([], k % every === 0 ? ['attack'] : []));
+        w.step(w.input([], k % every === 0 ? [buttons[(k / every) % buttons.length]] : []));
         if (endedInAir(w)) stalls++;
         const q = w.p.pos;
         if (Math.hypot(q.x - at.x, q.y - at.y, q.z - at.z) > 0.05) [at, still] = [{ ...q }, 0];
         else longest = Math.max(longest, ++still);
         landed = w.m.grounded;
       }
-      expect(landed, `${deg}°, every ${every} steps`).toBe(true);
-      expect(longest, `${deg}°, every ${every} steps`).toBeLessThanOrEqual(stepAt(0.5));
-      expect(starts(w), `${deg}°, every ${every} steps`).toHaveLength(1);
+      expect(landed, name).toBe(true);
+      expect(longest, name).toBeLessThanOrEqual(stepAt(0.5));
+      expect(starts(w), name).toHaveLength(1);
+      expect(swipes(w).length, name).toBeLessThanOrEqual(COMBAT.airSwipe.perAirtime); // (both buttons share the air's swings)
     }
     expect(stalls).toBeGreaterThan(0);
   });
 
-  it('a stalled dive costs nothing: health unchanged, a dodge or an attack pressed right after it starts', () => {
+  it('a stalled dive costs nothing: health unchanged, a dodge, a light or a heavy press right after it starts', () => {
     const stalled = (deg: number) => {
       const w = besideCliff(deg, 9);
       const hp = w.p.hp();
@@ -579,12 +581,28 @@ describe('drop attack — B1 / B2: what it can land on', () => {
     const a = stalled(86);
     a.w.step(a.w.input([], ['attack']));
     expect(a.w.kit.combat.phase()).toBe('swipe');
-    for (const { w, hp } of [d, a]) {
+    // (the heavy button starts a dive too: blocked, it is the same air swing, not a press that does nothing)
+    const h = stalled(86);
+    h.w.clear();
+    h.w.step(h.w.input([], ['heavy']));
+    expect(h.w.kit.combat.phase()).toBe('swipe');
+    expect(swipes(h.w)).toHaveLength(1);
+    expect(starts(h.w)).toHaveLength(0);
+    for (const { w, hp } of [d, a, h]) {
       let n = 0;
       while (!w.m.grounded && n++ < 600) w.step();
       expect(w.m.grounded).toBe(true);
       expect(w.p.hp()).toBe(hp);
     }
+  });
+
+  it('a heavy press in the air with no stalled dive before it and too little height for one does nothing, as before', () => {
+    const w = fallFrom(DROP.minHeight - 0.3);
+    w.step(w.input([], ['heavy']));
+    w.step(emptyInput(), 3);
+    expect(starts(w)).toHaveLength(0);
+    expect(swipes(w)).toHaveLength(0);
+    expect(w.kit.combat.phase()).toBe('idle');
   });
 
   it("the journey's third leg: a dive beside the real cliff (x 64, z 491 … 533) never leaves him hanging", () => {
