@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as T from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { FIXED_DT, type GameEvents } from '../../core/contract';
+import { FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { InkCharacterRenderer } from './index';
 import { mirrorHeight } from './tide';
@@ -24,7 +24,7 @@ async function fitting() {
   chars.attach(events);
   await chars.ready;
   const view: TideView = {
-    id: 2251, kind: 'ninja', anim: 'levitate', tide: { ward: 'up' },
+    id: 2251, kind: 'ninja', ninjaClass: 'sorceress', anim: 'levitate', ward: 'up',
     pos: { x: 30, y: 78, z: 738 }, vel: { x: 0, y: 0, z: 0 }, yaw: 2.36,
     animTime: 0, animProgress: 0, comboIndex: 0, charge: 0, grounded: false,
     wallNormal: null, climbDir: null, height: 1.7, hp: 6, maxHp: 6,
@@ -32,7 +32,7 @@ async function fitting() {
   };
   let time = 0;
   function pose(overrides: Partial<TideView> = {}, steps = 1) {
-    const v = { ...view, ...overrides };
+    const v = { ...view, ...overrides } as CharacterView; // Until core includes both caster patterns.
     for (let i = 0; i < steps; i++) chars.sync([v], FIXED_DT, (time += FIXED_DT));
     return chars['actors'].get(view.id)!;
   }
@@ -59,7 +59,7 @@ describe('Tide Mirror', () => {
     const { chars, scene, view, pose } = await fitting();
     try {
       for (const yaw of [0, 1.25, 3.13, -1.88]) {
-        const { root, rig } = pose({ yaw, tide: { ward: 'down', left: 1.5 } });
+        const { root, rig } = pose({ yaw, ward: 'down', wardLeft: 1.5 });
         root.updateMatrixWorld();
         const ward = rig.tide!.ward;
         expect(scene.userData.sorceressWards.get(view.id)).toBe(ward);
@@ -75,11 +75,38 @@ describe('Tide Mirror', () => {
     } finally { chars.dispose(); }
   });
 
+  it('draws the reflection inward and mends the glass only as the ward clock expires', async () => {
+    const { chars, pose } = await fitting();
+    try {
+      const actor = pose();
+      const { glass, ward } = actor.rig.tide!;
+      expect(actor['coats'][0].uniforms.tideGlass.value).toBe(glass);
+      expect(glass.toArray()).toEqual([0, 0]);
+      const rest = ward.mirror.y;
+      const cast: Partial<TideView> = { castPhase: 'charge', castPattern: 'lights', castT: .9, ward: 'drawn' };
+      pose(cast, 8);
+      expect(glass.x).toBeCloseTo(8 * FIXED_DT / .32);
+      expect(ward.mirror.y).toBeGreaterThan(rest + .45);
+      pose({ ...cast, castT: .7 }, 12);
+      expect(glass.toArray()).toEqual([1, 0]);
+      pose({ ward: 'down', wardLeft: 3 });
+      expect(glass.toArray()).toEqual([0, 1]);
+      pose({ ward: 'down', wardLeft: 1.5 }, 20);
+      expect(glass.y).toBeCloseTo(.5);
+      pose({ ward: 'down', wardLeft: 0 });
+      expect(glass.toArray()).toEqual([0, 0]);
+      pose({ ward: 'down' });
+      expect(glass.y).toBe(1);
+      pose();
+      expect(glass.toArray()).toEqual([0, 0]);
+    } finally { chars.dispose(); }
+  });
+
   it('keeps the high mirror above the head, dips and recovers without moving the hover point', async () => {
     const { chars, pose, view } = await fitting();
     try {
       const high: Partial<TideView> = {
-        tide: { ward: 'mirror', spell: 'lights' }, castPhase: 'charge', castT: .98, telegraph: 'fire',
+        ward: 'drawn', castPattern: 'lights', castPhase: 'charge', castT: .98,
       };
       const actor = pose(high, 18);
       const { mirror, lights } = actor.rig.tide!.ward;
@@ -112,16 +139,16 @@ describe('Tide Mirror', () => {
     const { chars, pose } = await fitting();
     try {
       const early: Partial<TideView> = { castPhase: 'charge', castT: .29 };
-      const burst: TideView['tide'] = { ward: 'mirror', spell: 'burst' };
+      const burst: Partial<TideView> = { ward: 'drawn', castPattern: 'burst' };
       const { root, rig } = pose(early);
       const { handL, handR, arrow } = rig.parts;
       // The skeleton lives outside the displayed group. Measure the signed
       // span along her own horizontal axis, in metres after costume scaling.
       const span = () => (handL.matrixWorld.elements[12] - handR.matrixWorld.elements[12]) * root.scale.x;
       expect(span()).toBeGreaterThan(.8);
-      pose({ ...early, tide: burst }, 14);
+      pose({ ...early, ...burst }, 14);
       expect(span()).toBeLessThan(-.12);
-      pose({ castPhase: 'release', castT: .32, tide: burst }, 12);
+      pose({ ...burst, castPhase: 'release', castT: .32 }, 12);
       expect(span()).toBeGreaterThan(1.28);
       pose({ yaw: 3.02 });
       const lag = Math.abs(arrow.matrixWorld.elements[6]);
@@ -134,12 +161,12 @@ describe('Tide Mirror', () => {
   it('peels into ink, reappears at the other end and dissolves on death', async () => {
     const { chars, pose, scene } = await fitting();
     try {
-      const slip = (t: number) => pose({ anim: 'shadowStep', tide: { ward: 'down', slip: t, left: 1 } });
+      const slip = (presence: number) => pose({ ward: 'down', wardLeft: 1, presence });
       const actor = slip(.24);
       const amount = actor['coats'][0].uniforms.presence;
       expect(amount.value).toBeGreaterThan(0);
       expect(amount.value).toBeLessThan(1);
-      expect(slip(.5).root.visible).toBe(false);
+      expect(slip(0).root.visible).toBe(false);
       expect(scene.userData.sorceressWards.size).toBe(0);
       expect(slip(.89).root.visible).toBe(true);
       expect(amount.value).toBeGreaterThan(.8);
@@ -155,7 +182,7 @@ describe('Tide Mirror', () => {
     const wards = scene.userData.sorceressWards;
     try {
       pose();
-      expect(wards.size).toBe(1);
+      expect(wards.has(view.id)).toBe(true);
       pose({ hidden: true });
       expect(wards.size).toBe(0);
       pose();
@@ -165,8 +192,7 @@ describe('Tide Mirror', () => {
       events.emit('playerRespawn', { pos: view.pos });
       expect(wards.size).toBe(0);
       pose();
-      const { tide: _ward, ...ninja } = view;
-      chars.sync([ninja], FIXED_DT, 1);
+      pose({ ninjaClass: 'blade', ward: undefined });
       expect(wards.size).toBe(0);
       pose();
       chars.sync([], FIXED_DT, 2);

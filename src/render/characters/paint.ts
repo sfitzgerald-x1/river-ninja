@@ -385,6 +385,9 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       inkWash +
       `
       uniform float tension, fury, secondHalf;
+      #ifdef TIDE
+        uniform vec2 tideGlass;
+      #endif
       #ifdef TEMPLE
         uniform float fractureTime;
         uniform vec3 omen;

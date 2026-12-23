@@ -24,7 +24,7 @@ import { Traces } from './traces';
 import { ToeInk } from './toes';
 import { WeaponTip } from './weaponTip';
 import { WandererLight } from './wandererLight';
-import { isTide, type TideMirror } from './tidePose';
+import type { TideMirror } from './tidePose';
 import { spectralPaint, vapor } from './paperVow';
 
 /** Horizontal metres from the player. At 300 m a ninja is only ~5 px tall at 1080p. */
@@ -266,6 +266,7 @@ class ActorInk {
       for (const m of this.coats) {
         m.defines.TIDE = 1;
         m.uniforms.pleat = { value: this.rig.tide.robe.offsets };
+        m.uniforms.tideGlass = { value: this.rig.tide.glass };
       }
       scene.add(this.root);
       return;
@@ -776,7 +777,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     for (let i = 0; i < views.length; i++) {
       const v = views[i];
       let actor = this.actors.get(v.id);
-      const variant = isTide(v) ? 'sorceress' : v.kind === 'shogun' ? v.boss : v.kind === 'ninja' ? (v.ninjaClass ?? 'blade') : undefined;
+      const variant = v.kind === 'shogun' ? v.boss : v.kind === 'ninja' ? (v.ninjaClass ?? 'blade') : undefined;
       const temple = variant === 'shogun' && v.height > 2;
       const armoured = temple || (variant === 'heavy' && v.guard !== undefined);
       if (!actor || actor.kind !== v.kind || actor.variant !== variant || actor.armoured !== armoured) {

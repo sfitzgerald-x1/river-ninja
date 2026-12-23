@@ -3,6 +3,7 @@ import type { Brush, Ring } from './model';
 // The mirror and the pinned hair must also read from behind the caster.
 const { sin, cos, PI } = Math;
 const silk = 60, braid = 61, lining = 62, ink = 80, jade = 81, silver = 82, pearl = 83;
+const glass = 84, inlay = 85;
 export const mirrorHeight = 0.349;
 
 function hoop(b: Brush, colour: number, x: number, y: number, z: number, r: number, w: number, aspect = 1) {
@@ -162,13 +163,13 @@ export function tideMirror(b: Brush) {
   b.oval(ink,0,mirrorHeight,.042,.243,.243,.049,.006,28);
   for (const s of [-1,1]) {
     const z = .042+s*.064;
-    b.oval(jade,0,mirrorHeight,.042+s*.039,.192,.192,.026,.002,24);
+    b.oval(glass,0,mirrorHeight,.042+s*.039,.192,.192,.026,.002,24);
     hoop(b,silver,0,mirrorHeight,z,.218,.019);
-    hoop(b,pearl,0,mirrorHeight,z,.133,.01);
-    b.oval(pearl,0,mirrorHeight,z,.051,.051,.023,.002);
+    hoop(b,inlay,0,mirrorHeight,z,.133,.01);
+    b.oval(inlay,0,mirrorHeight,z,.051,.051,.023,.002);
     for (let i=0; i<8; i++) {
       const a = i*PI/4;
-      b.oval(i%2 ? jade : pearl,.216*cos(a),mirrorHeight+.216*sin(a),z,.022,.022,.022,.001,7);
+      b.oval(i%2 ? jade : inlay,.216*cos(a),mirrorHeight+.216*sin(a),z,.022,.022,.022,.001,7);
     }
   }
 }
@@ -190,4 +191,34 @@ export const tideWash = `
   if(k==81.) col=mix(vec3(.012,.195,.25),vec3(.061,.68,.61),v);
   if(k==82.) col=mix(vec3(.43,.58,.62),vec3(.97,.998,1.),v);
   if(k==83.) { finishInk(vec3(.57,1.,.964));return; }
+  // Both faces share mirror-local coordinates. Keep the silver rim and
+  // the pearls in her crown independent of the broken silvering.
+  if(k==${glass}. || k==${inlay}.) {
+    vec2 q=(rest.xy-vec2(0.,${mirrorHeight}))/.192;
+    float radius=length(q);
+    vec3 lake=mix(vec3(.012,.23,.29),vec3(.065,.78,.74),v)+.08*stain;
+    vec3 face=k==${inlay}. ? vec3(.57,1.,.964) : lake;
+    if(tideGlass.x>0.) {
+      float sweep=radius+1.42*tideGlass.x-1.14;
+      float crest=1.-smoothstep(.0,.18,abs(sweep));
+      vec3 lit=mix(vec3(.93,1.,1.),vec3(.07,.93,.92),smoothstep(.22,.97,radius));
+      face=mix(face,lit,smoothstep(-.13,.09,sweep));
+      face+=vec3(.52,.24,.22)*crest;
+    } else if(tideGlass.y>0.) {
+      // Two crooked fractures across the pearl, with a short fork.
+      // The outer ends seal first; the centre is the last to clear.
+      float a=q.x+.47*q.y-.14*abs(4.*abs(q.y-.12)-.84)+.07;
+      float b=q.y-.32*q.x+.31*abs(q.x+.26)-.12;
+      float fork=max(abs(q.y+.73*q.x-.26),.38-q.x);
+      float seam=min(min(abs(a),abs(b)),fork);
+      float crack=1.-smoothstep(.025,.062,seam);
+      float edge=1.-smoothstep(.065,.10,seam);
+      vec3 slate=vec3(.15,.19,.22)+.17*v+.09*sign(a*b)+.12*grain;
+      slate=mix(slate,vec3(.73,.84,.84),edge);
+      slate=mix(slate,carbon,crack);
+      float broken=1.-smoothstep(1.35*tideGlass.y-.32,1.35*tideGlass.y+.04,radius);
+      face=mix(face,slate,max(broken,tideGlass.y));
+    }
+    finishInk(face);return;
+  }
 `;

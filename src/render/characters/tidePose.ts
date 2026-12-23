@@ -6,22 +6,20 @@ import type { Rig } from './pose';
 import { Robe } from './robe';
 import { mirrorHeight } from './tide';
 
-/** Isolated study adapter until the gameplay view supplies these signals. */
-export interface TideView extends CharacterView {
-  tide: {
-    ward: 'up' | 'down' | 'mirror';
-    left?: number; // Seconds before a broken ward returns.
-    spell?: 'lights' | 'ring' | 'burst';
-    slip?: number; // 0..1: departure and arrival share an invisible midpoint.
-  };
-}
-export function isTide(v: CharacterView): v is TideView {
-  return v.kind === 'ninja' && 'tide' in v && !!v.tide;
+/** Same fields as the incoming caster contracts; use CharacterView alone
+ * once core includes both classes and their spell patterns. */
+export interface TideView extends Omit<CharacterView, 'ninjaClass' | 'castPattern'> {
+  ninjaClass?: CharacterView['ninjaClass'] | 'sorceress';
+  castPattern?: CharacterView['castPattern'] | 'lights' | 'ring' | 'burst';
+  ward?: 'up' | 'drawn' | 'down';
+  wardLeft?: number;
 }
 
 const up = new T.Vector3(0, 1, 0);
 export class TideMirror {
   readonly robe = new Robe();
+  // Hand mirror only: inward sweep, remaining fracture. VFX owns the ward.
+  readonly glass = new T.Vector2();
   readonly ward = {
     centre: new T.Vector3(), radius: 1.25, mirror: new T.Vector3(),
     lights: [new T.Vector3(), new T.Vector3(), new T.Vector3()],
@@ -50,23 +48,24 @@ export class TideMirror {
 
   presence(v: CharacterView) {
     if (v.hidden) return 0;
-    const slip = isTide(v) ? v.tide.slip : undefined;
-    const ink = slip === undefined ? 1 : smoothstep(.055, .44, Math.abs(slip - .5));
     const gone = v.anim === 'dead' ? smoothstep(.64, 1.28, v.animTime) : 0;
-    return Math.min(ink, v.presence ?? 1) * (1 - gone);
+    return (v.presence ?? 1) * (1 - gone);
   }
 
   // Drive both the torso and the two wrist solves from one sample. The root
   // stays at the simulated hover height; all the warning lift is in the arm.
-  prepare(v: CharacterView, dt: number) {
-    if (!isTide(v)) return;
-    const { spell, slip, ward } = v.tide;
+  prepare(v: TideView, dt: number) {
+    const { castPattern: spell, ward } = v;
     const t = clamp(v.castT ?? 0, 0, 1);
     const release = v.castPhase === 'release';
     const charging = v.castPhase === 'charge';
     const burst = spell === 'burst';
     const p = release ? 1 - smoothstep(.6, 1, t) : charging ? t : 0;
-    const warn = ward === 'mirror' || v.telegraph === 'fire';
+    const drawn = ward === 'drawn';
+    // Sweep the silvering in from the rim as the arm rises. A hit can
+    // rewind castT; the reflection should not run backwards on that hit.
+    this.glass.x = drawn ? Math.min(1, this.glass.x + dt / .32) : 0;
+    this.glass.y = ward === 'down' ? smoothstep(0, 3, v.wardLeft ?? 3) : 0;
     const hit = v.animProgress;
     const recoil = smoothstep(0, .26, hit) * (1 - smoothstep(.4, 1, hit));
     this.flinch = v.anim === 'hurt' ? recoil : 0;
@@ -75,11 +74,11 @@ export class TideMirror {
     this.cuffLag = v.anim === 'hurt' ? .32 * recoil - .37 * smoothstep(.3,.72,hit) * (1-smoothstep(.72,1,hit)) : 0;
     this.broken = v.anim === 'stagger' ? recoil : 0;
     this.fall = v.anim === 'dead' ? smoothstep(0,.64,v.animTime) : 0;
-    this.slip = slip === undefined ? 0 : Math.sin(Math.PI * slip);
+    this.slip = 1 - (v.presence ?? 1);
     this.cross = burst ? (charging ? smoothstep(0,.28,t) : release ? 1-smoothstep(0,.18,t) : 0) : 0;
     this.spread = burst && release ? smoothstep(0,.18,t) * (1-smoothstep(.57,1,t)) : 0;
     this.ring = spell === 'ring' ? smoothstep(.14,.86,p) : 0;
-    const full = burst ? 0 : .56 * smoothstep(0,.65,p) + (warn ? .44 * smoothstep(0,.25,p) : 0);
+    const full = burst ? 0 : .56 * smoothstep(0,.65,p) + (drawn ? .44 * smoothstep(0,.25,p) : 0);
     // A light hit can move progress backwards, including across the warning.
     // Ease the base grip across that edge independently of the short dip.
     this.lift += (full - this.lift) * (this.lastYaw === undefined ? 1 : 1-Math.exp(-24 * dt));
@@ -89,6 +88,7 @@ export class TideMirror {
 
   reset() {
     this.lastYaw = undefined;
+    this.glass.set(0, 0);
     this.trail = 0;
     this.robe.reset();
   }
