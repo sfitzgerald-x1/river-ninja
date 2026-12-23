@@ -1409,6 +1409,54 @@ export class Forms extends TollKit {
     this.roots(d.pos.x,d.pos.z,radius,d.seed,ground,glade ? 2.5 : 1.35);
   }
 
+  // A half-circle of bedding and supplies behind the cookfire. Work in
+  // metres, not flame scale, and drape the low pieces over the actual grade.
+  private woodlandCamp(d: Decor, ground?: Heightfield) {
+    const feet = this.points.length;
+    this.scale = .74;
+    this.ricePot();
+    this.scale = 1;
+    const start = this.points.length;
+    const seat = logPile(1.76, .45, .55, new Rng(d.seed), 1);
+    this.add(seat, ink, 0, -.063, -1.74, 1, 1, 1);
+    seat.dispose();
+
+    // A folded straw mat, with a faded indigo quilt lashed across its head.
+    this.yaw = d.yaw + 1.03;
+    const r = -1.73;
+    this.box('#b48d58', 0, .018, r, 1.45, .061, .68);
+    for (const side of [-1, 1]) {
+      this.box('#733221', 0, .03, r + side * .327, 1.47, .061, .044);
+      for (const x of [.59, .66]) this.box('#824032', side * x, .052, r, .035, .014, .61);
+    }
+    const roll = new T.CylinderGeometry(.5,.5,1,16).rotateX(Math.PI/2);
+    this.add(roll, '#446581', -.52, .19, r, .38, .32, .77);
+    for (const side of [-1, 1]) {
+      this.add(roll, '#d7bb7e', -.52, .19, r + side * .22, .4, .34, .054);
+      this.add(roll, '#243947', -.52, .19, r + side * .39, .285, .23, .018);
+      this.add(roll, '#87a7ac', -.52, .19, r + side * .403, .17, .135, .012);
+    }
+    roll.dispose();
+
+    // Gather the ochre canvas under a short dark cord at the neck.
+    this.yaw = d.yaw - 1.02;
+    const sack = new T.LatheGeometry([[0,-.03],[.19,-.02],[.25,.1],[.225,.2],[.14,.275],
+      [.056,.303],[.1,.375],[0,.343]].map(([x,y])=>new T.Vector2(x,y)), 12);
+    for (const side of [-1, 1]) {
+      const x = .29 * side, z = r + .096 * side;
+      this.add(sack, side > 0 ? '#cc955b' : '#e8c58e', x, 0, z, 1.15, 1, .94, .052 * side);
+      this.add(log, '#542e25', x - .016 * side, .303, z, .092, .032, .086);
+    }
+    sack.dispose();
+    if (ground) for (let i=feet; i<this.points.length; i+=3) {
+      // Only the feet of the tripod follow the slope; keep the pot upright.
+      if (i < start && this.points[i+1] > d.pos.y) continue;
+      this.points[i+1] += ground.height(this.points[i],this.points[i+2]) - d.pos.y;
+    }
+    this.scale = d.scale;
+    this.yaw = d.yaw;
+  }
+
   decor(d: Decor, ground?: Heightfield, posts: readonly Solid[] = [], toll=false) {
     // Legacy levels supplied a portal without solids. Only fill missing posts;
     // matched cylinders (even ones rounded to mm by LevelBuilder) draw once.
@@ -1492,6 +1540,7 @@ export class Forms extends TollKit {
         break;
       }
       case 'campfire': {
+        if (!toll && d.tag === 'camp-bandit') this.woodlandCamp(d, ground);
         const r=new Rng(d.seed);
         this.add(stone,ink,0,-.04,0,1.51,.21,1.46);
         for(let i=0;i<13;i++) {

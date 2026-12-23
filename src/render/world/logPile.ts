@@ -1,9 +1,9 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
 
-/** Local X follows the long side. A dark heart sits behind the round trunks:
- * even in the seams this is a sight screen, never an open rack. */
-export function logPile(length: number, height: number, depth: number, rng: Rng) {
+/** Local X follows the grain. A seat uses a single trunk; a sight screen
+ * stacks several and Forms fills in the dark heart behind the seams. */
+export function logPile(length: number, height: number, depth: number, rng: Rng, rows = Math.max(2, Math.round(height / .57))) {
   const xyz: number[] = [], rgb: number[] = [], indices: number[] = [];
   const half = length / 2, sides = 20, cuts = Math.ceil(length / .56);
   const vertex = (x: number, y: number, z: number, c: T.Color) => {
@@ -13,7 +13,7 @@ export function logPile(length: number, height: number, depth: number, rng: Rng)
   };
   const quad = (a: number, b: number, c: number, d: number) => indices.push(a, b, c, a, c, d);
   const coal = new T.Color('#251e1c'), lichen = new T.Color('#89914b');
-  const weights = Array.from({ length: Math.max(2, Math.round(height / .57)) }, () => rng.range(.8, 1.2));
+  const weights = Array.from({ length: rows }, () => rng.range(.8, 1.2));
   const unit = height / weights.reduce((a, b) => a + b, 0);
   let base = 0;
   for (const [row, weight] of weights.entries()) {
