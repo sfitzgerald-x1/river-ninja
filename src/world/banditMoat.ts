@@ -31,14 +31,15 @@ export const BANDIT_MOAT = {
    *  culvert's mouths; in the row beside the road the causeway's sides stay a way up out of the water: [metres from the causeway, height] */
   north: { bed: [-116, -114], x0: -30, x1: 16, causeway: [-6, 2], up: { z: -114, at: [[2, 4.6], [4, 3.9], [6, 3.2]] } },
   /** THE CULVERT's two stone fronts, [x0, z0, x1, z1], for whoever builds them: solid blocks from the walls' foot to the way up, a sheer face to the
-   *  water, the top level with the road (6.0). The ground behind them is the causeway: no gap, and nothing runs through. The arch on them is drawn */
-  fronts: [[-7.7, -118, -6, -115.2], [2, -118, 3.7, -115.2]],
+   *  water, the top level with the road (6.0; built at 6.02, so that no grass shows through). The ground behind them is the causeway: no gap, and nothing runs through. The arch on them is drawn,
+   *  its middle at z -115.85: there the water is 1.15 m wide */
+  fronts: [[-8, -118, -6, -114.8], [2, -118, 4, -114.8]],
   /** the way out toward the road in the middle of the north side */
   out: { x: [-20, -18], z: -114, y: 4.35 },
   /** south: bed rows from the corner into the river; the bank's row; and the rock's row behind it, set back where the hill stands */
   south: { bed: [-166, -164], x0: -30, x1: 24, bank: [-168, 4.35], rock: [-170, 12.9] },
   /** the steep strips between the walls' foot and the water, [x0, z0, x1, z1]: World Art's rock and moss */
-  steep: [[-26, -164, -24, -116], [-26, -118, -7.7, -116], [3.7, -118, 16, -116], [-26, -164, 18, -162]],
+  steep: [[-26, -164, -24, -116], [-26, -118, -8, -116], [4, -118, 16, -116], [-26, -164, 18, -162]],
   /** the hill's rock behind the southern water, the same way: from the narrow bank (4.35) up over the cut into the hill as it was */
   hillRock: [[-30, -172, 6, -168]],
 } as const;
