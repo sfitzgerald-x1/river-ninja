@@ -166,10 +166,10 @@ const Y = 300, X = 0, Z = -300;
 type Piece = { b: [number, number, number, number, number, number]; sheds?: boolean };
 const cases: Record<string, { pieces: Piece[]; top: number; over: [number, number, number, number]; step: number }> = {
   // [x0, y0, z0, x1, y1, z1] over the floor
-  'F a roof 9 m wide in six strips of 1.5 m, against a wall': { top: 5.5, over: [0, 0, 9, 24], step: 1, pieces: [{ b: [0, 0, 0, 1.5, 5.5, 24], sheds: true }, { b: [1.5, 0, 0, 3, 5.5, 24], sheds: true }, { b: [3, 0, 0, 4.5, 5.5, 24], sheds: true }, { b: [4.5, 0, 0, 6, 5.5, 24], sheds: true }, { b: [6, 0, 0, 7.5, 5.5, 24], sheds: true }, { b: [7.5, 0, 0, 9, 5.5, 24], sheds: true }, { b: [-1.5, 0, -10, 0, 16.7, 34] }] },
-  'G a roof 4 m wide, free on all sides': { top: 5.5, over: [0, 0, 4, 24], step: 0.75, pieces: [{ b: [0, 0, 0, 4, 5.5, 24], sheds: true }] },
-  'H a roof 2 m wide against a wall': { top: 5.5, over: [0, 0, 2, 24], step: 0.5, pieces: [{ b: [0, 0, 0, 2, 5.5, 24], sheds: true }, { b: [-1.5, 0, -10, 0, 16.7, 34] }] },
-  "I the pagoda's lowest eave, 2.0 m of overhang": { top: 4.765, over: [0, 0, 16.52, 13.6], step: 0.75, pieces: [{ b: [2.34, 0, 1.95, 14.18, 4.27, 11.65] }, { b: [0, 4.272, 0, 16.52, 4.765, 13.6], sheds: true }, { b: [2, 4.765, 2, 14.52, 9.39, 11.6] }, { b: [0.74, 9.39, 0.61, 15.78, 9.885, 12.99], sheds: true }] },
+  'K strips stepping down 0.35 m each, from a wall to the eave, 9 m wide': { top: 5.5, over: [0, 0, 9, 24], step: 1, pieces: [{ b: [0, 0, 0, 1.9, 5.5, 24], sheds: true }, { b: [1.9, 0, 0, 3.3, 5.15, 24], sheds: true }, { b: [3.3, 0, 0, 4.7, 4.8, 24], sheds: true }, { b: [4.7, 0, 0, 6.1, 4.45, 24], sheds: true }, { b: [6.1, 0, 0, 7.5, 4.1, 24], sheds: true }, { b: [7.5, 0, 0, 9, 3.75, 24], sheds: true }, { b: [-1.5, 0, -10, 0, 16.7, 34] }] },
+  'L strips stepping down 0.35 m each from a ridge to both sides, 9 m wide, free': { top: 5.5, over: [0, 0, 9, 24], step: 1, pieces: [{ b: [3.5, 0, 0, 5.5, 5.5, 24], sheds: true }, { b: [5.5, 0, 0, 7.25, 5.15, 24], sheds: true }, { b: [7.25, 0, 0, 9, 4.8, 24], sheds: true }, { b: [1.75, 0, 0, 3.5, 5.15, 24], sheds: true }, { b: [0, 0, 0, 1.75, 4.8, 24], sheds: true }] },
+  'M one roof 3.2 m wide, free': { top: 5.5, over: [0, 0, 3.2, 24], step: 0.8, pieces: [{ b: [0, 0, 0, 3.2, 5.5, 24], sheds: true }] },
+  'N one roof 1.9 m wide against a wall': { top: 5.5, over: [0, 0, 1.9, 24], step: 0.475, pieces: [{ b: [0, 0, 0, 1.9, 5.5, 24], sheds: true }, { b: [-1.5, 0, -10, 0, 16.7, 34] }] },
 };
 describe('a shedding top beside something higher', () => {
   const base = buildJourney(1);
