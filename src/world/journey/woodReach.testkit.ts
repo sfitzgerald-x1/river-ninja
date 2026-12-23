@@ -2,8 +2,7 @@
 // the same level without the wood and with it, compared cell by cell. A cell keeps its identity when a trunk pushes its sample
 // 0.35 m to one side, so that is not counted as a place lost and another gained. For any late wood that only adds solids.
 import type { Level, Solid } from '../../core/contract';
-import { reachClosure } from '../ascent/closure';
-import { reachStarts } from '../ascent/reachPins.testkit';
+import { reachFrom } from '../ascent/reachPins.testkit';
 
 /** The farthest a cell's centre can be from the side of the trunk that takes its footing: the search tries the centre and four
  *  samples 0.35 m off it each way, and a body 0.5 m square must fit at one (0.35 √2 + 0.25 √2). */
@@ -26,9 +25,8 @@ export function woodReach(off: Level, on: Level, fort: number, trunks: readonly 
   const b = f.bounds;
   const dom = { x0: b.min.x - 60, z0: b.min.z - 60, x1: b.max.x + 60, z1: b.max.z + 60 };
   const places = (L: Level) => {
-    const starts = reachStarts(L, dom);
     const g = L.forts.find((q) => q.id === fort)!;
-    const cl = reachClosure(L, dom, starts, [...(g.gate ? [g.gate] : []), ...(g.seal ?? [])]);
+    const cl = reachFrom(L, dom, [...(g.gate ? [g.gate] : []), ...(g.seal ?? [])]);
     const stands = new Set<string>();
     const reached = new Map<string, { x: number; z: number; y: number }>();
     const cells = new Set<string>();

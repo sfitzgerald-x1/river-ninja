@@ -21,9 +21,9 @@ import { Sim } from '../core/sim';
 import type { Vec3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import { roninFight, shrineArena } from '../mechanics/ronin/bots';
-import { CLOSURE_OPTS, reachClosure } from './ascent/closure';
+import { CLOSURE_OPTS } from './ascent/closure';
 import { buildJourney } from './ascent/journey';
-import { reachStarts } from './ascent/reachPins.testkit';
+import { reachFrom } from './ascent/reachPins.testkit';
 import { longForm } from './journey/mode';
 import { capDrops, CHAINS, chainStep, realPlayer, type RealPlayer } from './realTries.testkit';
 import { crestRock } from '../render/world/crestRock';
@@ -76,10 +76,10 @@ const reached = (L: Level) => {
   const f = L.forts.find((q) => q.id === 3)!;
   const b = f.bounds;
   const dom = { x0: b.min.x - 60, z0: b.min.z - 60, x1: b.max.x + 60, z1: b.max.z + 60 };
-  const starts = reachStarts(L, dom); // (never the Ronin's own exit: it lies behind the seal this proves nobody gets round)
   CLOSURE_OPTS.phase = 'never';
   try {
-    const c = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
+    // (never from the Ronin's own exit: it lies behind the seal this proves nobody gets round; and red if the search began nowhere)
+    const c = reachFrom(L, dom, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
     return new Map(c.nodes.flatMap((n, i) => (c.reached[i] ? [[`${n.x},${n.z},${n.y.toFixed(2)},${n.solid?.id ?? -1}`, { x: n.x, y: n.y, z: n.z }] as const] : [])));
   } finally {
     CLOSURE_OPTS.phase = 'auto';
