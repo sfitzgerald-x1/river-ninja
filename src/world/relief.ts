@@ -11061,9 +11061,7 @@ export const LEG_BUDGET = {
    */
   near: [
     { r: 60, decor: 4000 },
-    // (10,250 until leg 3's fork lands, then 10,000 again — performance and the captain, 2026-12-22: the Empress's woods and the far bank meet at
-    // the thousand gates, and the fork's paths take about 300 pieces away there. The fork's own pull request puts it back)
-    { r: 140, decor: 10250 },
+    { r: 140, decor: 10000 },
   ],
 } as const;
 
