@@ -38,6 +38,8 @@ import { PALACE_STAGES } from './journey/palace/palace';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
 import { POND_CROSSING_ON } from './journey/pondCrossing';
+import { DEN_ON } from './journey/den';
+import { EMPRESS_DEN_ON } from './empressDen';
 import { CLEAR_CROWNS_ON } from './journey/sakuraBlend';
 import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 import { FALLS_HILL_ON } from './fallsHill';
@@ -72,6 +74,8 @@ const LATER: Record<string, { on: boolean }> = {
   AUTUMN_PATH_MAPLES_ON,
   BOSS_EXITS_ON,
   CLEAR_CROWNS_ON,
+  DEN_ON,
+  EMPRESS_DEN_ON,
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,
   FAR_BANK_ON,
