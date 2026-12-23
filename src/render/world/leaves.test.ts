@@ -73,6 +73,46 @@ it('keeps red leaves out of summer stands and suppresses shedding above the snow
   level.backdrop.snow.line=9;expect(count()).toBe(0);
 });
 
+it('reserves a single wind buffer for the den shower, fallen carpet and floating leaves',()=>{
+  const level=makeTestLevel();
+  level.terrain=terrainFromFn(-32,-32,1,65,65,x=>Math.min(0,x+14));
+  level.paths=[];
+  level.rivers=[{points:[{x:-19,y:-14},{x:-19,y:14}],surfaceY:[-1,-1],widths:[7,7],flow:1}];
+  level.decor=[{kind:'maple',id:1,seed:48,yaw:0,scale:27/8.6,pos:{x:0,y:0,z:0},tag:'den-maple'}];
+  const eye=new T.Vector3(0,2,0);
+  const ordinary=mapleLeaves({...level,decor:[{...level.decor[0],tag:undefined}]}).mesh;
+  expect(ordinary.material.defines.DEN_MAPLE).toBeUndefined();
+  expect(ordinary.instanceMatrix.count).toBe(0);
+  ordinary.dispose();ordinary.geometry.dispose();ordinary.material.dispose();
+  level.decor.push({...level.decor[0],id:2,kind:'routeMarker',tag:'heart-well',pos:{x:4.5,y:0,z:0}});
+  const {mesh,update}=mapleLeaves(level);
+  update(eye,1);
+  const m=new T.Matrix4(), air=[0,0,0,0];
+  let floating=0,inner=0,outer=0,well=0,opposite=0;
+  for(let i=0;i<mesh.count;i++) {
+    mesh.getMatrixAt(i,m);
+    const e=m.elements, x=e[12],y=e[13],z=e[14];
+    if(e[1]>0) air[Number(x>0)+2*Number(z>0)]++;
+    else if(x<-14) {
+      expect(Math.abs(x+19)).toBeLessThan(3.5);
+      expect(y).toBeGreaterThan(-1);expect(y).toBeLessThan(-.97);floating++;
+    } else {
+      if(Math.hypot(x,z)<6) inner++; else outer++;
+      if(Math.hypot(x-4.5,z)<3.7) well++;
+      if(Math.hypot(x+4.5,z)<3.7) opposite++;
+    }
+  }
+  expect(Math.min(...air)).toBeGreaterThan(375);
+  expect(air.reduce((a,b)=>a+b)).toBe(1920);
+  expect(floating).toBeGreaterThan(30);
+  expect(well-opposite).toBeGreaterThan(55);
+  expect(inner).toBeGreaterThan(137);expect(inner/36).toBeGreaterThan(outer/100);
+  expect(mesh.count).toBeLessThanOrEqual(32*84);
+  const version=mesh.instanceMatrix.version;
+  update(eye,15);expect(mesh.instanceMatrix.version).toBe(version);
+  mesh.dispose();mesh.geometry.dispose();mesh.material.dispose();
+});
+
 it('shares the same six hardwood variants and a single bounded wind buffer', () => {
   const level = makeTestLevel();
   level.terrain = terrainFromFn(-16,-16,1,40,40,(x,z) => x*.27+z*.06);

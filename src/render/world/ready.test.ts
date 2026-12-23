@@ -371,10 +371,34 @@ it('replaces only the tagged den post, keeping the lens fade and the passage to 
     cameraTag:'duel-tree',box:box3(x-1.5,3.4,1.5,x+1.5,16,4.5)}));
   const original=structuredClone(level.solids);
   await stubForestAssets();
+  // Count the actual leaf impressions without requiring a browser canvas.
+  let stamps=0;
+  const ctx={setTransform(){},stroke(){},fill(){},drawImage(){stamps++;}};
+  vi.stubGlobal('Path2D',class {});vi.stubGlobal('document',{createElement:()=>({getContext:()=>ctx})});
   world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
   await world.ready;
+  expect(stamps).toBeGreaterThan(12000);
+  const floor=scene.getObjectsByProperty('isMesh',true).map(m=>(m as T.Mesh).material as T.ShaderMaterial)
+    .find(m=>m.uniforms?.denCarpet)!;
+  const map=floor.uniforms.denCarpet.value as T.CanvasTexture;
+  const releasePrint=vi.fn();map.addEventListener('dispose',releasePrint);
   expect(level.solids).toEqual(original);
   expect(scene.getObjectsByProperty('name','Den maple')).toHaveLength(1);
+  const crowns=[new T.Box3(),new T.Box3()];
+  for(const {near,rows} of world['grove']!['forest']!['batches']) for(const mesh of near.meshes) {
+    if(Array.isArray(mesh.material) || !mesh.material.alphaTest) continue;
+    expect(mesh.material.defines?.INK_TREE_DOOR).toBe(1);
+    const p=mesh.geometry.attributes.position, v=new T.Vector3();
+    for(const {matrix,anchor} of rows) for(let i=0;i<p.count;i++) {
+      crowns[Number(anchor.elements[12]>0)].expandByPoint(v.fromBufferAttribute(p,i).applyMatrix4(matrix));
+    }
+  }
+  const [plain,den]=crowns.map(c=>c.getSize(new T.Vector3()));
+  expect(crowns[1].max.y).toBeCloseTo(crowns[0].max.y,5);
+  for(const axis of ['x','z'] as const) {
+    expect(den[axis]/plain[axis]).toBeGreaterThan(1.39);
+    expect(den[axis]/plain[axis]).toBeLessThan(1.6);
+  }
   const tree=scene.getObjectByName('Den maple') as T.Mesh;
   expect((tree.material as T.Material).defines?.INK_TREE_DOOR).toBe(1);
   expect((scene.getObjectByName('hardwood-near') as T.InstancedMesh).instanceMatrix.count).toBe(1);
@@ -397,5 +421,5 @@ it('replaces only the tagged den post, keeping the lens fade and the passage to 
   expect(roots).toBeGreaterThan(5);
   expect(fork).toBeGreaterThan(20);
   const released=vi.fn(); tree.geometry.addEventListener('dispose',released);
-  world.dispose();expect(released).toHaveBeenCalledOnce();
+  world.dispose();expect(released).toHaveBeenCalledOnce();expect(releasePrint).toHaveBeenCalledOnce();
 });

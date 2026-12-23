@@ -28,6 +28,7 @@ import { FOREST_HUNT_ON } from './journey/forestHunt';
 import { GRAVEYARD } from './journey/mournersOn';
 import { AUTUMN_PATH_MAPLES_ON } from './journey/autumnPathMaples';
 import { BOSS_EXITS_ON } from './journey/bossExits';
+import { CAMPFIRES_OPEN } from './journey/campfiresOn';
 import { EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
 import { GATE_TOPS_ON } from './journey/gateTops';
@@ -73,6 +74,7 @@ const LATER: Record<string, { on: boolean }> = {
   AUTUMN_PATH_MAPLES_ON,
   BOSS_EXITS_ON,
   CLEAR_CROWNS_ON,
+  CAMPFIRES_OPEN,
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,
   FAR_BANK_ON,
