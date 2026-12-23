@@ -517,22 +517,17 @@ export function offTrunkTop(
   // class's home, once per episode (an episode ends when the body has been off every top for a step). ONLY on a FLAGGED
   // cap (`slideTop`), or where `shut` has refused a way in this very call: else on a trunk's or a ward's top this helper behaves exactly as before,
   // home or no home. (Not for a mere `shut`: every level with a battle, a far or a won one too, hands one in. The Lead, 9ee0602c)
-  const home = (s as { slideTop?: boolean }).slideTop === true || EXIT_WAY.shut ? opts?.home : undefined;
-  // (a usable way off ends the count, also on a step on which the edge refused none: else he was put back on the first blocked step after it. Sol on f68f36d1)
-  if (!home && opts?.shut && opts.home && best < EXIT_WALLED) {
-    const st = HOME_STATE.get(opts.home);
-    if (st) {
-      st.blocked = 0;
-      st.seen = now ?? 0;
-    }
-  }
+  // The COUNT is kept on every such top as soon as a `shut` is handed in: a usable way off ends it, a step off every top ends the episode. But only a step on which
+  // the edge refused a way (`refused`) adds to it or sends him home; one on which walls alone block him leaves it as it is (Sol on f68f36d1 and dfba454a)
+  const flagged = (s as { slideTop?: boolean }).slideTop === true, refused = flagged || EXIT_WAY.shut;
+  const home = flagged || opts?.shut ? opts?.home : undefined;
   if (home) {
     let st = HOME_STATE.get(home);
     const t = now ?? 0;
     if (!st || (now !== undefined && t - st.seen > 2.5 * FIXED_DT)) HOME_STATE.set(home, (st = { blocked: 0, seen: t, returned: false }));
     st.seen = t;
     if (best < EXIT_WALLED) st.blocked = 0;
-    else if (!st.returned) {
+    else if (refused && !st.returned) {
       st.blocked += FIXED_DT;
       if (st.blocked >= UNSTANDABLE_HOME_AFTER - 1e-9) {
         const to = placeOnGround(phys, { ...home }, body.radius);

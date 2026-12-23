@@ -702,6 +702,60 @@ describe('one fight on one ground', () => {
       expect(then).toBeLessThanOrEqual(18);
     }
   });
+  it('home once from such a top, he lands on one again: it holds there too', () => {
+    // GUARDS shared/kinematics.ts offTrunkTop(): that an episode ends off every top (Sol on dfba454a: a free step first, and he stayed up there)
+    for (const tag of ['trunk', 'ward'] as const) {
+      const l: Level = { ...flatLevel([]), battles: [{ groupId: 78, gap: 0.4, ground: [box3(-2, 0, 0, 2, 0, 0.8), box3(6, 0, -3, 12, 0, 3)] }] };
+      l.solids = [{ ...solid(box3(-2.5, 0, -0.5, 2.5, 1.8, 1.3), 'wood'), tag } as Level['solids'][0]];
+      const w = world([spawn(7801, at(9, 0, 0), PI, { groupId: 78 })], at(0, 0, 40), l), n = w.ninjas[0];
+      const land = (vx: number) => (Object.assign(n.pos, at(0, 1.81, 0.4)), Object.assign(n.vel, { x: vx, y: 0, z: 0 }));
+      const steps = (max: number): number => {
+        for (let i = 1; i <= max; i++) {
+          w.step(emptyInput());
+          if (Math.hypot(n.pos.x - 9, n.pos.z) < 1) return i;
+        }
+        return Infinity;
+      };
+      w.run(0.1);
+      land(0);
+      expect(steps(30), `${tag}: the first time`).toBe(15);
+      w.run(0.5);
+      setBattleAsleep(w.sim.physics, 78, true);
+      land(3);
+      w.step(emptyInput());
+      expect(n.pos.y, `${tag}: up there again`).toBeGreaterThan(1.7);
+      setBattleAsleep(w.sim.physics, 78, false);
+      expect(steps(45), `${tag}: the second time`).toBe(15);
+    }
+  });
+  it('blocked for 14 steps, for two by walls alone, then by the edge again: those two neither end the count nor add to it', () => {
+    // GUARDS shared/kinematics.ts offTrunkTop(): the clock of the count runs on every step, `refused` only lets it grow (Sol on dfba454a: he went home 14 steps late)
+    for (const tag of ['trunk', 'ward'] as const) for (const n0 of [1, 2, 20]) {
+      const l: Level = { ...flatLevel([]), battles: [{ groupId: 78, gap: 0.4, ground: [box3(-2, 0, 0, 2, 0, 0.8), box3(6, 0, -3, 12, 0, 3)] }] };
+      l.solids = [{ ...solid(box3(-2.5, 0, -0.5, 2.5, 1.8, 1.3), 'wood'), tag } as Level['solids'][0]];
+      const w = world([spawn(7801, at(9, 0, 0), PI, { groupId: 78 })], at(0, 0, 40), l), n = w.ninjas[0], home = () => Math.hypot(n.pos.x - 9, n.pos.z) < 1;
+      const steps = (max: number): number => {
+        for (let i = 1; i <= max; i++) {
+          w.step(emptyInput());
+          if (home()) return i;
+        }
+        return Infinity;
+      };
+      w.run(0.1);
+      Object.assign(n.pos, at(0, 1.81, 0.4));
+      Object.assign(n.vel, { x: 0, y: 0, z: 0 });
+      expect(steps(14), `${tag}: blocked by the edge`).toBe(Infinity);
+      // (the battle sleeps, so the edge refuses nothing; four walls stand close round him)
+      const near = [box3(-1.5, 1.8, 0.95, 1.5, 6, 1.2), box3(-1.5, 1.8, -0.4, 1.5, 6, -0.15), box3(0.55, 1.8, -0.4, 0.8, 6, 1.2), box3(-0.8, 1.8, -0.4, -0.55, 6, 1.2)].map((b) => solid(b));
+      setBattleAsleep(w.sim.physics, 78, true);
+      w.sim.physics.setDynamicSolids(near);
+      expect(steps(n0), `${tag}: ${n0} steps of walls alone send nobody home`).toBe(Infinity);
+      expect(n.pos.y, `${tag}: still up there`).toBeGreaterThan(1.7);
+      setBattleAsleep(w.sim.physics, 78, false);
+      w.sim.physics.setDynamicSolids([]);
+      expect(steps(30), `${tag}: ${n0} steps of walls, then the edge`).toBe(1);
+    }
+  });
   it('on a tree trunk at the edge with walls on the three other sides: no way off at all, and he is at his post within 3 s', () => {
     // GUARDS shared/kinematics.ts offTrunkTop(): `|| EXIT_WAY.shut` (a trunk is no flagged top; the Lead, d6f6f086)
     const l = level(), wall = (b: ReturnType<typeof box3>) => solid(b);

@@ -3,9 +3,12 @@
 // off is blocked. Without a battle he shoves against them; with any battle in the level, however far, he was put back at his post after 0.25 s.
 import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, NinjaClass, Solid } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
 import { box3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
 import { arena, at, flatLevel, solid } from '../archer/testkit';
 import { setBattleAsleep, setBattleWon } from '../shared/battle';
+import { offTrunkTop } from '../shared/kinematics';
 
 const STATES = ['none', 'an empty list', 'waiting', 'won', 'asleep'] as const;
 type State = (typeof STATES)[number];
@@ -44,4 +47,33 @@ describe('a boxed-in top in a level with a battle that refuses him nothing', () 
       }
       expect(boxed(cls, 'none', tag, true).post, 'the control').toBeGreaterThan(0);
     });
+});
+
+// Step by step (Sol's table on dfba454a): E every way refused by the edge, W walls alone all round, F a usable way off, . off every top
+describe('the count of blocked steps', () => {
+  const run = (tag: 'trunk' | 'ward', sequence: string): number[] => {
+    const top = solid(box3(-0.275, 0, -0.275, 0.275, 1.8, 0.275), 'wood', { tag } as Partial<Solid>), wall = (x0: number, z0: number, x1: number, z1: number) => solid(box3(x0, 0, z0, x1, 5, z1));
+    const open = new PhysicsWorld(flatLevel([top])), walls = new PhysicsWorld(flatLevel([top, wall(-1, 0.4, 1, 0.6), wall(-1, -0.6, 1, -0.4), wall(0.4, -1, 0.6, 1), wall(-0.6, -1, -0.4, 1)]));
+    const home = at(8, 0, 0), sent: number[] = [];
+    [...sequence].forEach((key, i) => {
+      const body = { pos: at(0, 1.801, 0), vel: at(0, 0, 0), radius: 0.35, height: 1.7 }, on = key !== '.';
+      const acted = offTrunkTop({ grounded: on, groundSolid: on ? top : null }, body, { physics: key === 'W' ? walls : open, time: (i + 1) * FIXED_DT }, { home, shut: () => key === 'E' });
+      expect(acted, `${sequence}, step ${i + 1}`).toBe(on);
+      if (body.pos.x > 6) sent.push(i + 1);
+    });
+    return sent;
+  };
+  const E = (n: number) => 'E'.repeat(n), W = (n: number) => 'W'.repeat(n), away = '.'.repeat(30);
+  // GUARDS shared/kinematics.ts offTrunkTop(): `refused`, `st.blocked = 0`, `st.seen = t` on every step, and the 2.5 steps after which an episode is over
+  const table: [string, string, number[]][] = [
+    ['blocked without a break', E(32), [15]],
+    ['one free step: anew', E(14) + 'F' + E(18), [30]],
+    ['one step of walls alone: neither ends the count nor adds to it', E(14) + W(1) + E(18), [16]],
+    ['two of them', E(14) + W(2) + E(18), [17]],
+    ['half a second of them', E(14) + W(30) + E(18), [45]],
+    ['off every top, then blocked again', E(15) + away + E(18), [15, 60]],
+    ['off every top, then a free step first', E(15) + away + 'F' + E(18), [15, 61]],
+    ['walls alone, the edge refuses nothing', W(60), []],
+  ];
+  for (const tag of ['trunk', 'ward'] as const) it.each(table)(`${tag}: %s`, (_name, sequence, sent) => expect(run(tag, sequence)).toEqual(sent));
 });
