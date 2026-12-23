@@ -128,7 +128,7 @@ canvas#overlay {
 .rn-newrun {
   position: fixed;
   left: 50%;
-  top: 50%; /* main.ts sets the actual sheet position */
+  top: 50%; /* main.ts sets the actual sheet position, both ways */
   width: max-content;
   max-width: 95vw;
   transform: translate(-50%, -50%);
@@ -369,3 +369,8 @@ canvas#overlay {
 .rn-update button:focus { outline: 2px solid #b22a1a; outline-offset: 3px; }
 .rn-update button:disabled { opacity: 0.6; cursor: default; }
 @media (max-height: 380px) { .rn-update-sheet { padding: 0.9em 1.4em; font-size: 14px; } .rn-update-row { margin-top: 0.8em; } }
+/* The question New run asks (newRunCard.ts): the same card over the pause sheet, above its pills. The two buttons stand
+   further apart, and on a narrow phone one over the other, so a finger meant for one does not find the other. */
+.rn-update[hidden] { display: none; }
+.rn-ask .rn-update-row { gap: 1.4em; }
+@media (max-width: 480px) { .rn-ask .rn-update-sheet { padding: 1.6em 1.3em 1.5em; } .rn-ask .rn-update-row { flex-direction: column; align-items: stretch; gap: 1.1em; } }

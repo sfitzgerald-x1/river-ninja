@@ -51,6 +51,7 @@ import { comeBack, pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
+import { newRunCard } from './newRunCard';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, provenWins, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
@@ -674,11 +675,13 @@ newRunBtn.innerHTML =
   '<span class="rn-newrun-seal" aria-hidden="true">新</span><span class="rn-newrun-label">New run</span>' +
   '<span class="rn-newrun-note" aria-hidden="true">forget this run</span>';
 newRunBtn.hidden = true;
-newRunBtn.addEventListener('click', () => {
+document.body.appendChild(newRunBtn);
+// It asks first (newRunCard.ts): one press used to forget the run at once.
+const newRunQuestion = newRunCard(document, newRunBtn, () => {
   store.clear(); // closed: the reload's pagehide must not write this run back
   location.reload();
 });
-document.body.appendChild(newRunBtn);
+newRunBtn.addEventListener('click', (e) => newRunQuestion.ask(e.detail === 0)); // (no `detail`: Enter or Space, not a pointer)
 
 // More games (pause screen, user: "I want to have a link back to my site's play directory here - can we add a 'More
 // games' button on the top left or right which maps to: https://play.scottfitzgerald.ai/"). Same tab: the run is saved
@@ -812,7 +815,7 @@ const loop = new Loop({
       // input keeps being sampled and discarded; restart comes only from the fresh-event listeners armed on runEnd
       return;
     }
-    if (i.pressed.pause) { // guarded: no sheet over the start, the fall, the respawn swipe
+    if (i.pressed.pause && !newRunQuestion.open) { // guarded: no sheet over the start, the fall, the respawn swipe; New run's question keeps its keys
       pauseCtl.key();
       paused = pauseCtl.paused;
     }
@@ -921,10 +924,15 @@ const loop = new Loop({
     ascendingWords.show(showMoreGames && ascending ? ascending.count : null, touch.active);
     const showNewRun = paused && store.active && !runEnded;
     if (newRunBtn.hidden === showNewRun) newRunBtn.hidden = !showNewRun;
+    if (!showNewRun) newRunQuestion.dismiss(); // its question does not outlive the pause sheet
     if (showNewRun) {
-      // Centred in the gap the pause sheet leaves for it. Whole px, so the strings compare equal: written only on change.
-      const top = `${Math.round(pauseLayout(stage.width, stage.height, touch.active, hv.secrets).newRunY)}px`;
+      // Where the pause sheet leaves room for it: centred in its gap with keys; on a phone under the title's row, or
+      // with the phone on its side under the powers in the left column.
+      // Whole px, so the strings compare equal: written only on change.
+      const place = pauseLayout(stage.width, stage.height, touch.active, hv.secrets);
+      const top = `${Math.round(place.newRunY)}px`, left = `${Math.round(place.newRunX)}px`;
       if (newRunBtn.style.top !== top) newRunBtn.style.top = top;
+      if (newRunBtn.style.left !== left) newRunBtn.style.left = left;
     }
     if (hv.run.shareUrl && !PRACTICE) { // a practice start (any ?at= / ?skip=) is not a real run: no share link
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
