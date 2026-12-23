@@ -3,16 +3,19 @@
 // the pagoda is main's, closed, moved whole, on its own ground; the stand carries nothing but its railing and its cover, 40 m from the gatehouse and the
 // drum tower; its closing walls have no hole and are all of one kind; its posts have room, and he sees all eight from the platform.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Level, Solid } from '../../../core/contract';
-import { box3 } from '../../../core/math';
+import { FIXED_DT, type Level, type Solid } from '../../../core/contract';
+import { emptyInput } from '../../../core/input';
+import { box3, yawOf } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
+import { Sim } from '../../../core/sim';
+import { components } from '../../../game/registry';
 import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND, TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { pagodaRoofs, SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
 import { LEG4 } from '../leg4';
 import { COPING } from './copings';
-import { COURT, COURT_GATE, COURT_POSTS, COURT_SPACE, courtStands, ENTRANCE_SHRINE, MAINS, TEMPLE_COURT_OF, TEMPLE_COURT_ON, type TempleCourtBuilt } from './templeCourt';
+import { COURT, COURT_GATE, COURT_HEAD_SHRINE, COURT_POSTS, COURT_SPACE, courtStands, ENTRANCE_SHRINE, MAINS, TEMPLE_COURT_OF, TEMPLE_COURT_ON, type TempleCourtBuilt } from './templeCourt';
 
 const T = 3_600_000;
 const EPS = 1e-6;
@@ -22,7 +25,7 @@ const show = (s: Solid) => `#${s.id} ${s.tag} (${s.box.min.x}, ${s.box.min.y.toF
 const apart = (r: { x0: number; z0: number; x1: number; z1: number }, of: readonly Solid[]) => Math.min(...of.map((s) => Math.hypot(Math.max(s.box.min.x - r.x1, r.x0 - s.box.max.x, 0), Math.max(s.box.min.z - r.z1, r.z0 - s.box.max.z, 0))));
 /** THE POND's NEW PLACE. World Terrain moves it (`TEMPLE_COURT_GROUND.pond`); until then the old one's bed (67.7) lies under two of the posts on the
  *  court's floor (68), and the floor (68) where the ronin's post wants the new one's */
-const POND = { x: 12, z: 866, r: 12 }, pondNow: { x: number; z: number; r: number } = TEMPLE_COURT_GROUND.pond;
+const POND = { x: 17, z: 866, r: 12 }, pondNow: { x: number; z: number; r: number } = TEMPLE_COURT_GROUND.pond;
 const pondMoved = pondNow.x === POND.x && pondNow.z === POND.z;
 const onPond = (q: { x: number; z: number; r: number }, x: number, z: number) => Math.hypot(x - q.x, z - q.z) <= q.r + 2;
 const holds = (s: Solid, x: number, y: number, z: number) => x >= s.box.min.x - EPS && x <= s.box.max.x + EPS && y >= s.box.min.y - EPS && y <= s.box.max.y + EPS && z >= s.box.min.z - EPS && z <= s.box.max.z + EPS;
@@ -275,8 +278,7 @@ describe("the temple's court (seed 1)", () => {
     const archers = COURT_POSTS.filter((p) => p.class === 'archer'), head = { x: D.x1, z: 847.5 };
     for (const p of archers) {
       const [x, , z] = p.at;
-      if (p.id === 3084) it.todo('3084, the Sorceress’s stand-in, at least 4 m from the stair’s head: at (−12.5, 848.6), as the brief places her, it is 3.67 m; the lead decides which of the two moves');
-      else it(`${p.id} stands at least 4 m from the stair's head`, () => expect(Math.hypot(x - head.x, z - head.z)).toBeGreaterThanOrEqual(4));
+      it(`${p.id} stands at least 4 m from the stair's head`, () => expect(Math.hypot(x - head.x, z - head.z)).toBeGreaterThanOrEqual(4));
       it(`${p.id} stands at least 3 m from the south opening`, () => expect(Math.hypot(Math.max(D.leap[0] - x, x - D.leap[1], 0), z - D.z0)).toBeGreaterThanOrEqual(3));
     }
     it('lies in the court’s space, whoever stands on it', () => {
@@ -337,5 +339,63 @@ describe("the temple's court (seed 1)", () => {
     const G = COURT.gatehouse;
     for (let x = G.open[0]; x <= G.open[1]; x += 0.5) for (let z: number = G.z0; z <= G.z1; z += 0.5) { const y = ph.terrainHeight(x, z); if (Math.abs(y - 68) > 0.02) bad.push(`the passage (${x}, ${z}) at ${y.toFixed(2)}`); }
     expect(bad.slice(0, 20)).toEqual([]);
+  });
+
+  // THE REAL PLAYER ON FOOT, no enemies: the stick toward the next point, never a jump
+  type Pace = 'walk' | 'run' | 'sprint';
+  const goes = (from: [number, number, number], pts: readonly [number, number][], pace: Pace) => {
+    const yaw = yawOf({ x: pts[0][0] - from[0], y: 0, z: pts[0][1] - from[2] });
+    const M: Level = { ...L, spawns: { ...L.spawns, player: { x: from[0], y: ph.groundHeight(from[0], from[2], from[1] + 0.3).y, z: from[2] }, playerYaw: yaw, enemies: [] } };
+    const sim = new Sim(M, { activation: true }), p = components.createPlayer(sim, M), track: { x: number; y: number; z: number }[] = [];
+    for (const [x, z] of pts) {
+      let n = 0;
+      for (; n < 1200 && Math.hypot(p.pos.x - x, p.pos.z - z) > 0.4; n++) {
+        const i = emptyInput(), y = yawOf({ x: x - p.pos.x, y: 0, z: z - p.pos.z });
+        i.move = { x: 0, y: pace === 'walk' ? 0.45 : 1 };
+        i.down.forward = true;
+        if (pace === 'sprint') i.down.sprint = true;
+        i.cameraYaw = y;
+        i.cameraPos = { x: p.pos.x - 4 * Math.sin(y), y: p.pos.y + 2.4, z: p.pos.z - 4 * Math.cos(y) };
+        i.aimDir = { x: Math.sin(y), y: 0, z: Math.cos(y) };
+        sim.step(i, FIXED_DT);
+        track.push({ ...p.pos });
+      }
+      if (n >= 1200) return { there: false, at: `held at (${p.pos.x.toFixed(2)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(2)}) before (${x}, ${z})`, pos: { ...p.pos }, track };
+    }
+    return { there: true, at: '', pos: { ...p.pos }, track };
+  };
+  // (the grille has no watchdog: its gate waits for three keepers by name, so it stays shut for good if one of them cannot be reached)
+  describe('he reaches each of the three keepers on foot from the entrance', () => {
+    const WAYS: Record<number, [number, number][]> = {
+      3080: [[0, 851], [6, 858], [12, 867]],
+      3081: [[0, 851], [-1, 862], [-13, 872]],
+      3084: [[0, 851], [-4, 857], [-7.75, 857], [-7.75, 847.5], [-11, 847.5], [-12.9, 848.8]],
+    };
+    it('they are the gate\'s keepers', () => expect([COURT_GATE.keepers, COURT_GATE.only]).toEqual([true, Object.keys(WAYS).map(Number)]));
+    for (const [id, way] of Object.entries(WAYS)) for (const pace of ['run', 'sprint'] as Pace[]) it(`${id}, at a ${pace}`, () => {
+      const g = goes([0, 73, 838], way, pace), post = COURT_POSTS.find((q) => q.id === Number(id))!;
+      expect(g.at).toBe('');
+      expect(Math.hypot(g.pos.x - post.at[0], g.pos.z - post.at[2])).toBeLessThan(0.6);
+      expect(Math.abs(g.pos.y - post.at[1]), 'on his floor').toBeLessThan(0.2);
+    }, T);
+  });
+  it('up the great stair every line passes the shrine at its head within its reach, 20 of 20', () => {
+    const S = COURT_HEAD_SHRINE, bad: string[] = [];
+    let n = 0;
+    for (const x0 of [-7.4, -4, 0, 4, 7.4]) for (const [x1, pace] of [[-3, 'walk'], [3, 'run'], [0, 'sprint'], [x0 > 0 ? 3 : -3, 'sprint']] as [number, Pace][]) {
+      const g = goes([x0, 69.6, 902.3], [[x1, 914.3], [x1 * 0.6, 916.4]], pace), near4 = Math.min(...g.track.map((q) => Math.hypot(q.x - S.x, q.z - S.z)));
+      n++;
+      if (!g.there || near4 >= 4) bad.push(`from x ${x0} to ${x1}, ${pace}: ${g.at || 'arrives'}, nearest ${near4.toFixed(2)} m`);
+    }
+    expect(n).toBe(20);
+    expect(bad).toEqual([]);
+  }, T);
+  it('the landing is level, and the shrine has its floor and room there', () => {
+    const G = COURT.great, bad: string[] = [];
+    for (let x = G.x0 + 0.4; x < G.x1; x += 0.4) for (let z = G.z1 + 0.1; z < G.head + 1; z += 0.4) { if (z > COURT.headScreens.z0 - 0.1 && z < COURT.headScreens.z1 + 0.1 && Math.abs(x) > 3.4) continue; if (z > 915.9 && Math.abs(x) > 2.9) continue; const y = ph.groundHeight(x, z, G.top + 0.3).y; if (Math.abs(y - G.top) > 0.05) bad.push(`(${x.toFixed(1)}, ${z.toFixed(1)}) at ${y.toFixed(2)}`); }
+    expect(bad).toEqual([]);
+    const S = COURT_HEAD_SHRINE;
+    expect(ph.isFree(box3(S.x - 0.5, S.y + 0.02, S.z - 0.5, S.x + 0.5, S.y + 2, S.z + 0.5))).toBe(true);
+    expect(L.solids.filter((q) => q.tag === 'walk-deck' && q.box.max.x > COURT_SPACE.x0 && q.box.min.x < COURT_SPACE.x1 && q.box.max.z > COURT_SPACE.z0 && q.box.min.z < COURT_SPACE.z1).map(show), 'no wall walk over the court (it would cut the gate\'s box)').toEqual([]);
   });
 });

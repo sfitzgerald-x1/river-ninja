@@ -56,7 +56,10 @@ export const COURT = {
 
   // the way out
   gatehouse: { x0: -9, z0: 895, x1: 9, z1: 900, top: 79, open: [-5, 5] as Span, head: 76.5 },
-  great: { x0: -8, z0: 900, x1: 8, z1: 915, top: 78, head: 916 },
+  /** its flight to `z1`, then a level landing to `head`, the forecourt's floor */
+  great: { x0: -8, z0: 900, x1: 8, z1: 912.3, top: 78, head: 916 },
+  /** on the landing: they leave 7 m open before the broken torii, so that whoever walks up passes the shrine within its reach (`COURT_HEAD_SHRINE`) */
+  headScreens: { z0: 914, z1: 914.6, top: 81.5, x: [[-8, -3.5], [3.5, 8]] as Span[] },
   /** beside the great stair and the gatehouse: walls of 1 m each */
   beside: { top: 81, walls: [{ x0: -10, z0: 900, x1: -9, z1: 916 }, { x0: -9, z0: 900, x1: -8, z1: 916 }, { x0: 8, z0: 900, x1: 9, z1: 916 }, { x0: 9, z0: 900, x1: 10, z1: 916 }, { x0: -10, z0: 898, x1: -9, z1: 900 }, { x0: 9, z0: 898, x1: 10, z1: 900 }] as Rect[] },
 
@@ -283,6 +286,7 @@ function greatStair(S: Site): void {
 }
 /** level with the forecourt's ground, which begins at z 916 */
 const stairHead = ({ b }: Site) => { const G = COURT.great; b.block(G.x0, G.z1, G.x1, G.head, G.top, 'stone', 'forecourt-floor'); };
+const headScreens = ({ b }: Site) => { const G = COURT.great, H = COURT.headScreens; for (const [x0, x1] of H.x) b.slab(x0, G.top, H.z0, x1, H.top, H.z1, 'stone', 'forecourt-screen').slideTop = true; };
 const besideStair = (S: Site) => { for (const r of COURT.beside.walls) wall(S, r, COURT.beside.top); };
 
 // ---------------------------------------------------------------------------------------------- the closing walls
@@ -427,6 +431,7 @@ const PARTS: [string, (S: Site) => void][] = [
   ['gatehouse', gatehouse],
   ['great stair', greatStair],
   ['head of the great stair', stairHead],
+  ['screens on the landing', headScreens],
   ['walls beside the great stair', besideStair],
   ['inner wall', innerWall],
   ['west wall', westWall],
@@ -484,6 +489,9 @@ export const COURT_GATE: BarredGate = {
   bar: [box3(-5, 68, 895.2, 5, 76.5, 895.7)],
   court: box3(COURT_SPACE.x0, COURT_SPACE.y0, COURT_SPACE.z0, COURT_SPACE.x1, COURT_SPACE.y1, COURT_SPACE.z1),
   groups: [530, 531, 532],
+  // (THE THREE KEEPERS by name: the ronin, the berserker, the Sorceress; their people need not fall)
+  keepers: true,
+  only: [3080, 3081, 3084],
 };
 
 /** they face the foot of the entrance stair, where he comes in (the brief gives no facings) */
@@ -500,7 +508,7 @@ export const COURT_POSTS: readonly GarrisonPost[] = [
   post(3082, 531, 'blade', -9, 68, 866),
   post(3083, 531, 'blade', -10, 68, 878),
   // 532 — the stand: the SORCERESS's STAND-IN (her class is not on main yet: an archer holds her place) and three archers
-  post(3084, 532, 'archer', -12.5, 72.8, 848.6, true),
+  post(3084, 532, 'archer', -12.9, 72.8, 848.8, true),
   post(3085, 532, 'archer', -10.8, 72.8, 852.7, true),
   post(3086, 532, 'archer', -14.4, 72.8, 853.4, true),
   post(3087, 532, 'archer', -19, 72.8, 853.4, true),
@@ -509,3 +517,6 @@ export const COURT_POSTS: readonly GarrisonPost[] = [
 /** The resume point in the covered way, past the head of its stair, facing west along it to the platform. Its number is the GARDEN GATE shrine's (`shrines.ts`): it takes
  *  that one's place. */
 export const ENTRANCE_SHRINE = { id: 23, x: 14, y: 73, z: 838.8, yaw: r3(yawOf({ x: -1, y: 0, z: 0 })) };
+
+/** THE FORECOURT SHRINE's place with the court built (its number stays): on the landing at the great stair's head, before the screens' opening. Nobody walks past it. */
+export const COURT_HEAD_SHRINE = { id: 25, x: 0, y: COURT.great.top, z: 913 };
