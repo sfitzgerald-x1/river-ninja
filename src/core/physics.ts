@@ -234,6 +234,9 @@ const WALK_GRADE = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 /** Half-baseline (m) of the terrain-gradient probe that blocks sustained steep climbs (smooths small facets). */
 const SLOPE_BASE = 0.35;
 
+/** Where one step of `moveAndCollide` began: what `lowRoom` goes back to. `w0` / `wx`: how many contacts there were before it / after its x move. */
+interface StepStart { x: number; y: number; z: number; vx: number; vz: number; dx: number; sy: number; dz: number; stepH: number; w0: number; wx: number; ix: number; iz: number }
+
 export class PhysicsWorld {
   readonly level: Level;
   readonly terrain: Heightfield;
@@ -543,11 +546,18 @@ export class PhysicsWorld {
       const y0 = body.pos.y;
       const z0 = body.pos.z;
       const sy = body.vel.y === 0 && dy === 0 ? 0 : dy / steps;
+      const vx = body.vel.x;
+      const vz = body.vel.z;
+      const w0 = c.walls.length;
+      const ix = c.impact.x;
+      const iz = c.impact.z;
       if (body.vel.x !== 0) this.stepHoriz(body, 'x', dx / steps, c, grounded ? stepH : 0);
+      const wx = c.walls.length;
       if (body.vel.z !== 0) this.stepHoriz(body, 'z', dz / steps, c, grounded ? stepH : 0);
       const high = body.pos.y; // (a step climbed on the way is checked for head room where it is climbed)
       this.stepY(body, sy, c);
-      if ((body.pos.y > high + Math.max(0, sy) + 1e-9 && this.overhead(body, y0)) || (sy > 0 && c.ceiling && this.sunk(body))) this.lowRoom(body, x0, y0, z0, sy, c);
+      if ((body.pos.y > high + Math.max(0, sy) + 1e-9 && this.overhead(body, y0)) || (sy > 0 && c.ceiling && this.sunk(body)))
+        this.lowRoom(body, c, { x: x0, y: y0, z: z0, vx, vz, dx: dx / steps, sy, dz: dz / steps, stepH: grounded ? stepH : 0, w0, wx, ix, iz });
       grounded = c.grounded;
     }
     // snap down slopes / stairs
@@ -588,18 +598,30 @@ export class PhysicsWorld {
   /**
    * THE GROUND NEVER LIFTS A BODY INTO WHAT IS ABOVE IT: up a slope under a beam, a bridge, a roof, the place where its head would no
    * longer fit stops it like a wall. (It was lifted in, and the next step along the beam put it out at the beam's END, metres away.)
-   * Of the step it keeps the axis that has the room, else none of it.
+   * Of the step it keeps the axis that has the room, else none of it. The kept axis is swept AGAIN from where the step began: the way it
+   * went the first time was only clear beside the other axis' move, which is taken back (Sol: it kept a z that lay inside a side wall).
    */
-  private lowRoom(body: Body, x0: number, y0: number, z0: number, sy: number, c: Contacts): void {
+  private lowRoom(body: Body, c: Contacts, o: StepStart): void {
     const x1 = body.pos.x;
     const z1 = body.pos.z;
+    const first = { vx: body.vel.x, vz: body.vel.z, ix: c.impact.x, iz: c.impact.z, xs: c.walls.slice(o.w0, o.wx), zs: c.walls.slice(o.wx) };
     for (const keep of ['x', 'z', ''] as const) {
-      body.pos.x = keep === 'x' ? x1 : x0;
-      body.pos.z = keep === 'z' ? z1 : z0;
-      body.pos.y = y0;
-      this.stepY(body, Math.min(0, sy), c);
-      if (keep && (keep === 'x' ? x1 === x0 : z1 === z0)) continue;
-      if (keep && this.overhead(body, y0)) continue;
+      const moves = keep === 'x' ? o.vx !== 0 && x1 !== o.x : keep === 'z' ? o.vz !== 0 && z1 !== o.z : true;
+      if (!moves) continue;
+      body.pos.x = o.x;
+      body.pos.y = o.y;
+      body.pos.z = o.z;
+      // the axis taken back keeps what stopped it the first time; the kept one starts afresh
+      body.vel.x = keep === 'x' ? o.vx : first.vx;
+      body.vel.z = keep === 'z' ? o.vz : first.vz;
+      c.impact.x = keep === 'x' ? o.ix : first.ix;
+      c.impact.z = keep === 'z' ? o.iz : first.iz;
+      c.walls.length = o.w0;
+      if (keep !== 'x') c.walls.push(...first.xs);
+      if (keep !== 'z') c.walls.push(...first.zs);
+      if (keep) this.stepHoriz(body, keep, keep === 'x' ? o.dx : o.dz, c, o.stepH);
+      this.stepY(body, Math.min(0, o.sy), c);
+      if (keep && this.overhead(body, o.y)) continue;
       const stop = (ax: 'x' | 'z', d: number): void => {
         if (d === 0) return;
         const normal = { x: 0, y: 0, z: 0 };
@@ -608,8 +630,8 @@ export class PhysicsWorld {
         c.impact[ax] = body.vel[ax];
         body.vel[ax] = 0;
       };
-      if (keep !== 'x') stop('x', x1 - x0);
-      if (keep !== 'z') stop('z', z1 - z0);
+      if (keep !== 'x') stop('x', x1 - o.x);
+      if (keep !== 'z') stop('z', z1 - o.z);
       return;
     }
   }
@@ -682,10 +704,12 @@ export class PhysicsWorld {
    * blocked used to push it out at its END, 28 m further on and past a shut gate. Only a solid that has SHUT on the body (a gate, a
    * ward, a seal) lets it out however thick it is, by a way no longer than from the middle of its thin side: on the side of its middle
    * the body stands on, never to the far end of a wide one.
-   * IN THE GAME NO SOLID SHUTS ON A BODY: the gate controller (core/gates.ts) makes a gate and its wards solid only in a step in which no
-   * living body is on any of them, and a barred gate shuts again only at a rewind, which checks his place first. A test that sets a solid
-   * on him directly goes round that: where several wards overlap (the corners of the Hollow Ronin's shrine) every way out ends in the next
-   * one, and he stays in it, whatever he presses.
+   * Deeper in it can walk out, away from the solid's middle; held for good (every direction leads deeper into one of
+   * them, or against another) it is carried out by `wayOut`.
+   * IN THE GAME NO SOLID SHUTS ON A LIVING BODY: the gate controller (core/gates.ts) makes a gate and its wards solid only in a step in
+   * which nobody alive is on any of them (the dead don't count). After a death the bars of a barred gate close first and he is put back
+   * after that, at a place checked against them, before the next step. A test that sets a solid on him directly goes round that: where
+   * several wards overlap (the corners of the Hollow Ronin's shrine) every way out ends in the next one, and he stays in it.
    */
   private depenetrate(body: Body, c: Contacts): void {
     const sx = body.pos.x;
@@ -693,12 +717,14 @@ export class PhysicsWorld {
     for (let pass = 0; pass < 3; pass++) {
       const bb = fillBodyBox(this.bDepen, body, body.pos.y);
       let moved = false;
+      let held = false;
       const q = this.qDepen;
       for (let i = 0, n = this.queryInto(bb, q); i < n; i++) {
         const s = q[i];
         if (s.shape === 'cylinder') continue; // (round stems: the sweep's radial push)
         if (s.box.max.y <= body.pos.y + EPS || s.box.min.y >= body.pos.y + body.height - EPS) continue;
         if (s.box.max.x <= bb.min.x + EPS || s.box.min.x >= bb.max.x - EPS || s.box.max.z <= bb.min.z + EPS || s.box.min.z >= bb.max.z - EPS) continue;
+        held = true;
         const x0 = body.pos.x;
         const z0 = body.pos.z;
         // only the faces on the body CENTRE's side of the solid's mid-planes: never across the solid (a seal leaf)
@@ -723,8 +749,97 @@ export class PhysicsWorld {
         }
         if (moved) break;
       }
-      if (!moved) return;
+      if (!moved) {
+        if (held && pass === 0) this.wayOut(body, c);
+        return;
+      }
     }
+  }
+
+  /**
+   * Out of solids that hold a body for good. It walks out of a solid away from that one's middle; where every direction leads deeper into one
+   * of them, or into another solid on the way, it can't. Then it is carried straight along one axis, at most its own width a step, to the
+   * nearest place where it is free, but only
+   *  - THROUGH SOLIDS IT IS ALREADY IN: nothing else may stand anywhere on the way (a plain wall can be a barrier too, and nothing here knows
+   *    which);
+   *  - out on ITS OWN SIDE of the outermost of them, never at that one's far side;
+   *  - never past a gate, a ward or a seal, over the whole thickness of what it goes through.
+   * No such way: it stays.
+   */
+  private wayOut(body: Body, c: Contacts): void {
+    const inside = this.around(body);
+    if (!inside.length) return;
+    const own = (s: Solid, ax: 'x' | 'z', sign: number) => (body.pos[ax] - (s.box.min[ax] + s.box.max[ax]) / 2) * sign >= 0;
+    let to = 0;
+    let best = Infinity;
+    let axis: 'x' | 'z' = 'x';
+    let last: Solid | null = null;
+    for (const ax of ['x', 'z'] as const) {
+      const from = body.pos[ax];
+      for (const sign of [1, -1]) {
+        const p = this.beyond(body, ax, sign, inside);
+        if (!this.clearWay(body, ax, p, inside)) continue;
+        if (inside.every((s) => own(s, ax, sign))) return; // on its own feet
+        const reach = (s: Solid) => (sign > 0 ? s.box.max[ax] : -s.box.min[ax]);
+        const outer = inside.reduce((a, s) => (reach(s) > reach(a) ? s : a));
+        const d = Math.abs(p - from);
+        if (d >= best || !own(outer, ax, sign) || inside.some((s) => this.barred(body, ax, p, s))) continue;
+        body.pos[ax] = p;
+        const free = this.isFree(fillBodyBox(this.bFree, body, body.pos.y));
+        body.pos[ax] = from;
+        if (!free) continue;
+        best = d;
+        axis = ax;
+        to = p;
+        last = outer;
+      }
+    }
+    if (best === Infinity) return;
+    const sign = to > body.pos[axis] ? 1 : -1;
+    const step = 2 * body.radius;
+    if (best > step) {
+      body.pos[axis] += sign * step;
+      return;
+    }
+    body.pos[axis] = to;
+    const normal = { x: 0, y: 0, z: 0 };
+    normal[axis] = sign;
+    c.walls.push({ normal, solid: last });
+  }
+
+  /** The box solids the body overlaps where it stands, not the one under its feet or on its head (round stems: the sweep's radial push). */
+  private around(body: Body): Solid[] {
+    const bb = fillBodyBox(this.bDepen, body, body.pos.y);
+    return this.querySolids(bb).filter((s) => {
+      const b = s.box;
+      return s.shape !== 'cylinder' && b.max.y > bb.min.y + EPS && b.min.y < bb.max.y - EPS && b.max.x > bb.min.x + EPS && b.min.x < bb.max.x - EPS && b.max.z > bb.min.z + EPS && b.min.z < bb.max.z - EPS;
+    });
+  }
+
+  /** Where along `ax` the body is past all of `solids`. */
+  private beyond(body: Body, ax: 'x' | 'z', sign: number, solids: Solid[]): number {
+    const edge = solids.reduce((e, s) => Math.max(e, sign > 0 ? s.box.max[ax] : -s.box.min[ax]), -Infinity);
+    return sign * (edge + body.radius + 2 * EPS);
+  }
+
+  /** Is there nothing but `known` between the body and `to` along `ax`? */
+  private clearWay(body: Body, ax: 'x' | 'z', to: number, known: Solid[]): boolean {
+    const r = fillBodyBox(this.bFree, body, body.pos.y + EPS);
+    r.min[ax] = Math.min(body.pos[ax], to) - body.radius;
+    r.max[ax] = Math.max(body.pos[ax], to) + body.radius;
+    return this.querySolids(r).every((s) => known.includes(s));
+  }
+
+  /** Does a gate, a ward or a seal stand between the body and `to` along `ax`, anywhere across the solid it would go along? */
+  private barred(body: Body, ax: 'x' | 'z', to: number, along: Solid): boolean {
+    const o = ax === 'x' ? 'z' : 'x';
+    const r = fillBodyBox(this.bFree, body, body.pos.y);
+    r.min[ax] = Math.min(body.pos[ax], to) - body.radius;
+    r.max[ax] = Math.max(body.pos[ax], to) + body.radius;
+    r.min[o] = Math.min(r.min[o], along.box.min[o]) - 0.1;
+    r.max[o] = Math.max(r.max[o], along.box.max[o]) + 0.1;
+    for (const s of this.querySolids(r)) if (this.dynamic.includes(s) || s.tag === 'gate' || s.tag === 'ward' || s.tag === 'seal') return true;
+    return false;
   }
 
   private stepHoriz(body: Body, ax: 'x' | 'z', d: number, c: Contacts, stepH: number): void {

@@ -247,3 +247,95 @@ describe('low room: where nothing is overhead the cure never starts', () => {
         expect(path(world(deg, solids))).toEqual(path(without));
       });
 });
+
+// SOL'S REVIEW OF #111e1ddc, with his figures: the ground is y = 0.4 x + 0.1 z, a beam 1.89 m over it, a wall or a bar to one side.
+describe('low room: the axis that is kept is swept again from where the step began', () => {
+  const plane = terrainFromFn(-10, -10, 0.5, 41, 41, (x, z) => 0.4 * x + 0.1 * z);
+  const at = (solids: Solid[]): PhysicsWorld => new PhysicsWorld({ ...base, terrain: plane, solids, zones: [], rivers: [], bounds: box3(-10, -20, -10, 10, 20, 10) });
+  for (const n of [1, 2])
+    it(`${n} step${n > 1 ? 's' : ''} of 1/${60 * n} s beside a side wall: never in it, nor in the beam`, () => {
+      const w = at([S(1, -2, 1.8935, -2, 2, 2.0935, 2), S(2, -2, -1, 0.4, -0.28, 3, 3)]);
+      const b: Body = { pos: { x: 0, y: 0.1585, z: 0 }, vel: { x: 9, y: -1, z: 9 }, radius: 0.35, height: 1.7 };
+      expect(w.isFree(bodyBox(b)), 'he starts free').toBe(true);
+      for (let i = 0; i < n; i++) w.moveAndCollide(b, DT / n, { wasGrounded: true });
+      expect(w.isFree(bodyBox(b)), `at ${b.pos.x.toFixed(3)}, ${b.pos.y.toFixed(4)}, ${b.pos.z.toFixed(3)}`).toBe(true);
+    });
+  it('a small body beside a shut bar: never in it, never through it', () => {
+    const w = at([S(1, -2, 1.786, -2, 2, 1.986, 2)]);
+    w.setDynamicSolids([{ ...S(9, -4, -1, 0.11, 0.04, 3, 0.16), tag: 'gate' }]);
+    const b: Body = { pos: { x: 0, y: 0.046, z: 0 }, vel: { x: 10.8, y: -1, z: 10.8 }, radius: 0.1, height: 1.7 };
+    for (let i = 0; i < 4; i++) {
+      w.moveAndCollide(b, DT, { wasGrounded: true });
+      expect(w.isFree(bodyBox(b)), `step ${i}`).toBe(true);
+      expect(b.pos.x < 0.04 && b.pos.z > 0.11, `step ${i}: at ${b.pos.x.toFixed(3)}, ${b.pos.z.toFixed(3)}, beyond the bar`).toBe(false);
+      Object.assign(b.vel, { x: 0, y: -1, z: 10.8 });
+    }
+  });
+});
+
+describe('a body trapped between the middles of overlapping solids gets out', () => {
+  const H = 9 * DT;
+  /** Eight headings in turn, `each` steps each; the step at which it is free (−1: never) and its longest step. */
+  const roam = (w: PhysicsWorld, b: Body, each: number): { free: number; most: number } => {
+    let most = 0;
+    for (let k = 0; k < 8 * each; k++) {
+      const a = (Math.floor(k / each) * Math.PI) / 4, { x, z } = b.pos;
+      Object.assign(b.vel, { x: Math.sin(a) * 9, y: -1, z: Math.cos(a) * 9 });
+      w.moveAndCollide(b, DT, { wasGrounded: true });
+      most = Math.max(most, Math.hypot(b.pos.x - x, b.pos.z - z));
+      if (w.isFree(bodyBox(b))) return { free: k, most };
+    }
+    return { free: -1, most };
+  };
+  const body = (x: number, z: number): Body => ({ pos: { x, y: 0.001, z }, vel: { x: 0, y: 0, z: 0 }, radius: 0.35, height: 1.7 });
+  const TWO = [S(1, -3, -1, -3, 2, 4, 2), S(2, -1, -1, -1, 1.5, 3, 1.5)];
+  it('two boxes round him, a thin plain wall inside them across each way out: he stays (never through a solid he is not in)', () => {
+    const w = world(0, [...TWO, S(3, 1.6, -1, -3, 1.7, 4, 2), S(4, -3, -1, 1.6, 2, 4, 1.7)]);
+    const b = body(0, 0), r = roam(w, b, 40);
+    expect(r.free, `at ${b.pos.x.toFixed(2)}, ${b.pos.z.toFixed(2)}`).toBe(-1);
+    expect(Math.max(b.pos.x, b.pos.z)).toBeLessThan(1.6);
+  });
+  for (const tag of ['gate', 'ward', 'seal'])
+    it(`two boxes round him, a ${tag} against them at two corners: he stays (nobody gets past a shut ${tag} through what stands beside it)`, () => {
+      const w = world(0, TWO);
+      w.setDynamicSolids([{ ...S(910, 2, -1, 1.5, 3, 4, 2), tag }, { ...S(911, -3.5, -1, -3.5, -3, 4, -3), tag }]);
+      const b = body(0, 0), r = roam(w, b, 40);
+      expect(r.free, `at ${b.pos.x.toFixed(2)}, ${b.pos.z.toFixed(2)}`).toBe(-1);
+      expect(Math.max(Math.abs(b.pos.x), Math.abs(b.pos.z))).toBeLessThan(3);
+    });
+
+  it('two boxes round him, their middles on either side of him: out, and by at most his own width a step', () => {
+    const r = roam(world(0, TWO), body(0, 0), 12);
+    expect(r.free).toBeGreaterThanOrEqual(0);
+    expect(r.most).toBeLessThanOrEqual(0.7 + H + 1e-6);
+  });
+  it('the same with a shut gate across the way out, on every side: he never gets past it', () => {
+    const w = world(0, TWO), gates = [[-3.5, -3.5, 2.5, -3.3], [-3.5, 2.3, 2.5, 2.5], [-3.5, -3.5, -3.3, 2.5], [2.3, -3.5, 2.5, 2.5]];
+    w.setDynamicSolids(gates.map(([x0, z0, x1, z1], i) => ({ ...S(900 + i, x0, -1, z0, x1, 4, z1), tag: 'gate' })));
+    const b = body(0, 0);
+    roam(w, b, 40);
+    expect(b.pos.x > -3.3 && b.pos.x < 2.3 && b.pos.z > -3.3 && b.pos.z < 2.3, `at ${b.pos.x.toFixed(2)}, ${b.pos.z.toFixed(2)}`).toBe(true);
+  });
+  // THE BAR IS 323 (the captain's word). Before the cure 306 were held, and all of those still are; the other 17 got out only because the old
+  // push threw him more than 0.85 m in one step through a box he was not in, which must not happen any more. A higher number is a new hold.
+  it('2,000 heaps of two to four boxes, he anywhere in at least two of them: at most 323 hold him for good', () => {
+    let seed = 7, tried = 0, most = 0;
+    const rnd = (): number => (seed = (seed * 48271) % 2147483647) / 2147483647, held: string[] = [];
+    while (tried < 2000) {
+      const n = 2 + Math.floor(rnd() * 3), solids: Solid[] = [];
+      for (let i = 0; i < n; i++) {
+        const cx = (rnd() - 0.5) * 3, cz = (rnd() - 0.5) * 3, hx = 0.2 + rnd() * 2.5, hz = 0.2 + rnd() * 2.5;
+        solids.push(S(i + 1, cx - hx, -1, cz - hz, cx + hx, 3, cz + hz));
+      }
+      const b = body((rnd() - 0.5) * 3, (rnd() - 0.5) * 3), bb = bodyBox(b);
+      if (solids.filter((s) => s.box.min.x < bb.max.x && s.box.max.x > bb.min.x && s.box.min.z < bb.max.z && s.box.max.z > bb.min.z).length < 2) continue;
+      tried++;
+      const from = `${b.pos.x.toFixed(3)}, ${b.pos.z.toFixed(3)}`, r = roam(world(0, solids), b, 60);
+      most = Math.max(most, r.most);
+      if (r.free < 0) held.push(`at ${from} in ${solids.map((s) => `[${s.box.min.x.toFixed(2)} ${s.box.min.z.toFixed(2)} ${s.box.max.x.toFixed(2)} ${s.box.max.z.toFixed(2)}]`).join(' ')}`);
+    }
+    console.log(`HEAPS ${tried} tried, ${held.length} never out, longest step ${most.toFixed(2)} m | ${held.slice(0, 6).join(' | ')}`);
+    expect(most).toBeLessThanOrEqual(0.7 + H + 1e-6);
+    expect(held.length).toBeLessThanOrEqual(323);
+  }, 60_000);
+});
