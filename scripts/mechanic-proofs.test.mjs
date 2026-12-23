@@ -151,6 +151,27 @@ test('the short sets retain the four boss proofs and the palace gates', () => {
   assert.ok(sentinels['world-geometry']['src/world/journey/palace/gates.test.ts']?.required.length >= 2);
 });
 
+test('the three fast timing outliers run on roster migration and when their mechanic changes', () => {
+  const additions = {
+    'src/game/mapShrines.test.ts': ['map-shrine-retirement', 2, 'src/game/mapRosters/shrines.json', 'src/game/resume.ts'],
+    'src/mechanics/player/vineMap.test.ts': ['vine-climb-map', 3, 'src/mechanics/player/motor.ts', 'src/world/structures.ts'],
+    'src/world/journey/palace/twoGates.test.ts': ['palace-shared-court-gates', 12, 'src/core/barredGates.ts', 'src/world/journey/palace/gates.ts'],
+  };
+  const files = Object.keys(additions);
+  const previous = roster.filter(({ test }) => !files.includes(test));
+  const migration = makePrPlan(roster, ['scripts/slow-tests.tsv'], { previous });
+  assert.deepEqual(tests(migration).toSorted(), files.toSorted());
+  assert.deepEqual(migration.shards.flatMap(({ tests }) => tests).toSorted(), files.toSorted());
+  const policies = fileCasePolicies(JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8')));
+  for (const [file, [mechanic, count, ...sources]] of Object.entries(additions)) {
+    const row = roster.find(({ test }) => test === file);
+    assert.deepEqual([row.tier, row.mechanic], ['pr', mechanic]);
+    assert.equal(policies[file].required.length, count, file);
+    for (const source of sources) assert.ok(tests(makePrPlan(roster, [source])).includes(file), `${source}: ${file}`);
+    assert.ok(makePrPlan(roster, ['src/game/menuWiring.ts']).notSelected.includes(file));
+  }
+});
+
 test('new and promoted required rows run on the roster-only PR that makes them required', () => {
   const file = 'src/poc/vfx/fireWall.test.ts';
   const walls = roster.find(({ test }) => test === file);
