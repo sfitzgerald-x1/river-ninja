@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { Occluder } from '../ink/sight';
+import { LooseSpans, looseProp } from './looseCover';
 import type { Decor, Fall, Level, LevelPath, Solid, Zone } from '../../core/contract';
 import { WalkingPaths } from './paths';
 import { boxesOverlap, distXZ, Rng, sub3, yawOf, type Box3 } from '../../core/math';
@@ -207,6 +208,7 @@ export class Forms extends TollKit {
   // The original Ascent plinth shares its tag and group but has no terraces.
   sunkenCourt = false;
   gateOpenings:Box3[]=[];
+  wallWalkDoor?: Box3;
   private colors: number[] = [];
 
   // Relief stones predate the Journey structures and can have no leg.
@@ -555,7 +557,14 @@ export class Forms extends TollKit {
     this.yaw=0;
   }
 
+  private readonly loose=new LooseSpans();
   solid(s: Solid, ground?:Heightfield) {
+    const start=this.points.length/3;
+    this.drawSolid(s,ground);
+    if(looseProp(s.tag)) this.loose.add(start,this.points.length/3);
+  }
+
+  private drawSolid(s: Solid, ground?:Heightfield) {
     const { min: a, max: b } = s.box;
     const r = new Rng(s.id);
     // Older levels embed an entire pier flush in the last bay. Give its
@@ -763,7 +772,15 @@ export class Forms extends TollKit {
       // End their coping flush so its rim doesn't overlap the block's rim.
       const flushEnd=s.tag==='cliff' && depth<.2;
       this.capBox(tile, 0, h - cap / 2, 0, width + (flushEnd ? 0 : pier ? .13 : 2*end.cap), cap, depth + (pier ? .13 : 2*broad.cap));
-      this.box(ink, 0, h - cap, 0, width + (pier ? .14 : 2*end.trim), 2*halfTrim, depth + (pier ? .14 : 2*broad.trim));
+      // The five 30 cm treads wrap the back of gate 11 on three sides.
+      // Mark their vertices, not a region of the screen: the door, player
+      // and deck keep their full contours even when they overlap the steps.
+      const door = this.wallWalkDoor;
+      const reach = 5 * .3 + .001;
+      const fine = this.winter && s.tag === 'walk-stair' && door && a.z >= door.max.z &&
+        b.z <= door.max.z + .15 + reach && a.x >= door.min.x - reach && b.x <= door.max.x + reach;
+      this.box(fine ? '#65717d' : ink, 0, h - cap, 0, width + (pier ? .14 : 2*end.trim), 2*halfTrim, depth + (pier ? .14 : 2*broad.trim));
+      if (fine) for (let i = start / 3 * 4 + 3; i < this.colors.length; i += 4) this.colors[i] |= 64;
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
       // Short arched-bridge sections meet at the end plane. No wrapping
@@ -1552,6 +1569,7 @@ export class Forms extends TollKit {
     g.setAttribute('position', new T.Float32BufferAttribute(this.points, 3));
     g.setAttribute('color', new T.Uint8BufferAttribute(this.colors, 4, true));
     g.setIndex(this.indices);
+    this.loose.write(g);
     this.points = []; this.colors = []; this.indices = [];
     return g;
   }

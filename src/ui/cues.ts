@@ -27,6 +27,8 @@ export class CueQueue {
   lockAge = 0;
   resetShown = false;
   private uses: Progress = {};
+  /** What is said once in a save, and has been. */
+  private said = new Set<string>();
   private shown = new Set<ControlCue>();
   private prior = new Set<ControlCue>();
   private available = new Set<ControlCue>();
@@ -53,11 +55,14 @@ export class CueQueue {
         const n = stored?.[id];
         if (Number.isInteger(n) && n > 0 && n <= mastery) this.uses[id] = n;
       }
+      if (Array.isArray(stored?.said)) for (const id of stored.said) if (typeof id === 'string') this.said.add(id);
     } catch { /* Private storage or a malformed save: teach in memory. */ }
   }
   private save() {
-    try { localStorage.setItem(this.key, JSON.stringify(this.uses)); } catch { /* optional persistence */ }
+    try { localStorage.setItem(this.key, JSON.stringify(this.said.size ? { ...this.uses, said: [...this.said] } : this.uses)); } catch { /* optional persistence */ }
   }
+  told(id: string) { return this.said.has(id); }
+  tell(id: string) { if (!this.said.has(id)) { this.said.add(id); this.save(); } }
   private clear() {
     this.current = this.lastMotion = undefined; this.lastTarget = null;
     this.absent.heavy = this.absent.launcher = 0;
@@ -66,7 +71,7 @@ export class CueQueue {
   }
   private reset = (e: KeyboardEvent) => {
     if (e.code !== 'KeyZ' || e.repeat || e.metaKey || e.ctrlKey || e.altKey || !this.paused) return;
-    this.clear(); this.uses = {}; this.save(); this.resetShown = true;
+    this.clear(); this.uses = {}; this.said.clear(); this.save(); this.resetShown = true;
   };
   private pause(on: boolean) {
     if (this.paused === on) return;

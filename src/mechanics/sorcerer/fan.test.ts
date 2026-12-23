@@ -62,6 +62,7 @@ function shoot(k: Way, d: number, i: number, o: { level?: Level; look?: Look; be
     if (e.kind === 'fireBolt' && bolts.length < 3) bolts.push(e.projectileId);
   });
   w.sim.events.on('projectileImpact', (e) => {
+    if (e.harmless) return; // (it went out on him: no hit)
     const n = bolts.indexOf(e.projectileId);
     if (n < 0 || !e.onEntity) return;
     if (n === 1) return void out.mids++;
@@ -301,7 +302,7 @@ it('two of him, one fan after the other: who dodges the second is not hit by wha
     });
     const rings: Vec3[] = []; // (a ring he does not walk out of, and the patch in its middle, are not what is asked here)
     w.sim.events.on('groundTell', (e) => { if (e.kind === 'fireRing') rings.push({ ...e.a }); });
-    w.sim.events.on('projectileImpact', (e) => { if (mine.has(e.projectileId) && e.onEntity) bolts++; });
+    w.sim.events.on('projectileImpact', (e) => { if (mine.has(e.projectileId) && e.onEntity && !e.harmless) bolts++; });
     w.sim.events.on('hit', (e) => {
       if (e.targetId !== w.player.id || (e.attackerId !== 301 && e.attackerId !== 302)) return;
       const zone = w.events('fireZone').filter((z) => distXZ(z.p.pos as Vec3, w.player.pos) <= 1.2 && !rings.some((r) => distXZ(r, z.p.pos as Vec3) < 0.01)).at(-1);
@@ -336,6 +337,7 @@ it('whoever runs straight away as the charge begins, the bolts come down; none g
         up = Math.max(up, e.vel.y);
       });
       w.sim.events.on('projectileImpact', (e) => {
+        if (e.harmless) return; // (it went out on him: no hit)
         if (!mine.has(e.projectileId)) return;
         if (e.onEntity) met++;
         else landed++;

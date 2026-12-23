@@ -675,6 +675,72 @@ function samples(r: Rig, g: T.BufferGeometry, measure: (p: T.Vector3, joint: Joi
   }
 }
 
+describe('Archer star evasion', () => {
+  const height = (rig: Rig) => rig.parts.hood.matrixWorld.elements[13];
+  it('ducks below the star on the first owed move, keeps the bow up and exits on a hit', () => {
+    const rig = new Rig(library, 'ninja', 'archer');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'archer', awareness: 'alert' };
+    rig.pose(v, FIXED_DT);
+    const up = height(rig);
+    const feet = [rig.parts.footL, rig.parts.footR].map(f => new T.Vector3().setFromMatrixPosition(f.matrixWorld));
+    for (let i = 0; i <= 12; i++) {
+      v.starEvade = { n: 0, t: i / 21, kind: 'duck', fromYaw: 0 };
+      rig.pose(v, FIXED_DT);
+    }
+    expect(height(rig)).toBeLessThan(up - 0.5);
+    expect(rig.parts.bow.matrixWorld.elements[13]).toBeGreaterThan(0.3);
+    for (const [i, f] of [rig.parts.footL, rig.parts.footR].entries())
+      expect(new T.Vector3().setFromMatrixPosition(f.matrixWorld).distanceTo(feet[i])).toBeLessThan(0.04);
+    v.starEvade = undefined;
+    v.anim = 'hurt';
+    rig.pose(v, FIXED_DT);
+    expect(height(rig)).toBeGreaterThan(up - 0.2);
+    rig.dispose();
+  });
+
+  it('leads a retreat with the rear foot and brings it down when a rail stops the step', () => {
+    const rig = new Rig(library, 'ninja', 'archer');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'archer', awareness: 'alert' };
+    const { footR, footL } = rig.parts;
+    for (let i = 0; i <= 16; i++) {
+      v.starEvade = { n: 0, t: i / 30, kind: 'step', fromYaw: 0 };
+      v.vel.z = i > 0 && i <= 8 ? -2 : 0;
+      v.pos.z += v.vel.z * FIXED_DT;
+      rig.pose(v, FIXED_DT);
+      if (i === 8) {
+        expect(footR.matrixWorld.elements[13]).toBeGreaterThan(0.12);
+        expect(footL.matrixWorld.elements[13]).toBeLessThan(0.05);
+      }
+    }
+    for (const foot of [footL, footR]) expect(foot.matrixWorld.elements[13]).toBeLessThan(0.05);
+    expect(height(rig)).toBeLessThan(1.4);
+    rig.dispose();
+  });
+
+  it.each([-1, 1])('plants through a side step %i even when a star restarts the cue', (side) => {
+    const rig = new Rig(library, 'ninja', 'archer');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'archer', awareness: 'alert' };
+    const feet = [rig.parts.footL, rig.parts.footR];
+    let planted = 0;
+    const previous = [0, 0];
+    for (let i = 0; i <= 30; i++) {
+      const x = side * 1.05 * (1 - Math.cos(Math.PI * i / 30));
+      v.vel.x = (x - v.pos.x) * 60;
+      v.pos.x = x;
+      v.anim = Math.abs(v.vel.x) > 4 ? 'run' : 'walk';
+      v.starEvade = { n: i >= 11 ? 1 : 0, t: i >= 11 ? (i - 11) / 19 : i / 30, kind: 'step', fromYaw: 0 };
+      rig.pose(v, FIXED_DT);
+      expect(rig.yaw).toBeCloseTo(0);
+      if (i >= 9 && i <= 20) expect(height(rig)).toBeLessThan(1.4);
+      const xs = feet.map(f => f.matrixWorld.elements[12] + x);
+      if (i >= 5 && i <= 24 && xs.some((p, j) => Math.abs(p - previous[j]) < 0.02)) planted++;
+      previous.splice(0, 2, ...xs);
+    }
+    expect(planted).toBeGreaterThanOrEqual(16);
+    rig.dispose();
+  });
+});
+
 describe('3D character renderer', () => {
   it('keeps a protected finishing cut opaque without removing the usual invulnerability fade', async () => {
     const renderer = new InkCharacterRenderer(),

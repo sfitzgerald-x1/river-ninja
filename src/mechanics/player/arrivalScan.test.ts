@@ -12,7 +12,7 @@ interface Row { n: number; cats: Cat[]; why?: string }
 /** file::function → its occurrences (land emits + grounded assignments + direct position writes) and categories. */
 const TABLE: Record<string, Row> = {
   'archer/archer.ts::constructor': { n: 1, cats: ["constructor"] },
-  'archer/archer.ts::integrate': { n: 4, cats: ["physics-copy", "restore", "clears-grounded"] },
+  'archer/archer.ts::integrate': { n: 5, cats: ["physics-copy", "restore", "clears-grounded"] }, // (the fifth: shoved by another body while she evades a star, she stays where she was rather than cross a battle's edge or stand in deep water)
   'archer/archer.ts::receiveHit': { n: 1, cats: ["clears-grounded"] },
   'bandit/bandit.ts::constructor': { n: 1, cats: ["constructor"] },
   'bandit/bandit.ts::integrate': { n: 1, cats: ["physics-copy"] },
@@ -45,7 +45,7 @@ const TABLE: Record<string, Row> = {
   'boss/shogun.ts::constructor': { n: 1, cats: ["constructor"] },
   'boss/shogun.ts::move': { n: 1, cats: ["physics-copy"] },
   'combat/shuriken.ts::constructor': { n: 1, cats: ["not-a-body"] },
-  'combat/shuriken.ts::update': { n: 15, cats: ["not-a-body"] },
+  'combat/shuriken.ts::update': { n: 16, cats: ["not-a-body"] },
   'empress/empress.ts::breakCast': { n: 1, cats: ["gate-B"], why: "capArrive2.test.ts › breakCast on the floor over a chip" },
   'empress/empress.ts::castStep': { n: 1, cats: ["never-grounds"], why: "levitating to cast" },
   'empress/empress.ts::constructor': { n: 1, cats: ["constructor"] },
