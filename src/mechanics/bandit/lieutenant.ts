@@ -1,0 +1,455 @@
+// THE BANDIT LIEUTENANT (ninja class 'lieutenant'): the bandits' leader, first gatekeeper of the sakura maze, met with two
+// ordinary bandits. A bandit in everything but his fight (senses, leash, walking, coming down from ledges: bandit.ts), and
+// his fight asks ONE question at a time:
+//   THE REAPING SWING  'sweep' tell 0.8 s → a step and a wide cut round him → a long opening. Nothing stops it: dodge it
+//                      (roll through, jump it, get out of reach). After one or two ordinary swings, never twice running,
+//                      never begun at a player it cannot reach.
+//   THE GUARD          between attacks, for at most 2 s, blade upright: light swings and thrown weapons bounce off his front;
+//                      ONE heavy stroke breaks it (as the Ronin's plain guard). Two bounces draw his ordinary swing.
+//   THE CLEAVER SWING  the bandit's own.
+// His men start no swing while he guards, winds the reaping swing up or recovers from it, and the three never show two
+// warnings at once (bandit.ts LEADER_OF_SQUAD). After an attack he steps back and leaves them their turn.
+//   A PLAYER ON A PERCH he cannot reach: his guard stays up toward him for as long as it lasts, his men line up behind him or
+//                      behind something solid a few steps away, and nothing begins until the player has landed.
+//
+// FOR LEVEL AUTHORS (the Mechanics Lead's rules):
+//   - placed with two ordinary bandits of his own group, and never with the Bandit King's group id: the King's rules for his
+//     henchmen and the lieutenant's for his men do not go together;
+//   - no place within 26 m of his ground that a player can stand on and he cannot walk to (a shuriken finds its target up to
+//     24 m away, COMBAT.throwAutoRange; it flies on farther, with nobody aimed at);
+//   - a stair steeper than about 31 degrees, or with odd treads, counts as NO way up for him (groundPath.ts GRID.maxRise: 0.9 m
+//     between cells 1.5 m apart): he holds his guard at its foot instead of climbing;
+//   - no wall within a step of where his men line up, 1.5 m behind him, seen from any height a player can stand on: in 20
+//     one-minute stands a man lost up to 32 health there, elsewhere at most 24;
+//   - 1.90 m of headroom wherever he is to walk.
+import type { Actor, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
+import { angleDiff, clamp, distXZ, forwardFromYaw, type Vec3 } from '../../core/math';
+
+import { Health, isThrownHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import type { EnemyDeps } from '../shared/enemy';
+import { facingWedge, type Wedge } from '../shared/hitbox';
+import { yawToward } from '../shared/targeting';
+import { BANDIT } from '../shared/tuning';
+import { GRID, GroundPlanner, isPartial, PENDING } from './groundPath';
+import { BANDIT_AI, BanditActor, LEADER_OF_SQUAD, R, type SquadLeader } from './bandit';
+
+export const LIEUTENANT = {
+  hp: 130, // the lead's choice from 90 / 110 / 130, at the maze's 4 hearts: the only one at which a reader sees the guard twice
+  height: 1.9, // m, his drawn height (his men: 1.7)
+  swingRadius: 2.4, // his ordinary swing reaches as far as his own long cleaver, not the bandit's 1.6 (Characters measures the tip)
+  reap: {
+    telegraph: 0.8,
+    lock: 0.2, // s before the cut from which he no longer turns
+    turnRate: 2.5, // rad/s during the tell until then
+    step: 1.2, // m, taken over the end of the tell
+    stepTime: 0.35, // s
+    active: 0.15,
+    recover: 1.3, // the opening
+    radius: 2.4, // his blade's reach from his centre (Characters' drawn tip decides in the end)
+    arcDeg: 220,
+    low: 0.3, // m above his feet: the cut's band, waist-high — feet above `high` clear it
+    high: 1.2,
+  },
+  guard: {
+    arcDeg: 55, // half-angle of his closed front, the heavy samurai's and the Ronin's
+    max: 2, // s it stays up at most
+    min: 0.8, // s before he attacks out of it (min … max drawn per guard, up to `hold`)
+    hold: 1.6,
+    again: 0.5, // s lowered before he may raise it again
+    range: 3.2, // m: he raises it at a player this near
+    walkIn: 1.8, // m/s behind it
+    bounces: 2, // light swings into it that draw his ordinary swing…
+    bounceWindow: 1.2, // …within this long
+    stagger: 1.4, // s, broken
+  },
+  /** s after his attack before he attacks again: his men's turn while one lives, else a breath. */
+  yieldMen: 2.2,
+  yieldAlone: 0.4,
+  stepBack: 4.2, // m he falls back to while it is their turn
+  crowd: 2.2, // m: a player who stays this close on him gets the guard instead
+  finishHpFrac: 0.5,
+  /** A PLAYER ON A PERCH they cannot reach (more than BANDIT_AI.overhead up, no way to walk there): he raises his guard
+   *  toward him for as long as it lasts (nobody is in reach to read it) and falls back until it covers the men behind him. */
+  perch: {
+    on: true, // (off only to measure what it cures)
+    hurry: 4.5, // m/s, getting there
+    slope: 0.45, // he stands back this far that a throw at the second man behind him falls no steeper
+    near: 7, // m, at least (nearer, a few steps sideways up there open the line past him)…
+    far: 12, // …and at most
+    lost: 4, // s without a sight of him: over
+    hop: 1.5, // s up there without standing (a jump is no perch, a wall he hangs on is)
+  },
+  // the order of his attacks (the lead's choice from lieutenant.measure.test.ts's rows)
+  opensWithReap: false,
+  reapChance: 0.5, // that the reaping swing follows ONE ordinary swing (after two it always does)
+  answers: true, // a broken guard is answered: out of the stagger he attacks at once, without raising it again first
+  answerWithin: 0.6, // s he tries to
+  menFirst: 4, // s at the start of the fight that belong to his men: he hangs back (a player close on him meets the guard)
+  drawnAny: false, // two bounces draw whichever attack is next, not always the ordinary swing
+} as const;
+
+/** What breaks a raised guard: what breaks the Ronin's PLAIN guard (wanderer.ts breaks()), so that the one teaches the other.
+ *  Any `heavy` blow: the heavy stroke, the launcher, a counter after a perfect dodge (light or heavy) — and, not to be told
+ *  from that counter, a well-timed third swing — and the charged spin, the sprint attack, the drop attack, a direct Fire. And
+ *  the slide's leg cut, which takes him down. */
+export function breaksGuard(hit: HitInfo): boolean {
+  const m = hit as MechanicsHitInfo;
+  if (hit.kind === 'fire') return isThrownHit(hit) && m.splash !== true;
+  return !!hit.heavy || !!m.pierce || hit.kind === 'spin' || hit.kind === 'sprintSlash' || hit.kind === 'drop' || hit.kind === 'legSweep';
+}
+
+export class LieutenantActor extends BanditActor implements SquadLeader {
+  override readonly health = new Health(LIEUTENANT.hp);
+  protected override readonly stand = LIEUTENANT.height;
+  /** Shared isMajorEnemy: a stealth strike is never a kill. */
+  readonly major = true;
+  private reaping = false;
+  private swings = LIEUTENANT.opensWithReap ? 2 : 0; // ordinary swings since the last reaping swing
+  private guardUp = false;
+  private guardT = 0;
+  private guardLen = 0;
+  private guardAgain = -Infinity;
+  private bounced: number[] = [];
+  private broken = false;
+  private yieldUntil = -Infinity;
+  private opened = false;
+  private siege: Vec3 | null = null;
+  private siegeSeen = -Infinity;
+  private siegeAsk = -Infinity;
+  private upT = 0;
+  private wayUp: GroundPlanner | null = null;
+  /** Seconds left in which he answers his broken guard. They run from the end of his stagger (or fall), whatever the player does. */
+  private answer = 0;
+  /** Bench counters. */
+  readonly stats = { guards: 0, breaks: 0, bounces: 0, reaps: 0, swings: 0, sieges: 0 };
+
+  // ---------------------------------------------------------------- the guard
+  guardLevel(): 'deflect' | 'open' {
+    return this.guardUp && this.action === 'none' && this.alive() ? 'deflect' : 'open';
+  }
+  guardBroken(): boolean {
+    return this.alive() && this.broken && this.action === 'stagger';
+  }
+  inFront(p: Vec3): boolean {
+    const dx = p.x - this.pos.x;
+    const dz = p.z - this.pos.z;
+    return dx * dx + dz * dz < 1e-9 || Math.abs(angleDiff(this.yaw, Math.atan2(dx, dz))) <= (LIEUTENANT.guard.arcDeg * Math.PI) / 180 + 1e-9;
+  }
+  private lower(ctx: SimContext): void {
+    if (!this.guardUp) return;
+    this.guardUp = false;
+    this.guardAgain = ctx.time + LIEUTENANT.guard.again;
+  }
+  besieged(): Readonly<Vec3> | null {
+    return this.siege;
+  }
+  /** Is there no way to walk to `at`? (null: not known yet) Asked from up there DOWN to him, with drops no deeper than the
+   *  rises a body walks: the same ways both ways, and a perch's few cells are searched at once where his whole ground is not. */
+  private noWayTo(ctx: SimContext, at: Vec3): boolean | null {
+    this.wayUp ??= new GroundPlanner(ctx.physics, R, this.stand, GRID.maxRise);
+    // (the question stands until it is answered, however they move meanwhile: a new one would start the search over)
+    const q = (this.ask ??= { at: { ...at }, me: { ...this.pos } });
+    const r = this.wayUp.path(q.at, q.me, 1, ctx.time);
+    if (r === PENDING) return null;
+    this.ask = null;
+    if (isPartial(r)) return distXZ(this.pos, at) < 8; // (none proven: near by he takes it as none, farther off he goes and sees)
+    if (r === null) return true;
+    // a way comes down from HIS height to this one's, step by step (one at the rim over one at its foot are neighbours in
+    // plan: the planner calls that arrived)
+    let y = q.at.y;
+    for (const p of [...r, q.me]) {
+      if (Math.abs(y - p.y) > GRID.maxRise + 0.1) return true;
+      y = p.y;
+    }
+    return false;
+  }
+  private ask: { at: Vec3; me: Vec3 } | null = null;
+  /** The perch: begins once the player STANDS out of reach with no way up to him; ends when he has landed within reach, a way
+   *  up is found, or he is lost. */
+  private watchPerch(ctx: SimContext, t: { actor: Actor; at: Vec3 } | null): void {
+    if (!LIEUTENANT.perch.on) return;
+    if (!t) {
+      if (this.siege && ctx.time - this.siegeSeen > LIEUTENANT.perch.lost) this.siege = null;
+      return;
+    }
+    const up = t.at.y - this.pos.y > BANDIT_AI.overhead;
+    this.upT = up ? this.upT + ctx.dt : 0;
+    if (!up && !this.siege) return;
+    const stands = t.actor.view().grounded;
+    if (this.siege) {
+      this.siegeSeen = ctx.time;
+      this.siege = { ...t.at };
+      if (!up && stands) this.siege = null;
+      else if (up && stands && ctx.time >= this.siegeAsk) {
+        const none = this.noWayTo(ctx, t.at);
+        if (none !== null) this.siegeAsk = ctx.time + 2;
+        if (none === false) this.siege = null;
+      }
+      return;
+    }
+    if ((!stands && this.upT < LIEUTENANT.perch.hop) || ctx.time < this.siegeAsk) return;
+    const none = this.noWayTo(ctx, t.at);
+    if (none === null) return;
+    this.siegeAsk = ctx.time + 1;
+    if (!none) return;
+    this.siege = { ...t.at };
+    this.siegeSeen = ctx.time;
+    this.stats.sieges++;
+  }
+  /** Guard up toward the perch, men behind him: nothing begins until the player has landed. */
+  private holdPerch(ctx: SimContext, at: Readonly<Vec3>): void {
+    const S = LIEUTENANT.perch;
+    this.releaseMelee();
+    this.answer = 0;
+    this.guardUp = true;
+    this.guardT = 0;
+    this.bounced = [];
+    // his men keep knowing where the player is, behind cover too
+    for (const m of this.squad!.members.values()) if (m instanceof BanditActor && m !== this && m.alive()) m.relay(ctx, at, this.siegeSeen);
+    const d = distXZ(this.pos, at);
+    const back = clamp((at.y - this.pos.y + 0.2) / S.slope, S.near, S.far);
+    const l = Math.max(d, 1e-3);
+    if (d < back - 0.3) this.moveTo(ctx, { x: this.pos.x + ((this.pos.x - at.x) / l) * 2, y: this.pos.y, z: this.pos.z + ((this.pos.z - at.z) / l) * 2 }, d < back - 1.5 ? LIEUTENANT.perch.hurry : BANDIT.walkSpeed, 0.2);
+    else if (d > back + 4) this.moveTo(ctx, { x: at.x, y: this.pos.y, z: at.z }, LIEUTENANT.guard.walkIn, back);
+    this.wantYaw = yawToward(this.pos, at);
+  }
+  /** SquadLeader: his men hold back now. */
+  holds(): boolean {
+    return this.guardLevel() === 'deflect' || (this.reaping && (this.action === 'windup' || this.action === 'active' || this.action === 'recover'));
+  }
+
+  override receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    const p = ctx.player;
+    const his = !!p && hit.attackerId === p.id;
+    if (his && this.guardLevel() === 'deflect' && this.inFront(p.pos) && hit.kind !== 'assassination' && (hit.kind !== 'fire' || breaksGuard(hit))) {
+      if (!breaksGuard(hit) || (this.siege && hit.kind === 'fire')) {
+        this.squad?.wake();
+        this.becomeAlert(ctx, 'hit', { ...p.pos });
+        this.stats.bounces++;
+        if (hit.kind !== 'shuriken') {
+          this.bounced = this.bounced.filter((t) => ctx.time - t <= LIEUTENANT.guard.bounceWindow);
+          this.bounced.push(ctx.time);
+        }
+        return { applied: false, damage: 0, killed: false, deflected: true };
+      }
+      this.stats.breaks++;
+      this.lower(ctx);
+      const r = super.receiveHit(hit, ctx);
+      if (r.applied && !r.killed) {
+        // (whatever broke it, he reels: a leg cut's fall is the one that takes him down instead)
+        if (this.action !== 'down') this.setAction('stagger', LIEUTENANT.guard.stagger);
+        this.broken = true;
+        if (LIEUTENANT.answers) {
+          this.answer = LIEUTENANT.answerWithin;
+          if (this.stats.reaps === 0 || this.swings > 0) this.swings = 2; // the reaping swing, unless it was his last attack
+        }
+        return { ...r, staggered: true };
+      }
+      return r;
+    }
+    // nothing stops the reaping swing once its warning is up: the hit costs him health and no more
+    if (this.reaping && (this.action === 'windup' || this.action === 'active') && this.alive() && hit.kind !== 'finisher') {
+      const r = this.health.damage(hit.damage);
+      if (r.killed) this.die(false, hit);
+      return { applied: true, damage: r.damage, killed: r.killed };
+    }
+    return super.receiveHit(hit, ctx);
+  }
+  override canBeAssassinatedBy(): boolean {
+    return false;
+  }
+  override finishable(): boolean {
+    return super.finishable() && this.health.hp <= this.health.max * LIEUTENANT.finishHpFrac;
+  }
+
+  // ---------------------------------------------------------------- update
+  override update(ctx: SimContext): void {
+    const reeling = this.action === 'stagger' || this.action === 'down' || this.action === 'getUp';
+    super.update(ctx);
+    if (!reeling && this.answer > 0) this.answer = Math.max(0, this.answer - ctx.dt);
+    if (this.squad && LEADER_OF_SQUAD.get(this.squad) !== this) LEADER_OF_SQUAD.set(this.squad, this);
+    if (this.aware !== 'alert' || this.dead) this.siege = null;
+    if (this.action !== 'none' || this.aware !== 'alert' || this.dead) this.lower(ctx);
+    if (this.action !== 'stagger') this.broken = false;
+    if (this.action !== 'windup' && this.action !== 'active' && this.action !== 'recover') this.reaping = false;
+  }
+  private menAlive(): boolean {
+    for (const m of this.squad!.members.values()) if ((m as unknown) !== this && m.alive()) return true;
+    return false;
+  }
+
+  protected override combat(ctx: SimContext): void {
+    const G = LIEUTENANT.guard;
+    const t = this.target(ctx);
+    const level = !!t && this.grounded && Math.abs(t.at.y - this.pos.y) <= 1;
+    const d = t ? distXZ(this.pos, t.at) : Infinity;
+    if (!this.opened) {
+      this.opened = true;
+      if (LIEUTENANT.menFirst > 0) this.yieldUntil = Math.max(this.yieldUntil, ctx.time + LIEUTENANT.menFirst);
+    }
+    this.watchPerch(ctx, t);
+    if (this.siege) {
+      this.holdPerch(ctx, this.siege);
+      return;
+    }
+    // HIS ANSWER to a broken guard: the next attack, before any new guard
+    if (this.answer > 0 && t && level && !this.guardUp) {
+      this.wantYaw = yawToward(this.pos, t.at);
+      if (this.attack(ctx, t.actor, t.at, d, false)) {
+        this.answer = 0;
+        return;
+      }
+      if (this.answer > 0 && d <= G.range) return;
+    }
+    const theirs = !this.guardUp && ctx.time < this.yieldUntil && this.menAlive();
+    if (!t || !level || d > (theirs ? LIEUTENANT.stepBack + 1 : G.range + (this.guardUp ? 0.8 : 0))) {
+      this.lower(ctx);
+      super.combat(ctx);
+      return;
+    }
+    const face = yawToward(this.pos, t.at);
+    // THEIR TURN: he falls back and leaves his men the player; one who stays on him meets the guard
+    if (theirs && d > LIEUTENANT.crowd) {
+      this.releaseMelee();
+      if (d < LIEUTENANT.stepBack) {
+        const l = Math.max(d, 1e-3);
+        this.moveTo(ctx, { x: this.pos.x + ((this.pos.x - t.at.x) / l) * 2, y: this.pos.y, z: this.pos.z + ((this.pos.z - t.at.z) / l) * 2 }, BANDIT.walkSpeed, 0.2);
+      }
+      this.wantYaw = face;
+      return;
+    }
+    // (not over a swing one of his men has begun, be it in this very step: it finishes first — behind a raised guard nobody strikes)
+    if (!this.guardUp && ctx.time >= this.guardAgain && !this.mateStriking()) {
+      this.guardUp = true;
+      this.guardT = 0;
+      this.guardLen = this.rng.range(G.min, G.hold);
+      this.bounced = [];
+      this.stats.guards++;
+    }
+    if (!this.guardUp) {
+      this.wantYaw = face; // (lowered for a moment: he stands and faces him)
+      return;
+    }
+    this.guardT += ctx.dt;
+    const drawn = this.bounced.length >= G.bounces;
+    if ((drawn || this.guardT >= this.guardLen) && this.attack(ctx, t.actor, t.at, d, drawn)) {
+      this.lower(ctx);
+      return;
+    }
+    if (this.guardT >= G.max - 1e-9) {
+      this.lower(ctx);
+      this.wantYaw = face;
+      return;
+    }
+    if (d > BANDIT_AI.engageDistance + 0.2) this.moveTo(ctx, t.at, G.walkIn, BANDIT_AI.engageDistance);
+    this.wantYaw = face;
+  }
+  /** One attack out of the guard: `riposte` = the ordinary swing two bounces drew. */
+  private attack(ctx: SimContext, foe: Actor, at: Vec3, d: number, riposte: boolean): boolean {
+    this.rearmAt = -Infinity;
+    // (no attack started that he knows cannot arrive: nothing solid between them, for either swing)
+    if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 1, z: this.pos.z }, { x: at.x, y: at.y + 1, z: at.z })) return false;
+    const due = this.swings > 0 && (this.swings >= 2 || d > BANDIT_AI.swingStart || this.rng.chance(LIEUTENANT.reapChance));
+    const reap = due && (!riposte || LIEUTENANT.drawnAny);
+    if (reap) {
+      if (!this.canReach(ctx, foe, at, d) || !this.openStrike(ctx, at, LIEUTENANT.reap.telegraph, 'sweep')) return false;
+      this.reaping = true;
+      this.swings = 0;
+      this.stats.reaps++;
+      return true;
+    }
+    if (d > BANDIT_AI.swingStart || Math.abs(angleDiff(this.yaw, yawToward(this.pos, at))) > (BANDIT_AI.swingConeDeg * Math.PI) / 180) return false;
+    if (!this.openStrike(ctx, at, BANDIT.swing.telegraph, 'slash')) return false;
+    this.reaping = false;
+    this.swings++;
+    this.stats.swings++;
+    return true;
+  }
+  /** Step and blade reach him, and there is footing for the step. */
+  private canReach(ctx: SimContext, foe: Actor, at: Vec3, d: number): boolean {
+    const L = LIEUTENANT.reap;
+    const b = foe.bounds();
+    if (d > L.step + L.radius + (b.max.x - b.min.x) / 2 - 0.3) return false;
+    const s = Math.min(L.step, Math.max(0, d - BANDIT_AI.shuffleStop));
+    const l = Math.max(d, 1e-3);
+    return s < 1e-3 || this.supported(ctx, this.pos, this.pos.x + ((at.x - this.pos.x) / l) * s, this.pos.z + ((at.z - this.pos.z) / l) * s);
+  }
+  /** (bandit.ts would swing on its own as he walks in: his attacks only ever come out of the guard) */
+  protected override startSwing(): boolean {
+    return false;
+  }
+
+  protected override runAction(ctx: SimContext): void {
+    const L = LIEUTENANT.reap;
+    const was = this.action;
+    if (!this.reaping || (was !== 'windup' && was !== 'active' && was !== 'recover')) {
+      super.runAction(ctx);
+      if (was === 'active' && this.action === 'recover') this.giveWay(ctx, BANDIT.swing.recover);
+      if (was === 'recover' && this.action === 'none') this.cooldown = 0;
+      return;
+    }
+    this.actionT += ctx.dt;
+    const done = this.actionT >= this.actionLen - 1e-9;
+    if (was === 'windup') {
+      const t = this.target(ctx);
+      const left = this.actionLen - this.actionT;
+      this.wantYaw = this.yaw;
+      if (t && left > L.lock) this.wantYaw = this.yaw + clamp(angleDiff(this.yaw, yawToward(this.pos, t.at)), -L.turnRate * ctx.dt, L.turnRate * ctx.dt);
+      if (left <= L.stepTime && (!t || distXZ(this.pos, t.at) > BANDIT_AI.shuffleStop)) {
+        const f = forwardFromYaw(this.yaw);
+        this.wish = { x: (f.x * L.step) / L.stepTime, z: (f.z * L.step) / L.stepTime };
+      }
+      if (done) {
+        this.attackYaw = this.yaw;
+        this.setAction('active', L.active);
+        this.strike(ctx, true);
+      }
+    } else if (was === 'active') {
+      if (!done) this.strike(ctx, false);
+      else {
+        this.windupDone();
+        this.mine()?.cancelSlash(this.id);
+        this.releaseMelee();
+        this.setAction('recover', L.recover);
+        this.giveWay(ctx, L.recover);
+      }
+    } else if (done) {
+      this.endAction();
+      this.cooldown = 0;
+    }
+  }
+  private giveWay(ctx: SimContext, recover: number): void {
+    this.yieldUntil = ctx.time + recover + (this.menAlive() ? LIEUTENANT.yieldMen : LIEUTENANT.yieldAlone);
+    this.guardAgain = ctx.time + recover + (this.menAlive() ? 0 : LIEUTENANT.yieldAlone);
+  }
+  override committedSwing(): boolean {
+    return this.reaping ? this.action === 'windup' || this.action === 'active' : super.committedSwing();
+  }
+  protected override cutTilt(): number {
+    return this.reaping ? 0 : super.cutTilt();
+  }
+  override wedge(): Wedge {
+    if (!this.reaping) return { ...super.wedge(), radius: LIEUTENANT.swingRadius };
+    const L = LIEUTENANT.reap;
+    const c = { x: this.pos.x, y: this.pos.y + 1, z: this.pos.z };
+    return { ...facingWedge(c, this.action === 'active' ? this.attackYaw : this.yaw, L.radius, L.arcDeg, 0), yMin: this.pos.y + L.low, yMax: this.pos.y + L.high };
+  }
+
+  override view(): CharacterView {
+    const v = super.view();
+    return {
+      ...v,
+      ninjaClass: 'lieutenant',
+      // which swing is running, through its warning, cut and recovery: 0 the ordinary one, 1 the reaping swing
+      comboIndex: this.reaping ? 1 : 0,
+      ...(this.reaping && this.action === 'windup' ? { telegraph: 'sweep' as const } : {}),
+      guard: this.guardLevel(),
+      guardArcDeg: LIEUTENANT.guard.arcDeg,
+      guardBroken: this.guardBroken(),
+    };
+  }
+}
+
+/** EnemyFactory for `class: 'lieutenant'` ninja spawns. */
+export const createLieutenant = (spawn: EnemySpawn, _level: Level, deps: EnemyDeps): LieutenantActor => new LieutenantActor(spawn, deps);
+export const isLieutenant = (a: Actor): a is LieutenantActor => a instanceof LieutenantActor;

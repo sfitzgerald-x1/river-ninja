@@ -3,9 +3,10 @@ on:
   pull_request:
   push:
     branches: [main]
-# a new push to a PR cancels that PR's run in flight (main's runs always finish)
+# a new push to a PR cancels that PR's run in flight. main has one run at a time: it always finishes, and of the commits that
+# arrive meanwhile only the newest waits for its turn (it contains the others), so a burst of merges doesn't take every machine
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   types-build:
