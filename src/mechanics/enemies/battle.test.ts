@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { emptyInput } from '../../core/input';
 import { box3, type Vec3 } from '../../core/math';
 import type { EnemySpawn, Level } from '../../core/contract';
-import { setBattleAsleep } from '../shared/battle';
+import { battleProblems, setBattleAsleep } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { LAUNCH } from '../shared/tuning';
@@ -361,10 +361,6 @@ describe('one fight on one ground', () => {
       };
       stand(w, 5, 1.5, turn);
       expect(b.reports()[0].state).toBe('fighting');
-      if (!alone) {
-        deliverHit(w.ctx(), w.ninjas[1], makeHit(w.player, w.ninjas[1], { kind: 'swipe', damage: 999, knockback: 0 }));
-        stand(w, 5, 0.2, turn);
-      }
       hidden = 7801; // (gone alive, as if somebody had taken him out)
       stand(w, 5, 2.9, turn);
       expect([won, reset], 'neither won nor over yet').toEqual([[], []]);
@@ -401,33 +397,46 @@ describe('one fight on one ground', () => {
       expect(b.missing()[0].ever, how).toBe(0);
     }
   });
-  it('a member knocked into deep water, on his ground or beside it, does not stay there: he is out again within 8 s and fights on', () => {
-    // (it does not kill him: he is neither fallen nor missing, so the well must not depend on somebody treading water)
-    const said: string[] = [];
-    for (const [where, pool, x, z] of [['on it', box3(4, -3, 5, 9, 3, 11), 6.5, 8], ['beside it', box3(10.5, -3, 4, 15.5, 3, 10), 13, 7]] as const) {
-      const l = level();
-      l.zones = [...l.zones, { kind: 'deepWater', box: pool } as Level['zones'][number]];
-      const w = build(5, l), b = new Battles(l), n = w.ninjas[0], turn = () => void b.step(w.ctx());
+  it('the old dead, still lying there as a new attempt begins, are not its fallen: it is won only by those who fall in it', () => {
+    // GUARDS battle.ts step(): `run.stood.has(a.id)`, and `r.stood.clear()` in restart() (Sol on f356553b: won on the first step after a restart)
+    const kill = (w: World, i: number) => deliverHit(w.ctx(), w.ninjas[i], makeHit(w.player, w.ninjas[i], { kind: 'swipe', damage: 999, knockback: 0 }));
+    for (const how of ['the game restarts it', 'he stays outside'] as const) for (const one of [true, false]) {
+      const l = level(), sp = [spawn(7801, at(0, 0, 6), PI, { groupId: 78 }), ...(one ? [] : [spawn(7802, at(3, 0, 8), PI, { groupId: 78 })])];
+      const w = world(sp, at(0, 0, 5), l), b = new Battles(l), won: number[] = [], reset: number[] = [];
+      const turn = () => { const r = b.step(w.ctx()); won.push(...r.won); reset.push(...r.reset); };
+      stand(w, 5, 1.5, turn);
+      expect(b.reports()[0].state).toBe('fighting');
+      if (how === 'he stays outside') {
+        if (one) continue; // (the last one fallen has won it)
+        kill(w, 0);
+        stand(w, -1, BATTLE.outside + 0.2, turn);
+        expect(reset, how).toEqual([78]);
+      } else {
+        for (const n of w.ninjas) kill(w, w.ninjas.indexOf(n));
+        b.restart(78);
+      }
+      stand(w, 5, 1, turn); // (the game is late: the dead still lie there)
+      if (!one && how === 'he stays outside') kill(w, 1);
       stand(w, 5, 1, turn);
-      Object.assign(n.pos, { x, y: 0, z });
-      const wet = () => n.pos.x > pool.min.x && n.pos.x < pool.max.x && n.pos.z > pool.min.z && n.pos.z < pool.max.z;
-      let out = Infinity, t = 0;
-      stand(w, 5, 8, () => {
-        turn();
-        t += 1 / 60;
-        if (out === Infinity && !wet()) out = t;
-      });
-      const told = w.events('enemyTelegraph', (e) => e.enemyId === n.id).length;
-      stand(w, 5, 12, turn);
-      const more = w.events('enemyTelegraph', (e) => e.enemyId === n.id).length - told;
-      said.push(`${where}: out after ${out.toFixed(1)} s, ${more} warnings in the next 12 s, at the end at (${n.pos.x.toFixed(1)}, ${n.pos.z.toFixed(1)})`);
-      expect(b.missing()[0].ever).toBe(0);
+      expect(won, `${how}, ${one ? 'one' : 'two'}`).toEqual([]);
+      const before = reset.length;
+      stand(w, 5, 3, turn);
+      expect(reset.length, 'and the game is asked for them').toBeGreaterThan(before);
+      expect(won).toEqual([]);
     }
-    console.log(`WATER ${said.join('; ')}`);
-    for (const line of said) {
-      expect(line).not.toContain('Infinity');
-      expect(line).not.toContain(' 0 warnings');
-    }
+  });
+  it('the level check refuses a battle on or beside deep water, a river or a zone; shallow or farther off is fine', () => {
+    // GUARDS shared/battle.ts deepWater()
+    const wet = (change: Partial<Level>) => battleProblems({ ...level(), ...change, spawns: { ...level().spawns, enemies: [spawn(7801, at(0, 0, 6), PI, { groupId: 78 })] } }).filter((p) => p.includes('water'));
+    const bed = (deep: number, z: number): Partial<Level> => ({ ...flatLevel([], [], (_x, q) => (Math.abs(q - z) < 3 ? -deep : 0)), rivers: [{ points: [{ x: -50, y: z }, { x: 50, y: z }], widths: [5, 5], surfaceY: [0, 0], flow: 0 }], battles: level().battles });
+    expect(wet({})).toEqual([]);
+    expect(wet({ zones: [{ id: 9100, kind: 'deepWater', box: box3(4, -3, 5, 9, 3, 11) }] }).length, 'a zone on it').toBe(1);
+    expect(wet({ zones: [{ id: 9100, kind: 'deepWater', box: box3(11, -3, 5, 15, 3, 11) }] }).length, 'a zone 1 m from it').toBe(1);
+    expect(wet({ zones: [{ id: 9100, kind: 'deepWater', box: box3(14, -3, 5, 18, 3, 11) }] })).toEqual([]);
+    expect(wet(bed(1.5, 8)).length, 'a river across it').toBe(1);
+    expect(wet(bed(1.5, -4)).length, 'a river 1.5 m from it').toBe(1);
+    expect(wet(bed(1.5, -8)), 'a river 5.5 m from it').toEqual([]);
+    expect(wet(bed(0.7, 8)), 'shallow').toEqual([]);
   });
   it('members who are not in the sim yet: neither begun nor won', () => {
     const w = build(-1), b = new Battles(w.sim.level);
