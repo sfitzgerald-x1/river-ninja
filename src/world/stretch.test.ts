@@ -25,6 +25,9 @@ import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
 import { PALACE_GROUND_ON } from './palaceGround';
 import { NORTH_LIFT } from './northLift';
 import { FOREST_HUNT_ON } from './journey/forestHunt';
+import { EMPRESS_DEN_ON } from './empressDen';
+import { DEN_ON } from './journey/den';
+import { DEN_FIGHT, DEN_FIGHT_ON } from './journey/denFight';
 
 // (the stretch alone: the forest's ground — the post-stretch edit — is off here; `forestGround.test.ts` checks it)
 FOREST_GROUND_ON.on = false;
@@ -41,6 +44,18 @@ function asPlayed<R>(on: boolean, run: () => R): R {
     FOREST_GROUND_ON.on = NEW_VALLEY.on = NORTH_LIFT.on = FOREST_HUNT_ON.on = false;
   }
 }
+
+/** With the den beside the Empress's castle and its fight (`denFight.ts`): off as shipped, on for this one run. */
+function withDen<R>(on: boolean, run: () => R): R {
+  const switches = [DEN_ON, EMPRESS_DEN_ON, DEN_FIGHT_ON], was = switches.map((s) => s.on);
+  if (on) for (const s of switches) s.on = true;
+  try {
+    return run();
+  } finally {
+    switches.forEach((s, i) => (s.on = was[i]));
+  }
+}
+const DEN_TOO = ', with the den and its fight';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 2_400_000;
@@ -60,9 +75,9 @@ function both(seed: number): { a: Level; b: Level } {
 }
 
 describe('the stretch', () => {
-  for (const seed of SEEDS)
-    it(`seed ${seed}`, () => {
-      const { a, b } = both(seed);
+  for (const [seed, den] of [...SEEDS.map((q) => [q, false] as const), [1, true] as const])
+    it(`seed ${seed}${den ? DEN_TOO : ''}`, () => {
+      const { a, b } = withDen(den, () => both(seed));
       const rec = STRETCH_OF.get(b)!;
       expect(rec, 'the stretch record').toBeTruthy();
       const cuts = rec.cuts;
@@ -84,7 +99,12 @@ describe('the stretch', () => {
       if (a.decor.length - removedBy('decor') + addedBy('decor') !== b.decor.length) note(`decor: ${a.decor.length} → ${b.decor.length}`);
       if (a.zones.length - removedBy('zone') + addedBy('zone') !== b.zones.length) note(`zones: ${a.zones.length} → ${b.zones.length}`);
       if (a.solids.length - rec.natural.filter((n) => n.removed).length - removedBy('solid') + addedBy('solid') !== b.solids.length) note(`solids: ${a.solids.length} → ${b.solids.length}`);
-      if (a.spawns.enemies.length - (rec.replaced ?? []).filter((q) => q.kind === 'enemy' && q.removed).length + addedBy('enemy') !== b.spawns.enemies.length) note(`enemies ${a.spawns.enemies.length} → ${b.spawns.enemies.length}`);
+      // (the den's fight is put in by a job that runs without the stretch too: its five are on record as added, and on `a` already. They count once)
+      const onA = new Set<number | string>(a.spawns.enemies.map((e) => e.id));
+      const twice = (rec.replaced ?? []).filter((q) => q.kind === 'enemy' && q.added && onA.has(q.id) && !(rec.replaced ?? []).some((r) => r.kind === 'enemy' && r.id === q.id && r.removed)).length;
+      if (!den) expect(twice, 'enemies added on both levels').toBe(0);
+      else expect(twice, "the den's five, on both levels").toBe(5);
+      if (a.spawns.enemies.length - removedBy('enemy') + addedBy('enemy') - twice !== b.spawns.enemies.length) note(`enemies ${a.spawns.enemies.length} → ${b.spawns.enemies.length}`);
       // (the ground: row by row)
       const ta = a.terrain;
       const tb = b.terrain;
@@ -377,6 +397,9 @@ const SEEDS3 = longForm() ? [1, 2, 3] : [1];
 const LEVEL_FIELDS: Record<string, 'same' | 'records' | 'spawns' | 'lines' | 'rivers' | 'bounds' | 'ground' | 'far' | 'post'> = {
   name: 'same', preview: 'same', backdrop: 'same', retiredShrines: 'same', // (the last: numbers only, no place)
   solids: 'records', zones: 'records', decor: 'records', checkpoints: 'records', forts: 'records', falls: 'records', sections: 'records', routes: 'records', pickups: 'records', finds: 'records', hunts: 'records', growths: 'records', barredGates: 'records',
+  // (the heart battles: their ground's boxes and the well move with their block, as whole records. The den's job runs without the stretch too, so main's
+  // level has it as well, and it is no 'post')
+  battles: 'records',
   spawns: 'spawns', paths: 'lines', rivers: 'rivers', bounds: 'bounds',
   // (the grid's rows and the far fields: the rows above, and the terrain coder's far-field rows)
   terrain: 'ground', farTerrain: 'far',
@@ -419,9 +442,10 @@ function blocksOfRec(o: unknown, cuts: { z: number }[]): Set<number> {
 const canon = (o: unknown): string => JSON.stringify(o, (_k, v) => (typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v));
 
 describe("the stretch's one rule: every field of the level classified; every record identical or rigidly translated by its block, exceptions named", () => {
-  for (const seed of SEEDS12)
-    it(`seed ${seed}`, () => {
-      const { a, b } = both(seed);
+  for (const [seed, den] of [...SEEDS12.map((q) => [q, false] as const), [1, true] as const])
+    it(`seed ${seed}${den ? DEN_TOO : ''}`, () => {
+      const { a, b } = withDen(den, () => both(seed));
+      if (den) expect([a, b].map((l) => l.battles?.map((q) => q.groupId)), 'the den has its battle on both levels').toEqual([[DEN_FIGHT.group], [DEN_FIGHT.group]]);
       const rec = STRETCH_OF.get(b)!;
       const cuts = rec.cuts;
       const D = (z: number) => dzOf(cuts, z);
@@ -574,9 +598,10 @@ describe("Sol's review of #481: the seven assertions (rows by owner: the far fie
 });
 
 describe('prebuilt parity: parsePrebuilt(prebuiltJson(level)) is the fresh level in every classified field', () => {
-  for (const [seed, valley] of [...SEEDS3.map((q) => [q, false] as const), ...SEEDS3.map((q) => [q, true] as const)])
-    it(`seed ${seed}${valley ? ', as played (the new valley on)' : ''}`, () => {
-      const { b } = asPlayed(valley, () => both(seed));
+  for (const [seed, valley, den] of [...SEEDS3.map((q) => [q, false, false] as const), ...SEEDS3.map((q) => [q, true, false] as const), [1, true, true] as const])
+    it(`seed ${seed}${valley ? ', as played (the new valley on)' : ''}${den ? DEN_TOO : ''}`, () => {
+      const { b } = withDen(den, () => asPlayed(valley, () => both(seed)));
+      if (den) expect(b.battles, 'the battle is there to be kept').toHaveLength(1);
       const p = parsePrebuilt(prebuiltJson(b)) as unknown as Record<string, unknown>;
       const f = b as unknown as Record<string, unknown>;
       const lost = Object.keys(LEVEL_FIELDS).filter((k) => f[k] !== undefined && canon(p[k]) !== canon(f[k]));
