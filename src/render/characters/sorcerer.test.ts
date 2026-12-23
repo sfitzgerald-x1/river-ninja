@@ -125,6 +125,49 @@ describe('Sorcerer', () => {
     expect(point(rig.parts.offhand).y - point(rig.parts.sword).y).toBeGreaterThan(0.22);
     expect(point(rig.parts.bow).distanceTo(point(rig.parts.offhand))).toBeLessThan(0.0001);
   });
+  it.each([1.2, 1.9])('bows over the belt, then gathers in the final 0.4 s of a %s s opening', (duration) => {
+    const v: CharacterView = {
+      ...mage(), anim: 'levitate', grounded: false, castPhase: 'charge', castPattern: 'fan', castT: 1,
+    };
+    v.pos.y = 2.8;
+    const rig = settle(v);
+    const { hood, hips, offhand, sword, bow } = rig.parts;
+    const crook = () => new T.Vector3(0, 0.78, 0).applyMatrix4(bow.matrixWorld);
+    const glow = (actors.get(v.id)!.root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms.charge;
+    const high = point(hood), raised = crook(), palm = point(sword);
+    expect(glow.value).toBe(1);
+    v.anim = 'cast';
+    v.castPhase = 'release';
+    v.exposed = true;
+    v.exposedLeft = duration;
+    renderer.sync([v], FIXED_DT, (time += FIXED_DT));
+    expect(glow.value).toBe(0);
+    expect(crook().y).toBeLessThan(raised.y - 0.45);
+    v.anim = 'levitate';
+    v.castPhase = undefined;
+    settle(v);
+    const low = point(hood), lowered = crook();
+    expect(low.y).toBeLessThan(high.y - 0.08);
+    expect(low.z).toBeGreaterThan(high.z + 0.28);
+    expect(low.y).toBeGreaterThan(point(hips).y + 0.3);
+    expect(point(sword).y).toBeLessThan(palm.y - 0.45);
+    expect(rig.sorcerer!.lift).toBeLessThan(0.04);
+    expect(rig.sorcerer!.fell).toBe(false);
+    for (const left of [0.4, 0.2, 0.01]) {
+      v.exposedLeft = left;
+      renderer.sync([v], FIXED_DT, (time += FIXED_DT));
+      expect(point(bow).distanceTo(point(offhand))).toBeLessThan(0.0001);
+      expect(glow.value).toBe(0);
+      expect(actors.get(v.id)!.root.position.y).toBe(2.8);
+      if (left === 0.4) expect(crook().y).toBeCloseTo(lowered.y, 1);
+      if (left === 0.2) {
+        expect(crook().y).toBeGreaterThan(lowered.y + 0.15);
+        expect(crook().y).toBeLessThan(raised.y - 0.1);
+      }
+    }
+    expect(crook().y).toBeGreaterThan(raised.y - 0.1);
+    expect(point(hood).z).toBeLessThan(low.z - 0.25);
+  });
   it('banks away, reels further on a hard hit, then falls from flight without resurrecting', () => {
     const v = mage();
     v.anim = 'levitate';
