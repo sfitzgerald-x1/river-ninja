@@ -111,6 +111,75 @@ describe('stars from afar', () => {
     expect(near.he.view().guard).not.toBe('deflect');
   });
 
+  it('nobody is killed by stars alone: 32 health, then they glance off his guard, until the player\'s sword has cut him; a blow of his on the player frees nothing', () => {
+    for (const by of ['nothing', 'his blow', 'the sword', 'whole again'] as const) {
+      const q = at(0, 0, 14), s = stage(q, 1);
+      const hold = (n: number) => { for (let i = 0; i < n; i++) { Object.assign(s.he.pos, at(0, 0, 0)); Object.assign(s.men[0].pos, at(-8, 0, -14)); s.step(); } };
+      // (a star every 3.2 s: each just after his guard has come down)
+      const row = (n: number) => Array.from({ length: n }, () => { hold(192); return s.star(); });
+      const hp = s.he.hp(), first = row(8), sparks = s.w.events('deflect', (e) => e.targetId === s.he.id).length;
+      expect(first.map((r) => r.applied), by).toEqual([true, true, true, true, false, false, false, false]);
+      expect(hp - s.he.hp()).toBe(32);
+      expect(sparks).toBe(4);
+      expect(s.he.view().starEvade?.kind).toBe('guard');
+      expect(s.he.view().guard === 'deflect' || (s.step(), Object.assign(s.he.pos, at(0, 0, 0)), s.he.view().guard === 'deflect'), 'his guard is up').toBe(true);
+      if (by === 'his blow') {
+        s.p.health.invuln = 0;
+        expect(deliverHit(s.w.ctx(), s.w.player, makeHit(s.he, s.w.player, { kind: 'enemySlash', damage: 1, knockback: 0 })).applied).toBe(true);
+      }
+      if (by === 'the sword') {
+        Object.assign(s.p.pos, at(0, 0, -1.4));
+        expect(deliverHit(s.w.ctx(), s.he, makeHit(s.w.player, s.he, { kind: 'swipe', damage: 6, knockback: 0 })).applied).toBe(true);
+      }
+      if (by === 'whole again') s.he.health.reset();
+      expect(row(5).map((r) => r.applied), by).toEqual(by === 'nothing' || by === 'his blow' ? [false, false, false, false, false] : [true, true, true, true, false]);
+    }
+  });
+
+  it('the spark says that only the sword helps now exactly when the limit turns a star, never on an ordinary guarded one, and not after a cut', () => {
+    const s = stage(at(0, 0, 14), 0);
+    const hold = (n: number) => { for (let i = 0; i < n; i++) { Object.assign(s.he.pos, at(0, 0, 0)); s.step(); } };
+    const flags = () => s.w.events('deflect', (e) => e.targetId === s.he.id).map((e) => (e as { swordOnly?: true }).swordOnly === true);
+    // (each star that lands is followed after 1 s by one that meets his guard)
+    for (let k = 0; k < 4; k++) {
+      hold(192);
+      expect(s.star().applied, `star ${k + 1}`).toBe(true);
+      hold(60);
+      expect(s.star().applied).toBe(false);
+    }
+    expect(flags(), 'an ordinary guard').toEqual([false, false, false, false]);
+    hold(192);
+    expect(s.star().applied).toBe(false);
+    expect(flags(), 'the limit').toEqual([false, false, false, false, true]);
+    Object.assign(s.p.pos, at(0, 0, -1.4));
+    expect(deliverHit(s.w.ctx(), s.he, makeHit(s.w.player, s.he, { kind: 'swipe', damage: 6, knockback: 0 })).applied).toBe(true);
+    hold(192);
+    expect(s.star().applied, 'after the cut').toBe(true);
+    hold(60);
+    expect(s.star().applied).toBe(false);
+    expect(flags().slice(5), 'an ordinary guard again').toEqual([false]);
+  });
+
+  it('one who runs ahead of him at 8 m for 60 s, a star as often as they come back: it costs him 32 at most', () => {
+    const s = stage(at(0, 0, 8), 0, { post: 20, gap: 8 });
+    const hp = s.he.hp();
+    let turns = 0, was = false, landed = 0, glanced = 0;
+    for (let i = 0; i < 60 * 60 && s.he.alive(); i++) {
+      const home = (s.he as unknown as { goingHome: boolean }).goingHome;
+      if (home && !was) turns++;
+      was = home;
+      if (i % 150 === 0) s.star().applied ? landed++ : glanced++;
+      // (round a circle of 25 m, always 7.6 to 8.4 m before him)
+      const r = 8 + 0.4 * Math.sin((2 * Math.PI * i) / 180), a = Math.atan2(s.he.pos.x, s.he.pos.z + 25) + 0.3;
+      const to = { x: 25 * Math.sin(a) - s.he.pos.x, z: 25 * Math.cos(a) - 25 - s.he.pos.z }, l = Math.hypot(to.x, to.z) || 1;
+      s.step(at(s.he.pos.x + (to.x / l) * r, 0, s.he.pos.z + (to.z / l) * r));
+    }
+    console.log(`[line] 60 s at 7.6 to 8.4 m: he turns round ${turns} times; ${landed} stars landed, ${glanced} glanced off, ${hp - s.he.hp()} health lost, ${s.w.events('enemyTelegraph').length} attacks begun`);
+    expect(s.he.alive()).toBe(true);
+    expect(hp - s.he.hp()).toBeLessThanOrEqual(32);
+    expect(landed + glanced).toBeGreaterThan(20);
+  });
+
   it('a heavy blow breaks this guard as it breaks the other, and from behind there is none', () => {
     for (const [kind, extra, z] of [['heavy', { heavy: true }, 1.5], ['swipe', {}, -1.5]] as const) {
       const s = stage(at(0, 0, 30), 0);

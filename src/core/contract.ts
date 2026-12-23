@@ -1833,7 +1833,10 @@ export interface GameEvents {
     /** True when it met a GUARD (a sword swing bounces), not i-frames or invulnerability. */
     guard?: boolean;
     /** What was deflected: a sword kind bounces, a thrown kind ('shuriken', 'fire') ricochets. */
-    kind?: HitKind };
+    kind?: HitKind;
+    /** Set when the target takes no more shurikens until the player's SWORD has cut it (the bandit lieutenant's limit), not on an ordinary
+     *  guard's spark: the HUD's one-time hint. */
+    swordOnly?: true };
   dodge: { id: number; pos: Vec3; dir: Vec3; air: boolean };
   /** A dodge that avoided an attack inside its i-frames — VFX flourish + slow-mo hook. */
   perfectDodge: { id: number; pos: Vec3 };

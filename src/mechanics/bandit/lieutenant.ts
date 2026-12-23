@@ -31,7 +31,7 @@ import { Health, isThrownHit, type HitResultEx, type MechanicsHitInfo } from '..
 import type { EnemyDeps } from '../shared/enemy';
 import { facingWedge, type Wedge } from '../shared/hitbox';
 import { yawToward } from '../shared/targeting';
-import { onStarGuard, type StarEvasion, type StarThrow } from '../shared/starGuard';
+import { onStarGuard, underStarRule, type StarEvasion, type StarThrow } from '../shared/starGuard';
 import { BANDIT, MOVE, STAR } from '../shared/tuning';
 import { newWayAsker, wayOnFoot, type WayPlanner } from '../shared/wayOnFoot';
 import { GRID, GroundPlanner, isPartial, PENDING } from './groundPath';
@@ -77,6 +77,7 @@ export const LIEUTENANT = {
   /** STARS (shared/starGuard.ts): the first lands, then his guard is up toward the thrower, and after one from farther than STAR.near he comes on behind it. */
   stars: {
     walkIn: 4, // m/s behind it on land (in water: his full wading speed)
+    most: 32, // health the player's stars may take from him: then they glance off his guard until the player's sword has cut him
     walkBack: 5.5, // …after a thrower who backs away (at 4 one who walked backwards killed him, a star every 3.2 s)
   },
   /** s after his attack before he attacks again: his men's turn while one lives, else a breath. */
@@ -176,6 +177,8 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   private answer = 0;
   /** Where the last star was thrown from, and was that beyond the reach of his fight; is he coming on behind his guard in this step? */
   private starFar = false;
+  /** What the player's stars have taken from him since the player's sword last cut him. */
+  private starsTaken = 0;
   private starFrom: Vec3 | null = null;
   private starWalk = false;
   /** Where he took the thrower to be a step ago; does that place move away from him? */
@@ -394,7 +397,34 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     this.starFar = !star.near;
     return star.landed ? null : { kind: 'guard', time: STAR.evade };
   }
+  /** NOBODY IS KILLED BY SHURIKENS ALONE (the user; the Mechanics Lead's limit, in the captain's strict form): one who backs away and throws just as his
+   *  guard comes down would wear him down for nothing. LIEUTENANT.stars.most in a row, then only a cut of the player's sword that lands frees the next. */
   override receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    const p = ctx.player;
+    if (!p || hit.attackerId !== p.id || !underStarRule(this)) return this.takeHit(hit, ctx);
+    if (hit.kind !== 'shuriken') {
+      const r = this.takeHit(hit, ctx);
+      if (r.applied && !isThrownHit(hit) && hit.kind !== 'fire') this.starsTaken = 0;
+      return r;
+    }
+    if (this.health.hp >= this.health.max) this.starsTaken = 0; // (whole again: a new fight)
+    const left = LIEUTENANT.stars.most - this.starsTaken;
+    if (left <= 1e-9 && this.alive()) return this.turnsStar(hit, ctx, p);
+    const r = this.takeHit(hit.damage > left ? { ...hit, damage: left } : hit, ctx);
+    if (r.applied) this.starsTaken += r.damage;
+    return r;
+  }
+  /** A star over his limit: it glances off his guard, which is up toward the thrower from now on as after any other. */
+  private turnsStar(hit: HitInfo, ctx: SimContext, p: Actor): HitResultEx {
+    const at = (hit as MechanicsHitInfo).thrownFrom ?? { x: p.pos.x, y: p.pos.y + 1.1, z: p.pos.z };
+    const star: StarThrow = { from: { ...at }, fromYaw: yawToward(this.pos, at), near: Math.hypot(distXZ(at, this.pos), at.y - this.pos.y - 1) <= STAR.near, landed: false, hit: hit as MechanicsHitInfo };
+    this.evadeStar(ctx, star);
+    const g = this.starGuard!;
+    g.until = ctx.time + STAR.guard;
+    if (!super.starBusy(ctx)) g.last = { n: ++g.n, kind: 'guard', fromYaw: star.fromYaw, at: ctx.time, time: STAR.evade };
+    return { applied: false, damage: 0, killed: false, deflected: true, swordOnly: true };
+  }
+  private takeHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     const p = ctx.player;
     const his = !!p && hit.attackerId === p.id;
     // (he stands below a player his swing cannot reach, and is hit from up there: no more waiting whether he can climb it. Told by
