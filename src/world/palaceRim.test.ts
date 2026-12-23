@@ -48,8 +48,11 @@ const TARGETS: Record<Side, [number, number][]> = {
   east: [...Array.from({ length: 19 }, (_, i): [number, number] => [61 + (i % 4), 878 + 2 * i]), ...Array.from({ length: 10 }, (_, i): [number, number] => [68, 842 + 4 * i])],
 };
 
+/** the tries that press Phase, by the room a step has: 9 m and more to the rim's rock along his way, or less. `rock`: no step made, and refused for the rock in front of him */
+interface Presses { tries: number; stepped: number; got: number; rock: number }
+const EDGE: Record<Side, number> = { west: P.west.x1, east: P.east.x0 };
 /** aimed tries from the rocks' tops at one side's rim */
-function tries(L: Level, side: Side, phase: boolean, total: number): { feet: string[]; got: number; highest: number; phased: number; garden: string[] } {
+function tries(L: Level, side: Side, phase: boolean, total: number): { feet: string[]; got: number; highest: number; phased: number; garden: string[]; far: Presses; near: Presses } {
   const sim = new Sim({ ...L, spawns: { ...L.spawns, enemies: [] } });
   const { p } = realPlayer(sim);
   if (phase) (p as unknown as { grantAbility(id: 'phase'): void }).grantAbility('phase');
@@ -58,6 +61,9 @@ function tries(L: Level, side: Side, phase: boolean, total: number): { feet: str
   let [got, highest, phased] = [0, -Infinity, 0];
   // (a real step has a place it goes to; the vanish on the spot has none)
   let made = 0;
+  let rock = 0;
+  const [far, near]: Presses[] = [{ tries: 0, stepped: 0, got: 0, rock: 0 }, { tries: 0, stepped: 0, got: 0, rock: 0 }];
+  sim.events.on('abilityDenied', (e) => void (e.ability === 'phase' && e.reason === 'geometry' && rock++));
   sim.events.on('abilityUsed', (e) => void (e.id === 'phase' && e.to && made++));
   let ask = false;
   const through = { step: (input: InputState, dt: number) => sim.step(ask ? { ...input, pressed: { ...input.pressed, ability3: true }, down: { ...input.down, ability3: true } } : input, dt) } as unknown as Sim;
@@ -75,7 +81,7 @@ function tries(L: Level, side: Side, phase: boolean, total: number): { feet: str
     Object.assign(p.body.vel, { x: Math.sin(yaw) * 12.5, y: 0, z: Math.cos(yaw) * 12.5 });
     let [jump, dash] = [p.body.airJumpAvailable, p.body.airDashAvailable];
     let hit = false;
-    made = 0;
+    made = rock = 0;
     // (pressed from tick `at` on until the game lets him, for one step or for both he has in the air: pressed for one tick only it was refused in three tries of four)
     const steps = n % 2 ? 1 : 2;
     for (let k = 0; k < 200; k++) {
@@ -103,8 +109,16 @@ function tries(L: Level, side: Side, phase: boolean, total: number): { feet: str
     }
     if (hit) got++;
     if (made) phased++;
+    if (phase) {
+      const across = side === 'east' ? Math.sin(yaw) : -Math.sin(yaw);
+      const kind = across < 0.02 || Math.abs(EDGE[side] - x) / across >= 9 ? far : near;
+      kind.tries++;
+      if (hit) kind.got++;
+      if (made) kind.stepped++;
+      else if (rock) kind.rock++;
+    }
   }
-  return { feet, got, highest, phased, garden };
+  return { feet, got, highest, phased, garden, far, near };
 }
 
 describe("the slot gorge's rim", () => {
@@ -182,9 +196,11 @@ describe("the slot gorge's rim", () => {
       for (const side of ['west', 'east'] as const)
         for (const phase of [false, true]) {
           const r = tries(on, side, phase, total);
-          lines.push(`${side}${phase ? ` with Phase (a step really made in ${r.phased})` : ''}: ${r.got} of ${total}, feet up to ${r.highest.toFixed(1)}`);
+          lines.push(`${side}${phase ? ` with Phase (9 m and more to the rock: ${r.far.tries} tries, ${r.far.stepped} with a real step, ${r.far.got} up; nearer: ${r.near.tries} tries, ${r.near.stepped} with a real step, ${r.near.rock} refused for rock, ${r.near.got} up)` : ''}: ${r.got} of ${total}, feet up to ${r.highest.toFixed(1)}`);
           for (const s of [...r.feet, ...r.garden]) note(s);
-          if (phase) expect(r.phased, 'Phase really stepped').toBeGreaterThan(total / 3);
+          // (a third with a real step is asked where a step has room: with the rock right in front of him Phase cannot help him (the lead, 2026-12-23))
+          if (phase) expect(r.far.tries, 'tries with room for a step').toBeGreaterThan(total / 5);
+          if (phase) expect(r.far.stepped, 'Phase really stepped').toBeGreaterThan(r.far.tries / 3);
         }
       console.log(`PALACE RIM seed ${seed}: ${n} vertices raised by ≤ ${up.toFixed(1)}, tops ≤ ${highest.toFixed(1)}; standable under ${P.limit}: ${open}${open ? ` (lowest ${least.toFixed(1)})` : ''}, the named shelf ${shelf}; ${falls} falls end in ${JSON.stringify(ends)}`);
       console.log(`PALACE RIM TRIES seed ${seed}: footholds ${lines.join('; ')}`);
