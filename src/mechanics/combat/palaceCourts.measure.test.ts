@@ -18,6 +18,8 @@ import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { components } from '../../game/registry';
 import { buildJourney } from '../../world/ascent/journey';
+import { Squad } from '../enemies/squad';
+import { NinjaActor } from '../enemies/ninja';
 import { PhantomActor } from '../phantom/phantom';
 import { blindCount } from './blindCount.testkit';
 import { CAMERA_LINE } from './lens.testkit';
@@ -276,6 +278,16 @@ if (zoneWho.on) {
   P.zonesAt = function (this: B, b: Box3, k?: string, out?: B[]) { const hide = (k === undefined || k === 'deepWater') && note(this, b), got = zonesAt.call(this, b, k, out); if (hide) for (let j = got.length - 1; j >= 0; j--) if (got[j].tag === HILL) got.splice(j, 1); return got; };
   P.inZone = function (this: B, b: Box3, k: string, ...more: unknown[]) { const told = inZone.call(this, b, k, ...more); return k === 'deepWater' && told && note(this, b) ? zonesAt.call(this, b, k, []).some((z: B) => z.tag !== HILL) : told; };
 }
+/** PC_SPOTS=<from>-<to> (with PC_ZONEWHO=1): the places the enemies' code judges on those steps, with what it says, and, on every step, those
+ *  behind the west wall (x < -57). It only listens. PC_SPOTS also prints each body and its squad's place for it on those steps. */
+const SPOTS = ENV.PC_SPOTS?.split('-').map(Number);
+if (SPOTS) {
+  const p3 = (q: B) => (q ? `(${q.x.toFixed(3)}, ${q.y.toFixed(3)}, ${q.z.toFixed(3)})` : 'none');
+  const tell = (what: string, q: B, says: string) => { const n = Math.round(zoneWho.now() * 60); if ((n >= SPOTS[0] && n <= SPOTS[1]) || q.x < -57) console.log(`PCS ${n} ${what} ${p3(q)} -> ${says}`); };
+  const S = Squad.prototype as B, N = NinjaActor.prototype as B, stand = S.stand, spot = N.spotOnSurface;
+  S.stand = function (this: B, phys: B, q: B) { const r = stand.call(this, phys, q); tell('squad.stand', { ...q, y: this.center.y }, r ? `ok, feet ${p3(r)}` : 'refused'); return r; };
+  N.spotOnSurface = function (this: B, ctx: B, q: B) { const r = spot.call(this, ctx, q); tell(`${this.id} spotOnSurface`, q, r ? 'ok' : 'refused'); return r; };
+}
 let built: Level | null = null;
 const copy = (): Level => structuredClone((built ??= buildJourney(1)));
 const gone = (a: Actor) => a.hp() <= 0;
@@ -517,7 +529,12 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
   if (zoneWho.on) { zoneWho.now = () => sim.time; zoneWho.him = () => p1(player.pos); zoneWho.dropped.length = 0; zoneWho.hits.clear(); zoneWho.nearest.clear(); }
   const hills = zoneWho.on ? L.zones.filter((z) => z.tag === HILL).map((z) => z.box) : [];
   const nearHill = () => { for (const a of [player as Body, ...grp]) if (a.hp() > 0) { const b = a.bounds(); for (const h of hills) { const d = Math.hypot(Math.max(h.min.x - b.max.x, 0, b.min.x - h.max.x), Math.max(h.min.y - b.max.y, 0, b.min.y - h.max.y), Math.max(h.min.z - b.max.z, 0, b.min.z - h.max.z)), k = a === player ? 'the player' : `${a.id}`; zoneWho.nearest.set(k, Math.min(zoneWho.nearest.get(k) ?? Infinity, d)); if (d < 0.98 && trace) console.log(`PCN ${court0.name} | seed ${seed} | step ${Math.round(sim.time * 60)} | ${k} at (${a.pos.x.toFixed(3)}, ${a.pos.y.toFixed(3)}, ${a.pos.z.toFixed(3)}), body x ${b.min.x.toFixed(3)}…${b.max.x.toFixed(3)} y ${b.min.y.toFixed(2)}…${b.max.y.toFixed(2)} z ${b.min.z.toFixed(3)}…${b.max.z.toFixed(3)}, ${d.toFixed(3)} m from the zone, ${(a as B).view().anim}, speed ${(a as B).vel ? `(${(a as B).vel.x.toFixed(2)}, ${(a as B).vel.z.toFixed(2)})` : '-'}, middle in a solid ${!sim.physics.isFree({ min: { x: a.pos.x - 0.05, y: a.pos.y + 0.7, z: a.pos.z - 0.05 }, max: { x: a.pos.x + 0.05, y: a.pos.y + 0.8, z: a.pos.z + 0.05 } })}`); } } };
-  const step = (i: InputState | null) => { sim.step(eye ? eye.see(i) : (i ?? idle()), FIXED_DT); if (hills.length) nearHill(); gates.step(); blind?.step(); if (ENV.PC_DIGEST) note(); };
+  const step = (i: InputState | null) => { sim.step(eye ? eye.see(i) : (i ?? idle()), FIXED_DT); if (hills.length) nearHill(); gates.step(); blind?.step(); if (ENV.PC_DIGEST) note(); if (SPOTS) spots(); };
+  const spots = () => {
+    const n = digest.length - 1;
+    if (n < SPOTS![0] || n > SPOTS![1]) return;
+    for (const a of [player as Body, ...grp] as B[]) if (a.hp() > 0) { const q = a.squad?.slots?.get(a.id); console.log(`PCS after ${n} ${a.id} at ${a.pos.x.toFixed(6)}, ${a.pos.y.toFixed(6)}, ${a.pos.z.toFixed(6)}${q ? ` place ${q.x.toFixed(6)}, ${q.y.toFixed(6)}, ${q.z.toFixed(6)}` : ''}`); }
+  };
   for (let k = 0; k < 10; k++) step(null);
   const h = player.health as { hp: number; max: number };
   h.max = hp;
