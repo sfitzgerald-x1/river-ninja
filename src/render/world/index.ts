@@ -41,6 +41,7 @@ import { terrainTiles } from './tiles';
 import { Village, runFaces, villageDecor, villageSolid } from './village';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
+import { campfireCherry } from './campfireCherry';
 import { STRETCH_OF } from '../../world/stretch';
 import { trunkBaseRadius } from '../../world/trunks';
 import { StemBatches, SHADOW_LAYER } from './stems';
@@ -487,7 +488,16 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(mesh);
     }
     if (this.grove.stems.length) {
-      this.stems = new StemBatches(this.grove.stems, formMaterial!, this.sunOffset);
+      // Replace only the giant's bark instance, not its crown or camera anchor.
+      const cherry=this.grove.trees.find(t=>t.tag==='campfire-cherry' && t.kind==='blossom' && t.stem.collidable);
+      let trunks=this.grove.stems;
+      if(cherry) {
+        const tree=campfireCherry(cherry,terrain);
+        this.grove.fade.bindTree(tree.material);
+        this.root.add(tree);
+        trunks=trunks.filter(s=>s!==cherry.stem);
+      }
+      this.stems = new StemBatches(trunks, formMaterial!, this.sunOffset);
       for (const mesh of this.stems.meshes) if (mesh.material === formMaterial) {
         mesh.material = mesh.instanceColor ? (tintedInstances ??= instanceWash()) : (plainInstances ??= instanceWash());
       }
