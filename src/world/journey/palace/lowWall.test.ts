@@ -32,8 +32,10 @@ function shut(L: Level): Level {
   const bars: Solid[] = (L.barredGates ?? []).flatMap((g) => g.bar.map((box) => ({ id: ++id, box, material: 'wood' as const, tag: 'gate-bar', slideTop: true })));
   return { ...L, solids: [...L.solids, ...bars], barredGates: [], checkpoints: [], spawns: { ...L.spawns, enemies: [] } };
 }
-/** the drill yard's south walls begin here: whoever is on the ground south of it is before gate 1 */
+/** the drill yard's south wall begins here, west of the low wall; east of it there is none: the yard's own east wall (x 61.5 to 62.5) runs on north, and
+ *  the ground outside it is the open ground he came from */
 const NORTH = 787.8;
+const inYard = (p: { x: number; z: number }) => p.z > NORTH && p.x < W.x1;
 const show = (p: { x: number; y: number; z: number }) => `(${p.x.toFixed(1)}, ${p.y.toFixed(2)}, ${p.z.toFixed(1)})`;
 
 for (const seed of SEEDS)
@@ -80,15 +82,21 @@ for (const seed of SEEDS)
 
     it('whoever slides off comes down before gate 1, on either side', () => {
       const sim = new Sim(shut(L)), { p } = realPlayer(sim), bad: string[] = [];
-      let west = 0, east = 0;
+      let west = 0, east = 0, north = 0;
       for (let z = W.z0 + 0.6; z < W.z1 - 0.5; z += 0.5) for (const x of [W.x0 + 0.1, W.x0 + 0.4, W.x1 - 0.4, W.x1 - 0.1]) {
         p.respawn({ x, y: W.top + 1.2, z }, sim.context(emptyInput(), FIXED_DT));
         for (let k = 0; k < 600 && !(p.body.grounded && p.pos.y < W.top - 0.4); k++) sim.step(emptyInput(), FIXED_DT);
-        if (!p.body.grounded || p.pos.y > W.top - 0.4 || p.pos.z > NORTH) bad.push(`from (${x}, ${z.toFixed(1)}): ${show(p.pos)}`);
+        const down = show(p.pos), beyond = p.pos.z > NORTH;
+        if (!p.body.grounded || p.pos.y > W.top - 0.4 || inYard(p.pos)) bad.push(`from (${x}, ${z.toFixed(1)}): ${down}`);
         else if (p.pos.x < W.x0) west++;
         else east++;
+        if (!beyond) continue;
+        // (outside, beside the yard's east wall: it is open ground, he walks back south along it)
+        north++;
+        for (let k = 0; k < 120 && p.pos.z > NORTH - 1; k++) chainStep(sim, p, Math.PI, k, [999, null, null, false, null]);
+        if (p.pos.z > NORTH - 1 || p.pos.x < W.x1) bad.push(`from (${x}, ${z.toFixed(1)}): ${down}, and he does not walk back: ${show(p.pos)}`);
       }
-      console.log(`LOW WALL seed ${seed}: ${west} come down in the water yard, ${east} outside it`);
+      console.log(`LOW WALL seed ${seed}: ${west} come down in the water yard, ${east} outside it, ${north} of them beside the drill yard's east wall`);
       expect(bad).toEqual([]);
       expect(Math.min(west, east)).toBeGreaterThan(20);
     }, T);
