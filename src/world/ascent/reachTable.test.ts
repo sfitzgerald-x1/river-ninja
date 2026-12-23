@@ -33,7 +33,7 @@ describe('the reach table', () => {
         const j = reachedPins(buildJourney(seed));
         console.log(`REACHED seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         expect(a).toEqual(PARENT.today[seed]);
-        expect(j).toEqual({ ...PARENT.journey[seed], 1: CAMP_PINS.standing[seed], 2: WOOD_PINS[seed] });
+        expect(j).toEqual({ ...PARENT.journey[seed], 1: CAMP_PINS.standing[seed], 2: WOOD_PINS[seed], 3: RONIN_PINS[seed] });
       }
       // WITH THE CROUCHED BODY (the default): the same domains; every difference from the parent is a crouch-only place
       CLOSURE_OPTS.crouch = true;
@@ -43,7 +43,7 @@ describe('the reach table', () => {
         console.log(`REACHED (crouch) seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         if (CROUCH_PINS) {
           expect(a).toEqual(CROUCH_PINS.today[seed]);
-          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 1: CAMP_PINS.crouched[seed], 2: WOOD_PINS[seed] });
+          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 1: CAMP_PINS.crouched[seed], 2: WOOD_PINS[seed], 3: RONIN_PINS[seed] });
         }
       }
     } finally {
@@ -160,6 +160,9 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
  *  is cut off: every lost one is a cell whose footing a trunk blocks, with at least 4 of its 8 neighbours still reached. (By exact
  *  sample point 30 / 25 / 19 are new: where a trunk covers a cell's centre the closure samples that cell 0.35 m to one side.) */
 const WOOD_PINS: Record<number, string> = { 1: '04d9444e9d2c1fc4:15108', 2: '6bbed35e06002c4c:15157', 3: 'a94a7b9fdd41b815:15155' };
+/** Fort 3 on the journey with the new valley (the Mechanics Lead's 15274e01): its ground up to z 598 lies in the counted area, and the places that came and went are all in the
+ *  river bed before the Hollow Ronin's seal. The same standing and crouched. */
+const RONIN_PINS: Record<number, string> = { 1: '713755be67a0a48c:9422', 2: 'a19c3850519824ce:9417', 3: 'd172ec8295dda0b0:9446' };
 /** THE WOODS BEHIND THE BANDIT CAMP (#502) round the journey's fort 1, in place of both tables' value there: its trunks stand on 32 /
  *  32 / 33 of the parent's surfaces on seeds 1 / 2 / 3. `journey/campWoods.reach.test.ts` proves it cell by cell: nothing new is
  *  reached, nothing is cut off, every lost one is a cell whose footing a trunk blocks. (Counts under the reach model of 2026-12-22.) */
