@@ -15,7 +15,7 @@ import { box3, Rng, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { Parts } from './kit';
-import { SUMMER_KEEPERS, TOWN_FIGHTS } from './summerFights';
+import { keepersOn, SUMMER_KEEPERS, TOWN_FIGHTS } from './summerFights';
 import { TOWN_ROAD, TOWN_TAKES } from './summerRoad';
 import type { JourneyCtx, LegStructures } from './types';
 
@@ -171,7 +171,8 @@ export function journeySummerSide(ctx: JourneyCtx, before: readonly LegStructure
   }
 
   // ---- the undergrowth (drawn only)
-  const [sx, sz] = SUMMER_KEEPERS.shrine.at;
+  // (the shrine stands inside the gate only with the gate keepers: without them nothing is kept free for it)
+  const [sx, sz] = keepersOn() ? SUMMER_KEEPERS.shrine.at : [Infinity, Infinity];
   const C = U.cell;
   for (let j = Math.floor(U.box[1] / C); j * C < U.box[3]; j++)
     for (let i = Math.floor(U.box[0] / C); i * C < U.box[2]; i++) {
