@@ -46,13 +46,14 @@ export const SUMMER_KEEPERS = {
    *  bridge, 22 m from the shrine, so that neither they nor their blades come within its 15 m (the Mechanics Lead, 2026-12-23). They have
    *  something to throw, so a box is allowed for them */
   reds: {
-    camp: 'bridge guard', box: [-69, 118, -54, 133.5],
+    camp: 'bridge guard', box: [-65, 118, -54, 131.8],
     /** TIMBER STACKS along their bank, end to end (x from and to, the ends in z, height): from inside the gate he threw at them from 24 to 37 m, and
      *  they throw 18 m; what he does not see he cannot throw at (the Mechanics Lead, 2026-12-23). Their ground ends short of the line through the
      *  open gate, and these two stand clear of it and of the stacks. From the top of the bridge he looks over, within their 18 m. `h`: each its own,
-     *  as timber is stacked; none lower than 2.6 */
-    stacks: { x: [-54.8, -54], z: [118, 123.3, 128.6, 133.9], h: [2.75, 3.1, 2.6] },
-    posts: { 2047: [-62.7, 132], 2048: [-55.8, 131.8] } as Readonly<Record<number, readonly [number, number]>>,
+     *  as timber is stacked; none lower than 2.6. THE NORTH END AND THE GROUND HANG TOGETHER: the northernmost line from inside through the gateway to
+     *  the ground's far corner passes the stacks 0.28 m inside their end. A larger ground, or shorter stacks, and he sees them again */
+    stacks: { x: [-54.8, -54], z: [118, 123.7, 129.4, 135], h: [2.75, 3.1, 2.6] },
+    posts: { 2046: [-63.9, 130.2], 2047: [-62.3, 131.2], 2048: [-55.8, 131.2] } as Readonly<Record<number, readonly [number, number]>>,
   },
   /** AN INK CACHE where the two paths meet, in the open beside the road; `cache` is its own switch (measured with it and without) */
   cache: true as boolean,

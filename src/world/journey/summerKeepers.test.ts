@@ -163,7 +163,7 @@ for (const seed of SEEDS)
         const to = K.reds.posts[id];
         expect([man.id, man.class, man.groupId, man.kind]).toEqual([then.id, then.class, then.groupId, then.kind]);
         expect([man.pos.x, man.pos.z]).toEqual(to ? [...to] : [then.pos.x, then.pos.z]);
-        expect(Math.hypot(man.pos.x - then.pos.x, man.pos.z - then.pos.z), `${id}: moved by 2.5 m at most`).toBeLessThan(2.5);
+        expect(Math.hypot(man.pos.x - then.pos.x, man.pos.z - then.pos.z), `${id}: moved by 3 m at most`).toBeLessThan(3);
         expect([b!.min.x, b!.min.z, b!.max.x, b!.max.z]).toEqual([...K.reds.box]);
         expect(man.pos.x > b!.min.x + 0.5 && man.pos.x < b!.max.x - 0.5 && man.pos.z > b!.min.z + 0.5 && man.pos.z < b!.max.z - 0.5, `${id} inside his ground`).toBe(true);
         const [sx, sz] = K.shrine.at;
@@ -193,6 +193,7 @@ for (const seed of SEEDS)
       for (let x = M.x + 1; x <= -10; x += 0.5) for (let z = 127; z <= 156; z += 0.5) {
         // (every floor he can stand on there, the houses' and the bridge's too)
         for (const top of new Set([24, 30, 40].map((from) => ph.groundHeight(x, z, from).y))) {
+          if (top > M.head) continue; // (the tops of the town wall and its towers: nobody gets up there, Movement Audit 2026-12-22)
           if (!ph.isFree(box3(x - 0.35, top + 0.1, z - 0.35, x + 0.35, top + 1.7, z + 0.35))) continue;
           places++;
           const hand = { x, y: top + 1.1, z };
