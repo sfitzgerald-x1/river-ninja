@@ -195,13 +195,29 @@ test('the real closing shell names optional omissions but never accepts a cancel
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const proof = 'src/world/journey/farBank.test.ts';
   const summary = join(dir, 'summary.md');
+  const head = '1'.repeat(40);
+  const main = '2'.repeat(40);
+  const merge = '3'.repeat(40);
+  const inputs = `PR_CI_INPUTS head=${head} main=${main}`;
   const run = (extra) => spawnSync('bash', ['-e', '-c', check], { encoding: 'utf8', env: {
     ...process.env, GITHUB_STEP_SUMMARY: summary, EVENT: 'pull_request', BUILD: 'success', FAST: 'success',
-    SLOW: 'skipped', SENTINEL: 'skipped', PLAN: '[]', SENTINELS: '[]', APPROVED: 'false', OPTIONAL: JSON.stringify([proof]), ...extra,
+    SLOW: 'skipped', SENTINEL: 'skipped', PLAN: '[]', SENTINELS: '[]', APPROVED: 'false', OPTIONAL: JSON.stringify([proof]),
+    PIN: 'success', PR_HEAD: head, PR_MAIN: main, PR_MERGE: merge, ...extra,
   } });
   const empty = run({});
   assert.equal(empty.status, 0, empty.stderr);
+  assert.equal(empty.stdout.split('\n').filter((line) => line === inputs).length, 1);
+  assert.equal(readFileSync(summary, 'utf8').split('\n').filter((line) => line === inputs).length, 1);
   assert.match(readFileSync(summary, 'utf8'), /farBank\.test\.ts/);
+  const badPin = run({ PIN: 'failure', PR_MERGE: '' });
+  assert.equal(badPin.status, 1);
+  assert.ok(badPin.stdout.split('\n').includes(inputs));
+  assert.match(badPin.stdout, /PR merge preparation did not pass/);
+  const unknown = run({ PIN: 'failure', PR_MAIN: '', PR_MERGE: '' });
+  assert.equal(unknown.status, 1);
+  assert.doesNotMatch(unknown.stdout, /PR_CI_INPUTS/);
+  assert.match(unknown.stdout, /ended before both the PR head and main commits were known/);
+  assert.equal(run({ EVENT: 'push', PIN: 'skipped', PR_HEAD: '', PR_MAIN: '', PR_MERGE: '' }).status, 0);
   const required = run({ SENTINELS: '["world-geometry"]', SENTINEL: 'cancelled' });
   assert.equal(required.status, 1);
   assert.match(required.stdout, /expected success, got cancelled/);
