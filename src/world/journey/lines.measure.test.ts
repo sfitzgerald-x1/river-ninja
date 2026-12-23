@@ -84,15 +84,15 @@ function run(L: Level, route: readonly XZ[], seed: number): { secs: number; lost
 const med = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 
 it('measure: the same enemies without the fork and with it', () => {
-  for (const on of [false, true]) {
+  for (const on of [true]) {
     GATES_FORK_ON.on = GATE_TOPS_ON.on = KNIGHT_POSTS_ON.on = on;
     const L = buildJourney(1);
     if (!on) console.log(`LINESMEASURE who: ${L.spawns.enemies.filter((e) => e.leg === 3).map((e) => `${e.id} ${e.class ?? 'blade'} (${e.pos.x.toFixed(0)},${e.pos.z.toFixed(0)})`).join(' | ')}`);
     for (const l of [{ name: 'the road', pts: ROAD }, ...LINES]) {
-      const rs = Array.from({ length: 36 }, (_, k) => ({ k: k + 1, ...run(L, l.pts, k + 1) }));
+      const rs = Array.from({ length: 24 }, (_, k) => ({ k: k + 37, ...run(L, l.pts, k + 37) }));
       const dead = rs.filter((q) => q.died);
       const hist = [0, 1, 2, 3, 4, 5, 6].map((h) => rs.filter((q) => Math.min(6, Math.ceil(q.lost)) === h).length).join('/');
-      console.log(`LINESMEASURE fork ${on ? 'ON ' : 'OFF'} ${l.name}: ${med(rs.map((q) => q.secs)).toFixed(1)} s, median ${med(rs.map((q) => q.lost))} lost, runs by hearts lost 0..6: ${hist}; deaths ${dead.length} of 36, not there ${rs.filter((q) => !q.arrived && !q.died).length}`);
+      console.log(`LINESMEASURE fork ${on ? 'ON ' : 'OFF'} ${l.name}: ${med(rs.map((q) => q.secs)).toFixed(1)} s, median ${med(rs.map((q) => q.lost))} lost, runs by hearts lost 0..6: ${hist}; deaths ${dead.length} of 24 (walks 37 to 60), not there ${rs.filter((q) => !q.arrived && !q.died).length}`);
       const tally = new Map<string, number>();
       for (const q of rs) for (const t of q.blows) { const k = t.replace(/^\S+ \S+ /, '').replace(/ from .*/, ''); tally.set(k, (tally.get(k) ?? 0) + 1); }
       console.log(`LINESMEASURE fork ${on ? 'ON ' : 'OFF'} ${l.name} blows in all runs: ${[...tally].sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k} x${v}`).join(', ') || 'none'}`);
