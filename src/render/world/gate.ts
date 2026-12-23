@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Fort } from '../../core/contract';
 import { angleDiff, type Box3 } from '../../core/math';
+import { Occluder, type Sight } from '../ink/sight';
 import { Forms } from './forms';
 import { gateImpact } from './impact';
 
@@ -29,6 +30,28 @@ function cardinal(yaw:number) {
   return Math.abs(yaw-axis)<.00051?axis:yaw;
 }
 
+/** Keep the bounds fixed in the hinged panel's local frame. A world AABB
+ * would fade the empty corners of the sweep as well as the actual door. */
+class PanelSight extends Occluder {
+  private readonly eye=new T.Vector3();
+  private readonly delta=new T.Vector3();
+
+  constructor(private readonly panel:T.Mesh) {
+    super(panel.geometry.boundingBox!,0,panel.geometry.attributes.position.count);
+  }
+
+  override step(eye:T.Vector3,delta:T.Vector3,dt:number,now:number) {
+    if(!this.panel.visible) { this.reset();return 0; }
+    // Inverse yaw only: translate the eye, never the displacement. Keep
+    // the full segment length even with the lens against the shut gate.
+    const {position,rotation}=this.panel, c=Math.cos(rotation.y), s=Math.sin(rotation.y);
+    const x=eye.x-position.x,z=eye.z-position.z;
+    this.eye.set(c*x-s*z,eye.y-position.y,s*x+c*z);
+    this.delta.set(c*delta.x-s*delta.z,delta.y,s*delta.x+c*delta.z);
+    return super.step(this.eye,this.delta,dt,now);
+  }
+}
+
 /** Only the solid notification latches the gate. A blocked swing can
  * reverse at any angle, even after it has visually reached the stop. */
 export class SwingGate {
@@ -47,7 +70,7 @@ export class SwingGate {
   private endedAt?:number;
   private struck=-Infinity;
 
-  constructor(gate:Box3, fort:Doorway, material:T.Material) {
+  constructor(gate:Box3, fort:Doorway, material:T.Material, sight?:Sight) {
     const {min,max}=gate, w=max.x-min.x, d=max.z-min.z, depth=Math.min(w,d);
     const center=new T.Vector3().addVectors(min,max).multiplyScalar(.5);
     this.reopen=fort.gateCloseTime??.9;
@@ -80,6 +103,7 @@ export class SwingGate {
       panel.position.copy(hinge);
       panel.rotation.y=open;
       panel.castShadow=panel.receiveShadow=true;
+      sight?.staticBatch(panel,[new PanelSight(panel)]);
       this.leaves.push(panel);
       this.hinges.push({open,turn:angleDiff(open,shut)});
     }

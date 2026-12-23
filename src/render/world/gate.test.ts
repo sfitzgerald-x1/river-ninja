@@ -1,6 +1,8 @@
 import * as T from 'three';
 import { expect, it, vi } from 'vitest';
 import { box3 } from '../../core/math';
+import type { CharacterView } from '../../core/contract';
+import { GHOST_LAYER, Sight } from '../ink/sight';
 import { SwingGate } from './gate';
 import { Forms, rockJoints } from './forms';
 import { buildAscent } from '../../world';
@@ -29,6 +31,50 @@ it.each(['x','z'] as const)('derives inward-facing jambs and closes exactly onto
       expect(bounds.max[k]).toBeCloseTo(box.max[k],5);
     }
   }
+});
+
+it('fades only the obstructing panel, including a lens inside the shut gate and the shared seam',()=>{
+  const sight=new Sight(), camera=new T.PerspectiveCamera();
+  const door=new SwingGate(gate,{courtyard},material,sight);
+  const check=(x:number,expected:number[])=>{
+    sight.clear();
+    camera.position.set(x,73.6,245.85);
+    const player={kind:'player',height:1.8,pos:{x,y:72,z:246.45}} as CharacterView;
+    sight.update(camera,1/60,[player]);
+    door.leaves.forEach((leaf,i)=>{
+      expect(leaf.layers.isEnabled(GHOST_LAYER)).toBe(!!expected[i]);
+      const fade=leaf.geometry.getAttribute('sightFade');
+      expect(fade.count).toBe(leaf.geometry.attributes.position.count);
+      expect(fade.getX(0)).toBe(expected[i]);
+      expect(fade.getX(fade.count-1)).toBe(expected[i]);
+    });
+  };
+  door.closed=true;
+  check(-.37,[1,0]);check(.37,[0,1]);
+  check(-.35,[1,1]);check(.35,[1,1]);
+  door.closed=false; // without an animated approach these panels are now hidden
+  camera.position.set(-5,73.6,248);
+  sight.update(camera,1/60,[{kind:'player',height:1.8,pos:{x:-4,y:72,z:248}} as CharacterView]);
+  expect(sight.active).toBe(0);
+  for(const leaf of door.leaves) expect(leaf.geometry.getAttribute('sightFade').getX(0)).toBe(0);
+});
+
+it('tracks a swinging panel, not its world AABB or an infinite ray past the player',()=>{
+  const sight=new Sight(), camera=new T.PerspectiveCamera();
+  const door=new SwingGate(gate,{courtyard},material,sight);
+  const sample=(x:number,eyeZ:number,z:number)=>{
+    sight.clear();
+    camera.position.set(x,73.5,eyeZ);
+    sight.update(camera,1/60,[{kind:'player',height:1.8,pos:{x,y:72,z}} as CharacterView]);
+    return door.leaves.map(m=>m.geometry.getAttribute('sightFade').getX(0));
+  };
+  door.closing(1);door.update(0);
+  expect(sample(-4.5,242,248)).toEqual([1,0]); // visible, still at its open yaw
+  door.update(.5);
+  expect(sample(-3,242,249)).toEqual([1,0]);
+  expect(sample(3,242,249)).toEqual([0,1]);
+  expect(sample(-4.9,248.5,249)).toEqual([0,0]); // inside the diagonal panel's world bounds only
+  expect(sample(-3,244.6,244.9)).toEqual([0,0]);
 });
 
 it('uses authored hinge, width, height and the short arc through the yaw seam',()=>{
