@@ -85,6 +85,9 @@ export interface RunSave {
   wells?: number[];
   /** The hearts he had from kills, wells not counted: the least this run ever has (hearts.ts). Absent = by its counted kills. */
   hearts?: number;
+  /** Cinematic entrances he has watched or skipped (GameEvents.bossEntrance.id), sorted: these can be skipped (bossEntrance.ts).
+   *  His from the step each ends, so no part of the save point. Absent = none. */
+  seenEntrances?: string[];
 }
 
 const shapes = new WeakMap<Level['terrain'], string>();
@@ -136,6 +139,8 @@ export interface SaveStorage {
 }
 
 const nums = (v: unknown): number[] | null => (Array.isArray(v) && v.every((n) => typeof n === 'number' && Number.isFinite(n)) ? (v as number[]) : null);
+/** The non-empty strings of a list, sorted, each once; anything else in it, or no list at all, is passed over. */
+const texts = (v: unknown): string[] => (Array.isArray(v) ? [...new Set((v as unknown[]).filter((s): s is string => typeof s === 'string' && s.length > 0))].sort() : []);
 const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 /** Parse and validate a stored save; null when absent, corrupt, from another version, or for another level / seed. */
@@ -186,6 +191,7 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
   const battles = nums(o.battles); // optional, as `finds`
   const wells = nums(o.wells); // optional, as `finds`
   const hearts = fin(o.hearts) && Number.isInteger(o.hearts) && o.hearts > 0 ? o.hearts : null; // (else by its counted kills)
+  const seenEntrances = texts(o.seenEntrances); // optional: whatever is damaged in it is left out, never a reason to lose the run
   const start = fin(o.startShurikens) && Number.isInteger(o.startShurikens) && o.startShurikens > 0 ? o.startShurikens : null; // (else an old run)
   if (!shrines || !killed || !counted || !spent) return null;
   if (o.shrine !== null && !fin(o.shrine)) return null;
@@ -228,10 +234,12 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
     ...(battles ? { battles } : {}),
     ...(wells ? { wells } : {}),
     ...(hearts !== null ? { hearts } : {}),
+    ...(seenEntrances.length ? { seenEntrances } : {}),
   };
 }
 
-export const serializeSave = (s: RunSave): string => JSON.stringify(s);
+/** (an empty `seenEntrances` is not written: the same as none) */
+export const serializeSave = (s: RunSave): string => JSON.stringify(s.seenEntrances?.length ? s : { ...s, seenEntrances: undefined });
 
 /** The part of the Web Locks API the store uses (`navigator.locks`). */
 export interface LockManagerLike {

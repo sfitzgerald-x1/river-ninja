@@ -1787,6 +1787,15 @@ export interface HudView {
     living: { id: number; pos: Vec3 }[];
     open: boolean;
   } | null;
+  /** Cinematic boss entrance active (bossEntrance.ts): brush-stroke name lettering and optional skip cue. */
+  bossEntrance?: {
+    name: string;
+    subtitle?: string;
+    /** 0..1 over the entrance duration. */
+    progress: number;
+    skippable: boolean;
+    skipHint?: string;
+  } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -2389,6 +2398,22 @@ export interface GameEvents {
   /** The run ended: victory over the Shogun, or the player died (a run allows no deaths). */
   /** `rank`: null when unranked (death, or slower than the top entries), else 1-based. */
   runEnd: { result: RunResult; rank: number | null };
+  /** A cinematic boss/keeper entrance begins (bossEntrance.ts). */
+  bossEntrance: {
+    /** Unique entrance id (remembered in the save once seen, so Space/tap skips on retry). */
+    id: string;
+    /** Keeper actor id. */
+    keeperId: number;
+    /** Camera eye position (m) for the heroic shot. */
+    camPos: Vec3;
+    /** Camera look-at target (m). */
+    lookAt: Vec3;
+    /** Display name for brush-stroke lettering. */
+    name: string;
+    subtitle?: string;
+    /** Total duration in seconds (typically 2..3 s). */
+    duration: number;
+  };
   /** Camera shake request (0..1 trauma). */
   shake: { trauma: number };
   /** Request brief time slow (hit-stop / perfect dodge). */
