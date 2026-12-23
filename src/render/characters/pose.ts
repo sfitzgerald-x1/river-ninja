@@ -1112,44 +1112,48 @@ export class Rig {
   // Bring the free foot down first. Only then can the support step out
   // into the ordinary guard. Both corrections are gone before the cut.
   private brakeFeet(t: number) {
-    for (let i = 0; i < 2; i++) {
-      const toe = i ? this.parts.footL : this.parts.footR;
-      const ankle = toe.parent!;
-      const foot = this.diff.setFromMatrixPosition(toe.matrixWorld);
-      const goal = this.point.setFromMatrixPosition(ankle.matrixWorld);
-      if (toe === this.braceFoot) {
-        const step = smoothstep(0.41, 0.79, t);
-        const target = this.wallAxis.copy(this.bracePoint).applyAxisAngle(up, -this.yaw);
-        target.y += (this.braceFloor + 0.015 - target.y) * smoothstep(0, 0.19, t);
-        target.lerp(foot, step);
-        // Lift before moving back, set down only after all travel ends.
-        target.y += 0.09 * Math.sin(Math.PI * clamp((t - 0.36) / 0.47, 0, 1));
-        // A sharp turn can swing the heel beyond knee reach while the
-        // ball is still planted. Pivot the heel about that fixed point
-        // by just the angle needed to bring the ankle back within reach.
-        const shin = ankle.parent!;
-        const shoe = goal.sub(foot).length();
-        const scale = shoe / toe.position.length();
-        const reach = (shin.position.length() + ankle.position.length()) * scale - 0.001;
-        const hip = foot.setFromMatrixPosition(shin.parent!.matrixWorld).sub(target);
-        if (goal.distanceToSquared(hip) > reach * reach) {
-          const span = hip.length();
-          const limit = clamp((span * span + shoe * shoe - reach * reach) / (2 * span * shoe), -1, 1);
-          const turn = this.rot.setFromUnitVectors(goal.normalize(), hip.normalize());
-          // Beyond even full extension, allow toe-off rather than folding the boot.
-          const angle = turn.angleTo(this.rotation.identity());
-          turn.rotateTowards(this.rotation, Math.max(Math.acos(limit), angle - 0.9));
-          goal.applyQuaternion(turn).multiplyScalar(shoe).add(target);
-          this.contacts.solve(ankle, goal, true, undefined, ankle.getWorldQuaternion(this.rotation).premultiply(turn));
-          continue;
-        }
-        goal.add(target);
-      } else {
-        if (t >= 0.36) continue;
-        goal.y += Math.max(0, 0.014 + 0.105 * Math.sin(Math.PI * t / 0.36) - foot.y);
+    const toe = this.braceFoot!, ankle = toe.parent!, shin = ankle.parent!;
+    const foot = this.diff.setFromMatrixPosition(toe.matrixWorld);
+    const goal = this.point.setFromMatrixPosition(ankle.matrixWorld).sub(foot);
+    const target = this.wallAxis.copy(this.bracePoint).applyAxisAngle(up, -this.yaw);
+    target.y += (this.braceFloor + 0.015 - target.y) * smoothstep(0, 0.19, t);
+    target.lerp(foot, smoothstep(0.41, 0.79, t));
+    // Lift before moving back, set down only after all travel ends.
+    target.y += 0.09 * Math.sin(Math.PI * clamp((t - 0.36) / 0.47, 0, 1));
+
+    // A sharp turn can swing the heel beyond knee reach. Pivot the heel
+    // about the planted ball just enough to bring the ankle within reach.
+    const shoe = goal.length(), scale = shoe / toe.position.length();
+    const reach = (shin.position.length() + ankle.position.length()) * scale - 0.001;
+    const hip = foot.setFromMatrixPosition(shin.parent!.matrixWorld).sub(target);
+    let orientation: T.Quaternion | undefined;
+    let shift: T.Vector3 | undefined;
+    if (goal.distanceToSquared(hip) > reach * reach) {
+      const span = hip.length();
+      const limit = clamp((span * span + shoe * shoe - reach * reach) / (2 * span * shoe), -1, 1);
+      const turn = this.rot.setFromUnitVectors(goal.normalize(), hip.normalize());
+      const angle = turn.angleTo(this.rotation.identity());
+      turn.rotateTowards(this.rotation, Math.max(Math.acos(limit), angle - 0.9));
+      goal.applyQuaternion(turn).multiplyScalar(shoe);
+      orientation = ankle.getWorldQuaternion(this.rotation).premultiply(turn);
+      // At 30 Hz the last quarter metre of travel can outrun even the
+      // extended boot. Let the hips absorb only the remaining distance.
+      const length = hip.multiplyScalar(span).sub(goal).length();
+      if (length > reach + 0.0001) {
+        shift = hip.setLength(-Math.min(0.1, length - reach));
+        this.scene.position.add(shift);
+        this.scene.updateMatrixWorld(true);
       }
-      this.contacts.solve(ankle, goal, true);
     }
+    this.contacts.solve(ankle, goal.add(target), true, undefined, orientation);
+
+    if (t >= 0.36 && !shift) return;
+    const free = toe === this.parts.footL ? this.parts.footR : this.parts.footL;
+    goal.setFromMatrixPosition(free.parent!.matrixWorld);
+    if (shift) goal.sub(shift);
+    const height = free.matrixWorld.elements[13] - (shift?.y ?? 0);
+    if (t < 0.36) goal.y += Math.max(0, 0.014 + 0.105 * Math.sin(Math.PI * t / 0.36) - height);
+    this.contacts.solve(free.parent!, goal, true);
   }
 
   // The star is already here on the first sample. Catch it across the

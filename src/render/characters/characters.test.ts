@@ -148,6 +148,7 @@ describe('Red star evasion', () => {
   it.each([
     { hz: 60, ticks: 28, degrees: 0, drop: 0.22 },
     { hz: 30, ticks: 54, degrees: 135, drop: 0.22 },
+    { hz: 30, ticks: 54, degrees: 135, drop: 0 },
     { hz: 60, ticks: 48, degrees: 270, drop: 0 },
     { hz: 60, ticks: 48, degrees: 300, drop: 0 },
     { hz: 30, ticks: 24, degrees: 270, drop: 0 },
@@ -163,7 +164,7 @@ describe('Red star evasion', () => {
       v.animTime = (ticks + i) / hz;
       rig.pose(v, 1 / hz);
     }
-    const toe = drop ? rig.parts.footR : rig.parts.footL;
+    const toe = degrees < 180 ? rig.parts.footR : rig.parts.footL;
     const shoe = () => new T.Vector3().setFromMatrixPosition(toe.matrixWorld)
       .applyAxisAngle(T.Object3D.DEFAULT_UP, rig.yaw).add(v.pos);
     const plant = shoe();
@@ -183,7 +184,7 @@ describe('Red star evasion', () => {
       expect(Math.hypot(at.x - plant.x, at.z - plant.z)).toBeLessThan(0.0005);
       expect(at.y).toBeGreaterThan(0);
       // The left shoe can still be descending on entry at 60 Hz.
-      if (drop || v.animProgress >= 0.19) expect(at.y).toBeLessThan(0.035);
+      if (plant.y < 0.035 || v.animProgress >= 0.19) expect(at.y).toBeLessThan(0.035);
     }
     rig.dispose();
   });
