@@ -87,33 +87,37 @@ describe('the run on the gate tops', () => {
     expect(run.hurt + sprint.hurt + hop.hurt + blind.hurt).toBe(0);
   });
 
-  it('THE HIDDEN SHURIKEN lies on the last beam: he takes it up there, and never from the road under it, jumping or not', () => {
+  it('THE HIDDEN SHURIKEN lies on the last beam: he takes it up there, and never out of the air from the road under it', () => {
     const marks = on.decor.filter((d) => d.kind === 'routeMarker' && d.tag === GATE_TOPS.find.marker);
     expect(marks.length).toBe(1);
     expect(on.finds).toEqual([{ id: 703, kind: 'shuriken', pos: marks[0].pos }]);
     expect(off.finds).toBeUndefined();
     expect(findProblems(on)).toEqual([]);
     const [last, before] = [beams.at(-1)!, beams.at(-2)!];
-    /** he runs from (x, z) at height `y` along `yaw` for 1.5 s: does he take it? */
-    const takes = (x: number, y: number, z: number, yaw: number, press: () => boolean) => {
+    /** he runs from (x, z) at height `y` along `yaw` for 1.5 s: does he take it, and had he got up onto a beam or a post by then (`up`: then he has
+     *  earned it, the captain), or was it in passing, his feet `below` m under it? */
+    const takes = (x: number, y: number, z: number, yaw: number, press: () => boolean): { up: boolean; below: number } | null => {
+      let up = false;
       const { sim, p } = start(x, y, z, yaw);
       const finds = new Finds(on.finds!, 3, 1);
       for (let t = 0; t < 90; t++) {
         sim.step(inp({ yaw, down: ['forward', 'jump'], pressed: press() ? ['jump'] : [] }), FIXED_DT);
-        if (finds.step(p, sim.physics, sim.events)) return true;
+        up ||= (p.motor.grounded || p.body.mode === 'ledgeHang' || p.body.mode === 'mantle') && p.pos.y > last.y - 2.5;
+        if (finds.step(p, sim.physics, sim.events)) return { up, below: last.y - p.pos.y };
       }
-      return false;
+      return null;
     };
-    expect(takes(before.x, before.y + 0.03, before.z, Math.atan2(last.x - before.x, last.z - before.z), () => false), 'from the beam before it').toBe(true);
+    expect(takes(before.x, before.y + 0.03, before.z, Math.atan2(last.x - before.x, last.z - before.z), () => false)?.up, 'from the beam before it').toBe(true);
     const rng = new Rng(31);
-    const under = (jumps: boolean) => Array.from({ length: 100 }, () => {
+    const under = (jumps: boolean) => Array.from({ length: 300 }, () => {
       const [yaw, back, side] = [last.yaw + rng.range(-0.15, 0.15), rng.range(2, 6), rng.range(-1.5, 1.5)];
       const [x, z] = [last.x - Math.sin(yaw) * back + Math.cos(yaw) * side, last.z - Math.cos(yaw) * back - Math.sin(yaw) * side];
       return takes(x, new Sim(L).physics.groundHeight(x, z, last.y - 3).y, z, yaw, () => jumps && rng.chance(0.1));
-    }).filter(Boolean).length;
+    }).filter((q) => q !== null);
     const [walking, jumping] = [under(false), under(true)];
-    console.log(`TOPS find taken from the road: running ${walking} of 100, jumping ${jumping} of 100`);
-    expect([walking, jumping]).toEqual([0, 0]);
+    const passing = jumping.filter((q) => !q.up);
+    console.log(`TOPS find from the road: running ${walking.length} of 300; jumping: got up first ${jumping.length - passing.length}, in passing ${passing.length} of 300${passing.length ? `, his feet ${passing.map((q) => q.below.toFixed(2)).join(' ')} m under it` : ''}`);
+    expect([walking.length, passing.length]).toEqual([0, 0]);
   });
 
   it('the way up: by the crates, and hardly anywhere else', () => {

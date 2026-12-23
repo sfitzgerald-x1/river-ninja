@@ -202,10 +202,16 @@ describe('never through a wall or a floor', () => {
     expect([takes(v(0.5, 0, 1.24)), takes(v(0, 0, 1.24)), takes(v(0.6, 0), CROUCH_HEIGHT)]).toEqual([false, false, true]);
   });
 
-  it('on a stone: his from the ground beside it, also where only his head is over it', () => {
+  it('on a stone: his from the ground beside it, up to 1 m', () => {
     const stone = (top: number) => box3(-0.2, 0, -0.2, 0.2, top, 0.2);
     expect(takes(stone(0.4), v(0, 0, 0.4), v(0.6, 0))).toBe(true);
-    expect(takes(stone(1.5), v(0, 0, 1.5), v(0.6, 0))).toBe(true);
+    expect(takes(stone(0.95), v(0, 0, 0.95), v(0.6, 0))).toBe(true);
+    expect(takes(stone(1.5), v(0, 0, 1.5), v(0.6, 0))).toBe(false); // (over 1 m: he has to get up to it, FIND_BELOW)
+  });
+
+  it('behind a low wall that only his head sees over: his; behind a higher one: nothing', () => {
+    const wall = (top: number) => box3(0.25, 0, -3, 0.35, top, 3);
+    expect([takes(wall(0.75), HOME, v(0.6, 0)), takes(wall(1.2), HOME, v(0.6, 0))]).toEqual([true, false]);
   });
 
   it('a shut barred gate between them: nothing; once it is open: his', () => {

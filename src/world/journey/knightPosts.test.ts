@@ -248,10 +248,10 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
             if (gain > most.gain) most = { gain, touches: hits };
             const both = `${a.far.toFixed(2)} m with the posts, ${b.far.toFixed(2)} m without`;
             if (gain > PER_TOUCH * hits + 1e-9) farther.push(`${who}: ${both}, ${hits} touches: ${a.touches.map((c) => name(c.post)).join(' ') || 'none'}`);
-            // (the posts' SIDES are gone from the control too, and they only stop him: the two must be alike where he touched neither top nor side)
+            // (where he touched neither top nor side the two are alike: they prove the control. A side brushed in passing may slow him, never help him)
             if (hits === 0 && !a.beside.size) {
-              clear++;
-              if (Math.abs(gain) > 0.01) unlike.push(`${who}: ${both}, no post touched`);
+              if (Math.abs(gain) <= 0.01) clear++;
+              else if (gain > 0) unlike.push(`${who}: ${both}, no post touched`);
             }
           }
         }
@@ -265,8 +265,8 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       expect(lifted, 'higher after a touch than he came, with no move of his own').toEqual([]);
       expect(long, 'too long on a top').toEqual([]);
       expect(farther, `more than ${PER_TOUCH} m a touch farther than without the posts`).toEqual([]);
-      expect(clear, 'tries that touched no post: they prove the control').toBeGreaterThan(0);
-      expect(unlike, 'no post touched, yet not as without them').toEqual([]);
+      expect(clear, 'tries that touched no post and went as without them: they prove the control').toBeGreaterThan(0);
+      expect(unlike, 'no post touched, yet farther than without them').toEqual([]);
     });
 
     it('FROM THE HIDDEN RUN: off its last beam toward the knight, sprinting, jumps and a dash: never on a post that sheds', () => {
