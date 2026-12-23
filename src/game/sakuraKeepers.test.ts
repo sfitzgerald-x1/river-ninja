@@ -10,7 +10,11 @@ import { inp } from '../mechanics/player/testkit';
 import { buildJourney } from '../world/ascent/journey';
 import { SAKURA_MAZE, SAKURA_MAZE_ON, sakuraTrail } from '../world/journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
+import { forgetSquads } from '../mechanics/enemies';
+import { forgetWhites } from '../mechanics/phantom';
 import { components } from './registry';
+import { fortGroups } from './runSave';
+import { pointOf, resetWorld } from './worldReset';
 
 describe("the sakura maze's keepers and the game's own gate", () => {
   const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
@@ -77,7 +81,7 @@ describe("the sakura maze's keepers and the game's own gate", () => {
   }, 240_000);
 
   it('a loaded run with all three gone finds it open, with one left it is shut', () => {
-    for (const left of [[], [112], [2506]]) {
+    for (const left of [[], [112], [2500], [2506]]) {
       const sim = new Sim(level);
       components.spawnSome(sim, level, level.spawns.enemies.filter((e) => left.includes(e.id)));
       const gates = new BarredGates(sim, { opened: [] });
@@ -85,6 +89,38 @@ describe("the sakura maze's keepers and the game's own gate", () => {
       expect(gates.isOpen(gate.id), `${left}`).toBe(!left.length);
     }
   }, 120_000);
+
+  it('two have fallen and he dies: all three stand again, the gate is shut and counts from the start (the game’s own `resetWorld`)', () => {
+    const sim = new Sim(level), mine = level.spawns.enemies.filter((e) => [...KEEPERS, ...HIS_MEN].includes(e.id));
+    const p = createPlayer({ spawn: { x: 62, y: sim.physics.groundHeight(62, -240).y, z: -240 }, yaw: 0 });
+    sim.add(p);
+    components.spawnSome(sim, level, mine);
+    const gates = new BarredGates(sim, { error: () => undefined }), standing = () => KEEPERS.filter((id) => sim.actors.find((a) => a.id === id)?.alive());
+    const idle = (secs: number) => { for (let i = 0; i < secs * 60; i++) { sim.step(inp({ yaw: 0 }), FIXED_DT); gates.step(); } };
+    const fell = (id: number) => {
+      const man = sim.actors.find((a) => a.id === id)!;
+      for (let n = 0; n < 12 && man.alive(); n++) { man.receiveHit({ attackerId: p.id, kind: 'heavy', damage: 999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...man.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT)); idle(1); }
+      idle(3);
+    };
+    idle(1);
+    fell(112);
+    fell(2500);
+    expect(standing()).toEqual([2506]);
+    const back = resetWorld(sim, pointOf(null), mine, fortGroups(level), new Set(), [], sim.context(emptyInput(), FIXED_DT), {
+      forget: () => { forgetSquads(sim.physics); forgetWhites(sim.physics); }, shut: (o) => gates.reset(o), refill: () => [],
+      spawn: (l) => { components.spawnSome(sim, level, l); }, settle: () => gates.restore(),
+    });
+    expect(back.sort((a, b) => a - b)).toEqual([...KEEPERS, ...HIS_MEN].sort((a, b) => a - b));
+    idle(3);
+    expect(standing()).toEqual(KEEPERS);
+    expect(gates.isOpen(gate.id), 'after the death').toBe(false);
+    // (the one who was left before does not make three now)
+    fell(2506);
+    expect(gates.isOpen(gate.id), 'one of three').toBe(false);
+    fell(112);
+    fell(2500);
+    expect(gates.isOpen(gate.id), 'all three of this life').toBe(true);
+  }, 240_000);
 
   it('every keeper can walk back to his post from the trail round it', () => {
     const { physics } = new Sim(level), stuck: string[] = [];

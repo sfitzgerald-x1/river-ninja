@@ -5,20 +5,24 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { buildJourney } from '../ascent/journey';
+import { CAMPFIRE_GROUND_ON } from '../campfireGround';
 import { CAVE_GROUND_ON } from '../caveGround';
 import { SAKURA_GROUND_ON } from '../sakuraGround';
+import { CAMPFIRE_ON } from './campfire';
 import { CAMP_WOODS } from './campWoods';
 import { SAKURA_MAZE_ON } from './sakuraMaze';
 
 /** as shipped: read before anything here sets them */
-const SHIPPED = { maze: SAKURA_MAZE_ON.on, ground: SAKURA_GROUND_ON.on, cave: CAVE_GROUND_ON.on };
+const SWITCHES = { maze: SAKURA_MAZE_ON, ground: SAKURA_GROUND_ON, cave: CAVE_GROUND_ON, campfire: CAMPFIRE_ON, campfireGround: CAMPFIRE_GROUND_ON };
+const SHIPPED = Object.fromEntries(Object.entries(SWITCHES).map(([k, s]) => [k, s.on]));
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const SEEDS = env.SEEDS ? env.SEEDS.split(',').map(Number) : [1, 2, 3];
 
-const build = (seed: number, maze: boolean): Level => {
-  const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
-  [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = [maze, maze];
-  try { return buildJourney(seed); } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was; }
+/** all five together: what any of them left behind would show in the next build */
+const build = (seed: number, on: boolean): Level => {
+  const all = Object.values(SWITCHES), was = all.map((s) => s.on);
+  for (const s of all) s.on = on;
+  try { return buildJourney(seed); } finally { all.forEach((s, i) => (s.on = was[i])); }
 };
 const hash = async (v: unknown): Promise<string> =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(v))))].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -44,7 +48,7 @@ const tagged = (l: Level): string[] => {
 };
 
 describe('with the sakura maze off, nothing of it is left', () => {
-  it('ships off: the maze, its ground, its cave', () => expect(SHIPPED).toEqual({ maze: false, ground: false, cave: false }));
+  it('ships off: the maze, its ground and cave, the campfire and its ground', () => expect(SHIPPED).toEqual({ maze: false, ground: false, cave: false, campfire: false, campfireGround: false }));
 
   it.each(SEEDS)('seed %i: the same level before and after a build with the maze on; no record names it', async (seed) => {
     const first = build(seed, false), was = await digest(first);

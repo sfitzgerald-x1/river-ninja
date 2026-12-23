@@ -47,7 +47,7 @@ describe('the sakura maze', () => {
     expect((gate as { only?: number[] }).only).toEqual([112, 2500, 2506]);
   });
 
-  it('keeps every trunk off the trail, and big ones off the insides of its bends', () => {
+  it('keeps every trunk off the trail', () => {
     const trail = sakuraTrail();
     const trunks = on.solids.filter((s) => s.tag === 'trunk' && within(s, own.solids));
     const canes = on.decor.filter((d) => d.kind === 'bamboo').length - off.decor.filter((d) => d.kind === 'bamboo').length;
@@ -74,6 +74,7 @@ describe('the sakura maze', () => {
 
   it('shows the keeper and his gate clear of the player’s own back from the last bend', () => {
     const trail = sakuraTrail(), [post] = S.camps.berserker.men;
+    let judged = 0;
     for (let i = 3; i < trail.length - 3; i++) {
       const p = trail[i], away = d2(p, post.at);
       if (p[1] > -136 || away < 8 || away > 20) continue;
@@ -81,6 +82,8 @@ describe('the sakura maze', () => {
       const eye = [p[0] - u[0] * S.camera.back, p[1] - u[1] * S.camera.back], q = [post.at[0] - eye[0], post.at[1] - eye[1]];
       const off = Math.abs(Math.atan2(u[0] * q[1] - u[1] * q[0], u[0] * q[0] + u[1] * q[1])) * (180 / Math.PI);
       expect(off, `from ${p}`).toBeGreaterThan(10);
+      judged++;
     }
+    expect(judged, 'places judged').toBeGreaterThan(5);
   });
 });

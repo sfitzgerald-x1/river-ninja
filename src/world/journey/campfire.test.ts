@@ -93,7 +93,7 @@ for (const seed of SEEDS)
       expect(foot).toBeLessThanOrEqual(CAMP_WOODS.cherry.footMax + 0.002);
     }, T);
 
-    it('the great trunk is in sight from the end of the lane', () => {
+    it('the great trunk is in sight from the end of the lane, and not from its start', () => {
       // (to the near side of the trunk: its own middle is inside it, out of sight from everywhere)
       const sees = ([x, z]: readonly [number, number]) => {
         const [cx, cz] = C.ring.at, l = Math.hypot(cx - x, cz - z), k = (l - C.great.r - 0.1) / l;
@@ -102,6 +102,7 @@ for (const seed of SEEDS)
       const first = lane.findIndex(sees);
       console.log(`CAMPFIRE seed ${seed}: the great trunk is first seen from (${lane[first]?.map((v) => v.toFixed(1)).join(', ')}), ${first < 0 ? '-' : ((first / (lane.length - 1)) * 100).toFixed(0)} % along the lane`);
       expect(sees(C.lane.line[C.lane.line.length - 1]), 'from its end').toBe(true);
+      expect(sees(C.lane.line[0]), 'from its start: the screen tree is missing').toBe(false);
     });
 
     it('the lane is walkable, and nothing solid stands in it', () => {

@@ -160,6 +160,16 @@ for (const seed of SEEDS)
           if (m <= W.reach && front(x, z) && z < -60 && z > -212 && s.box.max.y < 22) over(s.box.max.y, m, `${s.tag} ${s.id} (${x.toFixed(0)}, ${z.toFixed(0)})`);
         }
       }
+      // (what the rule leaves out as too high to stand on in play: ground from 14.5 m up, tops from 22 m up. It may only be left out while nobody gets there: by hops of up to 9.5 m up and 12 m across,
+      // more than he has, from the maze's floor)
+      const spots: { x: number; y: number; z: number; high: boolean }[] = [];
+      for (let x = 12; x < 76; x++) for (let z = -212; z < -60; z++) if (front(x, z) && slope(x, z) < 46) spots.push({ x, y: h(x, z), z, high: h(x, z) >= 14.5 });
+      for (const s of level.solids) if (!s.slideTop && s.tag !== 'trunk' && s.tag !== 'king-wall' && !s.tag?.startsWith('sakura-')) { const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2]; if (front(x, z) && x < 76 && z < -60 && z > -212) spots.push({ x, y: s.box.max.y, z, high: s.box.max.y >= 22 }); }
+      const got = new Set(spots.filter((q) => !q.high)), queue = [...got], left = new Set(spots.filter((q) => q.high));
+      for (let q = queue.pop(); q; q = queue.pop()) for (const t of left) if (t.y - q.y <= 9.5 && Math.hypot(t.x - q.x, t.z - q.z) <= 12) { left.delete(t); got.add(t); queue.push(t); }
+      const reached = spots.filter((q) => q.high && got.has(q)), high = spots.filter((q) => q.high);
+      console.log(`TREE MAZE seed ${seed}: left out of the wall's rule as too high: ${high.length} places, by generous hops ${reached.length} of them within reach${reached.length ? `, the lowest ${reached.sort((a, b) => a.y - b.y).slice(0, 5).map((q) => `(${q.x.toFixed(0)}, ${q.y.toFixed(1)}, ${q.z.toFixed(0)})`).join(' ')}` : ''}`);
+      expect(reached).toEqual([]);
       console.log(`TREE MAZE seed ${seed}: the wall's top, least to spare over the rule ${worst.toFixed(2)} m${low.length ? `; TOO LOW: ${low.slice(0, 6).join(' | ')}` : ''}`);
       expect(low).toEqual([]);
       const beside = level.solids.filter((s) => (s.tag === 'trunk' || s.tag === 'rock') && s.shape === 'cylinder').filter((s) => { const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2]; return front(x, z) && z > -205 && z < -62 && wallD(x, z) < 4; });
@@ -167,7 +177,8 @@ for (const seed of SEEDS)
     }, T);
 
     it('on foot there is one way to the Fort shrine and the bridge: through the toll gate; and to each keeper the trail is the quick way', () => {
-      const map = quickMap(new Sim(level), { x0: 8, z0: -232, x1: 116, z1: -62 }), [bar] = level.barredGates![0].bar;
+      // (24 m past both ends of the wall, x -6 in the south and z -58 at the cliff: a way round either end counts too)
+      const map = quickMap(new Sim(level), { x0: -30, z0: -232, x1: 116, z1: -34 }), [bar] = level.barredGates![0].bar;
       const shut = (x: number, z: number) => x > bar.min.x - 0.3 && x < bar.max.x + 0.3 && z > bar.min.z - 0.3 && z < bar.max.z + 0.3;
       const trail = sakuraTrail(), shrine = S.shrines.fort, bridge = [28, -145] as const;
       for (const [name, from] of [['the ford', trail[0]], ['the heavy’s yard', [48, -178]], ['the gate', [42, -145]], ['the meadow', [44, -90]]] as [string, readonly [number, number]][])
