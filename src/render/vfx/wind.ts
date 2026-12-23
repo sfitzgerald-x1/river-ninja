@@ -41,14 +41,13 @@ const velocity = (time: number, out: { x: number; z: number; speed: number; gust
 // The way come at each whole second, for the last KEEP of them (a fixed store: nothing grows as it draws), each second in four Simpson steps;
 // within one, the curve that meets both velocities. A gap of more than SKIP seconds is skipped, never caught up in one frame.
 const KEEP = 64, SKIP = 32, way = new Float64Array(2 * KEEP), pace = new Float64Array(2 * KEEP), v = { x: 0, z: 0, speed: 0, gust: 0 };
-let first = 0, last = -1;
-const put = (s: number, x: number, z: number) => { const i = 2 * (s % KEEP); velocity(s, v); way[i] = x; way[i + 1] = z; pace[i] = v.x; pace[i + 1] = v.z; last = s; first = Math.max(first, s - KEEP + 1); };
+// The ring reaches into the future for falling leaves. Only a real frame advances the drift anchor.
+let origin = 0, first = 0, last = -1, drawn = 0, driftX = 0, driftZ = 0;
+const put = (s: number, x: number, z: number) => { const i = 2 * (s % KEEP); velocity(origin + s, v); way[i] = x; way[i + 1] = z; pace[i] = v.x; pace[i + 1] = v.z; last = s; first = Math.max(first, s - KEEP + 1); };
 const known = (s: number) => {
-  let i = 2 * (Math.max(0, last) % KEEP);
-  if (last < 0 || s < first || s > last + SKIP) { first = s; put(s, way[i], way[i + 1]); }
   while (last <= s) {
-    const from = last; let x = 0, z = 0; for (let k = 0; k <= 8; k++) { velocity(from + k / 8, v); const w = k === 0 || k === 8 ? 1 : k % 2 ? 4 : 2; x += v.x * w; z += v.z * w; }
-    i = 2 * (from % KEEP); put(from + 1, way[i] + x / 24, way[i + 1] + z / 24);
+    const from = last; let x = 0, z = 0; for (let k = 0; k <= 8; k++) { velocity(origin + from + k / 8, v); const w = k === 0 || k === 8 ? 1 : k % 2 ? 4 : 2; x += v.x * w; z += v.z * w; }
+    const i = 2 * (from % KEEP); put(from + 1, way[i] + x / 24, way[i + 1] + z / 24);
   }
 };
 const come = (t: number, axis: 0 | 1) => {
@@ -57,19 +56,39 @@ const come = (t: number, axis: 0 | 1) => {
   return way[i] * (2 * u3 - 3 * u2 + 1) + pace[i] * (u3 - 2 * u2 + u) + way[j] * (3 * u2 - 2 * u3) + pace[j] * (u3 - u2);
 };
 
+// Bound both clocks independently. Even finite save data can be so large that adding 1 never advances.
+const seconds = (t: number) => t >= 0 && t <= 0x7fffffff ? t : 0;
 let start = 0;
 /** Where in its course the wind is at game time 0 (s): the time a saved run had come to, so that a reload does not turn it. */
-export function windStartsAt(seconds: number) { start = Number.isFinite(seconds) ? Math.max(0, seconds) : 0; }
+export function windStartsAt(time: number) {
+  start = seconds(time);
+  last = -1;
+}
+
+function frame(time: number) {
+  const t = start + seconds(time);
+  if (last < 0 || t - origin < first || t > drawn + SKIP) {
+    origin = t;
+    first = 0;
+    put(0, driftX, driftZ);
+  }
+  drawn = t;
+  driftX = come(t - origin, 0);
+  driftZ = come(t - origin, 1);
+  return t;
+}
 
 /** The wind at game time `time` (s), written into `out`. */
 export function windAt(time: number, out: Wind = { x: 0, z: 0, speed: 0, gust: 0, driftX: 0, driftZ: 0 }): Wind {
-  const t = start + Math.max(0, time); velocity(t, out); out.driftX = come(t, 0); out.driftZ = come(t, 1); return out;
+  velocity(frame(time), out);
+  out.driftX = driftX; out.driftZ = driftZ;
+  return out;
 }
 
 /** For things that must come down on a fixed spot: `out[2k], out[2k+1]` (k up to 60) = where (XZ, from its landing spot) a thing is now that lands in
  *  k seconds. Between whole seconds interpolate linearly. It rides the true wind and is exactly 0 as it lands. */
 export function windBeforeLanding(time: number, out: Float32Array): Float32Array {
-  const t = start + Math.max(0, time), x = come(t, 0), z = come(t, 1);
-  for (let k = 0; k < out.length / 2; k++) { out[2 * k] = x - come(t + k, 0); out[2 * k + 1] = z - come(t + k, 1); }
+  const t = frame(time) - origin;
+  for (let k = 0; k < out.length / 2; k++) { out[2 * k] = driftX - come(t + k, 0); out[2 * k + 1] = driftZ - come(t + k, 1); }
   return out;
 }

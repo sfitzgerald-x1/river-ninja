@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import boot from '../../game/main.ts?raw';
 import { Pollen, Snow } from './snow';
 import { windAt, windBeforeLanding, windStartsAt } from './wind';
 
@@ -21,6 +22,50 @@ const air = (t: number) => { const { x, z, speed, gust } = windAt(t); return { x
   it('a thing with a fixed landing spot comes down exactly there, riding the wind, without a jump on the way', () => {
     const land = 612.4, at = (t: number) => { const b = windBeforeLanding(t, new Float32Array(30)), s = land - t, k = Math.min(13, Math.floor(s)), u = s - k; return [b[2 * k] * (1 - u) + b[2 * k + 2] * u, b[2 * k + 1] * (1 - u) + b[2 * k + 3] * u]; };
     let was = at(land - 13); for (let t = land - 13 + DT; t < land; t += DT) { const p = at(t); expect(Math.hypot(p[0] - was[0], p[1] - was[1]) / DT).toBeLessThan(1.8); was = p; } expect(Math.hypot(...at(land) as [number, number])).toBe(0);
+  });
+  it('sets the saved wind before the world can draw, never at the end of the boot veil', () => {
+    const init = boot.indexOf('world.init(');
+    expect(init).toBeGreaterThan(0);
+    expect(boot.slice(0, init)).toMatch(/windStartsAt\(saved\??\.time/);
+    expect(boot.slice(init)).not.toContain('windStartsAt(');
+  });
+  it('resumes at the last drawn position, not the end of the leaf forecast, even for short saves', () => {
+    try {
+      for (const saved of [12.75, 900.25]) {
+        windStartsAt(0);
+        const a = windAt(0);
+        windBeforeLanding(0, new Float32Array(48));
+        windStartsAt(saved);
+        const b = windAt(0);
+        expect([b.driftX,b.driftZ]).toEqual([a.driftX,a.driftZ]);
+        const c = windAt(DT);
+        expect((c.driftX-b.driftX)/DT).toBeCloseTo(b.x, 2);
+        expect((c.driftZ-b.driftZ)/DT).toBeCloseTo(b.z, 2);
+      }
+    } finally { windStartsAt(0); }
+  });
+  it('skips unseen time from the last frame even if the 60 second forecast covers the gap', () => {
+    const a=windAt(5.25);
+    windBeforeLanding(5.25, new Float32Array(122));
+    const b=windAt(50.5);
+    expect([b.driftX,b.driftZ]).toEqual([a.driftX,a.driftZ]);
+  });
+  it('rejects out-of-range saved and frame times before integrating whole seconds', () => {
+    // Fail fast on the old code: at 1e20 a whole-second counter can never advance.
+    const floor = Math.floor;
+    const guard = vi.spyOn(Math, 'floor').mockImplementation(n => {
+      if (n > Number.MAX_SAFE_INTEGER) throw new Error('unbounded clock reached the integrator');
+      return floor(n);
+    });
+    try {
+      const a=windAt(0);
+      for (const invalid of [1e20, Infinity, NaN]) {
+        windStartsAt(invalid);
+        expect(windAt(0).x).toBe(a.x);
+        expect(windAt(invalid).z).toBe(a.z);
+        expect(windBeforeLanding(invalid, new Float32Array(48)).every(Number.isFinite)).toBe(true);
+      }
+    } finally { guard.mockRestore(); windStartsAt(0); }
   });
   it('a run taken up again after a reload blows on from where it was, its drift without a jump', () => {
     const was = windAt(903.5), want = [was.x, was.z, was.gust]; windStartsAt(900);
