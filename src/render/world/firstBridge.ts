@@ -22,11 +22,11 @@ class Faces {
     this.indices.push(i,i+1,i+2,i,i+2,i+3);
   }
   // Open joins: the handrail has no coincident caps between sections.
-  rail(x:number,z:number,end:number,y:number,top:number,w:number,h:number,color:string) {
-    const l=x-w/2, r=x+w/2;
-    this.quad([l,y,z],[l,top,end],[r,top,end],[r,y,z],color,1.35);
-    this.quad([l,y-h,z],[r,y-h,z],[r,top-h,end],[l,top-h,end],ink);
-    for(const side of [l,r]) this.quad([side,y,z],[side,y-h,z],[side,top-h,end],[side,top,end],color);
+  rail(x:number,z:number,end:number,y:number,top:number,w:number,h:number,color:string,endX=x) {
+    const l=x-w/2, r=x+w/2, left=endX-w/2, right=endX+w/2;
+    this.quad([l,y,z],[left,top,end],[right,top,end],[r,y,z],color,1.35);
+    this.quad([l,y-h,z],[r,y-h,z],[right,top-h,end],[left,top-h,end],ink);
+    for(const [side,to] of [[l,left],[r,right]]) this.quad([side,y,z],[side,y-h,z],[to,top-h,end],[to,top,end],color);
   }
   ring(x:number,y:number,z:number,h:number,r:number,tip:number,color:string,cap=false) {
     const pt=(i:number,dy:number,radius:number):Point=>[x+radius*Math.cos(i*Math.PI/4),y+dy,z+radius*Math.sin(i*Math.PI/4)];
@@ -73,10 +73,8 @@ function lamplight(centres:Point[]) {
 export function firstBridge(solids:readonly Solid[]) {
   const group=solids.filter(s=>s.group===1320);
   const tagged=(tag:string)=>group.filter(s=>s.tag===tag).sort((a,b)=>midZ(a)-midZ(b));
-  const posts=tagged('first-bridge-post'), rails=tagged('first-bridge-rail');
-  if(posts.length!==4 || !rails.length) return;
-  const boards=tagged('beam'), spans=tagged('bridge');
-  if(spans.length!==1 || boards.length!==2) return;
+  const posts=tagged('first-bridge-post'), boards=tagged('beam'), spans=tagged('bridge');
+  if(spans.length!==1 || boards.length!==2 || posts.length!==4) return;
   const {min:a,max:b}=spans[0].box;
   const timber=new Faces(), paper=new Faces(), lights:Point[]=[];
   const rng=new Rng(1320);
@@ -111,24 +109,26 @@ export function firstBridge(solids:readonly Solid[]) {
   timber.quad([a.x,a.y,a.z],[b.x,a.y,a.z],[b.x,a.y,b.z],[a.x,a.y,b.z],ink);
 
   for(const board of boards) {
-    const x=midX(board), sameSide=(s:Solid)=>Math.abs(midX(s)-x)<.1;
-    const ends=posts.filter(sameSide), line=rails.filter(sameSide);
-    if(ends.length!==2 || !line.length) return;
+    const centre=midX(spans[0]), line=midX(board);
+    const ends=posts.filter(p=>(midX(p)-centre)*(line-centre)>0);
+    if(ends.length!==2) return;
     const start=midZ(ends[0]), end=midZ(ends[1]);
-    // Lower the ends where the board is bare, then crest 12 cm above
-    // the rail solid. Only the deep cedar stringer curves below the deck.
-    const low=board.box.max.y-.12, high=Math.max(...line.map(s=>s.box.max.y))+.12;
+    const {min,max}=board.box;
+    if(start>=min.z || end<=max.z) return;
+    // Keep the handrail within 15 cm of the solid board, not the lantern tops.
+    const low=max.y-.12, high=max.y+.14;
     const arch=(t:number)=>4*t*(1-t);
     const rail=(t:number)=>low+(high-low)*arch(t);
     const beam=(t:number)=>b.y+.015+.255*arch(t);
     const zAt=(t:number)=>start+t*(end-start);
-    const bays=line.length+2;
+    const bays=Math.max(1,Math.round((end-start)/2.2));
     const depth=.65;
-    for(const z of [start,end]) timber.quad([x-.18,beam(0),z],[x+.18,beam(0),z],
-      [x+.18,beam(0)-depth,z],[x-.18,beam(0)-depth,z],ink);
+    for(const z of [start,end]) timber.quad([line-.18,beam(0),z],[line+.18,beam(0),z],
+      [line+.18,beam(0)-depth,z],[line-.18,beam(0)-depth,z],ink);
     for(let i=0;i<=bays;i++) {
       const t=i/bays, z=zAt(t), y=rail(t);
       const post=i===0?ends[0]:i===bays?ends[1]:undefined;
+      const x=post?midX(post):line;
       const foot=post?.box.min.y??(y-1.06), top=post?.box.max.y??y+.115, r=post ? .163 : .108;
       timber.ring(x,foot,z,top-foot,r,r*.94,cedar);
       timber.ring(x,top-.09,z,.09,r+.01,r,ink,true);
@@ -136,6 +136,10 @@ export function firstBridge(solids:readonly Solid[]) {
       timber.ring(x,beam(t),z,.1,r+.012,r+.012,ink);
       for(const d of [.17,.22,.27,.56,.61]) timber.ring(x,y-d,z,.043,r+.012,r+.009,hemp);
       if(post) {
+        // Only the short returns beyond the boards swing out to the posts.
+        const edge=i===0?min.z:max.z;
+        timber.rail(line,edge,z,low,low,.135,.123,'#995631',x);
+        timber.rail(line,edge,z,low-.485,low-.485,.061,.064,hemp,x);
         timber.ring(x,top-.32,z,.11,r+.007,r+.007,red);
         timber.ring(x,top,z,.07,.18,.20,ink,true);
         const radius=(j:number)=>.168+.109*Math.sin(Math.PI*j/10);
@@ -149,15 +153,16 @@ export function firstBridge(solids:readonly Solid[]) {
       if(i===bays) continue;
       for(let j=0;j<6;j++) {
         const u=(i+j/6)/bays, v=(i+(j+1)/6)/bays;
-        timber.rail(x,zAt(u),zAt(v),rail(u),rail(v),.135,.123,'#995631');
-        timber.rail(x,zAt(u),zAt(v),beam(u),beam(v),.36,depth,cedar);
+        timber.rail(line,zAt(u),zAt(v),beam(u),beam(v),.36,depth,cedar);
+        const z0=u===0?min.z:zAt(u), z1=v===1?max.z:zAt(v);
         const rope=(p:number)=>rail((i+p)/bays)-.485-.37*p*(1-p);
-        timber.rail(x,zAt(u),zAt(v),rope(j/6),rope((j+1)/6),.061,.064,hemp);
+        timber.rail(line,z0,z1,rail(u),rail(v),.135,.123,'#995631');
+        timber.rail(line,z0,z1,rope(j/6),rope((j+1)/6),.061,.064,hemp);
       }
     }
   }
   const wood=new T.Mesh(timber.finish(),new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}));
   wood.castShadow=wood.receiveShadow=true;
   const lamps=new T.Mesh(paper.finish(),new T.MeshBasicMaterial({vertexColors:true}));
-  return {meshes:[wood,lamps,lamplight(lights)],parts:new Set([...spans,...boards,...rails,...posts])};
+  return {meshes:[wood,lamps,lamplight(lights)],parts:new Set([...spans,...boards,...posts])};
 }
