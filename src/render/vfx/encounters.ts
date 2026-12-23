@@ -116,7 +116,7 @@ export class Encounters {
     this.right.copy(x).applyQuaternion(this.camera.quaternion);
     this.up.copy(y).applyQuaternion(this.camera.quaternion);
   }
-  clear() { for (const zone of this.zones) zone.remaining = zone.cool = 0; for (const d of this.discs) d.remaining = d.cool = 0; }
+  clear() { for (const zone of this.zones) zone.remaining = zone.cool = 0; for (const d of this.discs) d.remaining = d.cool = 0; this.pressed.count = 0; }
   extinguish(id: number) {
     for (const zone of this.zones) if (zone.id === id && zone.remaining > 0) this.burnOut(zone);
   }
@@ -139,6 +139,18 @@ export class Encounters {
     slot.id = id; slot.remaining = duration; slot.radius = radius; slot.friendly = friendly;
     slot.pos.copy(pos); slot.normal.copy(ground?.normal ?? y); slot.fresh = true;
     slot.catching = Math.max(0, dangerStart); slot.hurt = hurtHeight !== undefined && hurtHeight > 0 ? hurtHeight : Infinity; slot.cool = 0; slot.owner = owner; slot.tint = tint; this.lay(slot, sample);
+  }
+  /** Where plants must lie flat this frame so that the flames can be seen (the captain): every place an enemy's fire will land or burns, `a`, and the
+   *  strip it comes in over, from `b` (else `b` = `a`). World Art bends them (groundCover.ts, `scene.userData.pressed`). The nearest to him, at most
+   *  `FLAT`; its records are used again. Empty at once when all is wiped (a respawn, a run's end and start). */
+  static readonly FLAT = 24;
+  readonly pressed: { count: number; list: { a: T.Vector3; b: T.Vector3; radius: number; strength: number }[] } = { count: 0, list: [] };
+  private readonly flat: (typeof this.zones)[number][] = [];
+  press(near?: Vec3) {
+    const flat = this.flat, out = this.pressed; flat.length = 0; for (const z of this.zones) if (z.remaining > 0 && !z.friendly) flat.push(z); for (const d of this.discs) if (d.remaining > 0) flat.push(d);
+    if (flat.length > Encounters.FLAT && near) flat.sort((p, q) => (p.pos.x - near.x) ** 2 + (p.pos.z - near.z) ** 2 - (q.pos.x - near.x) ** 2 - (q.pos.z - near.z) ** 2);
+    out.count = Math.min(Encounters.FLAT, flat.length);
+    for (let i = 0; i < out.count; i++) { const z = flat[i], o = out.list[i] ??= { a: new T.Vector3(), b: new T.Vector3(), radius: 0, strength: 0 }; o.a.copy(z.pos); o.b.copy(z.side > 0 ? z.from : z.pos); o.radius = Math.max(z.radius, z.side); o.strength = 1; }
   }
   /** Where a thrown fire will land and burn (`fireDisc`), each in its own slot until it does: the patch it leaves burns in the same places. */
   private discs: (typeof this.zones)[number][] = [];
