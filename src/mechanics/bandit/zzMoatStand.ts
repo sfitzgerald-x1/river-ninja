@@ -303,6 +303,7 @@ const manDoes = (m) => {
 };
 
 async function roundRun(seed, on, rule, all) {
+  KING_FOOTING.caught.length = 0;
   const cfg = `${on ? 'on ' : 'off'}/${rule ? 'NEW' : 'old'}`, tag = `seed ${seed} moat ${cfg}`;
   const { line, places } = track();
   const lv = benchLevel(on);
@@ -408,6 +409,7 @@ async function roundRun(seed, on, rule, all) {
         theirs.get(m.id).update(m, p, t, manDoes(m));
       }
     });
+    say('round', `${tag}: HIS LONGEST STAND: ${stuckText(his.best)} | caught on a detour over 4 s: ${KING_FOOTING.caught.join(', ') || 'never'}`);
     const worst = [...theirs.values()].map((q) => q.best).reduce((a, b) => (b.s > a.s ? b : a), { s: 0 });
     all.push({ cfg, seed, chase: true, hits: count.hits, far, cannot, king: his.best.s, man: worst.s });
     say(

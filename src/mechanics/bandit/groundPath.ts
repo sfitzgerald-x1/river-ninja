@@ -40,6 +40,7 @@ export const GRID = {
   maxExcluded: 8, // route legs one planner keeps excluded at once (the oldest dropped)
   staleAfter: 1, // s: an open search or a waiting request nobody asked for this long is dropped
   stepWork: 100, // work units per sim step, shared by every planner of a PhysicsWorld
+  footWork: 40, // …and for a second look at his real footing (`footing`), apart from them
   // …and the new cells a step that the GENTLE planners (the camp bandits' questions) may open, all of a world together. A new cell
   // costs ≈ 0.12 ms among a camp's solids (GitHub's machine, six awake at the sakura watchtower), so ≈ 1.8 ms: stepWork alone
   // never bound them (45 cells and 5 ms in one step)
@@ -128,7 +129,7 @@ class Store {
 }
 const stores = new WeakMap<PhysicsWorld, Map<string, Store>>();
 /** The shared per-step sampling budget of a PhysicsWorld: time of the step, units spent, new cells opened by gentle planners. */
-const budgets = new WeakMap<PhysicsWorld, { t: number; spent: number; asked: number }>();
+const budgets = new WeakMap<object, { t: number; spent: number; asked: number }>();
 const key = (i: number, j: number) => i * 1_000_003 + j;
 /** m: the body-fit box starts this far above his step-up limit (MOVE.stepHeight): the physics' own 1 mm (he climbs
  *  0.401 m and stops at 0.402 m), so a riser of exactly MOVE.stepHeight is not refused by rounding. No more. */
@@ -180,6 +181,10 @@ export class GroundPlanner {
     this.waiting.clear();
     return true;
   }
+  /** Is any leg excluded at `now`? (Then a "no way" of a query that honours them proves nothing.) */
+  excluding(now: number): boolean {
+    return this.excluded.some((e) => e.until > now);
+  }
   /** Every excluded leg is open again (a reset fight). */
   clearExcluded(): void {
     if (!this.excluded.length) return;
@@ -209,7 +214,10 @@ export class GroundPlanner {
     /** m over the terrain up to which a solid's top is a floor. One floor a place: under a roof that counts the platform is none. */
     private readonly deck: number = GRID.deckAbove,
     /** ONLY ADDS PLACES: where he has no room from the ground under his middle, look again from where the physics puts his feet (`groundUnder`), on the highest ground
-     *  under his footprint. On ground that falls away to one side a wide body stands well over its middle's ground, and walks there. */
+     *  under his footprint. On ground that falls away to one side a wide body stands well over its middle's ground, and walks there.
+     *  ON FOR THE BANDIT KING ONLY, and only where he has found no way without it (king.ts, findWay). Census on the journey, seed 1 (places a body could stand that are refused for a corner alone): the King 22,474 of 144,216; a red or
+     *  a bandit 1,821 of 143,507, in 634 patches, 62 of them within 25 m of a post of theirs; wanderer 3,672, berserker 4,560, who have no post there. A red or a bandit seen
+     *  standing still beside ground he could walk: check that place against this first (every patch: zzFooting.test.ts, CENSUS, at 23ce08eb). */
     private readonly footing: boolean = false,
   ) {
     let byShape = stores.get(phys);
@@ -277,14 +285,15 @@ export class GroundPlanner {
   /** Spend `units` of this step's shared sampling budget; false = none left (the query returns PENDING). */
   private spend(units: number, cell = false): boolean {
     if (this.now === null) return true;
-    let b = budgets.get(this.phys);
-    if (!b) budgets.set(this.phys, (b = { t: this.now, spent: 0, asked: 0 }));
+    const whose = this.footing ? this : this.phys; // (the second look pays from its own purse: nobody else's search waits for it)
+    let b = budgets.get(whose);
+    if (!b) budgets.set(whose, (b = { t: this.now, spent: 0, asked: 0 }));
     if (b.t !== this.now) {
       b.t = this.now;
       b.spent = 0;
       b.asked = 0;
     }
-    if (b.spent >= GRID.stepWork || (cell && this.gentle && b.asked >= GRID.askCells)) return false;
+    if (b.spent >= (this.footing ? GRID.footWork : GRID.stepWork) || (cell && this.gentle && b.asked >= GRID.askCells)) return false;
     if (cell && this.gentle) b.asked++;
     b.spent += units;
     return true;
