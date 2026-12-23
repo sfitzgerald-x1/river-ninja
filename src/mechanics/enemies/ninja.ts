@@ -3,7 +3,7 @@
 // it never reads the player's live position otherwise. Deals every hit through shared/damage deliverHit.
 // Numbers come from shared/tuning NINJA / MOVE; NINJA_AI holds the few behaviour timings the table does not cover.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext, SurfaceKind } from '../../core/contract';
-import { closedGround, edgeBetween } from '../shared/battle';
+import { closedGround, edgeBetween, standsBy } from '../shared/battle';
 import { TURN } from '../shared/turn';
 import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
@@ -1297,11 +1297,11 @@ export class NinjaActor implements EnemyActor {
           this.investigate(ctx);
           break;
         case 'alert':
-          if (this.reserve !== null && this.holdsBack(ctx)) this.standReady(ctx);
+          if ((this.reserve !== null && this.holdsBack(ctx)) || (ctx.level.battles && standsBy(ctx.physics, this))) this.standReady(ctx); // (at its post)
           else this.combat(ctx);
           break;
         case 'searching':
-          if (this.reserve !== null && this.holdsBack(ctx)) this.standReady(ctx);
+          if ((this.reserve !== null && this.holdsBack(ctx)) || (ctx.level.battles && standsBy(ctx.physics, this))) this.standReady(ctx); // (at its post)
           else this.search(ctx);
           break;
       }
@@ -3448,7 +3448,7 @@ export class NinjaActor implements EnemyActor {
 
   private startThrow(ctx: SimContext, p: Actor): void {
     this.turnShots.length = 0;
-    this.squad?.turn?.begin(this.id, ctx.time, ctx.time + NINJA.throwTelegraph + (NINJA.throwRangeMax + 6) / NINJA.shurikenSpeed + 0.2);
+    this.squad?.turn?.begin(this.id, ctx.time, ctx.time + NINJA.throwTelegraph + COMBAT.shurikenLife + 0.1); // (he may run from it: as long as it flies at all)
     this.throwCornered = false;
     this.action = 'throwWindup';
     this.actionT = 0;

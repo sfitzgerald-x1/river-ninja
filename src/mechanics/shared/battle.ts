@@ -123,6 +123,10 @@ export function battleProblems(level: Level): string[] {
       if (!member(s.id)) out.push(`${name}: standBy ${s.id} is not one of its members.`);
       else if (!(s.fallen >= 1 && s.fallen <= others)) out.push(`${name}: standBy ${s.id} waits for ${s.fallen} fallen, but it must be 1 to ${others}.`);
     }
+    if (b.standBy?.some((s) => s.id === b.opening?.first)) out.push(`${name}: ${b.opening!.first} is to attack first, but he stands by.`);
+    if (members.length && members.every((e) => b.standBy?.some((s) => s.id === e.id))) out.push(`${name}: all its members stand by, so nobody fights.`);
+    for (const o of level.battles!) if (o.groupId > b.groupId && b.ground?.some((q) => o.ground?.some((r) => q.min.x < r.max.x && r.min.x < q.max.x && q.min.z < r.max.z && r.min.z < q.max.z)))
+      out.push(`${name}: its ground overlaps that of battle ${o.groupId}.`);
     if (b.wisps && !b.ground) out.push(`${name} has wisps but no ground.`);
     if (b.wisps && b.ground && !onGround(b.ground, b.wisps.from.x, b.wisps.from.z)) out.push(`${name}: the point its wisps rise from is outside its ground.`);
     if (b.wisps && b.ground && cramped(b.ground)) out.push(`${name}: its ground is too small for wisps; from somewhere on it no place to rise is ${WISP_ROOM} m from him.`);
