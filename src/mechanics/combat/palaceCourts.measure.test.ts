@@ -560,11 +560,39 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
     }
   };
   const blind = blindCount(sim, player);
+  // (PC_GUARD=1, the Lead's question about #543: his swings, whom each went at, whom it would have gone at by the old cone alone, whether the
+  //  heavy's guard turned it, the recoil after it, and what hit him within a second of one. It only listens; `AUTO` comes from the row's file)
+  const AUTO = (globalThis as B).PC_AUTO_SWITCH as { on: boolean } | undefined;
+  const guard = ENV.PC_GUARD === '1' ? { swings: [] as { at: number | null; old: number | null; turned: boolean }[], recoils: [] as number[], hits: 0, hearts: 0, old: null as number | null, act: null as B } : null;
+  const blade = (player as B).combat as B, heavyIds = new Set((sim.actors as B[]).filter((a) => L.spawns.enemies.find((e) => e.id === a.id)?.class === 'heavy').map((a) => a.id as number));
+  if (guard) {
+    if (!AUTO || typeof blade?.autoPick !== 'function' || typeof blade.softPick !== 'function') throw new Error('PC_GUARD: this head has no auto target');
+    const pick = blade.autoPick;
+    blade.autoPick = function (this: B, ctx: B, self: B, blow: B) {
+      const was = AUTO.on;
+      AUTO.on = false;
+      guard.old = this.softPick(ctx, self, this.wantDir(ctx), blow)?.id ?? null;
+      AUTO.on = was;
+      return pick.call(this, ctx, self, blow);
+    };
+    sim.events.onAny((type, e: B) => {
+      const last = guard.swings[guard.swings.length - 1];
+      if (type === 'deflect' && e.guard === true && e.attackerId === player.id && heavyIds.has(e.targetId) && last) last.turned = true;
+      if (type === 'hit' && e.targetId === player.id && e.damage > 0 && guard.recoils.some((t) => sim.time > t && sim.time - t <= 1)) { guard.hits++; guard.hearts += e.damage; }
+    });
+  }
+  const watchBlade = () => {
+    const a = blade.action;
+    if (a === guard!.act) return;
+    guard!.act = a;
+    if (a?.kind === 'swipe') guard!.swings.push({ at: blade.comboTarget?.id ?? null, old: guard!.old, turned: false });
+    if (a?.kind === 'recoil') guard!.recoils.push(sim.time);
+  };
   if (behind.on) { behind.phys = sim.physics; behind.him = player; behind.now = () => sim.time; behind.asked = { flank: 0, slot: 0 }; behind.hits.length = 0; }
   if (zoneWho.on) { zoneWho.now = () => sim.time; zoneWho.him = () => p1(player.pos); zoneWho.dropped.length = 0; zoneWho.told.length = 0; zoneWho.hits.clear(); zoneWho.nearest.clear(); }
   const hills = zoneWho.on ? L.zones.filter((z) => z.tag === HILL).map((z) => z.box) : [];
   const nearHill = () => { for (const a of [player as Body, ...grp]) if (a.hp() > 0) { const b = a.bounds(); for (const h of hills) { const d = Math.hypot(Math.max(h.min.x - b.max.x, 0, b.min.x - h.max.x), Math.max(h.min.y - b.max.y, 0, b.min.y - h.max.y), Math.max(h.min.z - b.max.z, 0, b.min.z - h.max.z)), k = a === player ? 'the player' : `${a.id}`; zoneWho.nearest.set(k, Math.min(zoneWho.nearest.get(k) ?? Infinity, d)); if (d < 0.98 && trace) console.log(`PCN ${court0.name} | seed ${seed} | step ${Math.round(sim.time * 60)} | ${k} at (${a.pos.x.toFixed(3)}, ${a.pos.y.toFixed(3)}, ${a.pos.z.toFixed(3)}), body x ${b.min.x.toFixed(3)}…${b.max.x.toFixed(3)} y ${b.min.y.toFixed(2)}…${b.max.y.toFixed(2)} z ${b.min.z.toFixed(3)}…${b.max.z.toFixed(3)}, ${d.toFixed(3)} m from the zone, ${(a as B).view().anim}, speed ${(a as B).vel ? `(${(a as B).vel.x.toFixed(2)}, ${(a as B).vel.z.toFixed(2)})` : '-'}, middle in a solid ${!sim.physics.isFree({ min: { x: a.pos.x - 0.05, y: a.pos.y + 0.7, z: a.pos.z - 0.05 }, max: { x: a.pos.x + 0.05, y: a.pos.y + 0.8, z: a.pos.z + 0.05 } })}`); } } };
-  const step = (i: InputState | null) => { sim.step(eye ? eye.see(i) : (i ?? idle()), FIXED_DT); if (hills.length) nearHill(); gates.step(); blind?.step(); if (ENV.PC_DIGEST) note(); if (SPOTS) spots(); };
+  const step = (i: InputState | null) => { sim.step(eye ? eye.see(i) : (i ?? idle()), FIXED_DT); if (hills.length) nearHill(); gates.step(); blind?.step(); if (ENV.PC_DIGEST) note(); if (SPOTS) spots(); if (guard) watchBlade(); };
   const spots = () => {
     const n = digest.length - 1;
     if (n < SPOTS![0] || n > SPOTS![1]) return;
@@ -833,6 +861,10 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
   if (ENV.PC_GAVE === '1') console.log(`PCG ${court0.name} | ${hp} | seed ${seed} | ${gaveUp.length}${gaveUp.map((q) => ` #${q.id} (${q.group}) ${q.from} at ${q.t.toFixed(2)} s`).join(',')}`);
   if (ENV.PC_INVIEW !== undefined) console.log(`PCV ${court0.name} | seed ${seed} | in view ${ARRIVAL!.inView}, lift ${UP}, started at ${p1(L.spawns.player)} | strikes opened ${ARRIVAL!.marks}, by the switch's rules without a place in view ${ARRIVAL!.fallbacks} | whites it governs: ${grp.filter((a) => (a as B).arrivesInView === true).length} of ${grp.filter((a) => a instanceof PhantomActor).length}`);
   if (zoneWho.on) console.log(`PCZ ${court0.name} | seed ${seed} | nearest body, m: ${[...zoneWho.nearest].map(([k, q]) => `${k} ${q.toFixed(2)}`).join(', ')} | told of a zone: ${[...zoneWho.hits].sort((a, b) => a[1].first - b[1].first).map(([k, q]) => `[${k}] ×${q.n} first at step ${q.first}, ${q.box}`).join('; ') || 'nobody'} | his attack step or spin dropped ×${zoneWho.dropped.length}${zoneWho.dropped.map((q) => `; step ${q}`).join('')}`);
+  if (guard) {
+    const g = guard.swings, his = (q: { at: number | null }) => q.at !== null && heavyIds.has(q.at), byAuto = (q: { at: number | null; old: number | null }) => his(q) && q.old !== q.at;
+    console.log(`PCR ${court0.name} | ${hp} | ${seed} | auto ${AUTO!.on ? 'on' : 'off'} | swings ${g.length} | at the heavy ${g.filter(his).length} | of these by the auto-turn ${g.filter(byAuto).length} | turned by his guard ${g.filter((q) => q.turned).length} | of these by the auto-turn ${g.filter((q) => q.turned && byAuto(q)).length} | recoils ${guard.recoils.length} | hits within 1 s of a recoil ${guard.hits} | hearts by them ${guard.hearts} | lost ${o.lost} | ${o.end} | ${o.secs.toFixed(1)} s`);
+  }
   if (zoneWho.on && zoneWho.told.length) console.log(`PCL ${court0.name} | ${hp} | ${seed} | ${zoneWho.told.join(' ')}`);
   // (one short line a fight, for a log that can't carry them all: the hash of every step's hash)
   if (behind.on) console.log(`PCB ${court0.name} | seed ${seed} | accepted: flank ${behind.asked.flank}, slot ${behind.asked.slot} | behind something: ${behind.hits.length} | ${behind.hits.join(' ; ')}`);
