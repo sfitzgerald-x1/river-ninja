@@ -91,12 +91,40 @@ function barriers(f: Fort, seal = false): Solid[] {
   ];
 }
 
-interface Tally { cases: number; deep: number; physics: number; net: number; bad: string[] }
-const tally = (): Tally => ({ cases: 0, deep: 0, physics: 0, net: 0, bad: [] });
-/** He stands still; `solids` appear on him. Everything the first two rows ask of the case goes into `t`. No key is pressed. */
-function shutOn(sim: Sim, p: Player, solids: Solid[], from: Vec3, t: Tally, what: string): void {
+/** `far`: the farthest return by the net (m, straight line); `death`: the nearest a death could put him from any of those places. */
+/** What the rows below look at inside him. */
+interface Hidden { trail: Vec3[]; insideT: number; nudgeNext: { x: number; z: number } | null; phased: boolean; vanish: unknown; insideSolid(ctx: unknown, mode: string): boolean }
+const hid = (p: Player): Hidden => p as unknown as Hidden;
+
+interface Tally { cases: number; deep: number; physics: number; net: number; bad: string[]; far: number; death: number; up: number; own: number }
+/** The limit is about cost (the Lead): a few metres back along ground he has just walked cost him nothing, even when a shrine is nearer. Only a
+ *  return that is farther than a death AND farther than this (m) is wrong. */
+const TRAIL_FAR = 20;
+const apart = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+const tally = (): Tally => ({ cases: 0, deep: 0, physics: 0, net: 0, bad: [], far: 0, death: Infinity, up: 0, own: 0 });
+/** The highest ground he could have walked to within `far` (m) of `v`, nothing shut: a flood on a 15 cm grid, no step over 0.4 m. */
+function highestOnFoot(sim: Sim, v: Vec3, far: number): number {
+  const G = 0.15, seen = new Map<string, number>([['0,0', v.y]]), todo: [number, number, number][] = [[0, 0, v.y]];
+  let top = v.y;
+  while (todo.length) {
+    const [i, j, y] = todo.pop()!;
+    for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x = i + a, z = j + b, key = `${x},${z}`;
+      if (Math.hypot(x, z) * G > far || seen.has(key)) continue;
+      const g = sim.physics.groundHeight(v.x + x * G, v.z + z * G, y + 0.4);
+      if (g.y - y > 0.4 || g.solid?.slideTop) continue;
+      seen.set(key, g.y);
+      top = Math.max(top, g.y);
+      todo.push([x, z, g.y]);
+    }
+  }
+  return top;
+}
+/** He stands still; `solids` appear on him. Everything the first two rows ask of the case goes into `t`. No key is pressed. `deaths`: every
+ *  place a death could put him; a return may not be farther than the nearest of them (and TRAIL_FAR). */
+function shutOn(sim: Sim, p: Player, solids: Solid[], from: Vec3, t: Tally, what: string, deaths: Vec3[] = []): void {
   t.cases++;
-  const spot = { ...p.pos }, hp = p.health.hp, n0 = p.unstuckReturns;
+  const spot = { ...p.pos }, hp = p.health.hp, n0 = p.unstuckReturns, walked = hid(p).trail.map((v) => ({ ...v }));
   sim.physics.setDynamicSolids(solids);
   const inIt = solids.filter((s) => deepIn(p, s.box));
   if (!inIt.length) return;
@@ -107,23 +135,48 @@ function shutOn(sim: Sim, p: Player, solids: Solid[], from: Vec3, t: Tally, what
     if (!sim.physics.isFree(inner(p))) lastIn = k;
   }
   const fetched = p.unstuckReturns > n0;
-  const say = (why: string): void => void t.bad.push(`${what}, ${at(spot)} in ${inIt.map((s) => `${s.tag} #${s.id}`).join(' + ')}, no keys, ${fetched ? 'fetched' : 'not fetched'}: ${why}; ended at ${at(p.pos)}`);
+  const say = (why: string): void => void t.bad.push(`${what}, ${at(spot)} in ${inIt.map((s) => `${s.tag} #${s.id}`).join(' + ')}, from ${at(from)}, no keys, ${fetched ? 'fetched' : 'not fetched'}: ${why}; ended at ${at(p.pos)}`);
   if (lastIn >= OUT_STEPS) say(`still in a solid after step ${lastIn} (bound ${OUT_STEPS})`);
   else if (fetched) t.net++;
   else t.physics++;
+  if (fetched && deaths.length) {
+    const far = apart(spot, p.pos), death = Math.min(...deaths.map((d) => apart(spot, d)));
+    t.far = Math.max(t.far, far);
+    t.death = Math.min(t.death, death);
+    if (far > death && far > TRAIL_FAR) say(`farther than a death: ${far.toFixed(1)} m, a death ${death.toFixed(1)} m`);
+  }
   if (p.health.hp !== hp) say(`hurt: ${hp} → ${p.health.hp}`);
   for (const s of inIt) {
-    const a = thinAxis(s.box), m = middle(s.box, a), side = Math.sign(from[a] - m);
-    if ((spot[a] - m) * side > 1e-6 && (p.pos[a] - m) * side <= 0) say(`on the far side of ${s.tag} #${s.id} he had not half passed`);
+    // (his side is the one his MIDDLE is on when it shuts, however far he had come. Exactly in the middle he is on neither: either will do,
+    // physics itself puts him out there. `from`: where he walked from, for the message)
+    const a = thinAxis(s.box), m = middle(s.box, a), d = spot[a] - m;
+    if (Math.abs(d) > 1e-3 && (p.pos[a] - m) * d <= 0) say(`on the other side of ${s.tag} #${s.id} than his middle was`);
   }
   for (const s of solids) if (!inIt.includes(s) && through(spot, p.pos, s.box)) say(`through another shut barrier, ${s.tag} #${s.id}`);
+  if (fetched) {
+    // (a rescue is never a way up. The search reaches half a body and one step of its 15 cm grid farther than he went: on a stair his
+    // front foot rests on the next tread)
+    sim.physics.setDynamicSolids([]);
+    const away = Math.hypot(p.pos.x - spot.x, p.pos.z - spot.z), top = highestOnFoot(sim, spot, away + 0.55), under = sim.physics.groundHeight(p.pos.x, p.pos.z, p.pos.y + 0.1).solid;
+    t.up = Math.max(t.up, p.pos.y - spot.y);
+    if (p.pos.y > top + 0.05) say(`up to ${p.pos.y.toFixed(2)}, on foot only ${top.toFixed(2)}`);
+    // (back along ground he has just walked, a stair he came down: as high as that was. Anywhere else 1 m is the end of it)
+    const own = walked.some((v) => apart(v, p.pos) < 0.3);
+    if (own) t.own++;
+    if (!own && p.pos.y - spot.y > 1) say('more than 1 m up, on ground he had not walked');
+    if (under?.slideTop) say(`onto a slide-off top #${under.id}`);
+  }
 }
 
 // STAGED: the game never does this. src/core/gates.test.ts, "wards never turn solid on a body: the swing waits while anyone is on
 // the ward line (also mid-air), and the end of the swing re-checks", shows it: the controller waits until nobody is in the way.
 describe('STAGED: a gate and its wards turn solid on him in the doorway', () => {
-  it('every boss arena with a gate, 279 spots: out within 0.5 s + 2 steps, unhurt, never on the wrong side', T, () => {
+  for (const way of ['outside', 'inside'] as const)
+  it(`every boss arena with a gate, 279 spots walked to from ${way}: out within 0.5 s + 2 steps, unhurt, on the side his middle is on, never farther than a death`, T, () => {
     const t = tally(), sim = new Sim(journey);
+    // (whichever shrine he has reached: the nearest of all counts, and the start of the run)
+    const deaths = [journey.spawns.player, ...journey.checkpoints.filter((c) => c.shrine || c.bossExit !== undefined).map((c) => c.pos)];
+    expect(deaths.length).toBeGreaterThan(4);
     expect(GATED.map((f) => f.id)).toEqual([2, 3, 4]);
     for (const f of GATED) {
       const g = f.gate!, floor = g.min.y, solids = barriers(f), before = { ...t };
@@ -135,19 +188,21 @@ describe('STAGED: a gate and its wards turn solid on him in the doorway', () => 
         for (let i = 0; i <= n; i++) {
           const x = g.min.x + (g.max.x - g.min.x) * w, z = g.min.z - 0.4 + i * 0.05, what = `${f.name}, across ${w}, depth ${i}`;
           sim.physics.setDynamicSolids([]);
-          const z0 = (outside < 0 ? g.min.z : g.max.z) + outside * 5;
+          const dir = way === 'outside' ? outside : -outside, z0 = (dir < 0 ? g.min.z : g.max.z) + dir * 5;
           const p = enter(sim, { x, y: sim.physics.groundHeight(x, z0, floor + 4).y + 0.01, z: z0 }), from = { ...p.pos };
           const no = standAt(sim, p, x, z);
           if (no) { t.cases++; t.bad.push(`${what}: ${no}`); continue; }
-          shutOn(sim, p, solids, from, t, what);
+          p.deathPoint = () => deaths.reduce((a, b) => (apart(b, p.pos) < apart(a, p.pos) ? b : a));
+          shutOn(sim, p, solids, from, t, what, deaths);
         }
-      console.log(`INSIDE ${f.name}: ${t.cases - before.cases} spots, ${t.deep - before.deep} deep, ${t.physics - before.physics} let out by physics alone, ${t.net - before.net} fetched`);
+      console.log(`INSIDE from ${way}, ${f.name}: ${t.cases - before.cases} spots, ${t.deep - before.deep} deep, ${t.physics - before.physics} let out by physics alone, ${t.net - before.net} fetched`);
     }
-    console.log(`INSIDE all: ${t.cases} spots, ${t.deep} deep, ${t.physics} let out by physics alone, ${t.net} fetched`);
+    console.log(`INSIDE from ${way}, all: ${t.cases} spots, ${t.deep} deep, ${t.physics} let out by physics alone, ${t.net} fetched (${t.own} along his trail), at most ${t.far.toFixed(1)} m away, ${t.up.toFixed(2)} m up; the nearest a death could put him from there: ${t.death.toFixed(1)} m`);
     expect(t.bad).toEqual([]);
     expect(t.cases).toBe(279);
     expect(t.deep).toBeGreaterThan(0);
     expect(t.physics + t.net).toBe(t.deep);
+    if (way === 'outside') expect(t.net, "fetched by the net (the stairs at the Ronin's gate)").toBeGreaterThan(0);
   });
 });
 
@@ -166,28 +221,113 @@ const flat = (solids: Solid[], ground: (x: number, z: number) => number = () => 
 const BAR_SPOTS = 20;
 /** A doorway 4 m wide between two posts, a bar `thick` m deep to shut in it, and him walked to spot `i` of 20 through its depth. `hollow`: the
  *  ground rises 0.6 m per metre away from the doorway's middle on both sides, so physics finds no level way out and only the net can help. */
-function atBar(thick: number, i: number, hollow = false) {
+function atBar(thick: number, i: number, hollow = false, back = false, mid?: number, more: Solid[] = []) {
   const posts = [S(1, box3(-4, 0, -0.4, -2, 5, thick + 0.4)), S(2, box3(2, 0, -0.4, 4, 5, thick + 0.4))];
-  const x = -2 + 4 * ACROSS[i % 3], z = -0.3 + ((thick + 0.6) * i) / (BAR_SPOTS - 1);
-  const r = rig({ x, y: hollow ? 0.6 * (4.75 + thick / 2) + 0.2 : 0, z: -5 }, { level: flat(posts, hollow ? (_x, q) => 0.6 * Math.max(0, Math.abs(q - thick / 2) - 0.25) : undefined) }), from = { ...r.p.pos };
+  const x = -2 + 4 * ACROSS[i % 3], z = mid !== undefined ? thick / 2 + mid : -0.3 + ((thick + 0.6) * i) / (BAR_SPOTS - 1);
+  const r = rig({ x, y: hollow ? 0.6 * (4.75 + thick / 2) + 0.2 : 0, z: back ? thick + 5 : -5 }, { level: flat([...posts, ...more], hollow ? (_x, q) => 0.6 * Math.max(0, Math.abs(q - thick / 2) - 0.25) : undefined) }), from = { ...r.p.pos };
   return { r, from, no: standAt(r.sim, r.p, x, z), bar: S(9000, box3(-2, 0, 0, 2, 4, thick), { material: 'wood', tag: 'gate', group: 1 }) };
 }
 
-describe("STAGED: a gate's bar turns solid on him between two posts, on flat ground", () => {
+describe("STAGED: a gate's bar turns solid on him between two posts", () => {
   for (const hollow of [false, true])
     for (const thick of [0.3, 1])
-      it(`${thick} m thick, ${hollow ? 'in a hollow (no level way out): the net fetches him' : 'on flat ground: physics lets him out'}, 20 of 20 in time, unhurt, on the right side`, T, () => {
+      it(`${thick} m thick, ${hollow ? 'in a hollow (no level way out): the net fetches him' : 'on flat ground: physics lets him out'}, 20 spots from both sides: in time, unhurt, on the side his middle is on`, T, () => {
         const t = tally();
-        for (let i = 0; i < BAR_SPOTS; i++) {
-          const { r, from, no, bar } = atBar(thick, i, hollow);
-          if (no) { t.cases++; t.bad.push(`spot ${i}: ${no}`); continue; }
-          shutOn(r.sim, r.p, [bar], from, t, `bar ${thick} m, spot ${i}`);
-        }
-        console.log(`INSIDE bar ${thick} m ${hollow ? 'in a hollow' : 'on flat ground'}: ${t.cases} spots, ${t.deep} deep, ${t.physics} let out by physics alone, ${t.net} fetched`);
+        for (const back of [false, true])
+          for (let i = 0; i < BAR_SPOTS; i++) {
+            const { r, from, no, bar } = atBar(thick, i, hollow, back), what = `bar ${thick} m, spot ${i}${back ? ' from behind' : ''}`;
+            if (no) { t.cases++; t.bad.push(`${what}: ${no}`); continue; }
+            shutOn(r.sim, r.p, [bar], from, t, what);
+          }
+        console.log(`INSIDE bar ${thick} m ${hollow ? 'in a hollow' : 'on flat ground'}: ${t.cases} spots, ${t.deep} deep, ${t.physics} let out by physics alone, ${t.net} fetched, at most ${t.up.toFixed(2)} m up`);
         expect(t.bad).toEqual([]);
-        expect([t.cases, t.deep, t.physics + t.net]).toEqual([20, 20, 20]);
-        if (hollow) expect(t.net, 'fetched by the net').toBeGreaterThan(0);
+        expect([t.cases, t.deep, t.physics + t.net]).toEqual([40, 40, 40]);
+        expect(t.net, 'fetched by the net').toBe(hollow ? 40 : 0);
       });
+
+  it('in the hollow with NO trail (he has just appeared): out all the same, on the side his middle is on, 20 of 20', T, () => {
+    const t = tally();
+    for (let i = 0; i < BAR_SPOTS; i++) {
+      const { r, from, no, bar } = atBar(1, i, true);
+      expect(no, `spot ${i}`).toBeNull();
+      hid(r.p).trail.length = 0;
+      shutOn(r.sim, r.p, [bar], from, t, `no trail, spot ${i}`);
+    }
+    expect(t.bad).toEqual([]);
+    expect([t.deep, t.net]).toEqual([20, 20]);
+  });
+
+  it('EXACTLY in the middle he is on neither side: out on either; 1.5 mm to a side of it: out on that side', T, () => {
+    const t = tally();
+    for (const hollow of [false, true])
+      for (const back of [false, true])
+        for (const mid of [0, 0.0015, -0.0015]) {
+          const { r, from, no, bar } = atBar(1, 1, hollow, back, mid);
+          expect(no).toBeNull();
+          shutOn(r.sim, r.p, [bar], from, t, `${mid * 1000} mm past the middle${hollow ? ', in the hollow' : ''}`);
+        }
+    expect(t.bad).toEqual([]);
+    expect(t.physics + t.net).toBe(12);
+  });
+
+  it('a ledge he could not step up, or a top that sheds him, right outside: never put onto it', T, () => {
+    for (const [name, more] of [
+      ['a 0.7 m ledge', [S(50, box3(-20, 0, 1.02, 20, 0.7, 12))]],
+      ['a slide-off top', [S(50, box3(-20, 0, 1.02, 20, 0.55, 12), { slideTop: true })]],
+    ] as [string, Solid[]][]) {
+      const { r, no, bar } = atBar(1, 1, false, false, 0.2, more), p = r.p;
+      expect(no, name).toBeNull();
+      // (held fast between the bar and the ledge, so that only the net could move him: physics' own way out is shut by a second bar)
+      r.sim.physics.setDynamicSolids([bar, { ...bar, id: 9100, box: box3(-2, 0, -0.45, 2, 4, 0.55) }]);
+      for (let k = 0; k < 150; k++) r.step({});
+      expect(p.pos.y, `${name}: ended at ${at(p.pos)}`).toBeLessThan(0.45);
+    }
+  });
+
+  it('half a second, not less: a bar gone again after 20 steps never fetches him, one that stays does at step 30', T, () => {
+    for (const stays of [false, true]) {
+      const { r, no, bar } = atBar(1, 12, true);
+      expect(no).toBeNull();
+      r.sim.physics.setDynamicSolids([bar]);
+      let k = 0;
+      for (; k < 120 && !r.p.unstuckReturns; k++) {
+        if (k === 20 && !stays) r.sim.physics.setDynamicSolids([]);
+        r.step({});
+      }
+      if (stays) expect(Math.abs(k - 30), `fetched after ${k} steps`).toBeLessThanOrEqual(1);
+      else expect(r.p.unstuckReturns).toBe(0);
+    }
+  });
+
+  it('2 cm, not less; and which moves it leaves alone: the test itself, asked for 60 steps in a row', T, () => {
+    /** After how many steps does it fire? -1: not in 60. `by`: the bar overlaps him by this much. */
+    const fires = (by: number, mode: string, set: (h: Hidden) => void = () => {}): number => {
+      const { r, no } = atBar(1, 0, false), h = hid(r.p), q = r.p.pos;
+      expect(no).toBeNull();
+      r.sim.physics.setDynamicSolids([S(9001, box3(q.x - 2, 0, q.z + 0.35 - by, q.x + 2, 4, q.z + 1.35), { tag: 'gate' })]);
+      set(h);
+      h.insideT = 0;
+      const ctx = r.sim.context(inp({}), FIXED_DT);
+      for (let k = 1; k <= 60; k++) if (h.insideSolid(ctx, mode)) return k;
+      return -1;
+    };
+    expect([fires(0.01, 'ground'), fires(0.03, 'ground'), fires(0.3, 'air'), fires(0.3, 'wallRun')]).toEqual([-1, 30, 30, 30]);
+    for (const m of ['mantle', 'ledgeHang', 'climb', 'dead']) expect(fires(0.3, m), m).toBe(-1);
+    expect(fires(0.3, 'ground', (h) => { h.phased = true; }), 'Phase').toBe(-1);
+    expect(fires(0.3, 'ground', (h) => { h.vanish = true; }), 'gone').toBe(-1);
+  });
+
+  it('a gate that nudges him starts the half second over', T, () => {
+    const { r, no, bar } = atBar(1, 12, true), h = hid(r.p);
+    expect(no).toBeNull();
+    r.sim.physics.setDynamicSolids([bar]);
+    for (let k = 0; k < 28; k++) r.step({});
+    expect(h.insideT).toBeGreaterThan(0.4);
+    h.nudgeNext = { x: 0, z: 0 };
+    r.step({});
+    expect(h.insideT).toBe(0);
+    expect(r.p.unstuckReturns).toBe(0);
+  });
 
   it('CONTROL: without the inside test the 1 m bar in the hollow holds him the whole 5 s', T, () => {
     let cases = 0, held = 0;
@@ -206,38 +346,47 @@ describe("STAGED: a gate's bar turns solid on him between two posts, on flat gro
     }
     console.log(`INSIDE control: held at ${held} of ${cases} spots`);
     expect(cases).toBe(20);
-    expect(held, `held at ${held} of ${cases} spots`).toBeGreaterThanOrEqual(1);
+    expect(held, `held at ${held} of ${cases} spots`).toBe(20);
   });
 });
+
+/** 600 heaps of two to four boxes round one spot; those out of which physics alone lets nobody. */
+let heaps: { held: { boxes: Solid[]; x: number; z: number }[]; tried: number } | null = null;
+function heapsThatHold(): NonNullable<typeof heaps> {
+  if (heaps) return heaps;
+  let seed = 7, tried = 0;
+  const rnd = (): number => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const held: { boxes: Solid[]; x: number; z: number }[] = [];
+  while (tried < 600) {
+    const boxes: Solid[] = [], n = 2 + Math.floor(rnd() * 3);
+    for (let i = 0; i < n; i++) {
+      const cx = (rnd() - 0.5) * 3, cz = (rnd() - 0.5) * 3, hx = 0.2 + rnd() * 2.5, hz = 0.2 + rnd() * 2.5;
+      boxes.push(S(100 + i, box3(cx - hx, -1, cz - hz, cx + hx, 3, cz + hz)));
+    }
+    const x = (rnd() - 0.5) * 3, z = (rnd() - 0.5) * 3, b = { pos: { x, y: 0.001, z }, vel: { x: 0, y: 0, z: 0 }, radius: 0.35, height: 1.7 };
+    if (boxes.filter((q) => boxesOverlap(q.box, bodyBox(b))).length < 2) continue;
+    tried++;
+    // eight headings, a second each: does the physics alone let a body out?
+    const w = rig({ x: 9, y: 0, z: 0 }, { settle: 0, level: flat(boxes) }).sim.physics;
+    let free = false;
+    for (let k = 0; k < 480 && !free; k++) {
+      const a = (Math.floor(k / 60) * Math.PI) / 4;
+      Object.assign(b.vel, { x: Math.sin(a) * 9, y: -1, z: Math.cos(a) * 9 });
+      w.moveAndCollide(b, FIXED_DT, { wasGrounded: true });
+      free = w.isFree(bodyBox(b));
+    }
+    if (!free) held.push({ boxes, x, z });
+  }
+  return (heaps = { held, tried });
+}
 
 // STAGED: nothing in the game drops boxes on a player. It is what is left when he does end up between solids: physics carries a body out only
 // where no other solid's middle is in the way, so between two middles it holds him, whatever he presses. There only this net gets him out.
 describe('STAGED: between solids that hold him for good', () => {
   it('600 heaps of two to four boxes: from every one that holds a body the player is fetched, with no key and with one direction held (or he is out by himself in that time)', T, () => {
-    let seed = 7, tried = 0;
-    const rnd = (): number => (seed = (seed * 48271) % 2147483647) / 2147483647;
-    const held: { boxes: Solid[]; x: number; z: number }[] = [];
-    while (tried < 600) {
-      const boxes: Solid[] = [], n = 2 + Math.floor(rnd() * 3);
-      for (let i = 0; i < n; i++) {
-        const cx = (rnd() - 0.5) * 3, cz = (rnd() - 0.5) * 3, hx = 0.2 + rnd() * 2.5, hz = 0.2 + rnd() * 2.5;
-        boxes.push(S(100 + i, box3(cx - hx, -1, cz - hz, cx + hx, 3, cz + hz)));
-      }
-      const x = (rnd() - 0.5) * 3, z = (rnd() - 0.5) * 3, b = { pos: { x, y: 0.001, z }, vel: { x: 0, y: 0, z: 0 }, radius: 0.35, height: 1.7 };
-      if (boxes.filter((q) => boxesOverlap(q.box, bodyBox(b))).length < 2) continue;
-      tried++;
-      // eight headings, a second each: does the physics alone let a body out?
-      const w = rig({ x: 9, y: 0, z: 0 }, { settle: 0, level: flat(boxes) }).sim.physics;
-      let free = false;
-      for (let k = 0; k < 480 && !free; k++) {
-        const a = (Math.floor(k / 60) * Math.PI) / 4;
-        Object.assign(b.vel, { x: Math.sin(a) * 9, y: -1, z: Math.cos(a) * 9 });
-        w.moveAndCollide(b, FIXED_DT, { wasGrounded: true });
-        free = w.isFree(bodyBox(b));
-      }
-      if (!free) held.push({ boxes, x, z });
-    }
+    const { held, tried } = heapsThatHold();
     const bad: string[] = [], death = { x: 30, y: 0, z: 30 };
+    let nearestDeath = Infinity;
     let latest = 0, farthest = 0, fetched = 0, self = 0, cases = 0;
     for (const h of held)
       for (const down of [[], ['forward', 'sprint']] as Action[][]) {
@@ -260,13 +409,14 @@ describe('STAGED: between solids that hold him for good', () => {
         if (p.unstuckReturns) {
           fetched++;
           farthest = Math.max(farthest, far);
+          nearestDeath = Math.min(nearestDeath, Math.hypot(death.x - stuck.x, death.z - stuck.z));
         } else if (out) self++;
         else bad.push(`${what}: neither fetched nor out in 2 s, at ${at(p.pos)}`);
         if (p.health.hp !== hp) bad.push(`${what}: hurt`);
         if (!r.sim.physics.isFree(inner(p))) bad.push(`${what}: put into a solid at ${at(p.pos)}`);
-        if (p.unstuckReturns && far > Math.hypot(death.x - stuck.x, death.z - stuck.z)) bad.push(`${what}: farther than a death, ${far.toFixed(1)} m`);
+        if (p.unstuckReturns && far > TRAIL_FAR && far > Math.hypot(death.x - stuck.x, death.z - stuck.z)) bad.push(`${what}: farther than a death, ${far.toFixed(1)} m`);
       }
-    console.log(`INSIDE heaps: ${held.length} of ${tried} hold a body; ${cases} tries, ${fetched} fetched, ${self} out by himself, at the latest after ${(latest * FIXED_DT).toFixed(2)} s, at most ${farthest.toFixed(1)} m`);
+    console.log(`INSIDE heaps: ${held.length} of ${tried} hold a body; ${cases} tries, ${fetched} fetched, ${self} out by himself, at the latest after ${(latest * FIXED_DT).toFixed(2)} s, at most ${farthest.toFixed(1)} m; a death at least ${nearestDeath.toFixed(1)} m`);
     expect(bad).toEqual([]);
     expect(held.length, 'heaps that hold a body').toBeGreaterThan(40);
     expect(fetched, 'by the net').toBeGreaterThan(cases * 0.9);
@@ -395,8 +545,16 @@ describe('it never fires in ordinary play', () => {
       go(r, 0, -2.5);
       expect(phaseSteps(r, 0), 'steps taken').toBeGreaterThan(0);
     } },
+    { name: 'pushing in between two round trunks', solids: [S(1, box3(-1.3, 0, 0, -0.3, 6, 1), { shape: 'cylinder' }), S(2, box3(0.3, 0, 0, 1.3, 6, 1), { shape: 'cylinder' })], from: { x: 0, y: 0, z: -6 }, play: (r) => {
+      for (let k = 0; k < 240; k++) r.step({ yaw: k % 60 < 30 ? 0.1 : -0.1, down: ['forward', 'sprint'] });
+      expect(r.p.pos.z, 'came up against them').toBeGreaterThan(-0.6);
+    } },
+    { name: 'a roll that ends under a low ceiling', solids: [S(1, box3(-6, 1.2, 0, 6, 1.6, 8))], from: { x: 0, y: 0, z: -6 }, play: (r) => {
+      go(r, 0, -1.2);
+      for (let k = 0; k < 200; k++) r.step({ down: k < 60 ? ['forward'] : [], pressed: k === 4 ? ['dodge'] : [] });
+    } },
   ];
-  it('the list is whole', () => expect(PLAYS.length).toBe(10));
+  it('the list is whole', () => expect(PLAYS.length).toBe(12));
   for (const c of PLAYS)
     it(`${c.name}: 0 returns`, T, () => {
       const r = rig(c.from, { level: flat(c.solids), combat: c.phase ? phaseKit() : undefined });
@@ -405,7 +563,105 @@ describe('it never fires in ordinary play', () => {
     });
 });
 
+describe('STAGED: between solids, beside a shut seal and in a wall run', () => {
+  it('his trail lies beyond a SEAL that has shut behind him: never put back through it', T, () => {
+    const bad: string[] = [];
+    let fetched = 0;
+    for (const h of heapsThatHold().held.slice(0, 40)) {
+      const r = rig({ x: h.x, y: 0, z: h.z - 6 }, { level: flat([]) }), { p } = r, no = standAt(r.sim, p, h.x, h.z);
+      expect(no).toBeNull();
+      const seal = S(9002, box3(-20, 0, h.z - 0.9, 20, 4, h.z - 0.6), { tag: 'seal' }), ph = r.sim.physics as unknown as { insert(q: Solid): void };
+      r.sim.physics.setDynamicSolids([seal]);
+      for (const q of h.boxes) ph.insert(q);
+      for (let n = 0; n < 60; n++) r.step({});
+      if (p.unstuckReturns) fetched++;
+      if (p.unstuckReturns && p.pos.z < h.z - 0.75) bad.push(`at ${h.x.toFixed(2)}, ${h.z.toFixed(2)}: put to ${at(p.pos)}`);
+    }
+    console.log(`INSIDE beside a seal: 40 heaps, ${fetched} fetched, ${bad.length} through the seal`);
+    expect(bad).toEqual([]);
+  });
+
+  it('solids appear on him in the middle of a wall run: the run does not hold the half second up', T, () => {
+    let runs = 0, fetched = 0;
+    const late: string[] = [];
+    for (const h of heapsThatHold().held.slice(0, 40)) {
+      const r = rig({ x: 0, y: 0, z: -20 }, { level: flat([S(1, box3(1, 0, -30, 2, 9, 30))]) }), { p } = r, yaw = 0.45;
+      let jumped = false, ran = 0;
+      for (let k = 0; k < 200 && ran < 6; k++) {
+        const press = !jumped && p.motor.grounded && 1 - p.pos.x <= 0.55 + 1.2 * Math.sin(yaw);
+        if (press) jumped = true;
+        r.step({ yaw, down: press || (jumped && p.vel.y > 0) ? ['forward', 'sprint', 'jump'] : ['forward', 'sprint'], pressed: press ? ['jump'] : [] });
+        if (p.motor.mode === 'wallRun') ran++;
+      }
+      if (ran < 6) continue;
+      runs++;
+      const dx = p.pos.x - h.x, dz = p.pos.z - h.z, ph = r.sim.physics as unknown as { insert(q: Solid): void };
+      for (const q of h.boxes) ph.insert({ ...q, box: box3(q.box.min.x + dx, -1, q.box.min.z + dz, q.box.max.x + dx, 12, q.box.max.z + dz) });
+      let inIt = 0, most = 0;
+      for (let k = 0; k < 150 && !p.unstuckReturns; k++) {
+        r.step({ yaw, down: ['forward', 'sprint'] });
+        inIt = r.sim.physics.querySolids(inner(p)).length ? inIt + 1 : 0;
+        most = Math.max(most, inIt);
+      }
+      if (p.unstuckReturns) fetched++;
+      if (most > OUT_STEPS) late.push(`${most} steps in a solid, at ${at(p.pos)}, ${p.motor.mode}`);
+    }
+    console.log(`INSIDE wall run: ${runs} runs, ${fetched} fetched, ${late.length} too late`);
+    expect(runs).toBeGreaterThan(20);
+    expect(late).toEqual([]);
+  });
+});
+
+describe('nothing solid near him: it never fires', () => {
+  it('he stands and runs along a crest (0.6 up, 1.3 down; 0.3 up, 2 down), 20 to 33 cm behind it', T, () => {
+    const bad: string[] = [];
+    for (const [up, down] of [[0.6, 1.3], [0.3, 2]])
+      for (let d = 0.2; d <= 0.33; d += 0.01) {
+        const r = rig({ x: -20, y: 0, z: -d }, { level: flat([], (_x, z) => (z < 0 ? up * z : -down * z)) }), { p } = r;
+        for (let k = 0; k < 300; k++) {
+          // (held at that distance: he would drift off the crest)
+          p.pos.z = -d;
+          r.step(k < 150 ? {} : { yaw: Math.PI / 2, down: ['forward'] });
+        }
+        if (p.unstuckReturns) bad.push(`${up} up, ${down} down, ${d.toFixed(2)} m behind: ${p.unstuckReturns} returns`);
+      }
+    expect(bad).toEqual([]);
+  });
+});
+
 // 12 starts an arena, 20 s each, with and without Phase: 3 arenas × 12 × 2 = 72 tries, 24 minutes of play in 25 s.
+// STAGED as above, at the palace's own barred gates on the real level: src/core/barredGates.ts waits until nobody is in the way.
+describe('STAGED: the barred gates of seed 1 turn solid on him', () => {
+  it('ten depths in each bar he can walk into, from both sides: out in time, unhurt, on the side his middle is on, never higher than on foot', T, () => {
+    const t = tally(), sim = new Sim(journey);
+    let bars = 0, left = 0;
+    for (const [k, g] of (journey.barredGates ?? []).entries())
+      for (const [j, b] of g.bar.entries()) {
+        if (b.max.y - b.min.y < 1.5) continue; // (a raised deck)
+        const a = thinAxis(b), l: Ax = a === 'x' ? 'z' : 'x', m = middle(b, a), half = (b.max[a] - b.min[a]) / 2, solids = [S(910_000 + k * 10 + j, b, { material: 'wood', tag: 'gate', slideTop: true })];
+        let here = 0;
+        for (let i = 0; i < 20; i++) {
+          const dir = i % 2 ? 1 : -1, v = { x: 0, y: 0, z: 0 }, w = { x: 0, y: 0, z: 0 };
+          v[l] = w[l] = middle(b, l);
+          v[a] = m + (-0.97 + (1.94 * Math.floor(i / 2)) / 9) * (half + 0.3);
+          w[a] = m + dir * (half + 4.5);
+          sim.physics.setDynamicSolids([]);
+          v.y = sim.physics.groundHeight(v.x, v.z, b.min.y + 1).y;
+          w.y = sim.physics.groundHeight(w.x, w.z, b.min.y + 2).y + 0.01;
+          if (!sim.physics.isFree(box3(w.x - 0.35, w.y, w.z - 0.35, w.x + 0.35, w.y + 1.7, w.z + 0.35))) { left++; continue; }
+          const p = enter(sim, w), from = { ...p.pos };
+          if (!p.alive() || standAt(sim, p, v.x, v.z)) { left++; continue; }
+          here++;
+          shutOn(sim, p, solids, from, t, `barred gate ${k}, bar ${j}, ${(v[a] - m).toFixed(2)} m from its middle`);
+        }
+        if (here) bars++;
+      }
+    console.log(`INSIDE barred gates: ${bars} bars, ${t.cases} spots (${left} he cannot walk to left out), ${t.deep} deep, ${t.physics} let out by physics alone, ${t.net} fetched (${t.own} along his trail), at most ${t.up.toFixed(2)} m up`);
+    expect(t.bad).toEqual([]);
+    expect(bars).toBeGreaterThan(3);
+  });
+});
+
 describe('no way out of a fight', () => {
   const STARTS = 12, STEPS = Math.round(20 / FIXED_DT);
   type Move = 'run' | 'jump' | 'dash' | 'roll' | 'phase';
@@ -507,8 +763,75 @@ describe('no way out of a fight', () => {
       expect(bad).toEqual([]);
       expect(tries).toBe(GATED.length * STARTS);
       expect(tries).toBe(36);
-      expect(touched, 'tries that reached a barrier').toBeGreaterThan(0);
+      expect(touched, 'tries that reached a barrier').toBe(36);
+      expect(fetched, 'nothing for the net to do').toBe(0);
       if (phase) expect(steps, 'Phase steps taken').toBeGreaterThan(0);
       else expect(steps, 'Phase steps taken').toBe(0);
+    });
+
+  // STAGED: in the game nothing turns solid while he is in it. The same 20 s of pressing, but the barriers shut while he stands IN one,
+  // his middle from 0.3 m before its near face to 0.3 m past the far one, walked to from inside and from outside.
+  for (const phase of [true, false])
+    it(`STAGED, ${phase ? 'with' : 'without'} Phase: shut on him in the middle of it, 36 tries of 20 s, he stays on the side his middle was on`, T, () => {
+      const bad: string[] = [];
+      let tries = 0, deep = 0, fetched = 0, inner0 = 0;
+      const none: string[] = [];
+      for (const f of GATED) {
+        const sim = new Sim(journey), shut = barriers(f, true), court = f.courtyard, floor = court.min.y + 0.5;
+        const centre = { x: (court.min.x + court.max.x) / 2, z: (court.min.z + court.max.z) / 2 };
+        const low = shut.filter((s) => s.box.min.y <= floor + 0.6 && s.box.max.y >= floor + 1.5);
+        const aims = [...low.filter((s) => s.tag === 'gate'), ...low.filter((s) => s.tag === 'seal'), ...low.filter((s) => s.tag === 'ward')];
+        let done = 0;
+        for (let i = 0; done < STARTS && i < 160; i++) {
+          // (every third try at the gate; the others go round all the barriers he can walk into)
+          const s = i % 3 === 0 ? aims[0] : aims[i % aims.length], b = s.box, a = thinAxis(b), l: Ax = a === 'x' ? 'z' : 'x', m = middle(b, a);
+          const inward = Math.sign(centre[a] - m) || 1, from = i % 2 ? inward : -inward, half = (b.max[a] - b.min[a]) / 2;
+          const v = { x: 0, y: 0, z: 0 }, w = { x: 0, y: 0, z: 0 };
+          v[l] = w[l] = b.min[l] + (b.max[l] - b.min[l]) * (0.15 + 0.7 * ((i * 0.618) % 1));
+          v[a] = m + (-1 + 2 * ((i * 0.382) % 1)) * (half + 0.3);
+          w[a] = m + from * (half + 4.5);
+          const what = `${f.name}, ${s.tag} #${s.id}, ${((v[a] - m) * inward).toFixed(2)} m inward of its middle, from ${from === inward ? 'inside' : 'outside'}`;
+          sim.physics.setDynamicSolids([]);
+          v.y = sim.physics.groundHeight(v.x, v.z, floor + 2).y;
+          w.y = sim.physics.groundHeight(w.x, w.z, floor + 3).y + 0.01;
+          if (!sim.physics.isFree(box3(w.x - 0.35, w.y, w.z - 0.35, w.x + 0.35, w.y + 1.7, w.z + 0.35))) { none.push(what); continue; }
+          const p = enter(sim, w, phase ? phaseKit() : createCombatKit().combat);
+          if (Math.abs(v[a] - m) < 0.01 || !p.alive() || standAt(sim, p, v.x, v.z)) { none.push(what); continue; }
+          done++;
+          tries++;
+          if (Math.sign(v[a] - m) === inward) inner0++;
+          sim.physics.setDynamicSolids(shut);
+          const heldBy = shut.filter((q) => deepIn(p, q.box)), side = heldBy.map((q) => { const x = thinAxis(q.box); return Math.sign(p.pos[x] - middle(q.box, x)); });
+          if (heldBy.length) deep++;
+          const rng = new Rng(7000 * f.id + i);
+          let move: Move = 'run', off = 0, stuck = 0;
+          for (let k = 0; k < STEPS; k++) {
+            const j = k % 45, block = Math.floor(k / 180);
+            if (j === 0) { move = block < MOVES.length ? MOVES[block] : rng.pick(MOVES); off = rng.range(-0.6, 0.6); }
+            // (at the middle of the barrier's other side: straight through it, if there were a way)
+            const to = { x: clamp(p.pos.x, b.min.x, b.max.x), z: clamp(p.pos.z, b.min.z, b.max.z) };
+            to[a] = m - Math.sign(v[a] - m) * (half + 2);
+            const q0 = { ...p.pos };
+            sim.step(inp({ yaw: Math.atan2(to.x - p.pos.x, to.z - p.pos.z) + off, ...press(move, j) }), FIXED_DT);
+            stuck = sim.physics.querySolids(inner(p)).length ? stuck + 1 : 0;
+            let out: string | null = null;
+            heldBy.forEach((q, n) => {
+              const c = q.box, x = thinAxis(c), o: Ax = x === 'x' ? 'z' : 'x';
+              if (p.pos[o] >= c.min[o] && p.pos[o] <= c.max[o] && p.pos.y + 1.7 > c.min.y && p.pos.y < c.max.y && (p.pos[x] - middle(c, x)) * side[n] < 0) out = `on the other side of ${q.tag} #${q.id}`;
+            });
+            const hit = shut.find((q) => !heldBy.includes(q) && through(q0, p.pos, q.box));
+            if (hit) out = `through ${hit.tag} #${hit.id}`;
+            if (stuck > OUT_STEPS + 2) out = `in a solid for ${stuck} steps`;
+            if (out) { bad.push(`${what}: ${out} at ${(k * FIXED_DT).toFixed(2)} s, ${move}, from ${at(q0)} to ${at(p.pos)}, ${p.unstuckReturns} fetched`); break; }
+          }
+          fetched += p.unstuckReturns;
+        }
+      }
+      console.log(`INSIDE shut on him ${phase ? 'with' : 'without'} Phase: ${tries} tries (${none.length} places he cannot walk to left out), ${deep} deep in a barrier, ${inner0} with his middle on the inside, ${fetched} returns by the net`);
+      expect(bad).toEqual([]);
+      expect(tries).toBe(36);
+      expect(deep, 'in a barrier when it shut').toBeGreaterThan(18);
+      expect(inner0).toBeGreaterThan(6);
+      expect(tries - inner0).toBeGreaterThan(6);
     });
 });
