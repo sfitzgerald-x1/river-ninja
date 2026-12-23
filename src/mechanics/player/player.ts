@@ -62,6 +62,9 @@ const SLIDE_TOP_BLOCK_S = 0.25;
 const UNSTUCK_IN_S = 0.5, UNSTUCK_IN_D = 0.02;
 /** ... and where no valid pose was found, this much longer (s) until it is searched again: a failed search is a dear one. */
 const UNSTUCK_IN_WAIT_S = 1.5;
+/** THE LAST RESORT (the Lead and the captain, 2026-12-23): his body in a solid for this long in all, and the net has found no place for him: the
+ *  game puts him back as a death does (`stuckInStone`, src/game/main.ts), unhurt. */
+const STUCK_IN_STONE_S = 5;
 /** ... and stepping out beside a solid never lifts him by more than this (m). */
 const UNSTUCK_OUT_RISE = 1.0;
 /** ... and a gate or ward guards the edge of its court that lies within this of it (m). */
@@ -418,8 +421,9 @@ export class Player implements PlayerActor {
     this.noise = 0;
   }
 
-  respawn(pos: Vec3, ctx: SimContext): void {
+  respawn(pos: Vec3, ctx: SimContext, checkpoint?: Vec3): void {
     this.passThrough.clear();
+    this.insideT = this.stoneT = 0;
     this.waterRetryT = 0;
     this.body.reset(pos, ctx.physics);
     this.trail.length = 0;
@@ -428,7 +432,7 @@ export class Player implements PlayerActor {
     // P-ANCHORS: a respawn at an explicit pose moves every hazard-return anchor there (a hazard soon after must return
     // him near where he respawned, never back to an older shoreline / checkpoint) — once he is alive again
     this.lastPhysics = ctx.physics;
-    this.resetHazardReturnAnchors();
+    this.resetHazardReturnAnchors(checkpoint);
     this.deadTime = 0;
     this.regenT = 0;
     this.unengagedT = Infinity;
@@ -465,17 +469,16 @@ export class Player implements PlayerActor {
    *   called before the next step does not work — the pending reset runs at the start of that step, BEFORE the pending
    *   spawn places him — so call it after the step that placed him (or use `respawn`, which does it itself).
    */
-  resetHazardReturnAnchors(): void {
+  resetHazardReturnAnchors(checkpoint?: Vec3): void {
     if (!this.alive()) return;
     const ph = this.lastPhysics;
     if (!ph) {
       this.pendingAnchorReset = true;
+      this.pendingCheckpoint = checkpoint;
       return;
     }
     this.pendingAnchorReset = false;
-    const pose = this.body.resetReturnAnchors(ph);
-    if (!pose) return;
-    this.respawnPoint = { ...pose };
+    this.respawnPoint = { ...this.body.resetReturnAnchors(ph, checkpoint) };
     // (review S2: a spawn-style baseline — no plain checkpoint is "current" any more, so the next one he reaches, the
     //  same id he held before included, takes over and emits its id once; this call itself emits nothing — but while he
     //  REACHES the current one — its radius or one of its activateZones, the arming predicate — it stays current, so a
@@ -485,6 +488,9 @@ export class Player implements PlayerActor {
   }
   private lastPhysics: SimContext['physics'] | null = null;
   private pendingAnchorReset = false;
+  private pendingCheckpoint: Vec3 | undefined = undefined;
+  /** Returns made while his anchors are an unproven placement (Motor.anchorsUnproven): where and when. */
+  private readonly unprovenReturns: { x: number; z: number; t: number }[] = [];
 
   /** Teleport without healing or events (POC T key). Ignored while dead (use respawn). */
   teleport(pos: Vec3, ctx: SimContext, yaw?: number): void {
@@ -617,7 +623,7 @@ export class Player implements PlayerActor {
     this.nudgeNext = null;
     this.nudgedNow = !!nudge && this.alive();
     m.gateNudge = null;
-    if (this.pendingAnchorReset) this.resetHazardReturnAnchors();
+    if (this.pendingAnchorReset) this.resetHazardReturnAnchors(this.pendingCheckpoint);
     if (this.pendingSpawn && this.pendingSpawn.duration <= 0 && this.alive()) {
       // an instant spawn: place and carry on this very step, nothing locked
       const e = this.pendingSpawn;
@@ -926,7 +932,16 @@ export class Player implements PlayerActor {
     const m = this.body;
     m.checkpoint = this.respawnPoint;
     // (M-RETURN 6: a living body standing on an AUTHORED anchor never makes the hazard lethal)
-    return m.safeReturn(ctx.physics, Infinity, true);
+    const safe = m.safeReturn(ctx.physics, Infinity, true);
+    // (put where no valid ground was near, and he has stood nowhere safe since: a return can never loop. After two to one
+    //  spot within 3 s the next goes to the checkpoint)
+    const log = this.unprovenReturns;
+    if (!m.anchorsUnproven) log.length = 0;
+    else if (safe) {
+      if (log.filter((r) => ctx.time - r.t <= 3 && Math.hypot(r.x - safe.x, r.z - safe.z) < 0.5).length >= 2) return m.safeReturn(ctx.physics, Infinity, true, true) ?? safe;
+      log.push({ x: safe.x, z: safe.z, t: ctx.time });
+    }
+    return safe;
   }
 
 
@@ -936,9 +951,10 @@ export class Player implements PlayerActor {
    * (moveScale < 0.5 / gravity changed), and for UNSTUCK_S his position has changed by under UNSTUCK_MOVE while EITHER he
    * was airborne the whole time (sliding or falling in place: a V crease) OR he pushed in at least three of the four
    * heading quadrants (90° apart), each for UNSTUCK_PUSH_S and each gaining under UNSTUCK_GAIN (boxed in). Then he is
-   * returned exactly as the deep-water current returns him: the same `findReturn` search (shore / last safe ground /
-   * checkpoint / spawn, never rising more than a step above its base), NO damage, no hurt; in a sealed fort with him in
-   * its box the pose stays inside that box. Never a gain: only ground he stood on (or the fort's own floor). Standing
+   * returned as the deep-water current returns him, with NO damage, no hurt, but to a place of the net's OWN search, `unstuckPose`
+   * (not the current's `safeReturn`: no rings round the place he is stuck at): ground he walked, never past a shut gate or ward;
+   * beside a gate or ward that has shut on him; his last dry place, in plain sight; round the checkpoint or the point a death would put him
+   * at, in plain sight, and last those points themselves. In a sealed fort with him in its box the pose stays inside that box. Standing
    * still by choice, pushing a wall on flat ground (he can turn), a legitimate wall slide (it moves him) never trigger.
    * Every return is counted (`unstuckReturns`) and logged in dev builds: each is a level bug to fix.
    */
@@ -989,6 +1005,17 @@ export class Player implements PlayerActor {
   }
 
   private insideT = 0;
+  /** s in a solid in all since he was last free of any. What carries him through one on purpose (Phase, a mantle, a hang) pauses it: a press in
+   *  the stone must not begin it anew. */
+  private stoneT = 0;
+  /** THE LAST RESORT: he is stuck in a solid and the net has no place for him. The game puts him back (its own way back after a death). */
+  get stuckInStone(): boolean {
+    return this.alive() && !this.spawning && this.stoneT >= STUCK_IN_STONE_S - 1e-9;
+  }
+  /** After that way back, which fills his hearts: no more than he had. */
+  keepHearts(hp: number): void {
+    if (this.alive()) this.health.hp = Math.min(this.health.hp, Math.max(1, hp));
+  }
   private readonly insideBox: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
 
   /** THE NET's INSIDE TEST: has he been in a solid for UNSTUCK_IN_S, whatever he pressed? Not while something carries him on purpose
@@ -998,8 +1025,10 @@ export class Player implements PlayerActor {
     const exempt = !this.alive() || this.spawning || this.phased || this.vanish || mode === 'mantle' || mode === 'ledgeHang' ||
       mode === 'climb' || mode === 'dead' || !!this.directive.snapTo;
     const ph = ctx.physics;
-    if (exempt || ph.isFree(this.innerBox()) || !ph.querySolids(this.insideBox).length) { this.insideT = 0; return false; }
+    if (exempt) { this.insideT = 0; return false; }
+    if (ph.isFree(this.innerBox()) || !ph.querySolids(this.insideBox).length) { this.insideT = this.stoneT = 0; return false; }
     this.insideT += ctx.dt;
+    this.stoneT += ctx.dt;
     if (this.insideT < UNSTUCK_IN_S - 1e-9) return false;
     this.insideT = 0;
     return true;
@@ -1140,6 +1169,7 @@ export class Player implements PlayerActor {
     const from = { ...m.pos };
     m.reset(safe, ctx.physics, m.yaw, true); // (the validated pose as is — as the deep-water return does)
     this.unstuckReturns++;
+    this.stoneT = 0; // (found a place: no last resort, in this very step either)
     ctx.events.emit('playerReturned', { pos: { ...safe }, reason: 'unstuck' }); // (VFX draws the ink-swipe entrance from it)
     if (!import.meta.env?.PROD && import.meta.env?.MODE !== 'test')
       console.warn(`[player] UNSTUCK return #${this.unstuckReturns}: wedged at (${from.x.toFixed(2)}, ${from.y.toFixed(2)}, ${from.z.toFixed(2)}) ${why} for ${secs.toFixed(1)} s → (${safe.x.toFixed(2)}, ${safe.y.toFixed(2)}, ${safe.z.toFixed(2)}) — a level crease to fix`);

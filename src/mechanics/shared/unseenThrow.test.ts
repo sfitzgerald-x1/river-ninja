@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import type { HitInfo } from '../../core/contract';
 import { dist3, distXZ, type Vec3 } from '../../core/math';
+import type { MechanicsHitInfo } from './damage';
 import { UNSEEN_THROW } from './tuning';
-import { isFarThrow, UnseenThrow } from './unseenThrow';
+import { hitCameFrom, isFarThrow, UnseenThrow } from './unseenThrow';
 
 const CAP = UNSEEN_THROW.cap;
 const at = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
@@ -59,5 +61,19 @@ describe('isFarThrow', () => {
 
   it('no recorded release: never far, whatever the measure would say', () => {
     expect(isFarThrow(undefined, me, 26, () => Infinity)).toBe(false);
+  });
+});
+
+describe('hitCameFrom: where a hit came from', () => {
+  const hit = (extra: Partial<MechanicsHitInfo> & { thrownFrom?: Vec3 } = {}): HitInfo => ({ attackerId: 1, kind: 'shuriken', damage: 8, knockback: at(0, 0, 0), pos: at(0, 1, 0), heavy: false, ...extra });
+  it('the ground under the place it was thrown from, asked from that height', () => {
+    const asked: number[][] = [];
+    const from = at(3, 5.2, -7);
+    expect(hitCameFrom(hit({ thrownFrom: from }), (x, z, y) => (asked.push([x, z, y]), 4))).toEqual(at(3, 4, -7));
+    expect(asked).toEqual([[3, -7, 5.2]]);
+    expect(from).toEqual(at(3, 5.2, -7));
+  });
+  it('a hit that does not say tells nothing: a blade, a burst, ground he left burning', () => {
+    for (const kind of ['swipe', 'fire', 'shuriken'] as const) expect(hitCameFrom(hit({ kind }), () => 0)).toBeNull();
   });
 });

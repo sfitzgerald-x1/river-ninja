@@ -215,6 +215,43 @@ it('recesses only the distant peaks behind the marked drop and keeps the mist ou
   clouds.dispose();field.dispose();
 });
 
+it('marks only the lit forest glass for distance fading',()=>{
+  for(const tag of ['forest-lantern-lit','forest-lantern-dark','ronin','ordinary']) {
+    const f=new Forms();
+    f.decor({id:1,kind:'stoneLantern',tag,pos:{x:0,y:0,z:0},scale:1,seed:3,yaw:0});
+    const g=f.geometry(), {position,color}=g.attributes;
+    let panes=0, lamps=0;
+    for(let i=0;i<position.count;i++) {
+      const finish=Math.round(color.getW(i)*255);
+      if(finish===5) lamps++;
+      if(finish!==64) continue;
+      panes++;
+      expect(Math.abs(position.getY(i)-1.59)).toBeCloseTo(.265);
+      expect(Math.abs(position.getX(i))).toBeCloseTo(.205);
+      expect(Math.abs(position.getZ(i))).toBeCloseTo(.205);
+    }
+    // Eight welded corners per pane.
+    expect(panes).toBe(tag==='forest-lantern-lit'?8:0);
+    expect(lamps).toBe(tag==='ronin'||tag==='ordinary'?8:0);
+    g.dispose();
+  }
+});
+
+it('keeps lantern light on actual panes, never floating a glow above an empty clearing',()=>{
+  const level=makeTestLevel(), field=new T.Texture();
+  const pos={x:-13,y:17,z:52}, radius=6;
+  const before=mist(level,field);
+  level.hunts=[{id:1,bounds:[pos,{...pos,x:3},{...pos,z:20}],trails:[],glades:[{pos,radius}]}];
+  const after=mist(level,field);
+  expect(after.count).toBe(before.count);
+  expect(after.instanceMatrix.array).toEqual(before.instanceMatrix.array);
+  expect(after.instanceColor!.array).toEqual(before.instanceColor!.array);
+  expect(after.material.depthTest).toBe(true);
+  expect(after.material.depthWrite).toBe(false);
+  for(const cloud of [before,after]) { cloud.geometry.dispose();cloud.material.dispose();cloud.dispose(); }
+  field.dispose();
+});
+
 it('backs both Journey summit shoulders with the existing belt beyond the playable field',()=>{
   const level=makeTestLevel();
   level.terrain=terrainFromFn(-150,-460,2,151,676,()=>0);

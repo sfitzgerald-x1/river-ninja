@@ -6,6 +6,8 @@
 //   npm run dev &   # serves http://127.0.0.1:5173
 //   node scripts/shot.mjs pages/movement.html shots/movement.png --keys "KeyD:1200,Space:200" --wait 500
 // --keys holds each key for the given ms, in sequence (Playwright key names: KeyD, Space, ShiftLeft, ArrowRight…).
+// Keys joined with + are held together ("ShiftLeft+KeyW:4000"). --until "<js>" shoots the moment that page expression is
+// true, with the keys still held (an error if it never is).
 // Uses Playwright's bundled Chromium, falling back to the installed Google Chrome.
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -21,6 +23,7 @@ const opt = (name, def) => {
 };
 const wait = Number(opt('--wait', '1500'));
 const keys = opt('--keys', '');
+const until = opt('--until', '');
 const [w, h] = opt('--size', '1280x720').split('x').map(Number);
 let [target, out = 'shots/shot.png'] = args;
 if (!target) {
@@ -34,7 +37,7 @@ const url = /^https?:/.test(target) ? target : new URL(target.replace(/^\//, '')
 // (launching the real Chrome app can steal focus / interfere with the user's mouse and windows).
 let browser;
 try {
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({ headless: true, args: process.env.SHOT_GPU ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : [] });
 } catch (e) {
   console.error('Playwright headless shell missing — run: npx playwright install chromium-headless-shell');
   throw e;
@@ -47,12 +50,17 @@ page.on('response', (r) => r.status() >= 400 && !r.url().endsWith('favicon.ico')
 await page.goto(url, { waitUntil: 'networkidle' });
 await page.click('canvas', { position: { x: w / 2, y: h / 2 } }).catch(() => {});
 await page.waitForTimeout(wait);
+const seen = until ? page.waitForFunction(until, undefined, { timeout: 0 }).then(() => true, () => false) : null;
+let hit = false;
 for (const step of keys.split(',').filter(Boolean)) {
   const [key, ms = '100'] = step.split(':');
-  await page.keyboard.down(key);
-  await page.waitForTimeout(Number(ms));
-  await page.keyboard.up(key);
+  const held = key.split('+');
+  for (const k of held) await page.keyboard.down(k);
+  hit = await Promise.race([page.waitForTimeout(Number(ms)).then(() => false), ...(seen ? [seen] : [])]);
+  if (hit) break; // shoot with the keys still held
+  for (const k of held) await page.keyboard.up(k);
 }
+if (until && !hit) errors.push('--until never became true');
 mkdirSync(dirname(out), { recursive: true });
 await page.screenshot({ path: out });
 await browser.close();

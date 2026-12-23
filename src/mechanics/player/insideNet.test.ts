@@ -12,6 +12,7 @@ import { bodyBox } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { terrainFromFn } from '../../core/terrain';
 import { buildJourney } from '../../world/ascent/journey';
+import { palaceLift } from '../../world/journey/palace/graph';
 import { createCombatKit } from '../combat/kit';
 import { createNinja } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
@@ -475,9 +476,9 @@ describe("STAGED: an ordinary wedge on the edge of a sealed boss's court", () =>
 
 describe('never a key: out of ordinary stone he comes back to ground he walked, or where main puts him', () => {
   it("a coping's corner before the drill yard's wall (the Lead): not onto the wall walk behind it, past the shut gate 1", T, () => {
-    // (staged: nobody gets to this corner in play. The yard's south wall ends at z 788.6, the walk behind it lies at 70.5)
+    // (staged: nobody gets to this corner in play. The yard's south wall ends at z 788.6, the walk behind it lies at 70.5 (and `palaceLift` higher on the valley))
     const sim = new Sim(journey), p = enter(sim, { ...journey.spawns.player });
-    Object.assign(p.pos, { x: 61.5, y: 71.8, z: 788.6 });
+    Object.assign(p.pos, { x: 61.5, y: 71.8 + palaceLift(journey), z: 788.6 });
     hid(p).trail.length = 0;
     expect(sim.physics.querySolids(inner(p)).length, 'in the walls').toBeGreaterThan(1);
     let k = 0;

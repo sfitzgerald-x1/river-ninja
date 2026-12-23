@@ -12,57 +12,90 @@ export interface Pressed {
 
 // Bolts reach 30 m plus an 8 m streak. Use a separate, lazily allocated
 // field, not the actors' 32 m repeat. A sample is (load, load * floor Y).
-const width=192, reach=width/2-2;
+const width=192, reach=width/2-2, stride=7;
+const fireIndex=(x:number,z:number)=>(x%width+width)%width+width*((z%width+width)%width);
 class FirePressure {
   readonly map=new T.DataTexture(new Uint16Array(width*width*2),width,width,T.RGFormat,T.HalfFloatType);
   readonly active=new Uint16Array(width*width);
-  // Grid X, Z, floor, current load and target load. Only live cells tick.
-  private readonly cells=new Float32Array(width*width*5);
+  // Grid X, Z, floor, current/target load with and without the extra strip.
+  // Keep both histories so a newly arrived ambusher gets the original cover
+  // immediately, even while the extra strip is easing back up.
+  private readonly cells=new Float32Array(width*width*stride);
   count=0;
   constructor() {
     this.map.magFilter=this.map.minFilter=T.LinearFilter;
     this.map.wrapS=this.map.wrapT=T.RepeatWrapping;
   }
 
-  update(cx:number,cz:number,dt:number,ground:Pick<Heightfield,'height'>,bounds:T.Vector4,pressed?:Pressed) {
+  update(cx:number,cz:number,eye:T.Vector3,actors:readonly CharacterView[],dt:number,ground:Pick<Heightfield,'height'>,bounds:T.Vector4,pressed?:Pressed) {
     const v=this.cells, ix=Math.round(cx/spacing), iz=Math.round(cz/spacing);
     if(pressed) for(let i=0;i<pressed.count;i++) {
       const {a,b,radius:r,strength}=pressed.list[i];
       if(strength<=0) continue;
       const dx=b.x-a.x, dz=b.z-a.z, inv=1/Math.max(1e-6,dx*dx+dz*dz);
+      // A low camera sees the leaves in front of the fire. Overlap the mark
+      // with a copy 1.25 m towards the eye, not a wider radius behind it.
+      const ex=eye.x-(a.x+b.x)*.5, ez=eye.z-(a.z+b.z)*.5;
+      const scale=1.25/Math.max(1.25,Math.sqrt(ex*ex+ez*ez));
+      const sx=ex*scale, sz=ez*scale;
       // Keep the rim down through a bilinear footprint; feather beyond it.
       const edge=r+1.05;
-      const x0=Math.max(ix-reach,Math.ceil((Math.min(a.x,b.x)-edge)/spacing));
-      const x1=Math.min(ix+reach,Math.floor((Math.max(a.x,b.x)+edge)/spacing));
-      const z0=Math.max(iz-reach,Math.ceil((Math.min(a.z,b.z)-edge)/spacing));
-      const z1=Math.min(iz+reach,Math.floor((Math.max(a.z,b.z)+edge)/spacing));
+      const x0=Math.max(ix-reach,Math.ceil((Math.min(a.x,b.x)+Math.min(0,sx)-edge)/spacing));
+      const x1=Math.min(ix+reach,Math.floor((Math.max(a.x,b.x)+Math.max(0,sx)+edge)/spacing));
+      const z0=Math.max(iz-reach,Math.ceil((Math.min(a.z,b.z)+Math.min(0,sz)-edge)/spacing));
+      const z1=Math.min(iz+reach,Math.floor((Math.max(a.z,b.z)+Math.max(0,sz)+edge)/spacing));
       for(let z=z0;z<=z1;z++) for(let x=x0;x<=x1;x++) {
         const u=x*spacing-a.x, w=z*spacing-a.z;
         const t=T.MathUtils.clamp((u*dx+w*dz)*inv,0,1);
-        const d2=(u-t*dx)**2+(w-t*dz)**2;
+        const original=(u-t*dx)**2+(w-t*dz)**2;
+        let d2=original;
+        // One visit and floor sample per cell. Retain the original streak's
+        // height at this point so a slope or a bridge cannot move the stamp.
+        if(d2>(r+.4)**2) {
+          const s=T.MathUtils.clamp(((u-sx)*dx+(w-sz)*dz)*inv,0,1);
+          d2=Math.min(d2,(u-sx-s*dx)**2+(w-sz-s*dz)**2);
+        }
         if(d2>=edge*edge) continue;
         const floor=ground.height(x*spacing,z*spacing);
-        const load=strength*(1-T.MathUtils.smoothstep(Math.sqrt(d2),r+.4,edge))
-          *(1-T.MathUtils.smoothstep(Math.abs(a.y+t*(b.y-a.y)-floor),.35,1.2));
+        const contact=1-T.MathUtils.smoothstep(Math.abs(a.y+t*(b.y-a.y)-floor),.35,1.2);
+        const load=strength*(1-T.MathUtils.smoothstep(Math.sqrt(d2),r+.4,edge))*contact;
         if(load<=0) continue;
-        const id=(x%width+width)%width+width*((z%width+width)%width), k=id*5;
-        if(v[k+4]>=load) continue;
+        const id=fireIndex(x,z), k=id*stride;
         if(!v[k+3]&&!v[k+4]) this.active[this.count++]=id;
-        if(v[k]!==x||v[k+1]!==z) v[k+3]=0;
-        v[k]=x;v[k+1]=z;v[k+2]=floor;v[k+4]=load;
+        if(v[k]!==x||v[k+1]!==z) v[k+3]=v[k+5]=0;
+        v[k]=x;v[k+1]=z;v[k+2]=floor;
+        // Another mark's original rim can overlap a stronger extension.
+        const base=original===d2?load:strength*(1-T.MathUtils.smoothstep(Math.sqrt(original),r+.4,edge))*contact;
+        v[k+4]=Math.max(v[k+4],load);v[k+6]=Math.max(v[k+6],base);
       }
     }
     if(!this.count) return;
+    // Restore only the old pressure around visible, non-alert enemies. Include
+    // the body, the foreground strip and the texture's bilinear neighbours.
+    // Visit a small square per nearby enemy, never all actors per fire cell.
+    for(let i=0;i<actors.length;i++) {
+      const a=actors[i];
+      if(a.kind==='player'||a.hp<=0||a.presence===0||a.awareness==='alert') continue;
+      const x=a.pos.x/spacing, z=a.pos.z/spacing, pad=2.5/spacing;
+      if(Math.abs(x-ix)>reach+pad||Math.abs(z-iz)>reach+pad) continue;
+      for(let j=Math.ceil(z-pad);j<=z+pad;j++) for(let h=Math.ceil(x-pad);h<=x+pad;h++) {
+        const k=fireIndex(h,j)*stride;
+        if(v[k]!==h||v[k+1]!==j) continue;
+        v[k+3]=v[k+5];v[k+4]=v[k+6];
+      }
+    }
     const data=this.map.image.data as Uint16Array, half=T.DataUtils.toHalfFloat;
     const down=1-Math.exp(-dt*25), up=1-Math.exp(-dt*5.4);
     let dirty=false;
     bounds.set(Infinity,Infinity,-Infinity,-Infinity);
     for(let i=this.count-1;i>=0;i--) {
-      const id=this.active[i], k=id*5, x=v[k], z=v[k+1];
+      const id=this.active[i], k=id*stride, x=v[k], z=v[k+1];
       v[k+3]+=(v[k+4]-v[k+3])*(v[k+4]>v[k+3]?down:up);
-      v[k+4]=0;
+      v[k+5]+=(v[k+6]-v[k+5])*(v[k+6]>v[k+5]?down:up);
+      if(v[k+5]<.005) v[k+5]=0;
+      v[k+4]=v[k+6]=0;
       if(v[k+3]<.005||Math.abs(x-ix)>reach||Math.abs(z-iz)>reach) {
-        v[k+3]=0;
+        v[k+3]=v[k+5]=0;
         this.active[i]=this.active[--this.count];
       } else {
         // Restrict the shader to the live rectangle, including the filter rim.
@@ -131,7 +164,7 @@ export class GroundCover {
     if(pressed?.count||this.fire?.count) {
       const centre=this.chest.w?this.chest:eye;
       const fire=this.fire??=new FirePressure();
-      fire.update(centre.x,centre.z,dt,this.ground,this.fireBounds,pressed);
+      fire.update(centre.x,centre.z,eye,actors,dt,this.ground,this.fireBounds,pressed);
       this.fireMap.value=fire.count?fire.map:null;
     }
     const a=this.cells;

@@ -426,6 +426,12 @@ export class NinjaActor implements EnemyActor {
   private travelDeadline = 0;
   private detourAnchor: Vec3 | null = null;
   private detourBest = 0;
+  // on its straight way home (getsNoNearer): how near to its goal it has been, since when, and the end of the step in which that was last looked at
+  private homeBest = Infinity;
+  private homeSince = 0;
+  private homeSeen = -Infinity;
+  /** its last walking step was none: it made way for a mate (yieldsTo) */
+  private yielded = false;
 
   private episodeReason: AlertReason = 'sight';
   // pursuit (v3): the planned route through the parkour space and the manoeuvre in progress
@@ -1283,13 +1289,14 @@ export class NinjaActor implements EnemyActor {
   private guardOff(): boolean {
     return this.guardBox !== null && !insideBox(this.pos, this.guardBox);
   }
-  /** Can it fight a player at `at` without leaving its box: he is inside it, or (`near`) a slash lands on him from the edge
-   *  or from where it stands: the slash's reach, its height limit and a clear line. His height is the ground under him. */
+  /** Can it fight a player at `at` without leaving its box: he is inside it, or (`near`) a slash lands on him from the edge: the blade's own reach, for the edge cuts the lunge short
+   *  (keepInBox), its height limit and a clear line. His height is the ground under him. Beyond that it holds its ground and throws back. (Counted with the lunge, it stood idle or
+   *  slashed at nothing while he threw at it from 2.4 to 3.0 m outside; the palace bench d7cf74cc, Sol on cb1796c3.) */
   private guardReaches(ctx: SimContext, at: Vec3, near: boolean): boolean {
     const box = this.guardBox;
     if (box === null || insideBox(at, box)) return true;
     const e = clampToBox(at, box);
-    if (!near || distXZ(at, e) > slashReach()) return false;
+    if (!near || distXZ(at, e) > NINJA.slashRadius) return false;
     const phys = ctx.physics;
     const him = { x: at.x, y: phys.groundHeight(at.x, at.z, at.y + 0.1).y, z: at.z };
     const lands = (f: Vec3) => Math.abs(him.y - f.y) <= NINJA_AI.meleeLevel && phys.lineOfSight({ x: f.x, y: f.y + H * 0.6, z: f.z }, { x: him.x, y: him.y + H * 0.6, z: him.z });
@@ -2233,7 +2240,8 @@ export class NinjaActor implements EnemyActor {
     speed = walkerSpeed(ctx, this.pos, speed); // (thick bamboo slows it as it slows him)
     this.lastGoal = { ...goal };
     // a walker never steps toward a squad-mate in a kinematic manoeuvre (it cannot yield): wait a step
-    if (this.grounded && this.yieldsTo(ctx, goal)) return 'moving';
+    this.yielded = this.grounded && this.yieldsTo(ctx, goal);
+    if (this.yielded) return 'moving';
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt, capDirect);
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
     return r;
@@ -2327,6 +2335,19 @@ export class NinjaActor implements EnemyActor {
     return phys.dynamicSolids().some(({ box: b }) => b.max.x > x0 && b.min.x < x1 && b.max.z > z0 && b.min.z < z1 && b.max.y > y0 && b.min.y < y1);
   }
 
+  /** On its straight way home, has it got no nearer to `goal` for WAY.asksAfter s? Standing at a wall or pacing along it is the same: at the palace's east wall they went up and down for 11 s
+   *  (the palace bench 4ce1c343), for travel() gives another giveUpTime, 6 s, whenever a detour carries it farther along. Asked on every step of that way; a pause in the asking begins it
+   *  anew, and so does making way for a mate: that is no wall. (The pause is measured from the END of the step before: in a hit-stop the steps are short, Sol on 244cb1f4.) */
+  private getsNoNearer(ctx: SimContext, goal: Vec3): boolean {
+    const d = distXZ(this.pos, goal);
+    if (this.yielded || ctx.time - this.homeSeen > 1.5 * FIXED_DT || d < this.homeBest - WAY.nearer) {
+      this.homeBest = d;
+      this.homeSince = ctx.time;
+    }
+    this.homeSeen = ctx.time + ctx.dt;
+    return ctx.time - this.homeSince >= WAY.asksAfter - 1e-9;
+  }
+
   /** Stuck on its straight way: from the next step on it looks for another (findHome). */
   private startWayHome(ctx: SimContext): void {
     this.wayHome = new WayHome(this.wayPlanner(ctx.physics), this.trail);
@@ -2402,8 +2423,9 @@ export class NinjaActor implements EnemyActor {
             this.found = false;
             this.seated = false;
           }
-        } else if (r === 'stuck') {
-          // the straight way is no way: look for another (its post stays its post)
+        } else if (r === 'stuck' || (!this.rearm && this.getsNoNearer(ctx, this.post))) {
+          // the straight way is no way: look for another (its post stays its post). Not one going back to its hide: where that one gives up it lies in wait
+          this.travelGoal = null;
           this.startWayHome(ctx);
         }
         return;
@@ -3802,6 +3824,11 @@ export class NinjaActor implements EnemyActor {
     const d = distXZ(this.pos, p.pos);
     // (one that rests between two cuts out there asks for no place, and has none; without a limit only one who stands by is kept off)
     this.mayClose = (near === undefined || d < near + TURN.clear || (!this.unreachable && this.meleeRearm <= 0)) && t.mayPress(this.id, ctx.time, d);
+  }
+  /** Its battle has no ground and falls asleep (enemies/battle.ts): an open warning is over at once, and the turn free. A strike, or a shuriken in the air, still lands. */
+  callOff(ctx: SimContext): void {
+    if (this.action === 'windup' || this.action === 'throwWindup') this.interruptAction();
+    this.settleTurn(ctx);
   }
   /** Its turn is over when it no longer winds up or strikes and none of its shurikens can still reach him. */
   private settleTurn(ctx: SimContext): void {

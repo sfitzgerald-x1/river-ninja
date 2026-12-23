@@ -32,7 +32,9 @@ export function woodReach(off: Level, on: Level, fort: number, trunks: readonly 
     const cells = new Set<string>();
     cl.nodes.forEach((n, i) => {
       const c = Math.floor(n.x - dom.x0), r = Math.floor(n.z - dom.z0);
-      const key = `${c},${r},${n.y.toFixed(2)},${n.solid?.id ?? -1}`;
+      // (which piece he stands on, by its box: a number shifts with whatever is built before it)
+      const on = n.solid ? Object.values(n.solid.box).flatMap((v) => [v.x, v.y, v.z]).map((v) => v.toFixed(3)).join(' ') : 'ground';
+      const key = `${c},${r},${n.y.toFixed(2)},${on}`;
       stands.add(key);
       if (cl.reached[i]) reached.set(key, { x: dom.x0 + c + 0.5, z: dom.z0 + r + 0.5, y: n.y }), cells.add(`${c},${r}`);
     });

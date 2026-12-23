@@ -15,7 +15,7 @@ import { onCapAt } from '../shared/kinematics';
 import { buildJourney } from '../../world/ascent/journey';
 import { bodyFree } from './appear';
 import { COURT_RETURN } from './phantom';
-import { setupReal } from './testkit';
+import { setupReal, upOf } from './testkit';
 
 afterEach(() => void (COURT_RETURN.close = 4));
 
@@ -27,8 +27,10 @@ const COURTS = [502, 507, 514, 517];
 describe('the palace’s white courts: no safe corner', () => {
   let L: Level;
   let ph: PhysicsWorld;
+  let UP = 0; // (the heights below are the palace's own; it stands this much higher behind the valley's cliff)
   beforeAll(() => {
     L = buildJourney(1);
+    UP = upOf(L);
     ph = new PhysicsWorld(L);
   }, T.timeout);
 
@@ -125,11 +127,11 @@ describe('the palace’s white courts: no safe corner', () => {
   // away when he is there, the game's own chase camera behind him. On 3b659c1f they lost him, ran along the walk's foot and leapt at it
   // for ever, in his line only in mid-air: 136 of 584 such stands, up to 6.6 s of it. Now: cut, or nothing left to throw at.
   it('group 502 up already, he on W1’s deck at (−32.75, 70.50, 789.25): no white in his line, not striking, for over 0.5 s after the first 6.5 s; solid and hittable never while withdrawn', T, () => {
-    const whites = L.spawns.enemies.filter((e) => e.groupId === 502), spot = { x: -32.75, y: 70.52, z: 789.25 };
+    const whites = L.spawns.enemies.filter((e) => e.groupId === 502), spot = { x: -32.75, y: 70.52 + UP, z: 789.25 };
     const froms = [[-33.25, 70.5, 790.75], [-35.75, 70.5, 792.25], [-35.75, 70.2, 792.75], [-34.75, 69.9, 793.25], [-30.25, 68, 794.25], [-29.75, 70.5, 789.25]];
     let worst = 0, wrong = 0;
     for (const [x, y, z] of froms) {
-      const w = setupReal(whites, { x, y: y + 0.02, z }, L, 4.4) as B, cam = new ThirdPersonCamera();
+      const w = setupReal(whites, { x, y: y + UP + 0.02, z }, L, 4.4) as B, cam = new ThirdPersonCamera();
       const step = (snap = false) => {
         const i = scriptedInput([], [], [], 4.4);
         cam.yaw = 4.4;
@@ -168,7 +170,7 @@ describe('the palace’s white courts: no safe corner', () => {
   it('group 502 up already, he in the open yard at (17.25, 68, 812.25): in 20 s no white is in his line for over 2.5 s, the last 4 s before a strike of theirs apart', T, () => {
     const whites = L.spawns.enemies.filter((e) => e.groupId === 502), out: string[] = [];
     for (const [x, z, f] of [[17.25, 812.25, 3.14], [17.25, 812.25, 0], [21, 806, 3.14], [45, 800, 3.14]] as const) {
-      const w = setupReal(whites, { x, y: 68.02, z: z - 4 }, L, f) as B, cam = new ThirdPersonCamera(), W = w.phantoms as B[], shown = (h: B) => h.alive() && !h.view().untargetable, rose = new Set<number>();
+      const w = setupReal(whites, { x, y: 68.02 + UP, z: z - 4 }, L, f) as B, cam = new ThirdPersonCamera(), W = w.phantoms as B[], shown = (h: B) => h.alive() && !h.view().untargetable, rose = new Set<number>();
       const step = (snap = false) => {
         const i = scriptedInput([], [], [], f);
         cam.yaw = f;
@@ -181,7 +183,7 @@ describe('the palace’s white courts: no safe corner', () => {
       for (let k = 0; k < 6; k++) step(!k);
       W[0].notice(w.ctx(), { ...w.player.pos }, 'group');
       for (let k = 0; k < 900 && !(rose.size === W.length && W.some(shown)); k++) (step(), W.filter(shown).forEach((h) => rose.add(h.id)));
-      Object.assign(w.player.pos, { x, y: 68.02, z });
+      Object.assign(w.player.pos, { x, y: 68.02 + UP, z });
       Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
       step(true);
       for (const h of W.filter(shown)) h.notice(w.ctx(), { ...w.player.pos }, 'group');
@@ -203,10 +205,10 @@ describe('the palace’s white courts: no safe corner', () => {
   // Facing four ways of eight no arrival exists: after withdrawnMax it comes back at its post, 23 m off, and must be let close on foot
   // (COURT_RETURN.close). `close` 0 is the control: sent away again half-way, every 32 s, for ever.
   it('group 514, he stands still at (−8.3, 78, 909.1), 150 s, eight facings: a strike lands within 40 s of the withdrawal in every facing, the gate shut; with no time to close it does not', T, () => {
-    const all = L.spawns.enemies.filter((e) => e.groupId === 514), gate = L.barredGates!.find((g) => g.groups.includes(514))!, spot = { x: -8.3, y: 78.01, z: 909.1 };
+    const all = L.spawns.enemies.filter((e) => e.groupId === 514), gate = L.barredGates!.find((g) => g.groups.includes(514))!, spot = { x: -8.3, y: 78.01 + UP, z: 909.1 };
     const fight = (f: number, close: number, seconds: number, struck = false) => {
       COURT_RETURN.close = close;
-      const yaw = (f * Math.PI) / 4, w = setupReal([all[f % all.length]], { x: 0, y: 78.01, z: 922 }, L, yaw) as B, h = w.phantoms[0], cam = new ThirdPersonCamera(), gates = new BarredGates(w.sim, { warn: () => undefined });
+      const yaw = (f * Math.PI) / 4, w = setupReal([all[f % all.length]], { x: 0, y: 78.01 + UP, z: 922 }, L, yaw) as B, h = w.phantoms[0], cam = new ThirdPersonCamera(), gates = new BarredGates(w.sim, { warn: () => undefined });
       Object.assign(w.player.health, { max: 999, hp: 999 });
       const step = (snap = false) => {
         const i = scriptedInput([], [], [], yaw);
@@ -257,9 +259,9 @@ describe('the palace’s white courts: no safe corner', () => {
     const spots = [[-8.3025, 909.0578]];
     for (const dx of [-0.6, -0.3, 0, 0.3, 0.6]) for (const dz of [-0.3, 0, 0.3, 0.6]) if (dx || dz) spots.push([-8.3025 + dx, 909.0578 + dz]);
     for (const [x, z] of spots) for (const e of all) {
-      const spot = { x, y: 78.001, z };
+      const spot = { x, y: 78.001 + UP, z };
       if (!bodyFree({ physics: ph, actors: [], level: L } as B, spot, [])) continue;
-      const yaw = 1.8966, w = setupReal([e], { x: 0, y: 78.01, z: 922 }, L, yaw) as B, h = w.phantoms[0], cam = new ThirdPersonCamera();
+      const yaw = 1.8966, w = setupReal([e], { x: 0, y: 78.01 + UP, z: 922 }, L, yaw) as B, h = w.phantoms[0], cam = new ThirdPersonCamera();
       Object.assign(w.player.health, { max: 999, hp: 999 });
       let put = false;
       const step = (snap = false) => {
@@ -275,7 +277,7 @@ describe('the palace’s white courts: no safe corner', () => {
       h.notice(w.ctx(), { ...w.player.pos }, 'group');
       for (let k = 0; k < 900 && !(h.alive() && h.seq === 'none' && h.awareness() === 'alert'); k++) step();
       put = true;
-      Object.assign(h.pos, { x: x + 2.83, y: 79.134, z: z - 0.957 });
+      Object.assign(h.pos, { x: x + 2.83, y: 79.134 + UP, z: z - 0.957 });
       step(true);
       deliverHit(w.ctx(), h, makeHit(w.player, h, { kind: 'shuriken', damage: 1, knockback: 0 }));
       const t0 = w.sim.time;
@@ -307,7 +309,7 @@ describe('the palace’s white courts: no safe corner', () => {
       });
       const b = whites[0].ambush.leash;
       for (const [x, z] of spots[g]) {
-        const spot = { x, y: ph.groundHeight(x, z, 71.5).y + 0.01, z };
+        const spot = { x, y: ph.groundHeight(x, z, 71.5 + UP).y + 0.01, z };
         const w = setupReal(whites, spot, L);
         Object.assign((w.player as B).health, { max: 999, hp: 999 });
         const hold = () => (Object.assign((w.player as B).pos, spot), Object.assign((w.player as B).vel, { x: 0, y: 0, z: 0 }));
@@ -334,7 +336,7 @@ describe('the palace’s white courts: no safe corner', () => {
 
   // ---- A PAGE RELOAD AT A SHRINE IS A REST, as a death's resume is (the walk test's find; a freeze item of the Lead's)
   const SHRINES = [['SANMON', 30, 797, 502], ['GARDEN GATE', 30, 845, 507], ['TERRACE', -29, 888, null], ['FORECOURT', -18.4, 908.5, 514]] as const;
-  const at0 = (x: number, z: number, top: number): Vec3 => ({ x, y: ph.groundHeight(x, z, top).y + 0.01, z });
+  const at0 = (x: number, z: number, top: number): Vec3 => ({ x, y: ph.groundHeight(x, z, top + UP).y + 0.01, z });
   const reload = (spawns: EnemySpawn[], spot: Vec3) => {
     const w = setupReal(spawns, spot, L);
     Object.assign((w.player as B).health, { max: 999, hp: 999 });

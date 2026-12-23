@@ -33,6 +33,52 @@ it('tracks the real crouch/slide chest and excludes things beyond the player',()
   expect(fade.getX(0)).toBe(0);
 });
 
+it('fades a whole stone lantern through the ghost floor, not its welded neighbours',()=>{
+  const forms=new Forms(true),sight=new Sight(),camera=new T.PerspectiveCamera();
+  camera.position.y=1.08;
+  const add=(kind:Decor['kind'],x:number,z:number)=>{
+    const d={kind,pos:{x,y:0,z},scale:1,yaw:0,seed:1,tag:'forest-lantern-lit'} as Decor;
+    forms.markProp(()=>forms.decor(d),d);
+  };
+  add('stoneLantern',0,2);add('lantern',0,4);add('stoneLantern',4,4);
+  const mesh=new T.Mesh(forms.geometry(),new T.MeshBasicMaterial());sight.staticBatch(mesh,forms.props);
+  const attr=mesh.geometry.attributes.sightFade;
+  const span=(index:number)=>{
+    const {start,end}=forms.props[index];
+    return new Set(Array.from({length:end-start},(_,i)=>attr.getX(start+i)));
+  };
+  sight.update(camera,1/60,[player]);
+  expect(attr.array.BYTES_PER_ELEMENT).toBe(1);
+  expect(span(0)).toEqual(new Set([-1])); // cap, stone, frame and lit pane
+  expect(span(1)).toEqual(new Set([1])); // next ghost keeps its 18% floor
+  expect(span(2)).toEqual(new Set([0]));
+  sight.clear();
+  expect(attr.array.every(v=>v===0)).toBe(true);
+  mesh.geometry.dispose();mesh.material.dispose();sight.dispose();
+});
+
+it('keeps the pass active for a lone vanished lantern and releases smoothly across a turn',()=>{
+  const camera=new T.PerspectiveCamera(),sight=new Sight(),mesh=new T.Mesh(new T.BoxGeometry(),new T.MeshBasicMaterial());
+  const box=new T.Box3(new T.Vector3(-.5,0,2),new T.Vector3(.5,2.4,3));
+  sight.staticBatch(mesh,[new Occluder(box,0,mesh.geometry.attributes.position.count,true)]);
+  function turn(x:number) {
+    camera.position.set(x,1,0);sight.update(camera,1/60,[player]);
+    return mesh.geometry.attributes.sightFade.getX(0);
+  }
+  expect(turn(0)).toBe(-1);expect(sight.active).toBe(1);
+  expect(mesh.layers.isEnabled(GHOST_LAYER)).toBe(true);
+  // Both sides of the entry threshold but still inside the exit band.
+  for(let i=0;i<20;i++) expect(turn(i%2?1.94:2.02)).toBe(-1);
+  let previous=-1;
+  for(let i=0;i<15;i++) {
+    const value=turn(4);
+    expect(value).toBeGreaterThanOrEqual(previous);expect(value-previous).toBeLessThan(.12);
+    previous=value;
+  }
+  expect(previous).toBe(0);expect(sight.active).toBe(0);
+  mesh.geometry.dispose();mesh.material.dispose();sight.dispose();
+});
+
 it('retains brief grazes, follows placements through compaction and eases out over at least 200ms',()=>{
   const {a,b,mesh,camera,update,fade}=fixture();
   camera.position.x=2;update();expect(fade()).toBe(0);

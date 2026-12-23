@@ -3,10 +3,10 @@
 import type { Actor, Battle, BattleView, Level, SimContext } from '../../core/contract';
 import { boxCenter, type Vec3 } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
-import { battleOf, edgeBetween, onGround, setBattleAsleep, setBattleWon, setStandsBy, struckStandingBy } from '../shared/battle';
+import { battleOf, companiesOf, edgeBetween, onGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setStandsBy, struckStandingBy, type BattleCompany } from '../shared/battle';
 import { isBossActor } from '../shared/enemy';
 import { inPicture } from '../shared/perception';
-import { WispCoven, type Escort } from '../wisp';
+import { isWisp, WispCoven, type Escort } from '../wisp';
 import { squadFor } from './squad';
 // (imported by its own path, not through ./index: the wisps import that)
 
@@ -23,11 +23,25 @@ export const BATTLE = {
   visitor: { s: 60, dy: 4 },
 } as const;
 
-type Member = Actor & { hp?(): number; maxHp?(): number; awareness?(): string; notice?(ctx: SimContext, at: Vec3, reason: 'group'): void; rouse?(ctx: SimContext, at: Vec3): void };
+type Member = Actor & { hp?(): number; maxHp?(): number; awareness?(): string; notice?(ctx: SimContext, at: Vec3, reason: 'group'): void; rouse?(ctx: SimContext, at: Vec3): void; callOff?(ctx: SimContext): void };
 /** He knows of the player now, also if he lies in wait (rouse: the red; the whites' `notice` springs their group itself). */
 const tell = (ctx: SimContext, a: Member, at: Vec3): void => void (a.rouse ? a.rouse(ctx, at) : a.notice?.(ctx, at, 'group'));
+/** A company in the attempt under way. `down`: all of its members have fallen in it, and its ground is ordinary ground. */
+interface Company { ids: ReadonlySet<number>; ground: BattleCompany['ground']; down: boolean }
 interface Run {
   spec: Battle;
+  /** Battle.keeps: it is never put back but by restart() (his death, a load) */
+  keeps: boolean;
+  /** Battle.companies; null: it has none */
+  companies: Company[] | null;
+  /** the company on whose ground he stands, or stood last: the only one that begins anything */
+  active: Company | null;
+  /** members whose company waits (setCompanyWaits) */
+  idle: Set<number>;
+  /** (keeps) `on`: it has come to rest since it was last fought, and its wisps stay as they are; `fallen`: how many were down then */
+  rested: { on: boolean; fallen: number };
+  /** who stood by and has joined in this attempt: he does so no more */
+  joined: Set<number>;
   ids: ReadonlySet<number>;
   report: BattleView;
   coven: WispCoven | null;
@@ -46,6 +60,10 @@ interface Run {
   /** Who has STOOD ALIVE in this attempt, the actor himself and not his id (old and fresh may be there together for a step): only he can fall in it. (A dead one still lying there from the attempt before, because the game has not
    *  brought him back yet, is no fallen of this one: Sol, e441bd46. So this runner needs nothing done between two of its steps.) */
   stood: Set<Actor>;
+  /** (without a ground, or `keeps`) his health as a NEW attempt, or the end of a rest, found him: nobody is brought back for it, so an old wound is no new blow. Empty in the first attempt: there everybody came whole,
+   *  and who is hurt in its very first step has been struck. `again`: this is not the first */
+  had: Map<number, number>;
+  again: boolean;
   /** s one has been GONE ALIVE: not in the sim, and not seen dead before */
   gone: number;
   /** those of them for whom it has started over already, until they are back; and how many there have ever been. A FAULT of the game wherever
@@ -68,12 +86,13 @@ export class Battles {
       const spec = battleOf(level, groupId);
       if (!spec) return [];
       const ids = level.spawns.enemies.filter((e) => e.groupId === groupId).map((e) => e.id), report: BattleView = { groupId: spec.groupId, state: 'waiting', outside: 0 };
-      const ground = spec.ground;
+      const ground = spec.ground, keeps = !!spec.keeps && !!ground, rested = { on: false, fallen: 0 };
+      const companies = companiesOf(spec)?.map((c): Company => ({ ids: new Set(c.ids), ground: c.ground, down: false })) ?? null;
       const coven = spec.wisps && ground
         ? new WispCoven({
           id: ids[0], // (whose they are: only that there is someone is ever read)
           battleGroup: spec.groupId,
-          alive: () => report.state === 'fighting',
+          alive: () => report.state === 'fighting' || rested.on,
           wispQuiet: () => false,
           plannedCuts: () => [],
           wispInCourt: (p) => onGround(ground, p.x, p.z),
@@ -82,7 +101,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), visited: 0, gone: 0, away: new Set<number>(), everGone: 0 }];
+      return [{ spec, keeps, companies, active: null, idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -103,10 +122,10 @@ export class Battles {
     const asleep = ctx.time < this.bossUntil - 1e-9;
     for (const run of this.runs) {
       const { spec, report, coven } = run;
-      if (!spec.ground || report.state === 'won' || asleep === (report.state === 'asleep')) continue;
+      if (report.state === 'won' || asleep === (report.state === 'asleep')) continue;
       // (it does not wake under somebody from outside who fights on its ground: he followed the player there while it slept, and from that step on he would
       // stand beside him blind and not to be hurt, until he goes home. The ronin coder, f7e88f27)
-      if (!asleep && run.visited < BATTLE.visitor.s && this.visited(ctx, run)) {
+      if (!asleep && spec.ground && run.visited < BATTLE.visitor.s && this.visited(ctx, run)) {
         run.visited += ctx.dt; // (never without end: Sol on 1f1c00bf)
         continue;
       }
@@ -115,9 +134,16 @@ export class Battles {
       // (also one not begun yet of which somebody has fallen or is hurt in this step: restart() forgets who has fallen, and nobody would bring
       // him back. The battle would then miss him as one who left alive; the game shell's reader, bb528631)
       const touched = report.state === 'fighting' || ctx.actors.some((a) => run.ids.has(a.id) && ((m: Member) => (m.hp ? m.hp() <= 0 || (!!m.maxHp && m.hp() < m.maxHp()) : !m.alive()))(a as Member));
-      if (report.state === 'fighting') coven?.end(ctx, true);
-      if (touched) out.reset.push(spec.groupId);
-      this.restart(spec.groupId);
+      if (report.state === 'fighting' && !run.keeps) coven?.end(ctx, true);
+      // (ONE WITHOUT A GROUND SLEEPS TOO, the Lead ed9a51b7: else its members would fight on in the middle of a boss's fight. But nobody is brought back for it: its fallen stay
+      // down, its wounded stay wounded, and whoever is left loses sight of him and goes home)
+      // (so does one that KEEPS its wounds, ground or not: rest())
+      if (touched && spec.ground && !run.keeps) out.reset.push(spec.groupId);
+      // (an open warning is over in this very step and the turn free, as where the game takes all of them out to put them back. A shuriken in
+      // the air still lands, as everywhere: with a ground it goes too, but only because its thrower is taken out, the Lead 4593d117)
+      if (asleep && !spec.ground) for (const a of ctx.actors) if (run.ids.has(a.id)) (a as Member).callOff?.(ctx);
+      if (run.keeps) this.rest(ctx, run);
+      else this.restart(spec.groupId);
       if (asleep) report.state = 'asleep';
       setBattleAsleep(ctx.physics, spec.groupId, asleep);
     }
@@ -142,7 +168,7 @@ export class Battles {
       // the game brings him back with the others. So the well neither opens for nothing nor stays shut for good.
       if ([...ids].every((id) => run.fallen.has(id) || left.some((a) => a.id === id))) run.gone = 0;
       else {
-        const he = ctx.player, near = !!he?.alive() && !!spec.ground && onGround(spec.ground, he.pos.x, he.pos.z);
+        const he = ctx.player, near = !!he?.alive() && !!spec.ground && this.on(run, he.pos);
         if ((near || report.state === 'fighting') && !run.lost) run.gone += ctx.dt;
         if (run.gone >= BATTLE.missing - 1e-9) {
           for (const id of ids) if (!run.fallen.has(id) && !run.away.has(id) && !left.some((a) => a.id === id)) {
@@ -157,10 +183,13 @@ export class Battles {
         if (report.state === 'waiting') continue;
       }
       if (report.state === 'waiting') {
-        const fell = spec.ground ? left.length !== ids.size : here.some((a) => !left.includes(a) && run.stood.has(a));
-        const struck = fell || left.some((a) => a.hp && a.maxHp && a.hp() < a.maxHp());
-        if (!struck && !left.some((a) => a.awareness?.() === 'alert')) continue;
+        // (after a rest its old dead are no new fall)
+        const fell = run.rested.on ? run.fallen.size > run.rested.fallen : spec.ground ? left.length !== ids.size : here.some((a) => !left.includes(a) && run.stood.has(a));
+        if (!spec.ground && run.again) for (const a of left) if (a.hp && !run.had.has(a.id)) run.had.set(a.id, a.hp());
+        const struck = fell || left.some((a) => this.hurt(run, a));
+        if (!struck && !this.meets(ctx, run, left)) continue;
         report.state = 'fighting';
+        run.rested.on = false;
         coven?.arm(ctx.time);
         // HIS FIRST BLOW BEGINS IT FOR ALL OF THEM, in this very step (the Lead, ccbc86c6): else he takes them from behind one after another, as long as each
         // looks away. They know of him, also of one who threw and has stepped out; nobody warns for a moment. (Without a ground they may stand far apart.)
@@ -170,6 +199,7 @@ export class Battles {
         }
         this.begin(ctx, run, left);
       }
+      if (run.companies) this.stations(ctx, run, run.companies, left);
       for (const e of escorts) e.dead = run.fallen.has(e.id);
       // he has died: it is lost, also when the last one falls with him, until the game's rewind restarts it; its wisps go
       if (!ctx.player?.alive()) run.lost = true;
@@ -190,19 +220,81 @@ export class Battles {
         continue;
       }
       const p = ctx.player;
+      // (with companies, the 10 s outside count only on ground of NO company: standing on a fallen company's ground is inside the battle; the Lead c274c8a6)
       if (!spec.ground || !p || !p.alive() || onGround(spec.ground, p.pos.x, p.pos.z)) continue;
       report.outside += ctx.dt;
       if (report.outside < BATTLE.outside - 1e-9) continue;
+      if (run.keeps) {
+        this.rest(ctx, run);
+        continue;
+      }
       coven?.end(ctx, true);
       this.restart(spec.groupId);
       out.reset.push(spec.groupId);
     }
     return out;
   }
+  /** Is this place on its ground? With companies: on that of one that has not fallen (a fallen one's is ordinary ground); in a battle with wisps, which
+   *  roam all of it to the end, on that of any. */
+  private on(run: Run, p: Vec3): boolean {
+    return run.companies && !run.coven ? run.companies.some((c) => !c.down && onGround(c.ground, p.x, p.z)) : !!run.spec.ground && onGround(run.spec.ground, p.x, p.z);
+  }
+  /** Does it begin by itself, without a blow: does one of them know of him? One at rest (`keeps`) goes on only when he is back on its ground: whoever still
+   *  looks for him as it comes to rest begins nothing. And with nobody left but its wisps his coming is enough. */
+  private meets(ctx: SimContext, run: Run, left: readonly Member[]): boolean {
+    const knows = left.some((a) => a.awareness?.() === 'alert');
+    if (!run.rested.on) return knows;
+    return (knows || !left.length) && !!ctx.player?.alive() && this.on(run, ctx.player.pos);
+  }
+  /** ONE THAT KEEPS ITS WOUNDS COMES TO REST (ten seconds outside, a boss's fight, and again as it wakes): open warnings are over in this very step, and its
+   *  clock starts anew. Nothing else is touched: the fallen are still fallen, the wounded wounded, and whoever is up loses sight of him beyond the edge
+   *  and goes to his post by his own search's end, as in a battle without a ground (their own standDown() is not for this: the knight's lowers his weapon for good). */
+  private rest(ctx: SimContext, run: Run): void {
+    this.dismiss(ctx.physics, run);
+    for (const a of ctx.actors) {
+      const m = a as Member & { groupId?: number };
+      if (run.coven && isWisp(a)) {
+        // (only a charge still in its warning: one that rises, dashes or cuts goes on)
+        if (m.groupId === run.spec.groupId && a.currentSeq() === 'windup') m.callOff?.(ctx);
+        continue;
+      }
+      if (!run.ids.has(a.id)) continue;
+      if (m.hp ? m.hp() > 0 : m.alive()) {
+        if (m.hp) run.had.set(a.id, m.hp());
+        m.callOff?.(ctx);
+      } else if (run.stood.has(a)) run.fallen.add(a.id); // (he fell in this very step, or while it slept)
+    }
+    Object.assign(run.rested, { on: true, fallen: run.fallen.size });
+    run.gone = 0;
+    Object.assign(run.report, { state: 'waiting', outside: 0 });
+  }
+  /** COMPANIES, each step of the fight: which have fallen, whose ground he is on, and who therefore waits at his post. On no company's ground nothing
+   *  changes: the edge keeps all of them from him. One whose warning or strike is still under way waits from its end on. Whose turn it becomes begins after
+   *  the battle's `gap`; an attack of the others still open holds the turn, so it is never before the end of that. */
+  private stations(ctx: SimContext, run: Run, companies: readonly Company[], left: readonly Member[]): void {
+    const { groupId, gap } = run.spec, p = ctx.player, turn = squadFor(ctx.physics, groupId).turn;
+    companies.forEach((c, i) => {
+      if (c.down) return;
+      for (const id of c.ids) if (!run.fallen.has(id)) return;
+      c.down = true;
+      setCompanyFallen(ctx.physics, groupId, i, true);
+    });
+    const here = (c: Company) => !c.down && !!p?.alive() && onGround(c.ground, p.pos.x, p.pos.z);
+    if (!run.active || !here(run.active)) run.active = companies.find(here) ?? run.active;
+    if (!run.active) return;
+    for (const { id } of left) {
+      const waits = !run.active.ids.has(id);
+      if (waits === run.idle.has(id) || (waits && turn?.current() === id)) continue;
+      setCompanyWaits(ctx.physics, id, waits);
+      if (waits) run.idle.add(id);
+      else run.idle.delete(id);
+      turn?.hold(id, waits || run.standing.has(id) ? Infinity : ctx.time + gap);
+    }
+  }
   /** Is one who is no member, and not at rest, on its ground? */
   private visited(ctx: SimContext, run: Run): boolean {
     return ctx.actors.some((a) => a !== ctx.player && a.faction === 'enemy' && a.alive() && !run.ids.has(a.id) && ((a as Member).awareness?.() ?? 'unaware') !== 'unaware'
-      && onGround(run.spec.ground!, a.pos.x, a.pos.z) && Math.abs(a.pos.y - (ctx.player ?? a).pos.y) <= BATTLE.visitor.dy);
+      && this.on(run, a.pos) && Math.abs(a.pos.y - (ctx.player ?? a).pos.y) <= BATTLE.visitor.dy);
   }
   /** Is it won with this step: he lives, all of them have fallen in this attempt, and no wisp is here or still to rise for one of them? */
   private over(ctx: SimContext, run: Run): boolean {
@@ -216,15 +308,19 @@ export class Battles {
     for (const e of run.escorts) e.dead = true;
     return !run.coven?.pending(run.escorts);
   }
+  /** Has he been hurt IN THIS ATTEMPT? Asked wherever a wound counts (it begins, who stands by, who is first): without a ground, or where it keeps its wounds, he may bring an old one, which is no blow (Sol on 3b66d04f). */
+  private hurt(run: Run, a: Member): boolean {
+    return !!a.hp && !!a.maxHp && a.hp() < (run.had.get(a.id) ?? a.maxHp());
+  }
   /** An attempt begins: who stands by, and how it opens. One of them already hurt has been attacked: he stands by no more, nor is he first. */
   private begin(ctx: SimContext, run: Run, left: readonly Member[]): void {
     const { standBy, opening } = run.spec;
     run.began = ctx.time;
     if (!standBy && !opening) return;
     const turn = squadFor(ctx.physics, run.spec.groupId).turn;
-    const whole = (id: number) => left.some((a) => a.id === id && !(a.hp && a.maxHp && a.hp() < a.maxHp()));
+    const whole = (id: number) => left.some((a) => a.id === id && !this.hurt(run, a));
     for (const { id } of standBy ?? []) {
-      const stands = whole(id);
+      const stands = whole(id) && !run.joined.has(id);
       setStandsBy(ctx.physics, id, stands);
       if (stands) run.standing.add(id);
       turn?.hold(id, stands ? Infinity : ctx.time + BATTLE.joinAfter);
@@ -238,8 +334,9 @@ export class Battles {
     const { standBy, opening } = run.spec, turn = squadFor(ctx.physics, run.spec.groupId).turn, lives = (id: number) => left.some((a) => a.id === id);
     const join = (id: number, struck: number | null, at: number): void => {
       run.standing.delete(id);
+      run.joined.add(id);
       if (struck === null) setStandsBy(ctx.physics, id, false); // (struck: the mark stays, it turns the rest of that step)
-      turn?.hold(id, at + BATTLE.joinAfter);
+      turn?.hold(id, run.idle.has(id) ? Infinity : at + BATTLE.joinAfter);
       // (he may not have noticed the player yet: whoever joins knows of him)
       const he = left.find((a) => a.id === id);
       if (he && ctx.player && he.awareness?.() !== 'alert' && !edgeBetween(ctx, he, ctx.player)) tell(ctx, he, { ...ctx.player.pos });
@@ -250,19 +347,29 @@ export class Battles {
       if (struck !== null || enough) join(id, struck, struck === null || enough ? ctx.time : struck);
     }
     // (when all who are due have joined and everyone alive still stands by: ONE of them joins, or nobody would fight)
-    if (left.length && left.every((a) => run.standing.has(a.id))) join(standBy!.find((b) => lives(b.id))!.id, null, ctx.time);
+    // (of the company he is on, if it has any: the others wait in any case)
+    const up = run.active, those = up ? left.filter((a) => up.ids.has(a.id)) : left;
+    if (those.length && those.every((a) => run.standing.has(a.id))) join(standBy!.find((b) => those.some((a) => a.id === b.id))!.id, null, ctx.time);
     const p = ctx.player;
     if (!opening || !turn || !p) return;
-    if (opening.first !== undefined && !lives(opening.first)) turn.passFirst();
+    if (opening.first !== undefined && (!lives(opening.first) || run.idle.has(opening.first))) turn.passFirst(); // (nobody waits for one whose company waits)
     if (ctx.time > run.began + opening.alone) return;
     const seen = new Set<number>();
     for (const a of [...left, ...(run.coven?.active() ?? [])]) if (inPicture(ctx, boxCenter(a.bounds()))) seen.add(a.id);
     turn.look(seen);
   }
-  /** Nobody of this battle stands by. */
+  /** Nobody of this battle stands by, and no company of it waits. */
   private dismiss(world: PhysicsWorld, run: Run): void {
     for (const { id } of run.spec.standBy ?? []) setStandsBy(world, id, false);
     run.standing.clear();
+    run.active = null;
+    if (!run.idle.size) return;
+    const turn = squadFor(world, run.spec.groupId).turn;
+    for (const id of run.idle) {
+      setCompanyWaits(world, id, false);
+      turn?.hold(id, this.now); // (from now on held by nothing)
+    }
+    run.idle.clear();
   }
   /** CharacterView.mourning of this actor (Battle.opening.mourning): 1 until his battle begins, evenly down to 0 over its quiet; undefined:
    *  he is no member of such a battle. */
@@ -273,7 +380,7 @@ export class Battles {
     const quiet = r.spec.opening!.quiet;
     return r.report.state === 'won' || quiet <= 0 ? 0 : Math.max(0, 1 - (this.now - r.began) / quiet);
   }
-  /** As before the first attempt (its reset; the game's own after a death). One with a ground that is won stays won: this does nothing to it.
+  /** As before the first attempt (its reset; the game's own after a death), also one that `keeps`: this alone makes it whole again. One with a ground that is won stays won: this does nothing to it.
    *  One without a ground begins anew also then: nothing of it is saved, and its members may stand again after a death. */
   restart(groupId: number): void {
     for (const r of this.runs) if (r.spec.groupId === groupId && (r.report.state !== 'won' || !r.spec.ground)) {
@@ -281,6 +388,14 @@ export class Battles {
       r.lost = false;
       r.fallen.clear();
       r.stood.clear();
+      r.had.clear();
+      r.again = true;
+      r.joined.clear();
+      Object.assign(r.rested, { on: false, fallen: 0 });
+      r.companies?.forEach((c, i) => {
+        c.down = false;
+        if (this.physics) setCompanyFallen(this.physics, groupId, i, false);
+      });
       r.gone = 0;
       Object.assign(r.report, { state: 'waiting', outside: 0 });
       if (r.report.wisps) r.report.wisps.risen = 0;

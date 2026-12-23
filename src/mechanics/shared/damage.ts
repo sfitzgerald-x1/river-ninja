@@ -11,7 +11,7 @@ import { hitCrossesEdge, turnsStandingBy } from './battle';
 import type { Actor, HitInfo, HitKind, HitResult, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { boxCenter, clamp, norm3 } from '../../core/math';
-import { evadesStar, struckUnderStarRule, underStarRule } from './starGuard';
+import { evadesStar, starWasted, struckUnderStarRule, underStarRule } from './starGuard';
 import { ABILITY, FEEL } from './tuning';
 
 /**
@@ -107,6 +107,8 @@ export interface HitResultEx extends HitResult {
    * combo advance) and a thrown weapon to ricochet.
    */
   deflected?: true;
+  /** With `deflected`: the target takes no more shurikens until the player's sword has cut it (the bandit lieutenant's limit). Copied into the `deflect` event. */
+  swordOnly?: true;
   /**
    * The hit landed through armour at a reduced multiplier: 'heavy' (× 0.25: his wind-up and active swing from the
    * front) or 'light' (× 0.6: his recovery from the front). Absent on a full hit. Copied into the `hit` event.
@@ -252,7 +254,7 @@ export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo
   if (by) {
     // (a star he evades, starGuard.ts: the spark and sound of a guard, and the star is spent on it. `by`: how, as it happens; his pose may be another before the next picture)
     const d = norm3(hit.knockback);
-    ctx.events.emit('deflect', { attackerId: hit.attackerId, targetId: target.id, pos: hit.pos, dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d, guard: true, kind: hit.kind, by });
+    ctx.events.emit('deflect', { attackerId: hit.attackerId, targetId: target.id, pos: hit.pos, dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d, guard: true, kind: hit.kind, by, ...(starWasted(ctx, ruled, hit) ? { swordOnly: true as const } : null) });
     return { ...NO_HIT, deflected: true };
   }
   const res = target.receiveHit(hit, ctx) as HitResultEx;
@@ -278,6 +280,7 @@ export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo
     if (feel.trauma > 0) ctx.events.emit('shake', { trauma: res.killed ? Math.min(1, feel.trauma * 1.4) : feel.trauma });
   } else if (!res.evaded && target.alive()) {
     const d = norm3(hit.knockback);
+    const told = !!ruled && !!res.deflected && starWasted(ctx, ruled, hit); // (told of each, whatever else the event says)
     ctx.events.emit('deflect', {
       attackerId: hit.attackerId,
       targetId: target.id,
@@ -285,6 +288,7 @@ export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo
       // the blow's direction (as in `hit`), and whether it met a GUARD rather than invulnerability
       dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d,
       ...(res.deflected ? { guard: true } : null),
+      ...(res.swordOnly ? { swordOnly: true as const, by: 'guard' as const } : told ? { swordOnly: true as const } : null),
       kind: hit.kind, // what was deflected: a sword swing bounces, a thrown weapon ricochets
     });
   }

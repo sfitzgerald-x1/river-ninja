@@ -1,8 +1,8 @@
 // THE JOURNEY — per-leg structures (forest → village → platforming → boss), built on the terrain coder's ground.
 // The interface the world coder's assembly calls (proposed in PLAN-leg2.md): a pure function per leg returns what the
 // leg adds and what ground items it clears; `applyLeg` stamps ids and `leg` onto a Level.
-import type { Checkpoint, Decor, EnemySpawn, Fall, Level, LegId, LevelPath, ParkourRoute, ParkourStep, River, Solid, TerrainData, Zone } from '../../core/contract';
-import type { Box3 } from '../../core/math';
+import type { Checkpoint, Decor, EnemySpawn, Fall, Find, Level, LegId, LevelPath, ParkourRoute, ParkourStep, River, Solid, TerrainData, Zone } from '../../core/contract';
+import type { Box3, Vec3 } from '../../core/math';
 import type { AscentLayout } from '../ascent/layout';
 import type { PostStretchJob } from '../ascent/journey';
 
@@ -64,13 +64,19 @@ export interface LegStructures {
    *  stretch's record (undefined with the stretch off) — whatever lives in a strip or straddles a cut is placed there */
   postStretch?: PostStretchJob[];
   checkpoints: Omit<Checkpoint, 'id' | 'leg'>[];
+  /** Ink caches. `id` is fixed for good, from 100 up and unique in the whole journey: the save keeps the ids of the spent ones
+   *  (RunSave.spent), so a counted id would empty the wrong cache when one is added. An id used twice is an error. */
+  pickups?: { id: number; pos: Vec3 }[];
+  /** Hidden finds (`Level.finds`). `id` is fixed for good and unique among the finds of the whole journey (a range of their own): the save
+   *  keeps it, and the id of a find that is removed is never used again. An id used twice is an error. */
+  finds?: Find[];
   paths: Omit<LevelPath, 'leg'>[];
   sections: NonNullable<Level['sections']>;
   /** Authored platforming lines (ParkourRoute without ids; a move's `solidKey` names one of our solids). */
   routes: (Omit<ParkourRoute, 'id' | 'leg' | 'moves'> & { moves: (ParkourStep & { solidKey?: string })[] })[];
   /** Ground items to remove before adding: tree trunks + tree decor, undergrowth decor, grass / thicket zones. */
   /** `rocks`: the terrain's round scenery boulders (`rock` cylinders) whose centre lies in the box go too — fight grounds */
-  clear: { box: Box3; trees: boolean; undergrowth: boolean; zones: boolean; rocks?: boolean; /** also the terrain's 'outcrop' pieces (never a runnable face or rock work) */ outcrops?: boolean }[];
+  clear: { box: Box3; trees: boolean; undergrowth: boolean; zones: boolean; rocks?: boolean; /** also the terrain's 'outcrop' pieces (never a runnable face or rock work) */ outcrops?: boolean; /** also the torii tunnel's gates whose centre lies in the box, each with both its posts (a path leaves the tunnel there); no id moves */ gates?: boolean }[];
   checks: JourneyChecks;
   /** Structures applied AFTER everything `buildJourney` adds — its own late solids and its last zone, the spawn catch —
    *  so their ids come above every solid, zone, decor and spawn already built and nothing on main renumbers (the lead,
@@ -140,6 +146,23 @@ export interface JourneyChecks {
   farBank?: { maples: number; pines: number; scrub: number; under: number; reeds: number; refused: Record<string, number> };
   gatesWood?: { trees: number; maples: number; pines: number; under: number; scrub: number; stepped: number; reject?: Record<string, number> };
   lake?: { outline: [number, number][]; island: { x: number; z: number; r: number; top?: number; gentle?: number }; /** the island's flat square top and its footprint (sides included) */ islandTop?: Box3; islandFoot?: Box3; /** the crossings: the only corridors where a path may near or cross the ice, and the only `lake-bridge`s */ crossings?: { name: string; boxes: Box3[] }[]; groundY: number; iceY: number; rise: [number, number]; keepOut: { name: string; box: Box3; d: number }[] };
+  /** THE DEN's PLACE (den.ts): the ground pieces it took out and what it planted, by the ids and places of the ground it was built on.
+   *  `trunk`: the id of a tree's trunk solid (absent: it had none). A boulder the assembly drops later by its own rules is named too */
+  den?: {
+    counts: { maples: number; boulders: number; again: number; greened: number; more: number };
+    /** out of the great crown's lane; the boulders also off the trail */
+    maples: { id: number; trunk?: number; x: number; z: number }[];
+    boulders: { id: number; x: number; z: number }[];
+    /** the summer tree planted for each maple taken (`of`: its id; `off`: m from it), and the maples no place was found for */
+    again: { of: number; x: number; z: number; off: number }[];
+    noPlace: number[];
+    /** the two ordinary trees at the clearing's edge */
+    rim: { x: number; z: number }[];
+    /** autumn maples round the great tree, put back as summer trees where they stood */
+    greened: { id: number; trunk?: number; x: number; z: number }[];
+    /** further trees in the open meadow (`room`: m to the nearest tree when it was planted) */
+    more: { x: number; z: number; room: number }[];
+  };
   /** the leg's tree species: every tree decor of ours is `kind` but the named exceptions (by tag, one tree each) */
   species?: { kind: string; exceptions: string[] };
   spans?: { slab: Box3; pieces: Box3[]; abutment: Box3 }[];

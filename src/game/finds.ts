@@ -14,13 +14,16 @@ import type { RunSave } from './runSave';
 export const OLD_RUN_SHURIKENS = 5;
 /** A find lies on a surface at most this far (m) above or below its `pos.y`. */
 const SURFACE_BAND = 0.3;
+/** He takes a find from at most this far (m) below it (from above, `PICKUP_HEIGHT` as for a pip): it is earned where it lies. At 2 m a hard jump
+ *  from the road got the one on the thousand gates' last beam (the captain, 2026-12-23) */
+export const FIND_BELOW = 1;
 /** m over that surface: the point of a find that must be in the clear, so that what it lies on does not hide it. */
 const FIND_LIFT = 0.25;
 /** m under the top of his head: the higher of the two points he reaches from. */
 const HEAD_DROP = 0.1;
 
-/** What the finished journey hides (the captain's numbers), for the pause menu's "x of y". Fixed here: counted in the level, a build that
- *  does not hold them all yet would promise too few. A test keeps the journey from ever holding more shurikens. */
+/** What the finished journey hides (the captain's numbers). The pause menu says "x of y" with it for the wells; for the shurikens it counts those
+ *  this map really hides, so that nobody looks for one that is not there yet. A test keeps the journey from ever hiding more shurikens. */
 export const JOURNEY_SECRETS = { wellspring: 4, shuriken: 4 } as const;
 /** One line of that count. */
 export interface SecretCount {
@@ -101,14 +104,16 @@ export class Finds {
     return Math.min(COMBAT.shurikenCeiling, this.start + this.taken.size);
   }
 
-  /** How many he has found in this run, and of how many. Empty where the level as built hides none: nobody should look for what
-   *  is not there yet. Still there once he has them all. The same array until he finds another. `wells`: how many he has drunk from
-   *  (battles.ts, `wellsFound`), null where the level has none; they come first. */
+  /** How many of this map's he has found in this run, and how many it hides. Empty where the level as built hides none: nobody should look
+   *  for what is not there yet. (One he has from another map is not counted here, though he carries its shuriken.) Still there once he has
+   *  them all. The same array until he finds another. `wells`: how many he has drunk from (battles.ts, `wellsFound`), null where the level
+   *  has none; they come first. */
   secrets(wells: number | null = null): readonly SecretCount[] {
     if (this.counted && this.countedWells === wells) return this.counted;
     this.countedWells = wells;
-    const row = (kind: SecretCount['kind'], found: number): SecretCount => ({ kind, found: Math.min(JOURNEY_SECRETS[kind], found), total: JOURNEY_SECRETS[kind] });
-    return (this.counted = [...(wells !== null ? [row('wellspring', wells)] : []), ...(this.hidden > 0 ? [row('shuriken', this.taken.size)] : [])]);
+    const row = (kind: SecretCount['kind'], found: number, total: number): SecretCount => ({ kind, found: Math.min(total, found), total });
+    const left = this.list.filter((f) => !this.taken.has(f.id)).length;
+    return (this.counted = [...(wells !== null ? [row('wellspring', wells, JOURNEY_SECRETS.wellspring)] : []), ...(this.hidden > 0 ? [row('shuriken', this.hidden - left, this.hidden)] : [])]);
   }
 
   /** Ascending, for the save. */
@@ -137,7 +142,7 @@ export class Finds {
       const dx = f.pos.x - p.x;
       const dz = f.pos.z - p.z;
       const dy = f.pos.y - p.y;
-      if (dx * dx + dz * dz > PICKUP_RADIUS * PICKUP_RADIUS || dy < -PICKUP_HEIGHT || dy > PICKUP_HEIGHT) continue;
+      if (dx * dx + dz * dz > PICKUP_RADIUS * PICKUP_RADIUS || dy < -PICKUP_HEIGHT || dy > FIND_BELOW) continue;
       if (!reaches(sight, player, f)) continue;
       const was = this.max;
       this.taken.add(f.id);

@@ -2,7 +2,7 @@
 // goes on running the same way is. (Before, the outer bolts passed as far beside the player as a step or a roll takes him: 131 hits in
 // 420 clear dodges at 8 to 12 m.) And the lead's: one fan never costs two hits, and an outer bolt is seen coming by whom it hits.
 // REAL player, REAL combat kit, the game's own camera.
-import { expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { Action, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
@@ -10,6 +10,11 @@ import type { Vec3 } from '../../core/math';
 import { box3, distXZ } from '../../core/math';
 import { SORCERER } from './spells';
 import { arena, at, flat, solid, spawn, type Arena } from './testkit';
+
+// (this file is about the bolts: they are cast at one who stands as well. The ring he gets in a duel has ring.test.ts)
+const inDuel = SORCERER.ringFor as { on: boolean };
+beforeAll(() => void (inDuel.on = false));
+afterAll(() => void (inDuel.on = true));
 
 vi.setConfig({ testTimeout: 1_200_000 });
 type Dir = 'side' | 'other' | 'back' | 'in' | null;
@@ -62,6 +67,7 @@ function shoot(k: Way, d: number, i: number, o: { level?: Level; look?: Look; be
     if (e.kind === 'fireBolt' && bolts.length < 3) bolts.push(e.projectileId);
   });
   w.sim.events.on('projectileImpact', (e) => {
+    if (e.harmless) return; // (it went out on him: no hit)
     const n = bolts.indexOf(e.projectileId);
     if (n < 0 || !e.onEntity) return;
     if (n === 1) return void out.mids++;
@@ -301,7 +307,7 @@ it('two of him, one fan after the other: who dodges the second is not hit by wha
     });
     const rings: Vec3[] = []; // (a ring he does not walk out of, and the patch in its middle, are not what is asked here)
     w.sim.events.on('groundTell', (e) => { if (e.kind === 'fireRing') rings.push({ ...e.a }); });
-    w.sim.events.on('projectileImpact', (e) => { if (mine.has(e.projectileId) && e.onEntity) bolts++; });
+    w.sim.events.on('projectileImpact', (e) => { if (mine.has(e.projectileId) && e.onEntity && !e.harmless) bolts++; });
     w.sim.events.on('hit', (e) => {
       if (e.targetId !== w.player.id || (e.attackerId !== 301 && e.attackerId !== 302)) return;
       const zone = w.events('fireZone').filter((z) => distXZ(z.p.pos as Vec3, w.player.pos) <= 1.2 && !rings.some((r) => distXZ(r, z.p.pos as Vec3) < 0.01)).at(-1);
@@ -336,6 +342,7 @@ it('whoever runs straight away as the charge begins, the bolts come down; none g
         up = Math.max(up, e.vel.y);
       });
       w.sim.events.on('projectileImpact', (e) => {
+        if (e.harmless) return; // (it went out on him: no hit)
         if (!mine.has(e.projectileId)) return;
         if (e.onEntity) met++;
         else landed++;

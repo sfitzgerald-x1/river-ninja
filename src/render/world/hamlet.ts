@@ -248,7 +248,7 @@ export class Hamlet extends Forms {
     return this.geometry().scale(1/.3,1/height,1/.3);
   }
 
-  private brokenSpan() {
+  private brokenSpan(oneEnd=false) {
     for(const x of [-.39,0,.39]) this.box(beam,x,.27,0,.13,.54,1);
     // Planks and pitch seams tile one contact plane. The joists splinter
     // downwards; nothing intrudes into the leap or kick corridor.
@@ -259,7 +259,7 @@ export class Hamlet extends Forms {
       this.box(ink,0,.97,z+.03025,1,.06,.002);
       for(const x of [-.392,.392]) this.add(shaft,ink,x,.998,z,.018,.013,.01);
     }
-    for(const sign of [-1,1]) for(let i=0;i<13;i++) {
+    for(const sign of oneEnd?[1]:[-1,1]) for(let i=0;i<13;i++) {
       const x=.07*i-.42,h=.23+.20*Math.sin(3.8*i+.41);
       this.box(i%2?wood:beam,x,.557-h*.5,sign*.431,.045,h,.117,-.113+.012*i);
     }
@@ -272,7 +272,7 @@ export class Hamlet extends Forms {
     else if(key==='straw'||key==='tiles') { this.course(key==='straw');w=9;h=.36;d=7; }
     else if(key==='waterwheel') { this.wheel();w=h=3;d=.8; }
     else if(key==='abutment') this.abutment();
-    else if(key==='broken-bridge') this.brokenSpan();
+    else if(key==='broken-bridge'||key==='snapped-end') this.brokenSpan(key==='snapped-end');
     else if(key==='mill-frame') {
       this.box(beam,0,.974,0,1,.052,1);
       for(const s of [-1,1]) {

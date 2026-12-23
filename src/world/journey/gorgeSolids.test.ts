@@ -15,7 +15,7 @@ import { buildJourney, GORGE_OUTER, JOURNEY_PARTS } from '../ascent/journey';
 import { slotFaces } from '../relief';
 import { composeLeg4 } from './compose';
 import { longForm } from './mode';
-import { ozDeep, solidsOn, zOld } from './stretch.testkit';
+import { liftAt, ozDeep, solidsOn, zOld } from './stretch.testkit';
 
 const T = { timeout: 600_000 };
 const REACH = 10; // m round each gorge's boxes (beyond the base kit's grab-and-jump reach from a lip)
@@ -78,7 +78,7 @@ describe('the slot gorges: every solid within reach, finished level against comp
           maxD = 0;
         for (let x = r.x0 + REACH; x <= r.x1 - REACH; x += 0.5)
           for (let z = r.z0 + REACH - 6; z <= r.z1 - REACH + 2; z += 0.5) {
-            const d = Math.abs(finished.terrain.heights.length ? hAt(finished, x, z) - hAt(composed, x, zOld(z, finished)) : 0);
+            const d = Math.abs(finished.terrain.heights.length ? hAt(finished, x, z) - hAt(composed, x, zOld(z, finished)) - liftAt(z, finished) : 0);
             if (d > 1e-6) cells++;
             maxD = Math.max(maxD, d);
           }

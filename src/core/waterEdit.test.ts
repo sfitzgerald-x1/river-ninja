@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Level, River } from './contract';
-import { PhysicsWorld } from './physics';
+import { Rng } from './math';
+import { PhysicsWorld, riverSample } from './physics';
 import { makeTestLevel } from './testLevel';
 
 // Review #101: waterAt must see in-place edits to a river's points and widths (no stale broad-phase cache).
@@ -28,5 +29,45 @@ describe('waterAt reads river geometry live', () => {
     expect(w.waterAt(20, 0)).toBeNull();
     river.points = [{ x: 20, y: -50 }, { x: 20, y: 50 }];
     expect(w.waterAt(20, 0)).not.toBeNull();
+  });
+});
+
+// waterAt leaves out a river none of whose segments can reach the place: the answer must stay that of working every river out
+describe('waterAt answers as if every river were worked out', () => {
+  it('winding rivers of changing width that cross, at random places, on their edges, and after an edit in place', () => {
+    const rng = new Rng(7);
+    const base = makeTestLevel();
+    const rivers: River[] = Array.from({ length: 6 }, () => {
+      let x = rng.range(-60, 60), z = rng.range(-60, 60);
+      const points = Array.from({ length: 9 }, () => ({ x: (x += rng.range(-14, 14)), y: (z += rng.range(-14, 14)) }));
+      return { points, widths: points.map(() => rng.range(0.4, 11)), surfaceY: points.map(() => rng.range(5, 60)), flow: 0 };
+    });
+    const w = new PhysicsWorld({ ...base, rivers });
+    const plain = (x: number, z: number) => {
+      for (const river of rivers) {
+        const s = riverSample(river, x, z);
+        const depth = s && s.dist <= s.halfWidth ? s.surfaceY - w.terrainHeight(x, z) : 0;
+        if (s && depth > 0) return { surfaceY: s.surfaceY, depth, river };
+      }
+      return null;
+    };
+    let wet = 0, dry = 0;
+    const same = (x: number, z: number) => {
+      const want = plain(x, z);
+      expect(w.waterAt(x, z), `${x}, ${z}`).toEqual(want);
+      if (want) wet++;
+      else dry++;
+    };
+    for (let round = 0; round < 3; round++) {
+      for (let i = 0; i < 1500; i++) same(rng.range(-110, 110), rng.range(-110, 110));
+      // exactly as far from a point as the river is wide there, and a hair to either side: along the axes the box is no wider than that
+      for (const r of rivers) r.points.forEach((p, i) => { for (const e of [0, 1e-9, -1e-9]) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) same(p.x + dx * (r.widths[i] / 2 + e), p.y + dz * (r.widths[i] / 2 + e)); });
+      // the next round asks the same world about rivers that have moved and widened in place
+      const r = rng.pick(rivers), i = rng.int(0, r.points.length - 1);
+      r.points[i].x += 30;
+      r.widths[i] = 25;
+    }
+    for (const [x, z] of [[NaN, 0], [0, NaN], [Infinity, 0], [1e300, 1e300]]) expect(w.waterAt(x, z)).toEqual(plain(x, z));
+    expect(Math.min(wet, dry)).toBeGreaterThan(500);
   });
 });

@@ -9,6 +9,7 @@ import type { Vec3 } from '../../core/math';
 import { box3, Rng } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { placeGarrison } from '../../world/journey/palace/garrison';
+import { palaceLift } from '../../world/journey/palace/graph';
 import { alongYaw } from '../bandit/botkit';
 import { deliverHit, makeHit } from '../shared/damage';
 import { ARCHER } from '../shared/tuning';
@@ -301,7 +302,7 @@ describe('on the journey: archer 3012 over the Arrow Walk', () => {
     const her = L.spawns.enemies.find((e) => e.id === 3012)!;
     const play = (x: number) => {
       const probe = arena([her], her.pos, { level: L, player: 'stub' }).sim.physics;
-      const w = arena([structuredClone(her)], { x, y: probe.groundHeight(x, 825.8, 68.6).y, z: 825.8 }, { level: L });
+      const w = arena([structuredClone(her)], { x, y: probe.groundHeight(x, 825.8, 68.6 + palaceLift(L)).y, z: 825.8 }, { level: L });
       let from = Infinity;
       w.sim.events.on('enemyTelegraph', (t) => {
         const a = w.archers[0].pos, m = w.player.pos;

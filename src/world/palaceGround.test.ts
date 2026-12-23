@@ -13,6 +13,7 @@ import { Heightfield } from '../core/terrain';
 import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
+import { asBuilt } from './journey/palace/lift.testkit';
 import { PALACE_GROUND, PALACE_GROUND_OF, PALACE_GROUND_ON, palaceRectVertex, palaceRaisedVertex } from './palaceGround';
 import { PALACE_BANK_ON, PALACE_BROOK_ON } from './palaceBank';
 import { PALACE_SLOPE_ON } from './palaceSlope';
@@ -26,7 +27,7 @@ function build(seed: number, ground: boolean): Level {
   PALACE_GROUND_ON.on = ground;
   PALACE_SLOPE_ON.on = PALACE_BANK_ON.on = PALACE_BROOK_ON.on = false;
   try {
-    return buildJourney(seed);
+    return asBuilt(() => buildJourney(seed)); // (the heights here are the palace's own: that the valley raises its ground as one piece is `lift.test.ts`)
   } finally {
     PALACE_GROUND_ON.on = true;
     PALACE_SLOPE_ON.on = PALACE_BANK_ON.on = PALACE_BROOK_ON.on = true;

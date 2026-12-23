@@ -2,6 +2,7 @@
 // zones under footprints and fight grounds), then everything appended with ids from the given bases and `leg` set.
 import type { Level } from '../../core/contract';
 import { boxesOverlap, type Box3 } from '../../core/math';
+import { TORII } from '../ascent/kit';
 import type { LegIds, LegStructures } from './types';
 
 const TREE_DECOR = new Set(['pine', 'maple', 'blossom', 'bamboo']);
@@ -55,6 +56,21 @@ export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
         return true;
       });
     removed.rocks = r0 - level.solids.length;
+    // the tunnel's gates (a path leaves it there): each torii whose centre lies in the box, and the two posts under it
+    const gates = s.clear.filter((c) => c.gates);
+    if (gates.length) {
+      const gone = level.decor.filter((d) => d.kind === 'torii' && d.tag === 'tunnel' && gates.some((c) => inXZ(c.box, d.pos.x, d.pos.z)));
+      const posts = new Set<number>();
+      for (const d of gone) {
+        const [c, n, r] = [Math.cos(d.yaw ?? 0), Math.sin(d.yaw ?? 0), TORII.postX * (d.scale ?? 1)];
+        const own = level.solids.filter((q) => q.tag === 'torii-post' && [-1, 1].some((k) => Math.hypot((q.box.min.x + q.box.max.x) / 2 - d.pos.x - c * k * r, (q.box.min.z + q.box.max.z) / 2 - d.pos.z + n * k * r) < 0.05));
+        if (own.length !== 2) throw new Error(`the gate at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) has ${own.length} posts, not 2`);
+        for (const q of own) posts.add(q.id);
+      }
+      level.solids = level.solids.filter((q) => !posts.has(q.id));
+      const ids = new Set(gone.map((d) => d.id));
+      level.decor = level.decor.filter((d) => !ids.has(d.id));
+    }
     const d0 = level.decor.length;
     level.decor = level.decor.filter((d) => !clearRemovesDecor(s.clear, d));
     removed.decor = d0 - level.decor.length;
@@ -103,6 +119,16 @@ export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
   s.applied = { solids: [ids.solid, sid], decor: [ids.decor, did], groups: Object.fromEntries(groupIds) };
   let cid = ids.checkpoint;
   for (const c of s.checkpoints) level.checkpoints.push({ ...c, id: cid++, leg: s.leg });
+  for (const q of s.pickups ?? []) {
+    if ((level.pickups ?? []).some((p) => p.id === q.id)) throw new Error(`pickup ${q.id}: the id is taken`);
+    // (a copy: later steps move points in place)
+    (level.pickups ??= []).push({ id: q.id, leg: s.leg, kind: 'pip', pos: { ...q.pos } });
+  }
+  for (const f of s.finds ?? []) {
+    if ((level.finds ?? []).some((p) => p.id === f.id)) throw new Error(`find ${f.id}: the id is taken`);
+    // (a copy, as above; a `Find` carries no leg)
+    (level.finds ??= []).push({ id: f.id, kind: f.kind, pos: { ...f.pos } });
+  }
   level.paths = [...(level.paths ?? []), ...s.paths.map((p) => ({ ...p, leg: s.leg }))];
   level.sections = [...(level.sections ?? []), ...s.sections];
   let rid = (level.routes ?? []).reduce((m, r) => Math.max(m, r.id), 0) + 1;

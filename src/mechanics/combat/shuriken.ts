@@ -237,6 +237,13 @@ export class Shuriken implements Cuttable {
         }
         return;
       }
+      if (this.spec.harms && !this.spec.harms(target)) {
+        const sp = Math.hypot(this.vel.x, this.vel.y, this.vel.z) || 1;
+        Object.assign(this.pos, at);
+        this.live = false;
+        ctx.events.emit('projectileImpact', { projectileId: this.id, pos: at, normal: { x: -this.vel.x / sp, y: -this.vel.y / sp, z: -this.vel.z / sp }, onEntity: true, harmless: true });
+        return;
+      }
       const sneak = this.spec.faction === 'player' && target.awareness() === 'unaware' ? COMBAT.shurikenSneakMul : 1;
       const hit = makeHit({ id: this.spec.ownerId, pos: this.pos }, target, {
         kind: this.spec.hitKind,

@@ -14,6 +14,7 @@ import { createPlayer } from '../../../mechanics/player';
 import { enclosed } from '../../../mechanics/player/enclosure';
 import { inp } from '../../../mechanics/player/testkit';
 import { buildJourney } from '../../ascent/journey';
+import { ownGates } from './flood.testkit';
 
 const ENV = ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {});
 const TRIES = Number(ENV.GATE_TRIES ?? 96);
@@ -22,7 +23,7 @@ const MOVES = ['run', 'dash', 'wall-run', 'wall-kick', 'air attack', 'top edge']
 type Axis = 'x' | 'z';
 const f1 = (v: number) => v.toFixed(2), at = (p: Vec3) => `(${f1(p.x)}, ${f1(p.y)}, ${f1(p.z)})`;
 
-const LEVEL = (() => { const l = buildJourney(1); l.spawns.enemies = []; return l; })();
+const LEVEL = (() => { const l = ownGates(buildJourney(1)); l.spawns.enemies = []; return l; })();
 
 /** One opening: `n` the axis through it, `w` the one along it; `o` the shut bar's own box, whatever stands in it. */
 function opening(g: BarredGate) {

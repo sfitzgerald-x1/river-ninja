@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { buildJourney, JOURNEY_PARTS } from '../../ascent/journey';
+import { asBuilt } from './lift.testkit';
 
 /** main's own points, not the palace's: the gorge stair's foot, half on its first step, and the two lips of the gorge's jump */
 const OLD_ROAD = ['55,844', '55,870', '55,918'];
@@ -13,7 +14,7 @@ const PATHS = ['palace-west', 'palace-island-loop', 'temple-forecourt'], R = 0.3
 describe('the palace’s paths and its road lie on the floor', () => {
   for (const seed of [1, 2, 3])
     it(`seed ${seed}`, { timeout: 600_000 }, () => {
-      const L = buildJourney(seed), ph = new PhysicsWorld(L), bad: string[] = [], at = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(2)}, ${p.z.toFixed(1)})`;
+      const L = asBuilt(() => buildJourney(seed)), ph = new PhysicsWorld(L), bad: string[] = [], at = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(2)}, ${p.z.toFixed(1)})`;
       const lines: [string, Vec3[]][] = PATHS.map((id) => [id, L.paths!.filter((p) => p.id === id).flatMap((p) => p.points)]);
       const roads = JOURNEY_PARTS.get(L)!.legs.map((l) => (l.checks as { road?: Vec3[] }).road ?? []).filter((r) => r.some((q) => q.x === -34 && q.z === 818));
       expect(roads.length, 'the road through the drill yard').toBe(1);

@@ -82,6 +82,54 @@ it('presses a distant fire streak through its rim without repeating into the act
   cover.dispose();
 });
 
+it('extends fire 1.25 m towards the camera only, respecting floor and easing as it turns',()=>{
+  const cover=new GroundCover({height:(x,z)=>x===1&&z===2?4:2});
+  const eye=new T.Vector3(0,3,12), actors=[actor(0,'player')];
+  const mark={a:new T.Vector3(-2,2,0),b:new T.Vector3(2,2,0),radius:.75,strength:1};
+  const pressed={count:1,list:[mark]};
+  cover.update(eye,.2,actors,pressed);
+  const {data,width}=cover.fireMap.value!.image;
+  const value=(x:number,z:number)=>T.DataUtils.fromHalfFloat(data![2*(2*x+width*((2*z+width)%width))]);
+  expect(value(0,2)).toBe(value(0,0));
+  expect(value(1,2)).toBe(0); // raised ground in front
+  expect(value(0,-2)).toBe(0);
+  expect(value(4,0)).toBe(0);
+  expect(value(0,3)).toBeCloseTo(1-T.MathUtils.smoothstep(3-1.25,1.15,1.8),3);
+  eye.z=-12;
+  const held=value(0,2);
+  cover.update(eye,.1,actors,pressed);
+  expect(value(0,2)).toBeCloseTo(held*Math.exp(-.54),3);
+  expect(value(0,-2)).toBeCloseTo(1-Math.exp(-2.5),3);
+  expect(value(0,0)).toBeGreaterThan(.99);
+  cover.dispose();
+});
+
+it('keeps the old fire pressure around a waiting enemy, even on arrival and during recovery',()=>{
+  const cover=new GroundCover({height:()=>2}), eye=new T.Vector3(0,3,12);
+  const mark={a:new T.Vector3(-4,2,0),b:new T.Vector3(4,2,0),radius:.75,strength:1};
+  const pressed={count:1,list:[mark]};
+  const enemy=actor(0,'ninja');enemy.pos.z=2;enemy.awareness='unaware';
+  cover.update(eye,.2,[],pressed);
+  const {data,width}=cover.fireMap.value!.image;
+  const value=(x:number,z:number)=>T.DataUtils.fromHalfFloat(data![2*(2*x+width*((2*z+width)%width))]);
+  expect(value(0,2)).toBeGreaterThan(.99);
+  cover.update(eye,1/60,[enemy],pressed);
+  // The rear rim is an unextended reference, including its feather and easing.
+  for(const z of [1,1.5,2,2.5,3]) expect(value(0,z)).toBe(value(0,-z));
+  expect(value(0,1.5)).toBeGreaterThan(.4);
+  expect(value(0,2)).toBe(0);
+  expect(value(4,2)).toBeGreaterThan(.99); // same streak, clear at the other end
+  enemy.awareness='alert';
+  cover.update(eye,.2,[enemy],pressed);
+  expect(value(0,2)).toBeGreaterThan(.99);
+  enemy.awareness='unaware';
+  cover.update(eye,1/60,[enemy]);
+  expect(value(0,2)).toBe(0);
+  expect(value(0,1.5)).toBe(value(0,-1.5));
+  expect(value(4,2)).toBeGreaterThan(.8);
+  cover.dispose();
+});
+
 it('holds the fire field unchanged during ordinary pause, even during recovery',()=>{
   const cover=new GroundCover({height:()=>2}), eye=new T.Vector3(0,2,0);
   cover.update(eye,.2,[],{count:1,list:[{a:eye,b:eye,radius:.75,strength:1}]});

@@ -2,7 +2,7 @@ import * as T from 'three';
 import type { Level } from '../../core/contract';
 import { type Box3, Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
-import { HALL_FIRST, hallIsFirst } from '../../world/journey/palace/hallIsFirst';
+import { STRETCH_OF } from '../../world/stretch';
 
 // The six paintings from the approved Ash and Gold sheet. Pixel rectangles
 // exclude the gutter. Plain timber samples the white chip in the corner.
@@ -21,6 +21,8 @@ class Hall {
   private rgb: number[] = [];
   private uv: number[] = [];
   private triangles: number[] = [];
+  // These finishes replace the snow wash even beyond the cedar roof.
+  readonly bare: Box3[] = [];
 
   constructor(private readonly edge?: Box3) {}
 
@@ -62,6 +64,8 @@ class Hall {
       p.setY(i, field.height(across ? edge.min.x : px, pz));
     }
     this.stamp(plane, tile, '#fff', new T.Matrix4().makeTranslation(x, .012, z));
+    plane.computeBoundingBox();
+    this.bare.push(plane.boundingBox!.translate(new T.Vector3(x, .012, z)));
     plane.dispose();
   }
 
@@ -77,41 +81,22 @@ class Hall {
     for (let i = 0; i < 6; ++i) rim('#a95224', 73.05 + i * .106, .24, .018);
   }
 
-  endScreen(wall: number, inward: number) {
-    const z = (depth: number) => wall + inward * depth;
-    this.box('#392a29', -35, 74.1, z(.015), 12, 12.4, .088);
-    this.panel(sunset, -35, 70.76, z(.09), 11.45, 5.46);
+  endScreen() {
+    this.box('#392a29', -35, 74.1, 833.015, 12, 12.4, .088);
+    this.panel(sunset, -35, 70.76, 833.09, 11.45, 5.46);
     for (const y of [68.44, 70.59, 76.35, 79.92]) {
-      this.box(ink, -35, y, z(.13), 12, .32, .21);
-      this.box(ochre, -35, y, z(.24), 12, .047, .012);
+      this.box(ink, -35, y, 833.13, 12, .32, .21);
+      this.box(ochre, -35, y, 833.24, 12, .047, .012);
     }
-    this.panel(crest, -35, 76.65, z(.12), 2.86, 2.86);
+    this.panel(crest, -35, 76.65, 833.12, 2.86, 2.86);
     for (const x of [-40.7, -37.65, -32.32, -29.32]) {
-      this.box(red, x, 69.21, z(.126), .3, 2.41, .22);
-      this.box(ochre, x, 70.24, z(.13), .315, .12, .23);
+      this.box(red, x, 69.21, 833.126, .3, 2.41, .22);
+      this.box(ochre, x, 70.24, 833.13, .315, .12, .23);
     }
   }
 
-  // A shared transom above both south lintels. Only the masonry between
-  // the doors carries a hanging; the landing gate needs its entire width.
-  entry(z: number) {
-    this.box(umber, -35, 77.1, z + .02, 12, 6.1, .09);
-    for (const y of [74, 79.92]) {
-      this.box(ink, -35, y, z + .13, 12, .32, .21);
-      this.box(ochre, -35, y, z + .24, 12, .047, .012);
-    }
-    for (const x of [-39.76, -35.24, -31.26]) {
-      this.box(red, x, 74.1, z + .1, .32, 12.35, .22);
-      for (const y of [72.65, 74.24, 79.66]) this.box(ochre, x, y, z + .11, .34, .095, .23);
-    }
-    this.panel(silk, -33.25, 72.95, z + .245, 1.86, 6.32);
-    this.panel(crest, -37.5, 74.72, z + .12, 3.5, 3.5);
-    this.panel(crest, -30.1, 74.65, z + .12, 1.8, 1.8);
-  }
-
-  screens(x: number, inward: number, first: boolean) {
-    const posts = first ? [838.7, 844.58, 850.46] : [838.7, 844.58, 850.46, 859, 865.6];
-    for (const z of posts) {
+  screens(x: number, inward: number) {
+    for (const z of [838.7, 844.58, 850.46, 859, 865.6]) {
       this.box(red, x, 74.1, z, .34, 12.35, .44);
       for (const y of [68.45, 72.77, 76.96, 79.7]) {
         this.box(ink, x, y, z, .4, .48, .49);
@@ -119,18 +104,8 @@ class Hall {
       }
       this.box(soot, x, 79.11, z, .48, .49, 1.45);
     }
-    // Only the original west gallery continues beyond the cross wall.
-    const bays = !first && inward > 0 ? [841.6, 847.51, 853.5, 862.4] : [841.6, 847.51];
-    if (first) {
-      // The old garden door is filled in. Raise its painting above the landing.
-      const sill = inward > 0 ? 68.91 : 70.85;
-      // Set the frame back from the gate jamb at z=833.
-      this.panel(pine, x + inward * .105, sill, 836, 4.94, 3.46, true, '#d7cabe');
-      for (const y of [sill - .1, sill + 3.56]) {
-        this.box(ink, x, y, 836, .31, .19, 5.24);
-        this.box(ochre, x, y, 836, .326, .037, 5.2);
-      }
-    }
+    // The east wall opens to the drawbridge. Nothing hangs across either door.
+    const bays = inward > 0 ? [841.6, 847.51, 853.5, 862.4] : [841.6, 847.51];
     for (const z of bays) {
       this.panel(pine, x + inward * .105, 68.91, z, 5.4, 3.62, true, z > 851 ? '#958a77' : '#d7cabe');
       for (const y of [68.82, 72.58, 77.32]) {
@@ -139,10 +114,10 @@ class Hall {
       }
       this.panel(silk, x + inward * .105, 73.04, z - .33, 1.71, 6.14, true);
     }
-    for (const z of posts) if (z <= 859) this.lamp(x + inward * .203, z);
+    for (const z of [838.7, 844.58, 850.46, 859]) this.lamp(x + inward * .203, z);
   }
 
-  ruin(field: Heightfield) {
+  splinters(field: Heightfield) {
     // Fallen splinters are only a few centimetres deep, scattered along
     // the west edge of the open court, away from the stair and the door.
     const rng = new Rng(508);
@@ -152,6 +127,15 @@ class Hall {
       m.scale(new T.Vector3(rng.range(.05, .153), .057, rng.range(.06, .65)));
       this.stamp(cube, white, i % 4 ? soot : wood, m.setPosition(x, field.height(x, z) + .0285, z));
     }
+  }
+
+  // Only these details were painted at absolute palace elevations. The roof,
+  // steps, floor and loose splinters already follow lifted solids or terrain.
+  wallArt(left: number, right: number, dy: number) {
+    const start = this.xyz.length;
+    this.endScreen();
+    this.screens(left, 1);
+    this.screens(right, -1);
     // Split beams lie along the wall. The flames and moving gate are separate.
     for (const [z, y, tilt, length] of [[860.6, 70.86, .56, 8.1], [861.1, 69.73, -.39, 6.9],
       [854, 73.64, .36, 5.72], [845, 74.7, .41, 4.63]]) {
@@ -168,6 +152,7 @@ class Hall {
     }
     this.box(ink, -34.5, 77.86, 865.91, 6.84, .71, .28);
     this.box(ochre, -34.5, 77.97, 865.81, 6.66, .066, .105);
+    for (let i = start + 1; i < this.xyz.length; i += 3) this.xyz[i] += dy;
   }
 
   finish() {
@@ -198,11 +183,7 @@ class Hall {
 export function audienceHall(level: Level, field: Heightfield, ground: T.BufferGeometry) {
   const roof = level.drawn?.find(d => d.kind === 'roof' && d.tag === 'palace-hall-roof');
   if (!roof) return;
-  const firstHall = hallIsFirst(level);
-  const { min } = roof.box;
-  // The authored eave stops at 851. Close the last metre to the partition
-  // with the same ceiling, boards and snow cover, without changing Level.drawn.
-  const max = firstHall ? { ...roof.box.max, z: HALL_FIRST.hall[3] } : roof.box.max;
+  const { min, max } = roof.box;
   const x = (min.x + max.x) / 2, z = (min.z + max.z) / 2;
   const w = max.x - min.x, d = max.z - min.z;
   // At the foot of the walls the bilinear surface bends. The coarser snow
@@ -224,17 +205,18 @@ export function audienceHall(level: Level, field: Heightfield, ground: T.BufferG
   art.box(soot, x, min.y + .57, z, w, .46, d);
   for (let i = 0; i < 10; ++i) art.box(umber, x, min.y + .18, min.z + .27 + i * 1.91, w, .36, .29);
   art.floor(cedar, field, x, z, w, d);
-  if (!firstHall) art.floor(ash, field, -34.72, 861.13, 11.16, 5.76);
+  art.floor(ash, field, -34.72, 861.13, 11.16, 5.76);
   for (const s of level.solids) {
     const { min: a, max: b } = s.box;
     const cx = (a.x + b.x) / 2, cz = (a.z + b.z) / 2;
     if (cx < min.x || cx > max.x || cz < min.z) continue;
     const dry = cz < max.z && (s.tag === 'walk-stair' || s.tag === 'walk-deck');
-    const burned = !firstHall && s.tag === 'walk-stair' && cz >= 864 && cz < 870;
+    const burned = s.tag === 'walk-stair' && cz >= 864 && cz < 870;
     if (!dry && !burned) continue;
     // Wrap the stone coping instead of duplicating its top and four edges:
     // 12 mm above the tread, 10 mm beyond its 4/6 cm overhangs.
     const width = b.x - a.x, depth = b.z - a.z;
+    art.bare.push(s.box);
     const colour = dry ? wood : cz > 865 ? '#16181e' : soot;
     // Forms turns its coping with the longer side of each solid. The first
     // few burnt steps are deeper than wide, unlike the rest of that flight.
@@ -243,14 +225,12 @@ export function audienceHall(level: Level, field: Heightfield, ground: T.BufferG
     art.box(soot, cx, b.y - .15, dry ? b.z : a.z, width, .30, .056);
     if (dry) art.box(ochre, cx, b.y - .025, b.z + .033, width, .036, .011);
   }
-  art.endScreen(firstHall ? max.z : min.z, firstHall ? -1 : 1);
-  art.screens(min.x, 1, firstHall);
-  art.screens(max.x, -1, firstHall);
-  if (firstHall) art.entry(min.z);
-  else art.ruin(field);
+  // The shipped level restores the stretch record, not the build-only lift map.
+  art.wallArt(min.x, max.x, STRETCH_OF.get(level)?.lift?.dy ?? 0);
+  art.splinters(field);
   // RoofMask blends four neighbouring half-metre samples. Start the fade
   // outside the eave, so even the last centimetre of cedar stays sheltered.
   const cover = new T.Box3(new T.Vector3().copy(min), new T.Vector3().copy(max));
   cover.expandByVector(new T.Vector3(.25, 0, .25));
-  return { ...art.finish(), cover };
+  return { ...art.finish(), cover, bare: art.bare };
 }

@@ -142,6 +142,34 @@ it('meets built ends without painting over decks, ignores degenerate input and g
   main.dispose();side.dispose();
 });
 
+it('runs worn snow a short way under both brook landings, but not under unrelated bridges',()=>{
+  const way:LevelPath={...earth,id:'over-brook',surface:'boards',points:[p(0,-8),p(0,8)]};
+  for(const group of [9632,9630]) {
+    const span:Solid={id:1,tag:'bridge',leg:4,group,material:'wood',box:box3(-1.25,-.2,-4,1.25,0,4)};
+    const map=new WalkingPaths([way],[span],{trails:[way.id]}).texture(terrain,[span])!;
+    const {data,width}=map.image;
+    const at=(z:number)=>data![4*(108+Math.floor((z+10)*6)*width)+2];
+    for(const side of [-1,1]) {
+      expect(at(4.1*side)).toBeGreaterThan(240);
+      expect(at(3.8*side)).toBe(group===9632?255:0);
+      expect(at(3.3*side)).toBe(0);
+    }
+    map.dispose();
+  }
+});
+
+it('cuts worn trail paint exactly at a partial span without a boards path',()=>{
+  const span:Solid={id:1,tag:'bridge-span',material:'wood',box:box3(-3,-.47,-2,3,0,2)};
+  const paths=new WalkingPaths([{...earth,points:[p(-8,0),p(8,0)]}],[span]);
+  const map=paths.texture(terrain,[span])!, {width,data}=map.image;
+  const read=(x:number)=>data![2*(Math.floor((x+18)*6)+60*width)];
+  for(const side of [-1,1]) {
+    expect(read(side*2.95)).toBe(0);
+    expect(read(side*3.05)).toBeGreaterThan(140);
+  }
+  map.dispose();
+});
+
 it('clips the whole bent approach at the deck and the reversed exit at the wider stair',()=>{
   const approach:LevelPath={...earth,points:[p(-8,0),p(0,0),p(0,.6)]};
   const deck:LevelPath={...earth,id:'deck',surface:'boards',points:[p(0,.6),p(0,6)]};

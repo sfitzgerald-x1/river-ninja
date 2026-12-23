@@ -30,6 +30,7 @@ import { longForm } from './journey/mode';
 import { capDrops, CHAINS, chainStep, realPlayer, type RealPlayer } from './realTries.testkit';
 import { crestRock } from '../render/world/crestRock';
 import { RONIN_LEDGE, RONIN_LEDGE_OF } from './roninLedge';
+import { VALLEY_GORGE } from './valleyGorge';
 
 const PICK = ((globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}).JOURNEY_SEEDS;
 const ASKED = (PICK ?? '').split(',').map(Number).filter((q) => q > 0);
@@ -228,11 +229,14 @@ describe("the ledge outside the Ronin's fort is closed", () => {
       const gone = { solids: new Set(rec.removed.solids), decor: new Set(rec.removed.decor) };
       for (const s of off.solids) if (gone.solids.has(s.id) && !beside((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2)) note(`solid #${s.id} cleared outside`);
       for (const d of off.decor) if (gone.decor.has(d.id) && !beside(d.pos.x, d.pos.z)) note(`decor #${d.id} cleared outside`);
-      const strip = (l: Level) => ({ ...l, terrain: 0, solids: l.solids.filter((s) => !(l === on && mine.has(s.id)) && !gone.solids.has(s.id)), decor: l.decor.filter((d) => !gone.decor.has(d.id)) });
+      // (ONE EXCEPTION, by name and for its id alone: the new valley's rib beside the fortress tower takes the lowest id nobody has, after the stones took theirs
+      //  (`valleyGorge.ts`). Its shape, place and flags are compared like every other solid's; that no two solids share an id is its own check below)
+      const rib = (s: Level['solids'][number]) => s.tag === VALLEY_GORGE.rib.tag;
+      const strip = (l: Level) => ({ ...l, terrain: 0, solids: l.solids.filter((s) => !(l === on && mine.has(s.id)) && !gone.solids.has(s.id) || rib(s)).map((s) => (rib(s) ? { ...s, id: 0 } : s)), decor: l.decor.filter((d) => !gone.decor.has(d.id)) });
       const [a, b] = [strip(off), strip(on)];
       for (const k of Object.keys(a) as (keyof Level)[]) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) note(`the level's ${String(k)} changed`);
       if (new Set(on.solids.map((s) => s.id)).size !== on.solids.length) note('two solids with one id');
-      const taken = off.solids.filter((s) => mine.has(s.id) && !gone.solids.has(s.id));
+      const taken = off.solids.filter((s) => mine.has(s.id) && !gone.solids.has(s.id) && !rib(s));
       if (taken.length) note(`stones on ids in use: ${taken.map((s) => s.id).join(', ')}`);
 
       if (REMOVED[seed]) expect([gone.solids.size, gone.decor.size], 'rocks and trees, plants taken away').toEqual(REMOVED[seed]);
@@ -424,9 +428,14 @@ describe('the two corners only a placed body can stand in', () => {
               if (w.near < 0.5) n.there++;
               if (w.feet || w.refund) bad.push(`(${C.x}, ${C.z}): let fall at (${x.toFixed(2)}, ${z.toFixed(2)}), ${vx || vz ? `(${vx}, ${vz}) m/s` : 'still'}: ${w.feet} ticks on his feet${w.refund ? ', a spent move back' : ''}`);
             }
-        // (the control: put right into it)
+        // (the control: put right into it. He is partly in the stones there, so the player's own net (`insideSolid`, #629) would fetch him after half a
+        //  second; this one body is meant to stand there, so for it alone that test is off)
+        const net = p as unknown as { insideSolid?: () => boolean };
+        expect(typeof net.insideSolid, "the net's test, by its name in player.ts").toBe('function');
+        net.insideSolid = () => false;
         p.respawn({ x: C.x, y: y + 0.05, z: C.z }, sim.context(emptyInput(), FIXED_DT));
         const placed = watch(90).feet;
+        delete net.insideSolid;
         console.log(`RONIN CORNER seed ${seed} (${C.x}, ${y.toFixed(1)}, ${C.z}): ${n.still} still falls and ${n.moving} moving ones, ${n.unclear} with no clear start, ${n.there} of them came down within 0.5 m of it; a body put into it is on its feet for ${placed} of 90 ticks`);
         if (n.still !== 289) bad.push(`(${C.x}, ${C.z}): only ${n.still} of 289 still falls counted`);
         if (n.moving < 1000) bad.push(`(${C.x}, ${C.z}): only ${n.moving} moving falls counted`);

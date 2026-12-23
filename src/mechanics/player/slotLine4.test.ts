@@ -17,6 +17,7 @@ import { Sim } from '../../core/sim';
 import { LEG4_JOURNEY } from '../../world/relief';
 import { buildJourney } from '../../world/ascent/journey';
 import { composeLeg4 } from '../../world/journey/compose';
+import { NORTH_LIFT } from '../../world/northLift';
 import { jz } from '../../world/stretch';
 import { createCombatKit } from '../combat/kit';
 import { createPlayer } from './index';
@@ -31,13 +32,17 @@ const G0 = LEG4_JOURNEY.gorge;
  *  (`buildJourney`), the identity on the composed leg. Every claim below is stated in the OLD coordinates. */
 let J = (z: number): number => z;
 const shiftZ = <T>(o: T): T => JSON.parse(JSON.stringify(o), (k, v) => (typeof v === 'number' && /^z\d?$/.test(k) ? J(v) : v));
+/** THE RAISED NORTH (world/northLift.ts): on the finished level the gorge stands `dy` higher as one piece; the composed leg
+ *  is not raised. Every height this file names is the OLD one: `U` over it on the level under test (0 with the lift off). */
+let U = 0;
+const raise = <T>(o: T): T => JSON.parse(JSON.stringify(o), (k, v) => (typeof v === 'number' && /^(y\d?|yTop|yFoot|top|low)$/.test(k) ? v + U : v));
 let G = G0;
 const WEST_X = G.faces.west.x1; // 53 (the entry face's running side)
 const EAST_X = G.faces.east.x0; // 57
 const CX = (WEST_X + EAST_X) / 2;
 let LIP = G.entry.z1; // 770 (old)
 let FAR_Z = G.far.z0; // 816 (old)
-const TOP = G.top; // 86.5
+const TOP = G.top; // 86.5 (the searches: the composed leg only)
 
 const C = composeLeg4(1);
 const L: Level = C.level;
@@ -56,6 +61,7 @@ sim.add(p);
 function useLevel(level: Level): void {
   J = (z: number) => jz(z, level);
   ACTIVE = level;
+  U = level !== L && NORTH_LIFT.on ? NORTH_LIFT.dy : 0;
   derive();
   sim = new Sim(structuredClone(level));
   p = phasePlayer();
@@ -69,7 +75,7 @@ const supportTag = (q: Vec3): string => {
 };
 const toward = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.atan2(b.x - a.x, b.z - a.z);
 function place(at: { x: number; y?: number; z: number }, yaw: number) {
-  const y = at.y ?? sim.physics.groundHeight(at.x, at.z, 95).y;
+  const y = at.y ?? sim.physics.groundHeight(at.x, at.z, 95 + U).y;
   p.respawn({ x: at.x, y, z: at.z }, sim.context(inp({}), DT));
   (p.body as unknown as { yaw: number }).yaw = yaw;
   for (let k = 0; k < 40; k++) sim.step(inp({ yaw }), DT); // (40: the step lockout and any spawn-in are over)
@@ -127,7 +133,7 @@ function fly(s: Script): Flight {
     maxY = Math.max(maxY, p.pos.y);
     if (jt >= 0 && p.pos.y >= G.far.y - 0.05) farAtTop = Math.max(farAtTop, p.pos.z);
     if (jt >= 0 && k > jt + 4 && p.motor.grounded && p.motor.mode === 'ground') break;
-    if (p.pos.y < 55) break;
+    if (p.pos.y < 55 + U) break;
   }
   const end = { ...p.pos };
   return { crossed: onFar(end) && p.motor.grounded, farAtTop, maxY, wallRuns, stepsMade, end, endOn: supportTag(end) };
@@ -243,7 +249,7 @@ function chain(start: { x: number; z: number }, entry: 'sprint' | 'jump', mode: 
       first = { ...p.pos };
       break;
     }
-    if (p.pos.y < 55) break;
+    if (p.pos.y < 55 + U) break;
   }
   return { runs, crossings, first, on: first ? supportTag(first) : 'none', crossed: onFar(first), maxY };
 }
@@ -255,16 +261,18 @@ function chain(start: { x: number; z: number }, entry: 'sprint' | 'jump', mode: 
 // (the far bridge abutment where the level has one — a95d9db; else, since 278a3df, the far deck's lip under the stub,
 //  sampled across the slot's width: its middle runs under the stub)
 let FAR_ABUT = L.solids.find((s) => s.tag === 'bridge-abutment' && s.box.min.z > FAR_Z - 2)?.box ?? { min: { x: WEST_X, y: G.pit.y, z: FAR_Z }, max: { x: EAST_X, y: G.far.y } };
-const FAR_TOP = Math.max(G.far.y, ...L.solids.filter((s) => (s.tag === 'bridge-span' || s.tag === 'broken-bridge') && s.box.max.z > FAR_Z - 2).map((s) => s.box.max.y));
+const FAR_TOP0 = Math.max(G.far.y, ...L.solids.filter((s) => (s.tag === 'bridge-span' || s.tag === 'broken-bridge') && s.box.max.z > FAR_Z - 2).map((s) => s.box.max.y));
+let FAR_TOP = FAR_TOP0;
 /** Re-derive every z this file uses for the current level (`J`): the gorge record, the lip, the far deck, the launches. */
 function derive(): void {
-  G = shiftZ(G0);
+  G = raise(shiftZ(G0));
+  FAR_TOP = FAR_TOP0 + U;
   LIP = G.entry.z1;
   FAR_Z = G.far.z0;
   FAR_C = { x: CX, z: FAR_Z + 2 };
   LAUNCHES = launches();
   // the far abutment as the ACTIVE level has it (already in its coordinates), else the far deck's lip (an old z: shifted)
-  FAR_ABUT = ACTIVE.solids.find((s) => s.tag === 'bridge-abutment' && s.box.min.z > J(G0.far.z0) - 2)?.box ?? shiftZ({ min: { x: WEST_X, y: G0.pit.y, z: G0.far.z0 }, max: { x: EAST_X, y: G0.far.y } });
+  FAR_ABUT = ACTIVE.solids.find((s) => s.tag === 'bridge-abutment' && s.box.min.z > J(G0.far.z0) - 2)?.box ?? raise(shiftZ({ min: { x: WEST_X, y: G0.pit.y, z: G0.far.z0 }, max: { x: EAST_X, y: G0.far.y } }));
 }
 derive();
 interface WallTry {
@@ -276,6 +284,14 @@ interface WallTry {
 }
 function farWall(x: number, yaw: number, jumpDist: number, kick: number | null, dj: number | null, step: number | null): WallTry {
   place({ x, z: FAR_ABUT.min.z - 6 }, yaw);
+  // (what he runs at: the abutment, or the rock that stands in front of it. Measured from the abutment alone he was
+  //  stopped by the rock before it was time to jump, and never left the pit's floor)
+  const at = { ...p.pos }, dir = { x: Math.sin(yaw), z: Math.cos(yaw) };
+  const ahead = Math.min(...[0.6, 1.1, 1.6].map((h) => {
+    const hit = sim.physics.raycast({ x: at.x, y: at.y + h, z: at.z }, { x: at.x + dir.x * 12, y: at.y + h, z: at.z + dir.z * 12 });
+    return hit ? Math.hypot(hit.point.x - at.x, hit.point.z - at.z) : 12;
+  }));
+  const ran = (): number => (p.pos.x - at.x) * dir.x + (p.pos.z - at.z) * dir.z;
   let jt = -1;
   let wallT = -1;
   let maxY = p.pos.y;
@@ -283,7 +299,7 @@ function farWall(x: number, yaw: number, jumpDist: number, kick: number | null, 
   const modes = new Set<string>();
   for (let k = 0; k < 300; k++) {
     const pressed: Action[] = [];
-    if (jt < 0 && FAR_ABUT.min.z - p.pos.z <= jumpDist) {
+    if (jt < 0 && ahead - ran() <= jumpDist) {
       jt = k;
       pressed.push('jump');
     }
@@ -309,9 +325,9 @@ function farWall(x: number, yaw: number, jumpDist: number, kick: number | null, 
 for (const [label, level] of PIN_LEVELS) describe(`LEG 4 SLOT GORGE (with Phase): the pinned cases (default run) — ${label}`, () => {
   beforeAll(() => useLevel(level()), 120_000);
   it('the gorge stands where the measurement assumes; the chain crosses; the jump kit + two steps from the deck does not', () => {
-    expect(sim.physics.groundHeight(CX, LIP - 1, 95).y).toBeCloseTo(G.entry.y, 1);
-    expect(sim.physics.groundHeight(CX, J(790), 95).y).toBeCloseTo(G.pit.y, 1);
-    expect(sim.physics.groundHeight(CX, FAR_Z + 3, 95).y).toBeCloseTo(G.far.y, 1);
+    expect(sim.physics.groundHeight(CX, LIP - 1, 95 + U).y).toBeCloseTo(G.entry.y, 1);
+    expect(sim.physics.groundHeight(CX, J(790), 95 + U).y).toBeCloseTo(G.pit.y, 1);
+    expect(sim.physics.groundHeight(CX, FAR_Z + 3, 95 + U).y).toBeCloseTo(G.far.y, 1);
     const c = chain({ x: WEST_X + 3.5, z: G.entry.z0 - 5.5 }, 'sprint', 'kick', null);
     expect(c.crossed, JSON.stringify(c)).toBe(true);
     const f = fly({ from: { x: CX, z: LIP - 6 }, runYaw: 0, airYaw: 0, runUp: 6, dj: 40, dash: 79, steps: [32, 78] });
@@ -321,6 +337,9 @@ for (const [label, level] of PIN_LEVELS) describe(`LEG 4 SLOT GORGE (with Phase)
     const w = farWall((FAR_ABUT.min.x + FAR_ABUT.max.x) / 2, 0, 1.2, 12, 24, 30);
     expect(w.top, JSON.stringify(w)).toBe(false);
     expect(w.maxY).toBeLessThan(FAR_TOP - 0.3);
+    // (he did run up it: a try that never left the pit's floor would pass both)
+    expect(w.maxY, JSON.stringify(w)).toBeGreaterThan(G.pit.y + 2);
+    console.log(`SL4-3b ${label}: highest feet ${w.maxY.toFixed(2)}, pit ${G.pit.y}, far top ${FAR_TOP.toFixed(2)}, modes ${w.modes.join(',')}, ended (${w.end.x.toFixed(2)}, ${w.end.y.toFixed(2)}, ${w.end.z.toFixed(2)}) on ${w.endOn}`);
   });
 });
 
@@ -513,7 +532,7 @@ function oneWall(entry: 'sprint' | 'jump', kick: number | null, dj: number | nul
     if (p.motor.mode === 'ledgeHang') sim.step(inp({ yaw, down: ['forward'], pressed: ['jump'] }), DT);
     if (runs > 0 && p.pos.y >= G.far.y - 0.05) farAtTop = Math.max(farAtTop, p.pos.z);
     if (runs > 0 && !onRun && left >= 0 && p.motor.grounded && p.motor.mode === 'ground') break;
-    if (p.pos.y < 55) break;
+    if (p.pos.y < 55 + U) break;
   }
   const end = { ...p.pos };
   return { runs, crossed: onFar(end) && p.motor.grounded, farAtTop, end, endOn: supportTag(end) };

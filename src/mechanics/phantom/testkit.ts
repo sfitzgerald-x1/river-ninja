@@ -1,4 +1,5 @@
 // Test helpers for the phantom specs (imported by *.test.ts only).
+import { NORTH_LIFT_OF } from '../../world/northLift';
 import type { Actor, EnemySpawn, GameEvents, InputState, Level, NinjaClass, Solid, Zone } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -86,3 +87,7 @@ export function flatLevel(solids: Solid[] = [], zones: Zone[] = [], height: (x: 
 export function alertOn(w: World | ReturnType<typeof setupReal>, a: Actor): void {
   (a as unknown as { notice(ctx: unknown, at: Vec3, reason: string): void }).notice(w.ctx(), { ...w.player.pos }, 'group');
 }
+
+/** m: how far the ground north of the valley's cliff (the palace with it) stands over the heights these tests name: the level's own
+ *  record (world/northLift.ts), 0 on a level without it. */
+export const upOf = (level: Level): number => NORTH_LIFT_OF.get(level)?.dy ?? 0;

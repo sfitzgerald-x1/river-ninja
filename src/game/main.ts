@@ -48,6 +48,7 @@ import { CrossingHints, footing, pursued } from './crossingHints';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, healAtShrine, reachedToday, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, resumeAt, routeFacts } from './resume';
 import { comeBack, pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
+import { setTrueAmbush, trueAmbushFor } from './whiteAmbush';
 import { carryOver, editionToSave, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
 import { endLinks, pauseMenu } from './menuWiring';
@@ -93,6 +94,7 @@ if (debugStart) applyDebugStart(level, debugStart);
 // ?newrun (or the pause screen's New run) clears it. Applied to the level like a debug start: BEFORE the
 // player, enemies, gates and renderers exist (dead spawns removed, beaten forts' seals open, spent pickups gone).
 const PRACTICE = !!debugStart || isPractice(params);
+setTrueAmbush(trueAmbushFor(PRACTICE, params)); // white ninjas unannounced, and arriving in view: off until the hunters come (whiteAmbush.ts)
 const storage = ((): SaveStorage | null => {
   try {
     return window.localStorage;
@@ -301,7 +303,7 @@ const vfxGroundSampler: GroundSampler = (x, z, nearY) => {
 vfx?.setGroundSampler?.(vfxGroundSampler);
 vfx?.setLevel?.(level); // weather: falling snow by altitude (Backdrop.snow)
 vfx?.setPhysics?.(sim.physics); // live occlusion for area effects (the Fire burst draws only where it can hit)
-vfx?.setWeatherCover?.(world.weatherCover?.() ?? []); // drawn roofs and eaves: no snow under them
+vfx?.setWeatherCover?.(world.weatherCover?.() ?? [], world.snowOnSurface?.bind(world));
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stamp the step's end; renders measure on committed sim time
@@ -626,10 +628,18 @@ function resumeAfterDeath(si: SimContext['input']): void {
   // respawn() emits `playerRespawn` with the resume pose on sim.events (enemies stand down on it; our handler above
   // starts the ink-swipe spawn facing spawnYaw); restore() refills HP, shurikens and ability charges; the hazard-return
   // anchors (shore, last safe ground, checkpoint) move to the resume pose
-  resumePlayer(player, pose.pos, ctx);
+  resumePlayer(player, pose.pos, ctx, pt.pos);
   cam.snap(player.pos, pt.yaw);
   if (pt.name) toast(pt.name);
   saveDue = true;
+}
+
+/** Five seconds in stone and his net found no place: back as a death puts him back, but unhurt and with no death counted. */
+function freeFromStone(si: SimContext['input']): void {
+  const hp = player.hp();
+  comeBack({ due: pointDue, gates: () => barred?.step(), point: takePoint, rewind: () => resumeAfterDeath(si) });
+  player.keepHearts?.(hp); // (the way back fills them: he gains none by it)
+  toast(shrineTracker.last !== null ? 'You were stuck · back at the last shrine' : 'You were stuck · back at the start');
 }
 
 // dev / ?debug only: drive a death and read the save from a headless check (window.__rnRun.kill() / .save())
@@ -643,6 +653,7 @@ if (DEBUG_UI)
     save: () => buildSave(),
     stored: () => new RunStore(storage, levelKey(params), false).load(),
     role: () => store.role,
+    events: sim.events,
   };
 
 // a brief game-side toast (shrine names); the ink HUD has no slot for it yet
@@ -819,6 +830,7 @@ const loop = new Loop({
     stepSavedNote(FIXED_DT);
     // (a boss who fell in this very step: the gates' step and the save point come before the world goes back)
     if (run.takeResume()) comeBack({ due: pointDue, gates: () => barred?.step(), point: takePoint, rewind: () => resumeAfterDeath(si) });
+    else if (!runEnded && player.stuckInStone) freeFromStone(si);
     if (level.crossings?.length && crossings.step({ pos: player.pos, alive: player.alive(), ...footing(player.motor), pursued: () => pursued(sim.actors), has: (p) => powers.abilities().includes(p) })) saveDue = true;
     gates.step();
     barred?.step(); // after the resume, so it judges the roster as it now stands

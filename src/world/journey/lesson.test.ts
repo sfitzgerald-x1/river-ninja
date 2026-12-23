@@ -37,6 +37,13 @@ const routesKept = (was: Level, now: Level, listed: boolean) => {
   expect((now.routes ?? []).some((r) => r.id === lesson[0].id), 'its number is not used again').toBe(false);
   expect((now.routes ?? []).some((r) => r.id > lesson[0].id), 'routes numbered after it').toBe(true);
 };
+type Decor = Level['decor'][number];
+/** the ids of the decor that is not what it was in every field, its height raised with the ground under it */
+const decorMoved = (was: readonly Decor[], now: readonly Decor[], lift: (x: number, z: number) => number): number[] => {
+  expect(now.length, 'decor items').toBe(was.length);
+  const flat = (d: Decor) => JSON.stringify({ ...d, pos: { ...d.pos, y: 0 } });
+  return was.filter((w, i) => flat(w) !== flat(now[i]) || Math.abs(now[i].pos.y - w.pos.y - Math.max(0, lift(w.pos.x, w.pos.z))) > 1e-6).map((w) => w.id);
+};
 describe("leg 3's lesson is gone, its dip level, and nothing else moved", () => {
   for (const seed of [1, 2, 3])
     it(`seed ${seed}`, { timeout: 1_800_000 }, () => {
@@ -63,11 +70,13 @@ describe("leg 3's lesson is gone, its dip level, and nothing else moved", () => 
       const copies = { ...was, solids: was.solids.map((s) => ({ ...s, box: structuredClone(s.box) })) };
       expect(() => removeLesson(copies, JOURNEY_PARTS.get(was)!.legs)).toThrow(/found 0 of 2 solids/);
       expect(now.decor.filter((d, i) => d.pos.y !== wasDecor[i].pos.y && !lifted.includes(wasDecor[i])).map((d) => d.id), 'a height changed off the fill').toEqual([]);
-      now.decor.forEach((d, i) => {
-        const w = wasDecor[i];
-        const y = w.pos.y + Math.max(0, lift(w.pos.x, w.pos.z));
-        if (d.id !== w.id || Math.abs(d.pos.y - y) > 1e-6) expect({ ...d }, `decor ${w.id}`).toEqual({ ...w, pos: { ...w.pos, y } });
-      });
+      // (every field of every plant and flag that stays, not only its number and height: Sol on #490)
+      expect(decorMoved(wasDecor, now.decor, lift), 'decor that is not as it was').toEqual([]);
+      const k = Math.floor(now.decor.length / 2);
+      const with1 = (d: Decor) => now.decor.map((q, i) => (i === k ? d : q));
+      const one = now.decor[k];
+      for (const [what, d] of [['moved', { ...one, pos: { ...one.pos, x: one.pos.x + 0.1 } }], ['resized', { ...one, scale: (one.scale ?? 1) * 1.1 }], ['of another tag', { ...one, tag: 'something-else' }]] as [string, Decor][])
+        expect(decorMoved(wasDecor, with1(d), lift), `one ${what}`).toEqual([one.id]);
       for (const k of Object.keys(was) as (keyof Level)[]) if (!['solids', 'decor', 'terrain', 'routes'].includes(k)) expect(now[k], `Level.${k}`).toEqual(was[k]);
       // the ground: inside the bench only, up only, level with it
       const t = now.terrain;

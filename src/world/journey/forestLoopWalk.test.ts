@@ -12,6 +12,9 @@ import { driveRoute } from '../../poc/world/routeDriver';
 import { buildJourney } from '../ascent/journey';
 import { loopParts } from './forestLoop.testkit';
 import { longForm } from './mode';
+import { FOREST_HUNT_ON } from './forestHunt';
+// (the old forest loop's own checks: run with the hunters' forest OFF — the loop as built, before the forest replaces it)
+FOREST_HUNT_ON.on = false;
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = { timeout: 600000 };
