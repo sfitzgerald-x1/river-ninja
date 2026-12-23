@@ -135,6 +135,7 @@ src/render/vfx/index.test.ts	22	src/core/camera.ts src/core/events.ts src/core/p
 src/render/vfx/ward.test.ts	46	src/core/events.ts src/render/vfx/ward.ts	nightly
 src/render/world/audienceHall.test.ts	38	src/game/prebuiltLevel.ts src/render/vfx/snow.ts src/render/world/audienceHall.ts src/render/world/ground.ts src/world/northLift.ts	nightly
 src/render/world/bamboo.test.ts	32	src/core/testLevel.ts src/render/ink/sight.ts src/render/world/bamboo.ts src/render/world/grove.ts src/render/world/range.ts src/render/world/stems.ts src/world/stretch.ts	nightly
+src/render/world/caneFoot.test.ts	72	src/render/world/forestCanes.ts src/render/world/forestFloor.ts src/render/world/grove.ts src/world/journey/forestHunt.design.ts	nightly
 src/render/world/cemetery.test.ts	52	src/core/events.ts src/render/vfx/ink.ts src/render/vfx/wispTells.ts src/render/world/cemetery/brush.ts src/render/world/cemetery/fog.ts	nightly
 src/render/world/courtCoping.test.ts	25	src/render/world/courtCoping.ts src/render/world/forms.ts src/world/fortressCap.ts src/world/journey/palace/palace.ts	nightly
 src/render/world/farGround.test.ts	32	src/render/world/ground.ts	nightly
