@@ -5,7 +5,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { createInkMaterial } from '../ink';
 import { inSun, SHADOW_LAYER, type Stem } from './stems';
 import type { Backdrop, Solid } from '../../core/contract';
-import { fitTree, hardwood } from './treeFit';
+import { fitTree, hardwood, WallGrid } from './treeFit';
 import { frost } from './snow';
 import { sprig } from './sprig';
 import { sakura, sakuraFork } from './sakura';
@@ -289,6 +289,8 @@ export class Forest {
   private entries=new Range<{row:Row;batch:Batch}>(forestReach);
   constructor(trees: Sapling[], kit: ForestKit, terrain?:Heightfield,sight?:Sight,private readonly sun?:T.Vector3,walls:Solid[]=[]) {
     const groups = new Map<string, Row[]>();
+    const grid=new WallGrid(walls);
+    // Summer and autumn share the same geometry, not just the same size.
     const profiles=new Map<string,ReturnType<typeof hardwood>>();
     const leaders:Row[]=[];
     for (const tree of trees) {
@@ -311,13 +313,14 @@ export class Forest {
         continue;
       }
       if(stem.forked) {
-        let profile=profiles.get(key)??hardwood(kit.variants.get(key)!,kind==='blossom');
-        profiles.set(key,profile);
-        let pose=fitTree(tree,profile,terrain,walls);
+        const shape=key.replace(/^Summer_/, 'Maple_');
+        let profile=profiles.get(shape)??hardwood(kit.variants.get(key)!,kind==='blossom');
+        profiles.set(shape,profile);
+        let pose=fitTree(tree,profile,terrain,grid);
         if(!pose && !tree.scenery) {
-          profile=profiles.get(key+'-low')??hardwood(kit.variants.get(key)!,kind==='blossom',true);
-          profiles.set(key+'-low',profile);
-          pose=fitTree(tree,profile,terrain,walls);
+          profile=profiles.get(shape+'-low')??hardwood(kit.variants.get(key)!,kind==='blossom',true);
+          profiles.set(shape+'-low',profile);
+          pose=fitTree(tree,profile,terrain,grid);
         }
         if(!pose) { stem.active=false; continue; }
         for(const limb of profile.limbs) {

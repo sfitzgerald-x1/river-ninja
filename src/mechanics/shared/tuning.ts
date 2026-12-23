@@ -1096,8 +1096,8 @@ export const AMBUSH = {
  * THROWS FROM BEYOND SIGHT (shared/unseenThrow.ts): the HP the player's thrown hits, released farther away than an enemy's
  * ALERTED sight range, may take from him in all since he last SAW that player; what is over is turned aside (a ricochet).
  * Without it, eight throwing stands ~44 m from the Berserker's post in Sakura's maze killed him within a minute for no
- * hearts: a far hit tells him only where it landed. 24 = three plain shurikens, or one doubled ambush opener and one
- * plain throw: the opener pays, a whole fight does not.
+ * hearts. The Berserker faces a far throw's release without pursuing it. 24 = three plain shurikens, or one doubled
+ * ambush opener and one plain throw: the opener pays, a whole fight does not.
  */
 export const UNSEEN_THROW = { cap: 24 } as const;
 
@@ -1167,8 +1167,9 @@ export const STROKES = {
 } as const;
 
 /**
- * LAUNCHED light enemies (blade, archer, phantom outside its leap, bandit): thrown up by a `launch` hit while
- * grounded. In the air they cannot act and release tokens / reservations (as for a knockdown); every further hit
+ * LAUNCHED light enemies (blade, archer, phantom outside its leap): thrown up by a `launch` hit while grounded. A bandit,
+ * the bandit lieutenant and a heavy take a `launch` hit as an ordinary heavy hit. In the air the launched cannot act and
+ * release tokens / reservations (as for a knockdown); every further hit
  * juggles them a little less; they land into `getUp`. Launch and knockdown share one immunity clock
  * (KNOCKDOWN.immunity) — no infinite lock. Climbers and airborne bodies are knocked off / hit normally instead.
  */

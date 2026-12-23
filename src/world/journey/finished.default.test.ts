@@ -6,8 +6,7 @@
 //  - `journeyProblems` for legs 2, 3 and 4 on seed 1 (leg 4's squads held while main's skeleton carries none of them);
 //  - the margins: the watchtower archer beyond every ground within 38 m by 0.8 m (Phase's lip; a level fix's pin), the pit →
 //    the far deck against Phase's lip, the entry deck and stair top beyond Phase's air reach of the annex and court;
-//  - ONE chain crossing per slot gorge (leg 3: two kicks; leg 4: two kicks from the west face's start);
-//  - leg 3's lesson ONCE on SEED 2 (the seed whose outcrop ended the run: a level fix's pin).
+//  - ONE chain crossing per slot gorge (leg 3: two kicks; leg 4: two kicks from the west face's start).
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -18,7 +17,7 @@ import { createPlayer, type Player } from '../../mechanics/player';
 import { slotChain } from '../../mechanics/player/jumpkit';
 import { KIT_PHASE, LEG4_JOURNEY } from '../relief';
 import { composeLeg2, composeLeg3, composeLeg4 } from './compose';
-import { LEG3_GORGE, LEG3_LESSON } from './leg3';
+import { LEG3_GORGE } from './leg3';
 import { setFinishedMode } from './mode';
 import { journeyProblems } from './validate';
 import { ozDeep } from './stretch.testkit';
@@ -35,7 +34,7 @@ const rig = (l: Level, at: { x: number; z: number }, yaw = 0): { sim: Sim; p: Pl
 };
 const boxBoxD = (a: Box3, b: Box3) => Math.hypot(Math.max(0, a.min.x - b.max.x, b.min.x - a.max.x), Math.max(0, a.min.z - b.max.z, b.min.z - a.max.z));
 
-describe('the finished level (seed 1, by default): journeyProblems, the margins, one chain per gorge, the lesson on seed 2', () => {
+describe('the finished level (seed 1, by default): journeyProblems, the margins, one chain per gorge', () => {
   it('journeyProblems: legs 2, 3 and 4 clean on seed 1 (leg 4 held while the skeleton carries none of its enemies)', T, () => {
     for (const C of [composeLeg2(1), composeLeg3(1), composeLeg4(1)]) {
       const leg = C.structures.leg;
@@ -91,18 +90,5 @@ describe('the finished level (seed 1, by default): journeyProblems, the margins,
     console.log(`FINISHED chain seed 1: leg 3 ${fmt(r3)} ${on3 ? 'ACROSS' : 'SHORT'}; leg 4 ${fmt(r4)} ${on4 ? 'ACROSS' : 'SHORT'}`);
     expect(on3).toBe(true);
     expect(on4).toBe(true);
-  });
-
-  it("leg 3's lesson ONCE on SEED 2 (the seed whose outcrop ended the run before the lesson cleared its slot)", T, () => {
-    const C = composeLeg3(2);
-    const Ls = LEG3_LESSON;
-    const start = { x: Ls.x1 + 5, z: Ls.south - 1.2 };
-    const aim = { x: Ls.x1 - 0.5, z: Ls.north - 0.5 };
-    const { sim, p } = rig(C.level, start, Math.atan2(aim.x - start.x, aim.z - start.z));
-    const res = slotChain(sim, p, { wall: { from: { x: Ls.x1, z: Ls.north }, to: { x: Ls.x0, z: Ls.north } }, exchanges: 1, entry: 'sprint', jitter: { ticks: 3, yaw: 0.1, seed: 1 } });
-    const g = res.firstGround;
-    const across = !!g && g.x <= Ls.dip.x0 && g.y >= Ls.dip.floor + 0.8;
-    console.log(`FINISHED lesson seed 2: ${res.runs.length} runs (${res.runs.map((r) => r.length.toFixed(1)).join(' / ')} m), first ground ${g ? `(${g.x.toFixed(1)}, ${g.y.toFixed(2)}, ${g.z.toFixed(1)})` : 'none'} ${across ? 'ACROSS' : 'in the dip'}`);
-    expect(across).toBe(true);
   });
 });

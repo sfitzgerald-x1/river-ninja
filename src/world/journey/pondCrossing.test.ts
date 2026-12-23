@@ -1,6 +1,6 @@
 // THE POND's STONE BRIDGE (./pondCrossing.ts): he runs from the island to the forest gate and back without a jump. Seeds 1-3; 1-12 in the
 // long form.
-//  a. only its own pieces are new, with the last ids; everything else is the level without it, ids and all;
+//  a. only its own pieces are new, with ids of their own; everything else is the level without it, ids and all;
 //  b. the shape: no step over 0.11 m, no gap, no two faces in one plane, nothing a crouching body fits under;
 //  c. the real player walks, runs and sprints across, 100 each way, on his feet and at full speed;
 //  d. at an angle and off the side: he is on his feet, walks away, and gets back up;
@@ -100,14 +100,16 @@ for (const seed of SEEDS)
       north = landing.box.min.z;
     }, T);
 
-    it('a. only its own pieces are new, with the last ids; every other record is the same', () => {
+    it('a. only its own pieces are new, with ids of their own beside the landing; every other record is the same', () => {
       expect(POND_CROSSING_OF.has(off)).toBe(false);
-      const n = off.solids.length;
       expect(mine.length).toBe(POND_CROSSING.tops.length);
-      expect(on.solids.slice(0, n)).toEqual(off.solids);
-      expect(on.solids.slice(n)).toEqual(mine);
-      const last = off.solids.reduce((m, s) => Math.max(m, s.id), 0);
-      expect(mine.map((s) => s.id)).toEqual(mine.map((_, i) => last + 1 + i));
+      expect(on.solids.filter((s) => !mine.includes(s))).toEqual(off.solids);
+      // (ids of their own, beside the landing in the list: the level's last solid stays the palace's, and no id after them moves)
+      expect(mine.map((s) => s.id)).toEqual(mine.map((_, i) => POND_CROSSING.firstId - i));
+      expect(off.solids.some((s) => s.id <= POND_CROSSING.firstId && s.id > POND_CROSSING.firstId - mine.length)).toBe(false);
+      const at = on.solids.indexOf(landing) + 1;
+      expect(on.solids.slice(at, at + mine.length)).toEqual(mine);
+      expect(on.solids.at(-1)).toEqual(off.solids.at(-1));
       expect(Object.keys(on).sort()).toEqual(Object.keys(off).sort());
       for (const k of Object.keys(off) as (keyof Level)[]) if (k !== 'solids') expect(on[k], `Level.${k}`).toEqual(off[k]);
       // (the stretch's list of what the late jobs did: the slabs at its end, nothing else)
@@ -115,7 +117,7 @@ for (const seed of SEEDS)
       expect(a.slice(0, b.length)).toEqual(b);
       expect(a.slice(b.length)).toEqual(mine.map((s) => ({ kind: 'solid', id: s.id, by: 'the pond crossing', added: true })));
       expect([...stones, landing]).toEqual([...pondStones(off).stones, pondStones(off).landing]);
-      console.log(`POND a seed ${seed}: ${mine.length} slabs, ids ${mine[0].id} … ${mine[mine.length - 1].id}; ${n} other solids unchanged`);
+      console.log(`POND a seed ${seed}: ${mine.length} slabs, ids ${mine[0].id} … ${mine[mine.length - 1].id}; ${off.solids.length} other solids unchanged`);
     }, T);
 
     it('b. the shape: no step over 0.11 m, no gap, no shared plane, nothing to creep under', () => {

@@ -121,7 +121,6 @@ class Stand {
   private transforms: T.Matrix4[] = [];
   private near!: T.InstancedMesh;
   private far!: T.InstancedMesh;
-  readonly backed=new Set<T.Matrix4>();
   snow?: Set<T.Matrix4>;
   readonly nearRadius:number;
   readonly farRadius:number;
@@ -198,7 +197,9 @@ class Stand {
       return mesh;
     };
     this.far = make(false); this.near = make(true);
-    if(this.kind==='bamboo'||this.kind==='thicket') sight?.instances(this.near,this.transforms.filter(m=>!this.backed.has(m)));
+    // Only the ambush screen needs the translucent pass. Moving cane tips
+    // open per fragment with their shafts, not by their rest-pose bounds.
+    if(this.kind==='thicket') sight?.instances(this.near,this.transforms);
     return [this.near, this.far];
   }
 
@@ -375,7 +376,6 @@ export class Grove {
       if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, this.fade.horizon, slope));
       const stand=this.stands.get(key)!;
       const matrix = stand.place(p, scale, yaw);
-      if(rigid&&rigid.collidable) stand.backed.add(matrix);
       if (kind === 'bamboo' && rigid) {
         rigid.frost = snow;
         if (snow) (stand.snow ??= new Set()).add(matrix);
@@ -535,7 +535,7 @@ export class Grove {
         }
         material.alphaTest = .15;
         material.shadowSide = T.DoubleSide;
-        if(scrub||key==='green'||key==='blossom'||key==='needles') this.fade.bindTree(material,stand.farRadius,scrub);
+        if(scrub||key==='green'||key==='blossom'||key==='needles'||key==='bamboo') this.fade.bindTree(material,stand.farRadius,scrub);
         else this.fade.bind(material, stand.farRadius,false,brush(stand.kind));
         materials.set(materialKey, material);
       }
@@ -613,6 +613,7 @@ export class Grove {
       if((chest.x-eye.x)**2+(chest.y-eye.y)**2+(chest.z-eye.z)**2>256) chest.w=0;
       break;
     }
+    if(chest.w && camera) this.fade.screens.update(camera,actors);
     const moved = survey!==this.fade.survey.value || this.eye.distanceToSquared(eye) >= 1;
     this.fade.survey.value=survey;
     // A motionless camera can still see a runner or a recovering stalk.

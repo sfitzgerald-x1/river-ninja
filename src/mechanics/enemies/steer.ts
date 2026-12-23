@@ -270,6 +270,8 @@ const probeResult = (ok: boolean, jump: boolean, trunk?: boolean): Probe =>
 
 export class Steering {
   /** Wanted horizontal velocity (x/z) for this step. */
+  /** Ground it may not step onto from where it is (shared/battle.ts closedGround); undefined: none. */
+  closed: ((from: Vec3, x: number, z: number) => boolean) | undefined;
   wish: Vec3 = { x: 0, y: 0, z: 0 };
   /** Set when the path needs a jump this step (the body applies NINJA.jumpSpeed when grounded). */
   jump = false;
@@ -324,6 +326,7 @@ export class Steering {
       const d = Math.min(d0, cap);
       const x = pos.x + dir.x * d;
       const z = pos.z + dir.z * d;
+      if (this.closed?.(pos, x, z)) return probeResult(false, jump);
       const t = groundTop(phys, x, z, pos.y + JUMP_CLEARANCE, GT_PROBE);
       // NOTREE: a tree TRUNK's top is never what a blade stands on or jumps onto — the support is the ground / ledge /
       // rock beside it; the trunk itself is a collision obstacle (the body check below), walked round through the gap
