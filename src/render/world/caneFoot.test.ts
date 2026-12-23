@@ -57,6 +57,7 @@ it.each([1, 42])('buries the downhill edge of every Journey bamboo foot (seed %i
   for (const mesh of grove.meshes) {
     mesh.dispose(); mesh.geometry.dispose(); (mesh.material as T.Material).dispose(); mesh.customDepthMaterial?.dispose();
   }
-  expect(canes.length).toBeGreaterThan(4000);
+  // Coverage guard only: the valley has as few as 3,765 Grove canes. Every foot must still be buried.
+  expect(canes.length).toBeGreaterThan(3500);
   expect([...exposed].map(foot => foot.max.toArray())).toEqual([]);
 });
