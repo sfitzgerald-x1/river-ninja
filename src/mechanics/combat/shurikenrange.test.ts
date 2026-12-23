@@ -1,4 +1,4 @@
-// THE THROW'S REACH: the player's shuriken can hit for THROW_LIFE (≈ 30 m), then it is SPENT — it hits nobody, drops and
+// THE THROW'S REACH: the player's shuriken can hit for COMBAT.throwLife (≈ 30 m), then it is SPENT — it hits nobody, drops and
 // sticks in the ground. Real player and kit, aimed by hand; inside 24 m nothing changes; the enemies' shurikens neither.
 import { describe, expect, it } from 'vitest';
 import type { Action, InputState } from '../../core/contract';
@@ -11,7 +11,7 @@ import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import type { DummyOptions } from '../shared/testing/stubs';
 import { COMBAT, NINJA } from '../shared/tuning';
-import { createShuriken, THROW_LIFE, type Cuttable } from './shuriken';
+import { createShuriken, type Cuttable } from './shuriken';
 import { AT, dummy, makeArena, wall } from './testing';
 
 const real = (o: PlayerOptions) => createPlayer(o);
@@ -140,7 +140,7 @@ describe("the player's shuriken reaches about 30 m", () => {
           const pitch = Math.atan2(t.y - c.y, t.z - c.z);
           const [a, b] = pair.map((w) => release(w, pitch));
           const say = `${d} m, ${h} m up, ${awareness}`;
-          if (!(a.view().lifeLeft! < THROW_LIFE && b.view().lifeLeft! > THROW_LIFE)) bad.push(`${say}: lives left ${a.view().lifeLeft} and ${b.view().lifeLeft}`);
+          if (!(a.view().lifeLeft! < COMBAT.throwLife && b.view().lifeLeft! > COMBAT.throwLife)) bad.push(`${say}: lives left ${a.view().lifeLeft} and ${b.view().lifeLeft}`);
           for (let n = 1; n < 200; n++) {
             const [s, o] = [a, b].map((p, i) => {
               const v = p.view();
@@ -180,11 +180,11 @@ describe('the end of a throw that hits nobody', () => {
 
   it('over a drop with no end it falls 1.6 s, then it is gone', () => {
     const w = arena(0);
-    const p = createShuriken(w.sim.context(emptyInput(), FIXED_DT), { ownerId: w.p.id, faction: 'player', pos: AT(-20, 0, 110), vel: { x: 0, y: 0, z: COMBAT.shurikenSpeed }, damage: 8, hitKind: 'shuriken', life: THROW_LIFE, drops: true } as ShurikenSpec);
+    const p = createShuriken(w.sim.context(emptyInput(), FIXED_DT), { ownerId: w.p.id, faction: 'player', pos: AT(-20, 0, 110), vel: { x: 0, y: 0, z: COMBAT.shurikenSpeed }, damage: 8, hitKind: 'shuriken', life: COMBAT.throwLife, drops: true } as ShurikenSpec);
     let n = 0;
     while (p.alive() && n++ < 600) p.update(w.sim.context(emptyInput(), FIXED_DT));
     expect(p.view().stuck).toBe(false);
-    expect(n * FIXED_DT, `gone after ${n} steps at ${xyz(p.view().pos)}`).toBeCloseTo(THROW_LIFE + 1.6, 6);
+    expect(n * FIXED_DT, `gone after ${n} steps at ${xyz(p.view().pos)}`).toBeCloseTo(COMBAT.throwLife + 1.6, 6);
   });
 });
 
@@ -206,7 +206,7 @@ describe('any step length', () => {
     // The flight's gravity is stepped semi-implicitly (as before this change, bit for bit): at full speed it falls
     // ½ g t dt = 2.25 cm further than the exact arc, so against full speed the 1 cm holds horizontally and the height
     // is held to that known difference.
-    const stepping = 0.5 * COMBAT.shurikenGravity * (THROW_LIFE - COMBAT.shurikenFlatTime) * FIXED_DT;
+    const stepping = 0.5 * COMBAT.shurikenGravity * (COMBAT.throwLife - COMBAT.shurikenFlatTime) * FIXED_DT;
     for (const slow of [quarter, tenth]) {
       expect(Math.hypot(slow.x - full.x, slow.z - full.z), say).toBeLessThan(0.01);
       expect(slow.y - full.y, say).toBeGreaterThan(-1e-6);

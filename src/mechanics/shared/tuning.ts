@@ -320,7 +320,8 @@ export const COMBAT = {
   throwAimStickyDeg: 1.2, // tier 1 stickiness deadband: added to both angles before the throwAutoSwitch ratio, so two enemies a degree apart do not trade the pick every frame
   throwAutoScreenDegX: 50.9, // tier 2 "on screen" when the view does not say how it projects: the HUD projector's own horizontal bound (± 1.2 NDC) at a 60° vertical FOV and 16:9…
   throwAutoScreenDegY: 34.7, // …and its vertical bound. With `fovY` / `aspect` on the view the picker uses the real bounds (a 4:3 window is 42.7° wide, 21:9 is 58.3°)
-  throwAutoRange: 24, // m — ONE range for the shuriken and Fire (was 20 for the shuriken and Fire's 26 m flight range for Fire: two picks meant the HUD mark could name one enemy while R hit another). A shuriken flies 60 m; Fire bursts at 26 m, so a led target at 24 m is still reached
+  throwAutoRange: 24, // m — ONE range for the shuriken and Fire (was 20 for the shuriken and Fire's 26 m flight range for Fire: two picks meant the HUD mark could name one enemy while R hit another). The player's shuriken reaches about 30 m (throwLife), Fire bursts at 26 m, so a led target at 24 m is still reached
+  throwLife: 0.8, // s the PLAYER's thrown shuriken can hit: 30 to 31.5 m on level ground, 27 to 29 m from 15 m up (was shurikenLife's 1.6 s, about 61 m: past any answer). Then it drops and sticks in the ground. Enemies' shurikens (shurikenLife) and Fire (its range) are not touched by it
   throwAutoConeDeg: 65, // tier 2: half-angle around the camera heading (horizontal)
   throwAutoSwitch: 0.75, // a new candidate must score below this fraction of the current pick's score to replace it
   throwAutoUnawareDeg: 8, // an enemy that has not noticed the player is auto-targeted only within this angle of the crosshair: a throw aimed past a patrol flies where it is aimed (distraction), and the first stealth shot is deliberate

@@ -31,7 +31,7 @@ import { DEPTH, stepDisplacement, stepVelocity, swipeTiming, type SwipeEventExtr
 import { AutoAim } from './autoAim';
 import { AUTO, inPicture, mayTurnTo, offYaw, pickAutoTarget, pickConeTarget, sees, type Blow } from './autoTarget';
 import { hiddenButAlive, LockOn, targetables, untargetableNow } from './lockOn';
-import { isCuttable, Shuriken, THROW_LIFE } from './shuriken';
+import { isCuttable, Shuriken } from './shuriken';
 
 /**
  * SPRINT / SLIDE ATTACK names the contract is adding (AnimState, HitKind, ControlCue): one typed constant each until
@@ -1810,7 +1810,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const sp = bolt ? ABILITY.fire.boltSpeed : COMBAT.shurikenSpeed;
     const radius = bolt ? ABILITY.fire.boltRadius : COMBAT.shurikenRadius;
     // (one step short of the projectile's life: a contact on its very last step is not promised)
-    const life = (bolt ? ABILITY.fire.range / ABILITY.fire.boltSpeed : THROW_LIFE) - FIXED_DT;
+    const life = (bolt ? ABILITY.fire.range / ABILITY.fire.boltSpeed : COMBAT.throwLife) - FIXED_DT;
     // the body updates between this step's press and the release: the throw releases when its clock (0 on the press
     // step, + dt per step after) reaches throwStartup; the cast's clock already counts the press step
     // (A9 Berserk: the attack clocks run attackRate × faster)
@@ -2875,7 +2875,7 @@ export class PlayerCombat implements PlayerCombatModule {
       damage: COMBAT.shurikenDamage * (th.shadow ? ABILITY.phase.strikeDamageMul : 1),
       hitKind: 'shuriken',
       poiseDamage: COMBAT.shurikenPoise,
-      life: THROW_LIFE,
+      life: COMBAT.throwLife,
       drops: true, // (its end is seen: it falls and sticks in the ground)
       ...(th.shadow && ABILITY.phase.strikeHeavy ? { heavy: true } : {}),
     } as never);

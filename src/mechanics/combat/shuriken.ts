@@ -36,8 +36,6 @@ export const STUCK_DIR_SPEED = 1e-3;
 export const LAUNCH_CLEAR_M = 0.6;
 /** A9: rays of a Fire burst's clipped reach (projectileImpact.reach). */
 export const BURST_RAYS = 32;
-/** s the PLAYER's thrown shuriken can hit (≈ 30 m); COMBAT.shurikenLife stays the default of everybody else's. */
-export const THROW_LIFE = 0.8;
 /** A SPENT shuriken (`drops`): the drag on its horizontal speed (1/s), its fall (m/s²), and the longest it falls (s) before
  *  it is removed anyway (a safety net: over a bottomless drop). */
 const SPENT_DRAG = 10;
