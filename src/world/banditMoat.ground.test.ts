@@ -20,7 +20,6 @@ import { MOAT_FRONTS } from './ascent/moatFronts';
 import { searched } from './ascent/reachPins.testkit';
 import { BANDIT_MOAT, BANDIT_MOAT_LAST, BANDIT_MOAT_ON, banditMoatTargets, hasBanditMoat } from './banditMoat';
 import { longForm } from './journey/mode';
-import { RONIN_LEDGE } from './roninLedge';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
 const T = 3_600_000;
@@ -229,13 +228,11 @@ function differences(was: Things, now: Things, cleared: Cleared, onDug: (b: Box3
   const named = new Set(cleared.solids.map((s) => s.id));
   for (const s of left(now.solids, was.solids) as Solid[]) {
     if (s.tag === MOAT_FRONTS.tag) { fronts++; continue; }
-    // (the stones on the ledge by the Hollow Ronin take the lowest numbers nobody uses, after the two fronts and out of what the moat cleared: the same
-    //  stones, another number each. Only those: any other piece that changes its number is a fault)
+    // (the fronts come last of everything (`addMoatFronts`), so no other piece may get another number, the stones on the ledge by the Hollow Ronin included)
     const twin = gone.findIndex((q) => sameBut(q, s, 'id'));
     if (twin >= 0) {
       const [q] = gone.splice(twin, 1);
-      if (s.tag === RONIN_LEDGE.stone.tag) listed.push(`${name(q)} has the number ${s.id}`);
-      else note.add(`${name(q)} has another number: ${s.id}`);
+      note.add(`${name(q)} has another number: ${s.id}`);
       continue;
     }
     // (a rock on the dug ground whose neighbour stands off it is set deeper, not cleared: `clearEditedCells`)
