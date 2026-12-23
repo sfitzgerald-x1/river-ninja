@@ -629,6 +629,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Every other group's ground (built once), and whether he has hit her with something thrown since she last lost him. */
   private grounds: readonly Ground[] | null = null;
   private thrownAt = false;
+  /** Does her fort keep the bow from before the 40 m one (Fort.shortBows)? (null: not asked yet) */
+  private short: boolean | null = null;
   /** Draws refused because he stood on another group's ground beyond 30 m (a refusal that goes on counts once), for the tests. */
   otherGroundRefused = 0;
   private otherGroundAt = -Infinity;
@@ -1251,7 +1253,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const seenAttacker = !!p && p.alive() && p.id === hit.attackerId && distXZ(p.pos, this.pos) <= ARCHER_AI.hitRevealRange;
     // THROWN AT from farther off: she turns to the place it was let go from, not to where it struck her (she looked at her own feet, and a
     // bow of 40 m answered nobody). She learns that place, not where he is now; a hit that carries none is as it always was.
-    const from = p && p.id === hit.attackerId ? (hit as MechanicsHitInfo).thrownFrom : undefined;
+    // (nor does she turn at a fort with `shortBows`: it is played as it was)
+    const from = p && p.id === hit.attackerId && !this.shortBow(ctx) ? (hit as MechanicsHitInfo).thrownFrom : undefined;
     if (from && r.damage > 0) this.thrownAt = true; // (he may be answered at any range now, until she loses him)
     const thrown = from && { x: from.x, y: from.y - (chestOf(p!).y - p!.pos.y), z: from.z }; // (it leaves his chest: his feet were below)
     this.becomeAlert(ctx, 'hit', seenAttacker ? p!.pos : (thrown ?? { x: hit.pos.x, y: this.pos.y, z: hit.pos.z }));
@@ -2085,7 +2088,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** A FORT's OWN ARCHERS IN THEIR BOSS's FIGHT (113, 114 and 115 in the Bandit King's): for as long as it runs they shoot, see and choose their
    *  place with the reach they had when it was accepted (30 m, 34 m), so that it is played as it was. Everywhere else: ARCHER's own numbers. */
   private reachNow(ctx: SimContext): number {
-    if (this.fortVolleyLive(ctx)) return ARCHER_AI.fortFight.maxRange;
+    if (this.shortBow(ctx) || this.fortVolleyLive(ctx)) return ARCHER_AI.fortFight.maxRange;
     // WHERE SHE MAY NOT SHOOT FROM AFAR (closedFight) her reach is what it was, for the choice of her place too: she steps up to within 30 m and
     // shoots, as before the 40 m bow. (Thinking him in reach she stood where she was, was refused, and never shot: 3012 over the Arrow Walk.)
     if (this.reachAt !== ctx.time) {
@@ -2095,19 +2098,25 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return this.reach;
   }
   private sightNow(ctx: SimContext): number {
-    return this.fortVolleyLive(ctx) ? ARCHER_AI.fortFight.sight : ARCHER.visionRangeAlert;
+    return this.shortBow(ctx) || this.fortVolleyLive(ctx) ? ARCHER_AI.fortFight.sight : ARCHER.visionRangeAlert;
+  }
+  /** SHORT BOWS (Fort.shortBows: the Bandit King's, until it has screens): with the 40 m bow its three posts shot across the court at whoever
+   *  took another's post, and the ordinary player died in 17 of 20 fights instead of 10. Its archers are what they were before that bow, in
+   *  everything: reach, sight, the choice of their place, no turn toward a throw, and none of the rules that came with it (closedFight). */
+  private shortBow(ctx: SimContext): boolean {
+    return (this.short ??= this.fortId !== undefined && ctx.level.forts.some((f) => f.id === this.fortId && f.shortBows === true));
   }
 
   /** Farther off than she ever shot before the 40 m bow, and he is in another group's fight, or on its ground, without having hit her.
    *  A FORT's OWN ARCHERS IN THEIR BOSS's FIGHT (the lead's word: 113, 114 and 115 in the Bandit King's) keep the 30 m they had when it was
    *  accepted: for as long as that fight runs, however far he is from the player and whoever has thrown at them. */
   private closedFight(ctx: SimContext, range: number): boolean {
-    if (range <= ARCHER_AI.otherGround.beyond || !ctx.player) return false;
+    if (range <= ARCHER_AI.otherGround.beyond || !ctx.player || this.shortBow(ctx)) return false;
     return this.farFight(ctx, range) || (!this.thrownAt && onGround((this.grounds ??= otherGrounds(ctx.level, this.groupId)), ctx.player.pos));
   }
   /** …and somebody of that group is really at him, or her own boss's fight is running: this alone calls off a draw already under way. */
   private farFight(ctx: SimContext, range: number): boolean {
-    if (range <= ARCHER_AI.otherGround.beyond || !ctx.player) return false;
+    if (range <= ARCHER_AI.otherGround.beyond || !ctx.player || this.shortBow(ctx)) return false;
     return this.fortVolleyLive(ctx) || (!this.thrownAt && this.othersFight(ctx, ctx.player));
   }
   /** closedFight, asked for a draw she would begin now (counted). */

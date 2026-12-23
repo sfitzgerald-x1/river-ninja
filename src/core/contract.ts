@@ -901,6 +901,10 @@ export interface Fort {
    *  shuts the gate (so never raises the wards) while any body is inside a ward box. Level validators must keep them
    *  clear of every spawn and standing spot, and butt-join them at corners rather than overlapping. Absent = none. */
   wards?: Box3[];
+  /** The archers posted at this fort (EnemySpawn.fortId) keep the bow from before the 40 m one, at all times and whoever has
+   *  thrown at them: they shoot up to 30 m and see 34 m when alarmed. For a fort whose posts would otherwise shoot at each
+   *  other's attackers across its court. Absent = the ordinary reach (and still the 30 m while the fort's own boss fights). */
+  shortBows?: true;
 }
 
 /** A CROSSING THAT NEEDS A POWER (the user: "we should find a way to hint at using phaze though so players dont get
