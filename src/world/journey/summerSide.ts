@@ -62,6 +62,8 @@ export const SUMMER_SIDE = {
   under: {
     box: [-20, 85, 72, 156.5], cell: 1.5, thick: 0.7, ring: 0.95, thin: 0.35, beside: 4, wall: 6, slope: 45,
     road: 2.6, low: 4.6, water: 0.5, solid: 0.6, door: 2, paddies: [-16.5, 89, 1, 116], shrine: 5,
+    /** the start of the farmyard's fence, where the user stood [x, z, radius]: nothing covers the ninja's legs there (the captain) */
+    fenceEnd: [47.2, 89.9, 1.7],
     /** the wood's: the share of bushes, and both scales */
     bushes: 0.5, ringBushes: 0.75, bush: [0.8, 1.25], fern: [0.7, 1.1],
   },
@@ -179,7 +181,7 @@ export function journeySummerSide(ctx: JourneyCtx, before: readonly LegStructure
       const beside = wood || kept.some((t) => Math.hypot(t.x - x, t.z - z) < U.beside);
       if (share >= (ring ? U.ring : beside ? U.thick : U.thin) || !within(x, z, U.box)) continue;
       const d = toLine(x, z, TOWN_ROAD);
-      if (d < U.road || P.hf.slopeDeg(x, z) > U.slope || inRing(x, z) || within(x, z, S.squad.box) || within(x, z, U.paddies) || Math.hypot(x - sx, z - sz) < U.shrine) continue;
+      if (d < U.road || P.hf.slopeDeg(x, z) > U.slope || inRing(x, z) || within(x, z, S.squad.box) || within(x, z, U.paddies) || Math.hypot(x - sx, z - sz) < U.shrine || Math.hypot(x - U.fenceEnd[0], z - U.fenceEnd[1]) < U.fenceEnd[2]) continue;
       if (fires.some((f) => Math.hypot(f.x - x, f.z - z) < S.fire.under) || doors.some((a) => within(x, z, a))) continue;
       if (solids.some((s) => gap(x, z, s.box) < U.solid) || kept.some((t) => Math.hypot(t.x - x, t.z - z) < U.solid + t.r) || furniture.some((f) => Math.hypot(f.x - x, f.z - z) < U.solid) || wet(x, z, U.water)) continue;
       const bush = d >= U.low && ((ring && k < U.ringBushes) || (wood && k < U.bushes));
