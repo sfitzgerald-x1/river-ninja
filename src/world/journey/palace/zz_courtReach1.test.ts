@@ -10,10 +10,11 @@ import { CLOSURE_OPTS, reachClosure } from '../../ascent/closure';
 import { buildJourney } from '../../ascent/journey';
 import { wayPatches } from '../../ascent/validate';
 import { TEMPLE_COURT_OF, TEMPLE_COURT_ON } from './templeCourt';
+import { HALL_FIRST_ON } from './hallIsFirst';
 const FOOT = "the last stairwell's foot", FILL = "the last stairwell's filling", GAP = 'west gap', T = { timeout: 3_600_000 };
 const build = (seed) => {
-  TEMPLE_COURT_ON.on = true; TEMPLE_COURT_GROUND_ON.on = true;
-  try { return buildJourney(seed); } finally { TEMPLE_COURT_ON.on = false; TEMPLE_COURT_GROUND_ON.on = false; }
+  TEMPLE_COURT_ON.on = true; TEMPLE_COURT_GROUND_ON.on = true; HALL_FIRST_ON.on = true; // (the court goes live with the hall before the lane)
+  try { return buildJourney(seed); } finally { TEMPLE_COURT_ON.on = false; TEMPLE_COURT_GROUND_ON.on = false; HALL_FIRST_ON.on = false; }
 };
 const pt = (n) => `(${n.x.toFixed(1)}, ${n.y.toFixed(1)}, ${n.z.toFixed(1)})${n.solid ? ` ${n.solid.tag}${n.solid.slideTop ? ' SHEDS' : ''}` : ''}`;
 for (const seed of [1])
@@ -51,6 +52,17 @@ for (const seed of [1])
       const own = stand.filter((n) => n.x >= w.x[0] && n.x <= w.x[1] && n.z >= w.z[0] && n.z <= w.z[1] && n.y >= w.y[0] - 0.05 && n.y <= w.y[1] + 0.05), top = own.reduce((a, b) => (b.y > a.y ? b : a));
       console.log(`COURT seed ${seed}, STAND: ${w.n} places x ${w.x.join('…')}, z ${w.z.join('…')}, y ${w.y.join('…')}, ${Math.min(...own.map(off)).toFixed(1)} m from the inner wall; on ${[...new Set(own.map((n) => (n.solid ? name(n.solid) ?? n.solid.tag : 'ground')))].slice(0, 5).join(', ')}; highest ${pt(top)}, the wall's top ${(Math.max(...wall.map((b) => b.max.y)) - top.y).toFixed(1)} m over it`);
     }
+    // FROM THE ENTRANCE (and so from the court's floor) TO THE STRIP OR THE STOREHOUSE ALLEYS, west of the court's west wall, every gate shut (the lead: their long plain
+    // wall only counts as harmless while nobody can stand beside it)
+    const xOut = Math.min(...parts['west wall'].map((s) => s.box.min.x)), west = (n) => n.x < xOut - 0.3 && n.x > xOut - 60 && n.z > 834 && n.z < 940 && n.y > 60 && n.y < 100;
+    const entry = (what, level, bars) => { let sum = 0; for (const mode of ['touch', 'none']) {
+      const cl = run(level, 'the entrance platform', mode, bars), got = cl.nodes.map((n, i) => ({ n, i })).filter(({ n, i }) => cl.reached[i] && west(n)); sum += got.length;
+      const way = got.length ? cl.route(got.map((q) => ({ ...q, r: cl.route(q.i).length })).sort((a, b) => a.r - b.r)[0].i).slice(-8).map(pt).join(' → ') : '';
+      console.log(`COURT seed ${seed}, ENTRY ${what}, ${mode}: from the entrance platform ${got.length} places west of x ${xOut.toFixed(1)}, z 834…940${got.length ? `: ${wayPatches(got.map(({ n }) => ({ x: n.x, y: n.y, z: n.z, on: null }))).sort((a, b) => b.n - a.n).slice(0, 6).map((w) => `${w.n} at x ${w.x.join('…')}, z ${w.z.join('…')}, y ${w.y.join('…')}`).join('; ')}; the shortest: ${way}` : ''}`);
+    } return sum; };
+    if (entry('as built', L, later)) bad.push('from the entrance to the strip or the alleys');
+    // (its control: the west wall away)
+    if (entry('CONTROL, the west wall away', without('west wall'), later)) must.push('west wall');
     // THE CONTROLS: the same search, the same starts
     if (tell('CONTROL, foot, filling and gap away', 'the strip', 'none', run(without(FOOT, FILL, GAP), 'the strip', 'none', later))) must.push('stairwell');
     if (tell('CONTROL, the grille open', 'the entrance platform', 'none', run(L, 'the entrance platform', 'none', later.filter((b) => !grille.bar.includes(b))))) must.push('grille');
@@ -64,7 +76,7 @@ for (const seed of [1])
       if (!back.nodes.some((q, i) => back.reached[i] && Math.hypot(q.x - s0[0], q.z - s0[1]) < 2)) stuck.push(pt(n));
     }
     console.log(`COURT seed ${seed}, the strip: ${own.length} places west of the wall in ${reps.length} patches, ${Math.min(16, reps.length)} tried; no way back from ${stuck.length}: ${stuck.join(' | ')}`);
-    expect(must, 'the controls get behind the wall').toEqual(['stairwell', 'grille']);
+    expect(must, 'the controls get behind the wall').toEqual(['west wall', 'stairwell', 'grille']);
     expect(bad).toEqual([]);
     expect(stuck).toEqual([]);
   });
