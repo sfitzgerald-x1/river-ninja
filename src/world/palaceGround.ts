@@ -22,6 +22,7 @@
 import type { Level } from '../core/contract';
 import { RELIEF_OF } from './ascent/build';
 import { applyPalaceBank } from './palaceBank';
+import { GARDEN_PLAN } from './journey/palace/gardenPlan';
 import { palaceRimVertex, shapePalaceRim } from './palaceRim';
 import { applyPalaceSlope } from './palaceSlope';
 import { PALACE_GROUND_ON } from './relief';
@@ -51,28 +52,64 @@ export const PALACE_GROUND = {
   rim: 80,
 } as const;
 
-/** THE TEMPLE'S COURT (the user said yes to it, 2026-12-23): the ground of the court that takes the lake garden's place. OFF: the palace as it is. */
+/** THE TEMPLE GARDEN (the user said yes to it, 2026-12-23): reads every measure from `GARDEN_PLAN`. OFF: the palace as it is. */
 export const TEMPLE_COURT_GROUND_ON = { on: false };
 export const TEMPLE_COURT_GROUND = {
-  /** level: the lake, its island and the dry moat filled; the terrace strip's edge cut back to x -28 (its slope lies under the west wall, x -30 … -28); the
-   *  rock's foot in the east cut back to x 42 */
-  court: { x0: -28, x1: 42, z0: 836, z1: 898, y: 68 },
-  /** the frozen pond, round; its edge slopes over one cell (the pagoda and the snow cherry beside it stand on level ground) */
-  pond: { x: -15.5, z: 871.5, r: 12, y: 67.7 },
-  /** the cut for the great stair into the terrace (78): built steps cover it, with walls from x 8 to 10 on both sides and a level head to z 916 (the sides
-   *  rise to the terrace within one cell). It begins behind the gatehouse, so that its floor stays level */
+  /** level at `GARDEN_PLAN.floor` (68) over `bounds` (x -28..61.5, z 833..897), snapped out to the 2 m grid under the walls */
+  court: {
+    x0: Math.floor(GARDEN_PLAN.bounds.x0 / 2) * 2,
+    x1: Math.ceil(GARDEN_PLAN.bounds.x1 / 2) * 2,
+    z0: Math.floor(GARDEN_PLAN.bounds.z0 / 2) * 2,
+    z1: Math.ceil(GARDEN_PLAN.bounds.z1 / 2) * 2,
+    y: GARDEN_PLAN.floor,
+  },
+  /** frozen great lake, plain ground at `lake.ice` (66.9), 1.1 m under the floor, walkable banks everywhere */
+  lake: GARDEN_PLAN.lake,
+  /** wadeable spring-corner small lake (`shallow`, 0.65 m deep) */
+  shallow: GARDEN_PLAN.shallow,
+  /** berserker's yard behind the east wall: level at 68 as far as x 76, z 860..874 */
+  berserkerYard: {
+    x0: Math.ceil(GARDEN_PLAN.bounds.x1 / 2) * 2,
+    x1: Math.ceil((GARDEN_PLAN.berserkerGate.yard.x1 + 2) / 2) * 2,
+    z0: GARDEN_PLAN.berserkerGate.yard.z0 - 2,
+    z1: GARDEN_PLAN.berserkerGate.yard.z1 + 2,
+  },
+  /** the cut for the great stair into the terrace (78): built steps cover it, unchanged behind the inner wall */
   stair: { x0: -8, x1: 8, z0: 902, z1: 914, y: 67.4 },
-  /** the rock that closes the court in the east: nowhere lower than this (one vertex of it was 11 m over the floor). The one thing that is raised here */
-  rock: { x: 44, z0: 870, z1: 898, least: 92 },
+  /** behind the east wall (x >= 64): one natural snowy slope into the mountains (begins behind the berserker's yard) */
+  eastSlope: { x0: 64, x1: 128, z0: 836, z1: 900 },
+  /** @deprecated no longer applied (both slabs and the x = 44 rule are removed) */
+  rock: { x: 44, z0: 870, z1: 898, least: 68 },
 } as const;
-/** what the court sets a vertex to; null: not its */
-export function templeCourtHeight(x: number, z: number, was: number): number | null {
-  const { court: Q, pond: O, stair: S, rock: R } = TEMPLE_COURT_GROUND;
+
+const smooth = (a: number, b: number, v: number) => {
+  const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+const snowRough = (x: number, z: number) => 0.5 + 0.5 * Math.sin(x * 0.21 + z * 0.13) * Math.cos(z * 0.17 - x * 0.11 + 0.4);
+
+/** what the temple garden sets a vertex to; null: not its */
+export function templeCourtHeight(x: number, z: number, _was: number): number | null {
+  const { court: Q, lake: L, shallow: Sh, berserkerYard: BY, stair: S, eastSlope: E } = TEMPLE_COURT_GROUND;
   const inside = (r: { x0: number; x1: number; z0: number; z1: number }) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
   if (inside(S)) return S.y;
-  if (Math.hypot(x - O.x, z - O.z) <= O.r) return O.y;
-  if (inside(Q)) return Q.y;
-  return x === R.x && z >= R.z0 && z <= R.z1 && was < R.least ? R.least : null;
+  // Frozen great lake: plain ground at L.ice (66.9), 1.1 m under floor, gentle walkable bank all round
+  const ul = Math.hypot((x - L.x) / L.rx, (z - L.z) / L.rz);
+  if (ul < 1) return ul <= 0.72 ? L.ice : L.ice + (Q.y - L.ice) * smooth(0.72, 1, ul);
+  // Spring-corner small lake: open water, wadeable everywhere (0.65 m deep)
+  const us = Math.hypot((x - Sh.x) / Sh.rx, (z - Sh.z) / Sh.rz);
+  if (us < 1) return us <= 0.62 ? Sh.bed : Sh.bed + (Q.y - Sh.bed) * smooth(0.62, 1, us);
+  // Level garden floor up to and under the walls, plus the berserker's yard behind the east wall (x 62..76, z 860..874)
+  if (inside(Q) || inside(BY)) return Q.y;
+  // Natural snowy mountain slope behind the east wall (x 64..128, z 836..900) — begins behind the berserker's yard, tapers smoothly around it
+  if (inside(E)) {
+    const fx = smooth(62, 102, x);
+    const fz = smooth(834, 902, z);
+    const fe = 1 - smooth(102, 132, x);
+    const ym = (1 - smooth(BY.x1, BY.x1 + 26, x)) * smooth(BY.z0 - 22, BY.z0, z) * (1 - smooth(BY.z1, BY.z1 + 28, z));
+    return Q.y + ((24 * fx * (0.35 + 0.65 * fz) + 16 * fz * smooth(62, 92, x)) * fe + 1.4 * snowRough(x, z) * fx * fe) * (1 - ym);
+  }
+  return null;
 }
 
 export interface PalaceGroundRecord {
@@ -132,12 +169,10 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
       }
   }
   const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * C + Math.round((x - t.originX) / cs);
-  const raised: number[] = [];
   if (TEMPLE_COURT_GROUND_ON.on)
     for (let i = 0; i < H.length; i++) {
       const y = templeCourtHeight(X(i % C), Z(Math.floor(i / C)), H[i]);
       if (y === null || Math.abs(H[i] - y) <= 1e-6) continue;
-      if (y >= TEMPLE_COURT_GROUND.rock.least) raised.push(i);
       H[i] = y;
       changed[i] = 1;
     }
@@ -146,12 +181,19 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
       const y = H[at(x, P.crease.like)];
       if (y > H[at(x, P.crease.z)] + 1e-6) (H[at(x, P.crease.z)] = y), (changed[at(x, P.crease.z)] = 1);
     }
-  // (the slot gorge's rim and the rock behind the upper ward: `palaceRim.ts`)
-  const rock = [...shapePalaceRim(t), ...raised];
+  // (the slot gorge's rim and the rock behind the upper ward: `palaceRim.ts`; when the garden is on, both gorge slabs & ridge go)
+  const rock = shapePalaceRim(t, TEMPLE_COURT_GROUND_ON.on);
   for (const i of rock) changed[i] = 1;
-  // (paint: the yards' ground plain, the moat's faces rock)
+  // (paint: the yards' ground plain, the moat's faces rock, and when the garden is on the frozen great lake's ice = 5 up to the bank's foot)
   if (t.paint) for (let i = 0; i < H.length; i++) if (changed[i]) t.paint[i] = 0;
   if (t.paint) for (const i of rock) t.paint[i] = 2;
+  if (t.paint && TEMPLE_COURT_GROUND_ON.on) {
+    const L = TEMPLE_COURT_GROUND.lake;
+    for (let i = 0; i < H.length; i++) {
+      const u = Math.hypot((X(i % C) - L.x) / L.rx, (Z(Math.floor(i / C)) - L.z) / L.rz);
+      if (u <= 0.78) t.paint[i] = 5;
+    }
+  }
   const onCell = (x: number, z: number) => {
     const c = Math.floor((x - t.originX) / cs);
     const r = Math.floor((z - t.originZ) / cs);
