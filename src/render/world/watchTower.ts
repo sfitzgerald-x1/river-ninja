@@ -263,7 +263,10 @@ export function watchTower(solids:readonly Solid[]) {
       const a=from+(to-from)*i/n, b=from+(to-from)*(i+1)/n;
       const strip=(c:string,r:number,s:number)=>paint(c,1,at(a,y,r),at(a,y,s),at(b,y,s),at(b,y,r));
       strip(chalk,inner,inner+.065);
-      strip(ash[i%ash.length],inner+.065,outer);
+      // A broken line of damp green where the gallery meets the wall.
+      const edge=outer-.52-.13*Math.cos(i*2.6);
+      strip(ash[i%ash.length],inner+.065,edge);
+      strip(['#6b7044','#777854','#61663c','#868366'][i%4],edge,outer);
       paint(slate,1,at(b,high,inner),at(a,high,inner),at(a,y,inner),at(b,y,inner));
     }
     for(const a of [from,to]) {
@@ -295,11 +298,14 @@ export function watchTower(solids:readonly Solid[]) {
       wall(f,.46,.046,y+.43,y+.54,y+.43,y+.43);
     }
   }
+  const fenceStart=xyz.length/3;
   for(const s of parts('watch-fence')) {
     const {min:p,max:q}=s.box, along=q.x-p.x>q.z-p.z;
     const f:Surface=(u,y,d)=>along?[p.x+u,y,cz(s)+d]:[cx(s)-d,y,p.z+u];
     wall(f,along?q.x-p.x:q.z-p.z,W.stake.thick/2,p.y+W.sink*.6,q.y,p.y,p.y);
   }
+
+  const fenceEnd=xyz.length/3;
 
   // Leave the foot unbroken: the only way in is up the stair.
   const footR=L.at+L.r;
@@ -333,7 +339,28 @@ export function watchTower(solids:readonly Solid[]) {
   ivy(17,B.at+B.r,B.top-.34,3.7,7);
   ivy((W.stump.from+W.stump.to)/2,B.at-B.r,B.top+.67,2.13,4);
 
+  // Folded maple leaves collect against the raised lip and in the two
+  // outer corners. Vary the tilt and lift; no decal shares the floor plane.
+  const litter=new Rng(993);
+  function maple(angle:number,r:number,y:number) {
+    const [x,,z]=at(angle*rad,y,r), spin=litter.range(0,2*Math.PI);
+    const size=litter.range(.085,.16), colour=litter.pick(['#d63d13','#e39920','#ba3814','#ffb22a','#a52f15']);
+    const centre:Point=[x,y+.027,z];
+    const tip=(j:number):Point=>{
+      const t=spin+j*Math.PI/5, d=size*(j%2?.42:1);
+      return [x+d*Math.sin(t),y+.012+.009*Math.sin(j*2+spin),z+d*Math.cos(t)];
+    };
+    for(let j=0;j<10;j++) paint(colour,j%2?.79:1.16,centre,tip(j),tip((j+1)%10));
+  }
+  for(const [a,r,n] of [[-84,3.57,4],[-18,3.59,4],[-63,3.75,2],[-31,2.14,4],[-86,2.14,3],[-40,1.09,2],[-72,1.32,1]]) {
+    for(let j=0;j<n;j++) maple(a+j*4+litter.range(-1,1),r+litter.range(-.18,.12),r>3?high+W.walk.h:high);
+  }
+
   const geometry=new T.BufferGeometry();
+  // Mark only these vertices, not the cliff fence or the rest of the cell.
+  const autumn=new Uint8Array(xyz.length/3).fill(1);
+  autumn.fill(0,fenceStart,fenceEnd);
+  geometry.setAttribute('autumn',new T.BufferAttribute(autumn,1));
   geometry.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
   geometry.setAttribute('patina',new T.Float32BufferAttribute(rgb,3));
   geometry.setIndex(faces);

@@ -260,7 +260,7 @@ export class Forms extends TollKit {
     const foot=this.plasterRun && color==='#6e7478', ridge=this.plasterRun && color===tile;
     const finish = foot || ridge ? 1 : finishes.get(color) ?? 0;
     // Patina is baked linear RGB, including the wash on natural stone.
-    const { patina, rim } = g.attributes;
+    const { patina, rim, autumn } = g.attributes;
     for (let i = 0; i < a.count; i++) {
       v.fromBufferAttribute(a, i).applyMatrix4(mat);
       this.points.push(v.x, v.y, v.z);
@@ -268,7 +268,7 @@ export class Forms extends TollKit {
       else if (this.plasterRun && color===ivory) this.colors.push(198,green,blue,finish);
       else if (patina) this.colors.push(Math.round(T.MathUtils.clamp(patina.getX(i),0,1)*255),
         Math.round(T.MathUtils.clamp(patina.getY(i),0,1)*255),
-        Math.round(T.MathUtils.clamp(patina.getZ(i),0,1)*255),finish);
+        Math.round(T.MathUtils.clamp(patina.getZ(i),0,1)*255),autumn?.getX(i)?128:finish);
       // Low nibble is still the material. Bit 4 marks the upper rim of a cap.
       else this.colors.push(red,green,blue,rim ? finish+16*rim.getX(i) : finish);
     }

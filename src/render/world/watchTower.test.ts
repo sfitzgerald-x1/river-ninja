@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { buildJourney } from '../../world/ascent/journey';
 import { WATCH, watchAt, watchGaps, watchLandingGaps, watchPost, watchTreads } from '../../world/journey/watchTower';
 import { watchTower } from './watchTower';
+import { Forms } from './forms';
 
 // Real hillside: the fence buries much more stone than a flat fixture.
 const parts=buildJourney(1).solids.filter(s=>s.tag?.startsWith('watch-'));
@@ -27,6 +28,24 @@ describe('the Watch — painted surfaces',()=>{
     expect(g.index!.count/3).toBeLessThan(40000);
     expect(g.attributes.patina.count).toBe(g.attributes.position.count);
     for(const a of Object.values(g.attributes)) expect(a.array.every(Number.isFinite)).toBe(true);
+  });
+
+  it('keeps the autumn finish on the tower alone, not the cliff fence or other props in its batch',()=>{
+    const f=new Forms();
+    f.litter(tower.geometry.clone());
+    f.litter(new T.BoxGeometry());
+    const g=f.geometry(), {color,position}=g.attributes;
+    let flagged=0, ordinary=0;
+    for(let i=0;i<position.count;i++) {
+      const byte=color.array[4*i+3];
+      if(i>=tower.geometry.attributes.position.count) expect(byte).toBe(0);
+      else if(byte===128) flagged++;
+      else if(byte===0) ordinary++;
+    }
+    expect(flagged).toBeGreaterThan(0);
+    expect(ordinary).toBeGreaterThan(0);
+    expect(flagged+ordinary).toBe(tower.geometry.attributes.position.count);
+    g.dispose();
   });
 
   it('carries both bows and the recessed waist on every step at the exact playable height',()=>{
