@@ -262,6 +262,8 @@ export class WandererActor implements EnemyActor {
   /** THE FLOOR (W.first.still): s he could not begin although the player sees all of him but his feet; s he has hardly left `spot`. */
   private footless = 0;
   private stuck = { at: { x: 0, z: 0 }, t: 0 };
+  /** Nothing of his begins before this moment, neither blade nor shuriken (Infinity: he is still in that leap). */
+  private quietTo = -Infinity;
 
   private dead = false;
   private assassinated = false;
@@ -918,14 +920,30 @@ export class WandererActor implements EnemyActor {
         const yaw = wrapAngle(home + deg(o)), v = forwardFromYaw(yaw), on = { x: this.pos.x + v.x * far, y: this.pos.y, z: this.pos.z + v.z * far };
         const near = clamp((at.x - this.pos.x) * v.x + (at.z - this.pos.z) * v.z, 0, far); // (where he passes the player nearest)
         if (distXZ(on, at) < W.first.clear || Math.hypot(this.pos.x + v.x * near - at.x, this.pos.z + v.z * near - at.z) < 1) continue;
-        if (![0.15, CHEST, 1.8].every((y) => inPicture(ctx, { ...on, y: on.y + y })) || this.planLane(ctx, yaw, far, AI.laneDrop) < far - 1e-6) continue;
+        if (this.planLane(ctx, yaw, far, AI.laneDrop) < far - 1e-6) continue;
+        const lands = this.leapLands(ctx, v, far);
+        if (!lands || ![0.15, CHEST, 1.8].every((y) => inPicture(ctx, { ...lands, y: lands.y + y }))) continue;
         this.leapOff(ctx, at, yaw, far);
-        this.decideIn = W.first.calm; // (counted from his landing)
+        this.quietTo = Infinity;
         this.stats.floors++;
         return true;
       }
     }
     return false;
+  }
+  /** Where a leap of `run` m along `v` comes down: the arc of `runLeap`, step for step, before he takes off. null: something on it stops him. */
+  private leapLands(ctx: SimContext, v: { x: number; z: number }, run: number): Vec3 | null {
+    let y = this.pos.y;
+    let floor = y;
+    for (let t = 0; t < 1; ) {
+      t = Math.min(1, t + ctx.dt / W.leap.time);
+      const x = this.pos.x + v.x * run * t, z = this.pos.z + v.z * run * t;
+      floor = ctx.physics.groundHeight(x, z, y + MOVE.stepHeight + 0.05).y;
+      y = floor + W.leap.height * 4 * t * (1 - t);
+      if (this.offGround(ctx, { x, y, z }) || !ctx.physics.isFree(bodyBox({ pos: { x, y: y + 0.05, z }, radius: R * 0.95, height: H - 0.1 }))) return null;
+    }
+    const on = { x: this.pos.x + v.x * run, y: floor, z: this.pos.z + v.z * run };
+    return arriveOnCap(ctx.physics, on.x, on.y, on.z, R, H) ? null : on;
   }
   /** OUTSIDE HIS GROUND all the same (set or shoved there): straight back in, before he goes on fighting, unless the player is within his cut's reach. */
   private comeIn(ctx: SimContext): boolean {
@@ -1207,7 +1225,8 @@ export class WandererActor implements EnemyActor {
     // (nor does anything begin across the edge of a battle's ground, at the place where the player was last seen)
     const inReach = !edgeBetween(ctx, this, ctx.player) && (this.mayClose || (d <= W.cut.start && (this.answer || !this.freeStep(ctx, forwardFromYaw(want + Math.PI), W.foot.look))));
     let refused = false; // (he had an attack, and only the turn or a slot was lacking)
-    if (myTurn && this.grounded && !this.topExit && !this.onShrine(ctx, at)) {
+    if (this.quietTo === Infinity && this.grounded) this.quietTo = ctx.time + W.first.calm; // (he has landed)
+    if (myTurn && ctx.time >= this.quietTo - 1e-9 && this.grounded && !this.topExit && !this.onShrine(ctx, at)) {
       if (this.mayThrow(ctx, at)) {
         this.wantYaw = want;
         const thrown = Math.abs(angleDiff(this.yaw, want)) <= deg(AI.aimDeg) ? this.startThrow(ctx) : null;

@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
+import { ARCHER } from '../../mechanics/shared/tuning';
+import { ARCHER_CLEAR, archerClear } from '../shrines';
 import { buildAscent } from './build';
 import { teachingHeavyProblems } from './validate';
 
@@ -20,6 +22,18 @@ describe('the teaching heavy', () => {
       console.log(`teaching heavy (seed ${seed}): enemy ${h.id} at (${h.pos.x}, ${h.pos.y}, ${h.pos.z}) yaw ${h.yaw}`);
       expect(teachingHeavyProblems(l, new PhysicsWorld(l))).toEqual([]);
     });
+  it('the distance to the archers is their alert vision + 5 m: the old one in a fort with `shortBows`, the King’s alone', { timeout: 120_000 }, () => {
+    expect(ARCHER_CLEAR.bow).toBe(ARCHER.visionRangeAlert + 5);
+    const l = buildAscent(1), archers = l.spawns.enemies.filter((e) => (e as { class?: string }).class === 'archer');
+    const short = archers.filter((e) => archerClear(l, e) === ARCHER_CLEAR.short);
+    expect(short.map((e) => e.fortId)).toEqual([1, 1, 1]);
+    expect(archers.length).toBeGreaterThan(short.length);
+    expect(l.forts.filter((f) => (f as { shortBows?: boolean }).shortBows).map((f) => f.id)).toEqual([1]);
+    // without the field the nearest of the three, 39.3 m from him, is too near
+    const all = structuredClone(l);
+    for (const f of all.forts) delete (f as { shortBows?: boolean }).shortBows;
+    expect(teachingHeavyProblems(all, new PhysicsWorld(all)).join(' ')).toMatch(/39\.\d m from archer \d+ \(≥ 49: an archer's alert vision \+ 5\)/);
+  });
   it('the rule bites: hidden behind a wall; a blade in his group; 6 m from the camp gate', { timeout: 120_000 }, () => {
     const base = buildAscent(1);
     const h0 = heavyOf(base);

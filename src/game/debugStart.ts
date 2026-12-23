@@ -163,6 +163,7 @@ export function applyDebugStart(level: Level, sec: DebugSection): void {
  *  design"): the boss, every spawn sharing the boss's group (henchmen, escorts, phantoms) and every spawn standing
  *  inside the fort's bounds (post archers, gate guards). Enemies on the road outside the fort stay. */
 function inGarrison(level: Level, f: Level['forts'][number], e: Level['spawns']['enemies'][number]): boolean {
+  if (level.battles?.some((b) => b.groupId === e.groupId)) return false; // (a heart battle on his ground is not his: it could never be won without its members)
   if (e.id === f.bossSpawnId) return true;
   const boss = level.spawns.enemies.find((b) => b.id === f.bossSpawnId);
   if (boss && e.groupId === boss.groupId) return true;
