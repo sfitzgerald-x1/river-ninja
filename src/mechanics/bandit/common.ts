@@ -55,6 +55,16 @@ function segReaches(r: PhysicsWorld['level']['rivers'][number], i: number, x: nu
   return dx * dx + dz * dz <= half * half;
 }
 
+/**
+ * UNREACHED: would a body at x / z stand in a river too deep for it: its surface more than `wade` m above the FLOOR there, the
+ * first one at or below `fromY` (terrain or a solid's top: a deck or a stone above the water is dry)? 1 cm of grace, so that a bed
+ * of exactly `wade` is waded. No floor is looked for, and nothing allocated, where no river is near.
+ */
+export function tooWet(phys: PhysicsWorld, x: number, z: number, fromY: number, wade: number): boolean {
+  const w = waterAtNear(phys, x, z);
+  return w !== null && w.surfaceY - phys.groundHeight(x, z, fromY).y > wade + 0.01;
+}
+
 /** Tests compare the planner's warm with and without the river-segment narrowing; the game leaves it on. */
 export const RIVER_NEAR = { on: true };
 

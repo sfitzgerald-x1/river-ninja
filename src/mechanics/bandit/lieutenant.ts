@@ -87,6 +87,7 @@ export const LIEUTENANT = {
     gain: 0.5, // m nearer to the player than ever in this try: that is headway, less is not
     stepDrop: 0.8, // m: a player no higher than this, once he walks on, is within his swing again (it goes up at BANDIT_AI.swingDy)
     hop: 1.5, // s up there without standing (a jump is no perch, a wall he hangs on is)
+    wayMost: 44, // m: a way round longer than this he does not leave his guard for (some 6 s of walking open to throws)
   },
   // the order of his attacks (the lead's choice from lieutenant.measure.test.ts's rows)
   opensWithReap: false,
@@ -188,7 +189,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   /** Is there no way to walk to `at`? (null: not known yet) Asked from up there DOWN to him, with drops no deeper than the
    *  rises a body walks: the same ways both ways, and a perch's few cells are searched at once where his whole ground is not. */
   private noWayTo(ctx: SimContext, at: Vec3): boolean | null {
-    this.wayUp ??= wayPlanner(new GroundPlanner(ctx.physics, R, this.stand, GRID.maxRise));
+    this.wayUp ??= wayPlanner(new GroundPlanner(ctx.physics, R, this.stand, GRID.maxRise, BANDIT_AI.wadeDepth));
     const way = wayOnFoot(this.perchAsk, this.wayUp, at, this.pos, ctx.time, GRID.maxRise + 0.1);
     if (way === 'unknown') return null;
     // HIS OWN GUESS, not the shared answer's: none proven, so near by he takes it as none, farther off he goes and sees
@@ -319,6 +320,38 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (this.balk!.t < LIEUTENANT.perch.stepWait) return;
     this.vain = true;
     this.stepSpot = { at: { ...at } };
+    this.straightFailed(); // UNREACHED: he guards at once, and asks for a way round behind his guard
+  }
+  /** UNREACHED: THE WAY ROUND (bandit.ts straightFails). Above his swing his own clock (stalls) says when he tries in vain, below it the
+   *  bandit's. A route: he lets go of the guard and walks it; no headway on it: he guards again. */
+  protected override countsTry(dy: number): boolean {
+    return Math.abs(dy) <= BANDIT_AI.swingDy;
+  }
+  protected override tooLong(from: Readonly<Vec3>, way: readonly Vec3[]): boolean {
+    if (!this.vain) return false; // (a player on his level: there is no guard to leave)
+    let l = 0;
+    for (let k = 0; k < way.length; k++) l += distXZ(k ? way[k - 1] : from, way[k]);
+    return l > LIEUTENANT.perch.wayMost;
+  }
+  private rounding = false;
+  private walksRound(ctx: SimContext, t: { actor: Actor; at: Vec3 } | null): boolean {
+    const was = this.rounding;
+    this.rounding = this.takeWayUp(ctx, t);
+    if (this.rounding) {
+      this.lower(ctx);
+      this.siege = null;
+      this.stepSpot = null;
+      this.upT = 0;
+      this.leftBelow();
+      return true;
+    }
+    if (was && t && this.wayGivenUp() && t.at.y - this.pos.y > BANDIT_AI.swingDy) {
+      this.vain = true;
+      this.stepSpot = { at: { ...t.at } };
+      this.belowAt = { ...t.at };
+      this.belowY = this.pos.y;
+    }
+    return false;
   }
   /** The place below the player, and everything counted there, forgotten. */
   private leftBelow(): void {
@@ -431,6 +464,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       this.opened = true;
       if (LIEUTENANT.menFirst > 0) this.yieldUntil = Math.max(this.yieldUntil, ctx.time + LIEUTENANT.menFirst);
     }
+    if (this.walksRound(ctx, t)) return;
     this.watchPerch(ctx, t);
     if (this.siege) {
       this.holdPerch(ctx, this.siege);
