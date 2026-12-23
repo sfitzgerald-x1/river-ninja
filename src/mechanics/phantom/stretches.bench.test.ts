@@ -218,6 +218,8 @@ interface Try {
   fights: Record<string, { hearts: number; at: number; lost: number; cleared: boolean; woke: boolean; lasted: number | null }>;
   /** the group that struck the last blow */
   killer: string | null;
+  /** whom he gave up on, out of reach: how long he had tried (s in reach of her fire), and hearts lost meanwhile */
+  gaveUp: { id: number; group: string; secs: number; lost: number }[];
   by: Record<string, number>;
   other: number;
   killed: number[];
@@ -293,7 +295,7 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
   // (a tracker gives each shrine once: with fights to win the end has one of its own, asked only when they are won)
   const lastShrine = new ShrineTracker(shrinesOf(L).filter((c) => c.id === st.to));
   const mineKilled = new Set<number>();
-  const o: Try = { end: 'timeout', secs: 0, left: 0, max: 0, fights: {}, killer: null, by: {}, other: 0, killed: [], spent: [], midAt: null, midHealed: 0, healed: 0, healedBy: {}, falls: 0, powers: 0, throws: 0, finishers: 0, s: s0, where: '', farthest: 0 };
+  const o: Try = { end: 'timeout', secs: 0, left: 0, max: 0, fights: {}, killer: null, gaveUp: [], by: {}, other: 0, killed: [], spent: [], midAt: null, midHealed: 0, healed: 0, healedBy: {}, falls: 0, powers: 0, throws: 0, finishers: 0, s: s0, where: '', farthest: 0 };
   let events: BenchEvent[] = [];
   let lastBy: string | null = null, hitNow = false;
   const nameOf = (id: number) => (groupOf.has(id) ? String(groupOf.get(id)) : '?');
@@ -393,7 +395,7 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
 
   const sawAt = new Map<number, number>(), leaveUntil = new Map<number, number>();
   let still = { x: player.pos.x, z: player.pos.z, t: 0 }, bestS = s0, bestAt = 0, throwAt = -9;
-  const chases = new Map<number, { d: number; hp: number; t: number }>(), left = new Map<number, number>();
+  const chases = new Map<number, { d: number; hp: number; t: number; mine: number }>(), left = new Map<number, number>();
   let lastFoe = -1;
 
   // THE FIGHTS HE MUST WIN (a stretch without any never comes in here). `fight`: the one he is at; `hopeAt`: when he last reached or threw at one
@@ -488,8 +490,8 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
       // (each enemy has a clock of its own: two archers up on one wall, now the one nearest and now the other, must not start it again. It starts
       //  again when he comes a metre nearer than ever, has him in his sword's reach, or has hurt him; standing right under him is none of these)
       const d = dist(near.pos), hp = near.hp(), c = chases.get(near.id);
-      if (!c) chases.set(near.id, { d, hp, t: sim.time });
-      else if (d < c.d - 1 || hp < c.hp - 1e-6 || inReach(near)) chases.set(near.id, { d: Math.min(c.d, d), hp, t: sim.time });
+      if (!c) chases.set(near.id, { d, hp, t: sim.time, mine: player.hp() });
+      else if (d < c.d - 1 || hp < c.hp - 1e-6 || inReach(near)) chases.set(near.id, { d: Math.min(c.d, d), hp, t: sim.time, mine: player.hp() });
       const blocked = sim.time - chases.get(near.id)!.t;
       if (blocked > 3) {
         // he cannot get to him (up on something, across something): he throws, and after 10 s leaves him and walks on; the second time for good
@@ -498,6 +500,7 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
           const again = (left.get(near.id) ?? 0) + 1;
           left.set(near.id, again);
           leaveUntil.set(near.id, again > 1 ? Infinity : sim.time + 15);
+          o.gaveUp.push({ id: near.id, group: String(nameOf(near.id)), secs: +blocked.toFixed(1), lost: chases.get(near.id)!.mine - player.hp() });
           chases.delete(near.id);
           say(`leaves ${near.id} of ${nameOf(near.id)}: out of reach${again > 1 ? ', for good' : ''}`);
         }
@@ -618,18 +621,20 @@ describe('stretches between shrines, measured', () => {
     for (let seed = from; seed < from + n; seed++) {
       const r = attempt(st, plan, seed);
       first.push(r);
-      console.log(`[stretch run] ${JSON.stringify({ stretch: NAME, player: WHO_NAME, kit: KIT, mid: MID, seed, end: r.end, secs: r.secs, left: r.left, fights: r.fights, killer: r.killer, by: r.by, other: r.other, healedBy: r.healedBy, midAt: r.midAt, midHealed: r.midHealed, falls: r.falls, powers: r.powers, throws: r.throws, finishers: r.finishers, s: r.s, where: r.where, farthest: r.farthest, lost: r.lost, warned: r.warned })}`);
+      console.log(`[stretch run] ${JSON.stringify({ stretch: NAME, player: WHO_NAME, kit: KIT, mid: MID, seed, end: r.end, secs: r.secs, left: r.left, fights: r.fights, killer: r.killer, gaveUp: r.gaveUp, by: r.by, other: r.other, healedBy: r.healedBy, midAt: r.midAt, midHealed: r.midHealed, falls: r.falls, powers: r.powers, throws: r.throws, finishers: r.finishers, s: r.s, where: r.where, farthest: r.farthest, lost: r.lost, warned: r.warned })}`);
       if (env.ST_LOG) fs.appendFileSync(env.ST_LOG, JSON.stringify({ stretch: NAME, player: WHO_NAME, kit: KIT, mid: MID, seed, ...r }) + '\n');
     }
     const won = first.filter((r) => r.end === 'arrived'), times = won.map((r) => r.secs).sort((a, b) => a - b);
     const midName = st.mid === undefined ? '' : MID ? ` | shrine ${st.mid} on the way heals him once` : ` | WITHOUT shrine ${st.mid}`;
     const lineName = st.road ? ' on a road of its own' : '', odd = unknownWarnings.size ? ' | UNKNOWN WARNINGS' : '';
     console.log(`[stretch] ${NAME}: ${st.title}, ${(plan.s1 - plan.s0).toFixed(0)} m${lineName}${midName} | commit ${env.ST_COMMIT ?? env.SHA ?? '?'} (main ${env.ST_BASE ?? '?'} + this bench) | camera: the game's${(CAMERA as B).cameraPasses ? ' with #521' : ' before #521'}, farthest ${Math.max(...first.map((r) => r.farthest)).toFixed(1)} m | hearts by waiting: ${NO_WAIT} | every attempt from a fresh level | kit '${KIT} found': ${st.kits[KIT][0]} hearts, ${st.kits[KIT][1]} shurikens (set here), none by kill count | charged circle ${CIRCLE.damageMin}-${CIRCLE.damageMax} | powers ${WHO.powers && st.powers.length ? st.powers.join(', ') : 'none'} | player '${WHO_NAME}'${WHO.version ? ` (${WHO.version})` : ''}${WHO.make ? `, frozen at ${env.ST_FROZEN ?? 'NOTHING YET'}` : ''}${odd}`);
+    const gave = first.flatMap((r) => r.gaveUp);
+    if (gave.length) console.log(`[stretch]   GAVE UP on enemies out of his reach (the bench's rule: after 10 s, the second time for good): ${[...new Set(gave.map((g) => g.id))].map((id) => { const q = gave.filter((g) => g.id === id); return `${id} of ${q[0].group}: in ${first.filter((r) => r.gaveUp.some((g) => g.id === id)).length} of ${n} attempts, ${(q.reduce((a, g) => a + g.secs, 0) / n).toFixed(1)} s an attempt within her fire, ${q.reduce((a, g) => a + g.lost, 0)} hearts lost meanwhile in all`; }).join('; ')}`);
     if (odd) console.log(`[stretch]   UNKNOWN WARNINGS, answered like a bandit's swing: ${[...unknownWarnings].join(', ')}`);
     console.log(`[stretch] attempts that succeed ${won.length} of ${n} (${((100 * won.length) / n).toFixed(0)}%) | hearts left in those: median ${med(won.map((r) => r.left))}, worst ${won.length ? Math.min(...won.map((r) => r.left)) : '-'} (of ${[...new Set(first.map((r) => r.max))].join('/')}) | ended ${['died', 'stuck', 'timeout'].map((e) => `${e} ${first.filter((r) => r.end === e).length}`).join(', ')}${st.must?.length ? `; apart from these, unreachable ${first.filter((r) => r.end === 'unreachable').length}` : ''} | time of those that succeed: median ${med(times).toFixed(0)} s, slowest ${times.length ? times[times.length - 1].toFixed(0) : '-'} s, over 4 minutes ${times.filter((t) => t > 240).length}`);
     console.log(`[stretch]   every success, s: ${times.map((t) => t.toFixed(0)).join(' ')}`);
     if (st.mid !== undefined && MID) console.log(`[stretch]   reached shrine ${st.mid} ${first.filter((r) => r.midAt !== null).length} of ${n}, and from it the end ${won.filter((r) => r.midAt !== null).length} of those`);
-    console.log(`[stretch]   used, median an attempt: powers ${med(first.map((r) => r.powers))}, shurikens ${med(first.map((r) => r.throws))}, finishers ${med(first.map((r) => r.finishers))} | never: ${WHO.version ? 'Phase in a fight, the charged circle, a stealth kill, a retreat, hiding' : WHO.make ? 'Phase in a fight, the heavy stroke, the charged circle, a stealth kill, a retreat, hiding, answering an arrow' : 'see PLAYERS'}`);
+    console.log(`[stretch]   used, median an attempt: powers ${med(first.map((r) => r.powers))}, shurikens ${med(first.map((r) => r.throws))}, finishers ${med(first.map((r) => r.finishers))} | never: ${WHO.version ? 'Phase in a fight, the charged circle, a stealth kill, a retreat, hiding, a throw at anyone farther than 24 m (their habit, whatever the shuriken reaches)' : WHO.make ? 'Phase in a fight, the heavy stroke, the charged circle, a stealth kill, a retreat, hiding, answering an arrow' : 'see PLAYERS'}`);
     if (WHO.version) {
       const total: Record<string, Warned> = {}, sum: Warned = { noticed: 0, answered: 0, off: 0, dice: 0, short: 0 };
       for (const r of first) for (const [c, w] of Object.entries(r.warned ?? {})) {
