@@ -59,6 +59,7 @@ export const HEAVY_AI = {
   flankDeg: 100, // ≤ this (beyond front): "flanking" → the sweep
   thrustConeDeg: 15, // ± deg: the thrust needs the player this close to its line
   leashHold: 4, // s holding the leash edge before walking back to re-guard
+  leashEdge: 0.3, // m short of the leash's edge he stops when the player stands past it (not yet out of reach)
   overhead: 1.4, // m the player's feet above its own beyond which he is out of reach (a roof / ledge)
   armourBreakPoise: 25, // poise of a single hit from which hyper-armour no longer absorbs it (combo finisher 16 < 25 ≤ a drop's 30)
   plungeClear: Math.max(3, DROP.aimRadius + 0.5), // m it keeps from a player standing above it (out of his drop attack's aim)
@@ -1505,7 +1506,10 @@ export class HeavyActor implements EnemyActor {
     const stop = tokens ? HEAVY_AI.engageDistance : HEAVY_AI.holdDistance;
     if (dxz > stop + 0.2 && off < 60) {
       this.fightPace = true; // HEAVY v2: the engaged approach at the lighter pace
-      this.moveTo(ctx, this.leashed(tp), stop);
+      // (the Mechanics Lead's ruling) a player past his leash but not yet out of reach: he walks UP TO its edge. The stop is a
+      // distance to the PLAYER: kept to the edge's point it left him 2.1 m short of it, in plain sight, doing nothing
+      const goal = this.leashed(tp);
+      this.moveTo(ctx, goal, goal === tp ? stop : HEAVY_AI.leashEdge);
     }
   }
 
