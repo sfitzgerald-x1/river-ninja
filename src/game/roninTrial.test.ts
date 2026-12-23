@@ -28,4 +28,9 @@ describe("the ronin's test link", () => {
     const got = roninTrial(level([other(1001, 340, 1), other(1002, 440, 1), other(1003, 440, 2)]), q('at=90,336.5&ronin=1'))!;
     expect(got.map((e) => e.id)).toEqual([1003, 9801]);
   });
+  it('leaves the members of a battle for a heart where they are, however near: the game would bring them back', () => {
+    const l = level([other(1001, 340, 1), other(781, 341, 78)]);
+    l.battles = [{ groupId: 78, gap: 0.4 }];
+    expect(roninTrial(l, q('at=90,336.5&ronin=1'))!.map((e) => e.id)).toEqual([781, 9801]);
+  });
 });

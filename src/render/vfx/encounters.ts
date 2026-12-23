@@ -1207,6 +1207,16 @@ export class Encounters {
     this.p.copy(pos); this.p.y += 0.08;
     this.ring(this.p, 1.16 * (arrival ? 0.3 + t : 1 - t), y, x, t * 5, 5.6, 0.36, ink, a);
   }
+  /** A battle starts over: whoever belongs at this post stands on it again. One broad stroke of a dry brush pulled up across the body, and a few
+   *  drops off its end. Ink alone: ice blue is the white ninjas' step, and nothing of it lies on the ground. */
+  anew(pos: Vec3, t: number) {
+    const k = 1 - (1 - unit(t * 3.2)) ** 3, a = unit(2.6 * (1 - t)), lean = 0.62, long = 3.3, c = Math.cos(lean), s = Math.sin(lean), at = (u: number, v: number) => { this.p.copy(pos).addScaledVector(this.eye, -0.45).addScaledVector(this.right, u * c - v * s); this.p.y += 0.95 + u * s + v * c; return this.p; };
+    this.brush(at(long * (k - 1) / 2, 0.08), Stamp.Brush, long * k, 1.12 * (1 - 0.35 * t), lean, bone, 0.5 * a);
+    this.brush(at(long * (k - 1) / 2, 0), Stamp.Brush, long * k, 1.02 * (1 - 0.35 * t), lean, ink, a);
+    this.brush(at(long * (0.8 * k - 1) / 2 - 0.1, -0.52), Stamp.Brush, long * 0.62 * k, 0.26, lean + 0.05, ink, 0.85 * a);
+    const some = (n: number) => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); };
+    for (let i = 0; i < 6; i++) { const q = unit((t - 0.16 - 0.02 * i) * 2.2), f = some(i * 7 + 3), g = some(i * 5 + 11); if (q > 0) this.brush(at(long / 2 + q * (0.35 + 0.8 * f), (g - 0.5) * 1.3 - 0.9 * q * q), Stamp.Bead, 0.1 + 0.13 * g, 0.08 + 0.09 * f, lean, ink, a * (1 - q)); }
+  }
   cleavers(pos: Vec3, yaw: number, height: number, t: number) {
     const a = this.axis.set(Math.sin(yaw), 0, Math.cos(yaw));
     const p = this.center.copy(pos); p.y += height * 0.55;
