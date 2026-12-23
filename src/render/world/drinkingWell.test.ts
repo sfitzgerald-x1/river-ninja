@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import * as T from 'three';
 import type { BattleView, Decor, GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
-import { box3 } from '../../core/math';
+import { box3, boxContains } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
 import { InkWorldRenderer } from './index';
@@ -46,7 +46,7 @@ it('places one per marker, sharing geometry but not poses; a saved win and a sav
   const [open,spent,unassigned]=wells;
   expect(open.position.toArray()).toEqual([-6,0,3]);
   expect(open.rotation.y).toBe(.65);
-  expect(world.weatherCover().some(b=>b.containsPoint(new T.Vector3(-6,3,3)))).toBe(true);
+  expect(world.weatherCover().some(b=>boxContains(b,{...pos,y:3}))).toBe(true);
   expect(scene.getObjectByName('Spring light')).toBeUndefined();
   expect(part(open,'Ring and roof').geometry).toBe(part(spent,'Ring and roof').geometry);
   world.setBattles([won,{...won,groupId:32},{...won,groupId:28,drunk:true}]);
