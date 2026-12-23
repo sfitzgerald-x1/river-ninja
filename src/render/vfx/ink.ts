@@ -9,6 +9,8 @@ import { crescent, glint, streak } from './brush';
 // stamp — the body of a long brush stroke, untapered, so segments laid end to end read as one stroke.
 export const enum Stamp { Bead, Brush, Mist, Star, Ghost, Spill, Shard, Spark, Rift = Ghost, Rise = Bead, Seal = Shard, Stroke = Spark }
 const tau = Math.PI * 2;
+/** A flat stamp's third number: the drop ends below in a round heel, not in the brush's blunt one (a small flame seen from near, on a phone). */
+export const ROUND = 7;
 
 function paper(w: number, h: number) {
   const sheet = document.createElement('canvas');
@@ -227,9 +229,10 @@ export class Batch {
         varying vec2 st;
         varying vec3 world, rest;
         ${ribbon ? 'varying float wetPull;' : ''}
-        ${volume ? '' : 'attribute vec4 clip; varying vec4 vClip, vRays;'}
+        ${volume ? '' : 'attribute vec4 clip; varying vec4 vClip, vRays; varying vec3 heel;'}
         void main() {
           dye = vec4(instanceColor, params.x);
+          ${volume ? '' : `heel = vec3(uv, params.z == ${ROUND}. ? 1. : 0.);`}
           ${volume ? '' : 'vClip = clip; float s0 = clip.z > 500. ? clip.z - 1000. : clip.z; vRays = vec4(cos(s0), sin(s0), cos(s0 + clip.w), sin(s0 + clip.w));'}
           ${drop ? `
           st = vec2(position.x+.5, uv.x);
@@ -269,7 +272,7 @@ export class Batch {
         varying vec2 st;
         varying vec3 world, rest;
         ${ribbon ? 'varying float wetPull;' : ''}
-        ${volume ? '' : 'varying vec4 vClip, vRays;'}
+        ${volume ? '' : 'varying vec4 vClip, vRays; varying vec3 heel;'}
         void main() {
           ${volume ? '' : `
           // Keep only the wedge [start, start + span] about the clip centre, in XZ. Signed distances
@@ -318,7 +321,8 @@ export class Batch {
           `}
           // Only the densest pigment writes depth. Translucent hairs, ghosts and bleed never do.
           ${core ? 'if(a<.93) discard; a=1.;' : 'if(a>=.93) discard;'}
-          ` : 'a *= texture2D(brush, st).a;'}
+          ` : `a *= texture2D(brush, st).a;
+          if (heel.z > .5 && heel.y < .3) a *= 1. - smoothstep(.86, 1.06, length(vec2((heel.x - .455) / .35, (.3 - heel.y) / .27)));`}
           if (a < .012) discard;
           gl_FragColor = vec4(col, a);
           #include <colorspace_fragment>
@@ -344,8 +348,10 @@ export class Batch {
     scene.add(this.mesh);
   }
 
+  /** Places kept free for something that is drawn later in the frame and must not be left out. */
+  held = 0;
   add(m: T.Matrix4, color: T.Color, alpha: number, a: number, b = 0, c = 0) {
-    if (this.mesh.count >= this.capacity || alpha <= 0) return -1;
+    if (this.mesh.count >= this.capacity - this.held || alpha <= 0) return -1;
     const i = this.mesh.count++;
     this.mesh.setMatrixAt(i, m); this.mesh.setColorAt(i, color);
     this.params.setXYZW(i, alpha, a, b, c);
@@ -356,8 +362,8 @@ export class Batch {
    * about (cx, cz). The clip is per fragment, so width and tilt never cross the bound. */
   /** `exact`: no pixel margin at the wedge's rays — for wedges that tile (each neighbour another such wedge), whose joins
    *  must leave no seam. Encoded in the clip's start (+ EXACT_CLIP); the shader decodes it. */
-  addClipped(m: T.Matrix4, color: T.Color, alpha: number, tile: number, cx: number, cz: number, start: number, span: number, exact = false) {
-    const i = this.add(m, color, alpha, tile);
+  addClipped(m: T.Matrix4, color: T.Color, alpha: number, tile: number, cx: number, cz: number, start: number, span: number, exact = false, heel = 0) {
+    const i = this.add(m, color, alpha, tile, heel);
     if (i >= 0 && span > 0 && span < Math.PI * 2) {
       // (start normalised into [-2π, 2π] first, so the +1000 code never collides with a raw angle)
       const s = start - Math.floor(start / (Math.PI * 2)) * Math.PI * 2;

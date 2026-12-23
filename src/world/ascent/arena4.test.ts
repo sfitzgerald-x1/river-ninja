@@ -248,6 +248,8 @@ describe('arena 4: the drive', () => {
 // lintel. Pins: the hash of every solid but the appended ones, ids included, seeds 1–3; the appended ones' ids follow.
 // (THE SKELETON: the full terrain merge drops landform rocks — 4b276393 and `dropReachRocks` — which renumbers the
 // rocks the landform hook made after them and moves the appended ones down: re-pinned with the count in the commit.)
+// (re-pinned, 2026-12-23: no number moved; the two rails of the first bridge, `beam` in group 1320, reach down to the deck's underside. With those two boxes as they were
+// the three old values come out: proof run c11429f1)
 describe('nothing on main is renumbered', () => {
   const r6 = (v: number) => Math.round(v * 1e6) / 1e6 + 0;
   const withIds = (ss: readonly Solid[]) => {
@@ -258,7 +260,7 @@ describe('nothing on main is renumbered', () => {
   };
   const LATE = new Set(['brazier', 'gatehouse', 'gatehouse-lintel']);
   const late = (q: Solid) => LATE.has(q.tag ?? '') && (q.tag === 'brazier' || q.group === 102);
-  const PIN: Record<number, string> = { 1: '206126dbc8e14566:942', 2: 'fbcc09822e49602f:943', 3: '0fbe0da3cef7d272:938' };
+  const PIN: Record<number, string> = { 1: 'f003dd23652a42e6:942', 2: '6dd7bd9e73e57f1b:943', 3: '1a7f1d9b054a8f9a:938' };
   // THE SKELETON (the full terrain merge): the landform rocks it drops, by MAIN's ids — dropped after placement, their ids
   // stay unused (the terrain coder's 83e1c171), so every other id still names main's solid
   const DROPPED: Record<number, number[]> = { 1: [17, 18, 27, 28, 29, 30, 956, 958, 959, 962, 963], 2: [23, 24, 27, 28, 29, 946, 947, 948], 3: [27, 28, 29, 30, 31, 32, 943, 944, 951, 952, 953, 954] };

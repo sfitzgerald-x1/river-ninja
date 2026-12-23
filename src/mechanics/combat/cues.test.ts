@@ -170,12 +170,12 @@ describe('control cues (combat.hud().affordances)', () => {
   });
 
   it('the cue scan\'s range covers the longest reach (an archer\'s draw): a hostile winding up just inside it still gives its dodge cue; just beyond, none', () => {
-    // (the scan skips a hostile beyond CUE_SCAN_RANGE before building its view: the longest reach of anything it judges
-    //  is the archer's shot, ARCHER.maxRange + 2 = 32 m, past the 30 m lock range and the 25 m throw radius)
+    // (the scan skips a hostile beyond CUE_SCAN_RANGE before building its view: max of lock range, 25 m throw radius, and archer shoot reach)
     expect(CUE_SCAN_RANGE).toBe(Math.max(COMBAT.lockRange, 25, ARCHER.maxRange + 2));
+    const shootReach = ARCHER.maxRange + 2;
     for (const [d, on] of [
-      [CUE_SCAN_RANGE - 0.2, true],
-      [CUE_SCAN_RANGE + 0.5, false],
+      [shootReach - 0.2, true],
+      [shootReach + 0.5, false],
     ] as const) {
       const w = makeArena(stub, AT(-20, 0), 0, [dummy(50, AT(-20, d), { awareness: 'alert' })]);
       const v0 = w.ds[0].view.bind(w.ds[0]);

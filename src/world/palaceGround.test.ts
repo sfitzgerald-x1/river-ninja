@@ -5,7 +5,8 @@
 //       the items removed, zones, spawns, checkpoints, rivers, paths; south of the fortress (z < 786) the level identical;
 //   (3) the dry moat: its floor flat at 65 from end to end, no water in it.
 // The hillside outside the west walls (`palaceSlope.ts`), the last thing this step does, is off in both levels: what it changes is held piece by
-// piece in `palaceSlope.test.ts`, which also holds that it touches nothing inside the walls.
+// piece in `palaceSlope.test.ts`, which also holds that it touches nothing inside the walls. So are the bank outside the east walls and the brook beside it
+// (`palaceBank.ts`, `palaceBank.test.ts`).
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
@@ -13,6 +14,7 @@ import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { PALACE_GROUND, PALACE_GROUND_OF, PALACE_GROUND_ON, palaceRectVertex, palaceRaisedVertex } from './palaceGround';
+import { PALACE_BANK_ON, PALACE_BROOK_ON } from './palaceBank';
 import { PALACE_SLOPE_ON } from './palaceSlope';
 import { LEG4_LAKE } from './relief';
 import { jzRect, STRETCH_OF } from './stretch';
@@ -22,12 +24,12 @@ const T = 2_400_000;
 
 function build(seed: number, ground: boolean): Level {
   PALACE_GROUND_ON.on = ground;
-  PALACE_SLOPE_ON.on = false;
+  PALACE_SLOPE_ON.on = PALACE_BANK_ON.on = PALACE_BROOK_ON.on = false;
   try {
     return buildJourney(seed);
   } finally {
     PALACE_GROUND_ON.on = true;
-    PALACE_SLOPE_ON.on = true;
+    PALACE_SLOPE_ON.on = PALACE_BANK_ON.on = PALACE_BROOK_ON.on = true;
   }
 }
 
@@ -84,11 +86,18 @@ describe('the palace fortress ground (post-stretch)', () => {
       // (each build by ITS OWN list: the palace's piece count follows the ground — a step whose tread the ground would bury is
       // left out — so the two builds' palace pieces carry different ids, the world coder's report on 98d78a4c)
       const palaceOwn = (L: Level, kind: string) => new Set((STRETCH_OF.get(L)?.replaced ?? []).filter((q) => q.by === 'the palace' && q.kind === kind).map((q) => q.id));
+      // (what is built AFTER the palace counts on from its last id, so it carries different ids in the two builds: compared without them)
+      const after = (L: Level) => {
+        const ids = new Set((STRETCH_OF.get(L)?.replaced ?? []).filter((q) => q.kind === 'solid' && q.added && q.by === 'the pond crossing').map((q) => q.id));
+        return { ids, pieces: JSON.stringify(L.solids.filter((s) => ids.has(s.id)).map((s) => ({ ...s, id: 0 }))) };
+      };
+      if (after(on).pieces !== after(off).pieces) note("the pond's stone bridge differs");
       const mine = (L: Level) => {
         const own = (kind: string) => palaceOwn(L, kind);
+        const later = after(L).ids;
         const [so, de, zo, ck, pa] = [own('solid'), own('decor'), own('zone'), own('checkpoint'), own('path')];
         return {
-          solids: L.solids.filter((s) => !so.has(s.id) && !k9.has(s.id) && !isleTree(s)),
+          solids: L.solids.filter((s) => !so.has(s.id) && !later.has(s.id) && !k9.has(s.id) && !isleTree(s)),
           decor: L.decor.filter((d) => !de.has(d.id) && d.tag !== 'snow-sakura'),
           zones: L.zones.filter((q) => !zo.has(q.id)),
           checkpoints: L.checkpoints.filter((q) => !ck.has(q.id)),

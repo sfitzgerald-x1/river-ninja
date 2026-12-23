@@ -12,7 +12,7 @@ import type { Actor, BarredGate, Checkpoint, EnemySpawn, InputState, Level } fro
 import { FIXED_DT } from '../../../core/contract';
 import { AWAY_MAX_S, AWAY_S, BarredGates, FIGHT_S, holdsCourt, LIFT_CLEAR_S, OUT_S } from '../../../core/barredGates';
 import { emptyInput } from '../../../core/input';
-import { Rng, yawOf, type Box3, type Vec3 } from '../../../core/math';
+import { box3, Rng, yawOf, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { components } from '../../../game/registry';
@@ -20,6 +20,7 @@ import { resumePoint, ShrineTracker, shrinesOf } from '../../../game/resume';
 import { applySaveToLevel } from '../../../game/runSave';
 import type { Player } from '../../../mechanics/player';
 import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
+import { classOf } from '../../../mechanics/shared/enemy';
 import { PHANTOM } from '../../../mechanics/shared/tuning';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { reachClosure } from '../../ascent/closure';
@@ -174,6 +175,9 @@ function start(L: Level, at: Vec3, yaw: number, o: { spawns?: EnemySpawn[]; open
   run.gates = new BarredGates(sim, { opened: o.opened, warn: (m) => warnings.push(m) });
   const spawns = o.spawns ?? palaceSpawns(L), onLevel = new Set(L.spawns.enemies.map((e) => e.id));
   components.spawnSome(sim, L, spawns);
+  const unexpected = spawns.filter((s) => s.kind !== 'ninja' || !['blade', 'phantom', 'heavy', 'archer'].includes(classOf(s)));
+  expect(unexpected.map((s) => `${s.id} (group ${s.groupId}): ${s.kind}/${s.boss ?? classOf(s)}`),
+    'Full Walk spawned an unwatched enemy class; widen the slow-test watch list for its mechanics folder').toEqual([]);
   if (o.opened) run.gates.restore();
   // (the save's dead are those `applySaveToLevel` took off the level)
   run.world = worldRewind({ sim, level: L, player, gates: run.gates, spawns, runSpawn: { pos: at, yaw }, killed: BUILT.spawns.enemies.filter((e) => !onLevel.has(e.id)).map((e) => e.id) });
@@ -1106,6 +1110,20 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
         expect(off()).toBeLessThan(6);
       });
 
+  /** a free place to stand up to 3 m beyond a gate's bars, on the side away from its court (behind the drawbridge that is past its moat); if there is none
+   *  at the bars' own level, then higher up (behind the barricade a stair begins) */
+  const pastTheBars = (ph: PhysicsWorld, g: BarredGate) => {
+    for (const up of [1, 3]) for (const d of [0.6, 0.9, 1.3, 2, 3]) for (const b of g.bar) for (const s of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+      const [k, o] = b.max.x - b.min.x < b.max.z - b.min.z ? (['x', 'z'] as const) : (['z', 'x'] as const);
+      const out = (b.min[k] + b.max[k]) / 2 > (g.court.min[k] + g.court.max[k]) / 2, q = { x: 0, y: 0, z: 0 };
+      q[k] = out ? b.max[k] + d : b.min[k] - d;
+      q[o] = b.min[o] + (b.max[o] - b.min[o]) * s;
+      q.y = ph.groundHeight(q.x, q.z, b.min.y + up).y + 0.01;
+      if (Math.abs(q.y - b.min.y) < up + 0.2 && ph.isFree(box3(q.x - 0.3, q.y + 0.05, q.z - 0.3, q.x + 0.3, q.y + 1.6, q.z + 0.3))) return q;
+    }
+    return null;
+  };
+
   for (const c of COURTS)
     for (const how of ['knocked out of its court', 'fallen out of the world'] as const)
       step(`an enemy lost (${how}) does not keep ${c.name} shut`, c.second.length ? [GARRISON, GATES, RISE] : [GARRISON, GATES], () => {
@@ -1123,11 +1141,13 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
         // (a hit it takes or deals out there holds its clock back: its blades may still find him)
         let struck = -Infinity;
         run.sim.events.on('hit', (e) => { if (e.targetId === lost.id || e.attackerId === lost.id) struck = run.sim.time; });
-        // over the court's wall, alive, and held there where nobody reaches it; or let go 5 m under the floor, to fall as it will
-        const away = fallen ? { x: lost.pos.x, y: g.court.min.y - 5, z: lost.pos.z } : { x: g.court.min.x - 6, y: g.court.max.y + 3, z: (g.court.min.z + g.court.max.z) / 2 };
+        // past the gate's own bars, alive, and held there on the ground: from there no way on foot leads back to the court while they are down (one
+        // who could walk back holds his gate, however long: `twoGates.test.ts`); or let go 5 m under the floor, to fall as it will
+        const away = fallen ? { x: lost.pos.x, y: g.court.min.y - 5, z: lost.pos.z } : pastTheBars(run.sim.physics, g)!;
+        expect(away, `${c.name}: room to stand behind its bars`).toBeTruthy();
         const out = run.sim.time;
         Object.assign(lost.pos, away);
-        if (!fallen) run.pin = () => void (lost.hp() > 0 && Object.assign(lost.pos, away));
+        if (!fallen) run.pin = () => void (lost.hp() > 0 && (Object.assign(lost.pos, away), Object.assign(lost.vel, { x: 0, y: 0, z: 0 })));
         slay(run, c.first, `${c.name}: the first squad but the lost one`, [lost.id]);
         // (a body the ground gives back stands in the court again: not lost, and struck like the rest)
         if (fallen) wait(run, 12, () => { if (lost.hp() > 0 && lost.pos.y >= g.court.min.y) slay(run, c.first, `${c.name}: ${lost.id}, back on the floor`); return lost.hp() <= 0; });

@@ -6,7 +6,10 @@ import { terrainFromFn } from '../../core/terrain';
 import { InkWorldRenderer } from './index';
 import * as nature from './nature';
 import { buildJourney } from '../../world';
-import type { CharacterView } from '../../core/contract';
+import type { CharacterView, GameEvents } from '../../core/contract';
+import { EventBus } from '../../core/events';
+import { PhysicsWorld } from '../../core/physics';
+import { InkVfx } from '../vfx';
 import { stubForestAssets } from './forestTestKit';
 import { sakuraCamp } from './campfire';
 
@@ -21,6 +24,52 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it('passes a hidden sorcerer landing from VFX to the intervening crate material',()=>{
+  const level=makeTestLevel(),scene=new T.Scene(),camera=new T.PerspectiveCamera();
+  level.terrain=terrainFromFn(-8,-8,1,17,17,()=>0);
+  level.zones=[];level.forts=[];level.rivers=[];level.decor=[];level.paths=[];
+  level.solids=[{id:1,material:'wood',tag:'crate',box:box3(-1,0,-3,1,2,-1)}];
+  world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
+  camera.position.set(0,3,-6);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+  const crate=scene.getObjectsByProperty('isMesh',true).find(m=>(m as T.Mesh).geometry.hasAttribute('loose')) as T.Mesh;
+  const material=crate.material as T.ShaderMaterial;
+  const shader={vertexShader:material.vertexShader,fragmentShader:material.fragmentShader,uniforms:{...material.uniforms}};
+  material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
+  const opening=shader.uniforms.looseFeet.value as T.Vector4;
+  // Only the canvas for VFX's ink stamps is absent in Node.
+  const ctx=new Proxy({canvas:{},createRadialGradient:()=>({addColorStop(){}})}, {get:(t,k)=>Reflect.get(t,k)??(()=>{})});
+  vi.stubGlobal('Path2D',class {});vi.stubGlobal('document',{createElement:()=>({getContext:()=>ctx})});
+  const bus=new EventBus<GameEvents>(),vfx=new InkVfx();
+  vfx.setPhysics(new PhysicsWorld(level));vfx.attach(bus);vfx.init(scene,camera);
+  vfx.setGroundSampler(()=>({y:0,normal:{x:0,y:1,z:0}}));
+  const player={id:1,kind:'player',pos:{x:0,y:0,z:0},vel:{x:0,y:0,z:0},yaw:0,anim:'idle',height:1.7,hp:5,maxHp:5,grounded:true} as CharacterView;
+  const caster:CharacterView={...player,id:5,kind:'ninja',ninjaClass:'sorcerer',anim:'levitate',pos:{x:0,y:3,z:5},awareness:'alert'};
+  const views=[player,caster];
+  let time=0;
+  const frame=(dt=1/60)=>{time+=dt;vfx.update(dt,views,time,[]);world.update(camera,time,dt,views);};
+  try {
+    frame();expect(opening.w).toBe(0);
+    bus.emit('groundTell',{ownerId:5,kind:'fireDisc',a:player.pos,radius:.6,burns:false,duration:1,dangerStart:1,tellId:3,litEvent:true});
+    for(let i=0;i<6;i++) frame();
+    expect(opening.w).toBe(1);
+    const mark=scene.userData.hiddenMark;
+    delete scene.userData.hiddenMark;
+    for(let i=0;i<8;i++) frame();
+    expect(opening.w).toBe(0);
+    scene.userData.hiddenMark=mark;
+    for(let i=0;i<6;i++) frame();
+    expect(opening.w).toBe(1);
+    frame(0);
+    expect(opening.w,'pause holds the opening').toBe(1);
+    bus.on('runEnd',({result})=>world.endRun(result.completed));
+    bus.emit('runEnd',{result:{time,kills:0,bosses:0,completed:true,at:0},rank:null});
+    for(let i=1;i<=120;i++) {
+      frame(0);
+      expect(opening.w,`victory frame ${i}`).toBe(0);
+    }
+  } finally { vfx.dispose(); }
 });
 
 it('publishes static world-space cover on init and drops it on level change',()=>{
@@ -85,6 +134,80 @@ it('shares wash uniforms but keeps ordinary, instanced and instance-coloured pro
   for(const m of [plain,instances,coloured]) m.addEventListener('dispose',dispose);
   world.dispose();
   expect(dispose).toHaveBeenCalledTimes(3);
+});
+
+it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passes or shadow holes',async leg=>{
+  const level=makeTestLevel(),scene=new T.Scene();
+  level.solids=[]; level.paths=[]; level.zones=[]; level.forts=[]; level.rivers=[];
+  level.backdrop.snow={line:47,full:61};
+  level.decor=[{kind:'bamboo',id:1,pos:{x:.08,y:0,z:0},yaw:.4,scale:1,seed:1,tag:'cane',leg}];
+  world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
+  await world.ready;
+  const camera=new T.PerspectiveCamera(60,1.6,.1,500);
+  camera.position.set(0,2,-5); camera.lookAt(0,1,1);
+  const player={id:1,kind:'player',height:1.8,hp:1,awareness:'unaware',pos:{x:0,y:0,z:.5},vel:{x:0,y:0,z:0}} as CharacterView;
+  world.update(camera,1,1/60,[player]);
+  const openings:T.IUniform<number>[]=[], canes:T.IUniform<T.Vector4[]>[]=[];
+  scene.traverse(mesh=>{
+    if(!(mesh instanceof T.InstancedMesh) || !/^(canes-|bamboo-)/.test(mesh.name)) return;
+    const material=mesh.material as T.Material;
+    // A distant silhouette cannot enter the camera corridor.
+    if(mesh.name==='bamboo-horizon') {
+      expect(material.defines?.INK_HORIZON_CARD).toBe(1);
+      expect(material.defines?.INK_TREE_DOOR).toBeUndefined();
+      expect(mesh.count).toBe(0);
+      return;
+    }
+    if(mesh.name==='canes-shadow') {
+      expect(mesh.customDepthMaterial?.defines?.INK_TREE_DOOR).toBeUndefined();
+      expect(mesh.count).toBe(1);
+      return;
+    }
+    const shaft=mesh.name.startsWith('canes-');
+    expect(mesh.userData.sightSlots).toBeUndefined();
+    expect(material.defines?.INK_TREE_DOOR).toBe(1);
+    const source=shaft ? material as T.ShaderMaterial : T.ShaderLib.lambert;
+    const shader={vertexShader:source.vertexShader,fragmentShader:source.fragmentShader,uniforms:{...source.uniforms}};
+    material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
+    expect(shader.vertexShader).toContain('caneCoverage(instanceMatrix[3].xyz)');
+    expect(shader.fragmentShader).toContain('flat varying float vCaneCoverage');
+    openings.push(shader.uniforms.openCount);
+    canes.push(shader.uniforms.openCane);
+    expect(shader.uniforms.openCount.value).toBe(1);
+    expect(shader.uniforms.openCane.value[0].w).toBe(0);
+    expect(shader.uniforms.openCane.value[0].y).toBeCloseTo(shaft?-.6:0);
+    expect(shader.uniforms.groveChest.value).toEqual(new T.Vector4(0,1.08,.5,1));
+    if(mesh.name.endsWith('-near')) {
+      expect(mesh.count).toBe(1);
+      expect(mesh.instanceColor?.getZ(0)??0).toBe(leg===4?1:0);
+    }
+  });
+  expect(openings).toHaveLength(4);
+  // A change in awareness must reach *both* cane programs without waiting
+  // for a camera translation, even when the visibility list is reused.
+  const red:CharacterView={...player,id:2,kind:'ninja',anim:'crouch',pos:{x:.1,y:0,z:-1}};
+  const white:CharacterView={...red,id:3,ninjaClass:'phantom',snowAssassin:true,anim:'idle'};
+  const distant={...red,pos:{x:0,y:0,z:350}};
+  const states: [CharacterView[],number][]=[
+    [[red],0], [[white],0], [[red,white],0], [[{...red,anim:'idle'}],0],
+    [[{...red,awareness:'suspicious'},{...white,awareness:'alert'}],1],
+    [[{...white,presence:0},{...red,hp:0}],1], [[{...white,vel:{x:1,y:0,z:0}}],1],
+    [[distant,{...distant,id:4,targetId:1}],1],
+    [Array.from({length:27},(_,i)=>({...red,id:i+2,pos:{x:0,y:0,z:10+i}})),0],
+  ];
+  // With the player behind the cane the whole plant clears. Step aside:
+  // now only the attacker's lane wants it open and waiting cover wins.
+  const bandit:CharacterView={...red,id:99,ninjaClass:'bandit',awareness:'alert',targetId:player.id,anim:'attack',attackPhase:'active',pos:player.pos};
+  const aside={...player,pos:{...player.pos,x:-3}};
+  for(const [enemies,count] of states) {
+    world.update(camera,1,1/60,[player,bandit,...enemies]);
+    for(const uniform of openings) expect(uniform.value).toBe(1);
+    world.update(camera,1,1/60,[aside,bandit,...enemies]);
+    for(const uniform of openings) expect(uniform.value).toBe(count);
+  }
+  world.update(camera,1,1/60,[aside,bandit]);
+  for(const uniform of openings) expect(uniform.value).toBe(1);
+  for(const uniform of canes) expect(uniform.value[0].w).toBe(0);
 });
 
 it('opens both great cherries from bole through every streamed branch and blossom between the lens and player',async()=>{
@@ -191,4 +314,43 @@ it.each(['dispose','reinit'])('settles captured readiness on %s without waiting 
   expect(vi.getTimerCount()).toBe(0);
   await expect(world.ready).resolves.toBeUndefined();
   await load.late();
+});
+
+it('replaces only the tagged den post, keeping the lens fade and the passage to its east clear',async()=>{
+  const level=makeTestLevel(), scene=new T.Scene();
+  level.terrain=terrainFromFn(-24,-24,1,49,49,()=>4);
+  level.zones=[];level.forts=[];level.rivers=[];level.paths=[];
+  // Same dimensions and cultivar at both locations. Only the tag distinguishes them.
+  level.decor=[-8,8].map((x,id)=>({id,kind:'maple',tag:id?'den-maple':'',pos:{x,y:4,z:3},scale:3,seed:48,yaw:0}));
+  level.solids=level.decor.map(({id,pos:{x}})=>({id,material:'wood',tag:'trunk',shape:'cylinder',
+    cameraTag:'duel-tree',box:box3(x-1.5,3.4,1.5,x+1.5,16,4.5)}));
+  const original=structuredClone(level.solids);
+  await stubForestAssets();
+  world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
+  await world.ready;
+  expect(level.solids).toEqual(original);
+  expect(scene.getObjectsByProperty('name','Den maple')).toHaveLength(1);
+  const tree=scene.getObjectByName('Den maple') as T.Mesh;
+  expect((tree.material as T.Material).defines?.INK_TREE_DOOR).toBe(1);
+  expect((scene.getObjectByName('hardwood-near') as T.InstancedMesh).instanceMatrix.count).toBe(1);
+  const p=tree.geometry.attributes.position;
+  let roots=0, fork=0, foot=0, waist=0;
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i)-8, z=p.getZ(i)-3, y=p.getY(i)-4, r=Math.hypot(x,z);
+    if(y<2.3 && r>1.501) {
+      expect(y).toBeLessThan(.1);
+      expect(x>1.5 && Math.abs(z)<1.2).toBe(false);
+      if(y>0 && r>2.5) roots++;
+    }
+    if(y>5 && y<12 && r>4) fork++;
+    if(y<.2 && r<1.501) foot=Math.max(foot,r);
+    if(y>1.4 && y<1.8) waist=Math.max(waist,r);
+  }
+  expect(foot).toBeCloseTo(1.5,2);
+  expect(waist).toBeGreaterThan(1.2);
+  expect(foot-waist).toBeGreaterThan(.1);
+  expect(roots).toBeGreaterThan(5);
+  expect(fork).toBeGreaterThan(20);
+  const released=vi.fn(); tree.geometry.addEventListener('dispose',released);
+  world.dispose();expect(released).toHaveBeenCalledOnce();
 });

@@ -81,7 +81,7 @@ class ActorInk {
   readonly scarf?: Scarf;
   private readonly traces?: Traces;
   private toes?: ToeInk;
-  private readonly edge?: WandererLight;
+  private edge?: WandererLight;
   private pelt?: Pelt;
   hearth?: T.Vector4;
   private omen?: T.Vector3;
@@ -127,6 +127,11 @@ class ActorInk {
     // Change the stroke even on a held pose. At the cut both hulls have
     // already contracted onto the unchanged fill, including the weapons.
     const detail = 1 - smoothstep(30 * 30, 42 * 42, d2);
+    if (this.rig.sorcerer) {
+      // This rig has its own pose path before the regular scarf cadence.
+      if (player?.targetId === v.id || v.castPhase || v.anim === 'cast' || v.anim === 'dead') this.coverage = 1;
+      this.rig.sorcerer.resting = this.coverage === 0 && d2 > (CHARACTER_DRAW_DISTANCE + 15) ** 2;
+    }
     this.wash.lineWeight.value = detail;
     this.costumeLine.visible = detail > 0;
     if (this.bodyLine) this.bodyLine.visible = detail > 0;
@@ -150,6 +155,17 @@ class ActorInk {
       this.rig.pose(v, dt, dt, time);
       this.wash.charge.value = wisp.charge;
       this.wash.updraft.value.set(wisp.slip, time);
+      return;
+    }
+    if (this.rig.sorcerer) {
+      this.root.visible = this.coverage > 0 && (v.anim !== 'dead' || v.animTime <= 3);
+      this.wash.fade.value = this.coverage;
+      this.root.position.copy(v.pos);
+      // Settle through the 15 m wake band before the first ink appears.
+      if (this.rig.sorcerer.resting || (v.anim === 'dead' && v.animTime > 3)) this.rig.sorcerer.robe.reset();
+      else this.rig.pose(v, dt, dt, time);
+      this.wash.charge.value = this.rig.sorcerer.ember;
+      this.root.rotation.y = this.rig.yaw;
       return;
     }
     if (!this.scarf) return;
@@ -244,10 +260,19 @@ class ActorInk {
       ? (['body', 'line', 'veil'] as const).map((pass) => spectralPaint(this.wash, this.rig.matrices, pass))
       : [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
-    if (kind !== 'player') this.weapon = new WeaponTip();
+    if (kind !== 'player' && !this.rig.sorcerer) this.weapon = new WeaponTip();
     if (variant === 'berserker' || variant === 'banditKing') this.cleavers = new CleaverTips();
     this.costumeLine = new T.Mesh(g, this.coats[1]);
     this.root.add(new T.Mesh(g, this.coats[0]), this.costumeLine);
+    if (this.rig.sorcerer) {
+      for (const m of this.coats) {
+        m.defines.SORCERER = 1;
+        m.uniforms.pleat = { value: this.rig.sorcerer.robe.offsets };
+        m.uniforms.staffPlane = { value: this.rig.sorcerer.robe.staffPlane };
+      }
+      scene.add(this.root);
+      return;
+    }
     if (veil) {
       // No base skin, boots or red ninja scarf under the spectral shroud.
       this.root.add(new T.Mesh(veil, this.coats[2]));
@@ -457,6 +482,11 @@ class ActorInk {
     const scarf = this.visibility(v, present, silk, dt);
     if (!present) return;
     this.rig.pose(v, dt, clothDt, time);
+    if (this.rig.starCatch !== undefined && !this.edge) {
+      this.edge = new WandererLight();
+      this.edge.mesh.name = 'star-catch';
+      this.root.add(this.edge.mesh);
+    }
     this.edge?.update(v, this.rig, dt, this.coverage * presence);
     if (floating) this.wash.updraft.value.x = this.rig.silks!.wind;
     this.pelt?.update(this.rig, v, dt, time, clothDt);
@@ -719,6 +749,16 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offStep = events.on('teleport', (e) => {
       if (e.phase === 'vanish') this.actors.get(e.actorId)?.rig.abilities?.vanish(e);
     });
+    this.offSorcererReset?.();
+    this.offSorcererReset = events.on('playerRespawn', () => {
+      this.palms.clear();
+      this.sorcererTips.clear();
+      for (const [id, actor] of this.actors) {
+        if (!actor.rig.sorcerer) continue;
+        actor.dispose();
+        this.actors.delete(id);
+      }
+    });
   }
   // Borrowed by swipe VFX for this sync only. Rig matrices are actor-local
   // even after IK; the scene graph won't update the root until render.
@@ -732,9 +772,14 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private clearBlade() {
     if (this.scene?.userData.masterBlade === this.masterBlade) this.scene.userData.masterBlade = undefined;
   }
+  private offSorcererReset?: () => void;
+  private readonly palms = new Map<number, T.Vector3>();
+  private readonly sorcererTips = new Map<number, T.Vector3>();
   private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
     this.lastSync = time;
+    this.palms.clear();
+    this.sorcererTips.clear();
     this.cleaverTips.clear();
     this.clearBlade();
     if (!this.library) return;
@@ -787,6 +832,20 @@ export class InkCharacterRenderer implements CharacterRenderer {
       actor.rig.heavy?.watch(v, player);
       const every = actor.cadence(v, player);
       actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);
+      if (actor.rig.sorcerer) {
+        const data = this.scene.userData;
+        data.sorcererPalette = 'ochre';
+        data.sorcererPalms = this.palms;
+        data.sorcererTips = this.sorcererTips;
+        if (actor.root.visible && v.hp > 0 && v.anim !== 'dead' && !v.hidden) {
+          const { position, quaternion } = actor.root;
+          const { palm, tip } = actor.rig.sorcerer;
+          this.palms.set(v.id, palm.applyQuaternion(quaternion).add(position));
+          if (actor.rig.sorcerer.staffVisible)
+            this.sorcererTips.set(v.id, tip.applyQuaternion(quaternion).add(position));
+        }
+        continue;
+      }
       if (v.boss === 'shogun' && actor.root.visible) {
         const { quaternion, position } = actor.root;
         const { sword, offhand } = actor.rig.parts;
@@ -888,6 +947,14 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offStep?.();
     this.offHit?.();
     this.offSwipe?.();
+    this.palms.clear();
+    this.sorcererTips.clear();
+    this.offSorcererReset?.();
+    if (this.scene?.userData.sorcererTips === this.sorcererTips) delete this.scene.userData.sorcererTips;
+    if (this.scene?.userData.sorcererPalms === this.palms) {
+      delete this.scene.userData.sorcererPalms;
+      delete this.scene.userData.sorcererPalette;
+    }
     this.offRespawn?.();
     this.cleaverTips.clear();
     if (this.scene?.userData.cleaverTips === this.cleaverTips) delete this.scene.userData.cleaverTips;

@@ -1,7 +1,7 @@
 // THE JOURNEY, LEG 3 — the Ronin's country (the lead's approved plan PLAN-leg3.md + rulings, 2026-12-19): the thousand
 // gates (a torii tunnel), the gate clearing (the first phantom), the side stream's plank bridge and stones, the waystation
 // (tea house, storehouse, two cottages, a well, the entry torii, a kitchen garden; the village shrine before the torii),
-// the switchbacks (cues on the two runnable slabs, the landing's ambush, a rail on its downhill edge), the LESSON slot and
+// the switchbacks (cues on the two runnable slabs, the landing's ambush, a rail on its downhill edge) and
 // THE SLOT GORGE (the first required wall run: two faces 3.2 m apart over a 36 m dry pit), the resume shrine at the
 // gorge's far deck, the shrine stairs down to A3's gate. Frame: +Y up, −X is EAST.
 import type { Level } from '../../core/contract';
@@ -14,6 +14,7 @@ import { LEG3_SLOT, slotFaces } from '../relief';
 import { SHRINE, VISION } from '../shrines';
 import { Parts, fallenSpan } from './kit';
 import { crossingDeck, feet, fightGround, fence, shrine, torii } from './leg2';
+import { LESSON_PLACE } from './lesson';
 import { oldStreamDeck, STREAM_DECK_OF, STREAM_DECK_ON, streamDeck } from './streamDeck';
 import type { JourneyCtx, LegStructures } from './types';
 
@@ -33,13 +34,6 @@ export const LEG3_GORGE = {
   /** the kick points' cues (the kit kicks 0.95 s into each run; alternating, the first run on the ENTRY face) */
   cues: [{ face: 'east', z: 433 }, { face: 'east', z: 444 }, { face: 'west', z: 456 }, { face: 'east', z: 467 }] as { face: 'east' | 'west'; z: number }[],
 } as const;
-/** THE LESSON (optional, before the gorge; the terrain's `LEG3_SLOT.lesson`, rn/terrain 47bfc0e): a dry dip 2 m deep on
- *  the top switchback's north side, two faces 3.2 m apart over it (south box z 430.5…431.7, north box 434.9…436.1, x 21…32,
- *  tops 54.9). Run WEST (the road's own direction): in from the east bench, along the north face over the dip, ONE kick
- *  across to the south face, off its west end onto the bench beside the road into the gorge's entry deck. The faces stop
- *  at x 21: further west they would stand beside the gorge's entry face. A miss drops 2 m and walks out by the ramp east. */
-const LS = LEG3_SLOT.lesson;
-export const LEG3_LESSON = { x0: 21, x1: 32, south: LS.z0 - 0.3, north: LS.z1 - 1.1, thick: 1.2, top: LS.bench.y + 3.9, deck: LS.bench.y, kickX: 26.5, landX: 19.8, dip: { x0: LS.x0, x1: LS.x1, z0: LS.z0, z1: LS.z1, floor: LS.floor } } as const;
 
 export const LEG3 = {
   groupBase: 230,
@@ -304,35 +298,29 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
     P.out.squads.push({ key: 'K3s', members: [{ id: K.sentryId, kind: 'ninja', class: 'phantom', pos: feet(th, K.sentry[0], K.sentry[1]), yaw: yawOf({ x: 6 - K.sentry[0], y: 0, z: 406 - K.sentry[1] }) }] });
   }
 
-  // ------------------------------------------------------------------------------------ the lesson and the gorge
+  // ------------------------------------------------------------------------------------ the gorge
+  // (where the lesson stood — ./lesson.ts: its pieces and its route are still built here, exactly as they were, for the build's
+  // passes and the numbering, and taken off at the very end; the clear stays, so no rock or outcrop comes in their place)
   {
-    const Ls = LEG3_LESSON;
-    const dipCut = th((Ls.dip.x0 + Ls.dip.x1) / 2, (Ls.dip.z0 + Ls.dip.z1) / 2) <= Ls.deck - 1.5;
-    if (dipCut) {
-      for (const [name, z0, z1] of [['lesson-south', Ls.south - Ls.thick, Ls.south], ['lesson-north', Ls.north, Ls.north + Ls.thick]] as [string, number, number][]) {
-        const g = P.range(Ls.x0, z0, Ls.x1, z1);
-        P.solid(box3(Ls.x0, g.min - 0.6, z0, Ls.x1, Ls.top, z1), 'rock', { tag: 'run-rock', key: name });
-      }
-      // NO ROCK IN THE LESSON's SLOT (the finished level, seed 2: an outcrop the assembly's rock pass set at the north
-      // face's foot, 0.45 m into the run line, ended the run over the dip — 0 / 5): the dip and both faces' footprints
-      P.clear(Ls.x0 - 0.5, Ls.south - Ls.thick - 0.5, Ls.x1 + 0.5, Ls.north + Ls.thick + 0.5, { trees: false, undergrowth: false, zones: false, rocks: true, outcrops: true });
-      const mid = (Ls.south + Ls.north) / 2;
-      // the kick's banners: on the north face where the run kicks, on the south face where it lands; flags over the dip
-      P.decor('routeMarker', Ls.kickX, Ls.north - 0.05, { y: Ls.deck + 0.6, yaw: Math.PI, tag: 'banner' });
-      P.decor('routeMarker', Ls.x0 + 2, Ls.south + 0.05, { y: Ls.deck + 0.6, yaw: 0, tag: 'banner' });
-      // the flag line strung ACROSS the slot, face to face (was a 1 m line along it, 1.6 m short of either face)
-      P.decor('routeMarker', (Ls.dip.x0 + Ls.dip.x1) / 2, mid, { y: Ls.deck + 2.4, yaw: 0, scale: Ls.north - Ls.south, tag: 'flags' });
-      P.out.routes.push({
-        kind: 'lesson',
-        start: { x: Ls.x1 + 5, y: Ls.deck, z: Ls.south - 1.2 },
-        end: { x: Ls.landX, y: Ls.deck, z: Ls.south + 0.5 },
-        moves: [
-          { move: 'wallRun', at: { x: Ls.kickX, y: Ls.deck + 0.8, z: Ls.north - 0.4 }, solidKey: 'lesson-north' },
-          { move: 'wallKick', at: { x: Ls.x0 + 1, y: Ls.deck + 0.8, z: Ls.south + 0.4 }, solidKey: 'lesson-south' },
-        ],
-        par: 2,
-      });
-    }
+    const Q = LESSON_PLACE;
+    const n0 = { solids: P.out.solids.length, decor: P.out.decor.length, routes: P.out.routes.length };
+    for (const [name, z0, z1] of [['lesson-south', Q.south - Q.thick, Q.south], ['lesson-north', Q.north, Q.north + Q.thick]] as [string, number, number][])
+      P.solid(box3(Q.x0, P.range(Q.x0, z0, Q.x1, z1).min - 0.6, z0, Q.x1, Q.top, z1), 'rock', { tag: 'run-rock', key: name });
+    P.clear(Q.x0 - 0.5, Q.south - Q.thick - 0.5, Q.x1 + 0.5, Q.north + Q.thick + 0.5, { trees: false, undergrowth: false, zones: false, rocks: true, outcrops: true });
+    P.decor('routeMarker', Q.kickX, Q.north - 0.05, { y: Q.deck + 0.6, yaw: Math.PI, tag: 'banner' });
+    P.decor('routeMarker', Q.x0 + 2, Q.south + 0.05, { y: Q.deck + 0.6, yaw: 0, tag: 'banner' });
+    P.decor('routeMarker', Q.flagsX, (Q.south + Q.north) / 2, { y: Q.deck + 2.4, yaw: 0, scale: Q.north - Q.south, tag: 'flags' });
+    P.out.routes.push({
+      kind: 'lesson',
+      start: { x: Q.x1 + 5, y: Q.deck, z: Q.south - 1.2 },
+      end: { x: Q.landX, y: Q.deck, z: Q.south + 0.5 },
+      moves: [
+        { move: 'wallRun', at: { x: Q.kickX, y: Q.deck + 0.8, z: Q.north - 0.4 }, solidKey: 'lesson-north' },
+        { move: 'wallKick', at: { x: Q.x0 + 1, y: Q.deck + 0.8, z: Q.south + 0.4 }, solidKey: 'lesson-south' },
+      ],
+      par: 2,
+    });
+    P.out.gone = { solids: P.out.solids.slice(n0.solids), decor: P.out.decor.slice(n0.decor), routes: P.out.routes.slice(n0.routes) };
   }
   {
     const Gz = LEG3_GORGE;

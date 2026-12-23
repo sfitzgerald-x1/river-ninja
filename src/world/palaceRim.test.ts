@@ -48,14 +48,23 @@ const TARGETS: Record<Side, [number, number][]> = {
   east: [...Array.from({ length: 19 }, (_, i): [number, number] => [61 + (i % 4), 878 + 2 * i]), ...Array.from({ length: 10 }, (_, i): [number, number] => [68, 842 + 4 * i])],
 };
 
+/** the tries that press Phase, by the room a step has: 9 m and more to the rim's rock along his way, or less. `rock`: no step made, and refused for the rock in front of him */
+interface Presses { tries: number; stepped: number; got: number; rock: number }
+const EDGE: Record<Side, number> = { west: P.west.x1, east: P.east.x0 };
 /** aimed tries from the rocks' tops at one side's rim */
-function tries(L: Level, side: Side, phase: boolean, total: number): { feet: string[]; got: number; highest: number; phased: number; garden: string[] } {
+function tries(L: Level, side: Side, phase: boolean, total: number): { feet: string[]; got: number; highest: number; phased: number; garden: string[]; far: Presses; near: Presses } {
   const sim = new Sim({ ...L, spawns: { ...L.spawns, enemies: [] } });
   const { p } = realPlayer(sim);
   if (phase) (p as unknown as { grantAbility(id: 'phase'): void }).grantAbility('phase');
   const feet: string[] = [];
   const garden: string[] = [];
   let [got, highest, phased] = [0, -Infinity, 0];
+  // (a real step has a place it goes to; the vanish on the spot has none)
+  let made = 0;
+  let rock = 0;
+  const [far, near]: Presses[] = [{ tries: 0, stepped: 0, got: 0, rock: 0 }, { tries: 0, stepped: 0, got: 0, rock: 0 }];
+  sim.events.on('abilityDenied', (e) => void (e.ability === 'phase' && e.reason === 'geometry' && rock++));
+  sim.events.on('abilityUsed', (e) => void (e.id === 'phase' && e.to && made++));
   let ask = false;
   const through = { step: (input: InputState, dt: number) => sim.step(ask ? { ...input, pressed: { ...input.pressed, ability3: true }, down: { ...input.down, ability3: true } } : input, dt) } as unknown as Sim;
   for (let n = 0; n < total; n++) {
@@ -72,11 +81,13 @@ function tries(L: Level, side: Side, phase: boolean, total: number): { feet: str
     Object.assign(p.body.vel, { x: Math.sin(yaw) * 12.5, y: 0, z: Math.cos(yaw) * 12.5 });
     let [jump, dash] = [p.body.airJumpAvailable, p.body.airDashAvailable];
     let hit = false;
+    made = rock = 0;
+    // (pressed from tick `at` on until the game lets him, for one step or for both he has in the air: pressed for one tick only it was refused in three tries of four)
+    const steps = n % 2 ? 1 : 2;
     for (let k = 0; k < 200; k++) {
-      ask = phase && k === at;
-      const [ax, az] = [p.pos.x, p.pos.z];
+      ask = phase && k >= at && made < steps;
+      const ax = p.pos.x;
       chainStep(through, p, yaw, k, [1, ...rest]);
-      if (ask && Math.hypot(p.pos.x - ax, p.pos.z - az) > 1.5) phased++;
       const q = p.pos;
       // (ACROSS the west block into the hall's garden. Back round its south end, to the garden the stair starts from, and on into the upper ward are his own ways)
       if (ax >= 43 && q.x < 43 && q.z > 863 && q.z < 914 && garden.length < 6) garden.push(`from (${x.toFixed(1)}, ${z.toFixed(1)}) he crosses the west block at (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`);
@@ -97,8 +108,17 @@ function tries(L: Level, side: Side, phase: boolean, total: number): { feet: str
       if (k > 60 && p.body.grounded) break;
     }
     if (hit) got++;
+    if (made) phased++;
+    if (phase) {
+      const across = side === 'east' ? Math.sin(yaw) : -Math.sin(yaw);
+      const kind = across < 0.02 || Math.abs(EDGE[side] - x) / across >= 9 ? far : near;
+      kind.tries++;
+      if (hit) kind.got++;
+      if (made) kind.stepped++;
+      else if (rock) kind.rock++;
+    }
   }
-  return { feet, got, highest, phased, garden };
+  return { feet, got, highest, phased, garden, far, near };
 }
 
 describe("the slot gorge's rim", () => {
@@ -143,21 +163,28 @@ describe("the slot gorge's rim", () => {
       sim.events.on('playerReturned', () => back++);
       const ends: Record<string, number> = {};
       let [falls, cracks] = [0, 0];
-      const spots: [number, number][] = [];
-      for (let z = 864.25; z <= 914; z += 0.5) for (let x = 47; x <= 50; x += 0.5) spots.push([x, z]);
-      for (let z = 878.25; z <= 899; z += 0.5) for (let x = 60; x <= 64; x += 0.5) spots.push([x, z]);
-      for (let z = 840.25; z <= 877; z += 0.5) for (const x of [67.2, 67.7, 68, 68.3, 68.8]) spots.push([x, z]);
-      for (const [x, z] of spots) {
-        const y = Math.max(...[-BODY, 0, BODY].flatMap((a) => [-BODY, 0, BODY].map((b) => hf.height(x + a, z + b)))) + 1.2;
+      // (each face by itself: 365, 156 and 25 falls on every seed; `least`: how many must start there, and as many must touch the rock they start over)
+      const regions = { west: { least: 300, falls: 0, touched: 0 }, east: { least: 120, falls: 0, touched: 0 }, ridge: { least: 20, falls: 0, touched: 0 } };
+      const spots: [number, number, keyof typeof regions][] = [];
+      for (let z = 864.25; z <= 914; z += 0.5) for (let x = 47; x <= 50; x += 0.5) spots.push([x, z, 'west']);
+      for (let z = 878.25; z <= 899; z += 0.5) for (let x = 60; x <= 64; x += 0.5) spots.push([x, z, 'east']);
+      for (let z = 840.25; z <= 877; z += 0.5) for (const x of [67.2, 67.7, 68, 68.3, 68.8]) spots.push([x, z, 'ridge']);
+      const under = (x: number, z: number) => Math.max(...[-BODY, 0, BODY].flatMap((a) => [-BODY, 0, BODY].map((b) => hf.height(x + a, z + b))));
+      for (const [x, z, face] of spots) {
+        const y = under(x, z) + 1.2;
         if (y > P.limit + 1.2) continue;
         p.respawn({ x, y, z }, sim.context(emptyInput(), FIXED_DT));
         if (Math.hypot(p.pos.x - x, p.pos.z - z) > 0.01) continue;
         falls++;
+        regions[face].falls++;
+        let touched = false;
         const b0 = back;
         // (10 s: two of 2,064 falls slide along the rock and its fill for up to 6.25 s before he stands. At rest for half a second he is done)
         for (let k = 0, feet = 0; k < 600 && back === b0 && !(k >= 240 && feet >= 30); k++) {
           sim.step(emptyInput(), FIXED_DT);
           feet = p.body.grounded ? feet + 1 : 0;
+          // (down on the face itself, over the rocks' tops: 86.5)
+          if (!touched && p.pos.y > 86.7 && p.pos.y <= under(p.pos.x, p.pos.z) + 0.1) (touched = true), regions[face].touched++;
           if (p.body.grounded && p.pos.y > 87.4 && p.pos.y < P.limit) {
             note(`let fall at (${x}, ${z}) he is on his feet on the rim at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
             break;
@@ -176,11 +203,18 @@ describe("the slot gorge's rim", () => {
       for (const side of ['west', 'east'] as const)
         for (const phase of [false, true]) {
           const r = tries(on, side, phase, total);
-          lines.push(`${side}${phase ? ` with Phase (${r.phased} steps made)` : ''}: ${r.got} of ${total}, feet up to ${r.highest.toFixed(1)}`);
+          lines.push(`${side}${phase ? ` with Phase (9 m and more to the rock: ${r.far.tries} tries, ${r.far.stepped} with a real step, ${r.far.got} up; nearer: ${r.near.tries} tries, ${r.near.stepped} with a real step, ${r.near.rock} refused for rock, ${r.near.got} up)` : ''}: ${r.got} of ${total}, feet up to ${r.highest.toFixed(1)}`);
           for (const s of [...r.feet, ...r.garden]) note(s);
-          if (phase) expect(r.phased, 'Phase really stepped').toBeGreaterThan(total / 10);
+          // (a third with a real step is asked where a step has room: with the rock right in front of him Phase cannot help him (the lead, 2026-12-23))
+          if (phase) expect(r.far.tries, 'tries with room for a step').toBeGreaterThan(total / 5);
+          if (phase) expect(r.far.stepped, 'Phase really stepped').toBeGreaterThan(r.far.tries / 3);
         }
       console.log(`PALACE RIM seed ${seed}: ${n} vertices raised by ≤ ${up.toFixed(1)}, tops ≤ ${highest.toFixed(1)}; standable under ${P.limit}: ${open}${open ? ` (lowest ${least.toFixed(1)})` : ''}, the named shelf ${shelf}; ${falls} falls end in ${JSON.stringify(ends)}`);
+      console.log(`PALACE RIM FALLS seed ${seed}: ${Object.entries(regions).map(([k, r]) => `${k} ${r.falls} falls, ${r.touched} touch the rock`).join('; ')}`);
+      for (const [k, r] of Object.entries(regions)) {
+        expect(r.falls, `${k}: falls`).toBeGreaterThanOrEqual(r.least);
+        expect(r.touched, `${k}: falls that touch the rock`).toBeGreaterThanOrEqual(r.least);
+      }
       console.log(`PALACE RIM TRIES seed ${seed}: footholds ${lines.join('; ')}`);
       console.log(`PALACE RIM PIECES seed ${seed}: standing differently: ${other.join(', ') || 'none'}; gone: ${gone.join(', ') || 'none'}`);
       expect(bad).toEqual([]);

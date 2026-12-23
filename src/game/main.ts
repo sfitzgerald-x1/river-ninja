@@ -6,7 +6,7 @@ import { cemeterySolids } from '../render/world/cemetery';
 import { windStartsAt } from '../render/vfx/wind';
 import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
-import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext, Solid } from '../core/contract';
+import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, InputState, RunView, SimContext, Solid } from '../core/contract';
 import type { Vec2, Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
@@ -18,7 +18,6 @@ import { Loop } from '../core/loop';
 import { Sim } from '../core/sim';
 import * as THREE from 'three';
 import { createStage } from '../core/three';
-import { pauseLayout } from '../ui/controls';
 import { createTouchControls } from '../ui/touch';
 import { forgetSquads, prepareNav, squadsOf } from '../mechanics/enemies';
 import { forgetWhites } from '../mechanics/phantom';
@@ -29,13 +28,12 @@ import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { HeartTracker, enterWithHearts } from './hearts';
+import { HeartBattles } from './battles';
 import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
 import { loadLevel } from './prebuiltLevel';
 import { BOOT, fillTarget, type BootStep } from './bootProgress';
-import { AscendingCount, counterUrl, type CounterSocket } from './ascending';
-import { ascendingLine } from './ascendingLine';
 /** Prebuilt level assets by level id (vite.config.ts prebuiltLevels; absent in the dev server and tests). */
 declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
 const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
@@ -43,15 +41,16 @@ import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart'
 import { Pickups } from './pickups';
 import { Finds } from './finds';
 import { ThresholdHeal } from './threshold';
-import { GateKeepers, sealsOf } from './gateKeepers';
+import { GateKeepers, sealsOf, sealSpeaks } from './gateKeepers';
 import { BossPowers } from './bossPowers';
+import { DoorScreens } from './doorScreens';
 import { CrossingHints, footing, pursued } from './crossingHints';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, healAtShrine, reachedToday, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, resumeAt, routeFacts } from './resume';
 import { comeBack, pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
-import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
+import { carryOver, editionToSave, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
-import { newRunCard } from './newRunCard';
+import { endLinks, pauseMenu } from './menuWiring';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, provenWins, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
@@ -118,7 +117,9 @@ const savedRun = loaded && provenWins(loaded, level);
 // pose is ever validated inside one; the saved run's lifted gates start open. Null on a level without any: nothing below runs.
 const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedRun ? (savedRun.opened ?? []) : undefined, putBack: (id, woken) => putKeeperBack(id, woken) }) : null;
 // the map has had a big update since this run was saved (mapEdition.ts): the level is built for "Continue" (the run carried
-// onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive)
+// onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive). "Continue" is saved
+// before the card closes, as the run he accepted: else a reload before he appears, seconds later, would ask him again. He may press it
+// before this page has the save's lock (it is asked for further down): the card waits for that
 const editions = editionsOf(store.key.level);
 const unseen = unseenEditions(savedRun, editions);
 const route = routeFacts(level, sim.physics);
@@ -126,18 +127,20 @@ const saved: RunSave | null = savedRun && carryOver(savedRun, unseen, level, rou
 // The world already draws behind the boot veil, before playerSpawn restores the run clock.
 windStartsAt(saved?.time ?? 0);
 // (no card where neither answer could be kept: the run just goes on, and this page writes nothing)
-const answered: Promise<void> = unseen.length && store.canKeep() ? askUpdate(unseen[unseen.length - 1].news, () => playAgain(store.freshRequest())) : Promise.resolve();
+const answered: Promise<void> = unseen.length && store.canKeep() ? askUpdate(unseen[unseen.length - 1].news, () => playAgain(store.freshRequest()), () => store.keep(saved!)) : Promise.resolve();
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
 const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
 const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
 const groups = fortGroups(level, loadSpawns);
 const shrineTracker = new ShrineTracker(resumePointsOf(level), sim.physics); // (the physics' dynamic solids: a shut gate blocks the reach)
 const fights = new BossFights();
+// the heart battles and their wells (Level.battles): before the save takes the members of a battle he has won out of the level
+const battles = new HeartBattles(level, saved, { sim, spawn: (spawns) => components.spawnSome(sim, level, spawns), placed: (id) => prevPos.delete(id) });
 const beaten: BeatenFort[] = [];
 const killedIds = new Set<number>();
 const spentIds = new Set<number>();
 let resumedAt: number | null = null; // the resume point `resumePose` belongs to
-let point = pointOf(saved); // the world at the last save point: what the save says of it, and where a death takes it back to
+let point = pointOf(saved, battles.held); // the world at the last save point: what the save says of it, and where a death takes it back to
 let pointDue = false; // a save point was reached in this step: the world as the step leaves it
 let resumePose: SavedPose | null = null; // the validated pose of the current resume shrine
 let spawnYaw = level.spawns.playerYaw; // facing of the next playerSpawn (start / resume)
@@ -148,7 +151,7 @@ if (saved) {
     beaten.push(b);
     fights.defeat(b.fortId);
   }
-  for (const id of persistableKilled(saved.killed, groups, fights.beaten)) killedIds.add(id); // (as applySaveToLevel reads it)
+  for (const id of persistableKilled(saved.killed, groups, fights.beaten, battles.held)) killedIds.add(id); // (as applySaveToLevel reads it)
   for (const id of saved.spent) spentIds.add(id);
   shrineTracker.restore(resumeAt(level, saved, route), reachedToday(level, saved.shrines), saved.beaten); // (the same choice with and without a card)
   const pt = resumePoint(level, shrineTracker.last, runSpawn);
@@ -172,9 +175,12 @@ const gates = new GateController(sim, {
   },
 });
 barred?.composeWith(() => gates.refresh()); // one owner of the dynamic-solid list
+// while the leaves shut they are not solid yet: the lens takes them as shut all the same, and glides in
+const doorScreens = new DoorScreens(sim.events, level.forts);
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
+player.deathPoint = () => resumePose ?? runSpawn.pos; // (the net asks where a death would put him; it keeps no copy)
 const pickups = Pickups.of(level);
 // the hidden shurikens: his at once and for the whole run, whatever a death takes back. Combat hears every maximum from here
 const finds = Finds.of(level, saved, hiddenFinds);
@@ -191,7 +197,7 @@ const crossings = new CrossingHints(level.crossings ?? [], sim.events, saved?.cr
 components.spawnEnemies(sim, level);
 const worldSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e, pos: { ...e.pos } })); // everyone this page started with
 // what opens the shut gate before him: its keepers with their marks, a court to clear, or the boss whose seal it is
-const keepers = new GateKeepers(barred?.facts() ?? [], () => sim.actors, sim.physics, saved?.reached, sealsOf(level), (fortId) => gates.isSealed(fortId) && !fights.engaged.size);
+const keepers = new GateKeepers(barred?.facts() ?? [], () => sim.actors, sim.physics, saved?.reached, sealsOf(level), sealSpeaks((fortId) => gates.isSealed(fortId), fights));
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 await bootStage('planting the forest…', BOOT.scene);
 prepareNav(sim.physics);
@@ -211,42 +217,26 @@ const FALL_BEAT = 2.2;
 // with # of kills and # of deaths"): one board per level + seed; a practice start is never recorded
 const board = PRACTICE ? undefined : new LocalLeaderboard(storage, boardKey(levelKey(params)));
 const run = new RunTracker(sim.events, () => player.id, () => GAME_URL, undefined, FALL_BEAT, { resumeOnDeath: true, board });
-// Play again (user: "when you finish the game, it should offer you the option to play again"): shown on the end screen
-// with the share link; a fresh run (the finished run's save is already closed by store.finish()).
-const againBtn = document.createElement('button');
-againBtn.className = 'rn-again';
-againBtn.type = 'button';
-againBtn.textContent = 'Play again';
-againBtn.hidden = true;
-againBtn.addEventListener('click', () => playAgain());
+// the end screen's two links, Play again and Share (menuWiring.ts)
+const links = endLinks({ playAgain: () => playAgain() });
 /** A fresh run, never a resume: the ?newrun path (loads no save; a reader tab can't clear another tab's save, and doesn't). */
 function playAgain(newrun = '1'): void {
   const q = new URLSearchParams(location.search);
   q.set('newrun', newrun);
   location.assign(`${location.pathname}?${q}${location.hash}`);
 }
-document.body.appendChild(againBtn);
-// kill-earned heart pips (user: start 4, +1 at 10 / 25 / 60 unique kills, 7 at most): the count is the run's unique kills
-// (RunTracker's counted spawn ids: a respawned enemy re-killed or a runtime actor never counts). The RunTracker's own
-// `hit` listener runs first (it subscribed first), so `uniqueKills` already includes this kill.
-const hearts = new HeartTracker(PLAYER.hearts);
-// ?kills=N, a practice start only: he arrives with the heart pips N earlier kills would have earned, all of them full
+// his hearts (hearts.ts): four, one more for each well he has drunk from, and more from kills or from each mini-boss he has beaten, as its
+// two switches say; a saved run keeps what kills had given it. Kills are the run's unique ones (RunTracker's counted spawn ids: a respawned
+// enemy re-killed or a runtime actor never counts). The RunTracker's own `hit` listener runs first (it subscribed first), so `uniqueKills`
+// already includes this kill.
+const hearts = HeartTracker.of(PLAYER.hearts, saved, () => powers.count, { wells: () => battles.hearts });
+// ?kills=N, a practice start only: he arrives with the heart pips N earlier kills would have earned (none with KILLS_GIVE_HEARTS off), full
 const priorKills = debugStart ? Math.max(0, Math.floor(Number(params.get('kills'))) || 0) : 0;
 sim.events.on('hit', (e) => {
   if (!e.killed || e.attackerId !== player.id) return;
   const up = hearts.onKills(run.uniqueKills + priorKills);
   if (up) sim.events.emit('maxHealthUp', up);
 });
-const shareLink = document.createElement('a');
-shareLink.className = 'rn-share';
-shareLink.target = '_blank';
-shareLink.rel = 'noopener noreferrer';
-// X logo (inline SVG, no external asset) + label
-shareLink.innerHTML =
-  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.9 2H22l-6.8 7.8L23 22h-6.2l-4.9-6.4L6.3 22H3.2l7.3-8.3L1 2h6.4l4.4 5.8L18.9 2Zm-1.1 18.1h1.7L6.3 3.8H4.5l13.3 16.3Z"/></svg><span>Share your run</span>';
-shareLink.setAttribute('aria-label', 'Share your run on X');
-shareLink.hidden = true;
-document.body.appendChild(shareLink);
 // At the run's end: free the mouse (share link clickable), stop pointer-lock capture clicks, retire the touch layer, and
 // let a fresh tap / click anywhere on the view restart (the DOM share link sits outside the canvas, so it never restarts).
 let runEnded = false;
@@ -439,8 +429,9 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
     runLive = true;
     if (unseen.length) saveDue = true; // "Continue" was chosen: the save is on today's edition from here, so the card is not shown again
     if (store.role === 'reader') readerNotice(store.readerReason);
+    else if (store.refused) readerNotice('unsupported'); // (his "Continue" could not be stored: a full storage)
     hideBootVeil();
-    ascending?.start(); // the live count joins once the game is running, never during the load
+    menu.startCount(); // the live count joins once the game is running, never during the load
   }
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
@@ -478,7 +469,7 @@ sim.events.on('playerDied', () => (saveDue = true)); // after the RunTracker cou
 function takePoint(): void {
   if (!pointDue) return;
   pointDue = false;
-  point = takeWorldPoint(sim.actors, [...killedIds, ...keepers.fallenIds()], groups, fights.beaten, barred?.openedIds() ?? [], spentIds);
+  point = takeWorldPoint(sim.actors, [...killedIds, ...keepers.fallenIds()], groups, fights.beaten, barred?.openedIds() ?? [], spentIds, battles.held);
 }
 
 function buildSave(): RunSave {
@@ -501,13 +492,15 @@ function buildSave(): RunSave {
     killed: [...point.killed],
     counted: r.counted,
     spent: [...point.spent],
+    ...hearts.saved(),
     ...(barred ? { opened: [...point.opened] } : {}),
     ...(keepers.reachedIds().length ? { reached: keepers.reachedIds() } : {}),
     savedAt: 0,
     shape: levelShape(level),
-    edition: currentEdition(editions),
+    edition: editionToSave(saved, editions),
     ...(crossings.crossedIds().length ? { crossed: crossings.crossedIds() } : {}), // (also those of a map without any)
     ...finds.saved(), // (as they are now, not as at the save point)
+    ...battles.saved(), // (the same)
   };
 }
 function writeSave(): void {
@@ -583,12 +576,13 @@ function rewind(si: SimContext['input']): void {
       fire.clear(sim.context(si, FIXED_DT)); // nor does its burning ground
       prevPos.clear(); // (drawn at their posts at once, not sliding there)
       keepers.forget(); // (a court's last one, hidden again, has his ten seconds again)
+      battles.rewind(); // every battle not won starts anew
     },
     shut: (opened) => barred?.reset(opened) ?? [],
     refill: (spent) => pickups.reset(spent),
     spawn: (spawns) => components.spawnSome(sim, level, spawns),
     settle: () => barred?.restore(),
-  });
+  }, battles.held);
   components.forgetKills(back); // a stealth kill or a finisher on one who came back heals him again (score and hearts: never twice)
   killedIds.clear();
   for (const id of point.killed) killedIds.add(id);
@@ -638,6 +632,14 @@ function resumeAfterDeath(si: SimContext['input']): void {
   saveDue = true;
 }
 
+/** Five seconds in stone and his net found no place: back as a death puts him back, but unhurt and with no death counted. */
+function freeFromStone(si: SimContext['input']): void {
+  const hp = player.hp();
+  comeBack({ due: pointDue, gates: () => barred?.step(), point: takePoint, rewind: () => resumeAfterDeath(si) });
+  player.keepHearts?.(hp); // (the way back fills them: he gains none by it)
+  toast(shrineTracker.last !== null ? 'Freed. Back at the shrine.' : 'Freed. Back at the start.');
+}
+
 // dev / ?debug only: drive a death and read the save from a headless check (window.__rnRun.kill() / .save())
 if (DEBUG_UI)
   (window as unknown as { __rnRun?: unknown }).__rnRun = {
@@ -665,55 +667,13 @@ function toast(text: string): void {
   toastTimer = window.setTimeout(() => (toastEl.style.opacity = '0'), 2600);
 }
 
-// New run (pause screen): forget the saved run and start over. Practice starts have no save, so no button.
-const newRunBtn = document.createElement('button');
-newRunBtn.className = 'rn-newrun';
-newRunBtn.type = 'button';
-// user: "make this button more stylized": an ink pill with a red seal, styled in style.css (.rn-newrun)
-newRunBtn.setAttribute('aria-label', 'New run (forget this run)');
-newRunBtn.innerHTML =
-  '<span class="rn-newrun-seal" aria-hidden="true">新</span><span class="rn-newrun-label">New run</span>' +
-  '<span class="rn-newrun-note" aria-hidden="true">forget this run</span>';
-newRunBtn.hidden = true;
-document.body.appendChild(newRunBtn);
-// It asks first (newRunCard.ts): one press used to forget the run at once.
-const newRunQuestion = newRunCard(document, newRunBtn, () => {
-  store.clear(); // closed: the reload's pagehide must not write this run back
-  location.reload();
+// What lies over the pause sheet: New run, More games, the live count, and the menu cue (menuWiring.ts).
+const menu = pauseMenu({
+  newRun: () => {
+    store.clear(); // closed: the reload's pagehide must not write this run back
+    location.reload();
+  },
 });
-newRunBtn.addEventListener('click', (e) => newRunQuestion.ask(e.detail === 0)); // (no `detail`: Enter or Space, not a pointer)
-
-// More games (pause screen, user: "I want to have a link back to my site's play directory here - can we add a 'More
-// games' button on the top left or right which maps to: https://play.scottfitzgerald.ai/"). Same tab: the run is saved
-// on pagehide, so coming back resumes it.
-const MORE_GAMES_URL = 'https://play.scottfitzgerald.ai/';
-const moreGamesLink = document.createElement('a');
-moreGamesLink.className = 'rn-moregames';
-moreGamesLink.href = MORE_GAMES_URL;
-moreGamesLink.innerHTML = '<span class="rn-moregames-arrow" aria-hidden="true">←</span>More games';
-moreGamesLink.hidden = true;
-document.body.appendChild(moreGamesLink);
-
-// The live count (pause screen, top right): "12 ninjas ascending", the pages that have the game open and in view right
-// now, this one included (ascending.ts). Only a build told where a counter is (VITE_ASCENDING_URL, an address relative
-// to the page) asks for it; any other build opens no socket and shows no line. Plain ink text, not a pill: it is no button.
-const ascendingUrl = counterUrl(import.meta.env.VITE_ASCENDING_URL as string | undefined, location.href);
-const ascending = ascendingUrl && typeof WebSocket === 'function'
-  ? new AscendingCount(ascendingUrl, {
-      open: (url) => new WebSocket(url) as unknown as CounterSocket,
-      visible: () => document.visibilityState === 'visible',
-      now: () => performance.now(),
-      setTimeout: (fn, ms) => window.setTimeout(fn, ms),
-      clearTimeout: (h) => window.clearTimeout(h as number),
-      random: () => Math.random(),
-    })
-  : null;
-const ascendingWords = ascendingLine(document);
-document.body.appendChild(ascendingWords.el);
-if (ascending) {
-  document.addEventListener('visibilitychange', () => ascending.visibilityChanged());
-  window.addEventListener('pagehide', () => ascending.stop());
-}
 
 let paused = false;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
@@ -742,21 +702,13 @@ document.addEventListener('pointerlockchange', () => {
 // waits it out on the same clock, counted down in the fixed step only while the game runs (Sol, #418)
 let bossBarHold = 0;
 
-// The cue itself: a quiet ink line, bottom left, desktop only, while a run is live and the sheet is closed. Touch
-// players open the menu with the pause button under the dials (labelled by the touch layer), so no key cue there.
-const menuCue = document.createElement('div');
-menuCue.className = 'rn-menucue';
-menuCue.innerHTML = '<span class="rn-menucue-key">Esc</span><span class="rn-menucue-sep" aria-hidden="true">·</span>Menu';
-menuCue.hidden = true;
-document.body.appendChild(menuCue);
-
 // The controls are taught in-game by the HUD's contextual ink cues and listed on its pause sheet (Tab / P); the old
 // top-right banner only remains as a fallback when no HUD is wired (greybox stand-in builds).
 if (!hud) pocOverlay('River Ninja — integrated build', [
   ...components.status(),
   'Click the view to capture the mouse (look around); Esc releases it.',
   'Move: W A S D · Jump: Space · Shift: dodge roll (keep holding to sprint out of it) · Sneak: hold Ctrl, or tap C to toggle · C / Ctrl while running: slide',
-  'Climb: jump onto a wall or tree (W/S/A/D on the wall) — running into one just stops you · run into plain walls to wall-run (never on trees)',
+  'Climb: run up to a vine, or jump onto a wall or tree (W/S/A/D on the wall) — running into one just stops you · run into plain walls to wall-run (never on trees)',
   'Water: sprint onto the river to run on it · swim in deep water (Space jumps out)',
   'Sword: left click (hold to charge spin; strike from behind, unseen, to assassinate) · Shuriken: E (auto-aims) · Abilities: X Berserk · R Dragon’s Breath · F Phase',
   'Lock-on: Q · Pause: Tab or P · Mouse wheel: camera distance',
@@ -815,7 +767,7 @@ const loop = new Loop({
       // input keeps being sampled and discarded; restart comes only from the fresh-event listeners armed on runEnd
       return;
     }
-    if (i.pressed.pause && !newRunQuestion.open) { // guarded: no sheet over the start, the fall, the respawn swipe; New run's question keeps its keys
+    if (i.pressed.pause && !menu.asking) { // guarded: no sheet over the start, the fall, the respawn swipe; New run's question keeps its keys
       pauseCtl.key();
       paused = pauseCtl.paused;
     }
@@ -842,21 +794,32 @@ const loop = new Loop({
       const use = k.dodge || k.ability1 || k.ability2 || k.ability3 || k.throw ? 'end' : k.attack || k.heavy || !RUNNING.has(player.view().anim) ? 'busy' : 'run';
       i.move = swing.steer(i.move, i.cameraYaw, dt, use);
     }
-    let si = i;
+    let si: InputState = i;
     if (spawnT > 0 || run.falling) {
       spawnT = Math.max(0, spawnT - dt);
       // stepping out of the swipe: no player input yet (the camera still looks around)
       si = { ...emptyInput(), cameraYaw: i.cameraYaw, cameraPitch: i.cameraPitch, cameraPos: i.cameraPos, aimDir: i.aimDir };
+      if (battles.any) Object.assign(si, { fovY: i.fovY, aspect: i.aspect }); // (a battle opens by who is on his screen)
     }
     stepDt = FIXED_DT * scale;
     sim.step(si, stepDt);
+    if (battles.any && battles.step(sim.context(si, stepDt))) saveDue = true; // a battle won: saved in this very step
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
     const couldCarry = finds.max;
     if (finds.step(player, sim.physics, sim.events)) {
       saveDue = true; // hidden shurikens: saved in this very step
       if (finds.max === couldCarry) toast('Shurikens refilled'); // (an old run at the ceiling: the HUD's "one more" would be untrue)
     }
-    powers.step(player, () => sim.context(si, FIXED_DT * scale)); // a mini-boss fell this step: his ability + full hearts
+    // a well emptied: one heart more, saved in this very step (the key itself, not `si`: he must let go of it before the next)
+    const kills = run.uniqueKills + priorKills;
+    const most = hearts.maxHp;
+    if (battles.any && battles.drink(player, i, stepDt, spawnT <= 0 && !run.falling, () => hearts.grown(kills, 'well') ?? hearts.sync(kills), touch.takeDrinkTap())) {
+      saveDue = true;
+      if (hearts.maxHp === most) toast('You already have all eight hearts'); // (the well is empty all the same: say why he has none more)
+    }
+    const heart = hearts.grown(kills, 'boss'); // a mini-boss fell this step: one heart more, if they give any, …
+    if (heart) sim.events.emit('maxHealthUp', heart);
+    powers.step(player, () => sim.context(si, FIXED_DT * scale)); // … then his ability + full hearts, the new one among them
     run.step(FIXED_DT * scale);
     // the chapter's end: every boss before the first closed arena beaten, and the player at its shut door
     if (chapter && run.running && !run.falling && run.view().bosses >= chapter.fortIndex && atDoor(player.pos, chapter.door)) run.completeChapter();
@@ -864,6 +827,7 @@ const loop = new Loop({
     stepSavedNote(FIXED_DT);
     // (a boss who fell in this very step: the gates' step and the save point come before the world goes back)
     if (run.takeResume()) comeBack({ due: pointDue, gates: () => barred?.step(), point: takePoint, rewind: () => resumeAfterDeath(si) });
+    else if (!runEnded && player.stuckInStone) freeFromStone(si);
     if (level.crossings?.length && crossings.step({ pos: player.pos, alive: player.alive(), ...footing(player.motor), pursued: () => pursued(sim.actors), has: (p) => powers.abilities().includes(p) })) saveDue = true;
     gates.step();
     barred?.step(); // after the resume, so it judges the roster as it now stands
@@ -888,26 +852,34 @@ const loop = new Loop({
       const v = a.view();
       const p = prevPos.get(a.id);
       if (p && !paused && !runEnded) v.pos = { x: p.x + (v.pos.x - p.x) * alpha, y: p.y + (v.pos.y - p.y) * alpha, z: p.z + (v.pos.z - p.z) * alpha };
+      const mourning = battles.any ? battles.mourning(a.id) : undefined;
+      if (mourning !== undefined) v.mourning = mourning;
       return v;
     });
     const pv = views.find((v) => v.id === player.id);
     if (pv && deathDir && pv.anim === 'dead') pv.deathDir = deathDir;
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     if (vfx) cam.shake = vfx.shakeOffset();
-    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv, frameDt), passes: lensPasses, headroom: lensHeadroom });
+    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv, frameDt), passes: lensPasses, headroom: lensHeadroom, screens: doorScreens.screens() });
     stage.applyCamera(cam);
 
     const dt = paused || runEnded ? 0 : frameDt;
     chars.sync(views, dt, t);
     const projectiles = sim.projectiles.map((p) => p.view());
     chars.syncProjectiles(projectiles, dt, t);
+    if (battles.any) { // (before either draws: a well found open after a load is open and glows in the first picture)
+      const list = battles.list();
+      world.setBattles?.(list);
+      vfx?.setBattles?.(list);
+    }
     vfx?.update(dt, views, t, projectiles, fire.views());
     world.update(stage.camera, t, dt, views);
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
-    hv.secrets = finds.secrets(); // (the pause menu's count)
+    hv.secrets = finds.secrets(battles.wellsFound); // (the pause menu's count)
     if (keepers.any) hv.keepers = runEnded ? null : keepers.view(views);
+    if (battles.any && !runEnded) hv.keepers = battles.line(player, hv.keepers ?? null); // (one line: the nearest of gate, seal and well)
     if (pv) hv.player = pv; // before the touch layer: its first-encounter hints read the player and nearby actors
     if (!runEnded) touch.update(hv, views);
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
@@ -916,29 +888,9 @@ const loop = new Loop({
     // hidden while a boss bar is drawn (and its ~1 s end flourish): under ~1070 px wide its left end reaches the cue (VFX)
     if (hv.boss) bossBarHold = 1.2;
     const showMenuCue = !paused && !runEnded && !awaitingStart && !touch.active && !run.falling && bossBarHold <= 0;
-    if (menuCue.hidden === showMenuCue) menuCue.hidden = !showMenuCue;
-    const showMoreGames = paused && !runEnded;
-    if (moreGamesLink.hidden === showMoreGames) moreGamesLink.hidden = !showMoreGames;
-    // the live count, beside it on the same screen: shown only while a count is known; its words are written, and set
-    // level with the touch layer's resume button, only when it appears or the number changes (ascendingLine.ts)
-    ascendingWords.show(showMoreGames && ascending ? ascending.count : null, touch.active);
-    const showNewRun = paused && store.active && !runEnded;
-    if (newRunBtn.hidden === showNewRun) newRunBtn.hidden = !showNewRun;
-    if (!showNewRun) newRunQuestion.dismiss(); // its question does not outlive the pause sheet
-    if (showNewRun) {
-      // Where the pause sheet leaves room for it: centred in its gap with keys; on a phone under the title's row, or
-      // with the phone on its side under the powers in the left column.
-      // Whole px, so the strings compare equal: written only on change.
-      const place = pauseLayout(stage.width, stage.height, touch.active, hv.secrets);
-      const top = `${Math.round(place.newRunY)}px`, left = `${Math.round(place.newRunX)}px`;
-      if (newRunBtn.style.top !== top) newRunBtn.style.top = top;
-      if (newRunBtn.style.left !== left) newRunBtn.style.left = left;
-    }
-    if (hv.run.shareUrl && !PRACTICE) { // a practice start (any ?at= / ?skip=) is not a real run: no share link
-      if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
-      if (endClock.shareVisible) shareLink.hidden = false;
-    }
-    if (runEnded && endClock.shareVisible && againBtn.hidden) againBtn.hidden = false; // Play again: practice runs too
+    menu.frame({ cue: showMenuCue, paused, runEnded, canStartNew: store.active, touch: touch.active, width: stage.width, height: stage.height, secrets: hv.secrets });
+    // a practice start (any ?at= / ?skip=) is not a real run: no share link
+    links.frame({ runEnded, shareVisible: endClock.shareVisible, shareUrl: PRACTICE ? undefined : hv.run.shareUrl });
 
     // (behind the boot veil, no scene draw until the parallel compile above has finished: see SCENE_COMPILE_CAP_MS)
     if (sceneCompiled || !awaitingStart) {

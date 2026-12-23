@@ -28,6 +28,7 @@ import { inCorridor, newComposer, resetCorridorField } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo, clearCurtains } from '../relief';
 import type { Box3 } from '../../core/math';
+import { kingRockEdges } from '../kingRock';
 /** THE LAYOUT BEING BUILT (step S): set by `buildAscent` from `opts.layout` for the duration of one build (builds are
  *  synchronous and never nest), read by every builder below instead of the module constant `ASCENT`. */
 let LY: AscentLayout = ASCENT;
@@ -493,8 +494,9 @@ function riverCrossings(b: LevelBuilder): void {
     const z1 = r3(c.z + 7);
     const deck = r3(Math.max(r.y + 1.0, b.th(c.x, z0), b.th(c.x, z1)));
     // the deck is 4.4 m wide (the 3.6 m road runs straight along it, x 59.0…59.6) with 0.3 m rails
+    // (the rails stand outside the deck and reach down to its underside: with open air under them he got in from the stream bed, and the rising bank left him no room there)
     b.solid(box3(c.x - 2.0, r3(deck - 0.35), z0, c.x + 2.4, deck, z1), 'wood', { tag: 'bridge', group: G });
-    for (const sx of [-1, 1]) b.solid(box3(sx < 0 ? c.x - 2.3 : c.x + 2.4, deck, z0 + 0.6, sx < 0 ? c.x - 2.0 : c.x + 2.7, r3(deck + 0.9), z1 - 0.6), 'wood', { tag: 'beam', group: G });
+    for (const sx of [-1, 1]) b.solid(box3(sx < 0 ? c.x - 2.3 : c.x + 2.4, r3(deck - 0.35), z0 + 0.6, sx < 0 ? c.x - 2.0 : c.x + 2.7, r3(deck + 0.9), z1 - 0.6), 'wood', { tag: 'beam', group: G });
     // two piers in the water under the deck's middle
     for (const sx of [-1, 1]) b.grounded(rectXZ(c.x + sx * 1.3 - 0.25, c.z - 0.25, c.x + sx * 1.3 + 0.25, c.z + 0.25), r3(deck - 0.35), 'wood', { tag: 'pillar', group: G, shape: 'cylinder' });
   }
@@ -1321,6 +1323,7 @@ function dropCrowdedTrees(b: LevelBuilder): void {
  * `TerrainData.arenaEdges` (renderer-only): the grid edges across an arena-exit escarpment — for every vertex on a
  * containment line (the relief's `containD` 0) each cardinal neighbour across an arena shelf's step (the lip on a shelf
  * above an arena group, the foot on it or below), LIP FIRST, and only where the lip stands strictly above the foot.
+ * (On the journey the list also holds the faces of the rock cut back beside the Bandit King's road: `kingRockEdges`.)
  */
 export function arenaEdgesOf(t: { originX: number; originZ: number; cellSize: number; cols: number; rows: number; heights: number[] }, info: ReliefInfo): number[] {
   const out: number[] = [];
@@ -1987,7 +1990,8 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   // the render-only far ground beyond the bounds (the terrain coder's far fields; `Level.farTerrain`)
   if (info.farTerrain) level.farTerrain = info.farTerrain;
   const lateFrom = b.nextSolidId; // (the late solids take ids from here: a removed solid's id stays unused, never reused)
-  level.terrain.arenaEdges = arenaEdgesOf(level.terrain, info);
+  const edges = arenaEdgesOf(level.terrain, info);
+  level.terrain.arenaEdges = [...edges, ...kingRockEdges(level.terrain, edges)];
   level.paths = levelPaths();
   // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property
   // until it is on main)

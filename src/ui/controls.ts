@@ -19,7 +19,7 @@ const labels: Record<ControlCue, Label> = {
   heavy: ['Right click', 'Heavy'], launcher: ['Left, Left, Right', 'Launcher'],
   throw: ['E', 'Throw shuriken (auto-aims)'], lockOn: ['Q', 'Lock on'], switchTarget: ['Q', 'Aim at another foe to switch'],
   assassinate: ['Left click', 'Assassinate'], plunge: ['Left click', 'Plunge attack'], dropAttack: ['Left click', 'Dive strike'],
-  cutArrow: ['Left click', 'Cut the arrow'],
+  cutArrow: ['Left click', 'Cut it down'],
   sprintAttack: ['Shift + Left click', 'Rush slash'], slideAttack: ['C + Left click', 'Leg sweep'],
   finish: ['Left click', 'Finish'], fireCharge: ['Hold R', 'Charge Dragon’s Breath'],
   ...powers,
@@ -104,7 +104,8 @@ const movement: Label[] = [
   ['W A S D', 'Move relative to the camera'], ['Space', 'Jump · press again in air'],
   ['Shift', 'Dodge or dash now · hold to sprint'], ['Shift', 'Hold to sprint across water'],
   ['Ctrl / C', 'Hold Ctrl or tap C to sneak'], ['Ctrl / C', 'Slide while running · drop from wall'],
-  ['Space', 'Jump toward a tree or wall to climb'], ['W A S D', 'Climb or swim · Space to leap'],
+  ['Space', 'Jump toward a tree or wall to climb'], ['W', 'Run up to a vine to climb it'],
+  ['W A S D', 'Climb or swim · Space to leap'],
   ['Shift', 'Hold beside a wall to wall-run'], ['Space', 'Jump diagonally at a wall in a sprint'],
   ['Space', 'Kick off · repeat on the facing wall'], ['S + Space', 'Jump away from climb or ledge'],
   ['W / Space', 'Pull up from a ledge'],
@@ -119,7 +120,7 @@ const touchPowers: Label[] = [
 ];
 /** What the sword's buttons do not say for themselves. Looking, locking on and the assassination are cued in play. */
 const touchTips: Label[] = [
-  ['Tap right side', 'Strike · time it to cut an arrow'], ['Tap', 'Strike on a gold glint to chain attacks'],
+  ['Tap right side', 'Strike · time it to cut an arrow or a bolt'], ['Tap', 'Strike on a gold glint to chain attacks'],
   ['Hold', 'Release to spin'], ['Heavy', 'Pierce armour and guard'],
   ['Tap, tap, heavy', 'Launch a light foe'], ['Shuriken', 'Throw · auto-aims'],
 ];
@@ -127,7 +128,7 @@ const touchTips: Label[] = [
 const BOSS_NOTE = 'Beat a mini-boss to win his power and full hearts';
 const lockedRows = ABILITY_ORDER.map(id => `${powers[id][1]} · ${earnedFrom[id]}`);
 const combat: Label[] = [
-  [labels.attack[0], 'Strike · time it to cut an arrow'], [labels.attack[0], 'Strike on gold glint for a strong chain'],
+  [labels.attack[0], 'Strike · time it to cut an arrow or a bolt'], [labels.attack[0], 'Strike on gold glint for a strong chain'],
   [labels.heavy[0], 'Heavy · pierce armour and guard'], [labels.launcher[0], 'Launcher · send a light foe airborne'],
   [labels.charge[0], 'Hold, then release to spin'], [labels.dropAttack[0], 'Dive from a high fall or wall kick'],
   labels.throw, [labels.assassinate[0], 'Assassinate from behind'], [labels.plunge[0], 'Plunge from above an unaware foe'],

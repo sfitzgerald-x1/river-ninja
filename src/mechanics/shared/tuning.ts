@@ -287,8 +287,8 @@ export const COMBAT = {
   lockFaceHold: 0.35, // s after an attack action ends that the body still faces the lock target
   strikeDistance: 1.3, // the swipe step stops this far (surface to surface) from the soft / locked target
   // --- lock-on (Q / middle mouse toggles) ---
-  lockRange: 30, // Q acquires within this 3D distance — covers the archers' band (ARCHER.maxRange)
-  lockBreakRange: 36, // an acquired lock is kept out to here (hysteresis)
+  lockRange: 40, // Q acquires within this 3D distance — covers the archers' 40 m band (ARCHER.maxRange)
+  lockBreakRange: 46, // an acquired lock is kept out to here (hysteresis)
   lockMaxAngle: 30 * D, // candidate must be within this angle of the camera's view direction
   lockLoseSight: 2, // s without line of sight before the lock drops
   lockRetargetRange: 10, // when the locked target dies, jump to the best target within this range (else unlock)
@@ -321,7 +321,8 @@ export const COMBAT = {
   throwAimStickyDeg: 1.2, // tier 1 stickiness deadband: added to both angles before the throwAutoSwitch ratio, so two enemies a degree apart do not trade the pick every frame
   throwAutoScreenDegX: 50.9, // tier 2 "on screen" when the view does not say how it projects: the HUD projector's own horizontal bound (± 1.2 NDC) at a 60° vertical FOV and 16:9…
   throwAutoScreenDegY: 34.7, // …and its vertical bound. With `fovY` / `aspect` on the view the picker uses the real bounds (a 4:3 window is 42.7° wide, 21:9 is 58.3°)
-  throwAutoRange: 24, // m — ONE range for the shuriken and Fire (was 20 for the shuriken and Fire's 26 m flight range for Fire: two picks meant the HUD mark could name one enemy while R hit another). A shuriken flies 60 m; Fire bursts at 26 m, so a led target at 24 m is still reached
+  throwAutoRange: 24, // m — ONE range for the shuriken and Fire (was 20 for the shuriken and Fire's 26 m flight range for Fire: two picks meant the HUD mark could name one enemy while R hit another). The player's shuriken reaches about 40 m (throwLife), Fire bursts at 26 m, so a led target at 24 m is still reached
+  throwLife: 1.05, // s the PLAYER's thrown shuriken can hit (63 ticks, 39.9 m straight-line): 40.25 m on level ground, 38.25 m from 15 m up (was shurikenLife's 1.6 s, about 61 m: past any answer). Then it drops and sticks in the ground. Enemies' shurikens (shurikenLife) and Fire (its range) are not touched by it
   throwAutoConeDeg: 65, // tier 2: half-angle around the camera heading (horizontal)
   throwAutoSwitch: 0.75, // a new candidate must score below this fraction of the current pick's score to replace it
   throwAutoUnawareDeg: 8, // an enemy that has not noticed the player is auto-targeted only within this angle of the crosshair: a throw aimed past a patrol flies where it is aimed (distraction), and the first stealth shot is deliberate
@@ -492,15 +493,15 @@ export const CLASS_VARIANCE = { speed: 0.08, aggression: 0.15 } as const;
 
 /** 'archer': bow from range, keeps its distance, weak up close. Exists to punish running straight in. */
 export const ARCHER = {
-  hp: 20, // two swipes (10 + 10), or three shurikens: reach it and it is yours
+  hp: 28, // one star and two cuts (8 + 10 + 10), or the three-cut combo (34); three stars (24) do not kill it (was 20; docs/mechanics/star-guard.md)
   hurtImmunity: 0, // every light hit flinches an archer: get to it and it is yours
-  visionRangeAlert: 34,
+  visionRangeAlert: 44, // once ALERT (was 34 for a bow of 30): she sees a little past her reach. Unalerted she notices what she always did (NINJA.visionRange, watchRange)
   visionDownDeg: 70, // perches look down
   chaseSpeed: 6.5, // slower than the player's run (8.5): a runner catches it
   // --- positioning ---
   preferMin: 12, // shoots from inside [preferMin, preferMax]; closer → backs away, further → closes in
   preferMax: 26,
-  maxRange: 30, // never draws beyond this
+  maxRange: 40, // never draws beyond this. USER: "Reduce to 40 m and increase archer range equally" (the player's shuriken reaches 40 m too; was 30). She still walks in to her band [preferMin, preferMax]
   retreatWithin: 7, // a perceived player this close → break off and reposition (back into the band, or to another perch)
   perchHeight: 2, // standing this far above the player's feet it HOLDS its perch instead of retreating…
   perchBreak: 3.5, // …until the player is on its surface within this distance
@@ -538,6 +539,16 @@ export const ARCHER = {
   jabTelegraph: 0.6, // 'slash' telegraph
   jabDamage: 1,
   jabRecover: 1.0,
+} as const;
+
+/** STRUCK BY A STAR, HE MOVES (docs/mechanics/star-guard.md, starGuard.ts): the rule for every enemy that is no boss, against the player's shuriken alone. */
+export const STAR = {
+  react: 0.25, // s after a star has struck him within which he begins to move
+  guard: 3, // s from the last star that struck him or that he evaded: every further one that finds him free is evaded
+  near: 4, // m: thrown from within this he answers in place, he does not leave the sword's reach
+  step: 2, // m across the throw's line, at least, where he has the room
+  afterSword: 0.5, // s after a hit of the player's sword in which a star still lands
+  evade: 0.5, // s: the longest evasion
 } as const;
 
 /** 'phantom': vanishes in an ink swipe after spotting the player, re-appears out of view and leaps. Fragile. */
@@ -915,6 +926,10 @@ export const BANDIT = {
   pursuitRunSpeed: 10.5, // the King's henchmen while HE is engaged and the player is beyond BANDIT_KING.pursuit.runBeyond: under the player's sprint (12.5), so a runner opens a gap at 2 m/s but cannot rest
 } as const;
 
+/** m of water over the floor that an enemy on foot still wades; deeper is no footing. THE one number: shared/water.ts hands it on as WADES, and a class
+ *  that differs says so in its own tuning. */
+export const ENEMY_WADE_DEPTH = 0.9;
+
 /** THE BANDIT KING (boss 1; src/mechanics/bandit). Rash: short tells for his size, punishable recklessness. */
 export const BANDIT_KING = {
   radius: 0.8,
@@ -948,7 +963,7 @@ export const BANDIT_KING = {
   pursuit: {
     runBeyond: 15, // m: within this his fight speeds; beyond it he and his henchmen run
     runSpeed: 9, // m/s (player sprint 12.5): a 40 m gap closes in ≈ 4.4 s once the player stops
-    wadeDepth: 0.9, // m of water he walks through (deeper = he cannot follow: `unreachable`)
+    wadeDepth: ENEMY_WADE_DEPTH, // m of water he walks through (deeper = he cannot follow: `unreachable`)
     wadeMul: 0.6, // speed in water; a charge that meets water ends in its ordinary recovery, not a stun
     wallFace: 1.5, // m: a charge ending in a static solid or a terrain face at least this tall is his wall stun, anywhere
     teeterDrop: 2, // m: a charge ending at a drop at least this deep is his teeter, anywhere
@@ -1092,6 +1107,15 @@ export const AMBUSH = {
 } as const;
 
 /**
+ * THROWS FROM BEYOND SIGHT (shared/unseenThrow.ts): the HP the player's thrown hits, released farther away than an enemy's
+ * ALERTED sight range, may take from him in all since he last SAW that player; what is over is turned aside (a ricochet).
+ * Without it, eight throwing stands ~44 m from the Berserker's post in Sakura's maze killed him within a minute for no
+ * hearts. The Berserker faces a far throw's release without pursuing it. 24 = three plain shurikens, or one doubled
+ * ambush opener and one plain throw: the opener pays, a whole fight does not.
+ */
+export const UNSEEN_THROW = { cap: 24 } as const;
+
+/**
  * A SECOND VERB AND DIRECTIONAL ATTACKS (plan §11.10; user: "keep investing in the current combat direction on
  * main" — the package: right click = HEAVY, directional attacks from the held stick, a counter after a perfect
  * dodge). No new left-hand keys. Combat (`src/mechanics/combat`) implements these; receivers read
@@ -1157,8 +1181,9 @@ export const STROKES = {
 } as const;
 
 /**
- * LAUNCHED light enemies (blade, archer, phantom outside its leap, bandit): thrown up by a `launch` hit while
- * grounded. In the air they cannot act and release tokens / reservations (as for a knockdown); every further hit
+ * LAUNCHED light enemies (blade, archer, phantom outside its leap): thrown up by a `launch` hit while grounded. A bandit,
+ * the bandit lieutenant and a heavy take a `launch` hit as an ordinary heavy hit. In the air the launched cannot act and
+ * release tokens / reservations (as for a knockdown); every further hit
  * juggles them a little less; they land into `getUp`. Launch and knockdown share one immunity clock
  * (KNOCKDOWN.immunity) — no infinite lock. Climbers and airborne bodies are knocked off / hit normally instead.
  */
