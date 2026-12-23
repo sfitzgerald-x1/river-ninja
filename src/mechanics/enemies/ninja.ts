@@ -26,7 +26,7 @@ import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, sur
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
 import { slashReach, swipeReach, TACTICS } from './tactics';
 import type { WayPlanner } from '../shared/wayOnFoot';
-import { footPlanner, mayWalk, Trail, WAY, WayHome } from './wayHome';
+import { footPlanner, mayWalk, RouteLook, Trail, WAY, WayHome } from './wayHome';
 import { groundTopY, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel, canWalk } from './steer';
 
 const R = BODY_SIZE.ninja.radius;
@@ -1187,7 +1187,10 @@ export class NinjaActor implements EnemyActor {
     squad.releaseMelee(this.id);
     squad.leaveRing(this.id);
     this.role = 'return';
-    if (this.aware === 'unaware') this.returning = true;
+    if (this.aware === 'unaware') {
+      this.returning = true;
+      this.wayHome = null; // (shoved out of its box: a route from where it stood is none from here)
+    }
     if (this.guardThrowBack(ctx)) return;
     if (this.mySurface(ctx) !== this.postSurface(ctx) && this.pursue(ctx, this.post, true)) return;
     // (to the place nearest its post that is well inside: beside the edge, "near the post" may still be outside)
@@ -1333,7 +1336,7 @@ export class NinjaActor implements EnemyActor {
     }
     this.integrate(ctx);
     this.trackSurface(ctx);
-    this.keepTrail();
+    this.keepTrail(ctx.physics);
     if (this.squad?.climbers.has(this.id)) {
       this.climbHeldAt = ctx.time;
       this.squad.reportClimbHeld(this.id, ctx.time);
@@ -2114,13 +2117,14 @@ export class NinjaActor implements EnemyActor {
   }
 
   /** A few points of the way it goes while it is away from its post, or from its patrol (wayHome.ts). Nothing for one that never leaves. */
-  private keepTrail(): void {
+  private keepTrail(phys: SimContext['physics']): void {
     // (on a way home only while he walks a new one: no point is dropped where he stands and asks, or he would go "back" to his own feet)
     if (this.dead || !this.grounded || (this.wayHome !== null && this.wayHome.phase !== 'walk')) return;
     if (!this.trail?.n) {
       const p = this.post, dx = this.pos.x - p.x, dz = this.pos.z - p.z, d2 = dx * dx + dz * dz;
       if (this.patrolRoute ? this.aware === 'unaware' : d2 <= WAY.leave * WAY.leave) return;
       this.trail ??= new Trail();
+      this.trail.solids = phys.level.solids.length;
       // (it has just stepped off its post: the way back ends there. One that was put down farther off has not come from it)
       if (!this.patrolRoute && d2 <= (WAY.leave + 0.5) ** 2) this.trail.add(p.x, p.y, p.z);
     }
@@ -2131,6 +2135,15 @@ export class NinjaActor implements EnemyActor {
   private endWayHome(): void {
     this.wayHome = null;
     this.trail?.clear();
+  }
+
+  /** Can something stand between him and this point of his own path that did not stand there when he came? Only what the game sets up and takes away (gates,
+   *  barriers: the dynamic solids), or a solid added since his path began. */
+  private newOnTrail(phys: SimContext['physics'], p: Vec3): boolean {
+    if (phys.level.solids.length !== this.trail!.solids) return true;
+    const a = this.pos, x0 = Math.min(a.x, p.x) - R, x1 = Math.max(a.x, p.x) + R, z0 = Math.min(a.z, p.z) - R, z1 = Math.max(a.z, p.z) + R;
+    const y0 = Math.min(a.y, p.y) + MOVE.stepHeight, y1 = Math.max(a.y, p.y) + BODY_SIZE.ninja.height;
+    return phys.dynamicSolids().some(({ box: b }) => b.max.x > x0 && b.min.x < x1 && b.max.z > z0 && b.min.z < z1 && b.max.y > y0 && b.min.y < y1);
   }
 
   /** Stuck on its straight way: from the next step on it looks for another (findHome). */
@@ -2155,8 +2168,10 @@ export class NinjaActor implements EnemyActor {
     const phys = ctx.physics;
     const box = this.guardBox;
     const limits = { closed: this.steer.closed, inBox: box && ((x: number, z: number) => insideBox({ x, y: 0, z }, box)) };
-    const may = (from: Vec3, route: readonly Vec3[]) => mayWalk(phys, from, route, limits);
-    const goal = w.step(ctx.time, this.pos, to, may, (p) => canWalk(phys, this.pos, p) && may(this.pos, [p]));
+    // (in the air his height is no place to ask from: the planner would call every step from it too deep)
+    if (!this.grounded && w.asking(ctx.time)) return null;
+    const sees = (p: Vec3) => canWalk(phys, this.pos, p) && mayWalk(phys, this.pos, [p], limits);
+    const goal = w.step(ctx.time, this.pos, to, (from, route) => new RouteLook(phys, from, route, limits), sees, (p) => !this.newOnTrail(phys, p) || sees(p));
     if (!goal) {
       this.role = w.phase === 'wait' ? 'guard' : 'return';
       if (w.phase === 'wait' && !this.patrolRoute) this.wantYaw = this.postYaw;

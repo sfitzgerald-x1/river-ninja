@@ -8,7 +8,7 @@ import { BODY_SIZE } from '../../core/contract';
 import { GRID, GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
 import { MOVE } from '../shared/tuning';
 import { newWayAsker, wayOnFoot, type WayAsker, type WayPlanner } from '../shared/wayOnFoot';
-import { hazardAt } from './steer';
+import { groundTopY, hazardAt } from './steer';
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
@@ -16,12 +16,13 @@ const H = BODY_SIZE.ninja.height;
 export const WAY = {
   waits: [20, 40, 60] as readonly number[], // s he stands before each new try; the last one again and again
   asks: 2, // times he asks once more from a point he could not get on from
-  askMax: 10, // s one question may stay open before it counts as 'unproven'
+  askMax: 40, // s one question may stay open before it counts as 'unproven' (15 new cells a step, shared by all who can wait; he stands meanwhile)
+  looks: 40, // places along a finished route looked at in one step
+  leg: 3, // m: the longest leg between two of the planner's cells
   arrive: 0.35, // m: a point on the way is reached (his post by its own, narrower, measure)
   wade: 0.9, // m of water on the way at most (battle.ts calls deeper water deep)
   crumbs: 24, // points of his path kept at most
   crumbEvery: 2, // m between them
-  next: 3, // m: a point of his path this near, on his own level, is only gone to if he sees the way to it is clear
   leave: 2, // m from his post: from here on he is away from it
   loop: 0.6, // m: back at a point of his path (nearer than the thinnest wall lets two bodies stand on either side of it)
   probe: 0.3, // m between the places looked at along a route
@@ -30,6 +31,7 @@ export const WAY = {
 /** The ground planner in the words of the question; one for each red, since two askers would drop each other's searches. */
 export const footPlanner = (phys: PhysicsWorld): WayPlanner => {
   const g = new GroundPlanner(phys, R, H, GRID.maxRise, WAY.wade);
+  g.gentle = true; // (his question can wait: 15 new cells a step for all such askers together, not 100)
   return {
     path: (from, to, now) => {
       const r = g.path(from, to, 1, now);
@@ -42,6 +44,8 @@ export const footPlanner = (phys: PhysicsWorld): WayPlanner => {
 export class Trail {
   private readonly p = new Float64Array(WAY.crumbs * 3);
   n = 0;
+  /** How many solids the level had when it began: a wall set up since then is no part of the way he came. */
+  solids = 0;
   clear(): void {
     this.n = 0;
   }
@@ -101,31 +105,54 @@ export interface Limits {
  * planner knows these two at its cells' points only, the first two not at all), river water over WAY.wade. And solids on the first and
  * the last leg: the planner ends a cell BESIDE its goal and never looks at what stands between that cell and the goal.
  */
-export function mayWalk(phys: PhysicsWorld, from: Vec3, route: readonly Vec3[], lim: Limits): boolean {
-  let a = from;
-  let was = from;
-  for (let k = 0; k < route.length; k++) {
-    const b = route[k];
-    const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / WAY.probe));
-    const ends = k === 0 || k === route.length - 1;
-    for (let i = 1; i <= n; i++) {
-      const q = { x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n, z: a.z + ((b.z - a.z) * i) / n };
-      if (lim.closed?.(was, q.x, q.z)) return false;
-      if (lim.inBox && !lim.inBox(q.x, q.z)) return false;
-      if (hazardAt(phys, q)) return false;
-      const w = phys.waterAt(q.x, q.z);
-      if (w && w.surfaceY - q.y > WAY.wade) return false;
-      // (the planner's own thin probe: half his radius, from a step above the higher end)
-      if (ends && i < n) {
-        const y = Math.max(a.y, b.y, phys.terrainHeight(q.x, q.z)) + MOVE.stepHeight + 0.001;
-        if (!phys.isFree(bodyBox({ pos: { x: q.x, y, z: q.z }, radius: R * 0.5, height: H - MOVE.stepHeight - 0.03 }))) return false;
-      }
-      was = q;
-    }
-    a = b;
+export const mayWalk = (phys: PhysicsWorld, from: Vec3, route: readonly Vec3[], lim: Limits): boolean => new RouteLook(phys, from, route, lim).run(Infinity) === true;
+
+/** mayWalk in slices: a long route is some hundred looks, too many for one step. */
+export class RouteLook {
+  private k = 0;
+  private i = 0;
+  private a: Vec3;
+  private was: Vec3;
+  constructor(
+    private readonly phys: PhysicsWorld,
+    from: Vec3,
+    private readonly route: readonly Vec3[],
+    private readonly lim: Limits,
+  ) {
+    this.a = this.was = from;
   }
-  return true;
+  /** Goes on for `looks` places. 'more': not at the end yet. */
+  run(looks: number): boolean | 'more' {
+    const { phys, route, lim } = this;
+    for (; this.k < route.length; this.k++, this.i = 0) {
+      const a = this.a, b = route[this.k], len = Math.hypot(b.x - a.x, b.z - a.z);
+      const n = Math.max(1, Math.ceil(len / WAY.probe));
+      const ends = this.k === 0 || this.k === route.length - 1;
+      while (this.i < n) {
+        if (looks-- <= 0) return 'more';
+        const i = ++this.i;
+        const q = { x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n, z: a.z + ((b.z - a.z) * i) / n };
+        if (lim.closed?.(this.was, q.x, q.z)) return false;
+        if (lim.inBox && !lim.inBox(q.x, q.z)) return false;
+        if (hazardAt(phys, q)) return false;
+        const w = phys.waterAt(q.x, q.z);
+        if (w && w.surfaceY - q.y > WAY.wade) return false;
+        // a cut narrower than a cell: the planner knows the floor at its cells' points only (a leg longer than that says nothing about the ground between)
+        if (len <= WAY.leg && q.y - groundTopY(phys, q.x, q.z, q.y + MOVE.stepHeight + 0.05) > GRID.maxRise) return false;
+        // (the planner's own thin probe: half his radius, from a step above the higher end)
+        if (ends && i < n) {
+          const y = Math.max(a.y, b.y, phys.terrainHeight(q.x, q.z)) + MOVE.stepHeight + 0.001;
+          if (!phys.isFree(bodyBox({ pos: { x: q.x, y, z: q.z }, radius: R * 0.5, height: H - MOVE.stepHeight - 0.03 }))) return false;
+        }
+        this.was = q;
+      }
+      this.a = b;
+    }
+    return true;
+  }
 }
+/** What WayHome needs of it. */
+export type Look = Pick<RouteLook, 'run'>;
 
 export type WayPhase = 'ask' | 'walk' | 'back' | 'wait';
 
@@ -141,6 +168,8 @@ export class WayHome {
   private route: Vec3[] = [];
   private i = 0;
   private asks = 0;
+  /** A route the planner gave, while it is being looked at. */
+  private look: { route: Vec3[]; at: Look } | null = null;
   /** The trail's length when he last looked whether its last point can be reached. */
   private looked = -1;
 
@@ -155,29 +184,29 @@ export class WayHome {
   }
   /** Moved by something else (a climb) meanwhile: the question is asked anew from where he is then. */
   drop(): void {
-    this.held = null;
+    this.held = this.look = null;
   }
 
-  /** Where he walks on this step; null: he stands. `may`: mayWalk; `sees`: a bounded look, is it a plain walk from here to there? */
-  step(now: number, pos: Vec3, to: Vec3, may: (from: Vec3, route: readonly Vec3[]) => boolean, sees: (p: Vec3) => boolean): Vec3 | null {
+  /** Where he walks on this step; null: he stands. `may`: mayWalk, in slices; `sees`: a bounded look, is it a plain walk from here to there? `open`: can the
+   *  next point of his own path still be reached (nothing stands there that did not stand there then, or he sees round it)? */
+  step(now: number, pos: Vec3, to: Vec3, may: (from: Vec3, route: readonly Vec3[]) => Look, sees: (p: Vec3) => boolean, open: (p: Vec3) => boolean): Vec3 | null {
     if (this.phase === 'wait') {
       if (now < this.nextAt) return null;
       this.phase = 'ask';
       this.asks = 0;
     }
     if (this.phase === 'ask') this.ask(now, pos, to, may, sees);
-    if (this.phase === 'back' && !this.open(pos, sees)) this.wait(now);
+    if (this.phase === 'back' && !this.open(open)) this.wait(now);
     return this.goal();
   }
-  /** Is the way to the next point of his path still open? Looked at once for each. A gate that has closed, or a wall that was not there, else has him run round
-   *  it. Only on his first try, and only to a point farther off or on another level (he may have climbed or jumped there), does he go without having seen it. */
-  private open(pos: Vec3, sees: (p: Vec3) => boolean): boolean {
+  /** Is the way to the next point of his path still open? Looked at once for each. He has walked it himself, so its corners are no question; but a gate that
+   *  has closed, or a wall that was not there, would have him run round it. */
+  private open(still: (p: Vec3) => boolean): boolean {
     const p = this.trail!.last();
     if (!p) return false;
     if (this.looked === this.trail!.n) return true;
     this.looked = this.trail!.n;
-    const near = Math.hypot(p.x - pos.x, p.z - pos.z) <= WAY.next && Math.abs(p.y - pos.y) <= MOVE.stepHeight + 0.05;
-    return (this.tries === 0 && !near) || sees(p);
+    return still(p);
   }
   private goal(): Vec3 | null {
     return this.phase === 'walk' ? this.route[this.i] : this.phase === 'back' ? this.trail!.last() : null;
@@ -187,28 +216,40 @@ export class WayHome {
     return this.phase === 'walk' ? this.i === this.route.length - 1 : this.phase === 'back' && this.trail!.n === 1;
   }
 
-  private ask(now: number, pos: Vec3, to: Vec3, may: (from: Vec3, route: readonly Vec3[]) => boolean, sees: (p: Vec3) => boolean): void {
+  private ask(now: number, pos: Vec3, to: Vec3, may: (from: Vec3, route: readonly Vec3[]) => Look, sees: (p: Vec3) => boolean): void {
     const h = (this.held ??= { from: { ...pos }, to: { ...to }, since: now, turned: false, asker: newWayAsker() });
-    let r = wayOnFoot(h.asker, this.planner, h.turned ? h.to : h.from, h.turned ? h.from : h.to, now, GRID.maxRise + 0.1);
-    if (r === 'unknown') {
-      if (now - h.since < WAY.askMax) return; // (he stands, and asks the same again on the next step)
-      r = 'unproven';
+    let refused = false;
+    if (!this.look) {
+      // (a gentle planner takes a stair's cell of up to GRID.stairRise)
+      let r = wayOnFoot(h.asker, this.planner, h.turned ? h.to : h.from, h.turned ? h.from : h.to, now, GRID.stairRise + 0.1);
+      if (r === 'unknown') {
+        if (now - h.since < WAY.askMax) return; // (he stands, and asks the same again on the next step)
+        r = 'unproven';
+      }
+      if (typeof r !== 'string') {
+        // FROM HIM TO THE POST: its points are then in his order, and the planner looks at the walls between its start and its first cell
+        // but not between its last cell and its goal, and he is the one who stands against a wall. If the post does so too, that last
+        // leg may lead through it: then once the other way round, from the post to him.
+        const route = h.turned ? [...r.slice(0, -1).reverse(), { ...h.to }] : r;
+        if (route.length) this.look = { route, at: may(h.from, route) };
+        else refused = true;
+      }
     }
-    if (typeof r !== 'string') {
-      // FROM HIM TO THE POST: its points are then in his order, and the planner looks at the walls between its start and its first cell
-      // but not between its last cell and its goal, and he is the one who stands against a wall. If the post does so too, that last
-      // leg may lead through it: then once the other way round, from the post to him.
-      const route = h.turned ? [...r.slice(0, -1).reverse(), { ...h.to }] : r;
-      if (route.length && may(h.from, route)) {
+    if (this.look) {
+      const { route, at } = this.look, ok = at.run(WAY.looks);
+      if (ok === 'more') return; // (he stands, and looks on along it on the next step)
+      this.look = null;
+      if (ok) {
         this.held = null;
         this.set(route);
         return;
       }
-      if (!h.turned) {
-        h.turned = true;
-        h.since = now;
-        return;
-      }
+      refused = true;
+    }
+    if (refused && !h.turned) {
+      h.turned = true;
+      h.since = now;
+      return;
     }
     this.held = null;
     this.noWay(now, to, sees);
@@ -235,7 +276,7 @@ export class WayHome {
   }
   private wait(now: number): void {
     this.phase = 'wait';
-    this.held = null;
+    this.held = this.look = null;
     this.route = [];
     this.nextAt = now + WAY.waits[Math.min(this.tries, WAY.waits.length - 1)];
     this.tries++;
@@ -247,6 +288,9 @@ export class WayHome {
     this.trail!.pop();
     if (this.trail!.n) return null;
     this.wait(now);
+    // (he stands where the way he came began, and that may be a few metres from his post, if he left it by a leap: he looks again at once. No loop: his
+    // path is used up, and the next wait is the longer one)
+    this.nextAt = now;
     return 'back';
   }
   /** He could not get to it in time. */

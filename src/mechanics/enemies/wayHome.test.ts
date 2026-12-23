@@ -8,7 +8,7 @@ import { PhysicsWorld } from '../../core/physics';
 import type { NinjaActor } from './index';
 import { at, flatLevel, setup, solid, spawn, zone, type World } from './testkit';
 import type { WayPlanner } from '../shared/wayOnFoot';
-import { mayWalk, Trail, WAY, WayHome, type WayPhase } from './wayHome';
+import { mayWalk, RouteLook, Trail, WAY, WayHome, type WayPhase } from './wayHome';
 
 /** What the rows read of a red's inside. */
 interface Inside {
@@ -17,6 +17,7 @@ interface Inside {
   returning: boolean;
   rng: object;
   keepTrail(): void;
+  grounded: boolean;
   startWayHome(ctx: unknown): void;
 }
 const of = (n: NinjaActor) => n as unknown as Inside;
@@ -85,10 +86,11 @@ describe('a red who has lost the player gets home', () => {
 
   // GUARDS: one planner for each red (startWayHome makes it), and the re-asking of WayHome.failed.
   it('two at once, as at the palace: neither keeps the other in the door', () => {
-    const posts = [POST, at(20, 0, 28)];
+    // (both posts in ONE cell of the planner, and the two start 5 m apart: with one planner for both, each question would throw the other's search away)
+    const posts = [at(16, 0, 26), at(17.2, 0, 26)];
     const w = setup(posts.map((p, i) => spawn(930 + i, p, 0)), FAR, flatLevel(room()));
     w.run(0.05);
-    w.ninjas.forEach((n, i) => leaveAt(w, n, at(4 + 2 * i, 0, -1)));
+    w.ninjas.forEach((n, i) => leaveAt(w, n, at(4 + 5 * i, 0, -1)));
     expect(until(w, 120, () => w.ninjas.every((n, i) => isHome(n, posts[i])))).toBeLessThan(Infinity);
   });
 
@@ -128,6 +130,53 @@ describe('a red who has lost the player gets home', () => {
       return isHome(n, POST);
     })).toBeLessThan(Infinity);
     expect(back).toBe(true);
+  });
+
+  // GUARDS: newOnTrail (with a look alone he stands for good beside the open door: the straight line to the next point of his path cuts the corner)
+  it('back round a corner he hugged on his way in: he trusts the way he came, unless something new stands in it', () => {
+    for (const shut of [false, true]) {
+      const w = setup([spawn(951, POST, 0)], FAR, flatLevel(room(2))), n = w.ninjas[0];
+      n.wayPlanner = (): WayPlanner => ({ path: () => 'unproven' });
+      w.run(0.05);
+      lead(w, n, [at(0.6, 0, 3), at(0.6, 0, -0.45), at(8, 0, -0.45)]);
+      // (the door shuts behind him: a gate's leaf, which the game sets up as a dynamic solid)
+      if (shut) w.sim.physics.setDynamicSolids([solid(box3(-1, 0, 0, 1, 5, 1))]);
+      const t = until(w, 100, () => isHome(n, POST));
+      if (!shut) expect(t, 'the door is open').toBeLessThan(Infinity);
+      else {
+        expect(t, 'the door is shut').toBe(Infinity);
+        expect(n.pos.z, 'he is inside').toBeLessThan(0);
+        expect(phase(n), 'and stands').toBe('wait');
+      }
+    }
+  });
+
+  // GUARDS: findHome's `grounded` (without it he asks from 1.5 m up in the air)
+  it('in the air he does not ask: only once he stands', () => {
+    const w = setup([spawn(952, POST, 0)], FAR, flatLevel()), n = w.ninjas[0], heights: number[] = [];
+    n.wayPlanner = (): WayPlanner => ({ path: (from) => (heights.push(from.y), 'unproven') });
+    w.run(0.05);
+    lead(w, n, [at(17, 0, 12)]);
+    expect(until(w, 20, () => n.awareness() === 'unaware' && of(n).returning)).toBeLessThan(Infinity);
+    n.pos.y = 1.5;
+    of(n).grounded = false;
+    of(n).startWayHome(w.ctx());
+    w.run(1.5);
+    expect(heights.length).toBeGreaterThan(0);
+    expect(Math.max(...heights)).toBeLessThan(0.1);
+  });
+
+  // GUARDS: `nextAt = now` in reached (without it he stands 20 s, his post in plain sight)
+  it('his path begins a few metres from his post (he left it by a leap): there he looks again at once', () => {
+    const w = setup([spawn(953, POST, 0)], FAR, flatLevel()), n = w.ninjas[0];
+    n.wayPlanner = (): WayPlanner => ({ path: () => 'unproven' });
+    w.run(0.05);
+    n.pos.z = POST.z - 6;
+    lead(w, n, [at(17, 0, 12)]);
+    expect(of(n).trail!.at(0).z, 'the premise').toBeLessThan(POST.z - 5);
+    expect(until(w, 20, () => n.awareness() === 'unaware' && of(n).returning)).toBeLessThan(Infinity);
+    of(n).startWayHome(w.ctx());
+    expect(until(w, 12, () => isHome(n, POST)), 'home, 14 m on').toBeLessThan(12);
   });
 
   // GUARDS: WayHome.open and keepTrail's 'walk' (without them 46 m in two minutes); phase 'wait' and its clock, the post that stays (behaveUnaware), noWay's "no running to and fro", the planner's sync with the
@@ -247,7 +296,7 @@ describe('what he may not cross (the Lead\'s limit b)', () => {
   it('a route across one of them is no way: he asks once from the other end, then goes no way', () => {
     const asked: Vec3[] = [];
     const h = new WayHome({ path: (from, to) => (asked.push({ ...from }), [{ ...to }]) }, null);
-    for (let i = 0; i < 3; i++) expect(h.step(i / 60, a, route[1], () => false, () => false)).toBe(null);
+    for (let i = 0; i < 3; i++) expect(h.step(i / 60, a, route[1], () => ({ run: () => false }), () => false, () => false)).toBe(null);
     expect(asked).toEqual([a, route[1]]);
     expect(h.phase).toBe('wait');
     expect(h.nextAt).toBeCloseTo(1 / 60 + WAY.waits[0]);
@@ -255,6 +304,27 @@ describe('what he may not cross (the Lead\'s limit b)', () => {
 });
 
 describe('the way he came', () => {
+  // GUARDS: RouteLook's slices, and the floor under the route
+  it('a long route is looked at in slices, with the same answer; a cut between two of its points is no way', () => {
+    const a = at(0, 0, 0), route = Array.from({ length: 40 }, (_, i) => at((i % 2) * 1.5, 0, 1.5 * (i + 1))), free = { inBox: null };
+    const zones = [flatLevel(), flatLevel([], [zone('killVolume', box3(-5, -2, 50, 5, 1, 50.2))])];
+    for (const l of zones) {
+      const phys = new PhysicsWorld(l), whole = mayWalk(phys, a, route, free), look = new RouteLook(phys, a, route, free);
+      let slices = 1, ok = look.run(WAY.looks);
+      while (ok === 'more') {
+        ok = look.run(WAY.looks);
+        slices++;
+      }
+      expect(ok).toBe(whole);
+      expect(slices, 'on more than one step').toBeGreaterThan(3);
+    }
+    // (two decks 2 m up with 1 m of nothing between them; the route steps from one to the other)
+    const decks = (gap: number) => new PhysicsWorld(flatLevel([solid(box3(-3, 0, -3, 3, 2, 1 - gap / 2)), solid(box3(-3, 0, 1 + gap / 2, 3, 2, 6))]));
+    const over = [at(0, 2, 0.2), at(0, 2, 2), at(0, 2, 4)];
+    expect(mayWalk(decks(0), at(0, 2, -1.3), over, free)).toBe(true);
+    expect(mayWalk(decks(1.4), at(0, 2, -1.3), over, free)).toBe(false);
+  });
+
   // GUARDS: Trail.add / thin: never more than WAY.crumbs, the ends and the corner kept, a loop forgotten.
   it('at most 24 points, the ends and the corner among them', () => {
     const t = new Trail();
