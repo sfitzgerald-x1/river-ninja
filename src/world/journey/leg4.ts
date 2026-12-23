@@ -15,6 +15,7 @@ import { LEG4_ROAD } from '../relief.draft';
 import { Parts, fallenSpan } from './kit';
 import { chainArc, chainAt, chainOf } from '../shrines';
 import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
+import { AUTUMN_PATCHES_ON, journeyAutumnPatches } from './autumnPatches';
 import { CEMETERY, journeyCemetery } from './cemetery';
 import { DEN_ON, journeyDen } from './den';
 import { DEN_FIGHT_ON, denFightAfterStretch } from './denFight';
@@ -658,6 +659,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   if (GATES_FORK_ON.on && FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGatesFork(ctx), ninja: 0, group: 0 }];
   // THE RUN ON THE GATE TOPS between the red bridge and the waystation (gateTops.ts)
   if (GATE_TOPS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGateTops(ctx), ninja: 0, group: 0 }];
+  if (AUTUMN_PATCHES_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyAutumnPatches(ctx, [gatesWood, empressWoods, ...(P.out.late ?? []).map((a) => a.structures)]), ninja: 0, group: 0 }];
   // THE DEN's PLACE in the Empress's woods (den.ts: the great maple and the well in the glade), after even that: no id built before it moves. It keeps off every trunk
   // laid out before it, the far bank's too
   if (DEN_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyDen(ctx, [gatesWood, empressWoods, ...(P.out.late ?? []).map((a) => a.structures)].flatMap((q) => q.solids)), ninja: 0, group: 0 }];

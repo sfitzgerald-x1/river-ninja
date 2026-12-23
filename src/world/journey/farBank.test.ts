@@ -9,6 +9,7 @@ import { createPlayer } from '../../mechanics/player';
 import { denseDepth } from '../../mechanics/shared/growth';
 import { CLOSURE_OPTS, reachClosure } from '../ascent/closure';
 import { buildJourney } from '../ascent/journey';
+import { AUTUMN_PATCHES_ON } from './autumnPatches';
 import { FAR_BANK, FAR_BANK_DENSE, FAR_BANK_ON, farBankTrail } from './farBank';
 import { GATES_FORK_ON } from './gatesFork';
 import { GATE_TOPS_ON } from './gateTops';
@@ -72,15 +73,16 @@ function sprint(L: Level, pts: readonly XZ[]): { t: number; failed: string | nul
 
 const farBankOwn = (on: Level) => lateOwn(on, (s) => s.checks.farBank !== undefined, 'far-bank');
 /** the journey without the far bank, and with it; both without the fork that is built on it (gatesFork.ts: it opens paths through this
- *  wood and takes three gates out of the tunnel; gatesFork.test.ts holds what it changes) and the run on the gate tops (gateTops.test.ts) */
+ *  wood and takes three gates out of the tunnel; gatesFork.test.ts holds what it changes) and the run on the gate tops (gateTops.test.ts),
+ *  and without the two patches of wood that keep clear of it (autumnPatches.test.ts) */
 function both(seed: number): [Level, Level] {
-  GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = false;
+  AUTUMN_PATCHES_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = false;
   try {
     const off = buildJourney(seed);
     FAR_BANK_ON.on = true;
     return [off, buildJourney(seed)];
   } finally {
-    GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = true;
+    AUTUMN_PATCHES_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = true;
   }
 }
 

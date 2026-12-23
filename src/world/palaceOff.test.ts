@@ -26,6 +26,7 @@ import { buildJourney } from './ascent/journey';
 import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
 import { FOREST_HUNT_ON } from './journey/forestHunt';
 import { GRAVEYARD } from './journey/mournersOn';
+import { AUTUMN_PATCHES_ON } from './journey/autumnPatches';
 import { BOSS_EXITS_ON } from './journey/bossExits';
 import { EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
@@ -56,7 +57,7 @@ const STRETCHED = ['2dc965e1b63ede09 cfcc189c05e891c7', '8cab2669291b844e 7b1f90
 /** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
  *  compared, so a pin still says what it said; a feature without such a switch re-pins. The last row holds that each of them changes the level */
 // (the fork in the thousand gates, GATES_FORK_ON, is built only with the far bank: off with it; its own row is below)
-const LATER: Record<string, { on: boolean }> = { BOSS_EXITS_ON, EMPRESS_WOODS_ON, FAR_BANK_ON, GATE_TOPS_ON, KING_ROCK_ON, KNIGHT_POSTS_ON, LESSON_GONE, POND_CROSSING_ON };
+const LATER: Record<string, { on: boolean }> = { AUTUMN_PATCHES_ON, BOSS_EXITS_ON, EMPRESS_WOODS_ON, FAR_BANK_ON, GATE_TOPS_ON, KING_ROCK_ON, KNIGHT_POSTS_ON, LESSON_GONE, POND_CROSSING_ON };
 
 const f = (v: number) => v.toFixed(5);
 /** SHA-256 of the parts one after another, its first 16 hex digits */
