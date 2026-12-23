@@ -9,7 +9,7 @@ import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../../world/ascent/journey';
 import { DUGOUT } from '../../world/dugoutOn';
 import { longForm } from '../../world/journey/mode';
-import { huntFloor, plantFloor, restLean, snowFloor } from './forestFloor';
+import { huntFloor, plantFloor, restLean, snowFloor, TRAIL_HALF } from './forestFloor';
 import { WalkingPaths } from './paths';
 
 const T = 900_000;
@@ -17,10 +17,16 @@ const SEEDS = longForm() ? [1, 2, 3] : [1];
 const TRAIL = 'forest-trail-J13-D5';
 /** the dead end's middle, and the curtain's record, written out again */
 const D5 = { x: -37, z: 650 };
-const RECORD = { id: 1, box: { min: { x: -47.5, y: 60, z: 643 }, max: { x: -39, y: 75, z: 655 } }, perM2: 6 };
+const RECORD = { id: 1, box: { min: { x: -47.5, y: 60, z: 643 }, max: { x: -36.5, y: 75, z: 655 } }, perM2: 6.5 };
 const inCurtain = (x: number, z: number) => x >= RECORD.box.min.x && x <= RECORD.box.max.x && z >= RECORD.box.min.z && z <= RECORD.box.max.z;
 /** (a hair of tolerance: a root is a 32-bit number, and an eye on the rim stands in the clearing) */
 const inClearing = (r: number, x: number, z: number, grow = 1e-4) => Math.hypot(x - D5.x, z - D5.z) <= r + grow;
+/** how far (x, z) lies from the stretch between two points of a path */
+function segment(x: number, z: number, a: { x: number; z: number }, b: { x: number; z: number }): number {
+  const [ex, ez] = [b.x - a.x, b.z - a.z];
+  const t = Math.min(1, Math.max(0, ((x - a.x) * ex + (z - a.z) * ez) / (ex * ex + ez * ez || 1)));
+  return Math.hypot(a.x + t * ex - x, a.z + t * ez - z);
+}
 /** how wide D5's clearing is on this level */
 function rimOf(level: Level): number {
   const c = level.hunts?.flatMap((h) => h.clearings ?? []).find((q) => Math.hypot(q.pos.x - D5.x, q.pos.z - D5.z) < 0.5);
@@ -297,6 +303,11 @@ describe('the bamboo curtain hides the way into the dugout behind D5', () => {
     it(`seed ${seed}: no other cane moves, and every further one stands in the curtain`, () => {
       const { level, withRecord, without } = sceneOf(seed);
       const R = rimOf(level);
+      // (he must be able to turn round at the dead end: the trail's end stays as free as its clearing)
+      const trail = level.paths!.find((p) => p.id === TRAIL)!.points;
+      const half = level.hunts!.find((h) => h.trails.includes(TRAIL))!.trailHalf ?? TRAIL_HALF;
+      const offTrail = (x: number, z: number) => Math.min(...trail.slice(1).map((b, i) => segment(x, z, trail[i], b)));
+      let nearest = Infinity;
       expect(withRecord.length, 'the record adds canes').toBeGreaterThan(without.length);
       // (by hand: a diff of two lists of thousands of numbers tells nobody anything)
       const moved = without.findIndex((v, i) => !Object.is(v, withRecord[i]));
@@ -306,9 +317,12 @@ describe('the bamboo curtain hides the way into the dugout behind D5', () => {
       const astray: string[] = [];
       for (let i = without.length; i < withRecord.length; i += 4) {
         const [x, y, z] = withRecord.subarray(i, i + 3);
-        if (!inCurtain(x, z) || y < min.y || y > max.y || inClearing(R, x, z, -1e-4)) astray.push(`(${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})`);
+        const off = offTrail(x, z);
+        nearest = Math.min(nearest, off);
+        if (!inCurtain(x, z) || y < min.y || y > max.y || inClearing(R, x, z, -1e-4) || off < half - 1e-3) astray.push(`(${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})`);
       }
-      expect(astray, 'further canes outside the box or in D5\'s clearing').toEqual([]);
+      console.log(`DUGOUT VIEW seed ${seed}: ${(withRecord.length - without.length) / 4} further canes, the nearest ${nearest.toFixed(2)} m from the middle of the trail`);
+      expect(astray, 'further canes outside the box, in D5\'s clearing or on the trail').toEqual([]);
     }, T);
   }
 });
