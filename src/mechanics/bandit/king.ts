@@ -36,11 +36,13 @@ import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE, REWARD } from '../shared/tuning';
 import { BANDIT_AI, BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
-import { GroundPlanner, isPartial, PENDING } from './groundPath';
+import { GRID, GroundPlanner, isPartial, PENDING } from './groundPath';
 import { fireField } from '../shared/fire';
 import { addActor, searchSpot, admitId, clearContact, duplicateFound, eligibleOwner, GONE_BOX, KING_OF_SQUAD, purgeClaims, purgeEchoesOf, purgeStale, releaseId, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear, waterAtNear } from './common';
 
 const K = BANDIT_KING;
+/** PROOF ONLY: his planner's second look with his real footing, off for the comparison. */
+export const KING_FOOTING = { on: true };
 export const KING_R = K.radius;
 export const KING_H = K.height;
 const CHEST = 1.6;
@@ -1390,7 +1392,7 @@ export class BanditKing implements BossActor {
   private warmed = false;
   private warmGrids(ctx: SimContext): void {
     if (this.warmed) return;
-    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth, GRID.deckAbove, KING_FOOTING.on);
     if (!this.henchPlanner) this.henchPlanner = new GroundPlanner(ctx.physics, BANDIT_R, BANDIT_H, BANDIT_AI.maxDrop);
     const a = this.planner.warm(this.post, KING_AI.warmRadius, KING_AI.warmBudget);
     const b = a && this.henchPlanner.warm(this.post, KING_AI.warmRadius, KING_AI.warmBudget);
@@ -1402,7 +1404,7 @@ export class BanditKing implements BossActor {
   /** The ground planner's next waypoint toward `goal` (replanned every second, or when the goal moved 3 m; a query with
    *  no route waits 2 s), about 4 m ahead along the route; null without a route. */
   private planWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
-    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth, GRID.deckAbove, KING_FOOTING.on);
     const p0 = this.plan;
     const wait = p0 && !p0.path ? 2 : 1;
     if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
@@ -1523,7 +1525,7 @@ export class BanditKing implements BossActor {
    *  stays until a completed search proves no route (a gate anywhere on the map must not open a window on a perch). */
   private planGen = -1;
   private syncGeometry(ctx: SimContext): void {
-    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth, GRID.deckAbove, KING_FOOTING.on);
     const g = this.planner.sync();
     if (this.planGen === -1) this.planGen = g;
     if (g === this.planGen) return;
@@ -1555,7 +1557,7 @@ export class BanditKing implements BossActor {
     // a leap that actually brings his ring onto the player (a landing within chop.radius of him, in leaping range)
     const land = d <= KING_AI.leapRangeMax + 1.2 ? this.leapLanding(ctx, at, Math.abs(dy) > KING_AI.perchDy) : null;
     if (land && distXZ(land, at) <= K.chop.radius) return true;
-    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth, GRID.deckAbove, KING_FOOTING.on);
     const r = this.planner.path(this.pos, at, KING_AI.perchDy, ctx.time);
     // only a PROVEN none is a failure: a limit (the cap, a clipped window) keeps him pursuing
     return r === PENDING ? null : r !== null;

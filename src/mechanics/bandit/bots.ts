@@ -261,7 +261,7 @@ interface Tell {
 }
 
 /** One fight of the real player against the Bandit King and his henchmen in the toll camp. */
-export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent' | 'fort'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void; cueLog?: boolean; legacy?: boolean; /** false: skip the bench audit's assertions (a test that stubs his internals) */ audit?: boolean } = {}): FightResult {
+export function fight(kind: BotKind, seed: number, opts: { /** PROOF ONLY: he throws a star every so many s, at the nearest of them, whenever he presses nothing else. */ stars?: number; maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent' | 'fort'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void; cueLog?: boolean; legacy?: boolean; /** false: skip the bench audit's assertions (a test that stubs his internals) */ audit?: boolean } = {}): FightResult {
   // ARENA 1: the camp before the open-arena ruling (the leash and its reset) for the same-run old / new rows — only when
   // asked (a caller that set KING_TEST.legacyCamp itself keeps it: review21's pinned fights)
   const prev = KING_TEST.legacyCamp;
@@ -913,6 +913,17 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
     }
     return aimed(p, t, []);
   };
+  let lastStar = -Infinity;
+  const withStars = (inp: InputState): InputState => {
+    if (!opts.stars || n - lastStar < opts.stars / DT || n - lastAtk < RHYTHM || Object.values(inp.pressed).some(Boolean)) return inp;
+    const from = { x: p.pos.x, y: p.pos.y + 1.3, z: p.pos.z };
+    const foe = [...living(), ...(king && king.alive() ? [king] : [])]
+      .filter((a, i, all) => all.indexOf(a) === i && distXZ(a.pos, p.pos) >= 3.5 && distXZ(a.pos, p.pos) <= 30 && w.sim.physics.lineOfSight(from, { x: a.pos.x, y: a.pos.y + 1.1, z: a.pos.z }))
+      .sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+    if (!foe) return inp;
+    lastStar = n;
+    return aimed(p, foe, [], ['throw']);
+  };
   let t = 0;
   let meter: IdleMeter | null = null;
   let stunsSeen = 0;
@@ -923,7 +934,7 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
     if (king && !king.alive()) break;
     if (road && (!living().length || (p.pos.z > ROAD.end && living().every((a) => isBandit(a) && a.isLurking())))) break;
     backInNow = false;
-    const inp = policy();
+    const inp = withStars(policy());
     audit.backInRun = backInNow ? audit.backInRun + 1 : 0;
     audit.backInLongest = Math.max(audit.backInLongest, audit.backInRun);
     // the sword's rhythm counts the attacks (and throws) the bot actually EMITTED — never a candidate it did not select
