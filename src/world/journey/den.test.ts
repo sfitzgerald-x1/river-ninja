@@ -233,7 +233,9 @@ for (const seed of SEEDS)
         for (let k = 0; k < 8 && best < 3; k++) {
           p.body.reset(end, sim.physics, 0, true);
           const go = inp({ yaw: (k * Math.PI) / 4, down: ['forward'] });
-          for (let i = 0; i < 90 && best < 3; i++) { run(1, go); best = Math.max(best, Math.hypot(p.pos.x - end.x, p.pos.z - end.z)); }
+          // (pushing at walls all round, he is put back by the game in the end: that takes him 3 m away, but he did not walk)
+          const back = p.unstuckReturns;
+          for (let i = 0; i < 90 && best < 3; i++) { run(1, go); if (p.unstuckReturns !== back) break; best = Math.max(best, Math.hypot(p.pos.x - end.x, p.pos.z - end.z)); }
         }
         return best < 3 ? `held at ${at([end.x, end.z])}, ${best.toFixed(1)} m at most` : null;
       };
