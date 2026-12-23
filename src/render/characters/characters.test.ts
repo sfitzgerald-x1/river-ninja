@@ -60,6 +60,87 @@ function hero(): CharacterView {
   };
 }
 
+describe('Red star evasion', () => {
+  it('meets the throw across the chest, publishes the edge, then clears on interruption', async () => {
+    const scene = new T.Scene(), renderer = new InkCharacterRenderer();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'ninja', anim: 'recoil', yaw: 1.2, awareness: 'alert' };
+    try {
+      for (const i of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+        v.animProgress = i / 21;
+        v.starEvade = { n: 0, kind: 'parry', fromYaw: 0, t: v.animProgress };
+        renderer.sync([v], FIXED_DT, i / 60);
+        const { grip, tip, contact } = scene.userData.weaponTips.get(v.id);
+        expect(grip.x).toBeLessThan(-0.16);
+        if (i < 3) expect(tip.x).toBeGreaterThan(0.04);
+        expect(tip.y).toBeLessThan(1.35);
+        expect(contact.z).toBeGreaterThan(0.32);
+        if (i < 3) expect(Math.abs(contact.x)).toBeLessThan(0.18);
+        if (i >= 6) expect(contact.x).toBeLessThan(-0.13);
+        expect(contact.y).toBeGreaterThan(0.96);
+        expect(contact.y).toBeLessThan(1.65);
+        expect(renderer['actors'].get(v.id)!.root.getObjectByName('star-catch')?.visible).toBe(true);
+      }
+      v.animProgress = 0.65;
+      v.starEvade = { n: 0, kind: 'parry', fromYaw: 0, t: v.animProgress };
+      renderer.sync([v], FIXED_DT, 0.23);
+      const light = renderer['actors'].get(v.id)!.root.getObjectByName('star-catch')!;
+      expect(light.visible).toBe(false);
+      v.starEvade.n++;
+      renderer.sync([v], FIXED_DT, 0.25);
+      expect(light.visible).toBe(true);
+      v.starEvade = undefined;
+      renderer.sync([v], FIXED_DT, 0.27);
+      expect(scene.userData.weaponTips.get(v.id).contact).toBeUndefined();
+      expect(renderer['actors'].get(v.id)!.root.getObjectByName('star-catch')?.visible).toBe(false);
+    } finally {
+      renderer.dispose();
+    }
+  });
+
+  it('holds both shoe plants as the roll turns back to face the thrower', () => {
+    const rig = new Rig(library, 'ninja');
+    const v: CharacterView = { ...hero(), kind: 'ninja', anim: 'dodge' };
+    const planted = new Map<T.Object3D, T.Vector3>();
+    for (let i = 0; i <= 25; i++) {
+      const t = i / 25.2, x = 1.05 * (1 - Math.cos(t * Math.PI));
+      v.starEvade = { n: 0, kind: 'roll', fromYaw: 0, t };
+      v.animProgress = t;
+      v.vel.x = (x - v.pos.x) / FIXED_DT;
+      v.pos.x = x;
+      rig.pose(v, FIXED_DT);
+      if (i < 23) continue;
+      for (const foot of [rig.parts.footL, rig.parts.footR]) {
+        const point = new T.Vector3().setFromMatrixPosition(foot.matrixWorld).applyAxisAngle(T.Object3D.DEFAULT_UP, rig.yaw).add(v.pos);
+        if (!planted.has(foot)) planted.set(foot, point);
+        expect(point.distanceTo(planted.get(foot)!)).toBeLessThan(0.02);
+      }
+    }
+    rig.dispose();
+  });
+
+  it.each([-1, 1])('turns the roll with velocity %i, even on a second star or a shortened step', (side) => {
+    const rig = new Rig(library, 'ninja');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'blade', anim: 'dodge' };
+    for (let i = 0; i <= 25; i++) {
+      const t = i / 25;
+      v.starEvade = { n: i < 12 ? 0 : 1, kind: 'roll', fromYaw: 0, t };
+      v.animProgress = t;
+      v.vel.x = i === 0 ? -side : i < 11 ? side * 7 : 0;
+      rig.pose(v, FIXED_DT);
+      if (i === 0 || i === 25) expect(rig.yaw).toBeCloseTo(v.yaw);
+      if (i >= 5 && i <= 18) expect(rig.yaw).toBeCloseTo(side * Math.PI / 2);
+    }
+    v.starEvade = undefined;
+    v.animProgress = 0.5;
+    v.vel.x = 6;
+    rig.pose(v, FIXED_DT);
+    expect(rig.yaw).toBe(v.yaw);
+    rig.dispose();
+  });
+});
+
 describe('Paper Vow wisp', () => {
   const spirit = (): CharacterView => ({ ...hero(), kind: 'ninja', ninjaClass: 'wisp', hp: 1, maxHp: 1 });
   const point = (joint: T.Object3D) => new T.Vector3().setFromMatrixPosition(joint.matrixWorld);

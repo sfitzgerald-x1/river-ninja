@@ -1,7 +1,7 @@
-import { MeshDepthMaterial, Quaternion, Vector3, Vector4, type Material, type Object3D, type PerspectiveCamera } from 'three';
+import { MathUtils, MeshDepthMaterial, Quaternion, Vector3, Vector4, type BufferGeometry, type Material, type Matrix4, type Object3D, type PerspectiveCamera } from 'three';
 import type { CharacterView } from '../../core/contract';
-import { CHARACTER_DRAW_DISTANCE } from '../characters';
-import { forestReach } from './range';
+import { caneFlex } from './bamboo';
+import { forestReach, Range } from './range';
 
 // Metres from the camera, not from the player or the centre of a tile.
 export const COVER_NEAR = 42, COVER_FAR = 128, TREE_NEAR = 63, TREE_FAR = 285;
@@ -19,9 +19,8 @@ const screenDoor = `
     return (ranks[pixel.x][pixel.y]+.5)/16.;
   }`;
 
-// Shared by the grove and custom cane shaders. Use the position after
-// bending or morphing, so just the obstructing part of a stem opens.
-// No CPU occlusion checks, extra passes or per-instance fade stream.
+// Broadleaf and conifer canopies can open locally. A slender cane cannot:
+// a single protected patch would leave a detached section of the shaft.
 export const treeSight = screenDoor + `
   uniform vec4 groveChest;
   float treeCoverage(vec3 ray) {
@@ -56,24 +55,100 @@ function striking(a:CharacterView, player:CharacterView) {
   }
 }
 
-// A cane can be the only thing concealing a waiting enemy of any class.
-// Protect the entire angular silhouette, not just canes near his feet: a
-// stalk right at the lens can cover a distant post too. No per-cane work.
-const screens = 64;
+// A near-lens cane can be the only thing concealing an ambusher. Test the
+// entire cane against the cone to the rig, not individual screen fragments.
+// At depth t the cone is a ball of radius t*r around t*centre, 0 <= t <= 1.
+// Bound t with the horizontal distance to the cylinder, then reject if the
+// cone misses it in height or in plan. All coordinates relative to the eye.
+function screensRig(rig:Vector4,x:number,z:number,radius:number,bottom:number,top:number) {
+  const d2=rig.x*rig.x+rig.z*rig.z, d=Math.sqrt(d2), r=rig.w;
+  const range=Math.sqrt(x*x+z*z);
+  const lo=Math.max(0,(range-radius)/(d+r)), hi=d>r ? Math.min(1,(range+radius)/(d-r)) : 1;
+  if(lo>hi || Math.max(lo*(rig.y+r),hi*(rig.y+r))<bottom || Math.min(lo*(rig.y-r),hi*(rig.y-r))>top) return false;
+  const t=d2 ? MathUtils.clamp((x*rig.x+z*rig.z)/d2,lo,hi) : 0;
+  return (x-t*rig.x)**2+(z-t*rig.z)**2 <= (radius+hi*r)**2;
+}
+
+// Evaluate the bent centre at sightline height once per stalk. Keep the
+// player corridor slightly wider than the two independent strike corridors.
+function opening(eye:Vector3,target:Vector4,m:Matrix4['elements'],width:number) {
+  const dx=target.x-eye.x,dz=target.z-eye.z,d2=dx*dx+dz*dz;
+  if(d2<.001) return 0;
+  const x=m[12]-eye.x,z=m[14]-eye.z;
+  const t=(x*dx+z*dz)/d2;
+  if(t<-.25 || t>1.25) return 0;
+  const y=eye.y+t*(target.y-eye.y)-m[13]-.6;
+  if(y< -1 || y>m[5]+1) return 0;
+  const bend=caneFlex(m[5],y), bx=x+m[4]*bend,bz=z+m[6]*bend;
+  const along=(bx*dx+bz*dz)/d2;
+  if(along>=1 || along<0) return 0;
+  const edge=Math.sqrt((bx-along*dx)**2+(bz-along*dz)**2);
+  return (1-MathUtils.smoothstep(edge,width-.14,width))*MathUtils.smoothstep((1-along)*Math.sqrt(d2),0,.27);
+}
+
+const screens=64, openings=32, lensFirst=[true,false] as const;
 export class CaneScreens {
-  readonly count = { value: 0 };
-  readonly cones = { value: Array.from({length:screens},()=>new Vector4()) };
+  readonly count={value:0};
+  private readonly rigs=Array.from({length:screens},()=>new Vector4());
+  private readonly canes=new Range<{shaft:Matrix4; crown?:Matrix4; snow:boolean}>(20);
+  private sprays?:BufferGeometry;
+  private flags=new Uint8Array(0);
+  setSprays(near:BufferGeometry) {
+    this.sprays=near;
+    this.flags=new Uint8Array(near.attributes.position.count);
+  }
+  // A crown's outer bound can contain the camera even with all its leaves
+  // overhead. Clip actual triangles against the sight corridor, or against
+  // a square cone enclosing a waiting rig. Reject only on a shared plane.
+  private sprayCovers(rig:Vector4,eye:Vector3,c:Matrix4['elements'],snow:boolean,padding=0) {
+    const g=this.sprays;
+    if(!g) return true;
+    const p=snow && g.attributes.loadedTip || g.attributes.position;
+    const {x,y,z,w:r}=rig, side=Math.hypot(x,z), d=Math.sqrt(side*side+y*y);
+    if(side<.001) return !padding;
+    const slope=padding ? 0 : r/Math.sqrt(d*d-r*r), f=this.flags;
+    for(let i=0;i<p.count;i++) {
+      const u=p.getX(i),v=p.getY(i),w=p.getZ(i);
+      const a=c[0]*u+c[4]*v+c[8]*w+c[12]-eye.x,b=c[5]*v+c[13]-eye.y,
+        h=c[2]*u+c[6]*v+c[10]*w+c[14]-eye.z;
+      const along=(a*x+h*z)/side, depth=(along*side+b*y)/d;
+      const right=(a*z-h*x)/side, up=(b*side-along*y)/d, width=padding || depth*slope+.002;
+      f[i]=(right>width?1:0)|(right< -width?2:0)|(up>width?4:0)|(up< -width?8:0)|(depth<0?16:0)|(depth>d+r?32:0);
+    }
+    const ix=g.index!.array;
+    for(let i=0;i<ix.length;i+=3) if(!(f[ix[i]]&f[ix[i+1]]&f[ix[i+2]])) return true;
+    return false;
+  }
+  private readonly ray=new Vector4();
+  private cut(eye:Vector3,target:Vector4,m:Matrix4['elements'],c:Matrix4['elements']|undefined,snow:boolean,width:number) {
+    const shaft=opening(eye,target,m,width);
+    // A leaf can cross the sightline well away from its parent. Check the
+    // spray only when its lowest blades reach the eye-to-chest corridor.
+    if(!c || shaft===1 || c[13]+3*c[5]>Math.max(eye.y,target.y)+width) return shaft;
+    const x=target.x-eye.x,z=target.z-eye.z;
+    const t=MathUtils.clamp(((m[12]-eye.x)*x+(m[14]-eye.z)*z)/Math.max(.001,x*x+z*z),0,1);
+    if((m[12]-eye.x-t*x)**2+(m[14]-eye.z-t*z)**2>6**2) return shaft;
+    const ray=this.ray.set(x,target.y-eye.y,z,0);
+    return this.sprayCovers(ray,eye,c,snow,width) ? 1 : shaft;
+  }
+  readonly openCount={value:0};
+  readonly roots={value:Array.from({length:openings},()=>new Vector4())};
+  readonly tips={value:Array.from({length:openings},()=>new Vector4())};
+  plant(shaft:Matrix4,crown?:Matrix4,snow=false) {
+    this.canes.add({shaft,crown,snow},shaft.elements[12],shaft.elements[14]);
+  }
   private readonly local=new Vector3();
   private readonly inverse=new Quaternion();
   readonly strikes={value:[new Vector4(0,0,0,0),new Vector4(0,0,0,0)]};
   private readonly owners:(number|undefined)[]=[undefined,undefined];
   resetStrikes() {
+    this.openCount.value=0;
     for(let i=0;i<2;i++) {
       this.owners[i]=undefined;
       this.strikes.value[i].w=0;
     }
   }
-  update(camera:PerspectiveCamera, actors:readonly CharacterView[], dt=0) {
+  update(camera:PerspectiveCamera, actors:readonly CharacterView[], dt=0, chest?:Vector4) {
     const eye=camera.position, player=actors.find(a=>a.kind==='player');
     // The game has one unparented chase camera; it may turn before the frustum rebuilds.
     const sx=camera.projectionMatrix.elements[0], sy=camera.projectionMatrix.elements[5];
@@ -91,20 +166,15 @@ export class CaneScreens {
       // FOUND ambushers also remain unaware. The player is always unaware.
       if(a.kind==='player' || a.awareness!=='unaware' || a.hp<=0 || a.presence===0 ||
         (a.anim!=='crouch' && a.vel.x*a.vel.x+a.vel.z*a.vel.z>.01)) continue;
-      // The sim includes the entire map. Don't spend cones on quiet rigs that
-      // ActorInk.cadence has faded out. Keep both sides of a lock and all tells.
-      if(player && (a.anim==='idle' || a.anim==='crouch' || a.anim==='sit') &&
-        a.targetId==null && player.targetId!==a.id && !a.aim && !a.telegraph && !a.telegraphCommitted &&
-        !a.attackPhase && !a.feint && !a.charge &&
-        (a.pos.x-player.pos.x)**2+(a.pos.z-player.pos.z)**2>=CHARACTER_DRAW_DISTANCE**2) continue;
+      // Bow reach from the player, not the 300 m character draw distance.
+      if(player && (a.pos.x-player.pos.x)**2+(a.pos.z-player.pos.z)**2>40**2) continue;
       const x=a.pos.x-eye.x, y=a.pos.y+a.height*.5-eye.y, z=a.pos.z-eye.z;
       // Enclose the idle rig, including both blades, scarf and ink outline.
       const d2=x*x+y*y+z*z, r=a.height;
       const p=this.local.set(x,y,z).applyQuaternion(this.inverse);
       if(p.z>r || (Math.abs(p.x)-r)*sx>r-p.z || (Math.abs(p.y)-r)*sy>r-p.z) continue;
       if(d2<=r*r || n===screens) { n=-1; break; } // lens in cover / overflow: keep cover solid
-      const k=1/Math.sqrt(d2);
-      this.cones.value[n++].set(x*k,y*k,z*k,Math.sqrt(1-r*r/d2));
+      this.rigs[n++].set(x,y,z,r);
     }
     this.count.value=n;
     // Keep each opening attached to its own striker when distances swap.
@@ -125,50 +195,79 @@ export class CaneScreens {
         if(!slot.w) this.owners[i]=undefined;
       }
     }
+    this.openCount.value=0;
+    if(!chest || !chest.w) return;
+    const canes=this.canes;
+    canes.pick(eye);
+    // Keep lens and body openings ahead of strike-only slots so a full
+    // list of attackers' canes can never crowd the player out.
+    let protectedCount=0;
+    for(const atLens of lensFirst) stalk: for(let i=0;i<canes.count;i++) {
+      const {shaft,crown,snow}=canes.nearby[i], m=shaft.elements;
+      const x=m[12]-eye.x,z=m[14]-eye.z;
+      const range2=x*x+z*z;
+      if(range2>(atLens ? 4 : 20**2)) continue;
+      const c=crown?.elements;
+      // At the lens a single intact stalk can fill a third of the view.
+      // Within 2 m of its vertical span it always clears, even over a post.
+      const dy=Math.max(0,m[13]-eye.y,eye.y-m[13]-Math.max(m[5],3.725));
+      const lens=range2+dy*dy<4;
+      if(lens!==atLens) continue;
+      const body=lens ? 1 : this.cut(eye,chest,m,c,snow,.36);
+      let cut=body;
+      // A saturated guard list suppresses strikes, never the player's view.
+      for(let j=0;n>=0 && j<2;j++) {
+        const s=this.strikes.value[j];
+        if(s.w>0 && cut<1) cut=Math.max(cut,MathUtils.smoothstep(s.w,0,1)*this.cut(eye,s,m,c,snow,.31));
+      }
+      if(!cut) continue;
+      // Protect an ambush against a strike opening, never against the
+      // player's own sightline. A striker must not widen its feather either.
+      for(let j=0;cut>body && j<n;j++) {
+        const rig=this.rigs[j];
+        // Enclose the full bent sleeve and the independently raked sprays,
+        // including the lowest snow-loaded blades. Either veto holds both.
+        const height=Math.max(m[5],3.725);
+        const radius=.5*Math.hypot(m[0],m[10])+Math.hypot(m[4],m[6])*caneFlex(m[5],height-.6);
+        if(screensRig(rig,x,z,radius,m[13]-eye.y,m[13]+height-eye.y) ||
+          (c && screensRig(rig,c[12]+5.5*c[4]-eye.x,c[14]+5.5*c[6]-eye.z,
+          2.1*Math.hypot(c[0],c[2])+3*Math.hypot(c[4],c[6]),c[13]+3*c[5]-eye.y,c[13]+8.5*c[5]-eye.y) &&
+          this.sprayCovers(rig,eye,c,snow))) {
+          if(!body) continue stalk;
+          cut=body;
+        }
+      }
+      const end=this.openCount.value;
+      if(!body && end===openings) continue;
+      const k=body ? protectedCount++ : end;
+      if(end<openings) {
+        if(k<end) {
+          this.roots.value[end].copy(this.roots.value[k]);
+          this.tips.value[end].copy(this.tips.value[k]);
+        }
+        this.openCount.value++;
+      }
+      this.roots.value[k].set(m[12],m[13],m[14],1-cut);
+      const tip=this.tips.value[k];
+      if(c) tip.set(c[12],c[13],c[14],1-cut);
+      else tip.set(0,0,0,1);
+      if(protectedCount===openings) return;
+    }
   }
 }
 
-export const caneSight = `
-  uniform int screenCount;
-  uniform vec4 screenCone[${screens}];
-  uniform vec4 strikeChest[2];
-  float caneCut(vec3 ray, vec3 chest, float width) {
-    float d2=dot(chest,chest), along=dot(ray,chest);
-    if(d2<.01 || along>=d2) return 0.;
-    float t=clamp(along/d2,0.,1.);
-    vec3 gap=ray-t*chest;
-    // The old Sight box entered at .36 m padding; never use its wider
-    // release band. Only the actual fragment on the bent cane can open.
-    float edge=max(length(gap.xz),abs(gap.y)/3.);
-    if(edge>=width) return 0.;
-    float left=(d2-along)*inversesqrt(d2);
-    float side=length(chest.xz);
-    if(side>.1) left=min(left,side-dot(ray.xz,chest.xz)/side);
-    return (1.-smoothstep(width-.14,width,edge))*smoothstep(0.,.27,left);
-  }
-  float caneCoverage(vec3 ray) {
-    if(screenCount<0) return 1.;
-    float cut=caneCut(ray,groveChest.xyz-cameraPosition,.36), blow=0.;
-    for(int i=0;i<2;i++) {
-      vec4 strike=strikeChest[i];
-      if(strike.w>0.) {
-        vec3 chest=strike.xyz-cameraPosition;
-        if(dot(ray,chest)>0.) blow=max(blow,smoothstep(0.,1.,strike.w)*caneCut(ray,chest,.31));
-      }
+// Compaction may reorder stems and crowns separately. Look up the same
+// coverage by their respective matrix translations (both uploaded as f32).
+const caneSight = `
+  uniform int openCount;
+  uniform vec4 openCane[${openings}];
+  flat varying float vCaneCoverage;
+  float caneCoverage(vec3 root) {
+    vec2 d=root.xz-cameraPosition.xz;
+    if(dot(d,d)<24.*24.) for(int i=0;i<openCount;i++) {
+      if(all(equal(root,openCane[i].xyz))) return openCane[i].w;
     }
-    if(max(cut,blow)<=0.) return 1.;
-    // An ambusher's silhouette takes precedence even over an overlapping strike.
-    if(screenCount>0) {
-      vec3 dir=normalize(ray);
-      for(int i=0; i<screenCount; i++) {
-        vec4 cone=screenCone[i];
-        float margin=cone.w-dot(cone.xyz,dir);
-        cut*=smoothstep(0.,.002,margin);
-        // Feather a strike outside the protected cone, not a hard notch below the ambusher.
-        blow*=smoothstep(0.,.045,margin);
-      }
-    }
-    return 1.-max(cut,blow);
+    return 1.;
   }`;
 
 /** Attach once at build time. No instance uploads for the fade.
@@ -241,19 +340,23 @@ export class FoliageFade {
       if(tree) shader.uniforms.groveChest=this.chest;
       const cane=tree && (material.defines?.WELDED || material.defines?.INK_CANE_TIPS);
       if(cane) {
-        shader.uniforms.strikeChest=this.screens.strikes;
-        shader.uniforms.screenCount=this.screens.count;
-        shader.uniforms.screenCone=this.screens.cones;
+        shader.uniforms.openCount=this.screens.openCount;
+        shader.uniforms.openCane=material.defines?.WELDED ? this.screens.roots : this.screens.tips;
+        shader.vertexShader=caneSight+shader.vertexShader.replace(shaderMain,`$&
+          vCaneCoverage=1.;
+          #ifdef USE_INSTANCING
+            vCaneCoverage=caneCoverage(instanceMatrix[3].xyz);
+          #endif`);
       }
-      shader.fragmentShader = 'flat varying vec2 vGroveBand;\n' + (tree ? treeSight : screenDoor) + (cane ? caneSight : '') + '\n' + shader.fragmentShader.replace(shaderMain, `$&
+      shader.fragmentShader = 'flat varying vec2 vGroveBand;\n' + (tree ? treeSight : screenDoor) + (cane ? 'flat varying float vCaneCoverage;' : '') + '\n' + shader.fragmentShader.replace(shaderMain, `$&
         #ifdef INK_TREE_DOOR
           // Finish 6 is wood, 7 bamboo, 7.25 a snow-loaded cane.
           // p includes the spring bend. Never cut other welded props.
           #ifdef WELDED
             if (groveChest.w>0. && abs(finish-6.5)<1. &&
-              (finish>6.5 ? caneCoverage(p-cameraPosition) : treeCoverage(p-cameraPosition))<groveThreshold()) discard;
+              (finish>6.5 ? vCaneCoverage : treeCoverage(p-cameraPosition))<groveThreshold()) discard;
           #elif defined(INK_CANE_TIPS)
-            if (groveChest.w>0. && caneCoverage(-vViewPosition*mat3(viewMatrix))<groveThreshold()) discard;
+            if (groveChest.w>0. && vCaneCoverage<groveThreshold()) discard;
           #else
             if (groveChest.w>0. && treeCoverage(-vViewPosition*mat3(viewMatrix))<groveThreshold()) discard;
           #endif

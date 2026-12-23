@@ -721,7 +721,11 @@ export class InkVfx implements VfxSystem {
       }
       for (; was.n < 3 && time - was.at >= was.n * 0.04 - 1e-6; was.n++) this.parrySparks(v, was.n > 0);
     }
-    for (const h of this.held) this.guard(h.e, h.thrown);
+    for (const h of this.held) {
+      // (`by` says how a star was turned away, as the fight decided it on contact. The pose at the end of the frame does not: a second blow in the same
+      //  frame may have ended it (Sol). Without it, it met armour or a battle's edge: the burst, "hopeless")
+      if (h.thrown === 'shuriken' && h.e.by) this.starSpark(h.e, h.e.by === 'parry'); else this.guard(h.e, h.thrown);
+    }
     this.held.length = 0;
   }
   private parrySparks(v: CharacterView, more: boolean) {
@@ -730,6 +734,21 @@ export class InkVfx implements VfxSystem {
     const at = blade ? new T.Vector3().lerpVectors(blade.grip, blade.tip, 0.72) : new T.Vector3(v.pos.x + fx * 0.6, v.pos.y + v.height * 0.72, v.pos.z + fz * 0.6);
     const dir = new T.Vector3(out.x * k + fx * 0.45, side === 'high' ? 1.9 : 0.5, out.z * k + fz * 0.45);
     this.glowing(at, dir, more ? 9 : 26, 5.2, 0.075, jade, 2 / 3); // (finer than the cleavers')
+  }
+  /** A star he has evaded: his own move says so, this is its accent. A short glint and a few fine sparks along the star's way, and the star itself
+   *  tumbling on past him; no ring, no shards, no ink, so it is neither armour struck nor a hit. The red one's parry strikes it off his blade where
+   *  they meet (`weaponTips`' `contact`). From afar it is larger, so that it is still seen, yet never so large that it hides his move;
+   *  and there (from 12 m on, wholly from 22) it is no gold glint, which a camp fire beside him swallows, but a slanting white stroke edged in ink, that
+   *  stays twice as long: no fire of the level has that shape or colour (the Lead). */
+  private starSpark(e: GameEvents['deflect'], parry: boolean) {
+    const blade = parry ? (this.scene?.userData.weaponTips as Map<number, { grip: T.Vector3; tip: T.Vector3; contact?: T.Vector3 }> | undefined)?.get(e.targetId) : undefined;
+    const at = blade?.contact?.clone() ?? new T.Vector3(e.pos.x, e.pos.y, e.pos.z); // (his pose already over: where the star met him, not wherever his blade is by now)
+    const eye = this.camera?.position, m = eye ? at.distanceTo(eye) : 0, k = clamp(m / 10, 1, 3.4) ** 0.6, far = clamp((m - 12) / 10, 0, 1), light = far ? gold.clone().lerp(paper, far) : gold, d = e.dir, on = new T.Vector3(d?.x ?? 0, 0, d?.z ?? 0); if (on.lengthSq() > 1e-6) on.normalize();
+    // (off a blade it springs back and to the side, past one who gave way it flies on)
+    const side = this.rand.next() < 0.5 ? -1 : 1, way = parry ? new T.Vector3(-0.5 * on.x + side * on.z, 0.7, -0.5 * on.z - side * on.x) : new T.Vector3(on.x, 0.35, on.z);
+    const glint = this.stroke('flash', at, 0.22 + 0.22 * far); glint.color = light; glint.radius = (parry ? 1.3 : 1.15) * k; if (far) { glint.power = 2; glint.arc = far; }
+    this.glowing(at, way, parry ? 16 : 12, 4.6 * Math.sqrt(k), 0.09 * k, light, 0.8);
+    const star = this.particle(at, Stamp.Shard, ink, 0.13 * Math.sqrt(k), 0.5); star.vel.copy(way).multiplyScalar(parry ? 4 : 6.5); star.vel.y += 1.6; star.gravity = 13; star.stretch = 2.2;
   }
   /** Whoever winds up to charge with two cleavers (the berserker, the Bandit King), by actor: the last pose seen, and sparks owed. */
   private chargers = new Map<number, { anim: string; owed: number; dirt: number }>();
@@ -1492,7 +1511,8 @@ export class InkVfx implements VfxSystem {
           const kind = (e as { kind?: HitKind }).kind;
           const thrown = kind === 'shuriken' || kind === 'fire' ? kind : undefined;
           // The straw-hat ronin turns blows aside with his blade: whether this was a parry stands in this frame's view (`parries`).
-          if (this.actor(e.targetId)?.ninjaClass === 'wanderer') this.held.push({ e: { ...e, pos: { ...e.pos }, ...(e.dir ? { dir: { ...e.dir } } : {}) }, thrown });
+          // A star struck off a red one's blade (`by`, star-guard.md) sparks where this frame's blade is, so it waits for the frame as well.
+          if (kind === 'shuriken' || this.actor(e.targetId)?.ninjaClass === 'wanderer') this.held.push({ e: { ...e, pos: { ...e.pos }, ...(e.dir ? { dir: { ...e.dir } } : {}) }, thrown });
           else this.guard(e, thrown);
           return;
         }
@@ -2321,7 +2341,11 @@ export class InkVfx implements VfxSystem {
         break;
       }
       case 'flash':
-        if (s.power) {
+        if (s.power === 2) { // (an evaded star, from afar)
+          const long = 1.12 * s.radius, wide = s.arc * Math.min(1, 1.6 * fade);
+          // (its ink is a full stroke of its own, along its lower side: on snow and before a pale sky that is what is seen, on dark ground the light)
+          const q = this.p.copy(s.pos); q.y -= 0.055 * long; this.billboard(q, Stamp.Brush, 1.12 * long, 0.16 * long * wide, 0.42, ink, wide); this.billboard(s.pos, Stamp.Brush, long, 0.095 * long * wide, 0.42, paper, wide);
+        } else if (s.power) {
           this.billboard(s.pos, Stamp.Brush, 1.84 - fade, 0.26 * fade, 0.91, ink, fade);
           this.billboard(s.pos, Stamp.Brush, 1.62 - fade, 0.08 * fade, 0.78, paper, fade);
         }
