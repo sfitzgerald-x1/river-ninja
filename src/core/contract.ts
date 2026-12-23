@@ -41,10 +41,17 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker' | 'lieutenant';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker' | 'wanderer' | 'lieutenant' | 'sorcerer';
+// 'wanderer' — the ronin (user, 2026-12-22): a lone duelist in a straw hat, an ordinary enemy (the BOSS is 'hollowRonin').
+//              A draw slash from a distance that cuts as he slides past, a frontal guard (CharacterView.guard) that stops
+//              light blows unless he is staggered, and a shuriken for a player who runs away.
 // 'lieutenant' — the bandits' leader, first gatekeeper of the sakura maze, met with two bandits. One warned wide swing to
 //                read, and between attacks a RAISED GUARD (view().guard) that light swings bounce off and one heavy
 //                stroke breaks: he teaches the key the ronin after him requires.
+// 'sorcerer' — a robed fire caster (user, 2026-12-22 and 23): takes off when he notices the player, hangs 3 m up at one height for the
+//              whole fight, 8 to 12 m away, where an ordinary jump brings the sword to him. After every spell he hangs still and charges
+//              his staff for the next: a fan of three bolts, or a closing ring for a player who does not see him. A light blow or a
+//              shuriken sets the charge back a little; only a blow with weight (a drop attack, Ink Fire) breaks it. Six shurikens fell him.
 // 'wisp' — a ghost ninja of the Hollow Ronin's fight (user, 2026-12-20: "wisp enemies, that are ghost ninjas - give them a
 //          bit of a unique design … They will spawn in the ronin fight and assist"). A runtime actor (never a level spawn,
 //          never counted as a kill): it RISES (marked on the ground first, AnimState 'rise') and drifts rather than walks;
@@ -86,6 +93,7 @@ export const CROUCH_HEIGHT = 1.05;
  *            a directional stroke (forward thrust / back slash / wide arc). User combat direction 2026-12-18.
  *  throw:    E (gamepad Y) — shuriken; auto-aims at the nearest eligible enemy in range (a lock-on target wins).
  *            User: "Maybe e is shuriken".
+ *  drink:    V hold           (gamepad View/Back) — from the open well of a heart battle, beside it.
  *  abilities: X Berserk · R Fire · F Phase (ability1 / 2 / 3; see AbilityId).
  *  ASSASSINATE = attack (left click) when the assassination prompt shows — no separate key (user: "assassinate is
  *            just attack when in the conditions for an assassination"). Never on heavies or bosses (user).
@@ -116,8 +124,10 @@ export type Action =
   | 'ability2'
   | 'ability3'
   /** The second sword verb (right mouse; gamepad RB): a committed heavy stroke that pierces guard / armour. */
-  | 'heavy';
-export const ACTIONS: readonly Action[] = ['forward', 'back', 'left', 'right', 'jump', 'dodge', 'sprint', 'attack', 'throw', 'interact', 'sneak', 'lock', 'pause', 'debug', 'ability1', 'ability2', 'ability3', 'heavy'];
+  | 'heavy'
+  /** Drink from an open well (held, V; touch: a button that is there only beside one). Read by the game alone. */
+  | 'drink';
+export const ACTIONS: readonly Action[] = ['forward', 'back', 'left', 'right', 'jump', 'dodge', 'sprint', 'attack', 'throw', 'interact', 'sneak', 'lock', 'pause', 'debug', 'ability1', 'ability2', 'ability3', 'heavy', 'drink'];
 
 /** Per-simulation-step input snapshot. Edge flags (`pressed`/`released`) are true for exactly one sim step. */
 export interface InputState {
@@ -207,6 +217,9 @@ export interface Solid {
   climbable?: boolean;
   /** Renderer / gameplay tag, e.g. 'cliff', 'fort-wall', 'roof', 'bridge', 'house', 'rock', 'tower', 'gate', 'beam', 'pillar'. */
   tag?: string;
+  /** The great tree in the middle of a duel's clearing (the maple by the Empress's castle, the snowy tree in the bamboo valley): the
+   *  camera looks past its bole at any width, and the renderer melts it. Only on a 'trunk'. */
+  cameraTag?: 'duel-tree';
   /** Optional group id so renderers can merge parts of one structure (e.g. a fort's pieces share its fort id). */
   group?: number;
   /**
@@ -240,6 +253,11 @@ export interface Solid {
    *  finials), keyed by authored piece identity. A generic tag or material does not qualify;
    *  never allowlist a flat deck, walk, or perch. */
   slideTop?: boolean;
+  /** Optional, SOLID-ONLY. Authored true on a roof or deck whose rim does not hold an enemy against the player's heavy
+   *  blow or rush: either may carry him over it, however deep the drop. His own steps never lead over it, hazards stay
+   *  refused, and the fall costs no health. The level sees to it that every place he can land leads back up on foot.
+   *  Read by the camp bandits only. */
+  throwOff?: boolean;
 }
 
 /** Non-solid volumes that change movement, stealth or rendering. */
@@ -260,6 +278,11 @@ export interface Zone {
   kind: ZoneKind;
   box: Box3;
   tag?: string;
+  /** True on a 'deepWater' zone that lies behind a court's wall only to give back whoever comes down there (the strip outside the
+   *  palace's west walls). For a body that is IN it nothing changes: it returns the player like any other. Code that looks AHEAD, to see
+   *  whether a step, a lunge or a walk would end in deep water, passes over it (`PhysicsWorld.inZone` with `ahead`): it looks through walls,
+   *  and nothing outside a wall may change a fight inside it. */
+  returnOnly?: true;
   /** True on a 'thicket' opts it into DENSE GROWTH. Measure from the actor's feet (`Actor.pos`):
    *  positive depth requires feet strictly inside the XZ footprint and `box.min.y <= y < box.max.y`.
    *  Depth is the shortest horizontal distance to one of the four side faces, capped at 4 m. The
@@ -384,6 +407,10 @@ export interface EnemySpawn {
   groupId: number;
   /** Patrol route (feet positions) walked in a loop; absent = stand guard. */
   patrol?: Vec3[];
+  /** HIS GROUND: he never leaves the union of these boxes (XZ; Y is ignored; edges count as inside), and his post (`pos`) must lie
+   *  inside it (the level check fails otherwise). Read by the ronin ('wanderer'). Absent = 30 m around his post; the boxes replace
+   *  the 30 m. */
+  ground?: Box3[];
   /** For shoguns: the fort they guard. */
   fortId?: number;
   /** TEST BUILDS ONLY, never authored. The game sets it from `?bosshp=N`. For the two-stage Shogun it is the total
@@ -401,6 +428,10 @@ export interface EnemySpawn {
   /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
    *  alerted. Absent = stand / patrol as usual. */
   rest?: 'sit';
+  /** Class 'sorcerer' only, ignored by every other class: the middle of the ground he FIGHTS over, when he waits somewhere
+   *  else (above a roof across a brook). His leash, his own bank and his no-cast rules are measured from here; `pos` stays the
+   *  place where he waits and returns to, and may then hang in the air. Absent = `pos`, exactly as before. */
+  fightAt?: Vec3;
   /** Archer posts: points on the routes this post covers (a guarded vine's foot / centre, stepping stones). An unaware
    *  archer scans them in turn and sees a player within ARCHER.watchRadius of one out to ARCHER.watchRange. Absent = none. */
   watch?: Vec3[];
@@ -712,6 +743,12 @@ export interface Hunt {
   denseOffTrail?: boolean;
   /** Lit rests that shelter the player while this hunt's truce holds: closed XZ disks (distance ≤ radius, metres). See GLADES. Absent = none. */
   glades?: { pos: Vec3; radius: number }[];
+  /** QUIET PLACES: closed XZ disks (distance ≤ radius, metres) that bind this hunt's members only; no glade, no truce, nothing
+   *  a hit can break. While the player's bounds centre is inside one: no strike opens, none lands there, an owed one waits
+   *  until he is out; no member arrives or stands inside, one that is there leaves within 5 s. His hits count as ever, but
+   *  a member that survives one made from inside (a throw: where it was let go) vanishes and stays away while he is in; it
+   *  comes back some seconds after he has left, as hurt as it was. Dense growth is unaffected. Absent = none. */
+  quiet?: { pos: Vec3; radius: number }[];
 }
 
 /** A barred gate inside a fortress: solid until its court is cleared. ONE controller (src/core/barredGates.ts, game
@@ -744,7 +781,8 @@ export interface Hunt {
  *  `bar` boxes and `liftIn` = `liftTime` ?? 1.2. Lifted ids are saved with shrine saves.
  *  ON A RESUME the saved lifts are applied first; then, after the actor roster is restored and before player
  *  movement is enabled, every still-barred gate with no counted member lifts. Each gate opened at load emits one
- *  `barredGate` with `restored: true` (no sound). A lifted gate never re-bars and never lifts twice.
+ *  `barredGate` with `restored: true` (no sound). A lifted gate bars again only when a death takes the
+ *  world back to a save point at which it was shut (`worldReset`); it then lifts anew.
  *  VALIDATION (the level's, judged with ALL gates shut, on the combined layout): from every reachable approach to a
  *  gate and from every legal start or resume point there is a traversable route to its court's counted floor, and a
  *  retreat route back, that crosses no bar; galleries or roofs that fall inside a floor band, and spawn bodies
@@ -777,8 +815,45 @@ export interface BarredGate {
    *  the save too, and the lift's event names him. At a load the gate is open exactly when no keeper lives:
    *  `RunSave.opened` is not read for it. */
   keepers?: true;
+  /** Of `groups`, ONLY these authored spawn ids count (and are marked): a keeper may then stand with men of his own group, who
+   *  follow him and need not fall. Every id must be a counted spawn of one of `groups`. Absent = everyone in `groups`. An
+   *  empty list is a level fault: the gate waits for nobody, is reported, and stays shut. */
+  only?: number[];
+  /** The court's name as it reads after "in" on the HUD's line ("the garden"): short, plain English. Absent = the line names no
+   *  court. Not used with `keepers`. */
+  courtName?: string;
   /** Seconds the bar takes to lift (drawing only). Absent = 1.2 s. */
   liftTime?: number;
+  /** A WAY IN THAT SHUTS BEHIND HIM (the user, for the walled village: "When you enter, the gate can close behind you and you
+   *  have to clear the village before the second gate lifts"). Absent = the rule above: solid from load. Present: this gate
+   *  starts OPEN, and the box is where the player must be for it to shut: closed, its XZ inside `court`'s, from ≈ 8 m in
+   *  (nearer, the bars can turn solid between him and his camera).
+   *  IT SHUTS when the player is alive with his feet on the ground inside the box, the court has a counted member left, none
+   *  of them is outside its XZ footprint, and no body, his or an enemy's (a dead one that still lies there too), overlaps a bar (`barredGateShut` 'shutting',
+   *  not solid yet). `shutTime` later the same is asked again, with the player anywhere over the court, in the air too: if it
+   *  holds the bars turn solid ('shut'), else it swings open again ('open') and waits. With nobody counted any more it swings
+   *  open at once. It never turns solid on a body, and it alerts nobody.
+   *  IT OPENS AGAIN ('open') once he has stood on the ground outside the court for 1 s without a break (over the wall,
+   *  knocked or put back out: never shut out), and after a death, since he comes back outside (`restored: true`, no swing).
+   *  Walking in shuts it again. The court ends at this gate's inner face: no `bar` of it reaches into `court`'s XZ.
+   *  IT LIFTS for good by the same rule and on the same step as every gate of its court. Lifted while it stands open, it
+   *  simply never shuts (`barredGate` with `restored: true`: already open, no effect).
+   *  MEMBERS OUTSIDE: they can come out through it to meet him. Whoever is alive and can walk back into the court, through
+   *  this gate or any other that is not barred, holds every gate of the court and keeps this one from shutting, however far
+   *  away he is and however long he takes: luring them out and slipping back in wins nothing. Only one with no way back is let
+   *  go, after 30 s with the player inside (90 s at most if he fights on), and then no longer keeps it waiting.
+   *  Only a lift is saved (`RunSave.opened`): a gate that is not in it loads open, so no load finds him behind shut bars.
+   *  After a death it is never in `worldReset.shut`.
+   *  Give the way out, an ordinary gate, the same `court` and `groups`, and the level a resume shrine outside with no member
+   *  near it. Never together with `keepers`.
+   *  VALIDATION: with both gates shut this court has no way out, by design; it rests on the lift rule and the watchdog. */
+  shutsBehind?: Box3;
+  /** Seconds a `shutsBehind` gate takes to shut. Absent = 0.9 s. */
+  shutTime?: number;
+  /** A COURT THAT MAY BE CLEARED QUIETLY (the Mechanics Lead). Absent = the palace's watchdog. True: the 90 s without progress
+   *  run only while a counted member is aware of the player or he is not sneaking; and whatever he does, the court is
+   *  alerted after 240 s without a kill. What follows an alert is the same. Set it on every gate of the court (the level check asks). */
+  quiet?: boolean;
   /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
    *  'portcullis'. */
   look?: 'portcullis' | 'doors' | 'drawbridge' | 'barricade';
@@ -891,11 +966,11 @@ export interface Checkpoint {
   leg?: LegId;
   /** A RESUME POINT (a village shrine, or the shrine at an arena's approach): once the player has reached it (alive, on
    *  the ground, not in a boss fight, and either inside one of its `activateZones`, or within 4 m horizontally, less than
-   *  2 m above or below it, with no barrier between them: never through a wall, a shut gate, a floor or a cliff. It looks
-   *  along several lanes at two heights, so a single tree, a low prop or a rise in the ground does not hide it; levels keep
-   *  anything wider clear of the shrine's reach. `shrineInReach` in src/game/resume.ts is the test, and the level check in
-   *  shrineBarriers.ts holds every shipped level to it), a death or a page reload resumes the run here, with the timer still
-   *  running and deaths counted.
+   *  2 m above or below it, with at least one continuous lane between him and the shrine clear. It looks along several
+   *  lanes at two heights, so a single tree, a low prop or a rise in the ground does not hide it; levels keep anything wider
+   *  clear of the shrine's reach. `shrineInReach` in src/game/resume.ts is the test. Keeping a shrine apart from the far side
+   *  of walls, gates, floors and cliffs is the job of the level check in shrineBarriers.ts, which holds every shipped level
+   *  to it), a death or a page reload resumes the run here, with the timer still running and deaths counted.
    *  THE FIRST TIME IN A RUN that he reaches a shrine it heals him to full (`heal`, source 'shrine'); never again at the same
    *  one, through deaths and reloads (`RunSave.shrines` remembers it).
    *  Plain checkpoints (absent / false) are hazard-return and debug anchors only.
@@ -1008,6 +1083,8 @@ export interface Level {
    *  pip; only if HP increased is the pickup spent and `pickup` emitted (once). At full HP it stays available, nothing is
    *  emitted. Absent = none. */
   pickups?: Pickup[];
+  /** The hidden finds (`Find`). Absent = none. */
+  finds?: Find[];
   /** Optional named debug starts (src/game/debugStart.ts; `?at=<id>` or the backquote menu in dev builds), e.g. the start
    *  of each leg or a platforming line. `pos` is snapped to the ground (its y is a hint for stacked floors); `yaw` faces
    *  the way on. The game also derives starts outside / inside every fort and at every checkpoint. Absent = derived only. */
@@ -1024,6 +1101,67 @@ export interface Level {
   crossings?: Crossing[];
   /** Barred gates (see BarredGate): each solid until its court's floor groups are cleared. Absent = none. */
   barredGates?: BarredGate[];
+  /** Battles (see Battle): groups that fight as one, one warning at a time. Absent = none: every group as ever. */
+  battles?: Battle[];
+}
+
+/** A group whose members share one turn: from the start of any member's warning until its hit is over (a spell's or a shot's flight
+ *  included) no other member begins one; then `gap` s; the longest waiter goes next. At most one entry per `groupId`.
+ *  For now only red ninjas may be members. battleProblems (mechanics/shared/battle.ts) says what else is refused. */
+export interface Battle {
+  groupId: number;
+  /** s between the end of one attack and the next warning (0.4 to begin with). */
+  gap: number;
+  /** At most `max` members on foot within `within` m of the player by their own steps; one he walks up to backs away. Absent = no limit. */
+  pressing?: { max: number; within: number };
+  /** ONE FIGHT ON ONE GROUND: inside any of these boxes seen from above (height ignored), edges inside.
+   *  Until it is won, members and red ninjas neither see, hear, follow nor attack him across its edge, and he cannot hit them across it
+   *  (what was in the air or already warned of still lands). Other classes only do not see him across it: they can hit him, and he them.
+   *  Won, it is ordinary ground. Every member's post lies on it. 10 s outside, added up over one attempt, and the battle is
+   *  as it was: every member whole, back and at its post. A member killed in a battle not yet won is never saved as dead.
+   *  While it is neither won nor asleep the ground also takes the place of each member's own leash, unless his spawn has a narrower box of
+   *  its own. Absent = none of this (the turn alone). */
+  ground?: Box3[];
+  /** At most `max` members UP at once; the others wait unseen and come as those fall. A waiting member counts as living. Only a class
+   *  that can wait unseen (the white assassins) is held back. A white assassin with `ambush.unseen` waits so; in a battle with `up` its
+   *  circle does not call it, a free place does. Absent = all at once. */
+  up?: { max: number };
+  /** Who stands by at first: awake, in plain sight at his post, his guard up, starting nothing. He joins when `fallen` of the others are
+   *  down, or when the player attacks him: then he joins at once. Any blow of the player's that reaches him counts as an attack, also one
+   *  meant for somebody else: a shuriken, fire, the circle. He turns it, takes nothing from it and joins. While he stands by nothing takes
+   *  health from him. He counts as living. Each `id` is a member's; `fallen` is at least 1 and at most the number of the others. Absent = nobody. */
+  standBy?: { id: number; fallen: number }[];
+  /** How it begins. For `quiet` s nothing of theirs starts, not even an answer to a blow. The first turn is `first`'s (a member's id;
+   *  absent = anyone's). Until `alone` s after the beginning at most one of them is within 6 m of him, and only one in his view begins
+   *  anything. `mourning`: until it begins its members stand as mourners (CharacterView.mourning). Absent = like any fight. */
+  opening?: { quiet: number; first?: number; alone: number; mourning?: true };
+  /** Wisps of a battle: one rises as it begins, one from `from` (a point on the ground) after each member's fall, two at a time at
+   *  most. Never a kill. The battle is won when the last member AND the last wisp are gone. Needs `ground`. Absent = none. */
+  wisps?: { from: Vec3 };
+  /** The well of a battle for a heart: its spot on the ground. Locked from the start, for everyone to see; open once the battle is won, and
+   *  it stays open until he has drunk: one heart more (never beyond eight) and full hearts, once a run. The save keeps both by `groupId`,
+   *  which is therefore fixed for good. Needs `ground`. Absent = a battle without a reward (the stables' keepers).
+   *  To be drawn it needs a decor 'routeMarker' tagged 'heart-well' on that spot; its solids are tagged 'heart-well' and
+   *  'heart-well-roof', and its body stands over the spot, or he cannot drink through it. */
+  well?: Vec3;
+}
+
+/** A battle as it stands, for the picture and the HUD: the game hands over the list of all of them every frame, right from the first one
+ *  after a load (WorldRenderer.setBattles). */
+export interface BattleView {
+  groupId: number;
+  /** 'waiting': nobody has woken yet, or it has just started over. 'asleep': a boss is in his fight with the player, and it is as at its
+   *  start. 'won' also in a loaded run in which it was won. */
+  state: 'waiting' | 'fighting' | 'won' | 'asleep';
+  /** s outside its ground used up in this attempt, of 10 */
+  outside: number;
+  /** its wisps risen in this attempt, of how many in all. Absent: it has none. */
+  wisps?: { risen: number; of: number };
+  /** Its lid is falling: how far, 0..1. The rule counts it (battles.ts), drawing and light only read it. Absent while `state` is 'won' = it is
+   *  down and he may drink; so it is right from the first frame after a load. */
+  opening?: number;
+  /** Its well has been drunk from in this run: nothing is left in it. The game adds it. (Locked while `state` is not 'won', then open.) */
+  drunk?: true;
 }
 
 export type PathSurface = 'earth' | 'stone' | 'stairs' | 'boards';
@@ -1092,6 +1230,18 @@ export interface Pickup {
   pos: Vec3;
   /** 'pip': restores one health pip (never above max). */
   kind: 'pip';
+}
+
+/** A hidden thing that is his for the rest of the run once he has it: saved at once, kept through deaths, never refilled. */
+export interface Find {
+  /** Fixed for good and unique among all finds of the level (a range of their own, apart from pickups, spawns and shrines): the
+   *  save keeps it. The id of a find that is removed is never used again. */
+  id: number;
+  /** 'shuriken': he carries one more shuriken from then on. */
+  kind: 'shuriken';
+  /** Where it lies: `y` = the surface under it, which may be a beam or a roof high above the ground. A level check wants a
+   *  surface there. */
+  pos: Vec3;
 }
 
 // ---------------------------------------------------------------------------
@@ -1200,6 +1350,9 @@ export interface CharacterView {
   snowAssassin?: boolean;
   /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
   presence?: number;
+  /** A mourner at a battle's grave (Battle.opening.mourning): 1 until the battle begins, evenly down to 0 over its quiet beat. Absent in
+   *  every other fight. */
+  mourning?: number;
   /** PLAYER only: the id of the crossing (`Level.crossings`) whose trail flares now, telling him to press the power. It leads
    *  the window by 0.1 s (Movement's measured lead), because he reacts to it. THE TEST, on every step while he is airborne
    *  from that crossing's `near`: seven independent trials from the same current state, his movement input and camera yaw
@@ -1274,8 +1427,10 @@ export interface CharacterView {
    *  present. Absent = not enraged. */
   enragedT?: number;
   /** The Shogun master's levitated fire cast in progress (the Dragon Empress's power): which pattern ('bolts', her
-   *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting. */
-  castPattern?: 'bolts' | 'line' | 'fan';
+   *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting.
+   *  The sorcerer publishes 'fan' or 'ring', and `castPhase` 'charge' ALL THE TIME between two spells (his staff filling, `castT` 0..1);
+   *  the warning itself is `telegraph`, the last 1.2 s of it. */
+  castPattern?: 'bolts' | 'line' | 'fan' | 'ring';
   castPhase?: 'rise' | 'charge' | 'release' | 'land';
   /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */
   castT?: number;
@@ -1320,6 +1475,10 @@ export interface CharacterView {
    *  cut during its wind-up (the hit volume follows the steel). Neither is an attack. */
   footwork?: 'engage' | 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop' | 'pivot' | 'stepIn';
   footworkT?: number;
+  /** While `telegraph` is set: the `animProgress` (0..1) at which the attack can no longer turn (`telegraphCommitted` becomes true). Absent = unknown. */
+  commitAt?: number;
+  /** A blow this actor has just turned aside with his blade: which side it came from (HIS own left / right, or high), and a count that goes up with every one. Present only while the parry plays; absent once it is over or cut short. */
+  parry?: { side: 'left' | 'right' | 'high'; seq: number };
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
   berserk?: boolean;
@@ -1386,6 +1545,10 @@ export interface CharacterView {
   /** BOSSES. Ink beads still to bleed this fight (each heals the player one pip when his sword lands in an opening
    *  while he is below full health). Draw whatever count is published; absent on bosses that have none yet. */
   inkBeads?: number;
+  /** Seconds until this actor's own fire can hurt again, while its opening holds it back (the Dragon Empress's 1.4 s
+   *  openings). Covers every fire of its: the `fireZone`s it owns and a meteor's burning top. Draw them sunk to embers
+   *  while it is above 0.5, flaring up from 0.5 to 0. Absent = not held. */
+  fireHeldFor?: number;
   /** THE PLAYER. Seconds until the next Phase step is allowed (0.5 s after each step); 0 or absent = ready. */
   phaseLock?: number;
   /** THE PLAYER. Air Phase steps left in this airborne period (2 after leaving the ground); present only while airborne. */
@@ -1461,6 +1624,9 @@ export interface HudView {
   abilities?: AbilityView[];
   /** The current run (the game fills it). Absent = free play (POC pages). */
   run?: RunView;
+  /** Pause menu only: how many secrets of each kind this run has found, and how many the finished journey holds. Never where they
+   *  are. A kind the build does not have yet is left out. Absent = no counters. */
+  secrets?: readonly { kind: 'wellspring' | 'shuriken'; found: number; total: number }[];
   /** The kill streak: kills in hand without taking damage, its tier (0 below 3 kills, 1 at 3, 2 at 6, 3 at 10) and the
    *  best this run. Absent = no reward system. */
   streak?: { count: number; tier: 0 | 1 | 2 | 3; best: number };
@@ -1473,21 +1639,45 @@ export interface HudView {
    *  A BARRED GATE is REACHED once he was alive within 20 m of the shut bar with a clear line from his eyes to it, or touched it.
    *  Latched per gate for the run and saved with it: a death or a reload keeps it, a new run starts without. Present while he is
    *  alive, has reached the gate, the gate is shut and he is in its area: over its `court`'s XZ, or within 30 m of the bar.
+   *  ALSO, for a court without keepers, reached or not and wherever he is: from the step in which one of those the gate waits for
+   *  dies and all who are left are in hiding. For 8 s, or until one of them rises, nobody is left, or, if he was outside the court
+   *  when it began, he comes over it; it carries no mark, any other line that is due goes before it, and the gate does not count as reached by it.
    *  THE LINE, by `says`: absent = its gatekeepers (`BarredGate.keepers`): "Defeat the gatekeeper" when `total` is 1, else "Defeat
    *  the gatekeepers: `fallen` of `total`"; 'all' = a court without keepers: "Defeat all enemies to open the gate: `left` left",
-   *  `left` being exactly those the gate waits for in this step; 'boss' = an undefeated mini-boss's `Fort.seal`, with `name` as it
-   *  reads after "Defeat" ("the Bandit King"): only within 8 m of the seal, in sight of it or touching it, never while a boss is
-   *  engaged, and not remembered.
+   *  with `court` (`BarredGate.courtName`) "Defeat all enemies to open the gate: `left` left in `court`", `left` being exactly
+   *  those the gate waits for in this step; 'boss' = an undefeated mini-boss's `Fort.seal`, with `name` as it reads after "Defeat"
+   *  ("the Bandit King"): only within 8 m of the seal, in sight of it or touching it, never while a boss is engaged, and not
+   *  remembered.
    *  THE MARKS: one over each of `living`, also through walls and trees; an arrow at the screen's edge for one out of view.
    *  Keepers: all who live. 'boss': none. 'all': only the last one, so that nobody has to search the court for him: at once if
-   *  he is in plain sight; one who still lies in hiding keeps his ambush until he has been the only one left for 10 s (counted
-   *  afresh once anybody else counts again); never one without a body. `left` is never 0 while the gate is shut.
+   *  he is in plain sight; never one without a body. Also each one in plain sight who holds it from OUTSIDE ITS COURT: from the
+   *  moment he is out there with the player over the court until he falls, hides or is back in it, wherever the player goes
+   *  meanwhile. While there is such a mark the line stays as well, unless another gate's is due.
+   *  NONE ON ONE IN HIDING, wherever he is, but the last one, once the player has been over the court for 10 s without leaving it
+   *  while he was that (10 s in a row: a living enemy within 30 m of him on alert starts them again); then until he is out of hiding
+   *  or holds the gate no longer, outside the court like any other out there. In the court this mark brings the line with it, at a gate he has
+   *  not reached too. `left` is never 0 while the gate is shut.
    *  `open`: for 3 s after a live lift that happens while this is present, `living` is empty and the line says that the gate
-   *  is open. A lift restored at a load shows nothing. Absent or null = draw nothing. */
+   *  is open. A lift restored at a load shows nothing. Absent or null = draw nothing.
+   *  A WELL (`Battle.well`): only while he stands within 3 m of it with a clear line to it, and not once it is drunk; `gateId` is the
+   *  battle's `groupId`, `living` is empty, `open` false. 'well' = locked: "Defeat its guardians to open the well: `left` left", `left` =
+   *  the members still to fall, those who wait unseen included; once they have all fallen, its wisps still to fall; 'wellShut' = a boss
+   *  fights him, so its battle is asleep: "The well is shut while `name` hunts you" ("the Bandit King"); 'wellWaits' = a member is gone
+   *  from the game without having fallen, so the battle cannot be fought now: "The well stays shut until its last guard returns";
+   *  'wellOpen': "Hold V to drink", `drinking` 0..1 = how far he has drunk, 0 while he does not; 'wellHunted' in its place for as long as
+   *  he may not: "You cannot drink while an enemy hunts you". He cannot drink while a living enemy within 30 m of him is alert. The
+   *  nearest of gate, seal and well speaks. */
   keepers?: {
-    /** BarredGate.id; for 'boss' minus the fort's id. */
+    /** BarredGate.id; for 'boss' minus the fort's id; for a well its battle's groupId. */
     gateId: number;
-    says?: { kind: 'all'; left: number } | { kind: 'boss'; name: string };
+    says?:
+      | { kind: 'all'; left: number; court?: string }
+      | { kind: 'boss'; name: string }
+      | { kind: 'well'; left: number }
+      | { kind: 'wellShut'; name: string }
+      | { kind: 'wellOpen'; drinking: number }
+      | { kind: 'wellHunted' }
+      | { kind: 'wellWaits' };
     /** All its keepers (or members), those who fell before a reload included. */
     total: number;
     /** Those with no HP left, gone from the sim or released: up by one in the step one falls. */
@@ -1650,6 +1840,9 @@ export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySl
 export type SurfaceKind = SolidMaterial | 'terrain' | 'grass' | 'water';
 
 export interface GameEvents {
+  /** A sword attack begins on an enemy outside the picture, or more than 90° off his look, measured from the player
+   *  (auto-target): the camera may swing toward him. */
+  attackTurn: { targetId: number; pos: Vec3 };
   /** Sword swipe started. The arc lies in the plane through `pos` with normal `planeNormal` (flat swipe: up).
    *  `dir` is the arc's BISECTOR (unit, the centre of the swept wedge); `arc` is the total swept angle (radians);
    *  `radius` its reach. Sweep sense: even comboIndex sweeps right-handed about planeNormal, odd sweeps back. */
@@ -1736,11 +1929,19 @@ export interface GameEvents {
    *  on the retirement tick, after any damage checks and application on that tick, including if stopped early.
    *  Never cancel a lit lane. Light only on `groundTellLit` and draw it lit through the frame carrying
    *  `groundTellEnd`, then drop it. Gameplay never reads the tell.
-   *  FIRE FOOTPRINTS (fireLine / fireRing / meteor only): test the centre of the feet against the published XZ hurt
+   *  'fireDisc' is a spot that WILL burn: the landing point of a thrown fire (a caster's fire bolts). Publish it on the
+   *  tick its point is fixed, at the latest on the tick of the throw, one per bolt: `a` = the centre of the burning
+   *  ground on its floor, `radius` = exactly the radius it will burn with, `dangerStart` = `duration` = seconds from cast
+   *  to the scheduled landing, `startTime`, a `tellId` of its own and `litEvent: true`; `hurtHeight` and `reach` (as for
+   *  'fireRing') only where the burning ground itself has them. On the tick the ground there is lit, emit
+   *  `groundTellLit`, then `fireZone`, then `groundTellEnd`: from there on the burning patch is drawn, not the tell. If
+   *  it will not burn there (the bolt cut, the cast called off, the fire refused as it lands), emit only
+   *  `groundTellCancel`. Thrown fire burns nowhere it was not announced. The tell itself never hurts.
+   *  FIRE FOOTPRINTS (fireLine / fireRing / fireDisc / meteor only): test the centre of the feet against the published XZ hurt
    *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
    *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
    *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane' | 'fireDisc'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
@@ -1810,7 +2011,8 @@ export interface GameEvents {
     litEvent?: boolean };
   /** The announced tell `tellId` of `ownerId` (published with `litEvent: true`) is LIT on this tick: its danger starts
    *  now. Emitted once, before any damage from it, and never for a tell that is cancelled (see `groundTell.litEvent`). */
-  groundTellLit: { ownerId: number; tellId: number };
+  /** `a`, `b`: a fire line's ends as it really lights, if it was clipped again on that tick (a wall that shut during its warning). Absent: as announced. */
+  groundTellLit: { ownerId: number; tellId: number; a?: Vec3; b?: Vec3 };
   /** The announced tell `tellId` of `ownerId` (`litEvent: true`) can no longer hurt. Emit exactly once after
    *  `groundTellLit`, never for a cancelled tell. Emit on the step that retires the tell, after any damage
    *  checks and damage application for it on that step, even if it hit no target. Renderers must keep
@@ -1910,7 +2112,8 @@ export interface GameEvents {
    *  interval.
    *  For HUD/VFX only; gameplay does not read this event. */
   huntTruce: { huntId: number; state: 'broken' | 'restored'; until?: number };
-  /** A live lift emits once per gate per run, after a normal or watchdog lift as defined by `BarredGate`. Each
+  /** A live lift emits once per gate (again only after a `worldReset` that shut it), after a normal or watchdog lift as
+   *  defined by `BarredGate`. Each
    *  resume emits one `restored: true` snapshot per gate opened at that load, whether from a saved lift or an empty
    *  restored court. Both are emitted after collision is removed, with `pos` at the centre of the union of the bar
    *  boxes. On a live lift, the world renderer lifts the bar over `liftIn` s and VFX plays its ink-dust burst along
@@ -1918,6 +2121,14 @@ export interface GameEvents {
    *  audio.) `released`: the living keepers (spawn ids) a keepers' gate had to let go (`BarredGate.keepers`); it never
    *  happens on a sound level, and is there for tests. Absent = none. */
   barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean; released?: number[] };
+  /** A gate that shuts behind the player (`BarredGate.shutsBehind`) moves. 'shutting': draw it closing over `shutIn` s, not
+   *  solid yet; 'shut': solid now; 'open': not solid. It eases back from an aborted swing (a doorway that filled, a member or
+   *  the player gone out, nobody left to fight) or from shut (he was shut out), or, with `restored: true`, stands open at once
+   *  because he died and comes back: one per way in that has not lifted, after `worldReset`, however it
+   *  stood before (it may have been drawn lifted). Its lift is `barredGate`, as
+   *  for every gate; one that stood open, or was still swinging, then has `restored: true`: draw it open at once.
+   *  No event on a load: a gate not in the save's `opened` stands open. */
+  barredGateShut: { gateId: number; pos: Vec3; state: 'shutting' | 'shut' | 'open'; shutIn?: number; restored?: boolean };
   /** The full heal at a barred gate's threshold (`BarredGate.heal`), emitted once after HP increases: `amount` = the whole
    *  pips actually restored (≥ 1); `pos` = the heal box's XZ centre at its walkable floor, not its lower face. VFX, audio and
    *  the HUD play the threshold's heal from this event alone, never from `barredGate` or a restored snapshot. No companion
@@ -1952,6 +2163,13 @@ export interface GameEvents {
    *  `lacksPower`: only on a visible hint, when he has not won the power (a practice start): the line says whose it is. */
   hint: { id: number; stage: 0 | 1 | 2; lacksPower?: true; firstFall?: true };
   checkpoint: { id: number; pos: Vec3 };
+  /** After a death the world went back to the last save point (a shrine reached, a mini-boss's exit; before the first, the start
+   *  of the run): every enemy of before has left the simulation, and those that point had alive are spawned right after this
+   *  event, before the player wakes. `shut`: barred gates that closed again (their solids are back; never a
+   *  `shutsBehind` gate, which stands open again: `barredGateShut`); `refilled`: pickups that are
+   *  back in place. Emitted once per resume after a death, before `playerRespawn`, also with both lists empty. Never at a load:
+   *  that level is built from the same snapshot. */
+  worldReset: { shut: number[]; refilled: number[] };
   /** The player (re)enters the world: game start, checkpoint respawn. VFX draws the ink-swipe entrance at `pos`;
    *  the player's CharacterView.presence ramps 0 → 1 over `duration` s (input locked meanwhile). */
   playerSpawn: { pos: Vec3; yaw: number; reason: 'start' | 'respawn'; duration: number };
@@ -1971,7 +2189,17 @@ export interface GameEvents {
   /** The player executed a finishable enemy (emitted only when the receiver accepted the execution). */
   finisher: { attackerId: number; targetId: number; pos: Vec3 };
   /** The player's health rose by `amount` whole pips (never emitted when nothing was healed). */
-  heal: { amount: number; source: 'finisher' | 'boss' | 'assassination' | 'shrine' };
+  heal: { amount: number; source: 'finisher' | 'boss' | 'assassination' | 'shrine' | 'well' };
+  /** A battle for a heart is won and its well (`Battle.well`) begins to open (`BattleView.opening`). Once per battle and run, in the
+   *  step it is won: saved in that step. Live only, never at a load. */
+  wellOpened: { groupId: number; pos: Vec3 };
+  /** A battle for a heart starts over while the player lives: everyone in it stands at his post again, whole, in this step. One look for
+   *  every reason (10 s off its ground, a boss's fight begun anywhere, a member gone from the game). Not after his death (`worldReset`),
+   *  never at a load, and only once while a member stays missing. `posts`: where they stand. */
+  battleReset: { groupId: number; posts: Vec3[] };
+  /** He has drunk: one heart more (`maxHealthUp` comes first; at eight hearts with `gained: false`) and full hearts (`heal` with source
+   *  'well', if any were missing). Once per well and run: saved in the same step, it never comes back. Live only. */
+  wellDrunk: { groupId: number; pos: Vec3; maxHp: number };
   /** A kill's ink spill: the seconds of recharge actually granted to each ability, at the streak tier before the kill. */
   inkSpill: { pos: Vec3; tier: 0 | 1 | 2 | 3; fire: number; phase: number; berserk: number };
   /** The kill streak changed (count 0 / tier 0 after it ended). */
@@ -1990,9 +2218,19 @@ export interface GameEvents {
    *  is passed (`gained: true`: the player mechanics raise their max to `maxHp` and fill the new pip; the HUD shows the
    *  new pip and its message), and once after every (re)spawn, resume or restore with the current values
    *  (`gained: false`: the max is set, nothing is healed, no message). `nextAt`: the kill count of the next pip, null at
-   *  the maximum. `prevAt`: the kill count of the last pip earned, 0 before the first (the HUD's stroke fills from it to
-   *  `nextAt`). */
-  maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; prevAt: number; gained: boolean };
+   *  the maximum or when kills give none. `prevAt`: the kill count of the last pip earned, 0 before the first (the HUD's stroke fills
+   *  from it to `nextAt`).
+   *  `source`: where a gained heart comes from; absent = from kills. The HUD shows its line about fallen foes only for those. */
+  maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; prevAt: number; gained: boolean; source?: 'boss' | 'well' };
+  /** He took a hidden find (`Level.finds`): alive, by touching it, whatever his HP. Once per find and run: it is saved in the
+   *  same step, never comes back after a death, and a loaded level no longer holds it. For its drawing and the burst. */
+  findTaken: { id: number; kind: Find['kind']; pos: Vec3 };
+  /** How many shurikens he can carry. The GAME counts the finds. It emits this in the step he takes one (`gained: true`: the
+   *  maximum rises and the new shuriken is in his hand, the others he had thrown are not; the HUD shows the new star and says
+   *  "One more shuriken"), and once after every (re)spawn, resume or restore with the current value (`gained: false`: the
+   *  maximum is set and his hand is full, no message). At the ceiling (`COMBAT.shurikenCeiling`) a find sends `gained: false`: his
+   *  hand is filled, the maximum stays. `HudView.shurikenMax` follows it. */
+  maxShurikenUp: { shurikenMax: number; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
     /** As in FireZoneView: scheduled activation in seconds after this event (the warning is included in `duration`),
@@ -2173,6 +2411,8 @@ export interface WorldRenderer {
    *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */
   weatherCover?(): readonly Box3[];
   dispose(): void;
+  /** The battles as they stand, every frame before it is drawn (the Mourners' candles). */
+  setBattles?(list: readonly BattleView[]): void;
 }
 
 /**
@@ -2223,6 +2463,8 @@ export interface VfxSystem {
   setGroundSampler?(sample: GroundSampler): void;
   /** Optional: the level, for weather such as falling snow (`Backdrop.snow` via `snowAt`). Called once after init. */
   setLevel?(level: Pick<Level, 'backdrop'>): void;
+  /** Optional: the battles as they stand, every frame before it is drawn, right from the first one after a load (the lights of their wells). */
+  setBattles?(list: readonly BattleView[]): void;
   /** Optional: the live physics (closed gates and other dynamic solids included), so area effects draw only where
    *  their damage query can reach (line of sight). The game calls it once after `setLevel`. */
   setPhysics?(physics: PhysicsWorld): void;

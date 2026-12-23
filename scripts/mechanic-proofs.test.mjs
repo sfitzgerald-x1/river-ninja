@@ -1,0 +1,371 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, requiredWatches, worldGeometry } from './mechanic-proofs.mjs';
+import { summarizeShards, writeReport } from './slow-report.mjs';
+import { loadManifest, makePrPlan } from './test-suites.mjs';
+
+const roster = loadManifest();
+const tests = (plan) => plan.required.map(({ test }) => test);
+
+test('every independent save and gate requirement selects its own critical proof', () => {
+  for (const [path, proofs] of Object.entries(requiredWatches)) {
+    const selected = tests(makePrPlan(roster, [path]));
+    for (const proof of proofs) assert.ok(selected.includes(proof), `${path}: ${proof}`);
+  }
+  const unrelated = makePrPlan(roster, ['src/game/menuWiring.ts']);
+  assert.deepEqual(unrelated.jobs, []);
+  assert.deepEqual(unrelated.sentinels, []);
+});
+
+test('a missing or wrong gate proof fails even when another gate proof and the movement sentinel run', () => {
+  const trigger = 'src/core/gates.ts';
+  const target = 'src/mechanics/player/doorline.battery.test.ts';
+  const others = roster.filter(({ test }) => test !== target);
+  for (const broken of [others, [...others, { ...roster.find(({ test }) => test === target), guards: ['src/core/barredGates.ts'] }],
+    roster.map((row) => row.test === target ? { ...row, tier: 'nightly' } : row)]) {
+    assert.throws(() => makePrPlan(broken, [trigger]), { message: `${trigger} requires its own critical proof ${target} with an exact watch` });
+  }
+});
+
+test('the sakura maze case uses only the world sentinel by folder, save and motion remain independent', () => {
+  const source = 'src/world/journey/sakuraMaze.ts';
+  const plan = makePrPlan(roster, [source]);
+  assert.deepEqual(plan.sentinels, ['world-geometry']);
+  assert.deepEqual(plan.jobs, []);
+  assert.equal(worldGeometry('src/world/journey/sakuraMaze.test.ts'), false);
+  assert.equal(worldGeometry('src/world/journey/sakuraMaze.md'), false);
+  for (const name of ['player', 'motor', 'jumpkit', 'kickkit', 'slidekit']) {
+    assert.deepEqual(makePrPlan(roster, [`src/mechanics/player/${name}.ts`]).sentinels, ['movement']);
+  }
+  for (const source of ['src/core/gates.ts', 'src/core/physics.ts', 'src/mechanics/shared/kinematics.ts']) {
+    assert.deepEqual(makePrPlan(roster, [source]).sentinels, ['movement']);
+  }
+  assert.deepEqual(makePrPlan(roster, [source, 'src/core/gates.ts']).sentinels, ['movement', 'world-geometry']);
+});
+
+test('shared movement dependencies trigger the short set, but type-only contract changes do not', () => {
+  for (const source of ['src/mechanics/shared/tuning.ts', 'src/core/terrain.ts', 'src/mechanics/player/enclosure.ts',
+    'src/mechanics/combat/abilities.ts', 'src/mechanics/combat/playerCombat.ts']) {
+    assert.deepEqual(makePrPlan(roster, [source]).sentinels, ['movement']);
+  }
+  const before = 'export interface Pose { x: number }; export const gravity: number = 32;';
+  const after = 'export interface Pose { x: number; y: number }; export const gravity: 32 = 32;';
+  assert.equal(contractRuntimeChanged(before, after), false);
+  assert.deepEqual(makePrPlan(roster, [contractPath], { runtimeContract: false }).sentinels, []);
+  assert.equal(contractRuntimeChanged(before, after.replace('32 = 32', '34 = 34')), true);
+  assert.deepEqual(makePrPlan(roster, [contractPath]).sentinels, ['movement']);
+});
+
+test('a sim-only change cannot pass without the short movement and door proofs', () => {
+  for (const name of ['sim', 'loop', 'events']) {
+    const plan = makePrPlan(roster, [`src/core/${name}.ts`]);
+    assert.deepEqual(plan.sentinels, ['movement'], name);
+    assert.deepEqual(plan.jobs, [], `${name}: use the short set, not full slow jobs`);
+  }
+});
+
+test('growth-only changes run the short no-sprint proof but not the full dense-growth file', () => {
+  const growth = 'src/mechanics/shared/growth.ts';
+  const file = 'src/mechanics/player/denseGrowth.test.ts';
+  const plan = makePrPlan(roster, [growth]);
+  assert.deepEqual(plan.sentinels, ['movement']);
+  assert.ok(plan.partial.includes(file));
+  assert.ok(!tests(plan).includes(file));
+  const { sentinels } = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.deepEqual(sentinels.movement[file]?.required, [
+    'dense growth slows him > a sprint never starts in it: from a stand, the sprint keys give the run allowed at that depth, no more',
+  ]);
+});
+
+test('changing the live player factory selects the movement sentinel', () => {
+  assert.deepEqual(makePrPlan(roster, ['src/mechanics/player/index.ts']).sentinels, ['movement']);
+});
+
+test('new TypeScript under player fixtures still needs classification', () => {
+  const path = 'src/mechanics/player/fixtures/standing.ts';
+  assert.throws(() => makePrPlan(roster, [path]), {
+    message: `${path}: In \`scripts/mechanic-proofs.mjs\`, add this file to \`movement\`, or to \`playerModelOrTestKit\` if it cannot affect live movement.`,
+  });
+});
+
+test('an unclassified player source fails selection, but declared models, tests and fixtures do not trigger movement', () => {
+  for (const path of ['src/mechanics/player/standing.ts', 'src/mechanics/player/runtime/newClock.ts']) {
+    assert.throws(() => makePrPlan(roster, [path]), { message: `${path}: In \`scripts/mechanic-proofs.mjs\`, add this file to \`movement\`, or to \`playerModelOrTestKit\` if it cannot affect live movement.` });
+  }
+  const plan = makePrPlan(roster, ['src/mechanics/player/reach.ts', 'src/mechanics/player/testkit.ts',
+    'src/mechanics/player/player.test.ts', 'src/mechanics/player/debug.spec.ts', 'src/mechanics/player/fixtures/valleyCliffBand.ts']);
+  assert.deepEqual(plan.sentinels, []);
+});
+
+test('every shrine sight source independently selects the full palace shrine-rest proof', () => {
+  for (const source of ['src/mechanics/archer/archer.ts', 'src/mechanics/heavy/heavy.ts', 'src/mechanics/shared/perception.ts']) {
+    assert.ok(tests(makePrPlan(roster, [source])).includes('src/world/journey/palace/shrineRest.test.ts'), source);
+  }
+});
+
+test('fire-wall also watches live VFX wiring, boss casts and fire tuning without selecting the courts proof', () => {
+  const file = 'src/poc/vfx/fireWall.test.ts';
+  const courts = roster.find(({ test }) => test === 'src/poc/vfx/courts.test.ts');
+  const walls = roster.find(({ test }) => test === file);
+  assert.equal(walls.tier, 'pr');
+  assert.equal(walls.mechanic, 'fire-flames');
+  const livePaths = ['src/render/vfx/index.ts', 'src/mechanics/empress/empress.ts', 'src/mechanics/boss/master/master.ts',
+    'src/mechanics/shared/tuning.ts']; // The Empress's ring and line dimensions are shared tuning.
+  assert.deepEqual(walls.guards.toSorted(), [...courts.guards, ...livePaths].toSorted());
+  for (const source of livePaths) {
+    const required = tests(makePrPlan(roster, [source]));
+    assert.ok(required.includes(file), source);
+    assert.ok(!required.includes(courts.test), source);
+  }
+  for (const source of [file, ...courts.guards]) {
+    assert.ok(tests(makePrPlan(roster, [source])).includes(file), source);
+  }
+  assert.ok(makePrPlan(roster, ['src/game/menuWiring.ts']).notSelected.includes(file));
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.equal(fileCasePolicies(contract)[file].required.length, 9);
+});
+
+test('edits to the case policy and to a sentinel test force the corresponding real short proofs', () => {
+  assert.deepEqual(makePrPlan(roster, ['scripts/proof-cases.json']).sentinels, ['movement', 'world-geometry']);
+  const caseFile = 'src/world/ascent/reachTable.test.ts';
+  const plan = makePrPlan(roster, [caseFile]);
+  assert.deepEqual(plan.sentinels, ['movement']);
+  assert.ok(plan.partial.includes(caseFile));
+  assert.ok(plan.notSelected.includes('src/world/journey/palace/fullWalk.test.ts'));
+});
+
+test('the short sets retain the four boss proofs and the palace gates', () => {
+  const { sentinels } = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  for (const [file, proof] of [
+    ['src/poc/world/kingSeal.movement.test.ts', /cannot cross its closed seal/],
+    ['src/mechanics/player/doorline.battery.test.ts', /Empress W wall.*sealed/],
+    ['src/poc/world/sealJumps.test.ts', /seed 1.*neither on the line nor beyond it/],
+    ['src/world/ascent/arena4.test.ts', /shut doors.*never outside the hall/],
+    ['src/world/journey/palace/gatePress.test.ts', /gate 1:.*none beyond it/],
+  ]) assert.ok(sentinels.movement[file]?.required.some((name) => proof.test(name)), file);
+  assert.ok(sentinels['world-geometry']['src/world/journey/palace/gates.test.ts']?.required.length >= 2);
+});
+
+test('new and promoted required rows run on the roster-only PR that makes them required', () => {
+  const file = 'src/poc/vfx/fireWall.test.ts';
+  const walls = roster.find(({ test }) => test === file);
+  const changed = ['scripts/slow-tests.tsv'];
+  for (const previous of [[], [{ ...walls, tier: 'nightly' }]]) {
+    const plan = makePrPlan([walls], changed, { previous });
+    assert.deepEqual(tests(plan), [file]);
+    assert.deepEqual(plan.shards.flatMap(({ tests }) => tests), [file]);
+    assert.ok(!plan.notSelected.includes(file));
+  }
+  const long = makePrPlan([{ ...walls, tier: 'pr-long' }], changed, { previous: [] });
+  assert.deepEqual(long.long.map(({ test }) => test), [file]);
+  assert.deepEqual(tests(makePrPlan([{ ...walls, tier: 'nightly' }], changed, { previous: [] })), []);
+  assert.deepEqual(tests(makePrPlan([walls], changed, { previous: [walls] })), []);
+});
+
+test('a watch change or demotion exercises the old critical proof on this PR; deletion fails by name', () => {
+  const original = roster.find(({ test }) => test === 'src/world/roninLedge.test.ts');
+  const other = roster.filter(({ test }) => test !== original.test);
+  const opts = { previous: roster };
+  assert.throws(() => makePrPlan(other, [], opts), /required proof src\/world\/roninLedge\.test\.ts was removed/);
+  for (const changed of [[], ['scripts/slow-tests.tsv'], ['src/world/journey/bossExits.ts']]) {
+    const fewer = { ...original, tier: 'nightly', guards: original.guards.filter((path) => path !== 'src/world/journey/bossExits.ts') };
+    assert.deepEqual(makePrPlan([...other, fewer], changed, opts).long.map(({ test }) => test), [original.test]);
+    assert.deepEqual(makePrPlan([...other, { ...fewer, tier: 'pr-long' }], changed, opts).long.map(({ test }) => test), [original.test]);
+  }
+});
+
+test('#513 names farBank as optional rather than assigning it to a required job', () => {
+  const farBank = 'src/world/journey/farBank.test.ts';
+  const plan = makePrPlan(roster, ['src/world/journey/farBank.ts', farBank]);
+  assert.ok(plan.optional.some(({ test }) => test === farBank));
+  assert.ok(!plan.shards.some(({ tests }) => tests.includes(farBank)));
+  assert.ok(plan.sentinels.includes('world-geometry'));
+});
+
+test('the real closing shell names optional omissions but never accepts a cancelled or missing required set', (t) => {
+  const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const check = workflow.match(/\n  check:\n[\s\S]+?\n        run: \|\n([\s\S]+?)\n  waiting-ready:/)?.[1];
+  assert.ok(check, 'locate the actual required-check shell body');
+  const dir = mkdtempSync(join(tmpdir(), 'closing-proof-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const proof = 'src/world/journey/farBank.test.ts';
+  const summary = join(dir, 'summary.md');
+  const head = '1'.repeat(40);
+  const main = '2'.repeat(40);
+  const merge = '3'.repeat(40);
+  const inputs = `PR_CI_INPUTS head=${head} main=${main}`;
+  const run = (extra) => spawnSync('bash', ['-e', '-c', check], { encoding: 'utf8', env: {
+    ...process.env, GITHUB_STEP_SUMMARY: summary, EVENT: 'pull_request', BUILD: 'success', FAST: 'success',
+    SLOW: 'skipped', SENTINEL: 'skipped', PLAN: '[]', SENTINELS: '[]', APPROVED: 'false', OPTIONAL: JSON.stringify([proof]),
+    PIN: 'success', PR_HEAD: head, PR_MAIN: main, PR_MERGE: merge, ...extra,
+  } });
+  const empty = run({});
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.equal(empty.stdout.split('\n').filter((line) => line === inputs).length, 1);
+  assert.equal(readFileSync(summary, 'utf8').split('\n').filter((line) => line === inputs).length, 1);
+  assert.match(readFileSync(summary, 'utf8'), /farBank\.test\.ts/);
+  const badPin = run({ PIN: 'failure', PR_MERGE: '' });
+  assert.equal(badPin.status, 1);
+  assert.ok(badPin.stdout.split('\n').includes(inputs));
+  assert.match(badPin.stdout, /PR merge preparation did not pass/);
+  const unknown = run({ PIN: 'failure', PR_MAIN: '', PR_MERGE: '' });
+  assert.equal(unknown.status, 1);
+  assert.doesNotMatch(unknown.stdout, /PR_CI_INPUTS/);
+  assert.match(unknown.stdout, /ended before both the PR head and main commits were known/);
+  assert.equal(run({ EVENT: 'push', PIN: 'skipped', PR_HEAD: '', PR_MAIN: '', PR_MERGE: '' }).status, 0);
+  const required = run({ SENTINELS: '["world-geometry"]', SENTINEL: 'cancelled' });
+  assert.equal(required.status, 1);
+  assert.match(required.stdout, /expected success, got cancelled/);
+  const slow = run({ PLAN: '[{"shard":1}]' });
+  assert.equal(slow.status, 1);
+  assert.match(slow.stdout, /waiting for `ready`/);
+  assert.equal(run({ PLAN: '[{"shard":1}]', APPROVED: 'true', SLOW: 'cancelled' }).status, 1);
+  assert.equal(run({ PLAN: '[{"shard":1}]', APPROVED: 'true', SLOW: 'success' }).status, 0);
+  const asPartial = run({ SENTINELS: '["movement"]', SENTINEL: 'success', PARTIAL: '["src/world/journey/palace/gatePress.test.ts"]',
+    NOT_SELECTED: '["src/world/journey/palace/fullWalk.test.ts"]' });
+  assert.equal(asPartial.status, 0, asPartial.stderr);
+  assert.match(readFileSync(summary, 'utf8'), /selected cases only[\s\S]+gatePress\.test\.ts[\s\S]+not selected in full[\s\S]+fullWalk\.test\.ts/);
+});
+
+test('full case contracts reject missing, unapproved skips and duplicates, but name new passing cases', () => {
+  const contract = { required: ['normal > keeper'], optional: { 'long > search': 'Extended search' } };
+  const active = { name: 'normal > keeper', state: 'passed' };
+  const skipped = { name: 'long > search', state: 'skipped' };
+  const check = (...cases) => checkCases(cases, contract);
+  assert.deepEqual(check(active, skipped).problems, []);
+  assert.deepEqual(check(skipped).problems, ['required case missing: normal > keeper']);
+  assert.deepEqual(check(active).problems, ['optional case missing: long > search']);
+  assert.deepEqual(check({ ...active, state: 'skipped' }, skipped).problems, ['required case skipped: normal > keeper']);
+  assert.deepEqual(check(active, { ...skipped, state: 'passed' }).problems, []);
+  assert.deepEqual(check(active, skipped, { name: 'new todo', state: 'skipped' }).problems, ['unexpected case skipped: new todo']);
+  assert.deepEqual(check(active, skipped, active).problems, ['duplicate case normal > keeper']);
+  assert.deepEqual(check(active, skipped, { name: 'new proof', state: 'passed' }), { problems: [], unlisted: ['new proof'] });
+  const file = 'src/example.test.ts';
+  const invalid = (name, reason) => fileCasePolicies({ required: { [file]: contract.required }, optional: { [file]: { [name]: reason } } });
+  assert.throws(() => invalid('long > search', ''), /each name needs a reason/);
+  assert.throws(() => invalid(active.name, 'Not allowed in both lists'), /cannot be required/);
+});
+
+test('the policy pins the same-tick save regression and the full palace gate controls', () => {
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  const policy = fileCasePolicies(contract);
+  const rewind = policy['src/game/worldReset.test.ts'].required;
+  assert.ok(rewind.some((name) => name.includes('a boss falls in the very step in which he comes back, and a gate’s lift is due in it')));
+  const gate = policy['src/world/journey/palace/gatePress.test.ts'].required;
+  assert.equal(gate.filter((name) => /> gate \d+:/.test(name)).length, 12);
+  assert.ok(gate.some((name) => name.includes('the control: a bar')));
+});
+
+test('Palace long mode replaces only its seven search placeholders and nightly adds the four Shogun diagnostics', () => {
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  const walk = 'src/world/journey/palace/fullWalk.test.ts';
+  const shogun = 'src/world/journey/palace/shogunFight.test.ts';
+  const baseline = fileCasePolicies(contract);
+  const long = fileCasePolicies(contract, { longSearch: true });
+  const nightly = fileCasePolicies(contract, { shogunDiagnostics: true });
+  assert.equal(Object.keys(baseline[walk].optional).length, 7);
+  assert.equal(Object.keys(baseline[shogun].optional).length, 4);
+  assert.deepEqual(long[walk].required, [...baseline[walk].required, ...contract.longSearch[walk]]);
+  assert.deepEqual(long[shogun], baseline[shogun]);
+  assert.deepEqual(nightly[shogun].required, [...baseline[shogun].required, ...Object.keys(baseline[shogun].optional)]);
+  assert.deepEqual(nightly[walk], baseline[walk]);
+});
+
+test('scheduled verdict attributes failures to mechanic and refuses partial/other-SHA reports', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'slow-verdict-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = 'src/world/gate.test.ts';
+  const input = { inputs: dir, shardCount: 1, long: false, sha: 'right', roster: [{ test: file, mechanic: 'gate' }], jobResult: 'failure' };
+  const path = join(dir, 'slow-shard-1', 'slow.json');
+  const run = { version: 1, sha: 'right', shard: '1/1', files: [{ file }], failures: [{ file, mechanic: 'gate', cases: ['gate holds'] }] };
+  assert.ok(summarizeShards(input).failures.some(({ reason }) => reason.includes('missing result')));
+  writeReport(path, { ...run, sha: 'wrong' });
+  assert.throws(() => summarizeShards(input), /wrong or incomplete report/);
+  writeReport(path, run);
+  assert.deepEqual(summarizeShards(input).failures, [{ suite: 'slow-default', shard: 1, ...run.failures[0] }]);
+  writeReport(path, { ...run, failures: [] });
+  assert.equal(summarizeShards({ ...input, jobResult: 'success' }).failures.length, 0);
+  assert.equal(summarizeShards({ ...input, jobResult: 'success', long: true }).failures[0].suite, 'journey-long');
+  const long = { ...input, jobResult: 'success', long: true, longCases: { [file]: { required: ['gate > search'] } } };
+  const writeLong = (status, newStatus = 'passed') => writeReport(join(dir, 'slow-shard-1', 'long.json'), { success: true, testResults: [{
+    name: `/workspace/${file}`, status: 'passed', assertionResults: [
+      { ancestorTitles: [file, 'gate'], title: 'search', status },
+      { ancestorTitles: [file, 'gate'], title: 'new long check', status: newStatus },
+    ],
+  }] });
+  writeLong('passed');
+  const green = summarizeShards(long);
+  assert.deepEqual(green.failures, []);
+  assert.deepEqual(green.unlistedLongCases[file], ['gate > new long check']);
+  writeLong('passed', 'pending');
+  assert.deepEqual(summarizeShards(long).failures[0].cases, ['unexpected case skipped: gate > new long check']);
+  writeLong('pending');
+  assert.deepEqual(summarizeShards(long).failures[0].cases, ['required case skipped: gate > search']);
+  writeLong('pending', 'pending');
+  assert.equal(summarizeShards({ ...long, longCases: {} }).failures[0].reason, 'no test ran in a selected long file');
+});
+
+test('Nightly admission uses an earlier long green, not a more recent short green, for long attribution', (t) => {
+  const workflow = readFileSync(new URL('../.github/workflows/nightly.yml', import.meta.url), 'utf8');
+  const admission = workflow.match(/\n  admission:\n[\s\S]+?\n        run: \|\n([\s\S]+?)\n  tests:/)?.[1];
+  assert.ok(admission);
+  const dir = mkdtempSync(join(tmpdir(), 'slow-admission-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const longRed = 'a'.repeat(40), shortGreen = 'b'.repeat(40), oldLongGreen = 'c'.repeat(40);
+  const run = (scope, sha) => {
+    const out = join(dir, `outputs-${scope}-${sha}`);
+    const summary = join(dir, `summary-${scope}-${sha}`);
+    const result = spawnSync('bash', ['-c', admission], { encoding: 'utf8', env: {
+      ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}`, LONG: String(scope), GITHUB_REPOSITORY: 'test/repo',
+      GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary, GITHUB_SHA: sha,
+    } });
+    assert.equal(result.status, 0, result.stderr);
+    return readFileSync(out, 'utf8');
+  };
+  const source = (scope, sha, conclusion) => ({ display_title: `slow integration ${scope} ${sha}`, head_sha: sha, conclusion });
+  const list = [source('short', shortGreen, 'success'), source('long', longRed, 'failure'), source('long', oldLongGreen, 'success')];
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify({ workflow_runs: list })}'\n`, { mode: 0o755 });
+  const short = run(false, shortGreen);
+  assert.match(short, /run=false/);
+  assert.match(short, new RegExp(`last-green=${shortGreen}`));
+  assert.match(short, new RegExp(`last-long=\\{"sha":"${longRed}","outcome":"failure"\\}`));
+  assert.match(run(true, shortGreen), new RegExp(`last-green=${oldLongGreen}[\\s\\S]+run=true`));
+});
+
+test('the verdict CLI reports its scope: a short green cannot clear a long-only red', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'slow-verdict-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const sha = 'a'.repeat(40);
+  const roster = Array.from({ length: 4 }, (_, i) => `src/gate-${i + 1}.test.ts`);
+  mkdirSync(join(dir, 'scripts'));
+  writeFileSync(join(dir, 'scripts/slow-tests.tsv'), roster.map((file) => `${file}\t1\t${file}\tpr\tgate`).join('\n'));
+  writeFileSync(join(dir, 'scripts/proof-cases.json'), JSON.stringify({ longSearch: {},
+    required: { 'src/game/worldReset.test.ts': ['same-tick save and gate lift'] } }));
+  for (const [i, file] of roster.entries()) {
+    writeReport(join(dir, `proof-artifacts/slow-shard-${i + 1}/slow.json`), {
+      version: 1, sha, shard: `${i + 1}/4`, files: [{ file }], failures: [],
+    });
+  }
+  const entry = join(dir, 'report.mjs');
+  symlinkSync(fileURLToPath(new URL('./slow-report.mjs', import.meta.url)), entry);
+  const run = (fullLong) => {
+    const result = spawnSync(process.execPath, [entry], { cwd: dir, encoding: 'utf8', env: {
+      ...process.env, SHARD_REPORTS: 'proof-artifacts', FULL_LONG: String(fullLong), GITHUB_SHA: sha,
+      LAST_GREEN: '', JOB_RESULT: 'success', GITHUB_STEP_SUMMARY: '',
+    } });
+    assert.equal(result.status, fullLong ? 1 : 0, result.stdout + result.stderr);
+    const report = JSON.parse(readFileSync(join(dir, 'slow-verdict.json'), 'utf8'));
+    assert.equal(report.sha, sha);
+    assert.equal(report.fullLong, fullLong);
+    assert.equal(report.outcome, fullLong ? 'failure' : 'success');
+    assert.equal(report.unattributedFailure, fullLong);
+    assert.ok(!report.failures.some(({ file }) => file === 'src/game/worldReset.test.ts'), 'Journey long does not owe a second save run');
+  };
+  run(false);
+  run(true);
+});

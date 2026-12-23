@@ -66,9 +66,10 @@ function stands(ph: PhysicsWorld, L: Level, x: number, z: number): number[] {
 
 describe("the palace's shrines", () => {
   for (const seed of SEEDS) {
-    it(`seed ${seed}: ids and order — every built id kept, the four fresh past the last, in route order before the Temple walk shrine`, T, () => {
+    it(`seed ${seed}: ids and order — every built id kept, the four 22 to 25, in route order before the Temple walk shrine`, T, () => {
       const L = journey(seed);
-      const built = L.checkpoints.filter((c) => !NEW.includes(c.name ?? ''));
+      // (the exits, `Checkpoint.bossExit`, have fixed ids of their own: journey/bossExits.ts)
+      const built = L.checkpoints.filter((c) => c.bossExit === undefined && !NEW.includes(c.name ?? ''));
       expect(built.map((c) => c.id)).toEqual(built.map((_, i) => i + 1));
       expect(built.filter((c) => c.shrine).map((c) => [c.id, c.name])).toEqual([[1, 'Sakura shrine'], [3, 'Fort shrine'], [8, 'Hamlet shrine'], [10, 'Spur shrine'], [13, 'Waystation shrine'], [15, 'Gorge shrine'], [18, 'Village shrine'], [21, 'Temple walk shrine']]);
       expect(NEW.map((n) => at(L, n).id)).toEqual([22, 23, 24, 25]);
@@ -178,12 +179,19 @@ describe("the palace's shrines", () => {
       // the later gates by design: the terrace face to the TERRACE, the slot gorge to his court)
       const LEADS: Record<string, string[]> = { SANMON: ['G-SANMON', 'W1-DOOR', 'POSTERN'], 'GARDEN GATE': ['G3'], TERRACE: ['G-H'], FORECOURT: ['G6'] };
       for (const s of PALACE_SHRINES) {
-        const shut = new Set(LEADS[s.key]);
-        const open = new Set(['K0']);
-        for (let grew = true; grew; ) {
-          grew = false;
-          for (const l of G.links) if (l.kind !== 'climb' && !(l.barred && shut.has(l.barred.gate)) && open.has(l.a) !== open.has(l.b)) { open.add(l.a); open.add(l.b); grew = true; }
-        }
+        /** where he can be with these gates shut */
+        const before = (gates: string[]) => {
+          const shut = new Set(gates), open = new Set(['K0']);
+          for (let grew = true; grew; ) {
+            grew = false;
+            for (const l of G.links) if (l.kind !== 'climb' && !(l.barred && shut.has(l.barred.gate)) && open.has(l.a) !== open.has(l.b)) { open.add(l.a); open.add(l.b); grew = true; }
+          }
+          return open;
+        };
+        const open = before(LEADS[s.key]);
+        // (THE CONTROL: W1's door left open, the bowl of steps behind it leads him to the shrine: the plan must know that way, and find it armed from there)
+        const doorOpen = s.key === 'SANMON' ? before(LEADS[s.key].filter((q) => q !== 'W1-DOOR')) : null;
+        let byDoor = 0;
         const c = at(L, s.name), R = SHRINE_RADIUS;
         const boxes = [box3(c.pos.x - R, 0, c.pos.z - R, c.pos.x + R, 0, c.pos.z + R), ...(c.activateZones ?? [])];
         const bad: string[] = [];
@@ -196,13 +204,19 @@ describe("the palace's shrines", () => {
                 if (!near && !(c.activateZones ?? []).some((q) => x >= q.min.x && x <= q.max.x && y >= q.min.y && y <= q.max.y && z >= q.min.z && z <= q.max.z)) continue;
                 cells++;
                 for (const q of G.spaces) {
-                  if (!open.has(q.id) || !(q.parts ?? [q.box]).some((p) => x >= p.min.x && x <= p.max.x && y >= p.min.y && y <= p.max.y && z >= p.min.z && z <= p.max.z)) continue;
-                  bad.push(`${q.id} (${x}, ${y.toFixed(1)}, ${z})`);
+                  if (!(open.has(q.id) || doorOpen?.has(q.id)) || !(q.parts ?? [q.box]).some((p) => x >= p.min.x && x <= p.max.x && y >= p.min.y && y <= p.max.y && z >= p.min.z && z <= p.max.z)) continue;
+                  if (doorOpen?.has(q.id)) byDoor++;
+                  if (open.has(q.id)) bad.push(`${q.id} (${x}, ${y.toFixed(1)}, ${z})`);
                 }
               }
         console.log(`PALACE SHRINES seed ${seed} ${s.key}: ${cells} standing cells arm it; before its gate he can be in ${[...open].join(' ')}; armed from there: ${bad.length}`);
         expect(cells, s.key).toBeGreaterThan(50);
         expect(bad.slice(0, 8), s.key).toEqual([]);
+        if (doorOpen) {
+          console.log(`PALACE SHRINES seed ${seed} control: with W1's door open he can be in ${[...doorOpen].join(' ')}; cells that arm it from there ${byDoor}`);
+          expect([open.has('W1'), doorOpen.has('W1')], "W1 through its door only").toEqual([false, true]);
+          expect(byDoor, "armed through W1's open door").toBeGreaterThan(100);
+        }
       }
       // … nor the TERRACE from the garden, at the foot of the terrace face: he runs up to it and along it without a jump
       const foot = walk(L, [[-21, 888], [-23.5, 888], [-23.5, 891], [-23.5, 883]]);
@@ -335,6 +349,39 @@ describe("the palace's shrines", () => {
       const pose = resolveResumePose(ph, pt, null, L.spawns.player, previousShrinePos(L, c.id));
       expect([pose.source, pose.pos.x, pose.pos.z]).toEqual(['point', c.pos.x, c.pos.z]);
     });
+
+  it('their numbers are fixed: a checkpoint with a higher one moves none of them, and one that has a palace number is an error with both names', T, () => {
+    const was = PALACE_STAGES.shrines;
+    PALACE_STAGES.shrines = false;
+    let L: Level;
+    try { L = buildJourney(1); } finally { PALACE_STAGES.shrines = was; }
+    const built = [...L.checkpoints], other: Checkpoint = { ...built[0], id: 40, name: 'Another shrine' };
+    L.checkpoints.splice(0, L.checkpoints.length, ...built, other);
+    placeShrines(L);
+    expect(NEW.map((n) => at(L, n).id)).toEqual([22, 23, 24, 25]);
+    expect(L.decor.slice(-4).map((d) => [d.tag, d.seed])).toEqual([22, 23, 24, 25].map((id) => ['resume-shrine', id]));
+    L.checkpoints.splice(0, L.checkpoints.length, ...built, { ...other, id: 23 });
+    const n = L.decor.length;
+    expect(() => placeShrines(L)).toThrow(/checkpoint 23: the palace's Garden gate shrine .* Another shrine already has it/);
+    expect([L.checkpoints.length, L.decor.length], 'nothing half placed').toEqual([built.length + 1, n]);
+  });
+
+  it('another shrine with the name of one of them keeps none of the four away', T, () => {
+    const was = PALACE_STAGES.shrines;
+    PALACE_STAGES.shrines = false;
+    let L: Level;
+    try { L = buildJourney(1); } finally { PALACE_STAGES.shrines = was; }
+    for (const name of NEW) {
+      const built = [...L.checkpoints];
+      L.checkpoints.push({ ...built[0], id: 40, name });
+      placeShrines(L);
+      expect(L.checkpoints.filter((c) => c.id >= 22 && c.id <= 25).map((c) => [c.id, c.name]), `another "${name}"`).toEqual(NEW.map((n, i) => [22 + i, n]));
+      const n = L.checkpoints.length;
+      placeShrines(L); // (all four stand: nothing more)
+      expect(L.checkpoints.length).toBe(n);
+      L.checkpoints.splice(0, n, ...built);
+    }
+  });
 
   it('nothing is placed where the palace is not built', T, () => {
     const was = PALACE_STAGES.drillYard;

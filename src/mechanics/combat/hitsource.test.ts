@@ -77,6 +77,25 @@ describe('a hit names the projectile that delivered it (sourceId)', () => {
     for (const h of fire) expect(h.sourceId, h.splash ? 'splash' : 'direct').toBe(bolt!.projectileId);
   });
 
+  it("…and the place it was let go from (thrownFrom), not where he stands when it bursts; every hit its own copy", () => {
+    const w = arena([dummy(50, AT(-20, 8), { hp: 999, awareness: 'alert' }), dummy(51, AT(-18.8, 8.6), { hp: 999, awareness: 'alert' }), dummy(52, AT(-21.2, 8.6), { hp: 999, awareness: 'alert' })]);
+    (w.kit.combat as unknown as { ammo: number }).ammo = 0;
+    const got = w.ds.map((d) => record(d as never));
+    w.step(look(w, [], [R]));
+    const bolt = () => (throws(w) as unknown as { kind?: string; pos: { x: number; y: number; z: number } }[]).find((e) => e.kind === 'fireBolt');
+    for (let k = 0; k < 60 && !bolt(); k++) w.step(look(w));
+    expect(bolt()).toBeDefined();
+    expect(got.flat()).toHaveLength(0); // (it is in flight…)
+    w.p.pos.x -= 5; // (…and he is 5 m aside before it lands)
+    w.step(look(w), 90);
+    const from = bolt()!.pos;
+    expect(Math.hypot(w.p.pos.x - from.x, w.p.pos.z - from.z)).toBeGreaterThan(4);
+    const fire = got.flat().filter((h) => h.kind === 'fire');
+    expect(fire.map((h) => !!h.splash).sort()).toEqual([false, true, true]);
+    for (const h of fire) expect(h.thrownFrom, h.splash ? 'splash' : 'direct').toEqual(from);
+    expect(new Set(fire.map((h) => h.thrownFrom)).size).toBe(3);
+  });
+
   it("an enemy's projectile names itself too (the same Shuriken): the player's hit carries its throw event's id", () => {
     const w = arena([]);
     const got = record(w.p as never);

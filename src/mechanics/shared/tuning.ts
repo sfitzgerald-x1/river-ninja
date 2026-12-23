@@ -294,6 +294,7 @@ export const COMBAT = {
   lockRetargetRange: 10, // when the locked target dies, jump to the best target within this range (else unlock)
   // --- shuriken (E): thrown from the chest toward the lock / auto-target, else the point under the screen centre ---
   shurikenMax: 5,
+  shurikenCeiling: 7, // with all four hidden finds
   shurikenRegen: 2.5, // s per shuriken while below max
   throwStartup: 0.1, // press → release of the shuriken
   throwCooldown: 0.3, // minimum time between throws
@@ -858,7 +859,8 @@ export const REWARD = {
   //  - victim aware in any way (suspicious, searching, alert — only possible out of the invisibility): the FINISHER's
   //    row (streak.finisherHeal): a kill out of the shadows in a fight is worth a finisher, not more.
   // Never from a hit that does not kill (an ambush opener on a major heals nothing); majors stay immune to
-  // assassination (isMajorEnemy). Once per spawn id per run (a re-spawned group never heals twice). No overheal.
+  // assassination (isMajorEnemy). Once per life of that enemy: one that comes back at a death gives its heal again,
+  // never a second kill toward score or hearts. No overheal.
   // A sneak-damage shuriken kill is an ordinary kill: no heal.
   stealth: { heal: [1, 2, 2, 2] },
   // HEARTS BY WAITING: OFF (the user, 2026-12-22: "No, only shrines, stealth kills, finishers and finds heal").
@@ -913,6 +915,10 @@ export const BANDIT = {
   pursuitRunSpeed: 10.5, // the King's henchmen while HE is engaged and the player is beyond BANDIT_KING.pursuit.runBeyond: under the player's sprint (12.5), so a runner opens a gap at 2 m/s but cannot rest
 } as const;
 
+/** m of water over the floor that an enemy on foot still wades; deeper is no footing. THE one number: shared/water.ts hands it on as WADES, and a class
+ *  that differs says so in its own tuning. */
+export const ENEMY_WADE_DEPTH = 0.9;
+
 /** THE BANDIT KING (boss 1; src/mechanics/bandit). Rash: short tells for his size, punishable recklessness. */
 export const BANDIT_KING = {
   radius: 0.8,
@@ -946,7 +952,7 @@ export const BANDIT_KING = {
   pursuit: {
     runBeyond: 15, // m: within this his fight speeds; beyond it he and his henchmen run
     runSpeed: 9, // m/s (player sprint 12.5): a 40 m gap closes in ≈ 4.4 s once the player stops
-    wadeDepth: 0.9, // m of water he walks through (deeper = he cannot follow: `unreachable`)
+    wadeDepth: ENEMY_WADE_DEPTH, // m of water he walks through (deeper = he cannot follow: `unreachable`)
     wadeMul: 0.6, // speed in water; a charge that meets water ends in its ordinary recovery, not a stun
     wallFace: 1.5, // m: a charge ending in a static solid or a terrain face at least this tall is his wall stun, anywhere
     teeterDrop: 2, // m: a charge ending at a drop at least this deep is his teeter, anywhere
@@ -1088,6 +1094,15 @@ export const AMBUSH = {
   heavyPoiseBreak: true, // a heavy samurai is poise-broken by it (HEAVY.staggerTime at its stagger damage multiplier)
   bossPoiseMul: 2, // bosses: × the hit's poise damage instead (no free stagger)
 } as const;
+
+/**
+ * THROWS FROM BEYOND SIGHT (shared/unseenThrow.ts): the HP the player's thrown hits, released farther away than an enemy's
+ * ALERTED sight range, may take from him in all since he last SAW that player; what is over is turned aside (a ricochet).
+ * Without it, eight throwing stands ~44 m from the Berserker's post in Sakura's maze killed him within a minute for no
+ * hearts. The Berserker faces a far throw's release without pursuing it. 24 = three plain shurikens, or one doubled
+ * ambush opener and one plain throw: the opener pays, a whole fight does not.
+ */
+export const UNSEEN_THROW = { cap: 24 } as const;
 
 /**
  * A SECOND VERB AND DIRECTIONAL ATTACKS (plan §11.10; user: "keep investing in the current combat direction on

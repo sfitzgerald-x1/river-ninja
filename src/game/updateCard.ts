@@ -28,8 +28,9 @@ export function cardKey(code: string, on: Choice): { take: Choice } | { focus: C
   }
 }
 
-/** Show the card. Resolves when the player chooses to continue; `startFresh` leaves the page (a new run), so it never does. */
-export function askUpdate(news: string, startFresh: () => void): Promise<void> {
+/** Show the card. Resolves when the player has chosen to continue and `keep` is done: until his answer is stored (or cannot be) the card stays,
+ *  or a reload would ask him again what he believes he has answered. `startFresh` leaves the page (a new run), so it never resolves. */
+export function askUpdate(news: string, startFresh: () => void, keep: () => Promise<unknown>): Promise<void> {
   const card = document.createElement('div');
   card.className = 'rn-update';
   card.setAttribute('role', 'dialog');
@@ -53,14 +54,19 @@ export function askUpdate(news: string, startFresh: () => void): Promise<void> {
     const take = (c: Choice) => {
       if (taken) return;
       taken = true;
-      window.removeEventListener('keydown', onKey, true);
+      buttons.fresh.disabled = buttons.continue.disabled = true;
+      buttons[c].classList.add('rn-update-taken'); // (his press has counted, although the card may stay for a moment)
       if (c === 'fresh') {
-        buttons.fresh.disabled = buttons.continue.disabled = true; // (the page is on its way to the new run)
-        startFresh();
+        window.removeEventListener('keydown', onKey, true);
+        startFresh(); // (the page is on its way to the new run)
         return;
       }
-      card.remove();
-      done();
+      const close = () => {
+        window.removeEventListener('keydown', onKey, true);
+        card.remove();
+        done();
+      };
+      keep().then(close, close);
     };
     // ahead of the game's own key handling, which must not see the card's keys
     const onKey = (e: KeyboardEvent) => {

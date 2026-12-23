@@ -33,6 +33,18 @@ export const LADDER = {
   stairWidth: 2.5,
 } as const;
 
+/** Does the palace's gate `name` stand in the level already: its number, its groups, and its bar in the same opening (seen from above: the
+ *  valley's lift moves it straight up; several of its gates share their groups)? Another gate under its number is an error: taken
+ *  for the palace's own, it would leave this opening without a bar and nobody would hear of it. */
+export function gateStands(level: Level, name: string, id: number, groups: readonly number[], bar: Box3): boolean {
+  const q = (level.barredGates ?? []).find((g) => g.id === id);
+  if (!q) return false;
+  const here = q.bar.some((b) => b.min.x < bar.max.x && b.max.x > bar.min.x && b.min.z < bar.max.z && b.max.z > bar.min.z);
+  if (here && q.groups.join() === groups.join()) return true;
+  const at = q.bar[0]?.min;
+  throw new Error(`barred gate ${id}: the palace's ${name} needs this number, but the ${q.look ?? 'portcullis'} gate of groups ${q.groups.join(', ')}${at ? ` at (${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)})` : ''} already has it`);
+}
+
 export class PalaceBuilder {
   readonly ph: PhysicsWorld;
   private next: number;
@@ -119,6 +131,13 @@ export class PalaceBuilder {
       this.record(q.id, false, 'solid', true);
     }
     return gone;
+  }
+  /** take a built piece away (its id left unused) */
+  remove(s: Solid): void {
+    const i = this.level.solids.indexOf(s);
+    if (i < 0) throw new Error(`solid ${s.id} is not in the level`);
+    this.level.solids.splice(i, 1);
+    this.record(s.id, false, 'solid', true);
   }
   /** change a built piece IN PLACE (its id, tag and material kept) */
   reshape(s: Solid, box: Box3): void {

@@ -48,7 +48,9 @@ export class ThresholdHeal {
       const z = (box.min.z + box.max.z) / 2;
       this.gates.push({ id: g.id, box, pos: { x, y: ground.groundHeight(x, z, box.max.y).y, z }, fortId: fort.id });
     }
-    if (this.gates.length) bus.on('barredGate', (e) => void this.lifted.add(e.gateId)); // (a lifted gate never re-bars)
+    if (!this.gates.length) return;
+    bus.on('barredGate', (e) => void this.lifted.add(e.gateId));
+    bus.on('worldReset', (e) => e.shut.forEach((id) => this.lifted.delete(id))); // (barred again: it heals again once it lifts)
   }
 
   /** Call once per fixed step, after the sim step, the pickups, the bells and the gates' lifts. Returns the whole pips

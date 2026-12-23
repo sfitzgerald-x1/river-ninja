@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { Sorcerer } from './sorcerer';
 import { Guard } from './guard';
 import { TempleDraw } from './draw';
 import { PlayerAbilities } from './abilities';
@@ -22,6 +23,7 @@ import { Disciplines, masterBlade } from './disciplines';
 import { TempleCuts } from './templeCuts';
 import { bodyRadius, masterPointZ, masterScale, masterSwordScale } from './dimensions';
 import { Silks } from './silks';
+import { Wanderer } from './wandererPose';
 import { Ronin } from './ronin';
 import { Wisp } from './wisp';
 import { KingStep } from './kingStep';
@@ -217,6 +219,7 @@ export class Rig {
   private disciplines?: Disciplines;
   private templeCuts?: TempleCuts;
   private swipeCue?: GameEvents['swipe'];
+  readonly wanderer?: Wanderer;
   readonly ronin?: Ronin;
   readonly silks?: Silks;
   readonly motion?: Motion;
@@ -293,6 +296,7 @@ export class Rig {
   private rotation = new T.Quaternion();
   readonly parts = {} as Record<Joint | 'handR' | 'handL' | 'footR' | 'footL', T.Object3D>;
   readonly matrices: T.Matrix4[];
+  readonly sorcerer?: Sorcerer;
   readonly wisp?: Wisp;
   private berserker?: BerserkerPose;
   private lieutenant?: LieutenantPose;
@@ -332,6 +336,10 @@ export class Rig {
       this.abilities = new PlayerAbilities(this.nodes);
       this.fall = new DeathFall(body.geometry, geometry);
     }
+    if (variant === 'wanderer') {
+      this.scale = 0.98;
+      this.wanderer = new Wanderer();
+    }
     if (variant === 'lieutenant' || variant === 'berserker') {
       if (variant === 'lieutenant') this.lieutenant = new LieutenantPose();
       else this.berserker = new BerserkerPose();
@@ -363,13 +371,14 @@ export class Rig {
       this.parts[name] = o;
       return o;
     };
+    if (variant === 'sorcerer') this.sorcerer = new Sorcerer();
     if (variant === 'dragonEmpress') this.silks = new Silks();
     if (variant === 'hollowRonin') this.ronin = new Ronin();
     const b = this.master;
     socket(
       'hood',
       'Head',
-      b ? 0.396 : variant === 'hollowRonin' ? 0.656 : 0.437,
+      b ? 0.396 : this.sorcerer ? 1 : variant === 'hollowRonin' ? 0.656 : 0.437,
       b ? -0.022 : 0.097,
       0.015,
     ).rotation.x = -0.155;
@@ -427,6 +436,7 @@ export class Rig {
     const a = v.anim;
     // Even the Heavy must bypass his usual idle base on the kill tick.
     if (a === 'finished') return actions.finished!;
+    if (this.wanderer) return this.wanderer.clip(v) ?? actions[a] ?? 'Idle_Loop';
     if (this.fall?.active) return this.fall.clip;
     if (this.guard?.active || (this.guard?.planting && a === 'windup' && v.telegraph === 'slam')) return 'Idle_Loop';
     if (
@@ -434,6 +444,10 @@ export class Rig {
       (a === 'windup' || a === 'attack' || a === 'recover' || a === 'shadowStep' || a === 'rush' ||
         (a === 'sweep' && v.height > 2))
     )
+      return 'Idle_Loop';
+    // Airborne impacts and falls turn about the belt. Keep both boots
+    // hanging until the landing instead of playing a grounded knockback.
+    if (this.sorcerer && (a === 'idle' || (!v.grounded && (a === 'hurt' || a === 'stagger' || a === 'dead'))))
       return 'Idle_Loop';
     if (strafing(v)) return 'Sword_Idle';
     if (this.silks && a !== 'dead') return 'Idle_Loop';
@@ -563,7 +577,9 @@ export class Rig {
       this.closing = this.ground?.approach(v, this.groundSampler) ?? -v.vel.y;
       this.landing += clamp(smoothstep(3, 8, this.closing) - this.landing, -limit, limit);
     } else this.flight = this.landing = 0;
-    if (this.fall?.active) seconds = this.fall.seconds;
+    const fallenMage = this.sorcerer?.fell && a === 'dead' && v.grounded;
+    if (fallenMage) seconds = Math.max(1.23, v.animTime);
+    else if (this.fall?.active) seconds = this.fall.seconds;
     else if (this.guard?.active) seconds = 0;
     else if (stroke(a) || a === 'finisher') seconds = 0.15;
     else if (this.executed) {
@@ -668,6 +684,7 @@ export class Rig {
     }
     // A delayed render may sample the action for the first time at impact.
     if (a === 'swipe' || a === 'airSwipe' || a === 'dropAttack') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
+    if (fallenMage) this.fade = 1; // never stand up into the opening of Death01 on impact
     if (this.fall?.active) this.fade = this.fall.weight;
     if (this.executed) {
       this.fade =
@@ -1103,6 +1120,7 @@ export class Rig {
   }
   releaseFootLocks() {
     this.contacts.releaseFootLocks();
+    this.wanderer?.steps.reset();
     this.king?.releaseFootLocks();
     this.berserker?.releaseFootLocks();
     this.lieutenant?.releaseFootLocks();
@@ -1220,7 +1238,7 @@ export class Rig {
     // The displayed swing carries through the first recoil sample via
     // UpperBlend. Catch the blade over the shoulder, then lower it again.
     const kick = a === 'recoil' ? 1 - smoothstep(0.4, 1, v.animProgress) : 0;
-    if (kick) this.tilt(-0.34 * kick, 0.15 * kick);
+    if (kick && !this.wanderer) this.tilt(-0.34 * kick, 0.15 * kick);
     if (dive) {
       const lean = a === 'dropAttack' ? 1 - smoothstep(0.5, 1, v.animProgress) : 0;
       this.tilt(0.48 * lean, 0.24 * lean);
@@ -1382,6 +1400,7 @@ export class Rig {
         v.grounded &&
           v.height >= 1.35 &&
           !this.motion?.rolling &&
+          !this.wanderer?.planted(v) &&
           (a === 'run' ||
             a === 'sprint' ||
             a === 'skid' ||
@@ -1401,9 +1420,9 @@ export class Rig {
     if (v.height < 1.35 || swept || a === 'slideAttack') this.parts.sash.matrixWorld.makeScale(0, 0, 0);
     if (seated) this.seated(v);
     if (dive) this.plunge(v);
-    else if (a === 'recoil') this.bounce(kick);
+    else if (a === 'recoil' && !this.wanderer) this.bounce(kick);
     else if (this.drawn && seated) this.restingBlade(v);
-    else if (this.drawn && !momentumCut) this.blade(v);
+    else if (this.drawn && !momentumCut && !this.wanderer) this.blade(v);
     else this.parts.sword.matrixWorld.makeScale(0, 0, 0);
     if (this.heavy && v.guard !== undefined && !this.drawn) this.parts.offhand.matrixWorld.makeScale(0, 0, 0);
     if (this.drawn && (a === 'chargeWindup' || a === 'chargeSpin')) {
@@ -1418,6 +1437,8 @@ export class Rig {
     }
     // The loose weapon follows the falling wrist, never the guard solver.
     if (a === 'finished') this.fold(v);
+    // A finisher refreshes the wrist subtree, including the steel socket.
+    this.wanderer?.pose(v, this, this.contacts, dt, time);
     const fitting = swept && (a !== 'launched' || this.closing >= 0);
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);
@@ -1432,9 +1453,8 @@ export class Rig {
       (this.variant === 'bandit' && a !== 'finished') ||
       momentumCut ||
       a === 'berserk' ||
-      a === 'rush' ||
-      a === 'levitate' ||
-      (a === 'cast' && !throwing(v)) ||
+      (a === 'rush' && !this.wanderer) ||
+      (!this.sorcerer && (a === 'levitate' || (a === 'cast' && !throwing(v)))) ||
       a === 'shadowStep'
     )
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale, this.templeCuts?.active, dt, time);
@@ -1527,6 +1547,9 @@ export class Rig {
     if (this.variant === 'bandit' && !this.fall?.active) this.fitCord();
     if (fitting) this.ground?.fit(v, this, this.groundSampler, this.bow, this.landing);
     else if (a !== 'launched') this.ground?.reset();
+    // GroundFit can refresh the skeleton and hide the old sword socket.
+    // Attach the open palm and the hem to the final, fitted pose.
+    this.sorcerer?.advance(this, v, this.contacts, dt);
     if (raider && fitting) raider.rest(v, this, dt);
     this.guard?.remember(v, this.scene, this.nodes, this.yaw);
   }

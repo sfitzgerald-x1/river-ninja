@@ -9,7 +9,7 @@ import type { PhysicsWorld } from '../core/physics';
 import { Sim } from '../core/sim';
 import { prepareNav } from '../mechanics/enemies';
 import { buildJourney } from '../world';
-import { GateKeepers, SEAL_M, sealsOf, type Seal } from './gateKeepers';
+import { GateKeepers, SEAL_M, sealSpeaks, sealsOf, type Seal } from './gateKeepers';
 import { components } from './registry';
 import { BossFights, searchReturnPose } from './resume';
 
@@ -76,7 +76,7 @@ describe('the line at a mini-boss’s seal, on the journey', () => {
       const fights = new BossFights();
       sim.events.on('bossEngaged', (e) => fights.engage(e.fortId, e.enemyId));
       sim.events.on('bossDisengaged', (e) => fights.disengage(e.fortId));
-      const keepers = new GateKeepers([], () => sim.actors, sim.physics, [], sealsOf(level), (id) => gates.isSealed(id) && !fights.engaged.size);
+      const keepers = new GateKeepers([], () => sim.actors, sim.physics, [], sealsOf(level), sealSpeaks((id) => gates.isSealed(id), fights));
       let read = 0;
       for (let k = 0; k < 4 / FIXED_DT; k++) {
         const ctx = sim.step(emptyInput(), FIXED_DT);

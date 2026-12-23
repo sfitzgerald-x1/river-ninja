@@ -61,11 +61,13 @@ const TABLE: Record<string, Row> = {
   'empress/empress.ts::resetFight': { n: 1, cats: ["gate-B"], why: "capArrive2.test.ts › GROUP › the Empress (she comes down where she hovered; her integrate runs moveAndCollide the next tick)" },
   'empress/empress.ts::startAirStun': { n: 1, cats: ["clears-grounded"] },
   'empress/empress.ts::update': { n: 1, cats: ["never-grounds"], why: "the air stun: she hovers 1 m up" },
+  'enemies/edge.ts::keepOnSide': { n: 3, cats: ["physics-copy", "restore"], why: "enemies/ninja.ts::keepOnSide for a body of any class: the step physics made, held on its side of the edge where the body is free, or the pose the step began at; `grounded` is not touched and the next tick's physics decides" },
   'enemies/ninja.ts::applyPush': { n: 3, cats: ["physics-copy"] },
   'enemies/ninja.ts::commitLink': { n: 5, cats: ["gate-B", "clears-grounded"], why: "capArrive2.test.ts › GROUP › blade (put at the climb's foot ungrounded; physics the next tick)" },
   'enemies/ninja.ts::constructor': { n: 1, cats: ["constructor"] },
   'enemies/ninja.ts::integrate': { n: 22, cats: ["restore", "physics-copy", "clears-grounded"] },
   'enemies/ninja.ts::keepInBox': { n: 3, cats: ["physics-copy", "restore"], why: "a guard box: the step physics made, held at the box's edge where the body is free, or the pose the step began at; `grounded` is not touched and the next tick's moveAndCollide decides (guardBox.test.ts)" },
+  'enemies/ninja.ts::keepOnSide': { n: 3, cats: ["physics-copy", "restore"], why: "the edge of a heart battle's ground: the step physics made, held on its side of the edge where the body is free, or the pose the step began at; `grounded` is not touched and the next tick's physics decides" },
   'enemies/ninja.ts::knockOff': { n: 3, cats: ["gate-B", "clears-grounded"], why: "capArrive2.test.ts › GROUP › blade (put at the climb's foot ungrounded; physics the next tick)" },
   'enemies/ninja.ts::launch': { n: 1, cats: ["clears-grounded"] },
   'enemies/ninja.ts::receiveHit': { n: 1, cats: ["clears-grounded"] },
@@ -105,7 +107,7 @@ const TABLE: Record<string, Row> = {
   'player/motor.ts::prepare': { n: 1, cats: ["gate-B"], why: "capArrive2.test.ts › his first placement (prepare → resolveSupport)" },
   'player/motor.ts::reset': { n: 6, cats: ["gate-B"], why: "capArrive.test.ts › Motor.reset never LEAVES him at a pose on a cap" },
   'player/motor.ts::resolveSupport': { n: 1, cats: ["gate-B"], why: "capArrive2.test.ts › his first placement (prepare → resolveSupport)" },
-  'player/motor.ts::skimStep': { n: 10, cats: ["water-surface", "physics-copy", "clears-grounded"], why: "grounded on the WATER surface, or from the step's moveAndCollide" },
+  'player/motor.ts::skimStep': { n: 11, cats: ["water-surface", "physics-copy", "clears-grounded"], why: "grounded on the WATER surface, or from the step's moveAndCollide" },
   'player/motor.ts::skimStepUp': { n: 4, cats: ["gate-B"], why: "capSites2.test.ts › 5 the motor's own step-up" },
   'player/motor.ts::snugToCylinder': { n: 2, cats: ["clears-grounded"], why: "attached to a pole (climb): not standing" },
   'player/motor.ts::startAirDash': { n: 1, cats: ["clears-grounded"] },
@@ -129,6 +131,18 @@ const TABLE: Record<string, Row> = {
   'shared/kinematics.ts::offTrunkTop': { n: 5, cats: ["gate-A", "clears-grounded"], why: "the shared exit: a collision-free step off the top; home through placeOnGround" },
   'shared/kinematics.ts::onCapAt': { n: 3, cats: ["not-a-body"], why: "the probe body" },
   'shared/kinematics.ts::placeOnGround': { n: 3, cats: ["gate-A"], why: "capSites.test.ts › shared placeOnGround" },
+  'sorcerer/sorcerer.ts::admit': { n: 3, cats: ["gate-B"], why: "sorcerer/post.test.ts › a post on a top nobody can stand on (moved off it before his first step)" },
+  'sorcerer/sorcerer.ts::climbTo': { n: 1, cats: ["never-grounds"], why: "in the air: his height on the crossing from a perch" },
+  'sorcerer/sorcerer.ts::constructor': { n: 1, cats: ["constructor"] },
+  'sorcerer/sorcerer.ts::fall': { n: 1, cats: ["water-surface"], why: "dead: he comes to rest on the water's surface" },
+  'sorcerer/sorcerer.ts::fly': { n: 2, cats: ["never-grounds"], why: "in the air, or his calm walk: `level` follows the ground (never over a cap: sorcerer/post.test.ts › his calm walk)" },
+  'sorcerer/sorcerer.ts::glide': { n: 3, cats: ["never-grounds", "restore"], why: "in the air: his crossing from a perch to his fighting ground" },
+  'sorcerer/sorcerer.ts::idle': { n: 2, cats: ["never-grounds"], why: "back home, over his post: the last 5 cm in x and z, still aloft" },
+  'sorcerer/sorcerer.ts::level': { n: 1, cats: ["never-grounds"], why: "his height over the ground" },
+  'wanderer/wanderer.ts::constructor': { n: 1, cats: ["constructor"] },
+  'wanderer/wanderer.ts::integrate': { n: 7, cats: ["physics-copy", "restore"] },
+  'wanderer/wanderer.ts::runLeap': { n: 4, cats: ["gate-B", "arc-step", "clears-grounded"], why: "wanderer/wanderer.test.ts › his leap back onto a chip that came under it after take-off" },
+  'wanderer/wanderer.ts::runLunge': { n: 4, cats: ["gate-A", "physics-copy", "restore"], why: "capSites.test.ts › supportedAt (each step's footing)" },
   'wisp/wisp.ts::constructor': { n: 1, cats: ["never-grounds"], why: "a wisp hovers" },
   'wisp/wisp.ts::drift': { n: 3, cats: ["never-grounds"], why: "a wisp hovers" },
   'wisp/wisp.ts::runDash': { n: 5, cats: ["never-grounds"], why: "a wisp hovers" },
@@ -164,6 +178,7 @@ const SUPPORT: [string, string][] = [
 /** Support QUERIES that return a height or a shape, not a verdict: every predicate built on them is gated above. */
 export const SUPPORT_HEIGHTS: Record<string, string> = {
   'bandit/bandit.ts::supported': 'calls supportedAt (gated)',
+  'wanderer/wanderer.ts::supported': 'calls supportedAt (gated)',
   'berserker/berserker.ts::supported': 'calls supportedAt (gated)',
   'bandit/king.ts::footSupport': "a height; the King's steps are judged by supportedAt (gated)",
   'player/motor.ts::standable': "a shape query; the poses it blesses are settled through settles / resolveSupport (gated)",
@@ -179,13 +194,13 @@ export const SUPPORT_HEIGHTS: Record<string, string> = {
 type FS = { readdirSync(p: string, o: { recursive: boolean }): string[]; readFileSync(p: string, e: string): string };
 const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as FS;
 const ROOT = decodeURIComponent(new URL('../', import.meta.url).pathname);
-const EXCL = /(\.test\.ts$|testkit|\/testing\/|probekit|botkit\.ts$|kingkit\.ts$|review-sleep-kit\.ts$|reviewer-fair-kit\.ts$)/;
+const EXCL = /(\.test\.ts$|testkit|\/testing\/|probekit|botkit\.ts$|kingkit\.ts$|review-sleep-kit\.ts$|reviewer-fair-kit\.ts$|bandit\/bots\.ts$|heavy\/reviewer-slice-court-kit\.ts$|wanderer\/bench\.ts$)/;
 const MEMBER = /^  (?:(?:private|public|protected|static|async|readonly|override|get|set)\s+)*(\w+)\s*(?:<[^>]*>)?\(/;
 const TOPFN = /^(?:export\s+)?(?:async\s+)?function\s+(\w+)/;
 const CLS = /^(?:export\s+)?(?:abstract\s+)?class\s+(\w+)/;
 const DECL = /^  (?:(?:private|public|protected|readonly|static|declare)\s+)*\w+[!?]?\s*(?::[^=(]+)?=[^=>]/;
 const COMMENT = /^\s*(\*|\/\*|\/\/)/;
-const PATS: RegExp[] = [/emit\('land'/, /\bgrounded\s*=[^=]/, /(this\.pos|\bpos|body\.pos)(\.[xyz])?\s*=[^=]/];
+const PATS: RegExp[] = [/emit\('land'/, /\bgrounded\s*=[^=]/, /(this\.pos|\bpos|body\.pos)(\.[xyz])?\s*[-+*]?=[^=]/, /Object\.assign\((this\.pos|[\w.]*\bpos)\s*,/];
 const SKIP = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'function', 'super', 'constructor_']);
 
 function scan(): { counts: Map<string, number>; bodies: Map<string, string[]> } {
