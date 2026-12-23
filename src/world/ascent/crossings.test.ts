@@ -105,7 +105,7 @@ describe('the hops over a line, whatever was found first', () => {
       expect(r.p).toBe(true);
       expect(r.tags).toEqual(['P']);
     }
-    // (with the rounded cache one order misses it: why the order check asks for `exact`)
-    expect([[lo, hi], [hi, lo]].map((starts) => run(at, [LO, HI], starts, false).p).sort()).toEqual([false, true]);
+    // (the order check still asks for `exact`: without it launches this close share the first one's run, so which launches share one depends on their order,
+    //  and that can matter at the very end of a run's reach. Not for this P: the run goes to the wall's real end)
   });
 });

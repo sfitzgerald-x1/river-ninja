@@ -607,23 +607,53 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
   //  - A point outside the searched area, or inside another solid, is no point to fly over. The ENDS of a flight may stand as close to a wall as they like.
   const OUT = 0.45;
   interface Corner { id: number; x: number; z: number; /** as low as can be: for the tests that ask only what no height would help */ low: CNode }
-  const corners = new Map<Box3, (Corner | null)[]>();
-  let cornerIds = 0;
-  /** the four points outside a wall's edges, in order round it (null: outside the searched area) */
-  const cornersOf = (b: Box3): (Corner | null)[] => {
-    let q = corners.get(b);
-    if (!q) {
+  /** a way over one point or over two that are neighbours, and the length between the two (one point: 0) */
+  interface Way { id: number; by: Corner[]; mid: number }
+  interface Wall { box: Box3; ways: Way[] }
+  let wallList: Wall[] | undefined;
+  /** every solid with a point to fly over, and the ways over its points: the four outside its edges, in order round it, but those outside the searched
+   *  area. (Asked 2 m past that area: a wall just outside it may have a point inside.) */
+  const allWalls = (): Wall[] => {
+    if (wallList) return wallList;
+    wallList = [];
+    let cornerIds = 0, wayIds = 0;
+    for (const b of new Set(phys.querySolids(box3(dom.x0 - 2, -1e4, dom.z0 - 2, dom.x1 + 2, 1e4, dom.z1 + 2)).map(flightBox))) {
       const x0 = b.min.x - OUT, x1 = b.max.x + OUT, z0 = b.min.z - OUT, z1 = b.max.z + OUT;
-      q = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(([x, z]) => (idx(x, z) < 0 ? null : { id: cornerIds++, x, z, low: { x, z, y: -1e9, solid: null } }));
-      corners.set(b, q);
+      const P = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(([x, z]): Corner | null => (idx(x, z) < 0 ? null : { id: cornerIds++, x, z, low: { x, z, y: -1e9, solid: null } }));
+      const ways: Way[] = [];
+      P.forEach((c, i) => {
+        if (!c) return;
+        ways.push({ id: wayIds++, by: [c], mid: 0 });
+        for (const e of [P[(i + 1) % 4], P[(i + 3) % 4]]) if (e) ways.push({ id: wayIds++, by: [c, e], mid: Math.hypot(e.x - c.x, e.z - c.z) });
+      });
+      if (ways.length) wallList.push({ box: b, ways });
     }
-    return q;
+    return wallList;
   };
-  /** every wall that stops the straight flight from u to v (into `found`); false: something else stops it too, and no way round a wall will help */
-  const onlyWalls = (u: CNode, v: CNode, maxUp: number, found: Set<Box3>): boolean => {
-    if (throughATop(u, v)) return false;
+  /** How far from the straight line (m, in x and in z) a wall that `onlyWalls` finds can stand, and more: a wall in the line 0.02; one beside a closed gap
+   *  NARROW + 0.02; what stands at a roof's edge 0.7 + 0.3, from a point up to 0.05 past the line's end. */
+  const BESIDE = 1.25;
+  const besideLine = ({ min, max }: Box3, x: number, z: number, dx: number, dz: number): boolean => {
+    let t0 = 0, t1 = 1;
+    if (Math.abs(dx) < 1e-9) { if (x < min.x - BESIDE || x > max.x + BESIDE) return false; }
+    else {
+      const a = (min.x - BESIDE - x) / dx, e = (max.x + BESIDE - x) / dx;
+      t0 = Math.max(t0, Math.min(a, e));
+      t1 = Math.min(t1, Math.max(a, e));
+    }
+    if (Math.abs(dz) < 1e-9) { if (z < min.z - BESIDE || z > max.z + BESIDE) return false; }
+    else {
+      const a = (min.z - BESIDE - z) / dz, e = (max.z + BESIDE - z) / dz;
+      t0 = Math.max(t0, Math.min(a, e));
+      t1 = Math.min(t1, Math.max(a, e));
+    }
+    return t0 <= t1;
+  };
+  /** every wall that stops the straight flight from u to v (into `found`); false: something else stops it too, and no way round a wall will help.
+   *  (`throughATop` is asked before.) */
+  const onlyWalls = (u: CNode, v: CNode, top: number, found: Set<Box3>): boolean => {
     const n = Math.max(1, Math.ceil(Math.hypot(v.x - u.x, v.z - u.z) / 0.25));
-    const ceil = lowered(u, v, u.solid, v.solid, Math.max(u.y, v.y) + 0.3, u.y + maxUp);
+    const ceil = lowered(u, v, u.solid, v.solid, Math.max(u.y, v.y) + 0.3, top);
     const roofs = roofsOver(u, v);
     for (let i = 1; i < n; i++) if (stopsAt(u.x + ((v.x - u.x) * i) / n, u.z + ((v.z - u.z) * i) / n, u.solid, v.solid, ceil, Math.min(u.y, v.y) - 0.5, roofs, found) === 2) return false;
     wallBetween(u, v, ceil, found);
@@ -648,46 +678,104 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     }
     return true;
   };
-  /** Can a corner's point see place vi at all, feet at `top` or lower? Asked for the next 4 m step over `top`, and as if both ends were as low as can be: a no holds
-   *  for every flight, a yes is only worth a closer look. The answers are kept (not all: on a large level there are too many). */
-  const sights = new Map<number, boolean>();
-  const inSight = (c: Corner, vi: number, top: number): boolean => {
-    const step = Math.ceil(top / 4), key = (c.id * 1024 + step + 512) * nodes.length + vi;
-    let q = sights.get(key);
+  // WHAT A WAY MUST PASS BEFORE IT IS WORTH FLYING. Each of these asks one part of `flownOver` with everything in his favour: his highest feet height rounded
+  // UP, the parts' lower end rounded DOWN, only those ceilings that count for every flight the answer is kept for. `wallBetween` and `underTheEdge` never
+  // refuse at a greater height what they let pass at a smaller one, so a no here is a no of `flownOver`; a yes is only worth a closer look. (`stopsAt` is NOT
+  // like that: higher feet may meet a beam that lower ones pass under. It is left to `flownOver`.) HAIR: a ceiling worked out in another order may differ
+  // in its last digit.
+  const HAIR = 1e-9;
+  /** the highest feet height of a flight from height `y` to height `to`, before any ceiling: at least 4.5 m over `y` and 1 m over `to` */
+  const topOf = (y: number, to: number): number => y + (Math.max(3.5, to - y) + 1);
+  /** WHAT IS KNOWN OF THE WAYS FROM ONE PLACE, kept by the caller for as long as he asks from it. `open`: which points can be seen from it at all; `first`:
+   *  … by a flight to a landing of this height (in steps of 1 m); `under`: … and in under this roof; `near`: the walls up to `far` m from it */
+  interface Look { u: CNode; open: Map<number, boolean>; first: Map<number, boolean>; under: Map<Solid, Map<number, boolean>>; far: number; near: Wall[] }
+  const lookFrom = (u: CNode): Look => ({ u, open: new Map(), first: new Map(), under: new Map(), far: -1, near: [] });
+  const firstKey = (c: Corner, h: number): number => c.id * 8192 + h + 4096;
+  const stepKey = (id: number, step: number): number => id * 1024 + step + 512;
+  /** THE FIRST PART: from the take-off to point c, on the way to a landing over h − 1 and up to h m high */
+  const canLeave = (L: Look, c: Corner, h: number): boolean => {
+    const u = L.u, key = firstKey(c, h);
+    let open = L.open.get(c.id);
+    if (open === undefined) L.open.set(c.id, (open = !wallBetween(u, c.low, u.y + REACH.up + 1))); // (no flight from u has its feet higher)
+    if (!open) return false;
+    let q = L.first.get(key);
     if (q === undefined) {
-      if (sights.size > 2e6) sights.clear();
-      sights.set(key, (q = !wallBetween(c.low, nodes[vi], step * 4)));
+      const p: CNode = { x: c.x, z: c.z, y: Math.min(u.y, h - 1), solid: null };
+      const ceil = lowered(u, p, u.solid, null, Math.max(u.y, h) + 0.3, topOf(u.y, h)) + HAIR;
+      L.first.set(key, (q = !wallBetween(p, p, ceil) && !wallBetween(u, p, ceil)));
     }
     return q;
   };
-  /** THE SHORTEST WAY ROUND THE END OF A WALL from u to place vi whose length `fits`: that length, from u itself to vi's edge (`lastPart`); −1: none.
-   *  `fits` must take every shorter length than one it takes. `seen`: which corners' points u can see at all, kept by the caller for as long as he
-   *  asks from the same u. */
-  const wayRound = (u: CNode, vi: number, maxUp: number, fits: (len: number) => boolean, seen: Map<number, boolean>): number => {
-    const v = nodes[vi], walls = new Set<Box3>();
-    if (!onlyWalls(u, v, maxUp, walls)) return -1;
-    const ways: { len: number; by: Corner[] }[] = [];
-    for (const b of walls) {
-      const P = cornersOf(b);
-      for (let i = 0; i < 4; i++) {
-        const c = P[i];
-        if (!c) continue;
-        const first = Math.hypot(c.x - u.x, c.z - u.z), one = first + lastPart(c, v);
-        if (fits(one)) ways.push({ len: one, by: [c] });
-        for (const e of [P[(i + 1) % 4], P[(i + 3) % 4]]) {
-          if (!e) continue;
-          const two = first + Math.hypot(e.x - c.x, e.z - c.z) + lastPart(e, v);
-          if (fits(two)) ways.push({ len: two, by: [c, e] });
-        }
+  /** THE PART BETWEEN TWO POINTS, feet at 4 × `step` m or lower. (Kept for good: at most one answer for each way and step, 12 ways to a wall) */
+  const between = new Map<number, boolean>();
+  const canPass = (w: Way, step: number): boolean => {
+    if (w.by.length < 2) return true;
+    const key = stepKey(w.id, step);
+    let q = between.get(key);
+    if (q === undefined) between.set(key, (q = !wallBetween(w.by[0].low, w.by[1].low, step * 4)));
+    return q;
+  };
+  /** THE LAST PART: can point c see place vi, and come in under every roof over it, feet at `top` or lower? Asked for the next 4 m step over `top`. 0: no; 1: it
+   *  sees it, but a roof's edge stops him; 2: yes. (The take-off stands at most at `top` − 4.5: what hangs over the line and over both that and vi
+   *  is a ceiling for all.) The answers are kept (not all: on a large level there are too many). */
+  const sights = new Map<number, 0 | 1 | 2>();
+  const inSight = (c: Corner, vi: number, step: number): 0 | 1 | 2 => {
+    const key = stepKey(c.id, step) * nodes.length + vi;
+    let q = sights.get(key);
+    if (q === undefined) {
+      const v = nodes[vi], top = step * 4;
+      const ceil = lowered(c.low, v, null, v.solid, Math.max(top - 4.5, v.y) + 0.3 + 1e-6, top) + HAIR;
+      q = wallBetween(c.low, v, ceil) ? 0 : roofsOver(c.low, v).every((r) => underTheEdge(c.low, v, r, ceil)) ? 2 : 1;
+      if (sights.size > 2e6) sights.clear();
+      sights.set(key, q);
+    }
+    return q;
+  };
+  /** `underTheEdge` from p to q, the answer kept under this roof and key */
+  const comesUnder = (kept: Map<Solid, Map<number, boolean>>, r: Solid, key: number, p: CNode, q: CNode, top: number): boolean => {
+    let of = kept.get(r);
+    if (!of) kept.set(r, (of = new Map()));
+    let ok = of.get(key);
+    if (ok === undefined) of.set(key, (ok = underTheEdge(p, q, r, top)));
+    return ok;
+  };
+  /** (for the part between two points: at most one answer for each roof, each way whose second point lies under it, and step) */
+  const underBetween = new Map<Solid, Map<number, boolean>>();
+  /** THE SHORTEST WAY ROUND THE END OF A WALL from L's place to place vi whose length `fits`: that length, from the place itself to vi's edge (`lastPart`);
+   *  −1: none. `fits` must take every shorter length than one it takes. The whole straight line is walked (`onlyWalls`) only where some wall beside it has a
+   *  way that could be flown. */
+  const wayRound = (L: Look, vi: number, fits: (len: number) => boolean): number => {
+    const u = L.u, v = nodes[vi];
+    if (throughATop(u, v)) return -1;
+    const dx = v.x - u.x, dz = v.z - u.z, h = Math.ceil(v.y), top = topOf(u.y, v.y), step = Math.ceil(top / 4);
+    const far = Math.hypot(dx, dz) + 2; // (no wall beside the line stands farther from u: BESIDE × √2 < 2)
+    if (far > L.far) {
+      L.far = Math.max(far, SEARCH_PHASE) + 8;
+      L.near = allWalls().filter(({ box: { min, max } }) => Math.hypot(Math.max(min.x - u.x, 0, u.x - max.x), Math.max(min.z - u.z, 0, u.z - max.z)) <= L.far);
+    }
+    let roofs: Solid[] | undefined;
+    const ways: { len: number; box: Box3; by: Corner[] }[] = [];
+    for (const w of L.near) {
+      if (!besideLine(w.box, u.x, u.z, dx, dz)) continue;
+      for (const way of w.ways) {
+        const c = way.by[0], e = way.by[way.by.length - 1];
+        const len = Math.hypot(c.x - u.x, c.z - u.z) + way.mid + lastPart(e, v);
+        if (!fits(len) || !canLeave(L, c, h) || !canPass(way, step)) continue;
+        const sight = inSight(e, vi, step);
+        if (!sight) continue;
+        roofs ??= roofsOver(u, v);
+        // (the solid he takes off from is no roof to him, but `inSight` counted it)
+        if (sight === 1 && !(u.solid && roofsOver(c.low, v).includes(u.solid))) continue;
+        if (roofs.some((r) => (inFlight(r, c.x, c.z) && !comesUnder(L.under, r, firstKey(c, h), u, c.low, topOf(u.y, h)))
+          || (e !== c && inFlight(r, e.x, e.z) && !comesUnder(underBetween, r, stepKey(way.id, step), c.low, e.low, step * 4)))) continue;
+        ways.push({ len, box: w.box, by: way.by });
       }
     }
+    if (!ways.length) return -1;
+    const found = new Set<Box3>();
+    if (!onlyWalls(u, v, top, found)) return -1;
     ways.sort((p, q) => p.len - q.len);
-    for (const { len, by } of ways) {
-      const c = by[0];
-      let open = seen.get(c.id);
-      if (open === undefined) seen.set(c.id, (open = !wallBetween(u, c.low, u.y + REACH.up + 1))); // (no flight from u has its feet higher)
-      if (open && inSight(by[by.length - 1], vi, u.y + maxUp) && flownOver(u, by, v, u.y + maxUp)) return len;
-    }
+    for (const { len, box, by } of ways) if (found.has(box) && flownOver(u, by, v, top)) return len;
     return -1;
   };
   /** WHAT A WALL REFUSED THE SEARCH IN STRAIGHT LINES: the places it wanted to leave, those it wanted to come to, and the wall runs (each as the scan that
@@ -860,11 +948,17 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
    *  length of such a way counts from the run's end, or from the kick's point (the half metre from the face to it is not counted: the generous side). */
   const scanRun = ({ L, u, seg, start, feet, at }: Run, skip: (vi: number) => boolean, take: (vi: number) => boolean, round = false): boolean => {
     runBarred = false;
-    /** within `most` metres, the straight line having passed its own test of length */
-    const gets = (P: CNode, vi: number, most: number, seen: Map<number, boolean>): boolean => {
-      const maxUp = Math.max(3.5, nodes[vi].y - feet) + 1;
-      if (round) return wayRound(P, vi, maxUp, (len) => len <= most, seen) >= 0;
-      if (clear(P, nodes[vi], maxUp)) return true;
+    /** (the run's points by their place along the face: many landings are kicked to from one point) */
+    const looks = new Map<number, Look>();
+    /** from the run's point at `a` to vi within `most` metres, the straight line having passed its own test of length */
+    const gets = (a: number, vi: number, most: number): boolean => {
+      const had = looks.get(a), P: CNode = had?.u ?? { ...at(a, 0.5), y: feet, solid: null };
+      if (round) {
+        const look = had ?? lookFrom(P);
+        if (!had) looks.set(a, look);
+        return wayRound(look, vi, (len) => len <= most) >= 0;
+      }
+      if (clear(P, nodes[vi], Math.max(3.5, nodes[vi].y - feet) + 1)) return true;
       if (byWall) {
         barredTo[vi] = 1;
         runBarred = true;
@@ -887,7 +981,6 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       const lo = Math.min(start, end);
       const hi = Math.max(start, end);
       const P1: CNode = { ...at(end, 0.5), y: feet, solid: null };
-      const seenP1 = new Map<number, boolean>();
       // scan the cells round the run and out from its open side
       const box = (() => {
         const A = at(lo - WRAD, 0);
@@ -911,7 +1004,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
             // (1) jump off the run's end (+ double jump + dash), edge to edge from the run's end
             const dj = gapEdge(P1, v) + 0.5; // (from the run's end itself, not a cell edge)
             const far1 = jumpOffReach(drop, !!v.solid);
-            if (dj <= far1 && gets(P1, vi, far1, seenP1)) ok = true;
+            if (dj <= far1 && gets(end, vi, far1)) ok = true;
             // (2) kick straight out from a point of the run (+ double jump + dash)
             if (!ok) {
               const va = L.axis === 'x' ? v.x : v.z;
@@ -924,7 +1017,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
                 const most = kickReach(drop, !!v.solid);
                 if (far * L.n > 0 && Math.max(0, out) <= most) {
                   const ka = Math.max(lo, Math.min(hi, va));
-                  if (gets({ ...at(ka, 0.5), y: feet, solid: null }, vi, most, new Map())) ok = true;
+                  if (gets(ka, vi, most)) ok = true;
                 }
               }
             }
@@ -1043,8 +1136,8 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     return clear(u, v, Math.max(3.5, real) + 1);
   };
   /** … and the same hop round the end of a wall that stands in its straight line: the length of the shortest such way, measured as `gapEdge` does, under the
-   *  same limits as a straight one and with `fits` (what else its length must agree with); −1: none. `seen`: see `wayRound` */
-  const roundHop = (ui: number, vi: number, g: Gear, seen: Map<number, boolean>, fits: (he: number) => boolean): number => {
+   *  same limits as a straight one and with `fits` (what else its length must agree with); −1: none. `look`: from ui (`lookFrom`) */
+  const roundHop = (ui: number, vi: number, g: Gear, look: Look, fits: (he: number) => boolean): number => {
     const u = nodes[ui];
     const v = nodes[vi];
     if (climbs(u, v)) return -1; // (never refused in the first place)
@@ -1057,7 +1150,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     const legal = (he: number): boolean => (he <= most || byFace(u, v, dy, he)) && fits(he);
     if (!legal(gapEdge(u, v))) return -1; // (no way round is shorter than the straight line)
     const edge = (len: number): number => Math.max(0, len - 0.5); // (from the launch cell's far edge)
-    const len = wayRound(u, vi, Math.max(3.5, real) + 1, (q) => legal(edge(q)), seen);
+    const len = wayRound(look, vi, (q) => legal(edge(q)));
     return len < 0 ? -1 : edge(len);
   };
   /** the label of a flight that starts at ground i */
@@ -1097,8 +1190,8 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     return (!cap[ui] || from.some((L) => fitsOne(L, ui, vi))) && airHop(ui, vi, gear(ui, from));
   };
   /** … and round the end of a wall? */
-  const fliesRound = (ui: number, vi: number, from: readonly Label[], seen: Map<number, boolean>): boolean =>
-    roundHop(ui, vi, gear(ui, from), seen, (he) => !cap[ui] || from.some((L) => fitsOne(L, ui, vi, he))) >= 0;
+  const fliesRound = (ui: number, vi: number, from: readonly Label[], look: Look): boolean =>
+    roundHop(ui, vi, gear(ui, from), look, (he) => !cap[ui] || from.some((L) => fitsOne(L, ui, vi, he))) >= 0;
   let capAt = 0; // (the next in `capQueue`)
   /** THE SEARCH IN STRAIGHT LINES, until it finds nothing new. It marks what a wall refused, for the ways round walls */
   const searchStraight = () => {
@@ -1151,20 +1244,20 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     const from = cap[ui] ? (spent[ui] ?? []).filter((L) => L.flown && !L.bent) : anyCap ? [takeOff(ui)] : [];
     if (cap[ui] && !from.length) return;
     for (const L of from) L.bent = true;
-    const brought = gear(ui, from), seen = new Map<number, boolean>(), u = nodes[ui];
+    const brought = gear(ui, from), u = nodes[ui], look = lookFrom(u);
     const cu = Math.floor((u.x - dom.x0) / C), ru = Math.floor((u.z - dom.z0) / C), R = u.z > pz || brought.ph ? RP : R0;
     for (let rr = Math.max(0, ru - R); rr <= Math.min(nz - 1, ru + R); rr++) for (let cc = Math.max(0, cu - R); cc <= Math.min(nx - 1, cu + R); cc++) {
       if ((cc - cu) ** 2 + (rr - ru) ** 2 > R * R) continue;
       for (const vi of cell[rr * nx + cc]) {
         if (!barredTo[vi]) continue;
         if (!cap[vi]) {
-          if (!reached[vi] && fliesRound(ui, vi, from, seen)) arrive(ui, vi, 0);
+          if (!reached[vi] && fliesRound(ui, vi, from, look)) arrive(ui, vi, 0);
           continue;
         }
         // (a label that is no news over the straight line is none over a longer way)
         const live = from.filter((L) => news(vi, brings(L, ui, vi)) && fitsOne(L, ui, vi));
         if (!live.length) continue;
-        const he = roundHop(ui, vi, brought, seen, (q) => live.some((L) => fitsOne(L, ui, vi, q)));
+        const he = roundHop(ui, vi, brought, look, (q) => live.some((L) => fitsOne(L, ui, vi, q)));
         if (he >= 0) for (const L of live) {
           const to = brings(L, ui, vi, he);
           if (news(vi, to) && fitsOne(L, ui, vi, he)) arrive(ui, vi, 0, to);
@@ -1240,8 +1333,8 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
             if (byWall) barred.push(vi);
           }
         }
-        const seen = new Map<number, boolean>();
-        return barred.some((vi) => fliesRound(ui, vi, spent[ui] ?? [], seen));
+        const look = lookFrom(u);
+        return barred.some((vi) => fliesRound(ui, vi, spent[ui] ?? [], look));
       };
       const byRun = (ui: number): boolean => {
         const u = nodes[ui];
