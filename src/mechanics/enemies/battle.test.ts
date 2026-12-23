@@ -378,6 +378,7 @@ describe('one fight on one ground', () => {
       expect(reset, 'he has walked off its ground: nothing holds him, nothing is asked').toEqual([78, 78]);
       expect(b.missing(), 'the same one is counted once').toEqual([{ groupId: 78, now: 1, ever: 1 }]);
       hidden = null;
+      stand(w, 5, 0.1, turn); // (he is back on the ground: from outside no blow counts)
       for (const n of w.ninjas) if (n.hp() > 0) deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
       stand(w, 5, 0.2, turn);
       expect(won, 'all have really fallen').toEqual([78]);
@@ -385,12 +386,14 @@ describe('one fight on one ground', () => {
       expect(b.missing()).toEqual([{ groupId: 78, now: 0, ever: 1 }]);
     }
   });
-  it('every real death counts as a fall: his blade, his fire, an assassination, and falling out of the world', () => {
-    for (const how of ['swipe', 'fire', 'assassination', 'the world'] as const) {
-      const l = level(), w = world([spawn(7801, at(0, 0, 6), PI, { groupId: 78 })], at(0, 0, 4), l), b = new Battles(l), won: number[] = [], n = w.ninjas[0];
+  it('every real death counts as a fall: his blade, his fire, an assassination, and a kill zone', () => {
+    for (const how of ['swipe', 'fire', 'assassination', 'a kill zone'] as const) {
+      const l = level();
+      if (how === 'a kill zone') l.zones = [...l.zones, { id: 9100, kind: 'killVolume', box: box3(6, -3, 5, 9, 3, 9) }];
+      const w = world([spawn(7801, at(0, 0, 6), PI, { groupId: 78 })], at(0, 0, 4), l), b = new Battles(l), won: number[] = [], n = w.ninjas[0];
       const turn = () => void won.push(...b.step(w.ctx()).won);
       stand(w, 4, 1, turn);
-      if (how === 'the world') n.pos.y = l.bounds.min.y;
+      if (how === 'a kill zone') Object.assign(n.pos, { x: 7.5, z: 7 });
       else deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: how, damage: 999, knockback: 0 }));
       stand(w, 4, 0.3, turn);
       expect(n.hp(), how).toBe(0);

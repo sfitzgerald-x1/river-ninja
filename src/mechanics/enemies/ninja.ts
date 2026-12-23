@@ -1233,6 +1233,7 @@ export class NinjaActor implements EnemyActor {
     }
     this.health.tick(dt);
     this.steer.clearOutputs();
+    this.steer.wet = false;
     this.steer.tick(dt);
     this.lastGoal = null;
     this.forceVel = null;
@@ -2331,6 +2332,7 @@ export class NinjaActor implements EnemyActor {
       return;
     }
 
+    if (this.comeOut(ctx)) return;
     if (this.comeIn(ctx, target)) return;
     if (!target) {
       // lost the player: run to the last observed position (the lose-sight timer is running)
@@ -3278,6 +3280,31 @@ export class NinjaActor implements EnemyActor {
     }
     return m.id;
   }
+
+  /** KNOCKED INTO DEEP WATER in a battle: it wades to the nearest dry place and does nothing else. (Water does not kill it, and the steering
+   *  refuses every step into water: it would stand in it for good, and the well would hang on that.) */
+  private comeOut(ctx: SimContext): boolean {
+    if (!ctx.level.battles || !ctx.physics.inZone(this.bounds(), 'deepWater')) {
+      this.dry = null;
+      return false;
+    }
+    const phys = ctx.physics;
+    if (!this.dry) for (let r = 0.5; r <= 14 && !this.dry; r += 0.5) for (let i = 0; i < 24; i++) {
+      const a = this.yaw + (i * Math.PI) / 12, x = this.pos.x + Math.sin(a) * r, z = this.pos.z + Math.cos(a) * r;
+      const y = groundTopY(phys, x, z, this.pos.y + MOVE.stepHeight + 0.05 + r);
+      if (hazardAt(phys, { x, y, z }, STEER.hazardMargin) || !phys.isFree(bodyBox({ pos: { x, y: y + 0.05, z }, radius: R, height: H - 0.05 }))) continue;
+      this.dry = { x, y, z };
+      break;
+    }
+    if (!this.dry) return false;
+    this.squad!.release(this.id);
+    this.throwHold = 0;
+    this.role = 'return';
+    this.steer.wet = true;
+    this.moveTo(ctx, this.dry, NINJA.chaseSpeed, 0.1);
+    return true;
+  }
+  private dry: Vec3 | null = null;
 
   /** OUTSIDE ITS OWN UNWON GROUND all the same (set or shoved there): it comes straight back in, and does nothing else but cut a player
    *  within its reach. (Nothing else would bring it back: the squad may give it a place out there, and to throw it backs off even farther.) */

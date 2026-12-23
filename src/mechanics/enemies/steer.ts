@@ -285,6 +285,9 @@ export class Steering {
   private goal: Vec3 | null = null;
   private walls: WallContact[] = [];
   private jumpCd = 0;
+  /** The owner stands in deep water and is on its way out of it: water refuses no direction. The owner sets it, and takes it back on
+   *  its every step (not clearOutputs: seek() itself begins with that). */
+  wet = false;
 
   constructor(side: 1 | -1 = 1) {
     this.side = side;
@@ -337,7 +340,8 @@ export class Steering {
       if (rise < -STEER.maxDrop) return probeResult(false, jump);
       // a steep downhill terrain slope: measure the WHOLE drop from where the body stands (S16)
       if (rise < -MOVE.stepHeight * 0.25 && !gSolid && pos.y - steepDescentBottom(phys, x, z, dir, pos.y + JUMP_CLEARANCE) > STEER.maxDrop) return probeResult(false, jump);
-      if (hazardAtXYZ(phys, x, gy, z, STEER.hazardMargin)) return probeResult(false, jump);
+      // (one who already stands in deep water may walk through it: else no way out of it would ever be free)
+      if (this.wet ? phys.inZone(bodyBoxAt(x, gy - 0.5, z, R + STEER.hazardMargin, H + 0.5), 'killVolume') : hazardAtXYZ(phys, x, gy, z, STEER.hazardMargin)) return probeResult(false, jump);
       const step = rise > MOVE.stepHeight;
       if (step && !gSolid && phys.terrain.normal(x, z).y < WALK_NORMAL_Y) return probeResult(false, jump); // steep terrain = wall
       const obstacle = step && gSolid; // a discontinuous rise: must be jumped
