@@ -4,6 +4,7 @@ import type { CharacterView, GameEvents, ProjectileView } from '../../core/contr
 import { EventBus } from '../../core/events';
 import { v3, type Vec3 } from '../../core/math';
 import { END_FADE, EXPIRE_FADE, MAX_MARKS, MERGE_ANGLE, OffscreenTells, markEllipse, markReach, markSize } from './offscreen';
+import { PALETTE } from '../../core/palette';
 
 const W = 960, H = 540;
 /** A chase camera 6 m behind the player at the origin (facing -Z), pitched by `pitch` degrees (+ = looking up). */
@@ -444,6 +445,16 @@ describe('an archer\'s arrow from outside the picture: its mark stays until it h
     for (let i = 0; i < 20; i++) { expect(s.see()).toBe(1); expect(s.tells.marks[0].alpha, `frame ${i}`).toBe(1); expect(s.tells.marks[0].urgency).toBeGreaterThanOrEqual(before); }
     s.arrow.stuck = true; expect(s.see()).toBe(1); expect(s.tells.marks[0].alpha).toBe(1); expect(s.tells.marks[0].urgency).toBeCloseTo(21 / 60 / 1.4, 1);
     const t = shot(v3(0, 0, 40), 0.8); t.loose(); for (let i = 0; i < 30; i++) t.see(); t.a.telegraph = 'shoot'; t.bus.emit('enemyTelegraph', { enemyId: 5, pos: t.a.pos, kind: 'shoot', duration: 1.4 }); for (let i = 0; i < 5; i++) t.see(); t.a.telegraph = undefined; for (let i = 0; i < 5; i++) expect(t.see()).toBe(1); t.arrow.stuck = true; for (let i = 0; i < 20; i++) expect(t.see(), 'her draw was broken off meanwhile').toBe(0);
+  });
+  it('at its weakest a mark is still at four fifths of its strength, however urgent, and it beats all the same (the lead)', () => {
+    const { tells, tell } = setup(), a = enemy(5, v3(0, 0, 40), 'shoot'), cam = chase(); let low = 1, high = 0;
+    const ctx = new Proxy({ globalAlpha: 1, strokeStyle: '' } as Record<string, unknown>, { get: (t, k) => k in t ? t[k as string] : k === 'stroke' ? () => { if (t.strokeStyle === PALETTE.enemyRed) { low = Math.min(low, t.globalAlpha as number); high = Math.max(high, t.globalAlpha as number); } } : () => {} });
+    for (const duration of [0.9, 4]) { tell(5, a.pos, 'shoot', duration); for (let i = 0; i < duration * 60 - 2; i++) { tells.update(1 / 60, [player, a]); if (i > 8) tells.draw(ctx as never, W, H, i / 60, cam, player, 1 / 60); } }
+    expect(low).toBeGreaterThan(0.795); expect(low).toBeLessThan(0.82); expect(high).toBeGreaterThan(0.98);
+    // five at once: the one too many is small and still, but it warns of a blow like the others, and is no fainter than they are at their weakest
+    const many = setup(), foes = [0, 0.8, 1.6, 2.4, 3.2].map((q, i) => round(20 + i, q, 'slash')); foes.forEach((f, i) => many.tell(20 + i, f.pos, 'slash', 0.9 + 0.3 * i)); low = 1; let quiet = 0;
+    for (let i = 0; i < 40; i++) { many.tells.update(1 / 60, [player, ...foes]); if (i < 9) continue; many.tells.draw(ctx as never, W, H, i / 60, cam, player, 1 / 60); quiet += many.tells.marks.slice(0, many.tells.shown).filter(k => k.quiet).length; }
+    expect(quiet, 'one of them is quiet').toBeGreaterThan(20); expect(low).toBeGreaterThan(0.795);
   });
   it('it points to where the arrow is, however the camera turns in its flight and wherever she has gone', () => {
     const s = shot(v3(0, 0, 40), 0.8); s.loose(); s.a.pos = v3(-30, 0, -20); let seen = 0;

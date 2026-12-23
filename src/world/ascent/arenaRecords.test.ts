@@ -8,7 +8,7 @@ import { longForm } from '../journey/mode';
 import { NORTH_LIFT } from '../northLift';
 import { dzOf, JOURNEY_STRETCH, STRETCH_OF } from '../stretch';
 import { type ArenaInfo, arenasOf, keepArenas } from './arenaKit';
-import { beyondSeal, chainOfLevel, keepChain, probesAtSeal } from './closure';
+import { beyondSeal, chainOfLevel, CLOSURE_OPTS, keepChain, probesAtSeal } from './closure';
 import { buildJourney } from './journey';
 import { arenaProblems, ascentOrder, deadEndCells, type OrderPoint, type OrderStage } from './validate';
 
@@ -134,25 +134,46 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
   // `hops`: EVERY place on the near side, reached without leaving it, with a legal hop over the seal's line — not only the first
   // found (Sol on #481: a second way to the same landing hid behind the first). All of them, exactly: how many, a fingerprint of the
   // whole list, and its patches for the reader.
-  const KNOWN_WAY: Record<number, { past: number; route: [number, number, number, string | null][]; hops: { n: number; print: string; patches: { n: number; x: [number, number]; z: [number, number]; y: [number, number] }[] } }> = {
+  // (Recorded again on 2026-12-23. #503 closed the ledge outside his fort after the record was last set: its stones shed the player, but this search still stands on them, so the
+  //  way goes over them now, and the hops from the ledge and from the low ground north of his court are gone. Main e3fa52fe had the 1396; with the bamboo valley, #520, the bank
+  //  east of the river is out of the list too. The valley comes with the stretch: `stretchOff` is without either.)
+  type Hops = { n: number; print: string; patches: { n: number; x: [number, number]; z: [number, number]; y: [number, number] }[] };
+  const KNOWN_WAY: Record<number, { past: number; route: [number, number, number, string | null][]; hops: Hops; stretchOff: Hops }> = {
     100: {
       past: 3,
       route: [
         [5.5, 35.2, 274.5, null], [13.5, 39.2, 288.5, null], [7.5, 42.6, 311.5, 'rock 1461'], [11.5, 42.5, 337.5, null], [13.5, 43.2, 362.5, null], [15.5, 44.0, 387.5, null],
         [9.5, 46.9, 408.5, null], [0.5, 48.5, 420.5, null], [-2.5, 75.5, 420.5, 'rock 1478'], [17.5, 63.0, 450.5, 'run-rock 1780'], [8.5, 64.5, 472.5, null], [32.5, 65.1, 469.5, null],
-        [44.5, 64.6, 489.5, 'gatehouse-coping 16'], [66.5, 65.5, 501.5, null], [68.5, 65.8, 526.5, null], [72.5, 62.7, 555.5, null],
+        [44.5, 64.6, 489.5, 'gatehouse-coping 16'], [62.5, 63.0, 469.5, null], [65.5, 65.3, 469.5, null], [66.5, 67.1, 454.5, null], [62.5, 68.2, 450.5, null],
+        [70.5, 74.0, 471.5, 'ledge-cap 25'], [70.0, 73.8, 499.0, 'ledge-cap 56'], [70.0, 74.9, 525.0, 'ledge-cap 848'], [80.5, 61.5, 559.5, null],
       ],
       hops: {
-        n: 1912,
-        print: 'e1d1fcaefb38a068',
+        n: 892,
+        print: '04da14573d8349d9',
         patches: [
-          { n: 261, x: [66.5, 75.5], z: [508.5, 538.5], y: [65.2, 66.2] }, // the ledge outside his fort
-          { n: 342, x: [44.5, 69.5], z: [520.5, 543.5], y: [51.9, 54.5] }, // the low ground north of his court
+          { n: 52, x: [67.5, 70.5], z: [509, 535.5], y: [73.3, 77.9] }, // the stones that close the ledge outside his fort, and the hill over them
           { n: 609, x: [-20.5, 33.5], z: [524.5, 543.5], y: [62.1, 67] }, // the bank west of the seal
-          { n: 533, x: [87.5, 127.5], z: [526.5, 543.5], y: [63, 72.9] }, // the bank east of the river
+          { n: 4, x: [69.5, 70.5], z: [536.5, 537.5], y: [77.9, 77.9] },
           { n: 48, x: [34.5, 41.5], z: [538.5, 543.5], y: [64, 64] }, // the seal's own lintel
           { n: 2, x: [47.5, 47.5], z: [538.5, 539.5], y: [64, 64.1] },
-          { n: 87, x: [72.5, 86.5], z: [538.5, 543.5], y: [61.2, 63.2] }, // the river above the fall
+          { n: 42, x: [53.5, 72.5], z: [538.5, 540.5], y: [81.2, 83] },
+          { n: 105, x: [74.5, 111.5], z: [538.5, 543.5], y: [61.2, 64.5] }, // the river above the fall
+          { n: 12, x: [-25.1, -21.5], z: [541.5, 543.9], y: [68.8, 70.1] },
+          { n: 18, x: [43.5, 51.5], z: [541.5, 543.5], y: [67.1, 68.1] },
+        ],
+      },
+      stretchOff: {
+        n: 1396,
+        print: '674ac8d4789fa1ea',
+        patches: [
+          { n: 52, x: [67.5, 70.5], z: [509, 535.5], y: [73.3, 77.9] }, // the stones that close the ledge outside his fort, and the hill over them
+          { n: 609, x: [-20.5, 33.5], z: [524.5, 543.5], y: [62.1, 67] }, // the bank west of the seal
+          { n: 533, x: [87.5, 127.5], z: [526.5, 543.5], y: [63, 72.9] }, // the bank east of the river
+          { n: 4, x: [69.5, 70.5], z: [536.5, 537.5], y: [77.9, 77.9] },
+          { n: 48, x: [34.5, 41.5], z: [538.5, 543.5], y: [64, 64] }, // the seal's own lintel
+          { n: 2, x: [47.5, 47.5], z: [538.5, 539.5], y: [64, 64.1] },
+          { n: 42, x: [53.5, 72.5], z: [538.5, 540.5], y: [81.2, 83] },
+          { n: 76, x: [74.5, 86.5], z: [538.5, 543.5], y: [61.2, 62.8] }, // the river above the fall
           { n: 12, x: [-25.1, -21.5], z: [541.5, 543.9], y: [68.8, 70.1] },
           { n: 18, x: [43.5, 51.5], z: [541.5, 543.5], y: [67.1, 68.1] },
         ],
@@ -166,24 +187,59 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
     return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
   };
   const r1 = (v: number) => Math.round(v * 10) / 10;
+  // JUDGED WITHOUT THE TOPS THAT SHED HIM (the mechanics lead, 23 December: `CLOSURE_OPTS.slideTops` 'none'), this seal on these grounds only. By default this
+  // search stands on such tops, and with the sakura maze it hops from wall to wall of it past the King's shut seal; nobody can stand there. The option does
+  // not count a TOUCH of such a top, so beside it stands, for the very solids fingerprinted here: `run`, the newer search, which does, with nothing past the
+  // seal; and World Terrain's real player, 0 of 13,408 tries from such a touch.
+  // THIS COMES OUT, WITH THE OPTION, WHEN THE NEWER SEARCH IS ON MAIN.
+  const TOUCHED: Record<number, { past: number; run: string; near: string }> = {
+    1: { past: 1, run: 'cee0f40e on a45ccd1d (seed 1: 24,943 places, 373 tops touched, 0 within 60 m)', near: '37f7b6582d172ee4:87' },
+    2: { past: 1, run: 'cee0f40e on a45ccd1d (seed 2: 25,170 places, 362 tops touched, 0 within 60 m)', near: '1a7f0c81a32e518f:88' },
+    3: { past: 1, run: 'cee0f40e on a45ccd1d (seed 3: 24,942 places, 364 tops touched, 0 within 60 m)', near: '753bbb581b801c50:88' },
+  };
+  /** every solid within `r` m (plan) of the seal: its box, its shape and what a player can do on it; no ids, they change with other pieces */
+  const nearSeal = (l: Level, past: number, r = 30): string => {
+    const S = l.forts.find((f) => f.id === past)!.seal!.at(-1)!;
+    const gap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, a0 - b1, b0 - a1);
+    const list = l.solids.filter(({ box: b }) => Math.hypot(gap(b.min.x, b.max.x, S.min.x, S.max.x), gap(b.min.z, b.max.z, S.min.z, S.max.z)) <= r)
+      .map(({ box: b, shape, slideTop, climbable }) => JSON.stringify([[b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].map((v) => Math.round(v * 100) / 100), shape ?? 'box', !!slideTop, !!climbable])).sort();
+    let h = 0xcbf29ce484222325n;
+    for (const c of list.join('|')) h = ((h ^ BigInt(c.charCodeAt(0))) * 0x100000001b3n) & 0xffffffffffffffffn;
+    return `${h.toString(16)}:${list.length}`;
+  };
+  /** takes the seal judged without those tops out of the default search's findings, once it has been judged */
+  const withoutTouched = (seed: number, l: Level, o: ReturnType<typeof ascentOrder>): ReturnType<typeof ascentOrder> => {
+    const K = TOUCHED[seed];
+    if (!K) return o;
+    expect(nearSeal(l, K.past), `seed ${seed}: the solids within 30 m of seal ${K.past} have changed: run the touch search (${K.run}) on this level again, and enter the new fingerprint only if it finds nothing past the seal`).toBe(K.near);
+    const was = CLOSURE_OPTS.slideTops;
+    let strict: ReturnType<typeof ascentOrder>;
+    CLOSURE_OPTS.slideTops = 'none';
+    try { strict = ascentOrder(l, []); } finally { CLOSURE_OPTS.slideTops = was; }
+    const st = strict.stages.find((s) => s.past === K.past)!;
+    expect(st.reached, `seed ${seed}: past seal ${K.past} without the tops that shed him`).toBeNull();
+    expect(st.surfaces).toBeGreaterThan(1000);
+    // (the other seals stay with the default search, the stricter one)
+    return { ...o, problems: o.problems.filter((p) => !p.includes(`reaches past seal ${K.past} `)), stages: o.stages.map((s) => (s.past === K.past ? st : s)) };
+  };
   const wayOver = (s: OrderStage) => s.route.slice(0, s.crosses + 1).map((q) => [r1(q.x), r1(q.y), r1(q.z), q.on]);
   /** the known way, exactly: its seal, its route to the crossing, every hop over the line, and no other failure */
-  const isKnown = (seed: number, o: ReturnType<typeof ascentOrder>) => {
-    const K = KNOWN_WAY[seed];
+  const isKnown = (seed: number, o: ReturnType<typeof ascentOrder>, stretch = true) => {
+    const K = KNOWN_WAY[seed], H = stretch ? K?.hops : K?.stretchOff;
     expect(o.stages.filter((s) => s.reached).map((s) => s.past), `seed ${seed}: the seals got past`).toEqual(K ? [K.past] : []);
     expect(o.problems.length, o.problems.join('\n')).toBe(K ? 1 : 0);
-    if (!K) return;
+    if (!K || !H) return;
     const st = o.stages.find((s) => s.past === K.past)!;
     console.log(`HOPS seed ${seed}: ${st.ways.length}, print ${print(st.ways)}; ${JSON.stringify(st.patches)}`);
     expect(wayOver(st)).toEqual(K.route);
-    expect(st.patches).toEqual(K.hops.patches);
-    expect({ n: st.ways.length, print: print(st.ways) }).toEqual({ n: K.hops.n, print: K.hops.print });
+    expect(st.patches).toEqual(H.patches);
+    expect({ n: st.ways.length, print: print(st.ways) }).toEqual({ n: H.n, print: H.print });
   };
 
   for (const seed of SEEDS)
     it(`THE WHOLE-MAP ORDER JUDGES ALL THREE SEALS (seed ${seed}): nothing past one without passing it`, T, () => {
     const l = buildJourney(seed);
-    const o = ascentOrder(l);
+    const o = withoutTouched(seed, l, ascentOrder(l));
     console.log(`ORDER ${o.stages.map((s) => `${s.from} → seal ${s.past}: ${s.surfaces} surfaces`).join('; ')}`);
     isKnown(seed, o);
     expect(o.stages.map((s) => s.past)).toEqual([1, 2, 3]);
@@ -204,7 +260,7 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
 
   if (SEEDS.some((q) => KNOWN_WAY[q]))
     it('the known way past a seal is main’s: the same with the stretch off (seed 100)', T, () => {
-      isKnown(100, ascentOrder(unstretched(100)));
+      isKnown(100, ascentOrder(unstretched(100)), false);
     });
 
   it('a power counts only where he can have it: Phase takes him past the Ronin’s seal, and no stage before it grants Phase (seed 3)', T, () => {

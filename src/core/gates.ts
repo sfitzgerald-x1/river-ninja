@@ -98,9 +98,12 @@ export class GateController {
     private readonly opts: GateControllerOptions = {},
   ) {
     const ev = sim.events;
+    // (a leaf right under a lintel that sheds the player sheds him too: a gate is one piece to him. In the game that is the Bandit King's, world/ascent/build.ts)
+    const lintels = sim.level.solids.filter((s) => s.tag === 'seal-lintel' && s.slideTop === true).map((s) => s.box);
+    const sheds = (b: Box3) => lintels.some((t) => Math.abs(t.min.y - b.max.y) < 0.05 && t.min.x < b.max.x && t.max.x > b.min.x && t.min.z < b.max.z && t.max.z > b.min.z);
     for (const f of sim.level.forts)
       if (f.seal?.length)
-        this.sealed.set(f.id, f.seal.map((box) => ({ id: this.nextSolidId++, box, material: 'stone', tag: 'seal', group: f.id })));
+        this.sealed.set(f.id, f.seal.map((box) => ({ id: this.nextSolidId++, box, material: 'stone', tag: 'seal', group: f.id, ...(sheds(box) ? { slideTop: true } : {}) })));
     if (this.sealed.size || opts.extraSolids?.().length) this.apply();
     ev.on('bossEngaged', (e) => {
       const f = this.fort(e.fortId);
