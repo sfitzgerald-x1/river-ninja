@@ -6,6 +6,7 @@
 // Frame as everywhere: +Y up, −X is EAST. Geometry that follows the ground is DERIVED from the layout and the terrain
 // (the gap's lips, the court bridge, the brook bridge, the spur), so the terrain coder's next cut moves it with the road.
 import type { Level } from '../../core/contract';
+import { CAMPFIRES_OPEN } from './campfiresOn';
 import { box3, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TORII, toriiScale } from '../ascent/kit';
@@ -162,7 +163,13 @@ export function journeyLeg2(ctx: JourneyCtx): LegStructures {
   for (const [x, z] of [[18.6, 91], [33.9, 96], [33.6, 117]] as XZ[]) P.decor('stoneLantern', x, z, { tag: 'village-lamp' }); // (standing at grade: the hanging lantern model has no post or bracket — the captain's review)
   P.decor('fence', 13, 98.7, { yaw: 0.2, tag: 'laundry' });
   P.decor('fence', 17.6, 110.4, { yaw: Math.PI / 2, tag: 'laundry' });
-  P.decor('campfire', 36.5, 102.5, { scale: 0.9 });
+  if (CAMPFIRES_OPEN.on) {
+    // (out in the hamlet square, ≥ 5.2 m from the lodging eave and ≥ 6.7 m from the storehouse, cleared of shrubs, with seat stones)
+    P.clear(28.0, 99.0, 37.0, 108.0, { trees: true, undergrowth: true, zones: true });
+    P.decor('campfire', 32.5, 103.5, { scale: 0.9 });
+    for (const [sx, sz, syaw] of [[31.1, 102.9, 0.5], [33.8, 102.8, 2.1], [32.2, 105.0, 1.3]] as [number, number, number][])
+      P.decor('rock', sx, sz, { scale: 0.48, yaw: syaw, tag: 'seat-stone' });
+  } else P.decor('campfire', 36.5, 102.5, { scale: 0.9 });
   shrine(P, th, LEG2.shrines.hamlet);
   // J2: a patrol round the square's north half, a guard at the brook bridge, one resting by the fire, and the archer on
   // H3's ridge (the end of the east roof line) watching the square and the paddies' top terrace
@@ -174,7 +181,7 @@ export function journeyLeg2(ctx: JourneyCtx): LegStructures {
       // (2005 EXPLICIT: J1's retired 2004 stays unused — every id after it keeps its own; Sol's rule for a retired id)
       { id: 2005, kind: 'ninja', class: 'blade', pos: feet(th, 28, 106), yaw: Math.PI / 2, patrol: [feet(th, 28, 106), feet(th, 37, 106), feet(th, 37, 113), feet(th, 28, 113)] },
       { kind: 'ninja', class: 'blade', pos: feet(th, 35, 116.2), yaw: Math.PI },
-      { kind: 'ninja', class: 'blade', pos: feet(th, 37.8, 101.8), yaw: yawOf({ x: 36.5 - 37.8, y: 0, z: 102.5 - 101.8 }), rest: 'sit' },
+      CAMPFIRES_OPEN.on ? { kind: 'ninja', class: 'blade', pos: feet(th, 33.8, 102.8), yaw: yawOf({ x: 32.5 - 33.8, y: 0, z: 103.5 - 102.8 }), rest: 'sit' } : { kind: 'ninja', class: 'blade', pos: feet(th, 37.8, 101.8), yaw: yawOf({ x: 36.5 - 37.8, y: 0, z: 102.5 - 101.8 }), rest: 'sit' },
       { kind: 'ninja', class: 'archer', pos: { x: ridge.x, y: ridge.y, z: ridge.z }, yaw: yawOf({ x: 30 - ridge.x, y: 0, z: 104 - ridge.z }), watch: [feet(th, 30, 104), feet(th, 2, 106)] },
     ],
   });
