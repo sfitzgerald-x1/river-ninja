@@ -2,6 +2,7 @@
 // On the journey (seed 1), the shipped actors, nothing patched. Every number is read from ARCHER / ARCHER_AI, so the same file runs on
 // the code before the change too. Report and bars, long form (JOURNEY_LONG=1); every line starts with [reach40-places].
 //  A  nobody has noticed him: he rests at the shrine            B  she has noticed him: he runs to the shrine and rests there
+//     (A and B: one row each per entry of SHRINE_LINES, under the names given there; the world's level check reads that list)
 //  C  places inside a shrine's circle she could shoot at        D  the ring round the Fort shrine, archer 114 (checks the bench)
 //  E  archer 2101 and group 232's ambush ground
 import { describe, expect, it } from 'vitest';
@@ -20,6 +21,7 @@ import { isEnemyActor, type EnemyActor } from '../shared/enemy';
 import { isUnstandableTop } from '../shared/kinematics';
 import { ARCHER, NINJA, STEALTH } from '../shared/tuning';
 import { ARCHER_AI, ArcherActor, rememberAuthoredZones } from './archer';
+import { SHRINE_LINES } from './shrineLines';
 
 const LONG = { timeout: 1_800_000 };
 const REST_S = 60;
@@ -31,7 +33,6 @@ const SHRINE_DY: number = ARCHER_AI.noDraw.shrineDy;
 const P_R = BODY_SIZE.player.radius;
 const P_H = BODY_SIZE.player.height;
 const WALK = 0.45; // stick: a walk (a full stick runs), so he stops where he is meant to
-const PAIRS: readonly [archer: number, shrine: string][] = [[115, 'Fort shrine'], [113, 'Fort shrine'], [3014, 'Terrace shrine']];
 
 const say = (s: string): void => console.log(`[reach40-places] ${s}`);
 const at = (p: Vec3): string => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
@@ -356,11 +357,21 @@ const verdict = (failures: readonly string[]): void => {
   expect(failures).toEqual([]);
 };
 
+describe('the list of shrine lines (shrineLines.ts)', () => {
+  it('names an archer and a shrine of the journey in every entry, and no entry twice', { timeout: 120_000 }, () => {
+    for (const l of SHRINE_LINES) {
+      expect(spawnOf(l.archer).class, `${l.archer}`).toBe('archer');
+      expect(shrineOf(l.shrine).shrine, l.shrine).toBe(true);
+    }
+    expect(new Set(SHRINE_LINES.map((l) => l.rows[0])).size).toBe(SHRINE_LINES.length);
+  });
+});
+
 describe.runIf(longForm())(`the archers' bows of ${MAX} m and the places of rest`, () => {
-  it('A: nobody has noticed him, he rests at the shrine', LONG, async () => {
+  for (const l of SHRINE_LINES) it(l.rows[0], LONG, async () => {
     const failures: string[] = [];
     say(`A the bow reaches ${MAX} m, an alerted archer sees ${SIGHT} m; he stands still (the game has no kneeling or resting action at a shrine)`);
-    for (const [id, name] of PAIRS) {
+    for (const [id, name] of [[l.archer, l.shrine]] as const) {
       const shrine = shrineOf(name).pos;
       const spawns = nearPair(spawnOf(id), shrine);
       const all = { left: 0, hers: 0, meter: 0, near: Infinity, nearWho: 'nobody', came: 0, hits: 0 };
@@ -422,9 +433,9 @@ describe.runIf(longForm())(`the archers' bows of ${MAX} m and the places of rest
     verdict(failures);
   });
 
-  it('B: she has noticed him, he runs to the shrine and rests', LONG, async () => {
+  for (const l of SHRINE_LINES) it(l.rows[1], LONG, async () => {
     const failures: string[] = [];
-    for (const [id, name] of PAIRS) {
+    for (const [id, name] of [[l.archer, l.shrine]] as const) {
       const shrine = shrineOf(name).pos;
       const mine = spawnOf(id);
       const spawns = nearPair(mine, shrine);
