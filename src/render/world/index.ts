@@ -18,6 +18,7 @@ import { caneBarrier } from './forestLoop';
 import { huntFloor, plantFloor, snowFloor } from './forestFloor';
 import { forestCanes } from './forestCanes';
 import { trodden } from './trodden';
+import { SnowTracks } from './snowTracks';
 import { forestReeds } from './forestReeds';
 import { isCrag } from './snowCrag';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
@@ -69,6 +70,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private grove?: Grove;
   private village?: Village;
   private stables: T.Mesh[] = [];
+  private tracks?: SnowTracks;
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
   private mistBed?: ReturnType<typeof shrineFog>;
@@ -409,6 +411,10 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(...this.stables);
       this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
     }
+    if (b.snow) {
+      this.tracks = new SnowTracks(level,scene,pathMap,this.stables[0]?.material as T.MeshBasicMaterial | undefined);
+      this.root.add(this.tracks.mesh);
+    }
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, () => plainInstances ??= instanceWash());
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
     const yard = drillYard(level.solids, terrain);
@@ -540,6 +546,7 @@ export class InkWorldRenderer implements WorldRenderer {
   setSealOpen(fortId: number) { this.rites?.open(fortId); }
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
+    this.tracks?.update(camera.position,time,dt,actors);
     this.bars?.update(time);
     this.patio?.update(time);
     this.rites?.update(dt);
@@ -596,6 +603,8 @@ export class InkWorldRenderer implements WorldRenderer {
       for (const mesh of this.forest.meshes) { mesh.removeFromParent(); mesh.dispose(); }
       this.forest.dispose(); this.forest = undefined;
     }
+    // Stables owns its atlas (and releases it with the timber material).
+    if (this.tracks) this.tracks.mesh.material.uniforms.yard.value = null;
     const resources = new Set<T.Texture | T.Material | T.BufferGeometry>();
     // The original owns the inkMap lease even if only its clones were drawn.
     if (this.formMaterial) resources.add(this.formMaterial);
@@ -614,7 +623,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
     this.cover = [];
     this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.vineMeshes = [];
-    this.hearth = undefined; this.village=undefined; this.stables=[];
+    this.hearth = undefined; this.village=undefined; this.stables=[]; this.tracks=undefined;
     this.clouds = undefined;
     this.sky = undefined; this.leaves = undefined; this.updateFog = undefined;
     this.restore?.(); this.restore = undefined;
