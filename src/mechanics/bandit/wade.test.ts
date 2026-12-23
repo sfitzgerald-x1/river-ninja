@@ -4,8 +4,13 @@ import { describe, expect, it } from 'vitest';
 import type { Actor, Level } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
+import { squadFor } from '../enemies';
 import { BANDIT, MOVE } from '../shared/tuning';
-import { at, flatLevel, setup, solid, spawn } from './testkit';
+import { KING_OF_SQUAD, type SquadKing } from './common';
+import { at, flatLevel, setup, solid, spawn as plainSpawn } from './testkit';
+
+/** Everybody here has a border, one that is never passed: only then does he wade (bandit.ts `bordered`). */
+const spawn: typeof plainSpawn = (id, pos, yaw, extra, kind) => plainSpawn(id, pos, yaw, { letGo: { post: 1000, gap: 1000 }, ...extra }, kind);
 
 type Held = Actor & { health: { hp: number; max: number; invuln: number } };
 type Kind = 'bandit' | 'lieutenant';
@@ -15,8 +20,9 @@ const lake = (depth: number, deck = false): Level => ({
   terrain: terrainFromFn(-120, -60, 0.5, 481, 241, (x) => -Math.min(depth, Math.max(0, x * 0.5))),
   rivers: [{ points: [{ x: 0, y: 0 }, { x: 200, y: 0 }], widths: [200, 200], surfaceY: [0, 0], flow: 0 }],
 });
-/** The speed his legs reach after a player who stays 9 m ahead of him, from x 10 on (the fastest quarter second: he also stops to look). */
-function pace(level: Level, kind: Kind, y: number): number {
+/** The speed his legs reach after a player who stays 9 m ahead of him, from x 10 on (the fastest quarter second: he also stops to look).
+ *  `king`: he is a living Bandit King's man, who pursues or does not. */
+function pace(level: Level, kind: Kind, y: number, king?: { pursues: boolean }): number {
   const w = setup([spawn(900, at(10, y, 0), Math.PI / 2, {}, kind)], at(19, y, 0), level, 0, { check: false });
   const p = w.player as unknown as Held, b = w.bandits()[0];
   const step = () => {
@@ -27,6 +33,10 @@ function pace(level: Level, kind: Kind, y: number): number {
     w.step();
   };
   step();
+  if (king) {
+    const k: SquadKing = { id: 1, alive: () => true, inOpening: () => false, pursuing: () => king.pursues, cannotReach: () => false, campWaypoint: (_c, _from, to) => to };
+    KING_OF_SQUAD.set(squadFor(w.sim.physics, 1), k);
+  }
   b.notice(w.ctx(), { ...p.pos } as Vec3, 'boss');
   const xs: number[] = [];
   let best = 0;
@@ -39,14 +49,21 @@ function pace(level: Level, kind: Kind, y: number): number {
 }
 
 describe('wading', () => {
-  it.each<Kind>(['bandit', 'lieutenant'])('a %s: his full speed on dry ground, in 0.1 m of water and on a causeway, six tenths of it from 0.2 m on', (kind) => {
+  it.each<Kind>(['bandit', 'lieutenant'])('a %s: his full speed on dry ground, in 0.1 and 0.19 m of water and on a causeway, six tenths of it in 0.21, 0.25, 0.6 and 0.9 m', (kind) => {
     const dry = pace(flatLevel(), kind, 0.001);
-    const got = [0.1, 0.25, 0.6, 0.9].map((d) => pace(lake(d), kind, -d + 0.001)), deck = pace(lake(0.9, true), kind, 0.101);
-    console.log(`[wade] ${kind}: dry ${dry.toFixed(2)}, 0.1 m ${got[0].toFixed(2)}, 0.25 m ${got[1].toFixed(2)}, 0.6 m ${got[2].toFixed(2)}, 0.9 m ${got[3].toFixed(2)}, causeway ${deck.toFixed(2)} m/s`);
+    const depths = [0.1, 0.19, 0.21, 0.25, 0.6, 0.9];
+    const got = depths.map((d) => pace(lake(d), kind, -d + 0.001)), deck = pace(lake(0.9, true), kind, 0.101);
+    console.log(`[wade] ${kind}: dry ${dry.toFixed(2)}, ${depths.map((d, i) => `${d} m ${got[i].toFixed(2)}`).join(', ')}, causeway ${deck.toFixed(2)} m/s`);
     if (kind === 'bandit') expect(dry).toBeGreaterThan(BANDIT.chaseSpeed * 0.8); // (each has a pace of his own)
-    expect(got[0]).toBeCloseTo(dry, 1);
+    for (const v of got.slice(0, 2)) expect(v).toBeCloseTo(dry, 1);
     expect(deck).toBeCloseTo(dry, 1);
-    for (const v of got.slice(1)) expect(v).toBeCloseTo(dry * MOVE.waterSpeedMul, 1);
+    for (const v of got.slice(2)) expect(v).toBeCloseTo(dry * MOVE.waterSpeedMul, 1);
+  });
+  it.each([false, true])('a Bandit King\'s man makes the same speed in 0.5 m of water as on land (the King pursues: %s)', (pursues) => {
+    const dry = pace(flatLevel(), 'bandit', 0.001, { pursues }), wet = pace(lake(0.5), 'bandit', -0.499, { pursues }), other = pace(lake(0.5), 'bandit', -0.499);
+    console.log(`[wade] a King's man (he pursues: ${pursues}): dry ${dry.toFixed(2)}, 0.5 m ${wet.toFixed(2)} m/s; a man of no King in 0.5 m ${other.toFixed(2)}`);
+    expect(wet).toBeCloseTo(dry, 1);
+    expect(other).toBeCloseTo(dry * MOVE.waterSpeedMul, 1);
   });
   it('thick growth in the water: the lower of the two limits, not one on top of the other (as for the player)', () => {
     const grown = (l: Level): Level => ({ ...l, zones: [...l.zones, { id: 77, kind: 'thicket', box: box3(-100, -5, -60, 100, 5, 60), tag: 'bamboo', dense: true }] });

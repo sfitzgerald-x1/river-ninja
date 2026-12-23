@@ -15,6 +15,8 @@ import { BANDIT_AI, type BanditActor } from './bandit';
 import { alertOn, at, flatLevel, setup, setupReal, solid, spawn, zone } from './testkit';
 
 vi.setConfig({ testTimeout: 120_000 });
+// (the ordinary bandits have not taken the rule yet: here they have)
+(BANDIT_AI as { starRule: boolean }).starRule = true;
 afterEach(() => void STAR_RULE_OFF.delete('bandit'));
 
 const DT = FIXED_DT;
