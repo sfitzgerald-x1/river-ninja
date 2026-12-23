@@ -49,18 +49,25 @@ describe('return zones behind a wall', () => {
     const flank = (NinjaActor.prototype as unknown as { spotOnSurface(this: object, ctx: SimContext, spot: object): boolean }).spotOnSurface;
     const slot = (Squad.prototype as unknown as { stand(this: object, phys: PhysicsWorld, q: object): object | null }).stand;
     let n = 0, off = 0, told = 0, first = '';
+    const inZone = { flank: 0, slot: 0 }; // (accepted though a zone reaches there: each of the two questions passes over it by itself)
     for (const p of places()) {
       for (const r of [1.6, 2.6, 5.5]) for (let i = 0; i < 16; i++) {
         const q = { x: p.x + Math.sin((i * Math.PI) / 8) * r, y: p.y, z: p.z + Math.cos((i * Math.PI) / 8) * r };
         const ask = (ph: PhysicsWorld) => `${flank.call({ pos: p, onSurface: () => ({ clipped: false }) }, { physics: ph } as SimContext, q)} ${JSON.stringify(slot.call({ center: p }, ph, q))}`;
         const a = ask(withZones), b = ask(without);
         n++;
-        if (hazardAt(withZones, q) && !hazardAt(without, q)) told++;
+        if (hazardAt(withZones, q) && !hazardAt(without, q)) {
+          told++;
+          if (a.startsWith('true')) inZone.flank++;
+          if (!a.endsWith('null')) inZone.slot++;
+        }
         if (a !== b) { off++; first ||= `player at (${p.x.toFixed(1)}, ${p.z.toFixed(1)}), spot (${q.x.toFixed(1)}, ${q.z.toFixed(1)}): ${a} instead of ${b}`; }
       }
     }
-    console.log(`RETURN ONLY: ${n} spots round a player, ${told} reach into a zone, ${off} judged differently${first ? `, first ${first}` : ''}`);
+    console.log(`RETURN ONLY: ${n} spots round a player, ${told} reach into a zone (there ${inZone.flank} flank points and ${inZone.slot} slots pass), ${off} judged differently${first ? `, first ${first}` : ''}`);
     expect(told, 'the row asks through the wall').toBeGreaterThan(100);
+    expect(inZone.flank, 'flank points').toBeGreaterThan(0);
+    expect(inZone.slot, 'slots').toBeGreaterThan(0);
     expect(first).toBe('');
   });
   it('a place inside one is refused, to stand on and to arrive at', () => {

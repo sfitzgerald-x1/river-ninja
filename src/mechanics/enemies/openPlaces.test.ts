@@ -8,16 +8,17 @@ import { bodyBox, PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
 import { Squad, squadFor, type NinjaActor } from './index';
 import { hazardAt } from './steer';
-import { TACTICS } from './tactics';
+import { ringRadius, slashReach, TACTICS } from './tactics';
 import { at, flatLevel, setup, solid, spawn, type World } from './testkit';
 
 /** What the rows read of a red's pincer: it asks `spotOnSurface` last of all, so the point that passes there is the one it takes. */
-interface Pincer { spotOnSurface(ctx: SimContext, spot: Vec3): boolean; pincerSpot: boolean; pincerNoSpot: number }
+interface Pincer { spotOnSurface(ctx: SimContext, spot: Vec3, him?: Vec3 | null): boolean; pincerSpot: boolean; pincerNoSpot: number }
 const pincer = (n: NinjaActor) => n as unknown as Pincer;
 const onFlank = (n: NinjaActor, taken: (q: Vec3) => void): void => {
   const p = pincer(n), ask = p.spotOnSurface.bind(n);
-  p.spotOnSurface = (ctx, q) => { const ok = ask(ctx, q); if (ok) taken({ ...q }); return ok; };
+  p.spotOnSurface = (ctx, q, him) => { const ok = ask(ctx, q, him); if (ok) taken({ ...q }); return ok; };
 };
+const PI = Math.PI;
 const withPlaces = <T,>(open: boolean, f: () => T): T => {
   const was = TACTICS.openPlaces;
   TACTICS.openPlaces = open;
@@ -36,6 +37,9 @@ const slotsOf = (phys: PhysicsWorld, bodies: Vec3[], melee: number[] = []) => {
   return bodies.map((_, i) => i + 1).filter((id) => !melee.includes(id)).map((id) => ({ q: sq.ringSlot(id, 0, phys)!, holds: sq.isHolding(id) }));
 };
 
+/** The nearest to him a place of the inner ring may be moved up. */
+const nearest = () => ringRadius() - TACTICS.exposureMargin - 1e-6;
+
 /** A wall 4 m high and 1 m thick, its near face `d` m from the player at the origin. */
 const wall = (d: number): Solid => solid(box3(-20, 0, d, 20, 4, d + 1));
 
@@ -47,6 +51,7 @@ describe('places round the player: a clear line from him', () => {
     const on = withPlaces(true, ask);
     expect(on.q.z).toBeLessThan(1.5);
     expect(on.holds, 'and it has a place').toBe(false);
+    expect(Math.hypot(on.q.x, on.q.z), 'not moved up to the front of the wall, into his reach (squad.ts feasible: `this.hidden`)').toBeGreaterThanOrEqual(nearest());
   });
   it('beyond a wall, three reds after him for 10 s: no ring slot and no flank point', () => {
     // (1.5 m from the wall a flank point, 2.65 m from him, would stand IN it: only 0.6 m from it do they fit beyond)
@@ -65,7 +70,9 @@ describe('places round the player: a clear line from him', () => {
     });
     const off = [1.5, 0.6].map((d) => run(false, d)), on = [1.5, 0.6].map((d) => run(true, d));
     expect(off[1].flanksBeyond, 'without the rule a flank point lies beyond: the row asks something').toBeGreaterThan(0);
+    expect(Math.max(...off.map((n) => n.slotsBeyond)), 'and a slot does').toBeGreaterThan(0);
     for (const n of on) {
+      expect(n.slots, 'places are given').toBeGreaterThan(0);
       expect(n.slotsBeyond).toBe(0);
       expect(n.flanksBeyond).toBe(0);
     }
@@ -78,6 +85,121 @@ describe('places round the player: a clear line from him', () => {
     console.log(`OPEN PLACES behind a pillar and a trunk: slots now ${on.map((s) => `${Math.hypot(s.q.x, s.q.z).toFixed(2)} m from him at (${s.q.x.toFixed(2)}, ${s.q.z.toFixed(2)})`).join(' and ')}`);
     expect(on.map((s) => clear(phys, at(0, 0, 0), s.q))).toEqual([true, true]);
     expect(on.map((s) => s.holds)).toEqual([false, false]);
+    for (const s of on) expect(Math.hypot(s.q.x, s.q.z), 'nor in front of them, in his reach').toBeGreaterThanOrEqual(nearest());
+  });
+  it('an outer place hidden by a wall is not moved up onto the inner ring, behind an attacker', () => {
+    // GUARDS squad.ts feasible(): the limit is measured from the ring asked for. (Straight at the wall, 5 m from him: beyond it there is room.)
+    const phys = new PhysicsWorld(flatLevel([wall(5)]));
+    const ask = () => {
+      const sq = new Squad(1) as unknown as { share(p: Vec3, t: number, s: number): void; feasible(ph: PhysicsWorld, p: Vec3, placed: Vec3[]): Vec3 | null };
+      sq.share(at(0, 0, 0), 0, 3);
+      return sq.feasible(phys, at(0, 0, ringRadius() + TACTICS.outerRingStep), []);
+    };
+    expect(withPlaces(false, ask)!.z, 'without the rule it lies beyond').toBeGreaterThan(6);
+    expect(withPlaces(true, ask)).toBeNull();
+  });
+  it('he stands in a small room: the reds with no place round him come up from far away and wait near it, closed or with a doorway', () => {
+    // GUARDS ninja.ts: `this.comingUp`. The room is 4.2 m across, its walls 0.3 m thick and 4 m high; five reds 20 m away.
+    const far = ringRadius() + TACTICS.outerRingStep + 0.5, a = 2.1, b = 2.4;
+    for (const door of [0, 0.6]) {
+      const south = door ? [solid(box3(-b, 0, -b, -door, 4, -a)), solid(box3(door, 0, -b, b, 4, -a))] : [solid(box3(-b, 0, -b, b, 4, -a))];
+      const room = [...south, solid(box3(-b, 0, a, b, 4, b)), solid(box3(-b, 0, -a, -a, 4, a)), solid(box3(a, 0, -a, b, 4, a))];
+      const w = setup([150, 165, 180, 195, 210].map((deg, i) => spawn(940 + i, polar(deg, 20), ((deg + 180) * Math.PI) / 180)), at(0, 0, 0), flatLevel(room));
+      const idle = w.ninjas.map((n) => ({ n, last: { ...n.pos }, t: 0, longest: 0 }));
+      let pressing = 0;
+      alertAll(w);
+      w.run(8, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        for (const m of idle) {
+          if (m.n.awareness() !== 'alert') m.n.notice(w.ctx(), w.player.pos, 'group'); // (they know where he is)
+          m.t = distXZ(m.n.pos, w.player.pos) > far && distXZ(m.n.pos, m.last) < 0.004 ? m.t + 1 / 60 : 0;
+          m.longest = Math.max(m.longest, m.t);
+          m.last = { ...m.n.pos };
+        }
+        pressing = Math.max(pressing, squadFor(w.sim.physics, 1).melee.size);
+      });
+      const dist = w.ninjas.map((n) => distXZ(n.pos, w.player.pos));
+      console.log(`OPEN PLACES a room ${door ? 'with a doorway' : 'closed'}: after 8 s ${dist.map((d) => d.toFixed(1)).join(', ')} m from him; longest idle farther out than ${far} m: ${Math.max(...idle.map((m) => m.longest)).toFixed(1)} s; at most ${pressing} pressing`);
+      expect(Math.max(...dist), door ? 'doorway' : 'closed').toBeLessThanOrEqual(far);
+      expect(Math.max(...idle.map((m) => m.longest))).toBeLessThanOrEqual(2);
+      expect(pressing, 'coming up is not attacking').toBeLessThanOrEqual(2);
+    }
+  });
+  it('his back to a thin wall, three reds for 20 s: as many cuts as without the rule, and the second attacker is not rooted', () => {
+    // GUARDS ninja.ts pincerMelee(): with no flank point it strikes from its own place or comes up to the ring
+    const run = (open: boolean) => withPlaces(open, () => {
+      const w = setup([-3, 0, 3].map((x, i) => spawn(930 + i, at(x, 0, -14), 0)), at(0, 0, 0), flatLevel([wall(0.6)]));
+      const still = w.ninjas.map((n) => ({ n, last: { ...n.pos }, wait: 0, t: 0, longest: 0 }));
+      alertAll(w);
+      w.run(20, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        for (const m of still) {
+          const wait = pincer(m.n).pincerNoSpot, far = distXZ(m.n.pos, w.player.pos) > ringRadius() + 0.5;
+          m.t = wait > m.wait && far && distXZ(m.n.pos, m.last) < 0.004 ? m.t + 1 / 60 : 0;
+          m.longest = Math.max(m.longest, m.t);
+          m.wait = wait;
+          m.last = { ...m.n.pos };
+        }
+      });
+      const cuts = w.events('enemyTelegraph', (e) => e.kind === 'slash').length, rooted = Math.max(...still.map((m) => m.longest));
+      console.log(`OPEN PLACES back to a wall, rule ${open ? 'on' : 'off'}: ${cuts} cuts in 20 s, the second attacker rooted far off for at most ${rooted.toFixed(2)} s`);
+      return { cuts, rooted };
+    });
+    const off = run(false), on = run(true);
+    expect(on.cuts).toBeGreaterThanOrEqual(off.cuts - 1);
+    expect(on.rooted).toBeLessThan(0.3);
+  });
+  it('with no flank point the second attacker strikes from where it stands, but not from behind a low wall his line does not cross', () => {
+    // GUARDS ninja.ts pincerMelee(): `openTo(…, this.pos)` in `here`. The lead stands at z +2.6, the second opposite; every flank point is refused.
+    const cuts = (cover: boolean) => {
+      const w = setup([spawn(920, at(0, 0, 2.6), PI), spawn(921, at(0, 0, -2.6), 0)], at(0, 0, 0), flatLevel(cover ? [solid(box3(-0.6, 0, -1.5, 0.6, 1.2, -1.1))] : []));
+      const [lead, second] = w.ninjas;
+      for (const n of w.ninjas) pincer(n).spotOnSurface = () => false;
+      alertAll(w);
+      let own = 0;
+      const sq = squadFor(w.sim.physics, 1);
+      w.run(12, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        Object.assign(lead.pos, at(0, 0, 2.6));
+        Object.assign(second.pos, at(0, 0, -2.6));
+        if ([...sq.melee][0] === lead.id && second.debug().action === 'windup') own++;
+      });
+      return own;
+    };
+    expect(2.6).toBeLessThan(slashReach());
+    expect(cuts(false), 'in the open it strikes from there').toBeGreaterThan(0);
+    expect(cuts(true), 'behind the low wall it does not').toBe(0);
+  });
+  it('a gate that opens while he stands still: the places in the gateway count at once', () => {
+    // GUARDS squad.ts valid(): `standMemo` is cleared when the gates change
+    const phys = new PhysicsWorld(flatLevel()), leaf = solid(box3(-1.5, 0, 4, 1.5, 4, 5));
+    phys.setDynamicSolids([leaf]);
+    const sq = new Squad(1) as unknown as { share(p: Vec3, t: number, s: number): void; valid(ph: PhysicsWorld, q: Vec3, placed: Vec3[]): Vec3 | null };
+    sq.share(at(0, 0, 0), 0, 3);
+    const ask = () => sq.valid(phys, at(0, 0, 4.5), []) !== null;
+    expect(ask(), 'the leaf stands there').toBe(false);
+    phys.setDynamicSolids([]);
+    expect(ask(), 'open').toBe(true);
+    phys.setDynamicSolids([leaf]);
+    expect(ask(), 'shut again').toBe(false);
+  });
+  it('MEASURED, no expectation: one of three reds starts beyond a long wall 4 m high', () => {
+    for (const open of [false, true]) withPlaces(open, () => {
+      const w = setup([spawn(910, at(-2, 0, -6), 0), spawn(911, at(2, 0, -6), 0), spawn(912, at(0, 0, 9), PI)], at(0, 0, 0), flatLevel([wall(4)]));
+      const m = w.ninjas[2];
+      let last = { ...m.pos }, still = 0, longest = 0, beyond = 0, pressed = 0;
+      alertAll(w);
+      w.run(20, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        if (m.awareness() !== 'alert') m.notice(w.ctx(), w.player.pos, 'group');
+        still = distXZ(m.pos, last) < 0.004 ? still + 1 / 60 : 0;
+        longest = Math.max(longest, still);
+        if (m.pos.z > 5) beyond += 1 / 60;
+        if (m.pos.z > 5 && m.pos.z < 5.5) pressed += 1 / 60;
+        last = { ...m.pos };
+      });
+      console.log(`OPEN PLACES long wall, rule ${open ? 'on' : 'off'}: 20 s, ${beyond.toFixed(1)} s beyond it, ${pressed.toFixed(1)} s of them at its face, longest stand ${longest.toFixed(1)} s, at the end at (${m.pos.x.toFixed(1)}, ${m.pos.z.toFixed(1)})`);
+    });
   });
   it('in the open nothing changes: four reds, 20 s, the same places on every step and the same events', () => {
     // (a red's own dice are seeded by its id)

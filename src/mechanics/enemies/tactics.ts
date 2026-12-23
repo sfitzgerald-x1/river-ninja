@@ -24,6 +24,8 @@ export const TACTICS = {
   outerRingStep: 2, // m
   /** A place round the player counts only with a clear line from him to it (openTo): not beyond a wall, nor behind a pillar or a trunk. */
   openPlaces: true,
+  /** With openPlaces: a ringer without a place comes up once farther from him than the outer ring, and stops this far (m) inside it. */
+  comeUpSlack: 0.3,
   /** Candidate bearings for a ring repair, every this many degrees (S32 / S34). */
   ringBearingStepDeg: 5, // a repair moves a slot ≈ 0.4 m at the ring radius, not a jump
   /** A repair looks this far round from the slot's bearing (inner, then outer ring) before crossing the circle. */

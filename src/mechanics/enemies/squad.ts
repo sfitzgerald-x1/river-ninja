@@ -666,11 +666,17 @@ export class Squad {
   private hidden = false;
   /** Static part of `valid` (support, solids, hazards) memoised per x/z/centre height: slots repeat every step. */
   private readonly standMemo = new Map<string, Vec3 | null>();
+  /** The gates and seals (PhysicsWorld.dynamicVersion) `standMemo` was filled with. */
+  private standRev = NaN;
   /** A standable destination at `q`: support within 1 m of the centre height, body clear of solids and hazards. */
   private valid(phys: PhysicsWorld | null, q: Vec3, placed: Vec3[]): Vec3 | null {
     this.candidateChecks++;
     if (placed.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < TACTICS.slotMinDist && Math.abs(o.y - q.y) < H)) return null;
     if (!phys || !this.center) return q;
+    if (TACTICS.openPlaces && phys.dynamicVersion() !== this.standRev) {
+      this.standMemo.clear(); // (a gate or seal opened or closed: what was found with the others standing says nothing)
+      this.standRev = phys.dynamicVersion();
+    }
     const key = `${q.x.toFixed(3)},${q.z.toFixed(3)},${this.center.y.toFixed(2)}`;
     let memo = this.standMemo.get(key);
     if (memo === undefined) {
@@ -711,8 +717,9 @@ export class Squad {
     const inner = Math.min(1, 1.2 / Math.max(d, 1e-6));
     for (let k = 0; k <= 16; k++) {
       const f = 1 - (k / 16) * (1 - inner);
-      // a place hidden from him is not moved up to the front of what hides it, into his sword's reach: another bearing instead
-      if (this.hidden && d * f < ringRadius() - TACTICS.exposureMargin) return null;
+      // a place hidden from him is not moved up to the front of what hides it, into his sword's reach or off the ring asked for
+      // (an outer place onto the inner ring, behind an attacker): another bearing instead
+      if (this.hidden && d * f < d - TACTICS.exposureMargin) return null;
       const q = this.valid(phys, { x: c.x + (p.x - c.x) * f, y: c.y, z: c.z + (p.z - c.z) * f }, placed);
       if (q) return q;
     }
