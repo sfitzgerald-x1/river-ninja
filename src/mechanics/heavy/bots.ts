@@ -41,6 +41,9 @@ export interface FightResult {
   damageBy: Record<string, number>;
   staggers: number;
   shoves: number;
+  /** (bench) shoves that hit him; a fingerprint of every step: all bodies, headings and health, in full, and every event */
+  shoveHits: number;
+  trace: string;
   /** When the first heavy fell (s), or null. */
   heavyDownAt: number | null;
 }
@@ -207,9 +210,14 @@ export function fight(kind: BotKind, seed: number, opts: { heavies?: number; bla
   };
   let t = 0;
   let heavyDownAt: number | null = null;
+  let h32 = 2166136261 >>> 0;
+  const mix = (q: string) => {
+    for (let i = 0; i < q.length; i++) h32 = Math.imul(h32 ^ q.charCodeAt(i), 16777619) >>> 0;
+  };
   for (let k = 0; k < Math.round(maxT / DT) && living().length > 0 && p.alive(); k++) {
     w.step(policy());
     t += DT;
+    for (const e of [p as unknown as Actor, ...w.enemies]) mix(`${e.pos.x},${e.pos.y},${e.pos.z},${(e as unknown as { yaw?: number }).yaw},${e.hp()};`);
     for (const h of heavies) {
       const a = h.debug().action;
       if (a === 'stagger' && prevAction.get(h.id) !== 'stagger') staggers++;
@@ -218,5 +226,7 @@ export function fight(kind: BotKind, seed: number, opts: { heavies?: number; bla
     if (heavyDownAt === null && heavies.some((h) => !h.alive())) heavyDownAt = t;
   }
   const shoves = w.events('enemyTelegraph', (e) => e.kind === 'slash' && heavies.some((h) => h.id === e.enemyId)).length;
-  return { won: living().length === 0, died: !p.alive(), t, pipsLost: pips, heavyHp: first.hp(), damageBy, staggers, shoves, heavyDownAt };
+  const shoveHits = w.events('hit', (e) => e.targetId === p.id && e.kind === 'enemyRush' && heavies.some((h) => h.id === e.attackerId)).length;
+  for (const e of w.log) mix(`${e.type}@${e.time}${JSON.stringify(e.p)}`);
+  return { won: living().length === 0, died: !p.alive(), t, pipsLost: pips, heavyHp: first.hp(), damageBy, staggers, shoves, shoveHits, trace: h32.toString(16), heavyDownAt };
 }
