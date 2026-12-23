@@ -609,6 +609,74 @@ describe('the player crosses the edge 0.2 s into a warning', () => {
     expect(f.turn().current()).toBeNull();
     clean(f);
   });
+  it('across on the very first step of the second warning: the second slash goes to where he stood as it began', () => {
+    // (he went 1.75 m aside during the first swing. Fails if the second warning keeps the first one's place: it cuts straight on, x 0)
+    const f = build([sp(BID, 0, 2, 'berserker')], { ground }, P(0, 0.25)), b = f.ber[0];
+    expect(f.tries(b, 'combo')).toBe(true);
+    expect(f.run(1, () => b.debug().action === 'swing'), 'the first swing').toBe(true);
+    f.he = P(1.75, 0.25);
+    expect(f.run(0.5, () => b.debug().action === 'retell'), 'the second warning').toBe(true);
+    expect(f.tells(b.id)).toHaveLength(2);
+    const last = { ...f.w.player.pos }; // (as he saw him in that step: the first swing may have shoved him a little)
+    expect(last.z, 'still on the ground').toBeGreaterThan(0);
+    f.he = P(1.75, -0.2);
+    const second = () => f.w.events('swipe', (p) => p.ownerId === b.id && p.comboIndex === 1);
+    expect(f.run(1, () => second().length > 0), 'the second swing').toBe(true);
+    expect(b.debug().action).toBe('swing');
+    const { pos, dir } = second()[0].p as { pos: Vec3; dir: Vec3 };
+    expect(dir.x).toBeGreaterThan(0.4);
+    expect(Math.abs(angleDiff(Math.atan2(dir.x, dir.z), yawToward(pos, last))), 'not after him across it').toBeLessThan(0.1);
+    f.run(1);
+    expect(f.tells(b.id), 'and no third').toHaveLength(2);
+    expect(second()).toHaveLength(1);
+    expect(b.pos.z).toBeGreaterThanOrEqual(0);
+    clean(f);
+  });
+  it.each([true, false])('his own ground closed behind him in his first swing (%s): then no second warning and no second swing', (shut) => {
+    // (the player stands on it, he does not. Fails if only the player's side is asked: a second warning. Left open: the whole combo)
+    const f = build([sp(BID, 0, 0.8, 'berserker')], { ground }, P(0, -0.2)), b = f.ber[0];
+    setBattleWon(f.w.sim.physics, G, true);
+    Object.assign(b.pos, P(0, -2));
+    expect(f.tries(b, 'combo')).toBe(true);
+    expect(f.run(1, () => b.debug().action === 'swing'), 'the first swing').toBe(true);
+    f.he = P(0, 0.2);
+    if (shut) setBattleWon(f.w.sim.physics, G, false);
+    f.run(0.3);
+    expect(b.pos.z, 'still off it').toBeLessThan(0);
+    expect(f.tells(b.id)).toHaveLength(shut ? 1 : 2);
+    expect(b.debug().action, 'the swing that ran has its opening').toBe(shut ? 'recover' : 'retell');
+    expect(f.turn().current()).toBe(shut ? null : b.id);
+    f.run(0.3);
+    expect(f.w.events('swipe', (p) => p.ownerId === b.id).map((e) => e.p.comboIndex)).toEqual(shut ? [0] : [0, 1]);
+    clean(f);
+  });
+  it.each([true, false])('the edge within the first step of a rush, but over 0.1 m off (closed: %s): called off, not an opening', (shut) => {
+    // (0.15 m off, a step is 0.25 m. Fails if the edge is looked for 0.1 m on: a recovery, though he never ran. Left open: he runs)
+    const f = build([sp(BID, 0, 0.15, 'berserker')], { ground }, P(0, -6)), b = f.ber[0];
+    const n = () => (['groundTell', 'groundTellLit', 'groundTellEnd', 'groundTellCancel'] as const).map((type) => f.w.events(type, (p) => p.ownerId === b.id).length);
+    setBattleWon(f.w.sim.physics, G, true);
+    expect(f.tries(b, 'rush')).toBe(true);
+    expect(f.run(1, () => b.debug().action === 'rush')).toBe(true);
+    expect(n(), 'warned of, not yet lit').toEqual([1, 0, 0, 0]);
+    expect(b.pos.z).toBeCloseTo(0.15, 6);
+    if (shut) setBattleWon(f.w.sim.physics, G, false);
+    f.step();
+    expect(b.isOpen()).toBe(false);
+    if (!shut) {
+      expect(n()).toEqual([1, 1, 0, 0]);
+      expect(b.pos.z).toBeLessThan(0);
+      return;
+    }
+    expect(n()).toEqual([1, 0, 0, 1]);
+    expect(b.pos.z).toBeCloseTo(0.15, 6);
+    expect(b.attacking()).toBe(false);
+    expect(f.turn().current()).toBeNull();
+    f.run(1, () => expect(b.isOpen()).toBe(false));
+    expect(n()).toEqual([1, 0, 0, 1]);
+    expect(hits(f)).toEqual([]);
+    expect(f.tells(b.id)).toHaveLength(1);
+    clean(f);
+  });
 });
 
 describe('deep water (synthetic; not the den)', () => {

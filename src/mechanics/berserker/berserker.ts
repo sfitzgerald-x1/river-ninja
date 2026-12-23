@@ -1261,10 +1261,11 @@ export class BerserkerActor implements EnemyActor {
       case 'swing':
         this.swing(ctx, false);
         if (!done) break;
-        // (across the edge the next swing gets no warning, and so is none)
-        if (++this.swingIdx >= B.combo.swings || edgeBetween(ctx, this, ctx.player)) this.endStrike(ctx, 'recover', B.combo.recover);
+        // (the player across the edge, or himself off his own ground: the next swing gets no warning, and so is none)
+        if (++this.swingIdx >= B.combo.swings || edgeBetween(ctx, this, ctx.player) || wrongSide(ctx.physics, this, this.pos.x, this.pos.z)) this.endStrike(ctx, 'recover', B.combo.recover);
         else {
           const len = B.combo.gap - B.combo.active;
+          if (ctx.level.battles && at) this.aimAt = { ...at }; // (as this warning begins: the player may be across by the very next step)
           this.stepLeft = B.combo.stepIn;
           this.setAction('retell', len);
           ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: len });
@@ -1421,10 +1422,12 @@ export class BerserkerActor implements EnemyActor {
   private runRush(ctx: SimContext): void {
     const f = forwardFromYaw(this.attackYaw);
     const step = Math.min(B.rush.speed * ctx.dt, this.rushLeft);
-    if (step <= 1e-6 || !this.supported(ctx, this.pos, this.pos.x + f.x * step, this.pos.z + f.z * step, AI.rushDrop) || this.onWaiter(ctx, this.pos.x + f.x * step, this.pos.z + f.z * step)) {
+    const spent = step <= 1e-6;
+    if (spent || !this.supported(ctx, this.pos, this.pos.x + f.x * step, this.pos.z + f.z * step, AI.rushDrop) || this.onWaiter(ctx, this.pos.x + f.x * step, this.pos.z + f.z * step)) {
       // his run is spent, or a lip / water ahead: he stops short (at the very first step his lane never lit: it is called off)
-      // (looked for as laneAlong looks, 0.1 m on: a lane the edge left no length has no step to ask about)
-      this.rushStopped(ctx, !!this.steer.closed?.(this.pos, this.pos.x + f.x * 0.1, this.pos.z + f.z * 0.1));
+      // (was it the edge? asked of the very step refused; a lane it left no length has none, so there as laneAlong looks, 0.1 m on)
+      const ahead = spent ? 0.1 : step;
+      this.rushStopped(ctx, !!this.steer.closed?.(this.pos, this.pos.x + f.x * ahead, this.pos.z + f.z * ahead));
       return;
     }
     const start = { ...this.pos };
@@ -1435,7 +1438,8 @@ export class BerserkerActor implements EnemyActor {
     // he never slides out of his lane: a glance off something hard ends the run where he last stood on the line
     const aside = Math.abs((this.pos.x - start.x) * f.z - (this.pos.z - start.z) * f.x);
     // (nor a hair's breadth over a battle's edge: what he hurts below he hurts from here)
-    if (aside > 0.02 || this.steer.closed?.(start, this.pos.x, this.pos.z)) this.pos = { ...start };
+    const overEdge = aside <= 0.02 && !!this.steer.closed?.(start, this.pos.x, this.pos.z);
+    if (aside > 0.02 || overEdge) this.pos = { ...start };
     const went = (this.pos.x - start.x) * f.x + (this.pos.z - start.z) * f.z;
     // he can hurt from the first step that takes him anywhere: one blocked outright (a gate shut against him) never lights
     // the lane, hurts nobody, and it is called off as he stops
@@ -1466,7 +1470,7 @@ export class BerserkerActor implements EnemyActor {
       ctx.events.emit('shake', { trauma: 0.35 });
       ctx.events.emit('wallContact', { id: this.id, pos: { x: this.pos.x + f.x * R, y: this.pos.y + CHEST, z: this.pos.z + f.z * R }, normal: { ...wall.normal } });
       this.endStrike(ctx, 'stun', B.rush.wallStun);
-    } else this.endStrike(ctx, 'recover', B.rush.recover);
+    } else this.rushStopped(ctx, overEdge);
   }
 
   // ---------------------------------------------------------------- LEAPS (the chop, and the plain leap down)
