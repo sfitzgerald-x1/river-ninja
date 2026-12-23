@@ -37,6 +37,7 @@ import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shar
 import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
 import { shotBookFor, type ShotBook } from './shots';
 import { maySlot, noteArrow, stampEligible, type PressureArcher, type PressureFacts } from './pressure';
+import { onWay, wayOf, type Way } from './secondSpot';
 
 /**
  * NO-DRAW ZONES — THE AUTHORED AMBUSH TRIGGERS. A save reload (src/game/runSave applySaveToLevel) and a debug start prune
@@ -333,6 +334,10 @@ export const ARCHER_AI = {
   fleeHysteresis: 3, // m beyond retreatWithin before a retreat ends
   cornerMin: 1, // m: less retreat than this in every direction away = cornered
   surfaceDy: 1.0, // m: the player is "on its surface" within this height of its feet
+  /** SECOND SPOT (EnemySpawn.secondSpot): he has been above her `after` s before she goes; she keeps a direction `keep` s before she may
+   *  turn round; "above her" reaches postRadius + `beyond` m (plan); she stops within `arrive` m of the place and walks back to it once she
+   *  is `stray` m off it (a push). */
+  secondSpot: { after: 1, keep: 1, beyond: 3, arrive: 0.1, stray: 0.25 },
   // --- the cornered jab ---
   jabRadius: 1.9,
   jabArcDeg: 70,
@@ -674,6 +679,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.variance = classVariance(spawn.id);
     const w = watchOf(spawn);
     if (w.length) this.setWatch(w);
+    this.spot = spawn.secondSpot && !this.route ? { ...spawn.secondSpot } : null;
   }
 
   /** The routes this post covers (EnemySpawn.watch: a vine's foot, 4 m out along its approach, mid-height; stepping stones). Tests set them directly. */
@@ -1348,6 +1354,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
 
     this.downImmune = Math.max(0, this.downImmune - dt);
+    this.tickSpot(ctx);
     if (this.react === 'launched') {
       // in the air until it lands, then it gets up
       this.reactT += dt;
@@ -1376,6 +1383,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       // standing up from 'sit': rooted
     } else if (this.flourish > 0) {
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
+    } else if (this.spotLeg !== 'post' && this.aware !== 'alert') {
+      // SECOND SPOT: she has lost him out there: home first, then she looks, searches or scans from her post
+      this.role = 'return';
+      this.walkSpot(ctx, (this.aware === 'unaware' ? NINJA.patrolSpeed : ARCHER.chaseSpeed) * this.variance.speed, null);
     } else {
       switch (this.aware) {
         case 'unaware':
@@ -1525,13 +1536,16 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   // ---------------------------------------------------------------- unaware / suspicious / searching (on foot)
   private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number, face = true): SteerResult {
     speed = walkerSpeed(ctx, this.pos, speed); // (dense growth slows every walk it chooses as it slows the player; elsewhere the same number)
-    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt);
+    let r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt);
+    if (this.spotLeg !== 'post') r = this.spotSteer(ctx, r, goal, speed, arrive);
     this.wish = { ...this.steer.wish };
     if (this.keepsPost() && (this.wish.x || this.wish.z)) {
       // the step ahead (body radius + a short look-ahead) must stay on the post's surface; else it holds here
       const l = Math.hypot(this.wish.x, this.wish.z);
-      const ax = this.pos.x + (this.wish.x / l) * (R + 0.25);
-      const az = this.pos.z + (this.wish.z / l) * (R + 0.25);
+      // (SECOND SPOT: never looked for beyond the goal: the spot may lie at the end of the ground she is allowed)
+      const ahead = this.spotLeg === 'post' ? R + 0.25 : Math.min(R + 0.25, distXZ(this.pos, goal));
+      const ax = this.pos.x + (this.wish.x / l) * ahead;
+      const az = this.pos.z + (this.wish.z / l) * ahead;
       const g = this.standY(ctx.physics, ax, az, this.pos.y + 0.5);
       if (!this.onPostSurface(ctx.physics, { x: ax, y: g, z: az })) {
         this.steer.clearOutputs(); // ALL steering outputs: move, jump (no hop / vault onto another surface either)
@@ -1740,6 +1754,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    * step over postSurfaceDy. (Posts are authored LEVEL and ≥ 2 × 1.5 m: a world-validator rule.)
    */
   private onPostSurface(phys: PhysicsWorld, p: Vec3): boolean {
+    if (this.spotLeg !== 'post') return this.spotWay !== null && onWay(this.spotWay, p, ARCHER_AI.postRadius, ARCHER_AI.postSurfaceDy); // SECOND SPOT: her ground is the way there
     const a = this.post;
     if (Math.abs(p.y - a.y) > ARCHER_AI.postSurfaceDy) return false;
     const d = distXZ(p, a);
@@ -1844,6 +1859,102 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return { to: best, reach };
   }
 
+  // ---------------------------------------------------------------- THE SECOND SPOT (EnemySpawn.secondSpot)
+  // A man she is alert to stands on the roof over her post and she has no shot at him from it: she walks to the spot, shoots from there by
+  // the ordinary rules, and walks home once she has a shot from her post, he is no longer above it, or she has lost him. `post` stays her
+  // post for everything that asks; only `holdsAt` answers with the spot. 'post' = every rule exactly as without the field.
+  private readonly spot: Vec3 | null;
+  /** 'post': at her post, nothing of this runs; 'out': on her way to the spot, or at it; 'back': on her way home. */
+  private spotLeg: 'post' | 'out' | 'back' = 'post';
+  /** s in this leg; s he has been above her post, as far as she knows; has she reached the end of this leg? */
+  private spotT = 0;
+  private spotAboveT = 0;
+  private spotThere = false;
+  /** The ground she is allowed while away: the straight line from her post to the spot, with its heights. */
+  private spotWay: Way | null = null;
+
+  /** Where does she hold now? */
+  private holdsAt(): Vec3 {
+    return this.spotLeg === 'out' && this.spot ? this.spot : this.post;
+  }
+  /** Which leg of it she is on (tests / debug). */
+  secondSpotLeg(): 'post' | 'out' | 'back' {
+    return this.spotLeg;
+  }
+
+  /** Once per step. All she uses is what she knows of him today (perceivedTarget, while she is alert). */
+  private tickSpot(ctx: SimContext): void {
+    if (!this.spot || !this.watch.length || this.anchorPending) return;
+    const S = ARCHER_AI.secondSpot;
+    const P = this.aware === 'alert' ? this.perceivedTarget(ctx) : null;
+    const above = P !== null && P.y - this.post.y >= ARCHER.perchHeight && distXZ(P, this.post) <= ARCHER_AI.postRadius + S.beyond;
+    this.spotT += ctx.dt;
+    this.spotAboveT = above ? this.spotAboveT + ctx.dt : 0;
+    if (this.react !== 'none' || this.shot !== 'none') return; // hit or shooting: decided anew when she can act
+    const kept = this.spotT >= S.keep - 1e-9;
+    if (this.spotLeg === 'out') {
+      if (kept && (!P || !above || this.postShot(ctx, P))) this.spotGo(ctx, 'back');
+      return;
+    }
+    if (this.spotLeg === 'back') {
+      const home = this.grounded && !this.fleeing && distXZ(this.pos, this.post) <= 0.3 && Math.abs(this.supportY - this.post.y) <= ARCHER_AI.postSurfaceDy;
+      if (home) return this.spotGo(ctx, 'post');
+      if (!kept) return;
+    }
+    if (P && this.spotAboveT >= S.after - 1e-9 && !this.postShot(ctx, P)) this.spotGo(ctx, 'out');
+  }
+  /** Would she have a shot at him from her post: a clear line from the bow there to his chest, no shorter than perchBreak? */
+  private postShot(ctx: SimContext, P: Vec3): boolean {
+    const bow = this.bowAt(this.post, yawToward(this.post, P));
+    const chest = this.chestAt(P);
+    return dist3(bow, chest) >= ARCHER.perchBreak && ctx.physics.lineOfSight(bow, chest);
+  }
+  private spotGo(ctx: SimContext, leg: 'post' | 'out' | 'back'): void {
+    if (this.spotLeg === 'post') this.spotWay = wayOf(ctx.physics, this.post, this.spot!);
+    this.spotLeg = leg;
+    this.spotT = 0;
+    if (leg !== 'out') this.spotAboveT = 0; // (a full second above her again before she goes once more)
+    this.spotThere = false;
+    // no plan made for the other place survives
+    this.fleeing = false;
+    this.retreatTo = null;
+    this.goal = null;
+    this.nextPlan = 0;
+    this.steer.resetEpisode();
+  }
+  /** Walk to where she holds, facing `look` (null: the way she walks). False once she stands there, and always at her post. */
+  private walkSpot(ctx: SimContext, speed: number, look: Vec3 | null): boolean {
+    if (this.spotLeg === 'post') return false;
+    const to = this.holdsAt();
+    if (this.spotThere && distXZ(this.pos, to) <= ARCHER_AI.secondSpot.stray) return false;
+    const r = this.moveTo(ctx, to, speed, ARCHER_AI.secondSpot.arrive, look === null);
+    this.spotThere = r === 'arrived';
+    if (look) {
+      this.role = 'reposition';
+      this.wantYaw = yawToward(this.pos, look);
+    }
+    if (r === 'blocked') this.steer.resetEpisode(); // (she does not give up on a tread: she tries again)
+    return !this.spotThere;
+  }
+  /**
+   * Out there the straight line is hers wherever her own walking rule (walkLen: steps, drops, her body's room, the way's ground) finds it
+   * clear. The steering asks for her height and a step more over every place ahead (2.07 m) and refuses each direction under a roof of
+   * 2.0 m, or turns aside from it; its answer stands everywhere else.
+   */
+  private spotSteer(ctx: SimContext, r: SteerResult, goal: Vec3, speed: number, arrive: number): SteerResult {
+    if (r === 'arrived' || (r === 'moving' && !this.steer.following) || !this.keepsPost()) return r;
+    const d = distXZ(this.pos, goal);
+    if (d <= arrive) return r;
+    const dir = { x: (goal.x - this.pos.x) / d, y: 0, z: (goal.z - this.pos.z) / d };
+    const need = Math.min(d, 0.9);
+    if (this.walkLen(ctx.physics, { x: this.pos.x, y: this.supportY, z: this.pos.z }, dir, need) < need - 1e-6) return r;
+    const v = Math.min(speed, Math.sqrt(2 * NINJA.accel * Math.max(0, d - arrive * 0.5))); // (the steering's own braking)
+    this.steer.jump = false;
+    this.steer.wish = { x: dir.x * v, y: 0, z: dir.z * v };
+    this.steer.moveYaw = yawOf(dir);
+    return 'moving';
+  }
+
   // ---------------------------------------------------------------- combat
   private combat(ctx: SimContext): void {
     const P = this.perceivedTarget(ctx);
@@ -1859,7 +1970,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // stands on its surface within perchBreak
     this.perched = dy >= ARCHER.perchHeight - 0.05 || (this.perched && dy > -ARCHER_AI.surfaceDy && !onMySurface);
     const threat = d < ARCHER.retreatWithin && Math.abs(dy) < ARCHER.perchHeight + 2;
-    const mayFlee = !this.perched || onMySurface;
+    // (SECOND SPOT: on her way or at it, a man on the roof over her post is what she came to shoot at, not one to run from)
+    const mayFlee = (!this.perched || onMySurface) && !(this.spotLeg !== 'post' && dy <= -ARCHER.perchHeight);
+    let cornered = false;
     const speed = ARCHER.chaseSpeed * this.variance.speed;
     this.nextPlan -= dt;
 
@@ -1875,19 +1988,29 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       if (!this.retreatTo) {
         this.role = 'cornered';
         this.wantYaw = yawToward(this.pos, P);
-        if (this.seen && d <= ARCHER.jabRange + 0.2 && Math.abs(dy) < 1.2) this.tryJab(ctx);
+        const inReach = d <= ARCHER.jabRange + 0.2 && Math.abs(dy) < 1.2;
+        if (this.seen && inReach) this.tryJab(ctx);
+        if (this.spotLeg === 'post' || inReach) return;
+        // SECOND SPOT: cornered out there with him just beyond her knife, she steps at him; farther off she goes on with her way or her bow
+        if (d < ARCHER.perchBreak) {
+          this.moveTo(ctx, P, speed, ARCHER.jabRange * 0.9, false);
+          this.wantYaw = yawToward(this.pos, P);
+          return;
+        }
+        cornered = true;
+      } else {
+        this.role = 'retreat';
+        const r = this.moveTo(ctx, this.retreatTo, speed, ARCHER_AI.arrive);
+        if (r !== 'moving') this.nextPlan = Math.min(this.nextPlan, 0.1);
         return;
       }
-      this.role = 'retreat';
-      const r = this.moveTo(ctx, this.retreatTo, speed, ARCHER_AI.arrive);
-      if (r !== 'moving') this.nextPlan = Math.min(this.nextPlan, 0.1);
-      return;
     }
-    if (this.fleeing) {
+    if (this.fleeing && !cornered) {
       this.fleeing = false;
       this.retreatTo = null;
       this.nextPlan = 0;
     }
+    if (this.walkSpot(ctx, speed, P)) return; // SECOND SPOT: on her way there or back (no draw on a tread in between)
 
     // FLICKERING CONCEALMENT: two draws in a row lost to sight → stop redrawing from here. A posted lookout holds its
     // post and watches the last-known point (watchDwell); any other archer goes searching — it moves in on the
@@ -1964,6 +2087,13 @@ export class ArcherActor implements EnemyActor, PressureArcher {
           }
         } else if (this.tryDraw(ctx, P, bow)) return;
       } // a squad-mate in the lane: the next scheduled search (every ARCHER_AI.replan s) avoids lanes with squad-mates
+    }
+
+    // SECOND SPOT: she holds there and never looks for another place
+    if (this.spotLeg !== 'post') {
+      this.role = 'hold';
+      this.wantYaw = facing;
+      return;
     }
 
     // POSITION
@@ -2733,6 +2863,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const top = innerSupport(phys, x, z, this.supportY + MOVE.stepHeight + 0.05);
     if (this.supportY - top > ARCHER_AI.stepDown) return false;
     if (onCapAt(phys, x, top, z, R, H)) return false; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
+    // SECOND SPOT: no push or blow puts her off the way there onto the ground beside it, however low the tread
+    if (this.spotLeg !== 'post' && !this.dead && !this.onPostSurface(phys, { x, y: top, z })) return false;
     return !hazardAt(phys, { x, y: top, z });
   }
 
