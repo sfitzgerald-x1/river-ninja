@@ -11,7 +11,9 @@ import { FIXED_DT, type Action, type CharacterView, type InputState } from '../.
 import { scriptedInput } from '../../core/input';
 import { angleDiff, rightFromYaw, Rng, yawOf, type Vec3 } from '../../core/math';
 import { withAbilities, type BotSense } from '../combat/bench';
-import { ARCHER } from '../shared/tuning';
+import { BERSERKER } from '../berserker/tuning';
+import { ARCHER, HEAVY, NINJA } from '../shared/tuning';
+import { WANDERER } from '../wanderer/tuning';
 import { fighterBot } from '../combat/fighter';
 import { lagFrames, type StandardOptions } from './standardPlayers.copy.testkit';
 
@@ -19,7 +21,12 @@ import { lagFrames, type StandardOptions } from './standardPlayers.copy.testkit'
 // samurai outside (54 % / 43 %: the roll was pressed inside the player's own heavy stroke, which it cannot cancel):
 //   1. one stroke per lesson: after a heavy stroke the guard must turn 1 / 2 of his light swings again before the next one;
 //   2. a roll that did not begin is pressed again on every step until it begins or the blow has landed.
-export const VERSION = 'stretch players v2, 2026-12-22, repaired 2026-12-23';
+// VERSION 3 (the Mechanics Lead, 2026-12-23 06:14): no copy of an enemy's number is left in here that the players can read from the warning itself
+// or from the enemy's own table; how they play is unchanged. WHAT STAYS BY HAND is a coder's judgement, and each says whose: the heavy's thrust, the
+// white's first sign, the ronin's 'no roll before 0.5 s', the sorcerer's fan (until his code is on main), how near they mind a blow at close
+// quarters, the rolls that start 0.11 to 0.15 s before the blow, and how far ahead of himself an enemy or his shuriken hits. A HABIT and no copy:
+// they throw only within 24 m (THROW_WITHIN), whatever their shuriken's reach.
+export const VERSION = 'stretch players v3, 2026-12-23';
 
 export type WhoV2 = 'decent' | 'ordinary' | 'never';
 export interface PlayerV2 {
@@ -88,44 +95,52 @@ export interface Answer {
   /** only for a player who stands, or moves within 30° of the line to or from him */
   onlyInLine?: boolean;
 }
-/** A strike that must first run to him: it sets off `start` s after the event and covers what is left of the ground at `speed`. (Before it
+/** the blow lands as the warning ends: its own duration */
+const told = (m: Moment) => m.duration;
+/** … on the first step of the game at or after it (a red's 0.42 s end between two steps) */
+const onStep = (t: number) => Math.ceil(t / FIXED_DT - 1e-9) * FIXED_DT;
+/** a red's shuriken leaves his hand one step after his warning ends (the enemies' coder) */
+const leaves = (duration: number) => onStep(duration) + FIXED_DT;
+/** her aim freezes `aimLock` before the arrow leaves; the roll starts 0.1 s after that (the archer's coder: 0.7 to 0.8 s) */
+const PAST_HER_AIM = ARCHER.drawTelegraph - ARCHER.aimLock + 0.1;
+/** A strike that must first run to him: it sets off as the warning ends (`start`) and covers what is left of the ground at `speed`. (Before it
  *  sets off this is start + (d − reach) / speed; after that the ground still to cover counts from NOW.) */
-const run = (start: number, reach: number, speed: number) => (m: Moment) => Math.max(start, m.t) + Math.max(0, m.d - reach) / speed;
+const run = (reach: number, speed: number) => (m: Moment) => Math.max(m.duration, m.t) + Math.max(0, m.d - reach) / speed;
 
-/** what the game's own dodge cue adds to her reach, m */
+/** what the game's own dodge cue adds to an archer's reach, m; here to every attack that crosses the ground */
 const CUE_REACH = 2;
 /** THE TABLE, from each class's own coder: `class/telegraph` (a sorcerer's fire: and its castPattern). Seconds after the first sign. */
 export const ANSWERS: Readonly<Record<string, Answer | undefined>> = {
-  'blade/slash': { lands: () => 0.433, way: 'toward', within: 3.2 },
+  'blade/slash': { lands: (m) => onStep(m.duration), way: 'toward', within: 3.2 },
   // sideways, and only if he stands or moves within 30° of the line to or from the thrower; never before it has left the hand
-  'blade/throw': { lands: (m) => 0.467 + Math.max(0, m.d - 0.5) / 22, notBefore: 0.467, way: 'sideways', within: 20, flies: true, onlyInLine: true },
-  'bandit/slash': { lands: () => 0.55, way: 'toward', within: 3.2 },
-  'lieutenant/slash': { lands: () => 0.55, way: 'toward', within: 4 },
-  'lieutenant/sweep': { lands: () => 0.8, way: 'toward', within: 4 },
+  'blade/throw': { lands: (m) => leaves(m.duration) + Math.max(0, m.d - 0.5) / NINJA.shurikenSpeed, notBefore: leaves(NINJA.throwTelegraph), way: 'sideways', within: NINJA.throwRangeMax + CUE_REACH, flies: true, onlyInLine: true },
+  'bandit/slash': { lands: told, way: 'toward', within: 3.2 },
+  'lieutenant/slash': { lands: told, way: 'toward', within: 4 },
+  'lieutenant/sweep': { lands: told, way: 'toward', within: 4 },
   // (AMENDED 2026-12-23 03:50, the Mechanics Lead's ruling: how far off he answers her draw follows her bow; it was 30, her reach that day)
   // the coder gives the ROLL's start, 0.75 s, and no landing: it is put AIM after that
-  'archer/shoot': { lands: () => 0.75 + AIM, rollAt: 0.75, way: 'sideways', within: ARCHER.maxRange + CUE_REACH, flies: true },
-  'archer/slash': { lands: () => 0.6, lead: 0.15, way: 'away', within: 2.5 },
-  'berserker/slam': { lands: () => 1.3, lead: 0.15, way: 'aside', within: 12 },
+  'archer/shoot': { lands: () => PAST_HER_AIM + AIM, rollAt: PAST_HER_AIM, way: 'sideways', within: ARCHER.maxRange + CUE_REACH, flies: true },
+  'archer/slash': { lands: told, lead: 0.15, way: 'away', within: 2.5 },
+  'berserker/slam': { lands: (m) => m.duration + BERSERKER.chop.flight, lead: 0.15, way: 'aside', within: BERSERKER.chop.maxRange + CUE_REACH },
   // (the second swing, comboIndex >= 1, is NO warning of its own: see `decide`)
-  'berserker/slash': { lands: () => 0.5, lead: 0.15, way: 'toward', within: 3.2 },
-  'berserker/rush': { lands: run(0.65, 0.9, 15), lead: 0.15, way: 'aside', within: 12, runs: true },
+  'berserker/slash': { lands: told, lead: 0.15, way: 'toward', within: 3.2 },
+  'berserker/rush': { lands: run(0.9, BERSERKER.rush.speed), lead: 0.15, way: 'aside', within: BERSERKER.rush.maxRange + CUE_REACH, runs: true },
   // the ronin on the road
-  'wanderer/rush': { lands: run(0.9, 1, 26), lead: 0.15, notBefore: 0.5, way: 'left', within: 12, runs: true },
-  'wanderer/slash': { lands: () => 0.5, lead: 0.15, way: 'toward', within: 3.2 },
+  'wanderer/rush': { lands: run(1, WANDERER.draw.speed), lead: 0.15, notBefore: 0.5, way: 'left', within: WANDERER.draw.maxRange + CUE_REACH, runs: true },
+  'wanderer/slash': { lands: told, lead: 0.15, way: 'toward', within: 3.2 },
   'wanderer/throw': { lands: (m) => m.duration, way: 'face', within: 20 },
   // from the bolts leaving him (his first `throw` event); until then the landing is a guess from the event's duration
   'sorcerer/fire/fan': { lands: (m) => m.duration + 0.36 + AIM, afterRelease: 0.36, way: 'sideways', within: 25, flies: true },
   // out of the mark (`groundTell`) as soon as the reaction allows; the landing is the mark's own
   'sorcerer/fire/ring': { lands: (m) => m.duration, way: 'out', within: Infinity },
   // a white, out of a portal or on foot: the landing from its event, the reaction from WHITE_SIGN after it
-  'phantom/leap': { lands: () => 0.8, way: 'toward', within: 20 },
-  'heavy/sweep': { lands: () => 0.7, lead: 0.11, way: 'toward', within: 5.5 },
-  'heavy/slam': { lands: () => 0.8, lead: 0.12, way: 'aside', within: 5.5 },
+  'phantom/leap': { lands: told, way: 'toward', within: 20 },
+  'heavy/sweep': { lands: told, lead: 0.11, way: 'toward', within: 5.5 },
+  'heavy/slam': { lands: told, lead: 0.12, way: 'aside', within: 5.5 },
   // 0.79 at 3 m rising to 0.88 at 6 m and more
-  'heavy/thrust': { lands: (m) => 0.79 + (0.09 * Math.max(0, Math.min(3, m.d - 3))) / 3, rollAt: 0.61, way: 'aside', within: 8 },
+  'heavy/thrust': { lands: (m) => 0.79 + (0.09 * Math.max(0, Math.min(3, m.d - 3))) / 3, rollAt: 0.61, way: 'aside', within: HEAVY.thrust.maxRange + CUE_REACH },
   // his shove
-  'heavy/slash': { lands: () => 0.4, way: 'toward', within: 3.2 },
+  'heavy/slash': { lands: told, way: 'toward', within: 3.2 },
 };
 /** Whatever is not in the table: a bandit's swing with the event's own duration. */
 const LIKE_A_BANDIT: Answer = { lands: (m) => m.duration, way: 'toward', within: 3.2 };
