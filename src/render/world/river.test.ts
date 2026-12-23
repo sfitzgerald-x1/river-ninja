@@ -8,7 +8,7 @@ import { buildRiverValley } from '../../world';
 import { buildAscent } from '../../world/ascent/build';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { Pond, stillWater } from './pond';
-import { reedBeds } from './confluence';
+import { confluence, reedBeds, riverMouths } from './confluence';
 import { WalkingPaths } from './paths';
 import { riverMeshes, washMaterial } from './pigment';
 import { makeTestLevel } from '../../core/testLevel';
@@ -176,6 +176,25 @@ it('turns at the full straight lip and tracks a sloping face even when both reac
     }
   }
   for(const m of [head,pool,sheet,mist]) {m.geometry.dispose();m.material.dispose();} field.dispose();
+});
+
+it('shares both pond masks with one stream, in either pond order',()=>{
+  const river=course([[0,3,0],[0,3,25],[0,3,50]]), field=new T.Texture();
+  const terrain=new Heightfield(terrainFromFn(-20,-20,2,21,46,()=>2));
+  const ponds=[0,50].map(z=>({mouth:confluence(course([[-10,3,z],[0,3,z]],0),[river],terrain)!}));
+  for(const order of [ponds,[...ponds].reverse()]) {
+    const mouths=riverMouths(river,order);
+    const [m]=riverMeshes(river,field,makeTestLevel().backdrop,[],[],undefined,mouths);
+    const {wetMap,wetUV}=m.material.uniforms;
+    expect(wetMap.value).toHaveLength(2);
+    ponds.forEach(({mouth},i)=>{
+      expect(wetMap.value[i]).toBe(mouth.uniforms.wetMap.value);
+      expect(wetUV.value[i]).toBe(mouth.uniforms.wetUV.value);
+    });
+    m.geometry.dispose();m.material.dispose();
+  }
+  for(const p of ponds) p.mouth.uniforms.wetMap.value.dispose();
+  field.dispose();
 });
 
 it('shares one wash at the pond mouth and lands every ascent ribbon inside both wet reaches',()=>{

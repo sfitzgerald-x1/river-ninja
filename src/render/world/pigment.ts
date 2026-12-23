@@ -2,7 +2,7 @@ import * as T from 'three';
 import { sightAlpha, sightSelect, sightVertex } from '../ink/sight';
 import { riverGeometry } from './river';
 import { tributaryWash, type Junction } from './tributary';
-import { mouthWash, type confluence } from './confluence';
+import { riverWash, type Mouth } from './confluence';
 import type { Crossing } from './toll';
 import { capContact, crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
@@ -1238,7 +1238,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
 export { ground } from './ground';
 
 /** Continuous lateral/length coordinates keep strokes flowing through polyline joints. */
-export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = [], crossings:readonly Solid[] = [], toll?:Crossing, mouth?:ReturnType<typeof confluence>, join?:Junction) {
+export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = [], crossings:readonly Solid[] = [], toll?:Crossing, mouth?:Mouth|Mouth[], join?:Junction) {
+  const wash=riverWash(!mouth?[]:Array.isArray(mouth)?mouth:[mouth]);
   const f=falls.find(drop=>receives(r,drop));
   const upper=falls.find(drop=>feeds(r,drop));
   const geo=riverGeometry(r,f,upper,join?.inlet);
@@ -1271,8 +1272,8 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
     // Still ponds own their reflection over a same-height outlet. Bias
     // only raster depth, never move the sampled swim plane.
     polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
-    defines:{TRIBUTARY:!!join,MOUTH:!!mouth,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
-    uniforms: { ...mouth?.uniforms, ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
+    defines:{TRIBUTARY:!!join,MOUTH:!!wash.uniforms,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
+    uniforms: { ...wash.uniforms, ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
       jet:{value:join?.jet}, ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
       stoneBounds:{value:new T.Vector4(bounds.min.x,bounds.min.y,bounds.max.x,bounds.max.y)},
       contact:{value:hit ? new T.Vector4(hit.tangentX,hit.tangentZ,hit.radius,hit.along) : null},
@@ -1301,7 +1302,7 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
       uniform float time, flow;
       uniform bool inkPass;
       ${crestWash}
-      ${mouthWash}
+      ${wash.shader}
       ${tributaryWash}
       #ifdef TOLL
         uniform vec2 landing;
