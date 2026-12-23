@@ -1415,8 +1415,8 @@ export class BerserkerActor implements EnemyActor {
     const ez = clamp(this.pos.z, c.min.z, c.max.z);
     const overX = this.pos.x - ex;
     const overZ = this.pos.z - ez;
-    // (as laneAlong tests a body: one that only touches a wall is free)
-    const free = (px: number, py: number, pz: number) => ctx.physics.isFree(bodyBox({ pos: { x: px, y: py + 0.05, z: pz }, radius: R * 0.98, height: H - 0.1 }));
+    // (as laneAlong tests a body: one that only touches a wall is free; and the edge never puts him into water or a kill zone)
+    const free = (px: number, py: number, pz: number) => ctx.physics.isFree(bodyBox({ pos: { x: px, y: py + 0.05, z: pz }, radius: R * 0.98, height: H - 0.1 })) && !hazardFor(ctx.physics, { x: px, y: py, z: pz }, R, H);
     if (free(ex, this.pos.y, ez)) {
       this.pos.x = ex;
       this.pos.z = ez;
