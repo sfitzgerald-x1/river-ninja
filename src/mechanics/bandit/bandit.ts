@@ -19,7 +19,7 @@ import { bodyBox, type Body, type PhysicsWorld, type WallContact } from '../../c
 import { groundTopY } from '../enemies/steer';
 import { JUMP_CLEARANCE, NinjaActor, Squad, squadFor, STEER, Steering, type SteerResult } from '../enemies';
 import { gentlePlanner, GRID, GroundPlanner, isPartial, PENDING, warmUpSearch } from './groundPath';
-import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
+import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
@@ -27,11 +27,13 @@ import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssa
 import { denseDepth, denseSpeed } from '../shared/growth';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
+import { hitCameFrom, isFarThrow, UnseenThrow } from '../shared/unseenThrow';
 import { newWayAsker, wayOnFoot, type WayPlanner } from '../shared/wayOnFoot';
 import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { HOLD, type HoldMember } from '../enemies/squad';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, searchSpot, type SquadKing, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
+import { wadeSpeed } from './water';
 
 export const R = BODY_SIZE.ninja.radius;
 /** A mid-vault retarget's alternate touchdown lies within this (m, horizontal) / VAULT_ALT_DY (m) of the original. */
@@ -122,6 +124,9 @@ export const BANDIT_AI = {
   comeDownReach: 12, // m (XZ): a drop it cannot climb back only with him this near; how far it looks for an edge to step off
   ledgeAfter: 0.5, // s standing above him before it counts as on a ledge
   hitRevealRange: 4,
+  // UNSEEN THROW, two switches (each half is measured alone):
+  throwTellsWhere: true as boolean, // a thrown hit tells him the place it was thrown from (off: the place he was struck at)
+  unseenCap: true as boolean, // hits thrown from beyond visionRangeAlert cost him at most UNSEEN_THROW.cap until he sees the player
   respawnJump: 6,
   wayRetry: 4, // s after which it asks again for a way up to a roof it has given up
   // (a blow from the steps begins a riser lower and half a metre farther off than on the ground: the player's sword reaches that far down, and
@@ -150,6 +155,10 @@ export const BANDIT_AI = {
   fleeMax: 10, // s a fleeing henchman runs before it leaves anyway
   rejectMemory: 0.5, // s a refused move direction stays a blocking contact for the steerer
   edgeFlipAfter: 1.0, // s following an edge on one side without moving → the other side (once), then give up
+  // LETS GO (EnemySpawn.letGo)
+  letGoAfter: 1, // s without a break, too far from his post and the player too far from him: he goes home
+  letGoHit: 4, // s after a hit from the player in which he does not
+  cutOffNear: 8, // m round the place where he found no way home: cut off still
 } as const;
 
 /** Its swing as the shared table defines it (attackPhase durations). */
@@ -177,7 +186,10 @@ export interface BanditDebug {
 const deg = (d: number) => (d * Math.PI) / 180;
 
 /** Source ranks of a known player position (as the blades' KNOW): at an equal observation time a higher rank wins. */
-export const BANDIT_KNOW = { relayed: 0, hit: 1, heard: 2, sight: 3 } as const;
+export const BANDIT_KNOW = { relayed: 0, thrown: 0.5, hit: 1, heard: 2, sight: 3 } as const; // UNSEEN THROW: thrown = the place a throw came from
+
+/** UNSEEN THROW: the answer to a thrown hit past the cap, as the lieutenant's guard answers one it turns (the spark shows). */
+const TURNED: Readonly<HitResultEx> = Object.freeze({ applied: false, damage: 0, killed: false, deflected: true });
 
 /** Bandit swings in progress (wind-up or strike) per squad: BANDIT.maxWindups and the spread rule read it. */
 const windups = new WeakMap<Squad, Set<number>>();
@@ -345,6 +357,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   readonly faction = 'enemy' as const;
   groupId: number;
   readonly health = new Health(BANDIT.hp);
+  /** UNSEEN THROW: what hits thrown from farther off than he can see have cost him since he last saw the player. */
+  private readonly unseenThrow = new UnseenThrow();
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -493,6 +507,21 @@ export class BanditActor implements EnemyActor, HoldMember {
   private walls: WallContact[] = [];
   /** Edge-follow state (B2): the goal it is for, the committed side, time without progress, side flips. */
   private edge: { goal: Vec3; side: 1 | -1; stuck: number; flips: number } | null = null;
+  /** LETS GO (EnemySpawn.letGo): the distances; null: he never does, and nothing below is ever touched. */
+  private readonly letGo: { readonly post: number; readonly gap: number } | null;
+  /** He has let go and is on his way to his post ('searching' to everybody else): ended by whatever changes his awareness. */
+  private goingHome = false;
+  /** CUT OFF: where he found no way home. Until he is home he is never unaware (nor whole): he searches, tries the way again, and searches; and on his
+   *  way he meets a player he perceives at any distance. Null: not cut off, or he has got away from there since. */
+  private cutAt: Vec3 | null = null;
+  /** On his way home: the yaw back the way he has come. */
+  private cameFrom = 0;
+  /** s both distances have been passed without a break. */
+  private letGoT = 0;
+  /** His lieutenant has let go while he was in the middle of a swing or freshly hit: he follows as soon as that is over. */
+  private letGoCalled = false;
+  /** The player's last hit keeps him after the player until then. */
+  private letGoKept = -Infinity;
 
   constructor(
     spawn: EnemySpawn,
@@ -513,6 +542,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.ambush = spawn.ambush ? { at: { ...spawn.ambush.at }, radius: spawn.ambush.radius } : null;
     this.ambushHome = { ...spawn.pos };
     this.lurking = !!this.ambush;
+    this.letGo = spawn.letGo ? { post: spawn.letGo.post, gap: spawn.letGo.gap } : null; // LETS GO
     if (this.lurking) this.seated = false;
     void this.deps; // no shurikens: bandits never throw
   }
@@ -585,6 +615,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
+    this.goingHome = false; // LETS GO (startHome sets it again after this)
+    if (level === 'unaware') this.cutAt = null;
     this.dropHome(); // (whatever it has noticed, or lost: a walk home begins afresh)
     this.steer.resetEpisode();
     ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level, reason });
@@ -644,6 +676,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (!this.admit(ctx) || this.dead) return;
     if (!ctx.player || !ctx.player.alive()) return; // K-RESUME: a dead player is nobody's quarry
     if (this.lurking && reason !== 'hit') return; // lying in wait: deaf to shouts and stirs
+    if (this.goingHome && reason !== 'hit' && reason !== 'boss') return; // LETS GO: deaf on his way home
     if (reason === 'group') {
       // a squad-mate's shout: the shouter shared its observation (with its ORIGINAL time) on the squad first — take that,
       // never a relay older than what this bandit already knows (S3)
@@ -670,6 +703,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   relay(ctx: SimContext, at: Vec3, observedAt: number): void {
     if (this.dead) return;
     if (this.lurking) return;
+    if (this.goingHome) return; // LETS GO: deaf on his way home
     // the squad may share a fresher — or an equally fresh but better-ranked (a mate's direct sighting) — observation:
     // take that with its own rank (the blades' (time, rank) precedence)
     const sq = this.squad;
@@ -726,17 +760,28 @@ export class BanditActor implements EnemyActor, HoldMember {
       if (this.lurking) this.spring(ctx, ctx.time);
     }
     const silent = hit.kind === 'assassination';
-    const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     const p = ctx.player;
     const fromPlayer = !!p && p.id === hit.attackerId;
+    // UNSEEN THROW: past the cap it is turned (no damage, no flinch, no push), but he still learns the place and goes for it. From
+    // within his alerted sight nothing is capped: a volley into his back is stealth, and he turns and sees who threw it
+    const capped = BANDIT_AI.unseenCap && !this.kingsMan() && fromPlayer && !playerDead && !this.seen && hit.damage > 0 && this.thrownFromAfar(hit);
+    const counts = capped ? this.unseenThrow.allows(hit.damage) : hit.damage;
+    if (capped && counts <= 0) {
+      if (this.goingHome) return TURNED; // (LETS GO: it sparks off him and he walks on)
+      this.learnFromHit(ctx, hit);
+      this.seated = false;
+      return TURNED;
+    }
+    const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : counts);
+    if (capped) this.unseenThrow.took(r.damage);
     if (fromPlayer && r.damage > 0 && !playerDead) this.squad?.noteHurt(ctx.time);
     if (r.killed) {
       this.die(silent, silent ? null : hit);
       return { applied: true, damage: r.damage, killed: true };
     }
     if (playerDead) return { applied: true, damage: r.damage, killed: false };
-    const seenAttacker = fromPlayer && p!.alive() && distXZ(p!.pos, this.pos) <= BANDIT_AI.hitRevealRange;
-    this.becomeAlert(ctx, 'hit', seenAttacker ? p!.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
+    if (fromPlayer && r.damage > 0) this.keepAfter(ctx); // LETS GO
+    this.learnFromHit(ctx, hit);
     this.seated = false;
     // DOWN (knocked down / getting up): damage only — hits never restart or extend it
     if (this.action === 'down' || this.action === 'getUp') return { applied: true, damage: r.damage, killed: false };
@@ -766,6 +811,28 @@ export class BanditActor implements EnemyActor, HoldMember {
     return { applied: true, damage: r.damage, killed: false, staggered: hit.heavy };
   }
 
+  private thrownFromAfar(hit: HitInfo): boolean {
+    const eye = { x: this.pos.x, y: this.pos.y + BANDIT_AI.eyeHeight, z: this.pos.z };
+    return isThrownHit(hit) && isFarThrow((hit as MechanicsHitInfo).thrownFrom, eye, BANDIT_AI.visionRangeAlert, dist3); // (as canSee measures)
+  }
+  /** UNSEEN THROW: alert, with what the hit tells him of the player (alive). One that says where it was thrown from: that place, on
+   *  the ground there (unless he sees him: then where he is). Any other: where he is, from close by, else the place it struck. */
+  private learnFromHit(ctx: SimContext, hit: HitInfo): void {
+    const p = ctx.player;
+    const his = !!p && p.id === hit.attackerId && p.alive();
+    const from = his && BANDIT_AI.throwTellsWhere && !this.kingsMan() ? hitCameFrom(hit, (x, z, y) => ctx.physics.groundHeight(x, z, y).y) : null;
+    if (from) {
+      this.becomeAlert(ctx, 'hit', this.seen ? p!.pos : from, ctx.time, BANDIT_KNOW.thrown);
+      return;
+    }
+    const close = his && distXZ(p!.pos, this.pos) <= BANDIT_AI.hitRevealRange;
+    this.becomeAlert(ctx, 'hit', close ? p!.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
+  }
+  /** UNSEEN THROW: may he swing at the place he takes the player to be at? A place he only has from a throw or from a mate is
+   *  one to go to: there he must see or hear him first. */
+  private strikesThere(): boolean {
+    return !BANDIT_AI.throwTellsWhere || this.kingsMan() || this.seen || this.heard || this.lastKnownRank > BANDIT_KNOW.thrown;
+  }
   /** Every push begins here: whether it may carry him over the rim of a roof is this hit's own, never one before it. */
   private shove(hurled: boolean): void {
     this.pushing = true;
@@ -955,12 +1022,17 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (near(this.pos, BANDIT_AI.ambushFound)) this.found = true;
     else if (this.found && !near(this.pos, BANDIT_AI.ambushFoundKeep)) this.found = false;
   }
+  /** Does he see him with his alerted sight, whichever way he faces? */
+  private seesRound(ctx: SimContext, p: Actor): boolean {
+    return canSee(ctx, this, p, { range: this.visionRange(true), halfAngleDeg: 180, upDeg: BANDIT_AI.alertUpDeg, downDeg: NINJA.visionDownDeg, eyeHeight: BANDIT_AI.eyeHeight }).seen;
+  }
   /** The rise is over: perception decides — a seen player is engaged, an unseen one is searched for at the road point. */
   private endRise(ctx: SimContext): void {
     if (this.aware === 'alert' || this.aware === 'searching') return; // a struck member already knows where the blow came from
     const p = ctx.player;
-    const s = p && p.alive() ? canSee(ctx, this, p, { range: this.visionRange(true), halfAngleDeg: 180, upDeg: BANDIT_AI.alertUpDeg, downDeg: NINJA.visionDownDeg, eyeHeight: BANDIT_AI.eyeHeight }) : null;
-    if (p && s?.seen) {
+    if (p && p.alive() && this.seesRound(ctx, p)) {
+      this.seen = true; // UNSEEN THROW
+      this.unseenThrow.saw();
       this.meter = 1;
       this.becomeAlert(ctx, 'sight', p.pos);
       return;
@@ -1011,6 +1083,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** Stand down (the boss reset the arena): forget the fight, walk back to the post (and sit, if it rests). */
   standDown(ctx: SimContext): void {
     if (this.dead) return;
+    this.unseenThrow.saw(); // UNSEEN THROW: a new fight
     this.shoutIn = null;
     this.lastKnown = null;
     this.lastKnownTime = -Infinity;
@@ -1128,11 +1201,13 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
   /**
    * K-RESUME — STAND-DOWN without replacement (the player died; also for bandits outside forts, which the resume does
-   * not re-spawn): aggro dropped, every claim released, back to its post unaware; it KEEPS its damage. An ambusher of a
+   * not re-spawn): aggro dropped, every claim released, back to its post unaware; it KEEPS its damage, except with `letGo` in a
+   * living lieutenant's squad: then it is whole again once it is home (mendAtPost). An ambusher of a
    * sprung group walks back to its hide and lies in wait again (the group's mark cleared: the next approach is a normal
    * ambush). A King's henchman is also stood down by its King (who resets the camp).
    */
   private playerDown(ctx: SimContext): void {
+    this.unseenThrow.saw(); // UNSEEN THROW: a new fight
     this.abortSwing(true);
     this.shoutIn = null;
     this.lastKnown = null;
@@ -1157,7 +1232,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.seated = false;
       this.post = { ...this.ambushHome };
     }
-    this.becomeUnaware(ctx);
+    if (!this.goingHome) this.becomeUnaware(ctx); // (LETS GO: on his way home already, he goes on as he is)
     this.ignoreBodies(ctx);
   }
   private neverSleeps = false;
@@ -1480,6 +1555,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.kdImmune = Math.max(0, this.kdImmune - dt);
     this.flinchImmune = Math.max(0, this.flinchImmune - dt);
     if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
+    this.seen = false; // UNSEEN THROW: true only from THIS step's own perception (none while it flees, lies in wait or vaults)
     if (this.fleeTo) {
       // fleeing: no senses, no shouts, no swings — run for the exit, then leave
       if (this.action === 'none') {
@@ -1496,6 +1572,12 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     if (this.lurking || this.riseFrames > 0) {
       this.lurk(ctx);
+      this.integrate(ctx);
+      this.updateAnim(dt);
+      return;
+    }
+    // LETS GO: on his way home none of what follows runs (no senses, no shout, no fight, none of their timers)
+    if (this.letGo && this.lettingGo(ctx, this.letGo)) {
       this.integrate(ctx);
       this.updateAnim(dt);
       return;
@@ -1588,6 +1670,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     const told = !this.seen && alertish && this.toldAbove(ctx);
     if (told) this.know(told, ctx.time, BANDIT_KNOW.relayed);
+    if (this.seen) this.unseenThrow.saw(); // UNSEEN THROW: he saw him (or his King's pursuit made him know)
     switch (this.aware) {
       case 'unaware':
       case 'suspicious':
@@ -1840,8 +1923,16 @@ export class BanditActor implements EnemyActor, HoldMember {
    * The speed it really makes when it asks for `speed`: its own variance, then — LAST, so nothing is multiplied on after
    * it — dense growth's limit for the gait it asked for (walkerSpeed's gait rule). A quick bandit never outruns the limit;
    * a slow one is as much slower than it as it is in the open. Clear of dense growth: speed × variance, as ever.
+   * On its feet in WATER it is as slow as the player (water.ts); growth in the water: the lower of the two, as for him.
+   * (Not a Bandit King's man.)
    */
   private pace(ctx: SimContext, speed: number): number {
+    const k = this.variance.speed;
+    const wade = this.grounded && !this.kingsMan() ? wadeSpeed(ctx.physics, this.pos) : 1;
+    if (wade < 1) return Math.min(this.dryPace(ctx, speed), speed * k * wade);
+    return this.dryPace(ctx, speed);
+  }
+  private dryPace(ctx: SimContext, speed: number): number {
     const k = this.variance.speed;
     if (k <= 1) return walkerSpeed(ctx, this.pos, speed) * k;
     const depth = denseDepth(ctx, this.pos);
@@ -1901,6 +1992,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     return Math.abs(this.pos.y - g.y) <= MOVE.stepHeight || (!g.solid && this.pos.y - ctx.physics.terrainHeight(this.pos.x, this.pos.z) <= MOVE.stepHeight);
   }
   private idle(ctx: SimContext): void {
+    if (this.letGo && this.health.hp < this.health.max && this.atPost(ctx)) this.mendAtPost(); // (home, and unaware: however the fight has ended)
     if (this.seated) {
       this.wantYaw = this.postYaw;
       return;
@@ -1987,7 +2079,9 @@ export class BanditActor implements EnemyActor, HoldMember {
         this.startLook();
       }
     } else this.lookAround(ctx.dt);
-    if (this.searchT >= NINJA.searchTime) this.becomeUnaware(ctx);
+    if (this.searchT < NINJA.searchTime) return;
+    if (this.cutAt) this.startHome(ctx); // (LETS GO: nobody is unaware out there; the way may be open by now)
+    else this.becomeUnaware(ctx);
   }
 
   // ---------------------------------------------------------------- alert: chase and swing
@@ -2000,12 +2094,16 @@ export class BanditActor implements EnemyActor, HoldMember {
     return null;
   }
 
-  protected combat(ctx: SimContext): void {
+  /** Where the player stands on a perch that his LIVING lieutenant, another than himself, is besieged from; else null. */
+  private leadersPerch(): Readonly<Vec3> | null {
     const lead = this.squad ? LEADER_OF_SQUAD.get(this.squad) : undefined;
-    const perch = lead && lead.id !== this.id && lead.alive() ? lead.besieged() : null;
+    return lead && lead.id !== this.id && lead.alive() ? lead.besieged() : null;
+  }
+  protected combat(ctx: SimContext): void {
+    const perch = this.leadersPerch();
     if (perch) {
       this.dropWay(); // (it stands elsewhere when the siege ends)
-      this.keepOutOfLine(ctx, lead!, perch);
+      this.keepOutOfLine(ctx, LEADER_OF_SQUAD.get(this.squad!)!, perch);
       return;
     }
     const t = this.target(ctx);
@@ -2052,7 +2150,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.wantYaw = want;
       return;
     }
-    if (!spread && this.cooldown <= 0 && this.grounded && dxz <= BANDIT_AI.swingStart && Math.abs(dy) <= BANDIT_AI.swingDy && off <= BANDIT_AI.swingConeDeg && this.startSwing(ctx, tp)) {
+    if (!spread && this.cooldown <= 0 && this.grounded && dxz <= BANDIT_AI.swingStart && Math.abs(dy) <= BANDIT_AI.swingDy && off <= BANDIT_AI.swingConeDeg && this.strikesThere() && this.startSwing(ctx, tp)) {
       this.resetStuck();
       return;
     }
@@ -2777,6 +2875,125 @@ export class BanditActor implements EnemyActor, HoldMember {
     return b.y - f.y <= MOVE.stepHeight && (!onto || f.y - b.y <= MOVE.stepHeight);
   }
 
+  // ---------------------------------------------------------------- LETS GO (EnemySpawn.letGo)
+  /**
+   * He lets go of a player who runs away: more than `post` m from his post and the player more than `gap` m from him (in plan), both
+   * for letGoAfter s, and he walks home. Only a player he perceives within `gap` again, or a hit, brings him round. Home, or with no
+   * way there, he searches (endHome). True: he is on his way home and this step's walking is done; false: the step goes on as ever.
+   */
+  private lettingGo(ctx: SimContext, far: { readonly post: number; readonly gap: number }): boolean {
+    if (KING_OF_SQUAD.has(this.squad!)) return false;
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    const away = !p || distXZ(p.pos, this.pos) > far.gap;
+    if (!this.goingHome) {
+      const siege = this.leadersPerch() !== null; // (his lieutenant holds a perch: he stays with him)
+      this.letGoT = p && away && !siege && this.aware === 'alert' && distXZ(this.pos, this.post) > far.post ? this.letGoT + ctx.dt : 0;
+      if (!p || !away || siege) this.letGoCalled = false; // (within the gap he fights on, and lets go by his own clock)
+      if (!this.letGoCalled && this.letGoT < BANDIT_AI.letGoAfter - 1e-9) return false;
+      if (!this.freeToGo(ctx)) return false;
+      this.startHome(ctx);
+    }
+    // what perceive() keeps from step to step (without it his first look round would take the player for one who has respawned)
+    this.seen = false;
+    this.heard = false;
+    this.playerId = p ? p.id : null;
+    if (p) this.prevPlayerPos = { ...p.pos };
+    this.sinceSeen += ctx.dt;
+    // (a player nobody can perceive, Phase, is not met by coming near; nor one behind a wall or high above him who makes no noise)
+    // (one who has been cut off before is not deaf again with every try)
+    if (p && (!away || this.cutAt) && !isPhased(p) && !stealthOf(p).untargetable && (this.seesRound(ctx, p) || this.hears(p))) {
+      this.becomeAlert(ctx, 'sight', p.pos);
+      return false;
+    }
+    this.trackLedge(ctx); // (nobody is below him now: his ordinary footing)
+    if (this.atPost(ctx)) {
+      this.dropHome();
+      if (this.grounded && Math.hypot(this.vel.x, this.vel.z) < 0.3) this.endHome(ctx);
+      return true;
+    }
+    if (Math.hypot(this.vel.x, this.vel.z) > 1) this.cameFrom = Math.atan2(-this.vel.x, -this.vel.z);
+    // (as an ordinary bandit in idle(), the lieutenant too: straight on alone he would stand deaf and wounded before the first wall)
+    if (!this.goHome(ctx)) this.endHome(ctx); // (no way: search() has him try it again)
+    return true;
+  }
+  /** His way home is over, at his post or where there is no way on: he searches there as ever, with all his senses, looking about him
+   *  round the way he has come (whoever followed him is there). Unaware, and whole (idle), only when that has ended. */
+  private endHome(ctx: SimContext): void {
+    this.goingHome = false;
+    this.dropHome();
+    this.steer.resetEpisode();
+    this.becomeSearching(ctx); // (he is 'searching' already: setAwareness does nothing, so its part is done above)
+    this.arrived = true; // (nowhere to go first)
+    this.startLook();
+    this.lookBase = this.cameFrom;
+    this.cutAt = this.atPost(ctx) ? null : { ...this.pos };
+  }
+  /** Nothing keeps him: no swing or fall to finish first, no fresh hit. */
+  private freeToGo(ctx: SimContext): boolean {
+    return this.action === 'none' && ctx.time >= this.letGoKept - 1e-9;
+  }
+  /** A hit from the player: he stays after him for a while, however far he is. */
+  protected keepAfter(ctx: SimContext): void {
+    if (!this.letGo) return;
+    this.letGoKept = ctx.time + BANDIT_AI.letGoHit;
+    this.letGoT = 0;
+  }
+  /** He turns round: every claim on the squad goes back, and what he was about in the fight is over. */
+  private startHome(ctx: SimContext): void {
+    this.abortSwing(true);
+    this.mine()?.cancelSlash(this.id);
+    this.windupDone();
+    this.shoutIn = null;
+    this.flourish = 0;
+    this.dropWay();
+    this.wayRefused = null;
+    this.wayLost = 0;
+    this.resetStuck();
+    this.detour = null;
+    this.holdUntil = -Infinity;
+    this.holdAnchor = null;
+    this.edge = null;
+    this.cover = null;
+    this.coverAt = -Infinity;
+    this.stim = this.bodyAt = null;
+    this.lastKnown = null;
+    this.lastKnownTime = -Infinity;
+    this.lastKnownRank = -1;
+    this.meter = 0;
+    this.letGoT = 0;
+    this.letGoCalled = false;
+    this.setAwareness(ctx, 'searching', this.alertReason);
+    this.dropHome(); // (he was searching already: setAwareness has done nothing)
+    this.steer.resetEpisode();
+    this.goingHome = true;
+    if (this.cutAt && distXZ(this.cutAt, this.pos) > BANDIT_AI.cutOffNear) this.cutAt = null; // (he has got away from there since)
+    this.cameFrom = this.yaw; // (at his post already: he goes on looking where he looked)
+    this.onLetGo(ctx);
+  }
+  /** He has just let go (the lieutenant takes his men along). */
+  protected onLetGo(_ctx: SimContext): void {}
+  /** His lieutenant has let go: he does too, in this very step, unless the player is within his own gap. */
+  letGoWithLeader(ctx: SimContext): void {
+    const p = ctx.player;
+    if (!this.letGo || this.goingHome || !this.alive() || this.lurking || this.riseFrames > 0) return;
+    if (!p || !p.alive() || distXZ(p.pos, this.pos) <= this.letGo.gap) return;
+    if (this.aware === 'unaware') {
+      if (this.atPost(ctx)) this.mendAtPost(); // (home before him; one who is out on his round knows nothing of the fight and is left alone)
+    } else if (this.freeToGo(ctx)) this.startHome(ctx);
+    else this.letGoCalled = true;
+  }
+  /** Home and unaware: a lieutenant who lives, and his men, are whole again, whether they let go of the player or lost him from sight (an
+   *  ordinary camp keeps the health it has). A keeper worn down from round a corner would be a free win. */
+  private mendAtPost(): void {
+    if (LEADER_OF_SQUAD.get(this.squad!)?.alive()) this.health.reset();
+  }
+
+  /** One of a Bandit King's squad, whether the King pursues or not: wading (pace), the cap on far throws and what a throw tells
+   *  (receiveHit, learnFromHit, strikesThere) are not for him, BY NAME AND FOR NOW, like his archers' short bows: the user has approved his fight as it is.
+   *  Lifted with the fort's own change, when his fights are counted again. */
+  private kingsMan(): boolean {
+    return !!this.squad && KING_OF_SQUAD.has(this.squad);
+  }
   /** Its group's King, while he is engaged in the open camp (null otherwise, and for a bandit of no King). */
   private pursuingKing(): SquadKing | null {
     const k = this.squad ? KING_OF_SQUAD.get(this.squad) : undefined;
