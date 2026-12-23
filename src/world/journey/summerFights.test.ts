@@ -6,7 +6,7 @@ import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { ARCHER } from '../../mechanics/shared/tuning';
 import { buildJourney } from '../ascent/journey';
-import { TOWN_FIGHTS } from './summerFights';
+import { CAMP_ALARM, TOWN_FIGHTS } from './summerFights';
 import { TOWN_ROAD } from './summerRoad';
 import { SUMMER_WOOD, summerSwitches } from './summerWood';
 
@@ -44,7 +44,10 @@ describe("the walled village's fights, as placed", () => {
     expect(SQUAD.map((id) => by.get(id)!.groupId)).toEqual([202, 202, 202, 202]);
     // nobody else moved
     const mine = new Set<number>([...CAMP, ...F.out, F.bridgeGuard.id, F.duel.id, ...WOOD]);
-    expect(l.spawns.enemies.filter((e) => !mine.has(e.id))).toEqual(was.spawns.enemies.filter((e) => !mine.has(e.id)));
+    // (one thing more: the last red gate calls the two reds at the pond, `CAMP_ALARM`; but for that they are who they were)
+    const called: readonly number[] = CAMP_ALARM.reds;
+    for (const id of called) expect(by.get(id)!.alarm, `${id} is called by the gate`).toBeDefined();
+    expect(l.spawns.enemies.filter((e) => !mine.has(e.id)).map((e) => (called.includes(e.id) ? { ...e, alarm: undefined } : e))).toEqual(was.spawns.enemies.filter((e) => !mine.has(e.id)));
 
     const bad: string[] = [];
     for (const id of [...CAMP, F.bridgeGuard.id, F.duel.id]) {

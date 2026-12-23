@@ -15,20 +15,22 @@ import { EMPRESS_GROUND_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, PALACE_GROUND_ON
 import { RING_GROUND_ON } from './ringGround';
 
 /** `points`: the least that must change; `by`: the least of the largest change, m */
+// (`points` and `by`: about three quarters of what each moves on seed 1, measured 2026-12-23, so that half an edit is red as well; the palace's crease is
+// two points and 35 cm in all)
 const EDITS: { name: string; on: { on: boolean }; points: number; by: number }[] = [
-  { name: 'the Dragon Empress’s ground', on: EMPRESS_GROUND_ON, points: 10, by: 0.5 },
-  { name: 'the hill by the falls camp', on: FALLS_HILL_ON, points: 10, by: 0.5 },
-  { name: 'the ground round the summer ring, with the camp', on: RING_GROUND_ON, points: 10, by: 0.5 },
-  { name: 'the valley’s edges', on: VALLEY_EDGES_ON, points: 10, by: 0.5 },
-  { name: 'the valley’s head', on: VALLEY_HEAD_ON, points: 10, by: 0.5 },
-  { name: 'the forest loop', on: FOREST_LOOP_ON, points: 10, by: 0.5 },
-  { name: 'the fortress’s ground', on: FORTRESS_GROUND_ON, points: 10, by: 0.5 },
-  { name: 'the spawn valley', on: SPAWN_VALLEY_ON, points: 10, by: 0.5 },
-  { name: 'the temple’s summit', on: TEMPLE_SUMMIT_ON, points: 10, by: 0.5 },
-  { name: 'the palace’s ground', on: PALACE_GROUND_ON, points: 10, by: 0.5 },
-  { name: 'the palace’s crease', on: PALACE_CREASE_ON, points: 1, by: 0.5 },
-  { name: 'the palace’s gorge rim', on: PALACE_RIM_ON, points: 1, by: 0.5 },
-  { name: 'the palace’s west hillside', on: PALACE_SLOPE_ON, points: 10, by: 0.5 },
+  { name: 'the Dragon Empress’s ground', on: EMPRESS_GROUND_ON, points: 150, by: 10 },
+  { name: 'the hill by the falls camp', on: FALLS_HILL_ON, points: 1200, by: 28 },
+  { name: 'the ground round the summer ring, with the camp', on: RING_GROUND_ON, points: 620, by: 12 },
+  { name: 'the valley’s edges', on: VALLEY_EDGES_ON, points: 5200, by: 11 },
+  { name: 'the valley’s head', on: VALLEY_HEAD_ON, points: 4500, by: 50 },
+  { name: 'the forest loop', on: FOREST_LOOP_ON, points: 500, by: 9 },
+  { name: 'the fortress’s ground', on: FORTRESS_GROUND_ON, points: 340, by: 23 },
+  { name: 'the spawn valley', on: SPAWN_VALLEY_ON, points: 740, by: 46 },
+  { name: 'the temple’s summit', on: TEMPLE_SUMMIT_ON, points: 540, by: 58 },
+  { name: 'the palace’s ground', on: PALACE_GROUND_ON, points: 1060, by: 23 },
+  { name: 'the palace’s crease', on: PALACE_CREASE_ON, points: 2, by: 0.3 },
+  { name: 'the palace’s gorge rim', on: PALACE_RIM_ON, points: 165, by: 23 },
+  { name: 'the palace’s west hillside', on: PALACE_SLOPE_ON, points: 350, by: 14 },
 ];
 
 const were = EDITS.map((e) => e.on.on);
