@@ -58,6 +58,9 @@ export const SORCERER = {
   // arc). Five bolts, and three aimed by how he moves at the throw, were measured: neither met every runner
   fan: { bolts: 3, react: 0.33, late: 1.35, after: 0.4, speed: 14, gravity: 9, radius: 0.25, life: 2.6, damage: 1, low: 0.4 }, // low: m under the chest it is aimed (the bolts come down steeply, so one a little long still meets the body). The middle bolt goes where the player's SEEN speed and turning take him: holding one course is hit, turning, stopping or rolling is not. (The archers' half share of the speed fell behind a runner: 1 heart lost to 7 fans)
   ring: { outer: 2.0, closeTime: 0.5, thickness: 0.8, damage: 1, knockback: 2 }, // 2.0 m (the Lead's ruling): from its centre, 0.35 s after the mark, moving or rolling straight out gets clear; sneaking out is not promised (he has been seen)
+  // THE RING IN THE DUEL (the user: "the sorceror needs a second attack"): a player who has stayed within `within` m for `still` s when a charge begins
+  // gets the ring round his feet, also when he sees the sorcerer whole; never more than `running` of them in a row, then the bolts come.
+  ringFor: { on: true as boolean, still: 1.0, within: 1.0, running: 2 },
   patch: { wide: 0.6, touch: 0.85, radius: 0.75, burn: 2.5, grace: 0.5, hurtHeight: 0.6, astray: 0.4 }, // wide: m to each side that a streak is marked, and the mark of a place where nothing burns: so far a bolt touches who stands there, however he is turned (its 0.25 and his 0.35), so no flame spares him. touch: m: the farthest it can touch him, across the corner; where it harms: mark.ts. astray: m: a bolt that comes down farther than this from where it was to land lights nothing
   // --- fairness ---
   shotSpacing: 0.8, // s between his fire's arrival and a squad-mate's shot (the squad's shot book)
