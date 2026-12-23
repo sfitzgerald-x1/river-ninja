@@ -525,6 +525,7 @@ export class InkWorldRenderer implements WorldRenderer {
   warmExtras() { return this.ponds.map(p => p.warmExtra()); }
 
   endRun(_victory: boolean) {
+    this.loose.reset();
     for (const gate of this.gates.values()) gate.endRun();
   }
 

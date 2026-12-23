@@ -48,15 +48,27 @@ it('passes a hidden sorcerer landing from VFX to the intervening crate material'
   const caster:CharacterView={...player,id:5,kind:'ninja',ninjaClass:'sorcerer',anim:'levitate',pos:{x:0,y:3,z:5},awareness:'alert'};
   const views=[player,caster];
   let time=0;
-  const frame=()=>{time+=1/60;vfx.update(1/60,views,time,[]);world.update(camera,time,1/60,views);};
+  const frame=(dt=1/60)=>{time+=dt;vfx.update(dt,views,time,[]);world.update(camera,time,dt,views);};
   try {
     frame();expect(opening.w).toBe(0);
     bus.emit('groundTell',{ownerId:5,kind:'fireDisc',a:player.pos,radius:.6,burns:false,duration:1,dangerStart:1,tellId:3,litEvent:true});
     for(let i=0;i<6;i++) frame();
     expect(opening.w).toBe(1);
+    const mark=scene.userData.hiddenMark;
     delete scene.userData.hiddenMark;
     for(let i=0;i<8;i++) frame();
     expect(opening.w).toBe(0);
+    scene.userData.hiddenMark=mark;
+    for(let i=0;i<6;i++) frame();
+    expect(opening.w).toBe(1);
+    frame(0);
+    expect(opening.w,'pause holds the opening').toBe(1);
+    bus.on('runEnd',({result})=>world.endRun(result.completed));
+    bus.emit('runEnd',{result:{time,kills:0,bosses:0,completed:true,at:0},rank:null});
+    for(let i=1;i<=120;i++) {
+      frame(0);
+      expect(opening.w,`victory frame ${i}`).toBe(0);
+    }
   } finally { vfx.dispose(); }
 });
 
