@@ -261,10 +261,15 @@ function wayOf(ctx: SimContext, from: Vec3, vel: Vec3): Way {
   // (it meets a body before its middle is over his feet: the flames begin half a body sooner, on the same floor; with the 0.25 m of `body` that is all)
   if (low) {
     let i = first;
-    while (i > 0 && distXZ(path[i], path[first]) < BODY_SIZE.player.radius) i--;
-    const w = ctx.physics.waterAt(path[i].x, path[i].z);
-    const y = Math.max(ctx.physics.groundHeight(path[i].x, path[i].z, path[i].y).y, w?.surfaceY ?? -Infinity);
-    if (Math.abs(y - low.from.y) < MARK.ledge) low = { ...low, from: { x: path[i].x, y, z: path[i].z } };
+    const off = (q: number) => distXZ(path[q], path[first]);
+    while (i > 0 && off(i) < BODY_SIZE.player.radius) i--;
+    // (exactly so far: a bolt thrown hard from afar flies more than that in one step)
+    const t = i < first ? Math.min(1, (BODY_SIZE.player.radius - off(i + 1)) / (off(i) - off(i + 1) || 1)) : 0;
+    const n = path[Math.min(i + 1, first)];
+    const c = { x: n.x + (path[i].x - n.x) * t, y: n.y + (path[i].y - n.y) * t, z: n.z + (path[i].z - n.z) * t };
+    const w = ctx.physics.waterAt(c.x, c.z);
+    const y = Math.max(ctx.physics.groundHeight(c.x, c.z, c.y).y, w?.surfaceY ?? -Infinity);
+    if (Math.abs(y - low.from.y) < MARK.ledge) low = { ...low, from: { x: c.x, y, z: c.z } };
   }
   return { ...way, low };
 }

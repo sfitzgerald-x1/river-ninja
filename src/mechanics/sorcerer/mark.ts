@@ -15,6 +15,10 @@ export const MARK = {
   ledge: 0.5,
   /** m between two places */
   grid: 0.2,
+  /** m that the outermost places lie within the edge: on the edge itself a bolt only grazes who stands there, and may miss him */
+  inside: 0.05,
+  /** m from the streak's beginning in which its corners have no places: the bolt is still a hand too high to touch him there with its side */
+  corner: 0.15,
   /** m from a place at which his body still stands in its flame */
   beside: 0.25,
   /** m of height between a place and the floor under him, on a slope or a stair: more is another storey */
@@ -74,19 +78,21 @@ export function placesOf(world: PhysicsWorld, m: Mark, all = false): number[] {
     out.push(x, y, z);
   };
   add(m.a.x, m.a.z);
-  for (let r = m.radius; r > MARK.grid / 2; r -= MARK.grid) {
+  for (let r = m.radius - MARK.inside; r > MARK.grid / 2; r -= MARK.grid) {
     const n = Math.ceil((2 * Math.PI * r) / MARK.grid);
     for (let i = 0; i < n; i++) add(m.a.x + r * Math.cos((2 * Math.PI * i) / n), m.a.z + r * Math.sin((2 * Math.PI * i) / n));
   }
   if (!m.b) return out;
   const l = distXZ(m.a, m.b);
   const [ux, uz] = [(m.a.x - m.b.x) / l, (m.a.z - m.b.z) / l];
-  const [n, k] = [Math.ceil(l / MARK.grid), Math.ceil(m.halfWidth! / MARK.grid)];
+  const wide = m.halfWidth! - MARK.inside;
+  const [n, k] = [Math.ceil(l / MARK.grid), Math.ceil(wide / MARK.grid)];
   for (let i = 0; i <= n; i++)
     for (let j = -k; j <= k; j++) {
-      const [on, off] = [(l * i) / n, (m.halfWidth! * j) / k];
+      const [on, off] = [(l * i) / n, (wide * j) / k];
+      if (on < MARK.corner && Math.abs(off) > BODY_SIZE.player.radius) continue;
       const [x, z] = [m.b.x + ux * on - uz * off, m.b.z + uz * on + ux * off];
-      if (Math.hypot(x - m.a.x, z - m.a.z) > m.radius) add(x, z); // (the disc has its own)
+      if (Math.hypot(x - m.a.x, z - m.a.z) > m.radius - MARK.inside) add(x, z); // (the disc has its own)
     }
   return out;
 }

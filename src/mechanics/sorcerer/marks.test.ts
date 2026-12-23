@@ -262,3 +262,72 @@ it('the places of a mark are the same whether every river of the level is asked 
   expect(wet).toBeGreaterThan(500);
   expect(dry).toBeGreaterThan(500);
 });
+
+/** One fan from `d` m at a player who runs straight at him, with the rule or with every bolt harming whoever it meets; `gone`: he is taken out of the way,
+ *  and the bolts fly on to the ground; `place`: he is put on one of the published places, and stands. */
+function fromAfar(d: number, k: number, o: { rule: boolean; gone?: boolean; place?: boolean }) {
+  const w = arena([spawn(HIM, at(0, 0, 30), Math.PI)], at((k % 5) - 2, 0, 20), { level: flat(), yaw: 0, maxHp: 500 });
+  w.step();
+  w.alertAll();
+  const s = w.sorcerers[0];
+  const runs = () => scriptedInput(['forward'], [], [], Math.atan2(s.pos.x - w.player.pos.x, s.pos.z - w.player.pos.z));
+  if (!w.run(20, () => facing(w), () => s.debug().act === 'charge' && s.debug().spell === 'fan' && s.debug().actT > SORCERER.charge - 0.3)) return null;
+  const up = s.pos.y;
+  if (!w.run(0.6, runs, () => {
+    if (s.stats.casts.fan) return true;
+    const a = Math.atan2(s.pos.x - w.player.pos.x, s.pos.z - w.player.pos.z);
+    Object.assign(s.pos, { x: w.player.pos.x + Math.sin(a) * d, y: up, z: w.player.pos.z + Math.cos(a) * d });
+    return false;
+  })) return null;
+  const known = his(w);
+  if (!o.rule) for (const p of w.sim.projectiles) if (known.has(p.id)) (p as unknown as { spec: { harms?: unknown } }).spec.harms = undefined;
+  if (o.gone) Object.assign(w.player.pos, { x: 60, y: 0, z: -40 });
+  let stood: Vec3 | null = null;
+  if (o.place) {
+    const q = discs(w)[k % 3]?.p.places as number[] | undefined;
+    if (!q) return null;
+    const i = 3 * Math.floor(((k * 0.61803) % 1) * (q.length / 3));
+    Object.assign(w.player.pos, { x: q[i], y: q[i + 1], z: q[i + 2] });
+    stood = { x: q[i], y: q[i + 1], z: q[i + 2] };
+    Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+  }
+  const r = { hit: false, out: 0, low: 0, streak: 0, at: '' };
+  // (stood at a place that takes fire he may be burned there instead)
+  if (o.place) w.sim.events.on('hit', (e) => void (e.targetId === w.player.id && e.attackerId === HIM && (r.hit = true)));
+  w.sim.events.on('projectileImpact', (e) => void (e.onEntity && known.has(e.projectileId) && (e.harmless ? r.out++ : (r.hit = true))));
+  const from = new Map<number, Vec3>();
+  const last = new Map<number, Vec3>();
+  w.run(o.place ? 3.2 : 3, o.gone || o.place ? () => facing(w) : runs, () => {
+    for (const v of flying(w)) {
+      if (v.pos.y <= MARK.reach && !from.has(v.id)) from.set(v.id, { ...v.pos });
+      last.set(v.id, { ...v.pos });
+    }
+    return o.place ? r.hit : flying(w).length === 0;
+  });
+  for (const [id, p] of from) r.low = Math.max(r.low, distXZ(p, last.get(id)!));
+  if (stood && !r.hit) {
+    const [a, b] = [centre(discs(w)[k % 3]), discs(w)[k % 3].p.b as Vec3 | undefined];
+    const l = b ? distXZ(a, b) : 1;
+    r.at = `bolt ${(k % 3) + 1}, ${distXZ(a, stood).toFixed(2)} m from its landing${b ? `, ${(((stood.x - b.x) * (a.x - b.x) + (stood.z - b.z) * (a.z - b.z)) / l).toFixed(2)} of ${l.toFixed(2)} m along, ${(((stood.x - b.x) * (a.z - b.z) - (stood.z - b.z) * (a.x - b.x)) / l).toFixed(2)} aside` : ''}`;
+  }
+  for (const q of discs(w)) if (q.p.b) r.streak = Math.max(r.streak, distXZ(centre(q), q.p.b as Vec3));
+  return r;
+}
+it('from afar as from near: the rule spares nobody who runs straight at him or stands at a place, and the streak is as long as the stretch on which a bolt flies low', { timeout: 300_000 }, () => {
+  const tries = Math.max(12, Math.round(TRIES / 3));
+  for (const d of [8, 12, 20, 40, 60]) {
+    const hits = [true, false].map((rule) => Array.from({ length: tries }, (_, k) => fromAfar(d, k, { rule })).filter((q) => q !== null));
+    const stood = Array.from({ length: 3 * tries }, (_, k) => fromAfar(d, k, { rule: true, place: true })).filter((q) => q !== null);
+    const harmed = stood.filter((q) => q.hit).length;
+    const flown = [0, 1, 2].map((k) => fromAfar(d, k, { rule: true, gone: true })).filter((q) => q !== null);
+    const [low, streak] = [Math.max(...flown.map((q) => q.low)), Math.max(...flown.map((q) => q.streak))];
+    const n = hits.map((q) => q.filter((v) => v.hit).length);
+    console.log(`[afar] ${d} m, runs straight at him: hit by ${n[0]} of ${hits[0].length} fans with the rule, ${n[1]} of ${hits[1].length} without; ${hits[0].reduce((x, q) => x + q.out, 0)} bolts went out on him; stands at a place of the marks: harmed ${harmed} of ${stood.length}${harmed < stood.length ? ` (not: ${stood.filter((q) => !q.hit).slice(0, 5).map((q) => q.at).join('; ')})` : ''}; a bolt flies low for ${low.toFixed(1)} m at most, the longest streak ${streak.toFixed(1)} m`);
+    expect.soft(hits[0].length).toBeGreaterThan(0.8 * tries);
+    expect.soft(n[0] / hits[0].length).toBeGreaterThanOrEqual(n[1] / hits[1].length - 0.05);
+    // (from beyond his ground's reach the fan is not aimed yet at who runs in: there only who stands at a place says anything)
+    if (d <= 20) expect.soft(n[1]).toBeGreaterThan(0.8 * tries);
+    expect.soft(harmed).toBeGreaterThanOrEqual(0.98 * stood.length); // (the lead's 49 of 50)
+    expect.soft(streak).toBeGreaterThanOrEqual(low);
+  }
+});
