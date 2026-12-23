@@ -182,8 +182,16 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           // of float ULPs. Keep p in world space for the ink and snow.
           n=p-cameraPosition;
         #endif
+        #ifdef WELDED
+          bool autumnStone=false;
+        #endif
         #ifdef USE_COLOR_ALPHA
           finish=color.a*255.;
+          #ifdef WELDED
+            // Exactly 128, not a range: banks, +16 roof rims and 255 stay intact.
+            autumnStone=abs(finish-128.)<.5;
+            if(autumnStone) finish=0.;
+          #endif
           #ifdef USE_INSTANCING_COLOR
             if(abs(finish-15.)<.5 && instanceColor.b>0. && color.b>.25) finish=15.25;
             #ifdef DRIFT_LEDGE
@@ -199,6 +207,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #if defined(FROST) && defined(WELDED)
           rimHeight=step(15.5,finish);
           finish-=16.*rimHeight;
+          if(autumnStone) rimHeight=-1.; // the whole face carries the same flag
           // Record the deck before the shadow offset restores its ordinary wash.
           plank=abs(finish-8.)<.5 ? 1. : 0.;
         #endif
@@ -1031,6 +1040,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           // Reserve paper in broken islands first. Keep normal, grain and
           // altitude independent: neither wind nor ink can snow below the line.
           float snow=snowAt(p.y);
+          #ifdef WELDED
+            if(rimHeight<-.5) snow=0.;
+          #endif
           #ifdef SHOGUN_HALL
             if (sheltered(p)) snow=0.;
           #endif

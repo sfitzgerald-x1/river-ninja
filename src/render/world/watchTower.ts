@@ -8,7 +8,7 @@ const ash = ['#a6a49c','#9e9b99','#898685','#ada598','#99978d','#b9b0a4','#857e7
 const wet = ['#757665','#7b796b','#686b61','#8a8a78','#706f60'];
 const ink = '#353637', slate = '#565958', chalk = '#c1b9a9';
 const tags = new Set(['watch-body','watch-floor','watch-wall','watch-stump','watch-parapet',
-  'watch-pillar','watch-step','watch-rail','watch-pier','watch-fence']);
+  'watch-pillar','watch-step','watch-rail','watch-pier','watch-fence','watch-landing-wall','watch-walk']);
 type Point = [number,number,number];
 type Surface = (u:number, y:number, offset:number) => Point;
 const cx = (s:Solid) => (s.box.min.x+s.box.max.x)/2;
@@ -56,17 +56,20 @@ export function watchTower(solids:readonly Solid[]) {
   function bond(face:Surface, length:number, bottom:number, roof:number, light=1) {
     const n=divisions(length);
     for(let y=bottom;y<roof-.001;) {
-      const seam=Y+(Math.floor((y-Y)/course+.12)+1)*course;
+      // Three heavy courses rise out of the wet meadow. Keep the same
+      // radial cuts across the change of bond so the wall has no shelf.
+      const footing=y<Y+2.5, bed=footing?course*1.5:course;
+      const seam=Y+(Math.floor((y-Y)/bed+.12)+1)*bed;
       const t=seam>roof-.06?roof:seam, b=y+Math.min(.029,(t-y)*.16);
       // Offset alternate beds even on short stretches between two steps.
-      let left=n>1 && Math.round((seam-Y)/course)%2 ? 1 : 0, shade=light, colour=ash[1];
+      let left=n>1 && Math.round((seam-Y)/bed)%2 ? 1 : 0, shade=light, colour=footing?wet[1]:ash[1];
       for(let i=0;i<n;i++) {
         const u=length*i/n, v=length*(i+1)/n;
         const joint=left--===0;
         if(joint) {
-          left=rng.int(1,2);
-          colour=rng.pick(y<Y+1.1 || rng.chance(.09)?wet:ash);
-          shade=light*rng.range(.81,1.12);
+          left=rng.int(1,2)+(footing?1:0);
+          colour=rng.pick(y<Y+1.5 || rng.chance(footing?.5:.09)?wet:ash);
+          shade=light*rng.range(.81,1.12)*(footing?.87:1);
           if(rng.chance(.029)) { colour=ink; shade=.75; } // lost facing stone
         }
         const a=face(u,b,0), z=face(v,b,0), k=joint?Math.min(.026/(v-u),.12):0;
@@ -106,8 +109,9 @@ export function watchTower(solids:readonly Solid[]) {
   // Collapse neighbouring pieces of the same height into one stretch of
   // stone. Different spacing on the landing does not move the stair ends.
   function ring(pieces:Solid[],start:number,r:number,half:number,bottom:number,rail=false) {
-    const angles=pieces.map(s=>({a:heading(s),y:top(s)}));
-    for(const p of angles) if(p.a<start-.001) p.a+=Math.PI*2;
+    const angles=pieces.map(s=>({a:rail?flightAngle(s):heading(s),y:top(s),
+      foot:rail && s.box.min.y>low?s.box.min.y:bottom}));
+    if(!rail) for(const p of angles) if(p.a<start-.001) p.a+=Math.PI*2;
     angles.sort((a,b)=>a.a-b.a);
     const edge=(i:number)=>(angles[i-1].a+angles[i].a)*.5;
     // Only the lower parapet has a break in its run. Coarsening the outer
@@ -125,15 +129,28 @@ export function watchTower(solids:readonly Solid[]) {
         if(i===0) { a=(B.to-360)*rad+half/r; before=y; }
         if(j===angles.length) { b=B.from*rad-half/r; after=y; }
       }
-      wall((u,h,d)=>at(a+u/r,h,r+d),(b-a)*r,half,bottom,y,before,after,
-        rail?Math.max(bottom,y-W.rail.over-1.1):bottom);
+      // Draw the landing into the two jambs: their narrower radius
+      // otherwise leaves a slit where a full-width flight ends.
+      if(rail && r===L.at) {
+        if(first) a=S.two.from*rad;
+        if(last) b=(S.one.to-(S.one.from-S.one.to)/(2*S.one.n))*rad;
+      }
+      const foot=angles[i].foot, face:Surface=(u,h,d)=>at(a+u/r,h,r+d);
+      wall(face,(b-a)*r,half,foot,y,before,after,rail?Math.max(foot,y-R.over-1.1):foot);
+      if(rail && foot>low) {
+        const span=(b-a)*r, lower=last?foot:angles[j].foot;
+        paint(ink,1,face(0,foot,-half),face(span,foot,-half),face(span,foot,half),face(0,foot,half));
+        if(lower<foot) paint(slate,1,face(span,lower,-half),face(span,lower,half),face(span,foot,half),face(span,foot,-half));
+      }
     }
   }
 
-  const B=W.wall, R=W.rail, F=radius(body), S=W.stair;
+  const B=W.wall, R=W.rail, F=radius(body), S=W.stair, L=W.landingWall;
   // The landing and second flight fully enclose the other half of this
   // drum. Keep a stone of overlap, but don't draw a buried inner tower.
-  const start=(S.one.to-8)*rad, finish=(S.two.to+360+8)*rad;
+  const start=(S.one.to-8)*rad, finish=(S.hang.from+360+8)*rad;
+  // In plan the two ends overlap. Only flight two wraps past −180°.
+  const flightAngle=(s:Solid)=>heading(s)-(top(s)>low+R.over && heading(s)>0?2*Math.PI:0);
   bond((u,y,d)=>at(start+u/F,y,F+d),(finish-start)*F,body.box.min.y+W.sink*.6,low);
   // The closed wall seats on the body; one small splay closes the return.
   const parapets=parts('watch-parapet');
@@ -157,13 +174,18 @@ export function watchTower(solids:readonly Solid[]) {
       paint(slate,1,at(a,low-.19,F-.01),at(b,low-.19,F-.01),at(b,low,B.at+B.r),at(a,low,B.at+B.r));
   }
   const end=rails.filter(s=>Math.abs(radius(s)-R.end.r)<.001);
-  ring(rails.filter(s=>!end.includes(s)),R.end.a*rad,R.at,R.r,base,true);
+  const sides=rails.filter(s=>!end.includes(s));
+  for(const first of [true,false]) ring(sides.filter(s=>(top(s)<=low+R.over)===first),0,R.at,R.r,base,true);
+  ring(parts('watch-landing-wall'),0,L.at,L.r,base,true);
   const endA=R.end.a*rad, er=R.end.r;
   const endFace:Surface=(u,y,d)=>{
     const p=at(endA,y,R.end.r0-er+u);
     return [p[0]-d*Math.cos(endA),y,p[2]+d*Math.sin(endA)];
   };
-  wall(endFace,R.end.r1-R.end.r0+2*er,er,base,top(end[0]),base,base);
+  const endFoot=end[0].box.min.y, span=R.end.r1-R.end.r0+2*er;
+  wall(endFace,span,er,endFoot,top(end[0]),endFoot,endFoot);
+  // The last tread continues to the wall centre, at the same depth.
+  paint(ink,1,endFace(0,endFoot,0),endFace(span,endFoot,0),endFace(span,endFoot,er),endFace(0,endFoot,er));
 
   // Intersect each radial sample with the leading half of both round
   // solids. Take the union BEFORE triangulating: no coplanar discs, even
@@ -176,8 +198,8 @@ export function watchTower(solids:readonly Solid[]) {
   for(let i=0;i<steps.length;i+=2) {
     const pair=steps.slice(i,i+2);
     fronts.push(radii.map(r=>Math.max(...pair.map(s=>{
-      const d=distance(s),a=heading(s);
-      return (a>S.one.from*rad+.001?a-2*Math.PI:a)+Math.acos(Math.min(1,(d*d+r*r-radius(s)**2)/(2*d*r)));
+      const d=distance(s);
+      return flightAngle(s)+Math.acos(Math.min(1,(d*d+r*r-radius(s)**2)/(2*d*r)));
     }))));
   }
   fronts.push(radii.map(()=>endA-2*Math.PI));
@@ -198,6 +220,27 @@ export function watchTower(solids:readonly Solid[]) {
         paint('#aaa499',y===low?.81:1,[X,y,Z],at(a,y,F),at(b,y,F));
       }
     }
+    if(y===low) {
+      const a=nose.at(-1)!, b=back.at(-1)!;
+      for(let j=0;j<n;j++) {
+        const u=a+(b-a)*j/n, v=a+(b-a)*(j+1)/n;
+        paint(colour,1.03,at(u,y,R.at-R.r),at(v,y,R.at-R.r),at(v,y,S.landing.at+S.landing.r),at(u,y,S.landing.at+S.landing.r));
+      }
+    }
+    // The last arc is a bridge, not a solid masonry drum. Close the
+    // soffit at each change of depth, and return it up to the rail.
+    const under=steps[i].box.min.y;
+    if(under>low) {
+      const prev=steps[i-2].box.min.y;
+      for(let j=1;j<radii.length;j++) {
+        const a=(h:number)=>at(nose[j-1],h,radii[j-1]), b=(h:number)=>at(nose[j],h,radii[j]);
+        paint(slate,.78,a(under),b(under),at(back[j],under,radii[j]),at(back[j-1],under,radii[j-1]));
+        if(prev<under) paint(ink,1,a(prev),b(prev),b(under),a(under));
+      }
+      const r=R.at-R.r, u=back.at(-1)!,v=nose.at(-1)!;
+      paint(slate,1,at(u,under,r),at(v,under,r),at(v,y,r),at(u,y,r));
+      if(i===steps.length-2) paint(slate,1,at(u,under,F),at(u,under,r),at(u,y,r),at(u,y,F));
+    }
     const tread=faces.length;
     for(let j=1;j<radii.length;j++) {
       const p=(k:number,h:number,t=0)=>at(nose[k]+(back[k]-nose[k])*t,h,radii[k]);
@@ -209,6 +252,31 @@ export function watchTower(solids:readonly Solid[]) {
     reverse(tread);
   }
 
+  // A single raised walk behind the three upper embrasures. Keep its
+  // top flat, with a continuous pale edge on the side facing the room.
+  const walk=parts('watch-walk');
+  if(walk.length) {
+    const inner=W.walk.at-W.walk.r, outer=B.at;
+    const from=(B.to-360)*rad, to=B.from*rad, y=top(walk[0]);
+    const n=divisions((to-from)*outer);
+    // Adjacent slabs must share the exact moss endpoint on each spoke.
+    // Separate lengths along the same ray leave a crack after Float32 rounding.
+    const moss=(i:number)=>outer-.52-.13*Math.cos(i*2.6);
+    for(let i=0;i<n;i++) {
+      const a=from+(to-from)*i/n, b=from+(to-from)*(i+1)/n;
+      const strip=(c:string,r:number,s:number,u=r,v=s)=>paint(c,1,at(a,y,r),at(a,y,s),at(b,y,v),at(b,y,u));
+      strip(chalk,inner,inner+.065);
+      strip(ash[i%ash.length],inner+.065,moss(i),inner+.065,moss(i+1));
+      strip(['#6b7044','#777854','#61663c','#868366'][i%4],moss(i),outer,moss(i+1),outer);
+      paint(slate,1,at(b,high,inner),at(a,high,inner),at(a,y,inner),at(b,y,inner));
+    }
+    for(const a of [from,to]) {
+      const start=faces.length;
+      paint(slate,1,at(a,high,inner),at(a,high,outer),at(a,y,outer),at(a,y,inner));
+      if(a===to) reverse(start);
+    }
+  }
+
   function shaft(x:number,z:number,lo:number,hi:number,r:number,c:string,tip=0) {
     const p=(j:number,y:number):Point=>[x+r*Math.sin(j*Math.PI/6),y,z+r*Math.cos(j*Math.PI/6)];
     for(let i=0;i<12;i++) {
@@ -218,7 +286,7 @@ export function watchTower(solids:readonly Solid[]) {
   }
   for(const s of [...parts('watch-pillar'),...parts('watch-pier')]) {
     const x=cx(s),z=cz(s),r=radius(s),y=top(s),pier=s.tag==='watch-pier';
-    shaft(x,z,pier?y-1.65:s.box.min.y,pier?y:y+.021,r,pier?slate:'#633c2b',pier?.29:0);
+    shaft(x,z,pier?y-W.cheek.over:s.box.min.y,pier?y:y+.021,r,pier?slate:'#633c2b',pier?.29:0);
     for(const h of [y-.48,y-.37]) shaft(x,z,h,h+.066,r+.018,ink);
   }
   // Cords and the iron hook on the stump. The four actual lights are
@@ -231,14 +299,17 @@ export function watchTower(solids:readonly Solid[]) {
       wall(f,.46,.046,y+.43,y+.54,y+.43,y+.43);
     }
   }
+  const fenceStart=xyz.length/3;
   for(const s of parts('watch-fence')) {
     const {min:p,max:q}=s.box, along=q.x-p.x>q.z-p.z;
     const f:Surface=(u,y,d)=>along?[p.x+u,y,cz(s)+d]:[cx(s)-d,y,p.z+u];
     wall(f,along?q.x-p.x:q.z-p.z,W.stake.thick/2,p.y+W.sink*.6,q.y,p.y,p.y);
   }
 
+  const fenceEnd=xyz.length/3;
+
   // Leave the foot unbroken: the only way in is up the stair.
-  const footR=R.at+R.r;
+  const footR=L.at+L.r;
   // Branching curtains of pointed, folded leaves. Keep the lintels and
   // the pale backing behind the sentries clear of this darker wash.
   function ivy(a:number,r:number,h:number,length:number,count:number) {
@@ -262,13 +333,35 @@ export function watchTower(solids:readonly Solid[]) {
       }
     }
   }
-  ivy(-72,footR,5.49,4.76,10); ivy(-56,footR,5.46,2.7,6);
-  ivy(-32,footR,5.19,3.61,9); ivy(-18,footR,4.39,1.56,5);
-  ivy(-111,footR,6.08,3.28,6); ivy(-102,B.at+B.r,B.top-.38,3.36,6);
+  const landing=W.floor.low;
+  ivy(-72,footR,landing+.37,5.9,10); ivy(-56,footR,landing+.34,3.3,6);
+  ivy(-39,footR,landing+.35,4.56,9); ivy(-18,R.at+R.r,landing-.39,2.24,5);
+  ivy(-111,R.at+R.r,landing+1.37,4.22,6); ivy(-102,B.at+B.r,B.top-.38,3.36,6);
   ivy(17,B.at+B.r,B.top-.34,3.7,7);
   ivy((W.stump.from+W.stump.to)/2,B.at-B.r,B.top+.67,2.13,4);
 
+  // Folded maple leaves collect against the raised lip and in the two
+  // outer corners. Vary the tilt and lift; no decal shares the floor plane.
+  const litter=new Rng(993);
+  function maple(angle:number,r:number,y:number) {
+    const [x,,z]=at(angle*rad,y,r), spin=litter.range(0,2*Math.PI);
+    const size=litter.range(.085,.16), colour=litter.pick(['#d63d13','#e39920','#ba3814','#ffb22a','#a52f15']);
+    const centre:Point=[x,y+.027,z];
+    const tip=(j:number):Point=>{
+      const t=spin+j*Math.PI/5, d=size*(j%2?.42:1);
+      return [x+d*Math.sin(t),y+.012+.009*Math.sin(j*2+spin),z+d*Math.cos(t)];
+    };
+    for(let j=0;j<10;j++) paint(colour,j%2?.79:1.16,centre,tip(j),tip((j+1)%10));
+  }
+  for(const [a,r,n] of [[-84,3.57,4],[-18,3.59,4],[-63,3.75,2],[-31,2.14,4],[-86,2.14,3],[-40,1.09,2],[-72,1.32,1]]) {
+    for(let j=0;j<n;j++) maple(a+j*4+litter.range(-1,1),r+litter.range(-.18,.12),r>3?high+W.walk.h:high);
+  }
+
   const geometry=new T.BufferGeometry();
+  // Mark only these vertices, not the cliff fence or the rest of the cell.
+  const autumn=new Uint8Array(xyz.length/3).fill(1);
+  autumn.fill(0,fenceStart,fenceEnd);
+  geometry.setAttribute('autumn',new T.BufferAttribute(autumn,1));
   geometry.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
   geometry.setAttribute('patina',new T.Float32BufferAttribute(rgb,3));
   geometry.setIndex(faces);

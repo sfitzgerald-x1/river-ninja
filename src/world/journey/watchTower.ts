@@ -81,13 +81,14 @@ export const WATCH = {
   posts: { upper: { a: -50, r: 3.55, floor: 'top' }, lower: { a: -62, r: 7.28, floor: 'low' } },
   /** on the outer wall's middle line, `over` the stair beside them */
   pier: { r: 0.3, at: 7.74, over: 2, a: [-30, -90, -148, -205] },
-  /** THE CLIFF FENCE's LINE, 1.3 m inside the cliff's edge and on behind the tower (farBank.ts plants nothing near it) */
-  fence: [[68, 275], [69.5, 274.5], [71, 272.8], [72.5, 268.8], [74, 266.8], [75.5, 265.3], [77, 264.8], [83, 264.6], [84.5, 262.9], [101, 262.9]] as XZ[],
+  /** THE CLIFF FENCE's LINE, 1.3 m inside the cliff's edge; behind the tower only 0.4 m (the edge lies at z 262.0), so that 2 m are left
+   *  between it and the stair's outer wall for the path to the stair (the captain) (farBank.ts plants nothing near it) */
+  fence: [[68, 275], [69.5, 274.5], [71, 272.8], [72.5, 268.8], [74, 266.8], [75.5, 265.3], [77, 264.8], [83, 264.6], [84.5, 262.4], [101, 262.4]] as XZ[],
   /** THE FENCE's BOXES along that line, from west to east: middle lines [x, z, x, z], along x or z. The openings between them are under 0.6 m
    *  (a body is 0.7 m wide). Where the line turns they stand up to 1.7 m on the meadow's side of it */
   fenceRuns: [
     [68, 274.6, 71.5, 274.6], [71.9, 274.3, 71.9, 269], [72.3, 268.6, 73.8, 268.6], [74.2, 268.3, 74.2, 265.9], [74.6, 265.4, 76.1, 265.4],
-    [75.9, 264.7, 83.7, 264.7], [84.1, 264.4, 84.1, 263.3], [84.3, 262.9, 101, 262.9],
+    [75.9, 264.7, 83.7, 264.7], [84.1, 264.4, 84.1, 262.8], [84.3, 262.4, 101, 262.4],
   ] as [number, number, number, number][],
   /** a box's thickness; its top `h` over the highest ground under it and within `beside` m on the meadow's side (+x and +z). One with more
    *  than `step` m between its lowest and highest ground is split, those over `long` m first, while there are fewer than `most` */
@@ -96,6 +97,22 @@ export const WATCH = {
   lamps: { at: 3.9, hung: [[-78, 13.85], [-50, 13.85], [-22, 13.85], [134, 19.0]] as XZ[] },
   /** the side path from the crossing to the meadow, and its lanterns in pairs at these z */
   side: { width: 2.6, line: [[76.5, 314], [78, 308], [78, FIELD_Z1]] as XZ[], lanterns: [311, 305], off: 2, trees: 2.2, under: 1.6 },
+  /** THE TRODDEN PATH TO THE STAIR's FOOT, which one does not see from the meadow, and its two stone lanterns. It goes round by the river's
+   *  side, between the tower and the cliff fence: that ground is level; on the +x side a steep spur of the hill comes down to the wall.
+   *  `meadow`: its first points; `ring`: round the tower from heading to heading, at most `turn` degrees a step (a longer one cuts the
+   *  corner toward the wall); `foot`: [heading, r] in to the stair, the end just before the first tread. From −222 to −245 it swings wide of
+   *  the last piece of the outer wall that stands on the ground (at −220.9, out to 8.48 m).
+   *  `radius`: the turn `smoothWay` eases it to. Its own 5.5 m is more than there is room for: it would draw the path through that wall */
+  way: {
+    width: 1.5,
+    meadow: [[80, 300], [82, 290], [84.5, 282]] as XZ[],
+    ring: { r: 9.65, from: -75, to: -205, turn: 15 },
+    foot: [[-222, 9.4], [-232, 9.3], [-245, 7.8], [-258, 5.8]] as XZ[],
+    radius: 2.75,
+    /** at the bend [x, z]; at the foot, on the outer side */
+    bend: [85.6, 271.5] as XZ,
+    lamp: { a: 130, r: 10.5 },
+  },
   /** the meadow, and the tower's foot: no tree, no undergrowth */
   field: { x0: 68, z0: 266, x1: 98, z1: FIELD_Z1 },
   foot: { x0: 88, z0: 263, x1: 107, z1: 283 },
@@ -281,6 +298,14 @@ export function journeyWatchTower(ctx: JourneyCtx): LegStructures {
     // (none in the water, as at the fork)
     for (const s of [-1, 1]) if (!phys.waterAt(x + s * D.off, z)) P.decor('stoneLantern', x + s * D.off, z);
   }
+  // ------------------------------------------------------------------------------------------------ the path to the stair
+  // (on the ground all the way, under the stair's free part too. It never leaves the meadow's and the foot's clears: it needs none of its own)
+  const V = W.way;
+  const turns = Math.ceil(Math.abs(V.ring.to - V.ring.from) / V.ring.turn);
+  const round = Array.from({ length: turns + 1 }, (_, i) => watchAt(V.ring.from + ((V.ring.to - V.ring.from) * i) / turns, V.ring.r));
+  const way = smoothWay([...V.meadow, ...round, ...V.foot.map(([a, r]) => watchAt(a, r))], { radius: V.radius });
+  P.out.paths.push({ id: 'watch-stair-path', points: way.map(([x, z]) => ({ x: r3(x), y: r3(th(x, z)), z: r3(z) })), width: V.width, surface: 'earth' });
+  for (const [x, z] of [V.bend, watchAt(V.lamp.a, V.lamp.r)]) P.decor('stoneLantern', x, z);
   // ------------------------------------------------------------------------------------------------ the clears
   // (never a zone: a clear drops a slow zone whole, however little of it lies inside)
   for (const b of [W.field, W.foot]) P.clear(b.x0, b.z0, b.x1, b.z1, { trees: true, undergrowth: true, zones: false });
