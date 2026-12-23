@@ -1,6 +1,8 @@
 // WHICH ZONES ONLY GIVE BACK (`Zone.returnOnly`): whoever looks ahead passes over them, so a zone that carries the mark by mistake would no longer
-// keep anyone off it. Exactly five carry it on the finished journey: the four strips outside the west walls and the spring's shelf over the wards.
-// Their boxes are typed here, not read from the code. And the shelf's zone lies where nobody's way goes, and gives back whoever falls into it.
+// keep anyone off it. Exactly six carry it on the finished journey: the four strips outside the west walls, the spring's shelf over the wards and the crease
+// at the map's north edge.
+// Their boxes are typed here, not read from the code. And the last two lie where nobody's way goes; the shelf's gives back whoever falls into it (the crease's:
+// World Terrain's own test).
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../../core/contract';
 import { boxesOverlap, box3 } from '../../../core/math';
@@ -17,12 +19,13 @@ const MARKED: [string, number[]][] = [
   ['closed hillside', [-90, -42, 60, 76, 833, 869]],
   ['closed hillside', [-90, -58, 60, 76, 869, 935]],
   ['closed shelf', [83, 87, 92, 104, 900, 914]],
+  ['closed crease', [50, 61, 84, 106, 988, 990]],
 ];
 const flat = (b: ReturnType<typeof box3>) => [b.min.x, b.max.x, b.min.y, b.max.y, b.min.z, b.max.z].map((v) => Math.round(v * 1000) / 1000);
 
 describe('the zones that only give back', () => {
   for (const seed of [1, 2, 3])
-    it(`seed ${seed}: exactly these five carry the mark, all deep water, all recorded as the palace's own`, T, () => {
+    it(`seed ${seed}: exactly these six carry the mark, all deep water, all recorded as the palace's own`, T, () => {
       const L = buildJourney(seed), marked = L.zones.filter((z) => z.returnOnly);
       expect(marked.map((z) => [z.tag, flat(z.box)])).toEqual(MARKED);
       expect(marked.map((z) => z.kind)).toEqual(MARKED.map(() => 'deepWater'));
@@ -30,8 +33,8 @@ describe('the zones that only give back', () => {
       for (const z of marked) expect(own, `zone ${z.id}`).toContain(z.id);
     });
 
-  it('the shelf\'s zone touches no way: every path, every run-rock and every enemy\'s post stays 5 m clear of it', T, () => {
-    const L = buildJourney(1), z = L.zones.find((q) => q.tag === 'closed shelf')!.box;
+  it.each(['closed shelf', 'closed crease'])('the zone "%s" touches no way: every path, every run-rock and every enemy\'s post stays 5 m clear of it', T, (tag) => {
+    const L = buildJourney(1), z = L.zones.find((q) => q.tag === tag)!.box;
     const near = box3(z.min.x - 5, z.min.y - 5, z.min.z - 5, z.max.x + 5, z.max.y + 5, z.max.z + 5);
     const body = (p: { x: number; y: number; z: number }) => box3(p.x - 0.35, p.y, p.z - 0.35, p.x + 0.35, p.y + 1.8, p.z + 0.35);
     const out: string[] = [];
