@@ -872,7 +872,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const P = this.target(ctx);
       if (P && (distXZ(this.pos, P) < (SORCERER.close ? CLOSE.keepMin : SORCERER.keepMin) || (SORCERER.close && this.ground!.bank(ctx, this.pos.x, this.pos.z)))) this.keepAway(ctx, P);
     } else if (!this.struck) {
-      if (this.astray && this.aware !== 'unaware') this.flyTo(ctx, this.fightAt ?? this.post, SORCERER.drift, 0.5);
+      if (this.astray && this.aware !== 'unaware') this.flyTo(ctx, this.fightAt ?? this.post, SORCERER.fly, 0.5);
       else if (this.aware === 'unaware') this.idle(ctx);
       else if (this.aware === 'alert') this.fight(ctx);
       else this.investigate(ctx, this.aware === 'searching');
@@ -1352,6 +1352,16 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       least = q;
       best = { x: f.x, z: f.z };
     }
+    if (!best && this.astray) {
+      // (blown over a bank, water or trunk outside his battle ground: G.reach refuses every step there, so fly straight back past whatever clears solids)
+      for (const off of [0, 25, -25, 50, -50, 75, -75]) {
+        const f = forwardFromYaw(straight + deg(off));
+        if (ctx.physics.querySolids(bodyBox({ pos: { x: this.pos.x + f.x, y: this.pos.y, z: this.pos.z + f.z }, radius: R, height: H })).length === 0) {
+          best = { x: f.x, z: f.z };
+          break;
+        }
+      }
+    }
     if (!best) return true;
     this.go(best, Math.min(speed, d / Math.max(ctx.dt, 1e-3)));
     this.wantYaw = yawOf({ x: best.x, y: 0, z: best.z });
@@ -1447,7 +1457,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (step > 0) {
       const dir = { x: (this.vel.x * dt) / step, z: (this.vel.z * dt) / step };
       // no step over any of his lines, whatever carries him; from a place he should not be in, any step is allowed
-      const may = G.reach(ctx, this.pos, dir, step) >= step - 1e-9 || (G.at(ctx, this.pos.x, this.pos.z) === null && this.aware === 'unaware');
+      const may = G.reach(ctx, this.pos, dir, step) >= step - 1e-9 || (this.astray && ctx.physics.querySolids(bodyBox({ pos: { x: this.pos.x + this.vel.x * dt, y: this.pos.y, z: this.pos.z + this.vel.z * dt }, radius: R, height: H })).length === 0) || (G.at(ctx, this.pos.x, this.pos.z) === null && this.aware === 'unaware');
       if (may) {
         this.pos.x += this.vel.x * dt;
         this.pos.z += this.vel.z * dt;
