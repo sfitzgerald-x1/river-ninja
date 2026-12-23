@@ -19,9 +19,9 @@ export const BRIDGE_POSTS = {
   /** m: its size along the deck and across it */
   along: 0.52,
   across: 0.36,
-  /** m: its top over the deck's top, and its foot under the deck's top */
+  /** m: its top over the deck's top, and its foot under the deck's top (the brook's east bank falls 0.65 m beside the deck on seed 7, 0.46 to 0.54 on the others) */
   top: 1.3,
-  foot: 0.7,
+  foot: 0.9,
   /** m: its centre, from the deck's end inward: on the dry part of the bank */
   inFromEnd: 0.32,
   /** m: its centre, outside the deck's edge */
