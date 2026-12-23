@@ -109,7 +109,7 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
   // ---------------------------------------------------------------- one run: the player, the enemies a row names, and everything that is watched
   /** One of the white's strikes, from its warning on. */
   interface Tell { /** its warning opened outside the picture */ outside: boolean; /** s in which he saw the white, or a mark at the edge of the picture for him */ drawn: number;
-    /** s in which the white was in the picture but behind something, and s outside it with no mark */ hidden: number; unmarked: number; /** step by step: was he hidden behind something */ behind: boolean[]; /** where the cut fell, where he was then, and m between them */ cut: Vec3 | null; him: Vec3 | null; gap: number }
+    /** s in which the white was in the picture but behind something, and s outside it with no mark */ hidden: number; unmarked: number; /** step by step: was he hidden behind something */ behind: boolean[]; /** where the cut fell, where he was then, and m between them */ cut: Vec3 | null; him: Vec3 | null; gap: number; /** how it ended, and sim s of it */ end: 'fell' | 'called off' | 'open'; ended: number }
   const inFull = (k: Tell) => k.drawn + k.hidden + k.unmarked >= ROW.warned.runs && k.drawn >= ROW.warned.seen - 1e-6 && k.unmarked < 1e-6;
   /** s of the longest single stretch in which something hid him, and was he hidden in the last moment before the cut */
   const longest = (k: Tell) => k.behind.reduce((o, b) => { const run = b ? o.run + FIXED_DT : 0; return { run, most: Math.max(o.most, run) }; }, { run: 0, most: 0 }).most;
@@ -140,7 +140,7 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
 
     const o = {
       sim, p, men, white, lost: 0, taken: false, /** sim s of the white's cue */ woke: null as number | null, /** somebody of the camp stirred before that */ early: false,
-      strikes: [] as Tell[], /** warnings of his that began, whatever became of them */ begun: 0, /** blows of the white's own that hurt him */ byHim: 0, /** cuts of his with no warning at all */ unannounced: 0, gaveUp: null as GaveUp | null, died: null as Vec3 | null, killer: null as number | null,
+      /** every strike of his that began, in order */ opened: [] as Tell[], strikes: [] as Tell[], /** warnings of his that began, whatever became of them */ begun: 0, /** blows of the white's own that hurt him */ byHim: 0, /** cuts of his with no warning at all */ unannounced: 0, gaveUp: null as GaveUp | null, died: null as Vec3 | null, killer: null as number | null,
       /** s with so many of them alert at once */ hunted: new Map<number, number>(), /** steps on which the white's warning and another's ran, and on which any two did */ both: 0, pairs: 0,
       /** row 4: s he has been outside without a break, whether that ever came to 3 s, and what broke the rule */ outside: 0, wasOut: false, late: 0, strays: [] as string[],
       /** row 5: steps with the white's body in a solid, and the first */ inside: 0, where: '',
@@ -156,13 +156,13 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
     sim.events.onAny((type, e) => log.push({ type, p: e as unknown as Record<string, unknown>, time: sim.time }));
     sim.events.on('ambush', (e) => { if (e.groupId === H.white.group) o.woke ??= sim.time; });
     sim.events.on('teleport', (e) => { if (e.actorId === WHITE && e.phase === 'appear') stray('appears', e.to); });
-    sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === WHITE) { o.begun++; tell = { outside: !framed(e.pos), drawn: 0, hidden: 0, unmarked: 0, behind: [], cut: null, him: null, gap: NaN }; } });
-    sim.events.on('teleportCancelled', (e) => { if (e.actorId === WHITE) tell = null; });
+    sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === WHITE) { o.begun++; tell = { outside: !framed(e.pos), drawn: 0, hidden: 0, unmarked: 0, behind: [], cut: null, him: null, gap: NaN, end: 'open', ended: Infinity }; o.opened.push(tell); } });
+    sim.events.on('teleportCancelled', (e) => { if (e.actorId !== WHITE) return; if (tell) Object.assign(tell, { end: 'called off', ended: sim.time }); tell = null; });
     // (he publishes every cut as a `swipe`, whether it lands on somebody or not)
     sim.events.on('swipe', (e) => {
       if (e.ownerId !== WHITE) return;
       stray('lands and strikes', white.pos);
-      if (tell) o.strikes.push(Object.assign(tell, { cut: { ...white.pos }, him: { ...p.pos }, gap: Math.hypot(white.pos.x - p.pos.x, white.pos.z - p.pos.z) })); else o.unannounced++;
+      if (tell) o.strikes.push(Object.assign(tell, { cut: { ...white.pos }, him: { ...p.pos }, gap: Math.hypot(white.pos.x - p.pos.x, white.pos.z - p.pos.z), end: 'fell', ended: sim.time })); else o.unannounced++;
       tell = null;
     });
     // (the blow is published after the death it brings)
@@ -289,7 +289,7 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
     const pause = rng.range(0, 0.5), dx = rng.range(-0.4, 0.4), dz = rng.range(-0.4, 0.4), own = out.map(([x, z]): P2 => [x + dx + rng.range(-0.2, 0.2), z + dz + rng.range(-0.2, 0.2)]);
     for (const end = sim.time + pause; sim.time < end && p.alive();) s.step(null);
     const fled = sim.time, before = s.begun, struck = s.strikes.length, byHim0 = s.byHim, line = follow(own, p), reached: Partial<Record<Place, number>> = {};
-    let there: number | null = null, met: number | null = null, toFire = 0, toOpening = 0, cuts = 0, hurried = 0;
+    let there: number | null = null, met: number | null = null, toFire = 0, toOpening = 0, cuts = 0, hurried = 0, through = Infinity;
     while (sim.time - fled < ROW.flight && p.alive()) {
       const to = line.next();
       if (line.k >= outLast) there ??= sim.time;
@@ -301,16 +301,24 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
       if (reached.opening === undefined) toOpening = s.begun - before;
       if (reached.opening === undefined) { const fell = s.strikes.slice(struck); cuts = fell.length; hurried = fell.filter((k) => !inFull(k)).length; }
       if (p.alive()) for (const name of NAMES) if (reached[name] === undefined && off(PLACES[name], p.pos) < ROW.by) reached[name] = s.lost;
+      if (reached.opening !== undefined) through = Math.min(through, sim.time);
     }
     const top = most([...s.hunted.keys()]);
+    // (the Mechanics Lead ebb9d19c: a strike begun before the opening counts when its whole warning ran and the cut fell, also when a roll had carried him out from under it or through the opening. One that
+    //  never began or was called off does not)
+    const begun = s.opened.slice(before, before + toOpening), good = begun.filter((k) => k.end === 'fell' && inFull(k)).length;
     return {
-      seed, met, barred: cuts >= 2 && !hurried, toFire, toOpening, cuts, hurried, pause, fell: s.strikes.slice(struck, struck + cuts), onWay: s.byHim - byHim0, taken: s.taken, woke: s.woke !== null, early: s.early,
+      seed, met, barred: good >= 2, good, off: begun.filter((k) => k.end === 'called off').length, after: begun.filter((k) => k.end === 'fell' && k.ended > through).length, toFire, toOpening, cuts, hurried, pause, fell: s.strikes.slice(struck, struck + cuts), onWay: s.byHim - byHim0, taken: s.taken, woke: s.woke !== null, early: s.early,
       died: s.died && { at: s.died, by: s.killer }, lost: s.lost, reached,
       there: there !== null, secs: sim.time - fled, gaveUp: s.gaveUp, at: { ...p.pos },
       top, topSecs: s.hunted.get(top) ?? 0, both: s.both, pairs: s.pairs, wasOut: s.wasOut, late: s.late, strays: s.strays, inside: s.inside, where: s.where,
     };
   };
   /** TRACE=1: every cut of one flight, how it was warned of and how far from him it fell */
+  const ends = (r: ReturnType<typeof fleeOnce>[]) => {
+    const short = r.filter((q) => !q.barred);
+    return `strikes begun before the opening ${r.map((q) => q.toOpening).join(' ')}: called off ${sum(r.map((q) => q.off))}, fell after he was through ${sum(r.map((q) => q.after))}; of the ${short.length} runs short of two, a second never began in ${short.filter((q) => q.toOpening < 2).length}, one was called off in ${short.filter((q) => q.toOpening >= 2 && q.off).length}`;
+  };
   const trace = (q: ReturnType<typeof fleeOnce>, whole: boolean): string => [
     `TRACE ${whole ? 'alive' : 'dead'} run ${q.seed}`, `stood ${q.pause.toFixed(2)} s`, `hit ${q.onWay}`,
     ...q.fell.map((k) => `cut at ${pt(k.cut!)}, he at ${pt(k.him!)}, ${k.gap.toFixed(1)} m off; seen or marked ${k.drawn.toFixed(2)} s, hidden ${k.hidden.toFixed(2)}, unmarked ${k.unmarked.toFixed(2)}`),
@@ -371,7 +379,7 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
     });
     const met = r.flatMap((q) => (q.met === null ? [] : [q.met])), alive = r.filter((q) => !q.died).length, limit = ROW.bars[grade.name];
     console.log([
-      `WHITE 2 grab and run, ${grade.name}`, `taken ${taken}/${RUNS}`, `two cuts on his way before the opening, warned in full, in ${counted(r, (q) => q.barred)} (cuts ${r.map((q) => q.cuts).join(' ')}; ${sum(r.map((q) => q.hurried))} not warned of in full; ${hiding(r.flatMap((q) => q.fell))}), hit by him on the way in ${counted(r, (q) => q.onWay > 0)}, the first strike begun after ${met.length ? `${med(met).toFixed(1)} s` : 'never'}`, ...places, `came to (${LAST.join(', ')}) ${counted(r, (q) => q.there)}, died ${counted(r, (q) => !!q.died)}`,
+      `WHITE 2 grab and run, ${grade.name}`, `taken ${taken}/${RUNS}`, `two cuts on his way before the opening, warned in full, in ${counted(r, (q) => q.barred)} (${ends(r)}; ${sum(r.map((q) => q.hurried))} not warned of in full; ${hiding(r.flatMap((q) => q.fell))}), hit by him on the way in ${counted(r, (q) => q.onWay > 0)}, the first strike begun after ${met.length ? `${med(met).toFixed(1)} s` : 'never'}`, ...places, `came to (${LAST.join(', ')}) ${counted(r, (q) => q.there)}, died ${counted(r, (q) => !!q.died)}`,
       `hearts lost in all: median ${med(lost)}, worst ${most(lost)}`, `he gave up in ${gone.length}/${RUNS}, ${med(gone.map((g) => g.secs)).toFixed(1)} s after his cue at the median`,
     ].join(' | '));
     for (const q of r.slice(0, 3)) console.log(`  run ${q.seed}: ${q.taken ? 'taken' : 'not taken'}, ${q.lost} hearts lost, ${ended(q)}; the white ${q.woke ? quit(q.gaveUp) : 'never woke'}`);
@@ -403,7 +411,7 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
     const r = seeds((n) => flee(PLAIN, whole, n), whole ? 301 : 201), hurt = r.filter((q) => q.onWay > 0).length;
     if (env.TRACE === '1') for (const q of r) console.log(trace(q, whole));
     console.log([
-      `WHITE ${whole ? 3 : 2} he who never rolls, the camp ${whole ? 'alive' : 'dead'}`, `hit by the white on his way out in ${hurt}/${RUNS}`, `two cuts before the opening in ${counted(r, (q) => q.barred)} (cuts ${r.map((q) => q.cuts).join(' ')}; ${sum(r.map((q) => q.hurried))} not warned of in full; ${hiding(r.flatMap((q) => q.fell))})`,
+      `WHITE ${whole ? 3 : 2} he who never rolls, the camp ${whole ? 'alive' : 'dead'}`, `hit by the white on his way out in ${hurt}/${RUNS}`, `two cuts before the opening in ${counted(r, (q) => q.barred)} (${ends(r)}; ${sum(r.map((q) => q.hurried))} not warned of in full; ${hiding(r.flatMap((q) => q.fell))})`,
       `hearts lost: median ${med(r.map((q) => q.lost))}, worst ${most(r.map((q) => q.lost))}`, `died ${counted(r, (q) => !!q.died)}`,
     ].join(' | '));
     expect(r.some((q) => q.woke), 'he never woke, so this shows nothing').toBe(true);
