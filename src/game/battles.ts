@@ -71,6 +71,10 @@ export class HeartBattles {
   private sated = false;
   /** He was hurt in this step. */
   private hurt = false;
+  /** Battles whose start over has been told for a member still missing: not again before he has been there. */
+  private readonly told = new Set<number>();
+  /** Battles whose member once left the game without falling: said in the console, once. */
+  private readonly faulty = new Set<number>();
 
   /** BEFORE `applySaveToLevel` (or whatever else takes out the dead): the runner counts a battle's members in the level, and one whose
    *  members are gone would have no well to show. Before the first step too: what the save has won is won from here on. */
@@ -91,6 +95,12 @@ export class HeartBattles {
   step(ctx: SimContext): boolean {
     if (!this.runner) return false;
     const { reset, won } = this.runner.step(ctx);
+    for (const { groupId, now, ever } of this.runner.missing()) {
+      if (!now) this.told.delete(groupId);
+      if (!ever || this.faulty.has(groupId)) continue;
+      this.faulty.add(groupId);
+      console.error(`[battle ${groupId}] a member left the game without falling; the battle starts over`);
+    }
     for (const groupId of reset) this.putBack(groupId, ctx);
     for (const groupId of won) {
       this.won.add(groupId);
@@ -100,8 +110,8 @@ export class HeartBattles {
     return won.length > 0;
   }
 
-  /** It starts over while he lives (10 s outside, or a boss's fight has begun nearby): all of it goes, its wisps too, and every member
-   *  is back as at a load. Combat is NOT told to forget their kills: in the same life nobody heals him twice. */
+  /** It starts over while he lives (10 s outside, a boss's fight begun nearby, a member gone from the game): all of it goes, its wisps
+   *  too, and every member is back as at a load. Combat is NOT told to forget their kills: in the same life nobody heals him twice. */
   private putBack(groupId: number, ctx: SimContext): void {
     const { sim } = this.host;
     const members = this.spawns.filter((s) => s.groupId === groupId);
@@ -114,7 +124,14 @@ export class HeartBattles {
       },
     });
     for (const s of members) this.host.placed?.(s.id);
+    if (this.told.has(groupId)) return; // (one is still missing: tried again every few seconds, told once)
+    if (this.missing(groupId)) this.told.add(groupId);
     sim.events.emit('battleReset', { groupId, posts: members.map((s) => ({ ...s.pos })) });
+  }
+
+  /** Is one of its members gone from the game without having fallen? Then it cannot be fought now. */
+  private missing(groupId: number): boolean {
+    return this.runner!.missing().some((m) => m.groupId === groupId && m.now > 0);
   }
 
   /** The world goes back after his death (worldReset.ts puts the members back, as `held` says): every battle not won starts anew.
@@ -189,7 +206,8 @@ export class HeartBattles {
     if (this.won.has(groupId)) return { kind: 'wellOpen', drinking: this.sip?.groupId === groupId ? Math.min(1, this.sip.t / DRINK_S) : 0 };
     // (asleep for 3 s more after the boss has let him go: nobody to name then)
     const name = this.runner!.reports().find((r) => r.groupId === groupId)?.state === 'asleep' ? this.boss() : null;
-    return name ? { kind: 'wellShut', name } : { kind: 'well', left };
+    if (name) return { kind: 'wellShut', name };
+    return this.missing(groupId) ? { kind: 'wellWaits' } : { kind: 'well', left };
   }
   /** The boss who fights him now, as it reads in a sentence. */
   private boss(): string | null {

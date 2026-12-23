@@ -1,6 +1,6 @@
 // The game's side of a heart battle (battles.ts): won or lost, its well, the save, the line. The real player, blades and runner on a
 // small level with one battle of three, in the game's order (main.ts). Its ground is x −30 … 30, z 0 … 40; he comes from z < 0.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Action, Actor, Battle, EnemySpawn, GameEvents, HudView, InputState, Level, SimContext, Solid } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput, scriptedInput } from '../core/input';
@@ -63,7 +63,9 @@ function page(from: string | null = null, level = makeLevel(), killsGive = true)
   const beaten: BeatenFort[] = [...(saved?.beaten ?? [])], beatenIds = new Set(beaten.map((b) => b.fortId));
   const groups = fortGroups(level), runSpawn = { pos: { ...level.spawns.player }, yaw: 0 };
   const shrines = new ShrineTracker(resumePointsOf(level), sim.physics);
-  const battles = new HeartBattles(level, saved, { sim, spawn: (s) => components.spawnSome(sim, level, s) });
+  /** Members whom no start over brings back. */
+  const lost = new Set<number>();
+  const battles = new HeartBattles(level, saved, { sim, spawn: (s) => components.spawnSome(sim, level, s.filter((e) => !lost.has(e.id))) });
   let point = pointOf(saved, battles.held);
   if (saved) {
     applySaveToLevel(level, saved);
@@ -155,7 +157,9 @@ function page(from: string | null = null, level = makeLevel(), killsGive = true)
   spawn('start');
   wait(1);
   return {
-    sim, level, player, battles, finds, run, step, wait, put, go, enemy, kill, fall, beat, living, whole, king, addKing, ctx, snapshot,
+    sim, level, player, battles, finds, run, step, wait, put, go, enemy, kill, fall, beat, living, whole, king, addKing, ctx, snapshot, lost,
+    /** He leaves the game alive: no body, no fall. */
+    vanish: (id: number) => void sim.actors.splice(sim.actors.indexOf(enemy(id)!), 1),
     disk: () => JSON.parse(disk!) as RunSave, state: () => battles.list()[0].state, line: () => battles.line(player, null),
     /** What was said of these types, as [type, payload]. */
     said: (...types: string[]) => said.filter(([t]) => types.includes(t)), hush: () => void (said.length = 0),
@@ -283,6 +287,36 @@ describe('not won', () => {
     p.wait(3.2);
     expect(p.state()).not.toBe('asleep');
     winIt(p);
+  });
+
+  it('a member gone from the game alive: told once while he stays away, the well says it waits, one error in the console; then all are back', { timeout: 120_000 }, () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const p = page(), signs = () => p.said('battleReset');
+      const says = () => { p.go(BY_WELL); return p.line()?.says; };
+      p.go(BY_WELL);
+      p.lost.add(782);
+      p.vanish(782);
+      p.wait(2.5);
+      expect([signs(), errors.mock.calls.length], 'not at once').toEqual([[], 0]);
+      p.wait(1);
+      expect([signs(), errors.mock.calls.length]).toEqual([[AGAIN], 1]);
+      expect(says()).toEqual({ kind: 'wellWaits' });
+      p.wait(7);
+      expect([signs(), p.enemy(782), says()], 'tried again meanwhile, and not told').toEqual([[AGAIN], undefined, { kind: 'wellWaits' }]);
+      p.lost.clear();
+      p.wait(3.5);
+      expect([signs(), p.living()], 'he is back').toEqual([[AGAIN], [201, ...THREE]]);
+      expect(says()).toEqual({ kind: 'well', left: 3 });
+      p.vanish(783);
+      p.wait(3.5);
+      expect([signs(), p.living()], 'another time: told again, the error is not').toEqual([[AGAIN, AGAIN], [201, ...THREE]]);
+      expect(errors.mock.calls.length).toBe(1);
+      winIt(p);
+      expect(says()).toEqual({ kind: 'wellOpen', drinking: 0 });
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it('he dies in a boss’s fight beside it and comes back in the very step it would wake in: it does wake', { timeout: 60_000 }, () => {
