@@ -9,14 +9,13 @@ import { boxCenter } from '../../core/math';
 import type { Vec3 } from '../../core/math';
 import { setup } from './testkit';
 import { onGround } from '../shared/battle';
-import { BODY_SIZE } from '../../core/contract';
+import { H, R } from './heavy';
 import { MOVE } from '../shared/tuning';
 import { buildJourney } from '../../world/ascent/journey';
 import { MOURNERS, MOURNERS_OF, mournersGround } from '../../world/journey/mourners';
 
 const KNIGHT = 7712;
 const S = 0.25;
-const R = BODY_SIZE.heavy.radius, H = BODY_SIZE.heavy.height;
 /** m2 of free ground out of his reach that say nothing: a gap between two stones his body does not fit through */
 const POCKET = 1;
 
@@ -87,6 +86,7 @@ describe("the knight on the mourners' graveyard: steps down", () => {
     it(`seed ${seed}: he gets to every free place of the battle's ground, and no step down there holds him`, () => {
       const level = built(seed);
       expect(MOURNERS_OF.get(level)).toBeDefined();
+      expect((MOURNERS_OF.get(level) as { missing?: string }).missing, 'the hollow is there').toBeUndefined();
       const s = survey(level), at = (p: Vec3) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`, ys = [...s.got.values()].map((p) => p.y), m2 = s.missed.length * S * S;
       console.log(`[mourners' steps] seed ${seed}: from ${at(s.start)} he gets to ${(s.got.size * S * S).toFixed(0)} m2 (heights ${Math.min(...ys).toFixed(2)} to ${Math.max(...ys).toFixed(2)}); free places he does not get to ${m2.toFixed(1)} of ${(s.places * S * S).toFixed(0)} m2${s.missed.length ? `, at ${s.missed.filter((_, i) => i % Math.ceil(s.missed.length / 6) === 0).map(at).join(' ')}` : ''}; steps down refused ${s.passed}, ${s.refused.length} of them to places he gets to no other way${s.refused.length ? `: ${s.refused.slice(0, 6).map((r) => `${at(r.from)} to ${at(r.to)}`).join(' ')}` : ''}; the ground's middle ${at(boxCenter(s.ground[0]))}`);
       expect(s.places * S * S).toBeGreaterThan(300); // (else the row looked at next to nothing)
