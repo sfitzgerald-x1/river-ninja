@@ -296,7 +296,9 @@ describe('the reach round forts 1–3 only shrinks, each lost cell at a new trun
         const dom = { x0: f.bounds.min.x - 60, z0: f.bounds.min.z - 60, x1: f.bounds.max.x + 60, z1: f.bounds.max.z + 60 };
         const starts = [...L.checkpoints.map((c) => c.pos), L.spawns.player].filter((p) => p.x >= dom.x0 && p.x <= dom.x1 && p.z >= dom.z0 && p.z <= dom.z1).map((p) => ({ x: p.x, y: p.y, z: p.z }));
         const cl = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
-        return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${n.solid?.id ?? -1}`));
+        // (what he stands on is known by its box, not by its number: whatever is built after the far bank, as the sakura maze by fort 1, gets another number with it)
+        const under = (s: { box: Level['solids'][number]['box'] } | null | undefined) => (s ? [s.box.min.x, s.box.min.y, s.box.min.z, s.box.max.x, s.box.max.y, s.box.max.z].map((v) => v.toFixed(3)).join(' ') : 'ground');
+        return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${under(n.solid)}`));
       };
       const ids = farBankOwn(on).solids;
       const trunks = on.solids.filter((q) => within(q, ids));

@@ -14,6 +14,7 @@ import { createPlayer } from '../../mechanics/player';
 import { longJump } from '../../mechanics/player/jumpkit';
 import { roninPostProblems } from '../../mechanics/wanderer/placement';
 import { driveRoute } from '../../poc/world/routeDriver';
+import { SAKURA_MAZE } from '../journey/sakuraMaze';
 import { journeyProblems } from '../journey/validate';
 import { duplicateIds } from '../validate';
 import { CLOSURE_OPTS } from './closure';
@@ -79,8 +80,10 @@ describe('the thin journey (preview)', () => {
       const fresh = new Set(PALACE_SHRINES.map((s) => s.name));
       const walked = l.checkpoints.filter((c) => c.bossExit === undefined);
       const old = walked.filter((c) => !fresh.has(c.name ?? ''));
-      expect(old.map((c) => c.id)).toEqual(old.map((_, i) => (i + 1 < 13 ? i + 1 : i + 2)));
-      expect(l.retiredShrines).toEqual([{ id: 13, to: 92 }]);
+      // (the Fort shrine behind the sakura maze's gate has a number of its own; its old one leads back before the maze)
+      const { was: gone, fort, to: back } = SAKURA_MAZE.shrineIds;
+      expect(old.map((c) => c.id)).toEqual(old.map((_, i) => (i + 1 === gone ? fort : i + 1 < 13 ? i + 1 : i + 2)));
+      expect([...(l.retiredShrines ?? [])].sort((a, b) => a.id - b.id)).toEqual([{ id: gone, to: back }, { id: 13, to: 92 }]);
       expect(walked.filter((c) => fresh.has(c.name ?? '')).map((c) => c.id)).toEqual(PALACE_SHRINES.map((_, i) => old.length + 2 + i));
       expect(l.checkpoints.filter((c) => c.bossExit !== undefined).map((c) => [c.id, c.bossExit])).toEqual([[91, 1], [92, 2], [93, 3]]);
       const k = l.checkpoints.findIndex((c) => c.pos.z >= JOURNEY_CUT);
