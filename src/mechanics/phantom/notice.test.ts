@@ -6,12 +6,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, BarredGate, EnemySpawn, InputState, Level, Zone } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { boxCenter, box3, distXZ, Rng, yawOf } from '../../core/math';
+import { boxCenter, box3, distXZ, Rng, wrapAngle, yawOf } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
-import { canSee, findAssassinationTarget, stealthOf } from '../shared/perception';
+import { assassinationGeometry, canSee, findAssassinationTarget, stealthOf } from '../shared/perception';
 import { NINJA, STEALTH } from '../shared/tuning';
 import { PHANTOM_AI } from './phantom';
-import { at, flatLevel, setup, setupReal, solid, spawn, zone } from './testkit';
+import { alertOn, at, flatLevel, setup, setupReal, solid, spawn, zone } from './testkit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type B = any;
@@ -92,6 +92,63 @@ const within = (ts: (number | null)[], s: number) => ts.filter((t) => t !== null
 const fnv = (h: number, s: string) => {
   for (let k = 0; k < s.length; k++) h = Math.imul(h ^ s.charCodeAt(k), 16777619) >>> 0;
   return h;
+};
+/** How far (rad) `a` is turned away from him. */
+const offHim = (w: B, a: B) => Math.abs(wrapAngle(yawOf({ x: w.player.pos.x - a.pos.x, y: 0, z: w.player.pos.z - a.pos.z }) - a.yaw));
+/** From where he is he walks up to `a`'s post (yaw 0), round it to its back and sneaks the last metres, and strikes on the step the
+ *  prompt's own test names `a`. `there`: he stood at its back with no such step; `killed`: it was assassinated. */
+const sneakUp = (w: B, a: B, each?: () => void): { there: boolean; killed: boolean } => {
+  const { x, z } = a.post, b0 = Math.atan2(w.player.pos.x - x, w.player.pos.z - z), side = b0 < 0 ? -1 : 1;
+  const way: { x: number; y: number; z: number }[] = [];
+  for (let d = Math.abs(b0); d < Math.PI; d += 0.6) way.push(at(x + Math.sin(side * d) * 4.5, 0, z + Math.cos(side * d) * 4.5));
+  const last = way.length;
+  way.push(at(x, 0, z - 1.3));
+  let i = 0, stood = 0;
+  for (let k = 0; k < 14 * 60 && stood < 30; k++) {
+    heal(w);
+    const to = way[i], p = w.player.pos, yaw = yawOf({ x: to.x - p.x, y: 0, z: to.z - p.z });
+    if (findAssassinationTarget(w.ctx(), w.player)?.target === a) {
+      w.step(input('sneak', yaw, ['attack']));
+      go(w, 'stand', yaw, 1);
+      break;
+    }
+    if (distXZ(p, to) >= 0.35) w.step(input(i === last ? 'sneak' : 'walk', yaw));
+    else {
+      if (i < last) i++;
+      else stood++;
+      w.step(scriptedInput(['sneak'], [], [], yaw));
+    }
+    each?.();
+  }
+  return { there: stood > 0, killed: w.events('assassinate', (e: B) => e.targetId === a.id).length > 0 };
+};
+/** `id`'s strikes since `t0`: the soonest any began (s), and how much shorter than announced its shortest warning was (s, negative). */
+const warnings = (w: B, id: number, t0: number) => {
+  const tells = w.events('enemyTelegraph', (e: B) => e.enemyId === id).filter((e: B) => e.time >= t0);
+  const cuts = w.events('swipe', (e: B) => e.ownerId === id).filter((e: B) => e.time >= t0);
+  const short = cuts.map((c: B) => {
+    const tell = tells.filter((e: B) => e.time < c.time).pop();
+    return tell ? c.time - tell.time - tell.p.duration : -Infinity;
+  });
+  return { cuts: cuts.length, soonest: Math.min(Infinity, ...[...tells, ...cuts].map((e: B) => e.time - t0)), short: Math.min(Infinity, ...short) };
+};
+/** Where he is, 6 m from one waiting at (0, 0): seeds 0, 2, … in its view; 1, 3, … behind it, where only a run tells it of him. */
+const sixOff = (i: number, salt: number) => {
+  const rng = new Rng(salt + i * 31), behind = i % 2 === 1, dir = i % 4 < 2 ? 1 : -1;
+  const b = behind ? Math.PI - dir * (0.2 + 0.15 * rng.next()) : dir * (0.15 + 0.45 * rng.next());
+  return { x: Math.sin(b) * 6, z: Math.cos(b) * 6, behind, runYaw: (-dir * Math.PI) / 2, out: at(Math.sin(b) * 10, 0, Math.cos(b) * 10) };
+};
+/** One white at (0, 0), sprung by him close in front of it, then let go of him: he stands `r` m off in its plain view all the while. */
+const letGoInView = (i: number, salt: number) => {
+  const rng = new Rng(salt + i * 43), b = ((i % 2 ? 1 : -1) * (3 + 22 * rng.next()) * Math.PI) / 180, r = 11 + 2 * rng.next();
+  const w = rig([white(501, 0, 0, { at: at(0, 0, -12), radius: 4 })]), a = w.phantoms[0], x = Math.sin(b) * r, z = Math.cos(b) * r;
+  put(w, 0, 5);
+  go(w, 'stand', 0, 2, () => cues(w) > 0);
+  expect([i, cues(w)]).toEqual([i, 1]);
+  put(w, x, z);
+  go(w, 'stand', 0, 4, () => (put(w, x, z), a.awareness() === 'unaware'));
+  expect([i, a.awareness(), seesHim(w, a)]).toEqual([i, 'unaware', true]);
+  return { w, a, x, z };
 };
 const COURT = box3(-20, -1, -20, 20, 4, 20);
 const GATE: BarredGate = { id: 1, bar: [box3(50, 0, 50, 52, 3, 52)], court: COURT, groups: [G] };
@@ -369,10 +426,13 @@ describe('a white ninja who lies in wait looks and listens', () => {
   // i. Rule 3's leash. Without noticeHold he goes home 1 s after his cue.
   it('i. noticed over 25 m from his circle: he stays noticeHold, then lets go as ever; inside once, the leash is today’s', () => {
     const whole = PHANTOM_AI.noticeHold + PHANTOM_AI.ambushLetGo;
-    const home = (w: B, s: number) => {
+    const home = (w: B, s: number, keep?: { x: number; z: number }) => {
       const t0 = w.sim.time;
       let t = -1;
-      go(w, 'stand', 0, s, () => (w.phantoms[0].awareness() === 'unaware' ? ((t = w.sim.time - t0), true) : false));
+      go(w, 'stand', 0, s, () => {
+        if (keep) put(w, keep.x, keep.z); // (its cuts push him: where he is when it lets go counts)
+        return w.phantoms[0].awareness() === 'unaware' ? ((t = w.sim.time - t0), true) : false;
+      });
       return t;
     };
     const rows = SEEDS.map((i) => {
@@ -386,9 +446,8 @@ describe('a white ninja who lies in wait looks and listens', () => {
         expect(distXZ(w.player.pos, at(0, 0, -28))).toBeGreaterThan(25);
         return w;
       };
-      // he stays there, in full view: held, let go, and no second cue until he has been out of its sight and hearing
-      const a = start(), stays = home(a, 8);
-      put(a, spot.x, spot.z); // (its cuts pushed him)
+      // he stays there, in full view: held, let go, and no second cue in the 2 s after (row o: until when)
+      const a = start(), stays = home(a, 8, spot);
       go(a, 'stand', 0, 2);
       const still = cues(a);
       put(a, 0, 50);
@@ -418,23 +477,27 @@ describe('a white ninja who lies in wait looks and listens', () => {
     }
   }, T);
 
-  // k. The re-arm. With one quiet step for it, it rises again at the first gap in his noise, at a man who is leaving.
+  // k. The re-arm. With one quiet step for it, it rises again at the first gap in his noise, at a man who is leaving. He stands 4 m
+  //    behind it when it lets go, as near as the runs then pass: from farther off he would be coming back (row n). The runs end
+  //    within noticeRearmMax.
   it('k. it has let go: a runner within its hearing, with gaps in his noise as a roll makes them, does not wake it again; back after noticeRearm he does', () => {
     const rows = SEEDS.map((i) => {
       const rng = new Rng(23_001 + i * 13), w = rig([white(501, 0, 0, { at: at(0, 0, -28), radius: 4 })]), dir = i % 2 ? 1 : -1, yaw = (dir * Math.PI) / 2;
       put(w, -dir * 6, -4);
       go(w, 'run', yaw, 2, () => cues(w) > 0);
       expect([i, cues(w)]).toEqual([i, 1]);
-      put(w, 0, 50);
-      go(w, 'stand', 0, 8, () => w.phantoms[0].awareness() === 'unaware');
+      put(w, 0, -4);
+      go(w, 'stand', 0, 8, () => (put(w, 0, -4), w.phantoms[0].awareness() === 'unaware'));
       expect([i, w.phantoms[0].awareness()]).toEqual([i, 'unaware']);
+      const t0 = w.sim.time;
       let heard = 0, quiet = 0; // (it is home, and he runs by it on that very step, stands a moment, runs on)
-      for (let k = 0; k < 8; k++) {
+      for (let k = 0; k < 4; k++) {
         put(w, dir * (1.2 * k - 5), -4);
         go(w, 'run', yaw, 0.35, () => void (hearsHim(w, w.phantoms[0]) && heard++));
         go(w, 'stand', 0, 0.3 + 0.2 * rng.next(), () => void (!hearsHim(w, w.phantoms[0]) && quiet++));
       }
       const during = cues(w);
+      expect(w.sim.time - t0).toBeLessThan(PHANTOM_AI.noticeRearmMax);
       put(w, 0, 50);
       go(w, 'stand', 0, PHANTOM_AI.noticeRearm + 0.2);
       put(w, -dir * 6, -4);
@@ -463,29 +526,210 @@ describe('a white ninja who lies in wait looks and listens', () => {
     expect(cues(w)).toBe(0);
   }, T);
 
-  // m. One group at a time: the road's rule sends the awake group home when another springs. Without the last rule of lookAndListen the
-  //    one he has just struck is called off, and the other takes its place.
-  it('m. he fights one group in full view of another: that one keeps still, and rises as soon as the fight is over', () => {
-    const w = rig([white(501, -4, 0, { at: OVERHEAD }, 5), white(601, 4, 0, { at: OVERHEAD }, 6)], undefined, false), [a, b] = w.phantoms as B[];
-    put(w, 0, 8);
-    a.receiveHit(makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 }), w.ctx());
-    let still = 0;
-    go(w, 'stand', Math.PI, 5, () => void (put(w, 0, 8), b.awareness() === 'unaware' && still++));
-    expect([cues(w, 5), cues(w, 6), still]).toEqual([1, 0, 300]);
-    deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'swipe', damage: 999, knockback: 0 }));
-    for (let k = 0; k < 600 && !a.isDead(); k++) (w.step(input('stand', 0)), put(w, 0, 8), a.targetable?.() !== false && deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'swipe', damage: 999, knockback: 0 })));
-    expect(a.isDead()).toBe(true);
-    const t0 = w.sim.time;
-    go(w, 'stand', Math.PI, 3, () => (put(w, 0, 8), cues(w, 6) > 0));
-    console.log(`[notice] m. still ${still} of 300 steps while the other fights; ${(w.sim.time - t0).toFixed(2)} s after its death the second rises: ${cues(w, 6)}`);
-    expect(cues(w, 6)).toBe(1);
+  // n. The Mechanics Lead's recipe. Without the pause's end (the second pass, both its numbers out of reach) it notices nobody who stays
+  //    in its view, and what he does then is a free kill: that pass is what shows the recipe itself works.
+  it('n. it has let go of him: he walks straight back in plain view, round behind it, and tries to assassinate it: it has noticed him', () => {
+    const recipe = () => SEEDS.map((i) => {
+      const { w, a } = letGoInView(i, 25_001);
+      return { ...sneakUp(w, a), cues: cues(w) };
+    });
+    const now = recipe(), ai = PHANTOM_AI as B, { noticeRearmMax, noticeNearer } = PHANTOM_AI;
+    let before: ReturnType<typeof recipe> = [];
+    try {
+      ai.noticeRearmMax = ai.noticeNearer = 1e9;
+      before = recipe();
+    } finally {
+      Object.assign(ai, { noticeRearmMax, noticeNearer });
+    }
+    const kills = (xs: typeof now) => xs.filter((x) => x.killed).length, again = now.filter((x) => x.cues >= 2).length;
+    console.log(`[notice] n. let go, walked back, round behind it: assassinated ${kills(now)} of 20, noticed again ${again} of 20; without the pause's end assassinated ${kills(before)} of 20`);
+    expect(kills(now)).toBeLessThanOrEqual(2);
+    expect(again).toBeGreaterThanOrEqual(18);
+    expect(kills(before)).toBeGreaterThanOrEqual(8); // (measured 10: in the others he is seen on his way round it even so)
+  }, T);
+
+  // o. Without noticeRearmMax it never notices him again there; without the pause it does within a second.
+  it('o. it has let go and he stands still in plain view, no nearer: noticed again after noticeRearmMax, not before', () => {
+    const ts = SEEDS.map((i) => {
+      const { w, x, z } = letGoInView(i, 27_001), t0 = w.sim.time;
+      let t = null as number | null;
+      go(w, 'stand', 0, 8, () => (put(w, x, z), cues(w) > 1 && ((t = w.sim.time - t0), true)));
+      return t;
+    });
+    console.log(`[notice] o. noticed again after ${show(ts)} s`);
+    for (const t of ts) {
+      expect(t).not.toBeNull();
+      expect(t!).toBeGreaterThanOrEqual(PHANTOM_AI.noticeRearmMax - 1e-6);
+      expect(t!).toBeLessThanOrEqual(PHANTOM_AI.noticeRearmMax + NINJA.detectTimeFar + 0.1); // (its meter fills from nothing)
+    }
+  }, T);
+
+  // p. One group at a time: the road's rule sends the awake group home when another springs, so the second may not rise in the first's
+  //    fight. Without standing by it is blind meanwhile, and the kill is free; without being held back it calls the first one home.
+  it('p. he fights one group 6 m from another: that one stands by, faces him, cannot be assassinated, and rises whole when the fight is over', () => {
+    let kills = 0, there = 0, slowest = 0, moved = 0, late = 0, soonest = Infinity, short = Infinity, cuts = 0;
+    for (const i of SEEDS) {
+      const s = sixOff(i, 29_001), w = rig([white(501, s.out.x, s.out.z, { at: OVERHEAD }, 5), white(601, 0, 0, { at: OVERHEAD }, 6)]), [a, b] = w.phantoms as B[];
+      put(w, s.x, s.z);
+      a.receiveHit(makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 }), w.ctx());
+      let steps = 0, still = 0, since = -1, faced = -1;
+      const each = () => {
+        steps++;
+        if (b.awareness() === 'unaware' && !b.found) still++;
+        if (b.standsBy && since < 0) since = w.sim.time;
+        if (since >= 0 && faced < 0 && offHim(w, b) < 0.2) faced = w.sim.time - since;
+        moved = Math.max(moved, distXZ(b.pos, b.post));
+      };
+      go(w, s.behind ? 'run' : 'stand', s.runYaw, s.behind ? 0.6 : 1, () => (each(), b.standsBy));
+      expect([i, b.standsBy]).toEqual([i, true]);
+      const got = sneakUp(w, b, each);
+      if (got.killed || b.isDead()) kills++;
+      if (got.there) there++;
+      expect([i, faced >= 0]).toEqual([i, true]);
+      slowest = Math.max(slowest, faced);
+      // at its very back (its yaw turned by hand, between two steps): it is the state that refuses him, not the way it faces; phased he may
+      for (let k = 0; k < 180; k++) {
+        put(w, 0, -1.5);
+        heal(w);
+        w.step(scriptedInput(['sneak']));
+        each();
+        if (stealthOf(w.player).sneaking) break;
+      }
+      const yaw = b.yaw;
+      b.yaw = yawOf({ x: b.pos.x - w.player.pos.x, y: 0, z: b.pos.z - w.player.pos.z });
+      expect([i, stealthOf(w.player).sneaking, assassinationGeometry(w.player, b), b.canBeAssassinatedBy(w.player)]).toEqual([i, true, 'behind', false]);
+      b.standsBy = false;
+      expect([i, b.canBeAssassinatedBy(w.player)]).toEqual([i, true]);
+      b.standsBy = true;
+      w.player.stealth = () => ({ sneaking: false, hidden: true, untargetable: true, phased: true, noiseRadius: 0 });
+      expect([i, b.canBeAssassinatedBy(w.player)]).toEqual([i, true]);
+      delete w.player.stealth; // (the player's own again)
+      b.yaw = yaw;
+      // (row m) he fights on in full view of it: one cue in all, the first group's, and nothing at all of the second
+      const x = s.behind ? -s.x : s.x, z = Math.abs(s.z);
+      while (steps < 300) go(w, 'stand', Math.PI, 0.1, () => (put(w, x, z), each()));
+      const its = w.log.filter((e: B) => [e.p.enemyId, e.p.actorId, e.p.ownerId].includes(b.id)).map((e: B) => e.type);
+      expect([i, cues(w, 5), cues(w, 6), steps - still, its]).toEqual([i, 1, 0, 0, []]);
+      // the first one dies (as a kill delivers it: inside its portal it could not be hit)
+      a.die(w.ctx(), false);
+      const t0 = w.sim.time;
+      go(w, 'stand', Math.PI, 3, () => cues(w, 6) > 0);
+      expect([i, cues(w, 6), b.awareness()]).toEqual([i, 1, 'alert']);
+      late = Math.max(late, w.sim.time - t0);
+      go(w, 'stand', Math.PI, 5);
+      expect([i, cues(w, 6)]).toEqual([i, 1]);
+      const x6 = warnings(w, b.id, w.events('ambush', (e: B) => e.groupId === 6)[0].time);
+      soonest = Math.min(soonest, x6.soonest);
+      short = Math.min(short, x6.short);
+      if (x6.cuts) cuts++;
+    }
+    console.log(`[notice] p. standing by: assassinated ${kills} of 20 (at its back ${there} times), faced him within ${slowest.toFixed(2)} s, moved ${moved.toFixed(2)} m; the first dead, it rose within ${late.toFixed(2)} s, first strike ${soonest.toFixed(2)} s after its cue at the soonest, shortest warning ${short.toFixed(3)} s off, struck in ${cuts}`);
+    expect(kills).toBe(0);
+    expect(there).toBeGreaterThanOrEqual(15);
+    expect(slowest).toBeLessThanOrEqual(0.6);
+    expect(moved).toBeLessThan(1); // (a body that brushes it may push it a little)
+    expect(late).toBeLessThanOrEqual(0.1);
+    expect(cuts).toBeGreaterThanOrEqual(15);
+    expect(soonest).toBeGreaterThanOrEqual(PHANTOM_AI.ambushNoStrike - 1e-6);
+    expect(short).toBeGreaterThanOrEqual(-1.5 * STEP);
+  }, T);
+
+  // q. Only whites hold it back. If a red did too, it would stand by: no kill either, but no cue, which is what is asked first here.
+  it('q. a red fights him 6 m from it: it notices him and rises as ever, and is not assassinated', () => {
+    let kills = 0, slowest = 0, soonest = Infinity, short = Infinity, cuts = 0;
+    for (const i of SEEDS) {
+      const s = sixOff(i, 31_001), w = rig([white(601, 0, 0, { at: OVERHEAD }, 6), spawn(131, s.out, 0, 'blade', { groupId: 13 })]), b = w.phantoms[0], red = w.enemies.find((e: B) => e.id === 131);
+      put(w, s.x, s.z);
+      alertOn(w, red);
+      expect([i, red.awareness()]).toEqual([i, 'alert']);
+      const t0 = w.sim.time;
+      go(w, s.behind ? 'run' : 'stand', s.runYaw, s.behind ? 0.6 : 1, () => cues(w, 6) > 0);
+      expect([i, cues(w, 6), b.awareness(), red.hp() > 0]).toEqual([i, 1, 'alert', true]);
+      slowest = Math.max(slowest, w.sim.time - t0);
+      if (sneakUp(w, b).killed || b.isDead()) kills++;
+      go(w, 'stand', 0, 5);
+      const x = warnings(w, b.id, w.events('ambush', (e: B) => e.groupId === 6)[0].time);
+      soonest = Math.min(soonest, x.soonest);
+      short = Math.min(short, x.short);
+      if (x.cuts) cuts++;
+    }
+    console.log(`[notice] q. beside a red's fight: rose within ${slowest.toFixed(2)} s, assassinated ${kills} of 20; first strike ${soonest.toFixed(2)} s after its cue at the soonest, shortest warning ${short.toFixed(3)} s off, struck in ${cuts}`);
+    expect(kills).toBe(0);
+    expect(cuts).toBeGreaterThanOrEqual(15);
+    expect(soonest).toBeGreaterThanOrEqual(PHANTOM_AI.ambushNoStrike - 1e-6);
+    expect(short).toBeGreaterThanOrEqual(-1.5 * STEP);
+  }, T);
+
+  // r. Without standing by the second is blind until the slot is free: it neither turns nor refuses the assassination.
+  it('r. two pursuing groups: the second stands by while the first pursues, and takes the pursuit when that one is dead', () => {
+    const ROAD = { id: 'road', points: [at(0, 0, -58), at(0, 0, 58)], width: 4, surface: 'earth' as const, main: true };
+    const chaser = (id: number, x: number, z: number, g: number) => white(id, x, z, { at: at(0, 0, 50), radius: 5, pursue: true, pursuePath: 'road' }, g);
+    let kills = 0, widest = 0, late = 0;
+    for (const i of SEEDS) {
+      const rng = new Rng(33_001 + i * 47), dir = i % 2 ? 1 : -1, x = dir * (rng.next() - 0.5), z = 6 + rng.next();
+      const sp = [chaser(301, -6 * dir, -3, 3), chaser(201, 2 * dir, 0, 2)], w = rig(sp, authored(sp, { paths: [ROAD] })), [b, a] = w.phantoms as B[];
+      const state = () => [cues(w, 2), cues(w, 3), a.pursuingNow, b.pursuingNow];
+      put(w, x, z);
+      go(w, 'stand', 0, 3, () => (put(w, x, z), b.standsBy)); // (the nearer one's meter is full first)
+      expect([i, b.standsBy, ...state()]).toEqual([i, true, 1, 0, true, false]);
+      go(w, 'stand', 0, 0.6, () => void put(w, x, z));
+      go(w, 'stand', 0, 2, () => {
+        put(w, x, z);
+        widest = Math.max(widest, offHim(w, b));
+      });
+      if (sneakUp(w, b).killed || b.isDead()) kills++;
+      expect([i, b.standsBy, b.awareness(), ...state()]).toEqual([i, true, 'unaware', 1, 0, true, false]);
+      const t0 = w.sim.time;
+      a.die(w.ctx(), false);
+      go(w, 'stand', 0, 2, () => b.pursuingNow);
+      late = Math.max(late, w.sim.time - t0);
+      expect([i, cues(w, 3), b.pursuingNow, b.standsBy, b.awareness()]).toEqual([i, 1, true, false, 'alert']);
+    }
+    console.log(`[notice] r. the second pursuing group: turned at most ${widest.toFixed(2)} rad off him, assassinated ${kills} of 20, took the pursuit within ${late.toFixed(2)} s`);
+    expect(kills).toBe(0);
+    expect(widest).toBeLessThan(0.2);
+    expect(late).toBeLessThanOrEqual(0.1);
+  }, T);
+
+  // s. Without the standing down it stays turned to where he went, and nobody can ever assassinate it again.
+  it('s. standing by, and he leaves for good: after noticeRearm it turns back and waits as before; a sneaker from behind assassinates it', () => {
+    let kills = 0, soonest = Infinity, latest = 0, off = 0, turned = Infinity;
+    for (const i of SEEDS) {
+      const s = sixOff(2 * i, 35_001), rng = new Rng(37_001 + i * 29), w = rig([white(501, s.out.x, s.out.z, { at: OVERHEAD }, 5), white(601, 0, 0, { at: OVERHEAD }, 6)]), [a, b] = w.phantoms as B[];
+      put(w, s.x, s.z);
+      a.receiveHit(makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 }), w.ctx());
+      go(w, 'stand', 0, 1, () => (put(w, s.x, s.z), b.standsBy));
+      go(w, 'stand', 0, 0.6, () => void put(w, s.x, s.z));
+      expect([i, b.standsBy]).toEqual([i, true]);
+      turned = Math.min(turned, Math.abs(wrapAngle(b.yaw)));
+      put(w, 50, 50);
+      const t0 = w.sim.time;
+      go(w, 'stand', 0, 5, () => !b.standsBy);
+      expect([i, b.standsBy]).toEqual([i, false]);
+      soonest = Math.min(soonest, w.sim.time - t0);
+      latest = Math.max(latest, w.sim.time - t0);
+      go(w, 'stand', 0, 1.5);
+      off = Math.max(off, Math.abs(wrapAngle(b.yaw - b.postYaw)));
+      a.die(w.ctx(), false); // (so that nobody disturbs the sneaker)
+      go(w, 'stand', 0, 0.5);
+      const d = Math.PI + ((rng.next() * 60 - 30) * Math.PI) / 180;
+      put(w, Math.sin(d) * 4.5, Math.cos(d) * 4.5);
+      if (sneakUp(w, b).killed && b.isDead()) kills++;
+      expect([i, cues(w, 6)]).toEqual([i, 0]);
+    }
+    console.log(`[notice] s. he left: it had turned ${turned.toFixed(2)} rad or more, stood down after ${soonest.toFixed(2)}–${latest.toFixed(2)} s, then ${off.toFixed(4)} rad off its post's way; assassinated from behind ${kills} of 20`);
+    expect(turned).toBeGreaterThan(0.1);
+    expect(soonest).toBeGreaterThanOrEqual(PHANTOM_AI.noticeRearm - 1.5 * STEP);
+    expect(latest).toBeLessThanOrEqual(PHANTOM_AI.noticeRearm + 1.5 * STEP);
+    expect(off).toBeLessThan(0.001);
+    expect(kills).toBe(20);
   }, T);
 
   // j. Pins the numbers; it shows nothing about what is done with them.
   it('j. the numbers', () => {
-    const { noticeLoudMul, noticeLoudFor, noticeHold, noticeRearm, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo } = PHANTOM_AI;
-    const got = [noticeLoudMul, noticeLoudFor, noticeHold, noticeRearm, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo, STEALTH.noiseWalk, STEALTH.noiseRun, STEALTH.noiseSprint, NINJA.visionRange, NINJA.visionHalfAngleDeg, NINJA.detectTimeNear, NINJA.detectTimeFar, NINJA.detectDrain];
+    const { noticeLoudMul, noticeLoudFor, noticeHold, noticeRearm, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo, noticeRearmMax, noticeNearer } = PHANTOM_AI;
+    const got = [noticeLoudMul, noticeLoudFor, noticeHold, noticeRearm, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo, STEALTH.noiseWalk, STEALTH.noiseRun, STEALTH.noiseSprint, NINJA.visionRange, NINJA.visionHalfAngleDeg, NINJA.detectTimeNear, NINJA.detectTimeFar, NINJA.detectDrain, noticeRearmMax, noticeNearer];
     console.log(`[notice] j. ${got.join(' ')}`);
-    expect(got).toEqual([2, 0.2, 4, 2, 0.3, 0.25, 0.6, 0.8, 2, 3, 18, 1, 3, 7, 10, 16, 50, 0.25, 1, 0.4]);
+    expect(got).toEqual([2, 0.2, 4, 2, 0.3, 0.25, 0.6, 0.8, 2, 3, 18, 1, 3, 7, 10, 16, 50, 0.25, 1, 0.4, 4, 0.5]);
   });
 });

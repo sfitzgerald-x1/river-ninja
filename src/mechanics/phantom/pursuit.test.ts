@@ -141,9 +141,9 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     hold(w, 2, 0, 10); // through group 2's trigger
     expect(springs(w, 2)).toBe(0);
     expect(awakeOf(w, 2)).toBe(0);
-    hold(w, 1, 0, 30); // past it
+    hold(w, 1, 0, 42); // past it, out of its sight (nearer and in view it stands by, and rises when the slot frees: notice.test, row r)
     killGroup(w, 1); // the slot frees with him OUTSIDE group 2's trigger
-    hold(w, 2, 0, 30);
+    hold(w, 2, 0, 42);
     expect(springs(w, 2)).toBe(0); // not queued: it does not spring behind him
     hold(w, 1, 0, 10); // he re-enters
     expect(springs(w, 2)).toBe(1);
