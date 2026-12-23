@@ -11,6 +11,8 @@ export const GORGE_FILL = {
   tag: 'gorge-fill',
   /** from the rock's outer face into the hill (m): the slide-off fence's widest. The hill passes the rocks' top 1.4 to 1.6 m out */
   wide: 1.5,
+  /** how far its top stands over the rock's (m) */
+  up: 0,
   /** stretched z the east piece begins at: south of it is the bay's floor, with no hill behind the rock */
   eastFrom: 878,
   /** the east piece's north end: there the gorge's wall falls to the court while the mountain's cliff behind it stands on (from 78 at x 60 to 111 at
@@ -32,7 +34,7 @@ export function fillGorge(level: Level): Solid[] {
   const b = new PalaceBuilder(level), G = GORGE_FILL;
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   const [W, E] = rocks.map((s) => s.box);
-  const piece = (x0: number, x1: number, z0: number, q: typeof W) => b.solid(box3(r3(x0), q.min.y, z0, r3(x1), q.max.y, q.max.z), 'rock', G.tag, { slideTop: true });
+  const piece = (x0: number, x1: number, z0: number, q: typeof W) => b.solid(box3(r3(x0), q.min.y, z0, r3(x1), r3(q.max.y + G.up), q.max.z), 'rock', G.tag, { slideTop: true });
   return [piece(W.min.x - G.wide, W.min.x, W.min.z, W), piece(E.max.x, E.max.x + G.wide, Math.max(E.min.z, G.eastFrom), E)];
 }
 
@@ -42,5 +44,5 @@ export function closeGorgeCorner(level: Level): Solid | null {
   const rocks = gorgeRocks(level);
   if (!rocks) return null;
   const G = GORGE_FILL, E = rocks[1].box, r3 = (v: number) => Math.round(v * 1000) / 1000, x0 = r3(E.max.x + G.wide);
-  return new PalaceBuilder(level).solid(box3(x0, E.min.y, r3(E.max.z - G.corner.long), r3(x0 + G.corner.wide), E.max.y, E.max.z), 'rock', G.tag, { slideTop: true });
+  return new PalaceBuilder(level).solid(box3(x0, E.min.y, r3(E.max.z - G.corner.long), r3(x0 + G.corner.wide), r3(E.max.y + G.up), E.max.z), 'rock', G.tag, { slideTop: true });
 }
