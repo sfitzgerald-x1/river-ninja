@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { bowOf, drawsBow, type FarSign, farness, flashes, paintSign, signHeight, swell } from './farSign';
-import { OffscreenTells } from './offscreen';
+import { elsewhere, OffscreenTells } from './offscreen';
 import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, rightFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
@@ -1610,7 +1610,7 @@ export class InkVfx implements VfxSystem {
   /** A drawn bow at a distance (see farSign.ts). */
   private bowSigns(views: readonly CharacterView[], time: number) {
     for (const v of views) {
-      if (!drawsBow(v)) continue;
+      if (!drawsBow(v) || elsewhere(v, this.player?.id)) continue;
       // For every shot drawn at him there is a warning he can see (the captain, on Sol's beam): out here the glint; near by, where that is not
       // there yet, she herself, if the camera sees her; and where neither can be seen, the mark.
       const at = bowOf(v, this.p), k = farness(this.depth(at)), glint = k > 0 && this.inSight(at, v);

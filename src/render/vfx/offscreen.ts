@@ -65,6 +65,8 @@ export function markReach(s: number, count = 2) {
   }
   return Math.max(r, (DROP + STEP * (n - 1) + DROP_R + DROP_GROW) * s);
 }
+/** Whether a shot or a throw is meant for somebody else. No target in the view: for him. (A blow may hit whoever stands near.) */
+export const elsewhere = (a: CharacterView, player: number | undefined) => typeof a.targetId === 'number' && player !== undefined && a.targetId !== player;
 /** Which views publish their wind-up (`telegraph`): every enemy view type (every ninja class, every boss, the legacy
  *  shogun included). Only a tell whose actor has no view at all runs on the event's duration. */
 const publishes = (a: CharacterView) => a.kind === 'ninja' || a.kind === 'shogun';
@@ -132,7 +134,7 @@ export class OffscreenTells {
       if (!slot) slot = this.tells.find(t => !t.live);
       if (!slot) this.tells.push(slot = newTell()); // (one per attacker at most: never pushes a live warning out)
       slot.live = true; slot.id = id; slot.kind = kind; slot.age = 0; slot.duration = Math.max(0.05, duration);
-      slot.seen = false; slot.ended = -1; slot.checked = false; slot.air = 0; slot.landing = -1; slot.viewed = false; if (fresh) slot.held = 0;
+      slot.seen = false; slot.ended = -1; slot.checked = false; slot.air = 0; slot.landing = -1; slot.viewed = false; slot.held = 0; // (nothing of the last warning lives on in a new one)
       if (fresh) slot.at = NaN;
       slot.x = pos.x; slot.y = pos.y; slot.z = pos.z;
       return slot;
@@ -175,12 +177,13 @@ export class OffscreenTells {
   update(simDt: number, views: readonly CharacterView[]) {
     this.lapse += simDt;
     for (const g of this.strikes) if (g.left > 0) g.left -= simDt;
+    let him: number | undefined; for (let i = 0; i < views.length; i++) if (views[i].kind === 'player') { him = views[i].id; break; }
     for (const t of this.tells) {
       if (!t.live) continue;
       let a: CharacterView | undefined;
       for (let i = 0; i < views.length; i++) if (views[i].id === t.id) { a = views[i]; break; }
       if (a) {
-        if (a.hp <= 0) { t.live = false; continue; }
+        if (a.hp <= 0 || (flies(t.kind) && elsewhere(a, him))) { t.live = false; continue; }
         t.x = a.pos.x; t.y = a.pos.y; t.z = a.pos.z; t.viewed = true;
       } else if (t.viewed) { t.live = false; continue; } // (he was there and is gone from the game: so is his strike)
       if (t.ended >= 0) {
