@@ -229,6 +229,9 @@ export function nearestOffCap(physics: PhysicsWorld, pos: Vec3, radius: number, 
       for (const sx of [-radius, radius]) for (const sz of [-radius, radius]) y = Math.max(y, physics.terrainHeight(qx + sx, qz + sz));
       const body = { min: { x: qx - radius, y: y + 0.01, z: qz - radius }, max: { x: qx + radius, y: Math.max(y + 0.01, pos.y) + height, z: qz + radius } };
       if (!physics.isFree(body)) continue;
+      // (never across a wall from the cap: e.g. an enemy boxed in on a slideTop stays on the cap so offTrunkTop sends him home)
+      const top = Math.max(y, pos.y);
+      if (![0.3, height * 0.7].every((h) => physics.lineOfSight({ x: pos.x, y: top + h, z: pos.z }, { x: qx, y: top + h, z: qz }))) continue;
       const q = { x: qx, y, z: qz };
       if (ok && !ok(q)) continue;
       return q;
@@ -539,12 +542,13 @@ export function offTrunkTop(
       st.blocked += FIXED_DT;
       if (st.blocked >= UNSTANDABLE_HOME_AFTER - 1e-9) {
         const to = placeOnGround(phys, { ...home }, body.radius);
-        if (!phys.isFree(bodyBox({ pos: { x: to.x, y: to.y + 0.01, z: to.z }, radius: body.radius, height: body.height }))) {
-          // (home blocked by a solid: the nearest free, cap-free ground on rings round it)
+        const badHome = (p: Vec3) => !phys.isFree(bodyBox({ pos: { x: p.x, y: p.y + 0.01, z: p.z }, radius: body.radius, height: body.height })) || (levelHasCaps(phys) && capAtSettle(phys, p.x, p.y, p.z, body.radius, 1.5, body.height));
+        if (badHome(to)) {
+          // (home blocked by a solid or still on a cap: the nearest free, cap-free ground on rings round it)
           search: for (let r = 0.5; r <= 3 + 1e-9; r += 0.5) for (let i = 0; i < 16; i++) {
             const a = (i / 16) * Math.PI * 2;
             const q = placeOnGround(phys, { x: home.x + Math.cos(a) * r, y: home.y, z: home.z + Math.sin(a) * r }, body.radius);
-            if (phys.isFree(bodyBox({ pos: { x: q.x, y: q.y + 0.01, z: q.z }, radius: body.radius, height: body.height }))) { to.x = q.x; to.y = q.y; to.z = q.z; break search; }
+            if (!badHome(q)) { to.x = q.x; to.y = q.y; to.z = q.z; break search; }
           }
         }
         body.pos.x = to.x;
