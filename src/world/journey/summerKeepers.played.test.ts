@@ -858,7 +858,7 @@ describe('the three reds before the open gate, all three alive', () => {
         w.step(i);
         // (up there: his feet nearer to the top than to the ground, and over the stacks or against them)
         const p = w.player.pos;
-        if (p.y - w.sim.physics.terrainHeight(p.x, p.z) > 3.1 - 0.8 && p.x > x0 - 0.6 && p.x < x1 + 0.6 && p.z > za - 0.6 && p.z < zb + 0.6) up += FIXED_DT;
+        if (p.y - w.sim.physics.terrainHeight(p.x, p.z) > 2.6 - 0.8 && p.x > x0 - 0.6 && p.x < x1 + 0.6 && p.z > za - 0.6 && p.z < zb + 0.6) up += FIXED_DT;
       }
       longest = Math.max(longest, up);
       if (up > 1.5) held.push(`${say({ x, z: q })} ${keys}: ${up.toFixed(1)} s`);

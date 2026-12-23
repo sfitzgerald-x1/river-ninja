@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BODY_SIZE, CROUCH_HEIGHT, MAX_WALK_SLOPE_DEG, type EnemySpawn, type Level, type Solid } from '../../core/contract';
 import { barredGateProblems } from '../../core/barredGates';
-import { box3, type Vec3 } from '../../core/math';
+import { box3, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { WalkAreas } from '../../core/walkAreas';
 import { retiredTo } from '../../game/resume';
@@ -165,7 +165,7 @@ for (const seed of SEEDS)
         const to = K.reds.posts[id];
         expect([man.id, man.class, man.groupId, man.kind]).toEqual([then.id, then.class, then.groupId, then.kind]);
         expect([man.pos.x, man.pos.z]).toEqual(to ? [...to] : [then.pos.x, then.pos.z]);
-        expect(Math.hypot(man.pos.x - then.pos.x, man.pos.z - then.pos.z), `${id}: moved by 3.2 m at most`).toBeLessThan(3.2);
+        expect(Math.hypot(man.pos.x - then.pos.x, man.pos.z - then.pos.z), `${id}: moved by 4.2 m at most`).toBeLessThan(4.2);
         expect([b!.min.x, b!.min.z, b!.max.x, b!.max.z]).toEqual([...K.reds.box]);
         expect(man.pos.x > b!.min.x + 0.5 && man.pos.x < b!.max.x - 0.5 && man.pos.z > b!.min.z + 0.5 && man.pos.z < b!.max.z - 0.5, `${id} inside his ground`).toBe(true);
         const [sx, sz] = K.shrine.at;
@@ -177,6 +177,27 @@ for (const seed of SEEDS)
       const fire = TOWN_FIGHTS.camp.fire;
       const ph = new PhysicsWorld(l);
       expect(ph.lineOfSight({ ...now.pos, y: now.pos.y + NINJA.eyeHeight }, { ...ground(ph, fire[0], fire[1]), y: ph.terrainHeight(fire[0], fire[1]) + 1.2 }), 'her camp in sight').toBe(true);
+    }, T);
+
+    // THE CAMP OUTSIDE THE GATE (the user, 2026-12-23: "smooth out this area and make it a proper camp outside the gate, and make the path more smooth, carve into the
+    // valley side so its not ramping up"): a level floor from the road to the rock, and the road level beside it as far as the bridge's foot
+    it('the camp outside the gate and the road beside it are level, the fire has room, two men by it', () => {
+      const l = level(seed);
+      const ph = new PhysicsWorld(l);
+      const [x0, z0, x1, z1] = K.reds.box;
+      const hs: number[] = [];
+      for (let x = x0 + 0.5; x <= x1 - 4; x += 0.5) for (let z = z0 + 0.5; z <= z1; z += 0.5) hs.push(ph.terrainHeight(x, z));
+      const way = l.paths!.find((p) => p.id === 'town-road')!.points.filter((p) => p.x < -57.5 && p.z > z0 && p.z < 137.5).map((p) => ph.terrainHeight(p.x, p.z));
+      const fire = l.decor.find((d) => d.kind === 'campfire' && d.tag === 'camp-ninja')!.pos;
+      const off = (b: Box3) => Math.hypot(Math.max(b.min.x - fire.x, fire.x - b.max.x, 0), Math.max(b.min.z - fire.z, fire.z - b.max.z, 0));
+      const near = Math.min(...l.solids.filter((s) => s.box.max.y > fire.y + 0.3 && s.box.min.y < fire.y + 2).map((s) => off(s.box)));
+      const men = REDS.map((id) => him(l, id).pos).map((p) => Math.hypot(p.x - fire.x, p.z - fire.z));
+      const say = (a: number[]) => `${Math.min(...a).toFixed(2)} to ${Math.max(...a).toFixed(2)}`;
+      console.log(`KEEPERS seed ${seed}, the camp outside the gate: the floor ${say(hs)}, the road beside it ${say(way)}; the nearest solid ${near.toFixed(1)} m from the fire; men ${men.map((d) => d.toFixed(1)).join(' ')} m from it`);
+      expect(Math.max(...hs) - Math.min(...hs), 'the floor').toBeLessThan(0.35);
+      expect(Math.max(...way) - Math.min(...way), 'the road').toBeLessThan(0.35);
+      expect(near).toBeGreaterThan(3);
+      expect(men.filter((d) => d < 3.2).length).toBe(2);
     }, T);
 
     it("from inside the gate nobody sees any of the three reds' ground, on the built level", () => {

@@ -118,7 +118,7 @@ export const SUMMER_WOOD = {
   camps: [
     { key: 'wood camp 1', of: 'bandit', fire: [-37.4, 8.4], open: -90, tag: 'camp-bandit', who: [[2043, -34.8, 8.9], [2044, -37, 11.1], [2045, -44.4, 14.4]] }, // (two by their fire, the third over the road watches it)
     { key: 'wood camp 2', of: 'bandit', fire: [-44.3, 50.3], open: 0, tag: 'camp-bandit', who: [[2040, -47, 51], [2041, -41.6, 50.6], [2042, -44, 57.4]] },
-    { key: 'bridge guard', of: 'blade', fire: [-61.9, 127.9], open: 90, tag: 'camp-ninja', who: [[2046, -63.5, 131], [2047, -62.7, 134], [2048, -55, 132.8]] },
+    { key: 'bridge guard', of: 'blade', fire: [-64.3, 128], open: 90, tag: 'camp-ninja', who: [[2046, -63.5, 131], [2047, -62.7, 134], [2048, -55, 132.8]] },
   ],
   /** from the split he sees the footbridge: no trunk in this wedge of the near bank [from, bearings in degrees from +z toward +x], low growth only */
   sight: { from: [-29.3, -9], a0: 42, a1: 72, x1: -14 },
