@@ -20,7 +20,7 @@ import { CAVE_GROUND_ON } from '../world/caveGround';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON } from '../world/journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { components } from './registry';
-import { HEAVY_STANDOFF } from './sakuraStandoff.testkit';
+import { HEAVY_STANDOFF, LIEUTENANT_STANDOFF } from './sakuraStandoff.testkit';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const RUNS = Number(env.RUNS ?? 20), T = 600_000;
@@ -364,14 +364,14 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the foot of the hillside, 
       // THE LEAD (2ed2db0f): a perch is a fault only if the player gains from it. Where the keeper strikes him it is ground like any other; where he
       // cannot, he may lose `FREE` before hits are turned (a stand-off), not more. (`could`: all he can throw in the time, every one a clean hit)
       // (32 for the lieutenant: three shurikens in hand and the first to refill, the Lead, 2026-12-23)
-      const FREE = k.name === 'the lieutenant' ? 32 : 24;
+      const FREE = k.name === 'the lieutenant' ? LIEUTENANT_STANDOFF.lost : 24;
       const could = (ROW.shoot.ammo + Math.floor(ROW.shoot.secs / COMBAT.shurikenRegen)) * COMBAT.shurikenDamage * k.taken;
       const list = some(), sheds = new Set(entersOf(k).filter((e) => e.sheds).map((e) => e.pl)), bad: string[] = [];
       for (const c of k.crews) {
         // (by turns the keeper starts near him and at his own post, and at a place's next run the other way about)
         const r = Array.from({ length: RUNS }, (_, n) => shoot(k, c.ids, list[n % list.length], (n + Math.floor(n / list.length)) % 2 === 0, 601 + n));
-        // (the heavy's strip is accepted by name on the figure alone: more than that is a fault there even if the player pays for it)
-        const free = r.filter((q) => (k.id === S.heavy.id ? q.lost > HEAVY_STANDOFF.lost + 1e-6 : q.lost > FREE + 1e-6 && !q.hearts));
+        // (both strips are accepted by name on the figure alone: more than that is a fault there even if the player pays for it)
+        const free = r.filter((q) => (k.id === S.heavy.id ? q.lost > HEAVY_STANDOFF.lost + 1e-6 : q.lost > FREE + 1e-6));
         list.forEach((pl, n) => {
           const l = r.filter((q) => q.pl === pl);
           if (l.length) console.log(`PERCH 3 ${k.name} ${c.name} | place ${n + 1} ${pt(pl)}${sheds.has(pl) ? ' NO PERCH, not asked' : ''} | ${l.length} runs (he starts ${l.map((q) => q.start.toFixed(1)).join(', ')} m off) | health he lost ${l.map((q) => Math.round(q.lost)).join(' ')} of ${l[0].max}, fell in ${l.filter((q) => q.fell).length} | hearts the player lost ${l.map((q) => q.hearts).join(' ')}, fell in ${l.filter((q) => q.died).length} | throws ${sum(l.map((q) => q.throws))}, hits ${sum(l.map((q) => q.hits))}, bounced ${sum(l.map((q) => q.bounced))} | faults ${free.filter((q) => q.pl === pl).length}`);

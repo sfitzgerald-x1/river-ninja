@@ -20,7 +20,7 @@ import { CAVE_GROUND_ON } from '../world/caveGround';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail } from '../world/journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { components } from './registry';
-import { onStandoff } from './sakuraStandoff.testkit';
+import { HEAVY_STANDOFF, LIEUTENANT_STANDOFF, onStandoff } from './sakuraStandoff.testkit';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const RUNS = Number(env.RUNS ?? 20), DEAD = new Set(['dead', 'assassinated']);
@@ -247,7 +247,7 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the Mechanics Lead's rows"
         for (const q of [mid, ...rest]) {
           if (Date.now() > end) { unasked++; continue; }
           const a = way(q);
-          if (a !== 'way' && id === S.heavy.id && q.piece === 'ground' && onStandoff(q)) named++; // (a stand-off, accepted by name: sakuraStandoff.testkit.ts)
+          if (a !== 'way' && q.piece === 'ground' && onStandoff(q, id === S.heavy.id ? HEAVY_STANDOFF : LIEUTENANT_STANDOFF)) named++; // (a stand-off, accepted by name: sakuraStandoff.testkit.ts)
           else if (a !== 'way') none.push({ ...q, limit: a === 'limit' });
           else if (q === mid) break;
         }
