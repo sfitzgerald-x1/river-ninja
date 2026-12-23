@@ -284,6 +284,14 @@ interface WallTry {
 }
 function farWall(x: number, yaw: number, jumpDist: number, kick: number | null, dj: number | null, step: number | null): WallTry {
   place({ x, z: FAR_ABUT.min.z - 6 }, yaw);
+  // (what he runs at: the abutment, or the rock that stands in front of it. Measured from the abutment alone he was
+  //  stopped by the rock before it was time to jump, and never left the pit's floor)
+  const at = { ...p.pos }, dir = { x: Math.sin(yaw), z: Math.cos(yaw) };
+  const ahead = Math.min(...[0.6, 1.1, 1.6].map((h) => {
+    const hit = sim.physics.raycast({ x: at.x, y: at.y + h, z: at.z }, { x: at.x + dir.x * 12, y: at.y + h, z: at.z + dir.z * 12 });
+    return hit ? Math.hypot(hit.point.x - at.x, hit.point.z - at.z) : 12;
+  }));
+  const ran = (): number => (p.pos.x - at.x) * dir.x + (p.pos.z - at.z) * dir.z;
   let jt = -1;
   let wallT = -1;
   let maxY = p.pos.y;
@@ -291,7 +299,7 @@ function farWall(x: number, yaw: number, jumpDist: number, kick: number | null, 
   const modes = new Set<string>();
   for (let k = 0; k < 300; k++) {
     const pressed: Action[] = [];
-    if (jt < 0 && FAR_ABUT.min.z - p.pos.z <= jumpDist) {
+    if (jt < 0 && ahead - ran() <= jumpDist) {
       jt = k;
       pressed.push('jump');
     }
