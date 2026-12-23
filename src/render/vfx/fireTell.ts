@@ -109,7 +109,6 @@ export class FireTell {
   private wetSteps = new Uint8Array(maxEdges * (radialSteps + 1));
   /** A ring: per edge, the nearest wall limit over its pieces (the farthest from its centre it ever hurts that way). */
   private edgeMin = new Float64Array(maxEdges);
-  private submerged = new Uint8Array(maxEdges);
   private spoke = vectors(maxEdges);
   private p = new T.Vector3(); private along = new T.Vector3();
   private across = new T.Vector3(); private normal = new T.Vector3(); private centreNormal = new T.Vector3();
@@ -192,7 +191,7 @@ export class FireTell {
       for (let i = 0; i < this.edges; i++) {
         const p = this.points[i], support = sample?.(p.x, p.z, p.y);
         const ground = support?.y ?? p.y, surface = water ? water(p.x, p.z) : NaN, wet = surface > ground;
-        p.y = (wet ? surface : ground) + 0.064; this.submerged[i] = wet ? 1 : 0; this.deep[i] = surface - ground > WET_VETO ? 1 : 0;
+        p.y = (wet ? surface : ground) + 0.064; this.deep[i] = surface - ground > WET_VETO ? 1 : 0;
         this.normals[i].copy(wet ? up : support?.normal ?? up);
       }
       this.clip();
@@ -291,7 +290,6 @@ export class FireTell {
       p.y = T.MathUtils.lerp(data[j], data[j + 4], mix) + 0.064;
       this.normals[i].fromArray(data, j + 1).lerp(this.normal.fromArray(data, j + 5), mix);
       const k = i * (radialSteps + 1) + step;
-      this.submerged[i] = this.wetSteps[k] || this.wetSteps[k + 1] ? 1 : 0;
       this.deep[i] = this.wetSteps[k] === 2 && this.wetSteps[k + 1] === 2 ? 1 : 0;
     }
     // An edge is quenched only when it lies over deep water end to end (by a bank it still burns: never shown safe
@@ -301,7 +299,7 @@ export class FireTell {
 
   /** Lit at `time` with a published warning phase (`dangerStart`): past its warning, so it may have hurt on a step of
    *  this frame. (A tell published without one cannot say when it hurts: never counted lit here.) */
-  litAt(time: number) { return this.remaining > 0 && this.armed && !this.warningAt(time); }
+  litAt(time: number) { return this.remaining > 0 && this.armed && !this.endDone && !this.warningAt(time); }
   /** Whether it is still a warning at `time` (it cannot hurt yet). */
   warningAt(time: number) {
     return this.remaining > 0 && (this.dropAt === this.dropAt || (this.announced && !this.litSeen) || (this.endTime === undefined ? this.warnLeft > 0 : time < this.warnUntil));
@@ -332,7 +330,7 @@ export class FireTell {
   draw(time: number, simDt: number, camera: T.PerspectiveCamera, stamps: Batch) {
     if (this.endDone) {
       // A line strikes on one step: its flames sink from there into the embers of the patches it leaves (they burn next, in the same place).
-      const since = time - this.struck; if (!this.diameter && since >= 0 && since < 0.22) { this.right.set(1, 0, 0).applyQuaternion(camera.quaternion); this.ablaze(stamps, time, since, 0, 1 - since / 0.22); return; }
+      const since = time - this.struck; if (!this.diameter && since >= 0 && since < 0.22) { this.remaining = 1e-9; this.right.set(1, 0, 0).applyQuaternion(camera.quaternion); this.ablaze(stamps, time, since, 0, 1 - since / 0.22); return; }
       this.remaining = 0; return;
     }
     if (this.dropAt === this.dropAt) {
@@ -507,7 +505,7 @@ export class FireTell {
     const ring = this.diameter > 0, hb = this.diameter / 2, flare = Math.max(0, 1 - age / 0.22), tall = Math.min(1.25, this.hurtHeight * 0.95), sink = 0.25 + 0.75 * left;
     if (ring && ringRadius < hb) { this.closed(ringRadius + hb, tall * sink); return; }
     for (let i = 0; i < this.edges; i++) {
-      if (!this.edgeRuns[i] || this.submerged[i] || this.quench[i]) continue;
+      if (!this.edgeRuns[i] || this.quench[i]) continue; // (a film of water burns; the Shogun's fire burns on any: only deep water puts hers out)
       const next = (i + 1) % this.edges, a = this.points[i], b = this.points[next], len = a.distanceTo(b); if (len < 0.02) continue;
       this.clipStart = this.runA0[i]; this.clipSpan = this.runA1[i];
       const outer = ring ? Math.min(hb, this.edgeLim[i] - ringRadius - 0.05) : this.shelter(i), inner = ring ? -hb : -this.laneHalf, wide = outer - inner, lo = this.edgeLo[i], hi = this.edgeHi[i]; if (wide <= 0) continue;
@@ -578,7 +576,7 @@ export class FireTell {
       }
       for (let k = 0; k < across; k++) {
         const s = row * 97 + trail * 31 + k * 7, off = this.laneHalf * 0.94 * (2 * (k + 0.5) / across - 1), u = Math.min(this.lineLength, Math.max(0, at + 0.25 * (hash(s) - 0.5) - 0.35 * (off / this.laneHalf) ** 2));
-        const step = Math.min(this.laneSteps, Math.round(u / this.lineLength * this.laneSteps)), idx = off > 0 ? quarterCap + step : (this.edges - quarterCap - step) % this.edges; if (this.deep[idx] || Math.abs(off) > this.laneHalf * this.open[idx]) continue;
+        const step = Math.min(this.laneSteps, Math.round(u / this.lineLength * this.laneSteps)), idx = off > 0 ? quarterCap + step : (this.edges - quarterCap - step) % this.edges; if ((!this.flatEnds && this.deep[idx]) || Math.abs(off) > this.laneHalf * this.open[idx]) continue;
         this.p.set(this.endA.x + this.lineDir.x * u - this.lineDir.z * off, this.points[idx].y + 0.1 + 0.16 * Math.abs(Math.sin(time * 11 + s)), this.endA.z + this.lineDir.z * u + this.lineDir.x * off);
         const size = (0.12 + 0.05 * hash(s + 2)) * (trail ? 0.75 : 1);
         this.m.compose(this.p, camera.quaternion, this.scale.set(size, size * 1.7, 1)); this.add(stamps, trail ? this.hue.glow : this.hue.spark, (trail ? 0.7 : 1) * this.fade, Stamp.Bead, size);
@@ -620,6 +618,7 @@ export class FireTell {
     let x = this.centre.x, z = this.centre.z, start = this.clipStart, span = this.clipSpan;
     if (this.flatEnds) {
       const u = (this.p.x - this.endA.x) * this.lineDir.x + (this.p.z - this.endA.z) * this.lineDir.z;
+      const e = this.m.elements, dx = this.lineDir.x, dz = this.lineDir.z; reach = Math.max(reach, 0.5 * (Math.abs(e[0] * dx + e[2] * dz) + Math.abs(e[4] * dx + e[6] * dz))); // (all of the stroke, to its corners)
       const overB = u + reach - this.lineLength, overA = reach - u;
       if (overB > 0 || overA > 0) {
         // The kept half-plane faces back along the line from the end it would cross (the nearer overshoot wins).
