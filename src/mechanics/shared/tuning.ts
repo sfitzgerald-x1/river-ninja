@@ -915,6 +915,10 @@ export const BANDIT = {
   pursuitRunSpeed: 10.5, // the King's henchmen while HE is engaged and the player is beyond BANDIT_KING.pursuit.runBeyond: under the player's sprint (12.5), so a runner opens a gap at 2 m/s but cannot rest
 } as const;
 
+/** m of water over the floor that an enemy on foot still wades; deeper is no footing. THE one number: shared/water.ts hands it on as WADES, and a class
+ *  that differs says so in its own tuning. */
+export const ENEMY_WADE_DEPTH = 0.9;
+
 /** THE BANDIT KING (boss 1; src/mechanics/bandit). Rash: short tells for his size, punishable recklessness. */
 export const BANDIT_KING = {
   radius: 0.8,
@@ -948,7 +952,7 @@ export const BANDIT_KING = {
   pursuit: {
     runBeyond: 15, // m: within this his fight speeds; beyond it he and his henchmen run
     runSpeed: 9, // m/s (player sprint 12.5): a 40 m gap closes in ≈ 4.4 s once the player stops
-    wadeDepth: 0.9, // m of water he walks through (deeper = he cannot follow: `unreachable`)
+    wadeDepth: ENEMY_WADE_DEPTH, // m of water he walks through (deeper = he cannot follow: `unreachable`)
     wadeMul: 0.6, // speed in water; a charge that meets water ends in its ordinary recovery, not a stun
     wallFace: 1.5, // m: a charge ending in a static solid or a terrain face at least this tall is his wall stun, anywhere
     teeterDrop: 2, // m: a charge ending at a drop at least this deep is his teeter, anywhere
