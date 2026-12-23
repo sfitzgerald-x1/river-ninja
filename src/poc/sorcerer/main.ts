@@ -2,7 +2,7 @@
 // greybox range. Scenes: 1 one sorcerer · 2 the same sorcerer with two red ninjas. N starts the scene again, T changes it.
 // He is drawn by the characters renderer; ?chars=grey (or B) shows the simple stand-in made here instead.
 // ?ground=journey: the same two scenes on the real ground of the journey.
-// URL options (screenshots): ?scene=1|2 · ?alert=1 · ?freeze=charge|ring|fan|hit|fall|splash (&after=<s from his landing>) · ?view=side · ?chase=run|sprint · ?near=1 · ?turn=1 · ?debug=1 · ?hp=500
+// URL options (screenshots): ?scene=1|2 · ?alert=1 · ?freeze=charge|ring|cagewarn|cage|fan|hit|fall|splash (&after=<s from his landing>) · ?view=side · ?chase=run|sprint|round · ?near=1 · ?turn=1 · ?debug=1 · ?hp=500
 // ?far=1: the way he moved before (SORCERER.close = false: 15 to 18 m away, no opening after a spell).
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
@@ -173,7 +173,7 @@ let debug = params.get('debug') === '1';
 let frozen = false;
 let landedAt = 0;
 const freeze = params.get('freeze');
-const chase = params.get('chase'); // run | sprint
+const chase = params.get('chase'); // run | sprint (at him) | round (round him, the camera on him: he answers it with his cage)
 let alertPending = params.get('alert') === '1';
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
@@ -216,7 +216,7 @@ function drawOverlay(ctx: CanvasRenderingContext2D): void {
   ctx.fillStyle = '#151515';
   const cleared = enemies.every((e) => !e.alive());
   ctx.fillText(`Scene ${SCENES[scene].name}${cleared ? '. Cleared: N again, T other scene' : '. N: again, T: other scene'}${frozen ? ' (frozen, Z)' : ''}`, 20, y + 18);
-  if (s) ctx.fillText(`Spells: ${s.stats.casts.fan} fans, ${s.stats.casts.ring} rings. Casts you broke: ${s.stats.broken}`, 20, y + 36);
+  if (s) ctx.fillText(`Spells: ${s.stats.casts.fan} fans, ${s.stats.casts.ring} rings, ${s.stats.cages} cages. Casts you broke: ${s.stats.broken}`, 20, y + 36);
 }
 
 pocOverlay('The Sorcerer', [
@@ -226,8 +226,10 @@ pocOverlay('The Sorcerer', [
   'After every spell he hangs still and charges his staff for the next: dodge it, run in, jump and strike. The fuller the light at its tip, the nearer the next spell.',
   'Shurikens reach him at any time. You start with three, as in the game to come, and one comes back every 2.5 seconds, even in a fight.',
   'A light blow or a shuriken sets his charge back a little; a drop attack or Ink Fire breaks it. Six shurikens fell him. A throw from hiding, while he stands calm at his post, counts double.',
-  'Fan: three bolts from above, sidestep or roll. Ring: a marked circle where you stood closes in, so run or roll out of it.',
-  'He never throws a fan from outside your view; from there he only uses the ring, which is marked at your feet.',
+  'Fan: three bolts from above, sidestep or roll. Ring, if you stand still: a marked circle where you stood closes in, so run or roll out of it.',
+  'THE CAGE, if you keep running: a circle of small flames goes along with you, then stops. Roll back at once and you are out. Otherwise it rises to a ring of fire round you for 4.5 seconds. Inside, only his bolts hurt. Out again: roll through the fire, double jump, Phase, or wait.',
+  'When the fire falls he hangs still for about two seconds: that is your moment. He never cages a player who runs at him, nor while others of his are alive (scene 2).',
+  'He never throws a fan from outside your view.',
   '?far=1 in the address: the way he moved before (15 to 18 m away, always out of reach).',
   'T: other scene, N: start again, V: alert them, F1: what he is thinking, Z: freeze, B: simple figure.',
 ]);
@@ -243,8 +245,8 @@ const loop = new Loop({
     }
     const i = input.sample(dt);
     if (chase && !frozen) {
-      i.down.forward = true;
-      i.move = { x: 0, y: 1 };
+      i.down[chase === 'round' ? 'right' : 'forward'] = true;
+      i.move = chase === 'round' ? { x: 1, y: 0 } : { x: 0, y: 1 };
       if (chase === 'sprint') i.down.sprint = true;
     }
     if (i.pressed.debug) debug = !debug;
@@ -282,6 +284,7 @@ const loop = new Loop({
       if (h.isDead() && h.view().grounded && (landedAt ||= sim.time) <= sim.time - Number(params.get('after') ?? 0.2)) frozen = true;
     }
     if (freeze === 'ring' && d.act === 'charge' && d.spell === 'ring' && d.actT > 0.8) frozen = true;
+    if (d.act === 'charge' && d.spell === 'cage' && ((freeze === 'cagewarn' && d.actT > 0.9) || (freeze === 'cage' && d.actT > SORCERER.charge + 1.4))) frozen = true;
     if (freeze === 'fan' && d.act === 'cast' && d.actT > 0.3) frozen = true;
   },
   render(alpha, frameDt) {
