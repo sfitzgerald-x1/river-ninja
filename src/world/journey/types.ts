@@ -70,7 +70,7 @@ export interface LegStructures {
   routes: (Omit<ParkourRoute, 'id' | 'leg' | 'moves'> & { moves: (ParkourStep & { solidKey?: string })[] })[];
   /** Ground items to remove before adding: tree trunks + tree decor, undergrowth decor, grass / thicket zones. */
   /** `rocks`: the terrain's round scenery boulders (`rock` cylinders) whose centre lies in the box go too — fight grounds */
-  clear: { box: Box3; trees: boolean; undergrowth: boolean; zones: boolean; rocks?: boolean; /** also the terrain's 'outcrop' pieces (never a runnable face or rock work) */ outcrops?: boolean }[];
+  clear: { box: Box3; trees: boolean; undergrowth: boolean; zones: boolean; rocks?: boolean; /** also the terrain's 'outcrop' pieces (never a runnable face or rock work) */ outcrops?: boolean; /** also the torii tunnel's gates whose centre lies in the box, each with both its posts (a path leaves the tunnel there); no id moves */ gates?: boolean }[];
   checks: JourneyChecks;
   /** Structures applied AFTER everything `buildJourney` adds — its own late solids and its last zone, the spawn catch —
    *  so their ids come above every solid, zone, decor and spawn already built and nothing on main renumbers (the lead,

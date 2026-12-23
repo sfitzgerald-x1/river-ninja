@@ -9,7 +9,9 @@ import { MAX_WALK_SLOPE_DEG, type Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
 import { buildJourney, JOURNEY_PARTS } from './ascent/journey';
 import { composeLeg4 } from './journey/compose';
+import { GATE_TOPS } from './journey/gateTops';
 import { longForm } from './journey/mode';
+import type { LegStructures } from './journey/types';
 import { RONIN_ROOF } from './ascent/roninRoof';
 import { FORTRESS_GROUND_ON, fortressFootprint, LATE_EDITS } from './relief';
 import { RELIEF_OF } from './ascent/build';
@@ -39,6 +41,14 @@ const withEdits = <T>(on: boolean, f: () => T): T => {
     LATE_EDITS.forEach((q, i) => (q.on = was[i]));
   }
 };
+/** THE FORK IN THE THOUSAND GATES and the run on the gate tops (leg 3's late structures, after the far bank), by the build's own record of the ids each was
+ *  given: their pieces' ids shift TOGETHER when the fortress's late block is not built. By the record, not by tag: an older gate post keeps its id */
+const FORK_PARTS = [(s: LegStructures) => s.checks.stones.some((q) => q.name === "the fork's stones"), (s: LegStructures) => s.solids.some((q) => q.tag === GATE_TOPS.piece.tag)];
+const forkIds = (lv: Level): (readonly [number, number])[] => {
+  const late = (JOURNEY_PARTS.get(lv)?.legs ?? []).flatMap((l) => l.late ?? []).map((a) => a.structures);
+  return FORK_PARTS.flatMap((is) => late.filter(is)).map((s) => s.applied!.solids);
+};
+const inFork = (ids: readonly (readonly [number, number])[], so: Level['solids'][number]) => ids.some(([a, b]) => so.id >= a && so.id < b);
 function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = new Set()): { cells: number; decor: string[]; solids: string[]; zones: string[]; grounded: string[] } {
   const t = off.terrain;
   const ch = new Uint8Array(t.heights.length);
@@ -92,7 +102,10 @@ function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = ne
   // on the edits. Only the id is exempt: a stone moved, resized or missing is caught, in a row below)
   // (AND THE STREAM BRIDGE's late pieces — leg 3's slices, sills and rail posts, after the wood)
   const isBridge = (so: Level['solids'][number]) => so.leg === 3 && /^bridge-(slice|sill|rail)$/.test(so.tag ?? '');
-  const idFree = (lv: Level, so: Level['solids'][number]) => so.tag === RONIN_ROOF.tag || isBridge(so) || isWood(lv, so);
+  // (AND THE FORK's and the gate tops' pieces, by the build's record: everything but the id is compared)
+  const [forkOn, forkOff] = [forkIds(on), forkIds(off)];
+  const isFork = (lv: Level, so: Level['solids'][number]) => inFork(lv === on ? forkOn : forkOff, so);
+  const idFree = (lv: Level, so: Level['solids'][number]) => so.tag === RONIN_ROOF.tag || isBridge(so) || isFork(lv, so) || isWood(lv, so);
   const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !(lv === off && removedIds.has(so.id) && !idFree(lv, so)) && !(loopOn.solid(so) && !idFree(lv, so))).map((so) => `${idFree(lv, so) ? `wood|${so.shape ?? ''}|${so.climbable ?? ''}|${so.leg ?? ''}|${so.group ?? ''}${so.slideTop ? '|slide-off' : ''}` : `#${so.id}`}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
   // (the camp's and the Empress's dense growth is late too: all but its ids)
   // (the far bank's slow ground — leg 3's late structure, after the gates' wood: its zones' ids shift TOGETHER when the fortress's late
@@ -303,6 +316,34 @@ describe("the coping on the Ronin's gatehouse is compared by its shape, only its
       expect(with_(change((so) => { so.box.max.y -= 0.1; })).length, `#${stone.id} lower`).toBe(2);
       expect(with_(change((so) => { delete so.slideTop; })).length, `#${stone.id} without its flag`).toBe(2);
     }
+  }, 2_400_000);
+});
+
+describe("the fork's and the gate tops' pieces are compared by everything but their ids (World Terrain, on #653)", () => {
+  it('buildJourney, seed 1: a piece of each kind deleted, moved 10 cm or made 10 cm lower is caught, and an older gate post with another id', () => {
+    const off = withEdits(false, () => buildJourney(1));
+    const on = withEdits(true, () => PATHS[0][1](1));
+    // the record is there, both parts, with the edits and without them, and holds the same pieces
+    const kinds = (lv: Level) => lv.solids.filter((so) => inFork(forkIds(lv), so)).map((so) => so.tag ?? so.material);
+    for (const lv of [off, on.level]) expect(forkIds(lv).length, 'both parts are in the record').toBe(FORK_PARTS.length);
+    const count = (k: string) => kinds(on.level).filter((q) => q === k).length;
+    // (the fork: a gate's two posts, 20 stones, the bridge and its two rails; the gate tops: three gates' six posts, 18 pieces to each of eight beams, three crates)
+    expect(Object.fromEntries(['torii-post', 'stepping-stone', 'bridge', 'fork-rail', 'torii-top', 'crate'].map((k) => [k, count(k)]))).toEqual({ 'torii-post': 8, 'stepping-stone': 20, bridge: 1, 'fork-rail': 2, 'torii-top': 144, crate: 3 });
+    expect(kinds(on.level)).toEqual(kinds(off));
+    expect([...new Set(kinds(on.level))].sort()).toEqual(['bridge', 'crate', 'fork-rail', 'stepping-stone', 'torii-post', 'torii-top']);
+    const parts = JOURNEY_PARTS.get(on.level);
+    const with_ = (solids: Level['solids']) => { const lv = { ...on.level, solids }; if (parts) JOURNEY_PARTS.set(lv, parts); return outsideDiff(off, lv, on.removed).solids; };
+    expect(with_(on.level.solids), 'unchanged: no difference').toEqual([]);
+    for (const kind of new Set(kinds(on.level))) {
+      const piece = on.level.solids.find((so) => inFork(forkIds(on.level), so) && (so.tag ?? so.material) === kind)!;
+      const change = (f: (so: Level['solids'][number]) => void) => on.level.solids.map((so) => { if (so !== piece) return so; const c = structuredClone(so); f(c); return c; });
+      expect(with_(on.level.solids.filter((so) => so !== piece)).length, `${kind} #${piece.id} deleted`).toBe(1);
+      expect(with_(change((so) => { so.box.min.x += 0.1; so.box.max.x += 0.1; })).length, `${kind} #${piece.id} moved`).toBe(2);
+      expect(with_(change((so) => { so.box.max.y -= 0.1; })).length, `${kind} #${piece.id} lower`).toBe(2);
+    }
+    const old = on.level.solids.find((so) => so.leg === 3 && so.tag === 'torii-post' && !inFork(forkIds(on.level), so))!;
+    const free = Math.max(...on.level.solids.map((so) => so.id)) + 7;
+    expect(with_(on.level.solids.map((so) => (so === old ? { ...so, id: free } : so))).length, `the older gate post #${old.id} with another id`).toBe(2);
   }, 2_400_000);
 });
 

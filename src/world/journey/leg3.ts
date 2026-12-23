@@ -35,9 +35,14 @@ export const LEG3_GORGE = {
   cues: [{ face: 'east', z: 433 }, { face: 'east', z: 444 }, { face: 'west', z: 456 }, { face: 'east', z: 467 }] as { face: 'east' | 'west'; z: number }[],
 } as const;
 
+/** THE POSTS NEAR THE KNIGHT shed him (`LEG3.knight`). Off: every post as it was */
+export const KNIGHT_POSTS_ON = { on: true };
 export const LEG3 = {
   groupBase: 230,
   clearing: { x0: 20, z0: 304, x1: 34, z1: 318 },
+  /** THE KNIGHT's ground (a heavy samurai guards the road here) and how far round it (m) the gates' posts shed whoever lands on them:
+   *  from their tops a player could throw at him from a place he cannot walk to */
+  knight: { x0: 20, z0: 304, x1: 34, z1: 318, sheds: 26 },
   /** gates every 1.6 m along the path, World Art's torii at scale 1 (posts ±2.09, Ø 0.46, 4.76 m) */
   gate: { every: 1.6, scale: 1, lanternEvery: 8 },
   /** THE GATES' WOOD (the user, via the captain, 2026-12-21: "for the thousand gates, I want more trees and foliage surrounding
@@ -149,7 +154,10 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
           const pz = z + cz * side * TORII.postX * sc;
           const r = (TORII.postD * sc) / 2;
           const g = P.range(px - r, pz - r, px + r, pz + r);
-          P.solid(box3(px - r, g.min - 0.6, pz - r, px + r, g.max + TORII.postH * sc, pz + r), 'wood', { tag: 'torii-post', shape: 'cylinder' });
+          const post = P.solid(box3(px - r, g.min - 0.6, pz - r, px + r, g.max + TORII.postH * sc, pz + r), 'wood', { tag: 'torii-post', shape: 'cylinder' });
+          // (nobody rests on a post within a throw of the knight's ground)
+          const K = LEG3.knight;
+          if (KNIGHT_POSTS_ON.on && Math.hypot(Math.max(K.x0 - px, 0, px - K.x1), Math.max(K.z0 - pz, 0, pz - K.z1)) <= K.sheds) Object.assign(post, { climbable: false, slideTop: true });
         }
         gates++;
         const here = k * 1000 + s;

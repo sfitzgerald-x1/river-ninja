@@ -10,6 +10,7 @@ import type { Level } from '../../core/contract';
 import { box3, Rng, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
+import { GATES_FORK_ON } from './gatesFork';
 import { Parts } from './kit';
 import { feet } from './leg2';
 import { smoothWay } from './smoothWay';
@@ -39,8 +40,8 @@ export const FAR_BANK = {
     [[19, 348], [24, 348], [29, 358], [33, 362.5], [33, 366], [29.2, 366.6], [29.2, 373], [32.5, 374], [32.5, 384], [34, 385], [34, 390.5], [29, 394], [19, 394]],
   ] as XZ[][],
   hill: [[[4, 338], [20, 352], [20, 396], [12, 396], [6, 389], [-40, 389], [-40, 290], [-12, 290], [-12, 338]]] as XZ[][],
-  /** the reed beds: 14 m of the river each, clear of both lines of stepping stones */
-  reeds: { z: [300, 331, 369, 388], half: 7, cell: 1.1 },
+  /** the reed beds: 14 m of the river each, clear of all three lines of stepping stones (z 296: the fork's, gatesFork.ts; 315; 346) */
+  reeds: { z: [304.5, 331, 369, 388], half: 7, cell: 1.1, /** without the fork: its stones aren't there */ alone: [300, 331, 369, 388] },
   /** the trail as drawn by hand; `smoothWay` rounds it (the ronin's straight pinned). Its blind ends leave the main line */
   trail: {
     width: 3.2,
@@ -64,9 +65,36 @@ export const FAR_BANK = {
 
 /** THE DENSE BOXES [x0, z0, x1, z1]: overlapping on purpose. The growth's depth is measured inside EACH box and the deepest counts
  *  (contract, `Zone.dense`), so boxes laid edge to edge would slow nobody at their seams. Chosen greedily over a 1 m grid of the
- *  growth (its outline above, less the trail, the clearings, the houses, the fight grounds and 12 m round the gates' road);
+ *  growth (its outline above, less the trail, the fork's two paths, the clearings, the houses, the fight grounds and
+ *  12 m round the gates' road);
  *  farBank.test.ts holds what they must give. */
 export const FAR_BANK_DENSE: readonly (readonly [number, number, number, number])[] = [
+  [59, 264, 119, 280], [60, 264, 120, 281], [60, 264, 66, 282], [68, 264, 126, 282], [72, 264, 126, 283], [76, 264, 87, 284], [98, 264, 126, 284],
+  [101, 264, 126, 286], [103, 264, 126, 287], [107, 264, 126, 290], [109, 264, 126, 292], [113, 264, 126, 295], [116, 264, 126, 299], [117, 264, 126, 301],
+  [58, 268, 118, 278], [56, 269, 116, 274], [57, 269, 117, 276], [119, 282, 126, 342], [35, 283, 45, 288], [36, 284, 51, 291], [39, 284, 51, 292],
+  [66, 285, 71, 291], [89, 286, 97, 309], [43, 287, 54, 293], [82, 287, 98, 308], [-44, 288, 5, 337], [81, 288, 100, 307], [-44, 289, 6, 336], [80, 289, 102, 305],
+  [-44, 290, 8, 334], [52, 290, 57, 294], [79, 290, 104, 304], [78, 292, 106, 302], [77, 293, 107, 300], [76, 294, 80, 321], [76, 294, 81, 317], [75, 295, 83, 314],
+  [73, 296, 87, 311], [39, 297, 50, 322], [40, 298, 61, 327], [42, 298, 102, 302], [50, 298, 61, 346], [51, 298, 58, 347], [63, 298, 103, 305], [64, 298, 94, 310],
+  [64, 298, 87, 311], [110, 300, 114, 360], [-44, 301, 10, 332], [-44, 302, 11, 331], [-44, 302, 12, 328], [109, 302, 115, 362], [-44, 303, 13, 326],
+  [49, 303, 62, 345], [-44, 304, 14, 323], [108, 304, 116, 361], [109, 305, 126, 363], [110, 305, 126, 364], [106, 306, 126, 358], [114, 306, 126, 366],
+  [104, 307, 126, 356], [41, 308, 63, 330], [43, 308, 63, 334], [101, 309, 126, 356], [117, 310, 126, 370], [98, 311, 126, 355], [96, 312, 126, 355],
+  [88, 313, 126, 330], [90, 313, 126, 333], [86, 314, 126, 328], [85, 315, 126, 327], [45, 316, 64, 338], [46, 316, 64, 340], [48, 316, 64, 343],
+  [84, 316, 126, 325], [-44, 317, 4, 377], [66, 324, 81, 338], [65, 326, 82, 338], [75, 328, 83, 342], [75, 329, 84, 341], [45, 334, 84, 338], [-44, 339, 6, 389],
+  [-44, 341, 8, 389], [-44, 343, 10, 389], [-44, 345, 13, 389], [120, 346, 126, 406], [75, 347, 84, 376], [-44, 348, 16, 389], [73, 348, 84, 357],
+  [12, 351, 19, 396], [74, 351, 90, 361], [75, 351, 89, 376], [81, 351, 88, 379], [82, 351, 88, 395], [-40, 352, 20, 389], [8, 352, 20, 392], [11, 352, 20, 395],
+  [75, 353, 91, 372], [58, 354, 63, 365], [75, 354, 92, 371], [57, 356, 64, 365], [75, 357, 95, 370], [75, 358, 98, 369], [75, 359, 103, 369], [75, 361, 105, 368],
+  [62, 362, 104, 369], [62, 362, 92, 371], [62, 362, 106, 367], [63, 362, 67, 386], [68, 362, 89, 374], [69, 362, 89, 376], [109, 368, 113, 389],
+  [108, 369, 114, 387], [107, 370, 114, 386], [105, 371, 115, 384], [63, 372, 68, 386], [102, 372, 116, 383], [94, 373, 116, 381], [92, 374, 117, 380],
+  [100, 375, 126, 383], [110, 375, 126, 427], [63, 377, 70, 386], [82, 378, 89, 395], [64, 380, 71, 390], [73, 381, 90, 395], [84, 382, 91, 399],
+  [85, 382, 91, 409], [65, 383, 72, 394], [73, 383, 92, 391], [66, 387, 91, 395], [66, 387, 74, 396], [100, 387, 105, 414], [99, 388, 106, 412],
+  [95, 389, 106, 412], [95, 390, 107, 409], [86, 398, 105, 413], [87, 398, 105, 414], [89, 398, 104, 415], [91, 398, 102, 416], [109, 410, 126, 427],
+  [108, 413, 126, 427], [106, 416, 126, 427], [103, 418, 126, 427], [88, 419, 92, 424], [99, 419, 126, 427], [89, 420, 126, 427],
+  // (behind the waystation: the last three run in under the houses, so the growth is whole at their back walls, and end inside them:
+  // none reaches a porch or a door)
+  [9, 348, 24.5, 394], [9, 358, 29.5, 395], [9, 362.5, 34, 376], [9, 372.5, 36.5, 384], [9, 375, 35, 391.5],
+];
+/** The same growth where the fork is switched off (`GATES_FORK_ON`): as it was before its two paths were cut into it */
+const FAR_BANK_DENSE_ALONE: typeof FAR_BANK_DENSE = [
   [59, 264, 119, 280], [60, 264, 120, 281], [60, 264, 66, 282], [68, 264, 126, 282], [72, 264, 126, 283], [76, 264, 87, 284], [98, 264, 126, 284], [101, 264, 126, 286],
   [103, 264, 126, 287], [107, 264, 126, 290], [109, 264, 126, 292], [113, 264, 126, 295], [116, 264, 126, 299], [117, 264, 126, 301], [58, 268, 118, 278], [56, 269, 116, 274],
   [57, 269, 117, 276], [119, 282, 126, 342], [35, 283, 45, 288], [36, 283, 45, 291], [37, 284, 51, 294], [38, 284, 51, 300], [65, 285, 71, 289], [38, 286, 53, 300],
@@ -244,7 +272,7 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
   };
   sow(1, F.under.cell, (x, z) => grows(x, z) && !hill(x, z));
   sow(2, F.under.hillCell, hill);
-  for (const c of F.reeds.z)
+  for (const c of GATES_FORK_ON.on ? F.reeds.z : F.reeds.alone)
     for (let j = 0; j * F.reeds.cell < 2 * F.reeds.half; j++)
       for (let i = 0; i < 14; i++) {
         const q = spot(3, i + Math.round(c), j);
@@ -256,7 +284,7 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
       }
   // ------------------------------------------------------------------------------------------------ the slow ground
   const rocks = solids.filter((s) => s.material === 'rock' && s.tag !== 'stepping-stone');
-  for (const [x0, z0, x1, z1] of FAR_BANK_DENSE) {
+  for (const [x0, z0, x1, z1] of GATES_FORK_ON.on ? FAR_BANK_DENSE : FAR_BANK_DENSE_ALONE) {
     const gr = P.range(x0, z0, x1, z1);
     const top = rocks.reduce((m, s) => (s.box.max.x > x0 - 1 && s.box.min.x < x1 + 1 && s.box.max.z > z0 - 1 && s.box.min.z < z1 + 1 ? Math.max(m, s.box.max.y + F.top.rock) : m), gr.max + F.top.ground);
     P.out.zones.push({ kind: 'thicket', box: box3(x0, r3(Math.max(gr.min - 1, F.floor)), z0, x1, r3(top), z1), tag: 'far-bank', dense: true });
