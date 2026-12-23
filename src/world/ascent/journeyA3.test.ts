@@ -252,12 +252,19 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       const out2 = reached(c2).filter((n) => !inBox(n, B, 0.5) && !wards.some((w) => inBox(n, w, 0.5)));
       // (3) from leg 4's side (its road within 40 m beyond his exit), exit and door shut
       const beyond = roadPaths(level).flatMap((p) => p.points).filter((q) => q.z > exitSeal.max.z + 2 && q.z < exitSeal.max.z + 40);
-      expect(beyond.length).toBeGreaterThan(0);
-      const c3 = reachClosure(level, dom, beyond.map((q) => ({ x: q.x, z: q.z, y: q.y })), [g, ...f.seal!, ...wards]);
+      // (with the hunters' forest leg 4's old road is gone and its trails are no roads: from the forest's entry, where the walk out of his exit goes)
+      const entry = forestEntry(level);
+      const from3 = beyond.length ? beyond : entry && entry.z > exitSeal.max.z + 2 && entry.z < dom.z1 && entry.x > dom.x0 && entry.x < dom.x1 ? [entry] : [];
+      expect(from3.length).toBeGreaterThan(0);
+      const c3 = reachClosure(level, dom, from3.map((q) => ({ x: q.x, z: q.z, y: q.y })), [g, ...f.seal!, ...wards]);
+      // (and it tests something: from there he comes right up to the shut exit, on its far side)
+      const atExit = reached(c3).filter((n) => n.z > exitSeal.max.z && Math.hypot(Math.max(exitSeal.min.x - n.x, 0, n.x - exitSeal.max.x), n.z - exitSeal.max.z) <= 4 && Math.abs(n.y - exitSeal.min.y) < 6);
+      expect(reached(c3).length).toBeGreaterThan(1000);
+      expect(atExit.length, 'from leg 4’s side he comes up to the shut exit').toBeGreaterThan(0);
       // the ways leg 4's side gets INTO his court: each reached court node whose parent is outside it (the entry hops)
       const entries3 = c3.nodes.map((n, i) => ({ n, i })).filter(({ n, i }) => c3.reached[i] && inBox(n, C) && c3.parent[i] >= 0 && !inBox(c3.nodes[c3.parent[i]], C)).map(({ n, i }) => ({ from: c3.nodes[c3.parent[i]], to: n }));
       const in3 = reached(c3).filter((n) => inBox(n, C));
-      console.log(`journey A3 closure, seed ${seed}: approach → court ${in1.length} ${show(in1)}; inside → outside ${out2.length} ${show(out2)}; leg 4 → court ${in3.length}, by ${entries3.length} entry hops from ${[...new Set(entries3.map((e) => `(${e.from.x.toFixed(1)}, ${e.from.y.toFixed(1)}, ${e.from.z.toFixed(1)})`))].join(' ')}`);
+      console.log(`journey A3 closure, seed ${seed}: approach → court ${in1.length} ${show(in1)}; inside → outside ${out2.length} ${show(out2)}; leg 4 (${beyond.length ? 'its road' : 'the forest’s entry'}, ${reached(c3).length} places, ${atExit.length} at the exit) → court ${in3.length}, by ${entries3.length} entry hops from ${[...new Set(entries3.map((e) => `(${e.from.x.toFixed(1)}, ${e.from.y.toFixed(1)}, ${e.from.z.toFixed(1)})`))].join(' ')}`);
       // before and during his fight: nothing in from his approach, nothing out from inside
       expect(in1).toEqual([]);
       expect(out2).toEqual([]);
@@ -268,6 +275,12 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       // (widened: the closure's arcs are straight lines capped at launch + 4.5 m, generous — every source of a way in is
       // HIGH GROUND (≥ 63 m: the east shelf, the west field, the ground past his exit, his barrier's own top) or inside his
       // ward ring; nothing at ground level outside his ring gets in)
-      expect(entries3.every((e) => e.from.y >= 63 || inBox(e.from, B))).toBe(true);
+      // HIGH GROUND is what stands at least 10 m over the court's floor (52): from anything lower outside his ring there is no way in. Below that the answer is no
+      // without a new look (the lead, 5490c56b). Measured from the forest's entry, the lowest place he gets in from: 66.8 m on seed 1, 62.2 on seed 2, 62.4 on seed 3
+      // (it was 63 as a round number, on the old road, which is gone; it only matters once the Ronin is dead and his exit open, the court empty)
+      const high = C.min.y + 0.5 + 10, low3 = entries3.filter((e) => !inBox(e.from, B)).sort((p, q) => p.from.y - q.from.y)[0];
+      console.log(`journey A3 closure, seed ${seed}: the lowest place outside his ring he gets in from ${low3 ? show([low3.from]) : 'none'} (at least ${high})`);
+      expect(high).toBe(62);
+      expect(entries3.every((e) => e.from.y >= high || inBox(e.from, B))).toBe(true);
     });
 });

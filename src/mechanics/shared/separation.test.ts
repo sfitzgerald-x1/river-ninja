@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Actor, SimContext } from '../../core/contract';
 import { Rng, type Vec3 } from '../../core/math';
 import { applySeparation, bodyWeightOf, passesThroughBodies, separationPush, type SeparationOptions } from './separation';
+import { isPlayerActor } from './player';
 
 // ---------------------------------------------------------------- the reference: the old contacts / separationPush
 interface Contact {
@@ -172,5 +173,37 @@ describe('separation: the allocation change is exact (oracle: the replaced code)
     moves.length = 0;
     for (const s of [D, C, B, A]) applySeparation(ctx, s, { pos: { ...s.pos }, radius: 0.4, height: 1.8 }, true);
     for (let i = 0; i < 4; i++) expect(same(moves[3 - i].vel, want[i]), `actor ${i + 1} (reversed)`).toBe(true);
+  });
+});
+
+describe('noPlayerContact (a hunt member he cannot hit)', () => {
+  const body = (id: number, kind: 'player' | 'ninja', x: number, extra: object = {}) =>
+    ({
+      id, kind, faction: kind === 'player' ? 'player' : 'enemy', pos: { x, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 },
+      bounds(this: { pos: Vec3 }) {
+        return { min: { x: this.pos.x - 0.35, y: 0, z: -0.35 }, max: { x: this.pos.x + 0.35, y: 1.7, z: 0.35 } };
+      },
+      alive: () => true,
+      ...(kind === 'player' ? { motor: { dodgeInvulnerable: false }, stealth: () => ({ untargetable: false }) } : {}),
+      ...extra,
+    }) as unknown as Actor;
+  const push = (self: Actor, other: Actor) => separationPush({ actors: [self, other], dt: 1 / 60 } as unknown as SimContext, self);
+
+  it('a flagged actor and the player overlapping: no contact either way (unflagged: both are pushed)', () => {
+    const p = body(1, 'player', 0);
+    expect(isPlayerActor(p)).toBe(true);
+    const plain = body(2, 'ninja', 0.3), flagged = body(2, 'ninja', 0.3, { noPlayerContact: true });
+    expect(push(p, plain).x).toBeLessThan(0);
+    expect(push(plain, p).x).toBeGreaterThan(0);
+    expect(push(p, flagged)).toEqual({ x: 0, y: 0, z: 0 });
+    expect(push(flagged, p)).toEqual({ x: 0, y: 0, z: 0 });
+  });
+
+  it('the same flagged actor and another enemy overlapping: contact exactly as without the flag, both ways', () => {
+    const o = body(3, 'ninja', 0);
+    const plain = body(2, 'ninja', 0.3), flagged = body(2, 'ninja', 0.3, { noPlayerContact: true });
+    expect(push(o, plain).x).toBeLessThan(0);
+    expect(push(o, flagged)).toEqual(push(o, plain));
+    expect(push(flagged, o)).toEqual(push(plain, o));
   });
 });
