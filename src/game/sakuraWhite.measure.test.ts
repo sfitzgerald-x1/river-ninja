@@ -121,11 +121,20 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
     const worn = Math.min(...way.map(([a, b]) => Math.hypot(a - x, b - z))) - H.width / 2;
     return d.tag === 'shrub' && worn > 1.8 * k ? [{ x, z, r: 0.26 * k, y0: y, y1: y + 0.55 * k }] : [];
   }));
-  /** m of blossom and shrub between two points */
-  const veilBetween = (a: Vec3, b: Vec3): number => {
+  /** The game opens the leaves between the lens and the PLAYER's chest (`treeDoor` in render/world/foliageFade.ts, its sums): is this point of them drawn away? Nothing opens beyond him, towards a foe */
+  const opened = (eye: Vec3, chest: Vec3, x: number, y: number, z: number): boolean => {
+    const [bx, by, bz] = [chest.x - eye.x, chest.y - eye.y, chest.z - eye.z], [rx, ry, rz] = [x - eye.x, y - eye.y, z - eye.z], reach2 = bx * bx + by * by + bz * bz, forward = rx * bx + ry * by + rz * bz;
+    if (forward >= reach2 || reach2 < 0.001) return false;
+    const smooth = (lo: number, hi: number, v: number) => { const k = Math.max(0, Math.min(1, (v - lo) / (hi - lo))); return k * k * (3 - 2 * k); };
+    const t = Math.max(0, forward / reach2), side = Math.hypot(bx, bz), far = (reach2 - forward) / Math.sqrt(reach2), left = side > 0.1 ? Math.min(far, side - (rx * bx + rz * bz) / side) : far;
+    const width = 0.44 + (1.22 - 0.44) * t, cut = 1 - smooth(width, width + 0.48, Math.hypot(rx - t * bx, (ry - t * by) * 0.77, rz - t * bz)), lens = 1 - smooth(0.72, 1.35, Math.hypot(rx, ry, rz));
+    return Math.max(lens, cut) * smooth(0, Math.min(0.32, 0.38 * Math.sqrt(reach2)), left) > 0.5;
+  };
+  /** m of blossom and shrub drawn between the lens and a point, with the player's chest at `chest` */
+  const veilBetween = (a: Vec3, b: Vec3, chest: Vec3): number => {
     const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z), n = Math.max(1, Math.ceil(d / 0.1)), near = veils().filter((q) => Math.hypot(q.x - b.x, q.z - b.z) < d + q.r);
     let m = 0;
-    for (let i = 0; i < n; i++) { const t = (i + 0.5) / n, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t; if (near.some((q) => y > q.y0 && y < q.y1 && Math.hypot(x - q.x, z - q.z) < q.r)) m += d / n; }
+    for (let i = 0; i < n; i++) { const t = (i + 0.5) / n, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t; if (near.some((q) => y > q.y0 && y < q.y1 && Math.hypot(x - q.x, z - q.z) < q.r) && !opened(a, chest, x, y, z)) m += d / n; }
     return m;
   };
   const inFull = (k: Tell) => k.drawn + k.hidden + k.veiled + k.unmarked >= ROW.warned.runs && k.drawn >= ROW.warned.seen - 1e-6 && k.unmarked < 1e-6;
@@ -233,7 +242,7 @@ describe.skipIf(!env.MEASURE)('the white ninja at the hidden shuriken', () => {
       const eyes = eye.cam.position, seen = inPicture && sim.physics.lineOfSight(eyes, { x: white.pos.x, y: white.pos.y + 1.2, z: white.pos.z });
       tell?.behind.push(inPicture && !seen);
       // (his head or his chest in the open: less than a hand's breadth of blossom before it)
-      const open = seen && !!tell && [1.6, 1.2].some((up) => veilBetween(eyes, { x: white.pos.x, y: white.pos.y + up, z: white.pos.z }) < ROW.warned.veil);
+      const open = seen && !!tell && [1.6, 1.2].some((up) => veilBetween(eyes, { x: white.pos.x, y: white.pos.y + up, z: white.pos.z }, { x: p.pos.x, y: p.pos.y + p.view().height * 0.6, z: p.pos.z }) < ROW.warned.veil);
       if (tell && (open || (!inPicture && tells.shown > 0))) tell.drawn += FIXED_DT;
       else if (tell && seen) tell.veiled += FIXED_DT;
       else if (tell && inPicture) tell.hidden += FIXED_DT;
