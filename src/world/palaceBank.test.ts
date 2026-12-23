@@ -46,15 +46,20 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
 
       // NOTHING OVER 69 TO STAND ON beside the yard's walls, from the low wall to the brook, but the rock in the north
       const free = (x: number, z: number) => !on.solids.some((s) => x > s.box.min.x - 0.3 && x < s.box.max.x + 0.3 && z > s.box.min.z - 0.3 && z < s.box.max.z + 0.3 && s.box.max.y > h1.height(x, z) + 0.3);
-      let high = 0, steepest = 0;
+      let high = 0, steepest = 0, cliff = 0;
       for (let x = 60; x <= 73; x += 0.25) for (let z = B.z0; z <= B.z1 - 2; z += 0.25) {
         const y = h1.height(x, z);
         if (y > 80 || !free(x, z)) continue;
         if (h1.slopeDeg(x, z) < 50.74) high = Math.max(high, y);
-        if (Math.abs(y - h0.height(x, z)) > 0.005) steepest = Math.max(steepest, h1.slopeDeg(x, z));
+        if (Math.abs(y - h0.height(x, z)) <= 0.005) continue;
+        // (the cliff that closes the ward in the north was steep before; its foot stands lower now, and it may not lean noticeably differently)
+        const [now, then] = [h1.slopeDeg(x, z), h0.slopeDeg(x, z)];
+        if (then > 45) cliff = Math.max(cliff, Math.abs(now - then));
+        else steepest = Math.max(steepest, now);
       }
       if (high > 69) note(`he stands at ${high.toFixed(2)}`);
       if (steepest > 45) note(`a new slope of ${steepest.toFixed(0)} degrees`);
+      if (cliff > 3) note(`the old cliff leans ${cliff.toFixed(1)} degrees differently`);
 
       // NO WALL's FOOT BARE: under every solid that stands on changed ground the ground still covers what it covered
       let feet = 0;
@@ -118,7 +123,7 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
         if (still < 20) note(`let fall at (${x}, ${z}) he does not come to rest: (${p.pos.x.toFixed(2)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(2)}) ${p.body.mode}`);
         else if (Math.hypot(p.pos.x - x, p.pos.z - z) > 8) back++;
       }
-      console.log(`PALACE BANK seed ${seed}: ${rec.bank.length} vertices down by up to ${down.toFixed(2)} m, ${rec.brook.length} of the brook's bed up by up to ${up.toFixed(2)} m; the highest he stands beside the walls ${high.toFixed(2)}, the steepest new ground ${steepest.toFixed(0)} degrees; the brook ${was.toFixed(2)} m deep before, ${deepest.toFixed(2)} now; ${feet} solids on the lowered ground: ${rec.structures.join(', ') || 'none when it was cut'}; gone: solids ${rec.removed.solids.join(' ') || 'none'}, plants ${rec.removed.decor}, ${rec.seated} seated (${plants} compared); ${falls} falls, ${back} of them set down elsewhere`);
+      console.log(`PALACE BANK seed ${seed}: ${rec.bank.length} vertices down by up to ${down.toFixed(2)} m, ${rec.brook.length} of the brook's bed up by up to ${up.toFixed(2)} m; the highest he stands beside the walls ${high.toFixed(2)}, the steepest new ground ${steepest.toFixed(0)} degrees, the old cliff ${cliff.toFixed(1)} degrees different at most; the brook ${was.toFixed(2)} m deep before, ${deepest.toFixed(2)} now; ${feet} solids on the lowered ground: ${rec.structures.join(', ') || 'none when it was cut'}; gone: solids ${rec.removed.solids.join(' ') || 'none'}, plants ${rec.removed.decor}, ${rec.seated} seated (${plants} compared); ${falls} falls, ${back} of them set down elsewhere`);
       expect(rec.bank.length).toBeGreaterThan(100);
       expect(rec.brook.length).toBeGreaterThan(20);
       expect(falls).toBeGreaterThan(500);
