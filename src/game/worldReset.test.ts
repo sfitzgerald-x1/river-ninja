@@ -19,7 +19,7 @@ import { Pickups } from './pickups';
 import { RunTracker } from './run';
 import { components } from './registry';
 import { ShrineTracker, dropInFlightProjectiles, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose } from './resume';
-import { applySaveToLevel, fortGroups, parseSave, serializeSave, type RunSave } from './runSave';
+import { applySaveToLevel, fortGroups, heldBattles, parseSave, serializeSave, type RunSave } from './runSave';
 import { comeBack, pointOf, resetWorld, takeWorldPoint, type WorldPoint } from './worldReset';
 
 const v = (x: number, z: number): Vec3 => ({ x, y: 0, z });
@@ -396,6 +396,17 @@ describe('a death takes the world back to the last save point, exactly as a relo
     p.run(LIFT);
     p.die();
     expect(seen).toEqual([[{ shut: [], refilled: [] }, 0], ['respawn', ALL.length], [{ shut: [8], refilled: [5] }, 0], ['respawn', ALL.length]]);
+  });
+});
+
+describe('the members of a battle at a save point', () => {
+  const level = { ...makeLevel(), battles: [{ groupId: 20, gap: 0.4, ground: [box3(-9, 0, -9, 9, 5, 9)] }] } as Level;
+  const dead = [101, 201, 202].map((id) => ({ id, faction: 'enemy', hp: () => 0 }));
+  const killed = (won: number[]) => takeWorldPoint(dead, [], [], new Set(), [], [], heldBattles(level, new Set(won))).killed;
+  it('named as dead only once it is won; a save that names them all the same is put right as it loads', () => {
+    expect([killed([]), killed([20])]).toEqual([[101], [101, 201, 202]]);
+    expect(pointOf({ killed: [101, 201], spent: [5] }, heldBattles(level, new Set()))).toEqual({ killed: [101], opened: [], spent: [5] });
+    expect(pointOf({ killed: [201, 101], spent: [] }).killed, 'without battles: as it is written').toEqual([201, 101]);
   });
 });
 
