@@ -1004,6 +1004,7 @@ export class NinjaActor implements EnemyActor {
     return {
       self: this,
       box: this.guardBox,
+      reaches: (ctx, at) => this.guardReaches(ctx, at, true),
       squad: () => this.squad!,
       felt: () => this.seen || this.heard,
       sees: () => this.seen,

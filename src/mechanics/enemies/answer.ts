@@ -7,17 +7,22 @@
 // steep; the bandits' GroundPlanner knows slopes but no climb. So: another surface, nav has a route and every stretch of it on
 // the ground can be walked = reachable; otherwise the way on foot decides (shared/wayOnFoot.ts; before a "none" is believed, two
 // looks along the straight line: one for a walker, one with the jumps and drops of his own steering). It is asked as soon as he
-// sees the player on a new spot, not first at the hit. For a guard with a box, his box comes before all planners.
+// sees the player on a new spot, not first at the hit; of one he sees only in the air, about the floor under him; one new question
+// a step for all reds of a simulation. For a guard with a box, his box comes before all planners (his own guardReaches).
 //
 // WHAT HE KNOWS: the player where he perceives him, where a mate sees him this moment, and where a blow or a near miss came
 // from: at that moment the thrower's real place is taken (the estimate in blowOrigin is too coarse to hide from). Of a player
 // in Phase he learns only where the throw set out.
+//
+// THE COUNT (what he has lost since his last answer) goes with his WOUNDS. Three things clear it and no others: a throw or cut of his
+// that is really begun, the player really within his reach, and himself made whole again. Not time, not calm, not the player's death.
 import type { Actor, HitInfo, SimContext } from '../../core/contract';
-import { BODY_SIZE, MAX_WALK_SLOPE_DEG } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { dist3, distXZ, type Box3, type Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { GRID, GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
-import { isThrownHit } from '../shared/damage';
+import { isThrownHit, type MechanicsHitInfo } from '../shared/damage';
+import { jumpArc } from '../shared/kinematics';
 import { isPhased } from '../shared/perception';
 import { isPlayerActor } from '../shared/player';
 import { chestOf, yawToward } from '../shared/targeting';
@@ -37,7 +42,9 @@ export const ANSWER = Object.freeze({
   missNear: 2, // m from his body: a projectile that lands here was thrown at him …
   missPast: 1, // … and so was one whose line passes his chest this near
   sameSpot: 3, // m the player may move before the question is a new one
-  fallen: 1, // m below the spot asked about: he has jumped down, whatever the distance; m the red's own height may change
+  fallen: 1, // m below the spot asked about: he has jumped down, whatever the distance; m above it: he has climbed, and a "yes" is
+  // over; m the red's own height may change
+  aloft: 2, // s after he was last seen on his feet: in the air, he is still judged by where he stood
   debt: 5, // s a blow waits for the verdict that there is no way to him
   face: 0.35, // s he may take to turn to a player he could throw at, before he runs for cover
   openMax: 3, // s without a verdict, the player on his feet: he comes out of cover, and an old 'no' protects him no longer
@@ -49,6 +56,7 @@ export const ANSWER = Object.freeze({
   lines: 24, // lines of sight all reds of a simulation together may spend on the search in one step …
   walk: 2, // … each metre of a walk to a place counted as so many
   look: 0.2, // s between two looks whether his cover still covers
+  stand: 0.5, // s he stands still for a search; a longer one goes on while he does what he does today
   again: 1.5, // s before a search that found nothing is repeated
   stuck: 0.8, // s without getting nearer to a place: another
 });
@@ -58,6 +66,8 @@ const H = BODY_SIZE.ninja.height;
 const CHEST = H * 0.6; // chestOf, standing
 const HEAD = H - 0.1;
 const PLAYER_H = BODY_SIZE.player.height;
+/** m: as high as the player's jump takes him over the floor he left (a little more: rounding). */
+const PLAYER_JUMP = jumpArc(MOVE.jumpSpeed).apex + 0.1;
 const WALK_NORMAL_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 
 /** The places looked at, nearest first, each ring from straight away from the player round to both sides (angle 0 = away). */
@@ -82,19 +92,23 @@ const footPlanner = (phys: PhysicsWorld): WayPlanner => {
 };
 /** Who hides where, in one simulation. */
 const taken = new WeakMap<PhysicsWorld, Map<Answer, Vec3>>();
-/** The search budget of one simulation and step (as nav's routeTicket), and the reds who want a share of it. */
+/** What all reds of one simulation share in one step (as nav's routeTicket): the search budget and the one new question, and the
+ *  reds who want them. */
 interface Share {
   t: number;
   spent: number;
   seekers: Set<Answer>;
+  asked: boolean;
+  askers: Set<Answer>;
 }
 const shares = new WeakMap<PhysicsWorld, Share>();
 const shareOf = (ctx: SimContext): Share => {
   let s = shares.get(ctx.physics);
-  if (!s) shares.set(ctx.physics, (s = { t: ctx.time, spent: 0, seekers: new Set() }));
+  if (!s) shares.set(ctx.physics, (s = { t: ctx.time, spent: 0, seekers: new Set(), asked: false, askers: new Set() }));
   if (s.t !== ctx.time) {
     s.t = ctx.time;
     s.spent = 0;
+    s.asked = false;
   }
   return s;
 };
@@ -102,8 +116,11 @@ const shareOf = (ctx: SimContext): Share => {
 type Way = 'yes' | 'no' | 'unsure';
 interface Him {
   pos: Vec3;
-  /** On his feet: only then is his place a spot to ask about. */
   grounded: boolean;
+  /** The spot to ask about: where he stands; in the air the floor under him, if a jump may have taken him up from it. */
+  stand: Vec3 | null;
+  /** His own place at `time`, not where a throw set out. */
+  live: boolean;
   chest: Vec3; // where his throws start
   eye: Vec3;
   time: number;
@@ -131,6 +148,8 @@ export interface AnswerHost {
   readonly self: Actor;
   readonly box: Box3 | null;
   squad(): Squad;
+  /** GUARD BOX: can he fight a player at `at` without leaving it (guardReaches)? True without a box. */
+  reaches(ctx: SimContext, at: Vec3): boolean;
   /** He sees or hears the player this step. */
   felt(): boolean;
   sees(): boolean;
@@ -159,10 +178,15 @@ export class Answer {
   private fresh = false;
   /** The highest he stood of late: a player who hops looks over things. */
   private high = { y: -Infinity, time: -Infinity };
+  /** Where he was last known on his feet: how high, and when. */
+  private stood = { y: -Infinity, time: -Infinity };
   private verdict: { at: Vec3; me: Vec3; dyn: number; way: Way } | null = null;
   private ask: Question | null = null;
   private planner: WayPlanner | null = null;
   private waitsAt = -Infinity;
+  /** When he last wanted to ask a new question, and since when he has wanted it. */
+  private askAt = -Infinity;
+  private askSince = -Infinity;
 
   private owed = false;
   private owedSince = 0;
@@ -179,7 +203,7 @@ export class Answer {
   private lookAt = 0;
   private best = Infinity;
   private bestAt = 0;
-  private search: { k: number; from: Vec3; spare: Vec3 | null } | null = null;
+  private search: { k: number; from: Vec3; spare: Vec3 | null; since: number } | null = null;
   private none: { until: number; from: Vec3 } | null = null;
   /** When he last wanted a share of the search budget, and when he last got one. */
   private soughtAt = -Infinity;
@@ -195,16 +219,23 @@ export class Answer {
   /** A hit, before it does anything: how much of its damage he may lose (Infinity: all of it; 0: it is turned). A blow of the
    *  sword is never touched: who strikes it stands before him. */
   allows(ctx: SimContext, hit: HitInfo): number {
+    const lost = this.count(); // (before this hit takes his health down again, whoever strikes it)
     const p = ctx.player;
     if (!p || hit.attackerId !== p.id) return Infinity;
     const thrown = isThrownHit(hit), far = thrown || hit.kind === 'fire';
     // (burning ground tells him nothing about where the player is now)
-    if (thrown || !far) this.mark(ctx, p, thrown && isPhased(p) ? setOut(ctx, p, hit.pos) : null);
+    if (thrown || !far) this.mark(ctx, p, thrown && isPhased(p) ? ((hit as MechanicsHitInfo).thrownFrom ?? setOut(ctx, p, hit.pos)) : null);
     this.owe(ctx);
     if (!far || !this.limited(ctx)) return Infinity;
-    const left = Math.max(0, ANSWER.health - this.lost);
+    const left = Math.max(0, ANSWER.health - lost);
     if (left === 0) this.turned++;
     return left;
+  }
+  /** What he has lost since his last answer. It goes with his wounds: made whole again, by whatever it was, he has lost nothing. */
+  private count(): number {
+    const self = this.host.self;
+    if (self.hp() >= self.maxHp()) this.lost = 0;
+    return this.lost;
   }
   /** Health the player took from him. */
   took(damage: number): void {
@@ -235,8 +266,9 @@ export class Answer {
   }
   /** Where the player is. One in Phase is for him where his throw set out (`from`: his chest then), and nowhere without one. */
   private mark(ctx: SimContext, p: Actor, from: Vec3 | null = null): void {
-    let at: Omit<Him, 'time'>;
-    if (isPhased(p)) {
+    const phased = isPhased(p);
+    let at: Omit<Him, 'time' | 'stand' | 'live'>;
+    if (phased) {
       if (!from) return;
       const feet = from.y - PLAYER_H * 0.6, floor = groundTopY(ctx.physics, from.x, from.z, from.y), grounded = Math.abs(floor - feet) < 0.5;
       const pos = { x: from.x, y: grounded ? floor : feet, z: from.z };
@@ -247,8 +279,21 @@ export class Answer {
     }
     if (this.him && distXZ(this.him.pos, at.pos) > ANSWER.sameSpot) this.high.y = -Infinity;
     if (at.pos.y >= this.high.y || ctx.time - this.high.time > 2) this.high = { y: at.pos.y, time: ctx.time };
-    this.him = { ...at, time: ctx.time };
+    this.him = { ...at, stand: this.under(ctx, at.pos, at.grounded), live: !phased, time: ctx.time };
     this.fresh = true;
+  }
+
+  /** The spot to ask about for one at `pos`. In the air: the floor under him within a jump, but not one far below where he has
+   *  just stood: he is judged by that until he comes down, and a jump makes nobody reachable. */
+  private under(ctx: SimContext, pos: Vec3, grounded: boolean): Vec3 | null {
+    if (grounded) {
+      this.stood = { y: pos.y, time: ctx.time };
+      return pos;
+    }
+    const y = groundTopY(ctx.physics, pos.x, pos.z, pos.y + 0.05);
+    if (pos.y - y > PLAYER_JUMP) return null;
+    if (ctx.time - this.stood.time <= ANSWER.aloft && y < this.stood.y - ANSWER.fallen) return null;
+    return { x: pos.x, y, z: pos.z };
   }
 
   // ---------------------------------------------------------------- can he be reached?
@@ -257,7 +302,7 @@ export class Answer {
     const h = this.him;
     if (!h) return 'open';
     if (this.near(ctx, h)) return 'yes';
-    if (this.beyond(h)) return 'no';
+    if (this.beyond(ctx, h)) return 'no';
     const v = this.holds(ctx, h) ? this.verdict!.way : null;
     return v === 'no' || this.halted(ctx) ? 'no' : v ?? 'open';
   }
@@ -266,8 +311,9 @@ export class Answer {
    *  than that the player is the faster. */
   private limited(ctx: SimContext): boolean {
     const h = this.him, v = this.verdict;
-    if (!h || this.near(ctx, h)) return false;
-    if (this.beyond(h)) return true;
+    // (within his reach counts only as he knows it now: burning ground tells him nothing, and the player may be long gone)
+    if (!h || (ctx.time - h.time <= FIXED_DT * 1.5 && this.near(ctx, h))) return false;
+    if (this.beyond(ctx, h)) return true;
     if (v?.way === 'no' && (this.holds(ctx, h) || (this.openFor <= ANSWER.openMax && h.pos.y >= v.at.y - ANSWER.fallen))) return true;
     return this.halted(ctx) && !this.open(ctx, h);
   }
@@ -276,29 +322,31 @@ export class Answer {
     const self = this.host.self;
     return Math.abs(h.pos.y - self.pos.y) <= 1 && distXZ(h.pos, self.pos) <= slashReach() && ctx.physics.lineOfSight(chestOf(self), h.chest);
   }
-  /** Outside his box and beyond a cut from its edge: whatever the planners say, he may not go there. */
-  private beyond(h: Him): boolean {
-    const b = this.host.box, { x, z } = h.pos;
-    return b !== null && Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z)) > slashReach();
+  /** Outside his box and out of a cut's reach from inside it: whatever the planners say, he may not go there. */
+  private beyond(ctx: SimContext, h: Him): boolean {
+    return this.host.box !== null && !this.host.reaches(ctx, h.pos);
   }
   /** No headway for 2 s: but not when that was only said from here, nor while he waits his turn at a climb. */
   private halted(ctx: SimContext): boolean {
     return this.host.stuck() && !this.forced && ctx.time - this.waitsAt > 0.5;
   }
-  /** The player is on (or in the air over) ground of the red's own height, with a line to it he can walk, as far as canWalk looks. */
+  /** The player is on (or in the air over) ground the red has a line to that he can walk, as far as canWalk looks: it judges every
+   *  step and the height of the end, so a hillside is open and a cliff is not. Farther off, only at the red's own height. */
   private open(ctx: SimContext, h: Him): boolean {
     const phys = ctx.physics, me = this.host.self.pos, y = groundTopY(phys, h.pos.x, h.pos.z, h.pos.y + MOVE.stepHeight);
-    if (Math.abs(y - me.y) > ANSWER.fallen) return false;
     const k = (WALK_LINE.max - 0.1) / Math.max(distXZ(h.pos, me), 0.01);
     if (k >= 1) return canWalk(phys, me, { x: h.pos.x, y, z: h.pos.z });
+    if (Math.abs(y - me.y) > ANSWER.fallen) return false;
     const x = me.x + (h.pos.x - me.x) * k, z = me.z + (h.pos.z - me.z) * k;
-    return canWalk(phys, me, { x, y: groundTopY(phys, x, z, me.y + ANSWER.fallen), z });
+    return canWalk(phys, me, { x, y: groundTopY(phys, x, z, Math.max(me.y + ANSWER.fallen, phys.terrainHeight(x, z) + MOVE.stepHeight)), z });
   }
-  /** Is the verdict about the two spots they are on now? A jump on it is still on it; a jump down from it is not. His own counts
-   *  by its height alone: every step of a stair is another surface. */
+  /** Is the verdict about the two spots they are on now? A jump on it is still on it; a jump down from it is not, and
+   *  a way there says nothing about one who has climbed above it (higher than a jump, if he is in the air). His own counts by its
+   *  height alone: every step of a stair is another surface. */
   private holds(ctx: SimContext, h: Him): boolean {
     const v = this.verdict;
     if (!v || v.dyn !== ctx.physics.dynamicVersion() || h.pos.y < v.at.y - ANSWER.fallen) return false;
+    if (v.way !== 'no' && h.pos.y > v.at.y + (h.grounded ? ANSWER.fallen : PLAYER_JUMP)) return false;
     if (this.host.grounded() && Math.abs(this.host.self.pos.y - v.me.y) > ANSWER.fallen) return false;
     return (h.grounded ? dist3(h.pos, v.at) : distXZ(h.pos, v.at)) <= ANSWER.sameSpot;
   }
@@ -307,23 +355,43 @@ export class Answer {
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     if (!p) return this.forget();
     if (this.host.felt() || this.host.told(ctx.time)) this.mark(ctx, p);
-    const h = this.him, held = !!h && this.holds(ctx, h);
-    if (h && !held && !this.ask && (this.fresh || this.active) && h.grounded && this.host.grounded() && !this.beyond(h))
-      this.ask = { at: { ...h.pos }, me: { ...this.host.self.pos }, surf: this.host.surface(ctx), dyn: ctx.physics.dynamicVersion(), legs: null, route: true, ground: true, unsure: false, asker: newWayAsker(), steps: 0 };
-    // (in the air he cannot be asked about; one last seen there a second ago has landed somewhere)
+    const h = this.him, held = !!h && this.holds(ctx, h), standing = this.host.grounded();
+    if (held && standing) this.fresh = false; // (a hit lifts him off his feet: what it told him is asked when he is back on them)
+    if (h && h.stand && !held && !this.ask && (this.fresh || this.active) && standing && !this.beyond(ctx, h) && this.mayAsk(ctx)) {
+      this.fresh = false; // (and not before: what could not be asked yet stays to be asked)
+      this.ask = { at: { ...h.stand }, me: { ...this.host.self.pos }, surf: this.host.surface(ctx), dyn: ctx.physics.dynamicVersion(), legs: null, route: true, ground: true, unsure: false, asker: newWayAsker(), steps: 0 };
+    }
+    // (one last seen in the air a second ago has landed somewhere)
     if (!h || held) this.openFor = 0;
     else if (h.grounded || ctx.time - h.time > 1) this.openFor += ctx.dt;
-    if (this.host.grounded()) this.fresh = false; // (a hit lifts him off his feet: what it told him is asked when he is back on them)
     if (this.ask) this.inquire(ctx, this.ask);
     // (what he has lost stays counted until he has answered or the player is really within his reach: that there is a way clears nothing)
-    if (this.him && this.near(ctx, this.him)) this.lost = 0;
+    // (… really: at his own place, known from this very step; the red may stand where the player was a while ago)
+    if (h && h.live && h.time === ctx.time && this.near(ctx, h)) this.lost = 0;
     if (this.reach(ctx) === 'yes') {
       this.owed = false;
       if (this.active) this.leave();
     }
   }
-  /** One question a step: the ground under nav's route, stretch by stretch, and if that fails (the first 'none' ends it) or there
-   *  is no route, the way on foot from him to the player. */
+  /** May he ask a new question now? One a step for all reds of a simulation (its first step costs the most); who has waited longest
+   *  goes first. One under way goes on beside it. */
+  private mayAsk(ctx: SimContext): boolean {
+    const s = shareOf(ctx), now = ctx.time, gap = FIXED_DT * 1.5;
+    if (now - this.askAt > gap) this.askSince = now;
+    this.askAt = now;
+    s.askers.add(this);
+    for (const a of s.askers) {
+      if (now - a.askAt > gap) s.askers.delete(a); // (he no longer wants to)
+      else if (a.askSince < this.askSince) return false;
+    }
+    if (s.asked) return false;
+    s.asked = true;
+    s.askers.delete(this);
+    this.askAt = -Infinity;
+    return true;
+  }
+  /** Each step the question under way: the ground under nav's route, stretch by stretch, and if that fails (the first 'none' ends
+   *  it) or there is no route, the way on foot from him to the player. */
   private inquire(ctx: SimContext, q: Question): void {
     q.steps++;
     q.legs ??= this.plan(ctx, q);
@@ -346,7 +414,11 @@ export class Answer {
     this.openFor = 0;
     this.steps = q.steps;
     this.ask = null;
-    if (way === 'yes') this.unforce(); // (he kept off because there was no way: now there is one)
+    // (there is a way now: whoever set "no headway", it was about the old place)
+    if (way === 'yes' && this.active) {
+      this.forced = false;
+      this.host.unstick();
+    }
   }
   /** What has to be walked: the stretches of nav's route on the ground, else the whole way. null: nav has no query left this step. */
   private plan(ctx: SimContext, q: Question): Question['legs'] {
@@ -450,7 +522,8 @@ export class Answer {
         return false;
       }
       host.face(yawToward(me, h.pos));
-      if (s === 'looking') return !this.none; // (he stands for these few steps; one who found nothing before goes on as he was)
+      // (he stands for a short search; a longer one goes on beside what he does today, and so does that of one who found nothing before)
+      if (s === 'looking') return !this.none && now - this.search!.since <= ANSWER.stand;
       this.none = null;
       this.spot = s;
       (this.claimed = claims(ctx.physics)).set(this, s);
@@ -492,15 +565,15 @@ export class Answer {
   /** The search for a place, ANSWER.lines a step for all reds together. The nearest within a second's run that covers with a
    *  margin; else the nearest that covers at all. null: there is none. */
   private look(ctx: SimContext, h: Him): Vec3 | 'looking' | null {
-    if (!this.search) this.search = { k: 0, from: { ...this.host.self.pos }, spare: null };
+    const me = this.host.self.pos, s = (this.search ??= { k: 0, from: { ...me }, spare: null, since: ctx.time });
     if (!this.turn(ctx)) return 'looking';
-    const s = this.search, share = shareOf(ctx);
+    const share = shareOf(ctx), floor = this.host.grounded() ? me.y : groundTopY(ctx.physics, me.x, me.z, me.y);
     const away = distXZ(h.pos, s.from) > 0.01 ? yawToward(h.pos, s.from) : 0;
     for (; s.k < PLACES.length; s.k++) {
       if (share.spent >= ANSWER.lines) return 'looking';
       const c = PLACES[s.k];
       if (s.spare && c.r > ANSWER.run) break;
-      const g = this.place(ctx, s.from, away + c.a, c.r);
+      const g = this.place(ctx, s.from, floor, away + c.a, c.r);
       if (!g || !this.hidden(ctx, g, h) || !this.walks(ctx, g)) continue;
       if (this.margin(ctx, g, h)) {
         this.search = null;
@@ -509,18 +582,28 @@ export class Answer {
       }
       s.spare ??= g;
     }
+    // (noted some steps ago: another red may have taken it since, and the player may have moved)
+    if (s.spare && !(this.free(ctx, s.spare) && this.hidden(ctx, s.spare, h))) {
+      this.search = { k: 0, from: { ...me }, spare: null, since: s.since };
+      return 'looking';
+    }
     this.search = null;
     this.soughtAt = -Infinity;
     return s.spare;
   }
-  /** Footing for his body, on his own ground, that nobody else has taken. */
-  private place(ctx: SimContext, from: Vec3, yaw: number, r: number): Vec3 | null {
+  /** Has no other red taken it? */
+  private free(ctx: SimContext, g: Vec3): boolean {
+    for (const [a, s] of claims(ctx.physics)) if (a !== this && distXZ(s, g) < ANSWER.apart) return false;
+    return true;
+  }
+  /** Footing for his body, on his own ground (`floor`: how high he stands), that nobody else has taken. */
+  private place(ctx: SimContext, from: Vec3, floor: number, yaw: number, r: number): Vec3 | null {
     const phys = ctx.physics, x = from.x + Math.sin(yaw) * r, z = from.z + Math.cos(yaw) * r, box = this.host.box;
     if (box && (x < box.min.x || x > box.max.x || z < box.min.z || z > box.max.z)) return null;
     const g = r > 0 ? { x, y: groundTopY(phys, x, z, from.y + 3), z } : { ...from };
+    if (floor - g.y > TACTICS.defensiveMaxDrop) return null; // (he would never walk down there: it must not cost a walk)
     if (Math.abs(g.y - from.y) > 4 || this.bad.some((b) => distXZ(b, g) < 1)) return null;
-    for (const [a, s] of claims(phys)) if (a !== this && distXZ(s, g) < ANSWER.apart) return null;
-    if (hazardAt(phys, g, STEER.hazardMargin)) return null;
+    if (!this.free(ctx, g) || hazardAt(phys, g, STEER.hazardMargin)) return null;
     return phys.isFree(bodyBox({ pos: { x, y: g.y + MOVE.stepHeight + 0.05, z }, radius: R, height: H - MOVE.stepHeight - 0.05 })) ? g : null;
   }
   /** Can he simply run there: no edge or hazard on the straight line, no wall he cannot round, nobody standing on it? */
@@ -572,16 +655,17 @@ export class Answer {
     this.ask = null;
     this.fresh = false;
   }
-  /** Death, a stand-down, retired: nothing of it is left. */
+  /** Death, a stand-down, the player dead, retired: of the player and the way to him nothing is left. The count stays: it goes with
+   *  the wounds, and a survivor keeps those. */
   forget(): void {
     this.pause();
     this.him = this.verdict = null;
-    this.lost = this.openFor = 0;
-    this.shotAt = this.waitsAt = this.high.y = this.high.time = -Infinity;
+    this.openFor = 0;
+    this.shotAt = this.waitsAt = this.high.y = this.high.time = this.stood.y = this.stood.time = -Infinity;
   }
   /** For the tests and the measurement. */
   state(): { active: boolean; way: Way | null; asking: boolean; lost: number; spot: Vec3 | null } {
-    return { active: this.active, way: this.verdict?.way ?? null, asking: this.ask !== null, lost: this.lost, spot: this.spot };
+    return { active: this.active, way: this.verdict?.way ?? null, asking: this.ask !== null, lost: this.count(), spot: this.spot };
   }
 }
 
@@ -606,12 +690,13 @@ function setOut(ctx: SimContext, p: Actor, at: Vec3): Vec3 | null {
   return null;
 }
 /** Does nothing stand between two spots, on the straight line, but solids his steering jumps (up to JUMP_CLEARANCE) and drops it
- *  takes (STEER.maxDrop, in safeFooting)? Bounded, no search, as canWalk; not "he gets there", only "a 'none' proves nothing". */
+ *  takes (STEER.maxDrop, in safeFooting)? Bounded, no search, as canWalk (of a longer line the first WALK_LINE.max metres); not "he
+ *  gets there", only "a 'none' proves nothing". */
 function jumpsOver(phys: PhysicsWorld, from: Vec3, to: Vec3): boolean {
-  const len = distXZ(from, to), n = Math.max(1, Math.ceil(len / WALK_LINE.step)), at = { ...from };
-  if (len > WALK_LINE.max) return false;
+  const whole = distXZ(from, to), far = whole > WALK_LINE.max, len = far ? WALK_LINE.max : whole;
+  const n = Math.max(1, Math.ceil(len / WALK_LINE.step)), k = far ? len / whole : 1, at = { ...from };
   for (let i = 1; i <= n; i++) {
-    const x = from.x + ((to.x - from.x) * i) / n, z = from.z + ((to.z - from.z) * i) / n;
+    const x = from.x + ((to.x - from.x) * k * i) / n, z = from.z + ((to.z - from.z) * k * i) / n;
     if (!safeFooting(phys, at, x, z)) return false;
     const g = groundTop(phys, x, z, at.y + JUMP_CLEARANCE), rise = g.y - at.y;
     // (terrain is never jumped: a step of it, or a bank too steep to walk, is a wall; nor is a tree stump)
@@ -621,5 +706,5 @@ function jumpsOver(phys: PhysicsWorld, from: Vec3, to: Vec3): boolean {
     at.y = g.y;
     at.z = z;
   }
-  return Math.abs(at.y - to.y) <= MOVE.stepHeight + 0.05;
+  return far || Math.abs(at.y - to.y) <= MOVE.stepHeight + 0.05; // (nobody has looked at the end of a longer one)
 }
