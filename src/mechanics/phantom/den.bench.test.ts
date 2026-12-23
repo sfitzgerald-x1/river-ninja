@@ -23,6 +23,9 @@ import { stretchPlayerV2, unknown, VERSION } from './stretchPlayersV2.testkit';
 const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const FIGHTS = Number(env.DEN_N ?? 20), LIMIT = 180, HEARTS = 5, SHURIKENS = 3, NEAR = 28;
+const SEEDS = env.DEN_SEEDS ? env.DEN_SEEDS.split(',').map(Number) : Array.from({ length: FIGHTS }, (_, k) => k + 1);
+const TRACE = env.DEN_TRACE === '1';
+const PLAYERS_RUN = TRACE ? (['decent'] as const) : (['decent', 'ordinary'] as const);
 const START = [46, 229] as const, INTO = [57, 244] as const;
 const THREE = [DEN_FIGHT.ronin.id, DEN_FIGHT.sorcerer.id, DEN_FIGHT.berserker.id];
 const NAME: Record<number, string> = { [DEN_FIGHT.ronin.id]: 'ronin', [DEN_FIGHT.sorcerer.id]: 'sorcerer', [DEN_FIGHT.berserker.id]: 'berserker' };
@@ -53,7 +56,8 @@ function one(base: Level, who: 'decent' | 'ordinary', seed: number): Fight {
   player.grantAbility('berserk');
   components.spawnEnemies(sim, L);
   prepareNav(sim.physics);
-  const denState = () => battles.list().find((b) => b.groupId === DEN_FIGHT.group)?.state;
+  const denView = () => battles.list().find((b) => b.groupId === DEN_FIGHT.group);
+  const denState = () => denView()?.state;
   if (!denState()) throw new Error(`no battle for group ${DEN_FIGHT.group} on this level`);
   player.health.max = player.health.hp = HEARTS;
   if (player.maxHp() !== HEARTS || player.hud().shuriken !== SHURIKENS) throw new Error(`starts with ${player.maxHp()} hearts and ${player.hud().shuriken} shurikens`);
@@ -68,9 +72,24 @@ function one(base: Level, who: 'decent' | 'ordinary', seed: number): Fight {
   const o: Fight = { player: who, seed, end: 'no end', secs: 0, fightSecs: 0, left: 0, lost: 0, killer: null, by: {}, unwarned: [], twoTellSteps: 0, twoTellLongest: 0, closePairs: [], outsiders: [], resets: 0, healed: 0 };
   let events: BenchEvent[] = [], hp = HEARTS, struck = 0, fightAt: number | null = null, wasFighting = false, twoRun = 0;
   let lastHit: { at: number; by: number } | null = null;
+  let lastDodgeAt = -Infinity, lastReturnAt = -Infinity, lastReturnReason = '';
+  let prevOut = 0;
+  interface Stay { from: number; to: number; secs: number; pos: [number, number]; edge: string; cause: string; anim: string; outEnd: number }
+  const stays: Stay[] = [];
+  let curStay: Stay | null = null;
+  const edgeOf = (px: number, pz: number) => {
+    const [cx, cz] = DEN_FIGHT.circle.at;
+    if (px < DEN_FIGHT.ground.west) return `west edge (x=${px.toFixed(1)}<${DEN_FIGHT.ground.west})`;
+    const dx = px - cx, dz = pz - cz, r = Math.hypot(dx, dz);
+    const dir = Math.abs(dz) > Math.abs(dx) ? (dz > 0 ? 'north' : 'south') : (dx > 0 ? 'east' : 'west');
+    return `${dir} rim (r=${r.toFixed(1)}m)`;
+  };
+  const closeStay = () => { if (curStay) { stays.push({ ...curStay, secs: +(curStay.to - curStay.from + FIXED_DT).toFixed(2) }); curStay = null; } };
   const warnedAt = new Map<number, number>();
   const outSet = new Set<string>();
   sim.events.onAny((type, p) => events.push({ type: type as never, p: p as unknown as Record<string, unknown>, time: sim.time }));
+  sim.events.on('dodge', (e: B) => { if (e.id === player.id) lastDodgeAt = sim.time; });
+  sim.events.on('playerReturned', (e: B) => { lastReturnAt = sim.time; lastReturnReason = String(e.reason ?? 'return'); });
   sim.events.on('enemyTelegraph', (e) => {
     if (e.duration <= 0) return;
     warnedAt.set(e.enemyId, sim.time);
@@ -99,7 +118,16 @@ function one(base: Level, who: 'decent' | 'ordinary', seed: number): Fight {
     if (st === 'won') { o.end = 'won'; break; }
     if (!player.alive()) { o.end = 'died'; break; }
     if (st === 'fighting') { if (fightAt === null) fightAt = sim.time; wasFighting = true; }
-    else if (wasFighting && st === 'waiting') { o.resets++; wasFighting = false; }
+    else if (wasFighting && st === 'waiting') {
+      o.resets++; wasFighting = false;
+      closeStay();
+      if (TRACE) {
+        const longest = stays.length ? Math.max(...stays.map((s) => s.secs)) : 0;
+        console.log(`[den trace] seed ${seed} RESET #${o.resets} at ${sim.time.toFixed(2)} s: ${stays.length} stays, total ${stays.reduce((a, s) => a + s.secs, 0).toFixed(2)} s, longest ${longest.toFixed(2)} s`);
+        for (const [k, s] of stays.entries()) console.log(`[den trace]   stay ${k + 1}: ${s.from.toFixed(2)}-${s.to.toFixed(2)} s (${s.secs.toFixed(2)} s, out=${s.outEnd.toFixed(2)} s) at (${s.pos[0]}, ${s.pos[1]}) ${s.edge} | cause=${s.cause} (anim=${s.anim})`);
+      }
+      stays.length = 0; prevOut = 0;
+    }
     const all = allNow();
     const foes = all.filter((a) => a.hp() > 0 && (a as B).awareness?.() !== 'unaware' && Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z) < NEAR);
     let input: InputState | null = foes.length && st === 'fighting' ? him.decide(senseFor(sim, player, foes, events)) : null;
@@ -114,6 +142,15 @@ function one(base: Level, who: 'decent' | 'ordinary', seed: number): Fight {
     sent.aspect = 16 / 9;
     sim.step(sent, FIXED_DT);
     battles.step(sim.context(sent, FIXED_DT));
+    const curOut = denView()?.outside ?? 0;
+    if (curOut > prevOut + 1e-9) {
+      if (!curStay) {
+        const anim = String(player.view().anim);
+        const cause = sim.time - lastReturnAt <= 0.35 ? `water(${lastReturnReason})` : lastHit && sim.time - lastHit.at <= 0.55 ? `blow(${NAME[lastHit.by] ?? lastHit.by})` : sim.time - lastDodgeAt <= 0.55 || anim === 'dodge' || anim === 'airDash' ? 'roll' : 'step';
+        curStay = { from: sim.time, to: sim.time, secs: FIXED_DT, pos: [+player.pos.x.toFixed(1), +player.pos.z.toFixed(1)], edge: edgeOf(player.pos.x, player.pos.z), cause, anim, outEnd: curOut };
+      } else { curStay.to = sim.time; curStay.outEnd = curOut; }
+    } else if (curStay) closeStay();
+    prevOut = curOut;
     const liveThree = allNow().filter((a) => THREE.includes(a.id) && a.hp() > 0);
     if (liveThree.filter((a) => a.view().telegraph !== undefined).length > 1) { o.twoTellSteps++; twoRun++; o.twoTellLongest = Math.max(o.twoTellLongest, +(twoRun * FIXED_DT).toFixed(2)); }
     else twoRun = 0;
@@ -137,9 +174,9 @@ it.runIf(env.DEN_BENCH === '1')('the maple den, fought by both frozen players', 
   rules.regenByWaiting = false;
   const L = buildJourney(1);
   say(`base ${env.DEN_BASE ?? 'dd7098d8'} | ${VERSION} | seed 1, full level + HeartBattles + prepareNav | start (${START.join(', ')}) | ${HEARTS} hearts, ${SHURIKENS} shurikens, Berserk | hearts by waiting: off | ${FIGHTS} fights each | BAR: ordinary >= 10 of 20`);
-  for (const who of ['decent', 'ordinary'] as const) {
+  for (const who of PLAYERS_RUN) {
     const all: Fight[] = [];
-    for (let seed = 1; seed <= FIGHTS; seed++) { const f = one(L, who, seed); all.push(f); console.log(`[den fight] ${JSON.stringify(f)}`); }
+    for (const seed of SEEDS) { const f = one(L, who, seed); all.push(f); console.log(`[den fight] ${JSON.stringify(f)}`); }
     const won = all.filter((f) => f.end === 'won'), kinds = [...new Set(all.flatMap((f) => Object.keys(f.by)))].sort();
     const unw = all.reduce((a, f) => a + f.unwarned.length, 0);
     const twoFights = all.filter((f) => f.twoTellSteps > 0).length, maxTwo = Math.max(...all.map((f) => f.twoTellLongest));
