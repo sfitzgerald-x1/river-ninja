@@ -4,10 +4,14 @@
 // The rules are those of `courtFloor` there (slopes, steps, one jump, the hop over the empty strip beside a block), with two
 // differences: every place starts an area of its own, at any height, and a `climbable` solid joins the ground at the foot of
 // its faces with its top. IT IS SYMMETRIC: a mere drop joins nothing, so whoever can get there can get back.
-import type { Solid } from './contract';
+//
+// THE SEARCH IS SLOW (≈ 0.5 s for the palace), so the file of a prebuilt level carries its result (`pack`, `WALKS_OF`), and
+// `WalkAreas.of` takes it from there. What comes out of the file answers exactly as the search would.
+import type { Level, Solid } from './contract';
 import { MAX_WALK_SLOPE_DEG } from './contract';
 import type { Box3, Vec3 } from './math';
 import type { PhysicsWorld } from './physics';
+import type { Heightfield } from './terrain';
 
 /** m: the grid. Larger is faster and coarser; not under HALF, or more than one cell beside a block is empty and no hop spans it. */
 export const WALK_CELL = 0.3;
@@ -67,6 +71,29 @@ interface Grid {
   area: Int32Array;
 }
 
+/** A search as plain JSON data. */
+export interface PackedWalks {
+  /** What it was made for: the boxes searched, and the dynamic solids that stood there (the gates' bars). */
+  boxes: Box3[];
+  bars: Box3[];
+  /** `WalkAreas.count`. */
+  count: number;
+  /** Every height that is a solid's top, once. */
+  tops: number[];
+  /** Every different cell content, once: null = not searched; else its places as pairs of numbers, in the order the search made
+   *  them: the height (0 = the terrain's at the cell's centre, k = `tops[k - 1]`), and the area. */
+  cells: (number[] | null)[];
+  /** `runs`: pairs of numbers, an index into `cells` and how many cells in a row have that content, row after row. */
+  grids: { x0: number; z0: number; nx: number; nz: number; runs: number[] }[];
+}
+
+/** The search that came with a level's file. It lies beside the level, as `STRETCH_OF` does: a copy of the level has none. */
+export const WALKS_OF = new WeakMap<Level, PackedWalks>();
+
+/** The same boxes in the same order, to the last bit? */
+const sameBoxes = (a: readonly Box3[], b: readonly Box3[]): boolean =>
+  a.length === b.length && a.every((p, i) => (['x', 'y', 'z'] as const).every((k) => p.min[k] === b[i].min[k] && p.max[k] === b[i].max[k]));
+
 /** Overlapping boxes share a grid, so no cell is searched twice; far ones don't, so nothing is laid out between them. */
 function regions(boxes: readonly Box3[]): Region[] {
   const out: Region[] = [];
@@ -105,22 +132,102 @@ function over(s: Solid, x: number, z: number, m: number): boolean {
   return dx * dx + dz * dz < r * r;
 }
 
+/** The centre of a grid's cell `i` along one axis. (`unpack` works heights out from it again: one expression for both.) */
+const centre = (v0: number, i: number) => v0 + (i + 0.5) * WALK_CELL;
 /** The first and the last of `n` cells whose centres lie between two coordinates. */
 const firstCell = (v: number, v0: number) => Math.max(0, Math.ceil((v - v0) / WALK_CELL - 0.5));
 const lastCell = (v: number, v0: number, n: number) => Math.min(n - 1, Math.floor((v - v0) / WALK_CELL - 0.5));
 
 export class WalkAreas {
-  private readonly grids: Grid[] = [];
+  private grids: Grid[] = [];
   private areas = 0;
+  private land: Heightfield;
+  private boxes: readonly Box3[];
+  private bars: readonly Box3[];
 
   /** Searches the ground of `boxes` as the world stands now, its dynamic solids included. */
   constructor(ph: PhysicsWorld, boxes: readonly Box3[]) {
+    this.land = ph.terrain;
+    this.boxes = boxes;
+    this.bars = ph.dynamicSolids().map((s) => s.box);
     const w = ph.level.bounds; // (nobody walks round a wall outside the world)
     const inWorld = boxes.map((b): Box3 => ({
       min: { x: Math.max(b.min.x, w.min.x), y: b.min.y, z: Math.max(b.min.z, w.min.z) },
       max: { x: Math.min(b.max.x, w.max.x), y: b.max.y, z: Math.min(b.max.z, w.max.z) },
     }));
     for (const r of regions(inWorld.filter((b) => b.min.x < b.max.x && b.min.z < b.max.z))) this.grids.push(this.search(ph, r));
+  }
+
+  /** The ground of `boxes` as the world stands now: from the level's file if that was made for these very boxes and dynamic
+   *  solids, else searched. (Terrain and static solids are not compared: they must be as the file has them.) */
+  static of(ph: PhysicsWorld, boxes: readonly Box3[]): WalkAreas {
+    const known = WALKS_OF.get(ph.level);
+    if (known && sameBoxes(known.boxes, boxes) && sameBoxes(known.bars, ph.dynamicSolids().map((s) => s.box))) return WalkAreas.unpack(known, ph.terrain);
+    return new WalkAreas(ph, boxes);
+  }
+
+  /** The search as JSON data. */
+  pack(): PackedWalks {
+    const tops: number[] = [];
+    const topAt = new Map<number, number>();
+    const cells: (number[] | null)[] = [];
+    const cellAt = new Map<string, number>();
+    const grids = this.grids.map(({ x0, z0, nx, nz, on, start, y, area }) => {
+      const runs: number[] = [];
+      for (let c = 0; c < nx * nz; c++) {
+        let cell: number[] | null = null;
+        if (on[c]) {
+          cell = [];
+          const t = this.land.height(centre(x0, c % nx), centre(z0, Math.floor(c / nx)));
+          for (let k = start[c]; k < start[c + 1]; k++) {
+            let ref = y[k] === t ? 0 : topAt.get(y[k]);
+            if (ref === undefined) topAt.set(y[k], (ref = tops.push(y[k])));
+            cell.push(ref, area[k]);
+          }
+        }
+        const key = cell ? cell.join() : 'not searched';
+        let at = cellAt.get(key);
+        if (at === undefined) cellAt.set(key, (at = cells.push(cell) - 1));
+        if (runs.length && runs[runs.length - 2] === at) runs[runs.length - 1]++;
+        else runs.push(at, 1);
+      }
+      return { x0, z0, nx, nz, runs };
+    });
+    return { boxes: structuredClone([...this.boxes]), bars: structuredClone([...this.bars]), count: this.areas, tops, cells, grids };
+  }
+
+  /** `pack` undone. `terrain`: that of the level searched. The data is taken as sound (`parsePrebuilt` checks a file's). */
+  static unpack(data: PackedWalks, terrain: Heightfield): WalkAreas {
+    const w = Object.create(WalkAreas.prototype) as WalkAreas; // (the constructor would search)
+    w.land = terrain;
+    w.boxes = data.boxes;
+    w.bars = data.bars;
+    w.areas = data.count;
+    w.grids = data.grids.map(({ x0, z0, nx, nz, runs }): Grid => {
+      let n = 0;
+      for (let r = 0; r < runs.length; r += 2) n += ((data.cells[runs[r]]?.length ?? 0) / 2) * runs[r + 1];
+      const on = new Uint8Array(nx * nz);
+      const start = new Int32Array(nx * nz + 1);
+      const y = new Float64Array(n);
+      const area = new Int32Array(n);
+      let c = 0;
+      let k = 0;
+      for (let r = 0; r < runs.length; r += 2) {
+        const cell = data.cells[runs[r]];
+        for (const end = c + runs[r + 1]; c < end; c++) {
+          start[c] = k;
+          if (!cell) continue;
+          on[c] = 1;
+          for (let q = 0; q < cell.length; q += 2) {
+            y[k] = cell[q] ? data.tops[cell[q] - 1] : terrain.height(centre(x0, c % nx), centre(z0, Math.floor(c / nx)));
+            area[k++] = cell[q + 1];
+          }
+        }
+      }
+      start[c] = k;
+      return { x0, z0, nx, nz, on, start, y, area };
+    });
+    return w;
   }
 
   /** The highest area number (they start at 1; some are unused). */
@@ -172,8 +279,8 @@ export class WalkAreas {
     const nx = Math.max(1, Math.ceil((r.around.max.x - x0) / WALK_CELL));
     const nz = Math.max(1, Math.ceil((r.around.max.z - z0) / WALK_CELL));
     const cells = nx * nz;
-    const X = (i: number) => x0 + (i + 0.5) * WALK_CELL;
-    const Z = (j: number) => z0 + (j + 0.5) * WALK_CELL;
+    const X = (i: number) => centre(x0, i);
+    const Z = (j: number) => centre(z0, j);
 
     // each cell's height band: that of every box over it
     const on = new Uint8Array(cells);

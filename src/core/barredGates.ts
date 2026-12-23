@@ -936,7 +936,7 @@ export class BarredGates {
     this.grounds = courts.map((g) => round(g.def.court));
     const posts = this.gates.flatMap((g) => [...g.posts].filter(([id]) => g.ids.has(id)).map(([, p]) => round({ min: p, max: p })));
     this.sim.physics.setDynamicSolids(this.gates.flatMap((g) => g.solids));
-    const walks = new WalkAreas(this.sim.physics, [...this.grounds, ...posts]);
+    const walks = WalkAreas.of(this.sim.physics, [...this.grounds, ...posts]); // (a prebuilt level's file has it: no search)
     this.walks = walks;
     for (const g of courts) {
       const { min, max } = g.def.court;

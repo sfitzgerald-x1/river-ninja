@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from './contract';
 import { box3, Rng, type Box3, type Vec3 } from './math';
 import { PhysicsWorld } from './physics';
-import { terrainFromFn } from './terrain';
-import { WALK_CELL, WalkAreas } from './walkAreas';
+import { Heightfield, terrainFromFn } from './terrain';
+import { FLOOR_SLACK, WALK_CELL, WalkAreas, type PackedWalks } from './walkAreas';
 
 // flat ground at 0, searched over x, z −12..12
 const FIELD = box3(-12, -2, -12, 12, 12, 12);
@@ -72,6 +72,59 @@ describe('what was searched', () => {
     expect([at(-25, 0, 0), at(0, 40, 0), at(35, 0, 0), at(15, 0, 0), at(0, 0, 9)].map((p) => w.covers(p))).toEqual([true, true, true, false, false]);
     expect(w.at(at(15, 0, 0))).toEqual([]);
     expect(w.inside(box3(-28, -0.5, -4, 3, 0.5, 4))).toEqual(w.at(at(0, 0, 0)));
+  });
+});
+
+describe('packed', () => {
+  /** Rolling ground with a scarp at x ≈ −10; stairs, a block, a floor above the ground, a face to climb, and a bar. */
+  function hills(): PhysicsWorld {
+    const terrain = terrainFromFn(-60, -60, 2, 61, 61, (x, z) => 1.5 * Math.sin(x / 4) + 0.3 * Math.cos(z / 3) + (x < -9 ? 4 : 0));
+    const flight = Array.from({ length: 6 }, (_, i) => box3(-1, -3, i * 0.4, 1, 0.3 * (i + 1), (i + 1) * 0.4));
+    const boxes: Block[] = [...flight, box3(-1, -3, 2.4, 1, 1.8, 5), box3(4, -3, -9, 6, 2.7, -7), box3(-6, 4, -8, 1, 4.3, -2), [box3(3, -3, 4, 9, 7, 9), { climbable: true }]];
+    const solids = boxes.map((b, i): Solid => ({ id: i + 1, material: 'stone', ...(Array.isArray(b) ? { box: b[0], ...b[1] } : { box: b }) }));
+    const ph = new PhysicsWorld({ terrain, solids, zones: [], rivers: [], bounds: box3(-60, -20, -60, 60, 60, 60) } as unknown as Level);
+    ph.setDynamicSolids([{ id: 900, material: 'wood', box: box3(-8, -3, 4, -4, 3, 4.5), slideTop: true }]);
+    return ph;
+  }
+
+  it('answers as the searched one does, at every place found, between the cells, above, below and outside', () => {
+    const ph = hills();
+    // (the first two overlap, so their grid has corners that nobody searched; the third is far off)
+    const one = new WalkAreas(ph, [FIELD, box3(8, -4, 8, 18, 12, 18), box3(30, -4, -5, 40, 6, 5)]);
+    const data = JSON.parse(JSON.stringify(one.pack())) as PackedWalks;
+    const two = WalkAreas.unpack(data, new Heightfield(JSON.parse(JSON.stringify(ph.terrain.data)) as Level['terrain']));
+    expect(two.count).toBe(one.count);
+    expect(two['grids']).toEqual(one['grids']); // (every height bit for bit)
+    expect(two.pack()).toEqual(data);
+
+    const wrong: string[] = [];
+    let [places, stacked, empty, unsearched] = [0, 0, 0, 0];
+    const ask = (p: Vec3) => {
+      const b = box3(p.x - 0.7, p.y - 0.3, p.z - 0.7, p.x + 0.7, p.y + 0.3, p.z + 0.7);
+      const say = (w: WalkAreas) => JSON.stringify([w.at(p), w.covers(p), w.inside(b)]);
+      if (say(one) !== say(two)) wrong.push(`${JSON.stringify(p)}: ${say(one)}, unpacked ${say(two)}`);
+    };
+    expect(one['grids']).toHaveLength(2);
+    for (const g of one['grids'])
+      for (let c = 0; c < g.nx * g.nz; c++) {
+        const x = g.x0 + ((c % g.nx) + 0.5) * WALK_CELL;
+        const z = g.z0 + (Math.floor(c / g.nx) + 0.5) * WALK_CELL;
+        const ys = [...g.y.slice(g.start[c], g.start[c + 1])];
+        places += ys.length;
+        if (ys.length > 1) stacked++;
+        if (!g.on[c]) unsearched++;
+        else if (!ys.length) empty++;
+        for (const y of ys.length ? ys : [0])
+          for (const dy of [0, FLOOR_SLACK / 2, FLOOR_SLACK + 0.1, -FLOOR_SLACK - 0.1]) {
+            ask({ x, y: y + dy, z });
+            ask({ x: x + WALK_CELL / 2, y: y + dy, z: z + WALK_CELL / 2 });
+          }
+      }
+    for (const p of [at(-12.5, 0, 0), at(-40, 0, 0), at(24, 0, 0), at(35, 0, 5.4), at(0, 40, 0), at(0, -40, 0), at(16, 0, -5)]) ask(p);
+    expect(wrong).toEqual([]);
+    for (const b of [FIELD, box3(-60, -20, -60, 60, 60, 60), box3(50, 0, 50, 55, 5, 55)]) expect(two.inside(b)).toEqual(one.inside(b));
+    // (the world has what the row is about)
+    for (const n of [places, stacked, empty, unsearched]) expect(n).toBeGreaterThan(0);
   });
 });
 

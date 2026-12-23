@@ -5,20 +5,25 @@
 // JSON assets that download alongside the scripts; the game parses one (tens of ms) instead of building it.
 // Anything else (another seed, ?test, the dev server, a missing / bad asset, ?nocache) builds the level in place exactly
 // as before: the fallback is today's path, so the worst case is today's load time.
+import { BarredGates } from '../core/barredGates';
 import type { Level } from '../core/contract';
+import { Sim } from '../core/sim';
+import { WALKS_OF, type PackedWalks } from '../core/walkAreas';
 import { STRETCH_OF, type StretchRecord } from '../world/stretch';
 import { levelOf } from './runSave';
 
 /** Asset format version: bump when the wrapper changes. */
-export const PREBUILT_FORMAT = 2;
+export const PREBUILT_FORMAT = 3;
 
 /** The wrapper written by the build: a header of counts checked after parsing, the level, and its stretch record (null on a
  *  level the stretch did not touch). The record lives beside the level in a WeakMap (`STRETCH_OF`), so JSON of the level
- *  alone would drop it, and what maps old coordinates at run time (the crest pines) would read the level as unstretched. */
+ *  alone would drop it, and what maps old coordinates at run time (the crest pines) would read the level as unstretched.
+ *  `walks`: the ground its barred gates search at the load (`WALKS_OF`, beside the level too), null on a level without any. */
 export interface PrebuiltFile {
   format: number;
   counts: PrebuiltCounts;
   stretch: StretchRecord | null;
+  walks: PackedWalks | null;
   level: Level;
 }
 export interface PrebuiltCounts {
@@ -41,10 +46,20 @@ export function countsOf(level: Level): PrebuiltCounts {
   };
 }
 
-/** The file the build writes for `level` (the wrapper, as JSON). `level` must come from the same module graph as this
+/** The ground the level's barred gates search, found by the gates themselves as the game makes them, so that the boxes and the
+ *  bars are theirs. The level is only read. */
+function walksFor(level: Level): PackedWalks | null {
+  if (!level.barredGates?.length) return null;
+  const walks = new BarredGates(new Sim(level))['walks']; // (private: nobody in play needs it)
+  if (!walks) throw new Error('the barred gates searched no ground');
+  return walks.pack();
+}
+
+/** The file the build writes for `level` (the wrapper, as JSON). The ground is searched here (≈ 0.5 s on a level with barred
+ *  gates), so no caller can forget it. `level` must come from the same module graph as this
  *  file (`prebuiltBuild.ts`): another copy of `world/stretch` has its own `STRETCH_OF`, and its record is not found here. */
 export function prebuiltJson(level: Level): string {
-  const file: PrebuiltFile = { format: PREBUILT_FORMAT, counts: countsOf(level), stretch: STRETCH_OF.get(level) ?? null, level };
+  const file: PrebuiltFile = { format: PREBUILT_FORMAT, counts: countsOf(level), stretch: STRETCH_OF.get(level) ?? null, walks: walksFor(level), level };
   return JSON.stringify(file);
 }
 
@@ -61,6 +76,25 @@ const COUNT_KEYS: readonly (keyof PrebuiltCounts)[] = ['solids', 'decor', 'zones
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isVec = (v: unknown): boolean => !!v && typeof v === 'object' && isNum((v as { x: unknown }).x) && isNum((v as { y: unknown }).y) && isNum((v as { z: unknown }).z);
 const isBox = (v: unknown): boolean => !!v && typeof v === 'object' && isVec((v as { min: unknown }).min) && isVec((v as { max: unknown }).max);
+
+/** A whole number from `lo` to `hi`. */
+const isWhole = (v: unknown, lo: number, hi = Infinity): v is number => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
+/** Pairs of numbers, each pair sound. */
+const isPairs = (v: unknown, ok: (a: unknown, b: unknown) => boolean): boolean =>
+  Array.isArray(v) && v.length % 2 === 0 && v.every((_, i) => i % 2 === 1 || ok(v[i], v[i + 1]));
+/** The shape of a `PackedWalks`: every index points at something, and the runs fill their grid exactly. */
+function isWalks(v: unknown): boolean {
+  const w = v as PackedWalks | null | undefined;
+  if (!w || typeof w !== 'object' || !isWhole(w.count, 0)) return false;
+  for (const boxes of [w.boxes, w.bars]) if (!Array.isArray(boxes) || !boxes.every(isBox)) return false;
+  if (!Array.isArray(w.tops) || !w.tops.every(isNum) || !Array.isArray(w.cells) || !Array.isArray(w.grids)) return false;
+  if (!w.cells.every((c) => c === null || isPairs(c, (ref, area) => isWhole(ref, 0, w.tops.length) && isWhole(area, 1, w.count)))) return false;
+  return w.grids.every((g) => {
+    if (!g || !isNum(g.x0) || !isNum(g.z0) || !isWhole(g.nx, 1) || !isWhole(g.nz, 1)) return false;
+    let filled = 0;
+    return isPairs(g.runs, (cell, n) => isWhole(cell, 0, w.cells.length - 1) && isWhole(n, 1) && (filled += n) > 0) && filled === g.nx * g.nz;
+  });
+}
 
 /** Parse and check a prebuilt file; throws with a reason on anything unexpected. The check is structural: every count
  *  the build recorded must match, and the parts the game reads first (terrain, solids, zones, spawns, forts) must have
@@ -97,9 +131,12 @@ export function parsePrebuilt(text: string): Level {
   const sr = f.stretch;
   if (sr === undefined) throw new Error('no stretch record');
   if (sr !== null && (typeof sr !== 'object' || !isNum(sr.total) || !Array.isArray(sr.cuts) || !sr.cuts.length || !sr.cuts.every((c) => !!c && isNum(c.z) && isNum(c.dz)))) throw new Error('stretch record');
+  const walks = f.walks;
+  if (L.barredGates?.length ? !isWalks(walks) : walks !== null) throw new Error('walks record');
   const got = countsOf(L);
   for (const k of COUNT_KEYS) if (got[k] !== f.counts[k]) throw new Error(`${k}: ${got[k]} ≠ ${String(f.counts[k])}`);
   if (sr) STRETCH_OF.set(L, sr);
+  if (walks) WALKS_OF.set(L, walks);
   return L;
 }
 
