@@ -580,6 +580,7 @@
       "the audience hall before the lane > on foot, gates open: from the drill yard through the hall into the lane, and back, 20 of 20, without a jump",
       "the audience hall before the lane > with gate 5's bar down he gets neither to the stair nor into the lane, through the hall or past it; without the wall across the hall the stair is open, without the wall across the lane the lane",
       "the audience hall before the lane > for an enemy (`courtFloor`) the hall, the lane and the room before the stair are three floors with every bar down, and hall and lane are one with gate 5 lifted",
+      "the audience hall before the lane > the floor is level up to the hall's east wall, in both orders of the courts, and whoever creeps along it walks away from it; without the strip there (`HALL_EDGE`) it sinks and holds him",
       "the audience hall before the lane > seed 2: it is built there too, every piece once, gate 5 in the same door",
       "the audience hall before the lane > seed 3: it is built there too, every piece once, gate 5 in the same door"
     ],
