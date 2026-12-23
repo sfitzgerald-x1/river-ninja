@@ -374,11 +374,13 @@ export class InkWorldRenderer implements WorldRenderer {
     const arches=cobbleBridges(walls,level.rivers);
     for(const span of arches.spans) batch(span.anchor.box.min,f=>f.litter(span.draw(),true));
     const pondPart=pondBridge(level);
+    let garden=false;
     const rampart = kingWall(walls, terrain);
     if (rampart) this.root.add(rampart.mesh);
     for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
       // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
       if(s.tag==='torii-top') continue;
+      if(s.tag?.startsWith('garden-tree-')) { garden=true; continue; }
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
       if(arches.parts.has(s)) continue;
       if(pondPart?.(s)) {
@@ -670,6 +672,10 @@ export class InkWorldRenderer implements WorldRenderer {
     scene.add(this.root);
     const grove = this.grove;
     if(this.snowBanks) this.ready=Promise.all([this.ready,this.snowBanks.ready]).then(()=>{});
+    // Garden-only geometry: no chunk request on the original court or on the public level.
+    if(garden && formMaterial) this.ready=Promise.all([this.ready,import('./gardenPlants')]).then(([,art])=>{
+      if(this.grove===grove) art.plantCourt(level,terrain,formMaterial,this.sight,this.root,this.rubble,seasons);
+    });
     const sealed = this.sealed = new SealedRooms(level, this.gates);
     // Also after a failed load: the fallback forest is final then. Once
     // disposed the rooms are gone and a late call lists nothing.
