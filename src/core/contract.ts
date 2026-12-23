@@ -441,7 +441,8 @@ export interface EnemySpawn {
    *  inside), by ANY motion: walking, a lunge, a push or a knockback stops at its edge as at a wall, and never inside a
    *  solid. To keep his whole body out of a place, draw the box smaller by his radius. He fights a player inside it, or
    *  within his reach from inside it (his blade may pass the edge), and does not follow him out. `pos` must lie inside
-   *  with room for his body; validation rejects it otherwise. Read by 'blade' and 'heavy'; other classes ignore it.
+   *  with room for his body; validation rejects it otherwise. Read by 'blade' and 'heavy', and by 'archer' for the ways she
+   *  chooses herself only (a push, a blow or a knockback may carry her out; she walks back). Other classes ignore it.
    *  Absent = today's rules exactly. */
   guardBox?: Box3;
   /** LETS GO of a player who runs away (ordinary bandits and the bandit lieutenant read it; the Mechanics Lead's rule): once he has been more than `post` m
@@ -462,6 +463,14 @@ export interface EnemySpawn {
    *  hold back. When the others have let the player go, those holding back go home with them, and the next alarm chooses
    *  afresh. Unaware, every member is an ordinary guard. Absent = today's rules exactly. */
   reserve?: { hold: number; joinAfter: number };
+  /** CALLED BY A GATE ('blade' only; other classes ignore it). The first step on which the player's feet are inside one of `gates` while he is
+   *  neither sneaking nor in Phase calls every living member of the group to that spot, as a mate's shout does, with the usual sign on them.
+   *  They run there before they begin to search. Each can be called again once he is back at
+   *  his post and calm, and after a death; not while one of them has the player in sight. Until then they are ordinary, visible guards. Every spawn
+   *  of the group carries the same field. A Phase step across a gate is going through it, in the state in which he began it
+   *  (sneaking: unnoticed; upright: not). Ignored on a spawn with `ambush`,
+   *  `guardBox` or `reserve`: those say where he stays. Absent = today's rules exactly. */
+  alarm?: { gates: Box3[] };
   /** Lies in wait hidden in cover, passive (blind to sight, ordinary noise and its group's shouts) until its group springs.
    *  - Trigger: the player's feet within `radius` m of the road point `at`, measured horizontally (XZ) and only when the
    *    player stands within 3 m vertically of `at` (so a route above or below does not spring it); or any ambusher of the
@@ -1922,6 +1931,10 @@ export interface GameEvents {
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
   /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
   awareness: { enemyId: number; pos: Vec3; level: Awareness; reason?: 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss' };
+  /** A gate has called its guards (EnemySpawn.alarm): once per alarm, on the step they are called. `gate`: the middle of the box he crossed;
+   *  `from`: the middle of the group that is called, where it was. Never when he goes through in stealth, nor while one of
+   *  them is after him with him in sight. */
+  gateAlarm: { groupId: number; gate: Vec3; from: Vec3 };
   enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap' | 'rush' | 'fire'; duration: number };
   bossEngaged: { enemyId: number; fortId: number; name: string; /** which boss (absent: legacy shogun) */ boss?: BossId };
   bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
