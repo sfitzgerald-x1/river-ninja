@@ -195,6 +195,7 @@ describe('cornered', () => {
       const cut = Array.from({ length: N }, (_, k) => answer(380 + k, d, 0.3, ['forward'], 'attack'));
       const n = (l: string[], what: string) => l.filter((x) => x === what).length;
       rows.push({ d, missed: n(side, 'missed'), of: N });
+      // (a roll straight away from 4 and 6 m is hit: that is today's roll, whose cure is a change of its own, not this rule's doing)
       const say = (l: string[]) => `missed ${n(l, 'missed')}, hit ${n(l, 'hit')}, no arrow ${n(l, 'none')}`;
       console.log(`[cornered] 3. at ${d} m: a roll sideways: ${say(side)} | a roll away: ${say(back)} | he cuts her 0.3 s into the draw: ${say(cut)}`);
     }
@@ -272,7 +273,7 @@ describe('the guard box', () => {
   const POST = at(7.5, 0, 40);
 
   it('6. the lure, without a blow: he keeps 2 to 6 m from her for 60 s, from ten sides: she never leaves it, and she fights', T, () => {
-    const rows: { k: number; out: number; gap: number }[] = [];
+    const rows: { k: number; out: number; gap: number; least: number }[] = [];
     for (let k = 0; k < 10; k++) {
       const yaw = ((k + 0.3) / 10) * 2 * PI;
       const s = { x: Math.sin(yaw), z: Math.cos(yaw) };
@@ -309,12 +310,40 @@ describe('the guard box', () => {
         far = Math.max(far, d);
         heal(w);
       });
-      rows.push({ k, out, gap: longest });
+      rows.push({ k, out, gap: longestClock, least: Math.min(...warnings(w, id)) });
       console.log(`[cornered] 6. side ${Math.round((yaw * 180) / PI)}°: at most ${out.toFixed(4)} m outside; draws and jabs ${moves}; he in her sight ${seen.toFixed(1)} s; longest gap ${longest.toFixed(1)} s in her sight, ${longestClock.toFixed(1)} s by the clock; he was ${near.toFixed(1)} to ${far.toFixed(1)} m from her`);
     }
     for (const q of rows) {
       expect(q.out, `side ${q.k}: inside the box`).toBeLessThanOrEqual(1e-3);
-      expect(q.gap, `side ${q.k}: she fights`).toBeLessThanOrEqual(12);
+      expect.soft(q.gap, `side ${q.k}: by the clock, chased without a blow, she fights`).toBeLessThanOrEqual(5);
+      expect.soft(q.least, `side ${q.k}: the whole warning`).toBeGreaterThanOrEqual(ARCHER.drawTelegraph - 1e-6);
+    }
+  });
+
+  it('6b. (printed, for the lead) the same chase with NO box: how long she goes without beginning an attack', T, () => {
+    for (let k = 0; k < 10; k++) {
+      const yaw = ((k + 0.3) / 10) * 2 * PI;
+      const s = { x: Math.sin(yaw), z: Math.cos(yaw) };
+      const id = 650 + k;
+      const w = arena([archerSpawn(id, at(-s.x * -30, 0, -s.z * -30), yaw)], at(s.x * 35, 0, s.z * 35), { level: flatLevel() });
+      const a = w.archers[0];
+      w.run(0.1);
+      w.alertAll();
+      let clock = 0;
+      let longest = 0;
+      let moves = 0;
+      let within = 0;
+      let steps = 0;
+      w.run(60, follow(w, s, (t) => 4 + 2 * Math.sin(t * 0.7 + k)), () => {
+        const n = w.events('enemyTelegraph', (p) => p.enemyId === id).length;
+        clock = n > moves ? 0 : clock + FIXED_DT;
+        moves = n;
+        longest = Math.max(longest, clock);
+        steps++;
+        if (distXZ(a.pos, w.player.pos) < ARCHER.retreatWithin) within++;
+        heal(w);
+      });
+      console.log(`[cornered] 6b. no box, side ${Math.round((yaw * 180) / PI)}°: ${moves} draws and jabs in 60 s, longest without one ${longest.toFixed(1)} s by the clock; he within 7 m of her for ${Math.round((100 * within) / steps)} % of the time; she ends at (${a.pos.x.toFixed(0)}, ${a.pos.z.toFixed(0)}) of a level of 80 m each way`);
     }
   });
 

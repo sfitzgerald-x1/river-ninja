@@ -336,6 +336,8 @@ export const ARCHER_AI = {
   fleeBearingsDeg: [0, 30, -30, 60, -60, 90, -90, 120, -120] as readonly number[],
   fleeHysteresis: 3, // m beyond retreatWithin before a retreat ends
   cornerMin: 1, // m: less retreat than this in every direction away = cornered
+  huntedAfter: 3, // s of running from him inside her guardBox, he within retreatWithin: she counts as cornered (the lead)
+  huntedFor: 1.5, // s she then stands for it, if no attack comes of it
   surfaceDy: 1.0, // m: the player is "on its surface" within this height of its feet
   // --- the cornered jab ---
   jabRadius: 1.9,
@@ -625,6 +627,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private perched = false;
   /** Measurement hook (tests only): replaces the lead rule — (perceived chest, perceived velocity, flight s) → aim point. */
   leadOverride: ((chest: Vec3, vel: Vec3, flight: number) => Vec3) | null = null;
+  /** GUARD BOX: s she has been running from him (combat): along her box's edge there is always another metre. */
+  private fledFor = 0;
   /** Tests only: false = cornered with him beyond her jab she does nothing (as before the rule). */
   corneredShoots = true;
   /** Shots loosed (tests). */
@@ -1917,12 +1921,18 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         if (!plan.to || plan.reach < ARCHER_AI.cornerMin) this.retreatTo = null;
       }
       this.fleeing = true;
-      if (!this.retreatTo) {
+      // HUNTED (the lead): the box made her an archer who runs to and fro along its edge and never fights. So after huntedAfter s of it, he still
+      // near, she is cornered: she turns and draws, or jabs; then she may run again (or if nothing came of it for huntedFor s: a zone, an ally)
+      this.fledFor = this.guardBox !== null ? this.fledFor + dt : 0;
+      if (this.fledFor >= ARCHER_AI.huntedAfter + ARCHER_AI.huntedFor) this.fledFor = 0;
+      const hunted = this.corneredShoots && this.fledFor >= ARCHER_AI.huntedAfter && d < ARCHER.retreatWithin;
+      if (!this.retreatTo || hunted) {
         this.role = 'cornered';
         this.wantYaw = yawToward(this.pos, P);
         if (d <= ARCHER.jabRange + 0.2 && Math.abs(dy) < 1.2) {
           if (this.seen) this.tryJab(ctx);
         } else if (this.corneredShoots) this.drawOrBid(ctx, P);
+        if (this.shot !== 'none') this.fledFor = 0;
         return;
       }
       this.role = 'retreat';
@@ -1932,6 +1942,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
     if (this.fleeing) {
       this.fleeing = false;
+      this.fledFor = 0;
       this.retreatTo = null;
       this.nextPlan = 0;
     }

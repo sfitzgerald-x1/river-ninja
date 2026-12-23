@@ -6,6 +6,7 @@ import { distXZ, type Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { SUMMER_WOOD, summerSwitches } from '../../world/journey/summerWood';
 import { yawToward } from '../shared/targeting';
+import { ARCHER } from '../shared/tuning';
 import { arena } from './testkit';
 
 describe('archer 2051 on her own ground', () => {
@@ -20,7 +21,7 @@ describe('archer 2051 on her own ground', () => {
     const spawn: EnemySpawn = L.spawns.enemies.find((e) => e.id === 2051)!;
     const box = spawn.guardBox!;
     expect(box, 'she has her box').toBeDefined();
-    const rows: { k: number; out: number; longest: number; attacks: number }[] = [];
+    const rows: { k: number; out: number; longest: number; attacks: number; least: number }[] = [];
     for (let k = 0; k < 10; k++) {
       const yaw = ((k + 0.3) / 10) * 2 * Math.PI;
       const s = { x: Math.sin(yaw), z: Math.cos(yaw) };
@@ -51,12 +52,16 @@ describe('archer 2051 on her own ground', () => {
         near = Math.min(near, d);
         (w.player as unknown as { health: { heal(n: number): void } }).health.heal(9);
       });
-      rows.push({ k, out, longest, attacks: seen });
+      // (every arrow's warning: its release less the last draw begun before it)
+      const begun = w.events('enemyTelegraph', (p) => p.enemyId === a.id && p.kind === 'shoot').map((e) => e.time);
+      const least = Math.min(...w.releases(a.id).map((e) => e.time - Math.max(...begun.filter((t) => t <= e.time))));
+      rows.push({ k, out, longest, attacks: seen, least });
       console.log(`[cornered-summer] side ${Math.round((yaw * 180) / Math.PI)}°: at most ${out.toFixed(3)} m out of her box; ${seen} draws and jabs in 60 s, longest without one ${longest.toFixed(1)} s; he ${near.toFixed(1)} to ${far.toFixed(1)} m from her; she ends at (${a.pos.x.toFixed(1)}, ${a.pos.z.toFixed(1)})`);
     }
     for (const r of rows) {
       expect.soft(r.out, `side ${r.k}: in her box`).toBeLessThanOrEqual(1e-3);
-      expect.soft(r.longest, `side ${r.k}: she fights`).toBeLessThanOrEqual(12);
+      expect.soft(r.longest, `side ${r.k}: she fights`).toBeLessThanOrEqual(5);
+      expect.soft(r.least, `side ${r.k}: the whole warning`).toBeGreaterThanOrEqual(ARCHER.drawTelegraph - 1e-6);
     }
   });
 });
