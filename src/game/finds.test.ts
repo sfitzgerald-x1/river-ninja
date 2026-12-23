@@ -283,6 +283,34 @@ describe('it is his for the rest of the run', () => {
     expect(JSON.parse(p.disk()!)).toMatchObject({ finds: [1, 2, 3, 4], startShurikens: 3 });
   });
 
+  it('the valleys bring the four in any order: whoever began with 5 ends at 7, never above; with 3 he gets there with the last (the captain)', () => {
+    const orders = (left: number[]): number[][] => (left.length ? left.flatMap((id) => orders(left.filter((o) => o !== id)).map((rest) => [id, ...rest])) : [[]]);
+    for (const [start, hands] of [[5, [5, 6, 7, 7, 7]], [3, [3, 4, 5, 6, 7]], [undefined, [5, 6, 7, 7, 7]]] as const)
+      for (const order of orders([1, 2, 3, 4])) {
+        // (each valley a new map: the run is saved on the one before and loaded on this one, which hides one more)
+        const seen: number[] = [Finds.of({}, { startShurikens: start }, 1).max];
+        for (let n = 1; n <= 4; n++) {
+          const id = order[n - 1], on = Finds.of(makeLevel([find(id, PLACES[id])]), { startShurikens: start, finds: order.slice(0, n - 1) }, n);
+          on.step(stand(PLACES[id]), FREE, quiet);
+          seen.push(on.max);
+        }
+        expect(seen, `began with ${start ?? 'an old save'}, in the order ${order}`).toEqual(hands);
+      }
+  });
+
+  it('the day a new run begins with fewer, one that goes on keeps what it has; an old save too (the captain)', () => {
+    const began = page();
+    began.go(PLACES[2]);
+    const has = began.hand(), disk = began.disk(), today = COMBAT as { shurikenMax: number }, was = today.shurikenMax;
+    try {
+      today.shurikenMax = 3;
+      expect([has, page(disk).hand()]).toEqual([[was + 1, was + 1], [was + 1, was + 1]]);
+      expect([page(save()).hand(), page(save({ finds: [1] })).hand()], 'an old save').toEqual([[OLD_RUN_SHURIKENS, OLD_RUN_SHURIKENS], [OLD_RUN_SHURIKENS + 1, OLD_RUN_SHURIKENS + 1]]);
+    } finally {
+      today.shurikenMax = was;
+    }
+  });
+
   it('a new run: no finds, everything in its place, and it writes down what it began with', () => {
     page(save({ finds: [1, 2, 3, 4], startShurikens: 3 }));
     const p = page();
@@ -362,14 +390,15 @@ describe('the level check', () => {
 });
 
 describe('the pause menu\u2019s count', () => {
-  it('what he has found of the finished journey\u2019s, also where the level does not hold them all yet; nothing where it hides none', () => {
+  it('what he has found of those this map hides; nothing where it hides none', () => {
     const f = Finds.of(makeLevel([find(1, PLACES[1]), find(2, PLACES[2])]), null, 2);
     const before = f.secrets();
-    expect(before).toEqual([{ kind: 'shuriken', found: 0, total: 4 }]);
+    expect(before).toEqual([{ kind: 'shuriken', found: 0, total: 2 }]);
     f.step(stand(HOME), FREE, quiet);
     expect(f.secrets()).toBe(before);
     f.step(stand(PLACES[1]), FREE, quiet);
-    expect(f.secrets()).toEqual([{ kind: 'shuriken', found: 1, total: 4 }]);
+    expect(f.secrets()).toEqual([{ kind: 'shuriken', found: 1, total: 2 }]);
+    expect(Finds.of(makeLevel([find(1, PLACES[1])]), null, 1).secrets(), 'the first valley with one').toEqual([{ kind: 'shuriken', found: 0, total: 1 }]);
     expect(Finds.of(makeLevel([]), null, 0).secrets()).toEqual([]);
   });
 
@@ -386,9 +415,9 @@ describe('the pause menu\u2019s count', () => {
     expect(Finds.of(makeLevel([]), null, 0).secrets(2)).toEqual([row('wellspring', 2)]);
   });
 
-  it('kept by the save, also for one this map no longer has; an old run counts its finds and not its shurikens; never more than the total', () => {
+  it('kept by the save; one from another map is not counted as one of this map\u2019s; an old run counts its finds and not its shurikens', () => {
     const count = (taken: number[]) => Finds.of(makeLevel(), { finds: taken }, 4).secrets()[0].found; // (no `startShurikens`: an old run)
-    expect([count([]), count([2]), count([2, 99]), count([1, 2, 3, 4, 99])]).toEqual([0, 1, 2, 4]);
+    expect([count([]), count([2]), count([2, 99]), count([1, 2, 3, 4, 99])]).toEqual([0, 1, 1, 4]);
   });
 
   it('all four taken: 4 of 4, and still after a reload; a level that hides none has no row, also with finds in the save', () => {
