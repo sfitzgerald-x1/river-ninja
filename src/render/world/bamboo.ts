@@ -15,6 +15,12 @@ function flexAt(y: number) {
 }
 const jointFlex = flexAt(joint);
 
+// Centre of the bent shaft at the height of a sightline, in tip displacements.
+export function caneFlex(height:number, aboveSoil:number) {
+  const scale=T.MathUtils.clamp((height-.6)/.85,6,12)/8;
+  return flexAt(Math.max(0,aboveSoil)/scale);
+}
+
 // On the unwalkable slope, use the same curve and tangent as the live
 // spring, but bake the downhill lean once instead of polling actors.
 export function leanCane(stem:Stem, crown:T.Matrix4, x:number, z:number) {

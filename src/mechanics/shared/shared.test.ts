@@ -548,7 +548,7 @@ describe('targeting', () => {
     const p = new StubPlayer({ spawn: AT(-15, 0) });
     const centre = new TrainingDummy({ id: 50, pos: AT(-15, 10) });
     const side = new TrainingDummy({ id: 51, pos: AT(-11, 6) });
-    const far = new TrainingDummy({ id: 52, pos: AT(-15, 40) });
+    const far = new TrainingDummy({ id: 52, pos: AT(-15, 48) });
     for (const a of [p, centre, side, far]) w.sim.add(a);
     w.settle();
     // camera behind and above the player, looking forward (+Z) and slightly down
@@ -586,12 +586,24 @@ describe('targeting', () => {
     // looking toward the side dummy flips the choice
     const toSide = { cameraPos: view.cameraPos, aimDir: norm3({ x: chestOf(side).x - view.cameraPos.x, y: chestOf(side).y - view.cameraPos.y, z: chestOf(side).z - view.cameraPos.z }) };
     expect(pickLockTarget(ctx(), p, toSide)).toBe(side);
-    // the far dummy (40 m) is out of lock range even when centred; behind the camera nothing is picked
+    // the far dummy (48 m) is out of lock range and past the hold even when centred; behind the camera nothing is picked
     centre.health.damage(999);
     side.health.damage(999);
     expect(pickLockTarget(ctx(), p, view)).toBeNull();
     expect(lockStillValid(p, far)).toBe(false);
     expect(lockStillValid(p, centre)).toBe(false); // dead
+    // picked out to lockRange, held out to lockBreakRange, and never picked in between
+    const stand = (d: number) => Object.assign(far.pos, { x: p.pos.x, y: p.pos.y, z: p.pos.z + d });
+    for (const [d, picked, held] of [
+      [COMBAT.lockRange - 0.5, true, true],
+      [COMBAT.lockRange + 0.5, false, true],
+      [COMBAT.lockBreakRange - 1, false, true],
+      [COMBAT.lockBreakRange + 0.5, false, false],
+    ] as const) {
+      stand(d);
+      expect(pickLockTarget(ctx(), p, view) === far, `picked at ${d} m`).toBe(picked);
+      expect(lockStillValid(p, far), `held at ${d} m`).toBe(held);
+    }
   });
   it('soft target follows the wanted direction; the swipe step stops at strike distance', () => {
     const { ctx, p, centre, side, view } = rig();
