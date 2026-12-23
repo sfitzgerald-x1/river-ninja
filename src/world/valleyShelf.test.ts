@@ -14,6 +14,7 @@ import { FIXED_DT, type InputState, type Level, type TerrainData } from '../core
 import { emptyInput } from '../core/input';
 import { Rng } from '../core/math';
 import { Sim } from '../core/sim';
+import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
 import { buildJourney } from './ascent/journey';
 import { realStandable } from './forestGround';
@@ -63,7 +64,7 @@ const SHELVES: Shelf[] = [
   {
     // (the shoulder in the east: from the valley's floor north of it and from the Ronin's side south of it. The hillside east of x 112 is no ground he gets to)
     name: 'the third', BOX: { x0: 90, x1: 128, z0: 532, z1: 540 }, BAND: { y0: 88.0, y1: 90.7 },
-    W: { x0: 95, x1: 129, z0: 531, z1: 541, y: 87 }, FRONT: { x0: 60, x1: 112, z0: 480, z1: 600, reach: 55 }, AIM: { x: 97, z: 536 },
+    W: { x0: 89, x1: 129, z0: 531, z1: 541, y: 87 }, FRONT: { x0: 60, x1: 112, z0: 480, z1: 600, reach: 55 }, AIM: { x: 97, z: 536 },
     FLAT: 0.4, UNDER: 75, AROUND: true, WHOLE: false, STARTS: 6, RNG: 11003,
   },
   {
@@ -175,14 +176,45 @@ function frontPlaces(hf: Heightfield, { FRONT, UNDER }: Shelf): At[] {
     }
   return out;
 }
-/** (d) the lowest place on the shelf, and the highest one in front of it within reach of that */
+/** (d) the lowest place on the shelf, and the highest place in front of it reachable on foot from the valley floor (no height cap: any
+ *  walkable ramp or ledge from the floor is counted, while unreachable high cliffs and other closed shelves are excluded) */
 function stepUp(t: TerrainData, shelf: Shelf): { low: At; below: At; places: number } {
   const hf = new Heightfield(t);
   const on = shelfPlaces(hf, shelf);
   let low: At = { x: NaN, y: Infinity, z: NaN };
   for (const q of on) if (q.y < low.y) low = q;
+  const { FRONT, W } = shelf, step = 0.5;
+  const nx = Math.floor((FRONT.x1 - FRONT.x0) / step) + 1, nz = Math.floor((FRONT.z1 - FRONT.z0) / step) + 1;
+  const stand = new Uint8Array(nx * nz), ht = new Float32Array(nx * nz), seen = new Uint8Array(nx * nz);
+  const q: number[] = [];
+  for (let j = 0; j < nz; j++)
+    for (let i = 0; i < nx; i++) {
+      const x = FRONT.x0 + i * step, z = FRONT.z0 + j * step, k = j * nx + i;
+      if (x >= W.x0 && x <= W.x1 && z >= W.z0 && z <= W.z1) continue;
+      const y = hf.height(x, z);
+      ht[k] = y;
+      if (realStandable(hf, x, z)) {
+        stand[k] = 1;
+        if (y < 68) (seen[k] = 1), q.push(k);
+      }
+    }
+  for (let h = 0; h < q.length; h++) {
+    const k = q[h], i = k % nx, j = (k - i) / nx, y = ht[k];
+    for (let dj = -1; dj <= 1; dj++)
+      for (let di = -1; di <= 1; di++) {
+        if (!di && !dj) continue;
+        const ni = i + di, nj = j + dj;
+        if (ni < 0 || ni >= nx || nj < 0 || nj >= nz) continue;
+        const nk = nj * nx + ni;
+        if (!seen[nk] && stand[nk] && Math.abs(ht[nk] - y) <= 1.0) (seen[nk] = 1), q.push(nk);
+      }
+  }
   let below: At = { x: NaN, y: -Infinity, z: NaN };
-  for (const q of frontPlaces(hf, shelf)) if (q.y > below.y && Math.hypot(q.x - low.x, q.z - low.z) <= shelf.FRONT.reach) below = q;
+  for (let k = 0; k < nx * nz; k++) {
+    if (!seen[k] || ht[k] <= below.y) continue;
+    const i = k % nx, j = (k - i) / nx, x = FRONT.x0 + i * step, z = FRONT.z0 + j * step;
+    if (Math.hypot(x - low.x, z - low.z) <= FRONT.reach) below = { x, y: ht[k], z };
+  }
   return { low, below, places: on.length };
 }
 
@@ -321,8 +353,8 @@ function tries(level: Level, seed: number, shelf: Shelf, extra: Extra[] = []): T
     ev.what = '';
     ev.phase = 0;
     const [got0, rock0] = [out.got, refused.geometry];
-    // (one step, or both he has in the air)
-    const steps = 1 + (Math.floor(turn / pool.length) % 2);
+    // (one step, or both he has in the air — alternating every turn so pools larger than their budget still get two-step tries)
+    const steps = 1 + ((turn + Math.floor(turn / pool.length)) % 2);
     let stepped = false;
     for (let k = 0; k < 200; k++) {
       ask = phase && k >= at && ev.phase < steps;
@@ -535,10 +567,59 @@ describe('the broken shelves', () => {
       expect(was.least, 'the control: the old rib').toBeLessThan(RIB.over);
     }, T);
 
+  /** (h) drop-sweep across the rib's foot (z 635.7): nobody held in the air or freed by the rescue clock */
+  const ribFootDrops = (L: Level, r: { x0: number; x1: number; z0: number; z1: number }) => {
+    const sim = new Sim({ ...L, solids: [...L.solids], zones: [...L.zones], spawns: { ...L.spawns, enemies: [] }, checkpoints: [], barredGates: [] });
+    const { p } = realPlayer(sim);
+    let freed = 0;
+    sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') freed++; });
+    const home = { ...L.spawns.player }, ph = new PhysicsWorld(L), press = { ...emptyInput(), cameraYaw: 0 };
+    const under = (x: number, z: number) => Math.max(...[-0.35, 0, 0.35].flatMap((u) => [-0.35, 0, 0.35].map((v) => ph.groundHeight(x + u, z + v).y)));
+    const held: string[] = [];
+    let n = 0;
+    for (let x = r.x0; x <= r.x1 + 1e-9; x += 0.5)
+      for (let z = r.z0; z <= r.z1 + 1e-9; z += 0.5) {
+        const start = { x, y: under(x, z) + 1.2, z };
+        for (const [vx, vz] of [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4]]) {
+          p.respawn(home, sim.context(emptyInput(), FIXED_DT));
+          for (let i = 0; i < 5; i++) sim.step(press, FIXED_DT);
+          Object.assign(p.pos, start);
+          Object.assign(p.vel, { x: vx, y: 0, z: vz });
+          const was = freed;
+          let spot = { ...p.pos }, still = 0;
+          n++;
+          for (let k = 0; k < 240; k++) {
+            sim.step(press, FIXED_DT);
+            const q = p.pos, loose = !p.body.grounded && p.body.mode !== 'swim' && p.body.mode !== 'ledgeHang';
+            if (freed > was) { held.push(`freed near ${show(spot)} from ${show(start)}`); break; }
+            if (Math.hypot(q.x - spot.x, q.y - spot.y, q.z - spot.z) >= 0.03) (spot = { ...q }), (still = 0);
+            else still = loose ? still + 1 : 0;
+            if (still >= 60) { held.push(`still at ${show(spot)} from ${show(start)}`); break; }
+          }
+        }
+      }
+    return { n, held };
+  };
+  for (const seed of SEEDS)
+    it(`seed ${seed}: h. the rib's foot at z 635.7 holds nobody`, () => {
+      const { on } = levels(seed);
+      const got = ribFootDrops(on, { x0: -65, x1: -50, z0: 634, z1: 640 });
+      // THE CONTROL: put back the 3 m V-trough at (-62, 636) and drop over it
+      const t: TerrainData = { ...on.terrain, heights: [...on.terrain.heights] };
+      const i = Math.round((636 - t.originZ) / t.cellSize) * t.cols + Math.round((-62 - t.originX) / t.cellSize);
+      t.heights[i] -= 3;
+      const ctrl = ribFootDrops({ ...on, terrain: t }, { x0: -63.5, x1: -60.5, z0: 635, z1: 638 });
+      console.log(`SHELF seed ${seed} h: rib foot z 635.7: ${got.held.length} of ${got.n} held; control (3 m trough at (-62, 636)): ${ctrl.held.length} of ${ctrl.n} held`);
+      expect(got.n).toBeGreaterThan(1500);
+      expect(got.held).toEqual([]);
+      expect(ctrl.held.length, 'the control: a V-trough at the rib foot must hold drops').toBeGreaterThan(10);
+    }, T);
+
+
   // (h) WITH THE HIDDEN DUGOUT beside the maze (switched on for these rows only): its bay cuts into the rib's strip, and its floor, the hump and the boulders are new
   // ground to come at the shelf from. The two rows the shelf hangs on, (g) and (e), once more on that level
   for (const seed of SEEDS) {
-    it(`seed ${seed}: h. with the dugout the rib still stands ${RIB.over} m over the second shelf`, () => {
+    it(`seed ${seed}: i. with the dugout the rib still stands ${RIB.over} m over the second shelf`, () => {
       const level = withDugout(seed);
       expect(DUGOUT_OF.has(level), 'the dugout is there').toBe(true);
       expect(DUGOUT_OF.has(levels(seed).on), 'and only here').toBe(false);
@@ -548,7 +629,7 @@ describe('the broken shelves', () => {
       expect(now.least).toBeGreaterThanOrEqual(RIB.over);
     }, T);
 
-    it(`seed ${seed}: h. with the dugout nobody gets onto the second shelf from below, nor within 3 m of it`, () => {
+    it(`seed ${seed}: i. with the dugout nobody gets onto the second shelf from below, nor within 3 m of it`, () => {
       const level = withDugout(seed), shelf = SHELVES[1], extra = dugoutStarts(level);
       const r = tries(level, seed, shelf, extra), { low } = stepUp(level.terrain, shelf);
       const kinds = ['the bay', 'the hump', 'the boulders'];

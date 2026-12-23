@@ -35,6 +35,7 @@ import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
 import { firstBridge } from './firstBridge';
+import { winterBridges } from './winterBridges';
 import { Pond, stillWater } from './pond';
 import { pondBridge, pondStone } from './pondBridge';
 import { waterfall } from './falls';
@@ -262,10 +263,14 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const pond of this.ponds) if(pond.mouth) for(const bed of reedBeds(pond.mouth,terrain,paths)) {
       batch(bed,f=>{ f.litter(bed.blades); f.shingle(bed.chips,terrain); },true);
     }
-    if(crossing) batch(crossing.deck.points[0], f=>f.streamBridge(crossing.deck,crossing.slice,terrain,crossing.sill));
+    // Keep the straight deck in the terrain contact pass above. Only its
+    // timber model and rail proxies give way to the lacquered crossing.
+    const fork=gateBridge({paths:level.paths,solids},'fork-footbridge');
+    for(const span of [crossing,fork]) if(span)
+      batch(span.deck.points[0], f=>f.streamBridge(span.deck,span.slice,terrain,span.sill));
     // The solid owns the complete contact surface. Paired decor contributes
     // branches only; changing its scale, yaw or LOD must never move the bark.
-    const { walls, hanging } = vineRoutes(courtCourses(solids), level.zones);
+    const { walls, hanging } = vineRoutes(courtCourses(fork?.solids ?? solids), level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     if(court) {
@@ -307,6 +312,8 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const crossingArt=firstBridge(walls);
     if(crossingArt) this.root.add(...crossingArt.meshes);
+    const winter=winterBridges(walls,terrain,level.rivers);
+    if(winter) this.root.add(...winter.meshes);
     const fitted=rockJoints(walls);
     const memorials=cemeterySolids(walls);
     if(memorials) {
@@ -332,6 +339,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const patio=this.patio=forecourt(level,events,eventTime);
     const pondPart=pondBridge(level);
     for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)) {
+      // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
+      if(s.tag==='torii-top') continue;
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
       if(pondPart?.(s)) {
         batch(s.box.min,f=>f.litter(pondStone(s)));
@@ -346,7 +355,7 @@ export class InkWorldRenderer implements WorldRenderer {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
       }
-      if(crossingArt?.parts.has(s)) continue;
+      if(crossingArt?.parts.has(s) || winter?.parts.has(s)) continue;
       batch(s.box.min, f => f.solid(fitted.get(s)??s,terrain));
       if(s.tag==='ford-paving') {
         const chips=fordShingle(s,level.rivers,paths);

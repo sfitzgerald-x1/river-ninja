@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { roninFirst, roninProof, roninRest } from './ronin-pr-parts.mjs';
 
 const runtimeSkip = 'src/runtime-skip.test.ts';
 const declaredSkip = 'src/declared-skip.test.ts';
@@ -21,7 +22,7 @@ const decidingName = `${rewindSuite} > ${decidingCase}`;
 const newGate = "a keeper's new gate case";
 const newGateName = `${rewindSuite} > ${newGate}`;
 
-function fixture(t, { rewind, extraGate, optional = {}, repeat, slowFast } = {}) {
+function fixture(t, { rewind, extraGate, optional = {}, repeat, slowFast, ronin = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'slow-test-activity-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, contents, options) => {
@@ -30,9 +31,24 @@ function fixture(t, { rewind, extraGate, optional = {}, repeat, slowFast } = {})
     writeFileSync(file, contents, options);
   };
   const row = (path, tier) => `${path}\t1\t${path}\t${tier}\tfixture\n`;
-  const roster = repeat ? row(partial, 'pr') : rewind ? row(worldReset, 'pr') : row(runtimeSkip, 'pr') + row(declaredSkip, 'pr-long')
+  const roster = ronin ? row(roninProof, 'pr-long') : repeat ? row(partial, 'pr') : rewind ? row(worldReset, 'pr') : row(runtimeSkip, 'pr') + row(declaredSkip, 'pr-long')
     + row(partial, 'pr') + row(measurement, 'nightly') + row(gatePress, 'nightly');
-  const changed = repeat ? [partial] : rewind ? [worldReset] : [runtimeSkip, declaredSkip, partial];
+  const changed = ronin ? [roninProof] : repeat ? [partial] : rewind ? [worldReset] : [runtimeSkip, declaredSkip, partial];
+  if (ronin) {
+    const namedCase = (name, marker, fail = false) => {
+      const [suite, title] = name.split(' > ');
+      return `describe(${JSON.stringify(suite)}, () => it(${JSON.stringify(title)}, () => {
+        console.log(${JSON.stringify(marker)});
+        ${fail ? 'throw Error("Nightly repeat remains red");' : ''}
+      }));`;
+    };
+    const fight = roninFirst.at(-1);
+    put(roninProof, `import { describe, it } from 'vitest';
+      ${roninFirst.filter((_, i) => ronin !== 'missing-first' || i !== 0).map((name) => namedCase(name, 'FIRST CASE')).join('\n')}
+      ${roninRest.map((name) => namedCase(name, 'REST CASE')).join('\n')}
+      ${namedCase(fight.replace(/1$/, '2'), 'NIGHT CASE', true)}
+      it${ronin === 'skipped-new' ? '.skip' : ''}('new gate control', () => console.log('NEW CASE'));`);
+  }
   put('scripts/slow-tests.tsv', roster);
   // Inject a measured duration via Vitest's reporter hook; exercise the real runner without spending a minute.
   put('vite.config.mjs', `export default { test: { include: ["src/**/*.test.ts"]${slowFast ? `,
@@ -75,7 +91,7 @@ else if (args === 'show HEAD^1:scripts/slow-tests.tsv') process.stdout.write(${J
 else process.exit(2);
 `, { mode: 0o755 });
   symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(root, 'node_modules'), 'dir');
-  for (const file of ['test-suites.mjs', 'mechanic-proofs.mjs', 'slow-report.mjs']) {
+  for (const file of ['test-suites.mjs', 'mechanic-proofs.mjs', 'slow-report.mjs', 'ronin-pr-parts.mjs']) {
     copyFileSync(new URL(`./${file}`, import.meta.url), join(root, 'scripts', file));
   }
   const sentinel = 'src/short-proof.test.ts';
@@ -84,7 +100,7 @@ else process.exit(2);
     required: rewind ? { [worldReset]: [`${rewindSuite} > ordinary respawn`, decidingName] } : {}, optional,
     nightlySeedRepeats: repeat ? Object.fromEntries([partial, 'src/b-repeat.test.ts'].map((file) => [file, {
       'inventories (trim only named cases) > seed 1: geometry': [2],
-    }])) : {}, sentinels: {
+    }])) : ronin ? { [roninProof]: { [roninFirst.at(-1)]: [2] } } : {}, sentinels: {
     movement: { [sentinel]: { required: ['fort > holds'] } },
     'world-geometry': { [sentinel]: { required: ['fort > wrong gate'] } },
   } }));
@@ -106,6 +122,30 @@ else process.exit(2);
   run.pin = (command) => spawnSync('bash', ['-c', command], { cwd: root, encoding: 'utf8' });
   return run;
 }
+
+test('both Ronin parts run disjoint safety cases; only Nightly runs the named repeat', (t) => {
+  const run = fixture(t, { ronin: true });
+  const first = run(['pr-long', '--long-part=1']);
+  const second = run(['pr-long', '--long-part=2']);
+  for (const result of [first, second]) assert.equal(result.status, 0, result.log);
+  assert.match(first.log, /FIRST CASE/);
+  assert.doesNotMatch(first.log, /REST CASE|NEW CASE|NIGHT CASE/);
+  assert.match(second.log, /REST CASE/);
+  assert.match(second.log, /NEW CASE/);
+  assert.doesNotMatch(second.log, /FIRST CASE|NIGHT CASE/);
+  assert.match(second.summary, /not on the list yet/);
+  const pin = second.summary.split('\n').find((line) => line.includes('list-case') && line.includes('new gate control'));
+  assert.equal(run.pin(pin.trim()).status, 0);
+  const night = run(['slow'], '', { RN_NIGHTLY_SEED_REPEATS: '1' });
+  assert.equal(night.status, 1, night.log);
+  assert.match(night.log, /Nightly repeat remains red/);
+  const missing = fixture(t, { ronin: 'missing-first' })(['pr-long', '--long-part=1']);
+  assert.equal(missing.status, 1, missing.log);
+  assert.match(missing.log, /required case missing.*seed 1/);
+  const skipped = fixture(t, { ronin: 'skipped-new' })(['pr-long', '--long-part=2']);
+  assert.equal(skipped.status, 1, skipped.log);
+  assert.match(skipped.log, /unexpected case skipped: new gate control/);
+});
 
 test('every selected slow file must run a test, not just every shard', (t) => {
   const run = fixture(t);

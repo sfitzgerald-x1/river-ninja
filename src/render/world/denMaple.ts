@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
 import type { Sapling } from './nature';
+import { barkWash } from './barkWash';
 
 // One old maple. The streamed crown already has three high grafts, but on
 // this tall collision column nothing used to break the silhouette below them.
@@ -42,8 +43,16 @@ export function denMaple({stem,matrix}:Sapling, ground:Heightfield) {
         if(bole && h<3) {
           const k=Math.min(1,radius/Math.hypot(dx,dz)); dx*=k; dz*=k;
         }
-        const grain=.78+.36*flute+.19*Math.sin(j*7.3+.4*h);
-        vertex(dx,h+dir.y*w,dz,grain*(.91+.28*dir.x-.19*dir.z));
+        const light=.91+.28*dir.x-.19*dir.z;
+        if(bole) {
+          // Follow the transported fibre, not the changing compass bearing
+          // of the leaning trunk. Keep the lighter branch and root strokes.
+          points.push(x+dx,y+(h+dir.y*w),z+dz);
+          barkWash(colors,bark,2*Math.PI*j/n,h,light*(.9+.18*flute));
+        } else {
+          const grain=.78+.36*flute+.19*Math.sin(j*7.3+.4*h);
+          vertex(dx,h+dir.y*w,dz,grain*light);
+        }
       }
       if(i) join(n);
     });

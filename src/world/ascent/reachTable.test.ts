@@ -158,7 +158,8 @@ describe('the reach table', () => {
 // dip levelled (journey/lesson.ts). 79 surfaces lost, 71 new on every seed, all at x 21.5 … 33.5, z 430 … 435.5: the two faces'
 // tops, the dip, and the level ground now there. Forts 1 and 2 and today's layout did not move.
 // Measured again on main 68b72591, whose ledge outside the Ronin's fort had moved fort 3 too: with the lesson back in, main's own pins come out)
-const PARENT: { today: Record<number, Record<number, string>>; journey: Record<number, Record<number, string>> } = {"today":{"1":{"1":"e0bcb8f3618c9765:18279","2":"93f34c7c63ef41a6:19155","3":"34b48d26d3da1f98:20127"},"2":{"1":"d40762b0a3b457fa:18277","2":"ca186d0cb8c9d3f2:19040","3":"b0338b963a7577c8:19779"},"3":{"1":"5e4aa4a3e4ed7e81:18252","2":"6302e9db1d0549fd:19099","3":"67953813153db6cd:20134"}},"journey":{"1":{"1":"21d37df13083302f:18685","2":"2c42f7a41918e5e6:15151","3":"6feba6b5256eef4f:9428"},"2":{"1":"e1a00d6809593126:18748","2":"3fd2718ccbcf12a6:15202","3":"3d3c1ebd042058ef:9432"},"3":{"1":"92f0d772e8d005c8:18704","2":"17c1a0403ad09f46:15202","3":"399f0934ea125f7e:9557"}}};
+// (fort 1 on today's layout re-pinned, 2026-12-23, both tables: the Bandit King's gate (#668) rose 0.5 m and sheds him; main's search still stands on its lintel from behind the seal, so the exact same counts hold with those nodes 0.5 m higher)
+const PARENT: { today: Record<number, Record<number, string>>; journey: Record<number, Record<number, string>> } = {"today":{"1":{"1":"d89a785680d88330:18279","2":"93f34c7c63ef41a6:19155","3":"34b48d26d3da1f98:20127"},"2":{"1":"a1634137b1781db5:18277","2":"ca186d0cb8c9d3f2:19040","3":"b0338b963a7577c8:19779"},"3":{"1":"765ad8c6b69fe41c:18252","2":"6302e9db1d0549fd:19099","3":"67953813153db6cd:20134"}},"journey":{"1":{"1":"21d37df13083302f:18685","2":"2c42f7a41918e5e6:15151","3":"6feba6b5256eef4f:9428"},"2":{"1":"e1a00d6809593126:18748","2":"3fd2718ccbcf12a6:15202","3":"3d3c1ebd042058ef:9432"},"3":{"1":"92f0d772e8d005c8:18704","2":"17c1a0403ad09f46:15202","3":"399f0934ea125f7e:9557"}}};
 /** THE GATES' WOOD (#482) round the journey's fort 2, in place of both tables' value there (standing and crouched are the same
  *  set): its trunks stand on 43 / 45 / 47 of the parent's 1 m surfaces on seeds 1 / 2 / 3. Nothing new is reached, and no surface
  *  is cut off: every lost one is a cell whose footing a trunk blocks, with at least 4 of its 8 neighbours still reached. (By exact
@@ -169,13 +170,18 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
 // far bank alone → 14894 / 14951 / 14950 with both woods on
 // seeds 1 / 2 / 3. Nothing newly reached, every lost cell within 0.6 m of a new trunk: farBank.test.ts asserts both. A statement about
 // THIS reach model, which is known to jump shorter than the real player: re-pinned with every fort when the model is corrected)
-const WOOD_PINS: Record<number, string> = { 1: 'e1e519a08558b936:14894', 2: '8a5b9c6a159d3338:14951', 3: '6d763e99c48c5ef7:14950' };
+// (leg 3's FORK in the thousand gates, gatesFork.ts, on top of both — World Construction's yes, 2026-12-23: 14894 / 14951 / 14950 before it. It takes
+// three gates and some trees away and adds one gate: 18 / 15 / 13 places come and 15 / 13 / 11 go, each where one of those stood or stands, none inside
+// her fort: gatesFork.test.ts holds that on seed 1)
+const WOOD_PINS: Record<number, string> = { 1: '2803d2aa2ba9ea9c:14897', 2: '7f23749530f24bab:14953', 3: 'c22a814755ffc9cd:14952' };
 /** Fort 3 on the journey with the new valley (the Mechanics Lead's 15274e01): its ground up to z 598 lies in the counted area, and the places that came and went are all in the
  *  river bed before the Hollow Ronin's seal. The same standing and crouched.
  *  Taken again on 2026-12-23 after #490 took out the practice walls on his road: on every seed 79 places gone and 71 new, all at
  *  x 21.5 … 33.5, z 430 … 435.5, the same as on main. The 71 are bare ground where the walls and their dip were, the highest at
- *  y 51.76; the nearest lies 53 m before his gatehouse and over 100 m from his seal, so nothing was added near the fort. */
-const RONIN_PINS: Record<number, string> = { 1: '92d2480b4668da29:9414', 2: 'c8e6c15dfe868f73:9409', 3: '17b8d7ec4be5a166:9438' };
+ *  y 51.76; the nearest lies 53 m before his gatehouse and over 100 m from his seal, so nothing was added near the fort.
+ *  Seed 1 updated for #653 (the fork in the thousand gates — World Construction's yes, 2026-12-23): one point at (63.5, 429.5) shifted 0.35 m
+ *  aside at the same height, count unchanged at 9,414; seeds 2 and 3 keep the valley's values above. */
+const RONIN_PINS: Record<number, string> = { 1: 'fd9833d215e19e28:9414', 2: 'c8e6c15dfe868f73:9409', 3: '17b8d7ec4be5a166:9438' };
 /** THE WOODS BEHIND THE BANDIT CAMP (#502) round the journey's fort 1, in place of both tables' value there: its trunks stand on 32 /
  *  32 / 33 of the parent's surfaces on seeds 1 / 2 / 3. `journey/campWoods.reach.test.ts` proves it cell by cell: nothing new is
  *  reached, nothing is cut off, every lost one is a cell whose footing a trunk blocks. (Counts under the reach model of 2026-12-22.)
@@ -183,13 +189,14 @@ const RONIN_PINS: Record<number, string> = { 1: '92d2480b4668da29:9414', 2: 'c8e
  *  1 / 2 / 3, every one of them on the cut ground or within 1.4 m of it (x -32.5 to -13.5, z -108.5 to -91); switched off, the values before it.
  *  ITS RIDGE LOWERED, so that it is no blade (`crest` and `trim`): 30 / 29 / 30 of them lie at another height or beside where they were, all on the ridge or
  *  within 1.4 m of it, and the counts stay; with the heights before it, the values before it. */
+/** THE BANDIT KING'S GATE (#668, 2026-12-23): posts, leaves and lintel rose 0.5 m and shed the player. Main's search still stands on its lintel from behind the seal, so every count stays identical (18,649 / 18,709 / 18,665 standing; 18,653 / 18,713 / 18,669 crouched) with those nodes 0.5 m higher. */
 const CAMP_PINS: Record<'standing' | 'crouched', Record<number, string>> = {
-  standing: { 1: '1c17076c678ff5fe:18649', 2: '1f19bae35932eb65:18709', 3: '276d1d2d559f8163:18665' },
-  crouched: { 1: '68c600ab35ff2d91:18653', 2: 'a233b63e81ae59c8:18713', 3: 'cfeb7104a9d419da:18669' },
+  standing: { 1: '71e6ee917d802c6b:18649', 2: 'c0b77c941dba6cfa:18709', 3: 'af2ca0fe7e33b418:18665' },
+  crouched: { 1: 'c49c0e222e0dd378:18653', 2: 'b8c19e6d8eb3ee43:18713', 3: '03572d03b058c385:18669' },
 };
 /** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
  *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six
  *  the parent reached there are the same cells' nodes moved to the cell's centre (the crouched body now fits there) — net + 4;
  *  round fort 2 (today) the ground under the bridges at (− 30, − 57) (#342 … #346; 1.10 … 1.35 m of headroom): + 30; fort 3
  *  and the journey's forts 2–3: unchanged. Nothing the parent reached is lost. */
-const CROUCH_PINS: { today: Record<number, Record<number, string>>; journey: Record<number, Record<number, string>> } | null = {"today":{"1":{"1":"cee4c0285d282bce:18283","2":"9fb1082e24366104:19185","3":"34b48d26d3da1f98:20127"},"2":{"1":"4498319b8335fb59:18281","2":"9a0e495e05ff8400:19070","3":"b0338b963a7577c8:19779"},"3":{"1":"5233bb08936269fa:18256","2":"faf2a7658ec43313:19129","3":"67953813153db6cd:20134"}},"journey":{"1":{"1":"239d5b82103dd43c:18689","2":"2c42f7a41918e5e6:15151","3":"6feba6b5256eef4f:9428"},"2":{"1":"5777bac17140175f:18752","2":"3fd2718ccbcf12a6:15202","3":"3d3c1ebd042058ef:9432"},"3":{"1":"5a3c49a76cea0e75:18708","2":"17c1a0403ad09f46:15202","3":"399f0934ea125f7e:9557"}}};
+const CROUCH_PINS: { today: Record<number, Record<number, string>>; journey: Record<number, Record<number, string>> } | null = {"today":{"1":{"1":"e6a19595ce11f1e3:18283","2":"9fb1082e24366104:19185","3":"34b48d26d3da1f98:20127"},"2":{"1":"4e1c7af8add9f72a:18281","2":"9a0e495e05ff8400:19070","3":"b0338b963a7577c8:19779"},"3":{"1":"162fa53596c4ee4f:18256","2":"faf2a7658ec43313:19129","3":"67953813153db6cd:20134"}},"journey":{"1":{"1":"239d5b82103dd43c:18689","2":"2c42f7a41918e5e6:15151","3":"6feba6b5256eef4f:9428"},"2":{"1":"5777bac17140175f:18752","2":"3fd2718ccbcf12a6:15202","3":"3d3c1ebd042058ef:9432"},"3":{"1":"5a3c49a76cea0e75:18708","2":"17c1a0403ad09f46:15202","3":"399f0934ea125f7e:9557"}}};

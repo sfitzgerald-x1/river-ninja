@@ -16,7 +16,7 @@ import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
-import { applyEmpressDen, EMPRESS_DEN_ON } from './empressDen';
+import { applyEmpressDen, EMPRESS_DEN_FACES, EMPRESS_DEN_LAST, EMPRESS_DEN_ON } from './empressDen';
 import { type TreeKind } from './forest';
 import { applyKingRock, KING_ROCK_FACES, KING_ROCK_ON } from './kingRock';
 import { buriedShare, createLandforms, deferLateTerrain, deferRockDrop, runLateTerrain, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
@@ -4466,7 +4466,11 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
         return n;
       });
       // (and the clearing for the den beside the Empress's castle, off until the den is on: see `empressDen.ts`)
-      deferLateTerrain(b, (bb) => applyEmpressDen(bb, !!journeyOf(info.layout), clearEditedCells));
+      deferLateTerrain(b, (bb) => {
+        const n = applyEmpressDen(bb, !!journeyOf(info.layout), clearEditedCells);
+        if (n) (info.declared ??= []).push(EMPRESS_DEN_FACES, ...EMPRESS_DEN_LAST.corners);
+        return n;
+      });
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
@@ -7751,7 +7755,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   }
   // (the Ronin's exit rim on the journey: the cheek west of seal 3's west post, raised to A3's floor + 15 — `roninExitRim`)
   if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
-  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim|^the valley's head|^the east ward's west rock|^the valley's edges/.test(f.name));
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim|^the valley's head|^the east ward's west rock|^the valley's edges|^the clearing for the den: solid cliff corner/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   // (on a stretched journey the query is in the stretched coordinates: the shapes are read at the old z; a post-stretch edit's
   // own faces are declared by it)
@@ -11059,7 +11063,9 @@ export function undergrowthFalloff(info: ReliefInfo): (x: number, z: number) => 
 export const LEG_BUDGET = {
   leg: { decor: 7500, canes: 3000, trees: 1500, solids: 1300, zones: 160 },
   /** a leg's own limit where it differs */
-  legs: { 3: { solids: 1600 } } as Record<number, { solids?: number }>,
+  // (leg 3: 2,000 solids, was 1,600 — the captain, on Performance's word, 2026-12-23, with the fork in the thousand gates. Tree trunks are filed by
+  // square, so more of them cost loading time and not a measurable amount per game step (1,600 more trunks measured). It guards the loading, not the frame)
+  legs: { 3: { solids: 2000 } } as Record<number, { solids?: number }>,
   // (decor: 30,000 and zones: 600, were 22,000 and 500 — the captain, 2026-12-22, for the woods and mazes to come. Scenery protects
   // LOAD TIME and memory, not frame time)
   // (solids: 4,200, was 3,500 — Performance, 2026-12-22, with the palace and leg 3's far bank in. It protects loading, not frame time:
@@ -11067,14 +11073,16 @@ export const LEG_BUDGET = {
   map: { decor: 30000, canes: 6000, solids: 4200, zones: 600 },
   /**
    * How many pieces may stand within `r` metres of a path, a SAMPLED check (a point every 10 m or less along each path, `densestNearPaths`):
-   * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The numbers are the densest place that was measured and passed (the
-   * thousand gates: 3,736 and 9,629), not the point where it breaks. Need more? Bring the performance worker a timing.
+   * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The first numbers were the densest place that had been measured and passed
+   * (the thousand gates: 3,736 and 9,629). Need more? Bring the performance worker a timing.
    */
   near: [
-    { r: 60, decor: 4000 },
-    // (10,250 until leg 3's fork lands, then 10,000 again — performance and the captain, 2026-12-22: the Empress's woods and the far bank meet at
-    // the thousand gates, and the fork's paths take about 300 pieces away there. The fork's own pull request puts it back)
-    { r: 140, decor: 10250 },
+    // 7,000 within 60 m, was 4,000 (Performance, 2026-12-23, measured in the summer maze at (-23, 31), sprinting): 8,407 plants cost
+    // 0.3 to 0.5 ms a frame more than 4,235. The triangles set the limit: the view passes 5 M at about 7,300.
+    { r: 60, decor: 7000 },
+    // (12,000 within 140 m, was 10,250 — the captain on Performance's proposal, 2026-12-23. It replaces the 10,250 that was to go back to
+    // 10,000 with leg 3's fork)
+    { r: 140, decor: 12000 },
   ],
 } as const;
 

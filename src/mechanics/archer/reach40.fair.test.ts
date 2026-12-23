@@ -165,15 +165,25 @@ describe('the 40 m bow: fair at that range', () => {
         console.log(`[reach40-fair] ${bot.name.padEnd(8)} at ${d} m: dodged ${pct(r.dodged, r.shots)} · rolled ${pct(r.rolled.dodged, r.rolled.n)} · only walked ${pct(r.walked.dodged, r.walked.n)} · ${r.warned} warnings`);
         full.push([`${bot.name} at ${d} m`, r.shots]);
       }
-    // THE SAME PLAYERS RUNNING between the shots (printed): is a roll on the way he runs already worth less than one back, the farther she is?
-    for (const bot of [DECENT, ORDINARY])
+    // THE SAME PLAYERS RUNNING between the shots: a roll on the way he runs already is worth as much as one back (roll.test.ts has the whole table)
+    const running: { name: string; n: number; dodged: number }[] = [];
+    for (const bot of [DECENT, ORDINARY]) {
+      const on = { name: `${bot.name} running, rolled on`, n: 0, dodged: 0 };
+      const back = { name: `${bot.name} running, rolled back`, n: 0, dodged: 0 };
       for (const d of DISTANCES) {
         const r = dodging(d, bot, 2, true);
         console.log(`[reach40-fair] ${bot.name.padEnd(8)} RUNNING at ${d} m: dodged ${pct(r.dodged, r.shots)} · rolled on ${pct(r.on.dodged, r.on.n)} · rolled back ${pct(r.back.dodged, r.back.n)} · only ran ${pct(r.walked.dodged, r.walked.n)}`);
+        on.n += r.on.n;
+        on.dodged += r.on.dodged;
+        back.n += r.back.n;
+        back.dodged += r.back.dodged;
       }
+      running.push(on, back);
+    }
     // (after the whole table is printed)
     for (const [name, n] of full) expect(n, `${name}: the cell is full`).toBe(SHOTS);
     for (const [name, r] of share) expect(r, `${name}: of the arrows he rolled at, the share dodged`).toBeGreaterThanOrEqual(0.95);
+    for (const r of running) expect(r.dodged / Math.max(1, r.n), `${r.name}: the share dodged, all distances (${r.n} arrows)`).toBeGreaterThanOrEqual(0.9);
   });
 
   it("the arrow's flight time and arc, and a 3 m ceiling 5 m in front of her (printed)", T, () => {
