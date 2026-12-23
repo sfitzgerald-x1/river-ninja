@@ -8,10 +8,8 @@ import { describe, expect, it } from 'vitest';
 import { MAX_WALK_SLOPE_DEG, type Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
 import { buildJourney, JOURNEY_PARTS } from './ascent/journey';
-import { CAVE_GROUND_ON } from './caveGround';
 import { composeLeg4 } from './journey/compose';
 import { longForm } from './journey/mode';
-import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 import { RONIN_ROOF } from './ascent/roninRoof';
 import { FORTRESS_GROUND_ON, fortressFootprint, LATE_EDITS } from './relief';
 import { RELIEF_OF } from './ascent/build';
@@ -34,10 +32,8 @@ const loopRecords = (lv: Level): LoopRecords => LOOP_KIT?.loopRecords?.(lv) ?? N
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 /** the late woods, by the decor tag of their trees: their trunks' ids may shift, nothing else about them */
-const LATE_WOODS: readonly string[] = ['gates-wood', 'camp-woods'];
-// (THE CAVE's switch is left as it is: with the sakura maze on it also stands the cave's stones and the wood grows round them, so a
-// level with it and one without differ by design. Its ground edit alone, without the maze, has a row of its own, the last one)
-const EDITS = LATE_EDITS.filter((q) => q !== CAVE_GROUND_ON);
+const LATE_WOODS: readonly string[] = ['gates-wood', 'camp-woods', 'summer summer-wood empress-woods'];
+const EDITS = LATE_EDITS;
 const withEdits = <T>(on: boolean, f: () => T): T => {
   const was = EDITS.map((q) => q.on);
   // (the campfire's ring only with its clearing: otherwise the camp woods, whose place that takes, would be planted on it. By itself: the last row)
@@ -46,16 +42,6 @@ const withEdits = <T>(on: boolean, f: () => T): T => {
     return f();
   } finally {
     EDITS.forEach((q, i) => (q.on = was[i]));
-  }
-};
-/** the sakura maze off, every other late edit on, the cave's floor dug or not */
-const withCave = <T>(on: boolean, f: () => T): T => {
-  const was = [SAKURA_MAZE_ON.on, CAVE_GROUND_ON.on];
-  [SAKURA_MAZE_ON.on, CAVE_GROUND_ON.on] = [false, on];
-  try {
-    return withEdits(true, f);
-  } finally {
-    [SAKURA_MAZE_ON.on, CAVE_GROUND_ON.on] = was;
   }
 };
 function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = new Set()): { cells: number; decor: string[]; solids: string[]; zones: string[]; grounded: string[] } {
@@ -113,7 +99,11 @@ function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = ne
   const isBridge = (so: Level['solids'][number]) => so.leg === 3 && /^bridge-(slice|sill|rail)$/.test(so.tag ?? '');
   const idFree = (lv: Level, so: Level['solids'][number]) => so.tag === RONIN_ROOF.tag || isBridge(so) || isWood(lv, so);
   const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !(lv === off && removedIds.has(so.id) && !idFree(lv, so)) && !(loopOn.solid(so) && !idFree(lv, so))).map((so) => `${idFree(lv, so) ? `wood|${so.shape ?? ''}|${so.climbable ?? ''}|${so.leg ?? ''}|${so.group ?? ''}${so.slideTop ? '|slide-off' : ''}` : `#${so.id}`}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
-  const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z.tag === 'camp woods' ? { ...z, id: 0 } : z)); // (the camp's dense growth is late too: all but its ids)
+  // (the camp's and the Empress's dense growth is late too: all but its ids)
+  // (the far bank's slow ground — leg 3's late structure, after the gates' wood: its zones' ids shift TOGETHER when the fortress's late
+  // block is not built. Each is compared by its place after the first of them, and by everything else; `farBankIdFaults` holds that the
+  // ids themselves are the level's own, unique and in order — Sol's review of #513)
+  const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z.tag === 'far-bank' ? { ...z, id: z.id - firstFarBank(lv) } : z.tag === 'camp woods' || z.tag === 'empress woods' ? { ...z, id: 0 } : z));
   // (the world coder's condition: every solid on an edited cell stays as grounded as it was — its bottom no further over the
   // lowest ground under its footprint than before the edit, and no edit raises ground further through its top; sampled every
   // 0.25 m. A lintel spanning its posts, a wall buried in the rim behind it: as they were, not worse)
@@ -260,6 +250,47 @@ describe("the late woods' trunk columns are compared by geometry, only their ids
   }, 2_400_000);
 });
 
+const FAR_BANK_ZONE = (z: Level['zones'][number]) => z.tag === 'far-bank';
+function firstFarBank(lv: Level): number {
+  return Math.min(...lv.zones.filter(FAR_BANK_ZONE).map((z) => z.id));
+}
+/** what is wrong with the far bank's zone ids: one used twice in the level, or not one after the other in the order they were built */
+function farBankIdFaults(lv: Level): string[] {
+  const uses = new Map<number, number>();
+  for (const z of lv.zones) uses.set(z.id, (uses.get(z.id) ?? 0) + 1);
+  const ids = lv.zones.filter(FAR_BANK_ZONE).map((z) => z.id);
+  return ids.flatMap((id, i) => [...(uses.get(id)! > 1 ? [`zone id ${id} is used ${uses.get(id)} times`] : []), ...(i && id !== ids[i - 1] + 1 ? [`zone id ${id} follows ${ids[i - 1]}`] : [])]);
+}
+
+describe("the far bank's slow-ground zones are compared by everything but where their ids start", () => {
+  it('buildJourney, seed 1: a zone deleted, its top raised 4 m, no longer dense, or its id used twice, taken or out of order, is caught', () => {
+    const off = withEdits(false, () => buildJourney(1));
+    const on = withEdits(true, () => PATHS[0][1](1));
+    // (it must touch no edited ground: the comparison leaves out thickets that do, and the rows below would then catch nothing)
+    const zone = on.level.zones.find((z) => z.tag === 'far-bank' && z.box.min.x > 76 && z.box.max.z < 330);
+    expect(zone, 'a far-bank zone').toBeDefined();
+    const parts = JOURNEY_PARTS.get(on.level);
+    const having = (zones: Level['zones']) => {
+      const lv = { ...on.level, zones };
+      if (parts) JOURNEY_PARTS.set(lv, parts);
+      return outsideDiff(off, lv, on.removed).zones.length;
+    };
+    const change = (f: (z: Level['zones'][number]) => Level['zones'][number]) => having(on.level.zones.map((z) => (z === zone ? f(z) : z)));
+    expect(having([...on.level.zones]), 'unchanged: no difference').toBe(0);
+    expect(having(on.level.zones.filter((z) => z !== zone)), `#${zone!.id} deleted: caught`).toBeGreaterThan(0);
+    expect(change((z) => ({ ...z, box: { min: { ...z.box.min }, max: { ...z.box.max, y: z.box.max.y + 4 } } })), `#${zone!.id} raised: caught`).toBeGreaterThan(0);
+    expect(change((z) => ({ ...z, dense: false })), `#${zone!.id} no longer dense: caught`).toBeGreaterThan(0);
+    // the ids
+    expect(farBankIdFaults(off), 'without the edits').toEqual([]);
+    expect(farBankIdFaults(on.level), 'with them').toEqual([]);
+    const withId = (id: number) => farBankIdFaults({ ...on.level, zones: on.level.zones.map((z) => (z === zone ? { ...z, id } : z)) });
+    const older = on.level.zones.find((z) => !FAR_BANK_ZONE(z))!;
+    expect(withId(zone!.id + 1).join(), "its neighbour's id: caught").toContain('used 2 times');
+    expect(withId(older.id).join(), "an older zone's id: caught").toContain('used 2 times');
+    expect(withId(Math.max(...on.level.zones.map((z) => z.id)) + 5).length, 'out of order: caught').toBeGreaterThan(0);
+  }, 600_000);
+});
+
 describe("the coping on the Ronin's gatehouse is compared by its shape, only its ids exempt", () => {
   it('buildJourney, seed 1: a stone deleted, moved 10 cm, made 10 cm lower or no longer slide-off is caught', () => {
     const off = withEdits(false, () => buildJourney(1));
@@ -293,22 +324,7 @@ describe('the late ground edits change nothing outside their own cells', () => {
         expect(d.decor, 'decor outside the edited cells').toEqual([]);
         expect(d.solids, 'solids outside the edited cells').toEqual([]);
         expect(d.zones, 'zones outside the edited cells').toEqual([]);
-        expect(d.grounded, 'a solid on the edited cells not grounded on them').toEqual([]);
-      }, 2_400_000);
-});
-
-describe("the cave's floor changes nothing outside its own cells (its ground edit alone: the sakura maze, which stands its stones, is off)", () => {
-  it('is one of the late edits', () => expect(LATE_EDITS).toContain(CAVE_GROUND_ON));
-  for (const seed of SEEDS)
-    for (const [path, build] of PATHS)
-      it(`${path}, seed ${seed}`, () => {
-        // (nothing is exempt: the fortress and its removals are in both)
-        const d = outsideDiff(withCave(false, () => build(seed).level), withCave(true, () => build(seed).level));
-        console.log(`THE CAVE'S FLOOR ${path} seed ${seed}: ${d.cells} vertices; outside its cells: decor ${d.decor.length}, solids ${d.solids.length}, zones ${d.zones.length}; not grounded: ${d.grounded.length}`);
-        expect(d.cells, 'its nine vertices').toBe(9);
-        expect(d.decor, 'decor outside the edited cells').toEqual([]);
-        expect(d.solids, 'solids outside the edited cells').toEqual([]);
-        expect(d.zones, 'zones outside the edited cells').toEqual([]);
+        expect([...farBankIdFaults(off), ...farBankIdFaults(on)], "the far bank's zone ids").toEqual([]);
         expect(d.grounded, 'a solid on the edited cells not grounded on them').toEqual([]);
       }, 2_400_000);
 });

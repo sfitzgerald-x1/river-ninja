@@ -8,7 +8,7 @@
 import { Heightfield } from '../core/terrain';
 import type { LevelBuilder } from './builder';
 
-export const SAKURA_GROUND_ON = { on: false };
+export const SAKURA_GROUND_ON = { on: true };
 
 export const SAKURA_GROUND = {
   /** the only ground it may touch, each box's edge fixed, no water in them; and only where a hollow at least `least` deep runs in the box (the

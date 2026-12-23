@@ -51,6 +51,65 @@ describe('hidden blades',()=>{
     expect(index).toEqual(after);
   });
 
+  it('faces the clearing entrance with bright metal and leaves a long red fold on the moss after collection',()=>{
+    const find:Find={...finds[0],pos:v3(35.5,7,-81.6)};
+    const stone:Solid={...solids[0],tag:'find-stone',box:box3(35.25,5.89,-81.85,35.75,7,-81.35)};
+    const live=build([find],[stone],[]), gone=build([],[stone],[]);
+    const {position:p,color:c}=live.g.attributes, n=gone.g.attributes.position.count;
+    const blade=new T.Box3(), red=new T.Box3(), rock=new T.Box3();
+    for(let i=24;i<p.count;i++) {
+      const v=new T.Vector3().fromBufferAttribute(p,i).sub(find.pos);
+      if(i>=n) blade.expandByPoint(v);
+      else if(c.getX(i)>.35 && c.getY(i)<.1) red.expandByPoint(v);
+      else if(c.getW(i)===0) rock.expandByPoint(v);
+    }
+    expect(blade.max.x-blade.min.x).toBeGreaterThan(.75);
+    expect(blade.max.z-blade.min.z).toBeLessThan(.1);
+    expect(blade.min.y).toBeLessThan(0);
+    expect(red.max.x-red.min.x).toBeGreaterThan(.3);
+    expect(red.min.y).toBeLessThan(-.3);
+    expect(red.max.z).toBeGreaterThan(rock.max.z);
+    expect(rock.max.y).toBeCloseTo(0,4);
+    expect(rock.min.x).toBeGreaterThanOrEqual(-.25);
+    expect(rock.max.x).toBeLessThanOrEqual(.25);
+    expect(p.array.every(Number.isFinite)).toBe(true);
+    live.events.emit('findTaken',find);
+    expect(live.index.slice(0,gone.index.length)).toEqual(gone.index);
+    expect(live.index.slice(gone.index.length).every(i=>i===0)).toBe(true);
+    expect(live.art.any).toBe(false);
+  });
+
+  it('has nothing to do per frame once the last find is taken, or where there is none',()=>{
+    const {events,art}=build(finds);
+    expect(art.any).toBe(true);
+    for(const f of finds) events.emit('findTaken',f);
+    expect([art.any,build([]).art.any]).toEqual([false,false]);
+  });
+
+  it('enlarges only the summer glint from 15 to 35 m without extending its flash duration',()=>{
+    const {root,art}=build(finds), camera=new T.PerspectiveCamera();
+    for(const [i,{id}] of finds.entries()) {
+      const tip=root.children[i], peak=5.7-(id*.37)%5.7+.16;
+      for(const d of [2,15,25,35,37]) {
+        camera.position.copy(tip.position).x+=d;
+        art.update(camera,peak);
+        expect(tip.visible).toBe(true);
+        const factor=id!==702||d<=15?1:d===25?1.5:2;
+        expect(tip.scale.x).toBeCloseTo((.104+.006*d)*factor,6);
+        art.update(camera,peak+.17);
+        expect(tip.visible).toBe(false);
+      }
+      // At the fork the camera trails the player by 6.5 m, up to 12 m zoomed out.
+      for(const d of [38.1,41.5,47.1,48.1]) {
+        camera.position.copy(tip.position).x+=d;
+        art.update(camera,peak);
+        expect(tip.visible).toBe(id===702 && d<48);
+        if(tip.visible) expect(tip.scale.x).toBeCloseTo((.104+.006*d)*2,6);
+      }
+    }
+    art.dispose();
+  });
+
   it('leaves the red knot on each support after reload, including the exposed end of the winter shelf',()=>{
     const {g,root}=build([]), {position:p,color:c}=g.attributes;
     expect(root.children).toHaveLength(0);

@@ -9,19 +9,21 @@ import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
 import { buildJourney } from '../ascent/journey';
-import { CAVE_GROUND_ON } from '../caveGround';
-import { growthDepth, growthReport } from '../growthRules';
+import { growthReport } from '../growthRules';
 import { longForm } from './mode';
 import { quickMap, quickWay, wayText } from './quickWay.testkit';
 import { SAKURA_GROUND_ON } from '../sakuraGround';
-import { KING_WALL as W, SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail, wallD, watchLine } from './sakuraMaze';
+import { KING_WALL as W, SAKURA_MAZE as S, SAKURA_MAZE_ON, SAKURA_STEPS_ON, sakuraTrail, wallD, watchLine } from './sakuraMaze';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 5];
 const T = 300_000;
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+/** the second flight to the tower's roof stands in these rows; STEPS=0: the level without it, as it is by default */
+const STEPS = env.STEPS !== '0';
 
 for (const seed of SEEDS)
   describe(`the sakura tree maze, seed ${seed}`, () => {
-    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
+    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_STEPS_ON.on];
     let level: Level, physics: PhysicsWorld;
     const ours = (tag?: string) => tag === 'sakura-trail' || tag === 'sakura-wall';
     const posts = () => new Map(level.spawns.enemies.map((e) => [e.id, e]));
@@ -29,10 +31,11 @@ for (const seed of SEEDS)
     const slope = (x: number, z: number) => (Math.atan(Math.hypot(h(x + 1, z) - h(x - 1, z), h(x, z + 1) - h(x, z - 1)) / 2) * 180) / Math.PI;
     beforeAll(() => {
       SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = true;
+      SAKURA_STEPS_ON.on = STEPS;
       level = buildJourney(seed);
       physics = new PhysicsWorld(level);
     }, T);
-    afterAll(() => { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was; });
+    afterAll(() => { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_STEPS_ON.on] = was; });
 
     it('the trail is walkable end to end, and nothing stands in it', () => {
       const trail = sakuraTrail();
@@ -133,6 +136,13 @@ for (const seed of SEEDS)
     });
 
     // (no slit in the wall: sakuraWall.test.ts)
+    it('over both gates the wall runs on to its full height, as wide as the gate (without it 2,055 of 12,000 tries got in over the stream)', () => {
+      const w = S.water, t = S.toll, m = (w.z0 + w.z1) / 2, n = (t.x0 + t.x1) / 2, king = level.solids.filter((s) => s.tag === 'king-wall' && s.slideTop === true && s.climbable === false);
+      const whole = (x0: number, x1: number, z0: number, z1: number, from: number) => king.some(({ box: b }) => b.min.x <= x0 + 1e-6 && b.max.x >= x1 - 1e-6 && b.min.z <= z0 + 1e-6 && b.max.z >= z1 - 1e-6 && b.min.y <= from + 1e-6 && b.max.y >= 15.2 - 1e-6);
+      expect(whole(w.wall[0], w.wall[1], m - 0.5, m + 0.5, w.top), 'over the stream').toBe(true);
+      expect(whole(n - 0.5, n + 0.5, t.wall[0], t.wall[1], t.top), 'over the toll gate').toBe(true);
+    });
+
     it('its top keeps the rule: 8.2 m over every place to stand in front of it (3 m less from beyond 26 m), nobody can rest on it, and no tree or rock is beside it', () => {
       const pieces = level.solids.filter((s) => s.tag === 'king-wall');
       expect(pieces.length).toBeGreaterThan(18);
@@ -150,9 +160,20 @@ for (const seed of SEEDS)
         for (let x = 12; x < 76; x++) for (let z = -212; z < -60; z++) { const m = away(x, z); if (m > 1 && m <= W.reach && front(x, z) && slope(x, z) < 46 && h(x, z) < 14.5) over(h(x, z), m, `ground (${x}, ${z})`); }
         for (const s of level.solids) if (!s.slideTop && s.tag !== 'trunk' && s.tag !== 'king-wall' && !s.tag?.startsWith('sakura-')) {
           const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2], m = away(x, z) - Math.max(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2;
+          if ((s.tag === 'camp-watch-roof' || s.tag === 'camp-watch-steps') && key in W.roofShort) continue; // (by name: the row on the tower's roof, and the steps up to it, all lower)
           if (m <= W.reach && front(x, z) && z < -60 && z > -212 && s.box.max.y < 22) over(s.box.max.y, m, `${s.tag} ${s.id} (${x.toFixed(0)}, ${z.toFixed(0)})`);
         }
       }
+      // (what the rule leaves out as too high to stand on in play: ground from 14.5 m up, tops from 22 m up. It may only be left out while nobody gets there: by hops as high as the rule itself reckons, 8.2 m, and 12 m across, more than he has,
+      // from the maze's floor and the tower's roof)
+      const spots: { x: number; y: number; z: number; high: boolean }[] = [];
+      for (let x = 12; x < 76; x++) for (let z = -212; z < -60; z++) if (front(x, z) && slope(x, z) < 46) spots.push({ x, y: h(x, z), z, high: h(x, z) >= 14.5 });
+      for (const s of level.solids) if (!s.slideTop && s.tag !== 'trunk' && s.tag !== 'king-wall' && !s.tag?.startsWith('sakura-')) { const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2]; if (front(x, z) && x < 76 && z < -60 && z > -212) spots.push({ x, y: s.box.max.y, z, high: s.box.max.y >= 22 }); }
+      const got = new Set(spots.filter((q) => !q.high)), queue = [...got], left = new Set(spots.filter((q) => q.high));
+      for (let q = queue.pop(); q; q = queue.pop()) for (const t of left) if (t.y - q.y <= W.over && Math.hypot(t.x - q.x, t.z - q.z) <= 12) { left.delete(t); got.add(t); queue.push(t); }
+      const reached = spots.filter((q) => q.high && got.has(q)), high = spots.filter((q) => q.high);
+      console.log(`TREE MAZE seed ${seed}: left out of the wall's rule as too high: ${high.length} places, by generous hops ${reached.length} of them within reach${reached.length ? `, the lowest ${reached.sort((a, b) => a.y - b.y).slice(0, 5).map((q) => `(${q.x.toFixed(0)}, ${q.y.toFixed(1)}, ${q.z.toFixed(0)})`).join(' ')}` : ''}`);
+      expect(reached).toEqual([]);
       console.log(`TREE MAZE seed ${seed}: the wall's top, least to spare over the rule ${worst.toFixed(2)} m${low.length ? `; TOO LOW: ${low.slice(0, 6).join(' | ')}` : ''}`);
       expect(low).toEqual([]);
       const beside = level.solids.filter((s) => (s.tag === 'trunk' || s.tag === 'rock') && s.shape === 'cylinder').filter((s) => { const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2]; return front(x, z) && z > -205 && z < -62 && wallD(x, z) < 4; });
@@ -160,7 +181,8 @@ for (const seed of SEEDS)
     }, T);
 
     it('on foot there is one way to the Fort shrine and the bridge: through the toll gate; and to each keeper the trail is the quick way', () => {
-      const map = quickMap(new Sim(level), { x0: 8, z0: -232, x1: 116, z1: -62 }), [bar] = level.barredGates![0].bar;
+      // (24 m past both ends of the wall, x -6 in the south and z -58 at the cliff: a way round either end counts too)
+      const map = quickMap(new Sim(level), { x0: -30, z0: -232, x1: 116, z1: -34 }), [bar] = level.barredGates![0].bar;
       const shut = (x: number, z: number) => x > bar.min.x - 0.3 && x < bar.max.x + 0.3 && z > bar.min.z - 0.3 && z < bar.max.z + 0.3;
       const trail = sakuraTrail(), shrine = S.shrines.fort, bridge = [28, -145] as const;
       for (const [name, from] of [['the ford', trail[0]], ['the heavy’s yard', [48, -178]], ['the gate', [42, -145]], ['the meadow', [44, -90]]] as [string, readonly [number, number]][])
@@ -213,17 +235,18 @@ for (const seed of SEEDS)
       return Array.from({ length: n }, (_, k) => [p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n] as const);
     });
 
-    it('the watchtower: its floor 3.5 m up, a low roof over her, and a stair he can walk', () => {
+    it('the watchtower: its floor 3.5 m up, a flat roof over her, and a stair he can walk', () => {
       const f = floorOf(), steps = watch('stair').sort((a, b) => a.box.min.x - b.box.min.x), roof = watch('roof');
       let ground = -Infinity;
       for (let x = f.min.x; x <= f.max.x + 1e-6; x += 0.25) for (let z = f.min.z; z <= f.max.z + 1e-6; z += 0.25) ground = Math.max(ground, h(x, z));
       expect(f.max.y - ground, 'over the ground under it').toBeGreaterThanOrEqual(K.floor.least - 0.1);
-      expect(roof).toHaveLength(2);
-      for (const s of roof) {
-        expect(s.box.max.y - f.max.y).toBeLessThanOrEqual(2.3 + 1e-3);
-        expect(s.box.min.y - f.max.y).toBeGreaterThanOrEqual(2 - 1e-3);
-        expect(Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z)).toBeLessThanOrEqual(1.5 + 1e-3);
-      }
+      // (one flat slab he can stand on, over the whole floor: the user's platform)
+      expect(roof).toHaveLength(1);
+      const [r] = roof;
+      expect(r.slideTop, 'he may land on it').toBeFalsy();
+      expect(r.box.max.y - f.max.y).toBeCloseTo(K.roof.top, 2);
+      expect(r.box.min.y - f.max.y, 'her headroom').toBeGreaterThanOrEqual(2 - 1e-3);
+      expect([r.box.min.x, r.box.max.x, r.box.min.z, r.box.max.z].map((v) => Math.round(v * 100) / 100)).toEqual([f.min.x, f.max.x, f.min.z, f.max.z].map((v) => Math.round(v * 100) / 100));
       expect(watch('post')).toHaveLength(4);
       // (the risers: ground to first tread, tread to tread, last tread to the floor's edge)
       const foot = Math.min(...[0, 0.5, 1].map((t) => h(K.stair.x0, K.stair.z0 + (K.stair.z1 - K.stair.z0) * t)));
@@ -236,19 +259,40 @@ for (const seed of SEEDS)
       expect(steps[0].box.min.x).toBeCloseTo(K.stair.x0, 2);
       expect(steps[steps.length - 1].box.max.x, 'the stair meets the floor').toBeCloseTo(f.min.x, 2);
       steps.forEach((s, i) => { if (i) expect(s.box.min.x).toBeCloseTo(steps[i - 1].box.max.x, 2); expect(s.box.min.y, 'no gap under a tread').toBeLessThan(Math.min(h(s.box.min.x, s.box.min.z), h(s.box.max.x, s.box.max.z))); });
+      // (the second flight, to the roof: from the stair's last tread to its landing, up its treads, and from the place to turn onto the roof, no riser over 0.3 m; all under the open sky)
+      expect(watch('steps')).toHaveLength(STEPS ? K.steps.risers + 1 : 0);
+      if (STEPS) {
+        const up = watch('steps').map((s) => s.box).sort((a, b) => a.max.y - b.max.y || a.min.x - b.min.x), land = up[0], turn = up.slice(-2), climb = [steps[steps.length - 1].box.max.y, ...new Set(up.map((b) => b.max.y)), r.box.max.y];
+        expect(Math.max(...climb.slice(1).map((y, i) => y - climb[i]))).toBeLessThanOrEqual(0.3 + 2e-3);
+        expect(land.max.y).toBeCloseTo(f.max.y, 2);
+        expect([land.min.z, land.max.x], 'beside the stair, up to the tower').toEqual([K.stair.z1, f.min.x]);
+        expect(land.max.x - land.min.x).toBeGreaterThanOrEqual(2);
+        up.slice(1, -2).forEach((b, i) => { expect(b.min.x).toBeCloseTo(up[i].max.x, 2); expect(b.max.x - b.min.x).toBeGreaterThanOrEqual(0.46 - 1e-3); });
+        expect(turn[0].max.y).toBeCloseTo(turn[1].max.y, 3);
+        expect(Math.max(...turn.map((b) => b.max.x)) - r.box.max.x, 'room to turn').toBeGreaterThanOrEqual(1.35);
+        for (const b of up) {
+          expect(b.min.y, 'solid down into the ground').toBeLessThan(Math.min(h(b.min.x, b.min.z), h(b.max.x, b.max.z), h(b.min.x, b.max.z), h(b.max.x, b.min.z)));
+          const over = level.solids.filter((s) => s.box.min.y >= b.max.y - 0.01 && s.box.min.y < b.max.y + 2 && s.box.min.x < b.max.x - 1e-3 && s.box.max.x > b.min.x + 1e-3 && s.box.min.z < b.max.z - 1e-3 && s.box.max.z > b.min.z + 1e-3);
+          expect(over.map((s) => `${s.tag} ${s.id}`), 'nothing over it').toEqual([]);
+          // (the hillside may bury its far edge, not the line the bandits' map asks at)
+          expect(h((b.min.x + b.max.x) / 2, -66), 'the ground at z -66').toBeLessThan(b.max.y - 0.3);
+        }
+      }
       const she = posts().get(2509)!;
       expect(she.pos.y).toBeCloseTo(f.max.y, 2);
       expect((she as { class?: string }).class).toBe('archer');
     });
 
-    it('the King’s wall keeps its height over the tower: 26 m off or more, and the farther rule holds from there', () => {
-      const f = floorOf(), text: string[] = [];
+    it('the King’s wall keeps its height over the tower’s roof: 26 m off or more, and the farther rule holds from up there', () => {
+      const f = watch('roof')[0].box, text: string[] = [];
       for (const { key, run: [a, b, c, d], top } of W.runs) {
         const m = Math.min(...fine([[a, b], [c, d]], 0.25).map(([x, z]) => boxD(f, x, z)));
         expect(m, key).toBeGreaterThanOrEqual(26);
         if (m > W.reach) continue;
-        text.push(`${key} ${m.toFixed(1)} m off, ${(top - W.over + W.farther - f.max.y).toFixed(2)} m to spare`);
-        expect(f.max.y, key).toBeLessThanOrEqual(top - W.over + W.farther);
+        const spare = top - W.over + W.farther - f.max.y;
+        text.push(`${key} ${m.toFixed(1)} m off, ${spare.toFixed(2)} m to spare`);
+        // (three runs by name: the leaps from the roof at them are tried in sakuraTower.test.ts)
+        expect(spare, key).toBeGreaterThanOrEqual(-(W.roofShort[key] ?? 0));
       }
       console.log(`WATCH seed ${seed}: the wall over the tower: ${text.join('; ') || 'no run within its reach'}`);
     });
@@ -290,16 +334,8 @@ for (const seed of SEEDS)
       for (const s of watch('palisade')) expect(Math.min(...path.map(([x, z]) => boxD(s.box, x, z))), `piece ${s.id} at ${text([middle(s.box)])}`).toBeGreaterThanOrEqual(1.9);
     });
 
-    it('every fight with ground of its own stands inside it, with room for a body', () => {
-      for (const { ids, box: [x0, z0, x1, z1] } of S.grounds) for (const id of ids) {
-        const e = posts().get(id)!, b = e.guardBox!;
-        expect([b.min.x, b.min.z, b.max.x, b.max.z], `${id}`).toEqual([x0, z0, x1, z1]);
-        expect(Math.min(e.pos.x - x0, x1 - e.pos.x, e.pos.z - z0, z1 - e.pos.z), `${id}`).toBeGreaterThan(1);
-      }
-    });
-
-    it('nobody rests on its palisade, carts, posts or roof, and no trunk or plant crowds it', () => {
-      const shed = ['palisade', 'cart', 'post', 'roof'].flatMap(watch), all = [...shed, ...watch('floor'), ...watch('stair')];
+    it('nobody rests on its palisade, carts or posts, and no trunk or plant crowds it', () => {
+      const shed = ['palisade', 'cart', 'post'].flatMap(watch), all = [...shed, ...watch('roof'), ...watch('floor'), ...watch('stair')];
       expect(watch('cart')).toHaveLength(2);
       for (const s of shed) expect(s.slideTop === true && s.climbable === false, `${s.tag} ${s.id}`).toBe(true);
       const close: string[] = [];
@@ -312,133 +348,5 @@ for (const seed of SEEDS)
         const dx = tx - line[0], dz = tz - line[1], t = Math.max(0, Math.min(1, ((d.pos.x - line[0]) * dx + (d.pos.z - line[1]) * dz) / (dx * dx + dz * dz)));
         expect(Math.hypot(d.pos.x - line[0] - dx * t, d.pos.z - line[1] - dz * t), `cherry at (${d.pos.x}, ${d.pos.z})`).toBeGreaterThanOrEqual(K.view - 0.01);
       }
-    });
-
-    // --- the cave behind the watchtower: a level of its own, with its floor dug and its stones up (every row above stands without them)
-    describe('the cave behind the watchtower', () => {
-      const C = S.cave, tags = ['roof', 'side', 'boulder', 'stone'] as const;
-      let cave: Level, phys: PhysicsWorld;
-      beforeAll(() => {
-        const had = CAVE_GROUND_ON.on;
-        SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = CAVE_GROUND_ON.on = true;
-        try { cave = buildJourney(seed); } finally { CAVE_GROUND_ON.on = had; }
-        phys = new PhysicsWorld(cave);
-      }, T);
-      const g = (x: number, z: number) => phys.terrainHeight(x, z), over = (x: number, z: number, up: number) => ({ x, y: g(x, z) + up, z }), text = (x: number, z: number) => `(${x.toFixed(1)}, ${z.toFixed(1)})`;
-      const stones = () => tags.flatMap((t) => cave.solids.filter((s) => s.tag === `cave-${t}`));
-      const candle = () => { const d = cave.decor.filter((q) => q.tag === 'cave-candle'); expect(d).toHaveLength(1); return d[0].pos; };
-      const find = () => { const f = (cave as Level & { finds?: { id: number; kind: string; pos: { x: number; y: number; z: number } }[] }).finds!.filter((q) => q.id === C.find.id); expect(f).toHaveLength(1); return f[0]; };
-      const floor = () => cave.solids.find((s) => s.tag === 'camp-watch-floor')!.box;
-      const way = () => cave.paths!.find((p) => p.id === 'sakura-cave-way')!.points.map((p) => [p.x, p.z] as const);
-      /** what stops the line from `a` to `b`, or null */
-      const stop = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => { const r = phys.raycast(a, b); return r && (r.solid ? r.solid.tag ?? r.solid.material : 'the ground'); };
-      /** no solid between a step's height and his head, over this spot */
-      const open = (x: number, z: number, y = g(x, z)) => !phys.querySolids({ min: { x: x - 0.005, y: y + 0.45, z: z - 0.005 }, max: { x: x + 0.005, y: y + 1.7, z: z + 0.005 } }).length;
-
-      it('from all over the tower’s floor he sees the candle; from the path and the clearing neither it nor the find', () => {
-        const f = floor(), c = candle(), item = find().pos, blind: string[] = [], seen: string[] = [];
-        for (let i = 0; i < 5; i++) for (let k = 0; k < 5; k++) {
-          const x = f.min.x + 0.3 + ((f.max.x - f.min.x - 0.6) * i) / 4, z = f.min.z + 0.3 + ((f.max.z - f.min.z - 0.6) * k) / 4, by = stop({ x, y: f.max.y + 1.7, z }, c);
-          if (by) blind.push(`${text(x, z)}: ${by}`);
-        }
-        const [cx, cz, r] = S.clearings.hollow, eyes: [string, number, number][] = fine(sakuraTrail(), 0.5).filter(([x, z]) => Math.hypot(x - c.x, z - c.z) <= 40).map(([x, z]) => ['the path', x, z]);
-        const onPath = eyes.length;
-        for (let x = cx - r; x <= cx + r; x += 0.5) for (let z = cz - r; z <= cz + r; z += 0.5) if (Math.hypot(x - cx, z - cz) <= r && g(x, z) < g(cx, cz) + 1) eyes.push(['the clearing', x, z]); // (its floor: on some seeds the slope to the shelf comes into its edge)
-        for (const [what, x, z] of eyes) {
-          const eye = over(x, z, 3.2);
-          if (phys.querySolids({ min: { x: x - 0.01, y: eye.y - 0.01, z: z - 0.01 }, max: { x: x + 0.01, y: eye.y + 0.01, z: z + 0.01 } }).length) continue; // (inside the tower)
-          if (!stop(eye, c)) seen.push(`the candle from ${what} ${text(x, z)}`);
-          if (!stop(eye, { ...item, y: item.y + 0.1 })) seen.push(`the find from ${what} ${text(x, z)}`);
-        }
-        console.log(`CAVE seed ${seed}: the candle from ${25 - blind.length} of 25 places on the floor${blind.length ? `, not from ${blind.join('; ')}` : ''}; from ${onPath} places on the path and ${eyes.length - onPath} in the clearing: ${seen.length ? seen.slice(0, 8).join('; ') : 'neither'}`);
-        expect(onPath).toBeGreaterThan(20);
-        expect(seen).toEqual([]);
-        // (the floor's own south-east post hides it from a few places: one step aside and it is there)
-        expect(blind.filter((q) => !q.endsWith('camp-watch-post')), 'hidden by something else than a post').toEqual([]);
-        expect(blind.length).toBeLessThanOrEqual(6);
-      }, T);
-
-      it('the archer cannot see him at the find; from the mouth he sees her chest and her head', () => {
-        const she = cave.spawns.enemies.find((e) => e.id === 2509)!.pos, [x, z] = C.find.at, mouth = over(70.4, -70, 1.6);
-        // (wherever he can stand to take it, and any part of him)
-        const shot: string[] = [];
-        let places = 0;
-        for (let a = -1; a <= 1 + 1e-6; a += 0.2) for (let b = -1; b <= 1 + 1e-6; b += 0.2) {
-          const [px, pz] = [x + a, z + b], y = Math.max(...[-0.32, 0, 0.32].flatMap((c) => [-0.32, 0, 0.32].map((d) => g(px + c, pz + d))));
-          if (Math.hypot(a, b) > 1 || y > g(x, z) + 0.4 || !phys.isFree({ min: { x: px - 0.35, y: y + 0.02, z: pz - 0.35 }, max: { x: px + 0.35, y: y + 1.7, z: pz + 0.35 } })) continue;
-          places++;
-          for (const up of [0.5, 1, 1.45, 1.65]) if (!stop({ ...she, y: she.y + 1.55 }, { x: px, y: y + up, z: pz })) shot.push(`${text(px, pz)}, ${up} m up`);
-        }
-        console.log(`CAVE seed ${seed}: ${places} places to stand at the find, ${shot.length} lines of hers to him${shot.length ? `: ${shot.slice(0, 6).join('; ')}` : ''}`);
-        expect(places).toBeGreaterThan(5);
-        expect(shot).toEqual([]);
-        expect(stop(mouth, { ...she, y: she.y + 1 }), 'her chest').toBeNull();
-        expect(stop(mouth, { ...she, y: she.y + 1.55 }), 'her head').toBeNull();
-      });
-
-      it('nothing stands on its trail or beside it, and the cave is 2.2 m wide up to the find', () => {
-        const line = fine(way(), 0.1), bad: string[] = [];
-        for (let i = 1; i < line.length - 1; i++) {
-          const [x, z] = line[i], a = line[i - 1], b = line[i + 1], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-          if (x < S.watch.tower.x1) continue; // (from the tower's back on)
-          for (let s = -0.7; s <= 0.7 + 1e-6; s += 0.1) { const p = x + ((b[1] - a[1]) * s) / l, q = z - ((b[0] - a[0]) * s) / l; if (!open(p, q)) { bad.push(`${text(p, q)}, ${Math.abs(s).toFixed(1)} m beside the trail at ${text(x, z)}`); break; } }
-        }
-        for (let x = 70; x < C.find.at[0]; x += 0.1) for (let s = -1.1; s <= 1.1 + 1e-6; s += 0.1) if (!open(x, -70 + s)) { bad.push(`in the cave at ${text(x, -70 + s)}`); break; }
-        expect(bad).toEqual([]);
-      });
-
-      it('… and wherever the trail is drawn in it, a square of 2.2 m passes from the tower’s back into the cave', () => {
-        const free = (x: number, z: number) => !phys.querySolids({ min: { x: x - 1.09, y: g(x, z) + 0.5, z: z - 1.09 }, max: { x: x + 1.09, y: g(x, z) + 1.7, z: z + 1.09 } }).length;
-        const key = (i: number, k: number) => `${i},${k}`, queue: [number, number][] = [[650, -663]], seen = new Set([key(650, -663)]);
-        expect(free(65, -66.3), 'behind the tower').toBe(true);
-        let inside = false;
-        while (queue.length && !inside) {
-          const [i, k] = queue.shift()!;
-          inside = i >= 711;
-          for (const [a, b] of [[i + 1, k], [i - 1, k], [i, k + 1], [i, k - 1]]) if (a >= 630 && a <= 720 && b >= -740 && b <= -620 && !seen.has(key(a, b)) && free(a / 10, b / 10)) seen.add(key(a, b)), queue.push([a, b]);
-        }
-        expect(inside).toBe(true);
-      }, T);
-
-      it('the find lies on its stone, on the cave’s floor: he has room to stand before it', () => {
-        const f = find(), s = cave.solids.filter((q) => q.tag === 'cave-stone'), [x, z] = C.find.at;
-        const stand = x - C.find.side / 2 - 0.4, y = Math.max(...[-0.32, 0, 0.32].flatMap((a) => [-0.32, 0, 0.32].map((b) => g(stand + a, z + b))));
-        console.log(`CAVE seed ${seed}: along z ${z} the ground is ${[70, 71, 72, 72.5, 73, 73.5, 74, 75].map((q) => `${g(q, z).toFixed(2)} at x ${q}`).join(', ')}; the find at y ${f.pos.y.toFixed(2)}, the roof over it from ${C.roof[2][4]}`);
-        expect(s).toHaveLength(1);
-        expect([f.kind, f.pos.x, f.pos.z]).toEqual(['shuriken', x, z]);
-        expect(f.pos.y).toBeCloseTo(s[0].box.max.y, 6);
-        expect(f.pos.y, 'under the roof').toBeLessThan(C.roof[2][4]);
-        expect(phys.isFree({ min: { x: stand - 0.35, y: y + 0.02, z: z - 0.35 }, max: { x: stand + 0.35, y: y + 1.7, z: z + 0.35 } }), `a body at ${text(stand, z)}, feet at ${y.toFixed(2)}`).toBe(true);
-      });
-
-      it('no stone of it is a step up: none over 12.4, none wider than 1.5 m, and the shelf 8.5 m and more over them', () => {
-        const all = stones();
-        expect(all).toHaveLength(C.roof.length + C.sides.length + C.boulders.length + 1);
-        const high = Math.max(...all.map((s) => s.box.max.y)), x0 = Math.min(...all.map((s) => s.box.min.x)), x1 = Math.max(...all.map((s) => s.box.max.x));
-        for (const s of all) {
-          expect(s.slideTop === true && s.climbable === false && s.material === 'rock', `${s.tag} ${s.id}`).toBe(true);
-          expect(Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z), `${s.tag} ${s.id}`).toBeLessThanOrEqual(1.5);
-        }
-        let shelf = Infinity;
-        for (let x = x0; x <= x1 + 1e-6; x += 0.2) shelf = Math.min(shelf, g(x, -60));
-        console.log(`CAVE seed ${seed}: its highest stone ${high.toFixed(2)}, the shelf from ${shelf.toFixed(2)}`);
-        expect(high).toBeLessThanOrEqual(12.4);
-        expect(shelf - high).toBeGreaterThanOrEqual(8.5);
-      });
-
-      it('nothing grows on it: no trunk, plant or lantern within 1.6 m, nor within 2.5 m of the line from the tower to the candle', () => {
-        const f = middle(floor()), c = candle(), line = fine(way(), 0.1), sight = fine([f, [c.x, c.z]], 0.1), all = stones(), close: string[] = [];
-        const near = (what: string, x: number, z: number, r: number) => {
-          const d = Math.min(...all.map((s) => boxD(s.box, x, z)), ...line.map((p) => Math.hypot(p[0] - x, p[1] - z))) - r, v = Math.min(...sight.map((p) => Math.hypot(p[0] - x, p[1] - z))) - r;
-          if (d < C.free || v < C.view) close.push(`${what} at ${text(x, z)}: ${d.toFixed(1)} m, ${v.toFixed(1)} m from the line`);
-        };
-        for (const s of cave.solids) if (s.tag === 'trunk' || (s.tag === 'rock' && s.shape === 'cylinder')) near(`${s.tag} ${s.id}`, ...middle(s.box), (s.box.max.x - s.box.min.x) / 2);
-        for (const d of cave.decor) if (['grass', 'reeds', 'bamboo', 'blossom', 'pine', 'maple', 'stoneLantern'].includes(d.kind)) near(d.tag ?? d.kind, d.pos.x, d.pos.z, 0);
-        expect(close).toEqual([]);
-        // (the growth that slows: none on all this ground, and its rules hold with the cave in it)
-        const slow = [...line, ...sight, ...all.map((s) => middle(s.box))].filter(([x, z]) => cave.growths!.some((q) => growthDepth(cave, q, x, z) > 0));
-        expect(slow.map(([x, z]) => text(x, z))).toEqual([]);
-        expect(growthReport(cave).problems.filter((p) => p.startsWith('growth'))).toEqual([]);
-      }, T);
     });
   });

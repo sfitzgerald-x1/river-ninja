@@ -28,7 +28,6 @@ const TABLE: Record<string, Row> = {
   'bandit/king.ts::walkHome': { n: 1, cats: ["gate-B"], why: "capSites.test.ts › the bandits and the King: standable (the home spot is chosen and placed on the same tick)" },
   'berserker/berserker.ts::constructor': { n: 1, cats: ["constructor"] },
   'berserker/berserker.ts::integrate': { n: 4, cats: ["physics-copy", "restore"] },
-  'berserker/berserker.ts::keepInBox': { n: 3, cats: ["physics-copy", "restore"], why: "a guard box: the step physics made, held at the box's edge where the body is free, or the pose the step began from" },
   'berserker/berserker.ts::runLeap': { n: 5, cats: ["gate-B", "arc-step", "clears-grounded"], why: "berserker/landing.test.ts › the chop leap and the hop onto a slide-off top" },
   'berserker/berserker.ts::runRush': { n: 2, cats: ["gate-A", "physics-copy", "restore"], why: "capSites.test.ts › supportedAt (each step's footing)" },
   'boss/master/echo.ts::constructor': { n: 1, cats: ["not-a-body"] },
@@ -130,6 +129,10 @@ const TABLE: Record<string, Row> = {
   'shared/kinematics.ts::offTrunkTop': { n: 5, cats: ["gate-A", "clears-grounded"], why: "the shared exit: a collision-free step off the top; home through placeOnGround" },
   'shared/kinematics.ts::onCapAt': { n: 3, cats: ["not-a-body"], why: "the probe body" },
   'shared/kinematics.ts::placeOnGround': { n: 3, cats: ["gate-A"], why: "capSites.test.ts › shared placeOnGround" },
+  'wanderer/wanderer.ts::constructor': { n: 1, cats: ["constructor"] },
+  'wanderer/wanderer.ts::integrate': { n: 7, cats: ["physics-copy", "restore"] },
+  'wanderer/wanderer.ts::runLeap': { n: 4, cats: ["gate-B", "arc-step", "clears-grounded"], why: "wanderer/wanderer.test.ts › his leap back onto a chip that came under it after take-off" },
+  'wanderer/wanderer.ts::runLunge': { n: 4, cats: ["gate-A", "physics-copy", "restore"], why: "capSites.test.ts › supportedAt (each step's footing)" },
   'wisp/wisp.ts::constructor': { n: 1, cats: ["never-grounds"], why: "a wisp hovers" },
   'wisp/wisp.ts::drift': { n: 3, cats: ["never-grounds"], why: "a wisp hovers" },
   'wisp/wisp.ts::runDash': { n: 5, cats: ["never-grounds"], why: "a wisp hovers" },
@@ -165,6 +168,7 @@ const SUPPORT: [string, string][] = [
 /** Support QUERIES that return a height or a shape, not a verdict: every predicate built on them is gated above. */
 export const SUPPORT_HEIGHTS: Record<string, string> = {
   'bandit/bandit.ts::supported': 'calls supportedAt (gated)',
+  'wanderer/wanderer.ts::supported': 'calls supportedAt (gated)',
   'berserker/berserker.ts::supported': 'calls supportedAt (gated)',
   'bandit/king.ts::footSupport': "a height; the King's steps are judged by supportedAt (gated)",
   'player/motor.ts::standable': "a shape query; the poses it blesses are settled through settles / resolveSupport (gated)",

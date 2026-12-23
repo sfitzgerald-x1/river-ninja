@@ -9,12 +9,12 @@
 // Compare its times only with its own: it runs at full sprint wherever the ground is clear, water included, and turns at no cost.
 // Block the trail only if a way ALONG the trail is allowed to be quick; left open, a slit from one bend to the next is found too.
 //
-// HOW NARROW A GAP IT FINDS: it looks at the middle of each cell, so a clear strip narrower than a cell can fall between two of them. With
-// the default cell (0.25 m) it finds every strip 0.5 m wide or wider, wherever it lies and at any angle: quickWay.test.ts holds that.
-// Narrower ones it may miss (nobody sprints along a strip that is narrower than he is). A larger `cell` is faster and gives that up.
+// HOW NARROW A GAP IT FINDS: straight strips of clear ground 0.5 m wide and wider, wherever they lie and at any angle, with the default
+// cell of 0.25 m (quickWay.test.ts holds that; a larger `cell` is faster and gives it up). It does not look for narrower ones: it reads
+// the middle of each cell, and a narrower strip can fall between two. A pass is no proof against those.
 //
-// WHAT IT DOES NOT KNOW: jumps, climbs, wall-runs, ledges and Phase. A way it finds is a CANDIDATE: send the real player along it
-// before you call it open. A pass says only that no gap at ground level is quicker.
+// WHAT ELSE IT DOES NOT KNOW: jumps, climbs, wall-runs, ledges and Phase. A way it finds is a CANDIDATE: send the real player along it
+// before you call it open.
 import { MAX_WALK_SLOPE_DEG, type Level } from '../../core/contract';
 import type { Sim } from '../../core/sim';
 import { denseDepth } from '../../mechanics/shared/growth';
@@ -86,14 +86,15 @@ const STEPS: [number, number][] = [];
 for (let r = -2; r <= 2; r++) for (let c = -2; c <= 2; c++) if ((r || c) && Math.abs(r) + Math.abs(c) !== 4 && !(Math.abs(r) === 2 && !c) && !(Math.abs(c) === 2 && !r)) STEPS.push([r, c]);
 
 /** the quickest way from `from` to within `reach` m of `to` that never enters `blocked`; null when there is none on foot */
-export function quickWay(m: QuickMap, from: XZ, to: XZ, o: { blocked?: (x: number, z: number) => boolean; reach?: number } = {}): QuickWay | null {
+export function quickWay(m: QuickMap, from: XZ, to: XZ, o: { blocked?: (x: number, z: number) => boolean; reach?: number; pace?: number } = {}): QuickWay | null {
   const { cols, rows, cell, bounds: b } = m;
   const reach = o.reach ?? 2.5;
   const px = (i: number) => b.x0 + ((i % cols) + 0.5) * cell;
   const pz = (i: number) => b.z0 + (Math.floor(i / cols) + 0.5) * cell;
   const shut = new Uint8Array(m.solid);
   if (o.blocked) for (let i = 0; i < shut.length; i++) if (!shut[i] && o.blocked(px(i), pz(i))) shut[i] = 1;
-  const pace = (i: number) => SPRINT + (IN_GROWTH - SPRINT) * Math.min(1, m.depth[i] / FULL_DEPTH);
+  const top = o.pace ?? SPRINT; // m/s on clear ground: his sprint, or a slower pace the test asks for (not under the growth's own 4.7)
+  const pace = (i: number) => top + (IN_GROWTH - top) * Math.min(1, m.depth[i] / FULL_DEPTH);
   const best = new Float64Array(cols * rows).fill(Infinity);
   const back = new Int32Array(cols * rows).fill(-1);
   // (a binary heap of [seconds, cell]; an entry that has been bettered since is skipped)

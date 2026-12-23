@@ -1,23 +1,27 @@
 name: CI
-# Every PR and every main commit: types, build and the fast tests. A PR also runs the slow tests (scripts/slow-tests.tsv, read by
-# scripts/test-suites.mjs) that it changes or whose watched files it changes. The critical ones ("pr", "pr-long") all run, on up
-# to six machines; if they can't fit, the plan step fails and so does the check. The "nightly" ones get the room that is left on
-# three machines: the plan step names those that don't fit (DEFERRED), they are not run here, and don't fail the check. The whole
-# slow roster runs in nightly.yml.
+# Every non-draft PR update and main push: types, build and fast tests. On a PR, a nonempty slow plan blocks the
+# required check until a `ready` label is added on that version. A label event reruns fast checks and runs selected
+# slow tests in the same workflow. Critical tests cannot be deferred; nightly.yml runs the full slow roster.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled]
   push:
     branches: [main]
 permissions:
   contents: read
-# a new push to a PR cancels that PR's run in flight. main has one run at a time: it always finishes, and of the commits that
-# arrive meanwhile only the newest waits for its turn (it contains the others), so a burst of merges doesn't take every machine
+# Ignored label events get a unique group so they cannot cancel or replace a pending PR run. A push or conversion
+# to draft does cancel the old PR run. Main finishes its active run and retains only the newest queued commit.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    ci-${{ github.event.action == 'labeled' && (github.event.label.name != 'ready' || github.event.pull_request.draft)
+    && format('ignored-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   types-build:
     name: typecheck + build
+    if: >-
+      github.event_name != 'pull_request' || (github.event.pull_request.draft == false
+      && (github.event.action != 'labeled' || github.event.label.name == 'ready'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -39,14 +43,29 @@ jobs:
           plan='[]' # main: none, the whole roster runs nightly
           if [ "$EVENT" = pull_request ]; then plan=$(node scripts/test-suites.mjs plan-pr); fi
           echo "slow plan: $plan"
+          # One value, at most eight jobs, contiguous shard IDs, and at most one extended job, queued first.
+          jq -es '
+            length == 1 and (.[0] |
+              type == "array" and length <= 8
+              and ([.[].shard] | sort) == [range(1; length + 1)]
+              and all(.[]; (.extended | type) == "boolean"
+                and (.seconds | type == "number" and . >= 0 and . == floor)
+                and (if .normal == 0 then .extended and .seconds == 0 else .seconds > 0 end))
+              and ([.[] | select(.extended)] | length) <= 1
+              and ([.[].normal | select(. != 0)] as $n | all($n[]; . == ($n | length)))
+              and . == sort_by([(if .extended then 0 else 1 end), -.seconds, .shard]))
+          ' <<< "$plan" > /dev/null || { echo "missing or malformed slow plan"; exit 1; }
           echo "slow-plan=$plan" >> "$GITHUB_OUTPUT"
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx vite build
   fast:
     name: fast tests ${{ matrix.shard }}/3
+    if: >-
+      github.event_name != 'pull_request' || (github.event.pull_request.draft == false
+      && (github.event.action != 'labeled' || github.event.label.name == 'ready'))
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -60,18 +79,23 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - if: matrix.shard == 1
+        run: node --test scripts/test-suites.activity.test.mjs
       - run: npm run test:fast -- --shard=${{ matrix.shard }}/3 --budget # shard 1 also checks the critical rows' watched paths
   slow:
     name: slow tests ${{ matrix.shard }}
     needs: [types-build]
-    if: needs.types-build.outputs.slow-plan != '' && needs.types-build.outputs.slow-plan != '[]'
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.draft == false
+      && github.event.action == 'labeled' && github.event.label.name == 'ready'
+      && needs.types-build.outputs.slow-plan != '' && needs.types-build.outputs.slow-plan != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.extended && 50 || 15 }}
+    timeout-minutes: ${{ matrix.extended && 65 || 30 }}
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 5 # concurrency, not the maximum size of the slow plan
       matrix:
-        include: ${{ fromJSON(needs.types-build.outputs.slow-plan) }} # [{ shard, normal, extended }]
+        include: ${{ fromJSON(needs.types-build.outputs.slow-plan) }} # [{ shard, normal, extended, seconds }] in queue order
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,41 +109,62 @@ jobs:
         id: install
       - name: slow tests of this shard
         if: matrix.normal > 0
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: node scripts/test-suites.mjs pr --shard=${{ matrix.shard }}/${{ matrix.normal }}
       - name: the pr-long test
         if: ${{ !cancelled() && matrix.extended && steps.install.outcome == 'success' }} # also when the shard failed
         timeout-minutes: 35
         run: node scripts/test-suites.mjs pr-long
-  # the single status the merge flow reads (same name as before): green only when every job above is. The slow tests may
-  # be skipped only when the plan says, in so many words, that there are none
+  # Drafts and unrelated labels must not publish even a skipped job under the required check name.
   check:
-    name: npm run check (typecheck + tests + build)
+    name: >-
+      ${{ github.event_name == 'pull_request' && (github.event.pull_request.draft
+      || (github.event.action == 'labeled' && github.event.label.name != 'ready'))
+      && 'CI result (ignored event)' || 'npm run check (typecheck + tests + build)' }}
     runs-on: ubuntu-latest
     needs: [types-build, fast, slow]
-    if: always()
+    if: >-
+      always() && (github.event_name != 'pull_request' || (github.event.pull_request.draft == false
+      && (github.event.action != 'labeled' || github.event.label.name == 'ready')))
     steps:
       - env:
           BUILD: ${{ needs.types-build.result }}
           FAST: ${{ needs.fast.result }}
           SLOW: ${{ needs.slow.result }}
           PLAN: ${{ needs.types-build.outputs.slow-plan }}
+          EVENT: ${{ github.event_name }}
+          APPROVED: ${{ github.event.action == 'labeled' && github.event.label.name == 'ready' }}
         run: |
           echo "types-build: $BUILD, fast: $FAST, slow: $SLOW, slow plan: $PLAN"
+          if [ "$BUILD" != success ] || [ "$FAST" != success ]; then
+            echo "typecheck, build or fast tests did not pass"
+            exit 1
+          fi
           case "$PLAN" in
+            '') echo 'missing slow plan'; exit 1 ;;
             '[]') expected=skipped ;;
-            *)
-              expected=success
-              # exactly one JSON value: 1 to 6 jobs, shards 1, 2, 3..., every one with work, at most one extended, and as many
-              # regular jobs as their denominator says
-              jq -es '
-                length == 1 and (.[0] |
-                  type == "array" and length >= 1 and length <= 6
-                  and [.[].shard] == [range(1; length + 1)]
-                  and all(.[]; (.extended | type) == "boolean" and (.normal != 0 or .extended))
-                  and ([.[] | select(.extended)] | length) <= 1
-                  and ([.[].normal | select(. != 0)] as $n | all($n[]; . == ($n | length))))
-              ' <<< "$PLAN" > /dev/null || { echo "missing or malformed slow plan"; exit 1; }
-              ;;
+            *) expected=success ;; # validated before the build job publishes the plan
           esac
-          test "$BUILD" = success && test "$FAST" = success && test "$SLOW" = "$expected"
+          if [ "$EVENT" = pull_request ] && [ "$APPROVED" != true ] && [ "$expected" = success ]; then
+            if [ "$SLOW" = skipped ]; then
+              echo 'slow tests not run yet: waiting for `ready`'
+            else
+              echo 'unexpected slow run without a `ready` label event'
+            fi
+            exit 1
+          fi
+          if [ "$SLOW" != "$expected" ]; then
+            echo "slow tests: expected $expected, got $SLOW"
+            exit 1
+          fi
+  waiting-ready:
+    name: Slow tests waiting for ready
+    needs: [types-build, fast, slow]
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false
+      && github.event.action != 'labeled' && needs.types-build.result == 'success' && needs.fast.result == 'success'
+      && needs.slow.result == 'skipped' && needs.types-build.outputs.slow-plan != '' && needs.types-build.outputs.slow-plan != '[]'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo 'slow tests not run yet: waiting for `ready`' >> "$GITHUB_STEP_SUMMARY"

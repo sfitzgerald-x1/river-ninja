@@ -27,6 +27,7 @@ function built(seed: number, on: boolean): Level {
 const text = (q: Vec3) => `(${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`;
 const isGate = (s: Solid) => s.tag === 'sakura-toll-wall' || s.tag === 'sakura-water-wall';
 const entry = (name: string) => SLIDE_TOP_ALLOWLIST.find((a) => a.name === name)!;
+const BOULDER = "the round boulder by the bandit lieutenant's camp, seed 1";
 /** the four wide pieces: by the entries that allow them */
 const wide = (level: Level): Solid[] => level.solids.filter((s) => ["the sakura maze's toll gate", "the sakura maze's water gate"].some((n) => entry(n).is(s, level)));
 
@@ -52,7 +53,9 @@ for (const seed of [1, 2, 3])
       expect(near(0.5), '0.5 m nearer to the wall').toMatch(/\('sakura-toll-wall'\) 1\.00 m away \(≥ 3\)/);
       expect(near(0.08), 'still at its place, but under 1.5 m').toMatch(/\('sakura-toll-wall'\) 1\.42 m away \(≥ 1\.5\)/);
       // (the same name, on the other side of the same wall)
-      expect(says(level, S.toll.x1 + 1.6, z).join('\n')).toMatch(/not on open ground[^\n]*\('sakura-toll-wall'\) 1\.60 m away \(≥ 3\)/);
+      // (… the maze's trees left out: one may stand nearer than the wall there)
+      const bare: Level = { ...level, solids: level.solids.filter((q) => q.tag !== 'trunk') };
+      expect(says(bare, S.toll.x1 + 1.6, z).join('\n')).toMatch(/not on open ground[^\n]*\('sakura-toll-wall'\) 1\.60 m away \(≥ 3\)/);
     }, T);
 
     it('with the maze off nothing changes: the shrine passes at the bridge head, and 1.6 m is not enough there', () => {
@@ -67,7 +70,7 @@ for (const seed of [1, 2, 3])
     /** the solid a report names */
     const named = (l: Level, report: string) => l.solids.find((s) => s.id === Number(report.match(/solid (\d+)/)?.[1]));
     /** what the maze itself has built */
-    const ofMaze = (s?: Solid) => !!s && (/^(king-wall|sakura-|camp-watch-|cave-)/.test(s.tag ?? '') || (s.tag === 'trunk' && s.slideTop === true));
+    const ofMaze = (s?: Solid) => !!s && (/^(king-wall|sakura-|camp-watch-)/.test(s.tag ?? '') || (s.tag === 'trunk' && s.slideTop === true));
 
     it('the toll gate’s entry is for three pieces, the water gate’s for one; the rules for slide-off tops name nothing the maze has built', () => {
       const [toll, water] = ["the sakura maze's toll gate", "the sakura maze's water gate"].map((n) => level.solids.filter((s) => entry(n).is(s, level)));
@@ -83,6 +86,29 @@ for (const seed of [1, 2, 3])
       const rocks = level.solids.filter((s) => s.tag === 'rock' && s.slideTop);
       console.log(`SAKURA RULES seed ${seed}: boulders with the flag: ${rocks.map((s) => `${s.id}, ${(s.box.max.x - s.box.min.x).toFixed(2)} m across`).join('; ') || 'none'}`);
       expect([...slideTopProblems(level), ...capExitProblems(level, new PhysicsWorld(level))].filter((q) => rocks.includes(named(level, q)!))).toEqual([]);
+    }, T);
+
+    if (seed === 1) it('the wide boulder by the lieutenant’s camp: the entry is for that one stone; wider, elsewhere or half a metre on it is reported; and it sheds him from everywhere', () => {
+      const is = (q: Solid) => entry(BOULDER).is(q, level), mine = level.solids.filter((q) => SLIDE_TOP_ALLOWLIST.some((e) => e.name === BOULDER && e.is(q, level)));
+      expect(mine.map((q) => q.tag)).toEqual(['rock']);
+      const [s] = mine, { min, max } = s.box, c = { x: (min.x + max.x) / 2, z: (min.z + max.z) / 2 };
+      const as = (o: { dx?: number; dz?: number; r?: number }): Solid => { const r = o.r ?? (max.x - min.x) / 2, x = c.x + (o.dx ?? 0), z = c.z + (o.dz ?? 0); return { ...s, box: box3(x - r, min.y, z - r, x + r, max.y, z + r) }; };
+      expect(is(as({}))).toBe(true);
+      for (const [name, q] of [['1.9 m across', as({ r: 0.95 })], ['half a metre on', as({ dx: 0.5 })], ['20 m on', as({ dz: 20 })], ['climbable', { ...s, climbable: true }], ['no slide-off top', { ...s, slideTop: false }]] as [string, Solid][]) expect(is(q), name).toBe(false);
+      for (const q of [as({ r: 0.95 }), as({ dx: 0.5 })]) expect(slideTopProblems({ ...level, solids: level.solids.map((w) => (w === s ? q : w)) }).filter((t) => t.includes(`solid ${s.id} `))).toHaveLength(1);
+      // (the shared drop test; and the control: the same stone without the flag, on which he comes to stand)
+      const drops = (l: Level) => {
+        const sim = new Sim(l), top = (q: Vec3) => q.y > max.y - 0.05 && Math.hypot(q.x - c.x, q.z - c.z) < 0.86 + 0.36 && q.y > sim.physics.terrainHeight(q.x, q.z) + 0.35;
+        return capDrops(sim, realPlayer(sim).p, [s.box], 4, top, { grid: 0.2 });
+      };
+      const r = drops(level), bare = new Sim({ ...level, solids: level.solids.map((w) => (w === s ? { ...s, slideTop: false } : w)) }), { p: q } = realPlayer(bare, { x: c.x, y: max.y + 1.2, z: c.z });
+      for (let k = 0; k < 3 / FIXED_DT; k++) bare.step(emptyInput(), FIXED_DT);
+      console.log(`SAKURA RULES the boulder: ${r.drops} drops, ${r.touched} touched it, ${r.moves} air moves, put back ${r.rescued} times; faults ${r.faults.length}; without the flag he stands at y ${q.pos.y.toFixed(2)} (its top ${max.y.toFixed(2)})`);
+      expect(r.touched).toBeGreaterThan(50);
+      expect(r.faults.slice(0, 10)).toEqual([]);
+      expect(r.rescued).toBe(0);
+      expect(q.pos.y).toBeCloseTo(max.y, 1);
+      expect(q.body.grounded).toBe(true);
     }, T);
 
     it('without the King’s wall on them the four are reported again', () => {

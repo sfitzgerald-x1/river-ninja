@@ -98,7 +98,12 @@ describe('tuning envelope (discrete 60 Hz integration, see kinematics.ts)', () =
     expect([COMBAT.spin.damageMin, COMBAT.spin.damageMax]).toEqual([2 * COMBAT.swipes[0].damage, 3 * COMBAT.swipes[0].damage]);
     expect(COMBAT.spin.damageMax).toBeLessThan(NINJA.hp);
     expect(COMBAT.spin.damageMax + COMBAT.swipes[0].damage).toBeGreaterThanOrEqual(NINJA.hp);
-    expect(Math.ceil(NINJA.hp / COMBAT.shurikenDamage)).toBe(COMBAT.shurikenMax);
+    // a blade needs five shurikens: more than one starting hand, no more than the ceiling
+    const need = Math.ceil(NINJA.hp / COMBAT.shurikenDamage);
+    expect(need).toBe(5);
+    expect(need).toBeGreaterThan(COMBAT.shurikenStart);
+    expect(need).toBeLessThanOrEqual(COMBAT.shurikenCeiling);
+    expect(COMBAT.shurikenStart).toBeLessThanOrEqual(COMBAT.shurikenMax); // (the two must not cross unnoticed)
     expect(PLAYER.maxHp / NINJA.slashDamage).toBe(5);
     expect(COMBAT.spin.poiseMax).toBeGreaterThan(3 * COMBAT.swipes[0].poise);
   });

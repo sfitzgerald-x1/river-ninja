@@ -5,20 +5,24 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { buildJourney } from '../ascent/journey';
-import { CAVE_GROUND_ON } from '../caveGround';
+import { CAMPFIRE_GROUND_ON } from '../campfireGround';
+import { SAKURA_HIDDEN_ON } from './sakuraHidden';
 import { SAKURA_GROUND_ON } from '../sakuraGround';
+import { CAMPFIRE_ON } from './campfire';
 import { CAMP_WOODS } from './campWoods';
 import { SAKURA_MAZE_ON } from './sakuraMaze';
 
 /** as shipped: read before anything here sets them */
-const SHIPPED = { maze: SAKURA_MAZE_ON.on, ground: SAKURA_GROUND_ON.on, cave: CAVE_GROUND_ON.on };
+const SWITCHES = { maze: SAKURA_MAZE_ON, ground: SAKURA_GROUND_ON, hidden: SAKURA_HIDDEN_ON, campfire: CAMPFIRE_ON, campfireGround: CAMPFIRE_GROUND_ON };
+const SHIPPED = Object.fromEntries(Object.entries(SWITCHES).map(([k, s]) => [k, s.on]));
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const SEEDS = env.SEEDS ? env.SEEDS.split(',').map(Number) : [1, 2, 3];
 
-const build = (seed: number, maze: boolean): Level => {
-  const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
-  [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = [maze, maze];
-  try { return buildJourney(seed); } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was; }
+/** all five together: what any of them left behind would show in the next build */
+const build = (seed: number, on: boolean): Level => {
+  const all = Object.values(SWITCHES), was = all.map((s) => s.on);
+  for (const s of all) s.on = on;
+  try { return buildJourney(seed); } finally { all.forEach((s, i) => (s.on = was[i])); }
 };
 const hash = async (v: unknown): Promise<string> =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(v))))].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -36,7 +40,7 @@ const tagged = (l: Level): string[] => {
   const walk = (field: string, v: unknown): void => {
     if (!v || typeof v !== 'object') return;
     const { tag, pos } = v as { tag?: unknown; pos?: Vec3 };
-    if (typeof tag === 'string' && /^(sakura-|king-wall|camp-watch-|cave-)/.test(tag) && !(field === 'decor' && camps(tag, pos))) out.push(`${field}: ${tag}`);
+    if (typeof tag === 'string' && /^(sakura-|king-wall|camp-watch-)/.test(tag) && !(field === 'decor' && camps(tag, pos))) out.push(`${field}: ${tag}`);
     for (const q of Object.values(v)) walk(field, q);
   };
   for (const [field, v] of Object.entries(l)) if (field !== 'terrain' && field !== 'farTerrain') walk(field, v); // (numbers only)
@@ -44,7 +48,7 @@ const tagged = (l: Level): string[] => {
 };
 
 describe('with the sakura maze off, nothing of it is left', () => {
-  it('ships off: the maze, its ground, its cave', () => expect(SHIPPED).toEqual({ maze: false, ground: false, cave: false }));
+  it('ships off: the maze, its ground and hidden path, the campfire and its ground', () => expect(SHIPPED).toEqual({ maze: false, ground: false, hidden: false, campfire: false, campfireGround: false }));
 
   it.each(SEEDS)('seed %i: the same level before and after a build with the maze on; no record names it', async (seed) => {
     const first = build(seed, false), was = await digest(first);

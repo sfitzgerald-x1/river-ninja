@@ -6,6 +6,7 @@ import type { Level } from '../core/contract';
 import { buildJourney } from '../world/ascent/journey';
 import { PALACE_GATES } from '../world/journey/palace/gates';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON } from '../world/journey/sakuraMaze';
+import { duplicateIds } from '../world/validate';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const SEEDS = env.SEEDS ? env.SEEDS.split(',').map(Number) : [1, 2, 3];
@@ -30,6 +31,8 @@ describe("the sakura maze's toll gate among the journey's gates", () => {
     console.log(`GATES seed ${seed}: ${gates.map((g) => `${g.id} (${memberIds(level, g).size})`).join(', ')}`);
 
     expect(new Set(ids).size, `ids ${ids.join(', ')}`).toBe(ids.length);
+    // (every number of the level, the gates' too: main's own test never sees this gate while the maze is off)
+    expect(duplicateIds(level)).toEqual([]);
     expect(gates.filter((g) => g.groups.includes(S.camps.berserker.group)).map((g) => g.id), 'the toll gate').toEqual([S.gateId]);
     for (const spec of PALACE_GATES) {
       const g = gates.find((q) => q.id === spec.id);

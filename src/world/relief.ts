@@ -16,7 +16,6 @@ import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
-import { applyCaveGround, CAVE_GROUND_ON } from './caveGround';
 import { type TreeKind } from './forest';
 import { applySakuraGround, SAKURA_GROUND_ON } from './sakuraGround';
 import { applyCampfireGround, CAMPFIRE_GROUND_ON } from './campfireGround';
@@ -4461,8 +4460,6 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       deferLateTerrain(b, (bb) => applyFortressGround(bb, info));
       // (and the gully under the sakura maze's trail filled, off until the maze is on: see `sakuraGround.ts`)
       deferLateTerrain(b, (bb) => applySakuraGround(bb, !!journeyOf(info.layout), clearEditedCells));
-      // (and the floor of the cave behind the maze's watchtower, off until the cave is on: see `caveGround.ts`)
-      deferLateTerrain(b, (bb) => applyCaveGround(bb, !!journeyOf(info.layout), clearEditedCells));
       // (and the level ring of the campfire's clearing, off until the clearing is on: see `campfireGround.ts`)
       deferLateTerrain(b, (bb) => applyCampfireGround(bb, !!journeyOf(info.layout), clearEditedCells));
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
@@ -9476,7 +9473,7 @@ export const VALLEY_HEAD_ON = { on: true };
 export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. A new late edit adds its switch here. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON, SAKURA_GROUND_ON, CAVE_GROUND_ON, CAMPFIRE_GROUND_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON, SAKURA_GROUND_ON, CAMPFIRE_GROUND_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay
@@ -11050,11 +11047,67 @@ export function undergrowthFalloff(info: ReliefInfo): (x: number, z: number) => 
  * THE PER-LEG BUDGET (the perf worker's measurement on the journey layout, brief c25a3fcf, via the lead): per-frame cost
  * follows bamboo canes and, less, tree trunks; grass, ferns, shrubs, rocks and reeds are close to free. Per leg and for
  * the whole map.
+ * RAISED 2026-12-22 (the captain, on the performance worker's check): the map's decor from 22,000 and its zones from 500, which protect
+ * loading time and memory, NOT frame time, and leg 3's solids from 1300. No free pass: how much may stand close to a path is a limit of its
+ * own (`near`, the performance worker's).
  */
 export const LEG_BUDGET = {
   leg: { decor: 7500, canes: 3000, trees: 1500, solids: 1300, zones: 160 },
-  map: { decor: 22000, canes: 6000, solids: 3500, zones: 500 },
+  /** a leg's own limit where it differs */
+  legs: { 3: { solids: 1600 } } as Record<number, { solids?: number }>,
+  // (decor: 30,000 and zones: 600, were 22,000 and 500 — the captain, 2026-12-22, for the woods and mazes to come. Scenery protects
+  // LOAD TIME and memory, not frame time)
+  // (solids: 4,200, was 3,500 — Performance, 2026-12-22, with the palace and leg 3's far bank in. It protects loading, not frame time:
+  // crowding in one spot is what costs during play. Need more? Bring a load measurement)
+  map: { decor: 30000, canes: 6000, solids: 4200, zones: 600 },
+  /**
+   * How many pieces may stand within `r` metres of a path, a SAMPLED check (a point every 10 m or less along each path, `densestNearPaths`):
+   * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The numbers are the densest place that was measured and passed (the
+   * thousand gates: 3,736 and 9,629), not the point where it breaks. Need more? Bring the performance worker a timing.
+   */
+  near: [
+    { r: 60, decor: 4000 },
+    // (10,250 until leg 3's fork lands, then 10,000 again — performance and the captain, 2026-12-22: the Empress's woods and the far bank meet at
+    // the thousand gates, and the fork's paths take about 300 pieces away there. The fork's own pull request puts it back)
+    { r: 140, decor: 10250 },
+  ],
 } as const;
+
+/** The densest place along the level's paths for each `LEG_BUDGET.near` radius: pieces within `r` of a point on a path
+ *  (paths sampled every 10 m or less). */
+export function densestNearPaths(level: Level): { r: number; decor: number; x: number; z: number; path: string }[] {
+  const CELL = 35;
+  const cells = new Map<string, { x: number; z: number }[]>();
+  for (const { pos } of level.decor) {
+    const k = `${Math.floor(pos.x / CELL)},${Math.floor(pos.z / CELL)}`;
+    const c = cells.get(k);
+    if (c) c.push(pos);
+    else cells.set(k, [pos]);
+  }
+  const count = (x: number, z: number, r: number): number => {
+    let n = 0;
+    for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++)
+      for (let j = Math.floor((z - r) / CELL); j <= Math.floor((z + r) / CELL); j++)
+        for (const p of cells.get(`${i},${j}`) ?? []) if ((p.x - x) ** 2 + (p.z - z) ** 2 <= r * r) n++;
+    return n;
+  };
+  const worst = LEG_BUDGET.near.map(({ r }) => ({ r, decor: 0, x: 0, z: 0, path: '' }));
+  for (const path of level.paths ?? [])
+    for (let i = 0; i < path.points.length; i++) {
+      const a = path.points[i];
+      const b = path.points[i + 1] ?? a;
+      const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 10));
+      for (let k = 0; k < steps; k++) {
+        const x = a.x + ((b.x - a.x) * k) / steps;
+        const z = a.z + ((b.z - a.z) * k) / steps;
+        for (const w of worst) {
+          const n = count(x, z, w.r);
+          if (n > w.decor) Object.assign(w, { decor: n, x, z, path: path.id });
+        }
+      }
+    }
+  return worst;
+}
 
 /** The budget's breaches (empty when every leg and the map fit). Trees: maple, pine, blossom (not shrub-tagged scrub). */
 export function legBudgetProblems(level: Level): string[] {
@@ -11075,10 +11128,16 @@ export function legBudgetProblems(level: Level): string[] {
   for (const s of level.solids) { const e = g(s.leg); if (e) e.solids++; }
   for (const z of level.zones) { const e = g(z.leg); if (e) e.zones++; }
   for (const [leg, e] of [...per].sort((a, c) => a[0] - c[0]))
-    for (const k of ['decor', 'canes', 'trees', 'solids', 'zones'] as const)
-      if (e[k] > LEG_BUDGET.leg[k]) out.push(`leg ${leg}: ${e[k]} ${k} (≤ ${LEG_BUDGET.leg[k]})`);
+    for (const k of ['decor', 'canes', 'trees', 'solids', 'zones'] as const) {
+      const most = (k === 'solids' ? LEG_BUDGET.legs[leg]?.solids : undefined) ?? LEG_BUDGET.leg[k];
+      if (e[k] > most) out.push(`leg ${leg}: ${e[k]} ${k} (≤ ${most})`);
+    }
   const mapN = { decor: level.decor.length, canes: level.decor.filter((d) => d.kind === 'bamboo').length, solids: level.solids.length, zones: level.zones.length };
   for (const k of ['decor', 'canes', 'solids', 'zones'] as const) if (mapN[k] > LEG_BUDGET.map[k]) out.push(`the map: ${mapN[k]} ${k} (≤ ${LEG_BUDGET.map[k]})`);
+  densestNearPaths(level).forEach((w, i) => {
+    const max = LEG_BUDGET.near[i].decor;
+    if (w.decor > max) out.push(`near the paths: ${w.decor} decor within ${w.r} m of (${w.x.toFixed(0)}, ${w.z.toFixed(0)}) on '${w.path}' (≤ ${max})`);
+  });
   return out;
 }
 

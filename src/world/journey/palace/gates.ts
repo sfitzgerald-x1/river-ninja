@@ -16,6 +16,7 @@ import { PhysicsWorld } from '../../../core/physics';
 import { DRILL_YARD } from './drillYard';
 import { GARDEN } from './garden';
 import { fortGraph, type FortGraph, type FortLink } from './graph';
+import { gateStands } from './kit';
 
 type Axis = 'x' | 'z';
 
@@ -135,19 +136,18 @@ export function courtBox(level: Level, space: Box3): Box3 {
 }
 
 /** The palace's barred gates into `level.barredGates` (gate 8 stays the forecourt's). Nothing where the palace is not built; an
- *  opening that is not built (a stage switched off) gets no gate. Safe to call twice. */
+ *  opening that is not built (a stage switched off) gets no gate. Safe to call twice; a number another gate has is an error. */
 export function placeGates(level: Level): void {
   const g = fortGraph(level);
   if (!g.spaces.length) return;
   const ph = new PhysicsWorld(level);
   const gates = (level.barredGates ??= []);
   for (const spec of PALACE_GATES) {
-    if (gates.some((q) => q.id === spec.id)) continue;
     const found = linkOf(g, spec.gate), link = found?.link;
     const court = found && g.spaces.find((s) => s.id === found.opensWith);
     const groups = court && COURT_GROUPS[court.id];
     const bar = link && fitBar(level, ph, link.at, spec);
-    if (!court || !groups || !bar) continue;
+    if (!court || !groups || !bar || gateStands(level, spec.gate, spec.id, groups, bar)) continue;
     // THE COURT RUNS EXACTLY TO ITS MAIN GATE's BAR: no further (the hall's band ran 3 m on, up S3's flight behind the barricade) and
     // no less (the garden's stopped at the moat's bank, 6 m short of the drawbridge: whoever stood at the shut leaf was outside it)
     const box = courtBox(level, court.box);

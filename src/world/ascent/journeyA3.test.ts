@@ -2,7 +2,6 @@
 // escorts, his door shut on engagement with his barrier (his wards), his exit seal solid until his defeat or a skip;
 // layout 2's six pieces as the enemies coder measured them. With the game's debug start and the real GateController.
 import { describe, expect, it } from 'vitest';
-import { afterLate } from './afterLate';
 import type { BossId, HitResult, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { GateController } from '../../core/gates';
@@ -101,7 +100,7 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       // (on the stretched journey a POST-STRETCH job's solids come after the late ones: excused by the stretch's `replaced`
       // record, which lists each by its job)
       const postAdded = new Set((STRETCH_OF.get(level)?.replaced ?? []).filter((r) => r.kind === 'solid' && !r.removed).map((r) => r.id));
-      const after = level.solids.filter((s) => s.id > ids[ids.length - 1] && !afterLate(level).has(s.id));
+      const after = level.solids.filter((s) => s.id > ids[ids.length - 1]);
       expect(after.filter((s) => !LATER.has(s.tag ?? '') && !isLate(s.id) && !postAdded.has(s.id)).map((s) => `${s.id}:${s.tag}`)).toEqual([]);
       const a3 = arenasOf(level).find((a) => a.stop === 'A3')!;
       expect(got.every((s) => a3.decks.includes(s.id))).toBe(true);

@@ -38,8 +38,13 @@ The split deletes and skips nothing: each test file is in exactly one of the two
 their exact paths: `npm run test:fast -- src/core/loop.test.ts --maxWorkers=1`. `--list` prints the paths without running
 them. Both commands need Node 22.18 or newer.
 
-- **Every PR**: typecheck, build, the fast tests, and the slow tests it touches: all the critical ones, and the others as far
-  as they fit (see below).
+- **Every PR ready for review**: typecheck, build and fast tests on each push. If the slow plan is nonempty, the required
+  check stays red: `slow tests not run yet: waiting for ready`. A successful **Slow tests waiting for ready** job means
+  fast checks passed and only the label is missing. Add the `ready` label to run fast and selected slow tests together
+  on that version. Adding the label is a one-time action, not a standing approval: after a push, remove it and add it
+  again once review is complete. No label is needed if nothing slow is selected. Other labels do not run jobs or cancel
+  CI. Draft PRs skip CI, and converting a PR back to draft cancels its in-flight run. We only target `main`; retargeting
+  or advancing `main` does not rerun a PR's CI, and Nightly checks the integrated `main`.
 - **Every `main` commit**: typecheck, build and the fast tests.
 - **Nightly**: the whole slow roster, and the journey's long form. A red Nightly run must be fixed before anything else merges.
 - **Any pushed commit, by hand**: the *Tests on demand* workflow. Name the test files you need, slow ones included:
@@ -47,10 +52,10 @@ them. Both commands need Node 22.18 or newer.
   Part of a path works too. Without `paths` it runs the whole suite (add `-f shards=8`), which is rarely needed.
 
 A new test file is fast unless a reviewed row in `scripts/slow-tests.tsv` says otherwise. A fast file over **30 s**
-(import, setup, tests and hooks) is named in the GitHub log and job summary. This fails pull request CI only over **45 s**,
+(import, setup, tests and hooks) is named in the GitHub log and job summary. This fails pull request CI only over **60 s**,
 allowing for runner variation. On pushes to `main`, timings only warn; test failures still fail CI. Follow up on every
-file over the target: make it faster or add a slow-roster row, with
-tabs between the four columns:
+file over the target: make it faster or add a slow-roster row. The default per-test timeout is **120 s** on GitHub Actions
+and **30 s** locally; explicit test timeouts still apply. Use tabs between the four columns:
 
 ```
 src/world/example.test.ts<TAB>42<TAB>src/world/example.ts src/core/terrain.ts<TAB>nightly
@@ -64,8 +69,7 @@ src/world/example.test.ts<TAB>42<TAB>src/world/example.ts src/core/terrain.ts<TA
 4. Its tier. Every row runs nightly and in `test:slow`; on a PR that touches it, the tier decides whether it must run:
    - `nightly`: if there is room. The normal choice.
    - `pr`: always. Only for critical proofs, such as progression and saves.
-   - `pr-long`: always, in a step of its own, for one critical test that can't fit in a PR machine's 15 minutes. At most one
-     row, with narrow watched paths.
+   - `pr-long`: always, in a step of its own, for one unusually long critical test. At most one row, with narrow watched paths.
 
 A `pr` or `pr-long` row must watch every file in `src/` imported by the test or by any of its test kits, fixtures or
 harnesses, by its exact path or a folder above it. The check follows test helpers recursively; name broader production
@@ -74,15 +78,18 @@ paths explicitly when an assembly or other indirect dependency can break the pro
 only that check.
 
 **Which slow tests a PR runs.** A PR that changes a slow test or one of its watched paths makes that test a *candidate*,
-whatever its tier. Each machine is filled to 1,900 s of the second column (about 12 minutes, as a machine runs several files at
-once); one test above that gets a machine of its own.
+whatever its tier. The planner targets **9 minutes** per regular shard (1,458 s of roster weights at observed parallel
+throughput); a file above that is planned alone if selected. The regular slow test step and job both allow **30 minutes**;
+a job with the separate `pr-long` step allows **65 minutes**. Fast jobs allow **20 minutes**. Nightly retains both the full
+slow roster and the long form on four shards, with **270 minutes** per combined job.
 
-- **Critical candidates (`pr`, `pr-long`) all run.** They are placed first, normally on at most three machines, and on up to
-  six when they need them. The `pr-long` test gets a machine of its own, or follows the last machine's share when six are
-  taken. If the `pr` ones don't fit on six, the plan step fails, names each one left over with its seconds (`NOT PLANNED`), and
-  the PR's check is red.
+- **Critical candidates (`pr`, `pr-long`) all run.** They are placed first, normally in at most three jobs, and in up to
+  eight when they need them. At most five slow jobs run at once. The job with `pr-long` queues first, then the regular jobs
+  from heaviest to lightest by roster seconds. The `pr-long` test gets its own job unless all eight are taken, in which case
+  it runs after the regular tests in shard eight. If the `pr` ones don't fit on eight, the plan step fails, names each test
+  left over with its seconds (`NOT PLANNED`), and the PR's check is red.
 - **`nightly` candidates get the room that is left**, and further machines only up to three in all, the `pr-long` one included.
-  They take their places in this order, the longest first within each step (one above 1,900 s goes before all of them):
+  They take their places in this order, the longest first within each step (one above 1,458 s goes before all of them):
   1. tests that the PR itself changes
   2. tests that watch a changed file by its exact path
   3. tests that watch a folder with a change in it
@@ -91,7 +98,10 @@ once); one test above that gets a machine of its own.
 of the *typecheck + build* job logs each one as `DEFERRED <path>`, and the run's summary page lists them. Run them with *Tests
 on demand* before merging; otherwise the next nightly is the first to run them.
 
-A file whose tests are all skipped passes, but proves nothing: the log (`NOTHING RAN`) and the run's summary page name it.
+If all tests in a file are skipped, the log (`NOTHING RAN`) and the run's summary page name it. This fails selected slow
+files on PRs (including `pr-long`) and in Nightly's slow roster. Fast files still warn. The only opt-in exemption is
+`src/mechanics/bandit/lieutenant.measure.test.ts` if listed as `nightly`: its timing rows only run when `MEASURE` is set.
+The exemption never hides assertion failures.
 
 
 Character animation: Quaternius Universal Animation Library 1+2 (CC0) — see `public/models/LICENSE-UAL.txt`.

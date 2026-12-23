@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { Action, Actor, InputState, Level, Solid } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput, scriptedInput } from '../core/input';
-import { clamp, dist3, distXZ, Rng, yawOf, type Vec3 } from '../core/math';
+import { clamp, dist3, distXZ, forwardFromYaw, rightFromYaw, Rng, yawOf, type Vec3 } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
 import { Sim } from '../core/sim';
 import { BANDIT_AI, R } from '../mechanics/bandit/bandit';
@@ -16,11 +16,10 @@ import { isUnstandableTop, onCapAt } from '../mechanics/shared/kinematics';
 import { chestOf } from '../mechanics/shared/targeting';
 import { COMBAT, HEAVY, MOVE } from '../mechanics/shared/tuning';
 import { buildJourney } from '../world/ascent/journey';
-import { CAVE_GROUND_ON } from '../world/caveGround';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON } from '../world/journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { components } from './registry';
-import { HEAVY_STANDOFF } from './sakuraStandoff.testkit';
+import { HEAVY_STANDOFF, LIEUTENANT_STANDOFF } from './sakuraStandoff.testkit';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const RUNS = Number(env.RUNS ?? 20), T = 600_000;
@@ -63,12 +62,11 @@ type Keeper = (typeof KEEPERS)[number];
 describe.runIf(env.MEASURE === '1')("the sakura maze: the foot of the hillside, a perch over the keepers?", () => {
   let level: Level, physics: PhysicsWorld;
   beforeAll(() => {
-    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, CAVE_GROUND_ON.on];
+    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
     try {
       SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = true;
-      CAVE_GROUND_ON.on = false;
       level = buildJourney(1);
-    } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, CAVE_GROUND_ON.on] = was; }
+    } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was; }
     physics = new PhysicsWorld(level);
   }, 300_000);
   const post = (id: number) => level.spawns.enemies.find((e) => e.id === id)!.pos;
@@ -311,6 +309,34 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the foot of the hillside, 
     return r;
   };
 
+  /** One minute of a player who runs down to `lo` and jumps up to `hi` again and again, throwing all the while; he is healed */
+  const updown = (k: Keeper, ids: readonly number[], hi: Vec3, lo: Vec3, seed: number) => {
+    const rng = new Rng(seed * 7919 + 17), kit = COMBAT as { shurikenMax: number }, had = kit.shurikenMax;
+    kit.shurikenMax = ROW.shoot.ammo;
+    try {
+      const sim = new Sim(level), p = player(sim, hi, yawTo(hi, post(k.id))), men = spawn(sim, ids), him = men[0], hp = (p as unknown as Held).health;
+      let hits = 0, hurt = 0, lost = 0, above = 0, ups = 0, up = false, swings = 0;
+      rouse(sim, p, men, sideOf(k, hi, men.length));
+      const t0 = sim.time; let next = t0 + rng.range(0, 0.6);
+      sim.events.on('hit', (e) => { if (e.attackerId === p.id && e.targetId === k.id) hits++; if (e.targetId === p.id) hurt++; });
+      sim.events.on('enemyTelegraph', () => { swings++; });
+      while (sim.time - t0 < 60 && him.alive()) {
+        hp.hp = hp.max;
+        const mark = sim.time >= next && p.hud().shuriken > 0 ? markOn(p, him) : null;
+        if (mark) next = sim.time + COMBAT.throwCooldown + 0.02;
+        const i = aim(p, mark ?? chestOf(him), mark ? ['throw'] : []), stands = p.view().grounded, goal = up ? hi : lo;
+        if (stands && distXZ(p.pos, goal) < 0.45) { if (up) ups++; up = !up; }
+        const g = up ? hi : lo, d = { x: g.x - p.pos.x, z: g.z - p.pos.z }, l = Math.max(1, Math.hypot(d.x, d.z)), R1 = rightFromYaw(i.cameraYaw), F1 = forwardFromYaw(i.cameraYaw);
+        i.move = { x: (d.x * R1.x + d.z * R1.z) / l, y: (d.x * F1.x + d.z * F1.z) / l };
+        if (up && stands && g.y - p.pos.y > 0.4 && distXZ(p.pos, g) < 3) i.pressed.jump = i.down.jump = true;
+        const h0 = him.hp(), high = p.pos.y - him.pos.y > 1;
+        sim.step(i, FIXED_DT);
+        lost += Math.max(0, h0 - Math.max(0, him.hp())); if (high) above += Math.max(0, h0 - Math.max(0, him.hp()));
+      }
+      return { fell: !him.alive(), t: sim.time - t0, lost, above, hurt, swings, ups, hits };
+    } finally { kit.shurikenMax = had; }
+  };
+
   // ---------------------------------------------------------------- the rows
   for (const k of KEEPERS) describe(k.name, () => {
     const some = () => { const { list } = placesOf(k); expect(list.length, 'no place without a way: there is nothing to ask').toBeGreaterThan(0); return list; };
@@ -335,14 +361,15 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the foot of the hillside, 
     it('3: can he be killed for free?', () => {
       // THE LEAD (2ed2db0f): a perch is a fault only if the player gains from it. Where the keeper strikes him it is ground like any other; where he
       // cannot, he may lose `FREE` before hits are turned (a stand-off), not more. (`could`: all he can throw in the time, every one a clean hit)
-      const FREE = 24;
+      // (32 for the lieutenant: three shurikens in hand and the first to refill, the Lead, 2026-12-23)
+      const FREE = k.name === 'the lieutenant' ? LIEUTENANT_STANDOFF.lost : 24;
       const could = (ROW.shoot.ammo + Math.floor(ROW.shoot.secs / COMBAT.shurikenRegen)) * COMBAT.shurikenDamage * k.taken;
       const list = some(), sheds = new Set(entersOf(k).filter((e) => e.sheds).map((e) => e.pl)), bad: string[] = [];
       for (const c of k.crews) {
         // (by turns the keeper starts near him and at his own post, and at a place's next run the other way about)
         const r = Array.from({ length: RUNS }, (_, n) => shoot(k, c.ids, list[n % list.length], (n + Math.floor(n / list.length)) % 2 === 0, 601 + n));
-        // (the heavy's strip is accepted by name on the figure alone: more than that is a fault there even if the player pays for it)
-        const free = r.filter((q) => (k.id === S.heavy.id ? q.lost > HEAVY_STANDOFF.lost + 1e-6 : q.lost > FREE + 1e-6 && !q.hearts));
+        // (both strips are accepted by name on the figure alone: more than that is a fault there even if the player pays for it)
+        const free = r.filter((q) => (k.id === S.heavy.id ? q.lost > HEAVY_STANDOFF.lost + 1e-6 : q.lost > FREE + 1e-6));
         list.forEach((pl, n) => {
           const l = r.filter((q) => q.pl === pl);
           if (l.length) console.log(`PERCH 3 ${k.name} ${c.name} | place ${n + 1} ${pt(pl)}${sheds.has(pl) ? ' NO PERCH, not asked' : ''} | ${l.length} runs (he starts ${l.map((q) => q.start.toFixed(1)).join(', ')} m off) | health he lost ${l.map((q) => Math.round(q.lost)).join(' ')} of ${l[0].max}, fell in ${l.filter((q) => q.fell).length} | hearts the player lost ${l.map((q) => q.hearts).join(' ')}, fell in ${l.filter((q) => q.died).length} | throws ${sum(l.map((q) => q.throws))}, hits ${sum(l.map((q) => q.hits))}, bounced ${sum(l.map((q) => q.bounced))} | faults ${free.filter((q) => q.pl === pl).length}`);
@@ -352,6 +379,22 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the foot of the hillside, 
         expect.soft(sum(r.map((q) => q.hits + q.bounced)), `${c.name}: no shuriken ever reached him: this shows nothing`).toBeGreaterThan(0);
       }
       expect(bad).toEqual([]);
+    }, T);
+
+    // AN OPEN FAULT, by name (the bandit coder, 2026-12-23): alone, against a player who jumps up and down the bank at (75.8, -167.9), he never swings; at three
+    // of the other places he strikes him about half as often as on the flat, or less. Printed, not asked, until his change for it is in.
+    if (k.name === 'the lieutenant') it('6: up and down', () => {
+      const list = some();
+      for (const c of k.crews) list.forEach((pl, n) => {
+        const lo = pl.flats.find((q) => pl.y - q.y > 1.05 && distXZ(q, pl) < 5) ?? pl.flats[0], far = distXZ(lo, pl);
+        const flat = pl.flats.find((q) => Math.abs(q.y - lo.y) < 0.35 && Math.abs(distXZ(q, lo) - far) < 0.6);
+        for (const [what, hi] of [['the bank', pl], ['the same run on the flat', flat]] as const) {
+          if (!hi) { console.log(`PERCH 6 ${c.name} | place ${n + 1} | ${what}: no such ground`); continue; }
+          const r = Array.from({ length: 4 }, (_, i) => updown(k, c.ids, hi, lo, 901 + i));
+          const m = (f: (q: (typeof r)[number]) => number) => r.map((q) => Math.round(f(q))).join(' ');
+          console.log(`PERCH 6 ${c.name} | place ${n + 1} | ${what}, ${(hi.y - lo.y).toFixed(1)} m up, ${far.toFixed(1)} m off | he fell in ${r.filter((q) => q.fell).length} of 4 | health lost ${m((q) => q.lost)}, from above ${m((q) => q.above)} | the player was hit ${m((q) => q.hurt)}, swings ${m((q) => q.swings)} | ups ${m((q) => q.ups)} | s ${m((q) => q.t)}`);
+        }
+      });
     }, T);
 
     it('4: can he stand there at all in play?', () => {

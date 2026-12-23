@@ -19,6 +19,7 @@
 //            within the strike's height band of the perceived feet (so the strike can connect)
 // Preference: category 0 above-and-behind, 1 behind, 2 flank, 3 other out-of-view (occluded in front / above in front);
 // within a category a deterministic seeded jitter (actor id + search counter) — no Math.random.
+import { HUNT_GROUND, HuntGround } from '../shared/huntGround';
 import { arriveOnCap, isUnstandableTop, onCapAt } from '../shared/kinematics';
 import type { Actor, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
@@ -429,6 +430,23 @@ export function landingOk(ctx: SimContext, to: Vec3): boolean {
   return standable(ctx, to) === null && safeFooting(ctx.physics, to, to.x, to.z);
 }
 
+/** (THE HUNT; the Mechanics Lead's ruling on the slope facts, variant b1) a HUNT MEMBER's appear point / landing footprint
+ *  tolerance follows the body's own slope limit: every footprint corner within R·√2·tan(MAX_WALK_SLOPE_DEG) of the
+ *  centre (0.59 m) — a hunter arrives on any ground a body can stand on. Every other phantom keeps APPEAR.edgeTolerance. */
+export const HUNT_EDGE_TOLERANCE = R * Math.SQRT2 * Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+/** the footprint tolerance in force (APPEAR.edgeTolerance unless a hunt member's step set its own: edgeToleranceFor) */
+let edgeTolNow: number = APPEAR.edgeTolerance;
+/** Run `fn` with `tol` as the footprint tolerance of every appear / landing / standable check inside it (a hunt member's
+ *  update, canSleep and arrival probe: one constant path for the live hunt and `huntArrivalExists`); restored after. */
+export function edgeToleranceFor<T>(tol: number, fn: () => T): T {
+  const prev = edgeTolNow;
+  edgeTolNow = tol;
+  try {
+    return fn();
+  } finally {
+    edgeTolNow = prev;
+  }
+}
 /** null if a body can stand with its feet at `p` (solid top, or walkable terrain, whole footprint supported), else why not. */
 export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' | null {
   // the ground UNDER THE CENTRE (never the highest footprint sample: a corner on a ledge must not hold a body whose
@@ -438,7 +456,7 @@ export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' 
   if (!Number.isFinite(g.y) || p.y < g.y - 0.05 || (p.y - g.y > 0.15 && p.y - restedY(ctx, p.x, p.z, g.y) > 0.002)) return 'floor';
   if (isUnstandableTop(g.solid)) return 'floor'; // (a tree trunk's or a boss ward's top: never an appear spot)
   if (onCapAt(ctx.physics, p.x, g.y, p.z, R, BODY_SIZE.ninja.height)) return 'floor'; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
-  const tol = APPEAR.edgeTolerance;
+  const tol = edgeTolNow;
   for (const [sx, sz] of [
     [-R, -R],
     [R, -R],
@@ -455,12 +473,19 @@ export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' 
  * Check one appear point for a phantom (`self`, may be null) against a player perceived at `perceived`. Returns the
  * first failed check or null; `count` is bumped per check run.
  */
-export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, p: Vec3, count?: { n: number }, accept?: AppearFilter): AppearReject | null {
+/** `allowView`: a point in his view is not rejected — the hunt's in-view fallback and its lead (contract); a court's blind strike. */
+export interface AppearOptions {
+  allowView?: boolean;
+  /** (the hunt's LED MARK) the point is placed AT the predicted cut point (`perceived`): the ordinary distance band is
+   *  not applied; every other check is */
+  atMark?: boolean;
+}
+export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, p: Vec3, count?: { n: number }, accept?: AppearFilter, opts?: AppearOptions): AppearReject | null {
   const bump = () => count && count.n++;
   const exclude: Actor[] = self ? [self, player] : [player];
   bump();
   const d = Math.hypot(p.x - perceived.x, p.z - perceived.z);
-  if (d < PHANTOM.appearDistMin - 1e-6 || d > PHANTOM.appearDistMax + 1e-6 || p.y - perceived.y > APPEAR.topReach + 1e-6 || perceived.y - p.y > APPEAR.dropMax + 1e-6) return 'dist';
+  if ((!opts?.atMark && (d < PHANTOM.appearDistMin - 1e-6 || d > PHANTOM.appearDistMax + 1e-6)) || p.y - perceived.y > APPEAR.topReach + 1e-6 || perceived.y - p.y > APPEAR.dropMax + 1e-6) return 'dist';
   if (accept && !accept(p)) return 'leash';
   if (nearShrine(ctx, p)) return 'shrine';
   if (!inBounds(ctx, p)) return 'bounds';
@@ -478,7 +503,7 @@ export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor &
   const target = { x: perceived.x, y: perceived.y + CHEST, z: perceived.z };
   if (!ctx.physics.lineOfSight(chest, target)) return 'los';
   bump();
-  if (p.y - perceived.y < PHANTOM.appearAboveMin - 1e-6 && inPlayerView(ctx, player, chest, PHANTOM.appearViewHalfDeg)) return 'view';
+  if (!opts?.allowView && p.y - perceived.y < PHANTOM.appearAboveMin - 1e-6 && inPlayerView(ctx, player, chest, PHANTOM.appearViewHalfDeg)) return 'view';
   bump();
   const land = landingFor(ctx, p, perceived);
   // the strike must be able to connect: the landing within the strike's reach of the perceived feet (and, above the old
@@ -539,6 +564,152 @@ export function strikeLineAndHeight(ctx: SimContext, feet: Vec3, target: Vec3): 
   return clearPath(ctx, c, bodyBox({ pos: target, radius: R, height: H }));
 }
 
+/**
+ * ARRIVING IN VIEW (the Mechanics Lead's option A, for a white assassin whose drawn marks are off: its ink burst and its wind-up
+ * are then all the warning there is). OFF by default: nothing of it runs. ON: every white assassin — a hunter of the forest, a
+ * road or a court ambusher — chooses, among the valid arrival points at today's distances, the one nearest the centre of the
+ * GAME CAMERA's frame with a clear line from the camera to its chest (solids and terrain, and his own body; the planted canes
+ * are drawn only and unknown here), judged again when its strike opens; none there → today's rule, out of his view.
+ * Inside a hunt, OPEN GROUND FIRST (the canes hide him, and only the drawing knows where they stand): the best tier that has a
+ * point in the frame (`groundTier`), then the nearest the centre within that tier.
+ * WHAT COUNTS AS IN VIEW (`arrivalRank`): his chest seen and his WHOLE FIGURE inside the frame; first where he stands no nearer to the
+ * lens than the player does (never looming between the two), then at least `LENS_MIN` m from it; that before the ground's tier.
+ * BEFORE ALL OF IT, that it STAYS (`arrivalStays`): the first of these holds at the mark and STAY_S later, the player and his camera
+ * carried on at the velocity he has now. None stays: the best as above, counted in `kept.leaves`.
+ * A LED strike (ahead of a runner, who is on his way to it) keeps its place if that is in view as the mark opens; else it is chosen again
+ * like any other. NOTHING VALID IN VIEW: a hunter does not strike, it holds as a shadow and tries again (`kept.noSpot`).
+ * `kept` counts, as a strike would open: nobody had noticed him (no strike), it waited a step for a search, nothing valid was in view
+ * (a hunter holds; any other's first choice stood), its place would leave the frame.
+ * `marks` / `onScreen` / `fallbacks` count its strikes' openings by portal, whatever the switch says (reset them freely), and
+ * `strikes` holds each assassin's LATEST one, by its id: a hit of his is looked up there. For the bench; nothing reads them.
+ * `courts`, A SECOND SWITCH, OFF BY DEFAULT: the whites with a court of their own (`ambush.leash`) are governed only with both on. They
+ * strike in his picture too, but one of them may arrive out of it, WARNED OF, once the court has struck nobody for long
+ * (PhantomActor.blindStrike, PHANTOM_AI.courtBlindAfter).
+ */
+export const WHITE_ARRIVAL = { inView: false, courts: false, marks: 0, onScreen: 0, fallbacks: 0, strikes: new Map<number, ArrivalRecord>(), kept: { lost: 0, waited: 0, noSpot: 0, leaves: 0 } };
+/** s: WHITE_ARRIVAL: a strike is decided only if any member of its hunt (its group, outside a hunt) sees or hears the player, or did within this */
+export const NOTICED_WITHIN = 1.0;
+/** s: WHITE_ARRIVAL: its place must still be in the frame this much later, he and his camera carried on as they move now (0.25 to read
+ *  the assassin, 0.25 to react) */
+export const STAY_S = 0.5;
+/** time: when its mark opened (s) · inView: it was in view then (arrivalRank) · rank: how well (null: not) · tier: the ground it opened on · led: a hunter's led mark · stays: arrivalStays */
+export type ArrivalRecord = { time: number; inView: boolean; rank: 0 | 1 | null; tier: GroundTier; led: boolean; stays: boolean };
+/** 0 on a hunt's trail or in a clearing · 1 within `OPEN_BAND` m of one · 2 anywhere else: in the canes, in a glade (never open
+ *  ground here: no strike opens into one), or outside every hunt */
+export type GroundTier = 0 | 1 | 2;
+/** m: the thinned band beside a trail or a clearing */
+export const OPEN_BAND = 2.5;
+const OPEN_GROUND = new WeakMap<object, { ground: HuntGround; wide: HuntGround }[]>();
+export function groundTier(ctx: SimContext, x: number, z: number): GroundTier {
+  let l = OPEN_GROUND.get(ctx.level);
+  if (!l) {
+    l = (ctx.level.hunts ?? []).map((h) => ({
+      ground: new HuntGround(ctx.level, h),
+      // (the same exact test on the same hunt, its trails and clearings wider by the band)
+      wide: new HuntGround(ctx.level, { ...h, trailHalf: (h.trailHalf ?? HUNT_GROUND.trailHalf) + OPEN_BAND, clearings: (h.clearings ?? []).map((c) => ({ ...c, radius: c.radius + OPEN_BAND })) }),
+    }));
+    OPEN_GROUND.set(ctx.level, l);
+  }
+  const g = l.find((q) => q.ground.inside(x, z));
+  if (!g || g.ground.glade(x, z)) return 2;
+  return g.ground.onTrail(x, z) ? 0 : g.wide.onTrail(x, z) ? 1 : 2;
+}
+/** The camera's frame this step as the game supplies it (a phone held upright is narrow), as tangents of its half-angles; absent
+ *  (scripted inputs): 60° high and 16:9, as the contract says. */
+export function cameraFrame(ctx: SimContext): { v: number; h: number } {
+  const v = Math.tan((ctx.input.fovY ?? Math.PI / 3) / 2);
+  return { v, h: v * (ctx.input.aspect ?? 16 / 9) };
+}
+/** m from the lens: nearer than this an arrival is never chosen for being in view */
+export const LENS_MIN = 3;
+/** An arrival with its feet at `pos`, for the player's eye: 0 = its whole figure in the frame, its chest seen, no nearer to the lens
+ *  than the player; 1 = the same, nearer than he is but at least LENS_MIN from the lens; null = not in view. */
+export function arrivalRank(ctx: SimContext, player: Actor & { yaw?: number }, pos: Vec3, by: Vec3 = STILL): 0 | 1 | null {
+  const { from: eye, yaw } = playerView(player), chest = { x: pos.x, y: pos.y + CHEST, z: pos.z }, b = player.bounds();
+  const from = { x: eye.x + by.x, y: eye.y, z: eye.z + by.z };
+  const lens = Math.hypot(chest.x - from.x, chest.y - from.y, chest.z - from.z);
+  if (lens < LENS_MIN) return null;
+  const rx = Math.cos(yaw) * R, rz = -Math.sin(yaw) * R; // (its width, square to the camera)
+  for (const y of [pos.y, pos.y + H]) for (const s of [-1, 1]) if (frameOffset(ctx, player, { x: pos.x + s * rx, y, z: pos.z + s * rz }, by) === null) return null;
+  if (inCameraFrame(ctx, player, chest, by) === null) return null;
+  return lens >= Math.hypot((b.min.x + b.max.x) / 2 - eye.x, b.min.y + CHEST - eye.y, (b.min.z + b.max.z) / 2 - eye.z) - 1e-9 ? 0 : 1; // (he moves with it)
+}
+const STILL: Vec3 = { x: 0, y: 0, z: 0 };
+/** An arrival at `pos` is in view as well as can be now (arrivalRank 0) and still will be STAY_S from now, he and his camera carried on at
+ *  the velocity he has. */
+export function arrivalStays(ctx: SimContext, player: Actor & { yaw?: number }, pos: Vec3): boolean {
+  const v = player.vel;
+  return arrivalRank(ctx, player, pos) === 0 && arrivalRank(ctx, player, pos, { x: v.x * STAY_S, y: 0, z: v.z * STAY_S }) === 0;
+}
+
+/** How far `point` lies from the centre of the camera's frame (0 = the centre, 1 = its edge), or null: outside it, or hidden from
+ *  the camera by a solid, the terrain or the player's own body. */
+export function inCameraFrame(ctx: SimContext, player: Actor & { yaw?: number }, point: Vec3, by: Vec3 = STILL): number | null {
+  const o = frameOffset(ctx, player, point, by);
+  if (o === null) return null;
+  const { from } = playerView(player);
+  // (`by`: he and his camera moved on by that much; his own body by the same, so it is the point that is moved back for it)
+  if (!clearOfPlayer(player, from, { x: point.x - by.x, y: point.y, z: point.z - by.z })) return null;
+  return ctx.physics.lineOfSight({ x: from.x + by.x, y: from.y, z: from.z + by.z }, point) ? o : null;
+}
+function frameOffset(ctx: SimContext, player: Actor & { yaw?: number }, point: Vec3, by: Vec3 = STILL): number | null {
+  const { from, yaw } = playerView(player);
+  // the frame's axes: ahead along the camera's yaw and pitch (its forward is the input's aim), its right level, its up square to both
+  const a = ctx.input.aimDir, flat = Math.hypot(a.x, a.z), pitch = flat > 1e-6 ? Math.atan2(a.y, flat) : 0;
+  const c = Math.cos(pitch), s = Math.sin(pitch), sy = Math.sin(yaw), cy = Math.cos(yaw);
+  const dx = point.x - by.x - from.x, dy = point.y - from.y, dz = point.z - by.z - from.z;
+  const ahead = dx * sy + dz * cy, depth = ahead * c + dy * s;
+  if (depth < 0.1) return null;
+  const f = cameraFrame(ctx), x = Math.abs(dx * cy - dz * sy) / depth / f.h, y = Math.abs(dy * c - ahead * s) / depth / f.v;
+  return x <= 1 && y <= 1 ? Math.hypot(x, y) : null;
+}
+/** Does the line from the camera to `point` miss the player's own body? */
+function clearOfPlayer(player: Actor, from: Vec3, point: Vec3): boolean {
+  const b = player.bounds(), d = { x: point.x - from.x, y: point.y - from.y, z: point.z - from.z };
+  let t0 = 0, t1 = 1;
+  for (const k of ['x', 'y', 'z'] as const) {
+    if (Math.abs(d[k]) < 1e-9) {
+      if (from[k] <= b.min[k] || from[k] >= b.max[k]) return true;
+      continue;
+    }
+    const u = (b.min[k] - from[k]) / d[k], v = (b.max[k] - from[k]) / d[k];
+    t0 = Math.max(t0, Math.min(u, v));
+    t1 = Math.min(t1, Math.max(u, v));
+  }
+  return t0 >= t1;
+}
+/** The valid arrival point in view (WHITE_ARRIVAL): one that stays (arrivalStays), else any; then the best arrivalRank, then the best ground tier, then nearest the frame's centre;
+ *  null: none. */
+export function searchInFrame(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, accept?: AppearFilter): AppearSearch | null {
+  const view = playerView(player), count = { n: 0 }, candidates: AppearCandidate[] = [];
+  let chosen: AppearCandidate | null = null, best = Infinity;
+  for (let i = 0; i < 2 * APPEAR.bearings; i++) {
+    const f = forwardFromYaw(view.yaw + (i * Math.PI) / APPEAR.bearings); // (twice as fine as the ordinary search: few are in the frame)
+    for (const r of APPEAR.radii) {
+      const x = perceived.x + f.x * r, z = perceived.z + f.z * r;
+      let last = NaN;
+      for (const g of [groundTop(ctx.physics, x, z, perceived.y + APPEAR.topReach), groundTop(ctx.physics, x, z, perceived.y + 1.5)]) {
+        if (!Number.isFinite(g.y) || g.y === last) continue;
+        last = g.y;
+        const pos = restedAt(ctx, { x, y: g.y + 0.001, z }), chest = { x, y: pos.y + CHEST, z };
+        const o = frameOffset(ctx, player, chest), rank = o === null ? null : arrivalRank(ctx, player, pos);
+        const off = o === null || rank === null ? null : 100 * rank + 10 * groundTier(ctx, x, z) + o; // (an offset is at most √2)
+        if (off === null || off >= best) continue; // (the frame first: it is cheap)
+        const cost = arrivalStays(ctx, player, pos) ? off : 1000 + off;
+        if (cost >= best) continue;
+        const reason = checkAppear(ctx, self, player, perceived, pos, count, accept, { allowView: true });
+        const c: AppearCandidate = { pos, ok: reason === null, reason, category: categoryOf(pos, perceived, view) };
+        candidates.push(c);
+        if (c.ok) {
+          best = cost;
+          chosen = c;
+        }
+      }
+    }
+  }
+  return chosen ? { perceived: { ...perceived }, view, candidates, chosen, checks: count.n } : null;
+}
+
 /** 0 above-and-behind, 1 behind, 2 flank, 3 other (occluded in front / above in front). */
 export function categoryOf(p: Vec3, perceived: Vec3, view: { yaw: number }): number {
   const bearing = Math.atan2(p.x - perceived.x, p.z - perceived.z);
@@ -553,7 +724,13 @@ export function categoryOf(p: Vec3, perceived: Vec3, view: { yaw: number }): num
  * Search the appear point for `self` against `player` perceived at `perceived` (never the live position). `seed`
  * (actor id + a counter) orders equally good candidates. Deterministic.
  */
-export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, seed: number, accept?: AppearFilter): AppearSearch {
+export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, seed: number, accept?: AppearFilter, opts?: AppearOptions): AppearSearch {
+  // (PhantomActor.arrivesInView, the rule for THIS strike: a court's blind strike does not ask his picture first, and a court's white
+  // with `courts` off keeps the rules its court was measured with)
+  if (((self as { arrivesInView?: boolean } | null)?.arrivesInView ?? WHITE_ARRIVAL.inView) && !opts?.allowView) {
+    const v = searchInFrame(ctx, self, player, perceived, accept);
+    if (v?.chosen) return v;
+  }
   const view = playerView(player);
   const rng = new Rng((Math.imul(seed, 2654435761) ^ 0x9e3779b9) >>> 0);
   const count = { n: 0 };
@@ -571,7 +748,7 @@ export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: A
         if (seen.has(key)) continue;
         seen.add(key);
         const pos = restedAt(ctx, { x, y: g.y + 0.001, z });
-        const reason = checkAppear(ctx, self, player, perceived, pos, count, accept);
+        const reason = checkAppear(ctx, self, player, perceived, pos, count, accept, opts);
         candidates.push({ pos, ok: reason === null, reason, category: categoryOf(pos, perceived, view) });
       }
     }

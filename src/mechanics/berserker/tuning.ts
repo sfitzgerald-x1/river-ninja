@@ -68,11 +68,6 @@ export const BERSERKER = {
   /** A player he cannot reach (too high, no way, a shrine): after `after` s he goes where that player cannot see him; the
    *  next time within `memory` s, after `again` s. With no cover near he backs off to `backOff` m. */
   cover: { after: 3, again: 0.5, memory: 15, reach: 14, backOff: 18, stay: 4 },
-  /** HIS GUARD BOX's edge (EnemySpawn.guardBox; the Mechanics Lead's conditions, 2026-12-22). */
-  edge: {
-    maxLoss: 24, // health a player outside it can take from him in all, until he next starts an attack; never his last
-    settle: 0.5, // s after that player is back inside before he starts an attack or springs back
-  },
 } as const;
 
 /** Behaviour values that are not balance. */

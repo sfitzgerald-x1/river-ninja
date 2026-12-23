@@ -10,7 +10,7 @@ import { crate, house, lowWall } from './structures';
 import { GROVE_DATA, tree } from './forest';
 import { TREE, trunkHalfWidth } from './metrics';
 import { rectXZ, TerrainComposer } from './terrain';
-import { validateLevel, vineProblems } from './validate';
+import { duplicateIds, validateLevel, vineProblems } from './validate';
 import { buildRiverValley } from './riverValley';
 import { PhysicsWorld } from '../core/physics';
 
@@ -86,6 +86,19 @@ function towerBoxes(l: Level, group: number) {
 }
 
 describe('validateLevel', () => {
+  it('a ronin (class wanderer) beside a resume shrine in clear line, or posted outside his own ground, is reported; a lawful one and a level without one are not', () => {
+    // (the shrine at (0, -76), open ground north of it)
+    const ronin = (l: Level, z: number, ground?: Level['spawns']['enemies'][number]['ground']) => {
+      l.checkpoints[0].shrine = true;
+      l.spawns.enemies.push({ ...l.spawns.enemies[0], id: 50, kind: 'ninja', class: 'wanderer', pos: { x: 0, y: 0, z }, patrol: undefined, ground });
+    };
+    const says = (fn: (l: Level) => void) => broken(fn).filter((q) => q.includes('ronin'));
+    expect(says((l) => ronin(l, -66))).toEqual([expect.stringMatching(/ronin 50: post \(0\.0, -66\.0\) is 10\.0 m from shrine/)]);
+    expect(says((l) => ronin(l, -30))).toEqual([]); // (46 m)
+    expect(says((l) => ronin(l, -30, [box3(10, -1, -40, 20, 4, -20)]))).toEqual([expect.stringMatching(/ronin 50: post \(0\.0, -30\.0\) lies outside his own ground/)]);
+    expect(says((l) => { l.checkpoints[0].shrine = true; })).toEqual([]);
+  });
+
   it('thickets: every thicket zone is dense bamboo; every dense grove has one', () => {
     expectProblem((l) => l.zones.push({ id: 9980, kind: 'thicket', box: box3(-90, -1, 60, -80, 4, 70) }), /thicket 9980: 0 bamboo canes/);
     expectProblem((l) => {
@@ -349,6 +362,10 @@ describe('validateLevel', () => {
   it('ids: unique per kind, enemy ids in 2…9999', () => {
     expectProblem((l) => (l.solids[1].id = l.solids[0].id), /solid: duplicate id/);
     expectProblem((l) => (l.decor.push({ ...l.decor[0] })), /decor: duplicate id/);
+    // (two barred gates of one number, whichever is placed first; two numbers are no fault)
+    const box = box3(0, 0, 0, 1, 1, 1), gate = (id: number, group: number) => ({ id, bar: [box], court: box, groups: [group] });
+    for (const pair of [[gate(21, 901), gate(21, 902)], [gate(21, 902), gate(21, 901)]]) expectProblem((l) => (l.barredGates = pair), /barred gate: duplicate id 21/);
+    expect(duplicateIds({ ...mini(), barredGates: [gate(21, 901), gate(22, 902)] })).toEqual([]);
     expectProblem((l) => (l.spawns.enemies[0].id = 1), /id must be an integer in 2…9999/);
     expectProblem((l) => (l.spawns.enemies[0].id = 12000), /id must be an integer in 2…9999/);
   });
