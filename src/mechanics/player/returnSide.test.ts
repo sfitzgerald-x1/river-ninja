@@ -3,7 +3,7 @@
 // accept any free ground within 3 m, whatever stood between.
 import { describe, expect, it } from 'vitest';
 import type { Level, Solid, Zone } from '../../core/contract';
-import { box3, type Vec3 } from '../../core/math';
+import { box3, type Box3, type Vec3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { Sim } from '../../core/sim';
 import { FIXED_DT } from '../../core/contract';
@@ -71,6 +71,12 @@ describe('a return never crosses a barrier', () => {
     //  came back in the lane, past the shut gate)
     const p = back([block(9000, 2, -3, 4, 0.5)], { spot: { x: 3.2, y: 6, z: 0 }, taken: false, zones: [{ id: 991, kind: 'deepWater', box: box3(-2, -12, -30, 2.8, 6.5, 30) } as Zone] });
     expect(p.y > 5 || atShrine(p), `returned to ${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}`).toBe(true);
+  });
+  it('on level ground, his last place refused by the water beside it (the audit): never behind the wall at his back', () => {
+    // (nobody stands on the spot and nothing is staged but the ground: a strip 0.85 m wide between the pool's zone (x < 2.75) and a wall
+    //  1 m thick (x 3.6 to 4.6). The spot is 0.45 m from the zone, so it is refused; on main the search takes the free ground past the wall)
+    const p = back([block(9000, 3.6, -20, 4.6, 20)], { taken: false, zones: [water(-2.4, 2.75, 1)] });
+    expect(p.x, `returned to ${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}`).toBeLessThan(3.6);
   });
   it('with room on his own side he goes there: beside the body on the spot, and further along when the first 3 m are taken', () => {
     const near = back([block(9000, 4, -30, 4.3, 30)]);
@@ -284,6 +290,43 @@ describe('a door that has shut over his last safe ground: he goes back on HIS si
 });
 
 describe('on the real journey, nothing staged but where he stands', () => {
+  // (six places on level ground where main's search ends across a solid, found by the Movement Audit; whoever calls it: a water, a pit, a mantle
+  //  that breaks off. Somebody stands on the very spot, so the search round it has to choose. The solid counts where it is higher than a step)
+  const PLACES: readonly [string, Vec3, Box3][] = [
+    ["at the palace, a shut gate's bar beside him", { x: -29, y: 68, z: 856 }, box3(-28.5, 68, 854, -28, 73, 858)],
+    ["at the Bandit King's fort, its shut seal", { x: -39.5, y: 10.6, z: -102 }, box3(-41.2, 10.7, -101.3, -34.8, 18, -100.7)],
+    ['at that fort, its wall 1.2 m thick', { x: 17, y: 5.9, z: -137.5 }, box3(15, 5.1, -138, 16.2, 9.5, -136)],
+    ['outside the gate behind the start', { x: 59.5, y: 9.4, z: -435.5 }, box3(57.2, 5.5, -434.6, 66.8, 16.5, -433.4)],
+    ['beside a trunk 1 m high', { x: -45.5, y: 87.7, z: 435.5 }, box3(-45.4, 86.1, 436, -44.9, 88.7, 436.5)],
+    ['beside a trunk level with his feet (he steps over it)', { x: -95, y: 74.3, z: 205.5 }, box3(-95.4, 71.5, 205.1, -94.7, 74.3, 205.9)],
+  ];
+  for (const [name, at, b] of PLACES)
+    it(`${name}: the search ends on his side of it`, { timeout: 120_000 }, () => {
+      const level = structuredClone(buildJourney(1)) as Level;
+      level.spawns.enemies = [];
+      const sim = new Sim(level), p = createPlayer({ spawn: { ...level.spawns.player }, yaw: 0 }), ph = sim.physics, shut = shutGates(level);
+      sim.add(p);
+      ph.setDynamicSolids(shut);
+      const same = (u: Box3) => (['min', 'max'] as const).every((e) => (['x', 'y', 'z'] as const).every((k) => Math.abs(u[e][k] - b[e][k]) < 0.11));
+      expect([...level.solids, ...shut].some((q) => same(q.box)), 'the solid stands where the audit read it').toBe(true);
+      const g = ph.groundHeight(at.x, at.z, at.y + 1);
+      expect(Math.abs(g.y - at.y), `the ground there is at ${g.y.toFixed(2)}`).toBeLessThan(0.3);
+      const spot = { x: at.x, y: g.y + 0.002, z: at.z };
+      sim.add(new TrainingDummy({ id: 77, pos: { ...spot } }));
+      for (let k = 0; k < 3; k++) sim.step(emptyInput(), FIXED_DT);
+      const m = p.body as unknown as { pos: Vec3; shore: Vec3; lastSafe: Vec3; safeReturn(w: unknown): Vec3 | null };
+      for (const v of [m.pos, m.shore, m.lastSafe]) Object.assign(v, spot);
+      const q = m.safeReturn(ph)!;
+      expect(q, 'somewhere to go').not.toBeNull();
+      const far = Math.hypot(q.x - spot.x, q.z - spot.z);
+      expect(far, 'not onto the body on the spot').toBeGreaterThan(0.3);
+      // does the straight way there, in plan, pass through it?
+      let across = false;
+      for (let k = 0; k <= 200 && !across; k++) { const x = spot.x + ((q.x - spot.x) * k) / 200, z = spot.z + ((q.z - spot.z) * k) / 200; across = x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z; }
+      const high = b.max.y > spot.y + 0.5, older = far > 6.5;
+      console.log(`PLACE ${name}: from (${spot.x.toFixed(1)}, ${spot.y.toFixed(1)}, ${spot.z.toFixed(1)}) to (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)}), ${far.toFixed(1)} m: ${older ? 'an older place' : across ? (high ? 'ACROSS IT' : 'over it, no higher than a step') : 'on his side'}`);
+      expect(!older && across && high, `back at (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)}), across it`).toBe(false);
+    });
   it('from every dry place right beside water or a pit on seed 1, all gates shut: never across a wall, nor down behind one', { timeout: 600_000 }, () => {
     const level = structuredClone(buildJourney(1)) as Level;
     level.spawns.enemies = [];
