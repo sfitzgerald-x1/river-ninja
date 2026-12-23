@@ -31,7 +31,11 @@ export function loopGrove(level:Level, terrain:Heightfield, paths:WalkingPaths,
     const {x,y,z}=e.pos, a=Math.atan2(e.ambush.at.x-x,e.ambush.at.z-z);
     for(let k=-1;k<=1;k++) {
       const angle=a+k*.99, px=x+Math.sin(angle),pz=z+Math.cos(angle),py=terrain.height(px,pz);
-      if(Math.abs(py-y)<.55) plant('thicket',{x:px,y:py,z:pz},2.25,angle,r.int(0,65535));
+      if(Math.abs(py-y)<.55) {
+        // Heavies wait in plain sight. Keep their seed draws so later hides and grass don't move.
+        const seed=r.int(0,65535);
+        if(e.class!=='heavy') plant('thicket',{x:px,y:py,z:pz},2.25,angle,seed);
+      }
     }
   }
   for(const d of level.decor) if(d.tag==='cane forest' && d.leg===4 && d.pos.x<0 && d.pos.z>590) {
