@@ -69,6 +69,8 @@ const REKINDLE = 0.5;
 /** A thrown fire that will not burn after all: its small flames go out within this (s). Without word of its landing they do so this long
  *  after it was due. */
 const PUT_OUT = 0.2, LOST = 0.25;
+/** So far above the ground (m) a bolt still touches who stands on it (sorcerer/spells.ts: at `b` of its streak it flies just there). */
+const REACH = 1.95;
 /** One that hits and sets nothing alight (`burns: false`): its flames leap up once and are gone within this (s), over water in a breath of steam. */
 const FLARE = 0.32;
 
@@ -106,7 +108,7 @@ export class Encounters {
    *  (low fire is drawn no taller); `cool`: seconds left of a burnt-out patch's harmless grey scorch. */
   private zones = Array.from({ length: 24 }, () => Encounters.zone());
   private static zone() {
-    return { id: 0, pos: new T.Vector3(), normal: new T.Vector3(), radius: 0, remaining: 0, friendly: false, fresh: false, cold: false, catching: 0, hurt: Infinity, cool: 0, owner: undefined as number | undefined, tint: undefined as Flame | undefined, bare: false, struck: false, wet: false, laid: 0, from: new T.Vector3(), side: 0, core: 0, spots: new Float32Array(4 * SPOTS), count: 0 };
+    return { id: 0, pos: new T.Vector3(), normal: new T.Vector3(), radius: 0, remaining: 0, friendly: false, fresh: false, cold: false, catching: 0, hurt: Infinity, cool: 0, owner: undefined as number | undefined, tint: undefined as Flame | undefined, bolt: false, bare: false, struck: false, wet: false, laid: 0, from: new T.Vector3(), side: 0, core: 0, spots: new Float32Array(4 * SPOTS), count: 0 };
   }
   constructor(private camera: T.PerspectiveCamera, private stamps: Batch, private ribbons: Batch, private decals: Batch) {}
 
@@ -154,12 +156,13 @@ export class Encounters {
     out.count = Math.min(Encounters.FLAT, flat.length);
     for (let i = 0; i < out.count; i++) { const z = flat[i], o = out.list[i] ??= { a: new T.Vector3(), b: new T.Vector3(), radius: 0, strength: 0 }; o.a.copy(z.pos); o.b.copy(z.side > 0 ? z.from : z.pos); o.radius = Math.max(z.radius, z.side); o.strength = 1; }
   }
-  /** Where a thrown fire will land and burn (`fireDisc`), each in its own slot until it does: the patch it leaves burns in the same places. */
+  /** Where a thrown fire will land and burn (`fireDisc`), each in its own slot until it does. The BOLT hits whoever it touches there, on water
+   *  too, whether its place takes fire afterwards or not: so its flames stand wherever it does (`touched`). The patch it leaves is a fire, and lies as one. */
   private discs: (typeof this.zones)[number][] = [];
   announce(owner: number, tellId: number, pos: Vec3, radius: number, left: number, sample?: GroundSampler, tint?: Flame, burns = true, from?: Vec3, side = 0) {
     if (!(radius > 0) || !(left > 0)) return;
     let d = this.discs.find(q => q.remaining <= 0 && q.cool <= 0); if (!d) this.discs.push(d = Encounters.zone());
-    d.id = tellId; d.owner = owner; d.pos.copy(pos); d.normal.copy(sample?.(pos.x, pos.z, pos.y)?.normal ?? y); d.radius = radius; d.catching = left; d.remaining = left + LOST; d.cool = 0; d.friendly = false; d.tint = tint; d.bare = !burns; d.struck = false; d.side = from && side > 0 ? side : 0; if (from) d.from.copy(from); this.lay(d, sample);
+    d.id = tellId; d.owner = owner; d.pos.copy(pos); d.normal.copy(sample?.(pos.x, pos.z, pos.y)?.normal ?? y); d.radius = radius; d.catching = left; d.remaining = left + LOST; d.cool = 0; d.friendly = false; d.tint = tint; d.bare = !burns; d.bolt = true; d.struck = false; d.side = from && side > 0 ? side : 0; if (from) d.from.copy(from); this.lay(d, sample);
   }
   /** It has landed (its patch goes on from here), or it will not burn (`off`: its flames go out). */
   settle(owner: number, tellId: number, off = false) { for (const d of this.discs) if (d.remaining > 0 && d.owner === owner && d.id === tellId) { d.remaining = 0; if (off) d.cool = PUT_OUT; else if (d.bare) { d.struck = true; d.cool = FLARE; } } }
@@ -383,19 +386,29 @@ export class Encounters {
     // (cover as his fire asks it, from its middle to his feet, 0.5 m over both: for one who stands there and for one as high over it as it still
     // burns, in a jump or on something low; and level up there, for close behind a low wall he is seen over it the steeper)
     const top = 0.5 + Math.min(zone.hurt, 1.8), way = (x: number, z: number, from: number, to: number) => this.clearTo!({ x: c.x, y: c.y + from, z: c.z }, { x, y: c.y + to, z });
-    for (let q = 0; q < n; q++) { const th = tau * q / n, x = c.x + r * Math.cos(th), z = c.z + r * Math.sin(th); let t = 1; if (this.clearTo && !zone.bare && (t = way(x, z, 0.5, 0.5)) < 1) t = Math.max(t, way(x, z, 0.5, top), way(x, z, top, top)); rays[q] = r * t; }
+    if (zone.bolt) rays.fill(r); else for (let q = 0; q < n; q++) { const th = tau * q / n, x = c.x + r * Math.cos(th), z = c.z + r * Math.sin(th); let t = 1; if (this.clearTo && (t = way(x, z, 0.5, 0.5)) < 1) t = Math.max(t, way(x, z, 0.5, top), way(x, z, top, top)); rays[q] = r * t; }
     // (one that lies on something burns whoever jumps up beside it, too: its flames stand on the ground there. Her low fire lies on the ground itself)
-    // (`bare`: no fire lies there. The bolt itself hits whoever it touches as it comes down, so nothing shields a part of it from its middle, it hits on
-    // the water too, and on what lies lower for as far as a body reaches up to it)
-    const under = zone.bare ? 1.7 : zone.hurt < 1.8 ? 0.6 : 1.9, over = zone.bare ? 0.5 : 1.8;
+    const under = zone.hurt < 1.8 ? 0.6 : 1.9; // (a bolt is no fire: `touched` says where that hits)
     for (let i = 0; i < rim + field && zone.count < SPOTS; i++) {
       const s = i * 13 + seed, edge = i < rim, th = (edge ? tau * (i + 0.15 + 0.7 * fixed(s)) / rim : i * 2.39996 + fixed(s)) % tau, d = edge ? r : Math.max(0, r - 0.25) * Math.sqrt((i - rim + 0.5) / field), q = Math.floor(th / tau * n) % n;
       if (d > Math.max(rays[q], rays[(q + 1) % n]) + 1e-6) continue;
-      const px = c.x + d * Math.cos(th), pz = c.z + d * Math.sin(th), g = sample?.(px, pz, c.y); let py = g?.y ?? c.y; const w = this.water?.(px, pz) ?? NaN; if (w > py + 0.05) { if (!zone.bare) continue; py = w; zone.wet = true; }
-      if (py < c.y - under || py > c.y + over) continue;
+      const px = c.x + d * Math.cos(th), pz = c.z + d * Math.sin(th); let py: number;
+      if (zone.bolt) { py = this.touched(zone, px, pz, sample); if (Number.isNaN(py)) continue; }
+      else { py = sample?.(px, pz, c.y)?.y ?? c.y; if ((this.water?.(px, pz) ?? NaN) > py + 0.05 || py < c.y - under || py > c.y + 1.8) continue; }
       const k = 4 * zone.count++; zone.spots[k] = px; zone.spots[k + 1] = py; zone.spots[k + 2] = pz; zone.spots[k + 3] = edge ? i : -1 - i;
     }
     zone.core = zone.count; if (zone.side > 0) this.slant(zone, sample);
+  }
+  /** Does a thrown bolt harm whoever stands at (`px`, `pz`) of its mark? Then the height at which he stands there, else NaN. The very rule by which it
+   *  hits (sorcerer/spells.ts): over the nearest point of its way it flies at most `REACH` m above the ground under him, and no wall stands between that
+   *  way and him, on the level. On water, on a ledge that it still clears and on lower ground alike; whether its place takes fire is no matter. */
+  private touched(zone: (typeof this.zones)[number], px: number, pz: number, sample?: GroundSampler) {
+    const c = zone.pos, a = zone.from; let nx = c.x, nz = c.z, bolt = c.y;
+    if (zone.side > 0) { const dx = c.x - a.x, dz = c.z - a.z, k = unit(((px - a.x) * dx + (pz - a.z) * dz) / Math.max(1e-6, dx * dx + dz * dz)); nx = a.x + dx * k; nz = a.z + dz * k; bolt = a.y + REACH + (c.y - a.y - REACH) * k; }
+    let py = sample?.(px, pz, bolt)?.y ?? (zone.side > 0 ? Math.min(bolt, c.y) : c.y); const w = this.water?.(px, pz) ?? NaN, wet = w > py + 0.05; if (wet) py = w;
+    if (bolt - py > REACH + 0.1 || py > bolt + 0.5) return NaN;
+    if (this.clearTo && (px - nx) ** 2 + (pz - nz) ** 2 > 1e-6) { const y = Math.max(bolt, Math.max(sample?.(nx, nz, bolt)?.y ?? py, py) + 0.5); if (this.clearTo({ x: nx, y, z: nz }, { x: px, y, z: pz }) < 1) return NaN; }
+    if (wet) zone.wet = true; return py;
   }
   /** A bolt comes in at a slant and hits whoever stands under its last metres: the same small flames, from under the place where it is down to his
    *  head (`from`) to where it lands, strewn over the whole width that it hits. Fewer there and more toward the landing, which says where it comes
@@ -406,7 +419,7 @@ export class Encounters {
     for (let i = 0; i < n && zone.count < SPOTS; i++) {
       const q = (i + 0.15 + 0.7 * fixed(i * 7 + seed)) / n, k = Math.sqrt(1 + 3 * q) - 1, off = zone.side * 0.94 * (2 * ((i * 0.61803 + fixed(seed)) % 1) - 1), px = a.x + dx * k - uz * off, pz = a.z + dz * k + ux * off;
       if ((px - c.x) ** 2 + (pz - c.z) ** 2 < (0.9 * zone.radius) ** 2) continue; // (the disc's own are there)
-      const h = a.y + (c.y - a.y) * k, g = sample?.(px, pz, h); let py = g?.y ?? h; const w = this.water?.(px, pz) ?? NaN; if (w > py + 0.05) py = w; if (py < h - 1.7 || py > h + 0.5) continue;
+      const py = this.touched(zone, px, pz, sample); if (Number.isNaN(py)) continue;
       const o = 4 * zone.count++; zone.spots[o] = px; zone.spots[o + 1] = py; zone.spots[o + 2] = pz; zone.spots[o + 3] = -1 - i;
     }
   }
