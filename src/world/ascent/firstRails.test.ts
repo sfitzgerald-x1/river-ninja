@@ -17,17 +17,23 @@ const STARTS: readonly (readonly [number, number, number, number])[] = [
   [61.33, 2.7, -370.36, 337.5], [61.33, 2.66, -370.18, 292.5], [61.33, 2.66, -370.18, 315],
 ];
 const raised = (l: Level, by: (s: Solid) => number): Level => ({ ...l, solids: l.solids.map((s) => (s.group === FIRST && s.tag === 'beam' ? { ...s, box: box3(s.box.min.x, by(s), s.box.min.z, s.box.max.x, s.box.max.y, s.box.max.z) } : s)) });
-/** rails that hang out past their own deck, sideways, with nothing under the part that does */
+/** rails with a part of their footprint over no piece of their own bridge's deck (an arched one is built of many), and nothing under that part: they start higher
+ *  than the underside of the deck beside it */
 function hanging(l: Level): string[] {
   const out: string[] = [];
-  for (const d of l.solids.filter((s) => s.tag === 'bridge' && s.group !== undefined))
-    for (const r of l.solids) {
-      if (r.tag !== 'beam' || r.group !== d.group) continue;
-      const [a, b] = [r.box, d.box];
-      const along = b.max.z - b.min.z > b.max.x - b.min.x ? 'x' : 'z', on = along === 'x' ? 'z' : 'x';
-      if (a.max[on] < b.min[on] + 0.05 || a.min[on] > b.max[on] - 0.05 || Math.abs(a.min.y - b.max.y) > 0.4) continue;
-      if ((a.min[along] < b.min[along] - 0.02 || a.max[along] > b.max[along] + 0.02) && a.min.y > b.min.y + 0.01) out.push(`rail ${r.id} of bridge ${d.group}: from y ${a.min.y.toFixed(2)}, the deck's underside is at ${b.min.y.toFixed(2)}`);
+  const off = (d: Solid, x: number, z: number) => Math.hypot(Math.max(d.box.min.x - x, 0, x - d.box.max.x), Math.max(d.box.min.z - z, 0, z - d.box.max.z));
+  for (const r of l.solids) {
+    if (r.tag !== 'beam' || r.group === undefined) continue;
+    const decks = l.solids.filter((d) => d.tag === 'bridge' && d.group === r.group);
+    if (!decks.length) continue;
+    const { min, max } = r.box, mx = (min.x + max.x) / 2, mz = (min.z + max.z) / 2;
+    for (const [x, z] of [[mx, mz], [min.x + 0.02, mz], [max.x - 0.02, mz], [mx, min.z + 0.02], [mx, max.z - 0.02]]) {
+      const d = decks.reduce((a, b) => (off(b, x, z) < off(a, x, z) ? b : a));
+      if (off(d, x, z) < 1e-6 || min.y <= d.box.min.y + 0.01) continue;
+      out.push(`rail ${r.id} of bridge ${r.group}: from y ${min.y.toFixed(2)}, the underside of the deck beside it is at ${d.box.min.y.toFixed(2)}`);
+      break;
     }
+  }
   return out;
 }
 /** how often he is put back from the seven places, and how deep his body was in a solid at most, m */
