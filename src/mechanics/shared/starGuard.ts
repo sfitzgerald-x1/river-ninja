@@ -5,8 +5,11 @@
 //     up, launched or airborne. NOT in a star's own flinch, or in a mere cooldown. (The 0.5 s after a cut of the sword are added here.)
 //  3. `evadeStar(ctx, star)`: `star.landed` = one has just struck him: remember it, begin to move within STAR.react s once the flinch is over,
 //     return null. Otherwise he evades NOW: turn to `star.from` as after a hit (`notice`), start the move, return its kind and its length in s
-//     (STAR.evade at most). `star.near`: answer in place, do not leave the sword's reach. No room for a step: answer in place too.
+//     (STAR.evade at most). `star.near`: answer in place, do not leave the sword's reach. WHERE THE MOVE MAY NOT GO: over a battle's edge or out of
+//     his own box, into a keep-out, off a drop deeper than 1.5 m, into water deeper than he wades, through anything solid. If his only way is one
+//     of those, he has no room: he answers in place.
 //  4. In update, while his evasion runs: no attack begun, no turn or token asked for, none he holds given up. An applied hit ends the evasion.
+//     An evasion never cancels, delays or shortens a warning he has already begun: then he is busy (2), and the star lands.
 //  5. `clearStarGuard(this.starGuard)` on his death, on `retire`, on a reset and on the player's respawn.
 //  6. In view(): `const starEvade = starEvadeView(this.starGuard, now)`, set on the view only when there is one.
 import type { Actor, CharacterView, HitKind, SimContext } from '../../core/contract';
