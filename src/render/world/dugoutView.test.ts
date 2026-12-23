@@ -4,6 +4,7 @@
 // THE GROUND is World Terrain's. This test cuts the gap and the bay into a copy of the finished ground, unless they are cut already.
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
+import type { Box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../../world/ascent/journey';
 import { DUGOUT } from '../../world/dugoutOn';
@@ -14,15 +15,24 @@ import { WalkingPaths } from './paths';
 const T = 900_000;
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const TRAIL = 'forest-trail-J13-D5';
-/** D5's clearing, and the curtain's record, written out again */
-const D5 = { x: -37, z: 650, r: 4 };
-const RECORD = { id: 1, box: { min: { x: -47.5, y: 60, z: 643 }, max: { x: -40, y: 75, z: 655 } }, perM2: 6 };
+/** the dead end's middle, and the curtain's record, written out again */
+const D5 = { x: -37, z: 650 };
+const RECORD = { id: 1, box: { min: { x: -47.5, y: 60, z: 643 }, max: { x: -39, y: 75, z: 655 } }, perM2: 6 };
 const inCurtain = (x: number, z: number) => x >= RECORD.box.min.x && x <= RECORD.box.max.x && z >= RECORD.box.min.z && z <= RECORD.box.max.z;
 /** (a hair of tolerance: a root is a 32-bit number, and an eye on the rim stands in the clearing) */
-const inClearing = (x: number, z: number, grow = 1e-4) => Math.hypot(x - D5.x, z - D5.z) <= D5.r + grow;
+const inClearing = (r: number, x: number, z: number, grow = 1e-4) => Math.hypot(x - D5.x, z - D5.z) <= r + grow;
+/** how wide D5's clearing is on this level */
+function rimOf(level: Level): number {
+  const c = level.hunts?.flatMap((h) => h.clearings ?? []).find((q) => Math.hypot(q.pos.x - D5.x, q.pos.z - D5.z) < 0.5);
+  if (!c) throw new Error('no clearing at D5 on this level');
+  return c.radius;
+}
 
 /** THE TARGETS: the gap's mouth in the plane x -48, a grid of `step` m: z 646.2 … 649.8, 0.2 … 5.0 m over the floor */
 const MOUTH = { x: -48, z0: 646.2, up0: 0.2, step: 0.2, cols: 19, rows: 25 };
+/** ONLY REPORTED, nothing is asked of them: the notch goes on up to the sky (the same grid from 5.2 m), and he can jump in the clearing (Movement's
+ *  measured double jump, 3.8 m, over his eyes) */
+const ALSO = { notch: 5.2, jump: 1.6 + 3.8 };
 const targetZ = (c: number) => MOUTH.z0 + c * MOUTH.step;
 const targetUp = (r: number) => MOUTH.up0 + r * MOUTH.step;
 /** WHAT MAY STAY OPEN for one eye: this share of its lines, and no patch wider than 2 targets (0.4 m) or higher than 5 (1.0 m) */
@@ -31,7 +41,7 @@ const LIMIT = { share: 0.03, cols: 2, rows: 5 };
 /** no axis leans further than 1.1 m from its root and no shaft is thicker than 0.115 m: a root further from a line than this cannot close it */
 const REACH = 1.25;
 
-type Eye = { x: number; y: number; z: number; what: string; westRim: boolean };
+type Eye = { x: number; y: number; z: number; what: string };
 type Patch = { size: number; c0: number; c1: number; r0: number; r1: number };
 type View = { eye: Eye; share: number; patch: Patch | null; tooLarge: boolean };
 type Cane = { x: number; y: number; z: number; h: number; radius: number; u: number; v: number };
@@ -78,13 +88,14 @@ function rootsWhere(roots: Float32Array, keep: (x: number, z: number) => boolean
 /** where he can stand and look: on the trail, round and across D5's clearing, and the chase camera behind him on the trail */
 function eyesOf(level: Level, ground: Heightfield): Eye[] {
   const eyes: Eye[] = [];
-  const add = (x: number, z: number, up: number, what: string, westRim = false) => {
+  const R = rimOf(level);
+  const add = (x: number, z: number, up: number, what: string) => {
     // (in the thick of the curtain he has found it)
-    if (inCurtain(x, z) && !inClearing(x, z)) return;
-    eyes.push({ x, y: ground.height(x, z) + up, z, what, westRim });
+    if (inCurtain(x, z) && !inClearing(R, x, z)) return;
+    eyes.push({ x, y: ground.height(x, z) + up, z, what });
   };
-  const stand = (x: number, z: number, what: string, westRim = false) => {
-    for (const up of [1.2, 1.6, 2.2]) add(x, z, up, what, westRim);
+  const stand = (x: number, z: number, what: string) => {
+    for (const up of [1.2, 1.6, 2.2]) add(x, z, up, what);
   };
   const trail = level.paths?.find((p) => p.id === TRAIL);
   if (!trail || trail.points.length < 2) throw new Error(`no trail ${TRAIL} on this level`);
@@ -98,12 +109,12 @@ function eyesOf(level: Level, ground: Heightfield): Eye[] {
     const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
     add(p.x - ((b.x - a.x) / len) * 3.5, p.z - ((b.z - a.z) / len) * 3.5, 2.4, 'chase camera');
   });
-  // (16 places round the rim are 1.57 m apart; the eighth is due west, nearest to the curtain)
+  // (16 places round the rim, 1.2 to 1.6 m apart)
   for (let k = 0; k < 16; k++) {
-    const [x, z] = [D5.x + D5.r * Math.cos((k * Math.PI) / 8), D5.z + D5.r * Math.sin((k * Math.PI) / 8)];
-    stand(x, z, 'rim', Math.abs(k - 8) <= 1);
+    const [x, z] = [D5.x + R * Math.cos((k * Math.PI) / 8), D5.z + R * Math.sin((k * Math.PI) / 8)];
+    stand(x, z, 'rim');
   }
-  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) if (Math.hypot(i, j) * 1.5 < D5.r - 0.5) stand(D5.x + i * 1.5, D5.z + j * 1.5, 'clearing');
+  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) if (Math.hypot(i, j) * 1.5 < R - 0.5) stand(D5.x + i * 1.5, D5.z + j * 1.5, 'clearing');
   return eyes;
 }
 
@@ -172,8 +183,21 @@ function worstPatch(open: Uint8Array): Patch | null {
 }
 const tooLarge = (p: Patch) => p.c1 - p.c0 + 1 > LIMIT.cols || p.r1 - p.r0 + 1 > LIMIT.rows;
 
-/** what each eye sees of the mouth through these canes */
-function look(eyes: Eye[], ground: Heightfield, roots: Float32Array): View[] {
+/** Does the line pass through this round rock? (the boulders before the gap: no cane stands in one, but it hides what is behind it) */
+function hidden(b: Box3, eye: Eye, dx: number, dy: number, dz: number): boolean {
+  const [x, z, r] = [(b.min.x + b.max.x) / 2 - eye.x, (b.min.z + b.max.z) / 2 - eye.z, (b.max.x - b.min.x) / 2];
+  const len2 = dx * dx + dz * dz;
+  const mid = (x * dx + z * dz) / len2;
+  const half2 = (r * r - (x - mid * dx) ** 2 - (z - mid * dz) ** 2) / len2;
+  if (half2 <= 0) return false;
+  const [s0, s1] = [Math.max(0, mid - Math.sqrt(half2)), Math.min(1, mid + Math.sqrt(half2))];
+  if (s0 >= s1) return false;
+  const [y0, y1] = [eye.y + s0 * dy, eye.y + s1 * dy];
+  return Math.min(y0, y1) < b.max.y && Math.max(y0, y1) > b.min.y;
+}
+
+/** what each eye sees of the mouth through these canes and past these boulders; `up0`: the grid's lowest target over the floor */
+function look(eyes: Eye[], ground: Heightfield, roots: Float32Array, rocks: Box3[], up0 = MOUTH.up0): View[] {
   const floor = ground.height(MOUTH.x, 648);
   const zEnd = targetZ(MOUTH.cols - 1);
   // (only the canes in the box round all eyes and the mouth can matter: the forest has thousands more)
@@ -197,9 +221,9 @@ function look(eyes: Eye[], ground: Heightfield, roots: Float32Array): View[] {
       const n = Math.ceil(Math.sqrt(len2) / 0.25);
       const under = Array.from({ length: n - 1 }, (_, k) => ground.height(eye.x + (dx * (k + 1)) / n, eye.z + (dz * (k + 1)) / n));
       for (let r = 0; r < MOUTH.rows; r++) {
-        const dy = floor + targetUp(r) - eye.y;
+        const dy = floor + up0 + r * MOUTH.step - eye.y;
         if (under.some((g, k) => g > eye.y + (dy * (k + 1)) / n)) continue;
-        if (near.some((q) => hits(q, eye, dx, dy, dz))) continue;
+        if (near.some((q) => hits(q, eye, dx, dy, dz)) || rocks.some((b) => hidden(b, eye, dx, dy, dz))) continue;
         open[r * MOUTH.cols + c] = 1;
         count++;
       }
@@ -219,7 +243,7 @@ function told({ eye, share, patch: p }: View): string {
   return `${at}, largest patch z ${targetZ(p.c0).toFixed(1)} … ${targetZ(p.c1).toFixed(1)}, ${targetUp(p.r0).toFixed(1)} … ${targetUp(p.r1).toFixed(1)} m over the floor (${p.size} targets)`;
 }
 
-type Scene = { level: Level; ground: Heightfield; eyes: Eye[]; withRecord: Float32Array; without: Float32Array };
+type Scene = { level: Level; ground: Heightfield; rocks: Box3[]; eyes: Eye[]; withRecord: Float32Array; without: Float32Array };
 const scenes = new Map<number, Scene>();
 /** one level a seed, shared by the rows: the curtain's canes and the forest's own on the same ground */
 function sceneOf(seed: number): Scene {
@@ -228,7 +252,8 @@ function sceneOf(seed: number): Scene {
     const level = switched(true, () => buildJourney(seed));
     const C = cut(level);
     const ground = new Heightfield(C.terrain);
-    s = { level, ground, eyes: eyesOf(C, ground), withRecord: planted(C), without: planted({ ...C, canePatches: undefined }) };
+    const rocks = C.solids.filter((q) => q.shape === 'cylinder' && q.tag === 'outcrop' && inCurtain((q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2)).map((q) => q.box);
+    s = { level, ground, rocks, eyes: eyesOf(C, ground), withRecord: planted(C), without: planted({ ...C, canePatches: undefined }) };
     scenes.set(seed, s);
   }
   return s;
@@ -240,13 +265,16 @@ describe('the bamboo curtain hides the way into the dugout behind D5', () => {
       const off = switched(false, () => buildJourney(seed));
       expect(off.canePatches, 'switched off').toBeUndefined();
       expect('canePatches' in off, 'switched off, the field itself is absent').toBe(false);
-      expect(sceneOf(seed).level.canePatches, 'switched on').toEqual([RECORD]);
+      expect(sceneOf(seed).level.canePatches?.filter((q) => q.id === RECORD.id), 'switched on').toEqual([RECORD]);
     }, T);
 
     it(`seed ${seed}: nothing shows through`, () => {
-      const { eyes, ground, withRecord } = sceneOf(seed);
-      const views = look(eyes, ground, withRecord);
-      console.log(`DUGOUT VIEW seed ${seed}: ${views.length} eyes, the worst sees ${pct(most(views))} of the mouth, the mean ${pct(mean(views))}`);
+      const { eyes, ground, rocks, withRecord } = sceneOf(seed);
+      const views = look(eyes, ground, withRecord, rocks);
+      const notch = look(eyes, ground, withRecord, rocks, ALSO.notch);
+      const jumps = look(eyes.filter((e) => e.what !== 'trail' && e.what !== 'chase camera').map((e) => ({ ...e, y: ground.height(e.x, e.z) + ALSO.jump, what: 'jump' })), ground, withRecord, rocks);
+      console.log(`DUGOUT VIEW seed ${seed}, only reported: the notch ${ALSO.notch} m up and more, worst ${pct(most(notch))}, mean ${pct(mean(notch))}; in a double jump the mouth, worst ${pct(most(jumps))}, mean ${pct(mean(jumps))}`);
+      console.log(`DUGOUT VIEW seed ${seed}: ${views.length} eyes, ${rocks.length} boulders, the worst sees ${pct(most(views))} of the mouth, the mean ${pct(mean(views))}`);
       const bad = views.filter(breaks);
       // (those past a limit first: a small share can still hold one patch too large)
       const worst = [...views].sort((a, b) => Number(breaks(b)) - Number(breaks(a)) || b.share - a.share).slice(0, 10);
@@ -254,18 +282,21 @@ describe('the bamboo curtain hides the way into the dugout behind D5', () => {
     }, T);
 
     it(`seed ${seed}: the test can fail: the forest's own canes leak, and without any the mouth is open`, () => {
-      const { eyes, ground, withRecord, without } = sceneOf(seed);
-      const thin = look(eyes, ground, without);
+      const { eyes, ground, rocks, withRecord, without } = sceneOf(seed);
+      const thin = look(eyes, ground, without, rocks);
       const leaks = thin.filter(breaks).length;
-      const bare = look(eyes.filter((e) => e.westRim), ground, rootsWhere(withRecord, (x, z) => !inCurtain(x, z)));
-      const least = Math.min(...bare.map((v) => v.share));
-      console.log(`DUGOUT VIEW seed ${seed}: without the record ${leaks} of ${thin.length} eyes see the gap (the worst ${pct(most(thin))}); with no cane in the curtain's box the west rim sees at least ${pct(least)}`);
-      expect(leaks, 'eyes that see the gap through the forest\'s own canes').toBeGreaterThan(0);
-      expect(least, `the west rim with no cane in the box:\n${bare.map(told).join('\n')}\n`).toBeGreaterThan(0.8);
+      // (on the real ground the spur alone hides the mouth from the clearing's west rim: so all eyes are asked, not that rim)
+      const bare = look(eyes, ground, rootsWhere(withRecord, (x, z) => !inCurtain(x, z)), []);
+      const see = bare.filter(breaks).length;
+      console.log(`DUGOUT VIEW seed ${seed}: without the record ${leaks} of ${thin.length} eyes see the gap (worst ${pct(most(thin))}, mean ${pct(mean(thin))}); with no cane in the curtain's box ${see} (worst ${pct(most(bare))}, mean ${pct(mean(bare))})`);
+      expect(leaks, 'eyes that see the gap through the forest\'s own canes').toBeGreaterThan(thin.length / 2);
+      expect(see, 'eyes that see it with no cane in the box').toBeGreaterThan(bare.length / 2);
+      expect(mean(bare), 'the mean share with no cane in the box, against the forest\'s own canes').toBeGreaterThan(mean(thin));
     }, T);
 
     it(`seed ${seed}: no other cane moves, and every further one stands in the curtain`, () => {
-      const { withRecord, without } = sceneOf(seed);
+      const { level, withRecord, without } = sceneOf(seed);
+      const R = rimOf(level);
       expect(withRecord.length, 'the record adds canes').toBeGreaterThan(without.length);
       // (by hand: a diff of two lists of thousands of numbers tells nobody anything)
       const moved = without.findIndex((v, i) => !Object.is(v, withRecord[i]));
@@ -275,7 +306,7 @@ describe('the bamboo curtain hides the way into the dugout behind D5', () => {
       const astray: string[] = [];
       for (let i = without.length; i < withRecord.length; i += 4) {
         const [x, y, z] = withRecord.subarray(i, i + 3);
-        if (!inCurtain(x, z) || y < min.y || y > max.y || inClearing(x, z, -1e-4)) astray.push(`(${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})`);
+        if (!inCurtain(x, z) || y < min.y || y > max.y || inClearing(R, x, z, -1e-4)) astray.push(`(${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})`);
       }
       expect(astray, 'further canes outside the box or in D5\'s clearing').toEqual([]);
     }, T);

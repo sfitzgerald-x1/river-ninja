@@ -7,9 +7,10 @@ import { DUGOUT } from './dugoutOn';
 
 export const DUGOUT_CURTAIN = {
   id: 1,
-  /** from the rock's face to the west rim of D5's clearing, and 3 m and more past the gap (z 646 to 650) on both sides: he looks in at a slant too */
+  /** from the rock's face into D5's clearing, which stays open (its canes thin out toward the box's edge: that edge lies inside the clearing, so that the
+   *  curtain's front is thick), and 3 m and more past the gap (z 646 to 650) on both sides: he looks in at a slant too */
   x0: -47.5,
-  x1: -40,
+  x1: -39,
   z0: 643,
   z1: 655,
   /** well under and over the floor there (66.5): the box counts on the plan */
@@ -23,5 +24,5 @@ export const DUGOUT_CURTAIN = {
 export function dugoutCurtain(level: Level): void {
   if (!DUGOUT.on) return;
   const C = DUGOUT_CURTAIN;
-  level.canePatches = [{ id: C.id, box: box3(C.x0, C.y0, C.z0, C.x1, C.y1, C.z1), perM2: C.perM2 }];
+  level.canePatches = [...(level.canePatches ?? []), { id: C.id, box: box3(C.x0, C.y0, C.z0, C.x1, C.y1, C.z1), perM2: C.perM2 }];
 }
