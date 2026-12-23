@@ -31,12 +31,12 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   // (the bridges' record keeps its banks as plain numbers: the lifted one's go up with it)
   for (const b of FOREST_BRIDGES_OF.get(level) ?? []) if (b.box.min.z >= NORTH_LIFT.z) b.banks = [b.banks[0] + NORTH_LIFT.dy, b.banks[1] + NORTH_LIFT.dy];
   valleyGorge(level, stretch);
-  // (the hill's foot is cut for shrine 3's pad by then)
+  // (the hill's foot is cut for the near bank's level pad by then)
   valleyHillside(level, stretch);
   joinGorgeRiver(level);
   // (its bed, waded: no place in it that a hunter cannot reach)
   wadeRiver(level);
-  valleyShelf(level, stretch); // (the flat ledge in the west, broken into slabs of rock: upwards only)
+  valleyShelf(level, stretch); // (the four flat tops seen from the lookout, broken into slabs of rock: upwards only)
   // (the stone bridge, on the finished rims)
   if (VALLEY_GORGE.on) addStoneBridge(level, { east: gorgeEast(VALLEY_GORGE.bridge.z) }, STONE_BRIDGE, stretch);
   valleyRock(level, stretch);
