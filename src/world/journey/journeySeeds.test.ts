@@ -70,9 +70,8 @@ const PENDING = /PENDING/;
 describe('every journey seed builds, its validators clean, its forest ambushes placed by the rules or omitted and recorded', () => {
   for (const seed of SEEDS) {
     it(`seed ${seed}`, T, () => {
-      let L: Level;
+      let L!: Level;
       expect(() => { L = buildJourney(seed); }).not.toThrow();
-      L = buildJourney(seed);
       const parts = JOURNEY_PARTS.get(L)!;
       const leg4 = parts.legs[2];
       const loop = leg4.late?.find((a) => !!a.structures.checks.palisade)?.structures;
