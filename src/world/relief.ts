@@ -17,7 +17,7 @@ import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
 import { type TreeKind } from './forest';
-import { applyBanditMoat } from './banditMoat';
+import { applyBanditMoat, BANDIT_MOAT_ON } from './banditMoat';
 import { applyBanditMoatWater } from './banditMoatWater';
 import { buriedShare, createLandforms, deferLateTerrain, deferRockDrop, runLateTerrain, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
 import { fbm, valueNoise } from './noise';
@@ -4460,7 +4460,8 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       deferLateTerrain(b, (bb) => applyFortressGround(bb, info));
       // (and the moat round the Bandit King's fort, where that fort stands: see `banditMoat.ts`; switched off: nothing)
       deferLateTerrain(b, (bb) => {
-        applyBanditMoat(bb, info.layout.stops.some((q) => q.boss === 'banditKing' && !!q.pad), clearEditedCells);
+        // (on the journey only: the older one-stage level gets no stone fronts, and stays as it is)
+        applyBanditMoat(bb, !!journeyOf(info.layout) && info.layout.stops.some((q) => q.boss === 'banditKing' && !!q.pad), clearEditedCells);
         applyBanditMoatWater(bb);
       });
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
@@ -9474,7 +9475,7 @@ export const VALLEY_HEAD_ON = { on: true };
 export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. A new late edit adds its switch here. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON, BANDIT_MOAT_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay
