@@ -377,3 +377,171 @@ canvas#overlay {
 .rn-update[hidden] { display: none; }
 .rn-ask .rn-update-row { gap: 1.4em; }
 @media (max-width: 480px) { .rn-ask .rn-update-sheet { padding: 1.6em 1.3em 1.5em; } .rn-ask .rn-update-row { flex-direction: column; align-items: stretch; gap: 1.1em; } }
+
+/* The loading screen's scene (game.html #boot-veil; src/game/loadingScenes.ts): one of the wellsprings' great trees.
+   The level build and the shader compiles block the main thread for seconds while this is on screen, so everything that
+   moves here is a CSS animation of transform and opacity ONLY, which the compositor runs by itself. */
+#boot-scene,
+.rn-boot-leaves,
+.rn-boot-gust {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+#boot-scene { overflow: hidden; }
+/* The picture: always exactly 16:9 and larger than the screen, so a point given in % is a point of the IMAGE on every
+   screen, and the crown stays on its trunk. The image point --focus-x/y lies at the same share of the screen. It covers
+   108 %, not 100 %, so the edges of a swaying layer stay off screen. */
+.rn-boot-frame {
+  position: absolute;
+  left: var(--focus-x, 50%);
+  top: var(--focus-y, 50%);
+  width: max(108vw, 192vh);
+  height: max(108vh, 60.75vw);
+  transform: translate(calc(-1 * var(--focus-x, 50%)), calc(-1 * var(--focus-y, 50%)));
+}
+@supports (height: 100dvh) {
+  .rn-boot-frame { width: max(108vw, 192dvh); height: max(108dvh, 60.75vw); }
+}
+.rn-boot-ink,
+.rn-boot-crown,
+.rn-boot-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.rn-boot-layer {
+  object-fit: cover;
+  object-position: var(--focus-x, 50%) var(--focus-y, 50%);
+  opacity: 0; /* until the background AND the crown are in: a painted crown never sits on the drawn trunk */
+  transition: opacity 0.6s ease-out;
+}
+.rn-boot-painted .rn-boot-layer { opacity: 1; }
+.rn-boot-crown {
+  transform-origin: var(--crown-ox, 50%) var(--crown-oy, 42%);
+  will-change: transform;
+  animation: rn-crown-sway 15s ease-in-out infinite;
+}
+.rn-boot-fg {
+  will-change: transform;
+  animation: rn-boot-fg-sway 15s ease-in-out infinite;
+}
+/* The drawn stand-in: rice paper, far hills in mist, an ink trunk by its wellspring, a crimson crown. Shown until the
+   scene's own images are in, and for good where they are missing. */
+.rn-boot-ink { background: center / 100% 100% no-repeat; }
+.rn-boot-ink-bg {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 900' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='h' x2='0' y2='1'%3E%3Cstop stop-color='%2346473f' stop-opacity='.4'/%3E%3Cstop offset='1' stop-color='%2346473f' stop-opacity='0'/%3E%3C/linearGradient%3E%3CradialGradient id='c'%3E%3Cstop stop-color='%238f1d18' stop-opacity='.5'/%3E%3Cstop offset='.6' stop-color='%238f1d18' stop-opacity='.24'/%3E%3Cstop offset='1' stop-color='%238f1d18' stop-opacity='0'/%3E%3C/radialGradient%3E%3ClinearGradient id='g' x2='0' y2='1'%3E%3Cstop stop-color='%235d574b' stop-opacity='.26'/%3E%3Cstop offset='1' stop-color='%235d574b' stop-opacity='.06'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='1190' cy='200' r='64' fill='%23f9f4e8' opacity='.85'/%3E%3Cpath d='M0 430C120 380 190 300 300 330C380 350 430 250 540 270C650 290 700 390 820 380C940 370 1010 240 1130 260C1240 280 1300 370 1400 340C1480 318 1540 350 1600 330V640H0Z' fill='url(%23h)' opacity='.55'/%3E%3Cpath d='M0 520C160 440 260 470 380 500C520 535 640 470 800 500C960 530 1080 450 1240 470C1380 488 1480 440 1600 470V700H0Z' fill='url(%23h)'/%3E%3Cpath d='M0 646C300 612 520 624 800 620C1100 616 1320 632 1600 604V900H0Z' fill='url(%23g)'/%3E%3Cellipse cx='800' cy='668' rx='480' ry='66' fill='url(%23c)'/%3E%3Cg fill='none' stroke='%239c2a1f' stroke-linecap='round'%3E%3Cpath d='M420 672C560 640 660 694 800 676S1080 690 1190 658' stroke-width='7' stroke-dasharray='0 31' opacity='.6'/%3E%3Cpath d='M480 700C620 676 760 716 900 698S1060 706 1120 690' stroke-width='6' stroke-dasharray='0 43' opacity='.45'/%3E%3Cpath d='M340 652C480 660 600 640 720 660' stroke-width='5' stroke-dasharray='0 37' opacity='.5'/%3E%3C/g%3E%3Cpath d='M728 650C760 632 772 590 770 530C768 470 742 430 690 372L604 300L616 292L712 356C752 384 776 404 790 420C794 370 786 310 770 236L786 232C806 300 816 350 818 408C840 384 880 352 926 330L1010 276L1018 288L944 348C888 392 848 446 846 520C844 590 862 630 902 652C860 646 846 650 826 660C806 648 778 650 728 650Z' fill='%231b1815'/%3E%3Cpath d='M788 632C802 580 796 510 786 462M812 640C824 580 818 500 826 452' fill='none' stroke='%23efe9dc' stroke-width='3' stroke-linecap='round' stroke-dasharray='46 13 20 17' opacity='.2'/%3E%3Cellipse cx='985' cy='652' rx='112' ry='21' fill='%2333383a' opacity='.62'/%3E%3Cellipse cx='978' cy='649' rx='92' ry='14' fill='%23e4e8e0' opacity='.66'/%3E%3Cpath d='M920 650C950 642 1000 642 1034 649M944 656C970 651 996 651 1014 655' fill='none' stroke='%2333383a' stroke-width='2' stroke-linecap='round' opacity='.5'/%3E%3Cellipse cx='985' cy='653' rx='117' ry='24' fill='none' stroke='%2326231f' stroke-width='13' stroke-linecap='round' stroke-dasharray='15 21' opacity='.9'/%3E%3C/svg%3E"), linear-gradient(#efe9dc, #e5dcc8);
+}
+.rn-boot-ink-crown {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 900' preserveAspectRatio='none'%3E%3Cdefs%3E%3CradialGradient id='d'%3E%3Cstop stop-color='%236b1613' stop-opacity='.95'/%3E%3Cstop offset='.62' stop-color='%236b1613' stop-opacity='.72'/%3E%3Cstop offset='1' stop-color='%236b1613' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='m'%3E%3Cstop stop-color='%239a231b' stop-opacity='.9'/%3E%3Cstop offset='.6' stop-color='%239a231b' stop-opacity='.62'/%3E%3Cstop offset='1' stop-color='%239a231b' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='l'%3E%3Cstop stop-color='%23c2432f' stop-opacity='.8'/%3E%3Cstop offset='.55' stop-color='%23c2432f' stop-opacity='.42'/%3E%3Cstop offset='1' stop-color='%23c2432f' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Cg fill='url(%23d)'%3E%3Cellipse cx='800' cy='250' rx='350' ry='165'/%3E%3Cellipse cx='555' cy='292' rx='240' ry='112'/%3E%3Cellipse cx='1050' cy='286' rx='250' ry='116'/%3E%3Cellipse cx='800' cy='150' rx='270' ry='108'/%3E%3C/g%3E%3Cpath d='M790 400C792 330 782 260 760 170M700 372C640 320 560 300 470 296M826 392C900 330 1010 290 1130 280M780 260C740 210 690 180 630 168M800 300C850 230 900 190 970 160' fill='none' stroke='%231b1815' stroke-width='9' stroke-linecap='round' opacity='.6'/%3E%3Cg fill='url(%23m)'%3E%3Cellipse cx='640' cy='190' rx='195' ry='92'/%3E%3Cellipse cx='960' cy='180' rx='205' ry='96'/%3E%3Cellipse cx='462' cy='316' rx='160' ry='68'/%3E%3Cellipse cx='1145' cy='312' rx='165' ry='70'/%3E%3Cellipse cx='800' cy='108' rx='185' ry='70'/%3E%3Cellipse cx='800' cy='322' rx='215' ry='72'/%3E%3C/g%3E%3Cg fill='url(%23l)'%3E%3Cellipse cx='700' cy='126' rx='120' ry='46'/%3E%3Cellipse cx='900' cy='118' rx='112' ry='42'/%3E%3Cellipse cx='556' cy='232' rx='124' ry='46'/%3E%3Cellipse cx='1064' cy='222' rx='130' ry='48'/%3E%3Cellipse cx='764' cy='240' rx='136' ry='46'/%3E%3Cellipse cx='424' cy='294' rx='82' ry='32'/%3E%3Cellipse cx='1186' cy='288' rx='88' ry='33'/%3E%3C/g%3E%3C/svg%3E");
+  transition: opacity 0.6s ease-out;
+}
+.rn-boot-painted .rn-boot-ink-crown { opacity: 0; }
+
+/* The leaves. The inline script gives each its place and times. A leaf is two boxes, one falling and one tumbling, in
+   one of two layers which the gusts carry sideways. */
+.rn-boot-gust { will-change: transform; animation: rn-boot-gust 15s ease-in-out infinite; }
+.rn-boot-gust-0 { --rn-gust: 6vw; }
+.rn-boot-gust-1 { --rn-gust: 10vw; }
+.rn-leaf {
+  position: absolute;
+  top: 0;
+  width: calc(28px * var(--rn-leaf-scale, 1));
+  height: calc(28px * var(--rn-leaf-scale, 1));
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: rn-leaf-fall 10s linear infinite;
+}
+.rn-leaf-art {
+  width: 100%;
+  height: 100%;
+  background: center / contain no-repeat;
+  will-change: transform;
+  animation: rn-leaf-flutter 4s ease-in-out infinite alternate;
+}
+
+/* 15 s: quiet breathing, one full gust at 70–88 %. The leaves' gust below keeps the same time. */
+@keyframes rn-crown-sway {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  14% { transform: translate3d(4px, 0, 0) rotate(0.8deg); }
+  30% { transform: translate3d(-4px, 1px, 0) rotate(-0.9deg); }
+  46% { transform: translate3d(3px, 0, 0) rotate(0.7deg); }
+  60% { transform: translate3d(-3px, 0, 0) rotate(-0.6deg); }
+  70% { transform: translate3d(0, 0, 0) rotate(-0.2deg); }
+  79% { transform: translate3d(12px, 2px, 0) rotate(2.4deg); }
+  84% { transform: translate3d(8px, 1px, 0) rotate(1.5deg); }
+  88% { transform: translate3d(10px, 1px, 0) rotate(1.9deg); }
+}
+@keyframes rn-boot-fg-sway {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  30% { transform: translate3d(-3px, 0, 0); }
+  70% { transform: translate3d(0, 0, 0); }
+  80% { transform: translate3d(9px, 1px, 0); }
+}
+/* The gust sweeps the leaves to the right, then lets go so slowly that their own drift outweighs the way back. */
+@keyframes rn-boot-gust {
+  0%, 100% { transform: translate3d(calc(0.85 * var(--rn-gust, 8vw)), 0, 0); }
+  70% { transform: translate3d(0, 0, 0); }
+  86% { transform: translate3d(var(--rn-gust, 8vw), 0, 0); }
+}
+@keyframes rn-leaf-fall {
+  0% { transform: translate3d(0, -12vh, 0); opacity: 0; }
+  12% { opacity: var(--rn-leaf-opacity, 0.8); }
+  86% { opacity: var(--rn-leaf-opacity, 0.8); }
+  100% { transform: translate3d(var(--rn-leaf-drift, 12vw), 108vh, 0); opacity: 0; }
+}
+@keyframes rn-leaf-flutter {
+  0% { transform: translate3d(-14px, 0, 0) rotate(-40deg) scaleX(1); }
+  50% { transform: translate3d(10px, 5px, 0) rotate(35deg) scaleX(0.4); }
+  100% { transform: translate3d(16px, -3px, 0) rotate(125deg) scaleX(0.95); }
+}
+
+/* The title, the stroke and the stage line: low in the frame, on a halo of paper. */
+.rn-boot-ui {
+  position: absolute;
+  left: 50%;
+  bottom: 6vh;
+  box-sizing: border-box;
+  width: min(420px, 100vw);
+  padding: 0 max(20px, env(safe-area-inset-right, 0px)) max(28px, env(safe-area-inset-bottom, 0px)) max(20px, env(safe-area-inset-left, 0px));
+  transform: translateX(-50%);
+  text-align: center;
+  font-family: 'Iowan Old Style', Georgia, serif;
+}
+.rn-boot-ui::before { /* closest-side: the paper has faded out before the box ends, so no edge shows */
+  content: "";
+  position: absolute;
+  inset: -84px -120px -56px;
+  z-index: -1; /* (the transform above makes .rn-boot-ui a stacking context) */
+  background: radial-gradient(ellipse closest-side at center, rgba(239, 233, 220, 0.88) 0%, rgba(239, 233, 220, 0.68) 48%, rgba(239, 233, 220, 0) 78%);
+}
+#boot-bar { margin: 18px auto 0; }
+#boot-stage { margin-top: 12px; }
+
+/* Small screens, either way up: fewer and smaller leaves. */
+@media (max-width: 600px), (max-height: 460px) {
+  .rn-leaf-extra { display: none; }
+  .rn-leaf { width: calc(22px * var(--rn-leaf-scale, 1)); height: calc(22px * var(--rn-leaf-scale, 1)); }
+}
+/* Upright: the screen is a narrow strip of the picture, so a leaf's drift and the gusts need more of its width. */
+@media (max-aspect-ratio: 1/1) {
+  .rn-boot-gust-0 { --rn-gust: 14vw; }
+  .rn-boot-gust-1 { --rn-gust: 22vw; }
+}
+/* A phone on its side: little height, so the lines close up. */
+@media (max-height: 460px) {
+  .rn-boot-ui { bottom: 0; padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)); font-size: 22px; }
+  .rn-boot-ui::before { inset: -52px -120px -36px; }
+  #boot-bar { margin-top: 10px; }
+  #boot-stage { margin-top: 7px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* a still picture: no sway, and no leaves hanging in the air */
+  .rn-boot-crown,
+  .rn-boot-fg,
+  .rn-boot-gust,
+  .rn-leaf,
+  .rn-leaf-art { animation: none !important; }
+  .rn-boot-leaves { display: none; }
+}
