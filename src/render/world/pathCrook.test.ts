@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { MathUtils } from 'three';
 import { terrainFromFn } from '../../core/terrain';
 import type { Hunt, LevelPath } from '../../core/contract';
 import { crook, WalkingPaths } from './paths';
@@ -32,6 +33,30 @@ it('fills the notch of a fork and leaves the rest of the branches alone',()=>{
   expect(at(0,12)).toBe(0);
   const width=(z:number)=>{let n=0;for(let x=0;x<20;x+=.05) if(at(x,z)>127) n+=.05;return n;};
   expect(width(13)).toBeLessThan(4.6);
+});
+
+it('matches a full stroke search at every texel of a curved four-way fork',()=>{
+  const terrain=terrainFromFn(-9,-9,1,19,19,()=>0);
+  const paths:LevelPath[]=[[p(-3,2),p(-6,8)],[p(2,4),p(6,7)],[p(5,-2),p(8,-6)],[p(-2,-4),p(-7,-7)]]
+    .map((arm,i)=>({id:`t${i}`,points:[p(0,0),...arm],width:2.2+.4*i,surface:'earth'}));
+  const brush=new WalkingPaths(paths,[],{trails:paths.map(q=>q.id)});
+  const tiled=brush.texture(terrain)!;
+  brush['forks'].length=0;
+  const plain=brush.texture(terrain)!;
+  const arms=paths.map(path=>brush['strokes'].filter(s=>s.path.id===path.id));
+  const {width,height,data}=plain.image, smooth=MathUtils.smoothstep;
+  for(let j=0;j<height;j++) for(let i=0;i<width;i++) {
+    const x=(i+.5)/6-9, z=(j+.5)/6-9, k=4*(i+j*width)+2;
+    const [a,b]=arms.map(arm=>arm.reduce((best,s)=>s.inset(x,z)>best.inset(x,z)?s:best))
+      .map(s=>({inset:s.inset(x,z),radius:s.radius})).sort((a,b)=>b.inset-a.inset);
+    const w=2.4*(1-smooth(Math.hypot(x,z),6,9)), q=crook(a.inset,b.inset,w);
+    if(!w || q<=a.inset+1e-6) continue;
+    const feather=Math.min(.34,a.radius*.24);
+    const amount=smooth(q,-feather,feather)*(186+69*smooth(q/a.radius,.35,.93));
+    data![k]=Math.max(data![k],Math.round(amount));
+  }
+  expect(tiled.image.data!.findIndex((v,i)=>v!==data![i])).toBe(-1);
+  tiled.dispose(); plain.dispose();
 });
 
 it('does nothing where only two ends meet: a bend is no fork',()=>{

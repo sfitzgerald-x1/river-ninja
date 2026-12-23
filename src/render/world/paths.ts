@@ -85,6 +85,26 @@ export function crook(a:number,b:number,r:number) {
   return Math.max(a,b,Math.hypot(r+a,r+b)-r);
 }
 
+/** Narrow each fork to the strokes that can win a texel in this tile.
+ * Distance to a segment and the two end cuts change by at most the distance
+ * moved; inside turns add at most .245 times that. So a stroke trailing by
+ * twice this bound at the centre cannot catch up, even at a corner. */
+function forkTile(paths:Map<string,Stroke[]>, x:number, z:number, pad:number, r:number) {
+  const branches:Stroke[][]=[], scores:number[]=[];
+  for(const strokes of paths.values()) {
+    let best=-Infinity;
+    for(let i=0;i<strokes.length;i++) {
+      scores[i]=strokes[i].inset(x,z);
+      best=Math.max(best,scores[i]);
+    }
+    // Both branches must beat -w somewhere and the rounding width w never exceeds r.
+    if(best < -r-pad) continue;
+    const cutoff=Math.max(best-2*pad,-r-pad);
+    branches.push(strokes.filter((_,i)=>scores[i]>=cutoff));
+  }
+  return branches;
+}
+
 export class WalkingPaths {
   private readonly strokes: Stroke[]=[];
   /** Where three trails or more meet: the crooks are rounded there. */
@@ -344,11 +364,20 @@ export class WalkingPaths {
       const pressed=furrow && [...near.keys()].some(furrow);
       const z0=Math.max(0,Math.floor((f.z-reach-data.originZ)*sz)), z1=Math.min(height,Math.ceil((f.z+reach-data.originZ)*sz));
       const x0=Math.max(0,Math.floor((f.x-reach-data.originX)*sx)), x1=Math.min(width,Math.ceil((f.x+reach-data.originX)*sx));
+      const nx=Math.ceil(sx), nz=Math.ceil(sz);
+      const pad=1.25*Math.hypot((nx-1)/sx,(nz-1)/sz)/2;
+      // Cache one strip of metre-wide tiles, in the same order as the pixels.
+      const tiles:Stroke[][][]=[];
       for(let j=z0;j<z1;j++) for(let i=x0;i<x1;i++) {
+        const col=Math.floor((i-x0)/nx);
+        if((j-z0)%nz===0 && (i-x0)%nx===0)
+          tiles[col]=forkTile(near,data.originX+(i+nx/2)/sx,data.originZ+(j+nz/2)/sz,pad,r);
+        const branches=tiles[col];
+        if(branches.length<2) continue;
         const x=data.originX+(i+.5)/sx, z=data.originZ+(j+.5)/sz, d=Math.hypot(x-f.x,z-f.z);
         if(d>reach) continue;
         let first=-Infinity, second=-Infinity, radius=1;
-        for(const list of near.values()) {
+        for(const list of branches) {
           let best=-Infinity, at=1;
           for(const s of list) { const q=s.inset(x,z); if(q>best) { best=q; at=s.radius; } }
           if(best>first) { second=first; first=best; radius=at; } else if(best>second) second=best;
