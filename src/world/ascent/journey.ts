@@ -175,8 +175,6 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // THE HOLLOW RONIN's GATEHOUSE ROOF: a slide-off coping, so nobody stands on it (`roninRoof.ts`). Before the legs' late pieces,
   // which stay the last solids of all; its stones take ids nobody uses, so no id moves
   copeRoninRoof(level);
-  // THE CULVERT's TWO STONE FRONTS at the road over the Bandit King's moat, only where the moat is dug (`moatFronts.ts`): ids nobody uses
-  addMoatFronts(level);
   // (the ledge outside the Hollow Ronin's fort, closed: the terrain coder's; its stones take unused ids, before the late pieces)
   closeRoninLedge(level);
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
@@ -194,6 +192,9 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // coordinates, on the stretched ground — each leg's `postStretch` jobs, in leg order (the journey coder's and the world
   // coder's to fill; `jz` maps their old numbers). LAST.
   if (P) for (const s of P.legs) for (const job of (s as LegStructures & { postStretch?: PostStretchJob[] }).postStretch ?? []) job(level, P, STRETCH_OF.get(level));
+  // THE CULVERT's TWO STONE FRONTS at the road over the Bandit King's moat, only where the moat is dug (`moatFronts.ts`). After everything else that takes free
+  // ids, so with the moat no other piece gets another number
+  addMoatFronts(level);
   return level;
 }
 
