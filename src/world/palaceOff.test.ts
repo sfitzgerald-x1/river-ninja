@@ -27,6 +27,7 @@ import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
 import { FOREST_HUNT_ON } from './journey/forestHunt';
 import { GRAVEYARD } from './journey/mournersOn';
 import { BOSS_EXITS_ON } from './journey/bossExits';
+import { CAMPFIRES_OPEN } from './journey/campfiresOn';
 import { EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
 import { GATE_TOPS_ON } from './journey/gateTops';
@@ -65,6 +66,7 @@ const STRETCHED = ['be93a794cceab5a6 24185c1c4149c8cd', 'a61765ec7ee4696a 5fc2ce
 // (one switch to a line, in alphabetical order, so that two level changes do not meet here)
 const LATER: Record<string, { on: boolean }> = {
   BOSS_EXITS_ON,
+  CAMPFIRES_OPEN,
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,
   FAR_BANK_ON,
