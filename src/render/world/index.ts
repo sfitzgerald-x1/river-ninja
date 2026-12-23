@@ -4,6 +4,7 @@ import { gorgeBanks } from '../ink/nib';
 import { reedBeds } from './confluence';
 import { FindStones } from './hiddenStar';
 import { tributaries } from './tributary';
+import { alarmPapers } from './alarmPapers';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Box3, Vec3 } from '../../core/math';
@@ -69,6 +70,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private villageGates?: VillageGates;
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
+  private papers?: ReturnType<typeof alarmPapers>;
   private mistBed?: ReturnType<typeof shrineFog>;
   private leaves?: ReturnType<typeof mapleLeaves>;
   private stems?: StemBatches;
@@ -356,6 +358,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const hasRites = level.forts.some(f => f.seal?.length);
     const formMaterial = this.formMaterial = hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
+    this.papers=events && alarmPapers(level,events);
+    forms.paperRanges=this.papers?.ranges;
     if(formMaterial) {
       forms.hallEaves = courtFloor(level, wash, formMaterial);
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
@@ -444,6 +448,7 @@ export class InkWorldRenderer implements WorldRenderer {
       for (const draw of draws) draw(forms);
       const mesh = forms.mesh(formMaterial!);
       finds.bind(mesh.geometry);
+      this.papers?.bind(mesh.geometry);
       this.sight.staticBatch(mesh,forms.props);
       forms.props=[];
       // Write the fort and village silhouettes before shading the ground behind them.
@@ -532,6 +537,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(this.finds?.any) this.finds.update(camera,time);
     this.patio?.update(time);
     this.rites?.update(dt);
+    this.papers?.update(dt);
     this.mistBed?.update(camera.position,time,actors);
     for (const gate of this.gates.values()) gate.update(time);
     this.sky?.position.copy(camera.position);
@@ -577,6 +583,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.rites = undefined;
     this.villageGates?.dispose(); this.villageGates = undefined;
     this.rustle?.off(); this.rustle = undefined;
+    this.papers?.dispose(); this.papers=undefined;
     this.mistBed?.off(); this.mistBed = undefined;
     this.unbindCaches?.(); this.unbindCaches = undefined;
     for(const pond of this.ponds) pond.dispose();
