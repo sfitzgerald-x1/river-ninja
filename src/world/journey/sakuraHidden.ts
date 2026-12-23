@@ -116,7 +116,7 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
     if (fits(x, z, g.trunk(trail, scale, seed))) cherry(x, z, scale, trail, seed);
   }
 
-  // --- the undergrowth: the two rows round the clearing, then thick everywhere between the trunks
+  // --- the undergrowth: the two rows round the clearing, then thick everywhere between the trunks (towards the camp only tall shrubs: his knees would show between low ones)
   const plant = (x: number, z: number, scale: number, tag: 'shrub' | 'fern') => { if (stand.every(([a, b, r]) => Math.hypot(a - x, b - z) > r + 0.15)) P.decor('grass', x, z, { scale, seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag }); };
   const grows = (x: number, z: number) => h(x, z) < W.foot + 1 && g.slope(x, z) < 45 && g.wall(x, z) > 1.2 && g.edge(x, z) > 0.6 && g.watch(x, z) > 0.7;
   const [cx, cz, cr] = H.clearing;
@@ -128,8 +128,8 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
     }
   });
   for (let x = W.x0; x < W.x1; x += H.under.step) for (let z = W.z0; z < W.z1; z += H.under.step) {
-    const px = x + rng.range(0, H.under.step), pz = z + rng.range(0, H.under.step), shrub = rng.chance(0.7);
-    if (wayD(way, px, pz) > H.width / 2 + H.under.path && ringD(px, pz) > H.under.ring && grows(px, pz)) plant(px, pz, shrub ? rng.range(...H.under.scale) : rng.range(0.9, 1.4), shrub ? 'shrub' : 'fern');
+    const px = x + rng.range(0, H.under.step), pz = z + rng.range(0, H.under.step), mixed = rng.chance(0.7), wall = screens(px, pz), shrub = mixed || wall;
+    if (wayD(way, px, pz) > H.width / 2 + H.under.path && ringD(px, pz) > H.under.ring && grows(px, pz)) plant(px, pz, wall ? rng.range(...H.hedge.scale) : shrub ? rng.range(...H.under.scale) : rng.range(0.9, 1.4), shrub ? 'shrub' : 'fern');
   }
 
   // --- the worn path, the find's stone, and the white before it
