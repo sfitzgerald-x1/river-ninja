@@ -1,5 +1,4 @@
 import * as T from 'three';
-import { pack, type Sight } from '../ink/sight';
 import { Range, forestReach, surveyView } from './range';
 import type { Solid } from '../../core/contract';
 import { TRUNK_COLUMN_HEIGHT, trunkVariantIndex } from '../../world/trunks';
@@ -254,7 +253,7 @@ export class StemBatches {
   private readonly proxies: T.InstancedMesh[] = [];
   private readonly direction: T.Vector3;
 
-  constructor(stems: Stem[], material: T.Material, sun: T.Vector3,sight?:Sight) {
+  constructor(stems: Stem[], material: T.Material, sun: T.Vector3) {
     for(const stem of stems) this.range.add(stem,stem.transform.elements[12],stem.transform.elements[14]);
     this.direction = sun.clone().normalize();
     for (const slot of [0,1,2,3]) {
@@ -268,7 +267,6 @@ export class StemBatches {
         const mesh = new T.InstancedMesh(near ? geometry : far, material, capacity);
         mesh.name = `${bamboo ? 'canes' : slot===3 ? 'hardwood' : 'bark'}-${near ? 'near' : 'far'}`;
         if(!bamboo || frosted) mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(T.DynamicDrawUsage);
-        if(near&&bamboo) sight?.instances(mesh,stems.filter(s=>s.batch===slot&&!s.collidable).map(s=>s.transform));
         mesh.castShadow = false;
         mesh.receiveShadow = true;
         mesh.renderOrder = -1;
@@ -315,10 +313,10 @@ export class StemBatches {
         const limit=stem.detailed ? stem.releaseDistanceSq : stem.detailDistanceSq;
         stem.detailed=dx*dx + dy*dy + dz*dz <= limit;
         const target = this.bark[slot * 2 + (stem.detailed ? 0 : 1)];
-        // Green > 0 is a Sight fade. Keep trunk profiles negative so an
-        // unrelated fading cane cannot send solid bark to the ghost pass.
+        // Positive green is reserved for Sight. Keep trunk profiles negative
+        // so the shared wash always keeps this batch in its opaque pass.
         target.instanceColor?.setXYZ(target.count,stem.bark,0-stem.profile,stem.frost ? 1 : stem.soil);
-        pack(target,stem.transform);
+        target.setMatrixAt(target.count++,stem.transform);
       }
       // Do not use the view frustum for shadows; light can enter from behind.
       if (inSun(stem.bounds,eye,sun)) {

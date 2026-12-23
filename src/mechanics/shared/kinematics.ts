@@ -58,38 +58,52 @@ const CAP_BODY = { pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, radius:
 type CapSolid = { box: { min: Vec3; max: Vec3 }; slideTop?: boolean; tag?: string };
 /** The flagged solids of one physics world: the static ones (cached per `level.solids` array and length: `addSolid`
  *  pushes, so a new static piece rebuilds it) and the dynamic ones (gate leaves, seals, wards, lifting bars: cached per
- *  `dynamicVersion()`, which every `setDynamicSolids` bumps). The BOXES are read live on every call, so a flagged piece
- *  that moves in place (a lift, a lowering drawbridge) is followed on the same step; one removed from the dynamic list
- *  drops out on the next version. Flagged TREE TRUNKS (`tag: 'trunk'`) are kept apart, filed once in squares: a wood has
- *  hundreds, every footing check in the level asked every one of them, and a planted tree never moves (`watchTrunks`
- *  fails a test that moves one). The rebuild key is the same for both lists: one static solid swapped in place for
- *  another, the array and its length unchanged, is not seen. */
-interface CapCache { solids: readonly CapSolid[]; n: number; caps: CapSolid[]; trunks: CapSolid[]; squares: Map<number, CapSolid[]>; filed: number[]; look: number; dynVer: number; dyn: CapSolid[] }
-/** m: the trunks' squares, and how far past its own box a trunk is filed (any footprint up to CAP_REACH finds it). */
+ *  `dynamicVersion()`, which every `setDynamicSolids` bumps). The dynamic BOXES are read live on every call, so a flagged
+ *  piece that moves in place (a lift, a lowering drawbridge) is followed on the same step; one removed from the dynamic
+ *  list drops out on the next version. The STATIC pieces (trunks, roofs, rails, copings) are filed once in squares: a level
+ *  has hundreds, and every footing check used to ask every one of them. A filed piece can no longer be moved (`holdStill`).
+ *  The rebuild key is the same for all static lists: one static solid swapped in place for another, the array and its
+ *  length unchanged, is not seen.
+ *  - `caps`: the static pieces that cannot be filed (see `filePiece`), walked on every call, their boxes read live;
+ *  - `pieces`: the filed ones, all of them; `squares`: the same by square. */
+interface CapCache { solids: readonly CapSolid[]; n: number; caps: CapSolid[]; pieces: CapSolid[]; squares: Map<number, CapSolid[]>; dynVer: number; dyn: CapSolid[] }
+/** m: the squares, and how far past its own box a piece is filed (any footprint up to CAP_REACH finds it). WHY THE ANSWER
+ *  IS THE WHOLE LIST'S: a box that a footprint of half-width m ≤ CAP_REACH touches has the footprint's centre within m of
+ *  it on each axis, so it is filed in the square that centre is in; and `capNear` asks only whether ANY box is near, so
+ *  neither the order nor meeting a piece twice (or one from a far square with the same key) matters. */
 const CAP_CELL = 4, CAP_REACH = 2, CAP_ROW = 65536;
+/** The most squares one piece is filed in, and the furthest square's number (at huge ones i++ no longer counts up). */
+const CAP_MAX_SQUARES = 4096, CAP_MAX_INDEX = 1e6;
 const NO_CAPS: readonly CapSolid[] = [];
-function fileTrunk(squares: Map<number, CapSolid[]>, s: CapSolid): void {
+/** Files `s` in every square it can be asked from. False, and nothing filed, for a piece that covers too many squares or
+ *  whose x/z are too far out or not finite: known before a square is walked, so no box can hang it. */
+function filePiece(squares: Map<number, CapSolid[]>, s: CapSolid): boolean {
   const g = CAP_REACH + 0.1, b = s.box; // (0.1: rounding at a square's edge)
-  for (let j = Math.floor((b.min.z - g) / CAP_CELL); j <= Math.floor((b.max.z + g) / CAP_CELL); j++)
-    for (let i = Math.floor((b.min.x - g) / CAP_CELL); i <= Math.floor((b.max.x + g) / CAP_CELL); i++) {
+  const i0 = Math.floor((b.min.x - g) / CAP_CELL), i1 = Math.floor((b.max.x + g) / CAP_CELL);
+  const j0 = Math.floor((b.min.z - g) / CAP_CELL), j1 = Math.floor((b.max.z + g) / CAP_CELL);
+  // (written so that NaN fails it too)
+  if (!(Math.abs(i0) <= CAP_MAX_INDEX && Math.abs(i1) <= CAP_MAX_INDEX && Math.abs(j0) <= CAP_MAX_INDEX && Math.abs(j1) <= CAP_MAX_INDEX)) return false;
+  if ((i1 - i0 + 1) * (j1 - j0 + 1) > CAP_MAX_SQUARES) return false;
+  for (let j = j0; j <= j1; j++)
+    for (let i = i0; i <= i1; i++) {
       const k = i + j * CAP_ROW, at = squares.get(k);
       if (at) at.push(s);
       else squares.set(k, [s]);
     }
+  return true;
 }
-/** Tests only: each footing check looks at one more trunk and fails if its box is not where it was filed. A tree that
- *  moves would be missed at its new place: give it another tag (then its box is read live), or file it again. */
-const WATCH_TRUNKS = import.meta.env?.MODE === 'test';
-function watchTrunks(c: CapCache): void {
-  const i = (c.look = (c.look + 1) % c.trunks.length), b = c.trunks[i].box, f = c.filed, k = i * 4;
-  if (b.min.x !== f[k] || b.min.z !== f[k + 1] || b.max.x !== f[k + 2] || b.max.z !== f[k + 3])
-    throw new Error(`a slideTop trunk moved after it was filed: from x ${f[k]}..${f[k + 2]}, z ${f[k + 1]}..${f[k + 3]} to x ${b.min.x}..${b.max.x}, z ${b.min.z}..${b.max.z} (see CapCache)`);
+/** A piece that is filed stays where it is, in the game too: whoever moves one afterwards gets an error on the spot, not a check that
+ *  looks for it where it stood. One that moves belongs in the dynamic solids. (Frozen whole: a new `box` would move it as well.) */
+function holdStill(s: CapSolid): void {
+  Object.freeze(s.box.min);
+  Object.freeze(s.box.max);
+  Object.freeze(s.box);
+  Object.freeze(s);
 }
-/** The trunks that can be under a footprint of half-width `m` at (x, z); all of them for a wider or a non-finite one. */
-function trunksNear(c: CapCache, x: number, z: number, m: number): readonly CapSolid[] {
-  if (c.trunks.length === 0) return NO_CAPS;
-  if (WATCH_TRUNKS) watchTrunks(c);
-  if (!(m <= CAP_REACH) || !Number.isFinite(x) || !Number.isFinite(z)) return c.trunks;
+/** The filed pieces that can be under a footprint of half-width `m` at (x, z); all of them for a wider or a non-finite one. */
+function piecesNear(c: CapCache, x: number, z: number, m: number): readonly CapSolid[] {
+  if (c.pieces.length === 0) return NO_CAPS;
+  if (!(m <= CAP_REACH) || !Number.isFinite(x) || !Number.isFinite(z)) return c.pieces;
   return c.squares.get(Math.floor(x / CAP_CELL) + Math.floor(z / CAP_CELL) * CAP_ROW) ?? NO_CAPS;
 }
 const CAP_CACHE = new WeakMap<object, CapCache>();
@@ -102,17 +116,16 @@ function capsOf(ph: CapProbe): CapCache | null {
   if (!solids) return null;
   let c = CAP_CACHE.get(ph);
   if (!c || c.solids !== solids || c.n !== solids.length) {
-    const caps: CapSolid[] = [], trunks: CapSolid[] = [], squares = new Map<number, CapSolid[]>(), filed: number[] = [];
+    const caps: CapSolid[] = [], pieces: CapSolid[] = [], squares = new Map<number, CapSolid[]>();
     for (const s of solids) {
       if (s.slideTop !== true) continue;
-      if (s.tag !== 'trunk') caps.push(s);
+      if (!filePiece(squares, s)) caps.push(s);
       else {
-        trunks.push(s);
-        fileTrunk(squares, s);
-        if (WATCH_TRUNKS) filed.push(s.box.min.x, s.box.min.z, s.box.max.x, s.box.max.z);
+        pieces.push(s);
+        holdStill(s);
       }
     }
-    CAP_CACHE.set(ph, (c = { solids, n: solids.length, caps, trunks, squares, filed, look: -1, dynVer: -1, dyn: [] }));
+    CAP_CACHE.set(ph, (c = { solids, n: solids.length, caps, pieces, squares, dynVer: -1, dyn: [] }));
   }
   const ver = w.dynamicVersion ? w.dynamicVersion() : 0;
   if (c.dynVer !== ver) {
@@ -125,7 +138,7 @@ function capsOf(ph: CapProbe): CapCache | null {
 /** Does the world behind `ph` hold any flagged solid at all (or can it not say)? */
 function levelHasCaps(ph: CapProbe): boolean {
   const c = capsOf(ph);
-  return !c || c.caps.length > 0 || c.trunks.length > 0 || c.dyn.length > 0;
+  return !c || c.caps.length > 0 || c.pieces.length > 0 || c.dyn.length > 0;
 }
 /** Broad phase: does a flagged box in `list` overlap the footprint's square (grown by 2 cm) in XZ with its top within the
  *  probe's vertical reach (from the probe body's top down to the bottom of its drop)? No allocation. */
@@ -156,11 +169,11 @@ export function onCapAt(ph: CapProbe, x: number, y: number, z: number, radius: n
   const bodyH = Math.max(0.5, height - MOVE.stepHeight - 0.01); // (its head where the standing body's is)
   const c = capsOf(ph);
   if (c) {
-    if (c.caps.length === 0 && c.trunks.length === 0 && c.dyn.length === 0) return false;
+    if (c.caps.length === 0 && c.pieces.length === 0 && c.dyn.length === 0) return false;
     const m = radius + 0.02;
     const lo = start - CAP_PROBE_DROP - 0.02;
     const hi = start + bodyH;
-    if (!capNear(c.caps, x, z, m, lo, hi) && !capNear(trunksNear(c, x, z, m), x, z, m, lo, hi) && !capNear(c.dyn, x, z, m, lo, hi)) return false;
+    if (!capNear(piecesNear(c, x, z, m), x, z, m, lo, hi) && !capNear(c.caps, x, z, m, lo, hi) && !capNear(c.dyn, x, z, m, lo, hi)) return false;
   }
   CAP_PROBES.n++;
   const b = CAP_BODY;
@@ -269,6 +282,11 @@ export interface TopExitOptions {
    *  The helper reads and writes it; it needs the context's `time`. Absent (or no `time`): exactly as before. Start it as
    *  `{ yaw: 0, until: -Infinity }`, one per body. */
   memo?: TopExitMemo;
+  /** Ground it may not step onto from where it is (Steering.closed: the edge of a heart battle's ground): a way off across it, up to where
+   *  the body is clear of the top, counts as walled.
+   *  Else such a body was shoved over the edge and put back by it on every step, and stayed up there. With it, `home` holds on EVERY top nobody may
+   *  stand on, not only on a flagged one: walls on the other sides must not keep him up there either. Absent: exactly as before. */
+  shut?: (from: Vec3, x: number, z: number) => boolean;
   /** HOME (#470: "if every exit is blocked, use the actor's validated safe-return pose"): the class's validated standing
    *  place (its spawn / post). When no exit off the top has been collision-free and hazard-free for UNSTANDABLE_HOME_AFTER s
    *  the body is put there ONCE (through placeOnGround: never on a cap, never inside a solid; rings round it when it does
@@ -296,6 +314,10 @@ export const UNSTANDABLE_EXIT_MARGIN = 0.5;
 const EXIT_BOX: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
 const EXIT_ZONES: Zone[] = [];
 const EXIT_GROUND = { y: 0, solid: null as Solid | null };
+/** What the last probes found: `shut`, a way was refused for `TopExitOptions.shut`; `clear`, m along the last one to where the body is off the top.
+ *  One object for the module: offTrunkTop resets it before its first probe, and nothing may read it outside that same call, nor after anything
+ *  that could run another actor's (the Lead, d5cb6196). */
+const EXIT_WAY = { shut: false, clear: Infinity };
 /** Badness of an exit: 0 clear and safe; larger is worse; hazards are worst of all. */
 const EXIT_SAFE = 0;
 const EXIT_ON_UNSTANDABLE = 5; // lands on another trunk / ward top (it will slide off that one too)
@@ -329,7 +351,7 @@ function exitHazardIn(phys: PhysicsWorld, cx: number, cz: number, yMin: number, 
   return EXIT_SAFE;
 }
 
-function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: number; height: number }, dx: number, dz: number, maxDrop: number, avoidWater: boolean, extra = 0): number {
+function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: number; height: number }, dx: number, dz: number, maxDrop: number, avoidWater: boolean, shut: TopExitOptions['shut'], extra = 0): number {
   // where the body stands once off the top: from where it is, along (dx, dz), past the solid's whole footprint by its
   // own radius (it is somewhere on the top, so this always clears it); + `extra` (a committed exit's margin)
   const reach = Math.max(top.max.x - top.min.x, top.max.z - top.min.z) + body.radius + 0.1 + extra;
@@ -350,6 +372,8 @@ function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: n
   const n = Math.max(3, Math.ceil(reach / EXIT_SWEEP_STEP));
   let px = body.pos.x;
   let pz = body.pos.z;
+  EXIT_WAY.clear = Infinity;
+  let off = false; // clear of the top on an earlier sample: he comes down there, an edge farther on is not on his way (Sol on bf08b5d8)
   for (let i = 0; i <= n; i++) {
     const t = i / n;
     const x = body.pos.x + (ex - body.pos.x) * t;
@@ -357,6 +381,10 @@ function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: n
     const gy = phys.groundHeight(x, z, body.pos.y + MOVE.stepHeight, EXIT_GROUND).y;
     if (i > 0) {
       if (gy > body.pos.y + MOVE.stepHeight + t * reach) return EXIT_WALLED;
+      if (!off && shut?.(body.pos, x, z)) {
+        EXIT_WAY.shut = true;
+        return EXIT_WALLED;
+      }
       const y0 = Math.max(body.pos.y, gy) + MOVE.stepHeight; // (it steps up whatever is lower than that)
       EXIT_BOX.min.x = x - r;
       EXIT_BOX.min.y = y0;
@@ -372,6 +400,8 @@ function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: n
     EXIT_BOX.max.z = Math.max(pz, z) + R;
     const overTop = x + R > top.min.x && x - R < top.max.x && z + R > top.min.z && z - R < top.max.z;
     if (!overTop) {
+      if (!off) EXIT_WAY.clear = t * reach;
+      off = true;
       // clear of the top on at least one side: the swept column must not reach back under that solid
       if (x - R >= top.max.x) EXIT_BOX.min.x = Math.max(EXIT_BOX.min.x, top.max.x);
       else if (x + R <= top.min.x) EXIT_BOX.max.x = Math.min(EXIT_BOX.max.x, top.min.x);
@@ -440,16 +470,17 @@ export function offTrunkTop(
   // exit — one that stays so as the body advances. Without either, the ordinary search below.
   const memo = opts?.memo;
   const now = ctx.time;
+  EXIT_WAY.shut = false;
   let commit = false;
   if (memo && now !== undefined) {
-    if (now < memo.until && exitBadness(phys, b, body, Math.sin(memo.yaw), Math.cos(memo.yaw), maxDrop, avoidWater) === EXIT_SAFE) {
+    if (now < memo.until && exitBadness(phys, b, body, Math.sin(memo.yaw), Math.cos(memo.yaw), maxDrop, avoidWater, opts?.shut) === EXIT_SAFE) {
       bestYaw = memo.yaw;
       best = EXIT_SAFE;
     } else {
       const n = moving && off > 1e-3 ? 9 : 8;
       for (let i = 0; i < n + 4 && best > EXIT_SAFE; i++) {
         const yaw = i < n ? exitCandidate(i, n, base, ox, oz) : ((i - n) * Math.PI) / 2;
-        if (exitBadness(phys, b, body, Math.sin(yaw), Math.cos(yaw), maxDrop, avoidWater, UNSTANDABLE_EXIT_MARGIN) === EXIT_SAFE) {
+        if (exitBadness(phys, b, body, Math.sin(yaw), Math.cos(yaw), maxDrop, avoidWater, opts?.shut, UNSTANDABLE_EXIT_MARGIN) === EXIT_SAFE) {
           bestYaw = yaw;
           best = EXIT_SAFE;
           commit = true;
@@ -458,8 +489,10 @@ export function offTrunkTop(
     }
   }
   // candidates: base, then outward (when moving and off-axis), then base ± 45°, ± 90°, ± 135°, 180°
+  // (once the edge has refused one of them, the SHORTEST of the safe ways: else he ran along a wall 20 m long that he could step off inward)
   const tries = moving && off > 1e-3 ? 9 : 8;
-  for (let i = 0; i < tries && best > EXIT_SAFE; i++) {
+  let near = best === EXIT_SAFE ? 0 : Infinity;
+  for (let i = 0; i < tries && (best > EXIT_SAFE || EXIT_WAY.shut); i++) {
     let yaw: number;
     if (i === 0) yaw = base;
     else if (tries === 9 && i === 1) yaw = Math.atan2(ox, oz);
@@ -468,9 +501,10 @@ export function offTrunkTop(
       const step = Math.ceil(k / 2) * (Math.PI / 4);
       yaw = base + (k % 2 === 1 ? step : -step);
     }
-    const bad = exitBadness(phys, b, body, Math.sin(yaw), Math.cos(yaw), maxDrop, avoidWater);
-    if (bad < best) {
+    const bad = exitBadness(phys, b, body, Math.sin(yaw), Math.cos(yaw), maxDrop, avoidWater, opts?.shut);
+    if (bad < best || (bad === EXIT_SAFE && EXIT_WAY.clear < near)) {
       best = bad;
+      near = EXIT_WAY.clear;
       bestYaw = yaw;
     }
   }
@@ -480,8 +514,8 @@ export function offTrunkTop(
   }
   // EVERY EXIT BLOCKED (#470): no candidate both collision-free and hazard-free; after UNSTANDABLE_HOME_AFTER s of it, the
   // class's home, once per episode (an episode ends when the body has been off every top for a step). ONLY on a FLAGGED
-  // cap (`slideTop`): on a trunk's or a ward's top this helper behaves exactly as before, home or no home.
-  const home = (s as { slideTop?: boolean }).slideTop === true ? opts?.home : undefined;
+  // cap (`slideTop`), or with `shut`: else on a trunk's or a ward's top this helper behaves exactly as before, home or no home.
+  const home = (s as { slideTop?: boolean }).slideTop === true || opts?.shut ? opts?.home : undefined;
   if (home) {
     let st = HOME_STATE.get(home);
     const t = now ?? 0;
@@ -514,7 +548,12 @@ export function offTrunkTop(
   const dx = Math.sin(bestYaw);
   const dz = Math.cos(bestYaw);
   const along = body.vel.x * dx + body.vel.z * dz;
-  if (moving && bestYaw === base) {
+  if (best >= EXIT_WALLED && EXIT_WAY.shut) {
+    // EVERY WAY BLOCKED, and the edge is one of what blocks: he is not shoved at all. Shoved over it he looked for a way from out there, found one, and
+    // the edge put him back: on every second step, so the time above never ran out (traced on Sol's case, bf08b5d8)
+    body.vel.x = 0;
+    body.vel.z = 0;
+  } else if (moving && bestYaw === base) {
     // on along its own way: topped up to the shove (a faster body keeps its speed)
     if (along < UNSTANDABLE_SHOVE) {
       body.vel.x += dx * (UNSTANDABLE_SHOVE - along);
