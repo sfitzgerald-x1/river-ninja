@@ -591,7 +591,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
                        +season.g*mix(vec3(.55,.234,.048),vec3(.214,.092,.038),moss)
                        +season.b*mix(vec3(.39,.525,.165),vec3(.169,.298,.117),moss);
               turf*=.68+.52*dry.r+.43*grain+.27*pool-.36*marks;
-              turf+=flecks*(season.r*vec3(.084,.079,.011)+season.g*vec3(.34,.094,.008)+season.b*vec3(.57,.25,.35));
+              // Break up the drifts with patches of open moss; leave the
+              // larger, individually folded leaves to the moving tree batch.
+              float dabs=texture2D(gardenStrokes,p.xz*.185+.024*fine.r).r;
+              vec3 fallen=season.r*vec3(.53,.42,.079)+season.g*vec3(1.,.35,.014)+season.b*vec3(.95,.54,.59);
+              turf+=fallen*(dabs*(1.18-.75*clump)+.23*flecks);
               col+=.94*(1.-slope)*(1.-road)*(turf-(1.-season.a)*col);
             }
           #endif

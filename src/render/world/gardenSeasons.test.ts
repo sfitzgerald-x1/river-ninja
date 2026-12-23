@@ -6,6 +6,7 @@ import { gardenGrass } from './gardenGrass';
 import { WalkingPaths } from './paths';
 import { box3 } from '../../core/math';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
+import { gardenPaths } from '../../world/journey/palace/gardenParts';
 import { bindGarden, gardenSeasons, gardenWeight } from './gardenSeasons';
 import { SnowTracks } from './snowTracks';
 import { mapleLeaves } from './leaves';
@@ -37,6 +38,26 @@ it('allocates nothing for the old court; both washes borrow one clamped field on
   }
   expect(errors).toBe(0);
   for(const [x,z] of [[44,832],[-29,860],[62,843],[0,899]]) expect(gardenWeight(field,x,z,3)).toBe(1);
+});
+
+it('only stamps the garden terrain and keeps open moss between mip-filtered strokes',()=>{
+  const soil=new T.ShaderMaterial({defines:{TERRAIN:1}}),roof=new T.ShaderMaterial({defines:{WELDED:1}});
+  bindGarden(soil,undefined);
+  expect(soil.uniforms.gardenStrokes).toBeUndefined();
+  const field=gardenSeasons(court())!;
+  bindGarden(soil,field);bindGarden(roof,field);
+  expect(roof.uniforms.gardenStrokes).toBeUndefined();
+  const map=soil.uniforms.gardenStrokes.value as T.DataTexture;
+  expect(map.format).toBe(T.RedFormat);
+  expect(map.generateMipmaps).toBe(true);
+  expect(map.minFilter).toBe(T.LinearMipmapLinearFilter);
+  expect(map.wrapS).toBe(T.RepeatWrapping);expect(map.wrapT).toBe(T.RepeatWrapping);
+  const pixels=map.image.data!;
+  let covered=0;
+  for(let i=0;i<pixels.length;i++) if(pixels[i]>32) covered++;
+  expect(covered/pixels.length).toBeGreaterThan(.06);
+  expect(covered/pixels.length).toBeLessThan(.25);
+  map.dispose();field.texture.dispose();soil.dispose();roof.dispose();
 });
 
 it('keeps every planted tree in its season, including the eastmost winter pine',()=>{
@@ -72,14 +93,17 @@ it('gives ground contacts the same half-texel filtered winter threshold, leaving
   expect(slope).toBeGreaterThan(8);expect(slope).toBeLessThan(12);
 });
 
-it('keeps every grass blade inside the walls, clear of the ice and shallows',()=>{
+it('keeps every grass blade inside the walls, clear of the paving, ice and shallows',()=>{
   const level=court(),field=gardenSeasons(level)!;
   const grass=gardenGrass(field,new Heightfield(level.terrain),new WalkingPaths([]));
   const p=grass.getAttribute('position'),b=plan.bounds;
+  const paths=gardenPaths();
   let outside=0;
   for(let i=0;i<p.count;i++) {
     const x=p.getX(i),z=p.getZ(i);
     if(x<=b.x0 || x>=b.x1 || z<=b.z0 || z>=b.z1) outside++;
+    for(const path of paths) for(const q of path.points)
+      if((q[0]-x)**2+(q[1]-z)**2<path.width**2/4) outside++;
     for(const lake of [plan.lake,plan.shallow]) if(Math.hypot((x-lake.x)/lake.rx,(z-lake.z)/lake.rz)<1) outside++;
   }
   expect(p.count).toBeGreaterThan(0);

@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { Level } from '../../core/contract';
+import { Rng } from '../../core/math';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 import { courtStands, MAINS } from '../../world/journey/palace/templeCourt';
 import { palaceLift } from '../../world/journey/palace/graph';
@@ -65,14 +66,45 @@ export function gardenWeight(field:GardenSeasons|undefined,x:number,z:number,cha
   return (lo+(v-j)*(hi-lo))/255;
 }
 
+/** Pointed strokes about 12 cm long. Small windrows alternate with bare
+ * moss. Wrap every stroke, then let mipmaps dissolve them into the wash. */
+function groundStrokes() {
+  const r=new Rng(1984),size=256,data=new Uint8Array(size*size);
+  for(let i=0;i<96;i++) {
+    const x=r.range(0,size),z=r.range(0,size),wind=r.range(0,Math.PI);
+    for(let j=0;j<5;j++) {
+      const cx=x+r.range(-16,16),cz=z+r.range(-10,10),a=wind+r.range(-1,1);
+      const c=Math.cos(a),s=Math.sin(a),length=r.range(2.3,4.6),tone=r.range(145,255);
+      for(let y=Math.floor(cz-5);y<=cz+5;y++) for(let u=Math.floor(cx-5);u<=cx+5;u++) {
+        const dx=u-cx,dz=y-cz,t=(dx*c+dz*s)/length,across=(dz*c-dx*s)/length;
+        const edge=1-t*t-2*Math.abs(across+.12*t*t);
+        if(edge<=0) continue;
+        const k=(y&(size-1))*size+(u&(size-1));
+        data[k]=Math.max(data[k],tone*Math.min(1,edge*3));
+      }
+    }
+  }
+  const map=new T.DataTexture(data,size,size,T.RedFormat);
+  map.name='Fallen leaves and petals';
+  map.wrapS=map.wrapT=T.RepeatWrapping;
+  map.magFilter=T.LinearFilter; map.minFilter=T.LinearMipmapLinearFilter;
+  map.generateMipmaps=true;
+  map.needsUpdate=true;
+  return map;
+}
+
 export function bindGarden(material:T.ShaderMaterial,field?:GardenSeasons) {
   if(!field) return;
   material.defines.GARDEN_SEASONS=1;
+  if(material.defines.TERRAIN) material.uniforms.gardenStrokes={value:groundStrokes()};
   material.uniforms.gardenMap={value:field.texture};
   material.uniforms.gardenBounds={value:field.bounds};
 }
 
 export const gardenGLSL=`
+  #ifdef TERRAIN
+    uniform sampler2D gardenStrokes;
+  #endif
   uniform sampler2D gardenMap;
   uniform vec4 gardenBounds;
   vec4 gardenAt(vec2 xz) {
