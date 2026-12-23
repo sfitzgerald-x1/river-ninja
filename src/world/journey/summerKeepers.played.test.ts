@@ -253,22 +253,32 @@ describe('the lieutenant over the river (printed only)', () => {
     let looked = 0;
     for (const p of (free.length ? free : all).sort((a, b) => far(a, post) - far(b, post))) if (spots.length < 3 && spots.every((q) => far(p, q) >= 6)) {
       looked++;
-      if (sights(ph, p, { ...post, y: post.y + 1 })) spots.push(p);
+      // (and the star's whole way is clear, a hand's width to either side and up to where he holds over him: a trunk beside the line caught every one)
+      const [sx, sz] = [(post.z - p.z) / far(p, post), -(post.x - p.x) / far(p, post)];
+      const wide = [-0.35, 0, 0.35].every((q) => [1, 1.5, 2].every((up) => ph.lineOfSight({ x: p.x + sx * q, y: p.y + 1.1, z: p.z + sz * q }, { x: post.x + sx * q, y: post.y + up, z: post.z + sz * q })));
+      if (wide && sights(ph, p, { ...post, y: post.y + 1 })) spots.push(p);
     }
     console.log(`KEPT the far bank: ${spots.length} places taken, where his crosshair reaches the lieutenant too, of ${looked} looked at`);
     if (!spots.length) console.log('KEPT the thrower: no place on the far bank with a clear line to the lieutenant within 40 m; the row is empty');
     const wide: string[] = [];
-    for (const at of spots) {
+    // (the bandit coder, 2026-12-23: the same runs without his border, printed only, tell whether it is the border or the perch rule that takes him away again)
+    const free0 = structuredClone(PLAIN);
+    for (const e of free0.spawns.enemies) if (e.id === L || MEN.includes(e.id)) delete e.letGo;
+    for (const border of [true, false]) for (const at of spots) {
+      const tag = border ? '' : ' WITHOUT HIS BORDER,';
       let [hit, answered, killed, closest] = [0, 0, 0, Infinity];
       const lost: number[] = [];
+      const onTheWay: number[] = [];
       const took: number[] = [];
       for (let seed = 1; seed <= N; seed++) {
-        const w = world(PLAIN, (e) => e.id === L || MEN.includes(e.id), at, Math.atan2(post.x - at.x, post.z - at.z), 99);
+        const w = world(border ? PLAIN : free0, (e) => e.id === L || MEN.includes(e.id), at, Math.atan2(post.x - at.x, post.z - at.z), 99);
         const eye = new GameEye(w.sim.physics, w.player, w.l.spawns.playerYaw);
         const rest = eye.cam.pitch;
         const one = w.by(L);
         const rng = new Rng(0x51d3 + seed * 977);
-        let [next, seen, first, answer, bare] = [0.5 + rng.range(0, 1), 0, -1, -1, 0];
+        let [next, seen, first, answer, bare, way, tick] = [0.5 + rng.range(0, 1), 0, -1, -1, 0, 0, 0];
+        const trace: string[] = [];
+        let was = '';
         while (w.sim.time < 60 && one.hp() > 0) {
           const s = senseFor(w.sim, w.player, [one], w.log.slice(seen));
           seen = w.log.length;
@@ -283,8 +293,21 @@ describe('the lieutenant over the river (printed only)', () => {
           for (const e of w.log.slice(n)) if (e.type === 'hit' && e.p.targetId === L && e.p.kind === 'shuriken' && (e.p.damage as number) > 0) {
             if (first < 0) first = w.sim.time;
             if (!up && !near) bare += e.p.damage as number; // (he was neither at him nor behind his guard)
+            if (!up && !near && answer < 0) way += e.p.damage as number; // (of it, before he was first at him or behind his guard)
           }
           if (first >= 0 && answer < 0 && (one.view().guard === 'deflect' || far(one.pos, w.player.pos) < 4)) answer = w.sim.time;
+          // (what he does, second by second, from the first hit on)
+          if (first >= 0) {
+            const v = one as unknown as { goingHome: boolean; letGoT: number; letGoKept: number; besieged(): Vec3 | null; siege: Vec3 | null; vain: boolean; guardUp: boolean; belowAt: Vec3 | null; action: string; seen: boolean; lastKnown: Vec3 | null };
+            const at2 = (q: Vec3 | null) => (q ? say(q) : '-');
+            const state = [one.awareness(), v.action, v.seen ? 'sees him' : 'sees him not', v.goingHome ? 'GOING HOME' : '', v.letGoT > 0 ? 'letting go' : '', v.letGoKept > w.sim.time - 4 ? 'kept by a hit' : '', v.besieged() ? 'BESIEGED' : '', v.siege ? 'siege' : '', v.vain ? 'in vain' : '', v.belowAt ? 'below' : '', v.guardUp ? 'guard up' : ''].filter(Boolean).join(', ');
+            if (state !== was || w.sim.time >= tick) {
+              was = state;
+              tick = w.sim.time + 1;
+              const [g, h] = [w.sim.physics.terrainHeight(one.pos.x, one.pos.z), w.sim.physics.terrainHeight(w.player.pos.x, w.player.pos.z)];
+              trace.push(`${(w.sim.time - first).toFixed(1)} s ${say(one.pos)} ${far(one.pos, w.player.pos).toFixed(1)} m off in plan, he ${one.pos.y.toFixed(1)} (ground ${g.toFixed(1)}), the thrower ${w.player.pos.y.toFixed(1)} (ground ${h.toFixed(1)}), ${far(one.pos, post).toFixed(0)} m from his post, ${one.hp()} hp, last known ${at2(v.lastKnown)}, letGoT ${v.letGoT.toFixed(1)}: ${state}`);
+            }
+          }
         }
         if (seed <= 2) {
           const n: Record<string, number> = {};
@@ -300,17 +323,19 @@ describe('the lieutenant over the river (printed only)', () => {
             const k = `${e.p.onEntity ? 'on somebody' : s ? s.tag ?? s.material : 'the ground'} at ${say(q)}, ${(q.y - w.sim.physics.terrainHeight(q.x, q.z)).toFixed(1)} m up, ${far(q, at).toFixed(0)} m from him`;
             n[k] = (n[k] ?? 0) + 1;
           }
-          console.log(`KEPT the thrower at ${say(at)} #${seed}: ${JSON.stringify(n)}; at the end the lieutenant at ${say(one.pos)}, ${one.awareness()}, ${one.hp()} health; stars left ${w.player.hud().shuriken}`);
+          console.log(`KEPT the thrower at ${say(at)}${tag} #${seed}: ${JSON.stringify(n)}; at the end the lieutenant at ${say(one.pos)}, ${one.awareness()}, ${one.hp()} health; stars left ${w.player.hud().shuriken}`);
         }
         if (first >= 0) hit++;
         if (one.hp() <= 0) killed++;
         if (first >= 0 && answer >= 0 && answer - first <= 4) answered++;
         if (first >= 0) took.push(answer >= 0 ? answer - first : Infinity);
         lost.push(bare);
+        onTheWay.push(way);
+        if (seed === 1) console.log(`KEPT the thrower at ${say(at)}${tag} #1, the lieutenant second by second: ${trace.join(' | ')}`);
         await breathe();
       }
       if (hit === 0 && closest > NEAR) wide.push(`${say(at)}: ${closest.toFixed(1)} m`);
-      console.log(`KEPT the thrower at ${say(at)}, ${far(at, post).toFixed(0)} m off, his crosshair on the lieutenant's chest: the nearest star passed ${closest.toFixed(1)} m from its middle; struck in ${hit} of ${N}, dead in ${killed} (asked: never), there or guarded within 4 s in ${answered} (asked: 18 of 20), after ${took.map((t) => t.toFixed(1)).join(' ')} s; health lost to throws he could not answer: median ${med(lost)}, most ${Math.max(...lost)} (asked: never over 32)`);
+      console.log(`KEPT the thrower at ${say(at)}${tag}, ${far(at, post).toFixed(0)} m off, his crosshair on the lieutenant's chest: the nearest star passed ${closest.toFixed(1)} m from its middle; struck in ${hit} of ${N}, dead in ${killed} (asked: never), there or guarded within 4 s in ${answered} (asked: 18 of 20), after ${took.map((t) => t.toFixed(1)).join(' ')} s; health lost before he was at him or behind his guard: median ${med(onTheWay)}, most ${Math.max(...onTheWay)}; over the whole minute to throws he could not answer: median ${med(lost)}, most ${Math.max(...lost)} (asked: never over 32)`);
     }
     expect(spots.length).toBeLessThanOrEqual(3);
     expect(wide, 'places from which no star came near him').toEqual([]);
