@@ -39,6 +39,7 @@ import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
 import { SwingGate } from './gate';
+import { SealedRooms } from './sealedRoom';
 import { CourtBars } from './palaceGates';
 import { forecourt, paving } from './forecourt';
 import { drillYard } from './drillYard';
@@ -91,6 +92,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private formMaterial: T.ShaderMaterial | null = null;
   private cover: T.Box3[] = [];
   private gates = new Map<number, SwingGate>();
+  private sealed?: SealedRooms;
   private wells?: ReturnType<typeof drinkingWells>;
   private bars?: CourtBars;
   private finds?: FindStones;
@@ -577,7 +579,11 @@ export class InkWorldRenderer implements WorldRenderer {
     scene.add(this.root);
     const grove = this.grove;
     if(this.snowBanks) this.ready=Promise.all([this.ready,this.snowBanks.ready]).then(()=>{});
-    if (!grove.trees.length) return;
+    const sealed = this.sealed = new SealedRooms(level, this.gates);
+    // Also after a failed load: the fallback forest is final then. Once
+    // disposed the rooms are gone and a late call lists nothing.
+    const list = () => sealed.list(this.root, { sky: this.sky, grove, stems: this.stems, village: this.village });
+    if (!grove.trees.length) { void this.ready.then(list, list); return; }
     const load = this.forestLoad = new AbortController();
     const { signal } = load;
     const deadline = setTimeout(() => load.abort(new Error('Forest stream timed out after 15 s')), 15_000);
@@ -599,6 +605,7 @@ export class InkWorldRenderer implements WorldRenderer {
       clearTimeout(deadline);
       if (this.forestLoad === load) this.forestLoad = undefined;
     });
+    void this.ready.then(list, list);
     // Keep fallback-only callers safe without swallowing errors for warm-up.
     void this.ready.catch(err => {
       if (err?.name !== 'AbortError') console.warn('Using fallback forest:', err);
@@ -636,6 +643,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.rites?.update(dt);
     this.mistBed?.update(camera.position,time,actors);
     for (const gate of this.gates.values()) gate.update(time);
+    this.sealed?.update(camera);
     this.sky?.position.copy(camera.position);
     if (this.clouds) this.clouds.material.uniforms.aboveActors.value = clearElevation(camera.position, actors);
     this.updateFog?.(camera.position.y, camera.userData.overview);
@@ -672,6 +680,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
+    this.sealed?.dispose(); this.sealed = undefined;
     this.canes?.dispose(); this.canes=undefined;
     this.sight.dispose();
     this.loose.reset();
