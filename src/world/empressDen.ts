@@ -2,13 +2,16 @@
 // ground edit (`deferLateTerrain`), so nothing outside its own cells changes, and nothing further than 22 m from its middle.
 //  - THE FLOOR is level; where the hill's low foot stands beside it (up to 5 m higher) the ground runs out gently between 18 and 21.5 m.
 //  - HIGH GROUND IS NEVER RAMPED: on most seeds the thousand gates' cliff (41.5, the ground beyond the Empress) comes right up to the circle. There the
-//    floor ends at one sheer face; a point left halfway up it, or standing out of it like a nose, would be a step and goes down to the floor too.
+//    floor ends at one sheer face; a point left halfway up it, or standing out of it like a nose or a thin corner, goes down to the floor too.
 //  - THE RIVER's BANK (x 48 and less) and the ground north of z 262 stay; from z 256 on nothing rises (the cliff's foot).
 import type { Box3 } from '../core/math';
 import type { LevelBuilder } from './builder';
 
 export const EMPRESS_DEN_ON = { on: false };
 export const EMPRESS_DEN = { x: 62, z: 248, y: 29.9, r: 15, flat: 18, out: 21.5, low: 5, bank: 48, north: 262, foot: 256 } as const;
+/** Its rock, declared to the ground's validators (`ReliefInfo.declared`), a cell round every vertex it may move: the cliff beside the floor is steeper than
+ *  70 degrees on purpose. */
+export const EMPRESS_DEN_FACES = { kind: 'cliff' as const, name: "the clearing for the den beside the Dragon Empress's castle", rect: { x0: 48, x1: 86, z0: 224, z1: 272 } };
 
 type Grid = { originX: number; originZ: number; cellSize: number; cols: number; rows: number };
 type Heights = { [i: number]: number; length: number };
@@ -43,6 +46,12 @@ export function shapeEmpressDen(H: Heights, g: Grid): Uint8Array {
   for (let round = 0; round < 3; round++)
     // (a nose: the floor on three sides of it)
     for (const [, , i] of box) if (H[i] > 33 && sides.filter((s) => H[i + s] < 31.5).length >= 3 && cut(i)) H[i] = D.y;
+  // (a corner of the cliff one vertex thin, between the new floor and low ground beside it: the validators' blade, `terrainRibs`, 60 degrees on both sides.
+  //  Down to the floor as well; one that was there before stays)
+  const steep = Math.tan(Math.PI / 3) * cs;
+  const blade = (h: (i: number) => number, i: number) => ([[1, 1], [g.cols, 1], [g.cols + 1, Math.SQRT2], [g.cols - 1, Math.SQRT2]] as const).some(([s, w]) => Math.min(h(i) - h(i - s), h(i) - h(i + s)) > steep * w);
+  const first = Float64Array.from({ length: H.length }, (_, i) => was.get(i) ?? H[i]);
+  for (let round = 0; round < 3; round++) for (const [, , i] of box) if (H[i] > 33 && blade((k) => H[k], i) && !blade((k) => first[k], i)) H[i] = D.y;
   const changed = new Uint8Array(g.cols * g.rows);
   for (const [, , i] of box) if (Math.abs(H[i] - was.get(i)!) > 0.01) changed[i] = 1;
     else H[i] = was.get(i)!;

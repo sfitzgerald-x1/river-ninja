@@ -16,7 +16,7 @@ import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
-import { applyEmpressDen, EMPRESS_DEN_ON } from './empressDen';
+import { applyEmpressDen, EMPRESS_DEN_FACES, EMPRESS_DEN_ON } from './empressDen';
 import { type TreeKind } from './forest';
 import { applyKingRock, KING_ROCK_FACES, KING_ROCK_ON } from './kingRock';
 import { buriedShare, createLandforms, deferLateTerrain, deferRockDrop, runLateTerrain, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
@@ -4466,7 +4466,11 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
         return n;
       });
       // (and the clearing for the den beside the Empress's castle, off until the den is on: see `empressDen.ts`)
-      deferLateTerrain(b, (bb) => applyEmpressDen(bb, !!journeyOf(info.layout), clearEditedCells));
+      deferLateTerrain(b, (bb) => {
+        const n = applyEmpressDen(bb, !!journeyOf(info.layout), clearEditedCells);
+        if (n) (info.declared ??= []).push(EMPRESS_DEN_FACES);
+        return n;
+      });
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
