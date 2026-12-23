@@ -8,7 +8,7 @@ import { GameEye, senseFor } from '../combat/fighter';
 import { deliverHit, makeHit, type HitResultEx } from '../shared/damage';
 import { COMBAT } from '../shared/tuning';
 import { BERSERKER as B, type BerserkerActor } from './index';
-import { alert, at, flat, setup, solid, spawn, type World } from './testkit';
+import { alert, at, flat, setup, solid, spawn, zone, type World } from './testkit';
 
 const BOX = box3(-4.5, -1, -8, 12.5, 4, 8.5); // 17 × 16.5 m, his post at 0, 0, 0
 const EAST = Math.PI / 2; // facing +X
@@ -108,6 +108,25 @@ describe('he never leaves it', () => {
         }
         if (!posted) expect(farthest).toBeGreaterThan(-0.45); // he did get there: within one step of the edge
       }
+  });
+
+  it('the edge never puts him into a kill zone that lies along it: he is set back where the step began', () => {
+    const edge = BOX.max.x;
+    const w = setup([boxed(at(edge - 3, 0, 0))], at(edge - 6, 0, 0), flat([], [zone('killVolume', edge - 0.3, -1, -8, edge + 0.3, 3, 8)]));
+    const b = w.berserkers()[0];
+    w.step();
+    const from = at(edge - 1.2, b.pos.y, 0);
+    const keep = b as unknown as { keepInBox(c: unknown, x: number, y: number, z: number): void };
+    Object.assign(b.pos, at(edge + 1.5, b.pos.y, 0)); // (beyond both: the place straight in from here lies in the zone)
+    keep.keepInBox(w.ctx(), from.x, from.y, from.z);
+    expect([b.pos.x, b.pos.z]).toEqual([from.x, from.z]);
+    // without the zone he is held at the edge itself
+    const w2 = setup([boxed(at(edge - 3, 0, 0))], at(edge - 6, 0, 0));
+    const b2 = w2.berserkers()[0];
+    w2.step();
+    Object.assign(b2.pos, at(edge + 1.5, b2.pos.y, 0));
+    (b2 as unknown as typeof keep).keepInBox(w2.ctx(), from.x, from.y, from.z);
+    expect(b2.pos.x).toBe(edge);
   });
 
   it.each(SIDES)('pushed over its %s edge by a body pressed against him, with and without a post beside him', (_name, d, e) => {
