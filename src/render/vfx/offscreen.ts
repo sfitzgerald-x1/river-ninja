@@ -184,7 +184,10 @@ export class OffscreenTells {
       for (let i = 0; i < views.length; i++) if (views[i].id === t.id) { a = views[i]; break; }
       if (a) {
         if (a.hp <= 0) { t.live = false; continue; }
-        t.aside = flies(t.kind) && elsewhere(a, him); // (the warning lives on for as long as he draws: he may turn back, and says nothing new then)
+        // Whom it is meant for is decided while he draws. The warning lives on for as long: he may turn back, and says nothing new then. If it was
+        // meant for somebody else as the draw ended, it goes with it: his view names nobody any more, and that must not make it one for him.
+        if (t.ended < 0 && (publishes(a) ? !!a.telegraph : t.age + simDt < t.duration)) t.aside = flies(t.kind) && elsewhere(a, him);
+        else if (t.aside) { t.live = false; continue; }
         t.x = a.pos.x; t.y = a.pos.y; t.z = a.pos.z; t.viewed = true;
       } else if (t.viewed) { t.live = false; continue; } // (he was there and is gone from the game: so is his strike)
       if (t.ended >= 0) {

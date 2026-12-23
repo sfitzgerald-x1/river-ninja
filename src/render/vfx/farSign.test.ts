@@ -99,4 +99,9 @@ describe('the glint on a drawn bow', () => {
       for (let i = 0; i <= 54; i++) { const at = i >= 6 && i < 12 ? 77 : 1, n = signs(i, at); if (at === 77) expect(n, `${where}, step ${i}`).toBe(0); else { expect(n, `${where}, step ${i}`).toBeGreaterThan(0); if (i >= 12) back++; } } expect(back).toBe(43);
       for (let i = 0; i < 14; i++) { see(her(z, { anim: 'bowRelease', telegraph: undefined })); screen(v3()); } expect(vfx.offscreen.shown, 'the arrow has left').toBe(0); }
   });
+  it('a draw that was never aimed at him leaves no mark as it ends, called off or loosed; one that was fades as ever (Sol on e4e90826)', () => {
+    for (const hidden of [false, true]) for (const z of [-24, 30]) for (const end of ['idle', 'bowRelease']) for (const whom of [77, 1]) { const { see, bus, vfx, screen } = rig(16 / 9, () => !hidden), where = `hidden ${hidden}, z ${z}, ${end}, at ${whom}`; bus.emit('enemyTelegraph', { enemyId: 5, pos: v3(1, 0, z), kind: 'shoot', duration: 0.9 });
+      const marks = (o: object) => { see(her(z, o)); screen(v3()); return vfx.offscreen.shown; }; for (let i = 0; i <= 30; i++) { const n = marks({ targetId: whom, animProgress: i / 54 }); if (whom === 77) expect(n, `${where}, step ${i}`).toBe(0); }
+      let after = 0; for (let i = 0; i < 20; i++) after += marks({ targetId: null, anim: end, telegraph: undefined }) ? 1 : 0; if (whom === 77) expect(after, where).toBe(0); else if (hidden || z > 0) expect(after, where).toBeGreaterThan(3); }
+  });
 });
