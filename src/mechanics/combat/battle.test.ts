@@ -12,6 +12,7 @@ import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { COMBAT } from '../shared/tuning';
 import { AUTO, pickAutoTarget, pickConeTarget, type Blow } from './autoTarget';
+import { DEPTH } from './depth';
 import { diveTarget } from './drop';
 import { AT, dummy, makeArena, stepAt, useDepth } from './testing';
 
@@ -577,6 +578,57 @@ describe('Sol #602 fixes: shuriken across battle edge, AUTO-off old cone, and ri
     expect(p).toBeDefined();
     expect(Math.abs(p.view().vel.x), 'must aim with bare crosshair (+z), not bend toward new lock 51').toBeLessThan(0.5);
     expect(hits(w)).toEqual([]);
+  });
+
+  it('Sol case 1: valid 26 m archer lock is NOT thrown away when auto-aim had noted a protected blade outsider', () => {
+    const AHEAD = box3(-32, -5, 0.5, -8, 20, 12);
+    // 50 = non-BATTLE_READY archer outsider at 26 m / +8.3° (~5.5 m/s sideways); 51 = BATTLE_READY blade outsider at 5 m / -15°
+    // Unlocked: autoAim notes 51 (50 is beyond 24 m throwAutoRange). Pressing Q locks 50 (7.2° from camera < 51's 8.7°).
+    const w = build([{ deg: 8.3, r: 26, member: false, cls: 'archer' }, { deg: -15, r: 5, member: false }], battle([AHEAD]));
+    idle(w, 2);
+    expect(w.kit.combat.autoAim.target?.id, 'auto-aim noted blade outsider 51 before Q').toBe(51);
+    press(w, 'lock', 0.05);
+    expect(lockId(w), 'Q locked eligible archer 50').toBe(50);
+    w.clear();
+    // press E while locked on archer 50, then cross into AHEAD (blade 51 becomes edge-protected, archer 50 stays allowed)
+    w.step(look(w, w.input([], ['throw'])));
+    w.p.pos.z = 1.0;
+    expect(turned(w, 0), 'archer 50 stays allowed').toBe(false);
+    expect(turned(w, 1), 'blade 51 is now protected by the edge').toBe(true);
+    idle(w, stepAt(0.25));
+    expect(lockId(w), 'lock stays on archer 50').toBe(50);
+    const p = w.sim.projectiles[0];
+    expect(p).toBeDefined();
+    expect(p.view().vel.x, 'must still throw at locked archer 50 (~5.5 m/s sideways), not straight').toBeGreaterThan(4.5);
+  });
+
+  it('Sol case 2: with throwAuto off, a soft-cone throw aimed at a 12 m outsider stops following him when crossing the edge during wind-up', () => {
+    const AHEAD = box3(-32, -5, 0.5, -8, 20, 12);
+    const prev = DEPTH.throwAuto;
+    DEPTH.throwAuto = false;
+    try {
+      // control without crossing: soft cone picks 12 m / 3° outsider (~1.99 m/s sideways)
+      const open = build([{ deg: 3, r: 12, member: false }], battle([AHEAD]));
+      idle(open, 2);
+      open.clear();
+      press(open, 'throw', 0.25);
+      expect(open.sim.projectiles[0].view().vel.x, 'control: soft cone aims ~1.99 m/s right at 12 m / 3° outsider').toBeGreaterThan(1.5);
+
+      // crossing into AHEAD during wind-up: target becomes protected -> must follow bare crosshair (+z)
+      const w = build([{ deg: 3, r: 12, member: false }], battle([AHEAD]));
+      idle(w, 2);
+      w.clear();
+      w.step(look(w, w.input([], ['throw'])));
+      w.p.pos.z = 1.0;
+      expect(turned(w, 0), 'blade outsider 50 is now edge-protected').toBe(true);
+      idle(w, stepAt(0.25));
+      const p = w.sim.projectiles[0];
+      expect(p).toBeDefined();
+      expect(Math.abs(p.view().vel.x), 'must follow bare crosshair (+z), not keep 1.99 m/s soft-cone bend').toBeLessThan(0.5);
+      expect(hits(w)).toEqual([]);
+    } finally {
+      DEPTH.throwAuto = prev;
+    }
   });
 
   it('mid-dive crossing into a battle ground stops tracking the protected outsider and goes down where it was heading', () => {

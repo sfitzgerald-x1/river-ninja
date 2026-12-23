@@ -548,7 +548,7 @@ export class PlayerCombat implements PlayerCombatModule {
    * The current throw, from its press: released (spawned) at COMBAT.throwStartup, its upper-body anim override lasts
    * COMBAT.throwAnimTime. `dir` = the aim captured at the press (camera ray); `released` once the shuriken left the hand.
    */
-  private throwing: { t: number; dir: Vec3; released: boolean; target?: Actor | null; lockTarget?: Actor | null; shadow?: boolean } | null = null;
+  private throwing: { t: number; dir: Vec3; released: boolean; target?: Actor | null; aimed?: Actor | null; shadow?: boolean } | null = null;
   // assassination prompt
   private assassin: AssassinationTarget | null = null;
   private chargeNow = 0;
@@ -2916,6 +2916,34 @@ export class PlayerCombat implements PlayerCombatModule {
     return d;
   }
 
+  /** The ONE target that actually set `th.dir` at the throw press — from the lock, auto-aim, or (with throwAuto off)
+   *  the soft cone of throwDirection. Checked alone at release against hitCrossesEdge so neither a stale auto-aim target
+   *  nor an unrecorded soft-cone pick can disagree with the throw's real aim. (Inert outside levels with battles.) */
+  private throwPressTarget(ctx: SimContext, self: PlayerActor, origin: Vec3, input: SimContext['input'], auto: Actor | null): Actor | null {
+    if (!ctx.level.battles) return null;
+    if (!DEPTH.throwAuto) {
+      if (this.lock.target && this.lock.target.alive()) return this.lock.target;
+      const pool = targetables.of(ctx, self);
+      let best: Actor | null = null;
+      let bestAng: number = COMBAT.aimAssistAngle;
+      for (const a of pool.actors) {
+        if (a === self || a.faction === self.faction || !a.alive()) continue;
+        const chest = chestOf(a);
+        if (dist3(chest, origin) > COMBAT.aimRange) continue;
+        const ang = angleTo(input.cameraPos, input.aimDir, chest);
+        if (ang <= bestAng && ctx.physics.lineOfSight(origin, chest)) {
+          bestAng = ang;
+          best = a;
+        }
+      }
+      return best;
+    }
+    if (this.lockUnseen && this.lockSeen && !(auto && auto.alive())) return this.lock.target;
+    const tl = this.throwLock(ctx);
+    if (tl && tl.alive()) return tl;
+    return auto && auto.alive() ? auto : null;
+  }
+
   private handleThrow(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
     const input = ctx.input;
     const busy = this.action?.kind === 'assassinate' || this.action?.kind === 'plunge';
@@ -2926,12 +2954,13 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     if (input.pressed.throw && !busy && (!th || th.released) && this.ammo > 0 && this.throwCd <= EPS && canThrowIn(motor.mode)) {
       // (T1.4: aimed BEFORE the shuriken is spent — the correction sees it ready)
-      const pressLock = this.throwLock(ctx) ?? (this.lockUnseen ? this.lock.target : null);
       const aim = DEPTH.throwAuto && !this.throwLock(ctx) ? this.resolveAim(ctx, self, motor, 'shuriken') : this.autoAim.target;
+      const origin = motor.center();
+      const aimed = this.throwPressTarget(ctx, self, origin, input, aim);
       this.ammo--;
       attackBegan(ctx.events, self.id); // (he is under way from here on, even if a blow stops the throw: shared/arrival.ts)
       this.throwCd = COMBAT.throwCooldown;
-      th = this.throwing = { t: 0, dir: this.throwDir(ctx, self, motor.center(), input, aim), released: false, target: aim, lockTarget: pressLock };
+      th = this.throwing = { t: 0, dir: this.throwDir(ctx, self, origin, input, aim), released: false, target: aim, aimed };
       this.pressPredicted.shuriken = DEPTH.throwAuto && !this.throwLock(ctx) ? this.wAim.shuriken.mark : null;
       this.lastAttackAt = this.clock;
     }
@@ -2948,9 +2977,9 @@ export class PlayerCombat implements PlayerCombatModule {
     const chest = motor.center();
     // aim taken at the press (what was under the crosshair then); a lock target is re-aimed from the current chest
     const lt = this.lock.target;
-    // Only a still-bodied, present, unprotected auto pick is re-led. If a battle edge now protects the pressed auto
-    // target (or the lock that gave th.dir at press), aim with the bare crosshair before asking any lock at release.
-    const edgeBlocked = (!!th.target && hitCrossesEdge(ctx, th.target, self.id)) || (!!th.lockTarget && hitCrossesEdge(ctx, th.lockTarget, self.id));
+    // Only the ONE target that set th.dir at the press (`th.aimed`) is checked against hitCrossesEdge: if protected,
+    // aim with the bare crosshair before asking any lock at release; otherwise everything runs identically to main.
+    const edgeBlocked = !!th.aimed && hitCrossesEdge(ctx, th.aimed, self.id);
     let dir: Vec3;
     if (edgeBlocked) dir = throwAim(ctx, chest, input, null, null);
     else {
