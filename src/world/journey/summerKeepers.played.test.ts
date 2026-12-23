@@ -244,6 +244,14 @@ describe('the lieutenant over the river (printed only)', () => {
           }
           if (first >= 0 && answer < 0 && (one.view().guard === 'deflect' || far(one.pos, w.player.pos) < 4)) answer = w.sim.time;
         }
+        if (seed <= 2) {
+          const n: Record<string, number> = {};
+          for (const e of w.log) {
+            const k = e.type === 'hit' && e.p.kind === 'shuriken' ? `hit on ${e.p.targetId} for ${e.p.damage}` : /shuriken|throw|star|stuck|deflect|guard/i.test(e.type) ? e.type : '';
+            if (k) n[k] = (n[k] ?? 0) + 1;
+          }
+          console.log(`KEPT the thrower at ${say(at)} #${seed}: ${JSON.stringify(n)}; at the end the lieutenant at ${say(one.pos)}, ${one.awareness()}, ${one.hp()} health; stars left ${w.player.hud().shuriken}`);
+        }
         if (first >= 0) hit++;
         if (first >= 0 && answer >= 0 && answer - first <= 4) answered++;
         lost.push(bare);
@@ -365,7 +373,7 @@ describe('the saves', () => {
     const M = SUMMER_TOWN.main;
     const z = (M.z0 + M.z1) / 2;
     resumePlayer(w.player, { x: M.x - 6, y: w.sim.physics.groundHeight(M.x - 6, z, 27).y, z }, w.sim.context(emptyInput(), FIXED_DT));
-    run(w, [[M.x + 4.5, z]], false, 10, () => {
+    run(w, [[M.x + 9, z]], false, 10, () => {
       const s = tracker.step({ pos: w.player.pos, alive: w.player.alive(), grounded: w.player.motor.grounded }, false);
       if (s) { reached.push({ id: s.id, x: w.player.pos.x }); rewind.take(); }
     });
