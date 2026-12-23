@@ -20,7 +20,8 @@ import { STRETCH_OF } from '../../stretch';
 import { GARRISON, placeGarrison, REPOSTED, RETIRED, RISERS, WAITERS } from './garrison';
 import { FORECOURT } from './forecourt';
 import { GARDEN } from './garden';
-import { fortGraph, type FortSpace } from './graph';
+import { fortGraph, palaceLift, type FortSpace } from './graph';
+import { asBuilt } from './lift.testkit';
 import { PALACE_STAGES } from './palace';
 
 const T = { timeout: 1_800_000 };
@@ -37,15 +38,27 @@ const inXZ = (p: { x: number; z: number }, b: Box3) => p.x >= b.min.x && p.x <= 
 const inBox = (p: { x: number; y: number; z: number }, b: Box3) => inXZ(p, b) && p.y >= b.min.y && p.y <= b.max.y;
 const inSpace = (p: { x: number; y: number; z: number }, s: FortSpace) => (s.parts ?? [s.box]).some((b) => inBox(p, b));
 const at = (e: EnemySpawn) => `${e.id} ${e.class} (${e.pos.x}, ${e.pos.y.toFixed(2)}, ${e.pos.z})`;
+/** the journey with the build's own call of `placeGarrison` off */
+const withoutGarrison = (): Level => {
+  PALACE_STAGES.garrison = false;
+  try { return buildJourney(1); } finally { PALACE_STAGES.garrison = true; }
+};
+/** a copy with every height in it (each number called y) put up by `dy`, as the valley's lift does it */
+const raised = <V,>(v: V, dy: number): V => {
+  const go = (q: unknown, k = ''): unknown => (typeof q === 'number' ? (k === 'y' ? q + dy : q) : Array.isArray(q) ? q.map((e) => go(e)) : q && typeof q === 'object' ? Object.fromEntries(Object.entries(q).map(([a, b]) => [a, go(b, a)])) : q);
+  return go(v) as V;
+};
 
 describe("the palace fortress's garrison (seed 1)", () => {
-  let L: Level, before: EnemySpawn[], ours: EnemySpawn[], ph: PhysicsWorld, space: Map<string, FortSpace>;
+  /** `up`: the valley's lift; `bare`: the same level without its garrison */
+  let L: Level, up: number, bare: Level, before: EnemySpawn[], ours: EnemySpawn[], ph: PhysicsWorld, space: Map<string, FortSpace>;
   beforeAll(() => {
-    // (the build's own call off, so `before` is the level without its garrison)
-    PALACE_STAGES.garrison = false;
-    try { L = buildJourney(1); } finally { PALACE_STAGES.garrison = true; }
-    before = structuredClone(L.spawns.enemies);
-    placeGarrison(L);
+    // (the garrison is the build's own: `placeGarrison` works at the heights the palace is built at, so on the finished level it comes too
+    // late. The first row posts it by hand before the lift, and compares)
+    L = buildJourney(1);
+    up = palaceLift(L);
+    bare = withoutGarrison();
+    before = structuredClone(bare.spawns.enemies);
     ours = L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522);
     ph = new PhysicsWorld(L);
     space = new Map(fortGraph(L).spaces.map((s) => [s.id, s]));
@@ -56,7 +69,12 @@ describe("the palace fortress's garrison (seed 1)", () => {
     for (const e of ours) count[e.class ?? 'blade'] = (count[e.class ?? 'blade'] ?? 0) + 1;
     expect(before.some((e) => e.groupId >= 500 && e.groupId <= 522)).toBe(false);
     for (const id of [2212, ...RETIRED]) expect(before.some((e) => e.id === id)).toBe(true);
-    expect(buildJourney(1).spawns.enemies, 'the build posts the same garrison').toEqual(L.spawns.enemies);
+    // (posted by hand on the level at its own heights, then put up by the lift; everything else in the list, and its order, from the lifted one)
+    const low = asBuilt(withoutGarrison);
+    placeGarrison(low);
+    placeGarrison(bare);
+    const byHand = new Map(low.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522).map((e) => [e.id, raised(e, up)]));
+    expect(L.spawns.enemies, 'the build posts the same garrison').toEqual(bare.spawns.enemies.map((e) => byHand.get(e.id) ?? e));
     expect(ours.length).toBe(48);
     expect(count).toEqual({ blade: 31, heavy: 5, archer: 3, phantom: 9 });
     expect(ours.every((e) => e.kind === 'ninja' && e.leg === 4)).toBe(true);
@@ -117,7 +135,7 @@ describe("the palace fortress's garrison (seed 1)", () => {
     for (const id of [3020, 3030]) {
       const e = by(id), a = e.ambush!, w = WAITERS[id];
       expect(a.unseen ?? false).toBe(false); // (seen from the start: a sequence, not a trap)
-      expect(a.leash).toEqual(w.leash);
+      expect(a.leash).toEqual(raised(w.leash, up));
       expect(inXZ(e.pos, a.leash!), at(e)).toBe(true);
       expect(Math.abs(e.pos.y - a.at.y)).toBeLessThanOrEqual(3);
     }
@@ -237,11 +255,11 @@ describe("the palace fortress's garrison (seed 1)", () => {
   it("the pagoda's archer can be reached: the real player jumps from W4's deck onto the ring and walks round it to him", T, () => {
     const archer = ours.find((e) => e.id === 3014)!, ring = archer.pos.y;
     const sim = new Sim({ ...structuredClone(L), spawns: { ...L.spawns, enemies: [] } });
-    const p = createPlayer({ spawn: { x: -14, y: 71, z: 833.4 }, yaw: 0 });
+    const p = createPlayer({ spawn: { x: -14, y: 71 + up, z: 833.4 }, yaw: 0 });
     sim.add(p);
     for (let i = 0; i < 30; i++) sim.step(emptyInput(), FIXED_DT);
-    expect(p.pos.y).toBeCloseTo(70.5, 1); // (on W4's deck)
-    longJump(sim, p, { target: { x: -14, z: 843 }, rise: ring - 70.5, onto: 'solid' });
+    expect(p.pos.y).toBeCloseTo(70.5 + up, 1); // (on W4's deck)
+    longJump(sim, p, { target: { x: -14, z: 843 }, rise: ring - (70.5 + up), onto: 'solid' });
     expect(p.pos.y, 'on the ring').toBeCloseTo(ring, 1);
     for (const [x, z] of [[-10.2, 843], [-10.2, 854], [archer.pos.x + 1.5, 854]]) {
       for (let i = 0; i < 600 && Math.hypot(p.pos.x - x, p.pos.z - z) > 0.5; i++) sim.step(scriptedInput(['forward'], [], [], Math.atan2(x - p.pos.x, z - p.pos.z)), FIXED_DT);
@@ -260,7 +278,7 @@ describe("the palace fortress's garrison (seed 1)", () => {
     let lines = 0, posts = 0;
     for (let x = deck.min.x + 0.4; x <= deck.max.x; x += 2) for (const z of [deck.min.z + 0.4, (deck.min.z + deck.max.z) / 2, deck.max.z - 0.4]) {
       const y = ph.groundHeight(x, z, deck.max.y).y;
-      if (Math.abs(y - 70.5) > 0.05 || !free(x, y, z)) continue;
+      if (Math.abs(y - 70.5 - up) > 0.05 || !free(x, y, z)) continue;
       posts++;
       for (const p of stands) for (const h of [0.35, 1.1, 1.6]) for (const eye of [1.35, 1.6]) {
         lines += 2;
@@ -284,9 +302,9 @@ describe("the palace fortress's garrison (seed 1)", () => {
     const ring = L.solids.filter((s) => s.tag === 'pagoda' && Math.abs(s.box.max.y - ours.find((e) => e.id === 3014)!.pos.y) < 0.01)[0].box, deck = space.get('W3')!.box, F = ABILITY.fire;
     const burst = Math.max(...F.levels.map((l) => l.burstRadius)), top = ring.max.y;
     // where a body on the ring, and one on the gallery, can be: feet to head, and half a body round
-    const ringBody = box3(ring.min.x - 0.35, top, ring.min.z - 0.35, ring.max.x + 0.35, top + 1.7, ring.max.z + 0.35), deckBody = box3(deck.min.x - 0.35, 70.5, deck.min.z - 0.35, deck.max.x + 0.35, 72.2, deck.max.z);
+    const ringBody = box3(ring.min.x - 0.35, top, ring.min.z - 0.35, ring.max.x + 0.35, top + 1.7, ring.max.z + 0.35), deckBody = box3(deck.min.x - 0.35, 70.5 + up, deck.min.z - 0.35, deck.max.x + 0.35, 72.2 + up, deck.max.z);
     const ringAt = [ring.min.x + 0.5, (ring.min.x + ring.max.x) / 2, ring.max.x - 0.5].flatMap((x) => [{ x, y: top, z: ring.min.z + 0.5 }, { x, y: top, z: ring.max.z - 0.5 }]);
-    const deckAt = [-26, -17, -12, -5, 2, 12, 23.1].flatMap((x) => [{ x, y: 70.5, z: deck.min.z + 0.5 }, { x, y: 70.5, z: deck.max.z - 0.5 }]);
+    const deckAt = [-26, -17, -12, -5, 2, 12, 23.1].flatMap((x) => [{ x, y: 70.5 + up, z: deck.min.z + 0.5 }, { x, y: 70.5 + up, z: deck.max.z - 0.5 }]);
     const gap = (p: { x: number; y: number; z: number }, b: Box3) => Math.hypot(Math.max(0, b.min.x - p.x, p.x - b.max.x), Math.max(0, b.min.y - p.y, p.y - b.max.y), Math.max(0, b.min.z - p.z, p.z - b.max.z));
     const bad = new Set<string>();
     let thrown = 0;
@@ -321,8 +339,8 @@ describe("the palace fortress's garrison (seed 1)", () => {
     const court = space.get('K8')!.box, bad: string[] = [];
     const cells: { x: number; y: number; z: number; patio: boolean }[] = [];
     for (let x = -21; x <= 22; x += 0.5) for (let z = 906.5; z < 934.5; z += 0.5) {
-      const y = ph.groundHeight(x, z, 79).y;
-      if (y < 77.5 || y > 79.2 || !ph.isFree({ min: { x: x - 0.3, y: y + 0.001, z: z - 0.3 }, max: { x: x + 0.3, y: y + 1.6, z: z + 0.3 } })) continue;
+      const y = ph.groundHeight(x, z, 79 + up).y;
+      if (y < 77.5 + up || y > 79.2 + up || !ph.isFree({ min: { x: x - 0.3, y: y + 0.001, z: z - 0.3 }, max: { x: x + 0.3, y: y + 1.6, z: z + 0.3 } })) continue;
       cells.push({ x, y, z, patio: Math.abs(x) <= 12 && z >= 916 });
     }
     expect(cells.length).toBeGreaterThan(4000);

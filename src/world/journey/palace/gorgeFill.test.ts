@@ -12,6 +12,7 @@ import { capDrops, capStops, realPlayer } from '../../realTries.testkit';
 import { capExitProblems, slideTopProblems } from '../../slideTop';
 import { longForm } from '../mode';
 import { GORGE_FILL, gorgeRocks } from './gorgeFill';
+import { asBuilt } from './lift.testkit';
 import { PALACE_STAGES } from './palace';
 
 const T = 3_600_000;
@@ -19,7 +20,7 @@ const SEEDS = longForm() ? [1, 2, 3] : [1];
 const STEP = longForm() ? 1 : 2;
 function built(seed: number, on: boolean): Level {
   Object.assign(PALACE_STAGES, { gorgeFill: on, outerWall: false });
-  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { gorgeFill: true, outerWall: true }); }
+  try { return asBuilt(() => buildJourney(seed)); } finally { Object.assign(PALACE_STAGES, { gorgeFill: true, outerWall: true }); }
 }
 const alone = (L: Level): Level => ({ ...L, spawns: { ...L.spawns, enemies: [] }, checkpoints: [], barredGates: [] });
 type P3 = { x: number; y: number; z: number };
