@@ -8,15 +8,17 @@ import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { SAKURA_GROUND_ON } from '../sakuraGround';
 import { longForm } from './mode';
 import { blendLines, CROWN, CROWNS_CLEARED, SAKURA_BLEND as B, SAKURA_BLEND_ON, spared, YOUNG_CANE } from './sakuraBlend';
+import { SAKURA_HIDDEN_ON } from './sakuraHidden';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail } from './sakuraMaze';
 
 type P2 = readonly [number, number];
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const SEEDS = env.SEEDS ? env.SEEDS.split(',').map(Number) : longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3, 5], T = 900_000;
 const build = (seed: number, maze: boolean, blend: boolean): Level => {
-  const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_BLEND_ON.on];
-  [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_BLEND_ON.on] = [maze, maze, blend];
-  try { return buildJourney(seed); } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_BLEND_ON.on] = was; }
+  // (without the hidden path: its find's stone is built after the trees and takes another number)
+  const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_BLEND_ON.on, SAKURA_HIDDEN_ON.on];
+  [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_BLEND_ON.on, SAKURA_HIDDEN_ON.on] = [maze, maze, blend, false];
+  try { return buildJourney(seed); } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_BLEND_ON.on, SAKURA_HIDDEN_ON.on] = was; }
 };
 const segD = (x: number, z: number, [a, b]: P2, [c, d]: P2) => {
   const dx = c - a, dz = d - b, t = Math.max(0, Math.min(1, ((x - a) * dx + (z - b) * dz) / (dx * dx + dz * dz || 1)));

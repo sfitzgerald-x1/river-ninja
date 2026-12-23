@@ -6,7 +6,7 @@ import { buildJourney } from '../ascent/journey';
 import { expectCaught, lateOwn, within, type LateOwn } from './latePieces.testkit';
 import { SAKURA_GROUND_ON } from '../sakuraGround';
 import { SAKURA_HIDDEN_ON } from './sakuraHidden';
-import { SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail } from './sakuraMaze';
+import { SAKURA_MAZE as S, SAKURA_MAZE_ON, SAKURA_STEPS_ON, sakuraTrail } from './sakuraMaze';
 
 const d2 = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const mid = (s: Level['solids'][number]) => [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2] as const;
@@ -38,6 +38,19 @@ describe('the sakura maze', () => {
     const foes = new Map(on.spawns.enemies.map((e) => [e.id, e]));
     for (const e of off.spawns.enemies) expect(foes.get(e.id)).toEqual(e);
   });
+
+  it('the second flight to the watchtower’s roof moves no tree and no plant: with it stands the same wood, less what is too near to it', () => {
+    // (one refused tree used to shift the dice for every tree after it, and the user likes the wood as it is)
+    const steps = SAKURA_STEPS_ON.on, of = (flight: boolean) => { SAKURA_STEPS_ON.on = flight; try { return buildJourney(1); } finally { SAKURA_STEPS_ON.on = steps; } };
+    const without = of(false), with_ = of(true), flight = with_.solids.filter((s) => s.tag === 'camp-watch-steps');
+    expect(flight.length).toBeGreaterThan(5);
+    const plants = (l: Level) => l.decor.map((d) => ({ d, key: JSON.stringify({ ...d, id: 0 }) })), kept = new Set(plants(with_).map((q) => q.key)), had = new Set(plants(without).map((q) => q.key));
+    const gone = plants(without).filter((q) => !kept.has(q.key)).map((q) => q.d), come = plants(with_).filter((q) => !had.has(q.key)).map((q) => q.d);
+    const off3 = (x: number, z: number) => Math.min(...flight.map(({ box: b }) => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z))));
+    console.log(`SAKURA MAZE seed 1: beside the second flight ${gone.length} plants give way: ${gone.map((d) => `${d.tag ?? d.kind} (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)})`).join(', ') || 'none'}`);
+    expect(come.map((d) => `${d.tag ?? d.kind} (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)})`), 'a plant that stands only with it').toEqual([]);
+    expect(gone.filter((d) => off3(d.pos.x, d.pos.z) > 2.1).map((d) => `${d.tag ?? d.kind} (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)})`), 'gone, and not beside it').toEqual([]);
+  }, 600_000);
 
   it('stands as planted: one of its trunks deleted, moved or made lower is caught', () => expectCaught(on, own));
 

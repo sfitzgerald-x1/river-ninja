@@ -403,9 +403,12 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     // (the roof, and the place to turn beside it, one riser under it: a heavy blow or a rush carries a bandit over the rim, the Mechanics Lead b7914a6f)
     const W = S.watch, turn = watch.floor + (W.roof.top * (W.steps.risers - 1)) / W.steps.risers;
     if (tag === 'camp-watch-roof' || (tag === 'camp-watch-steps' && box.max.y > turn - 0.01)) s.throwOff = true;
-    standing.push(s.box);
+    if (tag !== 'camp-watch-steps') standing.push(s.box);
   }
-  const offWatch = (x: number, z: number, m: number) => watch.pieces.every((q) => boxD(q.box, x, z) > m);
+  // (the second flight does not count while the wood is planted: every tree draws from the same dice, so one tree refused beside it would move every tree after it, in the whole maze, and the
+  // user likes the wood as it is. What stands too near to it goes afterwards)
+  const flight = watch.pieces.filter((q) => q.tag === 'camp-watch-steps'), camp = watch.pieces.filter((q) => q.tag !== 'camp-watch-steps');
+  const offWatch = (x: number, z: number, m: number) => camp.every((q) => boxD(q.box, x, z) > m);
   const tower = towerMiddle();
   /** no trunk here: it would crowd the camp's solids, or its crown would hide the tower from the path */
   const spoilsWatch = (x: number, z: number) => !offWatch(x, z, S.watch.trunk) || S.watch.views.some((p) => segD(x, z, p, tower) < S.watch.view);
@@ -526,6 +529,13 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     if (z < S.from || e < S.under.near || e > S.under.far || !plantable(x, z) || wet(x, z, 0.4) || !clearOf(x, z, 0.4) || !offWatch(x, z, S.watch.free)) continue;
     const shrub = rng.chance(0.55);
     P.decor('grass', x, z, { scale: shrub ? rng.range(1.5, 2.5) : rng.range(0.9, 1.4), seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag: shrub ? 'shrub' : 'fern' });
+  }
+  if (flight.length) {
+    const near = (x: number, z: number, m: number) => flight.some((q) => boxD(q.box, x, z) <= m), tree = (tag?: string) => tag === 'sakura-trail' || tag === 'sakura-wall';
+    const gone = new Set(P.out.decor.filter(({ tag, pos: { x, z } }) => (tree(tag) ? near(x, z, Math.max(S.watch.trunk, S.cherry.clear)) : (tag === 'shrub' || tag === 'fern') && near(x, z, S.watch.free))));
+    const bare = [...gone].filter((d) => tree(d.tag));
+    P.out.decor = P.out.decor.filter((d) => !gone.has(d));
+    P.out.solids = P.out.solids.filter((s) => s.tag !== 'trunk' || !bare.some((d) => Math.hypot((s.box.min.x + s.box.max.x) / 2 - d.pos.x, (s.box.min.z + s.box.max.z) / 2 - d.pos.z) < 0.02));
   }
   // --- the edge stones and the lanterns that lead round the bends
   for (let i = 2; i < trail.length - 2; i += 2)

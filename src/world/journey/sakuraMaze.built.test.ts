@@ -231,7 +231,7 @@ for (const seed of SEEDS)
 
     it('is a wood: thick on both sides, every tree on its ground', () => {
       const trees = level.decor.filter((d) => ours(d.tag));
-      expect(trees.length).toBeGreaterThan(270); // (292 on the first walk: "feels really good")
+      expect(trees.length).toBeGreaterThan(250); // (292 on the first walk: "feels really good"; some 18 fewer since the bamboo by the ford runs out before them, sakuraBlend.ts)
       for (const d of trees) expect(Math.abs(d.pos.y - h(d.pos.x, d.pos.z)), `(${d.pos.x}, ${d.pos.z})`).toBeLessThan(0.05);
     });
 
