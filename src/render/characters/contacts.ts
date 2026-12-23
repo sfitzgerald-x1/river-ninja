@@ -385,6 +385,14 @@ export class Contacts {
       .multiply(this.tip);
     upper.updateMatrixWorld(true);
   }
+  // Bend a running leg after gait has planted the shoe. Never save a
+  // second copy of its already-solved rotations over the authored ones.
+  bend(ankle: T.Object3D, target: T.Vector3, pole: T.Vector3) {
+    for (let i = 0; i < this.count; i++) {
+      if (this.applied[i] === ankle) return this.reachJoint(ankle, target, true, pole);
+    }
+    this.solve(ankle, target, true, pole);
+  }
   // UpperBlend already saved the entire subtree. Do not push a second
   // copy onto the four-limb restore stack when fitting its blended wrists.
   reachJoint(wrist: T.Object3D, goal: T.Vector3, braking = false, pole?: T.Vector3, orientation?: T.Quaternion) {
