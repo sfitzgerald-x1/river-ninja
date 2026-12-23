@@ -59,7 +59,9 @@ function starts(level: Level): At[] {
 }
 // (WITH THE SAKURA MAZE judged without the tops that shed him: by default the search stands on them, and on seeds 1 and 2 every way it finds to the rock and past the seal goes over
 //  the King's wall or the water gate's, where nobody can stand (first step (32.5, 15.2, -136.5), seed 2 (32.5, 8.3, -170.5)). Without the maze it stays the stricter default. That he
-//  gets nowhere from the wall's top either: game/sakuraWallTop.test.ts)
+//  gets nowhere from the wall's top either: game/sakuraWallTop.test.ts. World Construction's search with touches counted, on 525160c8 with these starts: nothing on seeds 1 and 3;
+//  on seed 2 one way, (5.5, 9.6, -62.5) -> the King's wall (23.5, 16.3, -68.5) -> (23.5, 21.0, -65.5), only beside a launched enemy, and nothing without one. None spawns near that
+//  take-off (the nearest 34.7 m off, the guard of the hidden shuriken). Accepted by the Mechanics Lead; whether an enemy can be drawn there has not been tried)
 function search(level: Level) {
   const tops = CLOSURE_OPTS.slideTops;
   CLOSURE_OPTS.phase = 'never';
