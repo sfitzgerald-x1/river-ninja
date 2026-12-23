@@ -7,7 +7,7 @@ import { crescent, glint, streak } from './brush';
 // Volume-only particles leave atlas space for the phantom tear and the player's brush and seal.
 // Stroke shares Spark's tile: Spark only ever draws as a drop (its tile in the stamp atlas was blank), Stroke only as a
 // stamp — the body of a long brush stroke, untapered, so segments laid end to end read as one stroke.
-export const enum Stamp { Bead, Brush, Mist, Star, Ghost, Spill, Shard, Spark, Rift = Ghost, Rise = Bead, Seal = Shard, Stroke = Spark }
+export const enum Stamp { Bead, Brush, Mist, Star, Ghost, Spill, Shard, Spark, Rift = Ghost, Rise = Bead, Seal = Shard, Stroke = Spark, Orb = 8 }
 const tau = Math.PI * 2;
 /** A flat stamp's third number: the drop ends below in a round heel, not in the brush's blunt one (a small flame seen from near, on a phone). */
 export const ROUND = 7;
@@ -321,7 +321,8 @@ export class Batch {
           `}
           // Only the densest pigment writes depth. Translucent hairs, ghosts and bleed never do.
           ${core ? 'if(a<.93) discard; a=1.;' : 'if(a>=.93) discard;'}
-          ` : `a *= texture2D(brush, st).a;
+          ` : `// Orb is the first slot below the atlas. Its disc fills the quad to the hit radius.
+          a *= st.y < 0. ? 1. - smoothstep(.47,.5,length(rest.xy)) : texture2D(brush, st).a;
           if (heel.z > .5 && heel.y < .3) a *= 1. - smoothstep(.86, 1.06, length(vec2((heel.x - .455) / .35, (.3 - heel.y) / .27)));`}
           if (a < .012) discard;
           gl_FragColor = vec4(col, a);

@@ -346,16 +346,17 @@ export class Encounters {
   sorcererBolt(pos: Vec3, vel: Vec3, f: Flame) {
     const dir = this.axis.copy(vel); if (dir.lengthSq() < 1e-8) dir.copy(this.right); dir.normalize();
     const angle = Math.atan2(dir.dot(this.up), dir.dot(this.right)) - Math.PI / 2;
-    for (let i = 5; i >= 1; i--) {
-      const p = this.p.copy(pos).addScaledVector(dir, -i * 0.19), s = Math.sin(15 * this.t + i * 1.2); p.addScaledVector(this.up, s * i * 0.018);
-      this.brush(p, Stamp.Rise, 0.7 - i * 0.075, 0.95 - i * 0.08, angle + Math.PI + 0.3 * s, f.edge, 1 - i * 0.1);
-      if (i < 4) this.brush(p, Stamp.Rise, 0.38 - i * 0.06, 0.6 - i * 0.08, angle + Math.PI - 0.2 * s, f.body, 1);
+    for (let i = 4; i >= 1; i--) {
+      const p = this.p.copy(pos).addScaledVector(dir, -i * 0.16), s = Math.sin(15 * this.t + i * 1.2);
+      p.addScaledVector(this.up, s * i * 0.012);
+      this.brush(p, Stamp.Rise, 0.46 - i * 0.075, 0.62 - i * 0.06, angle + Math.PI + 0.22 * s, f.spark, 1 - i * 0.17);
     }
     this.p.copy(pos);
-    this.brush(this.p, Stamp.Bead, 0.76, 0.76, 0, fireInk, 1);
-    this.brush(this.p, Stamp.Bead, 0.68, 0.68, 0, f.edge, 1);
-    this.brush(this.p, Stamp.Bead, 0.5, 0.5, 0, f.body, 1);
-    this.brush(this.p, Stamp.Bead, 0.3, 0.3, 0, f.heart, 1);
+    // ProjectileView carries no radius. The Sorcerer's fireBolt hits at 0.25 m.
+    this.brush(this.p, Stamp.Orb, 0.5, 0.5, 0, fireInk);
+    this.brush(this.p, Stamp.Orb, 0.44, 0.44, 0, f.edge);
+    this.brush(this.p, Stamp.Orb, 0.35, 0.35, 0, f.body);
+    this.brush(this.p, Stamp.Orb, 0.2, 0.2, 0, f.heart);
   }
   /** Held up by nothing: a few dry strokes of ink turning slowly under his feet while he hovers. No ring on the ground: a
    *  ring there would read as a place that hurts. */

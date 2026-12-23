@@ -78,6 +78,31 @@ describe('the sorcerer\'s fire', () => {
     for (let i = 0; i < 40; i++) frame([], [], [{ ...zone, age: 0.3 + i / 60 }]);
     his();
   });
+  it('keeps all twelve half-metre balls above a ring and twelve patches; no spray on landing', () => {
+    const { bus, frame, scene, vfx, low } = rig();
+    const views = [him()]; frame(views);
+    bus.emit('groundTell', { ...ring(5, 0), duration: 30, dangerStart: 29 });
+    const shots = Array.from({ length: 12 }, (_, i) => {
+      const pos = v3(i - 5.5, 1.5, -5), vel = v3(0, -1, 7);
+      bus.emit('throw', { ownerId: 5, projectileId: 90 + i, pos, vel, kind: 'fireBolt' });
+      return { id: 90 + i, kind: 'fireBolt', owner: 'enemy', pos, vel, spin: 0, stuck: false } as ProjectileView;
+    });
+    const zones = shots.map(({ pos }, i) => {
+      const zone = { id: 200 + i, ownerId: 5, faction: 'enemy', pos: v3(pos.x, 0, -4 - (i % 3) * 3), radius: 1.5, duration: 30, hurtHeight: 0.6 } as GameEvents['fireZone'];
+      bus.emit('fireZone', zone); return { ...zone, age: 0.4 } as FireZoneView;
+    });
+    frame(views, shots, zones);
+    const m = scene.getObjectByName('Ink stamps') as T.InstancedMesh, tile = m.geometry.getAttribute('params'), q = new T.Matrix4();
+    let heads = 0;
+    for (let i = 0; i < m.count; i++) if (tile.getY(i) === Stamp.Orb) {
+      m.getMatrixAt(i, q); if (q.elements[0] === 0.5) heads++;
+    }
+    expect(heads).toBe(12); expect(low().his).toBeGreaterThan(0);
+    const spray = vi.spyOn(vfx as unknown as { scatter(): void }, 'scatter');
+    bus.emit('projectileImpact', { projectileId: 90, pos: zones[0].pos, normal: v3(0, 1, 0), onEntity: false });
+    bus.emit('fireZone', { id: 500, ownerId: 5, faction: 'enemy', pos: zones[0].pos, radius: 1.5, duration: 3 } as GameEvents['fireZone']);
+    expect(spray).not.toHaveBeenCalled();
+  });
   it('his ring: small flames in his colours over the whole disc it will burn, none past it; lit, it burns in them; no red and no orange, before or after', () => {
     for (const palette of ['mulberry', 'ochre'] as const) {
       const { bus, count, frame, low, small } = rig(palette), f = FLAMES[palette], v = him({ castPhase: 'release', castT: 1, castPattern: 'ring' }), none = () => { for (const c of [...WARM, SCARLET, CRIMSON, LINE_RED, HER_GOLD]) expect(count(c), c.getHexString()).toBe(0); };
