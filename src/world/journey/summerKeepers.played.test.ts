@@ -1028,7 +1028,8 @@ describe('the three reds before the open gate, all three alive', () => {
 });
 
 // THE OLD HOUSES' ROOFS hold him, and from the high ones he may leave the village over the south wall (the Mechanics Lead, 2026-12-23: accepted by name). So
-// they must be no shooting stand: in a minute of throwing from there, over the wall or inside it, nobody dies who had not begun an answer (at most 2 of 20)
+// they must be no shooting stand: in a minute of throwing from there, over the wall or inside it, nobody who is aware of him dies without having begun an answer
+// (at most 2 of 20). A FIRST STRIKE is counted apart (the Lead): struck unaware and dead within 1.5 s, as from any other place in the game; it costs two stars of three
 describe("from the village's three high roofs", () => {
   const ROOFS = [['the bell tower', [25, 88, 32, 94]], ['the lodging house', [34.5, 87, 43.5, 99]], ['the teahouse', [10, 89.5, 18, 98.5]]] as const;
   for (const [name, [x0, z0, x1, z1]] of ROOFS) it(`${name}: a minute of throwing at whoever he sees`, async () => {
@@ -1046,6 +1047,7 @@ describe("from the village's three high roofs", () => {
     const best = spots.map((p) => ({ p, ids: sees(p) })).sort((a, b) => b.ids.length - a.ids.length || b.p.y - a.p.y).slice(0, 6);
     let [thrown, hits, dead, mute, closest, driven] = [0, 0, 0, 0, Infinity, 0];
     const said: string[] = [];
+    const strikes: string[] = [];
     for (let seed = 1; seed <= N; seed++) {
       const rng = new Rng(0x7f21 + seed * 611);
       const at = rng.pick(best).p;
@@ -1055,7 +1057,7 @@ describe("from the village's three high roofs", () => {
       let [next, seen, silent] = [rng.range(0.3, 1), 0, false];
       const gone = new Set<number>();
       /** the first hit on each, and how far off he was then */
-      const struck = new Map<number, { t: number; d: number }>();
+      const struck = new Map<number, { t: number; d: number; unaware: boolean }>();
       const came = new Set<number>();
       while (w.sim.time < 60 && w.player.alive()) {
         const living = w.foes.filter((f) => f.hp() > 0);
@@ -1067,16 +1069,20 @@ describe("from the village's three high roofs", () => {
         const mark = marks[0];
         const go = !!mark && q.t >= next && q.ammo > 0;
         if (go) next = q.t + COMBAT.throwCooldown + rng.range(0.02, 0.2);
+        const asleep = new Set(living.filter((f) => f.awareness() === 'unaware').map((f) => f.id));
         w.step(eye.see(mark ? crosshair(eye, rest, q.aim(q.chest(mark), [], go ? ['throw'] : []), q.chest(mark)) : null));
         for (const f of living) {
           closest = Math.min(closest, starTo(w, f.pos));
           const h = struck.get(f.id);
-          if (!h && w.log.slice(seen).some((e) => e.type === 'hit' && e.p.targetId === f.id && (e.p.damage as number) > 0)) struck.set(f.id, { t: w.sim.time, d: far(f.pos, w.player.pos) });
+          if (!h && w.log.slice(seen).some((e) => e.type === 'hit' && e.p.targetId === f.id && (e.p.damage as number) > 0)) struck.set(f.id, { t: w.sim.time, d: far(f.pos, w.player.pos), unaware: asleep.has(f.id) });
           if (h && far(f.pos, w.player.pos) < h.d - 3) came.add(f.id);
           if (f.hp() <= 0 && !gone.has(f.id)) {
             gone.add(f.id);
             const began = came.has(f.id) || w.log.some((e) => (e.type === 'throw' && e.p.ownerId === f.id) || (e.type === 'enemyTelegraph' && e.p.enemyId === f.id) || (e.type === 'deflect' && e.p.targetId === f.id));
-            if (!began) { silent = true; said.push(`#${seed} ${f.id} from ${say(at)}, ${struck.get(f.id)?.d.toFixed(0) ?? '?'} m off, ${(w.sim.time - (struck.get(f.id)?.t ?? w.sim.time)).toFixed(1)} s after the first hit`); }
+            const s1 = struck.get(f.id);
+            const first = !s1 ? asleep.has(f.id) : s1.unaware && w.sim.time - s1.t <= 1.5;
+            if (!began && first) strikes.push(`${f.id}`);
+            else if (!began) { silent = true; said.push(`#${seed} ${f.id} from ${say(at)}, ${struck.get(f.id)?.d.toFixed(0) ?? '?'} m off, ${(w.sim.time - (struck.get(f.id)?.t ?? w.sim.time)).toFixed(1)} s after the first hit`); }
           }
         }
         if (w.player.pos.y < at.y - 2.5) { driven++; break; } // (off the roof: that is over)
@@ -1087,7 +1093,7 @@ describe("from the village's three high roofs", () => {
       if (silent) mute++;
       await breathe();
     }
-    console.log(`KEPT from ${name}: ${spots.length} places to stand, up to ${Math.max(...spots.map((q) => q.y)).toFixed(1)} m; the best sees ${best[0].ids.length} at their posts (${best[0].ids.join(' ') || 'nobody'}); ${thrown} thrown, ${hits} hit, the nearest star ${closest.toFixed(1)} m from one; ${dead} dead in ${N} runs, he was off the roof in ${driven}; ONE DEAD WHO HAD BEGUN NO ANSWER in ${mute} (asked: at most 2 of 20)${said.length ? `: ${said.slice(0, 10).join('; ')}` : ''}`);
+    console.log(`KEPT from ${name}: ${spots.length} places to stand, up to ${Math.max(...spots.map((q) => q.y)).toFixed(1)} m; the best sees ${best[0].ids.length} at their posts (${best[0].ids.join(' ') || 'nobody'}); ${thrown} thrown, ${hits} hit, the nearest star ${closest.toFixed(1)} m from one; ${dead} dead in ${N} runs, he was off the roof in ${driven}; ${strikes.length} first strikes${strikes.length ? ` (${[...new Set(strikes)].map((q) => `${q}: ${strikes.filter((v) => v === q).length}`).join(', ')})` : ''}; ONE AWARE OF HIM DEAD WHO HAD BEGUN NO ANSWER in ${mute} (asked: at most 2 of 20)${said.length ? `: ${said.slice(0, 10).join('; ')}` : ''}`);
     if (thrown) expect(closest, 'stars that never came near a man prove nothing').toBeLessThanOrEqual(NEAR);
     if (LONG) expect(mute).toBeLessThanOrEqual(2);
   }, T);
