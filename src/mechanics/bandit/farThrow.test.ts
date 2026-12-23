@@ -113,14 +113,19 @@ describe('a thrown hit tells him where it came from', () => {
     expect(distXZ(mate.debug().lastKnown!, at(0, 0, -20))).toBeLessThan(0.05);
     expect(d0 - distXZ(mate.pos, w.player.pos)).toBeGreaterThanOrEqual(5);
   });
-  it('where it was thrown, not where the player has gone since; a hit that does not say: where he is now', () => {
+  it('where it was thrown, not where the player has gone since', () => {
     const w = setup([spawn(901, at(0, 0, 20), 0)], at(15, 0, -20));
     w.run(0.2);
     struck(w, by(w, 901), at(-15, 1, -15));
     expect(distXZ(by(w, 901).debug().lastKnown!, at(-15, 0, -15))).toBeLessThan(0.05);
-    w.step();
-    struck(w, by(w, 901), null);
-    expect(distXZ(by(w, 901).debug().lastKnown!, at(15, 0, -20))).toBeLessThan(0.05);
+  });
+  it.each(['shuriken', 'fire'] as const)('a hit of his that does not say where it came from (%s) gives nothing away: as before, only the place it struck', (kind) => {
+    const w = setup([spawn(901, at(0, 0, 20), 0)], at(15, 0, -20));
+    w.run(0.2);
+    const b = by(w, 901);
+    deliverHit(w.ctx(), b, makeHit(w.player, b, { kind, damage: 5, knockback: 0 }));
+    expect(b.awareness()).toBe('alert');
+    expect(distXZ(b.debug().lastKnown!, b.pos)).toBeLessThan(0.6);
   });
   it('a blow that is not thrown is as before: from afar he only knows the place it struck', () => {
     const w = setup([spawn(901, at(0, 0, 20), 0)], at(0, 0, -20));
