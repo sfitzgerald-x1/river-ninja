@@ -8,7 +8,7 @@ import { emptyInput } from '../../core/input';
 import type { Rng, Vec3 } from '../../core/math';
 import { distXZ, wrapAngle } from '../../core/math';
 import { decentBot, hintFor, skilledBot, type BotMaker, type BotSense } from '../combat/bench';
-import { SORCERER } from './spells';
+import { CAGE_HALF, SORCERER } from './spells';
 
 export type Tier = 'decent' | 'skilled';
 export interface SorcererBotOptions {
@@ -28,6 +28,8 @@ export interface SorcererBotOptions {
   react?: number;
   /** s between throws, whatever he holds (one per refill: COMBAT.shurikenRegen) */
   every?: number;
+  /** he is never still: he strafes, and turns every 0.9 to 1.5 s (who stands to throw gets rings, not the cage) */
+  roams?: boolean;
   /** counted over all fights: seconds alive with him alive, and of those with an empty hand */
   hand?: { total: number; empty: number; longest: number };
 }
@@ -48,6 +50,9 @@ export function strafe(s: BotSense, look: Vec3, yaw: number, extra: string[] = [
   if (Math.sin(a) < -0.38) keys.push('right');
   return s.aim(look, [...keys, ...extra], pressed);
 }
+/** m a roll carries him, and m he keeps from a cage's fire */
+const ROLL = 3.8;
+const KEEPS = 2;
 const isHim = (v: CharacterView) => v.ninjaClass === 'sorcerer';
 const yawFrom = (a: Vec3, b: Vec3) => Math.atan2(b.x - a.x, b.z - a.z);
 
@@ -57,6 +62,8 @@ export const sorcererBot =
     const T = TIERS[tier];
     const melee = (tier === 'skilled' ? skilledBot : decentBot)(hintFor())(rng);
     let ring: { tell: number; at: Vec3; from: number; until: number } | null = null;
+    let cage: { tell: number; at: Vec3; from: number; until: number } | null = null;
+    let roam: { side: 1 | -1; until: number } = { side: 1, until: 0 };
     let fan: { from: number; until: number; side: 1 | -1; rolled: boolean } | null = null;
     const zones = new Map<number, { pos: Vec3; r: number; from: number }>();
     let throwAt = -1;
@@ -71,8 +78,17 @@ export const sorcererBot =
         if (e.type === 'groundTell' && p.kind === 'fireRing') {
           const r = T.tell(rng);
           ring = r.miss ? null : { tell: p.tellId, at: p.a, from: e.time + r.react, until: e.time + (p.duration as number) };
+        } else if (e.type === 'groundTell' && p.kind === 'fireCage') {
+          // (it stands for seconds: whoever misses its warning sees it as it rises)
+          const r = T.tell(rng);
+          cage = { tell: p.tellId, at: p.a, from: e.time + r.react + (r.miss ? (p.dangerStart as number) : 0), until: e.time + (p.duration as number) };
+        } else if (e.type === 'groundTellMove') {
+          if (cage?.tell === p.tellId) cage.at = p.a;
         } else if (e.type === 'groundTellCancel') {
           if (ring?.tell === p.tellId) ring = null; // (not when a bolt's landing place is called off)
+          if (cage?.tell === p.tellId) cage = null;
+        } else if (e.type === 'groundTellEnd') {
+          if (cage?.tell === p.tellId) cage = null;
         }
         else if (e.type === 'throw' && p.kind === 'fireBolt' && (!fan || e.time > fan.until)) {
           const r = T.tell(rng);
@@ -118,7 +134,22 @@ export const sorcererBot =
       // 2. a bolt about to arrive: one roll aside
       if (fan && !fan.rolled && s.t >= fan.from && s.projectiles.some((p) => p.kind === 'fireBolt' && distXZ(p.pos, me) < 0.22 * SORCERER.fan.speed && Math.abs(wrapAngle(yawFrom(p.pos, me) - Math.atan2(p.vel.x, p.vel.z))) < 0.35)) {
         fan.rolled = true;
-        return strafe(s, look, yawFrom(me, look) + (fan.side * Math.PI) / 2, [], ['dodge']);
+        // (in a cage: to the other side, if this one would end in the fire)
+        const c = cage;
+        const ends = (side: number) => {
+          const yaw = yawFrom(me, look) + (side * Math.PI) / 2;
+          return c ? distXZ({ x: me.x + Math.sin(yaw) * ROLL, y: me.y, z: me.z + Math.cos(yaw) * ROLL }, c.at) : 0;
+        };
+        const side = c && distXZ(me, c.at) < SORCERER.cage.radius && ends(fan.side) > SORCERER.cage.radius - CAGE_HALF - 0.3 && ends(-fan.side) < ends(fan.side) ? -fan.side : fan.side;
+        return strafe(s, look, yawFrom(me, look) + (side * Math.PI) / 2, [], ['dodge']);
+      }
+      // 2b. the cage: he stays inside, KEEPS m from its fire; one who is outside keeps clear of it
+      if (cage && s.t > cage.until) cage = null;
+      if (cage && s.t >= cage.from) {
+        const d = distXZ(me, cage.at);
+        const rim = SORCERER.cage.radius;
+        if (d < rim && d > rim - CAGE_HALF - KEEPS) return strafe(s, look, yawFrom(me, cage.at));
+        if (d >= rim && d < rim + CAGE_HALF + 1) return strafe(s, look, yawFrom(cage.at, me));
       }
       // 3. the men on the ground: those on top of him, or all of them when this player takes them first
       if (near && (!him || o.first === 'reds' || s.dist(near) < 4.5)) return melee({ ...s, enemies: others });
@@ -133,7 +164,11 @@ export const sorcererBot =
         const dz = look.z - me.z;
         return s.aim({ x: me.x + dx * c + dz * n, y: look.y + ((rng.next() * 2 - 1) * T.aimDeg * Math.PI * s.dist(him)) / 180, z: me.z + dz * c - dx * n }, [], ['throw']);
       }
-      return s.dist(him) > 20 && !o.standOff ? s.aim(look, ['forward']) : s.aim(look);
+      if (o.roams && !cage && s.dist(him) < 14) {
+        if (s.t >= roam.until) roam = { side: roam.side === 1 ? -1 : 1, until: s.t + 0.9 + 0.6 * rng.next() };
+        return strafe(s, look, yawFrom(me, look) + (roam.side * Math.PI) / 2);
+      }
+      return s.dist(him) > (o.roams ? 14 : 20) && !o.standOff ? s.aim(look, ['forward']) : s.aim(look);
     };
   };
 

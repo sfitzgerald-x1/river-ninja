@@ -1,5 +1,5 @@
 // THE RING IN A DUEL (the user: "the sorceror needs a second attack"). A player who stands still gets the closing ring round his feet, also with the
-// sorcerer whole on his screen; one who moves gets the bolts; and never more than two rings running.
+// sorcerer whole on his screen; one who keeps moving gets the cage and the bolts, never a ring; and never more than two rings running.
 import { describe, expect, it } from 'vitest';
 import type { Action, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -17,14 +17,22 @@ const duel = (from: number, secs: number, play: (t: number, w: Arena, ring: { at
   const s = w.sorcerers[0];
   const spells: string[] = [];
   let ring: { at: Vec3; time: number } | null = null;
-  let was = { fan: 0, ring: 0 };
+  let was = { fan: 0, ring: 0, cages: 0 };
+  let caged = false; // (a cage counts as a fan too, as its last one leaves him: named once)
   for (let t = 0; t < secs; t += FIXED_DT) {
     const k = play(t, w, ring);
     w.step(scriptedInput(k.down ?? [], k.pressed ?? [], [], Math.atan2(s.pos.x - w.player.pos.x, s.pos.z - w.player.pos.z)));
-    const c = s.stats.casts;
-    if (c.fan > was.fan) spells.push('fan');
+    const c = { ...s.stats.casts, cages: s.stats.cages };
+    if (c.cages > was.cages) {
+      spells.push('cage');
+      caged = true;
+    }
+    if (c.fan > was.fan) {
+      if (!caged) spells.push('fan');
+      caged = false;
+    }
     if (c.ring > was.ring) spells.push('ring');
-    was = { ...c };
+    was = c;
     const tell = w.events('groundTell', (e) => e.kind === 'fireRing').at(-1);
     ring = tell ? { at: tell.p.a as Vec3, time: tell.time } : null;
   }
@@ -44,16 +52,20 @@ it('who stands still gets rings and bolts, never more than two rings running, ea
   }
 });
 
-it('hopping on the spot is standing still; who keeps moving in his sight gets the bolts alone', () => {
+it('hopping on the spot is standing still; who keeps moving in his sight gets the cage and the bolts, never a ring', () => {
   const hops = duel(10, 30, (t) => ({ pressed: t % 1.2 < FIXED_DT ? ['jump'] : [], down: ['jump'] }));
   const turns = duel(10, 30, (t) => ({ down: [t % 2 < 1 ? 'left' : 'right'] }));
   const round = duel(10, 30, () => ({ down: ['left'] }));
   const count = (q: { spells: string[] }, k: string) => q.spells.filter((s) => s === k).length;
-  console.log(`[ring] 30 s: hops ${count(hops, 'ring')} rings ${count(hops, 'fan')} fans; turns every second ${count(turns, 'ring')} / ${count(turns, 'fan')}; goes round him ${count(round, 'ring')} / ${count(round, 'fan')}`);
+  const row = (q: { spells: string[] }) => `${count(q, 'ring')} rings, ${count(q, 'fan')} fans, ${count(q, 'cage')} cages`;
+  console.log(`[ring] 30 s: hops ${row(hops)}; turns every second ${row(turns)}; goes round him ${row(round)}`);
   expect(count(hops, 'ring')).toBeGreaterThan(1);
+  expect(count(hops, 'cage')).toBe(0);
   for (const q of [turns, round]) {
     expect(count(q, 'ring')).toBe(0);
-    expect(count(q, 'fan')).toBeGreaterThan(4);
+    expect(count(q, 'cage')).toBeGreaterThan(0);
+    expect(count(q, 'fan')).toBeGreaterThan(1);
+    expect(q.spells.join(' ')).not.toContain('cage cage');
   }
 });
 
