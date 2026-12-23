@@ -51,6 +51,8 @@ import { WANDERER as W, WANDERER_AI as AI, WANDERER_ROW as ROW } from './tuning'
 const R = W.radius;
 const H = W.height;
 const CHEST = 1.2;
+/** m from the player at which he stops in his entrance. */
+const ENTRANCE_CLEAR = R + BODY_SIZE.player.radius + AI.entrance.clear;
 const deg = (d: number) => (d * Math.PI) / 180;
 /** Can this shuriken still hit him: in flight, not stuck, not yet past him? */
 function shotLive(q: ProjectileLike, him: Actor | null): boolean {
@@ -285,6 +287,8 @@ export class WandererActor implements EnemyActor {
   private round: { side: 1 | -1; at: Vec3 | null; next: number } | null = null;
   /** Nothing of his begins before this moment, neither blade nor shuriken (Infinity: he is still in that leap). */
   private quietTo = -Infinity;
+  /** THE KEEPER'S ENTRANCE under way (`enter`). `t`: s into it; `speed`: his pace on the walk; `yaw`: the way he came. Null everywhere else. */
+  private entrance: { from: Vec3; to: Vec3; t: number; walkDur: number; totalDur: number; speed: number; yaw: number } | null = null;
 
   private dead = false;
   private assassinated = false;
@@ -368,7 +372,7 @@ export class WandererActor implements EnemyActor {
   }
   /** What a light blow from the front meets now. */
   guard(): 'deflect' | 'open' {
-    if (!this.alive() || this.aware !== 'alert' || this.flourish > 0 || (!this.grounded && this.action !== 'leap' && !this.hop) || this.chase) return 'open';
+    if (this.entrance || !this.alive() || this.aware !== 'alert' || this.flourish > 0 || (!this.grounded && this.action !== 'leap' && !this.hop) || this.chase) return 'open';
     // between attacks, stepping back out of one — and behind the blade as he winds up his ANSWER to a masher, or anything while WARY
     return this.action === 'none' || this.action === 'block' || this.action === 'leap' || this.action === 'skid' || this.shielded() || (this.action === 'cutTell' && this.answering) || (this.action === 'drawTell' && this.wary) ? 'deflect' : 'open';
   }
@@ -648,6 +652,7 @@ export class WandererActor implements EnemyActor {
     return hit.kind === 'fire' && m.thrown === true && m.splash !== true;
   }
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    if (this.entrance) return NO_HIT;
     if (!this.admit(ctx) || this.dead) return NO_HIT;
     this.squad?.wake();
     const p = ctx.player;
@@ -872,6 +877,10 @@ export class WandererActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (this.entrance) {
+      this.runEntrance(ctx);
+      return;
+    }
     if (!ctx.level.battles) {
       this.step(ctx);
       this.showSign(ctx);
@@ -888,6 +897,137 @@ export class WandererActor implements EnemyActor {
     if (keepOnSide(ctx, this.steer.closed, from, this, R, this.bodyHeight()) && this.action === 'lunge') this.endStrike(ctx, 'spent', this.struck ? W.draw.recoverHit : W.draw.recover);
     this.showSign(ctx);
     this.settleTurn(ctx);
+  }
+  // ---- THE KEEPER'S ENTRANCE (the garden battle): a gesture and no fight. He neither hurts nor can be hurt, warns of nothing and holds no turn
+  /** He comes from `from` to `to`, short of the player if he stands in the way, and draws. Returns how long it takes (s); 0: he is dead or gone. */
+  enter(ctx: SimContext, from: Vec3, to: Vec3): number {
+    if (this.dead || !this.admit(ctx)) return 0;
+    const E = AI.entrance;
+    this.now = ctx.time;
+    // whatever he was doing is over, a shuriken of his in the air included
+    this.dropAttack();
+    this.cutThrown();
+    this.mine()?.release(this.id);
+    this.settleTurn(ctx);
+    this.chase = this.hop = this.aside = this.cover = this.round = this.fury = this.spot = this.bolt = null;
+    this.path = this.prog = this.plan = this.perch = this.stim = this.bodyAt = null;
+    this.asideDone = true; // (this is how he comes into the fight: no step aside after it)
+    this.astray = this.ground !== null; // (nor a run back, if it ends outside his own boxes)
+    this.pushing = this.topExit = this.jumpWish = this.signHidden = false;
+    this.standing = this.challenged = this.waiting = this.answer = this.answering = this.wary = this.struck = this.stepped = false;
+    this.blocks = [];
+    this.flourish = this.parryT = this.braced = this.ghost = this.helplessFor = this.leavingFor = this.unseenFor = this.unreachable = this.escapeThrows = 0;
+    this.begunAt = ctx.time; // (W.trunk counts from here)
+    this.stung = false;
+    this.steer.resetEpisode();
+    this.wish = { x: 0, z: 0 };
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.placed = true;
+    this.setDown(ctx, from);
+    const way = distXZ(this.pos, to);
+    if (way > 1e-3) this.yaw = yawToward(this.pos, to);
+    this.wantYaw = this.yaw;
+    const walkDur = clamp(way / W.walkSpeed, E.walkMin, E.walkMax);
+    const totalDur = walkDur + E.draw;
+    // (a step less than the walk's time: the draw begins on the step on which that is up)
+    this.entrance = { from: { ...this.pos }, to: { ...to }, t: 0, walkDur, totalDur, speed: way / (walkDur - ctx.dt), yaw: this.yaw };
+    this.setAwareness(ctx, 'alert', 'group');
+    this.meetPlayer(ctx);
+    this.refreshAnim();
+    return totalDur;
+  }
+  /** The entrance is over at once: he stands where it leads, ready. Nothing, if none is under way. */
+  skipEnter(ctx: SimContext): void {
+    const e = this.entrance;
+    if (!e) return;
+    this.now = ctx.time;
+    const p = ctx.player?.alive() ? ctx.player : null;
+    let at: Vec3 | null = e.to;
+    if (p && distXZ(p.pos, e.to) < ENTRANCE_CLEAR && Math.abs(p.pos.y - e.to.y) < H) {
+      const way = distXZ(e.from, e.to);
+      // (the player is at both ends of it: he stays where he is)
+      if (way < 1e-3 || distXZ(p.pos, e.from) < ENTRANCE_CLEAR) at = null;
+      else {
+        const u = { x: (e.to.x - e.from.x) / way, z: (e.to.z - e.from.z) / way };
+        const m = Math.min(way, this.roomBefore(p, { ...e.from, y: e.to.y }, u));
+        at = { x: e.from.x + u.x * m, y: e.from.y + ((e.to.y - e.from.y) * m) / way, z: e.from.z + u.z * m };
+      }
+    }
+    if (at) this.setDown(ctx, at);
+    this.yaw = this.wantYaw = p ? yawToward(this.pos, p.pos) : e.yaw;
+    this.endEntrance(ctx);
+    this.refreshAnim();
+  }
+  /** One step of it, in place of `step`. */
+  private runEntrance(ctx: SimContext): void {
+    const e = this.entrance!;
+    const dt = ctx.dt;
+    if (!this.admit(ctx)) return;
+    this.now = ctx.time;
+    this.squad!.join(this);
+    this.health.tick(dt);
+    e.t += dt;
+    const p = ctx.player?.alive() ? ctx.player : null;
+    this.playerId = p ? p.id : null;
+    this.vel.x = this.vel.z = 0;
+    this.wantYaw = p ? yawToward(this.pos, p.pos) : e.yaw;
+    const left = distXZ(this.pos, e.to);
+    if (e.t < e.walkDur - 1e-9 && left > 1e-3) {
+      const u = { x: (e.to.x - this.pos.x) / left, z: (e.to.z - this.pos.z) / left };
+      const v = Math.min(e.speed, left / dt, this.roomBefore(p, this.pos, u) / dt);
+      // (never off a drop or into deep water)
+      if (v > 1e-3 && this.supported(ctx, this.pos, this.pos.x + u.x * v * dt, this.pos.z + u.z * v * dt, AI.maxDrop)) {
+        this.vel.x = u.x * v;
+        this.vel.z = u.z * v;
+        this.wantYaw = Math.atan2(u.x, u.z);
+      }
+    }
+    this.yaw = wrapAngle(this.yaw + clamp(angleDiff(this.yaw, this.wantYaw), -W.turnRate * dt, W.turnRate * dt));
+    // (no applySeparation: nobody moves him, and whoever runs into him is stopped by his own)
+    this.vel.y = applyGravity(this.vel.y, dt);
+    const c = ctx.physics.moveAndCollide({ pos: this.pos, vel: this.vel, radius: R, height: H }, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    this.grounded = c.grounded;
+    this.walls = c.walls;
+    if (this.grounded && Math.hypot(this.vel.x, this.vel.z) > 1 && (this.footT -= dt) <= 0) {
+      this.footT = AI.footstep * 1.3;
+      ctx.events.emit('footstep', { id: this.id, pos: { ...this.pos }, run: false, surface: c.groundSolid ? c.groundSolid.material : 'terrain' });
+    }
+    if (e.t >= e.totalDur - 1e-9) this.endEntrance(ctx);
+    this.refreshAnim();
+    this.tickAnim(ctx.time, dt);
+  }
+  private endEntrance(ctx: SimContext): void {
+    this.entrance = null;
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.flourish = 0;
+    this.aware = 'alert';
+    this.meetPlayer(ctx);
+    this.settleTurn(ctx);
+  }
+  /** He knows the player as if he had watched him all along (nothing is perceived during the entrance). */
+  private meetPlayer(ctx: SimContext): void {
+    const p = ctx.player?.alive() ? ctx.player : null;
+    this.meter = 1;
+    this.sinceSeen = 0;
+    this.playerId = p ? p.id : null;
+    this.prevPlayer = p ? { ...p.pos } : null;
+    this.playerWasAlive = true; // (a player who died meanwhile is forgotten on the next step, as ever: `playerDown`)
+    if (p && !isPhased(p)) this.know(p.pos, ctx.time);
+  }
+  /** m he can go from `at` along `u` before he is ENTRANCE_CLEAR from the player. */
+  private roomBefore(p: Actor | null, at: Vec3, u: { x: number; z: number }): number {
+    if (!p || Math.abs(p.pos.y - at.y) >= H) return Infinity;
+    const x = p.pos.x - at.x, z = p.pos.z - at.z, along = x * u.x + z * u.z;
+    const half = ENTRANCE_CLEAR ** 2 - (x * x + z * z - along * along);
+    return along <= 0 || half <= 0 ? Infinity : Math.max(0, along - Math.sqrt(half));
+  }
+  /** Set on the ground at `at` (from above it, down onto it). */
+  private setDown(ctx: SimContext, at: Vec3): void {
+    this.pos.x = at.x;
+    this.pos.z = at.z;
+    this.pos.y = Math.min(at.y, ctx.physics.groundHeight(at.x, at.z, at.y + 1.5).y);
+    placeOnGround(ctx.physics, this.pos, R);
+    this.grounded = true;
   }
   // ---- the shared turn (shared/turn.ts); each returns at its first line without one
   /** One warning at a time: may his begin now? The last check before one. */
@@ -2905,6 +3045,7 @@ export class WandererActor implements EnemyActor {
   // ---------------------------------------------------------------- view
   private currentAnim(): AnimState {
     if (this.dead) return this.finishedHold > 0 ? 'finished' : this.assassinated ? 'assassinated' : 'dead';
+    if (this.entrance) return this.entrance.t >= this.entrance.walkDur - 1e-9 ? 'alerted' : Math.hypot(this.vel.x, this.vel.z) > 0.3 ? 'walk' : 'idle';
     const a: WandererAction = this.shielded() ? 'none' : this.action;
     switch (a) {
       case 'drawTell':
@@ -2959,6 +3100,7 @@ export class WandererActor implements EnemyActor {
   }
   view(): CharacterView {
     const tell = this.telling();
+    const e = this.entrance;
     const t01 = this.action !== 'none' && this.actionLen > 0 ? clamp(this.actionT / this.actionLen, 0, 1) : 0;
     const phase = tell ? 'startup' : this.striking() ? 'active' : !this.shielded() && (this.action === 'spent' || this.action === 'cutRecover') ? 'recovery' : null;
     return {
@@ -2970,7 +3112,7 @@ export class WandererActor implements EnemyActor {
       yaw: this.yaw,
       anim: this.anim,
       animTime: this.animTime,
-      animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : this.flourish > 0 && this.action === 'none' ? 1 - this.flourish / AI.alertFlourish : t01,
+      animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : e ? clamp((e.t - e.walkDur) / (e.totalDur - e.walkDur), 0, 1) : this.flourish > 0 && this.action === 'none' ? 1 - this.flourish / AI.alertFlourish : t01,
       comboIndex: 0,
       charge: 0,
       grounded: this.grounded,
