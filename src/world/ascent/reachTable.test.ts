@@ -10,7 +10,7 @@ import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { airReach, airReachPhase, fixtureNever, lipContain, lipReach, lipReachPhase } from '../airReach';
 import { buildAscent } from './build';
-import { airAcross, CLOSURE_OPTS, phaseZ, REACH, reachClosure } from './closure';
+import { airAcross, CLOSURE_OPTS, phaseZ, REACH, realLimit, reachClosure } from './closure';
 import { reachedPins } from './reachPins.testkit';
 import { buildJourney } from './journey';
 import { rig } from '../../mechanics/player/testkit';
@@ -51,15 +51,21 @@ describe('the reach table', () => {
       CLOSURE_OPTS.crouch = wasC;
     }
   });
-  it('WITHOUT Phase the closure reach is exactly the old one (legs 1–3 cannot move): the fixture never exceeds the shared table × the slack', () => {
+  it('WITHOUT Phase the closure reach is the shared table × the slack, or from a run-up the longest hop the real player has made × the slack where that is longer', () => {
+    let longer = 0;
     for (let r10 = -120; r10 <= 45; r10++) {
       const rise = r10 / 10;
       for (const onto of ['solid', 'terrain'] as const)
         for (const run of [0, 0.5, 2, 14]) {
           const ru = run >= REACH.runMin ? 14 : 0;
-          expect(airAcross(run, rise, onto, false)).toBe(airReach(ru, Math.min(rise, REACH.airRise), onto, 'max') * REACH.slack);
+          const table = airReach(ru, Math.min(rise, REACH.airRise), onto, 'max') * REACH.slack;
+          const real = ru ? realLimit(onto === 'terrain' ? rise : Math.min(rise, REACH.airRise), onto, false) : 0;
+          expect(airAcross(run, rise, onto, false)).toBe(Math.max(table, real));
+          if (real > table) longer++;
         }
     }
+    // (the hops do set the limit somewhere: were none longer than the table, the file would do nothing)
+    expect(longer).toBeGreaterThan(100);
   });
   it('WITH Phase the closure reach is at least the shared Phase row and the fixture, × the slack where the shared row governs', () => {
     for (let r10 = -120; r10 <= 40; r10++) {
@@ -71,7 +77,7 @@ describe('the reach table', () => {
         if (onto === 'solid') expect(a).toBeGreaterThanOrEqual(fixtureNever(Math.min(rise, REACH.airRise), true) - 1e-9);
       }
     }
-    expect(airAcross(14, 0, 'solid', true)).toBeCloseTo(34.99 * 1.05, 2);
+    expect(airAcross(14, 0, 'solid', true)).toBeCloseTo(Math.max(34.99 * 1.05, realLimit(0, 'solid', true)), 2);
   });
   it('the containment lip is the shared lip (and with Phase its launch-0 row) or the fixture where larger: + 4.5 m at 20 m, never 7 m', () => {
     for (const d of [0, 2, 5, 10, 15, 20, 25, 30, 35]) {
