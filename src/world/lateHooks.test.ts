@@ -8,6 +8,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { TerrainData } from '../core/contract';
 import { buildJourney } from './ascent/journey';
+import { BANDIT_MOAT_ON } from './banditMoat';
 import { EMPRESS_DEN_ON } from './empressDen';
 import { FALLS_HILL_ON } from './fallsHill';
 import { KING_ROCK_ON } from './kingRock';
@@ -30,6 +31,7 @@ const EDITS: { name: string; on: { on: boolean }; points: number; by: number }[]
   { name: 'the forest loop', on: FOREST_LOOP_ON, points: 500, by: 9 },
   { name: 'the fortress’s ground', on: FORTRESS_GROUND_ON, points: 340, by: 23 },
   { name: 'the rock by the Bandit King’s road', on: KING_ROCK_ON, points: 19, by: 9.4 },
+  { name: 'the moat round the Bandit King’s fort', on: BANDIT_MOAT_ON, points: 236, by: 14.8 },
   { name: 'the clearing for the den', on: EMPRESS_DEN_ON, points: 189, by: 6.2 },
   { name: 'the spawn valley', on: SPAWN_VALLEY_ON, points: 740, by: 46 },
   { name: 'the temple’s summit', on: TEMPLE_SUMMIT_ON, points: 540, by: 58 },

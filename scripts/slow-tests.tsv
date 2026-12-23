@@ -298,7 +298,7 @@ src/world/journey/yardGrove.test.ts	147	src/world/journey/gatekeepers.ts src/wor
 src/world/kingRock.test.ts	180	src/world/ascent/arena1.ts src/world/ascent/build.ts src/world/kingRock.ts src/world/relief.ts	pr	king-north-rock
 src/world/landforms.test.ts	25	src/world/bench.ts src/world/landforms.ts src/world/riverValley.ts src/world/route.ts src/world/validate.ts	nightly
 src/world/lateEdits.test.ts	188	src/world/ascent/roninRoof.ts src/world/empressDen.ts src/world/relief.ts src/world/roninLedge.ts src/world/stretch.ts	nightly
-src/world/lateHooks.test.ts	155	src/world/ascent/build.ts src/world/ascent/journey.ts src/world/empressDen.ts src/world/fallsHill.ts src/world/kingRock.ts src/world/relief.ts src/world/ringGround.ts	pr	ground-edits-run
+src/world/lateHooks.test.ts	155	src/world/ascent/build.ts src/world/ascent/journey.ts src/world/banditMoat.ts src/world/empressDen.ts src/world/fallsHill.ts src/world/kingRock.ts src/world/relief.ts src/world/ringGround.ts	pr	ground-edits-run
 src/world/lineReport.test.ts	47	src/world/relief.draft.ts src/world/relief.ts	nightly
 src/world/northLift.reach.test.ts	106	src/world/airReach.ts src/world/forestGround.ts src/world/northLift.ts src/world/valleyGorge.ts src/world/valleyShelf.ts	pr	north-lift
 src/world/northLift.test.ts	54	src/world/newValley.ts src/world/northLift.ts src/world/valleyShelf.ts	pr	north-lift
