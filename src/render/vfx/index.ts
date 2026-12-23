@@ -437,7 +437,7 @@ export class InkVfx implements VfxSystem {
   /** Edge marks for enemy wind-ups whose source is off screen (see offscreen.ts). */
   readonly offscreen = (() => {
     const o = new OffscreenTells();
-    o.hidden = id => this.portals.multiple(id); o.unseen = id => this.noSign.has(id);
+    o.hidden = id => this.portals.multiple(id); o.unseen = id => this.noSign.has(id); o.sees = (x, y, z) => { const physics = this.physics ?? this.levelPhysics(), to = this.losTo; to.x = x; to.y = y; to.z = z; return !physics || !this.camera || physics.lineOfSight(this.camera.position, to); };
     return o;
   })();
   /** The lights of the battles' wells (wells.ts). */

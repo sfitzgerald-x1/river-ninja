@@ -427,6 +427,24 @@ describe('an archer\'s arrow from outside the picture: its mark stays until it h
     let withArrow = 0; for (let i = 0; i < 20; i++) { expect(s.see()).toBe(1); expect(dir().count).toBe(1); expect(Math.sin(dir().angle)).toBeGreaterThan(0.9); withArrow++; } expect(withArrow).toBe(20);
     s.arrow.stuck = true; for (let i = 0; i < 25; i++) { expect(s.see(), `frame ${i}`).toBe(1); expect(dir().count).toBe(1); expect(dir().alpha).toBe(1); } expect(Math.cos(dir().angle)).toBeLessThan(-0.9);
   });
+  it('in the picture but behind something solid the arrow tells of nothing: the mark hangs at its place until the camera sees it (Sol)', () => {
+    const s = shot(v3(0, 0, -39.5), 0.8), cam = chase(); let wall = true; s.tells.sees = () => !wall; s.loose(); let there = 0; for (let i = 0; i < 40; i++) { expect(s.see(cam), `hidden, frame ${i}`).toBe(1); expect(s.tells.marks[0].over).toBe(true); there++; } expect(there).toBe(40);
+    wall = false; let left = 0; while (s.see(cam) && left < 60) left++; expect(left).toBeLessThan(14); // (a moment, for one that slips in and out of sight)
+    const t = shot(v3(0, 0, -39.5), 0.8); t.loose(); for (let i = 0; i < 40; i++) expect(t.see(cam), `in plain sight, frame ${i}`).toBe(0);
+  });
+  it('a steep one that is level with his chest has not passed him yet: the mark stays until it is past all of him (Sol)', () => {
+    const s = shot(v3(0, 34, 14), 0); s.loose(); for (let i = 0; i < 10; i++) expect(s.see()).toBe(1); const v = s.arrow.vel, k = Math.hypot(v.x, v.y, v.z), along = (d: number) => { s.arrow.pos.x = v.x / k * d; s.arrow.pos.y = 0.85 + v.y / k * d; s.arrow.pos.z = v.z / k * d; s.arrow.pos.x -= v.x / 60; s.arrow.pos.y -= v.y / 60; s.arrow.pos.z -= v.z / 60; return s.see(cam); }, cam = chase(); s.tells.sees = () => false;
+    expect(along(0.2)).toBe(1); expect(along(0.6)).toBe(1); expect(along(1.4)).toBe(0);
+  });
+  it('it hits in the very step it was let go, and no picture ever shows it: no mark is left behind (Sol)', () => {
+    const s = shot(v3(0, 0, 40)); s.loose(); s.gone(); for (let i = 0; i < 20; i++) expect(s.see(), `frame ${i}`).toBe(0);
+  });
+  it('a new draw does not touch the mark of the arrow that still flies: as strong as before, then hers from where her draw has got to (Sol)', () => {
+    const s = shot(v3(0, 0, 40), 0.8); s.loose(); for (let i = 0; i < 30; i++) s.see(); const before = s.tells.marks[0].urgency; expect(s.tells.marks[0].alpha).toBe(1); s.a.telegraph = 'shoot'; s.bus.emit('enemyTelegraph', { enemyId: 5, pos: s.a.pos, kind: 'shoot', duration: 1.4 });
+    for (let i = 0; i < 20; i++) { expect(s.see()).toBe(1); expect(s.tells.marks[0].alpha, `frame ${i}`).toBe(1); expect(s.tells.marks[0].urgency).toBeGreaterThanOrEqual(before); }
+    s.arrow.stuck = true; expect(s.see()).toBe(1); expect(s.tells.marks[0].alpha).toBe(1); expect(s.tells.marks[0].urgency).toBeCloseTo(21 / 60 / 1.4, 1);
+    const t = shot(v3(0, 0, 40), 0.8); t.loose(); for (let i = 0; i < 30; i++) t.see(); t.a.telegraph = 'shoot'; t.bus.emit('enemyTelegraph', { enemyId: 5, pos: t.a.pos, kind: 'shoot', duration: 1.4 }); for (let i = 0; i < 5; i++) t.see(); t.a.telegraph = undefined; for (let i = 0; i < 5; i++) expect(t.see()).toBe(1); t.arrow.stuck = true; for (let i = 0; i < 20; i++) expect(t.see(), 'her draw was broken off meanwhile').toBe(0);
+  });
   it('it points to where the arrow is, however the camera turns in its flight and wherever she has gone', () => {
     const s = shot(v3(0, 0, 40), 0.8); s.loose(); s.a.pos = v3(-30, 0, -20); let seen = 0;
     for (let i = 0; i < 40; i++) { const yaw = i * 0.05, cam = chase(); cam.position.set(6 * Math.sin(yaw), 3, 6 * Math.cos(yaw)); cam.lookAt(0, 1.6, 0); cam.updateMatrixWorld(); if (!s.see(cam)) continue; if (i < 12) continue; const f = cam.getWorldDirection(new T.Vector3()).setY(0).normalize(), side = s.arrow.pos.x * -f.z + s.arrow.pos.z * f.x, ahead = s.arrow.pos.x * f.x + s.arrow.pos.z * f.z, want = Math.atan2(-ahead, side), got = s.tells.marks[0].angle; expect(Math.abs(Math.atan2(Math.sin(got - want), Math.cos(got - want))), `frame ${i}`).toBeLessThan(0.12); seen++; } expect(seen).toBeGreaterThan(15);
