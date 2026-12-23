@@ -2699,7 +2699,7 @@ export class InkVfx implements VfxSystem {
     const snow = this.snowIntensity;
     this.snow?.update(snow, time, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
     this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
-    const he = this.player; if (he) { this.heart.x = he.pos.x; this.heart.y = he.pos.y + 0.72 * he.height; this.heart.z = he.pos.z; } this.wells.update(time, he ? this.heart : undefined);
+    const he = this.player; if (he) { this.heart.x = he.pos.x; this.heart.y = he.pos.y + 0.72 * he.height; this.heart.z = he.pos.z; } this.wells.update(time, he ? this.heart : undefined, this.camera?.position);
     this.wards?.update(time, this.player?.pos ?? null, views);
     if (this.gateDust.active) this.gateDust.step(time, this.rand, this.gatePuff);
     if (this.gateHeal.active) this.gateHeal.step(time, this.rand, this.healPuff);

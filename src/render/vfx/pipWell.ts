@@ -20,6 +20,10 @@ const LEAVES = 190, MOTES = 44, DROPS = 72, TOP = 9.5;
 const pearl = new T.Color('#fff3df'), rose = new T.Color('#e8687a'), deep = new T.Color('#a83248');
 /** On snow and in its mist pearl is lost: the light there is rosier, and stronger. */
 const blush = new T.Color('#ffc4bd'), berry = new T.Color('#d23f5c'), SNOWY = 1.45;
+/** Among maples its rose and pearl are lost before pale rock from across the clearing: from `FAR[0]` m on the light there turns deeper (a plum edge,
+ *  a warm core, colour down to its foot) and stronger, all the way at `FAR[1]` m. Nearer than that it is as it is. */
+const FAR: [number, number] = [16, 28], plum = new T.Color('#8f1638'), warm = new T.Color('#f07a5c'), LIFT = 0.9, WIDER = 2.6, TALLER = 2;
+export const afar = (m: number) => soft((m - FAR[0]) / (FAR[1] - FAR[0]));
 const FALLS: Record<Fall, [T.Color, T.Color, T.Color, number, number]> = { // (two colours, its rim, its size, its shape)
   petal: [new T.Color('#f7c3cc'), new T.Color('#ee94a6'), new T.Color('#7c2f42'), 0.27, 0],
   maple: [new T.Color('#c92f1b'), new T.Color('#e39a26'), new T.Color('#3a0f0a'), 0.36, 1],
@@ -86,13 +90,13 @@ const soft = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * 
 
 export class PipWellLight {
   readonly root = new T.Group(); private gain = 1;
-  private readonly u = { time: { value: 0 }, glow: { value: 0 }, pearl: { value: pearl }, rose: { value: rose }, deep: { value: deep } };
+  private readonly u = { time: { value: 0 }, glow: { value: 0 }, pearl: { value: pearl.clone() }, rose: { value: rose.clone() }, deep: { value: deep } }; private readonly span = new T.Vector2(8.4, 11); private lifts = false;
   private readonly leaf = { gather: { value: 0 }, letgo: { value: 0 }, big: { value: 0.15 }, one: { value: new T.Color() }, two: { value: new T.Color() }, rim: { value: new T.Color() }, shape: { value: 0 } };
   private readonly rising = { drink: { value: -1 }, to: { value: new T.Vector3() } }; private readonly running = { drink: { value: 0 }, to: { value: new T.Vector3() } };
   private readonly drops: T.Mesh; private readonly light: T.Mesh[];
   /** Made at once and hidden, so that its shaders compile while the level loads, not at the end of the fight. */
   constructor(scene: T.Scene, fall: Fall) {
-    if (fall === 'snow') { this.u.pearl.value = blush; this.u.rose.value = berry; this.gain = SNOWY; }
+    if (fall === 'snow') { this.u.pearl.value = blush; this.u.rose.value = berry; this.gain = SNOWY; } this.lifts = fall === 'maple';
     const make = (g: T.BufferGeometry, vertexShader: string, fragmentShader: string, more: Record<string, T.IUniform> = {}, order = 6) => {
       const m = new T.Mesh(g, new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false, vertexShader, fragmentShader, uniforms: { ...this.u, ...more } })); m.renderOrder = order; this.root.add(m); return m;
     };
@@ -101,7 +105,7 @@ export class PipWellLight {
     const within = (m: T.Mesh, y: number, r: number) => { m.geometry.boundingSphere = new T.Sphere(new T.Vector3(0, y, 0), r); return m; };
     const many = (n: number, salt: number) => { const g = new T.InstancedBufferGeometry(), q = new T.PlaneGeometry(1, 1); g.index = q.index; g.setAttribute('position', q.getAttribute('position')); g.instanceCount = n;
       const s = new Float32Array(4 * n); for (let i = 0; i < s.length; i++) { const x = Math.sin((i + 1) * 12.9898 + salt) * 43758.5453; s[i] = x - Math.floor(x); } g.setAttribute('seed', new T.InstancedBufferAttribute(s, 4)); return g; };
-    const bottom = WELL.water + 0.02, halo = make(new T.PlaneGeometry(1, 1), HALO_V, HALO, { size: { value: new T.Vector2(8.4, 11) } }, 5); halo.position.y = 3.2; within(halo, 0, Math.hypot(8.4, 11) / 2);
+    const bottom = WELL.water + 0.02, halo = make(new T.PlaneGeometry(1, 1), HALO_V, HALO, { size: { value: this.span } }, 5); halo.position.y = 3.2; within(halo, 0, Math.hypot(8.4 + WIDER, 11 + TALLER) / 2); // (as large as it ever gets, from afar)
     const shaft = make(new T.CylinderGeometry(1.5, WELL.inner * 0.94, TOP - bottom, 40, 1, true), SHAFT_V, SHAFT); shaft.position.y = (TOP + bottom) / 2;
     const pool = make(new T.CircleGeometry(WELL.inner - 0.015, 40).rotateX(-Math.PI / 2), PLAIN_V, POOL); pool.position.y = bottom;
     within(make(many(LEAVES, 1.7), LEAF_V, LEAF, this.leaf, 7), 3.4, 9.4); this.light = [halo, shaft, pool, within(make(many(MOTES, 5.1), BEAD_V, BEAD, this.rising, 7), 3.4, 3.3)];
@@ -109,13 +113,14 @@ export class PipWellLight {
     const [one, two, rim, big, shape] = FALLS[fall]; this.leaf.one.value.copy(one); this.leaf.two.value.copy(two); this.leaf.rim.value.copy(rim); this.leaf.big.value = big; this.leaf.shape.value = shape;
     this.root.name = 'Pip well light'; this.root.visible = false; scene.add(this.root);
   }
-  /** One rendered frame. `chest`: where the light runs as he drinks (world). */
-  update(well: PipWell | undefined, time: number, chest?: Vec3) {
+  /** One rendered frame. `chest`: where the light runs as he drinks (world). `eye`: the camera. */
+  update(well: PipWell | undefined, time: number, chest?: Vec3, eye?: Vec3) {
     const lit = well?.litAt === undefined ? -1 : time - well.litAt, drunk = well?.drunkAt === undefined ? -1 : time - well.drunkAt;
     this.root.visible = lit >= 0 && drunk < SCATTER; if (!well || !this.root.visible) return;
     // It comes up with one swell over its lasting strength: that is what turns his head.
     const swell = 0.35 * Math.exp(-(((lit - RISE) / 0.55) ** 2)), out = drunk < 0 ? 1 : 1 - soft(drunk / (DRINK * 0.8)); this.root.position.set(well.pos.x, well.pos.y, well.pos.z);
-    this.u.time.value = time; this.u.glow.value = (soft(lit / RISE) + swell) * out * this.gain; for (const m of this.light) m.visible = out > 0;
+    const k = this.lifts && eye ? afar(Math.hypot(eye.x - well.pos.x, eye.y - well.pos.y, eye.z - well.pos.z)) : 0; if (this.lifts) { this.u.rose.value.copy(rose).lerp(plum, 0.9 * k); this.u.pearl.value.copy(pearl).lerp(warm, 0.7 * k); this.span.set(8.4 + WIDER * k, 11 + TALLER * k); }
+    this.u.time.value = time; this.u.glow.value = (soft(lit / RISE) + swell) * out * this.gain * (1 + LIFT * k); for (const m of this.light) m.visible = out > 0;
     this.leaf.gather.value = Math.min(1, lit / GATHER); this.leaf.letgo.value = drunk < 0 ? 0 : Math.min(1, drunk / SCATTER);
     this.drops.visible = drunk >= 0 && drunk < DRINK; this.running.drink.value = Math.max(0, drunk); if (chest) this.running.to.value.set(chest.x - well.pos.x, chest.y - well.pos.y, chest.z - well.pos.z);
     if (this.drops.visible) { const to = this.running.to.value, b = this.drops.geometry.boundingSphere!; b.center.set(to.x / 2, (to.y + WELL.water) / 2, to.z / 2); b.radius = Math.hypot(to.x, to.y - WELL.water, to.z) / 2 + 2.2; } // (from the water to him, wherever he is, and its bow over both)
