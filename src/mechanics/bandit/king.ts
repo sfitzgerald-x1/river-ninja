@@ -41,9 +41,6 @@ import { fireField } from '../shared/fire';
 import { addActor, searchSpot, admitId, clearContact, duplicateFound, eligibleOwner, GONE_BOX, KING_OF_SQUAD, purgeClaims, purgeEchoesOf, purgeStale, releaseId, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear, waterAtNear } from './common';
 
 const K = BANDIT_KING;
-/** PROOF ONLY: his step-in in the water and the closer walk, off = as before; and when one of them was used. */
-export const KING_FOOTING = { on: true, caught: [] as string[] };
-const used = (what: string, t: number): void => void (KING_FOOTING.caught.length < 3 && KING_FOOTING.caught.push(`${what} at ${t.toFixed(1)} s`));
 export const KING_R = K.radius;
 export const KING_H = K.height;
 const CHEST = 1.6;
@@ -213,6 +210,8 @@ export const KING_AI = {
  * limited tracking, the centre hold): the "old" side of the bench's same-run old / new comparison. Not a tunable; the
  * game never sets it.
  */
+/** PROOF ONLY: his way down to a player below him where he has no spot to throw from, off = as before; and when it was used. */
+export const KING_FOOTING = { on: true, caught: [] as string[] };
 export const KING_TEST = { legacyCamp: false };
 /** m round the last known position he and his henchmen search while the player is lost (Phased / invisible). */
 const SEARCH_RADIUS = 6;
@@ -1215,7 +1214,11 @@ export class BanditKing implements BossActor {
     if (-dy > K.walkMaxDrop) {
       if (this.perceived && this.decideIn <= 0 && this.grounded && d >= KING_AI.leapDownMin && this.leapLanding(ctx, at, true) && this.startAttack(ctx, 'chop', at)) return;
       if (this.decideIn <= 0 && this.grounded && this.perchAttack(ctx, at, d)) return;
-      this.repositionForThrow(ctx, at, d);
+      if (this.repositionForThrow(ctx, at, d) || !KING_FOOTING.on || this.campTarget || KING_TEST.legacyCamp) return;
+      // OPEN CAMP: nowhere on his own floor to throw from, or a spot he does not get to (the fort's wall between them): he comes down to the player by the planner's route, as he comes up to a perched one
+      const down = this.planWaypoint(ctx, at);
+      if (down && KING_FOOTING.caught.length < 3) KING_FOOTING.caught.push(`${ctx.time.toFixed(1)} s (${this.pos.x.toFixed(1)}, ${this.pos.z.toFixed(1)})`);
+      if (down) this.walkOpen(ctx, down, 0.5, this.pursuitSpeed(d));
       return;
     }
     // a DETOUR has priority over a strike with no clear lane to the player (the reviewer's west-wall loop: a charge into
@@ -1241,9 +1244,7 @@ export class BanditKing implements BossActor {
     } else this.flurryBlocked = false;
     if (detour && this.campDetour(ctx, at, d)) return;
     // OPEN CAMP: the flurry's step-in falls short from here and there is no better place beside the player (a bank, the bed of a stream): he walks closer than he would
-    const closer = KING_FOOTING.on && this.flurryBlocked && !this.flankGoal && !this.campTarget;
-    if (closer) used('CLOSER', ctx.time);
-    const near = closer ? KING_AI.flurryContact + 0.1 : KING_AI.stopDistance;
+    const near = this.flurryBlocked && !this.flankGoal && !this.campTarget ? KING_AI.flurryContact + 0.1 : KING_AI.stopDistance;
     if (d > near) this.walkTo(ctx, at, near, this.pursuitSpeed(d));
   }
 
@@ -1893,8 +1894,11 @@ export class BanditKing implements BossActor {
     const below = at.y < this.pos.y - KING_AI.perchDy;
     return [below ? KING_AI.belowThrowMin : KING_AI.perchBand[0] - 1, KING_AI.perchBand[1]];
   }
-  /** Walk to a point inside the throw band with a clear cleaver lane to the perched target (kept ≈ 1 s). */
-  private repositionForThrow(ctx: SimContext, at: Vec3, d: number): void {
+  /** Where he stood when he last got on toward a throwing spot, and when; until when he gives such spots up. */
+  private spotFrom: { at: Vec3; t: number; seen: number } | null = null;
+  private spotGivenUp = -Infinity;
+  /** Walk to a point inside the throw band with a clear cleaver lane to the perched target (kept ≈ 1 s). False: there is none. */
+  private repositionForThrow(ctx: SimContext, at: Vec3, d: number): boolean {
     this.wantYaw = yawToward(this.pos, at);
     const chest = this.targetChest(ctx, at);
     const [lo, hi] = this.throwBand(at);
@@ -1903,28 +1907,43 @@ export class BanditKing implements BossActor {
       const dd = distXZ(p, at);
       return dd >= lo && dd <= hi && ctx.physics.lineOfSight(this.releaseOrigin(p, at), chest);
     };
-    if (this.perchLeapOwed && ctx.time < this.throwReadyAt + 1.5) {
+    const givenUp = !this.campTarget && ctx.time < this.spotGivenUp;
+    if (!givenUp && this.perchLeapOwed && ctx.time < this.throwReadyAt + 1.5) {
       // a leap is owed: get within leaping reach of a landing on the perch (from a spot that also has a cleaver lane
       // when one exists); if no such spot can be found he keeps throwing from where he is
-      if (this.perceived && this.leapLanding(ctx, at, true)) return; // in reach: the next decision leaps
+      if (this.perceived && this.leapLanding(ctx, at, true)) return true; // in reach: the next decision leaps
       if (!this.perchSpot || ctx.time >= this.perchSpotUntil) {
         this.perchSpot = this.findSpot(ctx, at, [6, 8, 9.5], (q) => !!this.leapLanding(ctx, at, true, q));
         this.perchSpotUntil = ctx.time + 1;
       }
       if (this.perchSpot) {
         this.walkTo(ctx, this.perchSpot, 0.5);
-        return;
+        return true;
       }
     }
     if (good(this.pos)) {
       this.perchSpot = null;
-      return; // in place: wait for the throw
+      return true; // in place: wait for the throw
     }
+    if (givenUp) return false;
     if (!this.perchSpot || ctx.time >= this.perchSpotUntil) {
       this.perchSpot = this.findSpot(ctx, at, lo < 4 ? [2, 3, 4.5, 6, 8] : [7, 9, 11, 5.5], good);
       this.perchSpotUntil = ctx.time + 1;
     }
-    if (this.perchSpot) this.walkTo(ctx, this.perchSpot, 0.5);
+    if (!this.perchSpot) return false;
+    // OPEN CAMP: a spot behind the wall, too near for the planner: not half a metre in a second of walking to it, and he gives such spots up for a while
+    const w = this.spotFrom;
+    if (!w || ctx.time - w.seen > 2.5 * ctx.dt || distXZ(w.at, this.pos) >= 0.5) this.spotFrom = { at: { ...this.pos }, t: ctx.time, seen: ctx.time };
+    else {
+      w.seen = ctx.time;
+      if (KING_FOOTING.on && !this.campTarget && ctx.time - w.t >= 1) {
+        this.spotFrom = this.perchSpot = null;
+        this.spotGivenUp = ctx.time + KING_AI.stallTime;
+        return false;
+      }
+    }
+    this.walkTo(ctx, this.perchSpot, 0.5);
+    return true;
   }
   /** The nearest standable spot on his own floor at one of `radii` round `at` that passes `ok` (tested nearest first). */
   private findSpot(ctx: SimContext, at: Vec3, radii: number[], ok: (q: Vec3) => boolean): Vec3 | null {
@@ -2227,8 +2246,7 @@ export class BanditKing implements BossActor {
       const nx = at.x + f.x * s;
       const nz = at.z + f.z * s;
       // OPEN CAMP (ruling 3): water ahead ends the move — a charge meeting water ends in its ordinary recovery
-      if (open && this.waterDepth(ctx, nx, nz, at.y) > (KING_FOOTING.on ? wade : KING_AI.waterStop)) return { dist, why: 'stop', y: at.y };
-      if (open && KING_FOOTING.on && wade > KING_AI.waterStop && this.waterDepth(ctx, nx, nz, at.y) > KING_AI.waterStop) used('STEP IN THE WATER', ctx.time);
+      if (open && this.waterDepth(ctx, nx, nz, at.y) > wade) return { dist, why: 'stop', y: at.y };
       // OPEN CAMP (ruling 3): a STEEP terrain face (≥ 45° just ahead of his leading edge) at least pursuit.wallFace tall is
       // a wall — he never runs up it
       if (open && this.steepAhead(ctx, at, f) && this.terrainFace(ctx, at, f) >= K.pursuit.wallFace) {

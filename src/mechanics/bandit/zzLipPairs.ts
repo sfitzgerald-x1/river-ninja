@@ -1,5 +1,5 @@
 // @ts-nocheck
-// PROOF ONLY, never to be merged: the Bandit King's fights before and with his step-in in the water and the closer walk, in one version, compared step by step.
+// PROOF ONLY, never to be merged: the Bandit King's fights before and with his way down to a player below him (the wall in the way of every throw), in one version, compared step by step.
 //   [pair] FIGHT    identical, or the first step that differs, both results, when one of the two was used
 //   [pair] SUM      the lead's bar (1d6b812c): identical
 import { GateController } from '../../core/gates';
@@ -30,6 +30,6 @@ export function pairs(name, camp, kinds, leaves = false) {
     say(`FIGHT ${name}/${kind}/${s} DIFFERS from step ${k} (${(k / 60).toFixed(2)} s): actor ${who}, ${['id', 'x', 'y', 'z', 'yaw', 'health'][j % 6]}, today ${at(A, who)}, with it ${at(B, who)}; first actor (the player) at ${at(A, A[0])} | today ${a.line} | with it ${b.line} | without: ${a.caught.slice(0, 4).join(', ') || '-'}; with the two rules: ${b.caught.slice(0, 6).join(', ') || '-'}`); sum.other.push(`${kind}/${s}`);
   }
   say(`BAR ${name}: won ${sum.won.join(' -> ')} of ${sum.n}: ${(100 * (sum.won[1] - sum.won[0]) / sum.n).toFixed(1)} points (within 5: ${Math.abs(sum.won[1] - sum.won[0]) / sum.n <= 0.05 ? 'ok' : 'OVER'}); differing: ${sum.other.length}`);
-  say(`SUM ${name}: identical ${sum.same} of ${sum.n}; won ${sum.won.join(' -> ')}, hearts lost ${sum.lost.join(' -> ')}, stuns ${sum.stuns.join(' -> ')}; differing: ${sum.diff.join(' ') || 'none'}; the two rules were used in ${sum.used} fights`);
+  say(`SUM ${name}: identical ${sum.same} of ${sum.n}; won ${sum.won.join(' -> ')}, hearts lost ${sum.lost.join(' -> ')}, stuns ${sum.stuns.join(' -> ')}; differing: ${sum.diff.join(' ') || 'none'}; the way down was used in ${sum.used} fights`);
   return sum;
 }
