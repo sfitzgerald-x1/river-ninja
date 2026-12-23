@@ -125,6 +125,12 @@ describe("the den's clearing", () => {
     expect((RELIEF_OF.get(off)!.declared ?? []).includes(EMPRESS_DEN_FACES), 'declared with the clearing off').toBe(false);
     expect(newExempt, 'new blades under ribExempt').toEqual([]);
     expect(thinFins, 'thin fins (not solid 90-degree corners)').toEqual([]);
+    // control (Sol's review of 7fccd8cc): a real rib inside the clearing's rectangle (e.g. (48, 224)) is NOT exempted and must be caught
+    const hRib = [...on.terrain.heights];
+    const ribIdx = Math.round((224 - t.originZ) / t.cellSize) * t.cols + Math.round((48 - t.originX) / t.cellSize);
+    hRib[ribIdx] += 10;
+    const caught = terrainRibs({ ...on, terrain: { ...on.terrain, heights: hRib } }, reliefFeatures(RELIEF_OF.get(on)!).ribExempt);
+    expect(caught.some((q) => q.x === 48 && q.z === 224), 'a real rib at (48, 224) inside the clearing rectangle must be caught').toBe(true);
     // THE EMPRESS's WOODS lay their thickets one by one, each by those before it: with the clearing on, those that keep off it are the same; and with it
     // off again, all of them are as if it had never been built (its record belongs to the last level built)
     const again = build(seed, false);

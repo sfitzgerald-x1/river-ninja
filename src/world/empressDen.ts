@@ -10,8 +10,25 @@ import type { LevelBuilder } from './builder';
 export const EMPRESS_DEN_ON = { on: false };
 export const EMPRESS_DEN = { x: 62, z: 248, y: 29.9, r: 15, flat: 18, out: 21.5, low: 5, bank: 48, north: 262, foot: 256 } as const;
 /** Its rock, declared to the ground's validators (`ReliefInfo.declared`), a cell round every vertex it may move: the cliff beside the floor is steeper than
- *  70 degrees on purpose, and its convex 90-degree corners are solid cliff quadrants (not thin fins). */
+ *  70 degrees on purpose. */
 export const EMPRESS_DEN_FACES = { kind: 'cliff' as const, name: "the clearing for the den beside the Dragon Empress's castle", rect: { x0: 48, x1: 86, z0: 224, z1: 272 } };
+
+/** Exact (x, z) vertices of solid 90-degree cliff corners created by the clearing: flagged only on the diagonal by `terrainRibs`, not thin fins. */
+export function empressDenCorners(H: Heights, g: Grid, before: ArrayLike<number>): { kind: 'cliff'; name: string; rect: { x0: number; x1: number; z0: number; z1: number } }[] {
+  const { x0, x1, z0, z1 } = EMPRESS_DEN_FACES.rect, cs = g.cellSize, C = g.cols, lim = Math.tan(Math.PI / 3) * cs;
+  const axes = [[1, 1], [C, 1], [C + 1, Math.SQRT2], [C - 1, Math.SQRT2]] as const;
+  const isRib = (h: ArrayLike<number>, i: number) => axes.some(([s, w]) => Math.min(h[i] - h[i - s], h[i] - h[i + s]) > lim * w);
+  const out: { kind: 'cliff'; name: string; rect: { x0: number; x1: number; z0: number; z1: number } }[] = [];
+  for (let z = z0; z <= z1; z += cs)
+    for (let x = x0; x <= x1; x += cs) {
+      const i = Math.round((z - g.originZ) / cs) * C + Math.round((x - g.originX) / cs);
+      if (!isRib(H, i) || isRib(before, i)) continue;
+      const y = H[i];
+      const solid = [[1, C], [1, -C], [-1, C], [-1, -C]].some(([dx, dz]) => H[i + dx] > y - 3 && H[i + dz] > y - 3 && H[i + dx + dz] > y - 3);
+      if (solid) out.push({ kind: 'cliff', name: 'the clearing for the den: solid cliff corner', rect: { x0: x, x1: x, z0: z, z1: z } });
+    }
+  return out;
+}
 
 type Grid = { originX: number; originZ: number; cellSize: number; cols: number; rows: number };
 type Heights = { [i: number]: number; length: number };
@@ -56,10 +73,10 @@ export function shapeEmpressDen(H: Heights, g: Grid): Uint8Array {
 type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before: ArrayLike<number>) => { decor: number; solids: { id: number }[]; structures: number[] };
 /** The last build's edit: for the tests; and for the Empress's woods, which decide by the place as it was, `moved` (each vertex the edit changed, its
  *  height before and after; journey/empressWoods.ts checks that they match the ground it is given) and `gone` (the trunks and rocks it took away). */
-export const EMPRESS_DEN_LAST: { cells: number; cleared: ReturnType<ClearEdited> | null; moved: { i: number; was: number; now: number }[]; gone: { box: Box3 }[] } = { cells: 0, cleared: null, moved: [], gone: [] };
+export const EMPRESS_DEN_LAST: { cells: number; cleared: ReturnType<ClearEdited> | null; moved: { i: number; was: number; now: number }[]; gone: { box: Box3 }[]; corners: ReturnType<typeof empressDenCorners> } = { cells: 0, cleared: null, moved: [], gone: [], corners: [] };
 
 export function applyEmpressDen(b: LevelBuilder, journey: boolean, clear: ClearEdited): number {
-  Object.assign(EMPRESS_DEN_LAST, { cells: 0, cleared: null, moved: [], gone: [] });
+  Object.assign(EMPRESS_DEN_LAST, { cells: 0, cleared: null, moved: [], gone: [], corners: [] });
   if (!EMPRESS_DEN_ON.on || !journey) return 0;
   const before = Float64Array.from(b.terrain.heights);
   const changed = shapeEmpressDen(b.terrain.heights, b.terrain);
@@ -68,5 +85,6 @@ export function applyEmpressDen(b: LevelBuilder, journey: boolean, clear: ClearE
   const boxes = new Map(b.solids.map((s) => [s.id, structuredClone(s.box)]));
   EMPRESS_DEN_LAST.cleared = clear(b, changed, before);
   EMPRESS_DEN_LAST.gone = EMPRESS_DEN_LAST.cleared.solids.map((s) => ({ box: boxes.get(s.id)! }));
+  EMPRESS_DEN_LAST.corners = empressDenCorners(b.terrain.heights, b.terrain, before);
   return EMPRESS_DEN_LAST.cells;
 }
