@@ -38,7 +38,10 @@ for (const seed of [1, 8])
       let calls = 0;
       sim.events.on('gateAlarm', () => void calls++);
       const step = (i: InputState) => { i.cameraYaw = l.spawns.playerYaw; sim.step(i, FIXED_DT); };
-      return { sim, player, reds, step, calls: () => calls };
+      /** which way he goes from here on; and set down at (x, z), as after a way round that takes him out of their sight */
+      const turn = (north: boolean) => { l.spawns.playerYaw = north ? 0 : Math.PI; };
+      const put = (px: number, pz: number) => player.respawn({ x: px, y: sim.physics.groundHeight(px, pz, 24).y, z: pz }, sim.context(emptyInput(), FIXED_DT));
+      return { sim, player, reds, step, turn, put, calls: () => calls };
     }
     /** through the gate, 2.5 m past it (or 25 s); was he in the box, was he ever in the air there */
     function through(w: ReturnType<typeof world>, keys: Parameters<typeof scriptedInput>[0], up: boolean) {
@@ -134,4 +137,58 @@ for (const seed of [1, 8])
         const text = (a: number[][]) => a.map((c) => `${Math.min(...c).toFixed(1)} to ${Math.max(...c).toFixed(1)}`).join(' and ');
         console.log(`ALARM seed ${seed}: at a ${pace}: called 20 of 20; on him, who waits past the gate, after ${text(came)} s; at the head of the stairs, when he is gone, after ${text(near)} s`);
       }, T);
+
+    // (the user: "as soon as you enter ... unless you are in stealth": on every visit, the captain 2026-12-23. What is counted is the gate's own call,
+    //  `gateAlarm`: a red on his way home may notice him with his own eyes)
+    it('he gets away, both go home, and he comes in at a run again: both are called again; and what he does with both already after him uses nothing up', () => {
+      const homes: number[] = [];
+      const home = (w: ReturnType<typeof world>, what: string) => {
+        const posts = w.reds.map((n) => L.spawns.enemies.find((e) => e.id === n.id)!.pos);
+        const t = w.sim.time;
+        // (far down the road: nobody sees or hears him)
+        for (let i = 0; i < 180 / FIXED_DT; i++) {
+          w.step(emptyInput());
+          Object.assign(w.player.pos, { x: 42, y: 40, z: -230 });
+          if (w.reds.every((n, j) => n.awareness() === 'unaware' && far(n.pos, posts[j].x, posts[j].z) < 1.5)) break;
+        }
+        expect(w.reds.map((n, j) => [n.awareness(), far(n.pos, posts[j].x, posts[j].z) < 1.5]), what).toEqual([['unaware', true], ['unaware', true]]);
+        homes.push(w.sim.time - t);
+        for (let i = 0; i < 3 / FIXED_DT; i++) { w.step(emptyInput()); Object.assign(w.player.pos, { x: 42, y: 40, z: -230 }); }
+      };
+      const inAgain = (w: ReturnType<typeof world>, x: number) => {
+        w.turn(true);
+        w.put(x, Z0 - 2.5);
+        for (let i = 0; i < 6; i++) w.step(emptyInput());
+        const r = through(w, ['forward'], true);
+        expect([r.inside > 0, r.past]).toEqual([true, true]);
+      };
+      for (let k = 0; k < 5; k++) {
+        const x = GX - 1.6 + k * 0.8;
+        // in at a run, away, in again, twice
+        const w = world(x, Z0 - 2.5, true);
+        w.player.health.max = w.player.health.hp = 99;
+        inAgain(w, x);
+        expect(w.calls(), `visit 1, run ${k}`).toBe(1);
+        for (const visit of [2, 3]) {
+          home(w, `after visit ${visit - 1}, run ${k}`);
+          inAgain(w, x);
+          expect(w.calls(), `visit ${visit}, run ${k}`).toBe(visit);
+          expect(w.reds.map((n) => n.awareness()), `visit ${visit}, run ${k}`).toEqual(['alert', 'alert']);
+        }
+        // both after him, he runs out down the stairs with them in sight: no call, and the next visit still has its own
+        const v = world(x, Z1 + 3, false);
+        v.player.health.max = v.player.health.hp = 99;
+        for (let i = 0; i < 6; i++) v.step(emptyInput());
+        for (const n of v.reds) n.notice(v.sim.context(emptyInput(), FIXED_DT), { ...v.player.pos }, 'group');
+        for (let i = 0; i < 10 / FIXED_DT && Math.min(...v.reds.map((n) => far(n.pos, v.player.pos.x, v.player.pos.z))) > 6; i++) v.step(emptyInput());
+        expect(v.reds.map((n) => n.awareness()), `both are after him, run ${k}`).toEqual(['alert', 'alert']);
+        const out = through(v, ['forward'], false);
+        expect([out.inside > 0, out.past], `he ran out through the gate, run ${k}`).toEqual([true, true]);
+        expect(v.calls(), `out with both behind him, run ${k}`).toBe(0);
+        home(v, `after the way out, run ${k}`);
+        inAgain(v, x);
+        expect(v.calls(), `in again, run ${k}`).toBe(1);
+      }
+      console.log(`ALARM seed ${seed}: called on visits 1, 2 and 3 in 5 of 5; out with both after him no call in 5 of 5, and called on the next visit; both home and calm after ${Math.min(...homes).toFixed(0)} to ${Math.max(...homes).toFixed(0)} s`);
+    }, T);
   });
