@@ -26,7 +26,7 @@ import { worldRewind } from './palace/rewind.testkit';
 import { SUMMER_KEEPERS as K, TOWN_FIGHTS } from './summerFights';
 import { TOWN_ROAD } from './summerRoad';
 import { SUMMER_TOWN } from './summerTown';
-import { SUMMER_WOOD, summerSwitches } from './summerWood';
+import { LEFT_PATH, SUMMER_WOOD, summerSwitches } from './summerWood';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type XZ = readonly [number, number];
@@ -315,44 +315,83 @@ describe('the lieutenant over the river (printed only)', () => {
     expect(wide, 'places from which no star came near him').toEqual([]);
   }, T);
 
-  it('THE RUNNER: from his camp across the river toward the knight', async () => {
-    for (const sprint of [false, true]) {
-      let [close, there] = [0, 0];
-      const nearest: number[] = [];
-      for (let seed = 1; seed <= N; seed++) {
-        const rng = new Rng(0x7a05 + seed * 131);
-        const start = onGround(PLAIN, -36.8 + rng.range(-0.8, 0.8), 53.1 + rng.range(-0.5, 0.5));
-        const w = world(PLAIN, (e) => e.id === L || MEN.includes(e.id), start, Math.PI / 2, 99);
-        w.step(emptyInput());
-        for (const id of [L, ...MEN]) w.wake(id);
-        let best = Infinity;
-        // (how far ahead of him the runner is on the way: at the river's near bank, on the far one, where the paths fork and at the knight)
-        const at: string[] = [];
-        const [wet, dry]: number[][] = [[], []];
-        let was = { x: w.by(L).pos.x, z: w.by(L).pos.z };
-        const marks = [[-31, 'near bank'], [-18, 'x -18'], [-4, 'far bank'], [5, 'fork'], [15, 'knight']] as const;
-        const look = () => {
-          best = Math.min(best, far(w.by(L).pos, xz(K.knight.at)));
-          // (and how fast he is in the river, and on the ground, while he is after him)
-          const p = w.by(L).pos;
-          const v = far(p, was) / FIXED_DT;
-          if (v > 2 && v < 20) (w.sim.physics.waterAt(p.x, p.z) ? wet : dry).push(v);
-          was = { x: p.x, z: p.z };
-          const m = marks[at.length];
-          if (m && w.player.pos.x >= m[0]) at.push(`${m[1]} ${w.sim.time.toFixed(1)} s ${far(w.by(L).pos, w.player.pos).toFixed(1)} m ahead, he ${far(w.by(L).pos, w.spawns.find((e) => e.id === L)!.pos).toFixed(0)} m from his post`);
-        };
-        const z = rng.range(50, 58);
-        const r = run(w, [[-18, z], [-4, z], [5, 59], [16, 63]], sprint, 60, look);
-        if (r.there) there++;
-        wait(w, 15, look); // (he stands by the knight's post: does the lieutenant come?)
-        nearest.push(best);
-        if (seed <= 2) console.log(`KEPT the runner at a ${sprint ? 'sprint' : 'run'} #${seed}: ${at.join('; ')}; the lieutenant ${med(dry).toFixed(1)} m/s on the ground, ${med(wet).toFixed(1)} in the river (${wet.length} steps)`);
-        if (best <= 20) close++;
-        await breathe();
+  // THE RUNNER: straight across the river, the hard case (about 30 of its 55 m lie in slow growth, which holds him as it holds them), and by the road and the
+  // stepping stones, the way a player takes. `letGo` in the config is judged; the other values are printed beside it
+  for (const way of ['straight', 'over the stones'] as const) it(`THE RUNNER from his camp toward the knight, ${way}: the lieutenant goes home`, async () => {
+    const PATH = LEFT_PATH as readonly XZ[];
+    const last = PATH[PATH.length - 1];
+    const a = TOWN_ROAD.findIndex(([, z]) => z > 56);
+    const b = TOWN_ROAD.reduce((m, q, k) => (far(xz(q as XZ), xz(last)) < far(xz(TOWN_ROAD[m] as XZ), xz(last)) ? k : m), 0);
+    const fork = PATH.reduce((m, q, k) => (far(xz(q), { x: 5, z: 59 }) < far(xz(PATH[m]), { x: 5, z: 59 }) ? k : m), 0);
+    const round: XZ[] = [...(TOWN_ROAD.slice(a, b + 1) as readonly XZ[]), ...PATH.slice(fork).reverse()].filter((_, k) => k % 2 === 0);
+    const sweep = [K.lieutenant.letGo, ...[25, 30, 35].map((post) => ({ post, gap: 8 }))];
+    const bad: string[] = [];
+    for (const letGo of sweep) {
+      const l = structuredClone(PLAIN);
+      for (const e of l.spawns.enemies) if (e.id === L || MEN.includes(e.id)) e.letGo = { ...letGo };
+      for (const sprint of [false, true]) {
+        let [close, there] = [0, 0];
+        const [nearest, turned, home, gaps]: number[][] = [[], [], [], []];
+        const stray: string[] = [];
+        for (let seed = 1; seed <= (letGo === K.lieutenant.letGo ? N : 2); seed++) {
+          const rng = new Rng(0x7a05 + seed * 131);
+          const start = way === 'straight' ? onGround(l, -36.8 + rng.range(-0.8, 0.8), 53.1 + rng.range(-0.5, 0.5)) : onGround(l, TOWN_ROAD[a][0], TOWN_ROAD[a][1]);
+          const w = world(l, (e) => e.id === L || MEN.includes(e.id), start, Math.PI / 2, 99);
+          w.step(emptyInput());
+          for (const id of [L, ...MEN]) w.wake(id);
+          const post = w.spawns.find((e) => e.id === L)!.pos;
+          let [best, most, back] = [Infinity, 0, -1];
+          let passed = false;
+          const look = () => {
+            const p = w.by(L).pos;
+            best = Math.min(best, far(p, xz(K.knight.at)));
+            most = Math.max(most, far(p, post));
+            if (back < 0 && most > 8 && far(p, post) < 2) back = w.sim.time;
+            if (!passed && way === 'straight' && w.player.pos.x > -4) { passed = true; gaps.push(far(p, w.player.pos)); }
+          };
+          const z = rng.range(50, 58);
+          const pts: XZ[] = way === 'straight' ? [[-18, z], [-4, z], [5, 59], [16, 63]] : [...round, [5, 59], [16, 63]];
+          if (run(w, pts, sprint, 90, look).there) there++;
+          if (way === 'straight') gaps.push(far(w.by(L).pos, w.player.pos));
+          wait(w, 20, look); // (he stands by the knight's post: does the lieutenant come?)
+          nearest.push(best); turned.push(most); if (back >= 0) home.push(back);
+          // (all three at home again, calm and whole, a minute later at the latest)
+          wait(w, 60, () => [L, ...MEN].every((id) => far(w.by(id).pos, w.spawns.find((e) => e.id === id)!.pos) < 2 && w.by(id).awareness() === 'unaware'));
+          const late = [L, ...MEN].filter((id) => far(w.by(id).pos, w.spawns.find((e) => e.id === id)!.pos) >= 2 || w.by(id).hp() < w.by(id).health.max);
+          if (late.length) stray.push(`#${seed} ${late.map((id) => `${id} at ${say(w.by(id).pos)}, ${w.by(id).awareness()}, ${w.by(id).hp()} health`).join(', ')}`);
+          if (best <= 20) close++;
+          await breathe();
+        }
+        const mine = letGo === K.lieutenant.letGo;
+        console.log(`KEPT the runner ${way} at a ${sprint ? 'sprint' : 'run'}, letGo ${letGo.post} / ${letGo.gap}${mine && LONG ? ', judged' : ', printed only'}: there in ${there} of ${nearest.length}; the lieutenant within 20 m of the knight's post in ${close} (asked: at most 2 of 20), nearest at the median ${med(nearest).toFixed(0)} m; at most ${med(turned).toFixed(0)} m from his own post at the median, ${Math.max(...turned).toFixed(0)} at the worst; ${stray.length ? `NOT HOME AND WHOLE: ${stray.slice(0, 3).join('; ')}; ` : 'all three home and whole; '}he is home again in ${home.length}${home.length ? ` after ${med(home).toFixed(0)} s` : ''}${gaps.length ? `; the player ahead of him past the river ${gaps.filter((_, k) => k % 2 === 0).map((g) => g.toFixed(1)).slice(0, 6).join(' ')}, by the knight ${gaps.filter((_, k) => k % 2 === 1).map((g) => g.toFixed(1)).slice(0, 6).join(' ')} m` : ''}`);
+        if (mine && close > 2) bad.push(`${sprint ? 'sprint' : 'run'}: ${close} of ${N}`);
       }
-      console.log(`KEPT the runner at a ${sprint ? 'sprint' : 'run'}: he gets across in ${there} of ${N}; the lieutenant comes within 20 m of the knight's post in ${close} (asked: at most 2 of 20), nearest at the median ${med(nearest).toFixed(0)} m`);
-      expect(nearest.length).toBe(N);
     }
+    if (LONG) expect(bad).toEqual([]);
+  }, T);
+
+  it('printed only: a player who keeps the lieutenant within 8 m of him on purpose, straight across the river', async () => {
+    const nearest: number[] = [];
+    for (let seed = 1; seed <= N; seed++) {
+      const w = world(PLAIN, (e) => e.id === L || MEN.includes(e.id), onGround(PLAIN, -36.8, 53.1), Math.PI / 2, 99);
+      w.step(emptyInput());
+      for (const id of [L, ...MEN]) w.wake(id);
+      let best = Infinity;
+      const pts: XZ[] = [[-18, 54], [-4, 54], [5, 59], [16, 63]];
+      for (let i = 0, k = 0; i < pts.length && k < 90 / FIXED_DT; k++) {
+        const [dx, dz] = [pts[i][0] - w.player.pos.x, pts[i][1] - w.player.pos.z];
+        if (Math.hypot(dx, dz) < 1.4) { i++; continue; }
+        const inp = emptyInput();
+        // (he waits for him whenever he is more than 6 m ahead)
+        if (far(w.by(L).pos, w.player.pos) < 6) { inp.cameraYaw = Math.atan2(dx, dz); inp.move = { x: 0, y: 1 }; inp.down.forward = true; }
+        w.step(inp);
+        best = Math.min(best, far(w.by(L).pos, xz(K.knight.at)));
+      }
+      nearest.push(best);
+      await breathe();
+    }
+    console.log(`KEPT the player who takes him along on purpose, printed only: the lieutenant's nearest to the knight's post ${nearest.map((q) => q.toFixed(0)).join(' ')} m`);
+    expect(nearest.length).toBe(N);
   }, T);
 });
 

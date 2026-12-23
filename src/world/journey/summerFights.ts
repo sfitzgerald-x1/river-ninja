@@ -20,7 +20,10 @@ export const SUMMER_WOOD_ON = { on: false };
 export const SUMMER_KEEPERS = {
   on: false as boolean,
   /** in the second wood camp, whom he leads (their group). 2041, the bandit whose place he takes, is RETIRED: never used again */
-  lieutenant: { id: 2054, camp: 'wood camp 2', takesThePlaceOf: 2041, at: [-41.6, 50.4] },
+  lieutenant: { id: 2054, camp: 'wood camp 2', takesThePlaceOf: 2041, at: [-41.6, 50.4],
+    /** HIS BORDER (`EnemySpawn.letGo`, his men the same): farther than `post` from his post and the player more than `gap` from him, and all three go
+     *  home: the user wants the two keepers as two fights, and he came along to within 3 m of the knight (the Mechanics Lead, 2026-12-23) */
+    letGo: { post: 20, gap: 8 } },
   /** THE BLUE KNIGHT across the find's trail, facing the fork, alone (group 217). `clear`: m round him with no trunk and no slow growth */
   knight: { id: 2055, at: [20, 64], faces: [5, 59], clear: 4 },
   /** THE SORCERER's PLACE at the back of the clearing. HE IS NOT BUILT: his class is not on this base. summerWood.ts says where his one line goes
