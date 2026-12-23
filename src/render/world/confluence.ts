@@ -89,15 +89,54 @@ export function reedBeds({uniforms,y}:NonNullable<ReturnType<typeof confluence>>
   return beds;
 }
 
-export const mouthWash=`
-  #ifdef MOUTH
-    uniform sampler2D wetMap;
-    uniform vec4 wetUV,outlet;
-    uniform vec2 drift,roll;
-    vec3 confluence(vec3 color,vec2 pos,bool still,inout float nib){
+export type Mouth=NonNullable<ReturnType<typeof confluence>>;
+
+export function riverMouths(r:River,ponds:readonly {mouth?:Mouth}[]) {
+  // Tie-break equal sampled depths by footprint, never by record order.
+  return ponds.flatMap(({mouth})=>mouth?.streams.includes(r)?[mouth]:[]).sort((a,b)=>{
+    const u=a.uniforms.wetUV.value,v=b.uniforms.wetUV.value;
+    return u.x-v.x || u.y-v.y || u.z-v.z || u.w-v.w || a.y-b.y;
+  });
+}
+
+// Reuse each pond's texture and transform. The padded map rectangles can
+// overlap, so pick the deepest pond footprint before applying the wash once.
+// Constant sampler indices are required by WebGL. Keep the original single
+// map shader for ponds and the common zero/one-mouth rivers.
+export function riverWash(mouths:readonly Mouth[]) {
+  if(mouths.length<=1) return {uniforms:mouths[0]?.uniforms,shader:mouthWash};
+  const uniforms:Record<string,T.IUniform>={};
+  for(const key of ['wetMap','wetUV','outlet','drift','roll'] as const)
+    uniforms[key.startsWith('wet')?key:key+'s']={value:mouths.map(m=>m.uniforms[key].value)};
+  return {uniforms,shader:mouthShader(mouths.length)};
+}
+
+function mouthShader(n:number) {
+  const sample=n===1 ? `
       vec2 uv=(pos-wetUV.xy)*wetUV.zw;
       if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))) return color;
-      vec3 wet=(texture2D(wetMap,uv).rgb*255.-128.)/16.;
+      vec3 wet=(texture2D(wetMap,uv).rgb*255.-128.)/16.;` : `
+      vec3 wet=vec3(-9.);
+      int best=0;
+      ${Array.from({length:n},(_,i)=>`{
+        vec2 uv=(pos-wetUV[${i}].xy)*wetUV[${i}].zw;
+        if(all(greaterThanEqual(uv,vec2(0.))) && all(lessThanEqual(uv,vec2(1.)))) {
+          vec3 candidate=(texture2D(wetMap[${i}],uv).rgb*255.-128.)/16.;
+          if(candidate.r>wet.r){ wet=candidate; best=${i}; }
+        }
+      }`).join('\n')}
+      if(wet.r< -8.) return color;
+      vec4 outlet=outlets[best];
+      vec2 drift=drifts[best],roll=rolls[best];`;
+  return `
+  #ifdef MOUTH
+    ${n===1 ? `uniform sampler2D wetMap;
+    uniform vec4 wetUV,outlet;
+    uniform vec2 drift,roll;` : `uniform sampler2D wetMap[${n}];
+    uniform vec4 wetUV[${n}],outlets[${n}];
+    uniform vec2 drifts[${n}],rolls[${n}];`}
+    vec3 confluence(vec3 color,vec2 pos,bool still,inout float nib){
+      ${sample}
       vec2 q=vec2(dot(pos,drift)-time*1.28,dot(pos,vec2(-drift.y,drift.x)));
       q.y+=.29*sin(q.x*.5+q.y*.38)+.11*sin(q.y*1.1-q.x*.89);
       vec3 load=texture2D(field,q*vec2(.051,.18)).rgb;
@@ -129,3 +168,5 @@ export const mouthWash=`
     }
   #endif
 `;
+}
+export const mouthWash=mouthShader(1);

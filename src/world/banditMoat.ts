@@ -38,12 +38,15 @@ export const BANDIT_MOAT = {
   fronts: [[-8, -118, -6, -114.8], [2, -118, 4, -114.8]],
   /** the way out toward the road in the middle of the north side */
   out: { x: [-20, -18], z: -114, y: 4.35 },
-  /** south: bed rows from the corner into the river; the bank's row; and the rock's row behind it, set back where the hill stands */
-  south: { bed: [-166, -164], x0: -30, x1: 24, bank: [-168, 4.35], rock: [-170, 12.9] },
+  /** south: bed rows from the corner into the river; the bank's row; and the rock's row behind it, set back where the hill stands. 5.2 m of water (the user,
+   *  2026-12-23: "can we widen the moat behind the fort a touch? Carve into the valleyside a bit"; it was 3.2), all of it from the hill's side.
+   *  `rest`: in the middle of the long stretch without a way out the bank runs one row further back, on foot out of the water and a dead end: rock behind it
+   *  and on both sides, 9 m and more. `river`: from this x on it is the narrower arm it was, bank and all: there the water meets the river's */
+  south: { bed: [-168, -166, -164], x0: -30, x1: 24, river: { x: 18, bank: -168 }, bank: [-170, 4.35], rock: [-172, 13.4], rest: { x: [-12, -10, -8], z: -172 } },
   /** the steep strips between the walls' foot and the water, [x0, z0, x1, z1]: World Art's rock and moss */
   steep: [[-26, -164, -24, -116], [-26, -118, -8, -116], [4, -118, 16, -116], [-26, -164, 18, -162]],
   /** the hill's rock behind the southern water, the same way: from the narrow bank (4.35) up over the cut into the hill as it was */
-  hillRock: [[-30, -172, 6, -168]],
+  hillRock: [[-30, -174, 6, -170]],
 } as const;
 
 /** the heights the moat asks for, by [x, z]; a vertex takes the lower of this and its own */
@@ -55,7 +58,7 @@ export function banditMoatTargets(): Map<string, { x: number; z: number; y: numb
   };
   for (let z = M.west.z0; z <= M.west.z1; z += 2) for (const [x, y] of M.west.bank) low(x, z, y);
   for (let z = M.west.z0 - 2; z <= M.north.bed[1]; z += 2) for (const x of M.west.bed) low(x, z, M.bed);
-  low(M.corner.x, M.south.bed[0], M.corner.y);
+  for (const z of M.south.bed) if (z < M.west.z0) low(M.corner.x, z, M.corner.y);
   for (let z = M.corner.z0; z <= M.corner.z1; z += 2) {
     low(M.corner.x, z, M.corner.y);
     low(M.corner.bed, z, M.bed);
@@ -70,8 +73,14 @@ export function banditMoatTargets(): Map<string, { x: number; z: number; y: numb
       low(x, z, isOut ? M.out.y : up ? up[1] : M.bed);
     }
   for (let x = M.south.x0; x <= M.south.x1; x += 2) {
-    for (const z of M.south.bed) low(x, z, M.bed);
+    const mouth = x >= M.south.river.x;
+    for (const z of M.south.bed) if (!mouth || z > M.south.river.bank) low(x, z, M.bed);
+    if (mouth) {
+      low(x, M.south.river.bank, M.south.bank[1]);
+      continue;
+    }
     for (const [z, y] of [M.south.bank, M.south.rock]) low(x, z, y);
+    if ((M.south.rest.x as readonly number[]).includes(x)) low(x, M.south.rest.z, M.south.bank[1]);
   }
   return out;
 }

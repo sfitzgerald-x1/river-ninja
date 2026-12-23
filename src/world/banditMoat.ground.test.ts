@@ -142,7 +142,7 @@ function groundChanges(off: Level, now: TerrainData, note: Faults): { changed: n
 }
 
 // ------------------------------------------------------------------------------------------------ G2
-const RING: Area = { x0: -36, z0: -174, x1: 28, z1: -104 };
+const RING: Area = { x0: -36, z0: -176, x1: 28, z1: -104 };
 const RIVER_BED: Area = { x0: 16, z0: -120, x1: 28, z1: -110 };
 const POOL: Area = { x0: 11, z0: -112, x1: 25, z1: -105 };
 const DEEP = 0.8;
@@ -228,7 +228,7 @@ function differences(was: Things, now: Things, cleared: Cleared, onDug: (b: Box3
   const named = new Set(cleared.solids.map((s) => s.id));
   for (const s of left(now.solids, was.solids) as Solid[]) {
     if (s.tag === MOAT_FRONTS.tag) { fronts++; continue; }
-    // (the fronts come last of everything (`addMoatFronts`), so no other piece may get another number, the stones on the ledge by the Hollow Ronin included)
+    // (the fronts have numbers of their own, far under zero (`addMoatFronts`), so no other piece may get another one, the stones on the ledge by the Hollow Ronin included)
     const twin = gone.findIndex((q) => sameBut(q, s, 'id'));
     if (twin >= 0) {
       const [q] = gone.splice(twin, 1);

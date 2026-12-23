@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { GHOST_LAYER, Sight } from '../ink/sight';
 import { gorgeBanks } from '../ink/nib';
-import { reedBeds } from './confluence';
+import { reedBeds, riverMouths } from './confluence';
 import { FindStones } from './hiddenStar';
 import { tributaries } from './tributary';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
@@ -18,6 +18,7 @@ import { caneBarrier } from './forestLoop';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
 import { moatCulvert } from './moatCulvert';
 import { escarpments } from './escarpment';
+import { moatBanks } from './moatBanks';
 import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
@@ -36,6 +37,7 @@ import { terrainTiles } from './tiles';
 import { Village, runFaces, villageDecor, villageSolid } from './village';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
+import { STRETCH_OF } from '../../world/stretch';
 import { trunkBaseRadius } from '../../world/trunks';
 import { StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, washMaterial } from './pigment';
@@ -172,8 +174,10 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.uniforms.toll={value:new T.Vector2(toll.x,toll.z)};
     }
     const scarps = escarpments(level, paths);
+    const moat=moatBanks(level.terrain,scarps.mask);
+    if(moat) wash.defines.MOAT_BANKS=1;
     const cherry=level.decor.find(d=>d.kind==='blossom' && d.tag==='snow-sakura');
-    const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, scarps.mask,
+    const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, moat??scarps.mask,
       mountainLeg ? cherry?.pos : undefined, crossing?.deck);
     if(floor.geometry.hasAttribute('ice')) {
       wash.defines.LAKE_ICE=1;
@@ -315,6 +319,9 @@ export class InkWorldRenderer implements WorldRenderer {
     const planted=court?{...level,decor:level.decor.filter(d=>d.kind!=='grass'||d.tag||!paved(d.pos))}:level;
     // The three dedicated trees already include their exact trunk columns.
     const forest=memorials?{...planted,solids:planted.solids.filter(s=>!memorials.has(s))}:planted;
+    // (a copy has no stretch record of its own: without it the crest pines are planted by the old coordinates)
+    const stretch=STRETCH_OF.get(level);
+    if(stretch) STRETCH_OF.set(forest,stretch);
     this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight);
     // All planted trunks have root paint. The two ancient cherries already
     // have longer strokes from Forms.cherry; don't double-paint their soil.
@@ -414,7 +421,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const fort of level.forts) if (fort.gate) {
       forms.gateOpenings.push(fort.gate);
-      const door = new SwingGate(fort.gate, fort, formMaterial!);
+      const door = new SwingGate(fort.gate, fort, formMaterial!, this.sight);
       this.gates.set(fort.id, door);
       this.root.add(...door.leaves, door.impact);
     }
@@ -449,7 +456,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003));
     const joins=tributaries(level);
     const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
-      this.ponds.find(p=>p.mouth?.streams.includes(r))?.mouth, joins.get(r)));
+      riverMouths(r,this.ponds), joins.get(r)));
     for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers,terrain)), mist(level, field, toll)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);

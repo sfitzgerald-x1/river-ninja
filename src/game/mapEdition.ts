@@ -42,6 +42,11 @@ export const editionsOf = (level: string): readonly MapEdition[] => (level === '
 
 export const currentEdition = (editions: readonly MapEdition[]): number => editions[editions.length - 1].edition;
 
+/** The edition a save is written with: today's, but never lower than the one it came with. An older page left open may save a run
+ *  that has been on a newer map since: it would be asked a second time, and all of that edition's enemies would stand again. */
+export const editionToSave = (saved: Pick<RunSave, 'edition'> | null, editions: readonly MapEdition[]): number =>
+  Math.max(saved?.edition ?? 0, currentEdition(editions));
+
 /** The editions a saved run has not seen, oldest first (empty: nothing to ask). */
 export function unseenEditions(save: Pick<RunSave, 'edition'> | null, editions: readonly MapEdition[]): MapEdition[] {
   if (!save) return [];
