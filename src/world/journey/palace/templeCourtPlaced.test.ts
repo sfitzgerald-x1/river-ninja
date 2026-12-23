@@ -16,9 +16,10 @@ const T = 3_600_000;
 for (const hall of [false, true]) describe(`what is placed in the temple's court (seed 1), ${hall ? 'the hall before the lane' : 'the hall where it was'}`, () => {
   let L: Level, ph: PhysicsWorld, g: FortGraph;
   beforeAll(() => {
+    const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
     TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = true;
     HALL_FIRST_ON.on = hall;
-    try { L = buildJourney(1); } finally { TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = HALL_FIRST_ON.on = false; }
+    try { L = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
     ph = new PhysicsWorld(L);
     g = fortGraph(L);
   }, T);

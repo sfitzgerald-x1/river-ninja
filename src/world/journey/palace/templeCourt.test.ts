@@ -36,10 +36,15 @@ describe("the temple's court (seed 1)", () => {
   /** everything in and round the court, the great stair and the forecourt's south end */
   let near: Solid[];
   beforeAll(() => {
-    expect([TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on], 'the switches are off by default').toEqual([false, false]);
-    TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = COURT_COVER_ON.on = true;
-    try { L = buildJourney(1); } finally { TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = COURT_COVER_ON.on = false; }
-    off = buildJourney(1);
+    // (whatever the switches ship as: both levels are built here, and the switches go back to what they were)
+    const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, COURT_COVER_ON.on];
+    expect(shipped[0], 'the court and its ground go on together').toBe(shipped[1]);
+    try {
+      TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = COURT_COVER_ON.on = true;
+      L = buildJourney(1);
+      TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = COURT_COVER_ON.on = false;
+      off = buildJourney(1);
+    } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, COURT_COVER_ON.on] = shipped; }
     C = TEMPLE_COURT_OF.get(L)!;
     ph = new PhysicsWorld(L);
     near = L.solids.filter((s) => s.box.max.x > -34 && s.box.min.x < 48 && s.box.max.z > 830 && s.box.min.z < 922);
@@ -54,6 +59,7 @@ describe("the temple's court (seed 1)", () => {
     try {
       const court = await import('./templeCourt'), journey = await import('../../ascent/journey');
       court.TEMPLE_COURT_ON.on = true;
+      (await import('../../palaceGround')).TEMPLE_COURT_GROUND_ON.on = false;
       const bare = journey.buildJourney(1);
       expect(off.solids).toEqual(bare.solids);
       expect(off).toEqual(bare);
