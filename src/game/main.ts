@@ -48,6 +48,7 @@ import { CrossingHints, footing, pursued } from './crossingHints';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, healAtShrine, reachedToday, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, resumeAt, routeFacts } from './resume';
 import { comeBack, pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
+import { setTrueAmbush, trueAmbushFor } from './whiteAmbush';
 import { carryOver, editionToSave, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
 import { endLinks, pauseMenu } from './menuWiring';
@@ -93,6 +94,7 @@ if (debugStart) applyDebugStart(level, debugStart);
 // ?newrun (or the pause screen's New run) clears it. Applied to the level like a debug start: BEFORE the
 // player, enemies, gates and renderers exist (dead spawns removed, beaten forts' seals open, spent pickups gone).
 const PRACTICE = !!debugStart || isPractice(params);
+setTrueAmbush(trueAmbushFor(PRACTICE, params)); // white ninjas unannounced, and arriving in view: off until the hunters come (whiteAmbush.ts)
 const storage = ((): SaveStorage | null => {
   try {
     return window.localStorage;
@@ -651,6 +653,7 @@ if (DEBUG_UI)
     save: () => buildSave(),
     stored: () => new RunStore(storage, levelKey(params), false).load(),
     role: () => store.role,
+    events: sim.events,
   };
 
 // a brief game-side toast (shrine names); the ink HUD has no slot for it yet

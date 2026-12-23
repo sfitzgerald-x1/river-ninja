@@ -68,5 +68,6 @@ it.each([1,42])('meets each Journey bank once and grounds both shoulders (seed %
     for(const m of meshes) {m.geometry.dispose();m.material.dispose();}
   }
   field.dispose();
+  // The forest brook runs into the river in the open, like the other two.
   expect(sites.sort((a,b)=>a-b)).toEqual([120,351,621]);
 });

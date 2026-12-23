@@ -644,6 +644,8 @@ export class Motor implements MotorView {
   /** Seconds since the apex of the current airtime (−1 while rising / grounded). */
   private sinceApex = -1;
   private terrainBlockN: Vec3 | null = null;
+  /** How tall he was when it stopped him: under something low (core's `lowRoom`, a contact without a solid too) he fits once he is lower. */
+  private terrainBlockH = 0;
   private terrainBlockAt: Vec3 | null = null;
   /** Where the current terrain block was first met (the idle-glide anchor). */
   private blockAnchor: Vec3 | null = null;
@@ -5469,7 +5471,7 @@ export class Motor implements MotorView {
       if (bn && this.terrainBlockAt) {
         const into = this.vel.x * bn.x + this.vel.z * bn.z;
         const away = Math.hypot(this.pos.x - this.terrainBlockAt.x, this.pos.z - this.terrainBlockAt.z);
-        if (into < 0 && away <= LOCAL.terrainBlockRadius) {
+        if (into < 0 && away <= LOCAL.terrainBlockRadius && this.height >= this.terrainBlockH - 1e-9) {
           this.vel.x -= bn.x * into;
           this.vel.z -= bn.z * into;
           // input nearly straight into the remembered grade: no residual tangent jitter either (S2); deliberate contour
@@ -5589,6 +5591,7 @@ export class Motor implements MotorView {
           if (!this.terrainBlockN) this.blockAnchor = { x: this.pos.x, y: this.pos.y, z: this.pos.z }; // (first contact)
           this.terrainBlockN = { x: tw.normal.x / h, y: 0, z: tw.normal.z / h };
           this.terrainBlockAt = { x: this.pos.x, y: this.pos.y, z: this.pos.z };
+          this.terrainBlockH = this.height;
         }
       }
     }

@@ -10,6 +10,7 @@ import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { shutGates } from '../../game/shrineBarriers';
 import { buildJourney } from '../../world/ascent/journey';
+import { palaceLift } from '../../world/journey/palace/graph';
 import { resolveResumePose, resumePoint, shrinesOf, previousShrinePos } from '../../game/resume';
 import { createPlayer } from './index';
 import { TrainingDummy } from '../shared/testing/stubs';
@@ -328,10 +329,13 @@ describe('on the real journey, nothing staged but where he stands', () => {
     ['at that fort, its wall 1.2 m thick', { x: 17, y: 5.9, z: -137.5 }, box3(15, 5.1, -138, 16.2, 9.5, -136)],
     ['outside the gate behind the start', { x: 59.5, y: 9.4, z: -435.5 }, box3(57.2, 5.5, -434.6, 66.8, 16.5, -433.4)],
   ];
-  for (const [name, at, b] of PLACES)
+  for (const [name, at0, b0] of PLACES)
     it(`${name}: the search ends on his side of it`, { timeout: 120_000 }, () => {
       const level = structuredClone(journey1()) as Level;
       level.spawns.enemies = [];
+      const lift = name.startsWith('at the palace') ? palaceLift(level) : 0;
+      const at = { x: at0.x, y: at0.y + lift, z: at0.z };
+      const b = box3(b0.min.x, b0.min.y + lift, b0.min.z, b0.max.x, b0.max.y + lift, b0.max.z);
       const sim = new Sim(level), p = createPlayer({ spawn: { ...level.spawns.player }, yaw: 0 }), ph = sim.physics, shut = shutGates(level);
       sim.add(p);
       ph.setDynamicSolids(shut);

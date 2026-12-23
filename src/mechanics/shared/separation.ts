@@ -9,6 +9,8 @@
 //   - a dodging player (motor.dodgeInvulnerable) passes through everyone and nobody is pushed by him: rolling through
 //     an enemy is the core defensive move;
 //   - an actor with `noBodyContact` (vanished: a teleporting boss or phantom) is ignored both ways;
+//   - an actor with `noPlayerContact` (set only by a hunt member, while it is untargetable: into a shadow, its body still
+//     fading) and THE PLAYER ignore each other both ways; every other body still meets it;
 //   - dead actors, and actors the caller excludes, are ignored.
 // The push is a position correction expressed as a velocity for this step only — never add it to the actor's own vel.
 // Overlaps are resolved in one step (up to 14 m/s) and the inward part of the actor's own velocity is removed, so a
@@ -35,6 +37,9 @@ export const passesThroughBodies = (a: Actor): boolean =>
  */
 export interface BodyContact {
   readonly noBodyContact?: boolean;
+  /** no contact with THE PLAYER, either way, while true: it neither blocks nor pushes him, nor is pushed by him; every
+   *  other body still meets it (a hunt member he cannot hit). */
+  readonly noPlayerContact?: boolean;
 }
 const passesThrough = passesThroughBodies;
 
@@ -79,6 +84,7 @@ function contacts(ctx: SimContext, self: Actor, opts: SeparationOptions): number
     // allocates in V8). Anything nearer takes the exact Math.hypot below, so every contact is computed as before.
     const reach = sr + or;
     if (dx * dx + dz * dz > reach * reach * (1 + 1e-6) + 1e-12) continue;
+    if (((o as BodyContact).noPlayerContact && isPlayerActor(self)) || ((self as BodyContact).noPlayerContact && isPlayerActor(o))) continue;
     let d = Math.hypot(dx, dz);
     const depth = sr + or - d;
     if (depth <= 0) continue;

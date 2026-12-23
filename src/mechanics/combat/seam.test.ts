@@ -320,7 +320,9 @@ describe('combat on the real parkour player', () => {
           l.zones.push({ id: 9002, kind: 'deepWater', box: box3(-3, -1, 6, 3, 1.2, 10) });
         });
         const toward = (i: ReturnType<typeof w.input>) => {
-          i.move = { x: 0, y: w.p.pos.y < 6.8 ? 1 : 0 };
+          // push from 7.5 m down: with vel.y = 5 at y0 = 13 he fell past 6.8 m too fast to reach the face before the ledge
+          // and slid into deepWater (only passing before #689 because safeReturn teleported him from the water onto the block)
+          i.move = { x: 0, y: w.p.pos.y < 7.5 ? 1 : 0 };
           return i;
         };
         // the charge starts from an air swipe pressed while RISING (a press while falling from this height would be the
@@ -338,6 +340,7 @@ describe('combat on the real parkour player', () => {
         expect(charged, `y0 ${y0}: the wind-up was on before the grab`).toBe(charging);
         expect(grabbed, `y0 ${y0} charging ${charging}`).toBe(true);
         expect(w.p.pos.y).toBeGreaterThan(5.9); // mantled onto the block
+        expect((w.p as { hazardReturns?: number }).hazardReturns ?? 0, `y0 ${y0} charging ${charging}: no water return`).toBe(0);
         expect(w.events('playerDamaged')).toHaveLength(0);
         if (charging) {
           expect(w.kit.combat.phase()).not.toBe('windup'); // the grab (a parkour mode change) interrupted the charge

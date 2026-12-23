@@ -9,6 +9,7 @@ import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, forwardFromYaw } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
+import { NORTH_LIFT } from '../../world/northLift';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
 import { AT, makeArena, stepAt, useDepth } from './testing';
@@ -25,14 +26,16 @@ const OFF = 1.5;
 const WEST = -Math.PI / 2, SOUTH = Math.PI; // (yaw 0 faces +z)
 
 interface Wall { name: string; yaw: number; floor: number; spots: [x: number, z: number][] }
-const westWall = (name: string, face: number, floor: number, zs: number[]): Wall => ({ name, yaw: WEST, floor, spots: zs.map((z) => [face + OFF, z]) });
+/** the new valley raises the whole palace by this much */
+const LIFT = NORTH_LIFT.on ? NORTH_LIFT.dy : 0;
+const westWall = (name: string, face: number, floor: number, zs: number[]): Wall => ({ name, yaw: WEST, floor: floor + LIFT, spots: zs.map((z) => [face + OFF, z]) });
 /** (spots inside the raised deck, a storehouse and the like are left out by the control) */
 const WALLS: Wall[] = [
   westWall('drill yard', -39.5, 68, [790, 793, 796, 799, 802, 805, 808, 811, 814, 817]),
   westWall('lane', -40, 68, [824.5, 826, 827.5, 829, 830.5]),
   westWall('audience hall', -41, 68, [836, 841, 846, 851, 856, 861, 866]),
   westWall('alleys and north-west yard', -57, 72.5, [872, 875, 879, 884, 888, 892, 896, 901, 907, 912, 916, 922, 926, 930]),
-  { name: 'alleys, south wall', yaw: SOUTH, floor: 72.5, spots: [-55, -52, -49, -46, -43.5].map((x) => [x, 870 + OFF]) },
+  { name: 'alleys, south wall', yaw: SOUTH, floor: 72.5 + LIFT, spots: [-55, -52, -49, -46, -43.5].map((x) => [x, 870 + OFF]) },
 ];
 
 /**

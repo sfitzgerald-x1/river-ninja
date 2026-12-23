@@ -18,13 +18,14 @@ import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { COPING, COPINGS_OF, LOW_WALL as W, lowWall } from './copings';
 import { PALACE_BY } from './kit';
+import { asBuilt } from './lift.testkit';
 import { PALACE_STAGES } from './palace';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 3_600_000;
 function built(seed: number, on: boolean): Level {
   Object.assign(PALACE_STAGES, { lowWall: on, barbicanWall: false }); // (the barbican wall's coping is built after it: `barbicanWall.test.ts`)
-  try { return buildJourney(seed); } finally { Object.assign(PALACE_STAGES, { lowWall: true, barbicanWall: true }); }
+  try { return asBuilt(() => buildJourney(seed)); } finally { Object.assign(PALACE_STAGES, { lowWall: true, barbicanWall: true }); }
 }
 /** every bar down as the slide-off solid it is, nobody in the level */
 function shut(L: Level): Level {

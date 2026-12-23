@@ -99,7 +99,8 @@ export const HEAVY_GUARD = {
   riposteWindow: 1.2,
   // the POMMEL (the lead's ruling: honest steel): reach 1.37 m from his centre (Characters' measured pommel point: 1.3737 m) (+ the target's radius), a narrow 60° arc, and a
   // step-in of up to stepIn m during the tell so a player at sword range is still reached
-  riposte: { telegraph: 0.4, active: 0.1, recover: 0.6, radius: 1.37, arcDeg: 60, damage: 1, knockback: 10, stepIn: 1.0 },
+  // (its warning: 0.6 s, as short as his thrust's; at 0.4 s the Hunt Bench counted 34 in 24 fights that an ordinary player could not answer in time)
+  riposte: { telegraph: 0.6, active: 0.1, recover: 0.6, radius: 1.37, arcDeg: 60, damage: 1, knockback: 10, stepIn: 1.0 },
   turnRate: 2.8, // rad/s in neutral (HEAVY.turnRate 3.5 today): a run around him at 2 m radius clearly beats it
 } as const;
 /**
@@ -2485,6 +2486,13 @@ export class HeavyActor implements EnemyActor {
     this.actionT = 0;
     this.attack = null;
     this.stopLunge();
+  }
+  /** His battle has no ground and falls asleep (enemies/battle.ts): an open warning and a riposte he is owed are over at once, and the turn is
+   *  free. A strike that has begun still lands. */
+  callOff(ctx: SimContext): void {
+    this.clearRiposte();
+    if (this.action === 'windup') this.abortAttack();
+    this.settleTurn(ctx);
   }
   /** An attack cut short (stagger, death, poise break, player lost): its slot and token go back, the body stops. */
   private abortAttack(): void {
