@@ -743,9 +743,11 @@ export class Motor implements MotorView {
     // (#470 gate B: a reset / return / respawn pose on a slideTop cap is RELOCATED to the nearest pose off it — he is never
     //  left at such a pose; none within 3 m where he fits, on his own side: put there ungrounded, and the shed takes him on
     //  the first step)
+    let leftOnCap = false;
     if (physics && arriveOnCap(physics, pos.x, pos.y, pos.z, BODY_R, STAND_HEIGHT)) {
       const q = this.playerOffCap(physics, pos);
       if (q) pos = { x: q.x, y: q.y + LOCAL.restEps, z: q.z };
+      else leftOnCap = true;
     }
     this.pos.x = pos.x;
     this.pos.y = pos.y;
@@ -861,9 +863,10 @@ export class Motor implements MotorView {
     this.heldUpT = 0; // (LIP-SLIDE: every mode change clears the held-up time)
     this.modeTime = 0;
     if (physics) {
-      // (M-RETURN 2: a bounded placement — a pose whose footprint corners straddle a wall keeps its own height)
+      // (M-RETURN 2: a bounded placement — a pose whose footprint corners straddle a wall keeps its own height; when
+      //  playerOffCap found no way off a boxed-in cap, stay on the cap rather than taking a neighbour's height from placeOnGround)
       if (!settled) {
-        const q = this.placeBounded(this.pos, physics);
+        const q = leftOnCap ? null : this.placeBounded(this.pos, physics);
         this.pos.y = q ? q.y : this.centreGround(this.pos, physics); // (refused: onto the ground under the centre)
       }
       this.placed = true;
@@ -4415,11 +4418,20 @@ export class Motor implements MotorView {
   }
 
   /** Could he go straight over the edge of the top at `a` and come down at `b`? His whole body swept level between them, over
-   *  the higher of the two, meets no solid (a wall, a shut gate, a boss seal) and no terrain. (The way down at `b` is
-   *  playerOffCap's own test.) */
+   *  the higher of the two, meets no solid (a wall, a shut gate, a boss seal) and no terrain, and never crosses a shut gate or
+   *  boss seal at any height between `a` and `b`. (The way down at `b` is playerOffCap's own test.) */
   private offEdge(ph: SimContext['physics'], a: Vec3, b: Vec3): boolean {
     const top = ph.groundHeight(a.x, a.z, a.y + MOVE.stepHeight).y;
-    return this.sweepClear(a.x, a.z, b.x, b.z, Math.max(a.y, b.y, Number.isFinite(top) ? top : a.y) + 0.01, STAND_HEIGHT, ph);
+    const high = Math.max(a.y, b.y, Number.isFinite(top) ? top : a.y) + 0.01;
+    if (!this.sweepClear(a.x, a.z, b.x, b.z, high, STAND_HEIGHT, ph)) return false;
+    const low = Math.min(a.y, b.y) + 0.01;
+    const enc = box3(Math.min(a.x, b.x) - BODY_R, low, Math.min(a.z, b.z) - BODY_R, Math.max(a.x, b.x) + BODY_R, high + STAND_HEIGHT, Math.max(a.z, b.z) + BODY_R);
+    for (const s of ph.querySolids(enc)) {
+      if (s.tag !== 'gate' && s.tag !== 'ward') continue;
+      const sb = s.box, k = sb.max.x - sb.min.x <= sb.max.z - sb.min.z ? 'x' : 'z', mid = (sb.min[k] + sb.max[k]) / 2;
+      if ((a[k] - mid) * (b[k] - mid) <= 0 || (b[k] + BODY_R > sb.min[k] && b[k] - BODY_R < sb.max[k])) return false;
+    }
+    return true;
   }
 
   /** His shore and last safe ground are a placement no valid pose was found near, and he has stood nowhere safe since. */

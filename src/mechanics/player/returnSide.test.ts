@@ -231,6 +231,21 @@ describe('put on a slide-off top (a respawn): the spot beside it is one his body
     expect(r.p.pos.y, `ends at ${r.p.pos.x.toFixed(2)}, ${r.p.pos.y.toFixed(2)}, ${r.p.pos.z.toFixed(2)}`).toBeLessThan(0.05);
     expect(r.p.body.grounded).toBe(true);
   });
+  it('walled in under a low roof with an unusable ledge beside the cap (Sol): stays at the cap height, never lifted into the roof', () => {
+    const roof = { id: 9107, box: box3(-5, 4.85, -5, 5, 6, 5), material: 'stone' } as Solid;
+    const ledge = { id: 9108, box: box3(0.6, -1, -0.75, 1.5, 3.3, 0.75), material: 'stone' } as Solid;
+    const r = put([cap(-0.6, -0.75, 0.6, 0.75), ledge, roof, block(9103, 1.5, -5, 5, 5), block(9104, -5, -5, -0.6, 5), block(9105, -0.6, 0.75, 1.5, 5), block(9106, -0.6, -5, 1.5, -0.75)]);
+    expect(Math.hypot(r.p.pos.x, r.p.pos.z)).toBeLessThan(0.05);
+    expect(r.p.pos.y, `lifted to ${r.p.pos.y.toFixed(2)}`).toBeLessThan(3.05);
+    expect(free(r), `inside roof at ${r.p.pos.y.toFixed(2)}`).toBe(true);
+  });
+  it('beside a lower shut gate with a higher shelf behind it (Sol): never crosses the gate onto the shelf', () => {
+    const gate = { id: 9109, box: box3(0.95, -1, -30, 1.35, 4, 30), material: 'wood', tag: 'gate' } as Solid;
+    const shelf = { id: 9110, box: box3(1.35, -1, -30, 5, 4.25, 30), material: 'stone' } as Solid;
+    const r = put([cap(-2.4, -2.6, 0.6, 2.6), shelf], [gate]);
+    expect(r.p.pos.x, `crossed gate to ${r.p.pos.x.toFixed(2)}, ${r.p.pos.y.toFixed(2)}`).toBeLessThan(0.95);
+    expect(free(r)).toBe(true);
+  });
 });
 
 describe('a door that has shut over his last safe ground: he goes back on HIS side of it', () => {
