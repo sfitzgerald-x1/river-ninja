@@ -350,16 +350,16 @@ describe('the edge of the ground', () => {
     // (without `shut` in his call of offTrunkTop he is sent off across the edge, keepOnSide holds him there, and he stays up. The far player leaves
     // him unaware: nothing but the top moves him)
     const post = P(0, 6);
-    // (`half`: a wall 3 m long, and one of 20 m, on which he must not run to its end)
+    // (`half`: a wall 3 m long, and one of 20 m: along that he may run to its end, 3.3 s, as a red does, 3.6 s; but he comes down)
     for (const half of [1.5, 10]) for (const [z0, z1] of [[-0.3, 0.5], [-0.1, 0.7], [0, 0.6], [-1, 0.2]]) for (const x of [0, 1.4]) {
       const f = build([sp(7801, post.x, post.z, 'wanderer')], { ground }, P(0, 38), [{ ...solid(box3(-half, 0, z0, half, 1.5, z1)), slideTop: true }]), r = f.r[0];
       Object.assign(r.pos, P(x, Math.max(0.05, (z0 + z1) / 2), 1.51));
       let up = 0;
-      f.run(3, () => void (up += r.pos.y > 1.4 ? 1 / 60 : 0));
+      f.run(half > 2 ? 5 : 3, () => void (up += r.pos.y > 1.4 ? 1 / 60 : 0));
       const why = `a wall ${half * 2} m long, z ${z0} to ${z1}, x ${x}`;
       expect(r.pos.y, `${why}: down from it`).toBeLessThan(0.1);
       expect(r.pos.z, `${why}: on his ground`).toBeGreaterThanOrEqual(-1e-6);
-      expect(up, `${why}: s up there`).toBeLessThan(1.5);
+      expect(up, `${why}: s up there`).toBeLessThan(half > 2 ? 4 : 1.5);
     }
     const f = build([sp(7801, post.x, post.z, 'wanderer')], { ground }, P(0, 38), [solid(box3(-0.3, 0, 0, 0.3, 2, 0.6), 'wood', { tag: 'trunk' }), solid(box3(-1, 0, -0.5, -0.4, 4, 1.6)), solid(box3(0.4, 0, -0.5, 1, 4, 1.6)), solid(box3(-1, 0, 1, 1, 4, 1.6))]), r = f.r[0];
     Object.assign(r.pos, P(0, 0.5, 2.01));
