@@ -11,12 +11,15 @@ import { Sim } from '../../core/sim';
 import { components } from '../../game/registry';
 import { buildJourney } from '../ascent/journey';
 import { farBankTrail } from './farBank';
+import { GATES_FORK } from './gatesFork';
 import { longForm } from './mode';
 
 type XZ = readonly [number, number];
 const HEARTS = 6;
 const IN: XZ[] = [[22, 286], [34, 292], [46, 294], [58, 294]];
-const OUT: XZ[] = [[104, 410], [92, 417], [78, 419], [70, 421], [60, 426]];
+// (out of the wood: over the fork's red footbridge along its middle, and up to where both paths meet. Before there was a bridge the way led slantwise
+// through the river here; its north rail stands across that line and held the runner while they caught up with him: Sol on #653)
+const OUT: XZ[] = [[104, 410], [GATES_FORK.bridge.x1 + 1, GATES_FORK.bridge.z], [GATES_FORK.bridge.x0 - 1.5, GATES_FORK.bridge.z], ...GATES_FORK.top.line.slice(1)];
 const ROAD: XZ[] = [[22, 286], [26, 297], [27, 304], [27, 318], [28, 328], [31, 336], [35, 344], [40, 352], [46, 364], [49, 372], [54, 382], [58, 392], [60, 400], [36, 401], [14, 402], [7, 404.5], [5, 408], [8, 411.5], [14, 413], [36, 414], [60, 415], [67, 417.5], [69, 421], [66, 424.5], [60, 426]];
 const LINES: { name: string; pts: XZ[] }[] = [
   { name: 'up the slope', pts: [...IN, [70, 296], [76, 308], [78, 320], [78, 332], [78, 344], [78, 356], [78, 368], [84, 380], [98, 390], [108, 398], [110, 404], ...OUT] },

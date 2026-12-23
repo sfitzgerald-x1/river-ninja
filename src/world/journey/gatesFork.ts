@@ -21,7 +21,7 @@ export const GATES_FORK = {
   /** the left path, from the road's bend to the far bank's trail; straight on from the road's last stretch before the bend */
   left: { width: 3.2, line: [[20.6, 285], [27, 288.9], [34, 292.2], [44, 295], [58, 296], [70, 296], [75, 292.5], [80, 286.4]] as XZ[] },
   /** THE LINK halfway: from the ronin's ground over the river's stones (z 346: `linkStones`) into the red tunnel and to
-   *  its shrine, through the opening where the run on the gate tops leaves its sixth gate out (gateTops.ts) */
+   *  its shrine, across the waystation's square, which the run on the gate tops leaves free of gates (gateTops.ts) */
   link: { width: 2.6, line: [[90, 343.5], [84, 343.5], [79, 344.5], [73.4, 345.8], [64.5, 346], [57, 349.5], [50.5, 357], [46.16, 359.65], [44.3, 360.55]] as XZ[], lanterns: [7.5, 29, 41] },
   /** THE FOOTBRIDGE over the river 14 m above its fall, where the far bank's trail comes back; then up to the road, where both paths meet */
   bridge: { x0: 74.2, x1: 90.4, z: 416.5, width: 3.2, walk: 2.8 },
@@ -30,8 +30,8 @@ export const GATES_FORK = {
    *  Their tag is their own, `fork-rail`: the drawing leaves out leg 3's `bridge-rail`s, which it draws with the stream bridge (`gateBridge`) */
   rail: { v: 1.61, top: 0.933, r: 0.15, end: 0.12 },
   top: { width: 3.2, line: [[74.2, 416.5], [73.4, 420.5], [69.5, 424.4], [64, 425.8], [60, 426]] as XZ[] },
-  /** THE VIEW ACROSS from the knight's clearing to the maples on the far bank: the bushes standing on this line go, `half` m either side
-   *  (on the shipped seed no trunk is that near it; the trunks beside it hide the other keeper's ground) */
+  /** THE VIEW ACROSS from the knight's clearing to the maples on the far bank: the bushes and the few trunks standing on this line go, `half` m either
+   *  side (none to two trunks of the gates' wood a seed; those beside it hide the other keeper's ground) */
   view: { from: [34, 313.8], to: [64, 325.4], half: 0.4 } as { from: XZ; to: XZ; half: number },
   /** the three gates of the tunnel that stand across it (centres in this box) */
   gates: { x0: 21.9, z0: 286.2, x1: 23.8, z1: 290.4 },

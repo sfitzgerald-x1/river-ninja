@@ -19,13 +19,13 @@ describe('the run on the gate tops', () => {
   const gone = <Q extends { id: number }>(a: readonly Q[], b: readonly Q[]) => { const there = new Set(b.map(plain)); return a.filter((q) => !there.has(plain(q))); };
   const fresh = gone(on.solids, off.solids);
 
-  it('every gate of the row stands where the beams are: the five old ones as leg 3 built them, seven new ones', () => {
+  it('every gate of the row stands where the beams are: the five old ones as leg 3 built them, three new ones', () => {
     const torii = on.decor.filter((d) => d.kind === 'torii' && d.tag === 'tunnel');
     for (const g of row) {
       const t = torii.filter((d) => Math.hypot(d.pos.x - g.x, d.pos.z - g.z) < 0.005 && Math.abs(d.yaw - g.yaw) < 0.002 && d.scale === 1);
       expect(t.length, `the gate at (${g.x}, ${g.z})`).toBe(1);
     }
-    expect(gone(torii, off.decor).length).toBe(7);
+    expect(gone(torii, off.decor).length).toBe(3);
     expect(gone(off.decor, on.decor).filter((d) => d.kind === 'torii')).toEqual([]);
   });
 
@@ -49,7 +49,7 @@ describe('the run on the gate tops', () => {
   const along = (keys: Action[], jump: 'gap' | 'hop', aims = false, n = 60) => {
     const rng = new Rng(5);
     const last = beams.at(-1)!;
-    const [f, e] = [beams[0], beams[6]];
+    const [f, e] = [beams[0], beams[GATE_TOPS.road.at.length - 1]];
     const yaw0 = Math.atan2(e.x - f.x, e.z - f.z);
     let done = 0; let hurt = 0; let fell = 0;
     const where: Record<string, number> = {};
