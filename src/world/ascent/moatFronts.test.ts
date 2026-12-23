@@ -333,6 +333,9 @@ describe("the two stone fronts of the culvert in the moat round the Bandit King'
         expect(mine).toEqual({ changed: 0, added: 2, clash: 0 });
         expect(again.solids.filter(isFront).map((s) => s.id)).toEqual(ids);
         expect(L.solids.filter(isFront).length).toBe(2);
+        // (the palace's coping stays the last solid of the list, and the two take none of the low ids, which other switches leave free or not)
+        expect(L.solids[L.solids.length - 1]).toEqual(off.solids[off.solids.length - 1]);
+        expect(L.solids.filter(isFront).every((s) => s.id < 0)).toBe(true);
         expect(control).toEqual({ changed: 1, added: 3, clash: 1 });
       }, T);
 
