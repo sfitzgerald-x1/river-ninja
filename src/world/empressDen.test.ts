@@ -2,7 +2,7 @@
 // on, only its own circle; level at 29.9 inside 13 m; the river's bank, the cliff's foot and every id as they were; nothing under water raised over it;
 // and NO WAY UP: no place to stand over 31.5 m within 28 m of its middle that was not one before (the ground beyond the Empress lies at 41.5).
 import { describe, expect, it } from 'vitest';
-import type { Level } from '../core/contract';
+import type { Level, Solid } from '../core/contract';
 import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
 import { buildJourney } from './ascent/journey';
@@ -70,12 +70,20 @@ describe("the den's clearing", () => {
       }
     const ph = new PhysicsWorld(on);
     for (let x = D.bank + 2; x <= D.x + 22; x += 1) for (let z = D.z - 22; z <= D.z + 22; z += 1) if (Math.abs(b.height(x, z) - a.height(x, z)) > 0.01 && (ph.waterAt(x, z)?.surfaceY ?? -Infinity) > b.height(x, z)) bad.push(`water on the clearing at (${x}, ${z})`);
-    const has = new Map(on.solids.map((s) => [s.id, s]));
-    const gone = off.solids.filter((s) => !has.has(s.id));
-    const ids = new Set(off.solids.map((s) => s.id));
-    const added = on.solids.filter((s) => !ids.has(s.id));
-    const other = off.solids.filter((s) => has.has(s.id) && has.get(s.id)!.tag !== s.tag);
+    // (the Ronin ledge's stones take the first unused numbers, and the clearing frees some: they are compared whole but for the number. A trunk or rock
+    //  whose number one of them has now is gone like any other; what is gone stood on a cell beside a changed vertex)
+    const cap = (s: Solid) => s.tag === 'ledge-cap';
+    const caps = (l: Level) => l.solids.filter(cap).map(({ id: _, ...s }) => JSON.stringify(s)).sort();
+    expect(caps(off).length, "the Ronin ledge's stones").toBeGreaterThan(0);
+    expect(caps(on), "the Ronin ledge's stones").toEqual(caps(off));
+    const [was, now] = [off, on].map((l) => l.solids.filter((s) => !cap(s)));
+    const has = new Map(now.map((s) => [s.id, s]));
+    const gone = was.filter((s) => !has.has(s.id));
+    const ids = new Set(was.map((s) => s.id));
+    const added = now.filter((s) => !ids.has(s.id));
+    const other = was.filter((s) => has.has(s.id) && has.get(s.id)!.tag !== s.tag);
     for (const s of gone) if (s.tag !== 'trunk' && !(s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'))) bad.push(`${s.tag} #${s.id} is gone`);
+    for (const { id, tag, box: { min: p, max: q } } of gone) if (Math.hypot(Math.max(p.x - D.x, 0, D.x - q.x), Math.max(p.z - D.z, 0, D.z - q.z)) > D.out + t.cellSize * Math.SQRT2) bad.push(`${tag ?? 'rock'} #${id} is gone, off the clearing`);
     if (added.length || other.length) bad.push(`ids moved: ${added.length} new, ${other.length} mean another piece`);
     if (LAST.cleared?.structures.length) bad.push(`built pieces on it: ${LAST.cleared.structures.join(', ')}`);
     for (const e of on.spawns.enemies) if (Math.hypot(e.pos.x - D.x, e.pos.z - D.z) < 22 && Math.abs(e.pos.y - b.height(e.pos.x, e.pos.z)) > 0.6) bad.push(`an enemy at (${e.pos.x.toFixed(0)}, ${e.pos.z.toFixed(0)}) is not on the ground`);

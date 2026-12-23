@@ -229,6 +229,7 @@ src/world/journey/palace/westWing.test.ts	40	src/world/journey/palace/palace.ts 
 src/world/journey/den.test.ts	105	src/mechanics/player/motor.ts src/world/empressDen.ts src/world/journey/den.ts src/world/journey/empressWoods.ts src/world/journey/heartWell.ts src/world/realTries.testkit.ts	nightly
 src/world/journey/denDrops.test.ts	83	src/mechanics/player/motor.ts src/world/empressDen.ts src/world/journey/den.ts src/world/journey/empressWoods.ts src/world/journey/heartWell.ts src/world/realTries.testkit.ts	nightly
 src/world/journey/denFight.test.ts	112	src/mechanics/shared/battle.ts src/world/empressDen.ts src/world/journey/den.ts src/world/journey/denFight.ts src/world/journey/empressWoods.ts src/world/journey/heartWell.ts	nightly
+src/world/journey/heartWell.test.ts	58	src/world/journey/den.ts src/world/journey/heartWell.ts src/world/slideTop.ts	nightly
 src/world/journey/pondCrossing.test.ts	87	src/world/ascent/build.ts src/world/ascent/validate.ts src/world/journey/pondCrossing.ts src/world/realTries.testkit.ts	nightly
 src/world/journey/streamDeck.test.ts	192	src/mechanics/shared/tuning.ts src/world/journey/streamDeck.ts src/world/stretch.ts	nightly
 src/world/landforms.test.ts	25	src/world/bench.ts src/world/landforms.ts src/world/riverValley.ts src/world/route.ts src/world/validate.ts	nightly

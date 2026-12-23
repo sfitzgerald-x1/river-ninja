@@ -12,7 +12,7 @@
 // OFF by default (`DEN_FIGHT_ON`), and nothing without the place (`DEN_ON`): the level is then exactly as without this code.
 //
 // STILL MISSING before it can be switched on:
-//  - the three classes' own part in battles (`BATTLE_READY` in mechanics/shared/battle.ts: only 'blade' is in it);
+//  - the sorcerer's and the berserker's own part in battles (`BATTLE_READY` in mechanics/shared/battle.ts); the ronin has his;
 //  - the game running the battles at all (`Battles` in mechanics/enemies/battle.ts: nothing in src/game makes one yet), and with it the
 //    waiting ronin, the start over after 10 s outside, the victory, the well and its place in the save;
 //  - outside this file: `battles` in `LEVEL_FIELDS` (../stretch.test.ts names every field of a level).
