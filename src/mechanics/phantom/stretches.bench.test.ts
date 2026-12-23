@@ -393,7 +393,7 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
 
   const sawAt = new Map<number, number>(), leaveUntil = new Map<number, number>();
   let still = { x: player.pos.x, z: player.pos.z, t: 0 }, bestS = s0, bestAt = 0, throwAt = -9;
-  let chase = { id: -1, d: Infinity, t: 0, since: 0 };
+  const chases = new Map<number, { d: number; hp: number; t: number }>(), left = new Map<number, number>();
   let lastFoe = -1;
 
   // THE FIGHTS HE MUST WIN (a stretch without any never comes in here). `fight`: the one he is at; `hopeAt`: when he last reached or threw at one
@@ -485,13 +485,22 @@ function attempt(st: Stretch, plan: Plan, seed: number): Try {
     }
     if (near && isMust(near)) input = stay(near, foes, s, input);
     else if (near) {
-      if (chase.id !== near.id) chase = { id: near.id, d: dist(near.pos), t: sim.time, since: sim.time };
-      else if (dist(near.pos) < chase.d - 1 || dist(near.pos) < 3.5) chase = { ...chase, d: Math.min(chase.d, dist(near.pos)), t: sim.time };
-      const blocked = sim.time - chase.t;
-      if (blocked > 3 && dist(near.pos) > 3.5) {
-        // he cannot get to him (up on something, across something): he throws, and after 10 s leaves him and walks on
-        if (sees(near) && dist(near.pos) < 24 && sim.time - throwAt > 0.45 && player.hud().shuriken > 0) (throwAt = sim.time), o.throws++, (input = s.aim(chest(near.pos), [], ['throw']));
-        if (blocked > 10) { leaveUntil.set(near.id, sim.time + 15); say(`leaves ${near.id} of ${nameOf(near.id)}: out of reach`); chase = { id: -1, d: Infinity, t: sim.time, since: sim.time }; }
+      // (each enemy has a clock of its own: two archers up on one wall, now the one nearest and now the other, must not start it again. It starts
+      //  again when he comes a metre nearer than ever, has him in his sword's reach, or has hurt him; standing right under him is none of these)
+      const d = dist(near.pos), hp = near.hp(), c = chases.get(near.id);
+      if (!c) chases.set(near.id, { d, hp, t: sim.time });
+      else if (d < c.d - 1 || hp < c.hp - 1e-6 || inReach(near)) chases.set(near.id, { d: Math.min(c.d, d), hp, t: sim.time });
+      const blocked = sim.time - chases.get(near.id)!.t;
+      if (blocked > 3) {
+        // he cannot get to him (up on something, across something): he throws, and after 10 s leaves him and walks on; the second time for good
+        if (sees(near) && d < 24 && sim.time - throwAt > 0.45 && player.hud().shuriken > 0) (throwAt = sim.time), o.throws++, (input = s.aim(chest(near.pos), [], ['throw']));
+        if (blocked > 10) {
+          const again = (left.get(near.id) ?? 0) + 1;
+          left.set(near.id, again);
+          leaveUntil.set(near.id, again > 1 ? Infinity : sim.time + 15);
+          chases.delete(near.id);
+          say(`leaves ${near.id} of ${nameOf(near.id)}: out of reach${again > 1 ? ', for good' : ''}`);
+        }
       }
     }
     o.s = along(ch, player.pos, o.s - 30, o.s + 30);
