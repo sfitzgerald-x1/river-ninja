@@ -83,6 +83,26 @@ describe('a tower with a stair', () => {
         expect(bad).toEqual([]);
       });
 
+  it.each([0.4, 0.8, 1.6])('the player runs up the lower steps and down again, %f s each way: no pacing after him, he gets his swings', { timeout: 60_000 }, (leg) => {
+    const rows: string[] = [];
+    const bad: string[] = [];
+    for (const from of [at(-9, 0, 0), at(5, 0, 7), at(14, 0, 1)]) {
+      const s = stage(tower(true), [from], at(9.5, 0.001, 0));
+      let far = 0;
+      for (let i = 0; i < 20 * 60; i++) {
+        const k = Math.abs((((i * FIXED_DT) / leg + 1) % 2) - 1); // 1 at the foot, 0 on the sixth step
+        const x = 5 + 4.5 * k;
+        s.step(at(x, Math.max(0, Math.ceil((8.05 - x) / 0.55 - 1e-6)) * (TOP / 12) + 0.001, 0));
+        if (i > 5 * 60 && distXZ(s.bs[0].pos, s.p.pos) > 6) far++;
+      }
+      const row = `from (${from.x}, ${from.z}): swings ${swings(s)}, further than 6 m after the first 5 s: ${(far / 60).toFixed(1)} s`;
+      rows.push(row);
+      if (swings(s) < 3 || far > 3 * 60) bad.push(row);
+    }
+    console.log(`[foot] ${leg} s each way:\n  ${rows.join('\n  ')}`);
+    expect(bad).toEqual([]);
+  });
+
   it('he comes down while the search is still on: the question is dropped with him', () => {
     const s = stage(tower(true), [at(-9, 0, 0)], at(-14, 0.001, 0)); // (as if he had just stood up there)
     const b = s.bs[0];
