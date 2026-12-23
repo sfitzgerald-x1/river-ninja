@@ -433,7 +433,9 @@ export interface EnemySpawn {
   guardBox?: Box3;
   /** LETS GO of a player who runs away (ordinary bandits and the bandit lieutenant read it; the Mechanics Lead's rule): once he has been more than `post` m
    *  from his own post AND the player more than `gap` m from him, both for a second, he goes home. Within `gap` he fights
-   *  wherever he is; a hit keeps him after the player for a few seconds. Absent: he follows until he loses him from sight. */
+   *  wherever he is; a hit keeps him after the player for a few seconds (not a throw from beyond his sight that is turned, tuning.ts UNSEEN_THROW).
+   *  EACH MAN BY HIS OWN SPAWN: set it on every member of a lieutenant's group. When the lieutenant lets go, those of his men who have it go home with
+   *  him; as long as he lives, he and they are whole again once they are home and have looked round there for a while. Absent: he follows until he loses him from sight, and keeps his wounds. */
   letGo?: { post: number; gap: number };
   /** A RESERVE ('blade' only; other classes ignore it; every blade of the group carries the same value). When the first of the
    *  group goes alert, the `hold` living members farthest from the player at that step hold back: each stands at his post,
