@@ -1000,11 +1000,125 @@ describe('a white ninja who lies in wait looks and listens', () => {
     expect(short).toBeGreaterThanOrEqual(-1.5 * STEP);
   }, T);
 
+  // bb. The other side of row aa (the Mechanics Lead): standing by must not be a white that can be cut for the length of the pause.
+  it('bb. he strikes it while it stands by after a let-go: it wakes on that very step, once, and answers with its whole warning', () => {
+    let woke = 0, answered = 0, soonest = Infinity, latest = 0, short = Infinity;
+    for (const i of SEEDS) {
+      const rng = new Rng(51_001 + i * 53), b = Math.PI + (rng.next() - 0.5) * 2, d = 1.2 + rng.next(), x = Math.sin(b) * d, z = Math.cos(b) * d;
+      const w = rig([white(501, 0, 0, { at: at(0, 0, 21), radius: 4 })]), a = w.phantoms[0];
+      put(w, 0, 21);
+      go(w, 'stand', 0, 1, () => cues(w) > 0);
+      go(w, 'stand', 0, 4, () => (put(w, x, z), a.squad.ambushAt === null));
+      go(w, 'stand', 0, 0.05 + (3.3 * i) / SEEDS.length, () => void put(w, x, z)); // (from its first steps to the pause's end)
+      expect([i, a.standsBy, a.awareness(), cues(w)]).toEqual([i, true, 'unaware', 1]);
+      const r = a.receiveHit(makeHit(w.player, a, { kind: 'swipe', damage: 1, knockback: 0 }), w.ctx()), t0 = w.sim.time;
+      if (r.applied && a.awareness() === 'alert' && !a.standsBy && cues(w) === 2) woke++;
+      go(w, 'stand', 0, 8);
+      const x5 = warnings(w, a.id, t0);
+      if (x5.cuts) answered++;
+      soonest = Math.min(soonest, x5.soonest);
+      latest = Math.max(latest, x5.soonest);
+      short = Math.min(short, x5.short);
+      expect([i, cues(w)]).toEqual([i, 2]);
+    }
+    console.log(`[notice] bb. struck while it stands by after a let-go: awake on that step ${woke} of 20, answered ${answered}; its first warning ${soonest.toFixed(2)} to ${latest.toFixed(2)} s after the blow, shortest warning ${short.toFixed(3)} s off`);
+    expect([woke, answered]).toEqual([20, 20]);
+    expect(short).toBeGreaterThanOrEqual(-1.5 * STEP);
+  }, T);
+
+  // cc. (the reviewer) Near is not "fights him": without noticeIdle a group up on a wall's top, woken by his hit, that cannot reach him keeps
+  //     the one below standing by for as long as he stays.
+  it('cc. the group he hit stands on a 20 m top and cannot reach him: the one on the ground stands by at first, and rises once that one has done nothing for noticeIdle', () => {
+    let early = Infinity, late = 0, down = 0;
+    for (const i of SEEDS) {
+      const rng = new Rng(53_001 + i * 61), dir = i % 2 ? 1 : -1, x = dir * 2 * rng.next(), z = 7 + 3 * rng.next();
+      const top = solid(box3(dir * 9, 0, -1.5, dir * 9 + 3, 20, 1.5)), up: EnemySpawn = { ...white(501, dir * 9 + 1.5, 0, { at: at(0, 60, 0) }, 5), pos: at(dir * 9 + 1.5, 20, 0) };
+      const sp = [up, white(601, 0, 0, { at: OVERHEAD }, 6)], w = rig(sp, authored(sp, { solids: [top] })), [a, b] = w.phantoms as B[];
+      put(w, x, z);
+      a.receiveHit(makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 }), w.ctx());
+      const t0 = w.sim.time;
+      go(w, 'stand', 0, 20, () => (put(w, x, z), cues(w, 6) > 0));
+      const told = w.events('enemyTelegraph', (e: B) => e.enemyId === a.id).map((e: B) => e.time as number), last = Math.max(t0, ...told);
+      if (cues(w, 6) === 0) {
+        // (it found a mark down there after all and fights him: then the second goes on standing by)
+        down++;
+        expect([i, told.length > 0, w.sim.time - last < PHANTOM_AI.noticeIdle, b.standsBy, a.awareness()]).toEqual([i, true, true, true, 'alert']);
+        continue;
+      }
+      expect([i, cues(w, 5), cues(w, 6), b.awareness()]).toEqual([i, 1, 1, 'alert']);
+      early = Math.min(early, w.sim.time - last);
+      late = Math.max(late, w.sim.time - last);
+    }
+    console.log(`[notice] cc. the first group on a top (it got down and fought him in ${down} of 20: the second stood by); in the others the second rose ${early.toFixed(2)} to ${late.toFixed(2)} s after that one had last done anything`);
+    expect(down).toBeLessThanOrEqual(5);
+    expect(early).toBeGreaterThanOrEqual(PHANTOM_AI.noticeIdle - 2 * STEP);
+    expect(late).toBeLessThanOrEqual(PHANTOM_AI.noticeIdle + 0.1);
+  }, T);
+
+  // dd. (the reviewer) Row x for a wall: without the clear line it turns after him behind the stone, and rises there the step the first is dead.
+  it('dd. standing by, and he is quiet behind a wall when the first group dies: it does not turn after him and does not rise until it sees him', () => {
+    let blind = 0, turned = 0, late = 0;
+    for (const i of SEEDS) {
+      const rng = new Rng(55_001 + i * 67), dir = i % 2 ? 1 : -1, wall = solid(box3(Math.min(-6 * dir, -dir), -1, 3, Math.max(-6 * dir, -dir), 5, 3.4)), open = [dir * (3.5 + rng.next()), 5];
+      const sp = [white(501, dir * 11, 8, { at: OVERHEAD }, 5), white(601, 0, 0, { at: OVERHEAD }, 6)], w = rig(sp, authored(sp, { solids: [wall] })), [a, b] = w.phantoms as B[];
+      put(w, open[0], open[1]);
+      a.receiveHit(makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 }), w.ctx());
+      go(w, 'stand', 0, 1.2, () => (put(w, open[0], open[1]), b.standsBy));
+      go(w, 'stand', 0, 0.6, () => void put(w, open[0], open[1]));
+      expect([i, b.standsBy, cues(w, 6)]).toEqual([i, true, 0]);
+      const yaw = b.wantYaw, x = -dir * (3 + rng.next()), behind = () => {
+        put(w, x, 5.5);
+        turned = Math.max(turned, Math.abs(wrapAngle(b.wantYaw - yaw)));
+      };
+      go(w, 'stand', 0, 0.4, behind);
+      a.die(w.ctx(), false);
+      go(w, 'stand', 0, 1, behind);
+      blind += cues(w, 6);
+      const t0 = w.sim.time;
+      go(w, 'stand', 0, 1, () => (put(w, open[0], open[1]), cues(w, 6) > 0));
+      expect([i, cues(w, 6)]).toEqual([i, 1]);
+      late = Math.max(late, w.sim.time - t0);
+    }
+    console.log(`[notice] dd. behind a wall: ${blind} cues meanwhile, turned ${turned.toFixed(2)} rad after him, rose within ${late.toFixed(2)} s of seeing him again`);
+    expect(blind).toBe(0);
+    expect(turned).toBeLessThan(1e-6);
+    expect(late).toBeLessThanOrEqual(0.1);
+  }, T);
+
+  // ee. INTENDED (the captain): Phase is a boss's power, and getting past somebody is what it is for. A jump from a stand, two Phase steps
+  //     and the double jump in the air carry no run's noise. Do not "cure" this; the ordinary hop, slide and sprint are loud (rows b, v).
+  it('ee. as intended: a standing jump with two Phase steps and a double jump in the air gets past 3 m behind it unheard', () => {
+    let fewest = Infinity, across = Infinity;
+    const heard = SEEDS.filter((i) => {
+      const rng = new Rng(57_001 + i * 71), dir = i % 2 ? 1 : -1, w = rig([white(501)]), yaw = (dir * Math.PI) / 2;
+      w.player.grantAbility('phase');
+      put(w, -dir * (4 + rng.next()), -3);
+      go(w, 'stand', yaw, 0.3);
+      const x0 = w.player.pos.x;
+      let steps = 0, was = JSON.stringify(w.player.body.phasedTo); // (where his last Phase step ended)
+      for (let k = 0; k < 150 && !(k > 5 && w.player.view().grounded); k++) {
+        const press: Action[] = k === 0 || k === 44 ? ['jump'] : k >= 8 && steps < 2 && k % 4 === 0 ? ['ability3' as Action] : [];
+        w.step(scriptedInput(['forward', 'jump'], press, [], yaw));
+        const now = JSON.stringify(w.player.body.phasedTo);
+        if (now !== was) steps++;
+        was = now;
+      }
+      fewest = Math.min(fewest, steps);
+      across = Math.min(across, Math.abs(w.player.pos.x - x0));
+      go(w, 'stand', yaw, 1);
+      return cues(w) > 0;
+    }).length;
+    console.log(`[notice] ee. past it by Phase in the air: ${fewest}+ Phase steps, ${across.toFixed(1)}+ m across, noticed ${heard} of 20`);
+    expect(fewest).toBeGreaterThanOrEqual(2);
+    expect(across).toBeGreaterThan(8);
+    expect(heard).toBe(0);
+  }, T);
+
   // j. Pins the numbers; it shows nothing about what is done with them.
   it('j. the numbers', () => {
-    const { noticeLoudMul, noticeLoudFor, noticeHold, noticeRearm, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo, noticeRearmMax, noticeNearer, noticeShrine, noticeBossExit, noticeAirFor, noticeClose } = PHANTOM_AI;
-    const got = [noticeLoudMul, noticeLoudFor, noticeHold, noticeRearm, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo, STEALTH.noiseWalk, STEALTH.noiseRun, STEALTH.noiseSprint, NINJA.visionRange, NINJA.visionHalfAngleDeg, NINJA.detectTimeNear, NINJA.detectTimeFar, NINJA.detectDrain, noticeRearmMax, noticeNearer, noticeShrine, noticeBossExit, noticeAirFor, noticeClose];
+    const { noticeLoudMul, noticeLoudFor, noticeHold, noticeRearm, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo, noticeRearmMax, noticeNearer, noticeShrine, noticeBossExit, noticeAirFor, noticeClose, noticeIdle } = PHANTOM_AI;
+    const got = [noticeLoudMul, noticeLoudFor, noticeHold, noticeRearm, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo, STEALTH.noiseWalk, STEALTH.noiseRun, STEALTH.noiseSprint, NINJA.visionRange, NINJA.visionHalfAngleDeg, NINJA.detectTimeNear, NINJA.detectTimeFar, NINJA.detectDrain, noticeRearmMax, noticeNearer, noticeShrine, noticeBossExit, noticeAirFor, noticeClose, noticeIdle];
     console.log(`[notice] j. ${got.join(' ')}`);
-    expect(got).toEqual([2, 0.2, 4, 2, 0.3, 0.25, 0.6, 0.8, 2, 3, 18, 1, 3, 7, 10, 16, 50, 0.25, 1, 0.4, 4, 0.5, 15, 25, 1.5, 8]);
+    expect(got).toEqual([2, 0.2, 4, 2, 0.3, 0.25, 0.6, 0.8, 2, 3, 18, 1, 3, 7, 10, 16, 50, 0.25, 1, 0.4, 4, 0.5, 15, 25, 1.5, 8, 12]);
   });
 });
