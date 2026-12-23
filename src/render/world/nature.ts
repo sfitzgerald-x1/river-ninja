@@ -310,8 +310,16 @@ export class Forest {
           pose=fitTree(tree,profile,terrain,grid);
         }
         if(!pose) { stem.active=false; continue; }
+        // Fan the den's lower tiers farther than the leader. Scale about
+        // the fitted socket, never the bole, Y axis or shared cultivar.
+        const den=tag==='den-maple' && kind==='maple';
         for(const limb of profile.limbs) {
-          groups.get(key)!.push({matrix:pose.clone().multiply(limb),anchor:matrix,stem,kind});
+          const graft=pose.clone();
+          if(den) {
+            const width=limb===profile.limbs[0]?1.41:1.54;
+            graft.scale(new T.Vector3(width,1,width));
+          }
+          groups.get(key)!.push({matrix:graft.multiply(limb),anchor:matrix,stem,kind});
         }
         const top=stem.top, [x,pivot,z]=pose.elements.slice(12,15);
         if(tree.scenery) {
