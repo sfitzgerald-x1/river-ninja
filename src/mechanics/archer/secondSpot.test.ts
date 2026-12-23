@@ -2,10 +2,10 @@
 // she has no shot at him from it: she walks down her stair to the spot, shoots from there and goes home when he is off the roof. The tower
 // is built here from solids to the real one's measurements, shifted by SHIFT (world → the flat level, its ground at 0).
 //
-// WHAT THE GIVEN SPOT CAN DO (row b0, by geometry, no archer needed): from no place on this stair does she both SEE a man in the middle of
-// the roof (her eyes reach 30° up, NINJA.visionUpDeg) and have a clear line to his chest past the roof's edge. So row b's bar cannot hold
-// at the given spot with every gate unchanged: b1 prints what happens there; the bar is asserted in b2 on the same tower with the spot 1.5 m
-// past the stair's foot. Rows c to i use the given spot; `relay` (a group mate's call, `notice`) keeps her alert there where a row needs it.
+// WHAT THE SPOT CAN DO (row b0, by geometry): from the stair's foot her bow has a clear line past the roof's edge to a man on its western
+// 1.4 m, and he is 31 to 38° up: more than the 30° an archer sees at her post, so she looks up to 45° while she is alert and away from it
+// (the lead's ruling; row s). The eastern half is cover from her (row c). `relay` (a group mate's call, `notice`) keeps her alert at the spot
+// where a row needs it.
 import { describe, expect, it } from 'vitest';
 import { BODY_SIZE, type EnemySpawn, type HitInfo, type InputState, type Level } from '../../core/contract';
 import { box3, distXZ, type Vec3 } from '../../core/math';
@@ -45,9 +45,7 @@ function tower(missing: readonly number[] = []): Level {
 }
 const POST = T(61.7, FLOOR, -69.1);
 const WATCH = T(54, 8, -77);
-const GIVEN = T(53.7, topAt(53.7), -68.7);
-/** The same spot moved 1.5 m past the stair's foot (row b2). */
-const PAST = T(51.9, GROUND, -68.7);
+const GIVEN = T(53.8, topAt(53.8), -68.7);
 const CLEARING = T(54, GROUND, -77);
 const HIDE = T(130, GROUND, -67.6); // 68 m off, behind the tower: beyond every sight and hearing of hers
 const onRoof = (x: number) => T(x, ROOF, -68);
@@ -144,38 +142,60 @@ describe('an archer\'s second spot', () => {
     expect(far).toBeLessThanOrEqual(ARCHER_AI.postRadius + 0.1);
   });
 
-  it('b0: the geometry: no place on this stair both sees a man in the middle of the roof and has a line to his chest; the ground past its foot has both', T_ROW, () => {
+  it('b0: the geometry: at the spot she has a line to a man on the western 1.3 m of the roof, and he is higher up than she sees at her post, never higher than she sees out there', T_ROW, () => {
     const { w } = setup(undefined, 'stub');
     const phys = w.sim.physics;
-    const man = onRoof(61);
-    const chest = at(man.x, man.y + BODY_SIZE.player.height * 0.6, man.z);
-    const look = (x: number, z: number) => {
-      const p = T(x, 0, z);
-      const y = groundTop(phys, p.x, p.z, POST.y + 0.45).y;
-      const yaw = yawToward(p, man);
-      const bow = at(p.x + Math.sin(yaw) * ARCHER_AI.bowForward, y + ARCHER_AI.bowHeight, p.z + Math.cos(yaw) * ARCHER_AI.bowForward);
-      const up = (Math.atan2(man.y + BODY_SIZE.player.height / 2 - (y + NINJA.eyeHeight), Math.hypot(man.x - p.x, man.z - p.z)) * 180) / Math.PI;
-      return { up, line: phys.lineOfSight(bow, chest) };
+    const y = groundTop(phys, GIVEN.x, GIVEN.z, GIVEN.y + 0.45).y; // (where her body rests: the higher tread under it)
+    const look = (x: number) => {
+      const man = onRoof(x);
+      const yaw = yawToward(GIVEN, man);
+      const bow = at(GIVEN.x + Math.sin(yaw) * ARCHER_AI.bowForward, y + ARCHER_AI.bowHeight, GIVEN.z + Math.cos(yaw) * ARCHER_AI.bowForward);
+      const up = (Math.atan2(man.y + BODY_SIZE.player.height / 2 - (y + NINJA.eyeHeight), distXZ(man, GIVEN)) * 180) / Math.PI;
+      return { up, line: phys.lineOfSight(bow, at(man.x, man.y + BODY_SIZE.player.height * 0.6, man.z)) };
     };
-    let both = 0, n = 0;
-    for (let x = 53.06; x < 59.1; x += 0.05)
-      for (let z = -69.6; z <= -66.4; z += 0.1) {
-        const l = look(x, z);
-        n++;
-        if (l.line && l.up <= NINJA.visionUpDeg) both++;
-      }
-    const g = look(53.7, -68.7), p = look(51.9, -68.7);
-    say(`b0: he at 61.0: ${both} of ${n} places on the stair have sight and line; at the given spot he is ${g.up.toFixed(1)}° up (she sees to ${NINJA.visionUpDeg}°), line ${g.line}; at 51.9, past the foot: ${p.up.toFixed(1)}°, line ${p.line}`);
-    expect(both).toBe(0);
-    expect(p.up).toBeLessThan(NINJA.visionUpDeg);
-    expect(p.line).toBe(true);
+    const row = [59.7, 60, 60.3, 60.6, 60.8, 61, 61.5, 62].map((x) => ({ x, ...look(x) }));
+    say(`b0: ${row.map((q) => `${q.x}: ${q.up.toFixed(1)}° up, line ${q.line}`).join(' · ')}`);
+    for (const q of row.filter((k) => k.x <= 60.8)) {
+      expect(q.line, `line at ${q.x}`).toBe(true);
+      expect(q.up, `at ${q.x}`).toBeGreaterThan(NINJA.visionUpDeg);
+      expect(q.up, `at ${q.x}`).toBeLessThan(ARCHER_AI.secondSpot.upDeg);
+    }
   });
 
-  /** Row b: he lands in the middle of the roof at one of 20 phases of her scan, and stands there 60 s. */
-  const stands = (spot: Vec3, seed: number) => {
+  it('s: how far up she sees: 30° at her post, unaware or alert; 45° alert on her way and at the spot; 30° again once she has lost him and at home; without the field 30° always', T_ROW, () => {
+    const { w, a } = setup(GIVEN, 'real');
+    const up: Record<string, number> = { 'unaware at her post': a.looksUpTo() };
+    w.run(0.3);
+    relay(w, a, onRoof(60.2));
+    w.step();
+    expect([a.awareness(), a.secondSpotLeg()]).toEqual(['alert', 'post']);
+    up['alert at her post'] = a.looksUpTo();
+    sendOut(w, a, () => a.secondSpotLeg() === 'out' && a.awareness() === 'alert' && a.pos.x < T(57, 0, 0).x, onRoof(60.2));
+    up['on her way'] = a.looksUpTo();
+    sendOut(w, a, () => atSpot(a) && a.awareness() === 'alert', onRoof(60.2));
+    up['at the spot'] = a.looksUpTo();
+    let lost = false;
+    w.run(20, undefined, () => (lost = a.secondSpotLeg() !== 'post' && a.awareness() !== 'alert')); // (nobody calls any more, he is far off)
+    expect(lost, 'she lost him out there').toBe(true);
+    up['lost him, out there'] = a.looksUpTo();
+    let back = false;
+    w.run(20, undefined, () => (back = home(a)));
+    expect(back, 'home again').toBe(true);
+    up['home again'] = a.looksUpTo();
+    const plain = setup(undefined, 'real');
+    plain.w.run(0.3);
+    let most = 0;
+    plain.w.run(10, undefined, relaying(plain.w, plain.a, onRoof(60.2), () => void (most = Math.max(most, plain.a.looksUpTo()))));
+    up['no field, called for 10 s'] = most;
+    say(`s: ${Object.entries(up).map(([k, v]) => `${k} ${v}°`).join(' · ')}`);
+    expect(up).toEqual({ 'unaware at her post': 30, 'alert at her post': 30, 'on her way': 45, 'at the spot': 45, 'lost him, out there': 30, 'home again': 30, 'no field, called for 10 s': 30 });
+  });
+
+  /** Row b: he lands on the roof at `x`, at one of 20 phases of her scan, and stands there 60 s. */
+  const stands = (spot: Vec3, x: number, seed: number) => {
     const { w, a } = setup(spot, 'stub');
     w.run(0.3 + (seed / 20) * a.scanCycle());
-    const man = onRoof(61);
+    const man = onRoof(x);
     Object.assign(w.player.pos, { x: man.x, y: man.y + 1.5, z: man.z });
     Object.assign(w.player.vel, { x: 0, y: -1, z: 0 });
     w.run(2, undefined, () => {
@@ -194,19 +214,19 @@ describe('an archer\'s second spot', () => {
     const tells = w.events('enemyTelegraph', (p) => p.enemyId === a.id && p.kind === 'shoot');
     return { own, reached, first: tells.length ? tells[0].time - t0 : -1, draws: tells.length, hits: w.arrowHits().length, far };
   };
-  const twenty = (name: string, spot: Vec3) => {
-    const rows = Array.from({ length: 20 }, (_, i) => stands(spot, i));
+  const twenty = (name: string, x: number, spot = GIVEN) => {
+    const rows = Array.from({ length: 20 }, (_, i) => stands(spot, x, i));
     const drew = rows.filter((r) => r.first >= 0);
     say(`${name}: spot ${show(spot)}: alert by her own senses ${rows.filter((r) => r.own).length} of 20, reached it ${rows.filter((r) => r.reached).length}, drew ${drew.length}; first draw mean ${mean(drew.map((r) => r.first)).toFixed(2)} s, latest ${Math.max(-1, ...drew.map((r) => r.first)).toFixed(2)} s; draws ${mean(rows.map((r) => r.draws)).toFixed(1)} and hits ${mean(rows.map((r) => r.hits)).toFixed(1)} a run; farthest from it afterwards ${Math.max(...rows.map((r) => r.far)).toFixed(2)} m`);
     return rows;
   };
-  it('b1: the GIVEN spot, he in the middle of the roof, 20 runs of 60 s: printed; she goes there every time (the bar of 18 draws cannot hold here: b0)', T_LONG, () => {
-    const rows = twenty('b1 (given; the bar is NOT met here)', GIVEN);
+  it('b1: he stands on the western part of the roof (60.2), 20 runs of 60 s: she goes there every time, draws in at least 18, the first within 6 s', T_LONG, () => {
+    const rows = twenty('b1 (he at 60.2)', 60.2);
     expect(rows.filter((r) => r.reached).length).toBe(20);
-  });
-  it('b2: the spot past the stair\'s foot, the same 20 runs: a draw in at least 18, the first within 6 s', T_LONG, () => {
-    const rows = twenty('b2 (past the foot)', PAST);
     expect(rows.filter((r) => r.first >= 0 && r.first <= 6).length).toBeGreaterThanOrEqual(18);
+  });
+  it('b2: the same with him in the middle (61.0), just past what she reaches from the spot (printed)', T_LONG, () => {
+    expect(twenty('b2 (he at 61.0)', 61)).toHaveLength(20);
   });
 
   it.each([['called once', false], ['called again and again', true]] as const)('c: he stands on the roof\'s eastern half, no line even from the spot (%s): no running to and fro', T_ROW, (name, calls) => {
@@ -407,9 +427,8 @@ describe('the level\'s check: secondSpotProblems', () => {
     }
     return p;
   };
-  it('this tower passes, with the given spot and with the one past its foot', T_ROW, () => {
+  it('this tower passes, with the spot and without', T_ROW, () => {
     expect(check(lookout(GIVEN))).toEqual([]);
-    expect(check(lookout(PAST))).toEqual([]);
     expect(check(lookout())).toEqual([]);
   });
   it('it fails with the spot in the air, inside the roof\'s post, 0.1 m from a drop, on a stair that misses three treads, on a blade, on an archer without watch', T_ROW, () => {

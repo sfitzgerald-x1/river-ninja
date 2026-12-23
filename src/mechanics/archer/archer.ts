@@ -336,8 +336,9 @@ export const ARCHER_AI = {
   surfaceDy: 1.0, // m: the player is "on its surface" within this height of its feet
   /** SECOND SPOT (EnemySpawn.secondSpot): he has been above her `after` s before she goes; she keeps a direction `keep` s before she may
    *  turn round; "above her" reaches postRadius + `beyond` m (plan); she stops within `arrive` m of the place and walks back to it once she
-   *  is `stray` m off it (a push). */
-  secondSpot: { after: 1, keep: 1, beyond: 3, arrive: 0.1, stray: 0.25 },
+   *  is `stray` m off it (a push). `upDeg`: how far up she sees while alert and away from her post for it (at her post, and unalerted,
+   *  NINJA.visionUpDeg: a player may get above an archer unseen; here she is looking for the man over her head). */
+  secondSpot: { after: 1, keep: 1, beyond: 3, arrive: 0.1, stray: 0.25, upDeg: 45 },
   // --- the cornered jab ---
   jabRadius: 1.9,
   jabArcDeg: 70,
@@ -1448,7 +1449,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const vision = {
       range: (alertish ? ARCHER.visionRangeAlert : NINJA.visionRange) * mul,
       halfAngleDeg: this.sitting ? ARCHER_AI.sitHalfAngleDeg : NINJA.visionHalfAngleDeg,
-      upDeg: NINJA.visionUpDeg,
+      upDeg: this.looksUpTo(),
       downDeg: ARCHER.visionDownDeg,
       eyeHeight: this.sitting ? ARCHER_AI.sitEyeHeight : NINJA.eyeHeight,
     };
@@ -1876,6 +1877,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Where does she hold now? */
   private holdsAt(): Vec3 {
     return this.spotLeg === 'out' && this.spot ? this.spot : this.post;
+  }
+  /** How far up she sees now, in degrees (tests / debug). */
+  looksUpTo(): number {
+    return this.spotLeg !== 'post' && this.aware === 'alert' ? ARCHER_AI.secondSpot.upDeg : NINJA.visionUpDeg;
   }
   /** Which leg of it she is on (tests / debug). */
   secondSpotLeg(): 'post' | 'out' | 'back' {
