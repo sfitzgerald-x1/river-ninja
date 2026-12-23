@@ -46,14 +46,19 @@ function run(L: Level, route: readonly XZ[], seed: number): { secs: number; lost
   let died = false;
   sim.events.on('awareness', (e) => { level.set(e.enemyId, e.level); if (e.level === 'alert') noticed.add(e.enemyId); });
   const blows: string[] = [];
-  sim.events.on('playerDamaged', (e) => {
-    lost += e.amount;
-    const by = Object.entries(e).filter(([k, v]) => /id$|by|source|kind|attack/i.test(k) && v !== undefined).map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`).join(',');
-    const near = foes.filter((a) => a.alive() && Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z) < 6).map((a) => `${a.id}`).join('/');
-    blows.push(`${(n * FIXED_DT).toFixed(1)}s (${p.pos.x.toFixed(0)},${p.pos.z.toFixed(0)}) -${e.amount} ${by} near ${near}`);
-  });
+  sim.events.on('playerDamaged', (e) => { lost += e.amount; });
   sim.events.on('playerDied', () => { died = true; });
   const foes = sim.actors.filter((a) => a !== (p as unknown as Actor));
+  // (who strikes him: the hit itself names its owner)
+  const me = p as unknown as Actor, real = me.receiveHit.bind(me);
+  me.receiveHit = (hit, ctx) => {
+    const res = real(hit, ctx);
+    if (res.applied && res.damage > 0) {
+      const a = foes.find((q) => q.id === hit.attackerId);
+      blows.push(`${(n * FIXED_DT).toFixed(1)}s (${p.pos.x.toFixed(0)},${p.pos.z.toFixed(0)}) -${res.damage} ${hit.kind} by ${hit.attackerId}${a ? ` from ${Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z).toFixed(0)} m` : ''}`);
+    }
+    return res;
+  };
   let i = 1;
   let leg = 0;
   let most = 0;
@@ -88,6 +93,9 @@ it('measure: the same enemies without the fork and with it', () => {
       const dead = rs.filter((q) => q.died);
       const hist = [0, 1, 2, 3, 4, 5, 6].map((h) => rs.filter((q) => Math.min(6, Math.ceil(q.lost)) === h).length).join('/');
       console.log(`LINESMEASURE fork ${on ? 'ON ' : 'OFF'} ${l.name}: ${med(rs.map((q) => q.secs)).toFixed(1)} s, median ${med(rs.map((q) => q.lost))} lost, runs by hearts lost 0..6: ${hist}; deaths ${dead.length} of 36, not there ${rs.filter((q) => !q.arrived && !q.died).length}`);
+      const tally = new Map<string, number>();
+      for (const q of rs) for (const t of q.blows) { const k = t.replace(/^\S+ \S+ /, '').replace(/ from .*/, ''); tally.set(k, (tally.get(k) ?? 0) + 1); }
+      console.log(`LINESMEASURE fork ${on ? 'ON ' : 'OFF'} ${l.name} blows in all runs: ${[...tally].sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k} x${v}`).join(', ') || 'none'}`);
       for (const q of dead) console.log(`LINESMEASURE fork ${on ? 'ON ' : 'OFF'} ${l.name} DEAD run ${q.k}: ${q.blows.join(' ; ')}`);
     }
   }
