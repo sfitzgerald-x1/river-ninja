@@ -34,6 +34,9 @@ function prep(o: { posts: Vec3[]; bossAt: Vec3; narrowThird?: boolean; engaged?:
       Object.assign(w.player.pos, p);
       Object.assign(w.player.vel, at(0, 0, 0));
     }
+    // (he sways on one spot under their arrows for up to a minute: kept alive, or he would die, come back there and never be 3 m from it, and
+    //  nobody draws at a man who has just come back: shared/arrival.ts)
+    (w.player as unknown as { health: { heal(n: number): void } }).health.heal(9);
     w.step(w.input([]));
   };
   step();
@@ -78,6 +81,7 @@ it('the King in a post\'s lane: the other two keep alternating every 4.9 s; when
   const next = w.releases().slice(n, n + 3).map((r) => r.p.ownerId);
   console.log(`[lane] cleared: the next three releases ${next.join(',')}`);
   expect(next).toContain(far.id);
+  expect(w.events('playerDied').length, 'he lived through it').toBe(0);
 });
 
 it('the preferred post goes blind on the very tick the gap expires: the other post draws on that tick (no extra tick)', () => {
