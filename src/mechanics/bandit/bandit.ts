@@ -32,7 +32,8 @@ import { newWayAsker, wayOnFoot, type WayPlanner } from '../shared/wayOnFoot';
 import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { HOLD, type HoldMember } from '../enemies/squad';
 import { bodyNearby, memberAtRest } from '../shared/rest';
-import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, searchSpot, type SquadKing, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, tooWet, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, searchSpot, type SquadKing, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
+import { nearestDry, tooDeep, tooWet } from './water';
 
 export const R = BODY_SIZE.ninja.radius;
 /** A mid-vault retarget's alternate touchdown lies within this (m, horizontal) / VAULT_ALT_DY (m) of the original. */
@@ -1619,6 +1620,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.soughtAt = ctx.time; // (UNREACHED: straightFails)
     this.soughtX = goal.x;
     this.soughtZ = goal.z;
+    this.ashore = false;
     if (hazardFor(ctx.physics, this.pos, R, this.stand)) {
       // standing in a hazard (knocked there, spawned there): the steerer refuses every probe — walk straight out
       const dx = goal.x - this.pos.x;
@@ -1653,7 +1655,8 @@ export class BanditActor implements EnemyActor, HoldMember {
       const dir = { x: this.wish.x / l, y: 0, z: this.wish.z / l };
       if (this.pathOk(ctx, dir)) return r;
       this.reject(ctx, dir); // the steerer's detour leads off an edge: fall through to the edge-follow
-    } else this.reject(ctx, g);
+    } else if (this.atHim && (this.wetStep as boolean)) return this.keepShore(ctx, g, gd - arrive, speed);
+    else this.reject(ctx, g);
     const wet = this.wetStep as boolean; // (pathOk sets it)
     if (!this.edge || distXZ(this.edge.goal, goal) > 1) this.edge = { goal: { ...goal }, side: this.pickSide(ctx, g), stuck: 0, flips: 0, near: gd, shore: 0 };
     const e = this.edge;
@@ -1999,7 +2002,8 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.releaseMelee();
       if (dxz > 2.5) {
         const wp = this.chaseGoal(ctx, tp);
-        this.moveTo(ctx, wp, this.chaseSpeedTo(dxz), wp === tp ? 2.5 : 0.4);
+        if (wp === tp) this.moveAtHim(ctx, tp, this.chaseSpeedTo(dxz), 2.5);
+        else this.moveTo(ctx, wp, this.chaseSpeedTo(dxz), 0.4);
       }
       this.wantYaw = want;
       return;
@@ -2059,7 +2063,16 @@ export class BanditActor implements EnemyActor, HoldMember {
       // a waypoint on the way (his camp's opening, the planner's route) is walked TO, never stopped short of by the
       // hold distance (the stuck-at-the-opening bug)
       const wp = this.chaseGoal(ctx, goal);
-      const r = this.moveTo(ctx, wp, dxz > 5 ? this.chaseSpeedTo(dxz) : Math.min(BANDIT.chaseSpeed, 4.5), wp !== goal ? 0.4 : flank ? 0.4 : stop);
+      const pace = dxz > 5 ? this.chaseSpeedTo(dxz) : Math.min(BANDIT.chaseSpeed, 4.5);
+      const r = wp === tp ? this.moveAtHim(ctx, tp, pace, stop) : this.moveTo(ctx, wp, pace, wp !== goal ? 0.4 : flank ? 0.4 : stop);
+      if (this.ashore) {
+        // UNREACHED: deep water before him. He stands there: at once that way has failed, and nothing is counted toward a detour
+        if (r === 'blocked') this.straightFailed();
+        this.releaseMelee();
+        this.resetStuck();
+        this.wantYaw = want;
+        return;
+      }
       if (r === 'blocked') this.noProgressT += ctx.dt; // a refused path counts double toward the detour
       if (r === 'blocked' && wp === tp && this.countsTry(dy)) this.straightFailed();
       this.trackProgress(ctx, flank ?? tp, flank ? distXZ(this.pos, flank) : dxz);
@@ -2394,7 +2407,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   private tryX = 0;
   private tryZ = 0;
   /** The straight way has failed, and is still not open. */
-  private barred = false;
+  protected barred = false;
   private lookAt = -Infinity;
   /** There is no way to him (none found, none proven, or its legs gave it up), until he is where it can get to (inReach). */
   private cutOff = false;
@@ -2402,6 +2415,11 @@ export class BanditActor implements EnemyActor, HoldMember {
   private readonly cutThrow = new UnseenThrow();
   /** The last footing refused was refused for deep water. */
   private wetStep = false;
+  /** This walk goes straight at the player (moveAtHim); its last step was taken, or refused, at the edge of deep water (keepShore)… */
+  private atHim = false;
+  protected ashore = false;
+  /** …and led along it. */
+  private alongShore = false;
   /** In deep water: the bank it walks out to, the nearest it has come and s without headway; those it did not get to. */
   private shore: { at: Vec3; near: number; t: number } | null = null;
   private shoresTried: Vec3[] = [];
@@ -2414,6 +2432,46 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** Is a way round of this length too long for it? (The lieutenant's.) */
   protected tooLong(_from: Readonly<Vec3>, _way: readonly Vec3[]): boolean {
     return false;
+  }
+  /** moveTo, the goal being the player himself: at the edge of deep water he keeps the shore. (Not a King's man: his planner leads him.) */
+  protected moveAtHim(ctx: SimContext, at: Vec3, speed: number, arrive: number): SteerResult {
+    this.atHim = !KING_OF_SQUAD.has(this.squad!);
+    const r = this.moveTo(ctx, at, speed, arrive);
+    this.atHim = false;
+    return r;
+  }
+  /**
+   * DEEP WATER on the straight way (`g`) to the player, less than a stride ahead: along the shore while that clearly brings him nearer,
+   * else he stands and faces him ('blocked'). It rests on nothing but where the two stand, so he moves again only when the player does
+   * or the way is open. (The edge rule of every other walk turned him away from the water, found the straight way free half a metre
+   * back, forgot the edge and began again.) `near`: m he still wants to go; a halt before the water is no edge.
+   */
+  private keepShore(ctx: SimContext, g: Vec3, near: number, speed: number): SteerResult {
+    this.ashore = true;
+    this.edge = null;
+    this.jumpWish = false;
+    this.wantYaw = Math.atan2(g.x, g.z);
+    const p = this.pos;
+    if (near < 0.75 && [0.03, near / 2, near].every((d) => this.supported(ctx, p, p.x + g.x * d, p.z + g.z * d))) {
+      const v = Math.min(this.pace(ctx, speed), 0.5 + 4 * near);
+      this.wish = { x: g.x * v, z: g.z * v };
+      return 'moving';
+    }
+    // (two bars: a player strolling along the far bank does not make him start and stop with every step)
+    const most = this.alongShore ? 60 : 45;
+    for (let a = 5; a <= most; a += 5)
+      for (const s of [1, -1]) {
+        const y = this.wantYaw + s * deg(a);
+        const d = { x: Math.sin(y), y: 0, z: Math.cos(y) };
+        if (!this.supported(ctx, p, p.x + d.x * 1.5, p.z + d.z * 1.5) || !this.pathOk(ctx, d) || !this.bodyFreeAhead(ctx, d)) continue;
+        const v = this.pace(ctx, speed);
+        this.wish = { x: d.x * v, z: d.z * v };
+        this.alongShore = true;
+        return 'moving';
+      }
+    this.alongShore = false;
+    this.wish = { x: 0, z: 0 };
+    return 'blocked';
   }
   /** The straight way at him has failed: whether it is really barred is looked at on the next step. */
   protected straightFailed(): void {
@@ -2497,13 +2555,14 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     return true;
   }
-  /** Would it stand too deep in a river with its feet at `q`? */
+  /** Would it stand too deep in water with its feet at `q`? */
   private tooDeep(ctx: SimContext, q: Readonly<Vec3>): boolean {
-    return tooWet(ctx.physics, q.x, q.z, q.y + MOVE.stepHeight + 0.05, BANDIT_AI.wadeDepth);
+    return tooDeep(ctx.physics, q.x, q.y + MOVE.stepHeight + 0.05, q.z, BANDIT_AI.wadeDepth);
   }
   /** IN DEEP WATER (set down there, or shoved in): out of it to the nearest bank first, whoever stands on the other. True: on its way. */
   private wadesOut(ctx: SimContext): boolean {
-    if (!this.tooDeep(ctx, this.pos)) {
+    // (out of a zone with its whole body: with a foot in it, its walk would lead straight back through)
+    if (!this.tooDeep(ctx, this.pos) && !(this.shore && hazardFor(ctx.physics, this.pos, R, this.stand))) {
       if (this.shore) {
         this.shore = null;
         this.shoresTried = [];
@@ -2523,38 +2582,21 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     if (!this.shore && ctx.time >= this.shoreNext) {
       this.shoreNext = ctx.time + 0.5;
-      const q = this.nearestShore(ctx);
+      const q = nearestDry(ctx.physics, this.pos, { radius: R, height: this.stand }, BANDIT_AI.wadeDepth, (x, z) => !this.shoresTried.some((o) => Math.hypot(o.x - x, o.z - z) < 2));
       if (q) this.shore = { at: q, near: distXZ(this.pos, q), t: 0 };
       else this.shoresTried = [];
     }
     if (!this.shore) return false;
     this.seated = false;
     this.releaseMelee();
-    this.steerTo(ctx, this.shore.at, BANDIT.chaseSpeed, 0.1);
+    const to = this.shore.at;
+    if (hazardFor(ctx.physics, this.pos, R, this.stand)) {
+      // (in a zone the steering refuses every way: straight there, nearestDry has walked that line)
+      const v = this.pace(ctx, BANDIT.chaseSpeed) / Math.max(distXZ(this.pos, to), 1);
+      this.wish = { x: (to.x - this.pos.x) * v, z: (to.z - this.pos.z) * v };
+      this.wantYaw = yawToward(this.pos, to);
+    } else this.steerTo(ctx, to, BANDIT.chaseSpeed, 0.1);
     return true;
-  }
-  /** The nearest ground that is not too deep, and still is not 1.5 m farther on (no hump in mid-river), up a bed it can walk. */
-  private nearestShore(ctx: SimContext): Vec3 | null {
-    const phys = ctx.physics;
-    const dry = (x: number, z: number) => phys.terrain.inside(x, z) && !tooWet(phys, x, z, phys.terrainHeight(x, z) + 0.01, BANDIT_AI.wadeDepth);
-    for (let r = 0.5; r <= 60; r += r < 10 ? 0.5 : 1)
-      for (let k = 0; k < 16; k++) {
-        const ux = Math.sin((k * Math.PI) / 8);
-        const uz = Math.cos((k * Math.PI) / 8);
-        const q = { x: this.pos.x + ux * r, y: 0, z: this.pos.z + uz * r };
-        if (!dry(q.x, q.z) || !dry(q.x + ux * 1.5, q.z + uz * 1.5) || this.shoresTried.some((o) => distXZ(o, q) < 2)) continue;
-        q.y = phys.terrainHeight(q.x, q.z);
-        if (hazardFor(phys, q, R, this.stand)) continue;
-        let y = phys.terrainHeight(this.pos.x, this.pos.z);
-        let walks = true;
-        for (let d = 0.5; walks && d <= r; d += 0.5) {
-          const h = phys.terrainHeight(this.pos.x + ux * d, this.pos.z + uz * d);
-          walks = h - y <= 0.5 * Math.tan(deg(MAX_WALK_SLOPE_DEG));
-          y = h;
-        }
-        if (walks) return q;
-      }
-    return null;
   }
 
   // ---------------------------------------------------------------- the way home

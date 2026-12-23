@@ -9,6 +9,7 @@ import { squadFor } from '../enemies/squad';
 import { steepDescentBottom } from '../enemies/steer';
 import { BANDIT_KING, MOVE } from '../shared/tuning';
 import { isThrownHit, poiseOf } from '../shared/damage';
+import type { RiverSegments } from './water';
 
 // ------------------------------------------------------------------ contract seams
 /** The slide attack's leg cut (plan §11.7; HitKind 'legSweep'). */
@@ -22,58 +23,11 @@ export const ANIM_GET_UP: AnimState = 'getUp';
 // ------------------------------------------------------------------ footing
 const HAZARDS: readonly ZoneKind[] = ['deepWater', 'killVolume'];
 
-/**
- * `phys.waterAt(x, z)`, skipping the call when no river segment can reach x / z — an allocation-free broad phase read
- * LIVE from the level's rivers every time (the contract lets River points / widths be edited in place: nothing is
- * cached). Conservative: waterAt is wet only within the nearest segment's interpolated half-width, which never exceeds
- * the larger end width / 2, so a point beyond that from EVERY segment is dry and the answer is identical. (The engine's
- * waterAt measures with Math.hypot, which allocates: the King's planner samples thousands of cells.)
- */
-export function waterAtNear(phys: PhysicsWorld, x: number, z: number, near?: RiverSegments): ReturnType<PhysicsWorld['waterAt']> {
-  const rivers = phys.level.rivers;
-  if (near) {
-    // only the segments that can reach the area `near` was built for (riverSegmentsNear): the same test on each
-    const s = near.segs;
-    for (let k = 0; k < near.n; k += 2) if (segReaches(rivers[s[k]], s[k + 1], x, z)) return phys.waterAt(x, z);
-    return null;
-  }
-  for (const r of rivers) for (let i = 0; i < r.points.length - 1; i++) if (segReaches(r, i, x, z)) return phys.waterAt(x, z);
-  return null;
-}
-
-/** Is x / z within river `r`'s segment `i`'s larger end half-width (+ 1 cm)? (waterAtNear's broad-phase test) */
-function segReaches(r: PhysicsWorld['level']['rivers'][number], i: number, x: number, z: number): boolean {
-  const a = r.points[i];
-  const b = r.points[i + 1];
-  const ex = b.x - a.x;
-  const ez = b.y - a.y;
-  const l2 = ex * ex + ez * ez || 1;
-  const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.y) * ez) / l2));
-  const dx = x - (a.x + ex * t);
-  const dz = z - (a.y + ez * t);
-  const half = Math.max(r.widths[i], r.widths[i + 1]) / 2 + 0.01;
-  return dx * dx + dz * dz <= half * half;
-}
-
-/**
- * UNREACHED: would a body at x / z stand in a river too deep for it: its surface more than `wade` m above the FLOOR there, the
- * first one at or below `fromY` (terrain or a solid's top: a deck or a stone above the water is dry)? 1 cm of grace, so that a bed
- * of exactly `wade` is waded. No floor is looked for, and nothing allocated, where no river is near.
- */
-export function tooWet(phys: PhysicsWorld, x: number, z: number, fromY: number, wade: number): boolean {
-  const w = waterAtNear(phys, x, z);
-  return w !== null && w.surfaceY - phys.groundHeight(x, z, fromY).y > wade + 0.01;
-}
+// (rivers and deep water: water.ts, passed on for those who ask here)
+export { tooWet, waterAtNear, type RiverSegments } from './water';
 
 /** Tests compare the planner's warm with and without the river-segment narrowing; the game leaves it on. */
 export const RIVER_NEAR = { on: true };
-
-/** The river segments that can reach an area (pairs: river index, segment index, in the first `n` entries of `segs`).
- *  `segs` is sized ONCE (riverSegmentsBuffer: two entries per segment of the level) and never grows. */
-export interface RiverSegments {
-  readonly segs: Int32Array;
-  n: number;
-}
 
 /** The narrowing's domain: river points within ± RIVER_DOMAIN m (far outside any level). There a segment's projection is
  *  exact to well under 1e-9 m against the 1 cm margin, so a segment left out provably cannot reach a sample; a level with

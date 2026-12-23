@@ -254,6 +254,57 @@ describe('throws he cannot answer', () => {
   });
 });
 
+describe('the lieutenant and a player he has no way to, on his own level', () => {
+  // (the deep part some 5.6 m wide: with the player a step behind the far edge 8 m lie between the two; no way round)
+  const M = 4.6;
+  const bed = (z: number) => -Math.min(1.8, Math.max(0, (M - Math.abs(z)) * GRADE));
+  const moat: Level = { ...river(1.8), terrain: terrainFromFn(-60, -60, 0.5, 241, 241, (_x, z) => bed(z)) };
+  const guards = (s: ReturnType<typeof stage>) => s.b.view().guard === 'deflect';
+
+  it.each([
+    [8, 0],
+    [8, 3],
+    [14, 0],
+    [14, 3],
+  ])('thrown at for a minute from %f m, the player pacing %f m: he loses at most 32, and the guard stays up', (far, pace) => {
+    const z = 3.1 - far;
+    const s = stage(moat, 'lieutenant', at(0, 0, 6), at(0, 0.001, z));
+    const drops: number[] = [];
+    let was = false;
+    let first = Infinity;
+    for (let i = 0; i < 60 * 60; i++) {
+      if (i % 60 === 0) s.struck();
+      s.step(at((pace / 2) * Math.sin(i / 40), 0.001, z));
+      const up = guards(s);
+      if (up) first = Math.min(first, i / 60);
+      if (was && !up) drops.push(i / 60);
+      was = up;
+    }
+    expect(s.b.maxHp() - s.b.hp()).toBeLessThanOrEqual(32);
+    expect(first, 's until his guard is up').toBeLessThan(4);
+    expect(was, 'up at the end').toBe(true);
+    expect(drops.filter((t, k) => k > 0 && t - drops[k - 1] < 10), 'dropped again within 10 s').toEqual([]);
+    expect(distXZ(s.b.pos, s.p.pos), 'he stays about where the water stopped him').toBeLessThan(far + 2);
+  });
+
+  it('the player wades back to his side: he attacks within 4 s', () => {
+    const s = stage(moat, 'lieutenant', at(0, 0, 6), at(0, 0.001, -4.9));
+    for (let i = 0; i < 10 * 60; i++) s.step();
+    expect(guards(s)).toBe(true);
+    const tells = () => s.w.events('enemyTelegraph', (e) => e.enemyId === s.b.id).length;
+    const before = tells();
+    // (4 m a second; the clock runs from where the water lets him pass)
+    let z = -4.9;
+    let dry = 0;
+    while (dry < 4 * 60 && tells() === before) {
+      z = Math.min(4.5, z + 4 / 60);
+      s.step(at(0, bed(z) + 0.001, z));
+      if (z > 3) dry++;
+    }
+    expect(tells(), 'swings begun').toBeGreaterThan(before);
+  });
+});
+
 describe('level ground', () => {
   it.each(['standing still', 'running circles faster than they do'])('a camp of three, the player %s: no question is ever asked, and no water is found', (how) => {
     const asked = vi.spyOn(GroundPlanner.prototype, 'path');

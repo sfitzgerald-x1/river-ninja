@@ -1391,7 +1391,7 @@ export class BanditKing implements BossActor {
   private warmGrids(ctx: SimContext): void {
     if (this.warmed) return;
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
-    if (!this.henchPlanner) this.henchPlanner = new GroundPlanner(ctx.physics, BANDIT_R, BANDIT_H, BANDIT_AI.maxDrop);
+    if (!this.henchPlanner) this.henchPlanner = new GroundPlanner(ctx.physics, BANDIT_R, BANDIT_H, BANDIT_AI.maxDrop, BANDIT_AI.wadeDepth);
     const a = this.planner.warm(this.post, KING_AI.warmRadius, KING_AI.warmBudget);
     const b = a && this.henchPlanner.warm(this.post, KING_AI.warmRadius, KING_AI.warmBudget);
     this.warmed = a && b;
