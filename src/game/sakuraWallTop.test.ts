@@ -2,7 +2,9 @@
 // any place on the maze's side; and let go on it, he does not get onto the shelf. (Here the top sheds him before he can jump. How high he comes from a touch in flight, with every move left, is
 // World Terrain's row, and it sets the height, on fdc13f63: from a touch of any top beside the shelf with every move left, 0 of 6,000 onto it, 2.99 m under its
 // edge at best (`cliff`, 16.25); in play 0 of 10,000 touch `cliff` at all, 3.2 m under its top; along its edge 0 of 3,000. From the fort's tower, on the King's side, he does reach the top of `meadow`, or
-// comes within 12 cm of it: from there 0 of 6,000 get onto the shelf.) Each with a control that shows a way. SEEDS=1,2,… for more grounds.
+// comes within 12 cm of it: from there 0 of 6,000 get onto the shelf.
+// Settled by the Mechanics Lead (bec78339) with these conditions: his touch row's control shows a way (218 of 1,500), his glide row's is weak, so the glides run again when Movement's cure for
+// gliding along an edge is on main; and whatever changes what can be stood on near the fort's tower at (14.5, 16, -118.5) runs the first link again, for that leap is the one that comes so near.) Each with a control that shows a way. SEEDS=1,2,… for more grounds.
 import { describe, expect, it } from 'vitest';
 import type { Action, Actor, Level } from '../core/contract';
 import { FIXED_DT } from '../core/contract';

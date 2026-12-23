@@ -246,6 +246,9 @@ describe('4. its quiet', () => {
   const LOOK = 40, THROW = 30, ROUND = 60;
   /** the fort's archer on the gatehouse: what is hers is reported and fails by her name, apart from all others */
   const HER = 115;
+  /** TWO LINES ACCEPTED BY NAME (the Mechanics Lead 9ba34a7c), each no nearer than this (m): the archer 113 on the fort's tower and the bandit 116 beyond the bridge. By sakuraShrineQuiet.measure.test.ts
+   *  neither grows suspicious in 20 rests of a minute, and roused they give up after 3.1 s without a draw, nobody nearer than 29.7 m. With the 40 m bow that row runs again: then the no-draw zone holds 113 */
+  const FAR = new Map([[113, 32], [116, 30]]);
   /** m round the shrine within which she may begin no draw at him */
   const SAFE = 5;
   const cls = (e: EnemySpawn) => e.boss ?? e.class ?? (e.kind === 'shogun' ? 'shogun' : 'blade');
@@ -313,8 +316,10 @@ describe('4. its quiet', () => {
         }
         console.log(`SHRINE 4 seed ${seed}, gate ${open ? 'open' : 'shut'}, ${poses.map(where).join(' and ')}: ${posts.length} enemies within ${LOOK} m, lines ${some(lines, 20)} | ${HER}: ${some(hers)}; ${her.join('; ') || 'not there'} | archers: ${archers.join('; ') || 'none'} | a throw (it finds its target up to ${COMBAT.throwAutoRange} m) at: ${throws.join('; ') || 'nobody'}`);
         // (soft: one that fails hides none of the others)
-        expect.soft(lines, 'a line to him').toEqual([]);
-        expect.soft(sights, 'an archer’s own sight').toEqual([]);
+        // (each entry begins with the enemy's number, his class and his distance)
+        const other = (l: string) => { const [id, , d] = l.split(' '); return !(Number(d) >= (FAR.get(Number(id)) ?? Infinity)); };
+        expect.soft(lines.filter(other), 'a line to him').toEqual([]);
+        expect.soft(sights.filter(other), 'an archer’s own sight').toEqual([]);
         expect.soft(hits, 'a free throw from the shrine').toEqual([]);
         expect.soft(hers, `the archer ${HER} on the gatehouse`).toEqual([]);
       });
